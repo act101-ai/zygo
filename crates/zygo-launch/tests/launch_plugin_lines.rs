@@ -55,7 +55,12 @@ impl AgentAdapter for WithLines {
         self.0.resume_args(id)
     }
     fn deliver_plugins(&self, _req: &PluginRequest<'_>) -> PluginDelivery {
-        PluginDelivery { lines: LINES.map(String::from).to_vec(), navigation: false, value: PluginValue::new(Snapshot::default()) }
+        PluginDelivery {
+            lines: LINES.map(String::from).to_vec(),
+            navigation: false,
+            navigation_plugin: None,
+            value: PluginValue::new(Snapshot::default()),
+        }
     }
     fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)]) -> (Env, Vec<String>) {
         self.0.env_rows(parent, cfg, set)
@@ -81,4 +86,88 @@ fn the_launcher_prints_the_delivery_lines_in_order_once_each() {
         })
         .collect();
     assert!(at[0] < at[1], "the lines must keep their order: {}", r.stderr);
+}
+
+// ---- NP-1: the launcher and the delivered navigation plugin (navigation plugin choice design NP§6.3, NP-D9) ----
+
+/// The Claude Code adapter, except that its delivery is an empty snapshot with the navigation plugin `.1`.
+struct WithNav(Box<dyn AgentAdapter>, Option<&'static str>);
+
+impl AgentAdapter for WithNav {
+    fn agent(&self) -> Agent {
+        self.0.agent()
+    }
+    fn program(&self) -> &str {
+        self.0.program()
+    }
+    fn install_hint(&self) -> &str {
+        self.0.install_hint()
+    }
+    fn picked_model(&self, args: &[String]) -> Option<String> {
+        self.0.picked_model(args)
+    }
+    fn picked_role(&self, args: &[String], cfg: &SessionConfig) -> Option<String> {
+        self.0.picked_role(args, cfg)
+    }
+    fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec> {
+        self.0.build(ctx)
+    }
+    fn preflight(&self, ctx: &LaunchCtx) -> Result<(), Preflight> {
+        self.0.preflight(ctx)
+    }
+    fn refusal(&self, ctx: &LaunchCtx) -> Option<String> {
+        self.0.refusal(ctx)
+    }
+    fn has_session_arg(&self, args: &[String]) -> bool {
+        self.0.has_session_arg(args)
+    }
+    fn preassign_args(&self, id: &str) -> Vec<String> {
+        self.0.preassign_args(id)
+    }
+    fn resume_args(&self, id: &str) -> Vec<String> {
+        self.0.resume_args(id)
+    }
+    fn deliver_plugins(&self, _req: &PluginRequest<'_>) -> PluginDelivery {
+        PluginDelivery { lines: vec![], navigation: self.1.is_some(), navigation_plugin: self.1, value: PluginValue::new(Snapshot::default()) }
+    }
+    fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)]) -> (Env, Vec<String>) {
+        self.0.env_rows(parent, cfg, set)
+    }
+    fn prepare_resume(&self, r: &mut ResumeCtx<'_>) -> Resumed {
+        self.0.prepare_resume(r)
+    }
+}
+
+#[test] // NP§6.3: the view of the launch names the delivered navigation plugin; no plugin writes no key
+fn np_nav_launcher_writes_the_navigation_plugin_to_the_view() {
+    for (name, navigation) in [(Some("act101"), true), (None, false)] {
+        let rig = rig();
+        let a = WithNav(Box::new(claude(&rig)), name);
+        let r = launch(&rig, &a, CLAUDE_VERSION, |_| {});
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        let view: serde_json::Value = serde_json::from_str(&r.cap.session["view.json"]).unwrap();
+        assert_eq!(view["navigation"], navigation, "{name:?}");
+        match name {
+            Some(n) => assert_eq!(view["navigation_plugin"], n),
+            None => assert!(!view.as_object().unwrap().contains_key("navigation_plugin"), "{view}"),
+        }
+    }
+}
+
+/// NP-D9: the act-lite version check runs only when act-lite is the navigation plugin. An `act-lite` program on the
+/// launch `PATH` writes a marker when it starts; an act101 session leaves no marker. (No timing: the act-lite case,
+/// whose marker depends on the probe bound, is not asserted.)
+#[cfg(unix)]
+#[test]
+fn np_nav_act_lite_version_probe_runs_only_for_act_lite() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = rig();
+    let marker = rig.root.join("act-lite-started");
+    let program = rig.bin.join("act-lite");
+    std::fs::write(&program, format!("#!/bin/sh\n: > '{}'\necho 'act-lite 9.9.9'\n", marker.display())).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let a = WithNav(Box::new(claude(&rig)), Some("act101"));
+    let r = launch(&rig, &a, CLAUDE_VERSION, |_| {});
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(!marker.exists(), "the act-lite probe ran in an act101 session");
 }

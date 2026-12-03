@@ -598,7 +598,7 @@ mod tests {
 
     /// One window, one `claude-code` pane.
     fn one(args: &[&str]) -> Loadout {
-        Loadout { window: vec![LoadoutWindow { name: None, layout: None, pane: vec![pane(args)] }] }
+        Loadout { slice: None, window: vec![LoadoutWindow { name: None, layout: None, pane: vec![pane(args)] }] }
     }
 
     #[test] // D1; kills: `has_user_info` as the rule; a search that stops at `?`, `#` or `/`; a 1-character scheme; the
@@ -701,7 +701,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let p0 = LoadoutPane { server: Some("https://u:k1@h.example.invalid".into()), ..pane(&["https://u:k2@h.example.invalid/x"]) };
         let p1 = LoadoutPane { server: Some("https://h.example.invalid".into()), ..pane(&[]) };
-        let l = Loadout { window: vec![LoadoutWindow { name: None, layout: None, pane: vec![p0, p1] }] };
+        let l = Loadout { slice: None, window: vec![LoadoutWindow { name: None, layout: None, pane: vec![p0, p1] }] };
         let text = show("pair", l, &base(t.path())).unwrap();
         assert!(!text.contains("k1") && !text.contains("k2"), "{text}");
         assert!(text.contains("server = \"<user info removed>\""), "{text}");
@@ -737,7 +737,7 @@ mod tests {
         ]);
         let p1 =
             pane(&[r#"--settings={"k":"SECRET3"}"#, r#"--mcp-config={"k":"SECRET4"}"#, r#"["SECRET5"]"#, "--settings", "settings.json", "plain"]);
-        let l = Loadout { window: vec![LoadoutWindow { name: None, layout: None, pane: vec![p0, p1] }] };
+        let l = Loadout { slice: None, window: vec![LoadoutWindow { name: None, layout: None, pane: vec![p0, p1] }] };
         let text = show("pair", l, &base(t.path())).unwrap();
         assert_eq!(args_in_text(&text, 0), strings(&["--settings", H, "--mcp-config", H, "--model=x"]));
         assert_eq!(
@@ -753,7 +753,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let u = |n: u32| Some(format!("https://u:SECRET{n}@h.example.invalid/x"));
         let p = LoadoutPane { profile: u(3), compact: u(4), config_dir: u(5), cwd: u(6), name: u(7), job: u(8), ..pane(&[]) };
-        let mut l = Loadout { window: vec![LoadoutWindow { name: u(1), layout: u(2), pane: vec![p] }] };
+        let mut l = Loadout { slice: None, window: vec![LoadoutWindow { name: u(1), layout: u(2), pane: vec![p] }] };
         hide_secrets(&mut l, &base(t.path()));
         let clean = Some(G.to_string());
         let w = &l.window[0];
@@ -863,7 +863,7 @@ mod tests {
             job: u(9),
             ..pane(&[])
         };
-        let mut l = Loadout { window: vec![LoadoutWindow { name: u(1), layout: u(2), pane: vec![p] }] };
+        let mut l = Loadout { slice: None, window: vec![LoadoutWindow { name: u(1), layout: u(2), pane: vec![p] }] };
         hide_secrets(&mut l, &base(t.path()));
         let g = Some(G.to_string());
         let w = &l.window[0];
@@ -954,6 +954,7 @@ mod tests {
             ..pane(&[])
         };
         let mut l = Loadout {
+            slice: None,
             window: vec![LoadoutWindow { name: Some("u:pa SECRET5@h".into()), layout: Some("{\"k\":\"SECRET6\"}".into()), pane: vec![p] }],
         };
         hide_secrets(&mut l, &base(t.path()));
@@ -1012,6 +1013,7 @@ mod tests {
     fn hide_secrets_keeps_a_branch_cwd() {
         let t = tempfile::tempdir().unwrap();
         let mut l = Loadout {
+            slice: None,
             window: vec![LoadoutWindow {
                 name: None,
                 layout: None,
@@ -1093,24 +1095,6 @@ mod tests {
                 ("{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}", H),
             ])
         );
-        assert_eq!(
-            help_words_changed("opencode/help.txt"),
-            pairs(&[
-                ("[]]", H),
-                ("[aliases:", H),
-                ("[array]", H),
-                ("[boolean]", H),
-                ("[choices:", H),
-                ("[default:", H),
-                ("[default]", H),
-                ("[message..]", H),
-                ("[number]", H),
-                ("[project]", H),
-                ("[provider]", H),
-                ("[sessionID]", H),
-                ("[string]", H),
-                ("[target]", H),
-            ])
-        );
+        assert_eq!(help_words_changed("opencode/help/opencode.txt"), pairs(&[("[<directory>]", H), ("[flags]", H)]));
     }
 }

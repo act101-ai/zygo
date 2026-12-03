@@ -1,0 +1,64 @@
+mode: local
+profile: none
+work: branch:master
+repo policy: defaults
+session: 01M8VM88DT5VGPTYM1W41GFEAV
+runtime: 0m
+context: -
+compact: none
+savings: cache -, trimmed 0 tok
+spend: $0.00
+--- zygo up ---
+zygo: repo: loadout oc21 (--loadout); zygo loadout show oc21 prints it
+zygo: repo is up
+--- pane ---
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                  ▄
+                                                                                 █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█
+                                                                                 █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀
+                                                                                 ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀
+
+
+                                                               ┃
+                                                               ┃  Ask anything… "Fix broken tests"
+                                                               ┃
+                                                               ┃  Build · lead zygo
+                                                               ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                               /…/oc11-l…/live-2086921/oc21/repo:master  shift+tab agents  ctrl+p commands
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⊙ 1 MCP /mcps                                                                                                                                                                                  2.4.3
+

@@ -1,0 +1,12 @@
+{
+  "tools": [
+    {
+      "name": "compact",
+      "description": "Compact this conversation now. Call it at a boundary of your work, when what came before is no longer needed, for example before starting the next unit of a plan.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  ]
+}

@@ -2,12 +2,13 @@
 //!
 //! `data` collects what one render shows (bounded stdin, cache v2, lease, workers, deadline); `render` is the pure
 //! render (H§6); `width` holds the width sources. `phase` reads the workspace phase of a member session (H§7.6). `mail` counts the unread mail of a member session (M§9a). The
-//! hook entry is in the `zygo` crate (`cmd/hook.rs`): it reads the real environment, resolves the style with `style`,
-//! and calls `data::collect`, then `render::render`.
+//! hook entry is in the `zygo` crate (`cmd/hook.rs`): it reads the real environment and calls `data::collect`, then
+//! `render::render`. `preview` renders fixed sample data for the preview of `zygo doctor` (SL§6.5).
 
 pub mod data;
 pub mod mail;
 pub mod phase;
+pub mod preview;
 pub mod render;
 pub mod width;
 
@@ -16,17 +17,20 @@ use std::time::Duration;
 
 use zygo_core::overrides::Overrides;
 use zygo_core::session_view::SessionView;
+use zygo_core::statusline::Settings;
 use zygo_usage::{Filter, Store};
-
-use self::render::Style;
 
 /// The whole run of the hook (H-C2, §17).
 pub const BOUND: Duration = Duration::from_secs(3);
 
-/// The style of this call (AU1, H§8): `statusline` of `overrides.json`, else `statusline_style` of `view.json`, else
-/// `compact`. A value other than `compact` or `verbose` is ignored at its layer.
-pub fn style(overrides: &Overrides, view: Option<&SessionView>) -> Style {
-    overrides.statusline.as_deref().and_then(Style::parse).or_else(|| view.and_then(|v| Style::parse(&v.statusline_style))).unwrap_or_default()
+/// The status line settings of the hook (status line design SL§6.5): each key from `overrides.json`, then from
+/// `view.json`, then the default. Each layer is read by `Settings::read`; a value that is not an object, or a key with
+/// a bad value, is ignored alone and its fault is dropped (SL-D6 rule 4: the hook is silent). Pure: it loads no config
+/// (SL-C4) and reads no file.
+pub fn settings(overrides: &Overrides, view: Option<&SessionView>) -> Settings {
+    let layer = |v: Option<&serde_json::Value>| v.map(|v| Settings::read(v).0).unwrap_or_default();
+    let (top, below) = (layer(overrides.statusline.as_ref()), layer(view.and_then(|v| v.statusline.as_ref())));
+    top.over(&below)
 }
 
 /// `999`, `412k` (floor), `1m`, `1.2m`, `1b`, `1.2b` (tenths, floor; H§6.6).

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use zygo_core::file_lock::{FileLock, Mode};
+use zygo_core::module::{Module, Toggle};
 
 use crate::check::{Severity, Violation};
 use crate::layers::{ConfigError, Merged};
@@ -23,6 +24,9 @@ pub struct Profile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub features: Option<toml::Table>,
     pub roles: BTreeMap<String, CustomRole>,
+    /// The output style of the profile (plugin sources design PS§6.6): a style name or `"none"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_style: Option<String>,
 }
 
 /// The profile name asked for: the flag, else `user.default_profile`; `none` means no profile.
@@ -43,6 +47,7 @@ pub fn select(cfg: &Merged, flag: Option<&str>) -> Option<Profile> {
         plugins: c.plugins.clone(),
         features: c.features.clone(),
         roles: c.roles.clone(),
+        output_style: c.output_style.clone(),
     })
 }
 
@@ -81,7 +86,8 @@ pub fn validate(
         || !p.plugins.is_empty()
         || !p.roles.is_empty()
         || p.prompt.as_deref().is_some_and(|s| !s.trim().is_empty())
-        || p.features.as_ref().is_some_and(|f| !f.is_empty());
+        || p.features.as_ref().is_some_and(|f| !f.is_empty())
+        || p.output_style.is_some();
     if !any {
         return Err(viol(base, "sets no part"));
     }
@@ -172,7 +178,6 @@ fn features_ok(base: &str, f: &toml::Table) -> Result<(), Violation> {
     for (k, v) in f {
         let path = format!("{base}.features.{}", esc(k));
         match k.as_str() {
-            "results" | "work_units" | "compact_tool" => flag(path, v)?,
             "redaction" => {
                 let Some(t) = v.as_table() else {
                     return Err(viol(path, "must be a table"));
@@ -185,10 +190,16 @@ fn features_ok(base: &str, f: &toml::Table) -> Result<(), Violation> {
                     flag(rpath, rv)?;
                 }
             }
+            k if profile_key(k) => flag(path, v)?,
             _ => return Err(viol(path, "not a feature key")),
         }
     }
     Ok(())
+}
+
+/// Whether `k` is the toggle key of a module of the registry that a profile can set (FM§6.3).
+fn profile_key(k: &str) -> bool {
+    Module::ALL.iter().any(|m| matches!(m.spec().toggle, Toggle::Key(t) if t.key == k && t.profile))
 }
 
 const RESERVED: [&str; 8] = ["direct", "subscription", "fable", "best", "opus", "opusplan", "sonnet", "haiku"];

@@ -37,9 +37,13 @@ pub use zygo_core::hook::error_line;
 /// The name of the status line hook in `TABLE`.
 const STATUSLINE: &str = "statusline";
 
-/// `zygo hook statusline` (H§7): the HUD on stdout, one row or two, with no final newline. Without
-/// `ZYGO_SESSION_DIR` it prints nothing (H§6.8). This is the one place that reads the real environment, the real
-/// stdin and the terminal for the HUD. The style comes from `overrides.json`, then `view.json` (AU1).
+/// `zygo hook statusline` (H§7): the HUD on stdout, line 1 and, when it has content, line 2 (SL§6.2), with no final
+/// newline. Without `ZYGO_SESSION_DIR` it prints nothing (H§6.8). This is the one place that reads the real
+/// environment, the real stdin and the terminal for the HUD. The version compare of segment 16 (K§6.5.5) is
+/// `update::newer`, the semver compare of `zygo update`. The settings come from `overrides.json`, then `view.json`
+/// (SL§6.5): the hook reads the two files by their own rules (`Overrides::load`: a regular file only;
+/// `SessionView::load`: a FIFO does not make the read wait) and loads no config (SL-C4); the icon set takes their
+/// `icons` key (SL-D7).
 fn statusline_hud(_input: &HookInput) -> anyhow::Result<HookOutput> {
     let start = Instant::now();
     let env = |key: &str| std::env::var_os(key);
@@ -47,12 +51,13 @@ fn statusline_hud(_input: &HookInput) -> anyhow::Result<HookOutput> {
         return Ok(HookOutput::None);
     };
     let dir = SessionDir::new(root);
-    let style = statusline::style(&Overrides::load(&dir), SessionView::load(&dir).ok().as_ref());
-    let render_env = statusline::render::RenderEnv::from_env(&env, style);
     let (source, width) = statusline::data::width_source(&env, &statusline::width::tty_columns);
     statusline::data::log_width(&dir, source, width);
-    let data = statusline::data::collect(Box::new(std::io::stdin()), &dir.root, &Paths::from_env(), &env, start + statusline::BOUND);
-    Ok(HookOutput::Text(statusline::render::render(&data, &render_env)))
+    let data =
+        statusline::data::collect(Box::new(std::io::stdin()), &dir.root, &Paths::from_env(), &env, start + statusline::BOUND, &super::update::newer);
+    let settings = statusline::settings(&Overrides::load(&dir), SessionView::load(&dir).ok().as_ref());
+    let render_env = statusline::render::RenderEnv::from_env(&env, &settings);
+    Ok(HookOutput::Text(statusline::render::render(&data, &render_env, &settings)))
 }
 
 /// `zygo hook prompt` (§17.1, W§9.1): the registered dispatcher, the paths and the real environment for

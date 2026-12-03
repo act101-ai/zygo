@@ -1,4 +1,5 @@
 pub mod carry;
+pub mod module_metrics;
 pub mod query;
 pub mod savings;
 pub mod schema;

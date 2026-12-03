@@ -75,6 +75,37 @@ impl Fixture {
         Fixture { port, log }
     }
 
+    /// A server that answers each request with `version` (as the VERSION file) after one try of the exclusive lock of
+    /// `lock`; the second value records, for each request, whether that try took the lock (then let it go).
+    fn start_probing(version: &str, lock: PathBuf) -> (Fixture, Arc<Mutex<Vec<bool>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (log, probes) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+        let (log2, probes2) = (log.clone(), probes.clone());
+        let body = format!("{version}\n");
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { continue };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let path = String::from_utf8_lossy(&buf).split_whitespace().nth(1).unwrap_or("").to_string();
+                log2.lock().unwrap().push(path);
+                let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock).unwrap();
+                let taken = zygo_core::file_lock::FileLock::try_lock(file, zygo_core::file_lock::Mode::Exclusive).is_ok();
+                probes2.lock().unwrap().push(taken);
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let _ = s.flush();
+            }
+        });
+        (Fixture { port, log }, probes)
+    }
+
     fn base(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
     }
@@ -378,6 +409,40 @@ fn latest_compares_by_precedence() {
     assert_unchanged(&s, &before);
 }
 
+// ---- the one version compare (client model design K§6.5.3, K§6.7) ----
+
+#[test]
+fn newer_gives_the_semver_order() {
+    use zygo::cmd::update::newer;
+    assert!(newer("1.2.4", "1.2.3"), "newer");
+    assert!(!newer("1.2.3", "1.2.3"), "equal");
+    assert!(!newer("1.2.2", "1.2.3"), "older");
+    assert!(newer("1.0.0", "1.0.0-rc.1"), "a release is above its pre-release");
+    assert!(!newer("1.0.0-rc.1", "1.0.0"), "a pre-release is below its release");
+    assert!(!newer("1.0.0+b", "1.0.0"), "build metadata does not count");
+    assert!(newer("v1.2.4", "1.2.3"), "a leading v");
+}
+
+#[test]
+fn newer_is_false_when_a_text_is_not_semver() {
+    use zygo::cmd::update::newer;
+    for bad in ["", "1.2", "x.y.z", "1.2.3\u{1b}", " 9.9.9", "9.9.9 "] {
+        assert!(!newer(bad, "1.0.0"), "latest {bad:?}");
+        assert!(!newer("9.9.9", bad), "running {bad:?}");
+    }
+}
+
+#[test] // K§6.7: a version that is not semver is an empty state for the update display
+fn a_state_with_a_version_that_is_not_semver_shows_no_update() {
+    use zygo::cmd::update::newer;
+    use zygo_core::update_state::Zygo;
+    let z = |latest: &str| Zygo { checked_at: Some(1), latest: Some(latest.to_string()), skip: None };
+    for bad in ["1.2", "x.y.z", "9.9.9\u{1b}[31m"] {
+        assert_eq!(z(bad).pending(CUR, &newer), None, "{bad:?}");
+    }
+    assert_eq!(z(NEW).pending(CUR, &newer), Some(NEW));
+}
+
 // ---- the update check at agent start (auto-update design) ----
 
 mod start {
@@ -388,6 +453,7 @@ mod start {
     use zygo::cmd::update::{start_check, PromptIo, StartOutcome};
     use zygo_config::Config;
     use zygo_core::paths::Paths;
+    use zygo_core::{Agent, ClientSpec};
 
     /// A terminal that is not one: the TTY flag, the answers to give, and what was asked and said.
     struct FakeIo {
@@ -446,19 +512,23 @@ mod start {
         Home { dir, paths, exe }
     }
 
-    fn check_cfg(h: &Home, cfg: &Config, base: &str, args: &[&str], env: &[(&str, &str)], io: &mut FakeIo) -> StartOutcome {
-        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    fn spec(id: &str) -> &'static ClientSpec {
+        id.parse::<Agent>().unwrap().spec()
+    }
+
+    fn check_cfg(h: &Home, spec: &ClientSpec, cfg: &Config, base: &str, args: &[&str], env: &[(&str, &str)], io: &mut FakeIo) -> StartOutcome {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         let env = |k: &str| {
             if k == "ZYGO_RELEASE_BASE" {
                 return Some(OsString::from(base));
             }
             env.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v))
         };
-        start_check(&h.paths, cfg, &args, &env, &h.exe, io)
+        start_check(&h.paths, cfg, spec, &args, &env, &h.exe, io)
     }
 
     fn check(h: &Home, base: &str, io: &mut FakeIo) -> StartOutcome {
-        check_cfg(h, &Config::default(), base, &[], &[], io)
+        check_cfg(h, spec("claude-code"), &Config::default(), base, &[], &[], io)
     }
 
     fn prompt(new: &str) -> String {
@@ -609,10 +679,13 @@ mod start {
         };
         let on = Config::default();
         type Case<'a> = (&'a str, bool, &'a Config, &'a [&'a str], &'a [(&'a str, &'a str)]);
-        let cases: [Case; 10] = [
+        let cases: [Case; 12] = [
             ("non-TTY", false, &on, &[], &[]),
-            ("-p", true, &on, &["-p", "hi"], &[]),
-            ("--print", true, &on, &["--model", "x", "--print"], &[]),
+            ("claude-code -p", true, &on, &["-p", "hi"], &[]),
+            ("claude-code --print", true, &on, &["--model", "x", "--print"], &[]),
+            // Review finding F2: OpenCode's print mode is the subcommand `run`.
+            ("opencode run", true, &on, &["run", "task"], &[]),
+            ("opencode --model m run", true, &on, &["--model", "m", "run", "task"], &[]),
             ("ZYGO_SESSION", true, &on, &[], &[("ZYGO_SESSION", "01ABC")]),
             // M5 round 2 finding 6: an empty marker counts as set, as AU64 and AU95 count it (`cmd/mod.rs:112-116`).
             ("empty ZYGO_SESSION", true, &on, &[], &[("ZYGO_SESSION", "")]),
@@ -625,7 +698,8 @@ mod start {
         for (name, tty, cfg, args, env) in cases {
             let h = home();
             let mut io = FakeIo { tty, ..FakeIo::tty(&["y"]) };
-            assert_eq!(check_cfg(&h, cfg, &f.base(), args, env, &mut io), StartOutcome::Continue, "{name}");
+            let client = spec(if name.starts_with("opencode") { "opencode" } else { "claude-code" });
+            assert_eq!(check_cfg(&h, client, cfg, &f.base(), args, env, &mut io), StartOutcome::Continue, "{name}");
             assert!(io.asked.is_empty() && io.said.is_empty(), "{name}: {:?} {:?}", io.asked, io.said);
             assert!(f.requests().is_empty(), "{name}: {:?}", f.requests());
             assert!(!cache_file(&h).exists(), "{name}: a skipped check wrote update.json");
@@ -641,6 +715,14 @@ mod start {
         assert_eq!(io.asked, vec![prompt(NEW)]);
         assert_eq!(f.requests(), vec!["/latest/download/VERSION"]);
         assert_not_installed(&h);
+
+        // Review finding F2: OpenCode's `-p` is `--password`, not print mode, so the check asks.
+        let f = Fixture::start(vec![version_file(NEW)]);
+        let h = home();
+        let mut io = FakeIo::tty(&["n"]);
+        assert_eq!(check_cfg(&h, spec("opencode"), &on, &f.base(), &["-p", "x"], &[], &mut io), StartOutcome::Continue);
+        assert_eq!(io.asked, vec![prompt(NEW)]);
+        assert_eq!(f.requests(), vec!["/latest/download/VERSION"]);
     }
 
     #[test] // auto-update #6
@@ -779,6 +861,41 @@ mod start {
         assert!(f.requests().is_empty(), "{:?}", f.requests());
         assert!(!dir.path().join(".cache/zygo/update.json").exists());
         common::assert_no_marketplace_sync(dir.path());
+    }
+
+    #[test] // K§6.5.3, K-D36: the start check writes through zygo_core::update_state
+    fn the_start_check_keeps_the_keys_it_does_not_know() {
+        let f = Fixture::start(vec![version_file(NEW)]);
+        let h = home();
+        std::fs::create_dir_all(&h.paths.cache_dir).unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let old = serde_json::json!({"checked_at": now - 25 * 60 * 60, "latest": null, "skip": null, "extra": {"kept": 1}});
+        std::fs::write(cache_file(&h), serde_json::to_vec(&old).unwrap()).unwrap();
+        let clients = h.paths.cache_dir.join("update-clients.json");
+        let clients_bytes = br#"{"claude":{"checked_at":1,"latest":"2.0.0"}}"#;
+        std::fs::write(&clients, clients_bytes).unwrap();
+
+        let mut io = FakeIo::tty(&[""]);
+        assert_eq!(check(&h, &f.base(), &mut io), StartOutcome::Continue);
+        assert_eq!(io.asked, vec![prompt(NEW)]);
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(cache_file(&h)).unwrap()).unwrap();
+        assert_eq!(v["extra"], serde_json::json!({"kept": 1}), "{v}");
+        assert_eq!(v["latest"], NEW, "{v}");
+        assert!(v["checked_at"].as_u64().is_some_and(|t| t >= now), "{v}");
+        assert_eq!(std::fs::read(&clients).unwrap(), clients_bytes);
+    }
+
+    #[test] // K§6.5.3: the lock is never held during the GET
+    fn the_start_check_holds_no_lock_during_its_get() {
+        let h = home();
+        std::fs::create_dir_all(&h.paths.cache_dir).unwrap();
+        let (f, probes) = Fixture::start_probing(NEW, h.paths.cache_dir.join("update.lock"));
+        let mut io = FakeIo::tty(&["s"]);
+        assert_eq!(check(&h, &f.base(), &mut io), StartOutcome::Continue);
+        assert_eq!(f.requests(), vec!["/latest/download/VERSION"]);
+        assert_eq!(*probes.lock().unwrap(), vec![true], "the lock was held during the GET");
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(cache_file(&h)).unwrap()).unwrap();
+        assert_eq!((&v["latest"], &v["skip"]), (&serde_json::json!(NEW), &serde_json::json!(NEW)), "{v}");
     }
 
     #[test]
@@ -1294,5 +1411,85 @@ mod workspace_check {
             let v: serde_json::Value = serde_json::from_slice(&std::fs::read(update_json(&h)).unwrap()).unwrap();
             assert_eq!(v["skip"].as_str(), skip, "{answer:?}: {v}");
         }
+    }
+}
+
+// ---- UP-4: the update line of `zygo status` and `zygo doctor` (K§6.5.5, D52 (a)) ----
+
+#[test]
+fn update_line_a_newer_latest_gives_the_line() {
+    use zygo::cmd::status::update_line;
+    use zygo_core::update_state::Zygo;
+    let z = Zygo { checked_at: Some(1), latest: Some("1.2.4".into()), skip: None };
+    assert_eq!(update_line(&z, "1.2.3").as_deref(), Some("update: zygo 1.2.4 is available (you have 1.2.3); run zygo update"));
+}
+
+#[test]
+fn update_line_equal_older_skipped_or_missing_gives_none() {
+    use zygo::cmd::status::update_line;
+    use zygo_core::update_state::Zygo;
+    let z = |latest: Option<&str>, skip: Option<&str>| Zygo { checked_at: Some(1), latest: latest.map(Into::into), skip: skip.map(Into::into) };
+    assert_eq!(update_line(&z(Some("1.2.3"), None), "1.2.3"), None, "equal");
+    assert_eq!(update_line(&z(Some("1.2.2"), None), "1.2.3"), None, "older");
+    assert_eq!(update_line(&z(Some("1.2.4"), Some("1.2.4")), "1.2.3"), None, "skipped");
+    assert_eq!(update_line(&z(None, None), "1.2.3"), None, "no latest");
+    assert_eq!(update_line(&Zygo::default(), "1.2.3"), None, "no state");
+}
+
+#[test]
+fn update_line_a_version_that_is_not_semver_gives_none() {
+    use zygo::cmd::status::update_line;
+    use zygo_core::update_state::Zygo;
+    for bad in ["1.2", "x.y.z", "9.9.9\u{1b}[31m"] {
+        let z = Zygo { checked_at: Some(1), latest: Some(bad.into()), skip: None };
+        assert_eq!(update_line(&z, "1.0.0"), None, "{bad:?}");
+    }
+}
+
+// ---- UP-8: the client update and ungraded lines of `zygo status` and `zygo doctor` (K§6.5.4, K§6.5.5, D91) ----
+
+fn client_state(latest: Option<&str>) -> zygo_core::update_state::ClientResult {
+    zygo_core::update_state::ClientResult { checked_at: Some(1), latest: latest.map(Into::into) }
+}
+
+#[test] // K§6.5.4 "Notice": `<client> <new> available (zygo graded <pinned>)`
+fn client_update_line_a_newer_latest_gives_the_line_with_the_pin() {
+    use zygo::cmd::status::client_update_line;
+    let spec = zygo_core::Agent::DEFAULT.spec();
+    let line = client_update_line(spec, &client_state(Some("2.2.0")), "2.1.332");
+    assert_eq!(line.as_deref(), Some("update: Claude Code 2.2.0 available (zygo graded 2.1.332)"));
+}
+
+#[test] // the one compare: an equal, an older, a missing or a non-semver `latest` gives no line
+fn client_update_line_equal_older_missing_or_not_semver_gives_none() {
+    use zygo::cmd::status::client_update_line;
+    let spec = zygo_core::Agent::DEFAULT.spec();
+    for latest in [Some("2.1.332"), Some("2.1.0"), None, Some("x.y.z")] {
+        assert_eq!(client_update_line(spec, &client_state(latest), "2.1.332"), None, "{latest:?}");
+    }
+}
+
+#[test] // A-22.3: a client with no release source (OpenCode, PU2) never gets zygo's line; the client is the one party
+fn client_update_line_a_client_with_no_release_source_gives_none() {
+    use zygo::cmd::status::client_update_line;
+    let spec = "opencode".parse::<zygo_core::Agent>().unwrap().spec();
+    assert_eq!(spec.release_source, None);
+    assert_eq!(client_update_line(spec, &client_state(Some("9.9.9")), "2.4.3"), None);
+}
+
+#[test] // K§6.5.4 "Ungraded notice": a local compare of the running client version with the pin
+fn ungraded_line_a_version_newer_than_the_pin_gives_the_line() {
+    use zygo::cmd::status::ungraded_line;
+    assert_eq!(ungraded_line(zygo_core::Agent::DEFAULT.spec(), "2.1.400").as_deref(), Some("client: Claude Code 2.1.400 ungraded"));
+    let oc = "opencode".parse::<zygo_core::Agent>().unwrap().spec();
+    assert_eq!(ungraded_line(oc, "2.5.0").as_deref(), Some("client: OpenCode 2.5.0 ungraded"));
+}
+
+#[test] // the pin, an older, a non-semver or an empty version is not ungraded
+fn ungraded_line_the_pin_an_older_or_not_semver_version_gives_none() {
+    use zygo::cmd::status::ungraded_line;
+    let spec = zygo_core::Agent::DEFAULT.spec();
+    for running in ["2.1.332", "2.1.0", "x.y.z", ""] {
+        assert_eq!(ungraded_line(spec, running), None, "{running:?}");
     }
 }

@@ -1,0 +1,39 @@
+setup.start before the first prompt: yes
+setup.start after the first prompt: yes
+hook kinds after the first prompt, in order:
+setup.start
+setup.end
+event:mcp.status.changed
+event:integration.updated
+event:provider.updated
+event:model.updated
+event:vcs.branch.updated
+event:agent.updated
+event:command.updated
+event:skill.updated
+event:artifact.updated
+event:websearch.updated
+event:reference.updated
+event:mcp.resources.changed
+event:mcp.status.changed
+event:plugin.updated
+event:session.created
+session.prompt
+event:session.inbox.enqueued
+event:session.execution.started
+event:session.instructions.updated
+event:session.inbox.delivered
+session.context
+session.title
+event:session.usage.updated
+event:session.renamed
+event:session.step.started
+event:session.step.first-token
+event:session.text.started
+event:session.text.delta
+event:session.text.ended
+event:session.step.streamed
+event:session.step.ended
+event:session.usage.updated
+event:session.execution.succeeded
+event:session.viewed

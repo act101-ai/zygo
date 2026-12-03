@@ -1,12 +1,19 @@
 {
-  "input": {
-    "tool": "grep",
-    "sessionID": "ses_placeholder0001",
-    "callID": "toolu_ocs_01_grep"
+  "tool": "grep",
+  "info": {
+    "name": "grep",
+    "options": {
+      "codemode": false
+    },
+    "description": "Search file contents using ripgrep's regular expression syntax or literal text matching. Use it to locate specific code, symbols, or text patterns, and narrow searches with `path` or `include`. Returns matching file paths, line numbers, and line previews.",
+    "id": "grep"
   },
-  "output": {
-    "args": {
-      "pattern": "tracer"
-    }
+  "codemode": false,
+  "sessionID": "ses_placeholder0001",
+  "agent": "build",
+  "messageID": "msg_237438f3f001qkFs9yWC2vmbn3",
+  "id": "toolu_ocs_01_grep",
+  "input": {
+    "pattern": "tracer"
   }
 }

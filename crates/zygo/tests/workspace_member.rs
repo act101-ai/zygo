@@ -456,12 +456,28 @@ fn au9_an_opencode_hand_start_gets_the_member_plugin() {
     assert!(!out.join("session-arg.json").exists());
     let e = stub_env(&out);
     assert_eq!((e["ZYGO_WORKSPACE"].as_str(), e["ZYGO_PANE"].as_str()), (Some(WS_ID), Some(key.as_str())));
-    let plugin = json_file(&out.join("ocdir.json"))["plugins/zygo.js"].as_str().unwrap().to_string();
+    let plugin = json_file(&out.join("ocdir.json"))["plugins/zygo/index.js"].as_str().unwrap().to_string();
     assert!(plugin.contains("process.env.ZYGO_WORKSPACE"));
     assert_eq!(view(&out)["workspace"]["member"], json!({"ws_id": WS_ID, "pane": key}));
     let m = member(&h, &key).unwrap();
     assert_eq!((m.launch.kind, m.state, m.agent_session.clone()), ("opencode".parse::<Agent>().unwrap(), MemberState::Ended, None));
     assert_eq!(m.zygo_session.as_deref(), e["ZYGO_SESSION"].as_str());
+}
+
+#[test]
+#[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
+fn pane_line_is_not_printed_for_a_hand_start() {
+    // WS§13 item 4: a hand-started member has no step 8 (W§8.2)
+    let Some(h) = Harness::new() else { return };
+    let pane = split_in_workspace(&h, &mut |_| {});
+    let (out, env) = h.stub("opencode".parse::<Agent>().unwrap(), "o");
+    let o = Guarded::spawn(hand(&h, &pane, &["opencode"], &pairs(&env))).output("hand start");
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    let key = pane_key(&h, &pane);
+    let e = stub_env(&out);
+    assert_eq!((e["ZYGO_WORKSPACE"].as_str(), e["ZYGO_PANE"].as_str()), (Some(WS_ID), Some(key.as_str()))); // a member
+    assert_eq!(member(&h, &key).unwrap().state, MemberState::Ended);
+    assert!(!text(&o.stderr).contains("this pane is now a shell"), "{}", text(&o.stderr));
 }
 
 #[test]
@@ -607,12 +623,14 @@ fn a_hand_start_whose_agent_sends_no_member_events_is_saved_with_events_off() {
     let Some(h) = Harness::new() else { return };
     workspace_session(&h, Some(KEY2), Some(WS_ID));
     up_state(&h, &[], &mut |_| {});
-    let cases: [(Agent, &[&str], &[&str]); 3] = [
-        ("opencode".parse::<Agent>().unwrap(), &["opencode", "--", "attach", "http://127.0.0.1:1"], &[]),
-        ("opencode".parse::<Agent>().unwrap(), &["opencode", "--", "run", "--attach", "http://127.0.0.1:1"], &[]),
-        ("claude-code".parse::<Agent>().unwrap(), &["claude", "--", "--bare"], &["--bare"]),
+    // An OpenCode member sends its member events through the V2 plugin in each mode, so it is not saved with
+    // events_off (V§6.3.5).
+    let cases: [(Agent, &[&str], &[&str], bool); 3] = [
+        ("opencode".parse::<Agent>().unwrap(), &["opencode", "--", "attach", "http://127.0.0.1:1"], &[], false),
+        ("opencode".parse::<Agent>().unwrap(), &["opencode", "--", "run", "--attach", "http://127.0.0.1:1"], &[], false),
+        ("claude-code".parse::<Agent>().unwrap(), &["claude", "--", "--bare"], &["--bare"], true),
     ];
-    for (i, (kind, args, want_args)) in cases.into_iter().enumerate() {
+    for (i, (kind, args, want_args, want_off)) in cases.into_iter().enumerate() {
         let pane = split(&h, "=zygo-app:", "cat");
         let (_out, env) = h.stub(kind, &format!("e{i}"));
         let o = Guarded::spawn(hand(&h, &pane, args, &pairs(&env))).output("hand start");
@@ -620,8 +638,10 @@ fn a_hand_start_whose_agent_sends_no_member_events_is_saved_with_events_off() {
         let key = pane_key(&h, &pane);
         let m = member(&h, &key).unwrap();
         let want: Vec<String> = want_args.iter().map(|a| a.to_string()).collect();
-        assert_eq!((m.launch.kind, m.launch.events_off, m.launch.args.clone()), (kind, true, want), "{args:?}");
-        assert_eq!(raw_member(&h, &key)["launch"]["events_off"], json!(true), "{args:?}");
+        assert_eq!((m.launch.kind, m.launch.events_off, m.launch.args.clone()), (kind, want_off, want), "{args:?}");
+        // The field is absent when false (`state.rs`, `skip_serializing_if`).
+        let raw = if want_off { json!(true) } else { Value::Null };
+        assert_eq!(raw_member(&h, &key)["launch"]["events_off"], raw, "{args:?}");
     }
 }
 
@@ -1919,9 +1939,49 @@ fn member_name_after_a_not_saved_line_prints_only_that_line() {
     let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
     let o = Guarded::spawn(hand(&h, &pane, &["claude", "--name", "elena"], &pairs(&env))).output("hand start");
     assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
-    assert_eq!(text(&o.stderr), format!("{NOT_SAVED}no workspace state for {WS_ID}\n"));
+    // E§5.1 (D-a): then the direct start; the folder is in no git repository, so `--name` stops it (E§8).
+    assert_eq!(text(&o.stderr), format!("{NOT_SAVED}no workspace state for {WS_ID}\n{NAME_NEEDS_REPO}"));
     assert!(!out.join("argv.json").exists());
     assert!(!h.store(WS_ID).dir().exists());
+}
+
+#[test] // E§11 step 5: a hand start in a pane of the workspace is a pane member as before: no direct start, no line
+#[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
+fn enlist_pane_member_start_is_as_before() {
+    let Some(h) = Harness::new() else { return };
+    let first = workspace_session(&h, Some(KEY), Some(WS_ID));
+    up_state(&h, &[], &mut |_| {});
+    let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
+    let o = Guarded::spawn(hand(&h, &first, &["claude"], &pairs(&env))).output("hand start");
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert!(!text(&o.stderr).contains("workspace"), "{}", text(&o.stderr));
+    let e = stub_env(&out);
+    assert_eq!((e["ZYGO_WORKSPACE"].as_str(), e["ZYGO_PANE"].as_str()), (Some(WS_ID), Some(KEY)));
+    let m = &view(&out)["workspace"]["member"];
+    assert_eq!((m["pane"].as_str(), m.get("direct")), (Some(KEY), None), "{m}");
+    // The pre-assigned session id of a pane member (W§8.3).
+    assert!(json_file(&out.join("session-arg.json"))["id"].is_string());
+    let ws = h.store(WS_ID).read().unwrap().unwrap();
+    assert_eq!(ws.members.keys().collect::<Vec<_>>(), [KEY]);
+    assert!(!ws.members[KEY].direct);
+}
+
+#[test] // E§11 step 5: a refused hand start is refused as before: exit 1, its line only, no direct start
+#[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
+fn enlist_refused_hand_start_is_as_before() {
+    let Some(h) = Harness::new() else { return };
+    let first = workspace_session(&h, Some(KEY), Some(WS_ID));
+    up_state(&h, &[(KEY, record("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("abc"), Some(OLD_ZS)))], &mut |_| {});
+    let before = state_bytes(&h);
+    let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
+    let o = Guarded::spawn(hand(&h, &first, &["claude"], &pairs(&env))).output("hand start");
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(
+        text(&o.stderr),
+        format!("zygo: pane {KEY} holds resumable session abc; to resume it: env -u CLAUDE_CONFIG_DIR zygo claude -- --resume='abc'; or run zygo ws forget-pane {KEY}\n")
+    );
+    assert!(!out.join("argv.json").exists());
+    assert_eq!(state_bytes(&h), before);
 }
 
 #[test] // M§6, E§8: `--name` outside a pane of a workspace and outside a git repository exits 1 with one line and starts nothing

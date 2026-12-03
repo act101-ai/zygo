@@ -1,0 +1,1 @@
+timestamp=2026-12-02T15:07:42.283Z level=INFO run=d7a57c55 message="update check skipped" reason=policy-disabled role=cli

@@ -54,7 +54,6 @@ fn name_lists_are_the_au64_lists() {
             "DISABLE_LOGIN_COMMAND",
             "DISABLE_LOGOUT_COMMAND",
             "OPENCODE_CONFIG_CONTENT",
-            "OPENCODE_CONFIG_DIR",
         ][..]
     );
 }

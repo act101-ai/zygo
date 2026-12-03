@@ -1,4 +1,5 @@
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::SystemTime;
 use zygo_core::exit::ExitCode;
@@ -21,12 +22,14 @@ pub mod guards;
 pub mod help;
 pub mod hook;
 pub mod keys;
+pub mod lead_edit;
 pub mod loadout;
 pub mod ls;
 pub mod mail;
 pub mod marketplace;
 pub mod mcp;
 pub mod member;
+pub mod plan;
 pub mod plugin;
 pub mod plugins;
 pub mod profile;
@@ -285,6 +288,8 @@ enum Cmd {
         #[command(subcommand)]
         sub: Option<WorkCmd>,
     },
+    /// The plan lines and the lead's report: [report <text>|clear]
+    Plan(VerbArgs),
     /// Usage and savings
     Usage {
         #[arg(long)]
@@ -293,6 +298,8 @@ enum Cmd {
         since: Option<String>,
         #[arg(long)]
         sync: bool,
+        #[arg(long)]
+        modules: bool,
     },
     /// Plugin marketplaces
     Marketplace {
@@ -338,7 +345,7 @@ enum Cmd {
     Units(VerbArgs),
     /// The compact MCP tool: on|off
     CompactTool(VerbArgs),
-    /// Status line style: [compact|verbose]
+    /// Status line settings
     Statusline(VerbArgs),
     /// Start or restore the workspace of this repository
     Up(up::UpArgs),
@@ -363,6 +370,11 @@ enum Cmd {
     Ws(ws::WsArgs),
     /// Workspace mail: send, read, ls, watch, sync
     Mail(mail::MailArgs),
+    /// The lead edit count: type /zygo:lead-edit reset in the session
+    LeadEdit {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Internal: MCP server started by the agents
     Mcp {
         #[arg(long)]
@@ -496,11 +508,11 @@ fn verb_tokens(raw: Vec<String>) -> (bool, Vec<String>) {
     (save, args)
 }
 
-/// Runs a verb: `args` are the raw tokens after the verb, split by `verb_tokens` (not for `decision`).
+/// Runs a verb: `args` are the raw tokens after the verb, split by `verb_tokens` unless the verb has `raw_args`.
 fn run_verb(name: &str, raw: Vec<String>, slash: bool) -> anyhow::Result<String> {
     let verb = VERBS.iter().find(|v| v.spec.name == name).ok_or_else(|| anyhow::anyhow!("unknown verb `{name}`; try help"))?;
-    // D§10.1: the `decision` reply carries `<args>` as given, so its tokens are not split.
-    let (save, args) = if name == "decision" { (false, raw) } else { verb_tokens(raw) };
+    // FM§6.7: a verb with `raw_args` (`decision`, D§10.1) gets its tokens as given, with no `--save` parse.
+    let (save, args) = if verb.spec.raw_args { (false, raw) } else { verb_tokens(raw) };
     let ctx = VerbCtx { slash, save, session_dir: SessionDir::from_env(), paths: Paths::from_env() };
     (verb.handler)(&ctx, &args)
 }
@@ -509,22 +521,47 @@ fn slash(verb: &str, args: &str) -> anyhow::Result<String> {
     run_verb(verb, args.split_whitespace().map(str::to_owned).collect(), true)
 }
 
-/// The update check before an agent launch (auto-update design), with the process's own environment, binary and
-/// terminal. `rest` holds the arguments passed to the agent. `Some(code)`: exit with `code` and do not launch.
-/// A user config that does not load gives no check: the launch reports the error.
-fn start_check(rest: &[String]) -> Option<i32> {
-    let env = |k: &str| std::env::var_os(k);
+/// The process's terminal (`ZYGO_TEST_ASSUME_TTY=1` counts it as a terminal under `test-hooks`): the update check and
+/// the approval question (PS§6.11) read its state.
+pub(crate) fn terminal() -> update::Terminal {
     #[cfg(feature = "test-hooks")]
-    let assume_tty = env("ZYGO_TEST_ASSUME_TTY").is_some_and(|v| v == "1");
+    let assume_tty = std::env::var_os("ZYGO_TEST_ASSUME_TTY").is_some_and(|v| v == "1");
     #[cfg(not(feature = "test-hooks"))]
     let assume_tty = false;
-    let mut io = update::Terminal::new(assume_tty);
+    update::Terminal::new(assume_tty)
+}
+
+/// PS§6.11: a launch of the client `spec` asks the approval question only when stdin and stderr are a terminal
+/// (`tty`), `args` do not put the client in print mode ([`ClientSpec::is_print`]: Claude Code `-p`/`--print`,
+/// OpenCode `run`), and neither `ZYGO_SESSION` nor `ZYGO_WORKSPACE` is set (any value, an empty one too).
+pub fn interactive_launch(spec: &ClientSpec, args: &[String], env: &dyn Fn(&str) -> Option<OsString>, tty: bool) -> bool {
+    tty && !spec.is_print(args) && env("ZYGO_SESSION").is_none() && env("ZYGO_WORKSPACE").is_none()
+}
+
+/// PS§6.11: the approval callback of a launch; `None` for a launch that is not interactive, and then `io` is not
+/// called (no stream is made, no byte is read or written).
+pub fn approval_callback(
+    spec: &ClientSpec,
+    args: &[String],
+    env: &dyn Fn(&str) -> Option<OsString>,
+    tty: bool,
+    paths: Paths,
+    io: impl FnOnce() -> plugins::AnswerIo,
+) -> Option<zygo_launch::ApprovalCallback> {
+    interactive_launch(spec, args, env, tty).then(|| client::launch_callback(paths, io()))
+}
+
+/// The update check before an agent launch (auto-update design), with the process's own environment, binary and
+/// terminal. `rest` holds the arguments passed to the agent `spec`. `Some(code)`: exit with `code` and do not launch.
+/// A user config that does not load gives no check: the launch reports the error.
+fn start_check(spec: &ClientSpec, rest: &[String]) -> Option<i32> {
+    let env = |k: &str| std::env::var_os(k);
+    let mut io = terminal();
     let paths = Paths::from_env();
     // `[update]` comes from user config only: no repository and no team layer.
     let cfg = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }).ok()?.config;
     let exe = std::env::current_exe().and_then(std::fs::canonicalize).ok()?;
-    let args: Vec<std::ffi::OsString> = rest.iter().map(std::ffi::OsString::from).collect();
-    match update::start_check(&paths, &cfg, &args, &env, &exe, &mut io) {
+    match update::start_check(&paths, &cfg, spec, rest, &env, &exe, &mut io) {
         update::StartOutcome::Continue => None,
         update::StartOutcome::Exit { code } => Some(code),
     }
@@ -546,10 +583,11 @@ fn verb_gate(c: &Cmd) -> Option<i32> {
 }
 
 /// The commands that run no results sweep and no mail sweep at their start: hooks and `zygo mcp` (time-bounded; C6),
-/// `zygo ws` (AU71) and the sync child `zygo mail sync --background` (AU71; mail sync design S§17 row `cmd/mod.rs`).
+/// `zygo ws` (AU71), the sync child `zygo mail sync --background` (AU71; mail sync design S§17 row `cmd/mod.rs`) and
+/// the refused shell form `zygo lead-edit` (L§6.11: its handler refuses it, and it changes no file).
 fn skips_sweep(c: &Cmd) -> bool {
     match c {
-        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) => true,
+        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) | Cmd::LeadEdit { .. } => true,
         Cmd::Mail(mail::MailArgs { sub: Some(mail::MailCmd::Sync(s)) }) => s.background,
         _ => false,
     }
@@ -558,8 +596,10 @@ fn skips_sweep(c: &Cmd) -> bool {
 /// Entry point of the binary; returns the process exit code.
 pub fn run() -> i32 {
     set_slash_dispatch(slash);
-    let cli = match cli_command().try_get_matches().and_then(|m| Cli::from_arg_matches(&m).map_err(|e| e.format(&mut cli_command()))) {
-        Ok(cli) => cli,
+    let parsed =
+        cli_command().try_get_matches().and_then(|m| Cli::from_arg_matches(&m).map(|cli| (cli, m)).map_err(|e| e.format(&mut cli_command())));
+    let (cli, matches) = match parsed {
+        Ok(parsed) => parsed,
         Err(e) => {
             use clap::error::ErrorKind;
             let is_hook = std::env::args_os().nth(1).is_some_and(|a| a == "hook");
@@ -576,8 +616,8 @@ pub fn run() -> i32 {
         return code;
     }
     // §10.1 and its N71 note: results of ended sessions are swept at the next `zygo` command, except hooks,
-    // `zygo mcp` (time-bounded; C6), `zygo ws` and `zygo mail sync --background` (AU71; mail sync design S§17).
-    // I/O errors are ignored; the mail sweep (M§5) runs under the same rule.
+    // `zygo mcp` (time-bounded; C6), `zygo ws`, `zygo mail sync --background` (AU71; mail sync design S§17) and the
+    // refused `zygo lead-edit` (L§6.11). I/O errors are ignored; the mail sweep (M§5) runs under the same rule.
     if !skips_sweep(&cli.command) {
         let p = Paths::from_env();
         zygo_results::sweep(&p.cache_dir, &p.workspace_cache_dir(), SystemTime::now());
@@ -591,9 +631,13 @@ pub fn run() -> i32 {
         Cmd::Mail(a) => return mail::run(a),
         c => c,
     };
-    let verb = match &command {
-        Cmd::Claude(l) => return start_check(&l.rest).unwrap_or_else(|| client::claude_code::run(l)),
-        Cmd::Opencode(a) => return start_check(&a.rest).unwrap_or_else(|| client::opencode::run(a)),
+    // FM§6.7: an arm only for a command that is not a verb and for the verbs with a shell path of their own (`down`,
+    // `ls`, `decision`; `mail` above). Each other verb is found by the name of the parsed subcommand; the shell form
+    // of `lead-edit` is refused in its handler (L§6.11), with no sweep before it (`skips_sweep`). A new command that
+    // is not a verb needs an arm here: the test `verb_table` names each one that has none.
+    match &command {
+        Cmd::Claude(l) => return start_check(client::claude_code::this_client().spec(), &l.rest).unwrap_or_else(|| client::claude_code::run(l)),
+        Cmd::Opencode(a) => return start_check(client::opencode::this_client().spec(), &a.rest).unwrap_or_else(|| client::opencode::run(a)),
         Cmd::Serve { .. } => return serve::run(),
         Cmd::Doctor => return doctor::run(),
         Cmd::Plugin { sub: PluginCmd::Check { dir } } => return plugin::run(dir),
@@ -608,24 +652,9 @@ pub fn run() -> i32 {
         Cmd::Attach(a) => return attach::run(a),
         Cmd::Loadout(a) => return loadout::run(a),
         Cmd::Decision { args } => return decision::run(args),
-        Cmd::Ws(_) => unreachable!("taken above"),
-        Cmd::Mail(_) => unreachable!("taken above"),
-        Cmd::Workspace(_) => "workspace",
-        Cmd::Status => "status",
-        Cmd::Compact { .. } => "compact",
-        Cmd::Profile { .. } => "profile",
-        Cmd::Work { .. } => "work",
-        Cmd::Usage { .. } => "usage",
-        Cmd::Marketplace { .. } => "marketplace",
-        Cmd::Plugins { .. } => "plugins",
-        Cmd::Help { .. } => "help",
-        Cmd::Results(_) => "results",
-        Cmd::Redaction(_) => "redaction",
-        Cmd::Guards(_) => "guards",
-        Cmd::Units(_) => "units",
-        Cmd::CompactTool(_) => "compact-tool",
-        Cmd::Statusline(_) => "statusline",
-    };
+        _ => {}
+    }
+    let verb = matches.subcommand_name().expect("clap requires a subcommand");
     let raw: Vec<String> = std::env::args().skip(2).collect();
     finish(run_verb(verb, raw, false))
 }

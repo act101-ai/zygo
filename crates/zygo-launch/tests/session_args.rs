@@ -34,3 +34,16 @@ fn opencode_session_args_go_after_run_else_first() {
         assert_eq!(resume_argv(&oc, &s(a), "ses_1"), (s(want), at.clone()), "{a:?}");
     }
 }
+
+#[test] // V§6.3.4: the resume token goes right after `run` and `mini`, else first
+fn oc2_cli_resume_goes_after_run_and_mini_else_first() {
+    let oc = OpenCode::new(PathBuf::new());
+    let cases: &[(&[&str], &[&str], std::ops::Range<usize>)] = &[
+        (&["mini", "x"], &["mini", "--session=ses_1", "x"], 1..2),
+        (&["-c", "mini"], &["-c", "mini", "--session=ses_1"], 2..3),
+        (&["./mini"], &["--session=ses_1", "./mini"], 0..1),
+    ];
+    for (a, want, at) in cases {
+        assert_eq!(resume_argv(&oc, &s(a), "ses_1"), (s(want), at.clone()), "{a:?}");
+    }
+}

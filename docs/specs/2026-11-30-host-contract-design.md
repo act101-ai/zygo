@@ -27,7 +27,7 @@ This spec gives the one contract and the one registry that the other Phase 5 spe
 ## 2. Goals
 
 - **HC-G1** One registry lists each module and each contribution of each module. A person reads one folder to learn what a feature owns.
-- **HC-G2** The host owns the gates, the order, the deadlines and the refusal of two entries of one name. A tool, a sentence, a segment, a guard and a check have no gate code of their own; a hook handler and a verb keep theirs (HC§6.3).
+- **HC-G2** The host owns the gates, the order, the deadlines and the refusal of two entries of one name. A tool, a sentence, a segment, a guard and a check have no gate code of their own; a hook handler and a verb keep theirs (HC§6.3). (2026-12-02, FM-D18: the four functions that make the tools of today keep their own checks behind the host gate, except the two closure rows of HC§6.3.)
 - **HC-G3** The client registries of Phase 4 and the module registry have one shape (P5-25).
 - **HC-G4** A new module is: one descriptor file, and one row in a behavior table for each contribution. The compiler and the checks list each missing piece (as K-G2 does for a client).
 - **HC-G5** A migration of a seam to the registry changes nothing for the user. A fixture that exists before the migration proves it (P5-29).
@@ -113,7 +113,7 @@ A test in the crate of the table calls `table_faults` (HC§6.7) with the declare
 #[derive(Clone, Copy)]
 pub struct Module(Kind);            // PartialEq and Eq written by hand; Kind is private
 
-modules! { Base, Results, WorkUnits, CompactTool, WorkspaceTool, Mail }
+modules! { Base, Results, WorkUnits, CompactTool, WorkspaceTool, Mail, Statusline, Plan, Workspace, LeadEdit }
 
 impl Module {
     pub const COUNT: usize;
@@ -133,20 +133,25 @@ pub struct ModuleSpec {
     pub id: &'static str,
     pub toggle: Toggle,
     pub gate: Gate,
-    pub tools: &'static [Decl],
+    pub tools: &'static [ToolDecl],
     pub hooks: &'static [HookDecl],
-    pub verbs: &'static [Decl],
-    pub segments: &'static [Decl],
-    pub sentences: &'static [Decl],
+    pub verbs: &'static [VerbDecl],
+    pub segments: &'static [SegDecl],   // status line design SL§6.1 (P5-1)
+    pub sentences: &'static [SentenceDecl],
     pub doctor_checks: &'static [Decl],
     pub config_checks: &'static [Decl],
-    pub guards: &'static [Decl],
+    pub guards: &'static [GuardDecl],
     pub metrics: &'static [MetricDecl],
 }
 
-pub struct Decl { pub name: &'static str, pub gate: Gate }
-pub struct HookDecl { pub name: &'static str, pub gate: Gate, pub reads_stdin: bool, pub deadline: Option<Duration> }
+pub struct Decl { pub name: &'static str, pub gate: Gate }   // the doctor checks and the config checks
+pub struct HookDecl { pub name: &'static str, pub gate: Gate, pub reads_stdin: bool, pub deadline: Option<Duration>, pub capability: &'static str }
                                     // the gate of a hook applies at a listing only (HC§6.3)
+pub struct ToolDecl { pub name: &'static str, pub gate: Gate, pub before: Option<HookCall>, pub listed: &'static str }
+pub struct HookCall { pub hook: &'static str, pub event: &'static str }
+pub struct VerbDecl { pub name: &'static str, pub gate: Gate, pub capability: &'static str }
+pub struct SentenceDecl { pub name: &'static str, pub gate: Gate, pub capability: &'static str }
+pub struct GuardDecl { pub name: &'static str, pub gate: Gate, pub capability: &'static str }
 pub struct MetricDecl { pub name: &'static str, pub label: &'static str, pub unit: Unit }
 pub enum Unit { Count, Tokens, Usd }
 
@@ -171,8 +176,10 @@ pub struct ToggleKey {
 pub enum ViewUse { No, Replaces, Both }
 
 /// The tool names that code outside `crates/zygo-mcp/src/tools/` must name (HC§6.11).
-pub mod tools { pub const COMPACT: &str; pub const WORK_BEGIN: &str; pub const WORK_VERDICT: &str; }
+pub mod tools { pub const SERVER: &str; pub const COMPACT: &str; pub const WORK_BEGIN: &str; pub const WORK_VERDICT: &str; pub const PLAN_STATUS: &str; }
 ```
+
+2026-12-02 (FM-32; FM§12 row HC§6.2; FM§6.2, FM§6.7, FM§6.8, FM§6.10, FM§6.14; built by FM-3, FM-31, HC-8, SL-12): rule 1 is applied. `ToolDecl`, `VerbDecl`, `SentenceDecl` and `GuardDecl` take the place of `Decl` for their kinds; `Decl` stays for the doctor checks and the config checks. `HookDecl`, `VerbDecl`, `SentenceDecl`, `GuardDecl` and `SegDecl` (SL§6.1) have `capability`: the id of the capability that grades the client support of the contribution (FM§6.14). `ToolDecl.before` is the tool-bound hook call and `ToolDecl.listed` the criterion that grades the listing (FM§6.2). `module::tools` also holds `SERVER` (`"zygo"`, the name of zygo's MCP server, FM§6.5) and `PLAN_STATUS` (SL-D11, FM-D2). (`crates/zygo-core/src/module/mod.rs:297-403`, `:534-545`.)
 
 Rules:
 
@@ -187,8 +194,14 @@ Rules:
    | `compact_tool` | key `compact_tool` | true | yes | `Replaces` | no |
    | `workspace_tool` | key `workspace_tool` | false | no | `No` | no |
    | `mail` | key `mail` | true | no | `Both` | no |
+   | `statusline` | `Always` | | | | |
+   | `plan` | `Always` | | | | |
+   | `workspace` | `Always` | | | | |
+   | `lead_edit` | `Always` | | | | |
 
    The id of a module with a key is its key (HC-D7). `base` owns each contribution that no toggle turns off. The feature module spec can divide `base` into more `Always` modules; the contract does not change for that.
+
+   2026-12-02 (FM-32; FM§6.1, FM-D1; built by FM-23 to FM-26, checked by FM-30): `base` is divided. `Module::ALL` holds ten modules in this order: `base`, `results`, `work_units`, `compact_tool`, `workspace_tool`, `mail`, `statusline`, `plan`, `workspace`, `lead_edit`. The four new modules are `Always`; no key, default or flag changes. Rule 4 is the state when P5-15 was done; the contributions of each module are now those of the table of FM§6.1.
 3. `features.redaction.secrets` and `features.redaction.content` are not module toggles. They gate a proxy stage, and a proxy stage is a closed registry (HC§6.8). They stay as they are.
 4. What the descriptors declare when P5-15 is done: the toggles of rule 2, and the tools, hooks and verbs of this table. The other slices are empty until the row of their kind fills them.
 
@@ -245,13 +258,14 @@ Where the host applies the gate:
 | MCP tool | `listed`, when the MCP server starts | the tool list of the listing; a tool that is not listed is unknown, as today |
 | Hook handler | `listed`, when the launcher writes the wiring | **not gated by the host.** The handler keeps its own checks. |
 | Verb | **not gated.** Each verb is listed and can be called. | not gated |
-| Sentence, segment, guard, doctor check, config check | `active` | `active` |
+| Sentence, segment, guard, doctor check, config check | `active` | `active`, except `zygo hook statusline`, which applies no segment gate (SL§6.1, SL-D2) |
 | Metric | not gated: the report shows each module | not gated |
 
 - **A verb is not gated**, because a verb is the way a person turns a module on again (`results on`, `units on`, `compact-tool on`), and a shell verb has no session. A verb is in the descriptor of its module to show the owner.
 - **A hook call is not gated by the host**, because two handlers do work before their toggle check, and that work must stay (HC-C1): `trim` gives the mechanics text after a compaction before it reads `results` (`take_flag`, `crates/zygo-hooks/src/trim.rs:243-253`), and `work --event verdict` refuses a subagent before it reads `work_units` (`crates/zygo-work/src/hooks.rs:182-189`). Each handler keeps its read of its toggle (`units_on`, `crates/zygo-work/src/hooks.rs:547-555`; `crates/zygo-hooks/src/trim.rs:333`). P5-16 can move a check to the host only where the no-change set proves an equal result.
 - **A row that moves a gate** from the code of a tool, a sentence, a segment, a guard or a check to its declaration proves the equal result with the no-change set.
 - After the gate, the code of a contribution can still give no entry for a cause that is not a gate: `workspace_down` gives no tool when the path of the binary cannot be read (`crates/zygo-mcp/src/tools/workspace_down.rs:38-51`). The row type of a behavior table permits this.
+- 2026-12-02 (FM-32; FM§12 row HC-G2, HC§6.3; FM-D18, FM§6.4; built by FM-5, with D64 a of SL-12): the functions that make the tools of today keep their own checks. `results::tools` and `work::tools` give no tool with no session folder (`crates/zygo-mcp/src/tools/results.rs:51-52`, `work.rs:19-20`); `workspace_down::tools` reads `features.workspace_tool`, the session folder and the view (`workspace_down.rs:38-48`); `mail::gate` reads `features.mail` and the view value `mail` (`mail.rs:97-106`). Tests of the no-change set call these functions with no host and want an empty list. The two closures of `build_with` keep the toggle rule alone: the closure `results` (for the row whose owner module is `results`) and the closure `work` (for the row that holds `work_begin`) are called when the toggle of the module in the config is on, and no `Need` is applied (`build_from`, `crates/zygo-mcp/src/tools/mod.rs:44-116`). For `workspace_down` and the mail tools the host gate runs first, and a tool is listed only when both the gate and its function give it. For the two closure rows (`result_*`, `work_begin`, `work_verdict`), only the config toggle applies (D64 a): no host gate.
 
 The one owner of a toggle value in the host is `Toggles`:
 
@@ -295,7 +309,7 @@ The host owns the order. A declaration has no rank. For each seam where the orde
 | Session-text sentences | the order of the mechanics text | `zygo_core::module::order::SENTENCES` |
 | Guards | the order of the chain and of the reply texts | `zygo_core::module::order::GUARDS` |
 | Doctor checks, config checks | the order of the output lines | `zygo_core::module::order::DOCTOR`, `::CONFIG` |
-| HUD segments | the default place and the drop rank | the status line spec decides the form (P5-1, P5-3) |
+| HUD segments | the default place and the drop rank | the four order lists `zygo_core::module::order::LINE_1`, `::LINE_1_DROPS`, `::LINE_2`, `::LINE_2_DROPS` of SL§6.1, with the test of SL§6.1 (`order::segment_faults`) in place of the general test (P5-1) |
 | Hook chain of one client event | the order of the calls for one event | the client adapter of each client (`crates/zygo-launch/src/client/<client>/`), because the events are the client's |
 | Hook table | none: the lookup is by name | no list |
 
@@ -401,7 +415,7 @@ scope: <the scope line of zygo usage>
 ```
 
 - The modules are in the order of `Module::ALL`; the tools in the order of `order::TOOLS`; the metrics in declaration order.
-- A tool with no row prints `<tool>: 0 calls`. A module with no tool, no sentence and no metric prints its id line and `  no data`.
+- A tool with no row prints `<tool>: 0 calls`. A module with no tool, no sentence and no metric is not printed (FM-D17); after P5-28 these are `statusline`, `workspace` and `lead_edit`. *(2026-12-02, FM-32; FM§12 row HC§6.9, built by HC-13: `modules_text`, `crates/zygo/src/cmd/usage.rs:238-249`.)*
 - The context line is absent when its value is 0.
 - A `Tokens` value is an integer. A `Usd` value has the three forms of `zygo usage`: `≈$` with 4 decimals, the same with `(<n> requests had no price)`, and `unknown (config does not load)` (`crates/zygo/src/cmd/usage.rs:91-112`). A `Count` value is an integer.
 - A stored row whose `module` or `tool` is not in the registry of this binary is counted under a last block `other:` with the line `  <n> calls of names that this zygo does not know`. A stored name is never printed.
@@ -447,9 +461,11 @@ That is 9 kinds for each client. Each kind sets a key to the same value in the c
 | Doctor, config check | `crates/zygo/tests/usage_doctor.rs`, `definition_doctor.rs`, `definition_surfaces.rs`; `crates/zygo-config/tests/config_layers.rs` |
 | Usage report | `crates/zygo/tests/usage_doctor.rs`; `crates/zygo-usage/tests/savings.rs`, `report_snapshot.rs` |
 
+2026-12-02 (FM-32; FM§12 row HC§6.10; FM§6.13): the set also holds these tests, which exist and compare exact values: `crates/zygo-work/tests/guards.rs` and `policy.rs` (P5-21, FM-17); `crates/zygo-config/tests/config_layers.rs`, `profile.rs` and `loadout_gate.rs` (P5-19, P5-20; FM-1, FM-2, FM-15, FM-16); `crates/zygo-hooks/tests/shaping.rs` (P5-23, FM-19); `crates/zygo-proxy/tests/passthrough.rs` (P5-24, FM-20).
+
 **The OpenCode wiring.** P5-35 writes the OpenCode plugin again as a V2 plugin, and P5-16 builds on P5-35. The golden of the generated OpenCode plugin text is thus made by the P5-35 row, when the V2 plugin is done, and before P5-16 starts. It is `crates/zygo-launch/tests/fixtures/opencode/plugin-v2.golden`.
 
-**The rule for a migration row.** A row that migrates a seam (P5-12, P5-13, P5-16 to P5-21, P5-28) changes no golden file, no expected value and no test function of the no-change set. It can change, in a test file of the set, only the code that builds the input of a test, when a signature that the test calls changes: the `McpCtx` literal and the `build_with` call (`crates/zygo-mcp/tests/mcp_server.rs:291-294`, `:341`; `mail_tools.rs:75`; `readbacks.rs:236`). The per-node test-edit check (`scripts/check-test-edits.sh`) finds a changed literal and a removed test; the "Test logic edits" list of such a node holds no entry for a file of the set. A change that a later spec decides for the user (for example the removal of the verbose style, P5-2) is made by its own row, which names the changed file of the set.
+**The rule for a migration row.** A row that migrates a seam (P5-12, P5-13, P5-16 to P5-21, P5-28) changes no golden file, no expected value and no test function of the no-change set. It can change, in a test file of the set, only the code that builds the input of a test, when a signature that the test calls changes: the `McpCtx` literal and the `build_with` call (`crates/zygo-mcp/tests/mcp_server.rs:291-294`, `:341`; `mail_tools.rs:75`; `readbacks.rs:236`). The per-node test-edit check (`scripts/check-test-edits.sh`) finds a changed literal and a removed test; the "Test logic edits" list of such a node holds no entry for a file of the set. A change that a later spec decides for the user (for example the removal of the verbose style, P5-2) is made by its own row, which names the changed file of the set. (2026-12-02, FM§6.13: one more edit is permitted in a test file of the set, in the P5-26 row only (FM-22): the construction of the multiplexer, `Tmux::new(…)` → `mux::open(…)`, and the type name `Mux`.)
 
 ### 6.11 The boundary check (P5-29) **(author)**
 
@@ -467,16 +483,20 @@ The check follows K§6.1.4: the compiler first, then one scanner test.
 
 When the check is built (after P5-15), the tree has literals that equal a registered name outside the allowed folders. The row closes each one in one of two ways:
 
-- **An exception entry**, when the literal is not the tool. The value `compact` is also a verb name, a launch option name, a status line style and a proxy route segment. The eleven sites, each with the reason of its entry:
+- **An exception entry**, when the literal is not the tool. The value `compact` is also a verb name, a launch option name, a status line style and a proxy route segment. The eleven sites (ten since 2026-12-01, see the note below), each with the reason of its entry:
 
   | Site | Reason |
   |---|---|
-  | `crates/zygo-core/src/verbs.rs:23`, `crates/zygo/src/cmd/mod.rs:615`, `crates/zygo/src/cmd/help.rs:44` | `the verb name` |
+  | `crates/zygo-core/src/verbs.rs:23`, `crates/zygo/src/cmd/mod.rs:615`, ~~`crates/zygo/src/cmd/help.rs:44`~~ (removed) | `the verb name` |
   | `crates/zygo/src/cmd/client/claude_code.rs:151`, `crates/zygo/src/cmd/client/opencode.rs:127` | `the launch option name` |
   | `crates/zygo-proxy/src/client.rs:186`, `:192` | `the proxy route segment` |
   | `crates/zygo-hooks/src/statusline/render.rs:28`, `crates/zygo/src/cmd/statusline.rs:19`, `crates/zygo-config/src/schema.rs:660`, `crates/zygo-core/src/session_view.rs:133` | `the status line style` |
 
   Each entry names the file and the item that holds the literal. The entries are approved with this spec.
+
+  2026-12-01 (FM-12, D44): the help.rs site is gone; ten sites remain.
+
+  2026-12-02 (SL-2, SL-7; D78 b): the list holds six entries. The cmd/mod.rs site and the four status line style sites above are gone (FM-13; SL-2: the styles are removed). SL-7 adds one entry: `crates/zygo/src/cmd/statusline.rs`, item `STYLES`, reason `the removed status line style name`. The first word `compact` or `verbose` of `zygo statusline` gives the line of SL§6.2, so the verb keeps the removed style word as a literal that is not the tool.
 - **A read of the registry**, when the literal is the tool: the proxy match on `compact` (`compact_tool`, `crates/zygo-proxy/src/window.rs:105-107`) and the two matchers of the Claude Code wiring (`crates/zygo-launch/src/client/claude_code/mod.rs:525-526`). Each site names the tool by its constant of `zygo_core::module::tools` (`COMPACT`, `WORK_BEGIN`, `WORK_VERDICT`); the wiring makes the model-visible form from the constant. The no-change set proves that the result is the same. This is the part of P5-13 that the check needs; P5-13 keeps the rest. The Responses parse (`responses_compact_tool`, `crates/zygo-proxy/src/window.rs:116-125`) holds only a part of a name (`__compact`); the scanner does not flag it, and P5-13 decides it.
 
 Output: each violation as `file:line:column` and the literal. The limits of K§6.1.4 ("Not covered") apply: a comparison of ids and a name built from parts are not found; the review gate of the node is the control.
@@ -586,10 +606,10 @@ Each item is a test or a command. All items: `cargo fmt --all --check` passes; `
 
 **P5-15.**
 
-5. `Module::ALL` holds the six modules of HC§6.2 rule 2 in that order; a test compares each id, toggle key, default and flag with the table.
+5. `Module::ALL` holds the six modules of HC§6.2 rule 2 in that order; a test compares each id, toggle key, default and flag with the table. (2026-12-02, FM-32; FM§6.1, built by FM-26, checked by FM-30: after P5-28 `Module::ALL` holds the ten modules of FM§6.1 in that order; `module_ids_toggles_and_flags_match_rule_2`, `crates/zygo-core/tests/module.rs:67`, and `module_all_and_each_row_equal_the_table`, `crates/zygo-core/tests/module_table.rs:299`.)
 6. A test in `zygo-mcp`: for each client and each session kind of HC§6.10, the set of declared tools that the gate function lists, in `order::TOOLS` order, equals the names in the golden of that kind.
 7. A test in `zygo`: the declared hook names equal the names of `TABLE`, and each `reads_stdin` equals the `TABLE` value; the declared verb names equal the names of `VERB_SPECS`, and `order::VERBS` has their order.
-8. A test in `zygo-config`: the toggle keys equal the boolean fields of `Features`; for each key, `features_ok` accepts it exactly when `profile` is true; a `Features::default()` value equals each `default`.
+8. A test in `zygo-config`: the toggle keys equal the boolean fields of `Features`; for each key, `features_ok` accepts it exactly when `profile` is true; a `Features::default()` value equals each `default`. (2026-12-02, FM-32; FM§6.3, built by FM-1: the test is widened: for each key, `Features::default().toggle(key)` is `Some(default)`, `SessionView::default().toggle(key)` is `Some` exactly when `view` is not `No`, and `Overrides::default().set_toggle(key, true)` is true exactly when `session` is true; `module_toggle_by_key_follows_the_registry`, `crates/zygo-config/tests/module_toggles.rs:90`.)
 9. Tests of `Toggles`: each of the three sources alone; view over config; override over view; `ViewUse::No` ignores the view; `ViewUse::Both` needs the config value and the view value; a key with `session: false` ignores the override; no source gives `default`; `Always` gives on; a source that is not reached is not read (a counting closure).
 10. Tests of the gate functions: each `Need` present and absent; `Clients::Fact`; `also` on and off; `WhenSupported` listed with the module off and not active. A test in `zygo-launch`: for the launches of the Claude Code settings goldens, `listed` of each declared hook equals the presence of that hook in the golden.
 11. The uniqueness test of HC§6.2 rule 5 passes, and a planted second `compact` makes it report the name.
@@ -612,7 +632,7 @@ Each item is a test or a command. All items: `cargo fmt --all --check` passes; `
 19. A full open of an old database adds `tool_calls`; `SCHEMA_VERSION` is 1; `open_read_only` opens a database with and without the table.
 20. One `tools/call` of each declared tool through `serve` writes one row with the module id, the tool name and `ok`; a tool failure and an invalid-parameters error write `ok = 0`; an unknown name writes no row; the row holds no argument of the call. A database that cannot be opened inside `HOOK_DB_BOUND` gives the same reply bytes and no row.
 21. `zygo usage` without `--modules` prints the same bytes as before the row (the tests of `crates/zygo/tests/usage_doctor.rs` are not changed).
-22. `zygo usage --modules` on a stored fixture prints the exact text of HC§6.9 (an inline expected text): the modules in `Module::ALL` order, the `0 calls` line, the `other:` block for an unknown name, `no data`, and the scope line for `--session` and `--since`.
+22. `zygo usage --modules` on a stored fixture prints the exact text of HC§6.9 (an inline expected text): the modules in `Module::ALL` order, the `0 calls` line, the `other:` block for an unknown name, no block for a module with no tool, no sentence and no metric (FM-D17), and the scope line for `--session` and `--since`.
 23. The `kept_out` and `spend_avoided` values equal the two figures of `zygo usage` for the same filter, in each of the three spend forms.
 24. With no database, the report prints zero values and makes no file.
 25. `prune` deletes old `tool_calls` rows.
@@ -634,3 +654,7 @@ Each item is a test or a command. All items: `cargo fmt --all --check` passes; `
 ## Change log
 
 - 2026-11-30, after the audit of the first text (14 findings, each confirmed against the code): the host gates no verb and no hook call (HC-D20); the toggle rule keeps the mail rule of today (`ViewUse::Both`) and has `default` as its last step (HC-D9); `Need::Lead` and the `Member` need of `workspace`; the client adapter owns the wiring form; `table_faults` takes three words; the constants of `module::tools`; the metric row gets the rates function; the rows of `tool_calls` for an error reply; the edits that a migration row can make in a test file of the no-change set; the session kinds set a key in the config and in the view.
+- 2026-12-01 (lead): HC§11 item 21 excepts one literal of `crates/zygo/tests/usage_doctor.rs`: the usage text of `zygo usage`, which HC§9 changes (`USAGE` gets `[--modules]`). The row P5-27 (node HC-13) changes that one expected text and no other line of the file.
+- 2026-12-02 (SL-1, P5-1): the three rows of status line design SL§12: HC§6.2 `segments` holds `SegDecl`; HC§6.3 `zygo hook statusline` applies no segment gate; HC§6.4 the HUD segment row names the four order lists of SL§6.1 and their test.
+- 2026-12-02 (SL-7, D78 b): HC§6.11 note: the exception list holds six entries; the new entry is the removed status line style word of `crates/zygo/src/cmd/statusline.rs` (item `STYLES`), which `zygo statusline` refuses with the line of SL§6.2.
+- 2026-12-02 (FM-32; feature modules design FM§12 rows HC§6.2, HC-G2 and HC§6.3, HC§6.9, HC§6.10, HC§11 items 5 and 8): the typed declarations, `capability`, the ten modules and `module::tools::SERVER` (HC§6.2; FM-3, FM-23 to FM-26, FM-31, HC-8); the four tool functions keep their checks behind the host gate, except the two closure rows, which apply the config toggle only (FM-D18, D64 a; FM-5); no block for a module with no tool, sentence or metric (FM-D17; HC-13), also in item 22; the files of FM§6.13 and the one more permitted edit (HC§6.10; FM-22); items 5 and 8 follow FM§6.1 and FM§6.3 (FM-26, FM-30, FM-1).

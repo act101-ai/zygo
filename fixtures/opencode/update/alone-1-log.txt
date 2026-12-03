@@ -1,0 +1,1 @@
+timestamp=2026-12-02T15:07:54.378Z level=WARN run=3b1aa12c message="update check failed" error="UpgradeError: Proxy refused to open a tunnel: 403 Forbidden (cause: Error [ERR_PROXY_TUNNEL]: Proxy refused to open a tunnel: 403 Forbidden)" role=cli

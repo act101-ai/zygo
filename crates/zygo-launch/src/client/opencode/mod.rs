@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context};
 use serde_json::{json, Map, Value};
+use zygo_core::client::opencode;
 use zygo_core::Agent;
 use zygo_plugins::snapshot::{command_found, Delivered};
 use zygo_plugins::{embedded, store};
@@ -13,6 +14,7 @@ use zygo_proxy::client::WindowArg;
 
 use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight, ResumeCtx, Resumed};
 use crate::client::saved_program;
+use crate::env::Env;
 
 /// OpenCode's built-in agents: name, the role it runs, and whether it is a primary agent.
 const BUILTIN: [(&str, &str, bool); 4] = [("build", "lead", true), ("plan", "plan", true), ("general", "code", false), ("explore", "read", false)];
@@ -22,6 +24,26 @@ const DEFAULT_WINDOW: u64 = 200_000;
 
 /// The generated plugin; `__ZYGO_PATH__` is replaced by the zygo path as a JSON string.
 const PLUGIN: &str = include_str!("opencode-plugin.js");
+
+/// The place of the zygo plugin in the session folder (V§6.4.1); the inline `plugins` list names its folder.
+const PLUGIN_FILE: &str = "plugins/zygo/index.js";
+
+/// The declared hooks that the V2 plugin (`PLUGIN`) runs, in the order of its `run` calls (FM§6.6, PF1). The tests
+/// of `tests/opencode.rs` that see each call run: `workspace` `oc2_member_load_sends_session_with_no_id`; `role-guard`,
+/// `guard` `oc2_plugin_before_runs_role_guard_then_guard`; `trim`, `work` `oc2_plugin_after_runs_trim_then_work`;
+/// `session-start` `oc2_plugin_context_receiver_rule`; `pre-compact` `oc2_plugin_compaction_pushes_the_text`.
+/// Only the hook list tests read it (D58 (a)).
+#[cfg_attr(not(test), allow(dead_code))]
+const CALLED: &[&str] = &["workspace", "role-guard", "guard", "trim", "work", "session-start", "pre-compact"];
+
+/// The declared hooks that the V2 plugin does not run, with the reason (FM§6.6 rule 5). Only the hook list tests read
+/// it (D58 (a)).
+#[cfg_attr(not(test), allow(dead_code))]
+const NOT_CALLED: &[(&str, &str)] = &[
+    ("token", "OpenCode has no key helper hook: the provider key is a {file:...} reference to the session token file"),
+    ("statusline", "OpenCode has no status surface (the descriptor's status_line is false)"),
+    ("prompt", "OpenCode gets no /zygo:<verb> commands, only the zygo-cli skill (base spec §15.5); the plugin's prompt hook point gives the session id only, for the mail line and ws(\"prompt\"), and never sends the prompt text to zygo hook prompt"),
+];
 
 /// The client id of this adapter's row in `client::ADAPTERS` (K§6.1.1); the descriptor's `id`.
 pub const ID: &str = "opencode";
@@ -46,6 +68,22 @@ impl OpenCode {
     }
 }
 
+impl OpenCode {
+    /// The preflight (§8.7, V§6.2.3) with the system config paths below `system_root`. A launch gives `/`
+    /// (`AgentAdapter::preflight`); only a test gives another root (D43, D-a).
+    #[doc(hidden)]
+    pub fn preflight_in(&self, ctx: &LaunchCtx, system_root: &Path) -> Result<(), Preflight> {
+        let names = agent_names(ctx);
+        for file in config_files(ctx, system_root) {
+            let Some(v) = read_json(&file) else { continue };
+            if let Some(key) = conflict(&v, &names) {
+                return Err(Preflight { file, key });
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Default for OpenCode {
     fn default() -> Self {
         OpenCode::new(std::env::current_exe().unwrap_or_default())
@@ -58,12 +96,16 @@ struct Delivery {
     agents: Map<String, Value>,
     commands: Map<String, Value>,
     mcp: Map<String, Value>,
+    /// The absolute path of each plugin folder for the inline `plugins` list, the zygo plugin first (V§6.1.4).
+    plugins: Vec<String>,
+    /// The absolute path of each delivered skill folder for the inline `skills` list (V§6.1.4).
+    skills: Vec<String>,
     lines: Vec<String>,
     log: Vec<String>,
     partial: bool,
 }
 
-/// The agent names zygo writes, and those that get `permission.edit = "deny"`.
+/// The agent names zygo writes, and those that get the edit deny rule (V§6.2.2).
 struct AgentNames {
     all: BTreeSet<String>,
     edit_deny: BTreeSet<String>,
@@ -75,7 +117,7 @@ fn agent_names(ctx: &LaunchCtx) -> AgentNames {
     for (name, role, _) in BUILTIN {
         if ctx.config.roles.contains_key(role) {
             n.all.insert(name.into());
-            if role == main && ctx.effective_role.as_deref() == Some(main.as_str()) {
+            if role == main && main_edit_denied(ctx, ctx.view.lead_quick_edit()) {
                 n.edit_deny.insert(name.into());
             }
         }
@@ -97,6 +139,18 @@ fn agent_names(ctx: &LaunchCtx) -> AgentNames {
         }
     }
     n
+}
+
+/// V§6.2.2, L§6.9 input 1: `true` when the built-in agent of `main_role` gets the edit deny rule: a built-in agent maps
+/// to `main_role`, the effective role is `main_role`, and lead quick edit is off for the session (`quick_edit`, from
+/// `SessionView::lead_quick_edit`, D39). With quick edit on, zygo writes no `permissions` key for that agent.
+fn main_edit_denied(ctx: &LaunchCtx, quick_edit: bool) -> bool {
+    main_agent(ctx).is_some() && ctx.effective_role.as_deref() == Some(ctx.config.main_role.as_str()) && !quick_edit
+}
+
+/// The edit deny rule of V§6.2.2: one native `permissions` rule set.
+fn edit_deny() -> Value {
+    json!([{ "action": "edit", "resource": "*", "effect": "deny" }])
 }
 
 /// The built-in agent mapped to `main_role` and whether it is primary.
@@ -138,7 +192,11 @@ fn token_ref(t: &Path) -> anyhow::Result<String> {
     Ok(format!("{{file:{p}}}"))
 }
 
-fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, disabled: &[String]) -> Value {
+/// The inline config in OpenCode 2's native keys (V§6.2.1): `providers`, `policies`, `agents`, `mcp.servers`, `commands`,
+/// `plugins`, `skills`.
+/// `pick` is the TUI pick of V§6.3.2 (model, agent), as typed: the model goes into `model` and into the model of the
+/// default agent (the picked agent, else the inline `default_agent`); the agent goes into `default_agent`.
+fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(Option<String>, Option<String>)) -> Value {
     let c = &ctx.config;
     let mut headers = Map::new();
     headers.insert("X-Zygo-Session".into(), json!(ctx.session));
@@ -156,7 +214,7 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, disabled:
         .iter()
         .map(|(k, r)| (k, &r.model))
         .chain(c.custom_roles.iter().map(|(k, r)| (k, &r.model)))
-        .map(|(k, m)| (k.clone(), json!({ "limit": limit(ctx, m) })))
+        .map(|(k, m)| (k.clone(), json!({ "name": k, "limit": limit(ctx, m) })))
         .collect();
     let names = agent_names(ctx);
     let mut agent = Map::new();
@@ -164,50 +222,72 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, disabled:
         if c.roles.contains_key(role) {
             let mut a = json!({ "model": format!("zygo/{role}") });
             if names.edit_deny.contains(name) {
-                a["permission"] = json!({ "edit": "deny" });
+                a["permissions"] = edit_deny();
             }
             agent.insert(name.into(), a);
         }
     }
-    // ST4 verified (`docs/premises.md`, session text design T§7.2 item 3): the prompt is the role prompt only; the
+    let title = if c.roles.contains_key("read") { "read" } else { &c.main_role };
+    agent.insert("title".into(), json!({ "model": format!("zygo/{title}") }));
+    // ST4 verified (`docs/premises.md`, session text design T§7.2 item 3): `system` is the role prompt only; the
     // plugin's system-prompt transform gives the mechanics text (`--event subagent`).
     let roles = c.roles.iter().map(|(k, r)| (k, &r.description, &r.prompt)).chain(c.custom_roles.iter().map(|(k, r)| (k, &r.description, &r.prompt)));
     for (role, description, prompt) in roles.filter(|(k, _, _)| **k != c.main_role) {
         let key = format!("zygo-{role}");
-        let mut a = json!({ "mode": "subagent", "description": description, "prompt": prompt, "model": format!("zygo/{role}") });
+        let mut a = json!({ "mode": "subagent", "description": description, "system": prompt, "model": format!("zygo/{role}") });
         if names.edit_deny.contains(&key) {
-            a["permission"] = json!({ "edit": "deny" });
+            a["permissions"] = edit_deny();
         }
         agent.insert(key, a);
     }
     agent.extend(d.agents.clone());
-    let mut mcp = Map::new();
-    mcp.insert("zygo".into(), json!({ "type": "local", "command": [zygo, "mcp", "--agent", this_client().spec().id] }));
-    mcp.extend(d.mcp.clone());
-    let small = if c.roles.contains_key("read") { "read" } else { &c.main_role };
+    // V-D8: `codemode: false` keeps each MCP tool in the request as `<server>_<tool>`.
+    let mut servers = Map::new();
+    servers.insert(
+        "zygo".into(),
+        json!({ "type": "local", "command": [zygo, "mcp", "--agent", this_client().spec().id], "codemode": false, "protocol": "legacy" }),
+    );
+    servers.extend(d.mcp.clone());
     let mut cfg = json!({
         "$schema": "https://opencode.ai/config.json",
         "model": format!("zygo/{}", c.main_role),
-        "small_model": format!("zygo/{small}"),
-        "enabled_providers": ["zygo"],
-        "disabled_providers": disabled,
-        "provider": { "zygo": {
-            "npm": "@ai-sdk/anthropic",
-            "options": {
+        "policies": [
+            { "action": "provider.use", "resource": "*", "effect": "deny" },
+            { "action": "provider.use", "resource": "zygo", "effect": "allow" },
+        ],
+        "providers": { "zygo": {
+            "package": "aisdk:@ai-sdk/anthropic",
+            "name": "zygo",
+            "settings": {
                 "baseURL": format!("{}/anthropic/v1", ctx.proxy_url.as_str().trim_end_matches('/')),
                 "apiKey": key,
-                "headers": headers,
             },
+            "headers": headers,
             "models": models,
         } },
-        "agent": agent,
-        "mcp": mcp,
+        "agents": agent,
+        "mcp": { "servers": servers },
+        // V§6.1.4 (PV1 `holds`): the session folder by path, with no `OPENCODE_CONFIG_DIR`.
+        "plugins": d.plugins,
+        "skills": d.skills,
     });
     if let Some((name, true)) = main_agent(ctx) {
         cfg["default_agent"] = json!(name);
     }
+    // V§6.3.2 (D61 g): the TUI pick, as typed; with no agent pick and no inline `default_agent`, only `model`.
+    let (model, agent) = pick;
+    if let Some(a) = agent {
+        cfg["default_agent"] = json!(a);
+    }
+    if let Some(m) = model {
+        cfg["model"] = json!(m);
+        if let Some(name) = cfg.get("default_agent").and_then(Value::as_str).map(str::to_string) {
+            let entry = cfg["agents"].as_object_mut().expect("agents is an object").entry(name).or_insert_with(|| json!({}));
+            entry["model"] = json!(m);
+        }
+    }
     if !d.commands.is_empty() {
-        cfg["command"] = Value::Object(d.commands.clone());
+        cfg["commands"] = Value::Object(d.commands.clone());
     }
     cfg
 }
@@ -291,21 +371,25 @@ fn homepage(files: &Files) -> Option<String> {
     serde_json::from_slice::<Value>(b).ok()?.get("homepage")?.as_str().map(str::to_string)
 }
 
-/// The skills, agents, commands and MCP servers of the embedded plugin and the delivered plugins in the OpenCode
-/// forms of §15.3, written under `dir`; the first plugin to hold a key keeps it.
-fn deliver(ctx: &LaunchCtx, dir: &Path) -> anyhow::Result<Delivery> {
-    let mut d = Delivery::default();
+/// The absolute path of `rel` (`/`-separated) under `dir`, in its plain form: a verbatim root (`\\?\C:\…`) does not
+/// read `/` as a separator.
+fn abs(dir: &Path, rel: &str) -> String {
+    zygo_core::paths::plain(&rel.split('/').fold(dir.to_path_buf(), |p, s| p.join(s))).to_string_lossy().into_owned()
+}
+
+/// The skills, agents, commands, MCP servers and plugin files of the embedded plugin and the delivered plugins in the
+/// OpenCode forms of §15.3, written under `dir` and added to `d`; the first plugin to hold a key keeps it.
+fn deliver(ctx: &LaunchCtx, dir: &Path, d: &mut Delivery) -> anyhow::Result<()> {
     let delivered = ctx.plugins.get::<Delivered>();
     let Some(x) = delivered else {
         d.partial = true;
-        install_embedded(dir, &mut d)?;
-        return Ok(d);
+        return install_embedded(dir, d);
     };
     d.lines.extend(x.lines.iter().cloned());
     d.log.extend(x.details.iter().cloned());
     d.partial = !x.details.is_empty();
     let mut claimed: BTreeMap<(&'static str, String), String> = BTreeMap::new();
-    install_embedded_claiming(dir, &mut d, &mut claimed)?;
+    install_embedded_claiming(dir, d, &mut claimed)?;
     let search = ctx.env.get("PATH");
     for p in &x.plugins {
         let Ok(files) = read_plugin(ctx, p) else {
@@ -313,9 +397,9 @@ fn deliver(ctx: &LaunchCtx, dir: &Path) -> anyhow::Result<Delivery> {
             d.partial = true;
             continue;
         };
-        install_plugin(dir, &p.id.to_string(), &p.id.plugin, &files, search, &mut claimed, &mut d)?;
+        install_plugin(dir, &p.id.to_string(), &p.id.plugin, &files, search, &mut claimed, d)?;
     }
-    Ok(d)
+    Ok(())
 }
 
 fn install_embedded(dir: &Path, d: &mut Delivery) -> anyhow::Result<()> {
@@ -363,6 +447,7 @@ fn install_skills(
             let bytes = if rest == "SKILL.md" { rewrite_skill_name(&String::from_utf8_lossy(bytes), &key).into_bytes() } else { bytes.clone() };
             write_file(dir, &dest, &bytes, *exec)?;
         }
+        d.skills.push(abs(dir, &format!("skills/{key}")));
     }
     Ok(())
 }
@@ -397,12 +482,15 @@ fn install_plugin(
             if let Some(x) = description {
                 v.insert("description".into(), json!(x));
             }
-            v.insert(if kind == "agent" { "prompt" } else { "template" }.into(), json!(body));
+            v.insert(if kind == "agent" { "system" } else { "template" }.into(), json!(body));
             if kind == "agent" { &mut d.agents } else { &mut d.commands }.insert(key, Value::Object(v));
         }
     }
+    // V§6.4.9: a byte copy, named by its folder in the inline `plugins` list.
     if let Some((_, bytes, exec)) = files.iter().find(|(r, _, _)| r == "opencode/plugin.js") {
-        write_file(dir, &format!("plugins/plugin-{plugin}.js"), bytes, *exec)?;
+        let folder = format!("plugins/plugin-{plugin}");
+        write_file(dir, &format!("{folder}/index.js"), bytes, *exec)?;
+        d.plugins.push(abs(dir, &folder));
     }
     let root = dir.join("plugin-root").join(plugin);
     for (rel, bytes, exec) in files.iter().filter(|(r, _, _)| r.starts_with("bin/") || r.starts_with("scripts/")) {
@@ -436,6 +524,7 @@ fn install_plugin(
             ("type".to_string(), json!("local")),
             ("command".to_string(), json!(std::iter::once(command).chain(args).map(&sub).collect::<Vec<_>>())),
         ]);
+        e.insert("codemode".into(), json!(false));
         let env: Map<String, Value> =
             s.get("env").and_then(Value::as_object).into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), json!(sub(v.as_str()?))))).collect();
         if !env.is_empty() {
@@ -485,18 +574,20 @@ impl AgentAdapter for OpenCode {
         }
     }
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec> {
+        // `main_edit_denied` reads `config.main_role` and the view's quick edit reads `view.main_role`: one value.
+        debug_assert_eq!(ctx.view.main_role, ctx.config.main_role, "the view and the session config name one main_role");
         let zygo = self.zygo.to_str().filter(|z| !z.is_empty()).ok_or_else(|| anyhow!("cannot find the path of the running zygo binary"))?;
         ctx.session_dir.root.to_str().ok_or_else(|| anyhow!("cannot use the session directory path: it is not valid UTF-8"))?;
         let key = token_ref(&ctx.session_dir.token())?;
         let dir = ctx.session_dir.root.join("opencode");
         std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
         let path = serde_json::to_string(zygo)?;
-        let plugins = dir.join("plugins");
-        write_file(&plugins, "zygo.js", PLUGIN.replacen("__ZYGO_PATH__", &path, 1).as_bytes(), false)?;
+        write_file(&dir, PLUGIN_FILE, PLUGIN.replacen("__ZYGO_PATH__", &path, 1).as_bytes(), false)?;
         if !ctx.plugins.is_none() && ctx.plugins.get::<Delivered>().is_none() {
             bail!("OpenCode takes delivered plugins, not a snapshot");
         }
-        let mut d = deliver(ctx, &dir)?;
+        let mut d = Delivery { plugins: vec![abs(&dir, PLUGIN_FILE.trim_end_matches("/index.js"))], ..Delivery::default() };
+        deliver(ctx, &dir, &mut d)?;
         let mut log = std::mem::take(&mut d.log);
         if main_agent(ctx).is_none_or(|(_, primary)| !primary) {
             log.push(format!("lead guard: no primary OpenCode agent maps to main_role {}", zygo_plugins::check::esc(&ctx.config.main_role)));
@@ -505,34 +596,49 @@ impl AgentAdapter for OpenCode {
         if d.partial {
             lines.push("plugins: partial".into());
         }
-        let cfg = inline_config(ctx, zygo, &d, &key, &user_disabled(ctx));
         let mut args = ctx.args.clone();
+        // V§6.3.2: the TUI refuses `-m` and `--agent`; their values go into the inline config.
+        let pick = tui_pick(&mut args);
         if ctx.yolo
-            && let Some(name) = place_auto(&mut args)
+            && let Some(Some(n)) = place_auto(&mut args)
         {
-            let (why, line) = match name {
-                None => ("after --".to_string(), "zygo: --yolo has no effect for opencode (args start with --)".to_string()),
-                Some(n) => (format!("opencode {n} has no --auto"), format!("zygo: --yolo has no effect for opencode {n}")),
-            };
-            log.push(format!("degraded: --yolo ({why})"));
-            lines.push(line);
+            log.push(format!("degraded: --yolo (opencode {n} has no --auto)"));
+            lines.push(format!("zygo: --yolo has no effect for opencode {n}"));
         }
+        // After `place_auto`, so zygo writes `--standalone --auto` (V§6.3.3).
+        place_standalone(&mut args);
+        let cfg = inline_config(ctx, zygo, &d, &key, &pick);
         Ok(ChildSpec {
             args,
-            env: vec![("OPENCODE_CONFIG_CONTENT".into(), cfg.to_string()), ("OPENCODE_CONFIG_DIR".into(), dir.to_string_lossy().into_owned())],
+            // V§6.1.4, V-D5, V-G4: no `OPENCODE_CONFIG_DIR`, so OpenCode keeps the user's own config folder.
+            env: vec![("OPENCODE_CONFIG_CONTENT".into(), cfg.to_string())],
             lines,
             log,
         })
     }
     fn preflight(&self, ctx: &LaunchCtx) -> Result<(), Preflight> {
-        let names = agent_names(ctx);
-        for file in config_files(ctx) {
-            let Some(v) = read_json(&file) else { continue };
-            if let Some(key) = conflict(&v, &names) {
-                return Err(Preflight { file, key });
-            }
+        self.preflight_in(ctx, Path::new("/"))
+    }
+    /// The refusals of V§6.1.3, in the order of its table; the first match gives the line (the launcher adds `zygo: `
+    /// and exits 2). Only the tokens before `--` count; a token that starts with `-` is a flag, named by its text
+    /// before any `=`.
+    fn refusal(&self, ctx: &LaunchCtx) -> Option<String> {
+        let args = &ctx.args;
+        let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+        let has = |n: &str| args[..end].iter().any(|t| t.starts_with('-') && t.split('=').next() == Some(n));
+        let sub = opencode::subcommand(args).map(|(_, s)| s);
+        let service = |s: &str| format!("opencode {s} manages the shared OpenCode service; run it without zygo");
+        if has("--server") {
+            return Some("--server is not supported; zygo starts OpenCode with its own server".into());
         }
-        Ok(())
+        if has("--service") {
+            return Some(service(sub.unwrap_or("--service")));
+        }
+        match sub {
+            Some(s @ ("service" | "pair")) => Some(service(s)),
+            Some("acp") if !PV6_HOLDS => Some(service("acp")),
+            _ => None,
+        }
     }
     fn has_session_arg(&self, args: &[String]) -> bool {
         zygo_workspace::args::has_session_arg(this_client(), args)
@@ -547,43 +653,105 @@ impl AgentAdapter for OpenCode {
     }
 }
 
-/// OpenCode 1.18.16 subcommands other than `run` and their aliases (`opencode --help`); none accepts `--auto`.
-const NO_AUTO: [&str; 22] = [
-    "completion",
-    "acp",
-    "mcp",
-    "attach",
-    "debug",
-    "providers",
-    "auth",
-    "agent",
+/// The OpenCode 2 subcommands that get no `--auto` (OpenCode 2 design V§6.3.3): each name of `SUBCOMMANDS` but `run`,
+/// in the order of V§6.3.3.
+pub const NO_AUTO: [&str; 18] = [
     "upgrade",
+    "update",
     "uninstall",
-    "serve",
-    "web",
+    "acp",
+    "api",
+    "debug",
+    "auth",
+    "mcp",
+    "plugin",
     "models",
     "stats",
-    "export",
-    "import",
-    "github",
-    "pr",
+    "mini",
     "session",
-    "plugin",
-    "plug",
-    "db",
+    "service",
+    "reload",
+    "machine",
+    "pair",
+    "serve",
 ];
 
-/// Puts `--auto` where OpenCode 1.18.16 accepts it: after `run`; first for the TUI; nowhere for any other subcommand or
-/// when a `--` comes before any subcommand. Returns `Some(subcommand)` when it is left out (`None` for the `--` case).
-fn place_auto(args: &mut Vec<String>) -> Option<Option<String>> {
-    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
-    match args[..end].iter().position(|a| a == "run" || NO_AUTO.contains(&a.as_str())) {
-        Some(i) if args[i] == "run" => args.insert(i + 1, "--auto".into()),
-        Some(i) => return Some(Some(args[i].clone())),
-        None if end < args.len() => return Some(None),
+/// Puts `--auto` where V§6.3.3 says, by the one rule of the command path (`opencode::subcommand`, V§6.1.2): directly
+/// after `run`; first for a TUI launch (no subcommand, also when the arguments hold `--`; D61 v); nowhere for a name of
+/// [`NO_AUTO`]. Returns `Some(Some(subcommand))` when it is left out; the inner `None` is no longer given (the 1.x
+/// "after --" case ended, D61 v).
+pub fn place_auto(args: &mut Vec<String>) -> Option<Option<String>> {
+    match opencode::subcommand(args) {
+        Some((at, "run")) => args.insert(at + 1, "--auto".into()),
+        Some((_, name)) => {
+            debug_assert!(NO_AUTO.contains(&name), "subcommand gives only names of SUBCOMMANDS: {name}");
+            return Some(Some(name.to_string()));
+        }
         None => args.insert(0, "--auto".into()),
     }
     None
+}
+
+/// The model and the agent that a TUI launch picks (V§6.3.2): only when `args` have no subcommand, it removes `-m <v>`,
+/// `--model <v>`, `--model=<v>`, `--agent <v>` and `--agent=<v>` from the tokens before `--`, and gives the first
+/// value of each as typed (the rule of `picked_model`). A flag with no value is removed and gives no pick. `run` and
+/// `mini` take the tokens, so a launch with a subcommand keeps them.
+fn tui_pick(args: &mut Vec<String>) -> (Option<String>, Option<String>) {
+    let (mut model, mut agent) = (None, None);
+    if opencode::subcommand(args).is_some() {
+        return (model, agent);
+    }
+    let mut out = Vec::with_capacity(args.len());
+    let mut it = std::mem::take(args).into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--" => {
+                out.push(a);
+                out.extend(it.by_ref());
+            }
+            "-m" | "--model" => {
+                let v = it.next();
+                model = model.or(v);
+            }
+            "--agent" => {
+                let v = it.next();
+                agent = agent.or(v);
+            }
+            _ => {
+                if let Some(v) = a.strip_prefix("--model=") {
+                    model = model.or(Some(v.to_string()));
+                } else if let Some(v) = a.strip_prefix("--agent=") {
+                    agent = agent.or(Some(v.to_string()));
+                } else {
+                    out.push(a);
+                }
+            }
+        }
+    }
+    *args = out;
+    (model, agent)
+}
+
+/// Premise PV6 (`fixtures/opencode/result.json`, `v_premises.PV6`): `acp` reaches only a private server. The entry
+/// is `not-run` with the default branch `fails`, so `refusal` refuses `acp`; the value and the stub launch test that
+/// reads the entry change together.
+const PV6_HOLDS: bool = false;
+
+/// Puts `--standalone` where V§6.1.2 says: first for a TUI launch (no subcommand, also when the first token is `--`);
+/// directly after the last word of a command path of `STANDALONE`; nowhere for any other subcommand, or when a token
+/// before `--` is already named `--standalone` (its text before any `=`).
+fn place_standalone(args: &mut Vec<String>) {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    if args[..end].iter().any(|t| t.starts_with('-') && t.split('=').next() == Some("--standalone")) {
+        return;
+    }
+    let path = opencode::command_path(args);
+    let words: Vec<&str> = path.iter().map(|(_, w)| *w).collect();
+    match path.last() {
+        None => args.insert(0, "--standalone".into()),
+        Some((at, _)) if opencode::STANDALONE.contains(&words.as_slice()) => args.insert(at + 1, "--standalone".into()),
+        Some(_) => {}
+    }
 }
 
 /// Writes `rel` (`/`-separated) under `dest`, creating parents; mode 0755 or 0644 on unix.
@@ -608,81 +776,147 @@ fn write_file(dest: &Path, rel: &str, bytes: &[u8], exec: bool) -> anyhow::Resul
     Ok(())
 }
 
-fn env_path(ctx: &LaunchCtx, n: &str) -> Option<PathBuf> {
-    ctx.env.get(n).filter(|v| !v.is_empty()).map(PathBuf::from)
+/// The value of `n` in `env` as a path; `None` when it is absent or empty (an empty value names no path).
+fn env_path(env: &Env, n: &str) -> Option<PathBuf> {
+    env.get(n).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-fn home(ctx: &LaunchCtx) -> Option<PathBuf> {
-    env_path(ctx, "HOME").or_else(|| env_path(ctx, "USERPROFILE"))
+fn home(env: &Env) -> Option<PathBuf> {
+    env_path(env, "HOME").or_else(|| env_path(env, "USERPROFILE"))
 }
 
 /// OpenCode's global config folder (`Global.Path.config`).
-fn user_dir(ctx: &LaunchCtx) -> Option<PathBuf> {
-    env_path(ctx, "XDG_CONFIG_HOME").or_else(|| home(ctx).map(|h| h.join(".config"))).map(|c| c.join("opencode"))
+fn user_dir(env: &Env) -> Option<PathBuf> {
+    env_path(env, "XDG_CONFIG_HOME").or_else(|| home(env).map(|h| h.join(".config"))).map(|c| c.join("opencode"))
 }
 
-/// The OpenCode JSON config files merged before the inline config (OpenCode 1.18.16 `config/config.ts:258-260`,
-/// `:401-410`, `:416-429`, `config/paths.ts` `directories()`): the global folder's `config.json`, `opencode.json` and
-/// `opencode.jsonc`; the `OPENCODE_CONFIG` file; in every directory from `cwd` up to the first one with a `.git`
-/// entry, `opencode.json(c)` and `.opencode/opencode.json(c)`; `~/.opencode/opencode.json(c)`. Not the launch
-/// environment's `OPENCODE_CONFIG_DIR`: zygo replaces it with its own folder (`build`).
-fn config_files(ctx: &LaunchCtx) -> Vec<PathBuf> {
+/// The OpenCode JSON config files that the preflight reads, a lower layer first (V§6.2.3):
+/// 1. the files merged before the inline config (OpenCode 1.18.16 `config/config.ts:258-260`, `:401-410`, `:416-429`,
+///    `config/paths.ts` `directories()`): the global folder's `config.json`, `opencode.json` and `opencode.jsonc`; the
+///    `OPENCODE_CONFIG` file; in every directory from `cwd` up to the first one with a `.git` entry, `opencode.json(c)`
+///    and `.opencode/opencode.json(c)`; `~/.opencode/opencode.json(c)`;
+/// 2. PV1 `holds`: `opencode.json(c)` in the folder of the launch environment's `OPENCODE_CONFIG_DIR` (a relative value
+///    is joined to `cwd`);
+/// 3. PV7: the system config files of this platform, below `system_root` (`/` in a launch).
+fn config_files(ctx: &LaunchCtx, system_root: &Path) -> Vec<PathBuf> {
+    files_in(&ctx.env, &ctx.cwd, system_root)
+}
+
+/// `config_files` for the launch environment `env` and the launch folder `cwd`.
+fn files_in(env: &Env, cwd: &Path, system_root: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> =
-        user_dir(ctx).into_iter().flat_map(|d| ["config.json", "opencode.json", "opencode.jsonc"].map(|f| d.join(f))).collect();
-    files.extend(env_path(ctx, "OPENCODE_CONFIG").map(|f| ctx.cwd.join(f)));
-    let dirs: Vec<&Path> = match ctx.cwd.ancestors().position(|d| d.join(".git").exists()) {
-        Some(i) => ctx.cwd.ancestors().take(i + 1).collect(),
-        None => vec![ctx.cwd.as_path()],
+        user_dir(env).into_iter().flat_map(|d| ["config.json", "opencode.json", "opencode.jsonc"].map(|f| d.join(f))).collect();
+    files.extend(env_path(env, "OPENCODE_CONFIG").map(|f| cwd.join(f)));
+    let dirs: Vec<&Path> = match cwd.ancestors().position(|d| d.join(".git").exists()) {
+        Some(i) => cwd.ancestors().take(i + 1).collect(),
+        None => vec![cwd],
     };
     for dir in dirs {
         files.extend(["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"].map(|f| dir.join(f)));
     }
-    files.extend(home(ctx).into_iter().flat_map(|h| ["opencode.json", "opencode.jsonc"].map(|f| h.join(".opencode").join(f))));
+    files.extend(home(env).into_iter().flat_map(|h| ["opencode.json", "opencode.jsonc"].map(|f| h.join(".opencode").join(f))));
+    let dir = env_path(env, "OPENCODE_CONFIG_DIR").map(|d| cwd.join(d));
+    files.extend(dir.into_iter().flat_map(|d| ["opencode.json", "opencode.jsonc"].map(|f| d.join(f))));
+    files.extend(system_files(system_root, std::env::consts::OS));
     files
 }
 
-/// `file` as JSONC; `None` when it cannot be read or parsed (the preflight and the disabled list skip it).
+/// PV7 (`fixtures/opencode/result.json`, OpenCode 2.4.3): the system config paths of each platform. Windows: no path
+/// is confirmed. A platform not in the table has none (D43, D-h). The managed config is not measured on any platform,
+/// so none is read (D43, D-e).
+const SYSTEM_CONFIG: [(&str, &[&str]); 3] = [
+    ("linux", &["/etc/opencode/opencode.json", "/etc/opencode/opencode.jsonc"]),
+    ("macos", &["/Library/Application Support/opencode/opencode.json", "/Library/Application Support/opencode/opencode.jsonc"]),
+    ("windows", &[]),
+];
+
+/// The system config files of the platform `os` (`std::env::consts::OS`), below `system_root`.
+fn system_files(system_root: &Path, os: &str) -> Vec<PathBuf> {
+    SYSTEM_CONFIG.iter().filter(|(o, _)| *o == os).flat_map(|(_, l)| l.iter()).map(|p| system_root.join(p.trim_start_matches('/'))).collect()
+}
+
+/// The largest config file the preflight reads (1 MiB).
+const READ_LIMIT: u64 = 1 << 20;
+
+/// `file` as JSONC, after a leading byte order mark; `None` (the preflight skips it) when it is not a regular file (a
+/// FIFO would block the read), is larger than `READ_LIMIT`, or cannot be read or parsed.
 fn read_json(file: &Path) -> Option<Value> {
-    serde_json::from_str(&strip_jsonc(&std::fs::read_to_string(file).ok()?)).ok()
+    use std::io::Read;
+    if !std::fs::metadata(file).ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(file).ok()?.take(READ_LIMIT + 1).read_to_string(&mut text).ok()?;
+    if text.len() as u64 > READ_LIMIT {
+        return None;
+    }
+    serde_json::from_str(&strip_jsonc(text.strip_prefix('\u{feff}').unwrap_or(&text))).ok()
 }
 
-/// The legacy TOML `config` of OpenCode's global folder (`config/config.ts:262-276`) as a JSON value.
-fn legacy_toml(ctx: &LaunchCtx) -> Option<Value> {
-    let text = std::fs::read_to_string(user_dir(ctx)?.join("config")).ok()?;
-    serde_json::to_value(toml::from_str::<toml::Table>(&text).ok()?).ok()
+/// The value at `path` (object keys) in `v`.
+fn at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a Value> {
+    path.iter().try_fold(v, |v, k| v.get(*k))
 }
 
-/// The names in every `disabled_providers` that OpenCode merges before the inline config: the files of
-/// `config_files`, then the legacy TOML `config`; in that order, each name once, without `zygo` (§8.7).
-fn user_disabled(ctx: &LaunchCtx) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for v in config_files(ctx).iter().filter_map(|f| read_json(f)).chain(legacy_toml(ctx)) {
-        for p in v.get("disabled_providers").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
-            if p != "zygo" && !out.iter().any(|o| o == p) {
-                out.push(p.to_string());
+/// The objects of the array `v[key]`.
+fn rules<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    v.get(key).and_then(Value::as_array).into_iter().flatten()
+}
+
+/// `true` when the rule `r` has `action`, `effect` and `resource` with these values.
+fn rule_is(r: &Value, action: &str, effect: &str, resource: &str) -> bool {
+    r.get("action") == Some(&json!(action)) && r.get("effect") == Some(&json!(effect)) && r.get("resource") == Some(&json!(resource))
+}
+
+/// The first key of `v` that zygo sets or that disables `zygo` (§8.7 preflight; V§6.2.3, V-D7, PV2), each rule in the
+/// V1 shape and then in the native shape; the result is the key as the file has it. A `policies` deny rule for `*` or
+/// `zygo` is refused whatever other rules the file has; a glob resource is not refused (D43, D-c).
+fn conflict(v: &Value, names: &AgentNames) -> Option<String> {
+    // 1 to 3: the provider `zygo`, the main model, the small model (V1 `agent.title.model` too: D43, D-b)
+    let fixed: [(&[&str], &str); 6] = [
+        (&["provider", "zygo"], "provider.zygo"),
+        (&["providers", "zygo"], "providers.zygo"),
+        (&["model"], "model"),
+        (&["small_model"], "small_model"),
+        (&["agent", "title", "model"], "agent.title.model"),
+        (&["agents", "title", "model"], "agents.title.model"),
+    ];
+    if let Some((_, key)) = fixed.iter().find(|(p, _)| at(v, p).is_some()) {
+        return Some((*key).into());
+    }
+    // 4: the model of an agent zygo writes
+    for n in &names.all {
+        for a in ["agent", "agents"] {
+            if at(v, &[a, n, "model"]).is_some() {
+                return Some(format!("{a}.{n}.model"));
             }
         }
     }
-    out
-}
-
-/// The first key of `v` that zygo sets (§8.7 preflight).
-fn conflict(v: &Value, names: &AgentNames) -> Option<String> {
-    if v.pointer("/provider/zygo").is_some() {
-        return Some("provider.zygo".into());
-    }
-    for k in ["model", "small_model"] {
-        if v.get(k).is_some() {
-            return Some(k.into());
+    // 5: the edit rule of an agent with zygo's deny rule
+    for n in &names.edit_deny {
+        if at(v, &["agent", n, "permission", "edit"]).is_some() {
+            return Some(format!("agent.{n}.permission.edit"));
+        }
+        let native = at(v, &["agents", n]).map(|a| rules(a, "permissions").any(|r| r.get("action") == Some(&json!("edit"))));
+        if native == Some(true) {
+            return Some(format!("agents.{n}.permissions"));
         }
     }
-    let agent = |n: &String, tail: &str| v.pointer(&format!("/agent/{n}{tail}")).is_some();
-    names
-        .all
-        .iter()
-        .find(|n| agent(n, "/model"))
-        .map(|n| format!("agent.{n}.model"))
-        .or_else(|| names.edit_deny.iter().find(|n| agent(n, "/permission/edit")).map(|n| format!("agent.{n}.permission.edit")))
+    // 6: a disable of `zygo` by name (V-D7)
+    if rules(v, "disabled_providers").any(|p| p == "zygo") {
+        return Some("disabled_providers".into());
+    }
+    if rules(v, "policies").any(|r| rule_is(r, "provider.use", "deny", "zygo")) {
+        return Some("policies".into());
+    }
+    // 7: an allow list without `zygo` (PV2 `fails`)
+    if v.get("enabled_providers").and_then(Value::as_array).is_some_and(|l| !l.iter().any(|p| p == "zygo")) {
+        return Some("enabled_providers".into());
+    }
+    if rules(v, "policies").any(|r| rule_is(r, "provider.use", "deny", "*")) {
+        return Some("policies".into());
+    }
+    None
 }
 
 /// `text` without `//` and `/* */` comments and trailing commas, both outside strings.
@@ -735,6 +969,100 @@ fn strip_jsonc(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zygo_core::module::{declared, Contribution};
+    use zygo_core::registry::{table_faults, Words};
+
+    /// The words of the hook list test (D58 (c)).
+    const HOOK_WORDS: Words = Words { entry: "hook", table: "CALLED and NOT_CALLED", set: "the module registry" };
+
+    /// The rows of the hook list test: `CALLED`, then the names of `NOT_CALLED` (D58 (c)).
+    fn hook_rows() -> Vec<&'static str> {
+        CALLED.iter().copied().chain(NOT_CALLED.iter().map(|(name, _)| *name)).collect()
+    }
+
+    /// The text of a call of the hook `name` in the plugin text (D58 (d)).
+    fn call_of(name: &str) -> String {
+        format!("run(\"{name}\"")
+    }
+
+    /// FM§13 item 13: each declared hook is in one list, and each list entry is declared.
+    #[test]
+    fn opencode_hook_lists_table_faults_none() {
+        assert_eq!(table_faults(&HOOK_WORDS, &declared(Contribution::Hook), &hook_rows()), Vec::<String>::new());
+    }
+
+    /// FM§13 item 13: a declared hook that no list names fails the table test.
+    #[test]
+    fn opencode_hook_lists_planted_hook_fails_table_faults() {
+        let mut names = declared(Contribution::Hook);
+        names.push("planted-hook");
+        assert_eq!(table_faults(&HOOK_WORDS, &names, &hook_rows()), ["hook planted-hook: no row in the CALLED and NOT_CALLED table"]);
+    }
+
+    /// FM§13 item 14: the plugin text has a call of each `CALLED` hook; its one `spawn` is in `run`, and the names of
+    /// its `run` calls are the names of `CALLED` (D58 (e)).
+    #[test]
+    fn opencode_hook_lists_called_hooks_run_in_the_plugin() {
+        for name in CALLED {
+            assert!(PLUGIN.contains(&call_of(name)), "{name}");
+        }
+        assert_eq!(PLUGIN.matches("spawn(").count(), 1);
+        let names: BTreeSet<&str> =
+            PLUGIN.split("run(").skip(1).map(|c| c.strip_prefix('"').and_then(|c| c.split('"').next()).unwrap_or("<no literal name>")).collect();
+        assert_eq!(names, CALLED.iter().copied().collect::<BTreeSet<_>>());
+    }
+
+    /// FM§13 item 14: the plugin text has no call of a `NOT_CALLED` hook.
+    #[test]
+    fn opencode_hook_lists_not_called_hooks_do_not_run_in_the_plugin() {
+        for (name, _) in NOT_CALLED {
+            assert!(!PLUGIN.contains(&call_of(name)), "{name}");
+        }
+    }
+
+    /// FM§6.6 rule 5: each `NOT_CALLED` entry has a reason.
+    #[test]
+    fn opencode_hook_lists_each_not_called_entry_has_a_reason() {
+        for (name, reason) in NOT_CALLED {
+            assert!(!reason.trim().is_empty(), "{name}");
+        }
+    }
+
+    /// PV7, D43 (D-e, D-h): the system config paths of each platform are those of `result.json`; a root moves them; a
+    /// platform not in the record has none.
+    #[test]
+    fn oc2_preflight_system_paths_match_pv7_for_each_platform() {
+        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/opencode/result.json");
+        let r: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+        for os in ["linux", "macos", "windows"] {
+            let want: Vec<&str> = r["v_premises"]["PV7"]["paths"][os].as_array().unwrap().iter().map(|s| s.as_str().unwrap()).collect();
+            let got: Vec<&str> = SYSTEM_CONFIG.iter().find(|(o, _)| *o == os).map(|(_, l)| l.to_vec()).unwrap_or_default();
+            assert_eq!(got, want, "{os}");
+        }
+        assert_eq!(SYSTEM_CONFIG.len(), 3);
+        let r = Path::new("/r");
+        assert_eq!(system_files(r, "linux"), vec![r.join("etc/opencode/opencode.json"), r.join("etc/opencode/opencode.jsonc")]);
+        assert_eq!(system_files(r, "freebsd"), Vec::<PathBuf>::new());
+        assert_eq!(system_files(r, "windows"), Vec::<PathBuf>::new());
+    }
+
+    /// V§6.2.3 item 2: an empty `OPENCODE_CONFIG_DIR` names no folder, so the list is the list without the variable; a
+    /// set value adds its two files (OC-3 review L1).
+    #[test]
+    fn oc2_preflight_an_empty_opencode_config_dir_adds_no_file() {
+        let (cwd, root) = (Path::new("/w/repo/sub"), Path::new("/sys"));
+        let env = |extra: &[(&str, &str)]| {
+            let mut v = vec![("HOME".into(), "/h".into())];
+            v.extend(extra.iter().map(|(k, x)| ((*k).into(), (*x).into())));
+            Env(v)
+        };
+        let base = files_in(&env(&[]), cwd, root);
+        assert_eq!(files_in(&env(&[("OPENCODE_CONFIG_DIR", "")]), cwd, root), base);
+        let mut with = base.clone();
+        let at = with.len() - system_files(root, std::env::consts::OS).len();
+        with.splice(at..at, [cwd.join("d/opencode.json"), cwd.join("d/opencode.jsonc")]);
+        assert_eq!(files_in(&env(&[("OPENCODE_CONFIG_DIR", "d")]), cwd, root), with);
+    }
 
     #[cfg(windows)]
     #[test]

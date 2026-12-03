@@ -10,10 +10,16 @@ use tempfile::TempDir;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
+use zygo_core::statusline::Settings;
 use zygo_hooks::statusline::data::collect;
 use zygo_hooks::statusline::phase::{member_read, start, MemberRead};
 use zygo_hooks::statusline::phase::{read, valid_ws_id};
-use zygo_hooks::statusline::render::{render, ColorMode, HudData, IconSet, RenderEnv, Style};
+use zygo_hooks::statusline::render::{ColorMode, HudData, IconSet, RenderEnv};
+
+/// SL-3: the render with the default settings, the form that the tests of SL-2 call.
+fn render(d: &HudData, env: &RenderEnv) -> String {
+    zygo_hooks::statusline::render::render(d, env, &Settings::default())
+}
 
 const ID: &str = "0123456789abcdef";
 const DRAINING: &[u8] = br#"{"version":1,"phase":"draining"}"#;
@@ -254,6 +260,7 @@ fn file_over_64_kib_gives_none() {
 const STRIPE: &str = "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m ";
 const LOGO: &str = "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}";
 const BRANCH: &str = "\u{e0a0}";
+const TMUX: &str = "\u{ebc8}";
 
 /// One `collect`: stdin `cwd` = `<tmp>/plain` (outside every repository), `ZYGO_WORK=branch:main`, no proxy.
 fn hud(fx: &Fx) -> HudData {
@@ -266,12 +273,12 @@ fn hud(fx: &Fx) -> HudData {
         "ZYGO_WORK" => Some(OsString::from("branch:main")),
         _ => None,
     };
-    collect(Box::new(Cursor::new(stdin)), &fx.dir, &fx.paths(), &env, Instant::now() + Duration::from_secs(10))
+    collect(Box::new(Cursor::new(stdin)), &fx.dir, &fx.paths(), &env, Instant::now() + Duration::from_secs(10), &|_, _| false)
 }
 
 /// Nerd icons, with color.
-fn ansi(d: &HudData, style: Style, width: u16) -> String {
-    render(d, &RenderEnv { style, icons: IconSet::Nerd, color: ColorMode::Ansi256, width, force_panic: false })
+fn ansi(d: &HudData, width: u16) -> String {
+    render(d, &RenderEnv { icons: IconSet::Nerd, color: ColorMode::Ansi256, width, force_panic: false })
 }
 
 /// `s` without its SGR sequences.
@@ -295,21 +302,15 @@ fn h14_36_member_session_shows_the_phase_after_the_logo() {
     let d = hud(&fx);
     assert_eq!(d.phase.as_deref(), Some("draining"));
 
-    let compact = ansi(&d, Style::Compact, 200);
-    assert_eq!(strip(&compact).find(&format!("▌▌▌ {LOGO} ws draining {BRANCH} main")), Some(0), "{compact:?}");
-    assert!(compact.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[31mws draining\x1b[0m \x1b[1;34m{BRANCH} main")), "{compact:?}");
-    let verbose = ansi(&d, Style::Verbose, 200);
-    assert_eq!(strip(&verbose).find(&format!("▌▌▌ {LOGO}  ws draining   {BRANCH} main")), Some(0), "{verbose:?}");
-    assert!(verbose.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m  \x1b[31mws draining\x1b[0m   \x1b[1;34m{BRANCH} main")), "{verbose:?}");
+    let compact = ansi(&d, 200);
+    assert_eq!(strip(&compact).find(&format!("▌▌▌ {LOGO} {TMUX} draining {BRANCH} main")), Some(0), "{compact:?}");
+    assert!(compact.starts_with(&format!("{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[31m{TMUX} draining\x1b[0m \x1b[1;34m{BRANCH} main")), "{compact:?}");
 
-    // In both styles, at every `COLUMNS`.
+    // At every `COLUMNS`.
     for width in [200, 115, 100, 80, 60, 40, 30, 20] {
-        let compact = ansi(&d, Style::Compact, width);
-        assert!(strip(&compact).starts_with(&format!("▌▌▌ {LOGO} ws draining")), "{width}: {compact:?}");
-        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[31mws draining")), "{width}: {compact:?}");
-        let verbose = ansi(&d, Style::Verbose, width);
-        assert!(strip(&verbose).starts_with(&format!("▌▌▌ {LOGO}  ws draining")), "{width}: {verbose:?}");
-        assert!(verbose.contains(&format!("{LOGO}\x1b[0m  \x1b[31mws draining")), "{width}: {verbose:?}");
+        let compact = ansi(&d, width);
+        assert!(strip(&compact).starts_with(&format!("▌▌▌ {LOGO} {TMUX} draining")), "{width}: {compact:?}");
+        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[31m{TMUX} draining")), "{width}: {compact:?}");
     }
 }
 
@@ -325,10 +326,8 @@ fn h14_36_phase_colors_and_hidden_cases() {
         state(phase);
         let d = hud(&fx);
         assert_eq!(d.phase.as_deref(), Some(phase));
-        let compact = ansi(&d, Style::Compact, 200);
-        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[{sgr}mws {phase}")), "{compact:?}");
-        let verbose = ansi(&d, Style::Verbose, 200);
-        assert!(verbose.contains(&format!("{LOGO}\x1b[0m  \x1b[{sgr}mws {phase}")), "{verbose:?}");
+        let compact = ansi(&d, 200);
+        assert!(compact.contains(&format!("{LOGO}\x1b[0m \x1b[{sgr}m{TMUX} {phase}")), "{compact:?}");
     }
 
     // The render of a non-member session: the reference for each hidden case.
@@ -336,12 +335,12 @@ fn h14_36_phase_colors_and_hidden_cases() {
     state("draining");
     let none = hud(&fx);
     assert_eq!(none.phase, None);
-    let reference = (ansi(&none, Style::Compact, 200), ansi(&none, Style::Verbose, 200));
-    assert!(strip(&reference.0).starts_with(&format!("▌▌▌ {LOGO} {BRANCH} main")), "{:?}", reference.0);
-    assert!(!reference.0.contains("ws ") && !reference.1.contains("ws "));
+    let reference = ansi(&none, 200);
+    assert!(strip(&reference).starts_with(&format!("▌▌▌ {LOGO} {BRANCH} main")), "{reference:?}");
+    assert!(!reference.contains(TMUX));
     let hidden = |label: &str| {
         let d = hud(&fx);
-        assert_eq!((ansi(&d, Style::Compact, 200), ansi(&d, Style::Verbose, 200)), reference, "{label}");
+        assert_eq!(ansi(&d, 200), reference, "{label}");
         d.phase
     };
 
@@ -493,7 +492,7 @@ fn collect_run_time_and_phase_come_from_one_member_read() {
     let sd = SessionDir::new(fx.dir.clone());
     let at = |now: u64| {
         let env = move |key: &str| (key == "ZYGO_TEST_NOW").then(|| OsString::from(now.to_string()));
-        let d = collect(Box::new(Cursor::new(Vec::new())), &fx.dir, &fx.paths(), &env, Instant::now() + Duration::from_secs(10));
+        let d = collect(Box::new(Cursor::new(Vec::new())), &fx.dir, &fx.paths(), &env, Instant::now() + Duration::from_secs(10), &|_, _| false);
         (d.phase, d.run_time)
     };
     // A member whose record names this session: `first_started_at`.
@@ -533,4 +532,47 @@ fn read_keeps_the_phase_when_members_does_not_parse() {
         fx.state(ID, &body);
         assert_eq!(fx.read(), Some("draining".into()), "{name}");
     }
+}
+
+#[test] // automatic enlistment E§5.8 row "HUD": no phase segment for a direct member; the name and the mail show
+fn enlist_hud_hides_the_phase_and_shows_name_and_mail_for_a_direct_member() {
+    let fx = Fx::new();
+    let sd = SessionDir::new(fx.dir.clone());
+    fx.state(
+        ID,
+        &serde_json::json!({ "version": 1, "phase": "draining", "members": { PANE: { "zygo_session": SID, "first_started_at": 1_700_000_000u64 } } })
+            .to_string()
+            .into_bytes(),
+    );
+    let new = fx.paths().workspaces_dir().join(ID).join("mail").join(PANE).join("new");
+    std::fs::create_dir_all(&new).unwrap();
+    std::fs::write(new.join(format!("{OTHER}.json")), "{}").unwrap();
+    let view = |direct: bool| {
+        let member = Member { ws_id: ID.into(), pane: PANE.into(), name: Some("wt-en".into()), direct, ..Default::default() };
+        SessionView { session: SID.into(), workspace: Some(ViewWorkspace { member, ..Default::default() }), ..Default::default() }
+    };
+    let env = |key: &str| (key == "ZYGO_TEST_NOW").then(|| OsString::from("1700000100"));
+    let hud_of = |v: &SessionView| {
+        v.save(&sd).unwrap();
+        collect(Box::new(Cursor::new(Vec::new())), &fx.dir, &fx.paths(), &env, Instant::now() + Duration::from_secs(10), &|_, _| false)
+    };
+
+    let direct = view(true);
+    assert_eq!(member_read(&fx.paths(), &direct), MemberRead { phase: None, start: Some(1_700_000_000) });
+    let d = hud_of(&direct);
+    assert_eq!(fx.read(), None);
+    assert_eq!((d.phase.as_deref(), d.member_name.as_deref(), d.unread), (None, Some("wt-en"), Some(1)));
+    let line = strip(&ansi(&d, 200));
+    assert!(!line.contains(TMUX) && line.contains("wt-en"), "{line}");
+    // The mail segment shows: the line with no unread count is another line.
+    assert_ne!(line, strip(&ansi(&HudData { unread: None, ..d.clone() }, 200)), "{line}");
+
+    // Control: the same member on a pane shows the phase.
+    let pane = view(false);
+    assert_eq!(member_read(&fx.paths(), &pane), MemberRead { phase: Some("draining".into()), start: Some(1_700_000_000) });
+    let d = hud_of(&pane);
+    assert_eq!(fx.read().as_deref(), Some("draining"));
+    assert_eq!((d.phase.as_deref(), d.member_name.as_deref(), d.unread), (Some("draining"), Some("wt-en"), Some(1)));
+    let line = strip(&ansi(&d, 200));
+    assert!(line.contains(&format!("{TMUX} draining")) && line.contains("wt-en"), "{line}");
 }

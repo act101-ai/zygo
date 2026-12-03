@@ -35,6 +35,7 @@ const BODY: &str = "body-mark-7q";
 const SYNC_ON: &str = "[mail]\nhost = \"a\"\n[mail.workspace.app]\nsync = \"zygo/mail\"\n";
 const NO_NAME: &str = "zygo: remote mail needs a sender name; give this member a name in the loadout or with --name";
 const SYNC_OFF: &str = "zygo: mail sync is off for this workspace";
+const WAIT: &str = "zygo: mail sync of app waits for the operator; run zygo mail sync or zygo up in a terminal";
 const PUBLIC: &str = "zygo: the remote can be read without a login; mail sync refused";
 const RESERVED: &str = "zygo: all, cli and zygo have no address; send to <name> or <name>@<host>";
 const BAD_FORM: &str = "zygo: not an address; send to a member name, a pane key, all, or <name>@<host>";
@@ -302,6 +303,24 @@ fn remote_send_with_sync_off_is_refused() {
     let t = tools(&x);
     assert_eq!(send(&t, "bob@b", BODY), Err(ToolError::Failed(SYNC_OFF.into())));
     assert_eq!(send(&t, "elena@a", BODY), Err(ToolError::Failed(SYNC_OFF.into())));
+    nothing_sent(&x);
+    assert_eq!(send(&t, "elena", BODY).unwrap()["sent"][0]["to"], "elena");
+}
+
+#[test] // E§7.2, E AU13, E§11 step 9
+fn enlist_remote_send_is_refused_for_an_enlisted_state() {
+    let x = setup(LEAD);
+    Store::open(&x.p, ID)
+        .update(Duration::from_secs(1), &mut |w| {
+            w.auto_enlisted = true;
+            w.members.get_mut(LEAD).unwrap().direct = true;
+            Ok(())
+        })
+        .unwrap();
+    let t = tools(&x);
+    assert_eq!(send(&t, "bob@b", BODY), Err(ToolError::Failed(WAIT.into())));
+    // With `Unconfirmed` no own host is in force, so `@a` is a remote address.
+    assert_eq!(send(&t, "lead@a", BODY), Err(ToolError::Failed(WAIT.into())));
     nothing_sent(&x);
     assert_eq!(send(&t, "elena", BODY).unwrap()["sent"][0]["to"], "elena");
 }

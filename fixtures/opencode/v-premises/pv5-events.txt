@@ -1,0 +1,4 @@
+case interrupted: session.execution.started session.execution.interrupted
+case interrupted, last line of the run output: Error: Session interrupted: user
+case failed: session.execution.started session.execution.failed
+case failed, last line of the run output: Error: tracer-v2-pv5-fail

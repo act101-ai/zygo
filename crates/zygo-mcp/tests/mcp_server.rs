@@ -480,12 +480,12 @@ fn session_view_outranks_config_and_removes_the_tools() {
     let c = resolve(&p, Some(sd.clone())).0.unwrap();
     assert!(!c.features.compact_tool && c.features.results);
     let t = tools::build_with(&c, fake("result_view"), |_| vec![]).unwrap();
-    assert_eq!(names(&t), ["result_view"]); // `compact` removed
+    assert_eq!(names(&t), ["result_view", "plan_status"]); // `compact` removed
     view(false, true, true).save(&sd).unwrap(); // view: results off
     let c = resolve(&p, Some(sd.clone())).0.unwrap();
     let t = tools::build_with(&c, fake("result_view"), |_| vec![]).unwrap();
-    assert_eq!(names(&t), ["compact"]); // result tools removed
-                                        // the view says off while config says on, and the reverse
+    assert_eq!(names(&t), ["compact", "plan_status"]); // result tools removed
+                                                       // the view says off while config says on, and the reverse
     let p2 = paths(d.path(), "[features]\nresults = false\ncompact_tool = false\n");
     view(true, true, true).save(&sd).unwrap();
     let c = resolve(&p2, Some(sd.clone())).0.unwrap();

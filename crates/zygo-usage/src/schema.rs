@@ -88,6 +88,16 @@ CREATE TABLE IF NOT EXISTS readbacks (
 );
 CREATE INDEX IF NOT EXISTS readbacks_session ON readbacks(session);
 CREATE INDEX IF NOT EXISTS readbacks_ts ON readbacks(ts);
+CREATE TABLE IF NOT EXISTS tool_calls (
+    ts INTEGER NOT NULL,
+    session TEXT NOT NULL,
+    module TEXT NOT NULL,      -- the module id
+    tool TEXT NOT NULL,        -- the declared tool name
+    ok INTEGER NOT NULL,       -- 0: an error reply or a tool failure
+    latency_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tool_calls_session ON tool_calls(session);
+CREATE INDEX IF NOT EXISTS tool_calls_ts ON tool_calls(ts);
 ";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -165,6 +175,40 @@ pub struct ReadbackRow {
     pub tool: String,
     /// The reply's byte count.
     pub bytes: u64,
+}
+
+/// One `tools/call` of a tool that the module registry declares (HC§6.9). Metadata only: no tool input and no reply
+/// (HC-C3). Every timestamp is Unix seconds.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ToolCallRow {
+    /// Unix seconds.
+    pub ts: i64,
+    pub session: String,
+    /// The module id.
+    pub module: String,
+    /// The declared tool name.
+    pub tool: String,
+    /// False for an error reply or a tool failure.
+    pub ok: bool,
+    /// Stored as given; the read clamps it to 0 to [`LATENCY_MS_CAP`] (HC§6.13 (1)).
+    pub latency_ms: i64,
+}
+
+/// The highest `latency_ms` that a read of `tool_calls` gives: one day. A stored value outside 0 to this cap (a row of
+/// another program or a person) is clamped to the nearer limit (HC§6.13 (1)).
+pub const LATENCY_MS_CAP: i64 = 86_400_000;
+
+/// The call figures of one `(module, tool)` of `tool_calls` (HC§6.9), for the selected rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCallStats {
+    pub module: String,
+    pub tool: String,
+    pub calls: u64,
+    /// The rows with `ok = 0`.
+    pub failed: u64,
+    /// The median of the clamped latencies; for an even count, the lower middle value.
+    pub median_ms: u64,
+    pub max_ms: u64,
 }
 
 /// One agent's span on a work unit and round. Every timestamp is Unix seconds.

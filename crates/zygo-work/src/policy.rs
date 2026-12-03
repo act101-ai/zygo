@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use zygo_config::{GuardsConfig, Level, Merged, RepoFile};
 
+use crate::guards::{self, LevelRule};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Guard {
     Claims,
@@ -25,19 +27,23 @@ impl Guard {
     pub const CONFIGURED: [Guard; 7] =
         [Guard::Claims, Guard::Scope, Guard::Navigation, Guard::Output, Guard::Trailers, Guard::Repeat, Guard::Dispositions];
 
+    /// Each guard, in `zygo_core::module::order::GUARDS` order (FM§6.10).
+    pub const ALL: [Guard; 10] = [
+        Guard::Redaction,
+        Guard::Attribution,
+        Guard::Scope,
+        Guard::Navigation,
+        Guard::Output,
+        Guard::Trailers,
+        Guard::Claims,
+        Guard::Repeat,
+        Guard::Dispositions,
+        Guard::Lead,
+    ];
+
+    /// The name of the row of the guard in `GUARDS` (FM§6.10).
     pub fn name(self) -> &'static str {
-        match self {
-            Guard::Claims => "claims",
-            Guard::Scope => "scope",
-            Guard::Navigation => "navigation",
-            Guard::Output => "output",
-            Guard::Trailers => "trailers",
-            Guard::Repeat => "repeat",
-            Guard::Dispositions => "dispositions",
-            Guard::Lead => "lead",
-            Guard::Redaction => "redaction",
-            Guard::Attribution => "attribution",
-        }
+        guards::row(self).name
     }
 }
 
@@ -69,10 +75,9 @@ impl Policy {
     }
 
     pub fn level(&self, g: Guard) -> Level {
-        match g {
-            Guard::Lead | Guard::Redaction | Guard::Attribution => Level::Enforce,
-            Guard::Repeat => Level::Monitor,
-            _ => self.guards.get(g.name()).unwrap_or_default(),
+        match guards::row(g).level {
+            LevelRule::Fixed(l) => l,
+            LevelRule::Policy => self.guards.get(g.name()).unwrap_or_default(),
         }
     }
 

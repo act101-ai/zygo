@@ -1,0 +1,833 @@
+{
+  "result": {
+    "samples": 149,
+    "stable": 88,
+    "one": 48,
+    "two": 40,
+    "first_bad": null,
+    "every": 2,
+    "seen_counts": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+    ],
+    "max_count": 16,
+    "class": "shown",
+    "stable_samples": [
+      {
+        "t": 0.61,
+        "count": 1,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 0.81,
+        "count": 1,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 1.01,
+        "count": 1,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 1.22,
+        "count": 1,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 1.42,
+        "count": 1,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 1.62,
+        "count": 1,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 2.64,
+        "count": 2,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 2.84,
+        "count": 2,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 3.04,
+        "count": 2,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 3.24,
+        "count": 2,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 3.45,
+        "count": 2,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 3.65,
+        "count": 2,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 4.66,
+        "count": 3,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 4.86,
+        "count": 3,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 5.07,
+        "count": 3,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 5.27,
+        "count": 3,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 5.47,
+        "count": 3,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 5.67,
+        "count": 3,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 6.69,
+        "count": 4,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 6.89,
+        "count": 4,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 7.09,
+        "count": 4,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 7.29,
+        "count": 4,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 7.5,
+        "count": 4,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 8.51,
+        "count": 5,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 8.71,
+        "count": 5,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 8.92,
+        "count": 5,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 9.12,
+        "count": 5,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 9.32,
+        "count": 5,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 9.52,
+        "count": 5,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m                                                                                                              ● high · /effort",
+          "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        ]
+      },
+      {
+        "t": 10.54,
+        "count": 6,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 10.74,
+        "count": 6,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 10.94,
+        "count": 6,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 11.14,
+        "count": 6,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 11.35,
+        "count": 6,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 11.55,
+        "count": 6,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 12.56,
+        "count": 7,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 12.77,
+        "count": 7,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 12.97,
+        "count": 7,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 13.17,
+        "count": 7,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 13.37,
+        "count": 7,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 13.58,
+        "count": 7,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 14.59,
+        "count": 8,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 14.79,
+        "count": 8,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 14.99,
+        "count": 8,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 15.2,
+        "count": 8,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 15.4,
+        "count": 8,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 15.6,
+        "count": 8,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 16.62,
+        "count": 9,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 16.82,
+        "count": 9,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 17.02,
+        "count": 9,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 17.23,
+        "count": 9,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 17.43,
+        "count": 9,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 17.63,
+        "count": 9,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 18.64,
+        "count": 10,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 18.85,
+        "count": 10,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 19.05,
+        "count": 10,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 19.25,
+        "count": 10,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 19.45,
+        "count": 10,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 19.66,
+        "count": 10,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 20.67,
+        "count": 11,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 20.87,
+        "count": 11,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 21.08,
+        "count": 11,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 21.28,
+        "count": 11,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 21.48,
+        "count": 11,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 21.68,
+        "count": 11,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 22.7,
+        "count": 12,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 22.9,
+        "count": 12,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 23.1,
+        "count": 12,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 23.31,
+        "count": 12,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 23.51,
+        "count": 12,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 24.52,
+        "count": 13,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 24.72,
+        "count": 13,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 24.93,
+        "count": 13,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 25.13,
+        "count": 13,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 25.33,
+        "count": 13,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 25.53,
+        "count": 13,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 26.55,
+        "count": 14,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 26.75,
+        "count": 14,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 26.95,
+        "count": 14,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 27.16,
+        "count": 14,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 27.36,
+        "count": 14,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 27.56,
+        "count": 14,
+        "rows": 2,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ▌▌▌ zʎƃo ps2-line"
+        ]
+      },
+      {
+        "t": 28.57,
+        "count": 15,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 28.78,
+        "count": 15,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 28.98,
+        "count": 15,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 29.18,
+        "count": 15,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 29.39,
+        "count": 15,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      },
+      {
+        "t": 29.59,
+        "count": 15,
+        "rows": 1,
+        "block": [
+          "  ▌▌▌ 𝘇𝘆𝗴𝗼 repo  master   live-mock  ctx -/1m  ↑0 ↓0  $0.00  ✂ 0  󰅐 0m",
+          "  ⏵⏵ auto mode on (shift+tab to cycle)"
+        ]
+      }
+    ]
+  },
+  "run": {
+    "date": "2026-12-02",
+    "claude_code": "2.1.334",
+    "tmux": "3.8",
+    "os": "Linux",
+    "refresh_interval_s": 2,
+    "line2_every": 2,
+    "sample_period_s": 0.2,
+    "seconds": 30
+  }
+}

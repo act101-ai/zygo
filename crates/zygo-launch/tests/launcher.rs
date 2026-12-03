@@ -670,39 +670,7 @@ fn valid_profile_and_settings_reach_the_view() {
     assert!(v.legend.iter().any(|l| l.role == "code" && !l.custom));
 }
 
-#[test]
-#[ignore = "timing: the stub child's status call has the session client's fixed 10 s bound"]
-fn statusline_style_of_the_user_config_reaches_the_view() {
-    // Statusline HUD design H§8 row Launch, acceptance 35. Both agents get the same handling.
-    for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
-        let fx = fx();
-        let (code, err) = run(&Stub { agent, ..stub() }, opts(&fx, "dump", &[]));
-        assert_eq!(code, 0, "{err}");
-        assert_eq!(view(&fx).statusline_style, "compact", "{agent:?}: the default");
-        fx.config("[statusline]\nstyle = \"verbose\"\n");
-        let (code, err) = run(&Stub { agent, ..stub() }, opts(&fx, "dump", &[]));
-        assert_eq!(code, 0, "{err}");
-        assert_eq!(view(&fx).statusline_style, "verbose", "{agent:?}");
-        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(fx.out.join("view.json")).unwrap()).unwrap();
-        assert_eq!(raw["statusline_style"], "verbose", "{agent:?}");
-    }
-}
-
-// ---- HUD-9: H§14 #35 (launcher part) and the P-HUD-1 `refreshInterval` seam ----
-
-#[test]
-#[ignore = "timing: the stub child's status call has the session client's fixed 10 s bound"]
-fn h14_35_user_verbose_style_is_written_to_view_json() {
-    // H§14 #35 (launcher part): H§8 row Launch
-    let fx = fx();
-    fx.config("[statusline]\nstyle = \"verbose\"\n");
-    let (code, err) = run(&stub(), opts(&fx, "dump", &[]));
-    assert_eq!(code, 0, "{err}");
-    // The file as the launcher wrote it into the session directory (the stub child copies it out).
-    let raw = json(&fx.out.join("view.json"));
-    assert_eq!(raw["statusline_style"], "verbose", "{raw}");
-    assert_eq!(view(&fx).statusline_style, "verbose");
-}
+// ---- HUD-9: the P-HUD-1 `refreshInterval` seam ----
 
 /// The stub agent with the settings file of the real Claude Code adapter: `build` runs `ClaudeCode::build` on the
 /// launch context first and keeps the `statusLine` object of the settings file it wrote into the session directory.
@@ -1596,6 +1564,124 @@ fn view_shape_of_the_user_config_reaches_the_view() {
     assert!(!st.last().view.expect("view.json was written").shape);
 }
 
+// ---- SL-2: the removed status line style (status line design SL§6.2, SL§13 item 5) ----
+
+/// A user config with `style = "verbose"` loads; the launcher prints no line for it and writes no `statusline_style`
+/// into `view.json`.
+#[test]
+fn twoline_style_in_user_config_writes_no_view_key_and_no_line() {
+    let fx = fx();
+    fx.config("[statusline]\nstyle = \"verbose\"\n");
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None); // the test hook in place of the 2 s `checkout`
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    assert!(!err.contains("statusline"), "{err}");
+    let view = serde_json::to_value(st.last().view.expect("view.json was written")).unwrap();
+    assert!(view.get("statusline_style").is_none(), "{view}");
+}
+
+// ---- SL-3: the `statusline` object of view.json (status line design SL§6.5, SL-D6 rule 2) ----
+
+/// The tag of the launcher line of a `[statusline]` fault.
+const TAG: &str = "[statusline]";
+
+/// The `statusline` value of the view of one launch, with user config `config` when given, and the launch lines.
+fn statusline_of(fx: &Fx, config: Option<&str>) -> (Option<serde_json::Value>, String) {
+    if let Some(text) = config {
+        fx.config(text);
+    }
+    let st = refused(fx);
+    let mut o = opts(fx, "dump", &[]);
+    o.top = Some(None); // the test hook in place of the 2 s `checkout`
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    (st.last().view.expect("view.json was written").statusline, err)
+}
+
+/// SL§6.5: `line2 = false` in user config reaches the view as `{"line2": false}`; with no key the view has no
+/// `statusline`; neither prints a launcher line.
+#[test]
+fn slset_user_config_line2_reaches_the_view() {
+    let fx = fx();
+    let (view, err) = statusline_of(&fx, None);
+    assert_eq!(view, None);
+    assert!(!err.contains(TAG), "{err}");
+    let (view, err) = statusline_of(&fx, Some("[statusline]\nline2 = false\n"));
+    assert_eq!(view, Some(serde_json::json!({ "line2": false })));
+    assert!(!err.contains(TAG), "{err}");
+}
+
+/// SL-D6 rule 2: a bad `line2` gives one launcher line, the key is not in the view, and the launch continues.
+#[test]
+fn slset_bad_line2_prints_one_line_and_writes_no_key() {
+    let fx = fx();
+    let (view, err) = statusline_of(&fx, Some("[statusline]\nline2 = \"no\"\n"));
+    assert_eq!(view, None);
+    assert_eq!(err.lines().filter(|l| l.contains(TAG)).collect::<Vec<_>>(), ["zygo: [statusline] line2 ignored: expected a boolean"]);
+}
+
+/// SL-D6: a key that is not known (`glyphs`) gives no launcher line and is not in the view;
+/// `line2` is.
+#[test]
+fn slset_unknown_key_prints_no_line_and_line2_reaches_the_view() {
+    let fx = fx();
+    let (view, err) = statusline_of(&fx, Some("[statusline]\nglyphs = 7\nline2 = false\n"));
+    assert_eq!(view, Some(serde_json::json!({ "line2": false })));
+    assert!(!err.contains(TAG), "{err}");
+}
+
+// ---- SL-5: `line1` and `drop` in the view (status line design SL§6.3, SL§6.5, SL-D6 rule 2; SL§13 item 11) ----
+
+/// SL§6.5: a valid `line1` reaches the view as it is, and no derived `drop` is written.
+#[test]
+fn layout_user_config_line1_reaches_the_view_with_no_derived_drop() {
+    let fx = fx();
+    let (view, err) = statusline_of(&fx, Some("[statusline]\nline1 = [[\"model\", \"work\"], [\"git\"]]\n"));
+    assert_eq!(view, Some(serde_json::json!({ "line1": [["model", "work"], ["git"]] })));
+    assert!(!err.contains(TAG), "{err}");
+}
+
+/// SL§13 item 11: each fault of SL§6.3 gives one launcher line, its key is not in the view, and the launch continues
+/// with the other keys.
+#[test]
+fn layout_each_fault_prints_one_line_and_writes_no_key() {
+    let fx = fx();
+    for (keys, line) in [
+        ("line1 = [[\"phase\"], [\"work\"], [\"modle\"]]", "zygo: [statusline] line1[2][0] ignored: unknown segment \"modle\""),
+        ("line1 = [[\"work\", \"model\"], [\"model\"]]", "zygo: [statusline] line1[1][0] ignored: two times in the list"),
+        ("line1 = [[\"work\"], []]", "zygo: [statusline] line1[1] ignored: empty group"),
+        ("line1 = []", "zygo: [statusline] line1 ignored: expected at least one group"),
+        ("drop = [\"update\", \"phase\"]", "zygo: [statusline] drop[1] ignored: pinned; a pinned segment is never removed"),
+    ] {
+        let (view, err) = statusline_of(&fx, Some(&format!("[statusline]\nline2 = false\n{keys}\n")));
+        assert_eq!(view, Some(serde_json::json!({ "line2": false })), "{keys}");
+        assert_eq!(err.lines().filter(|l| l.contains(TAG)).collect::<Vec<_>>(), [line], "{keys}");
+    }
+}
+
+// ---- SL-6: `icons` and `colors` in the view (status line design SL§6.4, SL§6.5, SL-D6 rule 2; SL§13 items 12, 14) ----
+
+/// SL§6.5, SL§13 item 14: `icons` and the valid slots of `colors` reach the view; each bad slot gives one launcher
+/// line and is not in the view; the other slots stay; no byte of a bad value is printed.
+#[test]
+fn slcolor_view_holds_icons_and_the_valid_slots_and_each_bad_slot_prints_one_line() {
+    let fx = fx();
+    let config = "[statusline]\nicons = \"plain\"\n[statusline.colors]\nmodel = \"bright-magenta\"\nnope = \"red\"\nprofile = \"\\u001b[31m\"\nwork = \"bold bold bold\"\n";
+    let (view, err) = statusline_of(&fx, Some(config));
+    assert_eq!(view, Some(serde_json::json!({ "icons": "plain", "colors": { "model": "bright-magenta" } })));
+    assert_eq!(
+        err.lines().filter(|l| l.contains(TAG)).collect::<Vec<_>>(),
+        [
+            "zygo: [statusline] colors.nope ignored: unknown slot",
+            "zygo: [statusline] colors.profile ignored: a control character",
+            "zygo: [statusline] colors.work ignored: more than two words",
+        ]
+    );
+    assert!(!err.contains('\u{1b}'), "{err:?}");
+}
+
 // ---- P5-39: the launcher writes the lead edit limit into view.json (lead quick-edit design L§6.7) ----
 
 #[test]
@@ -1624,4 +1710,193 @@ fn view_carries_lead_edit_limits() {
     assert_eq!(fields.remove("lead_edit_files"), Some(serde_json::json!(0)));
     let old: SessionView = serde_json::from_value(raw).unwrap();
     assert_eq!((old.lead_edit_lines, old.lead_edit_files), (40, 5));
+}
+
+// ---- UP-3: the launcher writes the running versions into view.json (K§6.5.5, K§6.6) ----
+// The program is this test binary: its `--version` prints no version line, so `agent_version` is `None` with or
+// without the 2 s bound of the probe (no timing). A unit test of `known_version` covers the `Some` form (D36).
+
+#[test]
+fn view_versions_the_launcher_writes_its_own_version_and_no_unknown_client_version() {
+    let fx = fx();
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None); // the test hook in place of the 2 s `checkout`
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    let v = st.last().view.expect("view.json was written");
+    assert_eq!(v.zygo_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    assert_eq!(v.agent_version, None);
+    let raw = serde_json::to_value(&v).unwrap();
+    let fields = raw.as_object().unwrap();
+    assert_eq!(fields.get("zygo_version"), Some(&serde_json::json!(env!("CARGO_PKG_VERSION"))));
+    assert!(!fields.contains_key("agent_version"), "a `None` writes no key: {raw}");
+}
+
+#[test]
+fn view_versions_a_view_without_the_fields_loads() {
+    let fx = fx();
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None);
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    let v = st.last().view.expect("view.json was written");
+    let mut raw = serde_json::to_value(&v).unwrap();
+    let fields = raw.as_object_mut().unwrap();
+    assert!(fields.remove("zygo_version").is_some());
+    fields.remove("agent_version");
+    let old: SessionView = serde_json::from_value(raw).unwrap();
+    assert_eq!((old.zygo_version, old.agent_version), (None, None));
+    // A `view.json` that an older launcher wrote: no key of the two; it loads with both `None`.
+    let sd = zygo_core::session_dir::SessionDir::new(fx.root.join("old-session"));
+    sd.create().unwrap();
+    SessionView { session: "old".into(), ..Default::default() }.save(&sd).unwrap();
+    let text = std::fs::read_to_string(sd.view_json()).unwrap();
+    assert!(!text.contains("zygo_version") && !text.contains("agent_version"), "{text}");
+    let loaded = SessionView::load(&sd).unwrap();
+    assert_eq!((loaded.zygo_version, loaded.agent_version), (None, None));
+}
+
+// ---- UP-4: the launcher exit line for a zygo update (K§6.5.5, D52 (d) to (h)) ----
+
+fn zygo_state(latest: Option<&str>, skip: Option<&str>) -> zygo_core::update_state::Zygo {
+    zygo_core::update_state::Zygo { checked_at: Some(1), latest: latest.map(Into::into), skip: skip.map(Into::into) }
+}
+
+fn write_update_json(fx: &Fx, latest: &str) {
+    std::fs::create_dir_all(&fx.paths.cache_dir).unwrap();
+    let body = serde_json::json!({ "checked_at": 1, "latest": latest, "skip": null });
+    std::fs::write(fx.paths.cache_dir.join("update.json"), body.to_string()).unwrap();
+}
+
+#[test]
+fn exit_update_line_text() {
+    use zygo_launch::launcher::exit_update_line;
+    let newer = |l: &str, r: &str| l > r;
+    assert_eq!(
+        exit_update_line(&zygo_state(Some("9.9.9"), None), "1.0.0", &newer).as_deref(),
+        Some("zygo 9.9.9 is available (you have 1.0.0); run zygo update")
+    );
+}
+
+#[test]
+fn exit_update_line_none_for_equal_older_skipped_or_missing() {
+    use zygo_launch::launcher::exit_update_line;
+    let newer = |l: &str, r: &str| l > r;
+    assert_eq!(exit_update_line(&zygo_state(Some("1.0.0"), None), "1.0.0", &newer), None, "equal");
+    assert_eq!(exit_update_line(&zygo_state(Some("0.9.0"), None), "1.0.0", &newer), None, "older");
+    assert_eq!(exit_update_line(&zygo_state(Some("9.9.9"), Some("9.9.9")), "1.0.0", &newer), None, "skipped");
+    assert_eq!(exit_update_line(&zygo_state(None, None), "1.0.0", &newer), None, "no latest");
+    assert_eq!(exit_update_line(&Default::default(), "1.0.0", &newer), None, "no state");
+}
+
+#[test]
+fn exit_update_line_escapes_a_control_character() {
+    use zygo_launch::launcher::exit_update_line;
+    let l = exit_update_line(&zygo_state(Some("9.9.9\u{1b}[31m"), None), "1.0.0", &|_, _| true).expect("the compare says newer");
+    assert!(l.contains("9.9.9\\u{1b}[31m"), "{l}");
+    assert!(!l.contains('\u{1b}'), "{l}");
+}
+
+#[test] // D52 (d): a launch that ends before the spawn prints no exit line
+fn exit_update_line_not_after_a_launch_with_no_spawn() {
+    let fx = fx();
+    write_update_json(&fx, "9.9.9");
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None); // the test hook in place of the 2 s `checkout`
+    o.stderr_tty = Some(true);
+    o.newer = Some(|_, _| true);
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    assert!(!err.contains("is available"), "{err}");
+}
+
+#[test]
+#[ignore = "timing: the stub child's status call has the session client's fixed 10 s bound"]
+fn exit_update_line_printed_after_the_child_exits() {
+    let fx = fx();
+    write_update_json(&fx, "9.9.9");
+    let line = format!("zygo 9.9.9 is available (you have {}); run zygo update", env!("CARGO_PKG_VERSION"));
+    let mut o = opts(&fx, "dump", &[]);
+    o.stderr_tty = Some(true);
+    o.newer = Some(|_, _| true);
+    let (code, err) = run(&stub(), o);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(err.lines().last(), Some(line.as_str()), "{err}");
+    let mut o = opts(&fx, "dump", &[]);
+    o.stderr_tty = Some(false);
+    o.newer = Some(|_, _| true);
+    let (code, err) = run(&stub(), o);
+    assert_eq!(code, 0, "{err}");
+    assert!(!err.contains("is available"), "{err}");
+}
+
+// ---- UP-8: the launcher exit line for a client update (K§6.5.5, D91) ----
+
+fn client_state(latest: Option<&str>) -> zygo_core::update_state::ClientResult {
+    zygo_core::update_state::ClientResult { checked_at: Some(1), latest: latest.map(Into::into) }
+}
+
+#[test]
+fn exit_client_line_text() {
+    use zygo_launch::launcher::exit_client_line;
+    let newer = |l: &str, r: &str| l > r;
+    let spec = zygo_core::Agent::DEFAULT.spec();
+    assert_eq!(
+        exit_client_line(spec, &client_state(Some("2.2.0")), "2.1.332", &newer).as_deref(),
+        Some("Claude Code 2.2.0 is available (zygo graded 2.1.332)")
+    );
+}
+
+#[test]
+fn exit_client_line_none_for_equal_older_missing_or_no_release_source() {
+    use zygo_launch::launcher::exit_client_line;
+    let newer = |l: &str, r: &str| l > r;
+    let spec = zygo_core::Agent::DEFAULT.spec();
+    assert_eq!(exit_client_line(spec, &client_state(Some("2.1.332")), "2.1.332", &newer), None, "equal");
+    assert_eq!(exit_client_line(spec, &client_state(Some("2.1.0")), "2.1.332", &newer), None, "older");
+    assert_eq!(exit_client_line(spec, &client_state(None), "2.1.332", &newer), None, "no latest");
+    let oc = "opencode".parse::<zygo_core::Agent>().unwrap().spec();
+    assert_eq!(exit_client_line(oc, &client_state(Some("9.9.9")), "2.4.3", &newer), None, "no release source");
+}
+
+#[test]
+fn exit_client_line_escapes_a_control_character() {
+    use zygo_launch::launcher::exit_client_line;
+    let spec = zygo_core::Agent::DEFAULT.spec();
+    let l = exit_client_line(spec, &client_state(Some("2.2.0\u{1b}[31m")), "2.1.332", &|_, _| true).expect("the compare says newer");
+    assert!(l.contains("2.2.0\\u{1b}[31m"), "{l}");
+    assert!(!l.contains('\u{1b}'), "{l}");
+}
+
+#[test] // D91 (c): the view holds the flag of user config; with no key it is off (the fact is true)
+fn client_update_view_holds_the_flag_of_user_config() {
+    for (config, want) in [("", false), ("[update.clients.claude-code]\nannounce = true\n", true)] {
+        let fx = fx();
+        fx.config(config);
+        let st = refused(&fx);
+        let mut o = opts(&fx, "dump", &[]);
+        o.top = Some(None);
+        let (code, err) = run(&st, o);
+        assert_eq!(code, 2, "{err}");
+        assert_eq!(st.last().view.expect("view.json was written").announce_client_updates, want, "{config:?}");
+    }
+}
+
+// ---- SL-7: a profile does not set the status line (status line design SL§6.5 "Layers", SL-D9; SL§13 item 17) ----
+
+/// SL§13 item 17: a profile with a `statusline` table does not change the view; the view has the keys of user config.
+#[test]
+fn slverb_profile_statusline_table_does_not_change_the_view() {
+    let fx = fx();
+    fx.config("[statusline]\nline2 = false\n[profile.p]\nprompt = \"P\"\n[profile.p.statusline]\nline2 = true\nicons = \"plain\"\n");
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[]);
+    o.top = Some(None);
+    o.profile = Some("p".into());
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(st.last().view.expect("view.json was written").statusline, Some(serde_json::json!({ "line2": false })));
 }

@@ -11,8 +11,8 @@ use zygo_launch::LaunchOpts;
 use zygo_workspace::state::MemberRecord;
 
 use super::super::compact::{parse_window, Change};
-use super::super::{bad_compact, member, print_err};
-use super::{ResumeFlags, Shim};
+use super::super::{bad_compact, member, print_err, terminal};
+use super::{connect_approval, ResumeFlags, Shim};
 
 #[derive(Args)]
 pub(crate) struct LaunchOpenCode {
@@ -51,7 +51,8 @@ pub(crate) fn run(a: &LaunchOpenCode) -> i32 {
         }
     };
     match launch_opts(a, Env::from_process(), cwd, Paths::from_env()) {
-        Ok(opts) => {
+        Ok(mut opts) => {
+            connect_approval(this_client().spec(), &mut opts, &terminal());
             let launch = saved_launch(a);
             let kind = launch.kind;
             member::launch_hand(&|z| adapter_for(kind, z), opts, launch, a.name.clone())

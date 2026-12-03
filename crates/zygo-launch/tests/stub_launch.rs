@@ -312,15 +312,17 @@ fn agent_session_args_go_before_the_users_args_and_after_opencode_run() {
     }
     let resume = AgentSession::Resume("ses_1".into());
     for (args, want) in [
-        (s(&["run", "hello"]), s(&["run", "--session=ses_1", "hello"])),
-        (s(&["--model", "zygo/lead", "run", "hi"]), s(&["--model", "zygo/lead", "run", "--session=ses_1", "hi"])),
-        (s(&["--model", "zygo/lead"]), s(&["--session=ses_1", "--model", "zygo/lead"])),
-        (s(&["--", "run"]), s(&["--session=ses_1", "--", "run"])),
-        // FIX-24 diff review round 3, finding 5: the walk of `events_off` (OpenCode 1.19.6 gives an unlisted flag the
-        // next token)
-        (s(&["--zzunknown", "X", "run", "msg"]), s(&["--zzunknown", "X", "run", "--session=ses_1", "msg"])),
-        (s(&["--zzunknown", "run", "msg"]), s(&["--session=ses_1", "--zzunknown", "run", "msg"])),
-        (s(&[]), s(&["--session=ses_1"])),
+        // OC-7 (V§6.1.2, D55 (e)): `--standalone` right after `run`, and first for a TUI launch
+        (s(&["run", "hello"]), s(&["run", "--standalone", "--session=ses_1", "hello"])),
+        (s(&["--model", "zygo/lead", "run", "hi"]), s(&["--model", "zygo/lead", "run", "--standalone", "--session=ses_1", "hi"])),
+        // OC-8 (V§6.3.2): the TUI pick goes into the inline config, not the arguments
+        (s(&["--model", "zygo/lead"]), s(&["--standalone", "--session=ses_1"])),
+        (s(&["--", "run"]), s(&["--standalone", "--session=ses_1", "--", "run"])),
+        // FIX-24 diff review round 3, finding 5: the walk of `subcommand` (the 1.19.6 rule gives an unlisted flag the
+        // next token). OC-12: `run` after an unknown flag is the subcommand (oc-parse P7)
+        (s(&["--zzunknown", "X", "run", "msg"]), s(&["--zzunknown", "X", "run", "--standalone", "--session=ses_1", "msg"])),
+        (s(&["--zzunknown", "run", "msg"]), s(&["--zzunknown", "run", "--standalone", "--session=ses_1", "msg"])),
+        (s(&[]), s(&["--standalone", "--session=ses_1"])),
     ] {
         let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| {
             o.agent_session = Some(resume.clone());
@@ -334,7 +336,7 @@ fn agent_session_args_go_before_the_users_args_and_after_opencode_run() {
         o.agent_session = Some(AgentSession::Preassign("U1".into()));
         o.args = s(&["run", "hello"]);
     });
-    assert_eq!(r.cap.argv, s(&["run", "hello"]));
+    assert_eq!(r.cap.argv, s(&["run", "--standalone", "hello"]));
 }
 
 #[test]
@@ -494,7 +496,8 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
         s["hooks"],
         json!({
             "PreToolUse": [h(Some("Edit|Write|NotebookEdit"), "role-guard"), h(Some("Edit|Write|NotebookEdit|Read|Bash"), "guard"),
-                           h(Some("mcp__zygo__work_begin"), "work --event begin"), h(Some("mcp__zygo__work_verdict"), "work --event verdict")],
+                           h(Some("mcp__zygo__work_begin"), "work --event begin"), h(Some("mcp__zygo__work_verdict"), "work --event verdict"),
+                           h(Some("mcp__zygo__plan_status"), "work --event status")],
             "PostToolUse": [h(Some("Bash|Read|Grep|Glob|WebFetch"), "trim"), h(Some("*"), "work")],
             "PostToolUseFailure": [h(Some("*"), "work")],
             "SubagentStop": [h(None, "work")],
@@ -546,6 +549,7 @@ fn every_command_zygo_writes_for_claude_code_runs_in_the_agents_shell() {
         "guard",
         "work --event begin",
         "work --event verdict",
+        "work --event status",
         "trim",
         "work",
         "session-start",
@@ -646,31 +650,44 @@ fn opencode_child_environment_flags_and_inline_config_match_the_spec() {
     let r = opencode_spec_launch(&rig);
     assert_eq!(r.code, 0, "{}", r.stderr);
     let e = &r.cap.env;
-    assert_eq!(r.cap.argv, ["run", "--auto", "hello"]);
+    assert_eq!(r.cap.argv, ["run", "--standalone", "--auto", "hello"]);
     assert_eq!(e["ZYGO_AGENT"], "opencode");
     assert_eq!(e["GH_TOKEN"], "gh-launch-1");
     assert_no_denied(e, &[]); // OpenCode gets no ANTHROPIC_* row: the parent's ANTHROPIC_BASE_URL is removed too
     let sd = PathBuf::from(&e["ZYGO_SESSION_DIR"]);
-    assert_eq!(PathBuf::from(&e["OPENCODE_CONFIG_DIR"]), sd.join("opencode"));
+    assert!(!e.contains_key("OPENCODE_CONFIG_DIR"), "OC-4, V§6.1.4: zygo sets no OPENCODE_CONFIG_DIR");
     let cfg: Value = serde_json::from_str(&e["OPENCODE_CONFIG_CONTENT"]).unwrap();
+    // OC-4, V§6.1.4: the session folder by path; the zygo plugin folder is the first `plugins` entry.
+    assert_eq!(PathBuf::from(cfg["plugins"][0].as_str().unwrap()), sd.join("opencode").join("plugins").join("zygo"));
     let url = e["ZYGO_URL"].trim_end_matches('/');
     let token = r.cap.session["token"].trim();
     assert_eq!(cfg["model"], "zygo/lead");
-    assert_eq!(cfg["provider"]["zygo"]["npm"], "@ai-sdk/anthropic");
-    assert_eq!(cfg["provider"]["zygo"]["options"]["baseURL"], format!("{url}/anthropic/v1"));
-    let key = cfg["provider"]["zygo"]["options"]["apiKey"].as_str().unwrap();
+    assert_eq!(cfg["providers"]["zygo"]["package"], "aisdk:@ai-sdk/anthropic");
+    assert_eq!(cfg["providers"]["zygo"]["settings"]["baseURL"], format!("{url}/anthropic/v1"));
+    let key = cfg["providers"]["zygo"]["settings"]["apiKey"].as_str().unwrap();
     if cfg!(windows) {
         assert!(key.starts_with("{file:") && key.ends_with("/token}") && !key.contains('\\'), "{key}");
     } else {
         assert_eq!(key, format!("{{file:{}/token}}", e["ZYGO_SESSION_DIR"]));
     }
-    assert_eq!(cfg["enabled_providers"], json!(["zygo"]));
-    assert_eq!(cfg["disabled_providers"], json!([])); // the rig has no OpenCode config file (§8.7)
+    // V§6.2.1: `policies` in place of `enabled_providers` and `disabled_providers`.
+    assert_eq!(
+        cfg["policies"],
+        json!([{"action": "provider.use", "resource": "*", "effect": "deny"}, {"action": "provider.use", "resource": "zygo", "effect": "allow"}])
+    );
+    assert!(cfg.get("enabled_providers").is_none() && cfg.get("disabled_providers").is_none());
     let roles = zygo_config::builtin::defaults().role;
-    assert_eq!(cfg["provider"]["zygo"]["models"].as_object().unwrap().keys().collect::<Vec<_>>(), roles.keys().collect::<Vec<_>>());
-    assert_eq!(cfg["agent"]["build"]["permission"], json!({"edit": "deny"})); // lead guard, §8.3: build maps to main_role lead
-    assert_eq!(cfg["mcp"]["zygo"], json!({"type": "local", "command": [rig.zygo.to_string_lossy(), "mcp", "--agent", "opencode"]}));
-    assert!(r.cap.ocdir.contains_key("plugins/zygo.js") && r.cap.ocdir.contains_key("skills/zygo-zygo-cli/SKILL.md"));
+    assert_eq!(cfg["providers"]["zygo"]["models"].as_object().unwrap().keys().collect::<Vec<_>>(), roles.keys().collect::<Vec<_>>());
+    // Lead guard, §8.3, V§6.2.2: build maps to main_role lead and gets the edit deny rule when the session's lead quick
+    // edit is off (D39: the assertion follows the session's `view.json`, not a fixed value).
+    let view: zygo_core::session_view::SessionView = serde_json::from_str(&r.cap.session["view.json"]).unwrap();
+    let deny = json!([{"action": "edit", "resource": "*", "effect": "deny"}]);
+    assert_eq!(cfg["agents"]["build"].get("permissions"), (!view.lead_quick_edit()).then_some(&deny));
+    assert_eq!(
+        cfg["mcp"]["servers"]["zygo"],
+        json!({"type": "local", "command": [rig.zygo.to_string_lossy(), "mcp", "--agent", "opencode"], "codemode": false, "protocol": "legacy"})
+    );
+    assert!(r.cap.ocdir.contains_key("plugins/zygo/index.js") && r.cap.ocdir.contains_key("skills/zygo-zygo-cli/SKILL.md"));
     // C3, A-10.2: the token is only in the `token` file of the session dir
     let leaks: Vec<&String> = r.cap.session.iter().filter(|(k, v)| *k != "token" && v.contains(token)).map(|(k, _)| k).collect();
     assert!(leaks.is_empty(), "{leaks:?}");
@@ -689,8 +706,8 @@ fn opencode_inline_config_headers_match_the_spec() {
     let e = &r.cap.env;
     let cfg: Value = serde_json::from_str(&e["OPENCODE_CONFIG_CONTENT"]).unwrap();
     assert_eq!(
-        cfg["provider"]["zygo"]["options"]["headers"],
-        json!({"X-Zygo-Session": e["ZYGO_SESSION"], "X-Zygo-Agent-Version": "1.18.16", "X-Zygo-Repo": "example.com/acme/widgets", "X-Zygo-Work": "branch:main"})
+        cfg["providers"]["zygo"]["headers"],
+        json!({"X-Zygo-Session": e["ZYGO_SESSION"], "X-Zygo-Agent-Version": OPENCODE_VERSION, "X-Zygo-Repo": "example.com/acme/widgets", "X-Zygo-Work": "branch:main"})
     );
 }
 
@@ -722,15 +739,140 @@ fn windows_cmd_shim_receives_the_inline_agents_json_intact() {
     assert!(agents.get("zygo-code").is_some());
 }
 
-#[test]
-fn opencode_2_is_refused_before_any_session_file() {
+#[test] // OC-9, acceptance item 17 (V§6.5 bullet 2)
+fn oc2_version_1_19_6_is_refused_before_any_session_file() {
     let rig = rig();
-    let r = launch(&rig, &opencode(&rig), "2.4.3", |_| {});
+    let r = launch(&rig, &opencode(&rig), "1.19.6", |_| {});
     assert_eq!(r.code, 1, "{}", r.stderr);
-    let want = "zygo: OpenCode 2.4.3 is not supported; zygo supports OpenCode 1.18.16 up to but not including 2.0.0; \
-                OpenCode 2 support is planned";
+    let want = "zygo: OpenCode 1.19.6 is not supported; zygo supports OpenCode 2.4.3 or later";
     assert!(r.stderr.contains(want), "{}", r.stderr);
     assert!(r.cap.argv.is_empty(), "the agent ran: {:?}", r.cap.argv);
     let sessions = std::fs::read_dir(&rig.paths.sessions_dir).map(|d| d.count()).unwrap_or(0);
     assert_eq!(sessions, 0, "a session directory was written");
+}
+
+#[test] // OC-9, acceptance item 17 (V§6.5 bullets 1 and 3): 2.0.0 is below the minimum and starts
+fn oc2_version_2_0_0_and_2_4_3_start() {
+    let rig = rig();
+    for v in ["2.0.0", "2.4.3"] {
+        let r = launch(&rig, &opencode(&rig), v, |_| {});
+        assert_eq!(r.code, 0, "{v}: {}", r.stderr);
+        assert_eq!(r.cap.argv, ["--standalone"], "{v}");
+        // The probe read the version: an unknown version (a probe timeout) also starts.
+        let cfg: Value = serde_json::from_str(&r.cap.env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+        assert_eq!(cfg["providers"]["zygo"]["headers"]["X-Zygo-Agent-Version"], v, "{v}: detected version");
+    }
+}
+
+#[test]
+fn oc2_path_launch_places_standalone() {
+    // OpenCode 2 design acceptance item 4 (V§6.1.2)
+    let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    let rig = rig();
+    for (args, want) in [
+        (&[][..], &["--standalone"][..]),
+        (&["./proj"], &["--standalone", "./proj"]),
+        (&["run", "x"], &["run", "--standalone", "x"]),
+        (&["debug", "config"], &["debug", "config", "--standalone"]),
+        (&["upgrade"], &["upgrade"]),
+        (&["--standalone", "run", "x"], &["--standalone", "run", "x"]),
+    ] {
+        let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| o.args = s(args));
+        assert_eq!(r.code, 0, "{args:?}: {}", r.stderr);
+        assert_eq!(r.cap.argv, s(want), "{args:?}");
+    }
+}
+
+#[test] // item 10, V§6.3.2 (backlog L3): the TUI pick reaches the child in the inline config, not in the arguments
+fn oc2_cli_tui_pick_reaches_the_child() {
+    let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    let rig = rig();
+    let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| o.args = s(&["-m", "zygo/code", "--agent", "plan"]));
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(r.cap.argv, ["--standalone"]);
+    let cfg: Value = serde_json::from_str(&r.cap.env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+    assert_eq!(cfg["model"], "zygo/code");
+    assert_eq!(cfg["default_agent"], "plan");
+    assert_eq!(cfg["agents"]["plan"]["model"], "zygo/code");
+}
+
+#[test] // V§6.3.4 (backlog L3): the resume token is first for the TUI and right after `run` and `mini`
+fn oc2_cli_resume_token_for_tui_run_and_mini() {
+    use zygo_launch::launcher::AgentSession;
+    let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    let rig = rig();
+    for (args, want) in [
+        (&[][..], &["--standalone", "--session=ses_1"][..]),
+        (&["run", "x"], &["run", "--standalone", "--session=ses_1", "x"]),
+        (&["mini", "x"], &["mini", "--standalone", "--session=ses_1", "x"]),
+        // the TUI pick is removed; the resume token stays
+        (&["-m", "zygo/code"], &["--standalone", "--session=ses_1"]),
+    ] {
+        let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| {
+            o.agent_session = Some(AgentSession::Resume("ses_1".into()));
+            o.args = s(args);
+        });
+        assert_eq!(r.code, 0, "{args:?}: {}", r.stderr);
+        assert_eq!(r.cap.argv, s(want), "{args:?}");
+    }
+}
+
+#[test]
+fn oc2_path_refused_launch_exits_2_and_the_agent_does_not_start() {
+    // OpenCode 2 design acceptance item 5 (V§6.1.3)
+    let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    let server = "zygo: --server is not supported; zygo starts OpenCode with its own server".to_string();
+    let service = |sub: &str| format!("zygo: opencode {sub} manages the shared OpenCode service; run it without zygo");
+    let rig = rig();
+    for (args, line) in [
+        (&["--server", "http://x"][..], server),
+        (&["serve", "--service"], service("serve")),
+        (&["service"], service("service")),
+        (&["pair"], service("pair")),
+    ] {
+        let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| o.args = s(args));
+        assert_eq!(r.code, 2, "{args:?}: {}", r.stderr);
+        assert!(r.stderr.contains(&line), "{args:?}: {}", r.stderr);
+        assert!(!r.outcome.spawned, "{args:?}: the agent was spawned");
+        assert!(r.cap.argv.is_empty(), "{args:?}: the agent ran: {:?}", r.cap.argv);
+    }
+}
+
+#[test]
+fn oc12_a_word_after_a_non_root_flag_is_refused_and_the_agent_does_not_start() {
+    // OC-12 (oc-parse P7; V§6.1.3): a subcommand name after an unknown or non-root flag is the subcommand
+    let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    let service = |sub: &str| format!("zygo: opencode {sub} manages the shared OpenCode service; run it without zygo");
+    let rig = rig();
+    for (args, sub) in [(&["--pure", "service", "start"][..], "service"), (&["-m", "service", "--help"], "service"), (&["-x", "pair"], "pair")] {
+        let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| o.args = s(args));
+        assert_eq!(r.code, 2, "{args:?}: {}", r.stderr);
+        assert!(r.stderr.contains(&service(sub)), "{args:?}: {}", r.stderr);
+        assert!(!r.outcome.spawned, "{args:?}: the agent was spawned");
+        assert!(r.cap.argv.is_empty(), "{args:?}: the agent ran: {:?}", r.cap.argv);
+    }
+}
+
+#[test]
+fn oc2_path_acp_follows_the_pv6_entry() {
+    // OpenCode 2 design acceptance item 5, premise PV6: `holds` passes `acp`; `fails` (the default) refuses it
+    let result: Value = serde_json::from_str(
+        &std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/result.json")).unwrap(),
+    )
+    .unwrap();
+    let branch = result["v_premises"]["PV6"]["branch"].as_str().unwrap();
+    let rig = rig();
+    let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| o.args = vec!["acp".into()]);
+    match branch {
+        "holds" => {
+            assert_eq!(r.code, 0, "{}", r.stderr);
+            assert_eq!(r.cap.argv, ["acp"]);
+        }
+        "fails" => {
+            assert_eq!(r.code, 2, "{}", r.stderr);
+            assert!(r.stderr.contains("zygo: opencode acp manages the shared OpenCode service; run it without zygo"), "{}", r.stderr);
+            assert!(!r.outcome.spawned && r.cap.argv.is_empty(), "the agent ran: {:?}", r.cap.argv);
+        }
+        b => panic!("PV6 branch {b:?}"),
+    }
 }

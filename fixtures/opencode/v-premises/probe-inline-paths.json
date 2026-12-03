@@ -1,0 +1,6 @@
+{
+  "inline plugin ran": true,
+  "user plugin ran": true,
+  "skill folder in debug config": true,
+  "skill.updated event after a new file in the skill folder": "not seen"
+}

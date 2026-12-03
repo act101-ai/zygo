@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::Value;
 use zygo_config::{Dialect, Facts, ModelRow};
+use zygo_core::module::tools;
 use zygo_core::ClientSpec;
 
 use crate::errors::ZygoError;
@@ -99,11 +100,11 @@ pub fn prompt(u: Usage) -> u64 {
     u.input.saturating_add(u.cache_read).saturating_add(u.cache_write)
 }
 
-/// The `zygo` MCP server's `compact` tool in the client's MCP tool-name form (`ClientSpec::mcp_server`), its server
-/// ending in `zygo` (§10.2.3 trigger 2); never for a client that zygo does not list `compact` to
-/// (`ClientSpec::lists_compact_tool`).
+/// The `zygo` MCP server's `compact` tool (`tools::COMPACT`) in the client's MCP tool-name form
+/// (`ClientSpec::mcp_server`), its server ending in `zygo` (`tools::SERVER`, §10.2.3 trigger 2); never for a client
+/// that zygo does not list `compact` to (`ClientSpec::lists_compact_tool`).
 pub fn compact_tool(client: &ClientSpec, name: &str) -> bool {
-    client.lists_compact_tool && (client.mcp_server)(name, "compact").is_some_and(|s| s.ends_with("zygo"))
+    client.lists_compact_tool && (client.mcp_server)(name, tools::COMPACT).is_some_and(|s| s.ends_with(tools::SERVER))
 }
 
 /// The compact tool on the Responses route (K§6.4.5): the `name`, joined to its `namespace` by `flat_name` when it has
@@ -121,7 +122,10 @@ pub fn responses_compact_tool(client: &ClientSpec, namespace: Option<&str>, name
         Some(ns) => Cow::Owned(flat_name(ns, name)),
         None => Cow::Borrowed(name),
     };
-    name.strip_suffix("__compact").and_then(|ns| ns.strip_prefix("mcp__")).is_some_and(|s| s.ends_with("zygo"))
+    name.strip_suffix(tools::COMPACT)
+        .and_then(|n| n.strip_suffix("__"))
+        .and_then(|ns| ns.strip_prefix("mcp__"))
+        .is_some_and(|s| s.ends_with(tools::SERVER))
 }
 
 /// The compact tool in a tool name of the model's answer to a request on `route`, read as Messages lines: on the
@@ -453,5 +457,42 @@ mod tests {
             assert_eq!((w.view().soft_context_window, context_window(&w.view())), (r.soft_context_window, context_window(&r)), "{}", r.id);
         }
         assert_eq!(agent_window(&RequestWindows::of(&row("claude-t-1", None, 200_000), 200_000).view()), 200_000);
+    }
+
+    /// The string literals of `src`, outside comments; char literals are skipped (FM§13 item 11).
+    fn string_literals(src: &str) -> Vec<String> {
+        let (b, mut i, mut out) = (src.as_bytes(), 0, Vec::new());
+        while i < b.len() {
+            match b[i] {
+                b'/' if b.get(i + 1) == Some(&b'/') => i = src[i..].find('\n').map_or(b.len(), |n| i + n),
+                b'/' if b.get(i + 1) == Some(&b'*') => i = src[i + 2..].find("*/").map_or(b.len(), |n| i + 2 + n + 2),
+                b'\'' if b.get(i + 1) == Some(&b'\\') => i = src[i + 2..].find('\'').map_or(b.len(), |n| i + 2 + n + 1),
+                b'\'' if b.get(i + 2) == Some(&b'\'') => i += 3,
+                b'"' => {
+                    let mut s = String::new();
+                    i += 1;
+                    while i < b.len() && b[i] != b'"' {
+                        let n = if b[i] == b'\\' { 2 } else { 1 };
+                        s.push_str(&src[i..(i + n).min(b.len())]);
+                        i += n;
+                    }
+                    out.push(s);
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn window_names_the_tool_by_its_constant() {
+        // FM§13 item 11: outside this module, no literal is the `compact` tool; the parse reads `tools::COMPACT`
+        let src = include_str!("window.rs");
+        let code = &src[..src.rfind(concat!("#[cfg", "(test)]")).expect("the test module")];
+        let lits = string_literals(code);
+        assert!(lits.iter().any(|l| l == "usage"), "the scan finds the literals of the file");
+        let bad: Vec<_> = lits.iter().filter(|l| *l == tools::COMPACT || l.ends_with(&format!("__{}", tools::COMPACT))).collect();
+        assert!(bad.is_empty(), "{bad:?}");
     }
 }

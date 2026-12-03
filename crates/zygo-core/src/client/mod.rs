@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::hook::HookReply;
 
 mod claude_code;
-mod opencode;
+pub mod opencode;
 
 /// A client (K§6.1.1). The field and its type `Kind` are private to this module, and `PartialEq` and `Eq` are
 /// written by hand, not derived, so `Agent` is not structural-match.
@@ -205,6 +205,16 @@ static IDS: [&str; Agent::COUNT] = {
     ids
 };
 
+/// A client's release source (K§6.5.4 "Release source", K§6.7): one GET of `url` gives a JSON document whose string
+/// field `field` is the latest version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReleaseSource {
+    /// The URL of the JSON document.
+    pub url: &'static str,
+    /// The top-level field that holds the version.
+    pub field: &'static str,
+}
+
 /// The facts of one client that do not need a behavior (K§6.1.2): concern 1 (identity and updates),
 /// concern 2 (hook input), concern 3 (hook output), concern 4 (session text delivery), concern 5 (MCP tool naming),
 /// concern 6 (plugin delivery form), concern 7 (argument grammar and session flags), concern 8 (workspace resume and
@@ -230,8 +240,18 @@ pub struct ClientSpec {
     /// The first unsupported version, an exclusive upper bound; `None` for no upper bound. A prerelease of it (such as
     /// 2.0.0-beta) is also unsupported.
     pub max_version: Option<&'static str>,
+    /// The refusal floor (OpenCode 2 design V§6.5): a detected version below it (a prerelease of it included) is
+    /// refused before any session file, and `zygo doctor` reports it as not supported; the versions from it up to the
+    /// minimum start. `None` for no floor.
+    pub refuse_below: Option<&'static str>,
     /// A supported client must meet the conformance bar (K-D9).
     pub supported: bool,
+    /// The client tells its user of its own new releases (K§6.5.4 "Fact"; premise PU<n>). The default of the flag
+    /// `[update.clients.<id>] announce` is NOT this fact.
+    pub announces_own_updates: bool,
+    /// Where zygo reads the client's latest release (K§6.5.4 "Release source"; premise PU<n>); `None`: the client has
+    /// no verified source, and a flag that is on for it is a `zygo config check` error.
+    pub release_source: Option<ReleaseSource>,
     /// The status surface: the client runs a `statusLine` command.
     pub status_line: bool,
     /// The lead guard measures a file edit of the lead against the lead edit limit (lead quick-edit design L§6.8).
@@ -264,6 +284,9 @@ pub struct ClientSpec {
     /// The MCP server of a model-visible tool name (first argument) when it names the MCP tool (second argument) in
     /// the client's form; `None` when it does not.
     pub mcp_server: for<'a> fn(&'a str, &str) -> Option<&'a str>,
+    /// The model-visible name of the MCP tool (second argument) of the server (first argument), in the client's form
+    /// (concern 5).
+    pub mcp_tool: fn(&str, &str) -> String,
     /// zygo's MCP server lists its `compact` tool to the client (when `features.compact_tool` is on, §10.2.3).
     pub lists_compact_tool: bool,
     /// Renders a common hook reply as the client's hook output (concern 3).
@@ -288,11 +311,14 @@ pub struct ClientSpec {
     /// The subcommand in the arguments and its index; `None` when there is none or zygo reads no subcommand of the
     /// client (concern 7).
     pub subcommand: for<'a> fn(&'a [String]) -> Option<(usize, &'a str)>,
-    /// The subcommand right after which the session arguments go when it is the subcommand of the arguments; else, and
-    /// when `None`, they go first (W§8.3, AU3, concern 7).
-    pub session_args_after: Option<&'static str>,
+    /// The subcommands right after which the session arguments go when one of them is the subcommand of the arguments;
+    /// else, and when the slice is empty, they go first (W§8.3, AU3, concern 7; OpenCode 2 design V§6.3.4).
+    pub session_args_after: &'static [&'static str],
     /// The long names of the flags whose one value is the session id of the launch (AU94, concern 7).
     pub session_id_flags: &'static [&'static str],
+    /// The client's print mode (a run with no interactive session): a launch in print mode asks no approval question
+    /// (PS§6.11 item 2) and makes no update start check; read through [`ClientSpec::is_print`] (concern 7).
+    pub print_mode: PrintMode,
     /// Whether the client started with the arguments (1st argument) sends no member events (W§7.2
     /// `member.launch.events_off`, AU26); the 2nd argument runs AU30's walk and gives the long name of each table flag
     /// in the arguments, in order. A rule calls it only when it reads it (the "bare" rule, concern 7).
@@ -334,6 +360,25 @@ pub enum ResumeKind {
     Preassign,
     /// The client reports its session id after the start, through its member hook (the `session` event).
     Capture,
+}
+
+/// How the arguments of a launch put the client in print mode (K§6.1.2 concern 7; PS§6.11 item 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrintMode {
+    /// Any argument is one of these flags (Claude Code: `-p`, `--print`).
+    Flags(&'static [&'static str]),
+    /// The subcommand of the arguments ([`ClientSpec::subcommand`]) is this name (OpenCode: `run`).
+    Subcommand(&'static str),
+}
+
+impl ClientSpec {
+    /// Whether the client started with `args` (the arguments as the client receives them) runs in print mode.
+    pub fn is_print(&self, args: &[String]) -> bool {
+        match self.print_mode {
+            PrintMode::Flags(flags) => args.iter().any(|a| flags.contains(&a.as_str())),
+            PrintMode::Subcommand(name) => (self.subcommand)(args).is_some_and(|(_, sub)| sub == name),
+        }
+    }
 }
 
 /// What a client gives at the end of a main-loop turn (K§6.1.2 concern 8).

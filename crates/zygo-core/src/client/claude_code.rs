@@ -3,7 +3,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, LiveWindow, ModelAlias, PluginForm, ResumeKind, SessionText, TurnEnd,
+    flag, AliasRole, ArgClass, ArgFlag, Arity, BareEnv, ClientSpec, Dialect, LiveWindow, ModelAlias, PluginForm, PrintMode, ReleaseSource,
+    ResumeKind, SessionText, TurnEnd,
 };
 use crate::hook::HookReply;
 
@@ -16,7 +17,12 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     install_hint: "zygo: claude not found on PATH; install Claude Code: https://code.claude.com/docs/en/setup",
     min_version: "2.1.332",
     max_version: None,
+    refuse_below: None,
     supported: true,
+    // Premise PU1 (UP-5, `fixtures/claude-code/update/summary.txt`): the client announces its own updates, and the npm
+    // registry `latest` document of its package is its release source.
+    announces_own_updates: true,
+    release_source: Some(ReleaseSource { url: "https://registry.npmjs.org/@anthropic-ai/claude-code/latest", field: "version" }),
     status_line: true,
     lead_quick_edit: true,
     hook_input,
@@ -39,6 +45,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     ],
     redact_harness_spans: &["command-name"],
     mcp_server,
+    mcp_tool,
     lists_compact_tool: true,
     hook_output,
     session_text: SessionText::StartHook,
@@ -53,8 +60,9 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     cluster_value,
     unlisted_takes_value,
     subcommand,
-    session_args_after: None,
+    session_args_after: &[],
     session_id_flags: &["--resume", "--session-id"],
+    print_mode: PrintMode::Flags(&["-p", "--print"]),
     events_off,
     bare_env: Some(BareEnv { name: "CLAUDE_CODE_SIMPLE", is_on: simple_mode }),
     resume: ResumeKind::Preassign,
@@ -251,6 +259,11 @@ fn simple_mode(value: Option<&str>) -> bool {
 /// The server of `name` when it is the MCP tool `tool` in Claude Code's form `mcp__<server>__<tool>`.
 pub(super) fn mcp_server<'a>(name: &'a str, tool: &str) -> Option<&'a str> {
     name.strip_suffix(tool)?.strip_prefix("mcp__")?.strip_suffix("__")
+}
+
+/// The model-visible name of the MCP tool `tool` of `server` in Claude Code's form `mcp__<server>__<tool>`.
+pub(super) fn mcp_tool(server: &str, tool: &str) -> String {
+    format!("mcp__{server}__{tool}")
 }
 
 /// Claude Code's hook JSON is the common form: it is returned unchanged.

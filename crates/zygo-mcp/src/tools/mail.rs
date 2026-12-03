@@ -24,9 +24,9 @@ use crate::tool::{McpCtx, Tool, ToolDef, ToolError};
 
 /// The last sentence of each mail tool description (M§8a item 2).
 pub const NO_POLL: &str = "Do not poll; zygo wakes you when mail arrives.";
-/// The end of each tool description for a direct member (automatic enlistment E§5.7), in place of [`NO_POLL`]: it has
-/// no pane, so zygo cannot wake it.
-pub const NO_WAKE: &str = "zygo cannot wake you; you get mail before your turn ends and at your next prompt.";
+/// The last sentence of each mail tool description for a direct member (automatic enlistment E§5.7), in place of
+/// [`NO_POLL`]: it has no pane, so zygo cannot wake it.
+pub const NO_WAKE: &str = "Do not poll in a loop.";
 
 /// The `max` of `mail_read` when the call gives none.
 const READ_DEFAULT: usize = 10;
@@ -249,18 +249,46 @@ fn def(direct: bool, name: &str, text: &str, input_schema: Value) -> ToolDef {
     ToolDef { name: name.into(), description: format!("{text}{end}"), input_schema }
 }
 
+/// The definitions of the row, with no session (FM§6.15). `direct` (a direct member) changes only the end of each
+/// description: [`NO_WAKE`] in place of [`NO_POLL`].
+pub fn defs(direct: bool) -> Vec<ToolDef> {
+    vec![send_def(direct), read_def(direct), list_def(direct)]
+}
+
+fn send_def(direct: bool) -> ToolDef {
+    def(
+        direct,
+        "mail_send",
+        "Send mail to members of this workspace. to is a member name, a pane key, or all (every other member). To a member on another machine, use `<name>@<host>`. Returns the message ids. ",
+        json!({"type":"object","properties":{"to":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"}},"required":["to","subject","body"],"additionalProperties":false}),
+    )
+}
+
+fn read_def(direct: bool) -> ToolDef {
+    def(
+        direct,
+        "mail_read",
+        "Read your new mail, oldest first: at most max messages (default 10). The messages returned are marked read. ",
+        json!({"type":"object","properties":{"max":{"type":"integer","minimum":1}},"additionalProperties":false}),
+    )
+}
+
+fn list_def(direct: bool) -> ToolDef {
+    def(
+        direct,
+        "mail_list",
+        "Show the count and the subjects of your unread mail, and the current members of this workspace, without marking anything read. ",
+        json!({"type":"object","additionalProperties":false}),
+    )
+}
+
 struct MailSend(Arc<Mail>);
 struct MailRead(Arc<Mail>);
 struct MailList(Arc<Mail>);
 
 impl Tool for MailSend {
     fn def(&self) -> ToolDef {
-        def(
-            self.0.direct,
-            "mail_send",
-            "Send mail to members of this workspace. to is a member name, a pane key, or all (every other member). To a member on another machine, use `<name>@<host>`. Returns the message ids. ",
-            json!({"type":"object","properties":{"to":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"}},"required":["to","subject","body"],"additionalProperties":false}),
-        )
+        send_def(self.0.direct)
     }
 
     fn call(&self, args: Value) -> Result<Value, ToolError> {
@@ -299,12 +327,7 @@ impl Tool for MailSend {
 
 impl Tool for MailRead {
     fn def(&self) -> ToolDef {
-        def(
-            self.0.direct,
-            "mail_read",
-            "Read your new mail, oldest first: at most max messages (default 10). The messages returned are marked read. ",
-            json!({"type":"object","properties":{"max":{"type":"integer","minimum":1}},"additionalProperties":false}),
-        )
+        read_def(self.0.direct)
     }
 
     fn call(&self, args: Value) -> Result<Value, ToolError> {
@@ -325,12 +348,7 @@ impl Tool for MailRead {
 
 impl Tool for MailList {
     fn def(&self) -> ToolDef {
-        def(
-            self.0.direct,
-            "mail_list",
-            "Show the count and the subjects of your unread mail, and the current members of this workspace, without marking anything read. ",
-            json!({"type":"object","additionalProperties":false}),
-        )
+        list_def(self.0.direct)
     }
 
     fn call(&self, args: Value) -> Result<Value, ToolError> {

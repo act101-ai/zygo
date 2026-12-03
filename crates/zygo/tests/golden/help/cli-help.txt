@@ -1,0 +1,44 @@
+Wraps Claude Code and OpenCode
+
+Usage: zygo <COMMAND>
+
+Commands:
+  claude        Launch Claude Code
+  opencode      Launch OpenCode
+  serve         Serve mode
+  status        Mode, server, profile, work item, repo policy, session status
+  doctor        Check agents, keys, server and plugins
+  compact       Set the compaction window: <tokens|on|off>
+  profile       Model profiles: [<name>|none], list, show <name>, use <name>
+  work          Current work item and report
+  plan          The plan lines and the lead's report: [report <text>|clear]
+  usage         Usage and savings
+  marketplace   Plugin marketplaces
+  plugins       Plugins
+  plugin        Plugin tools
+  keys          Provider keys
+  config        Configuration
+  update        Replace the binary from the latest release
+  help          Every verb, or one verb's details
+  results       Result trimming: on|off|threshold <bytes>
+  redaction     Redaction passes: [content on|off]
+  guards        Guard levels: [<guard> <level>]
+  units         Work units: on|off
+  compact-tool  The compact MCP tool: on|off
+  statusline    Status line settings
+  up            Start or restore the workspace of this repository
+  down          Stop the workspace of this folder or of <name>: drain, snapshot, stop; in the foreground, detached when run from an agent or from a pane of that workspace
+  ls            List workspaces
+  attach        Attach to a running workspace
+  loadout       Loadouts and their source
+  decision      Decision records: new, ls, show, deps, check
+  workspace     Status of this session's or this folder's workspace; approve: approve this repository's workspace files
+  ws            Workspace tools: forget, forget-pane
+  mail          Workspace mail: send, read, ls, watch, sync
+  lead-edit     The lead edit count: type /zygo:lead-edit reset in the session
+  mcp           Internal: MCP server started by the agents
+  hook          Internal: hook entry started by the agents
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version

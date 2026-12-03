@@ -1,12 +1,19 @@
 //! The CLI shims (K§6.1.1): one module per client, and the shim table that reaches a shim from a saved member launch.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use zygo_core::paths::Paths;
 use zygo_core::{Agent, ClientSpec};
 use zygo_launch::env::Env;
-use zygo_launch::LaunchOpts;
+use zygo_launch::{ApprovalCallback, LaunchOpts};
+use zygo_plugins::select::{PluginId, Selection};
 use zygo_workspace::state::MemberRecord;
+
+use super::approval_callback;
+use super::plugins::{approve_one, AnswerIo, Asked};
+use super::update::PromptIo;
+use super::verbs::VerbCtx;
 
 pub mod claude_code;
 pub mod opencode;
@@ -35,6 +42,47 @@ pub(crate) fn shim_for(agent: Agent) -> &'static Shim {
     SHIMS.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("client {id}: no row in the shim table (test the_shim_table_has_one_row_per_client)"))
 }
 
+/// PS§6.11: the approval question of an interactive launch of the client `spec`, for each shim. `term` gives the
+/// terminal state (`ZYGO_TEST_ASSUME_TTY=1` under `test-hooks`, else stdin and stderr); the answer is read from the
+/// process's terminal.
+pub(crate) fn connect_approval(spec: &ClientSpec, opts: &mut LaunchOpts, term: &dyn PromptIo) {
+    let env = |k: &str| opts.env.get(k).map(Into::into);
+    let approve = approval_callback(spec, &opts.args, &env, term.is_tty(), opts.paths.clone(), terminal_answer);
+    opts.approve = approve;
+}
+
+/// The streams of the approval question at the process's terminal, with the stop record of the launcher.
+pub fn terminal_answer() -> AnswerIo {
+    AnswerIo::terminal_with(zygo_launch::stop_recorded)
+}
+
+/// PS§6.11, PS-D20 (f): the approval callback of an interactive launch. For each id in order: the question of
+/// `approve_one` at a terminal; "yes" gives the result line, any other answer gives no line (the gate prints its
+/// line), a failure gives one line `zygo: <error>`. A stop signal ends the questions.
+pub fn launch_callback(paths: Paths, io: AnswerIo) -> ApprovalCallback {
+    let io = Mutex::new(io);
+    Box::new(move |ids: &[PluginId], sel: &Selection| {
+        let mut g = io.lock().unwrap_or_else(|e| e.into_inner());
+        let AnswerIo { input, prompt, stop } = &mut *g;
+        let ctx = VerbCtx { slash: false, save: false, session_dir: None, paths: paths.clone() };
+        let mut lines = vec![];
+        for id in ids {
+            if stop() {
+                break;
+            }
+            match approve_one(&ctx, sel, id, false, true, input.as_mut(), prompt.as_mut(), &**stop) {
+                Ok(Asked::Approved(l)) => lines.push(l),
+                Ok(_) => {}
+                Err(e) => lines.push(format!("zygo: {}", zygo_core::esc(&e.to_string()))),
+            }
+            if stop() {
+                break;
+            }
+        }
+        lines
+    })
+}
+
 /// K§6.2.7: a client is listed by `zygo --help` and `zygo doctor` only when its descriptor is supported.
 pub fn listed(spec: &ClientSpec) -> bool {
     spec.supported
@@ -43,14 +91,52 @@ pub fn listed(spec: &ClientSpec) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zygo_core::registry::{table_faults, Words};
 
     #[test] // K§6.1.1: one shim row per client of Agent::ALL, as the adapter table has
     fn the_shim_table_has_one_row_per_client() {
         let rows: Vec<&str> = SHIMS.iter().map(|s| s.id).collect();
+        let declared: Vec<&str> = Agent::ALL.iter().map(|a| a.spec().id).collect();
+        let words = Words { entry: "client", table: "shim", set: "Agent::ALL" };
+        assert_eq!(table_faults(&words, &declared, &rows), Vec::<String>::new());
         for a in Agent::ALL {
             assert_eq!(rows.iter().filter(|r| **r == a.spec().id).count(), 1, "{a}");
             assert_eq!(shim_for(a).id, a.spec().id, "{a}");
         }
         assert_eq!(rows.len(), Agent::COUNT);
+    }
+
+    #[test] // PS§6.11, review M2: the one connection of both shims; an assumed terminal (ZYGO_TEST_ASSUME_TTY=1)
+    fn connect_approval_only_an_interactive_launch_gets_the_callback() {
+        let t = tempfile::tempdir().unwrap();
+        let p = |s: &str| t.path().join(s);
+        let paths = Paths {
+            config_file: p("c"),
+            cache_dir: p("k"),
+            data_dir: p("d"),
+            sessions_dir: p("s"),
+            marketplaces_dir: p("m"),
+            plugin_store: p("ps"),
+            approvals_file: p("a"),
+            usage_db: p("u"),
+        };
+        let tty = super::super::update::Terminal::new(true);
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+        let (cc, oc) = (claude_code::this_client().spec(), opencode::this_client().spec());
+        let cases = [
+            (cc, s(&[]), true),
+            (cc, s(&["-p"]), false),
+            (cc, s(&["--print"]), false),
+            (oc, s(&[]), true),
+            // Review finding F2: OpenCode's print mode is `run`; its `-p` is `--password`.
+            (oc, s(&["run", "task"]), false),
+            (oc, s(&["-p", "x"]), true),
+        ];
+        for (spec, args, want) in cases {
+            let mut o = LaunchOpts::new(Env::default(), p("w"), paths.clone());
+            o.args = args.clone();
+            connect_approval(spec, &mut o, &tty);
+            assert_eq!(o.approve.is_some(), want, "{} {args:?}", spec.id);
+        }
     }
 }

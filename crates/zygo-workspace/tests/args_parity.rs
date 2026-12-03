@@ -66,7 +66,7 @@ fn claude_code_grammar_results_equal_the_parent() {
     }
 }
 
-#[test]
+#[test] // OC-8 (V§6.3.1, V§6.3.5, D61 f, aa): the 2.x tables; `--attach` is a Remove row, `--pure` is unlisted, `events_off` is false
 fn opencode_grammar_results_equal_the_parent() {
     let cases: &[(&[&str], &str)] = &[
         (
@@ -75,22 +75,22 @@ fn opencode_grammar_results_equal_the_parent() {
         ),
         (
             &["--foo", "bar", "--pure", "true"],
-            r#"kept=["--foo", "bar", "--pure", "true"] dropped=[] removed=[] labels=[] flags=[] occ=[] session=false events_off=true is_flag=[false, false, false, false]"#,
+            r#"kept=["--foo", "bar", "--pure", "true"] dropped=[] removed=[] labels=[] flags=[] occ=[] session=false events_off=false is_flag=[false, false, false, false]"#,
         ),
         (
             &["--print-logs", "run", "--attach", "http://h"],
-            r#"kept=["--print-logs"] dropped=[] removed=["run", "--attach", "http://h"] labels=["<positional>", "--attach"] flags=["--attach"] occ=["--attach [\"http://h\"] 2..4"] session=false events_off=true is_flag=[false, false, true, false]"#,
+            r#"kept=["--print-logs"] dropped=[] removed=["run", "--attach", "http://h"] labels=["<positional>", "--attach"] flags=["--print-logs", "--attach"] occ=["--print-logs [] 0..1", "--attach [\"http://h\"] 2..4"] session=false events_off=false is_flag=[true, false, true, false]"#,
         ),
         (
             &["--log-level", "X", "attach"],
-            r#"kept=["--log-level", "X"] dropped=[] removed=["attach"] labels=["<positional>"] flags=["--log-level"] occ=["--log-level [\"X\"] 0..2"] session=false events_off=true is_flag=[true, false, false]"#,
+            r#"kept=["--log-level", "X"] dropped=[] removed=["attach"] labels=["<positional>"] flags=["--log-level"] occ=["--log-level [\"X\"] 0..2"] session=false events_off=false is_flag=[true, false, false]"#,
         ),
         (
             &["-x-", "run"],
             r#"kept=["-x-"] dropped=[] removed=["run"] labels=["<positional>"] flags=[] occ=[] session=false events_off=false is_flag=[false, false]"#,
         ),
         (&["-ab", "c"], r#"kept=["-ab", "c"] dropped=[] removed=[] labels=[] flags=[] occ=[] session=false events_off=false is_flag=[false, false]"#),
-        (&["--pure"], r#"kept=["--pure"] dropped=[] removed=[] labels=[] flags=[] occ=[] session=false events_off=true is_flag=[false]"#),
+        (&["--pure"], r#"kept=["--pure"] dropped=[] removed=[] labels=[] flags=[] occ=[] session=false events_off=false is_flag=[false]"#),
         (&["run"], r#"kept=[] dropped=[] removed=["run"] labels=["<positional>"] flags=[] occ=[] session=false events_off=false is_flag=[false]"#),
         (
             &["--no-x", "y"],
@@ -98,7 +98,7 @@ fn opencode_grammar_results_equal_the_parent() {
         ),
         (
             &["run", "--attach=u"],
-            r#"kept=[] dropped=[] removed=["run", "--attach=u"] labels=["<positional>", "--attach"] flags=["--attach"] occ=["--attach [\"u\"] 1..2"] session=false events_off=true is_flag=[false, true]"#,
+            r#"kept=[] dropped=[] removed=["run", "--attach=u"] labels=["<positional>", "--attach"] flags=["--attach"] occ=["--attach [\"u\"] 1..2"] session=false events_off=false is_flag=[false, true]"#,
         ),
     ];
     for (a, want) in cases {

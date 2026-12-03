@@ -1,4 +1,5 @@
 //! N35: `zygo usage` and `zygo doctor` (spec §10.7, §17, §8.1 A-13, §10.5, §15.3).
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Cursor;
@@ -10,14 +11,20 @@ use std::time::Duration;
 use tempfile::TempDir;
 #[cfg(unix)]
 use zygo::cmd::doctor::probe_version;
-use zygo::cmd::doctor::{absolute_entries, compiled_act_lite_version, report as doctor_report, Env, Probe};
+use zygo::cmd::doctor::{absolute_entries, agent_lines, compiled_act_lite_version, report as doctor_report, Env, Probe};
 use zygo::cmd::usage::{self, Args};
 use zygo::cmd::verbs::VerbCtx;
 use zygo::cmd::UsageError;
 use zygo_config::keys::{Auto, Backend, FileStore, MemStore, Secret, SecretStore};
 use zygo_config::{load, LoadContext};
+use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
-use zygo_core::Agent;
+use zygo_core::session_dir::SessionDir;
+use zygo_core::session_view::SessionView;
+use zygo_core::statusline::Settings;
+use zygo_core::{Agent, ClientSpec};
+use zygo_hooks::statusline::preview::lines as preview_lines;
+use zygo_hooks::statusline::render::{ColorMode, RenderEnv};
 use zygo_plugins::sync::SyncOpts;
 use zygo_usage::{ReadbackRow, RedactionCount, RequestRow, Store, TrimRow, WorkUnitRow};
 use zygo_work::policy::Policy;
@@ -497,14 +504,17 @@ fn usage_args_parse_table() {
         assert_eq!(s(a), Args { since: Some("2026-11-18".into()), ..Default::default() });
     }
     assert_eq!(s(&["--sync"]), Args { sync: true, ..Default::default() });
-    assert_eq!(s(&["--session", "S1", "--since", "2026-11-18"]), Args { session: Some("S1".into()), since: Some("2026-11-18".into()), sync: false });
+    assert_eq!(
+        s(&["--session", "S1", "--since", "2026-11-18"]),
+        Args { session: Some("S1".into()), since: Some("2026-11-18".into()), sync: false, modules: false }
+    );
 }
 
 #[test]
 fn usage_args_errors_are_usage_errors() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    let usage_text = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync]";
+    let usage_text = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules]";
     for a in [&["--session"][..], &["--since"], &["--bogus"], &["S1"], &["--session", "a", "--session", "b"], &["--since", "a", "--since", "b"]] {
         let e = run(&p, a, None).unwrap_err();
         assert_eq!(e.downcast_ref::<UsageError>().unwrap_or_else(|| panic!("{a:?}: {e}")).0, usage_text, "{a:?}");
@@ -564,6 +574,7 @@ fn lines_with(p: &Paths, secrets: &dyn SecretStore, probe: &dyn Fn(&str) -> Prob
             probe,
             server: None,
             tmux: Err(MuxError::TimedOut),
+            tty: false,
         },
         &m,
     )
@@ -611,23 +622,29 @@ fn doctor_agents_below_minimum_missing_unreadable() {
     assert!(has(&l, &format!("agent opencode: unknown (minimum {o})")), "{l:?}");
 }
 
-#[test]
-fn doctor_agents_opencode_supported_range() {
+#[test] // OC-9, V§6.5 bullet 4, acceptance item 18
+fn oc2_version_doctor_lines() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
     let o = mn("opencode".parse::<Agent>().unwrap());
+    assert_eq!(o, "2.4.3");
     let probe_oc = |v: &'static str| move |prog: &str| if prog == "opencode" { found(v) } else { Probe::NotFound };
     let l = lines(&p, &probe_oc("1.19.6"));
-    assert!(has(&l, &format!("agent opencode: 1.19.6 (minimum {o})")), "{l:?}");
-    let l = lines(&p, &probe_oc("1.18.16"));
-    assert!(has(&l, &format!("agent opencode: 1.18.16 (minimum {o})")), "{l:?}");
-    let l = lines(&p, &probe_oc("1.0.0"));
-    assert!(has(&l, &format!("agent opencode: 1.0.0 (minimum {o}; below minimum)")), "{l:?}");
-    for v in ["2.0.0", "2.4.3"] {
-        let l = lines(&p, &probe_oc(v));
-        let want = format!("agent opencode: {v} (supported {o} up to but not including 2.0.0; not supported)");
-        assert!(has(&l, &want), "{l:?}");
-    }
+    assert!(has(&l, "agent opencode: 1.19.6 (minimum 2.4.3; not supported)"), "{l:?}");
+    let l = lines(&p, &probe_oc("2.0.0-beta.1"));
+    assert!(has(&l, "agent opencode: 2.0.0-beta.1 (minimum 2.4.3; not supported)"), "{l:?}");
+    let l = lines(&p, &probe_oc("2.1.0"));
+    assert!(has(&l, "agent opencode: 2.1.0 (minimum 2.4.3; below minimum)"), "{l:?}");
+    let l = lines(&p, &probe_oc("2.4.3"));
+    assert!(has(&l, "agent opencode: 2.4.3 (minimum 2.4.3)"), "{l:?}");
+}
+
+#[test] // OC-9: the `max_version` line stays for a client that sets one (no client does today; R3 option A)
+fn doctor_agents_past_max_version_line() {
+    let spec = ClientSpec { max_version: Some("3.0.0"), ..Agent::DEFAULT.spec().clone() };
+    let c = mn(Agent::DEFAULT);
+    let want = format!("agent claude-code: 3.0.0 (supported {c} up to but not including 3.0.0; not supported)");
+    assert_eq!(agent_lines(&[&spec], &|_| found("3.0.0")), [want]);
 }
 
 #[test]
@@ -863,6 +880,7 @@ fn doctor_keys_per_provider_and_no_value_printed() {
                 probe: &never,
                 server: None,
                 tmux: Err(MuxError::TimedOut),
+                tty: false,
             },
             &m,
         )
@@ -952,6 +970,7 @@ fn plug_lines(p: &Paths, search: Option<&Path>, claude: Option<&Path>) -> Vec<St
             probe: &never,
             server: None,
             tmux: Err(MuxError::TimedOut),
+            tty: false,
         },
         &m,
     )
@@ -1024,7 +1043,9 @@ fn doctor_plugins_echoed_fields_are_escaped() {
         "plugin ",
         "claude config:",
         "icons:",
+        "preview: ",
         "repo policy:",
+        "output style",
     ];
     let sane = |l: &[String]| {
         assert!(!l.iter().any(|x| x.starts_with("forged:") || x.contains('\u{1b}')), "{l:?}");
@@ -1081,6 +1102,7 @@ fn with_server(p: &Paths, server: Option<&str>) -> Vec<String> {
             probe: &never,
             server: server.map(str::to_string),
             tmux: Err(MuxError::TimedOut),
+            tty: false,
         },
         &m,
     )
@@ -1122,6 +1144,7 @@ fn doctor_report_repo_policy_line() {
             probe: &never,
             server: None,
             tmux: Err(MuxError::TimedOut),
+            tty: false,
         },
         &m,
     );
@@ -1155,6 +1178,7 @@ fn doctor_report_policy_line_is_escaped() {
             probe: &never,
             server: None,
             tmux: Err(MuxError::TimedOut),
+            tty: false,
         },
         &m,
     );
@@ -1177,19 +1201,21 @@ fn icon_lines(p: &Paths, vars: &[(&str, &str)]) -> Vec<String> {
             probe: &never,
             server: None,
             tmux: Err(MuxError::TimedOut),
+            tty: false,
         },
         &m,
     );
     l.into_iter().filter(|x| x.starts_with("icons: ")).collect()
 }
 
-/// The Nerd glyphs of H§6.5, in its order: stripe, logo, reflection, mail, branch, GitHub issue, work graph, bead,
-/// worktree, ahead, behind, model, profile, bar filled, bar empty, threshold, notional, cache, trimmed, run time,
-/// truncation.
-const NERD_GLYPHS: [&str; 21] = [
+/// The Nerd glyphs of H§6.5, in its order: stripe, logo, reflection, tmux, mail, branch, GitHub issue, work graph,
+/// bead, worktree, ahead, behind, model, profile, ctx, bar filled, bar empty, threshold, notional, cache, trimmed, run
+/// time, truncation.
+const NERD_GLYPHS: [&str; 23] = [
     "\u{258c}",
     "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}",
     "z\u{28e}\u{183}o",
+    "\u{ebc8}",
     "\u{2709}",
     "\u{e0a0}",
     "\u{f408}",
@@ -1200,6 +1226,7 @@ const NERD_GLYPHS: [&str; 21] = [
     "\u{2193}",
     "\u{f4bc}",
     "\u{f0626}",
+    "\u{f035b}",
     "\u{25b0}",
     "\u{25b1}",
     "\u{21e3}",
@@ -1276,6 +1303,7 @@ fn doctor_tmux_line() {
                 probe: &never,
                 server: None,
                 tmux,
+                tty: false,
             },
             &m,
         );
@@ -1528,4 +1556,285 @@ fn doctor_and_status_never_print_a_marketplace_source() {
         .unwrap();
     let (out, err) = (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned());
     assert!(!out.contains(&tk) && !err.contains(&tk), "status: {out}{err}");
+}
+
+/// The `report` lines with `config.toml` = `config`, the variables `vars`, and output to a terminal or not (`tty`).
+fn preview_report(p: &Paths, config: &str, vars: &[(&str, &str)], tty: bool) -> Vec<String> {
+    std::fs::write(&p.config_file, config).unwrap();
+    let m = load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap();
+    let env = |n: &str| vars.iter().find(|(k, _)| *k == n).map(|(_, v)| OsString::from(v));
+    doctor_report(
+        &Env {
+            paths: p,
+            repo: None,
+            search_path: None,
+            claude_config_dir: None,
+            secrets: &MemStore::new(),
+            env: &env,
+            probe: &never,
+            server: None,
+            tmux: Err(MuxError::TimedOut),
+            tty,
+        },
+        &m,
+    )
+}
+
+/// The `preview: ` lines of `settings` under `vars`; with no terminal (`tty` false) the color mode is off (SL§6.5).
+fn want_preview(settings: &Settings, vars: &[(&str, &str)], tty: bool) -> Vec<String> {
+    let env = |n: &str| vars.iter().find(|(k, _)| *k == n).map(|(_, v)| OsString::from(v));
+    let mut r = RenderEnv::from_env(&env, settings);
+    if !tty {
+        r.color = ColorMode::Off;
+    }
+    preview_lines(&r, settings).into_iter().filter(|l| !l.is_empty()).map(|l| format!("preview: {l}")).collect()
+}
+
+/// The lines of `l` that start with `preview: `.
+fn previews(l: &[String]) -> Vec<&str> {
+    l.iter().filter(|x| x.starts_with("preview: ")).map(String::as_str).collect()
+}
+
+/// A user config with a custom layout and one changed color (SL§13 item 19).
+const CUSTOM: &str = "[statusline]\nline1 = [[\"model\"], [\"ctx\"]]\n[statusline.colors]\nmodel = \"208\"\n";
+/// A terminal with 256 colors (H AU23).
+const RICH: [(&str, &str); 1] = [("TERM", "xterm-256color")];
+
+#[test] // SL§6.5, SL§13 item 19: two `preview: ` lines directly after the icon line, with the custom layout and color
+fn preview_doctor_prints_two_lines_after_the_icon_line() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let l = preview_report(&p, CUSTOM, &RICH, true);
+    let at = l.iter().position(|x| x.starts_with("icons: ")).unwrap();
+    let s = load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap().config.statusline.settings().0;
+    assert_eq!(l[at + 1..at + 3], want_preview(&s, &RICH, true)[..], "{l:?}");
+    assert!(l[at + 1].contains("38;5;208"), "{l:?}");
+    assert!(l[at + 3].starts_with("repo policy: "), "{l:?}");
+}
+
+#[test] // SL§6.5, SL§13 item 19: no escape character when the output is not a terminal, and with `NO_COLOR`
+fn preview_doctor_lines_hold_no_escape_off_a_terminal_and_with_no_color() {
+    let _g = forks();
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let no_color = [("TERM", "xterm-256color"), ("NO_COLOR", "1")];
+    for (vars, tty, escape) in [(&RICH[..], true, true), (&RICH[..], false, false), (&no_color[..], true, false)] {
+        let l = preview_report(&p, CUSTOM, vars, tty);
+        let pv = previews(&l);
+        assert_eq!(pv.len(), 2, "{l:?}");
+        assert!(pv.iter().all(|x| x.contains('\u{1b}') == escape), "{vars:?} {tty}: {l:?}");
+    }
+    let o = doctor_cmd(d.path(), CUSTOM).env("TERM", "xterm-256color").env_remove("NO_COLOR").output().unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(out.lines().filter(|x| x.starts_with("preview: ")).count(), 2, "{out}");
+    assert!(!out.contains('\u{1b}'), "{out}");
+}
+
+#[test] // SL§6.5, SL§13 item 19: in a session the preview follows `overrides.json` over `view.json`, whatever user config holds
+fn preview_doctor_in_a_session_follows_the_view_and_the_overrides() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let sd = SessionDir::new(d.path().join("session"));
+    sd.create().unwrap();
+    SessionView { session: "S1".into(), statusline: Some(json!({ "line1": [["model"], ["ctx"]] })), ..Default::default() }.save(&sd).unwrap();
+    std::fs::write(sd.overrides_json(), r#"{"statusline":{"colors":{"model":"208"}}}"#).unwrap();
+    let vars = [("TERM", "xterm-256color"), ("ZYGO_SESSION_DIR", sd.root.to_str().unwrap())];
+    let s = zygo_hooks::statusline::settings(&Overrides::load(&sd), SessionView::load(&sd).ok().as_ref());
+    let want = want_preview(&s, &vars, true);
+    assert!(want.len() == 2 && want[0].contains("38;5;208"), "{want:?}");
+    for config in ["", "[statusline]\nline1 = [[\"tokens\"]]\nline2 = false\nicons = \"fancy\"\n"] {
+        let l = preview_report(&p, config, &vars, true);
+        assert_eq!(previews(&l), want, "{config}: {l:?}");
+        assert!(!l.iter().any(|x| x.starts_with("statusline: ")), "{l:?}");
+    }
+}
+
+#[test] // SL§6.5: outside a session a fault of user config is one line before the preview, and the preview uses the default
+fn preview_doctor_names_a_user_config_fault_and_uses_the_default() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let l = preview_report(&p, "[statusline]\nicons = \"fancy\"\n", &RICH, true);
+    let at = l.iter().position(|x| x.starts_with("icons: ")).unwrap();
+    assert_eq!(l[at + 1], "statusline: icons ignored: expected auto, nerd or plain", "{l:?}");
+    assert_eq!(l[at + 2..at + 4], want_preview(&Settings::default(), &RICH, true)[..], "{l:?}");
+}
+
+#[test] // SL§6.5, SL-D15: `line2 = false` gives one `preview: ` line, line 1
+fn preview_doctor_with_line2_false_prints_line_1_only() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let l = preview_report(&p, "[statusline]\nline2 = false\n", &RICH, true);
+    let want = want_preview(&Settings { line2: Some(false), ..Settings::default() }, &RICH, true);
+    assert_eq!(want.len(), 1, "{want:?}");
+    assert_eq!(previews(&l), want, "{l:?}");
+}
+
+#[test] // SL§6.5, H-C6: a fault key of user config with a control character is escaped in the doctor fault line
+fn preview_doctor_fault_line_escapes_a_control_key() {
+    let _g = forks();
+    let d = TempDir::new().unwrap();
+    let o = doctor_cmd(d.path(), "[statusline.colors]\n\"a\\u001bb\" = \"red\"\n").output().unwrap();
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let faults: Vec<&str> = out.lines().filter(|x| x.starts_with("statusline: ")).collect();
+    assert_eq!(faults, [r"statusline: colors.a\u{1b}b ignored: unknown slot"], "{out}");
+    assert!(!out.contains('\u{1b}'), "{out}");
+}
+
+// ---- PS-3: the `zygo doctor` output style lines and the `plugins list` mark (PS§6.8; items 21, 25, 26, 28-31, 33) ----
+// Library calls (plan R14); the store is staged with no git, as in `zygo-launch` `tests/output_style.rs` (plan R12).
+
+const ST_MK: &str = "[[marketplace]]\nname = \"mk\"\nsource = \"/x/mk\"\nref = \"v1\"\n";
+const ST_ACT: &str = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act101\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
+const ST_ENABLE: &str = "[plugins]\nenable = [\"mk:acme\"]\n";
+
+/// The plugin `<mk>:<name>` with a skill and `styles`, staged into the store of `p` and recorded in its manifest with
+/// the source `/x/<mk>`.
+fn st_put(p: &Paths, mk: &str, name: &str, styles: &[(&str, &str)]) -> zygo_plugins::store::StoredEntry {
+    use zygo_plugins::store;
+    let t = TempDir::new().unwrap();
+    let mut files: Vec<(&str, String)> = vec![
+        (".claude-plugin/plugin.json", format!(r#"{{"name":"{name}","version":"1.0.0"}}"#)),
+        ("skills/hello/SKILL.md", "---\nname: hello\ndescription: d\n---\nbody\n".to_string()),
+    ];
+    files.extend(styles.iter().map(|(r, b)| (*r, b.to_string())));
+    for (rel, text) in &files {
+        write(t.path(), rel, text);
+    }
+    let copied: Vec<String> = files.iter().map(|(r, _)| r.to_string()).collect();
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let staged = store::stage(&p.plugin_store, mk, t.path(), &copied, &Default::default(), deadline).unwrap();
+    store::swap_in(&p.plugin_store, &staged).unwrap();
+    let mut m = store::read_manifest(&p.plugin_store).unwrap().unwrap_or_default();
+    m.marketplaces.insert(mk.into(), store::PinEntry { source: format!("/x/{mk}"), ..Default::default() });
+    m.plugins.retain(|x| !(x.marketplace == mk && x.plugin == name));
+    m.plugins.push(staged.entry.clone());
+    store::write_manifest(&p.plugin_store, &m).unwrap();
+    staged.entry
+}
+
+fn st_approve(p: &Paths, e: &zygo_plugins::store::StoredEntry) {
+    zygo_plugins::approve::approve_in(&p.approvals_file, &e.marketplace, &e.plugin, e.digest.as_deref().unwrap()).unwrap();
+}
+
+/// The user config `user` over the built-in layer with the marketplace blocks `builtin_mk` (or none).
+fn st_merged(p: &Paths, user: &str, builtin_mk: &str) -> zygo_config::Merged {
+    std::fs::create_dir_all(p.config_file.parent().unwrap()).unwrap();
+    std::fs::write(&p.config_file, user).unwrap();
+    let mut b = toml::Table::try_from(zygo_config::builtin::defaults()).unwrap();
+    b.remove("marketplace");
+    if !builtin_mk.is_empty() {
+        let t: toml::Table = builtin_mk.parse().unwrap();
+        b.insert("marketplace".into(), t["marketplace"].clone());
+    }
+    zygo_config::load_with_builtin(&LoadContext { paths: p.clone(), repo: None, team: None }, b).unwrap()
+}
+
+/// The `output style` lines of `zygo doctor`.
+fn st_lines(p: &Paths, user: &str, builtin_mk: &str) -> Vec<String> {
+    let m = st_merged(p, user, builtin_mk);
+    let env = Env {
+        paths: p,
+        repo: None,
+        search_path: None,
+        claude_config_dir: None,
+        secrets: &MemStore::new(),
+        env: &no_env,
+        probe: &never,
+        server: None,
+        tmux: Err(MuxError::TimedOut),
+        tty: false,
+    };
+    doctor_report(&env, &m).into_iter().filter(|l| l.starts_with("output style")).collect()
+}
+
+fn st_list(p: &Paths, user: &str, builtin_mk: &str) -> Vec<String> {
+    zygo_plugins::select::list(&st_merged(p, user, builtin_mk), None, p, None)
+}
+
+#[test]
+fn output_style_doctor_lines() {
+    let d = TempDir::new().unwrap();
+    let key = |v: &str| format!("{ST_MK}{ST_ENABLE}output_style = \"{v}\"\n");
+    // Approved, not selected, not stored, not approved.
+    let p = paths(&d.path().join("a"));
+    let e = st_put(&p, "mk", "acme", &[("output-styles/a.md", "A.\n"), ("output-styles/f.md", "---\nforce-for-plugin: true\n---\nF.\n")]);
+    st_approve(&p, &e);
+    assert_eq!(st_lines(&p, &key("mk:acme:a"), ""), ["output style mk:acme:a: ok"]);
+    assert_eq!(
+        st_lines(&p, &format!("{ST_MK}[plugins]\noutput_style = \"mk:acme:a\"\n"), ""),
+        ["output style mk:acme:a: plugin mk:acme is not selected"]
+    );
+    assert_eq!(st_lines(&p, &key("mk:acme:z"), ""), ["output style mk:acme:z: plugin mk:acme has no such style"]);
+    assert_eq!(st_lines(&p, &key("mk:acme:f"), ""), ["output style mk:acme:f: the style sets force-for-plugin"]);
+    assert_eq!(st_lines(&p, &key("bad"), ""), ["output style: plugins.output_style is not a style name"]);
+    assert_eq!(
+        st_lines(&p, &format!("{}[profile.r]\noutput_style = \"mk:acme:a\"\n", key("mk:acme:a")), ""),
+        ["output style mk:acme:a: ok", "output style mk:acme:a: ok"]
+    );
+    assert!(st_lines(&p, &key("none"), "").is_empty());
+    let p = paths(&d.path().join("b"));
+    assert_eq!(st_lines(&p, &key("mk:acme"), ""), ["output style mk:acme: plugin mk:acme is not in the store; run zygo plugins sync"]);
+    st_put(&p, "mk", "acme", &[("output-styles/a.md", "A.\n")]);
+    assert_eq!(st_lines(&p, &key("mk:acme"), ""), ["output style mk:acme: plugin mk:acme needs approval; run zygo plugins approve mk:acme"]);
+}
+
+#[test]
+fn output_style_short_form_doctor_and_list() {
+    let d = TempDir::new().unwrap();
+    let user = format!("{ST_MK}{ST_ENABLE}output_style = \"mk:acme\"\n");
+    let p = paths(&d.path().join("one"));
+    let e = st_put(&p, "mk", "acme", &[("output-styles/a.md", "A.\n")]);
+    st_approve(&p, &e);
+    assert_eq!(st_lines(&p, &user, ""), ["output style mk:acme: ok"]);
+    let rows = st_list(&p, &user, "");
+    assert!(rows.iter().any(|r| r.starts_with("mk:acme ") && r.contains(" · styles: a (selected) · ")), "{rows:?}");
+    let p = paths(&d.path().join("two"));
+    let e = st_put(&p, "mk", "acme", &[("output-styles/a.md", "A.\n"), ("output-styles/b.md", "B.\n")]);
+    st_approve(&p, &e);
+    assert_eq!(st_lines(&p, &user, ""), ["output style mk:acme: plugin mk:acme has 2 styles (a, b); write mk:acme:<style>"]);
+    let rows = st_list(&p, &user, "");
+    assert_eq!(
+        rows.last().map(String::as_str),
+        Some("  output style mk:acme: not applied, plugin mk:acme has 2 styles (a, b); write mk:acme:<style>")
+    );
+}
+
+const SD_LABEL: &str = "output style act101:structured-dialog (default)";
+
+#[test]
+fn default_style_doctor_ok_needs_approval_and_disabled() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let e = st_put(&p, "act101", "structured-dialog", &[("output-styles/structured-dialog.md", "Be structured.\n")]);
+    assert_eq!(
+        st_lines(&p, "", ST_ACT),
+        [format!("{SD_LABEL}: plugin act101:structured-dialog needs approval; run zygo plugins approve act101:structured-dialog")]
+    );
+    st_approve(&p, &e);
+    assert_eq!(st_lines(&p, "", ST_ACT), [format!("{SD_LABEL}: ok")]);
+    let rows = st_list(&p, "", ST_ACT);
+    assert!(
+        rows.iter().any(|r| r.starts_with("act101:structured-dialog ") && r.contains("(default)") && r.contains("structured-dialog (selected)")),
+        "{rows:?}"
+    );
+    assert!(st_lines(&p, "[plugins]\ndisable = [\"act101:structured-dialog\"]\n", ST_ACT).is_empty());
+    assert!(st_lines(&p, "[plugins]\noutput_style = \"none\"\n", ST_ACT).is_empty());
+}
+
+#[test]
+fn default_style_doctor_reasons_of_a_bad_plugin() {
+    let d = TempDir::new().unwrap();
+    let p = paths(&d.path().join("two"));
+    let e = st_put(&p, "act101", "structured-dialog", &[("output-styles/a.md", "A.\n"), ("output-styles/b.md", "B.\n")]);
+    st_approve(&p, &e);
+    assert_eq!(
+        st_lines(&p, "", ST_ACT),
+        [format!("{SD_LABEL}: plugin act101:structured-dialog has 2 styles (a, b); write act101:structured-dialog:<style>")]
+    );
+    let p = paths(&d.path().join("forced"));
+    let e = st_put(&p, "act101", "structured-dialog", &[("output-styles/f.md", "---\nforce-for-plugin: true\n---\nF.\n")]);
+    st_approve(&p, &e);
+    assert_eq!(st_lines(&p, "", ST_ACT), [format!("{SD_LABEL}: the style sets force-for-plugin")]);
 }

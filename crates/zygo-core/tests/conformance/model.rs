@@ -1,11 +1,12 @@
-//! The conformance input model (K§6.2.1, K§6.2.3) and check items 1-9 (K§6.2.5).
+//! The conformance input model (K§6.2.1, K§6.2.3), check items 1-9 (K§6.2.5) and item 12 (FM§6.14).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::Deserialize;
-use zygo_core::Agent;
+use zygo_core::module::{Clients, Gate, Module, ModuleSpec, ToolDecl};
+use zygo_core::{Agent, ClientSpec};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1262,8 +1263,9 @@ pub fn check(root: &Path, reg: &Registry, grades: &[GradeFile], clients: &[Clien
     faults
 }
 
-/// The `.toml` files in `docs/conformance/` that are not grade files: the registry and CC-15's exception list.
-const NOT_GRADE_FILES: [&str; 2] = ["capabilities.toml", "boundary-exceptions.toml"];
+/// The `.toml` files in `docs/conformance/` that are not grade files: the registry, CC-15's exception list and the
+/// exception list of the module boundary check (HC§6.11).
+const NOT_GRADE_FILES: [&str; 3] = ["capabilities.toml", "boundary-exceptions.toml", "module-boundary-exceptions.toml"];
 
 /// The grade files in `dir`: each file whose extension is `toml` in any case, except `NOT_GRADE_FILES`, names
 /// matched exactly as listed. Subfolders are not grade files (the flat layout of K§6.2.1).
@@ -1317,6 +1319,137 @@ pub fn clients() -> Vec<Client> {
         .map(|a| {
             let s = a.spec();
             Client { id: s.id.into(), name: s.name.into(), version: s.min_version.into(), supported: s.supported }
+        })
+        .collect()
+}
+
+/// One declared tool and one client of `Agent::ALL`, for the `listed` check (FM§6.14).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listing {
+    pub tool: &'static str,
+    /// The criterion id of `ToolDecl::listed`.
+    pub listed: &'static str,
+    pub client: String,
+    /// The `clients` of the module gate and of the tool gate accept the descriptor of the client.
+    pub accepted: bool,
+}
+
+/// The client rule of a gate (the client part of `HostCtx::supported`, with no needs); no wildcard, so a new
+/// `Clients` variant does not compile here until the check reads it.
+fn accepts(c: &Clients, spec: &ClientSpec) -> bool {
+    match c {
+        Clients::All => true,
+        Clients::Fact(f) => f(spec),
+    }
+}
+
+/// The listings of `decl` (owned by a module with `module_gate`), one for each client of `Agent::ALL`, in that order:
+/// `accepted` when the `clients` of `module_gate` and of `decl.gate` accept the client's descriptor.
+pub fn listing(module_gate: &Gate, decl: &ToolDecl) -> Vec<Listing> {
+    Agent::ALL
+        .iter()
+        .map(|a| {
+            let spec = a.spec();
+            let accepted = accepts(&module_gate.clients, spec) && accepts(&decl.gate.clients, spec);
+            Listing { tool: decl.name, listed: decl.listed, client: spec.id.into(), accepted }
+        })
+        .collect()
+}
+
+/// The listings of each declared tool: `Module::ALL` order, then declaration order.
+pub fn tool_listings() -> Vec<Listing> {
+    Module::ALL
+        .iter()
+        .flat_map(|m| {
+            let s = m.spec();
+            s.tools.iter().flat_map(move |d| listing(&s.gate, d))
+        })
+        .collect()
+}
+
+/// The text of a grade status in a grade file.
+fn status_word(s: Status) -> &'static str {
+    match s {
+        Status::Met => "met",
+        Status::NotMet => "not-met",
+        Status::Na => "n/a",
+    }
+}
+
+/// The faults of the `listed` check (item 11, FM§6.14): a `listed` value that is not a criterion id of the registry
+/// (one fault for the tool, and no grade fault for it); else, for each listing, a missing grade (also when the client
+/// has no grade file), or a grade that is not `met` while the gates accept the client, or `met` while they do not.
+pub fn listed_faults(reg: &Registry, grades: &[GradeFile], listings: &[Listing]) -> Vec<Fault> {
+    let mut faults = Vec::new();
+    let mut fault = |text: String| faults.push(Fault { item: 11, text });
+    let is_criterion = |id: &str| reg.capability.iter().any(|cap| cap.criterion.iter().any(|c| c.id == id));
+    let mut refused: Vec<&str> = Vec::new();
+    for l in listings {
+        if !is_criterion(l.listed) {
+            if !refused.contains(&l.tool) {
+                refused.push(l.tool);
+                fault(format!("tool `{}`: listed `{}` is not a criterion id of the registry", l.tool, l.listed));
+            }
+            continue;
+        }
+        let grade = grades.iter().find(|g| g.client == l.client).and_then(|g| g.grade.iter().find(|e| e.criterion == l.listed));
+        let Some(e) = grade else {
+            fault(format!("client `{}`: tool `{}`: criterion `{}` has no grade", l.client, l.tool, l.listed));
+            continue;
+        };
+        if l.accepted && e.status != Status::Met {
+            let s = status_word(e.status);
+            fault(format!("client `{}`: tool `{}`: criterion `{}` is {s}, and the gates accept the client", l.client, l.tool, l.listed));
+        }
+        if !l.accepted && e.status == Status::Met {
+            fault(format!("client `{}`: tool `{}`: criterion `{}` is met, and the gates do not accept the client", l.client, l.tool, l.listed));
+        }
+    }
+    faults
+}
+
+/// One declaration that names the capability that grades its client support (FM§6.14).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeclCap {
+    /// `hook`, `verb`, `segment`, `sentence` or `guard`.
+    pub kind: &'static str,
+    pub module: &'static str,
+    pub name: &'static str,
+    pub capability: &'static str,
+}
+
+/// The declarations of `spec` that name a capability: hooks, verbs, segments, sentences, guards, in that order.
+/// Every field is named, so a new kind does not compile here until it is read. A tool names a criterion (`listed`,
+/// item 11); a doctor check, a config check and a metric name nothing. A new field of an existing declaration type is
+/// not seen here.
+pub fn decl_caps(spec: &ModuleSpec) -> Vec<DeclCap> {
+    let ModuleSpec { id, toggle: _, gate: _, tools: _, hooks, verbs, segments, sentences, doctor_checks: _, config_checks: _, guards, metrics: _ } =
+        spec;
+    let one = |kind: &'static str, name: &'static str, capability: &'static str| DeclCap { kind, module: id, name, capability };
+    let mut out = Vec::new();
+    out.extend(hooks.iter().map(|d| one("hook", d.name, d.capability)));
+    out.extend(verbs.iter().map(|d| one("verb", d.name, d.capability)));
+    out.extend(segments.iter().map(|d| one("segment", d.name, d.capability)));
+    out.extend(sentences.iter().map(|d| one("sentence", d.name, d.capability)));
+    out.extend(guards.iter().map(|d| one("guard", d.name, d.capability)));
+    out
+}
+
+/// `decl_caps` of each module of `Module::ALL`, in that order.
+pub fn declared_caps() -> Vec<DeclCap> {
+    Module::ALL.iter().flat_map(|m| decl_caps(m.spec())).collect()
+}
+
+/// Item 12 (FM§6.14): each `capability` is a capability id of the registry (not a criterion id). It reads no grade:
+/// no check compares a hook, a verb, a sentence, a guard or a segment with a grade.
+pub fn capability_faults(reg: &Registry, decls: &[DeclCap]) -> Vec<Fault> {
+    let ids: BTreeSet<&str> = reg.capability.iter().map(|c| c.id.as_str()).collect();
+    decls
+        .iter()
+        .filter(|d| !ids.contains(d.capability))
+        .map(|d| Fault {
+            item: 12,
+            text: format!("{} `{}` of module `{}`: capability `{}` is not a capability id of the registry", d.kind, d.name, d.module, d.capability),
         })
         .collect()
 }

@@ -65,3 +65,10 @@ pub fn max_client_version(spec: &zygo_core::ClientSpec) -> Option<Version> {
 pub fn past_max_version(spec: &zygo_core::ClientSpec, v: &Version) -> bool {
     max_client_version(spec).is_some_and(|m| Version::new(v.major, v.minor, v.patch) >= m)
 }
+
+/// Whether `v` is below the first supported version of `spec` (`ClientSpec::refuse_below`, OpenCode 2 design V§6.5).
+/// Plain semver order: a prerelease of it (such as 2.0.0-beta) is below it, as a prerelease of a minimum is
+/// (`docs/premises.md`).
+pub fn below_refusal(spec: &zygo_core::ClientSpec, v: &Version) -> bool {
+    spec.refuse_below.is_some_and(|b| *v < Version::parse(b).expect("refuse_below is semver"))
+}

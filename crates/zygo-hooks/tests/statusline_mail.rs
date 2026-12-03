@@ -197,7 +197,7 @@ fn collect_gives_the_member_name_and_the_unread_count() {
     inbox(&p, ID, KEY, 3);
     let run = |v: SessionView| {
         v.save(&sd).unwrap();
-        collect(Box::new(Cursor::new(Vec::new())), &dir, &p, &|_: &str| None, later())
+        collect(Box::new(Cursor::new(Vec::new())), &dir, &p, &|_: &str| None, later(), &|_, _| false)
     };
     let d = run(view(ID, KEY, Some("ana")));
     assert_eq!((d.member_name.as_deref(), d.unread), (Some("ana"), Some(3)));

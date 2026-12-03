@@ -1,0 +1,8 @@
+zygo: repo pane kootcxybt is idle
+zygo: repo is down (1 agents saved)
+exit 0
+session gone before the second up: yes
+repo  /repo  down  agents 0/1/0  clients -  unread 1
+--- second zygo up ---
+zygo: repo: restored the saved layout of loadout oc21
+zygo: repo is up

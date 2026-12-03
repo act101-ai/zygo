@@ -87,6 +87,14 @@ capability = "A-21"
 url = "https://code.claude.com/docs/en/cli-reference"
 
 [[cell]]
+capability = "A-22"
+url = "https://code.claude.com/docs/en/statusline"
+
+[[cell]]
+capability = "A-23"
+url = "https://code.claude.com/docs/en/hooks"
+
+[[cell]]
 capability = "WA-1"
 url = "https://code.claude.com/docs/en/cli-reference"
 
@@ -97,6 +105,10 @@ url = "https://code.claude.com/docs/en/hooks"
 [[cell]]
 capability = "WA-3"
 url = "https://code.claude.com/docs/en/hooks"
+
+[[cell]]
+capability = "WA-4"
+url = "https://code.claude.com/docs/en/mcp"
 
 [[grade]]
 criterion = "A-1.1"
@@ -220,6 +232,11 @@ status = "not-met"
 reason = "PO1 failed: on Claude Code 2.1.332 a failed Bash call fires PostToolUseFailure and no hook output replaces the text the model sees, so zygo registers no trim hook there and the output passes unshaped (base spec 10.1 Failed Bash call)"
 
 [[grade]]
+criterion = "A-7.8"
+status = "met"
+evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]
+
+[[grade]]
 criterion = "A-8.1"
 status = "met"
 evidence = ["test:crates/zygo-hooks/tests/session_text.rs::session_start_json_envelope_claude_code", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec", "premise:docs/premises.md#PW10", "premise:docs/premises.md#PW2", "fixture:fixtures/claude-code/hooks/SessionStart-main.json"]
@@ -262,7 +279,27 @@ reason = "Windows without Git Bash runs the statusLine command in PowerShell, wh
 [[grade]]
 criterion = "A-9.7"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::run_time_segment_op13_compact_bytes", "test:crates/zygo-hooks/tests/statusline_render.rs::run_time_segment_op13_verbose_bytes", "test:crates/zygo-hooks/tests/statusline_phase.rs::collect_run_time_and_phase_come_from_one_member_read", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec", "test:crates/zygo-hooks/tests/statusline_phase.rs::start_rule_no_start_when_workspace_json_fails_a_read_check"]
+evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::run_time_segment_op13_compact_bytes", "test:crates/zygo-hooks/tests/statusline_phase.rs::collect_run_time_and_phase_come_from_one_member_read", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec", "test:crates/zygo-hooks/tests/statusline_phase.rs::start_rule_no_start_when_workspace_json_fails_a_read_check"]
+
+[[grade]]
+criterion = "A-9.8"
+status = "met"
+evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::line2_golden_files_hold_each_segment_in_the_four_cases", "test:crates/zygo-hooks/tests/statusline_plan.rs::line2_collect_reads_the_report_and_now", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec"]
+
+[[grade]]
+criterion = "A-9.9"
+status = "met"
+evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::line2_golden_files_hold_each_segment_in_the_four_cases", "test:crates/zygo-hooks/tests/statusline_render.rs::line2_age_text_from_now_and_old_color", "test:crates/zygo-hooks/tests/statusline_plan.rs::line2_collect_reads_the_report_and_now", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec"]
+
+[[grade]]
+criterion = "A-9.10"
+status = "met"
+evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::layout_custom_golden_has_the_order_and_the_groups", "test:crates/zygo-hooks/tests/statusline_render.rs::slcolor_icon_set_takes_the_variable_then_the_key_then_au2", "test:crates/zygo-hooks/tests/statusline_render.rs::slcolor_each_example_value_gives_its_codes_in_each_color_mode", "test:crates/zygo-hooks/tests/statusline_render.rs::layout_hook_uses_the_next_layer_for_a_bad_key", "test:crates/zygo-hooks/tests/statusline_render.rs::slcolor_hook_ignores_a_bad_slot_and_keeps_the_others", "test:crates/zygo-launch/tests/launcher.rs::layout_user_config_line1_reaches_the_view_with_no_derived_drop", "test:crates/zygo-launch/tests/launcher.rs::slcolor_view_holds_icons_and_the_valid_slots_and_each_bad_slot_prints_one_line", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec"]
+
+[[grade]]
+criterion = "A-9.11"
+status = "met"
+evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]
 
 [[grade]]
 criterion = "A-10.1"
@@ -284,6 +321,11 @@ evidence = ["test:crates/zygo-launch/tests/premise.rs::claude_code_plugin_snapsh
 criterion = "A-11.2"
 status = "met"
 evidence = ["test:crates/zygo-plugins/tests/snapshot.rs::claude_snapshot_has_plugin_dirs_and_the_embedded_plugin", "test:crates/zygo-launch/tests/claude_code.rs::settings_env_agents_and_mcp_match_fixtures"]
+
+[[grade]]
+criterion = "A-11.3"
+status = "met"
+evidence = ["test:crates/zygo-launch/tests/output_style.rs::output_style_user_key_writes_the_client_value", "test:crates/zygo-launch/tests/output_style.rs::default_style_after_approval_writes_output_style_and_no_line", "test:crates/zygo-plugins/tests/style.rs::style_snapshot_with_no_forced_file_writes_each_style_file", "premise:docs/premises.md#PP1"]
 
 [[grade]]
 criterion = "A-12.1"
@@ -343,7 +385,7 @@ evidence = ["test:crates/zygo/src/cmd/compact.rs::sets_and_clears_on_a_live_sess
 [[grade]]
 criterion = "A-17.1"
 status = "met"
-evidence = ["test:crates/zygo-mcp/tests/mcp_server.rs::compact_listed_for_claude_code_and_returns_compaction_requested", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec"]
+evidence = ["test:crates/zygo-mcp/tests/mcp_server.rs::compact_listed_for_claude_code_and_returns_compaction_requested", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec", "test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]
 
 [[grade]]
 criterion = "A-17.2"
@@ -381,6 +423,11 @@ status = "met"
 evidence = ["test:crates/zygo/tests/guard_hook.rs::binary_guard_denies_claude_attribution_in_a_pr_body"]
 
 [[grade]]
+criterion = "A-19.5"
+status = "met"
+evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]
+
+[[grade]]
 criterion = "A-20.1"
 status = "met"
 evidence = ["test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec", "premise:docs/live-checks.md#A-20", "fixture:fixtures/claude-code/live/a20-tools.json"]
@@ -399,6 +446,26 @@ evidence = ["test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_set
 criterion = "A-21.2"
 status = "met"
 evidence = ["test:crates/zygo-launch/tests/premise.rs::claude_code_flags_are_in_the_pinned_help", "test:crates/zygo-launch/tests/premise.rs::claude_code_setting_keys_are_in_the_pinned_schema", "test:crates/zygo-launch/tests/premise.rs::claude_code_env_rows_and_agent_keys_have_evidence"]
+
+[[grade]]
+criterion = "A-22.1"
+status = "met"
+evidence = ["test:crates/zygo-hooks/tests/statusline_data.rs::update_segment_data_a_newer_latest_is_pending", "test:crates/zygo-hooks/tests/statusline_render.rs::update_segment_compact_shows_update_new_last_in_yellow"]
+
+[[grade]]
+criterion = "A-22.2"
+status = "met"
+evidence = ["premise:docs/premises.md#PU1", "test:crates/zygo-core/tests/client.rs::client_update_facts_match_the_pu_records"]
+
+[[grade]]
+criterion = "A-22.3"
+status = "met"
+evidence = ["premise:docs/premises.md#PU1", "test:crates/zygo-config/tests/update_clients.rs::upclients_default_flag_is_not_the_fact_for_each_client", "test:crates/zygo-hooks/tests/statusline_data.rs::client_update_data_flag_off_gives_nothing", "test:crates/zygo/src/cmd/status.rs::client_update_zygo_status_prints_the_line_with_the_flag_on_only"]
+
+[[grade]]
+criterion = "A-23.1"
+status = "met"
+evidence = ["test:crates/zygo/tests/slash_parity.rs::slash_and_cli_same_reply_and_effect_for_every_verb", "test:crates/zygo/tests/slash_parity.rs::slverb_slash_and_cli_same_reply_and_files", "test:crates/zygo/tests/slash_parity.rs::lead_edit_slash_form_only"]
 
 [[grade]]
 criterion = "WA-1.1"
@@ -454,3 +521,13 @@ evidence = ["test:crates/zygo-workspace/tests/mail_wake.rs::after_send_with_wake
 criterion = "WA-3.4"
 status = "met"
 evidence = ["test:crates/zygo-hooks/tests/mail_sync_trigger.rs::claude_code_session_start_starts_a_child_by_the_gap", "test:crates/zygo-hooks/tests/mail_sync_trigger.rs::session_prompt_and_stop_start_a_child_by_the_same_gap", "test:crates/zygo-hooks/tests/mail_sync_trigger.rs::ten_tool_end_events_start_one_child", "test:crates/zygo-mail-sync/tests/sync_pass.rs::import_delivers_and_wakes_by_the_read_under_the_lock"]
+
+[[grade]]
+criterion = "WA-3.5"
+status = "met"
+evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]
+
+[[grade]]
+criterion = "WA-4.1"
+status = "met"
+evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]

@@ -9,7 +9,6 @@ use tempfile::TempDir;
 use zygo_config::{load, LoadContext};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
-use zygo_core::session_view::SessionView;
 use zygo_core::verbs::VERB_SPECS;
 use zygo_core::Agent;
 use zygo_proxy::client::{SessionClient, WindowArg};
@@ -377,9 +376,8 @@ fn slash_failure_blocks_with_compact_failed() {
 
 const HUD_LOGO: &str = "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}";
 const HUD_MODEL: &str = "\u{f4bc}";
-const HUD_CLOCK: &str = "\u{f0150}";
 
-/// The status line HUD of a live session (H§6, H§7): the served model, `ctx -/<window>` before the first request,
+/// The status line HUD of a live session (H§6, H§7): the served model, `󰍛 -/<window>` before the first request,
 /// the threshold mark, tokens and spend from the proxy. The cache is version 2 and holds data, not a line.
 #[test]
 #[ignore = "timing: the 3 s statusline hook bound with a live proxy"]
@@ -393,7 +391,7 @@ fn statusline_hud_with_and_without_override() {
         (
             0,
             format!(
-                "\u{1b}[31m▌\u{1b}[33m▌\u{1b}[36m▌\u{1b}[0m \u{1b}[1;97m{HUD_LOGO}\u{1b}[0m \u{1b}[1;34mENG-42\u{1b}[0m  \u{1b}[35m{HUD_MODEL} opus-5-5\u{1b}[0m  ctx -/\u{1b}[2m1m ⇣800k  ↑0 ↓0\u{1b}[0m  \u{1b}[32m$0.00\u{1b}[0m"
+                "\u{1b}[31m▌\u{1b}[33m▌\u{1b}[36m▌\u{1b}[0m \u{1b}[1;97m{HUD_LOGO}\u{1b}[0m \u{1b}[1;34mENG-42\u{1b}[0m  \u{1b}[35m{HUD_MODEL} opus-5-5\u{1b}[0m  \u{f035b} -/\u{1b}[2m1m ⇣800k  ↑0 ↓0\u{1b}[0m  \u{1b}[32m$0.00\u{1b}[0m"
             )
             .as_str(),
             ""
@@ -414,14 +412,14 @@ fn statusline_hud_with_and_without_override() {
     SessionClient::from_session_dir(&dir).unwrap().set_compact(WindowArg::Tokens(600_000)).unwrap();
     let env = Env { no_color: true, ..env };
     let (code, out, _) = zygo(d.path(), &["hook", "statusline"], &env, b"{}");
-    assert_eq!((code, out), (0, format!("{HUD_LOGO} ENG-42  {HUD_MODEL} opus-5-5  ctx -/1m ⇣600k  ↑0 ↓0  $0.00")));
+    assert_eq!((code, out), (0, format!("{HUD_LOGO} ENG-42  {HUD_MODEL} opus-5-5  \u{f035b} -/1m ⇣600k  ↑0 ↓0  $0.00")));
     assert!(!paths(d.path()).usage_db.exists());
     assert_eq!(std::fs::read_to_string(dir.join("session.log")).unwrap(), log, "the width did not change");
 
     // Bad stdin does not break the HUD (AU24); the cache answers within 30 s.
     for stdin in [&b""[..], b"[]", b"not json", b"{\"cwd\":"] {
         let (code, out, err) = zygo(d.path(), &["hook", "statusline"], &env, stdin);
-        assert_eq!((code, out, err), (0, format!("{HUD_LOGO} ENG-42  {HUD_MODEL} opus-5-5  ctx -/1m ⇣600k  ↑0 ↓0  $0.00"), String::new()));
+        assert_eq!((code, out, err), (0, format!("{HUD_LOGO} ENG-42  {HUD_MODEL} opus-5-5  \u{f035b} -/1m ⇣600k  ↑0 ↓0  $0.00"), String::new()));
     }
 }
 
@@ -445,37 +443,6 @@ fn statusline_without_a_session_dir_exits_before_it_reads_stdin() {
     common::write_stdin(si, b"{}");
     let out = child.wait_with_output().unwrap();
     assert_eq!((String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap()), (String::new(), String::new()));
-}
-
-/// AU1: the style of a session is `statusline` of `overrides.json`, else `statusline_style` of `view.json`. A value
-/// other than `compact` or `verbose` in `overrides.json` is ignored.
-#[test]
-#[ignore = "timing: the 3 s statusline hook bound with a live proxy"]
-fn statusline_style_from_the_overrides_then_the_view() {
-    let d = home();
-    let (_h, id, dir) = proxy(d.path());
-    let sd = SessionDir::new(dir.clone());
-    let env = Env { dir: Some(&dir), hud: true, no_color: true, ..Default::default() };
-    let rows = |want: usize| {
-        let (code, out, err) = zygo(d.path(), &["hook", "statusline"], &env, b"{}");
-        assert_eq!((code, err.as_str(), out.lines().count()), (0, "", want), "{out}");
-        out
-    };
-    rows(1);
-    SessionView { session: id.clone(), statusline_style: "verbose".into(), ..Default::default() }.save(&sd).unwrap();
-    let verbose = rows(2);
-    // Row 1 ends with the run time (session run time design T§2.4): the session started in this test, so `0m`.
-    assert_eq!(
-        verbose,
-        format!("{HUD_LOGO}  ENG-42   {HUD_MODEL} opus-5-5   local   {HUD_CLOCK} 0m\nz\u{28e}\u{183}o  ctx -/1m ⇣800k   ↑ 0 in  ↓ 0 out   $0.00")
-    );
-    std::fs::write(sd.overrides_json(), r#"{"statusline":"wide"}"#).unwrap();
-    assert_eq!(rows(2), verbose);
-    std::fs::write(sd.overrides_json(), r#"{"statusline":"compact"}"#).unwrap();
-    rows(1);
-    SessionView { session: id, ..Default::default() }.save(&sd).unwrap();
-    std::fs::write(sd.overrides_json(), r#"{"statusline":"verbose"}"#).unwrap();
-    assert_eq!(rows(2), verbose);
 }
 
 /// H§14 #5: `zygo work <item>` in the session changes the repository setting only; the HUD still shows the

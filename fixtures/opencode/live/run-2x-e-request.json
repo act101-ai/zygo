@@ -1,0 +1,20 @@
+[
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "zygo: 1 new messages; read them with mail_read"
+      }
+    ]
+  },
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "zygo: 1 new messages; read them with mail_read"
+      }
+    ]
+  }
+]

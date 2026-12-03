@@ -1,6 +1,7 @@
 //! Workspace mail in the session text (M§8a; owner: node ML-9) and the hook delivery texts (M§7.1, M§7.2; owner:
 //! node ML-10).
 use zygo_config::JOBS;
+use zygo_core::client::TurnEnd;
 use zygo_core::esc;
 use zygo_core::hook::HookReply;
 use zygo_core::paths::Paths;
@@ -12,9 +13,16 @@ use zygo_workspace::state::{MemberRecord, Workspace};
 
 const MAIL_TAIL: &str = "Send with mail_send (to a name, or `all`); read with mail_read; mail_list shows unread mail and the current members. zygo tells you when mail arrives: before your turn ends, at your next prompt, or with a wake line. Do not poll or wait for mail: end your turn, and you will be woken.";
 
-/// The mail tail of a direct member (automatic enlistment E§5.7): it has no pane, so the wake promise of `MAIL_TAIL`
-/// would be false; the tool sentence is that of `MAIL_TAIL`.
-const MAIL_TAIL_DIRECT: &str = "Send with mail_send (to a name, or `all`); read with mail_read; mail_list shows unread mail and the current members. zygo cannot wake you; you get mail before your turn ends and at your next prompt.";
+/// The tool sentence of `MAIL_TAIL`, the head of the mail tail of a direct member.
+const MAIL_TOOLS: &str = "Send with mail_send (to a name, or `all`); read with mail_read; mail_list shows unread mail and the current members.";
+
+/// The mail tail of a direct member whose client has a Stop block (automatic enlistment E§5.7, Claude Code): it has no
+/// pane, so the wake promise of `MAIL_TAIL` would be false. Premise EN1 is verified, so the tail names the watch.
+const DIRECT_TAIL_STOP_BLOCK: &str = "zygo tells you when mail arrives before your turn ends and at your next prompt. This session has no workspace pane, so zygo cannot wake you while you are idle. To get mail while you are idle, start zygo mail watch --timeout 12h as a background command before you end your turn; it ends when mail arrives.";
+
+/// The mail tail of a direct member whose client has no Stop block (E§5.7, OpenCode): mail comes at its next prompt only.
+const DIRECT_TAIL_NO_STOP_BLOCK: &str =
+    "zygo tells you about new mail at your next prompt only. This session has no workspace pane, so zygo cannot wake you. Before you end a long turn, look with mail_list.";
 
 /// The job sentence of the orchestrator (workspace definition design R§9.3).
 const ORCHESTRATOR_JOB: &str =
@@ -52,13 +60,19 @@ pub fn session_item(ws: &Workspace, own_key: &str) -> Option<String> {
     session_item_with(ws, own_key, &[])
 }
 
-/// Item 8 of the session text (M§8a item 1) for the member `own_key` of `ws`: its name and the workspace name, or the
-/// no-name clause with its pane key, then the valid names of the members in key order, each name once, each with its
-/// first member's job in brackets (R§9.3), then the "Other machines" clause of `remote` (S§10.4) when `remote` is not
-/// empty, then the mail tail and, last, the job sentence of `own_key` when it has the job `orchestrator` or `worker`.
-/// Each name passes `esc`. `None` when `own_key` has no member record: no one can reach that pane by mail
-/// (`names::resolve`).
+/// `session_item_for` with the client that a value with no client names (`Agent::DEFAULT`).
 pub fn session_item_with(ws: &Workspace, own_key: &str, remote: &[String]) -> Option<String> {
+    session_item_for(ws, own_key, Agent::DEFAULT, remote)
+}
+
+/// Item 8 of the session text (M§8a item 1) for the member `own_key` of `ws`, a session of the client `agent`: its name
+/// and the workspace name, or the no-name clause with its pane key, then the valid names of the members in key order,
+/// each name once, each with its first member's job in brackets (R§9.3), then the "Other machines" clause of `remote`
+/// (S§10.4) when `remote` is not empty, then the mail tail and, last, the job sentence of `own_key` when it has the
+/// job `orchestrator` or `worker`. The mail tail of a direct member is that of its client's turn end (automatic
+/// enlistment E§5.7); a pane member gets `MAIL_TAIL` for each client. Each name passes `esc`. `None` when `own_key`
+/// has no member record: no one can reach that pane by mail (`names::resolve`).
+pub fn session_item_for(ws: &Workspace, own_key: &str, agent: Agent, remote: &[String]) -> Option<String> {
     let own = ws.members.get(own_key)?;
     let first = match own.valid_name() {
         Some(name) => format!("you are `{}` in workspace `{}`", esc(name), esc(&ws.name)),
@@ -80,7 +94,16 @@ pub fn session_item_with(ws: &Workspace, own_key: &str, remote: &[String]) -> Op
     }
     let other = other_machines(remote).map_or(String::new(), |c| format!(" {c}"));
     let job = job_sentence(ws, own).map_or(String::new(), |s| format!(" {s}"));
-    let tail = if own.direct { MAIL_TAIL_DIRECT } else { MAIL_TAIL };
+    let tail = if own.direct {
+        // K§6.1.2 concern 8: the client's turn end decides when a member with no pane gets its mail.
+        let direct = match agent.spec().turn_end {
+            TurnEnd::StopBlock => DIRECT_TAIL_STOP_BLOCK,
+            TurnEnd::Wake => DIRECT_TAIL_NO_STOP_BLOCK,
+        };
+        format!("{MAIL_TOOLS} {direct}")
+    } else {
+        MAIL_TAIL.to_string()
+    };
     Some(format!("Workspace mail: {first}. Members: `{}`.{other} {tail}{job}", entries.join(", ")))
 }
 

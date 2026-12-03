@@ -697,6 +697,32 @@ fn no_host_is_no_sync() {
     assert_eq!(run(&plain_env(&a), WS_ID, Mode::Cli).unwrap_err(), SyncError::Off(SyncOff::BadBranch));
 }
 
+#[test] // E AU13, E§11 step 9
+fn enlist_pass_does_not_run_for_an_enlisted_state() {
+    let _g = exclusive();
+    let (r, a) = one();
+    knows(&a, "b", "bob");
+    send(&a, "alice", ("bob", "b"), "x");
+    Store::open(&a.paths, WS_ID)
+        .update(Duration::from_secs(10), &mut |w| {
+            w.auto_enlisted = true;
+            Ok(())
+        })
+        .unwrap();
+    let mut last = None;
+    for mode in [Mode::Child, Mode::Cli] {
+        let e = run(&plain_env(&a), WS_ID, mode).unwrap_err();
+        assert_eq!(e, SyncError::Off(SyncOff::Unconfirmed));
+        last = Some(e);
+    }
+    let e = last.unwrap();
+    assert_eq!((e.exit_code(Mode::Child), e.exit_code(Mode::Cli)), (0, 1));
+    assert!(!a.sp().again.exists() && !a.sp().lock.exists());
+    assert_eq!(r.tip(BRANCH), None);
+    assert_eq!(zygo_mail_sync::outbox::count(&a.sp()).unwrap(), 1);
+    assert_eq!(a.errors(), "");
+}
+
 /// A registry file of host `host` and identity `identity` with `members`, in the S§7.3 form.
 fn registry_json(host: &str, identity: &str, members: &[&str]) -> Vec<u8> {
     serde_json::to_vec(&json!({"version": 1, "host": host, "identity": identity, "members": members})).unwrap()

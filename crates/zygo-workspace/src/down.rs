@@ -3,7 +3,8 @@
 //! The library reads no process environment and no device: `$TMUX`, `$TMUX_PANE`, `ZYGO_SESSION`, the target and the
 //! mount-namespace probe come in through [`DownOpts`]; only the entry point (M1) reads the real values. Only
 //! `zygo: <name> is down (<n> agents saved)`, `zygo: <name> is not running`, `zygo: no workspace is up` and
-//! `zygo: down started; end your turn` go to `out`; every other line goes to `err` (D1). Nothing here calls
+//! `zygo: down started; end your turn` go to `out`; every other line goes to `err` (D1), also the line
+//! `zygo: <name>: <n> sessions outside tmux keep running` after a complete stop (E§5.8). Nothing here calls
 //! `process::exit`.
 
 use std::collections::BTreeMap;
@@ -23,9 +24,9 @@ use zygo_proxy::client::{SessionClient, SessionStatus};
 
 use crate::activity::{self, Activity};
 use crate::drain::{self, Idle};
+use crate::enlist;
 use crate::identity::{valid_pane_key, valid_ws_id};
-use crate::mux::tmux::Tmux;
-use crate::mux::{check_path, parse_pane_line, Multiplexer, MuxError, SessionAnswer, MIN_VERSION};
+use crate::mux::{self, check_path, parse_pane_line, Multiplexer, MuxError, SessionAnswer, MIN_VERSION};
 use crate::repair::{check_saved_socket, repair, repair_failure};
 use crate::snapshot::{self, SkipReason, SnapshotOutcome, OP_WAIT};
 use crate::state::{list_all, MemberRecord, MemberState, OpLock, Phase, StateError, Store, Subagent, Workspace};
@@ -412,7 +413,7 @@ impl Drop for Signals {
 /// The tmux version check of W§8.1 step 2, with the texts of `up::preflight` (D5).
 fn tmux_check(tmux: &Path) -> Result<(), Exit> {
     let usage = |message: String| Exit { code: 2, message };
-    match Tmux::new(tmux.to_path_buf(), None).version() {
+    match mux::open(tmux.to_path_buf(), None).version() {
         Ok(v) if v >= MIN_VERSION => Ok(()),
         Ok((major, minor)) => Err(usage(format!("zygo: tmux {major}.{minor} is too old; workspaces need tmux 3.2 or later"))),
         Err(MuxError::Spawn { .. }) => Err(usage(NO_TMUX.into())),
@@ -567,20 +568,6 @@ fn detach_wanted(opts: &DownOpts, targets: &[Workspace]) -> Result<bool, Exit> {
     Ok(false)
 }
 
-/// The pid of the server of `mux` (round 2 item 7): the first line of `list-sessions -F '#{pid}'` (one line per
-/// session, each the server pid, on tmux 3.2a and 3.7c), so no one target session decides it (empty when there is
-/// no line). `Err` holds the tmux error: the server cannot be reached (round 3, M2).
-fn server_pid(opts: &DownOpts, mux: &Tmux) -> Result<String, String> {
-    let mut c = Command::new(&opts.tmux);
-    if let Some(sock) = mux.socket() {
-        c.arg("-S").arg(sock);
-    }
-    c.arg("-u").args(["list-sessions", "-F", "#{pid}"]).env("LC_ALL", "C");
-    let ran = crate::mux::tmux::run_bounded(c, crate::mux::BOUND).map_err(|e| e.to_string())?;
-    let out = crate::mux::tmux::finish(ran).map_err(|e| e.to_string())?;
-    Ok(out.lines().next().unwrap_or_default().to_string())
-}
-
 /// The line of a target whose tmux server cannot be reached (round 3, M2).
 fn unreachable_server(name: &str, error: &str) -> String {
     format!(
@@ -606,7 +593,8 @@ fn guard(opts: &DownOpts, targets: &[Workspace]) -> Result<(Vec<Workspace>, Vec<
         check_socket(ws)?;
         let mux = up::server(&opts.tmux, socket, opts.tmux_env.as_deref());
         check_server(&mux).map_err(|e| Exit { code: 2, message: e.to_string() })?;
-        match server_pid(opts, &mux) {
+        // The pid of the server (round 2 item 7), read by the helper that `up` shares (WS§9 row 7).
+        match mux.server_pid().map_err(|e| e.to_string()) {
             Ok(pid) if pid == "self" || !valid_pid_text(&pid) => return Err(refuse()),
             Ok(pid) => {
                 pids.push(pid);
@@ -960,7 +948,7 @@ impl Run<'_> {
     /// The `snapshot.pending` check after a write (D13).
     fn after_write(&mut self, id: &str, socket: Option<PathBuf>) {
         let opts = self.opts;
-        if let Err(e) = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), socket), id, OP_WAIT) {
+        if let Err(e) = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), socket), id, OP_WAIT) {
             self.e(&format!("zygo: final snapshot not saved: {e:#}"));
         }
     }
@@ -1098,6 +1086,10 @@ impl Run<'_> {
             self.e(&line);
             return self.fail(code);
         }
+        // E§5.6: the sweep of stale direct records; a held `mail/lock` skips it with no line.
+        if let Some(keep) = parse_duration(&opts.config.mail.keep) {
+            let _ = enlist::sweep(&store, &opts.paths.sessions_dir, keep, self.now_secs(), enlist::WAIT);
+        }
         let ws = match self.read_state(&store) {
             Ok(Some(ws)) => ws,
             Ok(None) => return self.o(&format!("zygo: {name} is not running")),
@@ -1181,7 +1173,7 @@ impl Run<'_> {
         }
         // Step 4 (D12).
         self.probe.fire("before_final_snapshot");
-        let snap = Tmux::new(opts.tmux.clone(), self.jobs[i].ws.tmux_socket.clone());
+        let snap = mux::open(opts.tmux.clone(), self.jobs[i].ws.tmux_socket.clone());
         let snapped = match self.probe.fault("snapshot") {
             Some(e) => Err(anyhow::Error::from(e)),
             None => snapshot::run(&opts.paths, &snap, &id, None, true, OP_WAIT),
@@ -1519,8 +1511,13 @@ impl Run<'_> {
             return self.fail(1);
         }
         let saved = self.jobs[i].saved;
+        // E§5.8: the direct members of the state that the `phase = down` write gave; their sessions run outside tmux.
+        let outside = self.jobs[i].store.live_direct(&self.jobs[i].ws).len();
         self.done(i);
         self.o(&format!("zygo: {name} is down ({saved} agents saved)"));
+        if outside > 0 {
+            self.e(&format!("zygo: {name}: {outside} sessions outside tmux keep running"));
+        }
     }
 
     fn active(&self) -> bool {

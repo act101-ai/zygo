@@ -20,6 +20,7 @@ fn client_specs_hold_the_concern_1_values() {
     assert_eq!(c.install_hint, "zygo: claude not found on PATH; install Claude Code: https://code.claude.com/docs/en/setup");
     assert_eq!(c.min_version, "2.1.332");
     assert_eq!(c.max_version, None);
+    assert_eq!(c.refuse_below, None);
     assert!(c.supported);
     assert!(c.status_line);
     assert!(c.lead_quick_edit);
@@ -30,12 +31,22 @@ fn client_specs_hold_the_concern_1_values() {
     assert_eq!(o.verb, "opencode");
     assert_eq!(o.config_dir, ".opencode");
     assert_eq!(o.install_hint, "zygo: opencode was not found on PATH; install OpenCode: https://opencode.ai/docs/");
-    assert_eq!(o.min_version, "1.18.16");
-    assert_eq!(o.max_version, Some("2.0.0"));
+    assert_eq!(o.min_version, "2.4.3");
+    assert_eq!(o.max_version, None);
+    assert_eq!(o.refuse_below, Some("2.0.0"));
     assert!(o.supported);
     assert!(!o.status_line);
-    // Lead quick-edit design L§6.9: OpenCode gets the rule with its V2 plugin (P5-35).
-    assert!(!o.lead_quick_edit);
+    // OpenCode 2 design V§6.2.2, lead quick-edit design L§6.9 input 4: the V2 plugin gives OpenCode the rule (P5-35).
+    assert!(o.lead_quick_edit);
+}
+
+/// OC-5, V§6.2.2, K§6.1.2: OpenCode has the lead quick-edit rule through its V2 plugin, and still no status surface
+/// (the plugin registers no `title` hook and no status hook).
+#[test]
+fn oc2_plugin_descriptor_has_lead_quick_edit() {
+    let o = "opencode".parse::<Agent>().unwrap().spec();
+    assert!(o.lead_quick_edit);
+    assert!(!o.status_line);
 }
 
 #[test]
@@ -133,5 +144,27 @@ fn dialect_keeps_its_serde_names() {
     for (d, s) in [(Dialect::Anthropic, "anthropic"), (Dialect::Openai, "openai"), (Dialect::OpenaiChat, "openai-chat")] {
         assert_eq!(serde_json::to_value(d).unwrap(), json!(s));
         assert_eq!(serde_json::from_value::<Dialect>(json!(s)).unwrap(), d);
+    }
+}
+
+/// OC-4, V§6.1.4 (PV1 `holds`), K§6.1.2: OpenCode's `env_set` is the inline config only. zygo does not set
+/// `OPENCODE_CONFIG_DIR`, so a launch inside an agent keeps the user's own value (AU64).
+#[test]
+fn oc2_folder_env_set_is_the_inline_config_only() {
+    assert_eq!("opencode".parse::<Agent>().unwrap().spec().env_set, ["OPENCODE_CONFIG_CONTENT"]);
+}
+
+/// UP-7, K§6.5.4 "Fact" and "Release source", K§6.1.2 concern 1: each descriptor holds the `announces_own_updates` fact
+/// and the release source of its PU record (`fixtures/<id>/update/summary.txt`, the record of UP-5 and UP-6).
+#[test]
+fn client_update_facts_match_the_pu_records() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for a in Agent::ALL {
+        let s = a.spec();
+        let text = std::fs::read_to_string(root.join("fixtures").join(s.id).join("update/summary.txt")).unwrap();
+        let value = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).map(str::trim).unwrap_or_else(|| panic!("{}: no {key}", s.id));
+        assert_eq!(value("announces_own_updates:"), s.announces_own_updates.to_string(), "{}", s.id);
+        let source = s.release_source.map_or("none".to_string(), |r| format!("{} {}", r.url, r.field));
+        assert_eq!(value("release_source:"), source, "{}", s.id);
     }
 }

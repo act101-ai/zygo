@@ -25,10 +25,10 @@ use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_workspace::down::{self, DownOpts, DownTarget, ProcIdentity};
 use zygo_workspace::identity::workspace_id;
+use zygo_workspace::loadout::PlanSource;
 use zygo_workspace::mail::{mail_dir, store as mail_store, Message};
 use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
-use zygo_workspace::mux::tmux::Tmux;
-use zygo_workspace::mux::{Multiplexer, UnsafePath};
+use zygo_workspace::mux::{self, Multiplexer, Mux, UnsafePath};
 use zygo_workspace::repair;
 use zygo_workspace::state::{BuildPlan, MemberRecord, MemberState, Pane, PaneKind, Pending, Phase, Store, Subagent, Window, Workspace};
 use zygo_workspace::up::{self, preflight, Exit, UpOpts};
@@ -139,6 +139,9 @@ fn opts(t: &Path, cwd: &Path, tmux: &Path, zygo: &Path) -> UpOpts {
         config: Config::default(),
         default_loadout_set: false,
         git: None,
+        runtime_dir: None,
+        systemd_run: None,
+        proc_dir: None,
     }
 }
 
@@ -260,7 +263,7 @@ fn lw(name: Option<&str>, layout: Option<&str>, pane: Vec<LoadoutPane>) -> Loado
 
 fn with_loadout(name: &str, window: Vec<LoadoutWindow>) -> Config {
     let mut c = Config::default();
-    c.loadout.insert(name.into(), Loadout { window });
+    c.loadout.insert(name.into(), Loadout { slice: None, window });
     c
 }
 
@@ -1016,7 +1019,8 @@ fn socket_with_a_dollar_kills_the_new_session() {
     l.o.tmux = tmpdir_tmux(l.t.path(), &real, folder.path());
     l.o.tmux_env = None;
     let (code, out, err) = run(&l.o);
-    assert_eq!((code, out.as_str(), err.as_str()), (2, "", format!("{AU54}\n").as_str()));
+    // WS§6.2: the loadout line comes after `new-session`, before the socket check.
+    assert_eq!((code, out.as_str(), err.as_str()), (2, "", format!("{SOLO_FALLBACK}{AU54}\n").as_str()));
     let ws = read(&l.store());
     assert_eq!((ws.phase, ws.tmux_socket), (Phase::Down, None));
     let sock = tmpdir_socket(folder.path());
@@ -1548,7 +1552,7 @@ fn pending_final_snapshot_uses_the_written_socket() {
 // ---- repair (step 24) ----
 
 /// `up` with `pair`, then the mux of the written state.
-fn up_pair(l: &mut Live) -> Tmux {
+fn up_pair(l: &mut Live) -> Mux {
     l.o.config = pair();
     l.o.loadout = Some("pair".into());
     let (code, _, err) = run(&l.o);
@@ -1608,7 +1612,8 @@ fn repair_after_a_failure_after_new_session() {
     up::testing::hook(store.dir(), "after_new_session", Some(Box::new(|| Err("injected".into()))));
     let r1 = run(&l.o);
     up::testing::hook(store.dir(), "after_new_session", None);
-    assert_eq!((r1.0, r1.2.as_str()), (1, "zygo: tmux: injected\n"));
+    // WS§6.2: the loadout line, after the session exists.
+    assert_eq!((r1.0, r1.2.as_str()), (1, "zygo: app: loadout pair (--loadout); zygo loadout show pair prints it\nzygo: tmux: injected\n"));
     let ws = read(&store);
     assert_eq!(ws.phase, Phase::Building);
     assert_eq!(remain(&l, 0), "on"); // the build hold that the stopped up left
@@ -1766,7 +1771,7 @@ fn repair_refusals() {
     }
     // phases up and down: no tmux call
     let stub = script(l.t.path(), "logtmux", &format!("echo \"$*\" >> '{}'", l.t.path().join("stub.log").display()));
-    let quiet = Tmux::new(stub, None);
+    let quiet = mux::open(stub, None);
     for phase in [Phase::Up, Phase::Down] {
         set(&store, |w| w.phase = phase);
         let before = raw(&store);
@@ -1923,7 +1928,8 @@ fn the_server_of_tmux_env_is_written_before_new_session() {
     up::testing::hook(store.dir(), "after_new_session", Some(Box::new(|| Err("injected".into()))));
     let first = run(&l.o);
     up::testing::hook(store.dir(), "after_new_session", None);
-    assert_eq!((first.0, first.2.as_str()), (1, "zygo: tmux: injected\n"));
+    // WS§6.2: the loadout line, after the session exists.
+    assert_eq!((first.0, first.2.as_str()), (1, "zygo: app: loadout pair (--loadout); zygo loadout show pair prints it\nzygo: tmux: injected\n"));
     assert_eq!(read(&store).tmux_socket.as_deref(), Some(l.srv.socket()));
     // the next `up`, outside tmux, repairs on the same server
     l.o.tmux_env = None;
@@ -1956,7 +1962,7 @@ fn a_pane_restored_as_a_shell_loses_its_member_and_stays_a_shell() {
     let ws = read(&store);
     assert!(!ws.members.contains_key("kaaaaaaaa"));
     assert_eq!(ws.panes[0].kind, PaneKind::Shell);
-    let mux = Tmux::new(l.o.tmux.clone(), ws.tmux_socket.clone());
+    let mux = mux::open(l.o.tmux.clone(), ws.tmux_socket.clone());
     let r = zygo_workspace::snapshot::run(&l.o.paths, &mux, &l.id, None, true, zygo_workspace::snapshot::OP_WAIT).unwrap();
     assert_eq!(r, zygo_workspace::snapshot::SnapshotOutcome::Written);
     assert_eq!(read(&store).panes[0].kind, PaneKind::Shell);
@@ -2096,6 +2102,8 @@ fn inside(l: &Live) -> Option<OsString> {
     Some(OsString::from(format!("{},1,0", l.srv.socket().display())))
 }
 
+/// WS§6.2: a restore that stops after `new-session`: the restore line, then the error.
+const RESTORED_INJECTED: &str = "zygo: app: restored the saved layout of loadout solo\nzygo: tmux: injected\n";
 const AU67_OLDER: &str = "zygo: app: the state has no build plan (an older zygo wrote it); its layout and members stay";
 
 #[test] // Round 3 R3-1: a failed `new-session` that left our session keeps `building`; the next `up` repairs it
@@ -2260,7 +2268,7 @@ fn repair_deletes_only_fresh_members_without_an_id() {
         w.fresh_members = vec!["kaaaaaaaa".into(), "kbbbbbbbb".into()];
     });
     let seq = read(&store).snapshot_seq;
-    let quiet = Tmux::new(g.clone(), None);
+    let quiet = mux::open(g.clone(), None);
     let (res, _, err) = repair_run(&store, &quiet, &o.zygo);
     res.unwrap();
     let ws = read(&store);
@@ -2724,7 +2732,7 @@ fn repair_reports_a_pane_that_died_during_the_hold() {
     );
     let r1 = run(&l.o);
     up::testing::hook(store.dir(), "after_new_session", None);
-    assert_eq!((r1.0, r1.2.as_str()), (1, "zygo: tmux: injected\n"));
+    assert_eq!((r1.0, r1.2.as_str()), (1, RESTORED_INJECTED));
     assert_eq!(read(&store).phase, Phase::Building);
     assert_eq!(remain(&l, 0), "on");
     l.o.zygo = normal;
@@ -2767,7 +2775,7 @@ fn repair_holds_the_panes_it_creates_and_reports_them() {
     up::testing::hook(store.dir(), "after_new_session", Some(Box::new(|| Err("injected".into()))));
     let r1 = run(&l.o);
     up::testing::hook(store.dir(), "after_new_session", None);
-    assert_eq!((r1.0, r1.2.as_str()), (1, "zygo: tmux: injected\n"));
+    assert_eq!((r1.0, r1.2.as_str()), (1, RESTORED_INJECTED));
     assert_eq!(read(&store).phase, Phase::Building);
     // The repair creates `kbbbbbbbb` (a split) and `kcccccccc` (a new window); both exit at once.
     let exits = ws_run_does(&l, "zygo-exits", "exit 3");
@@ -2963,7 +2971,7 @@ fn stopped_repair(point: &'static str) -> Vec<(String, u32)> {
     up::testing::hook(store.dir(), "after_new_session", Some(Box::new(|| Err("injected".into()))));
     let r1 = run(&l.o);
     up::testing::hook(store.dir(), "after_new_session", None);
-    assert_eq!((r1.0, r1.2.as_str()), (1, "zygo: tmux: injected\n"));
+    assert_eq!((r1.0, r1.2.as_str()), (1, RESTORED_INJECTED));
     up::testing::hook(store.dir(), point, Some(Box::new(|| Err("injected".into()))));
     let r2 = run(&l.o);
     up::testing::hook(store.dir(), point, None);
@@ -3183,4 +3191,590 @@ fn mail_down_does_not_wait_for_unread_mail() {
     let m = mail_dir(&l.o.paths, &l.id);
     assert_eq!(mail_store::unread(&m, key).unwrap(), 2); // kept unread
     assert_eq!(fs::read_dir(m.join(key).join("new")).unwrap().count(), 2); // still in new/
+}
+
+// ---- EN-7: `up` and `attach` with direct members (E§11 step 8) ----
+
+/// A direct member (a member with no pane, E§5): kind `claude-code`, `state`, `zygo_session`.
+fn direct(state: MemberState, zygo_session: &str) -> MemberRecord {
+    let mut m = member("claude-code".parse::<Agent>().unwrap(), state, None);
+    m.zygo_session = Some(zygo_session.into());
+    m.direct = true;
+    m
+}
+
+/// An enlisted state of the workspace of `repo` (E§5.2): name `app`, phase `down`, no socket, no pane, no loadout,
+/// `auto_enlisted`, and `members`.
+fn enlisted(store: &Store, repo: &Path, members: Vec<(&str, MemberRecord)>) {
+    saved(store, repo, vec![], vec![], members);
+    set(store, |ws| {
+        ws.loadout = String::new();
+        ws.auto_enlisted = true;
+    });
+}
+
+/// The E§5.8 refusal line of `up` for the loadout pane name `n` that the direct record `k` has.
+fn name_line(n: &str, k: &str) -> String {
+    format!(
+        "zygo: loadout pane name {n} is the name of session {k} of this workspace; rename it with zygo ws name {k} <new name>, or end that session, or run zygo ws forget-pane {k} when it has ended\n"
+    )
+}
+
+#[test] // E§5.8 zygo up
+#[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds"]
+fn enlist_up_refuses_a_loadout_name_that_a_direct_record_has() {
+    let _g = serial();
+    for live in [true, false] {
+        let td = TempDir::new().unwrap();
+        let t = td.path();
+        let r = repo(t, "app");
+        let g = gone_tmux(t);
+        let mut o = opts(t, &r, &g, &t.join("zygo"));
+        o.config = with_loadout("rev", vec![lw(None, None, vec![LoadoutPane { name: Some("review".into()), ..lp("claude-code") }])]);
+        o.loadout = Some("rev".into());
+        let store = state_of(&o, &r);
+        let _l = live.then(|| live_session(&o.paths, "01LIVE"));
+        let mut d = direct(if live { MemberState::Running } else { MemberState::Ended }, "01LIVE");
+        d.name = Some("review".into());
+        enlisted(&store, &r, vec![("kbbbbbbbb", d)]);
+        if !live {
+            mail_to(&o.paths, &store.dir().file_name().unwrap().to_string_lossy(), "kbbbbbbbb", 1);
+            // the sweep keeps it
+        }
+        let before = read(&store).members;
+        assert_eq!(run(&o), (1, String::new(), name_line("review", "kbbbbbbbb")), "live {live}");
+        let ws = read(&store);
+        assert_eq!((ws.members, ws.auto_enlisted, ws.phase), (before, true, Phase::Down), "live {live}");
+        assert!(tmux_log(t).iter().all(|l| !l.contains("new-session")), "{:?}", tmux_log(t));
+    }
+}
+
+#[test] // E§5.8 --reset: a fresh pane key never takes the key of a kept direct record
+fn enlist_up_reset_keeps_direct_keys_taken() {
+    let mut ws = Workspace::new("0123456789abcdef");
+    ws.panes = vec![pane("kaaaaaaaa", 0, 0, PaneKind::Shell, Path::new("/srv/app"))];
+    ws.members.insert("kaaaaaaaa".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1")));
+    ws.members.insert("kcccccccc".into(), member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-3")));
+    ws.members.insert("kbbbbbbbb".into(), direct(MemberState::Running, "01LIVE"));
+    let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<String>>();
+    assert_eq!(up::taken_keys(Some(&ws), true), set(&["kbbbbbbbb"]));
+    assert_eq!(up::taken_keys(Some(&ws), false), set(&["kaaaaaaaa", "kbbbbbbbb", "kcccccccc"]));
+    assert_eq!(up::taken_keys(None, true), set(&[]));
+}
+
+#[test] // E§5.6, W§8.1 step 5
+#[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds"]
+fn enlist_up_repair_step_sweeps_stale_direct_records() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let r = repo(t, "app");
+    let g = gone_tmux(t);
+    let o = opts(t, &r, &g, &t.join("zygo"));
+    let store = state_of(&o, &r);
+    let id = store.dir().file_name().unwrap().to_string_lossy().into_owned();
+    let _l = live_session(&o.paths, "01LIVE");
+    enlisted(
+        &store,
+        &r,
+        vec![
+            ("kbbbbbbbb", direct(MemberState::Running, "01LIVE")),
+            ("kcccccccc", direct(MemberState::Running, "01DEADC")),
+            ("kdddddddd", direct(MemberState::Running, "01DEADD")),
+            ("keeeeeeee", member("claude-code".parse::<Agent>().unwrap(), MemberState::Running, None)),
+        ],
+    );
+    let mail = mail_dir(&o.paths, &id);
+    fs::create_dir_all(mail.join("kcccccccc/new")).unwrap();
+    fs::create_dir_all(mail.join("keeeeeeee/new")).unwrap();
+    mail_to(&o.paths, &id, "kdddddddd", 1);
+    let before = read(&store).members;
+    let (code, _, err) = run(&o); // the build fails at new-session; the sweep ran at step 5, before it
+    assert_ne!(code, 0, "{err}");
+    let ws = read(&store);
+    assert!(!ws.members.contains_key("kcccccccc"), "{ws:?}");
+    assert!(fs::symlink_metadata(mail.join("kcccccccc")).is_err());
+    assert_eq!(ws.members["kdddddddd"].state, MemberState::Ended);
+    assert_eq!(mail_store::unread(&mail, "kdddddddd").unwrap(), 1);
+    assert_eq!(ws.members["kbbbbbbbb"], before["kbbbbbbbb"]);
+    assert_eq!(ws.members["keeeeeeee"], before["keeeeeeee"]);
+    assert!(mail.join("keeeeeeee").is_dir());
+}
+
+#[test] // E§5.6: a held `mail/lock` skips the sweep of the repair step with no line
+#[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds, and the fixed 2 s mail/lock wait of the sweep"]
+fn enlist_up_repair_step_skips_the_sweep_while_mail_lock_is_held() {
+    let _g = serial();
+    let mut errs = Vec::new();
+    for held in [true, false] {
+        let td = TempDir::new().unwrap();
+        let t = td.path();
+        let r = repo(t, "app");
+        let g = gone_tmux(t);
+        let o = opts(t, &r, &g, &t.join("zygo"));
+        let store = state_of(&o, &r);
+        enlisted(&store, &r, vec![("kcccccccc", direct(MemberState::Running, "01DEADC"))]); // stale, no mail
+        fs::create_dir_all(store.dir().join("mail")).unwrap();
+        let f = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(store.dir().join("mail/lock")).unwrap();
+        // FileLock unlocks before the close (zygo-core file_lock.rs).
+        let lock = held.then(|| zygo_core::file_lock::FileLock::try_lock(f, zygo_core::file_lock::Mode::Exclusive).unwrap());
+        let (code, out, err) = run(&o); // the build fails at new-session; the sweep step ran before it
+        drop(lock); // unlock, then close
+        assert_ne!(code, 0, "{err}");
+        assert_eq!(out, "");
+        assert_eq!(read(&store).members.contains_key("kcccccccc"), held, "held {held}");
+        errs.push(err);
+    }
+    // The skipped sweep adds no line. The held lock also stops the M§5 P1 prune of the undo, which reports it with its
+    // own line of today; that line is the only other difference.
+    let prune = "zygo: maildirs without a member record not removed: ";
+    assert_eq!(errs[0].lines().filter(|l| l.starts_with(prune)).count(), 1, "{}", errs[0]);
+    assert_eq!(errs[0].lines().filter(|l| !l.starts_with(prune)).collect::<Vec<_>>(), errs[1].lines().collect::<Vec<_>>());
+}
+
+#[test] // E AU8, AU87
+#[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds"]
+fn enlist_up_with_a_live_direct_member_is_not_unreachable() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let r = repo(t, "app");
+    let g = gone_tmux(t);
+    let o = opts(t, &r, &g, &t.join("zygo"));
+    let store = state_of(&o, &r);
+    let _l = live_session(&o.paths, "01LIVE");
+    enlisted(&store, &r, vec![("kbbbbbbbb", direct(MemberState::Running, "01LIVE"))]);
+    let before = read(&store).members;
+    let (_, _, err) = run(&o);
+    assert!(!err.contains("unreachable") && !err.contains("live agent launcher"), "{err}");
+    assert!(tmux_log(t).iter().any(|l| l.contains("new-session")), "{:?}", tmux_log(t)); // step 9 was reached
+    assert_eq!(read(&store).members["kbbbbbbbb"], before["kbbbbbbbb"]);
+}
+
+#[test] // E§5.8 zygo attach
+#[ignore = "timing: stand-in tmux and git under the fixed 2 s tmux and 5 s git bounds"]
+fn enlist_attach_to_an_enlisted_workspace_says_down() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let r = repo(t, "app");
+    let g = gone_tmux(t);
+    let o = opts(t, &r, &g, &t.join("zygo"));
+    let store = state_of(&o, &r);
+    let _l = live_session(&o.paths, "01LIVE");
+    enlisted(&store, &r, vec![("kbbbbbbbb", direct(MemberState::Running, "01LIVE"))]);
+    let down = (1, String::new(), "zygo: app is down; run zygo up -- app\n".to_string());
+    // Case 1: no socket.
+    assert_eq!(attach_run(&o, None, None), down);
+    assert!(tmux_log(t).iter().all(|l| !l.contains("has-session")), "{:?}", tmux_log(t));
+    // Case 2: phase up with a saved socket whose server is gone: no `unreachable` line.
+    let folder = t.join("sock");
+    fs::create_dir_all(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    set(&store, |ws| {
+        ws.phase = Phase::Up;
+        ws.tmux_socket = Some(folder.join("s"));
+    });
+    assert_eq!(attach_run(&o, None, None), down);
+}
+
+#[test] // E§5.8, W§7.5
+#[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
+fn enlist_up_prints_no_detached_line_for_a_direct_record() {
+    let _g = serial();
+    let Some(_) = require_tmux() else { return };
+    let l = live("0");
+    let store = l.store();
+    // `kcccccccc` has a live launcher, so the sweep keeps it as it is (a direct record in state `resumable`: a
+    // hand-edited or foreign file).
+    let _lc = live_session(&l.o.paths, "01LIVEC");
+    let mut c = direct(MemberState::Resumable, "01LIVEC");
+    c.agent_session = Some("d-1".into());
+    let mut d = direct(MemberState::Running, "01DEADD");
+    d.agent_session = Some("d-2".into());
+    saved(
+        &store,
+        &l.repo,
+        vec![win(0, None, "tiled", 200, 50)],
+        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo)],
+        vec![
+            ("kaaaaaaaa", member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("c-1"))),
+            ("kbbbbbbbb", member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("p-1"))),
+            ("kcccccccc", c),
+            ("kdddddddd", d),
+        ],
+    );
+    mail_to(&l.o.paths, &l.id, "kdddddddd", 1);
+    let (code, _, err) = run(&l.o);
+    assert_eq!(code, 0, "{err}");
+    let detached: Vec<&str> = err.lines().filter(|x| x.contains("is detached")).collect();
+    assert_eq!(
+        detached,
+        ["zygo: claude-code agent session p-1 is detached (its pane was closed); resume it by hand or run zygo ws forget-pane kbbbbbbbb"],
+        "{err}"
+    );
+    assert!(!err.contains("kcccccccc") && !err.contains("kdddddddd"), "{err}");
+}
+
+#[test] // E§5.8, E§13 item 7
+#[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
+fn enlist_up_builds_the_loadout_on_an_enlisted_state_and_keeps_direct_records() {
+    let _g = serial();
+    let Some(_) = require_tmux() else { return };
+    let l = live("0");
+    let store = l.store();
+    let _lb = live_session(&l.o.paths, "01LIVE");
+    enlisted(
+        &store,
+        &l.repo,
+        vec![
+            ("kbbbbbbbb", direct(MemberState::Running, "01LIVE")),
+            ("kcccccccc", direct(MemberState::Running, "01DEADC")),
+            ("kdddddddd", direct(MemberState::Running, "01DEADD")),
+        ],
+    );
+    mail_to(&l.o.paths, &l.id, "kdddddddd", 1);
+    let before = read(&store).members;
+    let (code, out, err) = run(&l.o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    let ws = read(&store);
+    assert!(!ws.panes.is_empty());
+    let directs = ["kbbbbbbbb", "kcccccccc", "kdddddddd"];
+    assert!(ws.panes.iter().all(|p| !directs.contains(&p.key.as_str())), "{:?}", ws.panes);
+    let keys = by_key(&l.srv);
+    assert_eq!(keys.keys().cloned().collect::<BTreeSet<_>>(), ws.panes.iter().map(|p| p.key.clone()).collect::<BTreeSet<_>>());
+    assert!(keys.keys().all(|k| !directs.contains(&k.as_str())), "{keys:?}");
+    assert_eq!(ws.members["kbbbbbbbb"], before["kbbbbbbbb"]);
+    assert!(!ws.members.contains_key("kcccccccc"), "{ws:?}"); // the sweep
+    assert_eq!(ws.members["kdddddddd"].state, MemberState::Ended);
+}
+
+#[test] // E AU13, E§6
+#[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
+fn enlist_up_removes_auto_enlisted() {
+    let _g = serial();
+    let Some(_) = require_tmux() else { return };
+    let l = live("0");
+    let store = l.store();
+    enlisted(&store, &l.repo, vec![]);
+    assert!(read(&store).auto_enlisted);
+    let (code, out, err) = run(&l.o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert!(!read(&store).auto_enlisted);
+    let v: Value = serde_json::from_slice(&raw(&store)).unwrap();
+    assert!(v.get("auto_enlisted").is_none(), "{v}");
+}
+
+#[test] // E§5.8 --reset
+#[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
+fn enlist_up_reset_keeps_direct_records() {
+    let _g = serial();
+    let Some(_) = require_tmux() else { return };
+    let mut l = live("0");
+    let store = l.store();
+    let _lb = live_session(&l.o.paths, "01LIVE");
+    let mut b = direct(MemberState::Running, "01LIVE");
+    b.agent_session = Some("d-1".into());
+    saved(
+        &store,
+        &l.repo,
+        vec![win(0, None, "tiled", 200, 50)],
+        vec![pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo)],
+        vec![("kaaaaaaaa", member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("p-1"))), ("kbbbbbbbb", b)],
+    );
+    let before = read(&store).members;
+    l.o.reset = true;
+    let (code, out, err) = run(&l.o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    let ws = read(&store);
+    assert!(!ws.members.contains_key("kaaaaaaaa"), "{ws:?}");
+    assert_eq!(ws.members["kbbbbbbbb"], before["kbbbbbbbb"]);
+    assert!(err.contains("zygo: --reset drops claude-code agent session p-1 (pane kaaaaaaaa)\n"), "{err}");
+    assert!(!err.contains("d-1"), "{err}");
+}
+
+#[test] // E§5.8, E§13 item 6
+#[ignore = "timing: real tmux under the fixed 2 s tmux bound and the 2 s cwd wait"]
+fn enlist_up_restore_keeps_direct_records_and_makes_no_pane_for_them() {
+    let _g = serial();
+    let Some(_) = require_tmux() else { return };
+    let l = live("0");
+    let store = l.store();
+    let _lc = live_session(&l.o.paths, "01LIVE");
+    let yolo = |s: &str| {
+        let mut m = member("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some(s));
+        m.launch.args = vec!["--dangerously-skip-permissions".into()];
+        m.launch.yolo = true;
+        m
+    };
+    saved(
+        &store,
+        &l.repo,
+        vec![win(0, None, "tiled", 200, 50)],
+        vec![
+            pane("kaaaaaaaa", 0, 0, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo),
+            pane("kbbbbbbbb", 0, 1, PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), &l.repo),
+        ],
+        vec![("kaaaaaaaa", yolo("c-1")), ("kbbbbbbbb", yolo("c-2")), ("kcccccccc", direct(MemberState::Running, "01LIVE"))],
+    );
+    let before = read(&store).members;
+    let (code, out, err) = run(&l.o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    for line in [
+        "zygo: pane kaaaaaaaa: claude-code agent session c-1 resumes with --dangerously-skip-permissions, yolo = true\n",
+        "zygo: pane kbbbbbbbb: claude-code agent session c-2 resumes with --dangerously-skip-permissions, yolo = true\n",
+    ] {
+        assert!(err.contains(line), "{err}");
+    }
+    let ws = read(&store);
+    assert_eq!(ws.panes.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), ["kaaaaaaaa", "kbbbbbbbb"]);
+    assert_eq!(by_key(&l.srv).keys().map(String::as_str).collect::<Vec<_>>(), ["kaaaaaaaa", "kbbbbbbbb"]);
+    assert!(!l.runs.join("kcccccccc.json").exists());
+    assert_eq!(ws.members["kcccccccc"], before["kcccccccc"]);
+}
+
+// ---- the loadout line (WS§6.2, WS-2) ----
+
+#[test] // WS§6.2: the loadout form names the source; the restore form has none; no `\n`
+fn loadout_line_gives_the_two_forms() {
+    let applied = up::loadout_line("app", "solo", Some(PlanSource::Fallback), None);
+    assert_eq!(applied, "zygo: app: loadout solo (fallback); zygo loadout show solo prints it");
+    let restored = up::loadout_line("app", "solo", None, None);
+    assert_eq!(restored, "zygo: app: restored the saved layout of loadout solo");
+    assert!(!applied.contains('\n') && !restored.contains('\n'));
+}
+
+#[test] // WS§6.2, WS-2 D-d: the restore line prints values of the state file: the names go through `esc`
+fn loadout_line_escapes_state_values() {
+    let restored = up::loadout_line("a\u{7}p", "so\nlo", None, None);
+    assert_eq!(restored, "zygo: a\\u{07}p: restored the saved layout of loadout so\\nlo");
+    let applied = up::loadout_line("app", "x\u{1b}y", Some(PlanSource::Flag), None);
+    assert_eq!(applied, "zygo: app: loadout x\\u{1b}y (--loadout); zygo loadout show x\\u{1b}y prints it");
+}
+
+/// The build stand-in (WS-2 D-e): a tmux with no server that answers each call of a full `up`. `new-session` makes
+/// `up-<session>` (the session exists) and `ws-<session>` (its `@zygo-ws`) in the folder `@D`; `has-session`,
+/// `show-options` and `display-message` answer from them; the socket path is `@D/sock/s` (a 0700 folder);
+/// `split-window` and `new-window` print a pane id and a window index; `list-panes` answers "no server", so the cwd
+/// wait of step 12 ends at once; `kill-session` removes `up-<session>`; every other call exits 0.
+const BUILD_BODY: &str = r##"d='@D'
+printf '%s\036' "$*" >> "$d/tmux.log"
+gone() { echo 'no server running on /tmp/zygo-none/s' >&2; exit 1; }
+skip=; sub=; tgt=; name=; id=; prev=; last=
+for a in "$@"; do
+  if [ -n "$skip" ]; then
+    case "$prev" in
+      -t) [ -z "$tgt" ] && tgt=$a ;;
+      -s) [ -z "$name" ] && name=$a ;;
+    esac
+    skip=
+  else
+    case "$a" in
+      -V) echo 'tmux 3.4'; exit 0 ;;
+      -S|-t|-F|-s|-c|-x|-y|-n|-e) skip=1 ;;
+      -*) ;;
+      *) [ -z "$sub" ] && sub=$a ;;
+    esac
+  fi
+  [ "$prev" = @zygo-ws ] && id=$a
+  prev=$a; last=$a
+done
+if [ "$sub" = new-session ]; then s=$name; else s=${tgt#=}; s=${s%%:*}; fi
+case "$sub" in
+  new-session) printf '%s' "$id" > "$d/ws-$s"; : > "$d/up-$s"; echo 0 ;;
+  has-session) [ -f "$d/up-$s" ] || gone ;;
+  show-options) [ -f "$d/up-$s" ] || gone; cat "$d/ws-$s" ;;
+  display-message)
+    [ -f "$d/up-$s" ] || gone
+    case "$last" in
+      '#{socket_path}') echo "$d/sock/s" ;;
+      '#{pane_id}') echo '%0' ;;
+      *) gone ;;
+    esac ;;
+  split-window) echo '%1' ;;
+  new-window) echo 1 ;;
+  list-panes) gone ;;
+  kill-session) rm -f "$d/up-$s" ;;
+esac
+exit 0"##;
+
+/// The build stand-in in the new folder `<dir>/bt`, with its 0700 socket folder.
+fn build_tmux(dir: &Path) -> PathBuf {
+    let d = dir.join("bt");
+    fs::create_dir_all(d.join("sock")).unwrap();
+    fs::set_permissions(d.join("sock"), fs::Permissions::from_mode(0o700)).unwrap();
+    script(&d, "btmux", &BUILD_BODY.replace("@D", &d.display().to_string()))
+}
+
+/// The session `zygo-<name>` of the build stand-in of `t` is gone (the server stopped).
+fn build_session_gone(t: &Path, name: &str) {
+    fs::remove_file(t.join("bt").join(format!("up-zygo-{name}"))).unwrap();
+}
+
+/// Repository `app` in `t` and the options of an `up --no-attach` on the build stand-in.
+fn build_fx(t: &Path) -> UpOpts {
+    let repo = repo(t, "app");
+    opts(t, &repo, &build_tmux(t), &t.join("zygo"))
+}
+
+fn count(text: &str, line: &str) -> usize {
+    text.matches(line).count()
+}
+
+const SOLO_FALLBACK: &str = "zygo: app: loadout solo (fallback); zygo loadout show solo prints it\n";
+
+#[test] // WS§13 item 5, WS-C3: a first `up` with no name prints the fallback line to stderr; stdout does not change
+fn loadout_line_fallback_on_a_first_up() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let o = build_fx(&t);
+    let (code, out, err) = run(&o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(count(&err, SOLO_FALLBACK), 1, "{err}");
+    assert!(!out.contains("loadout"), "{out}");
+}
+
+#[test] // WS§13 item 5: `--loadout pair` gives the source `--loadout`
+fn loadout_line_names_the_flag() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let mut o = build_fx(&t);
+    o.config = with_loadout("pair", vec![lw(None, None, vec![lp("shell")])]);
+    o.loadout = Some("pair".into());
+    let (code, out, err) = run(&o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(count(&err, "zygo: app: loadout pair (--loadout); zygo loadout show pair prints it\n"), 1, "{err}");
+}
+
+#[test] // WS§13 item 5: a user `[workspace] default_loadout` gives the source `default_loadout`
+fn loadout_line_names_default_loadout() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let mut o = build_fx(&t);
+    o.config = with_loadout("pair", vec![lw(None, None, vec![lp("shell")])]);
+    o.config.workspace.default_loadout = "pair".into();
+    o.default_loadout_set = true;
+    let (code, out, err) = run(&o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(count(&err, "zygo: app: loadout pair (default_loadout); zygo loadout show pair prints it\n"), 1, "{err}");
+}
+
+#[test] // WS§13 item 6: a second `up` after the server is gone restores the saved layout and says so
+fn loadout_line_restore_after_the_server_is_gone() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let o = build_fx(&t);
+    assert_eq!(run(&o).0, 0);
+    build_session_gone(&t, "app");
+    let (code, out, err) = run(&o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(count(&err, "zygo: app: restored the saved layout of loadout solo\n"), 1, "{err}");
+    assert!(!err.contains("(fallback)"), "{err}");
+}
+
+#[test] // WS§13 item 6: an `up` that only attaches to the live session prints no loadout line
+fn loadout_line_not_printed_on_attach() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let o = build_fx(&t);
+    assert_eq!(run(&o).0, 0);
+    let (code, out, err) = run(&o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert!(!err.contains("loadout"), "{err}");
+}
+
+#[test] // WS§6.2: `up --all` prints the line once for each workspace that it starts; stdout has only the `is up` lines
+fn loadout_line_once_for_each_workspace_of_up_all() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let o = build_fx(&t);
+    let b = opts(&t, &repo(&t, "bpp"), &o.tmux, &o.zygo);
+    assert_eq!(run(&o).0, 0);
+    assert_eq!(run(&b).0, 0);
+    build_session_gone(&t, "app");
+    build_session_gone(&t, "bpp");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = up::testing::run_all_with(&o, &mut out, &mut err);
+    let (out, err) = (text(out), text(err));
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\nzygo: bpp is up\n"), "{err}");
+    for name in ["app", "bpp"] {
+        assert_eq!(count(&err, &format!("zygo: {name}: restored the saved layout of loadout solo\n")), 1, "{err}");
+    }
+    assert!(!err.contains("(fallback)"), "{err}");
+}
+
+#[test] // WS§6.2: `up --reset` on a saved workspace applies the loadout: the loadout form, not the restore form
+fn loadout_line_reset_gives_the_loadout_form() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let mut o = build_fx(&t);
+    assert_eq!(run(&o).0, 0);
+    build_session_gone(&t, "app");
+    o.reset = true;
+    let (code, out, err) = run(&o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(count(&err, SOLO_FALLBACK), 1, "{err}");
+    assert!(!err.contains("restored the saved layout"), "{err}");
+}
+
+/// A saved workspace `app` of the build fixture with no pane and `down_all` set: `up --all` plans its loadout.
+fn no_pane_for_up_all(o: &UpOpts) {
+    let store = state_of(o, &o.cwd);
+    saved(&store, &o.cwd, vec![], vec![], vec![]);
+    set(&store, |ws| ws.down_all = true);
+}
+
+fn up_all_run(o: &UpOpts) -> (i32, String, String) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = up::testing::run_all_with(o, &mut out, &mut err);
+    (code, text(out), text(err))
+}
+
+#[test] // WS§6.2, R§10 `up --all` row: no name and no read: `solo`, the source `fallback`
+fn loadout_line_up_all_with_no_pane_and_no_name_is_fallback() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let o = build_fx(&t);
+    no_pane_for_up_all(&o);
+    let (code, out, err) = up_all_run(&o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(count(&err, SOLO_FALLBACK), 1, "{err}");
+}
+
+#[test] // WS§6.2, R§10 `up --all` row: a user default `repository` with no user table: `solo` with one line, `fallback`
+fn loadout_line_up_all_default_repository_is_fallback() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let mut o = build_fx(&t);
+    o.config.workspace.default_loadout = "repository".into();
+    o.default_loadout_set = true;
+    no_pane_for_up_all(&o);
+    let (code, out, err) = up_all_run(&o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(count(&err, "zygo: up --all reads no repository workspace files; using solo\n"), 1, "{err}");
+    assert_eq!(count(&err, SOLO_FALLBACK), 1, "{err}");
+}
+
+#[test] // WS§6.2: `up --all` with a user default `pair`: the source `default_loadout`
+fn loadout_line_up_all_default_loadout() {
+    let _g = serial();
+    let td = TempDir::new().unwrap();
+    let t = canon(td.path());
+    let mut o = build_fx(&t);
+    o.config = with_loadout("pair", vec![lw(None, None, vec![lp("shell")])]);
+    o.config.workspace.default_loadout = "pair".into();
+    o.default_loadout_set = true;
+    no_pane_for_up_all(&o);
+    let (code, out, err) = up_all_run(&o);
+    assert_eq!((code, out.as_str()), (0, "zygo: app is up\n"), "{err}");
+    assert_eq!(count(&err, "zygo: app: loadout pair (default_loadout); zygo loadout show pair prints it\n"), 1, "{err}");
 }

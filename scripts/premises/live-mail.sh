@@ -1,10 +1,12 @@
 #!/bin/sh
 # Live premises PM1, PM2, PM3 and the first half of acceptance #12 (node ML-16; workspace mail spec
-# M§13 #12, M§14): what the pinned Claude Code and OpenCode do with a Stop block, a typed wake line and
-# a per-turn mail line, and whether a workspace member sends mail with no prompt about mail.
-# Usage: sh scripts/premises/live-mail.sh --pm | --m12
-#   --pm: PM1, PM2 and PM3; one LIVE line for each id, exit 0. Fixtures fixtures/claude-code/mail/pm1.txt,
-#   pm2.txt, pm3.txt and fixtures/opencode/mail/pm2.txt, pm3.txt.
+# M§13 #12, M§14): what the pinned Claude Code does with a Stop block, a typed wake line and a per-turn
+# mail line, and whether a workspace member sends mail with no prompt about mail. The OpenCode half of
+# PM2 and PM3 (OpenCode 2.x) comes from run-opencode.sh with OC2_PARTS=all (OC-10, V§6.5); this script
+# has no OpenCode part.
+# Usage: sh scripts/premises/live-mail.sh --pm | --m12 | --en1
+#   --pm: PM1, PM2 and PM3 (Claude Code); one LIVE line for each id, exit 0. Fixtures
+#   fixtures/claude-code/mail/pm1.txt, pm2.txt, pm3.txt.
 #   --m12: the first half of M§13 #12 (two members; alpha gets a task that names beta, no prompt about
 #   mail); one LIVE M12 line, exit 0. Fixture fixtures/claude-code/mail/m12.txt.
 #   Fixtures are written to the scratch folder and copied file by file into the repository at the end of
@@ -12,13 +14,21 @@
 #   --m12-judge <transcript> <record folder> (self-test only): the 12.2 and 12.3 verdicts and the 12.4 note
 #   of a Claude Code transcript, as --m12 makes them (busy waits counted as passed), in <record folder>/M12.txt;
 #   no agent, no tmux, nothing else read or written.
-# Run by hand only, by the operator, with claude and opencode on PATH (the caller adds the OpenCode
+# Run by hand only, by the operator, with claude and opencode on PATH (pinned_agents checks both; the caller adds the OpenCode
 # folder); --m12 also needs ZYGO_BIN (default target/release/zygo).
+#   --en1: premise EN1 (auto-enlistment design E§12, E§5.7 "The watch", E AU10) and the live check of E§11
+#   step 10 (LC_EN): Claude Code, started by `zygo claude` outside tmux in a linked worktree, is a direct member
+#   of the workspace of its repository; `zygo workspace`, `zygo mail ls` and `zygo mail send <name>` work from the
+#   main checkout (LC_EN); a background `zygo mail watch` of the idle agent ends at a send, and the end starts a
+#   new turn with no key from a person (EN1). One LIVE LC_EN line, one LIVE EN1 line (or `live: EN1 not run:
+#   <reason>` when its setup sub-checks 1.1 or 1.2 fail), exit 0. Fixture fixtures/claude-code/mail/en1.txt
+#   (only when EN1 was measured). Linux only (unshare); needs claude (Claude Code only, at or above the pin),
+#   tmux, jq, python3, perl, git and ZYGO_BIN (default target/release/zygo).
 #
 # What this run does to the machine:
 # - --pm: a temporary HOME and config folder in the scratch folder, the dummy key and the mock upstream
 #   of lib.sh: no login is read, no model request leaves the machine, nothing under the real HOME is
-#   written. OpenCode fetches its provider package from the package registry into the temporary HOME.
+#   written.
 # - --m12: the real HOME and the stored claude.ai login of Claude Code (as live-detach.sh --zygo), with
 #   the caller's CLAUDE_CONFIG_DIR when set. zygo starts a workspace with two interactive passthrough
 #   members (alpha and beta; --setting-sources project, --strict-mcp-config) that spend the operator's
@@ -31,11 +41,21 @@
 # - Every tmux command uses a server of its own (-S <socket in a private folder>, -f /dev/null); the
 #   default tmux server is never called. The server, every agent and helper process and the private
 #   folder are removed on every exit.
+# - --en1: the script starts itself again in a namespace of its own (unshare -rnm, then unshare -U back to the
+#   caller's uid and gid): a network with the loopback device only, empty tmpfs folders over /run/systemd/resolve
+#   and /run/nscd, and /dev/null over the avahi and D-Bus system sockets (EN1_SOCKS). It refuses to run when it
+#   finds a route, a network device other than lo or one of those sockets there. The tmux server, the pane
+#   (zygo claude, Claude Code) and every zygo call of the checks run under env -i with a temporary HOME, TMPDIR,
+#   CLAUDE_CONFIG_DIR and XDG folders in the scratch folder, the dummy key and the mock upstream of lib.sh: no login
+#   is read. The version checks, git, the mock and the helpers run in the caller's environment. The git
+#   repository, its linked worktree, the workspace state, the mail and the session folders are in the scratch
+#   folder. Every process whose working folder is the run folder or under it is ended on every exit.
 case "$#:${1:-}" in
   1:--pm) MODE=pm ;;
   1:--m12) MODE=m12 ;;
   3:--m12-judge) MODE=judge ;;
-  *) echo "usage: live-mail.sh --pm | --m12"; exit 2 ;;
+  1:--en1) MODE=en1 ;;
+  *) echo "usage: live-mail.sh --pm | --m12 | --en1"; exit 2 ;;
 esac
 M12_TASK='Tell beta that the build is green.'
 yn() { if [ "$1" -eq 0 ]; then echo yes; else echo no; fi; }
@@ -105,6 +125,32 @@ if [ "$MODE" = judge ]; then
   REC=$3 SOCK="" N2_SCRATCH=""
   m12_judge "$2" 0 0; exit 0
 fi
+# --en1 isolation gate (before lib.sh and before any program): the run needs a namespace with the loopback
+# device only. EN1_NS=1 marks the second start, inside it; the check below runs then, and also when a caller
+# sets EN1_NS=1 by hand. It reads files only and makes no lookup.
+# EN1_SOCKS: the local sockets that can make a name lookup or reach a service outside the namespace: the
+# systemd-resolved socket, the nscd socket, the avahi socket, the D-Bus system bus. The second start hides each
+# (a tmpfs over the folders of the first two, /dev/null bound over the other two, when present).
+EN1_SOCKS="/run/systemd/resolve/io.systemd.Resolve /run/nscd/socket /run/avahi-daemon/socket /run/dbus/system_bus_socket"
+# en1_open: 0 when a route, a network device other than lo or a socket of EN1_SOCKS is seen (or a table of the
+# network is unreadable)
+en1_open() {
+  [ -r /proc/net/route ] && [ -r /proc/net/dev ] || return 0
+  [ "$(sed 1d /proc/net/route | grep -c .)" -eq 0 ] || return 0
+  [ ! -r /proc/net/ipv6_route ] || ! awk '$10 != "lo"' /proc/net/ipv6_route | grep -q . || return 0
+  [ "$(sed 1,2d /proc/net/dev | sed 's/:.*//; s/^ *//' | grep -vxc lo)" -eq 0 ] || return 0
+  for _s in $EN1_SOCKS; do [ ! -S "$_s" ] || return 0; done
+  return 1
+}
+if [ "$MODE" = en1 ]; then
+  if [ "${EN1_NS:-}" != 1 ]; then
+    { [ "$(uname -s)" = Linux ] && command -v unshare >/dev/null; } || { echo "live: --en1 needs Linux and unshare (a loopback-only network)"; exit 1; }
+    _self="$(cd "$(dirname "$0")" && pwd)/live-mail.sh"
+    exec unshare -rnm sh -c 'ip link set lo up && mount -t tmpfs none /run/systemd/resolve; [ ! -d /run/nscd ] || mount -t tmpfs none /run/nscd; for _s in /run/avahi-daemon/socket /run/dbus/system_bus_socket; do [ ! -e "$_s" ] || mount --bind /dev/null "$_s"; done; exec unshare -U --map-user="$1" --map-group="$2" env EN1_NS=1 sh "$3" --en1' en1 "$(id -u)" "$(id -g)" "$_self"
+  fi
+  if en1_open; then echo "live: --en1 found an outside network, a network device other than lo or a socket of $EN1_SOCKS; it runs only in its own namespace"; exit 1; fi
+  N2_AGENTS=claude   # lib.sh: this run needs Claude Code only
+fi
 . "$(dirname "$0")/lib.sh"
 . "$PREMISES_DIR/live.sh"
 . "$PREMISES_DIR/workspace_lib.sh"   # clean, sub, note, rest, pw_ticks, jv, finish
@@ -112,12 +158,44 @@ live_traps
 set +e   # a failed command is a result here; every wait and every test handles its own status
 ZP_PRIV="" SOCK="" TMUX_BIN="" BASE="" STARTED=0 C="" SP="" name="" CCD="" U=""
 tm() { LC_ALL=C "$TMUX_BIN" -S "$SOCK" -f /dev/null "$@"; }
+# run_procs <folder> [<argv words>]: the ids of the processes (not this shell) whose working folder is <folder> or
+# a folder under it (a path boundary: <folder>-x is not under <folder>); the arguments of a process alone never
+# select it. With <argv words>, only those whose program is named zygo and whose arguments after the program are
+# these words (Linux /proc; read only).
+run_procs() {
+  python3 -I - "$$" "$@" <<'PY'
+import os, sys
+me, top, want = sys.argv[1], os.path.realpath(sys.argv[2]), sys.argv[3:]
+for p in os.listdir("/proc"):
+    if not p.isdigit() or p == me or p == str(os.getpid()):
+        continue
+    try:
+        argv = open("/proc/%s/cmdline" % p, "rb").read().split(b"\0")[:-1]
+        argv = [a.decode("utf-8", "replace") for a in argv]
+        cwd = os.path.realpath(os.readlink("/proc/%s/cwd" % p))
+    except OSError:
+        continue
+    if not (cwd == top or cwd.startswith(top + "/")):
+        continue
+    if not want or (argv and os.path.basename(argv[0]) == "zygo" and argv[1:] == want):
+        print(p)
+PY
+}
+# en_sweep (--en1): end every process of the run folder (TERM, then KILL after 2 s)
+en_sweep() {
+  [ -n "$BASE" ] && [ -d "$BASE" ] || return 0
+  _ps=$(run_procs "$BASE")
+  [ -n "$_ps" ] || return 0
+  kill $_ps 2>/dev/null; sleep 2
+  _ps=$(run_procs "$BASE"); [ -z "$_ps" ] || kill -KILL $_ps 2>/dev/null
+}
 # zm_end <status>: the workspace of --m12 when one was started, the private server, every process this
 # script started, the private folder; then live_end.
 zm_end() {
   trap - EXIT INT TERM HUP PIPE
   [ "$STARTED" -eq 0 ] || rclean
   [ -z "$SOCK" ] || tm kill-server 2>/dev/null
+  [ "$MODE" != en1 ] || en_sweep
   for _p in $LIVE_PIDS; do kill "$_p" 2>/dev/null; done
   [ -z "$LIVE_PIDS" ] || sleep 1
   for _p in $LIVE_PIDS; do kill -KILL "$_p" 2>/dev/null; done
@@ -131,7 +209,19 @@ TVL=$("$TMUX_BIN" -V)
 TV=$(printf '%s\n' "$TVL" | sed -n 's/^tmux //p')
 ver_ge "${TV%[a-z]}" 3.2 || { echo "live: tmux is ${TV:-unknown}; the minimum is 3.2 (AU7); put tmux 3.2 or later first on PATH"; exit 1; }
 for _t in jq python3 perl; do command -v "$_t" >/dev/null || { echo "live: $_t is not on PATH"; exit 1; }; done
+if [ "$MODE" = en1 ]; then
+  # Claude Code only (pinned_agents also needs OpenCode)
+  _v=$("$CLAUDE_BIN" --version 2>/dev/null || true)
+  LIVE_CC_VER=$(agent_ver "$_v")
+  agent_ok "$LIVE_CC_VER" "$PIN_CC" || {
+    echo "live: claude is $(agent_show "$_v"); the minimum is $PIN_CC (docs/premises.md); put a version at or above it first on PATH"; exit 1; }
+  LIVE_VER=$LIVE_CC_VER LIVE_OC_VER="not used"
+  case "$ZYGO_BIN" in /*) ;; *) echo "live: ZYGO_BIN is not an absolute path; set ZYGO_BIN=<absolute path of the zygo program>"; exit 1 ;; esac
+  { [ -f "$ZYGO_BIN" ] && [ -x "$ZYGO_BIN" ]; } || { echo "live: ZYGO_BIN is not an executable file; build zygo or set ZYGO_BIN"; exit 1; }
+  command -v git >/dev/null || { echo "live: git is not on PATH"; exit 1; }
+else
 pinned_agents
+fi
 case "$N2_SCRATCH$CLAUDE_BIN$OPENCODE_BIN$TOOL_PATH$HOME$ZYGO_BIN" in
   *"'"* | *" "*) echo "live: a path holds a single quote or a space; this script cannot use it"; exit 1 ;;
 esac
@@ -148,8 +238,8 @@ echo "live: Claude Code $LIVE_CC_VER, OpenCode $LIVE_OC_VER, $TVL"
 
 BASE="$N2_SCRATCH/live-$$"
 REC="$BASE/ml-rec"; mkdir -p "$REC"
-FXC="$BASE/fx-claude-code"; FXO="$BASE/fx-opencode"; mkdir -p "$FXC" "$FXO"
-OUTC="$REPO_DIR/fixtures/claude-code/mail"; OUTO="$REPO_DIR/fixtures/opencode/mail"
+FXC="$BASE/fx-claude-code"; mkdir -p "$FXC"
+OUTC="$REPO_DIR/fixtures/claude-code/mail"
 PW_TICKS=$(pw_ticks)   # polls per second of a wait bound (workspace_lib.sh: 10 unless PW_TEST=1)
 EXTRA_ENV="DISABLE_AUTOUPDATER=1"
 MAIN='"no_header": ["x-claude-code-agent-id"], "extra": {"body": "\"tools\": \\[\\{"}'
@@ -289,54 +379,6 @@ part_cc23() {
   pane_end zm2 "$CCPID"; stop_mock
 }
 
-# --- PM2, PM3 (OpenCode): the typed wake line, the per-request system line ----------------------
-part_oc23() {
-  ALLO="PM2:2.3 PM3:3.3"
-  live_run oc23
-  OCD="$H/.config/opencode"; mkdir -p "$OCD/plugins"
-  cat >"$OCD/plugins/zygo-mail-probe.js" <<'JS'
-// Probe plugin of live-mail.sh (node ML-16): one JSON line per hook call in $PM_OC_LOG/events.jsonl;
-// pushes the mail line of M§7.2 into the system prompt of every request.
-import { appendFileSync, mkdirSync } from "node:fs";
-
-const dir = process.env.PM_OC_LOG;
-const put = (o) => {
-  try {
-    mkdirSync(dir, { recursive: true });
-    appendFileSync(`${dir}/events.jsonl`, JSON.stringify({ t: Date.now(), ...o }) + "\n");
-  } catch {}
-};
-export const ZygoMailProbe = async () => {
-  put({ hook: "init" });
-  return {
-    "experimental.chat.system.transform": async (input, output) => {
-      output.system.push("zygo: 4 new messages; read them with mail_read");
-      put({ hook: "system.transform" });
-    },
-  };
-};
-JS
-  start_mock
-  jq -n --arg u "$MOCK_URL/v1" --arg k "$DUMMY_KEY" '{model: "zygo/lead",
-    provider: {zygo: {npm: "@ai-sdk/anthropic", options: {baseURL: $u, apiKey: $k}, models: {lead: {limit: {context: 200000, output: 4000}}}}},
-    permission: {edit: "deny", bash: "deny", task: "deny"}}' >"$OCD/opencode.json"
-  echo "cd '$R' && exec env -i PATH='$TOOL_PATH' TERM=xterm-256color HOME='$H' XDG_CONFIG_HOME='$H/.config' XDG_DATA_HOME='$H/.local/share' XDG_CACHE_HOME='$H/.cache' XDG_STATE_HOME='$H/.local/state' OPENCODE_DISABLE_AUTOUPDATE=1 PM_OC_LOG='$RUN/plog' '$OPENCODE_BIN'" >"$RUN/pane-zo2.sh"
-  if ! tm new-session -d -s zo2 -x 200 -y 50 -c "$R" -- /bin/sh "$RUN/pane-zo2.sh"; then
-    rest "tmux did not start the pane" $ALLO; stop_mock; return
-  fi
-  OCPID=$(tm display-message -p -t "=zo2:" '#{pane_pid}'); LIVE_PIDS="$LIVE_PIDS $OCPID"
-  if ! wait_for 60 test -s "$RUN/plog/events.jsonl"; then
-    pane_end zo2 "$OCPID"; rest "timeout 60 s: the OpenCode TUI did not load the plugin" $ALLO; stop_mock; return
-  fi
-  nap 5
-  say zo2 "$WAKE"
-  t=1; wait_for 90 req_has "$WAKE" && t=0
-  sub PM2 2.3 $t "OpenCode TUI, idle: the wake line typed with send-keys -l, then Enter: a request holds it within 90 s: $(yn $t)"
-  t=1; req_both "$WAKE" 'zygo: 4 new messages' && t=0
-  sub PM3 3.3 $t "one request holds the wake line and the line pushed in experimental.chat.system.transform: $(yn $t)"
-  pane_end zo2 "$OCPID"; stop_mock
-}
-
 # --- M12: a member mails another one with no prompt about mail (M§13 #12, first half) ------------
 renv() { env -i PATH="$PATH" HOME="$HOME" TERM=xterm-256color USER="$U" LOGNAME="$U" SHELL=/bin/sh LANG=C.UTF-8 \
   DISABLE_AUTOUPDATER=1 ZYGO_NO_UPDATE_CHECK=1 ZYGO_CONFIG="$RUN/zygo.toml" ${CCD:+CLAUDE_CONFIG_DIR="$CCD"} "$@"; }
@@ -408,20 +450,234 @@ T
   rclean
 }
 
+# --- EN1 and LC_EN: a direct member (E§11 step 10) and the background watch of an idle agent (E§12) ----------
+# en_words: the NAME=value words of the environment of the tmux server, the pane and every zygo call of the run: the
+# run's HOME, config, XDG and temporary folders, the run's zygo first on PATH, the dummy key of the mock; no TMUX, no
+# ZYGO_* of a member. No value holds a space or a quote (checked before the run), so the words split on blanks.
+en_words() {
+  echo PATH="$RUN/zbin:$TOOL_PATH" HOME="$H" TMPDIR="$H/tmp" CLAUDE_CONFIG_DIR="$H/.claude" XDG_CONFIG_HOME="$H/.config" \
+    XDG_DATA_HOME="$H/.local/share" XDG_CACHE_HOME="$H/.cache" XDG_STATE_HOME="$H/.local/state" TERM=xterm-256color \
+    LANG=C.UTF-8 USER="$U" LOGNAME="$U" DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1 ZYGO_NO_UPDATE_CHECK=1 ZYGO_CONFIG="$RUN/zygo.toml" \
+    ZYGO_LIVE_MOCK_KEY="$DUMMY_KEY"
+}
+en_env() { env -i $(en_words) "$@"; }   # <command...> in that environment
+en_main() { (cd "$R" && en_env zygo "$@"); }   # zygo in the main checkout
+# main_reqs: the count of recorded main-loop requests (no subagent id, no compaction, a tools list)
+main_reqs() {
+  python3 -I - "$RUN/rec" <<'PY'
+import glob, json, os, sys
+n = 0
+for f in glob.glob(os.path.join(sys.argv[1], "[0-9]*.json")):
+    try:
+        r = json.load(open(f))
+    except (OSError, ValueError):
+        continue
+    b, h = r.get("body"), r.get("headers") or {}
+    if isinstance(b, dict) and b.get("tools") and "x-claude-code-agent-id" not in h and "x-claude-code-compaction" not in h:
+        n += 1
+print(n)
+PY
+}
+EN1_TOOL=toolu_en1_00_bash   # the tool-use id of the watch call (steps.py: toolu_<prefix>_<step>_<tool>)
+hooks_n() { ls "$HK" 2>/dev/null | grep -Ec '^[0-9]+-.*\.json$'; }   # the count of saved hook inputs
+# en1_cause <hook inputs at the mark> <main-loop requests at the mark>: JSON {hook, req, last}, each yes or no: a
+# UserPromptSubmit input of the main loop saved after the mark, the first main-loop request after the mark (any
+# message), and that request's last message hold Claude Code's task notification of the watch call: the words
+# <task-notification>, <tool-use-id>EN1_TOOL</tool-use-id> and <status>completed</status>.
+en1_cause() {
+  python3 -I - "$HK" "$RUN/rec" "$1" "$2" "$EN1_TOOL" <<'PY'
+import glob, json, os, re, sys
+hk, rec, hmark, mmark, tool = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]
+words = ["<task-notification>", "<tool-use-id>%s</tool-use-id>" % tool, "<status>completed</status>"]
+holds = lambda s: all(w in s for w in words)
+out = {"hook": "no", "req": "no", "last": "no"}
+for f in sorted(os.listdir(hk)):
+    m = re.match(r"^([0-9]+)-UserPromptSubmit-main\.json$", f)
+    if not m or int(m.group(1)) <= hmark:
+        continue
+    try:
+        p = json.load(open(os.path.join(hk, f))).get("prompt")
+    except (OSError, ValueError, AttributeError):
+        continue
+    if isinstance(p, str) and holds(p):
+        out["hook"] = "yes"
+k = 0
+for f in sorted(glob.glob(os.path.join(rec, "[0-9]*.json"))):
+    try:
+        r = json.load(open(f))
+    except (OSError, ValueError):
+        continue
+    b, h = r.get("body"), r.get("headers") or {}
+    if not (isinstance(b, dict) and b.get("tools") and "x-claude-code-agent-id" not in h and "x-claude-code-compaction" not in h):
+        continue
+    k += 1
+    if k > mmark:
+        msgs = b.get("messages") or [None]
+        # the JSON escapes of quotes and new lines undone, so the words match the text of a message
+        texts = json.dumps(msgs, ensure_ascii=False).replace("\\\"", "\"").replace("\\n", "\n")
+        out["req"] = "yes" if holds(texts) else "no"
+        last = json.dumps(msgs[-1], ensure_ascii=False).replace("\\\"", "\"").replace("\\n", "\n")
+        out["last"] = "yes" if holds(last) else "no"
+        break
+print(json.dumps(out))
+PY
+}
+mains_gt() { [ "$(main_reqs)" -gt "$1" ]; }
+stops_gt() { [ "$(nhook "$HK" Stop-main)" -gt "$1" ]; }
+watch_runs() { [ -n "$(run_procs "$RUN" mail watch --timeout 12h)" ]; }
+watch_gone() { ! watch_runs; }
+# en_ws: workspace.json of the one workspace of the run (empty when there is not exactly one)
+en_ws() { _f=$(ls "$H"/.local/state/zygo/workspaces/*/workspace.json 2>/dev/null); [ "$(printf '%s\n' "$_f" | grep -c .)" -eq 1 ] && printf '%s\n' "$_f"; }
+# en_member: "<key> <name>" of the one direct member, running, with a name (empty otherwise)
+en_member() {
+  jq -r '[.members | to_entries[] | select(.value.direct == true)] | if length == 1 and .[0].value.state == "running" and ((.[0].value.name // "") != "") then "\(.[0].key) \(.[0].value.name)" else empty end' "$1" 2>/dev/null
+}
+part_en() {
+  ALL_L="LC_EN:L.1 LC_EN:L.2 LC_EN:L.3 LC_EN:L.4 LC_EN:L.5"
+  ALL_1="EN1:1.1 EN1:1.2 EN1:1.3"
+  U=$(id -un)
+  live_run en1
+  mkdir -p "$H/tmp"   # TMPDIR of the run (en_words)
+  W="$RUN/wt-en"
+  _g() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git "$@"; }
+  _g -C "$R" rev-parse -q --verify HEAD >/dev/null || _g -C "$R" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  if ! _g -C "$R" worktree add -q -b en "$W" >"$RUN/worktree.txt" 2>&1; then
+    rest "git worktree add failed" $ALL_L $ALL_1; return
+  fi
+  WR=$(cd "$W" && pwd -P)
+  printf 'while [ ! -e .hold-go ]; do sleep 0.2; done\n' >"$W/hold.sh"
+  steps lc '{"trigger": "tracer-lc go", '"$MAIN"', "steps": [{"tool": "Bash", "input": {"command": "sh hold.sh", "description": "hold"}}, {"text": "tracer-lc done"}]}'
+  steps en1 '{"trigger": "tracer-en1 go", '"$MAIN"', "steps": [{"tool": "Bash", "input": {"command": "zygo mail watch --timeout 12h", "run_in_background": true, "description": "watch mail"}}, {"text": "tracer-en1 watching"}]}'
+  steps rd '{"trigger": "new messages; read them with mail_read", '"$MAIN"', "steps": [{"tool": "mcp__zygo__mail_read", "input": {}}, {"text": "tracer-rd done"}]}'
+  start_mock "$RUN/rules.json"
+  mock_config "$RUN/zygo.toml"
+  mkdir -p "$RUN/zbin" && ln -s "$ZYGO_BIN" "$RUN/zbin/zygo"
+  # officialMarketplaceAutoInstall*: the state Claude Code itself writes when the auto-install is blocked by policy
+  python3 -I - "$H/.claude/.claude.json" "$DUMMY_KEY" "$W" "$WR" <<'PY'
+import json, sys
+p, key = sys.argv[1:3]
+proj = {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}
+json.dump({"hasCompletedOnboarding": True, "numStartups": 5, "theme": "dark",
+           "customApiKeyResponses": {"approved": [key[-20:]], "rejected": []},
+           "projects": {d: proj for d in sys.argv[3:]},
+           "officialMarketplaceAutoInstallAttempted": True, "officialMarketplaceAutoInstalled": False,
+           "officialMarketplaceAutoInstallFailReason": "policy_blocked"}, open(p, "w"))
+PY
+  HK="$RUN/hooks"; RS="$RUN/responses.json"; mkdir -p "$HK"; echo '[]' >"$RS"
+  hook_settings "$HK" "$RS" | jq '. + {permissions: {allow: ["Bash(zygo mail watch:*)", "Bash(sh hold.sh)", "mcp__zygo__mail_read"], defaultMode: "default"}}' >"$H/.claude/settings.json"
+  # The pane command: the words of en_env, each single-quoted (no value holds a quote or a space: checked above).
+  _w=""; for _x in $(en_words); do _w="$_w '$_x'"; done
+  echo "cd '$W' && exec env -i$_w zygo claude" >"$RUN/pane-zen.sh"
+  # The private tmux server starts in the environment of en_words too (not the caller's).
+  if ! en_env "$TMUX_BIN" -S "$SOCK" -f /dev/null new-session -d -s zen -x 200 -y 50 -c "$W" -- /bin/sh "$RUN/pane-zen.sh"; then
+    rest "tmux did not start the pane" $ALL_L $ALL_1; return
+  fi
+  CCPID=$(tm display-message -p -t "=zen:" '#{pane_pid}'); CCS=zen
+  case "$CCPID" in "" | *[!0-9]*) CCPID="" ;; *) LIVE_PIDS="$LIVE_PIDS $CCPID" ;; esac
+  if ! cc_ready 120; then
+    pane_end zen "$CCPID"; rest "timeout 120 s: no SessionStart hook of the main loop after zygo claude started" $ALL_L $ALL_1; return
+  fi
+  # L.1: the session is a direct member
+  WJ=$(en_ws); KM=""; NM=""
+  [ -z "$WJ" ] || { _m=$(en_member "$WJ"); KM=${_m%% *}; NM=${_m#* }; }
+  t=1; [ -n "$KM" ] && [ -n "$NM" ] && t=0
+  sub LC_EN L.1 $t "one workspace under the state folder: $(yn "$([ -n "$WJ" ]; echo $?)"); exactly one member with direct true, state running and a name: $(yn $t) (members: $( [ -z "$WJ" ] || jq -c '[.members | to_entries[] | {direct: (.value.direct // false), state: .value.state, name: (.value.name // null)}]' "$WJ" 2>/dev/null))"
+  if [ "$t" -ne 0 ]; then
+    rest "L.1 failed: the session is not a direct member" LC_EN:L.2 LC_EN:L.3 LC_EN:L.4 LC_EN:L.5
+    sub EN1 1.1 1 "the session is not a direct member (L.1 failed)"
+    rest "1.1 failed" EN1:1.2 EN1:1.3
+    pane_end zen "$CCPID"; return
+  fi
+  nap 3
+  # L.2: zygo workspace in the main checkout
+  o=$(en_main workspace 2>&1); rc=$?
+  t=1; [ "$rc" -eq 0 ] && printf '%s\n' "$o" | grep -q "^$KM " && t=0
+  sub LC_EN L.2 $t "zygo workspace in the main checkout: exit $rc; a line starts with the member key: $(yn $t)"
+  n=1; printf '%s\n' "$o" | grep -qF -- "$NM" && n=0
+  note LC_EN L.2n "the output of zygo workspace holds the member name: $(yn $n) (the name in that output is the work of node EN-7)"
+  # L.3: zygo mail ls in the main checkout
+  o=$(en_main mail ls 2>&1); rc=$?
+  t=1; [ "$rc" -eq 0 ] && printf '%s\n' "$o" | grep -q "^$KM $NM " && t=0
+  sub LC_EN L.3 $t "zygo mail ls in the main checkout: exit $rc; a line holds the member key and name: $(yn $t)"
+  # L.4: a send to the name while the agent is busy; L.5: the Stop block makes it read the mail
+  e0=$(nhook "$HK" Stop-main)
+  say zen "tracer-lc go"
+  if ! wait_for 60 has_hooks "$HK" PreToolUse-Bash-main 1; then
+    rest "timeout 60 s: no PreToolUse input of the Bash tool after tracer-lc go" LC_EN:L.4 LC_EN:L.5
+  else
+    o=$(printf 'tracer-lc body\n' | en_main mail send "$NM" --subject tracer-lc-mail - 2>&1); rc=$?
+    : >"$W/.hold-go"
+    t=1; [ "$rc" -eq 0 ] && printf '%s\n' "$o" | grep -q ' (no pane: zygo cannot wake it; it reads at its turn end or its next prompt)$' && t=0
+    sub LC_EN L.4 $t "zygo mail send <name> in the main checkout while the agent is busy: exit $rc; the line ends with the no-pane tail: $(yn $t)"
+    b=1; wait_for 60 req_has '1 new messages; read them with mail_read' && b=0
+    r=1; [ "$b" -eq 0 ] && wait_for 60 has_hooks "$HK" 'PostToolUse-mcp__zygo__mail_read-main' 1 && r=0
+    s=1; [ "$r" -eq 0 ] && wait_for 60 stops_gt "$((e0 + 1))" && s=0
+    u=1; [ "$s" -eq 0 ] && en_main mail ls 2>/dev/null | grep -q "^$KM $NM 0\$" && u=0
+    t=1; [ "$b" -eq 0 ] && [ "$r" -eq 0 ] && [ "$s" -eq 0 ] && [ "$u" -eq 0 ] && t=0
+    sub LC_EN L.5 $t "within 60 s a request holds the Stop block line: $(yn $b); then a PostToolUse input of mcp__zygo__mail_read: $(yn $r); then a Stop input: $(yn $s); zygo mail ls shows no unread message for the name: $(yn $u)"
+  fi
+  # EN1, 1.1: L.1 passed (the session is a direct member)
+  sub EN1 1.1 0 "the session started by zygo claude outside tmux in the linked worktree is a direct member (L.1)"
+  wait_for 30 stops_gt "$e0"
+  nap 3
+  # 1.2: the background watch starts and the agent is idle
+  e1=$(nhook "$HK" Stop-main); p1=$(nhook "$HK" PostToolUse-Bash-main)
+  say zen "tracer-en1 go"   # the last key that this script types in this run
+  a=1; wait_for 60 has_hooks "$HK" PostToolUse-Bash-main "$((p1 + 1))" && a=0
+  b=1; [ "$a" -eq 0 ] && wait_for 60 stops_gt "$e1" && b=0
+  w=1; [ "$b" -eq 0 ] && wait_for 10 watch_runs && w=0
+  q=1
+  if [ "$w" -eq 0 ]; then
+    m0=$(main_reqs); s0=$(nhook "$HK" Stop-main)
+    nap 10
+    [ "$(main_reqs)" -eq "$m0" ] && [ "$(nhook "$HK" Stop-main)" -eq "$s0" ] && watch_runs && q=0
+  fi
+  t=1; [ "$a" -eq 0 ] && [ "$b" -eq 0 ] && [ "$w" -eq 0 ] && [ "$q" -eq 0 ] && t=0
+  sub EN1 1.2 $t "after tracer-en1 go, within 60 s: a PostToolUse input of Bash: $(yn $a); then a Stop input: $(yn $b); a zygo mail watch --timeout 12h process of the run: $(yn $w); 10 s with no new main-loop request and no new Stop input, the watch still running: $(yn $q)"
+  if [ "$t" -ne 0 ]; then
+    rest "1.2 failed: the agent did not start the background watch and go idle" EN1:1.3
+    pane_end zen "$CCPID"; return
+  fi
+  mk=$(main_reqs); sk=$(nhook "$HK" Stop-main); uk=$(nhook "$HK" UserPromptSubmit-main); hk=$(hooks_n)
+  o=$(printf 'tracer-en1 body\n' | en_main mail send "$NM" --subject tracer-en1-mail - 2>&1); rc=$?
+  g=1; wait_for 120 watch_gone && g=0
+  m=1; wait_for 120 mains_gt "$mk" && m=0
+  s=1; [ "$m" -eq 0 ] && wait_for 120 stops_gt "$sk" && s=0
+  # The cause: Claude Code's task notification of the watch call (its tool-use id), status completed
+  cz=$(en1_cause "$hk" "$mk")
+  ch=$(jv "$cz" .hook no); cr=$(jv "$cz" .req no); cl=$(jv "$cz" .last no)
+  c=1; [ "$ch" = yes ] && [ "$cr" = yes ] && c=0
+  t=1; [ "$g" -eq 0 ] && [ "$m" -eq 0 ] && [ "$s" -eq 0 ] && [ "$c" -eq 0 ] && t=0
+  sub EN1 1.3 $t "after the send, within 120 s, with no key typed after tracer-en1 go: the watch process ended: $(yn $g); a new main-loop request: $(yn $m); then a new Stop input: $(yn $s); the cause, a task-notification of the watch call ($EN1_TOOL) with status completed: in a UserPromptSubmit prompt after the send: $ch; in the first new main-loop request: $cr"
+  note EN1 1.4 "the last message of the first new main-loop request holds that task-notification: $cl; UserPromptSubmit inputs after the send: $(($(nhook "$HK" UserPromptSubmit-main) - uk))"
+  note EN1 1.5 "send: exit $rc; $(printf '%s' "$o" | sed -n 1p | sed "s#$KM#KEY#g; s#^sent [0-9A-HJKMNP-TV-Z]\{26\} #sent MSGID #")"
+  pane_end zen "$CCPID"
+}
+
 # --- run, then one LIVE line per id; fixtures copied file by file (the two modes share the folders) ---
 cpfx() { mkdir -p "$1" && cp "$2" "$1"/ || { echo "live: the fixtures could not be copied to the repository"; exit 1; }; }
-CC="Claude Code $LIVE_CC_VER"; OC="OpenCode $LIVE_OC_VER"
+CC="Claude Code $LIVE_CC_VER"
 if [ "$MODE" = pm ]; then
-  part_pm1; part_cc23; part_oc23
+  part_pm1; part_cc23
   finish PM1 "$LIVE_CC_VER" "$FXC/pm1.txt" "$CC" "1.1 1.2 1.3" "$OUTC/pm1.txt"
-  finish PM2 "$LIVE_CC_VER + $LIVE_OC_VER" "$FXC/pm2.txt" "$CC + $OC" "2.1 2.2 2.3" "$OUTC/pm2.txt"
-  finish PM3 "$LIVE_CC_VER + $LIVE_OC_VER" "$FXC/pm3.txt" "$CC + $OC" "3.1 3.2 3.3" "$OUTC/pm3.txt"
-  # oc_fx <id> <file> <sub id regex>: the OpenCode sub-check of the record as the OpenCode fixture
-  oc_fx() { { echo "$OC"; grep -E "^$3 " "$REC/$1.txt"; } >"$REC/$1-oc.out"; scrub "$REC/$1-oc.out" >"$FXO/$2"; }
-  oc_fx PM2 pm2.txt '2[.]3'; oc_fx PM3 pm3.txt '3[.]3'
+  finish PM2 "$LIVE_CC_VER" "$FXC/pm2.txt" "$CC" "2.1 2.2" "$OUTC/pm2.txt"
+  finish PM3 "$LIVE_CC_VER" "$FXC/pm3.txt" "$CC" "3.1 3.2" "$OUTC/pm3.txt"
   tm kill-server 2>/dev/null
   for f in pm1.txt pm2.txt pm3.txt; do cpfx "$OUTC" "$FXC/$f"; done
-  for f in pm2.txt pm3.txt; do cpfx "$OUTO" "$FXO/$f"; done
+elif [ "$MODE" = en1 ]; then
+  part_en
+  stop_mock
+  tm kill-server 2>/dev/null
+  en_sweep
+  ZV=$("$ZYGO_BIN" --version 2>/dev/null | sed -n 1p)
+  finish LC_EN "$LIVE_CC_VER" "$BASE/lc_en.txt" "$CC, ${ZV:-zygo ?}, $TVL" "L.1 L.2 L.3 L.4 L.5"
+  if grep -Eq '^1[.][12] FAIL ' "$REC/EN1.txt" 2>/dev/null || ! grep -Eq '^1[.]2 ok ' "$REC/EN1.txt" 2>/dev/null; then
+    echo "live: EN1 not run: $(sed -n 's/^1[.][12] FAIL //p' "$REC/EN1.txt" 2>/dev/null | sed -n 1p)"
+  else
+    finish EN1 "$LIVE_CC_VER" "$FXC/en1.txt" "$CC, ${ZV:-zygo ?}, $TVL" "1.1 1.2 1.3" "$OUTC/en1.txt"
+    cpfx "$OUTC" "$FXC/en1.txt"
+  fi
 else
   part_m12
   ZV=$(renv "$ZYGO_BIN" --version 2>/dev/null | sed -n 1p)

@@ -50,18 +50,27 @@ const VERDICTS: [&str; 3] = ["keep", "discard", "rework"];
 /// The reply only: the `work` hook (`--event begin`) records the unit, because only the hook sees `agent_id`.
 pub(crate) struct WorkBegin;
 
+/// The definitions of the row, with no session (FM§6.15). The member kind does not change them.
+pub fn defs(_direct: bool) -> Vec<ToolDef> {
+    vec![begin_def(), verdict_def()]
+}
+
+fn begin_def() -> ToolDef {
+    ToolDef {
+        name: "work_begin".into(),
+        description: "Record the unit of work you are starting: its id, its round, the one command that proves it done and the files it may change. Call it once, first.".into(),
+        input_schema: json!({"type": "object", "properties": {
+            "unit": {"type": "string"},
+            "round": {"type": "integer", "minimum": 1},
+            "check": {"type": "string", "maxLength": 1024},
+            "files": {"type": "array", "items": {"type": "string"}, "maxItems": 64}
+        }, "required": ["unit", "round"]}),
+    }
+}
+
 impl Tool for WorkBegin {
     fn def(&self) -> ToolDef {
-        ToolDef {
-            name: "work_begin".into(),
-            description: "Record the unit of work you are starting: its id, its round, the one command that proves it done and the files it may change. Call it once, first.".into(),
-            input_schema: json!({"type": "object", "properties": {
-                "unit": {"type": "string"},
-                "round": {"type": "integer", "minimum": 1},
-                "check": {"type": "string", "maxLength": 1024},
-                "files": {"type": "array", "items": {"type": "string"}, "maxItems": 64}
-            }, "required": ["unit", "round"]}),
-        }
+        begin_def()
     }
     fn call(&self, args: Value) -> Result<Value, ToolError> {
         let a = BeginArgs::parse(&args).map_err(ToolError::InvalidParams)?;
@@ -178,29 +187,33 @@ fn entry(i: usize, e: &Value) -> Result<Disposition, ToolError> {
     Ok(Disposition { finding: finding.to_string(), class, proof })
 }
 
+fn verdict_def() -> ToolDef {
+    let rev = json!({"type": "string", "pattern": "^[0-9a-f]{7,64}$"});
+    ToolDef {
+        name: "work_verdict".into(),
+        description: DESCRIPTION.into(),
+        input_schema: json!({"type": "object", "properties": {
+            "unit": {"type": "string"},
+            "round": {"type": "integer", "minimum": 1},
+            "verdict": {"type": "string", "enum": VERDICTS},
+            "findings": {"type": "string"},
+            "head": rev,
+            "base": rev,
+            "dispositions": {"type": "array", "maxItems": DISPOSITIONS_MAX, "items": {"type": "object", "properties": {
+                "finding": {"type": "string", "minLength": 1, "maxLength": 200},
+                "class": {"type": "string", "enum": CLASSES},
+                "disposition": {"type": "string", "enum": DISPOSITIONS},
+                "commit": rev,
+                "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+                "record": {"type": "string", "pattern": "^DDR-[0-9A-HJKMNP-TV-Z]{26}$"}
+            }, "required": ["finding", "class", "disposition"]}}
+        }, "required": ["unit", "round", "verdict"]}),
+    }
+}
+
 impl Tool for WorkVerdict {
     fn def(&self) -> ToolDef {
-        let rev = json!({"type": "string", "pattern": "^[0-9a-f]{7,64}$"});
-        ToolDef {
-            name: "work_verdict".into(),
-            description: DESCRIPTION.into(),
-            input_schema: json!({"type": "object", "properties": {
-                "unit": {"type": "string"},
-                "round": {"type": "integer", "minimum": 1},
-                "verdict": {"type": "string", "enum": VERDICTS},
-                "findings": {"type": "string"},
-                "head": rev,
-                "base": rev,
-                "dispositions": {"type": "array", "maxItems": DISPOSITIONS_MAX, "items": {"type": "object", "properties": {
-                    "finding": {"type": "string", "minLength": 1, "maxLength": 200},
-                    "class": {"type": "string", "enum": CLASSES},
-                    "disposition": {"type": "string", "enum": DISPOSITIONS},
-                    "commit": rev,
-                    "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
-                    "record": {"type": "string", "pattern": "^DDR-[0-9A-HJKMNP-TV-Z]{26}$"}
-                }, "required": ["finding", "class", "disposition"]}}
-            }, "required": ["unit", "round", "verdict"]}),
-        }
+        verdict_def()
     }
     /// `findings`, the labels and the reasons are accepted, not stored (§14 stores no free text; D-C1).
     fn call(&self, args: Value) -> Result<Value, ToolError> {

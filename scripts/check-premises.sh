@@ -21,6 +21,8 @@ MIDS="SP1 SP2 SP3 SP4 SP5 SP6"
 # Session text design T§12.1 item 4 (node SX-10): ST rows; a failed one needs its P3-15 note in this spec.
 SSPEC=docs/specs/2026-11-24-session-text-design.md
 SIDS="ST1 ST2 ST3 ST4"
+# Plugin sources design PS§11 (node PS-3, plan R2): PP rows; no spec-note rule.
+PIDS="PP1"
 
 fail() { printf '%s\n' "check-premises: $*"; exit 1; }
 
@@ -254,11 +256,11 @@ awk -F'|' '
 NT_TEXT=$(IFS=$NL
   LC_ALL=C command grep -alE -e '[!-~][!-~][!-~]' -- $(command awk '
     NR % 10 == 0 { n = split($0, a, /[ ]/); for (i = 1; i <= n; i++) if (!(a[i] in seen)) { seen[a[i]] = 1; print a[i] } }' "$W/rf" 2>/dev/null) \
-    fixtures/claude-code/help.txt fixtures/opencode/help.txt \
+    fixtures/claude-code/help.txt fixtures/opencode/help/opencode.txt \
     fixtures/claude-code/tool-output/Bash.json fixtures/claude-code/tool-output/Read.json \
     fixtures/claude-code/tool-output/Grep.json fixtures/claude-code/tool-output/Glob.json \
     fixtures/claude-code/tool-output/WebFetch.json fixtures/claude-code/settings-schema.json \
-    fixtures/opencode/config-precedence.json fixtures/opencode/load-result.json \
+    fixtures/opencode/debug-config.json fixtures/opencode/result.json \
     fixtures/act-lite/status.json fixtures/act-lite/README.md fixtures/act-lite/languages.json /dev/null 2>/dev/null)
 
 # Spec sections: §19 is from "## 19." to "## 19a."; §19a is from "## 19a." to "## 20.".
@@ -297,9 +299,9 @@ sp_answered() {
   return 1
 }
 
-# Each id of IDS, WIDS, MIDS and SIDS has exactly one row. bad: the first id that does not, a blank
+# Each id of IDS, WIDS, MIDS, SIDS and PIDS has exactly one row. bad: the first id that does not, a blank
 # and its number of rows.
-bad=$(awk -v req="$IDS $WIDS $MIDS $SIDS" '{ c[$0]++ }
+bad=$(awk -v req="$IDS $WIDS $MIDS $SIDS $PIDS" '{ c[$0]++ }
   END { n = split(req, r, " "); for (i = 1; i <= n; i++) if (c[r[i]] != 1) { print r[i] " " (c[r[i]] + 0); exit } }' "$W/ids")
 [ -z "$bad" ] || fail "${bad%% *}: expected exactly one row, found ${bad#* }"
 
@@ -416,11 +418,11 @@ while IFS= read -r ln <&3; do
   CHECKED="${CHECKED:+$CHECKED }$id"
 done 3<"$W/rf"
 
-for f in fixtures/claude-code/help.txt fixtures/opencode/help.txt \
+for f in fixtures/claude-code/help.txt fixtures/opencode/help/opencode.txt \
   fixtures/claude-code/tool-output/Bash.json fixtures/claude-code/tool-output/Read.json \
   fixtures/claude-code/tool-output/Grep.json fixtures/claude-code/tool-output/Glob.json \
   fixtures/claude-code/tool-output/WebFetch.json fixtures/claude-code/settings-schema.json \
-  fixtures/opencode/config-precedence.json fixtures/opencode/load-result.json; do
+  fixtures/opencode/debug-config.json fixtures/opencode/result.json; do
   nontrivial "$f" || fail "required file $f is missing, not a regular file, or trivial"
 done
 nontrivial fixtures/act-lite/status.json || nontrivial fixtures/act-lite/languages.json ||

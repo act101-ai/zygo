@@ -441,6 +441,476 @@ fn common_stub_agent_names_the_build_command_when_missing() {
     assert!(e.contains("cargo build -p zygo-launch --bin stub-agent"), "{e}");
     assert!(e.contains(&t.path().join(format!("stub-agent{}", std::env::consts::EXE_SUFFIX)).display().to_string()), "{e}");
 }
+// ---- Automatic enlistment at the launcher (E§11 steps 4 and 5; E§5.2-E§5.5, E§7.2, E§8) ----
+//
+// The launch gets the checkout in `LaunchOpts.enlist_at`, as the direct start of `zygo claude` gives it: the rig
+// folder `work` with the common dir `work/.git`. No git call, no tmux call and no real agent: the agent is the stub.
+
+mod enlisted {
+    use super::harness::{self, Rig, CLAUDE_VERSION};
+    use serde_json::{json, Value};
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
+    use zygo_core::session_view::Member;
+    use zygo_launch::launcher::NotMember;
+    use zygo_launch::LaunchOpts;
+    use zygo_workspace::enlist::Found;
+    use zygo_workspace::identity::{valid_pane_key, workspace_id};
+    use zygo_workspace::mail::{mail_dir, store as mail_store};
+    use zygo_workspace::state::{Launch, MemberRecord, MemberState, Phase, Store, Workspace};
+
+    const ID: &str = "11111111-1111-4111-8111-111111111111";
+    /// A zygo session with no session folder: its launcher is not live.
+    const DEAD: &str = "01JCCCCCCCCCCCCCCCCCCCCCCC";
+    const KEY: &str = "kaaaaaaaa";
+    const NOT_IN: &str = "zygo: this session is not in the workspace: ";
+    const START_BOUND: Duration = Duration::from_secs(30);
+
+    fn common_dir(rig: &Rig) -> PathBuf {
+        rig.cwd.join(".git")
+    }
+
+    fn ws_id(rig: &Rig) -> String {
+        workspace_id(&common_dir(rig))
+    }
+
+    fn store(rig: &Rig) -> Store {
+        Store::open(&rig.paths, &ws_id(rig))
+    }
+
+    fn kind() -> zygo_core::Agent {
+        "claude-code".parse().unwrap()
+    }
+
+    /// The options of a direct start, as `launch_hand` sets them: `state_seen` as the direct start reads it.
+    fn direct(rig: &Rig, o: &mut LaunchOpts) {
+        let state_seen = !matches!(store(rig).read(), Ok(None));
+        o.enlist = true;
+        o.enlist_at = Some(Found { top: rig.cwd.clone(), common_dir: common_dir(rig), main_root: rig.cwd.clone(), state_seen });
+    }
+
+    /// A direct start of Claude Code with the capture stub.
+    fn launch(rig: &Rig, tweak: impl FnOnce(&mut LaunchOpts)) -> harness::Run {
+        harness::launch(rig, &harness::claude(rig), CLAUDE_VERSION, |o| {
+            direct(rig, o);
+            tweak(o);
+        })
+    }
+
+    /// A direct start with the control stub of `rig/ctl/<name>`: `during` runs while the agent runs (after its start
+    /// line), then the stub exits 0, also when `during` panics (its panic comes after the launch returned). Panics with
+    /// the launch lines when the stub did not start.
+    fn running<T>(rig: &Rig, name: &str, tweak: impl FnOnce(&mut LaunchOpts) + Send, during: impl FnOnce() -> T) -> (harness::Run, T) {
+        let ctl = rig.root.join("ctl").join(name);
+        std::thread::scope(|s| {
+            let ctl2 = ctl.clone();
+            let h = s.spawn(move || {
+                launch(rig, |o| {
+                    o.env.0.push(("ZYGO_STUB_CONTROL".into(), ctl2.into_os_string()));
+                    o.env.0.push(("ZYGO_STUB_SHELL".into(), harness::shell().into_os_string()));
+                    tweak(o);
+                })
+            });
+            let started = harness::stub_started(&ctl, START_BOUND).is_some();
+            let t = started.then(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(during)));
+            harness::stub_control(&ctl, "exit 0").unwrap();
+            let r = h.join().unwrap();
+            assert!(started, "the stub did not start: {}", r.stderr);
+            match t {
+                Some(Ok(v)) => (r, v),
+                Some(Err(p)) => std::panic::resume_unwind(p),
+                None => unreachable!(),
+            }
+        })
+    }
+
+    /// The JSON file `name` of the stub capture folder while the stub runs.
+    fn captured(rig: &Rig, name: &str) -> Value {
+        serde_json::from_slice(&std::fs::read(rig.root.join("out").join(name)).unwrap()).unwrap()
+    }
+
+    fn view(r: &harness::Run) -> Value {
+        serde_json::from_str(&r.cap.session["view.json"]).unwrap()
+    }
+
+    /// One write of the state of the rig: a workspace `app` in `phase`, then `members`.
+    fn seed(rig: &Rig, phase: Phase, members: &[(&str, MemberRecord)]) -> Workspace {
+        let (cd, root, sock) = (common_dir(rig), rig.cwd.clone(), rig.root.join("tmux/s"));
+        store(rig)
+            .update(Duration::from_secs(5), &mut |w| {
+                w.name = "app".into();
+                w.tmux_session = "zygo-app".into();
+                w.common_dir = cd.clone();
+                w.main_root = root.clone();
+                w.loadout = "solo".into();
+                w.phase = phase;
+                if phase == Phase::Up {
+                    w.tmux_socket = Some(sock.clone());
+                }
+                for (k, m) in members {
+                    w.members.insert((*k).into(), m.clone());
+                }
+                Ok(())
+            })
+            .unwrap()
+    }
+
+    /// The record of a direct member named `work` whose launcher is not live (a stale record), in `state`.
+    fn stale(state: MemberState) -> MemberRecord {
+        let mut r = MemberRecord::new(kind());
+        r.direct = true;
+        r.name = Some("work".into());
+        r.name_derived = true;
+        r.state = state;
+        r.zygo_session = Some(DEAD.into());
+        r.agent_session = Some("c-1".into());
+        r
+    }
+
+    /// One unread message to the member name `to`, from the operator.
+    fn mail_to(rig: &Rig, to: &str) {
+        let ws = store(rig).read().unwrap().unwrap();
+        let r = zygo_workspace::mail::send(&rig.paths, &ws, None, to, "hello", "the body", &zygo_config::MailConfig::default(), SystemTime::now())
+            .unwrap();
+        assert_eq!((r.sent.len(), r.refused.len()), (1, 0));
+    }
+
+    fn unread(rig: &Rig, key: &str) -> usize {
+        mail_store::unread(&mail_dir(&rig.paths, &ws_id(rig)), key).unwrap()
+    }
+
+    fn state_bytes(rig: &Rig) -> Vec<u8> {
+        std::fs::read(store(rig).dir().join("workspace.json")).unwrap()
+    }
+
+    // -- Step 4: the member of the direct start, on the structure of `main` (`LaunchOpts.enlist`, `enlist::join_at`) --
+
+    #[test] // E§5.4 items 1 and 2: the view has the marker and the agent gets ZYGO_WORKSPACE and ZYGO_PANE of the member
+    fn enlist_set_member_gives_the_view_and_the_environment_the_new_member() {
+        let rig = harness::rig();
+        let r = launch(&rig, |_| {});
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        let key = r.cap.env.get("ZYGO_PANE").cloned().unwrap_or_default();
+        assert!(valid_pane_key(&key), "{key:?}");
+        assert_eq!(r.cap.env.get("ZYGO_WORKSPACE"), Some(&ws_id(&rig)));
+        assert_eq!(view(&r)["workspace"]["member"], json!({"ws_id": ws_id(&rig), "pane": key, "name": "work", "direct": true}));
+        // E§5.4 item 3: the member hooks.
+        assert!(r.cap.settings.to_string().contains("workspace --event"), "{}", r.cap.settings);
+    }
+
+    #[test] // E§6: the member of the direct start is no error: no line that a plain launch does not print
+    fn enlist_set_member_writes_no_error_line() {
+        let rig = harness::rig();
+        let plain = harness::launch(&rig, &harness::claude(&rig), CLAUDE_VERSION, |_| {});
+        let r = launch(&rig, |_| {});
+        assert_eq!((r.code, plain.code), (0, 0), "{}", r.stderr);
+        assert!(r.cap.env.contains_key("ZYGO_PANE"));
+        assert_eq!(r.stderr, plain.stderr);
+    }
+
+    #[test] // AU34: a `NotMember` callback still makes the launch a v1 launch
+    fn enlist_not_member_still_drops_the_member() {
+        let rig = harness::rig();
+        let r = harness::launch(&rig, &harness::claude(&rig), CLAUDE_VERSION, |o| {
+            o.member = Some(Member { ws_id: ws_id(&rig), pane: KEY.into(), name: Some("lead".into()), ..Default::default() });
+            o.on_session = Some(Box::new(|_, _, _, _, _| Err(anyhow::Error::new(NotMember("not saved".into())))));
+        });
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert!(!r.cap.env.contains_key("ZYGO_PANE") && !r.cap.env.contains_key("ZYGO_WORKSPACE"), "{:?}", r.cap.env);
+        assert!(view(&r)["workspace"].is_null());
+        assert!(!store(&rig).dir().exists());
+    }
+
+    // -- Step 5: the direct start --
+
+    #[test] // E§5.2: no state: the write makes it, phase down, no tmux session, `auto_enlisted`
+    fn enlist_first_start_makes_a_down_state_with_auto_enlisted() {
+        let rig = harness::rig();
+        assert!(!store(&rig).dir().exists());
+        let (r, ws) = running(&rig, "a", |_| {}, || store(&rig).read().unwrap().unwrap());
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert_eq!((ws.name.as_str(), ws.tmux_session.as_str(), ws.phase, ws.tmux_socket.clone()), ("work", "zygo-work", Phase::Down, None));
+        assert_eq!((ws.common_dir.clone(), ws.main_root.clone(), ws.auto_enlisted), (common_dir(&rig), rig.cwd.clone(), true));
+        assert!(ws.panes.is_empty() && ws.windows.is_empty() && ws.loadout.is_empty());
+        assert_eq!(ws.members.len(), 1);
+        assert!(ws.members.values().all(|m| m.direct && m.state == MemberState::Running));
+        // The end removes the record; the state stays.
+        let after = store(&rig).read().unwrap().unwrap();
+        assert!(after.members.is_empty() && after.auto_enlisted);
+    }
+
+    #[test] // E§5.2: a state that reads is used as it is, in each phase
+    fn enlist_start_keeps_an_existing_state_and_its_phase() {
+        let rig = harness::rig();
+        for phase in [Phase::Up, Phase::Down] {
+            let before = seed(&rig, phase, &[]);
+            let r = launch(&rig, |_| {});
+            assert_eq!(r.code, 0, "{}", r.stderr);
+            assert_eq!(r.cap.env.get("ZYGO_WORKSPACE"), Some(&ws_id(&rig)), "{phase:?}");
+            assert_eq!(view(&r)["workspace"]["member"]["name"], json!("work"));
+            let after = store(&rig).read().unwrap().unwrap();
+            assert_eq!(after, before, "{phase:?}");
+            assert!(!after.auto_enlisted);
+        }
+    }
+
+    #[test] // E§5.5, E AU12: the record holds `launch = { kind, events_off }`, `pending`, `config_dir` and `program`
+    fn enlist_direct_record_holds_kind_and_events_off_only() {
+        let rig = harness::rig();
+        let cfg_env = kind().spec().config_dir_env.unwrap();
+        let (r, (ws, env)) = running(
+            &rig,
+            "a",
+            |o| {
+                o.args = vec!["--bare".into(), "--model".into(), "x".into()];
+                o.env.0.push((cfg_env.into(), "cfg".into()));
+            },
+            || (store(&rig).read().unwrap().unwrap(), captured(&rig, "env.json")),
+        );
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        let m = &ws.members[env["ZYGO_PANE"].as_str().unwrap()];
+        let session = env["ZYGO_SESSION"].as_str().unwrap();
+        assert_eq!(m.launch, Launch { events_off: true, ..Launch::new(kind()) });
+        assert!(m.launch.args.is_empty());
+        let p = m.pending.clone().unwrap();
+        assert_eq!((p.zygo_session.as_str(), p.agent_session.clone(), m.zygo_session.as_deref()), (session, None, Some(session)));
+        assert_eq!((m.config_dir.clone(), m.program.clone()), (Some(rig.cwd.join("cfg")), Some(rig.bin.join("claude"))));
+        assert_eq!((m.state, m.direct, m.name_derived, m.name.as_deref()), (MemberState::Running, true, true, Some("work")));
+        assert!(m.dropped_flags.is_empty() && m.overrides.is_none() && m.launch.definition.is_none());
+        // With no events-off flag: `events_off` is absent.
+        let (_, ws) = running(&rig, "b", |_| {}, || store(&rig).read().unwrap().unwrap());
+        assert!(ws.members.values().all(|m| m.launch == Launch::new(kind())));
+    }
+
+    #[test] // E§5.4: no pre-assigned session id; the arguments stay as typed
+    fn enlist_direct_arguments_are_as_typed() {
+        let rig = harness::rig();
+        let r = launch(&rig, |o| o.args = vec!["--model".into(), "x".into()]);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert!(r.cap.env.contains_key("ZYGO_PANE"));
+        assert_eq!(r.cap.session_arg, None);
+        assert!(r.cap.argv.windows(2).any(|w| w == ["--model", "x"]), "{:?}", r.cap.argv);
+        let r = launch(&rig, |o| o.args = vec!["--resume".into(), ID.into()]);
+        assert_eq!(r.cap.session_arg, Some(("--resume".to_string(), ID.to_string())));
+        assert_eq!(r.cap.argv.iter().filter(|a| ["--resume", "--session-id"].contains(&a.as_str())).count(), 1, "{:?}", r.cap.argv);
+    }
+
+    /// The entries of `dir` whose name starts with `snapshot`.
+    fn snapshot_files(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("snapshot"))
+            .collect()
+    }
+
+    #[test] // E§5.4: no results link (AU16) and no snapshot
+    fn enlist_direct_start_makes_no_results_link_and_no_snapshot() {
+        let rig = harness::rig();
+        let (r, (sd, key, snaps)) = running(
+            &rig,
+            "a",
+            |_| {},
+            || {
+                let env = captured(&rig, "env.json");
+                (
+                    PathBuf::from(env["ZYGO_SESSION_DIR"].as_str().unwrap()),
+                    env["ZYGO_PANE"].as_str().unwrap().to_string(),
+                    snapshot_files(store(&rig).dir()),
+                )
+            },
+        );
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert!(!std::fs::symlink_metadata(sd.join("results")).is_ok_and(|m| m.file_type().is_symlink()));
+        assert!(!rig.paths.workspace_cache_dir().join(ws_id(&rig)).join("results").join(&key).exists());
+        assert_eq!(snaps, Vec::<String>::new());
+        assert_eq!(snapshot_files(store(&rig).dir()), Vec::<String>::new());
+    }
+
+    #[test] // E§5.3: a stale record with the derived name gives its name and its key, so the mail goes to this session
+    fn enlist_start_takes_the_mailbox_of_a_stale_record_with_the_name() {
+        let rig = harness::rig();
+        seed(&rig, Phase::Down, &[(KEY, stale(MemberState::Running))]);
+        mail_to(&rig, "work");
+        let (r, ws) = running(&rig, "a", |_| {}, || store(&rig).read().unwrap().unwrap());
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert_eq!(r.cap.env.get("ZYGO_PANE").map(String::as_str), Some(KEY));
+        let m = &ws.members[KEY];
+        // A new record: no field of the old session stays.
+        assert_eq!((m.agent_session.clone(), m.state, m.name.as_deref()), (None, MemberState::Running, Some("work")));
+        assert_eq!(m.zygo_session.as_deref(), r.cap.env.get("ZYGO_SESSION").map(String::as_str));
+        assert_eq!(unread(&rig, KEY), 1);
+    }
+
+    #[test] // E§5.3: an explicit name that is held stops the launch; nothing starts and nothing is written
+    fn enlist_held_explicit_name_stops_the_launch() {
+        let rig = harness::rig();
+        let mut pane = MemberRecord::new(kind());
+        pane.name = Some("elena".into());
+        pane.state = MemberState::Running;
+        seed(&rig, Phase::Down, &[(KEY, pane)]);
+        let before = state_bytes(&rig);
+        let r = launch(&rig, |o| o.enlist_name = Some("elena".into()));
+        assert_eq!(r.code, 1, "{}", r.stderr);
+        assert!(r.stderr.ends_with(&format!("zygo: name elena belongs to pane {KEY}; nothing started\n")), "{}", r.stderr);
+        assert!(!r.outcome.spawned && r.cap.argv.is_empty());
+        assert_eq!(state_bytes(&rig), before);
+    }
+
+    #[test] // E§5.5: at the exit with no unread mail, the record and then the maildir go
+    fn enlist_exit_with_no_unread_mail_removes_the_record_and_the_maildir() {
+        let rig = harness::rig();
+        let (r, key) = running(
+            &rig,
+            "a",
+            |_| {},
+            || {
+                let key = captured(&rig, "env.json")["ZYGO_PANE"].as_str().unwrap().to_string();
+                for d in ["new", "cur", "tmp"] {
+                    std::fs::create_dir_all(mail_dir(&rig.paths, &ws_id(&rig)).join(&key).join(d)).unwrap();
+                }
+                key
+            },
+        );
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert!(!store(&rig).read().unwrap().unwrap().members.contains_key(&key));
+        assert!(!mail_dir(&rig.paths, &ws_id(&rig)).join(&key).exists());
+    }
+
+    #[test] // E§5.5: at the exit with unread mail, the record stays `ended` with its start committed
+    fn enlist_exit_with_unread_mail_keeps_the_record_as_ended() {
+        let rig = harness::rig();
+        seed(&rig, Phase::Down, &[(KEY, stale(MemberState::Running))]);
+        mail_to(&rig, "work");
+        let r = launch(&rig, |_| {});
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        let m = store(&rig).read().unwrap().unwrap().members[KEY].clone();
+        assert_eq!((m.state, m.pending.clone()), (MemberState::Ended, None));
+        assert_eq!(m.zygo_session.as_deref(), r.cap.env.get("ZYGO_SESSION").map(String::as_str));
+        assert_eq!(unread(&rig, KEY), 1);
+    }
+
+    #[test] // E§5.5: an agent that is not spawned puts back the record that the start took over
+    fn enlist_agent_not_spawned_puts_the_previous_record_back() {
+        let rig = harness::rig();
+        let old = stale(MemberState::Ended);
+        seed(&rig, Phase::Down, &[(KEY, old.clone())]);
+        mail_to(&rig, "work");
+        // The managed settings turn hooks off: the preflight stops the launch before the spawn (exit 2).
+        std::fs::write(rig.root.join("managed-settings.json"), r#"{"disableAllHooks": true}"#).unwrap();
+        let r = launch(&rig, |_| {});
+        assert_eq!(r.code, 2, "{}", r.stderr);
+        assert!(!r.outcome.spawned);
+        assert_eq!(store(&rig).read().unwrap().unwrap().members[KEY], old);
+        assert_eq!(unread(&rig, KEY), 1);
+        // A new record goes.
+        std::fs::remove_file(store(&rig).dir().join("workspace.json")).unwrap();
+        std::fs::remove_dir_all(store(&rig).dir()).unwrap();
+        let r = launch(&rig, |_| {});
+        assert_eq!(r.code, 2, "{}", r.stderr);
+        assert!(store(&rig).read().unwrap().unwrap().members.is_empty());
+    }
+
+    #[test] // W-C9 (E§5.4, E§8): a start whose own session argument a pane record holds is a plain launch with the line
+    fn enlist_w_c9_conflict_is_a_plain_launch_with_the_line() {
+        let rig = harness::rig();
+        let mut pane = MemberRecord::new(kind());
+        pane.state = MemberState::Running;
+        pane.agent_session = Some(ID.into());
+        seed(&rig, Phase::Down, &[(KEY, pane)]);
+        let before = state_bytes(&rig);
+        let r = launch(&rig, |o| o.args = vec!["--resume".into(), ID.into()]);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert!(r.stderr.contains(&format!("{NOT_IN}agent session {ID} belongs to pane {KEY}\n")), "{}", r.stderr);
+        assert!(!r.cap.env.contains_key("ZYGO_PANE") && view(&r)["workspace"].is_null());
+        assert_eq!(r.cap.session_arg, Some(("--resume".to_string(), ID.to_string())));
+        assert_eq!(state_bytes(&rig), before);
+    }
+
+    #[test] // E§5.2, E§8: a state that cannot be read is a plain launch with the read error; it is not changed
+    fn enlist_unreadable_state_is_a_plain_launch_with_the_line() {
+        let rig = harness::rig();
+        std::fs::create_dir_all(store(&rig).dir()).unwrap();
+        std::fs::write(store(&rig).dir().join("workspace.json"), "not json").unwrap();
+        let why = store(&rig).read().unwrap_err().to_string();
+        let r = launch(&rig, |_| {});
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert!(r.stderr.contains(&format!("{NOT_IN}{}\n", zygo_core::esc(&why))), "{}", r.stderr);
+        assert!(!r.cap.env.contains_key("ZYGO_PANE"));
+        assert_eq!(state_bytes(&rig), b"not json");
+    }
+
+    /// A team server on 127.0.0.1:0 with one token (as `team_server` of `repo_profile.rs`): the handle and the token.
+    fn team_server(root: &Path) -> (zygo_proxy::serve::ServeHandle, String) {
+        let (token, hash) = zygo_proxy::team::new_token();
+        let dir = root.join("server");
+        let config_file = dir.join("config.toml");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&config_file, format!("[serve]\ntokens = [{{ label = \"t\", sha256 = \"{hash}\" }}]\n")).unwrap();
+        let paths = zygo_core::paths::Paths {
+            config_file: config_file.clone(),
+            cache_dir: dir.join("cache"),
+            data_dir: dir.join("data"),
+            sessions_dir: dir.join("cache/sessions"),
+            marketplaces_dir: dir.join("cache/marketplaces"),
+            plugin_store: dir.join("data/plugins"),
+            approvals_file: dir.join("data/approvals.toml"),
+            usage_db: dir.join("data/usage.db"),
+        };
+        let ctx = zygo_config::LoadContext { paths, repo: None, team: None };
+        let h = zygo_proxy::serve::start(zygo_proxy::serve::ServeOpts {
+            listen: "127.0.0.1:0".into(),
+            tls: None,
+            config_file,
+            load: std::sync::Arc::new(move || Ok(zygo_config::load_with_builtin(&ctx, harness::builtin())?)),
+            report: std::sync::Arc::new(|_: &str| {}),
+            pid_file: None,
+            signals: false,
+            start: zygo_proxy::server::StartOpts { usage_db: Some(dir.join("data/usage.db")), ..Default::default() },
+        })
+        .unwrap();
+        (h, token)
+    }
+
+    #[test] // D-h: the team write comes before the enlistment, so a launch that stops at it leaves no `running` record
+    fn enlist_a_failed_team_write_leaves_no_running_direct_record() {
+        let rig = harness::rig();
+        let (h, token) = team_server(&rig.root);
+        // `[server] token` names the variable of the token (§6.2).
+        std::fs::write(&rig.paths.config_file, "[server]\ntoken = \"env:ZYGO_TEAM_TOKEN\"\n").unwrap();
+        let r = launch(&rig, |o| {
+            o.server = Some(h.url().to_string());
+            o.env.0.push(("ZYGO_TEAM_TOKEN".into(), token.clone().into()));
+            // The callback runs before the team write: a folder in the place of the team file makes that write fail.
+            o.on_session = Some(Box::new(|sd, _, _, _, _| Ok(std::fs::create_dir(sd.root.join(zygo_launch::serve_client::TEAM_FILE))?)));
+        });
+        h.shutdown();
+        assert_eq!(r.code, 1, "{}", r.stderr);
+        assert!(r.stderr.contains("zygo: cannot write the team config: "), "{}", r.stderr);
+        assert!(!r.outcome.spawned);
+        let running = store(&rig).read().unwrap().map_or(0, |ws| ws.members.values().filter(|m| m.state == MemberState::Running).count());
+        assert_eq!(running, 0);
+    }
+
+    #[test] // E§7.2: a launch that makes a state whose name has a `sync` key prints the notice; one that finds it does not
+    fn enlist_new_state_with_a_sync_key_prints_the_sync_notice() {
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, "[mail]\nhost = \"a\"\n[mail.workspace.work]\nsync = \"zygo/mail\"\n").unwrap();
+        let notice = "zygo: mail sync of work starts after you run zygo mail sync here one time\n";
+        let r = launch(&rig, |_| {});
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert_eq!(r.stderr.matches(notice).count(), 1, "{}", r.stderr);
+        let r = launch(&rig, |_| {});
+        assert!(!r.stderr.contains(notice), "{}", r.stderr);
+        // No `sync` key for the name: no notice.
+        let rig = harness::rig();
+        std::fs::write(&rig.paths.config_file, "[mail.workspace.other]\nsync = \"zygo/mail\"\n").unwrap();
+        let r = launch(&rig, |_| {});
+        assert!(!r.stderr.contains("mail sync of"), "{}", r.stderr);
+    }
+}
+
 #[test]
 fn both_stub_control_helpers_write_the_same_steps_file() {
     let t = tempfile::tempdir().unwrap();

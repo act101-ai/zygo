@@ -2,10 +2,13 @@
 # Live check P-HUD-1 (node LIV-1; HUD design H§12, H§14 #37): the built status line HUD in the real
 # Claude Code, on Linux or macOS. Run by hand only; never from CI or a Rust test.
 # Usage: sh scripts/premises/live-hud.sh --zygo <path>   (<path>: cargo build -p zygo --features test-hooks)
+#        sh scripts/premises/live-hud.sh --zygo <path> --only SL-PS2   (only part SL-PS2; no stored login)
 #        sh scripts/premises/live-hud.sh --selfcheck      (the analyzer on built-in samples; no agent, no tmux)
-# Prints eight lines, LIVE <id> verified|failed (agent <version>): <text>, for PH1 PH2 PH3 PH4 PH5 PH9
-# PH12 C7. Exit 0 when the eight lines are printed (a failed line does not change the exit status);
-# exit 1 when a precondition fails, before any agent starts.
+# Prints nine lines, LIVE <id> verified|failed (agent <version>): <text>, for PH1 PH2 PH3 PH4 PH5 PH9
+# PH12 C7 SL-PS2 (the --only form: the SL-PS2 line only, and it keeps the fixtures of the other parts).
+# SL-PS2 prints LIVE SL-PS2 not-run when the row change is not observed (D67 l).
+# Exit 0 when the lines are printed (a failed line does not change the exit status); exit 1 when a
+# precondition fails, before any agent starts.
 #
 # Parts PH1 to PH12 run `zygo claude --passthrough` on the claude.ai login that Claude Code already
 # stores (as live-passthrough.sh; no key, no mock). What they do to the operator's machine:
@@ -25,9 +28,11 @@
 # - Every session runs in a private tmux server (tmux -L zygo-hud-<pid>, no tmux config file) or on a
 #   pseudo-terminal of the script; the traps end them. No global tmux option or hook is set.
 # Part C7 runs on the mock upstream with a temporary HOME, as P-N28-1 (live-claude.sh): a passthrough
-# request cannot be recorded.
+# request cannot be recorded. Part SL-PS2 (status line design SL§11) runs on the mock upstream with a
+# temporary HOME too, and uses no stored login: refreshInterval 2 s, ZYGO_TEST_LINE2 on each 2nd run of
+# the hook (ZYGO_TEST_LINE2_EVERY=2), 30 s of plain pane samples every 0.2 s with the run count.
 
-# hud_py <dir>: writes the three Python helpers of this script into <dir>.
+# hud_py <dir>: writes the four Python helpers of this script into <dir>.
 hud_py() {
   cat >"$1/hud_an.py" <<'PY'
 import json, os, re, subprocess, sys, unicodedata
@@ -191,6 +196,64 @@ def cmd_expect(dump, zygo, cwd, columns, out):
     return {"bytes": len(p.stdout)}
 
 
+def ps2_class(pane, marker):
+    """One plain capture: none (no logo line), doubled, misplaced, two (line 2 right below the logo line), blank (no
+    line 2, and the line below the logo line is empty: a row left behind) or one."""
+    lines = pane.split("\n")
+    at = [i for i, l in enumerate(lines) if LOGO in l]
+    if not at:
+        return "none"
+    if len(at) > 1 or sum(REFL in l for l in lines) > 1 or sum(marker in l for l in lines) > 1:
+        return "doubled"
+    below = lines[at[0] + 1] if at[0] + 1 < len(lines) else ""
+    has = any(REFL in l or marker in l for l in lines)
+    if not has:
+        return "one" if below.strip() else "blank"
+    return "two" if REFL in below and marker in below else "misplaced"
+
+
+def cmd_ps2(samples, every, marker):
+    """SL-PS2: [{"t", "count", "pane"}] in time order; line 2 has content when count % every == 0. Only stable
+    samples are judged: samples i-3 to i+1 have the same count, and the count is above 0. A stable sample with no
+    status line after the first logo line of the run is lost; a blank row below the logo line is lost or left."""
+    s = sorted(json.load(open(samples, encoding="utf-8")), key=lambda x: x["t"])
+    every = int(every)
+    stable, bad, counts, logo_seen = [], None, [x["count"] for x in s], False
+    for i, x in enumerate(s):
+        logo_seen = logo_seen or LOGO in x["pane"]
+        if i < 3 or i + 1 >= len(s) or x["count"] <= 0 or any(s[k]["count"] != x["count"] for k in range(i - 3, i + 2)):
+            continue
+        c = ps2_class(x["pane"], marker)
+        if c == "none" and not logo_seen:
+            continue
+        want = 2 if x["count"] % every == 0 else 1
+        lines = x["pane"].split("\n")
+        at = [k for k, l in enumerate(lines) if LOGO in l]
+        blk = [l.rstrip() for l in lines[at[0]:at[0] + 2]] if at else []
+        row = {"t": x["t"], "count": x["count"], "rows": {"one": 1, "two": 2}.get(c, c), "block": blk}
+        stable.append(row)
+        if bad is None:
+            if c == "none" or (c in ("one", "blank") and want == 2):
+                bad = ("lost", row)
+            elif c in ("two", "blank") and want == 1:
+                bad = ("left", row)
+            elif c in ("doubled", "misplaced"):
+                bad = (c, row)
+    # Only the samples with the rows of a refresh (one or two) count as seen.
+    seen = sorted({x["count"] for x in stable if x["rows"] in (1, 2)})
+    r = {"samples": len(s), "stable": len(stable), "one": sum(x["rows"] == 1 for x in stable),
+         "two": sum(x["rows"] == 2 for x in stable), "first_bad": bad[1] if bad else None, "every": every,
+         "seen_counts": seen, "max_count": max(counts) if counts else 0}
+    if bad:
+        r["class"] = bad[0]
+    else:
+        even = [c for c in seen if c % every == 0]
+        rose = max(counts) - min(counts) if counts else 0
+        r["class"] = "shown" if len(even) >= 2 and len(seen) - len(even) >= 2 and rose >= 3 else "none"
+    r["stable_samples"] = stable
+    return r
+
+
 def cmd_rows(pane, count, form):
     """The first <count> lines of the HUD block as text; form: raw (SGR kept) or plain."""
     b = block(pane)[:int(count)]
@@ -229,6 +292,24 @@ while time.monotonic() - t0 < seconds:
     time.sleep(0.05)
 runs = [{"n": i + 1, "start": a, "end": b} for i, (a, b) in enumerate(sorted(seen.values()))]
 json.dump({"runs": runs, "dumps": dumps}, open(out, "w"))
+PY
+  cat >"$1/hud_ps2.py" <<'PY'
+import json, subprocess, sys, time
+
+# hud_ps2.py <out> <count file> <seconds> <capture argv...>: every 0.2 s reads the run count of the hook (the
+# file of ZYGO_TEST_LINE2_EVERY; missing: 0), then the plain pane. Writes [{"t", "count", "pane"}] as JSON.
+out, count_file, seconds, argv = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4:]
+t0, samples = time.monotonic(), []
+while time.monotonic() - t0 < seconds:
+    now = round(time.monotonic() - t0, 2)
+    try:
+        count = int(open(count_file).read().strip())
+    except (OSError, ValueError):
+        count = 0
+    pane = subprocess.run(argv, capture_output=True, text=True, errors="replace").stdout
+    samples.append({"t": now, "count": count, "pane": pane})
+    time.sleep(0.2)
+json.dump(samples, open(out, "w", encoding="utf-8"), ensure_ascii=False)
 PY
   cat >"$1/hud_pty.py" <<'PY'
 import fcntl, json, os, pty, re, select, shutil, signal, struct, sys, termios, time
@@ -373,13 +454,27 @@ r = run("ph12", w("ev2.json", json.dumps({"runs": [{"n": 1, "start": 1.0, "end":
 ok("S6 kills, starts from the dump writes", (r["class"], r["life"], r["next_start"], r["runs"], r["seen_by_ps"]), ("kills", 2.1, 2.05, 4, 2))
 out = subprocess.run([sys.executable, "-I", os.path.join(HERE, "hud_an.py"), "rows", w("r.txt", "a\n" + v1 + "\n" + v2 + "\n  footer\n\n"), "2", "plain"], capture_output=True, text=True, check=True).stdout
 ok("S7 rows", out, v1 + "\n" + v2 + "\n")
+# S8: SL-PS2, line 2 on each 2nd run; five samples 0.2 s apart for each count 1 to 4.
+v2p = f"  {S}{S}{S} {REFL} ps2-line"
+one, two = "x\n" + v1 + "\n  footer\n", "x\n" + v1 + "\n" + v2p + "\n  footer\n"
+ps2 = lambda name, panes: w(name, json.dumps([{"t": round(i * 0.2, 2), "count": c, "pane": panes(c)} for i, c in enumerate(c for c in (1, 2, 3, 4) for _ in range(5))]))
+ok("S8 SL-PS2 row change shown", run("ps2", ps2("p1.json", lambda c: two if c % 2 == 0 else one), "2", "ps2-line")["class"], "shown")
+ok("S8 SL-PS2 lost row", run("ps2", ps2("p2.json", lambda c: two if c == 2 else one), "2", "ps2-line")["class"], "lost")
+ok("S8 SL-PS2 row left from the refresh before", run("ps2", ps2("p3.json", lambda c: two if c >= 2 else one), "2", "ps2-line")["class"], "left")
+ok("S8 SL-PS2 doubled row", run("ps2", ps2("p4.json", lambda c: "x\n" + v1 + "\n" + v2p + "\n" + v2p + "\n" if c == 2 else two if c == 4 else one), "2", "ps2-line")["class"], "doubled")
+ok("S8 SL-PS2 not observed", run("ps2", w("p5.json", json.dumps([{"t": round(i * 0.2, 2), "count": 1, "pane": one} for i in range(20)])), "2", "ps2-line")["class"], "none")
+ok("S8 SL-PS2 no status line on odd counts", run("ps2", ps2("p6.json", lambda c: two if c % 2 == 0 else "x\n  footer\n"), "2", "ps2-line")["class"], "lost")
+ok("S8 SL-PS2 blank row left behind", run("ps2", ps2("p7.json", lambda c: "x\n" + v1 + "\n\n  footer\n" if c == 3 else two if c % 2 == 0 else one), "2", "ps2-line")["class"], "left")
+ok("S8 SL-PS2 misplaced row", run("ps2", ps2("p8.json", lambda c: "x\n" + v1 + "\n  footer\n" + v2p + "\n" if c == 2 else two if c == 4 else one), "2", "ps2-line")["class"], "misplaced")
 print(f"live-hud selfcheck: ok ({n})")
 PY
   python3 -I "$PY/hud_an_test.py"
   exit 0
 fi
 
-[ "${1:-}" = --zygo ] && [ -n "${2:-}" ] && [ $# -eq 2 ] || { echo "usage: sh scripts/premises/live-hud.sh --zygo <path> | --selfcheck"; exit 1; }
+ONLY=""
+if [ $# -eq 4 ] && [ "${3:-}" = --only ] && [ "${4:-}" = SL-PS2 ]; then ONLY=SL-PS2; set -- "$1" "$2"; fi
+[ "${1:-}" = --zygo ] && [ -n "${2:-}" ] && [ $# -eq 2 ] || { echo "usage: sh scripts/premises/live-hud.sh --zygo <path> [--only SL-PS2] | --selfcheck"; exit 1; }
 [ -f "$2" ] && [ -x "$2" ] || { echo "live: $2 is not an executable file"; exit 1; }
 for t in tmux python3 jq git ps; do command -v "$t" >/dev/null || { echo "live: $t is not on PATH"; exit 1; }; done
 # The path as std::env::current_exe gives it: the status line command of the session starts with it.
@@ -431,7 +526,6 @@ HUD=$RUN
 WT="$HUD/wt/hud-work"
 git -C "$R" worktree add -q -b hud-b "$WT"
 : >"$HUD/zygo.toml"
-printf '[statusline]\nstyle = "verbose"\n' >"$HUD/zygo-verbose.toml"
 : >"$HUD/lines.txt"
 PY="$HUD/py"
 mkdir -p "$PY" "$HUD/probe"
@@ -442,10 +536,14 @@ hud_an() { python3 -I "$PY/hud_an.py" "$@"; }
 (cd "$HUD" && env -i HOME="$HOME" PATH="$TOOL_PATH" ZYGO_SESSION_DIR="$HUD/probe" ZYGO_TEST_HUD_DUMP="$HUD/probe.json" \
   "$ZYGO_BIN" hook statusline </dev/null >/dev/null 2>&1) || true
 [ -s "$HUD/probe.json" ] || { echo "live: $ZYGO_BIN has no HUD test seams; build it with: cargo build -p zygo --features test-hooks"; exit 1; }
-rm -f "$FX"/p-hud-1-*
+# The --only SL-PS2 form keeps the fixtures of the other parts.
+if [ -n "$ONLY" ]; then rm -f "$FX/p-hud-1-sl-ps2.json"; else rm -f "$FX"/p-hud-1-*; fi
 
 # line <id> verified|failed <text>: the LIVE line (live.sh result), also kept for the results fixture.
 line() { result "$@" | tee -a "$HUD/lines.txt"; }
+j() { printf '%s' "$1" | jq -r "$2"; }
+# fx <file> <fixture name>: a scrubbed copy, when the file has content (scrub maps the paths of the current RUN).
+fx() { if [ -s "$1" ]; then scrub "$1" >"$FX/$2"; fi; }
 # hud_env <config file> <dump file> [NAME=value ...]: the environment words of one passthrough launch.
 hud_env() {
   _c=$1 _d=$2; shift 2
@@ -509,217 +607,255 @@ hud_stop() {
 }
 # wsrc [<file>]: "<source> <width>" of each width-source line of a session log.
 wsrc() { sed -n 's/.*width source \([^,]*\), width \([0-9]*\).*/\1 \2/p' "$@"; }
-has_data() { pane "$1" | grep -F "$LOGO" | tail -n 1 | grep -qE 'ctx [0-9]'; }
+# has_data <session>: line 1 shows the ctx numbers `<used>/<window>` (the `short` forms 999, 412k, 1.2m, 1b; the
+# window can be `-`); the ctx segment has an icon, no word (HUD OP15).
+has_data() { pane "$1" | grep -F "$LOGO" | tail -n 1 | grep -qE ' [0-9]+(\.[0-9])?[kmb]?/([0-9]|-)'; }
 log_has() { grep -q "$1" "$SD/session.log" 2>/dev/null; }
 # wcount: the number of width-source lines in the session log; log_more <n>: there are more than <n>.
 wcount() { wsrc "$SD/session.log" 2>/dev/null | grep -c . || true; }
 log_more() { [ "$(wcount)" -gt "$1" ]; }
 
-# ---- session a: compact, 200 columns, one short turn; then 70 columns; then 19 columns ----
-A_WHY="" SD="" SGR='{"ok":false,"why":"no capture"}' R70='{"class":"none"}' R19='{"class":"none"}' WA="" W19=""
-hud_start a 200 "$HUD/zygo.toml" "$HUD/dump-a.json" ZYGO_TEST_REFRESH_INTERVAL=2
-if hud_wait a; then
-  tmux_send a "Reply with the single word ready. Use no tool." || true
-  wait_until 120 has_data a || echo "live-hud: no ctx numbers in the HUD within 120 s; the run goes on" >&2
-  sleep 3
-  tmux capture-pane -e -p -t "=a:" >"$HUD/pane-a-200.ans" 2>/dev/null || true
-  SGR=$(hud_an sgr "$HUD/pane-a-200.ans" 2>/dev/null) || SGR='{"ok":false,"why":"analyzer error"}'
-  cp "$HUD/dump-a.json" "$HUD/dump-a.keep.json" 2>/dev/null || true
-  SD=$(jq -r '.env.ZYGO_SESSION_DIR // empty' "$HUD/dump-a.keep.json" 2>/dev/null || true)
-  if [ -n "$SD" ] && [ -e "$SD/session.log" ]; then
-    WA=$(wsrc "$SD/session.log" | sed -n 1p)
-    tmux resize-window -t "=a:" -x 70 -y 50 || true
-    # The hook logs a width line when the source or the width changes. The source at 70 columns is
-    # the one that answers (Claude Code 2.1.330: COLUMNS; /dev/tty does not answer the hook).
-    if wait_until 20 log_has 'width source [^,]*, width 70$'; then sleep 3; pane a >"$HUD/pane-a-70.txt"; fi
-    N19=$(wcount)
-    tmux resize-window -t "=a:" -x 19 -y 50 || true
-    # 19 is below the 20-column limit of the hook, so a new line names the source that answers then.
-    if wait_until 20 log_more "$N19"; then W19=$(wsrc "$SD/session.log" | sed -n "$((N19 + 1))p"); sleep 3; pane a >"$HUD/pane-a-19.txt"; fi
-    cp "$SD/session.log" "$HUD/session-a.log" 2>/dev/null || true
-    # The expected rows: the hook run by hand with no terminal, on the session's own data.
-    if [ -s "$HUD/pane-a-70.txt" ]; then
-      hud_an expect "$HUD/dump-a.keep.json" "$ZYGO_BIN" "$WT" 70 "$HUD/expect-70.txt" >/dev/null 2>&1 || true
-      R70=$(hud_an fit "$HUD/pane-a-70.txt" "$HUD/expect-70.txt" 70 2>/dev/null) || R70='{"class":"none"}'
+# The passthrough parts and C7: not in the --only SL-PS2 form.
+if [ -z "$ONLY" ]; then
+  # ---- session a: compact, 200 columns, one short turn; then 70 columns; then 19 columns ----
+  A_WHY="" SD="" SGR='{"ok":false,"why":"no capture"}' R70='{"class":"none"}' R19='{"class":"none"}' WA="" W19=""
+  hud_start a 200 "$HUD/zygo.toml" "$HUD/dump-a.json" ZYGO_TEST_REFRESH_INTERVAL=2
+  if hud_wait a; then
+    tmux_send a "Reply with the single word ready. Use no tool." || true
+    wait_until 120 has_data a || echo "live-hud: no ctx numbers in the HUD within 120 s; the run goes on" >&2
+    sleep 3
+    tmux capture-pane -e -p -t "=a:" >"$HUD/pane-a-200.ans" 2>/dev/null || true
+    SGR=$(hud_an sgr "$HUD/pane-a-200.ans" 2>/dev/null) || SGR='{"ok":false,"why":"analyzer error"}'
+    cp "$HUD/dump-a.json" "$HUD/dump-a.keep.json" 2>/dev/null || true
+    SD=$(jq -r '.env.ZYGO_SESSION_DIR // empty' "$HUD/dump-a.keep.json" 2>/dev/null || true)
+    if [ -n "$SD" ] && [ -e "$SD/session.log" ]; then
+      WA=$(wsrc "$SD/session.log" | sed -n 1p)
+      tmux resize-window -t "=a:" -x 70 -y 50 || true
+      # The hook logs a width line when the source or the width changes. The source at 70 columns is
+      # the one that answers (Claude Code 2.1.330: COLUMNS; /dev/tty does not answer the hook).
+      if wait_until 20 log_has 'width source [^,]*, width 70$'; then sleep 3; pane a >"$HUD/pane-a-70.txt"; fi
+      N19=$(wcount)
+      tmux resize-window -t "=a:" -x 19 -y 50 || true
+      # 19 is below the 20-column limit of the hook, so a new line names the source that answers then.
+      if wait_until 20 log_more "$N19"; then W19=$(wsrc "$SD/session.log" | sed -n "$((N19 + 1))p"); sleep 3; pane a >"$HUD/pane-a-19.txt"; fi
+      cp "$SD/session.log" "$HUD/session-a.log" 2>/dev/null || true
+      # The expected rows: the hook run by hand with no terminal, on the session's own data.
+      if [ -s "$HUD/pane-a-70.txt" ]; then
+        hud_an expect "$HUD/dump-a.keep.json" "$ZYGO_BIN" "$WT" 70 "$HUD/expect-70.txt" >/dev/null 2>&1 || true
+        R70=$(hud_an fit "$HUD/pane-a-70.txt" "$HUD/expect-70.txt" 70 2>/dev/null) || R70='{"class":"none"}'
+      fi
+      if [ -s "$HUD/pane-a-19.txt" ]; then
+        case "$W19" in "COLUMNS "*) _c=${W19#COLUMNS } ;; *) _c=none ;; esac
+        hud_an expect "$HUD/dump-a.keep.json" "$ZYGO_BIN" "$WT" "$_c" "$HUD/expect-19.txt" >/dev/null 2>&1 || true
+        R19=$(hud_an fit "$HUD/pane-a-19.txt" "$HUD/expect-19.txt" 19 2>/dev/null) || R19='{"class":"none"}'
+      fi
     fi
-    if [ -s "$HUD/pane-a-19.txt" ]; then
-      case "$W19" in "COLUMNS "*) _c=${W19#COLUMNS } ;; *) _c=none ;; esac
-      hud_an expect "$HUD/dump-a.keep.json" "$ZYGO_BIN" "$WT" "$_c" "$HUD/expect-19.txt" >/dev/null 2>&1 || true
-      R19=$(hud_an fit "$HUD/pane-a-19.txt" "$HUD/expect-19.txt" 19 2>/dev/null) || R19='{"class":"none"}'
-    fi
+  else
+    A_WHY=$HUD_WHY
   fi
-else
-  A_WHY=$HUD_WHY
-fi
-hud_stop a
+  hud_stop a
 
-# ---- session b: verbose, 200 columns, no turn ----
-B_WHY="" TWO='{"rows":0,"logo_col":-1,"refl_col":-1}'
-hud_start b 200 "$HUD/zygo-verbose.toml" "$HUD/dump-b.json"
-if hud_wait b; then
-  sleep 3
-  tmux capture-pane -e -p -t "=b:" >"$HUD/pane-b-200.ans" 2>/dev/null || true
-  TWO=$(hud_an two "$HUD/pane-b-200.ans" 2>/dev/null) || TWO='{"rows":0,"logo_col":-1,"refl_col":-1}'
-else
-  B_WHY=$HUD_WHY
-fi
-hud_stop b
+  # ---- session b: line 2 by ZYGO_TEST_LINE2, 200 columns, no turn ----
+  B_WHY="" TWO='{"rows":0,"logo_col":-1,"refl_col":-1}'
+  hud_start b 200 "$HUD/zygo.toml" "$HUD/dump-b.json" ZYGO_TEST_LINE2=hud-line2
+  if hud_wait b; then
+    sleep 3
+    tmux capture-pane -e -p -t "=b:" >"$HUD/pane-b-200.ans" 2>/dev/null || true
+    TWO=$(hud_an two "$HUD/pane-b-200.ans" 2>/dev/null) || TWO='{"rows":0,"logo_col":-1,"refl_col":-1}'
+  else
+    B_WHY=$HUD_WHY
+  fi
+  hud_stop b
 
-# ---- session c: refreshInterval 2 s and a status fetch that starts 5 s late; 45 s of process samples ----
-python3 -I "$PY/hud_poll.py" "$HUD/events.json" "$ZYGO_BIN" 45 "$HUD/dump-c.json" &
-LIVE_PIDS=$!
-hud_start c 200 "$HUD/zygo.toml" "$HUD/dump-c.json" ZYGO_TEST_REFRESH_INTERVAL=2 ZYGO_TEST_FETCH_DELAY_MS=5000
-hud_wait c || true
-wait "$LIVE_PIDS" || true
-LIVE_PIDS=""
-hud_stop c
-P12=$(hud_an ph12 "$HUD/events.json" 3 2>/dev/null) || P12='{"class":"none","runs":0}'
+  # ---- session c: refreshInterval 2 s and a status fetch that starts 5 s late; 45 s of process samples ----
+  python3 -I "$PY/hud_poll.py" "$HUD/events.json" "$ZYGO_BIN" 45 "$HUD/dump-c.json" &
+  LIVE_PIDS=$!
+  hud_start c 200 "$HUD/zygo.toml" "$HUD/dump-c.json" ZYGO_TEST_REFRESH_INTERVAL=2 ZYGO_TEST_FETCH_DELAY_MS=5000
+  hud_wait c || true
+  wait "$LIVE_PIDS" || true
+  LIVE_PIDS=""
+  hud_stop c
+  P12=$(hud_an ph12 "$HUD/events.json" 3 2>/dev/null) || P12='{"class":"none","runs":0}'
 
-# ---- session d: outside tmux, on a pseudo-terminal of 100 columns, no turn ----
-WP=""
-# shellcheck disable=SC2046
-python3 -I "$PY/hud_pty.py" "$HUD/dump-d.json" "$HUD/session-d.log" 100 60 "$WT" \
-  "$(command -v env)" -i $(hud_env "$HUD/zygo.toml" "$HUD/dump-d.json") "$ZYGO_BIN" claude --passthrough &
-LIVE_PIDS=$!
-D_RC=0
-wait "$LIVE_PIDS" || D_RC=$?
-LIVE_PIDS=""
-case "$D_RC" in
-  0) D_WHY="" ;;
-  3) D_WHY="pseudo-terminal session: no dump file from the hook within 60 s" ;;
-  4) D_WHY="pseudo-terminal session: no copy of session.log" ;;
-  5) D_WHY="pseudo-terminal session: Claude Code showed the folder trust question, which the script does not answer there" ;;
-  *) D_WHY="pseudo-terminal session: the driver ended with status $D_RC" ;;
-esac
-[ -s "$HUD/session-d.log" ] && WP=$(wsrc "$HUD/session-d.log" | sed -n 1p)
+  # ---- session d: outside tmux, on a pseudo-terminal of 100 columns, no turn ----
+  WP=""
+  # shellcheck disable=SC2046
+  python3 -I "$PY/hud_pty.py" "$HUD/dump-d.json" "$HUD/session-d.log" 100 60 "$WT" \
+    "$(command -v env)" -i $(hud_env "$HUD/zygo.toml" "$HUD/dump-d.json") "$ZYGO_BIN" claude --passthrough &
+  LIVE_PIDS=$!
+  D_RC=0
+  wait "$LIVE_PIDS" || D_RC=$?
+  LIVE_PIDS=""
+  case "$D_RC" in
+    0) D_WHY="" ;;
+    3) D_WHY="pseudo-terminal session: no dump file from the hook within 60 s" ;;
+    4) D_WHY="pseudo-terminal session: no copy of session.log" ;;
+    5) D_WHY="pseudo-terminal session: Claude Code showed the folder trust question, which the script does not answer there" ;;
+    *) D_WHY="pseudo-terminal session: the driver ended with status $D_RC" ;;
+  esac
+  [ -s "$HUD/session-d.log" ] && WP=$(wsrc "$HUD/session-d.log" | sed -n 1p)
 
-# ---- the LIVE lines of the passthrough parts ----
-j() { printf '%s' "$1" | jq -r "$2"; }
-if [ -n "$A_WHY" ]; then
-  line PH1 failed "$A_WHY"
-elif [ "$(j "$SGR" .ok)" = true ]; then
-  line PH1 verified "capture-pane -e (tmux $TMUX_VER): stripe fg $(j "$SGR" '.stripe | join(",")'), logo bold fg 15, worktree name fg 172 (38;5;n)"
-else
-  line PH1 failed "16-color part $(j "$SGR" '.ok16 // false'), 256-color part $(j "$SGR" '.ok256 // false'): $SGR"
-fi
-if [ -n "$B_WHY" ]; then
-  line PH2 failed "$B_WHY"
-elif [ "$(j "$TWO" .rows)" = 2 ]; then
-  line PH2 verified "verbose shows two rows: the logo row, then the reflection row (tmux $TMUX_VER, 200 columns)"
-else
-  line PH2 failed "verbose shows $(j "$TWO" .rows) row(s): $TWO"
-fi
-C19=$(j "$R19" .class)
-T3="at 70 columns the row is $(j "$R70" .class) ($(j "$R70" '.shown_cells // "-"') of $(j "$R70" '.expected_cells // "-"') cells shown); at 19 columns (width source ${W19:-none}) a row of $(j "$R19" '.expected_cells // "-"') cells is $C19"
-if [ -n "$A_WHY" ]; then
-  line PH3 failed "$A_WHY"
-elif [ "$C19" = cut ]; then
-  line PH3 verified "cut: $T3"
-elif [ "$C19" = wrapped ]; then
-  line PH3 failed "wrapped: $T3"
-else
-  line PH3 failed "not observed: $T3"
-fi
-CA=$(jq -r '.env.COLUMNS // "unset"' "$HUD/dump-a.keep.json" 2>/dev/null || echo unset)
-CP=$(jq -r '.env.COLUMNS // "unset"' "$HUD/dump-d.json" 2>/dev/null || echo unset)
-GAP=$(j "$R19" 'if .gap == null then "unknown" else (.indent + .gap | tostring) end')
-T4="(a) width source in tmux at 200 columns: ${WA:-none}; on a pseudo-terminal of 100 columns: ${WP:-none}; (b) COLUMNS in the hook: tmux $CA, pseudo-terminal $CP; (c) status area = pane width - $GAP at 19 columns (indent $(j "$R19" '.indent // "-"'), right gap $(j "$R19" '.gap // "-"')), row at 70 columns: $(j "$R70" .class)"
-if [ "$WA" = "tty 200" ] && [ "$WP" = "tty 100" ] && [ "$CA" != unset ] && [ "$CP" != unset ] && [ "$GAP" = 0 ]; then
-  line PH4 verified "$T4"
-else
-  line PH4 failed "${A_WHY:+$A_WHY; }${D_WHY:+$D_WHY; }$T4"
-fi
-if [ ! -s "$HUD/dump-a.keep.json" ]; then
-  line PH5 failed "${A_WHY:-no dump file from the hook}"
-elif jq -e '(.effort | type) as $t | $t == "string" or ($t == "object" and (.effort.level | type) == "string")' "$HUD/dump-a.keep.json" >/dev/null; then
-  line PH5 verified "stdin effort is $(jq -c .effort "$HUD/dump-a.keep.json") ($(jq -r '.effort | type' "$HUD/dump-a.keep.json")); stdin keys: $(jq -r '.stdin_keys | join(" ")' "$HUD/dump-a.keep.json")"
-else
-  line PH5 failed "stdin effort is $(jq -c .effort "$HUD/dump-a.keep.json") ($(jq -r '.effort | type' "$HUD/dump-a.keep.json")); stdin keys: $(jq -r '.stdin_keys | join(" ")' "$HUD/dump-a.keep.json")"
-fi
-if [ -n "$B_WHY" ]; then
-  line PH9 failed "$B_WHY"
-elif [ "$(j "$TWO" .rows)" = 2 ] && [ "$(j "$TWO" .logo_col)" -ge 0 ] && [ "$(j "$TWO" .logo_col)" = "$(j "$TWO" .refl_col)" ]; then
-  line PH9 verified "logo and reflection start at column $(j "$TWO" .logo_col) of the pane (tmux $TMUX_VER); the glyphs of the font are not checked"
-else
-  line PH9 failed "logo column $(j "$TWO" .logo_col), reflection column $(j "$TWO" .refl_col), rows $(j "$TWO" .rows)"
-fi
-case "$(j "$P12" .class)" in
-  kills) _t="Claude Code ends the run early" ;;
-  waits) _t="Claude Code waits for the run before it starts the next" ;;
-  overlaps) _t="Claude Code starts the next run while the first still goes, and does not end the first" ;;
-  *) _t="" ;;
-esac
-if [ -n "$_t" ]; then
-  line PH12 verified "observation, refreshInterval 2 s: the first slow run lived $(j "$P12" .life) s of its 3 s bound; the next run started $(j "$P12" '.next_start // "never"') s after its start: $_t; $(j "$P12" .runs) runs in 45 s"
-else
-  line PH12 failed "not observed: no status line run of 1 s or more in 45 s ($(j "$P12" .runs) runs seen)"
+  # ---- the LIVE lines of the passthrough parts ----
+  if [ -n "$A_WHY" ]; then
+    line PH1 failed "$A_WHY"
+  elif [ "$(j "$SGR" .ok)" = true ]; then
+    line PH1 verified "capture-pane -e (tmux $TMUX_VER): stripe fg $(j "$SGR" '.stripe | join(",")'), logo bold fg 15, worktree name fg 172 (38;5;n)"
+  else
+    line PH1 failed "16-color part $(j "$SGR" '.ok16 // false'), 256-color part $(j "$SGR" '.ok256 // false'): $SGR"
+  fi
+  if [ -n "$B_WHY" ]; then
+    line PH2 failed "$B_WHY"
+  elif [ "$(j "$TWO" .rows)" = 2 ]; then
+    line PH2 verified "line 2 shows as the second row: the logo row, then the line 2 row with the reflection (ZYGO_TEST_LINE2, tmux $TMUX_VER, 200 columns)"
+  else
+    line PH2 failed "line 2 by ZYGO_TEST_LINE2: $(j "$TWO" .rows) row(s) shown: $TWO"
+  fi
+  C19=$(j "$R19" .class)
+  T3="at 70 columns the row is $(j "$R70" .class) ($(j "$R70" '.shown_cells // "-"') of $(j "$R70" '.expected_cells // "-"') cells shown); at 19 columns (width source ${W19:-none}) a row of $(j "$R19" '.expected_cells // "-"') cells is $C19"
+  if [ -n "$A_WHY" ]; then
+    line PH3 failed "$A_WHY"
+  elif [ "$C19" = cut ]; then
+    line PH3 verified "cut: $T3"
+  elif [ "$C19" = wrapped ]; then
+    line PH3 failed "wrapped: $T3"
+  else
+    line PH3 failed "not observed: $T3"
+  fi
+  CA=$(jq -r '.env.COLUMNS // "unset"' "$HUD/dump-a.keep.json" 2>/dev/null || echo unset)
+  CP=$(jq -r '.env.COLUMNS // "unset"' "$HUD/dump-d.json" 2>/dev/null || echo unset)
+  GAP=$(j "$R19" 'if .gap == null then "unknown" else (.indent + .gap | tostring) end')
+  T4="(a) width source in tmux at 200 columns: ${WA:-none}; on a pseudo-terminal of 100 columns: ${WP:-none}; (b) COLUMNS in the hook: tmux $CA, pseudo-terminal $CP; (c) status area = pane width - $GAP at 19 columns (indent $(j "$R19" '.indent // "-"'), right gap $(j "$R19" '.gap // "-"')), row at 70 columns: $(j "$R70" .class)"
+  if [ "$WA" = "tty 200" ] && [ "$WP" = "tty 100" ] && [ "$CA" != unset ] && [ "$CP" != unset ] && [ "$GAP" = 0 ]; then
+    line PH4 verified "$T4"
+  else
+    line PH4 failed "${A_WHY:+$A_WHY; }${D_WHY:+$D_WHY; }$T4"
+  fi
+  if [ ! -s "$HUD/dump-a.keep.json" ]; then
+    line PH5 failed "${A_WHY:-no dump file from the hook}"
+  elif jq -e '(.effort | type) as $t | $t == "string" or ($t == "object" and (.effort.level | type) == "string")' "$HUD/dump-a.keep.json" >/dev/null; then
+    line PH5 verified "stdin effort is $(jq -c .effort "$HUD/dump-a.keep.json") ($(jq -r '.effort | type' "$HUD/dump-a.keep.json")); stdin keys: $(jq -r '.stdin_keys | join(" ")' "$HUD/dump-a.keep.json")"
+  else
+    line PH5 failed "stdin effort is $(jq -c .effort "$HUD/dump-a.keep.json") ($(jq -r '.effort | type' "$HUD/dump-a.keep.json")); stdin keys: $(jq -r '.stdin_keys | join(" ")' "$HUD/dump-a.keep.json")"
+  fi
+  if [ -n "$B_WHY" ]; then
+    line PH9 failed "$B_WHY"
+  elif [ "$(j "$TWO" .rows)" = 2 ] && [ "$(j "$TWO" .logo_col)" -ge 0 ] && [ "$(j "$TWO" .logo_col)" = "$(j "$TWO" .refl_col)" ]; then
+    line PH9 verified "logo and reflection start at column $(j "$TWO" .logo_col) of the pane (tmux $TMUX_VER); the glyphs of the font are not checked"
+  else
+    line PH9 failed "logo column $(j "$TWO" .logo_col), reflection column $(j "$TWO" .refl_col), rows $(j "$TWO" .rows)"
+  fi
+  case "$(j "$P12" .class)" in
+    kills) _t="Claude Code ends the run early" ;;
+    waits) _t="Claude Code waits for the run before it starts the next" ;;
+    overlaps) _t="Claude Code starts the next run while the first still goes, and does not end the first" ;;
+    *) _t="" ;;
+  esac
+  if [ -n "$_t" ]; then
+    line PH12 verified "observation, refreshInterval 2 s: the first slow run lived $(j "$P12" .life) s of its 3 s bound; the next run started $(j "$P12" '.next_start // "never"') s after its start: $_t; $(j "$P12" .runs) runs in 45 s"
+  else
+    line PH12 failed "not observed: no status line run of 1 s or more in 45 s ($(j "$P12" .runs) runs seen)"
+  fi
+
+  # ---- fixtures of the passthrough parts (RUN is still the hud run, so scrub maps its paths) ----
+  mask='.env.ZYGO_SESSION_DIR |= (if . == null then null else "[set]" end) | .env.ZYGO_URL |= (if . == null then null else "[set]" end)'
+  if [ -s "$HUD/pane-a-200.ans" ]; then hud_an rows "$HUD/pane-a-200.ans" 1 raw >"$HUD/fx-compact-200.txt" || true; fi
+  if [ -s "$HUD/pane-b-200.ans" ]; then hud_an rows "$HUD/pane-b-200.ans" 2 raw >"$HUD/fx-verbose-200.txt" || true; fi
+  if [ -s "$HUD/pane-a-70.txt" ]; then hud_an rows "$HUD/pane-a-70.txt" 4 plain >"$HUD/fx-compact-70.txt" || true; fi
+  if [ -s "$HUD/pane-a-19.txt" ]; then hud_an rows "$HUD/pane-a-19.txt" 8 plain >"$HUD/fx-compact-19.txt" || true; fi
+  if [ -s "$HUD/dump-a.keep.json" ]; then jq "$mask" "$HUD/dump-a.keep.json" >"$HUD/fx-dump-tmux.json" || true; fi
+  if [ -s "$HUD/dump-d.json" ]; then jq "$mask" "$HUD/dump-d.json" >"$HUD/fx-dump-pty.json" || true; fi
+  {
+    [ -e "$HUD/session-a.log" ] && wsrc "$HUD/session-a.log" | sed 's/^/tmux session a (200, then 70, then 19 columns): /'
+    [ -e "$HUD/session-d.log" ] && wsrc "$HUD/session-d.log" | sed 's/^/pseudo-terminal, 100 columns: /'
+    true
+  } >"$HUD/fx-width.txt"
+  jq -n --argjson sgr "$SGR" --argjson two "$TWO" --argjson c70 "$R70" --argjson c19 "$R19" \
+    '{sgr: $sgr, two: $two, "70": $c70, "19": $c19}' >"$HUD/fx-fit.json" || true
+  if [ -s "$HUD/events.json" ]; then
+    jq -n --slurpfile ev "$HUD/events.json" --argjson r "$P12" '{events: $ev[0], result: $r}' >"$HUD/fx-ph12.json" || true
+  fi
+  fx "$HUD/fx-compact-200.txt" p-hud-1-compact-200.txt
+  fx "$HUD/fx-verbose-200.txt" p-hud-1-verbose-200.txt
+  fx "$HUD/fx-compact-70.txt" p-hud-1-compact-70.txt
+  fx "$HUD/fx-compact-19.txt" p-hud-1-compact-19.txt
+  fx "$HUD/expect-70.txt" p-hud-1-expect-70.txt
+  fx "$HUD/expect-19.txt" p-hud-1-expect-19.txt
+  fx "$HUD/fx-dump-tmux.json" p-hud-1-dump-tmux.json
+  fx "$HUD/fx-dump-pty.json" p-hud-1-dump-pty.json
+  fx "$HUD/fx-width.txt" p-hud-1-width.txt
+  fx "$HUD/fx-fit.json" p-hud-1-fit.json
+  fx "$HUD/fx-ph12.json" p-hud-1-ph12.json
+
+  # ---- C7: mock upstream and a temporary HOME, as P-N28-1; no model request ----
+  live_run c7
+  start_mock
+  mock_config "$RUN/zygo.toml"
+  LIVE_VARS="ZYGO_NERD_FONT=1 ZYGO_NO_UPDATE_CHECK=1 ZYGO_TEST_LINE2=hud-line2"
+  tmux_zygo c7 claude --compact 777k
+  tmux_wait_text c7 "$LOGO" 60 || true
+  tmux_send c7 "tracer-hud say hi" || true
+  c7_seen() { [ -n "$(body_has 'tracer-hud' "$RUN"/rec/[0-9]*.json 2>/dev/null)" ]; }
+  wait_until 90 c7_seen || true
+  sleep 5
+  pane c7 >"$RUN/pane.txt"
+  tmux kill-session -t "=c7" 2>/dev/null || true
+  stop_mock
+  N_ALL=$(find "$RUN/rec" -name '[0-9]*.json' | grep -c . || true)
+  N_TR=$(body_has 'tracer-hud' "$RUN"/rec/[0-9]*.json | grep -c . || true)
+  LEAK=$(body_has "$LOGO|$REFL|777k|777000" "$RUN"/rec/[0-9]*.json | sed 's#.*/##' | tr '\n' ' ')
+  if grep -qF "$LOGO" "$RUN/pane.txt"; then SHOWN=yes; else SHOWN=no; fi
+  if [ "$SHOWN" = yes ] && [ "$N_TR" -gt 0 ] && [ -z "$LEAK" ]; then
+    line C7 verified "HUD shown (two lines, --compact 777k); the logo, the reflection, 777k and 777000 are in none of $N_ALL recorded requests ($N_TR hold the tracer prompt); mock upstream"
+  else
+    line C7 failed "HUD shown: $SHOWN; recorded requests: $N_ALL; with the tracer prompt: $N_TR; requests that hold HUD text: ${LEAK:-none}; mock upstream"
+  fi
+  jq -n --argjson all "$N_ALL" --argjson tr "$N_TR" --arg leak "$LEAK" \
+    '{requests: $all, tracer_requests: $tr, markers: ["logo (U+1D607 U+1D606 U+1D5F4 U+1D5FC)", "reflection (z U+028E U+0183 o)", "777k", "777000"], requests_with_a_marker: ($leak | split(" ") | map(select(. != "")))}' >"$RUN/fx-c7.json" || true
+  hud_an rows "$RUN/pane.txt" 2 plain >"$RUN/fx-c7-pane.txt" || true
+  fx "$RUN/fx-c7.json" p-hud-1-c7.json
+  fx "$RUN/fx-c7-pane.txt" p-hud-1-c7-pane.txt
 fi
 
-# ---- fixtures of the passthrough parts (RUN is still the hud run, so scrub maps its paths) ----
-# fx <file> <fixture name>: a scrubbed copy, when the file has content.
-fx() { if [ -s "$1" ]; then scrub "$1" >"$FX/$2"; fi; }
-mask='.env.ZYGO_SESSION_DIR |= (if . == null then null else "[set]" end) | .env.ZYGO_URL |= (if . == null then null else "[set]" end)'
-if [ -s "$HUD/pane-a-200.ans" ]; then hud_an rows "$HUD/pane-a-200.ans" 1 raw >"$HUD/fx-compact-200.txt" || true; fi
-if [ -s "$HUD/pane-b-200.ans" ]; then hud_an rows "$HUD/pane-b-200.ans" 2 raw >"$HUD/fx-verbose-200.txt" || true; fi
-if [ -s "$HUD/pane-a-70.txt" ]; then hud_an rows "$HUD/pane-a-70.txt" 4 plain >"$HUD/fx-compact-70.txt" || true; fi
-if [ -s "$HUD/pane-a-19.txt" ]; then hud_an rows "$HUD/pane-a-19.txt" 8 plain >"$HUD/fx-compact-19.txt" || true; fi
-if [ -s "$HUD/dump-a.keep.json" ]; then jq "$mask" "$HUD/dump-a.keep.json" >"$HUD/fx-dump-tmux.json" || true; fi
-if [ -s "$HUD/dump-d.json" ]; then jq "$mask" "$HUD/dump-d.json" >"$HUD/fx-dump-pty.json" || true; fi
-{
-  [ -e "$HUD/session-a.log" ] && wsrc "$HUD/session-a.log" | sed 's/^/tmux session a (200, then 70, then 19 columns): /'
-  [ -e "$HUD/session-d.log" ] && wsrc "$HUD/session-d.log" | sed 's/^/pseudo-terminal, 100 columns: /'
-  true
-} >"$HUD/fx-width.txt"
-jq -n --argjson sgr "$SGR" --argjson two "$TWO" --argjson c70 "$R70" --argjson c19 "$R19" \
-  '{sgr: $sgr, two: $two, "70": $c70, "19": $c19}' >"$HUD/fx-fit.json" || true
-if [ -s "$HUD/events.json" ]; then
-  jq -n --slurpfile ev "$HUD/events.json" --argjson r "$P12" '{events: $ev[0], result: $r}' >"$HUD/fx-ph12.json" || true
-fi
-fx "$HUD/fx-compact-200.txt" p-hud-1-compact-200.txt
-fx "$HUD/fx-verbose-200.txt" p-hud-1-verbose-200.txt
-fx "$HUD/fx-compact-70.txt" p-hud-1-compact-70.txt
-fx "$HUD/fx-compact-19.txt" p-hud-1-compact-19.txt
-fx "$HUD/expect-70.txt" p-hud-1-expect-70.txt
-fx "$HUD/expect-19.txt" p-hud-1-expect-19.txt
-fx "$HUD/fx-dump-tmux.json" p-hud-1-dump-tmux.json
-fx "$HUD/fx-dump-pty.json" p-hud-1-dump-pty.json
-fx "$HUD/fx-width.txt" p-hud-1-width.txt
-fx "$HUD/fx-fit.json" p-hud-1-fit.json
-fx "$HUD/fx-ph12.json" p-hud-1-ph12.json
-
-# ---- C7: mock upstream and a temporary HOME, as P-N28-1; no model request ----
-live_run c7
+# ---- SL-PS2: line 2 on each 2nd run of the hook, refreshInterval 2 s; mock upstream and a temporary HOME ----
+live_run ps2
 start_mock
 mock_config "$RUN/zygo.toml"
-printf '[statusline]\nstyle = "verbose"\n' >>"$RUN/zygo.toml"
-LIVE_VARS="ZYGO_NERD_FONT=1 ZYGO_NO_UPDATE_CHECK=1"
-tmux_zygo c7 claude --compact 777k
-tmux_wait_text c7 "$LOGO" 60 || true
-tmux_send c7 "tracer-hud say hi" || true
-c7_seen() { [ -n "$(body_has 'tracer-hud' "$RUN"/rec/[0-9]*.json 2>/dev/null)" ]; }
-wait_until 90 c7_seen || true
-sleep 5
-pane c7 >"$RUN/pane.txt"
-tmux kill-session -t "=c7" 2>/dev/null || true
-stop_mock
-N_ALL=$(find "$RUN/rec" -name '[0-9]*.json' | grep -c . || true)
-N_TR=$(body_has 'tracer-hud' "$RUN"/rec/[0-9]*.json | grep -c . || true)
-LEAK=$(body_has "$LOGO|$REFL|777k|777000" "$RUN"/rec/[0-9]*.json | sed 's#.*/##' | tr '\n' ' ')
-if grep -qF "$LOGO" "$RUN/pane.txt"; then SHOWN=yes; else SHOWN=no; fi
-if [ "$SHOWN" = yes ] && [ "$N_TR" -gt 0 ] && [ -z "$LEAK" ]; then
-  line C7 verified "HUD shown (verbose, --compact 777k); the logo, the reflection, 777k and 777000 are in none of $N_ALL recorded requests ($N_TR hold the tracer prompt); mock upstream"
+LIVE_VARS="ZYGO_NERD_FONT=1 ZYGO_NO_UPDATE_CHECK=1 ZYGO_TEST_REFRESH_INTERVAL=2 ZYGO_TEST_LINE2=ps2-line ZYGO_TEST_LINE2_EVERY=2 ZYGO_TEST_HUD_DUMP=$RUN/dump-ps2.json"
+PS2='{"class":"none","stable":0}' PS2_WHY=""
+tmux_zygo ps2 claude
+if tmux_wait_text ps2 "$LOGO" 60; then
+  SD2=$(jq -r '.env.ZYGO_SESSION_DIR // empty' "$RUN/dump-ps2.json" 2>/dev/null || true)
+  if [ -n "$SD2" ]; then
+    python3 -I "$PY/hud_ps2.py" "$RUN/ps2.json" "$SD2/statusline.line2-runs" 30 \
+      tmux -u -L "$HUD_SOCK" -f /dev/null capture-pane -p -t "=ps2:" || PS2_WHY="the sampler failed"
+    if [ -z "$PS2_WHY" ]; then
+      PS2=$(hud_an ps2 "$RUN/ps2.json" 2 ps2-line 2>/dev/null) || { PS2='{"class":"none","stable":0}'; PS2_WHY="analyzer error"; }
+    fi
+  else
+    PS2_WHY="no session directory in the dump file of the hook"
+  fi
 else
-  line C7 failed "HUD shown: $SHOWN; recorded requests: $N_ALL; with the tracer prompt: $N_TR; requests that hold HUD text: ${LEAK:-none}; mock upstream"
+  PS2_WHY="timeout: no HUD row in the pane within 60 s"
 fi
-jq -n --argjson all "$N_ALL" --argjson tr "$N_TR" --arg leak "$LEAK" \
-  '{requests: $all, tracer_requests: $tr, markers: ["logo (U+1D607 U+1D606 U+1D5F4 U+1D5FC)", "reflection (z U+028E U+0183 o)", "777k", "777000"], requests_with_a_marker: ($leak | split(" ") | map(select(. != "")))}' >"$RUN/fx-c7.json" || true
-hud_an rows "$RUN/pane.txt" 2 plain >"$RUN/fx-c7-pane.txt" || true
-fx "$RUN/fx-c7.json" p-hud-1-c7.json
-fx "$RUN/fx-c7-pane.txt" p-hud-1-c7-pane.txt
+tmux kill-session -t "=ps2" 2>/dev/null || true
+stop_mock
+case "$(j "$PS2" .class)" in
+  shown)
+    line SL-PS2 verified "$(j "$PS2" .stable) stable samples in 30 s ($(j "$PS2" .one) with one row, $(j "$PS2" .two) with two), refreshInterval 2 s, line 2 on each 2nd run: each refresh shows the rows the hook printed (tmux $TMUX_VER; mock upstream)" ;;
+  lost | left | doubled | misplaced)
+    line SL-PS2 failed "$(j "$PS2" .class) at count $(j "$PS2" .first_bad.count): $(j "$PS2" '.first_bad.block | join(" / ")') (tmux $TMUX_VER; mock upstream)" ;;
+  *)
+    line SL-PS2 not-run "not observed:${PS2_WHY:-$(j "$PS2" .stable) stable samples, too few run counts of each kind} (tmux $TMUX_VER; mock upstream)" ;;
+esac
+jq -n --argjson r "$PS2" --arg d "$(date +%Y-%m-%d)" --arg cc "$LIVE_CC_VER" --arg t "$TMUX_VER" --arg os "$(uname -s)" \
+  '{result: $r, run: {date: $d, claude_code: $cc, tmux: $t, os: $os, refresh_interval_s: 2, line2_every: 2, sample_period_s: 0.2, seconds: 30}}' >"$RUN/fx-ps2.json" || true
+fx "$RUN/fx-ps2.json" p-hud-1-sl-ps2.json
 
-# ---- the run record and the eight lines ----
-jq -n --arg d "$(date +%Y-%m-%d)" --arg cc "$LIVE_CC_VER" --arg t "$TMUX_VER" --arg os "$(uname -s)" \
-  '{date: $d, claude_code: $cc, tmux: $t, os: $os}' >"$HUD/run.json"
-fx "$HUD/run.json" p-hud-1-run.json
-fx "$HUD/lines.txt" p-hud-1-results.txt
+# ---- the run record and the nine lines (not in the --only SL-PS2 form) ----
+if [ -z "$ONLY" ]; then
+  jq -n --arg d "$(date +%Y-%m-%d)" --arg cc "$LIVE_CC_VER" --arg t "$TMUX_VER" --arg os "$(uname -s)" \
+    '{date: $d, claude_code: $cc, tmux: $t, os: $os}' >"$HUD/run.json"
+  fx "$HUD/run.json" p-hud-1-run.json
+  fx "$HUD/lines.txt" p-hud-1-results.txt
+fi
 live_done "$FX"

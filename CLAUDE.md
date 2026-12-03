@@ -18,11 +18,11 @@ CI (`.github/workflows/ci.yml`) starts for each pull request and each push to `m
 
 zygo is one binary that wraps a coding agent. The base spec is `docs/specs/2026-11-18-zygo-design.md`; later specs in `docs/specs/` extend it.
 
-Launch (`zygo claude`, `zygo opencode`; spec §8.2): the launcher loads the config, starts the proxy in its own process on `127.0.0.1`, creates the session directory `~/.cache/zygo/sessions/<session>/`, syncs plugins, writes the agent's per-session config and starts the agent as a child. The agent calls zygo back: `zygo hook <name>` (hooks, status line) and `zygo mcp` (tools `compact`, `result_*`, `work_*`, `workspace_down`, `mail_*`). Each model request passes the proxy stages identity, resolution, meter, cache, provider, redaction (§7.3). `zygo serve` runs the proxy as a team server; hooks, MCP, results and plugins stay local. `zygo up` and `zygo down` drive tmux; there is no daemon.
+Launch (`zygo claude`, `zygo opencode`; spec §8.2): the launcher loads the config, starts the proxy in its own process on `127.0.0.1`, creates the session directory `~/.cache/zygo/sessions/<session>/`, syncs plugins, writes the agent's per-session config and starts the agent as a child. The agent calls zygo back: `zygo hook <name>` (hooks, status line) and `zygo mcp` (tools `compact`, `result_*`, `work_*`, `plan_status`, `workspace_down`, `mail_*`). Each model request passes the proxy stages identity, resolution, meter, cache, provider, redaction (§7.3). `zygo serve` runs the proxy as a team server; hooks, MCP, results and plugins stay local. `zygo up` and `zygo down` drive tmux; there is no daemon.
 
 Crates, in dependency order:
 
-- `zygo-core`: ids, paths, session directory, hook payloads.
+- `zygo-core`: ids, paths, session directory, hook payloads; the module data registry (`module`: `Module`, one descriptor file for each module, the order lists; host contract design HC§6.2).
 - `zygo-config`: config layers and built-in data; `zygo-usage`: usage store.
 - `zygo-redact`, `zygo-results`, `zygo-plugins`, `zygo-work`: redaction, result store, marketplaces, work units.
 - `zygo-proxy`: server, request pipeline, provider translation.
@@ -35,7 +35,7 @@ Crates, in dependency order:
 
 Configuration layers, lowest first (§6.1): built-in defaults, team config, user config `~/.config/zygo/config.toml`, repository `.zygo.toml`, profile, launch flags, session overrides.
 
-- `fixtures/`: test data from the pinned agents (`claude-code`, `opencode`, `codex`), tmux, the `act101` marketplace and act-lite (`act-lite`: help, status and MCP tool output, language list); `shaping`: command output cases for output shaping; `mail-sync`: the record of the live run of mail sync premise SP1. `scripts/premises/run-all.sh` rewrites the agent fixtures.
+- `fixtures/`: test data from the pinned agents (`claude-code`, `opencode`, `codex`), tmux, the `act101` marketplace and act-lite (`act-lite`: help, status and MCP tool output, language list); `shaping`: command output cases for output shaping; `mail-sync`: the record of the live run of mail sync premise SP1. `scripts/premises/run-all.sh` rewrites the agent fixtures; its OpenCode step (`run-opencode.sh`) needs OpenCode 2.x and writes `fixtures/opencode/` (the OpenCode 2.4.3 data).
 - `tests/forbidden_content.rs`: a test target of `crates/zygo-scan`; scans every file for forbidden words and credential-shaped strings.
 - `tools/test-edits`: crate `zygo-test-edits`, the one workspace member outside `crates/`; the helper of the per-node test-edit check. Run: `sh scripts/check-test-edits.sh <parent> <node file>`; the script builds the helper from `<parent>`. Tests of the script: `sh scripts/test-check-test-edits.sh`.
 - `docs/premises.md`, `docs/conformance.md`: results per agent premise and capability, with the pinned minimum versions. `docs/passthrough.md`: passthrough risk and limits.

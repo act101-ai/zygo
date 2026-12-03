@@ -9,22 +9,26 @@ use std::time::{Duration, Instant};
 use semver::Version;
 use zygo_config::keys::{default_store, error_kind, resolve_with, SecretStore};
 use zygo_config::repo_def::{repository_loadout, short, GitRunner, SystemGit, Use, REPOSITORY_LOADOUT};
-use zygo_config::{load, KeyRef, Layer, LoadContext, LoadoutPane, Merged, BUILTIN_LOADOUT};
+use zygo_config::style_name::StyleName;
+use zygo_config::{load, KeyRef, Layer, LoadContext, LoadoutPane, Merged, StatuslineConfig, BUILTIN_LOADOUT};
 use zygo_core::exit::ExitCode;
+use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
+use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_core::ClientSpec;
-use zygo_hooks::statusline::render::{glyphs, icon_set, IconSet};
+use zygo_hooks::statusline::preview;
+use zygo_hooks::statusline::render::{glyphs, icon_set_with, ColorMode, IconSet, RenderEnv};
 use zygo_mail_sync::identity::Stop;
 use zygo_plugins::check::esc;
-use zygo_plugins::select::selection;
-use zygo_plugins::snapshot::missing_commands;
-use zygo_plugins::store::{state, ManifestState};
+use zygo_plugins::select::{selection, PluginId, Selection, DEFAULT_STYLE_PLUGIN};
+use zygo_plugins::snapshot::{approval_of, missing_commands, Approval};
+use zygo_plugins::store::{state, ManifestState, StoreState};
+use zygo_plugins::style;
 use zygo_work::policy::Policy;
 use zygo_workspace::loadout::builtin_solo;
-use zygo_workspace::mux::tmux::Tmux;
-use zygo_workspace::mux::{Multiplexer, MuxError, MIN_VERSION};
+use zygo_workspace::mux::{self, Multiplexer, MuxError, MIN_VERSION};
 use zygo_workspace::pool;
 use zygo_workspace::up::GIT_BOUND;
 
@@ -52,6 +56,8 @@ pub struct Env<'a> {
     /// The version of the first `tmux` in the absolute entries of `PATH` (W§12, AU7; D2, D9); `Err(Spawn)` of kind
     /// `NotFound` when there is none.
     pub tmux: Result<(u32, u32), MuxError>,
+    /// The standard output of doctor is a terminal: else the status line preview has no color (SL§6.5).
+    pub tty: bool,
 }
 
 /// The `act_lite` version of the compiled language list, without the leading `v` (§10.5).
@@ -209,6 +215,7 @@ pub fn agent_lines(specs: &[&ClientSpec], probe: &dyn Fn(&str) -> Probe) -> Vec<
         out.push(match (&probe, parsed_version(&probe)) {
             (Probe::NotFound, _) => format!("agent {name}: not found"),
             (_, None) => format!("agent {name}: unknown (minimum {min})"),
+            (_, Some(v)) if zygo_config::builtin::below_refusal(spec, &v) => format!("agent {name}: {v} (minimum {min}; not supported)"),
             (_, Some(v)) if v < min => format!("agent {name}: {v} (minimum {min}; below minimum)"),
             (_, Some(v)) if zygo_config::builtin::past_max_version(spec, &v) => {
                 let max = zygo_config::builtin::max_client_version(spec).expect("a client past its maximum has one");
@@ -220,25 +227,93 @@ pub fn agent_lines(specs: &[&ClientSpec], probe: &dyn Fn(&str) -> Probe) -> Vec<
     out
 }
 
+/// What each doctor check gets (FM§6.9, FM§10): the probe environment, the merged config, the current folder of
+/// `run` (`None` for `report`) and the git of the workspace-files lookup. The paths are `env.paths`.
+pub struct DoctorCtx<'a> {
+    pub env: &'a Env<'a>,
+    pub merged: &'a Merged,
+    pub cwd: Option<PathBuf>,
+    pub git: &'a dyn GitRunner,
+}
+
+/// One `zygo doctor` check (FM§6.9): its declared name, its lines, and whether `report` gives them.
+pub struct DoctorCheck {
+    pub name: &'static str,
+    pub lines: fn(&DoctorCtx) -> Vec<String>,
+    pub in_report: bool,
+}
+
+/// The doctor checks, one row for each name of `order::DOCTOR`, in that order (FM§6.9; `table_faults`, HC§6.7 rule 3).
+pub const DOCTOR_CHECKS: &[DoctorCheck] = &[
+    DoctorCheck { name: "agents", lines: agents, in_report: true },
+    DoctorCheck { name: "act-lite", lines: act_lite, in_report: true },
+    DoctorCheck { name: "tmux", lines: tmux, in_report: true },
+    DoctorCheck { name: "secret-store", lines: secret_store, in_report: true },
+    DoctorCheck { name: "providers", lines: providers, in_report: true },
+    DoctorCheck { name: "server", lines: server, in_report: true },
+    DoctorCheck { name: "plugins", lines: plugins, in_report: true },
+    DoctorCheck { name: "icons", lines: icons, in_report: true },
+    DoctorCheck { name: "preview", lines: preview, in_report: true },
+    DoctorCheck { name: "repo-policy", lines: repo_policy, in_report: true },
+    DoctorCheck { name: "workspace-files", lines: workspace_files, in_report: false },
+    DoctorCheck { name: "mail-twin", lines: mail_twin, in_report: false },
+];
+
+/// The lines of each check of [`DOCTOR_CHECKS`] that `keep` accepts and whose gate is active, in `order::DOCTOR`
+/// order (FM§6.9 "The gate"). A check has `clients: All` and no need, so the client and the session folder do not
+/// change the result; the toggles come from the merged config only (as `check_with`, FM-16).
+fn check_lines(ctx: &DoctorCtx, keep: fn(&DoctorCheck) -> bool) -> Vec<String> {
+    let config = |k: &str| ctx.merged.config.features.toggle(k);
+    let view = || None;
+    let overrides = || None;
+    let host = HostCtx::new(Agent::DEFAULT, false, Toggles::new(&config, &view, &overrides));
+    order::DOCTOR
+        .iter()
+        .filter(|name| gate_of(Contribution::DoctorCheck, name).is_some_and(|(m, g)| host.active(m, g)))
+        .filter_map(|name| DOCTOR_CHECKS.iter().find(|c| c.name == *name))
+        .filter(|c| keep(c))
+        .flat_map(|c| (c.lines)(ctx))
+        .collect()
+}
+
+/// The lines of the checks with `in_report` (FM§6.9): no current folder, so no workspace-files or twin line.
 pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
-    let mut out = agent_lines(&Agent::ALL.map(Agent::spec), env.probe);
+    check_lines(&DoctorCtx { env, merged, cwd: None, git: &SystemGit }, |c| c.in_report)
+}
+
+fn agents(ctx: &DoctorCtx) -> Vec<String> {
+    agent_lines(&Agent::ALL.map(Agent::spec), ctx.env.probe)
+}
+
+fn act_lite(ctx: &DoctorCtx) -> Vec<String> {
     let compiled = compiled_act_lite_version();
-    let probe = (env.probe)("act-lite");
-    out.push(match (&probe, parsed_version(&probe)) {
+    let probe = (ctx.env.probe)("act-lite");
+    vec![match (&probe, parsed_version(&probe)) {
         (Probe::NotFound, _) => "act-lite: not found".to_string(),
         (_, None) => "act-lite: unknown".to_string(),
         (_, Some(v)) if v.to_string() != compiled => format!("act-lite: {v} (list compiled for {compiled}; version mismatch)"),
         (_, Some(v)) => format!("act-lite: {v} (list compiled for {compiled})"),
-    });
+    }]
+}
+
+fn tmux(ctx: &DoctorCtx) -> Vec<String> {
     let (min_major, min_minor) = MIN_VERSION;
-    out.push(match &env.tmux {
+    vec![match &ctx.env.tmux {
         Ok(v) if *v < MIN_VERSION => format!("tmux: {}.{} (minimum {min_major}.{min_minor}; below minimum)", v.0, v.1),
         Ok(v) => format!("tmux: {}.{} (minimum {min_major}.{min_minor})", v.0, v.1),
         Err(MuxError::Spawn { message }) if spawn_not_found(message) => "tmux: not found".to_string(),
         Err(MuxError::Spawn { message }) => format!("tmux: cannot run: {}", esc(message)),
         Err(_) => format!("tmux: unknown (minimum {min_major}.{min_minor})"),
-    });
-    out.push(format!("secret store: {}", env.secrets.backend()));
+    }]
+}
+
+fn secret_store(ctx: &DoctorCtx) -> Vec<String> {
+    vec![format!("secret store: {}", ctx.env.secrets.backend())]
+}
+
+fn providers(ctx: &DoctorCtx) -> Vec<String> {
+    let (env, merged) = (ctx.env, ctx.merged);
+    let mut out = Vec::new();
     // The value is read to learn that it is present and is never printed.
     let keys: BTreeMap<(String, String), Option<&KeyRef>> = merged
         .config
@@ -260,15 +335,83 @@ pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
         };
         out.push(format!("provider {}: {state}", esc(&name)));
     }
-    out.push(match &env.server {
+    out
+}
+
+fn server(ctx: &DoctorCtx) -> Vec<String> {
+    vec![match &ctx.env.server {
         None => "server: local mode".to_string(),
         Some(url) => format!("server: {}", esc(url)),
-    });
-    plugin_lines(env, merged, &mut out);
-    out.push(icon_line(icon_set(env.env)));
-    // `describe` prints the repo path as is; every line of it is escaped (D10).
-    out.push(esc(&Policy::resolve(merged, env.repo.unwrap_or(Path::new(""))).describe()));
+    }]
+}
+
+fn plugins(ctx: &DoctorCtx) -> Vec<String> {
+    let mut out = Vec::new();
+    plugin_lines(ctx.env, ctx.merged, &mut out);
     out
+}
+
+fn icons(ctx: &DoctorCtx) -> Vec<String> {
+    vec![icon_line(icon_set_of(ctx.env.env, &ctx.merged.config.statusline))]
+}
+
+/// The icon set of the status line (SL-D7): `ZYGO_NERD_FONT` first, then the `[statusline] icons` key of the merged
+/// user config, then AU2. A bad `icons` value counts as not set.
+fn icon_set_of(env: &dyn Fn(&str) -> Option<OsString>, cfg: &StatuslineConfig) -> IconSet {
+    icon_set_with(env, cfg.settings().0.icons)
+}
+
+/// The status line preview (SL§6.5): the sample data of `preview::sample` rendered with the settings in effect. In a
+/// session (`ZYGO_SESSION_DIR`) the settings are `overrides.json` over `view.json`; outside, the `[statusline]` keys of
+/// the merged config, and first one line for each fault. Width and icon set follow the rules of the hook; the color is
+/// off when the output is not a terminal. One `preview: ` line for each line that is not empty.
+fn preview(ctx: &DoctorCtx) -> Vec<String> {
+    let session_dir = (ctx.env.env)("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()).map(|v| SessionDir::new(PathBuf::from(v)));
+    let verb = VerbCtx { slash: false, save: false, session_dir, paths: ctx.env.paths.clone() };
+    let (settings, faults) = super::statusline::in_effect(&verb, Some(ctx.merged));
+    let mut r = RenderEnv::from_env(ctx.env.env, &settings);
+    if !ctx.env.tty {
+        r.color = ColorMode::Off;
+    }
+    let mut out: Vec<String> = faults.iter().map(|f| format!("statusline: {} ignored: {}", f.key, f.reason)).collect();
+    out.extend(preview::lines(&r, &settings).into_iter().filter(|l| !l.is_empty()).map(|l| format!("preview: {l}")));
+    out
+}
+
+fn repo_policy(ctx: &DoctorCtx) -> Vec<String> {
+    // `describe` prints the repo path as is; every line of it is escaped (D10).
+    vec![esc(&Policy::resolve(ctx.merged, ctx.env.repo.unwrap_or(Path::new(""))).describe())]
+}
+
+/// R§10: the [`definition_lines`] of the current folder; none with no current folder.
+fn workspace_files(ctx: &DoctorCtx) -> Vec<String> {
+    let Some(cwd) = &ctx.cwd else { return Vec::new() };
+    let paths = ctx.env.paths;
+    definition_lines(cwd, ctx.merged, &paths.approvals_file, &paths.workspace_cache_dir(), ctx.git)
+}
+
+/// S§7.5: the twin line of the workspace of the mail verbs (`ZYGO_WORKSPACE`, else the checkout of the current folder;
+/// none: no line). Then the update line (K§6.5.5, phase 5 D52 (a), (b), (g)): it has no declared check, so it is the
+/// last line of the check that prints directly before it (FM-15 D57 (b)); it prints with or without a current folder.
+/// Then the client lines of the session of `ZYGO_SESSION_DIR` (phase 5 D91): those of `zygo status`.
+fn mail_twin(ctx: &DoctorCtx) -> Vec<String> {
+    let paths = ctx.env.paths;
+    let mut out = Vec::new();
+    if let Some(cwd) = &ctx.cwd {
+        if let Ok(ws) = super::mail::workspace_of(paths, cwd, (ctx.env.env)("ZYGO_WORKSPACE").as_deref(), GIT_BOUND) {
+            out.extend(twin_line(paths, &ws.id));
+        }
+    }
+    // K§6.5.5, phase 5 D52 (a), (b), (g): the binary on disk against the last check; the last line.
+    out.extend(super::status::update_line(&zygo_core::update_state::read_zygo(&paths.cache_dir), env!("CARGO_PKG_VERSION")));
+    out.extend(session_client_lines(ctx.env.env, &paths.cache_dir));
+    out
+}
+
+/// The client lines (D91) of the session of `ZYGO_SESSION_DIR` (as the `preview` check reads it): those of `zygo status`.
+fn session_client_lines(env: &dyn Fn(&str) -> Option<OsString>, cache_dir: &Path) -> Vec<String> {
+    let Some(dir) = env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()) else { return Vec::new() };
+    SessionView::load(&SessionDir::new(PathBuf::from(dir))).map(|v| super::status::client_lines(&v, cache_dir)).unwrap_or_default()
 }
 
 /// R§10 `zygo doctor`: the workspace files of the default branch (only where `zygo up` finds a checkout), the member maximum of their
@@ -431,11 +574,45 @@ fn plugin_lines(env: &Env, merged: &Merged, out: &mut Vec<String>) {
                 for (server, command) in missing_commands(&sp.dir, env.search_path.as_deref()) {
                     out.push(format!("plugin {name}: {} not found (mcp server {})", esc(&command), esc(&server)));
                 }
+                // PS§6.8: a source approval that applies to the selected plugin.
+                if let Approval::Source(url) = approval_of(env.paths, &sel, &sp.entry) {
+                    out.push(format!("plugin {name}: each version from {} is approved", esc(&url)));
+                }
             }
         }
         for key in own_keys.iter().filter(|k| k.split_once('@').map_or(k.as_str(), |(p, _)| p) == id.plugin) {
             out.push(format!("plugin {name}: also installed in Claude Code as {}; it would load twice", esc(key)));
         }
+    }
+    style_lines(env, merged, &sel, &st, out);
+}
+
+/// Plugin sources design PS§6.8 (plan R10): the output style lines. `[plugins] output_style` (or, with no key, the
+/// default style plugin when it is selected), then each profile key in name order; `"none"` gives no line.
+fn style_lines(env: &Env, merged: &Merged, sel: &Selection, st: &StoreState, out: &mut Vec<String>) {
+    let explicit = |key: &str, text: &str, sel: &Selection, out: &mut Vec<String>| {
+        if text == "none" {
+            return;
+        }
+        out.push(match StyleName::parse(text) {
+            None => format!("output style: {key} is not a style name"),
+            Some(n) => style::doctor_line(&esc(text), &n, sel, &env.paths, st),
+        });
+    };
+    match &merged.config.plugins.output_style {
+        Some(t) => explicit("plugins.output_style", t, sel, out),
+        None => {
+            let id = PluginId { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into() };
+            if sel.selected.contains(&id) {
+                let n = StyleName { marketplace: id.marketplace.clone(), plugin: id.plugin.clone(), style: None };
+                out.push(style::doctor_line(&format!("{id} (default)"), &n, sel, &env.paths, st));
+            }
+        }
+    }
+    for (name, p) in &merged.config.profile {
+        let Some(t) = &p.output_style else { continue };
+        let psel = selection(merged, zygo_config::profile::select(merged, Some(name)).as_ref());
+        explicit(&format!("profile.{}.output_style", esc(name)), t, &psel, out);
     }
 }
 
@@ -484,30 +661,73 @@ pub fn run() -> i32 {
             .or_else(|| std::env::home_dir().map(|h| h.join(s.config_dir)))
     });
     let probe_path = search_path.clone();
-    let mut lines = report(
-        &Env {
-            paths: &paths,
-            repo: repo.as_deref(),
-            search_path,
-            claude_config_dir,
-            secrets: &secrets,
-            env: &|n| std::env::var_os(n),
-            probe: &|prog| probe_version(prog, probe_path.as_deref(), PROBE_BOUND),
-            server: merged.config.server.url.as_deref().map(zygo_launch::serve_client::reachability),
-            tmux: match super::find_tmux() {
-                Some(p) => Tmux::new(p, None).version(),
-                None => Err(MuxError::Spawn { message: std::io::Error::from(std::io::ErrorKind::NotFound).to_string() }),
-            },
+    let env = Env {
+        paths: &paths,
+        repo: repo.as_deref(),
+        search_path,
+        claude_config_dir,
+        secrets: &secrets,
+        env: &|n| std::env::var_os(n),
+        probe: &|prog| probe_version(prog, probe_path.as_deref(), PROBE_BOUND),
+        server: merged.config.server.url.as_deref().map(zygo_launch::serve_client::reachability),
+        tmux: match super::find_tmux() {
+            Some(p) => mux::open(p, None).version(),
+            None => Err(MuxError::Spawn { message: std::io::Error::from(std::io::ErrorKind::NotFound).to_string() }),
         },
-        &merged,
-    );
-    if let Ok(cwd) = std::env::current_dir() {
-        lines.extend(definition_lines(&cwd, &merged, &paths.approvals_file, &paths.workspace_cache_dir(), &SystemGit));
-        // S§7.5: the workspace of the mail verbs (`ZYGO_WORKSPACE`, else the checkout of this folder); none: no line.
-        if let Ok(ws) = super::mail::workspace_of(&paths, &cwd, std::env::var_os("ZYGO_WORKSPACE").as_deref(), GIT_BOUND) {
-            lines.extend(twin_line(&paths, &ws.id));
-        }
-    }
+        tty: std::io::IsTerminal::is_terminal(&std::io::stdout()),
+    };
+    let ctx = DoctorCtx { env: &env, merged: &merged, cwd: std::env::current_dir().ok(), git: &SystemGit };
+    let lines = check_lines(&ctx, |_| true);
     print_out(&(lines.join("\n") + "\n"));
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zygo_config::StatuslineConfig;
+    use zygo_hooks::statusline::render::icon_set;
+
+    /// SL-D7, SL§13 item 12: the doctor icon line follows the rule of the hook: `ZYGO_NERD_FONT=1` or `0` first, then
+    /// `[statusline] icons` when it is `nerd` or `plain`, then H AU2; a bad value counts as not set.
+    #[test]
+    fn slcolor_doctor_icon_line_follows_the_variable_then_the_key() {
+        let key = |text: &str| StatuslineConfig { icons: Some(toml::Value::String(text.into())), ..Default::default() };
+        let line = |pairs: &[(&str, &str)], cfg: &StatuslineConfig| {
+            let env = |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v));
+            icon_line(icon_set_of(&env, cfg))
+        };
+        let nerd = "icons: nerd set (ZYGO_NERD_FONT=0 selects the plain set); test: ";
+        let plain = "icons: plain set (ZYGO_NERD_FONT=1 selects the nerd set); test: ";
+        for (pairs, cfg, want) in [
+            (&[][..], key("plain"), plain),
+            (&[("ZYGO_NERD_FONT", "1")][..], key("plain"), nerd),
+            (&[("ZYGO_NERD_FONT", "0")][..], key("nerd"), plain),
+            (&[("TERM", "linux")][..], key("nerd"), nerd),
+            (&[("TERM", "linux")][..], key("auto"), plain),
+            (&[("TERM", "linux")][..], StatuslineConfig::default(), plain),
+            (&[("TERM", "linux")][..], key("fancy"), plain),
+        ] {
+            assert!(line(pairs, &cfg).starts_with(want), "{pairs:?} {cfg:?}");
+        }
+        // With no `TERM`, `auto` and a bad value give the rule of this build (on Windows the plain set).
+        let env = |_: &str| -> Option<OsString> { None };
+        for cfg in [key("auto"), key("fancy")] {
+            assert_eq!(icon_line(icon_set_of(&env, &cfg)), icon_line(icon_set(&env)), "{cfg:?}");
+        }
+    }
+
+    /// K§11 item 51 in `zygo doctor`: the client lines of the session of `ZYGO_SESSION_DIR` are those of `zygo status`;
+    /// with no `ZYGO_SESSION_DIR` there is none.
+    #[test]
+    fn ungraded_zygo_doctor_reads_the_view_of_zygo_session_dir() {
+        let t = tempfile::tempdir().unwrap();
+        let sd = SessionDir::new(t.path().join("s"));
+        sd.create().unwrap();
+        SessionView { session: "S1".into(), agent_version: Some("2.1.400".into()), ..Default::default() }.save(&sd).unwrap();
+        let dir = OsString::from(t.path().join("s"));
+        let env = |k: &str| (k == "ZYGO_SESSION_DIR").then(|| dir.clone());
+        assert_eq!(session_client_lines(&env, t.path()), ["client: Claude Code 2.1.400 ungraded"]);
+        assert_eq!(session_client_lines(&|_| None, t.path()), Vec::<String>::new());
+    }
 }

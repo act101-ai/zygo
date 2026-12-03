@@ -1,0 +1,11 @@
+act-lite store: no act-lite store at /home/user/.config/act/secrets/9e152ff14db17b84.env
+env: removed ZYGO_LIVE_MOCK_KEY
+--- after zygo up (resume) ---
+act-lite store: no act-lite store at /home/user/.config/act/secrets/9e152ff14db17b84.env
+env: removed ZYGO_LIVE_MOCK_KEY
+--- LIVE lines ---
+LIVE OC-AUTO pass (agent 2.4.3): opencode --auto run …: exit 0, 2 request(s) with the prompt
+LIVE OC-SHAPES pass (agent 2.4.3): missing: none; edit args ["newString","oldString","path"]; write args ["content","path"]; webfetch after: tracer pagetracer page text
+LIVE OC-THROW pass (agent 2.4.3): deny.txt exists: no; deny text in the next request: yes
+LIVE OC-PARSE fail (agent 2.4.3): P1 false is value; P2 val is no request (exit 1: Unrecognized flag: --tracer-x in command opencode run); P3 model none; P4 debug config JSON; P5, P6 recorded; P7 service, service help
+LIVE OC2-LIVE pass (agent 2.4.3): a=pass b=pass c=pass d=pass e=pass f=pass

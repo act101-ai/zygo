@@ -1250,7 +1250,8 @@ fn team_and_session_tokens_stay_where_the_spec_puts_them() {
     fx.config(&format!("[server]\nurl = \"{}\"\ntoken = \"env:N37_TEAM_SECRET\"\n", s.h.url()));
     let t = s.alice.expose();
     let mut o = opts(&fx, "dump", None, &[("N37_TEAM_SECRET", t)]);
-    o.args = STUB_ARGS.map(String::from).to_vec();
+    // OC-7, D55 (h): the first token `serve` gets no `--standalone`; libtest reads it as a second exact filter.
+    o.args = ["serve"].into_iter().chain(STUB_ARGS).map(String::from).collect();
     let (code, err) = run_with(&OpenCode::default(), o);
     assert_eq!(code, 0, "{err}");
     let st = std::fs::read_to_string(fx.out.join("token.txt")).unwrap();

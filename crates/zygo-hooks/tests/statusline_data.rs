@@ -16,15 +16,19 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Value};
 use tempfile::TempDir;
-use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
-use zygo_hooks::statusline::data::{collect, fetch_cap, log_width, width_source};
-use zygo_hooks::statusline::render::{color_mode, render, ColorMode, HudData, IconSet, Outcome, RenderEnv, Style};
-use zygo_hooks::statusline::style;
+use zygo_core::statusline::Settings;
+use zygo_hooks::statusline::data::{collect, fetch_cap, line2_seam, log_width, width_source, LINE2_RUNS_FILE};
+use zygo_hooks::statusline::render::{color_mode, ClientUpdate, ColorMode, HudData, IconSet, Outcome, RenderEnv};
 use zygo_proxy::client::SessionStatus;
 use zygo_usage::{Store, TrimRow};
+
+/// SL-3: the render with the default settings, the form that the tests of SL-2 call.
+fn render(d: &HudData, env: &RenderEnv) -> String {
+    zygo_hooks::statusline::render::render(d, env, &Settings::default())
+}
 
 const LOGO: &str = "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}";
 const BRANCH: &str = "\u{e0a0}";
@@ -32,6 +36,7 @@ const TREE: &str = "\u{f0645}";
 const CPU: &str = "\u{f4bc}";
 const PROFILE: &str = "\u{f0626}";
 const DB: &str = "\u{f01bc}";
+const CTX: &str = "\u{f035b}";
 const BEAD: &str = "\u{f41b}";
 
 /// The clock of a test: `ZYGO_TEST_NOW`.
@@ -209,7 +214,7 @@ impl Fx {
         let mut all: Vec<(String, String)> = vec![("ZYGO_TEST_NOW".into(), now.to_string())];
         all.extend(vars.iter().map(|(k, v)| (k.to_string(), v.to_string())));
         let env = move |key: &str| all.iter().rev().find(|(k, _)| k == key).map(|(_, v)| OsString::from(v));
-        collect(stdin, &self.dir, &self.paths(), &env, Instant::now() + bound)
+        collect(stdin, &self.dir, &self.paths(), &env, Instant::now() + bound, &newer)
     }
 
     fn cache(&self) -> Value {
@@ -229,22 +234,22 @@ impl Fx {
 
 // ---- render ----
 
-fn renv(style: Style, icons: IconSet, color: ColorMode) -> RenderEnv {
-    RenderEnv { style, icons, color, width: 200, force_panic: false }
+fn renv(icons: IconSet, color: ColorMode) -> RenderEnv {
+    RenderEnv { icons, color, width: 200, force_panic: false }
 }
 
 /// The text of the HUD: Nerd icons, no color, width 200.
-fn text(d: &HudData, style: Style) -> String {
-    render(d, &renv(style, IconSet::Nerd, ColorMode::Off))
+fn text(d: &HudData) -> String {
+    render(d, &renv(IconSet::Nerd, ColorMode::Off))
 }
 
-fn plain_text(d: &HudData, style: Style) -> String {
-    render(d, &renv(style, IconSet::Plain, ColorMode::Off))
+fn plain_text(d: &HudData) -> String {
+    render(d, &renv(IconSet::Plain, ColorMode::Off))
 }
 
 /// The bytes of the HUD: Nerd icons, 256 colors, width 200.
-fn ansi(d: &HudData, style: Style) -> String {
-    render(d, &renv(style, IconSet::Nerd, ColorMode::Ansi256))
+fn ansi(d: &HudData) -> String {
+    render(d, &renv(IconSet::Nerd, ColorMode::Ansi256))
 }
 
 /// The last SGR sequence before the first `needle` in `s`.
@@ -253,9 +258,6 @@ fn sgr_before<'a>(s: &'a str, needle: &str) -> &'a str {
     let start = head.rfind('\x1b').unwrap_or_else(|| panic!("no escape before {needle:?} in {s:?}"));
     &head[start..start + head[start..].find('m').unwrap() + 1]
 }
-
-const C: Style = Style::Compact;
-const V: Style = Style::Verbose;
 
 // ---- git fixtures ----
 
@@ -311,7 +313,7 @@ fn h14_05_work_item_from_zygo_work_the_status_and_the_live_branch() {
     let fx = Fx::new();
     let d = fx.run(&[("ZYGO_WORK", "branch:main")], T);
     assert_eq!(d.work.as_deref(), Some("branch:main"));
-    let (colored, plain) = (ansi(&d, C), text(&d, C));
+    let (colored, plain) = (ansi(&d), text(&d));
     assert!(colored.contains(&format!("\x1b[1;34m{BRANCH} main\x1b[0m")), "{colored:?}");
     assert!(!plain.contains("branch:"), "{plain}");
 
@@ -325,8 +327,8 @@ fn h14_05_work_item_from_zygo_work_the_status_and_the_live_branch() {
         ("nocolon", "nocolon".to_string(), "nocolon".to_string()),
     ] {
         let d = fx.run(&[("ZYGO_WORK", work)], T);
-        assert_eq!(text(&d, C), format!("{LOGO} {nerd}  {PROFILE} fast  offline"), "{work}");
-        assert_eq!(plain_text(&d, C), format!("zygo {bare}  ≡ fast  offline"), "{work}");
+        assert_eq!(text(&d), format!("{LOGO} {nerd}  {PROFILE} fast  offline"), "{work}");
+        assert_eq!(plain_text(&d), format!("zygo {bare}  ≡ fast  offline"), "{work}");
     }
 
     // No work item at all and no git: no work segment.
@@ -335,24 +337,24 @@ fn h14_05_work_item_from_zygo_work_the_status_and_the_live_branch() {
     for vars in [unset, empty] {
         let d = fx.run(vars, T);
         assert_eq!((d.work.as_deref(), d.branch.as_deref()), (None, None));
-        assert_eq!(text(&d, C), format!("{LOGO}  {PROFILE} fast  offline"));
+        assert_eq!(text(&d), format!("{LOGO}  {PROFILE} fast  offline"));
     }
 
     // The live branch: alone in plain blue; in place of the launch-time id of a `branch` source.
     let feat = repo(fx.t.path(), "feat-repo", "feat");
     let d = fx.run_in(&feat, &[("ZYGO_WORK", ""), GIT], T);
     assert_eq!(d.branch.as_deref(), Some("feat"));
-    assert!(ansi(&d, C).contains(&format!("\x1b[34m{BRANCH} feat\x1b[0m")), "{:?}", ansi(&d, C));
-    assert!(plain_text(&d, C).starts_with("zygo feat  "), "{}", plain_text(&d, C));
+    assert!(ansi(&d).contains(&format!("\x1b[34m{BRANCH} feat\x1b[0m")), "{:?}", ansi(&d));
+    assert!(plain_text(&d).starts_with("zygo feat  "), "{}", plain_text(&d));
     let d = fx.run_in(&feat, &[("ZYGO_WORK", "branch:main"), GIT], T);
-    assert!(ansi(&d, C).contains(&format!("\x1b[1;34m{BRANCH} feat\x1b[0m")), "{:?}", ansi(&d, C));
+    assert!(ansi(&d).contains(&format!("\x1b[1;34m{BRANCH} feat\x1b[0m")), "{:?}", ansi(&d));
     // A detached head, and no git result: the launch-time id.
     git(&feat, &["checkout", "-q", "--detach"]);
     let d = fx.run_in(&feat, &[("ZYGO_WORK", "branch:main"), GIT], T + 31);
     assert_eq!(d.branch, None);
-    assert!(text(&d, C).starts_with(&format!("{LOGO} {BRANCH} main  ")), "{}", text(&d, C));
+    assert!(text(&d).starts_with(&format!("{LOGO} {BRANCH} main  ")), "{}", text(&d));
     let d = fx.run(&[("ZYGO_WORK", "branch:main")], T + 31);
-    assert!(text(&d, C).starts_with(&format!("{LOGO} {BRANCH} main  ")), "{}", text(&d, C));
+    assert!(text(&d).starts_with(&format!("{LOGO} {BRANCH} main  ")), "{}", text(&d));
 }
 
 /// AU11: with no `ZYGO_WORK`, the status `work` is the work item; `ZYGO_WORK` wins over it.
@@ -362,9 +364,9 @@ fn h14_05_status_work_is_the_fallback() {
     let server = Server::ok(&SessionStatus { work: Some("github:o/n#9".into()), ..op13() });
     let fx = Fx::served(&server);
     let d = fx.run(&[], T);
-    assert!(text(&d, C).starts_with(&format!("{LOGO} \u{f408} #9  ")), "{}", text(&d, C));
+    assert!(text(&d).starts_with(&format!("{LOGO} \u{f408} #9  ")), "{}", text(&d));
     let d = fx.run(&[("ZYGO_WORK", "beads:zy-1")], T);
-    assert!(text(&d, C).starts_with(&format!("{LOGO} {BEAD} zy-1  ")), "{}", text(&d, C));
+    assert!(text(&d).starts_with(&format!("{LOGO} {BEAD} zy-1  ")), "{}", text(&d));
     // The cache holds the fallback: the second call made no request.
     assert_eq!(server.hits(), 1);
 }
@@ -380,20 +382,20 @@ fn h14_06_worktree_segment_from_the_git_worker() {
     let main = repo(root, "w", "main");
     let d = fx.run_in(&main, &[GIT], T);
     assert_eq!((d.worktree.as_deref(), d.branch.as_deref()), (None, Some("main")));
-    assert!(!text(&d, C).contains(TREE));
+    assert!(!text(&d).contains(TREE));
 
     std::fs::create_dir_all(root.join("a").join("b")).unwrap();
     git(&main, &["worktree", "add", "-q", "-b", "feat-hud", "../a/b/feat-hud"]);
     let d = fx.run_in(&root.join("a").join("b").join("feat-hud"), &[GIT], T);
     assert_eq!(d.worktree.as_deref(), Some("feat-hud"));
-    let row = text(&d, C);
+    let row = text(&d);
     assert!(row.contains(&format!("{BRANCH} feat-hud {TREE} feat-hud  ")), "{row}");
     assert!(!row.contains('/') && !row.contains('\\'), "{row}");
 
     // The color: 256-color 172, else the 16-color fallback 33.
     let colored = |vars: &'static [(&'static str, &'static str)]| {
         let env = move |key: &str| vars.iter().find(|(k, _)| *k == key).map(|(_, v)| OsString::from(v));
-        render(&d, &renv(C, IconSet::Nerd, color_mode(&env)))
+        render(&d, &renv(IconSet::Nerd, color_mode(&env)))
     };
     assert!(colored(&[("COLORTERM", "truecolor")]).contains(&format!("\x1b[38;5;172m{TREE} feat-hud\x1b[0m")));
     assert!(colored(&[("TERM", "xterm")]).contains(&format!("\x1b[33m{TREE} feat-hud\x1b[0m")));
@@ -410,7 +412,7 @@ fn h14_06_worktree_segment_from_the_git_worker() {
     let long = "n".repeat(40);
     git(&main, &["worktree", "add", "-q", "-b", "long", &format!("../{long}")]);
     let d = fx.run_in(&root.join(&long), &[GIT], T);
-    assert!(text(&d, C).contains(&format!("{TREE} {}…  ", "n".repeat(23))), "{}", text(&d, C));
+    assert!(text(&d).contains(&format!("{TREE} {}…  ", "n".repeat(23))), "{}", text(&d));
 }
 
 /// H§14 #6: a worktree directory whose name holds an escape sequence prints escaped. Windows refuses the name.
@@ -423,14 +425,15 @@ fn h14_06_worktree_name_with_an_escape_sequence_is_escaped() {
     git(&main, &["worktree", "add", "-q", "-b", "esc", "../x\x1b[31my"]);
     let d = fx.run_in(&fx.t.path().join("x\x1b[31my"), &[GIT], T);
     assert_eq!(d.worktree.as_deref(), Some("x\x1b[31my"));
-    let row = text(&d, C);
+    let row = text(&d);
     assert!(row.contains(&format!("{TREE} x\\u{{1b}}[31my")), "{row:?}");
     assert!(!row.contains('\x1b'), "{row:?}");
 }
 
 // ---- H§14 #7 ----
 
-/// H§14 #7: the ahead and behind marks, in verbose only, after the worktree; no `●` in any output (OP14).
+/// H§14 #7: the git worker gives the ahead and behind counts (`HudData.ahead`, `behind`); `git` is not in line 1
+/// (SL§6.1), so no line 1 shows them; no `●` in any output (OP14).
 #[test]
 #[ignore = "timing: collect waits only 200 ms for the stdin that sets the asserted cwd and effort"]
 fn h14_07_git_marks_from_the_git_worker() {
@@ -442,10 +445,8 @@ fn h14_07_git_marks_from_the_git_worker() {
     let wt = linked_ahead(root);
     let d = fx.run_in(&wt, &[GIT], T);
     assert_eq!((d.ahead, d.behind, d.worktree.as_deref()), (Some(1), Some(0), Some("wt")));
-    // The cyan of the marks runs on into the profile, which is the next segment here (gap absorption, H§6.4).
-    assert!(ansi(&d, V).contains(&format!("{TREE} wt\x1b[0m \x1b[36m↑1   {PROFILE} fast\x1b[0m")), "{:?}", ansi(&d, V));
-    assert!(!text(&d, C).contains('↑') && !text(&d, C).contains('↓'), "{}", text(&d, C));
-    seen.extend([ansi(&d, V), text(&d, C)]);
+    assert!(!text(&d).contains('↑') && !text(&d).contains('↓'), "{}", text(&d));
+    seen.extend([ansi(&d), text(&d)]);
 
     // Ahead 0 and behind 2.
     let behind = clone(root, "behind");
@@ -454,16 +455,16 @@ fn h14_07_git_marks_from_the_git_worker() {
     git(&behind, &["fetch", "-q"]);
     let d = fx.run_in(&behind, &[GIT], T);
     assert_eq!((d.ahead, d.behind), (Some(0), Some(2)));
-    let row = text(&d, V);
-    assert!(row.contains(&format!("{BRANCH} main ↓2")) && !row.contains('↑'), "{row}");
-    seen.push(ansi(&d, V));
+    let row = text(&d);
+    assert!(row.contains(&format!("{BRANCH} main")) && !row.contains("↓2"), "{row}");
+    seen.push(ansi(&d));
 
     // No upstream: no marks.
     let alone = repo(root, "alone", "main");
     let d = fx.run_in(&alone, &[GIT], T);
     assert_eq!((d.ahead, d.behind, d.branch.as_deref()), (None, None, Some("main")));
-    assert!(!text(&d, V).contains('↑') && !text(&d, V).contains('↓'), "{}", text(&d, V));
-    seen.push(ansi(&d, V));
+    assert!(!text(&d).contains('↑') && !text(&d).contains('↓'), "{}", text(&d));
+    seen.push(ansi(&d));
 
     assert!(seen.iter().all(|s| !s.contains('●')), "{seen:?}");
 }
@@ -477,8 +478,8 @@ fn h14_13_spend_of_the_status_reply_is_green() {
     let server = Server::ok(&SessionStatus { requests_total: Some(2), requests_priced: Some(2), ..op13() });
     let fx = Fx::served(&server);
     let d = fx.run(&[], T);
-    assert!(ansi(&d, C).contains("\x1b[32m$3.41\x1b[0m"), "{:?}", ansi(&d, C));
-    assert!(text(&d, C).contains("↑1.2m ↓48k  $3.41  "), "{}", text(&d, C));
+    assert!(ansi(&d).contains("\x1b[32m$3.41\x1b[0m"), "{:?}", ansi(&d));
+    assert!(text(&d).contains("↑1.2m ↓48k  $3.41  "), "{}", text(&d));
 }
 
 /// H§14 #14: a notional spend has `≈` in SGR `2` before each form; with `spend_notional` absent there is no `≈`.
@@ -489,7 +490,7 @@ fn h14_14_notional_spend_has_a_dim_mark() {
     let server = Server::ok(&notional);
     let fx = Fx::served(&server);
     let d = fx.run(&[], T);
-    let row = ansi(&d, C);
+    let row = ansi(&d);
     assert!(row.contains("≈\x1b[0m\x1b[32m$1.84\x1b[0m"), "{row:?}");
     assert_eq!(sgr_before(&row, "≈"), "\x1b[2m", "{row:?}");
 
@@ -502,7 +503,7 @@ fn h14_14_notional_spend_has_a_dim_mark() {
     for (n, (status, want)) in cases.iter().enumerate() {
         server.set_status(status);
         let d = fx.run(&[], T + 31 * (n as u64 + 1));
-        let row = text(&d, C);
+        let row = text(&d);
         assert!(row.contains(&format!("↓48k  {want}  ")), "{want}: {row}");
         assert_eq!(row.contains('≈'), want.starts_with('≈'), "{row}");
     }
@@ -519,7 +520,7 @@ fn h14_16_spend_forms_of_unpriced_requests() {
     for (n, (spend, total, priced, want)) in cases.into_iter().enumerate() {
         server.set_status(&SessionStatus { spend_usd: spend, requests_total: Some(total), requests_priced: Some(priced), ..op13() });
         let d = fx.run(&[], T + 31 * n as u64);
-        assert!(ansi(&d, C).contains(&format!("\x1b[32m{want}\x1b[0m")), "{want}: {:?}", ansi(&d, C));
+        assert!(ansi(&d).contains(&format!("\x1b[32m{want}\x1b[0m")), "{want}: {:?}", ansi(&d));
     }
 }
 
@@ -554,8 +555,7 @@ fn h14_17_old_status_reply_drops_only_the_new_segments() {
     let d = fx.run(&[], T);
     assert_eq!(d.outcome, Outcome::Ok);
     assert!(!d.stale);
-    assert_eq!(text(&d, C), format!("{LOGO} ENG-42  {PROFILE} fast  ctx 412k/-  {DB} 60%"));
-    assert_eq!(text(&d, V), format!("{LOGO}  ENG-42   {PROFILE} fast\nz\u{28e}\u{183}o  ctx 412k/-   cache 60%"));
+    assert_eq!(text(&d), format!("{LOGO} ENG-42  {PROFILE} fast  {CTX} 412k/-  {DB} 60%"));
     let cache = fx.cache();
     assert_eq!((cache["v"].as_u64(), cache["outcome"].as_str(), cache["retry_at"].as_u64()), (Some(2), Some("ok"), Some(0)));
     assert!(!fx.lock().exists());
@@ -573,16 +573,15 @@ fn h14_18_trimmed_row_between_two_calls_shows_at_the_second_call() {
     let fx = Fx::served(&server);
     let first = fx.run(&[], T);
     assert_eq!(first.trimmed_bytes, None); // no usage store yet
-    assert!(!text(&first, V).contains("trimmed") && !text(&first, C).contains('✂'), "{}", text(&first, V));
+    assert!(!text(&first).contains('✂'), "{}", text(&first));
 
     fx.trim();
     let second = fx.run(&[], T + 1);
     assert_eq!(second.trimmed_bytes, Some(92_160));
     assert_eq!(server.hits(), 1);
-    assert!(text(&second, C).ends_with("  ✂ 23k"), "{}", text(&second, C));
-    assert!(plain_text(&second, C).ends_with("  trim 23k"), "{}", plain_text(&second, C));
-    assert!(text(&second, V).ends_with("   trimmed 23k tok"), "{}", text(&second, V));
-    assert_eq!(text(&first, V), text(&second, V).replace("   trimmed 23k tok", ""));
+    assert!(text(&second).ends_with("  ✂ 23k"), "{}", text(&second));
+    assert!(plain_text(&second).ends_with("  ✂ 23k"), "{}", plain_text(&second));
+    assert_eq!(text(&first), text(&second).replace("  ✂ 23k", ""));
 
     // A row of another session does not count; one more row of this session does, again with no request.
     let store = Store::open(&fx.paths().usage_db).unwrap();
@@ -591,7 +590,7 @@ fn h14_18_trimmed_row_between_two_calls_shows_at_the_second_call() {
     store.insert_trim(&TrimRow { session: "S1".into(), stored_bytes: 4_000, ..Default::default() }).unwrap();
     let fourth = fx.run(&[], T + 3);
     assert_eq!(fourth.trimmed_bytes, Some(96_160));
-    assert!(text(&fourth, V).ends_with("   trimmed 24k tok"), "{}", text(&fourth, V));
+    assert!(text(&fourth).ends_with("  ✂ 24k"), "{}", text(&fourth));
     assert_eq!(server.hits(), 1);
 
     // The cache file has no trimmed value.
@@ -637,7 +636,7 @@ fn h14_22_stdin_is_bounded_and_never_breaks_the_hud() {
         let start = Instant::now();
         let d = fx.run_with(Box::new(Cursor::new(stdin)), &[], T, Duration::from_secs(3));
         assert!(start.elapsed() < Duration::from_secs(3), "took {:?}", start.elapsed());
-        let row = text(&d, V);
+        let row = text(&d);
         assert!(row.starts_with(LOGO) && row.contains("opus-4.7"), "{row}");
         (d, row)
     };
@@ -663,12 +662,13 @@ fn h14_22_stdin_is_bounded_and_never_breaks_the_hud() {
 
     // Outside passthrough (op13 has passthrough false) the stdin `model` is a role name: the served model shows (AU10).
     let (_, row) = run(json!({ "effort": "high", "cwd": cwd, "model": { "id": "role-lead", "display_name": "Lead" } }).to_string().into_bytes());
-    assert!(row.contains(&format!("{CPU} opus-4.7 · high")) && !row.contains("role-lead") && !row.contains("Lead"), "{row}");
+    assert!(row.contains(&format!("{CPU} opus-4.7")) && !row.contains("role-lead") && !row.contains("Lead"), "{row}");
 
     // A stdin string that the HUD uses prints escaped.
     let (d, row) = run(json!({ "effort": "\x1b]0;x\x07\u{202e}", "cwd": cwd }).to_string().into_bytes());
     assert_eq!(d.effort.as_deref(), Some("\x1b]0;x\x07\u{202e}"));
-    assert!(row.contains("opus-4.7 · \\u{1b}]"), "{row:?}");
+    // The row does not show the effort (SL-2), escaped or raw.
+    assert!(row.contains("opus-4.7") && !row.contains("\\u{1b}]"), "{row:?}");
     assert!(!row.contains('\x1b') && !row.contains('\x07') && !row.contains('\u{202e}'), "{row:?}");
     // `effort` as an object with a string level (PH5); another shape drops the effort part.
     assert_eq!(run(json!({ "effort": { "level": "low" }, "cwd": cwd }).to_string().into_bytes()).0.effort.as_deref(), Some("low"));
@@ -687,7 +687,7 @@ fn h14_22_stdin_is_bounded_and_never_breaks_the_hud() {
     let d = fx.run_with(Box::new(stall), &[], T, Duration::from_secs(3));
     let took = start.elapsed();
     assert_eq!(d.effort, None);
-    assert!(text(&d, V).starts_with(LOGO));
+    assert!(text(&d).starts_with(LOGO));
     assert!(took >= Duration::from_millis(200) && took < Duration::from_secs(3), "took {took:?}");
 }
 
@@ -724,7 +724,7 @@ fn h14_23_blocked_workers_end_at_the_deadline() {
     assert!(took >= Duration::from_millis(1000), "the fetch gets the time to the deadline with no cache: {took:?}");
     assert_eq!((d.status.is_some(), d.outcome, d.branch.as_deref()), (false, Outcome::Offline, None));
     assert_eq!(server.hits(), 0);
-    assert!(text(&d, C).ends_with("offline"), "{}", text(&d, C));
+    assert!(text(&d).ends_with("offline"), "{}", text(&d));
 
     // The git seam alone, past the 400 ms budget: the proxy segments show, the git segments do not.
     let start = Instant::now();
@@ -732,7 +732,7 @@ fn h14_23_blocked_workers_end_at_the_deadline() {
     let took = start.elapsed();
     assert!(took >= Duration::from_millis(400) && took < Duration::from_secs(3), "took {took:?}");
     assert_eq!((d.branch.as_deref(), d.worktree.as_deref(), d.ahead), (None, None, None));
-    assert!(text(&d, C).contains(&format!("{CPU} opus-4.7 {PROFILE} fast  ctx 196k/1m")), "{}", text(&d, C));
+    assert!(text(&d).contains(&format!("{CPU} opus-4.7 {PROFILE} fast  {CTX} 196k/1m")), "{}", text(&d));
     // The failed try is a git part with no data, not due for 30 s.
     let cache = fx.cache();
     assert_eq!(cache["git"], json!({ "at": T + 31, "cwd": main, "linked": false }));
@@ -780,7 +780,7 @@ fn h14_24_backoff_after_a_fetch_that_never_answers() {
         let d = fx.run(&[], T + n);
         assert!(start.elapsed() < Duration::from_secs(5), "call {n} waited: {:?}", start.elapsed());
         assert_eq!((d.outcome, d.status.is_some()), (Outcome::Offline, false));
-        assert!(text(&d, C).ends_with("offline"));
+        assert!(text(&d).ends_with("offline"));
     }
     assert_eq!(server.hits(), 1);
     // After `retry_at` the next call fetches again.
@@ -823,8 +823,8 @@ fn h14_24_fetch_cap_follows_the_last_latency() {
     assert!(took >= Duration::from_millis(950) && took < Duration::from_secs(5), "took {took:?}");
     assert_eq!((d.outcome, d.stale, server.hits()), (Outcome::Offline, false, 1));
     // The cached status data is 90 s old or less: normal colors, no marker (H§6.8).
-    assert!(ansi(&d, C).contains(&format!("\x1b[35m{CPU} opus-4.7\x1b[0m")), "{:?}", ansi(&d, C));
-    assert!(!text(&d, C).contains("offline") && !text(&d, C).contains("stale"), "{}", text(&d, C));
+    assert!(ansi(&d).contains(&format!("\x1b[35m{CPU} opus-4.7\x1b[0m")), "{:?}", ansi(&d));
+    assert!(!text(&d).contains("offline") && !text(&d).contains("stale"), "{}", text(&d));
     let after = fx.cache();
     assert_eq!((after["latency_ms"].as_u64(), after["retry_at"].as_u64(), after["status"]["at"].as_u64()), (Some(200), Some(T + 30), Some(T - 60)));
 }
@@ -911,7 +911,7 @@ fn h14_24_old_temp_files_are_removed_after_a_write() {
         f.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
         path
     };
-    let gone = [aged("statusline.json.123.tmp", 120), aged("statusline-9.tmp", 120)];
+    let gone = [aged("statusline.json.123.tmp", 120), aged("statusline-9.tmp", 120), aged("statusline.line2-runs.7.tmp", 120)];
     let kept = [aged("statusline.json.456.tmp", 5), aged("other.tmp", 120), aged("statusline.jsonx", 120)];
     fx.run(&[], T);
     assert_eq!(server.hits(), 1);
@@ -939,7 +939,7 @@ fn h14_24_git_worker_panic_gives_no_git_segments() {
     let d = fx.run_in(&main, &[("ZYGO_TEST_GIT_PANIC", "1"), GIT, ("ZYGO_WORK", "branch:launch")], T);
     assert!(start.elapsed() < Duration::from_secs(5), "the hook waited for a worker that panicked");
     assert_eq!((d.branch.clone(), d.worktree.clone(), d.ahead, d.behind), (None, None, None, None));
-    assert!(text(&d, C).starts_with(&format!("{LOGO} {BRANCH} launch  {CPU} opus-4.7")), "{}", text(&d, C));
+    assert!(text(&d).starts_with(&format!("{LOGO} {BRANCH} launch  {CPU} opus-4.7")), "{}", text(&d));
     assert_eq!(fx.cache()["git"], json!({ "at": T, "cwd": main, "linked": false }));
 }
 
@@ -955,7 +955,10 @@ fn h14_25_git_part_is_not_due_for_30_s() {
     git(&w, &["checkout", "-q", "-b", "next"]);
     assert_eq!(fx.run_in(&w, &[GIT], T + 29).branch.as_deref(), Some("main"), "git ran before the part was due");
     assert_eq!(fx.run_in(&w, &[GIT], T + 30).branch.as_deref(), Some("next"));
-    assert_eq!(fx.cache()["git"], json!({ "at": T + 30, "cwd": w, "branch": "next", "linked": false, "worktree": "w" }));
+    assert_eq!(
+        fx.cache()["git"],
+        json!({ "at": T + 30, "cwd": w, "branch": "next", "linked": false, "worktree": "w", "common_dir": w.join(".git").canonicalize().unwrap() })
+    );
 }
 
 /// H§14 #25 (M3): a cwd change while another run holds the lock. The HUD shows the new cwd's branch, never the old
@@ -993,24 +996,26 @@ fn h14_27_cache_holds_data_and_stdin_is_fresh() {
     let fx = Fx::served(&server);
     let run = |effort: &str, now: u64| {
         let stdin = json!({ "cwd": fx.plain, "effort": effort }).to_string().into_bytes();
-        text(&fx.run_with(Box::new(Cursor::new(stdin)), &[], now, FAR), V)
+        fx.run_with(Box::new(Cursor::new(stdin)), &[], now, FAR)
     };
+    // The effort is collected fresh from each stdin (`effort` is not in line 1, SL§6.1).
     let first = run("high", T);
-    assert!(first.contains(&format!("{CPU} opus-4.7 · high")), "{first}");
+    assert_eq!(first.effort.as_deref(), Some("high"));
     let second = run("low", T + 10);
-    assert!(second.contains(&format!("{CPU} opus-4.7 · low")), "{second}");
+    assert_eq!(second.effort.as_deref(), Some("low"));
     assert_eq!(server.hits(), 1);
-    assert_eq!(first.replace("· high", "· low"), second);
+    assert!(text(&first).contains(&format!("{CPU} opus-4.7")), "{}", text(&first));
+    assert_eq!(text(&first), text(&second));
 
     server.set_status(&SessionStatus { used_context: Some(300_000), ..op13() });
-    let third = run("low", T + 41);
+    let third = text(&run("low", T + 41));
     assert_eq!(server.hits(), 2);
-    assert!(third.contains("ctx 300k/1m"), "{third}");
+    assert!(third.contains(&format!("{CTX} 300k/1m")), "{third}");
 
     // The trimmed count has no cache: a row written between two calls shows at the next call.
-    assert!(!third.contains("trimmed"), "{third}");
+    assert!(!third.contains('✂'), "{third}");
     fx.trim();
-    assert!(run("low", T + 42).contains("trimmed 23k tok"));
+    assert!(text(&run("low", T + 42)).contains("✂ 23k"));
     assert_eq!(server.hits(), 2);
 
     // The cache file: version 2, numbers only (H-C4), written with no temp file left.
@@ -1033,9 +1038,9 @@ fn h14_27_cache_holds_data_and_stdin_is_fresh() {
 
     // An old `{at, line}` cache: a fetch, and the file becomes version 2.
     std::fs::write(fx.dir.join("statusline.json"), format!(r#"{{"at":{},"line":"zygo ◇ cached"}}"#, T + 42)).unwrap();
-    let fourth = run("low", T + 43);
+    let fourth = self::text(&run("low", T + 43));
     assert_eq!(server.hits(), 3);
-    assert!(fourth.contains("ctx 300k/1m") && !fourth.contains("cached"), "{fourth}");
+    assert!(fourth.contains(&format!("{CTX} 300k/1m")) && !fourth.contains("cached"), "{fourth}");
     assert_eq!(fx.cache()["v"].as_u64(), Some(2));
 }
 
@@ -1048,22 +1053,22 @@ fn cache_keeps_the_threshold_mark_and_the_bar_denominator() {
     let server = Server::ok(&with);
     let fx = Fx::served(&server);
     let d = fx.run(&[], T);
-    assert!(text(&d, V).contains("ctx 300k/1m ▰▰▰▰▱▱▱▱ 50% ⇣600k"), "{}", text(&d, V));
+    assert!(text(&d).contains(&format!("{CTX} 300k/1m ▰▰▰▱▱ ⇣600k")), "{}", text(&d));
     let cache = fx.cache();
     assert_eq!((cache["status"]["threshold"].as_u64(), cache["status"]["denominator"].as_u64()), (Some(600_000), Some(600_000)));
     let fresh = HudData { status: Some(with), profile: Some("fast".into()), effort: Some("high".into()), ..Default::default() };
-    assert_eq!(text(&d, V), text(&fresh, V));
+    assert_eq!(text(&d), text(&fresh));
     // From the cache alone, 10 s later.
-    assert_eq!(text(&fx.run(&[], T + 10), V), text(&fresh, V));
+    assert_eq!(text(&fx.run(&[], T + 10)), text(&fresh));
 
     // `compact = off`: `⇣off`, also with an unknown window. A threshold that is not below the window: no mark.
     server.set_status(&SessionStatus { compact: Some(zygo_proxy::client::WindowArg::Off), context_window: None, ..op13() });
     let d = fx.run(&[], T + 31);
-    assert!(text(&d, C).contains("ctx 196k/- ⇣off"), "{}", text(&d, C));
+    assert!(text(&d).contains(&format!("{CTX} 196k/- ⇣off")), "{}", text(&d));
     assert_eq!(fx.cache()["status"]["threshold"].as_str(), Some("off"));
     server.set_status(&SessionStatus { threshold: Some(1_000_000), ..op13() });
     let d = fx.run(&[], T + 62);
-    assert!(!text(&d, C).contains('⇣'), "{}", text(&d, C));
+    assert!(!text(&d).contains('⇣'), "{}", text(&d));
     assert_eq!(fx.cache()["status"].get("threshold"), None);
 }
 
@@ -1080,15 +1085,15 @@ fn h14_28_offline_keeps_the_local_segments() {
     let d = fx.run_in(&wt, &[GIT, ("ZYGO_WORK", "branch:main")], T);
     assert_eq!((d.outcome, d.status.is_some(), d.trimmed_bytes), (Outcome::Offline, false, Some(92_160)));
     assert_eq!(
-        ansi(&d, C),
+        ansi(&d),
         format!(
             "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m \x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} wt\x1b[0m \x1b[38;5;172m{TREE} wt\x1b[0m  \x1b[36m{PROFILE} fast\x1b[0m  \x1b[2m✂ 23k\x1b[0m  \x1b[31moffline\x1b[0m"
         )
     );
-    let verbose = text(&d, V);
-    assert_eq!(verbose, format!("{LOGO}  {BRANCH} wt {TREE} wt ↑1   {PROFILE} fast\nz\u{28e}\u{183}o  trimmed 23k tok   offline"));
+    assert_eq!(d.ahead, Some(1));
+    let line = text(&d);
     for mode in ["local", "serve", "passthrough"] {
-        assert!(!verbose.contains(mode), "{verbose}");
+        assert!(!line.contains(mode), "{line}");
     }
     let cache = fx.cache();
     assert_eq!((cache["outcome"].as_str(), cache["retry_at"].as_u64()), (Some("offline"), Some(T + 30)));
@@ -1104,23 +1109,22 @@ fn h14_28_stale_dims_the_proxy_segments_only() {
     let wt = linked_ahead(fx.t.path());
     fx.trim();
     let vars = [GIT, ("ZYGO_WORK", "branch:main")];
-    let fresh = ansi(&fx.run_in(&wt, &vars, T), C);
+    let fresh = ansi(&fx.run_in(&wt, &vars, T));
 
     server.set(Reply::Json(500, "{}".into()));
     let d = fx.run_in(&wt, &vars, T + 60);
     assert_eq!((d.outcome, d.stale, server.hits()), (Outcome::Offline, false, 2));
-    assert_eq!(ansi(&d, C), fresh);
+    assert_eq!(ansi(&d), fresh);
 
     let d = fx.run_in(&wt, &vars, T + 100);
     assert_eq!((d.outcome, d.stale, server.hits()), (Outcome::Offline, true, 3));
     // H§6.4 example 3, with this fixture's branch and worktree.
     assert_eq!(
-        ansi(&d, C),
+        ansi(&d),
         format!(
-            "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m \x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} wt\x1b[0m \x1b[38;5;172m{TREE} wt\x1b[0m  \x1b[2m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  \x1b[2mctx 196k/1m ▰▱▱▱▱  ↑1.2m ↓48k  $3.41  {DB} 92%  ✂ 23k  stale\x1b[0m"
+            "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m \x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} wt\x1b[0m \x1b[38;5;172m{TREE} wt\x1b[0m  \x1b[2m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  \x1b[2m{CTX} 196k/1m ▰▱▱▱▱  ↑1.2m ↓48k  $3.41  {DB} 92%  ✂ 23k  stale\x1b[0m"
         )
     );
-    assert!(ansi(&d, V).contains(&format!("\x1b[36m↑1\x1b[0m   \x1b[2m{CPU} opus-4.7 · high\x1b[0m")), "{:?}", ansi(&d, V));
 }
 
 /// H§14 #28: a suspended team session shows `suspended` (SGR `33`) with the cached segments, never `offline` or
@@ -1134,7 +1138,7 @@ fn h14_28_suspended_session_keeps_the_cached_segments() {
     server.set(error_reply(401, "zygo_session_suspended"));
     let d = fx.run(&[], T + 31);
     assert_eq!((d.outcome, d.stale), (Outcome::Suspended, false));
-    let row = ansi(&d, C);
+    let row = ansi(&d);
     assert!(row.ends_with("\x1b[33msuspended\x1b[0m") && row.contains(&format!("\x1b[35m{CPU} opus-4.7\x1b[0m")), "{row:?}");
     let cache = fx.cache();
     assert_eq!((cache["outcome"].as_str(), cache["retry_at"].as_u64()), (Some("suspended"), Some(T + 61)));
@@ -1142,14 +1146,14 @@ fn h14_28_suspended_session_keeps_the_cached_segments() {
     // Older than 90 s: the cached segments are dim, and the marker stays `suspended`.
     let d = fx.run(&[], T + 131);
     assert_eq!((d.outcome, d.stale, server.hits()), (Outcome::Suspended, true, 3));
-    let row = ansi(&d, C);
+    let row = ansi(&d);
     assert!(row.ends_with("\x1b[33msuspended\x1b[0m") && row.contains(&format!("\x1b[2m{CPU} opus-4.7\x1b[0m")), "{row:?}");
     assert!(!row.contains("stale") && !row.contains("offline"), "{row:?}");
 
     // With no cached status data: the marker alone.
     let server = Server::start(error_reply(401, "zygo_session_suspended"));
     let fx = Fx::served(&server);
-    assert_eq!(text(&fx.run(&[], T), C), format!("{LOGO}  {PROFILE} fast  suspended"));
+    assert_eq!(text(&fx.run(&[], T)), format!("{LOGO}  {PROFILE} fast  suspended"));
 }
 
 /// H§14 #28: a session that is gone (`401` with `zygo_session_unknown` or `zygo_token_invalid`) with a cache
@@ -1163,17 +1167,17 @@ fn h14_28_ended_session_drops_the_cached_segments() {
         let fx = Fx::served(&server);
         fx.trim();
         let vars = [("ZYGO_WORK", "github:o/n#123")];
-        assert!(text(&fx.run(&vars, T), V).contains("opus-4.7"));
+        assert!(text(&fx.run(&vars, T)).contains("opus-4.7"));
         server.set(error_reply(401, code));
         let want = format!("{LOGO} \u{f408} #123  {PROFILE} fast  ✂ 23k  ended");
         for (n, now) in [T + 31, T + 32, T + 90, T + 150, T + 240, T + 330].into_iter().enumerate() {
             let d = fx.run(&vars, now);
             assert_eq!(d.outcome, Outcome::Ended, "{code} call {n}");
-            assert_eq!(text(&d, C), want, "{code} call {n}");
-            assert!(ansi(&d, C).ends_with("\x1b[31mended\x1b[0m"), "{code} call {n}");
-            let verbose = text(&d, V);
-            for part in ["opus", "ctx", "local", "$", "cache", "↑", "stale", "offline"] {
-                assert!(!verbose.contains(part), "{code} call {n}: {part} in {verbose}");
+            assert_eq!(text(&d), want, "{code} call {n}");
+            assert!(ansi(&d).ends_with("\x1b[31mended\x1b[0m"), "{code} call {n}");
+            let line = text(&d);
+            for part in ["opus", CTX, "local", "$", DB, "↑", "stale", "offline"] {
+                assert!(!line.contains(part), "{code} call {n}: {part} in {line}");
             }
             assert_eq!(server.hits(), 2, "{code} call {n} made a request");
         }
@@ -1198,9 +1202,8 @@ fn team_host_is_the_host_of_zygo_url() {
     let fx = Fx::served(&server);
     let d = fx.run(&[("ZYGO_URL", "https://127.0.0.1:8443/base")], T);
     assert_eq!(d.team_host.as_deref(), Some("127.0.0.1"));
-    assert!(text(&d, V).contains("fast   serve 127.0.0.1\n"), "{}", text(&d, V));
     let d = fx.run(&[("ZYGO_URL", "https://zygo.example.com/")], T);
-    assert!(text(&d, V).contains("fast   serve zygo.example.com\n"), "{}", text(&d, V));
+    assert_eq!(d.team_host.as_deref(), Some("zygo.example.com"));
     let cases: [&[(&str, &str)]; 3] = [&[], &[("ZYGO_URL", "")], &[("ZYGO_URL", "not a url")]];
     for vars in cases {
         assert_eq!(fx.run(vars, T).team_host, None);
@@ -1220,68 +1223,76 @@ fn profile_from_the_view_then_the_status() {
     std::fs::remove_file(fx.dir.join("view.json")).unwrap();
     let d = fx.run(&[], T);
     assert_eq!((d.profile.as_deref(), d.trimmed_bytes), (None, None));
-    assert!(text(&d, C).contains(&format!("{PROFILE} from-status  ")), "{}", text(&d, C));
+    assert!(text(&d).contains(&format!("{PROFILE} from-status  ")), "{}", text(&d));
     // A usage store that is missing gives no trimmed segment and creates nothing.
     let fx = Fx::new();
     assert_eq!(fx.run(&[], T).trimmed_bytes, None);
     assert!(!fx.paths().data_dir.exists());
 }
 
-// ---- style (AU1, H§8) ----
+// ---- two lines (status line design SL§6.2) ----
 
-/// AU1: the style is the `statusline` of `overrides.json`, else the `statusline_style` of `view.json`, else
-/// `compact`. A value other than `compact` or `verbose` is ignored at each layer.
-#[test]
-fn style_from_the_overrides_then_the_view_then_the_default() {
-    let view = |s: &str| SessionView { statusline_style: s.into(), ..Default::default() };
-    let over = |s: Option<&str>| Overrides { statusline: s.map(str::to_string), ..Default::default() };
-    assert_eq!(style(&over(None), None), C);
-    assert_eq!(style(&over(None), Some(&view("verbose"))), V);
-    assert_eq!(style(&over(Some("verbose")), Some(&view("compact"))), V);
-    assert_eq!(style(&over(Some("compact")), Some(&view("verbose"))), C);
-    assert_eq!(style(&over(Some("verbose")), None), V);
-    // `wide` in `overrides.json` is ignored: the style comes from `view.json`.
-    assert_eq!(style(&over(Some("wide")), Some(&view("verbose"))), V);
-    assert_eq!(style(&over(Some("wide")), Some(&view("compact"))), C);
-    assert_eq!(style(&over(Some("")), Some(&view("verbose"))), V);
-    assert_eq!(style(&over(Some("VERBOSE")), Some(&view("wide"))), C);
-    assert_eq!(style(&over(None), Some(&view(""))), C);
-
-    // Through the files of a session directory, as the hook reads them.
-    let fx = Fx::new();
-    let sd = SessionDir::new(fx.dir.clone());
-    std::fs::write(sd.overrides_json(), r#"{"statusline":"wide"}"#).unwrap();
-    view("verbose").save(&sd).unwrap();
-    assert_eq!(style(&Overrides::load(&sd), SessionView::load(&sd).ok().as_ref()), V);
-    std::fs::write(sd.overrides_json(), r#"{"statusline":"compact"}"#).unwrap();
-    assert_eq!(style(&Overrides::load(&sd), SessionView::load(&sd).ok().as_ref()), C);
-}
-
-/// H§14 #34, the HUD part: the repository file cannot set the style, so the launcher writes `compact` into
-/// `view.json`, and the session renders one row.
+/// H§14 #34, the HUD part: the view of a session renders one line when line 2 has no content.
 #[test]
 fn h14_34_view_with_the_default_style_renders_compact() {
     let fx = Fx::new();
     let sd = SessionDir::new(fx.dir.clone());
-    let view = SessionView::load(&sd).unwrap();
-    assert_eq!(view.statusline_style, "compact");
-    let chosen = style(&Overrides::load(&sd), Some(&view));
-    assert_eq!(chosen, C);
-    let row = text(&fx.run(&[], T), chosen);
+    SessionView::load(&sd).unwrap();
+    let row = text(&fx.run(&[], T));
     assert_eq!(row.lines().count(), 1, "{row}");
 }
 
-/// H§14 #35, the HUD part: `statusline_style = "verbose"` in `view.json` renders two rows.
+/// SL§6.2, SL§13 item 5: a `view.json` that holds the removed key `statusline_style` loads, and the key has no
+/// effect: one line.
 #[test]
-fn h14_35_view_with_the_verbose_style_renders_two_rows() {
+fn twoline_view_json_with_statusline_style_renders_one_line() {
     let fx = Fx::new();
     let sd = SessionDir::new(fx.dir.clone());
-    SessionView { session: "S1".into(), statusline_style: "verbose".into(), ..Default::default() }.save(&sd).unwrap();
-    let chosen = style(&Overrides::load(&sd), SessionView::load(&sd).ok().as_ref());
-    assert_eq!(chosen, V);
-    let rows = text(&fx.run(&[], T), chosen);
-    assert_eq!(rows.lines().count(), 2, "{rows}");
-    assert!(rows.starts_with(LOGO) && rows.contains("\nz\u{28e}\u{183}o"), "{rows}");
+    let mut raw: Value = serde_json::from_str(&std::fs::read_to_string(sd.view_json()).unwrap()).unwrap();
+    raw["statusline_style"] = json!("verbose");
+    std::fs::write(sd.view_json(), raw.to_string()).unwrap();
+    assert!(SessionView::load(&sd).is_ok());
+    let row = text(&fx.run(&[], T));
+    assert_eq!(row.lines().count(), 1, "{row}");
+    assert!(row.starts_with(LOGO), "{row}");
+}
+
+/// SL§6.2, D59 (c), (y): `collect` copies `ZYGO_TEST_LINE2` into `HudData.test_line2`.
+#[test]
+#[ignore = "timing: collect runs workers with wall-time caps"]
+fn twoline_collect_reads_zygo_test_line2() {
+    let fx = Fx::new();
+    assert_eq!(fx.run(&[("ZYGO_TEST_LINE2", "x")], T).test_line2.as_deref(), Some("x"));
+    assert_eq!(fx.run(&[("ZYGO_TEST_LINE2", "")], T).test_line2, None);
+    assert_eq!(fx.run(&[], T).test_line2, None);
+}
+
+// ---- premise SL-PS2 (status line design SL§11) ----
+
+/// SL-PS2, D67 (a): `ZYGO_TEST_LINE2_EVERY=n` gives the `ZYGO_TEST_LINE2` text only on each n-th run in one session
+/// directory; the count is the file `LINE2_RUNS_FILE` of that directory. A value that is not a whole number of 2 or
+/// more gives the text on each run and keeps no count; no text keeps no count.
+#[test]
+fn ps2_seam_gives_content_on_each_nth_run() {
+    let env = |every: &'static str| {
+        move |key: &str| {
+            [("ZYGO_TEST_LINE2", "plan x"), ("ZYGO_TEST_LINE2_EVERY", every)].into_iter().find(|(k, _)| *k == key).map(|(_, v)| OsString::from(v))
+        }
+    };
+    let fx = Fx::new();
+    let two: Vec<Option<String>> = (0..4).map(|_| line2_seam(&env("2"), &fx.dir)).collect();
+    assert_eq!(two, [None, Some("plan x".to_string()), None, Some("plan x".to_string())]);
+    assert_eq!(std::fs::read_to_string(fx.dir.join(LINE2_RUNS_FILE)).unwrap(), "4");
+    let fx3 = Fx::new();
+    let three: Vec<bool> = (0..6).map(|_| line2_seam(&env("3"), &fx3.dir).is_some()).collect();
+    assert_eq!(three, [false, false, true, false, false, true]);
+    for bad in ["1", "0", "x", ""] {
+        let fx = Fx::new();
+        assert_eq!(line2_seam(&env(bad), &fx.dir).as_deref(), Some("plan x"), "{bad}");
+        assert!(!fx.dir.join(LINE2_RUNS_FILE).exists(), "{bad}");
+    }
+    assert_eq!(line2_seam(&|_: &str| None, &fx.dir), None);
+    assert_eq!(std::fs::read_to_string(fx.dir.join(LINE2_RUNS_FILE)).unwrap(), "4");
 }
 
 // ---- the P-HUD-1 seams ----
@@ -1340,4 +1351,186 @@ fn hud_dump_seam_writes_the_stdin_keys_and_the_environment() {
             "TERM_PROGRAM": null, "COLUMNS": "90",
         })
     );
+}
+
+// ---- UP-3: segment 16 data (K§6.5.5, K§6.7; K§11 item 45) ----
+
+/// The compare of these tests, not of the crate: each text split at `.` into `u64` parts; `false` when either does
+/// not parse, else `latest > running`. `zygo-hooks` has no compare of its own: `collect` takes the caller's.
+fn newer(latest: &str, running: &str) -> bool {
+    let parts = |v: &str| v.split('.').map(str::parse::<u64>).collect::<Result<Vec<_>, _>>().ok();
+    match (parts(latest), parts(running)) {
+        (Some(l), Some(r)) => l > r,
+        _ => false,
+    }
+}
+
+/// The view of `Fx::new` with `zygo_version` `0.4.5`, and `<tmp>/cache/update.json` with `body` (none for `None`).
+fn update_fx(body: Option<&[u8]>) -> Fx {
+    let fx = Fx::new();
+    let sd = SessionDir::new(fx.dir.clone());
+    SessionView { session: "S1".into(), profile: Some("fast".into()), zygo_version: Some("0.4.5".into()), ..Default::default() }.save(&sd).unwrap();
+    write_update(&fx, body);
+    fx
+}
+
+fn write_update(fx: &Fx, body: Option<&[u8]>) {
+    if let Some(body) = body {
+        let cache = fx.paths().cache_dir;
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("update.json"), body).unwrap();
+    }
+}
+
+/// One `collect` of the plain directory with the compare `cmp`.
+fn collect_with(fx: &Fx, cmp: &dyn Fn(&str, &str) -> bool) -> HudData {
+    let env = |key: &str| (key == "ZYGO_TEST_NOW").then(|| OsString::from(T.to_string()));
+    let stdin = Box::new(Cursor::new(fx.stdin(&fx.plain).to_string().into_bytes()));
+    collect(stdin, &fx.dir, &fx.paths(), &env, Instant::now() + FAR, cmp)
+}
+
+/// A JSON object with `latest` `9.9.9`, padded with spaces to 5120 bytes.
+fn large_update() -> Vec<u8> {
+    let mut body = br#"{"latest":"9.9.9""#.to_vec();
+    body.resize(5119, b' ');
+    body.push(b'}');
+    body
+}
+
+#[test] // K§11 item 45: `latest` newer than the version of the view is pending
+fn update_segment_data_a_newer_latest_is_pending() {
+    let fx = update_fx(Some(br#"{"latest":"0.5.0"}"#));
+    let d = fx.run(&[], T);
+    assert_eq!(d.update.as_deref(), Some("0.5.0"));
+    assert!(text(&d).ends_with("  update 0.5.0"), "{}", text(&d));
+}
+
+#[test] // K§11 item 45: no segment for an equal, an older or a skipped version
+fn update_segment_data_equal_older_or_skipped_is_none() {
+    for body in [r#"{"latest":"0.4.5"}"#, r#"{"latest":"0.4.1"}"#, r#"{"latest":"0.5.0","skip":"0.5.0"}"#] {
+        let d = update_fx(Some(body.as_bytes())).run(&[], T);
+        assert_eq!(d.update, None, "{body}");
+        assert!(!text(&d).contains("update"), "{body}");
+    }
+}
+
+#[test] // K§11 item 45: no segment for a view with no version, nor without `update.json`
+fn update_segment_data_a_view_without_a_version_is_none() {
+    let fx = Fx::new();
+    write_update(&fx, Some(br#"{"latest":"9.9.9"}"#));
+    assert_eq!(fx.run(&[], T).update, None);
+    assert_eq!(update_fx(None).run(&[], T).update, None);
+}
+
+#[test] // K§11 item 45: no segment for a file of 5 KiB, text that is not JSON, or JSON that is not an object
+fn update_segment_data_a_large_or_not_json_file_is_none() {
+    let large = large_update();
+    assert_eq!(large.len(), 5120);
+    for body in [large.as_slice(), b"not json", br#"["latest","9.9.9"]"#] {
+        assert_eq!(update_fx(Some(body)).run(&[], T).update, None, "{}", String::from_utf8_lossy(&body[..20.min(body.len())]));
+    }
+}
+
+#[test] // the Acceptance: the compare comes from the caller; `zygo-hooks` has none of its own
+fn update_segment_data_the_compare_comes_from_the_caller() {
+    let fx = update_fx(Some(br#"{"latest":"0.4.5"}"#));
+    assert_eq!(collect_with(&fx, &|_, _| true).update.as_deref(), Some("0.4.5"));
+    let fx = update_fx(Some(br#"{"latest":"9.9.9"}"#));
+    assert_eq!(collect_with(&fx, &|_, _| false).update, None);
+    let calls = Mutex::new(Vec::new());
+    let record = |l: &str, r: &str| {
+        calls.lock().unwrap().push((l.to_string(), r.to_string()));
+        false
+    };
+    collect_with(&fx, &record);
+    assert_eq!(*calls.lock().unwrap(), vec![("9.9.9".to_string(), "0.4.5".to_string())]);
+}
+
+/// The case variable of `update_child`: `large` or `text`.
+const UPDATE_CASE: &str = "ZYGO_TEST_UPDATE_CASE";
+
+#[test] // K§11 item 45 "with no error output": the stderr of a process that reads a bad file is empty
+fn update_segment_data_writes_no_error_output() {
+    let exe = std::env::current_exe().unwrap();
+    for case in ["large", "text"] {
+        let out = Command::new(&exe)
+            .args(["--exact", "update_child", "--ignored", "--nocapture", "--test-threads=1"])
+            .env(UPDATE_CASE, case)
+            .output()
+            .unwrap();
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{case}: {stdout}{stderr}");
+        assert!(stdout.contains("update=None\n"), "{case}: {stdout}");
+        assert_eq!(stderr, "", "{case}");
+    }
+}
+
+/// The child of `update_segment_data_writes_no_error_output`: one `collect` of a bad `update.json`, then the marker.
+#[test]
+#[ignore = "a child process of update_segment_data_writes_no_error_output; it runs only with ZYGO_TEST_UPDATE_CASE"]
+fn update_child() {
+    let Some(case) = std::env::var_os(UPDATE_CASE) else { return };
+    let body = if case == "large" { large_update() } else { b"not json".to_vec() };
+    let d = update_fx(Some(&body)).run(&[], T);
+    println!("update={:?}", d.update);
+}
+
+// ---- UP-8: the client update notice of segment 16 (K§6.5.4, K§6.5.5; K§11 items 48, 49, 51) ----
+
+/// `Fx::new` with a view of the client version `running` (Claude Code) and the flag `announce`, and
+/// `<tmp>/cache/update-clients.json` with the Claude Code `latest` `2.2.0`.
+fn client_fx(running: &str, announce: bool) -> Fx {
+    let fx = Fx::new();
+    let view = SessionView { session: "S1".into(), agent_version: Some(running.into()), announce_client_updates: announce, ..Default::default() };
+    view.save(&SessionDir::new(fx.dir.clone())).unwrap();
+    let cache = fx.paths().cache_dir;
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("update-clients.json"), br#"{"claude-code":{"checked_at":1,"latest":"2.2.0"}}"#).unwrap();
+    fx
+}
+
+#[test] // K§11 item 48: flag on and a `latest` newer than the running client version: the notice with the pin
+fn client_update_data_flag_on_and_a_newer_latest_gives_the_notice() {
+    let d = client_fx("2.1.332", true).run(&[], T);
+    let want = ClientUpdate { client: "Claude Code".into(), latest: "2.2.0".into(), pinned: "2.1.332".into() };
+    assert_eq!(d.client_update, Some(want));
+    assert!(text(&d).ends_with("  Claude Code 2.2.0 available (zygo graded 2.1.332)"), "{}", text(&d));
+}
+
+#[test] // K§11 item 48: with the flag off (the default when the fact is true) nothing shows
+fn client_update_data_flag_off_gives_nothing() {
+    let d = client_fx("2.1.332", false).run(&[], T);
+    assert_eq!(d.client_update, None);
+    assert!(!text(&d).contains("available"), "{}", text(&d));
+}
+
+#[test] // an equal or a newer running version, or a view with no client version, gives nothing
+fn client_update_data_equal_newer_or_unknown_running_version_gives_nothing() {
+    for running in ["2.2.0", "2.3.0"] {
+        assert_eq!(client_fx(running, true).run(&[], T).client_update, None, "{running}");
+    }
+    let fx = client_fx("2.1.332", true);
+    let view = SessionView { session: "S1".into(), announce_client_updates: true, ..Default::default() };
+    view.save(&SessionDir::new(fx.dir.clone())).unwrap();
+    assert_eq!(fx.run(&[], T).client_update, None);
+}
+
+#[test] // K§11 items 49 and 51: a zygo update wins the segment; the ungraded version never shows on the HUD
+fn client_update_data_zygo_update_wins_and_no_ungraded_text() {
+    let fx = client_fx("2.1.400", true);
+    let view = SessionView {
+        session: "S1".into(),
+        zygo_version: Some("0.4.5".into()),
+        agent_version: Some("2.1.400".into()),
+        announce_client_updates: true,
+        ..Default::default()
+    };
+    view.save(&SessionDir::new(fx.dir.clone())).unwrap();
+    write_update(&fx, Some(br#"{"latest":"0.5.0"}"#));
+    let d = fx.run(&[], T);
+    assert_eq!(d.update.as_deref(), Some("0.5.0"));
+    assert!(d.client_update.is_some(), "{d:?}");
+    let line = text(&d);
+    assert!(line.ends_with("  update 0.5.0"), "{line}");
+    assert!(!line.contains("available") && !line.contains("ungraded") && !line.contains("2.1.400"), "{line}");
 }

@@ -1,0 +1,26 @@
+parent session.prompt
+parent event:session.execution.started
+parent session.context
+parent session.title
+parent event:session.renamed
+parent event:session.tool.called
+parent tool.execute.before subagent
+parent permission.evaluate
+child  session.prompt
+parent tool.execute.after subagent
+child  event:session.created
+parent event:session.tool.success
+child  session.context
+child  event:session.execution.started
+parent session.context
+child  event:session.tool.called
+child  tool.execute.before shell   <- the first tool call of the child
+child  permission.evaluate
+parent event:session.execution.succeeded
+child  tool.execute.after shell
+child  event:session.tool.success
+child  session.context
+child  event:session.execution.succeeded
+parent session.context
+parent event:session.execution.started
+parent event:session.execution.succeeded

@@ -14,13 +14,14 @@ use zygo_config::keys::default_store;
 use zygo_config::profile::{requested, select, valid_name, validate, Profile};
 use zygo_config::repo_def::{check_default, check_pinned, is_workspace_approved_in, short, GitRunner, Pin, PinnedUse, SystemGit, Use};
 use zygo_config::{load, LoadContext, Merged};
+use zygo_core::module::{Module, Toggle, ViewUse};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{LegendEntry, Member, ResumeNote, SessionView, ViewWorkspace, WorkItemView};
-use zygo_core::Agent;
-#[cfg(feature = "test-hooks")]
-use zygo_core::ClientSpec;
-use zygo_plugins::select::{known_plugins, selection};
+use zygo_core::update_state::{read_client, read_zygo, ClientResult, Zygo};
+use zygo_core::{Agent, ClientSpec};
+use zygo_plugins::select::{known_plugins, selection, PluginId, Selection};
+use zygo_plugins::snapshot::needs_approval;
 use zygo_plugins::sync::{sync_all_in, TOTAL};
 use zygo_proxy::client::{ClientError, SessionClient, WindowArg};
 use zygo_proxy::server::StartOpts;
@@ -41,8 +42,6 @@ use crate::{session_dir, signals};
 /// The bound of the repository lookup (§8.2 step 1), of `act-lite --version` (§10.5) and of the agent `--version`
 /// probe (spec §7 note 2026-11-19: as act-lite, §10.5).
 const BOUND: Duration = Duration::from_secs(2);
-/// The bound of the git calls of an enlistment that makes a workspace state (E AU2).
-const ENLIST_GIT_BOUND: Duration = Duration::from_secs(5);
 
 pub struct Launcher;
 
@@ -89,6 +88,16 @@ impl Drop for Handling<'_> {
 /// finding 3).
 pub type SessionCallback = Box<dyn FnOnce(&SessionDir, &str, &Path, Option<&Member>, &Env) -> anyhow::Result<()> + Send>;
 
+/// The approval question of an interactive launch (plugin sources design PS§6.11, PS-D20 (f)): called once, after the
+/// plugin sync and before the delivery, with no store lock held, with the ids that the gate holds back for approval
+/// (in id order) and the selection of the launch. It gives the lines that the launch prints.
+pub type ApprovalCallback = Box<dyn Fn(&[PluginId], &Selection) -> Vec<String> + Send>;
+
+/// A stop signal is recorded (§8.2 step 2 note 2026-11-19): the launch ends at its next check.
+pub fn stop_recorded() -> bool {
+    signals::stopped().is_some()
+}
+
 /// The error a session callback returns to make the launch a v1 launch (workspaces design AU34, W§8.4): the launcher
 /// logs it as any callback error, then sets `member` and `resume_note` to none before it builds the view, the settings
 /// and the agent environment.
@@ -119,7 +128,7 @@ impl std::error::Error for StopLaunch {}
 
 /// The agent session that the launcher starts or resumes (W§8.3, AU3). The launcher puts the adapter's
 /// `preassign_args` or `resume_args` before the user's arguments, so before any `--`; for OpenCode, right after a
-/// `run` subcommand.
+/// `run` or a `mini` subcommand (OpenCode 2 design V§6.3.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentSession {
     /// A fresh session with this id (`AgentAdapter::preassign_args`).
@@ -147,6 +156,9 @@ pub struct LaunchOpts {
     pub enlist: bool,
     /// The `--name` of a launch with `enlist` (E AU5): the name of the direct member, or the launch stops.
     pub enlist_name: Option<String>,
+    /// The checkout of a launch with `enlist`, as the direct start found it with one git lookup (E§5.1 step 3): the
+    /// launch enlists only when it is set, and makes no git call of its own for it.
+    pub enlist_at: Option<zygo_workspace::enlist::Found>,
     /// The inputs of the resume note; written to the session view only with `member` (AU72).
     pub resume_note: Option<ResumeNote>,
     /// `Some`: the launcher adds the session arguments of the adapter for it (W§8.3, AU3).
@@ -167,6 +179,9 @@ pub struct LaunchOpts {
     /// the profile (`profile_warning`, serve mode); never set by a pinned launch. The member callback reads it before
     /// its start write.
     pub definition_out: Option<Arc<Mutex<Option<Pin>>>>,
+    /// PS§6.11: `Some` for an interactive launch: the launcher calls it when a selected plugin needs approval. `None`:
+    /// the launcher makes no call.
+    pub approve: Option<ApprovalCallback>,
     /// `Some`: the built-in layer is this table (`load_with_builtin`).
     #[cfg(feature = "test-hooks")]
     pub builtin: Option<toml::Table>,
@@ -188,6 +203,12 @@ pub struct LaunchOpts {
     /// `Some`: the descriptor that the release gate (K§6.2.7) reads in place of the adapter's.
     #[cfg(feature = "test-hooks")]
     pub gate_spec: Option<ClientSpec>,
+    /// The one version compare of the crate `zygo` (`zygo::cmd::update::newer`, K§6.5.3), for the exit line of a zygo
+    /// update (K§6.5.5, D52 (e)). `None`: no exit line.
+    pub newer: Option<fn(&str, &str) -> bool>,
+    /// With `stderr` set: `Some(true)` makes the launch lines a terminal for the exit line (D52 (f)); `None` is `false`.
+    #[cfg(feature = "test-hooks")]
+    pub stderr_tty: Option<bool>,
 }
 
 impl LaunchOpts {
@@ -205,12 +226,14 @@ impl LaunchOpts {
             member: None,
             enlist: false,
             enlist_name: None,
+            enlist_at: None,
             resume_note: None,
             agent_session: None,
             on_session: None,
             definition: None,
             definition_root: None,
             definition_out: None,
+            approve: None,
             #[cfg(feature = "test-hooks")]
             builtin: None,
             #[cfg(feature = "test-hooks")]
@@ -225,6 +248,9 @@ impl LaunchOpts {
             definition_git: None,
             #[cfg(feature = "test-hooks")]
             gate_spec: None,
+            newer: None,
+            #[cfg(feature = "test-hooks")]
+            stderr_tty: None,
         }
     }
 }
@@ -359,8 +385,8 @@ impl Launcher {
         };
         let probe_env = adapter.env_rows(&opts.env, &cfg, &[]).0;
         let agent_version = agent_version(&program, &probe_env, &opts.cwd);
-        // A version at or past the client's first unsupported version stops the launch before any session file is
-        // written; an unknown version or one below the minimum starts as before.
+        // A version below the client's `refuse_below`, or at or past its first unsupported version, stops the launch
+        // before any session file is written; an unknown version or one below the minimum starts as before.
         if let Some(line) = version_refusal(adapter.agent().spec(), &agent_version) {
             out.line(&line);
             return 1;
@@ -582,10 +608,17 @@ impl Launcher {
                 opts.agent_session = None;
             }
         }
-        // Automatic enlistment (E AU1): a launch in a git repository that is not the member of a pane joins the
-        // workspace of that repository as a direct member (`zygo_workspace::enlist`), so it has the marker, a name and
-        // a mailbox. A launch never fails because of it (E AU11): a failure prints one line and the launch goes on
-        // with no membership. Only a `--name` asks for a named member or nothing (M§6).
+        // D-h: before the enlistment, so each return after the member write passes its end write.
+        if let Some(t) = &team
+            && let Err(e) = write_team(&sd.root, t)
+        {
+            out.line(&format!("zygo: cannot write the team config: {e}"));
+            return signals::or_stopped(1);
+        }
+        // Automatic enlistment (E AU1, E§5.4): a launch that is not the member of a pane joins the workspace of the
+        // checkout that its direct start found (`enlist_at`, E§5.1 step 3) as a direct member (`zygo_workspace::enlist`),
+        // so it has the marker, a name and a mailbox. A launch never fails because of it (E AU11): a failure prints the
+        // line of E§8 and the launch goes on with no membership. Only a `--name` asks for a named member or nothing (M§6).
         let mut enlisted = None;
         if cfg!(unix) && opts.enlist && opts.member.is_none() {
             let named = opts.enlist_name.is_some();
@@ -593,27 +626,33 @@ impl Launcher {
             let mail_keep = zygo_config::parse_duration(&cfg.config.mail.keep)
                 .or_else(|| zygo_config::parse_duration(&zygo_config::MailConfig::default().keep))
                 .unwrap_or(Duration::from_secs(30 * 86_400));
-            let joined = match (&top, &common_dir) {
-                (Some(t), Some(cd)) => Some(zygo_workspace::enlist::join(
-                    &opts.paths,
-                    t,
-                    cd,
-                    &grant.session,
-                    adapter.agent(),
-                    opts.enlist_name.as_deref(),
-                    ENLIST_GIT_BOUND,
-                    mail_keep,
-                )),
-                _ if named => {
+            let joined = match &opts.enlist_at {
+                Some(found) => {
+                    let start = enlist_start(adapter.agent(), &opts, &probe_env, &program);
+                    Some(zygo_workspace::enlist::join_at(
+                        &opts.paths,
+                        found,
+                        &grant.session,
+                        &start,
+                        opts.enlist_name.as_deref(),
+                        mail_keep,
+                        zygo_workspace::enlist::WAIT,
+                    ))
+                }
+                None if named => {
                     out.line(zygo_workspace::enlist::NAME_NEEDS_REPO);
                     return signals::or_stopped(1);
                 }
                 // E AU15: no git repository, no workspace.
-                _ => None,
+                None => None,
             };
             match joined {
                 None => {}
                 Some(Ok(e)) => {
+                    // E§7.2: a state that this launch made, whose name has a `sync` key in user config.
+                    if e.created && cfg.config.mail.workspace.get(&e.ws_name).is_some_and(|w| w.sync.is_some()) {
+                        out.line(&format!("zygo: mail sync of {} starts after you run zygo mail sync here one time", zygo_core::esc(&e.ws_name)));
+                    }
                     opts.member =
                         Some(Member { ws_id: e.ws_id.clone(), pane: e.key.clone(), name: e.name.clone(), direct: true, ..Default::default() });
                     enlisted = Some(e);
@@ -632,12 +671,6 @@ impl Launcher {
                 }
             }
         }
-        if let Some(t) = &team
-            && let Err(e) = write_team(&sd.root, t)
-        {
-            out.line(&format!("zygo: cannot write the team config: {e}"));
-            return signals::or_stopped(1);
-        }
         if let Some(e) = store_err {
             sd.append_log(&format!("act-lite store: {e}"));
         }
@@ -645,16 +678,42 @@ impl Launcher {
             sd.append_log(&zygo_plugins::check::esc(n));
         }
         let session = grant.session.clone();
+        // D91 (f): what the client exit line needs, taken before `cfg` and `agent_version` move into the session.
+        let client = ClientExit {
+            spec: adapter.agent().spec(),
+            announce: zygo_config::announce_client_updates(&cfg.config, adapter.agent().spec()),
+            running: known_version(&agent_version),
+        };
         let s = Session { opts: &opts, out: &out, cfg, profile, program, agent_version, repo, work, search, proxy_url: url, grant, sd, top };
         let code = s.run(adapter, marks);
-        // The end of a direct member (E§5.5): its record and its maildir go when it has no unread mail; else the
-        // record stays `ended`. A launcher that is killed leaves the record; the next enlistment sweeps it (E§5.6).
-        if let Some(e) = &enlisted
-            && let Err(why) = zygo_workspace::enlist::leave(&opts.paths, e, &session)
-        {
-            out.line(&format!("zygo: could not save the exit record of session {}: {}", e.key, zygo_plugins::check::esc(&format!("{why:#}"))));
+        // The end of a direct member (E§5.5): after a spawn, its record and its maildir go when it has no unread mail,
+        // else the record stays `ended`; with no spawn, the record that the start took over comes back. A launcher that
+        // is killed leaves the record; the next enlistment sweeps it (E§5.6).
+        if let Some(e) = &enlisted {
+            let end = if marks.spawned.get() {
+                zygo_workspace::enlist::leave(&opts.paths, e, &session)
+            } else {
+                zygo_workspace::enlist::undo(&opts.paths, e)
+            };
+            if let Err(why) = end {
+                out.line(&format!("zygo: could not save the exit record of session {}: {}", e.key, zygo_plugins::check::esc(&format!("{why:#}"))));
+            }
         }
         drop(guard);
+        // K§6.5.5, D52 (d): the exit line comes after `finish` (the caller can print its own lines after it); the state
+        // is read at exit, and only when the gate is open. The signal handling is still installed here (`_signals`
+        // drops at the end), so `received` is read from it directly.
+        let (spawned, received) = (marks.spawned.get(), signals::received());
+        let tty = stderr_is_tty(&opts);
+        let state = || read_zygo(&opts.paths.cache_dir);
+        if let Some(l) = exit_notice(tty, spawned, received, state, env!("CARGO_PKG_VERSION"), opts.newer) {
+            out.line(&l);
+        }
+        // D91 (f): the client exit line after the zygo line, with the same gate, the flag on and a client version.
+        let client_state = || read_client(&opts.paths.cache_dir, client.spec.id);
+        if let Some(l) = exit_client_notice(tty, spawned, received, client_state, &client, opts.newer) {
+            out.line(&l);
+        }
         code
     }
 }
@@ -682,6 +741,19 @@ impl Session<'_> {
             return 128 + s;
         }
         let sel = selection(&self.cfg, self.profile.as_ref());
+        // PS§6.11: the question of an interactive launch, with no store lock held; a stop recorded at its return ends
+        // the launch. The wait has no time limit: the delivery deadline starts after it.
+        if let Some(ask) = &opts.approve {
+            let ids = needs_approval(paths, &sel, Instant::now() + TOTAL);
+            if !ids.is_empty() {
+                for l in ask(&ids, &sel) {
+                    out.line(&l);
+                }
+                if let Some(s) = signals::stopped() {
+                    return 128 + s;
+                }
+            }
+        }
         let deadline = Instant::now() + TOTAL;
         let search = self.search.as_deref();
         let delivery = adapter.deliver_plugins(&PluginRequest { paths, session_dir: &sd, selection: &sel, search, deadline });
@@ -689,7 +761,10 @@ impl Session<'_> {
             out.line(l);
         }
         let navigation = delivery.navigation;
-        if navigation && let Ok(p) = which::which_in("act-lite", self.search.as_ref(), &opts.cwd) {
+        // The act-lite version check runs only when act-lite is the navigation plugin (navigation plugin choice design NP-D9).
+        if delivery.navigation_plugin == Some("act-lite")
+            && let Ok(p) = which::which_in("act-lite", self.search.as_ref(), &opts.cwd)
+        {
             let env = adapter.env_rows(&opts.env, &self.cfg, &[]).0;
             let compiled = compiled_act_lite();
             if let Some(v) = version_within_bound(&p, &env, &opts.cwd)
@@ -719,10 +794,15 @@ impl Session<'_> {
         // A user `--settings` does not change the member (AU59): its settings are merged into zygo's file (§8.5 Flags).
         // The member is none after a `NotMember` callback (AU34).
         let member = opts.member.clone();
-        // The base stays although every field is named today: a later field then needs no change here
-        // until the launcher sets it (statusline HUD design H§17 note 1).
-        #[allow(clippy::needless_update)]
-        let view = SessionView {
+        // The `statusline` object of the view holds only the valid keys of `[statusline]`; each key with a bad value
+        // gives one line and the launch continues (status line design SL§6.5, SL-D6 rule 2).
+        let (statusline, faults) = c.statusline.settings();
+        for f in &faults {
+            out.line(&format!("zygo: [statusline] {} ignored: {}", f.key, f.reason));
+        }
+        // The base gives the module toggle copies, which the loop below sets from the registry (FM§6.3), and a later
+        // field until the launcher sets it (statusline HUD design H§17 note 1).
+        let mut view = SessionView {
             session: self.grant.session.clone(),
             agent: adapter.agent(),
             main_role: c.main_role.clone(),
@@ -734,22 +814,31 @@ impl Session<'_> {
             work_item: self.work.as_ref().map(|w| WorkItemView { unit: w.unit(), title: w.title.clone() }),
             legend,
             disabled_roles: self.profile.as_ref().map(|p| p.disabled.clone()).unwrap_or_default(),
-            work_units: c.features.work_units,
-            results: c.features.results,
-            compact_tool: c.features.compact_tool,
-            mail: c.features.mail,
             navigation,
+            navigation_plugin: delivery.navigation_plugin.map(String::from),
             trim_threshold_bytes: c.results.trim_threshold_bytes,
             head_lines: c.results.head_lines,
             tail_lines: c.results.tail_lines,
             shape: c.results.shape,
-            statusline_style: c.statusline.style.clone(),
             lead_edit_lines: c.limits.lead_edit_lines,
             lead_edit_files: c.limits.lead_edit_files,
             workspace: member.clone().map(|member| ViewWorkspace { member, resume_note: opts.resume_note.clone(), ..Default::default() }),
             repo_root: self.top.as_deref().and_then(Path::to_str).map(String::from),
+            zygo_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            agent_version: known_version(&self.agent_version),
+            announce_client_updates: zygo_config::announce_client_updates(c, adapter.agent().spec()),
+            statusline: (!statusline.is_empty()).then(|| statusline.to_value()),
             ..Default::default()
         };
+        // The view holds a copy of each module toggle whose `view` is not `No` (FM§6.3).
+        for m in Module::ALL {
+            if let Toggle::Key(k) = m.spec().toggle
+                && k.view != ViewUse::No
+                && let Some(on) = c.features.toggle(k.key)
+            {
+                view.set_toggle(k.key, on);
+            }
+        }
         if let Err(e) = view.save(sd) {
             out.line(&format!("zygo: cannot write the session view: {e}"));
             return signals::or_stopped(1);
@@ -868,8 +957,8 @@ pub fn resume_argv(adapter: &dyn AgentAdapter, args: &[String], id: &str) -> (Ve
 
 /// Inserts the agent session arguments `extra` into `args` (W§8.3, AU3) and gives the range of the inserted tokens.
 /// They go at the client's insertion point (`zygo_workspace::args::session_args_at`): right after the descriptor's
-/// subcommand (`run` for OpenCode) when it is the subcommand of `args`, by the walk that `events_off` uses (FIX-24 diff
-/// review round 3, finding 5); else before the user's arguments, so before any `--`.
+/// subcommands (`run` or `mini` for OpenCode, V§6.3.4) when one is the subcommand of `args`, by the client's subcommand
+/// rule (FIX-24 diff review round 3, finding 5); else before the user's arguments, so before any `--`.
 fn insert_session_args(agent: Agent, args: &mut Vec<String>, extra: Vec<String>) -> std::ops::Range<usize> {
     let at = zygo_workspace::args::session_args_at(agent, args);
     let n = extra.len();
@@ -953,6 +1042,31 @@ fn heartbeat_every(#[allow(unused_variables)] opts: &LaunchOpts) -> Duration {
         return d;
     }
     HEARTBEAT_EVERY
+}
+
+/// What the record of a direct member holds from this start (E§5.5): the kind; `events_off` from the arguments as
+/// typed (W§7.2) or from the client's bare-mode variable in `env`, the environment that the agent gets
+/// (`ClientSpec::bare_env`, as the member wrapper reads it); the effective config dir (the non-empty value of the
+/// client's config-folder variable, joined to `cwd` when relative); the resolved program; and the arguments, of which
+/// only the own session argument is read.
+fn enlist_start(kind: Agent, opts: &LaunchOpts, env: &Env, program: &Path) -> zygo_workspace::enlist::JoinStart {
+    let spec = kind.spec();
+    let bare_env = spec.bare_env.is_some_and(|b| (b.is_on)(env.get(b.name).and_then(|v| v.to_str())));
+    let config_dir = spec.config_dir_env.and_then(|n| opts.env.get(n)).filter(|v| !v.is_empty()).map(|v| {
+        let p = PathBuf::from(v);
+        if p.is_absolute() {
+            p
+        } else {
+            opts.cwd.join(p)
+        }
+    });
+    zygo_workspace::enlist::JoinStart {
+        kind,
+        events_off: zygo_workspace::args::events_off(kind, &opts.args) || bare_env,
+        config_dir,
+        program: Some(program.to_path_buf()),
+        args: opts.args.clone(),
+    }
 }
 
 /// The checkout's top level and git common dir (§8.2 step 1); the test hook `top` gives no common dir.
@@ -1110,15 +1224,18 @@ fn probe(program: &Path, env: &Env, cwd: &Path) -> Command {
     c
 }
 
-/// The refusal line for a detected client version at or past `spec.max_version`; `None` for any other version, an
-/// empty (unknown) one included.
+/// The refusal line for a detected client version below `spec.refuse_below` (OpenCode 2 design V§6.5) or at or past
+/// `spec.max_version`; `None` for any other version, an empty (unknown) one included.
 fn version_refusal(spec: &zygo_core::ClientSpec, detected: &str) -> Option<String> {
     let v = semver::Version::parse(detected).ok()?;
+    let name = spec.name;
+    if zygo_config::builtin::below_refusal(spec, &v) {
+        return Some(format!("zygo: {name} {v} is not supported; zygo supports {name} {} or later", spec.min_version));
+    }
     if !zygo_config::builtin::past_max_version(spec, &v) {
         return None;
     }
     let max = zygo_config::builtin::max_client_version(spec)?;
-    let name = spec.name;
     Some(format!(
         "zygo: {name} {v} is not supported; zygo supports {name} {} up to but not including {max}; {name} {} support is planned",
         spec.min_version, max.major
@@ -1128,6 +1245,11 @@ fn version_refusal(spec: &zygo_core::ClientSpec, detected: &str) -> Option<Strin
 /// `<program> --version` (§7.2 `agent_version`) within `BOUND`; `""` when no version is printed.
 fn agent_version(program: &Path, env: &Env, cwd: &Path) -> String {
     version_within_bound(program, env, cwd).unwrap_or_default()
+}
+
+/// The client version for `view.json` (K§6.6): `None` for the `""` of a probe that gave no version.
+fn known_version(v: &str) -> Option<String> {
+    (!v.is_empty()).then(|| v.to_string())
 }
 
 /// `<program> --version` within `BOUND` (§10.5): the first stdout line, read until its end, EOF or the bound. Then the
@@ -1161,6 +1283,73 @@ fn version_within_bound(program: &Path, env: &Env, cwd: &Path) -> Option<String>
     first_version(&line?)
 }
 
+/// The launcher exit line of a zygo update (K§6.5.5): `latest` when `newer(latest, running)` and it is not skipped;
+/// each value through `esc`.
+pub fn exit_update_line(state: &Zygo, running: &str, newer: &dyn Fn(&str, &str) -> bool) -> Option<String> {
+    let new = state.pending(running, newer)?;
+    Some(format!("zygo {} is available (you have {}); run zygo update", zygo_core::esc(new), zygo_core::esc(running)))
+}
+
+/// The gate of the exit line (D52 (d)): only after a spawn, on a terminal, with a compare, and when the launcher did not
+/// receive SIGTERM or SIGHUP (no terminal is left to read it). `state` reads the update state; it is called only when
+/// each other condition holds, so a launch that prints no line reads no file.
+fn exit_notice(
+    tty: bool,
+    spawned: bool,
+    received: bool,
+    state: impl FnOnce() -> Zygo,
+    running: &str,
+    newer: Option<fn(&str, &str) -> bool>,
+) -> Option<String> {
+    let newer = newer?;
+    if !tty || !spawned || received {
+        return None;
+    }
+    exit_update_line(&state(), running, &newer)
+}
+
+/// The launcher exit line of a client update (K§6.5.5, D91): `<client> <new> is available (zygo graded <pinned>)`
+/// when the client has a release source and `newer(latest, running)`; each value through `esc`.
+pub fn exit_client_line(spec: &ClientSpec, state: &ClientResult, running: &str, newer: &dyn Fn(&str, &str) -> bool) -> Option<String> {
+    spec.release_source?;
+    let new = state.pending(running, newer)?;
+    Some(format!("{} {} is available (zygo graded {})", zygo_core::esc(spec.name), zygo_core::esc(new), zygo_core::esc(spec.min_version)))
+}
+
+/// What the client exit line needs of the launch (D91): the descriptor, the flag and the running client version.
+#[derive(Clone)]
+struct ClientExit {
+    spec: &'static ClientSpec,
+    announce: bool,
+    running: Option<String>,
+}
+
+/// The gate of the client exit line: the gate of [`exit_notice`], the flag on and a client version. `state` is
+/// called only when the gate is open.
+fn exit_client_notice(
+    tty: bool,
+    spawned: bool,
+    received: bool,
+    state: impl FnOnce() -> ClientResult,
+    client: &ClientExit,
+    newer: Option<fn(&str, &str) -> bool>,
+) -> Option<String> {
+    let (newer, running) = (newer?, client.running.as_deref()?);
+    if !tty || !spawned || received || !client.announce {
+        return None;
+    }
+    exit_client_line(client.spec, &state(), running, &newer)
+}
+
+/// The launch lines go to a terminal (D52 (f)): the test buffer is one only when `stderr_tty` says so.
+fn stderr_is_tty(#[allow(unused_variables)] opts: &LaunchOpts) -> bool {
+    #[cfg(feature = "test-hooks")]
+    if opts.stderr.is_some() {
+        return opts.stderr_tty.unwrap_or(false);
+    }
+    std::io::IsTerminal::is_terminal(&std::io::stderr())
+}
+
 /// The `act_lite` version of the compiled language list, without the leading `v` (§10.5).
 fn compiled_act_lite() -> String {
     let v: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/act-lite/languages.json")).expect("the act-lite fixture is JSON");
@@ -1169,45 +1358,125 @@ fn compiled_act_lite() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{unreachable_line, version_refusal};
+    use super::{known_version, unreachable_line, version_refusal};
     use zygo_core::Agent;
 
-    const REFUSED_243: &str = "zygo: OpenCode 2.4.3 is not supported; zygo supports OpenCode 1.18.16 up to but not \
-                               including 2.0.0; OpenCode 2 support is planned";
-
-    #[test]
-    fn opencode_versions_in_range_start() {
-        let spec = "opencode".parse::<Agent>().unwrap().spec();
-        assert_eq!(version_refusal(spec, "1.19.6"), None);
-        assert_eq!(version_refusal(spec, "1.18.16"), None);
-        assert_eq!(version_refusal(spec, "1.99.99"), None);
+    #[test] // UP-4, D52 (d) to (f): the gate of the exit line
+    fn exit_update_line_only_on_a_tty_after_a_spawn() {
+        use super::exit_notice;
+        use zygo_core::update_state::Zygo;
+        let pending = Zygo { checked_at: Some(1), latest: Some("9.9.9".into()), skip: None };
+        let yes: Option<fn(&str, &str) -> bool> = Some(|_, _| true);
+        let line = "zygo 9.9.9 is available (you have 1.0.0); run zygo update";
+        let state = || pending.clone();
+        assert_eq!(exit_notice(true, true, false, state, "1.0.0", yes).as_deref(), Some(line), "tty, spawned");
+        assert_eq!(exit_notice(false, true, false, state, "1.0.0", yes), None, "not a tty");
+        assert_eq!(exit_notice(true, false, false, state, "1.0.0", yes), None, "no spawn");
+        assert_eq!(exit_notice(true, true, true, state, "1.0.0", yes), None, "SIGTERM or SIGHUP received");
+        assert_eq!(exit_notice(true, true, false, state, "1.0.0", None), None, "no compare");
+        assert_eq!(exit_notice(true, true, false, Zygo::default, "1.0.0", yes), None, "nothing pending");
     }
 
-    #[test]
-    fn opencode_2_is_refused() {
+    #[test] // UP-4 review M1: a closed gate reads no update state (a FIFO at `update.json` would block the exit)
+    fn exit_update_line_state_not_read_when_the_gate_is_closed() {
+        use super::exit_notice;
+        use std::cell::Cell;
+        use zygo_core::update_state::Zygo;
+        let yes: Option<fn(&str, &str) -> bool> = Some(|_, _| true);
+        let reads = Cell::new(0);
+        let state = || {
+            reads.set(reads.get() + 1);
+            Zygo { checked_at: Some(1), latest: Some("9.9.9".into()), skip: None }
+        };
+        for (tty, spawned, received, newer, why) in [
+            (false, true, false, yes, "not a tty"),
+            (true, false, false, yes, "no spawn"),
+            (true, true, true, yes, "SIGTERM or SIGHUP received"),
+            (true, true, false, None, "no compare"),
+        ] {
+            assert_eq!(exit_notice(tty, spawned, received, state, "1.0.0", newer), None, "{why}");
+            assert_eq!(reads.get(), 0, "{why}: the state was read");
+        }
+        assert!(exit_notice(true, true, false, state, "1.0.0", yes).is_some(), "an open gate");
+        assert_eq!(reads.get(), 1, "an open gate reads the state once");
+    }
+
+    #[test] // UP-8, D91: the gate of the client exit line: a TTY, a spawn, no SIGTERM or SIGHUP, a compare, the flag on and a client version
+    fn exit_client_line_only_with_the_flag_on_a_tty_after_a_spawn() {
+        use super::{exit_client_notice, ClientExit};
+        use std::cell::Cell;
+        use zygo_core::update_state::ClientResult;
+        let yes: Option<fn(&str, &str) -> bool> = Some(|_, _| true);
+        let on = ClientExit { spec: Agent::DEFAULT.spec(), announce: true, running: Some("2.1.332".into()) };
+        let off = ClientExit { announce: false, ..on.clone() };
+        let unknown = ClientExit { running: None, ..on.clone() };
+        let reads = Cell::new(0);
+        let state = || {
+            reads.set(reads.get() + 1);
+            ClientResult { checked_at: Some(1), latest: Some("2.2.0".into()) }
+        };
+        let line = "Claude Code 2.2.0 is available (zygo graded 2.1.332)";
+        assert_eq!(exit_client_notice(true, true, false, state, &on, yes).as_deref(), Some(line), "open");
+        assert_eq!(reads.get(), 1, "an open gate reads the state once");
+        for (tty, spawned, received, client, newer, why) in [
+            (false, true, false, &on, yes, "not a tty"),
+            (true, false, false, &on, yes, "no spawn"),
+            (true, true, true, &on, yes, "SIGTERM or SIGHUP received"),
+            (true, true, false, &on, None, "no compare"),
+            (true, true, false, &off, yes, "flag off"),
+            (true, true, false, &unknown, yes, "no client version"),
+        ] {
+            assert_eq!(exit_client_notice(tty, spawned, received, state, client, newer), None, "{why}");
+        }
+        assert_eq!(reads.get(), 1, "a closed gate reads no state");
+    }
+
+    #[test] // OC-9, V§6.5 bullets 1 and 3: 2.0.0 and later start, also below the minimum 2.4.3
+    fn oc2_version_2_x_starts() {
         let spec = "opencode".parse::<Agent>().unwrap().spec();
-        assert_eq!(
-            version_refusal(spec, "2.0.0").as_deref(),
-            Some(
-                "zygo: OpenCode 2.0.0 is not supported; zygo supports OpenCode 1.18.16 up to but not including 2.0.0; OpenCode 2 support is planned"
-            )
-        );
-        assert_eq!(version_refusal(spec, "2.4.3").as_deref(), Some(REFUSED_243));
-        assert!(version_refusal(spec, "2.0.0-beta.1").is_some());
+        for v in ["2.0.0", "2.1.0", "2.4.3", "3.0.0"] {
+            assert_eq!(version_refusal(spec, v), None, "{v}");
+        }
+    }
+
+    #[test] // OC-9, V§6.5 bullet 2: below `refuse_below`, a prerelease of 2.0.0 included
+    fn oc2_version_1_x_is_refused() {
+        let spec = "opencode".parse::<Agent>().unwrap().spec();
+        for v in ["1.19.6", "1.18.16", "1.0.0", "2.0.0-beta.1"] {
+            let want = format!("zygo: OpenCode {v} is not supported; zygo supports OpenCode 2.4.3 or later");
+            assert_eq!(version_refusal(spec, v), Some(want), "{v}");
+        }
     }
 
     #[test]
     fn below_minimum_and_unknown_versions_are_unchanged() {
         let spec = "opencode".parse::<Agent>().unwrap().spec();
-        assert_eq!(version_refusal(spec, "1.0.0"), None);
         assert_eq!(version_refusal(spec, ""), None);
         let claude = "claude-code".parse::<Agent>().unwrap().spec();
+        assert_eq!(version_refusal(claude, "1.0.0"), None);
         assert_eq!(version_refusal(claude, "99.0.0"), None);
+    }
+
+    #[test] // OC-9: the `max_version` refusal stays for a client that sets one (no client does today; R3 option A)
+    fn version_at_or_past_max_version_is_refused() {
+        let spec = zygo_core::ClientSpec { max_version: Some("3.0.0"), ..Agent::DEFAULT.spec().clone() };
+        let want = format!(
+            "zygo: Claude Code 3.0.0 is not supported; zygo supports Claude Code {} up to but not including 3.0.0; Claude Code 3 support is planned",
+            spec.min_version
+        );
+        assert_eq!(version_refusal(&spec, "3.0.0"), Some(want));
+        assert_eq!(version_refusal(&spec, "2.9.9"), None);
     }
 
     #[test]
     fn unreachable_text_is_escaped() {
         // N70: launcher.rs:164, :267
         assert_eq!(unreachable_line("name one\ntwo\u{1b}[31m"), "zygo: server unreachable: name one\\ntwo\\u{1b}[31m");
+    }
+
+    #[test]
+    fn view_versions_an_empty_probe_is_none_and_a_version_is_kept() {
+        assert_eq!(known_version(""), None);
+        assert_eq!(known_version("2.1.328").as_deref(), Some("2.1.328"));
     }
 }

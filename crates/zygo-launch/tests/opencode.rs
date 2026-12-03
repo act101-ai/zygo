@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use zygo_config::schema::CustomRole;
 use zygo_config::{load_with_builtin, LoadContext};
 use zygo_core::hook::{HookInput, HookOutput};
+use zygo_core::module::tools::{PLAN_STATUS, SERVER};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
@@ -71,19 +72,11 @@ fn before(tool: &str, args: Value) -> Value {
     json!({"input": {"tool": tool, "sessionID": "s", "callID": "c"}, "output": {"args": args}, "cwd": "/r"})
 }
 
-#[test]
-fn normalize_before_bash_fixture() {
-    let got = normalize(fixture("plugin-hooks/tool.execute.before-bash.json"));
-    let want =
-        json!({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo tracer-oc-bash-original","description":"echo"}});
-    assert_eq!(got, want);
-}
-
-#[test]
-fn normalize_after_bash_fixture() {
-    let got = normalize(fixture("plugin-hooks/tool.execute.after-bash.json"));
-    let want = json!({"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"echo tracer-oc-bash-original","description":"echo"},"tool_response":{"stdout":"tracer-oc-bash-original\n"}});
-    assert_eq!(got, want);
+/// The V2 plugin's `execute.after` payload (V§6.4.5) of the recorded `shell` call of `plugin-hooks.json`.
+fn shell_after() -> Value {
+    let e = fixture("plugin-hooks.json")["tool.execute.after"]["first"]["event"].clone();
+    json!({"input": {"tool": e["tool"], "sessionID": e["sessionID"], "callID": e["id"], "agent": e["agent"], "args": e["input"], "status": e["status"]},
+           "output": {"output": e["result"]["output"]["output"]}})
 }
 
 #[test]
@@ -101,7 +94,7 @@ fn normalize_maps_tool_and_argument_names() {
         assert_eq!(normalize(before(tool, json!({})))["tool_name"], want, "{tool}");
     }
     let n = normalize(before("edit", json!({"filePath":"/r/a.rs","oldString":"a","newString":"b"})));
-    assert_eq!(n["tool_input"], json!({"file_path":"/r/a.rs","oldString":"a","new_string":"b"}));
+    assert_eq!(n["tool_input"], json!({"file_path":"/r/a.rs","old_string":"a","new_string":"b"}));
     let n = normalize(before("read", json!({"filePath":"/r/a.rs","limit":5})));
     assert_eq!(n["tool_input"], json!({"file_path":"/r/a.rs","limit":5}));
     let n = normalize(before("write", json!({"filePath":"/r/a.rs","content":"c"})));
@@ -123,7 +116,7 @@ fn normalize_after_other_tool_has_no_response() {
 /// The `after` bash fixture whose output is large: distinct plain lines, so no O§7.3 step 1-4 changes it and the
 /// §10.1 size view applies.
 fn big_after() -> Value {
-    let mut p = fixture("plugin-hooks/tool.execute.after-bash.json");
+    let mut p = shell_after();
     p["output"]["output"] = json!((0..20_000).map(|i| format!("x {i:05}\n")).collect::<String>());
     p
 }
@@ -333,18 +326,21 @@ fn inline_config_values() {
     let (_, cfg) = built(&c);
     assert_eq!(cfg["model"], "zygo/lead");
     assert_eq!(cfg["$schema"], "https://opencode.ai/config.json");
-    let p = &cfg["provider"]["zygo"];
-    assert_eq!(p["npm"], "@ai-sdk/anthropic");
-    assert_eq!(p["options"]["baseURL"], "http://127.0.0.1:4/anthropic/v1");
-    assert_token_key(&p["options"]["apiKey"], &fx);
-    assert_eq!(p["options"]["headers"], json!({"X-Zygo-Session": "S1", "X-Zygo-Agent-Version": "1.18.16"}));
+    let p = &cfg["providers"]["zygo"];
+    assert_eq!(p["package"], "aisdk:@ai-sdk/anthropic");
+    assert_eq!(p["settings"]["baseURL"], "http://127.0.0.1:4/anthropic/v1");
+    assert_token_key(&p["settings"]["apiKey"], &fx);
+    assert_eq!(p["headers"], json!({"X-Zygo-Session": "S1", "X-Zygo-Agent-Version": "1.18.16"}));
     let roles: BTreeSet<&str> = c.config.roles.keys().map(String::as_str).collect();
     let keys: BTreeSet<&str> = p["models"].as_object().unwrap().keys().map(String::as_str).collect();
     assert_eq!(keys, roles);
-    assert_eq!(cfg["mcp"]["zygo"], json!({"type": "local", "command": ["/opt/zy go/zygo", "mcp", "--agent", "opencode"]}));
+    assert_eq!(
+        cfg["mcp"]["servers"]["zygo"],
+        json!({"type": "local", "command": ["/opt/zy go/zygo", "mcp", "--agent", "opencode"], "codemode": false, "protocol": "legacy"})
+    );
 
     let c = ctx(&fx, |c| c.agent_version = String::new());
-    assert!(built(&c).1["provider"]["zygo"]["options"]["headers"].get("X-Zygo-Agent-Version").is_none());
+    assert!(built(&c).1["providers"]["zygo"]["headers"].get("X-Zygo-Agent-Version").is_none());
 
     let c = ctx(&fx, |c| {
         c.repo = Some("example.invalid/a/b".into());
@@ -359,7 +355,7 @@ fn inline_config_values() {
             lookup_failed: None,
         });
     });
-    let h = built(&c).1["provider"]["zygo"]["options"]["headers"].clone();
+    let h = built(&c).1["providers"]["zygo"]["headers"].clone();
     assert_eq!(h["X-Zygo-Repo"], "example.invalid/a/b");
     assert_eq!(h["X-Zygo-Work"], "src:7");
 }
@@ -369,7 +365,7 @@ fn opencode_token_is_only_a_file_reference() {
     let fx = fx();
     let c = ctx(&fx, |c| c.token = format!("oc1-{}-{}", "probe", 7)); // distinct from any path text
     let (spec, cfg) = built(&c);
-    assert_token_key(&cfg["provider"]["zygo"]["options"]["apiKey"], &fx);
+    assert_token_key(&cfg["providers"]["zygo"]["settings"]["apiKey"], &fx);
     assert!(spec.env.iter().all(|(_, v)| !v.contains(&c.token)), "env");
     assert!(spec.args.iter().all(|a| !a.contains(&c.token)), "args");
     for (rel, text) in files_under(&c.session_dir.root.join("opencode")) {
@@ -381,10 +377,13 @@ fn opencode_token_is_only_a_file_reference() {
 fn inline_config_limits_providers_to_zygo() {
     let fx = fx();
     let (_, cfg) = built(&ctx(&fx, |_| {}));
-    assert_eq!(cfg["enabled_providers"], json!(["zygo"]));
-    // No OpenCode config file: the inline disabled_providers is empty (§8.7).
-    assert_eq!(cfg["disabled_providers"], json!([]));
-    assert_eq!(cfg["provider"].as_object().unwrap().keys().collect::<Vec<_>>(), ["zygo"]);
+    // V§6.2.1: `policies` denies each provider and allows `zygo`; no `enabled_providers`, no `disabled_providers`.
+    assert_eq!(
+        cfg["policies"],
+        json!([{"action": "provider.use", "resource": "*", "effect": "deny"}, {"action": "provider.use", "resource": "zygo", "effect": "allow"}])
+    );
+    assert!(cfg.get("enabled_providers").is_none() && cfg.get("disabled_providers").is_none());
+    assert_eq!(cfg["providers"].as_object().unwrap().keys().collect::<Vec<_>>(), ["zygo"]);
 }
 
 /// The key of the fixture's session `S1`: `{file:<root>/home/cache/sessions/S1/token}`, written out literally on
@@ -448,17 +447,17 @@ fn not_absolute_child() {
 #[test]
 fn small_model_follows_read() {
     let fx = fx();
-    assert_eq!(built(&ctx(&fx, |_| {})).1["small_model"], "zygo/read");
+    assert_eq!(built(&ctx(&fx, |_| {})).1["agents"]["title"]["model"], "zygo/read");
     let c = ctx(&fx, |c| {
         c.config.roles.remove("read");
     });
-    assert_eq!(built(&c).1["small_model"], "zygo/lead");
+    assert_eq!(built(&c).1["agents"]["title"]["model"], "zygo/lead");
 }
 
 #[test]
 fn model_limits() {
     let fx = fx();
-    let limit = |c: &LaunchCtx| built(c).1["provider"]["zygo"]["models"]["lead"]["limit"].clone();
+    let limit = |c: &LaunchCtx| built(c).1["providers"]["zygo"]["models"]["lead"]["limit"].clone();
     let c = ctx(&fx, |c| {
         let m = lead_model(c);
         m.soft_context_window = Some(600_000);
@@ -494,7 +493,7 @@ fn compact_flag_sets_the_window() {
             m.facts.as_mut().unwrap().context_window = 1_000_000;
             c.compact = Some(w);
         }))
-        .1["provider"]["zygo"]["models"]["lead"]["limit"]["context"]
+        .1["providers"]["zygo"]["models"]["lead"]["limit"]["context"]
             .clone()
     };
     assert_eq!(limit(WindowArg::Tokens(500_000)), 500000);
@@ -512,7 +511,7 @@ fn agents_map_to_roles() {
         c.config.custom_roles.insert("rw".into(), rw.clone());
     });
     let (_, cfg) = built(&c);
-    let a = &cfg["agent"];
+    let a = &cfg["agents"];
     for (name, role) in [("build", "lead"), ("plan", "plan"), ("general", "code"), ("explore", "read")] {
         assert_eq!(a[name]["model"], format!("zygo/{role}"), "{name}");
     }
@@ -522,25 +521,25 @@ fn agents_map_to_roles() {
             assert!(a.get(&key).is_none(), "{key}");
             continue;
         }
-        // ST4 verified (SX-10, T§7.2 item 3): the prompt is the role prompt only.
-        let mut want = json!({"mode": "subagent", "description": role.description, "prompt": role.prompt, "model": format!("zygo/{r}")});
+        // ST4 verified (SX-10, T§7.2 item 3): `system` is the role prompt only.
+        let mut want = json!({"mode": "subagent", "description": role.description, "system": role.prompt, "model": format!("zygo/{r}")});
         if !role.writes {
-            want["permission"] = json!({"edit": "deny"});
+            want["permissions"] = deny();
         }
         assert_eq!(a[&key], want, "{key}");
     }
-    assert_eq!(a["zygo-ro"]["permission"]["edit"], "deny");
-    assert!(a["zygo-rw"].get("permission").is_none());
+    assert_eq!(a["zygo-ro"]["permissions"], deny());
+    assert!(a["zygo-rw"].get("permissions").is_none());
     let c = ctx(&fx, |c| {
         c.config.roles.remove("review");
     });
     let (_, cfg) = built(&c);
-    assert!(cfg["agent"].get("zygo-review").is_none());
-    assert!(cfg["provider"]["zygo"]["models"].get("review").is_none());
+    assert!(cfg["agents"].get("zygo-review").is_none());
+    assert!(cfg["providers"]["zygo"]["models"].get("review").is_none());
     let c = ctx(&fx, |c| {
         c.config.roles.remove("read");
     });
-    assert!(built(&c).1["agent"].get("explore").is_none());
+    assert!(built(&c).1["agents"].get("explore").is_none());
 }
 
 /// T§17 check 14, ST4 verified (`docs/premises.md` row ST4, SX-10): each OpenCode `zygo-<role>` prompt, of a built-in
@@ -559,47 +558,61 @@ fn st4_verified_zygo_role_prompt_is_the_role_prompt() {
     let prompts = c.config.roles.iter().map(|(k, r)| (k, &r.prompt)).chain(c.config.custom_roles.iter().map(|(k, r)| (k, &r.prompt)));
     let mut n = 0;
     for (r, prompt) in prompts.filter(|(k, _)| **k != c.config.main_role) {
-        let p = &cfg["agent"][format!("zygo-{r}")]["prompt"];
+        let p = &cfg["agents"][format!("zygo-{r}")]["system"];
         assert_eq!(p, &json!(prompt), "zygo-{r}");
         assert!(!p.as_str().unwrap().contains(&mech), "zygo-{r}");
         n += 1;
     }
     assert!(n >= 2, "{n}");
-    assert_eq!(cfg["agent"]["zygo-cu"]["prompt"], "C");
+    assert_eq!(cfg["agents"]["zygo-cu"]["system"], "C");
 }
 
 #[test]
 fn lead_guard_and_default_agent_follow_main_role() {
     let fx = fx();
-    let with = |main: &str, eff: Option<&str>| {
+    // The view and the launch share main_role and the effective role. OpenCode has lead quick edit (OC-5); without
+    // `quick` the view's lead edit limit is 0 (D49 i); the third value is the session's quick edit.
+    let with = |main: &str, eff: Option<&str>, quick: bool| {
         let c = ctx(&fx, |c| {
             c.config.main_role = main.into();
             c.view.main_role = main.into();
             c.effective_role = eff.map(String::from);
+            c.view.effective_role = eff.map(String::from);
+            if !quick {
+                c.view.lead_edit_lines = 0;
+            }
         });
-        built(&c)
+        let (spec, cfg) = built(&c);
+        (spec, cfg, c.view.lead_quick_edit())
     };
     let denied = |cfg: &Value| -> Vec<String> {
-        ["build", "plan", "general", "explore"].into_iter().filter(|n| cfg["agent"][*n].get("permission").is_some()).map(String::from).collect()
+        ["build", "plan", "general", "explore"].into_iter().filter(|n| cfg["agents"][*n].get("permissions").is_some()).map(String::from).collect()
     };
-    let (_, cfg) = with("lead", Some("lead"));
-    assert_eq!(cfg["default_agent"], "build");
-    assert_eq!(cfg["agent"]["build"]["permission"], json!({"edit": "deny"}));
-    assert_eq!(denied(&cfg), ["build"]);
-    let (_, cfg) = with("plan", Some("plan"));
-    assert_eq!(cfg["default_agent"], "plan");
-    assert_eq!(cfg["agent"]["plan"]["permission"], json!({"edit": "deny"}));
-    assert!(cfg["agent"]["build"].get("permission").is_none());
-    let (spec, cfg) = with("code", Some("code"));
-    assert!(cfg.get("default_agent").is_none());
-    assert_eq!(cfg["agent"]["general"]["permission"], json!({"edit": "deny"}));
-    assert!(spec.log.contains(&"lead guard: no primary OpenCode agent maps to main_role code".to_string()), "{:?}", spec.log);
-    let (spec, cfg) = with("design", Some("design"));
-    assert!(cfg.get("default_agent").is_none());
-    assert!(denied(&cfg).is_empty());
-    assert!(spec.log.contains(&"lead guard: no primary OpenCode agent maps to main_role design".to_string()), "{:?}", spec.log);
+    // D39 (D-e): the main agent's deny follows the session's lead quick edit (V§6.2.2); each case runs with the
+    // client's quick edit off and on.
+    for quick in [false, true] {
+        let (_, cfg, q) = with("lead", Some("lead"), quick);
+        assert_eq!(q, quick);
+        assert_eq!(cfg["default_agent"], "build");
+        assert_eq!(cfg["agents"]["build"].get("permissions"), (!q).then(deny).as_ref(), "{quick}");
+        assert_eq!(denied(&cfg), if q { vec![] } else { vec!["build".to_string()] }, "{quick}");
+        let (_, cfg, q) = with("plan", Some("plan"), quick);
+        assert_eq!(q, quick);
+        assert_eq!(cfg["default_agent"], "plan");
+        assert_eq!(cfg["agents"]["plan"].get("permissions"), (!q).then(deny).as_ref(), "{quick}");
+        assert!(cfg["agents"]["build"].get("permissions").is_none(), "{quick}");
+        let (spec, cfg, q) = with("code", Some("code"), quick);
+        assert_eq!(q, quick);
+        assert!(cfg.get("default_agent").is_none());
+        assert_eq!(cfg["agents"]["general"].get("permissions"), (!q).then(deny).as_ref(), "{quick}");
+        assert!(spec.log.contains(&"lead guard: no primary OpenCode agent maps to main_role code".to_string()), "{:?}", spec.log);
+        let (spec, cfg, _) = with("design", Some("design"), quick);
+        assert!(cfg.get("default_agent").is_none());
+        assert!(denied(&cfg).is_empty(), "{quick}");
+        assert!(spec.log.contains(&"lead guard: no primary OpenCode agent maps to main_role design".to_string()), "{:?}", spec.log);
+    }
     for eff in [Some("code"), None] {
-        let (_, cfg) = with("lead", eff);
+        let (_, cfg, _) = with("lead", eff, false);
         assert_eq!(cfg["default_agent"], "build");
         assert!(denied(&cfg).is_empty(), "{eff:?}");
     }
@@ -627,12 +640,12 @@ fn env_rows_and_args() {
     });
     let (spec, cfg) = built(&c);
     let get = |k: &str| spec.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-    assert_eq!(get("OPENCODE_CONFIG_DIR").unwrap(), c.session_dir.root.join("opencode").to_string_lossy());
-    assert_eq!(spec.args, ["run", "--auto"]);
+    assert_eq!(get("OPENCODE_CONFIG_DIR"), None); // OC-4, V§6.1.4
+    assert_eq!(spec.args, ["run", "--standalone", "--auto"]);
     assert_eq!(spec.lines, ["plugins: partial"]);
     assert_eq!(cfg["model"], "zygo/lead");
     let c = ctx(&fx, |c| c.args = vec!["run".into(), "x".into()]);
-    assert_eq!(oc().build(&c).unwrap().args, c.args);
+    assert_eq!(oc().build(&c).unwrap().args, ["run", "--standalone", "x"]);
 }
 
 fn yolo_args(args: &[&str]) -> ChildSpec {
@@ -651,48 +664,261 @@ fn skipped(spec: &ChildSpec, why: &str) {
 
 #[test]
 fn yolo_after_run() {
-    assert_eq!(yolo_args(&["run", "x"]).args, ["run", "--auto", "x"]);
+    assert_eq!(yolo_args(&["run", "x"]).args, ["run", "--standalone", "--auto", "x"]);
 }
 
 #[test]
 fn yolo_tui_no_args() {
     let spec = yolo_args(&[]);
-    assert_eq!(spec.args, ["--auto"]);
+    assert_eq!(spec.args, ["--standalone", "--auto"]);
     assert!(!spec.log.iter().any(|l| l.contains("--yolo")), "{:?}", spec.log);
 }
 
 #[test]
 fn yolo_user_flags_before_run() {
     // Position only: OpenCode 1.18.16 rejects any flag before a subcommand, so this layout does not run there.
-    assert_eq!(yolo_args(&["-m", "zygo/lead", "run", "hi"]).args, ["-m", "zygo/lead", "run", "--auto", "hi"]);
+    assert_eq!(yolo_args(&["-m", "zygo/lead", "run", "hi"]).args, ["-m", "zygo/lead", "run", "--standalone", "--auto", "hi"]);
 }
 
 #[test]
 fn yolo_tui_with_flags_or_project() {
-    assert_eq!(yolo_args(&["-c", "proj"]).args, ["--auto", "-c", "proj"]);
+    assert_eq!(yolo_args(&["-c", "proj"]).args, ["--standalone", "--auto", "-c", "proj"]);
 }
 
 #[test]
 fn yolo_other_subcommand_skipped() {
-    for name in ["serve", "attach", "models", "plug"] {
+    // OC-7: `attach` and `plug` are not OpenCode 2 subcommands, so they are directories of a TUI launch and get
+    // `--standalone` first; OC-8 (V§6.3.3): `place_auto` follows the same rule, so they get `--auto` too.
+    for (name, want) in [("serve", &["serve", "x"][..]), ("models", &["models", "--standalone", "x"][..])] {
         let spec = yolo_args(&[name, "x"]);
-        assert_eq!(spec.args, [name, "x"]);
+        assert_eq!(spec.args, want);
         skipped(&spec, &format!("opencode {name} has no --auto"));
         assert!(spec.lines.contains(&format!("zygo: --yolo has no effect for opencode {name}")), "{:?}", spec.lines);
+    }
+    for name in ["attach", "plug"] {
+        let spec = yolo_args(&[name, "x"]);
+        assert_eq!(spec.args, ["--standalone", "--auto", name, "x"]);
+        assert!(!spec.log.iter().any(|l| l.contains("--yolo")), "{:?}", spec.log);
     }
 }
 
 #[test]
 fn yolo_first_subcommand_wins() {
-    assert_eq!(yolo_args(&["run", "serve"]).args, ["run", "--auto", "serve"]);
+    assert_eq!(yolo_args(&["run", "serve"]).args, ["run", "--standalone", "--auto", "serve"]);
 }
 
 #[test]
 fn yolo_scan_stops_at_double_dash() {
-    assert_eq!(yolo_args(&["run", "--", "serve"]).args, ["run", "--auto", "--", "serve"]);
+    assert_eq!(yolo_args(&["run", "--", "serve"]).args, ["run", "--standalone", "--auto", "--", "serve"]);
+    // OC-8 (D61 v, V§6.3.3): no subcommand before `--` is a TUI launch, so `--auto` goes first
     let spec = yolo_args(&["--", "run", "x"]);
-    assert_eq!(spec.args, ["--", "run", "x"]);
-    skipped(&spec, "after --");
+    assert_eq!(spec.args, ["--standalone", "--auto", "--", "run", "x"]);
+    assert!(!spec.log.iter().any(|l| l.contains("--yolo")), "{:?}", spec.log);
+}
+
+fn oc2_ctx_args(fx: &Fx, args: &[&str], yolo: bool) -> LaunchCtx {
+    ctx(fx, |c| {
+        c.yolo = yolo;
+        c.args = args.iter().map(|s| s.to_string()).collect();
+    })
+}
+
+/// The arguments `build` gives for `args` (V§6.1.2), with or without `--yolo`.
+fn oc2_built(args: &[&str], yolo: bool) -> Vec<String> {
+    let fx = fx();
+    oc().build(&oc2_ctx_args(&fx, args, yolo)).unwrap().args
+}
+
+/// The refusal line for `args` (V§6.1.3).
+fn oc2_refused(args: &[&str]) -> Option<String> {
+    let fx = fx();
+    oc().refusal(&oc2_ctx_args(&fx, args, false))
+}
+
+#[test]
+fn oc2_path_tui_gets_standalone_first() {
+    assert_eq!(oc2_built(&[], false), ["--standalone"]);
+    assert_eq!(oc2_built(&["./proj"], false), ["--standalone", "./proj"]);
+    assert_eq!(oc2_built(&["--", "run"], false), ["--standalone", "--", "run"]);
+}
+
+#[test]
+fn oc2_path_command_paths_get_standalone_after_the_last_word() {
+    assert_eq!(oc2_built(&["run", "x"], false), ["run", "--standalone", "x"]);
+    assert_eq!(oc2_built(&["debug", "config"], false), ["debug", "config", "--standalone"]);
+    assert_eq!(oc2_built(&["mcp", "list", "--print-logs"], false), ["mcp", "list", "--standalone", "--print-logs"]);
+    assert_eq!(oc2_built(&["session", "list"], false), ["session", "--standalone", "list"]);
+}
+
+#[test]
+fn oc2_path_other_subcommands_pass_as_typed() {
+    for args in [&["upgrade"][..], &["update"], &["uninstall"], &["serve"], &["debug", "paths"], &["mcp", "add"], &["plugin"]] {
+        assert_eq!(oc2_built(args, false), args, "{args:?}");
+    }
+}
+
+#[test]
+fn oc2_path_a_users_own_standalone_is_not_doubled() {
+    for args in [&["--standalone", "run"][..], &["run", "--standalone", "x"], &["--standalone=true"]] {
+        assert_eq!(oc2_built(args, false), args, "{args:?}");
+    }
+    assert_eq!(oc2_built(&["--", "--standalone"], false), ["--standalone", "--", "--standalone"]);
+}
+
+#[test]
+fn oc2_path_yolo_order_is_standalone_then_auto() {
+    assert_eq!(oc2_built(&[], true), ["--standalone", "--auto"]);
+    assert_eq!(oc2_built(&["run", "x"], true), ["run", "--standalone", "--auto", "x"]);
+}
+
+#[test]
+fn oc2_path_refusal_lines() {
+    let server = Some("--server is not supported; zygo starts OpenCode with its own server".to_string());
+    let service = |sub: &str| Some(format!("opencode {sub} manages the shared OpenCode service; run it without zygo"));
+    for args in [&["--server", "http://x"][..], &["--server=http://x"], &["run", "--server=http://x"]] {
+        assert_eq!(oc2_refused(args), server, "{args:?}");
+    }
+    assert_eq!(oc2_refused(&["serve", "--service"]), service("serve"));
+    assert_eq!(oc2_refused(&["service", "status"]), service("service"));
+    assert_eq!(oc2_refused(&["pair"]), service("pair"));
+    // PV6 did not run; its default branch `fails` refuses `acp`
+    assert_eq!(oc2_refused(&["acp"]), service("acp"));
+    assert_eq!(oc2_refused(&["--service"]), service("--service"), "no subcommand: the flag names the line");
+    for args in [&["serve"][..], &["run", "--", "--server"], &["--", "--service"], &["./service"], &[]] {
+        assert_eq!(oc2_refused(args), None, "{args:?}");
+    }
+    // the table order of V§6.1.3: the first match gives the line
+    assert_eq!(oc2_refused(&["serve", "--service", "--server", "http://x"]), server);
+    assert_eq!(oc2_refused(&["pair", "--server=http://x"]), server);
+}
+
+/// The arguments and the inline config that `build` gives for `args` (V§6.3.2), with or without `--yolo`.
+fn oc2_cli_built(args: &[&str], yolo: bool) -> (ChildSpec, Value) {
+    let fx = fx();
+    built(&oc2_ctx_args(&fx, args, yolo))
+}
+
+#[test] // item 10, V§6.3.2: a TUI model pick goes into `model` and the model of the default agent
+fn oc2_cli_tui_pick_model_goes_into_the_inline_config() {
+    for (args, want) in [
+        (&["-m", "zygo/code"][..], &["--standalone"][..]),
+        (&["--model=zygo/code"], &["--standalone"]),
+        (&["--model", "zygo/code", "./proj"], &["--standalone", "./proj"]),
+    ] {
+        let (spec, cfg) = oc2_cli_built(args, false);
+        assert_eq!(spec.args, want, "{args:?}");
+        assert_eq!(cfg["model"], "zygo/code", "{args:?}");
+        assert_eq!(cfg["default_agent"], "build", "{args:?}");
+        assert_eq!(cfg["agents"]["build"]["model"], "zygo/code", "{args:?}");
+        assert_eq!(cfg["agents"]["plan"]["model"], "zygo/plan", "{args:?}");
+    }
+}
+
+#[test] // item 10, V§6.3.2: a TUI agent pick sets `default_agent`; the tokens after `--` stay
+fn oc2_cli_tui_pick_agent_sets_default_agent() {
+    let (spec, cfg) = oc2_cli_built(&["--agent", "plan"], false);
+    assert_eq!(spec.args, ["--standalone"]);
+    assert_eq!(cfg["default_agent"], "plan");
+    assert_eq!(cfg["model"], "zygo/lead");
+    assert_eq!(cfg["agents"]["plan"]["model"], "zygo/plan");
+    let (spec, cfg) = oc2_cli_built(&["--agent=plan", "-m", "zygo/code"], false);
+    assert_eq!(spec.args, ["--standalone"]);
+    assert_eq!(cfg["default_agent"], "plan");
+    assert_eq!(cfg["model"], "zygo/code");
+    assert_eq!(cfg["agents"]["plan"]["model"], "zygo/code");
+    assert_eq!(cfg["agents"]["build"]["model"], "zygo/lead");
+    let (spec, cfg) = oc2_cli_built(&["--", "-m", "x"], false);
+    assert_eq!(spec.args, ["--standalone", "--", "-m", "x"]);
+    assert_eq!(cfg["model"], "zygo/lead");
+    assert_eq!(cfg["default_agent"], "build");
+}
+
+#[test] // item 10, V§6.3.2: `run` and `mini` take the pick tokens, so they stay
+fn oc2_cli_run_and_mini_keep_the_pick_tokens() {
+    let (spec, cfg) = oc2_cli_built(&["run", "-m", "zygo/code"], false);
+    assert_eq!(spec.args, ["run", "--standalone", "-m", "zygo/code"]);
+    assert_eq!(cfg["model"], "zygo/lead");
+    assert_eq!(cfg["agents"]["build"]["model"], "zygo/lead");
+    let (spec, cfg) = oc2_cli_built(&["mini", "--agent", "plan"], false);
+    assert_eq!(spec.args, ["mini", "--standalone", "--agent", "plan"]);
+    assert_eq!(cfg["default_agent"], "build");
+}
+
+#[test] // item 11, V§6.3.3 (D61 v); backlog OC-7 for OC-8 (1), (2)
+fn oc2_cli_yolo_places_auto_for_the_tui_and_run_only() {
+    assert_eq!(oc2_built(&[], true), ["--standalone", "--auto"]);
+    assert_eq!(oc2_built(&["run", "x"], true), ["run", "--standalone", "--auto", "x"]);
+    assert_eq!(oc2_built(&["-c", "run", "x"], true), ["-c", "run", "--standalone", "--auto", "x"]);
+    assert_eq!(oc2_built(&["./attach"], true), ["--standalone", "--auto", "./attach"]);
+    assert_eq!(oc2_built(&["attach", "x"], true), ["--standalone", "--auto", "attach", "x"]);
+    // D61 (v): `--auto` first for the TUI also when the arguments hold `--`
+    let (spec, _) = oc2_cli_built(&["--", "run", "x"], true);
+    assert_eq!(spec.args, ["--standalone", "--auto", "--", "run", "x"]);
+    assert!(!spec.log.iter().any(|l| l.contains("--yolo")), "{:?}", spec.log);
+    assert!(spec.lines.iter().all(|l| !l.contains("--yolo")), "{:?}", spec.lines);
+    for (args, name, want) in [
+        (&["mini"][..], "mini", &["mini", "--standalone"][..]),
+        (&["update"], "update", &["update"]),
+        (&["--auto", "pair"], "pair", &["--auto", "pair"]),
+    ] {
+        let (spec, _) = oc2_cli_built(args, true);
+        assert_eq!(spec.args, want, "{args:?}");
+        assert!(spec.lines.contains(&format!("zygo: --yolo has no effect for opencode {name}")), "{:?}", spec.lines);
+        assert!(spec.log.contains(&format!("degraded: --yolo (opencode {name} has no --auto)")), "{:?}", spec.log);
+    }
+}
+
+#[test] // V§6.3.3: the subcommands of SUBCOMMANDS without `run`, in its order
+fn oc2_cli_no_auto_is_the_subcommands_without_run() {
+    use zygo_launch::client::opencode::NO_AUTO;
+    let want: Vec<&str> = zygo_core::client::opencode::SUBCOMMANDS.iter().copied().filter(|s| *s != "run").collect();
+    assert_eq!(NO_AUTO.len(), 18);
+    assert_eq!(NO_AUTO.as_slice(), want.as_slice());
+}
+
+#[test] // backlog OC-7 for OC-8 (3); D61 (t): a root or command boolean before the subcommand does not bypass the refusal
+fn oc2_cli_a_root_boolean_does_not_bypass_the_refusal() {
+    let service = |sub: &str| Some(format!("opencode {sub} manages the shared OpenCode service; run it without zygo"));
+    for (args, sub) in [
+        (&["--standalone", "service", "start"][..], "service"),
+        (&["--auto", "pair"], "pair"),
+        (&["-c", "service"], "service"),
+        (&["--continue", "acp"], "acp"),
+        (&["--fork", "service"], "service"),
+        (&["--thinking", "pair"], "pair"),
+    ] {
+        assert_eq!(oc2_refused(args), service(sub), "{args:?}");
+    }
+}
+
+#[test] // OC-12 (oc-parse P7; V§6.1.3): an unknown flag or a flag that is not a root value flag does not hide the subcommand
+fn oc12_a_flag_without_a_root_value_does_not_bypass_the_refusal() {
+    let service = |sub: &str| Some(format!("opencode {sub} manages the shared OpenCode service; run it without zygo"));
+    for (args, sub) in [
+        (&["--pure", "service", "start"][..], "service"),
+        (&["-x", "pair"], "pair"),
+        (&["--format", "service", "start"], "service"),
+        (&["-m", "service", "--help"], "service"),
+        // PV6 did not run; its default branch `fails` refuses `acp`
+        (&["--agent", "acp"], "acp"),
+        (&["--pure", "true", "pair"], "pair"),
+        // D61 (k): `zygo/lead` stays the value of `--model`
+        (&["--model", "zygo/lead", "service"], "service"),
+    ] {
+        assert_eq!(oc2_refused(args), service(sub), "{args:?}");
+    }
+    // a root value flag takes the word (D99 R2); a model id is not a subcommand name
+    for args in [&["--session", "service"][..], &["--prompt", "pair"], &["-m", "zygo/code"], &["--pure"]] {
+        assert_eq!(oc2_refused(args), None, "{args:?}");
+    }
+}
+
+#[test] // OC-12 (oc-parse P7): `run` after an unknown or non-root flag is the subcommand, so it gets the places of `run`
+fn oc12_run_after_an_unknown_flag_gets_the_run_places() {
+    assert_eq!(oc2_built(&["--pure", "run", "x"], true), ["--pure", "run", "--standalone", "--auto", "x"]);
+    let (spec, cfg) = oc2_cli_built(&["-m", "run", "x"], false);
+    assert_eq!(spec.args, ["-m", "run", "--standalone", "x"]);
+    assert_eq!(cfg["model"], "zygo/lead", "no TUI pick");
 }
 
 #[test]
@@ -726,35 +952,6 @@ fn has(v: &Value, path: &str) -> bool {
 }
 
 #[test]
-fn inline_config_matches_the_fixture_shape() {
-    let fx = fx();
-    let (_, cfg) = built(&ctx(&fx, |_| {}));
-    let fix = fixture("inline-config.json");
-    for p in [
-        "$schema",
-        "model",
-        "provider.zygo.npm",
-        "provider.zygo.options.baseURL",
-        "provider.zygo.options.apiKey",
-        "provider.zygo.options.headers",
-        "provider.zygo.models.<k>.limit.context",
-        "provider.zygo.models.<k>.limit.output",
-        "agent.build.model",
-        "agent.build.permission.edit",
-        "agent.<k>.mode",
-        "agent.<k>.description",
-        "agent.<k>.prompt",
-        "agent.<k>.model",
-        "agent.<k>.permission.edit",
-        "mcp.zygo.type",
-        "mcp.zygo.command",
-    ] {
-        assert!(has(&fix, p), "fixture lacks {p}");
-        assert!(has(&cfg, p), "config lacks {p}");
-    }
-}
-
-#[test]
 fn inline_config_validates_against_the_pinned_schema() {
     let fx = fx();
     assert_valid(&built(&ctx(&fx, |_| {})).1);
@@ -766,6 +963,317 @@ fn inline_config_validates_against_the_pinned_schema() {
     assert_valid(&built(&c).1);
     let c = ctx(&fx, |c| lead_model(c).facts.as_mut().unwrap().max_output_tokens = 0);
     assert_valid(&built(&c).1);
+    assert_valid(&built(&ctx(&fx, quick_on)).1);
+    assert_valid(&built(&with_plugins(&fx, vec![acme(&fx)], &[], &[])).1);
+}
+
+// ---- OC-2: the native inline config and the edit deny rule (V§6.2.1, V§6.2.2; V§13 items 1 and 2) ----
+
+/// The edit deny rule of V§6.2.2: one `permissions` rule set.
+fn deny() -> Value {
+    json!([{"action": "edit", "resource": "*", "effect": "deny"}])
+}
+
+/// D39 (D-a): lead quick edit on for the session. The view's client becomes the first client of `Agent::ALL` whose
+/// descriptor has `lead_quick_edit`, with the two limits at their defaults.
+fn quick_on(c: &mut LaunchCtx) {
+    c.view.agent = Agent::ALL.into_iter().find(|a| a.spec().lead_quick_edit).expect("a client with lead quick edit");
+    let d = SessionView::default();
+    c.view.lead_edit_lines = d.lead_edit_lines;
+    c.view.lead_edit_files = d.lead_edit_files;
+    assert!(c.view.lead_quick_edit());
+}
+
+fn ro_role() -> CustomRole {
+    CustomRole { model: "claude-sonnet-5-5".into(), description: "read only".into(), prompt: "P".into(), writes: false }
+}
+
+fn rw_role() -> CustomRole {
+    CustomRole { model: "claude-sonnet-5-5".into(), description: "writer".into(), prompt: "Q".into(), writes: true }
+}
+
+/// The keys of the object `v`.
+fn keyset(v: &Value) -> BTreeSet<String> {
+    v.as_object().expect("an object").keys().cloned().collect()
+}
+
+/// Each role of the launch with its description, prompt and `writes`.
+fn all_roles(c: &LaunchCtx) -> Vec<(String, String, String, bool)> {
+    c.config
+        .roles
+        .iter()
+        .map(|(k, r)| (k.clone(), r.description.clone(), r.prompt.clone(), r.writes))
+        .chain(c.config.custom_roles.iter().map(|(k, r)| (k.clone(), r.description.clone(), r.prompt.clone(), r.writes)))
+        .collect()
+}
+
+#[test]
+fn oc2_config_each_native_key_has_its_value() {
+    let fx = fx();
+    let mut c = with_plugins(&fx, vec![acme(&fx)], &[], &[]);
+    c.config.custom_roles.insert("ro".into(), ro_role());
+    let (_, cfg) = built(&c);
+    assert_eq!(cfg["$schema"], "https://opencode.ai/config.json");
+    assert_eq!(cfg["model"], "zygo/lead");
+    assert_eq!(cfg["default_agent"], "build");
+    let p = &cfg["providers"]["zygo"];
+    assert_eq!(keyset(p), keyset(&json!({"headers": 0, "models": 0, "name": 0, "package": 0, "settings": 0})));
+    assert_eq!(p["package"], "aisdk:@ai-sdk/anthropic");
+    assert_eq!(p["name"], "zygo");
+    assert_eq!(keyset(&p["settings"]), keyset(&json!({"apiKey": 0, "baseURL": 0})));
+    assert_eq!(p["settings"]["baseURL"], "http://127.0.0.1:4/anthropic/v1");
+    assert_token_key(&p["settings"]["apiKey"], &fx);
+    assert_eq!(p["headers"], json!({"X-Zygo-Session": "S1", "X-Zygo-Agent-Version": "1.18.16"}));
+    let roles = all_roles(&c);
+    let models = p["models"].as_object().unwrap();
+    assert_eq!(models.keys().collect::<BTreeSet<_>>(), roles.iter().map(|r| &r.0).collect::<BTreeSet<_>>());
+    for (k, m) in models {
+        assert_eq!(m["name"], json!(k), "{k}");
+        assert_eq!(keyset(m), keyset(&json!({"limit": 0, "name": 0})), "{k}");
+        assert_eq!(keyset(&m["limit"]), keyset(&json!({"context": 0, "output": 0})), "{k}");
+    }
+    assert_eq!(
+        cfg["policies"],
+        json!([{"action": "provider.use", "resource": "*", "effect": "deny"}, {"action": "provider.use", "resource": "zygo", "effect": "allow"}])
+    );
+    let a = &cfg["agents"];
+    // OC-5: OpenCode has lead quick edit, so the main agent has no edit deny rule by default.
+    assert_eq!(a["build"], json!({"model": "zygo/lead"}));
+    for (name, role) in [("plan", "plan"), ("general", "code"), ("explore", "read")] {
+        assert_eq!(a[name], json!({"model": format!("zygo/{role}")}), "{name}");
+    }
+    assert_eq!(a["title"], json!({"model": "zygo/read"}));
+    for (r, description, prompt, writes) in roles.iter().filter(|r| r.0 != c.config.main_role) {
+        let mut want = json!({"mode": "subagent", "description": description, "system": prompt, "model": format!("zygo/{r}")});
+        if !writes {
+            want["permissions"] = deny();
+        }
+        assert_eq!(a[format!("zygo-{r}")], want, "zygo-{r}");
+    }
+    assert_eq!(a["zygo-ro"]["permissions"], deny());
+    assert_eq!(a["acme-helper"], json!({"mode": "subagent", "description": "say \"hi\"", "system": "You help.\n"}));
+    let servers = &cfg["mcp"]["servers"];
+    assert_eq!(
+        servers["zygo"],
+        json!({"type": "local", "command": ["/opt/zy go/zygo", "mcp", "--agent", "opencode"], "codemode": false, "protocol": "legacy"})
+    );
+    let r = zygo_core::paths::plain(&c.session_dir.root.join("opencode/plugin-root/acme")).to_string_lossy().into_owned();
+    assert_eq!(
+        servers["acme-srv"],
+        json!({"type": "local", "command": [format!("{r}/bin/srv"), "--root", &r], "environment": {"K": format!("{r}/d")}, "codemode": false})
+    );
+    assert_eq!(cfg["commands"]["acme-ship"], json!({"description": "Ship it", "template": "Ship $ARGUMENTS\n"}));
+}
+
+#[test]
+fn oc2_config_key_paths_match_the_native_fixture() {
+    let fx = fx();
+    let mut c = with_plugins(&fx, vec![acme(&fx)], &[], &[]);
+    c.config.custom_roles.insert("ro".into(), ro_role());
+    let (_, cfg) = built(&c);
+    let fix = fixture("inline-config-native.json");
+    for p in [
+        "$schema",
+        "model",
+        "providers.zygo.package",
+        "providers.zygo.name",
+        "providers.zygo.settings.baseURL",
+        "providers.zygo.settings.apiKey",
+        "providers.zygo.headers",
+        "providers.zygo.models.<k>.name",
+        "providers.zygo.models.<k>.limit.context",
+        "providers.zygo.models.<k>.limit.output",
+        "policies",
+        "agents.build.model",
+        "agents.title.model",
+        "agents.<k>.mode",
+        "agents.<k>.description",
+        "agents.<k>.system",
+        "agents.<k>.model",
+        "agents.<k>.permissions",
+        "commands.<k>.template",
+        "commands.<k>.description",
+        "mcp.servers.zygo.type",
+        "mcp.servers.zygo.command",
+        "mcp.servers.zygo.codemode",
+        "mcp.servers.zygo.protocol",
+    ] {
+        assert!(has(&fix, p), "fixture lacks {p}");
+        assert!(has(&cfg, p), "config lacks {p}");
+    }
+    for p in ["/providers/zygo/package", "/providers/zygo/name", "/policies", "/mcp/servers/zygo/codemode", "/mcp/servers/zygo/protocol"] {
+        assert_eq!(cfg.pointer(p), fix.pointer(p), "{p}");
+    }
+    assert_eq!(cfg["agents"]["zygo-ro"]["permissions"], fix["agents"]["zygo-code"]["permissions"]);
+}
+
+#[test]
+fn oc2_config_has_none_of_the_eight_v1_keys() {
+    let fx = fx();
+    let cases: Vec<(&str, LaunchCtx)> = vec![
+        ("default", ctx(&fx, |_| {})),
+        ("acme", with_plugins(&fx, vec![acme(&fx)], &[], &[])),
+        ("ro", ctx(&fx, |c| drop(c.config.custom_roles.insert("ro".into(), ro_role())))),
+        ("quick edit", ctx(&fx, quick_on)),
+        ("no read", ctx(&fx, |c| drop(c.config.roles.remove("read")))),
+    ];
+    for (what, c) in cases {
+        let (_, cfg) = built(&c);
+        for k in ["provider", "agent", "command", "permission", "plugin", "small_model", "enabled_providers", "disabled_providers"] {
+            assert!(cfg.get(k).is_none(), "{what}: {k}");
+        }
+        for (n, a) in cfg["agents"].as_object().unwrap() {
+            assert!(a.get("permission").is_none() && a.get("prompt").is_none(), "{what}: {n}");
+        }
+        let p = &cfg["providers"]["zygo"];
+        assert!(p.get("npm").is_none() && p.get("options").is_none(), "{what}");
+        assert_eq!(cfg["mcp"].as_object().unwrap().keys().collect::<Vec<_>>(), ["servers"], "{what}");
+    }
+}
+
+#[test]
+fn oc2_config_title_follows_read() {
+    let fx = fx();
+    assert_eq!(built(&ctx(&fx, |_| {})).1["agents"]["title"], json!({"model": "zygo/read"}));
+    let c = ctx(&fx, |c| drop(c.config.roles.remove("read")));
+    assert_eq!(built(&c).1["agents"]["title"]["model"], "zygo/lead");
+    let c = ctx(&fx, |c| {
+        c.config.roles.remove("read");
+        c.config.main_role = "plan".into();
+        c.view.main_role = "plan".into();
+    });
+    assert_eq!(built(&c).1["agents"]["title"]["model"], "zygo/plan");
+}
+
+#[test]
+fn oc2_config_user_disables_are_not_copied() {
+    let fx = fx();
+    let c = pf_ctx(&fx, &[("OPENCODE_CONFIG", fx.root.join("custom/oc.json"))], |_| {});
+    let (_, plain) = built(&c);
+    put(&fx, "home/.config/opencode/opencode.jsonc", "// c\n{\"disabled_providers\":[\"a\",\"zygo\",],}");
+    put(&fx, "home/.config/opencode/config", "disabled_providers = [\"legacy\", \"a\"]\n");
+    put(&fx, "custom/oc.json", r#"{"disabled_providers":["b","a"]}"#);
+    put(&fx, "repo/opencode.json", r#"{ not json "disabled_providers":["bad"]"#);
+    std::fs::create_dir_all(fx.root.join("repo/.opencode/opencode.jsonc")).unwrap(); // unreadable: a directory
+    put(&fx, "repo/sub/opencode.jsonc", r#"{"disabled_providers":["c"]}"#);
+    put(&fx, "home/.opencode/opencode.json", r#"{"disabled_providers":["d","c"]}"#);
+    assert_eq!(oc().preflight(&c), Err(Preflight { file: fx.root.join("home/.config/opencode/opencode.jsonc"), key: "disabled_providers".into() }));
+    let (_, cfg) = built(&c);
+    assert_eq!(cfg, plain);
+}
+
+#[test]
+fn oc2_config_mcp_entries_have_codemode_off() {
+    let fx = fx();
+    let (_, cfg) = built(&with_plugins(&fx, vec![acme(&fx)], &[], &[]));
+    let servers = cfg["mcp"]["servers"].as_object().unwrap();
+    assert_eq!(keyset(&cfg["mcp"]["servers"]), keyset(&json!({"acme-srv": 0, "zygo": 0})));
+    for (k, s) in servers {
+        assert_eq!(s["codemode"], json!(false), "{k}");
+        assert_eq!(s.get("protocol").is_some(), k == "zygo", "{k}");
+    }
+}
+
+#[test]
+fn oc2_config_quick_edit_on_main_agent_has_no_permissions() {
+    let fx = fx();
+    let (_, cfg) = built(&ctx(&fx, quick_on));
+    assert_eq!(cfg["agents"]["build"], json!({"model": "zygo/lead"}));
+    let c = ctx(&fx, |c| {
+        c.config.main_role = "plan".into();
+        c.view.main_role = "plan".into();
+        c.view.effective_role = Some("plan".into());
+        c.effective_role = Some("plan".into());
+        quick_on(c);
+    });
+    let (_, cfg) = built(&c);
+    assert_eq!(cfg["agents"]["plan"], json!({"model": "zygo/plan"}));
+    assert_eq!(cfg["default_agent"], "plan");
+}
+
+#[test]
+fn oc2_config_limit_zero_main_agent_has_the_deny_rule() {
+    let fx = fx();
+    let cases: [(&str, fn(&mut SessionView)); 3] = [
+        ("lines 0", |v| v.lead_edit_lines = 0),
+        ("files 0", |v| v.lead_edit_files = 0),
+        ("lines above the range", |v| v.lead_edit_lines = zygo_core::session_view::LEAD_EDIT_LINES_MAX + 1),
+    ];
+    for (what, set) in cases {
+        let c = ctx(&fx, |c| {
+            quick_on(c);
+            set(&mut c.view);
+        });
+        assert!(!c.view.lead_quick_edit(), "{what}");
+        let (_, cfg) = built(&c);
+        assert_eq!(cfg["agents"]["build"]["permissions"], deny(), "{what}");
+        for n in ["plan", "general", "explore"] {
+            assert!(cfg["agents"][n].get("permissions").is_none(), "{what}: {n}");
+        }
+    }
+}
+
+#[test]
+fn oc2_config_a_role_without_writes_has_the_deny_rule_in_both_cases() {
+    let fx = fx();
+    let roles = |c: &mut LaunchCtx| {
+        c.config.custom_roles.insert("ro".into(), ro_role());
+        c.config.custom_roles.insert("rw".into(), rw_role());
+    };
+    let on = ctx(&fx, |c| {
+        roles(c);
+        quick_on(c);
+    });
+    let zero = ctx(&fx, |c| {
+        roles(c);
+        quick_on(c);
+        c.view.lead_edit_lines = 0;
+    });
+    for (what, c) in [("quick edit on", on), ("limit 0", zero)] {
+        let (_, cfg) = built(&c);
+        let a = &cfg["agents"];
+        assert_eq!(a["zygo-ro"]["permissions"], deny(), "{what}");
+        assert!(a["zygo-rw"].get("permissions").is_none(), "{what}");
+        let mut n = 0;
+        for (r, _, _, writes) in all_roles(&c).into_iter().filter(|r| r.0 != c.config.main_role) {
+            assert_eq!(a[format!("zygo-{r}")].get("permissions"), (!writes).then(deny).as_ref(), "{what}: zygo-{r}");
+            n += usize::from(!writes);
+        }
+        assert!(n >= 2, "{what}: {n}");
+    }
+}
+
+#[test]
+fn oc2_config_main_deny_follows_the_session_quick_edit() {
+    let fx = fx();
+    let c = ctx(&fx, |_| {});
+    let (_, cfg) = built(&c);
+    assert_eq!(cfg["agents"]["build"].get("permissions"), (!c.view.lead_quick_edit()).then(deny).as_ref());
+    for (eff, quick) in [Some("code"), None].into_iter().flat_map(|e| [(e, false), (e, true)]) {
+        let c = ctx(&fx, |c| {
+            c.effective_role = eff.map(String::from);
+            c.view.effective_role = eff.map(String::from);
+            if quick {
+                c.view.agent = Agent::ALL.into_iter().find(|a| a.spec().lead_quick_edit).expect("a client with lead quick edit");
+            }
+        });
+        assert!(!c.view.lead_quick_edit(), "{eff:?} {quick}");
+        let (_, cfg) = built(&c);
+        for n in ["build", "plan", "general", "explore"] {
+            assert!(cfg["agents"][n].get("permissions").is_none(), "{eff:?} {quick}: {n}");
+        }
+    }
+}
+
+#[test]
+fn oc2_config_main_edit_denied_and_preflight_agree() {
+    let fx = fx();
+    put(&fx, "repo/opencode.json", r#"{"agent":{"build":{"permission":{"edit":"allow"}}}}"#);
+    let c = pf_ctx(&fx, &[], quick_on);
+    assert_eq!(oc().preflight(&c), Ok(()));
+    assert!(built(&c).1["agents"]["build"].get("permissions").is_none());
+    let c = pf_ctx(&fx, &[], |c| c.view.lead_edit_lines = 0);
+    assert_eq!(oc().preflight(&c), Err(Preflight { file: fx.root.join("repo/opencode.json"), key: "agent.build.permission.edit".into() }));
 }
 
 // ---- Task 3: the plugin file ----
@@ -774,57 +1282,65 @@ const TEMPLATE: &str = include_str!("../src/client/opencode/opencode-plugin.js")
 
 fn plugin_js(c: &LaunchCtx, zygo: &Path) -> String {
     OpenCode { zygo: zygo.to_path_buf() }.build(c).unwrap();
-    std::fs::read_to_string(c.session_dir.root.join("opencode/plugins/zygo.js")).unwrap()
+    std::fs::read_to_string(c.session_dir.root.join("opencode/plugins/zygo/index.js")).unwrap()
 }
 
+/// The V2 plugin text against the OpenCode 2 fixtures (`fixtures/opencode/plugin-hooks.json`): each hook point that
+/// the plugin registers was seen by the probe with the keys the plugin reads (OC-5, V§6.4.1, V§6.4.2).
 #[test]
 fn plugin_text_matches_the_fixtures() {
     assert_eq!(TEMPLATE.matches("__ZYGO_PATH__").count(), 1);
-    assert!(TEMPLATE.contains("export const ZygoPlugin = async"));
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks");
-    let mut hooks = BTreeSet::new();
-    for e in std::fs::read_dir(dir).unwrap() {
-        let name = e.unwrap().file_name().to_string_lossy().into_owned();
-        let stem = name.strip_suffix(".json").unwrap();
-        if stem == "plugin-init" {
-            continue;
-        }
-        let hook = stem.strip_suffix("-bash").or_else(|| stem.strip_suffix("-bash-stderr")).unwrap_or(stem);
-        assert!(TEMPLATE.contains(&format!("\"{hook}\"")), "{hook}");
-        hooks.insert(hook.to_string());
+    assert!(TEMPLATE.contains("export default Plugin.define({"));
+    let hooks = fixture("plugin-hooks.json");
+    for (key, point) in [
+        ("tool.execute.before", "ctx.tool.hook(\"execute.before\""),
+        ("tool.execute.after", "ctx.tool.hook(\"execute.after\""),
+        ("session.context", "ctx.session.hook(\"context\""),
+        ("session.compaction", "ctx.session.hook(\"compaction\""),
+        ("session.prompt", "ctx.session.hook(\"prompt\""),
+    ] {
+        assert!(hooks.get(key).is_some(), "{key}");
+        assert!(TEMPLATE.contains(point), "{point}");
     }
-    assert_eq!(hooks.len(), 5);
-    // FX-33: the recorded `chat.message` call (OpenCode 1.19.6) carries what the plugin reads.
-    let cm = fixture("plugin-hooks/chat.message.json");
-    assert!(cm["input"]["sessionID"].is_string());
-    assert!(cm["output"]["message"]["id"].is_string());
-    assert!(cm["output"]["message"]["model"]["providerID"].is_string());
-    assert!(cm["output"]["message"]["model"]["modelID"].is_string());
-    assert!(cm["output"]["parts"].is_array());
-    for t in ["\"message\"", "\"message-seen\"", "synthetic: true", "model.modelID !== role", "output.parts.push", "randomBytes"] {
-        assert!(TEMPLATE.contains(t), "{t}");
+    let before = &hooks["tool.execute.before"]["first"]["event"];
+    for k in ["tool", "sessionID", "id", "agent", "input"] {
+        assert!(before.get(k).is_some(), "execute.before {k}");
     }
+    let after = &hooks["tool.execute.after"]["first"]["event"];
+    assert_eq!(after["tool"], "shell");
+    assert!(after["status"].is_string());
+    assert!(after["result"]["output"]["output"].is_string());
+    assert!(after["result"]["content"].is_array());
+    let context = &hooks["session.context"]["first"];
+    assert!(context["sessionID"].is_string() && context["model"]["providerID"].is_string() && context["model"]["id"].is_string());
+    assert!(hooks["setup.start"]["first"]["location"]["directory"].is_string());
     for t in [
-        "directory",
+        "ctx.location",
         "\"--agent\", \"opencode\"",
-        "10000",
+        "const CALL_MS = 10000;",
         "permissionDecision",
         "updatedToolOutput",
-        "output.output =",
-        "output.system.push",
-        "output.context.push",
+        "event.result = {",
+        "event.system.push({ type: \"text\", text })",
         "ZYGO_MAIN_ROLE",
-        "input.model",
+        "event.model",
         "stdin.on(\"error\"",
+        "\"role-guard\"",
         "\"guard\"",
         "\"trim\"",
         "\"work\"",
         "\"session-start\"",
         "\"pre-compact\"",
         "\"subagent\"",
+        "\"session.created\"",
+        "parentID",
+        "performance.now()",
+        "description: \"zygo mail\"",
     ] {
         assert!(TEMPLATE.contains(t), "{t}");
     }
+    // The K2 and K3 windows read the monotonic clock (review L3), which the driver's fake clock replaces.
+    assert!(!TEMPLATE.contains("Date.now"));
 }
 
 #[test]
@@ -837,363 +1353,990 @@ fn generated_plugin_embeds_the_json_escaped_path() {
     assert!(!js.contains("spawn(\""));
 }
 
-/// What one run of the driver under node saw.
+// ---- OC-5: the V2 plugin under node (V§6.4.1 to V§6.4.3, V§6.4.5 to V§6.4.7; V§13 items 13 to 16a) ----
+
+/// What one run of the V2 driver under node saw: the driver's `res` object, the lines of `calls.txt` (one
+/// `zygo` argument list per call) and the run folder (`stdin-<hook>.json` and `.jsonl`).
 #[cfg(unix)]
 struct NodeRun {
-    result: Option<Value>,
+    result: Value,
     calls: String,
     dir: PathBuf,
 }
 
 #[cfg(unix)]
-fn node_run(fx: &Fx, name: &str, mode: &str, role: Option<&str>, big: bool) -> NodeRun {
-    node_run_edge(fx, name, mode, role, big, None)
+impl NodeRun {
+    fn calls(&self) -> Vec<&str> {
+        self.calls.lines().collect()
+    }
+
+    /// The stdin of each `zygo hook <name>` call, in call order.
+    fn stdins(&self, name: &str) -> Vec<Value> {
+        let text = std::fs::read_to_string(self.dir.join(format!("stdin-{name}.jsonl"))).unwrap_or_default();
+        text.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    /// The `--event` value of each `zygo hook workspace` call, in call order. The plugin's one chain (`ws`) starts
+    /// each call after the one before it ended, so this order is the plugin's decision order (D51 a, s).
+    fn ws_calls(&self) -> Vec<&str> {
+        self.calls().into_iter().filter_map(|l| l.strip_prefix("hook workspace --agent opencode --event ")).collect()
+    }
+
+    /// The stdin of each `zygo hook workspace` call, in call order.
+    fn ws_payloads(&self) -> Vec<Value> {
+        self.stdins("workspace")
+    }
 }
 
-/// [node_run]; with `edge`, the driver makes only the one transform call of that `EDGE` case.
+/// The recording stub `zygo` of [v2_run]: it appends its stdin to `$V2_OUT/stdin-<hook>.json(l)`, then its arguments
+/// to `$V2_OUT/calls.txt` (so a call that `calls()` shows has its stdin recorded), and answers by `STUB_MODE`: `fail` exits 1; `rgdeny` denies `role-guard` with
+/// `RG`; `gdeny` denies `guard` with `G`; `ok` gives the `trim` view `VIEW`, the `session-start` text `TEXT` plus its
+/// `--event` value, and the `pre-compact` text `KEEP`; `hang` does not return (the plugin's call timer ends it); each
+/// other case gives no output. A `workspace` call (`$6` is its `--event` value) answers by its own modes (OC-6):
+/// `wshang` does not return, `wsfail` exits 1, `mail` gives the mail line for `message`, `agentdeny` denies `pre-tool`
+/// with `WS`; each other `workspace` call gives no output. `trimhang`: only `trim` does not return. A call that does
+/// not return records its process id in `$V2_OUT/pids.txt`, and returns at once when `$V2_OUT/nohang` exists (the
+/// driver's `release()`).
 #[cfg(unix)]
-fn node_run_edge(fx: &Fx, name: &str, mode: &str, role: Option<&str>, big: bool, edge: Option<&str>) -> NodeRun {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = fx.root.join(name);
-    std::fs::create_dir_all(&dir).unwrap();
-    let stub = dir.join("zygo-stub");
-    let script = r#"#!/bin/sh
-d=$(dirname "$0")
-echo "$*" >> "$d/calls.txt"
-if [ "$STUB_MODE" = noread ]; then exit 0; fi
+const V2_STUB: &str = r##"#!/bin/sh
+d="$V2_OUT"
 cat > "$d/stdin-$2.json"
 { cat "$d/stdin-$2.json"; echo; } >> "$d/stdin-$2.jsonl"
+echo "$*" >> "$d/calls.txt"
 if [ "$STUB_MODE" = fail ]; then exit 1; fi
+hang() { [ -e "$d/nohang" ] || { echo $$ >> "$d/pids.txt"; exec sleep 60; }; }
+if [ "$STUB_MODE" = hang ]; then hang; exit 0; fi
+if [ "$2" = workspace ]; then
+  case "$6:$STUB_MODE" in
+    *:wshang) hang ;;
+    *:wsfail) exit 1 ;;
+    message:mail) printf '%s\n' 'zygo: 2 new messages; read them with mail_read' ;;
+    pre-tool:agentdeny) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"WS"}}' ;;
+  esac
+  exit 0
+fi
 case "$2:$STUB_MODE" in
-  guard:deny) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"R1"}}' ;;
+  role-guard:rgdeny) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"RG"}}' ;;
+  guard:gdeny) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"G"}}' ;;
   trim:ok) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":{"stdout":"VIEW"}}}' ;;
-  trim:utf8) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":{"stdout":"'; cat "$d/stdout.txt"; printf '%s' '"}}}' ;;
+  trim:trimhang) hang ;;
   session-start:ok) printf 'TEXT%s' "$6" ;;
   pre-compact:ok) printf KEEP ;;
 esac
-"#;
-    std::fs::write(&stub, script).unwrap();
-    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let zygo = if mode == "missing" { dir.join("no-such-zygo") } else { stub };
-    std::fs::write(dir.join("plugin.mjs"), with_fail_safe_limit(&plugin_js(&ctx(fx, |_| {}), &zygo))).unwrap();
-    std::fs::write(
-        dir.join("driver.mjs"),
-        r#"import { ZygoPlugin } from "./plugin.mjs";
-const h = await ZygoPlugin({ directory: "/r" });
-const res = {};
-const EDGE = {
-  "no-model": [{}, { system: [] }],
-  "null-model": [{ model: null }, { system: [] }],
-  "no-id": [{ model: { providerID: "zygo" } }, { system: [] }],
-  "no-system": [{ model: { id: "read", providerID: "zygo" } }, {}],
+"##;
+
+/// The driver: a stub `@opencode/plugin` package resolves the plugin's import (D49 a), and a stub `ctx` records each
+/// hook and each `ctx.session.synthetic` call and feeds `ctx.event.subscribe()` from the script. The script runs after
+/// `setup` returned, with these helpers: `before(e)` (the thrown reason or `null`), `after(e)` (the event),
+/// `context(e)` and `compaction(e)` (the pushed `system` list), `prompt(e)` (the event), `emit(type, data)`, `advance(ms)`, `until(f)`, `calls()`,
+/// `fixture(key)` (the `first.event` of `fixtures/opencode/plugin-hooks.json`), `tool(name, sessionID, id, input)`,
+/// `ended(e, status, result)` and `probe(sessionID)` (`"top"` when an `edit` call of the session runs `role-guard`,
+/// else `"child"`; it needs `ZYGO_MAIN_ROLE`). The script writes its findings to `res`. The driver does not call the
+/// plugin's stop function: a stop ends the member calls that are still queued (V-C5), so only a script that tests the
+/// stop calls `stop()`; node exits when the last stub call ended.
+///
+/// The clock is fake: `performance.now()`, `setTimeout` and `clearTimeout` are the driver's, and only `advance(ms)`
+/// moves the time and runs the timers that are due. So the K2 and K3 windows (`KIND_MS`), the call timer (`CALL_MS`)
+/// and the member hold (`HOLD_MS`) end only when a test says so; no test depends on real time. Only two waits read the
+/// real clock, each bounded by 5 s so that a test whose condition never comes fails fast: `until(f)`, which then
+/// calls `release()` and throws; and the wait for `setup` (`setup.waited` is `true` when `setup` did not return in
+/// 5 s, after which `release()` lets it end). `release()` makes each later stub call return at once and kills each
+/// stub call that does not return, so node exits without waiting for `sleep 60`.
+#[cfg(unix)]
+const V2_DRIVER: &str = r##"import { readFileSync, existsSync, writeFileSync } from "node:fs";
+import plugin from "./plugin/index.js";
+let clock = 1000;
+const timers = new Map();
+let timerIds = 0;
+Object.defineProperty(globalThis, "performance", { value: { now: () => clock }, configurable: true, writable: true });
+globalThis.setTimeout = (fn, ms = 0, ...args) => {
+  const id = ++timerIds;
+  timers.set(id, { at: clock + ms, fn, args });
+  return id;
 };
-if (process.env.EDGE) {
-  const [input, out] = EDGE[process.env.EDGE];
-  try { await h["experimental.chat.system.transform"](input, out); res.threw = null; } catch (e) { res.threw = e.message; }
-  res.out = out;
-  console.log(JSON.stringify(res));
-  process.exit(0);
-}
-try { await h["tool.execute.before"]({ tool: "bash" }, { args: { command: "x" } }); res.threw = null; } catch (e) { res.threw = e.message; }
-const after = { output: process.env.BIG ? "y".repeat(1 << 20) : "orig" };
-await h["tool.execute.after"]({ tool: "bash", args: {} }, after);
-res.after = process.env.BIG ? after.output.length : after.output;
-res.system = {};
-for (const [id, p] of [["lead", "zygo"], ["code", "zygo"], ["read", "zygo"], ["lead", "anthropic"]]) {
-  const out = { system: [] };
-  await h["experimental.chat.system.transform"]({ model: { id, providerID: p } }, out);
-  res.system[id + "/" + p] = out.system;
-}
-const c = { context: [] };
-await h["experimental.session.compacting"]({}, c);
-res.compact = c.context;
-console.log(JSON.stringify(res));
-"#,
-    )
-    .unwrap();
-    let mut cmd = std::process::Command::new("node");
-    cmd.arg("driver.mjs").current_dir(&dir).env("STUB_MODE", mode).env_remove("ZYGO_WORKSPACE");
-    match role {
-        Some(r) => cmd.env("ZYGO_MAIN_ROLE", r),
-        None => cmd.env_remove("ZYGO_MAIN_ROLE"),
-    };
-    if big {
-        cmd.env("BIG", "1");
+globalThis.clearTimeout = (id) => {
+  timers.delete(id);
+};
+const res = {};
+const synthetic = [];
+const queue = [];
+let wake = () => {};
+const tick = () => new Promise((r) => setImmediate(r));
+const hooks = {};
+const reg = (k) => async (name, fn) => {
+  (hooks[k + name] ??= []).push(fn);
+};
+const ctx = {
+  location: { directory: "/r", project: { id: "p", directory: "/r" } },
+  tool: { hook: reg("tool.") },
+  session: { hook: reg("session."), synthetic: async (input) => (synthetic.push(input), { id: "msg-s" }) },
+  event: {
+    subscribe: async function* ({ signal } = {}) {
+      while (!(signal && signal.aborted)) {
+        if (queue.length > 0) {
+          yield queue.shift();
+          continue;
+        }
+        await new Promise((r) => (wake = r));
+      }
+    },
+  },
+};
+const fire = async (name, e) => {
+  for (const fn of hooks[name] ?? []) await fn(e);
+};
+const before = async (e) => {
+  try {
+    await fire("tool.execute.before", e);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+};
+const after = async (e) => (await fire("tool.execute.after", e), e);
+const context = async (e) => ((e.system ??= []), await fire("session.context", e), e.system);
+const compaction = async (e) => ((e.system ??= []), await fire("session.compaction", e), e.system);
+const prompt = async (e) => (await fire("session.prompt", e), e);
+let emitted = 0;
+const emit = async (type, data) => {
+  queue.push({ id: "evt-" + ++emitted, created: 0, type, location: { directory: "/r" }, data });
+  wake();
+  for (let i = 0; i < 4; i++) await tick();
+};
+const advance = async (ms) => {
+  clock += ms;
+  for (const [id, t] of [...timers].sort((a, b) => a[1].at - b[1].at)) {
+    if (t.at <= clock && timers.delete(id)) t.fn(...t.args);
+  }
+  for (let i = 0; i < 4; i++) await tick();
+};
+const release = async () => {
+  writeFileSync("nohang", "");
+  const killed = new Set();
+  const end = Date.now() + 500;
+  while (Date.now() < end) {
+    for (const pid of existsSync("pids.txt") ? readFileSync("pids.txt", "utf8").split("\n") : []) {
+      if (pid === "" || killed.has(pid)) continue;
+      killed.add(pid);
+      try {
+        process.kill(Number(pid));
+      } catch {}
     }
-    if let Some(e) = edge {
-        cmd.env("EDGE", e);
+    await tick();
+  }
+};
+const until = async (f) => {
+  const end = Date.now() + 5000;
+  while (!f()) {
+    if (Date.now() > end) {
+      await release();
+      throw new Error("until: no change in 5 s");
+    }
+    await tick();
+  }
+};
+const calls = () => (existsSync("calls.txt") ? readFileSync("calls.txt", "utf8") : "");
+const HOOKS = JSON.parse(readFileSync(process.env.V2_HOOKS, "utf8"));
+const fixture = (key) => JSON.parse(JSON.stringify(HOOKS[key].first.event));
+const tool = (name, sessionID, id, input = {}) => ({ tool: name, sessionID, id, agent: "build", messageID: "msg-1", input });
+const ended = (e, status = "completed", result = { content: [] }) => ({ ...e, status, result });
+let probes = 0;
+const probe = async (sessionID) => {
+  const n = (calls().match(/^hook role-guard /gm) || []).length;
+  await before(tool("edit", sessionID, "probe-" + ++probes, { path: "p.txt", oldString: "a", newString: "b" }));
+  return (calls().match(/^hook role-guard /gm) || []).length > n ? "top" : "child";
+};
+let waited = false;
+const stop = await (async () => {
+  let done = false;
+  const p = plugin.setup(ctx).finally(() => (done = true));
+  const end = Date.now() + 5000;
+  while (!done && Date.now() <= end) await tick();
+  if (!done) {
+    waited = true;
+    await release();
+  }
+  return p;
+})();
+const setup = { id: plugin.id, stop: typeof stop, calls: calls(), hooks: Object.keys(hooks).sort(), waited };
+try {
+  await (async () => {
+@@SCRIPT@@
+  })();
+} catch (err) {
+  res.scriptThrew = String((err && err.stack) || err);
+}
+wake();
+console.log(JSON.stringify({ ...res, setup, synthetic }));
+"##;
+
+/// [v2_run_with] with the recording stub `zygo` ([V2_STUB]); `STUB_MODE=missing` names a `zygo` that does not exist.
+#[cfg(unix)]
+fn v2_run(fx: &Fx, script: &str, env: &[(&str, &str)]) -> NodeRun {
+    use std::os::unix::fs::PermissionsExt;
+    let stub = fx.root.join("zygo-stub");
+    if !stub.exists() {
+        std::fs::write(&stub, V2_STUB).unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let missing = env.iter().any(|(k, v)| *k == "STUB_MODE" && *v == "missing");
+    v2_run_with(fx, &if missing { fx.root.join("no-such-zygo") } else { stub }, script, env)
+}
+
+/// Runs the generated plugin with `zygo` as its `zygo` path under node with [V2_DRIVER] and `script`, in a new folder of
+/// `fx`, with `env` added (`ZYGO_WORKSPACE` and `ZYGO_MAIN_ROLE` are unset unless `env` sets them; `STUB_MODE` is `ok`
+/// unless `env` sets it). The plugin text is written as generated; the driver's fake clock ([V2_DRIVER]) runs its
+/// timers. [FAIL_SAFE] bounds the run. A node that does not start, or that exits with an error, fails the test: no skip.
+#[cfg(unix)]
+fn v2_run_with(fx: &Fx, zygo: &Path, script: &str, env: &[(&str, &str)]) -> NodeRun {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = fx.root.join(format!("v2-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let pkg = dir.join("node_modules/@opencode/plugin");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::create_dir_all(dir.join("plugin")).unwrap();
+    std::fs::write(dir.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    std::fs::write(pkg.join("package.json"), r#"{"name":"@opencode/plugin","type":"module","main":"index.js"}"#).unwrap();
+    std::fs::write(pkg.join("index.js"), "export const Plugin = { define: (d) => d };\n").unwrap();
+    std::fs::write(dir.join("plugin/index.js"), plugin_js(&ctx(fx, |_| {}), zygo)).unwrap();
+    std::fs::write(dir.join("driver.mjs"), V2_DRIVER.replace("@@SCRIPT@@", script)).unwrap();
+    let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks.json");
+    let mut cmd = std::process::Command::new("node");
+    cmd.arg("driver.mjs")
+        .current_dir(&dir)
+        .env_remove("ZYGO_WORKSPACE")
+        .env_remove("ZYGO_MAIN_ROLE")
+        .env("STUB_MODE", "ok")
+        .env("V2_OUT", &dir)
+        .env("V2_HOOKS", hooks);
+    for (k, v) in env {
+        cmd.env(k, v);
     }
     let out = output_within(cmd, FAIL_SAFE);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    NodeRun { result: serde_json::from_slice(&out.stdout).ok(), calls: std::fs::read_to_string(dir.join("calls.txt")).unwrap_or_default(), dir }
-}
-
-/// The fail-safe bound of a [node_run_edge] run and of each stub `zygo` call in it (SX-10 review F1). A pass does not
-/// depend on it: each stub call ends in milliseconds; it only ends a run that hangs.
-#[cfg(unix)]
-const FAIL_SAFE: Duration = Duration::from_secs(60);
-
-/// The generated plugin with its per-call limit (10 s, `opencode-plugin.js` `run`) raised to [FAIL_SAFE], so that
-/// a slow machine cannot turn a stub call into the plugin's empty timeout result (the reason these tests were ignored,
-/// commit "take tests bound by fixed production time limits out of CI"). The decision code is not changed.
-#[cfg(unix)]
-fn with_fail_safe_limit(js: &str) -> String {
-    let limit = "}, 10000);";
-    assert_eq!(js.matches(limit).count(), 1, "the plugin's one per-call limit");
-    js.replace(limit, &format!("}}, {});", FAIL_SAFE.as_millis()))
-}
-
-/// `cmd.output()`, but a run that has not ended after `bound` fails the test. No sleep: a thread waits for the child
-/// and the test waits on a channel with a timeout.
-#[cfg(unix)]
-fn output_within(mut cmd: std::process::Command, bound: Duration) -> std::process::Output {
-    use std::process::Stdio;
-    let child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    match rx.recv_timeout(bound) {
-        Ok(out) => out.unwrap(),
-        Err(_) => panic!("node did not end within {bound:?}"),
-    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "node: {stderr}");
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("driver output: {e}; {stderr}"));
+    assert!(result.get("scriptThrew").is_none(), "{}", result["scriptThrew"]);
+    NodeRun { result, calls: std::fs::read_to_string(dir.join("calls.txt")).unwrap_or_default(), dir }
 }
 
 #[cfg(unix)]
-#[test]
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_behaves_under_node() {
-    if no_node("plugin_behaves_under_node") {
-        return;
-    }
-    let fx = fx();
-    let sys = |r: &Value, k: &str| r["system"][k].clone();
-
-    let r = node_run(&fx, "deny", "deny", Some("lead"), false);
-    assert_eq!(r.result.unwrap()["threw"], "R1");
-
-    let r = node_run(&fx, "ok", "ok", Some("lead"), false);
-    let v = r.result.clone().unwrap();
-    assert_eq!(v["threw"], Value::Null);
-    assert_eq!(v["after"], "VIEW");
-    assert_eq!(sys(&v, "lead/zygo"), json!(["TEXT"]));
-    assert_eq!(sys(&v, "code/zygo"), json!(["TEXTsubagent"]));
-    assert_eq!(sys(&v, "read/zygo"), json!(["TEXTsubagent"]));
-    assert_eq!(sys(&v, "lead/anthropic"), json!([]));
-    assert_eq!(v["compact"], json!(["KEEP"]));
-    let calls: Vec<&str> = r.calls.lines().collect();
-    assert_eq!(&calls[..3], ["hook guard --agent opencode", "hook trim --agent opencode", "hook work --agent opencode"]);
-    assert!(calls.contains(&"hook session-start --agent opencode"));
-    assert!(calls.contains(&"hook pre-compact --agent opencode"));
-    let stdin: Value = serde_json::from_slice(&std::fs::read(r.dir.join("stdin-guard.json")).unwrap()).unwrap();
-    assert_eq!(stdin["cwd"], "/r");
-    assert_eq!(stdin["input"]["tool"], "bash");
-    assert_eq!(stdin["output"]["args"]["command"], "x");
-
-    for (name, mode) in [("fail", "fail"), ("missing", "missing")] {
-        let v = node_run(&fx, name, mode, Some("lead"), false).result.unwrap();
-        assert_eq!(v["threw"], Value::Null, "{mode}");
-        assert_eq!(v["after"], "orig", "{mode}");
-        assert_eq!(v["compact"], json!([]), "{mode}");
-        for k in ["lead/zygo", "code/zygo", "read/zygo", "lead/anthropic"] {
-            assert_eq!(sys(&v, k), json!([]), "{mode} {k}");
-        }
-    }
-
-    let v = node_run(&fx, "noread", "noread", Some("lead"), true).result.unwrap();
-    assert_eq!(v["threw"], Value::Null);
-    assert_eq!(v["after"], 1 << 20);
-
-    // A multi-byte trim view over 128 KiB reaches node in many pipe chunks; no character may split.
-    let euro = "\u{20ac}".repeat(50_000);
-    std::fs::create_dir_all(fx.root.join("utf8")).unwrap();
-    std::fs::write(fx.root.join("utf8/stdout.txt"), &euro).unwrap();
-    let v = node_run(&fx, "utf8", "utf8", Some("lead"), false).result.unwrap();
-    let after = v["after"].as_str().unwrap();
-    assert!(!after.contains('\u{fffd}'), "U+FFFD in the trim view");
-    assert_eq!(after, euro);
-}
-
-// The `subagent_transform_*` tests run in the default test run (SX-10 review F1): they are the only tests of the
-// channel that gives the mechanics text to an OpenCode subagent (ST4 verified, T§7.2 item 3). `node` is on each CI
-// image (actions/runner-images: Node.js 22.23.5 on Ubuntu 24.04, macOS 15 and Windows 2025), `no_node` fails them
-// under `CI` without it, and [node_run_edge] bounds them by [FAIL_SAFE], not by the plugin's 10 s limit.
+const GUARD: &str = "hook guard --agent opencode";
+#[cfg(unix)]
+const ROLE_GUARD: &str = "hook role-guard --agent opencode";
 #[cfg(unix)]
 const MAIN_CALL: &str = "hook session-start --agent opencode";
 #[cfg(unix)]
 const SUB_CALL: &str = "hook session-start --agent opencode --event subagent";
-
 #[cfg(unix)]
-fn session_starts(r: &NodeRun) -> Vec<&str> {
-    r.calls.lines().filter(|l| l.starts_with("hook session-start")).collect()
+const LEAD: (&str, &str) = ("ZYGO_MAIN_ROLE", "lead");
+
+/// V§6.4.1, V§6.4.2: one V2 definition; the wiring table binds each `zygo hook` name to its one hook point.
+#[test]
+fn oc2_plugin_is_one_v2_definition() {
+    let t = TEMPLATE;
+    assert_eq!(t.matches("import { Plugin } from \"@opencode/plugin\";").count(), 1);
+    assert_eq!(t.matches("export default Plugin.define({").count(), 1);
+    assert_eq!(t.matches("export ").count(), 1);
+    assert!(t.contains("id: \"zygo\""));
+    assert!(t.contains("async setup(ctx)"));
+    assert_eq!(t.matches("__ZYGO_PATH__").count(), 1);
+    assert!(!t.contains("ZygoPlugin"));
+    // Each hook point once, in this order; each `run` name in the section of its hook point, in this order.
+    let points = [
+        ("ctx.tool.hook(\"execute.before\"", &["role-guard", "work", "guard"][..]),
+        ("ctx.tool.hook(\"execute.after\"", &["trim", "work"][..]),
+        ("ctx.session.hook(\"context\"", &["session-start"][..]),
+        ("ctx.session.hook(\"compaction\"", &["pre-compact"][..]),
+        ("ctx.session.hook(\"prompt\"", &[][..]),
+    ];
+    assert_eq!(t.matches(".hook(\"").count(), points.len());
+    assert!(!t.contains("\"title\""));
+    let at: Vec<usize> = points.iter().map(|(p, _)| t.find(p).unwrap_or_else(|| panic!("{p}"))).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{at:?}");
+    let mut names = 0;
+    for (i, (p, runs)) in points.iter().enumerate() {
+        let end = at.get(i + 1).copied().unwrap_or(t.len());
+        let section = &t[at[i]..end];
+        let found: Vec<usize> = runs.iter().map(|r| section.find(&format!("run(\"{r}\"")).unwrap_or_else(|| panic!("{p}: {r}"))).collect();
+        assert!(found.windows(2).all(|w| w[0] < w[1]), "{p}: order {runs:?}");
+        names += runs.len();
+    }
+    // OC-6, D51 a: the one other `run` name is `workspace`, in the member chain `ws`.
+    assert_eq!(t.matches("run(\"workspace\"").count(), 1);
+    assert!(t.find("run(\"workspace\"").unwrap() < at[0]);
+    assert_eq!(t.matches("run(\"").count(), names + 1, "a `zygo hook` name outside the wiring table");
+    assert_eq!(t.matches("ctx.event.subscribe(").count(), 1);
 }
 
-/// Every `session-start` call's stdin, one record per call (the stub appends each to `stdin-session-start.jsonl`).
-#[cfg(unix)]
-fn session_start_stdins(r: &NodeRun) -> Vec<Value> {
-    let text = std::fs::read_to_string(r.dir.join("stdin-session-start.jsonl")).unwrap_or_default();
-    text.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
-}
-
-// T§7.2 item 1, T§17 check 10
+/// V§6.4.2: `zygo hook <name> --agent opencode [extra]`, the payload on stdin with `cwd` = `ctx.location.directory`.
 #[cfg(unix)]
 #[test]
-fn subagent_transform_other_zygo_role_calls_event_subagent() {
-    if no_node("subagent_transform_other_zygo_role_calls_event_subagent") {
-        return;
-    }
+fn oc2_plugin_run_sends_name_agent_and_cwd() {
     let fx = fx();
-    let r = node_run(&fx, "sx-sub", "ok", Some("lead"), false);
-    let v = r.result.clone().unwrap();
-    assert_eq!(v["system"]["code/zygo"], json!(["TEXTsubagent"]));
-    assert_eq!(v["system"]["read/zygo"], json!(["TEXTsubagent"]));
-    assert_eq!(session_starts(&r)[1..], [SUB_CALL, SUB_CALL]);
-    let stdins = session_start_stdins(&r);
-    assert_eq!(stdins.len(), 3);
-    for id in ["code", "read"] {
-        let want = json!({"input": {"model": {"id": id, "providerID": "zygo"}}, "output": {"system": []}, "cwd": "/r"});
-        assert_eq!(stdins.iter().filter(|s| **s == want).count(), 1, "{id}");
+    let r = v2_run(
+        &fx,
+        r#"res.t = await before(tool("shell", "ses-1", "c1", { command: "ls" }));
+await context({ sessionID: "ses-1", agent: "build", model: { id: "read", providerID: "zygo" } });"#,
+        &[],
+    );
+    assert_eq!(r.result["t"], Value::Null);
+    assert_eq!(r.calls(), [GUARD, SUB_CALL]);
+    for name in ["guard", "session-start"] {
+        assert_eq!(r.stdins(name)[0]["cwd"], "/r", "{name}");
     }
 }
 
-// T§7.2 item 1, T§17 check 10
+/// V§6.4.2: a `zygo` that fails or is absent gives the empty string: no throw, no push, no change.
 #[cfg(unix)]
 #[test]
-fn subagent_transform_main_role_calls_without_event() {
-    if no_node("subagent_transform_main_role_calls_without_event") {
-        return;
-    }
+fn oc2_plugin_run_gives_empty_on_fail_or_missing_zygo() {
     let fx = fx();
-    let r = node_run(&fx, "sx-main", "ok", Some("lead"), false);
-    assert_eq!(r.result.clone().unwrap()["system"]["lead/zygo"], json!(["TEXT"]));
-    assert_eq!(session_starts(&r)[0], MAIN_CALL);
-    assert_eq!(session_starts(&r).iter().filter(|l| **l == MAIN_CALL).count(), 1);
+    for mode in ["fail", "missing"] {
+        let r = v2_run(
+            &fx,
+            r#"res.threw = await before(tool("edit", "ses-1", "c1", { path: "a" }));
+res.after = (await after(fixture("tool.execute.after"))).result;
+res.system = await context({ sessionID: "ses-1", agent: "build", model: { id: "lead", providerID: "zygo" } });
+res.compact = await compaction({ sessionID: "ses-1" });"#,
+            &[LEAD, ("STUB_MODE", mode)],
+        );
+        let v = &r.result;
+        assert_eq!(v["threw"], Value::Null, "{mode}");
+        assert_eq!(v["after"], fixture("plugin-hooks.json")["tool.execute.after"]["first"]["event"]["result"], "{mode}");
+        assert_eq!(v["system"], json!([]), "{mode}");
+        assert_eq!(v["compact"], json!([]), "{mode}");
+        assert_eq!(r.calls().len(), if mode == "fail" { 6 } else { 0 }, "{mode}: {:?}", r.calls());
+    }
 }
 
-// T§7.2 item 1, T§17 check 10
+/// K1: a `session.created` event with `data.parentID` makes a child, without it a top session; the K1 kind is final.
 #[cfg(unix)]
 #[test]
-fn subagent_transform_anthropic_provider_calls_nothing() {
-    if no_node("subagent_transform_anthropic_provider_calls_nothing") {
-        return;
-    }
+fn oc2_plugin_k1_session_created_decides_the_kind() {
     let fx = fx();
-    let r = node_run(&fx, "sx-other", "ok", Some("lead"), false);
-    assert_eq!(r.result.clone().unwrap()["system"]["lead/anthropic"], json!([]));
-    assert_eq!(session_starts(&r), [MAIN_CALL, SUB_CALL, SUB_CALL]);
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+await emit("session.created", { sessionID: "T" });
+res.c = await probe("C");
+res.t = await probe("T");
+await emit("session.created", { sessionID: "C" });
+await emit("session.created", { sessionID: "T", parentID: "X" });
+res.final = [await probe("C"), await probe("T")];"#,
+        &[LEAD],
+    );
+    assert_eq!((&r.result["c"], &r.result["t"]), (&json!("child"), &json!("top")));
+    assert_eq!(r.result["final"], json!(["child", "top"]));
 }
 
-// T§7.2 item 1, T§17 check 10
+/// K2: a `subagent` call enters `pending` when it passed the guards; a session first seen then is a child (K3).
 #[cfg(unix)]
 #[test]
-fn subagent_transform_unset_main_role_calls_event_subagent() {
-    if no_node("subagent_transform_unset_main_role_calls_event_subagent") {
-        return;
-    }
+fn oc2_plugin_k2_subagent_enters_pending_after_the_guards() {
     let fx = fx();
-    for (name, role) in [("sx-unset", None), ("sx-empty", Some(""))] {
-        let r = node_run(&fx, name, "ok", role, false);
-        let v = r.result.clone().unwrap();
-        for k in ["lead/zygo", "code/zygo", "read/zygo"] {
-            assert_eq!(v["system"][k], json!(["TEXTsubagent"]), "{name} {k}");
-        }
-        assert_eq!(v["system"]["lead/anthropic"], json!([]), "{name}");
-        assert_eq!(session_starts(&r), [SUB_CALL, SUB_CALL, SUB_CALL], "{name}");
-    }
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "T" });
+res.a = await probe("A");
+res.threw = await before(tool("subagent", "T", "s1", { agent: "zygo-code" }));
+res.b = await probe("B");"#,
+        &[LEAD],
+    );
+    assert_eq!(r.result["a"], "top");
+    assert_eq!(r.result["threw"], Value::Null);
+    assert_eq!(r.result["b"], "child");
 }
 
-// T§7.2 item 1 (SX-6 review round 1, item 3): a missing or null `input.model` is not a `zygo/` model
+/// Item 16a: a `subagent` call that `guard` refuses does not enter `pending`.
 #[cfg(unix)]
 #[test]
-fn subagent_transform_missing_or_null_model_calls_nothing() {
-    if no_node("subagent_transform_missing_or_null_model_calls_nothing") {
-        return;
-    }
+fn oc2_plugin_k2_a_denied_subagent_does_not_enter_pending() {
     let fx = fx();
-    for edge in ["no-model", "null-model"] {
-        let r = node_run_edge(&fx, &format!("sx-{edge}"), "ok", Some("lead"), false, Some(edge));
-        let v = r.result.clone().unwrap();
-        assert_eq!(v["threw"], Value::Null, "{edge}");
-        assert_eq!(v["out"], json!({"system": []}), "{edge}");
-        assert_eq!(r.calls, "", "{edge}");
-    }
+    let r = v2_run(
+        &fx,
+        r#"res.threw = await before(tool("subagent", "T", "s1", { agent: "zygo-code" }));
+res.b = await probe("B");"#,
+        &[LEAD, ("STUB_MODE", "gdeny")],
+    );
+    assert_eq!(r.result["threw"], "G");
+    assert_eq!(r.result["b"], "top");
 }
 
-// T§7.2 item 1 (SX-6 review round 1, item 3): a `zygo` model with no id is not the main role
+/// Item 16a: a call whose `execute.after` has `status` `error` leaves `pending`.
 #[cfg(unix)]
 #[test]
-fn subagent_transform_zygo_model_without_id_calls_event_subagent() {
-    if no_node("subagent_transform_zygo_model_without_id_calls_event_subagent") {
-        return;
-    }
+fn oc2_plugin_k2_error_status_leaves_pending() {
     let fx = fx();
-    let r = node_run_edge(&fx, "sx-no-id", "ok", Some("lead"), false, Some("no-id"));
-    let v = r.result.clone().unwrap();
-    assert_eq!(v["threw"], Value::Null);
-    assert_eq!(v["out"], json!({"system": ["TEXTsubagent"]}));
-    assert_eq!(session_starts(&r), [SUB_CALL]);
+    let r = v2_run(
+        &fx,
+        r#"const s = tool("subagent", "T", "s1", { agent: "zygo-code" });
+await before(s);
+await after(ended(s, "error", {}));
+res.b = await probe("B");"#,
+        &[LEAD],
+    );
+    assert_eq!(r.result["b"], "top");
 }
 
-// T-C1 (SX-6 review round 1, item 4): no `output.system` array, no zygo process and no throw
+/// PV4 (`holds`): the parent's `execute.after` of a `subagent` call comes before the child's `session.created`, so a
+/// call with `status` `completed` stays in `pending`.
 #[cfg(unix)]
 #[test]
-fn subagent_transform_without_system_array_calls_nothing() {
-    if no_node("subagent_transform_without_system_array_calls_nothing") {
-        return;
-    }
+fn oc2_plugin_k2_completed_status_stays_in_pending() {
     let fx = fx();
-    let r = node_run_edge(&fx, "sx-no-system", "ok", Some("lead"), false, Some("no-system"));
-    let v = r.result.clone().unwrap();
-    assert_eq!(v["threw"], Value::Null);
-    assert_eq!(v["out"], json!({}));
-    assert_eq!(r.calls, "");
+    let r = v2_run(
+        &fx,
+        r#"await before(fixture("tool.execute.before (subagent)"));
+await after(fixture("tool.execute.after (subagent)"));
+res.b = await probe("B");"#,
+        &[LEAD],
+    );
+    assert_eq!(r.result["b"], "child");
 }
 
-/// One main-role transform with `input.sessionID` = `session` through the generated plugin under node, whose `zygo` is
-/// `stub-hook`, the real `session-start` hook (`ZYGO_STUB_HOOK_PATHS`): the pushed `output.system`.
-#[cfg(unix)]
-fn real_transform(fx: &Fx, dir: &Path, sd: &SessionDir, session: &str) -> Value {
-    let zygo = Path::new(env!("CARGO_BIN_EXE_stub-hook"));
-    std::fs::write(dir.join("plugin.mjs"), with_fail_safe_limit(&plugin_js(&ctx(fx, |_| {}), zygo))).unwrap();
-    std::fs::write(
-        dir.join("real.mjs"),
-        r#"import { ZygoPlugin } from "./plugin.mjs";
-const h = await ZygoPlugin({ directory: "/r" });
-const out = { system: [] };
-await h["experimental.chat.system.transform"]({ sessionID: process.env.SID, model: { id: "lead", providerID: "zygo" } }, out);
-console.log(JSON.stringify(out.system));
-"#,
-    )
-    .unwrap();
-    let home = fx.root.join("home");
-    let mut cmd = std::process::Command::new("node");
-    cmd.arg("real.mjs")
-        .current_dir(dir)
-        .env("SID", session)
-        .env("ZYGO_MAIN_ROLE", "lead")
-        .env("ZYGO_SESSION_DIR", &sd.root)
-        .env("ZYGO_STUB_HOOK_PATHS", &home)
-        .env("HOME", &home)
-        .env_remove("ZYGO_WORKSPACE");
-    let out = output_within(cmd, FAIL_SAFE);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    serde_json::from_slice(&out.stdout).unwrap()
-}
-
-// FX-9 review F2: end to end through the real plugin and the real hook, M§8a item 1: the item 8 of an OpenCode
-// session is fixed at its first main-role request and is the same in a later request after a member joins.
+/// K2: each child `session.created` event takes one call from `pending`.
 #[cfg(unix)]
 #[test]
-fn opencode_transform_item_8_fixed_per_session_end_to_end() {
+fn oc2_plugin_k2_child_created_takes_the_oldest_call() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await before(tool("subagent", "T", "s1", {}));
+await before(tool("subagent", "T", "s2", {}));
+await emit("session.created", { sessionID: "C1", parentID: "T" });
+res.b = await probe("B");
+await emit("session.created", { sessionID: "C2", parentID: "T" });
+res.d = await probe("D");
+await emit("session.created", { sessionID: "C3", parentID: "T" });
+res.e = await probe("E");"#,
+        &[LEAD],
+    );
+    assert_eq!([&r.result["b"], &r.result["d"], &r.result["e"]], [&json!("child"), &json!("top"), &json!("top")]);
+}
+
+/// K2: a call leaves `pending` when the 10 s window (`KIND_MS`) ends, and not before (fake clock).
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_k2_call_ends_after_the_window() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await before(tool("subagent", "T", "s1", {}));
+await advance(9999);
+res.a = await probe("A");
+await advance(1);
+res.b = await probe("B");"#,
+        &[LEAD],
+    );
+    assert_eq!((&r.result["a"], &r.result["b"]), (&json!("child"), &json!("top")));
+}
+
+/// K3: the kind of a first sight is kept (here a `context` hook while `pending` is not empty), also after `pending`
+/// becomes empty (D49 d).
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_k3_first_sight_with_pending_is_a_child() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"const s = tool("subagent", "T", "s1", {});
+await before(s);
+await context({ sessionID: "C", agent: "zygo-code", model: { id: "code", providerID: "zygo" } });
+await after(ended(s, "error", {}));
+res.c = await probe("C");
+res.d = await probe("D");"#,
+        &[LEAD],
+    );
+    assert_eq!((&r.result["c"], &r.result["d"]), (&json!("child"), &json!("top")));
+}
+
+/// K3, item 16a: a K3 child with no `session.created` event becomes a top session when the 10 s window ends, and not
+/// before (fake clock).
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_k3_child_becomes_top_after_the_window() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await before(tool("subagent", "T", "s1", {}));
+res.first = await probe("C");
+await advance(9999);
+res.mid = await probe("C");
+await advance(1);
+res.later = await probe("C");"#,
+        &[LEAD],
+    );
+    let v = &r.result;
+    assert_eq!([&v["first"], &v["mid"], &v["later"]], [&json!("child"), &json!("child"), &json!("top")]);
+}
+
+/// V§6.4.2, review M3: a `zygo` that does not return. The call timer (`CALL_MS`, 10 s on the fake clock) kills it and
+/// the call gives the empty string: no throw; the hook ends only when the timer runs.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_run_gives_empty_when_zygo_does_not_return() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"res.order = [];
+const p = before(tool("shell", "T", "c1", { command: "ls" })).then((t) => (res.order.push("settled"), t));
+await until(() => calls().includes("hook guard"));
+await advance(9999);
+res.order.push("advance 9999");
+await advance(1);
+res.threw = await p;"#,
+        &[LEAD, ("STUB_MODE", "hang")],
+    );
+    assert_eq!(r.result["order"], json!(["advance 9999", "settled"]));
+    assert_eq!(r.result["threw"], Value::Null);
+    assert_eq!(r.calls(), [GUARD]);
+}
+
+/// K3: the `session.created` event replaces a K3 kind, in both directions.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_k3_session_created_replaces_the_kind() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"const s = tool("subagent", "T", "s1", {});
+await before(s);
+res.c0 = await probe("C");
+await emit("session.created", { sessionID: "C" });
+res.c1 = await probe("C");
+await after(ended(s, "error", {}));
+res.e0 = await probe("E");
+await emit("session.created", { sessionID: "E", parentID: "T" });
+res.e1 = await probe("E");"#,
+        &[LEAD],
+    );
+    let v = &r.result;
+    assert_eq!([&v["c0"], &v["c1"], &v["e0"], &v["e1"]], [&json!("child"), &json!("top"), &json!("top"), &json!("child")]);
+}
+
+/// V§6.4.5 steps 3 and 5: `role-guard`, then `guard`.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_before_runs_role_guard_then_guard() {
+    let fx = fx();
+    let r = v2_run(&fx, r#"res.threw = await before(tool("edit", "T", "c1", { path: "a", oldString: "x", newString: "y" }));"#, &[LEAD]);
+    assert_eq!(r.result["threw"], Value::Null);
+    assert_eq!(r.calls(), [ROLE_GUARD, GUARD]);
+}
+
+/// V§6.4.5 step 3: a `role-guard` deny throws its reason; `guard` does not run.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_role_guard_deny_throws_the_reason() {
+    let fx = fx();
+    let r = v2_run(&fx, r#"res.threw = await before(tool("write", "T", "c1", { path: "a", content: "x" }));"#, &[LEAD, ("STUB_MODE", "rgdeny")]);
+    assert_eq!(r.result["threw"], "RG");
+    assert_eq!(r.calls(), [ROLE_GUARD]);
+}
+
+/// V§6.4.5 step 5: a `guard` deny throws its reason.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_guard_deny_throws_the_reason() {
+    let fx = fx();
+    let r = v2_run(&fx, r#"res.threw = await before(tool("shell", "T", "c1", { command: "ls" }));"#, &[LEAD, ("STUB_MODE", "gdeny")]);
+    assert_eq!(r.result["threw"], "G");
+    assert_eq!(r.calls(), [GUARD]);
+}
+
+/// V§6.4.5 step 3: no `role-guard` for a child session.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_role_guard_not_run_for_a_child() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+res.threw = await before(tool("edit", "C", "c1", { path: "a", oldString: "x", newString: "y" }));"#,
+        &[LEAD],
+    );
+    assert_eq!(r.result["threw"], Value::Null);
+    assert_eq!(r.calls(), [GUARD]);
+}
+
+/// V§6.4.5 step 3: no `role-guard` when `ZYGO_MAIN_ROLE` is unset or empty.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_role_guard_not_run_with_an_empty_main_role() {
+    let fx = fx();
+    let script = r#"res.threw = await before(tool("edit", "T", "c1", { path: "a", oldString: "x", newString: "y" }));"#;
+    for env in [&[][..], &[("ZYGO_MAIN_ROLE", "")][..]] {
+        let r = v2_run(&fx, script, env);
+        assert_eq!(r.calls(), [GUARD], "{env:?}");
+    }
+}
+
+/// V§6.4.5 step 3, PV3: `role-guard` runs for the file-edit tools `edit` and `write` only.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_role_guard_only_for_edit_and_write() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"for (const [i, t] of ["shell", "read", "grep", "glob", "subagent", "edit", "write"].entries()) {
+  await before(tool(t, "T", "c" + i, {}));
+}"#,
+        &[LEAD],
+    );
+    let mut want = vec![GUARD; 5];
+    want.extend([ROLE_GUARD, GUARD, ROLE_GUARD, GUARD]);
+    assert_eq!(r.calls(), want);
+}
+
+/// A setup git call of `oc2_plugin_role_guard_measures_the_v2_edit_payload`: no global or system config, a pinned
+/// identity.
+#[cfg(unix)]
+fn rg_git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// A-15.3, L§10.2, V§6.4.5 step 3: `role-guard` reads the plugin's `execute.before` payload of `edit` and `write`
+/// (`path`, `oldString`, `newString`, with the `cwd` that the plugin adds) and measures the change before the edit: a
+/// main-loop edit inside the limit passes, one above the limit is refused, and an edit outside a repository passes.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_role_guard_measures_the_v2_edit_payload() {
+    let t = tempfile::tempdir().unwrap();
+    rg_git(t.path(), &["init", "-q", "-b", "main", "w"]);
+    let w = t.path().join("w");
+    let body = |n: usize| (0..n).map(|i| format!("line {i}\n")).collect::<String>();
+    std::fs::write(w.join("a"), body(10)).unwrap();
+    rg_git(&w, &["add", "-A"]);
+    rg_git(&w, &["commit", "-q", "-m", "a"]);
+    let out = t.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let dir = SessionDir::new(t.path().join("s"));
+    dir.create().unwrap();
+    SessionView { lead_edit_lines: 40, lead_edit_files: 5, ..view() }.save(&dir).unwrap();
+    let call = |tool: &str, cwd: &Path, args: Value| {
+        let v = json!({"input": {"tool": tool, "sessionID": "T", "callID": "c1", "agent": "build"}, "output": {"args": args}, "cwd": cwd.to_str().unwrap()});
+        zygo_hooks::role_guard::guard_at(&hook_input(&v), Some(&dir), deadline()).unwrap().to_stdout()
+    };
+    let path = |p: &Path| p.to_str().unwrap().to_string();
+    // Inside the limit: one changed line of 40.
+    assert_eq!(call("edit", &w, json!({"path": path(&w.join("a")), "oldString": "line 4\n", "newString": "LINE 4\n"})), "");
+    // Measured before the edit: a new file of 41 lines is above the limit.
+    let r = call("write", &w, json!({"path": path(&w.join("new.txt")), "content": body(41)}));
+    assert!(r.contains("would be 41 changed lines (limit 40)"), "{r}");
+    // Outside a repository: no limit.
+    let note = out.join("note.md");
+    assert_eq!(call("write", &out, json!({"path": path(&note), "content": body(500)})), "");
+    std::fs::write(&note, body(500)).unwrap();
+    assert_eq!(call("edit", &out, json!({"path": path(&note), "oldString": "line 4\n", "newString": body(300)})), "");
+}
+
+// ---- SL-17: the lead check of `plan_status` in `execute.before` (SL§6.7, SL§6.9; V§6.4.5 step 4; item 37) ----
+
+#[cfg(unix)]
+const WORK_STATUS: &str = "hook work --agent opencode --event status";
+
+/// The payload that the plugin sends to `zygo hook work --event status` for the `zygo_plan_status` call `c1` of
+/// session `sid` with the text `x` (V§6.4.2): the tool payload, `agent_id` (the session id) and `cwd`.
+fn status_payload(sid: &str) -> Value {
+    json!({
+        "input": {"tool": "zygo_plan_status", "sessionID": sid, "callID": "c1", "agent": "build"},
+        "output": {"args": {"text": "x"}},
+        "agent_id": sid,
+        "cwd": "/r",
+    })
+}
+
+/// The stdout of `zygo hook work --agent opencode --event status` for the payload `v`: its hook input goes through
+/// the descriptor's `normalize`, as in the binary.
+fn status_reply(v: &Value) -> String {
+    let t = tempfile::tempdir().unwrap();
+    let sd = SessionDir::new(t.path().to_path_buf());
+    let mut input = hook_input(v);
+    input.cli_event = Some("status".into());
+    zygo_work::hooks::run_with(&input, &guard_ctx(&sd, t.path().join("usage.db"), &no_config)).unwrap().to_stdout()
+}
+
+/// [v2_run_with] with [V2_STUB] and one more line: a `work --event status` call prints `reply`.
+#[cfg(unix)]
+fn v2_run_status(fx: &Fx, reply: &str, script: &str, env: &[(&str, &str)]) -> NodeRun {
+    use std::os::unix::fs::PermissionsExt;
+    let stub = fx.root.join("zygo-stub-status");
+    std::fs::write(&stub, format!("{V2_STUB}if [ \"$2 $6\" = \"work status\" ]; then printf '%s' \"$STATUS_REPLY\"; fi\n")).unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut env = env.to_vec();
+    env.push(("STATUS_REPLY", reply));
+    v2_run_with(fx, &stub, script, &env)
+}
+
+/// SL§6.9: the plugin's tool name is the descriptor's name of `plan_status`; the check is in `execute.before`, after
+/// the lead rule and before `guard`.
+#[test]
+fn oc2_planstatus_plugin_names_the_descriptor_tool() {
+    let name = ("opencode".parse::<Agent>().unwrap().spec().mcp_tool)(SERVER, PLAN_STATUS);
+    assert_eq!(TEMPLATE.matches(&format!("const PLAN_STATUS = \"{name}\";")).count(), 1);
+    let at = |p: &str| TEMPLATE.find(p).unwrap_or_else(|| panic!("{p}"));
+    let step = at("if (event.tool === PLAN_STATUS && k === \"child\") {");
+    assert!(at("// Step 3: the lead rule.") < step && step < at("// Step 5.") && step < at("ctx.tool.hook(\"execute.after\""));
+}
+
+/// SL§6.7: the `agent_id` key that the plugin adds reaches `zygo hook work --event status` through `normalize`, so the
+/// reply is the lead-only refusal; with no `agent_id` key there is no reply.
+#[test]
+fn oc2_planstatus_agent_id_reaches_the_work_hook() {
+    let reply: Value = serde_json::from_str(&status_reply(&status_payload("C"))).unwrap();
+    assert_eq!(reply["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert_eq!(reply["hookSpecificOutput"]["permissionDecisionReason"], zygo_work::hooks::STATUS_LEAD_ONLY);
+    let mut top = status_payload("T");
+    top.as_object_mut().unwrap().remove("agent_id");
+    assert_eq!(status_reply(&top), "");
+}
+
+/// SL§6.7, V§6.4.5 step 4: a `zygo_plan_status` call of a child session runs `zygo hook work --event status` with the
+/// payload of [status_payload] and throws the reason of the `deny` reply, the text of SL§6.7; `guard` does not run.
+#[cfg(unix)]
+#[test]
+fn oc2_planstatus_child_call_throws_the_lead_only_text_and_makes_no_guard_call() {
+    let fx = fx();
+    let script = r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+res.threw = await before(tool("zygo_plan_status", "C", "c1", { text: "x" }));"#;
+    let r = v2_run_status(&fx, &status_reply(&status_payload("C")), script, &[LEAD]);
+    assert_eq!(r.result["threw"], zygo_work::hooks::STATUS_LEAD_ONLY);
+    assert_eq!(r.calls(), [WORK_STATUS]);
+    assert_eq!(r.stdins("work"), [status_payload("C")]);
+}
+
+/// SL§6.7: a `zygo_plan_status` call of a top session (K1, and K3 with no open `subagent` call) makes no
+/// `work --event status` call and reaches `guard`.
+#[cfg(unix)]
+#[test]
+fn oc2_planstatus_top_call_makes_no_status_call_and_reaches_guard() {
+    let fx = fx();
+    let script = r#"await emit("session.created", { sessionID: "T" });
+res.top = await before(tool("zygo_plan_status", "T", "c1", { text: "x" }));
+res.k3 = await before(tool("zygo_plan_status", "U", "c2", { text: "x" }));"#;
+    let r = v2_run_status(&fx, &status_reply(&status_payload("T")), script, &[LEAD]);
+    assert_eq!((&r.result["top"], &r.result["k3"]), (&Value::Null, &Value::Null));
+    assert_eq!(r.calls(), [GUARD, GUARD]);
+}
+
+/// SL§6.9: in a child session each other tool, also another form of the name, makes no `work --event status` call.
+#[cfg(unix)]
+#[test]
+fn oc2_planstatus_other_tool_in_a_child_makes_no_status_call() {
+    let fx = fx();
+    let script = r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+res.threw = [];
+for (const [i, t] of ["shell", "zygo_work_verdict", "plan_status", "mcp__zygo__plan_status", "zygo_plan_status_x"].entries()) {
+  res.threw.push(await before(tool(t, "C", "c" + i, {})));
+}"#;
+    let r = v2_run_status(&fx, &status_reply(&status_payload("C")), script, &[LEAD]);
+    assert_eq!(r.result["threw"], json!([null, null, null, null, null]));
+    assert_eq!(r.calls(), [GUARD; 5]);
+}
+
+/// Item 13, V§6.4.5: the steps of `execute.before` in order with step 4 in its place. A member's child session sends
+/// no `pre-tool` for `zygo_plan_status` (step 2) and runs no `role-guard` (step 3); it runs `work --event status`
+/// (step 4), then `guard` (step 5), because a reply that is not a `deny` does not stop the call.
+#[cfg(unix)]
+#[test]
+fn oc2_planstatus_steps_run_in_order() {
+    let fx = fx();
+    let script = r#"await until(() => calls().includes("--event session"));
+await emit("session.created", { sessionID: "C", parentID: "T" });
+res.threw = await before(tool("zygo_plan_status", "C", "c1", { text: "x" }));"#;
+    let r = v2_run_status(&fx, "", script, &[MEMBER, LEAD]);
+    assert_eq!(r.result["threw"], Value::Null);
+    let calls: Vec<&str> = r.calls().into_iter().filter(|l| !l.starts_with("hook workspace")).collect();
+    assert_eq!(calls, [WORK_STATUS, GUARD]);
+    assert!(!r.calls.contains("--event pre-tool"), "{}", r.calls);
+}
+
+/// D77 (t), V§6.4.5 step 4: the check fails open. When `zygo hook work --event status` exits with an error, or its
+/// reply is not JSON, a child's `zygo_plan_status` call does not throw and goes on to `guard`.
+#[cfg(unix)]
+#[test]
+fn oc2_planstatus_child_call_goes_on_to_guard_when_the_status_hook_fails() {
+    let fx = fx();
+    let script = r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+res.threw = await before(tool("zygo_plan_status", "C", "c1", { text: "x" }));"#;
+    let deny = status_reply(&status_payload("C"));
+    for (reply, env) in [(deny.as_str(), vec![LEAD, ("STUB_MODE", "fail")]), ("not json", vec![LEAD])] {
+        let r = v2_run_status(&fx, reply, script, &env);
+        assert_eq!(r.result["threw"], Value::Null, "{reply}");
+        assert_eq!(r.calls(), [WORK_STATUS, GUARD], "{reply}");
+    }
+}
+
+/// V§6.4.2: the `execute.before` payload of the recorded event.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_before_payload_form() {
+    let fx = fx();
+    let r = v2_run(&fx, r#"await before(fixture("tool.execute.before"));"#, &[LEAD]);
+    let e = &fixture("plugin-hooks.json")["tool.execute.before"]["first"]["event"];
+    let want = json!({
+        "input": {"tool": e["tool"], "sessionID": e["sessionID"], "callID": e["id"], "agent": e["agent"]},
+        "output": {"args": e["input"]},
+        "cwd": "/r",
+    });
+    assert_eq!(r.stdins("guard"), [want]);
+}
+
+/// Item 16a, V§6.4.2: the `execute.after` text for each tool kind of the recorded events, and for no text.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_after_text_rule() {
+    let fx = fx();
+    let keys =
+        ["tool.execute.after", "tool.execute.after (MCP tool through execute)", "tool.execute.after (subagent)", "tool.execute.after (execute)"];
+    let r = v2_run(
+        &fx,
+        &format!(
+            r#"for (const k of {keys}) await after(fixture(k));
+await after(ended(tool("read", "T", "r1", {{}}), "completed", {{ content: [{{ type: "file", url: "u" }}] }}));
+await after(ended(tool("shell", "T", "r2", {{}}), "error", undefined));"#,
+            keys = serde_json::to_string(&keys).unwrap()
+        ),
+        &[("STUB_MODE", "plain")],
+    );
+    let h = fixture("plugin-hooks.json");
+    let ev = |k: &str| h[k]["first"]["event"].clone();
+    let parts = |k: &str| {
+        let content = ev(k)["result"]["content"].clone();
+        content
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["type"] == "text")
+            .map(|p| p["text"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let want = [
+        ev(keys[0])["result"]["output"]["output"].as_str().unwrap().to_string(),
+        ev(keys[1])["result"]["output"].as_str().unwrap().to_string(),
+        parts(keys[2]),
+        parts(keys[3]),
+        String::new(),
+        String::new(),
+    ];
+    let trim = r.stdins("trim");
+    let got: Vec<String> = trim.iter().map(|s| s["output"]["output"].as_str().expect("a string").to_string()).collect();
+    assert_eq!(got, want);
+    assert!(!want[2].is_empty() && !want[3].is_empty());
+    let e = ev(keys[0]);
+    assert_eq!(
+        trim[0]["input"],
+        json!({"tool": "shell", "sessionID": e["sessionID"], "callID": e["id"], "agent": e["agent"], "args": e["input"], "status": "completed"})
+    );
+}
+
+/// V§6.4.5 `execute.after` step 2: the `trim` view replaces `event.result.content`; the other keys stay.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_after_replaces_the_content() {
+    let fx = fx();
+    let r = v2_run(&fx, r#"res.result = (await after(fixture("tool.execute.after"))).result;"#, &[]);
+    let mut want = fixture("plugin-hooks.json")["tool.execute.after"]["first"]["event"]["result"].clone();
+    want["content"] = json!("VIEW");
+    assert_eq!(r.result["result"], want);
+}
+
+/// V§6.4.5 `execute.after` steps 2 and 3: `trim`, then `work`.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_after_runs_trim_then_work() {
+    let fx = fx();
+    let r = v2_run(&fx, r#"await after(fixture("tool.execute.after"));"#, &[LEAD]);
+    assert_eq!(r.calls(), ["hook trim --agent opencode", "hook work --agent opencode"]);
+}
+
+/// V§6.4.6, T§7.2: a `zygo/` model only; the main role runs `session-start`, each other case `--event subagent`;
+/// the reply is pushed as `{ type: "text", text }`.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_context_receiver_rule() {
+    let fx = fx();
+    let script = r#"const c = (id, providerID) => context({ sessionID: "ses-2", agent: "build", model: { id, providerID } });
+res.lead = await c("lead", "zygo");
+res.code = await c("code", "zygo");
+res.other = await c("lead", "anthropic");"#;
+    let r = v2_run(&fx, script, &[LEAD]);
+    assert_eq!(r.result["lead"], json!([{"type": "text", "text": "TEXT"}]));
+    assert_eq!(r.result["code"], json!([{"type": "text", "text": "TEXTsubagent"}]));
+    assert_eq!(r.result["other"], json!([]));
+    assert_eq!(r.calls(), [MAIN_CALL, SUB_CALL]);
+    assert_eq!(
+        r.stdins("session-start")[0],
+        json!({"input": {"sessionID": "ses-2", "agent": "build", "model": {"providerID": "zygo", "id": "lead"}}, "output": {}, "cwd": "/r"})
+    );
+    for env in [&[][..], &[("ZYGO_MAIN_ROLE", "")][..]] {
+        let r = v2_run(&fx, script, env);
+        assert_eq!(r.calls(), [SUB_CALL, SUB_CALL], "{env:?}");
+    }
+}
+
+/// V§6.4.7: `pre-compact`; the reply is pushed as a text block.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_compaction_pushes_the_text() {
+    let fx = fx();
+    let r = v2_run(&fx, r#"res.system = await compaction({ sessionID: "ses-10", agent: "build", model: { id: "lead", providerID: "zygo" } });"#, &[]);
+    assert_eq!(r.result["system"], json!([{"type": "text", "text": "KEEP"}]));
+    assert_eq!(r.calls(), ["hook pre-compact --agent opencode"]);
+    assert_eq!(r.stdins("pre-compact"), [json!({"input": {"sessionID": "ses-10"}, "output": {}, "cwd": "/r"})]);
+}
+
+/// Item 14 (D49 m): the recorded `shell` events through the plugin, then `normalize`: `Bash` with its input and, after
+/// the call, `tool_response.stdout`.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_normalize_maps_the_shell_payload_of_the_fixture() {
+    let fx = fx();
+    let r = v2_run(&fx, r#"await before(fixture("tool.execute.before")); await after(fixture("tool.execute.after"));"#, &[("STUB_MODE", "plain")]);
+    let h = fixture("plugin-hooks.json");
+    let args = &h["tool.execute.before"]["first"]["event"]["input"];
+    let pre = normalize(r.stdins("guard")[0].clone());
+    assert_eq!((&pre["tool_name"], &pre["hook_event_name"], &pre["tool_input"]), (&json!("Bash"), &json!("PreToolUse"), args));
+    let post = normalize(r.stdins("trim")[0].clone());
+    assert_eq!((&post["tool_name"], &post["hook_event_name"]), (&json!("Bash"), &json!("PostToolUse")));
+    assert_eq!(post["tool_response"], json!({"stdout": h["tool.execute.after"]["first"]["event"]["result"]["output"]["output"]}));
+    assert_eq!(hook_input(&r.stdins("trim")[0]).tool_name.as_deref(), Some("Bash"));
+}
+
+/// V§6.4.1: `setup` registers the hooks and returns the stop function; it calls no `zygo` and waits for none.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_setup_does_not_wait_for_zygo() {
+    let fx = fx();
+    let r = v2_run(&fx, "", &[LEAD]);
+    let s = &r.result["setup"];
+    assert_eq!(s["id"], "zygo");
+    assert_eq!(s["stop"], "function");
+    assert_eq!(s["calls"], "");
+    assert_eq!(s["hooks"], json!(["session.compaction", "session.context", "session.prompt", "tool.execute.after", "tool.execute.before"]));
+    assert_eq!(r.result["synthetic"], json!([]));
+}
+
+// FX-9 review F2, through the V2 plugin: end to end through the real plugin and the real hook, M§8a item 1: the item 8
+// of an OpenCode session is fixed at its first main-role request and is the same in a later request after a member
+// joins.
+#[cfg(unix)]
+#[test]
+fn oc2_plugin_context_item_8_fixed_per_session_end_to_end() {
     use zygo_core::session_view::{Member, ViewWorkspace};
     use zygo_workspace::state::{MemberRecord, Phase, Store};
-    if no_node("opencode_transform_item_8_fixed_per_session_end_to_end") {
-        return;
-    }
     const WS_ID: &str = "0123456789abcdef";
     let fx = fx();
-    let dir = fx.root.join("e2e");
-    std::fs::create_dir_all(&dir).unwrap();
     // Not `S1`: `ctx`, which builds the plugin, saves its own view there.
     let sd = SessionDir::new(fx.paths.sessions_dir.join("S2"));
     sd.create().unwrap();
@@ -1228,296 +2371,683 @@ fn opencode_transform_item_8_fixed_per_session_end_to_end() {
             })
             .unwrap();
     };
+    let sd_root = sd.root.to_string_lossy().into_owned();
+    let home = fx.root.join("home").to_string_lossy().into_owned();
+    let request = |session: &str| {
+        let r = v2_run_with(
+            &fx,
+            Path::new(env!("CARGO_BIN_EXE_stub-hook")),
+            r#"res.system = await context({ sessionID: process.env.SID, agent: "build", model: { id: "lead", providerID: "zygo" } });"#,
+            &[LEAD, ("SID", session), ("ZYGO_SESSION_DIR", &sd_root), ("ZYGO_STUB_HOOK_PATHS", &home), ("HOME", &home)],
+        );
+        r.result["system"].clone()
+    };
     members(&[("kaaaaaaaa", "elena"), ("kbbbbbbbb", "kai")]);
-    let first = real_transform(&fx, &dir, &sd, "ses_E2E");
-    let text = first[0].as_str().unwrap().to_string();
+    let first = request("ses_E2E");
+    let text = first[0]["text"].as_str().unwrap().to_string();
     assert!(text.contains("Workspace mail: you are `elena` in workspace `app`. Members: `elena, kai`."), "{text}");
     assert!(zygo_hooks::session_start::item_path(&sd, "ses_E2E").unwrap().is_file());
     members(&[("kaaaaaaaa", "elena"), ("kbbbbbbbb", "kai"), ("kcccccccc", "lena")]);
-    assert_eq!(real_transform(&fx, &dir, &sd, "ses_E2E"), first);
-    let other = real_transform(&fx, &dir, &sd, "ses_E2F");
-    assert!(other[0].as_str().unwrap().contains("Members: `elena, kai, lena`."), "{other}");
+    assert_eq!(request("ses_E2E"), first);
+    let other = request("ses_E2F");
+    assert!(other[0]["text"].as_str().unwrap().contains("Members: `elena, kai, lena`."), "{other}");
 }
 
-/// One main-role request of the OpenCode session `session` through the generated plugin under node, with the member
-/// gate on: `chat.message` for a user message, then the main-role transform, as OpenCode 1.19.6 runs them for a prompt.
-/// The `zygo` is `stub-hook`, the real `session-start` and `workspace --event message` hooks (`ZYGO_STUB_HOOK_PATHS`); it
-/// refuses the plugin's other `workspace` calls (exit 2), which the plugin takes as no output. The result: `{"system": <pushed output.system>, "parts": <output.parts after chat.message>}`.
+// ---- OC-6: the workspace member of the V2 plugin (V§6.4.4, V§6.4.5 steps 1 and 2, `execute.after` step 1, V§6.4.8;
+// V§13 items 13, 16a). Each test checks the order inside the one member chain (`ws_calls`) only; calls that are not on
+// the chain run in parallel processes, and a test orders them against the chain only where the plugin waits (D51 s).
+
 #[cfg(unix)]
-fn real_request(fx: &Fx, dir: &Path, sd: &SessionDir, session: &str) -> Value {
-    let zygo = Path::new(env!("CARGO_BIN_EXE_stub-hook"));
-    std::fs::write(dir.join("plugin.mjs"), with_fail_safe_limit(&plugin_js(&ctx(fx, |_| {}), zygo))).unwrap();
-    std::fs::write(
-        dir.join("request.mjs"),
-        r#"import { ZygoPlugin } from "./plugin.mjs";
-const h = await ZygoPlugin({ directory: "/r" });
-const sid = process.env.SID;
-const msg = { message: { id: "msg_1", role: "user", sessionID: sid, model: { providerID: "zygo", modelID: "lead" } },
-  parts: [{ id: "prt_000000000000AAAAAAAAAAAAAA", type: "text", text: "hi", messageID: "msg_1", sessionID: sid }] };
-await h["chat.message"]({ sessionID: sid }, msg);
-const out = { system: [] };
-await h["experimental.chat.system.transform"]({ sessionID: sid, model: { id: "lead", providerID: "zygo" } }, out);
-console.log(JSON.stringify({ system: out.system, parts: msg.parts }));
-"#,
-    )
-    .unwrap();
-    let home = fx.root.join("home");
-    let mut cmd = std::process::Command::new("node");
-    cmd.arg("request.mjs")
-        .current_dir(dir)
-        .env("SID", session)
-        .env("ZYGO_MAIN_ROLE", "lead")
-        .env("ZYGO_SESSION_DIR", &sd.root)
-        .env("ZYGO_STUB_HOOK_PATHS", &home)
-        .env("ZYGO_WORKSPACE", "app")
-        .env("HOME", &home);
-    let out = output_within(cmd, FAIL_SAFE);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    serde_json::from_slice(&out.stdout).unwrap()
-}
+const MEMBER: (&str, &str) = ("ZYGO_WORKSPACE", "0123456789abcdef");
 
-/// True for an id of the OpenCode 1.19.6 part form: `prt_`, 12 lower-case hex digits, 14 base62 characters.
+/// The `sessionID` of each `workspace` call of `event`, in chain order (`null` for a payload with none).
 #[cfg(unix)]
-fn part_id_form(id: &str) -> bool {
-    id.strip_prefix("prt_").is_some_and(|r| {
-        r.len() == 26
-            && r[..12].bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            && r[12..].bytes().all(|b| b.is_ascii_alphanumeric())
-    })
+fn ws_ids(r: &NodeRun, event: &str) -> Vec<Value> {
+    r.ws_calls().iter().zip(r.ws_payloads()).filter(|(e, _)| **e == event).map(|(_, p)| p.get("sessionID").cloned().unwrap_or(Value::Null)).collect()
 }
 
-// FX-33 acceptances 1 and 2, end to end through the real plugin and the real hooks (M§7.2, §10.4, T§11): the
-// main-role system text is byte-equal while the unread count changes, and the line reaches the agent as a synthetic
-// text part of the user message.
+/// V§6.4.4 "Load", PV8 `holds`: `setup` sends `--event session` with no session id, and does not wait for it.
 #[cfg(unix)]
 #[test]
-fn opencode_mail_line_reaches_the_user_turn_not_the_system_end_to_end() {
-    use zygo_core::session_view::{Member, ViewWorkspace};
-    use zygo_workspace::state::{MemberRecord, Phase, Store};
-    if no_node("opencode_mail_line_reaches_the_user_turn_not_the_system_end_to_end") {
-        return;
-    }
-    const WS_ID: &str = "0123456789abcdef";
-    const L2: &str = "zygo: 2 new messages; read them with mail_read";
+fn oc2_member_load_sends_session_with_no_id() {
     let fx = fx();
-    let dir = fx.root.join("e2e-mail");
-    std::fs::create_dir_all(&dir).unwrap();
-    // Not `S1`: `ctx`, which builds the plugin, saves its own view there.
-    let sd = SessionDir::new(fx.paths.sessions_dir.join("S2"));
-    sd.create().unwrap();
-    let marker = ViewWorkspace { member: Member { ws_id: WS_ID.into(), pane: "kaaaaaaaa".into(), ..Default::default() }, ..Default::default() };
-    SessionView {
-        session: "S2".into(),
-        agent: "opencode".parse::<Agent>().unwrap(),
-        main_role: "lead".into(),
-        workspace: Some(marker),
-        mail: true,
-        ..Default::default()
-    }
-    .save(&sd)
-    .unwrap();
-    let root = fx.root.join("app");
-    Store::open(&fx.paths, WS_ID)
-        .update(Duration::from_secs(5), &mut |ws| {
-            ws.name = "app".into();
-            ws.tmux_session = "zygo-app".into();
-            ws.common_dir = root.join(".git");
-            ws.main_root = root.clone();
-            ws.loadout = "solo".into();
-            ws.phase = Phase::Up;
-            ws.members = [("kaaaaaaaa", "elena"), ("kbbbbbbbb", "kai")]
-                .iter()
-                .map(|(k, n)| (k.to_string(), MemberRecord { name: Some(n.to_string()), ..MemberRecord::new("opencode".parse::<Agent>().unwrap()) }))
-                .collect();
-            // AU104: the plugin's `session` call recorded `ses_E2E` as the member's main session.
-            ws.members.get_mut("kaaaaaaaa").unwrap().agent_session = Some("ses_E2E".into());
-            Ok(())
-        })
-        .unwrap();
-    let before = real_request(&fx, &dir, &sd, "ses_E2E");
-    assert_eq!(before["parts"].as_array().unwrap().len(), 1, "{before}");
-    let new = zygo_workspace::mail::mail_dir(&fx.paths, WS_ID).join("kaaaaaaaa").join("new");
-    std::fs::create_dir_all(&new).unwrap();
-    for i in 0..2 {
-        std::fs::write(new.join(format!("01J{i:023}.json")), "{}").unwrap();
-    }
-    // FX-33 review: a child session's user message on the main role's model, before the plugin has seen the child's
-    // `session.created` (no kind known): the hook gives no line, since the session is not the recorded main session.
-    let child = real_request(&fx, &dir, &sd, "ses_CHILD");
-    assert_eq!(child["parts"].as_array().unwrap().len(), 1, "{child}");
-    let after = real_request(&fx, &dir, &sd, "ses_E2E");
-    assert_eq!(after["system"], before["system"]);
-    let system = after["system"].as_array().unwrap();
-    assert_eq!(system.len(), 1, "{after}");
-    assert!(!system[0].as_str().unwrap().contains("new messages"), "{after}");
-    let parts = after["parts"].as_array().unwrap();
-    assert_eq!(parts.len(), 2, "{after}");
-    let part = &parts[1];
-    let id = part["id"].as_str().unwrap();
-    assert!(part_id_form(id), "{id}");
-    assert!(id > parts[0]["id"].as_str().unwrap(), "{id}");
-    assert_eq!(part, &json!({"id": id, "sessionID": "ses_E2E", "messageID": "msg_1", "type": "text", "text": L2, "synthetic": true}));
+    let r = v2_run(&fx, "", &[MEMBER]);
+    assert_eq!(r.ws_calls(), ["session"]);
+    assert_eq!(r.ws_payloads(), [json!({"cwd": "/r"})]);
 }
 
-/// One `chat.message` call of the generated plugin under node with a stub `zygo` that prints `LINE` for
-/// `hook workspace ... --event message` (`mode` `ok`), prints nothing (`empty`) or exits 1 (`fail`); `missing` names a
-/// zygo path that does not exist. `steps` are `event` hook events sent before the call. The result holds `threw`,
-/// `parts` (after the call) and the stub's call lines.
-#[cfg(unix)]
-struct Chat<'a> {
-    name: &'a str,
-    member: bool,
-    role: Option<&'a str>,
-    mode: &'a str,
-    steps: Value,
-    input: Value,
-    output: Value,
-}
-
-#[cfg(unix)]
-fn chat_node(fx: &Fx, c: Chat) -> NodeRun {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = fx.root.join(c.name);
-    std::fs::create_dir_all(&dir).unwrap();
-    let stub = dir.join("zygo-stub");
-    let script = r#"#!/bin/sh
-d=$(dirname "$0")
-echo "$*" >> "$d/calls.txt"
-cat > "$d/stdin-$2-$6.json"
-case "$2:$6:$STUB_MODE" in
-  workspace:message:ok) printf LINE ;;
-  workspace:message:fail) printf LINE; exit 1 ;;
-esac
-"#;
-    std::fs::write(&stub, script).unwrap();
-    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let zygo = if c.mode == "missing" { dir.join("no-such-zygo") } else { stub };
-    std::fs::write(dir.join("plugin.mjs"), with_fail_safe_limit(&plugin_js(&ctx(fx, |_| {}), &zygo))).unwrap();
-    std::fs::write(
-        dir.join("chat.mjs"),
-        r#"import { ZygoPlugin } from "./plugin.mjs";
-const h = await ZygoPlugin({ directory: "/r" });
-for (const [type, properties] of JSON.parse(process.env.STEPS)) await h.event({ event: { type, properties } });
-const output = JSON.parse(process.env.OUTPUT);
-const res = { threw: null };
-try { await h["chat.message"](JSON.parse(process.env.INPUT), output); } catch (e) { res.threw = e.message; }
-res.parts = output.parts;
-// A `task` call waits for its queued `pre-tool` answer, so every member call queued before it has run.
-await h["tool.execute.before"]({ tool: "task", sessionID: "drain", callID: "drain" }, { args: {} });
-process.stdout.write(JSON.stringify(res) + "\n", () => process.exit(0));
-"#,
-    )
-    .unwrap();
-    let mut cmd = std::process::Command::new("node");
-    cmd.arg("chat.mjs")
-        .current_dir(&dir)
-        .env("STUB_MODE", c.mode)
-        .env("STEPS", c.steps.to_string())
-        .env("INPUT", c.input.to_string())
-        .env("OUTPUT", c.output.to_string())
-        .env_remove("ZYGO_WORKSPACE")
-        .env_remove("ZYGO_MAIN_ROLE");
-    if c.member {
-        cmd.env("ZYGO_WORKSPACE", "app");
-    }
-    if let Some(r) = c.role {
-        cmd.env("ZYGO_MAIN_ROLE", r);
-    }
-    let out = output_within(cmd, FAIL_SAFE);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    NodeRun { result: serde_json::from_slice(&out.stdout).ok(), calls: std::fs::read_to_string(dir.join("calls.txt")).unwrap_or_default(), dir }
-}
-
-/// A user message of session `s` on `provider/model` with one text part.
-#[cfg(unix)]
-fn chat_output(s: &str, provider: &str, model: &str) -> Value {
-    json!({"message": {"id": "msg_1", "role": "user", "sessionID": s, "model": {"providerID": provider, "modelID": model}},
-        "parts": [{"id": "prt_000000000000AAAAAAAAAAAAAA", "type": "text", "text": "hi", "messageID": "msg_1", "sessionID": s}]})
-}
-
-/// The `hook workspace ... --event message` calls of a run.
-#[cfg(unix)]
-fn message_calls(r: &NodeRun) -> Vec<&str> {
-    r.calls.lines().filter(|l| l.starts_with("hook workspace") && l.ends_with("--event message")).collect()
-}
-
-/// The `hook workspace ... --event message-seen` calls of a run (M§7.2; FX-35).
-#[cfg(unix)]
-fn seen_calls(r: &NodeRun) -> Vec<&str> {
-    r.calls.lines().filter(|l| l.starts_with("hook workspace") && l.ends_with("--event message-seen")).collect()
-}
-
-// M§7.2 (FX-33): the plugin's `chat.message` asks for the mail line only for a user message of the main session (the
-// member gate, the main role's `zygo/` model, not a known child), adds it as one synthetic text part, and never
-// throws or changes the message when `zygo` gives nothing, fails or is missing (C6, T-C1).
+/// V§6.4.4: only a member (`ZYGO_WORKSPACE` set) calls `zygo hook workspace`.
 #[cfg(unix)]
 #[test]
-fn plugin_chat_message_sends_message_only_for_the_main_session() {
-    if no_node("plugin_chat_message_sends_message_only_for_the_main_session") {
-        return;
-    }
+fn oc2_member_not_a_member_sends_no_workspace_call() {
     let fx = fx();
-    let base = |name| Chat {
-        name,
-        member: true,
-        role: Some("lead"),
-        mode: "ok",
-        steps: json!([]),
-        input: json!({"sessionID": "A"}),
-        output: chat_output("A", "zygo", "lead"),
-    };
-    let r = chat_node(&fx, base("cm-main"));
-    let v = r.result.clone().unwrap();
-    assert_eq!(v["threw"], Value::Null);
-    assert_eq!(message_calls(&r), ["hook workspace --agent opencode --event message"]);
-    let stdin: Value = serde_json::from_slice(&std::fs::read(r.dir.join("stdin-workspace-message.json")).unwrap()).unwrap();
-    assert_eq!(stdin, json!({"sessionID": "A", "cwd": "/r"}));
-    let parts = v["parts"].as_array().unwrap();
-    assert_eq!(parts.len(), 2, "{v}");
-    let id = parts[1]["id"].as_str().unwrap();
-    assert!(part_id_form(id), "{id}");
-    assert_eq!(parts[1], json!({"id": id, "sessionID": "A", "messageID": "msg_1", "type": "text", "text": "LINE", "synthetic": true}));
-    // FX-35 (M§7.2): after the part is added, one `message-seen` call for the same session, after the `message` call.
-    assert_eq!(seen_calls(&r), ["hook workspace --agent opencode --event message-seen"]);
-    let lines: Vec<&str> = r.calls.lines().collect();
-    let at = |e: &str| lines.iter().position(|l| l.ends_with(&format!("--event {e}"))).unwrap();
-    assert!(at("message") < at("message-seen"), "{}", r.calls);
-    let stdin: Value = serde_json::from_slice(&std::fs::read(r.dir.join("stdin-workspace-message-seen.json")).unwrap()).unwrap();
-    assert_eq!(stdin, json!({"sessionID": "A", "cwd": "/r"}));
-
-    let unchanged = chat_output("A", "zygo", "lead")["parts"].clone();
-    let cases = [
-        ("cm-not-member", Chat { member: false, ..base("cm-not-member") }),
-        ("cm-other-role", Chat { output: chat_output("A", "zygo", "code"), ..base("cm-other-role") }),
-        ("cm-other-provider", Chat { output: chat_output("A", "anthropic", "lead"), ..base("cm-other-provider") }),
-        ("cm-no-main-role", Chat { role: None, ..base("cm-no-main-role") }),
-        ("cm-empty-main-role", Chat { role: Some(""), ..base("cm-empty-main-role") }),
-        ("cm-child", Chat { steps: json!([["session.created", {"info": {"id": "A", "parentID": "P"}}]]), ..base("cm-child") }),
-        ("cm-no-session", Chat { input: json!({}), ..base("cm-no-session") }),
-    ];
-    for (name, c) in cases {
-        let r = chat_node(&fx, c);
-        let v = r.result.clone().unwrap();
-        assert_eq!(v["threw"], Value::Null, "{name}");
-        assert_eq!(v["parts"], unchanged, "{name}");
-        assert!(message_calls(&r).is_empty(), "{name}: {}", r.calls);
-        assert!(seen_calls(&r).is_empty(), "{name}: {}", r.calls);
+    let script = r#"await emit("session.created", { sessionID: "T" });
+await emit("session.execution.started", { sessionID: "T" });
+const s = tool("subagent", "T", "s1", {});
+await before(s);
+await after(ended(s));
+await before(tool("shell", "T", "c1", { command: "ls" }));
+await prompt(fixture("session.prompt"));
+await emit("session.execution.succeeded", { sessionID: "T" });"#;
+    for env in [&[("STUB_MODE", "mail")][..], &[("STUB_MODE", "mail"), ("ZYGO_WORKSPACE", "")][..]] {
+        let r = v2_run(&fx, script, env);
+        assert!(r.ws_calls().is_empty(), "{env:?}: {:?}", r.calls());
+        assert!(r.calls().iter().any(|c| *c == GUARD), "{env:?}");
+        assert_eq!(r.result["synthetic"], json!([]), "{env:?}");
     }
-    // `parts` that is not an array: no call, no throw.
-    let mut no_parts = chat_output("A", "zygo", "lead");
-    no_parts["parts"] = json!({});
-    let r = chat_node(&fx, Chat { output: no_parts, ..base("cm-no-parts") });
-    assert_eq!(r.result.clone().unwrap()["threw"], Value::Null);
-    assert_eq!(r.result.clone().unwrap()["parts"], json!({}));
-    assert!(message_calls(&r).is_empty(), "{}", r.calls);
-    // `zygo` prints nothing, fails or is missing: the message is unchanged, and no `message-seen` call follows, so the
-    // ids stay unannounced (M§7.2; FX-35).
-    for (mode, name) in [("empty", "cm-empty"), ("fail", "cm-fail"), ("missing", "cm-missing")] {
-        let r = chat_node(&fx, Chat { mode, ..base(name) });
-        let v = r.result.clone().unwrap();
-        assert_eq!(v["threw"], Value::Null, "{mode}");
-        assert_eq!(v["parts"], unchanged, "{mode}");
-        assert!(seen_calls(&r).is_empty(), "{mode}: {}", r.calls);
+}
+
+/// V§6.4.4 "Activation", "Main session": a top session is activated by `session.created`, by
+/// `session.execution.started` and by the prompt hook; the last one is the main session; one `session` call for each
+/// change, none for a repeat.
+#[cfg(unix)]
+#[test]
+fn oc2_member_main_session_is_the_last_activated_top_session() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "A" });
+await emit("session.created", { sessionID: "A" });
+await emit("session.created", { sessionID: "B" });
+await emit("session.execution.started", { sessionID: "A" });
+await prompt({ sessionID: "B", messageID: "m1", prompt: { text: "x", files: [] } });
+await prompt({ sessionID: "B", messageID: "m2", prompt: { text: "y", files: [] } });
+await emit("session.execution.started", { sessionID: "A" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "session", "session", "prompt", "session", "message", "message", "session"]);
+    assert_eq!(ws_ids(&r, "session"), [Value::Null, json!("A"), json!("B"), json!("A"), json!("B"), json!("A")]);
+    assert_eq!(ws_ids(&r, "prompt"), [json!("A")]);
+}
+
+/// V§6.4.4: a child (K1 by `data.parentID`, K3 by a first sight while `pending` is not empty) is never activated and
+/// never sent; its turn still makes the member busy, with the main session's id.
+#[cfg(unix)]
+#[test]
+fn oc2_member_a_child_is_never_the_main_session() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "T" });
+await emit("session.created", { sessionID: "C", parentID: "T" });
+await emit("session.execution.started", { sessionID: "C" });
+await prompt({ sessionID: "C", messageID: "m1", prompt: { text: "x", files: [] } });
+await before(tool("subagent", "T", "s1", {}));
+await prompt({ sessionID: "K", messageID: "m2", prompt: { text: "y", files: [] } });
+await emit("session.execution.started", { sessionID: "K" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "pre-tool"]);
+    assert_eq!(ws_ids(&r, "session"), [Value::Null, json!("T")]);
+    assert_eq!(ws_ids(&r, "prompt"), [json!("T")]);
+}
+
+/// V§6.4.4 "Deleted": a deleted session is never the main session; a deleted main session gives the main session to
+/// the newest top session that is not deleted; with none left, nothing is sent.
+#[cfg(unix)]
+#[test]
+fn oc2_member_deleted_session_is_never_main() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "A" });
+await emit("session.created", { sessionID: "B" });
+await emit("session.deleted", { sessionID: "B" });
+await emit("session.deleted", { sessionID: "A" });
+await emit("session.execution.started", { sessionID: "B" });
+await emit("session.execution.succeeded", { sessionID: "B" });
+await emit("session.created", { sessionID: "C" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(ws_ids(&r, "session"), [Value::Null, json!("A"), json!("B"), json!("A"), json!("C")]);
+    assert_eq!(r.ws_calls(), ["session", "session", "session", "session", "prompt", "stop", "session"]);
+    assert_eq!(ws_ids(&r, "prompt"), [Value::Null]);
+}
+
+/// Item 13, item 16a: the order of `fixtures/opencode/event-order-subagent.txt:19-25`. The child ends after its
+/// parent; the hold keeps the member busy until the parent starts again: one `prompt`, one `stop`.
+#[cfg(unix)]
+#[test]
+fn oc2_member_turn_set_child_ends_after_its_parent() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "P" });
+await emit("session.execution.started", { sessionID: "P" });
+await emit("session.created", { sessionID: "C", parentID: "P" });
+await emit("session.execution.started", { sessionID: "C" });
+await emit("session.execution.succeeded", { sessionID: "P" });
+await emit("session.execution.succeeded", { sessionID: "C" });
+await emit("session.execution.started", { sessionID: "P" });
+await emit("session.execution.succeeded", { sessionID: "P" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "stop"]);
+}
+
+/// Item 16a: the child ends while its parent's turn runs; the parent's end leaves the hold open, and the parent's next
+/// turn ends it.
+#[cfg(unix)]
+#[test]
+fn oc2_member_hold_child_ends_while_parent_runs() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "P" });
+await emit("session.created", { sessionID: "C", parentID: "P" });
+await emit("session.execution.started", { sessionID: "P" });
+await emit("session.execution.started", { sessionID: "C" });
+await emit("session.execution.succeeded", { sessionID: "C" });
+await emit("session.execution.succeeded", { sessionID: "P" });
+await emit("session.execution.started", { sessionID: "P" });
+await emit("session.execution.succeeded", { sessionID: "P" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "stop"]);
+}
+
+/// Item 13: the hold ends 10 s (`HOLD_MS`, fake clock) after the turn set became empty, and not before. The waited
+/// `pre-tool` of a `subagent` call marks the chain position at 9999 ms.
+#[cfg(unix)]
+#[test]
+fn oc2_member_hold_ends_10_s_after_the_turn_set_empties() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "P" });
+await emit("session.created", { sessionID: "C", parentID: "P" });
+await emit("session.execution.started", { sessionID: "P" });
+await emit("session.execution.started", { sessionID: "C" });
+await emit("session.execution.succeeded", { sessionID: "P" });
+await emit("session.execution.succeeded", { sessionID: "C" });
+await advance(9999);
+await before(tool("subagent", "P", "mark", {}));
+await advance(1);"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "pre-tool", "stop"]);
+    assert_eq!(ws_ids(&r, "stop"), [json!("P")]);
+}
+
+/// V§6.4.4 "Hold": the 10 s count starts again at the last moment at which the turn set had a session.
+#[cfg(unix)]
+#[test]
+fn oc2_member_hold_window_counts_from_the_last_session_in_the_turn_set() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "P" });
+await emit("session.created", { sessionID: "C", parentID: "P" });
+await emit("session.execution.started", { sessionID: "P" });
+await emit("session.execution.started", { sessionID: "C" });
+await emit("session.execution.succeeded", { sessionID: "P" });
+await emit("session.execution.succeeded", { sessionID: "C" });
+await prompt({ sessionID: "P", messageID: "m1", prompt: { text: "x", files: [] } });
+await advance(6000);
+await emit("session.execution.started", { sessionID: "X" });
+await emit("session.execution.succeeded", { sessionID: "X" });
+await advance(9999);
+await prompt({ sessionID: "X", messageID: "m2", prompt: { text: "y", files: [] } });
+await advance(1);"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "message", "session", "message", "stop"]);
+    assert_eq!(ws_ids(&r, "stop"), [json!("X")]);
+}
+
+/// Item 16, PV5 `holds`: `session.execution.interrupted` and `session.execution.failed` (the names of `PV5.events`)
+/// end a turn as `session.execution.succeeded` does.
+#[cfg(unix)]
+#[test]
+fn oc2_member_interrupted_and_failed_end_the_turn() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "A" });
+await emit("session.execution.started", { sessionID: "A" });
+await emit("session.execution.interrupted", { sessionID: "A" });
+await emit("session.execution.started", { sessionID: "A" });
+await emit("session.execution.failed", { sessionID: "A" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "stop", "prompt", "stop"]);
+}
+
+/// V§6.4.4 "Signals": `prompt` and `stop` carry the main session's id, or no id when there is no main session; only a
+/// change of the busy state sends a signal.
+#[cfg(unix)]
+#[test]
+fn oc2_member_signals_carry_the_main_session_id() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "A" });
+await emit("session.execution.started", { sessionID: "A" });
+await emit("session.execution.started", { sessionID: "A" });
+await emit("session.execution.succeeded", { sessionID: "A" });
+await emit("session.execution.succeeded", { sessionID: "A" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "prompt", "stop"]);
+    assert_eq!((ws_ids(&r, "prompt"), ws_ids(&r, "stop")), (vec![json!("A")], vec![json!("A")]));
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+await emit("session.execution.started", { sessionID: "C" });
+await emit("session.execution.succeeded", { sessionID: "C" });
+await before(tool("subagent", "C", "mark", {}));
+await advance(10000);"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "prompt", "pre-tool", "stop"]);
+    assert_eq!((ws_ids(&r, "prompt"), ws_ids(&r, "stop")), (vec![Value::Null], vec![Value::Null]));
+}
+
+/// V§6.4.5 step 1: a member's `subagent` call waits for `pre-tool` with `tool_name` `Agent`; then the guards run, and
+/// the call enters `pending` (step 6).
+#[cfg(unix)]
+#[test]
+fn oc2_member_before_subagent_waits_for_pre_tool_then_guards() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "T" });
+res.threw = await before(tool("subagent", "T", "s1", {}));
+res.b = await probe("B");"#,
+        &[MEMBER, LEAD],
+    );
+    assert_eq!(r.result["threw"], Value::Null);
+    assert_eq!(r.result["b"], "child");
+    assert_eq!(r.ws_calls(), ["session", "session", "pre-tool"]);
+    assert_eq!(r.ws_payloads()[2], json!({"sessionID": "T", "tool_name": "Agent", "cwd": "/r"}));
+    let calls = r.calls();
+    let pre = calls.iter().position(|c| c.ends_with("--event pre-tool")).unwrap();
+    let guard = calls.iter().position(|c| *c == GUARD).unwrap();
+    assert!(pre < guard, "{calls:?}");
+}
+
+/// V§6.4.5 step 1: a `deny` reply throws its reason before `role-guard` and `guard`; the call is not counted (no
+/// `tool-end`) and does not enter `pending`.
+#[cfg(unix)]
+#[test]
+fn oc2_member_before_subagent_deny_throws_before_the_guards() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "T" });
+const s = tool("subagent", "T", "s1", {});
+res.threw = await before(s);
+res.calls = calls();
+await after(ended(s));
+res.b = await probe("B");"#,
+        &[MEMBER, LEAD, ("STUB_MODE", "agentdeny")],
+    );
+    assert_eq!(r.result["threw"], "WS");
+    let first = r.result["calls"].as_str().unwrap();
+    assert!(!first.contains("hook guard") && !first.contains("hook role-guard"), "{first}");
+    assert_eq!(r.result["b"], "top");
+    assert_eq!(r.ws_calls(), ["session", "session", "pre-tool", "pre-tool"]);
+    let tools: Vec<Value> = r.ws_payloads()[2..].iter().map(|p| p["tool_name"].clone()).collect();
+    assert_eq!(tools, [json!("Agent"), json!("edit")]);
+}
+
+/// V§6.4.5 step 1 is for each session: a child's `subagent` call sends `pre-tool` too.
+#[cfg(unix)]
+#[test]
+fn oc2_member_before_subagent_in_a_child_still_sends_pre_tool() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+res.threw = await before(tool("subagent", "C", "s1", {}));"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.result["threw"], Value::Null);
+    assert_eq!(r.ws_calls(), ["session", "pre-tool"]);
+    assert_eq!(r.ws_payloads()[1], json!({"sessionID": "C", "tool_name": "Agent", "cwd": "/r"}));
+}
+
+/// V§6.4.5 step 2: another tool queues `pre-tool` with the OpenCode tool name and does not wait: here the chain hangs
+/// (`wshang`), and `guard` still runs and `before` returns. Each hung call ends with `advance(10000)` (D51 s).
+#[cfg(unix)]
+#[test]
+fn oc2_member_before_other_tool_queues_pre_tool_without_wait() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await until(() => calls().includes("--event session"));
+res.threw = await before(tool("shell", "T", "c1", { command: "ls" }));
+res.calls = calls();
+await advance(10000);
+await until(() => calls().includes("--event pre-tool"));
+await advance(10000);"#,
+        &[MEMBER, ("STUB_MODE", "wshang")],
+    );
+    assert_eq!(r.result["threw"], Value::Null);
+    let first = r.result["calls"].as_str().unwrap();
+    assert!(first.contains(GUARD) && !first.contains("--event pre-tool"), "{first}");
+    assert_eq!(r.ws_calls(), ["session", "pre-tool"]);
+    assert_eq!(r.ws_payloads()[1], json!({"sessionID": "T", "tool_name": "shell", "cwd": "/r"}));
+}
+
+/// V§6.4.5 step 2: no `pre-tool` for another tool in a child session.
+#[cfg(unix)]
+#[test]
+fn oc2_member_before_other_tool_in_a_child_sends_no_pre_tool() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+const s = tool("shell", "C", "c1", { command: "ls" });
+await before(s);
+await after(ended(s));"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session"]);
+    assert!(r.calls().contains(&GUARD));
+}
+
+/// Item 13, V§6.4.5: the steps of `execute.before` in order. An `edit` in a top session queues `pre-tool` and runs
+/// `role-guard`, then `guard`, while the chain hangs; a `subagent` call waits for its `pre-tool` behind the queued
+/// calls, and only then runs `guard` and enters `pending`. Step 4 runs only for a child session; its place is proven by
+/// `oc2_planstatus_steps_run_in_order` and `oc2_planstatus_plugin_names_the_descriptor_tool`.
+#[cfg(unix)]
+#[test]
+fn oc2_member_six_steps_in_order() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"const n = (re) => (calls().match(re) || []).length;
+await until(() => calls().includes("--event session"));
+res.edit = await before(tool("edit", "T", "e1", { path: "a", oldString: "x", newString: "y" }));
+res.first = calls();
+const p = before(tool("subagent", "T", "s1", {}));
+await advance(10000);
+await until(() => n(/--event pre-tool/g) === 1);
+res.g1 = n(/^hook guard /gm);
+await advance(10000);
+await until(() => n(/--event pre-tool/g) === 2);
+res.g2 = n(/^hook guard /gm);
+await advance(10000);
+res.sub = await p;
+res.g3 = n(/^hook guard /gm);
+res.b = await probe("B");"#,
+        &[MEMBER, LEAD, ("STUB_MODE", "wshang")],
+    );
+    let v = &r.result;
+    assert_eq!((&v["edit"], &v["sub"]), (&Value::Null, &Value::Null));
+    let first: Vec<&str> = v["first"].as_str().unwrap().lines().filter(|l| !l.starts_with("hook workspace")).collect();
+    assert_eq!(first, [ROLE_GUARD, GUARD]);
+    assert!(!v["first"].as_str().unwrap().contains("--event pre-tool"));
+    assert_eq!([&v["g1"], &v["g2"], &v["g3"]], [&json!(1), &json!(1), &json!(2)]);
+    assert_eq!(v["b"], "child");
+    assert_eq!(r.ws_calls(), ["session", "pre-tool", "pre-tool"]);
+    let tools: Vec<Value> = r.ws_payloads()[1..].iter().map(|p| p["tool_name"].clone()).collect();
+    assert_eq!(tools, [json!("edit"), json!("Agent")]);
+}
+
+/// V§6.4.5 `execute.after` step 1: a counted call queues `tool-end` with its session id, once; a call that was not
+/// counted (no `before`, or a child's call) queues none.
+#[cfg(unix)]
+#[test]
+fn oc2_member_after_counted_call_queues_tool_end_first() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "T" });
+await emit("session.created", { sessionID: "C", parentID: "T" });
+const s = tool("shell", "T", "c1", { command: "ls" });
+await before(s);
+await after(ended(s));
+await after(ended(s));
+await after(ended(tool("shell", "T", "c2", {})));
+const c = tool("shell", "C", "c3", {});
+await before(c);
+await after(ended(c));"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "pre-tool", "tool-end"]);
+    assert_eq!(r.ws_payloads()[3], json!({"sessionID": "T", "cwd": "/r"}));
+}
+
+/// V§6.4.2: the chain keeps the decision order when `zygo` fails, is absent or does not return (each hung call ends
+/// with `advance(10000)`).
+#[cfg(unix)]
+#[test]
+fn oc2_member_chain_keeps_its_order_when_zygo_fails_or_hangs() {
+    let fx = fx();
+    let script = r#"await emit("session.created", { sessionID: "T" });
+await emit("session.execution.started", { sessionID: "T" });
+const s = tool("shell", "T", "c1", { command: "ls" });
+res.threw = await before(s);
+await after(ended(s));
+await emit("session.execution.succeeded", { sessionID: "T" });
+if (process.env.STUB_MODE === "wshang") {
+  for (let i = 1; i <= 6; i++) {
+    await until(() => (calls().match(/^hook workspace /gm) || []).length >= i);
+    await advance(10000);
+  }
+}"#;
+    let want = ["session", "session", "prompt", "pre-tool", "tool-end", "stop"];
+    for mode in ["wsfail", "wshang", "missing"] {
+        let r = v2_run(&fx, script, &[MEMBER, ("STUB_MODE", mode)]);
+        assert_eq!(r.result["threw"], Value::Null, "{mode}");
+        assert_eq!(r.ws_calls(), if mode == "missing" { &[][..] } else { &want[..] }, "{mode}");
+    }
+}
+
+/// V§6.4.8, V-D13, M§7.2: the prompt hook of a member's top session waits for `--event message`; the reply line goes to
+/// one `ctx.session.synthetic` call with the description `zygo mail`, then `message-seen` is queued.
+#[cfg(unix)]
+#[test]
+fn oc2_member_mail_line_is_one_synthetic_call_then_message_seen() {
+    let fx = fx();
+    let r = v2_run(&fx, r#"await prompt(fixture("session.prompt"));"#, &[MEMBER, ("STUB_MODE", "mail")]);
+    let id = fixture("plugin-hooks.json")["session.prompt"]["first"]["event"]["sessionID"].clone();
+    assert_eq!(
+        r.result["synthetic"],
+        json!([{"sessionID": id, "text": "zygo: 2 new messages; read them with mail_read", "description": "zygo mail"}])
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "message", "message-seen"]);
+    assert_eq!(ws_ids(&r, "message"), [id.clone()]);
+    assert_eq!(ws_ids(&r, "message-seen"), [id]);
+}
+
+/// V§6.4.8, item 13: no mail line and no `message` call for a child session (K1, and K3 while `pending` is not empty).
+#[cfg(unix)]
+#[test]
+fn oc2_member_no_mail_line_for_a_child_session() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "C", parentID: "T" });
+await prompt({ sessionID: "C", messageID: "m1", prompt: { text: "x", files: [] } });
+await before(tool("subagent", "T", "s1", {}));
+await prompt({ sessionID: "K", messageID: "m2", prompt: { text: "y", files: [] } });"#,
+        &[MEMBER, ("STUB_MODE", "mail")],
+    );
+    assert_eq!(r.ws_calls(), ["session", "pre-tool"]);
+    assert_eq!(r.result["synthetic"], json!([]));
+}
+
+/// V§6.4.8: no mail line for a launch that is not a member, and none for an empty `message` reply (no `message-seen`).
+#[cfg(unix)]
+#[test]
+fn oc2_member_no_mail_line_for_a_non_member_or_an_empty_reply() {
+    let fx = fx();
+    let script = r#"await prompt(fixture("session.prompt"));"#;
+    let r = v2_run(&fx, script, &[("STUB_MODE", "mail")]);
+    assert!(r.ws_calls().is_empty());
+    assert_eq!(r.result["synthetic"], json!([]));
+    let r = v2_run(&fx, script, &[MEMBER]);
+    assert_eq!(r.ws_calls(), ["session", "session", "message"]);
+    assert_eq!(r.result["synthetic"], json!([]));
+}
+
+/// V§6.4.1, D51 b: `setup` returns while the load call (`--event session` with `{}`) does not return (`wshang`); the
+/// hung call ends with `advance(10000)`.
+#[cfg(unix)]
+#[test]
+fn oc2_member_setup_does_not_wait_for_the_load_call() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await until(() => calls().includes("--event session"));
+await advance(10000);"#,
+        &[MEMBER, ("STUB_MODE", "wshang")],
+    );
+    assert_eq!(r.result["setup"]["waited"], false);
+    assert_eq!(r.ws_calls(), ["session"]);
+}
+
+/// V-C5: after the stop function ran, a queued `workspace` call does not start.
+#[cfg(unix)]
+#[test]
+fn oc2_member_no_workspace_call_starts_after_dispose() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"stop();
+res.threw = await before(tool("shell", "T", "c1", { command: "ls" }));
+await prompt(fixture("session.prompt"));"#,
+        &[MEMBER, ("STUB_MODE", "mail")],
+    );
+    assert_eq!(r.result["threw"], Value::Null);
+    assert_eq!(r.ws_calls(), ["session"]);
+    assert_eq!(r.result["synthetic"], json!([]));
+}
+
+/// V§6.4.4 "Hold", D51 f: the hold of a child with no known parent (a K3 child) ends at the next
+/// `session.execution.started` of a top session.
+#[cfg(unix)]
+#[test]
+fn oc2_member_hold_of_a_child_with_no_parent_ends_at_a_top_start() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "T" });
+await before(tool("subagent", "T", "s1", {}));
+await emit("session.execution.started", { sessionID: "K" });
+await emit("session.execution.succeeded", { sessionID: "K" });
+await emit("session.execution.started", { sessionID: "T" });
+await emit("session.execution.succeeded", { sessionID: "T" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "pre-tool", "prompt", "stop"]);
+    assert_eq!(ws_ids(&r, "stop"), [json!("T")]);
+}
+
+/// D51 c: a K1 event that makes an activated session (a K3 top session) a child computes the main session again.
+#[cfg(unix)]
+#[test]
+fn oc2_member_k1_child_event_computes_the_main_session_again() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"await emit("session.created", { sessionID: "A" });
+await prompt({ sessionID: "K", messageID: "m1", prompt: { text: "x", files: [] } });
+await emit("session.created", { sessionID: "K", parentID: "A" });"#,
+        &[MEMBER],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "session", "message", "session"]);
+    assert_eq!(ws_ids(&r, "session"), [Value::Null, json!("A"), json!("K"), json!("A")]);
+}
+
+/// D51 j: when `ctx.session.synthetic` throws, no `message-seen` is sent.
+#[cfg(unix)]
+#[test]
+fn oc2_member_synthetic_throw_sends_no_message_seen() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"ctx.session.synthetic = async () => {
+  throw new Error("no");
+};
+await prompt(fixture("session.prompt"));"#,
+        &[MEMBER, ("STUB_MODE", "mail")],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "message"]);
+}
+
+/// V§6.4.5 `execute.after` step 1 before step 2: `tool-end` is queued before `trim` runs. `trim` does not return
+/// (`trimhang`), and a waited `pre-tool` (a `subagent` call) marks the chain while it runs: `tool-end` is before the
+/// mark. `advance(10000)` ends `trim`.
+#[cfg(unix)]
+#[test]
+fn oc2_member_tool_end_is_queued_before_trim() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"const s = tool("shell", "T", "c1", { command: "ls" });
+await before(s);
+const p = after(ended(s));
+await until(() => calls().includes("hook trim"));
+await before(tool("subagent", "T", "mark", {}));
+await advance(10000);
+await p;"#,
+        &[MEMBER, ("STUB_MODE", "trimhang")],
+    );
+    assert_eq!(r.ws_calls(), ["session", "pre-tool", "tool-end", "pre-tool"]);
+}
+
+/// V§6.4.8: `message-seen` is queued only after `ctx.session.synthetic` was called. The synthetic call queues a waited
+/// `pre-tool` (a `subagent` call) as a mark: `message-seen` is after the mark.
+#[cfg(unix)]
+#[test]
+fn oc2_member_message_seen_is_queued_after_the_synthetic_call() {
+    let fx = fx();
+    let r = v2_run(
+        &fx,
+        r#"ctx.session.synthetic = async (input) => {
+  synthetic.push(input);
+  await before(tool("subagent", input.sessionID, "mark", {}));
+  return { id: "msg-s" };
+};
+await prompt(fixture("session.prompt"));"#,
+        &[MEMBER, ("STUB_MODE", "mail")],
+    );
+    assert_eq!(r.ws_calls(), ["session", "session", "message", "pre-tool", "message-seen"]);
+    assert_eq!(r.result["synthetic"].as_array().unwrap().len(), 1);
+}
+
+/// HC§6.10, D51 k: the generated V2 plugin for the zygo path `/opt/zygo/bin/zygo` is the golden file byte for byte.
+/// `ZYGO_BLESS=1` writes the file again.
+#[test]
+fn oc2_member_plugin_text_matches_the_golden() {
+    let fx = fx();
+    let js = plugin_js(&ctx(&fx, |_| {}), Path::new("/opt/zygo/bin/zygo"));
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/opencode/plugin-v2.golden");
+    if std::env::var("ZYGO_BLESS").as_deref() == Ok("1") {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &js).unwrap();
+    }
+    let want = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "{}: {e}; write it with ZYGO_BLESS=1 cargo test -p zygo-launch --test opencode oc2_member_plugin_text_matches_the_golden",
+            path.display()
+        )
+    });
+    assert!(js == want, "the plugin text differs from {}; write it again with ZYGO_BLESS=1", path.display());
+}
+
+/// The fail-safe bound of a [v2_run_with] run and of each stub `zygo` call in it (SX-10 review F1). A pass does not
+/// depend on it: each stub call ends in milliseconds; it only ends a run that hangs.
+#[cfg(unix)]
+const FAIL_SAFE: Duration = Duration::from_secs(60);
+
+/// `cmd.output()`, but a run that has not ended after `bound` fails the test. No sleep: a thread waits for the child
+/// and the test waits on a channel with a timeout.
+#[cfg(unix)]
+fn output_within(mut cmd: std::process::Command, bound: Duration) -> std::process::Output {
+    use std::process::Stdio;
+    let child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    match rx.recv_timeout(bound) {
+        Ok(out) => out.unwrap(),
+        Err(_) => panic!("node did not end within {bound:?}"),
     }
 }
 
@@ -1640,6 +3170,7 @@ fn delivered(store: &Path, plugins: Vec<DeliveredPlugin>, lines: &[&str], detail
         plugins,
         lines: lines.iter().map(|s| s.to_string()).collect(),
         details: details.iter().map(|s| s.to_string()).collect(),
+        choice: None,
         lock: store::lock_until(store, false, deadline()).unwrap().unwrap(),
     }
 }
@@ -1685,7 +3216,7 @@ fn delivery_writes_the_opencode_forms() {
     let root = oc_dir.join("plugin-root/acme");
     assert_eq!(text(&oc_dir.join("skills/acme-review/SKILL.md")), "---\nname: acme-review\ndescription: d\n---\nbody\n");
     assert!(oc_dir.join("skills/acme-review/ref.md").exists());
-    assert_eq!(text(&oc_dir.join("plugins/plugin-acme.js")), "export default {}\n");
+    assert_eq!(text(&oc_dir.join("plugins/plugin-acme/index.js")), "export default {}\n");
     for f in ["bin/srv", "scripts/run.sh"] {
         let p = root.join(f);
         assert!(p.exists(), "{f}");
@@ -1693,17 +3224,17 @@ fn delivery_writes_the_opencode_forms() {
         assert!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&p).unwrap().permissions()) & 0o111 != 0, "{f}");
     }
     assert!(!root.join("other/tool").exists());
-    let a = &cfg["agent"];
-    assert_eq!(a["acme-helper"], json!({"mode": "subagent", "description": "say \"hi\"", "prompt": "You help.\n"}));
-    assert_eq!(a["acme-crlf"], json!({"mode": "subagent", "description": "Crlf one", "prompt": "Body\r\n"}));
-    assert_eq!(cfg["command"]["acme-ship"], json!({"description": "Ship it", "template": "Ship $ARGUMENTS\n"}));
+    let a = &cfg["agents"];
+    assert_eq!(a["acme-helper"], json!({"mode": "subagent", "description": "say \"hi\"", "system": "You help.\n"}));
+    assert_eq!(a["acme-crlf"], json!({"mode": "subagent", "description": "Crlf one", "system": "Body\r\n"}));
+    assert_eq!(cfg["commands"]["acme-ship"], json!({"description": "Ship it", "template": "Ship $ARGUMENTS\n"}));
     let r = zygo_core::paths::plain(&root).to_string_lossy().into_owned();
     assert_eq!(
-        cfg["mcp"]["acme-srv"],
-        json!({"type": "local", "command": [format!("{r}/bin/srv"), "--root", &r], "environment": {"K": format!("{r}/d")}})
+        cfg["mcp"]["servers"]["acme-srv"],
+        json!({"type": "local", "command": [format!("{r}/bin/srv"), "--root", &r], "environment": {"K": format!("{r}/d")}, "codemode": false})
     );
-    assert!(cfg["mcp"].get("acme-gone").is_none());
-    assert!(cfg["mcp"].get("acme-far").is_none());
+    assert!(cfg["mcp"]["servers"].get("acme-gone").is_none());
+    assert!(cfg["mcp"]["servers"].get("acme-far").is_none());
     assert_eq!(
         spec.lines,
         [
@@ -1712,7 +3243,7 @@ fn delivery_writes_the_opencode_forms() {
         ]
     );
     assert_eq!(cfg["model"], "zygo/lead");
-    assert!(cfg["agent"].get("zygo-plan").is_some());
+    assert!(cfg["agents"].get("zygo-plan").is_some());
     assert_valid(&cfg);
 }
 
@@ -1723,7 +3254,7 @@ fn embedded_skill_is_delivered_always() {
     let (spec, cfg) = built(&c);
     let skill = text(&c.session_dir.root.join("opencode/skills/zygo-zygo-cli/SKILL.md"));
     assert!(skill.lines().any(|l| l == "name: zygo-zygo-cli"), "{skill}");
-    assert!(cfg.get("command").is_none_or(|m| m.as_object().unwrap().keys().all(|k| !k.starts_with("zygo-"))));
+    assert!(cfg.get("commands").is_none_or(|m| m.as_object().unwrap().keys().all(|k| !k.starts_with("zygo-"))));
     assert_eq!(spec.lines, ["plugins: partial"]);
 }
 
@@ -1772,7 +3303,7 @@ fn duplicate_keys_deliver_the_first_in_id_order() {
     let (spec, cfg) = built(&c);
     assert_eq!(spec.lines, ["skill", "agent", "command", "mcp"].map(|k| format!("plugin mk:a-b: {k} a-b-c already delivered from mk:a")).to_vec());
     assert!(text(&c.session_dir.root.join("opencode/skills/a-b-c/SKILL.md")).ends_with("body of mk:a\n"));
-    assert_eq!(cfg["agent"]["a-b-c"]["prompt"], "A\n");
+    assert_eq!(cfg["agents"]["a-b-c"]["system"], "A\n");
     assert_valid(&cfg);
 }
 
@@ -1817,7 +3348,7 @@ fn a_store_copy_that_differs_is_skipped() {
     assert!(!all.contains("acme-"), "{all}");
     assert_eq!(spec.log, ["plugin mk:acme: store copy differs from its manifest; run zygo plugins sync"]);
     assert_eq!(spec.lines, ["plugins: partial"]);
-    assert_eq!(cfg["command"]["other-go"]["template"], "Go\n");
+    assert_eq!(cfg["commands"]["other-go"]["template"], "Go\n");
 }
 
 #[test]
@@ -1870,7 +3401,11 @@ fn preflight_names_the_file_and_key() {
         put(&fx, rel, text);
         let plugin = put_plugin(&fx.paths.plugin_store, "mk", "acme", &[("agents/helper.md", "---\ndescription: d\n---\nA\n")], &[]);
         let d = delivered(&fx.paths.plugin_store, vec![plugin], &[], &[]);
-        let c = pf_ctx(&fx, &[], |c| c.plugins = PluginValue::new(d));
+        // A limit of 0: the main agent's edit rule is checked (OC-5, D49 i).
+        let c = pf_ctx(&fx, &[], |c| {
+            c.plugins = PluginValue::new(d);
+            c.view.lead_edit_lines = 0;
+        });
         let got = oc().preflight(&c);
         assert_eq!(got, Err(Preflight { file: fx.root.join(rel), key: key.into() }), "{rel} {text}");
     }
@@ -1885,32 +3420,20 @@ fn preflight_names_the_file_and_key() {
     assert_eq!(oc().preflight(&c), Err(Preflight { file: f2.root.join("custom/oc.json"), key: "model".into() }));
 }
 
-/// H1: the inline `disabled_providers` keeps every list OpenCode merges before it, without `zygo` (§8.7).
+/// H1, V§6.2.1: with user files that set `disabled_providers`, zygo copies no user disables (the inline config has no
+/// `disabled_providers` key) and writes the two `policies` rules. The preflight for a `disabled_providers` that names
+/// `zygo` is `oc2_preflight_provider_disable_v1`.
 #[test]
 fn inline_config_keeps_the_user_disables_without_zygo() {
     let fx = fx();
     put(&fx, "home/.config/opencode/config.json", r#"{"disabled_providers":["amazon-bedrock","zygo"]}"#);
     put(&fx, "repo/.opencode/opencode.json", r#"{"disabled_providers":["openai"]}"#);
     let (_, cfg) = built(&pf_ctx(&fx, &[], |_| {}));
-    assert_eq!(cfg["disabled_providers"], json!(["amazon-bedrock", "openai"]));
-}
-
-/// Every source OpenCode merges before the inline config, in a stable order, each name once; an unreadable or
-/// malformed file adds nothing, as the preflight skips it.
-#[test]
-fn inline_disables_come_from_every_earlier_config_source() {
-    let fx = fx();
-    put(&fx, "home/.config/opencode/opencode.jsonc", "// c\n{\"disabled_providers\":[\"a\",\"zygo\",],}");
-    put(&fx, "home/.config/opencode/config", "disabled_providers = [\"legacy\", \"a\"]\n");
-    put(&fx, "custom/oc.json", r#"{"disabled_providers":["b","a"]}"#);
-    put(&fx, "repo/opencode.json", r#"{ not json "disabled_providers":["bad"]"#);
-    std::fs::create_dir_all(fx.root.join("repo/.opencode/opencode.jsonc")).unwrap(); // unreadable: a directory
-    put(&fx, "repo/sub/opencode.jsonc", r#"{"disabled_providers":["c"]}"#);
-    put(&fx, "home/.opencode/opencode.json", r#"{"disabled_providers":["d","c"]}"#);
-    let c = pf_ctx(&fx, &[("OPENCODE_CONFIG", fx.root.join("custom/oc.json"))], |_| {});
-    assert_eq!(oc().preflight(&c), Ok(()));
-    let (_, cfg) = built(&c);
-    assert_eq!(cfg["disabled_providers"], json!(["a", "b", "c", "d", "legacy"]));
+    assert!(cfg.get("disabled_providers").is_none());
+    assert_eq!(
+        cfg["policies"],
+        json!([{"action": "provider.use", "resource": "*", "effect": "deny"}, {"action": "provider.use", "resource": "zygo", "effect": "allow"}])
+    );
 }
 
 #[test]
@@ -1924,7 +3447,7 @@ fn preflight_accepts_what_zygo_does_not_set() {
     ok("repo/opencode.json", r#"{"agent":{"mine":{"model":"a/b"}}}"#);
     ok("repo/opencode.json", r#"{"permission":{"edit":"allow"}}"#);
     ok("repo/opencode.json", r#"{"provider":{"other":{}}}"#);
-    ok("repo/.opencode/opencode.json", r#"{"disabled_providers":["openai","zygo"]}"#); // the inline list drops zygo (§8.7)
+    ok("repo/.opencode/opencode.json", r#"{"disabled_providers":["openai"]}"#); // a disable without `zygo` (V§6.2.3 rule 6 refuses one with `zygo`)
     ok("repo/opencode.json", "{ not json");
     ok("opencode.json", r#"{"model":"a/b"}"#);
     ok("repo/opencode.json", r#"{"agent":{"zygo-ro":{"permission":{"edit":"allow"}}}}"#);
@@ -1936,6 +3459,359 @@ fn preflight_accepts_what_zygo_does_not_set() {
             .insert("ro".into(), CustomRole { model: "claude-sonnet-5-5".into(), description: "d".into(), prompt: "p".into(), writes: false });
     });
     assert_eq!(oc().preflight(&c), Err(Preflight { file: fx.root.join("repo/opencode.json"), key: "agent.zygo-ro.permission.edit".into() }));
+}
+
+// ---- OC-3: the preflight of V§6.2.3 (V-D7; PV1, PV2, PV7; V§13 items 3 and 3a) ----
+
+/// The system config root of the OC-3 tests: a folder in the test root, so these tests do not read the host's system
+/// config.
+fn sys(fx: &Fx) -> PathBuf {
+    fx.root.join("sys")
+}
+
+/// Each rule of V§6.2.3 in the V1 shape and in the native shape: the name, the project file (below `<root>/repo`), its
+/// text, the key the preflight gives.
+const RULES: [(&str, &str, &str, &str); 14] = [
+    ("provider_zygo_v1", ".opencode/opencode.json", r#"{"provider":{"zygo":{}}}"#, "provider.zygo"),
+    ("provider_zygo_native", ".opencode/opencode.json", r#"{"providers":{"zygo":{"package":"x"}}}"#, "providers.zygo"),
+    ("main_model_v1", ".opencode/opencode.json", r#"{"provider":{"other":{}},"model":"a/b"}"#, "model"),
+    ("main_model_native", ".opencode/opencode.json", r#"{"providers":{"other":{}},"model":"a/b"}"#, "model"),
+    ("small_model_v1", ".opencode/opencode.json", r#"{"small_model":"a/b"}"#, "small_model"),
+    ("small_model_native", ".opencode/opencode.json", r#"{"agents":{"title":{"model":"a/b"}}}"#, "agents.title.model"),
+    ("agent_model_v1", "opencode.jsonc", "// c\n{\"agent\":{\"zygo-code\":{\"model\":\"a/b\",},},}", "agent.zygo-code.model"),
+    ("agent_model_native", "opencode.jsonc", "// c\n{\"agents\":{\"zygo-code\":{\"model\":\"a/b\",},},}", "agents.zygo-code.model"),
+    ("agent_edit_rule_v1", "opencode.jsonc", r#"{"agent":{"zygo-review":{"permission":{"edit":"allow"}}}}"#, "agent.zygo-review.permission.edit"),
+    (
+        "agent_edit_rule_native",
+        "opencode.jsonc",
+        r#"{"agents":{"zygo-review":{"permissions":[{"action":"edit","resource":"*","effect":"allow"}]}}}"#,
+        "agents.zygo-review.permissions",
+    ),
+    ("provider_disable_v1", ".opencode/opencode.json", r#"{"disabled_providers":["openai","zygo"]}"#, "disabled_providers"),
+    (
+        "provider_disable_native",
+        ".opencode/opencode.json",
+        r#"{"policies":[{"action":"provider.use","resource":"zygo","effect":"deny"}]}"#,
+        "policies",
+    ),
+    ("allow_list_without_zygo_v1", ".opencode/opencode.json", r#"{"enabled_providers":["other"]}"#, "enabled_providers"),
+    (
+        "allow_list_without_zygo_native",
+        ".opencode/opencode.json",
+        r#"{"policies":[{"action":"provider.use","resource":"*","effect":"deny"}]}"#,
+        "policies",
+    ),
+];
+
+/// The row `name` of `RULES`.
+fn rule(name: &str) -> (&'static str, &'static str, &'static str) {
+    let (_, rel, text, key) = RULES.into_iter().find(|r| r.0 == name).expect("a row of RULES");
+    (rel, text, key)
+}
+
+/// `text` in `rel` (below `<root>`) gives `Err(Preflight)` with that file and `key`, for a launch in `<root>/repo/sub`
+/// that `f` changes.
+fn refused_with(rel: &str, text: &str, key: &str, f: impl FnOnce(&mut LaunchCtx)) {
+    let fx = fx();
+    put(&fx, rel, text);
+    let c = pf_ctx(&fx, &[], f);
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Err(Preflight { file: fx.root.join(rel), key: key.into() }), "{rel} {text}");
+}
+
+/// The row `name` of `RULES`, in its project file, is refused with its key.
+fn refused_rule(name: &str) {
+    let (rel, text, key) = rule(name);
+    refused_with(&format!("repo/{rel}"), text, key, |_| {});
+}
+
+/// `text` in `rel` (below `<root>`) passes the preflight, for a launch in `<root>/repo/sub` that `f` changes.
+fn passes_with(rel: &str, text: &str, f: impl FnOnce(&mut LaunchCtx)) {
+    let fx = fx();
+    put(&fx, rel, text);
+    let c = pf_ctx(&fx, &[], f);
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Ok(()), "{rel} {text}");
+}
+
+#[test]
+fn oc2_preflight_provider_zygo_v1() {
+    refused_rule("provider_zygo_v1");
+}
+
+#[test]
+fn oc2_preflight_provider_zygo_native() {
+    refused_rule("provider_zygo_native");
+}
+
+#[test]
+fn oc2_preflight_main_model_v1() {
+    refused_rule("main_model_v1");
+}
+
+#[test]
+fn oc2_preflight_main_model_native() {
+    refused_rule("main_model_native");
+}
+
+/// D43 (D-b): OpenCode 2.4.3 reads the V1 `agent` as `agents`, so a V1 `agent.title.model` sets the title model that
+/// zygo writes; it is refused as the V1 form of rule 3. `title` is not a name of `AgentNames` (D39).
+#[test]
+fn oc2_preflight_small_model_v1() {
+    refused_rule("small_model_v1");
+    refused_with("repo/opencode.json", r#"{"agent":{"title":{"model":"a/b"}}}"#, "agent.title.model", |_| {});
+}
+
+/// Rule 3 in the native shape does not depend on the role that `title` gets.
+#[test]
+fn oc2_preflight_small_model_native() {
+    refused_rule("small_model_native");
+    let (rel, text, key) = rule("small_model_native");
+    let rel = format!("repo/{rel}");
+    refused_with(&rel, text, key, quick_on);
+    refused_with(&rel, text, key, |c| drop(c.config.roles.remove("read")));
+}
+
+#[test]
+fn oc2_preflight_agent_model_v1() {
+    refused_rule("agent_model_v1");
+}
+
+/// The model of an agent that zygo does not write passes.
+#[test]
+fn oc2_preflight_agent_model_native() {
+    refused_rule("agent_model_native");
+    passes_with("repo/opencode.jsonc", r#"{"agents":{"mine":{"model":"a/b"}}}"#, |_| {});
+}
+
+#[test]
+fn oc2_preflight_agent_edit_rule_v1() {
+    refused_rule("agent_edit_rule_v1");
+}
+
+/// An edit rule of an agent without zygo's deny rule (a role that writes) passes.
+#[test]
+fn oc2_preflight_agent_edit_rule_native() {
+    refused_rule("agent_edit_rule_native");
+    passes_with("repo/opencode.jsonc", r#"{"agents":{"zygo-code":{"permissions":[{"action":"edit","resource":"*","effect":"allow"}]}}}"#, |_| {});
+}
+
+#[test]
+fn oc2_preflight_provider_disable_v1() {
+    refused_rule("provider_disable_v1");
+}
+
+#[test]
+fn oc2_preflight_provider_disable_native() {
+    refused_rule("provider_disable_native");
+}
+
+#[test]
+fn oc2_preflight_allow_list_without_zygo_v1() {
+    refused_rule("allow_list_without_zygo_v1");
+}
+
+/// D43 (D-c): a deny rule for `*` is refused whatever other rules the file has.
+#[test]
+fn oc2_preflight_allow_list_without_zygo_native() {
+    refused_rule("allow_list_without_zygo_native");
+    refused_with(
+        "home/.config/opencode/opencode.json",
+        r#"{"policies":[{"action":"provider.use","resource":"*","effect":"deny"},{"action":"provider.use","resource":"zygo","effect":"allow"}]}"#,
+        "policies",
+        |_| {},
+    );
+}
+
+/// V§13 item 3: a file with none of the keys passes; so do no file and a file that cannot be parsed.
+#[test]
+fn oc2_preflight_a_file_with_none_of_the_keys_passes() {
+    let native = r#"{
+        "$schema": "https://opencode.ai/config.json",
+        "default_agent": "mine",
+        "providers": {"other": {"package": "x"}},
+        "agents": {"mine": {"model": "a/b"}, "zygo-code": {"permissions": [{"action": "edit", "resource": "*", "effect": "allow"}]}},
+        "permissions": [{"action": "edit", "resource": "*", "effect": "allow"}],
+        "policies": [{"action": "provider.use", "resource": "openai", "effect": "deny"}, {"action": "provider.use", "resource": "zygo", "effect": "allow"}],
+        "mcp": {"servers": {"mine": {"type": "local", "command": ["x"]}}},
+        "commands": {"mine": {"template": "t"}}
+    }"#;
+    let v1 = r#"{
+        "$schema": "https://opencode.ai/config.json",
+        "default_agent": "mine",
+        "provider": {"other": {}},
+        "agent": {"mine": {"model": "a/b"}, "zygo-code": {"permission": {"edit": "allow"}}},
+        "permission": {"edit": "allow"},
+        "enabled_providers": ["zygo", "other"],
+        "disabled_providers": ["openai"],
+        "command": {"mine": {"template": "t"}}
+    }"#;
+    let fx = fx();
+    let c = pf_ctx(&fx, &[], |_| {});
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Ok(()));
+    put(&fx, "repo/.opencode/opencode.json", native);
+    put(&fx, "home/.config/opencode/opencode.jsonc", v1);
+    put(&fx, "repo/opencode.json", r#"{ not json "model":"a/b""#);
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Ok(()));
+}
+
+/// V§6.2.3 item 2 (PV1 `holds`, D43 D-d): the user's own `OPENCODE_CONFIG_DIR` folder; a relative value is joined to
+/// the launch folder; an empty value names no folder.
+#[test]
+fn oc2_preflight_reads_the_users_opencode_config_dir() {
+    let fx = fx();
+    put(&fx, "ocdir/opencode.jsonc", r#"{"model":"a/b"}"#);
+    let c = pf_ctx(&fx, &[("OPENCODE_CONFIG_DIR", fx.root.join("ocdir"))], |_| {});
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Err(Preflight { file: fx.root.join("ocdir/opencode.jsonc"), key: "model".into() }));
+    let (_, text, key) = rule("allow_list_without_zygo_native");
+    put(&fx, "repo/sub/ocdir2/opencode.json", text);
+    let c = pf_ctx(&fx, &[("OPENCODE_CONFIG_DIR", PathBuf::from("ocdir2"))], |_| {});
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Err(Preflight { file: fx.root.join("repo/sub/ocdir2/opencode.json"), key: key.into() }));
+    let c = pf_ctx(&crate::fx(), &[("OPENCODE_CONFIG_DIR", PathBuf::new())], |_| {});
+    assert_eq!(oc().preflight_in(&c, Path::new("/nonexistent-zygo-test-root")), Ok(()));
+}
+
+/// The system config paths of `os` in the PV7 entry of `result.json`.
+fn pv7_paths(os: &str) -> Vec<String> {
+    let r = fixture("result.json");
+    let paths = &r["v_premises"]["PV7"]["paths"];
+    paths.get(os).map(|p| p.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect()).unwrap_or_default()
+}
+
+/// `p` (an absolute path of PV7) below the test root `root`.
+fn below(root: &Path, p: &str) -> PathBuf {
+    root.join(p.trim_start_matches('/'))
+}
+
+/// V§6.2.3 item 3 (PV7, D43 D-e, D-h): each system config path of this platform, below a test root, is read; on a
+/// platform with no path, no path of another platform is read. A launch (root `/`) does not read the test root.
+#[test]
+fn oc2_preflight_reads_a_system_config_below_a_test_root() {
+    let paths = pv7_paths(std::env::consts::OS);
+    for p in &paths {
+        let fx = fx();
+        let file = below(&sys(&fx), p);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"model":"a/b"}"#).unwrap();
+        let c = pf_ctx(&fx, &[], |_| {});
+        assert_eq!(oc().preflight_in(&c, &sys(&fx)), Err(Preflight { file, key: "model".into() }), "{p}");
+        assert_eq!(oc().preflight(&c), Ok(()), "{p}: the launch root is `/`, not the test root");
+    }
+    if paths.is_empty() {
+        let fx = fx();
+        for os in ["linux", "macos", "windows"] {
+            for p in pv7_paths(os) {
+                let file = below(&sys(&fx), &p);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, r#"{"model":"a/b"}"#).unwrap();
+            }
+        }
+        assert_eq!(oc().preflight_in(&pf_ctx(&fx, &[], |_| {}), &sys(&fx)), Ok(()));
+    }
+}
+
+/// OC-3 review L6: a file that starts with a byte order mark is read (its refused key is refused).
+#[test]
+fn oc2_preflight_reads_a_file_with_a_byte_order_mark() {
+    refused_with("repo/.opencode/opencode.json", "\u{feff}{\"model\":\"a/b\"}", "model", |_| {});
+    refused_with(
+        "repo/opencode.jsonc",
+        "\u{feff}// c\n{\"policies\":[{\"action\":\"provider.use\",\"resource\":\"*\",\"effect\":\"deny\"},],}",
+        "policies",
+        |_| {},
+    );
+}
+
+/// OC-3 review L6: a file of at most 1 MiB is read; a larger file is skipped.
+#[test]
+fn oc2_preflight_skips_a_file_larger_than_1_mib() {
+    let sized = |n: usize| {
+        let head = r#"{"model":"a/b","pad":""#;
+        let text = format!("{head}{}\"}}", "x".repeat(n - head.len() - 2));
+        assert_eq!(text.len(), n);
+        text
+    };
+    refused_with("repo/opencode.json", &sized(1 << 20), "model", |_| {});
+    passes_with("repo/opencode.json", &sized((1 << 20) + 1), |_| {});
+}
+
+/// OC-3 review L6: a path that is not a regular file (a folder, a FIFO) is skipped, and the preflight reads the next
+/// file. A FIFO with no writer would block a read.
+#[test]
+fn oc2_preflight_skips_a_path_that_is_not_a_regular_file() {
+    let fx = fx();
+    std::fs::create_dir_all(fx.root.join("repo/sub/opencode.json")).unwrap();
+    #[cfg(unix)]
+    {
+        let st = std::process::Command::new("mkfifo").arg(fx.root.join("repo/sub/opencode.jsonc")).status().unwrap();
+        assert!(st.success(), "mkfifo");
+    }
+    put(&fx, "repo/.opencode/opencode.json", r#"{"model":"a/b"}"#);
+    let c = pf_ctx(&fx, &[], |_| {});
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Err(Preflight { file: fx.root.join("repo/.opencode/opencode.json"), key: "model".into() }));
+}
+
+/// V§13 item 3a: the preflight agrees with the PV1, PV2 and PV7 entries of `result.json` (OC-1). An absent entry
+/// fails this test.
+#[test]
+fn oc2_preflight_agrees_with_the_premise_record() {
+    let r = fixture("result.json");
+    let vp = &r["v_premises"];
+    for id in ["PV1", "PV2", "PV7"] {
+        assert!(vp.get(id).is_some(), "the entry {id} is absent from result.json (OC-1)");
+    }
+    // PV1: the user's own OPENCODE_CONFIG_DIR folder is read only when the branch is `holds`
+    let fx = fx();
+    put(&fx, "ocdir/opencode.json", r#"{"model":"a/b"}"#);
+    let c = pf_ctx(&fx, &[("OPENCODE_CONFIG_DIR", fx.root.join("ocdir"))], |_| {});
+    let got = oc().preflight_in(&c, &sys(&fx));
+    match vp["PV1"]["branch"].as_str() {
+        Some("holds") => assert_eq!(got, Err(Preflight { file: fx.root.join("ocdir/opencode.json"), key: "model".into() })),
+        b => assert_eq!(got, Ok(()), "PV1 branch {b:?}"),
+    }
+    // PV2: each case in its shape and its place
+    let cases = vp["PV2"]["cases"].as_object().expect("PV2 cases");
+    for (case, form, place) in [
+        ("v1-project", "allow_list_without_zygo_v1", "repo/.opencode/opencode.json"),
+        ("v1-user", "allow_list_without_zygo_v1", "home/.config/opencode/opencode.json"),
+        ("native-project", "allow_list_without_zygo_native", "repo/.opencode/opencode.json"),
+        ("native-user", "allow_list_without_zygo_native", "home/.config/opencode/opencode.json"),
+    ] {
+        let (_, text, key) = rule(form);
+        match cases.get(case).and_then(Value::as_str) {
+            Some("zygo-disabled" | "not-run") => refused_with(place, text, key, |_| {}),
+            Some("zygo-enabled") => passes_with(place, text, |_| {}),
+            other => panic!("PV2 case {case}: {other:?}"),
+        }
+    }
+    // PV7: each path of this platform below a test root
+    let fx = crate::fx();
+    let paths = pv7_paths(std::env::consts::OS);
+    let c = pf_ctx(&fx, &[], |_| {});
+    for p in &paths {
+        let file = below(&sys(&fx), p);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"small_model":"a/b"}"#).unwrap();
+        assert_eq!(oc().preflight_in(&c, &sys(&fx)), Err(Preflight { file: file.clone(), key: "small_model".into() }), "{p}");
+        std::fs::remove_file(&file).unwrap();
+    }
+    assert_eq!(oc().preflight_in(&c, &sys(&fx)), Ok(()));
+}
+
+/// V§13 item 3: each rule stops the launch with exit 2 and the line, and the child does not start. The launch has no
+/// `HOME`, so only the project file is read. D43 (D-f): the system root of a launch is `/`, so this test (as the older
+/// tests that call `preflight` or launch) reads the host's system config; a host with `/etc/opencode/opencode.json`
+/// that sets a key of V§6.2.3 fails it. The CI runners have no such file.
+#[test]
+fn oc2_preflight_each_rule_stops_the_launch_with_exit_2_and_the_line() {
+    for (name, _, text, key) in RULES {
+        let l = launch_fx();
+        let file = l.fx.root.join("work/.opencode/opencode.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        let (code, err) = launch(&l, &[]);
+        assert_eq!(code, 2, "{name}: {err}");
+        assert!(err.contains(&format!("zygo: {}: sets {key}; zygo cannot launch with it", file.display())), "{name}: {err}");
+        assert!(!l.out.join("env.json").exists(), "{name}");
+    }
 }
 
 // ---- Task 6: the launcher end to end ----
@@ -1953,7 +3829,8 @@ fn stub_child() {
         std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect();
     std::fs::write(out.join("env.json"), serde_json::to_vec(&vars).unwrap()).unwrap();
     let mut tree = BTreeMap::new();
-    if let Some(dir) = std::env::var_os("OPENCODE_CONFIG_DIR").map(PathBuf::from) {
+    // OC-4: the session's OpenCode folder (V§6.1.4); zygo no longer names it in `OPENCODE_CONFIG_DIR`.
+    if let Some(dir) = std::env::var_os("ZYGO_SESSION_DIR").map(|d| PathBuf::from(d).join("opencode")) {
         let mut todo = vec![dir.clone()];
         while let Some(d) = todo.pop() {
             for e in std::fs::read_dir(&d).unwrap().flatten() {
@@ -2022,7 +3899,8 @@ fn launch(l: &Launch, extra: &[(&str, &str)]) -> (i32, String) {
     o.builtin = Some(builtin());
     let buf: Arc<Mutex<Vec<u8>>> = Arc::default();
     o.stderr = Some(buf.clone());
-    o.args = ["--exact", "stub_child", "--ignored", "--nocapture", "--test-threads=1"].map(String::from).to_vec();
+    // OC-7, D55 (h): the first token `serve` gets no `--standalone`; libtest reads it as a second exact filter.
+    o.args = ["serve", "--exact", "stub_child", "--ignored", "--nocapture", "--test-threads=1"].map(String::from).to_vec();
     let code = Launcher::run(&OpenCode::default(), o).code;
     let err = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
     (code, err)
@@ -2038,15 +3916,15 @@ fn launch_sets_the_opencode_environment() {
     assert_eq!(env["GH_TOKEN"], "gh-test-value");
     assert!(!env.contains_key("ANTHROPIC_API_KEY") && !env.contains_key("OPENAI_API_KEY"));
     let tree: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(l.out.join("tree.json")).unwrap()).unwrap();
-    assert!(tree.contains_key("plugins/zygo.js"), "{:?}", tree.keys());
+    assert!(tree.contains_key("plugins/zygo/index.js"), "{:?}", tree.keys());
     assert!(tree.contains_key("skills/zygo-zygo-cli/SKILL.md"));
     let cfg: Value = serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).unwrap();
     // OC-1: apiKey is a `{file:}` reference to the session's `token` file, not the token.
-    let key = cfg["provider"]["zygo"]["options"]["apiKey"].as_str().unwrap();
+    let key = cfg["providers"]["zygo"]["settings"]["apiKey"].as_str().unwrap();
     assert_eq!(key, format!("{{file:{}/token}}", env["ZYGO_SESSION_DIR"].replace('\\', "/")));
     // C3: the token lives only in the session's `token` file, never in another file, the environment, argv or stderr.
     let session: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(l.out.join("session.json")).unwrap()).unwrap();
-    for f in ["token", "view.json", "session.log", "opencode/plugins/zygo.js", "opencode/skills/zygo-zygo-cli/SKILL.md"] {
+    for f in ["token", "view.json", "session.log", "opencode/plugins/zygo/index.js", "opencode/skills/zygo-zygo-cli/SKILL.md"] {
         assert!(session.contains_key(f), "{f}: {:?}", session.keys());
     }
     let token = session["token"].trim();
@@ -2075,26 +3953,97 @@ fn a_project_config_that_defines_provider_zygo_stops_the_launch() {
 
 // ---- L2: session arguments and member events ----
 
-fn fixture_text(rel: &str) -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode").join(rel)).unwrap()
+/// One flag row of a pinned OpenCode 2 help file: its names (as the help gives them) and whether it takes a value.
+struct HelpRow {
+    names: Vec<String>,
+    typed: bool,
 }
 
-/// Option names of the pinned OpenCode help: after `Options:`, each line whose first non-space character is `-`;
-/// the text before the first run of two spaces, split at `, ` (W4's test parser).
+/// The flag rows of each file of `fixtures/opencode/help/`, with the file name: each line that starts with spaces
+/// and then `--`; the text before the first run of two spaces is the names, split at `, `; a word after the last name
+/// is the value type (`string`, `integer`, `choice`, `key=value`, `<…>`), and `[=name]` takes a value only with `=`.
+fn oc2_help_rows() -> Vec<(String, Vec<HelpRow>)> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/help");
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    files.sort();
+    let mut out = Vec::new();
+    for p in files {
+        let text = std::fs::read_to_string(&p).unwrap();
+        let mut rows = Vec::new();
+        for l in text.lines().filter(|l| l.starts_with(' ') && l.trim_start().starts_with("--")) {
+            let head = l.trim().split("  ").next().unwrap();
+            let mut names = Vec::new();
+            let mut kind = "";
+            for part in head.split(", ") {
+                let (name, rest) = part.split_once(' ').unwrap_or((part, ""));
+                names.push(name.to_string());
+                kind = rest;
+            }
+            rows.push(HelpRow { names, typed: !kind.is_empty() && kind != "[=name]" });
+        }
+        out.push((p.file_name().unwrap().to_string_lossy().into_owned(), rows));
+    }
+    out
+}
+
+/// Option names of the pinned OpenCode 2 help files (W4's test parser, on `fixtures/opencode/help/`).
 fn help_names() -> BTreeSet<String> {
-    fixture_text("help.txt")
-        .lines()
-        .skip_while(|l| *l != "Options:")
-        .skip(1)
-        .map(str::trim_start)
-        .filter(|t| t.starts_with('-'))
-        .flat_map(|t| t.split("  ").next().unwrap().split(", ").map(str::to_string).collect::<Vec<_>>())
-        .collect()
+    oc2_help_rows().into_iter().flat_map(|(_, rows)| rows).flat_map(|r| r.names).collect()
 }
 
-#[test] // W§8.3, AU3, AU30
-fn session_args_follow_w4_and_the_pinned_help() {
+#[test] // item 9, V§6.3.1, AU30 (D61 b-f, u); W§8.3, AU3: the session flags of W4
+fn oc2_cli_flag_tables_follow_the_pinned_help() {
+    use zygo_core::client::opencode::{ARG_FLAGS, COMMAND_BOOLEANS, GLOBAL_BOOLEANS};
+    use zygo_core::client::{ArgClass, Arity};
+    let files = oc2_help_rows();
+    assert_eq!(files.len(), 27);
+    let rows: Vec<&HelpRow> = files.iter().flat_map(|(_, r)| r).collect();
     let help = help_names();
+    // D61 (u, aa): the 1.x rows that carry a secret, a URL with user info or `KEY=VALUE` stay as Remove rows (W-C7); no
+    // other row is outside the help. `--env` keeps its 1.x variadic value.
+    let secret = ["-p", "--password", "-u", "--username", "--token", "--attach", "--env"];
+    let table: BTreeSet<String> = ARG_FLAGS.iter().flat_map(|f| f.names.iter().map(|n| n.to_string())).collect();
+    let mut want = help.clone();
+    want.extend(secret.iter().map(|n| n.to_string()));
+    assert_eq!(table, want);
+    for f in ARG_FLAGS.iter().filter(|f| f.names.iter().any(|n| secret.contains(n))) {
+        let arity = if f.names == ["--env"] { Arity::Variadic } else { Arity::Required };
+        assert_eq!((f.arity, f.class), (arity, ArgClass::Remove), "{:?}", f.names);
+    }
+    let session = ["-c", "--continue", "-s", "--session", "--fork"];
+    let keep = ["-m", "--model", "--agent", "--format", "--thinking", "--auto", "--log-level", "--print-logs", "--replay", "--port", "--hostname"];
+    for r in &rows {
+        let long = r.names[0].as_str();
+        let f = ARG_FLAGS.iter().find(|f| f.names.last() == Some(&long)).unwrap_or_else(|| panic!("{long}: no row"));
+        let arity = if r.typed { Arity::Required } else { Arity::None };
+        let class = if session.contains(&long) {
+            ArgClass::Session
+        } else if keep.contains(&long) {
+            ArgClass::Keep
+        } else {
+            ArgClass::Remove
+        };
+        assert_eq!((f.arity, f.class), (arity, class), "{long}");
+    }
+    // D61 (d): a short letter with two owners is on the row of the V§6.3.1 table
+    let row_of = |n: &str| ARG_FLAGS.iter().find(|f| f.names.contains(&n)).unwrap().names;
+    assert_eq!(row_of("-f"), ["-f", "--file"]);
+    assert_eq!(row_of("-m"), ["-m", "--model"]);
+    assert_eq!(row_of("--force"), ["--force"]);
+    assert_eq!(row_of("--method"), ["--method"]);
+    let booleans =
+        |rows: &mut dyn Iterator<Item = &HelpRow>| -> BTreeSet<String> { rows.filter(|r| !r.typed).flat_map(|r| r.names.clone()).collect() };
+    let root = &files.iter().find(|(n, _)| n == "opencode.txt").unwrap().1;
+    let global: BTreeSet<String> = GLOBAL_BOOLEANS.iter().map(|n| n.to_string()).collect();
+    assert_eq!(global, booleans(&mut root.iter()));
+    assert_eq!(global.len(), GLOBAL_BOOLEANS.len());
+    let mut all = booleans(&mut rows.iter().copied());
+    all.remove("-f");
+    let command: BTreeSet<String> = COMMAND_BOOLEANS.iter().map(|n| n.to_string()).collect();
+    assert_eq!(command, all);
+    assert_eq!(command.len(), COMMAND_BOOLEANS.len());
+    assert!(global.is_subset(&command), "D61 (t): the walk reads COMMAND_BOOLEANS");
+
     let oc = OpenCode::default();
     let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<String>>();
     let names = zygo_workspace::args::session_flags("opencode".parse::<Agent>().unwrap());
@@ -2113,1245 +4062,88 @@ fn session_args_follow_w4_and_the_pinned_help() {
     assert!(help.contains("--session"));
 }
 
-#[test] // W§9.1, AU104, W§15 §8.7: PW4 event names
-fn plugin_workspace_events_match_pw4_fixtures() {
-    let types: BTreeSet<String> = fixture_text("workspace/plugin-event-types.txt").lines().map(str::to_string).collect();
-    for t in ["session.created", "session.idle", "session.status"] {
-        assert!(types.contains(t), "{t} not seen by PW4");
-        assert!(TEMPLATE.contains(&format!("\"{t}\"")), "{t}");
-    }
-    assert_eq!(fixture("workspace/tool.execute.before-task.json")["tool"], "task");
-    // W§18 #91: both tool hooks carry the same `callID` and `sessionID` (AU27 tool count)
-    let b = fixture("plugin-hooks/tool.execute.before-bash.json");
-    let a = fixture("plugin-hooks/tool.execute.after-bash.json");
-    assert!(b["input"]["callID"].is_string());
-    assert_eq!(b["input"]["callID"], a["input"]["callID"]);
-    assert_eq!(b["input"]["sessionID"], a["input"]["sessionID"]);
-    for t in [
-        "event: async",
-        "ZYGO_WORKSPACE",
-        "parentID",
-        "\"workspace\"",
-        "\"--event\"",
-        "\"session\"",
-        "\"prompt\"",
-        "\"busy\"",
-        "\"stop\"",
-        "\"pre-tool\"",
-        "input.tool === \"task\"",
-        "tool_name: \"Agent\"",
-        "\"tool-end\"",
-        "input.callID",
-        "tool_name: input.tool",
-    ] {
-        assert!(TEMPLATE.contains(t), "{t}");
-    }
-}
-
-/// One run of the generated plugin under node, member mode or not.
-#[cfg(unix)]
-struct Ws<'a> {
-    name: &'a str,
-    /// The `ZYGO_WORKSPACE` value; `None` removes the name.
-    member: Option<&'a str>,
-    /// The stub mode: `ok`, `deny` (pre-tool denies), `slow` (session sleeps 0.3 s), `fail` (every call prints a
-    /// deny and exits 1), `hang` (every workspace call sleeps 12 s, more than the 10 s timeout of the plugin),
-    /// `hangpre` (only workspace `pre-tool` calls sleep 12 s), `slowpre` (only workspace `pre-tool` calls sleep
-    /// 0.3 s), `guarddeny` (each `guard` call sleeps 0.3 s before it writes its line to `calls.txt`, then denies
-    /// with the reason `R4` and exits 0).
-    mode: &'a str,
-    /// The session id of the `task` dispatch.
-    main: &'a str,
-    /// `[type, properties]` of each event, `["tool.execute.before", input]` / `["tool.execute.after", input]` of
-    /// a tool-hook step, `["start", step]` (starts `step` and does not wait for it) or `["join", null]` (waits for
-    /// every started step).
-    events: Value,
-    /// All events at once, without waiting.
-    parallel: bool,
-    /// The plugin names a zygo path that does not exist.
-    missing: bool,
-    /// The `directory` of the plugin.
-    dir: &'a str,
-    /// Run `tool.execute.before` for the PW4 `task` fixture after the events.
-    tool: bool,
-}
-
-#[cfg(unix)]
-fn ws_opts<'a>(name: &'a str, member: Option<&'a str>, mode: &'a str, main: &'a str, events: Value) -> Ws<'a> {
-    Ws { name, member, mode, main, events, parallel: false, missing: false, dir: "/r", tool: true }
-}
-
-/// Runs the generated plugin under node: each step of `w.events` (in order, or all at once when `w.parallel`) goes
-/// to the `event` hook, except a tool-hook step (`["tool.execute.before", input]` or `["tool.execute.after", input]`),
-/// which calls that hook with `input` and an output; a `start` step runs its step without waiting, and a `join` step
-/// waits for every started step; then, with `w.tool`, `tool.execute.before` runs for the PW4 `task` fixture in
-/// session `w.main`. The result holds `threw` (the thrown message of the closing call or null), `stepThrew` (for each
-/// tool-hook step, the thrown message or null, in the order the steps end), `eventMs` and `toolMs`.
-#[cfg(unix)]
-fn ws_node(fx: &Fx, w: Ws) -> NodeRun {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = fx.root.join(w.name);
-    std::fs::create_dir_all(&dir).unwrap();
-    let stub = dir.join("zygo-stub");
-    let script = r#"#!/bin/sh
-d=$(dirname "$0")
-case "$2:$STUB_MODE" in
-  guard:guarddeny) sleep 0.3 ;;
-esac
-echo "$*" >> "$d/calls.txt"
-in=$(cat)
-printf '%s' "$in" > "$d/stdin-$2-$6.json"
-if [ "$2" = workspace ]; then printf '%s %s\n' "$6" "$in" >> "$d/ws.log"; fi
-case "$2:$6:$STUB_MODE" in
-  workspace:session:slow) sleep 0.3 ;;
-  workspace:pre-tool:deny) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"R2"}}' ;;
-  *:*:fail) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"R3"}}'; exit 1 ;;
-  workspace:pre-tool:hangpre) exec sleep 12 ;;
-  workspace:pre-tool:slowpre) sleep 0.3 ;;
-  guard::guarddeny) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"R4"}}' ;;
-  workspace:*:hang) exec sleep 12 ;;
-esac
-"#;
-    std::fs::write(&stub, script).unwrap();
-    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let zygo = if w.missing { dir.join("no-such-zygo") } else { stub };
-    std::fs::write(dir.join("plugin.mjs"), plugin_js(&ctx(fx, |_| {}), &zygo)).unwrap();
-    std::fs::write(
-        dir.join("driver.mjs"),
-        r#"import { readFileSync } from "node:fs";
-import { ZygoPlugin } from "./plugin.mjs";
-const h = await ZygoPlugin({ directory: process.env.DIR });
-const task = JSON.parse(readFileSync(process.env.TASK_FX, "utf8"));
-const steps = JSON.parse(process.env.EVENTS);
-const res = { threw: null, stepThrew: [] };
-const started = [];
-const one = async ([type, properties]) => {
-  if (type === "start") {
-    started.push(one(properties));
-  } else if (type === "join") {
-    await Promise.all(started.splice(0));
-  } else if (type === "tool.execute.before" || type === "tool.execute.after") {
-    const output = type === "tool.execute.before" ? { args: {} } : { title: "", output: "o", metadata: {} };
-    try {
-      await h[type](properties, output);
-      res.stepThrew.push(null);
-    } catch (e) { res.stepThrew.push(e.message); }
-  } else {
-    await h.event({ event: { type, properties } });
-  }
-};
-let t = Date.now();
-if (process.env.PARALLEL === "1") {
-  await Promise.all(steps.map(one));
-} else {
-  for (const s of steps) await one(s);
-}
-res.eventMs = Date.now() - t;
-if (process.env.TOOL === "1") {
-  t = Date.now();
-  try {
-    await h["tool.execute.before"]({ tool: task.tool, sessionID: process.env.MAIN, callID: "c" }, { args: { description: "d", prompt: "p", subagent_type: "s" } });
-  } catch (e) { res.threw = e.message; }
-  res.toolMs = Date.now() - t;
-}
-process.stdout.write(JSON.stringify(res) + "\n", () => process.exit(0));
-"#,
-    )
-    .unwrap();
-    let mut cmd = std::process::Command::new("node");
-    cmd.arg("driver.mjs")
-        .current_dir(&dir)
-        .env("STUB_MODE", w.mode)
-        .env("MAIN", w.main)
-        .env("DIR", w.dir)
-        .env("EVENTS", w.events.to_string())
-        .env("PARALLEL", if w.parallel { "1" } else { "0" })
-        .env("TOOL", if w.tool { "1" } else { "0" })
-        .env("TASK_FX", Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/workspace/tool.execute.before-task.json"))
-        .env_remove("ZYGO_WORKSPACE");
-    if let Some(m) = w.member {
-        cmd.env("ZYGO_WORKSPACE", m);
-    }
-    let out = cmd.output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    NodeRun { result: serde_json::from_slice(&out.stdout).ok(), calls: std::fs::read_to_string(dir.join("calls.txt")).unwrap_or_default(), dir }
-}
-
-#[cfg(unix)]
-fn ws_node_run(fx: &Fx, name: &str, member: Option<&str>, mode: &str, main: &str, events: Value, parallel: bool) -> NodeRun {
-    ws_node(fx, Ws { parallel, ..ws_opts(name, member, mode, main, events) })
-}
-
-/// True when `node` is not on `PATH` and the test is skipped. With the variable `CI` set, a missing `node` fails the
-/// test instead.
-#[cfg(unix)]
-fn no_node(test: &str) -> bool {
-    let missing = !std::process::Command::new("node").arg("--version").output().is_ok_and(|o| o.status.success());
-    if missing {
-        assert!(std::env::var_os("CI").is_none(), "{test}: node is not on PATH and CI is set");
-        eprintln!("skipped {test}: node is not on PATH");
-    }
-    missing
-}
-
-#[cfg(unix)]
-fn ws(e: &str) -> String {
-    format!("hook workspace --agent opencode --event {e}")
-}
-
-#[cfg(unix)]
-fn ws_calls(r: &NodeRun) -> Vec<String> {
-    r.calls.lines().filter(|l| l.starts_with("hook workspace")).map(str::to_string).collect()
-}
-
-#[cfg(unix)]
-fn stdin_of(r: &NodeRun, f: &str) -> Value {
-    serde_json::from_slice(&std::fs::read(r.dir.join(f)).unwrap()).unwrap()
-}
-
-#[cfg(unix)]
-fn busy(s: &str) -> Value {
-    json!(["session.status", {"sessionID": s, "status": {"type": "busy"}}])
-}
-
-#[cfg(unix)]
-fn idle(s: &str) -> Value {
-    json!(["session.idle", {"sessionID": s}])
-}
-
-#[cfg(unix)]
-fn status_idle(s: &str) -> Value {
-    json!(["session.status", {"sessionID": s, "status": {"type": "idle"}}])
-}
-
-#[cfg(unix)]
-fn created(s: &str) -> Value {
-    json!(["session.created", {"info": {"id": s}}])
-}
-
-#[cfg(unix)]
-fn created_child(s: &str, parent: &str) -> Value {
-    json!(["session.created", {"info": {"id": s, "parentID": parent}}])
-}
-
-#[cfg(unix)]
-fn updated(s: &str) -> Value {
-    json!(["session.updated", {"info": {"id": s}}])
-}
-
-#[cfg(unix)]
-fn deleted(s: &str) -> Value {
-    json!(["session.deleted", {"info": {"id": s}}])
-}
-
-/// A `tool.execute.before` step of tool `tool` in session `s` with `callID` `call`.
-#[cfg(unix)]
-fn tool_before(tool: &str, s: &str, call: &str) -> Value {
-    json!(["tool.execute.before", {"tool": tool, "sessionID": s, "callID": call}])
-}
-
-/// A `tool.execute.after` step of tool `tool` in session `s` with `callID` `call`.
-#[cfg(unix)]
-fn tool_after(tool: &str, s: &str, call: &str) -> Value {
-    json!(["tool.execute.after", {"tool": tool, "sessionID": s, "callID": call, "args": {}}])
-}
-
-/// A step that starts `step` and does not wait for it.
-#[cfg(unix)]
-fn start(step: Value) -> Value {
-    json!(["start", step])
-}
-
-/// A step that waits for every started step.
-#[cfg(unix)]
-fn join() -> Value {
-    json!(["join", null])
-}
-
-/// The `zygo hook workspace` calls of a run as `ws_seq` gives them, with the `tool_name` of each `pre-tool`.
-#[cfg(unix)]
-fn tool_seq(r: &NodeRun) -> Vec<String> {
-    seq_of(r, true)
-}
-
-/// The tool-order call list of a run whose closing `task` call is in session `A`.
-#[cfg(unix)]
-fn tool_order(fx: &Fx, name: &str, member: Option<&str>, mode: &str, events: Value) -> Vec<String> {
-    tool_seq(&ws_node(fx, ws_opts(name, member, mode, "A", events)))
-}
-
-/// The `zygo hook workspace` calls of a run, one line each: the event, a space, the stdin JSON.
-#[cfg(unix)]
-fn ws_log(r: &NodeRun) -> Vec<String> {
-    std::fs::read_to_string(r.dir.join("ws.log")).unwrap_or_default().lines().map(str::to_string).collect()
-}
-
-/// The `zygo hook workspace` calls of a run as `<event> <sessionID>`, or `<event>{}` with no `sessionID`; each
-/// payload's `cwd` is `/r` (plan D7).
-#[cfg(unix)]
-fn ws_seq(r: &NodeRun) -> Vec<String> {
-    seq_of(r, false)
-}
-
-/// The body of `ws_seq`; with `tool_names`, a `pre-tool` line is `pre-tool <sessionID> <tool_name>`.
-#[cfg(unix)]
-fn seq_of(r: &NodeRun, tool_names: bool) -> Vec<String> {
-    ws_log(r)
-        .iter()
-        .map(|line| {
-            let (event, payload) = line.split_once(' ').unwrap_or_else(|| panic!("{line}"));
-            let v: Value = serde_json::from_str(payload).unwrap_or_else(|e| panic!("{line}: {e}"));
-            assert_eq!(v["cwd"], "/r", "{line}");
-            match v["sessionID"].as_str() {
-                Some(id) if tool_names && event == "pre-tool" => {
-                    format!("{event} {id} {}", v["tool_name"].as_str().unwrap_or_else(|| panic!("{line}")))
-                }
-                Some(id) => format!("{event} {id}"),
-                None => format!("{event}{{}}"),
-            }
-        })
-        .collect()
-}
-
-/// The call list of a member run (tool on, so the closing `pre-tool A` drains the chain, plan D7).
-#[cfg(unix)]
-fn order(fx: &Fx, name: &str, member: Option<&str>, events: Value) -> Vec<String> {
-    ws_seq(&ws_node(fx, ws_opts(name, member, "ok", "A", events)))
-}
-
-#[cfg(unix)]
-fn p1_events() -> Vec<Value> {
-    vec![created("A"), busy("A"), idle("A")]
-}
-
-/// The event calls of P1, without the closing `pre-tool A`.
-#[cfg(unix)]
-fn p1_calls() -> Vec<String> {
-    ["session{}", "session A", "prompt A", "stop A"].map(str::to_string).to_vec()
-}
-
-#[cfg(unix)]
-const M: &str = "0123456789abcdef";
-
-#[cfg(unix)]
-#[test] // W§9.1, AU104: the Spec payloads, the member gate, the pre-tool deny
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_sends_member_events_under_node() {
-    if no_node("plugin_sends_member_events_under_node") {
-        return;
-    }
-    let fx = fx();
-    let sid = fixture("workspace/tool.execute.before-task.json")["sessionID"].as_str().unwrap().to_string();
-    let ev = json!([
-        created(&sid),
-        ["session.updated", {"info": {"id": sid}}],
-        created_child("ses_child", &sid),
-        busy(&sid),
-        busy("ses_child"),
-        idle("ses_child"),
-        idle(&sid),
-        status_idle(&sid)
-    ]);
-    let r = ws_node_run(&fx, "ws-ok", Some(M), "ok", &sid, ev.clone(), false);
-    assert_eq!(r.result.clone().unwrap()["threw"], Value::Null);
-    assert_eq!(
-        r.calls.lines().collect::<Vec<_>>(),
-        [ws("session"), ws("session"), ws("prompt"), ws("stop"), ws("pre-tool"), "hook guard --agent opencode".to_string()]
-    );
-    assert_eq!(stdin_of(&r, "stdin-workspace-session.json"), json!({"sessionID": sid, "cwd": "/r"}));
-    assert_eq!(stdin_of(&r, "stdin-workspace-stop.json"), json!({"sessionID": sid, "cwd": "/r"}));
-    let pre = std::fs::read(r.dir.join("stdin-workspace-pre-tool.json")).unwrap();
-    assert_eq!(serde_json::from_slice::<Value>(&pre).unwrap(), json!({"sessionID": sid, "tool_name": "Agent", "cwd": "/r"}));
-    let i = HookInput::parse("opencode".parse::<Agent>().unwrap(), &pre).unwrap();
-    assert_eq!(i.tool_name.as_deref(), Some("Agent"));
-    assert!(!i.has_agent_id);
-
-    let r = ws_node_run(&fx, "ws-deny", Some(M), "deny", &sid, ev.clone(), false);
-    assert_eq!(r.result.clone().unwrap()["threw"], "R2");
-    assert_eq!(r.calls.lines().last(), Some(ws("pre-tool").as_str()));
-    assert!(!r.calls.contains("hook guard"));
-
-    let resume = json!([["message.part.updated", {"part": {"sessionID": "ses_resume"}}], busy("ses_resume"), idle("ses_resume")]);
-    let r = ws_node_run(&fx, "ws-resume", Some(M), "ok", "ses_resume", resume, false);
-    assert_eq!(ws_calls(&r), [ws("session"), ws("prompt"), ws("stop"), ws("pre-tool")]);
-    assert_eq!(stdin_of(&r, "stdin-workspace-session.json"), json!({"cwd": "/r"}));
-    assert_eq!(ws_seq(&r), ["session{}", "prompt ses_resume", "stop ses_resume", "pre-tool ses_resume"]);
-
-    for (name, member) in [("ws-none", None), ("ws-empty", Some(""))] {
-        let r = ws_node_run(&fx, name, member, "deny", &sid, ev.clone(), false);
-        assert_eq!(r.result.clone().unwrap()["threw"], Value::Null, "{name}");
-        assert_eq!(r.calls.lines().collect::<Vec<_>>(), ["hook guard --agent opencode"], "{name}");
-    }
-}
-
-#[cfg(unix)]
-#[test]
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_sends_prompt_for_a_turn_of_the_main_session_only() {
-    // AU27 as amended
-    if no_node("plugin_sends_prompt_for_a_turn_of_the_main_session_only") {
-        return;
-    }
-    let fx = fx();
-    let main = "ses_main";
-    let events = json!([
-        created(main),
-        busy(main),
-        busy(main),
-        ["session.status", {"sessionID": main, "status": {"type": "retry", "attempt": 1, "message": "m", "next": 0}}],
-        created_child("ses_child", main),
-        busy("ses_child"),
-        idle("ses_child"),
-        busy("ses_child"),
-        idle(main),
-        busy(main),
-        status_idle(main)
-    ]);
-    let r = ws_node_run(&fx, "ws-prompt", Some(M), "ok", main, events, false);
-    assert_eq!(ws_calls(&r), [ws("session"), ws("session"), ws("prompt"), ws("stop"), ws("prompt"), ws("stop"), ws("pre-tool")]);
-    assert_eq!(stdin_of(&r, "stdin-workspace-prompt.json"), json!({"sessionID": main, "cwd": "/r"}));
-
-    // a child's busy sends no prompt, and an idle with no turn sends no stop
-    let r = ws_node_run(
-        &fx,
-        "ws-prompt-sub",
-        Some(M),
-        "ok",
-        main,
-        json!([created(main), idle(main), created_child("ses_child", main), busy("ses_child"), idle("ses_child")]),
-        false,
-    );
-    assert_eq!(ws_calls(&r), [ws("session"), ws("session"), ws("pre-tool")]);
-
-    let r = ws_node_run(&fx, "ws-prompt-none", None, "ok", main, json!([created(main), busy(main)]), false);
-    assert!(ws_calls(&r).is_empty());
-}
-
-#[cfg(unix)]
-#[test]
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_sends_one_stop_per_turn_end() {
-    // L2 round 2 item 5
-    if no_node("plugin_sends_one_stop_per_turn_end") {
-        return;
-    }
-    let fx = fx();
-    let m = "ses_m";
-    for (name, end) in [("ws-one-stop-a", json!([status_idle(m), idle(m)])), ("ws-one-stop-b", json!([idle(m), status_idle(m), idle(m)]))] {
-        let mut events = vec![created(m), busy(m), busy(m)];
-        events.extend(end.as_array().unwrap().iter().cloned());
-        let r = ws_node_run(&fx, name, Some(M), "ok", m, Value::Array(events), false);
-        assert_eq!(ws_calls(&r), [ws("session"), ws("session"), ws("prompt"), ws("stop"), ws("pre-tool")], "{name}");
-    }
-}
-
-#[cfg(unix)]
-#[test]
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_main_session_follows_the_active_top_session_and_never_a_child() {
-    // review minor 4, 5; round 2 item 4
-    if no_node("plugin_main_session_follows_the_active_top_session_and_never_a_child") {
-        return;
-    }
-    let fx = fx();
-    let events = json!([
-        created("ses_a"),
-        busy("ses_a"),
-        created_child("ses_kid", "ses_a"),
-        ["session.updated", {"info": {"id": "ses_kid", "parentID": "ses_a"}}],
-        busy("ses_kid"),
-        idle("ses_a"),
-        created("ses_b"),
-        busy("ses_b"),
-        idle("ses_b"),
-        busy("ses_a"),
-        status_idle("ses_a")
-    ]);
-    let r = ws_node_run(&fx, "ws-switch", Some(M), "ok", "ses_a", events, false);
-    assert_eq!(
-        ws_calls(&r),
-        [
-            ws("session"),
-            ws("session"),
-            ws("prompt"),
-            ws("stop"),
-            ws("session"),
-            ws("prompt"),
-            ws("stop"),
-            ws("prompt"),
-            ws("session"),
-            ws("stop"),
-            ws("pre-tool")
-        ]
-    );
-    assert_eq!(stdin_of(&r, "stdin-workspace-session.json"), json!({"sessionID": "ses_a", "cwd": "/r"}));
-    assert_eq!(stdin_of(&r, "stdin-workspace-stop.json"), json!({"sessionID": "ses_a", "cwd": "/r"}));
-
-    // A child's events before any top session: the child never becomes the main session.
-    let kid_first = json!([created_child("ses_kid", "ses_x"), busy("ses_kid"), idle("ses_kid")]);
-    let r = ws_node_run(&fx, "ws-kid-first", Some(M), "ok", "ses_kid", kid_first, false);
-    assert_eq!(ws_calls(&r), [ws("session"), ws("pre-tool")]);
-}
-
-#[cfg(unix)]
-#[test]
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_follows_a_tui_switch_to_an_existing_session() {
-    // L2 round 2 item 4
-    if no_node("plugin_follows_a_tui_switch_to_an_existing_session") {
-        return;
-    }
-    let fx = fx();
-    // `ses_old` was made before this OpenCode started: no `session.created` event for it
-    let events =
-        json!([created("ses_new"), busy("ses_new"), idle("ses_new"), busy("ses_old"), busy("ses_old"), idle("ses_old"), status_idle("ses_old")]);
-    let r = ws_node_run(&fx, "ws-tui-switch", Some(M), "ok", "ses_old", events, false);
-    assert_eq!(ws_calls(&r), [ws("session"), ws("session"), ws("prompt"), ws("stop"), ws("prompt"), ws("stop"), ws("pre-tool")]);
-    assert_eq!(stdin_of(&r, "stdin-workspace-session.json"), json!({"sessionID": "ses_new", "cwd": "/r"}));
-    assert_eq!(stdin_of(&r, "stdin-workspace-prompt.json"), json!({"sessionID": "ses_old", "cwd": "/r"}));
-}
-
-#[cfg(unix)]
-#[test]
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_decides_before_it_waits() {
-    // review B2
-    if no_node("plugin_decides_before_it_waits") {
-        return;
-    }
-    let fx = fx();
-    let events = json!([busy("ses_resume"), idle("ses_resume")]);
-    let r = ws_node_run(&fx, "ws-parallel", Some(M), "slow", "ses_resume", events, true);
-    assert_eq!(ws_calls(&r), [ws("session"), ws("prompt"), ws("stop"), ws("pre-tool")]);
-    let calls = ws_calls(&r);
-    assert_eq!(calls.iter().rposition(|c| *c == ws("stop")), Some(2), "the last turn call is stop: not busy");
-}
-
-#[cfg(unix)]
-#[test]
-#[ignore = "timing: asserts elapsed time against the plugin's 10 s timeout"]
-fn plugin_member_calls_survive_a_missing_failing_or_hung_zygo() {
-    // L2 round 2 item 6
-    if no_node("plugin_member_calls_survive_a_missing_failing_or_hung_zygo") {
-        return;
-    }
-    let fx = fx();
-    let turn = json!([created("ses_m"), busy("ses_m"), idle("ses_m")]);
-    let guard = "hook guard --agent opencode".to_string();
-
-    let r = ws_node(&fx, Ws { missing: true, ..ws_opts("ws-missing", Some(M), "ok", "ses_m", turn.clone()) });
-    let v = r.result.clone().unwrap();
-    assert_eq!(v["threw"], Value::Null);
-    assert!(v["eventMs"].as_u64().unwrap() < 2000, "{v}");
-    assert!(r.calls.is_empty());
-
-    // a deny printed by a zygo that exits 1 is ignored, on `event` and on `pre-tool`
-    let r = ws_node(&fx, ws_opts("ws-fail", Some(M), "fail", "ses_m", turn.clone()));
-    assert_eq!(r.result.clone().unwrap()["threw"], Value::Null);
-    assert_eq!(r.calls.lines().collect::<Vec<_>>(), [ws("session"), ws("session"), ws("prompt"), ws("stop"), ws("pre-tool"), guard.clone()]);
-
-    // a hung zygo on `event`: the handler never waits for it
-    let r = ws_node(&fx, Ws { tool: false, ..ws_opts("ws-hang-event", Some(M), "hang", "ses_m", turn.clone()) });
-    let v = r.result.clone().unwrap();
-    assert!(v["eventMs"].as_u64().unwrap() < 2000, "{v}");
-
-    // a hung zygo on the load call and on `pre-tool`: the 10 s timeout of each queued call ends the wait, no deny,
-    // the guard runs
-    let r = ws_node(&fx, ws_opts("ws-hang-tool", Some(M), "hang", "ses_m", json!([])));
-    let v = r.result.clone().unwrap();
-    assert_eq!(v["threw"], Value::Null);
-    let ms = v["toolMs"].as_u64().unwrap();
-    assert!((19_000..30_000).contains(&ms), "{v}");
-    assert_eq!(r.calls.lines().collect::<Vec<_>>(), [ws("session"), ws("pre-tool"), guard]);
-}
-
-#[cfg(unix)]
-#[test]
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_passes_hostile_ids_as_exact_json() {
-    // L2 round 2 item 6
-    if no_node("plugin_passes_hostile_ids_as_exact_json") {
-        return;
-    }
-    let fx = fx();
-    let dir = fx.root.join("ws-hostile");
-    let pwned = |n: &str| dir.join(format!("pwned-{n}"));
-    let sid = format!("ses\"q'u\nn$(touch {})`touch {}`\u{2028}e\\z", pwned("sid1").display(), pwned("sid2").display());
-    let cwd = format!("/r \"d\"\n$(touch {})\u{2028}`touch {}`", pwned("cwd1").display(), pwned("cwd2").display());
-    let r = ws_node(&fx, Ws { dir: &cwd, ..ws_opts("ws-hostile", Some(M), "ok", &sid, json!([created(&sid), busy(&sid), idle(&sid)])) });
-    assert_eq!(r.result.clone().unwrap()["threw"], Value::Null);
-    assert_eq!(ws_calls(&r), [ws("session"), ws("session"), ws("prompt"), ws("stop"), ws("pre-tool")]);
-    for e in ["session", "prompt", "stop"] {
-        assert_eq!(stdin_of(&r, &format!("stdin-workspace-{e}.json")), json!({"sessionID": sid, "cwd": cwd}), "{e}");
-    }
-    assert_eq!(stdin_of(&r, "stdin-workspace-pre-tool.json"), json!({"sessionID": sid, "tool_name": "Agent", "cwd": cwd}));
-    for n in ["sid1", "sid2", "cwd1", "cwd2"] {
-        assert!(!pwned(n).exists(), "{n}");
-    }
-}
-
-/// `p1_calls()`, then `more`, then the closing `pre-tool A` (plan D7).
-#[cfg(unix)]
-fn after_p1(more: &[&str]) -> Vec<String> {
-    let mut v = p1_calls();
-    v.extend(more.iter().map(|s| s.to_string()));
-    v.push("pre-tool A".to_string());
-    v
-}
-
-/// `p1_events()`, then `more`.
-#[cfg(unix)]
-fn p1_then(more: Vec<Value>) -> Value {
-    let mut v = p1_events();
-    v.extend(more);
-    json!(v)
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (1), AU27, AU104: the load call, then the main session and its turn
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p01_run_fresh() {
-    if no_node("plugin_order_p01_run_fresh") {
-        return;
-    }
-    let fx = fx();
-    let r = ws_node(&fx, ws_opts("p01", Some(M), "ok", "A", json!(p1_events())));
-    assert_eq!(ws_seq(&r), ["session{}", "session A", "prompt A", "stop A", "pre-tool A"]);
-    assert_eq!(ws_log(&r)[0], r#"session {"cwd":"/r"}"#);
-    // the load call needs no event
-    assert_eq!(order(&fx, "p01-empty", Some(M), json!([])), ["session{}", "pre-tool A"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (2): a resumed session with no `info` is never sent
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p02_resume_no_info() {
-    if no_node("plugin_order_p02_resume_no_info") {
-        return;
-    }
-    let fx = fx();
-    assert_eq!(order(&fx, "p02", Some(M), json!([busy("A"), idle("A")])), ["session{}", "prompt A", "stop A", "pre-tool A"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (3): an `info` in the turn classifies the active session as top
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p03_resume_info_in_turn() {
-    if no_node("plugin_order_p03_resume_info_in_turn") {
-        return;
-    }
-    let fx = fx();
-    assert_eq!(
-        order(&fx, "p03", Some(M), json!([busy("A"), updated("A"), idle("A")])),
-        ["session{}", "prompt A", "session A", "stop A", "pre-tool A"]
-    );
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (4)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p04_child_normal_order() {
-    if no_node("plugin_order_p04_child_normal_order") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([created("A"), busy("A"), created_child("K", "A"), busy("K"), idle("K"), idle("A")]);
-    assert_eq!(order(&fx, "p04", Some(M), ev), ["session{}", "session A", "prompt A", "stop A", "pre-tool A"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (5): a child whose `busy` comes before its `info`
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p05_late_child() {
-    if no_node("plugin_order_p05_late_child") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([created("A"), busy("A"), busy("K"), created_child("K", "A"), idle("K"), idle("A")]);
-    assert_eq!(order(&fx, "p05", Some(M), ev), ["session{}", "session A", "prompt A", "stop A", "pre-tool A"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (6)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p06_two_late_children() {
-    if no_node("plugin_order_p06_two_late_children") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([created("A"), busy("A"), busy("K1"), busy("K2"), created_child("K1", "A"), created_child("K2", "A"), idle("A")]);
-    assert_eq!(order(&fx, "p06", Some(M), ev), ["session{}", "session A", "prompt A", "stop A", "pre-tool A"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (7)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p07_child_after_its_idle() {
-    if no_node("plugin_order_p07_child_after_its_idle") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([created("A"), busy("A"), busy("K"), idle("K"), created_child("K", "A"), idle("A")]);
-    assert_eq!(order(&fx, "p07", Some(M), ev), ["session{}", "session A", "prompt A", "stop A", "pre-tool A"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (8): a child is never sent in a `session` call
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p08_late_child_alone() {
-    if no_node("plugin_order_p08_late_child_alone") {
-        return;
-    }
-    let fx = fx();
-    assert_eq!(order(&fx, "p08", Some(M), json!([busy("K"), created_child("K", "P")])), ["session{}", "prompt K", "stop K", "pre-tool A"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (9)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p09_tui_switch_with_info() {
-    if no_node("plugin_order_p09_tui_switch_with_info") {
-        return;
-    }
-    let fx = fx();
-    let ev = p1_then(vec![busy("B"), updated("B"), idle("B")]);
-    assert_eq!(order(&fx, "p09", Some(M), ev), after_p1(&["prompt B", "session B", "stop B"]));
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (10), AU27 known limit 1
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p10_tui_switch_no_info() {
-    if no_node("plugin_order_p10_tui_switch_no_info") {
-        return;
-    }
-    let fx = fx();
-    let ev = p1_then(vec![busy("B"), idle("B")]);
-    assert_eq!(order(&fx, "p10", Some(M), ev), after_p1(&["prompt B", "stop B"]));
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (11): one turn set over two top sessions
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p11_overlapping_turns() {
-    if no_node("plugin_order_p11_overlapping_turns") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([created("A"), busy("A"), created("B"), busy("B"), idle("A"), idle("B")]);
-    assert_eq!(order(&fx, "p11", Some(M), ev), ["session{}", "session A", "prompt A", "session B", "stop B", "pre-tool A"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (12): a late `info` of an older session does not take the main session
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p12_late_info_of_an_older_session() {
-    if no_node("plugin_order_p12_late_info_of_an_older_session") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([busy("Y"), created("X"), busy("X"), updated("Y")]);
-    assert_eq!(order(&fx, "p12", Some(M), ev), ["session{}", "prompt Y", "session X", "pre-tool A"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (13): an `info` event does not activate
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p13_info_event_does_not_activate() {
-    if no_node("plugin_order_p13_info_event_does_not_activate") {
-        return;
-    }
-    let fx = fx();
-    let ev = p1_then(vec![created("B"), deleted("A")]);
-    assert_eq!(order(&fx, "p13", Some(M), ev), after_p1(&["session B"]));
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (14), W-C6: not a member, no workspace call
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p14_not_a_member() {
-    if no_node("plugin_order_p14_not_a_member") {
-        return;
-    }
-    let fx = fx();
-    let r = ws_node(&fx, ws_opts("p14", None, "ok", "A", json!(p1_events())));
-    assert!(ws_seq(&r).is_empty());
-    assert_eq!(r.calls.lines().collect::<Vec<_>>(), ["hook guard --agent opencode"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #90 (15): decides before any wait
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_order_p15_decides_before_waits() {
-    if no_node("plugin_order_p15_decides_before_waits") {
-        return;
-    }
-    let fx = fx();
-    let r = ws_node(&fx, Ws { parallel: true, ..ws_opts("p15", Some(M), "slow", "A", json!(p1_events())) });
-    assert_eq!(ws_seq(&r), after_p1(&[]));
-}
-
-#[cfg(unix)]
-#[test] // AU27, W§9.1 (H3 review round 1, F1): a session with no `info` until its `session.deleted` is never recorded
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_deleted_session_never_takes_the_record() {
-    if no_node("plugin_deleted_session_never_takes_the_record") {
-        return;
-    }
-    let fx = fx();
-    let ev = p1_then(vec![busy("Y"), idle("Y"), deleted("Y")]);
-    assert_eq!(order(&fx, "del-y", Some(M), ev), after_p1(&["prompt Y", "stop Y"]));
-}
-
-#[cfg(unix)]
-#[test] // AU27 (H3 review round 1, F1): a deleted main session moves the record to the newest known top session
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_deleted_main_moves_the_record_to_the_newest_top_session() {
-    if no_node("plugin_deleted_main_moves_the_record_to_the_newest_top_session") {
-        return;
-    }
-    let fx = fx();
-    let ev = p1_then(vec![created("B"), busy("B"), idle("B"), deleted("B")]);
-    assert_eq!(order(&fx, "del-main", Some(M), ev), after_p1(&["session B", "prompt B", "stop B", "session A"]));
-}
-
-#[cfg(unix)]
-#[test] // AU27 (H3 review round 1, F1): a deleted main session with no other known top session sends nothing
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_deleted_main_with_no_other_top_session_sends_nothing() {
-    if no_node("plugin_deleted_main_with_no_other_top_session_sends_nothing") {
-        return;
-    }
-    let fx = fx();
-    assert_eq!(order(&fx, "del-only", Some(M), p1_then(vec![deleted("A")])), after_p1(&[]));
-    // a later top session is still taken and sent
-    let ev = p1_then(vec![deleted("A"), created("B"), busy("B"), idle("B")]);
-    assert_eq!(order(&fx, "del-only-new", Some(M), ev), after_p1(&["session B", "prompt B", "stop B"]));
-}
-
-#[cfg(unix)]
-#[test] // AU27 (H3 review round 1, F1): a deleted session leaves the turn set; `stop` when the set becomes empty
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_deleted_session_leaves_the_turn_set() {
-    if no_node("plugin_deleted_session_leaves_the_turn_set") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([created("A"), busy("A"), deleted("A")]);
-    assert_eq!(order(&fx, "del-turn", Some(M), ev), ["session{}", "session A", "prompt A", "stop A", "pre-tool A"]);
-    let ev = json!([created("A"), busy("A"), created("B"), busy("B"), deleted("B"), idle("A")]);
-    assert_eq!(order(&fx, "del-turn-two", Some(M), ev), ["session{}", "session A", "prompt A", "session B", "session A", "stop A", "pre-tool A"]);
-}
-
-#[cfg(unix)]
-#[test] // AU27, W§7.2 (H3 review round 1, F3): any present, non-null `parentID` makes a child
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_child_by_present_parent_id() {
-    if no_node("plugin_child_by_present_parent_id") {
-        return;
-    }
-    let fx = fx();
-    for (name, parent) in [("child-empty", json!("")), ("child-zero", json!(0)), ("child-false", json!(false)), ("child-object", json!({}))] {
-        let ev = json!([["session.created", {"info": {"id": "K", "parentID": parent}}], busy("K"), idle("K")]);
-        assert_eq!(order(&fx, name, Some(M), ev), ["session{}", "pre-tool A"], "{name}");
-    }
-    // a null or a missing `parentID` is a top session
-    let ev = json!([["session.created", {"info": {"id": "K", "parentID": null}}]]);
-    assert_eq!(order(&fx, "child-null", Some(M), ev), ["session{}", "session K", "pre-tool A"]);
-    assert_eq!(order(&fx, "child-missing", Some(M), json!([created("K")])), ["session{}", "session K", "pre-tool A"]);
-}
-
-#[cfg(unix)]
-#[test] // AU27 (H3 review round 2, F-e): the delete of an older top session that is not the main session sends nothing
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_deleted_older_top_session_sends_nothing() {
-    if no_node("plugin_deleted_older_top_session_sends_nothing") {
-        return;
-    }
-    let fx = fx();
-    let ev = p1_then(vec![created("B"), busy("B"), idle("B"), deleted("A")]);
-    assert_eq!(order(&fx, "del-older", Some(M), ev), after_p1(&["session B", "prompt B", "stop B"]));
-}
-
-#[cfg(unix)]
-#[test] // AU27 (H3 review round 2, F-e): the delete of a known child sends nothing
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_deleted_child_sends_nothing() {
-    if no_node("plugin_deleted_child_sends_nothing") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([created("A"), busy("A"), created_child("K", "A"), busy("K"), idle("K"), deleted("K"), idle("A")]);
-    assert_eq!(order(&fx, "del-child", Some(M), ev), ["session{}", "session A", "prompt A", "stop A", "pre-tool A"]);
-    // a deleted child stays a child: a later `busy` of it is not a turn
-    let ev = p1_then(vec![created_child("K", "A"), deleted("K"), busy("K"), idle("K")]);
-    assert_eq!(order(&fx, "del-child-busy", Some(M), ev), after_p1(&[]));
-}
-
-#[cfg(unix)]
-#[test] // AU27 (H3 review round 2, F-e): a second `session.deleted` of the same session sends nothing more
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_deleted_twice_sends_once() {
-    if no_node("plugin_deleted_twice_sends_once") {
-        return;
-    }
-    let fx = fx();
-    let ev = p1_then(vec![created("B"), busy("B"), idle("B"), deleted("B"), deleted("B")]);
-    assert_eq!(order(&fx, "del-twice", Some(M), ev), after_p1(&["session B", "prompt B", "stop B", "session A"]));
-}
-
-#[cfg(unix)]
-#[test] // AU27 (H3 review round 2, F-e): a session deleted before any other event is never sent; its turn signals work
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_deleted_before_any_event_is_never_sent() {
-    if no_node("plugin_deleted_before_any_event_is_never_sent") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([deleted("A"), created("A"), busy("A"), idle("A")]);
-    assert_eq!(order(&fx, "del-first", Some(M), ev), ["session{}", "prompt A", "stop A", "pre-tool A"]);
-}
-
-#[cfg(unix)]
-#[test] // AU27 (H3 review round 2, F-e): `busy` and idle after the delete send `prompt` and `stop`, never `session`
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_turn_signals_of_a_deleted_session_still_work() {
-    if no_node("plugin_turn_signals_of_a_deleted_session_still_work") {
-        return;
-    }
-    let fx = fx();
-    let ev = p1_then(vec![deleted("A"), busy("A"), idle("A")]);
-    assert_eq!(order(&fx, "del-busy", Some(M), ev), after_p1(&["prompt A", "stop A"]));
-}
-
-#[cfg(unix)]
-#[test] // AU27 (H3 review round 2, F-e): a deleted main session falls back past a session with no kind yet; that
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-// session becomes the main session when its `info` comes
-fn plugin_deleted_main_skips_an_unclassified_session() {
-    if no_node("plugin_deleted_main_skips_an_unclassified_session") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([created("A"), busy("X"), created("B"), deleted("B"), updated("X")]);
-    assert_eq!(
-        order(&fx, "del-unclassified", Some(M), ev),
-        ["session{}", "session A", "prompt X", "session B", "session A", "session X", "pre-tool A"]
-    );
-}
-
-/// The steps of W§18 #91 (1): a tool of a top session in its turn.
-#[cfg(unix)]
-fn t1_steps() -> Value {
-    json!([created("A"), busy("A"), tool_before("bash", "A", "a1"), tool_after("bash", "A", "a1"), idle("A")])
-}
-
-/// The call list of W§18 #91 (1).
-#[cfg(unix)]
-const T1_CALLS: [&str; 7] = ["session{}", "session A", "prompt A", "pre-tool A bash", "tool-end A", "stop A", "pre-tool A Agent"];
-
-/// The guard, trim, work and closing guard calls of the steps of W§18 #91 (1).
-#[cfg(unix)]
-const T1_OTHER: [&str; 4] =
-    ["hook guard --agent opencode", "hook trim --agent opencode", "hook work --agent opencode", "hook guard --agent opencode"];
-
-#[cfg(unix)]
-#[test] // W§18 #91 (1)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_top_session_counts_in_its_turn() {
-    if no_node("plugin_tool_top_session_counts_in_its_turn") {
-        return;
-    }
-    let fx = fx();
-    let r = ws_node(&fx, ws_opts("t01", Some(M), "ok", "A", t1_steps()));
-    assert_eq!(tool_seq(&r), T1_CALLS);
-    let log = ws_log(&r);
-    assert!(log.contains(&r#"pre-tool {"sessionID":"A","tool_name":"bash","cwd":"/r"}"#.to_string()), "{log:?}");
-    assert!(log.contains(&r#"tool-end {"sessionID":"A","cwd":"/r"}"#.to_string()), "{log:?}");
-    assert_eq!(r.calls.lines().filter(|l| !l.starts_with("hook workspace")).collect::<Vec<_>>(), T1_OTHER);
-    assert_eq!(r.result.unwrap()["stepThrew"], json!([null, null]));
-}
-
-#[cfg(unix)]
-#[test] // W§18 #91 (2)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_unclassified_session_counts() {
-    if no_node("plugin_tool_unclassified_session_counts") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([busy("X"), tool_before("bash", "X", "x1"), tool_after("bash", "X", "x1"), idle("X")]);
-    assert_eq!(tool_order(&fx, "t02", Some(M), "ok", ev), ["session{}", "prompt X", "pre-tool X bash", "tool-end X", "stop X", "pre-tool A Agent"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #91 (3)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_known_child_sends_nothing() {
-    if no_node("plugin_tool_known_child_sends_nothing") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([created("A"), created_child("K", "A"), tool_before("bash", "K", "k1"), tool_after("bash", "K", "k1")]);
-    assert_eq!(tool_order(&fx, "t03", Some(M), "ok", ev), ["session{}", "session A", "pre-tool A Agent"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #91 (4)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_end_after_the_session_becomes_a_child() {
-    if no_node("plugin_tool_end_after_the_session_becomes_a_child") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([tool_before("bash", "K", "k1"), created_child("K", "A"), tool_after("bash", "K", "k1")]);
-    assert_eq!(tool_order(&fx, "t04", Some(M), "ok", ev), ["session{}", "pre-tool K bash", "tool-end K", "pre-tool A Agent"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #91 (5)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_end_needs_a_counted_call() {
-    if no_node("plugin_tool_end_needs_a_counted_call") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([tool_after("bash", "A", "z9")]);
-    assert_eq!(tool_order(&fx, "t05-none", Some(M), "ok", ev), ["session{}", "pre-tool A Agent"]);
-    let ev = json!([tool_before("bash", "A", ""), tool_after("bash", "A", "")]);
-    assert_eq!(tool_order(&fx, "t05-empty", Some(M), "ok", ev), ["session{}", "pre-tool A bash", "pre-tool A Agent"]);
-    let ev = json!([tool_before("bash", "A", "a1"), tool_after("bash", "A", "a1"), tool_after("bash", "A", "a1")]);
-    assert_eq!(tool_order(&fx, "t05-twice", Some(M), "ok", ev), ["session{}", "pre-tool A bash", "tool-end A", "pre-tool A Agent"]);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #91 (6)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_task_counts_and_ends_in_any_session() {
-    if no_node("plugin_tool_task_counts_and_ends_in_any_session") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([
-        tool_before("task", "A", "t1"),
-        tool_after("task", "A", "t1"),
-        created("A"),
-        created_child("K", "A"),
-        tool_before("task", "K", "t2"),
-        tool_after("task", "K", "t2")
-    ]);
-    let r = ws_node(&fx, ws_opts("t06-ok", Some(M), "ok", "A", ev));
-    assert_eq!(tool_seq(&r), ["session{}", "pre-tool A Agent", "tool-end A", "session A", "pre-tool K Agent", "tool-end K", "pre-tool A Agent"]);
-    assert_eq!(r.result.unwrap()["stepThrew"], json!([null, null, null, null]));
-    let ev = json!([tool_before("task", "A", "t1"), tool_after("task", "A", "t1"), tool_before("bash", "A", "b1"), tool_after("bash", "A", "b1")]);
-    let r = ws_node(&fx, ws_opts("t06-deny", Some(M), "deny", "A", ev));
-    assert_eq!(tool_seq(&r), ["session{}", "pre-tool A Agent", "pre-tool A bash", "tool-end A", "pre-tool A Agent"]);
-    let res = r.result.unwrap();
-    assert_eq!(res["stepThrew"], json!(["R2", null, null, null]));
-    assert_eq!(res["threw"], "R2");
-}
-
-#[cfg(unix)]
-#[test] // W§18 #91 (7)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_prompt_after_a_tool_with_no_end() {
-    if no_node("plugin_tool_prompt_after_a_tool_with_no_end") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([created("A"), busy("A"), tool_before("bash", "A", "a1"), idle("A"), busy("A")]);
-    assert_eq!(
-        tool_order(&fx, "t07", Some(M), "ok", ev),
-        ["session{}", "session A", "prompt A", "pre-tool A bash", "stop A", "prompt A", "pre-tool A Agent"]
-    );
-}
-
-#[cfg(unix)]
-#[test] // W§18 #91 (8)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_events_need_a_member() {
-    if no_node("plugin_tool_events_need_a_member") {
-        return;
-    }
-    let fx = fx();
-    for (name, member) in [("t08-none", None), ("t08-empty", Some(""))] {
-        let r = ws_node(&fx, ws_opts(name, member, "ok", "A", t1_steps()));
-        assert!(tool_seq(&r).is_empty(), "{name}");
-        assert_eq!(r.calls.lines().collect::<Vec<_>>(), T1_OTHER, "{name}");
-    }
-}
-
-#[cfg(unix)]
-#[test] // W§18 #91 (9)
-#[ignore = "timing: asserts elapsed time against the plugin's 10 s timeout"]
-fn plugin_tool_calls_keep_order_when_zygo_fails_or_hangs() {
-    if no_node("plugin_tool_calls_keep_order_when_zygo_fails_or_hangs") {
-        return;
-    }
-    let fx = fx();
-    let r = ws_node(&fx, ws_opts("t09-fail", Some(M), "fail", "A", t1_steps()));
-    assert_eq!(tool_seq(&r), T1_CALLS);
-    let res = r.result.unwrap();
-    assert_eq!(res["stepThrew"], json!([null, null]));
-    assert_eq!(res["threw"], Value::Null);
-    let r = ws_node(&fx, ws_opts("t09-hang", Some(M), "hangpre", "A", t1_steps()));
-    assert_eq!(tool_seq(&r), T1_CALLS);
-    let res = r.result.unwrap();
-    assert_eq!(res["threw"], Value::Null);
-    let event_ms = res["eventMs"].as_u64().unwrap();
-    assert!(event_ms < 2000, "eventMs {event_ms}");
-    let tool_ms = res["toolMs"].as_u64().unwrap();
-    assert!((19_000..30_000).contains(&tool_ms), "toolMs {tool_ms}");
-}
-
-#[cfg(unix)]
-#[test] // W§18 #91 (10)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_two_open_calls_each_end() {
-    if no_node("plugin_tool_two_open_calls_each_end") {
-        return;
-    }
-    let fx = fx();
-    let want = ["session{}", "pre-tool A bash", "pre-tool A read", "tool-end A", "tool-end A", "pre-tool A Agent"];
-    let ev = json!([tool_before("bash", "A", "a1"), tool_before("read", "A", "a2"), tool_after("bash", "A", "a1"), tool_after("read", "A", "a2")]);
-    assert_eq!(tool_order(&fx, "t10-in-order", Some(M), "ok", ev), want);
-    let ev = json!([tool_before("bash", "A", "a1"), tool_before("read", "A", "a2"), tool_after("read", "A", "a2"), tool_after("bash", "A", "a1")]);
-    assert_eq!(tool_order(&fx, "t10-reversed", Some(M), "ok", ev), want);
-}
-
-#[cfg(unix)]
-#[test] // W§18 #91 (11)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_reset_forgets_the_session_calls() {
-    if no_node("plugin_tool_reset_forgets_the_session_calls") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([
-        busy("A"),
-        tool_before("bash", "A", "a1"),
-        idle("A"),
-        busy("A"),
-        tool_before("bash", "A", "a2"),
-        tool_after("bash", "A", "a1"),
-        tool_after("bash", "A", "a2")
-    ]);
-    assert_eq!(
-        tool_order(&fx, "t11-stop", Some(M), "ok", ev),
-        ["session{}", "prompt A", "pre-tool A bash", "stop A", "prompt A", "pre-tool A bash", "tool-end A", "pre-tool A Agent"]
-    );
-    let ev = json!([tool_before("bash", "A", "a1"), busy("A"), tool_after("bash", "A", "a1")]);
-    assert_eq!(tool_order(&fx, "t11-prompt", Some(M), "ok", ev), ["session{}", "pre-tool A bash", "prompt A", "pre-tool A Agent"]);
-    // plan review 7(c): a `stop` forgets the counted calls of every session
-    let ev = json!([
-        busy("A"),
-        tool_before("bash", "K", "k1"),
-        idle("A"),
-        busy("A"),
-        tool_before("bash", "A", "a2"),
-        tool_after("bash", "K", "k1"),
-        tool_after("bash", "A", "a2")
-    ]);
-    assert_eq!(
-        tool_order(&fx, "t11-other", Some(M), "ok", ev),
-        ["session{}", "prompt A", "pre-tool K bash", "stop A", "prompt A", "pre-tool A bash", "tool-end A", "pre-tool A Agent"]
-    );
-}
-
-#[cfg(unix)]
-#[test] // W§18 #91 (12)
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_same_call_id_in_two_sessions() {
-    if no_node("plugin_tool_same_call_id_in_two_sessions") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([tool_before("bash", "A", "c1"), tool_before("bash", "B", "c1"), tool_after("bash", "B", "c1"), tool_after("bash", "A", "c1")]);
-    assert_eq!(
-        tool_order(&fx, "t12", Some(M), "ok", ev),
-        ["session{}", "pre-tool A bash", "pre-tool B bash", "tool-end B", "tool-end A", "pre-tool A Agent"]
-    );
-}
-
-#[cfg(unix)]
-#[test] // AU27 tool count: a `task` call is counted when its `pre-tool` is queued, before the wait
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_task_counted_before_its_wait() {
-    if no_node("plugin_tool_task_counted_before_its_wait") {
-        return;
-    }
-    let fx = fx();
-    // The `stop` is queued while the `task` waits for its `pre-tool` answer; it forgets the `task` call.
-    let ev =
-        json!([busy("A"), tool_before("bash", "A", "x1"), start(tool_before("task", "A", "t1")), idle("A"), join(), tool_after("task", "A", "t1")]);
-    let r = ws_node(&fx, ws_opts("t13", Some(M), "slowpre", "A", ev));
-    assert_eq!(tool_seq(&r), ["session{}", "prompt A", "pre-tool A bash", "pre-tool A Agent", "stop A", "pre-tool A Agent"]);
-    assert_eq!(r.result.unwrap()["stepThrew"], json!([null, null, null]));
-}
-
-#[cfg(unix)]
-#[test] // AU27 tool count: a `stop` forgets the counted calls with no `prompt` after it
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_stop_forgets_the_calls() {
-    if no_node("plugin_tool_stop_forgets_the_calls") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([busy("A"), tool_before("bash", "A", "a1"), idle("A"), tool_after("bash", "A", "a1")]);
-    assert_eq!(tool_order(&fx, "t14", Some(M), "ok", ev), ["session{}", "prompt A", "pre-tool A bash", "stop A", "pre-tool A Agent"]);
-}
-
-#[cfg(unix)]
-#[test] // AU27 tool count, W§9.1: the `pre-tool` of a tool is queued before the guard runs
-#[ignore = "timing: a 0.3 s sleep orders two concurrent processes"]
-fn plugin_tool_pre_tool_queued_before_the_guard() {
-    if no_node("plugin_tool_pre_tool_queued_before_the_guard") {
-        return;
-    }
-    let fx = fx();
-    // The guard of `guarddeny` writes its line 0.3 s after it starts, so a `pre-tool` queued before the guard runs
-    // writes its line first; a `pre-tool` queued after the guard answers writes its line after the guard line.
-    let r = ws_node(&fx, ws_opts("t15", Some(M), "guarddeny", "A", json!([tool_before("bash", "A", "b1")])));
-    assert_eq!(
-        r.calls.lines().collect::<Vec<_>>(),
-        [ws("session"), ws("pre-tool"), "hook guard --agent opencode".to_string(), ws("pre-tool"), "hook guard --agent opencode".to_string()]
-    );
-    let res = r.result.unwrap();
-    assert_eq!(res["stepThrew"], json!(["R4"]));
-    assert_eq!(res["threw"], "R4");
-}
-
-#[cfg(unix)]
-#[test] // AU27 known limit (6): a call that the guard denies sends no `tool-end`; the count stays until the `stop`
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_guard_deny_sends_no_tool_end() {
-    if no_node("plugin_tool_guard_deny_sends_no_tool_end") {
-        return;
-    }
-    let fx = fx();
-    let r = ws_node(&fx, ws_opts("t16", Some(M), "guarddeny", "A", json!([busy("A"), tool_before("bash", "A", "b1"), idle("A")])));
-    assert_eq!(tool_seq(&r), ["session{}", "prompt A", "pre-tool A bash", "stop A", "pre-tool A Agent"]);
-    assert_eq!(r.result.unwrap()["stepThrew"], json!(["R4"]));
-}
-
-#[cfg(unix)]
-#[test] // AU27 tool count: a denied `task` of a known child is not counted
-#[ignore = "timing: each stub zygo call under node has the plugin's fixed 10 s timeout"]
-fn plugin_tool_denied_task_of_a_child_is_not_counted() {
-    if no_node("plugin_tool_denied_task_of_a_child_is_not_counted") {
-        return;
-    }
-    let fx = fx();
-    let ev = json!([created("A"), created_child("K", "A"), tool_before("task", "K", "t2"), tool_after("task", "K", "t2")]);
-    let r = ws_node(&fx, ws_opts("t17", Some(M), "deny", "A", ev));
-    assert_eq!(tool_seq(&r), ["session{}", "session A", "pre-tool K Agent", "pre-tool A Agent"]);
-    let res = r.result.unwrap();
-    assert_eq!(res["stepThrew"], json!(["R2", null]));
-    assert_eq!(res["threw"], "R2");
-}
-
 #[test] // M5 round 3 finding 1: `new` takes the zygo binary that the plugin and the hooks run
 fn new_takes_the_given_binary() {
     let z = PathBuf::from("/opt/zygo/bin/zygo");
     assert_eq!(OpenCode::new(z.clone()).zygo, z);
+}
+
+// ---- OC-4: the session folder by path (V§6.1.4, V§6.4.1, V§6.4.9, V-D5, V-G4; PV1 `holds`; V§13 items 1, 6 and 7) ----
+
+/// The absolute path of `rel` (`/`-separated) in the session's OpenCode folder, in the form the inline config gives.
+fn oc_path(c: &LaunchCtx, rel: &str) -> String {
+    let p = rel.split('/').fold(c.session_dir.root.join("opencode"), |p, s| p.join(s));
+    zygo_core::paths::plain(&p).to_string_lossy().into_owned()
+}
+
+/// V§13 item 6, first form (PV1 `holds`): `build` sets `OPENCODE_CONFIG_CONTENT` and no `OPENCODE_CONFIG_DIR`. The
+/// OC-4 tests are the first form of items 6 and 7; they hold only while the PV1 entry of `result.json` is `holds`.
+#[test]
+fn oc2_folder_build_sets_the_inline_config_only() {
+    assert_eq!(fixture("result.json")["v_premises"]["PV1"]["branch"], "holds", "PV1 branch: the OC-4 tests need the first form");
+    let fx = fx();
+    let (spec, _) = built(&with_plugins(&fx, vec![acme(&fx)], &[], &[]));
+    assert_eq!(spec.env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["OPENCODE_CONFIG_CONTENT"]);
+}
+
+/// V§13 item 6, first form (V-D5, V-G4): a launch gives the child no `OPENCODE_CONFIG_DIR` of zygo, and the user's own
+/// value reaches the child without change. zygo writes no file in the user's folder (V-C2).
+#[test]
+fn oc2_folder_the_user_config_dir_reaches_the_child_unchanged() {
+    let l = launch_fx();
+    let user_dir = l.fx.root.join("user-opencode");
+    std::fs::create_dir_all(&user_dir).unwrap();
+    let empty = |after: &str| {
+        let left: Vec<PathBuf> = std::fs::read_dir(&user_dir).unwrap().flatten().map(|e| e.path()).collect();
+        assert!(left.is_empty(), "V-C2: zygo wrote into the user's folder ({after}): {left:?}");
+    };
+    let (code, err) = launch(&l, &[]);
+    assert_eq!(code, 0, "{err}");
+    let env: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(l.out.join("env.json")).expect("the child ran")).unwrap();
+    assert!(env.contains_key("OPENCODE_CONFIG_CONTENT"));
+    assert!(!env.contains_key("OPENCODE_CONFIG_DIR"), "{:?}", env.get("OPENCODE_CONFIG_DIR"));
+    empty("no variable");
+    let user = user_dir.to_string_lossy().into_owned();
+    for v in [user.as_str(), "rel/oc", ""] {
+        let (code, err) = launch(&l, &[("OPENCODE_CONFIG_DIR", v)]);
+        assert_eq!(code, 0, "{err}");
+        let env: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(l.out.join("env.json")).unwrap()).unwrap();
+        assert_eq!(env.get("OPENCODE_CONFIG_DIR").map(String::as_str), Some(v), "{v:?}");
+        empty(v);
+    }
+}
+
+/// V§13 items 1 and 7, first form (PV1 `holds`): the zygo plugin is `plugins/zygo/index.js`, a §15 plugin file is
+/// `plugins/plugin-<plugin>/index.js` (a byte copy), and the inline `plugins` and `skills` lists hold the absolute path
+/// of each delivered plugin folder (the zygo plugin first) and of each delivered skill folder.
+#[test]
+fn oc2_folder_plugins_and_skills_are_named_by_absolute_path() {
+    let fx = fx();
+    let c = with_plugins(&fx, vec![acme(&fx)], &[], &[]);
+    let (_, cfg) = built(&c);
+    let oc_dir = c.session_dir.root.join("opencode");
+    let plugin = text(&oc_dir.join("plugins/zygo/index.js"));
+    assert!(!plugin.contains("__ZYGO_PATH__") && plugin.contains(r#""/opt/zy go/zygo""#));
+    assert!(!oc_dir.join("plugins/zygo.js").exists());
+    assert_eq!(text(&oc_dir.join("plugins/plugin-acme/index.js")), "export default {}\n");
+    assert!(!oc_dir.join("plugins/plugin-acme.js").exists());
+    assert_eq!(cfg["plugins"], json!([oc_path(&c, "plugins/zygo"), oc_path(&c, "plugins/plugin-acme")]));
+    let skills: Vec<String> = cfg["skills"].as_array().expect("a skills list").iter().map(|s| s.as_str().unwrap().to_string()).collect();
+    let on_disk: BTreeSet<String> = std::fs::read_dir(oc_dir.join("skills"))
+        .unwrap()
+        .flatten()
+        .map(|e| oc_path(&c, &format!("skills/{}", e.file_name().to_string_lossy())))
+        .collect();
+    assert_eq!(skills.iter().cloned().collect::<BTreeSet<_>>(), on_disk);
+    assert_eq!(skills.len(), on_disk.len(), "{skills:?}");
+    assert!(skills.contains(&oc_path(&c, "skills/zygo-zygo-cli")) && skills.contains(&oc_path(&c, "skills/acme-review")), "{skills:?}");
+    for p in cfg["plugins"].as_array().unwrap().iter().chain(cfg["skills"].as_array().unwrap()) {
+        let p = Path::new(p.as_str().unwrap());
+        assert!(p.is_absolute() && p.is_dir(), "{}", p.display());
+    }
+    // Without delivered plugins: the zygo plugin alone, and the embedded skills.
+    let c = ctx(&fx, |_| {});
+    let (_, cfg) = built(&c);
+    assert_eq!(cfg["plugins"], json!([oc_path(&c, "plugins/zygo")]));
+    assert!(cfg["skills"].as_array().unwrap().contains(&json!(oc_path(&c, "skills/zygo-zygo-cli"))));
 }

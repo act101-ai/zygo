@@ -64,3 +64,57 @@ fn hook_output_renders_each_reply_in_the_claude_code_shape() {
         );
     }
 }
+
+fn oc_normalize(v: serde_json::Value) -> serde_json::Value {
+    (spec("opencode").hook_input)(v)
+}
+
+/// OC-5, V§6.4.2: the V2 payload `{ input, output }`. `shell` is `Bash`, and only `shell` (and the 1.x alias `bash`)
+/// gets `tool_response.stdout`; an MCP tool and `subagent` keep their names and get no `tool_response`.
+#[test]
+fn oc2_plugin_normalize_maps_shell_to_bash_with_its_response() {
+    let input = json!({"tool": "shell", "sessionID": "ses-2", "callID": "c1", "agent": "build"});
+    let before = json!({"input": input, "output": {"args": {"command": "ls"}}, "cwd": "/r"});
+    assert_eq!(oc_normalize(before), json!({"tool_name": "Bash", "hook_event_name": "PreToolUse", "tool_input": {"command": "ls"}, "cwd": "/r"}));
+    for tool in ["shell", "bash"] {
+        let after = json!({
+            "input": {"tool": tool, "sessionID": "ses-2", "callID": "c1", "agent": "build", "args": {"command": "ls"}, "status": "completed"},
+            "output": {"output": "a\n"},
+        });
+        assert_eq!(
+            oc_normalize(after),
+            json!({"tool_name": "Bash", "hook_event_name": "PostToolUse", "tool_input": {"command": "ls"}, "tool_response": {"stdout": "a\n"}}),
+            "{tool}"
+        );
+    }
+    for tool in ["zygo_probe_tool", "subagent", "execute"] {
+        let after = json!({
+            "input": {"tool": tool, "sessionID": "ses-2", "callID": "c1", "agent": "build", "args": {}, "status": "completed"},
+            "output": {"output": ""},
+        });
+        let n = oc_normalize(after);
+        assert_eq!(n["tool_name"], tool);
+        assert_eq!(n["hook_event_name"], "PostToolUse");
+        assert!(n.get("tool_response").is_none(), "{tool}");
+    }
+}
+
+/// OC-5, premise PV3 (`fails`): the keys of the 2.x edit tools map to the keys that `role-guard` reads. `path` is a
+/// file only for `edit` and `write`; for `grep` and `glob` it is a folder and stays.
+#[test]
+fn oc2_plugin_normalize_maps_the_pv3_keys() {
+    let pre = |tool: &str, args: serde_json::Value| oc_normalize(json!({"input": {"tool": tool}, "output": {"args": args}}))["tool_input"].clone();
+    assert_eq!(
+        pre("edit", json!({"path": "a.rs", "oldString": "x", "newString": "y", "replaceAll": true})),
+        json!({"file_path": "a.rs", "old_string": "x", "new_string": "y", "replace_all": true})
+    );
+    assert_eq!(
+        pre("edit", json!({"filePath": "a.rs", "oldString": "x", "newString": "y"})),
+        json!({"file_path": "a.rs", "old_string": "x", "new_string": "y"})
+    );
+    assert_eq!(pre("write", json!({"path": "b.rs", "content": "z"})), json!({"file_path": "b.rs", "content": "z"}));
+    assert_eq!(pre("grep", json!({"path": "src", "pattern": "p"})), json!({"path": "src", "pattern": "p"}));
+    assert_eq!(pre("glob", json!({"path": "src", "pattern": "*"})), json!({"path": "src", "pattern": "*"}));
+    // A present Claude Code key wins.
+    assert_eq!(pre("edit", json!({"path": "a", "file_path": "b"})), json!({"path": "a", "file_path": "b"}));
+}

@@ -18,9 +18,11 @@ pub struct Overrides {
     pub guards: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work_units: Option<bool>,
-    /// The session's status line style. A value other than `compact` or `verbose` is ignored by its reader.
+    /// The session's status line settings (status line design SL§6.5). Any JSON value loads; the status line reads it
+    /// through `crate::statusline::Settings::read`, which ignores a value that is not an object, or a key with a bad
+    /// value, alone. A bad value here does not make the file the default (SL§6.2, SL§13 item 6).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub statusline: Option<String>,
+    pub statusline: Option<serde_json::Value>,
 }
 
 impl Overrides {
@@ -36,6 +38,27 @@ impl Overrides {
     /// valid overrides JSON give the default. For a caller that has read the file already (M4 review round 3).
     pub fn parse(bytes: Option<&[u8]>) -> Overrides {
         bytes.and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default()
+    }
+
+    /// The override value of the module toggle `key` (FM§6.3); `None` for a key with no field and for a field that is
+    /// not set.
+    pub fn toggle(&self, key: &str) -> Option<bool> {
+        match key {
+            "results" => self.results,
+            "work_units" => self.work_units,
+            _ => None,
+        }
+    }
+
+    /// Sets the override of the module toggle `key` to `on` (FM§6.3); `false`, and no change, for a key with no field.
+    pub fn set_toggle(&mut self, key: &str, on: bool) -> bool {
+        let field = match key {
+            "results" => &mut self.results,
+            "work_units" => &mut self.work_units,
+            _ => return false,
+        };
+        *field = Some(on);
+        true
     }
 
     /// Unique temp file, then rename.

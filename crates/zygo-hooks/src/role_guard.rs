@@ -59,7 +59,7 @@ pub fn guard_roots(input: &HookInput, dir: Option<&SessionDir>, deadline: Instan
     } else {
         let cwd = input.raw.get("cwd").and_then(Value::as_str);
         let own: Vec<PathBuf> = own.iter().cloned().chain(dir.map(|d| d.root.clone())).collect();
-        match lead_edit::decide(tool, input.tool_input.as_ref(), cwd, limit, &own, deadline) {
+        match lead_edit::decide(tool, input.tool_input.as_ref(), cwd, limit, &own, dir.map(|d| d.root.as_path()), deadline) {
             Decision::Permit => return Ok(HookOutput::None),
             Decision::OverLines { lines, limit } => format!(
                 "zygo: this edit is above the lead edit limit: the change that is not committed would be {lines} changed lines (limit {limit}). {TAIL}"

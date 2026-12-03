@@ -74,7 +74,8 @@ Today no code reads a work graph for its progress, no place stores a sentence fr
 **Declaration.** The declaration type of the kind "HUD segment" (HC§6.2 rule 1) is:
 
 ```rust
-pub struct SegDecl { pub name: &'static str, pub gate: Gate, pub line: Line, pub pinned: bool, pub slots: &'static [Slot] }
+pub struct SegDecl { pub name: &'static str, pub gate: Gate, pub line: Line, pub pinned: bool, pub slots: &'static [Slot], pub capability: &'static str }
+                                    // capability: feature modules design FM§6.14 (FM-31, changed 2026-12-02)
 pub enum Line { One, Two }
 pub struct Slot { pub name: &'static str, pub default: &'static str }   // default: a color value of SL§6.4
 ```
@@ -93,28 +94,28 @@ A test fails unless: each name in the four lists is a declared segment of that l
 
 | Id | H§6.2 | Module | Default group | Drop rank | Pinned | Slots and defaults |
 |---|---|---|---|---|---|---|
-| `phase` | 2 | `base` | 1 | | yes | `phase.building` `yellow`, `phase.draining` `red`, `phase.stopping` `bold red`, `phase.down` `dim` |
+| `phase` (the tmux state, HUD OP15 (4)) | 2 | `statusline` | 1 | | yes | `phase.building` `yellow`, `phase.draining` `red`, `phase.stopping` `bold red`, `phase.down` `dim` |
 | `name` | 2a | `mail` | 1 | | yes | `name` `bold` |
 | `mail` | 2b | `mail` | 1 | | yes | `mail` `yellow` |
-| `work` | 3 | `base` | 1 | 18 | no | `work` `bold blue`; `work.branch` `blue` (a live branch when the session has no work item, `render.rs:605`) |
-| `worktree` | 4 | `base` | 1 | 16 | no | `worktree` `172/yellow` |
-| `model` | 6 | `base` | 2 | 13 | no | `model` `magenta` |
-| `profile` | 7 | `base` | 2 | 12 | no | `profile` `cyan` |
-| `ctx` | 9 | `base` | 3 | 17 | no | `ctx` `default`, `ctx.window` `dim` |
-| `bar` | 9 | `base` | 3 | 14 | no | `bar.low` `green`, `bar.mid` `yellow`, `bar.high` `red` |
-| `threshold` | 10 | `base` | 3 | 10 | no | `threshold` `dim` |
-| `tokens` | 11 | `base` | 4 | 6 | no | `tokens` `dim` |
-| `spend` | 12 | `base` | 5 | 11 | no | `spend` `green`, `spend.notional` `dim` |
-| `cache` | 13 | `base` | 6 | 4 | no | `cache` `dim`, `cache.low` `red` |
+| `work` | 3 | `statusline` | 1 | 18 | no | `work` `bold blue`; `work.branch` `blue` (a live branch when the session has no work item, `render.rs:605`) |
+| `worktree` | 4 | `statusline` | 1 | 16 | no | `worktree` `172/yellow` |
+| `model` | 6 | `statusline` | 2 | 13 | no | `model` `magenta` |
+| `profile` | 7 | `statusline` | 2 | 12 | no | `profile` `cyan` |
+| `ctx` | 9 | `statusline` | 3 | 17 | no | `ctx` `default`, `ctx.window` `dim` |
+| `bar` | 9 | `statusline` | 3 | 14 | no | `bar.low` `green`, `bar.mid` `yellow`, `bar.high` `red` |
+| `threshold` | 10 | `statusline` | 3 | 10 | no | `threshold` `dim` |
+| `tokens` | 11 | `statusline` | 4 | 6 | no | `tokens` `dim` |
+| `spend` | 12 | `statusline` | 5 | 11 | no | `spend` `green`, `spend.notional` `dim` |
+| `cache` | 13 | `statusline` | 6 | 4 | no | `cache` `dim`, `cache.low` `red` |
 | `trimmed` | 14 | `results` | 7 | 3 | no | `trimmed` `dim` |
-| `runtime` | 14a | `base` | 8 | 5 | no | `runtime` `dim` |
-| `stale` | 15 | `base` | 9 | 15 | no | `stale` `dim` |
-| `marker` | 15 | `base` | 9 | | yes | `marker.offline` `red`, `marker.suspended` `yellow`, `marker.ended` `red` |
-| `update` | 16 | `base` | 10 | 1 | no | `update` `yellow` |
-| `git` | 5 | `base` | opt | 8 | no | `git` `cyan` |
-| `effort` | 6 | `base` | opt | 7 | no | `effort` `magenta` |
-| `mode` | 8 | `base` | opt | 2 | no | `mode` `dim`, `mode.serve` `green` |
-| `percent` | 9 | `base` | opt | 9 | no | `percent` `default` |
+| `runtime` | 14a | `statusline` | 8 | 5 | no | `runtime` `dim` |
+| `stale` | 15 | `statusline` | 9 | 15 | no | `stale` `dim` |
+| `marker` | 15 | `statusline` | 9 | | yes | `marker.offline` `red`, `marker.suspended` `yellow`, `marker.ended` `red` |
+| `update` | 16 | `statusline` | 10 | 1 | no | `update` `yellow` |
+| `git` | 5 | `statusline` | opt | 8 | no | `git` `cyan` |
+| `effort` | 6 | `statusline` | opt | 7 | no | `effort` `magenta` |
+| `mode` | 8 | `statusline` | opt | 2 | no | `mode` `dim`, `mode.serve` `green` |
+| `percent` | 9 | `statusline` | opt | 9 | no | `percent` `default` |
 
 Rules of the table:
 
@@ -126,6 +127,8 @@ Rules of the table:
 6. **Coupled segments.** When `ctx` is removed for width, `bar` and `percent` go with it. `name` is hidden while `worktree` shows the same name. Both rules are today's (`render.rs:776`, `:788-790`) and they belong to the segments, not to the layout.
 7. **The head** is not a segment. It is not in the registry and not in a layout (SL§3). The roadmap row P5-1 names "segments 0 to 15"; segments 0 and 1 are the head, and they get no entry, because an entry would have no field that a reader uses.
 8. **Stale data.** When its data is stale, a proxy-derived segment has the style `2` alone, in place of the color of its slot (H AU20; `proxy()`, `render.rs:564-570`). `example-3-stale.ansi` holds this.
+
+*(changed 2026-12-02, FM-D1, built by FM-23: the line 1 segments that are not of `results` or `mail` are of the module `statusline`, which cannot be turned off; `crates/zygo-core/src/module/statusline.rs`.)*
 
 **P5-1 changes no output.** `enum Seg`, `COMPACT` and `COMPACT_DROPS` are removed; the registry and the order lists take their place. Until P5-2, the verbose style stays: its two rows and their drop orders (`ROW_1`, `ROW_2`, `ROW_1_DROPS`, `ROW_2_DROPS`) stay as private constants of `render.rs` that name segment ids, and the verbose text forms and the ` · effort` part of the model stay. All eight golden files hold after P5-1.
 
@@ -179,7 +182,7 @@ The values above are the defaults (`LINE_1`, and `LINE_1_DROPS` without the segm
 
 ### 6.4 Icon set and colors (P5-4)
 
-**Icon set (SL-D7).** `[statusline] icons = "auto" | "nerd" | "plain"`, default `auto`. Order: `ZYGO_NERD_FONT=1` or `0` first (the environment is a fact of one terminal); then the key when it is `nerd` or `plain`; then the rule of H AU2. The two glyph sets do not change.
+**Icon set (SL-D7).** `[statusline] icons = "auto" | "nerd" | "plain"`, default `auto`. Order: `ZYGO_NERD_FONT=1` or `0` first (the environment is a fact of one terminal); then the key when it is `nerd` or `plain`; then the rule of H AU2. The two glyph sets do not change. *(changed 2026-12-02, HUD OP15, merged by SL-19: both sets get the tmux icon and the ctx icon; the plain set has `↺`, `✂`, `✉`, `◷` in place of the words `cache`, `trim`, `mail`, `run`, and line 2 has `▶`, `✖`, `▷` in both sets.)*
 
 **Colors (SL-D8).** `[statusline.colors]` is a table from a color slot to a color value. It covers both lines.
 
@@ -268,7 +271,7 @@ The `work-graph` work-item source (`sources.rs:75-188`) does not change its resu
 
 ### 6.7 Plan report (P5-7)
 
-**The tool (SL-D11).** One new MCP tool, `plan_status`, a contribution of the module `work_units` (toggle `work_units`; it needs a session directory, as the work tools, `crates/zygo-mcp/src/tools/work.rs:19-20`). Its place in `tools/list` is directly after `work_verdict`. When P5-10 is done first, it is born as a module contribution; else it is built as the tools are today and P5-12 migrates it (roadmap, "Plan of work", item 6).
+**The tool (SL-D11).** One new MCP tool, `plan_status`, a contribution of the module `plan` (FM-D2; gate `needs: [SessionDir]`, `also: ["work_units"]`: it is listed when the session has a directory and `work_units` is on, as it was in `work_units`, `crates/zygo-core/src/module/plan.rs:8`). *(changed 2026-12-02, FM-D2, built by FM-26; before: a contribution of the module `work_units`.)* Its place in `tools/list` is directly after `work_verdict`. When P5-10 is done first, it is born as a module contribution; else it is built as the tools are today and P5-12 migrates it (roadmap, "Plan of work", item 6).
 
 | Input | Rule |
 |---|---|
@@ -292,7 +295,7 @@ Replies: `noted` on success. A refusal is a tool error with `plan_status: <reaso
 
 The slash form `/zygo:plan` does the same; `slash_parity.rs` gets rows for the three forms.
 
-**Modules.** The tool is of `work_units`. The verb `plan` and the segments of line 2 are of `base`: with `work_units` off, the tool is not listed, and the verb and line 2 work.
+**Modules.** The tool, the verb `plan` and the segments of line 2 are of the module `plan`, which cannot be turned off; the tool has `also: ["work_units"]`: with `work_units` off, the tool is not listed, and the verb and line 2 work. *(changed 2026-12-02, FM-D2, built by FM-26.)*
 
 **Storage (SL-D13).** The file `plan-status.json` in the session directory, written with `write_atomic` (`crates/zygo-core/src/session_dir.rs:155`): `{"v": 1, "at": <unix seconds>, "text": "…", "program": "…", "round": <n>}`, with the optional fields absent when not given. A new report replaces the file. The file ends with the session directory. It is not the usage store and not the workspace state, so SL-C3 holds with no amendment.
 
@@ -321,10 +324,10 @@ Line 2 has content when the plan has a derived part or a report is stored. The l
 | `plan.program` | `◆ <program>` / `♦ <program>`, maximum 24 cells | the plan has a derived part | `plan.program` `bold blue` | pinned |
 | `plan.bar` | 5 cells `▰▱` / `■□`; filled cells = floor(5 × done ÷ total) | total ≥ 1 | `plan.bar` `green` | 5 |
 | `plan.count` | `<done>/<total>` | total ≥ 1 | `plan.count` `default` | pinned |
-| `plan.running` | `▶ <ids>` / `run <ids>` | one or more | `plan.running` `cyan` | 3 |
-| `plan.blocked` | `✖ <ids>` / `blocked <ids>` | one or more | `plan.blocked` `red` | 4 |
+| `plan.running` | `▶ <ids>` in both sets *(HUD OP15, 2026-12-02)* | one or more | `plan.running` `cyan` | 3 |
+| `plan.blocked` | `✖ <ids>` in both sets *(HUD OP15, 2026-12-02)* | one or more | `plan.blocked` `red` | 4 |
 | `plan.round` | `r<n>` | the report has a round | `plan.round` `dim` | 2 |
-| `plan.ready` | `▷ <ids>` / `next <ids>` | one or more | `plan.ready` `dim` | 1 |
+| `plan.ready` | `▷ <ids>` in both sets *(HUD OP15, 2026-12-02)* | one or more | `plan.ready` `dim` | 1 |
 | `plan.report` | the sentence | a report is stored | `plan.report` `default` | 6 |
 | `plan.age` | the age | a report is stored | `plan.age` `dim`, `plan.age.old` `yellow` | with `plan.report` |
 
@@ -338,7 +341,7 @@ Line 2 has content when the plan has a derived part or a report is stored. The l
   4. After rank 5 is gone: cut the sentence to the cells that are left; with fewer than 8 cells for it, `plan.report` and `plan.age` go. Print the line as it is.
 
   With no report, only step 3 applies. `plan.program` and `plan.count` are never removed.
-- All segments of line 2 are of the module `base` (SL§6.7). Line 2 is of the "local" kind (H AU20): no stale dim.
+- All segments of line 2 are of the module `plan` (SL§6.7, FM-D2). *(changed 2026-12-02, FM-D2, built by FM-26.)* Line 2 is of the "local" kind (H AU20): no stale dim.
 
 ### 6.9 Per client (P5-9)
 
@@ -377,11 +380,11 @@ P5-1 waits for P5-31 (the `update` entry) and for P5-15 (the declaration and the
 | SL-D4 | The config form is a list of groups of segment ids, and one drop list that has a derived default. | author |
 | SL-D5 | Each segment of line 1 can be left out or moved, the pinned ones too. Pinned means "not removed for width". | author |
 | SL-D6 | A bad value: `config check` refuses; the launcher leaves the key out of the view and prints one line; the verb refuses; the hook checks each layer and is silent. | author |
-| SL-D7 | `icons` key; `ZYGO_NERD_FONT` wins over it. No custom glyphs. | author |
+| SL-D7 | `icons` key; `ZYGO_NERD_FONT` wins over it. No custom glyphs. *(Changed 2026-12-02 by HUD OP15, merged by SL-19: the glyph sets change as SL-D7's paragraph says.)* | author |
 | SL-D8 | Colors by slot, with a value grammar of names and 256-color indexes. No SGR text from the user. | author |
 | SL-D9 | User config and the session only. No team, repository or profile layer. | author |
 | SL-D10 | The plan is: the reported program, else the work item's program, else the one open graph. The graph is read from the main worktree, as the `work-graph` source reads it. Each member resolves its own plan. | author |
-| SL-D11 | The tool `plan_status`, lead only, in the module `work_units`; the verb and the segments of line 2 in `base`. | author |
+| SL-D11 | The tool `plan_status`, lead only, in the module `work_units`; the verb and the segments of line 2 in `base`. *(Changed 2026-12-02 by FM-D2, built by FM-26: the tool, the verb and the line 2 segments are of the module `plan`; the tool has `also: ["work_units"]`; the behavior is the same.)* | author |
 | SL-D12 | The verb `plan` (show, `report`, `clear`). | author |
 | SL-D13 | The report is one file in the session directory, after the secret pass; a finding refuses it; a report ends after 4 hours. | author |
 | SL-D14 | Counts and ids come from the graph only. Blocked rows show; rows that only depend on them, and a wait on the operator, do not. The gate round comes from the report. No pull request count. | author |
@@ -458,7 +461,7 @@ No-change set (HC-C1). These files change, each by the row named. No other file 
 
 | Id | Premise | How it is checked | If true | If false |
 |---|---|---|---|---|
-| PS1 | Claude Code counts each of `▶`, `✖`, `▷` and `◆` as 1 cell and shows them (as PH6 for the glyphs of line 1). | P5-8, with the premise script of the HUD on the pinned Claude Code. | The glyphs of SL§6.8. | The nerd set uses the plain words (`run`, `blocked`, `next`) for the glyph that fails. |
+| PS1 | Claude Code counts each of `▶`, `✖`, `▷` and `◆` as 1 cell and shows them (as PH6 for the glyphs of line 1). | P5-8, with the premise script of the HUD on the pinned Claude Code. | The glyphs of SL§6.8. | The nerd set uses the plain words (`run`, `blocked`, `next`) for the glyph that fails. *(2026-12-02, HUD OP15: the plain set has these glyphs too; SL-PS1 is verified, so the fallback words are not used.)* |
 | PS2 | Claude Code shows the HUD correctly when the output changes between one row and two rows from one refresh to the next (PH2 covers two rows at each refresh only). | P5-2, by a live run with a test seam that gives line 2 content on each second refresh. | SL§6.2 as written. | From the first time line 2 has content until the session ends, the hook prints line 2 on each run; with no content it prints the head only. The flag is one field of `statusline.json`. |
 | PS3 | The V2 plugin can refuse a tool call of a child session in `execute.before` (V§6.4 uses this for the lead rule). | P5-35 proves it for the lead edit rule. | The lead check of SL§6.7 on OpenCode. | `plan_status` has no lead check on OpenCode; the tool description stays; A-9.9 stays met. |
 
@@ -486,7 +489,7 @@ P5-2 makes these changes in the text of the base specs, unless a row is named.
 | HC§6.4 (HUD segment row) | The form is the four order lists of SL§6.1, with the test of SL§6.1 in place of the general test (P5-1). |
 | H§7.7 | The git part of the cache gets `common_dir` (P5-6). |
 | §13.3 (the tool list) | `plan_status` is added (P5-7). |
-| V§6.4.5, V§13 item 13 | `execute.before` gets one more step, the lead check for `plan_status`; "the four steps" becomes five (P5-9). |
+| V§6.4.5, V§13 item 13 | `execute.before` gets one more step, the lead check for `plan_status`; "the four steps" becomes six (P5-9; V§6.4.5 had five steps when SL-17 added the lead check as step 4). |
 
 ## 13. Acceptance
 
@@ -571,3 +574,7 @@ P5-9:
 
 - 2026-11-30: first version (author).
 - 2026-11-30: corrections after the one audit (author). The plan root is the main worktree for both readers, and the hook gets it from a new cache field; P5-1 changes no output and the verbose style goes in P5-2; bounds for each new file read; the hook applies no segment gate; the plan verb and line 2 are of `base`; a report ends after 4 hours; the view holds only the set keys; `reset` in place of `default` in the verb; the doctor preview form; the full lists of the no-change files and of the base-spec changes.
+- 2026-12-01 (lead): the premises PS1, PS2 and PS3 of SL§11 have the ids `SL-PS1`, `SL-PS2` and `SL-PS3` in the node contracts, in `docs/premises.md`, in `docs/live-checks.md` and in the lines of the live scripts, because the id `PS1` is in use in `docs/premises.md` for a different premise.
+- 2026-12-02 (SL-17, lead decision D77 o): the SL§12 row of V§6.4.5 and V§13 item 13 counts six steps: V§6.4.5 had five steps when SL-17 added the lead check of `plan_status` as step 4.
+- 2026-12-02 (FM-32; feature modules design FM§12 row "SL§6.1, SL§6.7, SL§6.8, SL-D11", FM-D1, FM-D2; built by FM-23 and FM-26): the line 1 segments that are not of `results` or `mail` are of `statusline`; the tool `plan_status`, the verb `plan` and the line 2 segments are of `plan`, and the tool has `also: ["work_units"]`. The `SegDecl` block of SL§6.1 has `capability` (FM§6.14, FM-31).
+- 2026-12-02 (SL-19, D100; HUD OP15, operator): PR #391 is merged. The segment `phase` shows the tmux icon, `ctx` the ctx icon; the plain set has symbols in place of label words, on line 1 and line 2 (SL-D7, SL§6.8, SL§11 PS1). The segment ids and slots do not change. `update <new>` (K§6.5.5) and `r<n>` keep their text: no glyph is approved for them (backlog).

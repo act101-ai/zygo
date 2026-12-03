@@ -41,6 +41,7 @@ const BODY: &str = "body-mark-8r";
 const SYNC_ON: &str = "[mail]\nhost = \"a\"\n[mail.workspace.app]\nsync = \"zygo/mail\"\n";
 const NO_NAME: &str = "zygo: remote mail needs a sender name; give this member a name in the loadout or with --name";
 const SYNC_OFF: &str = "zygo: mail sync is off for this workspace";
+const WAIT: &str = "zygo: mail sync of app waits for the operator; run zygo mail sync or zygo up in a terminal";
 const PUBLIC: &str = "zygo: the remote can be read without a login; mail sync refused";
 const RESERVED: &str = "zygo: all, cli and zygo have no address; send to <name> or <name>@<host>";
 const BAD_FORM: &str = "zygo: not an address; send to a member name, a pane key, all, or <name>@<host>";
@@ -304,6 +305,22 @@ fn the_other_s7_2_refusals_write_nothing() {
     assert_eq!((code, o.ends_with(" to elena\n")), (0, true));
 }
 
+#[test] // E§7.2, E AU13, E§11 step 9
+fn enlist_remote_send_is_refused_for_an_enlisted_state() {
+    let mut x = setup();
+    x.w =
+        x.h.store(WS_ID)
+            .update(Duration::from_secs(5), &mut |w| {
+                w.auto_enlisted = true;
+                w.members.get_mut(ALICE).unwrap().direct = true;
+                Ok(())
+            })
+            .unwrap();
+    refused(send(&x, Some(ALICE), "bob@b", BODY), WAIT);
+    refused(send(&x, Some(ALICE), "alice@a", BODY), WAIT);
+    nothing_sent(&x);
+}
+
 #[test] // C9: S§8.1 row 1, S§7.6 step 4 (FX-28): mail/lock held exclusive for the whole wait
 fn remote_send_with_mail_lock_held_is_busy_and_starts_no_child() {
     let x = setup();
@@ -397,6 +414,23 @@ fn ls_ends_with_the_sync_line() {
     assert_eq!(ls(&x), format!("{MEMBERS}mail sync: last sync 2023-11-14T22:13:20Z, 2 in the outbox, 1 refused, last error fetch\n"));
     std::fs::write(&x.sp.state, "[]").unwrap(); // not an object: `load` refuses it
     assert_eq!(ls(&x), format!("{MEMBERS}mail sync: last sync -, 2 in the outbox, 1 refused\n"));
+}
+
+#[test] // E§7.2, E§11 step 9
+fn enlist_mail_ls_shows_the_waiting_sync_line() {
+    let x = setup();
+    let enlisted = |on: bool| {
+        x.h.store(WS_ID)
+            .update(Duration::from_secs(5), &mut |w| {
+                w.auto_enlisted = on;
+                Ok(())
+            })
+            .unwrap();
+    };
+    enlisted(true);
+    assert_eq!(ls(&x), format!("{MEMBERS}mail sync: off until the operator runs zygo mail sync or zygo up for this workspace\n"));
+    enlisted(false);
+    assert_eq!(ls(&x), format!("{MEMBERS}mail sync: last sync never, 0 in the outbox, 0 refused\n"));
 }
 
 #[test] // L2: S§7.1, S§10.3 (rewritten): the off cases

@@ -9,15 +9,15 @@ use zygo_config::{load, Level, LoadContext, Merged};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
+use zygo_core::statusline::{Color, Icons};
 use zygo_core::verbs::{VerbSpec, VERB_SPECS};
-use zygo_hooks::statusline::render::Style;
 use zygo_hooks::workspace::{read_session_file, record_of, start_snapshot_child, verb_member};
 use zygo_launch::serve_client::{from_config, read_team, Unreachable};
 use zygo_plugins::check::esc;
-use zygo_plugins::select::set_user_key;
+use zygo_plugins::select::{remove_user_key, set_user_key, str_array, str_arrays};
 use zygo_proxy::client::{ClientError, SessionClient};
 use zygo_proxy::session::SessionSettings;
-use zygo_workspace::mux::tmux::Tmux;
+use zygo_workspace::mux;
 use zygo_workspace::snapshot;
 use zygo_workspace::state::{CompactOverride, Store};
 
@@ -33,32 +33,39 @@ pub struct VerbCtx {
 
 pub type VerbFn = fn(&VerbCtx, &[String]) -> anyhow::Result<String>;
 
+/// The text after `now: ` in `zygo help` (FM§6.7): the verb context, the config when it loads, the C7 flag `hide`.
+pub type NowFn = fn(&VerbCtx, Option<&Merged>, bool) -> Option<String>;
+
 pub struct Verb {
     pub spec: &'static VerbSpec,
     pub handler: VerbFn,
+    /// The current value that `zygo help` shows; `None` for a verb with no value.
+    pub now: Option<NowFn>,
 }
 
 /// One entry per `VERB_SPECS` entry, same order.
 pub static VERBS: &[Verb] = &[
-    Verb { spec: &VERB_SPECS[0], handler: super::help::verb },
-    Verb { spec: &VERB_SPECS[1], handler: super::status::verb },
-    Verb { spec: &VERB_SPECS[2], handler: super::usage::verb },
-    Verb { spec: &VERB_SPECS[3], handler: super::compact::verb },
-    Verb { spec: &VERB_SPECS[4], handler: super::results::verb },
-    Verb { spec: &VERB_SPECS[5], handler: super::redaction::verb },
-    Verb { spec: &VERB_SPECS[6], handler: super::guards::verb },
-    Verb { spec: &VERB_SPECS[7], handler: super::units::verb },
-    Verb { spec: &VERB_SPECS[8], handler: super::work::verb },
-    Verb { spec: &VERB_SPECS[9], handler: super::plugins::verb },
-    Verb { spec: &VERB_SPECS[10], handler: super::marketplace::verb },
-    Verb { spec: &VERB_SPECS[11], handler: super::profile::verb },
-    Verb { spec: &VERB_SPECS[12], handler: super::compact_tool::verb },
-    Verb { spec: &VERB_SPECS[13], handler: super::statusline::verb },
-    Verb { spec: &VERB_SPECS[14], handler: super::down::verb },
-    Verb { spec: &VERB_SPECS[15], handler: super::ls::verb },
-    Verb { spec: &VERB_SPECS[16], handler: super::workspace::verb },
-    Verb { spec: &VERB_SPECS[17], handler: super::decision::verb },
-    Verb { spec: &VERB_SPECS[18], handler: super::mail::verb },
+    Verb { spec: &VERB_SPECS[0], handler: super::help::verb, now: None },
+    Verb { spec: &VERB_SPECS[1], handler: super::status::verb, now: None },
+    Verb { spec: &VERB_SPECS[2], handler: super::usage::verb, now: None },
+    Verb { spec: &VERB_SPECS[3], handler: super::compact::verb, now: Some(super::help::now_compact) },
+    Verb { spec: &VERB_SPECS[4], handler: super::results::verb, now: Some(super::help::now_results) },
+    Verb { spec: &VERB_SPECS[5], handler: super::redaction::verb, now: Some(super::help::now_redaction) },
+    Verb { spec: &VERB_SPECS[6], handler: super::guards::verb, now: Some(super::help::now_guards) },
+    Verb { spec: &VERB_SPECS[7], handler: super::units::verb, now: Some(super::help::now_units) },
+    Verb { spec: &VERB_SPECS[8], handler: super::work::verb, now: None },
+    Verb { spec: &VERB_SPECS[9], handler: super::plan::verb, now: None },
+    Verb { spec: &VERB_SPECS[10], handler: super::plugins::verb, now: None },
+    Verb { spec: &VERB_SPECS[11], handler: super::marketplace::verb, now: None },
+    Verb { spec: &VERB_SPECS[12], handler: super::profile::verb, now: Some(super::help::now_profile) },
+    Verb { spec: &VERB_SPECS[13], handler: super::compact_tool::verb, now: Some(super::help::now_compact_tool) },
+    Verb { spec: &VERB_SPECS[14], handler: super::statusline::verb, now: Some(super::help::now_statusline) },
+    Verb { spec: &VERB_SPECS[15], handler: super::down::verb, now: None },
+    Verb { spec: &VERB_SPECS[16], handler: super::ls::verb, now: None },
+    Verb { spec: &VERB_SPECS[17], handler: super::workspace::verb, now: None },
+    Verb { spec: &VERB_SPECS[18], handler: super::decision::verb, now: None },
+    Verb { spec: &VERB_SPECS[19], handler: super::mail::verb, now: None },
+    Verb { spec: &VERB_SPECS[20], handler: super::lead_edit::verb, now: None },
 ];
 
 /// One session setting (§17.1, §6.1 layer 7).
@@ -72,8 +79,91 @@ pub enum Setting {
         guard: String,
         level: String,
     },
-    /// The status line style, `compact` or `verbose` (statusline HUD design H§8, AU1).
-    Statusline(Style),
+    /// One key of the session `statusline` value (status line design SL§6.5).
+    Statusline(StatuslineChange),
+}
+
+/// One change of `zygo statusline` (SL§6.5): the new value of one key, or `None` for `reset`, which removes the
+/// session value and, with `--save`, the key of user config.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StatuslineChange {
+    Line1(Option<Vec<Vec<String>>>),
+    Drop(Option<Vec<String>>),
+    Icons(Option<Icons>),
+    Line2(Option<bool>),
+    Color { slot: String, value: Option<Color> },
+}
+
+impl StatuslineChange {
+    /// True for `reset`.
+    pub(crate) fn is_reset(&self) -> bool {
+        match self {
+            StatuslineChange::Line1(v) => v.is_none(),
+            StatuslineChange::Drop(v) => v.is_none(),
+            StatuslineChange::Icons(v) => v.is_none(),
+            StatuslineChange::Line2(v) => v.is_none(),
+            StatuslineChange::Color { value, .. } => value.is_none(),
+        }
+    }
+
+    /// The key of the change below `statusline`, and its new JSON value (`None` for `reset`).
+    fn json(&self) -> (Vec<&str>, Option<serde_json::Value>) {
+        match self {
+            StatuslineChange::Line1(v) => (vec!["line1"], v.clone().map(serde_json::Value::from)),
+            StatuslineChange::Drop(v) => (vec!["drop"], v.clone().map(serde_json::Value::from)),
+            StatuslineChange::Icons(v) => (vec!["icons"], v.map(|i| serde_json::Value::from(i.as_str()))),
+            StatuslineChange::Line2(v) => (vec!["line2"], v.map(serde_json::Value::Bool)),
+            StatuslineChange::Color { slot, value } => (vec!["colors", slot.as_str()], value.map(|c| serde_json::Value::from(c.text()))),
+        }
+    }
+
+    /// The session `statusline` value `old` with this change: an object keeps its other keys, any other value starts a
+    /// new object; a `colors` that is not an object is replaced. An empty `colors` is removed; an empty object is `None`.
+    fn apply(&self, old: Option<serde_json::Value>) -> Option<serde_json::Value> {
+        let mut obj = match old {
+            Some(serde_json::Value::Object(m)) => m,
+            _ => serde_json::Map::new(),
+        };
+        let (key, value) = self.json();
+        match (key.as_slice(), value) {
+            ([k], Some(v)) => {
+                obj.insert(k.to_string(), v);
+            }
+            ([k], None) => {
+                obj.remove(*k);
+            }
+            ([k, slot], v) => {
+                let mut colors = match obj.remove(*k) {
+                    Some(serde_json::Value::Object(m)) => m,
+                    _ => serde_json::Map::new(),
+                };
+                match v {
+                    Some(v) => colors.insert(slot.to_string(), v),
+                    None => colors.remove(*slot),
+                };
+                if !colors.is_empty() {
+                    obj.insert(k.to_string(), serde_json::Value::Object(colors));
+                }
+            }
+            _ => {}
+        }
+        (!obj.is_empty()).then_some(serde_json::Value::Object(obj))
+    }
+
+    /// Sets or removes the key of user config.
+    fn save(&self, config_file: &Path) -> anyhow::Result<()> {
+        let (key, _) = self.json();
+        let mut path = vec!["statusline"];
+        path.extend(key);
+        match self {
+            StatuslineChange::Line1(Some(g)) => set_user_key(config_file, &path, str_arrays(g)),
+            StatuslineChange::Drop(Some(ids)) => set_user_key(config_file, &path, str_array(ids)),
+            StatuslineChange::Icons(Some(i)) => set_user_key(config_file, &path, i.as_str()),
+            StatuslineChange::Line2(Some(b)) => set_user_key(config_file, &path, *b),
+            StatuslineChange::Color { value: Some(c), .. } => set_user_key(config_file, &path, c.text()),
+            _ => remove_user_key(config_file, &path),
+        }
+    }
 }
 
 /// The reply reads `<verb> <words> …`.
@@ -94,7 +184,16 @@ impl Setting {
             Setting::Guard { guard, level } => {
                 o.guards.insert(guard.clone(), level.clone());
             }
-            Setting::Statusline(s) => o.statusline = Some(super::statusline::name(*s).to_string()),
+            Setting::Statusline(c) => o.statusline = c.apply(o.statusline.take()),
+        }
+    }
+
+    /// The words of the session reply (SL§6.5): a `statusline` value that is set adds `set`; every other setting, and
+    /// a `statusline` reset, keeps `words`.
+    fn session_words(&self, words: &str) -> String {
+        match self {
+            Setting::Statusline(c) if !c.is_reset() => format!("{words} set"),
+            _ => words.to_string(),
         }
     }
 
@@ -105,7 +204,7 @@ impl Setting {
             Setting::Units(b) => set_user_key(config_file, &["features", "work_units"], *b),
             Setting::RedactionContent(b) => set_user_key(config_file, &["features", "redaction", "content"], *b),
             Setting::Guard { guard, level } => set_user_key(config_file, &["guards", guard], level.as_str()),
-            Setting::Statusline(s) => set_user_key(config_file, &["statusline", "style"], super::statusline::name(*s)),
+            Setting::Statusline(c) => c.save(config_file),
         }
     }
 }
@@ -266,7 +365,7 @@ pub(crate) fn mirror(ctx: &VerbCtx, dir: &SessionDir, value: Mirror) -> anyhow::
             start_snapshot_child(&ctx.paths, &m.ws_id, &zygo, force, &|t| store.log_error(&format!("verb mirror: {t}")));
         }
     } else {
-        let mux = Tmux::new(super::tmux_program(), written.tmux_socket.clone());
+        let mux = mux::open(super::tmux_program(), written.tmux_socket.clone());
         let _ = snapshot::after_write(&ctx.paths, &mux, &m.ws_id, snapshot::HOOK_WAIT);
     }
     Ok(())
@@ -325,7 +424,7 @@ pub fn set_session(ctx: &VerbCtx, m: &Merged, c: SessionChange) -> anyhow::Resul
     if let Some(e) = lost {
         return Err(anyhow!("redaction failed: {e}; the session may already use the new setting{note}"));
     }
-    let done = format!("{verb} {words} for this session");
+    let done = format!("{verb} {} for this session", setting.session_words(&words));
     if !ctx.save {
         return Ok(format!("{done}{note}"));
     }
@@ -436,7 +535,11 @@ pub(crate) mod tests {
         const WS: &str = "0123456789abcdef";
         const PANE: &str = "kaaaaaaaa";
         const SID: &str = "01JTESTSESSIONAAAAAAAAAAAA";
-        assert_eq!(std::env::var("ZYGO_WORKSPACE").as_deref(), Ok(WS), "run by slash_mirror_waits_only_within_the_hook_deadline");
+        // Run alone (not by slash_mirror_waits_only_within_the_hook_deadline), the child has not the parent's
+        // `ZYGO_WORKSPACE`: it passes with no check.
+        if std::env::var("ZYGO_WORKSPACE").as_deref() != Ok(WS) {
+            return;
+        }
         let d = TempDir::new().unwrap();
         let dir = sd(d.path());
         let member = Member { ws_id: WS.into(), pane: PANE.into(), ..Default::default() };
@@ -764,5 +867,34 @@ pub(crate) mod tests {
             assert!(e.starts_with("zygo status: team config (team): ") && e.contains(want), "{e:?}");
             assert!(!e.contains('\u{1b}') && !e.contains('\n'), "{e:?}");
         }
+    }
+
+    /// SL-7 premise: `remove_user_key` removes one key of user config by the file rules of `set_user_key` (the line
+    /// ends and the other bytes stay), removes each table that it leaves empty, and changes nothing for a missing key.
+    #[test]
+    fn slverb_remove_user_key_keeps_other_bytes_and_removes_each_empty_table() {
+        let d = TempDir::new().unwrap();
+        let f = d.path().join("config.toml");
+        let text = "[user]\r\nx = 1 # c\r\n[statusline]\r\nstyle = \"verbose\"\r\nline2 = false\r\n[statusline.colors]\r\nctx = \"dim\"\r\n";
+        std::fs::write(&f, text).unwrap();
+        remove_user_key(&f, &["statusline", "line2"]).unwrap();
+        remove_user_key(&f, &["statusline", "colors", "ctx"]).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[user]\r\nx = 1 # c\r\n[statusline]\r\nstyle = \"verbose\"\r\n");
+        remove_user_key(&f, &["statusline", "style"]).unwrap();
+        remove_user_key(&f, &["statusline", "icons"]).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[user]\r\nx = 1 # c\r\n");
+    }
+
+    /// SL-7 review L3: `remove_user_key` moves no comment: the comment of a removed key goes with the key, and the
+    /// comment above the header of a removed table goes with the table.
+    #[test]
+    fn slverb_remove_user_key_takes_the_attached_comments() {
+        let d = TempDir::new().unwrap();
+        let f = d.path().join("config.toml");
+        std::fs::write(&f, "[user]\nx = 1\n# the status line\n[statusline]\n# line 2 off\nline2 = false # why\nicons = \"plain\"\n").unwrap();
+        remove_user_key(&f, &["statusline", "line2"]).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[user]\nx = 1\n# the status line\n[statusline]\nicons = \"plain\"\n");
+        remove_user_key(&f, &["statusline", "icons"]).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[user]\nx = 1\n");
     }
 }

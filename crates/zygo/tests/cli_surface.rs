@@ -38,6 +38,7 @@ fn help_lists_every_command() {
         "compact",
         "profile",
         "work",
+        "plan",
         "usage",
         "marketplace",
         "plugins",
@@ -142,7 +143,7 @@ fn flags() {
 
 #[test]
 fn verbs_match_spec() {
-    let want: [(&str, &str); 19] = [
+    let want: [(&str, &str); 21] = [
         ("help", "[<verb>]"),
         ("status", ""),
         ("usage", ""),
@@ -152,16 +153,18 @@ fn verbs_match_spec() {
         ("guards", "[<guard> <level>]"),
         ("units", "on|off"),
         ("work", "[<id>|clear]"),
+        ("plan", "[report <text>|clear]"),
         ("plugins", "[list|enable|disable|approve <m>:<p>]"),
         ("marketplace", "[list|add|update|remove …]"),
         ("profile", "[<name>|none]"),
         ("compact-tool", "on|off"),
-        ("statusline", "[compact|verbose]"),
+        ("statusline", "[line1|drop|icons|line2|color …]"),
         ("down", "[--now] [--timeout <dur>] [--wait] [--all] [--] [<name>]"),
         ("ls", ""),
         ("workspace", "[approve [--yes] [--digest <hex>]]"),
         ("decision", "ls|show|deps|check …"),
         ("mail", "send|read|ls …"),
+        ("lead-edit", "reset"),
     ];
     let specs = zygo_core::verbs::VERB_SPECS;
     assert_eq!(specs.len(), want.len());
@@ -181,6 +184,7 @@ fn verbs_match_spec() {
             "guards",
             "units",
             "work",
+            "plan",
             "plugins",
             "marketplace",
             "profile",
@@ -190,7 +194,8 @@ fn verbs_match_spec() {
             "ls",
             "workspace",
             "decision",
-            "mail"
+            "mail",
+            "lead-edit"
         ]
     );
     let verbs = zygo::cmd::verbs::VERBS;
@@ -562,14 +567,12 @@ fn session_start_opencode_event_subagent_prints_mechanics_only() {
     ws_state(&paths, Phase::Up, std::collections::BTreeMap::from([(WS_KEY.to_string(), m)]));
     let mechanics = zygo_hooks::session_start::mechanics_with_overrides(&sd, &v);
     let note = zygo_hooks::workspace::note(&rn).unwrap();
-    let mut req: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks/experimental.chat.system.transform.json"),
-        )
-        .unwrap(),
+    let hooks: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks.json")).unwrap(),
     )
     .unwrap();
-    req["input"]["modelID"] = serde_json::json!("read");
+    let e = &hooks["session.context (child session)"]["first"];
+    let req = serde_json::json!({"input": {"sessionID": e["sessionID"], "agent": e["agent"], "model": {"providerID": e["model"]["providerID"], "id": "read"}}, "output": {}});
     let view_before = std::fs::read(sd.view_json()).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
     common::scratch_home(&mut cmd, h.path());

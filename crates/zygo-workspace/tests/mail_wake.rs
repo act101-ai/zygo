@@ -18,8 +18,8 @@ use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_proxy::client::SessionStatus;
 use zygo_workspace::mail::wake::{
-    after_send, after_send_with, deferred_command, ready_at, resolve_program, settle, wake, Defer, Outcome, Probe, Ready, RealProbe, TmuxDefer,
-    MAX_TRIES, WAKE_TEXT,
+    after_send, after_send_at, after_send_with, deferred_command, ready_at, resolve_program, settle, wake, Defer, Outcome, Probe, Ready, RealProbe,
+    TmuxDefer, MAX_TRIES, WAKE_TEXT,
 };
 use zygo_workspace::mail::{mail_dir, store as mail_store, Message};
 use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
@@ -977,4 +977,43 @@ fn deferred_command_text() {
     assert_eq!(out, Outcome::Deferred(secs(8)));
     let (_, after, try_no) = d.taken().pop().unwrap();
     assert!(deferred_command(zygo, dir, after, try_no).unwrap().starts_with("sleep 8; "));
+}
+
+#[test] // E§5.7, E§11 step 7
+fn enlist_wake_of_a_direct_member_is_no_pane_with_no_tmux_call_and_no_log_line() {
+    let mut x = setup();
+    x.w.members.get_mut(ELENA).unwrap().direct = true;
+    let f = Fake::good();
+    // A busy probe gives `Busy` when it runs first: `NoPane` shows that the direct check comes before the probe.
+    assert_eq!(wake(&x.s, &x.w, &f, ELENA, GAP, &At { idle: false, now: at(T0) }, Duration::MAX), Outcome::NoPane);
+    assert!(f.calls().is_empty(), "{:?}", f.calls());
+    assert!(errors(&x.s).is_empty(), "{:?}", errors(&x.s));
+    assert_eq!(wake_json(&x.s), None);
+    assert!(!mail_dir(&x.p, ID).join(ELENA).join("wake.lock").exists());
+    assert_eq!(new_count(&x.p), 1);
+    // The direct check comes before the AU26 check too.
+    x.w.members.get_mut(ELENA).unwrap().launch.events_off = true;
+    assert_eq!(wake(&x.s, &x.w, &f, ELENA, GAP, &At { idle: false, now: at(T0) }, Duration::MAX), Outcome::NoPane);
+    assert!(f.calls().is_empty(), "{:?}", f.calls());
+}
+
+#[test] // E§5.7, E§11 step 7
+fn enlist_after_send_queues_no_retry_for_a_direct_member() {
+    let mut x = setup();
+    x.w.members.get_mut(ELENA).unwrap().direct = true;
+    // Part A: a stub tmux that records each call; a deferral would be a `run-shell` call.
+    let dir = TempDir::new().unwrap();
+    let calls = dir.path().join("calls");
+    let stub = dir.path().join("tmux");
+    fs::write(&stub, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexit 1\n", calls.display())).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = after_send_at(&x.p, &x.w, &stub, &[ELENA.to_string()], &MailConfig::default(), at(T0));
+    assert_eq!(out, vec![(ELENA.to_string(), Outcome::NoPane)]);
+    assert!(!calls.exists(), "{:?}", fs::read_to_string(&calls));
+    assert!(errors(&x.s).is_empty(), "{:?}", errors(&x.s));
+    assert_eq!(wake_json(&x.s), None);
+    // Part B: `settle` keeps `NoPane` and defers nothing.
+    let d = Defers::default();
+    assert_eq!(settle(&x.s, &x.w, ELENA, Outcome::NoPane, &d, 1, GAP, at(T0)), Outcome::NoPane);
+    assert!(d.taken().is_empty());
 }

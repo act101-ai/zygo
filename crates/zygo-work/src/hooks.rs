@@ -1,5 +1,6 @@
 //! The `work` hook (§13.3): `begin` on `work_begin`, one line per tool call, the fold on `SubagentStop`.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -11,6 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use zygo_config::{LoadContext, Merged, RepoFile};
 use zygo_core::hook::{HookInput, HookOutput, HookReply};
+use zygo_core::module::{owner, Contribution, Toggles};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
@@ -161,6 +163,8 @@ pub(crate) fn is_zygo(agent_type: Option<&str>) -> bool {
 
 /// The deny reason for `work_verdict` inside a subagent (§13.3: lead only).
 pub const VERDICT_LEAD_ONLY: &str = "zygo: work_verdict is for the lead only. Report your result to the lead; the lead records the verdict.";
+/// The refusal of the status tool inside a subagent (status line design SL§6.7 "Lead only").
+pub const STATUS_LEAD_ONLY: &str = "plan_status is for the lead; put your status in your report";
 
 /// Chosen bound per `files` path: POSIX `PATH_MAX`, so `begin.json` stays bounded (64 × 4,096 + 1,024 bytes ≈ 265 KiB).
 pub const MAX_PATH_BYTES: usize = 4096;
@@ -182,6 +186,10 @@ pub fn run_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOutput> 
     // `PreToolUse` on `work_verdict` (`--event verdict`): an `agent_id` key, any value, is a subagent (§8.3 mechanism).
     if input.cli_event.as_deref() == Some("verdict") {
         return Ok(if input.has_agent_id { deny(input.agent, VERDICT_LEAD_ONLY) } else { HookOutput::None });
+    }
+    // `PreToolUse` on the status tool (`--event status`, SL§6.7): the same rule, before the read of `work_units`.
+    if input.cli_event.as_deref() == Some("status") {
+        return Ok(if input.has_agent_id { deny(input.agent, STATUS_LEAD_ONLY) } else { HookOutput::None });
     }
     let cwd = cwd_of(input)?;
     if !units_on(ctx, &cwd) {
@@ -282,8 +290,11 @@ fn begin(input: &HookInput, ctx: &HookCtx, cwd: &Path) -> anyhow::Result<()> {
 }
 
 const EDIT_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
-/// act-lite's navigation tools (§10.5).
+/// The navigation tools of the two navigation plugins, act101 and act-lite (§10.5, navigation plugin choice design NP§6.3).
 const NAV_TOOLS: [&str; 4] = ["skeleton", "symbols", "symbols_batch", "repo_outline"];
+/// The MCP server names of the two navigation plugins (NP§6.3), the plugins of `zygo_plugins::select::NAV_PLUGINS`,
+/// which this crate does not depend on. The session text names only these plugins (zygo-hooks).
+pub const NAV_SERVERS: [&str; 2] = ["act101", "act-lite"];
 const NAV_KEYS: [&str; 5] = ["path", "file_path", "file", "paths", "files"];
 
 /// A copy of `v` with every object's keys in sorted order.
@@ -363,9 +374,10 @@ pub(crate) fn normalize(p: &Path) -> PathBuf {
     out
 }
 
-/// `name` is one of act-lite's navigation tools in the client's MCP tool-name form (`ClientSpec::mcp_server`, §10.5).
+/// `name` is one of the navigation tools of act101 or act-lite (a server whose name ends with one of [`NAV_SERVERS`])
+/// in the client's MCP tool-name form (`ClientSpec::mcp_server`, §10.5, NP§6.3).
 fn nav_tool(name: &str, agent: Agent) -> bool {
-    NAV_TOOLS.iter().any(|t| (agent.spec().mcp_server)(name, t).is_some_and(|s| s.ends_with("act-lite")))
+    NAV_TOOLS.iter().any(|t| (agent.spec().mcp_server)(name, t).is_some_and(|s| NAV_SERVERS.iter().any(|n| s.ends_with(n))))
 }
 
 fn nav_paths(input: &Value, cwd: &Path) -> Vec<String> {
@@ -543,15 +555,17 @@ fn stop_fold(g: AgentLock, b: &Begin, wd: &Path, agent: &str, ctx: &HookCtx) -> 
     Ok(())
 }
 
-/// `overrides.json`, else the session view, else the config for `cwd`, else on (§17.1).
+/// The toggle of the module of the `work` hook, through `Toggles` (FM§6.1, HC§6.3): `overrides.json`, else the session
+/// view, else the config for `cwd`, else on (§17.1). The override is read from `overrides.json` directly, as before
+/// (D45); the view is read only when no override gives the value, and the config only when neither gives it.
 pub fn units_on(ctx: &HookCtx, cwd: &Path) -> bool {
-    if let Some(w) = Overrides::load(ctx.session_dir).work_units {
-        return w;
-    }
-    if let Ok(v) = SessionView::load(ctx.session_dir) {
-        return v.work_units;
-    }
-    (ctx.config)(cwd).is_none_or(|m| m.config.features.work_units)
+    let ov = Overrides::load(ctx.session_dir);
+    let view_cell = OnceCell::new();
+    let view = || view_cell.get_or_init(|| SessionView::load(ctx.session_dir).ok()).as_ref();
+    let overrides = || Some(&ov);
+    let config = |k: &str| (ctx.config)(cwd).and_then(|m| m.config.features.toggle(k));
+    let toggles = Toggles::new(&config, &view, &overrides);
+    owner(Contribution::Hook, "work").is_none_or(|m| toggles.on(m))
 }
 
 /// [`units_on`] with the production config lookup, for callers without a `HookCtx` (N26).

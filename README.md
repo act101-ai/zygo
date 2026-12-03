@@ -1,6 +1,6 @@
 # zygo
 
-zygo is one native binary that wraps Claude Code and OpenCode (and other coding agents to come): it routes each agent role to a chosen model through a local proxy, decreases token waste, redacts secrets from requests, tracks work units, and delivers plugins from approved marketplaces. Code navigation and the delivery skills come from the act-lite plugin, which zygo delivers from its built-in `act101` marketplace and which is on by default.
+zygo is one native binary that wraps Claude Code and OpenCode (and other coding agents to come): it routes each agent role to a chosen model through a local proxy, decreases token waste, redacts secrets from requests, tracks work units, and delivers plugins from approved marketplaces. Code navigation and the delivery skills come from the act-lite plugin, which zygo delivers from its built-in `act101` marketplace and which is on by default, or from the act101 plugin, when you enable it and `act` is installed. A session gets one of the two, never both.
 
 ---
 
@@ -59,7 +59,7 @@ On Windows, including Git Bash, set `ZYGO_NERD_FONT=1` after you install the fon
 
 - Anti-pattern: Full file reads to find one method pollutes the context window with irrelevant code
 - Anti-pattern: Random file chunk reads pollute the context window less, but repeated misses cause repeated LLM submissions, wasting tokens
-* Solution: Navigate your codebase and documentation following the structural tree using act-lite.
+* Solution: Navigate your codebase and documentation following the structural tree using act-lite, or the act101 plugin, when you enable it and `act` is installed.
 
 ### Tool Results Store
 
@@ -92,7 +92,7 @@ On Windows, including Git Bash, set `ZYGO_NERD_FONT=1` after you install the fon
 - Anti-pattern: Coding agent fails to deliver software in cohesive, testable units.
 - Anti-pattern: Coding agent drifts from plan/design across long-running sessions.
 * Solution: Plan and build software using a proven graph methodology for autonomous agentic execution.
-* These skills are delivered by the act-lite plugin (on by default).
+* These skills are delivered by the act-lite plugin (on by default), or the act101 plugin, when you enable it and `act` is installed.
 
 ### Native Terminal Multiplexing (v0.2.1)
 
@@ -144,7 +144,7 @@ irm https://raw.githubusercontent.com/act101-ai/zygo/main/scripts/install.ps1 | 
 
 No administrator rights are needed. Options, environment variables and `zygo update`: [docs/install.md](docs/install.md).
 
-Requirements: Claude Code 2.1.332 or newer, or OpenCode 1.18.16 or newer and below 2.0.0 (OpenCode 2 is not supported yet); tmux 3.2 or newer for workspaces. `zygo doctor` shows each installed version against its minimum.
+Requirements: Claude Code 2.1.332 or newer, or OpenCode 2.4.3 or newer (`zygo opencode` refuses versions below 2.0.0, its prereleases included); tmux 3.2 or newer for workspaces. `zygo doctor` shows each installed version against its minimum.
 
 Update check: `zygo claude`, `zygo opencode` and `zygo up` check for a new release at most once in 24 hours and ask `Update now? [y/N/s]` (`s` skips that version). The check runs only in a terminal, and never inside a zygo session or a workspace pane. It reads the release's public `VERSION` file and sends nothing else. To turn it off, set `[update] check = false` in user config or `ZYGO_NO_UPDATE_CHECK=1`.
 

@@ -24,7 +24,9 @@ const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const SECRET: &str = "refused: secret redaction cannot be turned off in a session";
 const OP5: &str = "workspaces need tmux; run zygo in WSL";
 /// W§9.3 step 1, OP11: /zygo:down names the marker's workspace and zygo down the cwd's; down has no SAME row.
-const NOT_IN_SAME: &[&str] = &["down", "decision"];
+/// Lead quick-edit design L§6.11 "Who can reset": only /zygo:lead-edit resets; zygo lead-edit is refused (the one more
+/// exception to §17.1; `lead_edit_slash_form_only`).
+const NOT_IN_SAME: &[&str] = &["down", "decision", "lead-edit"];
 
 /// The `Paths` that `Paths::from_env` gives for `HOME=LOCALAPPDATA=APPDATA=home`, `ZYGO_CONFIG=home/config.toml`.
 fn paths(home: &Path) -> Paths {
@@ -157,6 +159,8 @@ struct Effect {
     work: Option<Vec<u8>>,
     window: Option<WindowArg>,
     content: Option<bool>,
+    /// The text of the session's plan report (SL§6.7), without its time.
+    plan: Option<String>,
 }
 
 /// One isolated place to run one form: a home that is a git repository, a user config, and, for `session`, a live proxy session.
@@ -209,6 +213,7 @@ impl Arm {
             work: std::fs::read(h.join(".git/zygo-work")).ok(),
             window: live.and_then(|(p, id, _)| p.session(id).unwrap().status().compact),
             content: live.and_then(|(p, id, _)| p.session(id).unwrap().settings().redaction_content),
+            plan: live.and_then(|(_, _, d)| zygo_work::plan_report::load(&SessionDir::new(d.clone()), 0).map(|r| r.text)),
         }
     }
 
@@ -285,8 +290,15 @@ const SAME: &[(&str, &str, bool, i32, &str, bool)] = &[
     ("work", "", false, 0, "branch:main", false),
     ("work", "42-fix", false, 0, "branch:42-fix", true),
     ("work", "clear", false, 0, "cleared", true),
-    ("plugins", "", false, 0, "act101:act-lite (not synced)", false),
-    ("plugins", "list", false, 0, "act101:act-lite (not synced)", false),
+    ("plan", "", false, 0, "plan: none", false),
+    ("plan", "", true, 0, "plan: none", false),
+    ("plan", "report waiting on CI", true, 0, "noted", true),
+    ("plan", "clear", true, 0, "plan report cleared", false),
+    ("plan", "report waiting on CI", false, 2, PLAN_OUTSIDE, false),
+    ("plan", "clear", false, 2, PLAN_OUTSIDE, false),
+    ("plan", "report x --frob", true, 2, PLAN_USAGE, false),
+    ("plugins", "", false, 0, "act101:act-lite (not synced)\nact101:structured-dialog (not synced)", false),
+    ("plugins", "list", false, 0, "act101:act-lite (not synced)\nact101:structured-dialog (not synced)", false),
     ("plugins", "disable nope:x", false, 1, "marketplace nope is not configured", false),
     ("marketplace", "list", false, 0, "act101 github:act101-ai/act101 ", false),
     ("marketplace", "remove nope", false, 1, "marketplace nope is not configured", false),
@@ -313,13 +325,20 @@ const SAME: &[(&str, &str, bool, i32, &str, bool)] = &[
     ),
     ("compact-tool", "off", false, 0, "compact-tool off (applies at next launch)", true),
     ("compact-tool", "on", false, 0, "compact-tool on (applies at next launch)", true),
-    ("statusline", "", false, 0, "statusline compact (default)", false),
-    ("statusline", "", true, 0, "statusline compact (default)", false),
-    ("statusline", "verbose", true, 0, "statusline verbose for this session", true),
-    ("statusline", "verbose --save", true, 0, "statusline verbose for this session; saved to user config", true),
-    ("statusline", "verbose", false, 2, "zygo statusline: not in a zygo session; add --save to change user config", false),
-    ("statusline", "verbose --save", false, 0, "statusline verbose saved to user config", true),
-    ("statusline", "wide", true, 2, "zygo statusline: usage: statusline [compact|verbose]", false),
+    ("statusline", "", false, 0, STATUSLINE_SHOW, false),
+    ("statusline", "", true, 0, STATUSLINE_SHOW, false),
+    ("statusline", "verbose", true, 2, STATUSLINE_REMOVED, false),
+    ("statusline", "verbose --save", false, 2, STATUSLINE_REMOVED, false),
+    ("statusline", "line1 work,worktree model", true, 0, "statusline line1 set for this session", true),
+    ("statusline", "drop model bar", true, 0, "statusline drop set for this session", true),
+    ("statusline", "icons plain --save", true, 0, "statusline icons set for this session; saved to user config", true),
+    ("statusline", "line2 off", true, 0, "statusline line2 set for this session", true),
+    ("statusline", "color ctx bold blue", true, 0, "statusline color ctx set for this session", true),
+    ("statusline", "line2 reset", true, 0, "statusline line2 reset for this session", true),
+    ("statusline", "line2 off --save", false, 0, "statusline line2 saved to user config", true),
+    ("statusline", "line2 off", false, 2, "zygo statusline: not in a zygo session; add --save to change user config", false),
+    ("statusline", "color nope red", true, 2, "zygo statusline: unknown slot", false),
+    ("statusline", "wide", true, 2, STATUSLINE_USAGE, false),
     ("ls", "", false, if cfg!(windows) { 2 } else { 0 }, if cfg!(windows) { OP5 } else { "no workspaces" }, false),
     ("workspace", "", false, if cfg!(windows) { 2 } else { 1 }, if cfg!(windows) { OP5 } else { "no workspace for this session or folder" }, false),
     ("mail", "", false, if cfg!(windows) { 2 } else { 1 }, if cfg!(windows) { OP5 } else { "zygo: no workspace for this session or folder" }, false),
@@ -358,6 +377,99 @@ fn every_verb_has_a_row_and_a_cli_command() {
         let o = c.args([*name, "--help"]).stdin(Stdio::null()).output().unwrap();
         assert!(o.status.success(), "zygo {name} --help exited {:?}", o.status.code());
     }
+}
+
+/// Lead quick-edit design L§6.11 "Who can reset", the exception to §17.1 for `lead-edit`: `zygo lead-edit reset`
+/// exits 2 with the refusal line, and `/zygo:lead-edit reset` is the reset (here off: the session has no lead view, so
+/// no git call). Neither form changes an effect. Not ignored: neither form waits on the hook bound.
+#[test]
+fn lead_edit_slash_form_only() {
+    let a = Arm::new(true, "", None);
+    let before = a.effect();
+    let (code, out, err) = a.cli("lead-edit reset");
+    assert_eq!((code, out.as_str(), err.as_str()), (2, "", "zygo lead-edit: type /zygo:lead-edit reset in the session\n"));
+    assert_eq!(a.effect(), before);
+    assert_eq!(a.slash("lead-edit reset"), "lead edit is off for this session; nothing to reset");
+    assert_eq!(a.effect(), before);
+    assert!(!a.live.as_ref().unwrap().2.join("lead-edit-base.json").exists());
+}
+
+/// Status line design SL§6.7 "Outside a session": the line of `plan report` and `plan clear`.
+const PLAN_OUTSIDE: &str = "zygo plan: not in a zygo session";
+
+/// Status line design SL§6.7: the usage line of `plan`.
+const PLAN_USAGE: &str = "zygo plan: usage: plan [report <text> [--program <p>] [--round <n>]|clear]";
+
+/// The line of status line design SL§6.2 for an argument of `statusline`.
+const STATUSLINE_REMOVED: &str = "zygo statusline: the compact and verbose styles are removed; type zygo statusline for the settings";
+
+/// Status line design SL§6.5: the first line of the no-argument form of `statusline` when no layer sets a key.
+const STATUSLINE_SHOW: &str =
+    "line1: phase,name,mail,work,worktree model,profile ctx,bar,threshold tokens spend cache trimmed runtime stale,marker update (default)\n";
+
+/// Status line design SL§6.5: the usage line of `statusline`.
+const STATUSLINE_USAGE: &str =
+    "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>]";
+
+/// One place for a `statusline` form with no proxy (SL-7 review M1): a home with an empty user config and, for
+/// `session`, the session folder `S1` with a `view.json`. Returns the home and the session folder.
+fn statusline_arm(session: bool) -> (TempDir, Option<PathBuf>) {
+    let h = home();
+    let dir = session.then(|| {
+        let dir = paths(h.path()).sessions_dir.join("S1");
+        let sd = SessionDir::new(dir.clone());
+        sd.create().unwrap();
+        zygo_core::session_view::SessionView { session: "S1".into(), ..Default::default() }.save(&sd).unwrap();
+        dir
+    });
+    (h, dir)
+}
+
+/// The environment of a `statusline` arm: the session `S1` in `dir`, or no session.
+fn statusline_env(dir: &Option<PathBuf>) -> Env<'_> {
+    dir.as_deref().map_or_else(Env::default, |d| in_s("S1", d))
+}
+
+/// The files that a `statusline` form can change: user config and `overrides.json`.
+fn statusline_files(h: &Path, dir: Option<&PathBuf>) -> (String, Option<Vec<u8>>) {
+    (std::fs::read_to_string(h.join("config.toml")).unwrap(), dir.and_then(|d| std::fs::read(d.join("overrides.json")).ok()))
+}
+
+/// SL§13 item 16, the slash form: each form gives the same reply and the same files (`overrides.json`, user config)
+/// as the command, in a session with and without `--save` and outside one; the command gives the exit code of the
+/// row. Not ignored: no form calls the proxy, git or a workspace, so each arm is a session folder with no proxy.
+#[test]
+fn slverb_slash_and_cli_same_reply_and_files() {
+    for (session, line, code, want) in [
+        (true, "statusline line1 work,worktree model", 0, "statusline line1 set for this session"),
+        (true, "statusline drop model bar --save", 0, "statusline drop set for this session; saved to user config"),
+        (true, "statusline icons nerd", 0, "statusline icons set for this session"),
+        (true, "statusline line2 off", 0, "statusline line2 set for this session"),
+        (true, "statusline color ctx default", 0, "statusline color ctx set for this session"),
+        (true, "statusline color ctx reset --save", 0, "statusline color ctx reset for this session; saved to user config"),
+        (false, "statusline line1 model --save", 0, "statusline line1 saved to user config"),
+        (true, "statusline icons fancy", 2, "zygo statusline: expected auto, nerd or plain"),
+    ] {
+        let ((ha, da), (hb, db)) = (statusline_arm(session), statusline_arm(session));
+        assert_eq!(slash_reply(ha.path(), &statusline_env(&da), &format!("/zygo:{line}")), want, "{line}");
+        let (c, out, err) = zygo(hb.path(), &line.split_whitespace().collect::<Vec<_>>(), &statusline_env(&db), b"");
+        let reply = if c == 0 { out } else { err };
+        assert_eq!((c, reply.as_str()), (code, format!("{want}\n").as_str()), "{line}");
+        assert_eq!(statusline_files(ha.path(), da.as_ref()), statusline_files(hb.path(), db.as_ref()), "{line}");
+    }
+}
+
+/// SL§6.2, SL§13 item 5: `zygo statusline verbose` exits 2 with the line of SL§6.2, and `/zygo:statusline compact`
+/// gives the same line. Neither form changes an effect. Not ignored: the argument is refused before any hook bound.
+#[test]
+fn twoline_statusline_removed_styles_cli_and_slash() {
+    let a = Arm::new(true, "", None);
+    let before = a.effect();
+    let (code, out, err) = a.cli("statusline verbose");
+    assert_eq!((code, out.as_str(), err.as_str()), (2, "", format!("{STATUSLINE_REMOVED}\n").as_str()));
+    assert_eq!(a.effect(), before);
+    assert_eq!(a.slash("statusline compact"), STATUSLINE_REMOVED);
+    assert_eq!(a.effect(), before);
 }
 
 #[test]

@@ -127,6 +127,8 @@ fn opencode_rules() {
         &["run", "fix it"],
         &["attach", "https://u:p@h"],
         &["--", "proj"],
+        // OC-8 (V§6.3.1): a help flag that the table does not name is removed with its value
+        &["--cors", "a", "b"],
     ];
     for a in gone {
         assert_eq!(oc(a), Filtered::default(), "{a:?}");
@@ -136,7 +138,6 @@ fn opencode_rules() {
         &["-m", "zygo/lead"],
         &["--model=zygo/lead"],
         &["--agent", "build"],
-        &["--cors", "a", "b"],
         &["--port", "0"],
         &["--auto"],
         &["--print-logs"],
@@ -194,7 +195,7 @@ fn opencode_clusters_follow_the_yargs_rule() {
     assert_eq!(oc(&["-cm=a"]), Filtered::default());
     // an unlisted letter follows the same rule: `x` takes `=1`, so no letter is left to take the next token
     assert_eq!(oc(&["-x=1", "fix it"]).kept, s(&["-x=1"]));
-    assert_eq!(oc(&["-xy", "v"]).kept, s(&["-xy", "v"]));
+    assert_eq!(oc(&["-xz", "v"]).kept, s(&["-xz", "v"]));
     // Claude Code keeps Commander's rule: a value letter takes the rest of the token and ends the cluster
     assert_eq!(occ("claude-code".parse::<Agent>().unwrap(), &["-ncx"]), [("--name", s(&["cx"]))]);
     assert_eq!(cc(&["-ncx"]).kept, s(&["-ncx"]));
@@ -335,33 +336,35 @@ fn binary_options() -> Vec<(Vec<String>, Arity)> {
         .collect()
 }
 
-/// OpenCode: after `Options:`, a row is a line whose first non-space character is `-`; the names are the text up to
-/// the first run of two spaces, split at `, `. The row and the lines below it up to the next row hold the type tag:
-/// `[array]` variadic, `[string]` or `[number]` required, `[boolean]` boolean.
+/// OpenCode 2 (`fixtures/opencode/help/*.txt`): a row is a line that starts with spaces and then `--`; the names
+/// are the text up to the first run of two spaces, split at `, `, each its first word; a word after the last name is
+/// the value type (required), none or `[=name]` is a boolean. A short letter with two owners stays only on the row of
+/// the V§6.3.1 table (D61 d): `-f` on `--file`, `-m` on `--model`.
 fn opencode_options() -> Vec<(Vec<String>, Arity)> {
-    let text = fixture("opencode/help.txt");
-    let mut rows: Vec<(Vec<String>, String)> = vec![];
-    for l in text.lines().skip_while(|l| *l != "Options:").skip(1) {
-        let t = l.trim_start();
-        if t.starts_with('-') {
-            rows.push((t.split("  ").next().unwrap().split(", ").map(str::to_string).collect(), t.to_string()));
-        } else if let Some(last) = rows.last_mut() {
-            last.1.push_str(t);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/help");
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    files.sort();
+    let mut rows = vec![];
+    for p in files {
+        let text = std::fs::read_to_string(&p).unwrap();
+        for l in text.lines().filter(|l| l.starts_with(' ') && l.trim_start().starts_with("--")) {
+            let mut names = vec![];
+            let mut kind = "";
+            for part in l.trim().split("  ").next().unwrap().split(", ") {
+                let (name, rest) = part.split_once(' ').unwrap_or((part, ""));
+                names.push(name.to_string());
+                kind = rest;
+            }
+            if matches!(names[0].as_str(), "--force" | "--method") {
+                names.truncate(1);
+            }
+            // the global rows repeat in each file: one row for each name set
+            if !rows.iter().any(|(n, _)| *n == names) {
+                rows.push((names, if kind.is_empty() || kind == "[=name]" { Arity::None } else { Arity::Required }));
+            }
         }
     }
-    rows.into_iter()
-        .map(|(names, row)| {
-            let arity = if row.contains("[array]") {
-                Arity::Variadic
-            } else if row.contains("[string]") || row.contains("[number]") {
-                Arity::Required
-            } else {
-                assert!(row.contains("[boolean]"), "{row}");
-                Arity::None
-            };
-            (names, arity)
-        })
-        .collect()
+    rows
 }
 
 /// Proves by behaviour that the filter gives `name` the arity of the help and the class of the plan. `--model` is a
@@ -401,7 +404,9 @@ const CC_REMOVED: &[&str] = &[
     "--append-system-prompt",
 ];
 const CC_CONTENT: &[&str] = &["--agents", "--mcp-config", "--json-schema", "--plugin-url"];
-const OC_REMOVED: &[&str] = &["-c", "--continue", "-s", "--session", "--fork", "--prompt"];
+/// The Keep names of V§6.3.1; every other flag of the 2.x help is removed (Session, Remove, or not in the table).
+const OC_KEPT: &[&str] =
+    &["-m", "--model", "--agent", "--format", "--thinking", "--auto", "--log-level", "--print-logs", "--replay", "--port", "--hostname"];
 /// The hidden Claude Code 2.1.331 options that are removed with their value (FIX-31 D4 `Remove` rows), and `--remote`
 /// (a session row, as `--cloud`).
 const CC_HIDDEN_REMOVED: &[&str] = &[
@@ -513,12 +518,12 @@ fn claude_filter_matches_pinned_help() {
 fn opencode_filter_matches_pinned_help() {
     let opts = opencode_options();
     let all: Vec<&str> = opts.iter().flat_map(|o| o.0.iter().map(String::as_str)).collect();
-    for n in OC_REMOVED {
+    for n in OC_KEPT {
         assert!(all.contains(n), "{n} is not in the pinned help");
     }
     for (names, arity) in &opts {
         for n in names {
-            probe("opencode".parse::<Agent>().unwrap(), n, *arity, OC_REMOVED.contains(&n.as_str()));
+            probe("opencode".parse::<Agent>().unwrap(), n, *arity, !OC_KEPT.contains(&n.as_str()));
         }
     }
 }
@@ -545,17 +550,16 @@ fn every_short_flag_in_the_pinned_help_is_classified() {
     assert_eq!(claude, ['c', 'd', 'h', 'n', 'p', 'r', 'v', 'w']);
     assert_eq!(table_letters("claude-code".parse::<Agent>().unwrap()), ['c', 'd', 'n', 'p', 'r', 'w']);
     let opencode = short_letters(&opencode_options());
-    assert_eq!(opencode, ['c', 'h', 'm', 's', 'v']);
-    assert_eq!(table_letters("opencode".parse::<Agent>().unwrap()), ['c', 'f', 'm', 'p', 's', 'u']);
-    // the help set is the table set plus the exempt letters; -f, -p and -u are options of run and attach (FIX-31 D3), not of the default help
-    for (help, agent, sub) in
-        [(claude, "claude-code".parse::<Agent>().unwrap(), &[][..]), (opencode, "opencode".parse::<Agent>().unwrap(), &['f', 'p', 'u'][..])]
-    {
-        let mut want: Vec<char> = table_letters(agent).into_iter().filter(|c| !sub.contains(c)).collect();
-        want.extend(['h', 'v']);
-        want.sort_unstable();
-        assert_eq!(help, want, "{agent:?}");
-    }
+    assert_eq!(opencode, ['H', 'c', 'd', 'f', 'h', 'm', 'n', 's', 'v', 'w', 'y']);
+    assert_eq!(table_letters("opencode".parse::<Agent>().unwrap()), ['H', 'c', 'd', 'f', 'h', 'm', 'n', 'p', 's', 'u', 'v', 'w', 'y']);
+    // the help set is the table set plus the exempt letters
+    let mut want: Vec<char> = table_letters("claude-code".parse::<Agent>().unwrap());
+    want.extend(['h', 'v']);
+    want.sort_unstable();
+    assert_eq!(claude, want);
+    // OC-8 (V§6.3.1): every 2.x letter is a table row, `h` and `v` too; -p and -u are the 1.x secret rows (D61 u)
+    let want: Vec<char> = table_letters("opencode".parse::<Agent>().unwrap()).into_iter().filter(|c| !['p', 'u'].contains(c)).collect();
+    assert_eq!(opencode, want);
     // FIX-31 B1: every letter of a cluster is looked up, so a cluster that holds a session or print letter is removed whole, also after -h or -v.
     assert_eq!(cc(&["-vp"]), Filtered::default());
     assert_eq!(cc(&["-hc"]), Filtered::default());
@@ -831,9 +835,15 @@ fn removed_labels_are_empty_only_when_nothing_is_removed() {
     }
 }
 
-#[test] // FIX-24 D2, W§7.2 member.launch.events_off: Claude Code by the walk of `filter`, OpenCode by its subcommand rule; a flag value and a token after `--` count as nothing
+#[test] // FIX-24 D2, W§7.2 member.launch.events_off: Claude Code by the walk of `filter`; OpenCode 2 never (V§6.3.5); a flag value and a token after `--` count as nothing
 fn events_off_follows_the_walk_of_filter() {
-    let on: &[(Agent, &[&str])] = &[
+    let on: &[(Agent, &[&str])] =
+        &[("claude-code".parse::<Agent>().unwrap(), &["--bare"]), ("claude-code".parse::<Agent>().unwrap(), &["--model", "m", "--bare"])];
+    for &(agent, a) in on {
+        assert!(events_off(agent, &s(a)), "events off: {agent:?} {a:?}");
+    }
+    let off: &[(Agent, &[&str])] = &[
+        // OC-8 (V§6.3.5): OpenCode 2 events are never off; these were on for 1.x
         ("opencode".parse::<Agent>().unwrap(), &["--pure"]),
         ("opencode".parse::<Agent>().unwrap(), &["--pure=true"]),
         ("opencode".parse::<Agent>().unwrap(), &["--model", "m", "--pure"]),
@@ -843,13 +853,6 @@ fn events_off_follows_the_walk_of_filter() {
         ("opencode".parse::<Agent>().unwrap(), &["run", "--attach", "http://h"]),
         ("opencode".parse::<Agent>().unwrap(), &["run", "--attach=http://h"]),
         ("opencode".parse::<Agent>().unwrap(), &["run", "x", "--attach", "http://h"]),
-        ("claude-code".parse::<Agent>().unwrap(), &["--bare"]),
-        ("claude-code".parse::<Agent>().unwrap(), &["--model", "m", "--bare"]),
-    ];
-    for &(agent, a) in on {
-        assert!(events_off(agent, &s(a)), "events off: {agent:?} {a:?}");
-    }
-    let off: &[(Agent, &[&str])] = &[
         ("opencode".parse::<Agent>().unwrap(), &[]),
         ("opencode".parse::<Agent>().unwrap(), &["--attach"]), // a saved `run --attach`: the TUI ignores it (P12)
         ("opencode".parse::<Agent>().unwrap(), &["--attach=http://h"]),
@@ -870,79 +873,73 @@ fn events_off_follows_the_walk_of_filter() {
     }
 }
 
-#[test] // FIX-24 diff review round 2, finding 1: OpenCode 1.19.6 gives an unlisted long flag without `=` the next token
-fn events_off_takes_the_value_of_an_unlisted_opencode_flag() {
-    let on: &[&[&str]] = &[
-        &["--attach", "http://h", "run", "msg"],
-        &["--zzunknown", "X", "attach", "http://h"],
-        &["--zzunknown", "--pure"],               // a token that starts with `-` is not the value
-        &["--zzunknown=X", "attach", "http://h"], // `=` carries the value, so `attach` is the subcommand
-    ];
-    for a in on {
-        assert!(events_off("opencode".parse::<Agent>().unwrap(), &s(a)), "events off: {a:?}");
-    }
-    let off: &[&[&str]] = &[
-        &["--zzunknown", "attach"],                      // `attach` is the value of --zzunknown, not the subcommand
-        &["--zzunknown", "run", "--attach", "http://h"], // `run` is the value; no subcommand
-    ];
-    for a in off {
-        assert!(!events_off("opencode".parse::<Agent>().unwrap(), &s(a)), "not events off: {a:?}");
-    }
-}
-
-#[test] // FIX-24 diff review round 3, finding 2: one case per row of the OpenCode 1.19.6 matrix (`<flags> attach --help`
-        // and `<flags> run --help`, compared with `cmp` to `attach --help` and `run --help`; nodes/FIX-24.md)
-fn opencode_subcommand_follows_the_opencode_1_19_6_parser() {
-    // Rows "F S": F takes no value, so S stays the subcommand. Rows "F X S": X is the subcommand, not S.
-    for f in ["--print-logs", "--no-replay", "--no-zz", "--pure"] {
-        for sub in ["attach", "run"] {
+#[test] // FIX-24 diff review round 3, finding 2 (the rows of the OpenCode 1.19.6 matrix); OC-8 (V§6.3.1, D61 c, t): the
+        // root booleans of 2.4.3 and each command boolean take no value; backlog OC-7 for OC-8 (1), (3)
+fn oc2_cli_subcommand_follows_the_root_booleans_of_2_4_3() {
+    // Rows "F S": F takes no value, so S stays the subcommand. Rows "F X S": X is the first word, a directory (not a
+    // name of SUBCOMMANDS, OC-7), so there is no subcommand.
+    for f in [
+        "--print-logs",
+        "--no-replay",
+        "--no-zz",
+        "--standalone",
+        "--auto",
+        "-c",
+        "--continue",
+        "-h",
+        "-v",
+        "--wizard",
+        "--fork",
+        "--thinking",
+        "-xy",
+    ] {
+        for sub in ["serve", "run"] {
             assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, sub])), Some((1, sub)), "{f} {sub}");
-            assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", sub])), Some((1, "X")), "{f} X {sub}");
+            assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", sub])), None, "{f} X {sub}");
         }
     }
-    // Rows "F X S": F takes X, so S is the subcommand. Rows "F S": F takes S, so there is no subcommand.
-    for f in ["--mini", "--mdns", "--auto", "--zzunknown", "-x"] {
-        for sub in ["attach", "run"] {
+    // Rows "F X S": F takes X, so S is the subcommand. Rows "F S": S is a name of SUBCOMMANDS, so it is the
+    // subcommand, not the value (OpenCode 2.4.3, oc-parse P7; OC-12). The 1.x flags `--mini`, `--mdns` and `--pure`
+    // are unknown flags of 2.4.3 (D61 k: the 1.19.6 value rule).
+    for f in ["--mini", "--mdns", "--pure", "--zzunknown", "-x", "-xz"] {
+        for sub in ["serve", "run"] {
             assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", sub])), Some((2, sub)), "{f} X {sub}");
-            assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, sub])), None, "{f} {sub}");
+            assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, sub])), Some((1, sub)), "{f} {sub}");
         }
-    }
-    for f in ["-c", "--continue", "--fork", "-xy"] {
-        assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", "attach"])), Some((2, "attach")), "{f} X attach");
-        assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "attach"])), None, "{f} attach");
     }
     type Row<'a> = (&'a [&'a str], Option<(usize, &'a str)>);
     let rows: &[Row] = &[
-        // the global booleans of help.txt that the matrix could see (`-v` and `--version` print and stop)
-        (&["-v", "attach"], Some((1, "attach"))),
-        (&["-v", "X", "attach"], Some((1, "X"))),
-        (&["--version", "attach"], Some((1, "attach"))),
-        (&["-h", "attach"], Some((1, "attach"))),
-        (&["-h", "X", "attach"], Some((1, "X"))),
-        (&["--help", "X", "attach"], Some((1, "X"))),
+        // the global booleans of the 2.4.3 root help
+        (&["-v", "serve"], Some((1, "serve"))),
+        (&["-v", "X", "serve"], None),
+        (&["--version", "serve"], Some((1, "serve"))),
+        (&["-h", "serve"], Some((1, "serve"))),
+        (&["-h", "X", "serve"], None),
+        (&["--help", "X", "serve"], None),
         // a table flag with a value
-        (&["--model", "X", "attach"], Some((2, "attach"))),
+        (&["--model", "X", "serve"], Some((2, "serve"))),
         // a flag takes `true` or `false`: an unknown flag and a default-command flag as a value, a global boolean too
-        (&["--zzunknown", "true", "attach"], Some((2, "attach"))),
-        (&["--zzunknown", "false", "attach"], Some((2, "attach"))),
-        (&["--mini", "true", "attach"], Some((2, "attach"))),
-        (&["--mini", "false", "attach"], Some((2, "attach"))),
-        (&["--pure", "true", "attach"], Some((2, "attach"))),
-        (&["--pure", "false", "attach"], Some((2, "attach"))),
-        (&["--print-logs", "true", "attach"], Some((2, "attach"))),
-        (&["--print-logs", "false", "attach"], Some((2, "attach"))),
-        // a `--no-` flag does not take `true`
-        (&["--no-zz", "true", "attach"], Some((1, "true"))),
+        (&["--zzunknown", "true", "serve"], Some((2, "serve"))),
+        (&["--zzunknown", "false", "serve"], Some((2, "serve"))),
+        (&["--mini", "true", "serve"], Some((2, "serve"))),
+        (&["--mini", "false", "serve"], Some((2, "serve"))),
+        (&["--pure", "true", "serve"], Some((2, "serve"))),
+        (&["--pure", "false", "serve"], Some((2, "serve"))),
+        (&["--print-logs", "true", "serve"], Some((2, "serve"))),
+        (&["--print-logs", "false", "serve"], Some((2, "serve"))),
+        (&["--fork", "true", "serve"], Some((2, "serve"))),
+        // a `--no-` flag does not take `true`, which is then the first word, a directory
+        (&["--no-zz", "true", "serve"], None),
         // a token that starts with `-` is not a value
-        (&["--zzunknown", "--print-logs", "attach"], Some((2, "attach"))),
-        (&["--zzunknown", "-x", "attach"], None),
+        (&["--zzunknown", "--print-logs", "serve"], Some((2, "serve"))),
+        (&["--zzunknown", "-x", "serve"], Some((2, "serve"))),
         // `=` carries the value
-        (&["-x=X", "attach"], Some((1, "attach"))),
-        (&["--zzunknown=X", "attach"], Some((1, "attach"))),
-        // a flag takes one token only
-        (&["--cors", "a", "b", "attach"], Some((2, "b"))),
+        (&["-x=X", "serve"], Some((1, "serve"))),
+        (&["--zzunknown=X", "serve"], Some((1, "serve"))),
+        // a flag takes one token only: `b` is the first word, a directory
+        (&["--cors", "a", "b", "serve"], None),
         // `--` ends the flags: no subcommand after it
-        (&["--", "attach"], None),
+        (&["--", "serve"], None),
     ];
     for (a, want) in rows {
         assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(a)), *want, "{a:?}");
@@ -961,7 +958,7 @@ fn an_unlisted_opencode_flag_keeps_its_value() {
     assert_eq!(oc(&["--zzunknown"]).kept, s(&["--zzunknown"]), "no next token");
     assert_eq!(oc(&["--zzunknown=X", "proj"]).kept, s(&["--zzunknown=X"]), "= carries the value");
     assert_eq!(oc(&["-x", "X"]).kept, s(&["-x", "X"]), "-x X");
-    assert_eq!(oc(&["-xy", "X"]).kept, s(&["-xy", "X"]), "-xy X: the last letter takes the value");
+    assert_eq!(oc(&["-xz", "X"]).kept, s(&["-xz", "X"]), "-xz X: the last letter takes the value");
     assert_eq!(oc(&["-r", "abc"]).kept, s(&["-r", "abc"]), "-r abc");
     assert_eq!(oc(&["-x=X", "proj"]).kept, s(&["-x=X"]), "-x=X proj");
     assert_eq!(oc(&["--zzunknown", "X", "--", "Y"]).kept, s(&["--zzunknown", "X"]), "--zzunknown X -- Y");
@@ -979,63 +976,43 @@ fn an_unlisted_opencode_flag_keeps_its_value() {
     );
 }
 
-#[test] // FIX-31, AU30, W-C7: a boolean of an OpenCode command keeps no value; a run message is never saved
+#[test] // FIX-31, AU30, W-C7: a boolean of an OpenCode command keeps no value; a run message is never saved. OC-8
+        // (V§6.3.1, D61 z): each 2.x boolean is a table row; a Keep boolean keeps a `true` or `false` after it, as the walk
+        // reads it, and never another word
 fn an_opencode_boolean_takes_only_true_or_false() {
-    for n in [
-        "-h",
-        "--help",
-        "-v",
-        "--version",
-        "--print-logs",
-        "--pure",
-        "--mdns",
-        "--auto",
-        "--mini",
-        "--replay",
-        "--share",
-        "--thinking",
-        "-i",
-        "--interactive",
-        "--yolo",
-        "--dangerously-skip-permissions",
-        "--demo",
-        "--major",
-        "--keep-config",
-        "--keep-data",
-        "--dry-run",
-        "--force",
-        "--verbose",
-        "--refresh",
-        "--sanitize",
-        "-g",
-        "--global",
-    ] {
-        assert_eq!(oc(&[n, "msg"]).kept, s(&[n]), "{n} msg");
-        assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&[n, "msg"])), s(&["msg"]), "{n} msg: msg removed");
-        assert_eq!(oc(&[n, "true"]).kept, s(&[n, "true"]), "{n} true");
-        assert_eq!(oc(&[n, "false"]).kept, s(&[n, "false"]), "{n} false");
+    use zygo_core::client::opencode::COMMAND_BOOLEANS;
+    for n in COMMAND_BOOLEANS {
+        let keep = OC_KEPT.contains(n);
+        assert_eq!(oc(&[n, "msg"]).kept, if keep { s(&[n]) } else { vec![] }, "{n} msg");
+        assert_eq!(
+            removable("opencode".parse::<Agent>().unwrap(), &s(&[n, "msg"])),
+            if keep { s(&["msg"]) } else { s(&[n, "msg"]) },
+            "{n} msg: removed"
+        );
+        for v in ["true", "false"] {
+            assert_eq!(oc(&[n, v]).kept, if keep { s(&[n, v]) } else { vec![] }, "{n} {v}");
+            assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&[n, v])), if keep { vec![] } else { s(&[n, v]) }, "{n} {v}: removed");
+        }
     }
     assert_eq!(oc(&["--print-logs", "msg"]).kept, s(&["--print-logs"]), "--print-logs msg");
     assert_eq!(oc(&["--no-x", "msg"]).kept, s(&["--no-x"]), "--no-x msg");
     assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&["--no-x", "msg"])), s(&["msg"]), "--no-x msg: msg removed");
     assert_eq!(oc(&["--no-x", "true"]).kept, s(&["--no-x"]), "--no-x true");
     assert_eq!(oc(&["--print-logs", "true", "msg"]).kept, s(&["--print-logs", "true"]), "--print-logs true msg");
+    assert_eq!(oc(&["--auto", "false"]).kept, s(&["--auto", "false"]), "--auto false is saved as typed");
     assert_eq!(oc(&["run", "--thinking", "fix it"]).kept, s(&["--thinking"]), "run --thinking msg");
     assert_eq!(
         removable("opencode".parse::<Agent>().unwrap(), &s(&["run", "--thinking", "fix it"])),
         s(&["run", "fix it"]),
         "run --thinking msg: removed"
     );
-    assert_eq!(oc(&["run", "-i", "fix it"]).kept, s(&["-i"]), "run -i msg");
     // clusters (B1)
     assert_eq!(oc(&["run", "-ci", "fix it"]), Filtered::default(), "run -ci msg");
     assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&["run", "-ci", "fix it"])), s(&["run", "-ci", "fix it"]), "run -ci msg: removed");
     assert_eq!(oc(&["run", "-fi", "msg"]), Filtered::default(), "run -fi msg");
     assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&["run", "-fi", "msg"])), s(&["run", "-fi", "msg"]), "run -fi msg: removed");
-    assert_eq!(oc(&["-ih", "msg"]).kept, s(&["-ih"]), "-ih msg: a cluster of booleans only");
-    assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&["-ih", "msg"])), s(&["msg"]), "-ih msg: msg removed");
-    assert_eq!(oc(&["-xi", "X"]).kept, s(&["-xi"]), "-xi X: the last letter is a boolean");
-    assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&["-xi", "X"])), s(&["X"]), "-xi X: X removed");
+    assert_eq!(oc(&["-ih", "msg"]).kept, s(&[]), "-ih msg: -h is a removed boolean of 2.x");
+    assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&["-ih", "msg"])), s(&["-ih", "msg"]), "-ih msg: removed");
     assert_eq!(oc(&["-ix", "X"]).kept, s(&["-ix", "X"]), "-ix X: the last letter is not a boolean");
 }
 
@@ -1049,32 +1026,31 @@ fn opencode_secret_options_are_removed_with_their_value() {
         &["--password", "-pw"],
         &["-u", "me"],
         &["--username", "me"],
-        &["--attach", "https://u:p@h"],
-        &["--attach=https://u:p@h"],
         &["--token", "ghp_x"],
-        &["--url", "https://u:p@h"],
+        // D61 (aa): the 1.x rows `--attach` and `--env` stay Remove rows (W-C7)
+        &["--attach", "https://user:pass@host"],
         &["--env", "A=1", "B=2"],
-        &["--env", "A=1", "--env", "B=2"],
-        &["--env=A=1"],
+        // OC-8 (V§6.3.1): the 2.x rows whose value can hold a secret, a URL, user text or a path
+        &["--url", "https://u:p@h"],
+        &["--server", "https://u:p@h"],
+        &["-d", "{}"],
+        &["--data", "{}"],
+        &["-H", "Authorization: Bearer x"],
         &["--header", "Authorization: Bearer x"],
         &["--header", "A: 1", "--header", "B: 2"],
         &["--header=A: 1"],
+        &["--param", "k=v"],
+        &["--prompt", "fix it"],
         &["-f", "a.txt", "b.txt"],
         &["--title", "fix it"],
-        &["--dir", "/x"],
-        &["--description", "do it"],
-        &["--path", "p"],
-        &["--query", "q"],
-        &["--params", "{}"],
-        &["--event", "e"],
-        &["--cwd", "/x"],
+        &["--project", "p"],
     ];
     for a in gone {
         assert_eq!(oc(a), Filtered::default(), "{a:?}");
         assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(a)), s(a), "{a:?}: removed");
     }
     assert_eq!(oc(&["attach", "http://h", "-p", "SECRET", "--mini"]).kept, s(&["--mini"]), "attach -p");
-    assert_eq!(oc(&["run", "--attach", "https://u:p@h", "msg"]), Filtered::default(), "run --attach");
+    assert_eq!(oc(&["run", "--url", "https://u:p@h", "msg"]), Filtered::default(), "run --url");
     // clusters (B1)
     assert_eq!(oc(&["run", "-ip", "SECRET"]), Filtered::default(), "run -ip SECRET");
     assert_eq!(
@@ -1085,52 +1061,55 @@ fn opencode_secret_options_are_removed_with_their_value() {
     assert_eq!(oc(&["-pi", "SECRET"]), Filtered::default(), "-pi SECRET");
     assert_eq!(removable("opencode".parse::<Agent>().unwrap(), &s(&["-pi", "SECRET"])), s(&["-pi", "SECRET"]), "-pi SECRET: removed");
     assert_eq!(removed_labels("opencode".parse::<Agent>().unwrap(), &s(&["-p", "SECRET"]), Path::new("")), s(&["-p"]), "label -p");
-    assert_eq!(
-        removed_labels("opencode".parse::<Agent>().unwrap(), &s(&["--attach", "https://u:p@h"]), Path::new("")),
-        s(&["--attach"]),
-        "label --attach"
-    );
+    assert_eq!(removed_labels("opencode".parse::<Agent>().unwrap(), &s(&["--url", "https://u:p@h"]), Path::new("")), s(&["--url"]), "label --url");
     assert_eq!(removed_labels("opencode".parse::<Agent>().unwrap(), &s(&["-ip", "SECRET"]), Path::new("")), s(&["-p"]), "label -ip");
 }
 
-#[test] // FIX-31 D1: one value function; only the boolean set differs, by the parse context
+#[test] // FIX-31 D1: one value function; OC-8 (D61 t, z): a 2.x Keep boolean is a table row in the filter and a boolean in
+        // the walk, and both give it `true` or `false` as its value and no other word
 fn filter_and_opencode_subcommand_share_one_value_rule() {
-    for f in [
-        "--zzunknown",
-        "-x",
-        "-xy",
-        "-xh",
-        "--zzunknown=V",
-        "-x=V",
-        "--no-zz",
-        "--no-replay",
-        "--print-logs",
-        "--pure",
-        "-h",
-        "--help",
-        "-v",
-        "--version",
-    ] {
+    for f in ["--zzunknown", "-x", "-xz", "--zzunknown=V", "-x=V", "--no-zz", "--no-replay", "--pure"] {
         for x in ["X", "true", "false"] {
             assert_eq!(
                 removable("opencode".parse::<Agent>().unwrap(), &s(&[f, x])).is_empty(),
-                subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, x, "attach"])) == Some((2, "attach")),
+                subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, x, "serve"])) == Some((2, "serve")),
                 "{f} {x}"
             );
         }
     }
-    for f in ["--mini", "--mdns", "--auto", "--thinking"] {
+    for f in ["--auto", "--thinking", "--replay", "--print-logs"] {
+        for x in ["true", "false"] {
+            assert_eq!(
+                removable("opencode".parse::<Agent>().unwrap(), &s(&[f, x])).is_empty(),
+                subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, x, "serve"])) == Some((2, "serve")),
+                "{f} {x}"
+            );
+        }
         assert_eq!(
             removable("opencode".parse::<Agent>().unwrap(), &s(&[f, "X"])),
             s(&["X"]),
             "{f} X: a command boolean takes no value in the filter"
         );
-        assert_eq!(
-            subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", "attach"])),
-            Some((2, "attach")),
-            "{f} X attach: not a global boolean"
-        );
+        assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", "serve"])), None, "{f} X serve: X is the directory");
+        assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "serve"])), Some((1, "serve")), "{f} serve");
     }
+    // OC-12 review L1 (oc-parse P7): a name of SUBCOMMANDS after an unknown flag or a flag that is not a root value
+    // flag is not that flag's value: the walk gives the subcommand, the filter removes it as the positional
+    let o = "opencode".parse::<Agent>().unwrap();
+    for f in ["--pure", "--agent", "-x", "-m"] {
+        for w in ["run", "service"] {
+            assert_eq!(oc(&[f, w]).kept, s(&[f]), "{f} {w}: the flag keeps no value");
+            assert_eq!(removable(o, &s(&[f, w])), s(&[w]), "{f} {w}: the subcommand is removed");
+            assert_eq!(subcommand(o, &s(&[f, w])), Some((1, w)), "{f} {w}");
+        }
+    }
+    // a root value flag takes the word in both
+    assert_eq!(oc(&["--log-level", "run"]).kept, s(&["--log-level", "run"]), "--log-level run");
+    assert_eq!(subcommand(o, &s(&["--log-level", "run"])), None, "--log-level run");
+    // the resume of a saved `--pure run hi` is a TUI resume: no `run` is kept
+    let kept = oc(&["--pure", "run", "hi"]).kept;
+    assert_eq!(kept, s(&["--pure"]), "--pure run hi");
+    assert_eq!(zygo_workspace::args::session_args_at(o, &kept), 0, "--pure run hi: TUI resume");
 }
 
 #[test] // FIX-31 D2, AU30: the table is complete for 2.1.331; Claude Code stops at a flag it does not register

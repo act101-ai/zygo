@@ -1,13 +1,21 @@
 {
-  "input": {
-    "tool": "write",
-    "sessionID": "ses_placeholder0001",
-    "callID": "toolu_ocs_04_write"
+  "tool": "write",
+  "info": {
+    "name": "write",
+    "options": {
+      "codemode": false,
+      "permission": "edit"
+    },
+    "description": "Writes a file to the local filesystem, overwriting if one exists.\n\nMissing parent directories are created automatically.\n\nUse this tool to create new files or overwrite existing files. For partial changes, use the edit tool instead.",
+    "id": "write"
   },
-  "output": {
-    "args": {
-      "filePath": "/repo/new.txt",
-      "content": "tracer write"
-    }
+  "codemode": false,
+  "sessionID": "ses_placeholder0001",
+  "agent": "build",
+  "messageID": "msg_23743907e001A1F10g9Nu5I5jr",
+  "id": "toolu_ocs_04_write",
+  "input": {
+    "path": "/repo/new.txt",
+    "content": "tracer write"
   }
 }

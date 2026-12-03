@@ -974,6 +974,102 @@ fn live_launcher_reads_committed_and_pending_sessions() {
     }
 }
 
+#[test] // E§6: a file of an older zygo has none of the three fields
+fn enlist_state_fields_default_false_in_an_old_file() {
+    let t = TempDir::new().unwrap();
+    let store = Store::open(&paths(t.path()), ID);
+    let mut v = doc();
+    v["members"] = json!({KEY: {"state": "running", "launch": {"kind": "claude-code"}}});
+    put(&store, &v);
+    let ws = store.read().unwrap().unwrap();
+    assert!(!ws.auto_enlisted);
+    assert!(!ws.members[KEY].direct && !ws.members[KEY].name_derived);
+}
+
+#[test] // E§6: `false` is not written; `true` is written and read back
+fn enlist_state_fields_round_trip_and_are_absent_when_false() {
+    let t = TempDir::new().unwrap();
+    let store = Store::open(&paths(t.path()), ID);
+    store
+        .update(S5, &mut |ws| {
+            identity(ws)?;
+            ws.members.insert(KEY.into(), MemberRecord::new("claude-code".parse::<Agent>().unwrap()));
+            Ok(())
+        })
+        .unwrap();
+    let v: Value = serde_json::from_slice(&raw(&store)).unwrap();
+    assert!(v.get("auto_enlisted").is_none());
+    assert!(v["members"][KEY].get("direct").is_none() && v["members"][KEY].get("name_derived").is_none());
+    let written = store
+        .update(S5, &mut |ws| {
+            ws.auto_enlisted = true;
+            let m = ws.members.get_mut(KEY).unwrap();
+            m.direct = true;
+            m.name_derived = true;
+            Ok(())
+        })
+        .unwrap();
+    let v: Value = serde_json::from_slice(&raw(&store)).unwrap();
+    assert_eq!((&v["auto_enlisted"], &v["members"][KEY]["direct"], &v["members"][KEY]["name_derived"]), (&json!(true), &json!(true), &json!(true)));
+    let read = store.read().unwrap().unwrap();
+    assert_eq!(read, written);
+    assert!(read.auto_enlisted && read.members[KEY].direct && read.members[KEY].name_derived);
+}
+
+/// `<sessions_dir>/<id>` with `token`; live (a held `pid` lock, as long as the result lives) when `live`.
+#[cfg(unix)]
+fn enlist_session(p: &Paths, id: &str, live: bool) -> Option<fs::File> {
+    let dir = p.sessions_dir.join(id);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("token"), "t").unwrap();
+    let pid = hold(dir.join("pid"));
+    live.then_some(pid)
+}
+
+#[cfg(unix)]
+fn enlist_record(committed: Option<&str>, pending: Option<&str>, direct: bool) -> MemberRecord {
+    let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
+    m.zygo_session = committed.map(String::from);
+    m.pending = pending.map(|s| Pending { zygo_session: s.into(), ..Default::default() });
+    m.direct = direct;
+    m
+}
+
+#[cfg(unix)]
+#[test] // E§11 step 1: a live direct record is not a live pane launcher
+fn enlist_live_launcher_skips_direct_records() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let store = Store::open(&p, ID);
+    let _live = enlist_session(&p, "01LIVE", true);
+    let mut ws = Workspace::new(ID);
+    ws.members.insert("kaaaaaaaa".into(), enlist_record(Some("01LIVE"), None, true));
+    assert_eq!(store.live_launcher(&ws), None);
+    assert_eq!(store.live_member(&ws), Some("kaaaaaaaa".into()));
+    // a live pane record after it in key order is the answer
+    ws.members.insert("kbbbbbbbb".into(), enlist_record(None, Some("01LIVE"), false));
+    assert_eq!(store.live_launcher(&ws), Some("kbbbbbbbb".into()));
+}
+
+#[cfg(unix)]
+#[test] // E§11 step 1: the keys of the direct records whose launcher is live, in key order
+fn enlist_live_direct_lists_live_direct_records() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let store = Store::open(&p, ID);
+    let _live = enlist_session(&p, "01LIVE", true);
+    enlist_session(&p, "01DEAD", false);
+    let mut ws = Workspace::new(ID);
+    assert!(store.live_direct(&ws).is_empty());
+    ws.members.insert("kddddddda".into(), enlist_record(Some("01LIVE"), None, true)); // committed, live
+    ws.members.insert("kaaaaaaaa".into(), enlist_record(Some("01DEAD"), Some("01LIVE"), true)); // pending, live
+    ws.members.insert("kbbbbbbbb".into(), enlist_record(Some("01DEAD"), None, true)); // direct, not live
+    ws.members.insert("kccccccca".into(), enlist_record(Some("01LIVE"), None, false)); // a pane member, live
+    assert_eq!(store.live_direct(&ws), ["kaaaaaaaa", "kddddddda"]);
+    // a store whose id is not valid looks up nothing, as `live_launcher`
+    assert!(Store::open(&p, "..").live_direct(&ws).is_empty());
+}
+
 #[test] // each workspace directory with its read result; a bad state does not hide the others
 fn list_all_gives_each_workspace_with_its_read_result() {
     let t = TempDir::new().unwrap();
@@ -1381,4 +1477,73 @@ fn launch_events_off_defaults_to_false_and_is_left_out_when_false() {
         })
         .unwrap();
     assert!(store.read().unwrap().unwrap().members[KEY].launch.events_off);
+}
+
+#[test] // WS§6.3 "The state": a file with `slice` reads it as the typed field and a write keeps the file the same
+fn slice_key_state_with_slice_reads_and_writes_with_no_change() {
+    let t = TempDir::new().unwrap();
+    let store = Store::open(&paths(t.path()), ID);
+    let mut v = doc();
+    v["slice"] = json!("capped.slice");
+    put(&store, &v);
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.slice.as_deref(), Some("capped.slice"));
+    assert!(!ws.extra.contains_key("slice"));
+    store.update(S5, &mut |_| Ok(())).unwrap();
+    let after: Value = serde_json::from_slice(&raw(&store)).unwrap();
+    // A write adds the default fields; the same write of the file with no `slice` gives the same file less `slice`.
+    put(&store, &doc());
+    store.update(S5, &mut |_| Ok(())).unwrap();
+    let mut expected: Value = serde_json::from_slice(&raw(&store)).unwrap();
+    expected["slice"] = json!("capped.slice");
+    assert_eq!(after, expected);
+    put(&store, &after);
+    store.update(S5, &mut |_| Ok(())).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&raw(&store)).unwrap(), after);
+}
+
+#[test] // WS-C5: a file of an older zygo has no `slice`; a write adds none
+fn slice_key_state_without_slice_writes_no_field() {
+    let t = TempDir::new().unwrap();
+    let store = Store::open(&paths(t.path()), ID);
+    put(&store, &doc());
+    assert_eq!(store.read().unwrap().unwrap().slice, None);
+    store.update(S5, &mut |_| Ok(())).unwrap();
+    let after: Value = serde_json::from_slice(&raw(&store)).unwrap();
+    assert!(after.get("slice").is_none(), "{after}");
+    assert_eq!(store.read().unwrap().unwrap().slice, None);
+    assert!(serde_json::to_value(Workspace::new(ID)).unwrap().get("slice").is_none());
+}
+
+#[test] // WS-C5, AU78: with `slice`, a field that this zygo does not know is kept by a write
+fn slice_key_state_keeps_a_field_that_zygo_does_not_know() {
+    let t = TempDir::new().unwrap();
+    let store = Store::open(&paths(t.path()), ID);
+    let mut v = doc();
+    v["slice"] = json!("capped.slice");
+    v["future"] = json!({"a": 1});
+    put(&store, &v);
+    store
+        .update(S5, &mut |ws| {
+            ws.phase = Phase::Down;
+            Ok(())
+        })
+        .unwrap();
+    let after: Value = serde_json::from_slice(&raw(&store)).unwrap();
+    assert_eq!(after["phase"], json!("down"));
+    assert_eq!(after["slice"], json!("capped.slice"));
+    assert_eq!(after["future"], json!({"a": 1}));
+}
+
+#[test] // W§10: a `slice` that is not a string does not parse, as for `loadout`
+fn slice_key_state_with_a_non_string_slice_does_not_parse() {
+    let t = TempDir::new().unwrap();
+    let store = Store::open(&paths(t.path()), ID);
+    for (key, value) in [("slice", json!(3)), ("slice", json!(["capped.slice"])), ("loadout", json!(3))] {
+        let mut v = doc();
+        v[key] = value.clone();
+        put(&store, &v);
+        let e = store.read().unwrap_err();
+        assert!(matches!(&e, StateError::Invalid { path, .. } if path == &store.dir().join("workspace.json")), "{key} = {value}: {e}");
+    }
 }

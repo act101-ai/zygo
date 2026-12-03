@@ -1,13 +1,20 @@
 {
-  "input": {
-    "tool": "webfetch",
-    "sessionID": "ses_placeholder0001",
-    "callID": "toolu_ocs_03_webfetch"
+  "tool": "webfetch",
+  "info": {
+    "name": "webfetch",
+    "options": {
+      "codemode": false
+    },
+    "description": "Fetch content from an HTTP or HTTPS URL and return it as text, markdown, or HTML. Markdown is the default.\n\nUse a more targeted tool when one is available. This tool is read-only. Large text results may be replaced with a preview while the complete output is retained in managed storage.",
+    "id": "webfetch"
   },
-  "output": {
-    "args": {
-      "url": "https://127.0.0.1:54618/page.html",
-      "format": "text"
-    }
+  "codemode": false,
+  "sessionID": "ses_placeholder0001",
+  "agent": "build",
+  "messageID": "msg_2374390120016xyvXYcL1LcS3M",
+  "id": "toolu_ocs_03_webfetch",
+  "input": {
+    "url": "https://127.0.0.1:36391/page.html",
+    "format": "text"
   }
 }

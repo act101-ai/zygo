@@ -21,8 +21,8 @@ use zygo_core::Agent;
 use zygo_workspace::admin;
 use zygo_workspace::identity::{valid_pane_key, workspace_id};
 use zygo_workspace::mail::{mail_dir, prune, remove_maildir, send, store as mail_store, Delivery, MailError, Message, MAIL_LOCK_WAIT};
+use zygo_workspace::mux;
 use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
-use zygo_workspace::mux::tmux::Tmux;
 use zygo_workspace::repair;
 use zygo_workspace::state::{BuildPlan, MemberRecord, MemberState, Pane, PaneKind, Pending, Phase, Store, Window, Workspace};
 use zygo_workspace::up::{self, UpOpts};
@@ -655,7 +655,7 @@ fn lifecycle_repair_take_back_removes_the_maildir() {
         .unwrap();
     put(&p, id, "kaaaaaaaa", 1);
     put(&p, id, "kbbbbbbbb", 1);
-    let mux = Tmux::new(gone_tmux(t), None);
+    let mux = mux::open(gone_tmux(t), None);
     let (mut out, mut err) = (Vec::new(), Vec::new());
     repair::repair(&store, &mux, &t.join("zygo"), &mut out, &mut err).unwrap();
     assert_eq!((text(out), text(err)), (String::new(), String::new()));
@@ -674,7 +674,7 @@ fn lifecycle_repair_in_up_or_down_prunes_an_orphan_maildir() {
     let p = paths(t);
     let id = THIRD;
     let store = stored(&p, id, &[("kaaaaaaaa", None)]);
-    let mux = Tmux::new(gone_tmux(t), None);
+    let mux = mux::open(gone_tmux(t), None);
     let mail = mail_dir(&p, id);
     for phase in [Phase::Up, Phase::Down] {
         set(&store, |ws| ws.phase = phase);
@@ -699,7 +699,7 @@ fn lifecycle_repair_in_up_leaves_an_orphan_while_mail_lock_is_held() {
     let p = paths(t);
     let id = THIRD;
     let store = stored(&p, id, &[("kaaaaaaaa", None)]);
-    let mux = Tmux::new(gone_tmux(t), None);
+    let mux = mux::open(gone_tmux(t), None);
     put(&p, id, "kzzzzzzzz", 1);
     let held = Delivery::begin(&store, MAIL_LOCK_WAIT).unwrap();
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -748,6 +748,9 @@ fn opts(t: &Path, cwd: &Path, tmux: &Path, zygo: &Path) -> UpOpts {
         config: Config::default(),
         default_loadout_set: false,
         git: None,
+        runtime_dir: None,
+        systemd_run: None,
+        proc_dir: None,
     }
 }
 
@@ -799,7 +802,7 @@ fn lw(name: Option<&str>, layout: Option<&str>, pane: Vec<LoadoutPane>) -> Loado
 
 fn with_loadout(name: &str, window: Vec<LoadoutWindow>) -> Config {
     let mut c = Config::default();
-    c.loadout.insert(name.into(), Loadout { window });
+    c.loadout.insert(name.into(), Loadout { slice: None, window });
     c
 }
 

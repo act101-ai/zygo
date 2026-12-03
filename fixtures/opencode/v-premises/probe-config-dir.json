@@ -1,0 +1,16 @@
+{
+  "run A (OPENCODE_CONFIG_DIR set to an empty folder)": {
+    "OPENCODE_CONFIG_DIR set": true,
+    "user agent listed": false,
+    "user plugin ran": false,
+    "debug agents status": "0",
+    "run status": "0"
+  },
+  "run B (no OPENCODE_CONFIG_DIR)": {
+    "OPENCODE_CONFIG_DIR set": false,
+    "user agent listed": true,
+    "user plugin ran": true,
+    "debug agents status": "0",
+    "run status": "0"
+  }
+}

@@ -9,14 +9,37 @@ use std::str::FromStr;
 
 use anyhow::{anyhow, bail, Context};
 use zygo_config::profile::Profile;
+use zygo_config::style_name::StyleName;
 use zygo_config::{Layer, Merged, Refusal};
 use zygo_core::file_lock::{FileLock, Mode};
 use zygo_core::paths::Paths;
 
 use crate::approve::PreApproval;
 use crate::check::valid_name;
-use crate::snapshot::{code_approved, deliver_from, filter_mcp, lock_failed, parts, server_names, BUSY};
+use crate::snapshot::{approval_of, deliver_from, filter_mcp, lock_failed, parts, server_names, Approval, BUSY};
 use crate::store::{self, StoreState};
+use crate::style;
+
+/// The navigation plugins, as (marketplace, plugin), in the order of preference (navigation plugin choice design
+/// NP§5): when both are delivered with their MCP server, the first one is the navigation plugin of the session.
+pub const NAV_PLUGINS: [(&str, &str); 2] = [("act101", "act101"), ("act101", "act-lite")];
+
+/// The default style plugin (plugin sources design PS§6.6, PS-D14), as (marketplace, plugin): a plugin id, not a
+/// style name text. It is on by default only for a marketplace `act101` of the built-in layer.
+pub const DEFAULT_STYLE_PLUGIN: (&str, &str) = ("act101", "structured-dialog");
+
+/// The style request of one launch (PS§6.6 table): the profile value, else `[plugins] output_style`, else the default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum StyleRequest {
+    /// `"none"`, and the value of `Selection::default()`.
+    #[default]
+    Off,
+    /// No key in any layer: the one style of `DEFAULT_STYLE_PLUGIN`.
+    DefaultStyle,
+    /// An explicit key: its text as configured, and its key path (`plugins.output_style`,
+    /// `profile.<name>.output_style`) for the line of a value that is not a style name.
+    Named { text: String, key: String },
+}
 
 /// `<marketplace>:<plugin>`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -70,6 +93,11 @@ pub struct Selection {
     pub pre_approved: Vec<PreApproval>,
     /// The configured `source` per marketplace.
     pub sources: BTreeMap<String, String>,
+    /// The output style request of the launch (PS§6.6).
+    pub output_style: StyleRequest,
+    /// The default style plugin that this selection added for the built-in `act101` (PS§6.6); gate rule (a) of
+    /// PS§6.11.
+    pub default_style: Option<PluginId>,
 }
 
 impl Selection {
@@ -121,6 +149,12 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
         }
         if cfg.source_of(&format!("marketplace.{}", seg(&m.name))) == Layer::Builtin {
             s.pre_approved.extend(crate::builtin::approved().into_iter().filter(|a| a.marketplace == m.name));
+            // PS§6.6, PS-D14: the default style plugin is on by default from the built-in `act101` only.
+            if m.name == DEFAULT_STYLE_PLUGIN.0 {
+                let id = PluginId { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into() };
+                s.default_on.insert(id.clone());
+                s.default_style = Some(id);
+            }
         }
     }
     let enable = ids(&cfg.config.plugins.enable);
@@ -138,7 +172,23 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
         }
     }
     s.selected.extend(s.required.iter().cloned());
+    s.output_style = request(cfg, p);
     s
+}
+
+/// The style request (PS§6.6 table): the profile value, else `[plugins] output_style`, else `DefaultStyle`; `"none"`
+/// at the first key found is `Off`.
+fn request(cfg: &Merged, p: Option<&Profile>) -> StyleRequest {
+    let named = |text: &String, key: String| if text == "none" { StyleRequest::Off } else { StyleRequest::Named { text: text.clone(), key } };
+    if let Some(p) = p
+        && let Some(t) = &p.output_style
+    {
+        return named(t, format!("profile.{}.output_style", seg(&p.name)));
+    }
+    match &cfg.config.plugins.output_style {
+        Some(t) => named(t, "plugins.output_style".into()),
+        None => StyleRequest::DefaultStyle,
+    }
 }
 
 /// `<m>:<p>` ids of `default_on ∪ required ∪ selected ∪ disabled` plus the store's entries (profile validation).
@@ -218,6 +268,42 @@ pub fn set_user_key(config_file: &Path, path: &[&str], v: impl Into<toml_edit::V
     })
 }
 
+/// Removes the key at `path` from the user config by the file rules of [`set_user_key`]; each parent table on the path
+/// that the removal leaves empty is removed too, deepest first. A missing parent or a missing key changes nothing.
+/// A comment attached to the removed key (the lines above it and the text after it on its line) goes with it, and a
+/// comment above the header of a removed table goes with that table; no comment is moved.
+pub fn remove_user_key(config_file: &Path, path: &[&str]) -> anyhow::Result<()> {
+    let (last, parents) = path.split_last().ok_or_else(|| anyhow!("user config: empty key"))?;
+    edit_user_config(config_file, |doc| {
+        remove_in(doc.as_table_mut(), parents, last, 0)?;
+        Ok(())
+    })
+}
+
+/// Removes `last` below the tables `parents[depth..]` of `t`; true when `t` is then empty. `parents` names the whole
+/// path, for the error text.
+fn remove_in(t: &mut dyn toml_edit::TableLike, parents: &[&str], last: &str, depth: usize) -> anyhow::Result<bool> {
+    let Some(seg) = parents.get(depth) else {
+        return Ok(t.remove(last).is_some() && t.is_empty());
+    };
+    let Some(item) = t.get_mut(seg) else { return Ok(false) };
+    let child = item.as_table_like_mut().ok_or_else(|| anyhow!("user config: {} is not a table", parents[..=depth].join(".")))?;
+    if remove_in(child, parents, last, depth + 1)? {
+        t.remove(seg);
+    }
+    Ok(t.is_empty())
+}
+
+/// A TOML array of the strings `items` (the value of `[statusline] drop`).
+pub fn str_array(items: &[String]) -> toml_edit::Value {
+    toml_edit::Value::Array(items.iter().map(String::as_str).collect())
+}
+
+/// A TOML array of string arrays (the value of `[statusline] line1`).
+pub fn str_arrays(groups: &[Vec<String>]) -> toml_edit::Value {
+    toml_edit::Value::Array(groups.iter().map(|g| str_array(g)).collect())
+}
+
 /// `f` applied to the parsed user config at `config_file` (every other byte kept); exclusive lock on
 /// `<file>.lock`, temp file plus rename. Nothing is written when `f` fails.
 pub(crate) fn edit_user_config<T>(config_file: &Path, f: impl FnOnce(&mut toml_edit::DocumentMut) -> anyhow::Result<T>) -> anyhow::Result<T> {
@@ -269,7 +355,8 @@ pub(crate) fn edit_user_config<T>(config_file: &Path, f: impl FnOnce(&mut toml_e
 }
 
 /// D6: one line per store entry of a configured source and per selected plugin absent from the store, sorted by
-/// id, then the delivery `details` indented by two spaces.
+/// id, then the choice line of the navigation plugins (NP§6.2), if any, and the delivery `details`, each indented by
+/// two spaces.
 pub fn list(cfg: &Merged, p: Option<&Profile>, paths: &Paths, search_path: Option<&OsStr>) -> Vec<String> {
     let sel = selection(cfg, p);
     let deadline = std::time::Instant::now() + crate::sync::TOTAL;
@@ -301,33 +388,77 @@ pub fn list(cfg: &Merged, p: Option<&Profile>, paths: &Paths, search_path: Optio
                 }
             }
         }
+        // PS§6.8: the value of the one test of "approved" (PS§6.11).
         let code = if !sp.intact {
             "changed"
-        } else if e.digest.is_none() {
-            "none"
-        } else if code_approved(paths, &sel, &id, e.digest.as_deref()) {
-            "approved"
         } else {
-            "needs approval"
+            match approval_of(paths, &sel, e) {
+                Approval::None => "none",
+                Approval::Version => "approved",
+                Approval::Source(_) => "approved (source)",
+                Approval::Needed => "needs approval",
+            }
         };
         let dash = |v: Vec<String>| if v.is_empty() { "-".to_string() } else { v.iter().map(|s| zygo_core::esc(s)).collect::<Vec<_>>().join(", ") };
-        rows.insert(
-            id.clone(),
-            format!(
-                "{id} {} ({}) skills: {} · mcp: {} · code: {code} · missing: {}",
-                e.version,
-                sel.status(&id).as_str(),
-                dash(skills),
-                dash(mcp),
-                dash(missing)
-            ),
+        // PS§6.8: the styles of an intact copy; a forced one is marked, as it is not delivered.
+        let all = if sp.intact { style::styles(&paths.plugin_store, e) } else { vec![] };
+        // PS§6.8: the style that the request selects is marked.
+        let chosen: Option<&str> = match &sel.output_style {
+            StyleRequest::Named { text, .. } => StyleName::parse(text)
+                .filter(|n| n.marketplace == id.marketplace && n.plugin == id.plugin)
+                .and_then(|n| style::pick(&n, &id.to_string(), &all).ok())
+                .map(|s| s.name.as_str()),
+            StyleRequest::DefaultStyle if (id.marketplace.as_str(), id.plugin.as_str()) == DEFAULT_STYLE_PLUGIN => match all.as_slice() {
+                [s] if !s.forced => Some(s.name.as_str()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let st: Vec<String> = all
+            .iter()
+            .map(|s| {
+                if s.forced {
+                    format!("{} (forced, not delivered)", zygo_core::esc(&s.name))
+                } else if chosen == Some(s.name.as_str()) {
+                    format!("{} (selected)", zygo_core::esc(&s.name))
+                } else {
+                    zygo_core::esc(&s.name)
+                }
+            })
+            .collect();
+        let styles = if st.is_empty() { "-".to_string() } else { st.join(", ") };
+        let mut row = format!(
+            "{id} {} ({}) skills: {} · styles: {styles} · mcp: {} · code: {code} · missing: {}",
+            e.version,
+            sel.status(&id).as_str(),
+            dash(skills),
+            dash(mcp),
+            dash(missing)
         );
+        // PS§6.8, PS§13 item 2: an external plugin ends with its source and the first 7 characters of its pin.
+        if let Some(o) = &e.origin {
+            let pin: String = o.commit.chars().take(7).collect();
+            row.push_str(&format!(" · source: github:{}@{}", zygo_core::esc(&o.repo), zygo_core::esc(&pin)));
+        }
+        rows.insert(id.clone(), row);
     }
     for id in &sel.selected {
         rows.entry(id.clone()).or_insert_with(|| format!("{id} (not synced)"));
     }
     let mut out: Vec<String> = rows.into_values().collect();
-    out.extend(deliver_from(paths, &sel, &state, lock).details.iter().map(|x| format!("  {x}")));
+    let d = deliver_from(paths, &sel, &state, lock, search_path);
+    out.extend(d.choice.iter().map(|c| format!("  {c}")));
+    out.extend(d.details.iter().map(|x| format!("  {x}")));
+    // PS§6.8: the not-applied line of the style request, last (plan R11).
+    let find = |m: &str, p: &str| {
+        d.plugins
+            .iter()
+            .find(|x| x.id.marketplace == m && x.id.plugin == p)
+            .map(|x| (x.id.plugin.clone(), style::styles(&paths.plugin_store, &x.entry)))
+    };
+    if let style::Choice::NotApplied(l) = style::choose_by(&sel.output_style, &find) {
+        out.push(format!("  {l}"));
+    }
     out
 }
 

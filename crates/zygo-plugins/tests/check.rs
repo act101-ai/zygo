@@ -118,7 +118,77 @@ fn marketplace_checks_relative_plugins_and_skips_others() {
     assert_eq!(r.marketplace.as_deref(), Some("team"));
     assert_eq!(r.plugins.len(), 1);
     assert_eq!(r.plugins[0].dir, fx.path("plugins/demo"));
-    assert_eq!(r.skipped, vec!["remote"]);
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    assert_eq!(r.external, vec![ExternalSource { plugin: "remote".into(), repo: "o/r".into(), git_ref: None, sha: None }]);
+}
+
+// PS§6.1, PS§13 item 1: one entry for each row of the source-form table
+#[test]
+fn source_forms_give_their_external_and_skipped_lines() {
+    let fx = Fx::new();
+    let entries = [
+        r#"{"name":"e-repo","source":{"source":"github","repo":"o/r"}}"#,
+        r#"{"name":"e-ref","source":{"source":"github","repo":"o/r","ref":"v1.0.0"}}"#,
+        r#"{"name":"e-sha","source":{"source":"github","repo":"o/r","sha":"0123456789abcdef0123456789abcdef01234567"}}"#,
+        r#"{"name":"e-both","source":{"source":"github","repo":"o/r","ref":"main","sha":"0123456789abcdef0123456789abcdef01234567"}}"#,
+        r#"{"name":"b-one","source":{"source":"github","repo":"a"}}"#,
+        r#"{"name":"b-three","source":{"source":"github","repo":"a/b/c"}}"#,
+        r#"{"name":"b-dash","source":{"source":"github","repo":"-a/b"}}"#,
+        r#"{"name":"b-ref-dash","source":{"source":"github","repo":"o/r","ref":"-x"}}"#,
+        r#"{"name":"b-ref-ctl","source":{"source":"github","repo":"o/r","ref":"v1\u0001"}}"#,
+        r#"{"name":"b-ref-git","source":{"source":"github","repo":"o/r","ref":"a..b"}}"#,
+        r#"{"name":"b-sha-39","source":{"source":"github","repo":"o/r","sha":"0123456789abcdef0123456789abcdef0123456"}}"#,
+        r#"{"name":"b-sha-cap","source":{"source":"github","repo":"o/r","sha":"0123456789ABCDEF0123456789abcdef01234567"}}"#,
+        r#"{"name":"t-url","source":{"source":"url","url":"https://example.invalid/r.git"}}"#,
+        r#"{"name":"t-subdir","source":{"source":"git-subdir","url":"https://example.invalid/r.git","path":"p"}}"#,
+        r#"{"name":"t-npm","source":{"source":"npm","package":"p"}}"#,
+        r#"{"name":"t-archive","source":{"source":"archive","url":"https://example.invalid/r.tgz"}}"#,
+        r#"{"name":"t-command","source":{"source":"command","command":"x"}}"#,
+        r#"{"name":"t-other","source":{"source":"zzz"}}"#,
+        r#"{"name":"t-none","source":{"repo":"o/r"}}"#,
+        r#"{"name":"s-plain","source":"plugin"}"#,
+        r#"{"name":"s-number","source":7}"#,
+    ];
+    market(&fx, &entries.join(","));
+    let r = fx.check();
+    let out = r.render();
+    assert!(r.violations.is_empty() && r.plugins.is_empty(), "{out}");
+    for want in [
+        "external e-repo: github:o/r",
+        "external e-ref: github:o/r ref v1.0.0",
+        "external e-sha: github:o/r sha 0123456789abcdef0123456789abcdef01234567",
+        "external e-both: github:o/r ref main sha 0123456789abcdef0123456789abcdef01234567",
+        "skipped b-one: source is not a valid GitHub source (repo)",
+        "skipped b-three: source is not a valid GitHub source (repo)",
+        "skipped b-dash: source is not a valid GitHub source (repo)",
+        "skipped b-ref-dash: source is not a valid GitHub source (ref)",
+        "skipped b-ref-ctl: source is not a valid GitHub source (ref)",
+        "skipped b-ref-git: source is not a valid GitHub source (ref)",
+        "skipped b-sha-39: source is not a valid GitHub source (sha)",
+        "skipped b-sha-cap: source is not a valid GitHub source (sha)",
+        "skipped t-url: source type url is not supported",
+        "skipped t-subdir: source type git-subdir is not supported",
+        "skipped t-npm: source type npm is not supported",
+        "skipped t-archive: source type archive is not supported",
+        "skipped t-command: source type command is not supported",
+        "skipped t-other: source type zzz is not supported",
+        "skipped t-none: source type none is not supported",
+        "skipped s-plain: source is not a relative path",
+        "skipped s-number: source is not a relative path",
+    ] {
+        assert!(out.lines().any(|l| l == want), "{want:?} not in\n{out}");
+    }
+    assert_eq!((r.external.len(), r.skipped.len()), (4, 17));
+    assert_eq!(r.skipped[0], Skipped { plugin: "b-one".into(), reason: "source is not a valid GitHub source (repo)".into() });
+    assert_eq!(
+        r.external[3],
+        ExternalSource {
+            plugin: "e-both".into(),
+            repo: "o/r".into(),
+            git_ref: Some("main".into()),
+            sha: Some("0123456789abcdef0123456789abcdef01234567".into())
+        }
+    );
 }
 
 #[test]
@@ -400,6 +470,31 @@ fn digest_known_answer() {
     plugin(&fx, "", "demo", "1.0.0");
     fx.write("scripts/run.sh", "echo hi\n");
     assert_eq!(digest(&fx.check()), "b697e4793e8915f7d0964e4fb98c7301e4212b6f8e903f4594d47d8fae6925bc");
+}
+
+// PS§6.4, PS§6.5, PS§13 item 12: each file under `output-styles/`, at any depth and with any suffix, is an
+// `output-style` item, and it is copied; one changed byte changes the digest.
+#[test]
+fn output_style_files_are_code_and_change_the_digest() {
+    let fx = Fx::new();
+    plugin(&fx, "", "demo", "1.0.0");
+    fx.write("output-styles/a.md", "---\nname: a\n---\nBe short.\n");
+    fx.write("output-styles/sub/b.txt", "notes\n");
+    let r = fx.check();
+    assert!(r.ok(), "{}", r.render());
+    assert_eq!(
+        items(&r),
+        vec![
+            (CodeKind::OutputStyle, "output-styles/a.md".to_string(), "---\nname: a\n---\nBe short.\n".to_string()),
+            (CodeKind::OutputStyle, "output-styles/sub/b.txt".to_string(), "notes\n".to_string()),
+        ]
+    );
+    assert!(r.render().lines().any(|l| l == "  code output-style output-styles/a.md: 26 bytes"), "{}", r.render());
+    assert_eq!(CodeKind::OutputStyle.as_str(), "output-style");
+    assert_eq!(r.plugins[0].copied, vec![".claude-plugin/plugin.json", "output-styles/a.md", "output-styles/sub/b.txt", "skills/hello/SKILL.md"]);
+    let d1 = digest(&r);
+    fx.write("output-styles/a.md", "---\nname: a\n---\nBe shorT.\n");
+    assert_ne!(digest(&fx.check()), d1);
 }
 
 #[cfg(unix)]

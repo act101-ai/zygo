@@ -29,14 +29,24 @@ pub trait Source {
     fn normalize(&self, co: &Checkout, arg: &str) -> Option<String>;
 }
 
+/// One built-in work-item source: its name and its constructor (FM§6.11.1).
+pub struct SourceRow {
+    pub name: &'static str,
+    pub make: fn() -> Box<dyn Source>,
+}
+
+/// The built-in sources, in the order of the default value of `[work] sources`. The one
+/// construction site of a source.
+pub const SOURCES: &[SourceRow] = &[
+    SourceRow { name: "work-graph", make: || Box::new(WorkGraph) },
+    SourceRow { name: "beads", make: || Box::new(Beads) },
+    SourceRow { name: "github", make: || Box::new(Github) },
+    SourceRow { name: "branch", make: || Box::new(Branch) },
+];
+
+/// The source of the row named `name`; `None` when no row has that name.
 pub fn by_name(name: &str) -> Option<Box<dyn Source>> {
-    match name {
-        "work-graph" => Some(Box::new(WorkGraph)),
-        "beads" => Some(Box::new(Beads)),
-        "github" => Some(Box::new(Github)),
-        "branch" => Some(Box::new(Branch)),
-        _ => None,
-    }
+    SOURCES.iter().find(|r| r.name == name).map(|r| (r.make)())
 }
 
 fn some(s: Option<&str>) -> Option<String> {

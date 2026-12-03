@@ -90,10 +90,9 @@ fn hook_input_claude_code_failure() {
 #[test]
 fn hook_input_opencode() {
     let v = shaping::hook_input(&case("opencode", "PostToolUse"));
-    assert_eq!(v["input"]["tool"], "bash");
+    assert_eq!(v["input"]["tool"], "shell");
     assert_eq!(v["input"]["args"]["command"], "cargo test -q");
     assert_eq!(v["output"]["output"], "out\nerr\n");
-    assert_eq!(v["output"]["metadata"]["exit"], 1);
     let h = HookInput::parse("opencode".parse::<Agent>().unwrap(), &serde_json::to_vec(&v).unwrap()).unwrap();
     assert_eq!(h.event.as_deref(), Some("PostToolUse"));
     assert_eq!(h.raw["tool_response"]["stdout"], "out\nerr\n");

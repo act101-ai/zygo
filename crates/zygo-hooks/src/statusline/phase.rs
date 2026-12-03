@@ -86,10 +86,12 @@ fn open(path: &Path) -> Option<File> {
 /// The session is the one of `ZYGO_SESSION_DIR` (through `env`); its `view.json` gives `workspace.member.ws_id`. The
 /// file is `paths.workspaces_dir()/<ws_id>/workspace.json`, read fresh on each call, only when the opened handle is
 /// a regular file of at most 64 KiB. An id that fails `valid_ws_id` builds no path. The result is the string of the file with no
-/// filter: the renderer has the rule for the phases that show.
+/// filter: the renderer has the rule for the phases that show. A direct member gets `None` (automatic enlistment E§5.8).
 pub fn read(paths: &Paths, env: &dyn Fn(&str) -> Option<OsString>) -> Option<String> {
     let session_dir = env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)?;
-    Some(member_marker(paths, &SessionView::load(&SessionDir::new(session_dir)).ok()?)?.0.phase)
+    let view = SessionView::load(&SessionDir::new(session_dir)).ok()?;
+    let phase = member_marker(paths, &view)?.0.phase;
+    shown_phase(&view, phase)
 }
 
 /// The checked marker and the bytes of the `workspace.json` of the member session of `view`; `None` outside a
@@ -120,7 +122,13 @@ pub fn member_read(paths: &Paths, view: &SessionView) -> MemberRead {
         },
         _ => None,
     };
-    MemberRead { phase: Some(marker.phase), start }
+    MemberRead { phase: shown_phase(view, marker.phase), start }
+}
+
+/// `phase`, or `None` for a direct member (automatic enlistment E§5.8 row "HUD"): the phase is the state of the
+/// workspace's tmux session, which does not hold a direct member.
+fn shown_phase(view: &SessionView, phase: String) -> Option<String> {
+    (!view.workspace.as_ref().is_some_and(|w| w.member.direct)).then_some(phase)
 }
 
 /// The T§2.2 start of the session of `view`: `member_read(paths, view).start`.

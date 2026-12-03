@@ -7,12 +7,14 @@ use anyhow::{anyhow, bail};
 use zygo_config::{Layer, LoadContext, Merged};
 use zygo_core::paths::Paths;
 
-use crate::check::{check_dir_modes, esc, git_modes_by, valid_name, CheckReport, PluginReport};
+use std::collections::BTreeMap;
+
+use crate::check::{check_dir_modes, check_external, esc, git_modes_by, valid_name, CheckReport, ExternalSource, PluginReport, Skipped};
 use crate::select::{edit_user_config, selection, set_enabled, PluginId};
 use crate::store;
 use crate::sync::{
-    check_failed, clone_url, hex40, key_seg, lock_marketplace, remove_old_caches, resolve, rewrite_config, sync_with, Git, SyncOpts, SyncReport,
-    TOTAL,
+    check_failed, clone_url, hex40, key_seg, lock_marketplace, remove_old_caches, resolve, resolve_external, rewrite_config, sync_with, Git,
+    SyncOpts, SyncReport, TOTAL,
 };
 
 /// The roots one command works in: paths, the config loader and the git seam.
@@ -46,7 +48,11 @@ pub struct AddReport {
     pub commit: String,
     pub replaced: bool,
     pub plugins: Vec<PluginReport>,
-    pub skipped: Vec<String>,
+    pub skipped: Vec<Skipped>,
+    /// PS§6.8 add: listed, never fetched and never enabled by `add`.
+    pub external: Vec<ExternalSource>,
+    /// GitHub object entries with a fault or a ref git could not check (`CheckReport.unchecked`).
+    pub unchecked: Vec<Skipped>,
     pub enabled: Vec<PluginId>,
     pub sync: Option<SyncReport>,
 }
@@ -186,6 +192,10 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
         Enable::None => vec![],
         Enable::All => check.plugins.iter().filter(ok).map(|p| plugin_id(&p.name)).collect(),
         Enable::Plugins(list) => {
+            // PS-D12: `add` has no tree of a source, so it cannot show its code before it writes the config.
+            if let Some(p) = list.iter().find(|p| check.external.iter().any(|x| &x.plugin == *p)) {
+                bail!("{name}: plugin {p} has an external source; add the marketplace, then run zygo plugins enable {name}:{p}");
+            }
             if let Some(p) = list.iter().find(|p| !check.plugins.iter().filter(ok).any(|x| &x.name == *p)) {
                 bail!("{name} has no plugin {p}");
             }
@@ -228,7 +238,19 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
     } else {
         None
     };
-    Ok(AddReport { name, source: src.to_string(), git_ref, commit, replaced, plugins: check.plugins, skipped: check.skipped, enabled, sync })
+    Ok(AddReport {
+        name,
+        source: src.to_string(),
+        git_ref,
+        commit,
+        replaced,
+        plugins: check.plugins,
+        skipped: check.skipped,
+        external: check.external,
+        unchecked: check.unchecked,
+        enabled,
+        sync,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,6 +298,7 @@ pub fn update_in(env: &Env, name: Option<&str>, accept: bool, sync: bool) -> any
     let manifest = store::read_manifest(&env.paths.plugin_store).ok().flatten().unwrap_or_default();
     let selected = selection(&cfg, None).selected;
     let mut report = UpdateReport::default();
+    let mut pins: BTreeMap<PluginId, String> = BTreeMap::new();
     for m in targets {
         let pin = m
             .commit
@@ -283,12 +306,13 @@ pub fn update_in(env: &Env, name: Option<&str>, accept: bool, sync: bool) -> any
             .or_else(|| manifest.marketplaces.get(&m.name).filter(|r| r.source == m.source && r.git_ref == m.git_ref).map(|r| r.commit.clone()));
         let now = Instant::now();
         let one = Update { env, m, pin, accept, team: layer_of(&m.name) == Layer::Team, end: now + TOTAL, selected: &selected, manifest: &manifest };
-        if let Err(e) = one.run(&mut report) {
+        if let Err(e) = one.run(&mut report, &mut pins) {
             report.failures.push((m.name.clone(), e.to_string()));
         }
     }
-    if sync && !report.moves.is_empty() {
-        let r = sync_with(&(env.load)()?, env.paths, TOTAL, env.git);
+    if sync && (!report.moves.is_empty() || !pins.is_empty()) {
+        let opts = SyncOpts { external_pins: pins, ..env.git.clone() };
+        let r = sync_with(&(env.load)()?, env.paths, TOTAL, &opts);
         for l in &r.lines {
             if !report.lines.contains(l) {
                 report.lines.push(l.clone());
@@ -312,15 +336,88 @@ struct Update<'a> {
 }
 
 impl Update<'_> {
-    fn run(&self, report: &mut UpdateReport) -> anyhow::Result<()> {
+    fn step(&self) -> Instant {
+        (Instant::now() + self.env.git.per_marketplace).min(self.end)
+    }
+
+    /// (a) the marketplace, then (b) its external plugins at the commit (a) reads the entries at.
+    fn run(&self, report: &mut UpdateReport, pins: &mut BTreeMap<PluginId, String>) -> anyhow::Result<()> {
         let (env, m) = (self.env, self.m);
-        let step = || (Instant::now() + env.git.per_marketplace).min(self.end);
         let url = clone_url(&m.source)?;
         let mdir = &env.paths.marketplaces_dir;
         std::fs::create_dir_all(mdir)?;
         let git = Git::new(env.git);
-        g(git.check_version(mdir, step()))?;
-        let probe = Probe::clone(&git, mdir, &url, step())?;
+        g(git.check_version(mdir, self.step()))?;
+        let probe = Probe::clone(&git, mdir, &url, self.step())?;
+        if let Some(at) = self.marketplace(&probe, report)? {
+            self.external(&git, &probe, &at, report, pins)?;
+        }
+        Ok(())
+    }
+
+    /// PS§6.8 update (b): each selected external plugin with no `sha` and a store record is resolved again (PS§6.2
+    /// items 3 and 4) in a probe of its source; a commit other than the record is a change and an update pin.
+    fn external(&self, git: &Git, probe: &Probe, at: &str, report: &mut UpdateReport, pins: &mut BTreeMap<PluginId, String>) -> anyhow::Result<()> {
+        let m = self.m;
+        let id = |p: &str| PluginId { marketplace: m.name.clone(), plugin: p.to_string() };
+        let recorded = |p: &str| {
+            self.manifest
+                .plugins
+                .iter()
+                .find(|e| e.marketplace == m.name && e.plugin == p && e.origin.is_some())
+                .filter(|_| self.selected.contains(&id(p)))
+        };
+        if !self.manifest.plugins.iter().any(|e| recorded(&e.plugin).is_some()) {
+            return Ok(());
+        }
+        let check = probe.checkout_check(at, self.step())?;
+        for x in check.external.iter().filter(|x| x.sha.is_none()) {
+            let Some(old) = recorded(&x.plugin) else { continue };
+            let o = old.origin.as_ref().expect("recorded has an origin");
+            let one = || -> anyhow::Result<Option<(String, PluginReport)>> {
+                let url = clone_url(&format!("github:{}", x.repo))?;
+                let src = Probe::clone(git, &self.env.paths.marketplaces_dir, &url, self.step())?;
+                let commit = g(resolve_external(git, &src.dir, x.git_ref.as_deref(), self.step()))?;
+                if commit == o.commit {
+                    return Ok(None);
+                }
+                let d = self.step();
+                g(git.checkout_detached(&src.dir, &commit, d))?;
+                let modes = git_modes_by(git.command(&src.dir), d);
+                Ok(Some((commit, check_external(&src.dir, d, modes))))
+            };
+            let scope = format!("{}:{}", m.name, x.plugin);
+            match one() {
+                Ok(None) => {}
+                // M1: a moved head that fails the check is a failure, as a source that cannot be read; the pin stays.
+                Ok(Some((_, rep))) if rep.name != x.plugin || !rep.violations.is_empty() => {
+                    let why = rep.violations.first().map_or_else(
+                        || format!("check failed: bad-name .claude-plugin/plugin.json (plugin.json name {:?} is not {:?})", rep.name, x.plugin),
+                        check_failed,
+                    );
+                    report.failures.push((scope, why));
+                }
+                Ok(Some((commit, rep))) => {
+                    report.changes.push(Change {
+                        id: id(&x.plugin),
+                        old_version: Some(old.version.clone()),
+                        new_version: rep.version.clone(),
+                        old_digest: old.digest.clone(),
+                        new_digest: rep.digest.clone(),
+                        block: render_plugin(&rep),
+                    });
+                    pins.insert(id(&x.plugin), commit);
+                }
+                Err(e) => report.failures.push((scope, e.to_string())),
+            }
+        }
+        Ok(())
+    }
+
+    /// (a): the move of the marketplace pin (D8, D9, D14); the commit at which its entries are read now.
+    fn marketplace(&self, probe: &Probe, report: &mut UpdateReport) -> anyhow::Result<Option<String>> {
+        let (env, m) = (self.env, self.m);
+        let step = || self.step();
         let tags = probe.tags(step())?;
         let current = semver::Version::parse(m.git_ref.strip_prefix('v').unwrap_or(&m.git_ref)).ok();
         let mut now = None;
@@ -328,10 +425,11 @@ impl Update<'_> {
             let (commit, is_tag) = probe.resolve(&m.git_ref, step())?;
             if !is_tag {
                 report.lines.push(format!("{}: pinned to commit {}; nothing to update", esc(&m.name), &commit[..7]));
-                return Ok(());
+                return Ok(Some(commit));
             }
             now = Some(commit);
         }
+        let kept = self.pin.clone().or_else(|| now.clone());
         let above = if m.git_ref.is_empty() { highest(&tags, None) } else { current.as_ref().and_then(|c| highest(&tags, Some(c))) };
         let (to_ref, to_commit) = match (above, now) {
             (Some(tag), _) => {
@@ -345,13 +443,13 @@ impl Update<'_> {
                         esc(&m.name),
                         esc(&m.git_ref)
                     ));
-                    return Ok(());
+                    return Ok(kept);
                 }
                 (m.git_ref.clone(), commit)
             }
             _ => {
                 report.current.push(m.name.clone());
-                return Ok(());
+                return Ok(kept);
             }
         };
         let check = probe.checkout_check(&to_commit, step())?;
@@ -371,7 +469,7 @@ impl Update<'_> {
             from_ref: m.git_ref.clone(),
             to_ref,
             from_commit: self.pin.clone().unwrap_or_default(),
-            to_commit,
+            to_commit: to_commit.clone(),
         });
         for p in check.plugins.iter().filter(|p| p.violations.is_empty()) {
             let id = PluginId { marketplace: m.name.clone(), plugin: p.name.clone() };
@@ -391,7 +489,7 @@ impl Update<'_> {
                 block: render_plugin(p),
             });
         }
-        Ok(())
+        Ok(Some(to_commit))
     }
 }
 
@@ -546,7 +644,7 @@ pub fn remove_in(env: &Env, name: &str) -> anyhow::Result<()> {
 
 /// `CheckReport::render` of the one plugin, with `  license <license|->` after its first line.
 pub fn render_plugin(p: &PluginReport) -> String {
-    let one = CheckReport { marketplace: None, violations: vec![], plugins: vec![p.clone()], skipped: vec![], warnings: vec![] };
+    let one = CheckReport { plugins: vec![p.clone()], ..Default::default() };
     let text = one.render();
     let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
     format!("{first}\n  license {}\n{rest}", p.license.as_deref().map_or("-".to_string(), esc))

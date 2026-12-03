@@ -1,5 +1,6 @@
 //! The guards (§13.4): `zygo hook guard` on `PreToolUse`; claims and repeat from the `work` hook.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -10,6 +11,7 @@ use std::time::Instant;
 use serde_json::Value;
 use zygo_config::{Level, Merged};
 use zygo_core::hook::{HookInput, HookOutput, HookReply};
+use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
 use zygo_core::overrides::Overrides;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
@@ -55,7 +57,9 @@ pub fn pre_tool(input: &HookInput, p: &Policy, nav_lines: u32, ctx: &HookCtx) ->
     guard_tool(input, Some((p, nav_lines)), ctx)
 }
 
-/// The `PreToolUse` guards in G2 order; `None` runs redaction and attribution only.
+/// The `PreToolUse` guards (FM§6.10): the rows of [`GUARDS`] in `order::GUARDS` order. A row runs when it has a
+/// `pre_tool`, its level is known (a `Policy` row needs a policy; `None` runs the `Fixed` rows only) and its gate is
+/// active (D48 c).
 fn guard_tool(input: &HookInput, p: Option<(&Policy, u32)>, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
     let (agent, _agent_type) = hooks::agent_of(input)?;
     if log::check_agent(&agent).is_err() {
@@ -63,60 +67,43 @@ fn guard_tool(input: &HookInput, p: Option<(&Policy, u32)>, ctx: &HookCtx) -> an
     }
     let tool = input.tool_name.as_deref().unwrap_or_default();
     let tin = input.tool_input.as_ref().unwrap_or(&Value::Null);
-    let mut events = Vec::new();
-    if redaction(tool, tin) {
-        events.push(Event { guard: Guard::Redaction, level: Level::Enforce, text: REDACTION.into() });
-    }
     let cwd = hooks::cwd_of(input)?;
     let command = if tool.eq_ignore_ascii_case("Bash") { tin.get("command").and_then(Value::as_str) } else { None };
     let segs = command.map(segments).unwrap_or_default();
-    // FIX-21: always `enforce`, with or without work units and a config.
-    if let Some(cmd) = command
-        && let Some((label, place)) = find_attribution(cmd, Some(&cwd), 0)
-    {
-        events.push(Event { guard: Guard::Attribution, level: Level::Enforce, text: attribution_text(label, &place) });
-    }
-    if let Some((p, nav_lines)) = p {
-        let unit = log::open_unit(&ctx.session_dir.work(), &agent);
-        let edit_path = ["Edit", "Write", "NotebookEdit"]
-            .iter()
-            .any(|t| t.eq_ignore_ascii_case(tool))
-            .then(|| ["file_path", "notebook_path"].iter().find_map(|k| tin.get(k)?.as_str()))
-            .flatten();
-        if let (true, Some(b), Some(raw)) = (input.has_agent_id, &unit, edit_path)
-            && !b.files.is_empty()
-            && let Some(path) = out_of_scope(&cwd.join(raw), &b.files, &ctx.temp_roots)
-        {
-            let level = p.level(Guard::Scope);
-            let mut text = format!("zygo: `{path}` is not in this unit's files; if the change is needed, report it.");
-            if level == Level::Enforce {
-                text.push_str(" Ask the lead to widen the brief.");
-            }
-            events.push(Event { guard: Guard::Scope, level, text });
+    // D48 b: the open unit is read only when the call has a policy.
+    let unit = p.and_then(|_| log::open_unit(&ctx.session_dir.work(), &agent));
+    let edit_path = ["Edit", "Write", "NotebookEdit"]
+        .iter()
+        .any(|t| t.eq_ignore_ascii_case(tool))
+        .then(|| ["file_path", "notebook_path"].iter().find_map(|k| tin.get(k)?.as_str()))
+        .flatten();
+    let nav_lines = p.map_or(0, |(_, n)| n);
+    let t = PreTool { tool, tin, agent, has_agent_id: input.has_agent_id, cwd, command, segs, unit, edit_path, nav_lines, ctx };
+    // D48 d: the three sources of `units_on` (D45), each read at its first use.
+    let ov_cell = OnceCell::new();
+    let overrides = || Some(ov_cell.get_or_init(|| Overrides::load(ctx.session_dir)));
+    let view_cell = OnceCell::new();
+    let view = || view_cell.get_or_init(|| SessionView::load(ctx.session_dir).ok()).as_ref();
+    let config_cell: OnceCell<Option<Merged>> = OnceCell::new();
+    let config = |k: &str| config_cell.get_or_init(|| (ctx.config)(&t.cwd)).as_ref().and_then(|m| m.config.features.toggle(k));
+    let host = HostCtx::new(input.agent, true, Toggles::new(&config, &view, &overrides));
+    let mut events = Vec::new();
+    for name in order::GUARDS {
+        let Some(r) = GUARDS.iter().find(|r| r.name == *name) else { continue };
+        let Some(f) = r.pre_tool else { continue };
+        let level = match (r.level, p) {
+            (LevelRule::Fixed(l), _) => l,
+            (LevelRule::Policy, Some((p, _))) => p.level(r.id),
+            (LevelRule::Policy, None) => continue,
+        };
+        if !gate_of(Contribution::Guard, name).is_some_and(|(m, g)| host.active(m, g)) {
+            continue;
         }
-        if tool.eq_ignore_ascii_case("Read")
-            && tin.get("limit").is_none()
-            && let Some(raw) = tin.get("file_path").and_then(Value::as_str)
-            && SessionView::load(ctx.session_dir).is_ok_and(|v| v.navigation)
-        {
-            let path = hooks::normalize(&cwd.join(raw));
-            if is_source(&path) && over_lines(&path, nav_lines) && !navigated(ctx, &agent, unit.as_ref(), &path) {
-                let text = format!("zygo: call skeleton or symbols on `{}` before reading all of it.", path.display());
-                events.push(Event { guard: Guard::Navigation, level: p.level(Guard::Navigation), text });
-            }
-        }
-        if let Some(cmd) = command {
-            if store_on(ctx.session_dir) && shortens_output(&segs) {
-                events.push(Event { guard: Guard::Output, level: p.level(Guard::Output), text: OUTPUT.into() });
-            }
-            if commit_text(cmd, &segs, &cwd).is_some_and(|t| lacks_trailers(&t, unit.is_some())) {
-                let u = unit.as_ref().map_or("<unit>", |b| b.unit.as_str());
-                let text = format!("Add the commit trailers `Zygo-Session: {}` and, when your brief names a unit, `Zygo-Work: {u}`, each on its own line at the end of the message.", ctx.session);
-                events.push(Event { guard: Guard::Trailers, level: p.level(Guard::Trailers), text });
-            }
+        if let Some(text) = f(&t, level) {
+            events.push(Event { guard: r.id, level, text });
         }
     }
-    let written = record(ctx, &agent, events)?;
+    let written = record(ctx, &t.agent, events)?;
     Ok(print(input.agent, &written, GuardEvent::PreToolUse))
 }
 
@@ -187,9 +174,112 @@ fn redaction(tool: &str, tin: &Value) -> bool {
     field.and_then(|f| tin.get(f)?.as_str()).is_some_and(|s| s.contains("[REDACTED:"))
 }
 
-/// The result store is on (§10.1): the session view exists and `overrides.json` or the view says so (`trim.rs`).
-fn store_on(sd: &SessionDir) -> bool {
-    SessionView::load(sd).is_ok_and(|v| Overrides::load(sd).results.unwrap_or(v.results))
+/// What the `pre_tool` of a guard reads of one `PreToolUse` call (FM§10, D48 a).
+pub struct PreTool<'a> {
+    tool: &'a str,
+    tin: &'a Value,
+    agent: String,
+    has_agent_id: bool,
+    cwd: PathBuf,
+    command: Option<&'a str>,
+    segs: Vec<Segment>,
+    /// The open unit; read only when the call has a policy (D48 b).
+    unit: Option<Begin>,
+    edit_path: Option<&'a str>,
+    /// 0 when the call has no policy.
+    nav_lines: u32,
+    /// The session, the session folder and the temp roots.
+    ctx: &'a HookCtx<'a>,
+}
+
+/// The level of a guard (FM§6.10): fixed, or the level of the policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LevelRule {
+    Fixed(Level),
+    Policy,
+}
+
+/// One row of the guard table (FM§6.10): the declared name, the guard, its level rule and its `PreToolUse` check (the
+/// text of the event, at the level in force). A guard with no `pre_tool` runs from another hook or tool.
+pub struct GuardRow {
+    pub name: &'static str,
+    pub id: Guard,
+    pub level: LevelRule,
+    pub pre_tool: Option<fn(&PreTool, Level) -> Option<String>>,
+}
+
+/// The guard table (FM§6.10), in `zygo_core::module::order::GUARDS` order.
+pub const GUARDS: &[GuardRow] = &[
+    GuardRow { name: "redaction", id: Guard::Redaction, level: LevelRule::Fixed(Level::Enforce), pre_tool: Some(redaction_text) },
+    GuardRow { name: "attribution", id: Guard::Attribution, level: LevelRule::Fixed(Level::Enforce), pre_tool: Some(attribution_of) },
+    GuardRow { name: "scope", id: Guard::Scope, level: LevelRule::Policy, pre_tool: Some(scope_text) },
+    GuardRow { name: "navigation", id: Guard::Navigation, level: LevelRule::Policy, pre_tool: Some(navigation_text) },
+    GuardRow { name: "output", id: Guard::Output, level: LevelRule::Policy, pre_tool: Some(output_text) },
+    GuardRow { name: "trailers", id: Guard::Trailers, level: LevelRule::Policy, pre_tool: Some(trailers_text) },
+    GuardRow { name: "claims", id: Guard::Claims, level: LevelRule::Policy, pre_tool: None },
+    GuardRow { name: "repeat", id: Guard::Repeat, level: LevelRule::Fixed(Level::Monitor), pre_tool: None },
+    GuardRow { name: "dispositions", id: Guard::Dispositions, level: LevelRule::Policy, pre_tool: None },
+    GuardRow { name: "lead", id: Guard::Lead, level: LevelRule::Fixed(Level::Enforce), pre_tool: None },
+];
+
+/// The row of `g` in [`GUARDS`].
+pub(crate) fn row(g: Guard) -> &'static GuardRow {
+    GUARDS.iter().find(|r| r.id == g).expect("each Guard has one row in GUARDS")
+}
+
+/// G15 (§16.1).
+fn redaction_text(t: &PreTool, _: Level) -> Option<String> {
+    redaction(t.tool, t.tin).then(|| REDACTION.into())
+}
+
+/// FIX-21: always `enforce`, with or without work units and a config.
+fn attribution_of(t: &PreTool, _: Level) -> Option<String> {
+    let (label, place) = find_attribution(t.command?, Some(&t.cwd), 0)?;
+    Some(attribution_text(label, &place))
+}
+
+/// G9: a subagent's edit outside the files of its open unit.
+fn scope_text(t: &PreTool, level: Level) -> Option<String> {
+    let (true, Some(b), Some(raw)) = (t.has_agent_id, &t.unit, t.edit_path) else { return None };
+    if b.files.is_empty() {
+        return None;
+    }
+    let path = out_of_scope(&t.cwd.join(raw), &b.files, &t.ctx.temp_roots)?;
+    let mut text = format!("zygo: `{path}` is not in this unit's files; if the change is needed, report it.");
+    if level == Level::Enforce {
+        text.push_str(" Ask the lead to widen the brief.");
+    }
+    Some(text)
+}
+
+/// §13.3: a whole read of a long source file with no navigation call before it.
+fn navigation_text(t: &PreTool, _: Level) -> Option<String> {
+    if t.tool.eq_ignore_ascii_case("Read")
+        && t.tin.get("limit").is_none()
+        && let Some(raw) = t.tin.get("file_path").and_then(Value::as_str)
+        && SessionView::load(t.ctx.session_dir).is_ok_and(|v| v.navigation)
+    {
+        let path = hooks::normalize(&t.cwd.join(raw));
+        if is_source(&path) && over_lines(&path, t.nav_lines) && !navigated(t.ctx, &t.agent, t.unit.as_ref(), &path) {
+            return Some(format!("zygo: call skeleton or symbols on `{}` before reading all of it.", path.display()));
+        }
+    }
+    None
+}
+
+/// §13.4: output shortened with `head` or `tail`; the gate holds the result store (D48 e).
+fn output_text(t: &PreTool, _: Level) -> Option<String> {
+    (t.command.is_some() && shortens_output(&t.segs)).then(|| OUTPUT.into())
+}
+
+/// §13.4: a commit message with no zygo trailers.
+fn trailers_text(t: &PreTool, _: Level) -> Option<String> {
+    let cmd = t.command?;
+    if !commit_text(cmd, &t.segs, &t.cwd).is_some_and(|m| lacks_trailers(&m, t.unit.is_some())) {
+        return None;
+    }
+    let u = t.unit.as_ref().map_or("<unit>", |b| b.unit.as_str());
+    Some(format!("Add the commit trailers `Zygo-Session: {}` and, when your brief names a unit, `Zygo-Work: {u}`, each on its own line at the end of the message.", t.ctx.session))
 }
 
 /// How a shell segment was joined to the one before it.

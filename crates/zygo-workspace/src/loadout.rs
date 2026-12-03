@@ -26,6 +26,33 @@ pub enum Source {
     Repository,
 }
 
+/// Why `zygo up` took the loadout name of a [`Plan`] (WS§6.2), not where the loadout is defined ([`Source`]). The loadout
+/// line names it with [`PlanSource::word`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanSource {
+    /// The name of `--loadout`.
+    Flag,
+    /// `[workspace] default_loadout` of the user config.
+    DefaultLoadout,
+    /// The name `repository`, taken with no name given because the default branch has approved workspace files (also
+    /// when a user `[loadout.repository]` takes the place of the files).
+    WorkspaceFiles,
+    /// The name `solo`, taken because no other choice applies.
+    Fallback,
+}
+
+impl PlanSource {
+    /// The word of the loadout line: `--loadout`, `default_loadout`, `workspace files` or `fallback`.
+    pub fn word(self) -> &'static str {
+        match self {
+            PlanSource::Flag => "--loadout",
+            PlanSource::DefaultLoadout => "default_loadout",
+            PlanSource::WorkspaceFiles => "workspace files",
+            PlanSource::Fallback => "fallback",
+        }
+    }
+}
+
 /// What a pane runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneKind {
@@ -75,6 +102,12 @@ pub struct Plan {
     pub windows: Vec<PlanWindow>,
     /// One line for each different `branch:` that no worktree has checked out.
     pub warnings: Vec<String>,
+    /// Why the name was taken: [`resolve`] gives `Flag` for a name and `DefaultLoadout` for none;
+    /// [`resolve_repository`] gives `WorkspaceFiles`. `zygo up` sets the final value of its choice.
+    pub source: PlanSource,
+    /// Workspace slice design WS§6.3: the `slice` of the loadout, as written; `up` checks it with
+    /// `zygo_config::check::valid_slice` before use.
+    pub slice: Option<String>,
 }
 
 /// Why a loadout does not resolve. `window` and `pane` are indexes in loadout order.
@@ -108,7 +141,7 @@ impl std::error::Error for LoadoutError {}
 /// main worktree.
 pub fn builtin_solo() -> Loadout {
     let pane = LoadoutPane { kind: Agent::DEFAULT.spec().id.into(), ..LoadoutPane::default() };
-    Loadout { window: vec![LoadoutWindow { name: None, layout: None, pane: vec![pane] }] }
+    Loadout { slice: None, window: vec![LoadoutWindow { name: None, layout: None, pane: vec![pane] }] }
 }
 
 /// Each loadout name with its source, in name order. A user `[loadout.solo]` replaces the built-in one. The key
@@ -147,6 +180,7 @@ pub fn pane_cwd(cwd: Option<&str>, main_root: &Path, worktrees: &[Worktree]) -> 
 /// branch that no worktree has checked out gives the main worktree and one warning. `~` is not expanded and no
 /// directory is checked: the function does no I/O.
 pub fn resolve(cfg: &Config, name: Option<&str>, main_root: &Path, worktrees: &[Worktree]) -> Result<Plan, LoadoutError> {
+    let source = if name.is_some() { PlanSource::Flag } else { PlanSource::DefaultLoadout };
     let name = name.unwrap_or(&cfg.workspace.default_loadout);
     let builtin;
     let loadout = match cfg.loadout.get(name) {
@@ -157,17 +191,24 @@ pub fn resolve(cfg: &Config, name: Option<&str>, main_root: &Path, worktrees: &[
         }
         None => return Err(LoadoutError::Unknown { name: name.to_string() }),
     };
-    plan_of(name, loadout, None, main_root, worktrees)
+    plan_of(name, loadout, None, source, main_root, worktrees)
 }
 
 /// The plan of the repository loadout `l` (R§9.1), each pane with `pin` (R§7.4). `cwd` and the errors are as
 /// [`resolve`].
 pub fn resolve_repository(l: &Loadout, pin: &Pin, main_root: &Path, worktrees: &[Worktree]) -> Result<Plan, LoadoutError> {
-    plan_of(REPOSITORY_LOADOUT, l, Some(pin), main_root, worktrees)
+    plan_of(REPOSITORY_LOADOUT, l, Some(pin), PlanSource::WorkspaceFiles, main_root, worktrees)
 }
 
-/// The plan of `loadout` named `name`; each pane gets `definition`.
-fn plan_of(name: &str, loadout: &Loadout, definition: Option<&Pin>, main_root: &Path, worktrees: &[Worktree]) -> Result<Plan, LoadoutError> {
+/// The plan of `loadout` named `name`, with `source`; each pane gets `definition`.
+fn plan_of(
+    name: &str,
+    loadout: &Loadout,
+    definition: Option<&Pin>,
+    source: PlanSource,
+    main_root: &Path,
+    worktrees: &[Worktree],
+) -> Result<Plan, LoadoutError> {
     if loadout.window.is_empty() {
         return Err(LoadoutError::NoWindow { name: name.to_string() });
     }
@@ -215,5 +256,5 @@ fn plan_of(name: &str, loadout: &Loadout, definition: Option<&Pin>, main_root: &
         }
         windows.push(PlanWindow { name: w.name.clone(), layout: w.layout.clone(), panes });
     }
-    Ok(Plan { loadout: name.to_string(), windows, warnings })
+    Ok(Plan { loadout: name.to_string(), windows, warnings, source, slice: loadout.slice.clone() })
 }

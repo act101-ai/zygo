@@ -1,7 +1,8 @@
 //! `zygo up`: one workspace (owner: node W7, W§8.1) and `--all` (owner: node W8, AU80).
 //!
 //! The library reads no process environment: `$TMUX`, `ZYGO_SESSION` and the caller environment come in through
-//! [`UpOpts`]. Only `zygo: <name> is up` and the AU100 attach line go to `out`; every other line goes to `err` (D2).
+//! [`UpOpts`]. Only `zygo: <name> is up` and the AU100 attach line go to `out`; every other line goes to `err` (D2),
+//! the loadout line of WS§6.2 ([`loadout_line`]) too.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -11,24 +12,25 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use zygo_config::check::{valid_slice, SLICE_RULE};
 use zygo_config::repo_def::{apply_to_config, check_default, short, Definition, GitRunner, SystemGit, Use, REPOSITORY_LOADOUT};
-use zygo_config::{Config, Severity, BUILTIN_LOADOUT};
+use zygo_config::{parse_duration, Config, Severity, BUILTIN_LOADOUT};
 use zygo_core::esc;
 use zygo_core::paths::Paths;
 use zygo_work::repo::{checkout, Checkout};
 
 use crate::args::{bypass_flags, filter_from, has_user_info};
+use crate::enlist;
 use crate::env::{cleaned, REMOVE_ALWAYS, REMOVE_INSIDE_AGENT};
 use crate::identity::{
     first_user_worktree, main_worktree, new_pane_key, slug, unique_name, valid_name, valid_pane_key, valid_worktree, workspace_id, worktrees_with,
     ListError, Worktree,
 };
-use crate::loadout::{self, LoadoutError, PaneKind as PlanKind, PlanPane};
+use crate::loadout::{self, LoadoutError, PaneKind as PlanKind, PlanPane, PlanSource};
 use crate::mail::{self, mail_dir, not_pruned_line, store as mail_store, MAIL_LOCK_WAIT};
-use crate::mux::tmux::Tmux;
 use crate::mux::{
-    check_path, check_window_name, hook_command, parse_pane_line, session_target, window_target, HookScope, Multiplexer, MuxError, NewSession,
-    NewWindow, SessionAnswer, Split, UnsafePath, MIN_VERSION,
+    self, check_path, check_window_name, hook_command, parse_pane_line, session_target, window_target, HookScope, Multiplexer, Mux, MuxError,
+    NewSession, NewWindow, SessionAnswer, Split, UnsafePath, MIN_VERSION,
 };
 use crate::pool;
 use crate::repair::{check_saved_socket, repair, repair_failure};
@@ -87,6 +89,14 @@ pub struct UpOpts {
     pub default_loadout_set: bool,
     /// The git runner of the default-branch read (R§7.3); `None`: `SystemGit`. A test passes a counting runner.
     pub git: Option<Arc<dyn GitRunner + Send + Sync>>,
+    /// WS§6.3 item 1: the value of `XDG_RUNTIME_DIR`, as given; the folder of the own socket of a workspace with a
+    /// slice. `None`: not set.
+    pub runtime_dir: Option<PathBuf>,
+    /// WS§6.3 item 1: the `systemd-run` program that starts the tmux server of a workspace with a slice. `None`: not
+    /// found, or not Linux.
+    pub systemd_run: Option<PathBuf>,
+    /// The `/proc` folder of the cgroup checks (WS§6.3 items 7 and 8, node WS-6). `None`: `/proc`.
+    pub proc_dir: Option<PathBuf>,
 }
 
 /// A refusal: the exit code and the whole line as printed, without `\n`.
@@ -353,9 +363,9 @@ fn env_socket(tmux_env: &OsStr) -> Option<PathBuf> {
 }
 
 /// The tmux server of a workspace (D18): the saved socket, else the socket of `$TMUX`, else tmux's own choice.
-pub fn server(tmux: &Path, tmux_socket: Option<&Path>, tmux_env: Option<&OsStr>) -> Tmux {
+pub fn server(tmux: &Path, tmux_socket: Option<&Path>, tmux_env: Option<&OsStr>) -> Mux {
     let socket = tmux_socket.map(Path::to_path_buf).or_else(|| tmux_env.and_then(env_socket));
-    Tmux::new(tmux.to_path_buf(), socket)
+    mux::open(tmux.to_path_buf(), socket)
 }
 
 /// FIX-30 (AU54): the socket that `mux` passes to tmux with `-S`, saved or from `$TMUX` (D18), must pass
@@ -577,7 +587,7 @@ fn main_by_name(git: &OsStr, common_dir: &Path, main_root: &Path, cache: &Path, 
 /// (W8 D4).
 pub(crate) fn tmux_check(tmux: &Path) -> Result<(), Exit> {
     let usage = |m: String| Exit { code: 2, message: m };
-    match Tmux::new(tmux.to_path_buf(), None).version() {
+    match mux::open(tmux.to_path_buf(), None).version() {
         Ok(v) if v >= MIN_VERSION => Ok(()),
         Ok((major, minor)) => Err(usage(format!("zygo: tmux {major}.{minor} is too old; workspaces need tmux 3.2 or later"))),
         Err(MuxError::Spawn { .. }) => Err(usage(NO_TMUX.into())),
@@ -962,8 +972,13 @@ struct Plan {
     forget: Vec<String>,
     loadout: String,
     from_loadout: bool,
+    /// WS§6.2: why the loadout was taken (a loadout plan), or `None` (a restore plan); for the loadout line.
+    source: Option<PlanSource>,
     /// The R§9.5 pool line, printed once the step 8 write succeeds (a later refusal starts nothing).
     pool_line: Option<String>,
+    /// WS§6.3 item 2: the slice of this `up`: the slice of the loadout (a loadout plan) or the stored `slice` (a restore
+    /// plan). Not checked yet: [`slice_checks`] checks it before any write.
+    slice: Option<String>,
 }
 
 /// The lines of step 12, by group (D23).
@@ -977,6 +992,18 @@ struct Report {
 
 fn kind_name(m: &MemberRecord) -> &'static str {
     m.launch.kind.as_str()
+}
+
+/// WS§6.2: the line that `zygo up` prints to stderr after it made the session of workspace `name`. `source` `Some`: a
+/// loadout plan of `loadout`, with why `up` took the name; `None`: a restore of the saved layout. `slice` adds
+/// `, slice <slice>`. Each value goes through `esc` (the restore line prints values of the state file); no `\n`.
+pub fn loadout_line(name: &str, loadout: &str, source: Option<PlanSource>, slice: Option<&str>) -> String {
+    let (name, l) = (esc(name), esc(loadout));
+    let slice = slice.map(|s| format!(", slice {}", esc(s))).unwrap_or_default();
+    match source {
+        Some(s) => format!("zygo: {name}: loadout {l} ({}){slice}; zygo loadout show {l} prints it", s.word()),
+        None => format!("zygo: {name}: restored the saved layout of loadout {l}{slice}"),
+    }
 }
 
 /// R§10 `up` row: the workspace files are not approved.
@@ -1106,26 +1133,31 @@ pub fn loadout_shadowed(config: &Config, def: &Definition) -> bool {
 /// `repo_read` is false for `zygo up --all`, which makes no read.
 fn choose(opts: &UpOpts, t: &Target, repo_read: bool, err: &mut dyn Write) -> Result<loadout::Plan, Exit> {
     let resolve_err = |e: LoadoutError| Exit { code: if matches!(e, LoadoutError::Unknown { .. }) { 2 } else { 1 }, message: format!("zygo: {e}") };
-    let user = |name: &str| {
+    // WS§6.2: each return sets the source, why the name was taken.
+    let user = |name: &str, source: PlanSource| {
         let plan = loadout::resolve(&opts.config, Some(name), &t.main_root, &t.worktrees).map_err(resolve_err)?;
         check_jobs(&opts.config, name)?;
-        Ok(plan)
+        Ok(loadout::Plan { source, ..plan })
     };
     let name = opts.loadout.as_deref().or(opts.default_loadout_set.then_some(opts.config.workspace.default_loadout.as_str()));
     let explicit = name.is_some();
+    // WS-2 D-c: a given name, `repository` too, keeps the source of the name.
+    let named = if opts.loadout.is_some() { PlanSource::Flag } else { PlanSource::DefaultLoadout };
+    let files = if explicit { named } else { PlanSource::WorkspaceFiles };
     if let Some(n) = name
         && (n != REPOSITORY_LOADOUT || opts.config.loadout.contains_key(REPOSITORY_LOADOUT))
     {
-        return user(n);
+        return user(n, named);
     }
     // R§10 `zygo up --all` row (AU10): no default-branch read; the user default, else `solo`. A user default
     // `repository` with no user table (the early return above takes one) plans `solo` with one line.
     if !repo_read {
         if name == Some(REPOSITORY_LOADOUT) {
             say(err, UP_ALL_NO_REPOSITORY);
-            return user(BUILTIN_LOADOUT);
+            return user(BUILTIN_LOADOUT, PlanSource::Fallback);
         }
-        return user(name.unwrap_or(BUILTIN_LOADOUT));
+        // `name` is `None` here: each other name returned above.
+        return user(BUILTIN_LOADOUT, PlanSource::Fallback);
     }
     let git: &dyn GitRunner = match &opts.git {
         Some(g) => g.as_ref(),
@@ -1134,13 +1166,13 @@ fn choose(opts: &UpOpts, t: &Target, repo_read: bool, err: &mut dyn Write) -> Re
     let line = match check_default(&t.top, &t.id, &opts.paths.approvals_file, git) {
         Use::Approved { pin, def, .. } if def.workspace.is_some() => {
             if loadout_shadowed(&opts.config, &def) {
-                return user(REPOSITORY_LOADOUT);
+                return user(REPOSITORY_LOADOUT, files);
             }
             let mut cfg = opts.config.clone();
             apply_to_config(&mut cfg, &def);
             let plan = loadout::resolve_repository(&cfg.loadout[REPOSITORY_LOADOUT], &pin, &t.main_root, &t.worktrees).map_err(resolve_err)?;
             check_max(&plan, opts.config.limits.max_members)?;
-            return Ok(plan);
+            return Ok(loadout::Plan { source: files, ..plan });
         }
         Use::Approved { full_ref, .. } if explicit => {
             format!("zygo: this repository's workspace files at {} have no .zygo/workspace.toml; nothing started", esc(&full_ref))
@@ -1149,13 +1181,24 @@ fn choose(opts: &UpOpts, t: &Target, repo_read: bool, err: &mut dyn Write) -> Re
         Use::Invalid { full_ref, why, .. } => invalid_line(full_ref.as_deref().unwrap_or_default(), &why),
         Use::Unread { why } => unread_line(&why),
         Use::Absent { full_ref } if explicit => format!("zygo: this repository has no workspace files at {}", esc(&full_ref)),
-        Use::Approved { .. } | Use::NotApproved { .. } | Use::Absent { .. } => return user(BUILTIN_LOADOUT),
+        Use::Approved { .. } | Use::NotApproved { .. } | Use::Absent { .. } => return user(BUILTIN_LOADOUT, PlanSource::Fallback),
     };
     if explicit {
         return Err(fail(line));
     }
     say(err, &line);
-    user(BUILTIN_LOADOUT)
+    user(BUILTIN_LOADOUT, PlanSource::Fallback)
+}
+
+/// The keys that a fresh pane key of the loadout plan must not take: each member and pane key of `ws`; with `reset`,
+/// the keys of the direct records only, which the step 8 write keeps (E§5.8), so no fresh record replaces one.
+#[doc(hidden)]
+pub fn taken_keys(ws: Option<&Workspace>, reset: bool) -> BTreeSet<String> {
+    match ws {
+        Some(w) if !reset => w.members.keys().chain(w.panes.iter().map(|p| &p.key)).cloned().collect(),
+        Some(w) => w.members.iter().filter(|(_, m)| m.direct).map(|(k, _)| k.clone()).collect(),
+        None => BTreeSet::new(),
+    }
 }
 
 /// The loadout plan (W§8.1 step 7, first case).
@@ -1165,10 +1208,7 @@ fn loadout_plan(opts: &UpOpts, t: &Target, ws: Option<&Workspace>, repo_read: bo
         say(err, &format!("zygo: {w}"));
     }
     let pool_line = apply_pool(opts, &mut plan)?;
-    let mut taken: BTreeSet<String> = match ws {
-        Some(w) if !opts.reset => w.members.keys().chain(w.panes.iter().map(|p| &p.key)).cloned().collect(),
-        _ => BTreeSet::new(),
-    };
+    let mut taken = taken_keys(ws, opts.reset);
     let mut out = Plan {
         windows: vec![],
         indexes: vec![],
@@ -1178,7 +1218,9 @@ fn loadout_plan(opts: &UpOpts, t: &Target, ws: Option<&Workspace>, repo_read: bo
         forget: vec![],
         loadout: plan.loadout.clone(),
         from_loadout: true,
+        source: Some(plan.source),
         pool_line,
+        slice: plan.slice.clone(),
     };
     for (wi, pw) in plan.windows.iter().enumerate() {
         let mut panes = Vec::with_capacity(pw.panes.len());
@@ -1224,7 +1266,9 @@ fn restore_plan(store: &Store, cur: &Workspace, report: &mut Report) -> Plan {
         forget: vec![],
         loadout: cur.loadout.clone(),
         from_loadout: false,
+        source: None,
         pool_line: None,
+        slice: cur.slice.clone(),
     };
     let indexes: BTreeSet<u32> = cur.panes.iter().map(|p| p.window).collect();
     for idx in indexes {
@@ -1279,19 +1323,116 @@ fn restore_plan(store: &Store, cur: &Workspace, report: &mut Report) -> Plan {
     out
 }
 
-/// Automatic enlistment: the refusal line of a plan whose pane name `names[i]` is the name of a direct member of `ws`
-/// whose launcher is live, else none. Two members with one name would make that mail address ambiguous, and `up`
-/// cannot rename a running session.
+/// Automatic enlistment (E§5.8): the refusal line of a plan whose pane name `names[i]` is the name of a direct record
+/// of `ws`, live or ended, else none. Two members with one name would make that mail address ambiguous, and `up`
+/// cannot rename a running session; an ended record keeps its name for its unread mail. `_store` is not read.
 #[doc(hidden)]
-pub fn direct_name_clash(store: &Store, ws: &Workspace, names: &[String]) -> Option<String> {
+pub fn direct_name_clash(_store: &Store, ws: &Workspace, names: &[String]) -> Option<String> {
     names.iter().find_map(|n| {
-        ws.members.iter().find(|(_, m)| m.direct && m.valid_name() == Some(n.as_str()) && store.live_session(m).is_some()).map(|(k, _)| {
+        ws.members.iter().find(|(_, m)| m.direct && m.valid_name() == Some(n.as_str())).map(|(k, _)| {
             format!(
-                "zygo: pane name {} is the name of the running session {k} of this workspace, which has no pane; end that session or choose another name",
+                "zygo: loadout pane name {} is the name of session {k} of this workspace; rename it with zygo ws name {k} <new name>, or end that session, or run zygo ws forget-pane {k} when it has ended",
                 esc(n)
             )
         })
     })
+}
+
+/// WS§6.3 item 3: the longest own socket path, in bytes.
+const OWN_SOCKET_MAX: usize = 100;
+
+/// The slice of this `up` after its checks (WS§6.3 item 3): the slice, the own socket and the start wrapper.
+struct Slice {
+    name: String,
+    socket: PathBuf,
+    wrapper: Vec<OsString>,
+}
+
+/// WS§6.3 item 4: the own socket of workspace `id` in runtime folder `runtime_dir`.
+fn own_socket(runtime_dir: &Path, id: &str) -> PathBuf {
+    runtime_dir.join("zygo").join(format!("tmux-{id}.sock"))
+}
+
+/// WS§6.3 item 6, PW18: the argument list before the tmux program of a server start in `slice`. `--slice=<slice>` is
+/// one argument; no shell reads the list.
+fn start_wrapper(systemd_run: &Path, slice: &str) -> Vec<OsString> {
+    let mut v: Vec<OsString> = vec![systemd_run.into()];
+    v.extend(["--user", "--scope", "--quiet", "--expand-environment=no"].map(OsString::from));
+    v.push(format!("--slice={slice}").into());
+    v.push("--".into());
+    v
+}
+
+/// WS§6.3 item 3: the checks before a write of an `up` whose plan has a slice, in this order: the value (exit 2),
+/// `systemd-run` (exit 2), the runtime folder and the length of the own socket path (exit 1), AU54 (exit 2) and AU62,
+/// which makes the folder `zygo` with mode 0700 (exit 1). `None`: the plan has no slice.
+fn slice_checks(opts: &UpOpts, name: &str, id: &str, plan: &Plan) -> Result<Option<Slice>, Exit> {
+    let Some(slice) = &plan.slice else {
+        return Ok(None);
+    };
+    if !valid_slice(slice) {
+        return Err(Exit { code: 2, message: format!("zygo: loadout {}: slice {}: {SLICE_RULE}; nothing started", esc(&plan.loadout), esc(slice)) });
+    }
+    let (n, s) = (esc(name), esc(slice));
+    let Some(systemd_run) = &opts.systemd_run else {
+        return Err(Exit { code: 2, message: format!("zygo: {n}: slice {s} needs systemd-run, which is not found; nothing started") });
+    };
+    let no_runtime = || fail(format!("zygo: {n}: slice {s} needs a runtime folder (XDG_RUNTIME_DIR) for the tmux socket; nothing started"));
+    let Some(rt) = opts.runtime_dir.as_deref().filter(|r| r.is_absolute() && fs::metadata(r).is_ok_and(|m| m.is_dir())) else {
+        return Err(no_runtime());
+    };
+    let socket = own_socket(rt, id);
+    if socket.as_os_str().len() > OWN_SOCKET_MAX {
+        return Err(no_runtime());
+    }
+    check_path(&socket).map_err(|e| Exit { code: 2, message: e.to_string() })?;
+    socket_is_private(&socket, true).map_err(|t| fail(format!("zygo: {t}")))?;
+    Ok(Some(Slice { name: slice.clone(), wrapper: start_wrapper(systemd_run, slice), socket }))
+}
+
+/// The largest cgroup file that the cgroup check reads (WS§6.3 item 7, D65 c).
+const CGROUP_MAX: u64 = 64 * 1024;
+
+/// WS§6.3 item 7 (D65 c): process `pid` is in `slice` when `pid` is 1 to 10 ASCII digits and its
+/// `<proc_dir>/<pid>/cgroup` is at most [`CGROUP_MAX`] bytes, is UTF-8, and has a line whose third `:` field (the
+/// path) has a `/` part equal to `slice`. Each other case, a read that fails too, is `false`.
+fn in_slice(proc_dir: &Path, pid: &str, slice: &str) -> bool {
+    use std::io::Read;
+    if pid.is_empty() || pid.len() > 10 || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let Ok(file) = fs::File::open(proc_dir.join(pid).join("cgroup")) else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    if file.take(CGROUP_MAX + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > CGROUP_MAX {
+        return false;
+    }
+    let Ok(text) = String::from_utf8(bytes) else {
+        return false;
+    };
+    text.lines().any(|l| l.splitn(3, ':').nth(2).is_some_and(|path| path.split('/').any(|part| part == slice)))
+}
+
+/// WS§6.3 items 7 and 8: the server of `mux` and the pane `first_pane` are both in `slice`. A tmux error fails it.
+fn cgroup_ok(mux: &Mux, proc_dir: &Path, slice: &str, first_pane: &str) -> bool {
+    let Ok(server) = mux.server_pid() else {
+        return false;
+    };
+    let Ok(pane) = mux.display(first_pane, "#{pane_pid}") else {
+        return false;
+    };
+    in_slice(proc_dir, &server, slice) && in_slice(proc_dir, &pane, slice)
+}
+
+/// The `/proc` folder of the cgroup checks: `opts.proc_dir`, else `/proc`.
+fn proc_root(opts: &UpOpts) -> &Path {
+    opts.proc_dir.as_deref().unwrap_or(Path::new("/proc"))
+}
+
+/// WS§6.3 item 8 (D65 e): the target of the stored pane with the lowest window and index, `=<session>:<w>.<i>`.
+fn first_stored_pane(session: &str, ws: &Workspace) -> Option<String> {
+    ws.panes.iter().min_by_key(|p| (p.window, p.index)).map(|p| format!("{}.{}", window_target(session, p.window), p.index))
 }
 
 /// The plan-time checks of D31.
@@ -1453,9 +1594,13 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             let (code, message) = repair_failure(&e);
             Exit { code, message }
         })?;
+        // E§5.6: the sweep of stale direct records; a held `mail/lock` skips it with no line.
+        if let Some(keep) = parse_duration(&opts.config.mail.keep) {
+            let _ = enlist::sweep(&store, &opts.paths.sessions_dir, keep, now_secs(), enlist::WAIT);
+        }
         ws = read()?;
         let socket = ws.as_ref().and_then(|w| w.tmux_socket.clone());
-        let _ = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), socket), &id, snapshot::OP_WAIT);
+        let _ = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), socket), &id, snapshot::OP_WAIT);
     }
     // Step 6.
     let quiet = opts.no_attach || opts.zygo_session.is_some();
@@ -1469,6 +1614,22 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             if opts.reset || opts.loadout.is_some() {
                 return Err(fail(format!("zygo: {name} is running; run zygo down -- {name} first")));
             }
+            // WS§6.3 item 8 (D65 e): a state with `slice` checks the stored value, then the cgroup of the server and
+            // of the first stored pane, after the repair of step 5. A failure kills nothing and writes nothing.
+            if let Some(cur) = &ws
+                && let Some(s) = &cur.slice
+            {
+                if !valid_slice(s) {
+                    return Err(Exit {
+                        code: 2,
+                        message: format!("zygo: loadout {}: slice {}: {SLICE_RULE}; nothing started", esc(&cur.loadout), esc(s)),
+                    });
+                }
+                if !first_stored_pane(&session, cur).is_some_and(|p| cgroup_ok(&mux6, proc_root(opts), s, &p)) {
+                    let n = esc(&name);
+                    return Err(fail(format!("zygo: {n}: its tmux server is not in slice {}; run zygo down -- {n}, then zygo up", esc(s))));
+                }
+            }
             // FIX-29 round 2 (AU68): end any build hold that a failed release left, best effort.
             let b6 =
                 Builder { mux: &mux6, session: &session, zygo: &opts.zygo, id: &id, main_root: &target.main_root, dir: store.dir(), hold: false };
@@ -1479,12 +1640,12 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             };
             // Round 2 M2: a repair from `building` built panes; take the final snapshot as step 12 does.
             if was_building && ws.as_ref().is_some_and(|w| w.phase == Phase::Up) {
-                let snap = Tmux::new(opts.tmux.clone(), ws.as_ref().and_then(|w| w.tmux_socket.clone()));
+                let snap = mux::open(opts.tmux.clone(), ws.as_ref().and_then(|w| w.tmux_socket.clone()));
                 if let Err(e) = snapshot::run(&opts.paths, &snap, &id, None, true, snapshot::OP_WAIT) {
                     say(err, &format!("zygo: final snapshot not saved: {e:#}"));
                 }
                 let after = read()?.and_then(|w| w.tmux_socket);
-                if let Err(e) = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), after), &id, snapshot::OP_WAIT) {
+                if let Err(e) = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), after), &id, snapshot::OP_WAIT) {
                     say(err, &format!("zygo: final snapshot not saved: {e:#}"));
                 }
             }
@@ -1513,7 +1674,10 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
         _ => loadout_plan(opts, &target, ws.as_ref(), repo_read, &mut report, err)?,
     };
     check_plan(&plan)?;
-    // Automatic enlistment: a pane name of the plan that a live direct member holds refuses the plan, before any write.
+    // WS§6.3 item 3: the checks of a slice, before the enlistment clash, the rename of a bad state file, the `--reset
+    // drops` lines and the step 8 write.
+    let slice = slice_checks(opts, &name, &id, &plan)?;
+    // Automatic enlistment: a pane name of the plan that a direct record holds refuses the plan, before any write.
     if let Some(cur) = &ws {
         let names: Vec<String> = if plan.from_loadout {
             plan.fresh.values().filter_map(|m| m.valid_name().map(String::from)).collect()
@@ -1542,28 +1706,34 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     // Step 8. The server that step 9 uses (D18) goes into `tmux_socket` in this write, so the next `up` and its repair
     // ask the same server (Round 2 M3); a `$TMUX` socket gets the AU62 check before it is written. Its AU54 check ran
     // at step 6 (FIX-30).
+    // WS§6.3 item 5: a slice `up` uses its own socket, so the `$TMUX` socket is not checked.
     let saved_before = ws.as_ref().and_then(|w| w.tmux_socket.clone());
-    if saved_before.is_none()
+    if slice.is_none()
+        && saved_before.is_none()
         && let Some(s) = opts.tmux_env.as_deref().and_then(env_socket)
     {
         socket_is_private(&s, false).map_err(|t| fail(format!("zygo: {t}")))?;
     }
     let chosen = server(&opts.tmux, saved_before.as_deref(), opts.tmux_env.as_deref()).socket().map(Path::to_path_buf);
     let planned_keys: BTreeSet<String> = plan.windows.iter().flat_map(|w| w.panes.iter().map(|p| p.key.clone())).collect();
-    // Round 3 R3-8: whether this write set `tmux_socket`, decided in the closure on the state under `lock`.
-    let mut stored_socket = false;
+    // Round 3 R3-8, WS§6.3 item 5: `tmux_socket` and `slice` as they were under `lock` before this write, for the undo.
+    let mut before: (Option<PathBuf>, Option<String>) = (None, None);
     // Round 3 R3-4: each record that this write deleted, whole, so the undo can put it back.
     let mut forgotten: BTreeMap<String, MemberRecord> = BTreeMap::new();
     fire(store.dir(), "before_plan_write").map_err(tmux_err)?;
     let written = store
         .update(LOCK_WAIT, &mut |cur| {
-            stored_socket = false;
+            before = (cur.tmux_socket.clone(), cur.slice.clone());
             forgotten.clear();
             cur.name = name.clone();
             cur.tmux_session = session.clone();
             cur.common_dir = target.common_dir.clone();
             cur.main_root = target.main_root.clone();
             cur.loadout = plan.loadout.clone();
+            // WS§6.3 "The state": a loadout plan writes its slice, or none; a restore keeps the stored value.
+            if plan.from_loadout {
+                cur.slice = plan.slice.clone();
+            }
             // E AU13: a person ran `zygo up`, so a state that a launch made is confirmed.
             cur.auto_enlisted = false;
             cur.phase = Phase::Building;
@@ -1628,9 +1798,10 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                     }
                 }
             }
-            if cur.tmux_socket.is_none() && chosen.is_some() {
+            if let Some(s) = &slice {
+                cur.tmux_socket = Some(s.socket.clone());
+            } else if cur.tmux_socket.is_none() && chosen.is_some() {
                 cur.tmux_socket = chosen.clone();
-                stored_socket = true;
             }
             cur.snapshot_seq += 1;
             Ok(())
@@ -1639,14 +1810,17 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     if let Some(l) = &plan.pool_line {
         say(err, l);
     }
-    let _ = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), written.tmux_socket.clone()), &id, snapshot::OP_WAIT);
+    let _ = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), written.tmux_socket.clone()), &id, snapshot::OP_WAIT);
     // Step 9.
     let first = &plan.windows[0];
     let first_pane = &first.panes[0];
     // B1 (Round 2): a failure that ends with phase `down` and no session of ours takes back what this `up` wrote, in
     // the same write: the plan by `build_plan` (Round 3 R3-2), the records that step 8 deleted (R3-4) and the socket
-    // that step 8 stored (R3-8). Then the `snapshot.pending` check on the state it wrote (R3-7).
+    // that step 8 stored (R3-8): `tmux_socket` and `slice` go back to their values before the write when it changed them
+    // (WS§6.3 item 5). Then the `snapshot.pending` check on the state it wrote (R3-7).
     let forgotten = &forgotten;
+    let (socket_before, slice_before) = &before;
+    let (socket_written, slice_written) = (written.tmux_socket.clone(), written.slice.clone());
     let undo = |err: &mut dyn Write, code: i32, message: String| {
         let mut older = false;
         let wrote = fire(store.dir(), "before_undo").map_err(|e| e.to_string()).and_then(|()| {
@@ -1658,8 +1832,11 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                     for (k, m) in forgotten {
                         c.members.entry(k.clone()).or_insert_with(|| m.clone());
                     }
-                    if stored_socket {
-                        c.tmux_socket = None;
+                    if *socket_before != socket_written {
+                        c.tmux_socket = socket_before.clone();
+                    }
+                    if *slice_before != slice_written {
+                        c.slice = slice_before.clone();
                     }
                     Ok(())
                 })
@@ -1670,7 +1847,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                 if older {
                     say(err, &no_build_plan_line(&name));
                 }
-                let _ = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), w.tmux_socket.clone()), &id, snapshot::OP_WAIT);
+                let _ = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), w.tmux_socket.clone()), &id, snapshot::OP_WAIT);
                 // M§5 P1: after the undo write, which put the `plan.forget` records back, the maildirs of the fresh
                 // records that `take_back_plan` dropped go.
                 if let Err(e) = mail::prune(&store, MAIL_LOCK_WAIT) {
@@ -1681,7 +1858,11 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
         }
         Exit { code, message }
     };
-    let mux9 = server(&opts.tmux, written.tmux_socket.as_deref(), opts.tmux_env.as_deref());
+    let mut mux9 = server(&opts.tmux, written.tmux_socket.as_deref(), opts.tmux_env.as_deref());
+    if let Some(s) = &slice {
+        // WS§6.3 item 6: only the value of step 9 starts a server through the wrapper.
+        mux9 = mux9.with_start_wrapper(s.wrapper.clone());
+    }
     let inside_agent = opts.zygo_session.is_some() || opts.vars.contains_key(OsStr::new("ZYGO_SESSION"));
     let new_server = opts.zygo_session.is_some()
         && matches!(mux9.display(&session_target(&session), "#{pid}"),
@@ -1710,7 +1891,11 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     let first_index = match mux9.new_session(&spec) {
         Ok(i) => i,
         Err(e) => {
-            let message = format!("zygo: tmux: {e}");
+            // WS§6.3 item 6: for a slice, the line names the slice in each branch below.
+            let message = match &slice {
+                Some(s) => format!("zygo: {}: cannot start the tmux server in slice {}: {e}", esc(&name), esc(&s.name)),
+                None => format!("zygo: tmux: {e}"),
+            };
             return Err(match mux9.session_exists(&session) {
                 SessionAnswer::Gone => undo(err, 1, message),
                 SessionAnswer::Exists => match mux9.show_session_option(&session, WS_OPTION) {
@@ -1728,6 +1913,8 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     if new_server {
         say(err, NEW_SERVER);
     }
+    // WS§6.2: the session exists; the loadout line goes to stderr (stdout does not change, WS-C3).
+    say(err, &loadout_line(&name, &plan.loadout, plan.source, plan.slice.as_deref()));
     fire(store.dir(), "after_new_session").map_err(tmux_err)?;
     mux9.resize_window(&session, first_index, first.width, first.height).map_err(tmux_err)?;
     if let Some(n) = &first.name {
@@ -1744,13 +1931,26 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     if let Err(t) = socket_is_private(&socket, false) {
         return Err(refuse(err, 1, format!("zygo: {t}")));
     }
+    // WS§6.3 item 7 (D65 d): a server started in a slice and its first pane must be in it. The socket passed
+    // `check_path`, so it holds no `'`.
+    if let Some(s) = &slice
+        && !cgroup_ok(&mux9, proc_root(opts), &s.name, &window_target(&session, first_index))
+    {
+        let line = format!(
+            "zygo: {}: the tmux server is not in slice {}; nothing started; if a tmux server runs already on the socket, stop it: tmux -S '{}' kill-server",
+            esc(&name),
+            esc(&s.name),
+            socket.display()
+        );
+        return Err(refuse(err, 1, line));
+    }
     let mut last = store
         .update(LOCK_WAIT, &mut |c| {
             c.tmux_socket = Some(socket.clone());
             Ok(())
         })
         .map_err(write_err)?;
-    let mux = Tmux::new(opts.tmux.clone(), last.tmux_socket.clone());
+    let mux = mux::open(opts.tmux.clone(), last.tmux_socket.clone());
     let _ = snapshot::after_write(&opts.paths, &mux, &id, snapshot::OP_WAIT);
     // Steps 10-11.
     let b = Builder { mux: &mux, session: &session, zygo: &opts.zygo, id: &id, main_root: &target.main_root, dir: store.dir(), hold: true };
@@ -1801,7 +2001,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                 Ok(())
             })
             .map_err(write_err)?;
-        let _ = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), last.tmux_socket.clone()), &id, snapshot::OP_WAIT);
+        let _ = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), last.tmux_socket.clone()), &id, snapshot::OP_WAIT);
     }
     // Step 12: active panes and zoom per window, then the active window.
     for (w, wids) in plan.windows.iter().zip(&ids) {
@@ -1840,7 +2040,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
         std::thread::sleep(CWD_POLL);
     }
     fire(store.dir(), "before_final_snapshot").map_err(tmux_err)?;
-    let snap = Tmux::new(opts.tmux.clone(), last.tmux_socket.clone());
+    let snap = mux::open(opts.tmux.clone(), last.tmux_socket.clone());
     if let Err(e) = snapshot::run(&opts.paths, &snap, &id, None, true, snapshot::OP_WAIT) {
         say(err, &format!("zygo: final snapshot not saved: {e:#}"));
     }
@@ -1859,7 +2059,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             Ok(())
         })
         .map_err(write_err)?;
-    if let Err(e) = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), done.tmux_socket.clone()), &id, snapshot::OP_WAIT) {
+    if let Err(e) = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), done.tmux_socket.clone()), &id, snapshot::OP_WAIT) {
         say(err, &format!("zygo: final snapshot not saved: {e:#}"));
     }
     // M§5 P1: after `phase = up`, the maildirs of the records this `up` dropped (`--reset`, `plan.forget`, members
@@ -1867,12 +2067,12 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     if let Err(e) = mail::prune(&store, MAIL_LOCK_WAIT) {
         say(err, &not_pruned_line(&e));
     }
-    // D23; M§9: the unread count when it is not zero.
+    // D23; M§9: the unread count when it is not zero. E§5.8: a direct record runs outside tmux; it is never detached.
     let mail = mail_dir(&opts.paths, &id);
     let detached: Vec<String> = done
         .members
         .iter()
-        .filter(|(k, m)| m.state == MemberState::Resumable && !planned_keys.contains(*k) && !not_built.contains(*k))
+        .filter(|(k, m)| !m.direct && m.state == MemberState::Resumable && !planned_keys.contains(*k) && !not_built.contains(*k))
         .filter_map(|(k, m)| {
             m.agent_session.as_deref().map(|s| {
                 let line = format!(
@@ -2068,7 +2268,7 @@ fn clear_down_all(opts: &UpOpts, ws: &Workspace, mux: &dyn Multiplexer, err: &mu
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    let _ = snapshot::after_write(&opts.paths, &Tmux::new(opts.tmux.clone(), written.tmux_socket), &ws.id, snapshot::OP_WAIT);
+    let _ = snapshot::after_write(&opts.paths, &mux::open(opts.tmux.clone(), written.tmux_socket), &ws.id, snapshot::OP_WAIT);
     Ok(())
 }
 

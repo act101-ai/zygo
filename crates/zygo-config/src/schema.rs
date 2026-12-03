@@ -6,6 +6,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use zygo_core::statusline::{self, Fault, Settings};
 use zygo_core::{Agent, ClientSpec};
 
 use crate::features::Features;
@@ -390,6 +391,9 @@ pub struct ProfileConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub features: Option<toml::Table>,
     pub roles: BTreeMap<String, CustomRole>,
+    /// The output style of a launch with this profile (PS§6.6): a style name or `"none"`; over `[plugins]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_style: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -648,21 +652,99 @@ impl Default for UsageConfig {
     }
 }
 
-/// `[statusline]` (statusline HUD design §8, OP7, AU1). User config only.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `[statusline]` (statusline HUD design §8). User config only.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatuslineConfig {
-    /// One of [`STATUSLINE_STYLES`]; `config check` refuses any other value.
-    pub style: String,
+    /// The removed style key (status line design SL§6.2): it loads with any string and has no effect; `config check`
+    /// gives a warning when it is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    /// `line1` (status line design SL§6.3): the layout of line 1. Any TOML value loads; `settings` checks it (SL-D6).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line1: Option<toml::Value>,
+    /// `drop` (status line design SL§6.3): the drop order of line 1. Any TOML value loads; `settings` checks it
+    /// (SL-D6).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drop: Option<toml::Value>,
+    /// `icons` (status line design SL§6.4, SL-D7): `auto`, `nerd` or `plain`. Any TOML value loads; `settings` checks
+    /// it (SL-D6).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icons: Option<toml::Value>,
+    /// `line2` (status line design SL§6.5): `false` gives line 1 only. Any TOML value loads; `settings` checks it
+    /// (SL-D6).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line2: Option<toml::Value>,
+    /// `[statusline.colors]` (status line design SL§6.4, SL-D8): a color value for each slot. Any TOML value loads;
+    /// `settings` checks it slot by slot (SL-D6).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<toml::Value>,
 }
 
-/// The values of `statusline.style`; the first is the default.
-pub const STATUSLINE_STYLES: [&str; 2] = ["compact", "verbose"];
-
-impl Default for StatuslineConfig {
-    fn default() -> Self {
-        StatuslineConfig { style: STATUSLINE_STYLES[0].into() }
+impl StatuslineConfig {
+    /// The settings of the `[statusline]` keys and the faults of the keys left out, in key order (SL-D6). The one read
+    /// of `[statusline]` for `config check`, the launcher, the verb and doctor. A value with no JSON form (a datetime,
+    /// a non-finite float, alone or inside an array or table) is the fault `not a JSON value`; every other value is
+    /// checked by `zygo_core::statusline::Settings::read`. A `colors` table is converted slot by slot (SL§6.4): a slot
+    /// that is not declared is `unknown slot` before its value, a slot with no JSON form is `not a JSON value`, and the
+    /// other slots stay. The faults of `colors` are in slot order, as `Settings::read` gives them.
+    pub fn settings(&self) -> (Settings, Vec<Fault>) {
+        let mut obj = serde_json::Map::new();
+        let mut faults = Vec::new();
+        let mut slot_keys: Vec<String> = Vec::new();
+        let keys = [("line1", &self.line1), ("drop", &self.drop), ("icons", &self.icons), ("line2", &self.line2), ("colors", &self.colors)];
+        for (key, value) in keys {
+            let Some(value) = value else { continue };
+            if let ("colors", toml::Value::Table(slots)) = (key, value) {
+                let mut colors = serde_json::Map::new();
+                for (slot, x) in slots {
+                    let slot_key = format!("colors.{}", zygo_core::esc(slot));
+                    slot_keys.push(slot_key.clone());
+                    if statusline::slot(slot).is_none() {
+                        faults.push(Fault { key: slot_key, reason: statusline::UNKNOWN_SLOT.into() });
+                        continue;
+                    }
+                    match json_of(x) {
+                        Some(j) => {
+                            colors.insert(slot.clone(), j);
+                        }
+                        None => faults.push(Fault { key: slot_key, reason: statusline::NOT_JSON.into() }),
+                    }
+                }
+                obj.insert(key.into(), serde_json::Value::Object(colors));
+                continue;
+            }
+            match json_of(value) {
+                Some(j) => {
+                    obj.insert(key.into(), j);
+                }
+                None => faults.push(Fault { key: key.into(), reason: statusline::NOT_JSON.into() }),
+            }
+        }
+        let (settings, read_faults) = Settings::read(&serde_json::Value::Object(obj));
+        faults.extend(read_faults);
+        let order = |f: &Fault| {
+            let head = f.key.split(['[', '.']).next();
+            let key = ["line1", "drop", "icons", "line2", "colors"].iter().position(|k| head == Some(*k)).unwrap_or(usize::MAX);
+            (key, slot_keys.iter().position(|k| *k == f.key).unwrap_or(0))
+        };
+        faults.sort_by_key(order);
+        (settings, faults)
     }
+}
+
+/// The JSON form of a TOML value; `None` for a datetime or a non-finite float, alone or inside an array or table.
+fn json_of(v: &toml::Value) -> Option<serde_json::Value> {
+    use serde_json::Value as J;
+    Some(match v {
+        toml::Value::String(s) => J::String(s.clone()),
+        toml::Value::Integer(i) => J::from(*i),
+        toml::Value::Float(f) => J::Number(serde_json::Number::from_f64(*f)?),
+        toml::Value::Boolean(b) => J::Bool(*b),
+        toml::Value::Datetime(_) => return None,
+        toml::Value::Array(a) => J::Array(a.iter().map(json_of).collect::<Option<_>>()?),
+        toml::Value::Table(t) => J::Object(t.iter().map(|(k, x)| Some((k.clone(), json_of(x)?))).collect::<Option<_>>()?),
+    })
 }
 
 /// `[update]` (auto-update design, "Opt-out"). User config only.
@@ -671,12 +753,30 @@ impl Default for StatuslineConfig {
 pub struct UpdateConfig {
     /// `false` turns the update check off.
     pub check: bool,
+    /// `[update.clients.<id>]`: the per-client update keys (client model design K§6.5.4 "Flag").
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub clients: BTreeMap<String, UpdateClient>,
 }
 
 impl Default for UpdateConfig {
     fn default() -> Self {
-        UpdateConfig { check: true }
+        UpdateConfig { check: true, clients: BTreeMap::new() }
     }
+}
+
+/// `[update.clients.<id>]` (K§6.5.4 "Flag"). `announce` turns zygo's notice of the client's new releases on or off;
+/// unset, the default is NOT the client's `announces_own_updates` fact ([`announce_client_updates`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateClient {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub announce: Option<bool>,
+}
+
+/// The flag `[update.clients.<id>] announce` of the client `spec` (K§6.5.4 "Flag"): the user key, else NOT the
+/// client's `announces_own_updates` fact. Only user config sets the key (`[update]` is user-only).
+pub fn announce_client_updates(cfg: &Config, spec: &ClientSpec) -> bool {
+    cfg.update.clients.get(spec.id).and_then(|c| c.announce).unwrap_or(!spec.announces_own_updates)
 }
 
 /// `[mail.workspace.<name>]` (mail sync design S§11): the per-workspace mail sync keys. `sync` turns sync on for that
@@ -889,6 +989,10 @@ impl Default for WorkspaceConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Loadout {
+    /// Workspace slice design WS§6.3: the systemd slice unit of the tmux server of a workspace of this loadout;
+    /// checked by `check::valid_slice`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slice: Option<String>,
     pub window: Vec<LoadoutWindow>,
 }
 
@@ -964,6 +1068,10 @@ pub struct Approval {
 pub struct PluginsConfig {
     pub enable: Vec<String>,
     pub disable: Vec<String>,
+    /// The output style of each launch with no profile key (plugin sources design PS§6.6): a style name
+    /// (`zygo_config::style_name`) or `"none"`. No key in any layer: the default style.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_style: Option<String>,
 }
 
 // ---- redaction (§16) ----

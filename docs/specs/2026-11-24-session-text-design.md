@@ -104,7 +104,7 @@ One owner for each piece of text, for each receiver.
 ### 7.1 Today
 
 - The built-in agents get a model and an edit permission only (`crates/zygo-launch/src/opencode.rs:130-138`, map at `:18`: `build` → `lead`, `plan` → `plan`, `general` → `code`, `explore` → `read`). Each `zygo-<role>` agent gets the role prompt and the mechanics text (`:139-148`). Converted plugin agents are merged after (`:149`).
-- The plugin's system-prompt transform calls `zygo hook session-start` only when the request's model is `zygo/<ZYGO_MAIN_ROLE>`, and pushes the output into `output.system` (`crates/zygo-launch/assets/opencode-plugin.js:185-190`). The transform input has the model and no agent id (§8.7 note; `fixtures/opencode/plugin-hooks/experimental.chat.system.transform.json`). The OpenCode documentation does not name this hook (the reason of the OpenCode A-8.1 grade, capability A-8, in `docs/conformance/opencode.toml`).
+- The plugin's system-prompt transform calls `zygo hook session-start` only when the request's model is `zygo/<ZYGO_MAIN_ROLE>`, and pushes the output into `output.system` (`crates/zygo-launch/assets/opencode-plugin.js:185-190`). The transform input has the model and no agent id (§8.7 note; `fixtures/opencode/plugin-hooks/experimental.chat.system.transform.json`). The OpenCode documentation does not name this hook (the reason of the OpenCode A-8.1 grade, capability A-8, in `docs/conformance/opencode.toml`). *(Note 2026-12-01, OC-5: the V2 plugin uses `ctx.session.hook("context")` with the same receiver rule and pushes `{ type: "text", text }` to `event.system`; OpenCode 2 does not call it for a title request, and the plugin registers no `title` hook; OpenCode 2 design V§6.4.6.)*
 
 ### 7.2 Design: the mechanism without an agent id (author)
 
@@ -213,7 +213,7 @@ The transform runs per model request and writes into `output.system`, which is n
 | OpenCode main agent (`zygo/<main_role>`) | Session text, each request. |
 | OpenCode `zygo-<role>` agent | Mechanics text in its prompt; also from the transform if ST4 holds; after ST4 is verified, from the transform only. |
 | OpenCode `general`, `explore`, `plan` (when not main), user and plugin agents on a `zygo/` model | Mechanics text from the transform, if ST4 holds. |
-| OpenCode title request (`small_model`) | Mechanics text, if the transform runs for it. |
+| OpenCode title request (`small_model`) | Mechanics text, if the transform runs for it. OpenCode 2 (OC-5): no zygo text; the `context` hook does not run for it and the plugin registers no `title` hook. |
 | OpenCode agent on another provider | No zygo text; its requests do not pass the proxy, so no redaction marker. |
 
 ## 11. Cost in tokens

@@ -14,6 +14,10 @@ use std::path::{Path, PathBuf};
 
 use derive::{Bar, Cell, Counts, Grade, Scores, Unmet};
 use model::*;
+use zygo_core::module::{
+    declared, Clients, Contribution, Gate, GuardDecl, HookDecl, Line, ModuleSpec, SegDecl, SentenceDecl, Toggle, ToolDecl, VerbDecl, OPEN,
+};
+use zygo_core::{Agent, ClientSpec};
 
 fn fx() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/fixtures")
@@ -821,9 +825,455 @@ fn check_clients_from_agent_all() {
         c,
         vec![
             Client { id: "claude-code".into(), name: "Claude Code".into(), version: "2.1.332".into(), supported: true },
-            Client { id: "opencode".into(), name: "OpenCode".into(), version: "1.18.16".into(), supported: true },
+            Client { id: "opencode".into(), name: "OpenCode".into(), version: "2.4.3".into(), supported: true },
         ]
     );
+}
+
+/// The evidence of each `met` grade of a `listed` criterion (FM§6.14, D56 e).
+const TOOLS_LIST_GOLDEN_TEST: &str = "test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens";
+
+/// The registry and the grade files of `docs/conformance/`.
+fn listed_inputs() -> (Registry, Vec<GradeFile>) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/conformance");
+    let reg = Registry::load(&dir.join("capabilities.toml")).unwrap_or_else(|e| panic!("capabilities.toml: {e}"));
+    (reg, grade_files(&dir).unwrap_or_else(|e| panic!("{e}")))
+}
+
+fn shown(faults: &[Fault]) -> String {
+    faults.iter().map(|f| format!("item {}: {}", f.item, f.text)).collect::<Vec<_>>().join("\n")
+}
+
+/// The grade of `criterion` in the grade file of `client`.
+fn grade_of<'a>(grades: &'a [GradeFile], client: &str, criterion: &str) -> &'a GradeEntry {
+    let g = grades.iter().find(|g| g.client == client).unwrap_or_else(|| panic!("no grade file for `{client}`"));
+    g.grade.iter().find(|e| e.criterion == criterion).unwrap_or_else(|| panic!("client `{client}`: no grade for `{criterion}`"))
+}
+
+/// The grade files of a copy of `docs/conformance/` in which `from`, found once in `file`, is replaced by `to`.
+fn planted_grades(file: &str, from: &str, to: &str) -> Vec<GradeFile> {
+    let d = conformance_copy();
+    let path = d.path().join(file);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches(from).count(), 1, "{file}: {from:?}");
+    std::fs::write(&path, text.replace(from, to)).unwrap();
+    grade_files(d.path()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The tool names in the `tools/list` goldens of `client` (HC-1), each file of the client's golden folder.
+fn golden_tool_names(client: &str) -> BTreeSet<String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../zygo-mcp/tests/golden/tools_list").join(client);
+    let mut names = BTreeSet::new();
+    let mut files = 0;
+    for e in std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+        let path = e.unwrap().path();
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        files += 1;
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for t in v["tools"].as_array().unwrap_or_else(|| panic!("{}: no tools array", path.display())) {
+            names.insert(t["name"].as_str().unwrap().to_string());
+        }
+    }
+    assert!(files > 0, "{}: no golden", dir.display());
+    names
+}
+
+/// FM§6.14: for each declared tool and each client of `Agent::ALL`, the grade of `listed` is `met` exactly when the
+/// gates accept the client; each such `met` grade has the `tools/list` golden test as evidence (item 30).
+#[test]
+fn check_listed_grades_follow_the_tool_gates() {
+    let (reg, grades) = listed_inputs();
+    let listings = tool_listings();
+    let mut tools: Vec<&str> = listings.iter().map(|l| l.tool).collect();
+    tools.dedup();
+    assert_eq!(tools, declared(Contribution::Tool));
+    assert_eq!(listings.len(), tools.len() * Agent::COUNT);
+    let faults = listed_faults(&reg, &grades, &listings);
+    assert!(faults.is_empty(), "{}", shown(&faults));
+    for l in &listings {
+        let e = grade_of(&grades, &l.client, l.listed);
+        if e.status == Status::Met {
+            assert!(e.evidence.iter().any(|x| x == TOOLS_LIST_GOLDEN_TEST), "client `{}`: `{}`: {:?}", l.client, l.listed, e.evidence);
+        }
+    }
+}
+
+/// PF2 as a test: a grade of `listed` is `met` exactly when the tool is in at least one `tools/list` golden of the client.
+#[test]
+fn check_listed_grades_match_the_tools_list_goldens() {
+    let (_, grades) = listed_inputs();
+    for a in Agent::ALL {
+        let names = golden_tool_names(a.as_str());
+        for l in tool_listings().iter().filter(|l| l.client == a.as_str()) {
+            let met = grade_of(&grades, &l.client, l.listed).status == Status::Met;
+            assert_eq!(met, names.contains(l.tool), "client `{}`: tool `{}`: `{}`", l.client, l.tool, l.listed);
+        }
+    }
+}
+
+/// OC-10 (D71): on OpenCode 2.4.3 the lead edit limit (A-15.3) and the end of an interrupted turn (WA-2.2) are `met`.
+#[test]
+fn check_opencode_lead_edit_limit_and_interrupted_turn_are_met() {
+    let (_, grades) = listed_inputs();
+    for criterion in ["A-15.3", "WA-2.2"] {
+        assert_eq!(grade_of(&grades, "opencode", criterion).status, Status::Met, "{criterion}");
+    }
+}
+
+/// SL§6.9 "Conformance", SL§13 item 38: A-9.8 to A-9.10 follow A-9.7 with the texts of SL§6.9; each client has one
+/// grade of each with the status of SL§6.9; each `met` grade cites the surface tests below and each of its evidence
+/// items counts (K§6.2.3); the OpenCode `not-met` of A-9.10 has the reason of SL§6.9.
+#[test]
+fn check_status_plan_criteria_have_the_sl_6_9_texts_and_grades() {
+    const LINE2: &str = "test:crates/zygo-hooks/tests/statusline_render.rs::line2_";
+    const LAYOUT: &str = "test:crates/zygo-hooks/tests/statusline_render.rs::layout_";
+    const SLCOLOR: &str = "test:crates/zygo-hooks/tests/statusline_render.rs::slcolor_";
+    const WIRING: &str = "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec";
+    const PLANLINES: &str = "test:crates/zygo/tests/plan_cmd.rs::planlines_";
+    const OC2: &str = "test:crates/zygo/tests/plan_cmd.rs::oc2_planstatus_";
+    let (reg, grades) = listed_inputs();
+    let a9 = reg.capability.iter().find(|c| c.id == "A-9").expect("A-9");
+    let ids: Vec<&str> = a9.criterion.iter().map(|x| x.id.as_str()).collect();
+    let new = ["A-9.8", "A-9.9", "A-9.10"];
+    assert_eq!(ids.get(7..10), Some(&new[..]), "{ids:?}");
+    let texts = [
+        "The progress of the active plan (done and total rows, the running and the blocked rows) shows on the client's status surface, or in `zygo status` when the client has no surface.",
+        "The status sentence that the lead reports, and its age, show on the client's status surface, or in `zygo status` when the client has no surface.",
+        "The user's line 1 layout, icon set and colors apply to the client's status surface.",
+    ];
+    for (x, text) in a9.criterion[7..10].iter().zip(texts) {
+        assert_eq!(x.text, text, "{}", x.id);
+    }
+    let sub: Vec<GradeFile> = grades
+        .iter()
+        .map(|g| GradeFile { grade: g.grade.iter().filter(|e| new.contains(&e.criterion.as_str())).cloned().collect(), ..g.clone() })
+        .collect();
+    for g in &sub {
+        let got: Vec<&str> = g.grade.iter().map(|e| e.criterion.as_str()).collect();
+        assert_eq!(got, new, "client `{}`", g.client);
+    }
+    let met: [(&str, &str, &[&str]); 5] = [
+        ("claude-code", "A-9.8", &[LINE2, WIRING]),
+        ("claude-code", "A-9.9", &[LINE2, WIRING]),
+        ("claude-code", "A-9.10", &[LAYOUT, SLCOLOR, WIRING]),
+        ("opencode", "A-9.8", &[PLANLINES, OC2]),
+        ("opencode", "A-9.9", &[PLANLINES, OC2]),
+    ];
+    let resolved = resolve(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &sub);
+    for (client, id, cites) in met {
+        assert_eq!(grade_of(&sub, client, id).status, Status::Met, "{client}: {id}");
+        let r = resolved.get(client, id).unwrap_or_else(|| panic!("{client}: {id}"));
+        for c in cites {
+            assert!(r.evidence.iter().any(|e| e.text.starts_with(c)), "{client}: {id}: no {c}");
+        }
+        for e in &r.evidence {
+            assert!(e.result.is_ok(), "{client}: {id}: {}: {:?}", e.text, e.result);
+        }
+    }
+    let oc = grade_of(&sub, "opencode", "A-9.10");
+    assert_eq!((oc.status, oc.reason.as_deref()), (Status::NotMet, Some("zygo writes no status surface for OpenCode")));
+}
+
+/// K§11 item 52, K§6.2.2 A-22 (UP-8, D91): A-22.2 and A-22.3 are `met` for each client; each cites the PU row of its
+/// client, and each of its evidence items counts (K§6.2.3).
+#[test]
+fn check_update_notice_grades_cite_the_pu_row_of_their_client() {
+    let (_, grades) = listed_inputs();
+    let sub: Vec<GradeFile> = grades
+        .iter()
+        .map(|g| GradeFile { grade: g.grade.iter().filter(|e| e.criterion.starts_with("A-22.")).cloned().collect(), ..g.clone() })
+        .collect();
+    let resolved = resolve(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &sub);
+    for (client, row) in [("claude-code", "premise:docs/premises.md#PU1"), ("opencode", "premise:docs/premises.md#PU2")] {
+        for id in ["A-22.2", "A-22.3"] {
+            assert_eq!(grade_of(&sub, client, id).status, Status::Met, "{client}: {id}");
+            let r = resolved.get(client, id).unwrap_or_else(|| panic!("{client}: {id}"));
+            assert!(r.evidence.iter().any(|e| e.text == row), "{client}: {id}: no {row}");
+            for e in &r.evidence {
+                assert!(e.result.is_ok(), "{client}: {id}: {}: {:?}", e.text, e.result);
+            }
+        }
+    }
+}
+
+/// PS-3 (plan R9): A-11.3 follows the PP1 record. A `verified` row PP1 in `docs/premises.md` gives Claude Code `met`
+/// with the premise as evidence; no such row gives `not-met` with the not-run or the does-not-load reason and no PP1
+/// evidence. OpenCode is `not-met` with the PS§6.7 reason.
+#[test]
+fn check_output_style_grade_follows_the_pp1_record() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let premises = std::fs::read_to_string(root.join("docs/premises.md")).unwrap();
+    let verified = premises.lines().any(|l| l.starts_with("| PP1 |") && l.contains("| verified |"));
+    let (_, grades) = listed_inputs();
+    let cc = grade_of(&grades, "claude-code", "A-11.3");
+    let pp1 = |e: &String| e.contains("#PP1");
+    if verified {
+        assert_eq!(cc.status, Status::Met);
+        assert!(cc.evidence.iter().any(|e| e == "premise:docs/premises.md#PP1"), "{:?}", cc.evidence);
+    } else {
+        let live = std::fs::read_to_string(root.join("docs/live-checks.md")).unwrap();
+        assert!(live.lines().any(|l| l.starts_with("| PP1 |")) || premises.lines().any(|l| l.starts_with("| PP1 |")), "no PP1 record");
+        assert_eq!(cc.status, Status::NotMet);
+        let reason = cc.reason.as_deref().unwrap_or_default();
+        assert!(reason.starts_with("PP1 not run: ") || reason.contains("does not load it"), "{reason}");
+        assert!(!cc.evidence.iter().any(pp1), "{:?}", cc.evidence);
+    }
+    let oc = grade_of(&grades, "opencode", "A-11.3");
+    assert_eq!(oc.status, Status::NotMet);
+    assert!(oc.reason.as_deref().unwrap_or_default().contains("OpenCode has no output style"), "{:?}", oc.reason);
+}
+
+/// The registry holds the rows of FM§6.14, texts byte for byte, and no capability of the table changes its tier (item 30).
+#[test]
+fn check_listed_registry_holds_the_fm_6_14_rows() {
+    let (reg, _) = listed_inputs();
+    let cap = |id: &str| reg.capability.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("no capability `{id}`"));
+    let rows = [
+        (
+            "A-7",
+            "A-7.8",
+            "The tools `result_view`, `result_search` and `result_tree` are listed to the model of a session with `[features] results` on.",
+        ),
+        ("A-19", "A-19.5", "The tools `work_begin` and `work_verdict` are listed to the model of a session with `[features] work_units` on."),
+        ("WA-3", "WA-3.5", "The tools `mail_send`, `mail_read` and `mail_list` are listed to the model of a member with `[features] mail` on."),
+        ("WA-4", "WA-4.1", "The `workspace_down` tool is listed to the model of a pane member with `[features] workspace_tool` on."),
+        ("A-17", "A-17.1", "The `compact` tool is listed to the model."),
+    ];
+    for (c, id, text) in rows {
+        let x = cap(c).criterion.iter().find(|x| x.id == id).unwrap_or_else(|| panic!("`{c}` has no criterion `{id}`"));
+        assert_eq!(x.text, text, "{id}");
+    }
+    let wa4 = cap("WA-4");
+    assert_eq!(wa4.name, "Workspace stop tool");
+    assert_eq!(wa4.standard, "The `workspace_down` MCP tool (workspaces design AU65).");
+    assert_eq!(wa4.criterion.len(), 1);
+    for (id, tier) in [("A-7", Tier::Standard), ("A-19", Tier::Standard), ("WA-3", Tier::Standard), ("A-17", Tier::Extra), ("WA-4", Tier::Extra)] {
+        assert_eq!(cap(id).tier, tier, "{id}");
+    }
+}
+
+/// Item 31: a planted `met` for `A-17.1` in a copy of `opencode.toml` fails and names the tool and the client.
+#[test]
+fn check_listed_planted_met_for_a_tool_the_client_does_not_get_fails() {
+    let (reg, _) = listed_inputs();
+    let grades = planted_grades("opencode.toml", "criterion = \"A-17.1\"\nstatus = \"not-met\"", "criterion = \"A-17.1\"\nstatus = \"met\"");
+    let faults = listed_faults(&reg, &grades, &tool_listings());
+    assert_eq!(faults.len(), 1, "{}", shown(&faults));
+    assert_eq!(faults[0].item, 11);
+    for want in ["`compact`", "`opencode`", "A-17.1"] {
+        assert!(faults[0].text.contains(want), "{want}: {}", faults[0].text);
+    }
+}
+
+/// A planted `not-met` for a tool that the gates list fails, once for each tool of the criterion.
+#[test]
+fn check_listed_planted_not_met_for_a_listed_tool_fails() {
+    let (reg, _) = listed_inputs();
+    let grades = planted_grades(
+        "claude-code.toml",
+        "criterion = \"A-7.8\"\nstatus = \"met\"\n",
+        "criterion = \"A-7.8\"\nstatus = \"not-met\"\nreason = \"planted\"\n",
+    );
+    let faults = listed_faults(&reg, &grades, &tool_listings());
+    assert_eq!(faults.len(), 3, "{}", shown(&faults));
+    for (f, tool) in faults.iter().zip(["result_view", "result_search", "result_tree"]) {
+        assert_eq!(f.item, 11);
+        assert!(f.text.contains(&format!("`{tool}`")) && f.text.contains("`claude-code`"), "{}", f.text);
+    }
+}
+
+/// The fact of `compact_tool`, for a planted gate.
+fn lists_compact(c: &ClientSpec) -> bool {
+    c.lists_compact_tool
+}
+
+/// A tool that each client gets, graded by `A-7.8`.
+const PLANTED_TOOL: ToolDecl = ToolDecl { name: "planted_tool", gate: OPEN, before: None, listed: "A-7.8" };
+
+/// A `Clients::Fact` on the module gate or on the tool gate, with no change of the grade, fails for the client it refuses.
+#[test]
+fn check_listed_fact_change_without_grade_change_fails() {
+    let (reg, grades) = listed_inputs();
+    let fact = Gate { clients: Clients::Fact(lists_compact), ..OPEN };
+    let on_module = listing(&fact, &PLANTED_TOOL);
+    let on_tool = listing(&OPEN, &ToolDecl { gate: fact, ..PLANTED_TOOL });
+    for listings in [on_module, on_tool] {
+        assert_eq!(listings.len(), Agent::COUNT);
+        let faults = listed_faults(&reg, &grades, &listings);
+        assert_eq!(faults.len(), 1, "{}", shown(&faults));
+        assert_eq!(faults[0].item, 11);
+        assert!(faults[0].text.contains("`planted_tool`") && faults[0].text.contains("`opencode`"), "{}", faults[0].text);
+    }
+}
+
+/// Item 31: a `listed` value that is not a criterion id of the registry fails; a capability id is refused too.
+#[test]
+fn check_listed_value_not_in_the_registry_fails() {
+    let (reg, grades) = listed_inputs();
+    for bad in ["A-99.1", "A-7"] {
+        let decl = ToolDecl { listed: bad, ..PLANTED_TOOL };
+        let faults = listed_faults(&reg, &grades, &listing(&OPEN, &decl));
+        assert_eq!(faults.len(), 1, "{bad}: {}", shown(&faults));
+        assert_eq!(faults[0].item, 11);
+        for want in ["`planted_tool`".to_string(), format!("`{bad}`"), "not a criterion id of the registry".into()] {
+            assert!(faults[0].text.contains(&want), "{want}: {}", faults[0].text);
+        }
+    }
+}
+
+/// A `listed` criterion with no grade row for a client fails once, for that tool and client.
+#[test]
+fn check_listed_missing_grade_row_fails() {
+    let (reg, _) = listed_inputs();
+    let row = format!("\n[[grade]]\ncriterion = \"WA-4.1\"\nstatus = \"met\"\nevidence = [\"{TOOLS_LIST_GOLDEN_TEST}\"]\n");
+    let grades = planted_grades("opencode.toml", &row, "");
+    let faults = listed_faults(&reg, &grades, &tool_listings());
+    let texts: Vec<&str> = faults.iter().map(|f| f.text.as_str()).collect();
+    assert_eq!(texts, ["client `opencode`: tool `workspace_down`: criterion `WA-4.1` has no grade"], "{}", shown(&faults));
+    assert_eq!(faults[0].item, 11);
+}
+
+/// A client of `Agent::ALL` with no grade file has no grade: one fault for each of its tools (D56 b).
+#[test]
+fn check_listed_client_without_grade_file_fails() {
+    let (reg, mut grades) = listed_inputs();
+    grades.retain(|g| g.client != "opencode");
+    let listings = tool_listings();
+    let faults = listed_faults(&reg, &grades, &listings);
+    let want: Vec<String> = listings
+        .iter()
+        .filter(|l| l.client == "opencode")
+        .map(|l| format!("client `opencode`: tool `{}`: criterion `{}` has no grade", l.tool, l.listed))
+        .collect();
+    assert_eq!(want.len(), declared(Contribution::Tool).len());
+    assert_eq!(faults.iter().map(|f| f.text.clone()).collect::<Vec<_>>(), want, "{}", shown(&faults));
+    assert!(faults.iter().all(|f| f.item == 11));
+}
+
+/// Item 12 (FM§6.14): the `capability` of each hook, verb, segment, sentence and guard is a capability id of the
+/// registry, and the `listed` of each tool is a criterion id of the registry (the FM-7 check, item 11).
+#[test]
+fn check_each_declared_capability_is_in_the_registry() {
+    let (reg, grades) = listed_inputs();
+    let decls = declared_caps();
+    let kinds = [Contribution::Hook, Contribution::Verb, Contribution::Segment, Contribution::Sentence, Contribution::Guard];
+    assert_eq!(decls.len(), kinds.iter().map(|k| declared(*k).len()).sum::<usize>());
+    let faults = capability_faults(&reg, &decls);
+    assert!(faults.is_empty(), "{}", shown(&faults));
+    let listed = listed_faults(&reg, &grades, &tool_listings());
+    let bad: Vec<&Fault> = listed.iter().filter(|f| f.text.contains("is not a criterion id of the registry")).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// A planted module with one declaration of each kind that names a capability, each with an id outside the registry.
+static PLANT: ModuleSpec = ModuleSpec {
+    id: "planted",
+    toggle: Toggle::Always,
+    gate: OPEN,
+    tools: &[],
+    hooks: &[HookDecl { name: "planted-hook", gate: OPEN, reads_stdin: false, deadline: None, capability: "A-99" }],
+    verbs: &[VerbDecl { name: "planted-verb", gate: OPEN, capability: "A-98" }],
+    segments: &[SegDecl { name: "planted-seg", gate: OPEN, line: Line::One, pinned: false, slots: &[], capability: "A-97" }],
+    sentences: &[SentenceDecl { name: "planted-sentence", gate: OPEN, capability: "A-96" }],
+    doctor_checks: &[],
+    config_checks: &[],
+    guards: &[GuardDecl { name: "planted-guard", gate: OPEN, capability: "WA-99" }],
+    metrics: &[],
+};
+
+/// The planted module with a bad id on the hook only.
+static PLANT_HOOK: ModuleSpec = ModuleSpec {
+    hooks: &[HookDecl { name: "planted-hook", gate: OPEN, reads_stdin: false, deadline: None, capability: "A-99" }],
+    verbs: &[VerbDecl { name: "planted-verb", gate: OPEN, capability: "A-23" }],
+    segments: &[SegDecl { name: "planted-seg", gate: OPEN, line: Line::One, pinned: false, slots: &[], capability: "A-9" }],
+    sentences: &[SentenceDecl { name: "planted-sentence", gate: OPEN, capability: "A-8" }],
+    guards: &[GuardDecl { name: "planted-guard", gate: OPEN, capability: "A-19" }],
+    ..PLANT
+};
+
+/// Item 31: a planted `capability` id that is not in the registry fails the check and names the declaration.
+#[test]
+fn check_capability_planted_id_not_in_the_registry_fails() {
+    let (reg, _) = listed_inputs();
+    let faults = capability_faults(&reg, &decl_caps(&PLANT));
+    let texts: Vec<&str> = faults.iter().map(|f| f.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "hook `planted-hook` of module `planted`: capability `A-99` is not a capability id of the registry",
+            "verb `planted-verb` of module `planted`: capability `A-98` is not a capability id of the registry",
+            "segment `planted-seg` of module `planted`: capability `A-97` is not a capability id of the registry",
+            "sentence `planted-sentence` of module `planted`: capability `A-96` is not a capability id of the registry",
+            "guard `planted-guard` of module `planted`: capability `WA-99` is not a capability id of the registry",
+        ],
+        "{}",
+        shown(&faults)
+    );
+    assert!(faults.iter().all(|f| f.item == 12), "{}", shown(&faults));
+    let mut decls = declared_caps();
+    decls.extend(decl_caps(&PLANT_HOOK));
+    let faults = capability_faults(&reg, &decls);
+    assert_eq!(faults.len(), 1, "{}", shown(&faults));
+    assert_eq!(faults[0].item, 12);
+    assert!(faults[0].text.starts_with("hook `planted-hook` of module `planted`: "), "{}", faults[0].text);
+}
+
+/// The planted module with one segment that names a criterion id, not a capability id.
+static PLANT_CRITERION: ModuleSpec = ModuleSpec {
+    hooks: &[],
+    verbs: &[],
+    segments: &[SegDecl { name: "planted-seg", gate: OPEN, line: Line::One, pinned: false, slots: &[], capability: "A-9.1" }],
+    sentences: &[],
+    guards: &[],
+    ..PLANT
+};
+
+/// A capability is graded by its id, not by one criterion: a criterion id is refused (FM§6.14, D95 R7).
+#[test]
+fn check_capability_criterion_id_is_refused() {
+    let (reg, _) = listed_inputs();
+    let faults = capability_faults(&reg, &decl_caps(&PLANT_CRITERION));
+    assert_eq!(faults.len(), 1, "{}", shown(&faults));
+    assert_eq!(faults[0].item, 12);
+    for want in ["`planted-seg`", "`A-9.1`"] {
+        assert!(faults[0].text.contains(want), "{want}: {}", faults[0].text);
+    }
+}
+
+/// FM§6.14, FM§13 item 30: A-23 "Slash verbs" follows A-22 with the texts of FM§6.14 and the one criterion A-23.1.
+/// Claude Code is `met` with the slash test of FM§6.14 and with two slash tests that count (K§6.2.3); OpenCode is
+/// `not-met` with the reason of FM§6.14.
+#[test]
+fn check_capability_a_23_has_the_fm_6_14_text_and_grades() {
+    const SLASH: &str = "test:crates/zygo/tests/slash_parity.rs::";
+    let (reg, grades) = listed_inputs();
+    let at = reg.capability.iter().position(|c| c.id == "A-23").expect("A-23");
+    assert_eq!(reg.capability[at - 1].id, "A-22");
+    let a23 = &reg.capability[at];
+    assert_eq!(a23.name, "Slash verbs");
+    assert_eq!(a23.tier, Tier::Extra);
+    assert_eq!(a23.standard, "A typed `/zygo:<verb>` line runs the verb (§17.1).");
+    let ids: Vec<&str> = a23.criterion.iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(ids, ["A-23.1"]);
+    assert_eq!(a23.criterion[0].text, "A typed `/zygo:<verb>` line runs the verb, and the line does not reach the model.");
+    let sub: Vec<GradeFile> =
+        grades.iter().map(|g| GradeFile { grade: g.grade.iter().filter(|e| e.criterion == "A-23.1").cloned().collect(), ..g.clone() }).collect();
+    let cc = grade_of(&sub, "claude-code", "A-23.1");
+    assert_eq!(cc.status, Status::Met);
+    let spec_test = format!("{SLASH}slash_and_cli_same_reply_and_effect_for_every_verb");
+    assert!(cc.evidence.contains(&spec_test), "{:?}", cc.evidence);
+    let resolved = resolve(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &sub);
+    let r = resolved.get("claude-code", "A-23.1").expect("claude-code: A-23.1");
+    assert!(r.evidence.iter().any(|e| e.result.is_ok()), "{:?}", r.evidence);
+    for name in ["slverb_slash_and_cli_same_reply_and_files", "lead_edit_slash_form_only"] {
+        let text = format!("{SLASH}{name}");
+        let e = r.evidence.iter().find(|e| e.text == text).unwrap_or_else(|| panic!("no {text}"));
+        assert!(e.result.is_ok(), "{text}: {:?}", e.result);
+    }
+    let oc = grade_of(&sub, "opencode", "A-23.1");
+    assert_eq!((oc.status, oc.reason.as_deref()), (Status::NotMet, Some("zygo has no prompt hook for OpenCode (base spec 17.1)")));
 }
 
 #[test]

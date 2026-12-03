@@ -7,6 +7,8 @@ pub mod hooks;
 pub mod join;
 pub mod lead_edit;
 pub mod log;
+pub mod plan;
+pub mod plan_report;
 pub mod policy;
 pub mod repo;
 pub mod report;

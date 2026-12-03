@@ -402,6 +402,70 @@ fn sync_off_starts_no_child() {
     }
 }
 
+/// Makes the member `KEY` of `f` a direct member (E AU1) of a state in phase `down`, in the record and in the view;
+/// `confirmed` false: a launch made the state and no person confirmed it (`auto_enlisted`, E AU13).
+fn enlist(f: &Fx, confirmed: bool) {
+    Store::open(&f.paths, ID)
+        .update(S5, &mut |w| {
+            w.auto_enlisted = !confirmed;
+            w.phase = Phase::Down;
+            w.members.get_mut(KEY).unwrap().direct = true;
+            Ok(())
+        })
+        .unwrap();
+    let mut v = SessionView::load(&f.dir).unwrap();
+    v.workspace.as_mut().unwrap().member.direct = true;
+    v.save(&f.dir).unwrap();
+}
+
+#[test] // E AU13, E§7.2, E§11 step 9
+fn enlist_hook_starts_no_sync_child_for_an_enlisted_state() {
+    for (event, payload, agent) in [
+        ("tool-end", tool_end(), "claude-code".parse::<Agent>().unwrap()),
+        ("prompt", prompt(), "claude-code".parse::<Agent>().unwrap()),
+        ("stop", stop(), "claude-code".parse::<Agent>().unwrap()),
+        ("session", session(), "opencode".parse::<Agent>().unwrap()),
+    ] {
+        let f = fx(agent, ON);
+        enlist(&f, false);
+        let s = spawns(&f, false);
+        hook(&f, event, &payload, &env_at(&f, T, &s)).unwrap();
+        assert_eq!(s.count(), 0, "{event}");
+        assert!(!sp(&f).last_start.exists(), "{event}");
+        assert!(errors(&f).is_empty(), "{event}");
+    }
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
+    enlist(&f, false);
+    let s = spawns(&f, false);
+    session_start(&f, &session(), &env_at(&f, T, &s));
+    assert_eq!(s.count(), 0);
+    assert!(!sp(&f).last_start.exists());
+}
+
+#[test] // E§13 item 10, E§11 step 9
+fn enlist_hook_starts_the_sync_child_for_a_direct_member_of_a_confirmed_state() {
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
+    enlist(&f, false);
+    let s = spawns(&f, false);
+    hook(&f, "tool-end", &tool_end(), &env_at(&f, T, &s)).unwrap();
+    assert_eq!(s.count(), 0);
+    // The confirmation, as `zygo mail sync` in a terminal makes it.
+    Store::open(&f.paths, ID)
+        .update(S5, &mut |w| {
+            w.auto_enlisted = false;
+            Ok(())
+        })
+        .unwrap();
+    hook(&f, "tool-end", &tool_end(), &env_at(&f, T, &s)).unwrap();
+    assert_eq!(s.count(), 1);
+    // The hook path writes `last_start` before the spawn (S§8.4).
+    assert_eq!(s.seen(), vec![Some(T)]);
+    assert_eq!(read_last_start(&sp(&f)), Some(T));
+    hook(&f, "prompt", &prompt(), &env_at(&f, T + 60, &s)).unwrap();
+    assert_eq!(s.count(), 2);
+    assert!(errors(&f).is_empty());
+}
+
 // ---- S-C1 (review focus #49) ----
 
 #[test] // S-C1, S§14 "Sync child does not start"

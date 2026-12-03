@@ -21,6 +21,11 @@ pub struct SessionView {
     #[serde(default = "default_true")]
     pub compact_tool: bool,
     pub navigation: bool,
+    /// The delivered navigation plugin of the launch: `act101` or `act-lite` (navigation plugin choice design NP§6.3);
+    /// `None` without navigation. A view with `navigation` true and no name (a `view.json` without the field) reads as
+    /// act-lite (NP-C3). `None` writes no key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navigation_plugin: Option<String>,
     #[serde(default = "default_trim_threshold")]
     pub trim_threshold_bytes: u64,
     #[serde(default = "default_head_lines")]
@@ -30,10 +35,6 @@ pub struct SessionView {
     /// `[results] shape` of the launch (output shaping O§9, O§11); `true` for a `view.json` without the field.
     #[serde(default = "default_true")]
     pub shape: bool,
-    /// The status line style the launcher took from the user config (`statusline.style`):
-    /// `compact` or `verbose`. A `view.json` without the field reads as `compact`.
-    #[serde(default = "default_statusline_style")]
-    pub statusline_style: String,
     /// Set by the launcher for a workspace member (AU58, AU72); `None` for every other launch
     /// and for a `view.json` without the field.
     #[serde(default)]
@@ -52,6 +53,25 @@ pub struct SessionView {
     /// `[limits] lead_edit_files` of the launch (L§6.7); 5 for a `view.json` without the field.
     #[serde(default = "default_lead_edit_files")]
     pub lead_edit_files: u32,
+    /// The version of the zygo launcher that wrote the view (client model design K§6.5.5, K§6.6): the HUD compares
+    /// `update.json` `latest` with it. `None` for a `view.json` without the field (an older launcher); writes no key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zygo_version: Option<String>,
+    /// The client version that the launcher read with `<program> --version` (§7.2 `agent_version`, K§6.6); `None` when
+    /// the probe gave no version and for a `view.json` without the field; writes no key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_version: Option<String>,
+    /// The flag `[update.clients.<id>] announce` of the session's client at launch (client model design K§6.5.4
+    /// "Flag", phase 5 D91): the HUD, `zygo status`, `zygo doctor` show the client update notice only when it is on.
+    /// `false` for a `view.json` without the field; writes no key when `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub announce_client_updates: bool,
+    /// The `statusline` object of the launch (status line design SL§6.5 "Session form"): only the valid keys of user
+    /// config `[statusline]`, written by the launcher. `None` when user config sets no valid key, and for a `view.json`
+    /// without the field; writes no key. Any JSON value loads; the hook reads it through
+    /// `crate::statusline::Settings::read`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statusline: Option<serde_json::Value>,
     /// The top-level fields of `view.json` that this zygo does not know; a save puts them back, so a read, change and
     /// save of the view (the member hooks, H1) keeps the fields of a newer zygo (the AU78 pattern of `workspace.json`).
     /// `workspace`, its `member`, its `resume_note` and each `interrupted` entry keep theirs the same way (R5).
@@ -78,16 +98,20 @@ impl Default for SessionView {
             results: false,
             compact_tool: default_true(),
             navigation: false,
+            navigation_plugin: None,
             trim_threshold_bytes: default_trim_threshold(),
             head_lines: default_head_lines(),
             tail_lines: default_tail_lines(),
             shape: default_true(),
-            statusline_style: default_statusline_style(),
             workspace: None,
             repo_root: None,
             mail: false,
             lead_edit_lines: default_lead_edit_lines(),
             lead_edit_files: default_lead_edit_files(),
+            zygo_version: None,
+            agent_version: None,
+            announce_client_updates: false,
+            statusline: None,
             extra: UnknownFields::default(),
         }
     }
@@ -127,10 +151,6 @@ fn default_head_lines() -> u32 {
 
 fn default_tail_lines() -> u32 {
     20
-}
-
-fn default_statusline_style() -> String {
-    "compact".into()
 }
 
 /// The highest `[limits] lead_edit_lines` (lead quick-edit design L§6.7).
@@ -228,6 +248,31 @@ impl SessionView {
         [in_range(self.lead_edit_lines, LEAD_EDIT_LINES_MAX), in_range(self.lead_edit_files, LEAD_EDIT_FILES_MAX)]
     }
 
+    /// The copy of the module toggle `key` in the view (FM§6.3); `None` for a key that the view does not hold.
+    pub fn toggle(&self, key: &str) -> Option<bool> {
+        match key {
+            "results" => Some(self.results),
+            "work_units" => Some(self.work_units),
+            "compact_tool" => Some(self.compact_tool),
+            "mail" => Some(self.mail),
+            _ => None,
+        }
+    }
+
+    /// Sets the copy of the module toggle `key` to `on` (FM§6.3); `false`, and no change, for a key that the view does
+    /// not hold.
+    pub fn set_toggle(&mut self, key: &str, on: bool) -> bool {
+        let field = match key {
+            "results" => &mut self.results,
+            "work_units" => &mut self.work_units,
+            "compact_tool" => &mut self.compact_tool,
+            "mail" => &mut self.mail,
+            _ => return false,
+        };
+        *field = on;
+        true
+    }
+
     /// Reads `view.json`. A FIFO does not make the read wait: on unix the open is `O_NONBLOCK`, and a FIFO is the
     /// error `<path>: is a FIFO`; every other entry gives the result of a plain read (`O_NONBLOCK` is cleared before
     /// it). A link is followed. The whole file is read; there is no size cap (FIX-22). Because of the `O_NONBLOCK`
@@ -264,11 +309,44 @@ impl SessionView {
         }
         let mut bytes = Vec::new();
         f.read_to_end(&mut bytes)?;
-        Ok(serde_json::from_slice(&bytes)?)
+        let mut view: SessionView = serde_json::from_slice(&bytes)?;
+        // Status line design SL§6.2: the removed key `statusline_style` is not kept, so a save does not write it.
+        view.extra.0.remove("statusline_style");
+        Ok(view)
     }
 
     /// Unique temp file, then rename.
     pub fn save(&self, dir: &SessionDir) -> anyhow::Result<()> {
         write_atomic(&dir.view_json(), &serde_json::to_vec(self)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Member;
+    use serde_json::json;
+
+    const WS: &str = "0123456789abcdef";
+    const KEY: &str = "kabcdefgh";
+
+    #[test] // E§6: absent means false
+    fn enlist_marker_direct_defaults_false() {
+        let m: Member = serde_json::from_value(json!({"ws_id": WS, "pane": KEY})).unwrap();
+        assert!(!m.direct);
+        assert_eq!(m, Member { ws_id: WS.into(), pane: KEY.into(), ..Member::default() });
+    }
+
+    #[test]
+    fn enlist_marker_direct_round_trips() {
+        let m = Member { ws_id: WS.into(), pane: KEY.into(), name: Some("phase-5".into()), direct: true, ..Member::default() };
+        let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(v, json!({"ws_id": WS, "pane": KEY, "name": "phase-5", "direct": true}));
+        assert_eq!(serde_json::from_value::<Member>(v).unwrap(), m);
+    }
+
+    #[test] // a pane member: the bytes are those of a view before the field existed
+    fn enlist_marker_without_direct_is_written_as_before() {
+        let m = Member { ws_id: WS.into(), pane: KEY.into(), name: Some("lead".into()), ..Member::default() };
+        assert_eq!(serde_json::to_string(&m).unwrap(), r#"{"ws_id":"0123456789abcdef","pane":"kabcdefgh","name":"lead"}"#);
     }
 }

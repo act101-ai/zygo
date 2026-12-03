@@ -136,6 +136,10 @@ text = "Bash tool output reaches the model through output shaping as §10.1 Shap
 id = "A-7.7"
 text = "A Bash call that exits with a code that is not 0 reaches the model through output shaping too, with the client's exit-code line, when it sends one, kept first and not counted (output shaping design O§7.12, O§7.13 If PO1 holds)."
 
+[[capability.criterion]]
+id = "A-7.8"
+text = "The tools `result_view`, `result_search` and `result_tree` are listed to the model of a session with `[features] results` on."
+
 [[capability]]
 id = "A-8"
 name = "Session context"
@@ -184,6 +188,22 @@ text = "Each status command that zygo writes runs in each shell the client uses.
 id = "A-9.7"
 text = "When T§2.2 gives a start (the member's first start, the pending start, or the session's own start), the session run time shows on the client's status surface, or in `zygo status` when the client has no surface; with no start it is not shown (T§2.1, T§2.2, T§2.4, T§2.5; §17 `zygo status`)."
 
+[[capability.criterion]]
+id = "A-9.8"
+text = "The progress of the active plan (done and total rows, the running and the blocked rows) shows on the client's status surface, or in `zygo status` when the client has no surface."
+
+[[capability.criterion]]
+id = "A-9.9"
+text = "The status sentence that the lead reports, and its age, show on the client's status surface, or in `zygo status` when the client has no surface."
+
+[[capability.criterion]]
+id = "A-9.10"
+text = "The user's line 1 layout, icon set and colors apply to the client's status surface."
+
+[[capability.criterion]]
+id = "A-9.11"
+text = "The `plan_status` tool is listed to the model of a session with `[features] work_units` on."
+
 [[capability]]
 id = "A-10"
 name = "Secrets hygiene"
@@ -211,6 +231,10 @@ text = "The skills of the session's plugin snapshot load."
 [[capability.criterion]]
 id = "A-11.2"
 text = "The other parts of each snapshot plugin (commands, agents, hooks, MCP servers) load in the client's form."
+
+[[capability.criterion]]
+id = "A-11.3"
+text = "The output style that the zygo config selects, or with no key the default style, applies to the main conversation (plugin sources design PS§6.6)."
 
 [[capability]]
 id = "A-12"
@@ -336,6 +360,10 @@ text = "A subagent stop runs the claims guard."
 id = "A-19.4"
 text = "A guard can refuse a tool call."
 
+[[capability.criterion]]
+id = "A-19.5"
+text = "The tools `work_begin` and `work_verdict` are listed to the model of a session with `[features] work_units` on."
+
 [[capability]]
 id = "A-20"
 name = "Role tool restriction"
@@ -363,6 +391,34 @@ text = "A stub-agent launch test on Linux, macOS and Windows asserts the environ
 [[capability.criterion]]
 id = "A-21.2"
 text = "A premise test finds each setting key, flag and environment row that zygo writes in the pinned `--help`, schema or capture."
+
+[[capability]]
+id = "A-22"
+name = "Update notices"
+tier = "extra"
+standard = "A newer release of zygo or of the client reaches the user once: on the client's status surface, or in `zygo status` and the launcher's exit line (client model design K§6.5)."
+
+[[capability.criterion]]
+id = "A-22.1"
+text = "A newer zygo release that the background check found shows on the client's status surface, or in `zygo status` and the launcher's exit line when the client has no surface."
+
+[[capability.criterion]]
+id = "A-22.2"
+text = "The descriptor's `announces_own_updates` fact is measured by a premise under a zygo launch."
+
+[[capability.criterion]]
+id = "A-22.3"
+text = "A newer client release reaches the user from exactly one party: the client (fact true) or zygo (flag on)."
+
+[[capability]]
+id = "A-23"
+name = "Slash verbs"
+tier = "extra"
+standard = "A typed `/zygo:<verb>` line runs the verb (§17.1)."
+
+[[capability.criterion]]
+id = "A-23.1"
+text = "A typed `/zygo:<verb>` line runs the verb, and the line does not reach the model."
 
 [[capability]]
 id = "WA-1"
@@ -425,6 +481,20 @@ text = "After a send, an idle member whose launcher is live and whose pane and w
 [[capability.criterion]]
 id = "WA-3.4"
 text = "When mail sync is set up for the workspace, the member's hook events (main-loop start, prompt, turn end, tool end) start the mail sync by the sync gap, and mail that the sync imports from another machine wakes its member as WA-3.3 does (S§8.1, S§10.1, S§11)."
+
+[[capability.criterion]]
+id = "WA-3.5"
+text = "The tools `mail_send`, `mail_read` and `mail_list` are listed to the model of a member with `[features] mail` on."
+
+[[capability]]
+id = "WA-4"
+name = "Workspace stop tool"
+tier = "extra"
+standard = "The `workspace_down` MCP tool (workspaces design AU65)."
+
+[[capability.criterion]]
+id = "WA-4.1"
+text = "The `workspace_down` tool is listed to the model of a pane member with `[features] workspace_tool` on."
 
 [[bar_exception]]
 client = "claude-code"

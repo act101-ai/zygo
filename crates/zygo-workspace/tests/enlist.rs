@@ -19,7 +19,7 @@ use zygo_workspace::enlist::{self, member_slug, name_candidates, Enlisted, JoinE
 use zygo_workspace::identity::{valid_pane_key, workspace_id};
 use zygo_workspace::mail::wake::{self, Outcome, RealProbe};
 use zygo_workspace::mail::{self, mail_dir, store as mail_store, sync_for_workspace};
-use zygo_workspace::mux::tmux::Tmux;
+use zygo_workspace::mux;
 use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind, Phase, Store};
 
 const S5: Duration = Duration::from_secs(5);
@@ -99,7 +99,8 @@ fn send(p: &Paths, store: &Store, from: Option<&str>, to: &str, subject: &str) {
 }
 
 #[test] // E AU3, E AU4: no state: the state is created with no tmux session, and the member has no pane
-fn enlist_join_creates_the_state_and_a_direct_member() {
+fn enlist_new_state_is_down_with_no_tmux_field_and_passes_the_read_check() {
+    assert_eq!((enlist::LOCK_WAIT, enlist::WAIT), (Duration::from_secs(5), Duration::from_secs(2)));
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
@@ -113,6 +114,8 @@ fn enlist_join_creates_the_state_and_a_direct_member() {
     assert_eq!((ws.tmux_socket.clone(), ws.main_root.clone(), ws.common_dir.clone()), (None, root.clone(), root.join(".git")));
     assert!(ws.panes.is_empty() && ws.windows.is_empty());
     assert!(ws.auto_enlisted);
+    assert_eq!((ws.version, ws.id.as_str(), ws.loadout.as_str()), (zygo_workspace::state::VERSION, e.ws_id.as_str(), ""));
+    assert_ne!(ws.phase_since, 0);
     let m = &ws.members[&e.key];
     assert!(m.direct && m.name_derived);
     assert_eq!((m.state, m.zygo_session.as_deref(), m.name.as_deref(), m.launch.kind), (MemberState::Running, Some(SID), Some("app"), agent()));
@@ -120,12 +123,13 @@ fn enlist_join_creates_the_state_and_a_direct_member() {
                                        // `zygo workspace` with the session environment, and from the folder: the status, with the member.
     for by_env in [Some(std::ffi::OsStr::new(&e.ws_id)), None] {
         let s = admin::status(&p, &root, by_env).unwrap();
-        assert_eq!(s, format!("workspace app: down\n{} claude-code running -", e.key));
+        assert_eq!(s, format!("workspace app: down\n{} claude-code running - direct", e.key));
     }
-    // `zygo ls`: the row, with one running agent, none saved, none detached.
+    // `zygo ls`: the row, with no pane agent, one direct member.
     let rows = admin::list(&p, &no_tmux(t.path()));
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].agents, Some((1, 0, 0)));
+    assert_eq!(rows[0].agents, Some((0, 0, 0)));
+    assert_eq!(rows[0].direct, Some(1));
     // E AU8: no pane launcher is live, so `up`, `down`, `ls`, `attach` and the repair do not see one; `ws forget` does.
     let store = Store::open(&p, &e.ws_id);
     assert_eq!(store.live_launcher(&ws), None);
@@ -157,7 +161,7 @@ fn enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout() {
     assert!(mail_store::list(&md, &b.key).unwrap().is_empty());
     assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (1, 0));
     // E§5.7: the wake of a direct member is `NoPane` before any tmux call (the program does not exist) and any log line.
-    let mux = Tmux::new(no_tmux(t.path()), None);
+    let mux = mux::open(no_tmux(t.path()), None);
     assert_eq!(wake::wake(&store, &ws, &mux, &a.key, Duration::ZERO, &RealProbe, S5), Outcome::NoPane);
     assert!(!store.dir().join("errors.log").exists());
     // E§5.5: the end of `b`, which has no unread mail: its record and its maildir go.
@@ -180,7 +184,7 @@ fn enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout() {
 }
 
 #[test] // E§5.3: two sessions in one folder have two names: the second gets `-2`
-fn enlist_two_sessions_in_one_folder_have_different_names() {
+fn enlist_choose_passes_over_a_live_direct_name() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
@@ -194,7 +198,7 @@ fn enlist_two_sessions_in_one_folder_have_different_names() {
 }
 
 #[test] // E§5.6: the sweep at a join removes a stale record with no unread mail; a pane member stays
-fn enlist_a_stale_record_of_a_dead_session_goes_at_the_next_join() {
+fn enlist_sweep_removes_a_stale_record_with_no_unread_mail() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
@@ -232,7 +236,7 @@ fn enlist_a_stale_record_of_a_dead_session_goes_at_the_next_join() {
 }
 
 #[test] // E§5.6: a stale record with unread mail stays, `ended`, with its mailbox, also after a sweep
-fn enlist_a_stale_record_with_unread_mail_stays_ended() {
+fn enlist_sweep_keeps_a_stale_record_with_unread_mail_as_ended() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
@@ -248,7 +252,7 @@ fn enlist_a_stale_record_with_unread_mail_stays_ended() {
 }
 
 #[test] // E AU5, E§5.3: `--name` is the name; a name that a pane member or a running direct member holds stops the launch
-fn enlist_an_explicit_name_is_taken_or_refused() {
+fn enlist_choose_refuses_a_held_explicit_name() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "app");
@@ -312,7 +316,13 @@ fn enlist_join_keeps_an_existing_state() {
 }
 
 #[test] // E§5.3, M§6: the member slug and the candidates; every name that a join takes is a valid member name
-fn enlist_derived_names_are_valid_member_names() {
+fn enlist_slug_table() {
+    assert_eq!(member_slug("Phase-5"), "phase-5");
+    assert_eq!(member_slug("my repo"), "my-repo");
+    assert_eq!(member_slug("2026-plan"), "w-2026-plan");
+    assert_eq!(member_slug("---"), "session");
+    // 40 characters; character 32 is `-`: cut to 32, then no `-` at the end
+    assert_eq!(member_slug(&format!("{}-{}", "a".repeat(31), "b".repeat(8))), "a".repeat(31));
     assert_eq!(member_slug("phase-5"), "phase-5");
     assert_eq!(member_slug("My Repo"), "my-repo");
     assert_eq!(member_slug("9lives"), "w-9lives");
@@ -330,12 +340,113 @@ fn enlist_derived_names_are_valid_member_names() {
         assert!(c.iter().all(|n| n.len() <= 32), "{folder}");
         assert!(c[1..].iter().all(|n| valid_member_name(n)), "{folder}: {c:?}");
     }
-    // The main checkout of a repository whose folder is `zygo`.
+}
+
+#[test] // E§5.3, M§6: `zygo` is reserved, so the main checkout `zygo` gives `zygo-2`
+fn enlist_choose_passes_over_a_reserved_name() {
     let t = TempDir::new().unwrap();
     let p = paths(t.path());
     let root = repo(&t.path().join("src"), "zygo");
     let _live = live_session(&p, SID);
     assert_eq!(join(&p, &root, SID).name.as_deref(), Some("zygo-2"));
+}
+
+#[test] // E§5.3: a candidate that no record has: the name, with a new key
+fn enlist_choose_takes_the_free_base() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(&t.path().join("src"), "app");
+    let _live = live_session(&p, SID);
+    let e = join(&p, &root, SID);
+    assert_eq!(e.name.as_deref(), Some("app"));
+    assert!(valid_pane_key(&e.key), "{}", e.key);
+    let ws = Store::open(&p, &e.ws_id).read().unwrap().unwrap();
+    assert_eq!(ws.members.len(), 1);
+    let m = &ws.members[&e.key];
+    assert_eq!((m.name.as_deref(), m.name_derived, m.direct), (Some("app"), true, true));
+}
+
+#[test] // E§5.3 "Held": the name of a pane, and the name of a pane member record whose launcher is not live
+fn enlist_choose_passes_over_a_pane_member_name() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(&t.path().join("src"), "app");
+    let (_l1, _l2) = (live_session(&p, SID), live_session(&p, SID2));
+    let a = try_join(&p, &root, SID, Some("seed")).unwrap();
+    Store::open(&p, &a.ws_id)
+        .update(S5, &mut |ws| {
+            ws.panes.push(Pane { key: PANE.into(), kind: PaneKind::Agent(agent()), name: Some("app".into()), ..Pane::default() });
+            let mut m = MemberRecord::new(agent());
+            m.name = Some("app-2".into());
+            ws.members.insert("kaaaaaaab".into(), m);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(join(&p, &root, SID2).name.as_deref(), Some("app-3"));
+}
+
+/// A stale direct record with one unread message (so the sweep keeps it) and a field of its old session; then a new
+/// session with the same name. `name`: the `--name` of both launches.
+fn takes_a_stale_record(name: Option<&str>, expect: &str, derived: bool) {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(&t.path().join("src"), "app");
+    let a = try_join(&p, &root, SID, name).unwrap(); // no session folder: the launcher is not live
+    let store = Store::open(&p, &a.ws_id);
+    send(&p, &store, None, expect, "kept");
+    store
+        .update(S5, &mut |ws| {
+            ws.members.get_mut(&a.key).unwrap().agent_session = Some("old".into());
+            Ok(())
+        })
+        .unwrap();
+    let _live = live_session(&p, SID2);
+    let b = try_join(&p, &root, SID2, name).unwrap();
+    assert_eq!((b.key.as_str(), b.name.as_deref()), (a.key.as_str(), Some(expect)));
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.members.len(), 1);
+    let m = &ws.members[&b.key];
+    // The record is new: no field of the old session stays.
+    assert_eq!((m.state, m.zygo_session.as_deref(), m.agent_session.as_deref()), (MemberState::Running, Some(SID2), None));
+    assert_eq!((m.direct, m.name_derived, m.name.as_deref()), (true, derived, Some(expect)));
+    // The mailbox goes with the key.
+    assert_eq!(mail_store::unread(&mail_dir(&p, &a.ws_id), &b.key).unwrap(), 1);
+}
+
+#[test] // E§5.3: a candidate that a stale record has: the name and the key of that record
+fn enlist_choose_takes_the_key_of_a_stale_record() {
+    takes_a_stale_record(None, "app", true);
+}
+
+#[test] // E§5.3: `--name` with a name that a stale record has is not held
+fn enlist_choose_explicit_name_takes_a_stale_record() {
+    takes_a_stale_record(Some("elena"), "elena", false);
+}
+
+#[test] // E§5.3: the base and `-2` to `-99` are all held: the member has no name
+fn enlist_choose_gives_no_name_after_99() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(&t.path().join("src"), "app");
+    let (_l1, _l2) = (live_session(&p, SID), live_session(&p, SID2));
+    let a = try_join(&p, &root, SID, Some("seed")).unwrap();
+    let store = Store::open(&p, &a.ws_id);
+    store
+        .update(S5, &mut |ws| {
+            for (i, n) in name_candidates("app").into_iter().enumerate() {
+                let mut m = MemberRecord::new(agent()); // a pane member record
+                m.name = Some(n);
+                ws.members.insert(format!("kaaaaaa{}{}", (b'a' + (i / 26) as u8) as char, (b'a' + (i % 26) as u8) as char), m);
+            }
+            Ok(())
+        })
+        .unwrap();
+    let b = join(&p, &root, SID2);
+    assert_eq!(b.name, None);
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.members.len(), 101);
+    let m = &ws.members[&b.key];
+    assert_eq!((m.name.as_deref(), m.name_derived, m.direct), (None, false, true));
 }
 
 #[test] // E§5.2, E AU11: a state that cannot be read is not changed, and the join gives the reason
@@ -420,18 +531,154 @@ fn enlist_up_refuses_a_pane_name_that_a_live_direct_member_holds() {
     let store = Store::open(&p, &a.ws_id);
     let ws = store.read().unwrap().unwrap();
     let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(
-        zygo_workspace::up::direct_name_clash(&store, &ws, &names(&["worker", "lead"])),
-        Some(format!(
-            "zygo: pane name lead is the name of the running session {} of this workspace, which has no pane; end that session or choose another name",
-            a.key
-        ))
-    );
-    // A free name, and the name of a direct record whose launcher is not live: no refusal.
-    assert_eq!(zygo_workspace::up::direct_name_clash(&store, &ws, &names(&["worker", "review"])), None);
+    let line = |n: &str, k: &str| {
+        format!(
+            "zygo: loadout pane name {n} is the name of session {k} of this workspace; rename it with zygo ws name {k} <new name>, or end that session, or run zygo ws forget-pane {k} when it has ended"
+        )
+    };
+    assert_eq!(zygo_workspace::up::direct_name_clash(&store, &ws, &names(&["worker", "lead"])), Some(line("lead", &a.key)));
+    // E§5.8: the name of a direct record whose launcher is not live refuses too, with its key.
+    assert_eq!(zygo_workspace::up::direct_name_clash(&store, &ws, &names(&["worker", "review"])), Some(line("review", &dead.key)));
     assert!(ws.members.contains_key(&dead.key));
+    // A free name: no refusal.
+    assert_eq!(zygo_workspace::up::direct_name_clash(&store, &ws, &names(&["worker"])), None);
     // A pane member with that name is not a direct member: `up` keeps its own rules for it.
     let mut ws2 = ws.clone();
     ws2.members.get_mut(&a.key).unwrap().direct = false;
     assert_eq!(zygo_workspace::up::direct_name_clash(&store, &ws2, &names(&["lead"])), None);
+}
+
+#[test] // the guard of `join`: with `mail/lock` not taken there is no sweep, and no stale record gives its key
+fn enlist_join_does_not_take_a_stale_key_while_mail_lock_is_held() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let root = repo(&t.path().join("src"), "app");
+    let a = join(&p, &root, SID); // no session folder: the launcher is not live
+    let store = Store::open(&p, &a.ws_id);
+    send(&p, &store, None, "app", "kept");
+    let before = store.read().unwrap().unwrap().members[&a.key].clone();
+    let lock = fs::OpenOptions::new().read(true).write(true).open(store.dir().join("mail/lock")).unwrap();
+    fs4::FileExt::try_lock(&lock).unwrap();
+    let (_l2, _l3) = (live_session(&p, SID2), live_session(&p, SID3));
+    let co = checkout(&root, std::time::Instant::now() + S5).unwrap();
+    // The bound of `mail/lock` is zero, so the join does not wait for the held lock.
+    let b = enlist::join_within(&p, &co.top, &co.common_dir, SID2, agent(), None, S5, KEEP, Duration::ZERO).unwrap();
+    assert_ne!(b.key, a.key);
+    assert_eq!(b.name.as_deref(), Some("app-2"));
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.members.len(), 2);
+    // No sweep: the stale record is as it was.
+    assert_eq!(ws.members[&a.key], before);
+    // `--name` with the name of the stale record is refused, as today.
+    assert!(matches!(
+        enlist::join_within(&p, &co.top, &co.common_dir, SID3, agent(), Some("app"), S5, KEEP, Duration::ZERO),
+        Err(JoinError::NameHeld(_))
+    ));
+    drop(lock);
+    // With `mail/lock` free, the next join takes the key and the name of the stale record.
+    let c = join(&p, &root, SID3);
+    assert_eq!((c.key.as_str(), c.name.as_deref()), (a.key.as_str(), Some("app")));
+}
+
+const WS: &str = "0123456789abcdef";
+/// Unix seconds: the time of the oldest message of the sweep tests.
+const T0: u64 = 1_700_000_000;
+
+/// A state `app` (phase `down`, no pane) with these member records.
+fn state(p: &Paths, members: &[(&str, MemberRecord)]) -> Store {
+    let store = Store::open(p, WS);
+    store
+        .update(S5, &mut |ws| {
+            ws.name = "app".into();
+            ws.tmux_session = "zygo-app".into();
+            ws.members = members.iter().map(|(k, m)| (k.to_string(), m.clone())).collect();
+            Ok(())
+        })
+        .unwrap();
+    store
+}
+
+/// The record of a direct member `name` of the zygo session `session`, state `running`.
+fn direct(session: &str, name: &str) -> MemberRecord {
+    let mut m = MemberRecord::new(agent());
+    m.direct = true;
+    m.state = MemberState::Running;
+    m.zygo_session = Some(session.into());
+    m.name = Some(name.into());
+    m
+}
+
+/// One message to `to`, sent at the unix second `at`.
+fn post(p: &Paths, store: &Store, to: &str, at: u64) {
+    let ws = store.read().unwrap().unwrap();
+    let at = SystemTime::UNIX_EPOCH + Duration::from_secs(at);
+    let r = mail::send(p, &ws, None, to, "s", "the body", &zygo_config::MailConfig::default(), at).unwrap();
+    assert_eq!((r.sent.len(), r.refused.len()), (1, 0));
+}
+
+#[test] // E§5.6: "older than keep" is by the time of the file name; a record with no maildir has no unread mail
+fn enlist_sweep_removes_a_stale_record_whose_unread_mail_is_older_than_keep() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    // No session folder: each launcher is not live.
+    let store = state(&p, &[("kaaaaaaab", direct(SID, "old")), ("kaaaaaaac", direct(SID2, "edge")), ("kaaaaaaad", direct(SID3, "none"))]);
+    post(&p, &store, "old", T0); // age at the sweep: keep + 1 s
+    post(&p, &store, "edge", T0 + 1); // age at the sweep: keep, which is not older
+    let md = mail_dir(&p, WS);
+    let now = T0 + KEEP.as_secs() + 1;
+    assert_eq!(enlist::sweep(&store, &p.sessions_dir, KEEP, now, S5), ["kaaaaaaab", "kaaaaaaad"]);
+    let ws = store.read().unwrap().unwrap();
+    assert_eq!(ws.members.keys().map(String::as_str).collect::<Vec<_>>(), ["kaaaaaaac"]);
+    assert_eq!(ws.members["kaaaaaaac"].state, MemberState::Ended);
+    assert!(!md.join("kaaaaaaab").exists());
+    assert_eq!(mail_store::unread(&md, "kaaaaaaac").unwrap(), 1);
+    // A second sweep at the same time removes nothing.
+    assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, now, S5).is_empty());
+    assert_eq!(store.read().unwrap().unwrap(), ws);
+}
+
+#[test] // E§5.6: never a pane member record, never a record whose launcher is live; no state: nothing is made
+fn enlist_sweep_does_not_change_pane_members_or_live_direct_members() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let _live = live_session(&p, SID);
+    let mut pane = MemberRecord::new(agent()); // a pane member record, launcher not live, no mail
+    pane.state = MemberState::Resumable;
+    pane.zygo_session = Some(SID2.into());
+    pane.name = Some("lead".into());
+    let store = state(&p, &[(PANE, pane), ("kaaaaaaab", direct(SID, "app"))]);
+    let before = store.read().unwrap().unwrap();
+    assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, T0, S5).is_empty());
+    assert_eq!(store.read().unwrap().unwrap(), before);
+    let none = Store::open(&p, "fedcba9876543210");
+    assert!(enlist::sweep(&none, &p.sessions_dir, KEEP, T0, S5).is_empty());
+    assert!(!none.dir().exists());
+}
+
+#[test] // E§5.6: a `mail/lock` that is not taken skips the sweep. The bound is zero, so the test waits for nothing.
+fn enlist_sweep_does_nothing_while_mail_lock_is_held() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let store = state(&p, &[("kaaaaaaab", direct(SID, "app"))]); // not live, no mail
+    let before = store.read().unwrap().unwrap();
+    fs::create_dir_all(store.dir().join("mail")).unwrap();
+    let f = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(store.dir().join("mail/lock")).unwrap();
+    // FileLock unlocks before the close: a child of a parallel test can hold a copy of the
+    // descriptor, and a close alone then leaves the flock held (zygo-core file_lock.rs).
+    let lock = zygo_core::file_lock::FileLock::try_lock(f, zygo_core::file_lock::Mode::Exclusive).unwrap();
+    assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, T0, Duration::ZERO).is_empty());
+    assert_eq!(store.read().unwrap().unwrap(), before);
+    drop(lock); // unlock, then close
+    assert_eq!(enlist::sweep(&store, &p.sessions_dir, KEEP, T0, Duration::ZERO), ["kaaaaaaab"]);
+    assert!(store.read().unwrap().unwrap().members.is_empty());
+}
+
+#[test] // a `now` that `SystemTime` cannot hold: no panic, no change, no removed key
+fn enlist_sweep_with_a_time_outside_the_range_changes_nothing() {
+    let t = TempDir::new().unwrap();
+    let p = paths(t.path());
+    let store = state(&p, &[("kaaaaaaab", direct(SID, "app"))]); // not live, no mail
+    let before = store.read().unwrap().unwrap();
+    assert!(enlist::sweep(&store, &p.sessions_dir, KEEP, u64::MAX, S5).is_empty());
+    assert_eq!(store.read().unwrap().unwrap(), before);
 }

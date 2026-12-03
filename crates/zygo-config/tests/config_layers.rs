@@ -5,6 +5,7 @@ use std::process::Command;
 use zygo_config::*;
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
+use zygo_core::statusline::{Fault, Settings};
 
 // ---- helpers ----
 
@@ -1454,13 +1455,13 @@ fn team_key_outside_floors_stays_replaceable() {
 #[test]
 fn statusline_and_update_defaults() {
     let c = Config::default();
-    assert_eq!(c.statusline.style, "compact");
+    assert_eq!(c.statusline.style, None);
     assert!(c.update.check);
     assert_eq!(cfg(""), c);
-    assert_eq!(cfg("[statusline]\n").statusline, StatuslineConfig { style: "compact".into() });
-    assert_eq!(cfg("[update]\n").update, UpdateConfig { check: true });
+    assert_eq!(cfg("[statusline]\n").statusline, StatuslineConfig { style: None, line1: None, drop: None, icons: None, line2: None, colors: None });
+    assert_eq!(cfg("[update]\n").update, UpdateConfig { check: true, clients: BTreeMap::new() });
     let m = load(&ctx(None, None, None)).unwrap();
-    assert_eq!((m.config.statusline.style.as_str(), m.config.update.check), ("compact", true));
+    assert_eq!((m.config.statusline.style.as_deref(), m.config.update.check), (None, true));
     assert_eq!(m.source_of("statusline.style"), Layer::Builtin);
     assert_eq!(m.source_of("update.check"), Layer::Builtin);
 }
@@ -1468,7 +1469,7 @@ fn statusline_and_update_defaults() {
 #[test]
 fn statusline_and_update_from_user_config() {
     let m = load(&ctx(Some("[statusline]\nstyle = \"verbose\"\n[update]\ncheck = false\n"), None, None)).unwrap();
-    assert_eq!(m.config.statusline.style, "verbose");
+    assert_eq!(m.config.statusline.style.as_deref(), Some("verbose"));
     assert!(!m.config.update.check);
     assert_eq!(m.source_of("statusline.style"), Layer::User);
     assert_eq!(m.source_of("update.check"), Layer::User);
@@ -1479,14 +1480,14 @@ fn statusline_and_update_from_user_config() {
 fn team_layer_drops_statusline_and_update_with_one_warning() {
     let team = "[statusline]\nstyle = \"verbose\"\n[update]\ncheck = false\n[guards]\nmin_level = \"notify\"\n";
     let m = load(&team_ctx(team, "")).unwrap();
-    assert_eq!(m.config.statusline.style, "compact");
+    assert_eq!(m.config.statusline.style, None);
     assert!(m.config.update.check);
     assert_eq!(m.source_of("statusline.style"), Layer::Builtin);
     assert_eq!(m.source_of("update.check"), Layer::Builtin);
     assert_eq!(m.team_keys, BTreeSet::from(["guards.min_level".to_string()]));
     assert_eq!(m.warnings, ["config: [statusline], [update] in team config ignored; only user config may set them"]);
     let all = m.show(None, &|_| true);
-    assert!(all.contains("statusline.style = \"compact\"  # builtin\n"), "{all}");
+    assert!(!all.contains("statusline.style"), "{all}");
     assert!(all.contains("update.check = true  # builtin\n"), "{all}");
 }
 
@@ -1503,7 +1504,7 @@ fn team_layer_drop_names_only_the_tables_present() {
 fn user_statusline_and_update_hold_in_a_team_session() {
     let team = "[statusline]\nstyle = \"compact\"\n[update]\ncheck = true\n";
     let m = load(&team_ctx(team, "[statusline]\nstyle = \"verbose\"\n[update]\ncheck = false\n")).unwrap();
-    assert_eq!(m.config.statusline.style, "verbose");
+    assert_eq!(m.config.statusline.style.as_deref(), Some("verbose"));
     assert!(!m.config.update.check);
     assert_eq!(m.source_of("statusline.style"), Layer::User);
     assert_eq!(m.source_of("update.check"), Layer::User);
@@ -1514,7 +1515,7 @@ fn user_statusline_and_update_hold_in_a_team_session() {
 #[test]
 fn dropped_team_tables_do_not_refuse_the_load() {
     let m = load(&team_ctx("statusline = 3\n[update]\ncheck = \"no\"\n", "")).unwrap();
-    assert_eq!((m.config.statusline.style.as_str(), m.config.update.check), ("compact", true));
+    assert_eq!((m.config.statusline.style.as_deref(), m.config.update.check), (None, true));
     assert_eq!(m.warnings, ["config: [statusline], [update] in team config ignored; only user config may set them"]);
 }
 
@@ -1530,19 +1531,188 @@ fn repo_file_drops_statusline_and_update() {
         other => panic!("{other:?}"),
     }
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
-    assert_eq!(m.config.statusline.style, "compact");
+    assert_eq!(m.config.statusline.style, None);
     assert!(m.config.update.check);
     assert_eq!(m.source_of("statusline.style"), Layer::Builtin);
     assert_eq!(m.warnings, [".zygo.toml: [statusline], [update] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
 }
 
+/// SL§6.2, SL§9 row P5-2, SL§13 item 5: the key loads with any string and has no effect; `config check` gives one
+/// warning (exit 0: no error); no key, no violation.
 #[test]
-fn check_statusline_style() {
-    none(&(base() + "[statusline]\nstyle = \"compact\"\n"));
-    none(&(base() + "[statusline]\nstyle = \"verbose\"\n"));
-    for bad in ["wide", "", "Compact", "verbose "] {
-        err(&(base() + &format!("[statusline]\nstyle = \"{bad}\"\n")), "statusline.style: must be \"compact\" or \"verbose\"");
+fn twoline_statusline_style_loads_with_any_string_and_check_warns() {
+    for style in ["verbose", "compact", "wide", ""] {
+        let text = base() + &format!("[statusline]\nstyle = \"{style}\"\n");
+        let m = load(&ctx(Some(&text), None, None)).unwrap();
+        assert_eq!(m.config.statusline.style.as_deref(), Some(style));
+        let v = one(&text);
+        assert_eq!(
+            (v.severity, v.to_string()),
+            (Severity::Warning, "statusline.style: not used; the status line has two lines (remove the key)".to_string()),
+            "{style:?}"
+        );
     }
+    none(&base());
+    none(&(base() + "[statusline]\n"));
+}
+
+// ---- SL-3: the `[statusline] line2` key (status line design SL§6.5, SL-D6 rule 1) ----
+
+const LINE2_FALSE: &str = "[statusline]\nline2 = false\n";
+
+/// SL§6.5: `line2 = false` loads and gives the setting; `config check` has no violation for it.
+#[test]
+fn slset_line2_in_user_config_gives_the_setting_and_no_violation() {
+    let text = base() + LINE2_FALSE;
+    let m = load(&ctx(Some(&text), None, None)).unwrap();
+    assert_eq!(m.config.statusline.settings(), (Settings { line2: Some(false), ..Default::default() }, vec![]));
+    none(&text);
+}
+
+/// SL-D6 rule 1: a value of a wrong type loads, and `config check` gives one error with the path and the reason; a
+/// value with no JSON form (a non-finite float; a datetime, which the loader makes a string) is `not a JSON value`.
+#[test]
+fn slset_line2_of_a_bad_type_gives_the_check_error_with_its_path() {
+    err(&(base() + "[statusline]\nline2 = \"no\"\n"), "statusline.line2: expected a boolean");
+    err(&(base() + "[statusline]\nline2 = nan\n"), "statusline.line2: not a JSON value");
+    let date = StatuslineConfig { line2: Some(toml::Value::Datetime("2026-12-02".parse().unwrap())), ..Default::default() };
+    assert_eq!(date.settings(), (Settings::default(), vec![Fault { key: "line2".into(), reason: "not a JSON value".into() }]));
+}
+
+/// SL-D6 rule 1: a value with no JSON form inside an array or a table is `not a JSON value` for the whole key.
+#[test]
+fn slset_line2_with_a_nested_value_of_no_json_form_is_not_a_json_value() {
+    err(&(base() + "[statusline]\nline2 = [nan]\n"), "statusline.line2: not a JSON value");
+    err(&(base() + "[statusline]\nline2 = { a = nan }\n"), "statusline.line2: not a JSON value");
+    let mut table = toml::map::Map::new();
+    table.insert("a".into(), toml::Value::Datetime("2026-12-02".parse().unwrap()));
+    let date = StatuslineConfig { line2: Some(toml::Value::Table(table)), ..Default::default() };
+    assert_eq!(date.settings(), (Settings::default(), vec![Fault { key: "line2".into(), reason: "not a JSON value".into() }]));
+}
+
+/// SL-D6 rule 1: the `config check` rows of `[statusline]` in order: the `style` warning, then the `line2` error.
+#[test]
+fn slset_style_warning_comes_before_the_line2_error() {
+    let text = base() + "[statusline]\nstyle = \"verbose\"\nline2 = \"no\"\n";
+    let rows: Vec<(Severity, String)> = check(&loaded(&text).config).into_iter().map(|v| (v.severity, v.to_string())).collect();
+    assert_eq!(
+        rows,
+        vec![
+            (Severity::Warning, "statusline.style: not used; the status line has two lines (remove the key)".to_string()),
+            (Severity::Error, "statusline.line2: expected a boolean".to_string()),
+        ]
+    );
+}
+
+/// SL-D6: a key that is not known (`glyphs`) is ignored with no fault; `line2` stays.
+#[test]
+fn slset_unknown_key_is_ignored_and_line2_stays() {
+    let text = base() + "[statusline]\nglyphs = 7\nline2 = false\n";
+    let m = load(&ctx(Some(&text), None, None)).unwrap();
+    assert_eq!(m.config.statusline.settings(), (Settings { line2: Some(false), ..Default::default() }, vec![]));
+    none(&text);
+}
+
+// ---- SL-5: the `[statusline] line1` and `drop` keys (status line design SL§6.3, SL-D6 rule 1; SL§13 item 11) ----
+
+/// SL§6.3: a layout and a drop order in user config load and give the setting; an id of `drop` that the layout does
+/// not hold is accepted; `config check` has no violation.
+#[test]
+fn layout_line1_and_drop_in_user_config_give_the_setting_and_no_violation() {
+    let text = base() + "[statusline]\nline1 = [[\"model\", \"work\"], [\"git\"]]\ndrop = [\"tokens\", \"git\"]\n";
+    let m = load(&ctx(Some(&text), None, None)).unwrap();
+    let (s, faults) = m.config.statusline.settings();
+    assert_eq!((s.to_value(), faults), (serde_json::json!({"line1": [["model", "work"], ["git"]], "drop": ["tokens", "git"]}), vec![]));
+    none(&text);
+}
+
+/// SL§13 item 11: each fault of SL§6.3 gives one `config check` error with its path and its reason.
+#[test]
+fn layout_each_fault_gives_the_config_check_error_with_its_path() {
+    for (keys, msg) in [
+        ("line1 = [[\"phase\"], [\"work\"], [\"modle\"]]", "statusline.line1[2][0]: unknown segment \"modle\""),
+        ("line1 = [[\"work\", \"model\"], [\"model\"]]", "statusline.line1[1][0]: two times in the list"),
+        ("line1 = [[\"work\"], []]", "statusline.line1[1]: empty group"),
+        ("line1 = []", "statusline.line1: expected at least one group"),
+        ("drop = [\"update\", \"phase\"]", "statusline.drop[1]: pinned; a pinned segment is never removed"),
+    ] {
+        err(&(base() + "[statusline]\n" + keys + "\n"), msg);
+    }
+}
+
+/// SL-D6 rule 1: the errors are in key order (`line1`, `drop`, `line2`), one for each key.
+#[test]
+fn layout_faults_of_three_keys_are_in_key_order() {
+    let text = base() + "[statusline]\nline2 = \"no\"\ndrop = [\"phase\"]\nline1 = []\n";
+    let rows: Vec<String> = check(&loaded(&text).config).into_iter().map(|v| v.to_string()).collect();
+    assert_eq!(
+        rows,
+        [
+            "statusline.line1: expected at least one group",
+            "statusline.drop[0]: pinned; a pinned segment is never removed",
+            "statusline.line2: expected a boolean",
+        ]
+    );
+}
+
+// ---- SL-6: the `[statusline] icons` and `colors` keys (status line design SL§6.4, SL-D6 rule 1; SL§13 items 12-14) ----
+
+/// SL§6.4: `icons` and a `[statusline.colors]` table load and give the setting; `config check` has no violation.
+#[test]
+fn slcolor_icons_and_colors_in_user_config_give_the_setting_and_no_violation() {
+    let text = base()
+        + "[statusline]\nicons = \"plain\"\n[statusline.colors]\n\"bar.low\" = \"cyan\"\nmodel = \"bright-magenta\"\nworktree = \"208/yellow\"\n";
+    let m = load(&ctx(Some(&text), None, None)).unwrap();
+    let (s, faults) = m.config.statusline.settings();
+    assert_eq!(
+        (s.to_value(), faults),
+        (serde_json::json!({"icons": "plain", "colors": {"bar.low": "cyan", "model": "bright-magenta", "worktree": "208/yellow"}}), vec![])
+    );
+    none(&text);
+}
+
+/// SL§13 item 14: a value with an escape character, a slot that does not exist, a value with three words (and the
+/// other faults of a slot) each give one `config check` error with the path `statusline.colors.<slot>`; the other
+/// slots stay.
+#[test]
+fn slcolor_each_bad_slot_gives_the_config_check_error_with_its_path() {
+    for (line, msg) in [
+        ("model = \"\\u001b[31m\"", "statusline.colors.model: a control character"),
+        ("nope = \"red\"", "statusline.colors.nope: unknown slot"),
+        ("work = \"bold bold bold\"", "statusline.colors.work: more than two words"),
+        ("spend = \"1;31\"", "statusline.colors.spend: unknown color word"),
+        ("ctx = 7", "statusline.colors.ctx: expected a color value"),
+        ("cache = nan", "statusline.colors.cache: not a JSON value"),
+        ("nope = nan", "statusline.colors.nope: unknown slot"),
+    ] {
+        let text = base() + "[statusline.colors]\nprofile = \"dim\"\n" + line + "\n";
+        err(&text, msg);
+        let (s, _) = loaded(&text).config.statusline.settings();
+        assert_eq!(s.to_value(), serde_json::json!({"colors": {"profile": "dim"}}), "{line}");
+    }
+    err(&(base() + "[statusline]\nicons = \"fancy\"\n"), "statusline.icons: expected auto, nerd or plain");
+    err(&(base() + "[statusline]\ncolors = \"red\"\n"), "statusline.colors: expected an object");
+    // The faults of `colors` are in slot order, a fault of the conversion among them.
+    let text = base() + "[statusline.colors]\ncache = \"1;31\"\nwork = nan\n";
+    let rows: Vec<String> = check(&loaded(&text).config).into_iter().map(|v| v.to_string()).collect();
+    assert_eq!(rows, ["statusline.colors.cache: unknown color word", "statusline.colors.work: not a JSON value"]);
+}
+
+/// SL-D6 rule 1: the errors are in key order (`line1`, `drop`, `icons`, `line2`, `colors`).
+#[test]
+fn slcolor_faults_of_five_keys_are_in_key_order() {
+    let text = base() + "[statusline]\nline2 = \"no\"\nicons = 7\ndrop = [\"phase\"]\nline1 = []\n[statusline.colors]\nnope = \"red\"\n";
+    let rows: Vec<String> = check(&loaded(&text).config).into_iter().map(|v| v.to_string()).collect();
+    assert_eq!(
+        rows,
+        [
+            "statusline.line1: expected at least one group",
+            "statusline.drop[0]: pinned; a pinned segment is never removed",
+            "statusline.icons: expected auto, nerd or plain",
+            "statusline.line2: expected a boolean",
+            "statusline.colors.nope: unknown slot",
+        ]
+    );
 }
 
 // ---- HUD-9: H§14 #34, config part ----
@@ -1564,13 +1734,13 @@ fn h14_34_repo_file_statusline_is_ignored_with_one_note() {
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
     assert_eq!(m.warnings, [note]);
     assert!(!note.contains('\n'));
-    assert_eq!(m.config.statusline.style, "compact");
+    assert_eq!(m.config.statusline.style, None);
     assert_eq!(m.source_of("statusline.style"), Layer::Builtin);
     // A kept table of the same file still applies; the user's own style holds over the repository file.
     let d = repo_with("hud9b", "[statusline]\nstyle = \"compact\"\n[navigation]\nlines = 50\n");
     let m = load(&ctx(Some("[statusline]\nstyle = \"verbose\"\n"), Some(d.to_path_buf()), None)).unwrap();
     assert_eq!(m.warnings, [note]);
-    assert_eq!((m.config.statusline.style.as_str(), m.source_of("statusline.style")), ("verbose", Layer::User));
+    assert_eq!((m.config.statusline.style.as_deref(), m.source_of("statusline.style")), (Some("verbose"), Layer::User));
     assert_eq!(m.source_of("navigation.lines"), Layer::Repository);
 }
 
@@ -1617,6 +1787,7 @@ drain_block_dispatch = true     # OP6
 drain_timeout = "10m"           # AU4; <n>s | <n>m | <n>h
 
 [loadout.pair]
+slice = "capped.slice"          # optional; a systemd slice unit (WS§6.3); user config only
 [[loadout.pair.window]]
 name = "agents"
 layout = "main-vertical"
@@ -1691,7 +1862,7 @@ fn loadout_parses_as_w11_writes_it() {
     };
     let shell = LoadoutPane { kind: "shell".into(), cwd: Some("branch:feature-x".into()), ..LoadoutPane::default() };
     let window = LoadoutWindow { name: Some("agents".into()), layout: Some("main-vertical".into()), pane: vec![agent, shell] };
-    assert_eq!(m.config.loadout["pair"], Loadout { window: vec![window] });
+    assert_eq!(m.config.loadout["pair"], Loadout { slice: Some("capped.slice".into()), window: vec![window] });
     assert_eq!(m.source_of("workspace.drain_timeout"), Layer::User);
     assert_eq!(m.source_of("loadout.pair.window"), Layer::User);
     let all = m.show(None, &|_| true);
@@ -2052,4 +2223,65 @@ fn repo_file_lowers_but_does_not_raise_lead_edit() {
         assert_eq!((m.config.limits.lead_edit_lines, m.config.limits.lead_edit_files), (40, 5), "{bad}");
         assert_eq!(check(&m.config), vec![], "{bad}");
     }
+}
+
+// ---- SL-7: the layers that can set the status line (status line design SL§6.5 "Layers", SL-D9; SL§13 item 17) ----
+
+/// SL§13 item 17: `[statusline]` in the team config and in `.zygo.toml` is ignored with today's warnings; only the
+/// user's keys give the settings.
+#[test]
+fn slverb_team_and_repo_statusline_keys_are_ignored() {
+    let keys = "[statusline]\nline1 = [[\"model\"]]\nicons = \"plain\"\n[statusline.colors]\nctx = \"red\"\n";
+    let m = with_lead_repo_file("[statusline]\nline2 = false\n", Some(keys), keys);
+    assert_eq!(m.config.statusline.settings(), (Settings { line2: Some(false), ..Default::default() }, vec![]));
+    for w in [
+        "config: [statusline] in team config ignored; only user config may set them",
+        ".zygo.toml: [statusline] ignored; the repository file may set only [guards], [navigation], [limits], [work]",
+    ] {
+        assert!(m.warnings.iter().any(|x| x == w), "{:?}", m.warnings);
+    }
+}
+
+// ---- PS-3: output_style (plugin sources design PS§6.6, PS§6.8; item 16) ----
+
+const STYLE_MK: &str = "[[marketplace]]\nname = \"team\"\nsource = \"/x/team\"\nref = \"v1\"\n";
+
+fn style_paths(text: &str) -> Vec<(Severity, String, String)> {
+    check(&loaded(&(base() + STYLE_MK + text)).config)
+        .into_iter()
+        .filter(|v| v.path.ends_with("output_style"))
+        .map(|v| (v.severity, v.path, v.message))
+        .collect()
+}
+
+#[test]
+fn style_name_config_check_accepts_both_forms_and_none_at_both_paths() {
+    let text = "[plugins]\noutput_style = \"team:p\"\n[profile.a]\noutput_style = \"team:p:s\"\n[profile.b]\noutput_style = \"none\"\n";
+    assert_eq!(style_paths(text), vec![]);
+    assert_eq!(style_paths("[plugins]\noutput_style = \"none\"\n"), vec![]);
+}
+
+#[test]
+fn style_name_config_check_errors_at_the_path_of_a_bad_value() {
+    let msg = "must be a style name: <marketplace>:<plugin> or <marketplace>:<plugin>:<style>".to_string();
+    for bad in ["", "x\\u0007", "team", "team:p:"] {
+        let at_plugins = style_paths(&format!("[plugins]\noutput_style = \"{bad}\"\n"));
+        assert_eq!(at_plugins, vec![(Severity::Error, "plugins.output_style".to_string(), msg.clone())], "{bad:?}");
+        let at_profile = style_paths(&format!("[profile.rust]\noutput_style = \"{bad}\"\n"));
+        assert_eq!(at_profile, vec![(Severity::Error, "profile.rust.output_style".to_string(), msg.clone())], "{bad:?}");
+    }
+}
+
+#[test]
+fn style_name_config_check_warns_for_an_unknown_marketplace() {
+    let found = style_paths("[plugins]\noutput_style = \"other:p\"\n");
+    assert_eq!(found, vec![(Severity::Warning, "plugins.output_style".to_string(), "unknown marketplace".to_string())]);
+}
+
+#[test]
+fn style_name_output_style_merges_by_layer() {
+    let team = "[plugins]\noutput_style = \"team:p\"\n";
+    let m = load_with_builtin(&team_ctx(team, "[plugins]\noutput_style = \"none\"\n"), toml::Table::new()).unwrap();
+    assert_eq!(m.config.plugins.output_style.as_deref(), Some("none"));
+    assert_eq!(loaded("").config.plugins.output_style, None);
 }

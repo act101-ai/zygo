@@ -20,8 +20,7 @@ use zygo_launch::launcher::{resume_argv, AgentSession, LaunchOutcome, NotMember,
 use zygo_launch::{AgentAdapter, LaunchOpts, Launcher};
 use zygo_proxy::client::{SessionClient, SessionSettings};
 use zygo_workspace::identity::{valid_name, valid_ws_id};
-use zygo_workspace::mux::tmux::Tmux;
-use zygo_workspace::mux::{check_path, Multiplexer, UNSAFE_PATH_MESSAGE};
+use zygo_workspace::mux::{self, check_path, Multiplexer, Mux, UNSAFE_PATH_MESSAGE};
 use zygo_workspace::state::{valid_session_id, MemberRecord, MemberState, Pending, Phase, StateError, Store, Workspace};
 use zygo_workspace::{admin, args};
 use zygo_workspace::{repair, snapshot, up};
@@ -89,8 +88,9 @@ pub(crate) enum HandErr {
 /// The member wrapper (W§8.2 steps 4, 5 and 7): marks the launch as a member (AU102), pre-assigns a Claude Code
 /// session id (W§8.3, D2), writes the member record from the session callback (AU92, D3), runs the launch, then
 /// writes the exit record (D5) and prints the exit lines (D7). It does not touch any signal handling (D13). The
-/// outcome is returned unchanged, so the agent's exit code stays.
-pub fn run_wrapped(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberCtx) -> LaunchOutcome {
+/// outcome is returned unchanged, so the agent's exit code stays. The exit class is the value of its one `classify`
+/// call (WS§6.1).
+pub(crate) fn run_classified(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberCtx) -> (LaunchOutcome, Exit) {
     let kind = adapter.agent();
     opts.member = Some(Member { ws_id: m.ws_id.clone(), pane: m.pane.clone(), name: m.name.clone(), ..Default::default() });
     // R§7.4 "The repository of a member launch" (FX-39 R1): every definition step of a member launch runs at the main
@@ -136,7 +136,7 @@ pub fn run_wrapped(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberC
     };
     opts.on_session = Some(Box::new(move |sd, session, program, _member, env| cb.run(sd, session, program, env)));
     gate("launch");
-    let o = Launcher::run(adapter, opts);
+    let o = launch(adapter, opts);
     gate("returned");
     let exit = classify(&o, resumed.is_some());
     let session = seen.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -196,7 +196,64 @@ pub fn run_wrapped(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, m: &MemberC
             print_err(&format!("{l}\n"));
         }
     }
+    (o, exit)
+}
+
+/// The one call of `Launcher::run` (K§10; phase 5 D35): the v1 launch and the member launch both start here, and only
+/// here starts the background check of zygo's own releases ([`zygo_launch::update_check::spawn`]), with the client
+/// checks of the user config ([`zygo_launch::update_check::client_checks`], K§6.5.4 "Check"). Its log lines go
+/// to the session log of this launch while the launch runs; a line before the session directory exists or after the
+/// launch is dropped.
+fn launch(adapter: &dyn AgentAdapter, mut opts: LaunchOpts) -> LaunchOutcome {
+    let slot: Arc<Mutex<Option<SessionDir>>> = Arc::default();
+    opts.on_session = Some(fill_slot(slot.clone(), opts.on_session.take()));
+    if let Some(c) = update_check_of(&opts.paths, &opts.env, slot.clone()) {
+        zygo_launch::update_check::spawn(c);
+    }
+    // K§6.5.5, phase 5 D52 (e): the exit line of a zygo update uses the one version compare.
+    opts.newer = Some(crate::cmd::update::newer);
+    let o = Launcher::run(adapter, opts);
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
     o
+}
+
+/// A session callback that puts the session directory in `slot`, then runs `inner` (if any) and gives its result.
+fn fill_slot(slot: Arc<Mutex<Option<SessionDir>>>, inner: Option<zygo_launch::launcher::SessionCallback>) -> zygo_launch::launcher::SessionCallback {
+    Box::new(move |sd, session, program, member, env| {
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(sd.clone());
+        match inner {
+            Some(f) => f(sd, session, program, member, env),
+            None => Ok(()),
+        }
+    })
+}
+
+/// The background check of a launch with `paths` and the launch environment `env`, or `None` when the user config
+/// does not load (the launch reports it). Under `test-hooks` a launch environment with no `ZYGO_RELEASE_BASE` starts
+/// no check, so no test reaches the release server (D35).
+fn update_check_of(paths: &Paths, env: &Env, slot: Arc<Mutex<Option<SessionDir>>>) -> Option<zygo_launch::update_check::Check> {
+    use zygo_launch::update_check::{client_checks, enabled, release_base, Check};
+    let env = |k: &str| env.get(k).map(OsStr::to_os_string);
+    #[cfg(feature = "test-hooks")]
+    env("ZYGO_RELEASE_BASE")?;
+    let cfg = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }).ok()?.config;
+    let log = move |line: &str| {
+        if let Some(sd) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            sd.append_log(line);
+        }
+    };
+    Some(Check {
+        cache_dir: paths.cache_dir.clone(),
+        release_base: release_base(&env),
+        enabled: enabled(cfg.update.check, &env),
+        clients: client_checks(&cfg),
+        log: Arc::new(log),
+    })
+}
+
+/// [`run_classified`] with no exit class.
+pub fn run_wrapped(adapter: &dyn AgentAdapter, opts: LaunchOpts, m: &MemberCtx) -> LaunchOutcome {
+    run_classified(adapter, opts, m).0
 }
 
 /// What the session callback of one wrapped launch needs (D3).
@@ -365,8 +422,8 @@ impl Callback {
 }
 
 /// The multiplexer of the state `ws` (AU62).
-fn mux_of(ws: &Workspace) -> Tmux {
-    Tmux::new(tmux_program(), ws.tmux_socket.clone())
+fn mux_of(ws: &Workspace) -> Mux {
+    mux::open(tmux_program(), ws.tmux_socket.clone())
 }
 
 /// The `snapshot.pending` check after a member write (W§7.3). The outcome and the error are ignored: the snapshot
@@ -702,6 +759,21 @@ pub(crate) fn exit_lines(
     }
 }
 
+/// The pane line (workspace slice design WS§6.1; W§8.2 step 8), with no newline, or `None` when there is none. It is
+/// the one decision "print the pane line or not"; each caller prints only what it returns. `hand` is the `hand` field
+/// of the `MemberCtx` of the launch: a hand start has no step 8 and gets no line. An agent that was not spawned
+/// (`Exit::NotStarted`) gets none. `name` is the workspace name, escaped here (C6); `session` is the tmux session.
+pub(crate) fn pane_line(kind: Agent, hand: Option<&HandJoin>, exit: Exit, name: &str, session: &str) -> Option<String> {
+    if hand.is_some() || exit == Exit::NotStarted {
+        return None;
+    }
+    Some(format!(
+        "zygo: {} ended; this pane is now a shell in workspace {} (tmux session {session}); tmux commands here go to that server",
+        verb(kind),
+        zygo_core::esc(name)
+    ))
+}
+
 /// The zygo binary that the hooks and the plugin of a member run (M5 round 3, the rule of `ws run`): `exe` is
 /// `current_exe()` then `canonicalize`, read before any update check, so a hook never names the deleted file after an
 /// install; only when that read failed, the path of `current_exe()`.
@@ -996,7 +1068,7 @@ pub(crate) fn hand_start(
         not_saved(&zygo_core::esc(&t));
         return HandStart::V1Said;
     }
-    let mux = Tmux::new(tmux, Some(sock));
+    let mux = mux::open(tmux, Some(sock));
     let Ok(answer) = mux.display(pane, "#{session_name} #{@zygo-ws}") else { return HandStart::V1 };
     let Some((session, _)) = workspace_of(&answer, &ws_var) else { return HandStart::V1 };
     if launch.server.as_deref().is_some_and(args::has_user_info) {
@@ -1049,6 +1121,49 @@ pub(crate) fn hand_start(
     }))
 }
 
+/// What the direct start (E§5.1 step 3) gives a launch that is not a pane member.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Direct {
+    /// No git repository (E AU15): a plain launch, with no line.
+    Plain,
+    /// A plain launch after this line (E§8).
+    PlainSaid(String),
+    /// A direct member of the workspace of this checkout.
+    Enlist(zygo_workspace::enlist::Found),
+    /// Print this line, exit 1, start nothing (`--name`, E§8).
+    Stop(String),
+}
+
+/// E§8: the outcome of a failed checkout lookup. Code 2 (no git repository): a plain launch with no line, or with
+/// `--name` the line `NAME_NEEDS_REPO`. Each other failure (git not found, a git call that fails or passes its bound):
+/// `zygo: this session is not in the workspace: <reason>` (escaped, C6) and a plain launch, or with `--name` the same
+/// line with `; nothing started`.
+pub(crate) fn direct_failure(e: &up::Exit, named: bool) -> Direct {
+    if e.code == 2 {
+        return if named { Direct::Stop(zygo_workspace::enlist::NAME_NEEDS_REPO.to_string()) } else { Direct::Plain };
+    }
+    let line = format!("zygo: this session is not in the workspace: {}", zygo_core::esc(&e.message));
+    if named {
+        Direct::Stop(format!("{line}; nothing started"))
+    } else {
+        Direct::PlainSaid(line)
+    }
+}
+
+/// The direct start (E§5.1 step 3, E§5.2): one `find_checkout` at `cwd` with the 5 s bound (E AU2), `git` as the
+/// program of `git worktree list` (the seam of `find_checkout_with`). A checkout gives `Enlist` with `state_seen` when a
+/// state of its workspace exists or cannot be read; a failure gives [`direct_failure`].
+pub(crate) fn direct_start(cwd: &Path, git: &OsStr, paths: &Paths, named: bool) -> Direct {
+    match up::find_checkout_with(cwd, up::GIT_BOUND, git, &paths.workspace_cache_dir()) {
+        Ok((co, _, main_root)) => {
+            let id = zygo_workspace::identity::workspace_id(&co.common_dir);
+            let state_seen = !matches!(Store::open(paths, &id).read(), Ok(None));
+            Direct::Enlist(zygo_workspace::enlist::Found { top: co.top, common_dir: co.common_dir, main_root, state_seen })
+        }
+        Err(e) => direct_failure(&e, named),
+    }
+}
+
 /// `zygo claude` and `zygo opencode` (W§8.4): the hand-start checks, then a v1 launch, the member wrapper, or the
 /// refusal (exit 1). `adapter` makes the adapter for a zygo binary path: a member gets the path by the rule of `ws run`
 /// ([`zygo_binary`], M3 A1); a v1 launch gets `current_exe()` as before. The update check of these verbs runs before
@@ -1074,19 +1189,27 @@ pub(crate) fn launch_hand(
             print_err(&format!("{NAME_NEEDS_PANE}\n"));
             1
         }
-        HandStart::V1Said if named => 1,
-        // Automatic enlistment (E AU1): a launch that is not a pane member is a direct member of the workspace of its
-        // repository; the launcher enlists it (`LaunchOpts.enlist`). Outside a repository it is a plain launch, and a
-        // `--name` there stops the launch (E§8).
+        // Automatic enlistment (E AU1, E§5.1 step 3): a launch that is not a pane member, also after a not-saved line
+        // and with `--name`, is a direct member of the workspace of its repository; the launcher enlists it at the
+        // checkout that the direct start found (`LaunchOpts.enlist_at`). Outside a repository it is a plain launch, and
+        // each other failure prints the line of E§8; with `--name` both stop the launch (E§8).
         HandStart::V1 | HandStart::V1Said => {
-            // E§8: `--name` outside a git repository stops before the launcher starts anything.
-            if named && zygo_workspace::up::find_checkout(&opts.cwd, zygo_workspace::up::GIT_BOUND, &paths.workspace_cache_dir()).is_err() {
-                print_err(&format!("{}\n", zygo_workspace::enlist::NAME_NEEDS_REPO));
-                return 1;
+            if cfg!(unix) {
+                match direct_start(&opts.cwd, OsStr::new("git"), &paths, named) {
+                    Direct::Plain => {}
+                    Direct::PlainSaid(line) => print_err(&format!("{line}\n")),
+                    Direct::Stop(line) => {
+                        print_err(&format!("{line}\n"));
+                        return 1;
+                    }
+                    Direct::Enlist(found) => {
+                        opts.enlist = true;
+                        opts.enlist_name = name;
+                        opts.enlist_at = Some(found);
+                    }
+                }
             }
-            opts.enlist = true;
-            opts.enlist_name = name;
-            Launcher::run(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts).code
+            self::launch(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts).code
         }
         HandStart::Member(m) => {
             opts.definition = m.launch.definition.clone();
@@ -1370,6 +1493,57 @@ mod tests {
             exit_lines(&MemberRecord::new("opencode".parse::<Agent>().unwrap()), &out(3, None, false, 60), Exit::Ended, None, Some("s'\n1"), None),
             [r"zygo: opencode exited 3; agent session s'\n1 is kept by the agent; to resume it: zygo opencode -- --session=$'s\'\x0a1'"]
         );
+    }
+
+    #[test]
+    fn pane_line_names_the_kind_the_workspace_and_the_session() {
+        // WS§13 item 1
+        assert_eq!(
+            pane_line("claude-code".parse::<Agent>().unwrap(), None, Exit::Ended, "app", "zygo-app").as_deref(),
+            Some("zygo: claude ended; this pane is now a shell in workspace app (tmux session zygo-app); tmux commands here go to that server")
+        );
+        assert_eq!(
+            pane_line("opencode".parse::<Agent>().unwrap(), None, Exit::Ended, "my-repo", "zygo-my-repo").as_deref(),
+            Some("zygo: opencode ended; this pane is now a shell in workspace my-repo (tmux session zygo-my-repo); tmux commands here go to that server")
+        );
+    }
+
+    #[test]
+    fn pane_line_escapes_a_control_character_in_the_name() {
+        // WS§13 item 1, WS§6.5 hostile input 5
+        assert_eq!(
+            pane_line("claude-code".parse::<Agent>().unwrap(), None, Exit::Ended, "a\nb\u{1b}[2J", "zygo-app").as_deref(),
+            Some("zygo: claude ended; this pane is now a shell in workspace a\\nb\\u{1b}[2J (tmux session zygo-app); tmux commands here go to that server")
+        );
+    }
+
+    #[test]
+    fn pane_line_is_the_same_for_each_exit_of_a_spawned_agent() {
+        // WS§13 item 2, WS-D2: a clean or failed exit, a signal exit, a resume that failed fast
+        let k = "opencode".parse::<Agent>().unwrap();
+        let ended = pane_line(k, None, Exit::Ended, "app", "zygo-app");
+        assert!(ended.is_some());
+        assert_eq!(pane_line(k, None, Exit::Resumable { failed_fast: false }, "app", "zygo-app"), ended);
+        assert_eq!(pane_line(k, None, Exit::Resumable { failed_fast: true }, "app", "zygo-app"), ended);
+    }
+
+    #[test]
+    fn pane_line_is_none_for_an_agent_that_was_not_spawned() {
+        // WS§13 item 3
+        for kind in ["claude-code", "opencode"] {
+            assert_eq!(pane_line(kind.parse::<Agent>().unwrap(), None, Exit::NotStarted, "app", "zygo-app"), None);
+        }
+    }
+
+    #[test]
+    fn pane_line_is_none_for_a_hand_start() {
+        // WS§13 item 4: a hand-started member has no step 8 (W§8.2)
+        let hand = HandJoin { own_session: None, name: None, marker: None };
+        let k = "claude-code".parse::<Agent>().unwrap();
+        assert!(pane_line(k, None, Exit::Ended, "app", "zygo-app").is_some());
+        for exit in [Exit::Ended, Exit::Resumable { failed_fast: false }, Exit::Resumable { failed_fast: true }, Exit::NotStarted] {
+            assert_eq!(pane_line(k, Some(&hand), exit, "app", "zygo-app"), None);
+        }
     }
 
     #[cfg(unix)]
@@ -1854,9 +2028,10 @@ mod tests {
     #[test] // FIX-24 D1, W§7.2: events_off comes from the arguments of the start that runs, before the AU30 filter
     fn record_start_sets_events_off_from_the_arguments_of_this_start() {
         let cases: [(Agent, &[&str], bool, &[&str]); 6] = [
-            ("opencode".parse::<Agent>().unwrap(), &["attach", "http://h"], true, &[]),
-            ("opencode".parse::<Agent>().unwrap(), &["run", "--attach", "http://h"], true, &[]),
-            ("opencode".parse::<Agent>().unwrap(), &["--pure"], true, &["--pure"]),
+            // OC-8 (V§6.3.5): OpenCode 2 events are never off; `--attach` is a Remove row (D61 aa), `--pure` is unlisted
+            ("opencode".parse::<Agent>().unwrap(), &["attach", "http://h"], false, &[]),
+            ("opencode".parse::<Agent>().unwrap(), &["run", "--attach", "http://h"], false, &[]),
+            ("opencode".parse::<Agent>().unwrap(), &["--pure"], false, &["--pure"]),
             ("opencode".parse::<Agent>().unwrap(), &["--prompt", "attach"], false, &[]),
             ("claude-code".parse::<Agent>().unwrap(), &["--bare"], true, &["--bare"]),
             ("claude-code".parse::<Agent>().unwrap(), &["attach"], false, &[]),
@@ -1875,7 +2050,7 @@ mod tests {
             let saved = r.launch.clone();
             record_start(&mut r, &saved, &start());
             assert_eq!(r.launch.events_off, args::events_off(kind, &saved.args), "ws run start of {kind:?} {a:?}");
-            let want_restart = matches!(a.first().copied(), Some("--pure") | Some("--bare"));
+            let want_restart = matches!(a.first().copied(), Some("--bare"));
             assert_eq!(r.launch.events_off, want_restart, "ws run start of {kind:?} {a:?}");
         }
     }
@@ -1946,14 +2121,14 @@ mod tests {
         let mut w = ws_with(&[(k, oc_saved(&["--model", "m"], false))]);
         hand.args = vec!["--pure".into(), "--session".into(), "ses_1".into()];
         join(&mut w, k, &hand, &Start { agent_session: None, ..start() }, Some("ses_1"), &none).unwrap();
-        assert!(w.members[k].launch.events_off, "typed --pure");
+        assert!(!w.members[k].launch.events_off, "typed --pure: OpenCode 2 events are never off (V§6.3.5)");
         assert_eq!(w.members[k].launch.args, ["--model", "m"], "the saved launch stays");
         // The reverse: a member saved with --pure, resumed by hand without it.
         let mut w = ws_with(&[(k, oc_saved(&["--pure"], true))]);
         hand.args = vec!["--session".into(), "ses_1".into()];
         join(&mut w, k, &hand, &Start { agent_session: None, ..start() }, Some("ses_1"), &none).unwrap();
         assert!(!w.members[k].launch.events_off, "no typed --pure");
-        assert_eq!(w.members[k].launch.args, ["--pure"], "the saved launch stays; a later ws run start computes true from it");
+        assert_eq!(w.members[k].launch.args, ["--pure"], "the saved launch stays");
     }
 
     /// A saved launch with every value that changes a launch (AU45, AU61).
@@ -2113,5 +2288,169 @@ mod tests {
         record_start(&mut r, &saved, &start());
         assert_eq!((r.launch.job.as_deref(), r.launch.definition.as_ref()), (Some("worker"), Some(&p)));
         assert!(r.dropped_flags.is_empty());
+    }
+
+    /// The `Paths` of a scratch home `t`.
+    fn scratch_paths(t: &Path) -> Paths {
+        Paths {
+            config_file: t.join("config.toml"),
+            cache_dir: t.join("cache"),
+            data_dir: t.join("data"),
+            sessions_dir: t.join("cache/sessions"),
+            marketplaces_dir: t.join("cache/marketplaces"),
+            plugin_store: t.join("data/plugins"),
+            approvals_file: t.join("data/approvals.toml"),
+            usage_db: t.join("data/usage.db"),
+        }
+    }
+
+    const NOT_IN: &str = "zygo: this session is not in the workspace: ";
+
+    #[cfg(unix)]
+    #[test] // E§5.1 step 3, E AU15: no repository is a plain launch with no line; a checkout is a direct member
+    fn enlist_direct_start_outside_git_is_plain_with_no_line() {
+        let t = tempfile::tempdir().unwrap();
+        let p = scratch_paths(t.path());
+        let plain = t.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        // `direct_start` runs git with the environment of the test process, which the test does not change: a scratch
+        // folder inside a checkout (a TMPDIR in a repository, or GIT_DIR set) makes no "outside git" case, so say so.
+        let above = std::process::Command::new("git").args(["rev-parse", "--show-toplevel"]).current_dir(&plain).output().unwrap();
+        assert!(!above.status.success(), "the scratch folder {} is inside a git checkout; set TMPDIR outside one", plain.display());
+        assert_eq!(direct_start(&plain, OsStr::new("git"), &p, false), Direct::Plain);
+        // E§8: with `--name`, the launch stops.
+        assert_eq!(direct_start(&plain, OsStr::new("git"), &p, true), Direct::Stop(zygo_workspace::enlist::NAME_NEEDS_REPO.to_string()));
+        // A checkout: the found checkout, and no state seen.
+        let repo = t.path().join("app");
+        std::fs::create_dir(&repo).unwrap();
+        let o = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CEILING_DIRECTORIES", t.path())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        let repo = repo.canonicalize().unwrap();
+        let Direct::Enlist(f) = direct_start(&repo, OsStr::new("git"), &p, false) else { panic!("not a direct member") };
+        assert_eq!((f.top.clone(), f.main_root.clone(), f.common_dir.clone(), f.state_seen), (repo.clone(), repo.clone(), repo.join(".git"), false));
+    }
+
+    #[cfg(unix)]
+    #[test] // E§8: git that is not found gives the line, and a plain launch
+    fn enlist_direct_start_git_not_found_gives_the_line() {
+        let t = tempfile::tempdir().unwrap();
+        let p = scratch_paths(t.path());
+        let git = t.path().join("no-such-git");
+        assert_eq!(direct_start(t.path(), git.as_os_str(), &p, false), Direct::PlainSaid(format!("{NOT_IN}git not found")));
+    }
+
+    #[cfg(unix)]
+    #[test] // E§8: a git call that fails gives the line with the reason of `find_checkout`
+    fn enlist_direct_start_git_failure_gives_the_line() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let p = scratch_paths(t.path());
+        let git = t.path().join("git");
+        std::fs::write(&git, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let Direct::PlainSaid(line) = direct_start(t.path(), git.as_os_str(), &p, false) else { panic!("no line") };
+        assert!(line.starts_with(&format!("{NOT_IN}git worktree list failed")), "{line}");
+    }
+
+    #[test] // E§8, D-e: a git call that passes 5 s gives the line (the text of `find_checkout`; no clock in the test)
+    fn enlist_direct_start_timeout_text_gives_the_line() {
+        let e = up::Exit { code: 1, message: "git worktree list timed out".into() };
+        assert_eq!(direct_failure(&e, false), Direct::PlainSaid(format!("{NOT_IN}git worktree list timed out")));
+        // A control character of the reason is escaped (C6).
+        let e = up::Exit { code: 1, message: "git worktree list failed: a\u{1b}b".into() };
+        assert_eq!(direct_failure(&e, false), Direct::PlainSaid(format!("{NOT_IN}git worktree list failed: {}", zygo_core::esc("a\u{1b}b"))));
+    }
+
+    #[test] // E§8: with `--name` each failure stops the launch, with `; nothing started`
+    fn enlist_direct_start_named_failure_stops_with_nothing_started() {
+        let e = up::Exit { code: 1, message: "git not found".into() };
+        assert_eq!(direct_failure(&e, true), Direct::Stop(format!("{NOT_IN}git not found; nothing started")));
+        let e = up::Exit { code: 2, message: "not a git repository".into() };
+        assert_eq!(direct_failure(&e, true), Direct::Stop(zygo_workspace::enlist::NAME_NEEDS_REPO.to_string()));
+        assert_eq!(direct_failure(&e, false), Direct::Plain);
+    }
+
+    /// The session callback of [`launch`] fills the slot of the update check's log, then runs the callback it wraps
+    /// once and gives back its result (D35).
+    #[test]
+    fn the_session_callback_wrapper_fills_the_slot_and_calls_the_old_one() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let t = tempfile::tempdir().unwrap();
+        let sd = SessionDir::new(t.path().join("s1"));
+        let env = Env(Vec::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let slot: Arc<Mutex<Option<SessionDir>>> = Arc::default();
+        let cb = fill_slot(
+            slot.clone(),
+            Some(Box::new(move |_, _, _, _, _| {
+                seen.fetch_add(1, Ordering::SeqCst);
+                anyhow::bail!("inner failed")
+            })),
+        );
+        let e = cb(&sd, "s1", Path::new("agent"), None, &env).unwrap_err();
+        assert_eq!(e.to_string(), "inner failed");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(slot.lock().unwrap().as_ref().map(|d| d.root.clone()), Some(sd.root.clone()));
+
+        let slot: Arc<Mutex<Option<SessionDir>>> = Arc::default();
+        fill_slot(slot.clone(), None)(&sd, "s1", Path::new("agent"), None, &env).unwrap();
+        assert!(slot.lock().unwrap().is_some());
+    }
+
+    /// UP-7, K§6.5.4 "Check": the check of a launch carries the client checks of the user config: none by default (each
+    /// fact `true`), and `client_checks` of the loaded config when a user sets `announce = true` for each client.
+    #[test]
+    fn the_update_check_of_a_launch_carries_the_client_checks_of_the_user_config() {
+        let t = tempfile::tempdir().unwrap();
+        let paths = scratch_paths(t.path());
+        let slot: Arc<Mutex<Option<SessionDir>>> = Arc::default();
+        let env = Env(vec![(OsString::from("ZYGO_RELEASE_BASE"), OsString::from("http://127.0.0.1:1"))]);
+        assert!(update_check_of(&paths, &env, slot.clone()).unwrap().clients.is_empty());
+        let text: String = Agent::ALL.iter().map(|a| format!("[update.clients.{}]\nannounce = true\n", a.spec().id)).collect();
+        std::fs::write(&paths.config_file, text).unwrap();
+        let cfg = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }).unwrap().config;
+        let c = update_check_of(&paths, &env, slot).unwrap();
+        assert!(!c.clients.is_empty());
+        assert_eq!(c.clients, zygo_launch::update_check::client_checks(&cfg));
+    }
+
+    /// Under `test-hooks` a launch with no `ZYGO_RELEASE_BASE` starts no update check (D35); with it, the check has the
+    /// fixture base, follows the opt-out, and logs only while the slot holds a session directory.
+    #[test]
+    fn the_update_check_of_a_launch_needs_a_release_base_under_test_hooks() {
+        let t = tempfile::tempdir().unwrap();
+        let paths = scratch_paths(t.path());
+        let slot: Arc<Mutex<Option<SessionDir>>> = Arc::default();
+        assert!(update_check_of(&paths, &Env(Vec::new()), slot.clone()).is_none());
+
+        let base = |extra: &[(&str, &str)]| {
+            let mut v = vec![(OsString::from("ZYGO_RELEASE_BASE"), OsString::from("http://127.0.0.1:1"))];
+            v.extend(extra.iter().map(|(k, x)| (OsString::from(k), OsString::from(x))));
+            Env(v)
+        };
+        let c = update_check_of(&paths, &base(&[]), slot.clone()).unwrap();
+        assert_eq!(c.release_base, "http://127.0.0.1:1");
+        assert_eq!(c.cache_dir, paths.cache_dir);
+        assert!(c.enabled);
+        assert!(!update_check_of(&paths, &base(&[("ZYGO_NO_UPDATE_CHECK", "1")]), slot.clone()).unwrap().enabled);
+
+        (c.log)("update check: failed: before");
+        let sd = SessionDir::new(t.path().join("s1"));
+        sd.create().unwrap();
+        assert!(!sd.log().exists());
+        *slot.lock().unwrap() = Some(sd.clone());
+        (c.log)("update check: failed: during");
+        let text = std::fs::read_to_string(sd.log()).unwrap();
+        assert!(text.contains("update check: failed: during"), "{text}");
+        assert!(!text.contains("before"), "{text}");
     }
 }

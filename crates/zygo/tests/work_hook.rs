@@ -146,3 +146,40 @@ fn binary_denies_work_verdict_inside_a_subagent() {
     o.remove("agent_type");
     assert_eq!(hook(home, &sd, Some("verdict"), v.to_string().as_bytes()), (Some(0), String::new(), String::new()));
 }
+
+#[test] // SL-12, acceptance item 26 (SL§6.7 "Lead only"): `--event status` refuses a subagent before the read of `work_units`
+fn planstatus_hook_refuses_a_subagent_and_passes_the_lead_with_work_units_on_and_off() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    let sd = session(home);
+    let mut sub = agent(fixture("PreToolUse-Bash-sub.json"), home);
+    sub["tool_name"] = json!("mcp__zygo__plan_status");
+    sub["tool_input"] = json!({"text": "x"});
+    let mut null_id = sub.clone();
+    null_id["agent_id"] = Value::Null;
+    let mut lead = sub.clone();
+    let o = lead.as_object_mut().unwrap();
+    o.remove("agent_id");
+    o.remove("agent_type");
+    let check = |what: &str| {
+        for v in [&sub, &null_id] {
+            let (code, out, err) = hook(home, &sd, Some("status"), v.to_string().as_bytes());
+            assert_eq!((code, err.as_str()), (Some(0), ""), "{what}");
+            let out: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{what}: {e}: {out:?}"));
+            assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny", "{what}");
+            assert_eq!(
+                out["hookSpecificOutput"]["permissionDecisionReason"], "plan_status is for the lead; put your status in your report",
+                "{what}"
+            );
+        }
+        assert_eq!(hook(home, &sd, Some("status"), lead.to_string().as_bytes()), (Some(0), String::new(), String::new()), "{what}");
+    };
+    check("work_units on");
+    let mut view = SessionView::load(&sd).unwrap();
+    view.work_units = false;
+    view.save(&sd).unwrap();
+    let mut ov = zygo_core::overrides::Overrides::load(&sd);
+    assert!(ov.set_toggle("work_units", false));
+    ov.save(&sd).unwrap();
+    check("work_units off");
+}

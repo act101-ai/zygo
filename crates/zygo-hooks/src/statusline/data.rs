@@ -25,9 +25,10 @@ use zygo_proxy::passthrough::CredentialType;
 use zygo_proxy::session::MODEL_NAME_MAX;
 use zygo_proxy::window::context_window;
 use zygo_usage::Store;
+use zygo_work::plan::{root_of, select, BUDGET};
 use zygo_work::repo::{hud_git, HudGit};
 
-use super::render::{display_model, HudData, Outcome};
+use super::render::{display_model, ClientUpdate, HudData, Outcome};
 use super::width::terminal_width;
 
 /// The cache file in the session directory (H§7.7).
@@ -216,6 +217,10 @@ struct GitPart {
     /// The final directory name of the worktree's top-level path.
     #[serde(skip_serializing_if = "Option::is_none")]
     worktree: Option<String>,
+    /// The canonical common git folder (`HudGit.common_dir`); the plan root is its parent when its final name is
+    /// `.git` (SL§6.6). None in a part of an older zygo and for a path that is not UTF-8.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    common_dir: Option<String>,
 }
 
 impl GitPart {
@@ -226,6 +231,7 @@ impl GitPart {
             cwd: cwd.to_string(),
             linked: g.git_dir != g.common_dir,
             worktree: g.top.file_name().map(|n| n.to_string_lossy().into_owned()),
+            common_dir: g.common_dir.to_str().map(str::to_string),
             branch: g.branch,
             ahead: g.ahead,
             behind: g.behind,
@@ -262,13 +268,15 @@ fn write_atomic(target: &Path, bytes: &[u8]) {
     }
 }
 
-/// Removes `statusline-*.tmp` and `statusline.json.*.tmp` files older than 60 s (H§7.7).
+/// Removes `statusline-*.tmp`, `statusline.json.*.tmp` and `statusline.line2-runs.*.tmp` (the SL-PS2 run count)
+/// files older than 60 s (H§7.7).
 fn sweep_tmp(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let name = e.file_name();
         let Some(name) = name.to_str() else { continue };
-        if !(name.ends_with(".tmp") && (name.starts_with("statusline-") || name.starts_with("statusline.json."))) {
+        let ours = ["statusline-", "statusline.json.", "statusline.line2-runs."].iter().any(|p| name.starts_with(p));
+        if !(name.ends_with(".tmp") && ours) {
             continue;
         }
         let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().is_ok_and(|age| age > TMP_MAX_AGE));
@@ -569,8 +577,21 @@ struct Seams {
     git_panic: bool,
     /// `ZYGO_TEST_GIT_BUDGET_MS`: the git worker's budget in place of 400 ms (a loaded test machine).
     git_budget: Option<Duration>,
+    /// `ZYGO_TEST_PLAN_DELAY_MS`: the plan read starts with an `until` moved back this long, as a read that took
+    /// this long (SL§6.6 "Bounds").
+    plan_delay: Option<Duration>,
+    /// `ZYGO_TEST_PLAN_BUDGET_MS`: the plan read's budget in place of 200 ms (a loaded test machine).
+    plan_budget: Option<Duration>,
     /// `ZYGO_TEST_HUD_DUMP`: the file that gets the parsed stdin keys and the HUD environment (P-HUD-1).
     dump: Option<PathBuf>,
+    /// `ZYGO_TEST_LINE2`: the content of line 2 (SL§6.2); with the seam set, its text takes the place of the plan
+    /// content (SL-14).
+    #[cfg(feature = "test-hooks")]
+    test_line2: Option<String>,
+    /// `ZYGO_TEST_LINE2_EVERY`: `ZYGO_TEST_LINE2` gives its text only on each n-th run in one session directory
+    /// (premise SL-PS2, SL§11; D67 a). A whole number of 2 or more; any other value, or an empty one, is ignored.
+    #[cfg(feature = "test-hooks")]
+    line2_every: Option<u64>,
 }
 
 impl Seams {
@@ -586,7 +607,11 @@ impl Seams {
             git_delay: millis("ZYGO_TEST_GIT_DELAY_MS"),
             git_panic: set("ZYGO_TEST_GIT_PANIC").is_some_and(|v| v == "1"),
             git_budget: millis("ZYGO_TEST_GIT_BUDGET_MS"),
+            plan_delay: millis("ZYGO_TEST_PLAN_DELAY_MS"),
+            plan_budget: millis("ZYGO_TEST_PLAN_BUDGET_MS"),
             dump: set("ZYGO_TEST_HUD_DUMP").map(PathBuf::from),
+            test_line2: set("ZYGO_TEST_LINE2").map(|v| v.to_string_lossy().into_owned()),
+            line2_every: number("ZYGO_TEST_LINE2_EVERY").filter(|n| *n >= 2),
         }
     }
 
@@ -594,6 +619,33 @@ impl Seams {
     fn read(_env: &dyn Fn(&str) -> Option<OsString>) -> Seams {
         Seams::default()
     }
+}
+
+/// The run count of the seam `ZYGO_TEST_LINE2_EVERY`, in the session directory: a decimal number, the hook runs
+/// that read both seams so far (premise SL-PS2).
+#[cfg(feature = "test-hooks")]
+pub const LINE2_RUNS_FILE: &str = "statusline.line2-runs";
+
+/// The line 2 content of this run from the seams `ZYGO_TEST_LINE2` and `ZYGO_TEST_LINE2_EVERY` (premise SL-PS2):
+/// the testable form of the step that `collect` takes. Each call with both seams set is one run of the count.
+#[cfg(feature = "test-hooks")]
+pub fn line2_seam(env: &dyn Fn(&str) -> Option<OsString>, session_dir: &Path) -> Option<String> {
+    let seams = Seams::read(env);
+    nth_run(seams.test_line2, seams.line2_every, session_dir)
+}
+
+/// `text` on each `every`-th run (run k, k from 1, when `k % every == 0`); `text` on each run without `every`. The
+/// count is `LINE2_RUNS_FILE` of `session_dir`, a missing or bad file counts as 0. It is a read, then a write: two
+/// overlapping runs can lose one step (a test seam; D67 a).
+#[cfg(feature = "test-hooks")]
+fn nth_run(text: Option<String>, every: Option<u64>, session_dir: &Path) -> Option<String> {
+    let text = text?;
+    let Some(every) = every else { return Some(text) };
+    let path = session_dir.join(LINE2_RUNS_FILE);
+    let count = std::fs::read_to_string(&path).ok().and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(0);
+    let k = count.saturating_add(1);
+    write_atomic(&path, k.to_string().as_bytes());
+    (k % every == 0).then_some(text)
 }
 
 /// The environment variables of H§7 that `dump` records (P-HUD-1). `TERM_PROGRAM` is read by no HUD rule since AU2
@@ -675,6 +727,21 @@ fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// The `until` of the plan read that starts at `start` (SL§6.6 "Bounds"): `start + budget`, or `work_end` when that
+/// is earlier; `None` when no time is left. The seam `delay` moves it back, to no earlier than `start`.
+fn plan_until(start: Instant, work_end: Instant, budget: Duration, delay: Option<Duration>) -> Option<Instant> {
+    if start >= work_end {
+        return None;
+    }
+    let until = work_end.min(start + budget);
+    Some(delay.map_or(until, |d| until.checked_sub(d).filter(|u| *u > start).unwrap_or(start)))
+}
+
+/// The budget of the plan read: `BUDGET` (SL§6.6 "Bounds"), or the seam `ZYGO_TEST_PLAN_BUDGET_MS` when it is set.
+fn plan_budget(seams: &Seams) -> Duration {
+    seams.plan_budget.unwrap_or(BUDGET)
+}
+
 /// A variable that is set and not empty.
 fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
     env(key).filter(|v| !v.is_empty()).map(|v| v.to_string_lossy().into_owned())
@@ -689,14 +756,27 @@ fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
 /// (a load that is not in leaves the served model), `view.json`,
 /// `ZYGO_WORK` and `ZYGO_URL` through `env`, the trimmed count from `paths.usage_db` for the session of
 /// `view.json`, the workspace phase and the run-time start from one read of `paths.workspaces_dir()` (AU25, session run time design T§2.6; never cached), and the member name and the unread count (M§9a, never cached). From the cache `statusline.json` in `session_dir`, refreshed under the lease `statusline.lock` when a
-/// part is due: the status part and the git part. The call writes the cache before it returns and nothing after.
+/// part is due: the status part and the git part. The call writes the cache before it returns and nothing after
+/// (with `test-hooks`: the SL-PS2 run count, after the cache).
 /// It never fails: a source that gives no answer drops only its own segments (H§6.8, C6).
+///
+/// The pending zygo release (K§6.5.5, never cached): `<paths.cache_dir>/update.json`, read on a worker by the work
+/// end or the trimmed cap, the earlier, when the view has a `zygo_version`, and `pending` with `newer(latest, running)`, the caller's version compare
+/// (this crate has none). The pending release of the session's client (K§6.5.5, D91, never cached): on the same
+/// worker, `<paths.cache_dir>/update-clients.json`, read only when the view's flag `announce_client_updates` is on,
+/// the client has a release source and the view has an `agent_version`; `pending` with the same compare against that
+/// version.
+///
+/// The plan of SL§6.6 (never cached): from the `common_dir` of the git part of this render, on a worker by `BUDGET`
+/// or the work end, the earlier; it starts no git process. A run with no git try starts it before the waits. The
+/// plan report of the session folder (SL§6.7, never cached) is read on this thread; its program is rule 1 of SL-D10.
 pub fn collect(
     stdin: Box<dyn Read + Send + 'static>,
     session_dir: &Path,
     paths: &Paths,
     env: &dyn Fn(&str) -> Option<OsString>,
     deadline: Instant,
+    newer: &dyn Fn(&str, &str) -> bool,
 ) -> HudData {
     let seams = Seams::read(env);
     let left = |until: Instant| until.saturating_duration_since(Instant::now());
@@ -706,6 +786,10 @@ pub fn collect(
     }
     let input = Input::of(&object);
     let now = seams.now.unwrap_or_else(unix_now);
+    // The plan report (SL§6.7 "Read"), on this thread: at most 4 KiB, no link followed, no wait. Its program is
+    // rule 1 of the plan selection (SL-D10).
+    let report = zygo_work::plan_report::load(&SessionDir::new(session_dir.to_path_buf()), now);
+    let reported = report.as_ref().and_then(|r| r.program.clone());
     let view = SessionView::load(&SessionDir::new(session_dir.to_path_buf())).ok();
     // One `workspace.json` read gives the phase and the run-time start (T§2.6, H§7.6).
     let member = view.as_ref().map(|v| super::phase::member_read(paths, v)).unwrap_or_default();
@@ -730,6 +814,20 @@ pub fn collect(
         worker("trimmed", move || trimmed(&db, &session))
     });
 
+    // Worker 4: `update.json` and, with the client flag of the view on, `update-clients.json` (K§6.5.5, D91), never
+    // cached. A FIFO or a slow file system there costs at most the trimmed cap, so it does not hold every refresh
+    // until the work end (D38).
+    let update_until = work_end.min(Instant::now() + TRIM_CAP);
+    let client = view
+        .as_ref()
+        .filter(|v| v.announce_client_updates && v.agent.spec().release_source.is_some())
+        .and_then(|v| Some((v.agent.spec(), v.agent_version.clone()?)));
+    let running = view.as_ref().and_then(|v| v.zygo_version.clone());
+    let update_rx = (running.is_some() || client.is_some()).then(|| {
+        let (cache_dir, id) = (paths.cache_dir.clone(), client.as_ref().map(|(s, _)| s.id));
+        worker("update", move || (zygo_core::update_state::read_zygo(&cache_dir), id.map(|id| zygo_core::update_state::read_client(&cache_dir, id))))
+    });
+
     // Worker 2: git. A cwd change ignores the lease (M3).
     let git_run = (git_due && (holder || !git_here)).then(|| {
         let budget = seams.git_budget.unwrap_or(GIT_BUDGET).min(left(work_end));
@@ -745,6 +843,17 @@ pub fn collect(
         });
         (rx, work_end.min(Instant::now() + budget + GIT_GRACE))
     });
+
+    // The plan (SL§6.6): no git process; the root is the parent of the `common_dir` of the git part, named `.git`.
+    let start_plan = |git: &GitPart| {
+        let root = git.common_dir.as_deref().and_then(|c| root_of(Path::new(c)))?;
+        let until = plan_until(Instant::now(), work_end, plan_budget(&seams), seams.plan_delay)?;
+        let (work, reported) = (var(env, "ZYGO_WORK"), reported.clone());
+        Some((worker("plan", move || select(&root, reported.as_deref(), work.as_deref(), until)), until))
+    };
+    // With no git try in this run, the git part of this render is the cached one of this cwd: the plan read starts
+    // now, before the waits, so a status fetch that hangs does not take its time (SL-10 review L2).
+    let early_plan = if git_run.is_none() { cache.git.as_ref().filter(|g| g.cwd == cwd_key).map(start_plan) } else { None };
 
     // Worker 1: the status fetch, by the holder of the lease only.
     let fetch = (holder && status_due).then(|| {
@@ -770,6 +879,11 @@ pub fn collect(
     let unread = view.as_ref().and_then(|v| super::mail::unread(paths, v, work_end));
 
     let trimmed_bytes = trimmed_rx.and_then(|rx| wait(&rx, trimmed_until)).flatten();
+    let read = update_rx.and_then(|rx| wait(&rx, update_until));
+    let update = read.as_ref().zip(running.as_deref()).and_then(|((z, _), r)| z.pending(r, newer).map(str::to_string));
+    let client_update = read.as_ref().and_then(|(_, c)| c.as_ref()).zip(client.as_ref()).and_then(|(c, (spec, running))| {
+        c.pending(running, newer).map(|latest| ClientUpdate { client: spec.name.into(), latest: latest.into(), pinned: spec.min_version.into() })
+    });
     // A try that fails, times out or panics is a git part with no data.
     let git_new = git_run.map(|(rx, until)| GitPart::of(now, &cwd_key, wait(&rx, until).flatten()));
     let fetched = fetch.map(|f| f.and_then(|(rx, until)| wait(&rx, until)).unwrap_or(Fetched::Offline));
@@ -798,6 +912,8 @@ pub fn collect(
     }
     // The git data of this render: the new try, else the cached part of this cwd.
     let git = git_new.clone().or_else(|| cache.git.clone().filter(|g| g.cwd == cwd_key)).unwrap_or_default();
+    let plan_run = early_plan.unwrap_or_else(|| start_plan(&git));
+    let plan = plan_run.and_then(|(rx, until)| wait(&rx, until).flatten());
     if holder {
         if git_new.is_some() {
             cache.git = git_new;
@@ -830,6 +946,13 @@ pub fn collect(
         unread,
         run_time: member.start.map(|start| now.saturating_sub(start)),
         team_host: var(env, "ZYGO_URL").and_then(|u| zygo_proxy::Url::parse(&u).ok()?.host_str().map(str::to_string)),
+        update,
+        client_update,
+        plan,
+        report,
+        now,
+        #[cfg(feature = "test-hooks")]
+        test_line2: nth_run(seams.test_line2, seams.line2_every, session_dir),
     }
 }
 
@@ -881,6 +1004,29 @@ mod tests {
         SessionView { session: "S1".into(), agent: agent(), ..Default::default() }
     }
 
+    /// SL§6.6 "Bounds", D79 o: the plan read's budget is `BUDGET`; the seam `ZYGO_TEST_PLAN_BUDGET_MS` replaces it.
+    #[test]
+    fn planhud_budget_is_the_default_or_the_seam() {
+        assert_eq!(plan_budget(&Seams::default()), BUDGET);
+        assert_eq!(plan_budget(&Seams { plan_budget: Some(GIT_BUDGET), ..Default::default() }), GIT_BUDGET);
+    }
+
+    /// SL§6.6 "Bounds", D79: the plan read gets its budget, or the time left before the work end when that is less;
+    /// with no time left there is no read. The delay seam moves the `until` back; a delay of the budget or more gives
+    /// an `until` that is past when the read starts. No clock is read after `start`.
+    #[test]
+    fn planhud_until_is_the_budget_or_the_time_left() {
+        let start = Instant::now();
+        let far = start + Duration::from_secs(3600);
+        assert_eq!(plan_until(start, far, BUDGET, None), Some(start + BUDGET));
+        let near = start + BUDGET / 2;
+        assert_eq!(plan_until(start, near, BUDGET, None), Some(near));
+        assert_eq!(plan_until(start, start, BUDGET, None), None);
+        assert_eq!(plan_until(far, start, BUDGET, None), None);
+        assert_eq!(plan_until(start, far, BUDGET, Some(BUDGET / 4)), Some(start + BUDGET - BUDGET / 4));
+        assert_eq!(plan_until(start, far, BUDGET, Some(Duration::from_millis(250))), Some(start));
+    }
+
     /// The dialect of the client with a passthrough login.
     fn dialect() -> Dialect {
         CredentialType::for_agent(agent()).expect("a login").dialect
@@ -917,6 +1063,17 @@ mod tests {
 
     fn cached(c: &Cache) -> Option<SessionStatus> {
         c.status.as_ref().map(StatusPart::to_status)
+    }
+
+    /// SL§6.2, D59 (c): `ZYGO_TEST_LINE2` is the line 2 seam; unset or empty is no line 2.
+    #[test]
+    fn twoline_seams_read_zygo_test_line2() {
+        let read = |pairs: &'static [(&'static str, &'static str)]| {
+            Seams::read(&move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v))).test_line2
+        };
+        assert_eq!(read(&[("ZYGO_TEST_LINE2", "plan x")]), Some("plan x".to_string()));
+        assert_eq!(read(&[("ZYGO_TEST_LINE2", "")]), None);
+        assert_eq!(read(&[]), None);
     }
 
     /// With a view of a client with a passthrough login, a stdin switch shows. The registry has one passthrough login

@@ -1,0 +1,15 @@
+api.anthropic.com:443 refused
+api.anthropic.com:443 refused
+raw.githubusercontent.com:443 refused
+api.anthropic.com:443 refused
+downloads.claude.ai:443 refused
+api.anthropic.com:443 refused
+downloads.claude.ai:443 refused
+api.anthropic.com:443 refused
+downloads.claude.ai:443 refused
+api.anthropic.com:443 refused
+api.anthropic.com:443 refused
+api.anthropic.com:443 refused
+api.anthropic.com:443 refused
+api.anthropic.com:443 refused
+api.anthropic.com:443 refused

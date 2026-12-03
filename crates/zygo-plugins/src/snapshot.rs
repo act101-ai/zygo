@@ -13,10 +13,11 @@ use zygo_core::client::PluginForm;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 
-use crate::approve::is_approved_in;
+use crate::approve::{is_approved_in, source_approved_in, source_url};
 use crate::embedded;
-use crate::select::{PluginId, Selection};
+use crate::select::{PluginId, Selection, NAV_PLUGINS};
 use crate::store::{self, ManifestState, StoreLock, StoreState, StoredEntry};
+use crate::style::{self, Style};
 
 pub(crate) const BUSY: &str = "store lock busy";
 const MANIFEST_INVALID: &str = "store manifest is invalid; run zygo plugins sync";
@@ -34,6 +35,8 @@ pub struct SnapshotPlugin {
     pub agents: Vec<String>,
     pub commands: Vec<String>,
     pub mcp: Vec<String>,
+    /// PS§6.5: the styles of the store entry; a forced one is listed and not written to the session.
+    pub styles: Vec<Style>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -43,6 +46,8 @@ pub struct Snapshot {
     pub lines: Vec<String>,
     /// Full text of the conditions counted as partial.
     pub details: Vec<String>,
+    /// The client value of the output style of the session (PS§6.6, PS-D10): `outputStyle` of Claude Code.
+    pub output_style: Option<String>,
 }
 
 impl Snapshot {
@@ -65,6 +70,8 @@ pub struct Delivered {
     pub plugins: Vec<DeliveredPlugin>,
     pub lines: Vec<String>,
     pub details: Vec<String>,
+    /// The choice line of NP§6.2 when the navigation choice left a plugin out; also in `lines`.
+    pub choice: Option<String>,
     pub lock: StoreLock,
 }
 
@@ -76,25 +83,72 @@ pub(crate) fn code_approved(paths: &Paths, sel: &Selection, id: &PluginId, diges
     })
 }
 
-/// The detail for a store-lock error: the I/O error kind, without paths.
-pub(crate) fn lock_failed(e: &anyhow::Error) -> String {
-    let kind = e.chain().find_map(|c| c.downcast_ref::<std::io::Error>()).map_or(std::io::ErrorKind::Other, std::io::Error::kind);
-    format!("store lock failed: {kind}")
+/// The approval state of a stored plugin (PS§6.11): the one test of "approved".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Approval {
+    /// The plugin has no code.
+    None,
+    /// Its digest is in the approvals file or pre-approved.
+    Version,
+    /// A source approval row with this source URL covers it.
+    Source(String),
+    /// It needs approval.
+    Needed,
 }
 
-/// D1. `None` = the shared store lock was not obtained before `deadline`.
-fn deliver(paths: &Paths, sel: &Selection, deadline: Instant) -> anyhow::Result<Option<Delivered>> {
-    let Some(lock) = store::lock_until(&paths.plugin_store, false, deadline)? else { return Ok(None) };
-    let state = store::state(&paths.plugin_store);
-    Ok(Some(deliver_from(paths, sel, &state, lock)))
-}
-
-/// D1 over `state`, read while `lock` (kept in the result) is held.
-pub(crate) fn deliver_from(paths: &Paths, sel: &Selection, state: &StoreState, lock: StoreLock) -> Delivered {
-    let mut d = Delivered { plugins: vec![], lines: vec![], details: vec![], lock };
-    if matches!(state.manifest, ManifestState::Invalid(_)) {
-        d.details.push(MANIFEST_INVALID.into());
+/// PS§6.11 gate rules (a) and (b): the source URL when `entry` is the default style plugin that `sel` added for the
+/// built-in `act101`, is selected by default, and has an `origin`; else `None`.
+pub fn source_approvable(sel: &Selection, entry: &StoredEntry) -> Option<String> {
+    let id = PluginId { marketplace: entry.marketplace.clone(), plugin: entry.plugin.clone() };
+    if sel.default_style.as_ref() != Some(&id) || !sel.default_on.contains(&id) {
+        return None;
     }
+    source_url(&entry.origin.as_ref()?.repo)
+}
+
+/// PS§6.11: the approval state of `entry`. No digest → `None`; a source approval row for its source URL (rule (c)) →
+/// `Source`; the digest approved or pre-approved → `Version`; else `Needed`.
+pub fn approval_of(paths: &Paths, sel: &Selection, entry: &StoredEntry) -> Approval {
+    let id = PluginId { marketplace: entry.marketplace.clone(), plugin: entry.plugin.clone() };
+    let Some(digest) = entry.digest.as_deref() else { return Approval::None };
+    if let Some(url) = source_approvable(sel, entry)
+        && source_approved_in(&paths.approvals_file, &id.marketplace, &id.plugin, &url)
+    {
+        return Approval::Source(url);
+    }
+    if code_approved(paths, sel, &id, Some(digest)) {
+        Approval::Version
+    } else {
+        Approval::Needed
+    }
+}
+
+/// PS§6.11 step 1: the selected plugins that the gate holds back for approval, in id order. Empty when the shared
+/// store lock is not obtained before `deadline`; the lock is dropped before the return.
+pub fn needs_approval(paths: &Paths, sel: &Selection, deadline: Instant) -> Vec<PluginId> {
+    let Ok(Some(lock)) = store::lock_until(&paths.plugin_store, false, deadline) else { return vec![] };
+    let state = store::state(&paths.plugin_store);
+    let out = verdicts(paths, sel, &state)
+        .into_iter()
+        .filter_map(|v| match v {
+            Verdict::NeedsApproval(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    drop(lock);
+    out
+}
+
+/// The gate result for one selected plugin.
+enum Verdict {
+    Deliver(DeliveredPlugin),
+    Detail(String),
+    NeedsApproval(PluginId),
+}
+
+/// D1 over `state`, in `sel.selected` order (id order).
+fn verdicts(paths: &Paths, sel: &Selection, state: &StoreState) -> Vec<Verdict> {
+    let mut out = vec![];
     let mut names: Vec<(String, String)> = vec![];
     for id in &sel.selected {
         let Some(p) = state.plugins.iter().find(|p| p.entry.marketplace == id.marketplace && p.entry.plugin == id.plugin) else { continue };
@@ -102,31 +156,104 @@ pub(crate) fn deliver_from(paths: &Paths, sel: &Selection, state: &StoreState, l
             continue;
         }
         if !p.intact {
-            d.details.push(format!("plugin {id}: store copy differs from its manifest; run zygo plugins sync"));
+            out.push(Verdict::Detail(format!("plugin {id}: store copy differs from its manifest; run zygo plugins sync")));
             continue;
         }
         if id.plugin == embedded::NAME {
-            d.details.push(format!("plugin {id}: name {} is reserved", embedded::NAME));
+            out.push(Verdict::Detail(format!("plugin {id}: name {} is reserved", embedded::NAME)));
             continue;
         }
         if let Some((m, _)) = names.iter().find(|(_, n)| *n == id.plugin) {
-            d.details.push(format!("plugin {id}: name already delivered from {m}"));
+            out.push(Verdict::Detail(format!("plugin {id}: name already delivered from {m}")));
             continue;
         }
-        if !code_approved(paths, sel, id, p.entry.digest.as_deref()) {
-            d.lines.push(format!("plugin {id}: code needs approval; run zygo plugins approve {id}"));
+        if approval_of(paths, sel, &p.entry) == Approval::Needed {
+            out.push(Verdict::NeedsApproval(id.clone()));
             continue;
         }
         names.push((id.marketplace.clone(), id.plugin.clone()));
-        d.plugins.push(DeliveredPlugin { id: id.clone(), entry: p.entry.clone(), dir: p.dir.clone() });
+        out.push(Verdict::Deliver(DeliveredPlugin { id: id.clone(), entry: p.entry.clone(), dir: p.dir.clone() }));
     }
+    out
+}
+
+/// The detail for a store-lock error: the I/O error kind, without paths.
+pub(crate) fn lock_failed(e: &anyhow::Error) -> String {
+    let kind = e.chain().find_map(|c| c.downcast_ref::<std::io::Error>()).map_or(std::io::ErrorKind::Other, std::io::Error::kind);
+    format!("store lock failed: {kind}")
+}
+
+/// D1. `None` = the shared store lock was not obtained before `deadline`.
+fn deliver(paths: &Paths, sel: &Selection, search_path: Option<&OsStr>, deadline: Instant) -> anyhow::Result<Option<Delivered>> {
+    let Some(lock) = store::lock_until(&paths.plugin_store, false, deadline)? else { return Ok(None) };
+    let state = store::state(&paths.plugin_store);
+    Ok(Some(deliver_from(paths, sel, &state, lock, search_path)))
+}
+
+/// D1 over `state`, read while `lock` (kept in the result) is held. `search_path` is the launch `PATH`, for the
+/// navigation choice (NP§6.1).
+pub(crate) fn deliver_from(paths: &Paths, sel: &Selection, state: &StoreState, lock: StoreLock, search_path: Option<&OsStr>) -> Delivered {
+    let mut d = Delivered { plugins: vec![], lines: vec![], details: vec![], choice: None, lock };
+    if matches!(state.manifest, ManifestState::Invalid(_)) {
+        d.details.push(MANIFEST_INVALID.into());
+    }
+    for v in verdicts(paths, sel, state) {
+        match v {
+            Verdict::Deliver(p) => d.plugins.push(p),
+            Verdict::Detail(t) => d.details.push(t),
+            Verdict::NeedsApproval(id) => d.lines.push(format!("plugin {id}: code needs approval; run zygo plugins approve {id}")),
+        }
+    }
+    choose_navigation(paths, &mut d, search_path);
     d
 }
 
+/// Why a delivered navigation plugin is not available (NP§6.1).
+enum Unavailable {
+    /// The command of its first MCP server whose command is not found.
+    Command(String),
+    /// Its `.mcp.json` cannot be read or has no server (D33).
+    NoServer,
+}
+
+/// `None` when one command of the plugin's MCP servers is found (NP-D4). `.mcp.json` is read from the store as the
+/// manifest lists it, and checked as `list` checks it.
+fn unavailable(paths: &Paths, p: &DeliveredPlugin, search_path: Option<&OsStr>) -> Option<Unavailable> {
+    let Ok(b) = store::read_verified(&paths.plugin_store, &p.entry, MCP) else { return Some(Unavailable::NoServer) };
+    let f = filter_mcp(&b, &p.dir, search_path);
+    if !f.kept.is_empty() {
+        return None;
+    }
+    Some(f.missing.into_iter().next().map_or(Unavailable::NoServer, |(_, c)| Unavailable::Command(c)))
+}
+
+/// NP§6.1, NP§6.2: when both `NAV_PLUGINS` are delivered, the first one stays if it is available, else the second one
+/// stays; the other one leaves `d.plugins`, and the choice line goes to `d.lines` (after the approval lines) and
+/// `d.choice`. With one candidate or none, delivery does not change.
+fn choose_navigation(paths: &Paths, d: &mut Delivered, search_path: Option<&OsStr>) {
+    let pos = |(m, n): (&str, &str)| d.plugins.iter().position(|p| p.id.marketplace == m && p.id.plugin == n);
+    let (Some(first), Some(second)) = (pos(NAV_PLUGINS[0]), pos(NAV_PLUGINS[1])) else { return };
+    let (a, b) = (&d.plugins[first].id, &d.plugins[second].id);
+    let (out, line) = match unavailable(paths, &d.plugins[first], search_path) {
+        None => (second, format!("plugin {b}: left out; {a} is the navigation plugin")),
+        Some(why) => {
+            let reason = match why {
+                Unavailable::Command(c) => format!("{} not found", zygo_core::esc(&c)),
+                Unavailable::NoServer => "no MCP server".to_string(),
+            };
+            (first, format!("plugin {a}: left out, {reason}; {b} is the navigation plugin"))
+        }
+    };
+    d.plugins.remove(out);
+    d.lines.push(line.clone());
+    d.choice = Some(line);
+}
+
 /// D1: the selected plugins that may be delivered, holding the shared store lock until dropped.
-/// `Err("store lock busy")` when the lock is not obtained.
-pub fn delivered_in(paths: &Paths, sel: &Selection, deadline: Instant) -> anyhow::Result<Delivered> {
-    deliver(paths, sel, deadline)?.ok_or_else(|| anyhow!(BUSY))
+/// `Err("store lock busy")` when the lock is not obtained. `search_path` is the launch `PATH`, for the navigation
+/// choice (NP§6.1).
+pub fn delivered_in(paths: &Paths, sel: &Selection, search_path: Option<&OsStr>, deadline: Instant) -> anyhow::Result<Delivered> {
+    deliver(paths, sel, search_path, deadline)?.ok_or_else(|| anyhow!(BUSY))
 }
 
 /// Skill, agent and command names of a plugin's files (default locations).
@@ -274,13 +401,16 @@ pub fn snapshot(session_dir: &Path, agent: Agent, sel: &Selection) -> anyhow::Re
     snapshot_in(&Paths::from_env(), session_dir, agent, sel, path.as_deref(), Instant::now() + crate::sync::TOTAL)
 }
 
-/// One delivered plugin into the session at `dest`: every manifest file from the store (`read_verified`), the
-/// `.mcp.json` last and without the servers whose command is missing. `Err(true)` = the store copy, `Err(false)` =
-/// the session write.
-fn write_plugin(paths: &Paths, p: &DeliveredPlugin, dest: &Path, search_path: Option<&OsStr>) -> Result<Filtered, bool> {
+/// One delivered plugin into the session at `dest`: every manifest file from the store (`read_verified`) except
+/// the files in `skip` (PS§6.5: the forced style files), the `.mcp.json` last and without the servers whose command
+/// is missing. `Err(true)` = the store copy, `Err(false)` = the session write.
+fn write_plugin(paths: &Paths, p: &DeliveredPlugin, dest: &Path, search_path: Option<&OsStr>, skip: &BTreeSet<String>) -> Result<Filtered, bool> {
     std::fs::create_dir(dest).map_err(|_| false)?;
     let mut mcp = None;
     for (rel, fe) in &p.entry.files {
+        if skip.contains(rel) {
+            continue;
+        }
         let bytes = store::read_verified(&paths.plugin_store, &p.entry, rel).map_err(|_| true)?;
         if rel == MCP {
             mcp = Some((bytes, fe.exec));
@@ -326,9 +456,10 @@ pub fn snapshot_in(
         agents,
         commands,
         mcp: vec![],
+        styles: vec![],
     });
 
-    let delivered = match deliver(paths, sel, deadline) {
+    let delivered = match deliver(paths, sel, search_path, deadline) {
         Ok(Some(d)) => d,
         // §15.5 "always in the snapshot": a busy lock or a lock I/O error leaves the embedded plugin only.
         Ok(None) => {
@@ -347,7 +478,8 @@ pub fn snapshot_in(
     let mut missing_lines = vec![];
     for p in &delivered.plugins {
         let dest = root.join(&p.id.plugin);
-        let f = match write_plugin(paths, p, &dest, search_path) {
+        let skip = style::forced_files(&paths.plugin_store, &p.entry);
+        let f = match write_plugin(paths, p, &dest, search_path, &skip) {
             Ok(f) => f,
             Err(store_side) => {
                 let _ = std::fs::remove_dir_all(&dest);
@@ -380,6 +512,7 @@ pub fn snapshot_in(
             agents,
             commands,
             mcp: f.kept,
+            styles: style::styles(&paths.plugin_store, &p.entry),
         });
     }
     snap.lines.extend(missing_lines);

@@ -1,0 +1,67 @@
+{
+  "base": {
+    "models lists zygo/lead": true,
+    "request reached the mock": true,
+    "run output, last line": "ok"
+  },
+  "v1-project": {
+    "file": "/repo/.opencode/opencode.json",
+    "file content": {
+      "$schema": "https://opencode.ai/config.json",
+      "enabled_providers": [
+        "other"
+      ]
+    },
+    "file is a source of debug config": true,
+    "models lists zygo/lead": false,
+    "request reached the mock": false,
+    "run output, last line": "Error: No model is available for session ses-1"
+  },
+  "v1-user": {
+    "file": "/home/user/.config/opencode/opencode.json",
+    "file content": {
+      "$schema": "https://opencode.ai/config.json",
+      "enabled_providers": [
+        "other"
+      ]
+    },
+    "file is a source of debug config": true,
+    "models lists zygo/lead": false,
+    "request reached the mock": false,
+    "run output, last line": "Error: No model is available for session ses-2"
+  },
+  "native-project": {
+    "file": "/repo/.opencode/opencode.json",
+    "file content": {
+      "$schema": "https://opencode.ai/config.json",
+      "policies": [
+        {
+          "action": "provider.use",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+    "file is a source of debug config": true,
+    "models lists zygo/lead": false,
+    "request reached the mock": false,
+    "run output, last line": "Error: No model is available for session ses-3"
+  },
+  "native-user": {
+    "file": "/home/user/.config/opencode/opencode.json",
+    "file content": {
+      "$schema": "https://opencode.ai/config.json",
+      "policies": [
+        {
+          "action": "provider.use",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+    "file is a source of debug config": true,
+    "models lists zygo/lead": false,
+    "request reached the mock": false,
+    "run output, last line": "Error: No model is available for session ses-4"
+  }
+}

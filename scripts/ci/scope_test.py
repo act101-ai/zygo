@@ -405,6 +405,8 @@ JUDGED_CARGO_CALLS = {
     "crates/zygo-launch/tests/stub_member.rs": "an assertion on the text of the stub-agent build message; no call",
     # Line 637: the message that says how to write an expected file again, for the crate's own test `shaping`.
     "crates/zygo-hooks/tests/shaping.rs": "a hint text that names the crate's own test target; no call",
+    # Line 2806: the message that says how to write the V2 plugin golden again, for the crate's own test `opencode`.
+    "crates/zygo-launch/tests/opencode.rs": "a hint text that names the crate's own test target; no call",
     # Line 391: `cargo test -p a --test t` in the text of a made-up work node; the test parses it and runs nothing.
     "crates/zygo-work/tests/sources.rs": "the acceptance line of a made-up work node, as test data; no call",
     # Line 549: `check_hint: Some("cargo test -p zygo-work --test collection")`, a field value that the test compares.
@@ -1147,7 +1149,7 @@ class OutsideReads(unittest.TestCase):
         # judged literal.
         bare = literal_faults(texts, self.members, self.tracked, (), ())
         for start in ("crates/zygo-launch/Cargo.toml:43:", "crates/zygo-launch/Cargo.toml:50:",
-                      "crates/zygo/src/cmd/compact.rs:125:", "crates/zygo/src/cmd/up.rs:154:",
+                      "crates/zygo/src/cmd/compact.rs:125:", "crates/zygo/src/cmd/up.rs:179:",
                       "crates/zygo-launch/tests/stub_member.rs:2:", "crates/zygo-launch/tests/serve_client.rs:32:"):
             self.assertTrue(any(m.startswith(start) for m in bare), start)
         open_list = literal_faults(texts, self.members, self.tracked, scope.OUTSIDE_READS, scope.ALONE_READS, judged={})
@@ -1198,9 +1200,9 @@ class OutsideReads(unittest.TestCase):
         self.assertEqual(unresolved, [])
         # `fn fixture(rel)` / `fn fx(rel)` / `fn help_words_changed(rel)` join `rel` to fixtures/: the scan gives the
         # arguments of the calls, not the whole of fixtures/.
-        for pair in [("zygo", "fixtures/opencode/help.txt"),
+        for pair in [("zygo", "fixtures/opencode/help/opencode.txt"),
                      ("zygo-launch", "fixtures/claude-code/live/a20-tools.json"),
-                     ("zygo-redact", "fixtures/claude-code/q6"), ("zygo-workspace", "fixtures/opencode/help.txt"),
+                     ("zygo-redact", "fixtures/claude-code/q6"), ("zygo-workspace", "fixtures/opencode/help"),
                      ("zygo-hooks", "fixtures/claude-code/live/p-n24-1-exit.json")]:
             self.assertIn(pair, reads)
         self.assertEqual(sorted(c for c, p in reads if p == "fixtures"), [])
@@ -1221,7 +1223,7 @@ class OutsideReads(unittest.TestCase):
                 self.assertTrue(any(m.startswith(c + " reads fixtures/") for m in missing), (entry, c))
         self.assertGreater(seen, 15)
         # A read of a new folder by a crate that has no entry for it is reported.
-        f = "fixtures/opencode/help.txt"
+        f = "fixtures/opencode/help/opencode.txt"
         more = reads | {("zygo-redact", f, "crates/zygo-redact/tests/t.rs")}
         self.assertEqual(uncovered(more, scope.OUTSIDE_READS, scope.ALONE_READS, self.tracked, self.members),
                          [f"zygo-redact reads {f} ({f}) in crates/zygo-redact/tests/t.rs; add it to ALONE_READS"])
@@ -1262,26 +1264,29 @@ class OutsideReads(unittest.TestCase):
     def test_test_folder_of_a_crate_changes_that_crate_and_not_its_dependents(self):
         # zygo-core: each other crate but zygo-test-edits needs it. zygo-scan is the whole-tree crate.
         self.assertGreater(len(self.dependents("zygo-core")), 10)
-        self.assertEqual(self.changed("crates/zygo-core/tests/ids.rs"), {"zygo-core", "zygo-scan"})
-        self.assertEqual(self.changed("crates/zygo-core/benches/b.rs"), {"zygo-core", "zygo-scan"})
+        # zygo-workspace reads the whole of crates/ alone (tests/mux.rs), so it is in each set of a path under crates/.
+        self.assertEqual(self.changed("crates/zygo-core/tests/ids.rs"), {"zygo-core", "zygo-workspace", "zygo-scan"})
+        self.assertEqual(self.changed("crates/zygo-core/benches/b.rs"), {"zygo-core", "zygo-workspace", "zygo-scan"})
         self.assertEqual(self.changed("crates/zygo-core/src/lib.rs"), self.dependents("zygo-core") | {"zygo-scan"})
         self.assertEqual(self.changed("crates/zygo-core/Cargo.toml"), self.dependents("zygo-core") | {"zygo-scan"})
         self.assertEqual(self.changed("crates/zygo-core/build.rs"), self.dependents("zygo-core") | {"zygo-scan"})
         # A folder that is not tests/, benches/ or examples/ propagates: src/builtin.rs takes data/ by include_str!.
         self.assertEqual(self.changed("crates/zygo-config/data/catalog.toml"),
                          self.dependents("zygo-config") | {"zygo-core", "zygo-scan"})
-        # zygo-core reads the whole of crates/ alone (client_boundary.rs), so it is in each of the next sets.
+        # zygo-core (client_boundary.rs) and zygo-workspace (tests/mux.rs) read the whole of crates/ alone, so they are
+        # in each of the next sets.
         self.assertEqual(self.changed("crates/zygo-launch/tests/stub_launch.rs"),
-                         {"zygo-launch", "zygo-core", "zygo-scan"})
+                         {"zygo-launch", "zygo-core", "zygo-workspace", "zygo-scan"})
         self.assertEqual(self.changed("crates/zygo-proxy/examples/responses_encode.rs"),
-                         {"zygo-proxy", "zygo-core", "zygo-scan"})
-        self.assertEqual(self.changed("crates/zygo/tests/cli_surface.rs"), {"zygo", "zygo-core", "zygo-scan"})
+                         {"zygo-proxy", "zygo-core", "zygo-workspace", "zygo-scan"})
+        self.assertEqual(self.changed("crates/zygo/tests/cli_surface.rs"),
+                         {"zygo", "zygo-core", "zygo-workspace", "zygo-scan"})
         # The tests of zygo-launch compile crates/zygo/tests/common and .../dead_port (`#[path]`).
         self.assertEqual(self.changed("crates/zygo/tests/common/mod.rs"),
-                         {"zygo", "zygo-launch", "zygo-core", "zygo-scan"})
+                         {"zygo", "zygo-launch", "zygo-core", "zygo-workspace", "zygo-scan"})
         # A file in tests/ that is the source of a `[[bin]]`: zygo needs zygo-launch and its tests run that binary.
         self.assertEqual(self.changed("crates/zygo-launch/tests/stub_agent/stub.rs"),
-                         {"zygo-launch", "zygo", "zygo-core", "zygo-scan"})
+                         {"zygo-launch", "zygo", "zygo-core", "zygo-workspace", "zygo-scan"})
 
     def test_test_only_outside_read_changes_its_crate_and_not_the_dependents(self):
         # Only crates/zygo-config/tests/builtin.rs reads this spec file. `premises` reads it too.
@@ -1314,17 +1319,37 @@ class OutsideReads(unittest.TestCase):
     def test_cited_crate_is_an_input_of_zygo_core_alone(self):
         # docs/conformance/*.toml cites tests of zygo-hooks, so each file of that crate is an input of zygo-core's
         # conformance test. It is no input of the dependents of zygo-core: zygo-proxy and zygo-workspace depend on
-        # zygo-core but not on zygo-hooks.
+        # zygo-core but not on zygo-hooks. zygo-workspace is in the set because it reads the whole of crates/ alone
+        # (tests/mux.rs).
         self.assertEqual(self.changed("crates/zygo-hooks/src/token.rs"),
-                         {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-scan"})
+                         {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-workspace", "zygo-scan"})
+
+    def test_module_boundary_exception_list_plans_zygo_core(self):
+        # crates/zygo-core/tests/module_boundary.rs reads docs/conformance/module-boundary-exceptions.toml (HC§6.11):
+        # a change of the list plans zygo-core (and the scan of each file), and no dependent of zygo-core.
+        list = "docs/conformance/module-boundary-exceptions.toml"
+        self.assertTrue(os.path.isfile(os.path.join(self.root, list)), list)
+        self.assertEqual(self.changed(list), {"zygo-core", "zygo-scan"})
+        # conformance_reads reads the list as it reads boundary-exceptions.toml, with no error: each `file` value is
+        # under an entry of zygo-core alone (the file, or the folder of a crate that a grade file cites).
+        reads = dict(scope.conformance_reads(self.root))
+        with open(os.path.join(self.root, list), "rb") as fh:
+            files = [e["file"] for e in tomllib.load(fh)["exception"]]
+        # 11 until D44 removed the help.rs site (FM-12), 10 until FM-13 removed cmd/mod.rs, 9 until SL-2 removed the
+        # four status line style sites, 5 until SL-7 added crates/zygo/src/cmd/statusline.rs
+        self.assertEqual(len(files), 6)
+        for f in files:
+            self.assertTrue(any(scope.under(f, p) and c == ("zygo-core",) for p, c in reads.items()), f)
 
     def test_fixture_folder_that_no_crate_reads_changes_the_scan_and_premises_only(self):
-        # A new top-level folder, a capture folder whose name starts with the name of a read folder, and the two
-        # folders that the sources name in comments only. `premises` takes the whole of fixtures/.
-        for f in ["fixtures/zzz-new/x", "fixtures/opencode-v2/result.json", "fixtures/claude-code-next/a/b.json",
-                  "fixtures/new-file.txt", "fixtures/tmux/pw15.txt", "fixtures/mail-sync/sp1.txt"]:
+        # A new top-level folder, a capture folder whose name starts with the name of a read folder, and the folder
+        # that the sources name in comments only. `premises` takes the whole of fixtures/.
+        for f in ["fixtures/zzz-new/x", "fixtures/claude-code-next/a/b.json",
+                  "fixtures/new-file.txt", "fixtures/mail-sync/sp1.txt"]:
             self.assertEqual(self.changed(f), {"zygo-scan", "premises"}, f)
-        pr = ["fixtures/opencode-v2/result.json", "scripts/premises/run-opencode-v2.sh", "docs/roadmap/x.md"]
+        # fixtures/tmux is an alone input of zygo-launch (a literal of its tests/premise.rs names it).
+        self.assertEqual(self.changed("fixtures/tmux/pw15.txt"), {"zygo-launch", "zygo-scan", "premises"})
+        pr = ["fixtures/mail-sync/sp1.txt", "scripts/premises/run-opencode.sh", "docs/roadmap/x.md"]
         self.assertEqual(self.changed(*pr), {"zygo-scan", "premises"})
 
     def test_fixture_folder_changes_the_crates_that_read_it(self):
@@ -1349,8 +1374,10 @@ class OutsideReads(unittest.TestCase):
             ("fixtures/codex/help.txt", {"zygo-proxy"},
              {"zygo-core", "zygo-config", "zygo-plugins", "zygo-redact", "zygo-usage", "zygo-work", "zygo-hooks",
               "zygo-workspace", "zygo-launch", "zygo"}),
-            ("fixtures/opencode/help.txt", {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-workspace"},
+            ("fixtures/opencode/help/opencode.txt", {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-workspace"},
              {"zygo-config", "zygo-plugins", "zygo-proxy", "zygo-redact", "zygo-usage", "zygo-work"}),
+            # A unit test in crates/zygo-launch/src reads it, so zygo (which needs zygo-launch) gets it too.
+            ("fixtures/opencode/result.json", {"zygo", "zygo-launch"}, {"zygo-config", "zygo-proxy"}),
             ("fixtures/shaping/clean/c/stdout", {"zygo-hooks", "zygo-results"},
              {"zygo-core", "zygo-config", "zygo-proxy", "zygo-redact", "zygo-work", "zygo-workspace"}),
         ]
@@ -1362,8 +1389,7 @@ class OutsideReads(unittest.TestCase):
             self.assertEqual(not_changed & got, set(), f)
         # Each tracked top-level folder of fixtures/ has a case here or in the test of the unread folders.
         tracked = {t.split("/")[1] for t in self.tracked if t.startswith("fixtures/") and t.count("/") > 1}
-        # opencode-v2: the OpenCode 2.x premise capture (P5-33); no crate reads it until P5-38.
-        self.assertEqual(tracked - folders, {"tmux", "mail-sync", "opencode-v2"})
+        self.assertEqual(tracked - folders, {"tmux", "mail-sync"})
 
     def test_conformance_reads_each_client_fixtures_folder(self):
         # zygo-core's conformance test checks fixtures/<client id> for each client of `Agent::ALL` (the `id` of each
@@ -2108,7 +2134,8 @@ class C11(unittest.TestCase):
                 ("fixtures/claude-code/help.txt",
                  {"premises", "zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-redact", "zygo-workspace",
                   "zygo-scan"}, {"zygo-config", "zygo-usage", "install"}),
-                ("fixtures/tmux/a-new-capture.txt", {"premises", "zygo-scan"}, every - {"premises", "zygo-scan"}),
+                ("fixtures/tmux/a-new-capture.txt", {"premises", "zygo-launch", "zygo-scan"},
+                 every - {"premises", "zygo-launch", "zygo-scan"}),
                 ("docs/specs/2026-11-20-workspaces-design.md", {"premises", "zygo-scan"}, {"install"}),
                 ("docs/specs/2026-11-18-zygo-design.md", {"premises", "zygo-config", "zygo-scan"}, {"install"}),
                 # A spec file that no premise script reads.
@@ -2124,15 +2151,16 @@ class C11(unittest.TestCase):
             core = {n for n in members if "zygo-core" in scope.closure(n, members)}
             self.assertGreater(len(core), 10)
             exact = [
-                # A test file of zygo-core: zygo-core alone, and no crate that needs it.
-                ("crates/zygo-core/tests/client.rs", {"zygo-core", "zygo-scan"}),
-                ("crates/zygo-core/tests/a-new-test.rs", {"zygo-core", "zygo-scan"}),
+                # A test file of zygo-core: zygo-core alone, and no crate that needs it (zygo-workspace reads the whole
+                # of crates/ alone, tests/mux.rs).
+                ("crates/zygo-core/tests/client.rs", {"zygo-core", "zygo-workspace", "zygo-scan"}),
+                ("crates/zygo-core/tests/a-new-test.rs", {"zygo-core", "zygo-workspace", "zygo-scan"}),
                 ("crates/zygo-core/src/lib.rs", core | {"zygo-scan"}),
                 ("crates/zygo-core/Cargo.toml", core | {"zygo-scan"}),
                 ("crates/zygo-core/build.rs", core | {"zygo-scan"}),
-                # zygo-core reads the whole of crates/ alone (tests/client_boundary.rs).
-                ("crates/zygo-launch/tests/stub_launch.rs", {"zygo-launch", "zygo-core", "zygo-scan"}),
-                ("crates/zygo/tests/cli_surface.rs", {"zygo", "zygo-core", "zygo-scan"}),
+                # zygo-core (tests/client_boundary.rs) and zygo-workspace (tests/mux.rs) read the whole of crates/ alone.
+                ("crates/zygo-launch/tests/stub_launch.rs", {"zygo-launch", "zygo-core", "zygo-workspace", "zygo-scan"}),
+                ("crates/zygo/tests/cli_surface.rs", {"zygo", "zygo-core", "zygo-workspace", "zygo-scan"}),
                 # Only a test of zygo-config reads this spec file: no crate that needs zygo-config runs.
                 ("docs/specs/2026-11-18-zygo-design.md", {"zygo-config", "zygo-scan", "premises"}),
             ]
@@ -2140,7 +2168,7 @@ class C11(unittest.TestCase):
                 self.assertEqual(changed(path), want, path)
             # A change of the mode only: the same units as a change of the content.
             self.assertEqual(changed("crates/zygo-core/Cargo.toml", "100755"), core | {"zygo-scan"})
-            self.assertEqual(changed("crates/zygo-core/tests/client.rs", "100755"), {"zygo-core", "zygo-scan"})
+            self.assertEqual(changed("crates/zygo-core/tests/client.rs", "100755"), {"zygo-core", "zygo-workspace", "zygo-scan"})
             # The checkout has no change: the index and the objects of the test are in the temporary folder.
             self.assertTrue(os.listdir(os.path.join(tmp, "objects")))
 

@@ -82,7 +82,7 @@ fn verb_files() -> Vec<PathBuf> {
     let text = read(&cmd.join("verbs.rs"));
     let mods: Vec<String> = handler.captures_iter(&text).map(|c| c[1].to_string()).collect();
     assert_eq!(mods.len(), zygo_core::verbs::VERB_SPECS.len(), "{mods:?}");
-    assert_eq!(mods.len(), 19, "{mods:?}");
+    assert_eq!(mods.len(), 21, "{mods:?}");
     let mut v = vec![cmd.join("verbs.rs")];
     v.extend(mods.iter().map(|m| cmd.join(format!("{m}.rs"))));
     v.push(ws_root().join("crates/zygo-launch/src/serve_client.rs"));
@@ -670,7 +670,6 @@ mod unix {
             compact_tool: true,
             mail: true,
             repo_root: Some(fx.app.display().to_string()),
-            statusline_style: "verbose".into(),
             trim_threshold_bytes: 16384,
             head_lines: 60,
             tail_lines: 20,
@@ -768,9 +767,24 @@ mod unix {
         std::fs::read_to_string(p).unwrap().replace("\"/repo", &format!("\"{}", fx.app.display())).into_bytes()
     }
 
-    /// The recorded OpenCode plugin payload `file` (`{input, output}`, as the plugin sends it).
-    fn oc(file: &str) -> Vec<u8> {
-        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks").join(file)).unwrap()
+    /// The V2 plugin payload (`opencode-plugin.js`, V§6.4.5-V§6.4.7) of the recorded event `key` of `fixtures/opencode/plugin-hooks.json`.
+    fn oc(key: &str) -> Vec<u8> {
+        let h: Value =
+            serde_json::from_slice(&std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/plugin-hooks.json")).unwrap())
+                .unwrap();
+        let f = &h[key]["first"];
+        let e = &f["event"];
+        let v = match key {
+            "tool.execute.before" => {
+                json!({"input": {"tool": e["tool"], "sessionID": e["sessionID"], "callID": e["id"], "agent": e["agent"]}, "output": {"args": e["input"]}})
+            }
+            "tool.execute.after" => {
+                json!({"input": {"tool": e["tool"], "sessionID": e["sessionID"], "callID": e["id"], "agent": e["agent"], "args": e["input"], "status": e["status"]}, "output": {"output": e["result"]["output"]["output"]}})
+            }
+            "session.context" => json!({"input": {"sessionID": f["sessionID"], "agent": f["agent"], "model": f["model"]}, "output": {}}),
+            _ => json!({"input": {"sessionID": f["sessionID"]}, "output": {}}),
+        };
+        v.to_string().into_bytes()
     }
 
     /// `PreToolUse-Bash-sub.json` as a call of MCP tool `tool` with `input` (as `work_hook.rs:52-54`).
@@ -891,21 +905,21 @@ mod unix {
         .collect()
     }
 
-    /// The `zygo hook` calls of the OpenCode plugin of a member (`opencode-plugin.js:23`, `:45-194`), with the
-    /// `session {sessionID}` call (`:86`) and the `task` branch's `pre-tool {tool_name: "Agent"}` (`:159`; review F6).
+    /// The `zygo hook` calls of the V2 OpenCode plugin of a member (`opencode-plugin.js`), with the payloads of the
+    /// recorded 2.x events, the `session {sessionID}` call and the `subagent` branch's `pre-tool {tool_name: "Agent"}`.
     fn oc_member() -> Vec<Row> {
         let s = |v: Value| v.to_string().into_bytes();
         vec![
-            ("", "hook guard --agent opencode", oc("tool.execute.before-bash.json")),
-            ("", "hook trim --agent opencode", oc("tool.execute.after-bash.json")),
-            ("", "hook work --agent opencode", oc("tool.execute.after-bash.json")),
-            ("", "hook session-start --agent opencode", oc("experimental.chat.system.transform.json")),
-            ("", "hook session-start --agent opencode --event subagent", oc("experimental.chat.system.transform.json")),
-            ("", "hook pre-compact --agent opencode", oc("experimental.session.compacting.json")),
+            ("", "hook guard --agent opencode", oc("tool.execute.before")),
+            ("", "hook trim --agent opencode", oc("tool.execute.after")),
+            ("", "hook work --agent opencode", oc("tool.execute.after")),
+            ("", "hook session-start --agent opencode", oc("session.context")),
+            ("", "hook session-start --agent opencode --event subagent", oc("session.context")),
+            ("", "hook pre-compact --agent opencode", oc("session.compaction")),
             ("", "hook workspace --agent opencode --event session", s(json!({}))),
             (" < {sessionID}", "hook workspace --agent opencode --event session", s(json!({"sessionID": OC_SID}))),
             ("", "hook workspace --agent opencode --event prompt", s(json!({"sessionID": OC_SID}))),
-            ("", "hook workspace --agent opencode --event pre-tool", s(json!({"sessionID": OC_SID, "tool_name": "bash"}))),
+            ("", "hook workspace --agent opencode --event pre-tool", s(json!({"sessionID": OC_SID, "tool_name": "shell"}))),
             (" < Agent", "hook workspace --agent opencode --event pre-tool", s(json!({"sessionID": OC_SID, "tool_name": "Agent"}))),
             ("", "hook workspace --agent opencode --event tool-end", s(json!({"sessionID": OC_SID}))),
             ("", "hook workspace --agent opencode --event stop", s(json!({"sessionID": OC_SID}))),
@@ -1352,7 +1366,7 @@ mod unix {
             rows.extend(profile_rows(fx));
             run_rows(fx, &sd, rows)
         });
-        assert_eq!(ran.len(), 22 + 19 + 2 + PROFILE_FORMS.len());
+        assert_eq!(ran.len(), 22 + 21 + 2 + PROFILE_FORMS.len());
         // WD-15 review F4: `/zygo:workspace approve` ran no definition read (`run_as`: no tripwire line) and replied
         // with the shell command.
         for p in ["/zygo:workspace approve", "/zygo:workspace approve --yes"] {
@@ -1428,6 +1442,7 @@ mod unix {
             "result_view" | "result_tree" => json!({"id": id}),
             "result_search" => json!({"id": id, "pattern": "beta"}),
             "mail_send" => json!({"to": KEY, "subject": "s", "body": "b"}),
+            "plan_status" => json!({"text": "review round 1 of SL-12"}),
             _ => json!({}),
         }
     }
@@ -1476,6 +1491,7 @@ mod unix {
                         "result_view" => assert_eq!((text.as_str(), is_error), (RESULT.trim_end(), false), "{t}"),
                         "result_search" | "result_tree" => assert!(!is_error && !text.is_empty(), "{t}: {text}"),
                         "mail_send" => assert!(!is_error && text.contains("\"sent\":[{"), "{t}: {text}"),
+                        "plan_status" => assert_eq!((text.as_str(), is_error), ("noted", false), "{t}"),
                         // `zygo down -- <name>` ran in a child and reached its tmux check (`zygo-workspace/src/down.rs:377`):
                         // `bin/tmux` fails every call, so nothing stops.
                         "workspace_down" => assert!(is_error && text.starts_with("zygo: cannot read the tmux version: "), "{t}: {text}"),
@@ -1487,7 +1503,7 @@ mod unix {
             out
         });
         assert_eq!(ran.len(), 6);
-        assert_eq!(ran[0].1, "compact,result_view,result_search,result_tree,work_begin,work_verdict");
+        assert_eq!(ran[0].1, "compact,result_view,result_search,result_tree,work_begin,work_verdict,plan_status");
         for i in [2, 4] {
             for t in ["mail_send", "mail_read", "mail_list", "workspace_down"] {
                 assert!(ran[i].1.split(',').any(|n| n == t), "{}: {}", ran[i].0, ran[i].1);

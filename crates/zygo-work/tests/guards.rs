@@ -748,6 +748,19 @@ fn nav_navigated_path_or_parent_dir_passes() {
     assert_eq!(out(&ctx(&e, &lv), &read(json!("src/big.rs"), &e)), None);
 }
 
+/// NP-1 (navigation plugin choice design NP§6.3, base-spec §20 item 19a; NP§13 item 6): in an act101 session the
+/// guard denies a whole read of a large source file, and an act101 `skeleton` call on the file permits it.
+#[test]
+fn np_nav_guard_with_an_act101_view_denies_then_permits_after_skeleton() {
+    let e = nav_env();
+    SessionView { navigation_plugin: Some("act101".into()), ..view(true, true) }.save(&e.sd).unwrap();
+    let lv = at("navigation", "enforce");
+    let big = source(&e, "src/big.rs", 500);
+    assert_eq!(out(&ctx(&e, &lv), &read(json!(big), &e)), Some(deny(&nav_text(&big))));
+    work(&ctx(&e, &lv), &post(ZC, "mcp__plugin_act101_act101__skeleton", json!({"file": "src/big.rs"}), &e.repo));
+    assert_eq!(out(&ctx(&e, &lv), &read(json!(big), &e)), None);
+}
+
 #[test] // kills: lines before the unit's begin counted
 fn nav_history_is_the_open_unit_or_the_session() {
     let e = nav_env();
