@@ -43,6 +43,8 @@ fn env_with(results: bool, threshold: u64, head: u32, tail: u32) -> Env {
     }
     .save(&dir)
     .unwrap();
+    // Lead quick-edit design L§6.12: the session is in an execute run, so the lead edit limit applies.
+    zygo_work::lead_edit::start_run(&dir.root, "execute-work").unwrap();
     Env { _t: t, dir }
 }
 fn env(results: bool) -> Env {
@@ -80,7 +82,8 @@ fn parse(b: &[u8]) -> anyhow::Result<HookInput> {
 }
 const DENY: &str = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: the lead does not edit files. Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#;
 fn guard(b: &[u8]) -> (String, i32) {
-    guarded(&|b| role_guard::guard_in(&parse(b)?, None), b)
+    let e = env(true);
+    guarded(&|b| role_guard::guard_in(&parse(b)?, Some(&e.dir)), b)
 }
 fn deny_json() -> Value {
     serde_json::from_str(DENY).unwrap()
@@ -315,7 +318,8 @@ fn trim_writes_only_results_dir_when_units_off() {
     let e = env(true);
     Overrides { work_units: Some(false), ..Default::default() }.save(&e.dir).unwrap();
     run_trim(&bash(&lines(5000)), &e).unwrap();
-    assert_eq!(dir_names(&e.dir.root), ["overrides.json", "results", "view.json"]);
+    // `execute-run.json` is the run record of the fixture (`env_with`, L§6.12); trim adds only `results`.
+    assert_eq!(dir_names(&e.dir.root), ["execute-run.json", "overrides.json", "results", "view.json"]);
     assert_eq!(dir_names(&e.dir.results()).len(), 2); // <id> and <id>.json
 }
 #[test]
@@ -788,10 +792,11 @@ fn lead_log_written_with_work_units_off() {
     assert_eq!((l[0]["t"].as_str(), l[0]["guard"].as_str(), l[0]["level"].as_str()), (Some("guard"), Some("lead"), Some("enforce")));
 }
 #[test]
-fn lead_log_no_session_dir_denies_and_writes_nothing() {
-    // (reg) kills: a missing session dir turned into an error or a lost refusal
+fn lead_log_no_session_dir_permits_and_writes_nothing() {
+    // (reg) kills: a missing session dir turned into an error. With no session dir there is no execute run, so the
+    // edit passes (L§6.12).
     let t = tempfile::tempdir().unwrap();
     let o = role_guard::guard_in(&parse(&bytes(&fixture("PreToolUse-Edit-main"))).unwrap(), None).unwrap().to_stdout();
-    assert_eq!(serde_json::from_str::<Value>(&o).unwrap(), deny_json());
+    assert_eq!(o, "");
     assert_eq!(std::fs::read_dir(t.path()).unwrap().count(), 0);
 }

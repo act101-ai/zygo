@@ -15,7 +15,12 @@ use zygo_hooks::role_guard;
 use zygo_work::lead_edit::{self, Base};
 
 const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
-const TAIL: &str = "Delegate this change to the zygo-code subagent with the files, the change and how to check it.";
+/// The delegation sentence of T0 (L§6.6).
+const DELEGATE: &str = "Delegate this change to the zygo-code subagent with the files, the change and how to check it.";
+/// The last sentence of T1, T2 and T3 (L§6.12).
+const TAIL: &str = "Delegate this change to the zygo-code subagent with the files, the change and how to check it, or ask the operator to reset the count with /zygo:lead-edit reset.";
+/// The count sentence of T1 and T2 (L§6.12).
+const COUNT: &str = "The count includes the change in the checkout that is not committed yet, so even a small change goes to zygo-code.";
 
 fn far() -> Instant {
     Instant::now() + Duration::from_secs(3600)
@@ -63,8 +68,15 @@ fn view(lines: u32, files: u32) -> SessionView {
     }
 }
 
-/// A session directory `<parent>/<name>` that holds `view`.
+/// A session directory `<parent>/<name>` that holds `view`, in an execute run (L§6.12): the limit applies.
 fn session(parent: &Path, name: &str, view: &SessionView) -> SessionDir {
+    let dir = idle_session(parent, name, view);
+    lead_edit::start_run(&dir.root, "act101:execute-work").unwrap();
+    dir
+}
+
+/// A session directory `<parent>/<name>` that holds `view`, in no execute run (L§6.12).
+fn idle_session(parent: &Path, name: &str, view: &SessionView) -> SessionDir {
     let dir = SessionDir::new(parent.join(name));
     dir.create().unwrap();
     view.save(&dir).unwrap();
@@ -135,17 +147,24 @@ fn deny(reason: &str) -> String {
 }
 
 fn t0() -> String {
-    deny(&format!("zygo: the lead does not edit files. {TAIL}"))
+    deny(&format!("zygo: the lead does not edit files. {DELEGATE}"))
 }
 
 fn t1(lines: u64, limit: u32) -> String {
     deny(&format!(
-        "zygo: this edit is above the lead edit limit: the change that is not committed would be {lines} changed lines (limit {limit}). {TAIL}"
+        "zygo: this edit is above the lead edit limit: the change that is not committed would be {lines} changed lines (limit {limit}). {COUNT} {TAIL}"
     ))
 }
 
 fn t2(files: u64, limit: u32) -> String {
-    deny(&format!("zygo: this edit is above the lead edit limit: the change that is not committed would be in {files} files (limit {limit}). {TAIL}"))
+    deny(&format!(
+        "zygo: this edit is above the lead edit limit: the change that is not committed would be in {files} files (limit {limit}). {COUNT} {TAIL}"
+    ))
+}
+
+/// The refusal of zygo's own data outside an execute run (L§6.12): a reset cannot help, so the text names none.
+fn own_outside() -> String {
+    deny(&format!("zygo: this edit is refused: the file is zygo's own data. {DELEGATE}"))
 }
 
 fn t3(reason: &str) -> String {
@@ -164,18 +183,18 @@ fn refusal_texts_are_the_bytes_of_the_spec() {
     let fx = fx();
     assert_eq!(
         out(&fx, &write(&fx.w.join("new.txt"), &body(41))),
-        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: this edit is above the lead edit limit: the change that is not committed would be 41 changed lines (limit 40). Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: this edit is above the lead edit limit: the change that is not committed would be 41 changed lines (limit 40). The count includes the change in the checkout that is not committed yet, so even a small change goes to zygo-code. Delegate this change to the zygo-code subagent with the files, the change and how to check it, or ask the operator to reset the count with /zygo:lead-edit reset."}}"#
     );
     for i in 0..5 {
         fs::write(fx.w.join(format!("n{i}")), "x\n").unwrap();
     }
     assert_eq!(
         out(&fx, &write(&fx.w.join("new.txt"), "x\n")),
-        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: this edit is above the lead edit limit: the change that is not committed would be in 6 files (limit 5). Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: this edit is above the lead edit limit: the change that is not committed would be in 6 files (limit 5). The count includes the change in the checkout that is not committed yet, so even a small change goes to zygo-code. Delegate this change to the zygo-code subagent with the files, the change and how to check it, or ask the operator to reset the count with /zygo:lead-edit reset."}}"#
     );
     assert_eq!(
         out(&fx, &write(&fx.w.join("ignored.txt"), "x\n")),
-        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: the lead edit limit cannot be measured (git ignores the file). Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: the lead edit limit cannot be measured (git ignores the file). Delegate this change to the zygo-code subagent with the files, the change and how to check it, or ask the operator to reset the count with /zygo:lead-edit reset."}}"#
     );
 }
 
@@ -399,12 +418,13 @@ fn no_view_refuses_with_todays_text() {
     let fx = fx();
     let small = write(&fx.w.join("new.txt"), "x\n");
     let outside = write(&fx.out.join("note.md"), "x\n");
-    // No session directory.
-    assert_eq!(out_in(None, &small), t0());
-    assert_eq!(out_in(None, &outside), t0());
-    // A session directory with no `view.json`.
+    // No session directory: no execute run, so the call passes (L§6.12).
+    assert_eq!(out_in(None, &small), "");
+    assert_eq!(out_in(None, &outside), "");
+    // A session directory in an execute run with no `view.json`.
     let bare = SessionDir::new(fx.t.path().join("bare"));
     bare.create().unwrap();
+    lead_edit::start_run(&bare.root, "execute-work").unwrap();
     assert_eq!(out_in(Some(&bare), &small), t0());
     assert_eq!(out_in(Some(&bare), &outside), t0());
     assert_eq!(log_lines(&bare, "main").len(), 2);
@@ -686,7 +706,7 @@ fn text_file_with_no_line_count_is_a_refusal() {
     fs::write(fx.w.join("notes.txt"), body(500)).unwrap();
     assert_eq!(
         out(&fx, &write(&fx.w.join("new.md"), "x\n")),
-        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: the lead edit limit cannot be measured (git gives no line count for a text file). Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: the lead edit limit cannot be measured (git gives no line count for a text file). Delegate this change to the zygo-code subagent with the files, the change and how to check it, or ask the operator to reset the count with /zygo:lead-edit reset."}}"#
     );
     assert_eq!(out(&fx, &edit(&fx.w.join("notes.txt"), "line 4\n", "LINE 4\n", false)), t3("git gives no line count for a text file"));
 }
@@ -958,4 +978,285 @@ PATH="$ZYGO_TEST_REAL_PATH" exec git "$@"
         .unwrap();
     let (so, se) = (String::from_utf8_lossy(&got.stdout), String::from_utf8_lossy(&got.stderr));
     assert!(got.status.success() && so.contains("1 passed"), "stdout:\n{so}\nstderr:\n{se}");
+}
+
+// ---- L§6.12: the limit applies only during an execute run; the count resets at compact and clear ----
+
+fn input_of(v: &Value) -> HookInput {
+    HookInput::parse("claude-code".parse::<Agent>().unwrap(), &serde_json::to_vec(v).unwrap()).unwrap()
+}
+
+/// A Claude Code `Skill` call of the main loop.
+fn skill(cwd: &Path, name: &str) -> Value {
+    call("Skill", cwd, json!({"skill": name, "args": "docs/work/x/graph.md"}))
+}
+
+fn in_run(dir: &SessionDir) -> bool {
+    lead_edit::in_run(&dir.root)
+}
+
+#[test]
+fn outside_an_execute_run_each_lead_edit_is_permitted() {
+    let fx = fx();
+    let idle = idle_session(fx.t.path(), "idle", &view(40, 5));
+    assert!(!in_run(&idle));
+    // Above the line limit, above the file limit, a file git ignores, a file outside a repository.
+    assert_eq!(out_in(Some(&idle), &write(&fx.w.join("new.txt"), &body(307))), "");
+    files(&fx.w, "n", 6);
+    assert_eq!(out_in(Some(&idle), &write(&fx.w.join("new.txt"), "x\n")), "");
+    assert_eq!(out_in(Some(&idle), &write(&fx.w.join("ignored.txt"), "x\n")), "");
+    assert_eq!(out_in(Some(&idle), &write(&fx.out.join("note.md"), "x\n")), "");
+    // A limit of 0 (T0) refuses nothing outside a run.
+    let zero = idle_session(fx.t.path(), "zero", &view(0, 0));
+    assert_eq!(out_in(Some(&zero), &write(&fx.w.join("new.txt"), &body(41))), "");
+    assert!(log_lines(&idle, "main").is_empty() && log_lines(&zero, "main").is_empty());
+    // zygo's own data stays refused (L§6.4 step 3b), with a guard line and a text with no reset.
+    let own = own_outside();
+    assert_eq!(out_in(Some(&idle), &write(&idle.view_json(), "{}")), own);
+    assert_eq!(out_in(Some(&zero), &write(&zero.root.join("overrides.json"), "{}")), own);
+    assert_eq!(out_roots(&idle, &write(&fx.out.join("config.toml"), "x\n"), std::slice::from_ref(&fx.out)), own);
+    assert_eq!(log_lines(&idle, "main").len(), 2);
+    // The same session in a run: today's refusals.
+    lead_edit::start_run(&idle.root, "execute-work").unwrap();
+    assert_eq!(out_in(Some(&idle), &write(&fx.w.join("new.txt"), "x\n")), t2(7, 5));
+}
+
+#[cfg(unix)]
+#[test]
+fn outside_an_execute_run_only_zygos_own_data_is_refused() {
+    // L§6.12: a target that steps 2 to 3a cannot check passes outside a run, unless its path resolves into zygo's own
+    // data.
+    use std::os::unix::fs::symlink;
+    let fx = fx();
+    let idle = idle_session(fx.t.path(), "idle", &view(40, 5));
+    let pass = |v: &Value| assert_eq!(out_in(Some(&idle), v), "", "{v}");
+    // A link to a repository file (CLAUDE.md -> AGENTS.md), and a link to a file outside a repository.
+    fs::write(fx.w.join("AGENTS.md"), "x\n").unwrap();
+    symlink("AGENTS.md", fx.w.join("CLAUDE.md")).unwrap();
+    pass(&write(&fx.w.join("CLAUDE.md"), "y\n"));
+    pass(&edit(&fx.w.join("CLAUDE.md"), "x", "y", false));
+    symlink(fx.out.join("note.md"), fx.out.join("note-link")).unwrap();
+    pass(&write(&fx.out.join("note-link"), "y\n"));
+    // A `..` component inside the repository, through a folder that exists and through one that does not.
+    fs::create_dir(fx.w.join("sub")).unwrap();
+    pass(&write(&fx.w.join("sub").join("..").join("new.txt"), &body(41)));
+    pass(&write(&fx.w.join("none").join("..").join("new.txt"), "x\n"));
+    // A `..` out of the session directory into the repository.
+    pass(&write(&idle.root.join("..").join("w").join("new.txt"), "x\n"));
+    // A folder of the path that is a link to nothing outside zygo's data.
+    symlink(fx.t.path().join("nowhere"), fx.w.join("dangling")).unwrap();
+    pass(&write(&fx.w.join("dangling").join("x.txt"), "x\n"));
+    // An input that is not complete: no path, a relative path with no `cwd`, white space at an end, a final separator.
+    pass(&call("Write", &fx.w, json!({"content": "x"})));
+    let mut relative = call("Write", &fx.w, json!({"file_path": "new.txt", "content": "x"}));
+    relative.as_object_mut().unwrap().remove("cwd");
+    pass(&relative);
+    pass(&call("Write", &fx.w, json!({"file_path": format!("{} ", text(&fx.w.join("new.txt"))), "content": "x"})));
+    pass(&call("Write", &fx.w, json!({"file_path": format!("{}/", text(&fx.w.join("sub"))), "content": "x"})));
+    assert!(log_lines(&idle, "main").is_empty());
+    // Each such path that resolves into the session directory is refused with the own-data text.
+    let own = own_outside();
+    let refuse = |v: &Value| assert_eq!(out_in(Some(&idle), v), own, "{v}");
+    symlink(idle.view_json(), fx.out.join("view-link")).unwrap();
+    refuse(&write(&fx.out.join("view-link"), "{}"));
+    // A link to a file that does not exist yet, and a chain of two links.
+    symlink(idle.root.join("new.json"), fx.out.join("new-link")).unwrap();
+    refuse(&write(&fx.out.join("new-link"), "{}"));
+    symlink(fx.out.join("view-link"), fx.w.join("chain")).unwrap();
+    refuse(&write(&fx.w.join("chain"), "{}"));
+    // A `..` path into the session directory.
+    refuse(&write(&fx.out.join("..").join("idle").join("view.json"), "{}"));
+    refuse(&write(&fx.w.join("none").join("..").join("..").join("idle").join("overrides.json"), "{}"));
+    // A folder link to a folder of the session directory that does not exist yet.
+    symlink(idle.root.join("newdir"), fx.out.join("dir-link")).unwrap();
+    refuse(&write(&fx.out.join("dir-link").join("x.json"), "{}"));
+    // An input that is not complete, whose path is in the session directory.
+    refuse(&call("Write", &fx.w, json!({"file_path": format!("{} ", text(&idle.view_json())), "content": "x"})));
+    assert_eq!(log_lines(&idle, "main").len(), 7);
+    // A loop of links resolves to nothing: it passes.
+    symlink(fx.out.join("loop-b"), fx.out.join("loop-a")).unwrap();
+    symlink(fx.out.join("loop-a"), fx.out.join("loop-b")).unwrap();
+    pass(&write(&fx.out.join("loop-a"), "x\n"));
+}
+
+#[test]
+fn record_that_cannot_be_read_is_no_run() {
+    let fx = fx();
+    let idle = idle_session(fx.t.path(), "idle", &view(40, 5));
+    let big = write(&fx.w.join("new.txt"), &body(41));
+    let file = idle.root.join(lead_edit::RUN_FILE);
+    fs::write(&file, b"not json").unwrap();
+    assert!(!in_run(&idle));
+    assert_eq!(out_in(Some(&idle), &big), "");
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    assert!(!in_run(&idle));
+    assert_eq!(out_in(Some(&idle), &big), "");
+}
+
+#[test]
+fn skill_call_of_the_main_loop_starts_a_run() {
+    let fx = fx();
+    let big = write(&fx.w.join("new.txt"), &body(41));
+    for name in ["execute-work", "act101:execute-work", "my-plugin:execute-work"] {
+        let dir = idle_session(fx.t.path(), &format!("s-{}", name.replace(':', "-")), &view(40, 5));
+        assert_eq!(out_in(Some(&dir), &big), "", "{name}");
+        assert_eq!(out_in(Some(&dir), &skill(&fx.w, name)), "", "{name}");
+        assert!(in_run(&dir), "{name}");
+        assert_eq!(out_in(Some(&dir), &big), t1(41, 40), "{name}");
+    }
+    // Another skill, a name that only contains the word, and a subagent's call start no run.
+    let dir = idle_session(fx.t.path(), "other", &view(40, 5));
+    for name in ["act101:plan-work", "my-execute-work", "execute-work-2", "act101:execute-work:x"] {
+        assert_eq!(out_in(Some(&dir), &skill(&fx.w, name)), "", "{name}");
+    }
+    let mut sub = skill(&fx.w, "act101:execute-work");
+    sub["agent_id"] = json!("a590dc80aeb0c1e6b");
+    assert_eq!(out_in(Some(&dir), &sub), "");
+    assert!(!in_run(&dir));
+    assert!(log_lines(&dir, "main").is_empty());
+}
+
+#[test]
+fn typed_execute_work_prompt_starts_a_run() {
+    let fx = fx();
+    let paths = zygo_core::paths::Paths::from_env();
+    let prompt = |dir: &SessionDir, text: &str, sub: bool| {
+        let mut v = json!({
+            "session_id": "00000000-0000-4000-8000-000000000001",
+            "cwd": text_of(&fx.w),
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": text
+        });
+        if sub {
+            v["agent_id"] = json!("a590dc80aeb0c1e6b");
+        }
+        let root = dir.root.clone();
+        let env = move |k: &str| (k == "ZYGO_SESSION_DIR").then(|| root.clone().into_os_string());
+        zygo_hooks::prompt::run_in_env(&input_of(&v), None, Duration::from_secs(4), &paths, &env).unwrap().to_stdout()
+    };
+    for (i, text) in ["/execute-work", "/act101:execute-work docs/work/x/graph.md", "/act101:execute-work\nresume"].into_iter().enumerate() {
+        let dir = idle_session(fx.t.path(), &format!("p{i}"), &view(40, 5));
+        assert_eq!(prompt(&dir, text, false), "", "{text}");
+        assert!(in_run(&dir), "{text}");
+    }
+    let dir = idle_session(fx.t.path(), "none", &view(40, 5));
+    for text in ["/act101:plan-work", "please /execute-work", "/execute-work-2", "execute-work", "/zygo:lead-edit reset"] {
+        let _ = prompt(&dir, text, false);
+        assert!(!in_run(&dir), "{text}");
+    }
+    assert_eq!(prompt(&dir, "/execute-work", true), "");
+    assert!(!in_run(&dir));
+}
+
+/// H1 D4, L§6.12: only an execute-work prompt of the main loop asks for `ZYGO_SESSION_DIR`; any other prompt reads
+/// no session view.
+#[test]
+fn other_prompt_does_not_read_the_session_dir() {
+    let fx = fx();
+    let paths = zygo_core::paths::Paths::from_env();
+    let asked = |text: &str, sub: bool| {
+        let mut v = json!({
+            "session_id": "00000000-0000-4000-8000-000000000001",
+            "cwd": text_of(&fx.w),
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": text
+        });
+        if sub {
+            v["agent_id"] = json!("a590dc80aeb0c1e6b");
+        }
+        let asked = std::sync::Mutex::new(Vec::new());
+        let env = |k: &str| {
+            asked.lock().unwrap().push(k.to_string());
+            None
+        };
+        zygo_hooks::prompt::run_in_env(&input_of(&v), None, Duration::from_secs(4), &paths, &env).unwrap();
+        asked.into_inner().unwrap()
+    };
+    for text in ["hello", "/act101:plan-work", "please /execute-work", "/zygo:status"] {
+        assert!(!asked(text, false).contains(&"ZYGO_SESSION_DIR".to_string()), "{text}");
+    }
+    assert!(!asked("/execute-work", true).contains(&"ZYGO_SESSION_DIR".to_string()));
+    assert!(asked("/execute-work", false).contains(&"ZYGO_SESSION_DIR".to_string()));
+}
+
+fn text_of(p: &Path) -> String {
+    p.to_str().unwrap().to_string()
+}
+
+/// A Claude Code `SessionStart` input of the main loop (`sub` false) or of a subagent.
+fn start(cwd: &Path, source: &str, sub: bool) -> Value {
+    let mut v = json!({
+        "session_id": "00000000-0000-4000-8000-000000000001",
+        "cwd": text_of(cwd),
+        "hook_event_name": "SessionStart",
+        "source": source
+    });
+    if sub {
+        v["agent_id"] = json!("a590dc80aeb0c1e6b");
+        v["agent_type"] = json!("claude");
+    }
+    v
+}
+
+fn start_out(dir: &SessionDir, v: &Value) -> String {
+    zygo_hooks::session_start::run_in(&input_of(v), dir).unwrap().to_stdout()
+}
+
+#[test]
+fn clear_ends_the_run_and_compact_keeps_it() {
+    let fx = fx();
+    assert!(in_run(&fx.dir));
+    let _ = start_out(&fx.dir, &start(&fx.w, "compact", false));
+    assert!(in_run(&fx.dir));
+    let _ = start_out(&fx.dir, &start(&fx.w, "clear", true));
+    assert!(in_run(&fx.dir), "a subagent's start does not end the run");
+    let _ = start_out(&fx.dir, &start(&fx.w, "startup", false));
+    let _ = start_out(&fx.dir, &start(&fx.w, "resume", false));
+    assert!(in_run(&fx.dir));
+    let _ = start_out(&fx.dir, &start(&fx.w, "clear", false));
+    assert!(!in_run(&fx.dir));
+    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &body(41))), "");
+    // A clear with no run is no error.
+    let _ = start_out(&fx.dir, &start(&fx.w, "clear", false));
+}
+
+#[test]
+fn compact_and_clear_reset_the_count() {
+    for source in ["compact", "clear"] {
+        let fx = fx();
+        files(&fx.w, "n", 6);
+        let top = zygo_core::paths::canonical(&fx.w).unwrap();
+        let want = start_out(&fx.dir, &start(&fx.w, "startup", false));
+        assert_eq!(lead_edit::read_base(&fx.dir.root, &top), None, "startup does not reset");
+        assert_eq!(start_out(&fx.dir, &start(&fx.w, source, false)), want, "{source}: the output does not change");
+        assert_eq!(lead_edit::read_base(&fx.dir.root, &top), Some(Base { head: head(&fx.w), lines: 60, files: 6 }), "{source}");
+        // In a run (a clear ended it: start one), the reset files are not counted.
+        lead_edit::start_run(&fx.dir.root, "execute-work").unwrap();
+        assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &body(40))), "", "{source}");
+        // A subagent's start does not reset.
+        files(&fx.w, "m", 2);
+        let _ = start_out(&fx.dir, &start(&fx.w, source, true));
+        assert_eq!(lead_edit::read_base(&fx.dir.root, &top).map(|b| b.files), Some(6), "{source}");
+    }
+}
+
+#[test]
+fn reset_at_start_fails_silently_and_needs_quick_edit() {
+    let fx = fx();
+    files(&fx.w, "n", 6);
+    let top = zygo_core::paths::canonical(&fx.w).unwrap();
+    // Quick edit off: no reset.
+    let off = session(fx.t.path(), "off", &view(0, 0));
+    let _ = start_out(&off, &start(&fx.w, "compact", false));
+    assert_eq!(lead_edit::read_base(&off.root, &top), None);
+    // No repository, a missing directory, a relative cwd: the output is that of a start with no reset.
+    let want = start_out(&fx.dir, &start(&fx.w, "startup", false));
+    for cwd in [fx.out.clone(), fx.t.path().join("gone"), PathBuf::from("relative")] {
+        assert_eq!(start_out(&fx.dir, &start(&cwd, "compact", false)), want, "{cwd:?}");
+    }
+    // A write that fails (a directory at the base file) changes nothing in the output.
+    fs::create_dir(fx.dir.root.join(lead_edit::BASE_FILE)).unwrap();
+    assert_eq!(start_out(&fx.dir, &start(&fx.w, "compact", false)), want);
+    assert!(fx.dir.root.join(lead_edit::BASE_FILE).is_dir());
 }

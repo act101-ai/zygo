@@ -657,7 +657,7 @@ if [ -z "$ONLY" ]; then
 
   # ---- session b: line 2 by ZYGO_TEST_LINE2, 200 columns, no turn ----
   B_WHY="" TWO='{"rows":0,"logo_col":-1,"refl_col":-1}'
-  hud_start b 200 "$HUD/zygo.toml" "$HUD/dump-b.json" ZYGO_TEST_LINE2=hud-line2
+  hud_start b 200 "$HUD/zygo.toml" "$HUD/dump-b.json" ZYGO_TEST_IN_RUN=1 ZYGO_TEST_LINE2=hud-line2
   if hud_wait b; then
     sleep 3
     tmux capture-pane -e -p -t "=b:" >"$HUD/pane-b-200.ans" 2>/dev/null || true
@@ -790,7 +790,7 @@ if [ -z "$ONLY" ]; then
   live_run c7
   start_mock
   mock_config "$RUN/zygo.toml"
-  LIVE_VARS="ZYGO_NERD_FONT=1 ZYGO_NO_UPDATE_CHECK=1 ZYGO_TEST_LINE2=hud-line2"
+  LIVE_VARS="ZYGO_NERD_FONT=1 ZYGO_NO_UPDATE_CHECK=1 ZYGO_TEST_IN_RUN=1 ZYGO_TEST_LINE2=hud-line2"
   tmux_zygo c7 claude --compact 777k
   tmux_wait_text c7 "$LOGO" 60 || true
   tmux_send c7 "tracer-hud say hi" || true
@@ -820,7 +820,7 @@ fi
 live_run ps2
 start_mock
 mock_config "$RUN/zygo.toml"
-LIVE_VARS="ZYGO_NERD_FONT=1 ZYGO_NO_UPDATE_CHECK=1 ZYGO_TEST_REFRESH_INTERVAL=2 ZYGO_TEST_LINE2=ps2-line ZYGO_TEST_LINE2_EVERY=2 ZYGO_TEST_HUD_DUMP=$RUN/dump-ps2.json"
+LIVE_VARS="ZYGO_NERD_FONT=1 ZYGO_NO_UPDATE_CHECK=1 ZYGO_TEST_REFRESH_INTERVAL=2 ZYGO_TEST_IN_RUN=1 ZYGO_TEST_LINE2=ps2-line ZYGO_TEST_LINE2_EVERY=2 ZYGO_TEST_HUD_DUMP=$RUN/dump-ps2.json"
 PS2='{"class":"none","stable":0}' PS2_WHY=""
 tmux_zygo ps2 claude
 if tmux_wait_text ps2 "$LOGO" 60; then

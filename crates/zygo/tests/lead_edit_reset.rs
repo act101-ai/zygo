@@ -15,8 +15,8 @@ const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const SHELL_REFUSED: &str = "zygo lead-edit: type /zygo:lead-edit reset in the session\n";
 const USAGE: &str = "usage: /zygo:lead-edit reset";
 const OFF: &str = "lead edit is off for this session; nothing to reset";
-const T2_SEVEN: &str = "zygo: this edit is above the lead edit limit: the change that is not committed would be in 7 files (limit 5). Delegate this change to the zygo-code subagent with the files, the change and how to check it.";
-const T1_41: &str = "zygo: this edit is above the lead edit limit: the change that is not committed would be 41 changed lines (limit 40). Delegate this change to the zygo-code subagent with the files, the change and how to check it.";
+const T2_SEVEN: &str = "zygo: this edit is above the lead edit limit: the change that is not committed would be in 7 files (limit 5). The count includes the change in the checkout that is not committed yet, so even a small change goes to zygo-code. Delegate this change to the zygo-code subagent with the files, the change and how to check it, or ask the operator to reset the count with /zygo:lead-edit reset.";
+const T1_41: &str = "zygo: this edit is above the lead edit limit: the change that is not committed would be 41 changed lines (limit 40). The count includes the change in the checkout that is not committed yet, so even a small change goes to zygo-code. Delegate this change to the zygo-code subagent with the files, the change and how to check it, or ask the operator to reset the count with /zygo:lead-edit reset.";
 
 fn fixture(name: &str) -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude-code/hooks").join(name);
@@ -36,6 +36,8 @@ fn session(home: &Path, lead: bool) -> SessionDir {
     view.effective_role = lead.then(|| "lead".to_string());
     view.save(&sd).unwrap();
     assert_eq!((view.lead_edit_lines, view.lead_edit_files), (40, 5));
+    // L§6.12: the limit applies during an execute run only.
+    zygo_work::lead_edit::start_run(&sd.root, "act101:execute-work").unwrap();
     sd
 }
 
@@ -366,4 +368,60 @@ fn lead_edit_command_file_disables_model_invocation() {
     let text = String::from_utf8(body.clone()).unwrap();
     assert!(text.contains("\ndisable-model-invocation: true\n"), "{text}");
     assert!(text.contains("\nargument-hint: \"reset\"\n"), "{text}");
+}
+
+// ---- L§6.12: the execute run and the reset at compact and clear, through the binary ----
+
+/// `zygo hook <args>` with `input` on stdin; the exit code, stdout and stderr.
+fn hook(home: &Path, sd: &SessionDir, args: &[&str], input: &Value) -> (Option<i32>, String, String) {
+    let mut cmd = zygo(home, Some(sd));
+    cmd.arg("hook").args(args);
+    output(cmd, input.to_string().as_bytes())
+}
+
+#[test]
+fn typed_execute_work_starts_the_run_and_clear_ends_it() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    let sd = session(home, true);
+    std::fs::remove_file(sd.root.join("execute-run.json")).unwrap();
+    let w = repo(home, "w");
+    let new = w.join("new.txt");
+    // No run: the edit above the limit passes.
+    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(41))), permit());
+    // The typed skill passes to the model and starts the run.
+    assert_eq!(hook(home, &sd, &["prompt", "--agent", "claude-code"], &prompt_input(Some(w.to_str().unwrap()), "/act101:execute-work")), permit());
+    assert!(sd.root.join("execute-run.json").is_file());
+    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(1))), deny(T2_SEVEN));
+    // `/clear` ends the run, and resets the count.
+    let mut clear = fixture("SessionStart-main.json");
+    clear["source"] = json!("clear");
+    clear["cwd"] = json!(w.to_str().unwrap());
+    let (code, _, err) = hook(home, &sd, &["session-start", "--agent", "claude-code"], &clear);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert!(!sd.root.join("execute-run.json").exists());
+    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(41))), permit());
+    assert!(!new.exists(), "the hook applied a call");
+}
+
+#[test]
+fn compact_resets_the_count_through_the_binary() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    let sd = session(home, true);
+    let w = repo(home, "w");
+    let new = w.join("new.txt");
+    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(1))), deny(T2_SEVEN));
+    let mut compact = fixture("SessionStart-main.json");
+    compact["source"] = json!("compact");
+    compact["cwd"] = json!(w.to_str().unwrap());
+    let (code, out, err) = hook(home, &sd, &["session-start", "--agent", "claude-code"], &compact);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert!(out.contains("Your file edits"), "{out}");
+    let base: Value = serde_json::from_slice(&std::fs::read(sd.root.join("lead-edit-base.json")).unwrap()).unwrap();
+    assert_eq!(base, json!({ canonical(&w): { "head": git(&w, &["rev-parse", "HEAD"]), "lines": 60, "files": 6 } }));
+    // The run goes on after a compaction, with the reset count.
+    assert!(sd.root.join("execute-run.json").is_file());
+    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(40))), permit());
+    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(41))), deny(T1_41));
 }

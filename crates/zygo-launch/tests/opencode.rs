@@ -2022,6 +2022,8 @@ fn oc2_plugin_role_guard_measures_the_v2_edit_payload() {
     let dir = SessionDir::new(t.path().join("s"));
     dir.create().unwrap();
     SessionView { lead_edit_lines: 40, lead_edit_files: 5, ..view() }.save(&dir).unwrap();
+    // L§6.12: the limit applies only during an execute run.
+    zygo_work::lead_edit::start_run(&dir.root, "execute-work").unwrap();
     let call = |tool: &str, cwd: &Path, args: Value| {
         let v = json!({"input": {"tool": tool, "sessionID": "T", "callID": "c1", "agent": "build"}, "output": {"args": args}, "cwd": cwd.to_str().unwrap()});
         zygo_hooks::role_guard::guard_at(&hook_input(&v), Some(&dir), deadline()).unwrap().to_stdout()

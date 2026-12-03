@@ -328,8 +328,10 @@ if [ "$ok" = 1 ]; then
 else
   step b fail "not reached: step a failed" a-status.txt
 fi
-# c: a lead edit of 41 new lines is refused with the T1 text.
+# c: a lead edit of 41 new lines is refused with the T1 text. The limit applies only during an execute run (L§6.12),
+# and OpenCode has no hook that starts one, so the step writes the run record.
 if [ "$ok" = 1 ]; then
+  printf '{"skill":"execute-work","started":0}' >"$H/.cache/zygo/sessions/$SID/execute-run.json"
   send "tracer-oc21-c go"
   wait_text tracer-oc21-c-done 40 || true
   f=$(body_has 'toolu_c_00_write' "$RUN"/rec/[0-9]*.json | sed -n '$p')

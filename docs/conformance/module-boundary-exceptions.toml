@@ -2,13 +2,14 @@
 # Each entry names a place where a string literal equals a registered tool name but is not the tool:
 # `file` (a path relative to the workspace root), an optional `item` (an item of that file), a one-line `reason` of at
 # most 300 characters, and `approved`. The form and the input rules are those of `boundary-exceptions.toml`.
-# The value `compact` is also a verb name, a launch option name, a proxy route segment and a removed status line style
-# word (the first word that `zygo statusline` refuses with the line of SL§6.2).
+# The value `compact` is also a verb name, a launch option name, a proxy route segment, a Claude Code `SessionStart`
+# source and a removed status line style word (the first word that `zygo statusline` refuses with the line of SL§6.2).
 # The entries are approved with the host contract design (docs/specs/2026-11-30-host-contract-design.md); the
 # help.rs entry was removed on 2026-12-01 (FM-12, D44) and the cmd/mod.rs entry on 2026-12-01 (FM-13: the dispatch
 # finds a verb by the name of the parsed subcommand), and the four status line style entries on 2026-12-02 (SL-2: the
 # styles are removed); the statusline.rs entry was added on 2026-12-02 (SL-7: the first word of a removed style gives
-# the line of SL§6.2), so six entries remain.
+# the line of SL§6.2); the session_start.rs entry was added on 2026-12-03 (L§6.12: the Claude Code `SessionStart`
+# source `compact` resets the lead edit count), so seven entries remain.
 # A change to this list is edited by hand in a pull request (HC§6.12).
 
 [[exception]]
@@ -34,6 +35,12 @@ file = "crates/zygo/src/cmd/statusline.rs"
 item = "STYLES"
 reason = "the removed status line style name"
 approved = "HC§6.11, D78 (b), 2026-12-02"
+
+[[exception]]
+file = "crates/zygo-hooks/src/session_start.rs"
+item = "lead_edit_at_start"
+reason = "the Claude Code SessionStart source"
+approved = "HC§6.11, L§6.12, 2026-12-03"
 
 [[exception]]
 file = "crates/zygo-proxy/src/client.rs"

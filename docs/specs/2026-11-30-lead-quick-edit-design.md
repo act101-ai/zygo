@@ -61,7 +61,9 @@ The rule is in the hook `role-guard` (`guard_in`, `crates/zygo-hooks/src/role_gu
 2. The input has an `agent_id` key: the call is in a subagent (§8.3). Subagents keep today's behaviour: the `writes` flag of the role and nothing else.
 3. The session view is readable and its `effective_role` is not its `main_role`.
 
-In each other case the call is a lead call. With no session directory or no readable view, the limit is 0: each lead call is refused with T0, as today.
+In each other case the call is a lead call. With no session directory or no readable view, the limit is 0: during an execute run each lead call is refused with T0, as today.
+
+Since L§6.12 the matcher is `Edit|Write|NotebookEdit|Skill`, and the limit applies only during an execute run. Outside an execute run the hook refuses only an edit of zygo's own data (L§6.12).
 
 The rule is the same in a plain `zygo claude` session, in a workspace member pane, in passthrough and with a team server (the hook is local). Two leads that work in one checkout share one count, because the count is the state of the checkout.
 
@@ -148,10 +150,12 @@ Before each git call the guard checks the deadline. A passed deadline gives `tim
 
 `{l}`, `{f}` are the totals of L§6.3; `{L}`, `{F}` are the limit. `TAIL` is the second sentence of today's text (`role_guard.rs:9`).
 
-- `TAIL`: `Delegate this change to the zygo-code subagent with the files, the change and how to check it.`
-- **T0** (today's text, not changed): `zygo: the lead does not edit files. ` + `TAIL`
-- **T1**: `zygo: this edit is above the lead edit limit: the change that is not committed would be {l} changed lines (limit {L}). ` + `TAIL`
-- **T2**: `zygo: this edit is above the lead edit limit: the change that is not committed would be in {f} files (limit {F}). ` + `TAIL`
+- `DELEGATE`: `Delegate this change to the zygo-code subagent with the files, the change and how to check it.`
+- `TAIL` (since L§6.12): `Delegate this change to the zygo-code subagent with the files, the change and how to check it, or ask the operator to reset the count with /zygo:lead-edit reset.`
+- `COUNT` (since L§6.12): `The count includes the change in the checkout that is not committed yet, so even a small change goes to zygo-code.`
+- **T0** (today's text, not changed): `zygo: the lead does not edit files. ` + `DELEGATE`. A reset does not change a limit of 0, so T0 does not name it.
+- **T1**: `zygo: this edit is above the lead edit limit: the change that is not committed would be {l} changed lines (limit {L}). ` + `COUNT` + ` ` + `TAIL`
+- **T2**: `zygo: this edit is above the lead edit limit: the change that is not committed would be in {f} files (limit {F}). ` + `COUNT` + ` ` + `TAIL`
 - **T3**: `zygo: the lead edit limit cannot be measured ({reason}). ` + `TAIL`
 
 The reasons of T3 are the fixed texts of L§6.4: `the tool input is not complete`, `the file is a symbolic link`, `the file is zygo's own data`, `this tool has no measure`, `the file cannot be read`, `the edit cannot be computed`, `git ignores the file`, `git gives no line count for a text file`, `git <call>: <why>` and `timed out`. There is no "not in a git work tree" reason: that case is a permit. No text tells the lead to commit.
@@ -185,8 +189,9 @@ Both clients get the lead prompt and the session text. On OpenCode the lead cann
 
 **Lead edit sentence** (new item 6a of §8.6, a paragraph of its own after the capabilities, `build`, `crates/zygo-hooks/src/session_text.rs:59`). It is in the text when the view's `effective_role` is its `main_role`, whatever roles are enabled:
 
-- Quick edit on: `Your file edits: in a git repository, zygo permits an edit while the change that is not committed there stays inside the lead edit limit (changed lines {L}, files {F}) and refuses it above the limit; outside a git repository, zygo permits each edit, so write your own notes, plans and scratch files there.`
-- Quick edit off: `Your file edits: each one is refused.`
+- Quick edit on (since L§6.12): `Your file edits: zygo limits them only during an execute run, from the start of the execute-work skill until /clear. During an execute run, in a git repository, zygo permits an edit while the change that is not committed there stays inside the lead edit limit (changed lines {L}, files {F}) and refuses it above the limit; outside a git repository, zygo permits each edit, so write your own notes, plans and scratch files there. Outside an execute run, zygo permits each edit. ` + `REFUSED_FILE`
+- Quick edit off (since L§6.12): `Your file edits: during an execute run, from the start of the execute-work skill until /clear, zygo refuses each one; outside an execute run, zygo permits each one. ` + `REFUSED_FILE`
+- `REFUSED_FILE` (L§6.12): `A file that belongs in the repository and that zygo refuses goes to the zygo-code subagent; never put it in a file outside the repository in its place.`
 
 **Capabilities clause** (`capabilities`, `session_text.rs:117-119`, §8.6 item 6). When `code` is enabled and quick edit is on: `` `mechanical` inside the lead edit limit is yours and above it is `zygo-code`; `implementation` is `zygo-code` ``. In each other case the clause is today's: `` `mechanical` and `implementation` are `zygo-code` ``. The `lookup` clause does not change.
 
@@ -256,7 +261,7 @@ What P5-35 must carry (inputs for P5-35, not for this row):
 | A git call fails or the count has no result (the cases of T3) | `lead edit count not reset: <reason>`, with the reason of L§6.6; no file is written |
 | The verb does not end inside the bound of the prompt hook | `lead-edit did not finish within the hook bound; type it again`. The verb is in `NO_SHELL_FORM` (`crates/zygo-hooks/src/prompt.rs:20`), so the reply names no shell command |
 
-**Scope.** The base lasts until the next commit in that checkout or the end of the session. It is not a config layer: `overrides.json` and `view.json` do not change, and the two limits keep their values. The session text and the refusal texts do not change; no text tells the lead that a reset exists.
+**Scope.** The base lasts until the next commit in that checkout or the end of the session. It is not a config layer: `overrides.json` and `view.json` do not change, and the two limits keep their values. The session text and the refusal texts do not change; no text tells the lead that a reset exists. *(Replaced 2026-12-03 by L§6.12: T1, T2 and T3 name the operator's reset.)*
 
 **OpenCode.** OpenCode has no prompt hook in zygo (§17.1), so it has no reset. The guard part needs no client code: when P5-35 brings the lead rule to OpenCode, `role-guard` reads the same file. A way for an OpenCode user to type the command is not in this row.
 
@@ -272,6 +277,51 @@ What P5-35 must carry (inputs for P5-35, not for this row):
 6. Each row of the reply table gives its reply; the two "nothing to reset" cases and the failure case write no file.
 7. The generated command file of the verb has `disable-model-invocation: true`, and the prompt hook blocks the typed line, so that it does not reach the model.
 8. With no `lead-edit-base.json`, the guard starts the same git processes as today (the test counts the calls).
+
+### 6.12 The limit only during an execute run; reset at compact and clear (built)
+
+**Decision (operator, 2026-12-03).** zygo enforces the lead edit limit only during the execution of a work graph. The design below is the author's.
+
+**The fault.** The guard counted each change of the checkout that was not committed, also during planning. A planning lead had 307 lines of a new spec in the checkout. zygo refused its write of one ledger row. The lead then put the row in a scratch file outside the repository, and did not delegate it. The session text caused this: it told the lead to write its own files outside a repository.
+
+**The execute run.** An execute run starts when the main loop (no `agent_id`) starts the `execute-work` skill:
+
+1. A Claude Code `PreToolUse` of the tool `Skill`, whose `tool_input.skill` is `execute-work` or `<plugin>:execute-work` (for example `act101:execute-work`). The `role-guard` matcher is `Edit|Write|NotebookEdit|Skill` (`crates/zygo-launch/src/client/claude_code/mod.rs`). The module registry does not change: it holds no matcher.
+2. A typed prompt (`UserPromptSubmit`, hook `prompt`) whose first word is `/execute-work` or `/<plugin>:execute-work`. The hook reads the session directory from `ZYGO_SESSION_DIR`. The prompt passes to the model.
+
+At the start, zygo writes `execute-run.json` in the session directory: `{"skill": "<name>", "started": <Unix seconds>}`. The write is a new file and a rename. The call passes with no output. A subagent's `Skill` call or prompt starts no run.
+
+The run ends at a Claude Code `SessionStart` of the main loop with `source: "clear"`: zygo deletes the record. A compaction keeps it. A new session directory has no record.
+
+**What the guard does.** `role-guard` reads the record (a regular file, at most 64 KiB, the object above).
+
+- During an execute run, L§6.4 applies as before, T0 included.
+- Outside an execute run, only an edit of zygo's own data (L§6.4 step 3b) is refused. The guard follows each symbolic link of the path, also a link to nothing, and applies each `..` component. It refuses when the literal path or the followed path is in zygo's own data. A target that steps 2 to 3a refuse during a run (an input that is not complete, a symbolic link, a `..` component) gets the same test. A path that is missing or that does not resolve passes. Each other lead edit passes, also with a limit of 0. No git call.
+- The refusal text outside an execute run names no reset, because a reset cannot help: `zygo: this edit is refused: the file is zygo's own data. Delegate this change to the zygo-code subagent with the files, the change and how to check it.`
+- No session directory, no record, or a record that cannot be read: no execute run.
+
+**Reset at compact and clear.** At a Claude Code `SessionStart` of the main loop with `source` `compact` or `clear`, zygo resets the count of the checkout of the input `cwd`, as `/zygo:lead-edit reset` does (L§6.11 items 1 to 3; deadline `BOUND`). It does so only when quick edit is on (L§6.8). Each failure is silent: no absolute `cwd`, no repository, a git error, the deadline, a write error. The output of the hook does not change (C6). A `SessionStart` of a subagent does not reset.
+
+**Texts.**
+
+- The lead edit sentence (L§6.8) says that zygo limits lead edits only during an execute run, from the start of the `execute-work` skill until `/clear`. It adds `REFUSED_FILE`: a refused repository file goes to `zygo-code`, never to a file outside the repository.
+- T1 and T2 (L§6.6) add `COUNT`: the count includes all change that is not committed in the checkout.
+- T1, T2 and T3 end with the new `TAIL`, which names the operator's reset `/zygo:lead-edit reset`. This replaces the L§6.11 sentence "no text tells the lead that a reset exists". T0 does not change, because a reset does not change a limit of 0.
+
+**Status line** *(operator, 2026-12-03)*. Line 2 of the status line HUD (the plan report) shows only during an execute run. The status line hook reads the run record with the rules above. Outside a run, the HUD is line 1 only (status line design SL§6.2, SL§6.8).
+
+**OpenCode.** No trigger starts an execute run on OpenCode: zygo runs no prompt hook there, and the plugin calls `role-guard` only for file-edit tools. Thus an OpenCode lead edit passes, except one of zygo's own data. The live premise run of OC-11 (step c, a T1 refusal) needs an execute run record to pass again.
+
+**Files.** `crates/zygo-work/src/lead_edit.rs` (`RUN_FILE`, `Run`, `is_execute_work`, `start_run`, `in_run`, `end_run`, `decide_outside_run`); `crates/zygo-hooks/src/role_guard.rs`; `crates/zygo-hooks/src/prompt.rs` (`execute_work_skill`); `crates/zygo-hooks/src/session_start.rs` (`lead_edit_at_start`); `crates/zygo-hooks/src/session_text.rs`; `crates/zygo-launch/src/client/claude_code/mod.rs`.
+
+**Acceptance.** Each item is a test (`crates/zygo-hooks/tests/lead_edit.rs`, `crates/zygo/tests/lead_edit_reset.rs`, `crates/zygo/tests/guard_hook.rs`).
+
+1. With no run, a lead edit above the limit, a limit of 0, an ignored file and no session directory pass; an edit of zygo's own data is refused.
+2. A main-loop `Skill` call of `execute-work`, `act101:execute-work` or another `<plugin>:execute-work` starts the run; another skill name or a subagent's call does not.
+3. A typed `/execute-work` or `/<plugin>:execute-work` starts the run; other prompts and a subagent's prompt do not.
+4. A record that is not JSON, or a folder at its path, is no run.
+5. `SessionStart` with `source: "clear"` ends the run; `compact`, `startup`, `resume` and a subagent's `clear` keep it.
+6. `compact` and `clear` reset the count when quick edit is on; the hook output does not change; each failure is silent.
 
 ## 7. Decisions
 
@@ -473,3 +523,6 @@ Note (OC-5, review L5): on OpenCode 2 `role-guard` fails open. When the `role-gu
 - 2026-12-01: the author's decision in node LQ-1 of the phase 5 work graph (L§6.11). A path that is not a regular file, or a file above 64 KiB, at `lead-edit-base.json` is no base. Reason: a FIFO or a very large file at that path must not block or load the hook.
 - 2026-12-01: node LQ-2 of the phase 5 work graph builds the slash command `/zygo:lead-edit reset` and the refusal of `zygo lead-edit` (L§6.11). Status line and heading of L§6.11: built. The author's details: the verb reads the `cwd` of the hook input; no absolute `cwd` gives `lead edit count not reset: the hook input has no cwd`; the count stops 500 ms before the end of the hook bound, and when that deadline passed after the count, the reply is `lead edit count not reset: timed out` and no file is written; a failed write gives `lead edit count not reset: <error>`.
 - 2026-12-01: review round 1 of node LQ-2 (lead, D27). L§6.11 "Who can reset" no longer says that the model cannot start the reset: the model can forge the prompt hook input or write the base file from its shell, so the reset rule is not a safety barrier (L§1); a line in L§13 says the same. `/zygo:lead-edit -- reset` resets, because `--` is dropped for each verb.
+- 2026-12-03: the operator's decision of the same day: zygo enforces the lead edit limit only during an execute run, from the start of the `execute-work` skill until `/clear` (new section L§6.12, author's design). `SessionStart` with `source` `compact` or `clear` resets the count. The lead edit sentence (L§6.8) states the run, and sends a refused repository file to `zygo-code`. T1 and T2 state that the count is of the whole checkout. The operator's addition: T1, T2 and T3 name `/zygo:lead-edit reset`; this replaces the L§6.11 sentence "no text tells the lead that a reset exists". The `role-guard` matcher adds `Skill` (L§6.1).
+- 2026-12-03: review of the L§6.12 fix (operator's rule). Outside an execute run only a path that resolves into zygo's own data is refused; a link, a `..` path or an input that is not complete passes otherwise. That refusal text names no reset.
+- 2026-12-03: the operator's decision of the same day: line 2 of the status line HUD shows only during an execute run (L§6.12 "Status line", status line design SL§6.2, SL§6.8). The status line hook reads the run record. The `zygo statusline` preview keeps line 2 as a sample.

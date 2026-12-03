@@ -102,6 +102,8 @@ fn data(v: &Value) -> HudData {
         plan: None,
         report: None,
         now: 0,
+        // The fixture renders run inside an execute run, so line 2 shows when it has content (SL§6.8, L§6.12).
+        in_run: true,
         test_line2: None,
     }
 }
@@ -355,6 +357,17 @@ fn twoline_test_line2_gives_line_1_then_the_head_and_the_text() {
     assert!(line2("compact-nerd-color").contains(&format!("\x1b[2;37m{REFLECTION}\x1b[0m")));
     let lines: Vec<String> = strip(&render(&d, &nerd())).split('\n').map(str::to_string).collect();
     assert_eq!(lines[1].find(REFLECTION).map(|i| cells(&lines[1][..i])), lines[0].find(LOGO).map(|i| cells(&lines[0][..i])));
+}
+
+#[test] // SL§6.8, L§6.12: outside an execute run the HUD is line 1 only, byte for byte the golden, with any `line2`
+fn twoline_outside_a_run_gives_line_1_only() {
+    let d = HudData { test_line2: Some("plan x".into()), in_run: false, ..op13() };
+    for (name, env) in four_cases() {
+        for line2 in [None, Some(true), Some(false)] {
+            let s = Settings { line2, ..Default::default() };
+            assert_eq!(zygo_hooks::statusline::render::render(&d, &env, &s), golden(&name), "{name} {line2:?}");
+        }
+    }
 }
 
 #[test] // H-C6: the line 2 text is escaped

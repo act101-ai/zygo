@@ -90,6 +90,10 @@ pub struct HudData {
     pub report: Option<zygo_work::plan_report::Report>,
     /// Unix seconds of the run, from the clock of `collect`; the age of the report is `now − at`.
     pub now: u64,
+    /// The session directory holds a readable execute run record (lead quick-edit design L§6.12,
+    /// `zygo_work::lead_edit::in_run`). Line 2 shows only when it is true (SL§6.2, SL§6.8). `false` with no session
+    /// directory.
+    pub in_run: bool,
     /// Test seam: the content of line 2 after its head (SL§6.2), from `ZYGO_TEST_LINE2`; escaped at the render. `None`
     /// or empty: no line 2.
     #[cfg(feature = "test-hooks")]
@@ -1046,8 +1050,9 @@ impl<'a> Hud<'a> {
     }
 }
 
-/// The HUD for `d` (SL§6.2): line 1, fitted to `env.width` (H§6.7); then `\n` and line 2 only when line 2 has
-/// content and `settings.line2` is not `false` (SL§6.5, SL-D15). No newline after the last line (H§6.4 step 7).
+/// The HUD for `d` (SL§6.2): line 1, fitted to `env.width` (H§6.7); then `\n` and line 2 only during an execute run
+/// (`d.in_run`, L§6.12), when line 2 has content and `settings.line2` is not `false` (SL§6.5, SL-D15). No newline
+/// after the last line (H§6.4 step 7).
 pub fn render(d: &HudData, env: &RenderEnv, settings: &Settings) -> String {
     #[cfg(feature = "test-hooks")]
     if env.force_panic {
@@ -1062,7 +1067,7 @@ pub fn render(d: &HudData, env: &RenderEnv, settings: &Settings) -> String {
     let drops: Vec<&str> = order.iter().map(String::as_str).filter(|id| refs.iter().any(|g| g.contains(id))).collect();
     let hud = Hud::new(d, env, &refs, settings);
     let line_1 = hud.fit(&drops, |drops| hud.row(false, &refs, [1, 2], 2, drops));
-    if settings.line2 == Some(false) {
+    if !d.in_run || settings.line2 == Some(false) {
         return line_1;
     }
     match hud.line_2() {
@@ -1222,11 +1227,25 @@ mod tests {
     /// SL§6.2, SL-D3: line 2 is the head with the reflection, one space and the escaped text; no line 2 without text.
     #[test]
     fn twoline_render_adds_line_2_only_with_content() {
-        let d = HudData { test_line2: Some("x\ny".into()), ..HudData::default() };
+        let run = HudData { in_run: true, ..HudData::default() };
+        let d = HudData { test_line2: Some("x\ny".into()), ..run.clone() };
         let out = render(&d, &NERD_TEXT, &Settings::default());
         assert_eq!(out.split_once('\n').map(|(_, l2)| l2.to_string()), Some(format!("{} x\\ny", NERD.reflection)));
-        assert!(!render(&HudData::default(), &NERD_TEXT, &Settings::default()).contains('\n'));
-        assert!(!render(&HudData { test_line2: Some(String::new()), ..HudData::default() }, &NERD_TEXT, &Settings::default()).contains('\n'));
+        assert!(!render(&run, &NERD_TEXT, &Settings::default()).contains('\n'));
+        assert!(!render(&HudData { test_line2: Some(String::new()), ..run }, &NERD_TEXT, &Settings::default()).contains('\n'));
+    }
+
+    /// SL§6.8, L§6.12: outside an execute run the HUD is line 1 only, with line 2 content and whatever `line2` setting.
+    #[test]
+    fn twoline_render_shows_no_line_2_outside_a_run() {
+        let d = HudData { test_line2: Some("plan x".into()), in_run: false, ..HudData::default() };
+        for line2 in [None, Some(true), Some(false)] {
+            let settings = Settings { line2, ..Settings::default() };
+            assert!(!render(&d, &NERD_TEXT, &settings).contains('\n'), "{line2:?}");
+        }
+        let run = HudData { in_run: true, ..d };
+        assert!(render(&run, &NERD_TEXT, &Settings { line2: Some(true), ..Settings::default() }).contains('\n'));
+        assert!(!render(&run, &NERD_TEXT, &Settings { line2: Some(false), ..Settings::default() }).contains('\n'));
     }
 
     /// SL-6 premise P1: the default of each slot gives today's style of its run in 256-color mode, and the one index

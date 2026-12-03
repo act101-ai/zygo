@@ -376,12 +376,13 @@ fn planhud_no_git_part_gives_no_plan() {
 
 // ---- the render ----
 
-/// Line 1 of the render does not change with a plan; the plan adds line 2 (SL§6.8, SL-14).
+/// Line 1 of the render does not change with a plan; during an execute run the plan adds line 2 (SL§6.8, SL-14,
+/// L§6.12).
 #[test]
 fn planhud_render_line_1_does_not_change_with_a_plan() {
     const REPLY: &str = r#"{"session":"S1","profile":"p1","work":"ENG-42","used_context":412345,"effective_window":600000,"compact":600000,"cache_read_share":0.6,"expires_at":"2026-11-21T00:00:00Z","usage_note":null}"#;
     let status: SessionStatus = serde_json::from_str(REPLY).unwrap();
-    let without = HudData { status: Some(status), outcome: Outcome::Ok, branch: Some("main".into()), ..Default::default() };
+    let without = HudData { status: Some(status), outcome: Outcome::Ok, branch: Some("main".into()), in_run: true, ..Default::default() };
     let plan = Plan { program: "fx".into(), total: 3, done: 1, running: vec!["F-1".into()], ..Default::default() };
     let with = HudData { plan: Some(plan), ..without.clone() };
     let settings = Settings::default();

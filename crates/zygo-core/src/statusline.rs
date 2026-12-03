@@ -61,7 +61,8 @@ pub struct Settings {
     pub drop: Option<Vec<String>>,
     /// The icon set key (SL§6.4, SL-D7); not set is `auto`.
     pub icons: Option<Icons>,
-    /// `false` gives line 1 only (SL§6.2, SL-D15); `true` or not set gives line 2 when it has content.
+    /// `false` gives line 1 only (SL§6.2, SL-D15); `true` or not set gives line 2 when it has content, only during an
+    /// execute run (SL§6.8, L§6.12).
     pub line2: Option<bool>,
     /// The color of each set slot (SL§6.4, SL-D8); a slot that is not here has its default.
     pub colors: BTreeMap<String, Color>,

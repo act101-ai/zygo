@@ -57,6 +57,8 @@ pub fn sample() -> HudData {
         }),
         report: Some(Report { at: 1_000_000, text: "review round 1 passed".into(), program: Some("sample".into()), round: Some(2) }),
         now: 1_000_300,
+        // The preview shows what line 2 looks like, so the sample is in an execute run (L§6.12, SL§6.8).
+        in_run: true,
         ..HudData::default()
     }
 }
