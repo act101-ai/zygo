@@ -361,8 +361,9 @@ fn passed_deadline_refuses_with_timed_out() {
 #[test]
 #[ignore = "run by zero_limit_refuses_with_todays_text with a PATH that has no git"]
 fn zero_limit_child() {
-    let w = PathBuf::from(std::env::var_os("ZYGO_TEST_LEAD_REPO").unwrap());
-    let outside = PathBuf::from(std::env::var_os("ZYGO_TEST_LEAD_OUT").unwrap());
+    // Run alone (not by its parent), the child has no repository: it passes with no check.
+    let (Some(w), Some(outside)) = (std::env::var_os("ZYGO_TEST_LEAD_REPO"), std::env::var_os("ZYGO_TEST_LEAD_OUT")) else { return };
+    let (w, outside) = (PathBuf::from(w), PathBuf::from(outside));
     assert!(Command::new("git").arg("--version").output().is_err(), "the child must not find git");
     let t = TempDir::new().unwrap();
     for (i, (lines, files)) in [(0, 5), (40, 0), (0, 0)].into_iter().enumerate() {
@@ -892,7 +893,9 @@ fn lead_base_bad_file_or_other_head_is_no_base() {
 #[test]
 #[ignore = "run by lead_base_git_calls_are_counted with a PATH that holds a recording git"]
 fn lead_base_git_calls_child() {
-    let w = PathBuf::from(std::env::var_os("ZYGO_TEST_LEAD_REPO").unwrap());
+    // Run alone (not by its parent), the child has no repository: it passes with no check.
+    let Some(w) = std::env::var_os("ZYGO_TEST_LEAD_REPO") else { return };
+    let w = PathBuf::from(w);
     let head = std::env::var("ZYGO_TEST_LEAD_HEAD").unwrap();
     let log = PathBuf::from(std::env::var_os("ZYGO_TEST_GIT_LOG").unwrap());
     let top = fs::canonicalize(&w).unwrap();
