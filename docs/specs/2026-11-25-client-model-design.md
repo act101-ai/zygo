@@ -209,6 +209,7 @@ With the kind opaque (K§6.1.1), among the constructs the compiler refuses outsi
 |---|---|---|
 | `docs/conformance/capabilities.toml` | the capability registry: id, name, standard text, tier, criteria, and the bar exceptions | edited by hand in a PR; a change of standard text, tier or bar exception is shown in its node PR, which merges on a green review gate and green CI, and the operator reviews it at PR #241 (`phase-4` → `main`) (DDR class, P3-8; operator, 2026-11-28) |
 | `docs/conformance/<client-id>.toml` | one grade file per client: pinned version, one grade per criterion, one documentation URL per capability; no bar exception | edited by hand in the PR that changes the client |
+| `docs/conformance/assessment/<id>.toml` | one projected assessment per agent that is not a client (K§6.2.8) | edited by hand in a PR |
 | `docs/conformance.md`, `docs/conformance.json` | the generated feature matrix, rollup and score | written only by the generator (K-D10); a hand edit fails the check |
 
 #### 6.2.2 Registry form
@@ -326,7 +327,8 @@ One Rust integration test, `crates/zygo-core/tests/conformance.rs`, is the check
 9. a fixtures folder `fixtures/<client-id>/` of a client of `Agent::ALL` is missing or empty;
 10. `docs/conformance.md` or `docs/conformance.json` differs from the generated text. Line ends are compared after CR LF becomes LF;
 11. a declared tool's `listed` is not a criterion id of the registry, or, for a client of `Agent::ALL`, the grade of `listed` is missing, is not `met` while the gates of the tool and of its module accept the client, or is `met` while they do not (feature modules design FM§6.14; added by P5-14; `listed_faults`, `crates/zygo-core/tests/conformance/model.rs:1379-1409`);
-12. the `capability` of a declared hook, verb, segment, sentence or guard is not a capability id of the registry; a criterion id is refused (feature modules design FM§6.14; added by P5-30; `capability_faults`, `model.rs:1443-1455`).
+12. the `capability` of a declared hook, verb, segment, sentence or guard is not a capability id of the registry; a criterion id is refused (feature modules design FM§6.14; added by P5-30; `capability_faults`, `model.rs:1443-1455`);
+13. an assessment file (K§6.2.8) does not obey its rules (`assessment_faults`, `model.rs`).
 
 With `ZYGO_WRITE_CONFORMANCE=1` in its environment, the test writes both files and passes item 10. The Markdown file starts with a line that names the generator and says that a hand edit fails the check; the JSON file has the same text in a `generated_by` key.
 
@@ -380,6 +382,10 @@ A client with `supported = false` in its descriptor **(author; lead ruling I14: 
 - The gate function takes the descriptor and its `supported` value as input, so its tests use a real client (Codex) with both values and never pass on an empty set.
 
 Check item 8 forbids `supported = true` below the bar. A client that meets the bar can stay unreleased; the document shows `meets bar, not released`.
+
+#### 6.2.8 Assessment files
+
+An assessment file is a projected grade file for an agent that is not a client: `docs/conformance/assessment/<id>.toml`, one file for each assessed agent. A grade in it tells what zygo can implement with a documented mechanism of that agent, not what zygo implements. Thus a `met` grade has no evidence, and the file has no `evidence` key. The header has `client` (the id, equal to the file stem and not an id of `Agent::ALL`), `name`, `version` and `note` (one paragraph of 600 characters or fewer). `[[cell]]` is as in a grade file. Each `[[grade]]` has `criterion`, `status`, `reason` (required for each status: the mechanism and why, one line of 300 characters or fewer, no control character) and an optional `source`, a list of `https://` URLs. Check items 1 to 12 do not read assessment files. Check item 13 applies: each registry criterion has exactly one grade and no other criterion has a grade; each grade has a reason; no core criterion is `n/a`; each capability has one `https://` cell URL and no other capability has a cell. The generator adds each assessment after the clients and derives its values with the K§6.2.4 rules: a feature matrix column `<name> (assessment)`; a rollup `### <name> <version> (assessment)` with the tier table, the bar line, the line `Release: assessment, not a client` and the note; a score row `<name> (assessment)`; and a criteria list with the status, reason and sources of each criterion. The JSON file has the assessments under the key `assessments`, after `clients`, in the form of a client with `"assessment": true` and the `note`; with no assessment the key is absent.
 
 ### 6.3 Codex client: requirements for its own design (P4-7)
 
@@ -1092,3 +1098,4 @@ P4-11 (client updates):
 - 2026-12-02: K§6.2.5 items 11 and 12; feature modules design FM§6.14 (P5-14, P5-30), built by FM-7 and FM-31 (phase 5 D56 b, D96): the `listed` check and the `capability` check of the conformance test.
 - 2026-12-02: K§6.2.2 row A-11; plugin sources design PS§6.6, built by PS-3 (phase 5 D96 R7): the criterion A-11.3 (the output style).
 - 2026-12-02: K§6.5.5 (the `zygo status` row and the sentence after the table), K§6.6 (the session view row), K§6.2.2 row A-22 (a note); built by UP-8 (phase 5 D91 R12, D96): the line forms of `zygo status` and `zygo doctor`, the view field `announce_client_updates`, and A-22.2 and A-22.3 are `met` for both clients.
+- 2026-12-03: K§6.2.1 (a table row), K§6.2.5 item 13, new K§6.2.8; operator request: assessment files, a projected grade file for an agent that is not a client, with no evidence. The first is the Antigravity CLI 1.5.20 (`docs/conformance/assessment/antigravity.toml`).

@@ -1,0 +1,608 @@
+# A projected conformance assessment of the Antigravity CLI (K§6.2.1): not a client; `met` has no test evidence.
+client = "antigravity"
+name = "Antigravity CLI"
+version = "1.5.20"
+note = "Projected grades: what zygo can implement for agy within the Antigravity terms (clause 6, read 2026-12-03), not what zygo implements. No zygo proxy in agy's model path: 6(a) forbids its OAuth tokens in third-party software and 6(b) a raw model proxy or a changed runtime; no login pool (6(c)). Role routing is by subagent model tier only. Verified locally: agy 1.5.20 --version and --help (--settings is per session). Decision: no-go as a client."
+
+[[cell]]
+capability = "A-1"
+url = "https://antigravity.google/terms/"
+
+[[cell]]
+capability = "A-2"
+url = "https://antigravity.google/terms/"
+
+[[cell]]
+capability = "A-3"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-4"
+url = "https://antigravity.google/docs/subagents/"
+
+[[cell]]
+capability = "A-5"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-6"
+url = "https://antigravity.google/docs/mcp/"
+
+[[cell]]
+capability = "A-7"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "A-8"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "A-9"
+url = "https://antigravity.google/docs/cli/statusline/"
+
+[[cell]]
+capability = "A-10"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-11"
+url = "https://antigravity.google/docs/plugins/"
+
+[[cell]]
+capability = "A-12"
+url = "https://antigravity.google/terms/"
+
+[[cell]]
+capability = "A-13"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-14"
+url = "https://antigravity.google/docs/subagents/"
+
+[[cell]]
+capability = "A-15"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "A-16"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-17"
+url = "https://antigravity.google/docs/mcp/"
+
+[[cell]]
+capability = "A-18"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "A-19"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "A-20"
+url = "https://antigravity.google/docs/subagents/"
+
+[[cell]]
+capability = "A-21"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-22"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-23"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "WA-1"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "WA-2"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "WA-3"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "WA-4"
+url = "https://antigravity.google/docs/mcp/"
+
+[[grade]]
+criterion = "A-1.1"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy; model requests go from agy to Google only."
+source = ["https://antigravity.google/terms/"]
+
+[[grade]]
+criterion = "A-1.2"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy; agy has no key helper and holds its own OAuth login, no session token is used."
+source = ["https://antigravity.google/terms/"]
+
+[[grade]]
+criterion = "A-1.3"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy; agy login and Google model host stay on; no passthrough exception holds without the proxy."
+source = ["https://antigravity.google/terms/"]
+
+[[grade]]
+criterion = "A-1.4"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy; agy has no key-helper command."
+source = ["https://antigravity.google/terms/", "https://antigravity.google/docs/cli/reference/"]
+
+[[grade]]
+criterion = "A-2.1"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy; no request header can be added."
+source = ["https://antigravity.google/terms/"]
+
+[[grade]]
+criterion = "A-2.2"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy."
+source = ["https://antigravity.google/terms/"]
+
+[[grade]]
+criterion = "A-2.3"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy."
+source = ["https://antigravity.google/terms/"]
+
+[[grade]]
+criterion = "A-2.4"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy."
+source = ["https://antigravity.google/terms/"]
+
+[[grade]]
+criterion = "A-3.1"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy; the /model picker and `agy models` list Google models, not zygo roles."
+source = ["https://antigravity.google/terms/"]
+
+[[grade]]
+criterion = "A-3.2"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy; --model takes a Google model id; role names do not resolve without the proxy."
+source = ["https://antigravity.google/terms/"]
+
+[[grade]]
+criterion = "A-3.3"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy; agy tiers inherit/flash_lite/flash/pro resolve inside agy, not to roles."
+source = ["https://antigravity.google/terms/", "https://antigravity.google/docs/subagents/"]
+
+[[grade]]
+criterion = "A-4.1"
+status = "not-met"
+reason = "Mechanism: none. Built-in subagents research, browser, self take the agy model; no documented way to set their model, and no proxy to map them (terms 6(a)/6(b): no proxy)."
+source = ["https://antigravity.google/terms/", "https://antigravity.google/docs/subagents/"]
+
+[[grade]]
+criterion = "A-4.2"
+status = "not-met"
+reason = "Mechanism: custom agent files .agents/agents/zygo-<role>.md. The model field is a tier only (inherit/flash_lite/flash/pro; exact ids are ignored, issue 2048); model <role> is not possible. Tier routing is partial."
+source = ["https://antigravity.google/docs/subagents/"]
+
+[[grade]]
+criterion = "A-5.1"
+status = "not-met"
+reason = "Mechanism: none. No per-session config dir, settings flag or env var; only --agent/--model/--mode flags are per session; hooks, MCP, agents, plugins come from fixed project/user paths."
+source = ["https://antigravity.google/docs/cli/reference/"]
+
+[[grade]]
+criterion = "A-5.2"
+status = "not-met"
+reason = "Mechanism: none. Hooks, MCP, agents, skills, plugins load only from <repo>/.agents/ or ~/.gemini/config/; zygo must write the user's own client config."
+source = ["https://antigravity.google/docs/plugins/", "https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-5.3"
+status = "not-met"
+reason = "Mechanism: none. Project and user hooks both run and user/global MCP and plugins merge; a user hook can deny or alter what zygo sets; no precedence rule documented."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-6.1"
+status = "met"
+reason = "Mechanism: mcp_config.json mcpServers stdio entry (project .agents/ or ~/.gemini/config/) or plugin MCP server. Documented stdio MCP registration; file location conflicts with A-5.2."
+source = ["https://antigravity.google/docs/mcp/"]
+
+[[grade]]
+criterion = "A-7.1"
+status = "met"
+reason = "Mechanism: PreToolUse overwrite on run_command: rewrite the command to a zygo wrapper that stores output and prints the view. Overwrite shallow-merges into toolCall.args; a notice of changed keys is prepended; run_command arg name not documented."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-7.2"
+status = "not-met"
+reason = "Mechanism: none. PostToolUse returns {} only and cannot replace output; file-read args cannot route output through the store."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-7.3"
+status = "not-met"
+reason = "Mechanism: none. PostToolUse cannot replace output; search and listing tools have no command arg to wrap."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-7.4"
+status = "not-met"
+reason = "Mechanism: none. PostToolUse cannot replace output; agy web/browser tools have no command arg to wrap."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-7.5"
+status = "met"
+reason = "Mechanism: PreToolUse overwrite on run_command (shell wrapper). The view is the shell tool's own result, not an error or feedback; holds for the only trimmed tool (shell)."
+
+[[grade]]
+criterion = "A-7.6"
+status = "met"
+reason = "Mechanism: PreToolUse overwrite on run_command; wrapper runs output shaping. Same wrapper applies §10.1 shaping and exceptions before agy sees output."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-7.7"
+status = "not-met"
+reason = "Mechanism: PreToolUse overwrite on run_command. Unverified: agy's exit-code line format for a failed run_command is undocumented and no capture exists; the wrapper must keep the exit code."
+
+[[grade]]
+criterion = "A-7.8"
+status = "met"
+reason = "Mechanism: zygo mcp via mcp_config.json. MCP tools are listed to the model."
+source = ["https://antigravity.google/docs/mcp/"]
+
+[[grade]]
+criterion = "A-8.1"
+status = "met"
+reason = "Mechanism: PreInvocation hook injectSteps systemMessage at the first invocation per zygo session. SessionStart does not fire on resume, but PreInvocation fires before every model call; hook needs the zygo session from inherited env or conversationId (undocumented)."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-8.2"
+status = "met"
+reason = "Mechanism: subagent file body is the subagent system prompt. Body after frontmatter defines the subagent's system prompt."
+source = ["https://antigravity.google/docs/subagents/"]
+
+[[grade]]
+criterion = "A-9.1"
+status = "met"
+reason = "Mechanism: agy --settings (per session, never saved) with statusLine {type:command} running zygo hook statusline. Verified locally: agy 1.5.20 --help lists --settings, settings.json keys for this session only; statusLine is a settings.json key. No user file is written."
+source = ["https://antigravity.google/docs/cli/statusline/"]
+
+[[grade]]
+criterion = "A-9.2"
+status = "met"
+reason = "Mechanism: agy --settings (per session, never saved) with statusLine {type:command} running zygo hook statusline. Verified locally: agy 1.5.20 --help lists --settings, settings.json keys for this session only; statusLine is a settings.json key. No user file is written."
+source = ["https://antigravity.google/docs/cli/statusline/"]
+
+[[grade]]
+criterion = "A-9.3"
+status = "met"
+reason = "Mechanism: agy --settings (per session, never saved) with statusLine {type:command} running zygo hook statusline. Verified locally: agy 1.5.20 --help lists --settings, settings.json keys for this session only; statusLine is a settings.json key. No user file is written."
+source = ["https://antigravity.google/docs/cli/statusline/"]
+
+[[grade]]
+criterion = "A-9.4"
+status = "met"
+reason = "Mechanism: agy --settings (per session, never saved) with statusLine {type:command} running zygo hook statusline. Verified locally: agy 1.5.20 --help lists --settings, settings.json keys for this session only; statusLine is a settings.json key. No user file is written."
+source = ["https://antigravity.google/docs/cli/statusline/"]
+
+[[grade]]
+criterion = "A-9.5"
+status = "met"
+reason = "Mechanism: agy --settings (per session, never saved) with statusLine {type:command} running zygo hook statusline. Verified locally: agy 1.5.20 --help lists --settings, settings.json keys for this session only; statusLine is a settings.json key. No user file is written."
+source = ["https://antigravity.google/docs/cli/statusline/"]
+
+[[grade]]
+criterion = "A-9.6"
+status = "not-met"
+reason = "Mechanism: none. agy runs status commands via sh -c / cmd /c; the cmd /c quoting of the zygo command on Windows is unverified."
+
+[[grade]]
+criterion = "A-9.7"
+status = "met"
+reason = "Mechanism: agy --settings (per session, never saved) with statusLine {type:command} running zygo hook statusline. Verified locally: agy 1.5.20 --help lists --settings, settings.json keys for this session only; statusLine is a settings.json key. No user file is written."
+source = ["https://antigravity.google/docs/cli/statusline/"]
+
+[[grade]]
+criterion = "A-9.8"
+status = "met"
+reason = "Mechanism: agy --settings (per session, never saved) with statusLine {type:command} running zygo hook statusline. Verified locally: agy 1.5.20 --help lists --settings, settings.json keys for this session only; statusLine is a settings.json key. No user file is written."
+source = ["https://antigravity.google/docs/cli/statusline/"]
+
+[[grade]]
+criterion = "A-9.9"
+status = "met"
+reason = "Mechanism: agy --settings (per session, never saved) with statusLine {type:command} running zygo hook statusline. Verified locally: agy 1.5.20 --help lists --settings, settings.json keys for this session only; statusLine is a settings.json key. No user file is written."
+source = ["https://antigravity.google/docs/cli/statusline/"]
+
+[[grade]]
+criterion = "A-9.10"
+status = "met"
+reason = "Mechanism: agy --settings (per session, never saved) with statusLine {type:command} running zygo hook statusline. Verified locally: agy 1.5.20 --help lists --settings, settings.json keys for this session only; statusLine is a settings.json key. No user file is written."
+source = ["https://antigravity.google/docs/cli/statusline/"]
+
+[[grade]]
+criterion = "A-9.11"
+status = "met"
+reason = "Mechanism: zygo mcp via mcp_config.json. plan_status listed as an MCP tool."
+source = ["https://antigravity.google/docs/mcp/"]
+
+[[grade]]
+criterion = "A-10.1"
+status = "met"
+reason = "Mechanism: launcher builds the child environment of agy. zygo starts agy as a child and applies the §8.4 denylist; agy reads only $EDITOR and GEMINI_API_KEY."
+source = ["https://antigravity.google/docs/cli/reference/"]
+
+[[grade]]
+criterion = "A-10.2"
+status = "met"
+reason = "Mechanism: launcher; no session token exists for agy. No proxy, so zygo issues no token and puts none in agy's environment."
+
+[[grade]]
+criterion = "A-11.1"
+status = "met"
+reason = "Mechanism: .agents/skills/<n>/SKILL.md, ~/.gemini/config/skills/ or plugin skills. Documented skill load; location conflicts with A-5.2."
+source = ["https://antigravity.google/docs/plugins/"]
+
+[[grade]]
+criterion = "A-11.2"
+status = "not-met"
+reason = "Mechanism: agy plugin (agents, hooks, MCP, rules; commands as skills). agy hook events and outputs differ (no UserPromptSubmit, PostToolUse cannot replace, exit codes ignored), so not every hook part loads in agy form."
+source = ["https://antigravity.google/docs/plugins/", "https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-11.3"
+status = "not-met"
+reason = "Mechanism: none. No output-style key; a lead agent body or rule could carry the text, but whether it adds to or replaces agy's base prompt is undocumented; unverified."
+source = ["https://antigravity.google/docs/cli/reference/"]
+
+[[grade]]
+criterion = "A-12.1"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy; profiles map roles to models through the proxy; subagent model is a tier only, so a profile cannot set role models."
+source = ["https://antigravity.google/terms/"]
+
+[[grade]]
+criterion = "A-13.1"
+status = "met"
+reason = "Mechanism: zygo descriptor field. zygo-side data; minimum version pinned from premises."
+
+[[grade]]
+criterion = "A-13.2"
+status = "met"
+reason = "Mechanism: agy --version. Verified locally: agy --version prints 1.5.20."
+
+[[grade]]
+criterion = "A-14.1"
+status = "met"
+reason = "Mechanism: PreInvocation injectSteps (or lead agent body via --agent). zygo puts the main role prompt first in the injected session text."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-14.2"
+status = "met"
+reason = "Mechanism: subagent file body. Body is the subagent system prompt; zygo writes the role prompt first."
+source = ["https://antigravity.google/docs/subagents/"]
+
+[[grade]]
+criterion = "A-15.1"
+status = "not-met"
+reason = "Mechanism: PreToolUse deny. Hook input has no agent or subagent id and hook firing inside subagents is undocumented; the guard cannot tell the main loop's edits; unverified."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-15.2"
+status = "met"
+reason = "Mechanism: subagent tools allowlist includes edit tools. Allowlist keeps edit_file/write_file for writing roles."
+source = ["https://antigravity.google/docs/subagents/"]
+
+[[grade]]
+criterion = "A-15.3"
+status = "not-met"
+reason = "Mechanism: PreToolUse allow. Same gap as A-15.1: hook input cannot identify the main loop, so zygo cannot measure its edits only; unverified."
+
+[[grade]]
+criterion = "A-16.1"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy; no context-window or auto-compaction setting."
+source = ["https://antigravity.google/terms/", "https://antigravity.google/docs/cli/reference/"]
+
+[[grade]]
+criterion = "A-16.2"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy; no window setting to change live."
+source = ["https://antigravity.google/terms/"]
+
+[[grade]]
+criterion = "A-16.3"
+status = "not-met"
+reason = "Mechanism: none. `agy conversations compact` compacts saved conversations; effect on the live conversation is undocumented; unverified."
+source = ["https://antigravity.google/docs/cli/reference/"]
+
+[[grade]]
+criterion = "A-17.1"
+status = "met"
+reason = "Mechanism: zygo mcp lists compact. MCP tool listing."
+source = ["https://antigravity.google/docs/mcp/"]
+
+[[grade]]
+criterion = "A-17.2"
+status = "not-met"
+reason = "Mechanism: none. Terms 6(a)/6(b): no proxy (SSE rewrite); no hook or MCP output can start compaction in agy; injecting /compact is unverified."
+source = ["https://antigravity.google/terms/"]
+
+[[grade]]
+criterion = "A-18.1"
+status = "not-met"
+reason = "Mechanism: none. No compaction hook event; auto-compaction is internal; /compact [message] is user-typed only."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-18.2"
+status = "not-met"
+reason = "Mechanism: none. No compaction hook event, so no text reaches compaction."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-19.1"
+status = "not-met"
+reason = "Mechanism: none. MCP calls and hook input carry no agent/subagent id; work_begin cannot record the caller."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-19.2"
+status = "not-met"
+reason = "Mechanism: PostToolUse hook appends lines. PostToolUse sees toolCall for main-loop calls, but hook firing inside subagents is undocumented and no agent id exists; unverified."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-19.3"
+status = "not-met"
+reason = "Mechanism: none. No subagent stop event; PostToolUse on invoke_subagent is not a stop signal (OpenCode calibration)."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-19.4"
+status = "met"
+reason = "Mechanism: PreToolUse decision deny. Deny hard-blocks the tool call."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "A-19.5"
+status = "met"
+reason = "Mechanism: zygo mcp. MCP tool listing."
+source = ["https://antigravity.google/docs/mcp/"]
+
+[[grade]]
+criterion = "A-20.1"
+status = "met"
+reason = "Mechanism: subagent tools allowlist without edit_file/write_file. Allowlist by definition; run_command remains, as with Bash elsewhere."
+source = ["https://antigravity.google/docs/subagents/"]
+
+[[grade]]
+criterion = "A-20.2"
+status = "not-met"
+reason = "Mechanism: none. No max-turns field; only nesting depth 10."
+source = ["https://antigravity.google/docs/subagents/"]
+
+[[grade]]
+criterion = "A-21.1"
+status = "met"
+reason = "Mechanism: zygo stub-agent launch test. zygo-side test of env, flags and written files; no agy mechanism needed."
+
+[[grade]]
+criterion = "A-21.2"
+status = "met"
+reason = "Mechanism: premise test against agy --help, settings $schema, plugin.json schema, hooks docs capture. agy publishes settings and plugin schemas."
+source = ["https://antigravity.google/docs/cli/reference/", "https://antigravity.google/docs/plugins/"]
+
+[[grade]]
+criterion = "A-22.1"
+status = "met"
+reason = "Mechanism: agy --settings (per session, never saved) with statusLine {type:command} running zygo hook statusline. Verified locally: agy 1.5.20 --help lists --settings, settings.json keys for this session only; statusLine is a settings.json key. No user file is written."
+source = ["https://antigravity.google/docs/cli/statusline/"]
+
+[[grade]]
+criterion = "A-22.2"
+status = "met"
+reason = "Mechanism: zygo premise under a zygo launch. The zygo-side premise measures whether agy announces its own updates; agy update and changelog exist."
+source = ["https://antigravity.google/docs/cli/reference/"]
+
+[[grade]]
+criterion = "A-22.3"
+status = "met"
+reason = "Mechanism: descriptor fact + zygo launcher exit line / zygo status. Exactly one party is set by the measured fact; zygo needs no agy surface for its own notice when the fact is true; else exit line."
+
+[[grade]]
+criterion = "A-23.1"
+status = "not-met"
+reason = "Mechanism: none. No prompt-submit hook; /zygo:<verb> would be parsed as an agy slash or skill; PreInvocation terminate before the model call is unverified."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "WA-1.1"
+status = "met"
+reason = "Mechanism: conversationId in hook stdin (SessionStart/PreInvocation). Captured before the first model call."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "WA-1.2"
+status = "met"
+reason = "Mechanism: agy --conversation <id>. Resume by id."
+source = ["https://antigravity.google/docs/cli/reference/"]
+
+[[grade]]
+criterion = "WA-2.1"
+status = "met"
+reason = "Mechanism: PreInvocation with invocationNum 0. Fires at turn start."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "WA-2.2"
+status = "met"
+reason = "Mechanism: Stop hook; terminationReason USER_CANCELED. Stop has a USER_CANCELED reason, which implies it fires on interrupt; not stated outright."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "WA-2.3"
+status = "not-met"
+reason = "Mechanism: none. No subagent start event; only the invoke_subagent tool call is seen (OpenCode calibration, AU27)."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "WA-2.4"
+status = "not-met"
+reason = "Mechanism: none. No subagent end event; PostToolUse on invoke_subagent is not a subagent stop signal."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "WA-2.5"
+status = "met"
+reason = "Mechanism: PreToolUse matcher invoke_subagent, decision deny. invoke_subagent is a matchable tool; deny hard-blocks."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "WA-3.1"
+status = "met"
+reason = "Mechanism: Stop hook decision continue + reason; continuationActive as stop_hook_active. Stop can keep the turn going with the unread count."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "WA-3.2"
+status = "met"
+reason = "Mechanism: PreInvocation invocationNum 0 injectSteps userMessage/systemMessage. Fires at each new turn and before the first call of a session."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "WA-3.3"
+status = "met"
+reason = "Mechanism: tmux send-keys by zygo. Wake is zygo-side tmux input; tmux use is allowed by the terms."
+source = ["https://antigravity.google/terms/"]
+
+[[grade]]
+criterion = "WA-3.4"
+status = "met"
+reason = "Mechanism: SessionStart, PreInvocation, Stop, PostToolUse hooks start mail sync. All four hook points exist."
+source = ["https://antigravity.google/docs/hooks/"]
+
+[[grade]]
+criterion = "WA-3.5"
+status = "met"
+reason = "Mechanism: zygo mcp. MCP tool listing."
+source = ["https://antigravity.google/docs/mcp/"]
+
+[[grade]]
+criterion = "WA-4.1"
+status = "met"
+reason = "Mechanism: zygo mcp. MCP tool listing."
+source = ["https://antigravity.google/docs/mcp/"]

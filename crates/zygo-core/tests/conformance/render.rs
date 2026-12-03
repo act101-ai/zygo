@@ -1,4 +1,4 @@
-//! The generator (K§6.2.6) and check item 10 (K§6.2.5): feature matrix, rollup and score in Markdown and JSON.
+//! The generator (K§6.2.6, with the assessments of K§6.2.8) and check item 10 (K§6.2.5): feature matrix, rollup and score in Markdown and JSON.
 
 use std::path::Path;
 
@@ -121,8 +121,8 @@ fn counts_row(word: &str, n: &Counts) -> Vec<String> {
     vec![word.into(), n.full.to_string(), n.partial.to_string(), n.none.to_string(), n.na.to_string(), format!("{} / {}", n.met, n.applicable)]
 }
 
-fn rollup_block(reg: &Registry, c: &Client, g: &GradeFile) -> String {
-    let r = derive::rollup(reg, g, c.supported);
+/// The tier table and the bar text of a rollup.
+fn rollup_table_bar(r: &Rollup) -> (String, String) {
     let header: Vec<String> = ["Tier", "full", "partial", "none", "n/a", "met / applicable"].map(String::from).to_vec();
     let rows = [("core", &r.core), ("standard", &r.standard), ("extra", &r.extra), ("total", &r.total)].map(|(w, n)| counts_row(w, n)).to_vec();
     let bar = if r.bar.meets {
@@ -130,6 +130,12 @@ fn rollup_block(reg: &Registry, c: &Client, g: &GradeFile) -> String {
     } else {
         format!("below bar: {}", r.bar.failing.iter().map(|id| md_text(id)).collect::<Vec<_>>().join(", "))
     };
+    (table(&header, rows), bar)
+}
+
+fn rollup_block(reg: &Registry, c: &Client, g: &GradeFile) -> String {
+    let r = derive::rollup(reg, g, c.supported);
+    let (tiers, bar) = rollup_table_bar(&r);
     let exceptions = if r.bar.exceptions.is_empty() {
         "none".to_string()
     } else {
@@ -140,13 +146,52 @@ fn rollup_block(reg: &Registry, c: &Client, g: &GradeFile) -> String {
         };
         r.bar.exceptions.iter().map(text).collect::<Vec<_>>().join("; ")
     };
+    format!("### {} {}\n\n{}\n\n- Bar: {bar}\n- Bar exceptions: {exceptions}\n- Release: {}", md_text(&c.name), md_text(&g.version), tiers, r.release)
+}
+
+/// The release text of an assessment (K§6.2.8), in place of a client's release state.
+pub const ASSESSMENT_RELEASE: &str = "assessment, not a client";
+
+/// The matrix column, score row and criteria section name of an assessment.
+fn assessment_name(a: &Assessment) -> String {
+    format!("{} (assessment)", md_text(&a.name))
+}
+
+fn assessment_rollup_block(reg: &Registry, a: &Assessment) -> String {
+    let r = derive::rollup(reg, &a.grades(), false);
+    let (tiers, bar) = rollup_table_bar(&r);
     format!(
-        "### {} {}\n\n{}\n\n- Bar: {bar}\n- Bar exceptions: {exceptions}\n- Release: {}",
-        md_text(&c.name),
-        md_text(&g.version),
-        table(&header, rows),
-        r.release
+        "### {} {} (assessment)\n\n{tiers}\n\n- Bar: {bar}\n- Release: {ASSESSMENT_RELEASE}\n\n{}",
+        md_text(&a.name),
+        md_text(&a.version),
+        md_text(&a.note)
     )
+}
+
+fn assessment_criteria_block(reg: &Registry, a: &Assessment) -> String {
+    let mut lines = vec![format!("### {}", assessment_name(a)), String::new()];
+    for (cap, _) in ordered(reg) {
+        for cr in &cap.criterion {
+            let line = match a.grade.iter().find(|e| e.criterion == cr.id) {
+                None => format!("- {} not met: no grade", md_text(&cr.id)),
+                Some(e) => {
+                    let word = match e.status {
+                        Status::Met => "met",
+                        Status::NotMet => "not met",
+                        Status::Na => "n/a",
+                    };
+                    let mut line = format!("- {} {word}: {}", md_text(&cr.id), md_text(e.reason.as_deref().unwrap_or("no reason")));
+                    if !e.source.is_empty() {
+                        let links: Vec<String> = e.source.iter().map(|u| format!("[{}]({})", md_text(u), link_dest(u))).collect();
+                        line.push_str(&format!(" (source: {})", links.join(", ")));
+                    }
+                    line
+                }
+            };
+            lines.push(line);
+        }
+    }
+    lines.join("\n")
 }
 
 fn criteria_block(reg: &Registry, c: &Client, g: &GradeFile, res: &Resolved) -> String {
@@ -185,34 +230,43 @@ fn criteria_block(reg: &Registry, c: &Client, g: &GradeFile, res: &Resolved) -> 
 
 /// The Markdown document of K§6.2.6: feature matrix, rollup, score, then the criteria list.
 pub fn markdown(reg: &Registry, grades: &[GradeFile], clients: &[Client], res: &Resolved) -> String {
+    markdown_with(reg, grades, clients, res, &[])
+}
+
+/// `markdown` with the assessments (K§6.2.8): a matrix column, a rollup, a score row and a criteria list each,
+/// after the clients. With no assessment the text is that of `markdown`.
+pub fn markdown_with(reg: &Registry, grades: &[GradeFile], clients: &[Client], res: &Resolved, assessments: &[Assessment]) -> String {
     let gc = graded(grades, clients);
+    let ga: Vec<(&Assessment, GradeFile)> = assessments.iter().map(|a| (a, a.grades())).collect();
     let caps = ordered(reg);
     let mut blocks = vec![format!("Generated by {GENERATED_BY}."), "# Conformance".into(), "## Feature matrix".into()];
     let mut header: Vec<String> = vec!["Capability".into(), "Tier".into()];
     header.extend(gc.iter().map(|(c, _)| md_text(&c.name)));
+    header.extend(ga.iter().map(|(a, _)| assessment_name(a)));
+    let columns: Vec<&GradeFile> = gc.iter().map(|(_, g)| *g).chain(ga.iter().map(|(_, g)| g)).collect();
     let rows = caps
         .iter()
         .map(|(cap, word)| {
             let mut r = vec![md_text(&format!("{} {}", cap.id, cap.name)), word.to_string()];
-            r.extend(gc.iter().map(|(_, g)| cell_text(&derive::cell(reg, g, &cap.id), url_of(g, &cap.id))));
+            r.extend(columns.iter().map(|g| cell_text(&derive::cell(reg, g, &cap.id), url_of(g, &cap.id))));
             r
         })
         .collect();
     blocks.push(table(&header, rows));
     blocks.push("## Rollup".into());
     blocks.extend(gc.iter().map(|(c, g)| rollup_block(reg, c, g)));
+    blocks.extend(ga.iter().map(|(a, _)| assessment_rollup_block(reg, a)));
     blocks.push("## Score".into());
     let header = ["Client", "Total", "Core", "Standard", "Extra"].map(String::from).to_vec();
-    let rows = gc
-        .iter()
-        .map(|(c, g)| {
-            let s = derive::scores(reg, g);
-            vec![md_text(&c.name), percent(s.total), percent(s.core), percent(s.standard), percent(s.extra)]
-        })
-        .collect();
+    let score_row = |name: String, g: &GradeFile| {
+        let s = derive::scores(reg, g);
+        vec![name, percent(s.total), percent(s.core), percent(s.standard), percent(s.extra)]
+    };
+    let rows = gc.iter().map(|(c, g)| score_row(md_text(&c.name), g)).chain(ga.iter().map(|(a, g)| score_row(assessment_name(a), g))).collect();
     blocks.push(table(&header, rows));
     blocks.push("## Criteria".into());
     blocks.extend(gc.iter().map(|(c, g)| criteria_block(reg, c, g, res)));
+    blocks.extend(ga.iter().map(|(a, _)| assessment_criteria_block(reg, a)));
     blocks.join("\n\n") + "\n"
 }
 
@@ -221,6 +275,8 @@ struct JDoc<'a> {
     generated_by: &'a str,
     weights: JWeights,
     clients: Vec<JClient<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    assessments: Vec<JClient<'a>>,
 }
 
 #[derive(Serialize)]
@@ -239,6 +295,12 @@ struct JClient<'a> {
     matrix: JMatrix<'a>,
     rollup: JRollup,
     score: JScore,
+    /// `true` for an assessment (K§6.2.8); absent for a client.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assessment: Option<bool>,
+    /// The note of an assessment; absent for a client.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'a str>,
 }
 
 /// The matrix map, written in capability order without `serde_json::Map`.
@@ -334,38 +396,67 @@ fn j_score(s: Scores) -> JScore {
     JScore { total: s.total, core: s.core, standard: s.standard, extra: s.extra }
 }
 
+/// The matrix of one client or assessment, in capability order.
+fn j_matrix<'a>(reg: &'a Registry, g: &'a GradeFile) -> JMatrix<'a> {
+    let matrix = ordered(reg)
+        .into_iter()
+        .map(|(cap, tier)| {
+            let cell = derive::cell(reg, g, &cap.id);
+            let met_reasons =
+                derive::met_reasons(reg, g, &cap.id).into_iter().map(|m| JMetReason { criterion: m.criterion, reason: m.reason }).collect();
+            let jc = JCell {
+                tier,
+                grade: grade_word(cell.grade),
+                value: cell.value,
+                url: url_of(g, &cap.id),
+                missing: j_unmet(cell.missing),
+                na: j_unmet(cell.na),
+                met_reasons,
+            };
+            (cap.id.as_str(), jc)
+        })
+        .collect();
+    JMatrix(matrix)
+}
+
 /// The JSON document of K§6.2.6, with a fixed key order and a final `\n`.
-pub fn json(reg: &Registry, grades: &[GradeFile], clients: &[Client], _res: &Resolved) -> String {
-    let caps = ordered(reg);
+pub fn json(reg: &Registry, grades: &[GradeFile], clients: &[Client], res: &Resolved) -> String {
+    json_with(reg, grades, clients, res, &[])
+}
+
+/// `json` with the assessments (K§6.2.8) under the key `assessments`, after `clients`: the shape of a client, with
+/// `"assessment": true` and the `note`. With no assessment the key is absent and the text is that of `json`.
+pub fn json_with(reg: &Registry, grades: &[GradeFile], clients: &[Client], _res: &Resolved, assessments: &[Assessment]) -> String {
     let clients = graded(grades, clients)
         .into_iter()
-        .map(|(c, g)| {
-            let matrix = caps
-                .iter()
-                .map(|(cap, tier)| {
-                    let cell = derive::cell(reg, g, &cap.id);
-                    let met_reasons =
-                        derive::met_reasons(reg, g, &cap.id).into_iter().map(|m| JMetReason { criterion: m.criterion, reason: m.reason }).collect();
-                    let jc = JCell {
-                        tier,
-                        grade: grade_word(cell.grade),
-                        value: cell.value,
-                        url: url_of(g, &cap.id),
-                        missing: j_unmet(cell.missing),
-                        na: j_unmet(cell.na),
-                        met_reasons,
-                    };
-                    (cap.id.as_str(), jc)
-                })
-                .collect();
+        .map(|(c, g)| JClient {
+            id: &c.id,
+            name: &c.name,
+            version: &g.version,
+            supported: c.supported,
+            matrix: j_matrix(reg, g),
+            rollup: j_rollup(derive::rollup(reg, g, c.supported)),
+            score: j_score(derive::scores(reg, g)),
+            assessment: None,
+            note: None,
+        })
+        .collect();
+    let ga: Vec<(&Assessment, GradeFile)> = assessments.iter().map(|a| (a, a.grades())).collect();
+    let assessments = ga
+        .iter()
+        .map(|(a, g)| {
+            let mut rollup = j_rollup(derive::rollup(reg, g, false));
+            rollup.release = ASSESSMENT_RELEASE;
             JClient {
-                id: &c.id,
-                name: &c.name,
-                version: &g.version,
-                supported: c.supported,
-                matrix: JMatrix(matrix),
-                rollup: j_rollup(derive::rollup(reg, g, c.supported)),
+                id: &a.client,
+                name: &a.name,
+                version: &a.version,
+                supported: false,
+                matrix: j_matrix(reg, g),
+                rollup,
                 score: j_score(derive::scores(reg, g)),
+                assessment: Some(true),
+                note: Some(&a.note),
             }
         })
         .collect();
@@ -373,6 +464,7 @@ pub fn json(reg: &Registry, grades: &[GradeFile], clients: &[Client], _res: &Res
         generated_by: GENERATED_BY,
         weights: JWeights { core: derive::WEIGHTS[0], standard: derive::WEIGHTS[1], extra: derive::WEIGHTS[2] },
         clients,
+        assessments,
     };
     serde_json::to_string_pretty(&doc).expect("the conformance JSON serializes") + "\n"
 }

@@ -2472,8 +2472,15 @@ fn tree_missing_client_grade_file_refused() {
 fn conformance_tree() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let (reg, grades, clients, resolved) = tree_check(&root, &root.join("docs/conformance"));
-    let md = render::markdown(&reg, &grades, &clients, &resolved);
-    let json = render::json(&reg, &grades, &clients, &resolved);
+    let assessments = assessment_files(&root.join("docs/conformance/assessment")).unwrap_or_else(|e| panic!("{e}"));
+    let faults = assessment_faults(&reg, &assessments, &clients);
+    assert!(faults.is_empty(), "{}", faults.iter().map(|f| format!("item {}: {}", f.item, f.text)).collect::<Vec<_>>().join("\n"));
+    let mut md = render::markdown_with(&reg, &grades, &clients, &resolved, &assessments);
+    md.push('\n');
+    md.push_str(include_str!("../../../docs/conformance/assessments/codex-passthrough.md"));
+    md.push('\n');
+    md.push_str(include_str!("../../../docs/conformance/assessments/pi.md"));
+    let json = render::json_with(&reg, &grades, &clients, &resolved, &assessments);
     if let Err(f) = render::compare_or_write(&root, &md, &json) {
         panic!("item {}: {}", f.item, f.text);
     }
@@ -2487,4 +2494,117 @@ fn render_markdown_met_reason_kept() {
 #[test]
 fn render_json_met_reason_kept() {
     met_reason::json_kept();
+}
+
+/// The fixture assessment `gamma` (K§6.2.8) with the fixture registry and clients.
+fn assessed() -> (Registry, Vec<Assessment>, Vec<Client>) {
+    let (r, _, c) = base();
+    let a = assessment_files(&fx().join("assessment")).unwrap_or_else(|e| panic!("{e}"));
+    (r, a, c)
+}
+
+/// The item 13 fault texts of `a`.
+fn assessment_texts(r: &Registry, a: &[Assessment], c: &[Client]) -> Vec<String> {
+    let f = assessment_faults(r, a, c);
+    assert!(f.iter().all(|x| x.item == 13), "{f:?}");
+    f.into_iter().map(|x| x.text).collect()
+}
+
+fn assessed_entry<'a>(a: &'a mut Assessment, criterion: &str) -> &'a mut AssessedGrade {
+    a.grade.iter_mut().find(|e| e.criterion == criterion).unwrap()
+}
+
+/// A `met` grade of an assessment needs no evidence: `gamma` has two `met` grades and no evidence key.
+#[test]
+fn assessment_met_without_evidence_accepted() {
+    let (r, a, c) = assessed();
+    assert_eq!(a.len(), 1);
+    assert_eq!(a[0].file.as_deref(), Some("gamma.toml"));
+    assert_eq!(assessed_entry(&mut a[0].clone(), "A-1.1").status, Status::Met);
+    assert_eq!(assessment_texts(&r, &a, &c), Vec::<String>::new());
+    // An assessment file holds no evidence key: an unknown key is refused.
+    let text = std::fs::read_to_string(fx().join("assessment/gamma.toml")).unwrap();
+    let with_ev = text.replace("status = \"met\"\nreason", "status = \"met\"\nevidence = [\"fixture:fixtures/x\"]\nreason");
+    assert!(Assessment::parse(&with_ev).unwrap_err().contains("evidence"));
+}
+
+#[test]
+fn assessment_core_na_refused() {
+    let (r, mut a, c) = assessed();
+    assessed_entry(&mut a[0], "A-1.2").status = Status::Na;
+    assert_eq!(assessment_texts(&r, &a, &c), ["assessment `gamma`: core criterion `A-1.2` is n/a"]);
+}
+
+#[test]
+fn assessment_missing_reason_refused() {
+    let (r, a0, c) = assessed();
+    for (criterion, reason) in [("A-1.1", None), ("A-1.2", Some(" ".to_string()))] {
+        let mut a = a0.clone();
+        assessed_entry(&mut a[0], criterion).reason = reason;
+        assert_eq!(assessment_texts(&r, &a, &c), [format!("assessment `gamma`: criterion `{criterion}` has no reason")]);
+    }
+    let long = format!(
+        "client = \"g\"\nname = \"G\"\nversion = \"1\"\nnote = \"n\"\n[[grade]]\ncriterion = \"A-1.1\"\nstatus = \"met\"\nreason = \"{}\"\n",
+        "x".repeat(301)
+    );
+    assert!(Assessment::parse(&long).unwrap_err().contains("more than 300"));
+    let broken =
+        "client = \"g\"\nname = \"G\"\nversion = \"1\"\nnote = \"n\"\n[[grade]]\ncriterion = \"A-1.1\"\nstatus = \"met\"\nreason = \"a\\nb\"\n";
+    assert!(Assessment::parse(broken).unwrap_err().contains("line break"));
+    let note = format!("client = \"g\"\nname = \"G\"\nversion = \"1\"\nnote = \"{}\"\n", "n".repeat(601));
+    assert!(Assessment::parse(&note).unwrap_err().contains("600"));
+    let source = "client = \"g\"\nname = \"G\"\nversion = \"1\"\nnote = \"n\"\n[[grade]]\ncriterion = \"A-1.1\"\nstatus = \"met\"\nreason = \"r\"\nsource = [\"http://x\"]\n";
+    assert!(Assessment::parse(source).unwrap_err().contains("https"));
+}
+
+#[test]
+fn assessment_id_of_a_client_refused() {
+    let (r, a0, c) = assessed();
+    let mut a = a0.clone();
+    a[0].client = "alpha".into();
+    let texts = assessment_texts(&r, &a, &c);
+    assert!(texts.contains(&"assessment `alpha`: the id is a client id".to_string()), "{texts:?}");
+    let mut a = a0.clone();
+    a[0].client = Agent::ALL[0].as_str().into();
+    a[0].file = None;
+    assert_eq!(assessment_texts(&r, &a, &c), [format!("assessment `{}`: the id is a client id", Agent::ALL[0].as_str())]);
+}
+
+#[test]
+fn assessment_criterion_graded_twice_refused() {
+    let (r, mut a, c) = assessed();
+    let again = a[0].grade[0].clone();
+    a[0].grade.push(again);
+    assert_eq!(assessment_texts(&r, &a, &c), ["assessment `gamma`: criterion `A-1.1` is graded 2 times"]);
+    let (_, mut a, _) = assessed();
+    a[0].grade.retain(|e| e.criterion != "A-3.1");
+    a[0].cell.retain(|x| x.capability != "WA-2");
+    assert_eq!(
+        assessment_texts(&r, &a, &c),
+        ["assessment `gamma`: criterion `A-3.1` has no grade", "assessment `gamma`: capability `WA-2` has no https cell url"]
+    );
+}
+
+/// An assessment gives a matrix column, a rollup, a score row and a criteria section after the clients; the JSON
+/// holds it under `assessments`. With no assessment the text is that of `markdown` and `json`.
+#[test]
+fn render_assessment_column_rollup_score_and_criteria() {
+    let x = render_input();
+    let (_, a, _) = assessed();
+    assert_eq!(render::markdown_with(&x.0, &x.1, &x.2, &x.3, &[]), md_of(&x));
+    assert_eq!(render::json_with(&x.0, &x.1, &x.2, &x.3, &[]), json_of(&x));
+    let md = render::markdown_with(&x.0, &x.1, &x.2, &x.3, &a);
+    assert!(row(&md, "| Capability |").ends_with("| Alpha | Beta | Gamma (assessment) |"), "{md}");
+    assert!(row(&md, "| A\\-3 Model list |").ends_with("| n/a (Gamma has no model picker\\.) |"), "{md}");
+    assert!(md.contains("### Gamma 3\\.0\\.0 (assessment)\n"), "{md}");
+    assert!(md.contains("- Bar: below bar: A\\-1\n- Release: assessment, not a client\n\nProjected grades for a test\\: not a client\\.\n"), "{md}");
+    assert_eq!(row(&md, "| Gamma (assessment) |"), "| Gamma (assessment) | 62% | 50% | n/a | 100% |");
+    assert!(md.contains("### Gamma (assessment)\n\n- A\\-1\\.1 met: Mechanism\\: a base URL setting\\. The terms allow it\\. (source: "), "{md}");
+    let j: serde_json::Value = serde_json::from_str(&render::json_with(&x.0, &x.1, &x.2, &x.3, &a)).unwrap();
+    assert_eq!(j["clients"].as_array().unwrap().len(), 2);
+    assert!(j["clients"][0].get("assessment").is_none());
+    let g = &j["assessments"][0];
+    assert_eq!((g["id"].as_str(), g["assessment"].as_bool(), g["supported"].as_bool()), (Some("gamma"), Some(true), Some(false)));
+    assert_eq!(g["rollup"]["release"], "assessment, not a client");
+    assert_eq!(g["score"]["total"], 62);
 }
