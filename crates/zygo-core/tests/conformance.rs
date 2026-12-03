@@ -2475,7 +2475,11 @@ fn conformance_tree() {
     let assessments = assessment_files(&root.join("docs/conformance/assessment")).unwrap_or_else(|e| panic!("{e}"));
     let faults = assessment_faults(&reg, &assessments, &clients);
     assert!(faults.is_empty(), "{}", faults.iter().map(|f| format!("item {}: {}", f.item, f.text)).collect::<Vec<_>>().join("\n"));
-    let md = render::markdown_with(&reg, &grades, &clients, &resolved, &assessments);
+    let mut md = render::markdown_with(&reg, &grades, &clients, &resolved, &assessments);
+    md.push('\n');
+    md.push_str(include_str!("../../../docs/conformance/assessments/codex-passthrough.md"));
+    md.push('\n');
+    md.push_str(include_str!("../../../docs/conformance/assessments/pi.md"));
     let json = render::json_with(&reg, &grades, &clients, &resolved, &assessments);
     if let Err(f) = render::compare_or_write(&root, &md, &json) {
         panic!("item {}: {}", f.item, f.text);
