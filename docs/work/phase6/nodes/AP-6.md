@@ -1,0 +1,10 @@
+# AP-6 — Stage 5 gets the credential and the headers of a candidate from its kind
+
+**Size:** 3 🥟
+**Spec:** auth providers design A§6 (first item), A§5.1 (row `api-key` and the text under the table)
+**Files:** `crates/zygo-proxy/src/kind/mod.rs`, `crates/zygo-proxy/src/kind/api_key.rs`, `crates/zygo-proxy/src/lib.rs`, `crates/zygo-proxy/src/provider.rs`, `crates/zygo-proxy/src/forward.rs`, `crates/zygo-proxy/src/resolve.rs`, `crates/zygo-proxy/tests/kind_seam.rs`
+**Consumes:** `Provider.kind` (AP-3), `zygo_config::ProviderKind` (AP-3)
+**Produces:** `zygo_proxy::kind::ProviderKind` (the trait: `credential(&self, p: &Provider, ctx: &RequestCtx) -> Result<Credential, Missing>` and `headers(&self, c: &Credential, d: Dialect) -> HeaderMap`), `zygo_proxy::kind::Credential` (holds the secret for the scrub and never prints it), `zygo_proxy::kind::Missing` (the reason a candidate drops: no key, no login, refresh failed), `zygo_proxy::kind::of(k: zygo_config::ProviderKind) -> &'static dyn ProviderKind`, `zygo_proxy::kind::usable(p: &Provider, keys: &dyn KeyResolver, agent: Agent) -> bool` (the stage 5 check without a request; the launcher uses it), `Candidate.credential` (in place of `Candidate.key`)
+**Seams:** `zygo_proxy::kind::of` (unit tests of the `api-key` kind in the test target `kind_seam`); the request path through `ProviderStage`.
+**Acceptance:** `cargo test --locked -p zygo-proxy --test kind_seam` → zero failures, with a test for each of: the `api-key` kind gives `x-api-key` for the `anthropic` dialect and `authorization: Bearer` for the other two; a provider with no `key` sends no credential; a key that does not resolve drops the candidate and gives `zygo_provider_key_missing` when each candidate dropped for that reason; the response scrub receives the key of the kind's credential
+**Premises:** the existing tests of `zygo-proxy` pass with no change to an expected value: this node moves code behind the trait and changes no behaviour. A kind with no impl yet (`claude`, `codex`) drops its candidate.
