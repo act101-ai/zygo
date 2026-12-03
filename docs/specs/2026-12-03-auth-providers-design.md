@@ -1,6 +1,6 @@
 # zygo: providers, auth kinds and subscription logins — design
 
-**Status:** proposed 2026-12-03
+**Status:** approved 2026-12-03 (D1)
 **Date:** 2026-12-03
 **Ledger:** `docs/work/auth-providers/decisions.md` (rows `D<n>`)
 **Base specs:** `docs/specs/2026-11-18-zygo-design.md` (`§n`), `docs/specs/2026-11-25-client-model-design.md` (`K§n`), `docs/specs/2026-11-24-workspace-definition-design.md` (`R§n`). `A§n` is a section of this document; `PAn` are its premises.
