@@ -1,122 +1,214 @@
-# zygo: auth providers — design
+# zygo: providers, auth kinds and subscription logins — design
 
 **Status:** proposed 2026-12-03
 **Date:** 2026-12-03
 **Ledger:** `docs/work/auth-providers/decisions.md` (rows `D<n>`)
-**Base specs:** `docs/specs/2026-11-18-zygo-design.md` (`§n`), `docs/specs/2026-11-25-client-model-design.md` (`K§n`). `A§n` is a section of this document; `PAn` are its premises.
+**Base specs:** `docs/specs/2026-11-18-zygo-design.md` (`§n`), `docs/specs/2026-11-25-client-model-design.md` (`K§n`), `docs/specs/2026-11-24-workspace-definition-design.md` (`R§n`). `A§n` is a section of this document; `PAn` are its premises.
 
-Each decision has a mark. **(operator)**: the operator made it. **(author)**: the author made it; the operator can change it at the gate. Code references are `file:line` at commit `376770b6` (`main`, 2026-12-03).
+Each decision cites its ledger row. Rows `By operator` are the operator's decisions; rows `By author` are recommendations for the gate. Code references are `file:line` at commit `376770b6` (`main`, 2026-12-03).
 
-This document does not plan work nodes. The operator decides later when to plan it **(operator, D2)**.
+This document does not plan work nodes. The operator decides later when to plan it (D2).
 
 ---
 
 ## 1. Intent
 
-The proxy already translates Anthropic Messages to the OpenAI Responses API (K§6.4, `crates/zygo-proxy/src/translate/responses.rs`). A Claude Code session can therefore send a request to a GPT model when a provider for that model exists. Today each upstream credential is a fixed key (`KeyRef`: `env:` or `keychain:`, `crates/zygo-config/src/schema.rs:309-357`). A subscription login (a ChatGPT plan, a Claude plan) is not a fixed key: it is an OAuth token that expires and that the owner renews.
+The proxy translates Anthropic Messages to the OpenAI Responses API (K§6.4). A Claude Code session can send a request to a GPT model when a provider for that model exists. Three things stop the operator from using a ChatGPT subscription that way:
 
-The Claude subscription works today only as passthrough: Claude Code sends its own login token on each request and the proxy forwards it (§12.4, `crates/zygo-proxy/src/passthrough.rs:72-87`). zygo holds no subscription credential.
+- A provider credential is a fixed key (`KeyRef`: `env:` or `keychain:`, `crates/zygo-config/src/schema.rs:309-357`). A subscription login is an OAuth token that expires.
+- A provider is not a named thing. Its block (`base_url`, `dialects`, `key`) is repeated inside each `[[model]]` (`crates/zygo-config/data/catalog.toml`).
+- The Claude subscription is a session mode (`zygo claude --passthrough`, §12), not a provider. A passthrough session skips role resolution (`crates/zygo-proxy/src/passthrough.rs:181-235`), so it cannot send one role to Claude and another to GPT.
 
-This design adds **auth providers**: a subscription login becomes a credential source that the proxy uses for upstream requests. The first two are `claude` and `chatgpt`. With `chatgpt`, a Claude Code session runs GPT models on the operator's ChatGPT plan.
+This design makes the provider the one abstraction (D17): a named entry with a **kind** (its auth method), a **dialect** (its API style), and an account where the kind has one. Passthrough becomes the `claude` kind, and `--passthrough` goes away (D16). A role pins a provider (D22). The ChatGPT login is the `codex` kind; the Grok login is the `grok` kind (D32, D33).
 
 ## 2. Goals
 
-- **A-G1.** A `zygo claude` session sends a request for a GPT model to the ChatGPT Codex backend on the operator's ChatGPT subscription, through the existing Messages ↔ Responses translation.
-- **A-G2.** Claude subscription passthrough becomes the `claude` auth provider **(operator, D6)**. A `zygo claude --passthrough` session works as it does today.
-- **A-G3.** One auth provider can hold more than one account. An account is a config directory **(operator, D7)**. The feature is not advertised: no README text, no help line beyond the verb list.
-- **A-G4.** `zygo auth <provider> <verb>` manages the accounts **(operator, D8)**.
-- **A-G5.** A token never appears in a log, a result, the usage store, a session file or an error body.
+- **A-G1.** In one `zygo claude` session, a role pinned to `claude` runs on the Claude Code login and a role pinned to `codex` runs on the ChatGPT login.
+- **A-G2.** Each surface of `--passthrough` has a stated replacement (A§5.8). A workspace pool member works as it does today (R§9.5).
+- **A-G1b.** The same for a role pinned to `grok`, on the Grok login (D32, D33).
+- **A-G3.** More than one `codex` or `grok` account and more than one Claude login, through config directories, not advertised: no README text, no help line beyond the verb list (D7).
+- **A-G4.** `zygo auth <provider> <verb>` manages every credential: keys, Claude logins, ChatGPT logins (D8, D18). `zygo keys` goes away.
+- **A-G5.** A token never appears in a log, a result, the usage store, a session file, `config show` or an error body.
 
 ## 3. Non-goals
 
-- A Google (Gemini) auth provider **(operator, D5)**: "I won't take that risk with Google because my life is in there."
-- A change of model or provider in the middle of a tool call **(operator, D4)**. A conversation that changes provider between turns loses the earlier provider's reasoning items, as K§6.4.3 already states (`reasoning_dropped:<n>`).
-- An auth provider in serve mode (D14).
-- A `zygo codex` launcher. That is K§6.3; this design does not need it.
-- Advice or text about the vendors' terms beyond the README sentence that §12.1 already has. The operator accepts the risk for the operator's own accounts **(operator, D3)**.
+- A Google provider kind (D5).
+- A change of provider in the middle of a tool call (D4). A conversation that changes provider between turns loses the earlier provider's reasoning items (K§6.4.3, `reasoning_dropped:<n>`).
+- zygo reading or renewing a Claude login token (D20). Claude Code keeps and renews its own login.
+- The `claude`, `codex` and `grok` kinds in serve mode (D27).
+- A compatibility layer for the old config form (D19).
+- A `zygo codex` launcher (K§6.3).
 
 ## 4. Terms
 
-- **Auth provider:** a kind of subscription login, with its token form, its refresh rule, its upstream host and its request headers. Built-in: `claude`, `chatgpt`. It is data plus one refresh function, in the form of the §12.2 credential-type rows.
-- **Account:** one login of one auth provider. It has a name and a config directory. The account `default` is the vendor's own default directory.
-- **Config directory:** the directory where the vendor's own CLI keeps its login. For `chatgpt` it is a `CODEX_HOME` (default `~/.codex`; token file `auth.json`). For `claude` it is a `CLAUDE_CONFIG_DIR` (default `~/.claude`).
-- **Auth reference:** the provider config field `auth = "<provider>[/<account>]"`. It is the alternative to `key`.
+- **Provider:** a named entry: kind, base URL, dialects, credential settings, flags. Defined once; routes refer to it by name.
+- **Kind:** the provider's auth method. `api-key`, `claude`, `codex`, `grok` (A§5.1).
+- **Dialect:** the provider's API style: `anthropic`, `openai` (Responses), `openai-chat`. The type exists (`zygo_core::Dialect`).
+- **Route:** one way to serve a model: `{ provider, upstream_model, price }`.
+- **Account:** one login. For `codex`: a `CODEX_HOME` directory, named by the provider entry. For `claude`: the `CLAUDE_CONFIG_DIR` that Claude Code launches with, chosen per session (A§5.5).
+- **Pin:** a role's chosen provider: `<model>@<provider>` (D22).
+- **Login mode:** a Claude Code launch that keeps Claude Code's own login (today's passthrough launch, §12.3). **Key mode:** a launch with `apiKeyHelper` (today's normal launch).
 
 ## 5. Behaviour
 
-### 5.1 Accounts (D9, D10)
+### 5.1 Provider kinds (D17)
 
-- An account is a name and a config directory. zygo keeps the list in `<data_dir>/auth.toml` (0600, written in the same way as `keys.toml`, `crates/zygo-config/src/keys.rs:141-166`). The file holds names and paths only, never a token.
-- `default` exists for each auth provider without an entry: it is the vendor's default directory. So the operator's existing `codex login` (or OpenCode-era Codex login) works with no `add` step.
-- A named account gets a directory `<data_dir>/auth/<provider>/<name>/`, mode 0700.
-- zygo reads the token from the vendor's file in the config directory. It does not copy the token into its own key store. Reason: the vendor CLI and zygo share one login and one refresh chain. Two refresh chains for one login conflict when the vendor rotates the refresh token (PA2).
+| Kind | Base URL | Dialects | Credential | Local only |
+|---|---|---|---|---|
+| `api-key` | required | required | `key = "env:…"` or `"keychain:…"`; no key = a local endpoint. Header by dialect (`x-api-key` for `anthropic`, `authorization: Bearer` otherwise), as `crates/zygo-proxy/src/forward.rs:92-103`. | no |
+| `claude` | fixed `https://api.anthropic.com` | fixed `anthropic` | the client's own login header, checked against the allowlist of the `CLAUDE_AI` row (`passthrough.rs:29-44`). Only a client whose descriptor names that credential sends one (Claude Code, `crates/zygo-core/src/client/claude_code.rs:35`). | yes |
+| `codex` | fixed: the Codex backend (PA1) | fixed `openai` | the token in the account's `auth.json`; zygo renews it (A§5.6). | yes |
+| `grok` | fixed: the host that PA6 finds | fixed: the dialect that PA6 finds | the token in the Grok CLI's login file in the account's directory; zygo renews it when the form allows (A§5.6a). | yes |
 
-### 5.2 CLI (D11)
+A kind is data plus a small trait (A§6). A later kind is a new row and a new impl. A Grok API key needs no kind: it is an `api-key` provider (built-in `xai`, `env:XAI_API_KEY`, dialects from PA6).
 
-`zygo auth <provider> <verb>`; `<provider>` is `claude` or `chatgpt`.
+### 5.2 Config form (D17, D19)
 
-| Verb | Does |
+```toml
+[provider.anthropic]          # built-in
+kind = "api-key"
+base_url = "https://api.anthropic.com"
+dialects = ["anthropic"]
+key = "env:ANTHROPIC_API_KEY"
+
+[provider.claude]             # built-in
+kind = "claude"
+
+[provider.codex]              # built-in; account "default" = ~/.codex
+kind = "codex"
+
+[provider.codex-work]         # an extra account: a second instance
+kind = "codex"
+account = "work"
+
+[[model]]
+id = "claude-opus-5-5"
+  [model.facts]               # unchanged
+  [[model.route]]
+  provider = "anthropic"
+  upstream_model = "claude-opus-5-5"
+  price_usd_per_mtok = { input = 4.0, output = 20.0, cache_read = 0.20, cache_write = 8.0, cache_write_5m = 5.0 }
+  [[model.route]]
+  provider = "claude"
+  upstream_model = "claude-opus-5-5"
+```
+
+- `enabled`, `flags` and `forward_headers` move to the provider. `config check` refuses a field that the kind does not take (`base_url` on `claude`, `key` on `codex`, `account` on `api-key`), a route to an unknown provider, and a route whose provider's dialects are fixed and do not match.
+- A route on a `claude`, `codex` or `grok` provider has no price; its cost is 0 (D28).
+- Providers merge across layers by name, as the per-model providers do today (`crates/zygo-config/src/layers.rs:205,409`). Routes merge by `(model, provider)`.
+- The old form (`[[model.provider]]`) is refused by `config check` with a message that shows the new form (D19). The change converts the built-in catalog and the operator's config in the same pull request; zygo has no converter.
+
+### 5.3 Roles and pins (D21, D22)
+
+- No pin exists today: a role names a model only (`schema.rs:375-397`); §10.4 "pinning" is the runtime cache pin (`crates/zygo-proxy/src/session.rs:247`). This design adds the config pin.
+- Each place that names a model for a role takes `<model>` or `<model>@<provider>`: `[role.<name>] model`, a profile's `overrides`, `roles.<name>.model`, and `--model`.
+- `resolve()` (`crates/zygo-proxy/src/resolve.rs:29-75`): with a pin, the candidate list is the pinned route only; without a pin, the routes in config order, as today. The runtime cache pin still applies inside an unpinned list.
+- The built-in roles stay unpinned, and each Claude model lists `anthropic` before `claude` (D21). The operator pins roles in the operator's own config or profile, for example `overrides = { lead = "claude-opus-5-5@claude", code = "gpt-6.2-astra@codex" }`.
+
+### 5.4 Launch mode (D23, D24)
+
+- At launch, the launcher resolves each effective role (main role, the four model rows, the subagent model, the custom roles) against the config. **Login mode** when the first usable candidate of any of them is a `claude` provider; else **key mode**. "Usable" uses the same key check as stage 5 (`crates/zygo-proxy/src/provider.rs:85-117`).
+- Login mode writes what the passthrough launch writes today plus the model rows: `ANTHROPIC_BASE_URL`, the hint and custom headers with `X-Zygo-Token`, `ANTHROPIC_MODEL` and the model rows, `availableModels`, `modelPicker`, and `model` on generated subagents. It does not write `apiKeyHelper`, `DISABLE_LOGIN_COMMAND` or `DISABLE_LOGOUT_COMMAND`. The refusals of today's passthrough launch stay in login mode: `--bare`, `CLAUDE_CODE_SIMPLE`, a managed `apiKeyHelper` or API key (`crates/zygo-launch/src/client/claude_code/mod.rs:670-698`). The refusal of role names (same place) goes away: role names now resolve.
+- Key mode is today's normal launch.
+- The profile applies in both modes, except to a pool member (A§5.8). Today a passthrough launch drops it (`crates/zygo-launch/src/launcher.rs:419,440-441`).
+- In login mode the proxy identifies the session by `X-Zygo-Token` (`crates/zygo-proxy/src/identity.rs:35-49`); in key mode by the helper token, as today.
+- A role pinned to `claude` in a session whose client sends no Claude login (OpenCode) → launch exit 2: "`<role>` is pinned to claude, which needs Claude Code". An unpinned `claude` route in such a session drops, as a candidate with a missing key does.
+- PA5 checks that Claude Code in login mode sends a role name (`lead`) unchanged as `model`.
+
+### 5.5 Claude logins (D20, D31)
+
+- zygo never reads, stores or renews a Claude login. The `claude` kind forwards the client's header, only to `api.anthropic.com`, and removes it from every other route (today's host check, `forward.rs:465-492`).
+- A Claude account is a directory `<data_dir>/auth/claude/<name>/` (0700). `zygo auth claude add <name>` creates it and runs `claude` with `CLAUDE_CONFIG_DIR` set, for the operator to `/login`.
+- A session chooses its Claude account by the profile field `claude_account = "<name>"`; without it, Claude Code's own default directory. The launcher sets `CLAUDE_CONFIG_DIR` (the code exists: `crates/zygo/src/cmd/client/claude_code.rs:160-180`).
+- A workspace pool member (R§9.5) keeps its pool directory as its `CLAUDE_CONFIG_DIR` (D29).
+
+### 5.6 ChatGPT logins (D25, D26)
+
+- A `codex` provider's account is a `CODEX_HOME`: `default` = `~/.codex` (no `add` step, so an existing `codex login` works); another name = `<data_dir>/auth/codex/<name>/` (0700).
+- zygo reads the token from the vendor's `auth.json` there and does not copy it. Reason: one login and one refresh chain shared with the Codex CLI; two chains for one login conflict when the vendor rotates the refresh token (PA2).
+- **Refresh.** When the token expires within the margin that PA2 gives, the provider takes an exclusive lock on the file, reads it again, refreshes only if it is still old, and writes it back atomically in the vendor's form. One refresh at a time per account. A failed refresh → `503 zygo_auth_refresh_failed`, with the vendor's error code and no token.
+- **Request.** The provider adds the headers PA1 confirms (bearer token, account id, others) and forces the body fields PA1 confirms (expected: `store: false`, `stream: true`, `instructions` present). A non-streamed client request is streamed upstream and collected.
+- `KeyScrub` (`forward.rs:1260-1310`) gets the access token as the key.
+- No login in the account → the candidate drops; when all drop → `503 zygo_auth_missing` "run zygo auth <provider> add".
+- The catalog lists the GPT model ids that PA3 confirms, each with an `openai` route and a `codex` route.
+
+### 5.6a Grok logins (D32, D33)
+
+- A `grok` provider's account is a Grok CLI config directory: `default` = the Grok CLI's own default directory (PA6); another name = `<data_dir>/auth/grok/<name>/` (0700).
+- The rules of A§5.6 apply: read the vendor's file, no copy, refresh under a lock, the same errors, the scrub.
+- PA6 decides the host, the dialect, the token form and whether a refresh is possible. If the Grok CLI login gives no token that a third program can use, the `grok` kind is dropped by a new ledger row; the `xai` `api-key` provider stays.
+- The catalog lists the Grok model ids that PA6 confirms, each with an `xai` route and a `grok` route.
+
+### 5.7 CLI: `zygo auth` (D8, D18, D26)
+
+`zygo auth <provider> <verb>`, where `<provider>` is a configured provider name. The verb acts by the provider's kind.
+
+| Verb | `api-key` | `claude` | `codex` and `grok` |
+|---|---|---|---|
+| `add [<name>]` | reads the key from stdin into the provider's `keychain:` ref (as `zygo keys set` today, `crates/zygo/src/cmd/keys.rs`). An `env:` ref → exit 2 with the variable name. | creates the account directory and runs `claude` there for `/login`; `<name>` required | creates the account directory and runs the vendor login (`codex login` with `CODEX_HOME`; the Grok CLI login with its directory variable, PA6); without `<name>`: `default` |
+| `list` | the provider, its key ref, `set`/`missing` | each account: name, directory, `logged in`/`no login` (from the presence of the login, not its content) | each account: name, directory, `ok`/`expired`/`no login`, expiry time |
+| `status [<name>]` | `list` line plus one live request | `list` line | `list` line plus one live request (one refresh if expired) |
+| `rm [<name>]` | removes the key | removes the account directory; `default` refused | removes the account directory; `default` refused |
+
+A missing vendor CLI on `add` → exit 2 with the CLI name. No output holds a secret. `zygo keys` is removed; `zygo doctor` reports the key store backend as today.
+
+### 5.8 What happens to each passthrough surface (D16)
+
+| Surface today | Becomes |
 |---|---|
-| `add [<name>]` | Creates the account directory and runs the vendor CLI login with the directory set (`CODEX_HOME=<dir> codex login`; `CLAUDE_CONFIG_DIR=<dir> claude` then `/login`). Without `<name>`: logs in `default`. |
-| `list` | One line per account: name, directory, state (`ok`, `expired`, `no login`), expiry time. Never a token. |
-| `status [<name>]` | One account: the `list` line, plus a live check that the token works (one refresh if expired). |
-| `rm <name>` | Removes the entry and its directory. `default` is refused: zygo does not delete the vendor's own directory. |
+| `zygo claude --passthrough` (`crates/zygo/src/cmd/client/claude_code.rs:22-24`) | removed; the flag → exit 2: "pin roles to the claude provider" |
+| Session `passthrough` (`crates/zygo-proxy/src/session.rs:144,238,317-354`) | removed; the session records its launch mode |
+| `PassthroughStage` in place of `ResolveStage` (`passthrough.rs:181-235`, `pipeline.rs:169`) | removed; `ResolveStage` runs for every session; the `claude` kind supplies the credential at stage 5 |
+| `zygo_passthrough_local_only` (`routes.rs:139-140`) | `config check` and `zygo serve` refuse `claude`, `codex` and `grok` providers (D27) |
+| `zygo_passthrough_token_invalid`, `zygo_passthrough_no_login` | `zygo_session_token_invalid`, `zygo_claude_no_login` |
+| Loadout pane `passthrough` (`crates/zygo-config/src/schema.rs:1028`), `takes_passthrough` (`schema.rs:936-948`, `check.rs:445,486`) | removed; `pool` stays |
+| Pool member `passthrough = true` (`crates/zygo-workspace/src/up.rs:1105`), saved launch (`state.rs:198`, `loadout.rs:79,249`) | the member keeps its pool `CLAUDE_CONFIG_DIR`, and each of its roles whose model has a `claude` route is pinned to `claude`; no profile applies to it, as R§9.5 says (D29) |
+| Status line "passthrough" segment (`crates/zygo-hooks/src/statusline/render.rs:745-751`, `statusline/data.rs:419-490`) | the segment shows the main role's provider when its kind is `claude`, `codex` or `grok` (D30) |
+| Usage `passthrough` column (`crates/zygo-usage/src/schema.rs:22,128`) | rows record the provider name; the column stays for old rows and new rows write it from the kind (D28) |
+| `docs/passthrough.md`, `README.md:35,146`, base §12, R§9.5 | rewritten for the `claude` kind |
 
-A missing vendor CLI on `add` → exit 2 with the CLI name and its install hint. The CLI follows the `keys` verb pattern (`crates/zygo/src/cmd/keys.rs:12-27`).
+### 5.9 Serve mode (D27)
 
-### 5.3 Provider config (D12, D15)
-
-- A provider entry takes `auth = "<provider>[/<account>]"` in place of `key`. `config check` refuses an entry with both, an unknown provider, and an unknown account.
-- Built-in provider `chatgpt` (catalog data): base URL of the Codex backend (PA1), dialect `openai`, `auth = "chatgpt"`, price 0. It serves the GPT models that the account's plan lists (PA3); the catalog lists the ids that PA3 confirms.
-- The built-in roles do not change: every role stays a Claude model. A GPT model is used by its id (`/model <id>`, `--model <id>`), or by a profile override that points a role at it.
-- The usage row of a request on an auth provider has cost 0 and the label `subscription:<provider>/<account>`.
-
-### 5.4 Proxy
-
-- **Stage 5 (provider).** A candidate with `auth` gets its token from the auth provider at request time, in place of `SystemKeys` (`crates/zygo-proxy/src/provider.rs:19-26`). An account with no login → the candidate drops, as a missing key does today; when all drop → `503 zygo_auth_missing` "run zygo auth <provider> add".
-- **Refresh.** When the token expires within 60 seconds (PA2 gives the margin), the auth provider takes an exclusive lock on the token file, reads it again, refreshes only if it is still old, and writes it back atomically in the vendor's form. One refresh at a time per account. A failed refresh → `503 zygo_auth_refresh_failed`, with the vendor's error code but no token.
-- **Headers.** The auth provider supplies the upstream headers: for `chatgpt`, `authorization: Bearer <access token>` plus the account header and the other headers PA1 confirms; for `claude`, `authorization: Bearer <token>` plus `anthropic-beta: oauth-2025-04-20` (§12.4). Each is marked sensitive.
-- **Request shape.** The `chatgpt` provider forces each field PA1 confirms (expected: `store: false`, `stream: true`, `instructions` present). A non-streamed client request is streamed upstream and collected.
-- **Scrub.** `KeyScrub` (`crates/zygo-proxy/src/forward.rs:1260-1310`) gets the access token as the key, so a copy in a response is replaced.
-
-### 5.5 The `claude` auth provider and passthrough (D13)
-
-- The `CLAUDE_AI` credential-type row (`crates/zygo-proxy/src/passthrough.rs:32-44`) becomes the `claude` auth provider's data. Passthrough is the `claude` auth provider in **client** mode: the credential is the client's own header, as today. §12.3 and §12.4 do not change for `zygo claude --passthrough`.
-- In **account** mode (`auth = "claude[/<account>]"` on a provider), the proxy reads the token from the account's config directory and sends it. Any client then uses the Claude subscription, also OpenCode.
-- PA4 decides where Claude Code keeps the token for a config directory on each OS. If a platform keeps it where zygo cannot read it, account mode is not available on that platform, and `zygo auth claude add` says so; client mode still works.
-
-### 5.6 Serve mode (D14)
-
-`zygo serve` refuses a config with an `auth` provider: `config check` error "auth providers are local only". The reason is §12.1: a subscription credential never passes through a shared server.
+`zygo serve` refuses a config with a `claude`, `codex` or `grok` provider: `config check` error "subscription providers are local only". Reason: §12.1, a subscription credential never passes through a shared server.
 
 ## 6. Seams
 
-- `AuthProvider` trait: `token(account) -> Result<Token>`, `headers(&Token) -> HeaderMap`, `refresh(account)`. Unit tests drive it against a temp config directory and a local fake token endpoint.
-- `zygo auth` verbs: integration tests with a fake vendor CLI on `PATH` that writes a token file.
-- Proxy stage 5: the existing proxy test harness with a fake Codex backend (records headers and body) and a fake token endpoint.
-- `config check`: the existing config tests.
+- `ProviderKind` trait: `credential(&Provider, &RequestCtx) -> Result<Credential>` and `headers(&Credential, Dialect) -> HeaderMap`; `codex` adds `refresh(account)`. Unit tests drive each kind; the `codex` tests use a temp `CODEX_HOME` and a local fake token endpoint.
+- Config: `config check` tests for the new form, each refusal, and the merge.
+- `resolve()`: pin tests in `crates/zygo-proxy/tests/`.
+- Launch mode: `crates/zygo-launch/tests/claude_code.rs` (login and key mode written files and environment).
+- Proxy: the existing test harness with a fake Codex backend and a fake token endpoint; the passthrough tests become `claude` kind tests.
+- `zygo auth`: integration tests with fake `claude` and `codex` CLIs on `PATH`.
+- Pool: the existing workspace tests for `apply_pool`.
 
 ## 7. Premises
 
-Each premise is a live run on the operator's accounts, with its record in `fixtures/` (as the agent premises, `docs/premises.md`). The plan runs PA1 to PA3 first: the `chatgpt` provider depends on them.
+Live runs on the operator's accounts, each with its record in `fixtures/` and a row in `docs/premises.md`. PA1 to PA3 come first for the `codex` kind, PA6 for the `grok` kind. PA5 comes first for the launch mode.
 
-- **PA1. Codex backend request.** The base URL, the required headers (account id, originator, others), the required body fields, and the streamed event form. Pass: one translated request from a `zygo claude` session gets a streamed answer. Fail: record the error; the design changes by a new ledger row.
-- **PA2. Token refresh.** The token file form of `auth.json`, the refresh endpoint and body, whether the refresh token rotates, and the access-token lifetime. Pass: a refresh by zygo leaves `codex` logged in.
-- **PA3. Model list.** The GPT model ids that a Pro plan accepts on the Codex backend.
-- **PA4. Claude token location.** Where Claude Code keeps the login of a `CLAUDE_CONFIG_DIR` on Linux and on macOS (file or OS keychain), and whether a zygo refresh leaves Claude Code logged in.
+- **PA1. Codex backend request.** The base URL, required headers, required body fields and the streamed event form. Pass: one translated request from a `zygo claude` session gets a streamed answer.
+- **PA2. Codex token refresh.** The `auth.json` form, the refresh endpoint and body, whether the refresh token rotates, the access-token lifetime. Pass: a refresh by zygo leaves `codex` logged in.
+- **PA3. Codex model list.** The GPT model ids that a Pro plan accepts on the Codex backend.
+- **PA6. Grok login.** The Grok CLI's login directory and its variable, the token file form, the API host and dialect the token works on, the refresh rule, and the model ids a SuperGrok plan accepts. Pass: one translated request from a `zygo claude` session on the Grok login gets an answer, and a refresh by zygo leaves the Grok CLI logged in.
+- **PA5. Role names in login mode.** Claude Code logged in with `/login` and `ANTHROPIC_BASE_URL` set sends `--model lead`, `/model lead` and a subagent `model = "code"` unchanged. Fail: the launcher writes vendor model ids in login mode and the proxy maps them back by a session table; a new ledger row records it.
+
+Any premise outcome that changes this design is a new ledger row.
 
 ## 8. Alternatives rejected
 
-- **zygo runs its own OAuth login (PKCE) and keeps tokens in its key store.** It makes a second refresh chain for the same login, which conflicts with the vendor CLI when the refresh token rotates (PA2), and it puts OAuth client code in zygo for each vendor. The vendor CLI already does the login.
-- **Read OpenCode's `auth.json`.** It ties zygo to a third client's private file form. The vendor's own directory is the source both CLIs share.
-- **Accounts as keys (`keychain:` entries).** A key does not expire; an OAuth token does. The refresh rule needs the vendor's file.
-- **Change the built-in roles to GPT models.** It changes every session's behaviour. A profile override does it for one operator.
+- **zygo reads the Claude login from the config directory (Claude account mode).** zygo would renew a token that Claude Code also renews, and PA-type checks would be needed on each OS (macOS keeps it in the keychain). Passthrough already gives the login; the account is only which directory Claude Code launches with (D20).
+- **zygo runs its own OAuth login and keeps tokens in its key store.** A second refresh chain conflicts with the Codex CLI when the refresh token rotates; OAuth client code per vendor.
+- **Read OpenCode's `auth.json` for the ChatGPT login.** It ties zygo to a third client's private file form.
+- **Keep `--passthrough` as a session mode beside the `claude` kind.** Two ways to say one thing; a passthrough session cannot mix providers.
+- **A session-wide provider preference in place of per-role pins.** It cannot send `lead` to Claude and `code` to GPT in one session.
+- **A converter for the old config form.** The operator is the only user (D19).
 
 ## 9. Acceptance
 
-- `cargo test -p zygo-config` → pass, with tests for `auth` parsing and the `config check` refusals (A§5.3, A§5.6).
-- `cargo test -p zygo-proxy --test auth` → pass: token read, refresh under the lock (two concurrent requests, one refresh), refresh failure, the `chatgpt` headers and forced fields, the scrub, `503 zygo_auth_missing`.
-- `cargo test -p zygo-proxy --test passthrough` → pass with no test changed (A-G2).
-- `cargo test -p zygo --test auth_cli` → pass: `add`, `list`, `status`, `rm`, the `default` refusal, the missing-CLI exit 2, and no token in any output.
+- `cargo test -p zygo-config` → pass: the new form, each refusal of A§5.2, the pin syntax, the old form refused.
+- `cargo test -p zygo-proxy` → pass: pins in `resolve()`; the `claude` kind (header only to its host, removed elsewhere, `zygo_claude_no_login`); the `codex` and `grok` kinds (token read, refresh under the lock with two concurrent requests and one refresh, refresh failure, headers and forced fields, scrub, `zygo_auth_missing`); serve refusal.
+- `cargo test -p zygo-launch` → pass: login mode and key mode, the OpenCode pin refusal, the `--passthrough` exit 2.
+- `cargo test -p zygo-workspace` → pass: a pool member pins its Claude roles to `claude` and gets no profile.
+- `cargo test -p zygo --test auth_cli` → pass: each verb for each kind, the `default` refusal, the missing-CLI exit 2, no secret in any output.
 - `cargo test -p zygo-scan --test forbidden_content` → pass.
-- PA1 to PA4 records exist in `fixtures/` and `docs/premises.md` has their rows.
+- `zygo config check` on the converted `~/.config/zygo/config.toml` → no error.
+- PA1, PA2, PA3, PA5 and PA6 records exist in `fixtures/`, and `docs/premises.md` has their rows.
