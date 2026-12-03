@@ -1,4 +1,4 @@
-//! The conformance input model (K§6.2.1, K§6.2.3), check items 1-9 (K§6.2.5) and item 12 (FM§6.14).
+//! The conformance input model (K§6.2.1, K§6.2.3), check items 1-9 (K§6.2.5), item 12 (FM§6.14) and the assessment files with item 13 (K§6.2.8).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -438,6 +438,185 @@ impl GradeFile {
         }
         Ok(g)
     }
+}
+
+/// A projected assessment of an agent that is not a client (K§6.2.8): `docs/conformance/assessment/<id>.toml`.
+/// Its grades say what zygo can build with a documented mechanism of the agent; a `met` grade has no evidence.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Assessment {
+    pub client: String,
+    pub name: String,
+    pub version: String,
+    /// One paragraph of at most 600 characters, shown under the rollup of the assessment.
+    pub note: String,
+    #[serde(default)]
+    pub cell: Vec<CellUrl>,
+    #[serde(default)]
+    pub grade: Vec<AssessedGrade>,
+    /// The file name in `docs/conformance/assessment/`, set by `assessment_files`.
+    #[serde(skip)]
+    pub file: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssessedGrade {
+    pub criterion: String,
+    pub status: Status,
+    /// Required for each status: the mechanism and why (check item 13).
+    pub reason: Option<String>,
+    /// The URLs that support the reason.
+    #[serde(default)]
+    pub source: Vec<String>,
+}
+
+/// The longest assessment note.
+const NOTE_MAX: usize = 600;
+
+impl Assessment {
+    pub fn load(path: &Path) -> Result<Assessment, String> {
+        load_with(path, Assessment::parse)
+    }
+
+    pub fn parse(text: &str) -> Result<Assessment, String> {
+        let a: Assessment = toml::from_str(text).map_err(|e| clip(e.to_string()))?;
+        need_text("client", &a.client)?;
+        need_text("name", &a.name)?;
+        need_text("version", &a.version)?;
+        need_text("note", &a.note)?;
+        if a.note.chars().count() > NOTE_MAX {
+            return Err(format!("note has more than {NOTE_MAX} characters"));
+        }
+        for c in &a.cell {
+            need_cap_id("cell.capability", &c.capability)?;
+            need_line("cell.url", &c.url)?;
+            need_text("cell.url", &c.url)?;
+        }
+        for e in &a.grade {
+            need_criterion_id("grade.criterion", &e.criterion)?;
+            if let Some(r) = &e.reason {
+                need_line("grade.reason", r)?;
+                need_text("grade.reason", r)?;
+            }
+            for s in &e.source {
+                need_line("grade.source", s)?;
+                need_text("grade.source", s)?;
+                if !s.starts_with("https://") {
+                    return Err(format!("grade.source `{s}` is not an https URL"));
+                }
+            }
+        }
+        Ok(a)
+    }
+
+    /// The assessment as a grade file with no evidence, for the derived values (K§6.2.4) and the generator.
+    pub fn grades(&self) -> GradeFile {
+        GradeFile {
+            client: self.client.clone(),
+            name: self.name.clone(),
+            version: self.version.clone(),
+            cell: self.cell.clone(),
+            grade: self
+                .grade
+                .iter()
+                .map(|e| GradeEntry { criterion: e.criterion.clone(), status: e.status, evidence: vec![], reason: e.reason.clone() })
+                .collect(),
+            file: self.file.clone(),
+        }
+    }
+}
+
+/// The assessment files in `dir` (`docs/conformance/assessment/`), by name: each regular file whose extension is
+/// `toml` in any case. No folder gives no assessment; a symbolic link or a name that is not UTF-8 is refused.
+pub fn assessment_files(dir: &Path) -> Result<Vec<Assessment>, String> {
+    if !dir.exists() {
+        return Ok(vec![]);
+    }
+    let mut names = Vec::new();
+    for e in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let e = e.map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = e.path();
+        let name = e.file_name().into_string().map_err(|n| format!("{}: a name that is not UTF-8: {n:?}", dir.display()))?;
+        if !Path::new(&name).extension().is_some_and(|x| x.eq_ignore_ascii_case("toml")) {
+            continue;
+        }
+        let kind = e.file_type().map_err(|e| format!("{}: {e}", path.display()))?;
+        if kind.is_symlink() || !kind.is_file() {
+            return Err(format!("{}: the assessment file is not a regular file", path.display()));
+        }
+        names.push(name);
+    }
+    names.sort();
+    names
+        .into_iter()
+        .map(|n| {
+            let path = dir.join(&n);
+            let mut a = Assessment::load(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            a.file = Some(n);
+            Ok(a)
+        })
+        .collect()
+}
+
+/// Check item 13 (K§6.2.8): each assessment grades each registry criterion once and no other, gives a reason for
+/// each grade, grades no core criterion `n/a`, has one https cell URL per capability and no other cell, has a file
+/// stem equal to its id, and is not a client of `clients` nor a second assessment of the same id. A `met` grade
+/// needs no evidence.
+pub fn assessment_faults(reg: &Registry, assessments: &[Assessment], clients: &[Client]) -> Vec<Fault> {
+    let mut faults = Vec::new();
+    let mut fault = |text: String| faults.push(Fault { item: 13, text });
+    let criteria: Vec<(&Capability, &Criterion)> = reg.capability.iter().flat_map(|cap| cap.criterion.iter().map(move |c| (cap, c))).collect();
+    for (i, a) in assessments.iter().enumerate() {
+        let who = format!("assessment `{}`", a.client);
+        if clients.iter().any(|c| c.id == a.client) || Agent::ALL.iter().any(|x| x.as_str() == a.client) {
+            fault(format!("{who}: the id is a client id"));
+        }
+        if assessments[..i].iter().any(|b| b.client == a.client) {
+            fault(format!("{who}: given twice"));
+        }
+        if let Some(f) = &a.file {
+            let stem = Path::new(f).file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+            if stem != a.client {
+                fault(format!("{who}: the file stem `{stem}` is not its id"));
+            }
+        }
+        for (cap, c) in &criteria {
+            let entries: Vec<&AssessedGrade> = a.grade.iter().filter(|e| e.criterion == c.id).collect();
+            match entries.len() {
+                0 => fault(format!("{who}: criterion `{}` has no grade", c.id)),
+                1 => {}
+                n => fault(format!("{who}: criterion `{}` is graded {n} times", c.id)),
+            }
+            for e in entries {
+                if blank(&e.reason) {
+                    fault(format!("{who}: criterion `{}` has no reason", c.id));
+                }
+                if e.status == Status::Na && cap.tier == Tier::Core {
+                    fault(format!("{who}: core criterion `{}` is n/a", c.id));
+                }
+            }
+        }
+        for e in &a.grade {
+            if !criteria.iter().any(|(_, c)| c.id == e.criterion) {
+                fault(format!("{who}: criterion `{}` is not in the registry", e.criterion));
+            }
+        }
+        for cap in &reg.capability {
+            let cells: Vec<&CellUrl> = a.cell.iter().filter(|x| x.capability == cap.id).collect();
+            if cells.len() > 1 {
+                fault(format!("{who}: capability `{}` has {} cells", cap.id, cells.len()));
+            } else if !cells.iter().any(|x| x.url.starts_with("https://")) {
+                fault(format!("{who}: capability `{}` has no https cell url", cap.id));
+            }
+        }
+        for x in &a.cell {
+            if !reg.capability.iter().any(|cap| cap.id == x.capability) {
+                fault(format!("{who}: cell for capability `{}`, which is not in the registry", x.capability));
+            }
+        }
+    }
+    faults
 }
 
 /// One evidence item, by kind (K§6.2.3).

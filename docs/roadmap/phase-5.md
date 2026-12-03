@@ -274,6 +274,8 @@ The operator deferred these items out of Phase 5 **(operator, 2026-11-30)**. No 
 
 - **Codex client.** The Phase 4 rows P4-7 (the Codex client design document), P4-8 (the plan) and P4-9 (the build: `zygo codex`, its grade file, the Codex client policy in the proxy, the bar decision) (`docs/roadmap/phase-4.md`). The Codex premises and fixtures (P4-3) and the Responses API dialect of the proxy (P4-4) are done (pull request #292) and stay. The Codex parts of the update notices (K§6.5.4, K§6.5.5) wait with the Codex client.
 
+  On 2026-12-03 the operator reviewed the passthrough-only proposal and declined the Codex adapter for Phase 6. The [conformance assessment](../conformance.md#codex-passthrough-assessment) records the decision and scores.
+
 ## Open questions for the lead quick-edit spec
 
 The spec `docs/specs/2026-11-30-lead-quick-edit-design.md` decides the questions that were here: the config keys and the layers that set them (L§6.7), what counts (L§6.2), "since the last commit" (L§6.2), shell edits (L§6.10) and the default branch (L§6.2). The operator decided two more on 2026-11-30 **(operator)**: OpenCode is not in P5-39, and P5-35 carries the rule (L§6.9); a file outside a repository is permitted with no count (L§6.4).
