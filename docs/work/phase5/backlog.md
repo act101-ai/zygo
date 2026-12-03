@@ -2,12 +2,6 @@
 
 Open nodes waiting for a slot in graph.md. Never resume from this file.
 
-## Nodes
-
-| ID | Node | Depends | State | Capability | Refs |
-|----|------|---------|-------|------------|------|
-| REL-1 | Release 0.5.1: version, tag, release notes that name issue #28, the comment and the close of the issue; then the roadmap rows marked done and the graph files deleted | EN-6, OC-11, FM-6, FM-8, FM-19, FM-20, FM-21, PS-4, OC-12, SL-19 | TODO | judgment | P5-42, P5-43; roadmap "Plan of work" items 9, 10 |
-
 ## Findings
 
 - low (HC-4 review): `crates/zygo/tests/help_golden.rs` checks the version with a substring test on the whole text; a line-anchored check finds the version only where clap prints it.
