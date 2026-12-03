@@ -11,15 +11,14 @@ The phase also sharpens two inputs to the agent. Build output keeps the informat
 | Item | First release |
 |---|---|
 | P6-1 Output shaping | One built-in `cargo build` filter experiment |
-| P6-2 Dependency docs | Offline, caller-aware Rust dependency lookup |
 | P6-3 Continuation at Stop | Deterministic continuation for an active Claude Code execute run |
 | P6-4 Loop detection | Notify by default. At enforce, deny the repeated attempt and give the lead the evidence |
-| P6-5 Swarm | A controller and one Claude Code pane per scheduled node in that node’s worktree |
 | P6-6 Quota HUD | Remaining seven-day quota on the first HUD line in Claude Code passthrough |
+| P6-7 Auth providers | Provider kinds (`api-key`, `claude`, `codex`), role pins, `zygo auth`, and the end of `--passthrough`, as in the [auth providers design](2026-12-03-auth-providers-design.md); the `grok` kind is Phase 7 |
 
-P6-5 depends on P6-3 and P6-4. P6-3 can ship before P6-4 by treating the loop signal as absent. The other items can proceed independently. The first integrated execute and swarm target is Claude Code. Grade each new client-visible capability against the supported clients when it lands, including clients that deliver only part of it. Use the existing [feature-module](2026-12-01-feature-modules-design.md) and [client contracts](2026-11-25-client-model-design.md).
+P6-3 can ship before P6-4 by treating the loop signal as absent. Swarm (P6-5) and dependency docs (P6-2) moved to Phase 7 (`docs/roadmap/phase-7.md`). P6-6 depends on P6-7. The other items can proceed independently. The first integrated execute and swarm target is Claude Code. Grade each new client-visible capability against the supported clients when it lands, including clients that deliver only part of it. Use the existing [feature-module](2026-12-01-feature-modules-design.md) and [client contracts](2026-11-25-client-model-design.md).
 
-The operator declined the Codex adapter. The passthrough probe and the **65%** projection under the current rubric belong to the [Codex conformance assessment](../conformance.md#codex-passthrough-assessment). The existing Responses API proxy work remains available.
+The operator declined the Codex adapter. P6-D8 is about the Codex client adapter. The `codex` provider kind of P6-7 is separate: it lets Claude Code call GPT models on a ChatGPT login. The passthrough probe and the **65%** projection under the current rubric belong to the [Codex conformance assessment](../conformance.md#codex-passthrough-assessment). The existing Responses API proxy work remains available.
 
 Pi remains a candidate for a later phase. Its projected conformance is **83%** through the Zygo gateway and **68%** in direct ChatGPT subscription mode. [Pi conformance assessment](../conformance.md#pi-conformance-assessment)
 
@@ -37,15 +36,7 @@ The existing `cargo test`, `pytest` and `go test` shapers carry forward. Conside
 
 ## 3. Dependency docs
 
-The lookup takes the calling file and a dependency name or alias as input. It identifies the caller’s package and dependency edge, resolves that edge against its lockfile, and returns the package identity, version, source and local path. For path or patched dependencies, report the actual local source and its provenance. The same package name and version can refer to different sources. Use package identity and source as well as version to distinguish them.
-
-The first resolver covers Rust. Use the workspace’s Cargo resolution in offline, locked mode and locate an already available registry, Git or path source. Resolve from the caller’s package, including renamed dependencies. If the caller, resolution or source is unavailable, ambiguous or inconsistent, report the specific condition. The lookup can run with network access denied. It never installs a package or refreshes the lockfile.
-
-Give the path to the session’s existing navigation tools for definitions, symbols and outlines. Verify that they can open a resolved dependency path outside the repository under the client’s normal permissions. Search bundled README files, examples and doc comments for prose. Cite the resolved version and source path in the answer so the operator can verify it.
-
-Acceptance uses an offline fixture with two workspace packages that depend on different versions of the same crate. Each caller must reach its own definition. Cover a renamed or patched dependency and a missing local source. Node and Python are follow-on resolvers with the same caller-aware contract. Node resolves from the importing package and its installation. Python resolves from the selected environment and its lock data.
-
-Local lookup sends no documentation query to a third-party service. Excerpts used by the agent enter its model context and follow the session’s model route. For teams that need more prose, Grounded Docs is an optional follow-on deployment. Start with company-hosted full-text search, telemetry disabled, and documentation indexed from an identified release tag or versioned URL. If embeddings are later enabled, configure them through the team’s approved gateway. An offline miss has no automatic hosted fallback. [Grounded Docs](https://github.com/arabold/docs-mcp-server#features)
+Moved to Phase 7 (`docs/roadmap/phase-7.md`, P7-3).
 
 ## 4. Continuation at Stop
 
@@ -77,32 +68,17 @@ Acceptance pairs repeated tests with intervening edits against a failing test th
 
 ## 6. Swarm
 
-`zygo swarm <program>` starts or reattaches to an execute run of the named graph in the repository’s tmux workspace. It selects independent nodes using the same graph scheduler as P6-3. For each selected node, the controller uses the normal `execute-work` planning and checkout preparation, records the assignment, and starts a `zygo claude` pane in the node’s `<work-branch>--<id>` worktree. Each pane leads one node and may delegate within its own conversation. It stops taking work when that node is handed back. [Execute-work skill](../../fixtures/act101-marketplace/tree/plugin-act-lite/skills/execute-work/SKILL.md)
-
-### Controller and handback
-
-- The graph controller is the sole writer of `graph.md` during the run. It claims controller ownership for the repository and program before reserving nodes. A second invocation attaches or reports the active run. It cannot create a second controller or schedule the same node twice.
-- Persist an assignment before starting its pane. Bind it to the graph run, node, attempt, checkout and stable workspace member identity. Reconcile the assignment and live member before retrying a partial launch or restore. A stale or duplicate handback cannot free another assignment or advance the graph.
-- The pane reports the outcome for its assigned checkout with the revision, acceptance result and verification evidence through the existing work-unit and workspace facilities. The controller verifies that the handback matches the current assignment and follows `execute-work` keep, retry and block rules. Acceptance and verification still run at the points required by the existing keep path. A pane’s success report alone cannot complete a row. The controller applies terminal graph state and schedules work unlocked by a kept node.
-- The controller distinguishes waiting for a live pane from work requiring an operator decision. P6-3 keeps a pane moving on its assigned node, and P6-4 interrupts a repeated attempt. The swarm reports remaining blocked nodes when there is no further schedulable work.
-
-### Workspace and cache
-
-Reuse Zygo’s drain, snapshot and restore through the existing `zygo down` and `zygo up` lifecycle. Drain stops new assignments, waits for active turns and workers under the workspace’s existing rules, and retains the graph and assignment state. Restore matches each unfinished node to its saved worktree and conversation. If a saved node cannot be resumed or its checkout is missing, show the problem and preserve the assignment for the controller to resolve. A restart must not silently run a second copy. [Workspace design](2026-11-20-workspaces-design.md)
-
-Panes in the same swarm use one pinned launch bundle. Put the node brief, node ID and worktree details in the initial user message. Keep reusable system instructions and tool schemas byte-identical across panes. Client-injected worktree or repository context can shorten the actually reusable prefix, so verify the serialized requests with a test provider. On a real gateway run, report cache reads for an eligible same-provider, same-model pair of panes. Cache reuse also depends on the upstream’s cache scope and policy.
-
-Acceptance runs A and B concurrently in separate worktrees while C waits on A. Completing A unlocks C. The controller alone advances the graph. A second invocation creates no duplicate. Stop and restore the workspace mid-run and verify that each pane resumes its assigned conversation. Also exercise an overlapping file scope, a stale handback and an enforced loop in a single pane.
+Moved to Phase 7 (`docs/roadmap/phase-7.md`, P7-1).
 
 ## 7. Seven-day quota HUD
 
-Add a default quota segment to line 1 in Claude Code subscription passthrough. Read `rate_limits.seven_day.used_percentage` and `rate_limits.seven_day.resets_at` from the client status-line payload. Display percentage remaining and, when available, time to reset.
+Add a default quota segment to line 1 in a Claude Code session in login mode (a role resolves to the `claude` provider, auth providers design A§5.4). Read `rate_limits.seven_day.used_percentage` and `rate_limits.seven_day.resets_at` from the client status-line payload. Display percentage remaining and, when available, time to reset.
 
 `7d ██████░░░░ 60% left · resets in 2d 4h`
 
 The bar drains as quota is used. In a narrow pane, drop the reset countdown first and keep the percentage labeled `left`. Use the existing HUD layout and plain-text fallbacks. An absent or invalid percentage hides the segment. An absent or expired reset time still permits a bar with the supplied percentage. Refresh it with the regular HUD input. The segment adds no polling, local token estimate or quota enforcement.
 
-Acceptance covers 0%, 40% and 100% used, missing inputs, a narrow pane, and absence outside passthrough. Record a signed-in Claude Code fixture with the payload fields when verifying the client integration.
+Acceptance covers 0%, 40% and 100% used, missing inputs, a narrow pane, and absence outside login mode. Record a signed-in Claude Code fixture with the payload fields when verifying the client integration.
 
 ## 8. Decisions and proposed details
 
@@ -114,7 +90,13 @@ Acceptance covers 0%, 40% and 100% used, missing inputs, a narrow pane, and abse
 | P6-D4 | Detect repetition with progress evidence. Notify by default and block a repeated call only at enforce. | Operator accepted |
 | P6-D5 | Use one tmux pane per independent scheduled node, one graph writer, workspace recovery and a shared prompt prefix. | Operator direction |
 | P6-D6 | Use existing scheduling and keep rules, bind each pane to one assignment, and use the proposed handback and recovery mechanics in §6. Target Claude Code first. | Proposed |
-| P6-D7 | Show remaining seven-day quota in the first HUD line in Claude Code passthrough. | Operator accepted |
+| P6-D7 | Show remaining seven-day quota in the first HUD line in a Claude Code session in login mode. | Operator accepted |
 | P6-D8 | Leave Codex out of Phase 6. | Operator decided 2026-12-03 |
 | P6-D9 | Use four occurrences of the same failing attempt within eight eligible calls as the first loop threshold. Compare that threshold against the acceptance traces before enabling enforcement in a live run. | Proposed |
 | P6-D10 | Keep Pi as a later-phase candidate. | Operator decided 2026-12-03 |
+| P6-D11 | Add auth providers (P6-7) to Phase 6. | Operator decided 2026-12-03 |
+| P6-D12 | Move swarm (P6-5), the `grok` kind and dependency docs (P6-2) to Phase 7. | Operator decided 2026-12-03 |
+
+## 9. Auth providers (P6-7)
+
+The design is `docs/specs/2026-12-03-auth-providers-design.md`, approved 2026-12-03, with its ledger `docs/work/auth-providers/decisions.md`. The `grok` kind (A§5.6a) is Phase 7 (P7-2).

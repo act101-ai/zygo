@@ -212,3 +212,7 @@ Any premise outcome that changes this design is a new ledger row.
 - `cargo test -p zygo-scan --test forbidden_content` → pass.
 - `zygo config check` on the converted `~/.config/zygo/config.toml` → no error.
 - PA1, PA2, PA3, PA5 and PA6 records exist in `fixtures/`, and `docs/premises.md` has their rows.
+
+## Changes
+
+- 2026-12-03 (D34): the `grok` kind (A§5.6a, PA6) moves to Phase 7; this program does not build it.
