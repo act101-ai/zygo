@@ -1149,6 +1149,37 @@ fn typed_execute_work_prompt_starts_a_run() {
     assert!(!in_run(&dir));
 }
 
+/// H1 D4, L§6.12: only an execute-work prompt of the main loop asks for `ZYGO_SESSION_DIR`; any other prompt reads
+/// no session view.
+#[test]
+fn other_prompt_does_not_read_the_session_dir() {
+    let fx = fx();
+    let paths = zygo_core::paths::Paths::from_env();
+    let asked = |text: &str, sub: bool| {
+        let mut v = json!({
+            "session_id": "00000000-0000-4000-8000-000000000001",
+            "cwd": text_of(&fx.w),
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": text
+        });
+        if sub {
+            v["agent_id"] = json!("a590dc80aeb0c1e6b");
+        }
+        let asked = std::sync::Mutex::new(Vec::new());
+        let env = |k: &str| {
+            asked.lock().unwrap().push(k.to_string());
+            None
+        };
+        zygo_hooks::prompt::run_in_env(&input_of(&v), None, Duration::from_secs(4), &paths, &env).unwrap();
+        asked.into_inner().unwrap()
+    };
+    for text in ["hello", "/act101:plan-work", "please /execute-work", "/zygo:status"] {
+        assert!(!asked(text, false).contains(&"ZYGO_SESSION_DIR".to_string()), "{text}");
+    }
+    assert!(!asked("/execute-work", true).contains(&"ZYGO_SESSION_DIR".to_string()));
+    assert!(asked("/execute-work", false).contains(&"ZYGO_SESSION_DIR".to_string()));
+}
+
 fn text_of(p: &Path) -> String {
     p.to_str().unwrap().to_string()
 }

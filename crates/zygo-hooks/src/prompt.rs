@@ -30,7 +30,7 @@ static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/zygo:([a-z][a-z0-9-
 ///
 /// Before the dispatch, a typed `execute-work` skill of the main loop (`execute_work_skill`) writes the execute run
 /// record in the session directory of `ZYGO_SESSION_DIR` (lead quick-edit design L§6.12); the line passes to the
-/// model. A write error is a C6 error.
+/// model. A write error is a C6 error. Any other prompt does not read `ZYGO_SESSION_DIR` (H1 D4).
 pub fn run_in_env(
     input: &HookInput,
     dispatch: Option<SlashDispatch>,
@@ -40,8 +40,11 @@ pub fn run_in_env(
 ) -> anyhow::Result<HookOutput> {
     let start = Instant::now();
     let skill = input.raw.get("prompt").and_then(Value::as_str).and_then(execute_work_skill).filter(|_| !input.has_agent_id);
-    if let (Some(skill), Some(dir)) = (skill, env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty())) {
-        zygo_work::lead_edit::start_run(&PathBuf::from(dir), skill)?;
+    // Only an execute-work prompt reads `ZYGO_SESSION_DIR`: any other prompt reads no session view (H1 D4).
+    if let Some(skill) = skill {
+        if let Some(dir) = env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()) {
+            zygo_work::lead_edit::start_run(&PathBuf::from(dir), skill)?;
+        }
     }
     match run_with(input, dispatch, deadline) {
         Err(e) if e.is::<VerbPanicked>() && env("ZYGO_WORKSPACE").is_some_and(|v| !v.is_empty()) => {

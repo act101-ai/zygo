@@ -318,7 +318,8 @@ fn trim_writes_only_results_dir_when_units_off() {
     let e = env(true);
     Overrides { work_units: Some(false), ..Default::default() }.save(&e.dir).unwrap();
     run_trim(&bash(&lines(5000)), &e).unwrap();
-    assert_eq!(dir_names(&e.dir.root), ["overrides.json", "results", "view.json"]);
+    // `execute-run.json` is the run record of the fixture (`env_with`, L§6.12); trim adds only `results`.
+    assert_eq!(dir_names(&e.dir.root), ["execute-run.json", "overrides.json", "results", "view.json"]);
     assert_eq!(dir_names(&e.dir.results()).len(), 2); // <id> and <id>.json
 }
 #[test]
