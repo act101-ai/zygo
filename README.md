@@ -10,6 +10,33 @@ zygo is one native binary that wraps Claude Code and OpenCode (and other coding 
 
 The status line is for Claude Code; in OpenCode, run `zygo status`.
 
+---
+
+## Install
+
+macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/act101-ai/zygo/main/scripts/install.sh | sh
+```
+
+Windows (PowerShell; see [docs/install.md](docs/install.md#windows)):
+
+```powershell
+irm https://raw.githubusercontent.com/act101-ai/zygo/main/scripts/install.ps1 | iex
+```
+
+No administrator rights are needed. Options, environment variables and `zygo update`: [docs/install.md](docs/install.md).
+
+Requirements: Claude Code 2.1.332 or newer, or OpenCode 2.4.3 or newer (`zygo opencode` refuses versions below 2.0.0, its prereleases included); tmux 3.2 or newer for workspaces. `zygo doctor` shows each installed version against its minimum.
+
+Update check: `zygo claude`, `zygo opencode` and `zygo up` check for a new release at most once in 24 hours and ask `Update now? [y/N/s]` (`s` skips that version). The check runs only in a terminal, and never inside a zygo session or a workspace pane. It reads the release's public `VERSION` file and sends nothing else. To turn it off, set `[update] check = false` in user config or `ZYGO_NO_UPDATE_CHECK=1`.
+
+Passthrough (`zygo claude --passthrough`) runs Claude Code on your claude.ai login, in local mode only. The vendor's consumer terms restrict routing subscription credentials through third-party software; your own account carries that risk. See [docs/passthrough.md](docs/passthrough.md). Workspace members can each run on their own login from a pool of config directories: see [docs/passthrough.md](docs/passthrough.md#a-pool-of-logins-for-workspace-members).
+
+Build: `cargo build --release`
+
+
 ### Icons: install a Nerd Font
 
 The status line uses [Nerd Font](https://www.nerdfonts.com/) icons. Without a Nerd Font, the icons show as boxes or are missing. The examples below install JetBrainsMono Nerd Font; for other fonts, see https://www.nerdfonts.com/font-downloads.
@@ -126,30 +153,5 @@ The keys, the approval, how `zygo up` chooses a loadout, and what each command s
 * Run `zygo help` for every verb with its current value and scope; `zygo help <verb>` for one verb. In Claude Code the same verbs are `/zygo:<verb>`; in a shell, `zygo <verb>`.
 * In a workspace, a session setting is restored with that agent at the next `zygo up`.
 
----
-
-## Install
-
-macOS and Linux:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/act101-ai/zygo/main/scripts/install.sh | sh
-```
-
-Windows (PowerShell; see [docs/install.md](docs/install.md#windows)):
-
-```powershell
-irm https://raw.githubusercontent.com/act101-ai/zygo/main/scripts/install.ps1 | iex
-```
-
-No administrator rights are needed. Options, environment variables and `zygo update`: [docs/install.md](docs/install.md).
-
-Requirements: Claude Code 2.1.332 or newer, or OpenCode 2.4.3 or newer (`zygo opencode` refuses versions below 2.0.0, its prereleases included); tmux 3.2 or newer for workspaces. `zygo doctor` shows each installed version against its minimum.
-
-Update check: `zygo claude`, `zygo opencode` and `zygo up` check for a new release at most once in 24 hours and ask `Update now? [y/N/s]` (`s` skips that version). The check runs only in a terminal, and never inside a zygo session or a workspace pane. It reads the release's public `VERSION` file and sends nothing else. To turn it off, set `[update] check = false` in user config or `ZYGO_NO_UPDATE_CHECK=1`.
-
-Passthrough (`zygo claude --passthrough`) runs Claude Code on your claude.ai login, in local mode only. The vendor's consumer terms restrict routing subscription credentials through third-party software; your own account carries that risk. See [docs/passthrough.md](docs/passthrough.md). Workspace members can each run on their own login from a pool of config directories: see [docs/passthrough.md](docs/passthrough.md#a-pool-of-logins-for-workspace-members).
-
-Build: `cargo build --release`
 
 License: MIT
