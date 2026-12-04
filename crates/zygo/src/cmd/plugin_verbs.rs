@@ -1,0 +1,258 @@
+//! The CLI seams of the plugin host (plugin host design PH§6.3 rows "CLI verb", "Doctor check", "Config check";
+//! PH§6.5): `zygo <verb>` runs a plugin verb, `zygo help` lists the plugin verbs, `zygo doctor` and `zygo config
+//! check` run the plugin checks.
+//!
+//! The plugins of a process: in a session, the active set of its `plugins.json` (PH§6.8); outside a session, the
+//! selection of the user config (PH§6.9), checked and precompiled as a launch does, loaded from a scratch session
+//! directory that is removed at the end.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use zygo_config::layers::seg;
+use zygo_config::{LoadContext, Merged, Severity, Violation};
+use zygo_core::esc;
+use zygo_core::module::order;
+use zygo_core::paths::Paths;
+use zygo_core::plugin_set::ActiveSet;
+use zygo_core::session_dir::SessionDir;
+use zygo_plugin_host::session::Session;
+use zygo_plugin_host::{Call, CheckResult, Contribution, GitBuilder, Outcome, Point, Reply};
+
+use super::verbs::{VerbCtx, VERBS};
+use super::{print_err, print_out};
+
+/// The bound of the store lock and the precompile of the selection outside a session.
+const SELECT_BOUND: Duration = Duration::from_secs(5);
+
+/// The loaded plugins of this process.
+pub struct Plugins {
+    session: Session,
+    /// The scratch session directory outside a session; removed on drop.
+    scratch: Option<PathBuf>,
+}
+
+impl Drop for Plugins {
+    fn drop(&mut self) {
+        if let Some(d) = &self.scratch {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+}
+
+impl Plugins {
+    /// The contributions to `point`, without those of a plugin whose toggle was off at launch (D21).
+    pub fn contributions(&self, point: Point) -> Vec<Contribution> {
+        let toggles = &self.session.active().toggles;
+        self.session.contributions(point, &|k| toggles.iter().any(|t| t == k))
+    }
+
+    /// `<marketplace>:<name>` of the plugin of `c`.
+    pub fn label(&self, c: &Contribution) -> String {
+        self.session.active().plugins.iter().find(|p| p.name == c.plugin).map(|p| p.label()).unwrap_or_else(|| c.plugin.clone())
+    }
+
+    pub fn call(&mut self, c: &Contribution, call: Call) -> Outcome {
+        self.session.call(c, call)
+    }
+}
+
+fn git_builder() -> GitBuilder {
+    Arc::new(|d: &std::path::Path| zygo_plugins::sync::git_command(d))
+}
+
+/// The plugins of this process; `None` when there is none. In the session `session_dir`, its active set; outside a
+/// session, the selection of `merged` (PH-7 `plugin_host::select`). Each line of a plugin that is not loaded goes to
+/// stderr.
+pub fn open(paths: &Paths, session_dir: Option<&SessionDir>, merged: &dyn Fn() -> Option<Merged>) -> Option<Plugins> {
+    if let Some(sd) = session_dir {
+        if ActiveSet::load(sd).is_none_or(|s| s.plugins.is_empty()) {
+            return None;
+        }
+        let session = Session::open(sd, paths, git_builder());
+        print_lines(session.lines());
+        return Some(Plugins { session, scratch: None });
+    }
+    let m = merged()?;
+    let profile = zygo_config::profile::select(&m, None);
+    let sel = zygo_plugins::select::selection(&m, profile.as_ref());
+    // No selected plugin with a zygo part in the store: no store lock, no engine.
+    let state = zygo_plugins::store::state(&paths.plugin_store);
+    let any = state.plugins.iter().any(|p| {
+        sel.selected.iter().any(|id| id.marketplace == p.entry.marketplace && id.plugin == p.entry.plugin)
+            && p.dir.join("zygo").join("plugin.toml").is_file()
+    });
+    if !any {
+        return None;
+    }
+    let (set, lines) = zygo_launch::plugin_host::select(paths, &m, &sel, &[], Instant::now() + SELECT_BOUND);
+    print_lines(&lines);
+    if set.plugins.is_empty() {
+        return None;
+    }
+    let scratch = scratch_dir(paths)?;
+    let sd = SessionDir::new(scratch.clone());
+    if let Err(e) = set.save(&sd) {
+        print_err(&format!("zygo: cannot write the plugin set: {}; zygo plugins off\n", esc(&format!("{e:#}"))));
+        let _ = std::fs::remove_dir_all(&scratch);
+        return None;
+    }
+    let session = Session::open(&sd, paths, git_builder());
+    print_lines(session.lines());
+    Some(Plugins { session, scratch: Some(scratch) })
+}
+
+fn print_lines(lines: &[String]) {
+    for l in lines {
+        print_err(&format!("{l}\n"));
+    }
+}
+
+/// A new folder `<cache_dir>/plugin-calls/<pid>-<nanos>`, mode 0700; `None` with one stderr line when it cannot be
+/// made. The folder must not exist before.
+fn scratch_dir(paths: &Paths) -> Option<PathBuf> {
+    let parent = paths.cache_dir.join("plugin-calls");
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let dir = parent.join(format!("{}-{nanos}", std::process::id()));
+    let made = std::fs::create_dir_all(&parent).and_then(|()| {
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            b.mode(0o700);
+        }
+        b.create(&dir)
+    });
+    match made {
+        Ok(()) => Some(dir),
+        Err(e) => {
+            print_err(&format!("zygo: cannot make the plugin folder: {}; zygo plugins off\n", esc(&e.to_string())));
+            None
+        }
+    }
+}
+
+/// The local config of a verb outside a session: built-in, user and repository layers; no team layer (no network).
+fn local_merged(paths: &Paths) -> Option<Merged> {
+    zygo_config::load(&LoadContext { paths: paths.clone(), repo: super::status::repo_top(), team: None }).ok()
+}
+
+/// `zygo <name> <args>` for a verb that no core verb has (PH§6.3 "CLI verb"): the plugin's stdout and stderr and its
+/// exit code; a fault is one stderr line that names the plugin and exit code 1 (PH§6.5). `None` when no plugin of
+/// this process contributes the verb.
+pub fn run_code(name: &str, args: &[String], tty: bool) -> Option<i32> {
+    let paths = Paths::from_env();
+    let mut plugins = open(&paths, SessionDir::from_env().as_ref(), &|| local_merged(&paths))?;
+    let c = plugins.contributions(Point::Verb).into_iter().find(|c| c.name == name)?;
+    match plugins.call(&c, Call::Verb { args: args.to_vec(), tty }) {
+        Outcome::Contributed(Reply::Verb(o)) => {
+            print_out(&o.stdout);
+            print_err(&o.stderr);
+            Some(o.code)
+        }
+        Outcome::Contributed(_) => {
+            print_err(&format!("zygo {}: plugin {}: not a verb reply\n", esc(name), esc(&plugins.label(&c))));
+            Some(1)
+        }
+        Outcome::Absent(kind) => {
+            print_err(&format!("zygo {}: plugin {}: verb fault ({}); no result\n", esc(name), esc(&plugins.label(&c)), kind.as_str()));
+            Some(1)
+        }
+    }
+}
+
+/// [`run_code`] as a process exit code (the code's low byte).
+pub fn run(name: &str, args: &[String], tty: bool) -> Option<std::process::ExitCode> {
+    run_code(name, args, tty).map(|c| std::process::ExitCode::from(c as u8))
+}
+
+/// The verbs of `plugins` that no core verb has, each `(verb, plugin label)`, in contribution order.
+fn plugin_verbs(plugins: &Plugins) -> Vec<(String, String)> {
+    plugins
+        .contributions(Point::Verb)
+        .into_iter()
+        .filter(|c| !VERBS.iter().any(|v| v.spec.name == c.name))
+        .map(|c| {
+            let label = plugins.label(&c);
+            (c.name, label)
+        })
+        .collect()
+}
+
+/// The verb lines of `zygo help` (PH§6.3 order rule): `core` and `plugin` as `(verb, line)`, each verb at its place in
+/// `order::VERBS`; a verb outside that list after them, core first, each group in its given order.
+pub fn merge_verb_lines(core: &[(String, String)], plugin: &[(String, String)]) -> Vec<String> {
+    let rank = |n: &str| order::VERBS.iter().position(|v| *v == n).unwrap_or(usize::MAX);
+    let mut all: Vec<(usize, u8, &String)> = core.iter().map(|(n, l)| (rank(n), 0, l)).chain(plugin.iter().map(|(n, l)| (rank(n), 1, l))).collect();
+    // A stable sort: the given order holds inside one rank and one group.
+    all.sort_by_key(|(r, g, _)| (*r, *g));
+    all.into_iter().map(|(_, _, l)| l.clone()).collect()
+}
+
+/// `zygo help [<verb>]` with the plugin verbs (PH§6.3 "CLI verb"): `core` gives the text of the core verbs
+/// (`help::run`). The slash form lists the core verbs only: a plugin verb has no slash command.
+pub fn help(ctx: &VerbCtx, args: &[String], core: &dyn Fn() -> anyhow::Result<String>) -> anyhow::Result<String> {
+    if ctx.slash {
+        return core();
+    }
+    let verbs = open(&ctx.paths, ctx.session_dir.as_ref(), &|| local_merged(&ctx.paths)).map(|p| plugin_verbs(&p)).unwrap_or_default();
+    if let Some(name) = args.first()
+        && let Some((_, label)) = verbs.iter().find(|(n, _)| n == name)
+    {
+        return Ok(format!("{}\nplugin verb of {}", esc(name), esc(label)));
+    }
+    let lines: Vec<(String, String)> = verbs.iter().map(|(n, label)| (n.clone(), format!("{} — plugin verb of {}", esc(n), esc(label)))).collect();
+    let text = core()?;
+    if !args.is_empty() || lines.is_empty() {
+        return Ok(text);
+    }
+    // `help::run` gives a header, then one line for each row of `VERBS`, in that order.
+    let mut all: Vec<&str> = text.lines().collect();
+    if all.len() != VERBS.len() + 1 {
+        all.extend(lines.iter().map(|(_, l)| l.as_str()));
+        return Ok(all.join("\n"));
+    }
+    let core: Vec<(String, String)> = VERBS.iter().zip(&all[1..]).map(|(v, l)| (v.spec.name.to_string(), l.to_string())).collect();
+    let mut out = vec![all[0].to_string()];
+    out.extend(merge_verb_lines(&core, &lines));
+    Ok(out.join("\n"))
+}
+
+/// The line of one doctor check result: `<name>: <text>`, `<name>: warn: <text>` or `<name>: fail: <text>`.
+fn check_line(name: &str, r: &CheckResult) -> String {
+    match r {
+        CheckResult::Ok(t) => format!("{}: {}", esc(name), esc(t)),
+        CheckResult::Warn(t) => format!("{}: warn: {}", esc(name), esc(t)),
+        CheckResult::Fail(t) => format!("{}: fail: {}", esc(name), esc(t)),
+    }
+}
+
+/// The doctor checks of the plugins (PH§6.3 "Doctor check"), each `(name, line)` in contribution order. A check that
+/// faults gives no line (PH§6.5).
+pub fn doctor_lines(paths: &Paths, session_dir: Option<&SessionDir>, merged: &Merged) -> Vec<(String, String)> {
+    let Some(mut plugins) = open(paths, session_dir, &|| Some(merged.clone())) else { return Vec::new() };
+    let mut out = Vec::new();
+    for c in plugins.contributions(Point::Doctor) {
+        if let Outcome::Contributed(Reply::Doctor(r)) = plugins.call(&c, Call::Doctor) {
+            out.push((c.name.clone(), check_line(&c.name, &r)));
+        }
+    }
+    out
+}
+
+/// The config checks of the plugins (PH§6.3 "Config check"): each check gets its plugin's `[plugin.<name>]` table of
+/// `merged` as TOML text, and each error is an error of the path `plugin.<name>`. A check that faults gives no error
+/// (PH§6.5).
+pub fn config_violations(paths: &Paths, session_dir: Option<&SessionDir>, merged: &Merged) -> Vec<Violation> {
+    let Some(mut plugins) = open(paths, session_dir, &|| Some(merged.clone())) else { return Vec::new() };
+    let mut out = Vec::new();
+    for c in plugins.contributions(Point::Config) {
+        let config = merged.config.plugin.get(&c.plugin).and_then(|t| toml::to_string(t).ok()).unwrap_or_default();
+        if let Outcome::Contributed(Reply::ConfigErrors(errors)) = plugins.call(&c, Call::Config { config }) {
+            let path = format!("plugin.{}", seg(&c.plugin));
+            out.extend(errors.into_iter().map(|message| Violation { severity: Severity::Error, path: path.clone(), message }));
+        }
+    }
+    out
+}
