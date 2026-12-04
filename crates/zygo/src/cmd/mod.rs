@@ -11,6 +11,7 @@ use zygo_core::ClientSpec;
 use zygo_proxy::client::ClientError;
 
 pub mod attach;
+pub mod auth;
 pub mod client;
 pub mod compact;
 pub mod compact_tool;
@@ -21,7 +22,6 @@ pub mod down;
 pub mod guards;
 pub mod help;
 pub mod hook;
-pub mod keys;
 pub mod lead_edit;
 pub mod loadout;
 pub mod ls;
@@ -316,10 +316,12 @@ enum Cmd {
         #[command(subcommand)]
         sub: PluginCmd,
     },
-    /// Provider keys
-    Keys {
-        #[command(subcommand)]
-        sub: KeysCmd,
+    /// Provider credentials: <provider> add|list|status|rm
+    Auth {
+        /// A configured provider name
+        provider: String,
+        verb: auth::Verb,
+        name: Option<String>,
     },
     /// Configuration
     Config {
@@ -472,13 +474,6 @@ enum PluginsCmd {
 enum PluginCmd {
     /// Check a plugin directory
     Check { dir: String },
-}
-
-#[derive(Subcommand)]
-enum KeysCmd {
-    Set { provider: String },
-    Rm { provider: String },
-    List { provider: Option<String> },
 }
 
 #[derive(Subcommand)]
@@ -641,7 +636,7 @@ pub fn run() -> i32 {
         Cmd::Serve { .. } => return serve::run(),
         Cmd::Doctor => return doctor::run(),
         Cmd::Plugin { sub: PluginCmd::Check { dir } } => return plugin::run(dir),
-        Cmd::Keys { .. } => return keys::run(),
+        Cmd::Auth { .. } => return auth::run(),
         Cmd::Config { .. } => return config::run(),
         Cmd::Update { version, check } => return update::run(version.as_deref(), *check),
         Cmd::Mcp { agent } => return mcp::run(*agent),
