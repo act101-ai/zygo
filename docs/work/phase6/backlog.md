@@ -43,3 +43,10 @@ Found during the run and not fixed now, one line each.
 - AP-13: a streamed answer over `COPY_MAX` to a non-streaming client gives `upstream_too_large` (`crates/zygo-proxy/src/forward.rs`, the collect block of `run`).
 - AP-13 (for AP-12): `kind::usable` on a codex route reads the login folder from `HOME`; a team server would read its own `~/.codex` until serve refuses subscription providers.
 - AP-13: the Responses route (`/openai/v1/responses`) to a codex candidate is not tested.
+- AP-11: the ignored test `crates/zygo-hooks/tests/statusline_team.rs:301` sends `"passthrough": false` in its session request; since AP-7 the proxy answers `400 unknown field 'passthrough'`.
+- AP-11: each status request runs the provider-key check, so a `keychain:` key is read from the OS key store on every status line poll (`crates/zygo-proxy/src/session.rs`, `main_provider`).
+- AP-11: `crates/zygo-hooks/tests/golden/fixture.json:19` and `width-all.json:20` still hold `"passthrough": false`; nothing reads it.
+- AP-14: `Missing::RefreshFailed` is never returned; its handling in `crates/zygo-proxy/src/provider.rs:132` is dead code (`crates/zygo-proxy/src/kind/mod.rs:106`). The refresh runs in the attempt loop (`crates/zygo-proxy/src/forward.rs:354`), not at stage 5.
+- AP-14 (for AP-17): the token endpoint answer form is assumed (OAuth `access_token`, `id_token`, `refresh_token`; error in `error`, `error.code` or `code`) (`crates/zygo-proxy/src/kind/codex.rs:304`); confirm on a live refresh.
+- AP-14: the public `codex::refresh` builds its own runtime and panics when called from async code (`crates/zygo-proxy/src/kind/codex.rs:217`); the proxy uses `renew`.
+- AP-14 (for AP-17): the Codex program does not take `auth.json.lock`, so a Codex CLI refresh at the same moment as a zygo refresh can race and spend the rotated refresh token twice.

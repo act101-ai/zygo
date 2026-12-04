@@ -255,7 +255,7 @@ pub(crate) struct App {
     pub sessions: Sessions,
     pub clock: Arc<dyn Clock>,
     pub pipeline: Arc<Pipeline>,
-    /// The key resolver of stage 5; the `codex` kind's refresh reads its login directories.
+    /// The key resolver of stage 5: the status reply's `main_provider` (A§5.8) and the `codex` kind's refresh read it.
     pub keys: Arc<dyn KeyResolver>,
     /// Upstream client with the system proxy settings, for a non-loopback host.
     pub http: reqwest::Client,
