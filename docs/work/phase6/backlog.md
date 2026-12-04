@@ -18,3 +18,7 @@ Found during the run and not fixed now, one line each.
 - AP-5 (high, see the ledger row on the server token): no CLI stores, lists or removes the `[server] token` keychain entry after `zygo keys` is removed; old `crates/zygo/src/cmd/keys.rs:135` listed it.
 - AP-5: `crates/zygo-config/src/keys.rs:298-301` `Auto::set_reporting` stores in the OS store, then fails on a corrupt key file and returns `Err`; `zygo auth <p> add` exits 1 but the new key is stored.
 - AP-5: `zygo auth` `run()` probes the OS key store before it parses arguments.
+- AP-4: `crates/zygo-proxy/src/session.rs:320` `SessionState::status()` looks up the main role's raw `model`; a pinned role (`m@p`) shows as `m@p` with no window data before the first request. Fix: use `pin::parse(..).model`.
+- AP-4 (for AP-8): the OpenCode TUI pick passes `zygo/<role>@<provider>` into OpenCode's inline `model` as typed (`crates/zygo-launch/src/client/opencode/mod.rs` near line 282).
+- AP-4: only `<model>@<provider>[1m]` is accepted; `<model>[1m]@<provider>` gives `zygo_unknown_model`.
+- AP-4: `config check` checks only pin faults in a profile value; a profile's unknown model is still left to `profile::validate` at launch.
