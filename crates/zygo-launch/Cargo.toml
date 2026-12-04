@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 zygo-core.workspace = true
+zygo-plugin-host.workspace = true
 zygo-config.workspace = true
 zygo-proxy.workspace = true
 zygo-plugins.workspace = true

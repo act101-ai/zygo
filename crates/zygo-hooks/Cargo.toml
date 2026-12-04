@@ -9,6 +9,7 @@ test-hooks = []
 
 [dependencies]
 zygo-core.workspace = true
+zygo-plugin-host.workspace = true
 zygo-config.workspace = true
 zygo-mail-sync.workspace = true
 zygo-proxy.workspace = true

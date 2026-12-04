@@ -9,6 +9,7 @@ test-hooks = ["zygo-config/test-hooks", "zygo-hooks/test-hooks", "zygo-launch/te
 
 [dependencies]
 zygo-core.workspace = true
+zygo-plugin-host.workspace = true
 zygo-config.workspace = true
 zygo-proxy.workspace = true
 zygo-redact.workspace = true
