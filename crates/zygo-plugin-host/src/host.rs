@@ -99,6 +99,11 @@ impl Host {
         &self.engine
     }
 
+    /// The sink of the host's log lines.
+    pub(crate) fn log(&self) -> &Arc<dyn LogSink> {
+        &self.log
+    }
+
     /// A handle that advances the epoch by hand.
     pub fn epoch(&self) -> EpochHandle {
         EpochHandle(self.engine.clone())
@@ -107,12 +112,23 @@ impl Host {
     /// Load a plugin set. A plugin that lists no supported interface major, that is not a component, that imports
     /// outside `zygo:host` or that does not export a point it declares is refused; so is a second contribution of
     /// one name. Each refusal is one line of `LoadedSet.lines`.
-    pub fn load_set(&self, mut plugins: Vec<PluginSource>, faults: Box<dyn FaultSink>) -> LoadedSet {
+    pub fn load_set(&self, plugins: Vec<PluginSource>, faults: Box<dyn FaultSink>) -> LoadedSet {
+        self.load_set_with(plugins, faults, &|src| Component::new(&self.engine, &src.wasm).map_err(|e| anyhow::anyhow!("{e}")))
+    }
+
+    /// [`Host::load_set`] with the component of each plugin from `compile`: the precompiled cache gives a component
+    /// from its file (PH-2).
+    pub(crate) fn load_set_with(
+        &self,
+        mut plugins: Vec<PluginSource>,
+        faults: Box<dyn FaultSink>,
+        compile: &dyn Fn(&PluginSource) -> anyhow::Result<Component>,
+    ) -> LoadedSet {
         plugins.sort_by_key(|p| plugin_rank(&p.manifest.name));
         let mut lines = Vec::new();
         let mut loaded: Vec<Loaded> = Vec::new();
         for src in plugins {
-            match self.load(&src, &loaded) {
+            match self.load(&src, &loaded, compile) {
                 Ok(l) => loaded.push(l),
                 Err(line) => lines.push(line),
             }
@@ -136,7 +152,7 @@ impl Host {
         LoadedSet { lines, engine: self.engine.clone(), log: self.log.clone(), faults, plugins: loaded, entries, _ticker: self.ticker.clone() }
     }
 
-    fn load(&self, src: &PluginSource, loaded: &[Loaded]) -> Result<Loaded, String> {
+    fn load(&self, src: &PluginSource, loaded: &[Loaded], compile: &dyn Fn(&PluginSource) -> anyhow::Result<Component>) -> Result<Loaded, String> {
         let label = src.label();
         let m = &src.manifest;
         if !m.interface.iter().any(|major| HOST_INTERFACE.contains(major)) {
@@ -145,7 +161,7 @@ impl Host {
         if let Some(other) = loaded.iter().find(|l| l.manifest.name == m.name) {
             return Err(format!("plugin {label}: plugin {} has the same name; plugin off", other.label));
         }
-        let component = Component::new(&self.engine, &src.wasm).map_err(|e| format!("plugin {label}: not a valid component: {e}; plugin off"))?;
+        let component = compile(src).map_err(|e| format!("plugin {label}: not a valid component: {e}; plugin off"))?;
         let ty = component.component_type();
         if let Some((name, _)) = ty.imports(&self.engine).find(|(name, _)| !imports::is_host_import(name)) {
             return Err(format!("plugin {label}: imports {name}, outside zygo:host; plugin off"));

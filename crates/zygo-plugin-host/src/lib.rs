@@ -1,6 +1,7 @@
 //! The plugin host (PH§6.2): the engine, the linker of the `zygo:host` imports and the call of a contribution at each
 //! extension point within its deadline and memory limit. A fault is an absent contribution (PH§6.5).
 
+pub mod cache;
 mod faults;
 mod host;
 mod imports;
