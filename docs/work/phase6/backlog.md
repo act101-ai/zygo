@@ -74,3 +74,4 @@ Found during the run and not fixed now, one line each.
 - Review (low): `<model>[1m]@<provider>` is not parsed (`zygo_unknown_model`); no spec line or error message names the accepted order `<model>@<provider>[1m]`.
 - Review (low): `valid_account_name` (`crates/zygo-core/src/paths.rs`) accepts Windows device names (`CON`, `NUL`, `aux`), names that end in `.`, and names that differ only in case.
 - Review (low, D5): a saved pool-member launch from before the upgrade (`passthrough = true`, no `pool`) runs after the upgrade with its profile and no `claude` pins; with `ANTHROPIC_API_KEY` set it runs on the key in the pool directory with no warning (`crates/zygo/src/cmd/client/claude_code.rs:137`).
+- Fix pass (H3): no code reads `auth.json.zygo-recovery`; until the operator moves it over `auth.json`, the next refresh uses the spent token and fails, and a later good refresh does not delete a stale recovery file (`crates/zygo-proxy/src/kind/codex.rs`, `RECOVERY_FILE`).
