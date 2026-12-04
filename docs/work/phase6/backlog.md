@@ -68,3 +68,9 @@ Found during the run and not fixed now, one line each.
 - AP-17 (AP-14 race): `~/.codex` holds an `auth.lock` file that the Codex program may lock; zygo locks `auth.json.lock`.
 - AP-17: the live refresh step is the ignored test `ap17_refresh_step` in `crates/zygo-proxy/tests/codex_premise.rs`, run only with `--ignored` and `ZYGO_AP17_CODEX_HOME`.
 - AP-17: `cargo test -p zygo-scan --test forbidden_content` took 20.9 s for the target.
+- Review (medium): `launch_mode::decide` ignores `require_zdr`, which stage 5 applies; with `require_zdr = true`, a non-ZDR `anthropic` and a ZDR `claude`, the launch picks key mode and each request fails with `zygo_claude_no_login` (`crates/zygo-launch/src/launch_mode.rs:103-106`).
+- Review (low): the codex `collect` keeps only `response` of `response.completed`; an empty `output` there, or a `response.failed` end, gives an empty answer or a plain 502; no live collected request is recorded (`crates/zygo-proxy/src/kind/codex.rs:463-471`).
+- Review (low): the codex refresh `rename` replaces a symbolic link at `auth.json` with a regular file; the link target keeps the spent refresh token (`crates/zygo-proxy/src/kind/codex.rs:337-363`).
+- Review (low): `<model>[1m]@<provider>` is not parsed (`zygo_unknown_model`); no spec line or error message names the accepted order `<model>@<provider>[1m]`.
+- Review (low): `valid_account_name` (`crates/zygo-core/src/paths.rs`) accepts Windows device names (`CON`, `NUL`, `aux`), names that end in `.`, and names that differ only in case.
+- Review (low, D5): a saved pool-member launch from before the upgrade (`passthrough = true`, no `pool`) runs after the upgrade with its profile and no `claude` pins; with `ANTHROPIC_API_KEY` set it runs on the key in the pool directory with no warning (`crates/zygo/src/cmd/client/claude_code.rs:137`).
