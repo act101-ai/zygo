@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use zygo_config::profile::{validate, Profile};
-use zygo_config::{CustomRole, Features, GuardsConfig, Merged, Role, TokenUsage};
+use zygo_config::{CustomRole, Features, GuardsConfig, Merged, Provider, ProviderKind, Role, TokenUsage};
 use zygo_core::ids::ulid;
 use zygo_core::module::{Module, Toggle};
 use zygo_core::Agent;
@@ -22,6 +22,9 @@ use zygo_redact::{compile, compile_with_store, CachePool, Compiled, SessionCache
 
 use crate::client::SessionStatus;
 use crate::errors::ZygoError;
+use crate::kind;
+use crate::provider::{allowed, KeyResolver};
+use crate::resolve;
 use crate::window::{self, RequestWindows};
 
 pub const SUSPEND_AFTER: Duration = Duration::from_secs(5 * 60); // §7.2
@@ -320,6 +323,32 @@ impl SessionState {
         l.used_context = Some(prompt);
         l.main_loop = Some(MainLoop { model, windows });
     }
+    /// The first usable candidate of the main role, as stages 2 and 5 take it at this time (A§5.8, A-D30): the
+    /// candidates of `resolve` on the serving config `cfg` (a pin gives its route only; else config order with the
+    /// cache pin first), then the stage 5 checks without a request. A `claude` candidate is usable only in login mode,
+    /// where the client sends its Claude login; another kind is usable when `kind::usable` holds. `None` when the
+    /// main role does not resolve or no candidate is usable.
+    pub fn main_provider(&self, cfg: &Merged, keys: &dyn KeyResolver) -> Option<Provider> {
+        let r = resolve::resolve(&self.config.main_role, self.agent.spec().dialect, self, cfg).ok()?;
+        let require_zdr = cfg.config.proxy.require_zdr;
+        r.candidates.into_iter().find(|p| {
+            let usable = match p.kind {
+                ProviderKind::Claude => p.enabled && allowed(&p.base_url, &[]) && self.mode == LaunchMode::Login,
+                _ => kind::usable(p, keys, self.agent),
+            };
+            usable && !(require_zdr && !p.flags.zdr)
+        })
+    }
+
+    /// The status reply (§17.1, H§7.2): `status` with `main_provider` and `main_provider_kind` (A§5.8); `cfg` is the
+    /// serving config and `keys` the provider keys of stage 5.
+    pub fn reply(&self, cfg: &Merged, keys: &dyn KeyResolver) -> SessionStatus {
+        let main = self.main_provider(cfg, keys);
+        SessionStatus { main_provider_kind: main.as_ref().map(|p| p.kind), main_provider: main.map(|p| p.name), ..self.status() }
+    }
+
+    /// The session's own status data, without the provider fields, which need the serving config and the keys
+    /// (`reply`).
     pub fn status(&self) -> SessionStatus {
         let l = lock(&self.live);
         let (model, w) = match &l.main_loop {
@@ -365,6 +394,8 @@ impl SessionState {
             team_session: Some(team),
             requests_in_flight: Some(l.requests_in_flight),
             last_request_end: l.last_request_end.map(rfc3339),
+            main_provider: None,
+            main_provider_kind: None,
         }
     }
 

@@ -113,6 +113,7 @@ pub(crate) fn app(served: Served, opts: StartOpts, body_idle: Option<Duration>) 
         served: Arc::new(RwLock::new(Arc::new(served))),
         clock: opts.clock,
         pipeline: Arc::new(pipeline),
+        keys: opts.keys.clone(),
         http,
         direct,
         inflight: Arc::new(Semaphore::new(inflight_bytes)),
@@ -254,6 +255,8 @@ pub(crate) struct App {
     pub sessions: Sessions,
     pub clock: Arc<dyn Clock>,
     pub pipeline: Arc<Pipeline>,
+    /// The provider keys of stage 5, for the status reply's `main_provider` (A§5.8).
+    pub keys: Arc<dyn KeyResolver>,
     /// Upstream client with the system proxy settings, for a non-loopback host.
     pub http: reqwest::Client,
     /// Upstream client without proxy, for a loopback host.

@@ -8,6 +8,7 @@
 use std::ffi::OsString;
 
 use serde_json::Value;
+use zygo_config::ProviderKind;
 use zygo_core::module::order::{LINE_1, LINE_1_DROPS};
 use zygo_core::module::{declared, segments, Contribution};
 use zygo_core::overrides::Overrides;
@@ -16,14 +17,14 @@ use zygo_core::registry::{table_faults, Words};
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::statusline::{Icons, Settings};
-use zygo_hooks::statusline::data::collect;
+use zygo_hooks::statusline::data::{collect, login_mode};
 use zygo_hooks::statusline::render::run_time_text;
 use zygo_hooks::statusline::render::{
     color_mode, glyphs, icon_set, icon_set_on, icon_set_with, spend_text, ClientUpdate, ColorMode, HudData, IconSet, Outcome, RenderEnv, SEGMENTS,
 };
 use zygo_hooks::statusline::settings;
 use zygo_hooks::statusline::width::{cells, status_width, terminal_width, truncate, STATUS_INDENT, STATUS_RIGHT_GAP};
-use zygo_proxy::client::{SessionStatus, WindowArg};
+use zygo_proxy::client::{LaunchMode, SessionStatus, WindowArg};
 use zygo_work::plan::Plan;
 use zygo_work::plan_report::Report;
 
@@ -2124,4 +2125,125 @@ fn line2_cut_never_ends_inside_an_escape() {
     assert!(line.ends_with("  waiting on CI… 3m"), "{line:?}");
     assert!(!line.contains("\\u{"), "{line:?}");
     assert!(line2_at(&d, 99).unwrap().ends_with("  waiting on CI\\u{2028}x 3m"));
+}
+
+// ---- AP-11: the mode segment names the login that pays (auth providers design A§5.8 row "status line", A-D30;
+// A§5.4 login mode) ----
+
+/// A status of a local session in `mode` whose main role resolves first to `provider` of `kind`.
+fn provider_status(mode: LaunchMode, provider: Option<(&str, ProviderKind)>) -> SessionStatus {
+    SessionStatus {
+        mode: Some(mode),
+        team_session: Some(false),
+        main_provider: provider.map(|(n, _)| n.to_string()),
+        main_provider_kind: provider.map(|(_, k)| k),
+        ..SessionStatus::default()
+    }
+}
+
+/// The `mode` segment alone: a layout of `mode` only, Nerd icons, fit width 200; `None` when it shows nothing.
+fn mode_segment(status: Option<SessionStatus>, host: Option<&str>, color: ColorMode) -> Option<String> {
+    let d = HudData { status, team_host: host.map(str::to_string), ..HudData::default() };
+    let s = laid(&[&["mode"]], None);
+    let with = zygo_hooks::statusline::render::render(&d, &renv(IconSet::Nerd, color, 200), &s);
+    let without = zygo_hooks::statusline::render::render(&HudData { status: None, ..d.clone() }, &renv(IconSet::Nerd, color, 200), &s);
+    let head = without.strip_suffix("  \x1b[31moffline\x1b[0m").or_else(|| without.strip_suffix("  offline")).unwrap_or(&without).to_string();
+    with.strip_prefix(&head).map(|rest| rest.trim_start_matches(' ').to_string()).filter(|rest| !rest.is_empty())
+}
+
+/// A-D30: the main role's provider of kind `claude` or `codex` shows by its name in the `mode` slot (dim, as
+/// before), in login mode and in key mode, and before `serve`.
+#[test]
+fn provider_segment_shows_the_subscription_provider_by_name() {
+    for (name, kind) in [("claude", ProviderKind::Claude), ("codex", ProviderKind::Codex), ("work-max", ProviderKind::Claude)] {
+        for mode in [LaunchMode::Login, LaunchMode::Key] {
+            let s = provider_status(mode, Some((name, kind)));
+            assert_eq!(mode_segment(Some(s.clone()), None, ColorMode::Off).as_deref(), Some(name), "{name} {mode:?}");
+            assert_eq!(mode_segment(Some(s.clone()), None, ColorMode::Ansi256), Some(format!("\x1b[2m{name}\x1b[0m")), "{name} {mode:?}");
+            let team = SessionStatus { team_session: Some(true), ..s };
+            assert_eq!(mode_segment(Some(team), Some("zygo.example.org"), ColorMode::Off).as_deref(), Some(name), "first match wins");
+        }
+    }
+    assert!(!mode_segment(Some(provider_status(LaunchMode::Login, Some(("claude", ProviderKind::Claude)))), None, ColorMode::Off)
+        .unwrap()
+        .contains("passthrough"));
+}
+
+/// AU13 as today: an `api-key` provider (or none usable) gives `local`; a team session gives `serve` with the host of
+/// `ZYGO_URL`, in the slot `mode.serve` (green).
+#[test]
+fn provider_segment_shows_local_and_serve_as_today() {
+    let api = Some(("anthropic", ProviderKind::ApiKey));
+    for mode in [LaunchMode::Key, LaunchMode::Login] {
+        assert_eq!(mode_segment(Some(provider_status(mode, api)), Some("h"), ColorMode::Off).as_deref(), Some("local"), "{mode:?}");
+    }
+    assert_eq!(mode_segment(Some(provider_status(LaunchMode::Key, None)), None, ColorMode::Off).as_deref(), Some("local"));
+    assert_eq!(mode_segment(Some(provider_status(LaunchMode::Key, api)), None, ColorMode::Ansi256), Some("\x1b[2mlocal\x1b[0m".to_string()));
+    let team = SessionStatus { team_session: Some(true), ..provider_status(LaunchMode::Key, api) };
+    assert_eq!(mode_segment(Some(team.clone()), Some("zygo.example.org"), ColorMode::Off).as_deref(), Some("serve zygo.example.org"));
+    assert_eq!(mode_segment(Some(team.clone()), None, ColorMode::Off).as_deref(), Some("serve"));
+    assert_eq!(mode_segment(Some(team), Some("zygo.example.org"), ColorMode::Ansi256), Some("\x1b[32mserve zygo.example.org\x1b[0m".to_string()));
+}
+
+/// No segment when the status lacks the fields: no status, no `mode` or no `team_session` (an older proxy), and a
+/// login-mode status without the provider fields (a proxy older than AP-11, whose login cannot be named). A kind that
+/// this HUD does not know parses as no kind, and the reply still parses.
+#[test]
+fn provider_segment_is_absent_when_the_status_lacks_the_fields() {
+    let claude = Some(("claude", ProviderKind::Claude));
+    assert_eq!(mode_segment(None, Some("h"), ColorMode::Off), None);
+    assert_eq!(mode_segment(Some(SessionStatus::default()), Some("h"), ColorMode::Off), None);
+    assert_eq!(mode_segment(Some(SessionStatus { mode: None, ..provider_status(LaunchMode::Key, claude) }), None, ColorMode::Off), None);
+    assert_eq!(mode_segment(Some(SessionStatus { team_session: None, ..provider_status(LaunchMode::Key, claude) }), None, ColorMode::Off), None);
+    assert_eq!(mode_segment(Some(provider_status(LaunchMode::Login, None)), None, ColorMode::Off), None);
+    // A reply of a proxy of AP-7 to AP-10: `mode` and `team_session`, no provider fields.
+    let ap7: SessionStatus = serde_json::from_value(serde_json::json!({"session": "S1", "profile": null, "work": null, "used_context": null,
+        "effective_window": null, "compact": null, "cache_read_share": null, "mode": "login", "team_session": false}))
+    .unwrap();
+    assert_eq!((ap7.main_provider.as_deref(), ap7.main_provider_kind), (None, None));
+    assert_eq!(mode_segment(Some(ap7), None, ColorMode::Off), None);
+    // A newer proxy with a kind this HUD does not know: the reply parses, the kind is unknown, the name does not show.
+    let newer: SessionStatus = serde_json::from_value(serde_json::json!({"session": "S1", "profile": null, "work": null, "used_context": null,
+        "effective_window": null, "compact": null, "cache_read_share": null, "mode": "login", "team_session": false,
+        "main_provider": "x", "main_provider_kind": "grok"}))
+    .unwrap();
+    assert_eq!((newer.main_provider.as_deref(), newer.main_provider_kind), (Some("x"), None));
+    assert_eq!(mode_segment(Some(newer), None, ColorMode::Off), None);
+    // The two fields go on the wire under these names.
+    let v = serde_json::to_value(provider_status(LaunchMode::Login, claude)).unwrap();
+    assert_eq!((v["main_provider"].as_str(), v["main_provider_kind"].as_str()), (Some("claude"), Some("claude")));
+    let v = serde_json::to_value(SessionStatus::default()).unwrap();
+    assert!(v.get("main_provider").is_none() && v.get("main_provider_kind").is_none(), "{v}");
+}
+
+/// H-C6, AU19: a provider name is text from the config; its control characters are escaped and it is cut to 24
+/// cells as the other names are.
+#[test]
+fn provider_segment_escapes_and_cuts_the_provider_name() {
+    let raw = format!("a\x1b[31m\n{}", "b".repeat(40));
+    let s = provider_status(LaunchMode::Login, Some((&raw, ProviderKind::Claude)));
+    let shown = mode_segment(Some(s), None, ColorMode::Off).unwrap();
+    assert_eq!(shown, format!("a\\u{{1b}}[31m\\n{}…", "b".repeat(10)));
+    assert_eq!(cells(&shown), 24);
+    assert!(!shown.contains('\x1b') && !shown.contains('\n'), "{shown:?}");
+    let short = provider_status(LaunchMode::Login, Some(("c\u{7}", ProviderKind::Codex)));
+    assert_eq!(mode_segment(Some(short), None, ColorMode::Off).as_deref(), Some("c\\u{07}"));
+}
+
+/// A§5.4, P6§7: `login_mode` is true only for a status with `mode = login`; false for `key`, for no status and for
+/// a status of an older proxy that has no `mode`.
+#[test]
+fn provider_segment_login_mode_holds_only_for_mode_login() {
+    assert!(login_mode(&SessionStatus { mode: Some(LaunchMode::Login), ..SessionStatus::default() }));
+    assert!(login_mode(&provider_status(LaunchMode::Login, None)));
+    assert!(!login_mode(&SessionStatus { mode: Some(LaunchMode::Key), ..SessionStatus::default() }));
+    assert!(!login_mode(&provider_status(LaunchMode::Key, Some(("claude", ProviderKind::Claude)))));
+    assert!(!login_mode(&SessionStatus::default()));
+    let no_status: Option<SessionStatus> = HudData::default().status;
+    assert!(!no_status.as_ref().is_some_and(login_mode));
+    let old: SessionStatus = serde_json::from_value(serde_json::json!({"session": "S1", "profile": "p1", "work": "ENG-42",
+        "used_context": 412345, "effective_window": 600000, "compact": 600000, "cache_read_share": 0.6, "expires_at": "",
+        "passthrough": true}))
+    .unwrap();
+    assert!(!login_mode(&old));
 }

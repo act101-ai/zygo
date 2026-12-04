@@ -11,10 +11,11 @@ use zygo_core::module::order::{LINE_2, LINE_2_DROPS};
 use zygo_core::module::segment;
 use zygo_core::statusline::{Color, Fg as ColorFg, Icons, Settings, Weight};
 use zygo_core::tokens::BYTES_PER_TOKEN;
-use zygo_proxy::client::{LaunchMode, SessionStatus, WindowArg};
+use zygo_proxy::client::{SessionStatus, WindowArg};
 use zygo_work::plan::Plan;
 use zygo_work::plan_report::{age, old};
 
+use super::data::login_mode;
 use super::width::{cells, status_width, truncate, tty_columns};
 use super::{pct, short};
 
@@ -566,6 +567,7 @@ const MODEL_CELLS: usize = 24;
 const PROFILE_CELLS: usize = 16;
 const EFFORT_CELLS: usize = 8;
 const HOST_CELLS: usize = 32;
+const PROVIDER_CELLS: usize = 24;
 const MEMBER_CELLS: usize = 32;
 
 /// Line 2 (SL§6.8): the cells of the plan bar, the most cells of the program, the ids shown of each list, the floor
@@ -747,12 +749,19 @@ impl<'a> Hud<'a> {
         Some(vec![run(sgr, iconed(self.g.profile, &name(profile, PROFILE_CELLS)))])
     }
 
-    /// AU13: first match wins; no segment when the status lacks either flag.
+    /// AU13 with A§5.8 (A-D30): which login pays. First match wins: the main role's provider by name when its kind
+    /// is a subscription kind (slot `mode`); `serve <host>` for a team session (slot `mode.serve`); else `local`. No
+    /// segment when the status lacks `mode` or `team_session`, or in login mode without the provider fields (a proxy
+    /// older than them, whose login cannot be named).
     fn mode(&self) -> Option<Vec<Run>> {
         let s = self.status?;
-        let (passthrough, team) = (s.mode? == LaunchMode::Login, s.team_session?);
-        Some(vec![if passthrough {
-            run(self.proxy(self.slot("mode")), "passthrough")
+        let (_, team) = (s.mode?, s.team_session?);
+        if login_mode(s) && s.main_provider_kind.is_none() {
+            return None;
+        }
+        let paid_by = s.main_provider_kind.filter(|k| k.is_subscription()).and(present(&s.main_provider));
+        Some(vec![if let Some(p) = paid_by {
+            run(self.proxy(self.slot("mode")), name(p, PROVIDER_CELLS))
         } else if team {
             let host = present(&self.d.team_host).map(|h| format!(" {}", name(h, HOST_CELLS))).unwrap_or_default();
             run(self.proxy(self.slot("mode.serve")), format!("serve{host}"))
@@ -1080,6 +1089,7 @@ pub fn render(d: &HudData, env: &RenderEnv, settings: &Settings) -> String {
 mod tests {
     use super::*;
     use zygo_core::module::order::LINE_1;
+    use zygo_proxy::client::LaunchMode;
 
     const RED: Sgr = fg(31);
     const GREEN: Sgr = fg(32);
@@ -1200,14 +1210,22 @@ mod tests {
         assert_eq!(seg_of(&HudData { behind: Some(0), ..git.clone() }, "git", &[]), Some(vec![(fg(36), "↑1".to_string())]));
         assert_eq!(seg_of(&HudData::default(), "git", &[]), None);
 
-        let mode = |passthrough: Option<bool>, team: Option<bool>, host: Option<&str>| {
-            let mode = passthrough.map(|p| if p { LaunchMode::Login } else { LaunchMode::Key });
-            let s = SessionStatus { mode, team_session: team, ..SessionStatus::default() };
+        // `login`: login mode with the main role on the `claude` provider (A§5.8).
+        let mode = |login: Option<bool>, team: Option<bool>, host: Option<&str>| {
+            let mode = login.map(|p| if p { LaunchMode::Login } else { LaunchMode::Key });
+            let claude = login == Some(true);
+            let s = SessionStatus {
+                mode,
+                team_session: team,
+                main_provider: claude.then(|| "claude".to_string()),
+                main_provider_kind: claude.then_some(zygo_config::ProviderKind::Claude),
+                ..SessionStatus::default()
+            };
             seg_of(&HudData { team_host: host.map(str::to_string), ..with_status(s) }, "mode", &[])
         };
         assert_eq!(mode(Some(false), Some(false), Some("h")), Some(vec![(DIM, "local".to_string())]));
-        assert_eq!(mode(Some(true), Some(false), None), Some(vec![(DIM, "passthrough".to_string())]));
-        assert_eq!(mode(Some(true), Some(true), Some("h")), Some(vec![(DIM, "passthrough".to_string())]), "first match wins");
+        assert_eq!(mode(Some(true), Some(false), None), Some(vec![(DIM, "claude".to_string())]));
+        assert_eq!(mode(Some(true), Some(true), Some("h")), Some(vec![(DIM, "claude".to_string())]), "first match wins");
         assert_eq!(mode(Some(false), Some(true), Some("zygo.example.org")), Some(vec![(fg(32), "serve zygo.example.org".to_string())]));
         assert_eq!(mode(Some(false), Some(true), None), Some(vec![(fg(32), "serve".to_string())]));
         let long = mode(Some(false), Some(true), Some(&format!("a\x1b{}", "b".repeat(40)))).unwrap();

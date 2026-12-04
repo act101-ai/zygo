@@ -234,7 +234,7 @@ async fn clear_compact(State(app): State<Arc<App>>, id: Result<Path<String>, Pat
 async fn status(State(app): State<Arc<App>>, id: Result<Path<String>, PathRejection>, h: HeaderMap) -> Reply {
     let s = session(&app, &h, &path_id(id)?)?;
     app.sessions.accept(&s)?;
-    Ok(Json(s.status()).into_response())
+    Ok(Json(s.reply(&app.served().cfg, &*app.keys)).into_response())
 }
 
 async fn settings(State(app): State<Arc<App>>, id: Result<Path<String>, PathRejection>, req: Request) -> Reply {
