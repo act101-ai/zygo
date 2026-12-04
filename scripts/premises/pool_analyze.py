@@ -154,14 +154,14 @@ def main(run, home, wj):
 
     # ---- PR1 ----
     up = text(os.path.join(run, "up.txt"))
-    pline = next((l for l in up.splitlines() if "run in passthrough on pool" in l), "")
-    pnames = re.findall(r"[a-z]+", pline.split(" run in passthrough")[0].replace("zygo:", "")) if pline else []
+    pline = next((l for l in up.splitlines() if "pinned to claude on pool" in l), "")
+    pnames = re.findall(r"[a-z]+", pline.split(" pinned to claude")[0].replace("zygo:", "")) if pline else []
     m_of = lambda n: ms.get(mem.get(n, {}).get("key", ""), {})
     cd = {n: m_of(n).get("config_dir") for n in M}
-    pt = {n: (m_of(n).get("launch") or {}).get("passthrough") for n in M}
+    pt = {n: (m_of(n).get("launch") or {}).get("pool") for n in M}
     ok = (pnames == ["ana", "ben"] and cd["ana"] == os.path.join(home, "pool", "a") and cd["ben"] == os.path.join(home, "pool", "b")
-          and not cd["ctl"] and all(pt[n] is True for n in M))
-    sub("PR1", "1.1", ok, "zygo up line \"%s\"; member config_dir ana=%s ben=%s ctl=%s; launch.passthrough ana=%s ben=%s ctl=%s"
+          and not cd["ctl"] and pt["ana"] is True and pt["ben"] is True and pt["ctl"] is not True)
+    sub("PR1", "1.1", ok, "zygo up line \"%s\"; member config_dir ana=%s ben=%s ctl=%s; launch.pool ana=%s ben=%s ctl=%s"
         % (pline.replace(home, "HOME"), rel(cd["ana"]), rel(cd["ben"]), rel(cd["ctl"]), pt["ana"], pt["ben"], pt["ctl"]))
 
     s1, s2 = load(os.path.join(run, "proc-1.json"), []), load(os.path.join(run, "proc-2.json"), [])

@@ -10,8 +10,9 @@
 # Exit 0 when the lines are printed (a failed line does not change the exit status); exit 1 when a
 # precondition fails, before any agent starts.
 #
-# Parts PH1 to PH12 run `zygo claude --passthrough` on the claude.ai login that Claude Code already
-# stores (as live-passthrough.sh; no key, no mock). What they do to the operator's machine:
+# Parts PH1 to PH12 run `zygo claude` in login mode on the claude.ai login that Claude Code already
+# stores (as live-passthrough.sh; no key, no mock): ZYGO_CONFIG pins each built-in role to the `claude`
+# provider (docs/passthrough.md). What they do to the operator's machine:
 # - They use the real HOME, and the caller's CLAUDE_CONFIG_DIR when it is set, so Claude Code reads the
 #   operator's settings, hooks, plugins and MCP servers. The script edits none of them and adds no hook.
 #   DISABLE_AUTOUPDATER=1 and ZYGO_NO_UPDATE_CHECK=1 are set.
@@ -27,7 +28,7 @@
 #   and ~/.cache/zygo (each session folder, removed by zygo at exit). ZYGO_CONFIG is a file of the run.
 # - Every session runs in a private tmux server (tmux -L zygo-hud-<pid>, no tmux config file) or on a
 #   pseudo-terminal of the script; the traps end them. No global tmux option or hook is set.
-# Part C7 runs on the mock upstream with a temporary HOME, as P-N28-1 (live-claude.sh): a passthrough
+# Part C7 runs on the mock upstream with a temporary HOME, as P-N28-1 (live-claude.sh): a login-mode
 # request cannot be recorded. Part SL-PS2 (status line design SL§11) runs on the mock upstream with a
 # temporary HOME too, and uses no stored login: refreshInterval 2 s, ZYGO_TEST_LINE2 on each 2nd run of
 # the hook (ZYGO_TEST_LINE2_EVERY=2), 30 s of plain pane samples every 0.2 s with the run count.
@@ -525,7 +526,23 @@ live_run hud
 HUD=$RUN
 WT="$HUD/wt/hud-work"
 git -C "$R" worktree add -q -b hud-b "$WT"
-: >"$HUD/zygo.toml"
+# The pins of the login-mode parts: each built-in role on its built-in model, on the `claude` provider.
+cat >"$HUD/zygo.toml" <<'TOML'
+[role.lead]
+model = "claude-opus-5-5@claude"
+[role.design]
+model = "claude-fable-5-2@claude"
+[role.plan]
+model = "claude-opus-5-5@claude"
+[role.triage]
+model = "claude-opus-5-5@claude"
+[role.review]
+model = "claude-opus-5-5@claude"
+[role.code]
+model = "claude-sonnet-5-5@claude"
+[role.read]
+model = "claude-haiku-5-5@claude"
+TOML
 : >"$HUD/lines.txt"
 PY="$HUD/py"
 mkdir -p "$PY" "$HUD/probe"
@@ -544,17 +561,17 @@ line() { result "$@" | tee -a "$HUD/lines.txt"; }
 j() { printf '%s' "$1" | jq -r "$2"; }
 # fx <file> <fixture name>: a scrubbed copy, when the file has content (scrub maps the paths of the current RUN).
 fx() { if [ -s "$1" ]; then scrub "$1" >"$FX/$2"; fi; }
-# hud_env <config file> <dump file> [NAME=value ...]: the environment words of one passthrough launch.
+# hud_env <config file> <dump file> [NAME=value ...]: the environment words of one login-mode launch.
 hud_env() {
   _c=$1 _d=$2; shift 2
   echo "HOME=$HOME ${HUD_CC_DIR:+CLAUDE_CONFIG_DIR=$HUD_CC_DIR} PATH=$TOOL_PATH TERM=xterm-256color LANG=C.UTF-8 DISABLE_AUTOUPDATER=1 ZYGO_NO_UPDATE_CHECK=1 ZYGO_CONFIG=$_c ZYGO_NERD_FONT=1 ZYGO_TEST_HUD_DUMP=$_d $*"
 }
-# hud_start <session> <columns> <config file> <dump file> [NAME=value ...]: `zygo claude --passthrough`
+# hud_start <session> <columns> <config file> <dump file> [NAME=value ...]: `zygo claude` (login mode by the pins)
 # in a detached session of the private tmux server, <columns> x 50, in the linked worktree.
 hud_start() {
   _s=$1 _w=$2; shift 2
   tmux_own "$_s"
-  echo "cd $WT && env -i $(hud_env "$@") $ZYGO_BIN claude --passthrough; echo hud-exit:\$?; sleep 3" >"$HUD/tmux-$_s.sh"
+  echo "cd $WT && env -i $(hud_env "$@") $ZYGO_BIN claude; echo hud-exit:\$?; sleep 3" >"$HUD/tmux-$_s.sh"
   tmux new-session -d -s "$_s" -x "$_w" -y 50 -c "$WT" "/bin/sh $HUD/tmux-$_s.sh"
 }
 pane() { tmux capture-pane -p -t "=$1:" 2>/dev/null || true; }
@@ -615,7 +632,7 @@ log_has() { grep -q "$1" "$SD/session.log" 2>/dev/null; }
 wcount() { wsrc "$SD/session.log" 2>/dev/null | grep -c . || true; }
 log_more() { [ "$(wcount)" -gt "$1" ]; }
 
-# The passthrough parts and C7: not in the --only SL-PS2 form.
+# The login-mode parts and C7: not in the --only SL-PS2 form.
 if [ -z "$ONLY" ]; then
   # ---- session a: compact, 200 columns, one short turn; then 70 columns; then 19 columns ----
   A_WHY="" SD="" SGR='{"ok":false,"why":"no capture"}' R70='{"class":"none"}' R19='{"class":"none"}' WA="" W19=""
@@ -681,7 +698,7 @@ if [ -z "$ONLY" ]; then
   WP=""
   # shellcheck disable=SC2046
   python3 -I "$PY/hud_pty.py" "$HUD/dump-d.json" "$HUD/session-d.log" 100 60 "$WT" \
-    "$(command -v env)" -i $(hud_env "$HUD/zygo.toml" "$HUD/dump-d.json") "$ZYGO_BIN" claude --passthrough &
+    "$(command -v env)" -i $(hud_env "$HUD/zygo.toml" "$HUD/dump-d.json") "$ZYGO_BIN" claude &
   LIVE_PIDS=$!
   D_RC=0
   wait "$LIVE_PIDS" || D_RC=$?
@@ -695,7 +712,7 @@ if [ -z "$ONLY" ]; then
   esac
   [ -s "$HUD/session-d.log" ] && WP=$(wsrc "$HUD/session-d.log" | sed -n 1p)
 
-  # ---- the LIVE lines of the passthrough parts ----
+  # ---- the LIVE lines of the login-mode parts ----
   if [ -n "$A_WHY" ]; then
     line PH1 failed "$A_WHY"
   elif [ "$(j "$SGR" .ok)" = true ]; then
@@ -756,7 +773,7 @@ if [ -z "$ONLY" ]; then
     line PH12 failed "not observed: no status line run of 1 s or more in 45 s ($(j "$P12" .runs) runs seen)"
   fi
 
-  # ---- fixtures of the passthrough parts (RUN is still the hud run, so scrub maps its paths) ----
+  # ---- fixtures of the login-mode parts (RUN is still the hud run, so scrub maps its paths) ----
   mask='.env.ZYGO_SESSION_DIR |= (if . == null then null else "[set]" end) | .env.ZYGO_URL |= (if . == null then null else "[set]" end)'
   if [ -s "$HUD/pane-a-200.ans" ]; then hud_an rows "$HUD/pane-a-200.ans" 1 raw >"$HUD/fx-compact-200.txt" || true; fi
   if [ -s "$HUD/pane-b-200.ans" ]; then hud_an rows "$HUD/pane-b-200.ans" 2 raw >"$HUD/fx-verbose-200.txt" || true; fi

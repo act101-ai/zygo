@@ -1,7 +1,7 @@
 #!/bin/sh
 # Live checks PR1 and PR2 (nodes WD-21, WD-22; workspace definition spec R§19 PR1, PR2, R§9.5), in one run:
-# PR1: two pool members of one workspace, on two pool directories logged in to two accounts, run in
-#   passthrough and each sends its own directory's login.
+# PR1: two pool members of one workspace, on two pool directories logged in to two accounts, run pinned to the
+#   `claude` provider (login mode) and each sends its own directory's login.
 # PR2: with CLAUDE_CONFIG_DIR set to a pool directory, zygo's --settings hooks, the status line, --plugin-dir
 #   and --mcp-config act as with the default directory.
 # Usage: sh scripts/premises/live-pool.sh
@@ -42,7 +42,8 @@
 # - Every tmux command uses a server of its own (-S <socket in a private folder>; the server reads a run-local
 #   config: focus-events on, default-size 200x50). zygo starts one workspace (folder repo) with three
 #   claude-code members on that server, each in its own window: ana and ben (pool = true; pool $H/pool) and
-#   ctl (passthrough = true, the default config folder). At the end zygo down --now --wait (at most 60 s) and
+#   ctl (the default config folder; login mode by the pins of the run's zygo config, which pin each built-in role to
+#   the `claude` provider). At the end zygo down --now --wait (at most 60 s) and
 #   zygo ws forget remove it, then the server, the recorder, the mock and the activity watcher are ended and
 #   the private folder is removed.
 . "$(dirname "$0")/lib.sh"
@@ -243,10 +244,27 @@ RECORDER_DUMMY="$DUMMY_KEY" python3 -I "$PREMISES_DIR/tls_recorder.py" --cert "$
 LIVE_PIDS="$LIVE_PIDS $!"
 wait_port "$RUN/rport" || { echo "live: the recorder did not start"; exit 1; }
 RP=$(cat "$RUN/rport")
-# T7: the zygo config: the pool and the loadout (one window per member; no extra Claude Code arguments)
+# T7: the zygo config: the pool, the pins of login mode (each built-in role on the `claude` provider; ctl runs in login
+# mode by them, and the pool members by their own pins) and the loadout (one window per member; no extra Claude Code
+# arguments)
 cat >"$RUN/zygo.toml" <<T
 [workspace]
 pool = "$H/pool"
+
+[role.lead]
+model = "claude-opus-5-5@claude"
+[role.design]
+model = "claude-fable-5-2@claude"
+[role.plan]
+model = "claude-opus-5-5@claude"
+[role.triage]
+model = "claude-opus-5-5@claude"
+[role.review]
+model = "claude-opus-5-5@claude"
+[role.code]
+model = "claude-sonnet-5-5@claude"
+[role.read]
+model = "claude-haiku-5-5@claude"
 
 [loadout.pr]
 [[loadout.pr.window]]
@@ -266,7 +284,6 @@ name = "ctl"
 [[loadout.pr.window.pane]]
 kind = "claude-code"
 name = "ctl"
-passthrough = true
 T
 
 # proc_snap <out>: for every process under the private tmux server: its member (the pane whose process it is or

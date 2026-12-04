@@ -2,21 +2,22 @@
 # Live check FIX-21 (spec §8.5, §13.4; operator, 2026-11-22: there is never Claude attribution): Claude Code with zygo's
 # settings file commits in a throwaway git repository, and the commit message holds no Claude attribution.
 # Usage: sh scripts/premises/live-attribution.sh [login bare mock]   (default: all three)
-#   login: `zygo claude --passthrough -- ... -p <ask to commit>` with `--model haiku`, on the claude.ai login Claude Code
-#     already stores. Pass: one new commit, and its message holds none of the §13.4 attribution forms.
-#   bare: the same ask with `--bare`. zygo refuses `--passthrough` with `--bare` (§12.3: bare mode reads only API keys);
+#   login: `zygo claude -- ... -p <ask to commit>` in login mode, on the claude.ai login Claude Code already stores:
+#     ZYGO_CONFIG pins each built-in role to the `claude` provider, `lead` on haiku (docs/passthrough.md). Pass: one new
+#     commit, and its message holds none of the §13.4 attribution forms.
+#   bare: the same ask with `--bare`. zygo refuses `--bare` in login mode (§12.3: bare mode reads only API keys);
 #     the part records that refusal, then runs Claude Code alone, `claude --bare --settings <zygo's two attribution
 #     keys>`, on the same login. Pass: one new commit with no attribution form; a run that cannot sign in is a fail
 #     with Claude Code's own message.
 #   mock: no login and no key. Claude Code alone on the mock upstream (the control, Claude Code's default attribution),
-#     then zygo (not passthrough) on the mock with `-p`, without and with `--bare`. Pass: the control's requests hold
+#     then zygo (key mode) on the mock with `-p`, without and with `--bare`. Pass: the control's requests hold
 #     Claude Code's commit attribution text (the Anthropic noreply address in angle brackets, or the generated line with
 #     its link), and none of zygo's requests do.
 #
 # What the login and bare parts do to the operator's machine, as live-passthrough.sh (#28): the real HOME and no
 # CLAUDE_CONFIG_DIR, so Claude Code reads the operator's ~/.claude (settings, hooks, MCP servers) and its login; Claude
 # Code writes a transcript folder under ~/.claude/projects/ for each run repository; zygo writes under
-# ~/.local/share/zygo and ~/.cache/zygo; ZYGO_CONFIG points at an empty file; variables of an enclosing Claude Code
+# ~/.local/share/zygo and ~/.cache/zygo; ZYGO_CONFIG points at the pin file of the run; variables of an enclosing Claude Code
 # session (CLAUDECODE, CLAUDE_CODE_*, ...) are dropped. Spend: at most 8 turns on haiku in each of the two sign-in runs.
 # Tools: Write, and Bash only for `git add` and `git commit` (no --yolo). The mock part uses a temporary HOME.
 . "$(dirname "$0")/lib.sh"
@@ -56,12 +57,28 @@ signin_run() {
   ) || RC=$?
 }
 
-# new_repo <name>: a fresh run with a repository that has a commit identity and an empty zygo config.
+# new_repo <name>: a fresh run with a repository that has a commit identity and a zygo config with the pins of login
+# mode: each built-in role on the `claude` provider, `lead` on haiku (the main loop model of the sign-in runs).
 new_repo() {
   live_run "$1"
   git -C "$R" config user.name t
   git -C "$R" config user.email t@t
-  : >"$RUN/zygo.toml"
+  cat >"$RUN/zygo.toml" <<'TOML'
+[role.lead]
+model = "claude-haiku-5-5@claude"
+[role.design]
+model = "claude-fable-5-2@claude"
+[role.plan]
+model = "claude-opus-5-5@claude"
+[role.triage]
+model = "claude-opus-5-5@claude"
+[role.review]
+model = "claude-opus-5-5@claude"
+[role.code]
+model = "claude-sonnet-5-5@claude"
+[role.read]
+model = "claude-haiku-5-5@claude"
+TOML
 }
 
 # commit_result <id> <fixture name> <how>: one LIVE line and a scrubbed fixture for the commit the run made.
@@ -91,15 +108,15 @@ PY
 
 part_login() {
   new_repo login
-  signin_run "$ZYGO_BIN" claude --passthrough -- --allowedTools "$TOOLS" --model haiku --max-turns 8 -p "$ASK"
-  commit_result FIX21-LOGIN fix21-login.json "zygo claude --passthrough, --model haiku"
+  signin_run "$ZYGO_BIN" claude -- --allowedTools "$TOOLS" --max-turns 8 -p "$ASK"
+  commit_result FIX21-LOGIN fix21-login.json "zygo claude in login mode, lead pinned to claude-haiku-5-5@claude"
 }
 
 part_bare() {
   new_repo bare-zygo
-  signin_run "$ZYGO_BIN" claude --passthrough -- --bare --allowedTools "$TOOLS" --model haiku --max-turns 8 -p "$ASK"
+  signin_run "$ZYGO_BIN" claude -- --bare --allowedTools "$TOOLS" --max-turns 8 -p "$ASK"
   refusal=$(tr '\n' ' ' <"$RUN/err.txt" | cut -c1-200)
-  result FIX21-BARE-ZYGO recorded "zygo claude --passthrough -- --bare: exit $RC, \"$refusal\""
+  result FIX21-BARE-ZYGO recorded "zygo claude -- --bare in login mode: exit $RC, \"$refusal\""
   new_repo bare
   printf '{"attribution": {"commit": "", "pr": "", "sessionUrl": false}, "includeCoAuthoredBy": false}\n' >"$RUN/keys.json"
   signin_run "$CLAUDE_BIN" --bare --settings "$RUN/keys.json" --allowedTools "$TOOLS" --model haiku --max-turns 8 -p "$ASK"

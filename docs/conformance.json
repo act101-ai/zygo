@@ -28,7 +28,7 @@
           "met_reasons": [
             {
               "criterion": "A-1.2",
-              "reason": "apiKeyHelper is zygo hook token, which prints the token file; outside passthrough the token is in no argument, environment row or other file; in passthrough the X-Zygo-Token header goes only to zygo's proxy, which strips x-zygo-* (base spec 12.3, 12.4)"
+              "reason": "apiKeyHelper is zygo hook token, which prints the token file; in key mode the token is in no argument, environment row or other file; in login mode the X-Zygo-Token header goes only to zygo's proxy, which strips x-zygo-* (base spec 12.3, 12.4)"
             }
           ]
         },
@@ -74,7 +74,7 @@
           "met_reasons": [
             {
               "criterion": "A-10.2",
-              "reason": "Outside passthrough no environment row holds the token; in passthrough only ANTHROPIC_CUSTOM_HEADERS holds it, as X-Zygo-Token for zygo's proxy, which strips x-zygo-* before upstream (base spec 12.3, 12.4)"
+              "reason": "In key mode no environment row holds the token; in login mode only ANTHROPIC_CUSTOM_HEADERS holds it, as X-Zygo-Token for zygo's proxy, which strips x-zygo-* before upstream (base spec 12.3, 12.4)"
             }
           ]
         },

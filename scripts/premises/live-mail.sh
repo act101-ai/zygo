@@ -30,8 +30,8 @@
 #   of lib.sh: no login is read, no model request leaves the machine, nothing under the real HOME is
 #   written.
 # - --m12: the real HOME and the stored claude.ai login of Claude Code (as live-detach.sh --zygo), with
-#   the caller's CLAUDE_CONFIG_DIR when set. zygo starts a workspace with two interactive passthrough
-#   members (alpha and beta; --setting-sources project, --strict-mcp-config) that spend the operator's
+#   the caller's CLAUDE_CONFIG_DIR when set. zygo starts a workspace with two interactive login-mode
+#   members (alpha and beta; the run's zygo config pins each built-in role to the `claude` provider; --setting-sources project, --strict-mcp-config) that spend the operator's
 #   usage on a few turns: alpha runs the task turn, beta is woken by the mail and runs a turn. The folder
 #   trust question is answered yes for one scratch folder, which writes that answer into the caller's
 #   Claude Code config. zygo writes its state, session folders and usage rows under the real HOME; the
@@ -402,18 +402,32 @@ part_m12() {
   C="$RUN/zm12" name=zm12
   mkdir -p "$C"
   git -C "$C" init -q && git -C "$C" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  # The pins of login mode: each built-in role on its built-in model, on the `claude` provider (docs/passthrough.md).
   cat >"$RUN/zygo.toml" <<'T'
+[role.lead]
+model = "claude-opus-5-5@claude"
+[role.design]
+model = "claude-fable-5-2@claude"
+[role.plan]
+model = "claude-opus-5-5@claude"
+[role.triage]
+model = "claude-opus-5-5@claude"
+[role.review]
+model = "claude-opus-5-5@claude"
+[role.code]
+model = "claude-sonnet-5-5@claude"
+[role.read]
+model = "claude-haiku-5-5@claude"
+
 [loadout.m12]
 [[loadout.m12.window]]
 [[loadout.m12.window.pane]]
 kind = "claude-code"
 name = "alpha"
-passthrough = true
 args = ["--setting-sources", "project", "--strict-mcp-config"]
 [[loadout.m12.window.pane]]
 kind = "claude-code"
 name = "beta"
-passthrough = true
 args = ["--setting-sources", "project", "--strict-mcp-config"]
 T
   renv "$TMUX_BIN" -S "$SOCK" -f /dev/null new-session -d -s hold -x 200 -y 50 /bin/sleep 3600 || { rest "tmux did not start the hold session" $ALLM; return; }

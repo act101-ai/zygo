@@ -1488,7 +1488,7 @@ fn e2e_forward_refuses_off_host_candidate() {
 #[test] // §12.1 README risk text; §12.2, §12.4, §12.5 documented
 fn docs_readme_and_passthrough_md() {
     let readme = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
-    for s in ["--passthrough", "consumer terms", "third-party software", "your own account", "docs/passthrough.md"] {
+    for s in ["@claude", "consumer terms", "third-party software", "your own account", "docs/passthrough.md"] {
         assert!(readme.contains(s), "README.md: {s}");
     }
     let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/passthrough.md")).unwrap();
@@ -1497,9 +1497,9 @@ fn docs_readme_and_passthrough_md() {
         "api.anthropic.com",
         "sk-ant-oat",
         "X-Zygo-Token",
-        "zygo_passthrough_token_invalid",
-        "zygo_passthrough_no_login",
-        "zygo_passthrough_local_only",
+        "zygo_session_token_invalid",
+        "zygo_claude_no_login",
+        "zygo_subscription_local_only",
         "no idle expiry",
         "/model",
         "consumer terms",
