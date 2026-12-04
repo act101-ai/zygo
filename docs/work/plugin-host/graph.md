@@ -75,11 +75,11 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 | PH-21 | `zygo-mail` moves out of the binary: mail tools, verb `mail`, segments `name` and `mail` (13 🥟; D28) | PH-20 | TODO | judgment | — |
 | PH-22 | Mail sync moves into `zygo-mail`; the crate `zygo-mail-sync` is removed (13 🥟; D28) | PH-21 | TODO | judgment | — |
 | PH-23 | `zygo-workspace` moves out of the binary: modules `workspace` and `workspace_tool` (20 🥟; D28) | PH-22 | TODO | judgment | — |
-| PH-24 | `zygo-work` moves out of the binary: modules `work_units`, `plan`, `lead_edit` (20 🥟; D28) | PH-23, PH-14 | TODO | judgment | — |
+| PH-24 | `zygo-work` moves out of the binary: modules `work_units`, `plan`, `lead_edit` (20 🥟; D28, D32) | PH-23, PH-14 | TODO | judgment | — |
 | PH-25 | Premises PP3, PP4: plugin sizes, reproducible build (3 🥟; a fail of PP4 changes PH-26; D26) | PH-24, PH-17 | TODO | judgment | — |
 
 ## Log
 
 | Date | Event |
 |------|-------|
-| 2026-12-04 | Graph created from the plugin host design (PH§6.14 items 1 to 4); PH-26 and PH-27 wait in backlog.md. P6-1, P6-3, P6-4 and P6-6 are not planned (D17). Rows D26 to D31 proposed. |
+| 2026-12-04 | Graph created from the plugin host design (PH§6.14 items 1 to 4); PH-26 and PH-27 wait in backlog.md. P6-1, P6-3, P6-4 and P6-6 are not planned (D17). Rows D26 to D32 proposed. |
