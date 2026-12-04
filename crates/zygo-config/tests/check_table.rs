@@ -164,3 +164,15 @@ fn checktable_check_with_holds_no_rule_block() {
         assert!(found.is_empty(), "check_with holds a rule ({rule:?}): {found:?}");
     }
 }
+
+#[test] // auth providers design A§5.9, D2: with a [serve] token, the server-token check gives the serve faults
+fn checktable_server_token_check_gives_the_serve_faults_with_a_serve_token() {
+    let file = "[provider.mine]\nkind = \"codex\"\n";
+    let run = |text: &str| -> Vec<(Severity, String, String)> {
+        let row = CONFIG_CHECKS.iter().find(|c| c.name == "server-token").unwrap();
+        (row.run)(&cfg(text), RepositoryLoadout::NotAdded).into_iter().map(|v| (v.severity, v.path, v.message)).collect()
+    };
+    assert_eq!(run(file), Vec::new());
+    let served = format!("[serve]\ntokens = [{{ label = \"alice\", sha256 = \"00\" }}]\n{file}");
+    assert_eq!(run(&served), [(Severity::Error, "provider.mine".to_string(), "subscription providers are local only".to_string())]);
+}

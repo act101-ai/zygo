@@ -841,14 +841,131 @@ fn config_reply_drops_keys_the_schema_ignores() {
     s.h.shutdown();
 } // mutations: raw file values sent; free-form profile features passed whole; dialect_models sent; an empty preset dropped
 
+// ---- subscription providers are local only (auth providers design A§5.9, D2; node AP-12) ----
+
+/// A server refuses a session request in login mode (A§5.8, D2).
 #[test]
-fn create_login_mode_refused_403() {
+fn subscription_login_session_refused_403() {
     let s = setup(true, false, false);
     let r = create(&s, &s.alice, session_body(true, None));
-    assert_eq!(err(&r), (403, "zygo_passthrough_local_only".into()));
-    assert_eq!(err_msg(&r), "passthrough is local mode only");
+    assert_eq!(err(&r), (403, "zygo_subscription_local_only".into()));
+    assert_eq!(err_msg(&r), "subscription providers are local only");
     assert_eq!(create(&s, &s.alice, session_body(false, None)).0, 200);
     s.h.shutdown();
+}
+
+/// The edits of `BASE` that name a subscription provider, a route to one or a pin to one in the config file, each with
+/// the path of its `config check` error.
+fn subscription_edits() -> Vec<(&'static str, Box<dyn Fn(String) -> String>, &'static str)> {
+    let add = |extra: &'static str| -> Box<dyn Fn(String) -> String> { Box::new(move |t: String| format!("{t}\n{extra}")) };
+    let alt_route = "upstream_model = \"up-alt\"\n";
+    vec![
+        ("provider of kind claude", add("[provider.mine]\nkind = \"claude\"\n"), "provider.mine"),
+        ("provider of kind codex", add("[provider.mine]\nkind = \"codex\"\naccount = \"work\"\n"), "provider.mine"),
+        ("built-in codex entry changed", add("[provider.codex]\nkind = \"codex\"\naccount = \"work\"\n"), "provider.codex"),
+        (
+            "route to the built-in claude entry",
+            Box::new(move |t: String| {
+                t.replacen(alt_route, &format!("{alt_route}[[model.route]]\nprovider = \"claude\"\nupstream_model = \"up-alt\"\n"), 1)
+            }),
+            "model[test-alt].route[1].provider",
+        ),
+        (
+            "role pin to claude",
+            Box::new(|t: String| t.replacen("model = \"test-code\"\n", "model = \"claude-opus-5-5@claude\"\n", 1)),
+            "role.code.model",
+        ),
+        ("profile override pin to codex", add("[profile.p.overrides]\ncode = \"gpt-6.2-astra@codex\"\n"), "profile.p.overrides.code"),
+        ("profile role pin to claude", add("[profile.p.roles.mine]\nmodel = \"claude-opus-5-5@claude\"\n"), "profile.p.roles.mine.model"),
+    ]
+}
+
+/// The `config check` paths of the error "subscription providers are local only"; the index of a `model[<i>]` path
+/// is written as the model id.
+fn subscription_paths(m: &Merged) -> Vec<String> {
+    let id = |p: String| match p.strip_prefix("model[").and_then(|r| r.split_once(']')) {
+        Some((i, rest)) => format!("model[{}]{rest}", m.config.catalog.0[i.parse::<usize>().unwrap()].id),
+        None => p,
+    };
+    check(&m.config)
+        .into_iter()
+        .filter(|v| v.severity == Severity::Error && v.message == "subscription providers are local only")
+        .map(|v| id(v.path))
+        .collect()
+}
+
+#[test]
+fn subscription_in_the_config_file_refuses_start() {
+    for (what, edit, path) in subscription_edits() {
+        let d = TempDir::new().unwrap();
+        let up = Upstream::start();
+        write_base(d.path(), &up);
+        let p = cfg_path(d.path());
+        std::fs::write(&p, edit(std::fs::read_to_string(&p).unwrap())).unwrap();
+        assert_eq!(subscription_paths(&load_in(d.path())), [path], "{what}");
+        let e = serve::start(opts(d.path(), "127.0.0.1:0", None, &Lines::default(), ManualClock::new(), false, false)).err().expect(what);
+        assert!(e.downcast_ref::<ConfigInvalid>().is_some(), "{what}: {e}");
+        assert_eq!(e.to_string(), format!("config invalid ({}); run zygo config check", p.display()), "{what}");
+    }
+}
+
+#[test]
+fn subscription_in_the_config_file_reload_keeps_the_running_config() {
+    for (what, edit, _) in subscription_edits() {
+        let s = setup(false, false, false);
+        let before = s.h.config();
+        let g = grant(&s, &s.bob);
+        // The same file also removes bob: a reload that fails keeps the whole running config, tokens too.
+        {
+            let drop_bob = without_bob(&s);
+            rewrite(&s, |t| edit(drop_bob(t)));
+        }
+        assert!(s.h.reload().is_err(), "{what}");
+        assert_eq!(last_line(&s), reload_failed_line(&s), "{what}");
+        assert!(Arc::ptr_eq(&before, &s.h.config()), "{what}");
+        assert_eq!(team_get(&s, "v1/zygo/config", &s.bob).0, 200, "{what}");
+        assert_eq!(msg(&s, &g, "code").0, 200, "{what}");
+        s.h.shutdown();
+    }
+}
+
+#[test]
+fn subscription_builtin_entries_start_and_give_no_candidate() {
+    let s = setup(false, false, false);
+    let m = load_in(s.d.path());
+    assert!(["claude", "codex"].iter().all(|n| m.config.provider[*n].kind.is_subscription()), "the built-in layer holds both entries");
+    assert_eq!(subscription_paths(&m), Vec::<String>::new());
+    let served = s.h.config();
+    let c = &served.config;
+    assert!(c.provider.values().all(|d| !d.kind.is_subscription()), "{:?}", c.provider.keys().collect::<Vec<_>>());
+    for row in &c.catalog.0 {
+        assert!(row.route.iter().all(|r| r.provider != "claude" && r.provider != "codex"), "{}", row.id);
+        assert!(row.provider.iter().all(|p| !p.kind.is_subscription()), "{}", row.id);
+    }
+    assert!(c.catalog.get("claude-opus-5-5").is_some_and(|r| r.provider.iter().any(|p| p.name == "anthropic")));
+    let g = grant(&s, &s.alice);
+    for name in ["claude-opus-5-5@claude", "gpt-6.2-astra@codex", "code@claude"] {
+        assert_eq!(err(&msg(&s, &g, name)), (400, "zygo_no_provider".into()), "{name}");
+    }
+    assert!(s.up.bodies().is_empty());
+    s.h.shutdown();
+}
+
+#[test]
+fn subscription_old_passthrough_refusal_is_not_in_the_code() {
+    let old = ["zygo_passthrough", "_local_only"].concat();
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut stack: Vec<PathBuf> = std::fs::read_dir(crates).unwrap().map(|e| e.unwrap().path().join("src")).collect();
+    let mut read = 0;
+    while let Some(p) = stack.pop() {
+        if p.is_dir() {
+            stack.extend(std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            read += 1;
+            assert!(!std::fs::read_to_string(&p).unwrap().contains(&old), "{}", p.display());
+        }
+    }
+    assert!(read > 100, "{read} source files read");
 }
 
 #[test]
