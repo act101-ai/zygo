@@ -5,6 +5,7 @@ pub mod display;
 pub mod features;
 pub mod keys;
 pub mod layers;
+pub mod pin;
 pub mod profile;
 pub mod provider_kind;
 pub mod repo_def;

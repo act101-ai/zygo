@@ -153,6 +153,14 @@ fn strip_1m(v: &str) -> &str {
     v.strip_suffix("[1m]").unwrap_or(v)
 }
 
+/// The role or model a `--model` value names (§8.5): `[1m]` off, then the model part of a pin `<model>@<provider>`
+/// (A§5.3). An alias with a pin is not an alias: Claude Code sends the value as typed.
+fn picked_name(v: &str) -> (String, bool) {
+    let r = zygo_config::pin::parse(strip_1m(v));
+    let pinned = r.provider.is_some();
+    (r.model, pinned)
+}
+
 /// The role a Claude Code model alias names (§8.5).
 fn alias_role(v: &str) -> Option<&'static str> {
     match v {
@@ -547,6 +555,7 @@ impl ClaudeCode {
                 .iter()
                 .map(|(k, model, description)| {
                     let mut o = json!({ "model": k, "label": k, "description": description });
+                    let model = zygo_config::pin::parse(model).model;
                     if model.starts_with("claude-") {
                         o["behavesAs"] = json!(model);
                     }
@@ -592,12 +601,12 @@ impl AgentAdapter for ClaudeCode {
         this_client().spec().install_hint
     }
     fn picked_model(&self, args: &[String]) -> Option<String> {
-        let v = flag_values(args, "--model").pop()?;
-        Some(alias_role(strip_1m(&v)).unwrap_or(strip_1m(&v)).to_string())
+        let (m, pinned) = picked_name(&flag_values(args, "--model").pop()?);
+        Some(alias_role(&m).filter(|_| !pinned).map_or(m, str::to_string))
     }
     fn picked_role(&self, args: &[String], cfg: &SessionConfig) -> Option<String> {
-        let v = flag_values(args, "--model").pop()?;
-        Some(alias_role(strip_1m(&v)).map_or_else(|| strip_1m(&v).to_string(), |r| alias(cfg, r)))
+        let (m, pinned) = picked_name(&flag_values(args, "--model").pop()?);
+        Some(alias_role(&m).filter(|_| !pinned).map_or(m, |r| alias(cfg, r)))
     }
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec> {
         let zygo = self.zygo.to_str().filter(|z| !z.is_empty()).ok_or_else(|| anyhow!("cannot find the path of the zygo binary"))?;
@@ -680,7 +689,8 @@ impl AgentAdapter for ClaudeCode {
         }
         let c = &ctx.config;
         let is_role = |m: &str| {
-            let m = strip_1m(m.trim());
+            let m = zygo_config::pin::parse(strip_1m(m.trim())).model;
+            let m = m.as_str();
             ctx.cfg.config.role.contains_key(m) || c.roles.contains_key(m) || c.custom_roles.contains_key(m)
         };
         let fallback = flag_values(&ctx.args, "--fallback-model");

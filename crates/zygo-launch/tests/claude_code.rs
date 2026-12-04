@@ -2201,3 +2201,81 @@ fn role_guard_is_wired_when_the_effective_role_is_the_main_role_of_the_config() 
     assert!(!role_guard("lead", "plan", Some("plan")));
     assert!(!role_guard("plan", "lead", Some("lead")));
 }
+
+// ---- pins `<model>@<provider>` (auth providers design A§5.3, A-D22) ----
+
+/// `--model <model>@<provider>` reaches Claude Code unchanged; the adapter compares the model part with the roles and
+/// the model ids.
+#[test]
+fn model_pin_passes_through_and_compares_the_model_part() {
+    let fx = fx();
+    let cfg = ctx(&fx, "").config;
+    for (v, want) in [
+        ("lead@claude", "lead"),
+        ("lead@claude[1m]", "lead"),
+        ("claude-opus-5-5@anthropic", "claude-opus-5-5"),
+        ("a@b@claude", "a@b"),
+        ("@claude", ""),
+        ("lead@", "lead"),
+        // An alias with a pin is not an alias: Claude Code sends it as typed.
+        ("opus@claude", "opus"),
+    ] {
+        assert_eq!(picked(&["--model", v]).as_deref(), Some(want), "{v}");
+        assert_eq!(ClaudeCode::default().picked_role(&strings(&["--model", v]), &cfg).as_deref(), Some(want), "{v}");
+    }
+    for v in ["lead@claude", "claude-opus-5-5@anthropic[1m]", "@", "a@b@c"] {
+        let mut c = ctx(&fx, "");
+        c.args = strings(&["--model", v]);
+        let spec = cc(&fx).build(&c).unwrap();
+        assert_eq!(flag(&spec.args, "--model"), [v.to_string()], "{v}");
+    }
+}
+
+/// A launch with `--model <role>@<provider>`: the effective role is the role, the value reaches Claude Code unchanged,
+/// and no `degraded: --model` line is logged.
+#[cfg(unix)]
+#[test]
+fn launch_with_a_pinned_role_name_has_the_role() {
+    let fx = fx();
+    let r = fx.root.display();
+    script(
+        &fx,
+        "claude",
+        &format!(
+            "[ \"$1\" = --version ] && exit 0\nprintf '%s' \"$ZYGO_MAIN_ROLE\" > \"{r}/role\"; printf '%s\\n' \"$@\" > \"{r}/args\"; /bin/cat \"$ZYGO_SESSION_DIR/session.log\" > \"{r}/log\"; exit 0"
+        ),
+    );
+    let o = launch_opts(&fx, &["--model", "code@anthropic[1m]"], false);
+    let err = stderr_of(&o);
+    assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
+    assert_eq!(std::fs::read_to_string(fx.root.join("role")).unwrap(), "code");
+    let args = std::fs::read_to_string(fx.root.join("args")).unwrap();
+    assert!(args.lines().collect::<Vec<_>>().windows(2).any(|w| w == ["--model", "code@anthropic[1m]"]), "{args}");
+    let log = std::fs::read_to_string(fx.root.join("log")).unwrap();
+    assert!(!log.contains("degraded: --model"), "{log}");
+}
+
+/// A role pinned in the config: the picker's `behavesAs` is the model part.
+#[test]
+fn picker_behaves_as_the_model_part_of_a_pinned_role() {
+    let fx = fx();
+    let mut c = ctx(&fx, "");
+    c.config.roles.insert("lead".into(), role("claude-opus-5-5@claude", "D-lead", "P-lead", false));
+    c.config.roles.insert("code".into(), role("gpt-x-test@codex", "D-code", "P-code", true));
+    cc(&fx).build(&c).unwrap();
+    let options = settings(&fx)["modelPicker"]["options"].as_array().unwrap().clone();
+    let by = |k: &str| options.iter().find(|o| o["model"] == k).unwrap().clone();
+    assert_eq!(by("lead")["behavesAs"], "claude-opus-5-5");
+    assert!(by("code").get("behavesAs").is_none());
+}
+
+#[test]
+fn passthrough_refuses_a_pinned_role_name() {
+    let fx = fx();
+    for v in ["lead@claude", "lead@claude[1m]", "probe@anthropic"] {
+        let mut c = ctx(&fx, "");
+        c.args = strings(&["--model", v]);
+        c.passthrough = true;
+        assert_eq!(cc(&fx).refusal(&c).as_deref(), Some(PT_MODEL), "{v}");
+    }
+}

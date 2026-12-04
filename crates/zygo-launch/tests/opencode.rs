@@ -4149,3 +4149,45 @@ fn oc2_folder_plugins_and_skills_are_named_by_absolute_path() {
     assert_eq!(cfg["plugins"], json!([oc_path(&c, "plugins/zygo")]));
     assert!(cfg["skills"].as_array().unwrap().contains(&json!(oc_path(&c, "skills/zygo-zygo-cli"))));
 }
+
+// ---- pins `<model>@<provider>` (auth providers design A§5.3, A-D22) ----
+
+/// The pick compares the model part with the roles; the value reaches OpenCode unchanged.
+#[test]
+fn model_pin_passes_through_and_compares_the_model_part() {
+    for (a, want) in [
+        (&["-m", "zygo/code@anthropic"][..], "code"),
+        (&["--model=zygo/lead@claude"], "lead"),
+        (&["--model", "claude-opus-5-5@claude"], "claude-opus-5-5"),
+        (&["-m", "zygo/a@b@c"], "a@b"),
+        (&["-m", "zygo/@c"], ""),
+        (&["-m", "zygo/code@"], "code"),
+    ] {
+        assert_eq!(picked(a).as_deref(), Some(want), "{a:?}");
+    }
+    let fx = fx();
+    // The TUI pick goes into the inline config as typed.
+    let c = ctx(&fx, |c| c.args = vec!["-m".into(), "zygo/code@anthropic".into()]);
+    let (spec, cfg) = built(&c);
+    assert_eq!(cfg["model"], "zygo/code@anthropic");
+    assert!(!spec.args.iter().any(|a| a == "-m"), "{:?}", spec.args);
+    // A subcommand keeps its flags: the value is passed on as typed.
+    let c = ctx(&fx, |c| c.args = ["run", "-m", "zygo/lead@claude", "hi"].map(String::from).to_vec());
+    let (spec, _) = built(&c);
+    assert!(spec.args.windows(2).any(|w| w == ["-m", "zygo/lead@claude"]), "{:?}", spec.args);
+}
+
+/// A role pinned in the config: its limit comes from the model part's catalog row.
+#[test]
+fn model_limit_of_a_pinned_role_uses_the_model_part() {
+    let fx = fx();
+    let limit = |c: &LaunchCtx| built(c).1["providers"]["zygo"]["models"]["lead"]["limit"].clone();
+    let c = ctx(&fx, |c| {
+        let m = lead_model(c);
+        m.soft_context_window = Some(600_000);
+        m.facts.as_mut().unwrap().max_output_tokens = 64_000;
+        let r = c.config.roles.get_mut("lead").unwrap();
+        r.model = format!("{}@claude", r.model);
+    });
+    assert_eq!(limit(&c), json!({"context": 600000, "output": 64000}));
+}

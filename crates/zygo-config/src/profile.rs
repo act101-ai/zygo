@@ -212,8 +212,14 @@ fn dialect_name(d: Dialect) -> &'static str {
     }
 }
 
+/// `id` is `<model>` or `<model>@<provider>` (A§5.3): the model part is checked here; `config check` checks the
+/// provider of a pin against the routes.
 fn model_ok(path: String, id: &str, catalog: &CatalogView, dialect: Dialect) -> Result<(), Violation> {
-    let Some(m) = catalog.models.get(id) else {
+    let r = crate::pin::parse(id);
+    if r.provider.as_deref() == Some("") {
+        return Err(viol(path, crate::pin::EMPTY_PROVIDER));
+    }
+    let Some(m) = catalog.models.get(&r.model) else {
         return Err(viol(path, "model is not in the catalog"));
     };
     if !m.dialects.contains(&dialect) {

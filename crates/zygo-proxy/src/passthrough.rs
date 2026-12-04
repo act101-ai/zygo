@@ -223,6 +223,7 @@ impl Stage for PassthroughStage {
             one_m,
             role: "subscription".into(),
             model,
+            pin: None,
             candidates: vec![provider],
             adjustments: Vec::new(),
             notional_prices,

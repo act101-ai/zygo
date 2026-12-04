@@ -158,8 +158,9 @@ fn main_agent(ctx: &LaunchCtx) -> Option<(&'static str, bool)> {
     BUILTIN.iter().find(|(_, role, _)| *role == ctx.config.main_role && ctx.config.roles.contains_key(*role)).map(|(n, _, p)| (*n, *p))
 }
 
+/// `model` is `<model>` or `<model>@<provider>` (A§5.3): the row of the model part.
 fn limit(ctx: &LaunchCtx, model: &str) -> Value {
-    let row = ctx.cfg.config.catalog.get(model);
+    let row = ctx.cfg.config.catalog.get(&zygo_config::pin::parse(model).model);
     let facts = row.and_then(|r| r.facts.as_ref());
     let window = facts.map(|f| f.context_window).filter(|w| *w > 0);
     let soft = row.and_then(|r| r.soft_context_window).filter(|w| *w > 0);
@@ -568,7 +569,8 @@ impl AgentAdapter for OpenCode {
             }
         }
         match (model, agent) {
-            (Some(m), _) => Some(m.strip_prefix("zygo/").unwrap_or(m).to_string()),
+            // The model part of a pin `<model>@<provider>` (A§5.3); the value itself goes on as typed.
+            (Some(m), _) => Some(zygo_config::pin::parse(m.strip_prefix("zygo/").unwrap_or(m)).model),
             (None, Some(a)) => Some(role_of_agent(a).to_string()),
             _ => None,
         }
