@@ -29,3 +29,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-5 (medium): team config can still pre-approve plugin digests (`crates/zygo-plugins/src/select.rs:143`); PH§6.11 (D10) says nothing third-party is pre-approved. Decide whether a team approval counts.
 - PH-5 (low): `crates/zygo/src/cmd/plugins.rs:203` builds approval text from `report.render()`, not `approve::approval_text`.
 - PH-5 (low): tests in `crates/zygo-plugins/tests/snapshot.rs:833` copy the 397 MB test binary to the temp folder; they fail when `/tmp` is nearly full.
+- PH-7 (high): in a hook process, `Session::open` (`crates/zygo-plugin-host/src/session.rs:163`) compiles store bytes without checking their hashes against the store manifest when the precompiled file is missing; only the launcher verifies. A store file changed after launch runs unverified.
+- PH-7 (low): an existing precompiled file is not rebuilt at launch (`crates/zygo-launch/src/plugin_host.rs:102`); a bad file is compiled again by the process that loads it.
+- PH-7 (low): `guard_level` in the session facts is empty (`crates/zygo-plugin-host/src/session.rs:96`); the guard call passes the level.
