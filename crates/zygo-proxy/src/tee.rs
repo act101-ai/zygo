@@ -383,8 +383,8 @@ fn unsafe_char(c: char) -> bool {
     c.is_control() || u == 0x2028 || u == 0x2029 || FORMAT_CHARS.iter().any(|&(a, b)| (a..=b).contains(&u))
 }
 
-/// What the usage writer needs for a passthrough request's `upstream_errors` row (§14, FIX-10). Built on the response
-/// path with no parse and no pass (B1).
+/// What the usage writer needs for the `upstream_errors` row of a request that a `claude` route served (§14, FIX-10).
+/// Built on the response path with no parse and no pass (B1).
 pub(crate) struct ErrorCapture {
     /// At most ERROR_BODY_MAX bytes of the relayed body; empty for a streamed body or one over COPY_MAX.
     pub head: Vec<u8>,
@@ -721,7 +721,7 @@ mod tests {
         assert_eq!(scrub_partial("-aaaaaaaa-", &cred), format!("-{mark}-"));
     }
 
-    #[test] // FIX-10 round 2 M7: the bound the passthrough test `upstream_error_captures_over_the_queue_bound_record_empty_fields` uses
+    #[test] // FIX-10 round 2 M7: the bound the claude_kind test `upstream_error_captures_over_the_queue_bound_record_empty_fields` uses
     fn error_queue_bound_is_256() {
         assert_eq!(ERROR_QUEUE_MAX, 256);
     }

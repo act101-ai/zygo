@@ -11,12 +11,11 @@ use zygo_config::{Dialect, Merged};
 
 use crate::cache::CacheStage;
 use crate::errors::ZygoError;
-use crate::passthrough::PassthroughStage;
 use crate::provider::{Candidate, KeyResolver, ProviderStage};
 #[cfg(feature = "test-hooks")]
 use crate::redact_stage::RedactLimits;
 use crate::redact_stage::RedactStage;
-use crate::resolve::Resolved;
+use crate::resolve::{ResolveStage, Resolved};
 use crate::session::SessionState;
 use crate::tee::{SseLine, Usage};
 use crate::window::WindowStage;
@@ -164,13 +163,10 @@ pub const STAGES: &[StageRow] = &[
 // Each `make_*` is one body for both builds and names its stage type once (`type S`); the `let s: S` holds the type, so
 // only the choice of constructor depends on `test-hooks` (the `with_…` constructors exist only with it).
 
-/// Stage 2 is the passthrough stage (§12.4), which runs the resolve stage outside passthrough.
+/// Stage 2 resolves every session's request (A§5.8: no stage of its own for a login-mode session).
 fn make_resolution(_d: &StageDeps) -> Arc<dyn Stage> {
-    type S = PassthroughStage;
-    #[cfg(feature = "test-hooks")]
-    let s: S = S::with_test_hosts(_d.test_hosts.clone());
-    #[cfg(not(feature = "test-hooks"))]
-    let s: S = S::new();
+    type S = ResolveStage;
+    let s: S = S {};
     Arc::new(s)
 }
 
@@ -295,7 +291,7 @@ mod tests {
     #[test]
     fn stages_rows_make_their_stage_type() {
         let want = [
-            std::any::type_name::<PassthroughStage>(),
+            std::any::type_name::<ResolveStage>(),
             std::any::type_name::<WindowStage>(),
             std::any::type_name::<CacheStage>(),
             std::any::type_name::<ProviderStage>(),
@@ -331,7 +327,7 @@ mod tests {
         let start = code.find("fn make_resolution").expect("make_resolution");
         let end = code.find("pub struct Pipeline").expect("Pipeline");
         let rows = &code[start..end];
-        for ty in ["PassthroughStage", "WindowStage", "CacheStage", "ProviderStage", "RedactStage"] {
+        for ty in ["ResolveStage", "WindowStage", "CacheStage", "ProviderStage", "RedactStage"] {
             assert_eq!(rows.matches(ty).count(), 1, "{ty} in the `make_*` functions: {rows}");
         }
     }
@@ -357,7 +353,7 @@ mod tests {
             }
         }
         let body = &src[open..=end];
-        for ty in ["PassthroughStage", "WindowStage", "CacheStage", "ProviderStage", "RedactStage"] {
+        for ty in ["ResolveStage", "WindowStage", "CacheStage", "ProviderStage", "RedactStage"] {
             assert!(!body.contains(ty), "{ty} in `with`: {body}");
         }
         for word in ["if ", "if(", "filter"] {

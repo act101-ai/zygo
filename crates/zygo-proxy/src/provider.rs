@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use http::StatusCode;
 use zygo_config::keys::{self, Secret};
-use zygo_config::{Dialect, KeyRef, Provider};
+use zygo_config::{Dialect, KeyRef, Provider, ProviderKind};
 use zygo_core::paths::Paths;
 
 use crate::errors::ZygoError;
@@ -80,7 +80,7 @@ pub(crate) fn loopback(u: &Url, test_hosts: &[String]) -> bool {
 impl Stage for ProviderStage {
     /// Drops, in order: disabled providers, providers without `zdr` under `require_zdr`, a clear-text remote base URL,
     /// a candidate whose kind gives no credential (§6.2, §7.5; A§6). An `api-key` provider without `key` sends no
-    /// credential.
+    /// credential. A pinned `claude` candidate with no login gives `zygo_claude_no_login`; an unpinned one drops.
     fn on_request(&self, ctx: &mut RequestCtx) -> Result<(), ZygoError> {
         let require_zdr = ctx.cfg.config.proxy.require_zdr;
         // §7.4: the candidates are the enabled providers; §6.2: key_missing when each one lacked its key.
@@ -89,7 +89,16 @@ impl Stage for ProviderStage {
         let mut kept = Vec::with_capacity(enabled);
         let candidates = std::mem::take(&mut ctx.candidates);
         let req = kind::RequestCtx { keys: &*self.keys, agent: ctx.session.agent, headers: &ctx.headers };
+        let pinned = ctx.resolved.as_ref().is_some_and(|r| r.pin.is_some());
+        let mut claude_no_login = false;
         for mut c in candidates {
+            #[cfg(feature = "test-hooks")]
+            if c.provider.kind == ProviderKind::Claude
+                && ProviderKind::Claude.fixed().is_some_and(|f| f.base_url == c.provider.base_url)
+                && kind::claude::is_test_host(&self.test_hosts)
+            {
+                c.provider.base_url = kind::claude::test_base_url();
+            }
             if !c.provider.enabled || (require_zdr && !c.provider.flags.zdr) || !allowed(&c.provider.base_url, &self.test_hosts) {
                 continue;
             }
@@ -99,13 +108,21 @@ impl Stage for ProviderStage {
                     missing += 1;
                     continue;
                 }
-                Err(Missing::NoLogin | Missing::RefreshFailed) => continue,
+                Err(Missing::NoLogin) => {
+                    claude_no_login |= c.provider.kind == ProviderKind::Claude;
+                    continue;
+                }
+                Err(Missing::RefreshFailed) => continue,
             }
             kept.push(c);
         }
         ctx.candidates = kept;
         if !ctx.candidates.is_empty() {
             return Ok(());
+        }
+        // A pinned `claude` route without a login (A§5.8): the pin allows no other route, so the client is told why.
+        if pinned && claude_no_login {
+            return Err(kind::claude::no_login());
         }
         Err(if enabled > 0 && missing == enabled {
             ZygoError::new(StatusCode::SERVICE_UNAVAILABLE, "zygo_provider_key_missing", "no provider key for this model")

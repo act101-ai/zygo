@@ -16,7 +16,7 @@ use zygo_core::Agent;
 use zygo_proxy::provider::KeyResolver;
 use zygo_proxy::resolve::{resolve, Resolved};
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{ManualClock, SessionGrant, SessionRequest, SessionState};
+use zygo_proxy::session::{LaunchMode, ManualClock, SessionGrant, SessionRequest, SessionState};
 use zygo_proxy::{Proxy, ProxyHandle};
 
 struct TestKeys(HashMap<String, Secret>);
@@ -92,7 +92,7 @@ fn grant(h: &ProxyHandle, profile: Option<Profile>) -> SessionGrant {
         agent: "claude-code".parse::<Agent>().unwrap(),
         agent_version: "2.1.328".into(),
         profile,
-        passthrough: false,
+        mode: LaunchMode::Key,
         repo: None,
         work: None,
         stored_values: Vec::new(),

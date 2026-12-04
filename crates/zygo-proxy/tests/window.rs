@@ -22,7 +22,7 @@ use zygo_core::Agent;
 use zygo_proxy::provider::KeyResolver;
 use zygo_proxy::redact_stage::RedactLimits;
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{ManualClock, SessionGrant, SessionRequest, WindowArg};
+use zygo_proxy::session::{LaunchMode, ManualClock, SessionGrant, SessionRequest, WindowArg};
 use zygo_proxy::tee::{Usage, HOLD_MAX};
 use zygo_proxy::translate::SseEvent;
 use zygo_proxy::window::{agent_window, compact_tool, context_window, one_m, prompt, rewrite_usage, safety, soft_threshold, window, ONE_M_WINDOW};
@@ -204,13 +204,23 @@ fn model(id: &str, soft: Option<u64>, cw: u64, url: &str, openai: bool) -> Strin
     )
 }
 
+/// A model id of 201 bytes.
+fn long_name() -> String {
+    format!("x{}", "é".repeat(100))
+}
+
 fn config(u: &str, lead: &str) -> String {
     let mut t = String::from("[proxy]\nstrict_schemas = true\n\n");
     for (role, m) in [("lead", lead), ("plan", "claude-ns"), ("triage", "claude-big"), ("code", "gpt-t-1"), ("review", "gpt-t-2"), ("read", "n-t-1")]
     {
         t += &format!("[role.{role}]\nmodel = \"{m}\"\n\n");
     }
+    // `claude-t-1` and `long_name()` also route to the built-in `claude` provider (the client's login, A§5.1).
+    let claude = |id: &str| format!("[[model.route]]\nprovider = \"claude\"\nupstream_model = \"{id}\"\n\n");
     t += &model("claude-t-1", Some(150_000), 200_000, &format!("{u}/c"), false);
+    t += &claude("claude-t-1");
+    t += &model(&long_name(), None, 0, &format!("{u}/c"), false);
+    t += &claude(&long_name());
     t += &model("claude-ns", None, 200_000, &format!("{u}/ns"), false);
     t += &model("claude-big", Some(900_000), 2_000_000, &format!("{u}/b"), false);
     t += &model("gpt-t-1", None, 400_000, &format!("{u}/g"), false);
@@ -277,12 +287,13 @@ fn setup(lead: &str) -> T {
     T { d, up, anth, h, n: Cell::new(0) }
 }
 
-fn grant_with(t: &T, agent: Agent, passthrough: bool) -> SessionGrant {
+/// `login`: a login-mode session (A§5.4), else key mode.
+fn grant_with(t: &T, agent: Agent, login: bool) -> SessionGrant {
     t.h.create_session(SessionRequest {
         agent,
         agent_version: "2.1.328".into(),
         profile: None,
-        passthrough,
+        mode: if login { LaunchMode::Login } else { LaunchMode::Key },
         repo: None,
         work: None,
         stored_values: Vec::new(),
@@ -654,11 +665,11 @@ fn soft_passthrough_armed() {
     let mut hd = pt(&g);
     hd.extend([("authorization", OAT_BEARER), MAIN]);
     t.n.set(t.n.get() + 1);
-    let (s, _, b) = send(&t.h, "POST", M, &hd, Some(req_body("claude-t-1").to_string().into_bytes()));
+    let (s, _, b) = send(&t.h, "POST", M, &hd, Some(req_body("claude-t-1@claude").to_string().into_bytes()));
     assert_eq!(s, 200, "{}", String::from_utf8_lossy(&b));
     assert_eq!(String::from_utf8(b).unwrap(), reply(S0(), &TEXT(), "end_turn", R15()));
     let r = last(&t, &g);
-    assert_eq!(r.role_served.as_deref(), Some("subscription"));
+    assert_eq!((r.role_served.as_deref(), r.provider.as_str()), (Some("direct"), "claude"));
     assert_eq!(codes(&r), ["context_signal"]);
 }
 
@@ -1277,13 +1288,13 @@ fn status_follows_opencode_request() {
     assert_eq!(windows(&t, &o), (Some("gpt-t-1".into()), Some(400000), Some(360000), None));
 }
 
-/// A passthrough Messages request for `name`, answered by the Anthropic fake upstream.
+/// A login-mode Messages request for `name` pinned to `claude`, answered by the Anthropic fake upstream.
 fn passthrough_request(t: &T, g: &SessionGrant, name: &str) {
     t.anth.script("", vec![sse_reply(&reply(S0(), &TEXT(), "end_turn", u4(1, 0, 5000, 1)))]);
     let mut hd = pt(g);
     hd.extend([("authorization", OAT_BEARER), MAIN]);
     t.n.set(t.n.get() + 1);
-    let (s, _, b) = send(&t.h, "POST", M, &hd, Some(req_body(name).to_string().into_bytes()));
+    let (s, _, b) = send(&t.h, "POST", M, &hd, Some(req_body(&format!("{name}@claude")).to_string().into_bytes()));
     assert_eq!(s, 200, "{}", String::from_utf8_lossy(&b));
 }
 
@@ -1302,7 +1313,7 @@ fn status_model_name_capped() {
     // author's call (HUD-5 review): at most 128 bytes, cut on a char boundary
     let t = setup("claude-t-1");
     let g = grant_with(&t, "claude-code".parse::<Agent>().unwrap(), true);
-    passthrough_request(&t, &g, &format!("x{}", "é".repeat(100))); // 201 bytes, no catalog row
+    passthrough_request(&t, &g, &long_name()); // 201 bytes, no facts
     let w = windows(&t, &g);
     assert_eq!(w, (Some(format!("x{}", "é".repeat(63))), None, None, None)); // byte 128 is inside an `é`: 127 bytes
     assert_eq!(w.0.unwrap().len(), 127);

@@ -16,7 +16,7 @@ use zygo_proxy::errors::ZygoError;
 use zygo_proxy::pipeline::{ModelRoute, RequestCtx, Stage};
 use zygo_proxy::redact_stage::{RedactLimits, RedactPass, RedactStage};
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{SessionGrant, SessionRequest};
+use zygo_proxy::session::{LaunchMode, SessionGrant, SessionRequest};
 use zygo_proxy::{Proxy, ProxyHandle};
 use zygo_redact::act_lite_store::StoredValue;
 use zygo_redact::DeadlinePolicy;
@@ -159,7 +159,7 @@ fn grant_with(t: &T, agent: Agent, stored: Vec<StoredValue>) -> SessionGrant {
         agent,
         agent_version: "2.1.328".into(),
         profile: None,
-        passthrough: false,
+        mode: LaunchMode::Key,
         repo: None,
         work: None,
         stored_values: stored,

@@ -19,9 +19,9 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Dialect;
-use zygo_proxy::client::{ClientError, SessionClient, SessionStatus, WindowArg};
+use zygo_proxy::client::{ClientError, LaunchMode, SessionClient, SessionStatus, WindowArg};
 use zygo_proxy::forward::strip_1m;
-use zygo_proxy::passthrough::CredentialType;
+use zygo_proxy::kind::claude::CredentialType;
 use zygo_proxy::session::MODEL_NAME_MAX;
 use zygo_proxy::window::context_window;
 use zygo_usage::Store;
@@ -164,7 +164,7 @@ impl StatusPart {
             requests_total: s.requests_total,
             requests_priced: s.requests_priced,
             cache_read_share: s.cache_read_share,
-            passthrough: s.passthrough,
+            passthrough: s.mode.map(|m| m == LaunchMode::Login),
             team_session: s.team_session,
         }
     }
@@ -192,7 +192,7 @@ impl StatusPart {
             spend_notional: self.spend_notional,
             requests_total: self.requests_total,
             requests_priced: self.requests_priced,
-            passthrough: self.passthrough,
+            mode: self.passthrough.map(|p| if p { LaunchMode::Login } else { LaunchMode::Key }),
             team_session: self.team_session,
             ..Default::default()
         }
@@ -431,7 +431,7 @@ impl Input {
 }
 
 /// The first row with a provider whose `dialects` holds `dialect` and whose `upstream_model` is `name` (the match of
-/// `PassthroughStage::on_request`, `crates/zygo-proxy/src/passthrough.rs`).
+/// the passthrough stage that AP-7 removed; a `--passthrough` launch sends vendor ids, which resolve as catalog ids).
 fn passthrough_row<'a>(catalog: &'a Catalog, dialect: Dialect, name: &str) -> Option<&'a ModelRow> {
     catalog.0.iter().find(|row| row.provider.iter().any(|p| p.dialects.contains(&dialect) && p.upstream_model == name))
 }
@@ -461,7 +461,7 @@ pub fn follow_stdin_model(
     dialect: Option<Dialect>,
     catalog: impl FnOnce() -> Option<Catalog>,
 ) -> SessionStatus {
-    let (Some(true), Some(dialect), Some(id)) = (status.passthrough, dialect, Input::of(stdin).model) else {
+    let (Some(LaunchMode::Login), Some(dialect), Some(id)) = (status.mode, dialect, Input::of(stdin).model) else {
         return status;
     };
     let base = strip_1m(&id);
@@ -1064,7 +1064,7 @@ mod tests {
             context_window: Some(1_000_000),
             effective_window: Some(600_000),
             threshold: Some(600_000),
-            passthrough: Some(true),
+            mode: Some(LaunchMode::Login),
             team_session: Some(false),
             ..Default::default()
         };

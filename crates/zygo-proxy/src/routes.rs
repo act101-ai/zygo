@@ -22,7 +22,7 @@ use crate::identity::{authenticate, model_identity, team_label};
 use crate::models;
 use crate::pipeline::ModelRoute;
 use crate::server::App;
-use crate::session::{SessionRequest, SessionSettings, SessionState, WindowArg, WINDOW_MAX, WINDOW_MIN};
+use crate::session::{LaunchMode, SessionRequest, SessionSettings, SessionState, WindowArg, WINDOW_MAX, WINDOW_MIN};
 use crate::team::{PluginsReply, TeamConfigReply};
 
 /// Request body limit (§7.3).
@@ -124,7 +124,7 @@ fn label(app: &App, h: &HeaderMap) -> Result<String, ZygoError> {
 }
 
 /// `SessionRequest` fields over HTTP (§7.2).
-const SESSION_REQUEST_FIELDS: &[&str] = &["agent", "agent_version", "profile", "passthrough", "repo", "work"];
+const SESSION_REQUEST_FIELDS: &[&str] = &["agent", "agent_version", "profile", "mode", "repo", "work"];
 
 async fn create(State(app): State<Arc<App>>, req: Request) -> Reply {
     let snap = app.served();
@@ -135,8 +135,8 @@ async fn create(State(app): State<Arc<App>>, req: Request) -> Reply {
     let v: Value = serde_json::from_slice(&b).map_err(|_| bad())?;
     known_fields(&v, SESSION_REQUEST_FIELDS)?;
     let mut r: SessionRequest = serde_json::from_value(v).map_err(|_| bad())?;
-    // §20 #26: only a local proxy sees the client's login.
-    if r.passthrough {
+    // §20 #26: only a local proxy sees the client's login (the old refusal until serve refuses subscription providers).
+    if r.mode == LaunchMode::Login {
         return Err(ZygoError::new(StatusCode::FORBIDDEN, "zygo_passthrough_local_only", "passthrough is local mode only"));
     }
     // Serve mode: the server's own plugin list (N10 review).

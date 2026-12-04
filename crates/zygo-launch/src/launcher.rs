@@ -25,7 +25,7 @@ use zygo_plugins::snapshot::needs_approval;
 use zygo_plugins::sync::{sync_all_in, TOTAL};
 use zygo_proxy::client::{ClientError, SessionClient, WindowArg};
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{SessionGrant, SessionRequest};
+use zygo_proxy::session::{LaunchMode, SessionGrant, SessionRequest};
 use zygo_proxy::{Proxy, ProxyHandle};
 use zygo_redact::act_lite_store::{read_with, Lookup};
 use zygo_usage::Store;
@@ -494,7 +494,8 @@ impl Launcher {
             agent: adapter.agent(),
             agent_version: agent_version.clone(),
             profile: profile.clone(),
-            passthrough: opts.passthrough,
+            // `--passthrough` keeps the client's own login (A§5.4: login mode).
+            mode: if opts.passthrough { LaunchMode::Login } else { LaunchMode::Key },
             repo: repo.clone(),
             work: work.as_ref().map(|w| format!("{}:{}", w.source, w.id)),
             stored_values,

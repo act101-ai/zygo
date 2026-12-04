@@ -1,7 +1,7 @@
 //! CC-4: the §12.2 passthrough row of a client is the one its descriptor names (K§6.1.2 concern 9).
 
 use zygo_core::Agent;
-use zygo_proxy::passthrough::{CredentialType, TYPES};
+use zygo_proxy::kind::claude::{CredentialType, TYPES};
 
 #[test]
 fn credential_type_reads_the_descriptor() {

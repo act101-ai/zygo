@@ -11,7 +11,7 @@ use zygo_core::module::order::{LINE_2, LINE_2_DROPS};
 use zygo_core::module::segment;
 use zygo_core::statusline::{Color, Fg as ColorFg, Icons, Settings, Weight};
 use zygo_core::tokens::BYTES_PER_TOKEN;
-use zygo_proxy::client::{SessionStatus, WindowArg};
+use zygo_proxy::client::{LaunchMode, SessionStatus, WindowArg};
 use zygo_work::plan::Plan;
 use zygo_work::plan_report::{age, old};
 
@@ -750,7 +750,7 @@ impl<'a> Hud<'a> {
     /// AU13: first match wins; no segment when the status lacks either flag.
     fn mode(&self) -> Option<Vec<Run>> {
         let s = self.status?;
-        let (passthrough, team) = (s.passthrough?, s.team_session?);
+        let (passthrough, team) = (s.mode? == LaunchMode::Login, s.team_session?);
         Some(vec![if passthrough {
             run(self.proxy(self.slot("mode")), "passthrough")
         } else if team {
@@ -1201,7 +1201,8 @@ mod tests {
         assert_eq!(seg_of(&HudData::default(), "git", &[]), None);
 
         let mode = |passthrough: Option<bool>, team: Option<bool>, host: Option<&str>| {
-            let s = SessionStatus { passthrough, team_session: team, ..SessionStatus::default() };
+            let mode = passthrough.map(|p| if p { LaunchMode::Login } else { LaunchMode::Key });
+            let s = SessionStatus { mode, team_session: team, ..SessionStatus::default() };
             seg_of(&HudData { team_host: host.map(str::to_string), ..with_status(s) }, "mode", &[])
         };
         assert_eq!(mode(Some(false), Some(false), Some("h")), Some(vec![(DIM, "local".to_string())]));

@@ -19,8 +19,8 @@ use zygo_proxy::errors::ZygoError;
 use zygo_proxy::redact_stage::RedactLimits;
 use zygo_proxy::server::StartOpts;
 use zygo_proxy::session::{
-    Clock, ManualClock, PromptUsage, SessionGrant, SessionRequest, SessionSettings, TeamAuth, WindowArg, REDACTION_NOTE, SUSPEND_AFTER, WINDOW_MAX,
-    WINDOW_MIN,
+    Clock, LaunchMode, ManualClock, PromptUsage, SessionGrant, SessionRequest, SessionSettings, TeamAuth, WindowArg, REDACTION_NOTE, SUSPEND_AFTER,
+    WINDOW_MAX, WINDOW_MIN,
 };
 use zygo_proxy::tee::{CacheSplit, Tee, Usage};
 use zygo_proxy::{Proxy, ProxyHandle, Url};
@@ -96,7 +96,7 @@ fn req() -> SessionRequest {
         agent: "claude-code".parse::<Agent>().unwrap(),
         agent_version: "2.1.328".into(),
         profile: None,
-        passthrough: false,
+        mode: LaunchMode::Key,
         repo: None,
         work: Some("ENG-42".into()),
         stored_values: Vec::new(),
@@ -188,7 +188,7 @@ fn del(g: &SessionGrant) -> String {
 }
 
 fn team_body() -> Value {
-    json!({"agent":"claude-code","agent_version":"2.1.328","profile":null,"passthrough":false,"repo":null,"work":null})
+    json!({"agent":"claude-code","agent_version":"2.1.328","profile":null,"mode":"key","repo":null,"work":null})
 }
 
 /// Team session T, created over HTTP with `bearer`.
@@ -980,12 +980,12 @@ fn status_default_keeps_literals_short() {
 
 #[test]
 fn status_reply_omits_absent_new_fields() {
-    // H§7.2 `model`: in passthrough, absent until a request is served
+    // H§7.2 `model`: in login mode, absent until a request is served
     let d = TempDir::new().unwrap();
     let (h, _c, _, _) = start(cfg(&d));
     let raw = Raw::new();
     let mut r = req();
-    r.passthrough = true;
+    r.mode = LaunchMode::Login;
     let a = h.create_session(r).unwrap();
     let (s, v, _) = raw.call(&h.url(), "GET", &sp(&a), &sess(&a), None);
     assert_eq!(s, 200);
@@ -1002,8 +1002,7 @@ fn status_reply_omits_absent_new_fields() {
 // ---- HUD-6: session spend and tokens ----
 
 /// The reply keys HUD-6 adds (H§7.2).
-const SPEND_KEYS: [&str; 8] =
-    ["tokens_in", "tokens_out", "spend_usd", "spend_notional", "requests_total", "requests_priced", "passthrough", "team_session"];
+const SPEND_KEYS: [&str; 8] = ["tokens_in", "tokens_out", "spend_usd", "spend_notional", "requests_total", "requests_priced", "mode", "team_session"];
 
 fn tu(input: u64, output: u64, cache_read: u64, cache_write: u64) -> TokenUsage {
     TokenUsage { input, output, cache_read, cache_write, ..Default::default() }
@@ -1019,7 +1018,7 @@ fn status_spend_tokens_and_counts() {
     let k = client(&h, &g, &d);
     let s = k.status().unwrap();
     assert_eq!((s.tokens_in, s.tokens_out, s.spend_usd, s.requests_total, s.requests_priced), (Some(0), Some(0), Some(0.0), Some(0), Some(0)));
-    assert_eq!((s.spend_notional, s.passthrough, s.team_session), (Some(false), Some(false), Some(false)));
+    assert_eq!((s.spend_notional, s.mode, s.team_session), (Some(false), Some(LaunchMode::Key), Some(false)));
     let state = h.session(&g.session).unwrap();
     state.add_request(&tu(100, 7, 300, 100), Some(0.25)); // priced
     state.add_request(&tu(1, 2, 0, 0), None); // tokens, no price
@@ -1036,19 +1035,19 @@ fn status_spend_tokens_and_counts() {
     }
     assert_eq!((v["tokens_in"].clone(), v["tokens_out"].clone(), v["spend_usd"].clone()), (json!(501), json!(14), json!(0.75)));
     assert_eq!((v["requests_total"].clone(), v["requests_priced"].clone()), (json!(3), json!(2)));
-    assert_eq!((v["spend_notional"].clone(), v["passthrough"].clone(), v["team_session"].clone()), (json!(false), json!(false), json!(false)));
-    // A passthrough session: the spend is notional.
+    assert_eq!((v["spend_notional"].clone(), v["mode"].clone(), v["team_session"].clone()), (json!(false), json!("key"), json!(false)));
+    // A login-mode session: the spend is notional.
     let mut r = req();
-    r.passthrough = true;
+    r.mode = LaunchMode::Login;
     let p = h.create_session(r).unwrap();
     let s = client(&h, &p, &d).status().unwrap();
-    assert_eq!((s.spend_usd, s.spend_notional, s.passthrough, s.team_session), (Some(0.0), Some(true), Some(true), Some(false)));
+    assert_eq!((s.spend_usd, s.spend_notional, s.mode, s.team_session), (Some(0.0), Some(true), Some(LaunchMode::Login), Some(false)));
     // A reply of an old server: every new field is None.
     let old: SessionStatus = serde_json::from_value(json!({"session":"S1","profile":null,"work":null,"used_context":null,
         "effective_window":null,"compact":null,"cache_read_share":null,"expires_at":""}))
     .unwrap();
     assert_eq!((old.tokens_in, old.tokens_out, old.spend_usd, old.spend_notional), (None, None, None, None));
-    assert_eq!((old.requests_total, old.requests_priced, old.passthrough, old.team_session), (None, None, None, None));
+    assert_eq!((old.requests_total, old.requests_priced, old.mode, old.team_session), (None, None, None, None));
     let none = serde_json::to_value(SessionStatus::default()).unwrap();
     for key in SPEND_KEYS {
         assert!(none.get(key).is_none(), "{key} in {none}");
@@ -1071,7 +1070,7 @@ fn status_team_session_sends_no_configured_price() {
     state.add_request(&tu(1000, 10, 0, 0), Some(0.25));
     let (s, v, bytes) = raw.call(&u, "GET", &sp(&t), &sess(&t), None);
     assert_eq!(s, 200, "{v}");
-    assert_eq!((v["team_session"].clone(), v["spend_notional"].clone(), v["passthrough"].clone()), (json!(true), json!(true), json!(false)));
+    assert_eq!((v["team_session"].clone(), v["spend_notional"].clone(), v["mode"].clone()), (json!(true), json!(true), json!("key")));
     assert_eq!((v["tokens_in"].clone(), v["tokens_out"].clone(), v["requests_total"].clone()), (json!(1000), json!(10), json!(1)));
     assert_eq!((v["spend_usd"].as_f64(), v["requests_priced"].clone()), (Some(0.25), json!(1)));
     let text = String::from_utf8(bytes).unwrap();
@@ -1160,9 +1159,9 @@ fn h14_08_status_threshold_follows_the_override_without_a_request() {
     k.set_compact(WindowArg::Off).unwrap();
     let s = k.status().unwrap();
     assert_eq!((s.compact, s.threshold, s.context_window), (Some(WindowArg::Off), None, Some(1_000_000)));
-    // Passthrough before the first request: no `model` and no window in the reply.
+    // Login mode before the first request: no `model` and no window in the reply.
     let mut r = req();
-    r.passthrough = true;
+    r.mode = LaunchMode::Login;
     let p = h.create_session(r).unwrap();
     assert_eq!(windows(client(&h, &p, &d).status().unwrap()), (None, None, None, None));
 }

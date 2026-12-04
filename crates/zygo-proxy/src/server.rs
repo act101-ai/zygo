@@ -267,7 +267,7 @@ pub(crate) struct App {
     pub usage_db: Option<PathBuf>,
     /// The rows reply's wait for a session's queued rows (§14, Q2).
     pub rows_wait: Duration,
-    /// `StartOpts.upstream_test` host names (the passthrough host seam).
+    /// `StartOpts.upstream_test` host names (the `claude` kind host seam).
     #[cfg(feature = "test-hooks")]
     pub test_hosts: Vec<String>,
 }

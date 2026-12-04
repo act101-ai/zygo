@@ -540,7 +540,7 @@ fn l14_a_serve_grant_that_refuses_the_profile_gives_no_pin() {
             agent: "claude-code".parse::<Agent>().unwrap(),
             agent_version: String::new(),
             profile: None,
-            passthrough: false,
+            mode: zygo_proxy::session::LaunchMode::Key,
             repo: None,
             work: None,
             stored_values: Vec::new(),

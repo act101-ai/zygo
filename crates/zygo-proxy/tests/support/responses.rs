@@ -22,7 +22,7 @@ use zygo_core::Agent;
 use zygo_proxy::provider::KeyResolver;
 use zygo_proxy::redact_stage::RedactLimits;
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{ManualClock, SessionRequest, TeamAuth};
+use zygo_proxy::session::{LaunchMode, ManualClock, SessionRequest, TeamAuth};
 use zygo_proxy::{Proxy, ProxyHandle};
 use zygo_redact::DeadlinePolicy;
 use zygo_usage::{RequestRow, Store};
@@ -267,7 +267,7 @@ impl Harness {
                 agent,
                 agent_version: "2.1.328".into(),
                 profile,
-                passthrough: false,
+                mode: LaunchMode::Key,
                 repo: None,
                 work: None,
                 stored_values: vec![],
@@ -287,7 +287,7 @@ impl Harness {
     /// (session id, session token).
     pub fn team_session(&self) -> (String, String) {
         let bearer = format!("Bearer {}", self.team_token);
-        let body = serde_json::json!({"agent":"claude-code","agent_version":"2.1.328","profile":null,"passthrough":false,"repo":null,"work":null});
+        let body = serde_json::json!({"agent":"claude-code","agent_version":"2.1.328","profile":null,"mode":"key","repo":null,"work":null});
         let (s, _, b) = self.send("POST", "v1/zygo/sessions", &[("authorization", &bearer)], Some(&body));
         assert_eq!(s, 200, "{}", String::from_utf8_lossy(&b));
         let v: Value = serde_json::from_slice(&b).unwrap();

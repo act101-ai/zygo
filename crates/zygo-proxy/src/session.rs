@@ -29,7 +29,7 @@ pub const WINDOW_MIN: u64 = 100_000; // §10.2.4
 pub const WINDOW_MAX: u64 = 10_000_000; // §10.2.4
 pub const REDACTION_NOTE: &str = "act-lite store values not used for redaction: their pattern does not build";
 
-/// The longest stored model name in bytes (author's call, HUD-5 review): a passthrough name is client text.
+/// The longest stored model name in bytes (author's call, HUD-5 review): a model name is client text.
 /// Public for the HUD, which compares the stdin model with the served name in these terms (H§6.1 AU10).
 pub const MODEL_NAME_MAX: usize = 128;
 
@@ -134,6 +134,16 @@ pub struct SessionSettings {
     pub redaction_content: Option<bool>,
 }
 
+/// How the client was launched (auth providers design A§4, A§5.4): `login` keeps the client's own login (a Claude
+/// login, identified by `X-Zygo-Token`); `key` uses the session token as the client's key. Config text `login`, `key`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaunchMode {
+    Login,
+    #[default]
+    Key,
+}
+
 /// Over HTTP an unknown field is refused (§7.3 note); the skipped fields count as unknown there.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -141,7 +151,7 @@ pub struct SessionRequest {
     pub agent: Agent,
     pub agent_version: String,
     pub profile: Option<Profile>,
-    pub passthrough: bool,
+    pub mode: LaunchMode,
     pub repo: Option<String>,
     pub work: Option<String>,
     /// §16.1 A1: local mode only, in-process, never logged.
@@ -235,7 +245,7 @@ pub struct SessionState {
     pub agent: Agent,
     pub agent_version: String,
     pub profile: Option<Profile>,
-    pub passthrough: bool,
+    pub mode: LaunchMode,
     pub repo: Option<String>,
     pub work: Option<String>,
     pub team_label: Option<String>,
@@ -314,7 +324,7 @@ impl SessionState {
         let l = lock(&self.live);
         let (model, w) = match &l.main_loop {
             Some(m) => (m.model.clone(), m.windows.clone()),
-            None if self.passthrough => (None, None),
+            None if self.mode == LaunchMode::Login => (None, None),
             None => {
                 let r = self.config.roles.get(&self.config.main_role);
                 let row = r.and_then(|r| self.cfg.config.catalog.get(&r.model));
@@ -348,10 +358,10 @@ impl SessionState {
             tokens_in: Some(l.spend.tokens_in),
             tokens_out: Some(l.spend.tokens_out),
             spend_usd: Some(l.spend.usd),
-            spend_notional: Some(self.passthrough || team),
+            spend_notional: Some(self.mode == LaunchMode::Login || team),
             requests_total: Some(l.spend.requests_total),
             requests_priced: Some(l.spend.requests_priced),
-            passthrough: Some(self.passthrough),
+            mode: Some(self.mode),
             team_session: Some(team),
             requests_in_flight: Some(l.requests_in_flight),
             last_request_end: l.last_request_end.map(rfc3339),
@@ -529,7 +539,7 @@ impl Sessions {
             agent_version: req.agent_version,
             profile_features: profile_features(&c.features, profile.as_ref()),
             profile,
-            passthrough: req.passthrough,
+            mode: req.mode,
             repo: req.repo,
             work: req.work,
             team_label,

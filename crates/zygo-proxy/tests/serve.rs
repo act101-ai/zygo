@@ -22,7 +22,7 @@ use zygo_proxy::serve::{
     MAX_CONNECTIONS,
 };
 use zygo_proxy::server::{Proxy, StartOpts, UPSTREAM_CONNECT, UPSTREAM_READ_IDLE};
-use zygo_proxy::session::{ManualClock, SessionGrant, SessionRequest, TeamAuth, SUSPEND_AFTER};
+use zygo_proxy::session::{LaunchMode, ManualClock, SessionGrant, SessionRequest, TeamAuth, SUSPEND_AFTER};
 use zygo_proxy::team::{append_token, known_plugins, new_token, PluginsReply, TeamConfigReply, Tokens};
 use zygo_proxy::tee::{UsageHold, ROWS_WAIT};
 use zygo_redact::DeadlinePolicy;
@@ -642,9 +642,9 @@ fn team_get(s: &Srv, path: &str, token: &str) -> (u16, HeaderMap, Vec<u8>) {
     let b = bearer(token);
     send(s, "GET", path, &[("authorization", b.as_str())], None)
 }
-fn session_body(passthrough: bool, profile: Option<Value>) -> Vec<u8> {
-    serde_json::to_vec(&json!({"agent":"claude-code","agent_version":"2.1.328","profile":profile,"passthrough":passthrough,"repo":null,"work":null}))
-        .unwrap()
+fn session_body(login: bool, profile: Option<Value>) -> Vec<u8> {
+    let mode = if login { "login" } else { "key" };
+    serde_json::to_vec(&json!({"agent":"claude-code","agent_version":"2.1.328","profile":profile,"mode":mode,"repo":null,"work":null})).unwrap()
 }
 fn create(s: &Srv, token: &str, body: Vec<u8>) -> (u16, HeaderMap, Vec<u8>) {
     let b = bearer(token);
@@ -842,7 +842,7 @@ fn config_reply_drops_keys_the_schema_ignores() {
 } // mutations: raw file values sent; free-form profile features passed whole; dialect_models sent; an empty preset dropped
 
 #[test]
-fn create_passthrough_refused_403() {
+fn create_login_mode_refused_403() {
     let s = setup(true, false, false);
     let r = create(&s, &s.alice, session_body(true, None));
     assert_eq!(err(&r), (403, "zygo_passthrough_local_only".into()));
@@ -1544,7 +1544,7 @@ fn h14_15_team_session_spend_at_builtin_list_prices() {
 
     // No request: 0.00, notional, a team session.
     let v = status_json(&s, &g, 0);
-    assert_eq!((v["team_session"].clone(), v["spend_notional"].clone(), v["passthrough"].clone()), (json!(true), json!(true), json!(false)));
+    assert_eq!((v["team_session"].clone(), v["spend_notional"].clone(), v["mode"].clone()), (json!(true), json!(true), json!("key")));
     assert_eq!((v["spend_usd"].as_f64(), v["requests_total"].clone(), v["requests_priced"].clone()), (Some(0.0), json!(0), json!(0)));
 
     // Request 1: a prompt below the tier, with a cache-write split. Request 2: a prompt above the tier.
@@ -1615,7 +1615,7 @@ fn h14_15_team_session_spend_at_builtin_list_prices() {
             agent: "claude-code".parse::<zygo_core::Agent>().unwrap(),
             agent_version: "2.1.328".into(),
             profile: None,
-            passthrough: false,
+            mode: LaunchMode::Key,
             repo: None,
             work: None,
             stored_values: Vec::new(),

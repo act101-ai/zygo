@@ -28,7 +28,7 @@ use zygo_proxy::provider::{upstream_allowed, Candidate, KeyResolver};
 use zygo_proxy::redact_stage::RedactLimits;
 use zygo_proxy::resolve::resolve;
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{Clock, ManualClock, SessionGrant, SessionRequest};
+use zygo_proxy::session::{Clock, LaunchMode, ManualClock, SessionGrant, SessionRequest};
 use zygo_proxy::tee::{Tee, Usage, HOLD_MAX, USAGE_OFF_NOTE};
 use zygo_proxy::{Proxy, ProxyHandle};
 use zygo_redact::DeadlinePolicy;
@@ -469,7 +469,7 @@ fn session(h: &ProxyHandle, agent: Agent, profile: Option<Profile>) -> SessionGr
         agent,
         agent_version: "2.1.328".into(),
         profile,
-        passthrough: false,
+        mode: LaunchMode::Key,
         repo: None,
         work: Some("ENG-42".into()),
         stored_values: Vec::new(),

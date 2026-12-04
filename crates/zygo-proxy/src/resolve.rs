@@ -24,8 +24,8 @@ pub struct Resolved {
     /// cache-pinned one first (§10.4).
     pub candidates: Vec<Provider>,
     pub adjustments: Vec<Adjustment>,
-    /// Passthrough only (H§7.3 step 4): the catalog price of the matched model, for the session spend. The usage
-    /// row does not use it (§14).
+    /// The price of the model's first priced route (H§7.3 step 4): the session spend of a request that a
+    /// subscription route serves, whose row costs 0 (A-D28). The usage row does not use it (§14).
     pub notional_prices: Option<Prices>,
 }
 
@@ -100,7 +100,8 @@ pub fn resolve(name: &str, dialect: Dialect, s: &SessionState, cfg: &Merged) -> 
             candidates.insert(0, pr);
         }
     }
-    Ok(Resolved { requested: base.to_string(), one_m, role, model, pin, candidates, adjustments, notional_prices: None })
+    let notional_prices = row.provider.iter().find_map(|pr| pr.price_usd_per_mtok.clone());
+    Ok(Resolved { requested: base.to_string(), one_m, role, model, pin, candidates, adjustments, notional_prices })
 }
 
 /// The dialect sent upstream, the first the provider speaks (§7.6, K§6.4.3): `anthropic` client → `anthropic`, else

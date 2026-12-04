@@ -71,7 +71,14 @@ fn every_row_has_source_and_date() {
         // The Anthropic rows were checked again when HUD-4 added `cache_write_5m` and `long_context`.
         let verified_on = if i < 4 { "2026-11-21" } else { "2026-11-18" };
         assert_eq!(f.verified_on.as_deref(), Some(verified_on), "{}", row.id);
-        assert_eq!(row.provider.len(), 1, "{}", row.id);
+        // A-D21: each Claude row lists `anthropic`, then the `claude` login route (no price, A-D28).
+        assert_eq!(row.provider.len(), if i < 4 { 2 } else { 1 }, "{}", row.id);
+        if i < 4 {
+            let c = &row.provider[1];
+            assert_eq!((c.name.as_str(), c.kind, c.upstream_model.as_str()), ("claude", ProviderKind::Claude, row.id.as_str()));
+            assert_eq!((c.base_url.as_str(), &c.dialects, c.key.is_none()), ("https://api.anthropic.com", &vec![Dialect::Anthropic], true));
+            assert!(c.price_usd_per_mtok.is_none(), "{}", row.id);
+        }
         let p = &row.provider[0];
         let pr = p.price_usd_per_mtok.as_ref().unwrap();
         assert!(pr.input > 0.0 && pr.output > 0.0 && pr.cache_read > 0.0 && pr.cache_write > 0.0, "{}", row.id);

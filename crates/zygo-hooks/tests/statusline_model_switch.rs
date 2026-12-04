@@ -9,7 +9,7 @@ use zygo_config::{Catalog, Dialect, Facts, ModelRow, Provider};
 use zygo_core::statusline::Settings;
 use zygo_hooks::statusline::data::follow_stdin_model;
 use zygo_hooks::statusline::render::{ColorMode, HudData, IconSet, RenderEnv};
-use zygo_proxy::client::{SessionStatus, WindowArg};
+use zygo_proxy::client::{LaunchMode, SessionStatus, WindowArg};
 use zygo_proxy::session::MODEL_NAME_MAX;
 
 /// SL-3: the render with the default settings, the form that the tests of SL-2 call.
@@ -51,7 +51,7 @@ fn served(model: Option<&str>, passthrough: Option<bool>) -> SessionStatus {
         context_window: Some(1_000_000),
         effective_window: Some(600_000),
         threshold: Some(600_000),
-        passthrough,
+        mode: passthrough.map(|p| if p { LaunchMode::Login } else { LaunchMode::Key }),
         team_session: Some(false),
         ..Default::default()
     }

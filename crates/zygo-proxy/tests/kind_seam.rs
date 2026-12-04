@@ -178,7 +178,8 @@ fn unresolved_key_drops_candidate() {
     assert_eq!(h.upstream_bodies().len(), 1, "no dropped candidate reaches the upstream");
 }
 
-/// A kind with no impl yet (`claude`, `codex`) drops its candidate: no credential, for a reason other than a key.
+/// A kind with no credential for the request (`claude` with no login, `codex` with no impl yet) drops its candidate:
+/// no credential, for a reason other than a key. A pin to `claude` then gives `zygo_claude_no_login` (AP-7).
 #[test]
 fn kind_without_impl_drops_candidate() {
     for k in [Kind::Claude, Kind::Codex] {
@@ -189,7 +190,7 @@ fn kind_without_impl_drops_candidate() {
     let h = harness();
     h.reply_with(200, "application/json", OK.to_vec());
     let (s, _, b) = h.post(M, &msg_for(&format!("{MODEL}@sub")));
-    assert_eq!((s.as_u16(), error_type(&b)), (503, "zygo_provider_unavailable".to_string()));
+    assert_eq!((s.as_u16(), error_type(&b)), (401, "zygo_claude_no_login".to_string()));
     assert!(h.upstream_bodies().is_empty());
 }
 

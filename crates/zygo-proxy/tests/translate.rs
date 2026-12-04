@@ -24,7 +24,7 @@ use zygo_proxy::pipeline::Adjustment;
 use zygo_proxy::provider::KeyResolver;
 use zygo_proxy::redact_stage::RedactLimits;
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{ManualClock, SessionGrant, SessionRequest};
+use zygo_proxy::session::{LaunchMode, ManualClock, SessionGrant, SessionRequest};
 use zygo_proxy::tee::{COPY_MAX, HOLD_MAX};
 use zygo_proxy::translate::reasoning::{decode, decode_thinking, encode, without_zygo_thinking, Signature};
 use zygo_proxy::translate::responses_client::{response, Calls, Encoder};
@@ -1164,6 +1164,9 @@ fn config(u: &str) -> String {
     t += &model("test-xa", &[prov("p-x", &format!("{u}/x"), o, "up-x"), prov("p-xa", &format!("{u}/xa"), a, "test-xa")]);
     t += &model("test-x", &[prov("p-x1", &format!("{u}/x1"), o, "up-x1")]);
     t += &model("test-pt-oai", &[prov("p-pt", &format!("{u}/pt"), o, "claude-test-1")]);
+    // `claude-test-1` on the built-in `claude` provider (the client's login, A§5.1); `p-pt` serves the same upstream
+    // model on `openai`.
+    t += "[[model]]\nid = \"claude-test-1\"\n[[model.route]]\nprovider = \"claude\"\nupstream_model = \"claude-test-1\"\n\n";
     t
 }
 
@@ -1219,12 +1222,13 @@ fn setup() -> T {
     T { d, up, anth, k, h }
 }
 
-fn grant(t: &T, passthrough: bool) -> SessionGrant {
+/// `login`: a login-mode session (A§5.4), else key mode.
+fn grant(t: &T, login: bool) -> SessionGrant {
     t.h.create_session(SessionRequest {
         agent: "claude-code".parse::<Agent>().unwrap(),
         agent_version: "2.1.328".into(),
         profile: None,
-        passthrough,
+        mode: if login { LaunchMode::Login } else { LaunchMode::Key },
         repo: None,
         work: None,
         stored_values: Vec::new(),

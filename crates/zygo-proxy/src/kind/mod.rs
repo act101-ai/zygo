@@ -11,6 +11,7 @@ use zygo_core::Agent;
 use crate::provider::{allowed, KeyResolver};
 
 mod api_key;
+pub mod claude;
 
 /// What a kind reads of a request: the provider keys, the client agent and the client's headers (empty when there is
 /// no request, as in `usable`). Stage 5 builds it from the pipeline's request and its own key resolver.
@@ -25,21 +26,34 @@ pub struct RequestCtx<'a> {
 #[derive(Clone, Default)]
 pub struct Credential {
     held: Option<Secret>,
+    /// The client's own credential (a Claude login): sent upstream, not scrubbed from the answer (K§6.4.4).
+    client: bool,
 }
 
 impl Credential {
     /// No credential: the upstream gets no credential header.
     pub fn none() -> Credential {
-        Credential { held: None }
+        Credential { held: None, client: false }
     }
 
+    /// A provider key that zygo holds; the scrub looks for it in the response.
     pub fn new(secret: Secret) -> Credential {
-        Credential { held: Some(secret) }
+        Credential { held: Some(secret), client: false }
     }
 
-    /// The secret the upstream gets; the scrub looks for it in the response.
+    /// The client's own credential, taken from its request: the client may see it, so the scrub does not look for it.
+    pub fn client(secret: Secret) -> Credential {
+        Credential { held: Some(secret), client: true }
+    }
+
+    /// The secret the upstream gets.
     pub fn secret(&self) -> Option<&Secret> {
         self.held.as_ref()
+    }
+
+    /// The secret the response scrub looks for: a key zygo holds; none for the client's own credential.
+    pub fn scrub_key(&self) -> Option<&Secret> {
+        self.held.as_ref().filter(|_| !self.client)
     }
 }
 
@@ -68,7 +82,7 @@ pub trait ProviderKind: Send + Sync {
     fn headers(&self, c: &Credential, d: Dialect) -> HeaderMap;
 }
 
-/// A kind whose impl is not built yet (`claude`: AP-7; `codex`: AP-13). It has no login to send, so its candidate
+/// A kind whose impl is not built yet (`codex`: AP-13). It has no login to send, so its candidate
 /// drops.
 struct NotBuilt;
 
@@ -86,7 +100,8 @@ impl ProviderKind for NotBuilt {
 pub fn of(k: Kind) -> &'static dyn ProviderKind {
     match k {
         Kind::ApiKey => &api_key::ApiKey,
-        Kind::Claude | Kind::Codex => &NotBuilt,
+        Kind::Claude => &claude::Claude,
+        Kind::Codex => &NotBuilt,
     }
 }
 

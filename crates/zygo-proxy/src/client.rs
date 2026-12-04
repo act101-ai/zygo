@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use zygo_core::session_dir::SessionDir;
 
-pub use crate::session::{SessionSettings, WindowArg};
+pub use crate::session::{LaunchMode, SessionSettings, WindowArg};
 use crate::Url;
 
 #[derive(Debug, thiserror::Error)]
@@ -67,7 +67,7 @@ pub struct SessionStatus {
     /// Session spend (H§7.3); 0.0 with no request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_usd: Option<f64>,
-    /// `spend_usd` is a comparison, not a charge: a passthrough or a team session (AU14).
+    /// `spend_usd` is a comparison, not a charge: a login-mode or a team session (AU14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_notional: Option<bool>,
     /// Requests whose usage has at least one token (AU15).
@@ -76,9 +76,9 @@ pub struct SessionStatus {
     /// Of `requests_total`, the requests that were priced (AU15).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requests_priced: Option<u64>,
-    /// A passthrough session (§12).
+    /// The launch mode of the session (A§5.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub passthrough: Option<bool>,
+    pub mode: Option<LaunchMode>,
     /// A session created with a team token; the label is not sent (AU13).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_session: Option<bool>,

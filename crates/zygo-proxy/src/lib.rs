@@ -5,7 +5,6 @@ pub mod forward;
 pub mod identity;
 pub mod kind;
 pub mod models;
-pub mod passthrough;
 pub mod pipeline;
 pub mod provider;
 pub mod redact_stage;

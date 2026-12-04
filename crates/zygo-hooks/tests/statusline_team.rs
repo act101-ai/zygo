@@ -25,7 +25,7 @@ use zygo_hooks::statusline::render::{run_time_text, spend_text, ColorMode, HudDa
 use zygo_proxy::client::{SessionClient, SessionStatus};
 use zygo_proxy::serve::{self, ServeHandle, ServeOpts};
 use zygo_proxy::server::{Proxy, StartOpts};
-use zygo_proxy::session::SessionRequest;
+use zygo_proxy::session::{LaunchMode, SessionRequest};
 use zygo_proxy::team::new_token;
 
 /// SL-3: the render with the default settings, the form that the tests of SL-2 call.
@@ -330,7 +330,7 @@ fn h14_15_team_session_hud_shows_notional_spend_at_list_prices() {
 
     let d = fx.run(&tunnel);
     let s = d.status.as_ref().expect("the status of the team server");
-    assert_eq!((s.team_session, s.spend_notional, s.passthrough), (Some(true), Some(true), Some(false)));
+    assert_eq!((s.team_session, s.spend_notional, s.mode), (Some(true), Some(true), Some(LaunchMode::Key)));
     assert_eq!(d.team_host.as_deref(), Some("127.0.0.1"));
     let (plain, colored) = (text(&d), ansi(&d));
     assert!(plain.contains(&format!("{want}  ")), "{want}: {plain}");
@@ -358,7 +358,7 @@ fn h14_15_team_session_hud_shows_notional_spend_at_list_prices() {
             agent: "claude-code".parse::<Agent>().unwrap(),
             agent_version: "2.1.328".into(),
             profile: None,
-            passthrough: false,
+            mode: LaunchMode::Key,
             repo: None,
             work: None,
             stored_values: Vec::new(),

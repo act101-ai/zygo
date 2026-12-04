@@ -811,7 +811,7 @@ use zygo_core::Agent;
 use zygo_proxy::provider::KeyResolver;
 use zygo_proxy::redact_stage::RedactLimits;
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{ManualClock, SessionGrant, SessionRequest};
+use zygo_proxy::session::{LaunchMode, ManualClock, SessionGrant, SessionRequest};
 use zygo_proxy::{Proxy, ProxyHandle};
 use zygo_redact::DeadlinePolicy;
 use zygo_usage::{RequestRow, Store};
@@ -1014,6 +1014,9 @@ fn config(u: &str, strict: bool) -> String {
     t += &model("n-oai", false, prov("p-n", &format!("{u}/n"), o, "up-n"));
     t += &model("a-anth", false, prov("p-a", &format!("{u}/a"), a, "a-anth"));
     t += &model("pt-oai", false, prov("p-pt", &format!("{u}/pt"), o, "claude-test-1"));
+    // `claude-test-1` on the built-in `claude` provider (the client's login, A§5.1); `p-pt` serves the same upstream
+    // model on `openai`.
+    t += "[[model]]\nid = \"claude-test-1\"\n[[model.route]]\nprovider = \"claude\"\nupstream_model = \"claude-test-1\"\n\n";
     t
 }
 
@@ -1067,12 +1070,13 @@ fn setup(strict: bool) -> T {
     T { d, up, anth, h }
 }
 
-fn grant(t: &T, passthrough: bool) -> SessionGrant {
+/// `login`: a login-mode session (A§5.4), else key mode.
+fn grant(t: &T, login: bool) -> SessionGrant {
     t.h.create_session(SessionRequest {
         agent: "claude-code".parse::<Agent>().unwrap(),
         agent_version: "2.1.328".into(),
         profile: None,
-        passthrough,
+        mode: if login { LaunchMode::Login } else { LaunchMode::Key },
         repo: None,
         work: None,
         stored_values: Vec::new(),

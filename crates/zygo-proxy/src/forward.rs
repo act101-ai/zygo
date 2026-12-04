@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use bytes::{Bytes, BytesMut};
 use futures_util::{Stream, StreamExt};
-use http::header::{HeaderName, HeaderValue, AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
+use http::header::{HeaderName, HeaderValue, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderMap, StatusCode};
 use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{json, Value};
@@ -26,8 +26,8 @@ use zygo_usage::{RedactionCount, RequestRow};
 
 use crate::cache;
 use crate::errors::ZygoError;
+use crate::kind::claude::{self, CLAUDE_AI};
 use crate::kind::{self, Credential};
-use crate::passthrough::CredentialType;
 use crate::pipeline::{Adjustment, ModelRoute, Pipeline, RequestCtx, ResponseCtx};
 use crate::provider::{loopback, unavailable, Candidate};
 use crate::resolve::Resolved;
@@ -226,7 +226,7 @@ struct Pending {
     sink: Arc<UsageSink>,
     /// The served provider's price: the row's cost and the session spend.
     prices: Option<Prices>,
-    /// Passthrough (H§7.3 step 4), where `prices` is `None`: the session spend only.
+    /// A subscription route (H§7.3 step 4, A-D28), where `prices` is `None`: the session spend only.
     notional_prices: Option<Prices>,
     usage: Usage,
     /// The 5-minute and 1-hour parts of `usage.cache_write` (AU33).
@@ -237,7 +237,7 @@ struct Pending {
     windows: Option<window::RequestWindows>,
     /// Set when the request is accepted (AU91).
     in_flight: Option<InFlight>,
-    /// Passthrough, an upstream status that is not 2xx: the capture for the `upstream_errors` row (§14, FIX-10).
+    /// A `claude` route, an upstream status that is not 2xx: the capture for the `upstream_errors` row (§14, FIX-10).
     upstream_error: Option<ErrorCapture>,
 }
 
@@ -255,7 +255,7 @@ impl Drop for Pending {
             cache_write_1h: self.split.map(|s| s.h1),
         };
         // One price call (AU5, H§7.3 step 3): its result is the row's cost and the session's spend. A notional
-        // price is the session's alone: the passthrough row costs 0 (§14).
+        // price is the session's alone: the row of a subscription route costs 0 (§14, A-D28).
         let (table, on_row) = match &self.prices {
             Some(p) => (Some(p), true),
             None => (self.notional_prices.as_ref(), false),
@@ -316,7 +316,6 @@ pub(crate) async fn handle(app: Arc<App>, s: Arc<SessionState>, route: ModelRout
         compaction: client.compaction_header.is_some_and(|n| h.contains_key(n)),
         route: route.client_path().into(),
         profile: s.profile.as_ref().map(|p| p.name.clone()),
-        passthrough: s.passthrough,
         repo: s.repo.clone(),
         work_item: s.work.clone(),
         ..Default::default()
@@ -394,9 +393,6 @@ async fn run(
     let (mut ctx, r, permit, requested) = match tokio::task::spawn_blocking(move || {
         let r = pipeline.on_request(&mut ctx);
         let requested = requested_name(&ctx, &r, &name);
-        if ctx.session.passthrough {
-            passthrough_names(&mut ctx, requested.as_deref());
-        }
         (ctx, r, permit, requested)
     })
     .await
@@ -464,19 +460,19 @@ async fn run(
     let mut served = None;
     let mut last = None;
     let mut refused: Option<ZygoError> = None;
-    // Passthrough: the client's login goes only to the type's upstream host (§12.2, §12.4).
-    let pt = s.passthrough.then(|| CredentialType::for_agent(s.agent)).flatten();
+    // The `claude` kind: the client's login goes only to the row's upstream host (A§5.5; §12.2, §12.4).
     #[cfg(feature = "test-hooks")]
-    let on_host = |t: &CredentialType, u: &Url| crate::passthrough::on_host(t, u, &app.test_hosts);
+    let test_hosts: &[String] = &app.test_hosts;
     #[cfg(not(feature = "test-hooks"))]
-    let on_host = |t: &CredentialType, u: &Url| t.host_matches(u);
+    let test_hosts: &[String] = &[];
     for c in &ctx.candidates {
         // count_tokens is not translated (§7.3).
         if route == ModelRoute::CountTokens && c.dialect != ctx.dialect {
             continue;
         }
         let Ok(url) = upstream_url(&c.provider.base_url, upstream_path(route, c.dialect), query.as_deref()) else { continue };
-        if pt.is_some_and(|t| !on_host(t, &url)) {
+        let login = c.provider.kind == ProviderKind::Claude;
+        if login && !claude::on_host(&url, test_hosts) {
             continue;
         }
         // A translation error is this candidate's failure (§7.6); with no candidate attempted it is the reply (§7.3 note (d)).
@@ -490,12 +486,11 @@ async fn run(
         attempted = true;
         // A loopback upstream never goes through a proxy (C3).
         let http = if loopback(&url, &[]) { &app.direct } else { &app.http };
-        let mut out = match pt {
-            Some(t) => t.outbound(&ctx.headers, &c.provider),
-            None => {
-                with_credential(forwarded_headers(&ctx.headers, &c.provider, c.dialect), kind::of(c.provider.kind).headers(&c.credential, c.dialect))
-            }
-        };
+        let mut out =
+            with_credential(forwarded_headers(&ctx.headers, &c.provider, c.dialect), kind::of(c.provider.kind).headers(&c.credential, c.dialect));
+        if login {
+            CLAUDE_AI.add_forwarded(&ctx.headers, &mut out);
+        }
         // A Responses client sends no `anthropic-version`; the Anthropic API needs it (K§6.4.3).
         if ctx.dialect == Dialect::Openai && c.dialect == Dialect::Anthropic && !out.contains_key("anthropic-version") {
             out.insert("anthropic-version", HeaderValue::from_static(ANTHROPIC_VERSION));
@@ -550,7 +545,7 @@ async fn run(
     // upstream, or `translate_response` (K§6.4.2 C3).
     let form = if translated { Dialect::Anthropic } else { c.dialect };
     // The secret of the kind's credential without ASCII whitespace at its ends: what an upstream echoes (K§6.4.4).
-    let key = c.credential.secret().map(|k| k.expose().trim_ascii());
+    let key = c.credential.scrub_key().map(|k| k.expose().trim_ascii());
     let estimate = string_bytes(&ctx.body).div_ceil(BYTES_PER_TOKEN);
     let mut headers = response_headers(resp.headers(), translated, s.team_label.is_some());
     let mut adjustments = ctx.adjustments;
@@ -687,8 +682,10 @@ async fn run(
     }
     drop(permit);
     let mut tee = Tee::new(streamed).with_lines(form);
-    // Passthrough, not 2xx: the copy stays after `finish` for the upstream_errors capture (§14, FIX-10).
-    if s.passthrough && !status.is_success() {
+    // A `claude` route, not 2xx: the copy stays after `finish` for the upstream_errors capture (§14, FIX-10).
+    let login_error = (c.provider.kind == ProviderKind::Claude && !status.is_success())
+        .then(|| c.credential.secret().map(|k| Secret::new(k.expose().trim())).filter(|k| !k.expose().is_empty()));
+    if login_error.is_some() {
         tee.keep_body();
     }
     // Only an SSE upstream body is rewritten (§10.2.6): not a whole body sent to the client as SSE.
@@ -705,9 +702,13 @@ async fn run(
     p.row.status = status.as_u16();
     p.row.latency_ms = ms(app, start);
     p.row.provider = c.provider.name.clone();
+    // A-D28: the column records a subscription route; such a route has no price, so the row costs 0 and the session
+    // spend takes the notional price.
+    p.row.passthrough = c.provider.kind.is_subscription();
     p.row.adjustments = names(&adjustments);
-    p.prices = c.provider.price_usd_per_mtok.clone();
-    p.notional_prices = resolved.notional_prices.clone();
+    let subscription = c.provider.kind.is_subscription();
+    p.prices = c.provider.price_usd_per_mtok.clone().filter(|_| !subscription);
+    p.notional_prices = resolved.notional_prices.clone().filter(|_| subscription);
     let rctx = ResponseCtx {
         session: s.clone(),
         cfg: ctx.cfg.clone(),
@@ -736,6 +737,7 @@ async fn run(
         done: false,
         failed: false,
         body_len,
+        login_error,
     };
     let mut out = Response::new(Body::from_stream(futures_util::stream::unfold(flow, next_chunk)));
     *out.status_mut() = status;
@@ -949,19 +951,6 @@ fn requested_name(ctx: &RequestCtx, r: &Result<(), ZygoError>, name: &str) -> Op
 /// The secret pass's output for `name`, `[1m]` stripped; `None` on a `block` match or a panic.
 fn row_name(s: &SessionState, name: &str) -> Option<String> {
     crate::redact_stage::secret_pass(s, name, &DeadlinePolicy::default()).map(|n| strip_1m(&n))
-}
-
-/// Passthrough (§12.4) sends and serves the name stage 6 left (§7.3 note (b), C4): each candidate's `upstream_model`
-/// is `body.model`; an unmatched name's `Resolved.model` is `requested` (`""` when `None`).
-fn passthrough_names(ctx: &mut RequestCtx, requested: Option<&str>) {
-    if let Some(m) = ctx.body.get("model").and_then(Value::as_str) {
-        for c in &mut ctx.candidates {
-            c.provider.upstream_model = m.to_string();
-        }
-    }
-    if let Some(rs) = ctx.resolved.as_mut().filter(|rs| rs.model == rs.requested) {
-        rs.model = requested.unwrap_or_default().to_string();
-    }
 }
 
 /// `openrouter.ai` or a subdomain (§7.5).
@@ -1638,6 +1627,8 @@ struct Flow {
     failed: bool,
     /// The upstream `content-length`, when it sent one.
     body_len: Option<u64>,
+    /// A `claude` route that answered a status that is not 2xx: the login, for the scrub of the `upstream_errors` row.
+    login_error: Option<Option<Secret>>,
 }
 
 impl Flow {
@@ -1655,21 +1646,13 @@ impl Drop for Flow {
         }
         self.pending.usage = self.tee.usage();
         self.pending.split = self.tee.cache_split();
-        // Passthrough, not 2xx: raw bytes and the login for the usage writer; no parse and no pass here (§14, FIX-10 B1).
-        // A body that did not finish is not trusted: no head, so both fields are empty (round 2 M3).
-        if self.pending.row.passthrough && !self.rctx.status.is_success() {
+        // A `claude` route, not 2xx: raw bytes and the login for the usage writer; no parse and no pass here (§14,
+        // FIX-10 B1). A body that did not finish is not trusted: no head, so both fields are empty (round 2 M3).
+        if let Some(credential) = self.login_error.take() {
             let head = match self.tee.body() {
                 Some(b) if self.finished() => b[..b.len().min(ERROR_BODY_MAX)].to_vec(),
                 _ => Vec::new(),
             };
-            let credential = self
-                .rctx
-                .headers
-                .get(AUTHORIZATION)
-                .and_then(|v| v.to_str().ok())
-                .map(|v| v.split_once(' ').map_or(v, |(_, t)| t).trim())
-                .filter(|t| !t.is_empty())
-                .map(Secret::new);
             self.pending.upstream_error = Some(ErrorCapture { head, credential, session: self.pending.session.clone() });
         }
         // The encoder's codes (K§6.4.3 obligations 2, 3) reach the row.

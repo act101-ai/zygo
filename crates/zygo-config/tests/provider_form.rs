@@ -246,7 +246,7 @@ fn builtin_catalog_passes_check() {
     let e: Vec<String> = check(&c).into_iter().filter(|v| v.severity == Severity::Error).map(|v| v.to_string()).collect();
     assert_eq!(e, Vec::<String>::new());
     let names: Vec<(&str, ProviderKind)> = c.provider.iter().map(|(n, p)| (n.as_str(), p.kind)).collect();
-    assert_eq!(names, [("anthropic", ProviderKind::ApiKey), ("openai", ProviderKind::ApiKey)]);
+    assert_eq!(names, [("anthropic", ProviderKind::ApiKey), ("claude", ProviderKind::Claude), ("openai", ProviderKind::ApiKey)]);
     assert!(c.catalog.0.iter().all(|m| !m.route.is_empty() && m.provider.len() == m.route.len()));
     // The full load gives the same providers and joined view.
     let m = load(&ctx("").c).unwrap();

@@ -1,5 +1,4 @@
-# The built-in providers (auth providers design A§5.2). The catalog holds `api-key` providers only; the `claude` and
-# `codex` entries come with their kinds.
+# The built-in providers (auth providers design A§5.2). The `codex` entry comes with its kind (AP-13).
 [provider.anthropic]
 kind = "api-key"
 base_url = "https://api.anthropic.com"
@@ -11,6 +10,10 @@ kind = "api-key"
 base_url = "https://api.openai.com"
 dialects = ["openai"]
 key = "env:OPENAI_API_KEY"
+
+# The client's own Claude login (A§5.1 row `claude`, A§5.5); its routes have no price (A-D28).
+[provider.claude]
+kind = "claude"
 
 [[model]]
 id = "claude-fable-5-2"
@@ -38,6 +41,10 @@ id = "claude-fable-5-2"
   cache_write = 16.0   # 1-hour rate (spec §6.3 example)
   cache_write_5m = 10.0
 
+  [[model.route]]
+  provider = "claude"
+  upstream_model = "claude-fable-5-2"
+
 [[model]]
 id = "claude-opus-5-5"
 
@@ -62,6 +69,10 @@ id = "claude-opus-5-5"
   cache_read = 0.20
   cache_write = 8.0   # 1-hour rate (spec §6.3 example)
   cache_write_5m = 5.0
+
+  [[model.route]]
+  provider = "claude"
+  upstream_model = "claude-opus-5-5"
 
 [[model]]
 id = "claude-sonnet-5-5"
@@ -89,6 +100,10 @@ id = "claude-sonnet-5-5"
   cache_read = 0.10
   cache_write = 4.0   # 1-hour rate (spec §6.3 example)
   cache_write_5m = 2.5
+
+  [[model.route]]
+  provider = "claude"
+  upstream_model = "claude-sonnet-5-5"
 
 [[model]]
 id = "claude-haiku-5-5"
@@ -118,6 +133,10 @@ id = "claude-haiku-5-5"
   cache_write = 0.20   # 1-hour rate (spec §6.3 example)
   cache_write_5m = 0.125
   long_context = { above = 100000, input = 0.50, output = 2.50, cache_read = 0.05, cache_write = 1.00, cache_write_5m = 0.625 }
+
+  [[model.route]]
+  provider = "claude"
+  upstream_model = "claude-haiku-5-5"
 
 [[model]]
 id = "gpt-6.2-astra"

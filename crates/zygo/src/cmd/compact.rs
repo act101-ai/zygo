@@ -136,7 +136,7 @@ pub(crate) mod tests {
     use zygo_core::session_dir::SessionDir;
     use zygo_core::Agent;
     use zygo_proxy::client::{ClientError, WindowArg};
-    use zygo_proxy::session::SessionRequest;
+    use zygo_proxy::session::{LaunchMode, SessionRequest};
     use zygo_proxy::{Proxy, ProxyHandle};
 
     use super::*;
@@ -169,7 +169,7 @@ pub(crate) mod tests {
                 agent: "claude-code".parse::<Agent>().unwrap(),
                 agent_version: "2.1.328".into(),
                 profile: None,
-                passthrough: false,
+                mode: LaunchMode::Key,
                 repo: None,
                 work: Some("ENG-42".into()),
                 stored_values: vec![],
