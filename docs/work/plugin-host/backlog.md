@@ -19,3 +19,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-1 (medium): `FaultSink` cannot read a fault count, so a new hook process calls an already-off plugin once more before `record` returns 3 (`crates/zygo-plugin-host/src/host.rs:110`); the usage-store sink should read the count at load.
 - PH-1 (low): no test covers `Epoch::Ticker`, the 5 ms epoch thread of a real session (`crates/zygo-plugin-host/src/host.rs:82`).
 - PH-1 (low): an off plugin returns `Absent` with the kind of the fault that turned it off; `FaultKind` has no `Off` kind (`crates/zygo-plugin-host/src/host.rs:292`).
+- PH-2 (high): the precompiled cache does not check that the folder and file owner is the current user, as PH§6.16 asks ("a folder that only the user can write"); it checks only group/other write bits and same owner (`crates/zygo-plugin-host/src/cache.rs:195`, `:208`). The current uid is reachable without `libc` (owner of a file the process just created).
+- PH-2 (low): old `.cwasm` files are never deleted after an engine or digest change (`crates/zygo-plugin-host/src/cache.rs:146`).
+- PH-2 (low): `WASMTIME_VERSION` is a hand-written constant (`crates/zygo-plugin-host/src/cache.rs:19`); a test fails if a wasmtime upgrade does not update it.
