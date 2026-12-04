@@ -55,10 +55,10 @@ Auth providers (prefix AP); spec: `docs/specs/2026-12-03-auth-providers-design.m
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | AP-1 | Premise PA5: the record of the role names that Claude Code sends in login mode (2 🥟; a fail changes AP-8) | — | DONE | judgment | f0e6ddf8; acceptance pass |
-| AP-2 | Premises PA1, PA2, PA3: the facts of the Codex backend request, of `auth.json` and its refresh, and the model list (3 🥟; can change or cancel AP-13, AP-14) | AP-1 | IN-PROGRESS | judgment | wt .worktrees/phase6/AP-2; attempts=0 |
+| AP-2 | Premises PA1, PA2, PA3: the facts of the Codex backend request, of `auth.json` and its refresh, and the model list (3 🥟; can change or cancel AP-13, AP-14) | AP-1 | DONE | judgment | 6bde63a2; acceptance pass |
 | AP-3 | Config form: `[provider.<name>]` entries with a kind, `[[model.route]]`, the merge, each refusal, the old form refused; catalog and test configs converted (8 🥟) | — | DONE | judgment | d98c7186; acceptance pass |
 | AP-4 | Pins: `<model>@<provider>` at each place that names a model; `resolve()` gives the pinned route only (5 🥟) | AP-3 | IN-PROGRESS | implementation | wt .worktrees/phase6/AP-4; attempts=0 |
-| AP-5 | `zygo auth <provider> add, list, status, rm` for `api-key` providers; `zygo keys` is removed (3 🥟) | AP-3 | TODO | implementation | — |
+| AP-5 | `zygo auth <provider> add, list, status, rm` for `api-key` providers; `zygo keys` is removed (3 🥟) | AP-3 | DONE | implementation | 55487585; acceptance pass |
 | AP-6 | The kind seam at stage 5: `ProviderKind` with the `api-key` kind; no change of behaviour (3 🥟) | AP-4 | TODO | judgment | — |
 | AP-7 | The `claude` kind: every session resolves roles; the login header goes only to its host; `PassthroughStage` and the session flag are removed (8 🥟) | AP-6 | TODO | judgment | — |
 | AP-8 | Launch mode from the config: login mode when a role resolves first to a `claude` provider, with the model rows and the profile; the pin refusal for OpenCode (5 🥟; PA5) | AP-7, AP-1 | TODO | judgment | — |
@@ -77,3 +77,4 @@ Auth providers (prefix AP); spec: `docs/specs/2026-12-03-auth-providers-design.m
 | Date | Event |
 |------|-------|
 | 2026-12-03 | Graph created; P6-7 (prefix AP) planned from the auth providers design. P6-1, P6-3, P6-4 and P6-6 are not planned yet. |
+| 2026-12-04 | AP-2: PA1 token usable by a third program; backend requires Authorization, store=false, stream=true; instructions optional and accepted, so AP-13 sends it (no design change). PA2 refresh form found, refresh token rotates. PA3 plan is prolite; model ids recorded. |
