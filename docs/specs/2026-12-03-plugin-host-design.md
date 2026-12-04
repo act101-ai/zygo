@@ -1,6 +1,6 @@
 # zygo: plugin host and marketplace plugins — design
 
-**Status:** proposed 2026-12-03. The operator approves or revises it at the gate (D9).
+**Status:** approved 2026-12-04 (D9).
 **Date:** 2026-12-03
 **Ledger:** `docs/work/plugin-host/decisions.md` (rows `D<n>`)
 **Base specs:** `docs/specs/2026-11-18-zygo-design.md` (`§n`), `docs/specs/2026-11-30-host-contract-design.md` (`HC§n`), `docs/specs/2026-12-01-feature-modules-design.md` (`FM§n`), `docs/specs/2026-12-01-plugin-sources-design.md` (`PS§n`), `docs/specs/2026-12-03-phase-6-design.md` (`P6§n`), `docs/specs/2026-12-03-auth-providers-design.md` (`A§n`). `PH§n` is a section of this document; `PPn` are its premises.
