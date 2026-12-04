@@ -36,6 +36,7 @@ use zygo_workspace::identity::workspace_id;
 
 use crate::adapter::{AgentAdapter, LaunchCtx, PluginRequest};
 use crate::env::Env;
+use crate::launch_mode::{decide, launch_keys};
 use crate::serve_client::{self, end_rows, write_team, Bounds, Heartbeat, Refused, ServeClient, HEARTBEAT_EVERY};
 use crate::{session_dir, signals};
 
@@ -279,6 +280,8 @@ struct Session<'a> {
     out: &'a Out,
     cfg: Arc<Merged>,
     profile: Option<Profile>,
+    /// The launch mode (A§5.4).
+    mode: LaunchMode,
     program: PathBuf,
     agent_version: String,
     repo: Option<String>,
@@ -488,14 +491,28 @@ impl Launcher {
                 }
             }
         }
+        // A§5.4 (A-D23, A-D24): the launch mode from the config with the profile applied and the model flag;
+        // `--passthrough` forces login mode until AP-9 removes it. A role pinned to `claude` for a client that sends no
+        // Claude login stops the launch before the proxy and the session.
+        let mode = if opts.passthrough {
+            LaunchMode::Login
+        } else {
+            let keys = launch_keys(opts.env.clone(), opts.paths.clone(), client.is_some());
+            match decide(&cfg, profile.as_ref(), adapter.agent(), &*keys, adapter.picked_pin(&opts.args).as_deref()) {
+                Ok(m) => m,
+                Err(e) => {
+                    out.line(&format!("zygo: {e}"));
+                    return 2;
+                }
+            }
+        };
         let cfg = Arc::new(cfg);
 
         let req = |stored_values| SessionRequest {
             agent: adapter.agent(),
             agent_version: agent_version.clone(),
             profile: profile.clone(),
-            // `--passthrough` keeps the client's own login (A§5.4: login mode).
-            mode: if opts.passthrough { LaunchMode::Login } else { LaunchMode::Key },
+            mode,
             repo: repo.clone(),
             work: work.as_ref().map(|w| format!("{}:{}", w.source, w.id)),
             stored_values,
@@ -685,7 +702,7 @@ impl Launcher {
             announce: zygo_config::announce_client_updates(&cfg.config, adapter.agent().spec()),
             running: known_version(&agent_version),
         };
-        let s = Session { opts: &opts, out: &out, cfg, profile, program, agent_version, repo, work, search, proxy_url: url, grant, sd, top };
+        let s = Session { opts: &opts, out: &out, cfg, profile, mode, program, agent_version, repo, work, search, proxy_url: url, grant, sd, top };
         let code = s.run(adapter, marks);
         // The end of a direct member (E§5.5): after a spawn, its record and its maildir go when it has no unread mail,
         // else the record stays `ended`; with no spawn, the record that the start took over comes back. A launcher that
@@ -778,7 +795,6 @@ impl Session<'_> {
         let config = self.grant.config.clone();
         let effective_role = match adapter.picked_role(&opts.args, &config) {
             None => Some(config.main_role.clone()),
-            Some(_) if opts.passthrough => None,
             Some(m) if config.roles.contains_key(&m) || config.custom_roles.contains_key(&m) => Some(m),
             Some(_) => None,
         };
@@ -862,7 +878,7 @@ impl Session<'_> {
             work: self.work.clone(),
             plugins: delivery.value,
             args: opts.args.clone(),
-            passthrough: opts.passthrough,
+            mode: self.mode,
             yolo: opts.yolo,
             compact: opts.compact,
             cwd: opts.cwd.clone(),

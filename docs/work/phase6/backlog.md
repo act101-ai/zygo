@@ -30,3 +30,9 @@ Found during the run and not fixed now, one line each.
 - AP-7 (for AP-8): `kind::usable` is always false for `claude` (no request headers); do not use it unchanged to choose login mode (`crates/zygo-proxy/src/kind/mod.rs:110`).
 - AP-7 (for AP-16): `docs/passthrough.md:21` names the old error codes, and `crates/zygo-proxy/tests/claude_kind.rs:1489` checks for them.
 - AP-7: a login-mode session reports no `model` in status before its first request (`crates/zygo-proxy/src/session.rs:327`).
+- AP-8 (review): in serve mode every key counts as present, so only a pin gives login mode; the decision reads the local config, not the server's team config (`crates/zygo-launch/src/launcher.rs:500`, `launch_mode.rs` `launch_keys`). Not in the contract.
+- AP-8 (for AP-9): the ignored test `crates/zygo/tests/workspace_definition.rs:907` (`e3_item_15_a_pool_member_with_a_profile`) now fails: with no `anthropic` key a non-pool member starts in login mode.
+- AP-8: fixtures `crates/zygo-launch/tests/fixtures/claude_code/env-passthrough.json` and `agents-passthrough.json` are no longer read; `settings-passthrough.json` is kept only by the list at `claude_code.rs:1998`.
+- AP-8 (for AP-16): `docs/live-checks.md:777`, `docs/specs/2026-11-18-zygo-design.md:638-639`, `docs/specs/2026-11-20-workspaces-design.md:655` quote the old "--passthrough" and role-name refusal texts.
+- AP-8 (for AP-9): `--passthrough` still drops the profile (`crates/zygo-launch/src/launcher.rs:443`).
+- AP-8: `crates/zygo-launch/tests/plugin_delivery_store.rs` fails in parallel when `/tmp` is nearly full ("No space left on device"); it passes with `--test-threads=1`.

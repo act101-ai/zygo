@@ -17,7 +17,7 @@ use zygo_plugins::select::{Selection, NAV_PLUGINS};
 use zygo_plugins::snapshot::{delivered_in, missing_commands, snapshot_in, Snapshot};
 use zygo_plugins::style::{self, Choice};
 use zygo_proxy::client::WindowArg;
-use zygo_proxy::session::SessionConfig;
+use zygo_proxy::session::{LaunchMode, SessionConfig};
 use zygo_proxy::Url;
 use zygo_work::WorkItem;
 
@@ -34,6 +34,11 @@ pub trait AgentAdapter {
     fn picked_model(&self, args: &[String]) -> Option<String>;
     /// [`Self::picked_model`] with an alias whose role the session lacks redirected as the agent redirects it.
     fn picked_role(&self, args: &[String], _cfg: &SessionConfig) -> Option<String> {
+        self.picked_model(args)
+    }
+    /// [`Self::picked_model`] with the pin of the model flag kept (`<name>@<provider>`, A§5.3): the value that the
+    /// launch mode resolves (A§5.4). By default the picked model, which has no pin.
+    fn picked_pin(&self, args: &[String]) -> Option<String> {
         self.picked_model(args)
     }
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec>;
@@ -224,7 +229,8 @@ pub struct LaunchCtx {
     /// context is dropped.
     pub plugins: PluginValue,
     pub args: Vec<String>,
-    pub passthrough: bool,
+    /// Login mode keeps the client's own login; key mode uses the session token as the client's key (A§5.4).
+    pub mode: LaunchMode,
     pub yolo: bool,
     pub compact: Option<WindowArg>,
     pub cwd: PathBuf,
