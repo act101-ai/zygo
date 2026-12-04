@@ -687,7 +687,7 @@ pub(crate) fn quoted(p: &Path) -> String {
 
 /// The command that resumes the agent session `id` of the member `rec` (D7, AU3, AU61, PW16): the `zygo` launch that
 /// reproduces the `ws run` resume of `rec`. Its flags are the `resume_flags` of the client's shim
-/// (`client::shim_for`, K§6.1.1), from the flags that `ws run` gives `launch_opts`: `--profile`, `--passthrough`,
+/// (`client::shim_for`, K§6.1.1), from the flags that `ws run` gives `launch_opts`: `--profile`,
 /// `--server` (the saved value), `--compact` (the effective compaction of AU32; none when cleared), `--yolo`, each
 /// that the shim has. After `--` come the agent arguments of [`resume_argv`]: the saved `launch.args` with the resume
 /// tokens of the adapter where the launcher puts them. Each value is one shell word ([`shell_word`] of the raw bytes);
@@ -2146,8 +2146,9 @@ mod tests {
     fn the_resume_command_reproduces_the_ws_run_launch() {
         // diff review round 3, findings 1-4; AU61
         let mut r = saved("claude-code".parse::<Agent>().unwrap());
-        r.launch.passthrough = true;
-        let flags = "--profile 'p 1' --passthrough --server 'http://127.0.0.1:8080/x'";
+        // A pool member's pins have no flag (A§5.8): the command holds no `--passthrough`.
+        r.launch.pool = true;
+        let flags = "--profile 'p 1' --server 'http://127.0.0.1:8080/x'";
         let tail = "--yolo -- --resume='abc' '--model' 'm'";
         assert_eq!(resume_command(&r, "abc", None), format!("env -u CLAUDE_CONFIG_DIR zygo claude {flags} --compact '600k' {tail}"));
         // The effective compaction (AU32, `ws::effective_compact`): `cleared` gives no flag, as `ws run` gives none.

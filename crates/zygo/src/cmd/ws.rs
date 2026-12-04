@@ -742,7 +742,7 @@ mod tests {
         // AU45, D8
         let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         r.launch.profile = Some("p".into());
-        r.launch.passthrough = true;
+        r.launch.pool = true;
         r.launch.server = Some("https://s.invalid".into());
         r.launch.compact = Some("600000".into());
         r.launch.yolo = true;
@@ -750,7 +750,7 @@ mod tests {
         r.launch.args = vec!["--model".into(), "lead".into()];
         let l = launch_of(&r, false);
         assert_eq!(
-            (l.profile.as_deref(), l.passthrough, l.server.as_deref(), l.compact.as_deref(), l.yolo, l.config_dir.as_deref()),
+            (l.profile.as_deref(), l.pool_member, l.server.as_deref(), l.compact.as_deref(), l.yolo, l.config_dir.as_deref()),
             (Some("p"), true, Some("https://s.invalid"), Some("600000"), true, Some("/c"))
         );
         assert_eq!(l.rest, ["--model", "lead"]);

@@ -9,8 +9,8 @@ use crate::layers::{join, seg};
 use crate::pin;
 use crate::profile::valid_name;
 use crate::schema::{
-    kinds_where, or_list, parse_duration, parse_sync_gap, takes_config_dir, takes_passthrough, takes_pool, valid_mail_host, valid_sync_branch,
-    Config, Dialect, KeyRef, Reasoning, BUILTIN_LOADOUT, JOBS, LOADOUT_KINDS, REPOSITORY_LOADOUT,
+    kinds_where, or_list, parse_duration, parse_sync_gap, takes_config_dir, takes_pool, valid_mail_host, valid_sync_branch, Config, Dialect, KeyRef,
+    Reasoning, BUILTIN_LOADOUT, JOBS, LOADOUT_KINDS, REPOSITORY_LOADOUT,
 };
 use crate::style_name::{StyleName, FORM};
 
@@ -171,6 +171,9 @@ pub fn check_with(cfg: &Config, repository: RepositoryLoadout) -> Vec<Violation>
 fn error(path: String, message: String) -> Violation {
     Violation { severity: Severity::Error, path, message }
 }
+
+/// The message of the removed loadout pane key `passthrough` (A§5.8, D5): it shows the pin form.
+pub const PASSTHROUGH_REMOVED: &str = "passthrough is removed; pin roles to the claude provider: [role.<name>] model = \"<model>@claude\", or a profile's overrides = { <role> = \"<model>@claude\" }";
 
 /// The message of the old form `[[model.provider]]` (A-D19): it shows the new form.
 pub const OLD_PROVIDER_FORM: &str = "the old form [[model.provider]] is refused; write the provider once as [provider.<name>] with kind = \"api-key\", base_url, dialects and key, then one [[model.route]] for each provider with provider = \"<name>\", upstream_model and price_usd_per_mtok";
@@ -558,7 +561,6 @@ fn redaction(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
 fn loadout_violations(cfg: &Config, repository: RepositoryLoadout) -> Vec<(Severity, String, String)> {
     let quoted = |kinds: &[&str]| kinds.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>();
     let only_with = |f: fn(&zygo_core::ClientSpec) -> bool| format!("only with kind = {}", or_list(&quoted(&kinds_where(f))));
-    let passthrough_only = only_with(takes_passthrough);
     let config_dir_only = only_with(takes_config_dir);
     let pool_only = only_with(takes_pool);
     let agent_only = only_with(|_| true);
@@ -599,8 +601,8 @@ fn loadout_violations(cfg: &Config, repository: RepositoryLoadout) -> Vec<(Sever
                 if !LOADOUT_KINDS.contains(&p.kind.as_str()) {
                     v.push((Severity::Error, format!("{pp}.kind"), format!("must be {}", or_list(&quoted(&LOADOUT_KINDS)))));
                 }
-                if p.passthrough && !spec.is_some_and(takes_passthrough) {
-                    v.push((Severity::Error, format!("{pp}.passthrough"), passthrough_only.clone()));
+                if p.old_passthrough.is_some() {
+                    v.push((Severity::Error, format!("{pp}.passthrough"), PASSTHROUGH_REMOVED.into()));
                 }
                 if p.config_dir.is_some() && !spec.is_some_and(takes_config_dir) {
                     v.push((Severity::Error, format!("{pp}.config_dir"), config_dir_only.clone()));

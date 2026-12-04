@@ -611,12 +611,13 @@ fn inline_agents_json_with_shell_metacharacters_reaches_the_agent_intact() {
 }
 
 #[test]
-fn claude_code_session_token_stays_in_the_token_file_and_in_passthrough_in_settings_and_custom_headers() {
-    for passthrough in [false, true] {
+fn claude_code_session_token_stays_in_the_token_file_and_in_login_mode_in_settings_and_custom_headers() {
+    // Login mode from a pool member's pins (A§5.8).
+    for login in [false, true] {
         let rig = rig();
         let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
             key_mode(o);
-            o.passthrough = passthrough
+            o.pool_member = login
         });
         assert_eq!(r.code, 0, "{}", r.stderr);
         let token = r.cap.session["token"].trim().to_string();
@@ -626,15 +627,15 @@ fn claude_code_session_token_stays_in_the_token_file_and_in_passthrough_in_setti
             .cap
             .session
             .iter()
-            .filter(|(k, v)| !(*k == "token" || (passthrough && *k == "settings.json")) && v.contains(&token))
+            .filter(|(k, v)| !(*k == "token" || (login && *k == "settings.json")) && v.contains(&token))
             .map(|(k, _)| k)
             .collect();
-        assert!(files.is_empty(), "passthrough {passthrough}: the token is in {files:?}");
+        assert!(files.is_empty(), "login {login}: the token is in {files:?}");
         let vars: Vec<&String> =
-            r.cap.env.iter().filter(|(k, v)| !(passthrough && *k == "ANTHROPIC_CUSTOM_HEADERS") && v.contains(&token)).map(|(k, _)| k).collect();
-        assert!(vars.is_empty(), "passthrough {passthrough}: the token is in {vars:?}");
-        assert_eq!(r.cap.env["ANTHROPIC_CUSTOM_HEADERS"].lines().any(|l| l == line), passthrough);
-        assert_eq!(r.cap.settings["env"]["ANTHROPIC_CUSTOM_HEADERS"].as_str().unwrap().lines().any(|l| l == line), passthrough);
+            r.cap.env.iter().filter(|(k, v)| !(login && *k == "ANTHROPIC_CUSTOM_HEADERS") && v.contains(&token)).map(|(k, _)| k).collect();
+        assert!(vars.is_empty(), "login {login}: the token is in {vars:?}");
+        assert_eq!(r.cap.env["ANTHROPIC_CUSTOM_HEADERS"].lines().any(|l| l == line), login);
+        assert_eq!(r.cap.settings["env"]["ANTHROPIC_CUSTOM_HEADERS"].as_str().unwrap().lines().any(|l| l == line), login);
         assert!(r.cap.argv.iter().all(|a| !a.contains(&token)), "argv");
         assert!(!r.stderr.contains(&token), "stderr");
         assert!(!r.cap.session["session.log"].contains(&token), "session log");

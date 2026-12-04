@@ -1575,13 +1575,12 @@ fn controlled(h: &Harness, name: &str, extra: &[(&str, &OsStr)], cmd: &MakeComma
 #[ignore = "timing: tmux e2e: 2 s tmux calls, 2 s launcher probes and lock waits"]
 fn the_printed_resume_command_starts_the_agent_as_ws_run_does() {
     // diff review round 3, findings 1-4; AU61
-    // The serve mode refuses a passthrough session (`zygo-proxy` `routes.rs:129`, "passthrough is local mode only"), so
-    // passthrough and a server are two records: passthrough in local mode with the `cleared` override, and a server
-    // with a port with the `set` override.
-    for (case, passthrough, serve, compact, flag) in [
-        ("passthrough, cleared", true, false, CompactOverride::Cleared, ""),
-        ("server, set", false, true, CompactOverride::Set("800k".into()), " --compact '800k'"),
-    ] {
+    // Two records: local mode with the `cleared` override, and a server with a port with the `set` override. A pool
+    // member is not a case: its pins have no flag (auth providers design A§5.8), so its printed command runs on the
+    // config's roles.
+    for (case, serve, compact, flag) in
+        [("local, cleared", false, CompactOverride::Cleared, ""), ("server, set", true, CompactOverride::Set("800k".into()), " --compact '800k'")]
+    {
         let Some(h) = Harness::new() else { return };
         let (_d, srv, token) = team_server();
         let config = if serve { TEAM_SERVER } else { "" };
@@ -1589,7 +1588,6 @@ fn the_printed_resume_command_starts_the_agent_as_ws_run_does() {
         let first = workspace_session(&h, Some(KEY), Some(WS_ID));
         let mut r = record("claude-code".parse::<Agent>().unwrap(), MemberState::Resumable, Some("abc"), Some(OLD_ZS));
         r.launch.profile = Some("p1".into());
-        r.launch.passthrough = passthrough;
         r.launch.server = serve.then(|| srv.url().to_string());
         r.launch.yolo = true;
         r.launch.compact = Some("600k".into());
@@ -1604,11 +1602,7 @@ fn the_printed_resume_command_starts_the_agent_as_ws_run_does() {
         all.extend_from_slice(&extra);
         let o = Guarded::spawn(hand(&h, &first, &["claude"], &all)).output("hand start");
         assert_eq!(o.status.code(), Some(1), "{case}: {}", text(&o.stderr));
-        let mid = match (passthrough, serve) {
-            (true, _) => " --passthrough".to_string(),
-            (_, true) => format!(" --server '{}'", srv.url()),
-            _ => String::new(),
-        };
+        let mid = if serve { format!(" --server '{}'", srv.url()) } else { String::new() };
         let command = format!("env -u CLAUDE_CONFIG_DIR zygo claude --profile 'p1'{mid}{flag} --yolo -- --resume='abc' '--model' 'm'");
         assert_eq!(
             text(&o.stderr),

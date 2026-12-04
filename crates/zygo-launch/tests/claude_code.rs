@@ -166,7 +166,7 @@ fn script(fx: &Fx, name: &str, body: &str) -> PathBuf {
     p
 }
 
-fn launch_opts(fx: &Fx, args: &[&str], passthrough: bool) -> LaunchOpts {
+fn launch_opts(fx: &Fx, args: &[&str]) -> LaunchOpts {
     let mut env = vec![
         (OsString::from("PATH"), OsString::from(&fx.bin)),
         (OsString::from("HOME"), OsString::from(&fx.home)),
@@ -181,7 +181,6 @@ fn launch_opts(fx: &Fx, args: &[&str], passthrough: bool) -> LaunchOpts {
     o.builtin = Some(builtin());
     o.stderr = Some(Arc::default());
     o.args = strings(args);
-    o.passthrough = passthrough;
     o
 }
 
@@ -1361,7 +1360,7 @@ fn disable_all_hooks_merge_line_reaches_stderr() {
     ] {
         let fx = fx();
         script(&fx, "claude", "[ \"$1\" = --version ] && exit 0\nexit 0");
-        let o = launch_opts(&fx, &["--settings", user], false);
+        let o = launch_opts(&fx, &["--settings", user]);
         let err = stderr_of(&o);
         assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
         assert_eq!(text_of(&err).lines().filter(|l| *l == want).count(), 1, "{}", text_of(&err));
@@ -1389,7 +1388,7 @@ fn settings_lines_on_stderr_are_safe_and_in_order() {
         "--settings",
         r#"{"outputStyle": "x"}"#,
     ];
-    let o = launch_opts(&fx, &args, false);
+    let o = launch_opts(&fx, &args);
     let err = stderr_of(&o);
     assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
     let text = text_of(&err);
@@ -1420,7 +1419,7 @@ fn alias_of_a_disabled_role_picks_the_redirect_role() {
                 "[ \"$1\" = --version ] && exit 0\nprintf '%s' \"$ZYGO_MAIN_ROLE\" > \"{r}/role\"; /bin/cp \"$ZYGO_SESSION_DIR/settings.json\" \"{r}/settings.json\"; /bin/cat \"$ZYGO_SESSION_DIR/session.log\" > \"{r}/log\"; exit 0"
             ),
         );
-        let mut o = launch_opts(&fx, &["--model", model], false);
+        let mut o = launch_opts(&fx, &["--model", model]);
         o.profile = Some("off".into());
         let err = stderr_of(&o);
         assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
@@ -1458,7 +1457,7 @@ fn repo_root_settings_stop_the_launch() {
     let sub = fx.cwd.join("sub");
     std::fs::create_dir_all(&sub).unwrap();
     script(&fx, "claude", "exit 0");
-    let mut o = launch_opts(&fx, &[], false);
+    let mut o = launch_opts(&fx, &[]);
     o.cwd = sub;
     let err = stderr_of(&o);
     assert_eq!(Launcher::run(&cc(&fx), o).code, 2, "{}", text_of(&err));
@@ -1478,7 +1477,7 @@ fn preflight_skips_a_found_fifo_with_no_hang() {
     mkfifo(&fx.managed);
     let f = Arc::clone(&fx);
     let (code, err) = no_hang("launch", move || {
-        let o = launch_opts(&f, &[], false);
+        let o = launch_opts(&f, &[]);
         let err = stderr_of(&o);
         (Launcher::run(&cc(&f), o).code, text_of(&err))
     });
@@ -1611,7 +1610,7 @@ fn preflight_reads_a_leased_settings_file_after_a_blocking_open() {
 #[test]
 fn missing_claude_exits_13_with_the_hint() {
     let fx = fx();
-    let o = launch_opts(&fx, &[], false);
+    let o = launch_opts(&fx, &[]);
     let err = stderr_of(&o);
     assert_eq!(Launcher::run(&cc(&fx), o).code, 13);
     let hint = "zygo: claude not found on PATH; install Claude Code: https://code.claude.com/docs/en/setup";
@@ -1995,7 +1994,7 @@ fn wiring_goldens_match() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|n| n.starts_with("settings"))
         .collect();
-    let named: BTreeSet<String> = wiring_kinds::KINDS.iter().map(|k| k.file).chain(["settings-passthrough.json"]).map(str::to_string).collect();
+    let named: BTreeSet<String> = wiring_kinds::KINDS.iter().map(|k| k.file).map(str::to_string).collect();
     assert_eq!(stored, named);
     // The gates of `ClaudeCode::hooks`. HC§6.3, `Listed::WhenSupported`: a launch writes `trim` into the wiring in
     // each kind, and the handler decides at each call.
@@ -2150,7 +2149,7 @@ fn launch_with_a_pinned_role_name_has_the_role() {
             "[ \"$1\" = --version ] && exit 0\nprintf '%s' \"$ZYGO_MAIN_ROLE\" > \"{r}/role\"; printf '%s\\n' \"$@\" > \"{r}/args\"; /bin/cat \"$ZYGO_SESSION_DIR/session.log\" > \"{r}/log\"; exit 0"
         ),
     );
-    let o = launch_opts(&fx, &["--model", "code@anthropic[1m]"], false);
+    let o = launch_opts(&fx, &["--model", "code@anthropic[1m]"]);
     let err = stderr_of(&o);
     assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
     assert_eq!(std::fs::read_to_string(fx.root.join("role")).unwrap(), "code");
@@ -2319,7 +2318,7 @@ fn mode_launch(fx: &Fx, args: &[&str], env: &[(&str, &str)]) -> LaunchOpts {
             "[ \"$1\" = --version ] && exit 0\nprintf '%s' \"$ZYGO_MAIN_ROLE\" > \"{r}/role\"; /bin/cp \"$ZYGO_SESSION_DIR/settings.json\" \"{r}/settings.json\""
         ),
     );
-    let mut o = launch_opts(fx, args, false);
+    let mut o = launch_opts(fx, args);
     o.env.0.extend(env.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))));
     o
 }
@@ -2349,16 +2348,26 @@ fn launch_mode_the_launcher_writes_the_mode_that_the_config_gives() {
 
 #[cfg(unix)]
 #[test]
-fn launch_mode_passthrough_still_forces_login_mode() {
+fn launch_mode_a_pool_member_runs_in_login_mode_on_its_pins() {
+    // A§5.8 (A-D29): with an Anthropic key, a launch is in key mode; a pool member's roles are pinned to `claude`, so
+    // the same launch is in login mode, and its profile does not apply.
     let fx = fx();
     let key = ["n32", "key"].join("-");
-    let mut o = mode_launch(&fx, &[], &[("ANTHROPIC_API_KEY", &key)]);
-    o.passthrough = true;
+    std::fs::write(&fx.paths.config_file, "[profile.p]\nprompt = \"P-profile\"\n").unwrap();
+    let o = mode_launch(&fx, &[], &[("ANTHROPIC_API_KEY", &key)]);
     let err = stderr_of(&o);
     assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
+    assert!(copied_settings(&fx).get("apiKeyHelper").is_some());
+    let mut o = mode_launch(&fx, &[], &[("ANTHROPIC_API_KEY", &key)]);
+    o.pool_member = true;
+    o.profile = Some("p".into());
+    let err = stderr_of(&o);
+    assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
+    assert_eq!(text_of(&err).matches("zygo: profile p does not apply to a pool member\n").count(), 1, "{}", text_of(&err));
     let s = copied_settings(&fx);
     assert!(s.get("apiKeyHelper").is_none(), "{s}");
     assert!(s["env"]["ANTHROPIC_CUSTOM_HEADERS"].as_str().unwrap().contains("X-Zygo-Token: "));
+    assert!(!s.to_string().contains("P-profile"), "{s}");
 }
 
 #[cfg(unix)]

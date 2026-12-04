@@ -142,7 +142,9 @@ pub struct LaunchOpts {
     /// The user's arguments after `--`.
     pub args: Vec<String>,
     pub profile: Option<String>,
-    pub passthrough: bool,
+    /// R§9.5, auth providers design A§5.8 (A-D29): a workspace pool member. No profile applies, and each role whose
+    /// model has a `claude` route is pinned to `claude` for this launch (`zygo_workspace::up::pool_pins`).
+    pub pool_member: bool,
     pub server: Option<String>,
     pub compact: Option<WindowArg>,
     pub yolo: bool,
@@ -217,7 +219,7 @@ impl LaunchOpts {
         LaunchOpts {
             args: Vec::new(),
             profile: None,
-            passthrough: false,
+            pool_member: false,
             server: None,
             compact: None,
             yolo: false,
@@ -413,13 +415,13 @@ impl Launcher {
             None => (top.clone(), common_dir.clone()),
         };
         // R§7.4 approval bullet, R§11 (FX-31 review F1, FX-39): a withdrawn approval of the pin stops every pinned member
-        // launch, whatever its profile and in passthrough too, before the passthrough drop and the profile step. It
+        // launch, whatever its profile and a pool member too, before the pool member's drop and the profile step. It
         // reads the approvals file only (no workspace file), under the workspace id that git gives at the main worktree,
         // so the pane folder does not change the check. No main worktree, or no checkout there (no work tree, a failed
         // call, a call past its bound): the check cannot be made, and the launch stops.
         if let Some(pin) = &opts.definition {
             // The profile name is in the line only for a launch that makes the pinned read; else "this member".
-            let reads = name.as_deref().filter(|n| !opts.passthrough && valid_name(n) && !cfg.config.profile.contains_key(*n));
+            let reads = name.as_deref().filter(|n| !opts.pool_member && valid_name(n) && !cfg.config.profile.contains_key(*n));
             let line = |which: &str| pin_line(reads.map(zygo_core::esc).as_deref(), pin, which);
             let (Some(_), Some(def_top), Some(cd)) = (&opts.definition_root, def_top.as_deref(), def_cd.as_deref()) else {
                 out.line(&line(NO_CHECKOUT));
@@ -438,14 +440,22 @@ impl Launcher {
                 return 1;
             }
         }
-        // R§8 "Passthrough": no profile from any source, and no read; a requested name is reported.
+        // R§9.5, A§5.8 (A-D29): a pool member gets no profile from any source, and no read; a requested name is
+        // reported. Each of its roles whose model has a `claude` route is pinned to `claude` for this launch.
         let name = match name {
-            Some(n) if opts.passthrough => {
-                out.line(&format!("zygo: profile {} does not apply in passthrough", zygo_core::esc(&n)));
+            Some(n) if opts.pool_member => {
+                out.line(&format!("zygo: profile {} does not apply to a pool member", zygo_core::esc(&n)));
                 None
             }
             n => n,
         };
+        if opts.pool_member {
+            for (role, pin) in zygo_workspace::up::pool_pins(&cfg.config) {
+                if let Some(r) = cfg.config.role.get_mut(&role) {
+                    r.model = pin;
+                }
+            }
+        }
         // R§7.4 bullet 2: the pin of a default-branch read goes to the caller only when its profile is applied.
         let mut read_pin = None;
         if let Some(n) = name {
@@ -491,19 +501,15 @@ impl Launcher {
                 }
             }
         }
-        // A§5.4 (A-D23, A-D24): the launch mode from the config with the profile applied and the model flag;
-        // `--passthrough` forces login mode until AP-9 removes it. A role pinned to `claude` for a client that sends no
-        // Claude login stops the launch before the proxy and the session.
-        let mode = if opts.passthrough {
-            LaunchMode::Login
-        } else {
-            let keys = launch_keys(opts.env.clone(), opts.paths.clone(), client.is_some());
-            match decide(&cfg, profile.as_ref(), adapter.agent(), &*keys, adapter.picked_pin(&opts.args).as_deref()) {
-                Ok(m) => m,
-                Err(e) => {
-                    out.line(&format!("zygo: {e}"));
-                    return 2;
-                }
+        // A§5.4 (A-D23, A-D24): the launch mode from the config with the profile applied (or a pool member's pins) and
+        // the model flag. A role pinned to `claude` for a client that sends no Claude login stops the launch before the
+        // proxy and the session.
+        let keys = launch_keys(opts.env.clone(), opts.paths.clone(), client.is_some());
+        let mode = match decide(&cfg, profile.as_ref(), adapter.agent(), &*keys, adapter.picked_pin(&opts.args).as_deref()) {
+            Ok(m) => m,
+            Err(e) => {
+                out.line(&format!("zygo: {e}"));
+                return 2;
             }
         };
         let cfg = Arc::new(cfg);

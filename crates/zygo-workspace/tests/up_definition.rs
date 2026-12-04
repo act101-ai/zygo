@@ -765,26 +765,26 @@ fn pool_fx_with(ws: &[u8], text: Option<&str>) -> Fx {
     f
 }
 
-/// name → (member.config_dir, launch.config_dir, launch.passthrough) of the planned members, by pane name.
+/// name → (member.config_dir, launch.config_dir, launch.pool) of the planned members, by pane name.
 fn pool_records(ws: &Workspace) -> BTreeMap<String, (Option<PathBuf>, Option<String>, bool)> {
     ws.panes
         .iter()
         .filter_map(|p| {
             let m = ws.members.get(&p.key)?;
-            Some((p.name.clone()?, (m.config_dir.clone(), m.launch.config_dir.clone(), m.launch.passthrough)))
+            Some((p.name.clone()?, (m.config_dir.clone(), m.launch.config_dir.clone(), m.launch.pool)))
         })
         .collect()
 }
 
-/// `zygo: <names> run in passthrough on pool <dir>`, the R§9.5 line.
+/// `zygo: <names> pinned to claude on pool <dir>`, the R§9.5 line (A§5.8).
 fn pool_line(names: &str, dir: &Path) -> String {
-    format!("zygo: {names} run in passthrough on pool {}", esc(&dir.to_string_lossy()))
+    format!("zygo: {names} pinned to claude on pool {}", esc(&dir.to_string_lossy()))
 }
 
 const POOL_ALL: &str = "orchestrator, worker-1, worker-2, worker-3, worker-4";
 const POOL_AB: [(&str, &str); 5] = [("orchestrator", "a"), ("worker-1", "b"), ("worker-2", "a"), ("worker-3", "b"), ("worker-4", "a")];
 
-/// The records of step 2: `orchestrator → a`, `worker-1 → b`, … each in passthrough.
+/// The records of step 2: `orchestrator → a`, `worker-1 → b`, … each a pool launch.
 fn pool_assert_ab(ws: &Workspace, p: &Path) {
     let r = pool_records(ws);
     assert_eq!(r.len(), 5, "{r:?}");
@@ -793,8 +793,8 @@ fn pool_assert_ab(ws: &Workspace, p: &Path) {
     }
 }
 
-#[test] // R§18 items 13, 14: round-robin in name order, `config_dir` and passthrough in the record
-fn pool_assigns_round_robin_with_passthrough() {
+#[test] // R§18 items 13, 14: round-robin in name order, `config_dir` and `pool` in the record (A§5.8)
+fn pool_assigns_round_robin_with_pool_launch() {
     let _g = serial();
     let f = pool_fx(Some("~/pool"));
     let p = pool_dirs(&f.t.join("home"), "pool", &["a", "b"]);
@@ -812,7 +812,7 @@ fn pool_line_prints_once_and_unreadable_files_change_nothing() {
     fs::set_permissions(&creds, fs::Permissions::from_mode(0o000)).unwrap();
     let (code, out, err) = f.up();
     assert_eq!((code, out, err.clone()), (1, String::new(), format!("{}\n{GONE}", pool_line(POOL_ALL, &p))));
-    assert_eq!(err.matches("run in passthrough").count(), 1);
+    assert_eq!(err.matches("pinned to claude").count(), 1);
     pool_assert_ab(&f.planned(), &p);
 }
 
@@ -822,7 +822,7 @@ fn pool_profile_adds_the_does_not_apply_note() {
     let ws = b"version = 1\n[members.orchestrator]\njob = \"orchestrator\"\npool = true\n[members.worker-1]\nprofile = \"rust\"\npool = true\n";
     let f = pool_fx_with(ws, Some("~/pool"));
     let p = pool_dirs(&f.t.join("home"), "pool", &["a", "b"]);
-    assert_eq!(f.up().2, format!("{}; profile rust of worker-1 does not apply in passthrough\n{GONE}", pool_line("orchestrator, worker-1", &p)));
+    assert_eq!(f.up().2, format!("{}; profile rust of worker-1 does not apply to a pool member\n{GONE}", pool_line("orchestrator, worker-1", &p)));
     let ws = f.planned();
     let key = &ws.panes.iter().find(|p| p.name.as_deref() == Some("worker-1")).unwrap().key;
     // the record keeps the profile name; the launcher decides (WD-13)
@@ -858,8 +858,8 @@ fn pool_restore_keeps_saved_directories() {
     pool_assert_ab(&f.planned(), &p);
 }
 
-#[test] // R§18 item 14: the pool removed: a restore keeps passthrough and the directory; `up --reset` gives neither
-fn pool_removed_restore_keeps_passthrough_and_reset_drops_it() {
+#[test] // R§18 item 14: the pool removed: a restore keeps `pool` and the directory; `up --reset` gives neither
+fn pool_removed_restore_keeps_pool_and_reset_drops_it() {
     let _g = serial();
     let mut f = pool_fx(Some("~/pool"));
     let p = pool_saved(&f);
@@ -870,7 +870,7 @@ fn pool_removed_restore_keeps_passthrough_and_reset_drops_it() {
     // `--reset` drops the saved sessions with one line each; no pool line.
     let (code, out, err) = f.up();
     assert_eq!((code, out.as_str()), (1, ""));
-    assert!(err.ends_with(GONE) && !err.contains("passthrough"), "{err}");
+    assert!(err.ends_with(GONE) && !err.contains("pinned to claude"), "{err}");
     let r = pool_records(&f.planned());
     assert_eq!(r.len(), 5, "{r:?}");
     assert!(r.values().all(|v| *v == (None, None, false)), "{r:?}");
@@ -909,7 +909,7 @@ fn pool_broken_with_loadout_solo_succeeds() {
 }
 
 #[test] // R§9.5 "No pool": `pool = true` has no effect
-fn pool_absent_gives_no_config_dir_or_passthrough() {
+fn pool_absent_gives_no_config_dir_or_pool() {
     let _g = serial();
     let f = pool_fx(None);
     assert_eq!(f.up(), gone());
@@ -938,7 +938,7 @@ fn pool_with_server_url_exits_1_and_starts_nothing() {
     f.o.config.server.url = Some("https://zygo.invalid".into());
     assert_eq!(
         f.up(),
-        (1, String::new(), format!("zygo: pool {}: passthrough is local mode only, and [server] url is set; nothing started\n", p.display()))
+        (1, String::new(), format!("zygo: pool {}: a pool member is local mode only, and [server] url is set; nothing started\n", p.display()))
     );
     assert!(!f.state_file().exists());
     assert!(f.no_new_session());
@@ -995,7 +995,7 @@ fn pool_xy() -> Vec<LoadoutPane> {
     vec![pool_pane("claude-code", Some("y"), true, None), pool_pane("claude-code", Some("x"), true, None), pool_pane("shell", None, false, None)]
 }
 
-/// `x → a`, `y → b` in passthrough, through the user loadout `pair`.
+/// `x → a`, `y → b` as pool launches, through the user loadout `pair`.
 fn pool_assert_xy(f: &Fx, p: &Path) {
     assert_eq!(f.up(), (1, String::new(), format!("{}\n{GONE}", pool_line("x, y", p))));
     let ws = f.planned();
@@ -1042,7 +1042,7 @@ fn pool_user_loadout_with_server_url_refuses() {
     f.o.config.server.url = Some("https://zygo.invalid".into());
     assert_eq!(
         f.up(),
-        (1, String::new(), format!("zygo: pool {}: passthrough is local mode only, and [server] url is set; nothing started\n", p.display()))
+        (1, String::new(), format!("zygo: pool {}: a pool member is local mode only, and [server] url is set; nothing started\n", p.display()))
     );
     assert!(!f.state_file().exists());
     assert!(f.no_new_session());
@@ -1058,7 +1058,7 @@ fn pool_unnamed_member_is_pane_n() {
     assert_eq!(f.up(), (1, String::new(), format!("{}\n{GONE}", pool_line("z, pane 2", &p))));
     let ws = f.planned();
     let unnamed = &ws.members[&ws.panes[1].key];
-    assert_eq!((unnamed.config_dir.clone(), unnamed.launch.passthrough), (Some(p.join("b")), true));
+    assert_eq!((unnamed.config_dir.clone(), unnamed.launch.pool), (Some(p.join("b")), true));
     assert_eq!(pool_records(&ws)["z"].0, Some(p.join("a")));
 }
 
@@ -1098,7 +1098,7 @@ fn pool_line_escapes_control_characters() {
     let (code, _, err) = f.up();
     assert_eq!(code, 1);
     // `a\u{1}` is not a valid member name (AU84), so the pane is unnamed: `pane 1`.
-    let line = format!("{}; profile {} of pane 1 does not apply in passthrough\n", pool_line("b, pane 1", &p), esc("r\u{7}x"));
+    let line = format!("{}; profile {} of pane 1 does not apply to a pool member\n", pool_line("b, pane 1", &p), esc("r\u{7}x"));
     assert!(line.contains("r\\u{07}x"), "{line}");
     assert!(line.contains("p\\u{1b}ool"), "{line}");
     assert!(err.contains(&line), "{err}");

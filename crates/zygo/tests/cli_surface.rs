@@ -120,9 +120,11 @@ fn help_down_describes_both_forms() {
 #[test]
 fn flags() {
     let h = help_of(&["claude"]);
-    for f in ["--passthrough", "--profile", "--server", "--compact", "--yolo", "--config-dir"] {
+    for f in ["--profile", "--server", "--compact", "--yolo", "--config-dir"] {
         assert!(h.contains(f), "claude lacks {f}");
     }
+    // A§5.8: `--passthrough` is removed; the help does not list it.
+    assert!(!h.contains("--passthrough"), "{h}");
     assert!(h.contains("Claude Code config directory (sets CLAUDE_CONFIG_DIR)"));
     let o = help_of(&["opencode"]);
     assert!(!o.contains("--passthrough"));
@@ -727,6 +729,34 @@ fn claude_config_dir_missing_exits_2() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(2), "{err}");
     assert!(err.contains("not a directory") && err.lines().count() == 1, "{err:?}");
+    common::assert_no_marketplace_sync(h.path());
+}
+
+/// Auth providers design A§5.8, A§9 item 3: `zygo claude --passthrough` exits 2 with the pin form, one stderr line,
+/// and starts no session (no session folder, no marketplace sync, no agent: `PATH` holds no program).
+#[test]
+fn claude_passthrough_exits_2_with_the_pin_form_and_starts_no_session() {
+    let h = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    std::fs::write(h.path().join("config.toml"), common::NO_MARKETPLACE).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
+    common::scratch_home(&mut cmd, h.path());
+    let o = cmd
+        .args(["claude", "--passthrough"])
+        .env("PATH", bin.path())
+        .env_remove("ZYGO_SESSION_DIR")
+        .env_remove("ZYGO_AGENT")
+        .current_dir(h.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(2), "{err}");
+    assert_eq!(err.lines().count(), 1, "{err:?}");
+    assert!(err.contains("pin roles to the claude provider") && err.contains("<model>@claude"), "{err}");
+    assert!(o.stdout.is_empty());
+    let sessions = if cfg!(windows) { h.path().join("zygo").join("cache").join("sessions") } else { h.path().join(".cache/zygo/sessions") };
+    assert!(!sessions.exists(), "a session folder was made: {}", sessions.display());
     common::assert_no_marketplace_sync(h.path());
 }
 

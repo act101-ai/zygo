@@ -1041,19 +1041,15 @@ pub fn kinds_where(f: fn(&ClientSpec) -> bool) -> Vec<&'static str> {
     Agent::ALL.iter().map(|a| a.spec()).filter(|s| f(s)).map(|s| s.id).collect()
 }
 
-/// A pane of the client may set `passthrough`: the client has a passthrough credential type (§12.2, concern 9).
-pub fn takes_passthrough(spec: &ClientSpec) -> bool {
-    spec.passthrough_credential.is_some()
-}
-
 /// A pane of the client may set `config_dir`: zygo saves the client's config folder (AU61, concern 8).
 pub fn takes_config_dir(spec: &ClientSpec) -> bool {
     spec.config_dir_env.is_some()
 }
 
-/// A pane of the client may set `pool`: a pool member gets a config folder and runs in passthrough (R§9.5).
+/// A pane of the client may set `pool`: a pool member gets a config folder and its roles run on the client's Claude
+/// login (R§9.5, auth providers design A§5.8): the client sends a Claude credential and zygo saves its config folder.
 pub fn takes_pool(spec: &ClientSpec) -> bool {
-    takes_passthrough(spec) && takes_config_dir(spec)
+    spec.passthrough_credential.is_some() && takes_config_dir(spec)
 }
 
 /// The values of `loadout.<name>.window.pane.job` (workspace definition design R§9.3); `config check` refuses any other
@@ -1133,8 +1129,10 @@ pub struct LoadoutPane {
     pub profile: Option<String>,
     pub args: Vec<String>,
     pub yolo: bool,
-    /// Only with a kind that [`takes_passthrough`].
-    pub passthrough: bool,
+    /// The removed key `passthrough` as the file gave it, kept only so that `config check` refuses it with the pin
+    /// form (auth providers design A§5.8, D5). Never written back.
+    #[serde(rename = "passthrough", skip_serializing)]
+    pub old_passthrough: Option<Removed>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1147,6 +1145,16 @@ pub struct LoadoutPane {
     /// Absolute, relative to the main worktree, or `branch:<name>` for the worktree that has that branch checked out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+}
+
+/// A removed key that the file holds (any value): read only so that `config check` can refuse it by name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Removed;
+
+impl<'de> Deserialize<'de> for Removed {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(d).map(|_| Removed)
+    }
 }
 
 // ---- plugins (§15) ----

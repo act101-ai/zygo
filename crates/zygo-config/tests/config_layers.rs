@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use zygo_config::check::PASSTHROUGH_REMOVED;
 use zygo_config::*;
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
@@ -1803,7 +1804,6 @@ kind = "claude-code"
 profile = "cheap"
 args = ["--model", "lead"]
 yolo = false
-passthrough = false
 server = "https://zygo.example"
 compact = "600k"
 config_dir = "~/.claude-work"
@@ -1831,7 +1831,7 @@ fn workspace_and_loadout_defaults() {
             profile: None,
             args: vec![],
             yolo: false,
-            passthrough: false,
+            old_passthrough: None,
             server: None,
             compact: None,
             config_dir: None,
@@ -1860,7 +1860,7 @@ fn loadout_parses_as_w11_writes_it() {
         profile: Some("cheap".into()),
         args: vec!["--model".into(), "lead".into()],
         yolo: false,
-        passthrough: false,
+        old_passthrough: None,
         server: Some("https://zygo.example".into()),
         compact: Some("600k".into()),
         config_dir: Some("~/.claude-work".into()),
@@ -1931,12 +1931,15 @@ const BAD_KIND: &str = "must be \"claude-code\", \"opencode\" or \"shell\"";
 
 #[test]
 fn check_loadout_structure() {
-    none(&(base() + LO + "kind = \"claude-code\"\npassthrough = true\nconfig_dir = \"~/.claude-work\"\n"));
-    none(&(base() + LO + "kind = \"opencode\"\npassthrough = false\n"));
+    none(&(base() + LO + "kind = \"claude-code\"\nconfig_dir = \"~/.claude-work\"\n"));
     none(&(base() + LO + "kind = \"shell\"\ncwd = \"branch:x\"\n"));
     err(&(base() + LO + "kind = \"vim\"\n"), &format!("loadout.pair.window[0].pane[0].kind: {BAD_KIND}"));
     err(&(base() + LO + "yolo = true\n"), &format!("loadout.pair.window[0].pane[0].kind: {BAD_KIND}"));
-    err(&(base() + LO + "kind = \"opencode\"\npassthrough = true\n"), "loadout.pair.window[0].pane[0].passthrough: only with kind = \"claude-code\"");
+    // A§5.8, D5: the removed key `passthrough` is an error with the pin form, whatever its value and kind.
+    let removed = format!("loadout.pair.window[0].pane[0].passthrough: {PASSTHROUGH_REMOVED}");
+    for pane in ["kind = \"claude-code\"\npassthrough = true\n", "kind = \"opencode\"\npassthrough = false\n"] {
+        err(&(base() + LO + pane), &removed);
+    }
     err(&(base() + LO + "kind = \"shell\"\nconfig_dir = \"x\"\n"), "loadout.pair.window[0].pane[0].config_dir: only with kind = \"claude-code\"");
     err(&(base() + "[loadout.pair]\n[[loadout.pair.window]]\nname = \"w\"\n"), "loadout.pair.window[0]: must have at least one pane");
     err(&(base() + "[loadout.pair]\n"), "loadout.pair: must have at least one window");
@@ -1983,6 +1986,7 @@ fn check_loadout_missing_profile_is_a_warning() {
 
 #[test]
 fn w18_63_config_check_reports_kind_and_passthrough() {
+    // A§5.8, D5: the `passthrough` of pane[1] is now the removed key, reported with the pin form.
     // W§18 #63; pane[2]'s `--settings` is not reported (W§11, AU59)
     let panes = "kind = \"vim\"\n[[loadout.pair.window.pane]]\nkind = \"opencode\"\npassthrough = true\n[[loadout.pair.window.pane]]\nkind = \"claude-code\"\nargs = [\"--settings\", \"x\"]\n";
     let found: Vec<String> = check(&loaded(&(base() + LO + panes)).config).iter().map(|v| format!("{:?} {v}", v.severity)).collect();
@@ -1990,7 +1994,7 @@ fn w18_63_config_check_reports_kind_and_passthrough() {
         found,
         [
             format!("Error loadout.pair.window[0].pane[0].kind: {BAD_KIND}"),
-            "Error loadout.pair.window[0].pane[1].passthrough: only with kind = \"claude-code\"".to_string(),
+            format!("Error loadout.pair.window[0].pane[1].passthrough: {PASSTHROUGH_REMOVED}"),
         ]
     );
 }

@@ -1,5 +1,5 @@
 //! K§6.1.2 concern 8 (CC-8): the kind lists and the per-kind rules of the config read the descriptor.
-use zygo_config::{kinds_where, or_list, takes_config_dir, takes_passthrough, takes_pool, LOADOUT_KINDS};
+use zygo_config::{kinds_where, or_list, takes_config_dir, takes_pool, LOADOUT_KINDS};
 use zygo_core::Agent;
 
 #[test]
@@ -22,9 +22,10 @@ fn or_list_joins_as_the_config_texts_do() {
 
 #[test]
 fn per_kind_rules_read_the_descriptor() {
-    assert_eq!(kinds_where(takes_passthrough), ["claude-code"]);
     assert_eq!(kinds_where(takes_config_dir), ["claude-code"]);
+    // A§5.8: `takes_pool` reads the client's Claude credential and its config directory.
     assert_eq!(kinds_where(takes_pool), ["claude-code"]);
+    assert_eq!(kinds_where(|s| s.passthrough_credential.is_some()), ["claude-code"]);
     assert_eq!(kinds_where(|_| true), ["claude-code", "opencode"]);
     // R§9.2: the default member set takes pool directories, so the default client takes a pool.
     assert!(takes_pool(Agent::DEFAULT.spec()));

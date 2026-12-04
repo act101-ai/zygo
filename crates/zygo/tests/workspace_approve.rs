@@ -522,7 +522,7 @@ fn pool_toml(p: &Path) -> String {
 }
 
 #[test] // R§18 item 15 (summary part), R§9.5 "Shown to the operator"
-fn summary_names_passthrough_members_and_the_profile_that_does_not_apply() {
+fn summary_names_pool_members_and_the_profile_that_does_not_apply() {
     let _g = serial();
     let ents: [(&str, &[u8]); 2] = [(WS, SUMMARY_WS.as_bytes()), (".zygo/profiles/rust.toml", RUST.as_bytes())];
     let f = fx(&ents);
@@ -541,30 +541,29 @@ fn summary_names_passthrough_members_and_the_profile_that_does_not_apply() {
         assert!(out.lines().any(|l| l == line), "{line:?} not in {out}");
     }
     let shown = zygo_core::esc(&p.display().to_string());
-    let pt = format!("  worker-1 run in passthrough on pool {shown}; profile rust of worker-1 does not apply in passthrough");
+    let pt = format!("  worker-1 pinned to claude on pool {shown}; profile rust of worker-1 does not apply to a pool member");
     assert!(out.lines().any(|l| l == pt), "{out}");
 
-    // The same files without a pool: no passthrough line.
+    // The same files without a pool: no pool line.
     let f2 = fx(&ents);
     let h2 = home(&f2, "");
     let o = approve(&f2, &h2, &["--yes"], None, &[]);
     let out = text(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
-    assert!(!out.contains("run in passthrough"), "{out}");
+    assert!(!out.contains("pinned to claude"), "{out}");
 
-    // The default member set with a pool: every member runs in passthrough.
+    // The default member set with a pool: every member is pinned to claude.
     let f3 = min();
     let p3 = pool(&f3);
     let h3 = home(&f3, &pool_toml(&p3));
     let o = approve(&f3, &h3, &["--yes"], None, &[]);
     let out = text(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
-    let pt =
-        format!("  orchestrator, worker-1, worker-2, worker-3, worker-4 run in passthrough on pool {}", zygo_core::esc(&p3.display().to_string()));
+    let pt = format!("  orchestrator, worker-1, worker-2, worker-3, worker-4 pinned to claude on pool {}", zygo_core::esc(&p3.display().to_string()));
     assert!(out.lines().any(|l| l == pt), "{out}");
 }
 
-#[test] // R§9.5 "Local mode only" (WD-15 review F6): with `[server] url` the summary claims no passthrough, as `zygo up` refuses the pool
+#[test] // R§9.5 "Local mode only" (WD-15 review F6): with `[server] url` the summary claims no pool member, as `zygo up` refuses the pool
 fn summary_with_a_server_url_names_the_refusal_of_zygo_up() {
     let _g = serial();
     let f = min();
@@ -573,9 +572,9 @@ fn summary_with_a_server_url_names_the_refusal_of_zygo_up() {
     let o = approve(&f, &h, &["--yes"], None, &[]);
     let out = text(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
-    assert!(!out.contains("run in passthrough"), "{out}");
+    assert!(!out.contains("pinned to claude"), "{out}");
     let refused = format!(
-        "  pool {}: passthrough is local mode only, and [server] url is set; zygo up starts nothing",
+        "  pool {}: a pool member is local mode only, and [server] url is set; zygo up starts nothing",
         zygo_core::esc(&p.display().to_string())
     );
     assert!(out.lines().any(|l| l == refused), "{refused:?} not in {out}");
@@ -584,7 +583,7 @@ fn summary_with_a_server_url_names_the_refusal_of_zygo_up() {
 const POOL_WS: &str = "version = 1\n[members.w]\npool = true\nprofile = \"p\"\n";
 const POOL_P: &str = "disabled = [\"design\"]\n";
 
-#[test] // R§9.5 (WD-15 review round 2, finding 1): a pool `zygo up` cannot expand: the summary names its refusal, no passthrough
+#[test] // R§9.5 (WD-15 review round 2, finding 1): a pool `zygo up` cannot expand: the summary names its refusal, no pool member
 fn summary_with_an_unexpandable_pool_names_the_refusal_of_zygo_up() {
     let _g = serial();
     let f = fx(&[(WS, POOL_WS.as_bytes()), (".zygo/profiles/p.toml", POOL_P.as_bytes())]);
@@ -592,7 +591,7 @@ fn summary_with_an_unexpandable_pool_names_the_refusal_of_zygo_up() {
     let o = approve(&f, &h, &["--yes"], None, &[]);
     let out = text(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
-    assert!(!out.contains("run in passthrough"), "{out}");
+    assert!(!out.contains("pinned to claude"), "{out}");
     let refused = "  pool ~nouser/x: must be absolute after ~ expansion; zygo up starts nothing";
     assert!(out.lines().any(|l| l == refused), "{refused:?} not in {out}");
 }
@@ -615,9 +614,9 @@ fn summary_with_a_user_repository_loadout_counts_what_zygo_up_starts() {
     }
     assert!(!out.lines().any(|l| l == "  agents: 1"), "{out}");
     assert!(!out.contains("  member w:"), "{out}");
-    assert!(!out.contains("run in passthrough"), "{out}");
+    assert!(!out.contains("pinned to claude"), "{out}");
 
-    // A user `[loadout.repository]` with a pool member: the passthrough line names the user pane.
+    // A user `[loadout.repository]` with a pool member: the pool line names the user pane.
     let f = fx(&[(WS, POOL_WS.as_bytes()), (".zygo/profiles/p.toml", POOL_P.as_bytes())]);
     let p = pool(&f);
     let user = format!(
@@ -628,11 +627,11 @@ fn summary_with_a_user_repository_loadout_counts_what_zygo_up_starts() {
     let o = approve(&f, &h, &["--yes"], None, &[]);
     let out = text(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
-    let pt = format!("  u run in passthrough on pool {}", zygo_core::esc(&p.display().to_string()));
+    let pt = format!("  u pinned to claude on pool {}", zygo_core::esc(&p.display().to_string()));
     for line in ["  agents: 1", pt.as_str()] {
         assert!(out.lines().any(|l| l == line), "{line:?} not in {out}");
     }
-    assert!(!out.contains("  member w:") && !out.contains("w run in passthrough"), "{out}");
+    assert!(!out.contains("  member w:") && !out.contains("w pinned to claude"), "{out}");
 }
 
 #[test] // R§7.1 step 6 (WD-15 review round 2, finding 3): each ignored entry is quoted, so a `, ` in a name cannot split it

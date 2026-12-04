@@ -517,8 +517,8 @@ fn config_check_takes_a_relative_content_file_from_the_pane_cwd() {
     assert!(!out(&o).contains("SECRET"));
 }
 
-/// W§18 #63 in full: a `vim` pane and an OpenCode pane with `passthrough = true` are reported; the pane with
-/// `args = ["--settings", "x"]` is not.
+/// W§18 #63 in full: a `vim` pane and an OpenCode pane with `passthrough = true` are reported (the removed key, with
+/// the pin form: auth providers design A§5.8, D5); the pane with `args = ["--settings", "x"]` is not.
 const W18_63_CFG: &str = r#"
 [loadout.pair]
 [[loadout.pair.window]]
@@ -542,7 +542,8 @@ fn w18_63_config_check_does_not_report_settings() {
         (
             Some(11),
             "error: loadout.pair.window[0].pane[0].kind: must be \"claude-code\", \"opencode\" or \"shell\"\n\
-             error: loadout.pair.window[0].pane[1].passthrough: only with kind = \"claude-code\"\n"
+             error: loadout.pair.window[0].pane[1].passthrough: passthrough is removed; pin roles to the claude provider: \
+             [role.<name>] model = \"<model>@claude\", or a profile's overrides = { <role> = \"<model>@claude\" }\n"
         )
     );
     let o = zygo_at(home, home, &one_pane(&["--settings", "x"]), &["config", "check"]);

@@ -115,7 +115,7 @@ fn member_fields_and_unset_defaults() {
     for p in &w.pane {
         assert!(p.args.is_empty());
         assert!(!p.yolo);
-        assert!(!p.passthrough);
+        assert_eq!(p.old_passthrough, None);
         assert_eq!(p.server, None);
         assert_eq!(p.compact, None);
         assert_eq!(p.config_dir, None);

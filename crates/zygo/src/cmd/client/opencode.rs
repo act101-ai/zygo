@@ -173,7 +173,7 @@ mod tests {
         assert_eq!(o.server.as_deref(), Some("https://example.invalid"));
         assert_eq!(o.args, ["run", "x"]);
         assert!(o.yolo);
-        assert!(!o.passthrough);
+        assert!(!o.pool_member);
         assert_eq!(o.compact, Some(WindowArg::Tokens(600_000)));
         assert_eq!(opts(&args(Some("off"))).unwrap().compact, Some(WindowArg::Off));
         assert_eq!(opts(&args(None)).unwrap().compact, None);
@@ -196,7 +196,7 @@ mod tests {
         let s = saved_launch(&args(Some("600k")));
         assert_eq!(s.kind, "opencode".parse::<zygo_core::Agent>().unwrap());
         assert_eq!((s.profile.as_deref(), s.server.as_deref(), s.compact.as_deref()), (Some("p1"), Some("https://example.invalid"), Some("600k")));
-        assert_eq!((s.yolo, s.passthrough, s.config_dir.as_deref()), (true, false, None));
+        assert_eq!((s.yolo, s.pool, s.config_dir.as_deref()), (true, false, None));
         assert_eq!(s.args, ["run", "x"]);
     }
 }

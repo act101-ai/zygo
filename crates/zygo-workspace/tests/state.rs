@@ -116,7 +116,7 @@ fn json_has_the_fields_of_w7_2() {
             "zygo_session": "01JD0000000000000000000000",
             "pending": {"zygo_session": "01JD0000000000000000000001", "agent_session": "a-2", "started_at": 1700000100u64},
             "agent_session": "a-1", "state": "running",
-            "launch": {"kind": "claude-code", "profile": "fast", "passthrough": false, "server": "https://zygo.example",
+            "launch": {"kind": "claude-code", "profile": "fast", "server": "https://zygo.example",
                 "compact": "120k", "yolo": true, "config_dir": "work", "args": ["--model", "opus"]},
             "config_dir": "/home/u/work", "program": "/usr/bin/claude",
             "overrides": {"results": false, "guards": {}}, "compact": "set 120000",
@@ -133,7 +133,7 @@ fn none_is_absent_and_absent_reads_as_default() {
     let v = serde_json::to_value(MemberRecord::new("opencode".parse::<Agent>().unwrap())).unwrap();
     assert_eq!(
         v,
-        json!({"state": "ended", "launch": {"kind": "opencode", "passthrough": false, "yolo": false, "args": []},
+        json!({"state": "ended", "launch": {"kind": "opencode", "yolo": false, "args": []},
         "interrupted": [], "closed_units": [], "dropped_flags": [], "clean_stop": false, "note_pending": false})
     );
     let m: MemberRecord = serde_json::from_value(json!({"state": "resumable", "launch": {"kind": "opencode"}})).unwrap();
@@ -474,7 +474,7 @@ fn launch_definition_and_job_absent_read_as_none_and_are_not_written() {
     assert_eq!((l.job, l.definition), (None, None));
     assert_eq!(
         serde_json::to_value(Launch::new("opencode".parse::<Agent>().unwrap())).unwrap(),
-        json!({"kind": "opencode", "passthrough": false, "yolo": false, "args": []})
+        json!({"kind": "opencode", "yolo": false, "args": []})
     );
 }
 
@@ -487,12 +487,12 @@ fn member_name_fresh_member_takes_the_plan_pane_name() {
         profile: None,
         args: vec![],
         yolo: false,
-        passthrough: false,
         server: None,
         compact: None,
         config_dir: None,
         job: None,
         pool: false,
+        pool_member: false,
         definition: None,
     };
     let lead = zygo_workspace::up::testing::fresh_member("claude-code".parse::<Agent>().unwrap(), &pp(Some("lead")));
@@ -617,12 +617,12 @@ fn member_name_loadout_pane_entry_takes_the_name_of_an_agent_pane_only() {
         profile: None,
         args: vec![],
         yolo: false,
-        passthrough: false,
         server: server.map(String::from),
         compact: None,
         config_dir: None,
         job: None,
         pool: false,
+        pool_member: false,
         definition: None,
     };
     let entry = |p: &PlanPane| zygo_workspace::up::testing::loadout_pane(p);

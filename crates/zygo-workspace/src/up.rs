@@ -917,7 +917,7 @@ fn fresh_member(agent: zygo_core::Agent, pp: &PlanPane) -> MemberRecord {
     m.name = pp.name.clone();
     m.launch.profile = pp.profile.clone();
     m.launch.yolo = pp.yolo;
-    m.launch.passthrough = pp.passthrough;
+    m.launch.pool = pp.pool_member;
     m.launch.server = pp.server.clone();
     m.launch.compact = pp.compact.clone();
     m.launch.config_dir = pp.config_dir.clone();
@@ -1049,7 +1049,7 @@ fn check_jobs(cfg: &Config, name: &str) -> Result<(), Exit> {
     }
 }
 
-/// R§9.5: true when a pane takes a pool directory and runs in passthrough at a fresh build: `pool = true` on a pane
+/// R§9.5: true when a pane takes a pool directory and runs on its pins (A§5.8) at a fresh build: `pool = true` on a pane
 /// whose client takes a pool (`zygo_config::takes_pool`) and whose server holds no user info. The rule of `apply_pool`,
 /// also used by the approve summary.
 pub fn pool_member(pool: bool, agent: Option<zygo_core::Agent>, server: Option<&str>) -> bool {
@@ -1058,7 +1058,7 @@ pub fn pool_member(pool: bool, agent: Option<zygo_core::Agent>, server: Option<&
 
 /// R§9.5 "Local mode only": the reason `zygo up` refuses a pool with at least one member, or `None` when it does not.
 pub fn pool_refused(config: &Config) -> Option<&'static str> {
-    config.server.url.is_some().then_some("passthrough is local mode only, and [server] url is set")
+    config.server.url.is_some().then_some("a pool member is local mode only, and [server] url is set")
 }
 
 /// R§9.5: the refusal of a `[workspace] pool` that `pool::expand` refuses with `why`, as `pool <text>: <why>`. `zygo up`
@@ -1067,9 +1067,25 @@ pub fn pool_unexpanded(text: &str, why: &str) -> String {
     format!("pool {}: {}", esc(text), esc(why))
 }
 
+/// Auth providers design A§5.8 (A-D29): the pins of a pool member's launch. For each role of `cfg` whose model has a
+/// route to a provider entry of the kind `claude`, role → `<model>@<provider>`, the first such route in route order
+/// (the built-in entry is `claude`). A role whose model has no such route, or is not in the catalog, keeps its model
+/// and is not in the map. A role's own pin is replaced: a pool member runs on its pool directory's Claude login.
+pub fn pool_pins(cfg: &Config) -> BTreeMap<String, String> {
+    let claude = |name: &str| cfg.provider.get(name).is_some_and(|p| p.kind == zygo_config::ProviderKind::Claude);
+    cfg.role
+        .iter()
+        .filter_map(|(role, r)| {
+            let model = zygo_config::pin::parse(&r.model).model;
+            let route = cfg.catalog.get(&model)?.route.iter().find(|rt| claude(&rt.provider))?;
+            Some((role.clone(), format!("{model}@{}", route.provider)))
+        })
+        .collect()
+}
+
 /// R§9.5 at a fresh build: the pool members (`pool = true` on a pane whose client takes a pool
 /// (`zygo_config::takes_pool`) and that gets a member record) take the directories of `[workspace] pool` in turn and
-/// run in passthrough. Checks the pool before any write; `Some` is the line for the operator. No pool member, or no
+/// run on the pins of [`pool_pins`] with no profile (A§5.8). Checks the pool before any write; `Some` is the line for the operator. No pool member, or no
 /// pool: the pool is not read.
 fn apply_pool(opts: &UpOpts, plan: &mut loadout::Plan) -> Result<Option<String>, Exit> {
     let mut members: Vec<(usize, &mut PlanPane)> = plan
@@ -1102,7 +1118,7 @@ fn apply_pool(opts: &UpOpts, plan: &mut loadout::Plan) -> Result<Option<String>,
             return Err(fail(format!("zygo: pool {shown}: a directory name is not UTF-8; nothing started")));
         };
         pp.config_dir = Some(d.into());
-        pp.passthrough = true;
+        pp.pool_member = true;
     }
     // D3: an unnamed member is `pane <n>`, `n` its 1-based ordinal in the plan.
     let label = |i: usize| match &members[i].1.name {
@@ -1111,10 +1127,10 @@ fn apply_pool(opts: &UpOpts, plan: &mut loadout::Plan) -> Result<Option<String>,
     };
     let order = pool::order(&names);
     let labels: Vec<String> = order.iter().map(|&i| label(i)).collect();
-    let mut line = format!("zygo: {} run in passthrough on pool {shown}", labels.join(", "));
+    let mut line = format!("zygo: {} pinned to claude on pool {shown}", labels.join(", "));
     for &i in &order {
         if let Some(p) = &members[i].1.profile {
-            line.push_str(&format!("; profile {} of {} does not apply in passthrough", esc(p), label(i)));
+            line.push_str(&format!("; profile {} of {} does not apply to a pool member", esc(p), label(i)));
         }
     }
     Ok(Some(line))

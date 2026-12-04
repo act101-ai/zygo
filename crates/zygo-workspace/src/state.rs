@@ -194,8 +194,10 @@ pub struct Launch {
     pub kind: zygo_core::Agent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
-    #[serde(default)]
-    pub passthrough: bool,
+    /// R§9.5, auth providers design A§5.8 (A-D29): a pool member. Its launch applies no profile and pins each role whose
+    /// model has a `claude` route to `claude` (`crate::up::pool_pins`). Absent means `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pool: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -219,8 +221,17 @@ pub struct Launch {
     /// that git gives there (R§7.4 "The repository of a member launch").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<zygo_config::repo_def::Pin>,
-    #[serde(flatten)]
+    /// The keys this zygo does not know, kept. The `passthrough` key of an older zygo is read without error and dropped:
+    /// it is not used and not written again (auth providers design A§5.8, D5).
+    #[serde(flatten, deserialize_with = "extra_without_passthrough")]
     pub extra: Extra,
+}
+
+/// The `extra` keys of a saved [`Launch`] without `passthrough` (D5).
+fn extra_without_passthrough<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Extra, D::Error> {
+    let mut e = Extra::deserialize(d)?;
+    e.remove("passthrough");
+    Ok(e)
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -403,7 +414,7 @@ impl Launch {
         Launch {
             kind,
             profile: None,
-            passthrough: false,
+            pool: false,
             server: None,
             compact: None,
             yolo: false,
