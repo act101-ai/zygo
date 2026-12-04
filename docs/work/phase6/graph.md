@@ -54,7 +54,7 @@ Auth providers (prefix AP); spec: `docs/specs/2026-12-03-auth-providers-design.m
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| AP-1 | Premise PA5: the record of the role names that Claude Code sends in login mode (2 🥟; a fail changes AP-8) | — | TODO | judgment | — |
+| AP-1 | Premise PA5: the record of the role names that Claude Code sends in login mode (2 🥟; a fail changes AP-8) | — | IN-PROGRESS | judgment | wt .worktrees/phase6/AP-1; attempts=0 |
 | AP-2 | Premises PA1, PA2, PA3: the facts of the Codex backend request, of `auth.json` and its refresh, and the model list (3 🥟; can change or cancel AP-13, AP-14) | AP-1 | TODO | judgment | — |
 | AP-3 | Config form: `[provider.<name>]` entries with a kind, `[[model.route]]`, the merge, each refusal, the old form refused; catalog and test configs converted (8 🥟) | — | TODO | judgment | — |
 | AP-4 | Pins: `<model>@<provider>` at each place that names a model; `resolve()` gives the pinned route only (5 🥟) | AP-3 | TODO | implementation | — |
