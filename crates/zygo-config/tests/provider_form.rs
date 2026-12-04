@@ -286,3 +286,45 @@ fn malformed_input_is_a_load_error() {
         assert!(!e.contains("bogus") && !e.contains("klingon") && !e.contains("plain"), "{e}");
     }
 }
+
+/// A `[serve]` token: the config is a server's (A§5.9, D2).
+const SERVE: &str = "[serve]\ntokens = [{ label = \"alice\", sha256 = \"00\" }]\n";
+
+/// The error lines of `check` on `user` over the real built-in layer.
+fn errors_over_builtin(user: &str) -> Vec<String> {
+    check(&load(&ctx(user).c).unwrap().config).into_iter().filter(|v| v.severity == Severity::Error).map(|v| v.to_string()).collect()
+}
+
+#[test] // D2: config check with a [serve] token refuses each subscription provider, route and pin that a file names
+fn serve_token_refuses_subscription_providers_routes_and_pins() {
+    let m = |s: &str| format!("{s}: {}", check::SUBSCRIPTION_LOCAL_ONLY);
+    assert_eq!(check::SUBSCRIPTION_LOCAL_ONLY, "subscription providers are local only");
+    // Over an empty built-in layer: an entry that the built-in layer does not hold, and each route to it.
+    let text = format!("{SERVE}{}[provider.mine]\nkind = \"claude\"\n{}", api("a", "anthropic"), model("m", &["a", "mine"]));
+    assert_eq!(errors(&text), [m("provider.mine"), m("model[0].route[1].provider")]);
+    // Without a [serve] token, the same file is not refused.
+    assert_eq!(errors(&text[SERVE.len()..]), Vec::<String>::new());
+    // Over the real built-in layer: the built-in entries and routes are no error; a file entry, a changed built-in
+    // entry and each pin are.
+    assert_eq!(errors_over_builtin(SERVE), Vec::<String>::new());
+    assert_eq!(errors_over_builtin(&format!("{SERVE}[provider.mine]\nkind = \"codex\"\n")), [m("provider.mine")]);
+    assert_eq!(errors_over_builtin(&format!("{SERVE}[provider.codex]\nkind = \"codex\"\naccount = \"work\"\n")), [m("provider.codex")]);
+    let route = format!("{SERVE}{}{}", api("a", "anthropic"), model("m", &["a", "claude"]));
+    let c = load(&ctx(&route).c).unwrap().config;
+    let mi = c.catalog.0.iter().position(|r| r.id == "m").unwrap();
+    assert_eq!(errors_over_builtin(&route), [m(&format!("model[{mi}].route[1].provider"))]);
+    let pins = format!(
+        "{SERVE}[role.lead]\nmodel = \"claude-opus-5-5@claude\"\n[profile.p.overrides]\nplan = \"gpt-6.2-astra@codex\"\n[profile.p.roles.mine]\nmodel = \"claude-opus-5-5@claude\"\n"
+    );
+    assert_eq!(errors_over_builtin(&pins), [m("role.lead.model"), m("profile.p.overrides.plan"), m("profile.p.roles.mine.model")]);
+    // A pin to an api-key route is not refused.
+    assert_eq!(errors_over_builtin(&format!("{SERVE}[role.lead]\nmodel = \"claude-opus-5-5@anthropic\"\n")), Vec::<String>::new());
+}
+
+#[test] // D2: serve_faults is the rule; it does not look at the [serve] token
+fn serve_faults_ignores_the_serve_token() {
+    let c = load(&ctx("[provider.mine]\nkind = \"claude\"\n").c).unwrap().config;
+    let f: Vec<String> = check::serve_faults(&c).into_iter().map(|v| v.to_string()).collect();
+    assert_eq!(f, [format!("provider.mine: {}", check::SUBSCRIPTION_LOCAL_ONLY)]);
+    assert!(check::serve_faults(&builtin::defaults()).is_empty());
+}

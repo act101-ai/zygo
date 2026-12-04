@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use zygo_core::overrides::Overrides;
 
+use zygo_config::check::SUBSCRIPTION_LOCAL_ONLY;
 use zygo_config::Dialect;
 use zygo_usage::{RequestRow, Store};
 
@@ -135,9 +136,9 @@ async fn create(State(app): State<Arc<App>>, req: Request) -> Reply {
     let v: Value = serde_json::from_slice(&b).map_err(|_| bad())?;
     known_fields(&v, SESSION_REQUEST_FIELDS)?;
     let mut r: SessionRequest = serde_json::from_value(v).map_err(|_| bad())?;
-    // §20 #26: only a local proxy sees the client's login (the old refusal until serve refuses subscription providers).
+    // A§5.9, D2: a login is a subscription credential, and it never passes through a shared server (§12.1).
     if r.mode == LaunchMode::Login {
-        return Err(ZygoError::new(StatusCode::FORBIDDEN, "zygo_passthrough_local_only", "passthrough is local mode only"));
+        return Err(ZygoError::new(StatusCode::FORBIDDEN, "zygo_subscription_local_only", SUBSCRIPTION_LOCAL_ONLY));
     }
     // Serve mode: the server's own plugin list (N10 review).
     r.known_plugins = snap.known_plugins.clone();

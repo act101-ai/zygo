@@ -319,11 +319,60 @@ fn catalog(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     v
 }
 
-/// `[server] token`.
+/// `[server] token`; with a `[serve]` token, the config is a server's and [`serve_faults`] applies (A§5.9, D2).
 fn server_token(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let mut v = Vec::new();
     if cfg.server.token.as_ref().is_some_and(KeyRef::name_is_empty) {
         v.push(error("server.token".into(), "name must not be empty".into()));
+    }
+    if !cfg.serve.tokens.is_empty() {
+        v.extend(serve_faults(cfg));
+    }
+    v
+}
+
+/// The message of a subscription provider, a route to one or a pin to one on a server (A§5.9, D2).
+pub const SUBSCRIPTION_LOCAL_ONLY: &str = "subscription providers are local only";
+
+/// The faults of a server's config (A§5.9, D2): one [`SUBSCRIPTION_LOCAL_ONLY`] error for each subscription provider
+/// entry, route to one and pin to one that a config file names. A built-in entry or route is not a fault, so the
+/// built-in layer is compared: an entry or a route equal to the built-in one is the built-in one, and a server does not
+/// load it. The built-in roles hold no pin (A-D21), so each pin is a file's.
+pub fn serve_faults(cfg: &Config) -> Vec<Violation> {
+    let builtin = crate::builtin::defaults();
+    let subscription = |name: &str| cfg.provider.get(name).is_some_and(|d| d.kind.is_subscription());
+    let mut v = Vec::new();
+    let mut e = |path: String| v.push(error(path, SUBSCRIPTION_LOCAL_ONLY.into()));
+    for (name, d) in &cfg.provider {
+        if d.kind.is_subscription() && builtin.provider.get(name) != Some(d) {
+            e(join(&["provider", name.as_str()]));
+        }
+    }
+    for (mi, m) in cfg.catalog.0.iter().enumerate() {
+        let built = builtin.catalog.get(&m.id);
+        for (ri, r) in m.route.iter().enumerate() {
+            if subscription(&r.provider) && !built.is_some_and(|b| b.route.contains(r)) {
+                e(format!("model[{mi}].route[{ri}].provider"));
+            }
+        }
+    }
+    let pinned = |value: &str| pin::parse(value).provider.is_some_and(|p| subscription(&p));
+    for (name, r) in &cfg.role {
+        if pinned(&r.model) {
+            e(format!("{}.model", join(&["role", name.as_str()])));
+        }
+    }
+    for (pname, p) in &cfg.profile {
+        for (role, value) in &p.overrides {
+            if pinned(value) {
+                e(join(&["profile", pname.as_str(), "overrides", role.as_str()]));
+            }
+        }
+        for (role, r) in &p.roles {
+            if pinned(&r.model) {
+                e(format!("{}.model", join(&["profile", pname.as_str(), "roles", role.as_str()])));
+            }
+        }
     }
     v
 }
