@@ -25,3 +25,8 @@ Found during the run and not fixed now, one line each.
 - AP-6: `zygo-proxy` has two types named `RequestCtx`: `kind::RequestCtx` (`crates/zygo-proxy/src/kind/mod.rs:17`) and the pipeline's (`crates/zygo-proxy/src/pipeline.rs:46`).
 - AP-6: `kind::usable` leaves out the `require_zdr` check; the contract's signature gives it no config.
 - AP-6 (until AP-7): `crates/zygo-proxy/src/passthrough.rs:206`: a passthrough session with a user `claude` or `codex` provider now gets 503; before it was sent with no credential.
+- AP-7 (for AP-8, AP-9): a `--passthrough` session resolves a vendor id as a direct catalog id with the `anthropic` route first, so with `ANTHROPIC_API_KEY` set it goes out on the key, not the login (`crates/zygo-config/data/catalog.toml`, `crates/zygo-proxy/src/resolve.rs`).
+- AP-7: in key mode with no Anthropic key, a built-in Claude model now gives `zygo_provider_unavailable`, not `zygo_provider_key_missing`: the `claude` route drops for "no login" (`crates/zygo-proxy/src/provider.rs:127`).
+- AP-7 (for AP-8): `kind::usable` is always false for `claude` (no request headers); do not use it unchanged to choose login mode (`crates/zygo-proxy/src/kind/mod.rs:110`).
+- AP-7 (for AP-16): `docs/passthrough.md:21` names the old error codes, and `crates/zygo-proxy/tests/claude_kind.rs:1489` checks for them.
+- AP-7: a login-mode session reports no `model` in status before its first request (`crates/zygo-proxy/src/session.rs:327`).
