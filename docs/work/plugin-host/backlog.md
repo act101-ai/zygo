@@ -61,3 +61,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-16 (low): HC§6.10 names `crates/zygo-proxy/tests/passthrough.rs`, now `claude_kind.rs` (`scripts/accept/PH-no-change.sh:14`).
 - PH-16 (low): two CI script tests fail on the base too: `test_fixture_folder_changes_the_crates_that_read_it`, `test_literals_of_the_real_tree_name_no_test_folder_without_an_entry`.
 - PH-16 (low): tests over 10 s under load: `zygo-mcp work_verdict` 65 s, `zygo-launch claude_code` 127 s, `zygo-hooks hook_render_sites` 54 s.
+- PH-17 (low): with no `.wasm` in the fixture tree (D29), `--check` trusts the `<wasm>.pin` record for zygo plugins (`crates/zygo-plugins/src/builtin.rs`, `pinned_digest`); a `.wasm` that names another plugin file makes the pin stop with "digest changed by the fixture rewrite" (`rest_digest`).
