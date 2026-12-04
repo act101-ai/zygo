@@ -50,3 +50,7 @@ Found during the run and not fixed now, one line each.
 - AP-14 (for AP-17): the token endpoint answer form is assumed (OAuth `access_token`, `id_token`, `refresh_token`; error in `error`, `error.code` or `code`) (`crates/zygo-proxy/src/kind/codex.rs:304`); confirm on a live refresh.
 - AP-14: the public `codex::refresh` builds its own runtime and panics when called from async code (`crates/zygo-proxy/src/kind/codex.rs:217`); the proxy uses `renew`.
 - AP-14 (for AP-17): the Codex program does not take `auth.json.lock`, so a Codex CLI refresh at the same moment as a zygo refresh can race and spend the rotated refresh token twice.
+- AP-9: `pool_pins` (`crates/zygo-workspace/src/up.rs:1074`) re-pins a role already pinned elsewhere (for example `@anthropic`) to `claude` for a pool member.
+- AP-9: the resume command printed for a pool member (`crates/zygo/src/cmd/client/claude_code.rs:150`) runs on the config's roles; no flag expresses the pins. `ws run` applies them.
+- AP-9 (for AP-16): `scripts/premises/live-hud.sh` (lines 13, 552, 557, 684) runs `zygo claude --passthrough`, which now exits 2; `scripts/premises/pool_analyze.py` (lines 161, 220) reads the saved launch's `passthrough`.
+- AP-9: the tmux test `e3_item_15_a_pool_member_with_a_profile` (`crates/zygo/tests/workspace_definition.rs`) was updated and not run.
