@@ -26,3 +26,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-3 (low): an undeclared `exec` or `git` import is refused at call time, not at load (`crates/zygo-plugin-host/src/host.rs:183`).
 - PH-3 (low): `wasmtime-wasi` has its version in the crate's `Cargo.toml:17`, not in the workspace dependencies.
 - PH-3 (low): no test loads a plugin built against an earlier WASI `0.2.x` than wasmtime 51's `0.2.12`.
+- PH-5 (medium): team config can still pre-approve plugin digests (`crates/zygo-plugins/src/select.rs:143`); PH§6.11 (D10) says nothing third-party is pre-approved. Decide whether a team approval counts.
+- PH-5 (low): `crates/zygo/src/cmd/plugins.rs:203` builds approval text from `report.render()`, not `approve::approval_text`.
+- PH-5 (low): tests in `crates/zygo-plugins/tests/snapshot.rs:833` copy the 397 MB test binary to the temp folder; they fail when `/tmp` is nearly full.
