@@ -587,11 +587,15 @@ async fn run(
     let mut status = resp.status();
     // The upstream `content-length`: a body that reached it is finished although the server stops polling (FIX-10).
     let body_len = resp.content_length();
-    let mut streamed = resp
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("text/event-stream"));
+    // The Codex backend sends its 2xx stream with no content-type (PA1 `response_content_type` null; the live run of
+    // AP-17): such a body is read as the stream it is.
+    let bare_stream = c.provider.kind == ProviderKind::Codex && status.is_success() && resp.headers().get(CONTENT_TYPE).is_none();
+    let mut streamed = bare_stream
+        || resp
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("text/event-stream"));
     // The `codex` kind streams each answer (PA1 `stream: true`): a 2xx stream to a client that did not ask to stream is
     // collected into its one Response object, then served as a whole body (A§5.6 item 4).
     let collect =
@@ -608,6 +612,9 @@ async fn run(
     let key = c.credential.scrub_key().map(|k| k.expose().trim_ascii());
     let estimate = string_bytes(&ctx.body).div_ceil(BYTES_PER_TOKEN);
     let mut headers = response_headers(resp.headers(), translated, s.team_label.is_some());
+    if bare_stream {
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+    }
     let mut adjustments = ctx.adjustments;
     adjustments.extend(extra);
     // With a provider key (K§6.4.4): a header that holds it is dropped, on every path; an encoded body is refused,

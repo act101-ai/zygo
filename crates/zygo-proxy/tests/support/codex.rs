@@ -93,7 +93,11 @@ impl Backend {
                         let body = axum::body::to_bytes(req.into_body(), usize::MAX).await.unwrap().to_vec();
                         g3.lock().unwrap().push(Got { path, headers, body });
                         let a = a3.lock().unwrap().clone();
-                        let mut b = Response::builder().status(a.status).header("content-type", a.ctype);
+                        // An empty `ctype` sends no content-type, as the real backend (PA1 `response_content_type` null).
+                        let mut b = Response::builder().status(a.status);
+                        if !a.ctype.is_empty() {
+                            b = b.header("content-type", a.ctype);
+                        }
                         for (k, v) in &a.headers {
                             b = b.header(k.as_str(), v.as_str());
                         }
@@ -109,7 +113,7 @@ impl Backend {
         Backend { addr, got, answer, _stop: tx }
     }
 
-    /// Every later request is answered with `status`, content type `ctype`, `headers` and `body`.
+    /// Every later request is answered with `status`, content type `ctype` (none when empty), `headers` and `body`.
     pub fn answer(&self, status: u16, ctype: &str, headers: &[(&str, &str)], body: impl Into<Vec<u8>>) {
         *self.answer.lock().unwrap() =
             Answer { status, ctype: ctype.into(), headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), body: body.into() };

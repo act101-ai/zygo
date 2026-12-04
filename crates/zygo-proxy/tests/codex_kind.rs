@@ -333,6 +333,25 @@ fn the_body_holds_each_forced_field_of_pa1() {
     assert_eq!(bodies[2]["instructions"], "");
 }
 
+/// AP-17 live run: the Codex backend sends its 2xx stream with no content-type (PA1 `response_content_type` null); zygo
+/// reads it as a stream: a streaming client gets Messages events, another client one collected answer.
+#[test]
+fn a_2xx_stream_with_no_content_type_is_read_as_a_stream() {
+    let t = setup();
+    let g = grant(&t);
+    t.cx.answer(200, "", &[], support::stream(support::TEXT));
+    let r = post(&t, &g, &mb("code", false));
+    assert_eq!(r.0, 200, "{}", String::from_utf8_lossy(&r.2));
+    assert!(hv(&r.1, "content-type").starts_with("application/json"), "{:?}", r.1);
+    assert_eq!(text(&r.2), support::TEXT);
+    let r = post(&t, &g, &mb("code", true));
+    assert_eq!(r.0, 200, "{}", String::from_utf8_lossy(&r.2));
+    assert!(hv(&r.1, "content-type").starts_with("text/event-stream"), "{:?}", r.1);
+    let body = String::from_utf8_lossy(&r.2);
+    assert!(body.contains("event: message_start") && body.contains("event: message_stop"), "{body}");
+    assert!(body.contains(support::TEXT), "{body}");
+}
+
 /// AP-17 live run: with `x-openai-internal-codex-responses-lite` the backend answers 400 unless `parallel_tool_calls` is
 /// false and `reasoning.context` is `all_turns` (PA1 `sent_by_codex`); zygo sends both, whatever the client asked.
 #[test]
