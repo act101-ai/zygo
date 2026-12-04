@@ -11,11 +11,20 @@ use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_proxy::kind::claude::CredentialType;
 use zygo_proxy::kind::usable;
-use zygo_proxy::provider::KeyResolver;
+use zygo_proxy::provider::{upstream_allowed, KeyResolver};
 use zygo_proxy::resolve::resolve_with;
 use zygo_proxy::session::LaunchMode;
 
 use crate::env::Env;
+
+/// No key: the source of a kind whose credential needs none.
+struct NoKeys;
+
+impl KeyResolver for NoKeys {
+    fn resolve(&self, _r: &KeyRef) -> Option<Secret> {
+        None
+    }
+}
 
 /// A role pinned to a `claude` provider in a session whose client sends no Claude login (A§5.4): launch exit 2.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +83,10 @@ pub fn decide(cfg: &Merged, profile: Option<&Profile>, agent: Agent, keys: KeySo
         }
         let first = r.candidates.iter().find(|p| match (p.kind, keys) {
             (ProviderKind::Claude, _) => p.enabled && login_client,
-            (_, KeySource::Server) => p.enabled,
+            // The server holds the `api-key` keys and checks them at stage 5; the base URL rule still applies. A
+            // `codex` route reads the local `auth.json`, which takes no key.
+            (ProviderKind::ApiKey, KeySource::Server) => p.enabled && upstream_allowed(&p.base_url),
+            (_, KeySource::Server) => usable(p, &NoKeys, agent),
             (_, KeySource::Local(k)) => usable(p, k, agent),
         });
         login |= first.is_some_and(|p| p.kind == ProviderKind::Claude);
