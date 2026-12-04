@@ -15,3 +15,6 @@ Found during the run and not fixed now, one line each.
 - AP-2: `fixtures/codex-login/result.json:148` `response_content_type` is null for the model request; cause not found.
 - AP-2: `docs/premises.md:7` Codex minimum is `0.172.0`; PA1 to PA3 ran on 0.173.0.
 - AP-2 (for AP-13): Codex tries a WebSocket on the responses path before HTTPS; the PA1 plan type is `prolite`, not Pro (A§7 PA3).
+- AP-5 (high, see the ledger row on the server token): no CLI stores, lists or removes the `[server] token` keychain entry after `zygo keys` is removed; old `crates/zygo/src/cmd/keys.rs:135` listed it.
+- AP-5: `crates/zygo-config/src/keys.rs:298-301` `Auto::set_reporting` stores in the OS store, then fails on a corrupt key file and returns `Err`; `zygo auth <p> add` exits 1 but the new key is stored.
+- AP-5: `zygo auth` `run()` probes the OS key store before it parses arguments.
