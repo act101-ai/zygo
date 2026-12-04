@@ -14,7 +14,7 @@ How to add a feature to this graph: take a new id prefix, add one row to "Featur
 
 | Prefix | Item | Spec | Nodes | 🥟 | Other items depend on |
 |--------|------|------|-------|----|-----------------------|
-| AP | P6-7 Auth providers | A§1 to A§9 | AP-1 to AP-17 | 76 | AP-11 (P6-6 quota HUD: login mode in the status line data, A§5.4) |
+| AP | P6-7 Auth providers | A§1 to A§9 | AP-1 to AP-18 | 79 | AP-11 (P6-6 quota HUD: login mode in the status line data, A§5.4) |
 
 The 🥟 size of each node is at the end of its Node cell and on the `**Size:**` line of its contract (`docs/sizing.md`).
 
@@ -71,6 +71,7 @@ Auth providers (prefix AP); spec: `docs/specs/2026-12-03-auth-providers-design.m
 | AP-15 | `zygo auth` for the `claude` and `codex` kinds: add with the vendor program, list, status, rm (5 🥟) | AP-5, AP-10, AP-14 | DONE | implementation | af9fea8e; acceptance pass |
 | AP-16 | Documents and live scripts say the `claude` kind in place of passthrough (3 🥟) | AP-11, AP-12, AP-15 | DONE | implementation | ca88d5ff; acceptance pass |
 | AP-17 | Live acceptance: A-G1 in one session, the pass results of PA1 and PA2, the operator's converted config checks clean (3 🥟) | AP-16 | DONE | judgment | de6a1fb3; acceptance pass |
+| AP-18 | Launch mode uses the stage 2 resolver; no second copy of the rules (3 🥟; D8) | AP-17 | TODO | implementation | |
 
 ## Log
 
