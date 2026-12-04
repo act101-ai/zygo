@@ -23,6 +23,8 @@ regex.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# `testing::component`: the test components of the `zygo/` part tests.
+zygo-plugin-host = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

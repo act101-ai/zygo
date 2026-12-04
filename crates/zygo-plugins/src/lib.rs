@@ -8,3 +8,4 @@ pub mod snapshot;
 pub mod store;
 pub mod style;
 pub mod sync;
+pub mod zygo_part;

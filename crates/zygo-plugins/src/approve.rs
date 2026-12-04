@@ -9,7 +9,7 @@ use serde::Deserialize;
 use zygo_core::file_lock::{FileLock, Mode};
 use zygo_core::paths::Paths;
 
-use crate::check::valid_name;
+use crate::check::{valid_name, CheckReport};
 
 /// An approval that config or the release carries (team approvals, built-in digests).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +36,12 @@ struct Entry {
 
 fn hex64(d: &str) -> bool {
     d.len() == 64 && d.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The text of the approval step (§15.7, PH§6.11): the check report of the stored copy, which lists each plugin's
+/// code items and, for a plugin with a zygo part, one line for each right and file root (`rights::approval_lines`).
+pub fn approval_text(report: &CheckReport) -> String {
+    report.render().trim_end().to_string()
 }
 
 /// `is_approved_in` the approvals file of the environment.

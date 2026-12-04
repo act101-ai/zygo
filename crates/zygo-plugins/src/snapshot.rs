@@ -402,13 +402,14 @@ pub fn snapshot(session_dir: &Path, agent: Agent, sel: &Selection) -> anyhow::Re
 }
 
 /// One delivered plugin into the session at `dest`: every manifest file from the store (`read_verified`) except
-/// the files in `skip` (PS§6.5: the forced style files), the `.mcp.json` last and without the servers whose command
-/// is missing. `Err(true)` = the store copy, `Err(false)` = the session write.
+/// the files in `skip` (PS§6.5: the forced style files) and the zygo part (PH§6.7), the `.mcp.json` last and
+/// without the servers whose command is missing. `Err(true)` = the store copy, `Err(false)` = the session write.
 fn write_plugin(paths: &Paths, p: &DeliveredPlugin, dest: &Path, search_path: Option<&OsStr>, skip: &BTreeSet<String>) -> Result<Filtered, bool> {
     std::fs::create_dir(dest).map_err(|_| false)?;
     let mut mcp = None;
     for (rel, fe) in &p.entry.files {
-        if skip.contains(rel) {
+        // PH§6.7: the zygo part is for the host, which reads it from the store (`zygo_part::read`); no client gets it.
+        if skip.contains(rel) || crate::check::in_zygo(rel) {
             continue;
         }
         let bytes = store::read_verified(&paths.plugin_store, &p.entry, rel).map_err(|_| true)?;
