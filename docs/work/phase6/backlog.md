@@ -8,3 +8,6 @@ Found during the run and not fixed now, one line each.
 - AP-1: each Claude Code start sends `HEAD /api/hello` to the base URL with no credential; the proxy must not treat it as a model request.
 - AP-1: PA5 is not tested on macOS (Keychain login) or with the model-row variables (`ANTHROPIC_DEFAULT_*_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`).
 - AP-1: the live PA5 run leaves transcript folders under `~/.claude/projects/` and trusted `projects` entries in `~/.claude.json` for its temporary repositories; the script deletes none of them.
+- AP-3 (for AP-4, AP-17): a user layer cannot remove a built-in route; routes merge by (model, provider), so a user `[[model]]` with a built-in id keeps the built-in `anthropic` route first and the user's routes follow as fallbacks (`crates/zygo-config/src/layers.rs:369`). The only control is to replace or disable `[provider.anthropic]`.
+- AP-3: a user `[[model]]` that replaces a built-in model whole loses the built-in `[model.facts]` (behaviour before this program).
+- AP-3: the fixed-dialect check skips `codex` routes until AP-13 fills `ProviderKind::Codex.fixed()` (`crates/zygo-config/src/provider_kind.rs:45`).
