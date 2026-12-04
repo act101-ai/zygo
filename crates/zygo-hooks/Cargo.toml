@@ -29,5 +29,6 @@ libc.workspace = true
 
 [dev-dependencies]
 zygo-hooks = { path = ".", features = ["test-hooks"] }
+zygo-plugin-host = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 rusqlite.workspace = true

@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use serde::{Deserialize, Serialize};
 use zygo_core::esc;
 use zygo_core::module::order::{LINE_2, LINE_2_DROPS};
-use zygo_core::module::segment;
+use zygo_core::module::{segment, Line};
 use zygo_core::statusline::{Color, Fg as ColorFg, Icons, Settings, Weight};
 use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_proxy::client::{SessionStatus, WindowArg};
@@ -16,6 +16,7 @@ use zygo_work::plan::Plan;
 use zygo_work::plan_report::{age, old};
 
 use super::data::login_mode;
+use super::plugins::PluginSegment;
 use super::width::{cells, status_width, truncate, tty_columns};
 use super::{pct, short};
 
@@ -99,6 +100,11 @@ pub struct HudData {
     /// or empty: no line 2.
     #[cfg(feature = "test-hooks")]
     pub test_line2: Option<String>,
+    /// The segments of the session's plugins, in the order of PH§6.3 (`plugins::plugin_segments`); empty with no
+    /// plugin.
+    pub plugins: Vec<PluginSegment>,
+    /// The off lines of this render (PH§6.5, `plugins::off_lines`), each printed after the HUD lines.
+    pub plugin_lines: Vec<String>,
 }
 
 /// A pending release of the session's client (client model design K§6.5.4 "Notice", K§6.5.5): its display name,
@@ -578,6 +584,9 @@ const IDS_SHOWN: usize = 3;
 const SENTENCE_FLOOR: usize = 20;
 const SENTENCE_MIN: usize = 8;
 
+/// The most cells of the text of a plugin segment (AU19).
+const PLUGIN_CELLS: usize = 32;
+
 /// Text from outside zygo: escaped (H-C6), then cut (AU19).
 fn name(text: &str, max: usize) -> String {
     truncate(&esc(text), max)
@@ -962,11 +971,21 @@ impl<'a> Hud<'a> {
     /// The runs of the segment `id`; `None` when it has no data, or when it is in `drops` and its declaration is not
     /// pinned (H§6.7; SL§6.1).
     fn seg(&self, id: &str, drops: &[&str]) -> Option<Vec<Run>> {
-        let row = SEGMENTS.iter().find(|r| r.name == id)?;
+        let Some(row) = SEGMENTS.iter().find(|r| r.name == id) else { return self.plugin_seg(id, drops) };
         if drops.contains(&id) && !segment(id).is_some_and(|d| d.pinned) {
             return None;
         }
         (row.render)(self, drops)
+    }
+
+    /// The run of the plugin segment `id` (PH§6.3), in the style of its slot; `None` when no plugin gave it or it is
+    /// in `drops`. A name with a row of `SEGMENTS` is the core's: a plugin segment of that name never shows.
+    fn plugin_seg(&self, id: &str, drops: &[&str]) -> Option<Vec<Run>> {
+        if drops.contains(&id) {
+            return None;
+        }
+        let p = plugin_of(self.d, id)?;
+        Some(vec![run(self.slot(id), truncate(&p.text, PLUGIN_CELLS))])
     }
 
     /// AU8, SL-D3: the stripe and one space (not with `NO_COLOR`), then the logo, or on line 2 its reflection or four
@@ -994,7 +1013,8 @@ impl<'a> Hud<'a> {
             runs.extend([gap(1), run(EMPTY, esc(text))]);
             return Some(emit(runs, self.env.color != ColorMode::Off));
         }
-        (self.d.plan.is_some() || self.d.report.is_some()).then(|| self.line_2_plan())
+        let plugin = self.d.plugins.iter().any(|p| p.line == Line::Two && plugin_of(self.d, &p.name).is_some());
+        (self.d.plan.is_some() || self.d.report.is_some() || plugin).then(|| self.line_2_plan())
     }
 
     /// SL§6.8 "Width": the line 2 row fitted to W. `left(D)` is W less the row with the drops D and no sentence text
@@ -1059,30 +1079,56 @@ impl<'a> Hud<'a> {
     }
 }
 
+/// The plugin segment `id` of `d`: `None` when no plugin gave it, or when `SEGMENTS` has a row of that name.
+fn plugin_of<'a>(d: &'a HudData, id: &str) -> Option<&'a PluginSegment> {
+    if SEGMENTS.iter().any(|r| r.name == id) {
+        return None;
+    }
+    d.plugins.iter().find(|p| p.name == id)
+}
+
 /// The HUD for `d` (SL§6.2): line 1, fitted to `env.width` (H§6.7); then `\n` and line 2 only during an execute run
-/// (`d.in_run`, L§6.12), when line 2 has content and `settings.line2` is not `false` (SL§6.5, SL-D15). No newline
-/// after the last line (H§6.4 step 7).
+/// (`d.in_run`, L§6.12), when line 2 has content and `settings.line2` is not `false` (SL§6.5, SL-D15); then each off
+/// line of `d.plugin_lines` (PH§6.5), escaped, after a `\n`. No newline after the last line (H§6.4 step 7).
+///
+/// A line 1 plugin segment (PH§6.3) is at its place when the layout holds its name; else it is one group after the
+/// groups of the layout, in the order of `d.plugins`. Its drop is its place in the drop order when the order holds
+/// its name; else it is dropped before each id of the drop order, the highest drop priority first.
 pub fn render(d: &HudData, env: &RenderEnv, settings: &Settings) -> String {
     #[cfg(feature = "test-hooks")]
     if env.force_panic {
         panic!("forced by ZYGO_TEST_RENDER_PANIC");
     }
     let layout = settings.layout();
-    let groups: Vec<Vec<&str>> = layout.iter().map(|g| g.iter().map(String::as_str).collect()).collect();
+    let mut groups: Vec<Vec<&str>> = layout.iter().map(|g| g.iter().map(String::as_str).collect()).collect();
+    let line_1_plugins: Vec<&PluginSegment> = d.plugins.iter().filter(|p| p.line == Line::One && plugin_of(d, &p.name).is_some()).collect();
+    for p in &line_1_plugins {
+        if !groups.iter().any(|g| g.contains(&p.name.as_str())) {
+            groups.push(vec![p.name.as_str()]);
+        }
+    }
     let refs: Vec<&[&str]> = groups.iter().map(Vec::as_slice).collect();
     // SL§6.3: the drop order (the set `drop`, else `LINE_1_DROPS`) without the ids that the layout does not hold; an id
     // of a set `drop` that the layout does not hold has no effect.
     let order = settings.drop_order();
-    let drops: Vec<&str> = order.iter().map(String::as_str).filter(|id| refs.iter().any(|g| g.contains(id))).collect();
+    let mut first: Vec<&PluginSegment> = line_1_plugins.iter().copied().filter(|p| !order.contains(&p.name)).collect();
+    first.sort_by_key(|p| std::cmp::Reverse(p.drop));
+    let drops: Vec<&str> =
+        first.iter().map(|p| p.name.as_str()).chain(order.iter().map(String::as_str).filter(|id| refs.iter().any(|g| g.contains(id)))).collect();
     let hud = Hud::new(d, env, &refs, settings);
-    let line_1 = hud.fit(&drops, |drops| hud.row(false, &refs, [1, 2], 2, drops));
-    if !d.in_run || settings.line2 == Some(false) {
-        return line_1;
+    let mut out = hud.fit(&drops, |drops| hud.row(false, &refs, [1, 2], 2, drops));
+    if d.in_run
+        && settings.line2 != Some(false)
+        && let Some(line_2) = hud.line_2()
+    {
+        out.push('\n');
+        out.push_str(&line_2);
     }
-    match hud.line_2() {
-        Some(line_2) => format!("{line_1}\n{line_2}"),
-        None => line_1,
+    for line in &d.plugin_lines {
+        out.push('\n');
+        out.push_str(&esc(line));
     }
+    out
 }
 
 #[cfg(test)]

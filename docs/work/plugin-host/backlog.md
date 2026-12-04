@@ -43,3 +43,13 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-9 (medium): `crates/zygo-mcp/src/tools/plugin.rs:31` uses `zygo_mail_sync::git::sync_git` as the plugin git builder; PH-22 removes crate `zygo-mail-sync` and must move this builder.
 - PH-9 (low): calls of a new plugin tool name get no `tool_calls` row (`crates/zygo-mcp/src/server.rs:115`); only registry-declared names are recorded.
 - PH-9 (low): the `zygo-mcp` `work_verdict` test target took 315 s; its tests are likely over the 10 s limit.
+- PH-12 (medium): HUD and session-text plugin calls get a git builder that cannot start (`crates/zygo-hooks/src/lib.rs:35`); a segment or sentence plugin with the `git` right gets an error.
+- PH-12 (medium): `UsageFaults` opens the usage store without create (`Store::open_bounded`), so faults are not counted when `usage.db` is missing.
+- PH-12 (low): subagent prompts (`crates/zygo-launch/src/client/claude_code/mod.rs:453`) get core sentences only, no plugin sentences.
+- PH-12 (low): no total time limit for all plugin segments of one HUD render; `Session::open` compiles again if the precompiled file is missing.
+- PH-14 (medium): plugin metrics print under `<marketplace>:<name>:` (`crates/zygo/src/cmd/usage.rs:353`); when PH-24 moves `units` and `guard_events`, the `work_units:` block of `--modules` changes unless PH-24 maps a plugin metric to its module block.
+- PH-14 (medium): the guard interface has only `check(tool-call, level)` in the `PreToolUse` chain (`crates/zygo-work/src/guards.rs:146`); `claims` (SubagentStop), `repeat`, `dispositions` and `lead` cannot move through it as it is (PH-24).
+- PH-14 (medium): plugin guards build git with `zygo_config::repo_file::git_command_for` plus two settings (`crates/zygo-work/src/guards.rs:113`), not the hardened `zygo_plugins::sync::git_command` (PS-C1).
+- PH-14 (low): the engine starts on each `PreToolUse` in any session with plugins, even with no plugin guard (`crates/zygo-work/src/guards.rs:126`); empty notify/deny text records an event and an empty line (`:164`); the plugin toggle rule repeats `toggle_on` of `crates/zygo/src/cmd/hook.rs:154` and reads live config where PH-11 reads launch values (`:135`).
+- PH-13 (low): `trims.shaper` records a plugin filter's name, not a `Shaper` value (`crates/zygo-hooks/src/trim.rs:284`); PH-20 may need to map it. A long filter name in the marker can leave no room for the kind view (`crates/zygo-results/src/shape/mod.rs:87`).
+- PH-13 (low): every eligible Bash output opens the plugin session when `plugins.json` lists plugins, even with no filter plugin (`crates/zygo-hooks/src/trim.rs:206`).

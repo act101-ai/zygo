@@ -12,7 +12,7 @@ use crate::{
     carry::Rates,
     query::{tool_call_stats_in, u64_at, Filter},
     savings::{has_table, savings_in},
-    schema::ToolCallStats,
+    schema::{ToolCallStats, LATENCY_MS_CAP},
     store::Store,
 };
 
@@ -123,3 +123,60 @@ impl Store {
         Ok(ModuleReport { tools, metrics })
     }
 }
+
+impl Store {
+    /// The usage rows of a plugin metric (plugin host design PH§6.3 row "Metric"; the `rows` of `metric.metric`) for
+    /// `f`, as JSON text: `{"tool_calls": [...], "work_units": [...]}`, the rows of the two tables that the metrics of
+    /// `METRICS` count, oldest first, from one read transaction. Each row holds metadata only (PH-C3): no tool input, no
+    /// reply, no agent id. A missing table gives no rows; a `guard_events` text that is not JSON is `null`.
+    pub fn metric_rows(&self, f: &Filter) -> Result<String> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut tool_calls = Vec::new();
+        if has_table(&tx, "tool_calls")? {
+            let mut q = tx.prepare(
+                "SELECT ts, session, module, tool, ok, latency_ms FROM tool_calls WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2) \
+                 ORDER BY ts, rowid",
+            )?;
+            let rows = q.query_map(rusqlite::params![f.session, f.since], |r| {
+                Ok(serde_json::json!({
+                    "ts": r.get::<_, i64>(0)?,
+                    "session": r.get::<_, String>(1)?,
+                    "module": r.get::<_, String>(2)?,
+                    "tool": r.get::<_, String>(3)?,
+                    "ok": r.get::<_, i64>(4)? != 0,
+                    "latency_ms": r.get::<_, i64>(5)?.clamp(0, LATENCY_MS_CAP),
+                }))
+            })?;
+            tool_calls = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        }
+        let mut work_units = Vec::new();
+        if has_table(&tx, "work_units")? {
+            let mut q = tx.prepare(
+                "SELECT session, unit, round, began_at, ended_at, tool_calls, failed_calls, check_ran, check_passed, guard_events, verdict \
+                 FROM work_units WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR began_at >= ?2) ORDER BY began_at, rowid",
+            )?;
+            let rows = q.query_map(rusqlite::params![f.session, f.since], |r| {
+                let events = serde_json::from_str::<serde_json::Value>(&r.get::<_, String>(9)?).unwrap_or(serde_json::Value::Null);
+                Ok(serde_json::json!({
+                    "session": r.get::<_, String>(0)?,
+                    "unit": r.get::<_, String>(1)?,
+                    "round": r.get::<_, i64>(2)?,
+                    "began_at": r.get::<_, i64>(3)?,
+                    "ended_at": r.get::<_, Option<i64>>(4)?,
+                    "tool_calls": r.get::<_, i64>(5)?,
+                    "failed_calls": r.get::<_, i64>(6)?,
+                    "check_ran": r.get::<_, i64>(7)? != 0,
+                    "check_passed": r.get::<_, i64>(8)? != 0,
+                    "guard_events": events,
+                    "verdict": r.get::<_, Option<String>>(10)?,
+                }))
+            })?;
+            work_units = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        }
+        tx.finish()?;
+        Ok(serde_json::json!({ "tool_calls": tool_calls, "work_units": work_units }).to_string())
+    }
+}
+
+/// The rows of a missing usage store: no rows in either table (the text of [`Store::metric_rows`] on an empty store).
+pub const NO_METRIC_ROWS: &str = r#"{"tool_calls":[],"work_units":[]}"#;
