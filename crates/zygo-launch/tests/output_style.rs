@@ -106,7 +106,7 @@ fn ctx(fx: &Fx, f: impl FnOnce(&mut LaunchCtx)) -> LaunchCtx {
         work: None,
         plugins: PluginValue::none(),
         args: vec![],
-        passthrough: false,
+        mode: zygo_proxy::session::LaunchMode::Key,
         yolo: false,
         compact: None,
         cwd: fx.root.join("work"),
@@ -284,7 +284,9 @@ fn launch(fx: &Fx, l: Launch<'_>) -> Out {
         c.view = v;
         c.plugins = delivery.value;
         c.args = l.args;
-        c.passthrough = l.passthrough;
+        if l.passthrough {
+            c.mode = zygo_proxy::session::LaunchMode::Login;
+        }
     });
     let spec = if l.agent == "claude-code" { claude.build(&c).unwrap() } else { open.build(&c).unwrap() };
     let settings = std::fs::read(c.session_dir.settings_json()).ok().map(|b| serde_json::from_slice(&b).unwrap());

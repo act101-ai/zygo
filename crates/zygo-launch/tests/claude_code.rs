@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 use tempfile::TempDir;
+use zygo_config::keys::Secret;
 use zygo_config::schema::{CustomRole, Role};
-use zygo_config::{load_with_builtin, LoadContext};
+use zygo_config::{load_with_builtin, KeyRef, LoadContext};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
@@ -16,9 +17,11 @@ use zygo_core::Agent;
 use zygo_hooks::session_text::mechanics;
 use zygo_launch::client::claude_code::{shell_quote, simple_mode, ClaudeCode};
 use zygo_launch::env::{child_env, Env};
+use zygo_launch::launch_mode::{decide, launch_keys, PinRefused};
 use zygo_launch::{AgentAdapter, LaunchCtx, LaunchOpts, Launcher, PluginValue, Preflight};
 use zygo_plugins::snapshot::{Snapshot, SnapshotPlugin};
-use zygo_proxy::session::SessionConfig;
+use zygo_proxy::provider::KeyResolver;
+use zygo_proxy::session::{LaunchMode, SessionConfig};
 use zygo_proxy::Url;
 use zygo_work::WorkItem;
 
@@ -144,7 +147,7 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
         }),
         plugins: PluginValue::new(Snapshot { plugins: vec![zygo], lines: vec![], details: vec![], output_style: None }),
         args: vec![],
-        passthrough: false,
+        mode: LaunchMode::Key,
         yolo: false,
         compact: None,
         cwd: fx.cwd.clone(),
@@ -385,33 +388,6 @@ fn non_utf8_session_dir_is_refused_not_rewritten() {
 }
 
 #[test]
-fn passthrough_drops_model_rows_and_adds_the_token_header() {
-    let fx = fx();
-    let mut c = ctx(&fx, "");
-    c.passthrough = true;
-    let cc = cc(&fx);
-    let spec = cc.build(&c).unwrap();
-    let mut s = settings(&fx);
-    let env = s.as_object_mut().unwrap().remove("env").unwrap();
-    assert_eq!(s, fixture("settings-passthrough.json", &c, &cc));
-    assert!(s.get("modelPicker").is_none());
-    assert_eq!(env, fixture("env-passthrough.json", &c, &cc));
-    assert_eq!(env_map(&spec.env), fixture("env-passthrough.json", &c, &cc));
-    assert_eq!(agents_of(&spec.args), fixture("agents-passthrough.json", &c, &cc));
-    for x in spec.lines.iter().chain(&spec.log).chain(&spec.args) {
-        assert!(!x.contains(&c.token), "{x}");
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(fx.sd.settings_json()).unwrap().permissions().mode() & 0o777, 0o600);
-    }
-    c.args = strings(&["--model", "claude-opus-5-5"]);
-    c.effective_role = None;
-    assert!(cc.build(&c).unwrap().log.is_empty());
-}
-
-#[test]
 fn agent_version_line_is_left_out_when_empty() {
     let fx = fx();
     let mut c = ctx(&fx, "");
@@ -465,11 +441,11 @@ fn bad_hooks(kind: &str) -> String {
 /// controls CSI and NEL, DEL, the line separator and the Arabic letter mark.
 const RAW: [char; 5] = ['\u{9b}', '\u{85}', '\u{7f}', '\u{2028}', '\u{61c}'];
 
-#[test] // FIX-21, §8.5: kills: the attribution keys written only outside passthrough, only for members or only with work units;
+#[test] // FIX-21, §8.5: kills: the attribution keys written only outside login mode, only for members or only with work units;
         // a user `--settings` file or inline value that replaces zygo's file, drops the guard hook or the user's hooks and
         // keys, or turns attribution back on (round 2 F1)
 fn settings_force_no_claude_attribution() {
-    for name in ["default", "passthrough", "member", "units off", "user file", "user inline", "member user file", "user file twice"] {
+    for name in ["default", "login", "member", "units off", "user file", "user inline", "member user file", "user file twice"] {
         let fx = fx();
         let user_file = fx.cwd.join("user-settings.json");
         std::fs::write(&user_file, USER_SETTINGS).unwrap();
@@ -477,7 +453,9 @@ fn settings_force_no_claude_attribution() {
             "member" | "member user file" => member_ctx(&fx, true),
             _ => {
                 let mut c = ctx(&fx, "");
-                c.passthrough = name == "passthrough";
+                if name == "login" {
+                    c.mode = LaunchMode::Login;
+                }
                 c.view.work_units = name != "units off";
                 c
             }
@@ -1302,7 +1280,7 @@ fn preflight_passes_clean_and_unrelated_files() {
     put(&user, r#"{"apiKeyHelper":"x"}"#);
     let mut c = ctx(&fx, "");
     assert_eq!(cc(&fx).preflight(&c), Ok(()));
-    c.passthrough = true;
+    c.mode = LaunchMode::Login;
     assert_eq!(cc(&fx).preflight(&c), pf(user.clone(), "apiKeyHelper"));
     for text in [r#"{"disableAllHooks":true}"#, "not json", r#"{"env":{"GH_TOKEN":"x"}}"#] {
         put(&user, text);
@@ -1319,45 +1297,6 @@ fn gh_token_reaches_the_child_env() {
     let c = ctx(&fx, "");
     let spec = cc(&fx).build(&c).unwrap();
     assert_eq!(child_env(&c.env, &c.cfg, c.agent.spec(), &spec.env).0.get("GH_TOKEN"), Some(OsStr::new("gh-n32")));
-}
-
-const PT_MODEL: &str = "--passthrough sends model names to the vendor; use a vendor model id";
-
-#[test]
-fn passthrough_refusals() {
-    let v = sample();
-    let fx = fx();
-    let refusal = |args: &[&str], passthrough: bool| {
-        let mut c = ctx(&fx, "");
-        c.args = strings(args);
-        c.passthrough = passthrough;
-        cc(&fx).refusal(&c)
-    };
-    for a in [
-        &["--model", "lead"][..],
-        &["--model=lead"],
-        &["--model", "lead[1m]"],
-        &["--fallback-model", "claude-sonnet-4-5,code"],
-        &["--agents", r#"{"x":{"description":"d","prompt":"p","model":"code"}}"#],
-        &["--model", "probe"],
-        &["--model", "triage"],
-    ] {
-        assert_eq!(refusal(a, true).as_deref(), Some(PT_MODEL), "{a:?}");
-    }
-    assert_eq!(refusal(&["--bare"], true).as_deref(), Some("--passthrough does not work with --bare: bare mode reads only API keys"));
-    for text in [
-        r#"{"apiKeyHelper":"x"}"#.to_string(),
-        format!(r#"{{"env":{{"ANTHROPIC_API_KEY":"{v}"}}}}"#),
-        format!(r#"{{"env":{{"ANTHROPIC_AUTH_TOKEN":"{v}"}}}}"#),
-    ] {
-        put(&fx.managed, &text);
-        assert_eq!(refusal(&[], true).as_deref(), Some("passthrough needs your claude.ai login; a managed setting replaces it"), "{text}");
-    }
-    std::fs::remove_file(&fx.managed).unwrap();
-    assert_eq!(refusal(&["--model", "claude-opus-5-5"], true), None);
-    assert_eq!(refusal(&["--model", "opus"], true), None);
-    assert_eq!(refusal(&["--model", "lead"], false), None);
-    assert_eq!(refusal(&["--bare"], false), None);
 }
 
 /// FIX-24 diff review round 3, finding 1: Claude Code 2.1.331's own rule for `CLAUDE_CODE_SIMPLE`
@@ -1380,23 +1319,25 @@ const SIMPLE_AS_KEY: &str = concat!(
 );
 
 /// FIX-24 diff review round 3, finding 4: bare mode from the environment that the agent gets is refused with
-/// passthrough and logged as degraded, as `--bare` is.
+/// login mode and logged as degraded, as `--bare` is.
 #[test]
-fn bare_mode_from_the_environment_is_refused_with_passthrough_and_logged() {
+fn bare_mode_from_the_environment_is_refused_in_login_mode_and_logged() {
     let fx = fx();
-    let run = |cfg: &str, value: Option<&str>, passthrough: bool| {
+    let run = |cfg: &str, value: Option<&str>, login: bool| {
         let mut c = ctx(&fx, cfg);
         if let Some(v) = value {
             c.env.0.push(("CLAUDE_CODE_SIMPLE".into(), v.into()));
         }
-        c.passthrough = passthrough;
+        if login {
+            c.mode = LaunchMode::Login;
+        }
         let refused = cc(&fx).refusal(&c);
-        c.passthrough = false;
+        c.mode = LaunchMode::Key;
         (refused, cc(&fx).build(&c).unwrap().log)
     };
     for v in ["1", " yes ", "TRUE", "on"] {
         let (refused, log) = run("", Some(v), true);
-        assert_eq!(refused.as_deref(), Some(PT_BARE_ENV), "{v:?}");
+        assert_eq!(refused.as_deref(), Some(LOGIN_BARE_ENV), "{v:?}");
         assert!(log.contains(&"degraded: CLAUDE_CODE_SIMPLE".to_string()), "{v:?}: {log:?}");
     }
     for v in [Some("0"), Some("false"), Some(""), None] {
@@ -1408,44 +1349,6 @@ fn bare_mode_from_the_environment_is_refused_with_passthrough_and_logged() {
     let (refused, log) = run(SIMPLE_AS_KEY, Some("1"), true);
     assert_eq!(refused, None);
     assert!(!log.iter().any(|l| l.contains("CLAUDE_CODE_SIMPLE")), "{log:?}");
-}
-
-const PT_BARE_ENV: &str = "--passthrough does not work with CLAUDE_CODE_SIMPLE: bare mode reads only API keys";
-
-#[cfg(unix)]
-#[test]
-fn passthrough_role_model_exits_2_through_the_launcher() {
-    let fx = fx();
-    script(&fx, "claude", "exit 0");
-    let o = launch_opts(&fx, &["--model", "lead"], true);
-    let err = stderr_of(&o);
-    let adapter = ClaudeCode::new("claude", fx.managed.clone(), fx.bin.join("zygo"));
-    assert_eq!(Launcher::run(&adapter, o).code, 2);
-    assert!(text_of(&err).lines().any(|l| l == format!("zygo: {PT_MODEL}")), "{}", text_of(&err));
-    assert_eq!(std::fs::read_dir(&fx.paths.sessions_dir).map_or(0, |d| d.count()), 0);
-}
-
-#[cfg(unix)]
-#[test]
-fn passthrough_alias_turns_the_role_off() {
-    for (passthrough, want_role, guarded) in [(true, "", false), (false, "lead", true)] {
-        let fx = fx();
-        let r = fx.root.display();
-        script(
-            &fx,
-            "claude",
-            &format!(
-                "[ \"$1\" = --version ] && exit 0\nprintf '%s' \"$ZYGO_MAIN_ROLE\" > \"{r}/role\"; /bin/cp \"$ZYGO_SESSION_DIR/settings.json\" \"{r}/settings.json\""
-            ),
-        );
-        let o = launch_opts(&fx, &["--model", "opus"], passthrough);
-        let err = stderr_of(&o);
-        assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
-        assert_eq!(std::fs::read_to_string(fx.root.join("role")).unwrap(), want_role);
-        let s: Value = serde_json::from_slice(&std::fs::read(fx.root.join("settings.json")).unwrap()).unwrap();
-        let rg = hook_commands(&s, "PreToolUse").iter().any(|(_, c)| c.ends_with("hook role-guard"));
-        assert_eq!(rg, guarded, "passthrough {passthrough}");
-    }
 }
 
 #[cfg(unix)]
@@ -1565,7 +1468,7 @@ fn repo_root_settings_stop_the_launch() {
 
 #[cfg(unix)]
 #[test]
-// FIX-26 (D9), §8.4 Preflight, §12.3: kills: a found settings file or the managed file opened with a blocking open, so a FIFO with no writer at <cwd>/.claude/settings.json or at the managed path makes the launch, the preflight or the passthrough refusal wait for ever
+// FIX-26 (D9), §8.4 Preflight, §12.3: kills: a found settings file or the managed file opened with a blocking open, so a FIFO with no writer at <cwd>/.claude/settings.json or at the managed path makes the launch, the preflight or the login-mode refusal wait for ever
 #[ignore = "timing: 20 s test bound on a launch that runs the claude script"]
 fn preflight_skips_a_found_fifo_with_no_hang() {
     let fx = Arc::new(fx());
@@ -1581,9 +1484,9 @@ fn preflight_skips_a_found_fifo_with_no_hang() {
     });
     assert_eq!(code, 0, "{err}");
     let f = Arc::clone(&fx);
-    let (preflight, refusal) = no_hang("preflight and passthrough refusal", move || {
+    let (preflight, refusal) = no_hang("preflight and login-mode refusal", move || {
         let mut c = ctx(&f, "");
-        c.passthrough = true;
+        c.mode = LaunchMode::Login;
         let a = cc(&f);
         (a.preflight(&c), a.refusal(&c))
     });
@@ -1640,11 +1543,11 @@ fn preflight_does_not_open_a_found_fifo_link_or_device() {
         }
     }
     let (f, s) = (Arc::clone(&fx), slave.clone());
-    let (preflight, refusal) = no_hang("preflight and passthrough refusal", move || {
+    let (preflight, refusal) = no_hang("preflight and login-mode refusal", move || {
         let a = ClaudeCode::new("claude", PathBuf::from(s), f.root.join("bin").join("zygo"));
         let mut c = ctx(&f, "");
         let preflight = a.preflight(&c);
-        c.passthrough = true;
+        c.mode = LaunchMode::Login;
         (preflight, a.refusal(&c))
     });
     assert_eq!((preflight, refusal), (Ok(()), None));
@@ -1833,17 +1736,19 @@ fn non_member_settings_hold_no_workspace_hook() {
 
 #[test] // T§17 check 1, T§6.3 item 1: every launch that is not a member; review focus 72
 fn subagent_start_plain_launch_is_one_session_start_entry() {
-    for (units, passthrough) in [(true, false), (false, false), (true, true), (false, true)] {
+    for (units, login) in [(true, false), (false, false), (true, true), (false, true)] {
         let fx = fx();
         let cc = cc(&fx);
         let mut c = ctx(&fx, "");
         c.view.work_units = units;
-        c.passthrough = passthrough;
+        if login {
+            c.mode = LaunchMode::Login;
+        }
         assert!(c.view.workspace.is_none());
         cc.build(&c).unwrap();
         let s = settings(&fx);
         let cmd = format!("{} hook session-start", shell_quote(&cc.zygo));
-        assert_eq!(s["hooks"]["SubagentStart"], json!([{"hooks": [{"type": "command", "command": cmd}]}]), "units {units} passthrough {passthrough}");
+        assert_eq!(s["hooks"]["SubagentStart"], json!([{"hooks": [{"type": "command", "command": cmd}]}]), "units {units} login {login}");
     }
 }
 
@@ -2269,13 +2174,324 @@ fn picker_behaves_as_the_model_part_of_a_pinned_role() {
     assert!(by("code").get("behavesAs").is_none());
 }
 
-#[test]
-fn passthrough_refuses_a_pinned_role_name() {
-    let fx = fx();
-    for v in ["lead@claude", "lead@claude[1m]", "probe@anthropic"] {
-        let mut c = ctx(&fx, "");
-        c.args = strings(&["--model", v]);
-        c.passthrough = true;
-        assert_eq!(cc(&fx).refusal(&c).as_deref(), Some(PT_MODEL), "{v}");
+// AP-8, auth providers design A§5.4 (A-D23, A-D24): the launch mode from the config.
+
+/// A key resolver that holds a key for each `env:` name in the list and for no keychain name.
+struct Keys(&'static [&'static str]);
+
+impl KeyResolver for Keys {
+    fn resolve(&self, r: &KeyRef) -> Option<Secret> {
+        match r {
+            KeyRef::Env(n) if self.0.contains(&n.as_str()) => Some(Secret::new("k")),
+            _ => None,
+        }
     }
+}
+
+/// `decide` on the built-in layer and `user` as the user config, with the profile `profile`.
+fn mode_of(user: &str, profile: Option<&str>, agent: &str, keys: &'static [&'static str], flag: Option<&str>) -> Result<LaunchMode, PinRefused> {
+    let fx = fx();
+    std::fs::write(&fx.paths.config_file, user).unwrap();
+    let cfg = load_with_builtin(&LoadContext { paths: fx.paths.clone(), repo: None, team: None }, builtin()).unwrap();
+    let p = profile.map(|n| zygo_config::profile::select(&cfg, Some(n)).expect("the profile exists"));
+    let cfg = match &p {
+        Some(p) => cfg.apply_profile(&p.name).unwrap(),
+        None => cfg,
+    };
+    decide(&cfg, p.as_ref(), agent.parse().unwrap(), &Keys(keys), flag)
+}
+
+const ANTHROPIC: &[&str] = &["ANTHROPIC_API_KEY"];
+
+#[test]
+fn launch_mode_a_role_pinned_to_claude_gives_login_mode() {
+    let pinned = "[role.read]\nmodel = \"claude-haiku-5-5@claude\"\n";
+    assert_eq!(mode_of(pinned, None, "claude-code", ANTHROPIC, None), Ok(LaunchMode::Login));
+    // A custom role, a profile override and the model flag each carry a pin too.
+    let custom = "[profile.p]\nroles = { probe = { model = \"claude-haiku-5-5@claude\", description = \"d\", prompt = \"p\" } }\n";
+    assert_eq!(mode_of(custom, Some("p"), "claude-code", ANTHROPIC, None), Ok(LaunchMode::Login));
+    let over = "[profile.p]\noverrides = { code = \"claude-sonnet-5-5@claude\" }\n";
+    assert_eq!(mode_of(over, Some("p"), "claude-code", ANTHROPIC, None), Ok(LaunchMode::Login));
+    assert_eq!(mode_of("", None, "claude-code", ANTHROPIC, Some("lead@claude")), Ok(LaunchMode::Login));
+    assert_eq!(mode_of("", None, "claude-code", ANTHROPIC, Some("claude-opus-5-5@claude")), Ok(LaunchMode::Login));
+    // A role that the profile turns off does not count, nor does a pin on a disabled provider.
+    let off = format!("{pinned}[profile.p]\ndisabled = [\"read\"]\n");
+    assert_eq!(mode_of(&off, Some("p"), "claude-code", ANTHROPIC, None), Ok(LaunchMode::Key));
+    let disabled = format!("{pinned}[provider.claude]\nenabled = false\n");
+    assert_eq!(mode_of(&disabled, None, "claude-code", ANTHROPIC, None), Ok(LaunchMode::Key));
+}
+
+#[test]
+fn launch_mode_an_unpinned_claude_role_with_an_anthropic_key_gives_key_mode() {
+    assert_eq!(mode_of("", None, "claude-code", ANTHROPIC, None), Ok(LaunchMode::Key));
+    assert_eq!(mode_of("", None, "claude-code", ANTHROPIC, Some("lead")), Ok(LaunchMode::Key));
+    // Pins to the key provider, and malformed or unknown pins, do not give login mode.
+    for flag in ["lead@anthropic", "lead@", "@claude", "lead@nobody", "nothing@claude", "lead@claude@x"] {
+        assert_eq!(mode_of("", None, "claude-code", ANTHROPIC, Some(flag)), Ok(LaunchMode::Key), "{flag}");
+    }
+}
+
+#[test]
+fn launch_mode_an_unpinned_claude_role_with_no_anthropic_key_gives_login_mode() {
+    assert_eq!(mode_of("", None, "claude-code", &[], None), Ok(LaunchMode::Login));
+    // Every role on a GPT model: no `claude` route at all.
+    let gpt = ["lead", "design", "plan", "triage", "review", "code", "read"].map(|r| format!("[role.{r}]\nmodel = \"gpt-6.2-astra\"\n")).concat();
+    assert_eq!(mode_of(&gpt, None, "claude-code", &["OPENAI_API_KEY"], None), Ok(LaunchMode::Key));
+    assert_eq!(mode_of(&gpt, None, "claude-code", &[], None), Ok(LaunchMode::Key));
+    // The model flag alone can name a model whose first usable route is `claude`.
+    assert_eq!(mode_of(&gpt, None, "claude-code", &[], Some("claude-opus-5-5")), Ok(LaunchMode::Login));
+}
+
+#[test]
+fn launch_mode_one_role_on_claude_and_one_on_an_api_key_provider_gives_login_mode() {
+    let mixed = "[role.lead]\nmodel = \"claude-opus-5-5@claude\"\n[role.code]\nmodel = \"claude-sonnet-5-5@anthropic\"\n";
+    assert_eq!(mode_of(mixed, None, "claude-code", ANTHROPIC, None), Ok(LaunchMode::Login));
+}
+
+/// The key-mode fixture value `v` as login mode writes it: no `apiKeyHelper`, no `DISABLE_LOGIN_COMMAND` or
+/// `DISABLE_LOGOUT_COMMAND`, and the token header last in the custom headers.
+fn as_login(mut v: Value) -> Value {
+    let o = v.as_object_mut().unwrap();
+    for k in ["apiKeyHelper", "DISABLE_LOGIN_COMMAND", "DISABLE_LOGOUT_COMMAND"] {
+        o.remove(k);
+    }
+    if let Some(Value::String(h)) = o.get_mut("ANTHROPIC_CUSTOM_HEADERS") {
+        h.push_str("\nX-Zygo-Token: @TOKEN@");
+    }
+    v
+}
+
+#[test]
+fn launch_mode_login_writes_the_model_rows_and_the_token_header_and_no_key_helper() {
+    let fx = fx();
+    let mut c = ctx(&fx, "");
+    c.mode = LaunchMode::Login;
+    let cc = cc(&fx);
+    let spec = cc.build(&c).unwrap();
+    let mut s = settings(&fx);
+    let env = s.as_object_mut().unwrap().remove("env").unwrap();
+    let token = |v: Value| serde_json::from_str::<Value>(&v.to_string().replace("@TOKEN@", &escaped(&c.token))).unwrap();
+    assert_eq!(s, as_login(fixture("settings.json", &c, &cc)));
+    assert_eq!(env, token(as_login(fixture("env.json", &c, &cc))));
+    assert_eq!(env_map(&spec.env), token(as_login(fixture("env.json", &c, &cc))));
+    assert_eq!(s["model"], "lead");
+    assert_eq!(s["availableModels"], json!(["code", "design", "lead", "read", "probe"]));
+    assert_eq!(s["modelPicker"]["options"].as_array().unwrap().len(), 5);
+    for k in
+        ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_GATEWAY_HINT_HEADERS", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"]
+    {
+        assert!(env.get(k).is_some(), "{k}");
+    }
+    for k in ["apiKeyHelper", "DISABLE_LOGIN_COMMAND", "DISABLE_LOGOUT_COMMAND"] {
+        assert!(s.get(k).is_none() && env.get(k).is_none(), "{k}");
+    }
+    let agents = agents_of(&spec.args);
+    assert_eq!(agents, fixture("agents.json", &c, &cc));
+    assert_eq!(agents["zygo-code"]["model"], "code");
+    for x in spec.lines.iter().chain(&spec.log).chain(&spec.args) {
+        assert!(!x.contains(&c.token), "{x}");
+    }
+}
+
+#[test]
+fn launch_mode_key_writes_what_the_normal_launch_writes() {
+    let fx = fx();
+    let c = ctx(&fx, "");
+    assert_eq!(c.mode, LaunchMode::Key);
+    let cc = cc(&fx);
+    let spec = cc.build(&c).unwrap();
+    let mut s = settings(&fx);
+    let env = s.as_object_mut().unwrap().remove("env").unwrap();
+    assert_eq!(s, fixture("settings.json", &c, &cc));
+    assert_eq!(env, fixture("env.json", &c, &cc));
+    assert_eq!(agents_of(&spec.args), fixture("agents.json", &c, &cc));
+    assert!(!env["ANTHROPIC_CUSTOM_HEADERS"].as_str().unwrap().contains("X-Zygo-Token"));
+}
+
+/// A stub `claude` that copies the settings file and the main role, and the launch options with `env` added.
+#[cfg(unix)]
+fn mode_launch(fx: &Fx, args: &[&str], env: &[(&str, &str)]) -> LaunchOpts {
+    let r = fx.root.display();
+    script(
+        fx,
+        "claude",
+        &format!(
+            "[ \"$1\" = --version ] && exit 0\nprintf '%s' \"$ZYGO_MAIN_ROLE\" > \"{r}/role\"; /bin/cp \"$ZYGO_SESSION_DIR/settings.json\" \"{r}/settings.json\""
+        ),
+    );
+    let mut o = launch_opts(fx, args, false);
+    o.env.0.extend(env.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))));
+    o
+}
+
+#[cfg(unix)]
+fn copied_settings(fx: &Fx) -> Value {
+    serde_json::from_slice(&std::fs::read(fx.root.join("settings.json")).unwrap()).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_mode_the_launcher_writes_the_mode_that_the_config_gives() {
+    let key = ["n32", "key"].join("-");
+    for (env, login) in [(vec![("ANTHROPIC_API_KEY", key.as_str())], false), (vec![], true)] {
+        let fx = fx();
+        let o = mode_launch(&fx, &[], &env);
+        let err = stderr_of(&o);
+        assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
+        let s = copied_settings(&fx);
+        assert_eq!(s.get("apiKeyHelper").is_none(), login, "{s}");
+        assert_eq!(s["env"].get("DISABLE_LOGIN_COMMAND").is_none(), login);
+        assert_eq!(s["env"]["ANTHROPIC_CUSTOM_HEADERS"].as_str().unwrap().contains("X-Zygo-Token: "), login);
+        assert_eq!(s["env"]["ANTHROPIC_MODEL"], "lead");
+        assert_eq!(s["model"], "lead");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_mode_passthrough_still_forces_login_mode() {
+    let fx = fx();
+    let key = ["n32", "key"].join("-");
+    let mut o = mode_launch(&fx, &[], &[("ANTHROPIC_API_KEY", &key)]);
+    o.passthrough = true;
+    let err = stderr_of(&o);
+    assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
+    let s = copied_settings(&fx);
+    assert!(s.get("apiKeyHelper").is_none(), "{s}");
+    assert!(s["env"]["ANTHROPIC_CUSTOM_HEADERS"].as_str().unwrap().contains("X-Zygo-Token: "));
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_mode_the_profile_applies_in_login_mode() {
+    let fx = fx();
+    let key = ["n32", "key"].join("-");
+    std::fs::write(
+        &fx.paths.config_file,
+        "[profile.p]\noverrides = { lead = \"claude-opus-5-5@claude\" }\ndisabled = [\"plan\"]\nprompt = \"P-profile\"\n",
+    )
+    .unwrap();
+    let mut o = mode_launch(&fx, &[], &[("ANTHROPIC_API_KEY", &key)]);
+    o.profile = Some("p".into());
+    let err = stderr_of(&o);
+    assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
+    assert!(!text_of(&err).contains("does not apply"), "{}", text_of(&err));
+    let s = copied_settings(&fx);
+    // Login mode: the profile's pin of `lead` gives it.
+    assert!(s.get("apiKeyHelper").is_none(), "{s}");
+    // The profile applies: `plan` is off.
+    let models: Vec<&str> = s["availableModels"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert!(!models.contains(&"plan") && models.contains(&"lead"), "{models:?}");
+    // Without the profile the same launch is in key mode.
+    assert!(launch_without_the_profile(&key).get("apiKeyHelper").is_some());
+}
+
+#[cfg(unix)]
+fn launch_without_the_profile(key: &str) -> Value {
+    let fx = fx();
+    std::fs::write(&fx.paths.config_file, "[profile.p]\noverrides = { lead = \"claude-opus-5-5@claude\" }\n").unwrap();
+    let o = mode_launch(&fx, &[], &[("ANTHROPIC_API_KEY", key)]);
+    let err = stderr_of(&o);
+    assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
+    copied_settings(&fx)
+}
+
+const LOGIN_BARE: &str = "login mode does not work with --bare: bare mode reads only API keys";
+const LOGIN_BARE_ENV: &str = "login mode does not work with CLAUDE_CODE_SIMPLE: bare mode reads only API keys";
+const LOGIN_MANAGED: &str = "login mode needs your claude.ai login; a managed setting replaces it";
+
+#[test]
+fn launch_mode_login_refuses_bare_simple_and_a_managed_key() {
+    let v = sample();
+    let fx = fx();
+    let refusal = |args: &[&str], env: Option<&str>, mode: LaunchMode| {
+        let mut c = ctx(&fx, "");
+        c.args = strings(args);
+        c.mode = mode;
+        if let Some(v) = env {
+            c.env.0.push(("CLAUDE_CODE_SIMPLE".into(), v.into()));
+        }
+        cc(&fx).refusal(&c)
+    };
+    assert_eq!(refusal(&["--bare"], None, LaunchMode::Login).as_deref(), Some(LOGIN_BARE));
+    assert_eq!(refusal(&[], Some("1"), LaunchMode::Login).as_deref(), Some(LOGIN_BARE_ENV));
+    for text in [
+        r#"{"apiKeyHelper":"x"}"#.to_string(),
+        format!(r#"{{"env":{{"ANTHROPIC_API_KEY":"{v}"}}}}"#),
+        format!(r#"{{"env":{{"ANTHROPIC_AUTH_TOKEN":"{v}"}}}}"#),
+        format!(r#"{{"ANTHROPIC_API_KEY":"{v}"}}"#),
+    ] {
+        put(&fx.managed, &text);
+        assert_eq!(refusal(&[], None, LaunchMode::Login).as_deref(), Some(LOGIN_MANAGED), "{text}");
+        assert_eq!(refusal(&[], None, LaunchMode::Key), None, "{text}");
+    }
+    std::fs::remove_file(&fx.managed).unwrap();
+    assert_eq!(refusal(&["--bare"], None, LaunchMode::Key), None);
+    assert_eq!(refusal(&[], Some("1"), LaunchMode::Key), None);
+    assert_eq!(refusal(&[], None, LaunchMode::Login), None);
+    // A user `apiKeyHelper` stops a login-mode launch at preflight, as it stopped passthrough.
+    let user = fx.home.join(".claude/settings.json");
+    put(&user, r#"{"apiKeyHelper":"x"}"#);
+    let mut c = ctx(&fx, "");
+    assert_eq!(cc(&fx).preflight(&c), Ok(()));
+    c.mode = LaunchMode::Login;
+    assert_eq!(cc(&fx).preflight(&c), pf(user, "apiKeyHelper"));
+}
+
+#[test]
+fn launch_mode_a_role_name_in_the_model_flag_is_not_refused_in_login_mode() {
+    let fx = fx();
+    for a in [
+        &["--model", "lead"][..],
+        &["--model=lead"],
+        &["--model", "lead[1m]"],
+        &["--model", "lead@claude"],
+        &["--fallback-model", "claude-sonnet-4-5,code"],
+        &["--agents", r#"{"x":{"description":"d","prompt":"p","model":"code"}}"#],
+        &["--model", "probe"],
+        &["--model", "triage"],
+    ] {
+        let mut c = ctx(&fx, "");
+        c.args = strings(a);
+        c.mode = LaunchMode::Login;
+        assert_eq!(cc(&fx).refusal(&c), None, "{a:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_mode_a_role_name_in_the_model_flag_starts_a_login_mode_launch() {
+    for (args, role) in [(&["--model", "lead"][..], "lead"), (&["--model", "opus"], "lead"), (&["--model", "code@claude"], "code")] {
+        let fx = fx();
+        let o = mode_launch(&fx, args, &[]);
+        let err = stderr_of(&o);
+        assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{args:?}: {}", text_of(&err));
+        let s = copied_settings(&fx);
+        assert!(s.get("apiKeyHelper").is_none(), "{args:?}");
+        // The role resolves, so its role guard is on as in key mode.
+        let rg = hook_commands(&s, "PreToolUse").iter().any(|(_, c)| c.ends_with("hook role-guard"));
+        assert_eq!(rg, role == "lead", "{args:?}");
+        assert_eq!(std::fs::read_to_string(fx.root.join("role")).unwrap(), role, "{args:?}");
+    }
+}
+
+/// Serve mode: the team server holds the provider keys and checks them at stage 5, so no local key decides the mode;
+/// with an empty launch environment an unpinned Claude role stays in key mode. Local mode reads the launch
+/// environment.
+#[test]
+fn launch_mode_serve_mode_takes_the_keys_as_the_server_holds_them() {
+    let fx = fx();
+    let cfg = load_with_builtin(&LoadContext { paths: fx.paths.clone(), repo: None, team: None }, builtin()).unwrap();
+    let agent: Agent = "claude-code".parse().unwrap();
+    let mode = |serve: bool, env: Env| decide(&cfg, None, agent, &*launch_keys(env, fx.paths.clone(), serve), None);
+    assert_eq!(mode(true, Env::default()), Ok(LaunchMode::Key));
+    assert_eq!(mode(false, Env::default()), Ok(LaunchMode::Login));
+    let key = Env(vec![("ANTHROPIC_API_KEY".into(), ["n32", "key"].join("-").into())]);
+    assert_eq!(mode(false, key), Ok(LaunchMode::Key));
+    // A blank value counts as absent, as the proxy reads it.
+    assert_eq!(mode(false, Env(vec![("ANTHROPIC_API_KEY".into(), " ".into())])), Ok(LaunchMode::Login));
+    // A pin to `claude` still gives login mode in serve mode; the server refuses that session.
+    std::fs::write(&fx.paths.config_file, "[role.lead]\nmodel = \"claude-opus-5-5@claude\"\n").unwrap();
+    let pinned = load_with_builtin(&LoadContext { paths: fx.paths.clone(), repo: None, team: None }, builtin()).unwrap();
+    assert_eq!(decide(&pinned, None, agent, &*launch_keys(Env::default(), fx.paths.clone(), true), None), Ok(LaunchMode::Login));
 }
