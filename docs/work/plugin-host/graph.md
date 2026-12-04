@@ -64,7 +64,7 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 | PH-10 | Verb, doctor check and config check seams: `zygo <verb>` runs a plugin verb, `zygo doctor` and `zygo config check` run plugin checks (5 🥟) | PH-7 | DONE | implementation | bf0ee604; acceptance pass |
 | PH-11 | Hook seam: `zygo hook <name>` runs plugin hooks; the client wiring lists them; a fault exits 0 (8 🥟) | PH-7 | DONE | judgment | d8b6a794; acceptance pass |
 | PH-12 | HUD segment and session-text sentence seams; the `plugin <name> off: faults` line (5 🥟) | PH-7 | DONE | implementation | 31af92e6; acceptance pass |
-| PH-13 | Shaping filter seam: plugin filters in the shaping pipeline (3 🥟) | PH-12 | IN-PROGRESS | implementation | wt .worktrees/plugin-host/PH-13; attempts=0 |
+| PH-13 | Shaping filter seam: plugin filters in the shaping pipeline (3 🥟) | PH-12 | DONE | implementation | 69c2f574; acceptance pass |
 | PH-14 | Guard and metric seams: plugin guards in the `PreToolUse` chain, a fault allows; plugin metrics in `zygo usage --modules` (5 🥟) | PH-7, PH-8 | DONE | judgment | 675714d6; acceptance pass |
 | PH-15 | Proxy stage seam after `redaction`; the plugin set on each request row; `zygo serve` runs the team's stages only (8 🥟) | PH-7 | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-15; attempts=0 |
 | PH-16 | `zygo-compact` moves out of the binary, with the publish path it needs: `plugins/`, the plugin build, the CI units, the local test marketplace of the default set, the no-change script (13 🥟) | PH-9, PH-10 | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-16; attempts=0 |
