@@ -66,7 +66,7 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 | PH-12 | HUD segment and session-text sentence seams; the `plugin <name> off: faults` line (5 🥟) | PH-7 | IN-PROGRESS | implementation | wt .worktrees/plugin-host/PH-12; attempts=0 |
 | PH-13 | Shaping filter seam: plugin filters in the shaping pipeline (3 🥟) | PH-12 | TODO | implementation | — |
 | PH-14 | Guard and metric seams: plugin guards in the `PreToolUse` chain, a fault allows; plugin metrics in `zygo usage --modules` (5 🥟) | PH-7, PH-8 | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-14; attempts=0 |
-| PH-15 | Proxy stage seam after `redaction`; the plugin set on each request row; `zygo serve` runs the team's stages only (8 🥟) | PH-7 | TODO | judgment | — |
+| PH-15 | Proxy stage seam after `redaction`; the plugin set on each request row; `zygo serve` runs the team's stages only (8 🥟) | PH-7 | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-15; attempts=0 |
 | PH-16 | `zygo-compact` moves out of the binary, with the publish path it needs: `plugins/`, the plugin build, the CI units, the local test marketplace of the default set, the no-change script (13 🥟) | PH-9, PH-10 | TODO | judgment | — |
 | PH-17 | Release steps: the release builds each `.wasm`, opens the `act101` change, and the pin writes each plugin digest to the pre-approved list (5 🥟) | PH-16 | TODO | implementation | — |
 | PH-18 | `zygo-hud` moves out of the binary: the line 1 segments of `statusline` (8 🥟; D31) | PH-16, PH-12 | TODO | judgment | — |
