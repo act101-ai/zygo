@@ -1054,12 +1054,22 @@ fn check_listed_registry_holds_the_fm_6_14_rows() {
     }
 }
 
+/// PH§6.1: the grades of `A-17.1` follow the client rule of the plugin tool `compact`.
+#[test]
+fn check_listed_grades_follow_the_plugin_tool_rule() {
+    let (reg, grades) = listed_inputs();
+    let listings = plugin_tool_listings();
+    assert_eq!(listings.len(), Agent::COUNT);
+    let faults = listed_faults(&reg, &grades, &listings);
+    assert!(faults.is_empty(), "{}", shown(&faults));
+}
+
 /// Item 31: a planted `met` for `A-17.1` in a copy of `opencode.toml` fails and names the tool and the client.
 #[test]
 fn check_listed_planted_met_for_a_tool_the_client_does_not_get_fails() {
     let (reg, _) = listed_inputs();
     let grades = planted_grades("opencode.toml", "criterion = \"A-17.1\"\nstatus = \"not-met\"", "criterion = \"A-17.1\"\nstatus = \"met\"");
-    let faults = listed_faults(&reg, &grades, &tool_listings());
+    let faults = listed_faults(&reg, &grades, &[tool_listings(), plugin_tool_listings()].concat());
     assert_eq!(faults.len(), 1, "{}", shown(&faults));
     assert_eq!(faults[0].item, 11);
     for want in ["`compact`", "`opencode`", "A-17.1"] {

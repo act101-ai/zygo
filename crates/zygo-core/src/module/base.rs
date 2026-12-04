@@ -47,6 +47,9 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         verb("plugins"),
         verb("marketplace"),
         verb("profile"),
+        // The toggle verb of the plugin `zygo-compact` (PH-16): it writes the `[features]` key `compact_tool` of the
+        // user config, which is core state (D21).
+        verb("compact-tool"),
         verb("decision"),
     ],
     segments: &[],

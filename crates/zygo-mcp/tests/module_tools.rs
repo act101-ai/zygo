@@ -30,6 +30,11 @@ fn hostgate_feature_covers_each_toggle_key() {
             assert_eq!(feature(&Features::default(), k.key), Some(k.default), "{module}");
         }
     }
+    // PH-16: the key `compact_tool` stays a `[features]` key of the plugin `zygo-compact`.
+    for k in zygo_core::module::PLUGIN_TOGGLES {
+        keys += 1;
+        assert_eq!(feature(&Features::default(), k.key), Some(k.default), "{}", k.key);
+    }
     assert_eq!(keys, 5);
 }
 
@@ -44,7 +49,8 @@ fn hostgate_tools_equal_the_goldens() {
             let ctx = McpCtx { agent, features: session.features.clone(), session_dir: session.session_dir.clone() };
             let mut got = zygo_mcp::tools::with_host(&ctx, |h| h.listed_names(Contribution::Tool));
             got.sort_by_key(|n| order::TOOLS.iter().position(|t| t == n).unwrap_or_else(|| panic!("{n} is not in order::TOOLS")));
-            let want = golden_names(agent, kind);
+            // PH-16: the golden lists the plugin tool `compact` too; the gate of the host lists the module tools.
+            let want: Vec<String> = golden_names(agent, kind).into_iter().filter(|n| n != "compact").collect();
             if got != want {
                 diffs.push(format!("{agent} {kind}: gate {got:?}, golden {want:?}"));
             }

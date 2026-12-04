@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# `testing`: the default set of first-party plugins, built from `plugins/` (`scripts/build-plugins.sh`), as a local
+# test marketplace and as an installed set, for the tests of the crates that need it (plugin host design PH§6.13).
+test-support = []
+
 [dependencies]
 zygo-core.workspace = true
 zygo-plugin-host.workspace = true

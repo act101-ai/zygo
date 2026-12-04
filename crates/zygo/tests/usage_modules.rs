@@ -195,7 +195,7 @@ struct Want<'a> {
 /// The expected text of `zygo usage --modules` (plan §2a template).
 fn expected(w: &Want) -> String {
     let mut t = format!(
-        "scope: {}\nbase:\n  context in each request (estimate): {} tokens\nresults:\n  result_view: {}\n  result_search: 0 calls\n  result_tree: 0 calls\n  context in each request (estimate): {} tokens\n  tokens kept out of context (estimate): {}\n  estimated spend avoided: {}\nwork_units:\n  work_begin: 0 calls\n  work_verdict: 0 calls\n  context in each request (estimate): {} tokens\n  work units: {}\n  guard events: {}\ncompact_tool:\n  compact: {}\n  context in each request (estimate): {} tokens\nworkspace_tool:\n  workspace_down: 0 calls\n  context in each request (estimate): {} tokens\nmail:\n  mail_send: 0 calls\n  mail_read: 0 calls\n  mail_list: 0 calls\n  context in each request (estimate): {} tokens\nplan:\n  plan_status: 0 calls\n  context in each request (estimate): {} tokens",
+        "scope: {}\nbase:\n  context in each request (estimate): {} tokens\nresults:\n  result_view: {}\n  result_search: 0 calls\n  result_tree: 0 calls\n  context in each request (estimate): {} tokens\n  tokens kept out of context (estimate): {}\n  estimated spend avoided: {}\nwork_units:\n  work_begin: 0 calls\n  work_verdict: 0 calls\n  context in each request (estimate): {} tokens\n  work units: {}\n  guard events: {}\nworkspace_tool:\n  workspace_down: 0 calls\n  context in each request (estimate): {} tokens\nmail:\n  mail_send: 0 calls\n  mail_read: 0 calls\n  mail_list: 0 calls\n  context in each request (estimate): {} tokens\nplan:\n  plan_status: 0 calls\n  context in each request (estimate): {} tokens\ncompact_tool:\n  compact: {}",
         w.scope,
         k("base"),
         w.rv,
@@ -205,11 +205,10 @@ fn expected(w: &Want) -> String {
         k("work_units"),
         w.units,
         w.guards,
-        w.cp,
-        k("compact_tool"),
         k("workspace_tool"),
         k("mail"),
         k("plan"),
+        w.cp,
     );
     if w.other > 0 {
         t += &format!("\nother:\n  {} calls of names that this zygo does not know", w.other);
@@ -223,7 +222,8 @@ fn usage_modules_text_on_a_stored_fixture() {
     let p = paths(d.path());
     seed(&p);
     seed_calls(&p);
-    for id in ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "plan"] {
+    // PH-16: `compact_tool` is no module; its block holds the call line of the plugin tool `compact` and no context line.
+    for id in ["base", "results", "work_units", "workspace_tool", "mail", "plan"] {
         assert!(k(id) > 0, "{id}: the context line is present");
     }
     let rv = "3 calls, 1 failed, median 30 ms, max 50 ms";
@@ -387,12 +387,12 @@ fn usage_modules_render_no_context_line_when_zero() {
     }
     assert_eq!(
         blocks.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(),
-        ["base:", "results:", "work_units:", "compact_tool:", "workspace_tool:", "mail:", "plan:"],
+        ["base:", "results:", "work_units:", "workspace_tool:", "mail:", "plan:", "compact_tool:"],
         "{out}"
     );
     for (head, body) in &blocks {
         let has = body.iter().any(|l| l.starts_with("context in each request"));
-        if head == "results:" {
+        if head == "results:" || head == "compact_tool:" {
             assert!(!has, "{out}");
         } else {
             assert!(body.contains(&"context in each request (estimate): 9 tokens"), "{head}: {out}");
@@ -473,7 +473,7 @@ fn usage_modules_counts_a_call_through_serve_recorded() {
     serve_recorded("claude-code".parse::<Agent>().unwrap(), &tools, input.as_bytes(), &mut out, &calls).unwrap();
     drop(calls);
     let text = run(&p, &["--modules", "--session", "S-rec"], None).unwrap();
-    assert!(text.contains("\ncompact_tool:\n  compact: 1 calls, 0 failed, median 0 ms, max 0 ms\n"), "{text}");
+    assert!(text.ends_with("\ncompact_tool:\n  compact: 1 calls, 0 failed, median 0 ms, max 0 ms"), "{text}");
 }
 
 /// Every file named `usage.db` under `dir`.

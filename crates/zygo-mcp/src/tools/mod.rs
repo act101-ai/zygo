@@ -1,4 +1,3 @@
-pub mod compact;
 pub mod mail;
 pub mod plan;
 pub mod plugin;
@@ -146,7 +145,7 @@ fn toggle_on(ctx: &McpCtx, module: Module) -> bool {
 pub struct ToolGroup {
     /// The tool names of the row, in `tools/list` order.
     pub names: &'static [&'static str],
-    /// The tools of the session, with the own checks of the feature (no gate of a module toggle for `compact`).
+    /// The tools of the session, with the own checks of the feature.
     pub make: fn(&McpCtx) -> Vec<Box<dyn Tool>>,
     /// The definitions with no session: one for each name, in the order of `names`, for the member kind `direct`.
     /// `defs` gives each name of the row for each member kind; `make` (the session gate) decides which tools a member
@@ -157,7 +156,6 @@ pub struct ToolGroup {
 /// The tool behavior table (FM§6.2, HC§6.1), in `order::TOOLS` order. `build_with` reads it through `build_from`.
 /// The `plan_status` row (SL-12) is of the module `plan` (FM§6.1, FM-26) and takes the gated arm of `build_from` (D64 a).
 pub const TOOLS: &[ToolGroup] = &[
-    ToolGroup { names: &["compact"], make: compact::tools, defs: compact::defs },
     ToolGroup { names: &["result_view", "result_search", "result_tree"], make: results::tools, defs: results::defs },
     ToolGroup { names: &["work_begin", "work_verdict"], make: work::tools, defs: work::defs },
     ToolGroup { names: &["plan_status"], make: plan::tools, defs: plan::defs },

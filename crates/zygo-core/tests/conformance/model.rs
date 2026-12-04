@@ -1546,6 +1546,18 @@ pub fn tool_listings() -> Vec<Listing> {
         .collect()
 }
 
+/// The listings of the plugin tool `compact` (plugin `zygo-compact`, plugin host design PH§6.1), one for each client
+/// of `Agent::ALL`: zygo lists it to a client whose descriptor has `lists_compact_tool` (criterion `A-17.1`).
+pub fn plugin_tool_listings() -> Vec<Listing> {
+    Agent::ALL
+        .iter()
+        .map(|a| {
+            let spec = a.spec();
+            Listing { tool: zygo_core::module::tools::COMPACT, listed: "A-17.1", client: spec.id.into(), accepted: spec.lists_compact_tool }
+        })
+        .collect()
+}
+
 /// The text of a grade status in a grade file.
 fn status_word(s: Status) -> &'static str {
     match s {

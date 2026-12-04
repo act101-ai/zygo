@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use zygo_core::client::SessionText;
 use zygo_core::hook::{error_line, HookInput, HookOutput, HookReply};
-use zygo_core::module::{Module, Toggle};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
@@ -101,8 +100,7 @@ pub fn mechanics_with_overrides(dir: &SessionDir, v: &SessionView) -> String {
 fn with_overrides(dir: &SessionDir, v: &SessionView) -> SessionView {
     let mut v = v.clone();
     let ov = Overrides::load(dir);
-    for m in Module::ALL {
-        let Toggle::Key(k) = m.spec().toggle else { continue };
+    for k in zygo_core::module::toggle_keys() {
         if !k.session {
             continue;
         }

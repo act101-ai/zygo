@@ -42,9 +42,13 @@ impl Src {
         f(Toggles::new(&config, &view, &overrides))
     }
 
-    /// `on` of `module` with a new `Toggles`.
+    /// `on` of `module` with a new `Toggles`; for a key of a module that moved into a plugin (`PLUGIN_TOGGLES`,
+    /// PH-16), `key_on` of the key.
     fn on(&self, module: &str) -> bool {
-        self.run(|t| t.on(m(module)))
+        match module.parse::<Module>() {
+            Ok(m) => self.run(|t| t.on(m)),
+            Err(_) => self.run(|t| t.key_on(module)).unwrap_or_else(|| panic!("{module} is no module and no toggle key")),
+        }
     }
 
     /// Gives `f` a `HostCtx` of `agent` over the sources of `self`.
@@ -164,7 +168,7 @@ fn hostgate_toggles_both_needs_config_and_view() {
 #[test]
 fn hostgate_toggles_session_false_ignores_the_override() {
     for id in ["compact_tool", "mail"] {
-        let Toggle::Key(k) = m(id).spec().toggle else { panic!("{id} has a key") };
+        let k = zygo_core::module::toggle_key(id).unwrap_or_else(|| panic!("{id} has a key"));
         assert!(!k.session, "{id}");
         for value in [true, false] {
             let s = Src {
@@ -182,17 +186,18 @@ fn hostgate_toggles_session_false_ignores_the_override() {
 #[test]
 fn hostgate_toggles_no_source_gives_default() {
     let mut keys = 0;
-    for module in Module::ALL {
-        let Toggle::Key(k) = module.spec().toggle else { continue };
+    for k in zygo_core::module::toggle_keys() {
         keys += 1;
         let s = Src::default();
-        assert_eq!(s.run(|t| t.on(module)), k.default, "{module}");
+        assert_eq!(s.on(k.key), k.default, "{}", k.key);
         let s = Src { view: Some(view_all(!k.default)), ..Default::default() };
         if k.view == ViewUse::No {
-            assert_eq!(s.run(|t| t.on(module)), k.default, "{module}: a view with no copy");
+            assert_eq!(s.on(k.key), k.default, "{}: a view with no copy", k.key);
         }
     }
     assert_eq!(keys, 5);
+    // A key of no module and no plugin toggle has no value.
+    assert_eq!(Src::default().run(|t| t.key_on("nope")), None);
 }
 
 #[test]
@@ -348,7 +353,7 @@ fn hostgate_view_need_with_an_unreadable_view() {
         assert!(!c.supported(mail, &mail.spec().tools[0].gate), "`View` is not supported");
         assert!(c.toggles().on(mail), "the toggle takes the config value");
         assert!(!c.toggles().on(m("results")), "the toggle takes the config value");
-        assert!(c.toggles().on(m("compact_tool")), "the toggle takes the config value");
+        assert_eq!(c.toggles().key_on("compact_tool"), Some(true), "the toggle takes the config value");
         let names = c.listed_names(Contribution::Tool);
         assert!(!names.iter().any(|n| n.starts_with("mail_")), "{names:?}");
     });
@@ -389,11 +394,10 @@ fn hostgate_lead_need() {
 
 #[test]
 fn hostgate_clients_fact() {
-    let compact = m("compact_tool");
-    let tool = compact.spec().tools[0].gate;
-    assert!(matches!(tool.clients, Clients::Fact(_)));
+    // PH-16: the module `compact_tool` moved into a plugin; a planted gate with its client fact.
+    let tool = gate(Clients::Fact(|c: &ClientSpec| c.lists_compact_tool), &[]);
     let s = Src::default();
-    let got = Agent::ALL.map(|a| s.ctx(a, true, |c| c.supported(compact, &tool)));
+    let got = Agent::ALL.map(|a| s.ctx(a, true, |c| c.supported(m("base"), &tool)));
     assert_eq!(got, Agent::ALL.map(|a| a.spec().lists_compact_tool));
     assert!(got.contains(&true) && got.contains(&false), "one client lists the tool and one does not: {got:?}");
     let none = gate(Clients::Fact(never), &[]);
@@ -508,7 +512,8 @@ fn hostgate_listed_names_keeps_declared_order() {
         let want: Vec<&str> = declared(Contribution::Hook).into_iter().filter(|n| *n != "work").collect();
         assert_eq!(c.listed_names(Contribution::Hook), want);
     });
-    assert_eq!(Src::default().ctx(cc, false, |c| c.listed_names(Contribution::Tool)), ["compact"]);
+    // PH-16: with no session folder no module tool is listed; `compact` is a plugin tool now.
+    assert_eq!(Src::default().ctx(cc, false, |c| c.listed_names(Contribution::Tool)), Vec::<&str>::new());
 }
 
 #[test]

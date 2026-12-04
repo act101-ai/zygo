@@ -2,3 +2,5 @@
 channel = "1.98"
 # rustfmt: the CI `fmt` job runs `cargo fmt --all --check`.
 components = ["rustfmt"]
+# wasm32-wasip2: the first-party plugins of `plugins/` (`scripts/build-plugins.sh`, plugin host design PH§6.10).
+targets = ["wasm32-wasip2"]

@@ -1,0 +1,23 @@
+# The first-party plugins of zygo (plugin host design PH§6.10): each `plugins/<name>/` is a crate built for
+# `wasm32-wasip2`, outside the main workspace build. `sh scripts/build-plugins.sh` builds each one and writes its
+# marketplace plugin folder to `target/plugins/<name>/`. No `.wasm` file is committed (D29).
+[workspace]
+resolver = "3"
+members = ["zygo-plugin-api", "zygo-compact"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+zygo-plugin-api = { path = "zygo-plugin-api" }
+wit-bindgen = { version = "0.51.0", default-features = false, features = ["macros", "realloc", "std"] }
+
+# A reproducible release build (PH§6.10, PP4): one codegen unit, no debug info, no symbol names of the build machine.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
+strip = true
+panic = "abort"

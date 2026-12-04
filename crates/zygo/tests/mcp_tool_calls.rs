@@ -33,7 +33,7 @@ fn run_mcp(home: &Path, session_dir: Option<&Path>) -> (Option<i32>, String, Str
             cmd.env_remove(k);
         }
     }
-    common::scratch_home(&mut cmd, home);
+    common::default_set_home(&mut cmd, home);
     for (k, d) in [("XDG_CONFIG_HOME", "xdg-config"), ("XDG_DATA_HOME", "xdg-data"), ("XDG_CACHE_HOME", "xdg-cache")] {
         cmd.env(k, home.join(d));
     }

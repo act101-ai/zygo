@@ -5,19 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use zygo_config::profile::{validate, Profile};
 use zygo_config::{CatalogView, Dialect, Features};
-use zygo_core::module::{Module, Toggle, ToggleKey, ViewUse};
+use zygo_core::module::{ToggleKey, ViewUse};
 use zygo_core::overrides::Overrides;
 use zygo_core::session_view::SessionView;
 
-/// The toggle key of each module of `Module::ALL` that has one, in that order.
+/// Each `[features]` key: the toggle key of each module of `Module::ALL` that has one, in that order, then the keys of
+/// the modules that moved into plugins of the default set (PH-16: `compact_tool`).
 fn keys() -> Vec<ToggleKey> {
-    Module::ALL
-        .iter()
-        .filter_map(|m| match m.spec().toggle {
-            Toggle::Key(k) => Some(k),
-            Toggle::Always => None,
-        })
-        .collect()
+    zygo_core::module::toggle_keys()
 }
 
 /// The bool fields of `Features` and their default values (`redaction` is an object, not a module toggle, HC-D11).

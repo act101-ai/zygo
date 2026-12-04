@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use anyhow::anyhow;
-use zygo_core::module::{order, owner, Contribution, Module, Unit};
+use zygo_core::module::{order, owner, tool_row_module, Contribution, Module, Unit, PLUGIN_TOOLS};
 use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_hooks::session_text::SENTENCES;
 use zygo_hooks::statusline::pct;
@@ -253,8 +253,9 @@ pub fn context_tokens(module: Module) -> u64 {
 
 /// The text of `zygo usage --modules` (HC§6.9, FM-D17): the scope line; for each module of `Module::ALL` that declares
 /// a tool, a sentence or a metric, its id, its tools in `order::TOOLS` order, the context line when `context` is over
-/// 0, and its metrics in declaration order (a missing value is the zero of its unit); then `other:` with the count of
-/// the calls whose stored pair the registry does not hold, when it is over 0. No stored name is printed. No final
+/// 0, and its metrics in declaration order (a missing value is the zero of its unit); then a block for each module id
+/// of `PLUGIN_TOOLS` with its tool lines (PH-16); then `other:` with the count of the calls whose stored pair the
+/// registry and `PLUGIN_TOOLS` do not hold, when it is over 0. No stored name is printed. No final
 /// newline.
 pub fn modules_text(scope: &str, report: &ModuleReport, context: &dyn Fn(Module) -> u64, priced: bool) -> String {
     modules_text_with(scope, report, context, priced, &[])
@@ -300,14 +301,7 @@ pub fn modules_text_with(scope: &str, report: &ModuleReport, context: &dyn Fn(Mo
         }
         let _ = write!(o, "\n{}:", s.id);
         for name in order::TOOLS.iter().filter(|n| owner(Contribution::Tool, n) == Some(m)) {
-            match report.tools.iter().find(|t| t.module == s.id && t.tool == *name) {
-                Some(t) => {
-                    let _ = write!(o, "\n  {name}: {} calls, {} failed, median {} ms, max {} ms", t.calls, t.failed, t.median_ms, t.max_ms);
-                }
-                None => {
-                    let _ = write!(o, "\n  {name}: 0 calls");
-                }
-            }
+            tool_line(&mut o, report, s.id, name);
         }
         let c = context(m);
         if c > 0 {
@@ -327,18 +321,49 @@ pub fn modules_text_with(scope: &str, report: &ModuleReport, context: &dyn Fn(Mo
             let _ = write!(o, "\n  {}: {text}", d.label);
         }
     }
+    // PH-16: each tool that moved out of a module into a plugin of the default set keeps a block with the id of that
+    // module and its call line (`PLUGIN_TOOLS`); the plugin tool has no context line.
+    for (id, tools) in plugin_tool_blocks() {
+        let _ = write!(o, "\n{id}:");
+        for name in tools {
+            tool_line(&mut o, report, id, name);
+        }
+    }
     for p in plugins {
         let _ = write!(o, "\n{}:", esc(&p.label));
         for c in &p.counts {
             let _ = write!(o, "\n  {}: {}", esc(&c.name), c.value);
         }
     }
-    let other: u64 =
-        report.tools.iter().filter(|t| !owner(Contribution::Tool, &t.tool).is_some_and(|m| m.as_str() == t.module)).map(|t| t.calls).sum();
+    let other: u64 = report.tools.iter().filter(|t| tool_row_module(&t.tool) != Some(t.module.as_str())).map(|t| t.calls).sum();
     if other > 0 {
         let _ = write!(o, "\nother:\n  {other} calls of names that this zygo does not know");
     }
     o
+}
+
+/// The line of the tool `name` of the block `module`: its calls, failures, median and maximum latency, or `0 calls`.
+fn tool_line(o: &mut String, report: &ModuleReport, module: &str, name: &str) {
+    match report.tools.iter().find(|t| t.module == module && t.tool == name) {
+        Some(t) => {
+            let _ = write!(o, "\n  {name}: {} calls, {} failed, median {} ms, max {} ms", t.calls, t.failed, t.median_ms, t.max_ms);
+        }
+        None => {
+            let _ = write!(o, "\n  {name}: 0 calls");
+        }
+    }
+}
+
+/// The module ids of `PLUGIN_TOOLS`, each once in first-seen order, with their tools in `PLUGIN_TOOLS` order.
+fn plugin_tool_blocks() -> Vec<(&'static str, Vec<&'static str>)> {
+    let mut blocks: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
+    for (tool, module) in PLUGIN_TOOLS {
+        match blocks.iter_mut().find(|(m, _)| *m == module) {
+            Some((_, tools)) => tools.push(tool),
+            None => blocks.push((module, vec![tool])),
+        }
+    }
+    blocks
 }
 
 /// The groups of `zygo usage --plugins` for `f` (PH§6.8, D20). With no session this is `query::plugin_sets`; with a

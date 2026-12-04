@@ -16,7 +16,7 @@ fn run_mcp(agent: &str, config: &str, view: View, input: &str) -> (Option<i32>, 
     let cfg = d.path().join("config.toml");
     std::fs::write(&cfg, config).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
-    common::scratch_home(&mut cmd, d.path());
+    common::default_set_home(&mut cmd, d.path());
     cmd.args(["mcp", "--agent", agent]).env_remove("ZYGO_SESSION_DIR").current_dir(d.path());
     if !matches!(view, View::None) {
         let sd = SessionDir::new(d.path().join("s"));

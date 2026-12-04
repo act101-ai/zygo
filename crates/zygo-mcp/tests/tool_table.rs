@@ -49,12 +49,13 @@ fn tooltable_declared_tool_with_no_row_is_a_fault() {
 
 #[test]
 fn tooltable_rows_are_in_the_contract_order() {
-    assert_eq!(rows(), order::TOOLS);
+    // PH-16: `compact`, first in `order::TOOLS`, is the tool of the plugin `zygo-compact`; it has no row.
+    let ordered: Vec<&str> = order::TOOLS.iter().copied().filter(|n| *n != "compact").collect();
+    assert_eq!(rows(), ordered);
     let groups: Vec<&[&str]> = TOOLS.iter().map(|g| g.names).collect();
     assert_eq!(
         groups,
         [
-            &["compact"][..],
             &["result_view", "result_search", "result_tree"][..],
             &["work_begin", "work_verdict"][..],
             &["plan_status"][..],
@@ -129,15 +130,7 @@ fn tooltable_make_gives_the_defs_of_its_member_kind() {
                 }
             }
         }
-        // `compact::tools` applies no gate: with `compact_tool` off it still makes the tool (`build_from` lists it through
-        // the gate of the registry: `gate_of`, `listed`).
-        let s = make("member-no-compact_tool", agent, &root);
-        let mut warn = Vec::new();
-        let ctx = McpCtx::resolve_with(agent, &s.paths, None, s.session_dir.clone(), &mut warn).unwrap();
-        assert!(!ctx.features.compact_tool, "{agent}: compact_tool is off");
-        let got: Vec<ToolDef> = (TOOLS[0].make)(&ctx).iter().map(|t| t.def()).collect();
-        assert_eq!(names(&got), ["compact"], "{agent}/member-no-compact_tool: the compact row");
     }
     // Each tool for the two member kinds, less the one `workspace_down` cell of a direct member for each agent.
-    assert_eq!(cells, Agent::ALL.len() * (2 * order::TOOLS.len() - 1));
+    assert_eq!(cells, Agent::ALL.len() * (2 * rows().len() - 1));
 }

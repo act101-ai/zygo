@@ -1310,7 +1310,7 @@ class OutsideReads(unittest.TestCase):
         self.assertEqual(self.changed(".gitignore"), {"zygo-scan"})
         self.assertEqual(self.changed("scripts/install.sh"), {"zygo-scan", "install"})
         # The mechanism input (ci.yml) changes each unit.
-        every = set(self.members) | {"install", "premises"}
+        every = set(self.members) | {"install", "premises"} | {scope.PLUGIN_PREFIX + p for p in scope.plugins_of(repo_root())}
         self.assertEqual(self.changed(".github/workflows/ci.yml"), every)
         # A file of the CI scripts is no input of a unit (C-G3): it changes the scan alone, which reads each file.
         self.assertEqual(self.changed("scripts/ci/scope.py"), {"zygo-scan"})
@@ -1701,6 +1701,44 @@ class C11(unittest.TestCase):
         new = self.hashes(ids=fixture_ids(**{"crates/" + crate: "x"}), entries=fixture_entries(**{crate + "/" + name: "x"}),
                           **kwargs)
         return {u for u in base if base[u] != new[u]}
+
+    def plugin_hashes(self, ids):
+        """The hashes of the fixture with the plugins `p1` and `p2` (PH§6.10)."""
+        inputs = scope.unit_inputs(self.members, ("rust-toolchain.toml",), ("prog",), TABLE,
+                                   ALONE + (("plugins", ("app",)),), plugins=("p1", "p2"))
+        return scope.unit_hashes(self.members, inputs, ids, "t1", ())
+
+    def test_each_plugin_is_a_unit_of_its_folder_and_the_plugin_workspace(self):
+        base = self.plugin_hashes(fixture_ids())
+        self.assertEqual(set(base) - self.crates - set(scope.RESERVED), {"plugin-p1", "plugin-p2"})
+        self.assertEqual(scope.record_names({"plugin-p1": "h"}), [("ubuntu", "plugin-p1", "h")])
+
+        def changed(**ids):
+            new = self.plugin_hashes(fixture_ids(**ids))
+            return {u for u in base if base[u] != new[u]}
+        # Its own folder: that plugin, and the crate whose tests read plugins/ (an alone input). Not the other plugin.
+        self.assertEqual(changed(**{"plugins/p1": "x"}), {"plugin-p1"})
+        self.assertEqual(changed(**{"plugins": "x", "plugins/p1": "x"}), {"plugin-p1", "app"})
+        # The plugin workspace, the guest bindings, the host interface and the build script: each plugin.
+        for path in scope.PLUGIN_INPUTS:
+            self.assertTrue({"plugin-p1", "plugin-p2"} <= changed(**{path: "x"}), path)
+        self.assertEqual(changed(**{"plugins/zygo-plugin-api": "x"}), {"plugin-p1", "plugin-p2"})
+        # The workflow: each unit. The toolchain file: each crate and each plugin.
+        self.assertEqual(changed(**{".github/workflows/ci.yml": "x"}), set(base))
+        self.assertEqual(changed(**{"rust-toolchain.toml": "x"}), set(base) - set(scope.RESERVED))
+        # A crate source does not change a plugin.
+        self.assertFalse(changed(**{"crates/core": "x"}) & {"plugin-p1", "plugin-p2"})
+
+    def test_plugins_of_the_work_tree(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(scope.plugins_of(root), ())
+            for name, manifest in (("b-plugin", True), ("a-plugin", True), ("api", False), ("Bad_name", True)):
+                os.makedirs(os.path.join(root, "plugins", name, "zygo"))
+                if manifest:
+                    open(os.path.join(root, "plugins", name, "zygo", "plugin.toml"), "w").close()
+            self.assertEqual(scope.plugins_of(root), ("a-plugin", "b-plugin"))
+        self.assertIn("zygo-compact", scope.plugins_of(repo_root()))
+        self.assertNotIn("zygo-plugin-api", scope.plugins_of(repo_root()))
 
     def test_test_folders_of_a_crate_are_alone_inputs(self):
         self.assertEqual(scope.TEST_FOLDERS, ("tests", "benches", "examples"))
@@ -2106,7 +2144,7 @@ class C11(unittest.TestCase):
                 self.assertEqual(env.get("GIT_CONFIG_VALUE_0"), os.environ.get("GIT_CONFIG_VALUE_0"))
 
     def test_item_10(self):
-        for name in ("install", "premises", "Upper", "under_score", "a/b", "a b", ""):
+        for name in ("install", "premises", "plugin-x", "Upper", "under_score", "a/b", "a b", ""):
             members = dict(self.members, **{name: {"dir": "crates/x", "deps": set()}})
             with self.assertRaises(SystemExit, msg=name) as caught:
                 scope.check_names(members)
@@ -2143,8 +2181,10 @@ class C11(unittest.TestCase):
         # The number of git processes is constant: one for the ids of the input paths, one for the top-level entries
         # of the member folders.
         self.assertEqual(calls, [["git", "cat-file"], ["git", "ls-tree"]])
-        self.assertEqual(set(hashes), set(members) | {"install", "premises"})
-        self.assertEqual(len(scope.record_names(hashes)), len(members) + 3 + 2)
+        plugins = {scope.PLUGIN_PREFIX + p for p in scope.plugins_of(root)}
+        self.assertIn("plugin-zygo-compact", plugins)
+        self.assertEqual(set(hashes), set(members) | {"install", "premises"} | plugins)
+        self.assertEqual(len(scope.record_names(hashes)), len(members) + 3 + 2 + len(plugins))
         self.assertGreater(len(set(hashes.values())), len(members) // 2)
 
     def test_each_input_path_of_the_real_tree_has_an_id(self):
@@ -2281,11 +2321,14 @@ class C11(unittest.TestCase):
             rows = [line for line in done.stdout.splitlines() if line.startswith("| ") and line.endswith("| run |")]
             with open(env["GITHUB_OUTPUT"], encoding="utf-8") as fh:
                 lines = fh.read().splitlines()
-            self.assertEqual([line.split("=", 1)[0] for line in lines], ["plan", "test_os", "install_os", "premises_os"])
+            self.assertEqual([line.split("=", 1)[0] for line in lines],
+                             ["plan", "test_os", "install_os", "premises_os", "default_set"])
             out = {line.split("=", 1)[0]: json.loads(line.split("=", 1)[1]) for line in lines}
             crates = out["plan"]["ubuntu-latest"]["crates"]
             self.assertEqual(len(rows), len(crates) + 3 + 2)
             self.assertIn("zygo-scan", [c["name"] for c in crates])
+            self.assertIn("plugin-zygo-compact", [c["name"] for c in crates])
+            self.assertEqual(out["default_set"], list(scope.DEFAULT_SET_CRATES))
             self.assertEqual(out["test_os"], ["ubuntu-latest"])
             self.assertEqual(out["install_os"], ["ubuntu-latest", "macos-latest", "windows-latest"])
             self.assertEqual(out["premises_os"], ["ubuntu-latest", "macos-latest"])

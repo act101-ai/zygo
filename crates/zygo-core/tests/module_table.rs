@@ -53,13 +53,14 @@ const KINDS: [Contribution; 8] = [
 ];
 
 /// The table of FM§6.1: each module id with its eight cells in the order of `KINDS`.
-const TABLE: [(&str, [&[&str]; 8]); 10] = [
+/// PH-16: the row `compact_tool` moved into the plugin `zygo-compact`; its verb `compact-tool` is a verb of `base`.
+const TABLE: [(&str, [&[&str]; 8]); 9] = [
     (
         "base",
         [
             &[],
             &["token", "session-start", "prompt", "pre-compact", "guard"],
-            &["help", "status", "usage", "compact", "redaction", "guards", "work", "plugins", "marketplace", "profile", "decision"],
+            &["help", "status", "usage", "compact", "redaction", "guards", "work", "plugins", "marketplace", "profile", "compact-tool", "decision"],
             &["redact", "attribution", "nav"],
             &["redaction", "attribution", "navigation"],
             &["agents", "act-lite", "secret-store", "providers", "server", "plugins", "repo-policy"],
@@ -81,7 +82,6 @@ const TABLE: [(&str, [&[&str]; 8]); 10] = [
             &[],
         ],
     ),
-    ("compact_tool", [&["compact"], &[], &["compact-tool"], &[], &[], &[], &[], &[]]),
     ("workspace_tool", [&["workspace_down"], &[], &[], &[], &[], &[], &[], &[]]),
     ("mail", [&["mail_send", "mail_read", "mail_list"], &[], &["mail"], &[], &[], &[], &[], &["name", "mail"]]),
     (

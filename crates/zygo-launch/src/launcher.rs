@@ -14,7 +14,7 @@ use zygo_config::keys::default_store;
 use zygo_config::profile::{requested, select, valid_name, validate, Profile};
 use zygo_config::repo_def::{check_default, check_pinned, is_workspace_approved_in, short, GitRunner, Pin, PinnedUse, SystemGit, Use};
 use zygo_config::{load, LoadContext, Merged};
-use zygo_core::module::{Module, Toggle, ViewUse};
+use zygo_core::module::ViewUse;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{LegendEntry, Member, ResumeNote, SessionView, ViewWorkspace, WorkItemView};
@@ -870,10 +870,9 @@ impl Session<'_> {
             statusline: (!statusline.is_empty()).then(|| statusline.to_value()),
             ..Default::default()
         };
-        // The view holds a copy of each module toggle whose `view` is not `No` (FM§6.3).
-        for m in Module::ALL {
-            if let Toggle::Key(k) = m.spec().toggle
-                && k.view != ViewUse::No
+        // The view holds a copy of each toggle key whose `view` is not `No` (FM§6.3), with the plugin toggles (PH§6.13).
+        for k in zygo_core::module::toggle_keys() {
+            if k.view != ViewUse::No
                 && let Some(on) = c.features.toggle(k.key)
             {
                 view.set_toggle(k.key, on);

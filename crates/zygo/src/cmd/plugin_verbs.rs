@@ -30,18 +30,24 @@ const SELECT_BOUND: Duration = Duration::from_secs(5);
 pub struct Plugins {
     session: Session,
     /// The scratch session directory outside a session; removed on drop.
-    scratch: Option<PathBuf>,
+    scratch: Option<Scratch>,
 }
 
-impl Drop for Plugins {
+/// The scratch session directory of the plugins of a process outside a session; removed on drop.
+pub struct Scratch(PathBuf);
+
+impl Drop for Scratch {
     fn drop(&mut self) {
-        if let Some(d) = &self.scratch {
-            let _ = std::fs::remove_dir_all(d);
-        }
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
 impl Plugins {
+    /// The session of the plugins and the scratch directory it reads, which must live as long as the session.
+    pub fn into_parts(self) -> (Session, Option<Scratch>) {
+        (self.session, self.scratch)
+    }
+
     /// The contributions to `point`, without those of a plugin whose toggle was off at launch (D21).
     pub fn contributions(&self, point: Point) -> Vec<Contribution> {
         let toggles = &self.session.active().toggles;
@@ -100,7 +106,7 @@ pub fn open(paths: &Paths, session_dir: Option<&SessionDir>, merged: &dyn Fn() -
     }
     let session = Session::open(&sd, paths, git_builder());
     print_lines(session.lines());
-    Some(Plugins { session, scratch: Some(scratch) })
+    Some(Plugins { session, scratch: Some(Scratch(scratch)) })
 }
 
 fn print_lines(lines: &[String]) {
@@ -134,7 +140,7 @@ fn scratch_dir(paths: &Paths) -> Option<PathBuf> {
 }
 
 /// The local config of a verb outside a session: built-in, user and repository layers; no team layer (no network).
-fn local_merged(paths: &Paths) -> Option<Merged> {
+pub(crate) fn local_merged(paths: &Paths) -> Option<Merged> {
     zygo_config::load(&LoadContext { paths: paths.clone(), repo: super::status::repo_top(), team: None }).ok()
 }
 

@@ -4496,6 +4496,7 @@ dependencies = [
  "zygo-core",
  "zygo-mail-sync",
  "zygo-plugin-host",
+ "zygo-plugins",
  "zygo-redact",
  "zygo-results",
  "zygo-usage",

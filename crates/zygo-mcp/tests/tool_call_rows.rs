@@ -180,10 +180,13 @@ fn file_bytes(db: &Path) -> Vec<u8> {
     b
 }
 
-/// (tool, module id) for each tool of each descriptor, in `Module::ALL` order: a second path to `owner`.
+/// (tool, module id) for each tool of each descriptor, in `Module::ALL` order: a second path to `owner`; then each
+/// plugin tool that moved out of a module (PH-16: `compact`), with the id of that module.
 fn registry() -> Vec<(&'static str, &'static str)> {
-    let r: Vec<(&'static str, &'static str)> = Module::ALL.iter().flat_map(|m| m.spec().tools.iter().map(move |t| (t.name, m.as_str()))).collect();
+    let mut r: Vec<(&'static str, &'static str)> =
+        Module::ALL.iter().flat_map(|m| m.spec().tools.iter().map(move |t| (t.name, m.as_str()))).collect();
     assert_eq!(r.iter().map(|(t, _)| *t).collect::<Vec<_>>(), declared(Contribution::Tool));
+    r.extend(zygo_core::module::PLUGIN_TOOLS);
     r
 }
 

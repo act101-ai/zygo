@@ -112,7 +112,7 @@ class Legs(unittest.TestCase):
                     STUB_LOG=self.log, CI_RESULT_LIST=self.list, GITHUB_STEP_SUMMARY=self.summary, **env)
         # The runner starts a `shell: bash` step with these options.
         r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", path], env=full, capture_output=True,
-                           text=True, stdin=subprocess.DEVNULL)
+                           text=True, stdin=subprocess.DEVNULL, cwd=env.get("WORK"))
         return r.returncode, r.stdout + r.stderr
 
     def read(self, path, binary=False):
@@ -160,9 +160,46 @@ class Legs(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(len(self.read(self.log).splitlines()), 3)
 
+    def stub_build(self, fail=False):
+        """scripts/build-plugins.sh in a scratch work folder: it writes its arguments to the cargo log."""
+        os.makedirs(os.path.join(self.tmp, "work", "scripts"))
+        with open(os.path.join(self.tmp, "work", "scripts", "build-plugins.sh"), "w", encoding="utf-8") as f:
+            f.write('echo "build-plugins $*" >> "$STUB_LOG"\nexit %d\n' % (1 if fail else 0))
+
+    def test_plugin_unit_is_built_and_tested_in_the_plugin_workspace(self):
+        self.stub_build()
+        code, out = self.run_step(self.test_step, PLAN=plan_of(["a", "plugin-zygo-x"]), DEFAULT_SET='["b"]',
+                                  WORK=os.path.join(self.tmp, "work"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read(self.log).splitlines(), [
+            "test --locked --no-fail-fast -p a",
+            "build-plugins zygo-x",
+            "test --manifest-path plugins/Cargo.toml --locked --no-fail-fast -p zygo-x"])
+        self.assertEqual(self.read(self.list), "ubuntu a %s\nubuntu plugin-zygo-x %s\n" % (HASH, HASH))
+
+    def test_default_set_is_built_once_before_its_first_crate(self):
+        self.stub_build()
+        code, out = self.run_step(self.test_step, PLAN=plan_of(["a", "b", "c"]), DEFAULT_SET='["b","c"]',
+                                  WORK=os.path.join(self.tmp, "work"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read(self.log).splitlines(), [
+            "test --locked --no-fail-fast -p a", "build-plugins ", "test --locked --no-fail-fast -p b",
+            "test --locked --no-fail-fast -p c"])
+
+    def test_failed_default_set_build_fails_its_crates_only(self):
+        self.stub_build(fail=True)
+        code, out = self.run_step(self.test_step, PLAN=plan_of(["a", "b", "c"]), DEFAULT_SET='["b","c"]',
+                                  WORK=os.path.join(self.tmp, "work"))
+        self.assertEqual(code, 1, out)
+        # One build try; the crates that need it fail with no cargo call.
+        self.assertEqual(self.read(self.log).splitlines(), ["test --locked --no-fail-fast -p a", "build-plugins "])
+        self.assertEqual(self.read(self.list), "ubuntu a %s\n" % HASH)
+        self.assertIn("::error::cargo test failed for: b c", out)
+
     def test_test_step_has_the_plan_and_bash(self):
         self.assertIn("        shell: bash\n", self.test_step)
         self.assertIn("          PLAN: ${{ needs.scope.outputs.plan }}\n", self.test_step)
+        self.assertIn("          DEFAULT_SET: ${{ needs.scope.outputs.default_set }}\n", self.test_step)
         self.assertIn("          CI_RESULT_LIST: ${{ runner.temp }}/ci-result.txt\n", self.test_step)
         # No expression in the script text: the plan comes in through the environment.
         self.assertNotIn("${{", script(self.test_step))
@@ -252,7 +289,7 @@ class Text(unittest.TestCase):
         self.assertIn("        run: python3 scripts/ci/scope.py plan\n", text)
         self.assertIn("          GH_TOKEN: ${{ github.token }}\n", text)
         self.assertIn("          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n", text)
-        for name in ("plan", "test_os", "install_os", "premises_os"):
+        for name in ("plan", "test_os", "install_os", "premises_os", "default_set"):
             self.assertIn("      %s: ${{ steps.plan.outputs.%s }}\n" % (name, name), text)
         # The job needs no history, and it has no diff base.
         self.assertNotIn("fetch-depth", self.text)
@@ -352,7 +389,9 @@ class Text(unittest.TestCase):
         meta = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=root, check=True,
                               capture_output=True, text=True).stdout
         members = scope.members_from_metadata(json.loads(meta))
-        pairs = scope.record_names(dict.fromkeys(list(members) + list(scope.RESERVED), HASH))
+        plugins = [scope.PLUGIN_PREFIX + p for p in scope.plugins_of(root)]
+        self.assertTrue(plugins, "plugins/ holds the first-party plugins")
+        pairs = scope.record_names(dict.fromkeys(list(members) + list(scope.RESERVED) + plugins, HASH))
         self.assertEqual(len(pairs), limit, "change MAX_LINES of the record job in ci.yml to the number of pairs")
 
 

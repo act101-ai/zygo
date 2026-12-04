@@ -1463,6 +1463,8 @@ mod unix {
             for (name, agent, member) in [("s", "claude-code", false), ("m", "claude-code", true), ("o", "opencode", true)] {
                 let kind = if agent == "opencode" { "opencode".parse::<Agent>().unwrap() } else { "claude-code".parse::<Agent>().unwrap() };
                 let sd = session(fx, name, kind, member);
+                // PH-16: the launch selection of the default set (`plugins.json`), which holds the plugin `zygo-compact`.
+                zygo_plugins::testing::default_set_session(Some(&sd), &["results", "work_units", "compact_tool", "mail"]).unwrap();
                 let stored = zygo_results::Store::put(&sd.results(), "Bash", None, RESULT.as_bytes()).unwrap();
                 let args = ["mcp", "--agent", agent];
                 let list = format!("{INIT}{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}}\n");

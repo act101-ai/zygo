@@ -285,13 +285,29 @@ fn eof_is_a_clean_exit() {
 
 use std::cell::Cell;
 use zygo_config::Features;
-use zygo_mcp::tools::{self, compact};
+use zygo_mcp::tools;
 use zygo_mcp::McpCtx;
 
 fn ctx(agent: Agent, f: impl FnOnce(&mut Features)) -> McpCtx {
     let mut features = Features::default();
     f(&mut features);
     McpCtx { agent, features, session_dir: None }
+}
+/// PH-16: the tools of `ctx` with the plugin tools of the default set, built from `plugins/` (the `build_with` call of
+/// HC§6.10): the session of `ctx`, or a scratch session outside one, as `zygo mcp` loads them.
+fn build_with(
+    ctx: &McpCtx,
+    results: impl FnOnce(&McpCtx) -> Vec<Box<dyn Tool>>,
+    work: impl FnOnce(&McpCtx) -> Vec<Box<dyn Tool>>,
+) -> anyhow::Result<Vec<Box<dyn Tool>>> {
+    let on: Vec<&str> = zygo_core::module::toggle_keys().into_iter().map(|k| k.key).filter(|k| ctx.features.toggle(k) == Some(true)).collect();
+    let plugins = zygo_plugins::testing::default_set_session(ctx.session_dir.as_ref(), &on).unwrap();
+    tools::build_with_plugins(ctx, results, work, Some(plugins))
+}
+/// PH-16: the tool `compact` of the plugin `zygo-compact` of the default set.
+fn compact_tool() -> Box<dyn Tool> {
+    let all = build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |_| {}), |_| vec![], |_| vec![]).unwrap();
+    all.into_iter().find(|t| t.def().name == "compact").expect("the plugin zygo-compact gives the tool compact")
 }
 fn names(t: &[Box<dyn Tool>]) -> Vec<String> {
     t.iter().map(|t| t.def().name).collect()
@@ -313,22 +329,22 @@ fn fake(name: &'static str) -> impl FnOnce(&McpCtx) -> Vec<Box<dyn Tool>> {
 
 #[test]
 fn compact_description_is_exact_and_names_no_window_size_or_price() {
-    assert_eq!(compact::DESCRIPTION, "Compact this conversation now. Call it at a boundary of your work, when what came before is no longer needed, for example before starting the next unit of a plan.");
-    let d = compact::DESCRIPTION.to_lowercase();
+    assert_eq!(compact_tool().def().description, "Compact this conversation now. Call it at a boundary of your work, when what came before is no longer needed, for example before starting the next unit of a plan.");
+    let d = compact_tool().def().description.to_lowercase();
     for w in ["window", "size", "price", "cost", "token", "context", "limit", "$"] {
         assert!(!d.contains(w), "description names `{w}`");
     }
-    let d = compact::Compact.def();
+    let d = compact_tool().def();
     assert_eq!(d.name, "compact");
-    assert_eq!(d.description, compact::DESCRIPTION);
+    assert_eq!(d.description, compact_tool().def().description);
     assert_eq!(d.input_schema, json!({"type":"object","additionalProperties":false}));
 }
 
 #[test]
 fn compact_with_any_property_is_invalid_params() {
-    assert!(matches!(compact::Compact.call(json!({"x":1})), Err(ToolError::InvalidParams(_))));
-    assert_eq!(compact::Compact.call(json!({})), Ok(json!("compaction requested")));
-    let t: Vec<Box<dyn Tool>> = vec![Box::new(compact::Compact)];
+    assert!(matches!(compact_tool().call(json!({"x":1})), Err(ToolError::InvalidParams(_))));
+    assert_eq!(compact_tool().call(json!({})), Ok(json!("compaction requested")));
+    let t: Vec<Box<dyn Tool>> = vec![compact_tool()];
     let mut out = Vec::new();
     let req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"compact\",\"arguments\":{\"now\":true}}}\n";
     serve("claude-code".parse::<Agent>().unwrap(), &t, req.as_bytes(), &mut out).unwrap();
@@ -338,7 +354,7 @@ fn compact_with_any_property_is_invalid_params() {
 
 #[test]
 fn compact_listed_for_claude_code_and_returns_compaction_requested() {
-    let t = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |_| {}), |_| vec![], |_| vec![]).unwrap();
+    let t = build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |_| {}), |_| vec![], |_| vec![]).unwrap();
     assert_eq!(names(&t), ["compact"]);
     let mut out = Vec::new();
     let req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"compact\",\"arguments\":{}}}\n";
@@ -350,14 +366,14 @@ fn compact_listed_for_claude_code_and_returns_compaction_requested() {
 
 #[test]
 fn compact_absent_for_opencode() {
-    let t = tools::build_with(&ctx("opencode".parse::<Agent>().unwrap(), |_| {}), |_| vec![], |_| vec![]).unwrap();
+    let t = build_with(&ctx("opencode".parse::<Agent>().unwrap(), |_| {}), |_| vec![], |_| vec![]).unwrap();
     assert!(names(&t).is_empty());
 }
 
 #[test]
 fn feature_switches_remove_their_tools_and_skip_their_seams() {
     let called = Cell::new((false, false));
-    let on = tools::build_with(
+    let on = build_with(
         &ctx("claude-code".parse::<Agent>().unwrap(), |_| {}),
         |c| {
             called.set((true, called.get().1));
@@ -373,7 +389,7 @@ fn feature_switches_remove_their_tools_and_skip_their_seams() {
     assert_eq!(called.get(), (true, true));
 
     called.set((false, false));
-    let off = tools::build_with(
+    let off = build_with(
         &ctx("claude-code".parse::<Agent>().unwrap(), |f| {
             f.compact_tool = false;
             f.results = false;
@@ -392,18 +408,20 @@ fn feature_switches_remove_their_tools_and_skip_their_seams() {
     assert!(names(&off).is_empty());
     assert_eq!(called.get(), (false, false));
 
-    let t = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |f| f.results = false), fake("result_view"), fake("work_begin")).unwrap();
+    let t = build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |f| f.results = false), fake("result_view"), fake("work_begin")).unwrap();
     assert_eq!(names(&t), ["compact", "work_begin"]);
-    let t = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |f| f.compact_tool = false), fake("result_view"), fake("work_begin"))
-        .unwrap();
+    let t = build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |f| f.compact_tool = false), fake("result_view"), fake("work_begin")).unwrap();
     assert_eq!(names(&t), ["result_view", "work_begin"]);
 }
 
 #[test]
 fn duplicate_tool_names_are_refused_naming_the_name() {
-    let e = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |_| {}), fake("compact"), |_| vec![]).err().unwrap();
+    // PH-16: the core has no `compact` tool now, and the plugin tool of a core name is refused with a line (HC§6.8), so
+    // both closures make the tool of the name.
+    let name = "compact";
+    let e = tools::build_with(&ctx("claude-code".parse::<Agent>().unwrap(), |_| {}), fake(name), fake(name)).err().unwrap();
     assert!(e.to_string().contains("compact"), "{e}");
-    let e = tools::build_with(&ctx("opencode".parse::<Agent>().unwrap(), |_| {}), fake("result_view"), fake("result_view")).err().unwrap();
+    let e = build_with(&ctx("opencode".parse::<Agent>().unwrap(), |_| {}), fake("result_view"), fake("result_view")).err().unwrap();
     assert!(e.to_string().contains("result_view"), "{e}");
 }
 
@@ -467,7 +485,7 @@ fn outside_a_session_config_decides() {
     assert!(!c.features.compact_tool && !c.features.results && c.features.work_units);
     assert!(c.session_dir.is_none());
     assert_eq!(warn, "");
-    assert!(tools::build_with(&c, fake("result_view"), |_| vec![]).unwrap().is_empty());
+    assert!(build_with(&c, fake("result_view"), |_| vec![]).unwrap().is_empty());
     // both switches off
 }
 
@@ -479,11 +497,11 @@ fn session_view_outranks_config_and_removes_the_tools() {
     view(true, false, true).save(&sd).unwrap(); // view: compact_tool off
     let c = resolve(&p, Some(sd.clone())).0.unwrap();
     assert!(!c.features.compact_tool && c.features.results);
-    let t = tools::build_with(&c, fake("result_view"), |_| vec![]).unwrap();
+    let t = build_with(&c, fake("result_view"), |_| vec![]).unwrap();
     assert_eq!(names(&t), ["result_view", "plan_status"]); // `compact` removed
     view(false, true, true).save(&sd).unwrap(); // view: results off
     let c = resolve(&p, Some(sd.clone())).0.unwrap();
-    let t = tools::build_with(&c, fake("result_view"), |_| vec![]).unwrap();
+    let t = build_with(&c, fake("result_view"), |_| vec![]).unwrap();
     assert_eq!(names(&t), ["compact", "plan_status"]); // result tools removed
                                                        // the view says off while config says on, and the reverse
     let p2 = paths(d.path(), "[features]\nresults = false\ncompact_tool = false\n");
@@ -663,17 +681,17 @@ fn workspace_down_listed_only_with_the_toggle_and_a_member_marker() {
     for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         let c = in_session(ctx(agent, |f| f.workspace_tool = true), &sd);
         assert_eq!(names(&workspace_down::tools(&c)), ["workspace_down"]);
-        assert!(has(&tools::build_with(&c, |_| vec![], |_| vec![]).unwrap()));
+        assert!(has(&build_with(&c, |_| vec![], |_| vec![]).unwrap()));
     }
     let off = in_session(ctx("claude-code".parse::<Agent>().unwrap(), |_| {}), &sd); // the default: off
     assert!(!off.features.workspace_tool);
     assert!(workspace_down::tools(&off).is_empty());
-    assert!(!has(&tools::build_with(&off, |_| vec![], |_| vec![]).unwrap()));
+    assert!(!has(&build_with(&off, |_| vec![], |_| vec![]).unwrap()));
     assert!(workspace_down::tools(&ctx("claude-code".parse::<Agent>().unwrap(), |f| f.workspace_tool = true)).is_empty()); // no session
     view(true, true, true).save(&sd).unwrap(); // not a member
     let plain = in_session(ctx("claude-code".parse::<Agent>().unwrap(), |f| f.workspace_tool = true), &sd);
     assert!(workspace_down::tools(&plain).is_empty());
-    assert!(!has(&tools::build_with(&plain, |_| vec![], |_| vec![]).unwrap()));
+    assert!(!has(&build_with(&plain, |_| vec![], |_| vec![]).unwrap()));
 }
 
 #[test]

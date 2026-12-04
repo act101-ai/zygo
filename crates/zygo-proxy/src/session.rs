@@ -14,7 +14,6 @@ use time::OffsetDateTime;
 use zygo_config::profile::{validate, Profile};
 use zygo_config::{CustomRole, Features, GuardsConfig, Merged, Provider, ProviderKind, Role, TokenUsage};
 use zygo_core::ids::ulid;
-use zygo_core::module::{Module, Toggle};
 use zygo_core::Agent;
 use zygo_redact::act_lite_store::{StoredValue, MIN_VALUE_BYTES};
 use zygo_redact::cache::SESSION_CAP_BYTES;
@@ -466,12 +465,10 @@ pub(crate) fn sha256(s: &str) -> [u8; 32] {
     Sha256::digest(s.as_bytes()).into()
 }
 
-/// The toggle keys of the registry that a profile can set, in `Module::ALL` order (FM§6.3).
+/// The toggle keys of the registry that a profile can set, in `toggle_keys` order: the modules of `Module::ALL`, then
+/// the plugin toggles (FM§6.3, PH§6.13).
 pub(crate) fn profile_keys() -> impl Iterator<Item = &'static str> {
-    Module::ALL.into_iter().filter_map(|m| match m.spec().toggle {
-        Toggle::Key(k) if k.profile => Some(k.key),
-        _ => None,
-    })
+    zygo_core::module::toggle_keys().into_iter().filter(|k| k.profile).map(|k| k.key)
 }
 
 /// `base` with each feature the profile sets (validated: booleans only) laid over it.
@@ -702,13 +699,7 @@ mod tests {
     /// because `create` runs `validate` first and drops a profile with any other key.
     #[test]
     fn togglekeys_profile_features_takes_a_key_exactly_when_the_flag_is_set() {
-        let keys: Vec<_> = Module::ALL
-            .iter()
-            .filter_map(|m| match m.spec().toggle {
-                Toggle::Key(k) => Some(k),
-                Toggle::Always => None,
-            })
-            .collect();
+        let keys = zygo_core::module::toggle_keys();
         assert!(keys.iter().any(|k| k.profile) && keys.iter().any(|k| !k.profile), "both flag values occur: {keys:?}");
         let base = Features::default();
         for k in &keys {

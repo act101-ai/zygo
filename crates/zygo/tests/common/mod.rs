@@ -11,6 +11,31 @@ pub fn scratch_home<'a>(cmd: &'a mut Command, home: &Path) -> &'a mut Command {
     cmd.env("HOME", home).env("LOCALAPPDATA", home).env("APPDATA", home).env("ZYGO_CONFIG", home.join("config.toml"))
 }
 
+/// [`scratch_home`], and the home holds the default set of first-party plugins, as an install selects it (PH-16,
+/// plugin host design PH§6.13): the plugins built from `plugins/` (`sh scripts/build-plugins.sh`) in the store,
+/// approved and precompiled, and the user config lines that select them, appended to `home/config.toml`. A test that
+/// writes that file again after this call has no default set.
+pub fn default_set_home<'a>(cmd: &'a mut Command, home: &Path) -> &'a mut Command {
+    zygo_plugins::testing::install_default_set(&home_paths(home)).unwrap_or_else(|e| panic!("the default set: {e:#}"));
+    scratch_home(cmd, home)
+}
+
+/// The paths that `Paths::from_env` gives a `zygo` run with the environment of [`scratch_home`].
+pub fn home_paths(home: &Path) -> zygo_core::paths::Paths {
+    let (cache_dir, data_dir) =
+        if cfg!(windows) { (home.join("zygo").join("cache"), home.join("zygo")) } else { (home.join(".cache/zygo"), home.join(".local/share/zygo")) };
+    zygo_core::paths::Paths {
+        config_file: home.join("config.toml"),
+        sessions_dir: cache_dir.join("sessions"),
+        marketplaces_dir: cache_dir.join("marketplaces"),
+        plugin_store: data_dir.join("plugins"),
+        approvals_file: data_dir.join("approvals.toml"),
+        usage_db: data_dir.join("usage.db"),
+        cache_dir,
+        data_dir,
+    }
+}
+
 /// The user config that turns the built-in marketplace off (FX-23; WD-14 review F1). A user `act101` entry with an
 /// empty `ref` (the built-in source stays, §15.1), and sync skips a built-in entry without a `ref` (`zygo-plugins`
 /// `sync.rs` `engine`), so no launch clones `github:act101-ai/act101` or reaches the network. Its `[[marketplace]]`

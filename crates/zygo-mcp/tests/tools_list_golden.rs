@@ -57,7 +57,10 @@ fn rendered(agent: Agent, s: &Session) -> String {
     let ctx = McpCtx::resolve_with(agent, &s.paths, None, s.session_dir.clone(), &mut warn).unwrap();
     assert_eq!(String::from_utf8(warn).unwrap(), "");
     assert_eq!(ctx.features, s.features); // the config and the view hold the same values
-    let tools = zygo_mcp::tools::build(&ctx).unwrap();
+                                          // PH-16: the plugin tools of the default set, built from `plugins/`, as a launch selects them.
+    let on: Vec<&str> = zygo_core::module::toggle_keys().into_iter().map(|k| k.key).filter(|k| s.features.toggle(k) == Some(true)).collect();
+    let plugins = zygo_plugins::testing::default_set_session(s.session_dir.as_ref(), &on).unwrap();
+    let tools = zygo_mcp::tools::build_with_plugins(&ctx, zygo_mcp::tools::results::tools, zygo_mcp::tools::work::tools, Some(plugins)).unwrap();
     let mut out = Vec::new();
     zygo_mcp::server::serve(agent, &tools, &b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n"[..], &mut out).unwrap();
     let reply: serde_json::Value = serde_json::from_slice(&out).unwrap();

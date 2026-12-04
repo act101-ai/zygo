@@ -6,7 +6,6 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use zygo_config::Merged;
 use zygo_core::esc;
-use zygo_core::module::{Module, Toggle};
 use zygo_core::paths::Paths;
 use zygo_core::plugin_set::{ActivePlugin, ActiveSet};
 use zygo_core::session_dir::SessionDir;
@@ -25,12 +24,9 @@ use zygo_usage::{plugin_set_id, PluginSetRow, Store};
 ///
 /// A plugin left out for its store copy or its approval gets no line here: the delivery of the launch gives it.
 pub fn select(paths: &Paths, cfg: &Merged, sel: &Selection, failures: &[(String, String)], deadline: Instant) -> (ActiveSet, Vec<String>) {
-    let toggles = Module::ALL
-        .iter()
-        .filter_map(|m| match m.spec().toggle {
-            Toggle::Key(k) => Some(k.key),
-            Toggle::Always => None,
-        })
+    let toggles = zygo_core::module::toggle_keys()
+        .into_iter()
+        .map(|k| k.key)
         .filter(|k| cfg.config.features.toggle(k) == Some(true))
         .map(String::from)
         .collect();

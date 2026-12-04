@@ -27,7 +27,25 @@ pub fn run(agent: Option<Agent>) -> i32 {
         zygo_usage::store::HOOK_DB_BOUND,
         Clock::real(),
     );
-    let served = tools::build(&ctx).and_then(|t| serve_recorded(agent, &t, std::io::stdin().lock(), std::io::stdout().lock(), &calls));
+    // The plugin tools (PH§6.3): in a session, the active set of its `plugins.json`; outside a session, the selection
+    // of the user config, as for a plugin verb (PH-16: the tool `compact` of `zygo-compact` is listed outside a
+    // session too). The scratch folder of the second lives until the server ends.
+    // A session folder with no `plugins.json` (a launch of a zygo before PH-7, or a folder set by hand) is outside a
+    // session here.
+    let launched = ctx.session_dir.as_ref().is_some_and(|sd| sd.plugins_json().is_file());
+    let (plugins, _scratch) = if launched {
+        (tools::plugin::open(&ctx, &paths, tools::plugin::git_builder()), None)
+    } else {
+        match super::plugin_verbs::open(&paths, None, &|| super::plugin_verbs::local_merged(&paths)) {
+            Some(p) => {
+                let (session, scratch) = p.into_parts();
+                (Some(session), scratch)
+            }
+            None => (None, None),
+        }
+    };
+    let served = tools::build_with_plugins(&ctx, tools::results::tools, tools::work::tools, plugins)
+        .and_then(|t| serve_recorded(agent, &t, std::io::stdin().lock(), std::io::stdout().lock(), &calls));
     match served {
         Ok(()) => 0,
         Err(e) => {

@@ -51,12 +51,12 @@ pub use gate::{HostCtx, Toggles};
 /// ```
 /// use zygo_core::module::Module;
 ///
-/// assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "statusline", "plan", "workspace", "lead_edit"]);
+/// assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "work_units", "workspace_tool", "mail", "statusline", "plan", "workspace", "lead_edit"]);
 /// assert_eq!(Module::ALL.map(|m| m.as_str().parse::<Module>().unwrap()), Module::ALL);
 /// assert_ne!(Module::ALL[0], Module::ALL[1]);
 /// assert_eq!(
 ///     Module::ALL.map(|m| format!("{m:?}")),
-///     ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail", "Statusline", "Plan", "Workspace", "LeadEdit"]
+///     ["Base", "Results", "WorkUnits", "WorkspaceTool", "Mail", "Statusline", "Plan", "Workspace", "LeadEdit"]
 /// );
 /// ```
 ///
@@ -199,7 +199,7 @@ macro_rules! modules {
     };
 }
 
-modules! { Base, Results, WorkUnits, CompactTool, WorkspaceTool, Mail, Statusline, Plan, Workspace, LeadEdit }
+modules! { Base, Results, WorkUnits, WorkspaceTool, Mail, Statusline, Plan, Workspace, LeadEdit }
 
 /// The id of each module of `Module::ALL`, in that order, read from the descriptors when the crate compiles.
 static IDS: [&str; Module::COUNT] = {
@@ -219,7 +219,6 @@ impl Module {
             Kind::Base => &base::SPEC,
             Kind::Results => &results::SPEC,
             Kind::WorkUnits => &work_units::SPEC,
-            Kind::CompactTool => &compact_tool::SPEC,
             Kind::WorkspaceTool => &workspace_tool::SPEC,
             Kind::Mail => &mail::SPEC,
             Kind::Statusline => &statusline::SPEC,
@@ -235,13 +234,12 @@ impl Module {
             Kind::Base => 0,
             Kind::Results => 1,
             Kind::WorkUnits => 2,
-            Kind::CompactTool => 3,
-            Kind::WorkspaceTool => 4,
-            Kind::Mail => 5,
-            Kind::Statusline => 6,
-            Kind::Plan => 7,
-            Kind::Workspace => 8,
-            Kind::LeadEdit => 9,
+            Kind::WorkspaceTool => 3,
+            Kind::Mail => 4,
+            Kind::Statusline => 5,
+            Kind::Plan => 6,
+            Kind::Workspace => 7,
+            Kind::LeadEdit => 8,
         }
     }
 
@@ -265,7 +263,7 @@ const _: () = {
     }
 };
 
-/// The kind's name (`Base`, `Results`, `WorkUnits`, `CompactTool`, `WorkspaceTool`, `Mail`, `Statusline`, `Plan`, `Workspace`, `LeadEdit`).
+/// The kind's name (`Base`, `Results`, `WorkUnits`, `WorkspaceTool`, `Mail`, `Statusline`, `Plan`, `Workspace`, `LeadEdit`).
 impl fmt::Debug for Module {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&self.0, f)
@@ -527,6 +525,39 @@ pub enum ViewUse {
     Both,
 }
 
+/// The `[features]` keys of the modules that moved out of the binary into a plugin of the default set (plugin host
+/// design PH§6.13, D21). Each keeps its default and its sources; it gates the contributions of the plugin whose
+/// manifest names it as `toggle`. No module of `Module::ALL` has one of these keys.
+pub static PLUGIN_TOGGLES: [ToggleKey; 1] = [compact_tool::TOGGLE];
+
+/// Each `[features]` key: the key of each module of `Module::ALL` that has one, in that order, then each key of
+/// [`PLUGIN_TOGGLES`] in its order.
+pub fn toggle_keys() -> Vec<ToggleKey> {
+    Module::ALL
+        .iter()
+        .filter_map(|m| match m.spec().toggle {
+            Toggle::Key(k) => Some(k),
+            Toggle::Always => None,
+        })
+        .chain(PLUGIN_TOGGLES)
+        .collect()
+}
+
+/// The `[features]` key `key` of [`toggle_keys`].
+pub fn toggle_key(key: &str) -> Option<ToggleKey> {
+    toggle_keys().into_iter().find(|k| k.key == key)
+}
+
+/// The tools of the plugins of the default set that moved out of a module (plugin host design PH§6.13), each with
+/// the id of that module. A `tool_calls` row of such a tool keeps that id (HC§6.9).
+pub static PLUGIN_TOOLS: [(&str, &str); 1] = [(tools::COMPACT, compact_tool::TOGGLE.key)];
+
+/// The module id of a `tool_calls` row of the tool `name`: the id of the module that declares it, else the id of the
+/// module that the plugin tool moved out of ([`PLUGIN_TOOLS`]). `None` for any other name.
+pub fn tool_row_module(name: &str) -> Option<&'static str> {
+    owner(Contribution::Tool, name).map(|m| m.as_str()).or_else(|| PLUGIN_TOOLS.iter().find(|(t, _)| *t == name).map(|(_, m)| *m))
+}
+
 /// The open gate: each client, no need, no other module, listed when active.
 pub const OPEN: Gate = Gate { clients: Clients::All, needs: &[], also: &[], listed: Listed::WhenActive };
 
@@ -534,7 +565,8 @@ pub const OPEN: Gate = Gate { clients: Clients::All, needs: &[], also: &[], list
 pub mod tools {
     /// The name of zygo's MCP server (FM§6.5).
     pub const SERVER: &str = "zygo";
-    /// The tool of the `compact_tool` module.
+    /// The tool of the plugin `zygo-compact` (plugin host design PH§6.1): the proxy sees its calls (§10.2.3 trigger 2),
+    /// and zygo lists it only to a client whose descriptor has `lists_compact_tool`.
     pub const COMPACT: &str = "compact";
     /// The first tool of the `work_units` module.
     pub const WORK_BEGIN: &str = "work_begin";
@@ -751,13 +783,12 @@ mod tests {
                 Kind::Base => 0,
                 Kind::Results => 1,
                 Kind::WorkUnits => 2,
-                Kind::CompactTool => 3,
-                Kind::WorkspaceTool => 4,
-                Kind::Mail => 5,
-                Kind::Statusline => 6,
-                Kind::Plan => 7,
-                Kind::Workspace => 8,
-                Kind::LeadEdit => 9,
+                Kind::WorkspaceTool => 3,
+                Kind::Mail => 4,
+                Kind::Statusline => 5,
+                Kind::Plan => 6,
+                Kind::Workspace => 7,
+                Kind::LeadEdit => 8,
             }
         }
         for (i, m) in Module::ALL.iter().enumerate() {
@@ -769,7 +800,7 @@ mod tests {
     #[test]
     fn module_all_len_is_the_variant_count() {
         assert_eq!(Module::ALL.len(), Module::COUNT);
-        assert_eq!(Module::COUNT, 10);
+        assert_eq!(Module::COUNT, 9);
         let mut seen = [false; Module::COUNT];
         for m in Module::ALL {
             assert!(!seen[m.index()], "{m:?} seen twice");

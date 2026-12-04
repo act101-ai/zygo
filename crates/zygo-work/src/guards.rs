@@ -12,7 +12,7 @@ use serde_json::Value;
 use zygo_config::{Level, Merged};
 use zygo_core::esc;
 use zygo_core::hook::{HookInput, HookOutput, HookReply};
-use zygo_core::module::{gate_of, order, Contribution, HostCtx, Module, Toggle, Toggles};
+use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::plugin_set::ActiveSet;
@@ -127,13 +127,10 @@ fn plugin_guards(sd: &SessionDir, paths: &Paths) -> Option<(Session, ActiveSet, 
     (!rows.is_empty()).then_some((session, active, rows))
 }
 
-/// The effective value of the `[features]` key `key` of a plugin toggle (D21): for a module key, the module toggles of
+/// The effective value of the `[features]` key `key` of a plugin toggle (D21): for a key of `toggle_keys`, the toggles of
 /// the chain; for any other key, the launch value of `plugins.json`.
 fn plugin_toggle_on(key: &str, toggles: &Toggles, active: &ActiveSet) -> bool {
-    match Module::ALL.iter().copied().find(|m| matches!(m.spec().toggle, Toggle::Key(k) if k.key == key)) {
-        Some(m) => toggles.on(m),
-        None => active.toggles.iter().any(|t| t == key),
-    }
+    toggles.key_on(key).unwrap_or_else(|| active.toggles.iter().any(|t| t == key))
 }
 
 /// The level a plugin guard runs at: the level of the core row of its name (a `Policy` row needs a policy, else the

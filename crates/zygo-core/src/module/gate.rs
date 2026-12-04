@@ -3,7 +3,7 @@
 
 use std::cell::OnceCell;
 
-use super::{declared, gates, Clients, Contribution, Gate, Listed, Module, Need, Toggle, ToggleKey, ViewUse};
+use super::{declared, gates, Clients, Contribution, Gate, Listed, Module, Need, Toggle, ToggleKey, ViewUse, PLUGIN_TOGGLES};
 use crate::overrides::Overrides;
 use crate::session_view::SessionView;
 use crate::Agent;
@@ -18,6 +18,7 @@ pub struct Toggles<'a> {
     view_value: OnceCell<Option<&'a SessionView>>,
     overrides_value: OnceCell<Option<&'a Overrides>>,
     config_values: [OnceCell<Option<bool>>; Module::COUNT],
+    plugin_config_values: [OnceCell<Option<bool>>; PLUGIN_TOGGLES.len()],
 }
 
 impl<'a> Toggles<'a> {
@@ -35,6 +36,7 @@ impl<'a> Toggles<'a> {
             view_value: OnceCell::new(),
             overrides_value: OnceCell::new(),
             config_values: std::array::from_fn(|_| OnceCell::new()),
+            plugin_config_values: std::array::from_fn(|_| OnceCell::new()),
         }
     }
 
@@ -42,10 +44,26 @@ impl<'a> Toggles<'a> {
     /// when `session` is true; (2) the view value, when `view` is `Replaces` or `Both` (with `Both`, a view value of
     /// true gives on only when the config value exists and is true); (3) the config value; (4) `default`.
     pub fn on(&self, module: Module) -> bool {
-        let k = match module.spec().toggle {
-            Toggle::Always => return true,
-            Toggle::Key(k) => k,
-        };
+        match module.spec().toggle {
+            Toggle::Always => true,
+            Toggle::Key(k) => self.key_rule(&k, &self.config_values[module.index()]),
+        }
+    }
+
+    /// The value of the `[features]` key `key` by the rule of [`Toggles::on`]: for the key of a module of
+    /// `Module::ALL`, `on` of that module; for a key of `PLUGIN_TOGGLES` (a module that moved into a plugin, PH§6.13),
+    /// the same rule over its `ToggleKey`. `None` for any other key.
+    pub fn key_on(&self, key: &str) -> Option<bool> {
+        if let Some(m) = Module::ALL.into_iter().find(|m| matches!(m.spec().toggle, Toggle::Key(k) if k.key == key)) {
+            return Some(self.on(m));
+        }
+        let i = PLUGIN_TOGGLES.iter().position(|k| k.key == key)?;
+        Some(self.key_rule(&PLUGIN_TOGGLES[i], &self.plugin_config_values[i]))
+    }
+
+    /// The rule of `on` for the key `k`; `cell` holds its config value, read at the first use.
+    fn key_rule(&self, k: &ToggleKey, cell: &OnceCell<Option<bool>>) -> bool {
+        let config = || *cell.get_or_init(|| (self.config)(k.key));
         if k.session {
             if let Some(v) = self.overrides().and_then(|o| o.toggle(k.key)) {
                 return v;
@@ -54,12 +72,12 @@ impl<'a> Toggles<'a> {
         if k.view != ViewUse::No {
             if let Some(v) = self.view().and_then(|view| view.toggle(k.key)) {
                 return match k.view {
-                    ViewUse::Both => v && self.config(module, &k) == Some(true),
+                    ViewUse::Both => v && config() == Some(true),
                     ViewUse::Replaces | ViewUse::No => v,
                 };
             }
         }
-        self.config(module, &k).unwrap_or(k.default)
+        config().unwrap_or(k.default)
     }
 
     /// The session view, read at the first call.
@@ -70,11 +88,6 @@ impl<'a> Toggles<'a> {
     /// The session overrides, read at the first call.
     fn overrides(&self) -> Option<&'a Overrides> {
         *self.overrides_value.get_or_init(|| (self.overrides)())
-    }
-
-    /// The config value of the key of `module`, read at the first call for that module.
-    fn config(&self, module: Module, k: &ToggleKey) -> Option<bool> {
-        *self.config_values[module.index()].get_or_init(|| (self.config)(k.key))
     }
 }
 

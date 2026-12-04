@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use zygo_core::esc;
 use zygo_core::hook::{guarded, HookFn, HookInput, HookOutput};
-use zygo_core::module::{Module, Toggle, Toggles};
+use zygo_core::module::Toggles;
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::plugin_set::ActiveSet;
@@ -148,19 +148,20 @@ fn plugin_replies(name: &str, input: &HookInput, ctx: &HookCtx) -> Option<Vec<se
     Some(replies)
 }
 
-/// The effective value of the `[features]` key `key` of a plugin toggle (D21): for a module key, the rule of
+/// The effective value of the `[features]` key `key` of a plugin toggle (D21): for a key of `toggle_keys`, the rule of
 /// `Toggles::on` over the launch values of `plugins.json`, the session view and the session overrides; for any other
 /// key, the launch value.
 fn toggle_on(active: &ActiveSet, sd: &SessionDir, key: &str) -> bool {
     let launch = active.toggles.iter().any(|t| t == key);
-    let module = Module::ALL.iter().copied().find(|m| matches!(m.spec().toggle, Toggle::Key(k) if k.key == key));
-    let Some(module) = module else { return launch };
+    if zygo_core::module::toggle_key(key).is_none() {
+        return launch;
+    }
     let config = |k: &str| Some(active.toggles.iter().any(|t| t == k));
     let view_value = SessionView::load(sd).ok();
     let view = || view_value.as_ref();
     let overrides_value = Overrides::load(sd);
     let overrides = || Some(&overrides_value);
-    Toggles::new(&config, &view, &overrides).on(module)
+    Toggles::new(&config, &view, &overrides).key_on(key).unwrap_or(launch)
 }
 
 /// Each text of `v`, at any depth, through `esc` (PH§6.16).

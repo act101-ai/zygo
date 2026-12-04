@@ -47,3 +47,5 @@ fs4.workspace = true
 ulid.workspace = true
 zygo = { path = ".", features = ["test-hooks"] }
 zygo-plugin-host = { workspace = true, features = ["test-support"] }
+# `testing`: the default set built from `plugins/` (PH-16).
+zygo-plugins = { workspace = true, features = ["test-support"] }

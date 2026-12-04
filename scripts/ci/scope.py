@@ -7,7 +7,11 @@ The script computes one input hash for each unit from git object ids of HEAD, re
 hashes with one `git fetch`, and gives the units that have no record. The units and their systems:
   - one for each workspace member (the package name), on ubuntu only;
   - install, on ubuntu, macos and windows;
-  - premises, on ubuntu and macos.
+  - premises, on ubuntu and macos;
+  - one for each first-party plugin `plugins/<name>/` (a folder with zygo/plugin.toml), `plugin-<name>`, on ubuntu
+    only (plugin host design PH§6.10). Its inputs are the mechanism inputs, the toolchain file, the plugin workspace
+    (PLUGIN_INPUTS) and its own folder. The plan holds it in the list of crates; the test job builds it with
+    scripts/build-plugins.sh and runs its tests.
 The inputs of a crate unit are of two classes.
   - Propagating inputs: the mechanism inputs, the build inputs, and for the crate and each member that it needs, the
     top-level entries of the manifest directory but `tests`, `benches` and `examples` (TEST_FOLDERS), and each
@@ -24,15 +28,16 @@ is a failed read), GITHUB_SERVER_URL (default https://github.com), CI_DEFAULT_BR
 GITHUB_STEP_SUMMARY (files to append to, when set).
 Output: a table on stdout and in GITHUB_STEP_SUMMARY (unit, system, hash, `recorded at <commit>`, `recorded at
 <commit> (legacy hash)` for a record of the old input set (LEGACY_COMMIT), or `run`); one line
-`record read request: git fetch, <n> refspecs` on stdout for each fetch; four lines in GITHUB_OUTPUT:
+`record read request: git fetch, <n> refspecs` on stdout for each fetch; five lines in GITHUB_OUTPUT:
   plan=<JSON>          {"ubuntu-latest": {"system": "ubuntu", "crates": [{"name": ..., "hash": ...}], "install": <hash
                        or null>, "premises": <hash or null>}, "macos-latest": {...}, "windows-latest": {...}}
   test_os=<JSON>       the matrix values with a crate in the plan: ["ubuntu-latest"] or []
   install_os=<JSON>    the matrix values with install in the plan
   premises_os=<JSON>   the matrix values with premises in the plan
+  default_set=<JSON>   DEFAULT_SET_CRATES: the crates whose tests need the plugins that scripts/build-plugins.sh builds
 A failed read (three failed tries) gives the plan with each unit for each system and one `::warning::` line.
-Exit status: 0 after a good read and after a failed read; 1 when a member has a reserved name or a name outside
-^[a-z0-9-]+$, and for each argument list but `plan`.
+Exit status: 0 after a good read and after a failed read; 1 when a member has a reserved name, a name that starts
+with `plugin-` or a name outside ^[a-z0-9-]+$, and for each argument list but `plan`.
 """
 
 import base64
@@ -142,6 +147,9 @@ OUTSIDE_READS = (
     ("crates/zygo-launch/tests/stub_hook", ("zygo-launch",)),
     # `#[path = "../../tests/dead_port/mod.rs"]` in crates/zygo/src/cmd/compact.rs and up.rs (unit tests in `src/`).
     ("crates/zygo/tests/dead_port", ("zygo",)),
+    # src/testing.rs (zygo-plugins, feature test-support): the default set of first-party plugins, built from plugins/
+    # into target/plugins (PH-16). The crates that depend on zygo-plugins get it too.
+    ("plugins", ("zygo-plugins",)),
 )
 
 # The alone inputs that are fixed: a path that only files in the `tests/`, `benches/` or `examples/` folder of a crate
@@ -192,7 +200,25 @@ ALONE_READS = (
     ("fixtures/tmux/pw18.txt", ("zygo-workspace",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
     ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),
+    # The default set of first-party plugins (PH-16): the tests of DEFAULT_SET_CRATES install the plugins that
+    # scripts/build-plugins.sh builds from plugins/ into target/plugins (zygo_plugins::testing, feature
+    # test-support), so the source and the build script are inputs of these crates. zygo gets plugins/ through its
+    # dependency on zygo-plugins (OUTSIDE_READS); zygo-mcp has zygo-plugins as a dev-dependency only.
+    ("plugins", ("zygo-mcp",)),
+    ("scripts/build-plugins.sh", ("zygo", "zygo-mcp")),
 )
+
+# The crates whose tests need the built default set (ALONE_READS `plugins`): the test job runs
+# `sh scripts/build-plugins.sh` before the first of them.
+DEFAULT_SET_CRATES = ("zygo", "zygo-mcp")
+
+# The first-party plugins (plugin host design PH§6.10): each folder of PLUGINS_DIR with zygo/plugin.toml is a unit
+# PLUGIN_PREFIX + <folder name> on PLUGIN_SYSTEMS. PLUGIN_INPUTS are inputs of each plugin unit: the plugin workspace,
+# the guest bindings, the host interface they are generated from, and the build script.
+PLUGINS_DIR = "plugins"
+PLUGIN_PREFIX = "plugin-"
+PLUGIN_INPUTS = ("plugins/Cargo.toml", "plugins/Cargo.lock", "plugins/zygo-plugin-api", "crates/zygo-plugin-host/wit",
+                 "scripts/build-plugins.sh")
 
 # The whole-tree crates: the input of each is the root tree id (C§6.4).
 WHOLE_TREE = ("zygo-scan",)
@@ -349,10 +375,21 @@ SENTINEL = "refs/got/sentinel"
 
 
 def check_names(members):
-    """Stops with an error when a member has a reserved name or a name that cannot be part of a record name."""
+    """Stops with an error when a member has a reserved name, the name of a plugin unit or a name that cannot be part
+    of a record name."""
     for name in sorted(members):
-        if name in RESERVED or not UNIT_NAME.fullmatch(name):
+        if name in RESERVED or name.startswith(PLUGIN_PREFIX) or not UNIT_NAME.fullmatch(name):
             sys.exit("scope.py: the member name '%s' is reserved or does not match ^[a-z0-9-]+$" % name)
+
+
+def plugins_of(root):
+    """The folder names of the first-party plugins of the work tree at `root`: each folder of PLUGINS_DIR with
+    zygo/plugin.toml whose name can be part of a unit name, sorted."""
+    folder = os.path.join(root, PLUGINS_DIR)
+    if not os.path.isdir(folder):
+        return ()
+    return tuple(sorted(n for n in os.listdir(folder)
+                        if UNIT_NAME.fullmatch(n) and os.path.isfile(os.path.join(folder, n, "zygo", "plugin.toml"))))
 
 
 def closure(name, members):
@@ -374,8 +411,9 @@ def programs(root):
     return tuple(sorted(n for n in os.listdir(folder) if os.path.isdir(os.path.join(folder, n))))
 
 
-def unit_inputs(members, toolchain, work_programs, outside_reads, alone_reads):
-    """The input paths: {"mechanism", "build", "install", "premises": lists; "own", "alone": {crate: list}}.
+def unit_inputs(members, toolchain, work_programs, outside_reads, alone_reads, plugins=()):
+    """The input paths: {"mechanism", "build", "install", "premises": lists; "own", "alone": {crate: list};
+    "plugins": {plugin folder name: list}}.
 
     "own" holds the propagating paths of a crate: its manifest directory (unit_hashes takes the top-level entries
     but TEST_FOLDERS from it) and its `outside_reads` paths. "alone" holds the paths that are inputs of the crate
@@ -391,6 +429,7 @@ def unit_inputs(members, toolchain, work_programs, outside_reads, alone_reads):
         "premises": list(PREMISES_INPUTS) + [WORK_DIR + "/" + p + "/nodes" for p in work_programs],
         "own": own,
         "alone": alone,
+        "plugins": {p: list(toolchain) + list(PLUGIN_INPUTS) + [PLUGINS_DIR + "/" + p] for p in plugins},
     }
 
 
@@ -441,6 +480,9 @@ def unit_hashes(members, inputs, ids, root_tree, whole_tree=WHOLE_TREE, schema=S
     for unit in RESERVED:
         hashes[unit] = digest({"unit": unit, "schema": schema, "mechanism": mechanism,
                                "inputs": labelled(ids, inputs[unit])})
+    for plugin, paths in inputs.get("plugins", {}).items():
+        hashes[PLUGIN_PREFIX + plugin] = digest({"unit": "plugin", "schema": schema, "mechanism": mechanism,
+                                                 "inputs": labelled(ids, paths)})
     return hashes
 
 
@@ -478,8 +520,8 @@ def with_legacy(names, old, records):
 def input_paths(inputs):
     """Each input path of each unit, sorted. The root folder (the directory of a member in the root) is not in it."""
     paths = set(inputs["mechanism"] + inputs["build"] + inputs["install"] + inputs["premises"])
-    for group in ("own", "alone"):
-        for entries in inputs[group].values():
+    for group in ("own", "alone", "plugins"):
+        for entries in inputs.get(group, {}).values():
             paths.update(entries)
     return sorted(p for p in paths if p)
 
@@ -543,7 +585,7 @@ def alone_reads(root):
 def real_inputs(root, members):
     """The input paths of each unit (unit_inputs) for the work tree at `root`."""
     toolchain = sorted(n for n in os.listdir(root) if n.startswith("rust-toolchain"))
-    return unit_inputs(members, toolchain, programs(root), OUTSIDE_READS, alone_reads(root))
+    return unit_inputs(members, toolchain, programs(root), OUTSIDE_READS, alone_reads(root), plugins_of(root))
 
 
 def real_hash_sets(root, members, run_cmd=None, rev="HEAD"):
@@ -688,7 +730,8 @@ def plan_main():
     print(text, end="", flush=True)
     append(os.environ.get("GITHUB_STEP_SUMMARY"), text)
     append(os.environ.get("GITHUB_OUTPUT"), "".join("%s=%s\n" % (key, json.dumps(value, separators=(",", ":"))) for key, value in (
-        ("plan", plan), ("test_os", test_os), ("install_os", install_os), ("premises_os", premises_os))))
+        ("plan", plan), ("test_os", test_os), ("install_os", install_os), ("premises_os", premises_os),
+        ("default_set", list(DEFAULT_SET_CRATES)))))
 
 
 def main(argv):
