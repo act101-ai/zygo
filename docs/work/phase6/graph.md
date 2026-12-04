@@ -70,7 +70,7 @@ Auth providers (prefix AP); spec: `docs/specs/2026-12-03-auth-providers-design.m
 | AP-14 | The `codex` refresh: one refresh per account under a file lock, atomic write, `zygo_auth_refresh_failed` (5 🥟; PA2) | AP-13 | DONE | judgment | 62bd1faa; acceptance pass |
 | AP-15 | `zygo auth` for the `claude` and `codex` kinds: add with the vendor program, list, status, rm (5 🥟) | AP-5, AP-10, AP-14 | DONE | implementation | af9fea8e; acceptance pass |
 | AP-16 | Documents and live scripts say the `claude` kind in place of passthrough (3 🥟) | AP-11, AP-12, AP-15 | DONE | implementation | ca88d5ff; acceptance pass |
-| AP-17 | Live acceptance: A-G1 in one session, the pass results of PA1 and PA2, the operator's converted config checks clean (3 🥟) | AP-16 | TODO | judgment | — |
+| AP-17 | Live acceptance: A-G1 in one session, the pass results of PA1 and PA2, the operator's converted config checks clean (3 🥟) | AP-16 | IN-PROGRESS | judgment | wt .worktrees/phase6/AP-17; attempts=0 |
 
 ## Log
 
