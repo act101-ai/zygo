@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use anyhow::anyhow;
@@ -8,7 +9,7 @@ use zygo_hooks::statusline::pct;
 use zygo_mcp::tools::TOOLS;
 use zygo_plugins::check::esc;
 use zygo_usage::module_metrics::{MetricValue, ModuleReport};
-use zygo_usage::{Filter, Rates, Savings, Store, Summary};
+use zygo_usage::{plugin_set_id, query, Filter, PluginSetUsage, Rates, Savings, Store, Summary};
 use zygo_work::report::parse_since;
 
 use zygo_config::keys::default_store;
@@ -18,7 +19,7 @@ use zygo_launch::serve_client::{from_config, sync_pending, Unreachable};
 use super::verbs::{base, VerbCtx};
 use super::UsageError;
 
-const USAGE: &str = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules]";
+const USAGE: &str = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins]";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
@@ -26,6 +27,7 @@ pub struct Args {
     pub since: Option<String>,
     pub sync: bool,
     pub modules: bool,
+    pub plugins: bool,
 }
 
 pub fn parse(args: &[String]) -> Result<Args, UsageError> {
@@ -40,6 +42,7 @@ pub fn parse(args: &[String]) -> Result<Args, UsageError> {
         match flag {
             "--sync" if inline.is_none() => out.sync = true,
             "--modules" if inline.is_none() => out.modules = true,
+            "--plugins" if inline.is_none() => out.plugins = true,
             "--session" | "--since" => {
                 let value = inline.or_else(|| it.next().cloned()).ok_or_else(bad)?;
                 let slot = if flag == "--session" { &mut out.session } else { &mut out.since };
@@ -50,8 +53,9 @@ pub fn parse(args: &[String]) -> Result<Args, UsageError> {
             _ => return Err(bad()),
         }
     }
-    // HC§6.9: `--modules` with `--sync` is a usage error.
-    if out.sync && out.modules {
+    // HC§6.9: `--modules` with `--sync` is a usage error; PH-8: so is `--plugins` with `--sync`, and the two reports
+    // `--modules` and `--plugins` are one at a time.
+    if (out.sync && (out.modules || out.plugins)) || (out.modules && out.plugins) {
         return Err(bad());
     }
     Ok(out)
@@ -168,6 +172,15 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
     let price = |m: &str, pv: &str, n: u64| catalog.as_ref().and_then(|c| rates(c, m, pv, n));
     let fail = |e: anyhow::Error| anyhow!("zygo usage: {}", esc(&e.to_string()));
     let f = Filter { session, since };
+    if a.plugins {
+        // As `--modules`: no database gives no group and makes no file.
+        let groups = if ctx.paths.usage_db.exists() {
+            Store::open_read_only(&ctx.paths.usage_db).and_then(|st| plugin_groups(&st, &f)).map_err(fail)?
+        } else {
+            vec![]
+        };
+        return Ok(plugins_text(&scope, &groups));
+    }
     if a.modules {
         // HC§6.9: no database gives zero values and makes no file (`open_read_only` only when the file exists).
         let r = if ctx.paths.usage_db.exists() {
@@ -280,6 +293,98 @@ pub fn modules_text(scope: &str, report: &ModuleReport, context: &dyn Fn(Module)
         report.tools.iter().filter(|t| !owner(Contribution::Tool, &t.tool).is_some_and(|m| m.as_str() == t.module)).map(|t| t.calls).sum();
     if other > 0 {
         let _ = write!(o, "\nother:\n  {other} calls of names that this zygo does not know");
+    }
+    o
+}
+
+/// The groups of `zygo usage --plugins` for `f` (PH§6.8, D20). With no session this is `query::plugin_sets`; with a
+/// session, the session's request rows with `ts >= since` are grouped here the same way (sorted by set id, `None`
+/// first), and each set's plugins come from `query::plugin_sets`.
+fn plugin_groups(store: &Store, f: &Filter) -> anyhow::Result<Vec<PluginSetUsage>> {
+    let Some(session) = &f.session else { return query::plugin_sets(store, f.since) };
+    let mut by_set: BTreeMap<Option<String>, PluginSetUsage> = BTreeMap::new();
+    for r in store.requests_for_session(session)?.into_iter().filter(|r| f.since.is_none_or(|s| r.ts >= s)) {
+        let g = by_set.entry(r.plugin_set.clone()).or_insert_with(|| PluginSetUsage { plugin_set: r.plugin_set.clone(), ..Default::default() });
+        g.requests += 1;
+        g.input_tokens += r.input_tokens;
+        g.output_tokens += r.output_tokens;
+        g.cache_read_tokens += r.cache_read_tokens;
+        g.cache_write_tokens += r.cache_write_tokens;
+        g.estimated_usd += r.estimated_usd;
+        g.latency_ms += r.latency_ms;
+    }
+    if by_set.keys().any(Option::is_some) {
+        for all in query::plugin_sets(store, None)? {
+            if let Some(g) = by_set.get_mut(&all.plugin_set) {
+                g.plugins = all.plugins;
+            }
+        }
+    }
+    Ok(by_set.into_values().collect())
+}
+
+/// The figures of one group: `requests, in, out, cache read, cache write, $cost, ms`.
+fn plugin_figures(g: &PluginSetUsage) -> String {
+    format!(
+        "{} requests, {} in, {} out, {} cache read, {} cache write, ${:.4}, {} ms",
+        g.requests, g.input_tokens, g.output_tokens, g.cache_read_tokens, g.cache_write_tokens, g.estimated_usd, g.latency_ms
+    )
+}
+
+/// Adds the figures of `g` to `sum`.
+fn add_figures(sum: &mut PluginSetUsage, g: &PluginSetUsage) {
+    sum.requests += g.requests;
+    sum.input_tokens += g.input_tokens;
+    sum.output_tokens += g.output_tokens;
+    sum.cache_read_tokens += g.cache_read_tokens;
+    sum.cache_write_tokens += g.cache_write_tokens;
+    sum.estimated_usd += g.estimated_usd;
+    sum.latency_ms += g.latency_ms;
+}
+
+/// The text of `zygo usage --plugins` (PH§6.8, D20): the scope line; one group for each plugin set in `groups` order
+/// (the first 12 characters of its id, its plugins as `name version`; `no plugins` for the empty set, `plugins not
+/// stored` for an id with no stored rows; `no set` for the requests with no set), with its figures; then each plugin
+/// of a known set, by name, with the figures of the known sets that hold it (`with`) and of those that do not
+/// (`without`). A known set is the empty set or a set with stored rows; the `no set` group and a set whose rows are
+/// not stored are in neither figure. No final newline.
+pub fn plugins_text(scope: &str, groups: &[PluginSetUsage]) -> String {
+    let empty = plugin_set_id(&[]);
+    let known = |g: &PluginSetUsage| g.plugin_set.as_ref().is_some_and(|id| !g.plugins.is_empty() || *id == empty);
+    let mut o = format!("scope: {scope}");
+    if groups.is_empty() {
+        o.push_str("\nby plugin set: none");
+    } else {
+        o.push_str("\nby plugin set:");
+    }
+    for g in groups {
+        let head = match &g.plugin_set {
+            None => "no set:".to_string(),
+            Some(id) => {
+                let names = if !g.plugins.is_empty() {
+                    g.plugins.iter().map(|p| format!("{} {}", esc(&p.plugin), esc(&p.version))).collect::<Vec<_>>().join(", ")
+                } else if *id == empty {
+                    "no plugins".to_string()
+                } else {
+                    "plugins not stored".to_string()
+                };
+                format!("set {}: {names}", esc(&id.chars().take(12).collect::<String>()))
+            }
+        };
+        let _ = write!(o, "\n  {head}\n    {}", plugin_figures(g));
+    }
+    let names: BTreeSet<&str> = groups.iter().filter(|g| known(g)).flat_map(|g| g.plugins.iter().map(|p| p.plugin.as_str())).collect();
+    if names.is_empty() {
+        o.push_str("\nby plugin, with and without: none");
+        return o;
+    }
+    o.push_str("\nby plugin, with and without:");
+    for name in names {
+        let (mut with, mut without) = (PluginSetUsage::default(), PluginSetUsage::default());
+        for g in groups.iter().filter(|g| known(g)) {
+            add_figures(if g.plugins.iter().any(|p| p.plugin == name) { &mut with } else { &mut without }, g);
+        }
+        let _ = write!(o, "\n  {}:\n    with: {}\n    without: {}", esc(name), plugin_figures(&with), plugin_figures(&without));
     }
     o
 }
