@@ -71,7 +71,7 @@ Auth providers (prefix AP); spec: `docs/specs/2026-12-03-auth-providers-design.m
 | AP-15 | `zygo auth` for the `claude` and `codex` kinds: add with the vendor program, list, status, rm (5 🥟) | AP-5, AP-10, AP-14 | DONE | implementation | af9fea8e; acceptance pass |
 | AP-16 | Documents and live scripts say the `claude` kind in place of passthrough (3 🥟) | AP-11, AP-12, AP-15 | DONE | implementation | ca88d5ff; acceptance pass |
 | AP-17 | Live acceptance: A-G1 in one session, the pass results of PA1 and PA2, the operator's converted config checks clean (3 🥟) | AP-16 | DONE | judgment | de6a1fb3; acceptance pass |
-| AP-18 | Launch mode uses the stage 2 resolver; no second copy of the rules (3 🥟; D8) | AP-17 | IN-PROGRESS | implementation | wt .worktrees/phase6/AP-18; attempts=0 |
+| AP-18 | Launch mode uses the stage 2 resolver; no second copy of the rules (3 🥟; D8) | AP-17 | DONE | implementation | 07a0f773; acceptance pass |
 
 ## Log
 
