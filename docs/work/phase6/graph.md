@@ -68,7 +68,7 @@ Auth providers (prefix AP); spec: `docs/specs/2026-12-03-auth-providers-design.m
 | AP-12 | Serve mode refuses subscription providers at start, at reload and in `config check` (2 🥟) | AP-10 | TODO | implementation | — |
 | AP-13 | The `codex` kind: token from the account's `auth.json`, the headers and forced fields of PA1, the scrub, `zygo_auth_missing`, the GPT routes of PA3 (8 🥟; PA1, PA3) | AP-7, AP-2 | DONE | judgment | 83dbd6bd; acceptance pass |
 | AP-14 | The `codex` refresh: one refresh per account under a file lock, atomic write, `zygo_auth_refresh_failed` (5 🥟; PA2) | AP-13 | DONE | judgment | 62bd1faa; acceptance pass |
-| AP-15 | `zygo auth` for the `claude` and `codex` kinds: add with the vendor program, list, status, rm (5 🥟) | AP-5, AP-10, AP-14 | IN-PROGRESS | implementation | wt .worktrees/phase6/AP-15; attempts=0 |
+| AP-15 | `zygo auth` for the `claude` and `codex` kinds: add with the vendor program, list, status, rm (5 🥟) | AP-5, AP-10, AP-14 | DONE | implementation | af9fea8e; acceptance pass |
 | AP-16 | Documents and live scripts say the `claude` kind in place of passthrough (3 🥟) | AP-11, AP-12, AP-15 | TODO | implementation | — |
 | AP-17 | Live acceptance: A-G1 in one session, the pass results of PA1 and PA2, the operator's converted config checks clean (3 🥟) | AP-16 | TODO | judgment | — |
 
