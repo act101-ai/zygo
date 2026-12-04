@@ -15,7 +15,12 @@ use super::ProcessOutput;
 /// The most bytes of standard output, and of standard error, that a plugin gets from one program.
 pub(crate) const MAX_OUTPUT: u64 = 8 << 20;
 
-/// `exec.run`: a program that the manifest names (`exec = ["tmux"]`), found on the search `PATH`, with no shell.
+/// The variables of zygo's environment that a program of `exec` gets, besides `PATH` (the search path). No other
+/// variable passes, so no key or token reaches a plugin (PH-C7).
+const PASSED: &[&str] = &["HOME", "LANG", "TERM"];
+
+/// `exec.run`: a program that the manifest names (`exec = ["tmux"]`), found on the search `PATH`, with no shell and
+/// with only the variables `PATH`, `HOME`, `LANG` and `TERM`.
 pub(crate) fn exec(g: &Grant, program: &str, args: &[String], stdin: Vec<u8>, deadline: Duration) -> Result<ProcessOutput, String> {
     if !g.exec.iter().any(|p| p == program) {
         return Err(format!("exec {program}: not declared in the manifest (exec = [...])"));
@@ -23,7 +28,12 @@ pub(crate) fn exec(g: &Grant, program: &str, args: &[String], stdin: Vec<u8>, de
     let search = g.env.exec_path.clone().or_else(|| std::env::var_os("PATH")).unwrap_or_default();
     let path = find(program, &search).ok_or_else(|| format!("exec {program}: not found on PATH"))?;
     let mut cmd = Command::new(path);
-    cmd.args(args);
+    cmd.args(args).env_clear().env("PATH", &search);
+    for key in PASSED {
+        if let Some(v) = std::env::var_os(key) {
+            cmd.env(key, v);
+        }
+    }
     run(cmd, stdin, deadline, &format!("exec {program}"))
 }
 

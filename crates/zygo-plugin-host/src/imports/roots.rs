@@ -1,16 +1,19 @@
-//! The file roots of PH§6.6 and the `fs` and `state` imports on them. A plugin path is `<root>` or
-//! `<root>/<relative path>`; the relative path holds only plain names, and each part of it that exists must stay
-//! inside the root when its links are followed.
+//! The file roots of PH§6.6: the WASI preopened folders of a plugin, and the host's own access to them for the
+//! `state` import and the folder of `git`. A host-side path is `<root>` or `<root>/<relative path>`; the relative
+//! path holds only plain names, and each part of it that exists must stay inside the root when its links are
+//! followed.
 
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxBuilder};
+
 use super::env::Grant;
 use crate::manifest::FsRoot;
 
-/// The largest file that `fs.read` and `state.get` give a plugin: well under the memory limit of an instance.
+/// The largest file that `state.get` gives a plugin: well under the memory limit of an instance.
 pub(crate) const MAX_READ: u64 = 16 << 20;
 
 /// The longest key of the `state` import, in bytes. The file name is the key in hex.
@@ -43,6 +46,30 @@ fn root_dir(g: &Grant, root: &str, access: Access) -> Result<PathBuf, String> {
         "workspace" => declared(FsRoot::Workspace, &g.env.workspace),
         _ => Err(format!("{root:?} is not a file root: the roots are data, session, repo and workspace")),
     }
+}
+
+/// The WASI context of an instance: no network, an empty environment, no arguments, an empty stdin, stdout and stderr
+/// discarded, and the plugin's roots as the only preopened folders, by root name. The plugin's own roots (`data`,
+/// `session`) and the `workspace` root are made when missing; `repo` is read only.
+pub(crate) fn wasi_ctx(g: Option<&Grant>) -> Result<WasiCtx, String> {
+    let mut b = WasiCtxBuilder::new();
+    b.allow_tcp(false).allow_udp(false).allow_ip_name_lookup(false);
+    if let Some(g) = g {
+        let mut roots = vec![("data", g.data_root(), FsPerms::ReadWrite), ("session", g.session_root(), FsPerms::ReadWrite)];
+        if let (true, Some(repo)) = (g.fs.contains(&FsRoot::RepoRead), &g.env.repo) {
+            roots.push(("repo", repo.clone(), FsPerms::ReadOnly));
+        }
+        if let (true, Some(ws)) = (g.fs.contains(&FsRoot::Workspace), &g.env.workspace) {
+            roots.push(("workspace", ws.clone(), FsPerms::ReadWrite));
+        }
+        for (name, dir, perms) in roots {
+            if perms == FsPerms::ReadWrite {
+                make_private(&dir).map_err(|e| format!("root {name}: {e}"))?;
+            }
+            b.preopened_dir(&dir, name, perms).map_err(|e| format!("root {name}: {e:#}"))?;
+        }
+    }
+    Ok(b.build())
 }
 
 /// Make a folder that only the user can open.
@@ -136,21 +163,6 @@ pub(crate) fn remove(g: &Grant, path: &str) -> Result<(), String> {
         Err(e) => Err(e),
     };
     done.map_err(|e| format!("{path}: {e}"))
-}
-
-pub(crate) fn list(g: &Grant, path: &str) -> Result<Vec<String>, String> {
-    let (dir, _) = resolve(g, path, Access::Read)?;
-    let mut names = Vec::new();
-    for e in fs::read_dir(&dir).map_err(|e| format!("{path}: {e}"))? {
-        let e = e.map_err(|e| format!("{path}: {e}"))?;
-        let mut name = e.file_name().to_string_lossy().into_owned();
-        if e.file_type().is_ok_and(|t| t.is_dir()) {
-            name.push('/');
-        }
-        names.push(name);
-    }
-    names.sort();
-    Ok(names)
 }
 
 /// The plugin path of a `state` key: `data/state/<key in hex>`.

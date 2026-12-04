@@ -14,6 +14,7 @@ zygo-results.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 wasmtime = { workspace = true }
+wasmtime-wasi = { version = "51.0.0", default-features = false, features = ["p2"] }
 toml.workspace = true
 wasmparser = { workspace = true }
 wat = { workspace = true, optional = true }

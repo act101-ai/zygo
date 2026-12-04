@@ -3,14 +3,14 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use wasmtime::component::{Component, ComponentExportIndex, Instance, InstancePre, Linker};
 use wasmtime::{Config, Engine, Store, Trap};
 use zygo_core::module::order;
 
 use crate::faults::{FaultSink, LogSink, OFF_AFTER};
-use crate::imports::{self, Grant, HostEnv, Limits, PluginState};
+use crate::imports::{self, Grant, HostEnv, PluginState};
 use crate::manifest::{Manifest, PluginSource};
 use crate::point::*;
 
@@ -180,8 +180,8 @@ impl Host {
         }
         let component = compile(src).map_err(|e| format!("plugin {label}: not a valid component: {e}; plugin off"))?;
         let ty = component.component_type();
-        if let Some((name, _)) = ty.imports(&self.engine).find(|(name, _)| !imports::is_host_import(name)) {
-            return Err(format!("plugin {label}: imports {name}, outside zygo:host; plugin off"));
+        if let Some((name, _)) = ty.imports(&self.engine).find(|(name, _)| !imports::is_allowed_import(name)) {
+            return Err(format!("plugin {label}: imports {name}, {}; plugin off", imports::refusal(name)));
         }
         let mut exports = HashMap::new();
         for point in Point::ALL {
@@ -353,14 +353,11 @@ fn invoke(
 ) -> Result<Reply, FaultKind> {
     let deadline = ticks(c.point.deadline());
     if p.instance.is_none() {
-        let state = PluginState {
-            label: p.label.clone(),
-            log: log.clone(),
-            start: Instant::now(),
-            limits: Limits { memory: MEMORY_LIMIT, hit: false },
-            grant: env.map(|e| Grant::new(&p.manifest, e.clone())),
-            deadline: c.point.deadline(),
-        };
+        let grant = env.map(|e| Grant::new(&p.manifest, e.clone()));
+        let state = PluginState::new(p.label.clone(), log.clone(), MEMORY_LIMIT, grant, c.point.deadline()).map_err(|e| {
+            log.line(&format!("plugin {}: {e}", p.label));
+            FaultKind::Trap
+        })?;
         let mut store = Store::new(engine, state);
         store.limiter(|s| &mut s.limits);
         store.epoch_deadline_trap();

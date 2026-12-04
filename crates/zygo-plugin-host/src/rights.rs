@@ -2,7 +2,7 @@
 //! lines that the approval step shows (PH§6.11).
 
 use crate::host::supported_major;
-use crate::imports::is_host_import;
+use crate::imports::{is_allowed_import, refusal};
 use crate::inspect::Inspected;
 use crate::manifest::{FsRoot, Manifest};
 use crate::point::Point;
@@ -13,8 +13,8 @@ fn host_interface(name: &str) -> Option<(&str, &str)> {
 }
 
 /// One error for each mismatch of a component and its manifest: an export that is not a declared extension point, a
-/// declared extension point that is not exported, an import outside `zygo:host`, and `exec` or `git` imported with
-/// no declaration.
+/// declared extension point that is not exported, an import outside `zygo:host` and WASI, a WASI network import
+/// (`wasi:sockets`, `wasi:http`), and `exec` or `git` imported with no declaration.
 pub fn check(m: &Manifest, i: &Inspected) -> Vec<String> {
     let mut errors = Vec::new();
     for export in &i.exports {
@@ -40,8 +40,8 @@ pub fn check(m: &Manifest, i: &Inspected) -> Vec<String> {
         }
     }
     for import in &i.imports {
-        if !is_host_import(import) {
-            errors.push(format!("imports {import}, outside zygo:host"));
+        if !is_allowed_import(import) {
+            errors.push(format!("imports {import}, {}", refusal(import)));
             continue;
         }
         match host_interface(import).map(|(interface, _)| interface) {
