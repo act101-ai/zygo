@@ -32,3 +32,11 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-7 (high): in a hook process, `Session::open` (`crates/zygo-plugin-host/src/session.rs:163`) compiles store bytes without checking their hashes against the store manifest when the precompiled file is missing; only the launcher verifies. A store file changed after launch runs unverified.
 - PH-7 (low): an existing precompiled file is not rebuilt at launch (`crates/zygo-launch/src/plugin_host.rs:102`); a bad file is compiled again by the process that loads it.
 - PH-7 (low): `guard_level` in the session facts is empty (`crates/zygo-plugin-host/src/session.rs:96`); the guard call passes the level.
+- PH-1 (high): `cargo test -p zygo --test definition_hooks` `p1_hook_and_mcp_crates_link_only_the_scanned_crates` fails (`crates/zygo/tests/definition_hooks.rs:127`): `zygo-hooks` and `zygo-mcp` now depend on `zygo-plugin-host`, which the expected crate set does not list. CI will fail until it is fixed.
+- PH-10 (medium): a plugin verb outside a session runs in a scratch session folder removed at the end (`crates/zygo/src/cmd/plugin_verbs.rs:114`); faults are not kept across runs and the log lines are lost.
+- PH-10 (medium): plugin verb stdout and stderr go to the terminal unescaped (`crates/zygo/src/cmd/plugin_verbs.rs`); a marketplace plugin can write terminal control sequences.
+- PH-10 (medium): outside a session the verb path loads no team layer (`crates/zygo/src/cmd/plugin_verbs.rs:137`); team marketplaces are not selected for `zygo <verb>` and `zygo help`.
+- PH-10 (low): no slash form for plugin verbs (`crates/zygo/src/cmd/plugin_verbs.rs:196`); plugin verbs skip the start sweeps (`crates/zygo/src/cmd/mod.rs:609`); `zygo help` prints load lines on each call.
+- PH-11 (medium): plugin hook text passes `zygo_core::esc` (`crates/zygo/src/cmd/hook.rs:95`), which escapes newlines; a multi-line `additionalContext` from a moved module (PH-20 to PH-24) becomes one line and may break the no-change set.
+- PH-11 (medium): a plugin hook with a core hook's name runs only where that core hook is wired; when the core module is off or removed (PH-20 to PH-24), the plugin hook does not run.
+- PH-11 (low): each plugin hook adds one `zygo hook` process per tool call; an event field in the manifest would remove it.

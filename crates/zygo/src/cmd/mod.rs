@@ -31,6 +31,7 @@ pub mod mcp;
 pub mod member;
 pub mod plan;
 pub mod plugin;
+pub mod plugin_verbs;
 pub mod plugins;
 pub mod profile;
 pub mod redaction;
@@ -602,6 +603,16 @@ pub fn run() -> i32 {
                 // C6: a hook invocation never fails the agent.
                 hook::error_line(e.to_string().lines().next().unwrap_or("invalid arguments"));
                 return 0;
+            }
+            // PH§6.3 "CLI verb": a verb that no core verb has may be a plugin verb; it gets the tokens after it as
+            // given. A verb that no plugin contributes keeps the CLI's error.
+            if e.kind() == ErrorKind::InvalidSubcommand
+                && let Some(name) = std::env::args().nth(1)
+            {
+                let args: Vec<String> = std::env::args().skip(2).collect();
+                if let Some(code) = plugin_verbs::run_code(&name, &args, std::io::IsTerminal::is_terminal(&std::io::stdout())) {
+                    return code;
+                }
             }
             e.exit()
         }
