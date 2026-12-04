@@ -203,14 +203,16 @@ ALONE_READS = (
     # The default set of first-party plugins (PH-16): the tests of DEFAULT_SET_CRATES install the plugins that
     # scripts/build-plugins.sh builds from plugins/ into target/plugins (zygo_plugins::testing, feature
     # test-support), so the source and the build script are inputs of these crates. zygo gets plugins/ through its
-    # dependency on zygo-plugins (OUTSIDE_READS); zygo-mcp has zygo-plugins as a dev-dependency only.
-    ("plugins", ("zygo-mcp",)),
-    ("scripts/build-plugins.sh", ("zygo", "zygo-mcp")),
+    # dependency on zygo-plugins (OUTSIDE_READS); zygo-mcp has zygo-plugins as a dev-dependency only. The HUD tests of
+    # zygo-hooks render with the built plugin zygo-hud (`statusline::plugins::test_default_set`, feature test-hooks,
+    # PH-18); crates/zygo-core/tests/moved_modules.rs reads plugins/zygo-hud/zygo/plugin.toml.
+    ("plugins", ("zygo-core", "zygo-hooks", "zygo-mcp")),
+    ("scripts/build-plugins.sh", ("zygo", "zygo-hooks", "zygo-mcp")),
 )
 
 # The crates whose tests need the built default set (ALONE_READS `plugins`): the test job runs
 # `sh scripts/build-plugins.sh` before the first of them.
-DEFAULT_SET_CRATES = ("zygo", "zygo-mcp")
+DEFAULT_SET_CRATES = ("zygo", "zygo-hooks", "zygo-mcp")
 
 # The first-party plugins (plugin host design PH§6.10): each folder of PLUGINS_DIR with zygo/plugin.toml is a unit
 # PLUGIN_PREFIX + <folder name> on PLUGIN_SYSTEMS. PLUGIN_INPUTS are inputs of each plugin unit: the plugin workspace,

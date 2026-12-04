@@ -1626,9 +1626,13 @@ pub fn decl_caps(spec: &ModuleSpec) -> Vec<DeclCap> {
     out
 }
 
-/// `decl_caps` of each module of `Module::ALL`, in that order.
+/// `decl_caps` of each module of `Module::ALL`, in that order, then the segments of `PLUGIN_SEGMENTS`, each with its
+/// plugin in the place of the module (PH-18, D31).
 pub fn declared_caps() -> Vec<DeclCap> {
-    Module::ALL.iter().flat_map(|m| decl_caps(m.spec())).collect()
+    let moved = zygo_core::module::PLUGIN_SEGMENTS.iter().flat_map(|(plugin, _, decls)| {
+        decls.iter().map(move |d| DeclCap { kind: "segment", module: plugin, name: d.name, capability: d.capability })
+    });
+    Module::ALL.iter().flat_map(|m| decl_caps(m.spec())).chain(moved).collect()
 }
 
 /// Item 12 (FM§6.14): each `capability` is a capability id of the registry (not a criterion id). It reads no grade:

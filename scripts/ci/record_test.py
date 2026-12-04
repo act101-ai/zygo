@@ -202,19 +202,19 @@ class Record(unittest.TestCase):
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.refs(), {})
 
-    def test_more_than_23_lines_writes_nothing(self):
-        pairs = [("ubuntu", "crate-%d" % n, HASH) for n in range(24)]
+    def test_more_than_24_lines_writes_nothing(self):
+        pairs = [("ubuntu", "crate-%d" % n, HASH) for n in range(25)]
         self.put("a", "".join("%s %s %s\n" % p for p in pairs))
         code, out = self.record(pairs)
         self.assertEqual(code, 0, out)
-        self.assertIn("::warning::record: 24 lines are more than the limit of 23", out)
+        self.assertIn("::warning::record: 25 lines are more than the limit of 24", out)
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.refs(), {})
-        # 23 lines are written.
-        self.put("a", "".join("%s %s %s\n" % p for p in pairs[:23]))
+        # 24 lines are written.
+        self.put("a", "".join("%s %s %s\n" % p for p in pairs[:24]))
         code, out = self.record(pairs)
-        self.assertEqual(self.counts(out), [23, 0, 0, 0])
-        self.assertEqual(len(self.refs()), 23)
+        self.assertEqual(self.counts(out), [24, 0, 0, 0])
+        self.assertEqual(len(self.refs()), 24)
 
     def test_failed_scope_or_scope_test_writes_nothing(self):
         pairs = [("ubuntu", "zygo-core", HASH)]

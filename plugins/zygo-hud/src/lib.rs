@@ -1,0 +1,647 @@
+//! The plugin `zygo-hud` (plugin host design PH§6.1, D31): the line 1 segments of the status line HUD that moved out
+//! of the module `statusline`. The module stays as the frame (`crates/zygo-hooks/src/statusline/render.rs`): it places
+//! the segments of the layout, removes them for width, colors their runs and keeps the coupled rules of SL§6.1 rule 6
+//! (`bar` and `percent` go with `ctx`).
+//!
+//! A segment call gets the status payload of the frame (`zygo_hooks::statusline::plugins::StatusPayload`, as JSON
+//! text) and gives the runs of the segment as a JSON array of `[style, text]` pairs. A style is a color slot of the
+//! segment's declaration (`zygo/plugin.toml`), whose color the frame takes from the settings (SL§6.4), or `=` and a
+//! fixed color value of SL§6.4 (`=dim`, `=dim green`). Each text is the text of today's render (H§6.2-H§6.6): the
+//! frame adds no icon, no cut and no escape that changes it.
+
+use serde_json::Value;
+use unicode_width::UnicodeWidthChar;
+
+// ---- the payload ----
+
+/// The status payload of one render, as the frame sends it.
+pub struct Payload<'a>(&'a Value);
+
+impl<'a> Payload<'a> {
+    fn text(&self, key: &str) -> Option<&'a str> {
+        self.0.get(key).and_then(Value::as_str)
+    }
+
+    /// A text that is set and not empty.
+    fn present(&self, key: &str) -> Option<&'a str> {
+        self.text(key).filter(|s| !s.is_empty())
+    }
+
+    fn number(&self, key: &str) -> Option<u64> {
+        self.0.get(key).and_then(Value::as_u64)
+    }
+
+    fn flag(&self, key: &str) -> bool {
+        self.0.get(key).and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    fn outcome(&self) -> &'a str {
+        self.text("outcome").unwrap_or("ok")
+    }
+
+    /// The status data that the proxy-derived segments use: none with the outcome `ended` (AU20).
+    fn status(&self) -> Option<Status<'a>> {
+        if self.outcome() == "ended" {
+            return None;
+        }
+        self.0.get("status").filter(|s| s.is_object()).map(Status)
+    }
+
+    fn icons(&self) -> &'static Glyphs {
+        match self.text("icons") {
+            Some("plain") => &PLAIN,
+            _ => &NERD,
+        }
+    }
+}
+
+/// The status reply of the proxy (`zygo_proxy::client::SessionStatus`) in the payload.
+#[derive(Clone, Copy)]
+struct Status<'a>(&'a Value);
+
+impl<'a> Status<'a> {
+    fn text(&self, key: &str) -> Option<&'a str> {
+        self.0.get(key).and_then(Value::as_str)
+    }
+
+    fn present(&self, key: &str) -> Option<&'a str> {
+        self.text(key).filter(|s| !s.is_empty())
+    }
+
+    fn number(&self, key: &str) -> Option<u64> {
+        self.0.get(key).and_then(Value::as_u64)
+    }
+
+    fn flag(&self, key: &str) -> Option<bool> {
+        self.0.get(key).and_then(Value::as_bool)
+    }
+
+    /// A float: a JSON number, or the text `NaN`, `inf` or `-inf` that the frame sends for a value that JSON cannot
+    /// hold.
+    fn float(&self, key: &str) -> Option<f64> {
+        match self.0.get(key)? {
+            Value::Number(n) => n.as_f64(),
+            Value::String(s) => match s.as_str() {
+                "NaN" => Some(f64::NAN),
+                "inf" => Some(f64::INFINITY),
+                "-inf" => Some(f64::NEG_INFINITY),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+// ---- icons (H§6.5) ----
+
+/// The glyphs of an icon set that the segments use.
+pub struct Glyphs {
+    tmux: &'static str,
+    branch: &'static str,
+    github: &'static str,
+    graph: &'static str,
+    bead: &'static str,
+    worktree: &'static str,
+    model: &'static str,
+    profile: &'static str,
+    ctx: &'static str,
+    filled: &'static str,
+    empty: &'static str,
+    threshold: &'static str,
+    cache: &'static str,
+    clock: &'static str,
+}
+
+const AHEAD: &str = "↑";
+const BEHIND: &str = "↓";
+const NOTIONAL: &str = "≈";
+const TRUNCATION: &str = "…";
+
+pub const NERD: Glyphs = Glyphs {
+    tmux: "\u{ebc8}",
+    branch: "\u{e0a0}",
+    github: "\u{f408}",
+    graph: "◆",
+    bead: "\u{f41b}",
+    worktree: "\u{f0645}",
+    model: "\u{f4bc}",
+    profile: "\u{f0626}",
+    ctx: "\u{f035b}",
+    filled: "▰",
+    empty: "▱",
+    threshold: "⇣",
+    cache: "\u{f01bc}",
+    clock: "\u{f0150}",
+};
+
+pub const PLAIN: Glyphs = Glyphs {
+    tmux: "▣",
+    branch: "",
+    github: "",
+    graph: "♦",
+    bead: "○",
+    worktree: "⌂",
+    model: "",
+    profile: "≡",
+    ctx: "◔",
+    filled: "■",
+    empty: "□",
+    threshold: "▼",
+    cache: "↺",
+    clock: "◷",
+};
+
+// ---- text forms ----
+
+/// Displayed text with each control, bidi or line-separator character escaped (`zygo_core::esc`, H-C6).
+pub fn esc(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            c if c.is_control()
+                || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') =>
+            {
+                o.push_str(&format!("\\u{{{:02x}}}", c as u32));
+            }
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+/// The terminal cells of a character: Unicode East Asian width, and 2 for a private-use character (a Nerd Font
+/// glyph), as the frame counts them (H§6.7).
+fn char_cells(c: char) -> usize {
+    match c as u32 {
+        0xE000..=0xF8FF | 0xF_0000..=0xF_FFFD | 0x10_0000..=0x10_FFFD => 2,
+        _ => c.width().unwrap_or(0),
+    }
+}
+
+pub fn cells(s: &str) -> usize {
+    s.chars().map(char_cells).sum()
+}
+
+/// `s` when it has at most `max` cells; else its first cells and `…`, `max` cells at most (AU19).
+pub fn truncate(s: &str, max: usize) -> String {
+    if cells(s) <= max {
+        return s.to_string();
+    }
+    let (mut out, mut used) = (String::new(), 0);
+    for c in s.chars() {
+        let w = char_cells(c);
+        if used + w + 1 > max {
+            break;
+        }
+        out.push(c);
+        used += w;
+    }
+    out.push_str(TRUNCATION);
+    out
+}
+
+/// Text from outside zygo: escaped (H-C6), then cut (AU19).
+fn name(text: &str, max: usize) -> String {
+    truncate(&esc(text), max)
+}
+
+/// An icon and the space after it; a set with no icon has the text alone.
+fn iconed(icon: &str, text: &str) -> String {
+    if icon.is_empty() {
+        text.to_string()
+    } else {
+        format!("{icon} {text}")
+    }
+}
+
+/// `999`, `412k` (floor), `1m`, `1.2m`, `1b`, `1.2b` (tenths, floor; H§6.6).
+pub fn short(n: u64) -> String {
+    let (unit, suffix) = match n {
+        0..1000 => return n.to_string(),
+        1000..1_000_000 => return format!("{}k", n / 1000),
+        1_000_000..1_000_000_000 => (1_000_000, 'm'),
+        _ => (1_000_000_000, 'b'),
+    };
+    if n.is_multiple_of(unit) {
+        format!("{}{suffix}", n / unit)
+    } else {
+        format!("{}.{}{suffix}", n / unit, n % unit / (unit / 10))
+    }
+}
+
+/// The spend text (AU15, H§6.6): `$0.00` with no request, `$?` with none priced or a sum that is negative or not a
+/// number, `$X+` with some priced, else `$X`; `≈` in front of a notional spend.
+pub fn spend_text(spend_usd: Option<f64>, notional: Option<bool>, total: Option<u64>, priced: Option<u64>) -> Option<String> {
+    let usd = spend_usd?;
+    let form = if total == Some(0) {
+        "$0.00".to_string()
+    } else if priced == Some(0) || usd.is_nan() || usd < 0.0 {
+        "$?".to_string()
+    } else {
+        let part = matches!((total, priced), (Some(t), Some(p)) if p < t);
+        format!("{}{}", amount(usd), if part { "+" } else { "" })
+    };
+    Some(if notional == Some(true) { format!("{NOTIONAL}{form}") } else { form })
+}
+
+/// Whole cents first (half up): `<$0.01`, two decimals below $100.00, whole dollars from there, `>$99999` above
+/// $99999 (AU32).
+fn amount(usd: f64) -> String {
+    if usd > 99_999.0 {
+        return ">$99999".to_string();
+    }
+    let cents = (usd * 100.0).round() as u64;
+    match cents {
+        0 if usd > 0.0 => "<$0.01".to_string(),
+        0..10_000 => format!("${}.{:02}", cents / 100, cents % 100),
+        _ => format!("${}", (cents + 50) / 100),
+    }
+}
+
+/// The run-time form (T§2.3): `<m>m` below 1 hour, `<h>h<mm>m` below 1 day, else `<D>d<hh>h`.
+pub fn run_time_text(secs: u64) -> String {
+    match secs {
+        0..3600 => format!("{}m", secs / 60),
+        3600..86400 => format!("{}h{:02}m", secs / 3600, secs % 3600 / 60),
+        _ => format!("{}d{:02}h", secs / 86400, secs % 86400 / 3600),
+    }
+}
+
+/// The cells of the context bar (SL§6.1 rule 5).
+const BAR_CELLS: u128 = 5;
+
+/// Maximum widths in cells (H§6.6, AU19).
+const WORK_CELLS: usize = 32;
+const WORKTREE_CELLS: usize = 24;
+const MODEL_CELLS: usize = 24;
+const PROFILE_CELLS: usize = 16;
+const EFFORT_CELLS: usize = 8;
+const HOST_CELLS: usize = 32;
+const PROVIDER_CELLS: usize = 24;
+
+// ---- segments ----
+
+/// One run of a segment: its style (a slot of the segment, or `=` and a fixed color value) and its text.
+pub type Run = (String, String);
+
+fn run(style: &str, text: impl Into<String>) -> Run {
+    (style.to_string(), text.into())
+}
+
+/// The fixed style of a stale run (SL§6.1 rule 8) and of the empty cells of a bar with no filled cell (SL§6.4).
+const DIM: &str = "=dim";
+
+struct Hud<'a> {
+    p: Payload<'a>,
+    g: &'static Glyphs,
+    status: Option<Status<'a>>,
+    /// Stale: each run of a proxy-derived segment is dim, default foreground (AU20).
+    dim: bool,
+}
+
+impl<'a> Hud<'a> {
+    fn new(v: &'a Value) -> Hud<'a> {
+        let p = Payload(v);
+        let status = p.status();
+        Hud { g: p.icons(), dim: p.flag("stale") && status.is_some(), status, p }
+    }
+
+    /// The style of a run of a proxy-derived segment: `=dim` when the data is stale, else the slot.
+    fn proxy<'s>(&self, slot: &'s str) -> &'s str {
+        if self.dim {
+            DIM
+        } else {
+            slot
+        }
+    }
+
+    fn phase(&self) -> Option<Vec<Run>> {
+        let phase = self.p.text("phase")?;
+        let slot = match phase {
+            "building" => "phase.building",
+            "draining" => "phase.draining",
+            "stopping" => "phase.stopping",
+            "down" => "phase.down",
+            _ => return None,
+        };
+        Some(vec![run(slot, format!("{} {phase}", self.g.tmux))])
+    }
+
+    fn work(&self) -> Option<Vec<Run>> {
+        let live = self.p.present("branch");
+        let value = self.p.present("work").or_else(|| self.status.and_then(|s| s.present("work")));
+        let Some(value) = value else {
+            return live.map(|b| vec![run("work.branch", iconed(self.g.branch, &name(b, WORK_CELLS)))]);
+        };
+        let (icon, text) = match value.split_once(':') {
+            Some(("branch", id)) if live.is_some() || !id.is_empty() => (self.g.branch, live.unwrap_or(id)),
+            Some(("github", id)) if id.contains('#') => (self.g.github, &id[id.rfind('#').unwrap_or(0)..]),
+            Some(("work-graph", id)) if !id.is_empty() => (self.g.graph, id),
+            Some(("beads", id)) if !id.is_empty() => (self.g.bead, id),
+            _ => ("", value),
+        };
+        Some(vec![run("work", iconed(icon, &name(text, WORK_CELLS)))])
+    }
+
+    fn worktree(&self) -> Option<Vec<Run>> {
+        let tree = self.p.present("worktree")?;
+        Some(vec![run("worktree", format!("{} {}", self.g.worktree, name(tree, WORKTREE_CELLS)))])
+    }
+
+    fn git(&self) -> Option<Vec<Run>> {
+        let mark = |key: &str, arrow: &str| self.p.number(key).filter(|n| *n > 0).map(|n| format!("{arrow}{n}"));
+        let marks: Vec<String> = [mark("ahead", AHEAD), mark("behind", BEHIND)].into_iter().flatten().collect();
+        (!marks.is_empty()).then(|| vec![run("git", marks.join(" "))])
+    }
+
+    /// AU10: the served model without one leading `claude-`.
+    fn model(&self) -> Option<Vec<Run>> {
+        let id = self.status?.present("model")?;
+        let short_id = Some(id.strip_prefix("claude-").unwrap_or(id)).filter(|s| !s.is_empty())?;
+        Some(vec![run(self.proxy("model"), iconed(self.g.model, &name(short_id, MODEL_CELLS)))])
+    }
+
+    /// SL§6.1 rule 3: a local segment, so `stale` does not dim it.
+    fn effort(&self) -> Option<Vec<Run>> {
+        Some(vec![run("effort", name(self.p.present("effort")?, EFFORT_CELLS))])
+    }
+
+    /// AU12: `view.json` (local), else the status (proxy-derived).
+    fn profile(&self) -> Option<Vec<Run>> {
+        let (profile, style) = match self.p.present("profile") {
+            Some(p) => (p, "profile"),
+            None => (self.status?.present("profile")?, self.proxy("profile")),
+        };
+        Some(vec![run(style, iconed(self.g.profile, &name(profile, PROFILE_CELLS)))])
+    }
+
+    /// AU13 with A§5.8: which login pays: a subscription provider by name, `serve <host>` for a team session, else
+    /// `local`. No segment without `mode` or `team_session`, or in login mode without the provider fields.
+    fn mode(&self) -> Option<Vec<Run>> {
+        let s = self.status?;
+        let (mode, team) = (s.text("mode")?, s.flag("team_session")?);
+        let kind = s.text("main_provider_kind");
+        if mode == "login" && kind.is_none() {
+            return None;
+        }
+        let paid_by = kind.filter(|k| matches!(*k, "claude" | "codex")).and(s.present("main_provider"));
+        Some(vec![if let Some(p) = paid_by {
+            run(self.proxy("mode"), name(p, PROVIDER_CELLS))
+        } else if team {
+            let host = self.p.present("team_host").map(|h| format!(" {}", name(h, HOST_CELLS))).unwrap_or_default();
+            run(self.proxy("mode.serve"), format!("serve{host}"))
+        } else {
+            run(self.proxy("mode"), "local")
+        }])
+    }
+
+    /// OP2, AU7: `<ctx icon> used/window`; an unknown number is `-`.
+    fn ctx(&self) -> Option<Vec<Run>> {
+        let s = self.status?;
+        let number = |key: &str| s.number(key).map_or_else(|| "-".to_string(), short);
+        Some(vec![
+            run(self.proxy("ctx"), format!("{} {}/", self.g.ctx, number("used_context"))),
+            run(self.proxy("ctx.window"), number("context_window")),
+        ])
+    }
+
+    /// AU7, AU17: (used, D), where D is `effective_window` when it is below the model window, else the model window.
+    fn pressure(&self) -> Option<(u128, u128)> {
+        let s = self.status?;
+        let (used, window) = (s.number("used_context")?, s.number("context_window").filter(|w| *w > 0)?);
+        let d = s.number("effective_window").filter(|e| *e > 0 && *e < window).unwrap_or(window);
+        Some((u128::from(used), u128::from(d)))
+    }
+
+    /// AU18: the filled cells take the slot of the level; the empty cells are dim with the level color (fixed).
+    fn bar(&self) -> Option<Vec<Run>> {
+        let (used, d) = self.pressure()?;
+        let cells = BAR_CELLS;
+        let filled = ((2 * used * cells + d) / (2 * d)).max(u128::from(used > 0)).min(cells);
+        let (color, slot) = if used * 100 < d * 60 {
+            ("=dim green", "bar.low")
+        } else if used * 100 < d * 85 {
+            ("=dim yellow", "bar.mid")
+        } else {
+            ("=dim red", "bar.high")
+        };
+        let mut runs = Vec::new();
+        if filled > 0 {
+            runs.push(run(self.proxy(slot), self.g.filled.repeat(filled as usize)));
+        }
+        if filled < cells {
+            let rest = if filled > 0 { color } else { DIM };
+            runs.push(run(self.proxy(rest), self.g.empty.repeat((cells - filled) as usize)));
+        }
+        Some(runs)
+    }
+
+    fn percent(&self) -> Option<Vec<Run>> {
+        let (used, d) = self.pressure()?;
+        Some(vec![run(self.proxy("percent"), format!("{}%", (200 * used + d) / (2 * d)))])
+    }
+
+    /// AU28: `⇣off` for the override `off`; `⇣<n>` for a threshold below a known model window.
+    fn threshold(&self) -> Option<Vec<Run>> {
+        let s = self.status?;
+        let text = if s.text("compact") == Some("off") {
+            "off".to_string()
+        } else {
+            let (threshold, window) = (s.number("threshold")?, s.number("context_window")?);
+            (threshold < window).then(|| short(threshold))?
+        };
+        Some(vec![run(self.proxy("threshold"), format!("{}{text}", self.g.threshold))])
+    }
+
+    fn tokens(&self) -> Option<Vec<Run>> {
+        let s = self.status?;
+        let (tin, tout) = (short(s.number("tokens_in")?), short(s.number("tokens_out")?));
+        Some(vec![run(self.proxy("tokens"), format!("{AHEAD}{tin} {BEHIND}{tout}"))])
+    }
+
+    /// AU15: the `≈` is one run of the slot `spend.notional`; the rest is the slot `spend`.
+    fn spend(&self) -> Option<Vec<Run>> {
+        let s = self.status?;
+        let text = spend_text(s.float("spend_usd"), s.flag("spend_notional"), s.number("requests_total"), s.number("requests_priced"))?;
+        Some(match text.strip_prefix(NOTIONAL) {
+            Some(rest) => vec![run(self.proxy("spend.notional"), NOTIONAL), run(self.proxy("spend"), rest)],
+            None => vec![run(self.proxy("spend"), text)],
+        })
+    }
+
+    fn cache(&self) -> Option<Vec<Run>> {
+        let share = self.status?.float("cache_read_share").filter(|s| s.is_finite())?;
+        let slot = if share < 0.5 { "cache.low" } else { "cache" };
+        Some(vec![run(self.proxy(slot), format!("{} {}%", self.g.cache, (share * 100.0).round()))])
+    }
+
+    /// T§2.4: a local segment; `stale` does not dim it and `ended` does not drop it.
+    fn run_time(&self) -> Option<Vec<Run>> {
+        Some(vec![run("runtime", iconed(self.g.clock, &run_time_text(self.p.number("run_time")?)))])
+    }
+
+    /// K§6.5.5: `update <new>` for a zygo update; else `<client> <new> available (zygo graded <pinned>)`. Not cut.
+    fn update(&self) -> Option<Vec<Run>> {
+        let client = self.p.0.get("client_update").filter(|c| c.is_object());
+        let field = |c: &Value, key: &str| esc(c.get(key).and_then(Value::as_str).unwrap_or(""));
+        let text = match (self.p.present("update"), client) {
+            (Some(new), _) => format!("update {}", esc(new)),
+            (None, Some(c)) => format!("{} {} available (zygo graded {})", field(c, "client"), field(c, "latest"), field(c, "pinned")),
+            (None, None) => return None,
+        };
+        Some(vec![run("update", text)])
+    }
+
+    /// AU20: the marker and whether it is `stale`.
+    fn marker(&self) -> Option<(Run, bool)> {
+        match self.p.outcome() {
+            "ended" => Some((run("marker.ended", "ended"), false)),
+            "suspended" => Some((run("marker.suspended", "suspended"), false)),
+            _ if self.status.is_none() => Some((run("marker.offline", "offline"), false)),
+            _ if self.p.flag("stale") => Some((run("stale", "stale"), true)),
+            _ => None,
+        }
+    }
+
+    /// The runs of the segment `id`; `None` when it has no data or is not a segment of this plugin.
+    fn segment(&self, id: &str) -> Option<Vec<Run>> {
+        match id {
+            "phase" => self.phase(),
+            "work" => self.work(),
+            "worktree" => self.worktree(),
+            "model" => self.model(),
+            "profile" => self.profile(),
+            "ctx" => self.ctx(),
+            "bar" => self.bar(),
+            "threshold" => self.threshold(),
+            "tokens" => self.tokens(),
+            "spend" => self.spend(),
+            "cache" => self.cache(),
+            "runtime" => self.run_time(),
+            // `stale` and `marker` share one marker; at most one of the two has content (SL§6.1 rule 1).
+            "stale" => self.marker().filter(|(_, stale)| *stale).map(|(r, _)| vec![r]),
+            "marker" => self.marker().filter(|(_, stale)| !*stale).map(|(r, _)| vec![r]),
+            "update" => self.update(),
+            "git" => self.git(),
+            "effort" => self.effort(),
+            "mode" => self.mode(),
+            "percent" => self.percent(),
+            _ => None,
+        }
+    }
+}
+
+/// The reply of the segment `name` for the status payload `status` (JSON text): the JSON array of its runs, or
+/// `None` when the segment has no content or the payload is not a JSON object.
+pub fn render(name: &str, status: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(status).ok()?;
+    if !v.is_object() {
+        return None;
+    }
+    let runs = Hud::new(&v).segment(name)?;
+    serde_json::to_string(&runs).ok()
+}
+
+/// The component: the bindings of the export `zygo:host/segment` and their implementation. Only a `wasm32` build has
+/// it; the tests of the logic above run on the build machine.
+#[cfg(target_arch = "wasm32")]
+mod component {
+    zygo_plugin_api::wit_bindgen::generate!({
+        path: "../../crates/zygo-plugin-host/wit",
+        inline: "
+            package zygo:hud;
+
+            world hud {
+                export zygo:host/segment@1.0.0;
+            }
+        ",
+        world: "zygo:hud/hud",
+        runtime_path: "zygo_plugin_api::wit_bindgen::rt",
+    });
+
+    use exports::zygo::host::segment::{Guest, SegmentText};
+
+    struct Hud;
+
+    impl Guest for Hud {
+        /// The width does not change a segment of this plugin: the frame removes whole segments for width (H§6.7).
+        /// The drop priority is unused: each segment of this plugin is in the drop order of the frame.
+        fn render(name: String, status: String, _width: u32) -> Option<SegmentText> {
+            super::render(&name, &status).map(|text| SegmentText { text, drop: 0 })
+        }
+    }
+
+    export!(Hud);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn runs(name: &str, payload: &str) -> Option<Vec<Run>> {
+        render(name, payload).map(|t| serde_json::from_str(&t).unwrap())
+    }
+
+    fn pair(style: &str, text: &str) -> Run {
+        (style.to_string(), text.to_string())
+    }
+
+    #[test]
+    fn a_payload_that_is_not_an_object_gives_nothing() {
+        for bad in ["", "null", "[]", "{", "3"] {
+            assert_eq!(render("marker", bad), None, "{bad:?}");
+        }
+        assert_eq!(render("nothing", "{}"), None);
+    }
+
+    #[test]
+    fn the_marker_follows_the_outcome_and_the_status() {
+        assert_eq!(runs("marker", "{}"), Some(vec![pair("marker.offline", "offline")]));
+        assert_eq!(runs("marker", r#"{"outcome":"ended","status":{"model":"m"}}"#), Some(vec![pair("marker.ended", "ended")]));
+        assert_eq!(runs("marker", r#"{"outcome":"suspended","status":{}}"#), Some(vec![pair("marker.suspended", "suspended")]));
+        assert_eq!(runs("stale", r#"{"stale":true,"status":{}}"#), Some(vec![pair("stale", "stale")]));
+        assert_eq!(runs("marker", r#"{"stale":true,"status":{}}"#), None);
+        assert_eq!(runs("stale", "{}"), None);
+    }
+
+    #[test]
+    fn proxy_derived_runs_are_dim_when_stale_and_local_runs_are_not() {
+        let fresh = r#"{"status":{"model":"claude-opus-4.7"},"effort":"high"}"#;
+        let stale = r#"{"stale":true,"status":{"model":"claude-opus-4.7"},"effort":"high"}"#;
+        assert_eq!(runs("model", fresh), Some(vec![pair("model", "\u{f4bc} opus-4.7")]));
+        assert_eq!(runs("model", stale), Some(vec![pair("=dim", "\u{f4bc} opus-4.7")]));
+        assert_eq!(runs("effort", stale), Some(vec![pair("effort", "high")]));
+        let plain = r#"{"icons":"plain","status":{"model":"claude-opus-4.7"}}"#;
+        assert_eq!(runs("model", plain), Some(vec![pair("model", "opus-4.7")]));
+    }
+
+    #[test]
+    fn the_bar_takes_the_slot_of_its_level_and_fixed_empty_cells() {
+        let p = |used: u64| format!(r#"{{"status":{{"used_context":{used},"context_window":1000}}}}"#);
+        assert_eq!(runs("bar", &p(0)), Some(vec![pair("=dim", "▱▱▱▱▱")]));
+        assert_eq!(runs("bar", &p(200)), Some(vec![pair("bar.low", "▰"), pair("=dim green", "▱▱▱▱")]));
+        assert_eq!(runs("bar", &p(700)), Some(vec![pair("bar.mid", "▰▰▰▰"), pair("=dim yellow", "▱")]));
+        assert_eq!(runs("bar", &p(1000)), Some(vec![pair("bar.high", "▰▰▰▰▰")]));
+        assert_eq!(runs("percent", &p(700)), Some(vec![pair("percent", "70%")]));
+    }
+
+    #[test]
+    fn spend_and_cache_read_the_texts_of_a_value_json_cannot_hold() {
+        let p = |usd: &str| format!(r#"{{"status":{{"spend_usd":{usd},"requests_total":3,"requests_priced":3}}}}"#);
+        assert_eq!(runs("spend", &p("3.41")), Some(vec![pair("spend", "$3.41")]));
+        assert_eq!(runs("spend", &p("\"NaN\"")), Some(vec![pair("spend", "$?")]));
+        assert_eq!(runs("spend", &p("\"inf\"")), Some(vec![pair("spend", ">$99999")]));
+        assert_eq!(runs("cache", r#"{"status":{"cache_read_share":"NaN"}}"#), None);
+        assert_eq!(runs("cache", r#"{"status":{"cache_read_share":0.4}}"#), Some(vec![pair("cache.low", "\u{f01bc} 40%")]));
+    }
+
+    #[test]
+    fn outside_text_is_escaped_and_cut() {
+        let p = r#"{"worktree":"a\nb","work":"branch:","branch":"0123456789012345678901234567890123456789"}"#;
+        assert_eq!(runs("worktree", p), Some(vec![pair("worktree", "\u{f0645} a\\nb")]));
+        assert_eq!(runs("work", p), Some(vec![pair("work", "\u{e0a0} 0123456789012345678901234567890…")]));
+    }
+}

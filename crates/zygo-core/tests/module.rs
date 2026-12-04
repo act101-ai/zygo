@@ -289,33 +289,13 @@ fn module_declared_and_owner() {
 fn module_statusline_owns_its_row() {
     let (s, base) = (m("statusline").spec(), m("base").spec());
     assert_eq!(s.toggle, Toggle::Always, "statusline cannot be turned off (FM§6.3)");
-    // The doctor checks of this row: `icons`, then `preview` (P5-5, SL-8; FM§6.1 note).
-    let segments: &[&str] = &[
-        "phase",
-        "work",
-        "worktree",
-        "model",
-        "profile",
-        "ctx",
-        "bar",
-        "threshold",
-        "tokens",
-        "spend",
-        "cache",
-        "runtime",
-        "stale",
-        "marker",
-        "update",
-        "git",
-        "effort",
-        "mode",
-        "percent",
-    ];
+    // The doctor checks of this row: `icons`, then `preview` (P5-5, SL-8; FM§6.1 note). Its line 1 segments moved to
+    // the plugin `zygo-hud` (PH-18, D31): the module is the frame and declares none (`moved_modules.rs`).
     let row: [(Contribution, &[&str]); 9] = [
         (Contribution::Tool, &[]),
         (Contribution::Hook, &["statusline"]),
         (Contribution::Verb, &["statusline"]),
-        (Contribution::Segment, segments),
+        (Contribution::Segment, &[]),
         (Contribution::Sentence, &[]),
         (Contribution::DoctorCheck, &["icons", "preview"]),
         (Contribution::ConfigCheck, &["statusline"]),

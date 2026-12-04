@@ -660,9 +660,13 @@ fn gates(spec: &ModuleSpec, kind: Contribution) -> Vec<(&'static str, &'static G
     }
 }
 
-/// The declared names of `kind`, in `Module::ALL` order and then in declaration order.
+/// The declared names of `kind`, in `Module::ALL` order and then in declaration order. For segments, the order of
+/// [`segments`]: the segments of [`PLUGIN_SEGMENTS`] are declared too.
 pub fn declared(kind: Contribution) -> Vec<&'static str> {
-    Module::ALL.iter().flat_map(|m| names(m.spec(), kind)).collect()
+    match kind {
+        Contribution::Segment => segments().into_iter().map(|(_, d)| d.name).collect(),
+        _ => Module::ALL.iter().flat_map(|m| names(m.spec(), kind)).collect(),
+    }
 }
 
 /// The module of `Module::ALL` that declares `name` of `kind`.
@@ -682,14 +686,45 @@ pub fn tool_decl(name: &str) -> Option<&'static ToolDecl> {
     Module::ALL.iter().flat_map(|m| m.spec().tools).find(|t| t.name == name)
 }
 
-/// Each declared segment and its module, in `Module::ALL` order and then in declaration order (SL§6.1).
-pub fn segments() -> Vec<(Module, &'static SegDecl)> {
-    Module::ALL.into_iter().flat_map(|m| m.spec().segments.iter().map(move |d| (m, d))).collect()
+/// The declarer of a segment: a module of `Module::ALL`, or a plugin of the default set whose segments moved out of a
+/// module ([`PLUGIN_SEGMENTS`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SegOwner {
+    Module(Module),
+    /// The name of the plugin.
+    Plugin(&'static str),
 }
 
-/// The declaration of the segment `name` in `Module::ALL`.
+/// The segments of the plugins of the default set that moved out of a module (plugin host design PH§6.13, D31):
+/// each entry is the plugin, the id of the module the segments moved out of, and their declarations. The plugin gives
+/// their text; the frame keeps their declarations (names, line, pinned flag, color slots), because the layout and drop
+/// checks, the color settings and the drop rule read them without a plugin (SL§6.1, SL§6.3, SL§6.4).
+pub static PLUGIN_SEGMENTS: [(&str, &str, &[SegDecl]); 1] = [(statusline::HUD_PLUGIN, "statusline", &statusline::HUD_SEGMENTS)];
+
+/// The plugin of [`PLUGIN_SEGMENTS`] that gives the segment `name`; `None` for any other name.
+pub fn segment_plugin(name: &str) -> Option<&'static str> {
+    PLUGIN_SEGMENTS.iter().find(|(_, _, decls)| decls.iter().any(|d| d.name == name)).map(|(p, _, _)| *p)
+}
+
+/// Each declared segment and its declarer, in `Module::ALL` order and then in declaration order (SL§6.1). The segments
+/// of [`PLUGIN_SEGMENTS`] follow the segments of the module they moved out of, so the order of SL§6.1 holds.
+pub fn segments() -> Vec<(SegOwner, &'static SegDecl)> {
+    Module::ALL
+        .into_iter()
+        .flat_map(|m| {
+            let own = m.spec().segments.iter().map(move |d| (SegOwner::Module(m), d));
+            let moved = PLUGIN_SEGMENTS
+                .iter()
+                .filter(move |(_, from, _)| *from == m.as_str())
+                .flat_map(|(plugin, _, decls)| decls.iter().map(move |d| (SegOwner::Plugin(plugin), d)));
+            own.chain(moved)
+        })
+        .collect()
+}
+
+/// The declaration of the segment `name` in [`segments`].
 pub fn segment(name: &str) -> Option<&'static SegDecl> {
-    Module::ALL.iter().flat_map(|m| m.spec().segments).find(|d| d.name == name)
+    segments().into_iter().map(|(_, d)| d).find(|d| d.name == name)
 }
 
 /// Each value of `items` that occurs more than one time, in first-seen order, with its count.

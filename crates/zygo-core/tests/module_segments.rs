@@ -3,40 +3,59 @@
 //! (acceptance item 2).
 
 use zygo_core::module::order::{self, segment_faults, LINE_1, LINE_1_DROPS, LINE_2, LINE_2_DROPS};
-use zygo_core::module::{gate_of, owner, segment, segments, Clients, Contribution, Line, Module, SegDecl, Slot, OPEN};
+use zygo_core::module::{gate_of, owner, segment, segment_plugin, segments, Clients, Contribution, Line, Module, SegDecl, SegOwner, Slot, OPEN};
 use zygo_core::statusline::{check_drop, check_line1, Fault};
 
-/// One row of the table of SL§6.1: the id, the module, the pinned flag, and the slots with their default texts.
+/// One row of the table of SL§6.1: the id, the declarer (a module id, or the plugin `zygo-hud` that the line 1 segments
+/// of `statusline` moved to, PH-18, D31), the pinned flag, and the slots with their default texts.
 type Row = (&'static str, &'static str, bool, &'static [(&'static str, &'static str)]);
 
-/// The 22 entries of SL§6.1, in the order of `segments()`: `Module::ALL` order, then declaration order.
+/// The 22 entries of SL§6.1, in the order of `segments()`: `Module::ALL` order, then declaration order; the segments of
+/// `zygo-hud` in the place of `statusline`.
 const TABLE: &[Row] = &[
     ("trimmed", "results", false, &[("trimmed", "dim")]),
     ("name", "mail", true, &[("name", "bold")]),
     ("mail", "mail", true, &[("mail", "yellow")]),
-    ("phase", "statusline", true, &[("phase.building", "yellow"), ("phase.draining", "red"), ("phase.stopping", "bold red"), ("phase.down", "dim")]),
-    ("work", "statusline", false, &[("work", "bold blue"), ("work.branch", "blue")]),
-    ("worktree", "statusline", false, &[("worktree", "172/yellow")]),
-    ("model", "statusline", false, &[("model", "magenta")]),
-    ("profile", "statusline", false, &[("profile", "cyan")]),
-    ("ctx", "statusline", false, &[("ctx", "default"), ("ctx.window", "dim")]),
-    ("bar", "statusline", false, &[("bar.low", "green"), ("bar.mid", "yellow"), ("bar.high", "red")]),
-    ("threshold", "statusline", false, &[("threshold", "dim")]),
-    ("tokens", "statusline", false, &[("tokens", "dim")]),
-    ("spend", "statusline", false, &[("spend", "green"), ("spend.notional", "dim")]),
-    ("cache", "statusline", false, &[("cache", "dim"), ("cache.low", "red")]),
-    ("runtime", "statusline", false, &[("runtime", "dim")]),
-    ("stale", "statusline", false, &[("stale", "dim")]),
-    ("marker", "statusline", true, &[("marker.offline", "red"), ("marker.suspended", "yellow"), ("marker.ended", "red")]),
-    ("update", "statusline", false, &[("update", "yellow")]),
-    ("git", "statusline", false, &[("git", "cyan")]),
-    ("effort", "statusline", false, &[("effort", "magenta")]),
-    ("mode", "statusline", false, &[("mode", "dim"), ("mode.serve", "green")]),
-    ("percent", "statusline", false, &[("percent", "default")]),
+    ("phase", "zygo-hud", true, &[("phase.building", "yellow"), ("phase.draining", "red"), ("phase.stopping", "bold red"), ("phase.down", "dim")]),
+    ("work", "zygo-hud", false, &[("work", "bold blue"), ("work.branch", "blue")]),
+    ("worktree", "zygo-hud", false, &[("worktree", "172/yellow")]),
+    ("model", "zygo-hud", false, &[("model", "magenta")]),
+    ("profile", "zygo-hud", false, &[("profile", "cyan")]),
+    ("ctx", "zygo-hud", false, &[("ctx", "default"), ("ctx.window", "dim")]),
+    ("bar", "zygo-hud", false, &[("bar.low", "green"), ("bar.mid", "yellow"), ("bar.high", "red")]),
+    ("threshold", "zygo-hud", false, &[("threshold", "dim")]),
+    ("tokens", "zygo-hud", false, &[("tokens", "dim")]),
+    ("spend", "zygo-hud", false, &[("spend", "green"), ("spend.notional", "dim")]),
+    ("cache", "zygo-hud", false, &[("cache", "dim"), ("cache.low", "red")]),
+    ("runtime", "zygo-hud", false, &[("runtime", "dim")]),
+    ("stale", "zygo-hud", false, &[("stale", "dim")]),
+    ("marker", "zygo-hud", true, &[("marker.offline", "red"), ("marker.suspended", "yellow"), ("marker.ended", "red")]),
+    ("update", "zygo-hud", false, &[("update", "yellow")]),
+    ("git", "zygo-hud", false, &[("git", "cyan")]),
+    ("effort", "zygo-hud", false, &[("effort", "magenta")]),
+    ("mode", "zygo-hud", false, &[("mode", "dim"), ("mode.serve", "green")]),
+    ("percent", "zygo-hud", false, &[("percent", "default")]),
 ];
 
 fn m(id: &str) -> Module {
     id.parse().unwrap()
+}
+
+/// The declarer of the id `owner_id` of a table row: the plugin `zygo-hud`, else the module.
+fn declarer(owner_id: &'static str) -> SegOwner {
+    if owner_id == "zygo-hud" {
+        SegOwner::Plugin(owner_id)
+    } else {
+        SegOwner::Module(m(owner_id))
+    }
+}
+
+/// The module of `owner` and `gate_of` for the id `owner_id`: none for a plugin's segment.
+fn owner_module(owner_id: &'static str) -> Option<Module> {
+    match declarer(owner_id) {
+        SegOwner::Module(module) => Some(module),
+        SegOwner::Plugin(_) => None,
+    }
 }
 
 /// Each declared segment, in the order of `segments()`.
@@ -55,14 +74,15 @@ fn segreg_each_entry_matches_the_table_of_sl_6_1() {
     let ids: Vec<&str> = got.iter().map(|(_, d)| d.name).collect();
     let want: Vec<&str> = TABLE.iter().map(|r| r.0).collect();
     assert_eq!(ids, want);
-    for ((module, d), (id, owner_id, pinned, slots)) in got.iter().zip(TABLE) {
-        assert!(*module == m(owner_id), "module of {id}");
+    for ((by, d), (id, owner_id, pinned, slots)) in got.iter().zip(TABLE) {
+        assert_eq!(*by, declarer(owner_id), "declarer of {id}");
         assert_eq!(d.line, Line::One, "line of {id}");
         assert_eq!(d.pinned, *pinned, "pinned of {id}");
         let want: Vec<Slot> = slots.iter().map(|&(name, default)| Slot { name, default }).collect();
         assert_eq!(d.slots, want.as_slice(), "slots of {id}");
         assert_eq!(segment(id).map(|s| s.name), Some(*id), "segment({id})");
-        assert!(owner(Contribution::Segment, id) == Some(m(owner_id)), "owner of {id}");
+        assert!(owner(Contribution::Segment, id) == owner_module(owner_id), "owner of {id}");
+        assert_eq!(segment_plugin(id), (*owner_id == "zygo-hud").then_some("zygo-hud"), "segment_plugin({id})");
     }
     assert!(segment("head").is_none());
     assert!(segment("nothing").is_none());
@@ -75,13 +95,22 @@ fn segreg_each_gate_is_the_gate_of_its_module() {
         (Clients::Fact(f), Clients::Fact(g)) => std::ptr::fn_addr_eq(f, g),
         _ => false,
     };
-    for (module, d) in segments() {
+    for (by, d) in segments() {
+        // A plugin's segment has the open gate: the gate of `statusline`, the frame that shows it.
+        let module = match by {
+            SegOwner::Module(module) => module,
+            SegOwner::Plugin(_) => m("statusline"),
+        };
         let (g, mg) = (&d.gate, &module.spec().gate);
         assert!(same_clients(g.clients, mg.clients), "clients of {}", d.name);
         assert_eq!(g.needs, mg.needs, "needs of {} (no added need)", d.name);
         assert_eq!(g.also, mg.also, "also of {}", d.name);
         assert_eq!(g.listed, mg.listed, "listed of {}", d.name);
-        assert!(gate_of(Contribution::Segment, d.name).is_some_and(|(o, _)| o == module), "gate_of {}", d.name);
+        let want = match by {
+            SegOwner::Module(module) => Some(module),
+            SegOwner::Plugin(_) => None,
+        };
+        assert!(gate_of(Contribution::Segment, d.name).map(|(o, _)| o) == want, "gate_of {}", d.name);
     }
 }
 
@@ -187,12 +216,12 @@ const LINE2_TABLE: &[Row] = &[
 
 #[test] // SL§6.8: the nine line 2 entries: module, pinned flag, slots and defaults; 22 + 9 declared segments
 fn line2_each_entry_matches_the_table_of_sl_6_8() {
-    let got: Vec<(Module, &SegDecl)> = segments().into_iter().filter(|(_, d)| d.line == Line::Two).collect();
+    let got: Vec<(SegOwner, &SegDecl)> = segments().into_iter().filter(|(_, d)| d.line == Line::Two).collect();
     let ids: Vec<&str> = got.iter().map(|(_, d)| d.name).collect();
     let want: Vec<&str> = LINE2_TABLE.iter().map(|r| r.0).collect();
     assert_eq!(ids, want);
-    for ((module, d), (id, owner_id, pinned, slots)) in got.iter().zip(LINE2_TABLE) {
-        assert!(*module == m(owner_id), "module of {id}");
+    for ((by, d), (id, owner_id, pinned, slots)) in got.iter().zip(LINE2_TABLE) {
+        assert_eq!(*by, declarer(owner_id), "declarer of {id}");
         assert_eq!(d.pinned, *pinned, "pinned of {id}");
         let want: Vec<Slot> = slots.iter().map(|&(name, default)| Slot { name, default }).collect();
         assert_eq!(d.slots, want.as_slice(), "slots of {id}");
