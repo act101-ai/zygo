@@ -39,6 +39,17 @@ impl ZygoError {
         let p: String = provider.chars().take(64).map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '?' }).collect();
         ZygoError::new(StatusCode::SERVICE_UNAVAILABLE, "zygo_auth_missing", format!("no login for provider {p}; run zygo auth {p} add"))
     }
+    /// The login of a `codex` provider could not be renewed (A§5.6 item 3): the provider's name (as in `auth_missing`)
+    /// and the vendor's error code of `e`, with the token endpoint's HTTP status when one came. No token.
+    pub fn auth_refresh_failed(provider: &str, e: &crate::kind::codex::RefreshFailed) -> ZygoError {
+        let p: String = provider.chars().take(64).map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '?' }).collect();
+        let status = e.status().map(|s| format!(" (HTTP {s})")).unwrap_or_default();
+        ZygoError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "zygo_auth_refresh_failed",
+            format!("the login of provider {p} could not be renewed: {}{status}; run zygo auth {p} add", e.code()),
+        )
+    }
     /// Anthropic: `{"type":"error","error":{"type":code,"message":m}}`; Openai and OpenaiChat: `{"error":{"type":code,"message":m}}`.
     pub fn body(&self, d: Dialect) -> Value {
         let error = json!({ "type": self.code, "message": self.message });

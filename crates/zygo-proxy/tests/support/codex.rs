@@ -2,8 +2,11 @@
 //! The fake Codex backend and the fake ChatGPT logins of the `codex` kind tests (auth providers design A§6, A§5.6).
 //! The backend runs on 127.0.0.1; the proxy reaches it as `chatgpt.com` through `upstream_test`, so no real host is
 //! used. Its default answer is a stream of the event names that premise PA1 recorded (`pa1.event_names` of
-//! `fixtures/codex-login/result.json`). Each token and account id is built at run time; no login is read.
+//! `fixtures/codex-login/result.json`). The fake token endpoint answers a refresh in the form of premise PA2 and
+//! takes each refresh token once (PA2 `refresh_token_rotates`). Each token and account id is built at run time; no
+//! login is read.
 
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -178,6 +181,11 @@ impl Login {
     pub fn new() -> Login {
         Login { token: token(now_s() + 864_000), account: account_id() }
     }
+
+    /// A login whose token expires `s` seconds after `now_s()` (before it when negative).
+    pub fn expiring_in(s: i64) -> Login {
+        Login { token: token(now_s().saturating_add_signed(s)), account: account_id() }
+    }
 }
 
 /// Writes `<dir>/auth.json` in the form of PA2 for `l`; the id and refresh tokens are run-time values too.
@@ -192,4 +200,107 @@ pub fn write_auth(dir: &Path, l: &Login) -> PathBuf {
     let p = dir.join("auth.json");
     std::fs::write(&p, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
     p
+}
+
+/// `<dir>/auth.json` as JSON.
+pub fn auth_json(dir: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(dir.join("auth.json")).unwrap()).unwrap()
+}
+
+/// `tokens.refresh_token` of `<dir>/auth.json`.
+pub fn refresh_token_of(dir: &Path) -> String {
+    auth_json(dir)["tokens"]["refresh_token"].as_str().unwrap().to_string()
+}
+
+/// The host of the token endpoint (PA2 `refresh_url`).
+pub const TOKEN_HOST: &str = "auth.openai.com";
+/// The path of the token endpoint (PA2 `refresh_url`).
+pub const TOKEN_PATH: &str = "/oauth/token";
+
+/// The fake token endpoint: each request is recorded. A refresh token it holds is taken once and replaced by a new
+/// one in the answer, with a new access token (10 days) and a new id token; any other refresh token gets 401
+/// `refresh_token_reused`. A fixed answer set by `fail` replaces this.
+pub struct TokenEndpoint {
+    pub addr: SocketAddr,
+    got: Arc<Mutex<Vec<Got>>>,
+    valid: Arc<Mutex<HashSet<String>>>,
+    issued: Arc<Mutex<Vec<Value>>>,
+    fixed: Arc<Mutex<Option<Answer>>>,
+    _stop: tokio::sync::oneshot::Sender<()>,
+}
+
+impl TokenEndpoint {
+    pub fn start() -> TokenEndpoint {
+        let got: Arc<Mutex<Vec<Got>>> = Arc::default();
+        let valid: Arc<Mutex<HashSet<String>>> = Arc::default();
+        let issued: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let fixed: Arc<Mutex<Option<Answer>>> = Arc::default();
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        l.set_nonblocking(true).unwrap();
+        let addr = l.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let (g2, v2, i2, f2) = (got.clone(), valid.clone(), issued.clone(), fixed.clone());
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+            rt.block_on(async move {
+                let l = tokio::net::TcpListener::from_std(l).unwrap();
+                let app = axum::Router::new().fallback(move |req: Request| {
+                    let (g3, v3, i3, f3) = (g2.clone(), v2.clone(), i2.clone(), f2.clone());
+                    async move {
+                        let path = req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_default();
+                        let headers = req.headers().clone();
+                        let body = axum::body::to_bytes(req.into_body(), usize::MAX).await.unwrap().to_vec();
+                        g3.lock().unwrap().push(Got { path, headers, body: body.clone() });
+                        let a = match f3.lock().unwrap().clone() {
+                            Some(a) => a,
+                            None => {
+                                let rt = serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["refresh_token"].as_str().map(str::to_string));
+                                if rt.is_some_and(|r| v3.lock().unwrap().remove(&r)) {
+                                    let new_rt = format!("rt-{}", ulid());
+                                    v3.lock().unwrap().insert(new_rt.clone());
+                                    let v = json!({"id_token": token(now_s() + 3600), "access_token": token(now_s() + 864_000),
+                                                   "refresh_token": new_rt});
+                                    i3.lock().unwrap().push(v.clone());
+                                    Answer { status: 200, ctype: "application/json".into(), headers: vec![], body: v.to_string().into_bytes() }
+                                } else {
+                                    let v = json!({"error": {"code": "refresh_token_reused", "message": "This refresh token was already used."}});
+                                    Answer { status: 401, ctype: "application/json".into(), headers: vec![], body: v.to_string().into_bytes() }
+                                }
+                            }
+                        };
+                        Response::builder().status(a.status).header("content-type", a.ctype).body(axum::body::Body::from(a.body)).unwrap()
+                    }
+                });
+                tokio::select! {
+                    _ = async { axum::serve(l, app).await } => {}
+                    _ = rx => {}
+                }
+            });
+        });
+        TokenEndpoint { addr, got, valid, issued, fixed, _stop: tx }
+    }
+
+    /// The endpoint takes the refresh token of `<dir>/auth.json` once.
+    pub fn accept(&self, dir: &Path) {
+        self.valid.lock().unwrap().insert(refresh_token_of(dir));
+    }
+
+    /// Every later request is answered with `status`, `application/json` and `body`.
+    pub fn fail(&self, status: u16, body: impl Into<Vec<u8>>) {
+        *self.fixed.lock().unwrap() = Some(Answer { status, ctype: "application/json".into(), headers: vec![], body: body.into() });
+    }
+
+    /// The URL of the endpoint on 127.0.0.1.
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}{TOKEN_PATH}", self.addr.port())
+    }
+
+    pub fn got(&self) -> Vec<Got> {
+        self.got.lock().unwrap().clone()
+    }
+
+    /// Each answer of a refresh, in order: `id_token`, `access_token`, `refresh_token`.
+    pub fn issued(&self) -> Vec<Value> {
+        self.issued.lock().unwrap().clone()
+    }
 }

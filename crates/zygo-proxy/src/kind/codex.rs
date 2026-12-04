@@ -2,9 +2,12 @@
 //! The account is a `CODEX_HOME` directory; zygo reads the access token and the account id from the vendor's
 //! `auth.json` there on each request and keeps no copy. The request facts are those of premise PA1
 //! (`fixtures/codex-login/result.json`): the backend URL and path, the headers, and the body fields the backend
-//! refuses other values of. A token expired at read time is sent as it is (the backend's 401 reaches the client).
+//! refuses other values of. A token inside the margin of premise PA2 is renewed before the request goes out
+//! (`refresh`: under the account's lock, written back in the vendor's form).
 
 use std::fmt;
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,7 +21,7 @@ use zygo_config::keys::Secret;
 use zygo_config::{Dialect, Provider};
 use zygo_core::paths::Paths;
 
-use super::{Credential, Missing, ProviderKind, RequestCtx};
+use super::{Credential, LoginDirs, Missing, ProviderKind, RequestCtx};
 use crate::errors::ZygoError;
 use crate::Url;
 
@@ -43,6 +46,20 @@ pub const NOT_SENT: &[&str] =
     &["content-encoding", "accept-encoding", "cookie", "x-codex-beta-features", "x-codex-window-id", "x-codex-turn-metadata", "x-codex-routing-hint"];
 /// The largest `auth.json` read.
 const AUTH_MAX: u64 = 1 << 20;
+/// The token endpoint (PA2 `refresh_url`).
+pub const REFRESH_URL: &str = "https://auth.openai.com/oauth/token";
+/// The `client_id` of the refresh body (PA2 `refresh_body_values`).
+const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+/// The `refresh_reason` of the refresh body (PA2 `refresh_body_values`, the value of each recorded refresh).
+const REFRESH_REASON: &str = "proactive_expiry";
+/// A token that expires within this time of now is renewed (PA2 `margin_s`).
+pub const MARGIN: Duration = Duration::from_secs(300);
+/// The lock file of an account, beside `auth.json` (PA2 records no lock file of the Codex program).
+pub const LOCK_FILE: &str = "auth.json.lock";
+/// The temporary file of a write-back, beside `auth.json`; written only under the lock.
+const TEMP_FILE: &str = ".auth.json.zygo-tmp";
+/// The largest answer of the token endpoint read.
+pub(crate) const ANSWER_MAX: usize = 1 << 20;
 
 /// The account directory (A§5.6 item 1, A-D25): `default` or none = `<home>/.codex`; another name =
 /// `<data_dir>/auth/codex/<name>`.
@@ -78,6 +95,14 @@ impl Login {
     pub fn expires(&self) -> SystemTime {
         self.expires
     }
+    /// The token expires within `MARGIN` of `now` (PA2): it is renewed before use.
+    pub fn due(&self, now: SystemTime) -> bool {
+        now + MARGIN >= self.expires
+    }
+    /// The credential of this login (A§5.6 item 5: the scrub gets the access token).
+    pub(crate) fn credential(self) -> Credential {
+        Credential::login(self.token, self.account)
+    }
 }
 
 impl fmt::Debug for Login {
@@ -103,16 +128,26 @@ fn jwt_exp(token: &str) -> Option<SystemTime> {
 /// The login in `<dir>/auth.json`: `tokens.access_token` (a JWT with an `exp` claim) and `tokens.account_id`. An
 /// absent, unreadable, malformed or partial file, or a token without an expiry, is `Missing::NoLogin`.
 pub fn read_login(dir: &Path) -> Result<Login, Missing> {
+    let v = read_auth(dir).ok_or(Missing::NoLogin)?;
+    login_of(&v).ok_or(Missing::NoLogin)
+}
+
+/// `<dir>/auth.json` as JSON; none when absent, unreadable or malformed.
+fn read_auth(dir: &Path) -> Option<Value> {
     use std::io::Read;
-    let f = std::fs::File::open(dir.join("auth.json")).map_err(|_| Missing::NoLogin)?;
+    let f = std::fs::File::open(dir.join("auth.json")).ok()?;
     let mut raw = Vec::new();
-    f.take(AUTH_MAX).read_to_end(&mut raw).map_err(|_| Missing::NoLogin)?;
-    let v: Value = serde_json::from_slice(&raw).map_err(|_| Missing::NoLogin)?;
-    let tokens = v.get("tokens").ok_or(Missing::NoLogin)?;
-    let token = tokens.get("access_token").and_then(Value::as_str).filter(|t| header_safe(t)).ok_or(Missing::NoLogin)?;
-    let expires = jwt_exp(token).ok_or(Missing::NoLogin)?;
+    f.take(AUTH_MAX).read_to_end(&mut raw).ok()?;
+    serde_json::from_slice(&raw).ok()
+}
+
+/// The login of the parsed `auth.json` `v`.
+fn login_of(v: &Value) -> Option<Login> {
+    let tokens = v.get("tokens")?;
+    let token = tokens.get("access_token").and_then(Value::as_str).filter(|t| header_safe(t))?;
+    let expires = jwt_exp(token)?;
     let account = tokens.get("account_id").and_then(Value::as_str).filter(|a| header_safe(a)).map(Secret::new);
-    Ok(Login { token: Secret::new(token), account, expires })
+    Some(Login { token: Secret::new(token), account, expires })
 }
 
 /// The state of the login of an account at `now`, with the token's expiry.
@@ -133,23 +168,230 @@ pub fn state(dir: &Path, now: SystemTime) -> LoginState {
     }
 }
 
+/// The account directory of provider `p`; none for an account name that is not one plain path part, or for the
+/// default account without an absolute home.
+pub(crate) fn dir_of(p: &Provider, dirs: &LoginDirs) -> Option<PathBuf> {
+    let account = p.account.as_deref();
+    if account.is_some_and(|a| !plain_name(a)) {
+        return None;
+    }
+    let home = dirs.home.as_deref().unwrap_or(Path::new(""));
+    if !home.is_absolute() && matches!(account, None | Some("default")) {
+        return None;
+    }
+    Some(account_dir(&dirs.paths, home, account))
+}
+
+/// A refresh that did not renew the login (A§5.6 item 3): the vendor's error code, or zygo's word for the failure
+/// (`no_login`, `lock_failed`, `no_answer`, `bad_answer`, `unknown`, `endpoint_refused`, `write_failed`), and the
+/// HTTP status of the token endpoint's answer. It holds no token: a vendor code that holds one becomes `unknown`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the login could not be renewed: {code}")]
+pub struct RefreshFailed {
+    code: String,
+    status: Option<u16>,
+}
+
+impl RefreshFailed {
+    fn new(code: &str, status: Option<u16>) -> RefreshFailed {
+        RefreshFailed { code: code.to_string(), status }
+    }
+    /// The vendor's error code, or zygo's word for the failure; only `[A-Za-z0-9._-]`, at most 64 characters.
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+    /// The HTTP status of the token endpoint's answer; none when no answer came.
+    pub fn status(&self) -> Option<u16> {
+        self.status
+    }
+}
+
+/// The POST of a refresh body to the token endpoint: (status, answer bytes), or `Err` when no answer came.
+pub(crate) type Post<'a> = &'a dyn Fn(&Url, Vec<u8>) -> Result<(u16, Vec<u8>), ()>;
+
+/// Renews the login of the account `dir` when its token is inside the margin of PA2 at `now` (A§5.6 item 3, A§6
+/// `refresh(account)`): takes the exclusive lock on `LOCK_FILE` beside `auth.json`, reads the file again, renews only
+/// when the token is still inside the margin, and writes the file back atomically in the vendor's form. Returns the
+/// login the file holds afterward. Blocks; call it from a thread that does not run async tasks. `endpoint` is the
+/// token endpoint (`REFRESH_URL`): https, or http to a loopback host.
+pub fn refresh(dir: &Path, endpoint: &Url, now: SystemTime) -> Result<Login, RefreshFailed> {
+    refresh_at(dir, endpoint, now, false)
+}
+
+/// `refresh`, with a crash point between the temporary file and the rename: the write stops there and the temporary
+/// file stays, as after a crash of the process.
+#[cfg(feature = "test-hooks")]
+pub fn refresh_crash_before_rename(dir: &Path, endpoint: &Url, now: SystemTime) -> Result<Login, RefreshFailed> {
+    refresh_at(dir, endpoint, now, true)
+}
+
+fn refresh_at(dir: &Path, endpoint: &Url, now: SystemTime, crash: bool) -> Result<Login, RefreshFailed> {
+    if !crate::provider::upstream_allowed(endpoint.as_str()) {
+        return Err(RefreshFailed::new("endpoint_refused", None));
+    }
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_| RefreshFailed::new("no_answer", None))?;
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|_| RefreshFailed::new("no_answer", None))?;
+    renew(dir, endpoint, now, &|u, b| rt.block_on(post(&http, u, b)), crash)
+}
+
+/// The login of `dir` for a request at `now`: as read when its token is outside the margin, else renewed by `renew`.
+/// None when the account has no login.
+pub(crate) fn current(dir: &Path, endpoint: Option<&Url>, now: SystemTime, post: Post) -> Result<Option<Login>, RefreshFailed> {
+    match read_login(dir) {
+        Err(_) => Ok(None),
+        Ok(l) if !l.due(now) => Ok(Some(l)),
+        Ok(_) => match endpoint {
+            Some(e) => renew(dir, e, now, post, false).map(Some),
+            None => Err(RefreshFailed::new("endpoint_refused", None)),
+        },
+    }
+}
+
+/// The POST of a refresh body with `http`: JSON, the answer read up to `ANSWER_MAX` bytes.
+pub(crate) async fn post(http: &reqwest::Client, url: &Url, body: Vec<u8>) -> Result<(u16, Vec<u8>), ()> {
+    let mut r = http.post(url.clone()).header("content-type", "application/json").body(body).send().await.map_err(|_| ())?;
+    let status = r.status().as_u16();
+    let mut out = Vec::new();
+    while let Some(chunk) = r.chunk().await.map_err(|_| ())? {
+        if out.len() + chunk.len() > ANSWER_MAX {
+            return Ok((status, Vec::new()));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok((status, out))
+}
+
+/// The steps of `refresh` after its endpoint check; the token endpoint is reached through `post`.
+pub(crate) fn renew(dir: &Path, endpoint: &Url, now: SystemTime, post: Post, crash: bool) -> Result<Login, RefreshFailed> {
+    let fail = |code: &str, status| RefreshFailed::new(code, status);
+    // No login in the account: no lock file is made there.
+    if !dir.join("auth.json").is_file() {
+        return Err(fail("no_login", None));
+    }
+    let mut lock = OpenOptions::new();
+    lock.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut lock, 0o600);
+    let lock = lock.open(dir.join(LOCK_FILE)).map_err(|_| fail("lock_failed", None))?;
+    let _held = zygo_core::file_lock::FileLock::lock(lock, zygo_core::file_lock::Mode::Exclusive).map_err(|_| fail("lock_failed", None))?;
+    // Under the lock: the file again, as another process may have renewed it.
+    let mut v = read_auth(dir).ok_or_else(|| fail("no_login", None))?;
+    let login = login_of(&v).ok_or_else(|| fail("no_login", None))?;
+    if !login.due(now) {
+        return Ok(login);
+    }
+    let rt = v["tokens"].get("refresh_token").and_then(Value::as_str).filter(|t| !t.is_empty()).ok_or_else(|| fail("no_login", None))?.to_string();
+    let body = serde_json::json!({
+        "client_id": CLIENT_ID,
+        "grant_type": "refresh_token",
+        "refresh_reason": REFRESH_REASON,
+        "refresh_token": rt,
+    });
+    let (status, answer) = post(endpoint, body.to_string().into_bytes()).map_err(|_| fail("no_answer", None))?;
+    let secrets = [rt.as_str(), login.token.expose()];
+    if !(200..300).contains(&status) {
+        // A code that holds a token, or a part of one of 16 characters or more, is not kept.
+        let code = vendor_code(&answer).filter(|c| secrets.iter().all(|s| !c.contains(s) && (c.len() < 16 || !s.contains(c.as_str()))));
+        return Err(fail(code.as_deref().unwrap_or("unknown"), Some(status)));
+    }
+    let a: Value = serde_json::from_slice(&answer).map_err(|_| fail("bad_answer", Some(status)))?;
+    let text = |k: &str| a.get(k).and_then(Value::as_str).filter(|t| header_safe(t));
+    let access = text("access_token").filter(|t| jwt_exp(t).is_some()).ok_or_else(|| fail("bad_answer", Some(status)))?;
+    let tokens = v.get_mut("tokens").and_then(Value::as_object_mut).ok_or_else(|| fail("no_login", None))?;
+    tokens.insert("access_token".into(), Value::String(access.to_string()));
+    for k in ["id_token", "refresh_token"] {
+        if let Some(t) = text(k) {
+            tokens.insert(k.into(), Value::String(t.to_string()));
+        }
+    }
+    let at = time::OffsetDateTime::from(now).to_offset(time::UtcOffset::UTC);
+    let stamp = at.format(&time::format_description::well_known::Rfc3339).map_err(|_| fail("write_failed", None))?;
+    if let Some(o) = v.as_object_mut() {
+        o.insert("last_refresh".into(), Value::String(stamp));
+    }
+    write_back(dir, &v, crash).map_err(|_| fail("write_failed", None))?;
+    login_of(&v).ok_or_else(|| fail("bad_answer", Some(status)))
+}
+
+/// The error code of a token endpoint answer: `error` (a string, or an object's `code`), else `code`; only
+/// `[A-Za-z0-9._-]`, cut to 64 characters; none when absent or empty.
+fn vendor_code(answer: &[u8]) -> Option<String> {
+    let v: Value = serde_json::from_slice(answer).ok()?;
+    let raw = match v.get("error") {
+        Some(Value::String(s)) => s.as_str(),
+        Some(o @ Value::Object(_)) => o.get("code").or_else(|| o.get("type")).and_then(Value::as_str)?,
+        _ => v.get("code").and_then(Value::as_str)?,
+    };
+    let c: String = raw.chars().take(64).filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).collect();
+    (!c.is_empty()).then_some(c)
+}
+
+/// Writes `v` to `<dir>/auth.json` atomically: a temporary file beside it with the mode of the old file, synced, then
+/// renamed over it. `crash`: stop after the temporary file, before the rename.
+fn write_back(dir: &Path, v: &Value, crash: bool) -> std::io::Result<()> {
+    let path = dir.join("auth.json");
+    let tmp = dir.join(TEMP_FILE);
+    let perms = std::fs::metadata(&path)?.permissions();
+    let bytes = serde_json::to_vec_pretty(v).map_err(std::io::Error::other)?;
+    let _ = std::fs::remove_file(&tmp);
+    let mut o = OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let r = (|| {
+        let mut f = o.open(&tmp)?;
+        f.set_permissions(perms)?;
+        f.write_all(&bytes)?;
+        f.sync_all()
+    })();
+    if let Err(e) = r {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if crash {
+        return Err(std::io::Error::other("crash point before the rename"));
+    }
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    #[cfg(unix)]
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
+/// The token endpoint of a request: `REFRESH_URL`; with the test seam, when `test_hosts` is set, its `http` form when
+/// `test_hosts` names its host and none otherwise (a test never reaches the real endpoint).
+pub(crate) fn refresh_url(#[allow(unused_variables)] test_hosts: &[String]) -> Option<Url> {
+    #[cfg(feature = "test-hooks")]
+    if !test_hosts.is_empty() {
+        let u = Url::parse(REFRESH_URL).ok()?;
+        let h = u.host_str()?;
+        return test_hosts
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case(h))
+            .then(|| Url::parse(&REFRESH_URL.replacen("https://", "http://", 1)).ok())
+            .flatten();
+    }
+    Url::parse(REFRESH_URL).ok()
+}
+
 pub(super) struct Codex;
 
 impl ProviderKind for Codex {
     /// The login of the provider's account, read now; no login (or an account name that is not one plain path
     /// part, or no home for the default account) is `Missing::NoLogin`.
     fn credential(&self, p: &Provider, ctx: &RequestCtx) -> Result<Credential, Missing> {
-        let account = p.account.as_deref();
-        if account.is_some_and(|a| !plain_name(a)) {
-            return Err(Missing::NoLogin);
-        }
-        let dirs = ctx.keys.logins();
-        let home = dirs.home.as_deref().unwrap_or(Path::new(""));
-        if !home.is_absolute() && matches!(account, None | Some("default")) {
-            return Err(Missing::NoLogin);
-        }
-        let l = read_login(&account_dir(&dirs.paths, home, account))?;
-        Ok(Credential::login(l.token, l.account))
+        let dir = dir_of(p, &ctx.keys.logins()).ok_or(Missing::NoLogin)?;
+        Ok(read_login(&dir)?.credential())
     }
 
     /// Toward the `openai` backend: `authorization: Bearer <token>` and `chatgpt-account-id`, both marked sensitive,

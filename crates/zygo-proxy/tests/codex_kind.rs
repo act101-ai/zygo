@@ -297,14 +297,15 @@ fn pinned_codex_role_reaches_the_backend_on_the_pa1_path_with_the_login_and_the_
     let exp = l.expires();
     assert_eq!(state(&dir, exp - Duration::from_secs(1)), LoginState::Ok(exp));
     assert_eq!(state(&dir, exp), LoginState::Expired(exp));
-    // A token expired at read time is sent as it is; the backend's 401 reaches the client (AP-14 adds the refresh).
+    // A token expired at read time is renewed before use (AP-14, `codex_refresh`); this harness names no token
+    // endpoint, so the refresh is refused and the expired token is not sent.
     let old = Login { token: support::token(support::now_s() - 60), account: t.login.account.clone() };
     support::write_auth(&dir, &old);
     assert!(matches!(state(&dir, SystemTime::now()), LoginState::Expired(_)));
-    t.cx.answer(401, "application/json", &[], json!({"detail":"Could not parse your authentication token."}).to_string());
     let r = post(&t, &g, &mb("code", false));
-    assert_eq!(r.0, 401);
-    assert_eq!(t.cx.got()[1].header("authorization"), format!("Bearer {}", old.token));
+    assert_eq!(err(&r).0, 503);
+    assert_eq!(err(&r).1, "zygo_auth_refresh_failed");
+    assert_eq!(t.cx.got().len(), 1);
 }
 
 #[test] // A§5.6 item 4, PA1 `forced_body_fields`: store false, stream true, instructions present, whatever the client sent

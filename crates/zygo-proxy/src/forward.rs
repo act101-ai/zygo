@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -30,7 +30,7 @@ use crate::kind::claude::{self, CLAUDE_AI};
 use crate::kind::codex;
 use crate::kind::{self, Credential};
 use crate::pipeline::{Adjustment, ModelRoute, Pipeline, RequestCtx, ResponseCtx};
-use crate::provider::{loopback, unavailable, Candidate};
+use crate::provider::{allowed, loopback, unavailable, Candidate};
 use crate::resolve::Resolved;
 use crate::server::App;
 use crate::session::{InFlight, SessionState};
@@ -347,6 +347,32 @@ pub(crate) async fn handle(app: Arc<App>, s: Arc<SessionState>, route: ModelRout
     }
 }
 
+/// The credential of the `codex` provider `p` for a request now (A§5.6 item 3): the login of its account as read,
+/// or renewed under the account's lock when its token is inside the margin of PA2. `Ok(None)`: no login to read
+/// (stage 5's credential stays). The lock wait and the file work run on a blocking thread; the token endpoint is
+/// reached with the upstream client. A failed refresh is `503 zygo_auth_refresh_failed`.
+async fn codex_login(app: &Arc<App>, p: &Provider, test_hosts: &[String]) -> Result<Option<Credential>, ZygoError> {
+    let Some(dir) = codex::dir_of(p, &app.keys.logins()) else { return Ok(None) };
+    let now = SystemTime::from(app.clock.utc());
+    let endpoint = codex::refresh_url(test_hosts).filter(|u| allowed(u.as_str(), test_hosts));
+    // A loopback upstream never goes through a proxy (C3).
+    let http = match &endpoint {
+        Some(u) if loopback(u, &[]) => app.direct.clone(),
+        _ => app.http.clone(),
+    };
+    let handle = tokio::runtime::Handle::current();
+    let r =
+        tokio::task::spawn_blocking(move || codex::current(&dir, endpoint.as_ref(), now, &|u, b| handle.block_on(codex::post(&http, u, b)))).await;
+    match r {
+        Ok(Ok(l)) => Ok(l.map(codex::Login::credential)),
+        Ok(Err(e)) => Err(ZygoError::auth_refresh_failed(&p.name, &e)),
+        Err(e) => match e.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(_) => Err(unavailable()),
+        },
+    }
+}
+
 fn pending(slot: &mut Option<Pending>) -> &mut Pending {
     slot.as_mut().expect("the usage row is pending until the response")
 }
@@ -466,7 +492,8 @@ async fn run(
     let test_hosts: &[String] = &app.test_hosts;
     #[cfg(not(feature = "test-hooks"))]
     let test_hosts: &[String] = &[];
-    for c in &ctx.candidates {
+    for i in 0..ctx.candidates.len() {
+        let c = &ctx.candidates[i];
         // count_tokens is not translated (§7.3).
         if route == ModelRoute::CountTokens && c.dialect != ctx.dialect {
             continue;
@@ -479,6 +506,19 @@ async fn run(
         if (login && !claude::on_host(&url, test_hosts)) || (chatgpt && !codex::on_host(&url, test_hosts)) {
             continue;
         }
+        // The `codex` kind: a token inside the margin of PA2 is renewed before the request goes out (A§5.6 item 3); a
+        // failed refresh is this candidate's failure.
+        if chatgpt {
+            match codex_login(app, &c.provider, test_hosts).await {
+                Ok(Some(cr)) => ctx.candidates[i].credential = cr,
+                Ok(None) => {}
+                Err(e) => {
+                    refused.get_or_insert(e);
+                    continue;
+                }
+            }
+        }
+        let c = &ctx.candidates[i];
         // A translation error is this candidate's failure (§7.6); with no candidate attempted it is the reply (§7.3 note (d)).
         // The `codex` kind: the forced fields of PA1 on the body the candidate gets (A§5.6 item 4).
         let (body, extra, nulls) = match attempt_body(&mut ctx.body, &ctx.raw, ctx.changed, c, ctx.dialect, &rw).and_then(|(b, e, n)| {
@@ -511,9 +551,9 @@ async fn run(
         }
         let sent = http.post(url).headers(out).body(body).send().await;
         match sent {
-            Ok(r) if r.status().is_server_error() || r.status() == StatusCode::TOO_MANY_REQUESTS => last = Some((r, c, extra, nulls)),
+            Ok(r) if r.status().is_server_error() || r.status() == StatusCode::TOO_MANY_REQUESTS => last = Some((r, i, extra, nulls)),
             Ok(r) => {
-                served = Some((r, c, extra, nulls));
+                served = Some((r, i, extra, nulls));
                 break;
             }
             Err(e) if e.is_connect() => last = None,
@@ -528,7 +568,7 @@ async fn run(
     let pins = || s.pins.lock().unwrap_or_else(|e| e.into_inner());
     // A served attempt pins its provider once its response is accepted (below).
     let pin = served.is_some();
-    let (resp, c, extra, nulls) = match (served, last) {
+    let (resp, i, extra, nulls) = match (served, last) {
         (Some(x), _) => x,
         // All attempts failed (§10.4): the pin is removed; the last 5xx or 429 goes to the client.
         (None, Some(x)) => {
@@ -542,6 +582,7 @@ async fn run(
             return Err(refused.filter(|_| !attempted).unwrap_or_else(unavailable));
         }
     };
+    let c = &ctx.candidates[i];
 
     let mut status = resp.status();
     // The upstream `content-length`: a body that reached it is finished although the server stops polling (FIX-10).
