@@ -33,6 +33,12 @@ impl ZygoError {
     pub fn bad_request(message: impl Into<String>) -> ZygoError {
         ZygoError::new(StatusCode::BAD_REQUEST, "zygo_bad_request", message)
     }
+    /// Each candidate dropped and one of them is a login kind with no login in its account (A§5.6 item 7). The
+    /// message names the provider: its name with each character outside `[A-Za-z0-9._-]` replaced by `?`, cut to 64.
+    pub fn auth_missing(provider: &str) -> ZygoError {
+        let p: String = provider.chars().take(64).map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '?' }).collect();
+        ZygoError::new(StatusCode::SERVICE_UNAVAILABLE, "zygo_auth_missing", format!("no login for provider {p}; run zygo auth {p} add"))
+    }
     /// Anthropic: `{"type":"error","error":{"type":code,"message":m}}`; Openai and OpenaiChat: `{"error":{"type":code,"message":m}}`.
     pub fn body(&self, d: Dialect) -> Value {
         let error = json!({ "type": self.code, "message": self.message });

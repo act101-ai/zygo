@@ -1,4 +1,4 @@
-# The built-in providers (auth providers design A§5.2). The `codex` entry comes with its kind (AP-13).
+# The built-in providers (auth providers design A§5.2).
 [provider.anthropic]
 kind = "api-key"
 base_url = "https://api.anthropic.com"
@@ -14,6 +14,10 @@ key = "env:OPENAI_API_KEY"
 # The client's own Claude login (A§5.1 row `claude`, A§5.5); its routes have no price (A-D28).
 [provider.claude]
 kind = "claude"
+
+# The ChatGPT login of the account "default", `~/.codex` (A§5.1 row `codex`, A§5.6); its routes have no price (A-D28).
+[provider.codex]
+kind = "codex"
 
 [[model]]
 id = "claude-fable-5-2"
@@ -162,6 +166,10 @@ id = "gpt-6.2-astra"
   cache_read = 0.40
   cache_write = 10.0   # 30-minute-retention rate
 
+  [[model.route]]
+  provider = "codex"
+  upstream_model = "gpt-6.2-astra"
+
 [[model]]
 id = "gpt-6.2-sol"
 
@@ -185,3 +193,237 @@ id = "gpt-6.2-sol"
   output = 10.0
   cache_read = 0.10
   cache_write = 2.50   # 30-minute-retention rate
+
+  [[model.route]]
+  provider = "codex"
+  upstream_model = "gpt-6.2-sol"
+
+[[model]]
+id = "gpt-6.1-terra"
+
+  [model.facts]
+  reasoning = "switchable"       # the page lists reasoning effort "none"; "medium" is the default
+  reasoning_default_on = true
+  effort_levels = ["none", "low", "medium", "high", "xhigh", "max"]
+  max_output_tokens = 128000
+  context_window = 922000        # documented maximum input; total context is 1.05M (§10.2 measures prompt tokens)
+  sampling = false               # unverified for this model; dropping sampling is the safe value
+  vision = true
+  structured_output = "native"
+  forced_tool_choice = false     # unverified for this model; false is the safe value (§7.6 widening)
+  verified_on = 2026-12-04
+  source = "https://developers.openai.com/api/docs/models/gpt-6.1-terra"
+
+  [[model.route]]
+  provider = "openai"
+  upstream_model = "gpt-6.1-terra"
+  [model.route.price_usd_per_mtok]
+  input = 1.0
+  output = 5.0
+  cache_read = 0.05
+  cache_write = 1.25   # 30-minute-retention rate
+
+  [[model.route]]
+  provider = "codex"
+  upstream_model = "gpt-6.1-terra"
+
+[[model]]
+id = "gpt-6.1-sol"
+
+  [model.facts]
+  reasoning = "always"           # the page does not list reasoning effort "none"
+  effort_levels = ["low", "medium", "high", "xhigh", "max"]
+  max_output_tokens = 128000
+  context_window = 922000        # documented maximum input; total context is 1.05M (§10.2 measures prompt tokens)
+  sampling = false               # unverified for this model; dropping sampling is the safe value
+  vision = true
+  structured_output = "native"
+  forced_tool_choice = false     # unverified for this model; false is the safe value (§7.6 widening)
+  verified_on = 2026-12-04
+  source = "https://developers.openai.com/api/docs/models/gpt-6.1-sol"
+
+  [[model.route]]
+  provider = "openai"
+  upstream_model = "gpt-6.1-sol"
+  [model.route.price_usd_per_mtok]
+  input = 2.0
+  output = 10.0
+  cache_read = 0.10
+  cache_write = 2.50   # 30-minute-retention rate
+
+  [[model.route]]
+  provider = "codex"
+  upstream_model = "gpt-6.1-sol"
+
+[[model]]
+id = "gpt-6-astra"
+
+  [model.facts]
+  reasoning = "always"           # the page does not list reasoning effort "none"
+  effort_levels = ["low", "medium", "high", "xhigh", "max"]
+  max_output_tokens = 128000
+  context_window = 922000        # documented maximum input; total context is 1.05M (§10.2 measures prompt tokens)
+  sampling = false               # unverified for this model; dropping sampling is the safe value
+  vision = true
+  structured_output = "native"
+  forced_tool_choice = false     # unverified for this model; false is the safe value (§7.6 widening)
+  verified_on = 2026-12-04
+  source = "https://developers.openai.com/api/docs/models/gpt-6-astra"
+
+  [[model.route]]
+  provider = "openai"
+  upstream_model = "gpt-6-astra"
+  [model.route.price_usd_per_mtok]
+  input = 10.0
+  output = 50.0
+  cache_read = 1.0
+  cache_write = 12.50   # 30-minute-retention rate
+
+  [[model.route]]
+  provider = "codex"
+  upstream_model = "gpt-6-astra"
+
+[[model]]
+id = "gpt-6-sol"
+
+  [model.facts]
+  reasoning = "switchable"       # the page lists reasoning effort "none"; "medium" is the default
+  reasoning_default_on = true
+  effort_levels = ["none", "low", "medium", "high", "xhigh", "max"]
+  max_output_tokens = 128000
+  context_window = 922000        # documented maximum input; total context is 1.05M (§10.2 measures prompt tokens)
+  sampling = false               # unverified for this model; dropping sampling is the safe value
+  vision = true
+  structured_output = "native"
+  forced_tool_choice = false     # unverified for this model; false is the safe value (§7.6 widening)
+  verified_on = 2026-12-04
+  source = "https://developers.openai.com/api/docs/models/gpt-6-sol"
+
+  [[model.route]]
+  provider = "openai"
+  upstream_model = "gpt-6-sol"
+  [model.route.price_usd_per_mtok]
+  input = 2.0
+  output = 10.0
+  cache_read = 0.20
+  cache_write = 2.50   # 30-minute-retention rate
+
+  [[model.route]]
+  provider = "codex"
+  upstream_model = "gpt-6-sol"
+
+[[model]]
+id = "gpt-6-luna"
+
+  [model.facts]
+  reasoning = "switchable"       # the page lists reasoning effort "none"; "medium" is the default
+  reasoning_default_on = true
+  effort_levels = ["none", "low", "medium", "high", "xhigh", "max"]
+  max_output_tokens = 128000
+  context_window = 922000        # documented maximum input; total context is 1.05M (§10.2 measures prompt tokens)
+  sampling = false               # unverified for this model; dropping sampling is the safe value
+  vision = true
+  structured_output = "native"
+  forced_tool_choice = false     # unverified for this model; false is the safe value (§7.6 widening)
+  verified_on = 2026-12-04
+  source = "https://developers.openai.com/api/docs/models/gpt-6-luna"
+
+  [[model.route]]
+  provider = "openai"
+  upstream_model = "gpt-6-luna"
+  [model.route.price_usd_per_mtok]
+  input = 0.10
+  output = 0.50
+  cache_read = 0.01
+  cache_write = 0.125   # 30-minute-retention rate
+
+  [[model.route]]
+  provider = "codex"
+  upstream_model = "gpt-6-luna"
+
+[[model]]
+id = "gpt-5.6-sol"
+
+  [model.facts]
+  reasoning = "switchable"       # the page lists reasoning effort "none"; "medium" is the default
+  reasoning_default_on = true
+  effort_levels = ["none", "low", "medium", "high", "xhigh", "max"]
+  max_output_tokens = 128000
+  context_window = 922000        # documented maximum input; total context is 1.05M (§10.2 measures prompt tokens)
+  sampling = false               # unverified for this model; dropping sampling is the safe value
+  vision = true
+  structured_output = "native"
+  forced_tool_choice = false     # unverified for this model; false is the safe value (§7.6 widening)
+  verified_on = 2026-12-04
+  source = "https://developers.openai.com/api/docs/models/gpt-5.6-sol"
+
+  [[model.route]]
+  provider = "openai"
+  upstream_model = "gpt-5.6-sol"
+  [model.route.price_usd_per_mtok]
+  input = 5.0
+  output = 30.0
+  cache_read = 0.50
+  cache_write = 6.25   # 30-minute-retention rate
+
+  [[model.route]]
+  provider = "codex"
+  upstream_model = "gpt-5.6-sol"
+
+[[model]]
+id = "gpt-5.6-terra"
+
+  [model.facts]
+  reasoning = "switchable"       # the page lists reasoning effort "none"; "medium" is the default
+  reasoning_default_on = true
+  effort_levels = ["none", "low", "medium", "high", "xhigh", "max"]
+  max_output_tokens = 128000
+  context_window = 922000        # documented maximum input; total context is 1.05M (§10.2 measures prompt tokens)
+  sampling = false               # unverified for this model; dropping sampling is the safe value
+  vision = true
+  structured_output = "native"
+  forced_tool_choice = false     # unverified for this model; false is the safe value (§7.6 widening)
+  verified_on = 2026-12-04
+  source = "https://developers.openai.com/api/docs/models/gpt-5.6-terra"
+
+  [[model.route]]
+  provider = "openai"
+  upstream_model = "gpt-5.6-terra"
+  [model.route.price_usd_per_mtok]
+  input = 2.0
+  output = 12.0
+  cache_read = 0.20
+  cache_write = 2.50   # the page's rule (1.25x the input rate); its table shows no value
+
+  [[model.route]]
+  provider = "codex"
+  upstream_model = "gpt-5.6-terra"
+
+[[model]]
+id = "gpt-5.6-luna"
+
+  [model.facts]
+  reasoning = "switchable"       # the page lists reasoning effort "none"; "medium" is the default
+  reasoning_default_on = true
+  effort_levels = ["none", "low", "medium", "high", "xhigh", "max"]
+  max_output_tokens = 128000
+  context_window = 922000        # documented maximum input; total context is 1.05M (§10.2 measures prompt tokens)
+  sampling = false               # unverified for this model; dropping sampling is the safe value
+  vision = true
+  structured_output = "native"
+  forced_tool_choice = false     # unverified for this model; false is the safe value (§7.6 widening)
+  verified_on = 2026-12-04
+  source = "https://developers.openai.com/api/docs/models/gpt-5.6-luna"
+
+  [[model.route]]
+  provider = "openai"
+  upstream_model = "gpt-5.6-luna"
+  [model.route.price_usd_per_mtok]
+  input = 0.20
+  output = 1.20
+  cache_read = 0.02
+  cache_write = 0.25   # the page's rule (1.25x the input rate)
+
+  [[model.route]]
+  provider = "codex"
+  upstream_model = "gpt-5.6-luna"

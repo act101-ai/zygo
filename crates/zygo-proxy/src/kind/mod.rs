@@ -2,16 +2,36 @@
 //! headers that carry it. A later kind is a new impl and a new arm of `of`.
 
 use std::fmt;
+use std::path::PathBuf;
 
 use http::HeaderMap;
 use zygo_config::keys::Secret;
 use zygo_config::{Dialect, Provider, ProviderKind as Kind};
+use zygo_core::paths::Paths;
 use zygo_core::Agent;
 
 use crate::provider::{allowed, KeyResolver};
 
 mod api_key;
 pub mod claude;
+pub mod codex;
+
+/// Where the login accounts live (A§4 Account, A§5.6 item 1): zygo's data directory (`<data_dir>/auth/<kind>/<name>`)
+/// and the home directory (the vendor's default directory, such as `<home>/.codex`). `home` is `None` when the
+/// environment gives no absolute home; the default account then has no login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginDirs {
+    pub paths: Paths,
+    pub home: Option<PathBuf>,
+}
+
+impl LoginDirs {
+    /// `Paths::from_env()` and `HOME` (else the OS home directory), if absolute.
+    pub fn from_env() -> LoginDirs {
+        let home = std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(std::env::home_dir).filter(|h| h.is_absolute());
+        LoginDirs { paths: Paths::from_env(), home }
+    }
+}
 
 /// What a kind reads of a request: the provider keys, the client agent and the client's headers (empty when there is
 /// no request, as in `usable`). Stage 5 builds it from the pipeline's request and its own key resolver.
@@ -28,22 +48,29 @@ pub struct Credential {
     held: Option<Secret>,
     /// The client's own credential (a Claude login): sent upstream, not scrubbed from the answer (K§6.4.4).
     client: bool,
+    /// The account id of a login (`codex`: `tokens.account_id` of `auth.json`), sent beside the secret.
+    account: Option<Secret>,
 }
 
 impl Credential {
     /// No credential: the upstream gets no credential header.
     pub fn none() -> Credential {
-        Credential { held: None, client: false }
+        Credential { held: None, client: false, account: None }
     }
 
     /// A provider key that zygo holds; the scrub looks for it in the response.
     pub fn new(secret: Secret) -> Credential {
-        Credential { held: Some(secret), client: false }
+        Credential { held: Some(secret), client: false, account: None }
+    }
+
+    /// A login that zygo reads (A§5.6): its access token, which the scrub looks for, and its account id.
+    pub fn login(token: Secret, account: Option<Secret>) -> Credential {
+        Credential { held: Some(token), client: false, account }
     }
 
     /// The client's own credential, taken from its request: the client may see it, so the scrub does not look for it.
     pub fn client(secret: Secret) -> Credential {
-        Credential { held: Some(secret), client: true }
+        Credential { held: Some(secret), client: true, account: None }
     }
 
     /// The secret the upstream gets.
@@ -54,6 +81,11 @@ impl Credential {
     /// The secret the response scrub looks for: a key zygo holds; none for the client's own credential.
     pub fn scrub_key(&self) -> Option<&Secret> {
         self.held.as_ref().filter(|_| !self.client)
+    }
+
+    /// The account id of a login; none for a key.
+    pub fn account(&self) -> Option<&Secret> {
+        self.account.as_ref()
     }
 }
 
@@ -82,26 +114,12 @@ pub trait ProviderKind: Send + Sync {
     fn headers(&self, c: &Credential, d: Dialect) -> HeaderMap;
 }
 
-/// A kind whose impl is not built yet (`codex`: AP-13). It has no login to send, so its candidate
-/// drops.
-struct NotBuilt;
-
-impl ProviderKind for NotBuilt {
-    fn credential(&self, _p: &Provider, _ctx: &RequestCtx) -> Result<Credential, Missing> {
-        Err(Missing::NoLogin)
-    }
-
-    fn headers(&self, _c: &Credential, _d: Dialect) -> HeaderMap {
-        HeaderMap::new()
-    }
-}
-
 /// The impl of kind `k`.
 pub fn of(k: Kind) -> &'static dyn ProviderKind {
     match k {
         Kind::ApiKey => &api_key::ApiKey,
         Kind::Claude => &claude::Claude,
-        Kind::Codex => &NotBuilt,
+        Kind::Codex => &codex::Codex,
     }
 }
 
