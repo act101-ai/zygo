@@ -23,8 +23,9 @@ SSPEC=docs/specs/2026-11-24-session-text-design.md
 SIDS="ST1 ST2 ST3 ST4"
 # Plugin sources design PS§11 (node PS-3, plan R2): PP rows; no spec-note rule.
 PIDS="PP1"
-# Auth providers design A§7 (node AP-1, D4): PA rows; no spec-note rule.
-AIDS="PA5"
+# Auth providers design A§7 (nodes AP-1, AP-2, D4): PA rows; no spec-note rule. A PA row may also have the
+# result "facts recorded" (node AP-2: PA1 and PA2 record facts; their pass runs in node AP-17).
+AIDS="PA5 PA1 PA2 PA3"
 
 fail() { printf '%s\n' "check-premises: $*"; exit 1; }
 
@@ -362,6 +363,7 @@ while IFS= read -r ln <&3; do
 
   case "$result" in
     verified|failed) ;;
+    'facts recorded') case " $AIDS " in *" $id "*) ;; *) fail "$id: result '$result' is only for a PA row" ;; esac ;;
     *) fail "$id: result '$result' is not verified or failed" ;;
   esac
 

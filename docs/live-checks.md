@@ -715,6 +715,18 @@ Auth providers design A§7, A§5.4; node AP-1, D4. Run by `sh scripts/premises/l
 
 Pass: the three `model` values are `lead`, `lead` and `code`. Fail: the launcher writes vendor model ids in login mode, and a new ledger row records it before node AP-8 starts (A§7). Side effects on the real `HOME`: Claude Code transcript folders under `~/.claude/projects/` and a `projects` entry for the run's temporary repository in `~/.claude.json` (the script deletes neither).
 
+## PA1, PA2, PA3 (the Codex backend on a ChatGPT login)
+
+Auth providers design A§7, A§5.6; node AP-2, D4. Run by `sh scripts/premises/live-codex-login.sh` (the record is the PA1, PA2 and PA3 rows of `docs/premises.md`). It needs the operator's ChatGPT login in `~/.codex/auth.json` (made by `codex login`, which the script never runs), `codex` on `PATH`, `python3`, `openssl` and `timeout`. With no login it stops with BLOCKED and writes no record. It stops before Codex starts when the access token expires within one hour, so Codex never refreshes the login. Never in CI and never from a Rust test (K-C5); `cargo test -p zygo-proxy --test codex_premise` reads only the record.
+
+1. The script prints the sha256 of each file at the top of `~/.codex`. It reads `auth.json` for the key names and value types, the `exp` and `iat` claims, the plan type claim, and the shape of the refresh token and account id (yes or no); it prints and writes no value of them.
+2. A recorder on `127.0.0.1` is the `HTTPS_PROXY` of Codex. It opens only `CONNECT chatgpt.com:443` (TLS ended with a leaf of a CA made for the run, through `CODEX_CA_CERTIFICATE`). `CODEX_REFRESH_TOKEN_URL_OVERRIDE` points the refresh at the recorder. Codex runs from a copy of its package with a scratch `HOME` and `CODEX_HOME`, `daemon_auto_start` and `daemon_updates` off.
+3. Part A (PA2, no secret): four `codex exec` runs on a made-up `auth.json` (unsigned JWTs with a chosen `exp`). The recorder answers each request itself and answers the refresh with made-up tokens. It gives the refresh body, the margin and whether Codex stores the new refresh token.
+4. Part B (PA1, PA3): one `codex exec` run on a `CODEX_HOME` with a copy of `auth.json` only (mode 0600; deleted after the run and on every exit). The recorder sends the model request, the model list and the account check on to `chatgpt.com`; any other path gets 404, any refresh gets 403 and is not sent on. After the first accepted model request, the recorder sends it again in eight variants from its own process (the third program). That is nine small model requests on the login.
+5. The script prints the sha256 of each file again. It writes `fixtures/codex-login/result.json` and `requests.json` only when the model request got 200, the model list is not empty, Codex asked for no refresh in part B, `auth.json` and `config.toml` did not change, and no output holds a token, the refresh token or the account id.
+
+Pass of PA3: the model list holds ids and the model request with one of them got 200. PA1 and PA2 record facts; their pass runs in node AP-17. Side effects: nine model requests on the login; nothing is written in `~/.codex`.
+
 ## Results
 
 | Id | Check | Agent | Version | Date | Result | Evidence |

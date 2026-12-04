@@ -1,0 +1,409 @@
+{
+  "premises": [
+    "PA1",
+    "PA2",
+    "PA3"
+  ],
+  "codex_version": "0.173.0",
+  "date": "2026-12-04",
+  "login": {
+    "auth_mode": "chatgpt",
+    "plan_type": "prolite"
+  },
+  "pa1": {
+    "base_url": "https://chatgpt.com/backend-api/codex",
+    "path": "/responses",
+    "method": "POST",
+    "headers": {
+      "version": "0.173.0",
+      "x-codex-beta-features": "present",
+      "x-codex-window-id": "present",
+      "x-codex-turn-metadata": "json",
+      "x-openai-internal-codex-responses-lite": "true",
+      "x-codex-routing-hint": "present",
+      "x-client-request-id": "uuid",
+      "session-id": "uuid",
+      "thread-id": "uuid",
+      "accept": "text/event-stream",
+      "content-encoding": "zstd",
+      "content-type": "application/json",
+      "authorization": "scheme Bearer",
+      "chatgpt-account-id": "uuid",
+      "originator": "codex_exec",
+      "user-agent": "codex_exec/0.173.0 (os omitted) xterm-256color (codex_exec; 0.173.0)",
+      "accept-encoding": "zstd,gzip",
+      "cookie": "present"
+    },
+    "headers_note": "the headers of Codex's model request; a value that is not in the recorder's plain list is a shape word (present, uuid, json); authorization is its scheme word only",
+    "required_headers": {
+      "control": {
+        "status": 200,
+        "events": [
+          "response.created",
+          "response.in_progress",
+          "response.output_item.added",
+          "response.content_part.added",
+          "response.output_text.delta",
+          "response.metadata",
+          "response.output_text.done",
+          "response.content_part.done",
+          "response.output_item.done",
+          "response.completed"
+        ]
+      },
+      "minimal_headers": {
+        "status": 200,
+        "events": [
+          "response.created",
+          "response.in_progress",
+          "response.output_item.added",
+          "response.content_part.added",
+          "response.output_text.delta",
+          "response.metadata",
+          "response.output_text.done",
+          "response.content_part.done",
+          "response.output_item.done",
+          "response.completed"
+        ]
+      },
+      "minimal_without_account_id": {
+        "status": 200,
+        "events": [
+          "response.created",
+          "response.in_progress",
+          "response.output_item.added",
+          "response.content_part.added",
+          "response.output_text.delta",
+          "response.metadata",
+          "response.output_text.done",
+          "response.content_part.done",
+          "response.output_item.done",
+          "response.completed"
+        ]
+      },
+      "without_authorization": {
+        "status": 401,
+        "error": "We got your request, but your ChatGPT login did not make it to this service."
+      }
+    },
+    "forced_body_fields": {
+      "sent_by_codex": {
+        "store": false,
+        "stream": true,
+        "tool_choice": "auto",
+        "parallel_tool_calls": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "reasoning": {
+          "effort": "low",
+          "context": "all_turns"
+        }
+      },
+      "variants": {
+        "store_true": {
+          "status": 400,
+          "error": "\"Store must be set to false\""
+        },
+        "stream_false": {
+          "status": 400,
+          "error": "\"Stream must be set to true\""
+        },
+        "without_instructions": {
+          "status": 200,
+          "events": [
+            "response.created",
+            "response.in_progress",
+            "response.output_item.added",
+            "response.content_part.added",
+            "response.output_text.delta",
+            "response.metadata",
+            "response.output_text.done",
+            "response.content_part.done",
+            "response.output_item.done",
+            "response.completed"
+          ]
+        },
+        "without_store": {
+          "status": 400,
+          "error": "\"Store must be set to false\""
+        }
+      }
+    },
+    "body_keys": [
+      "access_programs",
+      "client_metadata",
+      "include",
+      "input",
+      "model",
+      "parallel_tool_calls",
+      "prompt_cache_key",
+      "reasoning",
+      "store",
+      "stream",
+      "text",
+      "tool_choice"
+    ],
+    "request_body_form": "json",
+    "response_content_type": null,
+    "event_names": [
+      "response.created",
+      "response.in_progress",
+      "response.output_item.added",
+      "response.content_part.added",
+      "response.output_text.delta",
+      "response.metadata",
+      "response.output_text.done",
+      "response.content_part.done",
+      "response.output_item.done",
+      "response.completed"
+    ],
+    "websocket_attempts": 7,
+    "third_program_use": {
+      "token_usable": true,
+      "how": "the recorder (a Python process, not Codex) sent Codex's request again with the same bearer value and account id header and got the answers above"
+    },
+    "paths_codex_called": [
+      "GET /backend-api/codex/models -> 200",
+      "GET /backend-api/codex/responses -> 404",
+      "GET /backend-api/ps/plugins/installed -> 404",
+      "GET /backend-api/ps/plugins/suggested/codex -> 404",
+      "GET /backend-api/wham/accounts/check -> 200",
+      "GET /backend-api/wham/settings/user -> 404",
+      "POST /backend-api/codex/analytics-events/events -> 404",
+      "POST /backend-api/codex/responses -> 200",
+      "POST /backend-api/ps/mcp -> 404"
+    ],
+    "refused_connect_targets": [
+      "ab.chatgpt.com:443"
+    ]
+  },
+  "pa2": {
+    "auth_json_keys": {
+      "auth_mode": "string",
+      "OPENAI_API_KEY": "null",
+      "tokens": {
+        "id_token": "string",
+        "access_token": "string",
+        "refresh_token": "string",
+        "account_id": "string"
+      },
+      "last_refresh": "string"
+    },
+    "forms": {
+      "last_refresh": "RFC 3339 UTC",
+      "refresh_token": "three base64url parts joined by dots; the first part is the letters r t",
+      "account_id": "uuid",
+      "access_token": "JWT",
+      "access_token_claims": [
+        "aud",
+        "client_id",
+        "exp",
+        "https://api.openai.com/auth",
+        "https://api.openai.com/profile",
+        "iat",
+        "iss",
+        "jti",
+        "nbf",
+        "pwd_auth_time",
+        "scp",
+        "session_id",
+        "sl",
+        "sub"
+      ]
+    },
+    "expiry_source": "the exp claim of tokens.access_token (a JWT); Codex 0.173.0 refreshed with exp 289 s ahead and not with 309 s ahead, and did not refresh for a last_refresh 30 days old with exp 10 days ahead (part A)",
+    "access_token_lifetime_s": 864000,
+    "id_token_lifetime_s": 3600,
+    "margin_s": 300,
+    "margin_bracket_s": [
+      289.2,
+      309.0
+    ],
+    "margin_note": "exp minus the time of Codex's first request: a refresh at the first value, none at the second; margin_s is their middle, rounded to 10 s",
+    "refresh_url": "https://auth.openai.com/oauth/token",
+    "refresh_url_source": "the Codex 0.173.0 program's strings hold this one OAuth token URL and the override variable CODEX_REFRESH_TOKEN_URL_OVERRIDE; with the variable set, each refresh of part A went to the recorder at path /oauth/token",
+    "refresh_method": "POST",
+    "refresh_content_type": "application/json",
+    "refresh_body_form": "json",
+    "refresh_body_keys": [
+      "client_id",
+      "grant_type",
+      "refresh_reason",
+      "refresh_token"
+    ],
+    "refresh_body_values": {
+      "grant_type": "refresh_token",
+      "client_id": "app_EMoamEEZ73f0CkXaXp7hrann",
+      "refresh_reason": "proactive_expiry"
+    },
+    "refresh_token_rotates": true,
+    "refresh_token_rotation_source": "part A: Codex wrote the refresh_token of the (made-up) reply into auth.json and updated last_refresh; the Codex program's strings hold the error text that a refresh token was already used, so the server takes each refresh token once. No real refresh was made",
+    "probes": {
+      "expired": {
+        "exp_in_s": -60,
+        "last_refresh_age_s": 0,
+        "refreshed": true,
+        "exp_left_at_first_request_s": -60.7,
+        "refresh_reason": "proactive_expiry",
+        "stored_new_refresh_token": true,
+        "last_refresh_updated": true,
+        "auth_json_keys_after": [
+          "OPENAI_API_KEY",
+          "auth_mode",
+          "last_refresh",
+          "tokens"
+        ],
+        "tokens_keys_after": [
+          "access_token",
+          "account_id",
+          "id_token",
+          "refresh_token"
+        ]
+      },
+      "inside": {
+        "exp_in_s": 290,
+        "last_refresh_age_s": 0,
+        "refreshed": true,
+        "exp_left_at_first_request_s": 289.2,
+        "refresh_reason": "proactive_expiry",
+        "stored_new_refresh_token": true,
+        "last_refresh_updated": true,
+        "auth_json_keys_after": [
+          "OPENAI_API_KEY",
+          "auth_mode",
+          "last_refresh",
+          "tokens"
+        ],
+        "tokens_keys_after": [
+          "access_token",
+          "account_id",
+          "id_token",
+          "refresh_token"
+        ]
+      },
+      "outside": {
+        "exp_in_s": 310,
+        "last_refresh_age_s": 0,
+        "refreshed": false,
+        "exp_left_at_first_request_s": 309.0,
+        "refresh_reason": null,
+        "stored_new_refresh_token": false,
+        "last_refresh_updated": false,
+        "auth_json_keys_after": [
+          "OPENAI_API_KEY",
+          "auth_mode",
+          "last_refresh",
+          "tokens"
+        ],
+        "tokens_keys_after": [
+          "access_token",
+          "account_id",
+          "id_token",
+          "refresh_token"
+        ]
+      },
+      "old": {
+        "exp_in_s": 864000,
+        "last_refresh_age_s": 2592000,
+        "refreshed": false,
+        "exp_left_at_first_request_s": 863998.8,
+        "refresh_reason": null,
+        "stored_new_refresh_token": false,
+        "last_refresh_updated": false,
+        "auth_json_keys_after": [
+          "OPENAI_API_KEY",
+          "auth_mode",
+          "last_refresh",
+          "tokens"
+        ],
+        "tokens_keys_after": [
+          "access_token",
+          "account_id",
+          "id_token",
+          "refresh_token"
+        ]
+      }
+    },
+    "live_run_refresh_requests": 0
+  },
+  "pa3": {
+    "model_ids": [
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+      "gpt-6.1-terra",
+      "gpt-reserve",
+      "gpt-6.1-sol",
+      "gpt-6-astra",
+      "gpt-6-sol",
+      "gpt-6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-5.6-luna",
+      "codex-auto-review"
+    ],
+    "models": [
+      {
+        "slug": "gpt-6.2-sol",
+        "visibility": "list",
+        "supported_in_api": true
+      },
+      {
+        "slug": "gpt-6.2-astra",
+        "visibility": "list",
+        "supported_in_api": true
+      },
+      {
+        "slug": "gpt-6.1-terra",
+        "visibility": "list",
+        "supported_in_api": true
+      },
+      {
+        "slug": "gpt-reserve",
+        "visibility": "hide",
+        "supported_in_api": true
+      },
+      {
+        "slug": "gpt-6.1-sol",
+        "visibility": "list",
+        "supported_in_api": true
+      },
+      {
+        "slug": "gpt-6-astra",
+        "visibility": "list",
+        "supported_in_api": true
+      },
+      {
+        "slug": "gpt-6-sol",
+        "visibility": "list",
+        "supported_in_api": true
+      },
+      {
+        "slug": "gpt-6-luna",
+        "visibility": "list",
+        "supported_in_api": true
+      },
+      {
+        "slug": "gpt-5.6-sol",
+        "visibility": "hide",
+        "supported_in_api": true
+      },
+      {
+        "slug": "gpt-5.6-terra",
+        "visibility": "hide",
+        "supported_in_api": true
+      },
+      {
+        "slug": "gpt-5.6-luna",
+        "visibility": "list",
+        "supported_in_api": true
+      },
+      {
+        "slug": "codex-auto-review",
+        "visibility": "hide",
+        "supported_in_api": true
+      }
+    ],
+    "source": "GET /backend-api/codex/models?client_version=0.173.0 on the login (plan type prolite); the model of Codex's request, gpt-6.2-sol, was accepted"
+  }
+}
