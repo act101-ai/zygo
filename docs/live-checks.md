@@ -704,6 +704,17 @@ Client-model K§6.5.4, K§9 (P4-11), K-D40; node UP-6. PU2 is measured by `scrip
 
 Pass: the TUI shows OpenCode's update notice under the zygo launch; `connect.txt` names no external host but the PU2 release host(s).
 
+## PA5 (role names in login mode)
+
+Auth providers design A§7, A§5.4; node AP-1, D4. Run by `sh scripts/premises/live-login-roles.sh` (the record is the PA5 row of `docs/premises.md`). It needs the operator's stored Claude Code login and the pinned Claude Code (or a later one) first on `PATH`; it never runs a login command, and with no login it writes no record. Never in CI and never from a Rust test (K-C5); `cargo test -p zygo-launch --test login_premise` reads only the record.
+
+1. The script starts a local recorder on `127.0.0.1` and sets it as `ANTHROPIC_BASE_URL`, with the real `HOME`, no key, no `CLAUDE_CONFIG_DIR`, the caller's `CLAUDE*` and `ANTHROPIC*` variables dropped, `--setting-sources project` and `--strict-mcp-config`. The recorder answers each model request itself, so no model request leaves the machine. It writes no header value and no body: for each request only the path, `model`, the scheme word of `Authorization`, whether `x-api-key` was present, and its markers.
+2. Case `flag_model`: print mode with `--model lead`. Case `subagent_model`: print mode with `--model lead` and `--agents` with `zygo-code` of `model` `code`; the recorder answers the first main request with a call of the `Agent` tool. Case `slash_model`: an interactive session in a tmux server of its own; the script answers the folder trust question yes, sends `/model lead`, then one turn.
+3. `/model lead` saves `"model": "lead"` in `~/.claude/settings.json`. The script saves the old value before the case and sets it back at the end and on every exit (only that key).
+4. The record: `fixtures/claude-code/live/pa5/result.json` (`premise`, `claude_code_version`, `date`, `result`, and `sent` and `model` of each case) and `fixtures/claude-code/live/pa5/requests.json`. The script writes them only when each case has its main request, every model request carried the login (`Authorization: Bearer`, no `x-api-key`), and no capture holds the login token prefix.
+
+Pass: the three `model` values are `lead`, `lead` and `code`. Fail: the launcher writes vendor model ids in login mode, and a new ledger row records it before node AP-8 starts (A§7). Side effects on the real `HOME`: Claude Code transcript folders under `~/.claude/projects/` and a `projects` entry for the run's temporary repository in `~/.claude.json` (the script deletes neither).
+
 ## Results
 
 | Id | Check | Agent | Version | Date | Result | Evidence |
