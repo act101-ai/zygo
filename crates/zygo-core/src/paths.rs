@@ -87,6 +87,21 @@ impl Paths {
     pub fn workspace_cache_dir(&self) -> PathBuf {
         self.cache_dir.join("workspaces")
     }
+
+    /// The directory of Claude account `name` (auth providers design A§5.5): `<data_dir>/auth/claude/<name>`, the
+    /// `CLAUDE_CONFIG_DIR` that Claude Code launches with. The caller passes a name that [`valid_account_name`] accepts.
+    pub fn claude_account_dir(&self, name: &str) -> PathBuf {
+        self.data_dir.join("auth").join("claude").join(name)
+    }
+}
+
+/// An account name (auth providers design A§5.5): 1 to 48 of `[A-Za-z0-9._-]`, the first not `.`, and not `default`
+/// (reserved). So a name is one path component: never `.`, `..`, a separator or an empty name.
+pub fn valid_account_name(s: &str) -> bool {
+    (1..=48).contains(&s.len())
+        && !s.starts_with('.')
+        && s != "default"
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// `p` without the Windows verbatim prefix when the plain form names the same file: `\\?\C:\x` → `C:\x`,
@@ -114,4 +129,35 @@ pub fn plain(p: &std::path::Path) -> PathBuf {
 /// `std::fs::canonicalize` followed by `plain`.
 pub fn canonical(p: &std::path::Path) -> std::io::Result<PathBuf> {
     std::fs::canonicalize(p).map(|c| plain(&c))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_account_name_takes_one_plain_component() {
+        for ok in ["work", "a", "Work.2_x-y", "a..b", &"x".repeat(48)] {
+            assert!(valid_account_name(ok), "{ok:?}");
+        }
+        let long = "x".repeat(49);
+        for bad in ["", ".", "..", ".hidden", "../x", "a/b", "a\\b", "default", "a b", "caf\u{e9}", "a:b", long.as_str()] {
+            assert!(!valid_account_name(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn claude_account_dir_is_under_the_data_dir() {
+        let p = Paths {
+            config_file: "/c/config.toml".into(),
+            cache_dir: "/c".into(),
+            data_dir: "/d".into(),
+            sessions_dir: "/c/sessions".into(),
+            marketplaces_dir: "/c/m".into(),
+            plugin_store: "/d/plugins".into(),
+            approvals_file: "/d/approvals.toml".into(),
+            usage_db: "/d/usage.db".into(),
+        };
+        assert_eq!(p.claude_account_dir("work"), Path::new("/d").join("auth").join("claude").join("work"));
+    }
 }

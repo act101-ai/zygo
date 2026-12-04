@@ -512,6 +512,11 @@ impl Launcher {
                 return 2;
             }
         };
+        // A§5.5 (A-D20, A-D31): the applied profile's Claude account, before the proxy and the session.
+        if let Err(line) = claude_account(adapter.agent(), profile.as_ref(), &mut opts) {
+            out.line(&line);
+            return 2;
+        }
         let cfg = Arc::new(cfg);
 
         let req = |stored_values| SessionRequest {
@@ -1057,6 +1062,35 @@ fn finish(sd: &SessionDir, end: End, paths: &Paths) {
         }
     }
     session_dir::remove_except_results(sd);
+}
+
+/// The Claude account of a launch (auth providers design A§5.5, A-D20, A-D31): for Claude Code with an applied profile
+/// that names `claude_account`, sets `CLAUDE_CONFIG_DIR` in `opts.env` to the account directory
+/// (`Paths::claude_account_dir`). zygo reads nothing in it. No change: another client; no profile (a pool member gets
+/// none, A-D29); no field; or a non-empty `CLAUDE_CONFIG_DIR` in `opts.env` (`--config-dir` sets it, and wins). An
+/// account directory that does not exist is the error line (exit 2, no session). The profile check refused a name
+/// that is not valid, so the name is one path component.
+fn claude_account(agent: Agent, profile: Option<&Profile>, opts: &mut LaunchOpts) -> Result<(), String> {
+    const VAR: &str = "CLAUDE_CONFIG_DIR";
+    if agent.spec().id != crate::client::claude_code::ID {
+        return Ok(());
+    }
+    let Some(name) = profile.and_then(|p| p.claude_account.as_deref()) else { return Ok(()) };
+    if !zygo_core::paths::valid_account_name(name) || opts.env.get(VAR).is_some_and(|v| !v.is_empty()) {
+        return Ok(());
+    }
+    let dir = opts.paths.claude_account_dir(name);
+    if !dir.is_dir() {
+        let name = zygo_core::esc(name);
+        return Err(format!(
+            "zygo: Claude account {name} has no directory {}; run zygo auth claude add {name}",
+            zygo_core::esc(&dir.to_string_lossy())
+        ));
+    }
+    let same = |n: &str| if cfg!(windows) { n.eq_ignore_ascii_case(VAR) } else { n == VAR };
+    opts.env.0.retain(|(k, _)| !k.to_str().is_some_and(same));
+    opts.env.0.push((VAR.into(), dir.into_os_string()));
+    Ok(())
 }
 
 fn heartbeat_every(#[allow(unused_variables)] opts: &LaunchOpts) -> Duration {

@@ -330,6 +330,7 @@ fn server_token(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
 
 /// The model of each `[role.<name>]`, and the pins (A§5.3, A-D22) of each `[role.<name>] model`, profile `overrides`
 /// value and profile `roles.<name>.model`. A profile's unknown model is left to the profile check at launch (§11.3).
+/// Each profile's `claude_account` name (auth providers design A§5.5): `zygo_core::paths::valid_account_name`.
 fn roles(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let mut v = Vec::new();
     for (name, r) in &cfg.role {
@@ -348,6 +349,9 @@ fn roles(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
             if let Some(m) = pin_fault(cfg, &r.model, false) {
                 v.push(error(format!("{}.model", join(&["profile", pname.as_str(), "roles", role.as_str()])), m));
             }
+        }
+        if p.claude_account.as_deref().is_some_and(|a| !zygo_core::paths::valid_account_name(a)) {
+            v.push(error(format!("{}.claude_account", join(&["profile", pname.as_str()])), crate::profile::ACCOUNT_NAME.into()));
         }
     }
     v

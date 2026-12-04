@@ -664,3 +664,35 @@ fn style_name_profile_select_copies_output_style() {
     let cfg = merged("[profile.rust]\noutput_style = \"none\"\n");
     assert_eq!(select(&cfg, Some("rust")).unwrap().output_style.as_deref(), Some("none"));
 }
+
+// ---- AP-10: claude_account (auth providers design A§5.5, A-D31) ----
+
+#[test]
+fn claude_account_profile_that_sets_only_the_account_is_valid() {
+    let p = Profile { name: "rust".into(), claude_account: Some("work".into()), ..Default::default() };
+    assert_eq!(run(p), Ok(()));
+}
+
+#[test]
+fn claude_account_select_copies_the_field() {
+    let cfg = merged("[profile.rust]\nclaude_account = \"work\"\n");
+    assert_eq!(select(&cfg, Some("rust")).unwrap().claude_account.as_deref(), Some("work"));
+    assert_eq!(cfg.config.profile["rust"].claude_account.as_deref(), Some("work"));
+}
+
+#[test]
+fn claude_account_invalid_name_is_a_profile_violation_and_a_config_check_error() {
+    for name in ["", ".", "..", "../x", "a/b", ".hidden", "default", "a b"] {
+        let e = bad(|p| p.claude_account = Some(name.into()));
+        assert!(e.starts_with("profile.rust.claude_account: "), "{name:?}: {e}");
+        let text = format!("[profile.rust]\nclaude_account = {}\n", toml::Value::String(name.into()));
+        let v = zygo_config::check::check(&merged(&text).config);
+        let errors: Vec<_> = v.iter().filter(|v| v.path == "profile.rust.claude_account").collect();
+        assert_eq!(errors.len(), 1, "{name:?}: {v:?}");
+        assert_eq!(errors[0].severity, zygo_config::check::Severity::Error);
+        // The value is user text: no message holds it.
+        assert!(!["../x", "a/b", "a b"].contains(&name) || !errors[0].message.contains(name), "{name:?}: {}", errors[0].message);
+    }
+    let ok = zygo_config::check::check(&merged("[profile.rust]\nclaude_account = \"work\"\n").config);
+    assert!(ok.iter().all(|v| v.path != "profile.rust.claude_account"), "{ok:?}");
+}

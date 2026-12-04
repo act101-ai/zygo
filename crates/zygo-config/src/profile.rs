@@ -27,6 +27,9 @@ pub struct Profile {
     /// The output style of the profile (plugin sources design PS§6.6): a style name or `"none"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_style: Option<String>,
+    /// The Claude account of the profile (auth providers design A§5.5): a name of `zygo_core::paths::valid_account_name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claude_account: Option<String>,
 }
 
 /// The profile name asked for: the flag, else `user.default_profile`; `none` means no profile.
@@ -48,8 +51,12 @@ pub fn select(cfg: &Merged, flag: Option<&str>) -> Option<Profile> {
         features: c.features.clone(),
         roles: c.roles.clone(),
         output_style: c.output_style.clone(),
+        claude_account: c.claude_account.clone(),
     })
 }
+
+/// The message of a `claude_account` that `zygo_core::paths::valid_account_name` refuses; it holds no user text.
+pub const ACCOUNT_NAME: &str = "must be 1-48 characters of A-Z, a-z, 0-9, ., _ and -, the first not ., and not default";
 
 /// 1-32 characters of `[a-z0-9-]`.
 pub fn valid_name(s: &str) -> bool {
@@ -87,9 +94,13 @@ pub fn validate(
         || !p.roles.is_empty()
         || p.prompt.as_deref().is_some_and(|s| !s.trim().is_empty())
         || p.features.as_ref().is_some_and(|f| !f.is_empty())
-        || p.output_style.is_some();
+        || p.output_style.is_some()
+        || p.claude_account.is_some();
     if !any {
         return Err(viol(base, "sets no part"));
+    }
+    if p.claude_account.as_deref().is_some_and(|a| !zygo_core::paths::valid_account_name(a)) {
+        return Err(viol(format!("{base}.claude_account"), ACCOUNT_NAME));
     }
     if let Some(t) = &p.prompt {
         text_ok(&format!("{base}.prompt"), t, 2048, Text::Free)?;

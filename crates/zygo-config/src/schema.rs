@@ -503,6 +503,10 @@ pub struct ProfileConfig {
     /// The output style of a launch with this profile (PS§6.6): a style name or `"none"`; over `[plugins]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_style: Option<String>,
+    /// The Claude account of a launch with this profile (auth providers design A§5.5, A-D31): Claude Code starts with
+    /// `CLAUDE_CONFIG_DIR` set to `<data_dir>/auth/claude/<name>`. No flag sets it (A-D7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claude_account: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
