@@ -20,13 +20,15 @@ reasoning = "always"
 effort_levels = ["low", "high"]
 context_window = 200000
 max_output_tokens = 64000
-[[model.provider]]
-name = "p"
-base_url = ""
+[[model.route]]
+provider = "p"
 upstream_model = "u"
+
+[provider.p]
+base_url = ""
 dialects = ["anthropic"]
 key = "env:ZYGO_N3_TEST_KEY"
-[model.provider.flags]
+[provider.p.flags]
 fast = true
 
 [role.lead]
@@ -67,7 +69,7 @@ const UPDATE_FAULT: &str = "[update.clients.opencode]\nannounce = true\n";
 
 /// The check of each fault of [`FAULTS`] and [`UPDATE_FAULT`] and the path of its violation, in `order::CONFIG` order.
 const EXPECTED: [(&str, &str); 13] = [
-    ("catalog", "model[0].provider[0].base_url"),
+    ("catalog", "provider.p.base_url"),
     ("server-token", "server.token"),
     ("roles", "role.lead.model"),
     ("statusline", "statusline.style"),
@@ -76,7 +78,7 @@ const EXPECTED: [(&str, &str); 13] = [
     ("mail", "mail.host"),
     ("schema-rules", "schema_rule[0].code"),
     ("loadouts", "workspace.default_loadout"),
-    ("provider-flags", "model[0].provider[0].flags.fast"),
+    ("provider-flags", "provider.p.flags.fast"),
     ("redaction", "redaction.content.replacement"),
     ("update-clients", "update.clients.opencode.announce"),
     ("output-style", "plugins.output_style"),

@@ -202,7 +202,8 @@ pub(crate) fn array_key<S: AsRef<str>>(path: &[S], elem: &Table) -> Option<Strin
     let p: Vec<&str> = path.iter().map(AsRef::as_ref).collect();
     Some(match p.as_slice() {
         ["model"] => text(elem, "id").into(),
-        ["marketplace"] | ["model", _, "provider"] => text(elem, "name").into(),
+        ["marketplace"] => text(elem, "name").into(),
+        ["model", _, "route"] => text(elem, "provider").into(),
         ["schema_rule"] => format!("{}:{}", text(elem, "family"), text(elem, "code")),
         ["redaction", "pattern"] => text(elem, "id").into(),
         ["serve", "tokens"] => text(elem, "label").into(),
@@ -254,10 +255,10 @@ fn merge(base: &mut Table, top: Table, layer: Layer, path: &[String], rec: &mut 
     for (k, v) in top {
         let mut p = path.to_vec();
         p.push(k.clone());
-        if path.is_empty() && k == "profile" {
-            // A profile replaces a lower one of the same name whole (§11.2).
+        if path.is_empty() && (k == "profile" || k == "provider") {
+            // A profile replaces a lower one of the same name whole (§11.2); so does a provider entry (A§5.2).
             if let Value::Table(profiles) = v {
-                let dst = base.entry("profile").or_insert_with(|| Value::Table(Table::new()));
+                let dst = base.entry(k.as_str()).or_insert_with(|| Value::Table(Table::new()));
                 if !dst.is_table() {
                     *dst = Value::Table(Table::new());
                 }
@@ -361,10 +362,55 @@ fn merge_elem(dst: &mut Vec<Value>, mut e: Table, i: usize, layer: Layer, path: 
             _ => {}
         }
     }
+    // A model's routes merge by (model, provider) (A§5.2): a route of a lower layer that this layer does not name stays,
+    // with its own source.
+    let mut kept_routes = Vec::new();
+    if path == ["model"] {
+        let rp = [ep.as_slice(), &["route".to_string()]].concat();
+        let mut routes: Vec<Value> = match old.get("route") {
+            Some(Value::Array(a)) => a.clone(),
+            _ => Vec::new(),
+        };
+        let new_routes = match e.get("route") {
+            Some(Value::Array(a)) if a.iter().all(Value::is_table) => Some(a.clone()),
+            None => Some(Vec::new()),
+            // Not an array of tables: the typed build refuses it.
+            Some(_) => None,
+        };
+        if let Some(new_routes) = new_routes {
+            let named: BTreeSet<String> = new_routes.iter().filter_map(|r| r.as_table().and_then(|r| array_key(&rp, r))).collect();
+            for r in &routes {
+                let Some(key) = r.as_table().and_then(|r| array_key(&rp, r)) else { continue };
+                if named.contains(&key) {
+                    continue;
+                }
+                let segs = [rp.as_slice(), &[key]].concat();
+                let prefix = join(&segs);
+                let below = format!("{prefix}.");
+                // The route's own source, else its nearest recorded ancestor's, before this layer records the model.
+                if let Some(l) = (1..=segs.len()).rev().find_map(|n| rec.source(&join(&segs[..n]))) {
+                    kept_routes.push((prefix.clone(), l));
+                }
+                kept_routes.extend(rec.sources.iter().filter(|(k, _)| **k == prefix || k.starts_with(&below)).map(|(k, l)| (k.clone(), *l)));
+            }
+            for r in new_routes {
+                let Value::Table(r) = r else { continue };
+                let key = array_key(&rp, &r);
+                match routes.iter().position(|o| o.as_table().and_then(|o| array_key(&rp, o)) == key) {
+                    Some(i) => routes[i] = Value::Table(r),
+                    None => routes.push(Value::Table(r)),
+                }
+            }
+            if !routes.is_empty() {
+                e.insert("route".into(), Value::Array(routes));
+            }
+        }
+    }
     rec.record(&ep, layer, &Value::Table(e.clone()));
     for f in kept_team {
         rec.sources.insert(join(&[ep.as_slice(), &[f.to_string()]].concat()), Layer::Team);
     }
+    rec.sources.extend(kept_routes);
     dst[at] = Value::Table(e);
 }
 
@@ -406,7 +452,8 @@ fn dup_walk(path: &mut Vec<String>, shown: &str, t: &Table) -> Result<(), String
 fn key_noun(path: &[String]) -> &'static str {
     let p: Vec<&str> = path.iter().map(String::as_str).collect();
     match p.as_slice() {
-        ["marketplace"] | ["model", _, "provider"] => "name",
+        ["marketplace"] => "name",
+        ["model", _, "route"] => "provider",
         ["schema_rule"] => "family and code",
         ["serve", "tokens"] => "label",
         _ => "id",
@@ -663,6 +710,7 @@ impl Merged {
         self.hold_team_floors();
         self.raise_to_floor();
         let mut c: Config = crate::typed::from_value(Value::Table(self.table.clone()))?;
+        c.join_routes();
         for m in &mut c.catalog.0 {
             m.from_team = self.sources.get(&join(&["model", m.id.as_str()])) == Some(&Layer::Team);
         }
@@ -861,10 +909,7 @@ impl Merged {
                 if !keep(file, src) {
                     return None;
                 }
-                let is_key = matches!(
-                    segs.iter().map(String::as_str).collect::<Vec<_>>().as_slice(),
-                    ["model", _, "provider", _, "key"] | ["server", "token"]
-                );
+                let is_key = matches!(segs.iter().map(String::as_str).collect::<Vec<_>>().as_slice(), ["provider", _, "key"] | ["server", "token"]);
                 let is_source = matches!(segs.iter().map(String::as_str).collect::<Vec<_>>().as_slice(), ["marketplace", _, "source"]);
                 let shown = match (is_key, v.as_str().and_then(|s| s.parse::<KeyRef>().ok())) {
                     (true, Some(r)) => format!("\"{r}\" {}", if is_set(&r) { "<set>" } else { "<unset>" }),

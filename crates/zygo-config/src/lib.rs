@@ -6,6 +6,7 @@ pub mod features;
 pub mod keys;
 pub mod layers;
 pub mod profile;
+pub mod provider_kind;
 pub mod repo_def;
 pub mod repo_file;
 pub mod schema;

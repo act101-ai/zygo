@@ -318,18 +318,21 @@ soft_context_window = 10
 context_window = 100
 max_output_tokens = 5
 verified_on = 2026-11-18
-[[model.provider]]
-name = "p"
-base_url = "u"
+[[model.route]]
+provider = "p"
 upstream_model = "m"
+[model.route.price_usd_per_mtok]
+input = 1.5
+[provider.p]
+kind = "codex"
+base_url = "u"
 key = "env:K"
+account = "a"
 forward_headers = ["a"]
-[model.provider.flags]
+[provider.p.flags]
 zdr = true
 odd = 1
 when = 2026-11-18T10:00:00Z
-[model.provider.price_usd_per_mtok]
-input = 1.5
 [profile.p]
 prompt = "x"
 overrides = { review = "x" }

@@ -6,10 +6,11 @@ use serde::Deserialize;
 use zygo_core::Agent;
 
 use crate::builtin_patterns::builtin_patterns;
-use crate::schema::{Catalog, Config, Marketplace, ModelRow, Role, SchemaRule};
+use crate::schema::{Catalog, Config, Marketplace, ModelRow, ProviderDef, Role, SchemaRule};
 
 #[derive(Deserialize)]
 struct CatalogFile {
+    provider: BTreeMap<String, ProviderDef>,
     model: Vec<ModelRow>,
 }
 #[derive(Deserialize)]
@@ -26,12 +27,13 @@ struct MarketplaceFile {
     marketplace: Vec<Marketplace>,
 }
 
-/// The built-in layer as a `Config`: `Config::default()` with the catalog, `main_role`, roles, the built-in marketplace (§15.9), `redaction.pattern = builtin_patterns()` and `schema_rule = schema_rules()` from the data files.
+/// The built-in layer as a `Config`: `Config::default()` with the provider entries and the catalog (routes joined), `main_role`, roles, the built-in marketplace (§15.9), `redaction.pattern = builtin_patterns()` and `schema_rule = schema_rules()` from the data files.
 pub fn defaults() -> Config {
     let catalog: CatalogFile = toml::from_str(include_str!("../data/catalog.toml")).expect("built-in catalog is valid TOML");
     let roles: RolesFile = toml::from_str(include_str!("../data/roles.toml")).expect("built-in roles are valid TOML");
     let market: MarketplaceFile = toml::from_str(include_str!("../data/marketplace.toml")).expect("built-in marketplace is valid TOML");
     let mut c = Config {
+        provider: catalog.provider,
         catalog: Catalog(catalog.model),
         main_role: roles.main_role,
         role: roles.role,
@@ -40,6 +42,7 @@ pub fn defaults() -> Config {
         ..Config::default()
     };
     c.redaction.pattern = builtin_patterns();
+    c.join_routes();
     c
 }
 
