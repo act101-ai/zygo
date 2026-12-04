@@ -21,6 +21,7 @@ use zygo_config::{Merged, Severity};
 use zygo_core::file_lock::{FileLock, Mode, NotLocked, TryLockError};
 use zygo_usage::Store;
 
+use crate::plugin_stage::{TeamPlugins, TeamStages};
 use crate::routes;
 use crate::server::{self, App, Served, StartOpts};
 use crate::team::{self, Tokens};
@@ -95,6 +96,8 @@ pub struct ServeHandle {
     config_file: PathBuf,
     load: Arc<dyn Fn() -> anyhow::Result<Merged> + Send + Sync>,
     report: Arc<dyn Fn(&str) + Send + Sync>,
+    /// The loader of the team's plugins, run again at each reload (PH§6.12).
+    team_plugins: Option<TeamPlugins>,
     /// The locked pid file, held for the server's life (D6).
     pid: Option<(PathBuf, FileLock)>,
     /// Reloads tried (done or failed).
@@ -129,9 +132,12 @@ fn without_subscriptions(mut m: Merged) -> Merged {
     m
 }
 
-fn served(m: Merged) -> Served {
+/// The snapshot of `m`: its tokens, its known plugins and the stages of its team plugins from `plugins` (PH§6.12,
+/// D24). A user's own plugins never reach it: a session request over HTTP holds no plugin set.
+fn served(m: Merged, plugins: Option<&TeamPlugins>, usage_db: Option<&Path>) -> Served {
     let team: Arc<dyn crate::session::TeamAuth> = Arc::new(Tokens::new(&m.config.serve.tokens));
-    Served { known_plugins: team::known_plugins(&m.config), team: Some(team), cfg: Arc::new(m) }
+    let stages = plugins.map(|p| Arc::new(TeamStages::load(p, &m, usage_db)));
+    Served { known_plugins: team::known_plugins(&m.config), team: Some(team), stages, cfg: Arc::new(m) }
 }
 
 /// Usage rows past `retain_days` (§14); an error is ignored (the usage writer fails open).
@@ -156,7 +162,8 @@ pub fn start(opts: ServeOpts) -> anyhow::Result<ServeHandle> {
     let (header_read, body_read_idle, max_connections) = (start.header_read, start.body_read_idle, start.max_connections);
     #[cfg(not(feature = "test-hooks"))]
     let (header_read, body_read_idle, max_connections) = (HEADER_READ, BODY_READ_IDLE, MAX_CONNECTIONS);
-    let app = server::app(served(m), start, Some(body_read_idle))?;
+    let team_plugins = start.team_plugins.clone();
+    let app = server::app(served(m, team_plugins.as_ref(), start.usage_db.as_deref()), start, Some(body_read_idle))?;
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().context("serve runtime")?;
     let tls = match tls {
@@ -211,7 +218,7 @@ pub fn start(opts: ServeOpts) -> anyhow::Result<ServeHandle> {
     })?;
     report(&format!("zygo serve: listening on {url}"));
     let reloads = (Mutex::new(0), Condvar::new());
-    Ok(ServeHandle { url, app, stop, thread, tx, rx: Mutex::new(rx), config_file, load, report, pid, reloads })
+    Ok(ServeHandle { url, app, stop, thread, tx, rx: Mutex::new(rx), config_file, load, report, team_plugins, pid, reloads })
 }
 
 /// Raises the soft open-file limit to the hard limit, as Go's runtime does, so `MAX_CONNECTIONS` clients and their
@@ -371,8 +378,9 @@ impl ServeHandle {
     }
 
     /// Reads the config again and runs `config check` (§7.2 N16 note). On an error the running config stays. On
-    /// success one swap replaces the tokens, the config and the known plugins; the sessions of a removed label end;
-    /// old usage rows are pruned.
+    /// success one swap replaces the tokens, the config, the known plugins and the team's stages; the sessions of a
+    /// removed label end; a session that stays keeps its stages, and the next session gets the new ones (PH§6.12); old
+    /// usage rows are pruned.
     pub fn reload(&self) -> anyhow::Result<()> {
         let r = match checked(&*self.load, &self.config_file) {
             Err(e) => {
@@ -382,7 +390,7 @@ impl ServeHandle {
             Ok(m) => {
                 let keep: BTreeSet<String> = m.config.serve.tokens.iter().map(|t| t.label.clone()).collect();
                 let retain_days = m.config.usage.retain_days;
-                self.app.swap(served(m));
+                self.app.swap(served(m, self.team_plugins.as_ref(), self.app.usage_db.as_deref()));
                 self.app.sessions.retain_labels(&keep);
                 prune(self.app.usage_db.as_deref(), retain_days);
                 (self.report)("zygo serve: config reloaded");

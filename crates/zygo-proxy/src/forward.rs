@@ -170,7 +170,7 @@ fn busy() -> ZygoError {
 }
 
 impl ModelRoute {
-    fn client_path(self) -> &'static str {
+    pub(crate) fn client_path(self) -> &'static str {
         match self {
             ModelRoute::Messages => "/anthropic/v1/messages",
             ModelRoute::CountTokens => "/anthropic/v1/messages/count_tokens",
@@ -319,6 +319,7 @@ pub(crate) async fn handle(app: Arc<App>, s: Arc<SessionState>, route: ModelRout
         profile: s.profile.as_ref().map(|p| p.name.clone()),
         repo: s.repo.clone(),
         work_item: s.work.clone(),
+        plugin_set: s.plugin_set(),
         ..Default::default()
     };
     let ticket = Some(app.usage.begin(&s.id));

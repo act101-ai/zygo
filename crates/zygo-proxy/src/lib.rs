@@ -6,6 +6,7 @@ pub mod identity;
 pub mod kind;
 pub mod models;
 pub mod pipeline;
+pub mod plugin_stage;
 pub mod provider;
 pub mod redact_stage;
 pub mod resolve;

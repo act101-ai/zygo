@@ -474,6 +474,7 @@ fn session(h: &ProxyHandle, agent: Agent, profile: Option<Profile>) -> SessionGr
         work: Some("ENG-42".into()),
         stored_values: Vec::new(),
         known_plugins: Default::default(),
+        plugin_set: None,
     })
     .unwrap()
 }

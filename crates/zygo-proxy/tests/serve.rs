@@ -1737,6 +1737,7 @@ fn h14_15_team_session_spend_at_builtin_list_prices() {
             work: None,
             stored_values: Vec::new(),
             known_plugins: Default::default(),
+            plugin_set: None,
         })
         .unwrap();
     let r =

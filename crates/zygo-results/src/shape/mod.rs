@@ -1,6 +1,7 @@
 pub mod clean;
 pub mod command;
 pub mod dedup;
+pub mod filter;
 pub mod kind_view;
 pub mod runner;
 
@@ -13,6 +14,7 @@ pub const MIN_SAVING_BYTES: usize = 256;
 use crate::view::{SHAPED_MARKER_ROOM, VIEW_CAP_BYTES};
 use crate::Kind;
 use command::Parsed;
+pub use filter::{Filter, Filtered};
 
 /// What the pipeline needs to know about one output (O§7.3).
 #[derive(Debug, Clone)]
@@ -40,10 +42,17 @@ pub struct Shaped {
 
 /// Runs steps 1-4 of O§7.3 in order and tells whether step 5 must run.
 pub fn run(raw: &str, input: &ShapeInput) -> Shaped {
+    run_with(raw, input, "", &mut []).0
+}
+
+/// [`run`] with the filters `filters` (PH§6.3 row "Shaping filter") on the output of `command`: they run after step 3
+/// and before step 4, each on the text of the one before ([`filter::apply`]). With no filter the result is that of
+/// [`run`]. A kind view after a filter gets the room of the filter names in the marker.
+pub fn run_with(raw: &str, input: &ShapeInput, command: &str, filters: &mut [&mut dyn Filter]) -> (Shaped, Filtered) {
     let over = |t: &str| t.len() as u64 > input.threshold;
     if raw.len() > SHAPE_MAX_BYTES {
         let size_view = over(raw);
-        return Shaped { text: raw.to_string(), steps: vec![], shaper: size_view.then_some(Shaper::Size), size_view };
+        return (Shaped { text: raw.to_string(), steps: vec![], shaper: size_view.then_some(Shaper::Size), size_view }, Filtered::default());
     }
     let reuse = input.parsed.as_ref().is_some_and(|p| p.reuse) || matches!(input.kind, Kind::Diff | Kind::Json | Kind::Jsonl);
     let mut text = raw.to_string();
@@ -68,19 +77,27 @@ pub fn run(raw: &str, input: &ShapeInput) -> Shaped {
         steps.extend(s);
         shaper = Some(k);
     }
+    // The filters of the pipeline (PH§6.3).
+    let mut filtered = Filtered::default();
+    if let Some((t, names)) = filter::apply(command, &text, filters) {
+        text = t;
+        filtered = Filtered { names, last: true };
+    }
     // Step 4, kind view (O§7.7), only when over the threshold.
+    let room = VIEW_CAP_BYTES.saturating_sub(SHAPED_MARKER_ROOM + filtered.marker_bytes());
     if over(&text)
-        && let Some((t, s, k)) = kind_view::kind_view(&text, input.kind, VIEW_CAP_BYTES - SHAPED_MARKER_ROOM)
+        && let Some((t, s, k)) = kind_view::kind_view(&text, input.kind, room)
     {
         text = t;
         steps.push(s);
         shaper = Some(k);
+        filtered.last = false;
     }
     let size_view = over(&text);
-    if shaper.is_none() && size_view {
+    if shaper.is_none() && !filtered.last && size_view {
         shaper = Some(Shaper::Size);
     }
-    Shaped { text, steps, shaper, size_view }
+    (Shaped { text, steps, shaper, size_view }, filtered)
 }
 
 /// One name in the `<steps>` list of the shaped marker (O§7.8).

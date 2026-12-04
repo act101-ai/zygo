@@ -161,6 +161,7 @@ fn grant(t: &T) -> SessionGrant {
         work: None,
         stored_values: vec![],
         known_plugins: Default::default(),
+        plugin_set: None,
     })
     .unwrap()
 }

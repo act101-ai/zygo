@@ -363,6 +363,7 @@ fn h14_15_team_session_hud_shows_notional_spend_at_list_prices() {
             work: None,
             stored_values: Vec::new(),
             known_plugins: Default::default(),
+            plugin_set: None,
         })
         .unwrap();
     let mut lfx = Fx::new(&lg.session, &lg.token, local.url().as_str());

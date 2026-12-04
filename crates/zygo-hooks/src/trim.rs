@@ -1,9 +1,11 @@
+use std::cell::RefCell;
 use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 use zygo_config::ResultsConfig;
+use zygo_core::esc;
 use zygo_core::hook::{error_line, HookInput, HookOutput, HookReply};
 use zygo_core::module::{owner, Contribution, Toggles};
 use zygo_core::overrides::Overrides;
@@ -11,9 +13,11 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
+use zygo_plugin_host::session::Session;
+use zygo_plugin_host::{Call, Outcome, Point, Reply};
 use zygo_results::kind::sniff;
-use zygo_results::shape::{self, command, ShapeInput, Shaped, Shaper, MIN_SAVING_BYTES, SHAPE_MAX_BYTES};
-use zygo_results::view::{shaped_view, size_view};
+use zygo_results::shape::{self, command, Filter, Filtered, ShapeInput, Shaped, Shaper, MIN_SAVING_BYTES, SHAPE_MAX_BYTES};
+use zygo_results::view::{shaped_view, shaped_view_named, size_view};
 use zygo_results::{view, Kind, Store, Stored};
 use zygo_usage::TrimRow;
 use zygo_work::hooks::units_on_session;
@@ -25,10 +29,46 @@ use crate::session_start::mechanics_with_overrides;
 /// §10.1: the tools whose result text is trimmed.
 const HOOKED: [&str; 5] = ["Bash", "Read", "Grep", "Glob", "WebFetch"];
 
-/// Reads `ZYGO_SESSION_DIR` and the usage database path from the environment; loads no config.
+/// Reads `ZYGO_SESSION_DIR` and the user's paths (the usage database, the plugin cache) from the environment; loads no
+/// config.
 pub fn run(input: &HookInput) -> anyhow::Result<HookOutput> {
     let Some(dir) = SessionDir::from_env() else { return Ok(HookOutput::None) };
-    trim_in(input, &dir, &Paths::from_env().usage_db)
+    trim_in_paths(input, &dir, &Paths::from_env(), &TrimOpts::default())
+}
+
+/// [`trim_in_with`] with the shaping filters of the session's plugins (plugin host design PH§6.3 row "Shaping
+/// filter"): the usage database is that of `paths`. The plugins are opened only for an output that the eligibility
+/// rules send to the shaping pipeline; with no plugin the output is that of [`trim_in_with`].
+pub fn trim_in_paths(input: &HookInput, dir: &SessionDir, paths: &Paths, opts: &TrimOpts) -> anyhow::Result<HookOutput> {
+    trim_flagged(input, dir, &paths.usage_db, Some(paths), opts)
+}
+
+/// A shaping filter of a plugin: each call goes through the session, which counts its faults (PH§6.5). A fault, or
+/// a reply of another kind, is no match and no view.
+struct PluginFilter<'s> {
+    session: &'s RefCell<Session>,
+    c: zygo_plugin_host::Contribution,
+    /// The contribution name after the scrub of plugin text (PH§6.16).
+    name: String,
+}
+
+impl Filter for PluginFilter<'_> {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn matches(&mut self, command: &str) -> bool {
+        let call = Call::FilterMatches { command: command.to_string() };
+        matches!(self.session.borrow_mut().call(&self.c, call), Outcome::Contributed(Reply::Matches(true)))
+    }
+
+    fn shape(&mut self, command: &str, output: &str) -> Option<String> {
+        let call = Call::FilterShape { command: command.to_string(), output: output.to_string() };
+        match self.session.borrow_mut().call(&self.c, call) {
+            Outcome::Contributed(Reply::Shape(view)) => view,
+            _ => None,
+        }
+    }
 }
 
 /// `filenames` as one text, one name per line; `None` unless it is an array of strings.
@@ -154,17 +194,31 @@ fn compose(stdout: &str, stderr: &str) -> String {
     raw
 }
 
-/// O§7.10: steps 1-4 under `catch_unwind`; a panic gives the raw text with only the size view.
+/// O§7.10: steps 1-4 and the filters under `catch_unwind`; a panic gives the raw text with only the size view. The
+/// session's plugins are opened from `plugins` inside the guard, and only when the output has a command.
 #[cfg_attr(not(feature = "test-hooks"), allow(unused_variables))]
-fn shape_guarded(src: &str, si: &ShapeInput, opts: &TrimOpts) -> Shaped {
+fn shape_guarded(src: &str, si: &ShapeInput, cmd: Option<&str>, plugins: Option<(&SessionDir, &Paths)>, opts: &TrimOpts) -> (Shaped, Filtered) {
     let steps = || {
         #[cfg(feature = "test-hooks")]
         if opts.shape_panic {
             panic!("forced by ZYGO_TEST_SHAPE_PANIC");
         }
-        shape::run(src, si)
+        let session = plugins.zip(cmd).and_then(|((dir, paths), _)| crate::plugin_session(dir, paths)).map(RefCell::new);
+        let mut filters = plugin_filters(session.as_ref());
+        let mut dyns: Vec<&mut dyn Filter> = filters.iter_mut().map(|f| f as &mut dyn Filter).collect();
+        shape::run_with(src, si, cmd.unwrap_or(""), &mut dyns)
     };
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(steps)).unwrap_or_else(|_| size_only(src, si.threshold))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(steps)).unwrap_or_else(|_| (size_only(src, si.threshold), Filtered::default()))
+}
+
+/// The shaping filters of the session's plugins, in the order of PH§6.3: none when there is no session.
+fn plugin_filters(session: Option<&RefCell<Session>>) -> Vec<PluginFilter<'_>> {
+    let Some(session) = session else { return Vec::new() };
+    let contributions = {
+        let s = session.borrow();
+        s.contributions(Point::Filter, &|t| crate::toggle_on(&s, t))
+    };
+    contributions.into_iter().map(|c| PluginFilter { session, name: esc(&c.name), c }).collect()
 }
 
 /// Step 5 only, on `src` (O§7.3 above `SHAPE_MAX_BYTES`, O§7.10 on a panic).
@@ -179,14 +233,26 @@ struct Pending {
     counted: u64,
     shaped: Option<Shaped>,
     command: Option<String>,
-    shaper: Shaper,
+    /// The `trims.shaper` value: the name of a `Shaper`, or of the filter that made the last change.
+    shaper: String,
+    /// The names of the filters that changed the text, after the core steps in the shaped marker.
+    filters: Vec<String>,
     clear_stderr: bool,
     /// The kind sniffed on stdout (O§7.3); `None` on the shape-off path, where the stored kind is that of stdout.
     kind: Option<Kind>,
 }
 
-/// O§7.1, O§7.2, O§9: routes the call to the shape-on or shape-off path; `None` when the output stays as it is.
-fn pending(input: &HookInput, text: String, sv: &SessionView, threshold: u64, opts: &TrimOpts) -> Option<Pending> {
+/// O§7.1, O§7.2, O§9: routes the call to the shape-on or shape-off path; `None` when the output stays as it is. On the
+/// shape-on path, below `SHAPE_MAX_BYTES`, the session's plugins are opened from `plugins` for their filters (PH§6.3):
+/// the eligibility rules of today come first.
+fn pending(
+    input: &HookInput,
+    text: String,
+    sv: &SessionView,
+    threshold: u64,
+    plugins: Option<(&SessionDir, &Paths)>,
+    opts: &TrimOpts,
+) -> Option<Pending> {
     let bash = input.tool_name.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("bash"));
     let cmd = input.tool_input.as_ref().and_then(|t| t.get("command")).and_then(Value::as_str);
     let parsed = cmd.filter(|_| bash).map(command::parse);
@@ -195,7 +261,16 @@ fn pending(input: &HookInput, text: String, sv: &SessionView, threshold: u64, op
         if text.len() as u64 <= threshold {
             return None;
         }
-        return Some(Pending { counted: text.len() as u64, raw: text, shaped: None, command, shaper: Shaper::Size, clear_stderr: false, kind: None });
+        return Some(Pending {
+            counted: text.len() as u64,
+            raw: text,
+            shaped: None,
+            command,
+            shaper: Shaper::Size.as_str().into(),
+            filters: Vec::new(),
+            clear_stderr: false,
+            kind: None,
+        });
     }
     // Only a string `stderr` is read and cleared; any other value stays in the output as it is.
     let stderr = input.raw.get("tool_response").and_then(|r| r.get("stderr")).and_then(Value::as_str);
@@ -203,19 +278,28 @@ fn pending(input: &HookInput, text: String, sv: &SessionView, threshold: u64, op
     let src = if opts.stderr_cleared { raw.as_str() } else { text.as_str() };
     let si = ShapeInput { parsed, kind: sniff(text.as_bytes()), threshold };
     // O§7.3: the bound is on the raw text in both branches.
-    let shaped = if raw.len() > SHAPE_MAX_BYTES { size_only(src, threshold) } else { shape_guarded(src, &si, opts) };
-    let shaper = shaped.shaper?;
+    let (shaped, filtered) =
+        if raw.len() > SHAPE_MAX_BYTES { (size_only(src, threshold), Filtered::default()) } else { shape_guarded(src, &si, cmd, plugins, opts) };
+    let shaper = match filtered.names.last() {
+        Some(name) if filtered.last => name.clone(),
+        _ => shaped.shaper?.as_str().into(),
+    };
     let counted = src.len() as u64;
     let clear_stderr = opts.stderr_cleared && stderr.is_some();
-    Some(Pending { raw, counted, shaped: Some(shaped), command, shaper, clear_stderr, kind: Some(si.kind) })
+    Some(Pending { raw, counted, shaped: Some(shaped), command, shaper, filters: filtered.names, clear_stderr, kind: Some(si.kind) })
 }
 
-/// O§7.8: the view of `p` with the marker of `s`, the stored raw text.
+/// O§7.8: the view of `p` with the marker of `s`, the stored raw text; the marker names the core steps, then the
+/// filters.
 fn view_for(p: &Pending, s: &Stored, cfg: &ResultsConfig) -> String {
     match &p.shaped {
         None => view(s, cfg),
         Some(sh) if sh.size_view => size_view(&sh.text, s, cfg),
-        Some(sh) => shaped_view(&sh.steps, &sh.text, s),
+        Some(sh) if p.filters.is_empty() => shaped_view(&sh.steps, &sh.text, s),
+        Some(sh) => {
+            let names: Vec<&str> = sh.steps.iter().map(|s| s.as_str()).chain(p.filters.iter().map(String::as_str)).collect();
+            shaped_view_named(&names, &sh.text, s)
+        }
     }
 }
 
@@ -242,8 +326,13 @@ fn used(p: &Pending, tool: &str, cfg: &ResultsConfig) -> bool {
 
 /// T§9.2 item 2: the flag first, then the trim of §10.1, O§7.8.
 pub fn trim_in_with(input: &HookInput, dir: &SessionDir, usage_db: &Path, opts: &TrimOpts) -> anyhow::Result<HookOutput> {
+    trim_flagged(input, dir, usage_db, None, opts)
+}
+
+/// [`trim_in_with`], with the plugins of `paths` when it is `Some`.
+fn trim_flagged(input: &HookInput, dir: &SessionDir, usage_db: &Path, paths: Option<&Paths>, opts: &TrimOpts) -> anyhow::Result<HookOutput> {
     let m = take_flag(input, dir)?;
-    match trim_out(input, dir, usage_db, opts) {
+    match trim_out(input, dir, usage_db, paths, opts) {
         Ok(updated) => Ok(with_context(input.agent, updated, m)),
         Err(e) if m.is_some() => {
             error_line(&format!("{e:#}"));
@@ -325,7 +414,7 @@ fn with_context(agent: Agent, updated: Option<Value>, m: Option<String>) -> Hook
 }
 
 /// §10.1, O§7.8: store a result in the session's results directory and return its shaped or head/tail view in its place.
-fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, opts: &TrimOpts) -> anyhow::Result<Option<Value>> {
+fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, paths: Option<&Paths>, opts: &TrimOpts) -> anyhow::Result<Option<Value>> {
     let Some((tool, text)) = target(input) else { return Ok(None) };
     let sv = SessionView::load(dir)?;
     // §17.1: `overrides.json` is read on every call.
@@ -340,7 +429,7 @@ fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, opts: &TrimOpt
     if !owner(Contribution::Hook, "trim").is_some_and(|m| toggles.on(m)) {
         return Ok(None);
     }
-    let Some(p) = pending(input, text, &sv, threshold, opts) else { return Ok(None) };
+    let Some(p) = pending(input, text, &sv, threshold, paths.map(|p| (dir, p)), opts) else { return Ok(None) };
     let cfg = ResultsConfig { trim_threshold_bytes: threshold, head_lines: sv.head_lines, tail_lines: sv.tail_lines, shape: sv.shape };
     if !used(&p, &tool, &cfg) {
         return Ok(None);
@@ -360,7 +449,7 @@ fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, opts: &TrimOpt
         view_bytes: v.len() as u64,
         result_id: Some(stored.id.clone()),
         command: p.command.clone(),
-        shaper: Some(p.shaper.as_str().into()),
+        shaper: Some(p.shaper.clone()),
     };
     // C6, O§7.11: busy past the bound or broken: no row, the view stands.
     if zygo_usage::Store::open_bounded_total(usage_db, opts.db_bound).and_then(|u| u.insert_trim(&row)).is_err() {
