@@ -16,7 +16,7 @@ use zygo_work::policy::Policy;
 use zygo_workspace::args::occurrences;
 
 use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight, ResumeCtx, Resumed};
-use crate::client::saved_program;
+use crate::client::{plugin_hooks, saved_program};
 use crate::env::Env;
 
 const LOGIN_BARE: &str = "login mode does not work with --bare: bare mode reads only API keys";
@@ -521,7 +521,10 @@ impl ClaudeCode {
         let overrides_source = || None::<&Overrides>;
         let host = HostCtx::new(this_client(), true, Toggles::new(&config, &view_source, &overrides_source));
         // A workspace member is the AU58 marker in the session view; its hooks are W§9.1.
-        wire(&shell_quote(&self.zygo), &host, ctx.view.workspace.is_some(), &registry_tools())
+        let z = shell_quote(&self.zygo);
+        let mut h = wire(&z, &host, ctx.view.workspace.is_some(), &registry_tools());
+        wire_plugins(&mut h, &z, &plugin_hooks(&ctx.session_dir).names);
+        h
     }
 
     /// §8.5; `attribution` and `includeCoAuthoredBy` in every mode (operator, 2026-11-22); `autoMemoryEnabled` false and
@@ -657,6 +660,7 @@ impl AgentAdapter for ClaudeCode {
             lines.extend(u.unreadable.iter().cloned());
             log.push("degraded: --settings".to_string());
         }
+        log.extend(plugin_hooks(sd).log);
         if has_flag(&ctx.args, "--bare") {
             log.push("degraded: --bare".to_string());
         }
@@ -829,6 +833,30 @@ fn wire(z: &str, host: &HostCtx, member: bool, tools: &[(Module, &ToolDecl)]) ->
         }
     }
     Value::Object(h)
+}
+
+/// The entries of the plugin hooks `names` (PH§6.3 row "Hook"), after the core entries of each event: a plugin hook
+/// declares no event, so each name gets one entry `<z> hook <name>` on each event of `WIRING`, in the event order of
+/// `WIRING`, with the matcher `*` on an event whose rows have a matcher (the tool events). The hook process gives the
+/// event to the plugin, which answers the events it handles. `names` are plain names (`plugin_hooks`).
+fn wire_plugins(h: &mut Value, z: &str, names: &[String]) {
+    let Value::Object(h) = h else { return };
+    let mut events: Vec<(&str, bool)> = Vec::new();
+    for w in WIRING {
+        match events.iter_mut().find(|(e, _)| *e == w.event) {
+            Some((_, m)) => *m |= w.matcher.is_some(),
+            None => events.push((w.event, w.matcher.is_some())),
+        }
+    }
+    for (event, matcher) in events {
+        for name in names {
+            let hooks = json!([{ "type": "command", "command": format!("{z} hook {name}") }]);
+            let entry = if matcher { json!({ "matcher": "*", "hooks": hooks }) } else { json!({ "hooks": hooks }) };
+            if let Value::Array(a) = h.entry(event).or_insert_with(|| json!([])) {
+                a.push(entry);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
