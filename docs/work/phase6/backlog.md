@@ -54,3 +54,5 @@ Found during the run and not fixed now, one line each.
 - AP-9: the resume command printed for a pool member (`crates/zygo/src/cmd/client/claude_code.rs:150`) runs on the config's roles; no flag expresses the pins. `ws run` applies them.
 - AP-9 (for AP-16): `scripts/premises/live-hud.sh` (lines 13, 552, 557, 684) runs `zygo claude --passthrough`, which now exits 2; `scripts/premises/pool_analyze.py` (lines 161, 220) reads the saved launch's `passthrough`.
 - AP-9: the tmux test `e3_item_15_a_pool_member_with_a_profile` (`crates/zygo/tests/workspace_definition.rs`) was updated and not run.
+- AP-10: a shell `CLAUDE_CONFIG_DIR` also wins over the profile field `claude_account`, with no line that says so (`crates/zygo-launch/src/launcher.rs`, `fn claude_account`); the launcher cannot tell it from `--config-dir` (`crates/zygo/src/cmd/client/claude_code.rs`, `set_config_dir`).
+- AP-10: an invalid `claude_account` name drops the whole profile with a printed violation, as other profile faults do; the launch does not exit 2.
