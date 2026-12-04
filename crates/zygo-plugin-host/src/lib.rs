@@ -9,6 +9,8 @@ mod inspect;
 mod manifest;
 mod point;
 pub mod rights;
+pub mod session;
+pub mod usage_faults;
 
 #[cfg(feature = "test-support")]
 pub mod testing;

@@ -36,6 +36,7 @@ test-hooks = ["zygo-workspace/test-hooks"]
 
 [dev-dependencies]
 zygo-launch = { path = ".", features = ["test-hooks"] }
+zygo-plugin-host = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 jsonschema = { version = "=0.61.2", default-features = false }
 

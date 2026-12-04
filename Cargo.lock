@@ -4520,6 +4520,7 @@ dependencies = [
  "zygo-core",
  "zygo-plugin-host",
  "zygo-results",
+ "zygo-usage",
 ]
 
 [[package]]

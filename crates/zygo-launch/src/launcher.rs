@@ -37,6 +37,7 @@ use zygo_workspace::identity::workspace_id;
 use crate::adapter::{AgentAdapter, LaunchCtx, PluginRequest};
 use crate::env::Env;
 use crate::launch_mode::{decide, KeySource, LaunchKeys};
+use crate::plugin_host;
 use crate::serve_client::{self, end_rows, write_team, Bounds, Heartbeat, Refused, ServeClient, HEARTBEAT_EVERY};
 use crate::{session_dir, signals};
 
@@ -764,8 +765,9 @@ impl Session<'_> {
             return if matches!(e, ClientError::Unreachable(_)) { 12 } else { 1 };
         }
 
-        for l in sync_all_in(&self.cfg, paths, TOTAL).lines {
-            out.line(&l);
+        let synced = sync_all_in(&self.cfg, paths, TOTAL);
+        for l in &synced.lines {
+            out.line(l);
         }
         if let Some(s) = signals::stopped() {
             return 128 + s;
@@ -789,6 +791,15 @@ impl Session<'_> {
         let delivery = adapter.deliver_plugins(&PluginRequest { paths, session_dir: &sd, selection: &sel, search, deadline });
         for l in &delivery.lines {
             out.line(l);
+        }
+        // PH§6.9, PH§6.2, PH§6.8: the zygo plugins of the session, checked and precompiled; the active set goes to
+        // `plugins.json` and to the usage store, whose full open ran at the start of the launch.
+        let (plugin_set, plugin_lines) = plugin_host::select(paths, &self.cfg, &sel, &synced.failures, Instant::now() + TOTAL);
+        for l in &plugin_lines {
+            out.line(l);
+        }
+        if let Some(l) = plugin_host::record(&plugin_set, sd, &self.grant.session, &paths.usage_db) {
+            out.line(&l);
         }
         let navigation = delivery.navigation;
         // The act-lite version check runs only when act-lite is the navigation plugin (navigation plugin choice design NP-D9).

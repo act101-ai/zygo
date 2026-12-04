@@ -534,6 +534,14 @@ impl Store {
             .query_row(rusqlite::params![session, plugin, point, kind], |r| r.get(0))?)
     }
 
+    /// The faults of `plugin` in `session`, over every point and kind (PH§6.5): the count that turns it off.
+    pub fn plugin_fault_count(&self, session: &str, plugin: &str) -> Result<u32> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT COALESCE(SUM(count), 0) FROM plugin_faults WHERE session = ?1 AND plugin = ?2")?
+            .query_row(rusqlite::params![session, plugin], |r| r.get(0))?)
+    }
+
     /// Records the verdict on every row of the unit and round (all agents).
     /// Returns true when at least one row changed.
     pub fn set_verdict(&self, session: &str, unit: &str, round: u32, verdict: &str) -> Result<bool> {

@@ -11,6 +11,7 @@ test-support = ["dep:wat", "dep:wit-component", "dep:wit-parser"]
 [dependencies]
 zygo-core.workspace = true
 zygo-results.workspace = true
+zygo-usage.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 wasmtime = { workspace = true }

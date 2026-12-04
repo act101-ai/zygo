@@ -1,0 +1,161 @@
+//! The plugin step of a launch (plugin host design PH§6.9, PH§6.2, PH§6.8): the selected plugins with a zygo part
+//! are checked and precompiled; the active set goes to `plugins.json` and to the usage store.
+
+use std::sync::Arc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use zygo_config::Merged;
+use zygo_core::esc;
+use zygo_core::module::{Module, Toggle};
+use zygo_core::paths::Paths;
+use zygo_core::plugin_set::{ActivePlugin, ActiveSet};
+use zygo_core::session_dir::SessionDir;
+use zygo_plugin_host::cache::{self, Cache};
+use zygo_plugin_host::session::cache_dir;
+use zygo_plugin_host::{Epoch, Host, HostOpts, MemoryLog, PluginSource, HOST_INTERFACE};
+use zygo_plugins::select::Selection;
+use zygo_plugins::snapshot::{approval_of, Approval};
+use zygo_plugins::{store, zygo_part};
+use zygo_usage::{plugin_set_id, PluginSetRow, Store};
+
+/// The selected plugins that this launch loads: each selected plugin whose store copy is intact, whose code is
+/// approved and that has a zygo part, checked and precompiled. `failures` are the sync failures of this launch
+/// (`<m>` or `<m>:<p>`): a selected plugin with no store copy whose sync failed is named in the line
+/// `plugins missing (offline): <names>` (PH§6.9, D8). Gives the active set and the launch lines.
+///
+/// A plugin left out for its store copy or its approval gets no line here: the delivery of the launch gives it.
+pub fn select(paths: &Paths, cfg: &Merged, sel: &Selection, failures: &[(String, String)], deadline: Instant) -> (ActiveSet, Vec<String>) {
+    let toggles = Module::ALL
+        .iter()
+        .filter_map(|m| match m.spec().toggle {
+            Toggle::Key(k) => Some(k.key),
+            Toggle::Always => None,
+        })
+        .filter(|k| cfg.config.features.toggle(k) == Some(true))
+        .map(String::from)
+        .collect();
+    let mut set = ActiveSet { set_id: String::new(), plugins: Vec::new(), toggles };
+    let mut lines = Vec::new();
+
+    let lock = match store::lock_until(&paths.plugin_store, false, deadline) {
+        Ok(Some(l)) => l,
+        Ok(None) => {
+            lines.push("plugins: store lock busy; zygo plugins off".to_string());
+            return (finish(set), lines);
+        }
+        Err(e) => {
+            lines.push(format!("plugins: {}; zygo plugins off", esc(&format!("{e:#}"))));
+            return (finish(set), lines);
+        }
+    };
+    let state = store::state(&paths.plugin_store);
+    let host = Host::new(HostOpts { log: Arc::new(MemoryLog::default()), epoch: Epoch::Manual });
+    let cache = Cache::new(&cache_dir(paths));
+    let mut missing = Vec::new();
+    for id in &sel.selected {
+        let stored = state
+            .plugins
+            .iter()
+            .find(|p| p.entry.marketplace == id.marketplace && p.entry.plugin == id.plugin && sel.sources.get(&id.marketplace) == Some(&p.source));
+        let Some(p) = stored else {
+            if failures.iter().any(|(scope, _)| *scope == id.marketplace || *scope == id.to_string()) {
+                missing.push(id.to_string());
+            }
+            continue;
+        };
+        if !p.intact || approval_of(paths, sel, &p.entry) == Approval::Needed {
+            continue;
+        }
+        let part = match zygo_part::read(&paths.plugin_store, &p.entry) {
+            Ok(Some(part)) => part,
+            Ok(None) => continue,
+            Err(e) => {
+                lines.push(format!("plugin {id}: {}; plugin off", esc(&format!("{e:#}"))));
+                continue;
+            }
+        };
+        let m = part.manifest;
+        let Some(major) = m.interface.iter().copied().filter(|i| HOST_INTERFACE.contains(i)).max() else {
+            lines.push(format!("plugin {id}: needs host interface {}, zygo has {}; plugin off", majors(&m.interface), majors(HOST_INTERFACE)));
+            continue;
+        };
+        if let Some(key) = &m.toggle
+            && cfg.config.features.toggle(key).is_none()
+        {
+            lines.push(format!("plugin {id}: toggle {} is not a [features] key; plugin off", esc(key)));
+            continue;
+        }
+        if let Some(first) = set.plugins.iter().find(|a| a.name == m.name) {
+            lines.push(format!("plugin {id}: plugin {} has the same name; plugin off", first.label()));
+            continue;
+        }
+        let host = match &host {
+            Ok(h) => h,
+            Err(e) => {
+                lines.push(format!("plugin {id}: the plugin engine did not start: {}; plugin off", esc(&format!("{e:#}"))));
+                continue;
+            }
+        };
+        let src = PluginSource { marketplace: id.marketplace.clone(), manifest: m, wasm: part.wasm, digest: part.digest };
+        // PH§6.2: the first launch after a sync compiles; a later launch finds the file. A bad file is compiled again
+        // by the process that loads it.
+        if !cache_dir(paths).join(cache::file_name(&src.digest)).is_file()
+            && let Err(e) = cache.precompile(host, &src)
+        {
+            lines.push(format!("plugin {id}: not compiled: {}; plugin off", esc(&format!("{e:#}"))));
+            continue;
+        }
+        let config = cfg.config.plugin.get(&src.manifest.name).and_then(|t| toml::to_string(t).ok()).unwrap_or_default();
+        set.plugins.push(ActivePlugin {
+            name: src.manifest.name,
+            marketplace: src.marketplace,
+            version: src.manifest.version,
+            digest: src.digest,
+            interface: major,
+            toggle: src.manifest.toggle,
+            store_dir: p.dir.clone(),
+            config,
+        });
+    }
+    drop(lock);
+    if !missing.is_empty() {
+        lines.push(format!("plugins missing (offline): {}", missing.join(", ")));
+    }
+    (finish(set), lines)
+}
+
+/// The set with its id.
+fn finish(mut set: ActiveSet) -> ActiveSet {
+    set.set_id = plugin_set_id(&rows(&set));
+    set
+}
+
+fn rows(set: &ActiveSet) -> Vec<PluginSetRow> {
+    set.plugins
+        .iter()
+        .map(|p| PluginSetRow { plugin: p.name.clone(), version: p.version.clone(), digest: p.digest.clone(), interface: p.interface })
+        .collect()
+}
+
+/// `n` or `n or m`: the majors of a mismatch line (PH§6.4).
+fn majors(list: &[u32]) -> String {
+    list.iter().map(u32::to_string).collect::<Vec<_>>().join(" or ")
+}
+
+/// Writes the active set to `plugins.json` of the session directory, then its rows and the session's row to the usage
+/// store (PH§6.8). A usage write that fails goes to the session log; the launch goes on. Gives the line of a
+/// `plugins.json` that is not written: the session then runs the core only.
+pub fn record(set: &ActiveSet, sd: &SessionDir, session: &str, usage_db: &std::path::Path) -> Option<String> {
+    if let Err(e) = set.save(sd) {
+        return Some(format!("zygo: cannot write the plugin set: {}; zygo plugins off", esc(&format!("{e:#}"))));
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let written = Store::open(usage_db).and_then(|s| {
+        let id = s.insert_plugin_set(&rows(set))?;
+        s.insert_plugin_session(session, &id, now)
+    });
+    if let Err(e) = written {
+        sd.append_log(&format!("plugin set {}: not recorded in the usage store: {}", set.set_id, esc(&format!("{e:#}"))));
+    }
+    None
+}
