@@ -261,24 +261,31 @@ pub const DOCTOR_CHECKS: &[DoctorCheck] = &[
 
 /// The lines of each check of [`DOCTOR_CHECKS`] that `keep` accepts and whose gate is active, in `order::DOCTOR`
 /// order (FM§6.9 "The gate"). A check has `clients: All` and no need, so the client and the session folder do not
-/// change the result; the toggles come from the merged config only (as `check_with`, FM-16).
-fn check_lines(ctx: &DoctorCtx, keep: fn(&DoctorCheck) -> bool) -> Vec<String> {
+/// change the result; the toggles come from the merged config only (as `check_with`, FM-16). Each plugin check line
+/// of `plugin` (`(name, line)`, PH§6.3 "Doctor check") follows the core lines of its name's place in `order::DOCTOR`;
+/// the lines of a name outside that list come last, in the given order.
+fn check_lines(ctx: &DoctorCtx, keep: fn(&DoctorCheck) -> bool, plugin: &[(String, String)]) -> Vec<String> {
     let config = |k: &str| ctx.merged.config.features.toggle(k);
     let view = || None;
     let overrides = || None;
     let host = HostCtx::new(Agent::DEFAULT, false, Toggles::new(&config, &view, &overrides));
-    order::DOCTOR
-        .iter()
-        .filter(|name| gate_of(Contribution::DoctorCheck, name).is_some_and(|(m, g)| host.active(m, g)))
-        .filter_map(|name| DOCTOR_CHECKS.iter().find(|c| c.name == *name))
-        .filter(|c| keep(c))
-        .flat_map(|c| (c.lines)(ctx))
-        .collect()
+    let mut out: Vec<String> = Vec::new();
+    for name in order::DOCTOR {
+        if gate_of(Contribution::DoctorCheck, name).is_some_and(|(m, g)| host.active(m, g))
+            && let Some(c) = DOCTOR_CHECKS.iter().find(|c| c.name == *name)
+            && keep(c)
+        {
+            out.extend((c.lines)(ctx));
+        }
+        out.extend(plugin.iter().filter(|(n, _)| n == name).map(|(_, l)| l.clone()));
+    }
+    out.extend(plugin.iter().filter(|(n, _)| !order::DOCTOR.contains(&n.as_str())).map(|(_, l)| l.clone()));
+    out
 }
 
 /// The lines of the checks with `in_report` (FM§6.9): no current folder, so no workspace-files or twin line.
 pub fn report(env: &Env, merged: &Merged) -> Vec<String> {
-    check_lines(&DoctorCtx { env, merged, cwd: None, git: &SystemGit }, |c| c.in_report)
+    check_lines(&DoctorCtx { env, merged, cwd: None, git: &SystemGit }, |c| c.in_report, &[])
 }
 
 fn agents(ctx: &DoctorCtx) -> Vec<String> {
@@ -677,7 +684,9 @@ pub fn run() -> i32 {
         tty: std::io::IsTerminal::is_terminal(&std::io::stdout()),
     };
     let ctx = DoctorCtx { env: &env, merged: &merged, cwd: std::env::current_dir().ok(), git: &SystemGit };
-    let lines = check_lines(&ctx, |_| true);
+    // PH§6.3 "Doctor check": the checks of the session's plugins, or of the selection outside a session.
+    let plugin = super::plugin_verbs::doctor_lines(&paths, verb.session_dir.as_ref(), &merged);
+    let lines = check_lines(&ctx, |_| true, &plugin);
     print_out(&(lines.join("\n") + "\n"));
     0
 }

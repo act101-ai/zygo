@@ -286,6 +286,9 @@ fn run_in(
             let specs: Vec<&ClientSpec> = gated.iter().map(|s| s.as_ref()).collect();
             let preview = env(PREVIEW_CLIENT);
             violations.extend(release_violations(&v.merged.config, preview.as_deref().and_then(OsStr::to_str), &specs));
+            // PH§6.3 "Config check": each plugin check reads its `[plugin.<name>]` table of `merged` (PH-C8: called here,
+            // not in `zygo-config`, which is below the host).
+            violations.extend(super::plugin_verbs::config_violations(&ctx.paths, SessionDir::from_env().as_ref(), &merged));
             // R§10 `config check`: an invalid definition is one warning, so the exit status stays that of the config;
             // an unread one is its line on stderr; the other states print nothing here.
             match &v.state {

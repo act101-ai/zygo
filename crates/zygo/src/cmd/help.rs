@@ -133,8 +133,9 @@ pub fn run(ctx: &VerbCtx, args: &[String], repo: Option<&Path>, hide: bool) -> a
     Ok(lines.join("\n"))
 }
 
+/// `zygo help [<verb>]` with the plugin verbs of the process (`plugin_verbs::help`, PH§6.3 "CLI verb").
 pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
-    run(ctx, args, repo_top().as_deref(), hide_window(ctx))
+    super::plugin_verbs::help(ctx, args, &|| run(ctx, args, repo_top().as_deref(), hide_window(ctx)))
 }
 
 #[cfg(test)]
