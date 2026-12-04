@@ -11,3 +11,7 @@ Found during the run and not fixed now, one line each.
 - AP-3 (for AP-4, AP-17): a user layer cannot remove a built-in route; routes merge by (model, provider), so a user `[[model]]` with a built-in id keeps the built-in `anthropic` route first and the user's routes follow as fallbacks (`crates/zygo-config/src/layers.rs:369`). The only control is to replace or disable `[provider.anthropic]`.
 - AP-3: a user `[[model]]` that replaces a built-in model whole loses the built-in `[model.facts]` (behaviour before this program).
 - AP-3: the fixed-dialect check skips `codex` routes until AP-13 fills `ProviderKind::Codex.fixed()` (`crates/zygo-config/src/provider_kind.rs:45`).
+- AP-2: `scripts/premises/tls_recorder.py:36`, `:41` serve only `api.anthropic.com` and drop `Authorization`; `live-codex-login.sh` carries its own recorder.
+- AP-2: `fixtures/codex-login/result.json:148` `response_content_type` is null for the model request; cause not found.
+- AP-2: `docs/premises.md:7` Codex minimum is `0.172.0`; PA1 to PA3 ran on 0.173.0.
+- AP-2 (for AP-13): Codex tries a WebSocket on the responses path before HTTPS; the PA1 plan type is `prolite`, not Pro (A§7 PA3).
