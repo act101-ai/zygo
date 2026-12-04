@@ -52,7 +52,7 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| PH-1 | Host core: crate `zygo-plugin-host`, WIT `zygo:host@1`, load and call of a component at each extension point, deadlines, memory limit, faults as absent contributions, three faults off, interface mismatch line, duplicate names refused (13 🥟) | — | TODO | judgment | — |
+| PH-1 | Host core: crate `zygo-plugin-host`, WIT `zygo:host@1`, load and call of a component at each extension point, deadlines, memory limit, faults as absent contributions, three faults off, interface mismatch line, duplicate names refused (13 🥟) | — | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-1; attempts=0 |
 | PH-2 | Precompiled cache: `<digest>-<engine>.cwasm`, hit, miss, mismatch and bad file compile again (3 🥟) | PH-1 | TODO | implementation | — |
 | PH-3 | Host imports, rights and file roots: `log`, `config`, `state`, `results`, `session`, `clock`; `exec` and `git` only when declared; roots `data`, `session`, `repo`, `workspace`; component inspection (8 🥟) | PH-2 | TODO | judgment | — |
 | PH-4 | Attribution tables: `plugin_sets`, `plugin_faults`, the session record, column `plugin_set` on `requests`; `SCHEMA_VERSION` unchanged, old rows read (3 🥟; D27) | — | TODO | implementation | — |
