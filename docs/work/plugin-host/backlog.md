@@ -22,3 +22,7 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-2 (high): the precompiled cache does not check that the folder and file owner is the current user, as PH§6.16 asks ("a folder that only the user can write"); it checks only group/other write bits and same owner (`crates/zygo-plugin-host/src/cache.rs:195`, `:208`). The current uid is reachable without `libc` (owner of a file the process just created).
 - PH-2 (low): old `.cwasm` files are never deleted after an engine or digest change (`crates/zygo-plugin-host/src/cache.rs:146`).
 - PH-2 (low): `WASMTIME_VERSION` is a hand-written constant (`crates/zygo-plugin-host/src/cache.rs:19`); a test fails if a wasmtime upgrade does not update it.
+- PH-3 (medium): the `git` import can run in the `repo` root and write there (for example `git commit`); `repo` is read-only only through WASI (`crates/zygo-plugin-host/src/imports/process.rs:41`).
+- PH-3 (low): an undeclared `exec` or `git` import is refused at call time, not at load (`crates/zygo-plugin-host/src/host.rs:183`).
+- PH-3 (low): `wasmtime-wasi` has its version in the crate's `Cargo.toml:17`, not in the workspace dependencies.
+- PH-3 (low): no test loads a plugin built against an earlier WASI `0.2.x` than wasmtime 51's `0.2.12`.
