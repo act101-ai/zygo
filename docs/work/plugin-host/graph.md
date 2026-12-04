@@ -56,7 +56,7 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 | PH-2 | Precompiled cache: `<digest>-<engine>.cwasm`, hit, miss, mismatch and bad file compile again (3 🥟) | PH-1 | DONE | implementation | 42f499ca; acceptance pass |
 | PH-3 | Host imports, rights and file roots: `log`, `config`, `state`, `results`, `session`, `clock`; `exec` and `git` only when declared; roots `data`, `session`, `repo`, `workspace`; component inspection (8 🥟) | PH-2 | DONE | judgment | 2004a388; acceptance pass |
 | PH-4 | Attribution tables: `plugin_sets`, `plugin_faults`, the session record, column `plugin_set` on `requests`; `SCHEMA_VERSION` unchanged, old rows read (3 🥟; D27) | — | DONE | implementation | 4661c261; acceptance pass |
-| PH-5 | Marketplace support: the `zygo/` part, manifest, export, import and size checks, code items, snapshot without `zygo/`, rights and roots in the approval text (8 🥟) | PH-3 | TODO | judgment | — |
+| PH-5 | Marketplace support: the `zygo/` part, manifest, export, import and size checks, code items, snapshot without `zygo/`, rights and roots in the approval text (8 🥟) | PH-3 | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-5; attempts=0 |
 | PH-6 | Config: `[plugin.<name>]` tables over the layers, profile key `plugins_exact` (3 🥟) | — | DONE | implementation | ba575583; acceptance pass |
 | PH-7 | Launch: selection (default set, profile, `plugins_exact`, toggles), refusal lines, offline missing-plugins line, precompile, the session's active set and its usage record (8 🥟) | PH-4, PH-5, PH-6 | TODO | judgment | — |
 | PH-8 | `zygo usage --plugins`: tokens, cost and time by plugin set, each plugin with and without (2 🥟) | PH-4 | DONE | implementation | 0376de56; acceptance pass |
