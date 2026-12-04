@@ -158,8 +158,9 @@ fn main_agent(ctx: &LaunchCtx) -> Option<(&'static str, bool)> {
     BUILTIN.iter().find(|(_, role, _)| *role == ctx.config.main_role && ctx.config.roles.contains_key(*role)).map(|(n, _, p)| (*n, *p))
 }
 
+/// `model` is `<model>` or `<model>@<provider>` (A§5.3): the row of the model part.
 fn limit(ctx: &LaunchCtx, model: &str) -> Value {
-    let row = ctx.cfg.config.catalog.get(model);
+    let row = ctx.cfg.config.catalog.get(&zygo_config::pin::parse(model).model);
     let facts = row.and_then(|r| r.facts.as_ref());
     let window = facts.map(|f| f.context_window).filter(|w| *w > 0);
     let soft = row.and_then(|r| r.soft_context_window).filter(|w| *w > 0);
@@ -551,6 +552,10 @@ impl AgentAdapter for OpenCode {
         this_client().spec().install_hint
     }
     fn picked_model(&self, args: &[String]) -> Option<String> {
+        self.picked_pin(args).map(|m| zygo_config::pin::parse(&m).model)
+    }
+    /// The model flag without its `zygo/` provider prefix and with its pin (A§5.3), else the role of the agent flag.
+    fn picked_pin(&self, args: &[String]) -> Option<String> {
         let (mut model, mut agent): (Option<&str>, Option<&str>) = (None, None);
         let mut it = args.iter().map(String::as_str);
         while let Some(a) = it.next() {
@@ -568,6 +573,7 @@ impl AgentAdapter for OpenCode {
             }
         }
         match (model, agent) {
+            // The value itself goes on as typed (A§5.3).
             (Some(m), _) => Some(m.strip_prefix("zygo/").unwrap_or(m).to_string()),
             (None, Some(a)) => Some(role_of_agent(a).to_string()),
             _ => None,

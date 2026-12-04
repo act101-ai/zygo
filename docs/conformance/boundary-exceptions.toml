@@ -8,3 +8,9 @@ file = "crates/zygo-work/src/guards.rs"
 item = "claude_attribution"
 reason = "matches attribution text; does not branch on a client"
 approved = "operator, 2026-11-25"
+
+[[exception]]
+file = "crates/zygo-core/src/paths.rs"
+item = "CLAUDE_KIND"
+reason = "the text of the provider kind claude (auth providers design A-D17); a provider kind, not a client name"
+approved = "operator, 2026-12-03 (auth providers design A-D17)"

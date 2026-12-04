@@ -453,7 +453,7 @@ fn opencode_build_lines(fx: &Fx, o: Out, search: &Path) -> Vec<String> {
         work: None,
         plugins,
         args: vec![],
-        passthrough: false,
+        mode: zygo_proxy::session::LaunchMode::Key,
         yolo: false,
         compact: None,
         cwd: fx.root.join("work"),

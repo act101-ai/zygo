@@ -2,7 +2,7 @@
 //! settings in effect. Pure: no clock, no file, no environment.
 
 use zygo_core::statusline::Settings;
-use zygo_proxy::client::SessionStatus;
+use zygo_proxy::client::{LaunchMode, SessionStatus};
 use zygo_work::plan::Plan;
 use zygo_work::plan_report::Report;
 
@@ -27,7 +27,7 @@ pub fn sample() -> HudData {
             requests_total: Some(40),
             requests_priced: Some(40),
             cache_read_share: Some(0.82),
-            passthrough: Some(false),
+            mode: Some(LaunchMode::Key),
             team_session: Some(true),
             ..SessionStatus::default()
         }),

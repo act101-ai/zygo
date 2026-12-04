@@ -297,20 +297,20 @@ fn no_profile_flag_makes_no_ls_tree_call() {
 }
 
 #[test]
-fn passthrough_applies_no_profile_from_any_source() {
+fn a_pool_member_applies_no_profile_from_any_source() {
     let fx = fx(&[("rust", RUST)]);
     approve(&fx);
     // repository source
     let rec = Arc::new(Rec::default());
     let s = launch(&fx, rec.clone(), |o| {
         o.profile = Some("rust".into());
-        o.passthrough = true;
+        o.pool_member = true;
     });
     assert_eq!(s.profile, None);
     assert_eq!(s.view.profile, None);
     assert!(s.view.disabled_roles.is_empty());
     assert_eq!(rec.calls(), 0);
-    assert_eq!(count(&s.err, "zygo: profile rust does not apply in passthrough"), 1, "{}", s.err);
+    assert_eq!(count(&s.err, "zygo: profile rust does not apply to a pool member"), 1, "{}", s.err);
     assert_eq!(s.err.matches("profile").count(), 1, "{}", s.err);
     // user source, by flag and by default_profile
     std::fs::write(&fx.paths.config_file, "[user]\ndefault_profile = \"mine\"\n[profile.mine]\ndisabled = [\"review\"]\n").unwrap();
@@ -318,41 +318,45 @@ fn passthrough_applies_no_profile_from_any_source() {
         let rec = Arc::new(Rec::default());
         let s = launch(&fx, rec.clone(), |o| {
             o.profile = flag.map(String::from);
-            o.passthrough = true;
+            o.pool_member = true;
         });
         assert_eq!(s.profile, None, "{flag:?}");
         assert!(s.view.disabled_roles.is_empty(), "{flag:?}");
         assert_eq!(rec.calls(), 0, "{flag:?}");
-        assert_eq!(count(&s.err, "zygo: profile mine does not apply in passthrough"), 1, "{flag:?}: {}", s.err);
+        assert_eq!(count(&s.err, "zygo: profile mine does not apply to a pool member"), 1, "{flag:?}: {}", s.err);
     }
     // `--profile none` requests nothing: no line
     let s = launch(&fx, Arc::new(Rec::default()), |o| {
         o.profile = Some("none".into());
-        o.passthrough = true;
+        o.pool_member = true;
     });
     assert!(!s.err.contains("profile"), "{}", s.err);
     // the name is escaped in the line
     let s = launch(&fx, Arc::new(Rec::default()), |o| {
         o.profile = Some("a\nb".into());
-        o.passthrough = true;
+        o.pool_member = true;
     });
-    assert_eq!(count(&s.err, "zygo: profile a\\nb does not apply in passthrough"), 1, "{}", s.err);
+    assert_eq!(count(&s.err, "zygo: profile a\\nb does not apply to a pool member"), 1, "{}", s.err);
     assert_eq!(s.err.matches("profile").count(), 1, "{}", s.err);
-    // team source: a serve-mode preset. The team server refuses a passthrough session (base §12.1: local mode
-    // only), so the launch ends at session creation, after the profile step, and `build` does not run.
+    // team source: a serve-mode preset. A pool member's roles are pinned to `claude`, so the launch is in login mode
+    // (A§5.8), and the stub's login-mode preflight refuses its settings file after `build`: `build` sees no profile.
     let (h, token) = team_server(&fx.root, "[profile.team]\ndisabled = [\"review\"]\n");
     std::fs::write(&fx.paths.config_file, "[server]\ntoken = \"env:ZYGO_TEAM_TOKEN\"\n").unwrap();
     let rec = Arc::new(Rec::default());
     let (code, err, seen) = launch_any(&fx, rec.clone(), |o| {
         o.profile = Some("team".into());
-        o.passthrough = true;
+        o.pool_member = true;
         o.server = Some(h.url().to_string());
         o.env.0.push(("ZYGO_TEAM_TOKEN".into(), token.clone().into()));
     });
     h.shutdown();
-    assert_eq!(code, 1, "{err}");
-    assert!(seen.is_none());
-    assert_eq!(err, "zygo: profile team does not apply in passthrough\nzygo: session refused: passthrough is local mode only\n");
+    assert_eq!(code, 2, "{err}");
+    let (profile, _, view) = seen.expect("build ran");
+    assert_eq!((profile, view.profile), (None, None));
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines.len(), 2, "{err}");
+    assert_eq!(lines[0], "zygo: profile team does not apply to a pool member");
+    assert!(lines[1].ends_with("settings.json: sets env.ANTHROPIC_API_KEY; zygo cannot launch with it"), "{err}");
     assert_eq!(rec.calls(), 0);
 }
 

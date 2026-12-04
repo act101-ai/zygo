@@ -9,7 +9,7 @@ use zygo_config::{Catalog, Dialect, Facts, ModelRow, Provider};
 use zygo_core::statusline::Settings;
 use zygo_hooks::statusline::data::follow_stdin_model;
 use zygo_hooks::statusline::render::{ColorMode, HudData, IconSet, RenderEnv};
-use zygo_proxy::client::{SessionStatus, WindowArg};
+use zygo_proxy::client::{LaunchMode, SessionStatus, WindowArg};
 use zygo_proxy::session::MODEL_NAME_MAX;
 
 /// SL-3: the render with the default settings, the form that the tests of SL-2 call.
@@ -51,7 +51,7 @@ fn served(model: Option<&str>, passthrough: Option<bool>) -> SessionStatus {
         context_window: Some(1_000_000),
         effective_window: Some(600_000),
         threshold: Some(600_000),
-        passthrough,
+        mode: passthrough.map(|p| if p { LaunchMode::Login } else { LaunchMode::Key }),
         team_session: Some(false),
         ..Default::default()
     }
@@ -120,12 +120,13 @@ fn no_stdin_model_keeps_the_status_model() {
 }
 
 #[test]
-fn stdin_id_not_in_the_catalog_shows_with_no_window() {
-    let s = follow_stdin_model(served(Some("claude-t-big"), Some(true)), &stdin(json!({ "model": { "id": "claude-t-new" } })), A, catalog);
-    assert_eq!(s.model.as_deref(), Some("claude-t-new"));
-    assert_eq!((s.context_window, s.threshold, s.effective_window), (None, None, None));
+fn stdin_id_not_in_the_catalog_keeps_the_status() {
+    // A name that is neither a row id nor a row's upstream model: the status stays as the proxy reported it.
+    let before = served(Some("claude-t-big"), Some(true));
+    let s = follow_stdin_model(before.clone(), &stdin(json!({ "model": { "id": "claude-t-new" } })), A, catalog);
+    assert_eq!(s, before);
     let c = hud(&s);
-    assert!(c.contains(&format!("{CPU} t-new")) && c.contains(&format!("{CTX} 150k/-")), "{c}");
+    assert!(c.contains(&format!("{CPU} t-big")) && c.contains(&format!("{CTX} 150k/1m")) && !c.contains("t-new"), "{c}");
 }
 
 #[test]
@@ -175,10 +176,10 @@ fn catalog_row_is_matched_by_upstream_model_on_the_dialect() {
     assert_eq!((s.model.as_deref(), s.context_window, s.threshold), (Some("t-alias"), Some(400_000), None));
     let c = hud(&s);
     assert!(c.contains(&format!("{CPU} t-alias")) && c.contains(&format!("{CTX} 150k/400k")) && !c.contains("alias-up"), "{c}");
-    // The row is matched only on the client's dialect.
+    // The row is matched only on the client's dialect: on another dialect the name is unknown and the status stays.
     let chat = stdin(json!({ "model": { "id": "claude-t-chat" } }));
     let s = follow_stdin_model(served(Some("claude-t-big"), Some(true)), &chat, A, catalog);
-    assert_eq!((s.model.as_deref(), s.context_window), (Some("claude-t-chat"), None));
+    assert_eq!((s.model.as_deref(), s.context_window), (Some("claude-t-big"), Some(1_000_000)));
     let s = follow_stdin_model(served(Some("claude-t-big"), Some(true)), &chat, Some(Dialect::Openai), catalog);
     assert_eq!((s.model.as_deref(), s.context_window), (Some("t-chat"), Some(300_000)));
 }
@@ -245,7 +246,8 @@ fn switch_to_an_id_with_control_and_bidi_characters_renders_none_of_them_raw() {
     // H-C6: the stdin `model.id` is text from outside zygo. After a passthrough switch the model segment shows it
     // escaped: no raw ESC, BEL or U+202E reaches the rendered row.
     let id = "claude-\x1b]0;pwn\x07\u{202e}evil";
-    let s = follow_stdin_model(served(Some("claude-t-big"), Some(true)), &stdin(json!({ "model": { "id": id } })), A, catalog);
+    let cat = || Some(Catalog(vec![model_row(id, id, Dialect::Anthropic, 200_000)]));
+    let s = follow_stdin_model(served(Some("claude-t-big"), Some(true)), &stdin(json!({ "model": { "id": id } })), A, cat);
     assert_eq!(s.model.as_deref(), Some(id));
     let row = hud(&s);
     assert!(row.contains(CPU) && !row.contains("t-big"), "{row:?}");
@@ -329,4 +331,20 @@ fn crossover_catalog_is_a_known_limit() {
     });
     assert_eq!((s.model.as_deref(), s.context_window, loads.get()), (Some("claude-a"), Some(1_000_000), 0));
     assert_eq!(s, before);
+}
+
+#[test]
+fn login_mode_role_name_on_stdin_keeps_the_proxy_status() {
+    // PA5: in login mode Claude Code sends role names (`lead`, `code`) as `model.id`. A name that is neither a row id
+    // nor a row's upstream model on the dialect leaves the status as the proxy reported it.
+    let before = served(Some("claude-t-big"), Some(true));
+    for id in ["lead", "code", "lead[1m]", "claude-t-new"] {
+        let s = follow_stdin_model(before.clone(), &stdin(json!({ "model": { "id": id } })), A, catalog);
+        assert_eq!(
+            (s.model.as_deref(), s.context_window, s.threshold, s.effective_window),
+            (Some("claude-t-big"), Some(1_000_000), Some(600_000), Some(600_000)),
+            "{id}"
+        );
+        assert_eq!(s, before, "{id}");
+    }
 }

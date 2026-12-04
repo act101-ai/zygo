@@ -180,6 +180,9 @@ ALONE_READS = (
     ("fixtures/claude-code/requests", ("zygo-proxy",)),
     ("fixtures/claude-code/sse", ("zygo-proxy",)),
     ("fixtures/codex", ("zygo-proxy",)),
+    # The records of the codex login premises: result.json (tests/auth_cli.rs of zygo, tests/builtin.rs of zygo-config,
+    # tests/codex_premise.rs and tests/support/codex.rs of zygo-proxy) and live.json (tests/codex_premise.rs).
+    ("fixtures/codex-login", ("zygo", "zygo-config", "zygo-proxy")),
     ("fixtures/opencode", ("zygo-core", "zygo-hooks", "zygo-workspace")),
     ("fixtures/shaping", ("zygo-hooks",)),
     # crates/zygo-launch/tests/premise.rs calls `fx(f)` with a value (line 127), so the scan takes each literal of the

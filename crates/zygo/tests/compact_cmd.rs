@@ -12,7 +12,7 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::verbs::VERB_SPECS;
 use zygo_core::Agent;
 use zygo_proxy::client::{SessionClient, WindowArg};
-use zygo_proxy::session::SessionRequest;
+use zygo_proxy::session::{LaunchMode, SessionRequest};
 use zygo_proxy::{Proxy, ProxyHandle};
 
 mod common;
@@ -56,7 +56,7 @@ fn proxy(home: &Path) -> (ProxyHandle, String, PathBuf) {
             agent: "claude-code".parse::<Agent>().unwrap(),
             agent_version: "2.1.328".into(),
             profile: None,
-            passthrough: false,
+            mode: LaunchMode::Key,
             repo: None,
             work: Some("ENG-42".into()),
             stored_values: vec![],

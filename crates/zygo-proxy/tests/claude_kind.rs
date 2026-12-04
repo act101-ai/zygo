@@ -1,6 +1,9 @@
-//! N17: passthrough on the proxy (§12.2, §12.4, §12.5; §20 #25, #26 local part, #27). Fake upstreams on 127.0.0.1;
-//! `api.anthropic.com` is resolved to a loopback fake through `upstream_test`, so no real port 443 is used.
-//! Sample credentials are built at run time or are not credential-shaped.
+//! The `claude` kind (auth providers design A§5.1 row `claude`, A§5.4 items 5 and 6, A§5.5, A§5.8; A-D16, A-D20,
+//! A-D21, A-D28): a request that resolves to a `claude` route goes out on the client's login, only to the login's
+//! host, in a session that resolves roles. Made from the N17 passthrough tests (§12.2, §12.4, §12.5; §20 #25, #26
+//! local part, #27). Fake upstreams on 127.0.0.1; `api.anthropic.com` is resolved to a loopback fake through
+//! `upstream_test`, so no real port 443 is used. Sample credentials are built at run time or are not
+//! credential-shaped.
 #![allow(dead_code)]
 use axum::extract::Request;
 use axum::response::Response;
@@ -15,16 +18,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tempfile::TempDir;
 use zygo_config::keys::Secret;
-use zygo_config::{load, Dialect, KeyRef, LoadContext, Provider};
+use zygo_config::profile::Profile;
+use zygo_config::{load, CustomRole, Dialect, KeyRef, LoadContext, Provider, ProviderKind as Kind};
 use zygo_core::{ids::ulid, paths::Paths, Agent};
 use zygo_proxy::client::SessionStatus;
 use zygo_proxy::errors::ZygoError;
-use zygo_proxy::passthrough::{no_login, token_invalid, CredentialType, PassthroughStage, CLAUDE_AI, TYPES};
+use zygo_proxy::identity::session_token_invalid;
+use zygo_proxy::kind::claude::{no_login, CredentialType, CLAUDE_AI, TYPES};
+use zygo_proxy::kind::{self, Credential, Missing};
 use zygo_proxy::pipeline::{ModelRoute, Pipeline, RequestCtx, Stage};
-use zygo_proxy::provider::KeyResolver;
+use zygo_proxy::provider::{KeyResolver, ProviderStage};
 use zygo_proxy::redact_stage::RedactLimits;
+use zygo_proxy::resolve::ResolveStage;
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{ManualClock, SessionGrant, SessionRequest};
+use zygo_proxy::session::{LaunchMode, ManualClock, SessionGrant, SessionRequest};
 use zygo_proxy::tee::UsageHold;
 use zygo_proxy::{Proxy, ProxyHandle, Url};
 use zygo_redact::DeadlinePolicy;
@@ -189,29 +196,35 @@ struct T {
     h: ProxyHandle,
 }
 
+/// One `[[model.route]]` and its `[provider.<name>]` entry (kind `api-key`); `more` adds lines to the entry or a route
+/// table after it.
 fn prov(name: &str, url: &str, upstream: &str, more: &str) -> String {
-    format!("[[model.provider]]\nname = \"{name}\"\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\nupstream_model = \"{upstream}\"\n{more}\n")
+    format!("[[model.route]]\nprovider = \"{name}\"\nupstream_model = \"{upstream}\"\n[provider.{name}]\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\n{more}\n")
+}
+/// One `[[model.route]]` to the provider `name` (defined elsewhere: the built-in `claude`, or `extra`).
+fn route(name: &str, upstream: &str) -> String {
+    format!("[[model.route]]\nprovider = \"{name}\"\nupstream_model = \"{upstream}\"\n")
 }
 fn model(id: &str, provs: &[String]) -> String {
     format!("[[model]]\nid = \"{id}\"\n{}\n", provs.concat())
 }
 
-/// The user config of the plan's harness; `extra` is appended last.
-fn config(u: &str, a: &str, extra: &str) -> String {
-    let prices = "[model.provider.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.2\ncache_write = 8.0\n";
-    let mut t = String::from("[role.code]\nmodel = \"test-same\"\n\n");
+/// The user config of the harness; `extra` is appended last. Roles: `code` on `test-same` (an `api-key` provider on
+/// `up`), `lead` pinned to `claude-test-1@claude`, `mixed` on `test-mix`. `claude-test-1` lists `p-anth` (priced, its
+/// key absent: it always drops) before the built-in `claude`; `test-mix` lists `claude` before `p-mix` (on `up`, keyed);
+/// `test-off` routes to `claude-off`, a disabled `claude` provider.
+fn config(u: &str, extra: &str) -> String {
+    let prices = "[model.route.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.2\ncache_write = 8.0\n";
+    let mut t =
+        String::from("[role.code]\nmodel = \"test-same\"\n[role.lead]\nmodel = \"claude-test-1@claude\"\n[role.mixed]\nmodel = \"test-mix\"\n\n");
     t += &model("test-same", &[prov("p-same", &format!("{u}/same"), "test-same", "key = \"keychain:k-same\"\n")]);
-    t += &model("test-oai-dup", &[prov("p-oai", &format!("{u}/oai"), "claude-test-1", "").replace("[\"anthropic\"]", "[\"openai\"]")]);
     t += &model(
-        "test-pt",
-        &[
-            prov("p-other", &format!("{u}/other"), "claude-test-1", "key = \"keychain:k-same\"\n"),
-            prov("p-anth", a, "claude-test-1", &format!("key = \"keychain:k-absent\"\n{prices}")),
-        ],
+        "claude-test-1",
+        &[prov("p-anth", &format!("{u}/anth"), "claude-test-1", &format!("key = \"keychain:k-absent\"\n{prices}")), route("claude", "claude-test-1")],
     );
-    t += &model("test-pt-late", &[prov("p-late", &format!("{a}/late"), "claude-test-1", "")]);
-    t += &model("test-elsewhere", &[prov("p-else", &format!("{u}/else"), "claude-else-1", "")]);
-    t += &model("test-off", &[prov("p-off", &format!("{a}/off"), "claude-off-1", "enabled = false\n")]);
+    t += &model("test-mix", &[route("claude", "claude-mix-1"), prov("p-mix", &format!("{u}/mix"), "up-mix", "key = \"keychain:k-same\"\n")]);
+    t += &model("test-off", &[route("claude-off", "claude-off-1")]);
+    t += "[provider.claude-off]\nkind = \"claude\"\nenabled = false\n\n";
     t += "[[redaction.pattern]]\nid = \"tracer_block\"\npattern = \"TRACERBLOCK_[0-9]{6}\"\naction = \"block\"\n\n";
     t + extra
 }
@@ -244,8 +257,8 @@ fn setup_limits(extra: &str, pipeline: Option<Pipeline>, hold: Option<Arc<UsageH
     let d = TempDir::new().unwrap();
     let (up, anth) = (Upstream::start(), Upstream::start());
     let p = d.path();
-    let (u, a) = (format!("http://127.0.0.1:{}", up.port()), "http://api.anthropic.com".to_string());
-    std::fs::write(p.join("config.toml"), config(&u, &a, &extra.replace("{UP}", &u))).unwrap();
+    let u = format!("http://127.0.0.1:{}", up.port());
+    std::fs::write(p.join("config.toml"), config(&u, &extra.replace("{UP}", &u))).unwrap();
     let paths = Paths {
         config_file: p.join("config.toml"),
         cache_dir: p.join("cache"),
@@ -273,12 +286,16 @@ fn setup_limits(extra: &str, pipeline: Option<Pipeline>, hold: Option<Arc<UsageH
     T { d, up, anth, c, keys, h }
 }
 
-fn grant(t: &T, agent: Agent, passthrough: bool) -> SessionGrant {
+/// A session of `agent`; `login`: login mode (A§5.4), else key mode.
+fn grant(t: &T, agent: Agent, login: bool) -> SessionGrant {
+    grant_profile(t, agent, login, None)
+}
+fn grant_profile(t: &T, agent: Agent, login: bool, profile: Option<Profile>) -> SessionGrant {
     t.h.create_session(SessionRequest {
         agent,
         agent_version: "2.1.328".into(),
-        profile: None,
-        passthrough,
+        profile,
+        mode: if login { LaunchMode::Login } else { LaunchMode::Key },
         repo: None,
         work: None,
         stored_values: vec![],
@@ -397,12 +414,12 @@ fn msg(r: &(u16, HeaderMap, Vec<u8>)) -> String {
     serde_json::from_slice::<Value>(&r.2).unwrap()["error"]["message"].as_str().unwrap().to_string()
 }
 fn no_login_r(r: &(u16, HeaderMap, Vec<u8>)) {
-    assert_eq!(st(r), (401, "zygo_passthrough_no_login".to_string()));
-    assert_eq!(msg(r), "passthrough needs a claude.ai login (/login)");
+    assert_eq!(st(r), (401, "zygo_claude_no_login".to_string()));
+    assert_eq!(msg(r), "the claude provider needs a claude.ai login (/login)");
 }
 fn token_invalid_r(r: &(u16, HeaderMap, Vec<u8>)) {
-    assert_eq!(st(r), (401, "zygo_passthrough_token_invalid".to_string()));
-    assert_eq!(msg(r), "relaunch zygo claude --passthrough");
+    assert_eq!(st(r), (401, "zygo_session_token_invalid".to_string()));
+    assert_eq!(msg(r), "invalid session token; relaunch zygo claude");
 }
 /// Row-count rule: a last request with `FINAL`, then exactly `k` rows, the last one `final`, statuses in order.
 fn final_rows(t: &T, g: &SessionGrant, k: u64, statuses: &[u16]) -> (Vec<RequestRow>, (u16, HeaderMap, Vec<u8>)) {
@@ -467,105 +484,61 @@ fn unit_credential_type_row_and_allowlist() {
     ] {
         assert_eq!(CLAUDE_AI.host_matches(&Url::parse(u).unwrap()), ok, "{u}");
     }
-    let (a, b) = (token_invalid(), no_login());
-    assert_eq!((a.status.as_u16(), a.code, a.message.as_str()), (401, "zygo_passthrough_token_invalid", "relaunch zygo claude --passthrough"));
-    assert_eq!((b.status.as_u16(), b.code, b.message.as_str()), (401, "zygo_passthrough_no_login", "passthrough needs a claude.ai login (/login)"));
+    let (a, b) = (session_token_invalid(), no_login());
+    assert_eq!((a.status.as_u16(), a.code, a.message.as_str()), (401, "zygo_session_token_invalid", "invalid session token; relaunch zygo claude"));
     assert_eq!(
-        CLAUDE_AI.builtin_provider("m"),
-        Provider {
-            name: "claude-ai".into(),
-            base_url: "https://api.anthropic.com".into(),
-            dialects: vec![Dialect::Anthropic],
-            upstream_model: "m".into(),
-            ..Default::default()
-        }
+        (b.status.as_u16(), b.code, b.message.as_str()),
+        (401, "zygo_claude_no_login", "the claude provider needs a claude.ai login (/login)")
     );
+    // The kind's fixed endpoint is the row's host (A§5.1).
+    let f = Kind::Claude.fixed().unwrap();
+    assert!(CLAUDE_AI.host_matches(&Url::parse(f.base_url).unwrap()));
+    assert_eq!(f.dialects, &[CLAUDE_AI.dialect]);
 }
 
-#[test] // §12.4 proxy; reading 9
-fn unit_outbound_headers() {
-    let c = hm(&[
-        ("authorization", BEARER),
+/// The kind's credential of a request with `h` from a client `agent`.
+fn login_of(agent: &str, h: &HeaderMap) -> Result<Credential, Missing> {
+    let p = Provider { name: "claude".into(), kind: Kind::Claude, ..Default::default() };
+    kind::of(Kind::Claude).credential(&p, &kind::RequestCtx { keys: &CountKeys::default(), agent: agent.parse().unwrap(), headers: h })
+}
+
+#[test] // A§5.1 row `claude`, A§5.4 item 6: the login of the request, from a client that names the row; else NoLogin
+fn unit_claude_kind_credential_and_headers() {
+    let c = login_of("claude-code", &hm(&[("authorization", BEARER)])).unwrap();
+    assert_eq!((c.secret().map(|k| k.expose()), c.scrub_key().is_none()), (Some(OAT), true), "the client's own login is not scrubbed");
+    assert_eq!(format!("{c:?}"), "Credential(<redacted>)");
+    let h = kind::of(Kind::Claude).headers(&c, Dialect::Anthropic);
+    assert_eq!(sorted_names(&h), ["authorization"]);
+    assert_eq!((h["authorization"].to_str().unwrap(), h["authorization"].is_sensitive()), (BEARER, true));
+    assert!(kind::of(Kind::Claude).headers(&c, Dialect::Openai).is_empty());
+    assert!(kind::of(Kind::Claude).headers(&Credential::none(), Dialect::Anthropic).is_empty());
+    for h in [hm(&[]), hm(&[("authorization", BEARER), ("x-api-key", "k")]), hm(&[("authorization", "Bearer other")])] {
+        assert_eq!(login_of("claude-code", &h).err(), Some(Missing::NoLogin));
+    }
+    assert_eq!(login_of("opencode", &hm(&[("authorization", BEARER)])).err(), Some(Missing::NoLogin), "no row for the client");
+}
+
+#[test] // §12.4 proxy; reading 9: a `forward_headers` list of the `claude` provider keeps the login and `anthropic-beta`
+fn e2e_outbound_headers_with_a_forward_list() {
+    let t = setup("[provider.claude]\nkind = \"claude\"\nforward_headers = [\"content-type\"]\n");
+    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
+    let extra = [
         ("x-api-key", "k"),
-        ("x-zygo-token", "z"),
-        ("x-zygo-session", "s"),
         ("x-claude-code-agent-id", "a"),
         ("anthropic-beta", "b1"),
         ("anthropic-version", "2023-06-01"),
-        ("content-type", "application/json"),
         ("cookie", "c=1"),
         ("accept-encoding", "gzip"),
-    ]);
-    let p = Provider {
-        name: "p".into(),
-        base_url: "https://api.anthropic.com".into(),
-        dialects: vec![Dialect::Anthropic],
-        upstream_model: "m".into(),
-        forward_headers: Some(vec!["content-type".into()]),
-        ..Default::default()
-    };
-    let o = CLAUDE_AI.outbound(&c, &p);
-    assert_eq!(sorted_names(&o), ["anthropic-beta", "authorization", "content-type"]);
-    assert_eq!(
-        (o["authorization"].to_str().unwrap(), o["authorization"].is_sensitive(), o["anthropic-beta"].to_str().unwrap()),
-        (BEARER, true, "b1")
-    );
-    let o = CLAUDE_AI.outbound(&c, &Provider { forward_headers: None, ..p });
-    assert_eq!(sorted_names(&o), ["anthropic-beta", "anthropic-version", "authorization", "content-type"]);
-    assert_eq!(o.get_all("anthropic-beta").iter().count(), 1);
-}
-
-// ---- stage 2 ----
-
-/// `stage.on_request` on a fresh ctx; a passthrough `Ok` has one candidate with no key and no price.
-fn run(t: &T, stage: &PassthroughStage, g: &SessionGrant, m: Value) -> Result<RequestCtx, ZygoError> {
-    let mut c = ctx(g, t, json!({"model": m, "max_tokens": 8, "messages": []}));
-    stage.on_request(&mut c)?;
-    if c.session.passthrough {
-        assert_eq!(c.candidates.len(), 1);
-        assert!(c.candidates.iter().all(|k| k.key.is_none() && k.provider.key.is_none() && k.provider.price_usd_per_mtok.is_none()));
+    ];
+    // `x-api-key` refuses the login: the pinned role gets `zygo_claude_no_login`.
+    no_login_r(&post_pt(&t, &g, M, mb("lead"), &extra));
+    assert_eq!(post_pt(&t, &g, M, mb("lead"), &extra[1..]).0, 200);
+    let h = &t.anth.at("/v1/messages").headers;
+    assert_eq!((hv(h, "authorization"), hv(h, "anthropic-beta"), hv(h, "content-type")), (BEARER, "b1", "application/json"));
+    for n in ["x-api-key", "x-claude-code-agent-id", "anthropic-version", "cookie", "x-zygo-token", "x-zygo-session"] {
+        assert!(h.get(n).is_none(), "{n} sent");
     }
-    Ok(c)
-}
-
-#[test] // §12.4 stage 2; readings 5, 7, 8
-fn stage_catalog_match_and_builtin() {
-    // test-q: an on-host provider that does not speak the row dialect is not the candidate (mutant Q).
-    let q = format!(
-        "{}{}",
-        prov("p-q-oai", "http://api.anthropic.com/qoai", "claude-q-1", "").replace("[\"anthropic\"]", "[\"openai\"]"),
-        prov("p-q", "http://127.0.0.1:9/q", "claude-q-1", "")
-    );
-    let t = setup(&format!("[[model]]\nid = \"test-q\"\n{q}\n"));
-    let (p, n) = (grant(&t, "claude-code".parse::<Agent>().unwrap(), true), grant(&t, "claude-code".parse::<Agent>().unwrap(), false));
-    let (prod, seam) = (PassthroughStage::new(), PassthroughStage::with_test_hosts(vec!["api.anthropic.com".into()]));
-    let c = run(&t, &seam, &p, json!("claude-test-1[1m]")).unwrap();
-    let r = c.resolved.as_ref().unwrap();
-    assert_eq!((r.requested.as_str(), r.one_m, r.role.as_str(), r.model.as_str()), ("claude-test-1", true, "subscription", "test-pt"));
-    let k = &c.candidates[0];
-    assert_eq!(
-        (k.provider.name.as_str(), k.provider.base_url.clone(), k.provider.upstream_model.as_str(), k.dialect, c.changed),
-        ("p-anth", "http://api.anthropic.com".to_string(), "claude-test-1[1m]", Dialect::Anthropic, false)
-    );
-    // Without the test seam, `http://api.anthropic.com` (port 80) is not on the type's host (port 443): the built-in provider.
-    let c = run(&t, &prod, &p, json!("claude-test-1")).unwrap();
-    assert_eq!((c.resolved.as_ref().unwrap().model.as_str(), &c.candidates[0].provider), ("test-pt", &CLAUDE_AI.builtin_provider("claude-test-1")));
-    let c = run(&t, &seam, &p, json!("claude-q-1")).unwrap();
-    assert_eq!((c.resolved.as_ref().unwrap().model.as_str(), c.candidates[0].provider.name.as_str()), ("test-q", "claude-ai"));
-    let c = run(&t, &prod, &p, json!("claude-unknown-9")).unwrap();
-    assert_eq!(
-        (c.resolved.as_ref().unwrap().model.as_str(), &c.candidates[0].provider),
-        ("claude-unknown-9", &CLAUDE_AI.builtin_provider("claude-unknown-9"))
-    );
-    assert_eq!(run(&t, &seam, &p, json!("claude-unknown-9")).unwrap().candidates[0].provider.base_url, "http://api.anthropic.com");
-    let c = run(&t, &prod, &p, json!("claude-else-1")).unwrap();
-    assert_eq!((c.resolved.as_ref().unwrap().model.as_str(), c.candidates[0].provider.name.as_str()), ("test-elsewhere", "claude-ai"));
-    let c = run(&t, &seam, &p, json!("claude-off-1")).unwrap();
-    assert_eq!((c.candidates[0].provider.name.as_str(), c.candidates[0].provider.enabled), ("p-off", false));
-    assert_eq!(run(&t, &prod, &p, json!(5)).err().unwrap().code, "zygo_bad_request");
-    let c = run(&t, &prod, &n, json!("code")).unwrap();
-    let r = c.resolved.as_ref().unwrap();
-    assert_eq!((r.role.as_str(), r.model.as_str(), c.candidates[0].provider.name.as_str()), ("code", "test-same", "p-same"));
+    assert_eq!(h.get_all("anthropic-beta").iter().count(), 1);
 }
 
 // ---- e2e ----
@@ -583,7 +556,7 @@ fn e2e_login_reaches_upstream_unchanged() {
         &[("anthropic-beta", "b1"), ("anthropic-version", "2023-06-01"), ("x-claude-code-request-class", "main"), ("x-zygo-repo", "r")],
     );
     assert_eq!(r.0, 200);
-    assert_eq!((hv(&r.1, "x-zygo-role"), hv(&r.1, "x-zygo-model")), ("subscription", "test-pt"));
+    assert_eq!((hv(&r.1, "x-zygo-role"), hv(&r.1, "x-zygo-model")), ("direct", "claude-test-1"));
     let got = t.anth.got();
     assert_eq!(got.len(), 1);
     assert!(t.up.got().is_empty());
@@ -597,10 +570,10 @@ fn e2e_login_reaches_upstream_unchanged() {
     let w = &rows(&t, &g)[0];
     assert_eq!(
         (w.role_requested.as_deref(), w.role_served.as_deref(), w.model.as_str(), w.provider.as_str(), w.passthrough, w.status),
-        (Some("claude-test-1"), Some("subscription"), "test-pt", "p-anth", true, 200)
+        (Some("claude-test-1"), Some("direct"), "claude-test-1", "claude", true, 200)
     );
     assert_eq!((w.input_tokens, w.output_tokens, w.estimated_usd), (11, 22, 0.0));
-    // p-anth has prices: 0 is the passthrough rule
+    // the model's first route (p-anth) has prices: 0 is the rule of a subscription route (A-D28)
 }
 
 /// The Claude Code header set of a messages request (2.1.330), with `class` as `x-claude-code-request-class`.
@@ -1043,25 +1016,12 @@ fn upstream_error_as_a_string_is_the_message_with_an_empty_type() {
     assert_eq!((w.len(), w[0].error_type.as_str(), w[0].error_message.as_str()), (1, "", "text here"));
 }
 
-#[test] // §12.4 stage 2: no match → built-in provider
-fn e2e_builtin_provider_cost_0() {
-    let t = setup("");
-    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
-    let r = post_pt(&t, &g, M, mb("claude-unknown-9"), &[]);
-    assert_eq!((r.0, hv(&r.1, "x-zygo-model")), (200, "claude-unknown-9"));
-    let a = t.anth.at("");
-    assert_eq!((a.path.as_str(), hv(&a.headers, "authorization")), ("/v1/messages", BEARER));
-    assert!(t.up.got().is_empty());
-    assert!(t.h.usage_written(1, Duration::from_secs(10)));
-    let w = &rows(&t, &g)[0];
-    assert_eq!((w.provider.as_str(), w.role_served.as_deref(), w.estimated_usd), ("claude-ai", Some("subscription"), 0.0));
-}
-
 #[test] // reading 6: the login goes only to the type's host
 fn e2e_host_bound_to_type_host() {
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
-    let r = post_pt(&t, &g, M, mb("claude-else-1"), &[]);
+    // `mixed`: `claude` first, then `p-mix` on `up`.
+    let r = post_pt(&t, &g, M, mb("mixed"), &[]);
     assert!(t.up.got().is_empty());
     assert!(!oat_seen(&t.up));
     assert_eq!(r.0, 200, "{:?}", String::from_utf8_lossy(&r.2));
@@ -1084,16 +1044,17 @@ fn e2e_no_login_refused_nothing_upstream() {
     for c in cases {
         let mut hd = pt(&g);
         hd.extend(c);
-        all.push(send(&t, "POST", M, &hd, Some(mb("claude-test-1"))));
+        all.push(send(&t, "POST", M, &hd, Some(mb("lead"))));
     }
-    all.push(send(&t, "POST", M, &[("x-api-key", g.token.as_str()), ("x-zygo-session", g.session.as_str())], Some(mb("claude-test-1"))));
-    all.push(send(&t, "POST", M, &[("authorization", bt.as_str()), ("x-zygo-session", g.session.as_str())], Some(mb("claude-test-1"))));
+    all.push(send(&t, "POST", M, &[("x-api-key", g.token.as_str()), ("x-zygo-session", g.session.as_str())], Some(mb("lead"))));
+    all.push(send(&t, "POST", M, &[("authorization", bt.as_str()), ("x-zygo-session", g.session.as_str())], Some(mb("lead"))));
     for r in &all {
         no_login_r(r);
         assert!(!has(&r.2, g.token.as_bytes()));
     }
     assert!(t.up.got().is_empty() && t.anth.got().is_empty());
-    final_rows(&t, &g, 1, &[200]);
+    // Stage 5 refuses them: each one has its usage row (§14).
+    final_rows(&t, &g, 8, &[401, 401, 401, 401, 401, 401, 401, 200]);
 }
 
 #[test] // §12.4 stage 1: invalid → token_invalid; no session expires by idle time (§7.2, FIX-18)
@@ -1122,7 +1083,7 @@ fn e2e_session_has_no_idle_expiry() {
     t.c.advance(Duration::from_secs(25 * 3600));
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &[]).0, 200);
     let g2 = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
-    no_login_r(&send(&t, "POST", M, &pt(&g2), Some(mb("claude-test-1"))));
+    no_login_r(&send(&t, "POST", M, &pt(&g2), Some(mb("lead"))));
     t.c.advance(Duration::from_secs(25 * 3600));
     assert_eq!(post_pt(&t, &g2, M, mb("claude-test-1"), &[]).0, 200);
 }
@@ -1131,12 +1092,12 @@ fn e2e_session_has_no_idle_expiry() {
 fn e2e_opencode_session_no_login() {
     let t = setup("");
     let g = grant(&t, "opencode".parse::<Agent>().unwrap(), true);
-    no_login_r(&post_pt(&t, &g, M, mb("claude-test-1"), &[]));
+    no_login_r(&post_pt(&t, &g, M, mb("lead"), &[]));
     assert!(t.up.got().is_empty() && t.anth.got().is_empty());
 }
 
-#[test] // reading 1: GET /anthropic/v1/models runs the passthrough identity
-fn e2e_models_route_passthrough_identity() {
+#[test] // reading 1: GET /anthropic/v1/models runs the login-mode identity; it reaches no provider, so no login is read
+fn e2e_models_route_login_identity() {
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let mut hd = pt(&g);
@@ -1144,7 +1105,9 @@ fn e2e_models_route_passthrough_identity() {
     let r = send(&t, "GET", MODELS, &hd, None);
     assert_eq!(r.0, 200);
     assert!(serde_json::from_slice::<Value>(&r.2).unwrap()["data"].is_array());
-    no_login_r(&send(&t, "GET", MODELS, &pt(&g), None));
+    assert_eq!(send(&t, "GET", MODELS, &pt(&g), None).0, 200);
+    let bad = format!("zyg_s_{}", ulid());
+    token_invalid_r(&send(&t, "GET", MODELS, &[("x-zygo-token", bad.as_str()), ("x-zygo-session", g.session.as_str())], None));
 }
 
 #[test] // a normal session is unchanged: identity from x-api-key, provider key sent, no client authorization
@@ -1253,25 +1216,25 @@ fn keyed_stream_client_disconnect_exact_counts() {
 fn cover_one_m_and_count_tokens() {
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
-    let b = mb("claude-test-1[1m]");
-    let r = post_pt(&t, &g, M, b.clone(), &[]);
-    assert_eq!((r.0, hv(&r.1, "x-zygo-model")), (200, "test-pt"));
-    assert_eq!(t.anth.at("/v1/messages").body, b);
+    let r = post_pt(&t, &g, M, mb("claude-test-1[1m]"), &[]);
+    assert_eq!((r.0, hv(&r.1, "x-zygo-model")), (200, "claude-test-1"));
+    // The route's `upstream_model` goes upstream, as for every route; `[1m]` is read as the 1M window (§10.2).
+    assert_eq!(t.anth.at("/v1/messages").body, mb("claude-test-1"));
     let r = post_pt(&t, &g, CT, br#"{"model":"claude-test-1","messages":[]}"#.to_vec(), &[]);
     assert_eq!(r.0, 200);
     let a = t.anth.got().pop().unwrap();
     assert_eq!((a.path.as_str(), hv(&a.headers, "authorization")), ("/v1/messages/count_tokens", BEARER));
 }
 
-#[test] // §12.4 stage 5: no key is read; `enabled = false` still applies
+#[test] // stage 5: a role pinned to `claude` reads no key; `enabled = false` still applies
 fn cover_disabled_provider_and_no_key_read() {
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let n0 = t.keys.calls.load(Ordering::SeqCst);
-    assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &[]).0, 200);
+    assert_eq!(post_pt(&t, &g, M, mb("lead"), &[]).0, 200);
     assert_eq!(t.keys.calls.load(Ordering::SeqCst), n0);
     let before = t.anth.got().len();
-    assert_eq!(st(&post_pt(&t, &g, M, mb("claude-off-1"), &[])), (503, "zygo_provider_unavailable".to_string()));
+    assert_eq!(st(&post_pt(&t, &g, M, mb("test-off"), &[])), (503, "zygo_provider_unavailable".to_string()));
     assert_eq!(t.anth.got().len(), before);
     let n = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     let r = send(&t, "POST", M, &[("x-api-key", n.token.as_str()), ("x-zygo-session", n.session.as_str())], Some(mb("code")));
@@ -1327,45 +1290,30 @@ fn cover_reserved_key_refused_400() {
     assert_eq!(t.anth.got().len(), before);
 }
 
-#[test] // §7.3 note (b), C4: the redacted name goes upstream
-fn cover_model_secret_redacted_upstream() {
-    let t = setup("");
-    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
-    let pw = ["pass", "word=Abcdefghij", "klmnop1"].concat();
-    let r = post_pt(&t, &g, M, mb(&pw), &[]);
-    assert_eq!((r.0, hv(&r.1, "x-zygo-redacted"), hv(&r.1, "x-zygo-model")), (200, "1", "password=[REDACTED:generic_secret_assignment]"));
-    let a = t.anth.at("/v1/messages");
-    assert!(!has(&a.body, pw.as_bytes()));
-    assert_eq!(a.body, mb("password=[REDACTED:generic_secret_assignment]"));
-    assert!(t.h.usage_written(1, Duration::from_secs(10)));
-    assert_eq!(rows(&t, &g)[0].redactions, vec![RedactionCount { id: "generic_secret_assignment".into(), count: 1 }]);
-}
-
-#[test] // §7.3 note (b), §14, C3: the row's model holds the redacted name; a blocked name leaves it empty
+#[test] // §7.3 note (b), §14, C3: a name that is no model is refused at stage 2; the row holds the redacted name, and a
+        // blocked name leaves it empty
 fn cover_model_secret_not_in_row() {
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let pw = ["pass", "word=Abcdefghij", "klmnop1"].concat();
-    assert_eq!(post_pt(&t, &g, M, mb(&format!("{pw}[1m]")), &[]).0, 200);
+    assert_eq!(st(&post_pt(&t, &g, M, mb(&format!("{pw}[1m]")), &[])), (400, "zygo_unknown_model".to_string()));
     let b = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let blocked = format!("TRACERBLOCK_{}", 123456);
-    assert_eq!(st(&post_pt(&t, &b, M, mb(&blocked), &[])), (422, "zygo_redaction_block".to_string()));
+    assert_eq!(st(&post_pt(&t, &b, M, mb(&blocked), &[])), (400, "zygo_unknown_model".to_string()));
     assert!(t.h.usage_written(2, Duration::from_secs(10)));
     let w = &rows(&t, &g)[0];
-    assert_eq!(
-        (w.model.as_str(), w.role_requested.as_deref()),
-        ("password=[REDACTED:generic_secret_assignment]", Some("password=[REDACTED:generic_secret_assignment]"))
-    );
+    assert_eq!((w.model.as_str(), w.role_requested.as_deref()), ("", Some("password=[REDACTED:generic_secret_assignment]")));
     let w = &rows(&t, &b)[0];
-    assert_eq!((w.model.as_str(), w.role_requested.as_deref(), w.status), ("", None, 422));
+    assert_eq!((w.model.as_str(), w.role_requested.as_deref(), w.status), ("", None, 400));
     assert!(read_all(t.d.path()).iter().all(|f| !has(f, pw.as_bytes()) && !has(f, blocked.as_bytes())));
+    assert!(t.anth.got().is_empty());
 }
 
 #[test] // reading 8: require_zdr still applies
 fn cover_require_zdr_applies() {
     let t = setup("[proxy]\nrequire_zdr = true\n");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
-    for m in ["claude-test-1", "claude-unknown-9"] {
+    for m in ["claude-test-1", "lead"] {
         assert_eq!(st(&post_pt(&t, &g, M, mb(m), &[])), (503, "zygo_provider_unavailable".to_string()), "{m}");
     }
     assert!(t.up.got().is_empty() && t.anth.got().is_empty());
@@ -1389,12 +1337,13 @@ fn cover_credential_never_written() {
             &[("x-zygo-token", bad.as_str()), ("x-zygo-session", g.session.as_str()), ("authorization", BEARER)],
             Some(mb("claude-test-1")),
         ),
-        post_pt(&t, &g, M, mb("claude-test-1"), &[("x-api-key", OAT)]),
+        post_pt(&t, &g, M, mb("lead"), &[("x-api-key", OAT)]),
         post_pt(&t, &g, M, block, &[]),
-        post_pt(&t, &g, M, mb("claude-off-1"), &[]),
+        post_pt(&t, &g, M, mb("test-off"), &[]),
     ];
     assert_eq!(resp.iter().map(|r| r.0).collect::<Vec<_>>(), [200, 200, 401, 401, 422, 503]);
-    let (rows, last) = final_rows(&t, &g, 5, &[200, 200, 422, 503, 200]);
+    // The token refusal is at stage 1 (no row); the login refusal is at stage 5 (a row).
+    let (rows, last) = final_rows(&t, &g, 6, &[200, 200, 401, 422, 503, 200]);
     resp.push(last);
     let mut out = Vec::new();
     for (_, h, b) in &resp {
@@ -1413,22 +1362,29 @@ fn cover_credential_never_written() {
     }
 }
 
-#[test] // §7.3: the production stage list (`Pipeline::new`) runs stage 2 (`PassthroughStage`) and stage 6 (`RedactStage`)
-fn unit_production_pipeline_passthrough_and_redaction() {
+#[test] // §7.3: the production stage list (`Pipeline::new`) runs stage 2 (`ResolveStage`), stage 5 with the `claude`
+        // kind, and stage 6 (`RedactStage`) for a login-mode session
+fn unit_production_pipeline_resolution_and_redaction() {
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let p = Pipeline::new(t.keys.clone());
-    let mut c = ctx(&g, &t, json!({"model": "claude-unknown-9", "max_tokens": 8, "messages": [{"role":"user","content":"hi"}]}));
+    let mut c = ctx(&g, &t, json!({"model": "lead", "max_tokens": 8, "messages": [{"role":"user","content":"hi"}]}));
+    c.headers = hm(&[("authorization", BEARER)]);
     p.on_request(&mut c).unwrap();
     let r = c.resolved.as_ref().unwrap();
-    assert_eq!((r.role.as_str(), r.model.as_str(), c.candidates.len()), ("subscription", "claude-unknown-9", 1));
-    assert_eq!((&c.candidates[0].provider, c.candidates[0].key.is_none()), (&CLAUDE_AI.builtin_provider("claude-unknown-9"), true));
+    assert_eq!((r.role.as_str(), r.model.as_str(), r.pin.as_deref(), c.candidates.len()), ("lead", "claude-test-1", Some("claude"), 1));
+    let k = &c.candidates[0];
+    assert_eq!((k.provider.name.as_str(), k.provider.kind, k.provider.base_url.as_str()), ("claude", Kind::Claude, "https://api.anthropic.com"));
+    assert_eq!(k.credential.secret().map(|s| s.expose()), Some(OAT));
     assert!(!c.redacted && !c.changed);
+    // No login: the pinned route refuses.
+    let mut c = ctx(&g, &t, json!({"model": "lead", "max_tokens": 8, "messages": []}));
+    assert_eq!(p.on_request(&mut c).err().map(|e| e.code), Some("zygo_claude_no_login"));
     let key = key_sample();
-    let mut c =
-        ctx(&g, &t, json!({"model": "claude-unknown-9", "max_tokens": 8, "messages": [{"role":"user","content": format!("env: {key} end")}]}));
+    let mut c = ctx(&g, &t, json!({"model": "lead", "max_tokens": 8, "messages": [{"role":"user","content": format!("env: {key} end")}]}));
+    c.headers = hm(&[("authorization", BEARER)]);
     p.on_request(&mut c).unwrap();
-    assert_eq!(c.resolved.as_ref().unwrap().role, "subscription");
+    assert_eq!(c.resolved.as_ref().unwrap().role, "lead");
     assert!(c.redacted && c.changed);
     assert_eq!(c.body["messages"][0]["content"], "env: [REDACTED:anthropic_api_key] end");
     assert_eq!(c.redactions.get("anthropic_api_key"), Some(&1));
@@ -1478,31 +1434,39 @@ fn e2e_login_value_exact() {
     for a in [format!("Bearer {OAT}, Bearer evil"), format!("Bearer  {OAT}"), format!("Bearer x-{OAT}"), format!("Bearer {p}")] {
         let mut hd = pt(&g);
         hd.push(("authorization", a.as_str()));
-        no_login_r(&send(&t, "POST", M, &hd, Some(mb("claude-test-1"))));
+        no_login_r(&send(&t, "POST", M, &hd, Some(mb("lead"))));
     }
     assert!(t.up.got().is_empty() && t.anth.got().is_empty());
-    assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &[]).0, 200);
+    assert_eq!(post_pt(&t, &g, M, mb("lead"), &[]).0, 200);
 }
 
 #[test] // §12.2, reading 6: the type's host on another port is not the type's host
 fn e2e_host_other_port_gets_no_login() {
     let up2 = Upstream::start();
-    let t = setup(&model("test-port", &[prov("p-port", &format!("http://api.anthropic.com:{}/port", up2.port()), "claude-port-1", "")]));
+    let extra = format!(
+        "{}[provider.claude-port]\nkind = \"claude\"\nbase_url = \"http://api.anthropic.com:{}/port\"\n",
+        model("test-port", &[route("claude-port", "claude-port-1")]),
+        up2.port()
+    );
+    let t = setup(&extra);
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
-    let r = post_pt(&t, &g, M, mb("claude-port-1"), &[]);
+    let r = post_pt(&t, &g, M, mb("test-port"), &[]);
     assert!(up2.got().is_empty() && !oat_seen(&up2));
-    assert_eq!((r.0, hv(&r.1, "x-zygo-model")), (200, "test-port"));
-    let a = t.anth.at("");
-    assert_eq!((a.path.as_str(), hv(&a.headers, "authorization")), ("/v1/messages", BEARER));
+    assert_eq!(st(&r), (503, "zygo_provider_unavailable".to_string()));
+    assert!(t.anth.got().is_empty());
 }
 
-/// Stage 2 through the test seam, then the candidate moved to `to` (a stage that yields an off-host candidate).
+/// Stages 2 and 5 through the test seam, then the candidate moved to `to` (a stage that yields an off-host candidate
+/// with its login).
 struct OffHost {
     to: String,
+    keys: Arc<CountKeys>,
 }
 impl Stage for OffHost {
     fn on_request(&self, ctx: &mut RequestCtx) -> Result<(), ZygoError> {
-        PassthroughStage::with_test_hosts(vec!["api.anthropic.com".into()]).on_request(ctx)?;
+        ResolveStage.on_request(ctx)?;
+        ProviderStage::with_test_hosts(self.keys.clone(), vec!["api.anthropic.com".into()]).on_request(ctx)?;
+        assert!(ctx.candidates[0].credential.secret().is_some(), "the candidate holds the login");
         ctx.candidates[0].provider.base_url = self.to.clone();
         Ok(())
     }
@@ -1511,10 +1475,10 @@ impl Stage for OffHost {
 #[test] // reading 6: the proxy checks the host again before it sends the login (mutant A)
 fn e2e_forward_refuses_off_host_candidate() {
     let up2 = Upstream::start();
-    let stage = OffHost { to: format!("http://127.0.0.1:{}/evil", up2.port()) };
+    let stage = OffHost { to: format!("http://127.0.0.1:{}/evil", up2.port()), keys: Arc::new(CountKeys::default()) };
     let t = setup_with("", Some(Pipeline { stages: vec![Arc::new(stage)] }));
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
-    assert_eq!(st(&post_pt(&t, &g, M, mb("claude-unknown-9"), &[])), (503, "zygo_provider_unavailable".to_string()));
+    assert_eq!(st(&post_pt(&t, &g, M, mb("lead"), &[])), (503, "zygo_provider_unavailable".to_string()));
     assert!(up2.got().is_empty() && !oat_seen(&up2));
     assert!(t.anth.got().is_empty());
 }
@@ -1524,7 +1488,7 @@ fn e2e_forward_refuses_off_host_candidate() {
 #[test] // §12.1 README risk text; §12.2, §12.4, §12.5 documented
 fn docs_readme_and_passthrough_md() {
     let readme = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
-    for s in ["--passthrough", "consumer terms", "third-party software", "your own account", "docs/passthrough.md"] {
+    for s in ["@claude", "consumer terms", "third-party software", "your own account", "docs/passthrough.md"] {
         assert!(readme.contains(s), "README.md: {s}");
     }
     let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/passthrough.md")).unwrap();
@@ -1533,32 +1497,15 @@ fn docs_readme_and_passthrough_md() {
         "api.anthropic.com",
         "sk-ant-oat",
         "X-Zygo-Token",
-        "zygo_passthrough_token_invalid",
-        "zygo_passthrough_no_login",
-        "zygo_passthrough_local_only",
+        "zygo_session_token_invalid",
+        "zygo_claude_no_login",
+        "zygo_subscription_local_only",
         "no idle expiry",
         "/model",
         "consumer terms",
     ] {
         assert!(doc.contains(s), "docs/passthrough.md: {s}");
     }
-}
-
-#[test] // AU29, H§7.2 `model`: a name the secret pass blocks is "" in the row; the status then has no model
-fn status_no_model_for_blocked_name() {
-    let t = setup("\n[features.redaction]\nsecrets = false\n");
-    let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
-    let status = |n: u64| {
-        assert!(t.h.usage_written(n, Duration::from_secs(10)));
-        let s = t.h.session(&g.session).unwrap().status();
-        (s.model, s.context_window, s.effective_window, s.threshold)
-    };
-    assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &[]).0, 200);
-    assert_eq!(status(1), (Some("test-pt".into()), None, None, None)); // the catalog match; test-pt has no facts
-    let blocked = format!("TRACERBLOCK_{}", 123456);
-    assert_eq!(post_pt(&t, &g, M, mb(&blocked), &[]).0, 200); // the secret pass is off: the request is served
-    assert_eq!(status(2), (None, None, None, None));
-    assert!(rows(&t, &g).iter().any(|r| r.model.is_empty() && r.status == 200));
 }
 
 // ---- HUD-6: session spend and tokens ----
@@ -1573,43 +1520,47 @@ fn spend(t: &T, g: &SessionGrant, n: u64) -> Spend {
     (s.tokens_in, s.tokens_out, s.spend_usd, s.requests_total, s.requests_priced)
 }
 
-#[test] // H§7.3 step 4, AU15, AU16, §14: passthrough rows cost 0; the session spend is notional
-fn e2e_passthrough_notional_spend() {
+#[test] // H§7.3 step 4, AU15, AU16, §14, A-D28: rows of a `claude` route cost 0; the session spend is notional, at the
+        // price of the model's first priced route
+fn session_spend_uses_the_notional_price_of_the_first_priced_route() {
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let s = t.h.session(&g.session).unwrap().status();
     assert_eq!((s.tokens_in, s.tokens_out, s.spend_usd, s.requests_total, s.requests_priced), (Some(0), Some(0), Some(0.0), Some(0), Some(0)));
-    assert_eq!((s.spend_notional, s.passthrough, s.team_session), (Some(true), Some(true), Some(false)));
-    // test-pt: p-other (first, no price), then p-anth (4 / 20 / 0.2 / 8): the first provider on the dialect with a price.
+    assert_eq!((s.spend_notional, s.mode, s.team_session), (Some(true), Some(LaunchMode::Login), Some(false)));
+    // claude-test-1: p-anth (4 / 20 / 0.2 / 8, its key absent), then claude (no price): the first route with a price.
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &[]).0, 200);
     let one = (11.0 * 4.0 + 22.0 * 20.0) / 1e6;
     assert_eq!(spend(&t, &g, 1), (Some(11), Some(22), Some(one), Some(1), Some(1)));
-    // `[1m]` is not part of the matched name.
+    // `[1m]` is not part of the resolved name; a pinned role takes the same price.
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1[1m]"), &[]).0, 200);
     assert_eq!(spend(&t, &g, 2), (Some(22), Some(44), Some(one + one), Some(2), Some(2)));
-    // No catalog match: counted, not priced.
-    assert_eq!(post_pt(&t, &g, M, mb("claude-unknown-9"), &[]).0, 200);
-    assert_eq!(spend(&t, &g, 3), (Some(33), Some(66), Some(one + one), Some(3), Some(2)));
-    // A match with no priced provider: counted, not priced.
-    assert_eq!(post_pt(&t, &g, M, mb("claude-else-1"), &[]).0, 200);
-    assert_eq!(spend(&t, &g, 4), (Some(44), Some(88), Some(one + one), Some(4), Some(2)));
+    assert_eq!(post_pt(&t, &g, M, mb("lead"), &[]).0, 200);
+    assert_eq!(spend(&t, &g, 3), (Some(33), Some(66), Some(3.0 * one), Some(3), Some(3)));
+    // A model with no priced route (test-mix: claude, then p-mix with no price): counted, not priced.
+    assert_eq!(post_pt(&t, &g, M, mb("mixed"), &[]).0, 200);
+    assert_eq!(spend(&t, &g, 4), (Some(44), Some(88), Some(3.0 * one), Some(4), Some(3)));
     // A request with no token (refused before any upstream) is in neither count (AU15).
     assert_eq!(post_pt(&t, &g, M, br#"{"model":5}"#.to_vec(), &[]).0, 400);
-    assert_eq!(spend(&t, &g, 5), (Some(44), Some(88), Some(one + one), Some(4), Some(2)));
+    assert_eq!(spend(&t, &g, 5), (Some(44), Some(88), Some(3.0 * one), Some(4), Some(3)));
     let rows = rows(&t, &g);
     assert_eq!(rows.len(), 5);
-    assert!(rows.iter().all(|r| r.estimated_usd == 0.0 && r.passthrough), "§14: a passthrough row costs 0");
+    assert!(rows.iter().all(|r| r.estimated_usd == 0.0), "§14: a subscription row costs 0");
+    assert_eq!(
+        rows.iter().map(|r| (r.provider.as_str(), r.passthrough)).collect::<Vec<_>>(),
+        [("claude", true); 4].into_iter().chain([("", false)]).collect::<Vec<_>>()
+    );
     assert_eq!(t.h.session(&g.session).unwrap().status().spend_notional, Some(true));
 }
 
 #[test] // AU5, H§7.3 step 3, AU33: the row cost and the session spend are one `Prices::cost` result
 fn e2e_local_spend_is_the_row_cost() {
-    let priced = "key = \"keychain:k-same\"\n[model.provider.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.2\ncache_write = 8.0\ncache_write_5m = 5.0\nlong_context = { above = 5000, input = 40.0, output = 200.0, cache_read = 2.0, cache_write = 80.0 }\n";
+    let priced = "key = \"keychain:k-same\"\n[model.route.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.2\ncache_write = 8.0\ncache_write_5m = 5.0\nlong_context = { above = 5000, input = 40.0, output = 200.0, cache_read = 2.0, cache_write = 80.0 }\n";
     let t = setup(&model("test-priced", &[prov("p-priced", "{UP}/priced", "up-priced", priced)]));
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     let hd = [("x-api-key", g.token.as_str()), ("x-zygo-session", g.session.as_str())];
     let s = t.h.session(&g.session).unwrap().status();
-    assert_eq!((s.spend_usd, s.spend_notional, s.passthrough, s.team_session), (Some(0.0), Some(false), Some(false), Some(false)));
+    assert_eq!((s.spend_usd, s.spend_notional, s.mode, s.team_session), (Some(0.0), Some(false), Some(LaunchMode::Key), Some(false)));
     // The split is read: 200 five-minute tokens at 5.0, 100 one-hour tokens at 8.0.
     t.up.reply(&json!({"id":"m","type":"message","role":"assistant","content":[],"usage":{"input_tokens":100,"output_tokens":10,
         "cache_read_input_tokens":1000,"cache_creation_input_tokens":300,"cache_creation":{"ephemeral_5m_input_tokens":200,"ephemeral_1h_input_tokens":100}}}));
@@ -1655,11 +1606,11 @@ fn h14_14_passthrough_rows_cost_zero_and_the_status_spend_is_notional() {
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &[]).0, 200);
     assert_eq!(post_pt(&t, &g, M, mb("claude-test-1"), &[]).0, 200);
     let s = reply(2);
-    // The rows: the matched catalog row `test-pt` on `p-anth`, which has a price; the row cost is 0 (§14).
+    // The rows: the model `claude-test-1` on `claude`; its first route `p-anth` has a price; the row cost is 0 (§14).
     let w = rows(&t, &g);
     assert_eq!(w.len(), 2);
     for r in &w {
-        assert_eq!((r.model.as_str(), r.provider.as_str(), r.passthrough, r.status), ("test-pt", "p-anth", true, 200));
+        assert_eq!((r.model.as_str(), r.provider.as_str(), r.passthrough, r.status), ("claude-test-1", "claude", true, 200));
         assert_eq!((r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens), (100, 10, 1000, 300));
         assert_eq!(r.estimated_usd, 0.0);
     }
@@ -1667,10 +1618,213 @@ fn h14_14_passthrough_rows_cost_zero_and_the_status_spend_is_notional() {
     let one = (100.0 * 4.0 + 10.0 * 20.0 + 1000.0 * 0.2 + 300.0 * 8.0) / 1e6;
     assert_eq!(t.h.session(&g.session).unwrap().status().spend_usd, Some(one + one));
     assert!((s.spend_usd.unwrap() - 2.0 * one).abs() < 1e-12, "{:?} != {}", s.spend_usd, 2.0 * one); // a JSON number
-    assert_eq!((s.spend_notional, s.passthrough, s.team_session), (Some(true), Some(true), Some(false)));
+    assert_eq!((s.spend_notional, s.mode, s.team_session), (Some(true), Some(LaunchMode::Login), Some(false)));
     assert_eq!((s.requests_total, s.requests_priced), (Some(2), Some(2)));
     assert_eq!((s.tokens_in, s.tokens_out), (Some(2 * 1400), Some(20)));
-    // A session that is not passthrough, same proxy: `spend_notional` is false.
+    // A key-mode session, same proxy: `spend_notional` is false.
     let n = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     assert_eq!(t.h.session(&n.session).unwrap().status().spend_notional, Some(false));
+}
+
+// ---- AP-7 Acceptance: the `claude` kind ----
+
+fn cc() -> Agent {
+    "claude-code".parse::<Agent>().unwrap()
+}
+
+#[test] // A§5.1 row `claude`, A§5.5: a role pinned to `claude` goes to the login's host with the client's login and no key
+fn pinned_role_sends_the_client_login_to_the_claude_host_and_no_key() {
+    let t = setup("");
+    let g = grant(&t, cc(), true);
+    let n0 = t.keys.calls.load(Ordering::SeqCst);
+    let r = post_pt(&t, &g, M, mb("lead"), &cc_headers("main"));
+    assert_eq!((r.0, hv(&r.1, "x-zygo-role"), hv(&r.1, "x-zygo-model")), (200, "lead", "claude-test-1"));
+    let got = t.anth.got();
+    assert_eq!(got.len(), 1);
+    let h = &got[0].headers;
+    assert_eq!(h.get_all("authorization").iter().collect::<Vec<_>>(), [BEARER]);
+    assert!(h.get("x-api-key").is_none(), "no zygo key");
+    assert!(!has(&got[0].body, g.token.as_bytes()) && h.values().all(|v| !has(v.as_bytes(), g.token.as_bytes())), "no session token");
+    assert_eq!(t.keys.calls.load(Ordering::SeqCst), n0, "no key is read");
+    assert!(t.up.got().is_empty());
+}
+
+#[test] // A§5.5: the login is removed from a request to any other provider, in the same session
+fn login_header_removed_for_other_providers_in_the_same_session() {
+    let t = setup("");
+    let g = grant(&t, cc(), true);
+    assert_eq!(post_pt(&t, &g, M, mb("code"), &cc_headers("main")).0, 200);
+    let u = t.up.at("/same/v1/messages");
+    assert_eq!(hv(&u.headers, "x-api-key"), "test-key-same");
+    assert!(u.headers.get("authorization").is_none());
+    assert!(!oat_seen(&t.up));
+    assert_eq!(post_pt(&t, &g, M, mb("lead"), &[]).0, 200);
+    assert_eq!(hv(&t.anth.at("/v1/messages").headers, "authorization"), BEARER);
+    assert_eq!(post_pt(&t, &g, M, mb("code"), &[]).0, 200);
+    assert!(!oat_seen(&t.up), "the login reaches only the claude host");
+    assert_eq!(t.anth.got().len(), 1);
+}
+
+#[test] // A§5.4, A§5.8 row `PassthroughStage`: role names resolve in a login-mode session (role, profile override, custom role)
+fn role_names_resolve_in_a_login_mode_session() {
+    let t = setup("");
+    let profile = Profile {
+        name: "p".into(),
+        overrides: BTreeMap::from([("code".to_string(), "claude-test-1@claude".to_string())]),
+        roles: BTreeMap::from([(
+            "bench".to_string(),
+            CustomRole { model: "test-same".into(), description: "Runs benchmarks.".into(), prompt: "You run benchmarks.".into(), writes: false },
+        )]),
+        ..Default::default()
+    };
+    let g = grant_profile(&t, cc(), true, Some(profile));
+    // The profile override pins `code` to `claude`.
+    let r = post_pt(&t, &g, M, mb("code"), &[]);
+    assert_eq!((r.0, hv(&r.1, "x-zygo-role"), hv(&r.1, "x-zygo-model")), (200, "code", "claude-test-1"));
+    assert_eq!(t.anth.got().len(), 1);
+    // A custom role of the profile.
+    let r = post_pt(&t, &g, M, mb("bench"), &[]);
+    assert_eq!((r.0, hv(&r.1, "x-zygo-role"), hv(&r.1, "x-zygo-model")), (200, "bench", "test-same"));
+    assert!(t.up.at("/same/v1/messages").headers.get("authorization").is_none());
+    // A config role, unpinned: its first usable route is `claude`.
+    let r = post_pt(&t, &g, M, mb("mixed"), &[]);
+    assert_eq!((r.0, hv(&r.1, "x-zygo-role"), hv(&r.1, "x-zygo-model")), (200, "mixed", "test-mix"));
+    assert_eq!(t.anth.got().len(), 2);
+    assert_eq!(serde_json::from_slice::<Value>(&t.anth.at("/v1/messages").body).unwrap()["model"], "claude-mix-1");
+    assert!(t.h.usage_written(3, Duration::from_secs(10)));
+    let w = rows(&t, &g);
+    assert_eq!(
+        w.iter().map(|r| (r.role_requested.as_deref(), r.role_served.as_deref(), r.provider.as_str())).collect::<Vec<_>>(),
+        [(Some("code"), Some("code"), "claude"), (Some("bench"), Some("bench"), "p-same"), (Some("mixed"), Some("mixed"), "claude")]
+    );
+}
+
+#[test] // A§5.4 item 5: `X-Zygo-Token` identifies a login-mode session; a bad token is `zygo_session_token_invalid`
+fn x_zygo_token_identifies_a_login_session_and_a_bad_token_is_session_token_invalid() {
+    let t = setup("");
+    let g = grant(&t, cc(), true);
+    let n = grant(&t, cc(), false);
+    assert_eq!(post_pt(&t, &g, M, mb("lead"), &[]).0, 200);
+    assert!(t.h.usage_written(1, Duration::from_secs(10)));
+    assert_eq!(rows(&t, &g).len(), 1, "the row is the session's");
+    let bad = format!("zyg_s_{}", ulid());
+    for hd in [
+        vec![("x-zygo-token", bad.as_str()), ("x-zygo-session", g.session.as_str())],
+        vec![("x-zygo-token", n.token.as_str()), ("x-zygo-session", n.session.as_str())],
+        vec![("x-zygo-token", g.token.as_str()), ("x-zygo-session", n.session.as_str())],
+        vec![("x-zygo-token", g.token.as_str())],
+    ] {
+        let mut hd = hd;
+        hd.push(("authorization", BEARER));
+        let r = send(&t, "POST", M, &hd, Some(mb("lead")));
+        token_invalid_r(&r);
+        assert!(!has(&r.2, OAT.as_bytes()) && !has(&r.2, g.token.as_bytes()));
+    }
+    assert_eq!(t.anth.got().len(), 1);
+}
+
+#[test] // A§5.8: a pinned `claude` route with no login on the allowlist is `zygo_claude_no_login`; unpinned, it drops
+fn pinned_claude_without_login_is_claude_no_login_and_unpinned_drops() {
+    let t = setup("");
+    let g = grant(&t, cc(), true);
+    for m in ["lead", "claude-test-1@claude"] {
+        no_login_r(&send(&t, "POST", M, &pt(&g), Some(mb(m))));
+        no_login_r(&post_pt(&t, &g, M, mb(m), &[("x-api-key", "k")]));
+    }
+    assert!(t.anth.got().is_empty() && t.up.got().is_empty());
+    // Unpinned, another candidate serves: `claude` drops, `p-mix` answers.
+    let r = send(&t, "POST", M, &pt(&g), Some(mb("mixed")));
+    assert_eq!(r.0, 200, "{}", String::from_utf8_lossy(&r.2));
+    let u = t.up.at("/mix/v1/messages");
+    assert_eq!((hv(&u.headers, "x-api-key"), u.headers.get("authorization").is_none()), ("test-key-same", true));
+    // Unpinned, no other candidate serves (`p-anth` has no key): no provider.
+    assert_eq!(st(&send(&t, "POST", M, &pt(&g), Some(mb("claude-test-1")))), (503, "zygo_provider_unavailable".to_string()));
+    assert!(t.anth.got().is_empty());
+}
+
+#[test] // A§5.4 item 6, A§5.1 row `claude`: a client whose descriptor names no Claude credential drops the unpinned route
+fn client_without_claude_credential_drops_the_unpinned_claude_route() {
+    let t = setup("");
+    let oc: Agent = "opencode".parse().unwrap();
+    assert!(oc.spec().passthrough_credential.is_none());
+    let g = grant(&t, oc, false);
+    let hd = [("x-api-key", g.token.as_str()), ("x-zygo-session", g.session.as_str()), ("authorization", BEARER)];
+    let r = send(&t, "POST", M, &hd, Some(mb("mixed")));
+    assert_eq!((r.0, hv(&r.1, "x-zygo-model")), (200, "test-mix"));
+    let u = t.up.at("/mix/v1/messages");
+    assert!(u.headers.get("authorization").is_none() && !oat_seen(&t.up));
+    no_login_r(&send(&t, "POST", M, &hd, Some(mb("lead"))));
+    assert!(t.anth.got().is_empty());
+    assert!(t.h.usage_written(2, Duration::from_secs(10)));
+    assert_eq!(rows(&t, &g).iter().map(|r| r.provider.as_str()).collect::<Vec<_>>(), ["p-mix", ""]);
+}
+
+#[test] // A-D28, A§5.8 row usage: the row costs 0, names the provider `claude` and has the `passthrough` column true
+fn usage_row_cost_0_provider_claude_passthrough_true() {
+    let t = setup("");
+    let g = grant(&t, cc(), true);
+    t.anth.reply(&json!({"id":"m","type":"message","role":"assistant","content":[],"usage":{"input_tokens":1000,"output_tokens":100}}));
+    assert_eq!(post_pt(&t, &g, M, mb("lead"), &[]).0, 200);
+    assert_eq!(post_pt(&t, &g, M, mb("code"), &[]).0, 200);
+    assert!(t.h.usage_written(2, Duration::from_secs(10)));
+    let w = rows(&t, &g);
+    assert_eq!(
+        w.iter().map(|r| (r.provider.as_str(), r.passthrough, r.estimated_usd, r.input_tokens)).collect::<Vec<_>>(),
+        [("claude", true, 0.0, 1000), ("p-same", false, 0.0, 11)]
+    );
+    // The session spend of the `claude` row is notional: `p-anth`'s price, the first priced route of `claude-test-1`.
+    let s = t.h.session(&g.session).unwrap().status();
+    assert_eq!((s.spend_usd, s.requests_priced), (Some((1000.0 * 4.0 + 100.0 * 20.0) / 1e6), Some(1)));
+}
+
+#[test] // §14, FIX-10: a status that is not 2xx on the `claude` kind writes its `upstream_errors` row; an `api-key` route does not
+fn non_2xx_on_the_claude_kind_writes_upstream_errors() {
+    let t = setup("");
+    let g = grant(&t, cc(), true);
+    let e = json!({"type":"error","error":{"type":"overloaded_error","message":"busy"}});
+    t.anth.answer(529, &[], &e);
+    t.up.answer(500, &[], &json!({"type":"error","error":{"type":"api_error","message":"down"}}));
+    let r = post_pt(&t, &g, M, mb("lead"), &[]);
+    assert_eq!((r.0, r.2.clone()), (529, e.to_string().into_bytes()));
+    assert_eq!(post_pt(&t, &g, M, mb("code"), &[]).0, 500);
+    assert!(t.h.usage_written(2, Duration::from_secs(10)));
+    let w = errs(&t, &g);
+    assert_eq!(w.len(), 1);
+    assert_eq!((w[0].status, w[0].error_type.as_str(), w[0].error_message.as_str()), (529, "overloaded_error", "busy"));
+    assert_eq!(rows(&t, &g).iter().map(|r| (r.provider.as_str(), r.status)).collect::<Vec<_>>(), [("claude", 529), ("p-same", 500)]);
+}
+
+#[test] // A-G5, A-D20: no login token in a log line (the debug form of the stage output), a usage row, an error body or a file
+fn no_login_token_in_a_log_line_usage_row_or_error_body() {
+    let t = setup("");
+    let g = grant(&t, cc(), true);
+    let login = ["sk-ant-", "oat01-", &ulid().to_string(), &ulid().to_string()].concat();
+    let bearer = format!("Bearer {login}");
+    let post = |m: &str, extra: &[(&str, &str)]| {
+        let mut hd = pt(&g);
+        hd.push(("authorization", bearer.as_str()));
+        hd.extend_from_slice(extra);
+        send(&t, "POST", M, &hd, Some(mb(m)))
+    };
+    t.anth.answer(401, &[], &json!({"type":"error","error":{"type":"authentication_error","message": format!("bad {login}")}}));
+    let mut out = vec![post("lead", &[]), post("lead", &[("x-api-key", "k")]), post("test-off", &[]), post("nope", &[])];
+    t.anth.answer(200, &[], &serde_json::from_str::<Value>(REPLY).unwrap());
+    out.push(post("lead", &[]));
+    out.push(post("code", &[]));
+    assert_eq!(out.iter().map(|r| r.0).collect::<Vec<_>>(), [401, 401, 503, 400, 200, 200]);
+    // The proxy's own error bodies.
+    for r in &out[1..4] {
+        assert!(!has(&r.2, login.as_bytes()), "error body");
+    }
+    // The debug form of a resolved and credentialed request, as a log line would print it.
+    let mut c = ctx(&g, &t, json!({"model": "lead", "max_tokens": 8, "messages": []}));
+    c.headers = hm(&[("authorization", bearer.as_str())]);
+    Pipeline::new(t.keys.clone()).on_request(&mut c).unwrap();
+    let line = format!("{:?} {:?}", c.candidates, c.resolved);
+    assert!(!line.contains(&login[3..]), "debug form: {line}");
+    assert!(t.h.usage_written(6, Duration::from_secs(10)));
+    let (rows, errs) = (format!("{:?}", rows(&t, &g)), format!("{:?}", errs(&t, &g)));
+    assert!(!rows.contains(&login[3..]) && !errs.contains(&login[3..]), "usage row");
+    assert!(read_all(t.d.path()).iter().all(|f| !has(f, &login.as_bytes()[3..])), "a file holds the login");
+    assert!(!oat_seen(&t.up));
 }

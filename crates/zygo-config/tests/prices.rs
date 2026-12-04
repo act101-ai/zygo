@@ -204,11 +204,11 @@ fn checked(user: &str) -> Vec<Violation> {
 
 fn model(prices: &str) -> String {
     format!(
-        "main_role = \"lead\"\n[role.lead]\nmodel = \"m\"\n[[model]]\nid = \"m\"\n[[model.provider]]\nname = \"p\"\nbase_url = \"http://127.0.0.1:1\"\nupstream_model = \"up\"\n[model.provider.price_usd_per_mtok]\n{prices}\n"
+        "main_role = \"lead\"\n[role.lead]\nmodel = \"m\"\n[provider.p]\nbase_url = \"http://127.0.0.1:1\"\ndialects = [\"anthropic\"]\n[[model]]\nid = \"m\"\n[[model.route]]\nprovider = \"p\"\nupstream_model = \"up\"\n[model.route.price_usd_per_mtok]\n{prices}\n"
     )
 }
 
-const PRICE: &str = "model[0].provider[0].price_usd_per_mtok";
+const PRICE: &str = "model[0].route[0].price_usd_per_mtok";
 
 #[track_caller]
 fn rejected(prices: &str, key: &str, message: &str) {
@@ -286,7 +286,7 @@ fn check_reports_each_bad_price() {
 fn the_new_keys_parse_and_survive_the_layers() {
     let user = model(
         "input = 0.1\noutput = 0.5\ncache_read = 0.01\ncache_write = 0.2\ncache_write_5m = 0.125\n\
-         [model.provider.price_usd_per_mtok.long_context]\nabove = 100000\ninput = 0.5\noutput = 2.5\ncache_read = 0.05\ncache_write = 1.0\ncache_write_5m = 0.625",
+         [model.route.price_usd_per_mtok.long_context]\nabove = 100000\ninput = 0.5\noutput = 2.5\ncache_read = 0.05\ncache_write = 1.0\ncache_write_5m = 0.625",
     );
     let d = tempfile::Builder::new().prefix("zygo-hud4-").tempdir().unwrap();
     let p = d.path();
@@ -319,12 +319,12 @@ fn the_new_keys_parse_and_survive_the_layers() {
         }),
     };
     assert_eq!(got, want);
-    assert_eq!(m.source_of("model.m.provider.p.price_usd_per_mtok.long_context.above"), Layer::User);
+    assert_eq!(m.source_of("model.m.route.p.price_usd_per_mtok.long_context.above"), Layer::User);
     let shown = m.show(None, &|_| true);
     for line in [
-        "model.m.provider.p.price_usd_per_mtok.cache_write_5m = 0.125  # user",
-        "model.m.provider.p.price_usd_per_mtok.long_context.above = 100000  # user",
-        "model.m.provider.p.price_usd_per_mtok.long_context.cache_write_5m = 0.625  # user",
+        "model.m.route.p.price_usd_per_mtok.cache_write_5m = 0.125  # user",
+        "model.m.route.p.price_usd_per_mtok.long_context.above = 100000  # user",
+        "model.m.route.p.price_usd_per_mtok.long_context.cache_write_5m = 0.625  # user",
     ] {
         assert!(shown.lines().any(|l| l == line), "missing {line}\n{shown}");
     }
@@ -349,8 +349,47 @@ fn builtin_anthropic_rows_have_the_5_minute_rate() {
         assert_eq!(p.cache_write_5m, Some(rate), "{id}");
         assert_eq!(p.cache_write_5m, Some(p.input * 1.25), "{id}");
     }
-    for id in ["gpt-6.2-astra", "gpt-6.2-sol"] {
+    for id in GPT {
         assert_eq!(builtin_prices(id).cache_write_5m, None, "{id}");
+    }
+}
+
+/// The GPT rows of the built-in catalog.
+const GPT: [&str; 10] = [
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
+    "gpt-6.1-sol",
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+];
+
+/// AP-13: the `openai` route of each GPT row added from PA3 has the standard rates of its model page (2026-12-04):
+/// input, output, cached input and the 30-minute cache write (1.25x the input rate); its `codex` route has no price.
+#[test]
+fn builtin_pa3_rows_have_their_page_prices() {
+    for (id, input, output, cache_read, cache_write) in [
+        ("gpt-6.1-terra", 1.0, 5.0, 0.05, 1.25),
+        ("gpt-6.1-sol", 2.0, 10.0, 0.10, 2.50),
+        ("gpt-6-astra", 10.0, 50.0, 1.0, 12.50),
+        ("gpt-6-sol", 2.0, 10.0, 0.20, 2.50),
+        ("gpt-6-luna", 0.10, 0.50, 0.01, 0.125),
+        ("gpt-5.6-sol", 5.0, 30.0, 0.50, 6.25),
+        ("gpt-5.6-terra", 2.0, 12.0, 0.20, 2.50),
+        ("gpt-5.6-luna", 0.20, 1.20, 0.02, 0.25),
+    ] {
+        assert_eq!(builtin_prices(id), flat(input, output, cache_read, cache_write), "{id}");
+        assert!((cache_write - input * 1.25_f64).abs() < 1e-9, "{id}");
+    }
+    let d = defaults();
+    for id in GPT {
+        let row = d.catalog.get(id).unwrap();
+        assert_eq!(row.provider[1].name, "codex", "{id}");
+        assert_eq!(row.provider[1].price_usd_per_mtok, None, "{id}");
     }
 }
 

@@ -80,10 +80,14 @@ fn tree_passes_with_the_list() {
 }
 
 #[test]
-fn tree_without_the_list_fails_on_guards_only() {
+fn tree_without_the_list_fails_on_listed_files_only() {
     let v = scan(&tree(), &[]);
-    assert!(!v.is_empty(), "the tree with no exception list passes; the guard literals are not seen");
-    assert!(v.iter().all(|v| v.file == "crates/zygo-work/src/guards.rs"), "violations outside the guard:\n{}", render(&v));
+    assert!(v.iter().any(|v| v.file == "crates/zygo-work/src/guards.rs"), "the guard literals are not seen:\n{}", render(&v));
+    let list = the_list();
+    for e in &list {
+        assert!(v.iter().any(|v| v.file == e.file), "{LIST}: {} has no literal that the entry excepts", e.file);
+    }
+    assert!(v.iter().all(|v| list.iter().any(|e| e.file == v.file)), "violations outside the listed files:\n{}", render(&v));
 }
 
 #[test]

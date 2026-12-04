@@ -11,7 +11,7 @@ use zygo_core::overrides::Overrides;
 use zygo_core::Agent;
 use zygo_hooks::session_text::mechanics;
 use zygo_plugins::snapshot::Snapshot;
-use zygo_proxy::session::SessionConfig;
+use zygo_proxy::session::{LaunchMode, SessionConfig};
 use zygo_work::policy::Policy;
 use zygo_workspace::args::occurrences;
 
@@ -19,9 +19,8 @@ use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight, ResumeCtx, R
 use crate::client::saved_program;
 use crate::env::Env;
 
-const PT_MODEL: &str = "--passthrough sends model names to the vendor; use a vendor model id";
-const PT_BARE: &str = "--passthrough does not work with --bare: bare mode reads only API keys";
-const PT_MANAGED: &str = "passthrough needs your claude.ai login; a managed setting replaces it";
+const LOGIN_BARE: &str = "login mode does not work with --bare: bare mode reads only API keys";
+const LOGIN_MANAGED: &str = "login mode needs your claude.ai login; a managed setting replaces it";
 const BAD_AGENTS: &str = "--agents: not a JSON object (or, with --print, a file that holds one)";
 /// §8.5 Flags (FIX-21 round 2 F1): the user's `--settings` values are merged into zygo's file; the line when the merged settings do not set `disableAllHooks: true`.
 const MERGE_WARN: &str = "zygo: your --settings is merged into zygo's settings file; zygo's attribution keys and hooks stay in force";
@@ -83,10 +82,10 @@ fn bare_env(ctx: &LaunchCtx) -> Option<&'static str> {
     bare_rule().filter(|b| simple_mode(crate::env::child_env(&ctx.env, &ctx.cfg, this_client().spec(), &[]).0.get(b.name))).map(|b| b.name)
 }
 
-/// FIX-24 diff review round 3, finding 4: [PT_BARE] when the cause is the bare-mode variable `name`
+/// FIX-24 diff review round 3, finding 4: [LOGIN_BARE] when the cause is the bare-mode variable `name`
 /// (`CLAUDE_CODE_SIMPLE`, from the descriptor) in the agent's environment.
-fn pt_bare_env(name: &str) -> String {
-    format!("--passthrough does not work with {name}: bare mode reads only API keys")
+fn login_bare_env(name: &str) -> String {
+    format!("login mode does not work with {name}: bare mode reads only API keys")
 }
 
 pub struct ClaudeCode {
@@ -153,6 +152,14 @@ fn strip_1m(v: &str) -> &str {
     v.strip_suffix("[1m]").unwrap_or(v)
 }
 
+/// The role or model a `--model` value names (§8.5): `[1m]` off, then the model part of a pin `<model>@<provider>`
+/// (A§5.3). An alias with a pin is not an alias: Claude Code sends the value as typed.
+fn picked_name(v: &str) -> (String, bool) {
+    let r = zygo_config::pin::parse(strip_1m(v));
+    let pinned = r.provider.is_some();
+    (r.model, pinned)
+}
+
 /// The role a Claude Code model alias names (§8.5).
 fn alias_role(v: &str) -> Option<&'static str> {
     match v {
@@ -181,30 +188,30 @@ fn set_rows(ctx: &LaunchCtx) -> Vec<(String, String)> {
     if let Some(w) = &ctx.work {
         headers.push(format!("X-Zygo-Work: {}:{}", w.source, w.id));
     }
-    if ctx.passthrough {
+    let login = ctx.mode == LaunchMode::Login;
+    if login {
         headers.push(format!("X-Zygo-Token: {}", ctx.token));
     }
     let base = ("ANTHROPIC_BASE_URL", format!("{}/anthropic", ctx.proxy_url.as_str().trim_end_matches('/')));
     let hint = ("CLAUDE_CODE_GATEWAY_HINT_HEADERS", "1".to_string());
     let custom = ("ANTHROPIC_CUSTOM_HEADERS", headers.join("\n"));
-    let rows = if ctx.passthrough {
-        vec![base, hint, custom]
-    } else {
-        let fable = if c.roles.contains_key("design") { "design[1m]".into() } else { alias(c, "design") };
-        vec![
-            base,
-            ("ANTHROPIC_MODEL", c.main_role.clone()),
-            ("ANTHROPIC_DEFAULT_FABLE_MODEL", fable),
-            ("ANTHROPIC_DEFAULT_OPUS_MODEL", alias(c, "lead")),
-            ("ANTHROPIC_DEFAULT_SONNET_MODEL", alias(c, "code")),
-            ("ANTHROPIC_DEFAULT_HAIKU_MODEL", alias(c, "read")),
-            ("CLAUDE_CODE_SUBAGENT_MODEL", alias(c, "code")),
-            hint,
-            custom,
-            ("DISABLE_LOGIN_COMMAND", "1".into()),
-            ("DISABLE_LOGOUT_COMMAND", "1".into()),
-        ]
-    };
+    // A§5.4, PA5 (passed): login mode writes the role names as model names, as key mode does; `ANTHROPIC_MODEL` makes
+    // the first request of an interactive start carry the main role.
+    let fable = if c.roles.contains_key("design") { "design[1m]".into() } else { alias(c, "design") };
+    let mut rows = vec![
+        base,
+        ("ANTHROPIC_MODEL", c.main_role.clone()),
+        ("ANTHROPIC_DEFAULT_FABLE_MODEL", fable),
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", alias(c, "lead")),
+        ("ANTHROPIC_DEFAULT_SONNET_MODEL", alias(c, "code")),
+        ("ANTHROPIC_DEFAULT_HAIKU_MODEL", alias(c, "read")),
+        ("CLAUDE_CODE_SUBAGENT_MODEL", alias(c, "code")),
+        hint,
+        custom,
+    ];
+    if !login {
+        rows.extend([("DISABLE_LOGIN_COMMAND", "1".into()), ("DISABLE_LOGOUT_COMMAND", "1".into())]);
+    }
     rows.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
@@ -452,10 +459,7 @@ fn agents(ctx: &LaunchCtx, user: Map<String, Value>) -> Value {
         .chain(c.custom_roles.iter().map(|(k, r)| (k, &r.description, &r.prompt, r.writes)));
     let mut out = Map::new();
     for (role, description, prompt, writes) in roles.filter(|(k, ..)| **k != c.main_role) {
-        let mut a = json!({ "description": description, "prompt": format!("{prompt} {mech}") });
-        if !ctx.passthrough {
-            a["model"] = json!(role);
-        }
+        let mut a = json!({ "description": description, "prompt": format!("{prompt} {mech}"), "model": role });
         if !writes {
             a["disallowedTools"] = json!(NO_EDIT);
         }
@@ -535,29 +539,30 @@ impl ClaudeCode {
             "hooks": self.hooks(ctx),
             "env": env,
         });
-        if !ctx.passthrough {
-            let c = &ctx.config;
-            let rows: Vec<(&String, &String, &String)> = c
-                .roles
-                .iter()
-                .map(|(k, r)| (k, &r.model, &r.description))
-                .chain(c.custom_roles.iter().map(|(k, r)| (k, &r.model, &r.description)))
-                .collect();
-            let options: Vec<Value> = rows
-                .iter()
-                .map(|(k, model, description)| {
-                    let mut o = json!({ "model": k, "label": k, "description": description });
-                    if model.starts_with("claude-") {
-                        o["behavesAs"] = json!(model);
-                    }
-                    o
-                })
-                .collect();
+        let c = &ctx.config;
+        let rows: Vec<(&String, &String, &String)> = c
+            .roles
+            .iter()
+            .map(|(k, r)| (k, &r.model, &r.description))
+            .chain(c.custom_roles.iter().map(|(k, r)| (k, &r.model, &r.description)))
+            .collect();
+        let options: Vec<Value> = rows
+            .iter()
+            .map(|(k, model, description)| {
+                let mut o = json!({ "model": k, "label": k, "description": description });
+                let model = zygo_config::pin::parse(model).model;
+                if model.starts_with("claude-") {
+                    o["behavesAs"] = json!(model);
+                }
+                o
+            })
+            .collect();
+        if ctx.mode == LaunchMode::Key {
             s["apiKeyHelper"] = json!(format!("{z} hook token"));
-            s["model"] = json!(c.main_role);
-            s["availableModels"] = json!(rows.iter().map(|(k, ..)| k).collect::<Vec<_>>());
-            s["modelPicker"] = json!({ "options": options });
         }
+        s["model"] = json!(c.main_role);
+        s["availableModels"] = json!(rows.iter().map(|(k, ..)| k).collect::<Vec<_>>());
+        s["modelPicker"] = json!({ "options": options });
         // PS§6.6: the output style of the session, in each mode; a user `--settings` value is merged over it.
         if let Some(v) = ctx.plugins.get::<Snapshot>().and_then(|s| s.output_style.as_ref()) {
             s["outputStyle"] = json!(v);
@@ -592,12 +597,20 @@ impl AgentAdapter for ClaudeCode {
         this_client().spec().install_hint
     }
     fn picked_model(&self, args: &[String]) -> Option<String> {
+        let (m, pinned) = picked_name(&flag_values(args, "--model").pop()?);
+        Some(alias_role(&m).filter(|_| !pinned).map_or(m, str::to_string))
+    }
+    fn picked_pin(&self, args: &[String]) -> Option<String> {
         let v = flag_values(args, "--model").pop()?;
-        Some(alias_role(strip_1m(&v)).unwrap_or(strip_1m(&v)).to_string())
+        let r = zygo_config::pin::parse(strip_1m(v.trim()));
+        match r.provider {
+            Some(p) => Some(format!("{}@{p}", r.model)),
+            None => Some(alias_role(&r.model).map_or(r.model, str::to_string)),
+        }
     }
     fn picked_role(&self, args: &[String], cfg: &SessionConfig) -> Option<String> {
-        let v = flag_values(args, "--model").pop()?;
-        Some(alias_role(strip_1m(&v)).map_or_else(|| strip_1m(&v).to_string(), |r| alias(cfg, r)))
+        let (m, pinned) = picked_name(&flag_values(args, "--model").pop()?);
+        Some(alias_role(&m).filter(|_| !pinned).map_or(m, |r| alias(cfg, r)))
     }
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec> {
         let zygo = self.zygo.to_str().filter(|z| !z.is_empty()).ok_or_else(|| anyhow!("cannot find the path of the zygo binary"))?;
@@ -650,8 +663,7 @@ impl AgentAdapter for ClaudeCode {
         if let Some(name) = bare_env(ctx) {
             log.push(format!("degraded: {name}"));
         }
-        if !ctx.passthrough
-            && ctx.effective_role.is_none()
+        if ctx.effective_role.is_none()
             && let Some(v) = flag_values(&ctx.args, "--model").pop()
         {
             log.push(format!("degraded: --model {v}"));
@@ -661,41 +673,31 @@ impl AgentAdapter for ClaudeCode {
     fn preflight(&self, ctx: &LaunchCtx) -> Result<(), Preflight> {
         for (file, managed) in self.settings_files(ctx) {
             let Some(s) = read_object(&file) else { continue };
-            if let Some(key) = conflict(&s, managed || ctx.passthrough, managed) {
+            if let Some(key) = conflict(&s, managed || ctx.mode == LaunchMode::Login, managed) {
                 return Err(Preflight { file, key });
             }
         }
         Ok(())
     }
     fn refusal(&self, ctx: &LaunchCtx) -> Option<String> {
-        let Some(user) = self.user_agents(ctx) else { return Some(BAD_AGENTS.into()) };
-        if !ctx.passthrough {
+        if self.user_agents(ctx).is_none() {
+            return Some(BAD_AGENTS.into());
+        }
+        // A§5.4: the refusals of login mode; a role name is no refusal, since every session resolves roles.
+        if ctx.mode != LaunchMode::Login {
             return None;
         }
         if has_flag(&ctx.args, "--bare") {
-            return Some(PT_BARE.into());
+            return Some(LOGIN_BARE.into());
         }
         if let Some(name) = bare_env(ctx) {
-            return Some(pt_bare_env(name));
-        }
-        let c = &ctx.config;
-        let is_role = |m: &str| {
-            let m = strip_1m(m.trim());
-            ctx.cfg.config.role.contains_key(m) || c.roles.contains_key(m) || c.custom_roles.contains_key(m)
-        };
-        let fallback = flag_values(&ctx.args, "--fallback-model");
-        let mut models = flag_values(&ctx.args, "--model")
-            .into_iter()
-            .chain(fallback.iter().flat_map(|v| v.split(',').map(str::to_string)))
-            .chain(user.values().filter_map(|a| a.get("model")?.as_str().map(str::to_string)));
-        if models.any(|m| is_role(&m)) {
-            return Some(PT_MODEL.into());
+            return Some(login_bare_env(name));
         }
         let m = read_object(&self.managed_settings)?;
         let env = m.get("env").and_then(Value::as_object);
         let key =
             |k: &str| m.contains_key(k) || env.is_some_and(|e| e.keys().any(|n| if cfg!(windows) { n.eq_ignore_ascii_case(k) } else { n == k }));
-        (m.contains_key("apiKeyHelper") || key("ANTHROPIC_API_KEY") || key("ANTHROPIC_AUTH_TOKEN")).then(|| PT_MANAGED.into())
+        (m.contains_key("apiKeyHelper") || key("ANTHROPIC_API_KEY") || key("ANTHROPIC_AUTH_TOKEN")).then(|| LOGIN_MANAGED.into())
     }
     fn has_session_arg(&self, args: &[String]) -> bool {
         zygo_workspace::args::has_session_arg(this_client(), args)

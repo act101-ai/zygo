@@ -22,7 +22,7 @@ use zygo_proxy::serve::{
     MAX_CONNECTIONS,
 };
 use zygo_proxy::server::{Proxy, StartOpts, UPSTREAM_CONNECT, UPSTREAM_READ_IDLE};
-use zygo_proxy::session::{ManualClock, SessionGrant, SessionRequest, TeamAuth, SUSPEND_AFTER};
+use zygo_proxy::session::{LaunchMode, ManualClock, SessionGrant, SessionRequest, TeamAuth, SUSPEND_AFTER};
 use zygo_proxy::team::{append_token, known_plugins, new_token, PluginsReply, TeamConfigReply, Tokens};
 use zygo_proxy::tee::{UsageHold, ROWS_WAIT};
 use zygo_redact::DeadlinePolicy;
@@ -66,29 +66,32 @@ soft_context_window = 150000
 [model.facts]
 context_window = 200000
 max_output_tokens = 8192
-[[model.provider]]
-name = "p-code"
+[[model.route]]
+provider = "p-code"
+upstream_model = "up-code"
+[provider.p-code]
 base_url = "{URL}"
 dialects = ["anthropic"]
-upstream_model = "up-code"
 
 [[model]]
 id = "test-alt"
-[[model.provider]]
-name = "p-alt"
+[[model.route]]
+provider = "p-alt"
+upstream_model = "up-alt"
+[provider.p-alt]
 base_url = "{URL}"
 dialects = ["anthropic"]
-upstream_model = "up-alt"
 
 [[model]]
 id = "test-hidden"
-[[model.provider]]
-name = "p-sentinel-name"
+[[model.route]]
+provider = "p-sentinel-name"
+upstream_model = "up-sentinel-model"
+price_usd_per_mtok = { input = 1234.5, output = 1234.5, cache_read = 1234.5, cache_write = 1234.5 }
+[provider.p-sentinel-name]
 base_url = "{URL}/sentinel-path"
 dialects = ["openai"]
-upstream_model = "up-sentinel-model"
 key = "env:ZYGO_SENTINEL_KEY_NAME"
-price_usd_per_mtok = { input = 1234.5, output = 1234.5, cache_read = 1234.5, cache_write = 1234.5 }
 flags = { zdr = true, flag_sentinel = "flag-sentinel-value" }
 forward_headers = ["x-sentinel-header"]
 
@@ -639,9 +642,9 @@ fn team_get(s: &Srv, path: &str, token: &str) -> (u16, HeaderMap, Vec<u8>) {
     let b = bearer(token);
     send(s, "GET", path, &[("authorization", b.as_str())], None)
 }
-fn session_body(passthrough: bool, profile: Option<Value>) -> Vec<u8> {
-    serde_json::to_vec(&json!({"agent":"claude-code","agent_version":"2.1.328","profile":profile,"passthrough":passthrough,"repo":null,"work":null}))
-        .unwrap()
+fn session_body(login: bool, profile: Option<Value>) -> Vec<u8> {
+    let mode = if login { "login" } else { "key" };
+    serde_json::to_vec(&json!({"agent":"claude-code","agent_version":"2.1.328","profile":profile,"mode":mode,"repo":null,"work":null})).unwrap()
 }
 fn create(s: &Srv, token: &str, body: Vec<u8>) -> (u16, HeaderMap, Vec<u8>) {
     let b = bearer(token);
@@ -838,14 +841,131 @@ fn config_reply_drops_keys_the_schema_ignores() {
     s.h.shutdown();
 } // mutations: raw file values sent; free-form profile features passed whole; dialect_models sent; an empty preset dropped
 
+// ---- subscription providers are local only (auth providers design A§5.9, D2; node AP-12) ----
+
+/// A server refuses a session request in login mode (A§5.8, D2).
 #[test]
-fn create_passthrough_refused_403() {
+fn subscription_login_session_refused_403() {
     let s = setup(true, false, false);
     let r = create(&s, &s.alice, session_body(true, None));
-    assert_eq!(err(&r), (403, "zygo_passthrough_local_only".into()));
-    assert_eq!(err_msg(&r), "passthrough is local mode only");
+    assert_eq!(err(&r), (403, "zygo_subscription_local_only".into()));
+    assert_eq!(err_msg(&r), "subscription providers are local only");
     assert_eq!(create(&s, &s.alice, session_body(false, None)).0, 200);
     s.h.shutdown();
+}
+
+/// The edits of `BASE` that name a subscription provider, a route to one or a pin to one in the config file, each with
+/// the path of its `config check` error.
+fn subscription_edits() -> Vec<(&'static str, Box<dyn Fn(String) -> String>, &'static str)> {
+    let add = |extra: &'static str| -> Box<dyn Fn(String) -> String> { Box::new(move |t: String| format!("{t}\n{extra}")) };
+    let alt_route = "upstream_model = \"up-alt\"\n";
+    vec![
+        ("provider of kind claude", add("[provider.mine]\nkind = \"claude\"\n"), "provider.mine"),
+        ("provider of kind codex", add("[provider.mine]\nkind = \"codex\"\naccount = \"work\"\n"), "provider.mine"),
+        ("built-in codex entry changed", add("[provider.codex]\nkind = \"codex\"\naccount = \"work\"\n"), "provider.codex"),
+        (
+            "route to the built-in claude entry",
+            Box::new(move |t: String| {
+                t.replacen(alt_route, &format!("{alt_route}[[model.route]]\nprovider = \"claude\"\nupstream_model = \"up-alt\"\n"), 1)
+            }),
+            "model[test-alt].route[1].provider",
+        ),
+        (
+            "role pin to claude",
+            Box::new(|t: String| t.replacen("model = \"test-code\"\n", "model = \"claude-opus-5-5@claude\"\n", 1)),
+            "role.code.model",
+        ),
+        ("profile override pin to codex", add("[profile.p.overrides]\ncode = \"gpt-6.2-astra@codex\"\n"), "profile.p.overrides.code"),
+        ("profile role pin to claude", add("[profile.p.roles.mine]\nmodel = \"claude-opus-5-5@claude\"\n"), "profile.p.roles.mine.model"),
+    ]
+}
+
+/// The `config check` paths of the error "subscription providers are local only"; the index of a `model[<i>]` path
+/// is written as the model id.
+fn subscription_paths(m: &Merged) -> Vec<String> {
+    let id = |p: String| match p.strip_prefix("model[").and_then(|r| r.split_once(']')) {
+        Some((i, rest)) => format!("model[{}]{rest}", m.config.catalog.0[i.parse::<usize>().unwrap()].id),
+        None => p,
+    };
+    check(&m.config)
+        .into_iter()
+        .filter(|v| v.severity == Severity::Error && v.message == "subscription providers are local only")
+        .map(|v| id(v.path))
+        .collect()
+}
+
+#[test]
+fn subscription_in_the_config_file_refuses_start() {
+    for (what, edit, path) in subscription_edits() {
+        let d = TempDir::new().unwrap();
+        let up = Upstream::start();
+        write_base(d.path(), &up);
+        let p = cfg_path(d.path());
+        std::fs::write(&p, edit(std::fs::read_to_string(&p).unwrap())).unwrap();
+        assert_eq!(subscription_paths(&load_in(d.path())), [path], "{what}");
+        let e = serve::start(opts(d.path(), "127.0.0.1:0", None, &Lines::default(), ManualClock::new(), false, false)).err().expect(what);
+        assert!(e.downcast_ref::<ConfigInvalid>().is_some(), "{what}: {e}");
+        assert_eq!(e.to_string(), format!("config invalid ({}); run zygo config check", p.display()), "{what}");
+    }
+}
+
+#[test]
+fn subscription_in_the_config_file_reload_keeps_the_running_config() {
+    for (what, edit, _) in subscription_edits() {
+        let s = setup(false, false, false);
+        let before = s.h.config();
+        let g = grant(&s, &s.bob);
+        // The same file also removes bob: a reload that fails keeps the whole running config, tokens too.
+        {
+            let drop_bob = without_bob(&s);
+            rewrite(&s, |t| edit(drop_bob(t)));
+        }
+        assert!(s.h.reload().is_err(), "{what}");
+        assert_eq!(last_line(&s), reload_failed_line(&s), "{what}");
+        assert!(Arc::ptr_eq(&before, &s.h.config()), "{what}");
+        assert_eq!(team_get(&s, "v1/zygo/config", &s.bob).0, 200, "{what}");
+        assert_eq!(msg(&s, &g, "code").0, 200, "{what}");
+        s.h.shutdown();
+    }
+}
+
+#[test]
+fn subscription_builtin_entries_start_and_give_no_candidate() {
+    let s = setup(false, false, false);
+    let m = load_in(s.d.path());
+    assert!(["claude", "codex"].iter().all(|n| m.config.provider[*n].kind.is_subscription()), "the built-in layer holds both entries");
+    assert_eq!(subscription_paths(&m), Vec::<String>::new());
+    let served = s.h.config();
+    let c = &served.config;
+    assert!(c.provider.values().all(|d| !d.kind.is_subscription()), "{:?}", c.provider.keys().collect::<Vec<_>>());
+    for row in &c.catalog.0 {
+        assert!(row.route.iter().all(|r| r.provider != "claude" && r.provider != "codex"), "{}", row.id);
+        assert!(row.provider.iter().all(|p| !p.kind.is_subscription()), "{}", row.id);
+    }
+    assert!(c.catalog.get("claude-opus-5-5").is_some_and(|r| r.provider.iter().any(|p| p.name == "anthropic")));
+    let g = grant(&s, &s.alice);
+    for name in ["claude-opus-5-5@claude", "gpt-6.2-astra@codex", "code@claude"] {
+        assert_eq!(err(&msg(&s, &g, name)), (400, "zygo_no_provider".into()), "{name}");
+    }
+    assert!(s.up.bodies().is_empty());
+    s.h.shutdown();
+}
+
+#[test]
+fn subscription_old_passthrough_refusal_is_not_in_the_code() {
+    let old = ["zygo_passthrough", "_local_only"].concat();
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut stack: Vec<PathBuf> = std::fs::read_dir(crates).unwrap().map(|e| e.unwrap().path().join("src")).collect();
+    let mut read = 0;
+    while let Some(p) = stack.pop() {
+        if p.is_dir() {
+            stack.extend(std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            read += 1;
+            assert!(!std::fs::read_to_string(&p).unwrap().contains(&old), "{}", p.display());
+        }
+    }
+    assert!(read > 100, "{read} source files read");
 }
 
 #[test]
@@ -1194,7 +1314,7 @@ fn reload_new_sessions_see_new_catalog() {
     let s = setup(true, false, false);
     let url = s.up.url();
     rewrite(&s, |t| {
-        t + &format!("\n[[model]]\nid = \"test-new\"\n[[model.provider]]\nname = \"p-new\"\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\nupstream_model = \"up-new\"\n")
+        t + &format!("\n[[model]]\nid = \"test-new\"\n[[model.route]]\nprovider = \"p-new\"\nupstream_model = \"up-new\"\n[provider.p-new]\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\n")
     });
     s.h.reload().unwrap();
     assert!(grant(&s, &s.alice).config.models.contains(&"test-new".to_string()));
@@ -1489,14 +1609,15 @@ fn team_prices() -> Prices {
     Prices { input: 7.25, output: 11.5, cache_read: 3.75, cache_write: 13.5, ..Default::default() }
 }
 /// `BASE` with the configured rates on `test-code` (a model the built-in catalog does not have) and on a
-/// `claude-haiku-5-5` row that replaces the built-in one.
+/// `claude-haiku-5-5` row that replaces the built-in one: its route is to `anthropic` (routes merge by model and
+/// provider), and the `anthropic` entry replaces the built-in one with the fake upstream.
 fn team_priced(t: String) -> String {
     let price = "price_usd_per_mtok = { input = 7.25, output = 11.5, cache_read = 3.75, cache_write = 13.5 }\n";
     let url = t.split("base_url = \"").nth(1).unwrap().split('"').next().unwrap().to_string();
     let code = "upstream_model = \"up-code\"\n";
     assert!(t.contains(code));
     let t = t.replace(code, &format!("{code}{price}"));
-    format!("{t}\n[[model]]\nid = \"claude-haiku-5-5\"\n[model.facts]\ncontext_window = 1000000\nmax_output_tokens = 128000\n[[model.provider]]\nname = \"p-haiku\"\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\nupstream_model = \"up-haiku\"\n{price}")
+    format!("{t}\n[[model]]\nid = \"claude-haiku-5-5\"\n[model.facts]\ncontext_window = 1000000\nmax_output_tokens = 128000\n[[model.route]]\nprovider = \"anthropic\"\nupstream_model = \"up-haiku\"\n{price}[provider.anthropic]\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\n")
 }
 /// The first price of the row `id` in the built-in catalog of this binary.
 fn list_prices(id: &str) -> Option<Prices> {
@@ -1540,7 +1661,7 @@ fn h14_15_team_session_spend_at_builtin_list_prices() {
 
     // No request: 0.00, notional, a team session.
     let v = status_json(&s, &g, 0);
-    assert_eq!((v["team_session"].clone(), v["spend_notional"].clone(), v["passthrough"].clone()), (json!(true), json!(true), json!(false)));
+    assert_eq!((v["team_session"].clone(), v["spend_notional"].clone(), v["mode"].clone()), (json!(true), json!(true), json!("key")));
     assert_eq!((v["spend_usd"].as_f64(), v["requests_total"].clone(), v["requests_priced"].clone()), (Some(0.0), json!(0), json!(0)));
 
     // Request 1: a prompt below the tier, with a cache-write split. Request 2: a prompt above the tier.
@@ -1611,7 +1732,7 @@ fn h14_15_team_session_spend_at_builtin_list_prices() {
             agent: "claude-code".parse::<zygo_core::Agent>().unwrap(),
             agent_version: "2.1.328".into(),
             profile: None,
-            passthrough: false,
+            mode: LaunchMode::Key,
             repo: None,
             work: None,
             stored_values: Vec::new(),

@@ -16,7 +16,7 @@ use zygo_proxy::errors::ZygoError;
 use zygo_proxy::pipeline::{ModelRoute, RequestCtx, Stage};
 use zygo_proxy::redact_stage::{RedactLimits, RedactPass, RedactStage};
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{SessionGrant, SessionRequest};
+use zygo_proxy::session::{LaunchMode, SessionGrant, SessionRequest};
 use zygo_proxy::{Proxy, ProxyHandle};
 use zygo_redact::act_lite_store::StoredValue;
 use zygo_redact::DeadlinePolicy;
@@ -127,11 +127,12 @@ fn read_all(dir: &std::path::Path) -> Vec<Vec<u8>> {
 const BASE: &str = r#"
 [[model]]
 id = "test-same"
-[[model.provider]]
-name = "p"
+[[model.route]]
+provider = "p"
+upstream_model = "test-same"
+[provider.p]
 base_url = "{URL}"
 dialects = ["anthropic"]
-upstream_model = "test-same"
 
 [[model]]
 id = "test-none"
@@ -158,7 +159,7 @@ fn grant_with(t: &T, agent: Agent, stored: Vec<StoredValue>) -> SessionGrant {
         agent,
         agent_version: "2.1.328".into(),
         profile: None,
-        passthrough: false,
+        mode: LaunchMode::Key,
         repo: None,
         work: None,
         stored_values: stored,

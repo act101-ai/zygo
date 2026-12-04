@@ -1,6 +1,6 @@
 //! N11: proxy request path (§7.3 stages 2, 4, 5 and the proxy step; §7.4, §7.5, §7.7, §10.4, §11.4, §14).
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::SocketAddr;
@@ -22,12 +22,13 @@ use zygo_core::ids::ulid;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_proxy::forward::{outbound_headers, response_headers, upstream_url, BUSY_WAIT, INFLIGHT_FACTOR};
+use zygo_proxy::kind::Credential;
 use zygo_proxy::pipeline::Adjustment;
 use zygo_proxy::provider::{upstream_allowed, Candidate, KeyResolver};
 use zygo_proxy::redact_stage::RedactLimits;
 use zygo_proxy::resolve::resolve;
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{Clock, ManualClock, SessionGrant, SessionRequest};
+use zygo_proxy::session::{Clock, LaunchMode, ManualClock, SessionGrant, SessionRequest};
 use zygo_proxy::tee::{Tee, Usage, HOLD_MAX, USAGE_OFF_NOTE};
 use zygo_proxy::{Proxy, ProxyHandle};
 use zygo_redact::DeadlinePolicy;
@@ -340,10 +341,35 @@ fn keys() -> TestKeys {
     TestKeys(["k-code", "k-alt", "k-oai", "k-or"].iter().map(|n| (n.to_string(), Secret::new(format!("test-key-{n}-{}", ulid())))).collect())
 }
 
-/// One `[[model.provider]]` block; `more` adds lines (flags, enabled, forward_headers).
+/// One `[[model.route]]` and its `[provider.<name>]` entry; `more` adds lines to the entry (flags, enabled,
+/// forward_headers) or a route table after it (`[model.route.price_usd_per_mtok]`).
 fn prov(name: &str, url: &str, upstream: &str, key: Option<&str>, more: &str) -> String {
     let key = key.map(|k| format!("key = \"keychain:{k}\"\n")).unwrap_or_default();
-    format!("[[model.provider]]\nname = \"{name}\"\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\nupstream_model = \"{upstream}\"\n{key}{more}\n")
+    format!(
+        "[[model.route]]\nprovider = \"{name}\"\nupstream_model = \"{upstream}\"\n[provider.{name}]\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\n{key}{more}\n"
+    )
+}
+
+/// `text` without each `[provider.<name>]` entry that is the same as an earlier one: two models may route to one
+/// provider, and TOML refuses a table that is defined twice.
+fn dedupe_providers(text: &str) -> String {
+    let mut seen = BTreeSet::new();
+    let mut out = String::new();
+    let mut lines = text.lines().peekable();
+    while let Some(l) = lines.next() {
+        let mut block = format!("{l}\n");
+        if l.starts_with("[provider.") {
+            while let Some(n) = lines.next_if(|n| !n.starts_with('[')) {
+                block += n;
+                block.push('\n');
+            }
+            if !seen.insert(block.trim_end().to_string()) {
+                continue;
+            }
+        }
+        out += &block;
+    }
+    out
 }
 
 fn model(id: &str, provs: &[String]) -> String {
@@ -352,7 +378,7 @@ fn model(id: &str, provs: &[String]) -> String {
 
 /// User-layer config: role `code` → test-code; test-alt (with_alt), test-same, test-oai, test-none, test-fb.
 fn base(u: &str, with_alt: bool) -> String {
-    let prices = "[model.provider.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.2\ncache_write = 8.0\n";
+    let prices = "[model.route.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.2\ncache_write = 8.0\n";
     let mut t = String::from("[role.code]\nmodel = \"test-code\"\n\n");
     t += &model("test-code", &[prov("p-code", u, "up-code", Some("k-code"), prices)]);
     if with_alt {
@@ -426,7 +452,7 @@ fn setup_with(extra: impl FnOnce(&str, u16) -> String, tweak: impl FnOnce(&mut S
     let toml = base(&up.url(), true) + &extra(&up.url(), up.port());
     let mut o = opts(&d, c.clone(), &k);
     tweak(&mut o, &d);
-    let h = start(cfg(&d, &toml), o);
+    let h = start(cfg(&d, &dedupe_providers(&toml)), o);
     T { d, up, c, k, h }
 }
 
@@ -443,7 +469,7 @@ fn session(h: &ProxyHandle, agent: Agent, profile: Option<Profile>) -> SessionGr
         agent,
         agent_version: "2.1.328".into(),
         profile,
-        passthrough: false,
+        mode: LaunchMode::Key,
         repo: None,
         work: Some("ENG-42".into()),
         stored_values: Vec::new(),
@@ -702,7 +728,7 @@ fn headers_unit_openai_dialect() {
     assert_eq!(hv(&a, "x-api-key"), k.expose());
     assert!(a["x-api-key"].is_sensitive());
     assert!(outbound_headers(&c, &p, Dialect::Anthropic, None).get("x-api-key").is_none());
-    assert!(!format!("{:?}", Candidate { provider: p, dialect: Dialect::Anthropic, key: Some(k.clone()) }).contains(k.expose()));
+    assert!(!format!("{:?}", Candidate { provider: p, dialect: Dialect::Anthropic, credential: Credential::new(k.clone()) }).contains(k.expose()));
 }
 
 #[test]
@@ -1180,7 +1206,7 @@ fn provider_missing_key() {
 #[test]
 fn provider_zdr_openrouter() {
     let t = setup(|u, port| {
-        let zdr = "[model.provider.flags]\nzdr = true\n";
+        let zdr = "flags = { zdr = true }\n";
         model("test-or", &[prov("or", &format!("http://openrouter.ai:{port}/or"), "test-or", Some("k-or"), zdr)])
             + &model("test-or2", &[prov("or2", &format!("http://eu.openrouter.ai:{port}/or2"), "test-or2", None, zdr)])
             + &model("test-nor", &[prov("nor", &format!("http://notopenrouter.ai:{port}/nor"), "test-nor", None, zdr)])
@@ -1241,7 +1267,7 @@ fn provider_zdr_openrouter() {
 #[test]
 fn provider_require_zdr() {
     let t = setup(|u, port| {
-        let zdr = "[model.provider.flags]\nzdr = true\n";
+        let zdr = "flags = { zdr = true }\n";
         String::from("[proxy]\nrequire_zdr = true\n\n")
             + &model(
                 "test-rz",

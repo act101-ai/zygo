@@ -79,11 +79,12 @@ fn names(e: &Env) -> Vec<String> {
 const PROVIDER_CONFIG: &str = r#"
 [[model]]
 id = "test-env"
-[[model.provider]]
-name = "p-env"
+[[model.route]]
+provider = "p-env"
+upstream_model = "up-env"
+[provider.p-env]
 base_url = "https://example.invalid"
 dialects = ["anthropic"]
-upstream_model = "up-env"
 key = "env:MYPROVIDER_KEY"
 "#;
 
@@ -208,6 +209,8 @@ struct Seen {
     repo: Option<String>,
     work: Option<String>,
     view: Option<SessionView>,
+    /// `CLAUDE_CONFIG_DIR` in the launch environment that the adapter gets.
+    config_dir: Option<String>,
 }
 
 struct Stub {
@@ -269,6 +272,7 @@ impl AgentAdapter for Stub {
             repo: ctx.repo.clone(),
             work: ctx.work.as_ref().map(|w| format!("{}:{}", w.source, w.id)),
             view: SessionView::load(&ctx.session_dir).ok(),
+            config_dir: ctx.env.get("CLAUDE_CONFIG_DIR").map(|v| v.to_string_lossy().into_owned()),
         });
         let args = ["--exact", "stub_child", "--ignored", "--nocapture", "--test-threads=1"];
         Ok(ChildSpec {
@@ -917,7 +921,7 @@ fn act_lite_store_values_are_redacted_by_the_session_proxy() {
     let fx = fx();
     let (port, got) = mock_upstream();
     fx.config(&format!(
-        "[[model]]\nid = \"test-up\"\n[[model.provider]]\nname = \"mock\"\nbase_url = \"http://127.0.0.1:{port}\"\ndialects = [\"anthropic\"]\nupstream_model = \"test-up\"\n"
+        "[[model]]\nid = \"test-up\"\n[[model.route]]\nprovider = \"mock\"\nupstream_model = \"test-up\"\n[provider.mock]\nbase_url = \"http://127.0.0.1:{port}\"\ndialects = [\"anthropic\"]\n"
     ));
     store_value(&fx);
     let (code, err) = run(&stub(), opts(&fx, "request", &[]));
@@ -1899,4 +1903,125 @@ fn slverb_profile_statusline_table_does_not_change_the_view() {
     let (code, err) = run(&st, o);
     assert_eq!(code, 2, "{err}");
     assert_eq!(st.last().view.expect("view.json was written").statusline, Some(serde_json::json!({ "line2": false })));
+}
+
+// ---- AP-10: the profile field `claude_account` (auth providers design A§5.5, A-D7, A-D20, A-D31) ----
+
+/// A config with profile `w`, whose `claude_account` is `name`.
+fn account_config(fx: &Fx, name: &str) {
+    fx.config(&format!("[profile.w]\nclaude_account = \"{name}\"\n"));
+}
+
+/// The launch of profile `w` with `extra` in the environment; the preflight refusal stops it after the build.
+fn account_launch(fx: &Fx, st: &Stub, extra: &[(&str, &str)], pool_member: bool) -> (i32, String) {
+    let mut o = opts(fx, "dump", extra);
+    o.top = Some(None); // the test hook in place of the 2 s `checkout`
+    o.profile = Some("w".into());
+    o.pool_member = pool_member;
+    run(st, o)
+}
+
+fn session_count(fx: &Fx) -> usize {
+    std::fs::read_dir(&fx.paths.sessions_dir).map_or(0, |d| d.count())
+}
+
+#[test] // A§5.5 item 3: `claude_account = "work"` sets `CLAUDE_CONFIG_DIR` to `<data_dir>/auth/claude/work`
+fn claude_account_profile_sets_the_config_dir_of_the_account() {
+    let fx = fx();
+    account_config(&fx, "work");
+    let dir = fx.paths.data_dir.join("auth").join("claude").join("work");
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(fx.paths.claude_account_dir("work"), dir);
+    let st = refused(&fx);
+    let (code, err) = account_launch(&fx, &st, &[], false);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(st.last().config_dir.as_deref(), Some(dir.to_str().unwrap()), "{err}");
+}
+
+#[test] // A§5.5 item 3: without the field this rule sets no `CLAUDE_CONFIG_DIR` (Claude Code's own default)
+fn claude_account_absent_sets_no_config_dir() {
+    let fx = fx();
+    fx.config("[profile.w]\nprompt = \"P\"\n");
+    let st = refused(&fx);
+    let (code, err) = account_launch(&fx, &st, &[], false);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(st.last().config_dir, None, "{err}");
+}
+
+#[test] // `--config-dir` (which sets `CLAUDE_CONFIG_DIR` before the launcher) wins over the field
+fn claude_account_config_dir_flag_wins_over_the_field() {
+    let fx = fx();
+    account_config(&fx, "work");
+    std::fs::create_dir_all(fx.paths.claude_account_dir("work")).unwrap();
+    let flag = fx.root.join("flag-dir");
+    std::fs::create_dir_all(&flag).unwrap();
+    let st = refused(&fx);
+    let (code, err) = account_launch(&fx, &st, &[("CLAUDE_CONFIG_DIR", flag.to_str().unwrap())], false);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(st.last().config_dir.as_deref(), Some(flag.to_str().unwrap()), "{err}");
+}
+
+#[test] // A§5.5 item 4, A-D29: a pool member gets no profile and keeps its pool directory
+fn claude_account_pool_member_keeps_its_pool_dir() {
+    let fx = fx();
+    account_config(&fx, "work");
+    std::fs::create_dir_all(fx.paths.claude_account_dir("work")).unwrap();
+    let pool = fx.root.join("pool-1");
+    std::fs::create_dir_all(&pool).unwrap();
+    let st = refused(&fx);
+    let (code, err) = account_launch(&fx, &st, &[("CLAUDE_CONFIG_DIR", pool.to_str().unwrap())], true);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(st.last().config_dir.as_deref(), Some(pool.to_str().unwrap()), "{err}");
+    // The default profile does not apply to a pool member either, and its account directory is not checked.
+    fx.config("[user]\ndefault_profile = \"w\"\n[profile.w]\nclaude_account = \"gone\"\n");
+    let st = refused(&fx);
+    let mut o = opts(&fx, "dump", &[("CLAUDE_CONFIG_DIR", pool.to_str().unwrap())]);
+    o.top = Some(None);
+    o.pool_member = true;
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(st.last().config_dir.as_deref(), Some(pool.to_str().unwrap()), "{err}");
+}
+
+#[test] // an account directory that does not exist: exit 2, the add command, no session, no agent
+fn claude_account_missing_dir_exits_2_and_starts_no_session() {
+    let fx = fx();
+    account_config(&fx, "work");
+    let st = refused(&fx);
+    let (code, err) = account_launch(&fx, &st, &[], false);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("run zygo auth claude add work"), "{err}");
+    assert!(st.seen.lock().unwrap().is_empty(), "the adapter built a child: {err}");
+    assert_eq!(session_count(&fx), 0, "{err}");
+    assert!(!fx.out.join("env.json").exists());
+}
+
+#[test] // A name that is not valid is a `config check` error; the launch goes on without the profile and its account
+fn claude_account_invalid_name_is_a_config_check_error() {
+    for name in ["..", "../x", "a/b", "default", ".hidden", ""] {
+        let fx = fx();
+        account_config(&fx, name);
+        let found = zygo_config::check::check(&fx.merged().config);
+        assert!(
+            found.iter().any(|v| v.severity == zygo_config::check::Severity::Error && v.path == "profile.w.claude_account"),
+            "{name:?}: {found:?}"
+        );
+        let st = refused(&fx);
+        let (code, err) = account_launch(&fx, &st, &[], false);
+        assert_eq!(code, 2, "{err}");
+        assert!(err.contains("profile.w.claude_account"), "{name:?}: {err}");
+        assert!(err.contains("launching without the profile"), "{name:?}: {err}");
+        assert_eq!(st.last().config_dir, None, "{name:?}: {err}");
+    }
+}
+
+#[test] // the field has no effect for a client that is not Claude Code
+fn claude_account_has_no_effect_for_opencode() {
+    let fx = fx();
+    account_config(&fx, "work");
+    let st = Stub { agent: "opencode".parse::<Agent>().unwrap(), ..refused(&fx) };
+    let (code, err) = account_launch(&fx, &st, &[], false);
+    assert_eq!(code, 2, "{err}");
+    assert!(!err.contains("zygo auth claude add"), "{err}");
+    assert_eq!(st.last().config_dir, None, "{err}");
 }

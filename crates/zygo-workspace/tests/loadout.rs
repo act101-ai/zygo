@@ -34,12 +34,12 @@ fn plain(kind: PaneKind) -> PlanPane {
         profile: None,
         args: vec![],
         yolo: false,
-        passthrough: false,
         server: None,
         compact: None,
         config_dir: None,
         job: None,
         pool: false,
+        pool_member: false,
         definition: None,
     }
 }
@@ -86,12 +86,12 @@ fn unset_pane_fields_take_the_launch_defaults_and_set_fields_are_kept() {
         profile: Some("cheap".into()),
         args: vec!["--model".into(), "lead".into()],
         yolo: true,
-        passthrough: true,
         server: Some("https://zygo.example".into()),
         compact: Some("600k".into()),
         config_dir: Some("~/.claude-work".into()),
         pool: false,
         cwd: None,
+        ..LoadoutPane::default()
     };
     let w = LoadoutWindow {
         name: Some("agents".into()),
@@ -118,12 +118,12 @@ fn unset_pane_fields_take_the_launch_defaults_and_set_fields_are_kept() {
             profile: Some("cheap".into()),
             args: vec!["--model".into(), "lead".into()],
             yolo: true,
-            passthrough: true,
             server: Some("https://zygo.example".into()),
             compact: Some("600k".into()),
             config_dir: Some("~/.claude-work".into()),
             job: None,
             pool: false,
+            pool_member: false,
             definition: None,
         }
     );

@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use zygo_core::overrides::Overrides;
 
+use zygo_config::check::SUBSCRIPTION_LOCAL_ONLY;
 use zygo_config::Dialect;
 use zygo_usage::{RequestRow, Store};
 
@@ -22,7 +23,7 @@ use crate::identity::{authenticate, model_identity, team_label};
 use crate::models;
 use crate::pipeline::ModelRoute;
 use crate::server::App;
-use crate::session::{SessionRequest, SessionSettings, SessionState, WindowArg, WINDOW_MAX, WINDOW_MIN};
+use crate::session::{LaunchMode, SessionRequest, SessionSettings, SessionState, WindowArg, WINDOW_MAX, WINDOW_MIN};
 use crate::team::{PluginsReply, TeamConfigReply};
 
 /// Request body limit (§7.3).
@@ -124,7 +125,7 @@ fn label(app: &App, h: &HeaderMap) -> Result<String, ZygoError> {
 }
 
 /// `SessionRequest` fields over HTTP (§7.2).
-const SESSION_REQUEST_FIELDS: &[&str] = &["agent", "agent_version", "profile", "passthrough", "repo", "work"];
+const SESSION_REQUEST_FIELDS: &[&str] = &["agent", "agent_version", "profile", "mode", "repo", "work"];
 
 async fn create(State(app): State<Arc<App>>, req: Request) -> Reply {
     let snap = app.served();
@@ -135,9 +136,9 @@ async fn create(State(app): State<Arc<App>>, req: Request) -> Reply {
     let v: Value = serde_json::from_slice(&b).map_err(|_| bad())?;
     known_fields(&v, SESSION_REQUEST_FIELDS)?;
     let mut r: SessionRequest = serde_json::from_value(v).map_err(|_| bad())?;
-    // §20 #26: only a local proxy sees the client's login.
-    if r.passthrough {
-        return Err(ZygoError::new(StatusCode::FORBIDDEN, "zygo_passthrough_local_only", "passthrough is local mode only"));
+    // A§5.9, D2: a login is a subscription credential, and it never passes through a shared server (§12.1).
+    if r.mode == LaunchMode::Login {
+        return Err(ZygoError::new(StatusCode::FORBIDDEN, "zygo_subscription_local_only", SUBSCRIPTION_LOCAL_ONLY));
     }
     // Serve mode: the server's own plugin list (N10 review).
     r.known_plugins = snap.known_plugins.clone();
@@ -234,7 +235,7 @@ async fn clear_compact(State(app): State<Arc<App>>, id: Result<Path<String>, Pat
 async fn status(State(app): State<Arc<App>>, id: Result<Path<String>, PathRejection>, h: HeaderMap) -> Reply {
     let s = session(&app, &h, &path_id(id)?)?;
     app.sessions.accept(&s)?;
-    Ok(Json(s.status()).into_response())
+    Ok(Json(s.reply(&app.served().cfg, &*app.keys)).into_response())
 }
 
 async fn settings(State(app): State<Arc<App>>, id: Result<Path<String>, PathRejection>, req: Request) -> Reply {

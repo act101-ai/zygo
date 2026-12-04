@@ -10,7 +10,7 @@ use zygo_core::module::{Module, Toggle, ToggleKey};
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::SessionRequest;
+use zygo_proxy::session::{LaunchMode, SessionRequest};
 use zygo_proxy::team::TeamConfigReply;
 use zygo_proxy::Proxy;
 
@@ -77,7 +77,7 @@ fn togglekeys_session_takes_a_profile_key_exactly_when_the_flag_is_set() {
             agent: "claude-code".parse::<Agent>().unwrap(),
             agent_version: "2.1.328".into(),
             profile: Some(Profile { name: "p".into(), features: Some(features), ..Default::default() }),
-            passthrough: false,
+            mode: LaunchMode::Key,
             repo: None,
             work: None,
             stored_values: Vec::new(),

@@ -102,13 +102,18 @@ fn render_show(
 }
 
 /// `line` of `Merged::show` (`<key> = <value>  # <source>\n`) with `<unset>` made `<error>` when it is the line of a
-/// key reference (`model.<id>.provider.<name>.key`, `server.token`) whose value is exactly `"<ref>" <unset>` for a ref
+/// key reference (`provider.<name>.key`, `server.token`) whose value is exactly `"<ref>" <unset>` for a ref
 /// in `failed`; any other line is returned unchanged (WD-16 review F3). A repository value that holds the same text,
 /// or text that looks like a source label inside its TOML quotes, is never a key-reference line: the repository
 /// files add `profile.*` and `loadout.repository` keys only.
 fn mark_error(line: &str, failed: &BTreeMap<String, String>) -> String {
     let Some((key, rest)) = line.split_once(" = ") else { return line.to_string() };
-    let key_ref = key == "server.token" || (key.starts_with("model.") && key.contains(".provider.") && key.ends_with(".key"));
+    // `<name>` is one segment: bare (no `.`) or quoted.
+    let provider_key = key
+        .strip_prefix("provider.")
+        .and_then(|k| k.strip_suffix(".key"))
+        .is_some_and(|name| !name.contains('.') || (name.len() > 1 && name.starts_with('"') && name.ends_with('"')));
+    let key_ref = key == "server.token" || provider_key;
     if key_ref {
         for r in failed.keys() {
             let unset = zygo_core::esc(&format!("\"{r}\" <unset>"));
@@ -344,10 +349,12 @@ reasoning = "always"
 effort_levels = ["low", "high"]
 context_window = 200000
 max_output_tokens = 64000
-[[model.provider]]
-name = "acme"
-base_url = "https://acme.example.invalid"
+[[model.route]]
+provider = "acme"
 upstream_model = "u"
+
+[provider.acme]
+base_url = "https://acme.example.invalid"
 dialects = ["anthropic"]
 key = "keychain:acme"
 "#;
@@ -417,7 +424,7 @@ key = "keychain:acme"
         let a = Auto::new(None, FileStore::new(file));
         let mut err = Vec::new();
         let out = render_show(&m, Which::All, &a, &no_env, &mut err, &PaneBase { main_root: _d.path().to_path_buf(), worktrees: vec![] });
-        assert!(out.contains("\"keychain:acme\" <error>"), "{out}");
+        assert!(out.contains("provider.acme.key = \"keychain:acme\" <error>  # user\n"), "{out}");
         let err = String::from_utf8(err).unwrap();
         assert_eq!(err.lines().count(), 1, "{err}");
         assert!(err.starts_with("zygo config: ") && !err.contains(&secret), "{err}");

@@ -32,7 +32,9 @@ Requirements: Claude Code 2.1.332 or newer, or OpenCode 2.4.3 or newer (`zygo op
 
 Update check: `zygo claude`, `zygo opencode` and `zygo up` check for a new release at most once in 24 hours and ask `Update now? [y/N/s]` (`s` skips that version). The check runs only in a terminal, and never inside a zygo session or a workspace pane. It reads the release's public `VERSION` file and sends nothing else. To turn it off, set `[update] check = false` in user config or `ZYGO_NO_UPDATE_CHECK=1`.
 
-Passthrough (`zygo claude --passthrough`) runs Claude Code on your claude.ai login, in local mode only. The vendor's consumer terms restrict routing subscription credentials through third-party software; your own account carries that risk. See [docs/passthrough.md](docs/passthrough.md). Workspace members can each run on their own login from a pool of config directories: see [docs/passthrough.md](docs/passthrough.md#a-pool-of-logins-for-workspace-members).
+Claude subscription: pin a role to the `claude` provider (`[role.lead] model = "claude-opus-5-5@claude"`), and that role runs on your claude.ai login, in local mode only. Other roles keep their own providers. The vendor's consumer terms restrict routing subscription credentials through third-party software; your own account carries that risk. See [docs/passthrough.md](docs/passthrough.md).
+
+Credentials: `zygo auth <provider> add|list|status|rm` manages the credential of each provider: a stored key, or a vendor login.
 
 Build: `cargo build --release`
 
@@ -143,7 +145,7 @@ A repository can define its workspace members in `.zygo/workspace.toml` and mode
 * zygo reads these files from git objects on the default branch only. An edit in the working tree, and a commit on another branch, have no effect.
 * Nothing in them applies on a machine until you read them and approve them there, in your own shell, with `zygo workspace approve`. A new commit that changes them needs a new approval.
 * Approved files add the `repository` loadout, which `zygo up` starts when you set no `--loadout` and no `[workspace] default_loadout`, and the repository profiles.
-* A repository file cannot set a provider, a key, an endpoint, `args`, `config_dir`, `yolo`, `passthrough`, `server`, a prompt or a shell pane.
+* A repository file cannot set a provider, a key, an endpoint, `args`, `config_dir`, `yolo`, `server`, a prompt or a shell pane.
 
 The keys, the approval, how `zygo up` chooses a loadout, and what each command shows: [docs/workspace-files.md](docs/workspace-files.md).
 

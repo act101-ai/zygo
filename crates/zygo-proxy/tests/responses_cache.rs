@@ -74,8 +74,8 @@ fn chat_upstream_no_markers() {
 #[test]
 fn fallback_to_anthropic_gets_markers() {
     let second = format!(
-        "[[model.provider]]\nname = \"p-rs-a\"\nbase_url = \"{{UPSTREAM}}\"\ndialects = [\"anthropic\"]\n\
-         upstream_model = \"{UPSTREAM_MODEL}\"\nkey = \"keychain:k-rs\"\n\n{ON}"
+        "[[model.route]]\nprovider = \"p-rs-a\"\nupstream_model = \"{UPSTREAM_MODEL}\"\n\
+         [provider.p-rs-a]\nbase_url = \"{{UPSTREAM}}\"\ndialects = [\"anthropic\"]\nkey = \"keychain:k-rs\"\n\n{ON}"
     );
     let h = Harness::start(O, "claude-code".parse::<Agent>().unwrap(), &second);
     h.reply_seq(vec![(500, JSON, br#"{"error":{"type":"server_error","message":"busy"}}"#.to_vec())]);
@@ -119,8 +119,8 @@ fn prompted_schema_inside_marked_system_block() {
         "[[model]]\nid = \"gpt-none\"\n[model.facts]\nreasoning = \"always\"\n\
          effort_levels = [\"low\", \"medium\", \"high\"]\nmax_output_tokens = 32000\ncontext_window = 200000\n\
          sampling = true\nvision = true\nstructured_output = \"none\"\nforced_tool_choice = true\n\n\
-         [[model.provider]]\nname = \"p-none\"\nbase_url = \"{{UPSTREAM}}\"\ndialects = [\"anthropic\"]\n\
-         upstream_model = \"up-none\"\nkey = \"keychain:k-rs\"\n\n{ON}"
+         [[model.route]]\nprovider = \"p-none\"\nupstream_model = \"up-none\"\n\
+         [provider.p-none]\nbase_url = \"{{UPSTREAM}}\"\ndialects = [\"anthropic\"]\nkey = \"keychain:k-rs\"\n\n{ON}"
     );
     let h = Harness::start(A, "claude-code".parse::<Agent>().unwrap(), &extra);
     let schema = json!({"type":"object","properties":{"title":{"type":"string"}},"required":["title"],"additionalProperties":false});

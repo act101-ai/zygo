@@ -339,20 +339,20 @@ fn l5_a_pin_with_another_digest_stops() {
 }
 
 #[test]
-fn l6_passthrough_does_no_pinned_read_and_is_not_stopped() {
-    // R§7.4 bullet 6; R§18 item 16 (pool member)
+fn l6_a_pool_member_does_no_pinned_read_and_is_not_stopped() {
+    // R§7.4 bullet 6; R§18 item 16 (pool member); A§5.8
     let fx = fx();
     let pin = approve(&fx.app, &fx.paths.approvals_file);
     prune(&fx.app, &pin.commit);
     let rec = Arc::new(Rec::default());
     let r = run(&fx, rec.clone(), |o| {
         o.definition = Some(pin.clone());
-        o.passthrough = true;
+        o.pool_member = true;
     });
     assert_eq!(r.code, 2, "{}", r.err);
     assert!(r.seen.expect("build ran").0.is_none());
     assert!(rec.calls().is_empty(), "{:?}", rec.calls());
-    assert_eq!(count(&r.err, "zygo: profile rust does not apply in passthrough"), 1, "{}", r.err);
+    assert_eq!(count(&r.err, "zygo: profile rust does not apply to a pool member"), 1, "{}", r.err);
 }
 
 #[test]
@@ -540,7 +540,7 @@ fn l14_a_serve_grant_that_refuses_the_profile_gives_no_pin() {
             agent: "claude-code".parse::<Agent>().unwrap(),
             agent_version: String::new(),
             profile: None,
-            passthrough: false,
+            mode: zygo_proxy::session::LaunchMode::Key,
             repo: None,
             work: None,
             stored_values: Vec::new(),
@@ -728,7 +728,7 @@ fn b4_a_pool_member_with_a_gone_pin_starts_with_no_pinned_read() {
     let pool = h.root().join("pool/a");
     std::fs::create_dir_all(&pool).unwrap();
     let mut m = pinned(Some(&pin));
-    m.launch.passthrough = true;
+    m.launch.pool = true;
     m.launch.config_dir = Some(pool.display().to_string());
     m.config_dir = Some(pool.clone());
     seed_member(&h, &app, &m);
@@ -736,7 +736,7 @@ fn b4_a_pool_member_with_a_gone_pin_starts_with_no_pinned_read() {
     let (out, env) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
     let err = text(&ws_run(&h, &env).stderr);
     assert!(out.join("argv.json").exists(), "the agent did not start: {err}");
-    assert_eq!(count(&err, "zygo: profile rust does not apply in passthrough"), 1, "{err}");
+    assert_eq!(count(&err, "zygo: profile rust does not apply to a pool member"), 1, "{err}");
     assert!(view(&out)["profile"].is_null());
     let log = git_log(&h);
     assert!(!log.lines().any(|l| l.contains("ls-tree") && l.contains(&pin.commit)), "{log}");
@@ -895,7 +895,8 @@ fn e3_item_15_a_pool_member_with_a_profile() {
     );
     approve(&app, &h.paths.approvals_file);
     let headers = |k: &str| stub_env(&h, k)["ANTHROPIC_CUSTOM_HEADERS"].as_str().unwrap_or_default().to_string();
-    // No pool: no passthrough; the `rust` profile is sent.
+    // No pool: no pool launch; the `rust` profile is sent. The mode comes from the config (A§5.4): with no `anthropic`
+    // key in the pane, the first usable candidate of `lead` is the `claude` route, so the launch is in login mode.
     let o = run_in(&h, &app, &["up", "--no-attach"], &[], true);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     let (id, ws) = only_state(&h);
@@ -903,10 +904,10 @@ fn e3_item_15_a_pool_member_with_a_profile() {
     assert!(wait_starts(&h, &k, 1));
     assert_eq!((view_of(&h, &k)["profile"].clone(), view_of(&h, &k)["disabled_roles"].clone()), (json!("rust"), json!(["design"])));
     let m = state(&h, &id).members[&k].clone();
-    assert!(!m.launch.passthrough && m.launch.config_dir.is_none());
-    assert!(!headers(&k).contains("X-Zygo-Token"), "{}", headers(&k));
+    assert!(!m.launch.pool && m.launch.config_dir.is_none());
+    assert!(headers(&k).contains("X-Zygo-Token"), "{}", headers(&k));
     down(&h, &ws.name);
-    // A pool: passthrough on the pool directory; no profile.
+    // A pool: the pool directory, the roles pinned to `claude` (login mode); no profile (A§5.8).
     let pool = h.root().join("pool");
     std::fs::create_dir_all(pool.join("a")).unwrap();
     config(&h, &format!("[workspace]\npool = \"{}\"\n", pool.display()));
@@ -914,15 +915,15 @@ fn e3_item_15_a_pool_member_with_a_profile() {
     let err = text(&o.stderr);
     assert_eq!(o.status.code(), Some(0), "{err}");
     assert!(
-        err.lines().any(|l| l.starts_with("zygo: worker-1 run in passthrough on pool ")
-            && l.ends_with("; profile rust of worker-1 does not apply in passthrough")),
+        err.lines().any(|l| l.starts_with("zygo: worker-1 pinned to claude on pool ")
+            && l.ends_with("; profile rust of worker-1 does not apply to a pool member")),
         "{err}"
     );
     let (id, ws) = only_state(&h);
     let k2 = agent_key(&ws, |m| m.name.as_deref() == Some("worker-1"));
     assert!(wait_starts(&h, &k2, if k2 == k { 2 } else { 1 }));
     let m = state(&h, &id).members[&k2].clone();
-    assert!(m.launch.passthrough);
+    assert!(m.launch.pool);
     assert_eq!(m.config_dir.as_deref(), Some(pool.join("a").as_path()));
     assert!(view_of(&h, &k2)["profile"].is_null());
     assert!(headers(&k2).contains("X-Zygo-Token"), "{}", headers(&k2));
@@ -1040,7 +1041,7 @@ struct Wrapped {
 /// Seeds `m` as the member of pane KEY in `app`, then runs `zygo::cmd::member::run_wrapped` (the `ws run` path,
 /// W§8.2 steps 2-7) in process with the stub adapter. The launch options come from the saved launch of `m` by the
 /// real mapping of `ws run` and a restore (`zygo::cmd::ws::member_launch_opts`: `client::claude_code::launch_of`, then
-/// `client::claude_code::launch_opts`), so its profile, pin, passthrough and server are those of the record; its agent session
+/// `client::claude_code::launch_opts`), so its profile, pin, pool and server are those of the record; its agent session
 /// is resumed; `env` is added to the launch environment; the store of `h` takes the real AU92 start write; `Rec`
 /// records each git call of the definition read. The stub's preflight refuses after `build`, so a launch that
 /// reaches the agent exits 2 and no child starts.
@@ -1089,13 +1090,14 @@ struct Case {
     what: &'static str,
     /// `launch.profile` of the record.
     profile: Option<&'static str>,
-    passthrough: bool,
+    /// `launch.pool` of the record (A§5.8).
+    pool: bool,
     /// The user config file.
     user: &'static str,
     /// The member runs in serve mode against the team server, whose config has the preset `rust`.
     team: bool,
     /// The launch makes the pinned read (R§7.4): it asks for a profile that only the workspace files define, and it
-    /// is not in passthrough.
+    /// is not a pool member.
     pinned_read: bool,
 }
 
@@ -1103,12 +1105,12 @@ struct Case {
 fn pin_gone_stops_exactly_the_r11_members() {
     // R§11 row "A pinned commit or object is gone …" (FX-31 review F1-F6); R§7.4; R§18 item 16
     let cases = [
-        Case { what: "a repository-only profile", profile: Some("rust"), passthrough: false, user: "", team: false, pinned_read: true },
-        Case { what: "no profile", profile: None, passthrough: false, user: "", team: false, pinned_read: false },
+        Case { what: "a repository-only profile", profile: Some("rust"), pool: false, user: "", team: false, pinned_read: true },
+        Case { what: "no profile", profile: None, pool: false, user: "", team: false, pinned_read: false },
         Case {
             what: "a user default_profile of a repository profile",
             profile: None,
-            passthrough: false,
+            pool: false,
             user: "[user]\ndefault_profile = \"rust\"\n",
             team: false,
             pinned_read: true,
@@ -1116,7 +1118,7 @@ fn pin_gone_stops_exactly_the_r11_members() {
         Case {
             what: "a user profile of the name",
             profile: Some("rust"),
-            passthrough: false,
+            pool: false,
             user: "[profile.rust]\ndisabled = [\"review\"]\n",
             team: false,
             pinned_read: false,
@@ -1124,12 +1126,12 @@ fn pin_gone_stops_exactly_the_r11_members() {
         Case {
             what: "a team preset of the name",
             profile: Some("rust"),
-            passthrough: false,
+            pool: false,
             user: "[server]\ntoken = \"env:ZYGO_TEAM_TOKEN\"\n",
             team: true,
             pinned_read: false,
         },
-        Case { what: "a pool member in passthrough", profile: Some("rust"), passthrough: true, user: "", team: false, pinned_read: false },
+        Case { what: "a pool member", profile: Some("rust"), pool: true, user: "", team: false, pinned_read: false },
     ];
     for gone in [Gone::Pruned, Gone::Withdrawn] {
         let h = Harness::no_tmux();
@@ -1147,7 +1149,7 @@ fn pin_gone_stops_exactly_the_r11_members() {
             std::fs::write(&h.paths.config_file, c.user).unwrap();
             let mut m = pinned(Some(&pin));
             m.launch.profile = c.profile.map(String::from);
-            m.launch.passthrough = c.passthrough;
+            m.launch.pool = c.pool;
             let mut env = Vec::new();
             if c.team {
                 m.launch.server = Some(server.url().to_string());
@@ -1174,8 +1176,8 @@ fn pin_gone_stops_exactly_the_r11_members() {
                 assert!(r.built && r.wrote, "{what}: not built or not recorded: {}", r.err);
                 assert!(r.calls.is_empty(), "{what}: read: {:?}", r.calls);
                 assert_eq!(member_of(&h).launch.definition.as_ref(), Some(&pin), "{what}: the pin was not kept");
-                if c.passthrough {
-                    assert_eq!(count(&r.err, "zygo: profile rust does not apply in passthrough"), 1, "{what}: {}", r.err);
+                if c.pool {
+                    assert_eq!(count(&r.err, "zygo: profile rust does not apply to a pool member"), 1, "{what}: {}", r.err);
                 } else {
                     assert!(!r.err.contains("zygo: profile"), "{what}: {}", r.err);
                 }

@@ -664,6 +664,8 @@ mod enlisted {
             |o| {
                 o.args = vec!["--bare".into(), "--model".into(), "x".into()];
                 o.env.0.push((cfg_env.into(), "cfg".into()));
+                // A§5.4: an `anthropic` key keeps the launch in key mode, where `--bare` is no refusal.
+                o.env.0.push(("ANTHROPIC_API_KEY".into(), ["stub", "key"].join("-").into()));
             },
             || (store(&rig).read().unwrap().unwrap(), captured(&rig, "env.json")),
         );

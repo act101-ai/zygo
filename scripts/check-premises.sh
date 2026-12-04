@@ -23,6 +23,9 @@ SSPEC=docs/specs/2026-11-24-session-text-design.md
 SIDS="ST1 ST2 ST3 ST4"
 # Plugin sources design PS§11 (node PS-3, plan R2): PP rows; no spec-note rule.
 PIDS="PP1"
+# Auth providers design A§7 (nodes AP-1, AP-2, D4): PA rows; no spec-note rule. A PA row may also have the
+# result "facts recorded" (node AP-2: PA1 and PA2 record facts; their pass runs in node AP-17).
+AIDS="PA5 PA1 PA2 PA3"
 
 fail() { printf '%s\n' "check-premises: $*"; exit 1; }
 
@@ -299,9 +302,9 @@ sp_answered() {
   return 1
 }
 
-# Each id of IDS, WIDS, MIDS, SIDS and PIDS has exactly one row. bad: the first id that does not, a blank
+# Each id of IDS, WIDS, MIDS, SIDS, PIDS and AIDS has exactly one row. bad: the first id that does not, a blank
 # and its number of rows.
-bad=$(awk -v req="$IDS $WIDS $MIDS $SIDS $PIDS" '{ c[$0]++ }
+bad=$(awk -v req="$IDS $WIDS $MIDS $SIDS $PIDS $AIDS" '{ c[$0]++ }
   END { n = split(req, r, " "); for (i = 1; i <= n; i++) if (c[r[i]] != 1) { print r[i] " " (c[r[i]] + 0); exit } }' "$W/ids")
 [ -z "$bad" ] || fail "${bad%% *}: expected exactly one row, found ${bad#* }"
 
@@ -360,6 +363,7 @@ while IFS= read -r ln <&3; do
 
   case "$result" in
     verified|failed) ;;
+    'facts recorded') case " $AIDS " in *" $id "*) ;; *) fail "$id: result '$result' is only for a PA row" ;; esac ;;
     *) fail "$id: result '$result' is not verified or failed" ;;
   esac
 

@@ -25,7 +25,7 @@ use zygo_hooks::statusline::render::{run_time_text, spend_text, ColorMode, HudDa
 use zygo_proxy::client::{SessionClient, SessionStatus};
 use zygo_proxy::serve::{self, ServeHandle, ServeOpts};
 use zygo_proxy::server::{Proxy, StartOpts};
-use zygo_proxy::session::SessionRequest;
+use zygo_proxy::session::{LaunchMode, SessionRequest};
 use zygo_proxy::team::new_token;
 
 /// SL-3: the render with the default settings, the form that the tests of SL-2 call.
@@ -148,18 +148,19 @@ fn team_prices() -> Prices {
 }
 
 /// The server's config: the configured rates on `test-code` (a model the built-in catalog does not have) and on a
-/// `claude-haiku-5-5` row that replaces the built-in one.
+/// `claude-haiku-5-5` row that replaces the built-in one: its route is to `anthropic` (routes merge by model and
+/// provider), and the `anthropic` entry replaces the built-in one with the fake upstream.
 fn server_config(token_sha256: &str, upstream: &str) -> String {
     let price = "price_usd_per_mtok = { input = 7.25, output = 11.5, cache_read = 3.75, cache_write = 13.5 }";
     let model = |id: &str, window: u64, provider: &str, served: &str| {
         format!(
-            "[[model]]\nid = \"{id}\"\n[model.facts]\ncontext_window = {window}\nmax_output_tokens = 8192\n[[model.provider]]\nname = \"{provider}\"\nbase_url = \"{upstream}\"\ndialects = [\"anthropic\"]\nupstream_model = \"{served}\"\n{price}\n\n"
+            "[[model]]\nid = \"{id}\"\n[model.facts]\ncontext_window = {window}\nmax_output_tokens = 8192\n[[model.route]]\nprovider = \"{provider}\"\nupstream_model = \"{served}\"\n{price}\n[provider.{provider}]\nbase_url = \"{upstream}\"\ndialects = [\"anthropic\"]\n\n"
         )
     };
     format!(
         "[serve]\ntokens = [{{ label = \"alice\", sha256 = \"{token_sha256}\" }}]\n\n{}{}",
         model("test-code", 200_000, "p-code", "up-code"),
-        model("claude-haiku-5-5", 1_000_000, "p-haiku", "up-haiku"),
+        model("claude-haiku-5-5", 1_000_000, "anthropic", "up-haiku"),
     )
 }
 
@@ -329,7 +330,7 @@ fn h14_15_team_session_hud_shows_notional_spend_at_list_prices() {
 
     let d = fx.run(&tunnel);
     let s = d.status.as_ref().expect("the status of the team server");
-    assert_eq!((s.team_session, s.spend_notional, s.passthrough), (Some(true), Some(true), Some(false)));
+    assert_eq!((s.team_session, s.spend_notional, s.mode), (Some(true), Some(true), Some(LaunchMode::Key)));
     assert_eq!(d.team_host.as_deref(), Some("127.0.0.1"));
     let (plain, colored) = (text(&d), ansi(&d));
     assert!(plain.contains(&format!("{want}  ")), "{want}: {plain}");
@@ -357,7 +358,7 @@ fn h14_15_team_session_hud_shows_notional_spend_at_list_prices() {
             agent: "claude-code".parse::<Agent>().unwrap(),
             agent_version: "2.1.328".into(),
             profile: None,
-            passthrough: false,
+            mode: LaunchMode::Key,
             repo: None,
             work: None,
             stored_values: Vec::new(),

@@ -19,8 +19,8 @@ pub(crate) struct Launch {
     /// Model profile
     #[arg(long)]
     pub(crate) profile: Option<String>,
-    /// Use the passthrough credential
-    #[arg(long, hide = false)]
+    /// Removed (auth providers design A§5.8): the flag exits 2 with the pin form; kept hidden only for that line.
+    #[arg(long, hide = true)]
     pub(crate) passthrough: bool,
     /// Server URL
     #[arg(long)]
@@ -40,6 +40,9 @@ pub(crate) struct Launch {
     /// R§7.4: the saved pin of a `ws run` start; never a flag.
     #[arg(skip)]
     pub(crate) definition: Option<zygo_config::repo_def::Pin>,
+    /// R§9.5, A§5.8: the saved `pool` of a `ws run` start (`LaunchOpts::pool_member`); never a flag.
+    #[arg(skip)]
+    pub(crate) pool_member: bool,
     /// Arguments passed to the agent
     #[arg(last = true)]
     pub(crate) rest: Vec<String>,
@@ -76,7 +79,14 @@ pub(crate) fn run(l: &Launch) -> i32 {
     }
 }
 
+/// The line of the removed flag `--passthrough` (auth providers design A§5.8, A§9 item 3): exit 2, no session.
+pub(crate) const PASSTHROUGH_REMOVED: &str =
+    "zygo claude: --passthrough is removed; pin roles to the claude provider: [role.<name>] model = \"<model>@claude\" (zygo config check names each role)";
+
 pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) -> Result<LaunchOpts, String> {
+    if l.passthrough {
+        return Err(PASSTHROUGH_REMOVED.into());
+    }
     let compact = match l.compact.as_deref() {
         None => None,
         Some(v) => match parse_window(v) {
@@ -90,7 +100,7 @@ pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) 
     let mut o = LaunchOpts::new(env, cwd, paths);
     o.args = l.rest.clone();
     o.profile = l.profile.clone();
-    o.passthrough = l.passthrough;
+    o.pool_member = l.pool_member;
     o.server = l.server.clone();
     o.compact = compact;
     o.yolo = l.yolo;
@@ -102,7 +112,6 @@ pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) 
 fn saved_launch(l: &Launch) -> zygo_workspace::state::Launch {
     zygo_workspace::state::Launch {
         profile: l.profile.clone(),
-        passthrough: l.passthrough,
         server: l.server.clone(),
         compact: l.compact.clone(),
         yolo: l.yolo,
@@ -118,13 +127,14 @@ pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
     let l = &rec.launch;
     Launch {
         profile: l.profile.clone(),
-        passthrough: l.passthrough,
+        passthrough: false,
         server: l.server.clone(),
         compact: super::super::ws::effective_compact(rec),
         yolo: l.yolo,
         config_dir: if resumed { None } else { l.config_dir.clone() },
         name: None,
         definition: l.definition.clone(),
+        pool_member: l.pool,
         rest: l.args.clone(),
     }
 }
@@ -135,15 +145,13 @@ fn member_launch_opts(rec: &MemberRecord, resumed: bool, env: Env, cwd: PathBuf,
 }
 
 /// D7: the `zygo claude` flags of the resume command of `rec`, from [`launch_of`] at a resume: `--profile`,
-/// `--passthrough`, `--server`, `--compact`, `--yolo` in that order, each when set; then the saved agent arguments.
+/// `--server`, `--compact`, `--yolo` in that order, each when set; then the saved agent arguments. A pool member's
+/// pins have no flag (A§5.8): its resume command runs on the config's roles.
 fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
     let l = launch_of(rec, true);
     let mut named = Vec::new();
     if let Some(p) = l.profile {
         named.push(("profile", Some(p)));
-    }
-    if l.passthrough {
-        named.push(("passthrough", None));
     }
     if let Some(s) = l.server {
         named.push(("server", Some(s)));
@@ -189,13 +197,14 @@ mod tests {
     fn args(compact: Option<&str>) -> Launch {
         Launch {
             profile: Some("p".into()),
-            passthrough: true,
+            passthrough: false,
             server: Some("https://s.invalid".into()),
             compact: compact.map(String::from),
             yolo: true,
             config_dir: None,
             name: None,
             definition: None,
+            pool_member: true,
             rest: vec!["-p".into(), "hi".into()],
         }
     }
@@ -309,17 +318,24 @@ mod tests {
     fn launch_opts_maps_flags() {
         let o = opts(&args(Some("600k"))).unwrap();
         assert_eq!(o.profile.as_deref(), Some("p"));
-        assert!(o.passthrough);
+        assert!(o.pool_member);
         assert_eq!(o.server.as_deref(), Some("https://s.invalid"));
         assert_eq!(o.compact, Some(WindowArg::Tokens(600_000)));
         assert!(o.yolo);
         assert_eq!(o.args, ["-p", "hi"]);
         assert_eq!(opts(&args(Some("off"))).unwrap().compact, Some(WindowArg::Off));
         assert_eq!(opts(&args(None)).unwrap().compact, None);
-        let off = Launch { passthrough: false, yolo: false, ..args(None) };
+        let off = Launch { pool_member: false, yolo: false, ..args(None) };
         let o = opts(&off).unwrap();
-        assert!(!o.passthrough);
+        assert!(!o.pool_member);
         assert!(!o.yolo);
+    }
+
+    #[test] // A§5.8, A§9 item 3: `--passthrough` is refused with the pin form, before any launch option is made
+    fn passthrough_is_refused_with_the_pin_form() {
+        let e = opts(&Launch { passthrough: true, ..args(None) }).err().unwrap();
+        assert_eq!(e, PASSTHROUGH_REMOVED);
+        assert!(e.contains("pin roles to the claude provider"), "{e}");
     }
 
     #[test]
@@ -327,7 +343,7 @@ mod tests {
         let l = Launch { compact: Some("600k".into()), config_dir: Some("~/cc".into()), ..args(None) };
         let s = saved_launch(&l);
         assert_eq!(s.kind, "claude-code".parse::<zygo_core::Agent>().unwrap());
-        assert_eq!((s.profile.as_deref(), s.passthrough, s.server.as_deref()), (Some("p"), true, Some("https://s.invalid")));
+        assert_eq!((s.profile.as_deref(), s.pool, s.server.as_deref()), (Some("p"), false, Some("https://s.invalid")));
         assert_eq!((s.compact.as_deref(), s.yolo, s.config_dir.as_deref()), (Some("600k"), true, Some("~/cc")));
         assert_eq!(s.args, ["-p", "hi"]);
     }

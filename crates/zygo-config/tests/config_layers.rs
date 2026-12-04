@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use zygo_config::check::PASSTHROUGH_REMOVED;
 use zygo_config::*;
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
@@ -76,16 +77,21 @@ fn git(dir: &Path, args: &[&str]) {
 
 fn model(id: &str) -> String {
     format!(
-        "[[model]]\nid = \"{id}\"\n[model.facts]\nreasoning = \"always\"\neffort_levels = [\"low\",\"high\"]\ncontext_window = 200000\nmax_output_tokens = 64000\n[[model.provider]]\nname = \"p\"\nbase_url = \"https://p.example.invalid\"\nupstream_model = \"u\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_N3_TEST_KEY\"\n"
+        "[[model]]\nid = \"{id}\"\n[model.facts]\nreasoning = \"always\"\neffort_levels = [\"low\",\"high\"]\ncontext_window = 200000\nmax_output_tokens = 64000\n[[model.route]]\nprovider = \"p\"\nupstream_model = \"u\"\n"
     )
 }
 
+/// The provider entry `p` that [`model`] routes to.
+const P: &str = "[provider.p]\nbase_url = \"https://p.example.invalid\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_N3_TEST_KEY\"\n";
+
 fn base() -> String {
-    model("a") + "[role.lead]\nmodel = \"a\"\ndescription = \"d\"\nprompt = \"p\"\n"
+    P.to_string() + &model("a") + "[role.lead]\nmodel = \"a\"\ndescription = \"d\"\nprompt = \"p\"\n"
 }
 
 fn cfg(text: &str) -> Config {
-    toml::from_str::<Config>(text).unwrap()
+    let mut c = toml::from_str::<Config>(text).unwrap();
+    c.join_routes();
+    c
 }
 
 // ---- step 1: schema ----
@@ -120,7 +126,7 @@ fn defaults_match_spec() {
 
 #[test]
 fn defaults_when_keys_omitted() {
-    assert!(cfg(&model("a")).catalog.0[0].provider[0].enabled);
+    assert!(cfg(&(P.to_string() + &model("a"))).catalog.0[0].provider[0].enabled);
     let c = cfg("[profile.x.roles.r]\nmodel = \"a\"\ndescription = \"d\"\nprompt = \"p\"");
     assert!(c.profile["x"].roles["r"].writes);
     let c = cfg("[[redaction.pattern]]\nid = \"t\"\npattern = \"x\"\ndescription = \"d\"");
@@ -167,19 +173,21 @@ soft_context_window = 400000
   forced_tool_choice = false
   verified_on = 2026-11-18
   source = "https://example.invalid/facts"
-  [[model.provider]]
-  name = "anthropic"
-  base_url = "https://api.anthropic.com"
-  dialects = ["anthropic"]
+  [[model.route]]
+  provider = "anthropic"
   upstream_model = "claude-opus-5-5"
-  key = "env:ANTHROPIC_API_KEY"
-  enabled = true
-  [model.provider.price_usd_per_mtok]
+  [model.route.price_usd_per_mtok]
   input = 4.0
   output = 20.0
   cache_read = 0.20
   cache_write = 8.0
-  [model.provider.flags]
+[provider.anthropic]
+kind = "api-key"
+base_url = "https://api.anthropic.com"
+dialects = ["anthropic"]
+key = "env:ANTHROPIC_API_KEY"
+enabled = true
+  [provider.anthropic.flags]
   zdr = false
 "#;
 
@@ -280,21 +288,24 @@ fn keyref_forms() {
 #[test]
 fn catalog_view_dialects() {
     let c = cfg(r#"
+[provider.o]
+dialects = ["openai"]
+[provider.n]
+dialects = ["anthropic"]
+enabled = false
+[provider.n2]
+dialects = ["openai"]
+enabled = false
 [[model]]
 id = "a"
-  [[model.provider]]
-  name = "o"
-  dialects = ["openai"]
-  [[model.provider]]
-  name = "n"
-  dialects = ["anthropic"]
-  enabled = false
+  [[model.route]]
+  provider = "o"
+  [[model.route]]
+  provider = "n"
 [[model]]
 id = "b"
-  [[model.provider]]
-  name = "n"
-  dialects = ["openai"]
-  enabled = false
+  [[model.route]]
+  provider = "n2"
 [[model]]
 id = "c"
 dialects = ["anthropic"]
@@ -465,7 +476,7 @@ fn turn_cap_lower_non_zero() {
 fn dotted_id_source_key() {
     let m = loaded(&model("gpt-4.1"));
     assert_eq!(m.source_of("model.\"gpt-4.1\""), Layer::User);
-    assert_eq!(m.source_of("model.\"gpt-4.1\".provider"), Layer::User);
+    assert_eq!(m.source_of("model.\"gpt-4.1\".route.p"), Layer::User);
     assert_eq!(m.source_of("model.gpt-4.1"), Layer::Builtin);
 }
 
@@ -634,9 +645,9 @@ fn check_base_is_clean() {
 }
 
 #[test]
-fn check_needs_provider() {
-    err("[[model]]\nid = \"b\"", "model[0]: has no provider");
-    err("[[model]]\nid = \"c\"\ndialects = [\"anthropic\"]", "model[0]: has no provider");
+fn check_needs_route() {
+    err("[[model]]\nid = \"b\"", "model[0]: has no route");
+    err("[[model]]\nid = \"c\"\ndialects = [\"anthropic\"]", "model[0]: has no route");
     let team = "[[model]]\nid = \"c\"\ndialects = [\"anthropic\"]\n[role.lead]\nmodel = \"c\"\ndescription = \"d\"\nprompt = \"p\"";
     assert_eq!(check(&load_with_builtin(&ctx(None, None, Some(team)), toml::Table::new()).unwrap().config), vec![]);
 }
@@ -644,9 +655,9 @@ fn check_needs_provider() {
 #[test]
 fn check_empty_fields() {
     err(&(base() + &model("")), "model[1]: id must not be empty");
-    err(&with("name = \"p\"", "name = \"\""), "model[0].provider[0]: name must not be empty");
-    err(&with("base_url = \"https://p.example.invalid\"", "base_url = \"\""), "model[0].provider[0].base_url: must not be empty");
-    err(&with("upstream_model = \"u\"", "upstream_model = \"\""), "model[0].provider[0].upstream_model: must not be empty");
+    err(&with("provider = \"p\"", "provider = \"\""), "model[0].route[0].provider: must not be empty");
+    err(&with("base_url = \"https://p.example.invalid\"", "base_url = \"\""), "provider.p.base_url: must be set for kind \"api-key\"");
+    err(&with("upstream_model = \"u\"", "upstream_model = \"\""), "model[0].route[0].upstream_model: must not be empty");
 }
 
 #[test]
@@ -654,8 +665,8 @@ fn check_soft_window() {
     let soft = |n: u64| with("id = \"a\"\n", &format!("id = \"a\"\nsoft_context_window = {n}\n"));
     err(&soft(0), "model[0].soft_context_window: must be > 0");
     err(&soft(300000), "model[0].soft_context_window: exceeds facts.context_window");
-    let no_facts = "[[model]]\nid = \"a\"\nsoft_context_window = 1000\n[[model.provider]]\nname = \"p\"\nbase_url = \"https://p.example.invalid\"\nupstream_model = \"u\"\n";
-    err(no_facts, "model[0].soft_context_window: needs [model.facts]");
+    let no_facts = P.to_string() + "[[model]]\nid = \"a\"\nsoft_context_window = 1000\n[[model.route]]\nprovider = \"p\"\nupstream_model = \"u\"\n";
+    err(&no_facts, "model[0].soft_context_window: needs [model.facts]");
     none(&soft(200000));
 }
 
@@ -695,8 +706,8 @@ fn check_schema_rules() {
 
 #[test]
 fn check_unknown_flag_is_warning() {
-    let v = one(&(base() + "[model.provider.flags]\nzdr = true\nfast = true\n"));
-    assert_eq!((v.severity, v.to_string()), (Severity::Warning, "model[0].provider[0].flags.fast: unknown flag".into()));
+    let v = one(&(base() + "[provider.p.flags]\nzdr = true\nfast = true\n"));
+    assert_eq!((v.severity, v.to_string()), (Severity::Warning, "provider.p.flags.fast: unknown flag".into()));
 }
 
 #[test]
@@ -813,12 +824,12 @@ fn show_user_layer_exact() {
 
 #[test]
 fn show_all_and_keys() {
-    let m = loaded(&model("gpt-4.1"));
+    let m = loaded(&(P.to_string() + &model("gpt-4.1")));
     let all = m.show(None, &|_| true);
     assert!(all.contains("results.head_lines = 60  # builtin\n"), "{all}");
-    assert!(all.contains("model.\"gpt-4.1\".provider.p.key = \"env:ZYGO_N3_TEST_KEY\" <set>  # user\n"), "{all}");
+    assert!(all.contains("provider.p.key = \"env:ZYGO_N3_TEST_KEY\" <set>  # user\n"), "{all}");
     let unset = m.show(None, &|_| false);
-    assert!(unset.contains("model.\"gpt-4.1\".provider.p.key = \"env:ZYGO_N3_TEST_KEY\" <unset>  # user\n"), "{unset}");
+    assert!(unset.contains("provider.p.key = \"env:ZYGO_N3_TEST_KEY\" <unset>  # user\n"), "{unset}");
 }
 
 #[test]
@@ -869,9 +880,9 @@ fn dup_err(c: &LoadContext) -> String {
 
 #[test]
 fn duplicates_refused_every_keyed_array() {
-    let provider = "[[model.provider]]\nname = \"p\"\nbase_url = \"https://p.example.invalid\"\nupstream_model = \"u\"\n";
+    let route = "[[model.route]]\nprovider = \"p\"\nupstream_model = \"u\"\n";
     let cases = [
-        (model("a") + provider, "model[0].provider[0] and model[0].provider[1] have the same name"),
+        (model("a") + route, "model[0].route[0] and model[0].route[1] have the same provider"),
         ("[[redaction.pattern]]\nid = \"t\"\npattern = \"a\"\n".repeat(2), "redaction.pattern[0] and redaction.pattern[1] have the same id"),
         ("[[marketplace]]\nname = \"m\"\n".repeat(2), "marketplace[0] and marketplace[1] have the same name"),
         ("[[serve.tokens]]\nlabel = \"alice\"\nsha256 = \"00\"\n".repeat(2), "serve.tokens[0] and serve.tokens[1] have the same label"),
@@ -986,8 +997,8 @@ fn provider_key_optional() {
     assert_eq!(m.config.catalog.0[0].provider[0].key, None);
     assert!(check(&m.config).is_empty());
     assert!(!m.show(None, &|_| true).contains(".key"));
-    err(&with("env:ZYGO_N3_TEST_KEY", "env:"), "model[0].provider[0].key: name must not be empty");
-    err(&with("env:ZYGO_N3_TEST_KEY", "keychain:"), "model[0].provider[0].key: name must not be empty");
+    err(&with("env:ZYGO_N3_TEST_KEY", "env:"), "provider.p.key: name must not be empty");
+    err(&with("env:ZYGO_N3_TEST_KEY", "keychain:"), "provider.p.key: name must not be empty");
     err(&(base() + "[server]\ntoken = \"env:\"\n"), "server.token: name must not be empty");
 }
 
@@ -1163,11 +1174,11 @@ fn keyed_ids_are_not_echoed() {
     let c = ctx(Some(&(row.clone() + &row)), None, None);
     let e = dup_err(&c);
     assert_eq!(e, format!("user config {}: model[0] and model[1] have the same id", c.paths.config_file.display()));
-    // config check: the provider path names the model by index
-    let text = row.replace("base_url = \"https://p.example.invalid\"", "base_url = \"\"")
-        + "[role.lead]\nmodel = \"x\"\ndescription = \"d\"\nprompt = \"p\"\n";
+    // config check: the route path names the model by index
+    let text =
+        row.replace("upstream_model = \"u\"", "upstream_model = \"\"") + P + "[role.lead]\nmodel = \"x\"\ndescription = \"d\"\nprompt = \"p\"\n";
     let found: Vec<String> = check(&loaded(&text).config).iter().map(ToString::to_string).collect();
-    assert_eq!(found, ["model[0].provider[0].base_url: must not be empty", "role.lead.model: unknown model"]);
+    assert_eq!(found, ["model[0].route[0].upstream_model: must not be empty", "role.lead.model: unknown model"]);
     // a pattern id: load and check name the pattern by index
     let pat = format!("[[redaction.pattern]]\nid = \"{v}\"\npattern = \"(\"\ndescription = \"d\"\n");
     let (e, path) = user_err(&pat, &v);
@@ -1208,11 +1219,8 @@ fn type_error_noun_is_the_node_kind() {
     let (e, path) = user_err(&format!("[server]\ntoken = {n}.5\n"), &n.to_string());
     assert_eq!(e, format!("user config {path}: server.token at line 2: expected a string, found a float"));
     let v = secret();
-    let (e, path) = user_err(&format!("[[model]]\nid = \"a\"\n[[model.provider]]\nname = \"p\"\nkey = \"{v}\"\n"), &v);
-    assert_eq!(
-        e,
-        format!("user config {path}: model[0].provider[0].key at line 5: expected env:<NAME> or keychain:<name>, found a string that is not valid")
-    );
+    let (e, path) = user_err(&format!("[[model]]\nid = \"a\"\n[provider.p]\nbase_url = \"u\"\nkey = \"{v}\"\n"), &v);
+    assert_eq!(e, format!("user config {path}: provider.p.key at line 5: expected env:<NAME> or keychain:<name>, found a string that is not valid"));
 }
 
 // ---- N55: output drops marketplace source userinfo ----
@@ -1796,7 +1804,6 @@ kind = "claude-code"
 profile = "cheap"
 args = ["--model", "lead"]
 yolo = false
-passthrough = false
 server = "https://zygo.example"
 compact = "600k"
 config_dir = "~/.claude-work"
@@ -1824,7 +1831,7 @@ fn workspace_and_loadout_defaults() {
             profile: None,
             args: vec![],
             yolo: false,
-            passthrough: false,
+            old_passthrough: None,
             server: None,
             compact: None,
             config_dir: None,
@@ -1853,7 +1860,7 @@ fn loadout_parses_as_w11_writes_it() {
         profile: Some("cheap".into()),
         args: vec!["--model".into(), "lead".into()],
         yolo: false,
-        passthrough: false,
+        old_passthrough: None,
         server: Some("https://zygo.example".into()),
         compact: Some("600k".into()),
         config_dir: Some("~/.claude-work".into()),
@@ -1924,12 +1931,15 @@ const BAD_KIND: &str = "must be \"claude-code\", \"opencode\" or \"shell\"";
 
 #[test]
 fn check_loadout_structure() {
-    none(&(base() + LO + "kind = \"claude-code\"\npassthrough = true\nconfig_dir = \"~/.claude-work\"\n"));
-    none(&(base() + LO + "kind = \"opencode\"\npassthrough = false\n"));
+    none(&(base() + LO + "kind = \"claude-code\"\nconfig_dir = \"~/.claude-work\"\n"));
     none(&(base() + LO + "kind = \"shell\"\ncwd = \"branch:x\"\n"));
     err(&(base() + LO + "kind = \"vim\"\n"), &format!("loadout.pair.window[0].pane[0].kind: {BAD_KIND}"));
     err(&(base() + LO + "yolo = true\n"), &format!("loadout.pair.window[0].pane[0].kind: {BAD_KIND}"));
-    err(&(base() + LO + "kind = \"opencode\"\npassthrough = true\n"), "loadout.pair.window[0].pane[0].passthrough: only with kind = \"claude-code\"");
+    // A§5.8, D5: the removed key `passthrough` is an error with the pin form, whatever its value and kind.
+    let removed = format!("loadout.pair.window[0].pane[0].passthrough: {PASSTHROUGH_REMOVED}");
+    for pane in ["kind = \"claude-code\"\npassthrough = true\n", "kind = \"opencode\"\npassthrough = false\n"] {
+        err(&(base() + LO + pane), &removed);
+    }
     err(&(base() + LO + "kind = \"shell\"\nconfig_dir = \"x\"\n"), "loadout.pair.window[0].pane[0].config_dir: only with kind = \"claude-code\"");
     err(&(base() + "[loadout.pair]\n[[loadout.pair.window]]\nname = \"w\"\n"), "loadout.pair.window[0]: must have at least one pane");
     err(&(base() + "[loadout.pair]\n"), "loadout.pair: must have at least one window");
@@ -1976,6 +1986,7 @@ fn check_loadout_missing_profile_is_a_warning() {
 
 #[test]
 fn w18_63_config_check_reports_kind_and_passthrough() {
+    // A§5.8, D5: the `passthrough` of pane[1] is now the removed key, reported with the pin form.
     // W§18 #63; pane[2]'s `--settings` is not reported (W§11, AU59)
     let panes = "kind = \"vim\"\n[[loadout.pair.window.pane]]\nkind = \"opencode\"\npassthrough = true\n[[loadout.pair.window.pane]]\nkind = \"claude-code\"\nargs = [\"--settings\", \"x\"]\n";
     let found: Vec<String> = check(&loaded(&(base() + LO + panes)).config).iter().map(|v| format!("{:?} {v}", v.severity)).collect();
@@ -1983,7 +1994,7 @@ fn w18_63_config_check_reports_kind_and_passthrough() {
         found,
         [
             format!("Error loadout.pair.window[0].pane[0].kind: {BAD_KIND}"),
-            "Error loadout.pair.window[0].pane[1].passthrough: only with kind = \"claude-code\"".to_string(),
+            format!("Error loadout.pair.window[0].pane[1].passthrough: {PASSTHROUGH_REMOVED}"),
         ]
     );
 }

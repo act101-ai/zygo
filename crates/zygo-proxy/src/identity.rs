@@ -2,11 +2,10 @@
 
 use std::sync::Arc;
 
-use http::HeaderMap;
+use http::{HeaderMap, StatusCode};
 
 use crate::errors::ZygoError;
-use crate::passthrough::{self, CredentialType};
-use crate::session::{SessionState, Sessions, TeamAuth};
+use crate::session::{LaunchMode, SessionState, Sessions, TeamAuth};
 
 fn header<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
     h.get(name).and_then(|v| v.to_str().ok()).filter(|v| !v.is_empty())
@@ -32,22 +31,23 @@ pub(crate) fn authenticate(h: &HeaderMap, sessions: &Sessions) -> Result<Arc<Ses
     sessions.by_token(id, token)
 }
 
-/// Stage 1 on the `/anthropic/*` routes (§12.4): with `x-zygo-token` present (even empty or not UTF-8), that token and
-/// `x-zygo-session` name a live passthrough session, else `zygo_passthrough_token_invalid`; without it, `authenticate`.
-/// A passthrough session then needs the client's login on its type's allowlist, else `zygo_passthrough_no_login`.
+/// A present `X-Zygo-Token` that names no live login-mode session (A§5.4, A§5.8).
+pub fn session_token_invalid() -> ZygoError {
+    ZygoError::new(StatusCode::UNAUTHORIZED, "zygo_session_token_invalid", "invalid session token; relaunch zygo claude")
+}
+
+/// Stage 1 on the `/anthropic/*` routes (A§5.4 item 5): with `x-zygo-token` present (even empty or not UTF-8), that
+/// token and `x-zygo-session` name a live login-mode session, else `zygo_session_token_invalid`; without it,
+/// `authenticate`. The client's login is not checked here: the `claude` kind reads it at stage 5.
 pub(crate) fn model_identity(h: &HeaderMap, sessions: &Sessions) -> Result<Arc<SessionState>, ZygoError> {
-    let s = match h.get("x-zygo-token") {
+    match h.get("x-zygo-token") {
         Some(t) => {
-            let t = t.to_str().ok().filter(|t| !t.is_empty()).ok_or_else(passthrough::token_invalid)?;
-            let id = header(h, "x-zygo-session").ok_or_else(passthrough::token_invalid)?;
-            sessions.by_token(id, t).ok().filter(|s| s.passthrough).ok_or_else(passthrough::token_invalid)?
+            let t = t.to_str().ok().filter(|t| !t.is_empty()).ok_or_else(session_token_invalid)?;
+            let id = header(h, "x-zygo-session").ok_or_else(session_token_invalid)?;
+            sessions.by_token(id, t).ok().filter(|s| s.mode == LaunchMode::Login).ok_or_else(session_token_invalid)
         }
-        None => authenticate(h, sessions)?,
-    };
-    if s.passthrough && !CredentialType::for_agent(s.agent).is_some_and(|t| t.accepts(h)) {
-        return Err(passthrough::no_login());
+        None => authenticate(h, sessions),
     }
-    Ok(s)
 }
 
 /// Team routes: `authorization: Bearer <t>` → `team.label_for(t)`; no TeamAuth, no bearer or no label → token_invalid.

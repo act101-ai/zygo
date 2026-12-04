@@ -248,7 +248,7 @@ fn ctx(fx: &Fx, f: impl FnOnce(&mut LaunchCtx)) -> LaunchCtx {
         work: None,
         plugins: PluginValue::none(),
         args: vec![],
-        passthrough: false,
+        mode: zygo_proxy::session::LaunchMode::Key,
         yolo: false,
         compact: None,
         cwd: fx.root.join("work"),
@@ -4148,4 +4148,116 @@ fn oc2_folder_plugins_and_skills_are_named_by_absolute_path() {
     let (_, cfg) = built(&c);
     assert_eq!(cfg["plugins"], json!([oc_path(&c, "plugins/zygo")]));
     assert!(cfg["skills"].as_array().unwrap().contains(&json!(oc_path(&c, "skills/zygo-zygo-cli"))));
+}
+
+// ---- pins `<model>@<provider>` (auth providers design A§5.3, A-D22) ----
+
+/// The pick compares the model part with the roles; the value reaches OpenCode unchanged.
+#[test]
+fn model_pin_passes_through_and_compares_the_model_part() {
+    for (a, want) in [
+        (&["-m", "zygo/code@anthropic"][..], "code"),
+        (&["--model=zygo/lead@claude"], "lead"),
+        (&["--model", "claude-opus-5-5@claude"], "claude-opus-5-5"),
+        (&["-m", "zygo/a@b@c"], "a@b"),
+        (&["-m", "zygo/@c"], ""),
+        (&["-m", "zygo/code@"], "code"),
+    ] {
+        assert_eq!(picked(a).as_deref(), Some(want), "{a:?}");
+    }
+    let fx = fx();
+    // The TUI pick goes into the inline config as typed.
+    let c = ctx(&fx, |c| c.args = vec!["-m".into(), "zygo/code@anthropic".into()]);
+    let (spec, cfg) = built(&c);
+    assert_eq!(cfg["model"], "zygo/code@anthropic");
+    assert!(!spec.args.iter().any(|a| a == "-m"), "{:?}", spec.args);
+    // A subcommand keeps its flags: the value is passed on as typed.
+    let c = ctx(&fx, |c| c.args = ["run", "-m", "zygo/lead@claude", "hi"].map(String::from).to_vec());
+    let (spec, _) = built(&c);
+    assert!(spec.args.windows(2).any(|w| w == ["-m", "zygo/lead@claude"]), "{:?}", spec.args);
+}
+
+/// A role pinned in the config: its limit comes from the model part's catalog row.
+#[test]
+fn model_limit_of_a_pinned_role_uses_the_model_part() {
+    let fx = fx();
+    let limit = |c: &LaunchCtx| built(c).1["providers"]["zygo"]["models"]["lead"]["limit"].clone();
+    let c = ctx(&fx, |c| {
+        let m = lead_model(c);
+        m.soft_context_window = Some(600_000);
+        m.facts.as_mut().unwrap().max_output_tokens = 64_000;
+        let r = c.config.roles.get_mut("lead").unwrap();
+        r.model = format!("{}@claude", r.model);
+    });
+    assert_eq!(limit(&c), json!({"context": 600000, "output": 64000}));
+}
+
+// AP-8, auth providers design A§5.4 (A-D24): OpenCode sends no Claude login.
+
+/// `decide` for OpenCode on the built-in layer and `user`, with a key for `ANTHROPIC_API_KEY` when `key`.
+fn oc_mode(user: &str, key: bool, flag: Option<&str>) -> Result<zygo_proxy::session::LaunchMode, zygo_launch::launch_mode::PinRefused> {
+    struct Keys(bool);
+    impl zygo_proxy::provider::KeyResolver for Keys {
+        fn resolve(&self, r: &zygo_config::KeyRef) -> Option<zygo_config::keys::Secret> {
+            matches!(r, zygo_config::KeyRef::Env(n) if self.0 && n == "ANTHROPIC_API_KEY").then(|| zygo_config::keys::Secret::new("k"))
+        }
+    }
+    let fx = fx();
+    std::fs::write(&fx.paths.config_file, user).unwrap();
+    let cfg = load_with_builtin(&LoadContext { paths: fx.paths.clone(), repo: None, team: None }, builtin()).unwrap();
+    let p = zygo_config::profile::select(&cfg, None);
+    let keys = zygo_launch::launch_mode::KeySource::Local(&Keys(key));
+    zygo_launch::launch_mode::decide(&cfg, p.as_ref(), "opencode".parse().unwrap(), keys, flag)
+}
+
+#[test]
+fn launch_mode_opencode_drops_an_unpinned_claude_route() {
+    use zygo_proxy::session::LaunchMode;
+    assert_eq!(oc_mode("", false, None), Ok(LaunchMode::Key));
+    assert_eq!(oc_mode("", true, None), Ok(LaunchMode::Key));
+    assert_eq!(oc_mode("", false, Some("claude-opus-5-5")), Ok(LaunchMode::Key));
+}
+
+#[test]
+fn launch_mode_opencode_refuses_a_role_pinned_to_claude() {
+    let refused = |user: &str, flag: Option<&str>| oc_mode(user, true, flag).unwrap_err().to_string();
+    let want = |role: &str| format!("{role} is pinned to claude, which needs Claude Code");
+    assert_eq!(refused("[role.code]\nmodel = \"claude-sonnet-5-5@claude\"\n", None), want("code"));
+    assert_eq!(refused("", Some("lead@claude")), want("lead"));
+    assert_eq!(refused("", Some("claude-opus-5-5@claude")), want("claude-opus-5-5"));
+    let e = oc_mode("[role.read]\nmodel = \"claude-haiku-5-5@claude\"\n", true, None).unwrap_err();
+    assert_eq!(e.role, "read");
+    // A pin to an `api-key` provider is no refusal.
+    assert!(oc_mode("[role.code]\nmodel = \"claude-sonnet-5-5@anthropic\"\n", true, None).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_mode_opencode_pinned_to_claude_exits_2_before_the_session() {
+    use std::os::unix::fs::PermissionsExt;
+    for (user, args, role) in [
+        ("[role.code]\nmodel = \"claude-sonnet-5-5@claude\"\n", vec![], "code"),
+        ("", vec!["--model".to_string(), "zygo/lead@claude".to_string()], "lead"),
+        ("[profile.p]\noverrides = { read = \"claude-haiku-5-5@claude\" }\n[user]\ndefault_profile = \"p\"\n", vec![], "read"),
+    ] {
+        let fx = fx();
+        let bin = fx.root.join("bin");
+        let work = fx.root.join("work");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        let p = bin.join("opencode");
+        std::fs::write(&p, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&fx.paths.config_file, user).unwrap();
+        let env = Env(vec![("PATH".into(), bin.into_os_string()), ("HOME".into(), fx.root.join("home").into_os_string())]);
+        let mut o = zygo_launch::LaunchOpts::new(env, work, fx.paths.clone());
+        o.builtin = Some(builtin());
+        let err: Arc<std::sync::Mutex<Vec<u8>>> = Arc::default();
+        o.stderr = Some(err.clone());
+        o.args = args;
+        assert_eq!(zygo_launch::Launcher::run(&oc(), o).code, 2, "{role}");
+        let text = String::from_utf8_lossy(&err.lock().unwrap()).into_owned();
+        assert!(text.lines().any(|l| l == format!("zygo: {role} is pinned to claude, which needs Claude Code")), "{text}");
+        assert_eq!(std::fs::read_dir(&fx.paths.sessions_dir).map_or(0, |d| d.count()), 0);
+    }
 }

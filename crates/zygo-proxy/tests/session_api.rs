@@ -19,8 +19,8 @@ use zygo_proxy::errors::ZygoError;
 use zygo_proxy::redact_stage::RedactLimits;
 use zygo_proxy::server::StartOpts;
 use zygo_proxy::session::{
-    Clock, ManualClock, PromptUsage, SessionGrant, SessionRequest, SessionSettings, TeamAuth, WindowArg, REDACTION_NOTE, SUSPEND_AFTER, WINDOW_MAX,
-    WINDOW_MIN,
+    Clock, LaunchMode, ManualClock, PromptUsage, SessionGrant, SessionRequest, SessionSettings, TeamAuth, WindowArg, REDACTION_NOTE, SUSPEND_AFTER,
+    WINDOW_MAX, WINDOW_MIN,
 };
 use zygo_proxy::tee::{CacheSplit, Tee, Usage};
 use zygo_proxy::{Proxy, ProxyHandle, Url};
@@ -96,7 +96,7 @@ fn req() -> SessionRequest {
         agent: "claude-code".parse::<Agent>().unwrap(),
         agent_version: "2.1.328".into(),
         profile: None,
-        passthrough: false,
+        mode: LaunchMode::Key,
         repo: None,
         work: Some("ENG-42".into()),
         stored_values: Vec::new(),
@@ -188,7 +188,7 @@ fn del(g: &SessionGrant) -> String {
 }
 
 fn team_body() -> Value {
-    json!({"agent":"claude-code","agent_version":"2.1.328","profile":null,"passthrough":false,"repo":null,"work":null})
+    json!({"agent":"claude-code","agent_version":"2.1.328","profile":null,"mode":"key","repo":null,"work":null})
 }
 
 /// Team session T, created over HTTP with `bearer`.
@@ -980,12 +980,12 @@ fn status_default_keeps_literals_short() {
 
 #[test]
 fn status_reply_omits_absent_new_fields() {
-    // H§7.2 `model`: in passthrough, absent until a request is served
+    // H§7.2 `model`: in login mode, absent until a request is served
     let d = TempDir::new().unwrap();
     let (h, _c, _, _) = start(cfg(&d));
     let raw = Raw::new();
     let mut r = req();
-    r.passthrough = true;
+    r.mode = LaunchMode::Login;
     let a = h.create_session(r).unwrap();
     let (s, v, _) = raw.call(&h.url(), "GET", &sp(&a), &sess(&a), None);
     assert_eq!(s, 200);
@@ -1002,8 +1002,7 @@ fn status_reply_omits_absent_new_fields() {
 // ---- HUD-6: session spend and tokens ----
 
 /// The reply keys HUD-6 adds (H§7.2).
-const SPEND_KEYS: [&str; 8] =
-    ["tokens_in", "tokens_out", "spend_usd", "spend_notional", "requests_total", "requests_priced", "passthrough", "team_session"];
+const SPEND_KEYS: [&str; 8] = ["tokens_in", "tokens_out", "spend_usd", "spend_notional", "requests_total", "requests_priced", "mode", "team_session"];
 
 fn tu(input: u64, output: u64, cache_read: u64, cache_write: u64) -> TokenUsage {
     TokenUsage { input, output, cache_read, cache_write, ..Default::default() }
@@ -1019,7 +1018,7 @@ fn status_spend_tokens_and_counts() {
     let k = client(&h, &g, &d);
     let s = k.status().unwrap();
     assert_eq!((s.tokens_in, s.tokens_out, s.spend_usd, s.requests_total, s.requests_priced), (Some(0), Some(0), Some(0.0), Some(0), Some(0)));
-    assert_eq!((s.spend_notional, s.passthrough, s.team_session), (Some(false), Some(false), Some(false)));
+    assert_eq!((s.spend_notional, s.mode, s.team_session), (Some(false), Some(LaunchMode::Key), Some(false)));
     let state = h.session(&g.session).unwrap();
     state.add_request(&tu(100, 7, 300, 100), Some(0.25)); // priced
     state.add_request(&tu(1, 2, 0, 0), None); // tokens, no price
@@ -1036,19 +1035,19 @@ fn status_spend_tokens_and_counts() {
     }
     assert_eq!((v["tokens_in"].clone(), v["tokens_out"].clone(), v["spend_usd"].clone()), (json!(501), json!(14), json!(0.75)));
     assert_eq!((v["requests_total"].clone(), v["requests_priced"].clone()), (json!(3), json!(2)));
-    assert_eq!((v["spend_notional"].clone(), v["passthrough"].clone(), v["team_session"].clone()), (json!(false), json!(false), json!(false)));
-    // A passthrough session: the spend is notional.
+    assert_eq!((v["spend_notional"].clone(), v["mode"].clone(), v["team_session"].clone()), (json!(false), json!("key"), json!(false)));
+    // A login-mode session: the spend is notional.
     let mut r = req();
-    r.passthrough = true;
+    r.mode = LaunchMode::Login;
     let p = h.create_session(r).unwrap();
     let s = client(&h, &p, &d).status().unwrap();
-    assert_eq!((s.spend_usd, s.spend_notional, s.passthrough, s.team_session), (Some(0.0), Some(true), Some(true), Some(false)));
+    assert_eq!((s.spend_usd, s.spend_notional, s.mode, s.team_session), (Some(0.0), Some(true), Some(LaunchMode::Login), Some(false)));
     // A reply of an old server: every new field is None.
     let old: SessionStatus = serde_json::from_value(json!({"session":"S1","profile":null,"work":null,"used_context":null,
         "effective_window":null,"compact":null,"cache_read_share":null,"expires_at":""}))
     .unwrap();
     assert_eq!((old.tokens_in, old.tokens_out, old.spend_usd, old.spend_notional), (None, None, None, None));
-    assert_eq!((old.requests_total, old.requests_priced, old.passthrough, old.team_session), (None, None, None, None));
+    assert_eq!((old.requests_total, old.requests_priced, old.mode, old.team_session), (None, None, None, None));
     let none = serde_json::to_value(SessionStatus::default()).unwrap();
     for key in SPEND_KEYS {
         assert!(none.get(key).is_none(), "{key} in {none}");
@@ -1071,7 +1070,7 @@ fn status_team_session_sends_no_configured_price() {
     state.add_request(&tu(1000, 10, 0, 0), Some(0.25));
     let (s, v, bytes) = raw.call(&u, "GET", &sp(&t), &sess(&t), None);
     assert_eq!(s, 200, "{v}");
-    assert_eq!((v["team_session"].clone(), v["spend_notional"].clone(), v["passthrough"].clone()), (json!(true), json!(true), json!(false)));
+    assert_eq!((v["team_session"].clone(), v["spend_notional"].clone(), v["mode"].clone()), (json!(true), json!(true), json!("key")));
     assert_eq!((v["tokens_in"].clone(), v["tokens_out"].clone(), v["requests_total"].clone()), (json!(1000), json!(10), json!(1)));
     assert_eq!((v["spend_usd"].as_f64(), v["requests_priced"].clone()), (Some(0.25), json!(1)));
     let text = String::from_utf8(bytes).unwrap();
@@ -1160,9 +1159,9 @@ fn h14_08_status_threshold_follows_the_override_without_a_request() {
     k.set_compact(WindowArg::Off).unwrap();
     let s = k.status().unwrap();
     assert_eq!((s.compact, s.threshold, s.context_window), (Some(WindowArg::Off), None, Some(1_000_000)));
-    // Passthrough before the first request: no `model` and no window in the reply.
+    // Login mode before the first request: no `model` and no window in the reply.
     let mut r = req();
-    r.passthrough = true;
+    r.mode = LaunchMode::Login;
     let p = h.create_session(r).unwrap();
     assert_eq!(windows(client(&h, &p, &d).status().unwrap()), (None, None, None, None));
 }
@@ -1272,10 +1271,10 @@ fn start_routed(d: &TempDir) -> (RoutedUpstream, ProxyHandle) {
     let up = routed_upstream();
     let model = |name: &str, prices: Option<[f64; 4]>| {
         let prices = prices.map_or(String::new(), |[i, o, r, w]| {
-            format!("[model.provider.price_usd_per_mtok]\ninput = {i:?}\noutput = {o:?}\ncache_read = {r:?}\ncache_write = {w:?}\n")
+            format!("[model.route.price_usd_per_mtok]\ninput = {i:?}\noutput = {o:?}\ncache_read = {r:?}\ncache_write = {w:?}\n")
         });
         format!(
-            "[[model]]\nid = \"test-{name}\"\n[[model.provider]]\nname = \"p-{name}\"\nbase_url = \"http://{}/{name}\"\ndialects = [\"anthropic\"]\nupstream_model = \"up-{name}\"\n{prices}\n",
+            "[[model]]\nid = \"test-{name}\"\n[[model.route]]\nprovider = \"p-{name}\"\nupstream_model = \"up-{name}\"\n{prices}\n[provider.p-{name}]\nbase_url = \"http://{}/{name}\"\ndialects = [\"anthropic\"]\n",
             up.addr
         )
     };
@@ -1490,7 +1489,7 @@ impl HeldUpstream {
 fn start_held(d: &TempDir) -> (HeldUpstream, ProxyHandle, Arc<ManualClock>, String) {
     let up = held_upstream();
     let text = format!(
-        "[[model]]\nid = \"test-held\"\n[[model.provider]]\nname = \"p-held\"\nbase_url = \"http://{}/held\"\ndialects = [\"anthropic\"]\nupstream_model = \"up-held\"\n",
+        "[[model]]\nid = \"test-held\"\n[[model.route]]\nprovider = \"p-held\"\nupstream_model = \"up-held\"\n[provider.p-held]\nbase_url = \"http://{}/held\"\ndialects = [\"anthropic\"]\n",
         up.addr
     );
     std::fs::write(d.path().join("config.toml"), text).unwrap();
@@ -1639,4 +1638,81 @@ fn au91_team_session_reports_the_fields() {
     let v = get();
     assert_eq!(v["requests_in_flight"], json!(0));
     assert_eq!(OffsetDateTime::parse(v["last_request_end"].as_str().unwrap(), &Rfc3339).unwrap(), c.utc());
+}
+
+// ---- AP-11: the main role's provider in the status reply (auth providers design A§5.8, A-D30) ----
+
+/// Each key reference resolves when `set`, else none.
+struct TestKeys(bool);
+
+impl zygo_proxy::provider::KeyResolver for TestKeys {
+    fn resolve(&self, _r: &zygo_config::KeyRef) -> Option<zygo_config::keys::Secret> {
+        self.0.then(|| zygo_config::keys::Secret::new("key-value"))
+    }
+}
+
+/// A proxy on `cfg` whose provider keys resolve when `keys`.
+fn start_keys(cfg: Merged, keys: bool) -> ProxyHandle {
+    Proxy::start_local_with(Arc::new(cfg), StartOpts { keys: Arc::new(TestKeys(keys)), ..Default::default() }).unwrap()
+}
+
+/// `(main_provider, main_provider_kind)` of the `GET` reply, as JSON.
+fn provider_of(h: &ProxyHandle, g: &SessionGrant) -> (Value, Value) {
+    let (s, v, _) = Raw::new().call(&h.url(), "GET", &sp(g), &sess(g), None);
+    assert_eq!(s, 200, "{v}");
+    (v.get("main_provider").cloned().unwrap_or(Value::Null), v.get("main_provider_kind").cloned().unwrap_or(Value::Null))
+}
+
+fn in_mode(mode: LaunchMode) -> SessionRequest {
+    SessionRequest { mode, ..req() }
+}
+
+/// The first usable candidate of the main role `lead` (`claude-opus-5-5`: routes `anthropic`, then `claude`), as
+/// stage 2 and stage 5 take it: a key mode session has no Claude login, so `claude` is never usable there.
+#[test]
+fn status_main_provider_is_the_first_usable_candidate_of_the_main_role() {
+    let d = TempDir::new().unwrap();
+    let with_key = start_keys(cfg(&d), true);
+    let g = with_key.create_session(in_mode(LaunchMode::Key)).unwrap();
+    assert_eq!(provider_of(&with_key, &g), (json!("anthropic"), json!("api-key")));
+    let s = client(&with_key, &g, &d).status().unwrap();
+    assert_eq!((s.main_provider.as_deref(), s.main_provider_kind), (Some("anthropic"), Some(zygo_config::ProviderKind::ApiKey)));
+    let l = with_key.create_session(in_mode(LaunchMode::Login)).unwrap();
+    assert_eq!(provider_of(&with_key, &l), (json!("anthropic"), json!("api-key")));
+    // The runtime cache pin (§10.4) puts its provider first, as `resolve` does.
+    with_key.session(&l.session).unwrap().pins.lock().unwrap().insert("claude-opus-5-5".into(), "claude".into());
+    assert_eq!(provider_of(&with_key, &l), (json!("claude"), json!("claude")));
+
+    let no_key = start_keys(cfg(&d), false);
+    let l = no_key.create_session(in_mode(LaunchMode::Login)).unwrap();
+    assert_eq!(provider_of(&no_key, &l), (json!("claude"), json!("claude")));
+    let s = client(&no_key, &l, &d).status().unwrap();
+    assert_eq!((s.main_provider.as_deref(), s.main_provider_kind, s.model), (Some("claude"), Some(zygo_config::ProviderKind::Claude), None));
+    // Key mode with no key: no candidate is usable, so neither field is sent.
+    let k = no_key.create_session(in_mode(LaunchMode::Key)).unwrap();
+    assert_eq!(provider_of(&no_key, &k), (Value::Null, Value::Null));
+}
+
+/// A pinned main role (`<model>@<provider>`, A§5.3) gives the pinned route only, with its model part looked up; a
+/// disabled provider is not usable.
+#[test]
+fn status_main_provider_follows_the_pin_and_drops_a_disabled_provider() {
+    let d = TempDir::new().unwrap();
+    let mut c = cfg(&d);
+    c.config.role.get_mut("lead").unwrap().model = "claude-opus-5-5@claude".into();
+    let h = start_keys(c.clone(), true);
+    let l = h.create_session(in_mode(LaunchMode::Login)).unwrap();
+    assert_eq!(provider_of(&h, &l), (json!("claude"), json!("claude")));
+    let k = h.create_session(in_mode(LaunchMode::Key)).unwrap();
+    assert_eq!(provider_of(&h, &k), (Value::Null, Value::Null), "the pin allows no other route");
+
+    let mut c = cfg(&d);
+    for row in c.config.catalog.0.iter_mut() {
+        for p in row.provider.iter_mut().filter(|p| p.name == "anthropic") {
+            p.enabled = false;
+        }
+    }
+    let h = start_keys(c, true);
+    let l = h.create_session(in_mode(LaunchMode::Login)).unwrap();
+    assert_eq!(provider_of(&h, &l), (json!("claude"), json!("claude")));
 }

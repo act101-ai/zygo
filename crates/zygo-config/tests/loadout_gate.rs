@@ -51,3 +51,23 @@ fn a_supported_pane_is_not_a_check_error() {
         assert!(check(&cfg).iter().all(|v| !v.path.ends_with(".kind")), "{kind}");
     }
 }
+
+#[test] // A§5.8, D5: a loadout pane key `passthrough` is a `config check` error that names the pin form
+fn a_pane_key_passthrough_is_a_check_error_with_the_pin_form() {
+    use zygo_config::check::PASSTHROUGH_REMOVED;
+    let pane = |kind: &str, line: &str| -> Config {
+        toml::from_str(&format!("[loadout.mine]\n[[loadout.mine.window]]\n[[loadout.mine.window.pane]]\nkind = \"{kind}\"\n{line}\n")).unwrap()
+    };
+    let want =
+        vec![Violation { severity: Severity::Error, path: "loadout.mine.window[0].pane[0].passthrough".into(), message: PASSTHROUGH_REMOVED.into() }];
+    for (kind, line) in [("claude-code", "passthrough = true"), ("claude-code", "passthrough = false"), ("opencode", "passthrough = true")] {
+        let found: Vec<Violation> = check(&pane(kind, line)).into_iter().filter(|v| v.path.contains("pane[0]")).collect();
+        assert_eq!(found, want, "{kind} {line}");
+    }
+    assert!(PASSTHROUGH_REMOVED.contains("pin roles to the claude provider") && PASSTHROUGH_REMOVED.contains("<model>@claude"));
+    // Without the key: no such error, and the key is never written back.
+    let plain = loadout("claude-code");
+    assert!(check(&plain).iter().all(|v| !v.path.ends_with(".passthrough")));
+    let shown = toml::to_string(&pane("claude-code", "passthrough = true")).unwrap();
+    assert!(!shown.contains("passthrough"), "{shown}");
+}

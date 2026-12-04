@@ -106,7 +106,7 @@ fn ctx(fx: &Fx, f: impl FnOnce(&mut LaunchCtx)) -> LaunchCtx {
         work: None,
         plugins: PluginValue::none(),
         args: vec![],
-        passthrough: false,
+        mode: zygo_proxy::session::LaunchMode::Key,
         yolo: false,
         compact: None,
         cwd: fx.root.join("work"),
@@ -251,11 +251,12 @@ struct Launch<'a> {
     builtin_mk: &'a str,
     profile: Option<&'a str>,
     args: Vec<String>,
-    passthrough: bool,
+    /// The launch is in login mode (A§5.4).
+    login: bool,
 }
 
 fn cc(user: &str) -> Launch<'static> {
-    Launch { agent: "claude-code", user: user.to_string(), builtin_mk: "", profile: None, args: vec![], passthrough: false }
+    Launch { agent: "claude-code", user: user.to_string(), builtin_mk: "", profile: None, args: vec![], login: false }
 }
 
 /// The selection, the adapter's delivery and `build`, as the launcher runs them, in a new session folder.
@@ -284,7 +285,9 @@ fn launch(fx: &Fx, l: Launch<'_>) -> Out {
         c.view = v;
         c.plugins = delivery.value;
         c.args = l.args;
-        c.passthrough = l.passthrough;
+        if l.login {
+            c.mode = zygo_proxy::session::LaunchMode::Login;
+        }
     });
     let spec = if l.agent == "claude-code" { claude.build(&c).unwrap() } else { open.build(&c).unwrap() };
     let settings = std::fs::read(c.session_dir.settings_json()).ok().map(|b| serde_json::from_slice(&b).unwrap());
@@ -392,10 +395,10 @@ fn output_style_opencode_prints_one_line_and_no_style_text() {
 }
 
 #[test]
-fn output_style_passthrough_writes_the_key() {
+fn output_style_login_mode_writes_the_key() {
     let fx = fx();
     acme(&fx, &[("output-styles/a.md", "A.\n")]);
-    let o = launch(&fx, Launch { passthrough: true, ..cc(&format!("{MK}{ENABLE}output_style = \"mk:acme\"\n")) });
+    let o = launch(&fx, Launch { login: true, ..cc(&format!("{MK}{ENABLE}output_style = \"mk:acme\"\n")) });
     assert_eq!(o.style(), Some("acme:a"));
 }
 

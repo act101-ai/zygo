@@ -10,11 +10,14 @@ use zygo_core::statusline::{self, Fault, Settings};
 use zygo_core::{Agent, ClientSpec};
 
 use crate::features::Features;
+pub use crate::provider_kind::{Fixed, ProviderKind};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub main_role: String,
+    /// The `[provider.<name>]` entries (auth providers design A§5.2); a route names one.
+    pub provider: BTreeMap<String, ProviderDef>,
     #[serde(rename = "model")]
     pub catalog: Catalog,
     pub role: BTreeMap<String, Role>,
@@ -47,6 +50,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             main_role: "lead".into(),
+            provider: BTreeMap::new(),
             catalog: Catalog::default(),
             role: BTreeMap::new(),
             profile: BTreeMap::new(),
@@ -117,10 +121,108 @@ pub struct ModelRow {
     pub soft_context_window: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub facts: Option<Facts>,
+    /// The `[[model.route]]` entries in config order (A§5.2).
+    pub route: Vec<Route>,
+    /// The joined view: one [`Provider`] for each route whose provider entry exists, in route order, with the entry's
+    /// fields and the route's `upstream_model` and price. Built by [`Config::join_routes`]; never read from or
+    /// written to the config text.
+    #[serde(skip)]
     pub provider: Vec<Provider>,
+    /// The old form `[[model.provider]]` as the file gave it, kept only so that `config check` refuses it with the new
+    /// form (A-D19). Never written back.
+    #[serde(rename = "provider", skip_serializing_if = "Option::is_none")]
+    pub old_provider: Option<toml::Value>,
     pub dialects: Vec<Dialect>,
     #[serde(skip)]
     pub from_team: bool,
+}
+
+/// One way to serve a model: a provider entry by name, the model id at that provider and its price (A§4).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Route {
+    pub provider: String,
+    pub upstream_model: String,
+    /// Absent on a route of a subscription provider (A-D28): its cost is 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price_usd_per_mtok: Option<Prices>,
+}
+
+/// One `[provider.<name>]` entry (A§5.2). `base_url`, `dialects`, `key` and `account` are present only when the file
+/// sets them, so that `config check` can refuse a field that the kind does not take.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProviderDef {
+    pub kind: ProviderKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dialects: Option<Vec<Dialect>>,
+    /// Absent = no key (a local endpoint, or a kind that has its own credential).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<KeyRef>,
+    /// The account of a `codex` entry; absent = `default`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    pub enabled: bool,
+    pub flags: ProviderFlags,
+    /// Replaces the default outbound header list (§7.3); the never-list still applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forward_headers: Option<Vec<String>>,
+}
+
+impl Default for ProviderDef {
+    fn default() -> Self {
+        ProviderDef {
+            kind: ProviderKind::default(),
+            base_url: None,
+            dialects: None,
+            key: None,
+            account: None,
+            enabled: true,
+            flags: ProviderFlags::default(),
+            forward_headers: None,
+        }
+    }
+}
+
+impl ProviderDef {
+    /// The base URL: the entry's, else the kind's fixed one, else empty.
+    pub fn effective_base_url(&self) -> String {
+        self.base_url.clone().or_else(|| self.kind.fixed().map(|f| f.base_url.to_string())).unwrap_or_default()
+    }
+
+    /// The dialects: the entry's, else the kind's fixed ones, else none.
+    pub fn effective_dialects(&self) -> Vec<Dialect> {
+        self.dialects.clone().or_else(|| self.kind.fixed().map(|f| f.dialects.to_vec())).unwrap_or_default()
+    }
+
+    /// The joined [`Provider`] of `route` on this entry named `name`.
+    pub fn join(&self, name: &str, route: &Route) -> Provider {
+        Provider {
+            name: name.to_string(),
+            kind: self.kind,
+            base_url: self.effective_base_url(),
+            dialects: self.effective_dialects(),
+            upstream_model: route.upstream_model.clone(),
+            key: self.key.clone(),
+            account: self.account.clone(),
+            enabled: self.enabled,
+            price_usd_per_mtok: route.price_usd_per_mtok.clone(),
+            flags: self.flags.clone(),
+            forward_headers: self.forward_headers.clone(),
+        }
+    }
+}
+
+impl Config {
+    /// Fills each `ModelRow.provider` from its routes and `self.provider` (the joined view). A route to an unknown
+    /// provider joins to nothing; `config check` refuses it.
+    pub fn join_routes(&mut self) {
+        for m in &mut self.catalog.0 {
+            m.provider = m.route.iter().filter_map(|r| self.provider.get(&r.provider).map(|d| d.join(&r.provider, r))).collect();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -189,12 +291,17 @@ pub use zygo_core::Dialect;
 #[serde(default)]
 pub struct Provider {
     pub name: String,
+    /// The kind of the provider entry (A§5.1).
+    pub kind: ProviderKind,
     pub base_url: String,
     pub dialects: Vec<Dialect>,
     pub upstream_model: String,
     /// Absent = no key (a local endpoint or the passthrough host, §12.4).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<KeyRef>,
+    /// The account of a `codex` provider entry (A§4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     pub enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub price_usd_per_mtok: Option<Prices>,
@@ -208,10 +315,12 @@ impl Default for Provider {
     fn default() -> Self {
         Provider {
             name: String::new(),
+            kind: ProviderKind::default(),
             base_url: String::new(),
             dialects: Vec::new(),
             upstream_model: String::new(),
             key: None,
+            account: None,
             enabled: true,
             price_usd_per_mtok: None,
             flags: ProviderFlags::default(),
@@ -394,6 +503,10 @@ pub struct ProfileConfig {
     /// The output style of a launch with this profile (PS§6.6): a style name or `"none"`; over `[plugins]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_style: Option<String>,
+    /// The Claude account of a launch with this profile (auth providers design A§5.5, A-D31): Claude Code starts with
+    /// `CLAUDE_CONFIG_DIR` set to `<data_dir>/auth/claude/<name>`. No flag sets it (A-D7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claude_account: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -932,19 +1045,15 @@ pub fn kinds_where(f: fn(&ClientSpec) -> bool) -> Vec<&'static str> {
     Agent::ALL.iter().map(|a| a.spec()).filter(|s| f(s)).map(|s| s.id).collect()
 }
 
-/// A pane of the client may set `passthrough`: the client has a passthrough credential type (§12.2, concern 9).
-pub fn takes_passthrough(spec: &ClientSpec) -> bool {
-    spec.passthrough_credential.is_some()
-}
-
 /// A pane of the client may set `config_dir`: zygo saves the client's config folder (AU61, concern 8).
 pub fn takes_config_dir(spec: &ClientSpec) -> bool {
     spec.config_dir_env.is_some()
 }
 
-/// A pane of the client may set `pool`: a pool member gets a config folder and runs in passthrough (R§9.5).
+/// A pane of the client may set `pool`: a pool member gets a config folder and its roles run on the client's Claude
+/// login (R§9.5, auth providers design A§5.8): the client sends a Claude credential and zygo saves its config folder.
 pub fn takes_pool(spec: &ClientSpec) -> bool {
-    takes_passthrough(spec) && takes_config_dir(spec)
+    spec.passthrough_credential.is_some() && takes_config_dir(spec)
 }
 
 /// The values of `loadout.<name>.window.pane.job` (workspace definition design R§9.3); `config check` refuses any other
@@ -1024,8 +1133,10 @@ pub struct LoadoutPane {
     pub profile: Option<String>,
     pub args: Vec<String>,
     pub yolo: bool,
-    /// Only with a kind that [`takes_passthrough`].
-    pub passthrough: bool,
+    /// The removed key `passthrough` as the file gave it, kept only so that `config check` refuses it with the pin
+    /// form (auth providers design A§5.8, D5). Never written back.
+    #[serde(rename = "passthrough", skip_serializing)]
+    pub old_passthrough: Option<Removed>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1038,6 +1149,16 @@ pub struct LoadoutPane {
     /// Absolute, relative to the main worktree, or `branch:<name>` for the worktree that has that branch checked out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+}
+
+/// A removed key that the file holds (any value): read only so that `config check` can refuse it by name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Removed;
+
+impl<'de> Deserialize<'de> for Removed {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(d).map(|_| Removed)
+    }
 }
 
 // ---- plugins (§15) ----

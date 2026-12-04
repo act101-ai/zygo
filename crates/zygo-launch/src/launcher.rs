@@ -25,7 +25,7 @@ use zygo_plugins::snapshot::needs_approval;
 use zygo_plugins::sync::{sync_all_in, TOTAL};
 use zygo_proxy::client::{ClientError, SessionClient, WindowArg};
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{SessionGrant, SessionRequest};
+use zygo_proxy::session::{LaunchMode, SessionGrant, SessionRequest};
 use zygo_proxy::{Proxy, ProxyHandle};
 use zygo_redact::act_lite_store::{read_with, Lookup};
 use zygo_usage::Store;
@@ -36,6 +36,7 @@ use zygo_workspace::identity::workspace_id;
 
 use crate::adapter::{AgentAdapter, LaunchCtx, PluginRequest};
 use crate::env::Env;
+use crate::launch_mode::{decide, KeySource, LaunchKeys};
 use crate::serve_client::{self, end_rows, write_team, Bounds, Heartbeat, Refused, ServeClient, HEARTBEAT_EVERY};
 use crate::{session_dir, signals};
 
@@ -141,7 +142,9 @@ pub struct LaunchOpts {
     /// The user's arguments after `--`.
     pub args: Vec<String>,
     pub profile: Option<String>,
-    pub passthrough: bool,
+    /// R§9.5, auth providers design A§5.8 (A-D29): a workspace pool member. No profile applies, and each role whose
+    /// model has a `claude` route is pinned to `claude` for this launch (`zygo_workspace::up::pool_pins`).
+    pub pool_member: bool,
     pub server: Option<String>,
     pub compact: Option<WindowArg>,
     pub yolo: bool,
@@ -216,7 +219,7 @@ impl LaunchOpts {
         LaunchOpts {
             args: Vec::new(),
             profile: None,
-            passthrough: false,
+            pool_member: false,
             server: None,
             compact: None,
             yolo: false,
@@ -279,6 +282,8 @@ struct Session<'a> {
     out: &'a Out,
     cfg: Arc<Merged>,
     profile: Option<Profile>,
+    /// The launch mode (A§5.4).
+    mode: LaunchMode,
     program: PathBuf,
     agent_version: String,
     repo: Option<String>,
@@ -410,13 +415,13 @@ impl Launcher {
             None => (top.clone(), common_dir.clone()),
         };
         // R§7.4 approval bullet, R§11 (FX-31 review F1, FX-39): a withdrawn approval of the pin stops every pinned member
-        // launch, whatever its profile and in passthrough too, before the passthrough drop and the profile step. It
+        // launch, whatever its profile and a pool member too, before the pool member's drop and the profile step. It
         // reads the approvals file only (no workspace file), under the workspace id that git gives at the main worktree,
         // so the pane folder does not change the check. No main worktree, or no checkout there (no work tree, a failed
         // call, a call past its bound): the check cannot be made, and the launch stops.
         if let Some(pin) = &opts.definition {
             // The profile name is in the line only for a launch that makes the pinned read; else "this member".
-            let reads = name.as_deref().filter(|n| !opts.passthrough && valid_name(n) && !cfg.config.profile.contains_key(*n));
+            let reads = name.as_deref().filter(|n| !opts.pool_member && valid_name(n) && !cfg.config.profile.contains_key(*n));
             let line = |which: &str| pin_line(reads.map(zygo_core::esc).as_deref(), pin, which);
             let (Some(_), Some(def_top), Some(cd)) = (&opts.definition_root, def_top.as_deref(), def_cd.as_deref()) else {
                 out.line(&line(NO_CHECKOUT));
@@ -435,14 +440,22 @@ impl Launcher {
                 return 1;
             }
         }
-        // R§8 "Passthrough": no profile from any source, and no read; a requested name is reported.
+        // R§9.5, A§5.8 (A-D29): a pool member gets no profile from any source, and no read; a requested name is
+        // reported. Each of its roles whose model has a `claude` route is pinned to `claude` for this launch.
         let name = match name {
-            Some(n) if opts.passthrough => {
-                out.line(&format!("zygo: profile {} does not apply in passthrough", zygo_core::esc(&n)));
+            Some(n) if opts.pool_member => {
+                out.line(&format!("zygo: profile {} does not apply to a pool member", zygo_core::esc(&n)));
                 None
             }
             n => n,
         };
+        if opts.pool_member {
+            for (role, pin) in zygo_workspace::up::pool_pins(&cfg.config) {
+                if let Some(r) = cfg.config.role.get_mut(&role) {
+                    r.model = pin;
+                }
+            }
+        }
         // R§7.4 bullet 2: the pin of a default-branch read goes to the caller only when its profile is applied.
         let mut read_pin = None;
         if let Some(n) = name {
@@ -488,13 +501,30 @@ impl Launcher {
                 }
             }
         }
+        // A§5.4 (A-D23, A-D24): the launch mode from the config with the profile applied (or a pool member's pins) and
+        // the model flag. A role pinned to `claude` for a client that sends no Claude login stops the launch before the
+        // proxy and the session.
+        let local = LaunchKeys { env: opts.env.clone(), paths: opts.paths.clone() };
+        let keys = if client.is_some() { KeySource::Server } else { KeySource::Local(&local) };
+        let mode = match decide(&cfg, profile.as_ref(), adapter.agent(), keys, adapter.picked_pin(&opts.args).as_deref()) {
+            Ok(m) => m,
+            Err(e) => {
+                out.line(&format!("zygo: {e}"));
+                return 2;
+            }
+        };
+        // A§5.5 (A-D20, A-D31): the applied profile's Claude account, before the proxy and the session.
+        if let Err(line) = claude_account(adapter.agent(), profile.as_ref(), &mut opts) {
+            out.line(&line);
+            return 2;
+        }
         let cfg = Arc::new(cfg);
 
         let req = |stored_values| SessionRequest {
             agent: adapter.agent(),
             agent_version: agent_version.clone(),
             profile: profile.clone(),
-            passthrough: opts.passthrough,
+            mode,
             repo: repo.clone(),
             work: work.as_ref().map(|w| format!("{}:{}", w.source, w.id)),
             stored_values,
@@ -684,7 +714,7 @@ impl Launcher {
             announce: zygo_config::announce_client_updates(&cfg.config, adapter.agent().spec()),
             running: known_version(&agent_version),
         };
-        let s = Session { opts: &opts, out: &out, cfg, profile, program, agent_version, repo, work, search, proxy_url: url, grant, sd, top };
+        let s = Session { opts: &opts, out: &out, cfg, profile, mode, program, agent_version, repo, work, search, proxy_url: url, grant, sd, top };
         let code = s.run(adapter, marks);
         // The end of a direct member (E§5.5): after a spawn, its record and its maildir go when it has no unread mail,
         // else the record stays `ended`; with no spawn, the record that the start took over comes back. A launcher that
@@ -777,7 +807,6 @@ impl Session<'_> {
         let config = self.grant.config.clone();
         let effective_role = match adapter.picked_role(&opts.args, &config) {
             None => Some(config.main_role.clone()),
-            Some(_) if opts.passthrough => None,
             Some(m) if config.roles.contains_key(&m) || config.custom_roles.contains_key(&m) => Some(m),
             Some(_) => None,
         };
@@ -861,7 +890,7 @@ impl Session<'_> {
             work: self.work.clone(),
             plugins: delivery.value,
             args: opts.args.clone(),
-            passthrough: opts.passthrough,
+            mode: self.mode,
             yolo: opts.yolo,
             compact: opts.compact,
             cwd: opts.cwd.clone(),
@@ -1034,6 +1063,35 @@ fn finish(sd: &SessionDir, end: End, paths: &Paths) {
         }
     }
     session_dir::remove_except_results(sd);
+}
+
+/// The Claude account of a launch (auth providers design A§5.5, A-D20, A-D31): for Claude Code with an applied profile
+/// that names `claude_account`, sets `CLAUDE_CONFIG_DIR` in `opts.env` to the account directory
+/// (`Paths::claude_account_dir`). zygo reads nothing in it. No change: another client; no profile (a pool member gets
+/// none, A-D29); no field; or a non-empty `CLAUDE_CONFIG_DIR` in `opts.env` (`--config-dir` sets it, and wins). An
+/// account directory that does not exist is the error line (exit 2, no session). The profile check refused a name
+/// that is not valid, so the name is one path component.
+fn claude_account(agent: Agent, profile: Option<&Profile>, opts: &mut LaunchOpts) -> Result<(), String> {
+    const VAR: &str = "CLAUDE_CONFIG_DIR";
+    if agent.spec().id != crate::client::claude_code::ID {
+        return Ok(());
+    }
+    let Some(name) = profile.and_then(|p| p.claude_account.as_deref()) else { return Ok(()) };
+    if !zygo_core::paths::valid_account_name(name) || opts.env.get(VAR).is_some_and(|v| !v.is_empty()) {
+        return Ok(());
+    }
+    let dir = opts.paths.claude_account_dir(name);
+    if !dir.is_dir() {
+        let name = zygo_core::esc(name);
+        return Err(format!(
+            "zygo: Claude account {name} has no directory {}; run zygo auth claude add {name}",
+            zygo_core::esc(&dir.to_string_lossy())
+        ));
+    }
+    let same = |n: &str| if cfg!(windows) { n.eq_ignore_ascii_case(VAR) } else { n == VAR };
+    opts.env.0.retain(|(k, _)| !k.to_str().is_some_and(same));
+    opts.env.0.push((VAR.into(), dir.into_os_string()));
+    Ok(())
 }
 
 fn heartbeat_every(#[allow(unused_variables)] opts: &LaunchOpts) -> Duration {

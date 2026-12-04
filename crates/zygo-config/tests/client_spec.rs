@@ -34,8 +34,8 @@ fn config_dialects_load_as_the_core_dialect() {
     let config_file = d.path().join("config.toml");
     std::fs::write(
         &config_file,
-        "[[model]]\nid = \"m\"\n[[model.provider]]\nname = \"p\"\nbase_url = \"https://p.example.invalid\"\n\
-         upstream_model = \"u\"\ndialects = [\"anthropic\", \"openai\", \"openai-chat\"]\n",
+        "[[model]]\nid = \"m\"\n[[model.route]]\nprovider = \"p\"\nupstream_model = \"u\"\n[provider.p]\n\
+         base_url = \"https://p.example.invalid\"\ndialects = [\"anthropic\", \"openai\", \"openai-chat\"]\n",
     )
     .unwrap();
     let paths = Paths {

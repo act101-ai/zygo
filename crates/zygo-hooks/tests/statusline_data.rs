@@ -22,7 +22,7 @@ use zygo_core::session_view::SessionView;
 use zygo_core::statusline::Settings;
 use zygo_hooks::statusline::data::{collect, fetch_cap, line2_seam, log_width, width_source, LINE2_RUNS_FILE};
 use zygo_hooks::statusline::render::{color_mode, ClientUpdate, ColorMode, HudData, IconSet, Outcome, RenderEnv};
-use zygo_proxy::client::SessionStatus;
+use zygo_proxy::client::{LaunchMode, SessionStatus};
 use zygo_usage::{Store, TrimRow};
 
 /// SL-3: the render with the default settings, the form that the tests of SL-2 call.
@@ -143,7 +143,7 @@ fn op13() -> SessionStatus {
         spend_notional: Some(false),
         requests_total: Some(12),
         requests_priced: Some(12),
-        passthrough: Some(false),
+        mode: Some(LaunchMode::Key),
         team_session: Some(false),
         ..Default::default()
     }
@@ -548,7 +548,7 @@ fn h14_17_old_status_reply_drops_only_the_new_segments() {
     );
     assert_eq!((parsed.model, parsed.context_window, parsed.threshold, parsed.tokens_in, parsed.tokens_out), (None, None, None, None, None));
     assert_eq!((parsed.spend_usd, parsed.spend_notional, parsed.requests_total, parsed.requests_priced), (None, None, None, None));
-    assert_eq!((parsed.passthrough, parsed.team_session), (None, None));
+    assert_eq!((parsed.mode, parsed.team_session), (None, None));
 
     let server = Server::start(Reply::Json(200, OLD_REPLY.into()));
     let fx = Fx::served(&server);

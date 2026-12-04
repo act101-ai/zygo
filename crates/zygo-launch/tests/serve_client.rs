@@ -23,7 +23,7 @@ use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, LaunchOpts, Launcher, Pref
 use zygo_proxy::client::{SessionClient, SessionStatus, WindowArg};
 use zygo_proxy::serve::{self, ServeHandle, ServeOpts};
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{ManualClock, SessionGrant, SessionRequest, SUSPEND_AFTER};
+use zygo_proxy::session::{LaunchMode, ManualClock, SessionGrant, SessionRequest, SUSPEND_AFTER};
 use zygo_proxy::team::{new_token, PluginsReply, TeamConfigReply};
 use zygo_proxy::{Proxy, Url};
 use zygo_redact::act_lite_store::{store_path, Lookup};
@@ -238,7 +238,7 @@ fn req() -> SessionRequest {
         agent: "claude-code".parse::<Agent>().unwrap(),
         agent_version: String::new(),
         profile: None,
-        passthrough: false,
+        mode: LaunchMode::Key,
         repo: None,
         work: None,
         stored_values: Vec::new(),
@@ -921,7 +921,7 @@ fn mock_upstream() -> u16 {
 /// The server's `[[model]] test-up`, served by the mock upstream.
 fn up_model(port: u16) -> String {
     format!(
-        "[[model]]\nid = \"test-up\"\n[[model.provider]]\nname = \"mock\"\nbase_url = \"http://127.0.0.1:{port}\"\ndialects = [\"anthropic\"]\nupstream_model = \"test-up\"\n"
+        "[[model]]\nid = \"test-up\"\n[[model.route]]\nprovider = \"mock\"\nupstream_model = \"test-up\"\n[provider.mock]\nbase_url = \"http://127.0.0.1:{port}\"\ndialects = [\"anthropic\"]\n"
     )
 }
 
@@ -1130,7 +1130,7 @@ fn serve_launch_order_and_no_stored_value() {
     let body: serde_json::Value = serde_json::from_slice(&r[2].body).unwrap();
     let mut keys: Vec<&String> = body.as_object().unwrap().keys().collect();
     keys.sort();
-    assert_eq!(keys, ["agent", "agent_version", "passthrough", "profile", "repo", "work"]);
+    assert_eq!(keys, ["agent", "agent_version", "mode", "profile", "repo", "work"]);
     assert!(r.iter().all(|x| !x.body.windows(STORE_VALUE.len()).any(|w| w == STORE_VALUE.as_bytes())));
     assert!(Store::open(&fx.paths.usage_db).unwrap().sync_pending().unwrap().is_empty());
     // complete → cleared

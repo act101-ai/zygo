@@ -113,6 +113,7 @@ pub(crate) fn app(served: Served, opts: StartOpts, body_idle: Option<Duration>) 
         served: Arc::new(RwLock::new(Arc::new(served))),
         clock: opts.clock,
         pipeline: Arc::new(pipeline),
+        keys: opts.keys.clone(),
         http,
         direct,
         inflight: Arc::new(Semaphore::new(inflight_bytes)),
@@ -254,6 +255,8 @@ pub(crate) struct App {
     pub sessions: Sessions,
     pub clock: Arc<dyn Clock>,
     pub pipeline: Arc<Pipeline>,
+    /// The key resolver of stage 5: the status reply's `main_provider` (A§5.8) and the `codex` kind's refresh read it.
+    pub keys: Arc<dyn KeyResolver>,
     /// Upstream client with the system proxy settings, for a non-loopback host.
     pub http: reqwest::Client,
     /// Upstream client without proxy, for a loopback host.
@@ -267,7 +270,7 @@ pub(crate) struct App {
     pub usage_db: Option<PathBuf>,
     /// The rows reply's wait for a session's queued rows (§14, Q2).
     pub rows_wait: Duration,
-    /// `StartOpts.upstream_test` host names (the passthrough host seam).
+    /// `StartOpts.upstream_test` host names (the `claude` kind host seam).
     #[cfg(feature = "test-hooks")]
     pub test_hosts: Vec<String>,
 }

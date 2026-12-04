@@ -76,12 +76,14 @@ pub struct PlanPane {
     pub profile: Option<String>,
     pub args: Vec<String>,
     pub yolo: bool,
-    pub passthrough: bool,
     pub server: Option<String>,
     pub compact: Option<String>,
     pub config_dir: Option<String>,
     /// R§9.5: take the config directory from `[workspace] pool`.
     pub pool: bool,
+    /// R§9.5, auth providers design A§5.8: set by `up` when this pane took a directory of the pool; its launch is a
+    /// pool launch (`state::Launch::pool`). `false` from [`resolve`] and [`resolve_repository`].
+    pub pool_member: bool,
     /// R§7.4: the pin of the approved read; `Some` on each pane of [`resolve_repository`], `None` from [`resolve`].
     pub definition: Option<Pin>,
 }
@@ -246,11 +248,11 @@ fn plan_of(
                 profile: p.profile.clone(),
                 args: p.args.clone(),
                 yolo: p.yolo,
-                passthrough: p.passthrough,
                 server: p.server.clone(),
                 compact: p.compact.clone(),
                 config_dir: p.config_dir.clone(),
                 pool: p.pool,
+                pool_member: false,
                 definition: definition.cloned(),
             });
         }

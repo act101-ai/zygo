@@ -11,6 +11,7 @@
 #
 # What this run does to the operator's machine:
 # - It uses the real HOME and no CLAUDE_CONFIG_DIR, so Claude Code uses the operator's stored login.
+#   With --zygo, ZYGO_CONFIG pins each built-in role to the `claude` provider, so zygo launches in login mode.
 #   `--setting-sources project` leaves the operator's user settings, hooks and plugins out;
 #   `--strict-mcp-config` leaves the operator's MCP servers out; `--no-session-persistence` writes
 #   no transcript. Claude Code can still update its own state file under the real HOME.
@@ -238,7 +239,7 @@ EOF
   cat >"$RUN/agent-$name.sh" <<EOF
 #!/bin/sh
 cd '$C' || exit 1
-'$ZYGO' claude --passthrough -- -p '$prompt' --output-format stream-json --verbose --tools Bash --allowedTools '$allow' \\
+'$ZYGO' claude -- -p '$prompt' --output-format stream-json --verbose --tools Bash --allowedTools '$allow' \\
   --permission-prompts none --setting-sources project --strict-mcp-config --no-session-persistence \\
   </dev/null >'$RUN/out-$name.jsonl' 2>'$RUN/err-$name.txt'
 echo \$? >'$RUN/rc-$name.tmp'; mv '$RUN/rc-$name.tmp' '$RUN/rc-$name'
@@ -297,6 +298,24 @@ rline() {
 real_all() {
   command -v jq >/dev/null 2>&1 || { echo "live-detach: --zygo needs jq on PATH" >&2; exit 2; }
   printf '[features]\nworkspace_tool = true\n\n[loadout.pw15]\n[[loadout.pw15.window]]\n[[loadout.pw15.window.pane]]\nkind = "shell"\n' >"$RUN/zygo.toml"
+  # The pins of login mode: each built-in role on its built-in model, on the `claude` provider (docs/passthrough.md).
+  cat >>"$RUN/zygo.toml" <<'TOML'
+
+[role.lead]
+model = "claude-opus-5-5@claude"
+[role.design]
+model = "claude-fable-5-2@claude"
+[role.plan]
+model = "claude-opus-5-5@claude"
+[role.triage]
+model = "claude-opus-5-5@claude"
+[role.review]
+model = "claude-opus-5-5@claude"
+[role.code]
+model = "claude-sonnet-5-5@claude"
+[role.read]
+model = "claude-haiku-5-5@claude"
+TOML
   printf '%s\n' "launch ${ZV:-zygo ?}, real down" "claude $LIVE_CC_VER" "tmux $TV" >"$RUN/pw15.txt"
   # 27a: the slash premise (P16) first, with one run; then the other five.
   for pv in "slash off" "slash on" "bash off" "bash on" "tool off" "tool on"; do

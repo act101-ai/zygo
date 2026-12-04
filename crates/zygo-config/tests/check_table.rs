@@ -20,13 +20,15 @@ reasoning = "always"
 effort_levels = ["low", "high"]
 context_window = 200000
 max_output_tokens = 64000
-[[model.provider]]
-name = "p"
-base_url = ""
+[[model.route]]
+provider = "p"
 upstream_model = "u"
+
+[provider.p]
+base_url = ""
 dialects = ["anthropic"]
 key = "env:ZYGO_N3_TEST_KEY"
-[model.provider.flags]
+[provider.p.flags]
 fast = true
 
 [role.lead]
@@ -67,7 +69,7 @@ const UPDATE_FAULT: &str = "[update.clients.opencode]\nannounce = true\n";
 
 /// The check of each fault of [`FAULTS`] and [`UPDATE_FAULT`] and the path of its violation, in `order::CONFIG` order.
 const EXPECTED: [(&str, &str); 13] = [
-    ("catalog", "model[0].provider[0].base_url"),
+    ("catalog", "provider.p.base_url"),
     ("server-token", "server.token"),
     ("roles", "role.lead.model"),
     ("statusline", "statusline.style"),
@@ -76,7 +78,7 @@ const EXPECTED: [(&str, &str); 13] = [
     ("mail", "mail.host"),
     ("schema-rules", "schema_rule[0].code"),
     ("loadouts", "workspace.default_loadout"),
-    ("provider-flags", "model[0].provider[0].flags.fast"),
+    ("provider-flags", "provider.p.flags.fast"),
     ("redaction", "redaction.content.replacement"),
     ("update-clients", "update.clients.opencode.announce"),
     ("output-style", "plugins.output_style"),
@@ -161,4 +163,16 @@ fn checktable_check_with_holds_no_rule_block() {
         let found: Vec<&&str> = code.iter().filter(|l| l.contains(rule)).collect();
         assert!(found.is_empty(), "check_with holds a rule ({rule:?}): {found:?}");
     }
+}
+
+#[test] // auth providers design A§5.9, D2: with a [serve] token, the server-token check gives the serve faults
+fn checktable_server_token_check_gives_the_serve_faults_with_a_serve_token() {
+    let file = "[provider.mine]\nkind = \"codex\"\n";
+    let run = |text: &str| -> Vec<(Severity, String, String)> {
+        let row = CONFIG_CHECKS.iter().find(|c| c.name == "server-token").unwrap();
+        (row.run)(&cfg(text), RepositoryLoadout::NotAdded).into_iter().map(|v| (v.severity, v.path, v.message)).collect()
+    };
+    assert_eq!(run(file), Vec::new());
+    let served = format!("[serve]\ntokens = [{{ label = \"alice\", sha256 = \"00\" }}]\n{file}");
+    assert_eq!(run(&served), [(Severity::Error, "provider.mine".to_string(), "subscription providers are local only".to_string())]);
 }

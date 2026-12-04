@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-04",
+  "zygo_commit": "8e35151f5393",
+  "claude_code_version": "2.1.336",
+  "codex_version": "0.173.0",
+  "config": {
+    "lead": "claude-opus-5-5@claude",
+    "code": "gpt-6.2-sol@codex"
+  },
+  "g1": {
+    "lead": {
+      "provider": "claude",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "requests": 2,
+      "statuses": [
+        200
+      ]
+    },
+    "code": {
+      "provider": "codex",
+      "models": [
+        "gpt-6.2-sol"
+      ],
+      "requests": 1,
+      "statuses": [
+        200
+      ]
+    }
+  },
+  "pa1": {
+    "result": "pass",
+    "session_exit": 0,
+    "reply": "done",
+    "code_requests_200_on_codex": 1
+  },
+  "pa2": {
+    "result": "pass",
+    "codex_still_logged_in": true,
+    "codex_login_status": {
+      "exit": 0,
+      "first_line": "Logged in using ChatGPT"
+    },
+    "refresh": {
+      "result": "ok",
+      "injected_clock_ahead_s": 863550,
+      "old_expires_in_s": 863850,
+      "new_expires_in_s": 864000,
+      "access_token_changed": true,
+      "id_token_changed": true,
+      "refresh_token_rotated": true,
+      "account_id_kept": true,
+      "top_keys_kept": true
+    },
+    "zygo_auth_codex_status": {
+      "exit": 1,
+      "lines": [
+        "~/.codex ok until 2026-12-14T10:33:00Z",
+        "failed (HTTP 400)"
+      ]
+    }
+  },
+  "config_check": {
+    "exit": 0,
+    "path": "~/.cache/zygo-ap-tmp/AP-17/scratch/config.converted.toml"
+  },
+  "operator_files_changed": [
+    "~/.claude.json",
+    "~/.codex/auth.json"
+  ]
+}

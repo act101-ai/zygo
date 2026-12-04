@@ -42,7 +42,26 @@ fn loaded() -> Merged {
     load(&ctx()).unwrap()
 }
 
-const IDS: [&str; 6] = ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.2-astra", "gpt-6.2-sol"];
+const IDS: [&str; 14] = [
+    "claude-fable-5-2",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
+    "gpt-6.1-sol",
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+];
+
+/// The ids of premise PA3 (`pa3.model_ids` of `fixtures/codex-login/result.json`) that have no vendor model page,
+/// so no facts: the catalog does not list them (AP-13).
+const PA3_WITHOUT_PAGE: [&str; 2] = ["gpt-reserve", "codex-auto-review"];
 
 #[test]
 fn builtin_config_passes_check() {
@@ -68,10 +87,26 @@ fn every_row_has_source_and_date() {
     for (i, row) in d.catalog.0.iter().enumerate() {
         let f = row.facts.as_ref().unwrap_or_else(|| panic!("{} has no facts", row.id));
         assert!(f.source.as_deref().unwrap().starts_with("https://"), "{}", row.id);
-        // The Anthropic rows were checked again when HUD-4 added `cache_write_5m` and `long_context`.
-        let verified_on = if i < 4 { "2026-11-21" } else { "2026-11-18" };
+        // The Anthropic rows were checked again when HUD-4 added `cache_write_5m` and `long_context`; the GPT rows of
+        // PA3 were added from their model pages by AP-13.
+        let verified_on = match i {
+            0..4 => "2026-11-21",
+            4 | 5 => "2026-11-18",
+            _ => "2026-12-04",
+        };
         assert_eq!(f.verified_on.as_deref(), Some(verified_on), "{}", row.id);
-        assert_eq!(row.provider.len(), 1, "{}", row.id);
+        // A-D21: each Claude row lists `anthropic`, then the `claude` login route; A§5.6 item 8: each GPT row lists
+        // `openai`, then the `codex` login route. A login route has no price (A-D28).
+        assert_eq!(row.provider.len(), 2, "{}", row.id);
+        let c = &row.provider[1];
+        let (name, kind, base_url, dialect) = if i < 4 {
+            ("claude", ProviderKind::Claude, "https://api.anthropic.com", Dialect::Anthropic)
+        } else {
+            ("codex", ProviderKind::Codex, "https://chatgpt.com/backend-api/codex", Dialect::Openai)
+        };
+        assert_eq!((c.name.as_str(), c.kind, c.upstream_model.as_str()), (name, kind, row.id.as_str()));
+        assert_eq!((c.base_url.as_str(), &c.dialects, c.key.is_none(), c.account.is_none()), (base_url, &vec![dialect], true, true));
+        assert!(c.price_usd_per_mtok.is_none(), "{}", row.id);
         let p = &row.provider[0];
         let pr = p.price_usd_per_mtok.as_ref().unwrap();
         assert!(pr.input > 0.0 && pr.output > 0.0 && pr.cache_read > 0.0 && pr.cache_write > 0.0, "{}", row.id);
@@ -95,7 +130,17 @@ fn facts_match_vendor_docs() {
         ("claude-haiku-5-5", Reasoning::Switchable, 1_000_000, 128_000, false, true),
         ("gpt-6.2-astra", Reasoning::Always, 922_000, 128_000, false, false),
         ("gpt-6.2-sol", Reasoning::Always, 922_000, 128_000, false, false),
+        ("gpt-6.1-terra", Reasoning::Switchable, 922_000, 128_000, false, false),
+        ("gpt-6.1-sol", Reasoning::Always, 922_000, 128_000, false, false),
+        ("gpt-6-astra", Reasoning::Always, 922_000, 128_000, false, false),
+        ("gpt-6-sol", Reasoning::Switchable, 922_000, 128_000, false, false),
+        ("gpt-6-luna", Reasoning::Switchable, 922_000, 128_000, false, false),
+        ("gpt-5.6-sol", Reasoning::Switchable, 922_000, 128_000, false, false),
+        ("gpt-5.6-terra", Reasoning::Switchable, 922_000, 128_000, false, false),
+        ("gpt-5.6-luna", Reasoning::Switchable, 922_000, 128_000, false, false),
     ];
+    // A GPT model whose page lists reasoning effort `none` is switchable, on by default (`medium`), with `none` first.
+    let with_none: Vec<Effort> = [None].into_iter().chain(all.iter().copied()).collect();
     for (id, reasoning, cw, mo, sampling, forced) in table {
         let f = d.catalog.get(id).unwrap().facts.as_ref().unwrap();
         assert_eq!(f.reasoning, reasoning, "{id}");
@@ -103,7 +148,13 @@ fn facts_match_vendor_docs() {
         assert_eq!(f.max_output_tokens, mo, "{id}");
         assert_eq!(f.sampling, sampling, "{id}");
         assert_eq!(f.forced_tool_choice, forced, "{id}");
-        assert_eq!(f.effort_levels, all, "{id}");
+        let switchable = reasoning == Reasoning::Switchable;
+        let gpt = id.starts_with("gpt-");
+        assert_eq!(f.effort_levels, if switchable && gpt { with_none.clone() } else { all.clone() }, "{id}");
+        if gpt {
+            assert_eq!(f.reasoning_default_on, switchable.then_some(true), "{id}");
+            assert_eq!(f.source.as_deref(), Some(format!("https://developers.openai.com/api/docs/models/{id}").as_str()), "{id}");
+        }
     }
     let h = d.catalog.get("claude-haiku-5-5").unwrap().facts.as_ref().unwrap();
     assert_eq!(h.reasoning_default_on, Some(true));
@@ -163,7 +214,7 @@ fn show_lists_builtin_keys() {
     for line in [
         "role.lead.model = \"claude-opus-5-5\"  # builtin",
         "model.claude-opus-5-5.facts.context_window = 1000000  # builtin",
-        "model.claude-opus-5-5.provider.anthropic.key = \"env:ANTHROPIC_API_KEY\" <set>  # builtin",
+        "provider.anthropic.key = \"env:ANTHROPIC_API_KEY\" <set>  # builtin",
         "redaction.pattern.anthropic_api_key.action = \"redact\"  # builtin",
         "schema_rule.\"openai:closed_object\".severity = \"refuse\"  # builtin",
     ] {
@@ -249,4 +300,25 @@ fn load_returns_the_builtin_marketplace() {
     assert_eq!(names, ["act101"]);
     assert_eq!(m.config.marketplaces[0].source, "github:act101-ai/act101");
     assert_eq!(m.source_of("marketplace.act101"), Layer::Builtin);
+}
+
+/// A§5.6 item 8, PA3: each model id of PA3 with a vendor model page is in the catalog with an `openai` and a `codex`
+/// route; the ids without a page are not.
+#[test]
+fn pa3_model_ids_have_openai_and_codex_routes() {
+    let rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root().join("fixtures/codex-login/result.json")).unwrap()).unwrap();
+    let ids: Vec<&str> = rec["pa3"]["model_ids"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    let d = defaults();
+    for id in &ids {
+        match d.catalog.get(id) {
+            Some(row) => {
+                let routes: Vec<&str> = row.provider.iter().map(|p| p.name.as_str()).collect();
+                assert_eq!(routes, ["openai", "codex"], "{id}");
+            }
+            None => assert!(PA3_WITHOUT_PAGE.contains(id), "{id} is not in the catalog"),
+        }
+    }
+    let gpt: Vec<&str> = IDS.iter().copied().filter(|i| i.starts_with("gpt-")).collect();
+    assert!(gpt.iter().all(|i| ids.contains(i)), "a GPT row outside PA3");
+    assert_eq!(gpt.len() + PA3_WITHOUT_PAGE.len(), ids.len());
 }

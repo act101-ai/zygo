@@ -71,9 +71,10 @@ def build(root):
     tw(os.path.join(run, "members.txt"), "".join("%s %s %%%d %d %s\n" % (m, KEY[m], i, 100 + i, ZS[m]) for i, m in enumerate(M)))
     wj = os.path.join(run, "workspace.json")
     cd = {"ana": os.path.join(home, "pool", "a"), "ben": os.path.join(home, "pool", "b"), "ctl": None}
-    jw(wj, {"members": {KEY[m]: {"config_dir": cd[m], "launch": {"passthrough": True}, "agent_session": "s-" + m} for m in M}})
+    launch = {"ana": {"pool": True}, "ben": {"pool": True}, "ctl": {}}
+    jw(wj, {"members": {KEY[m]: {"config_dir": cd[m], "launch": launch[m], "agent_session": "s-" + m} for m in M}})
     jw(os.path.join(run, "expect.json"), {"a": HASH["ana"], "b": HASH["ben"], "c": HASH["ctl"]})
-    tw(os.path.join(run, "up.txt"), "zygo: ana, ben run in passthrough on pool %s/pool\nzygo: repo is up\n" % home)
+    tw(os.path.join(run, "up.txt"), "zygo: ana, ben pinned to claude on pool %s/pool\nzygo: repo is up\n" % home)
     ccd = {"ana": "pool/a", "ben": "pool/b", "ctl": None}
     procs = [{"pid": 1, "prog": "tmux", "member": None, "home_is_temp": True, "claude_config_dir": None, "git_env_diff": [],
               "real_dir_vars": [], "real_dir_files": 0, "remote_tcp": 0}]
@@ -398,9 +399,25 @@ check("PR2: no agent session for ben fails 2.1 only", f == ["2.1"], f)
 
 
 def ctl_in_pool(run, home, wj):
-    tw(os.path.join(run, "up.txt"), "zygo: ana, ben, ctl run in passthrough on pool %s/pool\n" % home)
+    tw(os.path.join(run, "up.txt"), "zygo: ana, ben, ctl pinned to claude on pool %s/pool\n" % home)
 f, _ = failed(ctl_in_pool)
 check("PR1: ctl named in the pool line fails 1.1 only", f == ["1.1"], f)
+
+
+def ctl_pool_launch(run, home, wj):
+    o = json.load(open(wj))
+    o["members"][KEY["ctl"]]["launch"] = {"pool": True}
+    jw(wj, o)
+f, _ = failed(ctl_pool_launch)
+check("PR1: a saved pool launch for ctl fails 1.1 only", f == ["1.1"], f)
+
+
+def ben_no_pool_launch(run, home, wj):
+    o = json.load(open(wj))
+    o["members"][KEY["ben"]]["launch"] = {}
+    jw(wj, o)
+f, _ = failed(ben_no_pool_launch)
+check("PR1: no saved pool launch for ben fails 1.1 only", f == ["1.1"], f)
 
 if bad:
     print("pool_analyze tests: %d failed" % bad)

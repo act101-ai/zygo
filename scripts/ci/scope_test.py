@@ -1377,6 +1377,10 @@ class OutsideReads(unittest.TestCase):
             ("fixtures/codex/help.txt", {"zygo-proxy"},
              {"zygo-core", "zygo-config", "zygo-plugins", "zygo-redact", "zygo-usage", "zygo-work", "zygo-hooks",
               "zygo-workspace", "zygo-launch", "zygo"}),
+            # Only tests read fixtures/codex-login: the crates that need zygo-config or zygo-proxy do not get it.
+            ("fixtures/codex-login/result.json", {"zygo", "zygo-config", "zygo-proxy"},
+             {"zygo-core", "zygo-plugins", "zygo-redact", "zygo-usage", "zygo-work", "zygo-hooks", "zygo-workspace",
+              "zygo-launch", "zygo-mcp"}),
             ("fixtures/opencode/help/opencode.txt", {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-workspace"},
              {"zygo-config", "zygo-plugins", "zygo-proxy", "zygo-redact", "zygo-usage", "zygo-work"}),
             # A unit test in crates/zygo-launch/src reads it, so zygo (which needs zygo-launch) gets it too.

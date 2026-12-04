@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -13,22 +13,24 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use bytes::{Bytes, BytesMut};
 use futures_util::{Stream, StreamExt};
-use http::header::{HeaderName, HeaderValue, AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
+use http::header::{HeaderName, HeaderValue, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderMap, StatusCode};
 use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{json, Value};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use zygo_config::keys::Secret;
-use zygo_config::{Catalog, Dialect, Facts, Family, Prices, Provider, SchemaRule, TokenUsage};
+use zygo_config::{Catalog, Dialect, Facts, Family, Prices, Provider, ProviderKind, SchemaRule, TokenUsage};
 use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_redact::DeadlinePolicy;
 use zygo_usage::{RedactionCount, RequestRow};
 
 use crate::cache;
 use crate::errors::ZygoError;
-use crate::passthrough::CredentialType;
+use crate::kind::claude::{self, CLAUDE_AI};
+use crate::kind::codex;
+use crate::kind::{self, Credential};
 use crate::pipeline::{Adjustment, ModelRoute, Pipeline, RequestCtx, ResponseCtx};
-use crate::provider::{loopback, unavailable, Candidate};
+use crate::provider::{allowed, loopback, unavailable, Candidate};
 use crate::resolve::Resolved;
 use crate::server::App;
 use crate::session::{InFlight, SessionState};
@@ -68,10 +70,23 @@ fn never(name: &str) -> bool {
     NEVER.contains(&name) || NEVER_PREFIX.iter().any(|p| name.starts_with(p))
 }
 
-/// A new header map for the upstream request (§7.3 and its note): the default list (`content-type`, `accept`, and
-/// `anthropic-version`, `anthropic-beta` to an `anthropic` upstream) or the provider's `forward_headers`, minus the
-/// never-list; then the provider's credential, marked sensitive.
+/// A new header map for the upstream request (§7.3 and its note): `forwarded_headers`, then the `api-key` kind's
+/// headers of `key` (A§5.1), marked sensitive.
 pub fn outbound_headers(client: &HeaderMap, p: &Provider, upstream: Dialect, key: Option<&Secret>) -> HeaderMap {
+    let c = key.map_or_else(Credential::none, |k| Credential::new(k.clone()));
+    with_credential(forwarded_headers(client, p, upstream), kind::of(ProviderKind::ApiKey).headers(&c, upstream))
+}
+
+/// `out` with each header of `cred`; a credential header replaces a forwarded one of the same name.
+fn with_credential(mut out: HeaderMap, cred: HeaderMap) -> HeaderMap {
+    out.extend(cred);
+    out
+}
+
+/// The client headers the upstream gets (§7.3 and its note): the default list (`content-type`, `accept`, and
+/// `anthropic-version`, `anthropic-beta` to an `anthropic` upstream) or the provider's `forward_headers`, minus the
+/// never-list.
+pub fn forwarded_headers(client: &HeaderMap, p: &Provider, upstream: Dialect) -> HeaderMap {
     let mut list: Vec<String> = vec!["content-type".into(), "accept".into()];
     if upstream == Dialect::Anthropic {
         list.extend(["anthropic-version".into(), "anthropic-beta".into()]);
@@ -87,17 +102,6 @@ pub fn outbound_headers(client: &HeaderMap, p: &Provider, upstream: Dialect, key
         }
         for v in client.get_all(&name) {
             out.append(name.clone(), v.clone());
-        }
-    }
-    // Each vendor's scheme. A key that is no valid header value is not sent.
-    if let Some(k) = key {
-        let (name, value) = match upstream {
-            Dialect::Anthropic => ("x-api-key", HeaderValue::from_str(k.expose())),
-            Dialect::Openai | Dialect::OpenaiChat => ("authorization", HeaderValue::from_str(&format!("Bearer {}", k.expose()))),
-        };
-        if let Ok(mut v) = value {
-            v.set_sensitive(true);
-            out.insert(name, v);
         }
     }
     out
@@ -223,7 +227,7 @@ struct Pending {
     sink: Arc<UsageSink>,
     /// The served provider's price: the row's cost and the session spend.
     prices: Option<Prices>,
-    /// Passthrough (H§7.3 step 4), where `prices` is `None`: the session spend only.
+    /// A subscription route (H§7.3 step 4, A-D28), where `prices` is `None`: the session spend only.
     notional_prices: Option<Prices>,
     usage: Usage,
     /// The 5-minute and 1-hour parts of `usage.cache_write` (AU33).
@@ -234,7 +238,7 @@ struct Pending {
     windows: Option<window::RequestWindows>,
     /// Set when the request is accepted (AU91).
     in_flight: Option<InFlight>,
-    /// Passthrough, an upstream status that is not 2xx: the capture for the `upstream_errors` row (§14, FIX-10).
+    /// A `claude` route, an upstream status that is not 2xx: the capture for the `upstream_errors` row (§14, FIX-10).
     upstream_error: Option<ErrorCapture>,
 }
 
@@ -252,7 +256,7 @@ impl Drop for Pending {
             cache_write_1h: self.split.map(|s| s.h1),
         };
         // One price call (AU5, H§7.3 step 3): its result is the row's cost and the session's spend. A notional
-        // price is the session's alone: the passthrough row costs 0 (§14).
+        // price is the session's alone: the row of a subscription route costs 0 (§14, A-D28).
         let (table, on_row) = match &self.prices {
             Some(p) => (Some(p), true),
             None => (self.notional_prices.as_ref(), false),
@@ -313,7 +317,6 @@ pub(crate) async fn handle(app: Arc<App>, s: Arc<SessionState>, route: ModelRout
         compaction: client.compaction_header.is_some_and(|n| h.contains_key(n)),
         route: route.client_path().into(),
         profile: s.profile.as_ref().map(|p| p.name.clone()),
-        passthrough: s.passthrough,
         repo: s.repo.clone(),
         work_item: s.work.clone(),
         ..Default::default()
@@ -341,6 +344,36 @@ pub(crate) async fn handle(app: Arc<App>, s: Arc<SessionState>, route: ModelRout
             }
             e.response(route.dialect())
         }
+    }
+}
+
+/// The credential of the `codex` provider `p` for a request now (A§5.6 item 3): the login of its account as read,
+/// or renewed under the account's lock when its token is inside the margin of PA2. `Ok(None)`: no login to read
+/// (stage 5's credential stays). The lock wait and the file work run on a blocking thread; the token endpoint is
+/// reached with the upstream client. A failed refresh is `503 zygo_auth_refresh_failed`. A renewal whose write of
+/// `auth.json` failed gives its new login (kept in `codex::RECOVERY_FILE`) and its code as an adjustment.
+async fn codex_login(app: &Arc<App>, p: &Provider, test_hosts: &[String]) -> Result<Option<(Credential, Option<Adjustment>)>, ZygoError> {
+    let Some(dir) = codex::dir_of(p, &app.keys.logins()) else { return Ok(None) };
+    let now = SystemTime::from(app.clock.utc());
+    let endpoint = codex::refresh_url(test_hosts).filter(|u| allowed(u.as_str(), test_hosts));
+    // A loopback upstream never goes through a proxy (C3).
+    let http = match &endpoint {
+        Some(u) if loopback(u, &[]) => app.direct.clone(),
+        _ => app.http.clone(),
+    };
+    let handle = tokio::runtime::Handle::current();
+    let r =
+        tokio::task::spawn_blocking(move || codex::current(&dir, endpoint.as_ref(), now, &|u, b| handle.block_on(codex::post(&http, u, b)))).await;
+    match r {
+        Ok(Ok(l)) => Ok(l.map(|l| (l.credential(), None))),
+        Ok(Err(e)) => match e.renewed() {
+            Some(l) => Ok(Some((l.clone().credential(), Some(Adjustment(e.code().to_string()))))),
+            None => Err(ZygoError::auth_refresh_failed(&p.name, &e)),
+        },
+        Err(e) => match e.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(_) => Err(unavailable()),
+        },
     }
 }
 
@@ -391,9 +424,6 @@ async fn run(
     let (mut ctx, r, permit, requested) = match tokio::task::spawn_blocking(move || {
         let r = pipeline.on_request(&mut ctx);
         let requested = requested_name(&ctx, &r, &name);
-        if ctx.session.passthrough {
-            passthrough_names(&mut ctx, requested.as_deref());
-        }
         (ctx, r, permit, requested)
     })
     .await
@@ -461,23 +491,50 @@ async fn run(
     let mut served = None;
     let mut last = None;
     let mut refused: Option<ZygoError> = None;
-    // Passthrough: the client's login goes only to the type's upstream host (§12.2, §12.4).
-    let pt = s.passthrough.then(|| CredentialType::for_agent(s.agent)).flatten();
+    // The `claude` kind: the client's login goes only to the row's upstream host (A§5.5; §12.2, §12.4).
     #[cfg(feature = "test-hooks")]
-    let on_host = |t: &CredentialType, u: &Url| crate::passthrough::on_host(t, u, &app.test_hosts);
+    let test_hosts: &[String] = &app.test_hosts;
     #[cfg(not(feature = "test-hooks"))]
-    let on_host = |t: &CredentialType, u: &Url| t.host_matches(u);
-    for c in &ctx.candidates {
+    let test_hosts: &[String] = &[];
+    for i in 0..ctx.candidates.len() {
+        let c = &ctx.candidates[i];
         // count_tokens is not translated (§7.3).
         if route == ModelRoute::CountTokens && c.dialect != ctx.dialect {
             continue;
         }
-        let Ok(url) = upstream_url(&c.provider.base_url, upstream_path(route, c.dialect), query.as_deref()) else { continue };
-        if pt.is_some_and(|t| !on_host(t, &url)) {
+        // The `codex` kind: the backend's own path (PA1); its login goes only to the backend's host (A§5.6).
+        let chatgpt = c.provider.kind == ProviderKind::Codex;
+        let path = if chatgpt { codex::PATH } else { upstream_path(route, c.dialect) };
+        let Ok(url) = upstream_url(&c.provider.base_url, path, query.as_deref()) else { continue };
+        let login = c.provider.kind == ProviderKind::Claude;
+        if (login && !claude::on_host(&url, test_hosts)) || (chatgpt && !codex::on_host(&url, test_hosts)) {
             continue;
         }
+        // The `codex` kind: a token inside the margin of PA2 is renewed before the request goes out (A§5.6 item 3); a
+        // failed refresh is this candidate's failure.
+        if chatgpt {
+            match codex_login(app, &c.provider, test_hosts).await {
+                Ok(Some((cr, note))) => {
+                    ctx.candidates[i].credential = cr;
+                    ctx.adjustments.extend(note);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    refused.get_or_insert(e);
+                    continue;
+                }
+            }
+        }
+        let c = &ctx.candidates[i];
         // A translation error is this candidate's failure (§7.6); with no candidate attempted it is the reply (§7.3 note (d)).
-        let (body, extra, nulls) = match attempt_body(&mut ctx.body, &ctx.raw, ctx.changed, c, ctx.dialect, &rw) {
+        // The `codex` kind: the forced fields of PA1 on the body the candidate gets (A§5.6 item 4).
+        let (body, extra, nulls) = match attempt_body(&mut ctx.body, &ctx.raw, ctx.changed, c, ctx.dialect, &rw).and_then(|(b, e, n)| {
+            if chatgpt {
+                codex::force_fields(&b).map(|b| (b, e, n))
+            } else {
+                Ok((b, e, n))
+            }
+        }) {
             Ok(x) => x,
             Err(e) => {
                 refused.get_or_insert(e);
@@ -487,19 +544,23 @@ async fn run(
         attempted = true;
         // A loopback upstream never goes through a proxy (C3).
         let http = if loopback(&url, &[]) { &app.direct } else { &app.http };
-        let mut out = match pt {
-            Some(t) => t.outbound(&ctx.headers, &c.provider),
-            None => outbound_headers(&ctx.headers, &c.provider, c.dialect, c.key.as_ref()),
-        };
+        let mut out =
+            with_credential(forwarded_headers(&ctx.headers, &c.provider, c.dialect), kind::of(c.provider.kind).headers(&c.credential, c.dialect));
+        if login {
+            CLAUDE_AI.add_forwarded(&ctx.headers, &mut out);
+        }
+        if chatgpt {
+            codex::add_request_headers(&mut out, &s.id);
+        }
         // A Responses client sends no `anthropic-version`; the Anthropic API needs it (K§6.4.3).
         if ctx.dialect == Dialect::Openai && c.dialect == Dialect::Anthropic && !out.contains_key("anthropic-version") {
             out.insert("anthropic-version", HeaderValue::from_static(ANTHROPIC_VERSION));
         }
         let sent = http.post(url).headers(out).body(body).send().await;
         match sent {
-            Ok(r) if r.status().is_server_error() || r.status() == StatusCode::TOO_MANY_REQUESTS => last = Some((r, c, extra, nulls)),
+            Ok(r) if r.status().is_server_error() || r.status() == StatusCode::TOO_MANY_REQUESTS => last = Some((r, i, extra, nulls)),
             Ok(r) => {
-                served = Some((r, c, extra, nulls));
+                served = Some((r, i, extra, nulls));
                 break;
             }
             Err(e) if e.is_connect() => last = None,
@@ -512,31 +573,45 @@ async fn run(
     }
     let model = resolved.model.clone();
     let pins = || s.pins.lock().unwrap_or_else(|e| e.into_inner());
-    // A served attempt pins its provider once its response is accepted (below).
-    let pin = served.is_some();
-    let (resp, c, extra, nulls) = match (served, last) {
+    // A§5.3: the cache pin orders the unpinned list only; a pinned request neither writes nor removes it.
+    let unpinned = resolved.pin.is_none();
+    // A served unpinned attempt pins its provider once its response is accepted (below).
+    let pin = served.is_some() && unpinned;
+    let (resp, i, extra, nulls) = match (served, last) {
         (Some(x), _) => x,
         // All attempts failed (§10.4): the pin is removed; the last 5xx or 429 goes to the client.
         (None, Some(x)) => {
-            pins().remove(&model);
+            if unpinned {
+                pins().remove(&model);
+            }
             x
         }
         (None, None) => {
-            if attempted {
+            if attempted && unpinned {
                 pins().remove(&model);
             }
             return Err(refused.filter(|_| !attempted).unwrap_or_else(unavailable));
         }
     };
+    let c = &ctx.candidates[i];
 
     let mut status = resp.status();
     // The upstream `content-length`: a body that reached it is finished although the server stops polling (FIX-10).
     let body_len = resp.content_length();
-    let mut streamed = resp
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("text/event-stream"));
+    // The Codex backend sends its 2xx stream with no content-type (PA1 `response_content_type` null; the live run of
+    // AP-17): such a body is read as the stream it is.
+    let bare_stream = c.provider.kind == ProviderKind::Codex && status.is_success() && resp.headers().get(CONTENT_TYPE).is_none();
+    let mut streamed = bare_stream
+        || resp
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("text/event-stream"));
+    // The `codex` kind streams each answer (PA1 `stream: true`): a 2xx stream to a client that did not ask to stream is
+    // collected into its one Response object, then served as a whole body (A§5.6 item 4).
+    let collect =
+        c.provider.kind == ProviderKind::Codex && status.is_success() && streamed && ctx.body.get("stream").and_then(Value::as_bool) != Some(true);
+    streamed &= !collect;
     // A translated response (§7.6): a 2xx SSE stream goes through the mapper; any other body is read whole (at most
     // COPY_MAX, with the in-flight charge still held) and mapped.
     let sse_upstream = streamed;
@@ -544,10 +619,13 @@ async fn run(
     // A translated body reaches the tee as Messages events or a Messages body: the mapper output, an Anthropic
     // upstream, or `translate_response` (K§6.4.2 C3).
     let form = if translated { Dialect::Anthropic } else { c.dialect };
-    // The configured key without ASCII whitespace at its ends: what an upstream echoes (K§6.4.4).
-    let key = c.key.as_ref().map(|k| k.expose().trim_ascii());
+    // The secret of the kind's credential without ASCII whitespace at its ends: what an upstream echoes (K§6.4.4).
+    let key = c.credential.scrub_key().map(|k| k.expose().trim_ascii());
     let estimate = string_bytes(&ctx.body).div_ceil(BYTES_PER_TOKEN);
     let mut headers = response_headers(resp.headers(), translated, s.team_label.is_some());
+    if bare_stream {
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+    }
     let mut adjustments = ctx.adjustments;
     adjustments.extend(extra);
     // With a provider key (K§6.4.4): a header that holds it is dropped, on every path; an encoded body is refused,
@@ -583,6 +661,14 @@ async fn run(
     // read, before any stage reads it: the translator, the mapper, the restore filter, the encoder, the tee and the
     // line stages (K§6.4.4 (4)). Its length is no longer known.
     let mut raw: Upstream = Box::pin(resp.bytes_stream());
+    if collect {
+        let bytes = read_capped(raw).await.map_err(|e| read_failed(slot, c, &adjustments, e))?;
+        let r = codex::collect(&bytes).ok_or_else(|| read_failed(slot, c, &adjustments, upstream_bad_response()))?;
+        let out = Bytes::from(serde_json::to_vec(&r).unwrap_or_default());
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        headers.remove(CONTENT_LENGTH);
+        raw = futures_util::stream::once(async move { Ok(out) }).boxed();
+    }
     if let Some(k) = key.and_then(KeyScrub::new).filter(|_| status.is_success() && !restore_whole) {
         headers.remove(CONTENT_LENGTH);
         raw = key_scrubbed(raw, k);
@@ -682,8 +768,10 @@ async fn run(
     }
     drop(permit);
     let mut tee = Tee::new(streamed).with_lines(form);
-    // Passthrough, not 2xx: the copy stays after `finish` for the upstream_errors capture (§14, FIX-10).
-    if s.passthrough && !status.is_success() {
+    // A `claude` route, not 2xx: the copy stays after `finish` for the upstream_errors capture (§14, FIX-10).
+    let login_error = (c.provider.kind == ProviderKind::Claude && !status.is_success())
+        .then(|| c.credential.secret().map(|k| Secret::new(k.expose().trim())).filter(|k| !k.expose().is_empty()));
+    if login_error.is_some() {
         tee.keep_body();
     }
     // Only an SSE upstream body is rewritten (§10.2.6): not a whole body sent to the client as SSE.
@@ -700,9 +788,13 @@ async fn run(
     p.row.status = status.as_u16();
     p.row.latency_ms = ms(app, start);
     p.row.provider = c.provider.name.clone();
+    // A-D28: the column records a subscription route; such a route has no price, so the row costs 0 and the session
+    // spend takes the notional price.
+    p.row.passthrough = c.provider.kind.is_subscription();
     p.row.adjustments = names(&adjustments);
-    p.prices = c.provider.price_usd_per_mtok.clone();
-    p.notional_prices = resolved.notional_prices.clone();
+    let subscription = c.provider.kind.is_subscription();
+    p.prices = c.provider.price_usd_per_mtok.clone().filter(|_| !subscription);
+    p.notional_prices = resolved.notional_prices.clone().filter(|_| subscription);
     let rctx = ResponseCtx {
         session: s.clone(),
         cfg: ctx.cfg.clone(),
@@ -731,6 +823,7 @@ async fn run(
         done: false,
         failed: false,
         body_len,
+        login_error,
     };
     let mut out = Response::new(Body::from_stream(futures_util::stream::unfold(flow, next_chunk)));
     *out.status_mut() = status;
@@ -944,19 +1037,6 @@ fn requested_name(ctx: &RequestCtx, r: &Result<(), ZygoError>, name: &str) -> Op
 /// The secret pass's output for `name`, `[1m]` stripped; `None` on a `block` match or a panic.
 fn row_name(s: &SessionState, name: &str) -> Option<String> {
     crate::redact_stage::secret_pass(s, name, &DeadlinePolicy::default()).map(|n| strip_1m(&n))
-}
-
-/// Passthrough (§12.4) sends and serves the name stage 6 left (§7.3 note (b), C4): each candidate's `upstream_model`
-/// is `body.model`; an unmatched name's `Resolved.model` is `requested` (`""` when `None`).
-fn passthrough_names(ctx: &mut RequestCtx, requested: Option<&str>) {
-    if let Some(m) = ctx.body.get("model").and_then(Value::as_str) {
-        for c in &mut ctx.candidates {
-            c.provider.upstream_model = m.to_string();
-        }
-    }
-    if let Some(rs) = ctx.resolved.as_mut().filter(|rs| rs.model == rs.requested) {
-        rs.model = requested.unwrap_or_default().to_string();
-    }
 }
 
 /// `openrouter.ai` or a subdomain (§7.5).
@@ -1633,6 +1713,8 @@ struct Flow {
     failed: bool,
     /// The upstream `content-length`, when it sent one.
     body_len: Option<u64>,
+    /// A `claude` route that answered a status that is not 2xx: the login, for the scrub of the `upstream_errors` row.
+    login_error: Option<Option<Secret>>,
 }
 
 impl Flow {
@@ -1650,21 +1732,13 @@ impl Drop for Flow {
         }
         self.pending.usage = self.tee.usage();
         self.pending.split = self.tee.cache_split();
-        // Passthrough, not 2xx: raw bytes and the login for the usage writer; no parse and no pass here (§14, FIX-10 B1).
-        // A body that did not finish is not trusted: no head, so both fields are empty (round 2 M3).
-        if self.pending.row.passthrough && !self.rctx.status.is_success() {
+        // A `claude` route, not 2xx: raw bytes and the login for the usage writer; no parse and no pass here (§14,
+        // FIX-10 B1). A body that did not finish is not trusted: no head, so both fields are empty (round 2 M3).
+        if let Some(credential) = self.login_error.take() {
             let head = match self.tee.body() {
                 Some(b) if self.finished() => b[..b.len().min(ERROR_BODY_MAX)].to_vec(),
                 _ => Vec::new(),
             };
-            let credential = self
-                .rctx
-                .headers
-                .get(AUTHORIZATION)
-                .and_then(|v| v.to_str().ok())
-                .map(|v| v.split_once(' ').map_or(v, |(_, t)| t).trim())
-                .filter(|t| !t.is_empty())
-                .map(Secret::new);
             self.pending.upstream_error = Some(ErrorCapture { head, credential, session: self.pending.session.clone() });
         }
         // The encoder's codes (K§6.4.3 obligations 2, 3) reach the row.

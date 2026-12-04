@@ -1,0 +1,24 @@
+{
+  "premise": "PA5",
+  "claude_code_version": "2.1.336",
+  "date": "2026-12-03",
+  "flag_model": {
+    "sent": "lead",
+    "requests": 1,
+    "login": true,
+    "model": "lead"
+  },
+  "slash_model": {
+    "sent": "lead",
+    "requests": 3,
+    "login": true,
+    "model": "lead"
+  },
+  "subagent_model": {
+    "sent": "code",
+    "requests": 4,
+    "login": true,
+    "model": "code"
+  },
+  "result": "pass"
+}

@@ -233,8 +233,8 @@ fn w18_17_up_from_an_agent_tool_cleans_the_pane_environment() {
     config(
         &h,
         &format!(
-            "[[model]]\nid = \"test-env\"\n[[model.provider]]\nname = \"p-env\"\nbase_url = \"http://127.0.0.1:{port}\"\n\
-             dialects = [\"anthropic\"]\nupstream_model = \"up-env\"\nkey = \"env:ZYGO_TEST_KEY\"\n\
+            "[[model]]\nid = \"test-env\"\n[[model.route]]\nprovider = \"p-env\"\nupstream_model = \"up-env\"\n\
+             [provider.p-env]\nbase_url = \"http://127.0.0.1:{port}\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_TEST_KEY\"\n\
              [role.lead]\nmodel = \"test-env\"\ndescription = \"d\"\nprompt = \"p\"\n{}",
             loadout("l17", &[&[CC, SH]])
         ),

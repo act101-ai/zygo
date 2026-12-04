@@ -25,11 +25,17 @@ const SET: [&str; 11] = [
     "DISABLE_LOGOUT_COMMAND",
 ];
 
+/// A§5.4: an `anthropic` key in the launch environment, so the built-in Claude roles resolve first to the `anthropic`
+/// route and the launch is in key mode. The child does not get it (the §8.4 deny list).
+fn key_mode(o: &mut zygo_launch::LaunchOpts) {
+    o.env.0.push(("ANTHROPIC_API_KEY".into(), ["stub", "key"].join("-").into()));
+}
+
 /// A branch work source and a catalog provider whose key variable (`MYPROVIDER_KEY`) is named by no denylist prefix.
 const CATALOG_CONFIG: &str = concat!(
     "[work]\nsources = [\"branch\"]\n",
-    "[[model]]\nid = \"test-env\"\n[[model.provider]]\nname = \"p-env\"\nbase_url = \"https://example.invalid\"\n",
-    "dialects = [\"anthropic\"]\nupstream_model = \"up-env\"\nkey = \"env:MYPROVIDER_KEY\"\n"
+    "[[model]]\nid = \"test-env\"\n[[model.route]]\nprovider = \"p-env\"\nupstream_model = \"up-env\"\n",
+    "[provider.p-env]\nbase_url = \"https://example.invalid\"\ndialects = [\"anthropic\"]\nkey = \"env:MYPROVIDER_KEY\"\n"
 );
 
 fn assert_no_denied(env: &BTreeMap<String, String>, set: &[&str]) {
@@ -456,6 +462,7 @@ fn death_by_signal_sets_signal_and_an_exit_code_does_not() {
 fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
     let rig = rig();
     let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
+        key_mode(o);
         o.yolo = true;
         o.args = vec!["--print".into(), "hello".into()];
     });
@@ -539,7 +546,10 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
 fn every_command_zygo_writes_for_claude_code_runs_in_the_agents_shell() {
     let rig = rig();
     // Only this test runs the commands, so only this test needs the shell (Git for Windows on a Windows machine; CI runs cargo tests on Linux only).
-    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.env.0.push(("ZYGO_STUB_SHELL".into(), shell().into_os_string())));
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
+        key_mode(o);
+        o.env.0.push(("ZYGO_STUB_SHELL".into(), shell().into_os_string()))
+    });
     assert_eq!(r.code, 0, "{}", r.stderr);
     let q = spec_quote(&rig.zygo);
     let cmds: BTreeSet<String> = [
@@ -601,10 +611,14 @@ fn inline_agents_json_with_shell_metacharacters_reaches_the_agent_intact() {
 }
 
 #[test]
-fn claude_code_session_token_stays_in_the_token_file_and_in_passthrough_in_settings_and_custom_headers() {
-    for passthrough in [false, true] {
+fn claude_code_session_token_stays_in_the_token_file_and_in_login_mode_in_settings_and_custom_headers() {
+    // Login mode from a pool member's pins (A§5.8).
+    for login in [false, true] {
         let rig = rig();
-        let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.passthrough = passthrough);
+        let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
+            key_mode(o);
+            o.pool_member = login
+        });
         assert_eq!(r.code, 0, "{}", r.stderr);
         let token = r.cap.session["token"].trim().to_string();
         assert!(token.len() > 8);
@@ -613,15 +627,15 @@ fn claude_code_session_token_stays_in_the_token_file_and_in_passthrough_in_setti
             .cap
             .session
             .iter()
-            .filter(|(k, v)| !(*k == "token" || (passthrough && *k == "settings.json")) && v.contains(&token))
+            .filter(|(k, v)| !(*k == "token" || (login && *k == "settings.json")) && v.contains(&token))
             .map(|(k, _)| k)
             .collect();
-        assert!(files.is_empty(), "passthrough {passthrough}: the token is in {files:?}");
+        assert!(files.is_empty(), "login {login}: the token is in {files:?}");
         let vars: Vec<&String> =
-            r.cap.env.iter().filter(|(k, v)| !(passthrough && *k == "ANTHROPIC_CUSTOM_HEADERS") && v.contains(&token)).map(|(k, _)| k).collect();
-        assert!(vars.is_empty(), "passthrough {passthrough}: the token is in {vars:?}");
-        assert_eq!(r.cap.env["ANTHROPIC_CUSTOM_HEADERS"].lines().any(|l| l == line), passthrough);
-        assert_eq!(r.cap.settings["env"]["ANTHROPIC_CUSTOM_HEADERS"].as_str().unwrap().lines().any(|l| l == line), passthrough);
+            r.cap.env.iter().filter(|(k, v)| !(login && *k == "ANTHROPIC_CUSTOM_HEADERS") && v.contains(&token)).map(|(k, _)| k).collect();
+        assert!(vars.is_empty(), "login {login}: the token is in {vars:?}");
+        assert_eq!(r.cap.env["ANTHROPIC_CUSTOM_HEADERS"].lines().any(|l| l == line), login);
+        assert_eq!(r.cap.settings["env"]["ANTHROPIC_CUSTOM_HEADERS"].as_str().unwrap().lines().any(|l| l == line), login);
         assert!(r.cap.argv.iter().all(|a| !a.contains(&token)), "argv");
         assert!(!r.stderr.contains(&token), "stderr");
         assert!(!r.cap.session["session.log"].contains(&token), "session log");

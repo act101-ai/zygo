@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Format: `cargo fmt --all` (`rustfmt.toml`). CI checks `cargo fmt --all --check`.
 - All tests: `cargo test --workspace --locked --no-fail-fast`
 - One crate: `cargo test -p zygo-proxy`
-- One test: `cargo test -p zygo-proxy --test passthrough <test_name>`
+- One test: `cargo test -p zygo-proxy --test claude_kind <test_name>`
 - Install scripts: `sh scripts/test-install.sh` (macOS, Linux), `pwsh scripts/test-install.ps1` (Windows)
 - Docs checks: `sh scripts/check-premises.sh` (also in the CI `premises` job), `cargo test -p zygo-core --test conformance` (also in the workspace tests). Write `docs/conformance.md` and `docs/conformance.json` again: `ZYGO_WRITE_CONFORMANCE=1 cargo test -p zygo-core --test conformance conformance_tree`
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Live check #28 (node N38, spec §20 #28): one `zygo claude --passthrough -p` answer on the
+# Live check #28 (node N38, spec §20 #28): one `zygo claude -p` answer in login mode on the
 # claude.ai login that Claude Code already stores; no login token and no zygo session token in
 # any zygo file. No mock and no key.
 # Usage: sh scripts/premises/live-passthrough.sh [--scan-only [<session id>]]
@@ -21,7 +21,8 @@
 # - zygo writes its own state under the real ~/.local/share/zygo (usage rows stay there; the
 #   plugin snapshot under ~/.local/share/zygo/plugins is created or refreshed) and ~/.cache/zygo
 #   (the session folder, removed by zygo at exit): zygo has no variable to move them. ZYGO_CONFIG
-#   points at an empty file, so the operator's zygo config is not read.
+#   points at a file of the run that pins each built-in role to the `claude` provider (login
+#   mode, docs/passthrough.md), so the operator's zygo config is not read.
 # - Variables of an enclosing Claude Code session (CLAUDECODE, CLAUDE_CODE_*, ...) are dropped,
 #   as in a plain terminal.
 # Run it after the pinned Claude Code is first on PATH (docs/live-checks.md).
@@ -150,7 +151,23 @@ fi
 
 pinned_agents
 live_run p28
-: >"$RUN/zygo.toml"
+# The pins: each built-in role on its built-in model, on the `claude` provider.
+cat >"$RUN/zygo.toml" <<'TOML'
+[role.lead]
+model = "claude-opus-5-5@claude"
+[role.design]
+model = "claude-fable-5-2@claude"
+[role.plan]
+model = "claude-opus-5-5@claude"
+[role.triage]
+model = "claude-opus-5-5@claude"
+[role.review]
+model = "claude-opus-5-5@claude"
+[role.code]
+model = "claude-sonnet-5-5@claude"
+[role.read]
+model = "claude-haiku-5-5@claude"
+TOML
 # The session id comes from the run's own usage row (rows after this rowid), not from the folder
 # listing. During the run every new session folder's session.log is copied (every 0.2 s, so the
 # last lines before zygo removes the folder at exit may be missed); the copy of the folder whose
@@ -161,7 +178,7 @@ ls "$SESS" 2>/dev/null | sort >"$RUN/before.txt" || true
   for v in $(env | sed -n 's/^\(CLAUDE[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
   export ZYGO_CONFIG="$RUN/zygo.toml" DISABLE_AUTOUPDATER=1
   cd "$R"
-  exec "$ZYGO_BIN" claude --passthrough -- -p "Reply with the single word ready." </dev/null >"$RUN/out.txt" 2>"$RUN/err.txt"
+  exec "$ZYGO_BIN" claude -- -p "Reply with the single word ready." </dev/null >"$RUN/out.txt" 2>"$RUN/err.txt"
 ) &
 PID=$!
 LIVE_PIDS="${LIVE_PIDS:-} $PID"
@@ -186,7 +203,7 @@ if [ "$rc" -eq 2 ] && grep -q 'zygo cannot launch with it' "$RUN/err.txt"; then
   exit 0
 fi
 
-sqlite3 -json "$DB" "select role_served, passthrough, status, estimated_usd, agent_version from requests where session = '$ID' order by ts, rowid" >"$RUN/28-usage.json" 2>/dev/null || true
+sqlite3 -json "$DB" "select role_served, provider, passthrough, status, estimated_usd, agent_version from requests where session = '$ID' order by ts, rowid" >"$RUN/28-usage.json" 2>/dev/null || true
 [ -s "$RUN/28-usage.json" ] || echo '[]' >"$RUN/28-usage.json"
 scrub "$RUN/28-usage.json" >"$RUN/28-usage.scrubbed.json"
 
@@ -206,14 +223,14 @@ store_scan "$RUN/scan.txt" "$ID" || st=$?
 
 last=$(jq -c '.[-1] // {}' "$RUN/28-usage.json")
 rows=$(jq 'length' "$RUN/28-usage.json")
-ok=$(jq -r '(length > 0) and (.[-1].role_served == "subscription") and (.[-1].passthrough == 1) and (.[-1].status == 200) and (.[-1].estimated_usd == 0)' "$RUN/28-usage.json")
+ok=$(jq -r '(length > 0) and (.[-1].provider == "claude") and (.[-1].passthrough == 1) and (.[-1].status == 200) and (.[-1].estimated_usd == 0)' "$RUN/28-usage.json")
 reply=$(tr -d '\r\n' <"$RUN/out.txt" | cut -c1-40)
 if [ -z "$leaks" ] && [ "$st" -eq 0 ]; then
   cp "$RUN/28-usage.scrubbed.json" "$FX/28-usage.json"
   scrub "$RUN/scan.txt" >"$FX/28-store-scan.txt"
 fi
 if [ -z "$ID" ]; then
-  result 28 fail "exit $rc, reply \"$reply\"; no usage row of a passthrough session after the run"
+  result 28 fail "exit $rc, reply \"$reply\"; no usage row of a claude provider session after the run"
 elif [ -z "$log" ]; then
   result 28 fail "(no session.log copy) exit $rc, reply \"$reply\"; $rows usage row(s), last $last; leak scan over $scanned: ${leaks:-none}"
 elif [ "$rc" -eq 0 ] && [ -n "$reply" ] && [ "$ok" = true ] && [ -z "$leaks" ] && [ "$st" -eq 0 ]; then

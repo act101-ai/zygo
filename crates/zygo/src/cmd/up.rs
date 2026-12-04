@@ -339,7 +339,8 @@ mod tests {
         let dir = crate::cmd::verbs::tests::sd(t.path());
         let ctx = crate::cmd::compact::tests::ctx(t.path(), Some(&dir));
         let model = "[[model]]\nid = \"m1\"\n[model.facts]\nreasoning = \"always\"\neffort_levels = [\"low\", \"high\"]\ncontext_window = 200000\nmax_output_tokens = 64000\n\
-                     [[model.provider]]\nname = \"p\"\nbase_url = \"https://p.example.invalid\"\nupstream_model = \"u\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_FX14_KEY\"\n";
+                     [[model.route]]\nprovider = \"p\"\nupstream_model = \"u\"\n\
+                     [provider.p]\nbase_url = \"https://p.example.invalid\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_FX14_KEY\"\n";
         std::fs::write(&ctx.paths.config_file, format!("[[marketplace]]\nname = \"act101\"\nsource = \"github:other/x\"\n{model}")).unwrap();
         std::fs::write(dir.join("team.toml"), "[limits]\nmax_members = 4\n[loadout.x]\n[statusline]\nstyle = \"x\"\n").unwrap();
         let user = zygo_config::load(&zygo_config::LoadContext { paths: ctx.paths.clone(), repo: None, team: None }).unwrap();
