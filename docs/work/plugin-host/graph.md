@@ -60,13 +60,13 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 | PH-6 | Config: `[plugin.<name>]` tables over the layers, profile key `plugins_exact` (3 🥟) | — | DONE | implementation | ba575583; acceptance pass |
 | PH-7 | Launch: selection (default set, profile, `plugins_exact`, toggles), refusal lines, offline missing-plugins line, precompile, the session's active set and its usage record (8 🥟) | PH-4, PH-5, PH-6 | DONE | judgment | 44bc6675; acceptance pass |
 | PH-8 | `zygo usage --plugins`: tokens, cost and time by plugin set, each plugin with and without (2 🥟) | PH-4 | DONE | implementation | 0376de56; acceptance pass |
-| PH-9 | MCP tool seam: plugin tools in `tools/list` and `tools/call`, instance pool, a fault is an error result that names the plugin (5 🥟) | PH-7 | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-9; attempts=0 |
+| PH-9 | MCP tool seam: plugin tools in `tools/list` and `tools/call`, instance pool, a fault is an error result that names the plugin (5 🥟) | PH-7 | DONE | judgment | 92c8d97f; acceptance pass |
 | PH-10 | Verb, doctor check and config check seams: `zygo <verb>` runs a plugin verb, `zygo doctor` and `zygo config check` run plugin checks (5 🥟) | PH-7 | DONE | implementation | bf0ee604; acceptance pass |
 | PH-11 | Hook seam: `zygo hook <name>` runs plugin hooks; the client wiring lists them; a fault exits 0 (8 🥟) | PH-7 | DONE | judgment | d8b6a794; acceptance pass |
-| PH-12 | HUD segment and session-text sentence seams; the `plugin <name> off: faults` line (5 🥟) | PH-7 | IN-PROGRESS | implementation | wt .worktrees/plugin-host/PH-12; attempts=0 |
-| PH-13 | Shaping filter seam: plugin filters in the shaping pipeline (3 🥟) | PH-12 | TODO | implementation | — |
+| PH-12 | HUD segment and session-text sentence seams; the `plugin <name> off: faults` line (5 🥟) | PH-7 | DONE | implementation | 31af92e6; acceptance pass |
+| PH-13 | Shaping filter seam: plugin filters in the shaping pipeline (3 🥟) | PH-12 | IN-PROGRESS | implementation | wt .worktrees/plugin-host/PH-13; attempts=0 |
 | PH-14 | Guard and metric seams: plugin guards in the `PreToolUse` chain, a fault allows; plugin metrics in `zygo usage --modules` (5 🥟) | PH-7, PH-8 | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-14; attempts=0 |
-| PH-15 | Proxy stage seam after `redaction`; the plugin set on each request row; `zygo serve` runs the team's stages only (8 🥟) | PH-7 | TODO | judgment | — |
+| PH-15 | Proxy stage seam after `redaction`; the plugin set on each request row; `zygo serve` runs the team's stages only (8 🥟) | PH-7 | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-15; attempts=0 |
 | PH-16 | `zygo-compact` moves out of the binary, with the publish path it needs: `plugins/`, the plugin build, the CI units, the local test marketplace of the default set, the no-change script (13 🥟) | PH-9, PH-10 | TODO | judgment | — |
 | PH-17 | Release steps: the release builds each `.wasm`, opens the `act101` change, and the pin writes each plugin digest to the pre-approved list (5 🥟) | PH-16 | TODO | implementation | — |
 | PH-18 | `zygo-hud` moves out of the binary: the line 1 segments of `statusline` (8 🥟; D31) | PH-16, PH-12 | TODO | judgment | — |
