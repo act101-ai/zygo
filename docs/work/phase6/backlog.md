@@ -62,3 +62,4 @@ Found during the run and not fixed now, one line each.
 - AP-15: `zygo auth <claude provider> rm` refuses the directory that `CLAUDE_CONFIG_DIR` names, so in a session started with `claude_account = "work"`, `rm work` is refused (`crates/zygo/src/cmd/auth.rs:405`).
 - AP-12 (D2): a config file that repeats a built-in subscription entry unchanged (`[provider.claude] kind = "claude"`) is not refused by `serve_faults`: the merged `Config` holds no layer origin for `ProviderDef` and `Route` (`crates/zygo-config/src/check.rs`, `serve_faults`). The server still removes the entry.
 - AP-12 (for AP-16): `docs/passthrough.md:9` names `403 zygo_passthrough_local_only`, and `crates/zygo-proxy/tests/claude_kind.rs:1502` (`docs_readme_and_passthrough_md`) requires that string.
+- AP-16 (for AP-17): the live scripts pin the built-in roles with `[role.<name>] model = "<model>@claude"` in `ZYGO_CONFIG`; no live run has used this config yet.
