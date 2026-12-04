@@ -7,13 +7,14 @@ use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_hooks::session_text::SENTENCES;
 use zygo_hooks::statusline::pct;
 use zygo_mcp::tools::TOOLS;
+use zygo_plugin_host::{Call, Count, Outcome, Point, Reply};
 use zygo_plugins::check::esc;
-use zygo_usage::module_metrics::{MetricValue, ModuleReport};
+use zygo_usage::module_metrics::{MetricValue, ModuleReport, NO_METRIC_ROWS};
 use zygo_usage::{plugin_set_id, query, Filter, PluginSetUsage, Rates, Savings, Store, Summary};
 use zygo_work::report::parse_since;
 
 use zygo_config::keys::default_store;
-use zygo_config::Catalog;
+use zygo_config::{Catalog, Merged};
 use zygo_launch::serve_client::{from_config, sync_pending, Unreachable};
 
 use super::verbs::{base, VerbCtx};
@@ -168,8 +169,9 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
         (None, Some(d)) => format!("since {}", esc(d)),
         (Some(s), Some(d)) => format!("session {} since {}", esc(s), esc(d)),
     };
-    let catalog = base(ctx, "usage", None, None).ok().map(|m| m.config.catalog);
-    let price = |m: &str, pv: &str, n: u64| catalog.as_ref().and_then(|c| rates(c, m, pv, n));
+    let merged = base(ctx, "usage", None, None).ok();
+    let catalog = merged.as_ref().map(|m| &m.config.catalog);
+    let price = |m: &str, pv: &str, n: u64| catalog.and_then(|c| rates(c, m, pv, n));
     let fail = |e: anyhow::Error| anyhow!("zygo usage: {}", esc(&e.to_string()));
     let f = Filter { session, since };
     if a.plugins {
@@ -183,12 +185,13 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
     }
     if a.modules {
         // HC§6.9: no database gives zero values and makes no file (`open_read_only` only when the file exists).
-        let r = if ctx.paths.usage_db.exists() {
-            Store::open_read_only(&ctx.paths.usage_db).and_then(|st| st.module_report(&f, &price)).map_err(fail)?
+        let (r, rows) = if ctx.paths.usage_db.exists() {
+            Store::open_read_only(&ctx.paths.usage_db).and_then(|st| Ok((st.module_report(&f, &price)?, st.metric_rows(&f)?))).map_err(fail)?
         } else {
-            ModuleReport::default()
+            (ModuleReport::default(), NO_METRIC_ROWS.to_string())
         };
-        return Ok(modules_text(&scope, &r, &context_tokens, catalog.is_some()));
+        let plugins = plugin_metrics(ctx, &rows, &|| merged.clone());
+        return Ok(modules_text_with(&scope, &r, &context_tokens, catalog.is_some(), &plugins));
     }
     let (s, v) = if ctx.paths.usage_db.exists() {
         Store::open_read_only(&ctx.paths.usage_db).and_then(|st| st.report(&f, &price)).map_err(fail)?
@@ -254,6 +257,41 @@ pub fn context_tokens(module: Module) -> u64 {
 /// the calls whose stored pair the registry does not hold, when it is over 0. No stored name is printed. No final
 /// newline.
 pub fn modules_text(scope: &str, report: &ModuleReport, context: &dyn Fn(Module) -> u64, priced: bool) -> String {
+    modules_text_with(scope, report, context, priced, &[])
+}
+
+/// The metric counts of one plugin (PH§6.3 row "Metric"): its `<marketplace>:<name>` and the counts of each of its
+/// metric contributions, in contribution order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginMetrics {
+    pub label: String,
+    pub counts: Vec<Count>,
+}
+
+/// The metrics of the plugins of this process (PH§6.3 row "Metric"): in a session its active set, outside a session the
+/// selection of `merged`, the config of the report (`plugin_verbs::open`). Each metric contribution gets `rows`, the usage rows of the report's
+/// filter (`Store::metric_rows`); a plugin whose toggle was off at launch is not called (D21). A metric that faults
+/// gives no count (PH§6.5); a plugin with no metric that answered gives no block. In contribution order, one entry for
+/// each plugin.
+pub fn plugin_metrics(ctx: &VerbCtx, rows: &str, merged: &dyn Fn() -> Option<Merged>) -> Vec<PluginMetrics> {
+    let Some(mut plugins) = super::plugin_verbs::open(&ctx.paths, ctx.session_dir.as_ref(), merged) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PluginMetrics> = Vec::new();
+    for c in plugins.contributions(Point::Metric) {
+        let Outcome::Contributed(Reply::Metric(counts)) = plugins.call(&c, Call::Metric { rows: rows.to_string() }) else { continue };
+        let label = plugins.label(&c);
+        match out.iter_mut().find(|p| p.label == label) {
+            Some(p) => p.counts.extend(counts),
+            None => out.push(PluginMetrics { label, counts }),
+        }
+    }
+    out
+}
+
+/// [`modules_text`] with a block for each plugin of `plugins` after the module blocks and before `other:`:
+/// `<marketplace>:<name>:`, then `  <count name>: <value>` for each count. The plugin text passes the scrub (PH§6.16).
+pub fn modules_text_with(scope: &str, report: &ModuleReport, context: &dyn Fn(Module) -> u64, priced: bool, plugins: &[PluginMetrics]) -> String {
     let mut o = format!("scope: {scope}");
     for m in Module::ALL {
         let s = m.spec();
@@ -287,6 +325,12 @@ pub fn modules_text(scope: &str, report: &ModuleReport, context: &dyn Fn(Module)
                 MetricValue::Usd { usd, unpriced } => spend_text(usd, unpriced, priced),
             };
             let _ = write!(o, "\n  {}: {text}", d.label);
+        }
+    }
+    for p in plugins {
+        let _ = write!(o, "\n{}:", esc(&p.label));
+        for c in &p.counts {
+            let _ = write!(o, "\n  {}: {}", esc(&c.name), c.value);
         }
     }
     let other: u64 =

@@ -10,12 +10,17 @@ use std::time::Instant;
 
 use serde_json::Value;
 use zygo_config::{Level, Merged};
+use zygo_core::esc;
 use zygo_core::hook::{HookInput, HookOutput, HookReply};
-use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
+use zygo_core::module::{gate_of, order, Contribution, HostCtx, Module, Toggle, Toggles};
 use zygo_core::overrides::Overrides;
+use zygo_core::paths::Paths;
+use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
+use zygo_plugin_host::session::Session;
+use zygo_plugin_host::{Call, GitBuilder, Outcome, Point, Reply, ToolCall, Verdict};
 
 use crate::hooks::{self, HookCtx};
 use crate::log::{self, AgentLock, Begin, CheckResult, Kind, LogLine};
@@ -27,11 +32,18 @@ const REDACTION: &str = "`[REDACTED:<id>]` marks a secret zygo removed; never wr
 /// §13.4: the output guard's text.
 const OUTPUT: &str = "zygo: do not shorten output with `| head`/`| tail`; zygo stores large results and gives you `result_search`.";
 
-/// One guard event: the guard, its level in force and its text.
+/// One guard event: the guard (`None` for a plugin guard), its name, its level in force and its text.
 struct Event {
-    guard: Guard,
+    guard: Option<Guard>,
+    name: String,
     level: Level,
     text: String,
+}
+
+impl Event {
+    fn core(guard: Guard, level: Level, text: String) -> Event {
+        Event { guard: Some(guard), name: guard.name().into(), level, text }
+    }
 }
 
 /// `zygo hook guard`; outside a session it does nothing.
@@ -41,26 +53,122 @@ pub fn run(input: &HookInput) -> anyhow::Result<HookOutput> {
 }
 
 /// `PreToolUse` → [`pre_tool`]; other events → nothing. Units off or no config: redaction and attribution only (G3, FIX-21).
+/// The plugin guards load with the user paths of this process ([`Paths::from_env`]) and the usage store of `ctx`.
 pub fn run_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
+    run_in(input, ctx, &env_paths(ctx))
+}
+
+/// [`run_with`] with the user paths `paths` of the plugin host: the precompiled cache, the data root and the usage store
+/// that counts the faults (PH§6.2, PH§6.5).
+pub fn run_in(input: &HookInput, ctx: &HookCtx, paths: &Paths) -> anyhow::Result<HookOutput> {
     if input.event.as_deref() != Some("PreToolUse") {
         return Ok(HookOutput::None);
     }
     let cwd = hooks::cwd_of(input)?;
     let merged = if hooks::units_on(ctx, &cwd) { (ctx.config)(&cwd) } else { None };
     match merged {
-        Some(m) => pre_tool(input, &policy(&m, ctx.session_dir, &top(&cwd)), m.config.navigation.lines, ctx),
-        None => guard_tool(input, None, ctx),
+        Some(m) => guard_tool(input, Some((&policy(&m, ctx.session_dir, &top(&cwd)), m.config.navigation.lines)), ctx, paths),
+        None => guard_tool(input, None, ctx, paths),
     }
 }
 
 pub fn pre_tool(input: &HookInput, p: &Policy, nav_lines: u32, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
-    guard_tool(input, Some((p, nav_lines)), ctx)
+    guard_tool(input, Some((p, nav_lines)), ctx, &env_paths(ctx))
+}
+
+/// The user paths of this process, with the usage store of `ctx`.
+fn env_paths(ctx: &HookCtx) -> Paths {
+    Paths { usage_db: ctx.usage_db.clone(), ..Paths::from_env() }
+}
+
+/// One guard contribution of a plugin (PH§6.3 row "Guard"): the contribution and the `[features]` key that gates its
+/// plugin (D21).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginGuard {
+    pub contribution: zygo_plugin_host::Contribution,
+    pub toggle: Option<String>,
+}
+
+/// The guard contributions of the plugins of `s` that are not off, in chain order (PH§6.3 order rule): a name of
+/// `order::GUARDS` at its place there, then each other guard in contribution order. The toggles are not applied here;
+/// the chain skips a guard whose toggle is off.
+pub fn plugin_guard_rows(s: &mut Session) -> Vec<PluginGuard> {
+    let all = s.contributions(Point::Guard, &|_| true);
+    let rank = |name: &str| order::GUARDS.iter().position(|g| *g == name).unwrap_or(order::GUARDS.len());
+    let mut rows: Vec<PluginGuard> = all
+        .into_iter()
+        .map(|c| {
+            let toggle = s.active().plugins.iter().find(|p| p.name == c.plugin).and_then(|p| p.toggle.clone());
+            PluginGuard { contribution: c, toggle }
+        })
+        .collect();
+    // A stable sort: contribution order holds inside one name and among the names outside the list.
+    rows.sort_by_key(|r| rank(&r.contribution.name));
+    rows
+}
+
+/// The hardened git command of the `git` right (PS-C1): the caller's repository-selecting and config-injecting `GIT_*`
+/// variables removed, no fsmonitor, no hooks.
+fn git_builder() -> GitBuilder {
+    std::sync::Arc::new(|d: &Path| {
+        let mut c = zygo_config::repo_file::git_command_for(std::ffi::OsStr::new("git"));
+        let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        c.current_dir(d).arg("--no-optional-locks").args(["-c", "core.fsmonitor=false", "-c"]).arg(format!("core.hooksPath={null}"));
+        c
+    })
+}
+
+/// The plugins of the session and their guards; `None` with no `plugins.json`, an empty set, or no guard: no engine
+/// starts for a session with no plugin.
+fn plugin_guards(sd: &SessionDir, paths: &Paths) -> Option<(Session, ActiveSet, Vec<PluginGuard>)> {
+    let active = ActiveSet::load(sd).filter(|s| !s.plugins.is_empty())?;
+    let mut session = Session::open(sd, paths, git_builder());
+    let rows = plugin_guard_rows(&mut session);
+    (!rows.is_empty()).then_some((session, active, rows))
+}
+
+/// The effective value of the `[features]` key `key` of a plugin toggle (D21): for a module key, the module toggles of
+/// the chain; for any other key, the launch value of `plugins.json`.
+fn plugin_toggle_on(key: &str, toggles: &Toggles, active: &ActiveSet) -> bool {
+    match Module::ALL.iter().copied().find(|m| matches!(m.spec().toggle, Toggle::Key(k) if k.key == key)) {
+        Some(m) => toggles.on(m),
+        None => active.toggles.iter().any(|t| t == key),
+    }
+}
+
+/// The level a plugin guard runs at: the level of the core row of its name (a `Policy` row needs a policy, else the
+/// guard does not run, as the core row); `enforce` for a name with no core row, so its verdict decides.
+fn plugin_level(name: &str, p: Option<(&Policy, u32)>) -> Option<Level> {
+    let Some(r) = GUARDS.iter().find(|r| r.name == name) else { return Some(Level::Enforce) };
+    match (r.level, p) {
+        (LevelRule::Fixed(l), _) => Some(l),
+        (LevelRule::Policy, Some((p, _))) => Some(p.level(r.id)),
+        (LevelRule::Policy, None) => None,
+    }
+}
+
+/// The event of one plugin guard call: notify and deny give the scrubbed text (PH§6.16) at the lower of the verdict's
+/// level and the level in force; allow and a fault (an absent contribution, PH§6.5) give none.
+fn plugin_event(session: &mut Session, g: &PluginGuard, t: &PreTool, level: Level) -> Option<Event> {
+    let host_level = match level {
+        Level::Monitor => zygo_plugin_host::Level::Monitor,
+        Level::Notify => zygo_plugin_host::Level::Notify,
+        Level::Enforce => zygo_plugin_host::Level::Enforce,
+    };
+    let call = Call::Guard { call: ToolCall { tool: t.tool.to_string(), input: t.tin.to_string() }, level: host_level };
+    let (verdict_level, text) = match session.call(&g.contribution, call) {
+        Outcome::Contributed(Reply::Guard(Verdict::Notify(text))) => (Level::Notify, text),
+        Outcome::Contributed(Reply::Guard(Verdict::Deny(text))) => (Level::Enforce, text),
+        _ => return None,
+    };
+    Some(Event { guard: None, name: g.contribution.name.clone(), level: verdict_level.min(level), text: esc(&text) })
 }
 
 /// The `PreToolUse` guards (FM§6.10): the rows of [`GUARDS`] in `order::GUARDS` order. A row runs when it has a
 /// `pre_tool`, its level is known (a `Policy` row needs a policy; `None` runs the `Fixed` rows only) and its gate is
-/// active (D48 c).
-fn guard_tool(input: &HookInput, p: Option<(&Policy, u32)>, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
+/// active (D48 c). The guards of the session's plugins (PH§6.3) run after the core row of their name, or after every
+/// core row for a name outside `order::GUARDS`; a plugin guard whose toggle is off does not run (D21).
+fn guard_tool(input: &HookInput, p: Option<(&Policy, u32)>, ctx: &HookCtx, paths: &Paths) -> anyhow::Result<HookOutput> {
     let (agent, _agent_type) = hooks::agent_of(input)?;
     if log::check_agent(&agent).is_err() {
         return Ok(HookOutput::None);
@@ -87,24 +195,42 @@ fn guard_tool(input: &HookInput, p: Option<(&Policy, u32)>, ctx: &HookCtx) -> an
     let config_cell: OnceCell<Option<Merged>> = OnceCell::new();
     let config = |k: &str| config_cell.get_or_init(|| (ctx.config)(&t.cwd)).as_ref().and_then(|m| m.config.features.toggle(k));
     let host = HostCtx::new(input.agent, true, Toggles::new(&config, &view, &overrides));
+    let mut plugins = plugin_guards(ctx.session_dir, paths);
     let mut events = Vec::new();
+    let mut run_plugins = |name: Option<&str>, events: &mut Vec<Event>| {
+        let Some((session, active, rows)) = &mut plugins else { return };
+        for g in rows.iter().filter(|g| name.map_or(!order::GUARDS.contains(&g.contribution.name.as_str()), |n| g.contribution.name == n)) {
+            if g.toggle.as_deref().is_some_and(|k| !plugin_toggle_on(k, host.toggles(), active)) {
+                continue;
+            }
+            let Some(level) = plugin_level(&g.contribution.name, p) else { continue };
+            events.extend(plugin_event(session, g, &t, level));
+        }
+    };
     for name in order::GUARDS {
-        let Some(r) = GUARDS.iter().find(|r| r.name == *name) else { continue };
-        let Some(f) = r.pre_tool else { continue };
-        let level = match (r.level, p) {
-            (LevelRule::Fixed(l), _) => l,
-            (LevelRule::Policy, Some((p, _))) => p.level(r.id),
-            (LevelRule::Policy, None) => continue,
-        };
-        if !gate_of(Contribution::Guard, name).is_some_and(|(m, g)| host.active(m, g)) {
-            continue;
-        }
-        if let Some(text) = f(&t, level) {
-            events.push(Event { guard: r.id, level, text });
-        }
+        core_event(name, &t, p, &host, &mut events);
+        run_plugins(Some(name), &mut events);
     }
+    run_plugins(None, &mut events);
     let written = record(ctx, &t.agent, events)?;
     Ok(print(input.agent, &written, GuardEvent::PreToolUse))
+}
+
+/// The event of the core row of `name`, when it runs (see [`guard_tool`]).
+fn core_event(name: &str, t: &PreTool, p: Option<(&Policy, u32)>, host: &HostCtx, events: &mut Vec<Event>) {
+    let Some(r) = GUARDS.iter().find(|r| r.name == name) else { return };
+    let Some(f) = r.pre_tool else { return };
+    let level = match (r.level, p) {
+        (LevelRule::Fixed(l), _) => l,
+        (LevelRule::Policy, Some((p, _))) => p.level(r.id),
+        (LevelRule::Policy, None) => return,
+    };
+    if !gate_of(Contribution::Guard, name).is_some_and(|(m, g)| host.active(m, g)) {
+        return;
+    }
+    if let Some(text) = f(t, level) {
+        events.push(Event::core(r.id, level, text));
+    }
 }
 
 /// One `guard` line per event; the events to print. A line that cannot be written is an error for every guard (G4, C6).
@@ -117,7 +243,8 @@ fn record(ctx: &HookCtx, agent: &str, events: Vec<Event>) -> anyhow::Result<Vec<
     let g = log::lock(&ctx.session_dir.work(), agent)?;
     let mut shown = Vec::new();
     for e in events {
-        if g.append(&LogLine { n: 0, ts: ctx.now, kind: guard_line(e.guard, e.level) })?.is_some() || e.guard != Guard::Navigation {
+        let kind = Kind::Guard { guard: e.name.clone(), level: e.level.name().into() };
+        if g.append(&LogLine { n: 0, ts: ctx.now, kind })?.is_some() || e.guard != Some(Guard::Navigation) {
             shown.push(e);
         }
     }
@@ -1400,7 +1527,7 @@ pub(crate) fn claims(g: &AgentLock, b: &Begin, p: &Policy, ctx: &HookCtx, agent:
         ),
         Level::Enforce => return Ok(HookOutput::None),
     };
-    Ok(print(agent, &[Event { guard: Guard::Claims, level, text }], GuardEvent::SubagentStop))
+    Ok(print(agent, &[Event::core(Guard::Claims, level, text)], GuardEvent::SubagentStop))
 }
 
 /// `{"t":"guard","guard":"repeat","level":"monitor"}` (§13.4: monitor only).
