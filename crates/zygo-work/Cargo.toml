@@ -25,6 +25,7 @@ which.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+zygo-plugin-host = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
