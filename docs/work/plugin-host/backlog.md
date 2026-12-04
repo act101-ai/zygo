@@ -15,3 +15,4 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-4 (low): the serve sync route (`crates/zygo-proxy/src/routes.rs:191`) copies the server's `plugin_set` id to the client, whose `plugin_sets` has no rows for it; `query::plugin_sets` shows the id with no plugin list.
 - PH-4 (low): `prepare_insert_request` (`crates/zygo-usage/src/store.rs:26`) drops the set id with no message when the column is missing (file recreated by an older release).
 - PH-4 (low): the set id uses a hand-written SHA-256 (`crates/zygo-usage/src/schema.rs:302`) because the crate has no hash dependency.
+- PH-8 (low): `query::plugin_sets` (`crates/zygo-usage/src/query.rs:179`) takes no session filter; `zygo usage --plugins --session` regroups the session's rows in `crates/zygo/src/cmd/usage.rs:303`.
