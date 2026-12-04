@@ -467,8 +467,9 @@ pub fn login_mode(status: &SessionStatus) -> bool {
 /// no `threshold` and no `effective_window` (they belong to the old model).
 ///
 /// `status` is returned unchanged outside login mode (`login_mode`), with no `dialect`, with no stdin `model.id`, with an empty
-/// display name, with the same model, and when `catalog` gives `None` (the load was not in by the deadline; the next
-/// run tries again). A stdin name of at most `MODEL_NAME_MAX` bytes that already equals the status `model` never calls
+/// display name, with the same model, with a stdin name that is neither a catalog row id nor a row's `upstream_model` on
+/// `dialect` (a role name, PA5: Claude Code in login mode sends `lead`, `code`; or an unknown name), and when `catalog`
+/// gives `None` (the load was not in by the deadline; the next run tries again). A stdin name of at most `MODEL_NAME_MAX` bytes that already equals the status `model` never calls
 /// `catalog` (a longer name always does, as the cut cannot tell two such names apart): with a crossover
 /// catalog or a name that equals another row's id without `claude-`, the old model stays until the next status fetch
 /// (known limit, AU10).
@@ -496,6 +497,10 @@ pub fn follow_stdin_model(
         return status;
     };
     let row = passthrough_row(&cat, dialect, &base);
+    // A role name (PA5: Claude Code in login mode sends `lead`, `code`) or an unknown name: no row to follow.
+    if row.is_none() && cat.get(&base).is_none() {
+        return status;
+    }
     let resolved = row.map_or(base.as_str(), |r| r.id.as_str());
     if same(resolved) {
         return status;
