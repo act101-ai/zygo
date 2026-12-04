@@ -324,7 +324,7 @@ fn auth_key_unknown_provider_exits_2_and_lists_the_names() {
     for verb in ["add", "list", "status", "rm"] {
         let (code, out, err) = go(&["nope", verb], &MemStore::new(), None, "x\n", &ctx);
         assert_eq!((code, out.as_str()), (2, ""), "{verb}");
-        assert_eq!(err, "zygo auth: no provider nope; configured: acme, anthropic, chat, local, oai, openai, sub, viaenv\n", "{verb}");
+        assert_eq!(err, "zygo auth: no provider nope; configured: acme, anthropic, chat, claude, codex, local, oai, openai, sub, viaenv\n", "{verb}");
     }
     assert_eq!(go(&["", "list"], &MemStore::new(), None, "", &ctx).0, 2);
 }
@@ -336,7 +336,7 @@ fn auth_key_unknown_provider_through_the_binary() {
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(
         String::from_utf8_lossy(&o.stderr),
-        "zygo auth: no provider nope; configured: acme, anthropic, chat, local, oai, openai, sub, viaenv\n"
+        "zygo auth: no provider nope; configured: acme, anthropic, chat, claude, codex, local, oai, openai, sub, viaenv\n"
     );
     assert!(o.stdout.is_empty());
 }

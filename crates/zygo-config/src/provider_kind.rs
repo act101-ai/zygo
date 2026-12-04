@@ -40,12 +40,13 @@ impl ProviderKind {
         matches!(self, ProviderKind::Claude | ProviderKind::Codex)
     }
 
-    /// The fixed base URL and dialects of the kind; `None` for `api-key` (the entry sets them) and for `codex` (its
-    /// backend comes with premise PA1, node AP-13).
+    /// The fixed base URL and dialects of the kind; `None` for `api-key` (the entry sets them). The `codex` backend
+    /// and its dialect are the facts of premise PA1 (`fixtures/codex-login/result.json`, `pa1.base_url`).
     pub fn fixed(self) -> Option<Fixed> {
         match self {
             ProviderKind::Claude => Some(Fixed { base_url: "https://api.anthropic.com", dialects: &[Dialect::Anthropic] }),
-            ProviderKind::ApiKey | ProviderKind::Codex => None,
+            ProviderKind::Codex => Some(Fixed { base_url: "https://chatgpt.com/backend-api/codex", dialects: &[Dialect::Openai] }),
+            ProviderKind::ApiKey => None,
         }
     }
 

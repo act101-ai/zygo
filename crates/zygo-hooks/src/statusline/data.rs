@@ -14,12 +14,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use zygo_config::{Catalog, ModelRow};
+use zygo_config::{Catalog, ModelRow, ProviderKind};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Dialect;
-use zygo_proxy::client::{ClientError, LaunchMode, SessionClient, SessionStatus, WindowArg};
+use zygo_proxy::client::{known_kind, ClientError, LaunchMode, SessionClient, SessionStatus, WindowArg};
 use zygo_proxy::forward::strip_1m;
 use zygo_proxy::kind::claude::CredentialType;
 use zygo_proxy::session::MODEL_NAME_MAX;
@@ -132,10 +132,16 @@ struct StatusPart {
     requests_priced: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cache_read_share: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    passthrough: Option<bool>,
+    /// `mode = login` (A§5.4); the cache key keeps its old name, so a cache of an older zygo reads the same.
+    #[serde(rename = "passthrough", skip_serializing_if = "Option::is_none")]
+    login: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     team_session: Option<bool>,
+    /// The main role's provider and its kind (A§5.8).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    main_provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "known_kind")]
+    main_provider_kind: Option<ProviderKind>,
 }
 
 impl StatusPart {
@@ -164,8 +170,10 @@ impl StatusPart {
             requests_total: s.requests_total,
             requests_priced: s.requests_priced,
             cache_read_share: s.cache_read_share,
-            passthrough: s.mode.map(|m| m == LaunchMode::Login),
+            login: s.mode.map(|m| m == LaunchMode::Login),
             team_session: s.team_session,
+            main_provider: s.main_provider.clone(),
+            main_provider_kind: s.main_provider_kind,
         }
     }
 
@@ -192,8 +200,10 @@ impl StatusPart {
             spend_notional: self.spend_notional,
             requests_total: self.requests_total,
             requests_priced: self.requests_priced,
-            mode: self.passthrough.map(|p| if p { LaunchMode::Login } else { LaunchMode::Key }),
+            mode: self.login.map(|p| if p { LaunchMode::Login } else { LaunchMode::Key }),
             team_session: self.team_session,
+            main_provider: self.main_provider.clone(),
+            main_provider_kind: self.main_provider_kind,
             ..Default::default()
         }
     }
@@ -416,7 +426,7 @@ struct Input {
     cwd: Option<String>,
     /// `effort`: a string, or an object with a string `level` (PH5); another shape drops the effort part.
     effort: Option<String>,
-    /// `model.id`: a string that is not empty (AU10; passthrough only).
+    /// `model.id`: a string that is not empty (AU10; login mode only).
     model: Option<String>,
 }
 
@@ -431,7 +441,8 @@ impl Input {
 }
 
 /// The first row with a provider whose `dialects` holds `dialect` and whose `upstream_model` is `name` (the match of
-/// the passthrough stage that AP-7 removed; a `--passthrough` launch sends vendor ids, which resolve as catalog ids).
+/// the passthrough stage that AP-7 removed; Claude Code in login mode can send vendor ids, which resolve as catalog
+/// ids).
 fn passthrough_row<'a>(catalog: &'a Catalog, dialect: Dialect, name: &str) -> Option<&'a ModelRow> {
     catalog.0.iter().find(|row| row.provider.iter().any(|p| p.dialects.contains(&dialect) && p.upstream_model == name))
 }
@@ -441,7 +452,13 @@ fn served_cut(name: &str) -> &str {
     &name[..name.floor_char_boundary(MODEL_NAME_MAX)]
 }
 
-/// AU10: in passthrough the stdin `model.id` is the model id that Claude Code sends, and the proxy reports the model
+/// A§5.4, P6§7: the status holds `mode = login`. False for `key` and for a status of a proxy older than `mode`; a
+/// caller with no status has no login mode. The one test that a segment for login mode uses.
+pub fn login_mode(status: &SessionStatus) -> bool {
+    status.mode == Some(LaunchMode::Login)
+}
+
+/// AU10: in login mode the stdin `model.id` is the model id that Claude Code sends, and the proxy reports the model
 /// of a request in its own terms: the `id` of the catalog row whose provider on `dialect` has the id without `[1m]`
 /// as `upstream_model`, else that name; cut to `MODEL_NAME_MAX` bytes (`PassthroughStage::on_request`,
 /// `Session::set_main_loop`). The stdin id is compared with the status `model` in these terms, both without one
@@ -449,7 +466,7 @@ fn served_cut(name: &str) -> &str {
 /// is the resolved name (`Catalog::get`, as the proxy takes the windows in `forward.rs`; unknown with no such row), and
 /// no `threshold` and no `effective_window` (they belong to the old model).
 ///
-/// `status` is returned unchanged outside passthrough, with no `dialect`, with no stdin `model.id`, with an empty
+/// `status` is returned unchanged outside login mode (`login_mode`), with no `dialect`, with no stdin `model.id`, with an empty
 /// display name, with the same model, and when `catalog` gives `None` (the load was not in by the deadline; the next
 /// run tries again). A stdin name of at most `MODEL_NAME_MAX` bytes that already equals the status `model` never calls
 /// `catalog` (a longer name always does, as the cut cannot tell two such names apart): with a crossover
@@ -461,7 +478,7 @@ pub fn follow_stdin_model(
     dialect: Option<Dialect>,
     catalog: impl FnOnce() -> Option<Catalog>,
 ) -> SessionStatus {
-    let (Some(LaunchMode::Login), Some(dialect), Some(id)) = (status.mode, dialect, Input::of(stdin).model) else {
+    let (true, Some(dialect), Some(id)) = (login_mode(&status), dialect, Input::of(stdin).model) else {
         return status;
     };
     let base = strip_1m(&id);
@@ -492,8 +509,8 @@ pub fn follow_stdin_model(
     }
 }
 
-/// AU10: the load of the catalog of the launcher's local proxy, the only passthrough proxy (a server refuses
-/// passthrough, `crates/zygo-proxy/src/routes.rs`): `zygo_config::load` with no repository and no team layer. The
+/// AU10: the load of the catalog of the launcher's local proxy, the only proxy of a login-mode session (a server
+/// refuses subscription providers, A§5.9): `zygo_config::load` with no repository and no team layer. The
 /// launcher loads with the repository top (`launcher.rs` `launch_checkout`), but the repository layer keeps only
 /// `[guards]`, `[navigation]`, `[limits]` and `[work]` (`crates/zygo-config/src/layers.rs` `load_with_repo_reader`,
 /// `repo_file.rs` `KEPT`), so `repo: None` gives the same catalog with no git call. A config that does not load gives
@@ -521,7 +538,7 @@ fn switch_loader(paths: &Paths, until: Instant) -> impl FnOnce() -> Option<Catal
 }
 
 /// The status of one render (AU10): the cached status part, with the stdin model applied by `follow_stdin_model` on
-/// the dialect of the passthrough login of the client in `view` (none with no view). It reads `cache` only, so the
+/// the dialect of the Claude login of the client in `view` (none with no view). It reads `cache` only, so the
 /// stdin never reaches the cache (AU4); `collect` calls it after the cache write.
 fn hud_status(
     cache: &Cache,
@@ -763,7 +780,7 @@ fn var(env: &dyn Fn(&str) -> Option<OsString>, key: &str) -> Option<String> {
 /// Everything one render shows (H§7), within `deadline`.
 ///
 /// Fresh on each call: the stdin object (at most 64 KiB, 200 ms; `stdin` moves into a detached thread), the stdin
-/// `model.id` in passthrough (AU10, `hud_status`: applied after the cache write and never stored, AU4), and the config
+/// `model.id` in login mode (AU10, `hud_status`: applied after the cache write and never stored, AU4), and the config
 /// through `switch_loader` on a worker by the work end, only on a run where `follow_stdin_model` leaves its fast path:
 /// the stdin name has a display form that is not empty and differs from the status `model`, or the stdin base is longer than `MODEL_NAME_MAX` bytes
 /// (a load that is not in leaves the served model), `view.json`,
@@ -1229,5 +1246,33 @@ mod tests {
         )
         .expect("a status");
         assert_eq!((s.model.as_deref(), s.context_window), (Some("mine"), Some(500_000)));
+    }
+
+    /// A§5.8: the status part of the cache keeps the main role's provider and its kind, and the login mode under its
+    /// old key; a kind that this build does not know reads as none and the part still parses.
+    #[test]
+    fn status_part_keeps_the_main_provider() {
+        let s = SessionStatus {
+            mode: Some(LaunchMode::Login),
+            team_session: Some(false),
+            main_provider: Some("claude".into()),
+            main_provider_kind: Some(ProviderKind::Claude),
+            ..SessionStatus::default()
+        };
+        let part = StatusPart::of(&s, 7);
+        let v = serde_json::to_value(&part).unwrap();
+        assert_eq!(
+            (v["passthrough"].as_bool(), v["main_provider"].as_str(), v["main_provider_kind"].as_str()),
+            (Some(true), Some("claude"), Some("claude"))
+        );
+        let back: StatusPart = serde_json::from_value(v).unwrap();
+        let t = back.to_status();
+        assert_eq!((t.mode, t.main_provider.as_deref(), t.main_provider_kind), (Some(LaunchMode::Login), Some("claude"), Some(ProviderKind::Claude)));
+        assert!(login_mode(&t));
+        let newer: StatusPart =
+            serde_json::from_value(serde_json::json!({"at": 7, "passthrough": false, "main_provider": "x", "main_provider_kind": "grok"})).unwrap();
+        assert_eq!((newer.main_provider.as_deref(), newer.main_provider_kind, newer.to_status().mode), (Some("x"), None, Some(LaunchMode::Key)));
+        let old: StatusPart = serde_json::from_value(serde_json::json!({"at": 7, "team_session": false})).unwrap();
+        assert_eq!((old.main_provider.as_deref(), old.main_provider_kind, old.to_status().mode), (None, None, None));
     }
 }

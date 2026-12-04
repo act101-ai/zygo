@@ -98,7 +98,8 @@ fn kind_api() {
     assert!(!ProviderKind::ApiKey.is_subscription());
     assert!(ProviderKind::Claude.is_subscription() && ProviderKind::Codex.is_subscription());
     assert_eq!(ProviderKind::Claude.fixed(), Some(Fixed { base_url: "https://api.anthropic.com", dialects: &[Dialect::Anthropic] }));
-    assert_eq!((ProviderKind::ApiKey.fixed(), ProviderKind::Codex.fixed()), (None, None));
+    assert_eq!(ProviderKind::Codex.fixed(), Some(Fixed { base_url: "https://chatgpt.com/backend-api/codex", dialects: &[Dialect::Openai] }));
+    assert_eq!(ProviderKind::ApiKey.fixed(), None);
     assert_eq!([ProviderKind::ApiKey, ProviderKind::Claude, ProviderKind::Codex].map(|k| k.to_string()), ["api-key", "claude", "codex"]);
 }
 
@@ -246,7 +247,10 @@ fn builtin_catalog_passes_check() {
     let e: Vec<String> = check(&c).into_iter().filter(|v| v.severity == Severity::Error).map(|v| v.to_string()).collect();
     assert_eq!(e, Vec::<String>::new());
     let names: Vec<(&str, ProviderKind)> = c.provider.iter().map(|(n, p)| (n.as_str(), p.kind)).collect();
-    assert_eq!(names, [("anthropic", ProviderKind::ApiKey), ("claude", ProviderKind::Claude), ("openai", ProviderKind::ApiKey)]);
+    assert_eq!(
+        names,
+        [("anthropic", ProviderKind::ApiKey), ("claude", ProviderKind::Claude), ("codex", ProviderKind::Codex), ("openai", ProviderKind::ApiKey)]
+    );
     assert!(c.catalog.0.iter().all(|m| !m.route.is_empty() && m.provider.len() == m.route.len()));
     // The full load gives the same providers and joined view.
     let m = load(&ctx("").c).unwrap();

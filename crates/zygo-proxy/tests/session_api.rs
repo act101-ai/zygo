@@ -1639,3 +1639,80 @@ fn au91_team_session_reports_the_fields() {
     assert_eq!(v["requests_in_flight"], json!(0));
     assert_eq!(OffsetDateTime::parse(v["last_request_end"].as_str().unwrap(), &Rfc3339).unwrap(), c.utc());
 }
+
+// ---- AP-11: the main role's provider in the status reply (auth providers design A§5.8, A-D30) ----
+
+/// Each key reference resolves when `set`, else none.
+struct TestKeys(bool);
+
+impl zygo_proxy::provider::KeyResolver for TestKeys {
+    fn resolve(&self, _r: &zygo_config::KeyRef) -> Option<zygo_config::keys::Secret> {
+        self.0.then(|| zygo_config::keys::Secret::new("key-value"))
+    }
+}
+
+/// A proxy on `cfg` whose provider keys resolve when `keys`.
+fn start_keys(cfg: Merged, keys: bool) -> ProxyHandle {
+    Proxy::start_local_with(Arc::new(cfg), StartOpts { keys: Arc::new(TestKeys(keys)), ..Default::default() }).unwrap()
+}
+
+/// `(main_provider, main_provider_kind)` of the `GET` reply, as JSON.
+fn provider_of(h: &ProxyHandle, g: &SessionGrant) -> (Value, Value) {
+    let (s, v, _) = Raw::new().call(&h.url(), "GET", &sp(g), &sess(g), None);
+    assert_eq!(s, 200, "{v}");
+    (v.get("main_provider").cloned().unwrap_or(Value::Null), v.get("main_provider_kind").cloned().unwrap_or(Value::Null))
+}
+
+fn in_mode(mode: LaunchMode) -> SessionRequest {
+    SessionRequest { mode, ..req() }
+}
+
+/// The first usable candidate of the main role `lead` (`claude-opus-5-5`: routes `anthropic`, then `claude`), as
+/// stage 2 and stage 5 take it: a key mode session has no Claude login, so `claude` is never usable there.
+#[test]
+fn status_main_provider_is_the_first_usable_candidate_of_the_main_role() {
+    let d = TempDir::new().unwrap();
+    let with_key = start_keys(cfg(&d), true);
+    let g = with_key.create_session(in_mode(LaunchMode::Key)).unwrap();
+    assert_eq!(provider_of(&with_key, &g), (json!("anthropic"), json!("api-key")));
+    let s = client(&with_key, &g, &d).status().unwrap();
+    assert_eq!((s.main_provider.as_deref(), s.main_provider_kind), (Some("anthropic"), Some(zygo_config::ProviderKind::ApiKey)));
+    let l = with_key.create_session(in_mode(LaunchMode::Login)).unwrap();
+    assert_eq!(provider_of(&with_key, &l), (json!("anthropic"), json!("api-key")));
+    // The runtime cache pin (§10.4) puts its provider first, as `resolve` does.
+    with_key.session(&l.session).unwrap().pins.lock().unwrap().insert("claude-opus-5-5".into(), "claude".into());
+    assert_eq!(provider_of(&with_key, &l), (json!("claude"), json!("claude")));
+
+    let no_key = start_keys(cfg(&d), false);
+    let l = no_key.create_session(in_mode(LaunchMode::Login)).unwrap();
+    assert_eq!(provider_of(&no_key, &l), (json!("claude"), json!("claude")));
+    let s = client(&no_key, &l, &d).status().unwrap();
+    assert_eq!((s.main_provider.as_deref(), s.main_provider_kind, s.model), (Some("claude"), Some(zygo_config::ProviderKind::Claude), None));
+    // Key mode with no key: no candidate is usable, so neither field is sent.
+    let k = no_key.create_session(in_mode(LaunchMode::Key)).unwrap();
+    assert_eq!(provider_of(&no_key, &k), (Value::Null, Value::Null));
+}
+
+/// A pinned main role (`<model>@<provider>`, A§5.3) gives the pinned route only, with its model part looked up; a
+/// disabled provider is not usable.
+#[test]
+fn status_main_provider_follows_the_pin_and_drops_a_disabled_provider() {
+    let d = TempDir::new().unwrap();
+    let mut c = cfg(&d);
+    c.config.role.get_mut("lead").unwrap().model = "claude-opus-5-5@claude".into();
+    let h = start_keys(c.clone(), true);
+    let l = h.create_session(in_mode(LaunchMode::Login)).unwrap();
+    assert_eq!(provider_of(&h, &l), (json!("claude"), json!("claude")));
+    let k = h.create_session(in_mode(LaunchMode::Key)).unwrap();
+    assert_eq!(provider_of(&h, &k), (Value::Null, Value::Null), "the pin allows no other route");
+
+    let mut c = cfg(&d);
+    for row in c.config.catalog.0.iter_mut() {
+        for p in row.provider.iter_mut().filter(|p| p.name == "anthropic") {
+            p.enabled = false;
+        }
+    }
+    let h = start_keys(c, true);
+    let l = h.create_session(in_mode(LaunchMode::Login)).unwrap();
+    assert_eq!(provider_of(&h, &l), (json!("claude"), json!("claude")));
+}
