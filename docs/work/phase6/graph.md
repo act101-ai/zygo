@@ -77,3 +77,4 @@ Auth providers (prefix AP); spec: `docs/specs/2026-12-03-auth-providers-design.m
 | Date | Event |
 |------|-------|
 | 2026-12-03 | Graph created; P6-7 (prefix AP) planned from the auth providers design. P6-1, P6-3, P6-4 and P6-6 are not planned yet. |
+| 2026-12-04 | AP-2: PA1 token usable by a third program; backend requires Authorization, store=false, stream=true; instructions optional and accepted, so AP-13 sends it (no design change). PA2 refresh form found, refresh token rotates. PA3 plan is prolite; model ids recorded. |
