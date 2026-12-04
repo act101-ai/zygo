@@ -320,8 +320,12 @@ fn live(def: &ProviderDef, key: Option<&Secret>) -> (bool, String) {
 }
 
 /// One GET of `url` with `headers`, no redirect, within `LIVE_TIMEOUT`. The result names the HTTP status only: no
-/// body, no URL and no error text (A-G5).
+/// body, no URL and no error text (A-G5). A URL that stage 5 refuses (C3: neither https nor a loopback host) gets no
+/// request, so no credential travels in clear text.
 fn get_status(url: zygo_proxy::Url, headers: Vec<(&'static str, reqwest::header::HeaderValue)>) -> (bool, String) {
+    if !zygo_proxy::provider::upstream_allowed(url.as_str()) {
+        return (false, "not sent (clear-text base URL of a remote host)".into());
+    }
     let _ = rustls::crypto::ring::default_provider().install_default();
     let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
         return (false, "not sent (runtime)".into());

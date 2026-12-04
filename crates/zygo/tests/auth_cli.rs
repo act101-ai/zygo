@@ -295,6 +295,33 @@ fn auth_key_status_without_a_key_or_an_endpoint() {
     assert_eq!((code, out.as_str(), err.as_str()), (1, "acme keychain:acme-key set\nacme live: unreachable\n", ""));
 }
 
+#[test] // A§5.7 `status`, C3: a clear-text base URL of a remote host gets no request; the key is not sent (stage 5's rule)
+fn auth_key_status_sends_no_key_over_plain_http_to_a_remote_host() {
+    let fake = Fake::start(200);
+    let port = fake.base.rsplit(':').next().unwrap().to_string();
+    // The IPv4-mapped form of 127.0.0.1 reaches the local fake endpoint, but it is not a loopback host for stage 5: a
+    // remote `http://` host that a test can observe.
+    let remote = format!("http://[::ffff:127.0.0.1]:{port}");
+    assert!(!zygo_proxy::provider::upstream_allowed(&remote), "stage 5 refuses {remote}");
+    let (_d, ctx) = fixture(&remote);
+    let s = MemStore::new();
+    let v = value("clear");
+    s.set("acme-key", &Secret::new(v.clone())).unwrap();
+    let (code, out, err) = go(&["acme", "status"], &s, None, "", &ctx);
+    // The probe: the fake endpoint's first connection is this one, when no request came before it.
+    // A refused probe: the endpoint already took its one connection.
+    if let Ok(mut probe) = std::net::TcpStream::connect(fake.base.trim_start_matches("http://")) {
+        let _ = probe.write_all(b"PROBE / HTTP/1.1\r\n\r\n");
+    }
+    let head = fake.head();
+    assert!(head.starts_with("PROBE "), "the endpoint got a request: {head}");
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (1, "acme keychain:acme-key set\nacme live: not sent (clear-text base URL of a remote host)\n", "")
+    );
+    no_secret(&v, &out, &err);
+}
+
 #[test] // A§5.7 `status`: a provider with no key (a local endpoint) sends the request without a credential
 fn auth_key_status_of_a_provider_with_no_key() {
     let fake = Fake::start(200);
