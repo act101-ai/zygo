@@ -29,7 +29,7 @@ pub fn component(wat: &str) -> Vec<u8> {
 
     let mut resolve = wit_parser::Resolve::default();
     resolve.push_str("host.wit", WIT).expect("zygo:host WIT");
-    let imports = ["log", "config", "state", "results", "session", "clock", "exec", "git"];
+    let imports = crate::imports::IMPORTS.iter().filter(|i| **i != "process");
     let mut world = String::from("package zygo:test-plugin;\n\nworld plugin {\n");
     for i in imports {
         world.push_str(&format!("    import zygo:host/{i}@1.0.0;\n"));

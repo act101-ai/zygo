@@ -1,0 +1,163 @@
+//! The file roots of PH§6.6 and the `fs` and `state` imports on them. A plugin path is `<root>` or
+//! `<root>/<relative path>`; the relative path holds only plain names, and each part of it that exists must stay
+//! inside the root when its links are followed.
+
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use super::env::Grant;
+use crate::manifest::FsRoot;
+
+/// The largest file that `fs.read` and `state.get` give a plugin: well under the memory limit of an instance.
+pub(crate) const MAX_READ: u64 = 16 << 20;
+
+/// The longest key of the `state` import, in bytes. The file name is the key in hex.
+pub(crate) const MAX_KEY: usize = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Access {
+    Read,
+    Write,
+}
+
+/// The folder of a root for this plugin, or why the plugin does not have it.
+fn root_dir(g: &Grant, root: &str, access: Access) -> Result<PathBuf, String> {
+    let declared = |r: FsRoot, dir: &Option<PathBuf>| -> Result<PathBuf, String> {
+        if !g.fs.contains(&r) {
+            return Err(format!("root {root} is not declared: the manifest needs fs = [\"{}\"]", r.as_str()));
+        }
+        dir.clone().ok_or_else(|| format!("root {root}: this session has none"))
+    };
+    match root {
+        "data" => Ok(g.data_root()),
+        "session" => Ok(g.session_root()),
+        "repo" => {
+            let dir = declared(FsRoot::RepoRead, &g.env.repo)?;
+            if access == Access::Write {
+                return Err("root repo is read-only".to_string());
+            }
+            Ok(dir)
+        }
+        "workspace" => declared(FsRoot::Workspace, &g.env.workspace),
+        _ => Err(format!("{root:?} is not a file root: the roots are data, session, repo and workspace")),
+    }
+}
+
+/// Make a folder that only the user can open.
+fn make_private(dir: &Path) -> std::io::Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(dir)
+}
+
+/// The file of a plugin path, with the root it is in. The plugin's own roots (`data`, `session`) and a written
+/// `workspace` root are made when missing.
+pub(crate) fn resolve(g: &Grant, path: &str, access: Access) -> Result<(PathBuf, PathBuf), String> {
+    if path.contains('\0') {
+        return Err("a path holds a NUL byte".to_string());
+    }
+    let (root, rest) = path.split_once('/').unwrap_or((path, ""));
+    let dir = root_dir(g, root, access)?;
+    let rel = Path::new(rest);
+    if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+        return Err(format!("{path}: a path in a root holds only plain names"));
+    }
+    if matches!(root, "data" | "session") || (root == "workspace" && access == Access::Write) {
+        make_private(&dir).map_err(|e| format!("root {root}: {e}"))?;
+    }
+    let base = dir.canonicalize().map_err(|e| format!("root {root}: {e}"))?;
+    let mut at = base.clone();
+    for part in rel.components() {
+        at.push(part);
+        match fs::symlink_metadata(&at) {
+            Ok(_) => {
+                let real = at.canonicalize().map_err(|e| format!("{path}: {e}"))?;
+                if !real.starts_with(&base) {
+                    return Err(format!("{path}: outside root {root}"));
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => break,
+            Err(e) => return Err(format!("{path}: {e}")),
+        }
+    }
+    Ok((base.join(rel), base))
+}
+
+pub(crate) fn read(g: &Grant, path: &str) -> Result<Vec<u8>, String> {
+    let (file, _) = resolve(g, path, Access::Read)?;
+    let meta = fs::metadata(&file).map_err(|e| format!("{path}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{path}: not a file"));
+    }
+    if meta.len() > MAX_READ {
+        return Err(format!("{path}: larger than {MAX_READ} bytes"));
+    }
+    fs::read(&file).map_err(|e| format!("{path}: {e}"))
+}
+
+/// Write a whole file: the data goes to a temporary file in the same folder first, then takes the file's name in one
+/// step, so a failed write leaves the old file as it was.
+pub(crate) fn write(g: &Grant, path: &str, data: &[u8]) -> Result<(), String> {
+    let (file, base) = resolve(g, path, Access::Write)?;
+    let (Some(parent), Some(name)) = (file.parent(), file.file_name()) else { return Err(format!("{path}: not a file path")) };
+    if file == base {
+        return Err(format!("{path}: not a file path"));
+    }
+    make_private(parent).map_err(|e| format!("{path}: {e}"))?;
+    // A name of its own for each write, so two processes of one plugin never write one temporary file.
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{}.{}-{n}.zygo-tmp", name.to_string_lossy(), std::process::id()));
+    let written = fs::File::create(&tmp).and_then(|mut f| f.write_all(data).and_then(|()| f.sync_all())).and_then(|()| fs::rename(&tmp, &file));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("{path}: {e}"));
+    }
+    Ok(())
+}
+
+/// Remove a file, or a folder with its contents. A missing path is no error.
+pub(crate) fn remove(g: &Grant, path: &str) -> Result<(), String> {
+    let (file, base) = resolve(g, path, Access::Write)?;
+    if file == base {
+        return Err(format!("{path}: a root cannot be removed"));
+    }
+    let done = match fs::symlink_metadata(&file) {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(&file),
+        Ok(_) => fs::remove_file(&file),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    };
+    done.map_err(|e| format!("{path}: {e}"))
+}
+
+pub(crate) fn list(g: &Grant, path: &str) -> Result<Vec<String>, String> {
+    let (dir, _) = resolve(g, path, Access::Read)?;
+    let mut names = Vec::new();
+    for e in fs::read_dir(&dir).map_err(|e| format!("{path}: {e}"))? {
+        let e = e.map_err(|e| format!("{path}: {e}"))?;
+        let mut name = e.file_name().to_string_lossy().into_owned();
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            name.push('/');
+        }
+        names.push(name);
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// The plugin path of a `state` key: `data/state/<key in hex>`.
+pub(crate) fn state_path(key: &str) -> Result<String, String> {
+    if key.is_empty() || key.len() > MAX_KEY {
+        return Err(format!("a state key has 1 to {MAX_KEY} bytes"));
+    }
+    let hex: String = key.bytes().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("data/state/{hex}"))
+}

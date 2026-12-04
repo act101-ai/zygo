@@ -4463,6 +4463,7 @@ version = "0.5.3"
 dependencies = [
  "anyhow",
  "serde",
+ "tempfile",
  "toml",
  "wasmparser",
  "wasmtime",
@@ -4471,6 +4472,7 @@ dependencies = [
  "wit-parser",
  "zygo-core",
  "zygo-plugin-host",
+ "zygo-results",
 ]
 
 [[package]]

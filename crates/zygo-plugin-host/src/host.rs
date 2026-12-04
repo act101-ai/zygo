@@ -10,7 +10,7 @@ use wasmtime::{Config, Engine, Store, Trap};
 use zygo_core::module::order;
 
 use crate::faults::{FaultSink, LogSink, OFF_AFTER};
-use crate::imports::{self, Limits, PluginState};
+use crate::imports::{self, Grant, HostEnv, Limits, PluginState};
 use crate::manifest::{Manifest, PluginSource};
 use crate::point::*;
 
@@ -67,6 +67,7 @@ pub struct Host {
     linker: Linker<PluginState>,
     log: Arc<dyn LogSink>,
     ticker: Option<Arc<TickerGuard>>,
+    env: Option<Arc<HostEnv>>,
 }
 
 impl Host {
@@ -91,7 +92,14 @@ impl Host {
                 Some(Arc::new(TickerGuard(stop)))
             }
         };
-        Ok(Host { engine, linker, log: opts.log, ticker })
+        Ok(Host { engine, linker, log: opts.log, ticker, env: None })
+    }
+
+    /// The host with the environment of the session's plugins: their config, roots, result store, session facts and
+    /// git builder (PH§6.4, PH§6.6). Without it the imports that need it answer as empty or not available.
+    pub fn with_env(mut self, env: HostEnv) -> Host {
+        self.env = Some(Arc::new(env));
+        self
     }
 
     /// The engine: the precompiled cache compiles with it (PH-2).
@@ -149,7 +157,16 @@ impl Host {
             }
         }
 
-        LoadedSet { lines, engine: self.engine.clone(), log: self.log.clone(), faults, plugins: loaded, entries, _ticker: self.ticker.clone() }
+        LoadedSet {
+            lines,
+            engine: self.engine.clone(),
+            log: self.log.clone(),
+            env: self.env.clone(),
+            faults,
+            plugins: loaded,
+            entries,
+            _ticker: self.ticker.clone(),
+        }
     }
 
     fn load(&self, src: &PluginSource, loaded: &[Loaded], compile: &dyn Fn(&PluginSource) -> anyhow::Result<Component>) -> Result<Loaded, String> {
@@ -257,6 +274,7 @@ pub struct LoadedSet {
     pub lines: Vec<String>,
     engine: Engine,
     log: Arc<dyn LogSink>,
+    env: Option<Arc<HostEnv>>,
     faults: Box<dyn FaultSink>,
     plugins: Vec<Loaded>,
     entries: Vec<Entry>,
@@ -308,7 +326,7 @@ impl LoadedSet {
         if let Some(kind) = self.plugins[idx].off {
             return Outcome::Absent(kind);
         }
-        match invoke(&self.engine, &self.log, &mut self.plugins[idx], c, call) {
+        match invoke(&self.engine, &self.log, self.env.as_ref(), &mut self.plugins[idx], c, call) {
             Ok(reply) => Outcome::Contributed(reply),
             Err(kind) => {
                 let p = &mut self.plugins[idx];
@@ -325,11 +343,24 @@ impl LoadedSet {
 }
 
 /// Make the instance if there is none, then call the function of `call` under the point's deadline.
-fn invoke(engine: &Engine, log: &Arc<dyn LogSink>, p: &mut Loaded, c: &Contribution, call: Call) -> Result<Reply, FaultKind> {
+fn invoke(
+    engine: &Engine,
+    log: &Arc<dyn LogSink>,
+    env: Option<&Arc<HostEnv>>,
+    p: &mut Loaded,
+    c: &Contribution,
+    call: Call,
+) -> Result<Reply, FaultKind> {
     let deadline = ticks(c.point.deadline());
     if p.instance.is_none() {
-        let state =
-            PluginState { label: p.label.clone(), log: log.clone(), start: Instant::now(), limits: Limits { memory: MEMORY_LIMIT, hit: false } };
+        let state = PluginState {
+            label: p.label.clone(),
+            log: log.clone(),
+            start: Instant::now(),
+            limits: Limits { memory: MEMORY_LIMIT, hit: false },
+            grant: env.map(|e| Grant::new(&p.manifest, e.clone())),
+            deadline: c.point.deadline(),
+        };
         let mut store = Store::new(engine, state);
         store.limiter(|s| &mut s.limits);
         store.epoch_deadline_trap();
@@ -339,6 +370,7 @@ fn invoke(engine: &Engine, log: &Arc<dyn LogSink>, p: &mut Loaded, c: &Contribut
     }
     let Some((store, instance)) = p.instance.as_mut() else { return Err(FaultKind::Trap) };
     store.set_epoch_deadline(deadline);
+    store.data_mut().deadline = c.point.deadline();
     let export = &p.exports[&c.point];
     let func = instance
         .get_export_index(&mut *store, None, export)

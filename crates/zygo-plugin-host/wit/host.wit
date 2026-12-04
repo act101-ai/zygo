@@ -50,6 +50,19 @@ interface clock {
     monotonic-ns: func() -> u64;
 }
 
+/// The plugin's file roots (PH§6.6). A path is `<root>` or `<root>/<relative path>`. Every plugin has `data`
+/// (`<data_dir>/plugins/<name>/`) and `session` (`$ZYGO_SESSION_DIR/plugins-state/<name>/`); `repo` (read only) needs
+/// `fs = ["repo:read"]` and `workspace` needs `fs = ["workspace"]`. A path that leaves its root is refused.
+interface fs {
+    read: func(path: string) -> result<list<u8>, string>;
+    /// Write the whole file; the folders on the way are made. The file is replaced in one step.
+    write: func(path: string, data: list<u8>) -> result<_, string>;
+    /// Remove a file, or a folder with its contents.
+    remove: func(path: string) -> result<_, string>;
+    /// The names in a folder, sorted; a folder name ends with `/`.
+    %list: func(path: string) -> result<list<string>, string>;
+}
+
 /// The output of a program that `exec` or `git` ran.
 interface process {
     record output {
@@ -204,6 +217,7 @@ world plugin {
     import results;
     import session;
     import clock;
+    import fs;
     import exec;
     import git;
 

@@ -6,18 +6,20 @@ license.workspace = true
 
 [features]
 # `testing::component`: a component from WAT text, for the tests of this crate and of the crates that call it.
-test-support = ["dep:wasmparser", "dep:wat", "dep:wit-component", "dep:wit-parser"]
+test-support = ["dep:wat", "dep:wit-component", "dep:wit-parser"]
 
 [dependencies]
 zygo-core.workspace = true
+zygo-results.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 wasmtime = { workspace = true }
-wasmparser = { workspace = true, optional = true }
+toml.workspace = true
+wasmparser = { workspace = true }
 wat = { workspace = true, optional = true }
 wit-component = { workspace = true, optional = true }
 wit-parser = { workspace = true, optional = true }
 
 [dev-dependencies]
-toml.workspace = true
+tempfile.workspace = true
 zygo-plugin-host = { path = ".", features = ["test-support"] }
