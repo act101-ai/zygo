@@ -7,6 +7,7 @@ use zygo_core::Agent;
 
 use crate::errors::ZygoError;
 use crate::forward::outbound_headers;
+use crate::kind::Credential;
 use crate::pipeline::{RequestCtx, Stage};
 use crate::provider::Candidate;
 use crate::resolve::{ResolveStage, Resolved};
@@ -217,7 +218,7 @@ impl Stage for PassthroughStage {
         provider.key = None;
         provider.price_usd_per_mtok = None;
         let model = matched.map_or_else(|| base.to_string(), |row| row.id.clone());
-        ctx.candidates = vec![Candidate { provider: provider.clone(), dialect: t.dialect, key: None }];
+        ctx.candidates = vec![Candidate { provider: provider.clone(), dialect: t.dialect, credential: Credential::none() }];
         ctx.resolved = Some(Resolved {
             requested: base.to_string(),
             one_m,

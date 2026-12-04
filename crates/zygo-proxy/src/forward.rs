@@ -19,13 +19,14 @@ use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, Seq
 use serde_json::{json, Value};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use zygo_config::keys::Secret;
-use zygo_config::{Catalog, Dialect, Facts, Family, Prices, Provider, SchemaRule, TokenUsage};
+use zygo_config::{Catalog, Dialect, Facts, Family, Prices, Provider, ProviderKind, SchemaRule, TokenUsage};
 use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_redact::DeadlinePolicy;
 use zygo_usage::{RedactionCount, RequestRow};
 
 use crate::cache;
 use crate::errors::ZygoError;
+use crate::kind::{self, Credential};
 use crate::passthrough::CredentialType;
 use crate::pipeline::{Adjustment, ModelRoute, Pipeline, RequestCtx, ResponseCtx};
 use crate::provider::{loopback, unavailable, Candidate};
@@ -68,10 +69,23 @@ fn never(name: &str) -> bool {
     NEVER.contains(&name) || NEVER_PREFIX.iter().any(|p| name.starts_with(p))
 }
 
-/// A new header map for the upstream request (§7.3 and its note): the default list (`content-type`, `accept`, and
-/// `anthropic-version`, `anthropic-beta` to an `anthropic` upstream) or the provider's `forward_headers`, minus the
-/// never-list; then the provider's credential, marked sensitive.
+/// A new header map for the upstream request (§7.3 and its note): `forwarded_headers`, then the `api-key` kind's
+/// headers of `key` (A§5.1), marked sensitive.
 pub fn outbound_headers(client: &HeaderMap, p: &Provider, upstream: Dialect, key: Option<&Secret>) -> HeaderMap {
+    let c = key.map_or_else(Credential::none, |k| Credential::new(k.clone()));
+    with_credential(forwarded_headers(client, p, upstream), kind::of(ProviderKind::ApiKey).headers(&c, upstream))
+}
+
+/// `out` with each header of `cred`; a credential header replaces a forwarded one of the same name.
+fn with_credential(mut out: HeaderMap, cred: HeaderMap) -> HeaderMap {
+    out.extend(cred);
+    out
+}
+
+/// The client headers the upstream gets (§7.3 and its note): the default list (`content-type`, `accept`, and
+/// `anthropic-version`, `anthropic-beta` to an `anthropic` upstream) or the provider's `forward_headers`, minus the
+/// never-list.
+pub fn forwarded_headers(client: &HeaderMap, p: &Provider, upstream: Dialect) -> HeaderMap {
     let mut list: Vec<String> = vec!["content-type".into(), "accept".into()];
     if upstream == Dialect::Anthropic {
         list.extend(["anthropic-version".into(), "anthropic-beta".into()]);
@@ -87,17 +101,6 @@ pub fn outbound_headers(client: &HeaderMap, p: &Provider, upstream: Dialect, key
         }
         for v in client.get_all(&name) {
             out.append(name.clone(), v.clone());
-        }
-    }
-    // Each vendor's scheme. A key that is no valid header value is not sent.
-    if let Some(k) = key {
-        let (name, value) = match upstream {
-            Dialect::Anthropic => ("x-api-key", HeaderValue::from_str(k.expose())),
-            Dialect::Openai | Dialect::OpenaiChat => ("authorization", HeaderValue::from_str(&format!("Bearer {}", k.expose()))),
-        };
-        if let Ok(mut v) = value {
-            v.set_sensitive(true);
-            out.insert(name, v);
         }
     }
     out
@@ -489,7 +492,9 @@ async fn run(
         let http = if loopback(&url, &[]) { &app.direct } else { &app.http };
         let mut out = match pt {
             Some(t) => t.outbound(&ctx.headers, &c.provider),
-            None => outbound_headers(&ctx.headers, &c.provider, c.dialect, c.key.as_ref()),
+            None => {
+                with_credential(forwarded_headers(&ctx.headers, &c.provider, c.dialect), kind::of(c.provider.kind).headers(&c.credential, c.dialect))
+            }
         };
         // A Responses client sends no `anthropic-version`; the Anthropic API needs it (K§6.4.3).
         if ctx.dialect == Dialect::Openai && c.dialect == Dialect::Anthropic && !out.contains_key("anthropic-version") {
@@ -544,8 +549,8 @@ async fn run(
     // A translated body reaches the tee as Messages events or a Messages body: the mapper output, an Anthropic
     // upstream, or `translate_response` (K§6.4.2 C3).
     let form = if translated { Dialect::Anthropic } else { c.dialect };
-    // The configured key without ASCII whitespace at its ends: what an upstream echoes (K§6.4.4).
-    let key = c.key.as_ref().map(|k| k.expose().trim_ascii());
+    // The secret of the kind's credential without ASCII whitespace at its ends: what an upstream echoes (K§6.4.4).
+    let key = c.credential.secret().map(|k| k.expose().trim_ascii());
     let estimate = string_bytes(&ctx.body).div_ceil(BYTES_PER_TOKEN);
     let mut headers = response_headers(resp.headers(), translated, s.team_label.is_some());
     let mut adjustments = ctx.adjustments;

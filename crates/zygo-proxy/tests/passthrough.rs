@@ -524,7 +524,7 @@ fn run(t: &T, stage: &PassthroughStage, g: &SessionGrant, m: Value) -> Result<Re
     stage.on_request(&mut c)?;
     if c.session.passthrough {
         assert_eq!(c.candidates.len(), 1);
-        assert!(c.candidates.iter().all(|k| k.key.is_none() && k.provider.key.is_none() && k.provider.price_usd_per_mtok.is_none()));
+        assert!(c.candidates.iter().all(|k| k.credential.secret().is_none() && k.provider.key.is_none() && k.provider.price_usd_per_mtok.is_none()));
     }
     Ok(c)
 }
@@ -1423,7 +1423,7 @@ fn unit_production_pipeline_passthrough_and_redaction() {
     p.on_request(&mut c).unwrap();
     let r = c.resolved.as_ref().unwrap();
     assert_eq!((r.role.as_str(), r.model.as_str(), c.candidates.len()), ("subscription", "claude-unknown-9", 1));
-    assert_eq!((&c.candidates[0].provider, c.candidates[0].key.is_none()), (&CLAUDE_AI.builtin_provider("claude-unknown-9"), true));
+    assert_eq!((&c.candidates[0].provider, c.candidates[0].credential.secret().is_none()), (&CLAUDE_AI.builtin_provider("claude-unknown-9"), true));
     assert!(!c.redacted && !c.changed);
     let key = key_sample();
     let mut c =

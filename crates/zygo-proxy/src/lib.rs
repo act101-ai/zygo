@@ -3,6 +3,7 @@ pub mod client;
 pub mod errors;
 pub mod forward;
 pub mod identity;
+pub mod kind;
 pub mod models;
 pub mod passthrough;
 pub mod pipeline;

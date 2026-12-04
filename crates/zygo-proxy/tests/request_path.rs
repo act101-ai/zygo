@@ -22,6 +22,7 @@ use zygo_core::ids::ulid;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_proxy::forward::{outbound_headers, response_headers, upstream_url, BUSY_WAIT, INFLIGHT_FACTOR};
+use zygo_proxy::kind::Credential;
 use zygo_proxy::pipeline::Adjustment;
 use zygo_proxy::provider::{upstream_allowed, Candidate, KeyResolver};
 use zygo_proxy::redact_stage::RedactLimits;
@@ -727,7 +728,7 @@ fn headers_unit_openai_dialect() {
     assert_eq!(hv(&a, "x-api-key"), k.expose());
     assert!(a["x-api-key"].is_sensitive());
     assert!(outbound_headers(&c, &p, Dialect::Anthropic, None).get("x-api-key").is_none());
-    assert!(!format!("{:?}", Candidate { provider: p, dialect: Dialect::Anthropic, key: Some(k.clone()) }).contains(k.expose()));
+    assert!(!format!("{:?}", Candidate { provider: p, dialect: Dialect::Anthropic, credential: Credential::new(k.clone()) }).contains(k.expose()));
 }
 
 #[test]

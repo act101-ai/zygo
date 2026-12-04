@@ -5,6 +5,7 @@ use serde_json::Value;
 use zygo_config::{pin, Dialect, Merged, ModelRow, Prices, Provider};
 
 use crate::errors::ZygoError;
+use crate::kind::Credential;
 use crate::pipeline::{Adjustment, RequestCtx, Stage};
 use crate::provider::Candidate;
 use crate::session::SessionState;
@@ -126,7 +127,7 @@ impl Stage for ResolveStage {
             .iter()
             .filter_map(|p| {
                 let dialect = upstream_dialect(p, ctx.dialect)?;
-                Some(Candidate { provider: p.clone(), dialect, key: None })
+                Some(Candidate { provider: p.clone(), dialect, credential: Credential::none() })
             })
             .collect();
         ctx.adjustments.extend(r.adjustments.iter().cloned());

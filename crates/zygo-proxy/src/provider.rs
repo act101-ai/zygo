@@ -1,4 +1,5 @@
-//! Stage 5, provider (§6.2, §7.3, §7.5): drops disabled, non-ZDR, clear-text remote and keyless providers.
+//! Stage 5, provider (§6.2, §7.3, §7.5): drops disabled, non-ZDR, clear-text remote and keyless providers. The
+//! credential of each candidate comes from its kind (A§6).
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use zygo_config::{Dialect, KeyRef, Provider};
 use zygo_core::paths::Paths;
 
 use crate::errors::ZygoError;
+use crate::kind::{self, Credential, Missing};
 use crate::pipeline::{RequestCtx, Stage};
 use crate::Url;
 
@@ -30,7 +32,8 @@ pub struct Candidate {
     pub provider: Provider,
     /// The upstream dialect.
     pub dialect: Dialect,
-    pub key: Option<Secret>,
+    /// The kind's credential; none until stage 5.
+    pub credential: Credential,
 }
 
 pub struct ProviderStage {
@@ -76,25 +79,27 @@ pub(crate) fn loopback(u: &Url, test_hosts: &[String]) -> bool {
 
 impl Stage for ProviderStage {
     /// Drops, in order: disabled providers, providers without `zdr` under `require_zdr`, a clear-text remote base URL,
-    /// a key that does not resolve (§6.2, §7.5). A provider without `key` sends no credential.
+    /// a candidate whose kind gives no credential (§6.2, §7.5; A§6). An `api-key` provider without `key` sends no
+    /// credential.
     fn on_request(&self, ctx: &mut RequestCtx) -> Result<(), ZygoError> {
         let require_zdr = ctx.cfg.config.proxy.require_zdr;
         // §7.4: the candidates are the enabled providers; §6.2: key_missing when each one lacked its key.
         let enabled = ctx.candidates.iter().filter(|c| c.provider.enabled).count();
         let mut missing = 0;
         let mut kept = Vec::with_capacity(enabled);
-        for mut c in std::mem::take(&mut ctx.candidates) {
+        let candidates = std::mem::take(&mut ctx.candidates);
+        let req = kind::RequestCtx { keys: &*self.keys, agent: ctx.session.agent, headers: &ctx.headers };
+        for mut c in candidates {
             if !c.provider.enabled || (require_zdr && !c.provider.flags.zdr) || !allowed(&c.provider.base_url, &self.test_hosts) {
                 continue;
             }
-            if let Some(r) = &c.provider.key {
-                match self.keys.resolve(r) {
-                    Some(k) => c.key = Some(k),
-                    None => {
-                        missing += 1;
-                        continue;
-                    }
+            match kind::of(c.provider.kind).credential(&c.provider, &req) {
+                Ok(cr) => c.credential = cr,
+                Err(Missing::NoKey) => {
+                    missing += 1;
+                    continue;
                 }
+                Err(Missing::NoLogin | Missing::RefreshFailed) => continue,
             }
             kept.push(c);
         }
