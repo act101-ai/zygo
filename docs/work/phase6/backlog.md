@@ -36,3 +36,10 @@ Found during the run and not fixed now, one line each.
 - AP-8 (for AP-16): `docs/live-checks.md:777`, `docs/specs/2026-11-18-zygo-design.md:638-639`, `docs/specs/2026-11-20-workspaces-design.md:655` quote the old "--passthrough" and role-name refusal texts.
 - AP-8 (for AP-9): `--passthrough` still drops the profile (`crates/zygo-launch/src/launcher.rs:443`).
 - AP-8: `crates/zygo-launch/tests/plugin_delivery_store.rs` fails in parallel when `/tmp` is nearly full ("No space left on device"); it passes with `--test-threads=1`.
+- AP-13: four PA1 headers are not sent (`x-codex-beta-features`, `x-codex-window-id`, `x-codex-turn-metadata`, `x-codex-routing-hint`): the record holds only their shape; the minimal PA1 request got a full answer without them (`codex::NOT_SENT`).
+- AP-13: PA3 ids `gpt-reserve` and `codex-auto-review` are not in the catalog: no vendor model page gives their facts.
+- AP-13: no GPT catalog row records the long-prompt price (over 272K input tokens: 2x input and cache, 1.5x output); spend on long prompts on `openai` routes is under-reported (`crates/zygo-config/tests/prices.rs` `builtin_long_context_tier_is_the_haiku_row_only`).
+- AP-13 (for AP-17): the translated codex body may hold `max_output_tokens` and other fields not in PA1 `body_keys`; the live run shows whether the backend refuses them.
+- AP-13: a streamed answer over `COPY_MAX` to a non-streaming client gives `upstream_too_large` (`crates/zygo-proxy/src/forward.rs`, the collect block of `run`).
+- AP-13 (for AP-12): `kind::usable` on a codex route reads the login folder from `HOME`; a team server would read its own `~/.codex` until serve refuses subscription providers.
+- AP-13: the Responses route (`/openai/v1/responses`) to a codex candidate is not tested.
