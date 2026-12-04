@@ -16,3 +16,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-4 (low): `prepare_insert_request` (`crates/zygo-usage/src/store.rs:26`) drops the set id with no message when the column is missing (file recreated by an older release).
 - PH-4 (low): the set id uses a hand-written SHA-256 (`crates/zygo-usage/src/schema.rs:302`) because the crate has no hash dependency.
 - PH-8 (low): `query::plugin_sets` (`crates/zygo-usage/src/query.rs:179`) takes no session filter; `zygo usage --plugins --session` regroups the session's rows in `crates/zygo/src/cmd/usage.rs:303`.
+- PH-1 (medium): `FaultSink` cannot read a fault count, so a new hook process calls an already-off plugin once more before `record` returns 3 (`crates/zygo-plugin-host/src/host.rs:110`); the usage-store sink should read the count at load.
+- PH-1 (low): no test covers `Epoch::Ticker`, the 5 ms epoch thread of a real session (`crates/zygo-plugin-host/src/host.rs:82`).
+- PH-1 (low): an off plugin returns `Absent` with the kind of the fault that turned it off; `FaultKind` has no `Off` kind (`crates/zygo-plugin-host/src/host.rs:292`).
