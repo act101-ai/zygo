@@ -32,10 +32,83 @@ pub fn saved_program(env: &Env, program: &str, saved: Option<&Path>, cwd: &Path)
     saved.filter(|p| p.is_file()).map(Path::to_path_buf)
 }
 
+/// The size limit of `zygo/plugin.toml` (§15.6: every file other than the component).
+const MANIFEST_LIMIT: u64 = 1 << 20;
+
+/// The hook names of the session's plugins that the client wiring lists (PH§6.3 row "Hook", PH-C10).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PluginHooks {
+    /// The hook names that no core hook has, in the order of `plugins.json` and of each manifest, each once. A plugin
+    /// hook with the name of a core hook runs in the core hook's process and needs no entry of its own.
+    pub names: Vec<String>,
+    /// One launch log line for each hook name that is not a plain name and so gets no entry.
+    pub log: Vec<String>,
+}
+
+/// A plain hook name: a lowercase ASCII letter, then at most 63 lowercase ASCII letters, digits, `-` and `_`. Only a
+/// plain name goes into a hook command, which the client runs through a shell.
+fn plain_hook_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    !b.is_empty()
+        && b.len() <= 64
+        && b[0].is_ascii_lowercase()
+        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-' || *c == b'_')
+}
+
+/// The hooks of the session's plugins (PH§6.3 row "Hook"): the active set of `plugins.json` in `sd`, which the
+/// launcher wrote before the client wiring, and the `[contributes] hooks` of each plugin's `zygo/plugin.toml` in its
+/// store copy. A plugin whose manifest cannot be read, is not a plain file within its limit, or names another plugin
+/// or version is left out: its hook process gives the line. No `plugins.json` gives no name. Each plugin hook is
+/// listed whatever its toggle, as the toggle can change in the session; the hook process applies it.
+pub fn plugin_hooks(sd: &zygo_core::session_dir::SessionDir) -> PluginHooks {
+    let mut out = PluginHooks::default();
+    let Some(set) = zygo_core::plugin_set::ActiveSet::load(sd) else { return out };
+    let core = zygo_core::module::declared(zygo_core::module::Contribution::Hook);
+    for p in &set.plugins {
+        let Some(m) = read_manifest(&p.store_dir.join("zygo").join("plugin.toml")) else { continue };
+        if m.name != p.name || m.version != p.version {
+            continue;
+        }
+        for h in &m.contributes.hooks {
+            if core.contains(&h.as_str()) || out.names.contains(h) {
+                continue;
+            }
+            if plain_hook_name(h) {
+                out.names.push(h.clone());
+            } else {
+                out.log.push(format!("plugin {}: hook {}: not a plain name; no client entry", p.label(), zygo_core::esc(h)));
+            }
+        }
+    }
+    out
+}
+
+/// The manifest at `path`: a regular file, not a link, of at most [`MANIFEST_LIMIT`] bytes, that parses.
+fn read_manifest(path: &Path) -> Option<zygo_plugin_host::Manifest> {
+    use std::io::Read;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > MANIFEST_LIMIT {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(path).ok()?.take(MANIFEST_LIMIT).read_to_string(&mut text).ok()?;
+    toml::from_str(&text).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use zygo_core::registry::{table_faults, Words};
+
+    #[test] // PH§6.16: only a plain name goes into a hook command
+    fn a_plain_hook_name_is_lowercase_letters_digits_dash_and_underscore() {
+        for ok in ["stop-rule", "a", "rule_2", &"a".repeat(64)] {
+            assert!(plain_hook_name(ok), "{ok}");
+        }
+        for bad in ["", "Stop", "-x", "2x", "a b", "a;b", "a$(b)", "a/b", "ä", &"a".repeat(65)] {
+            assert!(!plain_hook_name(bad), "{bad}");
+        }
+    }
 
     const WORDS: Words = Words { entry: "client", table: "adapter", set: "Agent::ALL" };
 

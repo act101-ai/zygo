@@ -1,6 +1,7 @@
 pub mod compact;
 pub mod mail;
 pub mod plan;
+pub mod plugin;
 pub mod results;
 pub mod work;
 pub mod workspace_down;
@@ -9,12 +10,15 @@ use std::cell::OnceCell;
 
 use zygo_core::module::{gate_of, order, owner, tools, Contribution, HostCtx, Module, Toggles};
 use zygo_core::overrides::Overrides;
+use zygo_core::paths::Paths;
 use zygo_core::session_view::SessionView;
 
 use crate::tool::{McpCtx, Tool, ToolDef};
 
+/// The tools of the session: the core tools and the tools of the plugins of the session's `plugins.json` (PH§6.3).
+/// With no `plugins.json` the tools are the core tools.
 pub fn build(ctx: &McpCtx) -> anyhow::Result<Vec<Box<dyn Tool>>> {
-    build_with(ctx, results::tools, work::tools)
+    build_with_plugins(ctx, results::tools, work::tools, plugin::open(ctx, &Paths::from_env(), plugin::git_builder()))
 }
 
 /// The tools of the session through the gate and the table `TOOLS` (FM§6.4); `results` and `work` are the tools of
@@ -26,6 +30,32 @@ pub fn build_with(
     work: impl FnOnce(&McpCtx) -> Vec<Box<dyn Tool>>,
 ) -> anyhow::Result<Vec<Box<dyn Tool>>> {
     build_from(ctx, TOOLS, results, work)
+}
+
+/// [`build_with`] and the tools of `plugins` (PH§6.3 row "MCP tool"). A plugin tool whose name is in `order::TOOLS`
+/// takes its place there; the other plugin tools come after the core tools, in the order of PH§6.3. A plugin tool with
+/// the name of a core tool is refused.
+#[doc(hidden)]
+pub fn build_with_plugins(
+    ctx: &McpCtx,
+    results: impl FnOnce(&McpCtx) -> Vec<Box<dyn Tool>>,
+    work: impl FnOnce(&McpCtx) -> Vec<Box<dyn Tool>>,
+    plugins: Option<zygo_plugin_host::session::Session>,
+) -> anyhow::Result<Vec<Box<dyn Tool>>> {
+    let mut v = build_with(ctx, results, work)?;
+    let Some(session) = plugins else { return Ok(v) };
+    let core: std::collections::BTreeSet<String> = v.iter().map(|t| t.def().name).collect();
+    v.extend(plugin::without_core_names(&core, plugin::tools(ctx, session)).into_iter().map(|t| Box::new(t) as Box<dyn Tool>));
+    sort_by_order(&mut v);
+    Ok(v)
+}
+
+/// A stable sort of `v` by the place of each name in `order::TOOLS`; a name not in the list comes after.
+fn sort_by_order(v: &mut [Box<dyn Tool>]) {
+    v.sort_by_key(|t| {
+        let name = t.def().name;
+        order::TOOLS.iter().position(|n| *n == name).unwrap_or(order::TOOLS.len())
+    });
 }
 
 /// The one `HostCtx` of the MCP process (HC§6.3, D50 b): the client, the session folder fact and `Toggles` with the
@@ -97,10 +127,7 @@ pub fn build_from(
         }
         Ok(())
     })?;
-    v.sort_by_key(|t| {
-        let name = t.def().name;
-        order::TOOLS.iter().position(|n| *n == name).unwrap_or(order::TOOLS.len())
-    });
+    sort_by_order(&mut v);
     let mut seen = std::collections::BTreeSet::new();
     for t in &v {
         let name = t.def().name;

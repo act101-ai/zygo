@@ -37,3 +37,9 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-10 (medium): plugin verb stdout and stderr go to the terminal unescaped (`crates/zygo/src/cmd/plugin_verbs.rs`); a marketplace plugin can write terminal control sequences.
 - PH-10 (medium): outside a session the verb path loads no team layer (`crates/zygo/src/cmd/plugin_verbs.rs:137`); team marketplaces are not selected for `zygo <verb>` and `zygo help`.
 - PH-10 (low): no slash form for plugin verbs (`crates/zygo/src/cmd/plugin_verbs.rs:196`); plugin verbs skip the start sweeps (`crates/zygo/src/cmd/mod.rs:609`); `zygo help` prints load lines on each call.
+- PH-11 (medium): plugin hook text passes `zygo_core::esc` (`crates/zygo/src/cmd/hook.rs:95`), which escapes newlines; a multi-line `additionalContext` from a moved module (PH-20 to PH-24) becomes one line and may break the no-change set.
+- PH-11 (medium): a plugin hook with a core hook's name runs only where that core hook is wired; when the core module is off or removed (PH-20 to PH-24), the plugin hook does not run.
+- PH-11 (low): each plugin hook adds one `zygo hook` process per tool call; an event field in the manifest would remove it.
+- PH-9 (medium): `crates/zygo-mcp/src/tools/plugin.rs:31` uses `zygo_mail_sync::git::sync_git` as the plugin git builder; PH-22 removes crate `zygo-mail-sync` and must move this builder.
+- PH-9 (low): calls of a new plugin tool name get no `tool_calls` row (`crates/zygo-mcp/src/server.rs:115`); only registry-declared names are recorded.
+- PH-9 (low): the `zygo-mcp` `work_verdict` test target took 315 s; its tests are likely over the 10 s limit.

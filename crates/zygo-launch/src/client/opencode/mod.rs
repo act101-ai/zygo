@@ -28,6 +28,13 @@ const PLUGIN: &str = include_str!("opencode-plugin.js");
 /// The place of the zygo plugin in the session folder (V§6.4.1); the inline `plugins` list names its folder.
 const PLUGIN_FILE: &str = "plugins/zygo/index.js";
 
+/// The plugin of the zygo plugin hooks (PH§6.3 row "Hook"); `__ZYGO_PATH__` is replaced as in [`PLUGIN`], and
+/// `__ZYGO_PLUGIN_HOOKS__` by the hook names as a JSON list. Written only when the session has a plugin hook.
+const PLUGIN_HOOKS: &str = include_str!("plugin-hooks.js");
+
+/// The place of the plugin hooks' plugin in the session folder, next to the zygo plugin.
+const PLUGIN_HOOKS_FILE: &str = "plugins/zygo-hooks/index.js";
+
 /// The declared hooks that the V2 plugin (`PLUGIN`) runs, in the order of its `run` calls (FM§6.6, PF1). The tests
 /// of `tests/opencode.rs` that see each call run: `workspace` `oc2_member_load_sends_session_with_no_id`; `role-guard`,
 /// `guard` `oc2_plugin_before_runs_role_guard_then_guard`; `trim`, `work` `oc2_plugin_after_runs_trim_then_work`;
@@ -593,8 +600,16 @@ impl AgentAdapter for OpenCode {
             bail!("OpenCode takes delivered plugins, not a snapshot");
         }
         let mut d = Delivery { plugins: vec![abs(&dir, PLUGIN_FILE.trim_end_matches("/index.js"))], ..Delivery::default() };
+        // PH§6.3 row "Hook": the hooks of the session's zygo plugins, in a plugin of their own after the zygo plugin.
+        let hooks = crate::client::plugin_hooks(&ctx.session_dir);
+        if !hooks.names.is_empty() {
+            let text = PLUGIN_HOOKS.replacen("__ZYGO_PATH__", &path, 1).replacen("__ZYGO_PLUGIN_HOOKS__", &serde_json::to_string(&hooks.names)?, 1);
+            write_file(&dir, PLUGIN_HOOKS_FILE, text.as_bytes(), false)?;
+            d.plugins.push(abs(&dir, PLUGIN_HOOKS_FILE.trim_end_matches("/index.js")));
+        }
         deliver(ctx, &dir, &mut d)?;
         let mut log = std::mem::take(&mut d.log);
+        log.extend(hooks.log);
         if main_agent(ctx).is_none_or(|(_, primary)| !primary) {
             log.push(format!("lead guard: no primary OpenCode agent maps to main_role {}", zygo_plugins::check::esc(&ctx.config.main_role)));
         }
