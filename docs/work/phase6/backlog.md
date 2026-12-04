@@ -56,3 +56,7 @@ Found during the run and not fixed now, one line each.
 - AP-9: the tmux test `e3_item_15_a_pool_member_with_a_profile` (`crates/zygo/tests/workspace_definition.rs`) was updated and not run.
 - AP-10: a shell `CLAUDE_CONFIG_DIR` also wins over the profile field `claude_account`, with no line that says so (`crates/zygo-launch/src/launcher.rs`, `fn claude_account`); the launcher cannot tell it from `--config-dir` (`crates/zygo/src/cmd/client/claude_code.rs`, `set_config_dir`).
 - AP-10: an invalid `claude_account` name drops the whole profile with a printed violation, as other profile faults do; the launch does not exit 2.
+- AP-15: `config check` refuses only an empty provider `account` (`crates/zygo-config/src/check.rs:231-235`); `account = "../x"` passes; `zygo auth` refuses it, the proxy accepts any single path part.
+- AP-15: no fixture pins the Claude Code login file name; `zygo auth claude list` uses `.credentials.json` from `docs/live-checks.md` (PR1) and `crates/zygo-workspace/tests/pool.rs:93`.
+- AP-15 (for AP-17): `zygo auth codex status` sends `GET <base>/models` with no query string (PA1 `paths_codex_called`); confirm on the live backend.
+- AP-15: `zygo auth <claude provider> rm` refuses the directory that `CLAUDE_CONFIG_DIR` names, so in a session started with `claude_account = "work"`, `rm work` is refused (`crates/zygo/src/cmd/auth.rs:405`).
