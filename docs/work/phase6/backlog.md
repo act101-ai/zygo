@@ -22,3 +22,6 @@ Found during the run and not fixed now, one line each.
 - AP-4 (for AP-8): the OpenCode TUI pick passes `zygo/<role>@<provider>` into OpenCode's inline `model` as typed (`crates/zygo-launch/src/client/opencode/mod.rs` near line 282).
 - AP-4: only `<model>@<provider>[1m]` is accepted; `<model>[1m]@<provider>` gives `zygo_unknown_model`.
 - AP-4: `config check` checks only pin faults in a profile value; a profile's unknown model is still left to `profile::validate` at launch.
+- AP-6: `zygo-proxy` has two types named `RequestCtx`: `kind::RequestCtx` (`crates/zygo-proxy/src/kind/mod.rs:17`) and the pipeline's (`crates/zygo-proxy/src/pipeline.rs:46`).
+- AP-6: `kind::usable` leaves out the `require_zdr` check; the contract's signature gives it no config.
+- AP-6 (until AP-7): `crates/zygo-proxy/src/passthrough.rs:206`: a passthrough session with a user `claude` or `codex` provider now gets 503; before it was sent with no credential.
