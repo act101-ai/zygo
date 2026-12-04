@@ -436,7 +436,8 @@ pub(crate) fn add_request_headers(out: &mut HeaderMap, session: &str) {
 }
 
 /// The request body with each forced field of PA1: `store: false` and `stream: true` (the backend refuses other
-/// values, 400), and `instructions` (the translated system text; an empty text when the body holds no text).
+/// values, 400), `instructions` (the translated system text; an empty text when the body holds no text) and
+/// `reasoning.context: "all_turns"`.
 pub(crate) fn force_fields(body: &Bytes) -> Result<Bytes, ZygoError> {
     let mut v: Value = serde_json::from_slice(body).map_err(|_| ZygoError::bad_request("the body must be a JSON object"))?;
     let o = v.as_object_mut().ok_or_else(|| ZygoError::bad_request("the body must be a JSON object"))?;
@@ -444,6 +445,14 @@ pub(crate) fn force_fields(body: &Bytes) -> Result<Bytes, ZygoError> {
     o.insert("stream".into(), Value::Bool(true));
     if !o.get("instructions").is_some_and(Value::is_string) {
         o.insert("instructions".into(), Value::String(String::new()));
+    }
+    // With `x-openai-internal-codex-responses-lite` the backend answers 400 unless `reasoning.context` is
+    // `all_turns`, the value Codex sends (PA1 `sent_by_codex`; the live run of AP-17).
+    if !o.get("reasoning").is_some_and(Value::is_object) {
+        o.insert("reasoning".into(), Value::Object(Default::default()));
+    }
+    if let Some(r) = o.get_mut("reasoning").and_then(Value::as_object_mut) {
+        r.insert("context".into(), Value::String("all_turns".into()));
     }
     serde_json::to_vec(&v).map(Bytes::from).map_err(|_| ZygoError::bad_request("the body could not be written"))
 }

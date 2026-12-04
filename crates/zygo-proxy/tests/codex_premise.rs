@@ -301,3 +301,245 @@ fn malformed_records_fail() {
         assert!(check(&v.to_string()).is_err(), "{k} = {bad}");
     }
 }
+
+// AP-17: the record of the live acceptance of the auth providers program (A-G1, A§7 PA1 and PA2 "Pass", A§9; D3,
+// D4). `fixtures/codex-login/live.json` comes from one run of `scripts/premises/live-auth.sh` on the operator's
+// logins; the `live_` tests read the record only.
+
+fn live_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/codex-login/live.json")
+}
+
+/// The provider at `g1.<role>`: a string, or the `provider` of an object.
+fn served(v: &Value, role: &str) -> Option<String> {
+    let x = at(v, &format!("g1.{role}"))?;
+    x.as_str().or_else(|| x.get("provider").and_then(Value::as_str)).map(str::to_string)
+}
+
+/// The `result` of a premise: the string itself, or the `result` of an object.
+fn outcome<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    let x = at(v, key)?;
+    x.as_str().or_else(|| x.get("result").and_then(Value::as_str))
+}
+
+/// Checks the text of the AP-17 record: no secret form; JSON; the keys of the Produces line (`date`, `zygo_commit`,
+/// `g1`, `pa1`, `pa2`, `config_check`); `g1` names `claude` for `lead` and `codex` for `code`; `pa1` and `pa2` pass;
+/// `pa2.codex_still_logged_in` is true; `config_check.exit` is 0 and `config_check.path` names the copy.
+fn check_live(text: &str) -> Result<(), String> {
+    if let Some(form) = secret_form(text) {
+        return Err(format!("the record holds a value of the form of {form}"));
+    }
+    let v: Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
+    if !v.is_object() {
+        return Err("the record is not a JSON object".into());
+    }
+    for k in ["date", "zygo_commit", "g1", "pa1", "pa2", "config_check"] {
+        match at(&v, k) {
+            None => return Err(format!("no `{k}`")),
+            Some(x) if empty(x) => return Err(format!("`{k}` is empty")),
+            Some(_) => {}
+        }
+    }
+    let date = at(&v, "date").and_then(Value::as_str).ok_or("`date` is not a string")?;
+    let shape = date.len() == 10 && date.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
+    if !shape {
+        return Err(format!("`date` {date:?} is not YYYY-MM-DD"));
+    }
+    let commit = at(&v, "zygo_commit").and_then(Value::as_str).ok_or("`zygo_commit` is not a string")?;
+    if !(7..=40).contains(&commit.len()) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("`zygo_commit` {commit:?} is not a commit id"));
+    }
+    for (role, want) in [("lead", "claude"), ("code", "codex")] {
+        match served(&v, role) {
+            Some(p) if p == want => {}
+            other => return Err(format!("`g1.{role}` is {other:?}, not {want:?}")),
+        }
+    }
+    for k in ["pa1", "pa2"] {
+        match outcome(&v, k) {
+            Some("pass") => {}
+            other => return Err(format!("`{k}` is {other:?}, not \"pass\"")),
+        }
+    }
+    if at(&v, "pa2.codex_still_logged_in").and_then(Value::as_bool) != Some(true) {
+        return Err("`pa2.codex_still_logged_in` is not true".into());
+    }
+    if at(&v, "config_check.exit").and_then(Value::as_i64) != Some(0) {
+        return Err("`config_check.exit` is not 0".into());
+    }
+    if at(&v, "config_check.path").and_then(Value::as_str).is_none_or(|p| p.trim().is_empty()) {
+        return Err("`config_check.path` names no copy".into());
+    }
+    Ok(())
+}
+
+/// A complete AP-17 record with made-up values.
+fn live_record() -> Value {
+    json!({
+        "date": "2026-12-04",
+        "zygo_commit": "f12a05d6",
+        "g1": { "lead": { "provider": "claude", "status": 200 }, "code": { "provider": "codex", "status": 200 } },
+        "pa1": { "result": "pass", "status": 200 },
+        "pa2": { "result": "pass", "codex_still_logged_in": true, "refresh": "ok" },
+        "config_check": { "exit": 0, "path": "~/scratch/config.converted.toml" }
+    })
+}
+
+#[test]
+fn live_the_ap17_record_exists_and_passes() {
+    let text = load(&live_path()).unwrap();
+    check_live(&text).unwrap();
+}
+
+#[test]
+fn live_an_absent_record_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(load(&dir.path().join("live.json")).is_err());
+}
+
+#[test]
+fn live_a_complete_record_passes() {
+    check_live(&live_record().to_string()).unwrap();
+    let mut v = live_record();
+    v["g1"] = json!({ "lead": "claude", "code": "codex" });
+    v["pa1"] = json!("pass");
+    check_live(&serde_json::to_string_pretty(&v).unwrap()).unwrap();
+}
+
+#[test]
+fn live_each_key_of_the_produces_line_absent_or_empty_fails() {
+    for k in ["date", "zygo_commit", "g1", "pa1", "pa2", "config_check"] {
+        let mut v = live_record();
+        remove(&mut v, k);
+        assert!(check_live(&v.to_string()).is_err(), "{k} absent");
+        for bad in [Value::Null, json!(""), json!([]), json!({})] {
+            let mut v = live_record();
+            set(&mut v, k, bad.clone());
+            assert!(check_live(&v.to_string()).is_err(), "{k} = {bad}");
+        }
+    }
+    for (k, bad) in [("date", json!("2026-12-4")), ("zygo_commit", json!("main")), ("zygo_commit", json!("f12a"))] {
+        let mut v = live_record();
+        set(&mut v, k, bad.clone());
+        assert!(check_live(&v.to_string()).is_err(), "{k} = {bad}");
+    }
+}
+
+#[test]
+fn live_g1_with_another_provider_fails() {
+    for (role, bad) in [
+        ("lead", json!("anthropic")),
+        ("lead", json!({ "provider": "codex" })),
+        ("lead", Value::Null),
+        ("code", json!("claude")),
+        ("code", json!({ "provider": "openai" })),
+        ("code", json!({ "status": 200 })),
+    ] {
+        let mut v = live_record();
+        v["g1"][role] = bad.clone();
+        let e = check_live(&v.to_string()).unwrap_err();
+        assert!(e.contains(&format!("g1.{role}")), "{role} = {bad}: {e}");
+    }
+    let mut v = live_record();
+    remove(&mut v, "g1.code");
+    assert!(check_live(&v.to_string()).unwrap_err().contains("g1.code"));
+}
+
+#[test]
+fn live_pa1_or_pa2_not_pass_fails() {
+    for k in ["pa1", "pa2"] {
+        for bad in ["fail", "Pass", "blocked"] {
+            let mut v = live_record();
+            set(&mut v, &format!("{k}.result"), json!(bad));
+            assert!(check_live(&v.to_string()).unwrap_err().contains(k), "{k} = {bad}");
+        }
+        let mut v = live_record();
+        set(&mut v, k, json!("fail"));
+        assert!(check_live(&v.to_string()).is_err(), "{k} = \"fail\"");
+    }
+    for bad in [json!(false), Value::Null, json!("true")] {
+        let mut v = live_record();
+        set(&mut v, "pa2.codex_still_logged_in", bad.clone());
+        assert!(check_live(&v.to_string()).unwrap_err().contains("codex_still_logged_in"), "{bad}");
+    }
+    let mut v = live_record();
+    remove(&mut v, "pa2.codex_still_logged_in");
+    assert!(check_live(&v.to_string()).is_err());
+}
+
+#[test]
+fn live_config_check_not_exit_0_fails() {
+    for bad in [json!(1), json!(2), json!("0"), Value::Null] {
+        let mut v = live_record();
+        set(&mut v, "config_check.exit", bad.clone());
+        assert!(check_live(&v.to_string()).unwrap_err().contains("config_check.exit"), "{bad}");
+    }
+    for bad in [json!(""), Value::Null] {
+        let mut v = live_record();
+        set(&mut v, "config_check.path", bad.clone());
+        assert!(check_live(&v.to_string()).unwrap_err().contains("config_check.path"), "{bad}");
+    }
+}
+
+#[test]
+fn live_a_record_with_a_secret_form_fails() {
+    for (name, s) in secrets() {
+        for key in ["pa1.status", "pa2.refresh", "config_check.path", "g1.lead.status"] {
+            let mut v = live_record();
+            set(&mut v, key, json!(format!("x {s} y")));
+            let e = check_live(&v.to_string()).unwrap_err();
+            assert!(e.contains("the form of"), "{name} in {key}: {e}");
+        }
+    }
+}
+
+/// Not a check: the refresh step of `scripts/premises/live-auth.sh` (AP-17, PA2 "Pass"). It runs only with
+/// `--ignored` and `ZYGO_AP17_CODEX_HOME` set: it renews the login of that account once with `codex::refresh`, the
+/// clock injected at the token's expiry less `codex::MARGIN` (the margin of PA2), and writes to `ZYGO_AP17_OUT`
+/// what changed, with no token value. Without the variable it does nothing.
+#[test]
+#[ignore = "run by scripts/premises/live-auth.sh only; it renews a real login"]
+fn ap17_refresh_step() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use zygo_proxy::kind::codex;
+    let (Some(dir), Some(out)) = (std::env::var_os("ZYGO_AP17_CODEX_HOME"), std::env::var_os("ZYGO_AP17_OUT")) else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let tokens = |d: &Path| -> Option<Value> {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(d.join("auth.json")).ok()?).ok()?;
+        v.get("tokens").cloned()
+    };
+    let keys = |d: &Path| -> Vec<String> {
+        std::fs::read_to_string(d.join("auth.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v.as_object().map(|o| o.keys().cloned().collect()))
+            .unwrap_or_default()
+    };
+    let secs = |t: SystemTime| t.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let before = codex::read_login(&dir).expect("no login in ZYGO_AP17_CODEX_HOME");
+    let (t0, k0) = (tokens(&dir).unwrap_or(Value::Null), keys(&dir));
+    let now = before.expires() - codex::MARGIN;
+    let real = SystemTime::now();
+    let url = zygo_proxy::Url::parse(codex::REFRESH_URL).unwrap();
+    let changed = |t1: &Value, k: &str| t0.get(k).and_then(Value::as_str) != t1.get(k).and_then(Value::as_str);
+    let r = match codex::refresh(&dir, &url, now) {
+        Ok(after) => {
+            let t1 = tokens(&dir).unwrap_or(Value::Null);
+            json!({
+                "result": "ok",
+                "injected_clock_ahead_s": secs(now) - secs(real),
+                "old_expires_in_s": secs(before.expires()) - secs(real),
+                "new_expires_in_s": secs(after.expires()) - secs(real),
+                "access_token_changed": changed(&t1, "access_token"),
+                "id_token_changed": changed(&t1, "id_token"),
+                "refresh_token_rotated": changed(&t1, "refresh_token"),
+                "account_id_kept": !changed(&t1, "account_id"),
+                "top_keys_kept": k0 == keys(&dir),
+            })
+        }
+        Err(e) => json!({ "result": "fail", "code": e.code(), "status": e.status() }),
+    };
+    std::fs::write(out, format!("{r:#}\n")).unwrap();
+}

@@ -333,6 +333,24 @@ fn the_body_holds_each_forced_field_of_pa1() {
     assert_eq!(bodies[2]["instructions"], "");
 }
 
+#[test] // AP-17 live run: with `x-openai-internal-codex-responses-lite` the backend answers 400 unless `reasoning.context`
+        // is `all_turns` (PA1 `sent_by_codex`); zygo sends it and keeps the other `reasoning` fields of the translation
+fn the_body_holds_reasoning_context_all_turns() {
+    let t = setup();
+    let g = grant(&t);
+    assert_eq!(post(&t, &g, &mb("code", false)).0, 200);
+    let mut thinking = mb("code", false);
+    thinking["thinking"] = json!({ "type": "enabled", "budget_tokens": 2048 });
+    assert_eq!(post(&t, &g, &thinking).0, 200);
+    let rec = support::record();
+    let want = &rec["pa1"]["forced_body_fields"]["sent_by_codex"]["reasoning"]["context"];
+    let bodies: Vec<Value> = t.cx.got().iter().map(|q| q.json()).collect();
+    assert_eq!(bodies.len(), 2);
+    for b in &bodies {
+        assert_eq!(&b["reasoning"]["context"], want, "{b}");
+    }
+}
+
 #[test] // A§5.6 item 4: a client request that is not streamed gets one collected answer of the streamed upstream answer
 fn a_request_that_is_not_streamed_gets_one_collected_answer() {
     let t = setup();
