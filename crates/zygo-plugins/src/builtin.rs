@@ -1,5 +1,11 @@
 //! The built-in act101 marketplace: the pre-approved code digests compiled into the binary at the pinned
 //! commit (spec §15.7, §15.9), and the writers the pin script runs (`scripts/pin-builtin-marketplace.sh`).
+//!
+//! A first-party plugin with a `zygo/` part (plugin host design PH§6.10, D8, D23) is pinned like any other plugin: its
+//! digest covers `zygo/plugin.toml` and `zygo/plugin.wasm`. The fixture tree keeps no `.wasm` file (D29): in its
+//! place, the record `<wasm>.pin` holds the SHA-256 and the size of the file, the code digest of the plugin's other
+//! code items (`rest`) and the plugin's code digest (`digest`). The check of the fixture recomputes `rest` and takes
+//! `digest` from the record.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -8,9 +14,10 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context};
 use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::approve::PreApproval;
-use crate::check::{check_dir, check_dir_modes, CheckReport, PluginReport};
+use crate::check::{check_dir, check_dir_modes, code_digest, wasm_path, CheckReport, CodeItem, CodeKind, PluginReport, Rule, ZYGO_MANIFEST};
 
 const MARKETPLACE_JSON: &str = ".claude-plugin/marketplace.json";
 const PERSON_KEYS: [&str; 5] = ["owner", "author", "authors", "maintainers", "contributors"];
@@ -42,6 +49,63 @@ const SCHEMA_KEYS: [&str; 22] = [
     "version",
 ];
 
+/// D29: the suffix of the record that stands for the `.wasm` file of a zygo part in the fixture tree, beside it.
+const WASM_RECORD: &str = ".pin";
+
+/// D29: the record of the `.wasm` file of a zygo part that the fixture tree does not keep.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WasmRecord {
+    /// The plugin-relative path of the `.wasm` file (`zygo/<wasm>` of the manifest).
+    wasm: String,
+    /// The SHA-256 of the file, lower-case hex.
+    sha256: String,
+    /// The size of the file in bytes.
+    bytes: u64,
+    /// The code digest of the other code items of the plugin.
+    rest: String,
+    /// The code digest of the plugin.
+    digest: String,
+}
+
+impl WasmRecord {
+    /// The record of the plugin `p` of a checkout that holds its `.wasm` file; `None` for a plugin with no zygo part.
+    fn of(p: &PluginReport) -> Option<WasmRecord> {
+        let w = p.code.iter().find(|c| c.kind == CodeKind::ZygoWasm)?;
+        Some(WasmRecord {
+            wasm: w.path.clone(),
+            sha256: hex::encode(Sha256::digest(&w.data)),
+            bytes: w.data.len() as u64,
+            rest: rest_digest(&p.code, &w.path),
+            digest: p.digest.clone()?,
+        })
+    }
+
+    fn text(&self) -> String {
+        format!(
+            "# Written by scripts/pin-builtin-marketplace.sh (D29). Do not edit.\n# {} of the pinned tag is not kept; this is its record.\nwasm = {}\nsha256 = {}\nbytes = {}\nrest = {}\ndigest = {}\n",
+            self.wasm,
+            q(&self.wasm),
+            q(&self.sha256),
+            self.bytes,
+            q(&self.rest),
+            q(&self.digest)
+        )
+    }
+
+    fn parse(text: &str) -> Option<WasmRecord> {
+        let r: WasmRecord = toml::from_str(text).ok()?;
+        let hex64 = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        (hex64(&r.sha256) && hex64(&r.rest) && hex64(&r.digest)).then_some(r)
+    }
+}
+
+/// The code digest of `code` without the items of the `.wasm` file at `wasm`.
+fn rest_digest(code: &[CodeItem], wasm: &str) -> String {
+    let rest: Vec<CodeItem> = code.iter().filter(|c| c.kind != CodeKind::ZygoWasm && c.path != wasm).cloned().collect();
+    code_digest(&rest)
+}
+
 #[derive(Deserialize)]
 struct File {
     #[serde(default)]
@@ -71,11 +135,49 @@ fn q(s: &str) -> String {
 
 /// The checked plugin `name` of `r`; an error when it is missing or has a violation.
 fn checked<'a>(r: &'a CheckReport, name: &str) -> anyhow::Result<&'a PluginReport> {
-    let p = r.plugins.iter().find(|p| p.name == name).ok_or_else(|| anyhow!("{name} is not in the marketplace"))?;
+    let p = found(r, name)?;
     if let Some(v) = p.violations.first() {
         bail!("{name}: {}", crate::sync::check_failed(v));
     }
     Ok(p)
+}
+
+fn found<'a>(r: &'a CheckReport, name: &str) -> anyhow::Result<&'a PluginReport> {
+    r.plugins.iter().find(|p| p.name == name).ok_or_else(|| anyhow!("{name} is not in the marketplace"))
+}
+
+/// The code digest of plugin `name` of `r`, a checkout or a fixture tree. A plugin that passes the check gives its
+/// digest. A plugin whose zygo part has no `.wasm` file and a `<wasm>.pin` record beside it (D29) gives the record's
+/// digest when that is the one violation and the other code items give the record's `rest`. Else an error.
+fn pinned_digest(r: &CheckReport, name: &str) -> anyhow::Result<Option<String>> {
+    let p = found(r, name)?;
+    if p.ok() {
+        return Ok(p.digest.clone());
+    }
+    let Some((wasm, record)) = wasm_record(p) else {
+        return checked(r, name).map(|p| p.digest.clone());
+    };
+    let missing = |v: &crate::check::Violation| v.rule == Rule::Malformed && v.path == ZYGO_MANIFEST && v.detail.starts_with("wasm ");
+    if let Some(v) = p.violations.iter().find(|v| !missing(v)) {
+        bail!("{name}: {}", crate::sync::check_failed(v));
+    }
+    let pin = format!("{wasm}{WASM_RECORD}");
+    let rec =
+        WasmRecord::parse(&std::fs::read_to_string(record).unwrap_or_default()).ok_or_else(|| anyhow!("{name}: {pin} is not a valid record"))?;
+    if rec.wasm != wasm || rec.rest != rest_digest(&p.code, &wasm) {
+        bail!("{name}: the code beside {wasm} differs from its record {pin}");
+    }
+    Ok(Some(rec.digest))
+}
+
+/// The `.wasm` path of the manifest of `p` and the path of its record, when the `.wasm` file is absent and the record
+/// is a regular file.
+fn wasm_record(p: &PluginReport) -> Option<(String, std::path::PathBuf)> {
+    let m: zygo_plugin_host::Manifest = toml::from_str(&std::fs::read_to_string(p.dir.join(ZYGO_MANIFEST)).ok()?).ok()?;
+    let wasm = wasm_path(&m.wasm)?;
+    let record = p.dir.join(format!("{wasm}{WASM_RECORD}"));
+    let is_file = |q: &Path| q.symlink_metadata().is_ok_and(|m| m.file_type().is_file());
+    (!p.copied.contains(&wasm) && p.dir.join(&wasm).symlink_metadata().is_err() && is_file(&record)).then_some((wasm, record))
 }
 
 /// `check_dir` with the exec bits read from disk, so no git runs.
@@ -89,7 +191,7 @@ pub fn render_approved(root: &Path, git_ref: &str, commit: &str, plugins: &[Stri
     let r = check_on_disk(root);
     let mut out = format!("# Written by scripts/pin-builtin-marketplace.sh. Do not edit.\nref = {}\ncommit = {}\n", q(git_ref), q(commit));
     for name in plugins {
-        let Some(d) = &checked(&r, name)?.digest else { continue };
+        let Some(d) = &pinned_digest(&r, name)? else { continue };
         out.push_str(&format!("\n[[approval]]\nmarketplace = \"act101\"\nplugin = {}\ndigest = {}\n", q(name), q(d)));
     }
     Ok(out)
@@ -97,6 +199,7 @@ pub fn render_approved(root: &Path, git_ref: &str, commit: &str, plugins: &[Stri
 
 /// D2: writes the trimmed, neutralized copy of the checkout at `clone` to `tree` (which must not exist),
 /// keeping `.claude-plugin/marketplace.json` and the directories of `plugins`; stops when a digest changes.
+/// D29: the `.wasm` file of a zygo part is not copied; its record `<wasm>.pin` is written in its place.
 pub fn write_fixture(clone: &Path, tree: &Path, plugins: &[String]) -> anyhow::Result<()> {
     if tree.symlink_metadata().is_ok() {
         bail!("{}: exists", tree.display());
@@ -111,8 +214,11 @@ pub fn write_fixture(clone: &Path, tree: &Path, plugins: &[String]) -> anyhow::R
 fn write_fixture_in(clone: &Path, tree: &Path, plugins: &[String]) -> anyhow::Result<()> {
     let src = check_dir(clone);
     let mut digests = Vec::new();
+    let mut records = Vec::new();
     for name in plugins {
-        digests.push(checked(&src, name)?.digest.clone());
+        let p = checked(&src, name)?;
+        digests.push(p.digest.clone());
+        records.push(WasmRecord::of(p));
     }
     let mut ids = history_ids(clone)?;
 
@@ -136,11 +242,12 @@ fn write_fixture_in(clone: &Path, tree: &Path, plugins: &[String]) -> anyhow::Re
     std::fs::write(&mp, serde_json::to_string_pretty(&m)? + "\n")?;
     std::fs::set_permissions(&mp, std::fs::metadata(clone.join(MARKETPLACE_JSON))?.permissions())?;
 
-    for dir in &dirs {
+    for (dir, record) in dirs.iter().zip(&records) {
+        let wasm = record.as_ref().map(|r| format!("{dir}/{}", r.wasm));
         for e in walkdir::WalkDir::new(clone.join(dir)).follow_links(false).sort_by_file_name() {
             let e = e?;
             let rel = rel_of(clone, e.path());
-            if rel.split('/').any(|s| s == ".git") {
+            if rel.split('/').any(|s| s == ".git") || wasm.as_deref() == Some(rel.as_str()) {
                 continue;
             }
             if e.path_is_symlink() {
@@ -161,6 +268,15 @@ fn write_fixture_in(clone: &Path, tree: &Path, plugins: &[String]) -> anyhow::Re
             }
             std::fs::copy(e.path(), &dst).with_context(|| rel.clone())?;
         }
+        if let (Some(r), Some(wasm)) = (record, &wasm) {
+            let pin = format!("{wasm}{WASM_RECORD}");
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(tree.join(&pin))
+                .map_err(|_| anyhow!("{pin}: the name of the record of {wasm} is taken"))?;
+            std::io::Write::write_all(&mut f, r.text().as_bytes()).with_context(|| pin.clone())?;
+        }
     }
 
     if let Some(hit) = name_hit(tree, &ids) {
@@ -169,7 +285,7 @@ fn write_fixture_in(clone: &Path, tree: &Path, plugins: &[String]) -> anyhow::Re
 
     let out = check_on_disk(tree);
     for (name, d) in plugins.iter().zip(&digests) {
-        let same = out.plugins.iter().find(|p| &p.name == name).is_some_and(|p| p.ok() && &p.digest == d);
+        let same = matches!(pinned_digest(&out, name), Ok(x) if &x == d);
         if !same {
             bail!("{name}: digest changed by the fixture rewrite");
         }
