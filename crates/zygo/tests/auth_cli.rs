@@ -15,6 +15,8 @@ use zygo_config::{LoadContext, ProviderKind};
 use zygo_core::paths::Paths;
 
 mod common;
+#[path = "common/fake_cli.rs"]
+mod fake_cli;
 
 /// The env variable of the `viaenv` provider.
 const ENV_VAR: &str = "ZYGO_AP5_KEY";
@@ -341,23 +343,21 @@ fn auth_key_unknown_provider_through_the_binary() {
     assert!(o.stdout.is_empty());
 }
 
-#[test] // AP-5: the `claude` and `codex` kinds take the exit 2 "not built" path until AP-15
-fn auth_key_claude_and_codex_kinds_are_not_built() {
-    let (_d, ctx) = fixture("https://acme.example.invalid");
-    for (p, kind) in [("sub", "claude"), ("chat", "codex")] {
-        for verb in ["add", "list", "status", "rm"] {
-            let (code, out, err) = go(&[p, verb], &MemStore::new(), None, "x\n", &ctx);
-            assert_eq!((code, out.as_str()), (2, ""), "{p} {verb}");
-            assert_eq!(err, format!("zygo auth: {verb} for a provider of kind {kind} is not built\n"), "{p} {verb}");
-        }
-    }
-    assert_eq!(by_kind(ProviderKind::Claude, Verb::Add), Action::NotBuilt(ProviderKind::Claude));
-    assert_eq!(by_kind(ProviderKind::Codex, Verb::Status), Action::NotBuilt(ProviderKind::Codex));
+#[test] // A§5.7: `by_kind` gives each kind its own actions; a claude provider without a name exits 2 through the binary
+fn auth_key_by_kind_selects_the_action_of_each_kind() {
     assert_eq!(by_kind(ProviderKind::ApiKey, Verb::Rm), Action::KeyRm);
+    assert_eq!(by_kind(ProviderKind::Claude, Verb::Add), Action::ClaudeAdd);
+    assert_eq!(by_kind(ProviderKind::Claude, Verb::List), Action::ClaudeList);
+    assert_eq!(by_kind(ProviderKind::Claude, Verb::Status), Action::ClaudeList);
+    assert_eq!(by_kind(ProviderKind::Claude, Verb::Rm), Action::ClaudeRm);
+    assert_eq!(by_kind(ProviderKind::Codex, Verb::Add), Action::CodexAdd);
+    assert_eq!(by_kind(ProviderKind::Codex, Verb::List), Action::CodexList);
+    assert_eq!(by_kind(ProviderKind::Codex, Verb::Status), Action::CodexStatus);
+    assert_eq!(by_kind(ProviderKind::Codex, Verb::Rm), Action::CodexRm);
     let d = tempfile::tempdir().unwrap();
     let o = zygo_bin(d.path(), &config("https://acme.example.invalid"), &["auth", "sub", "add"]);
     assert_eq!(o.status.code(), Some(2));
-    assert_eq!(String::from_utf8_lossy(&o.stderr), "zygo auth: add for a provider of kind claude is not built\n");
+    assert_eq!(String::from_utf8_lossy(&o.stderr), "zygo auth: provider sub of kind claude: add needs an account name\n");
 }
 
 #[test] // A-G4: `zygo keys` is not a verb; `zygo auth` is a command
@@ -391,4 +391,474 @@ fn auth_key_no_output_holds_the_key() {
         no_secret(&v, out, err);
         no_secret(&ev, out, err);
     }
+}
+
+// ---- The login kinds `claude` and `codex` (A§5.7 columns `claude` and `codex`; node AP-15). Each test runs the
+// binary with an empty environment except a temporary HOME, the fake programs of `fake_cli` alone on PATH and the test
+// seams of the Codex backend and token endpoint (local fakes). No test runs a real vendor program.
+
+/// The config of the login tests: a `claude` provider and `codex` providers of the default account, of `work`, of a
+/// name that is not valid and of `evil`.
+const LOGIN_CFG: &str = r#"
+[provider.sub]
+kind = "claude"
+
+[provider.chat]
+kind = "codex"
+
+[provider.chat-work]
+kind = "codex"
+account = "work"
+
+[provider.chat-bad]
+kind = "codex"
+account = "../x"
+
+[provider.chat-evil]
+kind = "codex"
+account = "evil"
+"#;
+
+/// The test seam of the Codex backend base URL (feature `test-hooks`).
+const BACKEND_VAR: &str = "ZYGO_TEST_CODEX_BACKEND";
+/// The test seam of the token endpoint URL (feature `test-hooks`).
+const TOKEN_VAR: &str = "ZYGO_TEST_CODEX_TOKEN_URL";
+
+/// A temporary home with [`LOGIN_CFG`], the fake programs and their log.
+#[cfg(unix)]
+struct Home {
+    d: tempfile::TempDir,
+    bin: std::path::PathBuf,
+    log: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl Home {
+    fn new() -> Home {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("config.toml"), LOGIN_CFG).unwrap();
+        let bin = fake_cli::bin_dir(d.path());
+        let log = d.path().join("fake.log");
+        Home { d, bin, log }
+    }
+    fn home(&self) -> &Path {
+        self.d.path()
+    }
+    fn auth(&self, kind: &str) -> std::path::PathBuf {
+        self.home().join(".local/share/zygo/auth").join(kind)
+    }
+    fn claude_dir(&self, n: &str) -> std::path::PathBuf {
+        self.auth("claude").join(n)
+    }
+    fn codex_dir(&self, n: &str) -> std::path::PathBuf {
+        self.auth("codex").join(n)
+    }
+    /// `zygo auth <args>` with the fake programs on PATH and `env`.
+    fn run(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, String, String) {
+        self.run_path(self.bin.as_os_str(), args, env)
+    }
+    /// `zygo auth <args>` with PATH `path`.
+    fn run_path(&self, path: &std::ffi::OsStr, args: &[&str], env: &[(&str, &str)]) -> (i32, String, String) {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
+        cmd.env_clear();
+        common::scratch_home(&mut cmd, self.home());
+        cmd.env("PATH", path).env(fake_cli::LOG, &self.log).current_dir(self.home());
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let o = cmd.arg("auth").args(args).stdin(Stdio::null()).output().expect("run zygo");
+        (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    }
+}
+
+#[cfg(unix)]
+fn mode(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+/// The `list` state of a Claude account with a login: Claude Code keeps the login in the macOS keychain, not in the
+/// directory, so the state there is `unknown`.
+fn logged_in() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "unknown"
+    } else {
+        "logged in"
+    }
+}
+
+/// `exp` (seconds since the epoch) as RFC 3339 UTC, the form of the expiry in a `codex` line.
+fn rfc(exp: u64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(exp as i64).unwrap().format(&time::format_description::well_known::Rfc3339).unwrap()
+}
+
+/// Asserts that no output of `runs` holds any of `secrets`.
+fn no_token(secrets: &[&str], runs: &[&(i32, String, String)]) {
+    for (_, out, err) in runs {
+        for s in secrets {
+            no_secret(s, out, err);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test] // A§5.7 `add` (claude): makes the account directory with mode 0700 and runs `claude` with CLAUDE_CONFIG_DIR set to it
+fn auth_login_claude_add_makes_the_account_and_runs_claude() {
+    let h = Home::new();
+    let r = h.run(&["sub", "add", "work"], &[(fake_cli::MODE, "login")]);
+    let dir = h.claude_dir("work");
+    assert_eq!((r.0, r.1.as_str()), (0, format!("sub work {} {}\n", dir.display(), logged_in()).as_str()), "{}", r.2);
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(mode(&h.auth("claude")), 0o700);
+    let log = fake_cli::log_lines(&h.log);
+    assert_eq!(log, vec![("claude".into(), String::new(), dir.display().to_string(), "dir".into())]);
+}
+
+#[cfg(unix)]
+#[test] // A§5.7 `add` (codex): makes the directory of the entry's account with mode 0700 and runs `codex login` with CODEX_HOME
+fn auth_login_codex_add_runs_codex_login_with_codex_home() {
+    let h = Home::new();
+    let exp = fake_cli::now_s() + 3600;
+    let (at, rt) = (fake_cli::jwt(exp), fake_cli::random_part());
+    let auth = fake_cli::auth_json(&at, &rt, "acct-1");
+    let r = h.run(&["chat-work", "add"], &[(fake_cli::MODE, "login"), (fake_cli::CODEX_AUTH, &auth)]);
+    let dir = h.codex_dir("work");
+    assert_eq!((r.0, r.1.as_str()), (0, format!("chat-work work {} ok until {}\n", dir.display(), rfc(exp)).as_str()), "{}", r.2);
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(fake_cli::log_lines(&h.log), vec![("codex".into(), "login".into(), dir.display().to_string(), "dir".into())]);
+    // The name of the entry's account is accepted as the argument.
+    let r2 = h.run(&["chat-work", "add", "work"], &[(fake_cli::MODE, "nologin")]);
+    assert_eq!(r2.0, 0, "{}", r2.2);
+    no_token(&[&at, &rt], &[&r, &r2]);
+}
+
+#[cfg(unix)]
+#[test] // A§5.7 `add` (claude): `<name>` is required
+fn auth_login_claude_add_without_a_name_exits_2() {
+    let h = Home::new();
+    let (code, out, err) = h.run(&["sub", "add"], &[(fake_cli::MODE, "login")]);
+    assert_eq!((code, out.as_str(), err.as_str()), (2, "", "zygo auth: provider sub of kind claude: add needs an account name\n"));
+    assert!(fake_cli::log_lines(&h.log).is_empty());
+    assert!(!h.auth("claude").exists());
+}
+
+#[cfg(unix)]
+#[test] // A§5.7 `add` (codex): without `<name>` the account is `default`, CODEX_HOME = ~/.codex
+fn auth_login_codex_add_without_a_name_uses_default() {
+    let h = Home::new();
+    let r = h.run(&["chat", "add"], &[(fake_cli::MODE, "nologin")]);
+    let dir = h.home().join(".codex");
+    assert_eq!((r.0, r.1.as_str()), (0, format!("chat default {} no login\n", dir.display()).as_str()), "{}", r.2);
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(fake_cli::log_lines(&h.log), vec![("codex".into(), "login".into(), dir.display().to_string(), "dir".into())]);
+    assert!(!h.auth("codex").exists(), "the default account is not under the data dir");
+    assert_eq!(h.run(&["chat", "add", "default"], &[(fake_cli::MODE, "nologin")]).0, 0);
+}
+
+#[cfg(unix)]
+#[test] // A§5.7: a vendor program that is not on PATH exits 2 and names it; nothing is made
+fn auth_login_add_without_the_vendor_program_exits_2_naming_it() {
+    let h = Home::new();
+    let empty = h.home().join("emptybin");
+    std::fs::create_dir_all(&empty).unwrap();
+    let (code, out, err) = h.run_path(empty.as_os_str(), &["sub", "add", "work"], &[]);
+    assert_eq!((code, out.as_str(), err.as_str()), (2, "", "zygo auth: claude is not on PATH; install it to add an account\n"));
+    assert!(!h.claude_dir("work").exists());
+    let (code, out, err) = h.run_path(empty.as_os_str(), &["chat", "add"], &[]);
+    assert_eq!((code, out.as_str(), err.as_str()), (2, "", "zygo auth: codex is not on PATH; install it to add an account\n"));
+    assert!(!h.home().join(".codex").exists());
+}
+
+#[cfg(unix)]
+#[test] // A§5.7 `list` and `status` (claude): each account, its directory and `logged in` or `no login`, from the presence of the login file only
+fn auth_login_claude_list_reads_the_presence_of_the_login_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Home::new();
+    assert_eq!(h.run(&["sub", "list"], &[]), (0, "sub no accounts\n".into(), String::new()));
+    let (a, b) = (h.claude_dir("alpha"), h.claude_dir("beta"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    // The content is not a login and cannot be read: only its presence counts.
+    let secret = fake_cli::random_part();
+    let cred = a.join(".credentials.json");
+    std::fs::write(&cred, &secret).unwrap();
+    std::fs::set_permissions(&cred, std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::fs::write(h.auth("claude").join("a-file"), "").unwrap();
+    let want = format!("sub alpha {} {}\nsub beta {} no login\n", a.display(), logged_in(), b.display());
+    let list = h.run(&["sub", "list"], &[]);
+    assert_eq!(list, (0, want.clone(), String::new()));
+    let status = h.run(&["sub", "status"], &[]);
+    assert_eq!(status, (0, want, String::new()), "status (claude) is the list line");
+    let one = h.run(&["sub", "status", "beta"], &[]);
+    assert_eq!(one, (0, format!("sub beta {} no login\n", b.display()), String::new()));
+    let none = h.run(&["sub", "status", "gamma"], &[]);
+    assert_eq!(none, (1, format!("sub gamma {} no account\n", h.claude_dir("gamma").display()), String::new()));
+    no_token(&[&secret], &[&list, &status, &one]);
+}
+
+#[cfg(unix)]
+#[test] // A§5.7 `list` (codex): the account, its directory, `ok`, `expired` or `no login`, and the expiry time
+fn auth_login_codex_list_shows_ok_expired_or_no_login_with_the_expiry() {
+    let h = Home::new();
+    let work = h.codex_dir("work");
+    let r1 = h.run(&["chat-work", "list"], &[]);
+    assert_eq!(r1, (0, format!("chat-work work {} no login\n", work.display()), String::new()));
+    let old = fake_cli::now_s() - 100;
+    let (at, rt) = (fake_cli::jwt(old), fake_cli::random_part());
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("auth.json"), fake_cli::auth_json(&at, &rt, "acct-2")).unwrap();
+    let r2 = h.run(&["chat-work", "list"], &[]);
+    assert_eq!(r2, (0, format!("chat-work work {} expired at {}\n", work.display(), rfc(old)), String::new()));
+    let new = fake_cli::now_s() + 7200;
+    let (at2, rt2) = (fake_cli::jwt(new), fake_cli::random_part());
+    let def = h.home().join(".codex");
+    std::fs::create_dir_all(&def).unwrap();
+    std::fs::write(def.join("auth.json"), fake_cli::auth_json(&at2, &rt2, "acct-3")).unwrap();
+    let r3 = h.run(&["chat", "list"], &[]);
+    assert_eq!(r3, (0, format!("chat default {} ok until {}\n", def.display(), rfc(new)), String::new()));
+    no_token(&[&at, &rt, &at2, &rt2], &[&r1, &r2, &r3]);
+}
+
+#[cfg(unix)]
+#[test] // A§5.7 `status` (codex): the `list` line and one live request to the backend with the account's token
+fn auth_login_codex_status_makes_one_live_request() {
+    let h = Home::new();
+    let backend = fake_cli::FakeHttp::start(vec![(200, "{\"models\":[]}".into())]);
+    let token = fake_cli::FakeHttp::start(vec![]);
+    let exp = fake_cli::now_s() + 3600;
+    let (at, rt) = (fake_cli::jwt(exp), fake_cli::random_part());
+    let def = h.home().join(".codex");
+    std::fs::create_dir_all(&def).unwrap();
+    std::fs::write(def.join("auth.json"), fake_cli::auth_json(&at, &rt, "acct-4")).unwrap();
+    let tu = format!("{}/oauth/token", token.base);
+    let r = h.run(&["chat", "status"], &[(BACKEND_VAR, &backend.base), (TOKEN_VAR, &tu)]);
+    let want = format!("chat default {} ok until {}\nchat live: ok (HTTP 200)\n", def.display(), rfc(exp));
+    assert_eq!((r.0, r.1.as_str(), r.2.as_str()), (0, want.as_str(), ""));
+    let reqs = backend.requests();
+    assert_eq!(reqs.len(), 1, "{reqs:?}");
+    assert!(reqs[0].head.starts_with("GET /models HTTP/1.1\r\n"), "{}", reqs[0].head);
+    assert_eq!(reqs[0].header("authorization"), Some(format!("Bearer {at}")));
+    assert_eq!(reqs[0].header("chatgpt-account-id").as_deref(), Some("acct-4"));
+    assert!(token.requests().is_empty(), "a token outside the margin is not renewed");
+    // A refused token: exit 1 with the HTTP status only.
+    let refused = fake_cli::FakeHttp::start(vec![(401, "{\"error\":\"x\"}".into())]);
+    let r2 = h.run(&["chat", "status"], &[(BACKEND_VAR, &refused.base), (TOKEN_VAR, &tu)]);
+    assert_eq!((r2.0, r2.1.lines().last()), (1, Some("chat live: failed (HTTP 401)")));
+    // No login: no request.
+    let r3 = h.run(&["chat-work", "status"], &[(BACKEND_VAR, &backend.base), (TOKEN_VAR, &tu)]);
+    assert_eq!((r3.0, r3.1.lines().last()), (1, Some("chat-work live: not sent (no login)")));
+    assert_eq!(backend.requests().len(), 1);
+    no_token(&[&at, &rt], &[&r, &r2, &r3]);
+}
+
+#[cfg(unix)]
+#[test] // A§5.7 `status` (codex): an expired token is renewed once at the token endpoint before the live request
+fn auth_login_codex_status_refreshes_once_when_expired() {
+    let h = Home::new();
+    let new_exp = fake_cli::now_s() + 864000;
+    let (new_at, new_rt) = (fake_cli::jwt(new_exp), fake_cli::random_part());
+    let answer = format!(r#"{{"access_token":"{new_at}","refresh_token":"{new_rt}","id_token":"{}"}}"#, fake_cli::jwt(new_exp));
+    let token = fake_cli::FakeHttp::start(vec![(200, answer)]);
+    let backend = fake_cli::FakeHttp::start(vec![(200, "{\"models\":[]}".into())]);
+    let old = fake_cli::now_s() - 100;
+    let (at, rt) = (fake_cli::jwt(old), fake_cli::random_part());
+    let work = h.codex_dir("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("auth.json"), fake_cli::auth_json(&at, &rt, "acct-5")).unwrap();
+    let tu = format!("{}/oauth/token", token.base);
+    let r = h.run(&["chat-work", "status"], &[(BACKEND_VAR, &backend.base), (TOKEN_VAR, &tu)]);
+    let want = format!(
+        "chat-work work {} expired at {}\nchat-work work: renewed, ok until {}\nchat-work live: ok (HTTP 200)\n",
+        work.display(),
+        rfc(old),
+        rfc(new_exp)
+    );
+    assert_eq!((r.0, r.1.as_str(), r.2.as_str()), (0, want.as_str(), ""));
+    let t = token.requests();
+    assert_eq!(t.len(), 1, "one refresh: {t:?}");
+    assert!(t[0].head.starts_with("POST /oauth/token HTTP/1.1\r\n") && t[0].body.contains(&rt), "{t:?}");
+    let b = backend.requests();
+    assert_eq!(b.len(), 1);
+    assert_eq!(b[0].header("authorization"), Some(format!("Bearer {new_at}")));
+    let file = std::fs::read_to_string(work.join("auth.json")).unwrap();
+    assert!(file.contains(&new_at) && file.contains(&new_rt) && !file.contains(&at), "written back in the vendor's form");
+    no_token(&[&at, &rt, &new_at, &new_rt], &[&r]);
+}
+
+#[cfg(unix)]
+#[test] // A§5.6 item 3: a refused refresh sends no live request and exits 1 with the vendor's code and no token
+fn auth_login_codex_status_reports_a_failed_refresh() {
+    let h = Home::new();
+    let token = fake_cli::FakeHttp::start(vec![(401, r#"{"error":"refresh_token_expired"}"#.into())]);
+    let backend = fake_cli::FakeHttp::start(vec![(200, "{}".into())]);
+    let old = fake_cli::now_s() - 100;
+    let (at, rt) = (fake_cli::jwt(old), fake_cli::random_part());
+    let work = h.codex_dir("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("auth.json"), fake_cli::auth_json(&at, &rt, "acct-6")).unwrap();
+    let tu = format!("{}/oauth/token", token.base);
+    let r = h.run(&["chat-work", "status"], &[(BACKEND_VAR, &backend.base), (TOKEN_VAR, &tu)]);
+    let want =
+        format!("chat-work work {} expired at {}\nchat-work live: not sent (refresh failed: refresh_token_expired)\n", work.display(), rfc(old));
+    assert_eq!((r.0, r.1.as_str()), (1, want.as_str()), "{}", r.2);
+    assert_eq!(token.requests().len(), 1);
+    assert!(backend.requests().is_empty());
+    no_token(&[&at, &rt], &[&r]);
+}
+
+#[cfg(unix)]
+#[test] // A§5.7 `rm`: removes the account directory; a second `rm` finds none
+fn auth_login_rm_removes_the_account_directory() {
+    let h = Home::new();
+    let c = h.claude_dir("work");
+    std::fs::create_dir_all(c.join("sub")).unwrap();
+    std::fs::write(c.join(".credentials.json"), "{}").unwrap();
+    assert_eq!(h.run(&["sub", "rm", "work"], &[]), (0, format!("sub: removed account work ({})\n", c.display()), String::new()));
+    assert!(!c.exists() && h.auth("claude").is_dir());
+    assert_eq!(h.run(&["sub", "rm", "work"], &[]), (0, "sub: no account work\n".into(), String::new()));
+    let x = h.codex_dir("work");
+    std::fs::create_dir_all(&x).unwrap();
+    std::fs::write(x.join("auth.json"), "{}").unwrap();
+    assert_eq!(h.run(&["chat-work", "rm"], &[]), (0, format!("chat-work: removed account work ({})\n", x.display()), String::new()));
+    assert!(!x.exists());
+    assert_eq!(h.run(&["chat-work", "rm", "work"], &[]), (0, "chat-work: no account work\n".into(), String::new()));
+}
+
+#[cfg(unix)]
+#[test] // A§5.7 `rm`: `default`, ~/.codex, Claude Code's own directory and anything outside <data_dir>/auth/<kind>/ are refused
+fn auth_login_rm_refuses_default_and_the_vendor_directories() {
+    let h = Home::new();
+    let (codex_home, claude_home) = (h.home().join(".codex"), h.home().join(".claude"));
+    for d in [&codex_home, &claude_home] {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join("keep"), "x").unwrap();
+    }
+    let (code, out, err) = h.run(&["sub", "rm", "default"], &[]);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (2, "", "zygo auth: sub: the account default is Claude Code's own directory; zygo does not remove it\n")
+    );
+    for args in [&["chat", "rm"][..], &["chat", "rm", "default"]] {
+        let (code, out, err) = h.run(args, &[]);
+        assert_eq!((code, out.as_str()), (2, ""), "{args:?}");
+        assert_eq!(err, "zygo auth: chat: the account default is the Codex program's own directory ~/.codex; zygo does not remove it\n");
+    }
+    // An account entry that is a link to ~/.codex or to ~/.claude.
+    std::fs::create_dir_all(h.auth("codex")).unwrap();
+    std::os::unix::fs::symlink(&codex_home, h.codex_dir("evil")).unwrap();
+    let (code, _, err) = h.run(&["chat-evil", "rm"], &[]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.starts_with(&format!("zygo auth: chat-evil: refused to remove {}: ", h.codex_dir("evil").display())), "{err}");
+    std::fs::create_dir_all(h.auth("claude")).unwrap();
+    std::os::unix::fs::symlink(&claude_home, h.claude_dir("link")).unwrap();
+    assert_eq!(h.run(&["sub", "rm", "link"], &[]).0, 1);
+    // A kind directory that is a link to a directory outside the data dir.
+    let outside = h.home().join("outside");
+    std::fs::create_dir_all(outside.join("x")).unwrap();
+    std::fs::remove_dir_all(h.auth("claude")).unwrap();
+    std::os::unix::fs::symlink(&outside, h.auth("claude")).unwrap();
+    assert_eq!(h.run(&["sub", "rm", "x"], &[]).0, 1);
+    assert!(outside.join("x").is_dir());
+    std::fs::remove_file(h.auth("claude")).unwrap();
+    // The directory that CLAUDE_CONFIG_DIR names (a session's Claude Code directory).
+    let inuse = h.claude_dir("inuse");
+    std::fs::create_dir_all(&inuse).unwrap();
+    assert_eq!(h.run(&["sub", "rm", "inuse"], &[("CLAUDE_CONFIG_DIR", inuse.to_str().unwrap())]).0, 1);
+    assert!(inuse.is_dir());
+    for d in [&codex_home, &claude_home] {
+        assert!(d.join("keep").is_file(), "{} was touched", d.display());
+    }
+}
+
+#[cfg(unix)]
+#[test] // A§5.7: a name that is not valid exits 2 and makes or removes nothing; a codex name that differs from the entry's account exits 2
+fn auth_login_a_name_that_is_not_valid_exits_2() {
+    let h = Home::new();
+    let victim = h.home().join("victim");
+    std::fs::create_dir_all(&victim).unwrap();
+    let long = "x".repeat(49);
+    for name in ["../../../../victim", "../x", "a/b", ".hidden", "..", "a b", long.as_str()] {
+        for verb in ["add", "status", "rm"] {
+            let (code, out, err) = h.run(&["sub", verb, name], &[(fake_cli::MODE, "login")]);
+            assert_eq!((code, out.as_str()), (2, ""), "{verb} {name:?}");
+            assert_eq!(err, format!("zygo auth: the account name {}\n", zygo_config::profile::ACCOUNT_NAME), "{verb} {name:?}");
+        }
+        let (code, _, _) = h.run(&["chat", "add", name], &[(fake_cli::MODE, "login")]);
+        assert_eq!(code, 2, "codex {name:?}");
+    }
+    let (code, _, err) = h.run(&["chat-work", "add", "other"], &[(fake_cli::MODE, "login")]);
+    assert_eq!((code, err.as_str()), (2, "zygo auth: provider chat-work uses the account work; the name other differs\n"));
+    let (code, _, err) = h.run(&["chat-bad", "list"], &[]);
+    assert_eq!(
+        (code, err.as_str()),
+        (2, format!("zygo auth: provider chat-bad: the account name {}\n", zygo_config::profile::ACCOUNT_NAME).as_str())
+    );
+    assert!(fake_cli::log_lines(&h.log).is_empty(), "no vendor program ran");
+    assert!(victim.is_dir() && !h.auth("claude").exists() && !h.auth("codex").exists());
+}
+
+#[cfg(unix)]
+#[test] // probe: a vendor program that fails or is killed during `add`: exit 1, the account directory stays with no login
+fn auth_login_add_a_failed_or_killed_vendor_program_leaves_an_empty_account() {
+    let h = Home::new();
+    for (m, what) in [("fail", "exit status: 3"), ("kill", "signal: 9")] {
+        let name = format!("acct-{m}");
+        let (code, out, err) = h.run(&["sub", "add", &name], &[(fake_cli::MODE, m)]);
+        let dir = h.claude_dir(&name);
+        assert_eq!((code, out.as_str()), (1, ""), "{m}");
+        assert!(err.contains(&format!("\nzygo auth: claude ended with {what}")), "{m}: {err}");
+        assert!(err.contains(&format!("the account directory {} stays", dir.display())), "{err}");
+        assert_eq!(mode(&dir), 0o700);
+        assert!(h.run(&["sub", "list"], &[]).1.contains(&format!("sub {name} {} no login\n", dir.display())));
+    }
+    let (code, _, err) = h.run(&["chat-work", "add"], &[(fake_cli::MODE, "fail")]);
+    assert_eq!(code, 1);
+    assert!(err.starts_with("zygo auth: codex ended with exit status: 3"), "{err}");
+    assert_eq!(h.run(&["chat-work", "list"], &[]).1, format!("chat-work work {} no login\n", h.codex_dir("work").display()));
+}
+
+#[cfg(unix)]
+#[test] // probe: an account directory with wrong permissions gets mode 0700 on `add`; a link in its place is refused
+fn auth_login_add_sets_0700_on_an_existing_account_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Home::new();
+    let dir = h.claude_dir("wide");
+    std::fs::create_dir_all(&dir).unwrap();
+    for d in [h.home().join(".local/share/zygo/auth"), h.auth("claude"), dir.clone()] {
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o777)).unwrap();
+    }
+    let r = h.run(&["sub", "add", "wide"], &[(fake_cli::MODE, "nologin")]);
+    assert_eq!((r.0, r.1.as_str()), (0, format!("sub wide {} no login\n", dir.display()).as_str()), "{}", r.2);
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(mode(&h.auth("claude")), 0o700);
+    let target = h.home().join("elsewhere");
+    std::fs::create_dir_all(&target).unwrap();
+    std::os::unix::fs::symlink(&target, h.claude_dir("linked")).unwrap();
+    let (code, _, err) = h.run(&["sub", "add", "linked"], &[(fake_cli::MODE, "login")]);
+    assert_eq!(code, 1, "{err}");
+    assert!(!target.join(".credentials.json").exists() && fake_cli::log_lines(&h.log).len() == 1);
+}
+
+#[cfg(unix)]
+#[test] // A-G5: no output of any verb of either login kind holds a token or the content of a login file
+fn auth_login_no_output_holds_a_token() {
+    let h = Home::new();
+    let backend = fake_cli::FakeHttp::start(vec![(200, "{}".into())]);
+    let new_at = fake_cli::jwt(fake_cli::now_s() + 86400);
+    let token = fake_cli::FakeHttp::start(vec![(200, format!(r#"{{"access_token":"{new_at}"}}"#))]);
+    let tu = format!("{}/oauth/token", token.base);
+    let (at, rt) = (fake_cli::jwt(fake_cli::now_s() - 10), fake_cli::random_part());
+    let auth = fake_cli::auth_json(&at, &rt, "acct-7");
+    let cred = fake_cli::random_part();
+    let env = [(fake_cli::MODE, "login"), (fake_cli::CODEX_AUTH, auth.as_str()), (BACKEND_VAR, backend.base.as_str()), (TOKEN_VAR, tu.as_str())];
+    let mut runs = vec![h.run(&["chat-work", "add"], &env), h.run(&["sub", "add", "w"], &env)];
+    std::fs::write(h.claude_dir("w").join(".credentials.json"), &cred).unwrap();
+    for args in
+        [&["chat-work", "list"][..], &["chat-work", "status"], &["sub", "list"], &["sub", "status", "w"], &["chat-work", "rm"], &["sub", "rm", "w"]]
+    {
+        runs.push(h.run(args, &env));
+    }
+    assert_eq!(token.requests().len(), 1);
+    let refs: Vec<&(i32, String, String)> = runs.iter().collect();
+    no_token(&[&at, &rt, &new_at, &cred, "acct-7"], &refs);
 }

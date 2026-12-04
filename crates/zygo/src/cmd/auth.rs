@@ -1,14 +1,17 @@
 //! `zygo auth <provider> <verb>` (auth providers design A§5.7, A-G4): the credential of a configured provider, by its
-//! kind. A key is read from stdin, never from argv, and never printed. `zygo keys` is removed (A-D18).
+//! kind. A key is read from stdin, never from argv, and never printed. `zygo keys` is removed (A-D18). A `claude` or
+//! `codex` account is a directory that the vendor program logs in to (A-D26); no output holds a token (A-G5).
 
 use clap::{Parser, ValueEnum};
 use std::ffi::OsString;
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 use zygo_config::keys::{self, resolve_with, Secret, SecretStore};
 use zygo_config::{load, Dialect, KeyRef, LoadContext, ProviderDef, ProviderKind};
 use zygo_core::exit::ExitCode;
-use zygo_core::paths::Paths;
+use zygo_core::paths::{valid_account_name, Paths};
+use zygo_proxy::kind::codex::{self, LoginState};
 
 #[derive(Parser)]
 #[command(name = "zygo auth", no_binary_name = true)]
@@ -32,17 +35,6 @@ pub enum Verb {
     Rm,
 }
 
-impl Verb {
-    fn name(self) -> &'static str {
-        match self {
-            Verb::Add => "add",
-            Verb::List => "list",
-            Verb::Status => "status",
-            Verb::Rm => "rm",
-        }
-    }
-}
-
 /// What a verb does for a provider of one kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -54,8 +46,20 @@ pub enum Action {
     KeyStatus,
     /// Remove the key of the provider's `keychain:` ref.
     KeyRm,
-    /// The kind has no action for the verb in this build (AP-15 adds the `claude` and `codex` actions).
-    NotBuilt(ProviderKind),
+    /// Make a Claude account directory and run `claude` there.
+    ClaudeAdd,
+    /// Each Claude account and the presence of its login (also `status`).
+    ClaudeList,
+    /// Remove a Claude account directory.
+    ClaudeRm,
+    /// Make the account directory of a `codex` provider and run `codex login` there.
+    CodexAdd,
+    /// The account of a `codex` provider and the state of its login.
+    CodexList,
+    /// The `CodexList` line and one live request, after one refresh when the token is due.
+    CodexStatus,
+    /// Remove the account directory of a `codex` provider.
+    CodexRm,
 }
 
 /// The one place that selects the action of `verb` from the provider's `kind` (A§5.7).
@@ -65,7 +69,13 @@ pub fn by_kind(kind: ProviderKind, verb: Verb) -> Action {
         (ProviderKind::ApiKey, Verb::List) => Action::KeyList,
         (ProviderKind::ApiKey, Verb::Status) => Action::KeyStatus,
         (ProviderKind::ApiKey, Verb::Rm) => Action::KeyRm,
-        (k @ (ProviderKind::Claude | ProviderKind::Codex), _) => Action::NotBuilt(k),
+        (ProviderKind::Claude, Verb::Add) => Action::ClaudeAdd,
+        (ProviderKind::Claude, Verb::List | Verb::Status) => Action::ClaudeList,
+        (ProviderKind::Claude, Verb::Rm) => Action::ClaudeRm,
+        (ProviderKind::Codex, Verb::Add) => Action::CodexAdd,
+        (ProviderKind::Codex, Verb::List) => Action::CodexList,
+        (ProviderKind::Codex, Verb::Status) => Action::CodexStatus,
+        (ProviderKind::Codex, Verb::Rm) => Action::CodexRm,
     }
 }
 
@@ -137,14 +147,12 @@ pub fn run_in(
         return ExitCode::Usage as i32;
     };
     let action = by_kind(def.kind, args.verb);
-    if let Action::NotBuilt(kind) = action {
-        let _ = writeln!(err, "zygo auth: {} for a provider of kind {kind} is not built", args.verb.name());
-        return ExitCode::Usage as i32;
-    }
-    if args.name.is_some() {
+    let name = args.name.as_deref();
+    if def.kind == ProviderKind::ApiKey && name.is_some() {
         let _ = writeln!(err, "zygo auth: provider {p} of kind {} takes no name", def.kind);
         return ExitCode::Usage as i32;
     }
+    let lx = LoginCtx { p, paths: &ctx.paths, env };
     match action {
         Action::KeyAdd => key_add(p, def, s, read, out, err),
         Action::KeyList => {
@@ -153,7 +161,24 @@ pub fn run_in(
         }
         Action::KeyStatus => key_status(p, def, s, env, out, err),
         Action::KeyRm => key_rm(p, def, s, out, err),
-        Action::NotBuilt(_) => unreachable!("handled above"),
+        Action::ClaudeAdd => claude_add(&lx, name, out, err),
+        Action::ClaudeList => claude_list(&lx, name, out, err),
+        Action::ClaudeRm => claude_rm(&lx, name, out, err),
+        Action::CodexAdd | Action::CodexList | Action::CodexStatus | Action::CodexRm => {
+            let acct = match codex_account(p, def, name) {
+                Ok(a) => a,
+                Err(m) => {
+                    let _ = writeln!(err, "zygo auth: {m}");
+                    return ExitCode::Usage as i32;
+                }
+            };
+            match action {
+                Action::CodexAdd => codex_add(&lx, &acct, out, err),
+                Action::CodexList => codex_list(&lx, &acct, out, err).map_or_else(|c| c, |_| 0),
+                Action::CodexStatus => codex_status(&lx, &acct, out, err),
+                _ => codex_rm(&lx, &acct, out, err),
+            }
+        }
     }
 }
 
@@ -276,23 +301,9 @@ fn live(def: &ProviderDef, key: Option<&Secret>) -> (bool, String) {
     let Ok(url) = zygo_proxy::forward::upstream_url(&def.effective_base_url(), "/v1/models", None) else {
         return (false, "not sent (invalid base URL)".into());
     };
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
-        return (false, "not sent (runtime)".into());
-    };
-    // The client's timer needs the runtime.
-    let _in = rt.enter();
-    // No redirect: the key goes only to the base URL. A loopback or plain-HTTP upstream gets no system proxy (C3).
-    let local =
-        url.scheme() == "http" || url.host_str().is_some_and(|h| h == "localhost" || h.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_loopback()));
-    let mut b = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(LIVE_TIMEOUT);
-    if local {
-        b = b.no_proxy();
-    }
-    let Ok(client) = b.build() else { return (false, "not sent (http client)".into()) };
-    let mut req = client.get(url);
+    let mut headers = Vec::new();
     if dialect == Dialect::Anthropic {
-        req = req.header("anthropic-version", ANTHROPIC_VERSION);
+        headers.push(("anthropic-version", reqwest::header::HeaderValue::from_static(ANTHROPIC_VERSION)));
     }
     if let Some(k) = key {
         let header = match dialect {
@@ -303,6 +314,30 @@ fn live(def: &ProviderDef, key: Option<&Secret>) -> (bool, String) {
         };
         let Ok((name, mut value)) = header else { return (false, "not sent (the key is not a valid header value)".into()) };
         value.set_sensitive(true);
+        headers.push((name, value));
+    }
+    get_status(url, headers)
+}
+
+/// One GET of `url` with `headers`, no redirect, within `LIVE_TIMEOUT`. The result names the HTTP status only: no
+/// body, no URL and no error text (A-G5).
+fn get_status(url: zygo_proxy::Url, headers: Vec<(&'static str, reqwest::header::HeaderValue)>) -> (bool, String) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        return (false, "not sent (runtime)".into());
+    };
+    // The client's timer needs the runtime.
+    let _in = rt.enter();
+    // No redirect: the credential goes only to the base URL. A loopback or plain-HTTP upstream gets no system proxy (C3).
+    let local =
+        url.scheme() == "http" || url.host_str().is_some_and(|h| h == "localhost" || h.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_loopback()));
+    let mut b = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(LIVE_TIMEOUT);
+    if local {
+        b = b.no_proxy();
+    }
+    let Ok(client) = b.build() else { return (false, "not sent (http client)".into()) };
+    let mut req = client.get(url);
+    for (name, value) in headers {
         req = req.header(name, value);
     }
     match rt.block_on(req.send()) {
@@ -331,6 +366,443 @@ fn key_rm(p: &str, def: &ProviderDef, s: &dyn SecretStore, out: &mut dyn Write, 
             1
         }
     }
+}
+
+// ---- The login kinds (A§5.5, A§5.6, A§5.7 columns `claude` and `codex`; A-D20, A-D25, A-D26). zygo makes the account
+// directory and runs the vendor program there; it never reads a Claude login and keeps no copy of a Codex token.
+
+/// The file of a Claude Code login in its config directory (Linux and Windows; the claude.ai form of the pinned Claude
+/// Code, `docs/live-checks.md` PR1). On macOS Claude Code keeps the login in the keychain, outside the directory.
+const CLAUDE_LOGIN: &str = ".credentials.json";
+
+/// The test seam of the Codex backend base URL (feature `test-hooks`).
+#[cfg(feature = "test-hooks")]
+const TEST_CODEX_BACKEND: &str = "ZYGO_TEST_CODEX_BACKEND";
+/// The test seam of the token endpoint URL (feature `test-hooks`).
+#[cfg(feature = "test-hooks")]
+const TEST_CODEX_TOKEN_URL: &str = "ZYGO_TEST_CODEX_TOKEN_URL";
+
+/// What a login verb reads: the provider name, zygo's paths and the environment.
+struct LoginCtx<'a> {
+    p: &'a str,
+    paths: &'a Paths,
+    env: &'a dyn Fn(&str) -> Option<OsString>,
+}
+
+impl LoginCtx<'_> {
+    /// A non-empty environment value as a path.
+    fn var(&self, n: &str) -> Option<PathBuf> {
+        (self.env)(n).filter(|v| !v.is_empty()).map(PathBuf::from)
+    }
+
+    /// The home directory: `HOME`, else `USERPROFILE`; only an absolute one.
+    fn home(&self) -> Option<PathBuf> {
+        self.var("HOME").or_else(|| self.var("USERPROFILE")).filter(|h| h.is_absolute())
+    }
+
+    /// The directories that `rm` never removes, nor a directory that holds one: the home, `~/.codex`, Claude Code's
+    /// own directory `~/.claude`, and the directories that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name now.
+    fn protected(&self) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = self.home().map(|h| vec![h.join(".codex"), h.join(".claude"), h]).unwrap_or_default();
+        v.extend(self.var("CLAUDE_CONFIG_DIR"));
+        v.extend(self.var("CODEX_HOME"));
+        v
+    }
+
+    /// The vendor program `name` on the `PATH` of the environment.
+    fn program(&self, name: &str) -> Option<PathBuf> {
+        let path = (self.env)("PATH")?;
+        let cwd = std::env::current_dir().unwrap_or_default();
+        which::which_in(name, Some(path), cwd).ok()
+    }
+
+    /// `<data_dir>/auth/<kind>`.
+    fn kind_dir(&self, kind: &str) -> PathBuf {
+        self.paths.data_dir.join("auth").join(kind)
+    }
+}
+
+/// The message of an account name that `valid_account_name` refuses; it holds no user text.
+fn bad_name() -> String {
+    format!("the account name {}", zygo_config::profile::ACCOUNT_NAME)
+}
+
+/// A time as RFC 3339 UTC.
+fn rfc3339(t: SystemTime) -> String {
+    time::OffsetDateTime::from(t).format(&time::format_description::well_known::Rfc3339).unwrap_or_else(|_| "?".into())
+}
+
+/// Makes `dir` with mode 0700 when absent, else sets mode 0700 on it; a link or a file in its place is refused.
+fn private_dir(dir: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(m) if m.file_type().is_symlink() || !m.is_dir() => Err(format!("{} is a link or not a directory", dir.display())),
+        Ok(_) => set_private(dir).map_err(|e| format!("cannot set the mode of {}: {e}", dir.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let mut b = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+            b.create(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+            set_private(dir).map_err(|e| format!("cannot set the mode of {}: {e}", dir.display()))
+        }
+        Err(e) => Err(format!("cannot read {}: {e}", dir.display())),
+    }
+}
+
+#[cfg(unix)]
+fn set_private(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+
+#[cfg(not(unix))]
+fn set_private(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Makes `<data_dir>/auth/<kind>/<name>` and each folder above it under the data dir with mode 0700.
+fn make_account_dir(lx: &LoginCtx, kind: &str, name: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(&lx.paths.data_dir).map_err(|e| format!("cannot make {}: {e}", lx.paths.data_dir.display()))?;
+    let auth = lx.paths.data_dir.join("auth");
+    let kd = auth.join(kind);
+    let dir = kd.join(name);
+    for d in [&auth, &kd, &dir] {
+        private_dir(d)?;
+    }
+    Ok(dir)
+}
+
+/// Runs the vendor program `prog` with `args` and `var` = `dir`; the terminal is the program's. 0 when it ends with
+/// success; else one stderr line and exit 1. The account directory stays.
+fn run_vendor(prog: &str, path: &Path, args: &[&str], var: &str, dir: &Path, rm_hint: &str, err: &mut dyn Write) -> i32 {
+    match std::process::Command::new(path).args(args).env(var, dir).status() {
+        Ok(st) if st.success() => 0,
+        Ok(st) => {
+            let _ = writeln!(err, "zygo auth: {prog} ended with {st}; the account directory {} stays ({rm_hint})", dir.display());
+            1
+        }
+        Err(e) => {
+            let _ = writeln!(err, "zygo auth: cannot run {prog}: {}; the account directory {} stays ({rm_hint})", e.kind(), dir.display());
+            1
+        }
+    }
+}
+
+/// The vendor program `prog`, else one stderr line; the exit code is 2 (A§5.7).
+fn need_program(lx: &LoginCtx, prog: &str, err: &mut dyn Write) -> Result<PathBuf, i32> {
+    lx.program(prog).ok_or_else(|| {
+        let _ = writeln!(err, "zygo auth: {prog} is not on PATH; install it to add an account");
+        ExitCode::Usage as i32
+    })
+}
+
+/// Removes the account directory `<data_dir>/auth/<kind>/<name>`: `Ok(None)` when there is none. Refused: a link or a
+/// file in place of `<data_dir>/auth`, of the kind folder or of the account; an account that resolves outside the kind
+/// folder; an account that is or holds a protected directory.
+fn remove_account(lx: &LoginCtx, kind: &str, name: &str) -> Result<Option<PathBuf>, (PathBuf, String)> {
+    let auth = lx.paths.data_dir.join("auth");
+    let kd = auth.join(kind);
+    let target = kd.join(name);
+    let refuse = |why: String| Err((target.clone(), why));
+    for d in [&auth, &kd] {
+        match std::fs::symlink_metadata(d) {
+            Ok(m) if m.file_type().is_symlink() || !m.is_dir() => return refuse(format!("{} is a link or not a directory", d.display())),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return refuse(format!("cannot read {}: {}", d.display(), e.kind())),
+        }
+    }
+    match std::fs::symlink_metadata(&target) {
+        Ok(m) if m.file_type().is_symlink() || !m.is_dir() => return refuse("it is a link or not a directory".into()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return refuse(format!("cannot read it: {}", e.kind())),
+    }
+    let (Ok(canon), Ok(canon_kd)) = (std::fs::canonicalize(&target), std::fs::canonicalize(&kd)) else {
+        return refuse("cannot resolve it".into());
+    };
+    if canon.parent() != Some(canon_kd.as_path()) {
+        return refuse(format!("it is outside {}", kd.display()));
+    }
+    for p in lx.protected() {
+        if let Ok(cp) = std::fs::canonicalize(&p) {
+            if cp.starts_with(&canon) {
+                return refuse(format!("it is or holds {}", p.display()));
+            }
+        }
+    }
+    std::fs::remove_dir_all(&target).map_err(|e| (target.clone(), format!("cannot remove it: {}", e.kind())))?;
+    Ok(Some(target))
+}
+
+/// The `rm` of an account: the output line, or the refusal (exit 1).
+fn rm_account(lx: &LoginCtx, kind: &str, name: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let p = lx.p;
+    match remove_account(lx, kind, name) {
+        Ok(Some(dir)) => {
+            let _ = writeln!(out, "{p}: removed account {name} ({})", dir.display());
+            0
+        }
+        Ok(None) => {
+            let _ = writeln!(out, "{p}: no account {name}");
+            0
+        }
+        Err((dir, why)) => {
+            let _ = writeln!(err, "zygo auth: {p}: refused to remove {}: {why}", dir.display());
+            1
+        }
+    }
+}
+
+/// The login state of a Claude account directory, from the presence of the login file only (A-D20): never its content.
+fn claude_state(dir: &Path) -> &'static str {
+    if cfg!(target_os = "macos") {
+        "unknown"
+    } else if dir.join(CLAUDE_LOGIN).is_file() {
+        "logged in"
+    } else {
+        "no login"
+    }
+}
+
+/// A Claude account name argument: required, and valid; `Err` is the exit code after one stderr line.
+fn claude_name<'a>(lx: &LoginCtx, verb: &str, name: Option<&'a str>, err: &mut dyn Write) -> Result<&'a str, i32> {
+    let Some(n) = name else {
+        let _ = writeln!(err, "zygo auth: provider {} of kind claude: {verb} needs an account name", lx.p);
+        return Err(ExitCode::Usage as i32);
+    };
+    if !valid_account_name(n) {
+        let _ = writeln!(err, "zygo auth: {}", bad_name());
+        return Err(ExitCode::Usage as i32);
+    }
+    Ok(n)
+}
+
+fn claude_add(lx: &LoginCtx, name: Option<&str>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let name = match claude_name(lx, "add", name, err) {
+        Ok(n) => n,
+        Err(c) => return c,
+    };
+    let prog = match need_program(lx, "claude", err) {
+        Ok(p) => p,
+        Err(c) => return c,
+    };
+    let dir = match make_account_dir(lx, "claude", name) {
+        Ok(d) => d,
+        Err(m) => {
+            let _ = writeln!(err, "zygo auth: {}: {m}", lx.p);
+            return 1;
+        }
+    };
+    let _ = writeln!(err, "zygo auth: {}: Claude Code starts with CLAUDE_CONFIG_DIR={}; run /login there, then exit", lx.p, dir.display());
+    let hint = format!("zygo auth {} rm {name} removes it", lx.p);
+    let code = run_vendor("claude", &prog, &[], "CLAUDE_CONFIG_DIR", &dir, &hint, err);
+    if code == 0 {
+        let _ = writeln!(out, "{} {name} {} {}", lx.p, dir.display(), claude_state(&dir));
+    }
+    code
+}
+
+/// `list` and `status` of a Claude provider: each account under `<data_dir>/auth/claude/`, or the named one.
+fn claude_list(lx: &LoginCtx, name: Option<&str>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let p = lx.p;
+    if let Some(n) = name {
+        if !valid_account_name(n) {
+            let _ = writeln!(err, "zygo auth: {}", bad_name());
+            return ExitCode::Usage as i32;
+        }
+        let dir = lx.paths.claude_account_dir(n);
+        if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+            let _ = writeln!(out, "{p} {n} {} no account", dir.display());
+            return 1;
+        }
+        let _ = writeln!(out, "{p} {n} {} {}", dir.display(), claude_state(&dir));
+        return 0;
+    }
+    let mut names: Vec<String> = std::fs::read_dir(lx.kind_dir("claude"))
+        .map(|rd| {
+            rd.filter_map(Result::ok)
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| valid_account_name(n))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    if names.is_empty() {
+        let _ = writeln!(out, "{p} no accounts");
+    }
+    for n in names {
+        let dir = lx.paths.claude_account_dir(&n);
+        let _ = writeln!(out, "{p} {n} {} {}", dir.display(), claude_state(&dir));
+    }
+    0
+}
+
+fn claude_rm(lx: &LoginCtx, name: Option<&str>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    if name == Some("default") {
+        let _ = writeln!(err, "zygo auth: {}: the account default is Claude Code's own directory; zygo does not remove it", lx.p);
+        return ExitCode::Usage as i32;
+    }
+    match claude_name(lx, "rm", name, err) {
+        Ok(n) => rm_account(lx, "claude", n, out, err),
+        Err(c) => c,
+    }
+}
+
+/// The account of a `codex` provider (A§5.6): the entry's `account`, else `default`. A `<name>` argument must name
+/// the same account. `Err` is the message of an exit 2.
+fn codex_account(p: &str, def: &ProviderDef, name: Option<&str>) -> Result<String, String> {
+    let acct = def.account.clone().unwrap_or_else(|| "default".into());
+    if acct != "default" && !valid_account_name(&acct) {
+        return Err(format!("provider {p}: {}", bad_name()));
+    }
+    match name {
+        Some(n) if n != "default" && !valid_account_name(n) => Err(bad_name()),
+        Some(n) if n != acct => Err(format!("provider {p} uses the account {acct}; the name {n} differs")),
+        _ => Ok(acct),
+    }
+}
+
+/// The directory of the `codex` account `acct`; for `default` the home must be known.
+fn codex_dir(lx: &LoginCtx, acct: &str, err: &mut dyn Write) -> Result<PathBuf, i32> {
+    let home = lx.home();
+    if acct == "default" && home.is_none() {
+        let _ = writeln!(err, "zygo auth: {}: no home directory for the account default (~/.codex)", lx.p);
+        return Err(1);
+    }
+    Ok(codex::account_dir(lx.paths, home.as_deref().unwrap_or(Path::new("")), Some(acct)))
+}
+
+/// The Codex backend base URL and the token endpoint; with the test seam, the values of its variables.
+#[cfg_attr(not(feature = "test-hooks"), allow(unused_variables))]
+fn codex_urls(lx: &LoginCtx) -> (String, String) {
+    #[allow(unused_mut)]
+    let (mut base, mut token) = (codex::BASE_URL.to_string(), codex::REFRESH_URL.to_string());
+    #[cfg(feature = "test-hooks")]
+    {
+        if let Some(b) = (lx.env)(TEST_CODEX_BACKEND).and_then(|v| v.into_string().ok()) {
+            base = b;
+        }
+        if let Some(t) = (lx.env)(TEST_CODEX_TOKEN_URL).and_then(|v| v.into_string().ok()) {
+            token = t;
+        }
+    }
+    (base, token)
+}
+
+/// The words of a `codex` login state.
+fn codex_words(st: LoginState) -> String {
+    match st {
+        LoginState::Ok(t) => format!("ok until {}", rfc3339(t)),
+        LoginState::Expired(t) => format!("expired at {}", rfc3339(t)),
+        LoginState::NoLogin => "no login".into(),
+    }
+}
+
+fn codex_add(lx: &LoginCtx, acct: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let dir = match codex_dir(lx, acct, err) {
+        Ok(d) => d,
+        Err(c) => return c,
+    };
+    let prog = match need_program(lx, "codex", err) {
+        Ok(p) => p,
+        Err(c) => return c,
+    };
+    let made = if acct == "default" {
+        // The vendor's own directory: made when absent, else used as it is.
+        if dir.is_dir() {
+            Ok(dir.clone())
+        } else {
+            private_dir(&dir).map(|_| dir.clone())
+        }
+    } else {
+        make_account_dir(lx, "codex", acct)
+    };
+    if let Err(m) = made {
+        let _ = writeln!(err, "zygo auth: {}: {m}", lx.p);
+        return 1;
+    }
+    let hint = if acct == "default" { "it is the Codex program's own directory".to_string() } else { format!("zygo auth {} rm removes it", lx.p) };
+    let code = run_vendor("codex", &prog, &["login"], "CODEX_HOME", &dir, &hint, err);
+    if code == 0 {
+        let _ = writeln!(out, "{} {acct} {} {}", lx.p, dir.display(), codex_words(codex::state(&dir, SystemTime::now())));
+    }
+    code
+}
+
+/// Writes the `list` line of the `codex` account `acct` and returns its directory; `Err` is an exit code.
+fn codex_list(lx: &LoginCtx, acct: &str, out: &mut dyn Write, err: &mut dyn Write) -> Result<PathBuf, i32> {
+    let dir = codex_dir(lx, acct, err)?;
+    let _ = writeln!(out, "{} {acct} {} {}", lx.p, dir.display(), codex_words(codex::state(&dir, SystemTime::now())));
+    Ok(dir)
+}
+
+/// The `list` line, then one refresh when the token is inside the margin (A§5.6 item 3), then one `GET <base>/models`
+/// with the account's token (the request Codex makes first, premise PA1 `paths_codex_called`).
+fn codex_status(lx: &LoginCtx, acct: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let p = lx.p;
+    let dir = match codex_list(lx, acct, out, err) {
+        Ok(d) => d,
+        Err(c) => return c,
+    };
+    let Ok(mut login) = codex::read_login(&dir) else {
+        let _ = writeln!(out, "{p} live: not sent (no login)");
+        return 1;
+    };
+    let (base, token_url) = codex_urls(lx);
+    let now = SystemTime::now();
+    if login.due(now) {
+        let Ok(endpoint) = zygo_proxy::Url::parse(&token_url) else {
+            let _ = writeln!(out, "{p} live: not sent (invalid token endpoint)");
+            return 1;
+        };
+        match codex::refresh(&dir, &endpoint, now) {
+            Ok(l) => {
+                let _ = writeln!(out, "{p} {acct}: renewed, ok until {}", rfc3339(l.expires()));
+                login = l;
+            }
+            Err(e) => {
+                let _ = writeln!(out, "{p} live: not sent (refresh failed: {})", e.code());
+                return 1;
+            }
+        }
+    }
+    let Ok(url) = zygo_proxy::forward::upstream_url(&base, "/models", None) else {
+        let _ = writeln!(out, "{p} live: not sent (invalid base URL)");
+        return 1;
+    };
+    let mut headers = Vec::new();
+    let mut sensitive = |name: &'static str, v: &str| match reqwest::header::HeaderValue::from_str(v) {
+        Ok(mut v) => {
+            v.set_sensitive(true);
+            headers.push((name, v));
+            true
+        }
+        Err(_) => false,
+    };
+    if !sensitive("authorization", &format!("Bearer {}", login.access_token().expose())) {
+        let _ = writeln!(out, "{p} live: not sent (the token is not a valid header value)");
+        return 1;
+    }
+    if let Some(a) = login.account_id() {
+        sensitive("chatgpt-account-id", a.expose());
+    }
+    headers.push(("accept", reqwest::header::HeaderValue::from_static("application/json")));
+    let (ok, text) = get_status(url, headers);
+    let _ = writeln!(out, "{p} live: {text}");
+    if ok {
+        0
+    } else {
+        1
+    }
+}
+
+fn codex_rm(lx: &LoginCtx, acct: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    if acct == "default" {
+        let _ = writeln!(err, "zygo auth: {}: the account default is the Codex program's own directory ~/.codex; zygo does not remove it", lx.p);
+        return ExitCode::Usage as i32;
+    }
+    rm_account(lx, "codex", acct, out, err)
 }
 
 #[cfg(test)]
