@@ -33,6 +33,11 @@ pub fn view(s: &Stored, cfg: &ResultsConfig) -> String {
 /// The O§7.8 shaped marker line, then `text`. The numbers and id are those of the stored raw text.
 pub fn shaped_view(steps: &[Step], text: &str, s: &Stored) -> String {
     let names: Vec<&str> = steps.iter().map(Step::as_str).collect();
+    shaped_view_named(&names, text, s)
+}
+
+/// [`shaped_view`] with the step names `names`: the names of the core steps, then those of the filters (PH§6.3).
+pub fn shaped_view_named(names: &[&str], text: &str, s: &Stored) -> String {
     format!(
         "[zygo shaped this output: {}. The full output ({} lines, {} bytes) is saved as result {}; read it with result_view, result_search or result_tree.]\n{text}",
         names.join(", "),
