@@ -45,7 +45,7 @@ pub fn syntax_error(text: &str, message: &str, span: Option<std::ops::Range<usiz
     format!("TOML parse error at line {line}, column {column}: {msg}")
 }
 
-const KEPT: [&str; 4] = ["guards", "navigation", "limits", "work"];
+const KEPT: [&str; 5] = ["guards", "navigation", "limits", "work", "plugin"];
 const GIT_BOUND: Duration = Duration::from_secs(2);
 /// §13.5: the largest `.zygo.toml` zygo reads (64 KiB, as `.zygo/workspace.toml` in R§6.1 step 4).
 pub const REPO_FILE_MAX: usize = 65536;

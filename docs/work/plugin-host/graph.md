@@ -57,7 +57,7 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 | PH-3 | Host imports, rights and file roots: `log`, `config`, `state`, `results`, `session`, `clock`; `exec` and `git` only when declared; roots `data`, `session`, `repo`, `workspace`; component inspection (8 🥟) | PH-2 | TODO | judgment | — |
 | PH-4 | Attribution tables: `plugin_sets`, `plugin_faults`, the session record, column `plugin_set` on `requests`; `SCHEMA_VERSION` unchanged, old rows read (3 🥟; D27) | — | IN-PROGRESS | implementation | wt .worktrees/plugin-host/PH-4; attempts=0 |
 | PH-5 | Marketplace support: the `zygo/` part, manifest, export, import and size checks, code items, snapshot without `zygo/`, rights and roots in the approval text (8 🥟) | PH-3 | TODO | judgment | — |
-| PH-6 | Config: `[plugin.<name>]` tables over the layers, profile key `plugins_exact` (3 🥟) | — | TODO | implementation | — |
+| PH-6 | Config: `[plugin.<name>]` tables over the layers, profile key `plugins_exact` (3 🥟) | — | DONE | implementation | ba575583; acceptance pass |
 | PH-7 | Launch: selection (default set, profile, `plugins_exact`, toggles), refusal lines, offline missing-plugins line, precompile, the session's active set and its usage record (8 🥟) | PH-4, PH-5, PH-6 | TODO | judgment | — |
 | PH-8 | `zygo usage --plugins`: tokens, cost and time by plugin set, each plugin with and without (2 🥟) | PH-4 | TODO | implementation | — |
 | PH-9 | MCP tool seam: plugin tools in `tools/list` and `tools/call`, instance pool, a fault is an error result that names the plugin (5 🥟) | PH-7 | TODO | judgment | — |
@@ -77,6 +77,7 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 | PH-23 | `zygo-workspace` moves out of the binary: modules `workspace` and `workspace_tool` (20 🥟; D28) | PH-22 | TODO | judgment | — |
 | PH-24 | `zygo-work` moves out of the binary: modules `work_units`, `plan`, `lead_edit` (20 🥟; D28, D32) | PH-23, PH-14 | TODO | judgment | — |
 | PH-25 | Premises PP3, PP4: plugin sizes, reproducible build (3 🥟; a fail of PP4 changes PH-26; D26) | PH-24, PH-17 | TODO | judgment | — |
+| PH-26 | The default set ships: the six plugins published to `act101`, the tag pinned, `default_on` and the pre-approved digests set; `cli_surface` and an offline launch pass against the built-in data (5 🥟; D29, D30) | PH-25, PH-17 | TODO | judgment | — |
 
 ## Log
 

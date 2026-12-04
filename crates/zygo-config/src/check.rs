@@ -543,11 +543,11 @@ const NO_RELEASE_SOURCE: &str = "this client has no release source";
 
 /// `[plugins] output_style` and each `[profile.<name>] output_style` (plugin sources design PS§6.8): `"none"` is
 /// valid; a value that is not a style name is an error; a style name of a marketplace that is not configured is a
-/// warning. The value is user text: no message holds it.
+/// warning. The value is user text: no message holds it. First, `plugins_exact` outside a profile (PH§6.9).
 fn output_style(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let keys = std::iter::once(("plugins.output_style".to_string(), cfg.plugins.output_style.as_ref()))
         .chain(cfg.profile.iter().map(|(name, p)| (format!("profile.{}.output_style", seg(name)), p.output_style.as_ref())));
-    let mut v = Vec::new();
+    let mut v = plugins_exact_outside_profile(cfg);
     for (path, value) in keys {
         let Some(text) = value else { continue };
         if text == "none" {
@@ -562,6 +562,18 @@ fn output_style(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
         }
     }
     v
+}
+
+/// The message of a `plugins_exact` key outside a profile (plugin host design PH§6.9, D22).
+pub const PLUGINS_EXACT_OUTSIDE_PROFILE: &str = "plugins_exact is a profile key; set it in [profile.<name>]";
+
+/// An error for `plugins_exact` at the top level or in `[plugins]`: only a profile sets it (PH§6.9, D22).
+fn plugins_exact_outside_profile(cfg: &Config) -> Vec<Violation> {
+    [("plugins_exact", cfg.misplaced_plugins_exact), ("plugins.plugins_exact", cfg.plugins.misplaced_plugins_exact)]
+        .into_iter()
+        .filter(|(_, held)| held.is_some())
+        .map(|(path, _)| error(path.into(), PLUGINS_EXACT_OUTSIDE_PROFILE.into()))
+        .collect()
 }
 
 /// `[update.clients.<id>]` (K§6.5.4): an error for each client whose flag is on and that has no release source; a
