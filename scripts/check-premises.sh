@@ -23,6 +23,8 @@ SSPEC=docs/specs/2026-11-24-session-text-design.md
 SIDS="ST1 ST2 ST3 ST4"
 # Plugin sources design PS§11 (node PS-3, plan R2): PP rows; no spec-note rule.
 PIDS="PP1"
+# Auth providers design A§7 (node AP-1, D4): PA rows; no spec-note rule.
+AIDS="PA5"
 
 fail() { printf '%s\n' "check-premises: $*"; exit 1; }
 
@@ -299,9 +301,9 @@ sp_answered() {
   return 1
 }
 
-# Each id of IDS, WIDS, MIDS, SIDS and PIDS has exactly one row. bad: the first id that does not, a blank
+# Each id of IDS, WIDS, MIDS, SIDS, PIDS and AIDS has exactly one row. bad: the first id that does not, a blank
 # and its number of rows.
-bad=$(awk -v req="$IDS $WIDS $MIDS $SIDS $PIDS" '{ c[$0]++ }
+bad=$(awk -v req="$IDS $WIDS $MIDS $SIDS $PIDS $AIDS" '{ c[$0]++ }
   END { n = split(req, r, " "); for (i = 1; i <= n; i++) if (c[r[i]] != 1) { print r[i] " " (c[r[i]] + 0); exit } }' "$W/ids")
 [ -z "$bad" ] || fail "${bad%% *}: expected exactly one row, found ${bad#* }"
 
