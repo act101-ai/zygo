@@ -333,9 +333,10 @@ fn the_body_holds_each_forced_field_of_pa1() {
     assert_eq!(bodies[2]["instructions"], "");
 }
 
-#[test] // AP-17 live run: with `x-openai-internal-codex-responses-lite` the backend answers 400 unless `reasoning.context`
-        // is `all_turns` (PA1 `sent_by_codex`); zygo sends it and keeps the other `reasoning` fields of the translation
-fn the_body_holds_reasoning_context_all_turns() {
+/// AP-17 live run: with `x-openai-internal-codex-responses-lite` the backend answers 400 unless `parallel_tool_calls` is
+/// false and `reasoning.context` is `all_turns` (PA1 `sent_by_codex`); zygo sends both, whatever the client asked.
+#[test]
+fn the_body_holds_reasoning_context_all_turns_and_no_parallel_tool_calls() {
     let t = setup();
     let g = grant(&t);
     assert_eq!(post(&t, &g, &mb("code", false)).0, 200);
@@ -343,11 +344,16 @@ fn the_body_holds_reasoning_context_all_turns() {
     thinking["thinking"] = json!({ "type": "enabled", "budget_tokens": 2048 });
     assert_eq!(post(&t, &g, &thinking).0, 200);
     let rec = support::record();
-    let want = &rec["pa1"]["forced_body_fields"]["sent_by_codex"]["reasoning"]["context"];
+    let mut tools = mb("code", false);
+    tools["tools"] = json!([{ "name": "Read", "description": "r", "input_schema": { "type": "object", "properties": {} } }]);
+    tools["tool_choice"] = json!({ "type": "auto" });
+    assert_eq!(post(&t, &g, &tools).0, 200);
+    let sent = &rec["pa1"]["forced_body_fields"]["sent_by_codex"];
     let bodies: Vec<Value> = t.cx.got().iter().map(|q| q.json()).collect();
-    assert_eq!(bodies.len(), 2);
+    assert_eq!(bodies.len(), 3);
     for b in &bodies {
-        assert_eq!(&b["reasoning"]["context"], want, "{b}");
+        assert_eq!(&b["reasoning"]["context"], &sent["reasoning"]["context"], "{b}");
+        assert_eq!(&b["parallel_tool_calls"], &sent["parallel_tool_calls"], "{b}");
     }
 }
 

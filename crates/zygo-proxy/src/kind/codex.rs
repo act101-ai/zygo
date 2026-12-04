@@ -436,8 +436,8 @@ pub(crate) fn add_request_headers(out: &mut HeaderMap, session: &str) {
 }
 
 /// The request body with each forced field of PA1: `store: false` and `stream: true` (the backend refuses other
-/// values, 400), `instructions` (the translated system text; an empty text when the body holds no text) and
-/// `reasoning.context: "all_turns"`.
+/// values, 400), `instructions` (the translated system text; an empty text when the body holds no text),
+/// `parallel_tool_calls: false` and `reasoning.context: "all_turns"`.
 pub(crate) fn force_fields(body: &Bytes) -> Result<Bytes, ZygoError> {
     let mut v: Value = serde_json::from_slice(body).map_err(|_| ZygoError::bad_request("the body must be a JSON object"))?;
     let o = v.as_object_mut().ok_or_else(|| ZygoError::bad_request("the body must be a JSON object"))?;
@@ -446,8 +446,9 @@ pub(crate) fn force_fields(body: &Bytes) -> Result<Bytes, ZygoError> {
     if !o.get("instructions").is_some_and(Value::is_string) {
         o.insert("instructions".into(), Value::String(String::new()));
     }
-    // With `x-openai-internal-codex-responses-lite` the backend answers 400 unless `reasoning.context` is
-    // `all_turns`, the value Codex sends (PA1 `sent_by_codex`; the live run of AP-17).
+    // With `x-openai-internal-codex-responses-lite` the backend answers 400 unless `parallel_tool_calls` is false and
+    // `reasoning.context` is `all_turns`, the values Codex sends (PA1 `sent_by_codex`; the live run of AP-17).
+    o.insert("parallel_tool_calls".into(), Value::Bool(false));
     if !o.get("reasoning").is_some_and(Value::is_object) {
         o.insert("reasoning".into(), Value::Object(Default::default()));
     }
