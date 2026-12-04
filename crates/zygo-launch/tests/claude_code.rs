@@ -1375,8 +1375,8 @@ fn simple_mode_is_claude_codes_rule() {
 
 /// A catalog provider whose key variable is `CLAUDE_CODE_SIMPLE`: the deny list removes that name from the agent.
 const SIMPLE_AS_KEY: &str = concat!(
-    "[[model]]\nid = \"test-env\"\n[[model.provider]]\nname = \"p-env\"\nbase_url = \"https://example.invalid\"\n",
-    "dialects = [\"anthropic\"]\nupstream_model = \"up-env\"\nkey = \"env:CLAUDE_CODE_SIMPLE\"\n"
+    "[[model]]\nid = \"test-env\"\n[[model.route]]\nprovider = \"p-env\"\nupstream_model = \"up-env\"\n",
+    "[provider.p-env]\nbase_url = \"https://example.invalid\"\ndialects = [\"anthropic\"]\nkey = \"env:CLAUDE_CODE_SIMPLE\"\n"
 );
 
 /// FIX-24 diff review round 3, finding 4: bare mode from the environment that the agent gets is refused with

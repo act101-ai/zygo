@@ -993,10 +993,10 @@ fn keys() -> TestKeys {
     TestKeys(["k-oai"].iter().map(|n| (n.to_string(), Secret::new(format!("test-key-{n}-{}", ulid())))).collect())
 }
 
-/// One `[[model.provider]]` block; an `openai*` provider has `key = "keychain:k-oai"`.
+/// One `[[model.route]]` and its `[provider.<name>]` entry; an `openai*` provider has `key = "keychain:k-oai"`.
 fn prov(name: &str, url: &str, dialects: &str, upstream: &str) -> String {
     let key = if dialects.contains("openai") { "key = \"keychain:k-oai\"\n" } else { "" };
-    format!("[[model.provider]]\nname = \"{name}\"\nbase_url = \"{url}\"\ndialects = {dialects}\nupstream_model = \"{upstream}\"\n{key}\n")
+    format!("[[model.route]]\nprovider = \"{name}\"\nupstream_model = \"{upstream}\"\n[provider.{name}]\nbase_url = \"{url}\"\ndialects = {dialects}\n{key}\n")
 }
 
 const F: &str = "[model.facts]\nreasoning = \"always\"\neffort_levels = [\"low\",\"high\"]\nmax_output_tokens = 128000\ncontext_window = 200000\n\

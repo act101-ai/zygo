@@ -261,8 +261,8 @@ fn text_format_json_schema_route_prompted() {
         "[role.rs11]\nmodel = \"gpt-none\"\n\n[[model]]\nid = \"gpt-none\"\n[model.facts]\nreasoning = \"always\"\n\
          effort_levels = [\"low\", \"medium\", \"high\"]\nmax_output_tokens = 32000\ncontext_window = 200000\n\
          sampling = true\nvision = true\nstructured_output = \"none\"\nforced_tool_choice = true\n\n\
-         [[model.provider]]\nname = \"p-none\"\nbase_url = \"http://{host}\"\ndialects = [\"anthropic\"]\n\
-         upstream_model = \"up-none\"\nkey = \"keychain:k-rs\"\n"
+         [[model.route]]\nprovider = \"p-none\"\nupstream_model = \"up-none\"\n\
+         [provider.p-none]\nbase_url = \"http://{host}\"\ndialects = [\"anthropic\"]\nkey = \"keychain:k-rs\"\n"
     );
     let h = Harness::start(A, "claude-code".parse::<Agent>().unwrap(), &extra);
     for rel in TITLE_FIXTURES {

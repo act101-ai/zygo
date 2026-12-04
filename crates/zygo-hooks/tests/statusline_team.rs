@@ -148,18 +148,19 @@ fn team_prices() -> Prices {
 }
 
 /// The server's config: the configured rates on `test-code` (a model the built-in catalog does not have) and on a
-/// `claude-haiku-5-5` row that replaces the built-in one.
+/// `claude-haiku-5-5` row that replaces the built-in one: its route is to `anthropic` (routes merge by model and
+/// provider), and the `anthropic` entry replaces the built-in one with the fake upstream.
 fn server_config(token_sha256: &str, upstream: &str) -> String {
     let price = "price_usd_per_mtok = { input = 7.25, output = 11.5, cache_read = 3.75, cache_write = 13.5 }";
     let model = |id: &str, window: u64, provider: &str, served: &str| {
         format!(
-            "[[model]]\nid = \"{id}\"\n[model.facts]\ncontext_window = {window}\nmax_output_tokens = 8192\n[[model.provider]]\nname = \"{provider}\"\nbase_url = \"{upstream}\"\ndialects = [\"anthropic\"]\nupstream_model = \"{served}\"\n{price}\n\n"
+            "[[model]]\nid = \"{id}\"\n[model.facts]\ncontext_window = {window}\nmax_output_tokens = 8192\n[[model.route]]\nprovider = \"{provider}\"\nupstream_model = \"{served}\"\n{price}\n[provider.{provider}]\nbase_url = \"{upstream}\"\ndialects = [\"anthropic\"]\n\n"
         )
     };
     format!(
         "[serve]\ntokens = [{{ label = \"alice\", sha256 = \"{token_sha256}\" }}]\n\n{}{}",
         model("test-code", 200_000, "p-code", "up-code"),
-        model("claude-haiku-5-5", 1_000_000, "p-haiku", "up-haiku"),
+        model("claude-haiku-5-5", 1_000_000, "anthropic", "up-haiku"),
     )
 }
 

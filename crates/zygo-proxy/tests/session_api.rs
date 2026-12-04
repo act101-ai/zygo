@@ -1272,10 +1272,10 @@ fn start_routed(d: &TempDir) -> (RoutedUpstream, ProxyHandle) {
     let up = routed_upstream();
     let model = |name: &str, prices: Option<[f64; 4]>| {
         let prices = prices.map_or(String::new(), |[i, o, r, w]| {
-            format!("[model.provider.price_usd_per_mtok]\ninput = {i:?}\noutput = {o:?}\ncache_read = {r:?}\ncache_write = {w:?}\n")
+            format!("[model.route.price_usd_per_mtok]\ninput = {i:?}\noutput = {o:?}\ncache_read = {r:?}\ncache_write = {w:?}\n")
         });
         format!(
-            "[[model]]\nid = \"test-{name}\"\n[[model.provider]]\nname = \"p-{name}\"\nbase_url = \"http://{}/{name}\"\ndialects = [\"anthropic\"]\nupstream_model = \"up-{name}\"\n{prices}\n",
+            "[[model]]\nid = \"test-{name}\"\n[[model.route]]\nprovider = \"p-{name}\"\nupstream_model = \"up-{name}\"\n{prices}\n[provider.p-{name}]\nbase_url = \"http://{}/{name}\"\ndialects = [\"anthropic\"]\n",
             up.addr
         )
     };
@@ -1490,7 +1490,7 @@ impl HeldUpstream {
 fn start_held(d: &TempDir) -> (HeldUpstream, ProxyHandle, Arc<ManualClock>, String) {
     let up = held_upstream();
     let text = format!(
-        "[[model]]\nid = \"test-held\"\n[[model.provider]]\nname = \"p-held\"\nbase_url = \"http://{}/held\"\ndialects = [\"anthropic\"]\nupstream_model = \"up-held\"\n",
+        "[[model]]\nid = \"test-held\"\n[[model.route]]\nprovider = \"p-held\"\nupstream_model = \"up-held\"\n[provider.p-held]\nbase_url = \"http://{}/held\"\ndialects = [\"anthropic\"]\n",
         up.addr
     );
     std::fs::write(d.path().join("config.toml"), text).unwrap();

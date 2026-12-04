@@ -189,8 +189,9 @@ struct T {
     h: ProxyHandle,
 }
 
+/// One `[[model.route]]` and its `[provider.<name>]` entry; `more` adds lines to the entry or a route table after it.
 fn prov(name: &str, url: &str, upstream: &str, more: &str) -> String {
-    format!("[[model.provider]]\nname = \"{name}\"\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\nupstream_model = \"{upstream}\"\n{more}\n")
+    format!("[[model.route]]\nprovider = \"{name}\"\nupstream_model = \"{upstream}\"\n[provider.{name}]\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\n{more}\n")
 }
 fn model(id: &str, provs: &[String]) -> String {
     format!("[[model]]\nid = \"{id}\"\n{}\n", provs.concat())
@@ -198,7 +199,7 @@ fn model(id: &str, provs: &[String]) -> String {
 
 /// The user config of the plan's harness; `extra` is appended last.
 fn config(u: &str, a: &str, extra: &str) -> String {
-    let prices = "[model.provider.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.2\ncache_write = 8.0\n";
+    let prices = "[model.route.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.2\ncache_write = 8.0\n";
     let mut t = String::from("[role.code]\nmodel = \"test-same\"\n\n");
     t += &model("test-same", &[prov("p-same", &format!("{u}/same"), "test-same", "key = \"keychain:k-same\"\n")]);
     t += &model("test-oai-dup", &[prov("p-oai", &format!("{u}/oai"), "claude-test-1", "").replace("[\"anthropic\"]", "[\"openai\"]")]);
@@ -1604,7 +1605,7 @@ fn e2e_passthrough_notional_spend() {
 
 #[test] // AU5, H§7.3 step 3, AU33: the row cost and the session spend are one `Prices::cost` result
 fn e2e_local_spend_is_the_row_cost() {
-    let priced = "key = \"keychain:k-same\"\n[model.provider.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.2\ncache_write = 8.0\ncache_write_5m = 5.0\nlong_context = { above = 5000, input = 40.0, output = 200.0, cache_read = 2.0, cache_write = 80.0 }\n";
+    let priced = "key = \"keychain:k-same\"\n[model.route.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.2\ncache_write = 8.0\ncache_write_5m = 5.0\nlong_context = { above = 5000, input = 40.0, output = 200.0, cache_read = 2.0, cache_write = 80.0 }\n";
     let t = setup(&model("test-priced", &[prov("p-priced", "{UP}/priced", "up-priced", priced)]));
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), false);
     let hd = [("x-api-key", g.token.as_str()), ("x-zygo-session", g.session.as_str())];

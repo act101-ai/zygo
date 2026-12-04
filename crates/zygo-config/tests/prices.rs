@@ -204,11 +204,11 @@ fn checked(user: &str) -> Vec<Violation> {
 
 fn model(prices: &str) -> String {
     format!(
-        "main_role = \"lead\"\n[role.lead]\nmodel = \"m\"\n[[model]]\nid = \"m\"\n[[model.provider]]\nname = \"p\"\nbase_url = \"http://127.0.0.1:1\"\nupstream_model = \"up\"\n[model.provider.price_usd_per_mtok]\n{prices}\n"
+        "main_role = \"lead\"\n[role.lead]\nmodel = \"m\"\n[provider.p]\nbase_url = \"http://127.0.0.1:1\"\ndialects = [\"anthropic\"]\n[[model]]\nid = \"m\"\n[[model.route]]\nprovider = \"p\"\nupstream_model = \"up\"\n[model.route.price_usd_per_mtok]\n{prices}\n"
     )
 }
 
-const PRICE: &str = "model[0].provider[0].price_usd_per_mtok";
+const PRICE: &str = "model[0].route[0].price_usd_per_mtok";
 
 #[track_caller]
 fn rejected(prices: &str, key: &str, message: &str) {
@@ -286,7 +286,7 @@ fn check_reports_each_bad_price() {
 fn the_new_keys_parse_and_survive_the_layers() {
     let user = model(
         "input = 0.1\noutput = 0.5\ncache_read = 0.01\ncache_write = 0.2\ncache_write_5m = 0.125\n\
-         [model.provider.price_usd_per_mtok.long_context]\nabove = 100000\ninput = 0.5\noutput = 2.5\ncache_read = 0.05\ncache_write = 1.0\ncache_write_5m = 0.625",
+         [model.route.price_usd_per_mtok.long_context]\nabove = 100000\ninput = 0.5\noutput = 2.5\ncache_read = 0.05\ncache_write = 1.0\ncache_write_5m = 0.625",
     );
     let d = tempfile::Builder::new().prefix("zygo-hud4-").tempdir().unwrap();
     let p = d.path();
@@ -319,12 +319,12 @@ fn the_new_keys_parse_and_survive_the_layers() {
         }),
     };
     assert_eq!(got, want);
-    assert_eq!(m.source_of("model.m.provider.p.price_usd_per_mtok.long_context.above"), Layer::User);
+    assert_eq!(m.source_of("model.m.route.p.price_usd_per_mtok.long_context.above"), Layer::User);
     let shown = m.show(None, &|_| true);
     for line in [
-        "model.m.provider.p.price_usd_per_mtok.cache_write_5m = 0.125  # user",
-        "model.m.provider.p.price_usd_per_mtok.long_context.above = 100000  # user",
-        "model.m.provider.p.price_usd_per_mtok.long_context.cache_write_5m = 0.625  # user",
+        "model.m.route.p.price_usd_per_mtok.cache_write_5m = 0.125  # user",
+        "model.m.route.p.price_usd_per_mtok.long_context.above = 100000  # user",
+        "model.m.route.p.price_usd_per_mtok.long_context.cache_write_5m = 0.625  # user",
     ] {
         assert!(shown.lines().any(|l| l == line), "missing {line}\n{shown}");
     }

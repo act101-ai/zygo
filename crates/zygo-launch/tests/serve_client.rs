@@ -921,7 +921,7 @@ fn mock_upstream() -> u16 {
 /// The server's `[[model]] test-up`, served by the mock upstream.
 fn up_model(port: u16) -> String {
     format!(
-        "[[model]]\nid = \"test-up\"\n[[model.provider]]\nname = \"mock\"\nbase_url = \"http://127.0.0.1:{port}\"\ndialects = [\"anthropic\"]\nupstream_model = \"test-up\"\n"
+        "[[model]]\nid = \"test-up\"\n[[model.route]]\nprovider = \"mock\"\nupstream_model = \"test-up\"\n[provider.mock]\nbase_url = \"http://127.0.0.1:{port}\"\ndialects = [\"anthropic\"]\n"
     )
 }
 

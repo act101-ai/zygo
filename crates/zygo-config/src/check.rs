@@ -9,7 +9,7 @@ use crate::layers::{join, seg};
 use crate::profile::valid_name;
 use crate::schema::{
     kinds_where, or_list, parse_duration, parse_sync_gap, takes_config_dir, takes_passthrough, takes_pool, valid_mail_host, valid_sync_branch,
-    Config, KeyRef, Reasoning, BUILTIN_LOADOUT, JOBS, LOADOUT_KINDS, REPOSITORY_LOADOUT,
+    Config, Dialect, KeyRef, Reasoning, BUILTIN_LOADOUT, JOBS, LOADOUT_KINDS, REPOSITORY_LOADOUT,
 };
 use crate::style_name::{StyleName, FORM};
 
@@ -171,46 +171,124 @@ fn error(path: String, message: String) -> Violation {
     Violation { severity: Severity::Error, path, message }
 }
 
-/// The rules of each `[[model]]`: the fields, the providers and their prices, the soft window, the facts.
+/// The message of the old form `[[model.provider]]` (A-D19): it shows the new form.
+pub const OLD_PROVIDER_FORM: &str = "the old form [[model.provider]] is refused; write the provider once as [provider.<name>] with kind = \"api-key\", base_url, dialects and key, then one [[model.route]] for each provider with provider = \"<name>\", upstream_model and price_usd_per_mtok";
+
+fn check_prices(e: &mut impl FnMut(String, String), rp: &str, pr: &crate::schema::Prices) {
+    for k in bad_rates(pr.input, pr.output, pr.cache_read, pr.cache_write, pr.cache_write_5m) {
+        e(format!("{rp}.{k}"), BAD_RATE.into());
+    }
+    if let Some(l) = &pr.long_context {
+        let lp = format!("{rp}.long_context");
+        if l.above == 0 {
+            e(format!("{lp}.above"), "must be > 0".into());
+        }
+        for k in bad_rates(l.input, l.output, l.cache_read, l.cache_write, l.cache_write_5m) {
+            e(format!("{lp}.{k}"), BAD_RATE.into());
+        }
+    }
+}
+
+/// The config text of a dialect.
+fn dialect_name(d: Dialect) -> &'static str {
+    match d {
+        Dialect::Anthropic => "anthropic",
+        Dialect::Openai => "openai",
+        Dialect::OpenaiChat => "openai-chat",
+    }
+}
+
+/// The rules of each `[provider.<name>]` (A§5.1, A§5.2): the fields its kind takes and needs.
+fn providers(cfg: &Config, e: &mut impl FnMut(String, String)) {
+    for (name, p) in &cfg.provider {
+        let pp = join(&["provider", name.as_str()]);
+        let kind = p.kind;
+        let not_taken = || format!("not taken by kind \"{kind}\"");
+        if !kind.takes_endpoint() {
+            if p.base_url.is_some() {
+                e(format!("{pp}.base_url"), not_taken());
+            }
+            if p.dialects.is_some() {
+                e(format!("{pp}.dialects"), not_taken());
+            }
+        } else {
+            if p.base_url.as_deref().is_none_or(str::is_empty) {
+                e(format!("{pp}.base_url"), format!("must be set for kind \"{kind}\""));
+            }
+            if p.dialects.as_ref().is_none_or(Vec::is_empty) {
+                e(format!("{pp}.dialects"), format!("must be set for kind \"{kind}\""));
+            }
+        }
+        match &p.key {
+            Some(_) if !kind.takes_key() => e(format!("{pp}.key"), not_taken()),
+            Some(k) if k.name_is_empty() => e(format!("{pp}.key"), "name must not be empty".into()),
+            _ => {}
+        }
+        match &p.account {
+            Some(_) if !kind.takes_account() => e(format!("{pp}.account"), not_taken()),
+            Some(a) if a.is_empty() => e(format!("{pp}.account"), "must not be empty".into()),
+            _ => {}
+        }
+    }
+}
+
+/// The rules of the provider entries and of each `[[model]]`: the fields, the routes and their prices, the soft window,
+/// the facts.
 fn catalog(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let mut v = Vec::new();
     let mut e = |path: String, message: String| v.push(error(path, message));
+    providers(cfg, &mut e);
     for (mi, m) in cfg.catalog.0.iter().enumerate() {
         let mp = format!("model[{mi}]");
         if m.id.is_empty() {
             e(mp.clone(), "id must not be empty".into());
         }
-        if m.provider.is_empty() && !m.from_team {
-            e(mp.clone(), "has no provider".into());
+        if m.old_provider.is_some() {
+            e(format!("{mp}.provider"), OLD_PROVIDER_FORM.into());
+        } else if m.route.is_empty() && !m.from_team {
+            e(mp.clone(), "has no route".into());
         }
-        for (pi, p) in m.provider.iter().enumerate() {
-            let pp = format!("{mp}.provider[{pi}]");
-            if p.name.is_empty() {
-                e(pp.clone(), "name must not be empty".into());
+        // The dialects the model is used on: its own list and those of its routes to providers that set theirs.
+        let used: BTreeSet<Dialect> = m
+            .dialects
+            .iter()
+            .copied()
+            .chain(
+                m.route
+                    .iter()
+                    .filter_map(|r| cfg.provider.get(&r.provider))
+                    .filter(|p| p.kind.fixed().is_none())
+                    .flat_map(|p| p.effective_dialects()),
+            )
+            .collect();
+        for (ri, r) in m.route.iter().enumerate() {
+            let rp = format!("{mp}.route[{ri}]");
+            if let Some(first) = m.route[..ri].iter().position(|o| o.provider == r.provider) {
+                e(format!("{rp}.provider"), format!("same provider as {mp}.route[{first}]"));
             }
-            if p.base_url.is_empty() {
-                e(format!("{pp}.base_url"), "must not be empty".into());
+            let def = cfg.provider.get(&r.provider);
+            if r.provider.is_empty() {
+                e(format!("{rp}.provider"), "must not be empty".into());
+            } else if def.is_none() {
+                e(format!("{rp}.provider"), "unknown provider; define it as [provider.<name>]".into());
             }
-            if p.upstream_model.is_empty() {
-                e(format!("{pp}.upstream_model"), "must not be empty".into());
+            if r.upstream_model.is_empty() {
+                e(format!("{rp}.upstream_model"), "must not be empty".into());
             }
-            if p.key.as_ref().is_some_and(KeyRef::name_is_empty) {
-                e(format!("{pp}.key"), "name must not be empty".into());
+            if let Some(d) = def
+                && let Some(f) = d.kind.fixed()
+                && !used.is_empty()
+                && !f.dialects.iter().any(|x| used.contains(x))
+            {
+                let names: Vec<&str> = f.dialects.iter().map(|x| dialect_name(*x)).collect();
+                e(format!("{rp}.provider"), format!("kind \"{}\" serves only {}; the model is used on another dialect", d.kind, names.join(", ")));
             }
-            if let Some(pr) = &p.price_usd_per_mtok {
-                let rp = format!("{pp}.price_usd_per_mtok");
-                for k in bad_rates(pr.input, pr.output, pr.cache_read, pr.cache_write, pr.cache_write_5m) {
-                    e(format!("{rp}.{k}"), BAD_RATE.into());
+            if let Some(pr) = &r.price_usd_per_mtok {
+                let pp = format!("{rp}.price_usd_per_mtok");
+                if let Some(d) = def.filter(|d| d.kind.is_subscription()) {
+                    e(pp.clone(), format!("a route of kind \"{}\" has no price; its cost is 0", d.kind));
                 }
-                if let Some(l) = &pr.long_context {
-                    let lp = format!("{rp}.long_context");
-                    if l.above == 0 {
-                        e(format!("{lp}.above"), "must be > 0".into());
-                    }
-                    for k in bad_rates(l.input, l.output, l.cache_read, l.cache_write, l.cache_write_5m) {
-                        e(format!("{lp}.{k}"), BAD_RATE.into());
-                    }
-                }
+                check_prices(&mut e, &pp, pr);
             }
         }
         if let Some(soft) = m.soft_context_window {
@@ -355,12 +433,10 @@ fn loadouts(cfg: &Config, repository: RepositoryLoadout) -> Vec<Violation> {
 /// A warning for each flag of a provider that zygo does not know.
 fn provider_flags(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let mut v = Vec::new();
-    for (mi, m) in cfg.catalog.0.iter().enumerate() {
-        for (pi, p) in m.provider.iter().enumerate() {
-            for k in p.flags.other.keys() {
-                let path = format!("model[{mi}].provider[{pi}].flags.{}", seg(k));
-                v.push(Violation { severity: Severity::Warning, path, message: "unknown flag".into() });
-            }
+    for (name, p) in &cfg.provider {
+        for k in p.flags.other.keys() {
+            let path = format!("{}.flags.{}", join(&["provider", name.as_str()]), seg(k));
+            v.push(Violation { severity: Severity::Warning, path, message: "unknown flag".into() });
         }
     }
     v

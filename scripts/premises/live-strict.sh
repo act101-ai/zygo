@@ -46,13 +46,15 @@ id = "live-mock-oa"
   verified_on = 2026-11-18
   source = "scripts/premises/live-strict.sh: mock upstream"
 
-  [[model.provider]]
-  name = "mock-oa"
-  base_url = "$MOCK_URL"
-  dialects = ["$1"]
+  [[model.route]]
+  provider = "mock-oa"
   upstream_model = "live-mock-oa"
-  key = "env:ZYGO_LIVE_MOCK_KEY"
-  enabled = true
+
+[provider.mock-oa]
+kind = "api-key"
+base_url = "$MOCK_URL"
+dialects = ["$1"]
+key = "env:ZYGO_LIVE_MOCK_KEY"
 
 [proxy]
 strict_schemas = true

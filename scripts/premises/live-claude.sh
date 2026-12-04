@@ -163,13 +163,9 @@ id = "claude-haiku-4-5"
   verified_on = 2026-11-18
   source = "scripts/premises/live.sh: mock upstream"
 
-  [[model.provider]]
-  name = "mock"
-  base_url = "$MOCK_URL"
-  dialects = ["anthropic"]
+  [[model.route]]
+  provider = "mock"
   upstream_model = "claude-haiku-4-5"
-  key = "env:ZYGO_LIVE_MOCK_KEY"
-  enabled = true
 T
   sed -i.bak '/^\[role\.design\]$/{n;s/.*/model = "claude-haiku-4-5"/;}' "$RUN/zygo.toml"
   settings

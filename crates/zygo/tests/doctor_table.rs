@@ -129,7 +129,7 @@ fn merged(p: &Paths, text: &str) -> Merged {
 }
 
 /// One provider with a key reference.
-const ONE_PROVIDER: &str = "[[model]]\nid = \"m1\"\n[model.facts]\nreasoning = \"always\"\neffort_levels = [\"low\", \"high\"]\ncontext_window = 200000\nmax_output_tokens = 64000\n[[model.provider]]\nname = \"acme\"\nbase_url = \"https://p.example.invalid\"\nupstream_model = \"u\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_FM15_KEY\"\n";
+const ONE_PROVIDER: &str = "[[model]]\nid = \"m1\"\n[model.facts]\nreasoning = \"always\"\neffort_levels = [\"low\", \"high\"]\ncontext_window = 200000\nmax_output_tokens = 64000\n[[model.route]]\nprovider = \"acme\"\nupstream_model = \"u\"\n[provider.acme]\nbase_url = \"https://p.example.invalid\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_FM15_KEY\"\n";
 
 const ALL_OFF: &str = "[features]\nresults = false\nwork_units = false\ncompact_tool = false\nworkspace_tool = false\nmail = false\n";
 

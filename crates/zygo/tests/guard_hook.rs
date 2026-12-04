@@ -565,8 +565,8 @@ fn binary_guard_says_nothing_of_a_user_model_in_a_session() {
     std::fs::write(
         home.join("config.toml"),
         "[[model]]\nid = \"m\"\n[model.facts]\nreasoning = \"always\"\neffort_levels = [\"low\"]\n\
-        context_window = 200000\nmax_output_tokens = 64000\n[[model.provider]]\nname = \"p\"\nbase_url = \"https://p.example.invalid\"\n\
-        upstream_model = \"u\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_N66_TEST_KEY\"\n",
+        context_window = 200000\nmax_output_tokens = 64000\n[[model.route]]\nprovider = \"p\"\nupstream_model = \"u\"\n\
+        [provider.p]\nbase_url = \"https://p.example.invalid\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_N66_TEST_KEY\"\n",
     )
     .unwrap();
     std::fs::write(sd.root.join("team.toml"), "[guards]\nmin_level = \"enforce\"\n").unwrap();

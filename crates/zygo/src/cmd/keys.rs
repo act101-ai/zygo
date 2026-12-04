@@ -171,12 +171,9 @@ mod tests {
     effort_levels = ["low", "high"]
     context_window = 200000
     max_output_tokens = 64000
-    [[model.provider]]
-    name = "acme"
-    base_url = "https://acme.example.invalid"
+    [[model.route]]
+    provider = "acme"
     upstream_model = "u"
-    dialects = ["anthropic"]
-    key = "keychain:acme"
     
     [[model]]
     id = "m2"
@@ -185,10 +182,17 @@ mod tests {
     effort_levels = ["low", "high"]
     context_window = 200000
     max_output_tokens = 64000
-    [[model.provider]]
-    name = "viaenv"
-    base_url = "https://env.example.invalid"
+    [[model.route]]
+    provider = "viaenv"
     upstream_model = "u"
+
+    [provider.acme]
+    base_url = "https://acme.example.invalid"
+    dialects = ["anthropic"]
+    key = "keychain:acme"
+
+    [provider.viaenv]
+    base_url = "https://env.example.invalid"
     dialects = ["anthropic"]
     key = "env:ZYGO_N5_LIST"
     

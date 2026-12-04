@@ -163,7 +163,7 @@ fn show_lists_builtin_keys() {
     for line in [
         "role.lead.model = \"claude-opus-5-5\"  # builtin",
         "model.claude-opus-5-5.facts.context_window = 1000000  # builtin",
-        "model.claude-opus-5-5.provider.anthropic.key = \"env:ANTHROPIC_API_KEY\" <set>  # builtin",
+        "provider.anthropic.key = \"env:ANTHROPIC_API_KEY\" <set>  # builtin",
         "redaction.pattern.anthropic_api_key.action = \"redact\"  # builtin",
         "schema_rule.\"openai:closed_object\".severity = \"refuse\"  # builtin",
     ] {

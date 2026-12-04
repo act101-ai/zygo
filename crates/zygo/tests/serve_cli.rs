@@ -362,7 +362,8 @@ fn doctor_reports_the_team_layer() {
         "[[marketplace]]\nname = \"team\"\nsource = \"github:example/agent-plugins\"\nref = \"v1.4.0\"\ncommit = \"COMMIT\"\nrequired = [\"lint\"]\n"
             .replace("COMMIT", &"4f2c".repeat(10));
     let own = "[[model]]\nid = \"m1\"\n[model.facts]\nreasoning = \"always\"\neffort_levels = [\"low\", \"high\"]\ncontext_window = 200000\nmax_output_tokens = 64000\n\
-               [[model.provider]]\nname = \"n62own\"\nbase_url = \"https://p.example.invalid\"\nupstream_model = \"u\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_N62_KEY\"\n";
+               [[model.route]]\nprovider = \"n62own\"\nupstream_model = \"u\"\n\
+               [provider.n62own]\nbase_url = \"https://p.example.invalid\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_N62_KEY\"\n";
     let local_line = "provider n62own: env:ZYGO_N62_KEY unset";
     let h = Home::new();
     let (s, alice) = server(&team);
