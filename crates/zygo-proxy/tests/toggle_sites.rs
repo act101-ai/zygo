@@ -82,6 +82,7 @@ fn togglekeys_session_takes_a_profile_key_exactly_when_the_flag_is_set() {
             work: None,
             stored_values: Vec::new(),
             known_plugins: Default::default(),
+            plugin_set: None,
         };
         let g = h.create_session(req).unwrap();
         let f = h.session(&g.session).unwrap().features();

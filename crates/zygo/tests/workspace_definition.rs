@@ -545,6 +545,7 @@ fn l14_a_serve_grant_that_refuses_the_profile_gives_no_pin() {
             work: None,
             stored_values: Vec::new(),
             known_plugins: Default::default(),
+            plugin_set: None,
         })
         .unwrap();
     proxy.shutdown();

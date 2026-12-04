@@ -61,6 +61,7 @@ fn proxy(home: &Path) -> (ProxyHandle, String, PathBuf) {
             work: Some("ENG-42".into()),
             stored_values: vec![],
             known_plugins: Default::default(),
+            plugin_set: None,
         })
         .unwrap();
     let dir = paths(home).sessions_dir.join(&g.session);

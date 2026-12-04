@@ -101,6 +101,7 @@ fn req() -> SessionRequest {
         work: Some("ENG-42".into()),
         stored_values: Vec::new(),
         known_plugins: Default::default(),
+        plugin_set: None,
     }
 }
 

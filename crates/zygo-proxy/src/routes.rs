@@ -144,7 +144,27 @@ async fn create(State(app): State<Arc<App>>, req: Request) -> Reply {
     r.known_plugins = snap.known_plugins.clone();
     // A reload during the body read can revoke the token: checked again under the session lock (N16 round 2).
     let still_valid = || team_label(&headers, app.served().team.as_deref()).is_ok_and(|l| l == label);
-    Ok(Json(app.sessions.create(r, Some(label.clone()), &snap.cfg, &still_valid)?).into_response())
+    let grant = app.sessions.create(r, Some(label.clone()), &snap.cfg, &still_valid)?;
+    // PH§6.12 (D24): the stages of the team config's plugins in this snapshot; the client learns the token from this
+    // reply, so no request of the session runs before them.
+    if let (Some(t), Some(s)) = (snap.stages.clone(), app.sessions.get(&grant.session)) {
+        let (id, db) = (grant.session.clone(), app.usage_db.clone());
+        let stages = tokio::task::spawn_blocking(move || t.session(&id, db.as_deref()).map(|st| (t.set_id.clone(), st))).await;
+        match stages {
+            Ok(Some((set_id, st))) => s.set_plugins(Some(set_id), Some(Arc::new(st))),
+            // No engine: the set id still goes on each row; no stage runs.
+            Ok(None) => s.set_plugins(snap.stages.as_ref().map(|t| t.set_id.clone()), None),
+            Err(e) => match e.try_into_panic() {
+                Ok(p) => std::panic::resume_unwind(p),
+                // The runtime is stopping: the session ends, the client gets no grant.
+                Err(_) => {
+                    let _ = app.sessions.delete(&grant.session, &label);
+                    return Err(crate::provider::unavailable());
+                }
+            },
+        }
+    }
+    Ok(Json(grant).into_response())
 }
 
 /// §7.2 team layer; no provider data.

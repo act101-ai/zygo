@@ -272,6 +272,7 @@ impl Harness {
                 work: None,
                 stored_values: vec![],
                 known_plugins: Default::default(),
+                plugin_set: None,
             })
             .unwrap();
         assert_eq!(g.profile_warning, None, "the profile is valid");

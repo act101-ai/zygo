@@ -23,6 +23,7 @@ use zygo_redact::{compile, compile_with_store, CachePool, Compiled, SessionCache
 use crate::client::SessionStatus;
 use crate::errors::ZygoError;
 use crate::kind;
+use crate::plugin_stage::SessionStages;
 use crate::provider::{allowed, KeyResolver};
 use crate::resolve;
 use crate::window::{self, RequestWindows};
@@ -164,6 +165,10 @@ pub struct SessionRequest {
     /// HTTP creation replaces it with the server's own set (`StartOpts::known_plugins`).
     #[serde(skip)]
     pub known_plugins: BTreeSet<String>,
+    /// The id of the session's plugin set (PH§6.8), written on each request row; `None`: no set, a null column. Local
+    /// mode only: over HTTP the field is refused, and a server session has the set of the team's plugins (PH§6.12).
+    #[serde(skip)]
+    pub plugin_set: Option<String>,
 }
 
 /// §7.2 "the session's view with the profile applied".
@@ -262,6 +267,14 @@ pub struct SessionState {
     profile_features: Features,
     usage_note: Option<String>,
     live: Mutex<Live>,
+    plugins: Mutex<Plugins>,
+}
+
+/// The session's plugin set id and the instances of its proxy stages (PH§6.2, PH§6.8).
+#[derive(Default)]
+struct Plugins {
+    set_id: Option<String>,
+    stages: Option<Arc<SessionStages>>,
 }
 
 fn rfc3339(t: OffsetDateTime) -> String {
@@ -269,6 +282,21 @@ fn rfc3339(t: OffsetDateTime) -> String {
 }
 
 impl SessionState {
+    /// The id of the session's plugin set: the column `plugin_set` of each request row (PH§6.8).
+    pub fn plugin_set(&self) -> Option<String> {
+        lock(&self.plugins).set_id.clone()
+    }
+
+    /// The proxy stages of the session's plugins, if it has any.
+    pub(crate) fn stages(&self) -> Option<Arc<SessionStages>> {
+        lock(&self.plugins).stages.clone()
+    }
+
+    /// Sets the session's plugin set: its id and its stages. A request already in the pipeline keeps what it read.
+    pub(crate) fn set_plugins(&self, set_id: Option<String>, stages: Option<Arc<SessionStages>>) {
+        *lock(&self.plugins) = Plugins { set_id, stages };
+    }
+
     /// The profile's features, then the session's `redaction_content` setting.
     pub fn features(&self) -> Features {
         let mut f = self.profile_features.clone();
@@ -591,6 +619,7 @@ impl Sessions {
                 requests_in_flight: 0,
                 last_request_end: None,
             }),
+            plugins: Mutex::new(Plugins { set_id: req.plugin_set, stages: None }),
         });
         {
             let mut map = lock(&self.map);

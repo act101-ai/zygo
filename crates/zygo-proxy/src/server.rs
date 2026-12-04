@@ -14,6 +14,7 @@ use zygo_config::Merged;
 use crate::errors::ZygoError;
 use crate::forward::BUSY_WAIT;
 use crate::pipeline::Pipeline;
+use crate::plugin_stage::{PluginAttach, TeamPlugins, TeamStages};
 use crate::provider::{KeyResolver, SystemKeys};
 #[cfg(feature = "test-hooks")]
 use crate::redact_stage::RedactLimits;
@@ -54,7 +55,8 @@ impl Proxy {
             let _guard = rt.enter();
             tokio::net::TcpListener::from_std(std_listener)?
         };
-        let served = Served { cfg, known_plugins: opts.known_plugins.clone(), team: opts.team.clone() };
+        // Local mode: the launcher gives each session its own plugins (`ProxyHandle::plugin_attach`).
+        let served = Served { cfg, known_plugins: opts.known_plugins.clone(), team: opts.team.clone(), stages: None };
         let app = app(served, opts, None)?;
         let router = routes::router(app.clone());
         let (stop, rx) = tokio::sync::oneshot::channel::<()>();
@@ -161,6 +163,9 @@ pub struct StartOpts {
     pub known_plugins: BTreeSet<String>,
     /// Provider keys (§6.2); default `SystemKeys`.
     pub keys: Arc<dyn KeyResolver>,
+    /// Serve mode: the loader of the team config's proxy-stage plugins (PH§6.12); `None` (default): no plugin stage.
+    /// Local mode does not read it.
+    pub team_plugins: Option<TeamPlugins>,
     /// The usage database (§14); `None` (default): no usage rows.
     pub usage_db: Option<PathBuf>,
     /// The in-flight memory wait before `503 zygo_busy` (§7.3); default `BUSY_WAIT`.
@@ -210,6 +215,7 @@ impl Default for StartOpts {
             clock: Arc::new(SystemClock),
             known_plugins: BTreeSet::new(),
             keys: Arc::new(SystemKeys),
+            team_plugins: None,
             usage_db: None,
             busy_wait: BUSY_WAIT,
             #[cfg(feature = "test-hooks")]
@@ -240,11 +246,14 @@ impl Default for StartOpts {
     }
 }
 
-/// The serving config, its team tokens and its known plugins: one snapshot, swapped whole at a reload (§7.2).
+/// The serving config, its team tokens, its known plugins and the team's stages: one snapshot, swapped whole at a
+/// reload (§7.2). A session keeps the stages of the snapshot it was created in (PH§6.12).
 pub struct Served {
     pub cfg: Arc<Merged>,
     pub known_plugins: BTreeSet<String>,
     pub team: Option<Arc<dyn TeamAuth>>,
+    /// Serve mode: the team config's plugins that each new session runs; `None`: no plugin stage and no set id.
+    pub stages: Option<Arc<TeamStages>>,
 }
 
 pub(crate) type ServedCell = Arc<RwLock<Arc<Served>>>;
@@ -302,6 +311,12 @@ impl ProxyHandle {
     /// In-process session creation (§7.2 local mode); no team label.
     pub fn create_session(&self, req: SessionRequest) -> Result<SessionGrant, ZygoError> {
         self.app.sessions.create(req, None, &self.app.served().cfg, &|| true)
+    }
+
+    /// The handle that gives a session its plugin set once the launcher wrote it (PH§6.8, PH§6.2). It does not keep
+    /// the proxy alive.
+    pub fn plugin_attach(&self) -> PluginAttach {
+        PluginAttach(Arc::downgrade(&self.app))
     }
 
     /// Stops at once: open connections close, no drain. Joins the server thread, then writes the queued usage rows.

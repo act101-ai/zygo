@@ -97,6 +97,7 @@ fn grant(h: &ProxyHandle, profile: Option<Profile>) -> SessionGrant {
         work: None,
         stored_values: Vec::new(),
         known_plugins: Default::default(),
+        plugin_set: None,
     })
     .unwrap()
 }

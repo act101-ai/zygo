@@ -164,6 +164,7 @@ fn grant_with(t: &T, agent: Agent, stored: Vec<StoredValue>) -> SessionGrant {
         work: None,
         stored_values: stored,
         known_plugins: Default::default(),
+        plugin_set: None,
     })
     .unwrap()
 }
