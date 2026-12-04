@@ -68,7 +68,7 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 | PH-14 | Guard and metric seams: plugin guards in the `PreToolUse` chain, a fault allows; plugin metrics in `zygo usage --modules` (5 🥟) | PH-7, PH-8 | DONE | judgment | 675714d6; acceptance pass |
 | PH-15 | Proxy stage seam after `redaction`; the plugin set on each request row; `zygo serve` runs the team's stages only (8 🥟) | PH-7 | DONE | judgment | fd025567; acceptance pass |
 | PH-16 | `zygo-compact` moves out of the binary, with the publish path it needs: `plugins/`, the plugin build, the CI units, the local test marketplace of the default set, the no-change script (13 🥟) | PH-9, PH-10 | DONE | judgment | 98ef8eb2; acceptance pass |
-| PH-17 | Release steps: the release builds each `.wasm`, opens the `act101` change, and the pin writes each plugin digest to the pre-approved list (5 🥟) | PH-16 | IN-PROGRESS | implementation | wt .worktrees/plugin-host/PH-17; attempts=0 |
+| PH-17 | Release steps: the release builds each `.wasm`, opens the `act101` change, and the pin writes each plugin digest to the pre-approved list (5 🥟) | PH-16 | DONE | implementation | 1709ff76; acceptance pass |
 | PH-18 | `zygo-hud` moves out of the binary: the line 1 segments of `statusline` (8 🥟; D31) | PH-16, PH-12 | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-18; attempts=0 |
 | PH-19 | Premises PP1, PP2, PP5: hook-path cost, binary size, proxy-path cost (3 🥟; a fail of PP1 reshapes PH-20 to PH-24; D26) | PH-18, PH-11, PH-15 | TODO | judgment | — |
 | PH-20 | `zygo-shaping` moves out of the binary: filters `cargo-test`, `pytest`, `go-test`, `dedup` (8 🥟) | PH-19, PH-13 | TODO | judgment | — |
