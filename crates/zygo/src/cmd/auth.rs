@@ -755,6 +755,8 @@ fn codex_status(lx: &LoginCtx, acct: &str, out: &mut dyn Write, err: &mut dyn Wr
     };
     let (base, token_url) = codex_urls(lx);
     let now = SystemTime::now();
+    // A renewal whose write of `auth.json` failed: the new login is in the recovery file; the status fails.
+    let mut not_written = false;
     if login.due(now) {
         let Ok(endpoint) = zygo_proxy::Url::parse(&token_url) else {
             let _ = writeln!(out, "{p} live: not sent (invalid token endpoint)");
@@ -765,10 +767,17 @@ fn codex_status(lx: &LoginCtx, acct: &str, out: &mut dyn Write, err: &mut dyn Wr
                 let _ = writeln!(out, "{p} {acct}: renewed, ok until {}", rfc3339(l.expires()));
                 login = l;
             }
-            Err(e) => {
-                let _ = writeln!(out, "{p} live: not sent (refresh failed: {})", e.code());
-                return 1;
-            }
+            Err(e) => match e.renewed() {
+                Some(l) => {
+                    let _ = writeln!(out, "{p} {acct}: renewed, ok until {}; not written ({})", rfc3339(l.expires()), e.code());
+                    login = l.clone();
+                    not_written = true;
+                }
+                None => {
+                    let _ = writeln!(out, "{p} live: not sent (refresh failed: {})", e.code());
+                    return 1;
+                }
+            },
         }
     }
     // The backend answers 400 without `client_version` (the live run of AP-17).
@@ -796,7 +805,7 @@ fn codex_status(lx: &LoginCtx, acct: &str, out: &mut dyn Write, err: &mut dyn Wr
     headers.push(("accept", reqwest::header::HeaderValue::from_static("application/json")));
     let (ok, text) = get_status(url, headers);
     let _ = writeln!(out, "{p} live: {text}");
-    if ok {
+    if ok && !not_written {
         0
     } else {
         1

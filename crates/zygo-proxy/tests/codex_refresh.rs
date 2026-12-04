@@ -346,7 +346,7 @@ fn a_crash_between_the_temporary_file_and_the_rename_leaves_the_old_file_whole()
     let (dir, old) = account(d.path(), "acct", 100, &tok);
     let before = std::fs::read(dir.join("auth.json")).unwrap();
     let e = codex::refresh_crash_before_rename(&dir, &Url::parse(&tok.url()).unwrap(), now()).unwrap_err();
-    assert_eq!(e.code(), "write_failed");
+    assert!(e.code().starts_with("write_failed"), "{}", e.code());
     assert_eq!(tok.got().len(), 1, "the crash came after the token endpoint answered");
     assert_eq!(std::fs::read(dir.join("auth.json")).unwrap(), before, "the old file is whole");
     assert_eq!(read_login(&dir).unwrap().access_token().expose(), old.token);
@@ -358,6 +358,42 @@ fn a_crash_between_the_temporary_file_and_the_rename_leaves_the_old_file_whole()
     let l = codex::refresh(&dir, &Url::parse(&tok.url()).unwrap(), now()).unwrap();
     assert_eq!(l.access_token().expose(), issued_token(&tok, 1));
     assert_eq!(read_login(&dir).unwrap().access_token().expose(), issued_token(&tok, 1));
+}
+
+#[test] // A§5.6 item 3: a write of `auth.json` that fails after a successful refresh never loses the new login
+fn a_failed_write_after_a_refresh_keeps_the_new_login_in_the_recovery_file() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, old) = account(d.path(), "acct", 100, &tok);
+    let old_rt = support::refresh_token_of(&dir);
+    let before = std::fs::read(dir.join("auth.json")).unwrap();
+    // The rename of the write-back fails (the crash point of the test before).
+    let e = codex::refresh_crash_before_rename(&dir, &Url::parse(&tok.url()).unwrap(), now()).unwrap_err();
+    assert_eq!(tok.got().len(), 1, "the old refresh token was spent at the token endpoint");
+    let issued = &tok.issued()[0];
+    let (new_at, new_rt) = (issued["access_token"].as_str().unwrap(), issued["refresh_token"].as_str().unwrap());
+    // The new login is on disk beside `auth.json`, in the vendor's form, readable by the owner only.
+    let rec = dir.join("auth.json.zygo-recovery");
+    let v: Value = serde_json::from_slice(&std::fs::read(&rec).expect("the recovery file")).unwrap();
+    assert_eq!((v["tokens"]["access_token"].as_str(), v["tokens"]["refresh_token"].as_str()), (Some(new_at), Some(new_rt)));
+    let old_v: Value = serde_json::from_slice(&before).unwrap();
+    let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(keys(&v), keys(&old_v), "the vendor's form");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&rec).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert_eq!(std::fs::read(dir.join("auth.json")).unwrap(), before, "the old file is whole");
+    // The code names the recovery file; the new access token serves the current request; no message holds a token.
+    assert_eq!(e.code(), format!("write_failed_kept_in_{}", codex::RECOVERY_FILE));
+    assert_eq!(codex::RECOVERY_FILE, "auth.json.zygo-recovery");
+    assert_eq!(e.renewed().map(|l| l.access_token().expose()), Some(new_at));
+    for m in [format!("{e}"), format!("{e:?}"), e.code().to_string()] {
+        for t in [new_at, new_rt, old.token.as_str(), old_rt.as_str()] {
+            assert!(!m.contains(t), "a message holds a token: {m}");
+        }
+    }
 }
 
 #[test] // A§5.6 item 3: a failed refresh gives 503 zygo_auth_refresh_failed with the vendor's error code, no token, and an unchanged file

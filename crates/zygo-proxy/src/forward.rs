@@ -350,8 +350,9 @@ pub(crate) async fn handle(app: Arc<App>, s: Arc<SessionState>, route: ModelRout
 /// The credential of the `codex` provider `p` for a request now (A§5.6 item 3): the login of its account as read,
 /// or renewed under the account's lock when its token is inside the margin of PA2. `Ok(None)`: no login to read
 /// (stage 5's credential stays). The lock wait and the file work run on a blocking thread; the token endpoint is
-/// reached with the upstream client. A failed refresh is `503 zygo_auth_refresh_failed`.
-async fn codex_login(app: &Arc<App>, p: &Provider, test_hosts: &[String]) -> Result<Option<Credential>, ZygoError> {
+/// reached with the upstream client. A failed refresh is `503 zygo_auth_refresh_failed`. A renewal whose write of
+/// `auth.json` failed gives its new login (kept in `codex::RECOVERY_FILE`) and its code as an adjustment.
+async fn codex_login(app: &Arc<App>, p: &Provider, test_hosts: &[String]) -> Result<Option<(Credential, Option<Adjustment>)>, ZygoError> {
     let Some(dir) = codex::dir_of(p, &app.keys.logins()) else { return Ok(None) };
     let now = SystemTime::from(app.clock.utc());
     let endpoint = codex::refresh_url(test_hosts).filter(|u| allowed(u.as_str(), test_hosts));
@@ -364,8 +365,11 @@ async fn codex_login(app: &Arc<App>, p: &Provider, test_hosts: &[String]) -> Res
     let r =
         tokio::task::spawn_blocking(move || codex::current(&dir, endpoint.as_ref(), now, &|u, b| handle.block_on(codex::post(&http, u, b)))).await;
     match r {
-        Ok(Ok(l)) => Ok(l.map(codex::Login::credential)),
-        Ok(Err(e)) => Err(ZygoError::auth_refresh_failed(&p.name, &e)),
+        Ok(Ok(l)) => Ok(l.map(|l| (l.credential(), None))),
+        Ok(Err(e)) => match e.renewed() {
+            Some(l) => Ok(Some((l.clone().credential(), Some(Adjustment(e.code().to_string()))))),
+            None => Err(ZygoError::auth_refresh_failed(&p.name, &e)),
+        },
         Err(e) => match e.try_into_panic() {
             Ok(panic) => std::panic::resume_unwind(panic),
             Err(_) => Err(unavailable()),
@@ -510,7 +514,10 @@ async fn run(
         // failed refresh is this candidate's failure.
         if chatgpt {
             match codex_login(app, &c.provider, test_hosts).await {
-                Ok(Some(cr)) => ctx.candidates[i].credential = cr,
+                Ok(Some((cr, note))) => {
+                    ctx.candidates[i].credential = cr;
+                    ctx.adjustments.extend(note);
+                }
                 Ok(None) => {}
                 Err(e) => {
                     refused.get_or_insert(e);

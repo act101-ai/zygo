@@ -61,6 +61,9 @@ pub const MARGIN: Duration = Duration::from_secs(300);
 pub const LOCK_FILE: &str = "auth.json.lock";
 /// The temporary file of a write-back, beside `auth.json`; written only under the lock.
 const TEMP_FILE: &str = ".auth.json.zygo-tmp";
+/// The recovery file, beside `auth.json`: the renewed login in the vendor's form (mode 0600) when the write of
+/// `auth.json` failed after the token endpoint spent the old refresh token. Written only under the lock.
+pub const RECOVERY_FILE: &str = "auth.json.zygo-recovery";
 /// The largest answer of the token endpoint read.
 pub(crate) const ANSWER_MAX: usize = 1 << 20;
 
@@ -188,16 +191,32 @@ pub(crate) fn dir_of(p: &Provider, dirs: &LoginDirs) -> Option<PathBuf> {
 /// A refresh that did not renew the login (A§5.6 item 3): the vendor's error code, or zygo's word for the failure
 /// (`no_login`, `lock_failed`, `no_answer`, `bad_answer`, `unknown`, `endpoint_refused`, `write_failed`), and the
 /// HTTP status of the token endpoint's answer. It holds no token: a vendor code that holds one becomes `unknown`.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+/// After a renewal whose write of `auth.json` failed, the code is `write_failed_kept_in_<RECOVERY_FILE>` and `renewed`
+/// holds the new login (its `Debug` prints no token).
+#[derive(Debug, Clone, thiserror::Error)]
 #[error("the login could not be renewed: {code}")]
 pub struct RefreshFailed {
     code: String,
     status: Option<u16>,
+    renewed: Option<Login>,
 }
+
+impl PartialEq for RefreshFailed {
+    fn eq(&self, o: &RefreshFailed) -> bool {
+        (&self.code, self.status, self.renewed.is_some()) == (&o.code, o.status, o.renewed.is_some())
+    }
+}
+
+impl Eq for RefreshFailed {}
 
 impl RefreshFailed {
     fn new(code: &str, status: Option<u16>) -> RefreshFailed {
-        RefreshFailed { code: code.to_string(), status }
+        RefreshFailed { code: code.to_string(), status, renewed: None }
+    }
+    /// The new login of a renewal whose write of `auth.json` failed while `RECOVERY_FILE` holds it: the current
+    /// request uses it.
+    pub fn renewed(&self) -> Option<&Login> {
+        self.renewed.as_ref()
     }
     /// The vendor's error code, or zygo's word for the failure; only `[A-Za-z0-9._-]`, at most 64 characters.
     pub fn code(&self) -> &str {
@@ -318,8 +337,37 @@ pub(crate) fn renew(dir: &Path, endpoint: &Url, now: SystemTime, post: Post, cra
     if let Some(o) = v.as_object_mut() {
         o.insert("last_refresh".into(), Value::String(stamp));
     }
-    write_back(dir, &v, crash).map_err(|_| fail("write_failed", None))?;
-    login_of(&v).ok_or_else(|| fail("bad_answer", Some(status)))
+    let renewed = login_of(&v).ok_or_else(|| fail("bad_answer", Some(status)))?;
+    if write_back(dir, &v, crash).is_err() {
+        // The old refresh token is spent: the new login must not be lost. It goes to the recovery file, and the
+        // current request uses it.
+        if write_recovery(dir, &v).is_err() {
+            return Err(fail("write_failed", None));
+        }
+        let code = format!("write_failed_kept_in_{RECOVERY_FILE}");
+        return Err(RefreshFailed { code, status: None, renewed: Some(renewed) });
+    }
+    Ok(renewed)
+}
+
+/// Writes `v` to `<dir>/RECOVERY_FILE` with mode 0600, synced; an older recovery file is replaced.
+fn write_recovery(dir: &Path, v: &Value) -> std::io::Result<()> {
+    let path = dir.join(RECOVERY_FILE);
+    let bytes = serde_json::to_vec_pretty(v).map_err(std::io::Error::other)?;
+    let mut o = OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(&path)?;
+    #[cfg(unix)]
+    f.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    f.write_all(&bytes)?;
+    f.sync_all()?;
+    #[cfg(unix)]
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
 }
 
 /// The error code of a token endpoint answer: `error` (a string, or an object's `code`), else `code`; only
