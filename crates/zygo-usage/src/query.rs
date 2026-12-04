@@ -3,7 +3,10 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::{schema::*, store::Store};
+use crate::{
+    schema::*,
+    store::{has_column, Store},
+};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Filter {
@@ -57,9 +60,11 @@ impl Store {
     }
 
     pub fn requests_for_session(&self, id: &str) -> Result<Vec<RequestRow>> {
-        let mut q = self.conn.prepare(
-            "SELECT ts, session, token_label, agent, agent_version, agent_id, agent_type, request_class, compaction, route, role_requested, role_served, model, provider, profile, passthrough, status, latency_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_usd, adjustments, redactions, repo, work_item FROM requests WHERE session = ?1 ORDER BY ts, rowid",
-        )?;
+        // A `requests` table without `plugin_set` (an old store, read without the column check) reads with no set.
+        let set = if has_column(&self.conn, "requests", "plugin_set")? { "plugin_set" } else { "NULL" };
+        let mut q = self.conn.prepare(&format!(
+            "SELECT ts, session, token_label, agent, agent_version, agent_id, agent_type, request_class, compaction, route, role_requested, role_served, model, provider, profile, passthrough, status, latency_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_usd, adjustments, redactions, repo, work_item, {set} FROM requests WHERE session = ?1 ORDER BY ts, rowid",
+        ))?;
         let rows = q.query_map([id], |r| {
             let adjustments: String = r.get(23)?;
             let redactions: String = r.get(24)?;
@@ -92,6 +97,7 @@ impl Store {
                 redactions: serde_json::from_str(&redactions).map_err(json)?,
                 repo: r.get(25)?,
                 work_item: r.get(26)?,
+                plugin_set: r.get(27)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -149,6 +155,61 @@ impl Store {
         let mut q = self.conn.prepare_cached(BYTES_TRIMMED_SQL)?;
         Ok(q.query_row([session], |r| u64_at(r, 0))?)
     }
+}
+
+/// The usage of one plugin set (PH§6.8, D20): tokens, cost and time of the requests that carry it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PluginSetUsage {
+    /// The set id; `None` groups the requests with no set (old rows).
+    pub plugin_set: Option<String>,
+    /// The set's plugins, by name; none for `None` or a set whose rows are not stored.
+    pub plugins: Vec<PluginSetRow>,
+    pub requests: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub estimated_usd: f64,
+    /// The sum of the requests' `latency_ms`.
+    pub latency_ms: u64,
+}
+
+/// The usage of each plugin set in `requests` with `ts >= since`, sorted by set id, `None` first. One deferred read
+/// transaction; it works on a read-only store. A store without the column or the table reads every request as `None`.
+pub fn plugin_sets(store: &Store, since: Option<i64>) -> Result<Vec<PluginSetUsage>> {
+    let tx = store.conn.unchecked_transaction()?;
+    let set = if has_column(&tx, "requests", "plugin_set")? { "plugin_set" } else { "NULL" };
+    let mut out = {
+        let mut q = tx.prepare(&format!(
+            "SELECT {set} AS s, count(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(cache_read_tokens),0), COALESCE(SUM(cache_write_tokens),0), COALESCE(SUM(estimated_usd),0.0), COALESCE(SUM(latency_ms),0) FROM requests WHERE (?1 IS NULL OR ts >= ?1) GROUP BY s ORDER BY s"
+        ))?;
+        let rows = q.query_map([since], |r| {
+            Ok(PluginSetUsage {
+                plugin_set: r.get(0)?,
+                plugins: vec![],
+                requests: u64_at(r, 1)?,
+                input_tokens: u64_at(r, 2)?,
+                output_tokens: u64_at(r, 3)?,
+                cache_read_tokens: u64_at(r, 4)?,
+                cache_write_tokens: u64_at(r, 5)?,
+                estimated_usd: r.get(6)?,
+                latency_ms: u64_at(r, 7)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    if table_exists(&tx, "plugin_sets")? {
+        let mut q = tx.prepare("SELECT plugin, version, digest, interface FROM plugin_sets WHERE set_id = ?1 ORDER BY plugin")?;
+        for u in out.iter_mut() {
+            if let Some(id) = &u.plugin_set {
+                u.plugins = q
+                    .query_map([id], |r| Ok(PluginSetRow { plugin: r.get(0)?, version: r.get(1)?, digest: r.get(2)?, interface: r.get(3)? }))?
+                    .collect::<rusqlite::Result<_>>()?;
+            }
+        }
+    }
+    tx.finish()?;
+    Ok(out)
 }
 
 /// True when `tx` sees a table `name`.

@@ -30,6 +30,9 @@ pub struct Profile {
     /// The Claude account of the profile (auth providers design A§5.5): a name of `zygo_core::paths::valid_account_name`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_account: Option<String>,
+    /// The `plugins` map is the whole plugin selection (plugin host design PH§6.9, D22).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plugins_exact: bool,
 }
 
 /// The profile name asked for: the flag, else `user.default_profile`; `none` means no profile.
@@ -52,6 +55,7 @@ pub fn select(cfg: &Merged, flag: Option<&str>) -> Option<Profile> {
         roles: c.roles.clone(),
         output_style: c.output_style.clone(),
         claude_account: c.claude_account.clone(),
+        plugins_exact: c.plugins_exact,
     })
 }
 
@@ -95,7 +99,8 @@ pub fn validate(
         || p.prompt.as_deref().is_some_and(|s| !s.trim().is_empty())
         || p.features.as_ref().is_some_and(|f| !f.is_empty())
         || p.output_style.is_some()
-        || p.claude_account.is_some();
+        || p.claude_account.is_some()
+        || p.plugins_exact;
     if !any {
         return Err(viol(base, "sets no part"));
     }
