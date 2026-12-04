@@ -4206,7 +4206,8 @@ fn oc_mode(user: &str, key: bool, flag: Option<&str>) -> Result<zygo_proxy::sess
     std::fs::write(&fx.paths.config_file, user).unwrap();
     let cfg = load_with_builtin(&LoadContext { paths: fx.paths.clone(), repo: None, team: None }, builtin()).unwrap();
     let p = zygo_config::profile::select(&cfg, None);
-    zygo_launch::launch_mode::decide(&cfg, p.as_ref(), "opencode".parse().unwrap(), &Keys(key), flag)
+    let keys = zygo_launch::launch_mode::KeySource::Local(&Keys(key));
+    zygo_launch::launch_mode::decide(&cfg, p.as_ref(), "opencode".parse().unwrap(), keys, flag)
 }
 
 #[test]

@@ -17,7 +17,7 @@ use zygo_core::Agent;
 use zygo_hooks::session_text::mechanics;
 use zygo_launch::client::claude_code::{shell_quote, simple_mode, ClaudeCode};
 use zygo_launch::env::{child_env, Env};
-use zygo_launch::launch_mode::{decide, launch_keys, PinRefused};
+use zygo_launch::launch_mode::{decide, KeySource, LaunchKeys, PinRefused};
 use zygo_launch::{AgentAdapter, LaunchCtx, LaunchOpts, Launcher, PluginValue, Preflight};
 use zygo_plugins::snapshot::{Snapshot, SnapshotPlugin};
 use zygo_proxy::provider::KeyResolver;
@@ -2197,7 +2197,7 @@ fn mode_of(user: &str, profile: Option<&str>, agent: &str, keys: &'static [&'sta
         Some(p) => cfg.apply_profile(&p.name).unwrap(),
         None => cfg,
     };
-    decide(&cfg, p.as_ref(), agent.parse().unwrap(), &Keys(keys), flag)
+    decide(&cfg, p.as_ref(), agent.parse().unwrap(), KeySource::Local(&Keys(keys)), flag)
 }
 
 const ANTHROPIC: &[&str] = &["ANTHROPIC_API_KEY"];
@@ -2492,7 +2492,10 @@ fn launch_mode_serve_mode_takes_the_keys_as_the_server_holds_them() {
     let fx = fx();
     let cfg = load_with_builtin(&LoadContext { paths: fx.paths.clone(), repo: None, team: None }, builtin()).unwrap();
     let agent: Agent = "claude-code".parse().unwrap();
-    let mode = |serve: bool, env: Env| decide(&cfg, None, agent, &*launch_keys(env, fx.paths.clone(), serve), None);
+    let mode = |serve: bool, env: Env| {
+        let local = LaunchKeys { env, paths: fx.paths.clone() };
+        decide(&cfg, None, agent, if serve { KeySource::Server } else { KeySource::Local(&local) }, None)
+    };
     assert_eq!(mode(true, Env::default()), Ok(LaunchMode::Key));
     assert_eq!(mode(false, Env::default()), Ok(LaunchMode::Login));
     let key = Env(vec![("ANTHROPIC_API_KEY".into(), ["n32", "key"].join("-").into())]);
@@ -2502,5 +2505,5 @@ fn launch_mode_serve_mode_takes_the_keys_as_the_server_holds_them() {
     // A pin to `claude` still gives login mode in serve mode; the server refuses that session.
     std::fs::write(&fx.paths.config_file, "[role.lead]\nmodel = \"claude-opus-5-5@claude\"\n").unwrap();
     let pinned = load_with_builtin(&LoadContext { paths: fx.paths.clone(), repo: None, team: None }, builtin()).unwrap();
-    assert_eq!(decide(&pinned, None, agent, &*launch_keys(Env::default(), fx.paths.clone(), true), None), Ok(LaunchMode::Login));
+    assert_eq!(decide(&pinned, None, agent, KeySource::Server, None), Ok(LaunchMode::Login));
 }

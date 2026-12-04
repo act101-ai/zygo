@@ -36,7 +36,7 @@ use zygo_workspace::identity::workspace_id;
 
 use crate::adapter::{AgentAdapter, LaunchCtx, PluginRequest};
 use crate::env::Env;
-use crate::launch_mode::{decide, launch_keys};
+use crate::launch_mode::{decide, KeySource, LaunchKeys};
 use crate::serve_client::{self, end_rows, write_team, Bounds, Heartbeat, Refused, ServeClient, HEARTBEAT_EVERY};
 use crate::{session_dir, signals};
 
@@ -504,8 +504,9 @@ impl Launcher {
         // A§5.4 (A-D23, A-D24): the launch mode from the config with the profile applied (or a pool member's pins) and
         // the model flag. A role pinned to `claude` for a client that sends no Claude login stops the launch before the
         // proxy and the session.
-        let keys = launch_keys(opts.env.clone(), opts.paths.clone(), client.is_some());
-        let mode = match decide(&cfg, profile.as_ref(), adapter.agent(), &*keys, adapter.picked_pin(&opts.args).as_deref()) {
+        let local = LaunchKeys { env: opts.env.clone(), paths: opts.paths.clone() };
+        let keys = if client.is_some() { KeySource::Server } else { KeySource::Local(&local) };
+        let mode = match decide(&cfg, profile.as_ref(), adapter.agent(), keys, adapter.picked_pin(&opts.args).as_deref()) {
             Ok(m) => m,
             Err(e) => {
                 out.line(&format!("zygo: {e}"));
