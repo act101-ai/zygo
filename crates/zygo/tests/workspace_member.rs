@@ -601,8 +601,8 @@ fn a_hand_start_with_claude_code_simple_is_saved_with_events_off() {
 fn a_provider_key_named_claude_code_simple_does_not_make_a_member_events_off() {
     let Some(h) = Harness::new() else { return };
     h.config(
-        "[[model]]\nid = \"test-env\"\n[[model.provider]]\nname = \"p-env\"\nbase_url = \"https://example.invalid\"\n\
-         dialects = [\"anthropic\"]\nupstream_model = \"up-env\"\nkey = \"env:CLAUDE_CODE_SIMPLE\"\n",
+        "[[model]]\nid = \"test-env\"\n[[model.route]]\nprovider = \"p-env\"\nupstream_model = \"up-env\"\n\
+         [provider.p-env]\nbase_url = \"https://example.invalid\"\ndialects = [\"anthropic\"]\nkey = \"env:CLAUDE_CODE_SIMPLE\"\n",
     );
     workspace_session(&h, Some(KEY2), Some(WS_ID));
     up_state(&h, &[], &mut |_| {});

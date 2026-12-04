@@ -858,8 +858,8 @@ pub(crate) mod tests {
         for (team, want) in [
             ("[role.\"x\\u001b[2K\\nforged\"]\nmodel = 1\n", "role.\"x\\u{1b}[2K\\nforged\".model: "),
             (
-                "[[model.\"x\\u001b[2K\\nforged\".provider]]\nname = \"a\"\n[[model.\"x\\u001b[2K\\nforged\".provider]]\nname = \"a\"\n",
-                "model.\"x\\u{1b}[2K\\nforged\".provider[0] and model.\"x\\u{1b}[2K\\nforged\".provider[1] have the same name",
+                "[[model.\"x\\u001b[2K\\nforged\".route]]\nprovider = \"a\"\n[[model.\"x\\u001b[2K\\nforged\".route]]\nprovider = \"a\"\n",
+                "model.\"x\\u{1b}[2K\\nforged\".route[0] and model.\"x\\u{1b}[2K\\nforged\".route[1] have the same provider",
             ),
         ] {
             std::fs::write(dir.join(zygo_config::layers::TEAM_FILE), team).unwrap();

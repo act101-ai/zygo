@@ -283,8 +283,8 @@ const SECOND: &str = "p-rs-a";
 
 fn second_provider() -> String {
     format!(
-        "[[model.provider]]\nname = \"{SECOND}\"\nbase_url = \"{{UPSTREAM}}\"\ndialects = [\"anthropic\"]\n\
-         upstream_model = \"{UPSTREAM_MODEL}\"\nkey = \"keychain:k-rs\"\n"
+        "[[model.route]]\nprovider = \"{SECOND}\"\nupstream_model = \"{UPSTREAM_MODEL}\"\n\
+         [provider.{SECOND}]\nbase_url = \"{{UPSTREAM}}\"\ndialects = [\"anthropic\"]\nkey = \"keychain:k-rs\"\n"
     )
 }
 
@@ -344,8 +344,8 @@ const SECOND_OAI: &str = "p-rs-o";
 
 fn second_openai_provider() -> String {
     format!(
-        "[[model.provider]]\nname = \"{SECOND_OAI}\"\nbase_url = \"{{UPSTREAM}}\"\ndialects = [\"openai\"]\n\
-         upstream_model = \"{MODEL}\"\nkey = \"keychain:k-rs\"\n"
+        "[[model.route]]\nprovider = \"{SECOND_OAI}\"\nupstream_model = \"{MODEL}\"\n\
+         [provider.{SECOND_OAI}]\nbase_url = \"{{UPSTREAM}}\"\ndialects = [\"openai\"]\nkey = \"keychain:k-rs\"\n"
     )
 }
 

@@ -131,13 +131,9 @@ id = "live-mock-code"
   verified_on = 2026-11-18
   source = "scripts/premises/live-opencode.sh: mock upstream"
 
-  [[model.provider]]
-  name = "mock"
-  base_url = "$MOCK_URL"
-  dialects = ["anthropic"]
+  [[model.route]]
+  provider = "mock"
   upstream_model = "live-mock-code"
-  key = "env:ZYGO_LIVE_MOCK_KEY"
-  enabled = true
 
 T
   sed '/^\[role\.code\]$/{n;s/"live-mock"/"live-mock-code"/;}' "$1" >"$1.new"

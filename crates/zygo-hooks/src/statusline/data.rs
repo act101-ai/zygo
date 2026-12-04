@@ -1195,7 +1195,7 @@ mod tests {
         let p = paths(t.path());
         // The row is on the dialect of the picked client's passthrough login, written in its config form.
         let d = serde_json::to_string(&dialect()).expect("the dialect serializes");
-        let row = format!("[[model]]\nid = \"mine\"\n[model.facts]\ncontext_window = 500000\n[[model.provider]]\nname = \"p\"\nbase_url = \"https://example.invalid\"\ndialects = [{d}]\nupstream_model = \"claude-mine-1\"\n");
+        let row = format!("[[model]]\nid = \"mine\"\n[model.facts]\ncontext_window = 500000\n[[model.route]]\nprovider = \"p\"\nupstream_model = \"claude-mine-1\"\n[provider.p]\nbase_url = \"https://example.invalid\"\ndialects = [{d}]\n");
         std::fs::write(&p.config_file, row).expect("written");
         let cat = catalog_loader(&p)();
         let r = passthrough_row(&cat, dialect(), "claude-mine-1").expect("the alias row");
@@ -1215,7 +1215,7 @@ mod tests {
         let t = tempfile::tempdir().expect("a temp dir");
         let p = paths(t.path());
         let d = serde_json::to_string(&dialect()).expect("the dialect serializes");
-        let row = format!("[[model]]\nid = \"mine\"\n[model.facts]\ncontext_window = 500000\n[[model.provider]]\nname = \"p\"\nbase_url = \"https://example.invalid\"\ndialects = [{d}]\nupstream_model = \"claude-mine-1\"\n");
+        let row = format!("[[model]]\nid = \"mine\"\n[model.facts]\ncontext_window = 500000\n[[model.route]]\nprovider = \"p\"\nupstream_model = \"claude-mine-1\"\n[provider.p]\nbase_url = \"https://example.invalid\"\ndialects = [{d}]\n");
         std::fs::write(&p.config_file, row).expect("written");
         let until = Instant::now() + Duration::from_secs(3600);
         let cat = switch_loader(&p, until)().expect("the load is in by the deadline");

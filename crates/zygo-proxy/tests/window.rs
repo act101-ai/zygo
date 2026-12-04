@@ -200,7 +200,7 @@ fn model(id: &str, soft: Option<u64>, cw: u64, url: &str, openai: bool) -> Strin
     let facts = if cw > 0 { format!("[model.facts]\ncontext_window = {cw}\nmax_output_tokens = 128000\n\n") } else { String::new() };
     let (dialects, key) = if openai { ("[\"openai\"]", "key = \"keychain:k-oai\"\n") } else { ("[\"anthropic\"]", "") };
     format!(
-        "[[model]]\nid = \"{id}\"\n{soft}\n{facts}[[model.provider]]\nname = \"p-{id}\"\nbase_url = \"{url}\"\ndialects = {dialects}\nupstream_model = \"{id}\"\n{key}\n"
+        "[[model]]\nid = \"{id}\"\n{soft}\n{facts}[[model.route]]\nprovider = \"p-{id}\"\nupstream_model = \"{id}\"\n[provider.\"p-{id}\"]\nbase_url = \"{url}\"\ndialects = {dialects}\n{key}\n"
     )
 }
 

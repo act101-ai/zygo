@@ -108,7 +108,7 @@ fn run(p: &Paths, a: &[&str], env: Option<&str>) -> anyhow::Result<String> {
     usage::run(&ctx(p, false), &v(a), env)
 }
 /// The O§6.3 test row: input 4, cache_read 0.4, cache_write_5m 5, cache_write 8 USD per Mtok.
-const PRICED: &str = "[model.provider.price_usd_per_mtok]\ninput = 4.0\ncache_read = 0.4\ncache_write = 8.0\ncache_write_5m = 5.0";
+const PRICED: &str = "[model.route.price_usd_per_mtok]\ninput = 4.0\ncache_read = 0.4\ncache_write = 8.0\ncache_write_5m = 5.0";
 fn creq(s: &str, ts: i64, model: &str, provider: &str, cr: u64, cw: u64, compaction: bool) -> RequestRow {
     RequestRow {
         ts,
@@ -296,7 +296,7 @@ fn savings_usage_rates_follow_catalog_provider_and_tier() {
     let p = paths(d.path());
     let p2 = |k: f64| {
         format!(
-            "[model.provider.price_usd_per_mtok]\ninput = {:?}\ncache_read = {:?}\ncache_write = {:?}\ncache_write_5m = {:?}",
+            "[model.route.price_usd_per_mtok]\ninput = {:?}\ncache_read = {:?}\ncache_write = {:?}\ncache_write_5m = {:?}",
             400.0 * k,
             40.0 * k,
             800.0 * k,
@@ -369,7 +369,7 @@ fn savings_usage_rate_tier_boundary_and_no_5m_rate() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
     let long = format!("{PRICED}\nlong_context = {{ above = 5000, input = 40.0, output = 0.0, cache_read = 4.0, cache_write = 80.0 }}");
-    let no5m = "[model.provider.price_usd_per_mtok]\ninput = 4.0\noutput = 0.0\ncache_read = 0.4\ncache_write = 8.0";
+    let no5m = "[model.route.price_usd_per_mtok]\ninput = 4.0\noutput = 0.0\ncache_read = 0.4\ncache_write = 8.0";
     std::fs::write(&p.config_file, cfg(&[("p1", &long), ("p3", no5m)])).unwrap();
     let s = Store::open(&p.usage_db).unwrap();
     for (sess, prov, c) in [("F", "p1", 2_450), ("G", "p3", 1_000)] {
@@ -811,11 +811,15 @@ fn doctor_probe_skips_relative_path_entries() {
     assert!(absolute_entries(Some(&std::env::join_paths(["bin", "."]).unwrap())).is_none());
 }
 
-/// A config with one model and one `[[model.provider]]` per `(name, extra line)`.
+/// A config with one model and one `[[model.route]]` and `[provider.<name>]` per `(name, extra)`; `extra` is a route
+/// table (`[model.route.…]`) or lines of the provider entry.
 fn cfg(providers: &[(&str, &str)]) -> String {
     let mut t = String::from("[[model]]\nid = \"m1\"\n[model.facts]\nreasoning = \"always\"\neffort_levels = [\"low\", \"high\"]\ncontext_window = 200000\nmax_output_tokens = 64000\n");
     for (n, extra) in providers {
-        t += &format!("[[model.provider]]\nname = \"{n}\"\nbase_url = \"https://p.example.invalid\"\nupstream_model = \"u\"\ndialects = [\"anthropic\"]\n{extra}\n");
+        let (route, entry) = if extra.starts_with('[') { (*extra, "") } else { ("", *extra) };
+        t += &format!(
+            "[[model.route]]\nprovider = \"{n}\"\nupstream_model = \"u\"\n{route}\n[provider.{n}]\nbase_url = \"https://p.example.invalid\"\ndialects = [\"anthropic\"]\n{entry}\n"
+        );
     }
     t
 }

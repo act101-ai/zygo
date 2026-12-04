@@ -79,11 +79,12 @@ fn names(e: &Env) -> Vec<String> {
 const PROVIDER_CONFIG: &str = r#"
 [[model]]
 id = "test-env"
-[[model.provider]]
-name = "p-env"
+[[model.route]]
+provider = "p-env"
+upstream_model = "up-env"
+[provider.p-env]
 base_url = "https://example.invalid"
 dialects = ["anthropic"]
-upstream_model = "up-env"
 key = "env:MYPROVIDER_KEY"
 "#;
 
@@ -917,7 +918,7 @@ fn act_lite_store_values_are_redacted_by_the_session_proxy() {
     let fx = fx();
     let (port, got) = mock_upstream();
     fx.config(&format!(
-        "[[model]]\nid = \"test-up\"\n[[model.provider]]\nname = \"mock\"\nbase_url = \"http://127.0.0.1:{port}\"\ndialects = [\"anthropic\"]\nupstream_model = \"test-up\"\n"
+        "[[model]]\nid = \"test-up\"\n[[model.route]]\nprovider = \"mock\"\nupstream_model = \"test-up\"\n[provider.mock]\nbase_url = \"http://127.0.0.1:{port}\"\ndialects = [\"anthropic\"]\n"
     ));
     store_value(&fx);
     let (code, err) = run(&stub(), opts(&fx, "request", &[]));

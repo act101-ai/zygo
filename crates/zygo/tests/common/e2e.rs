@@ -675,8 +675,8 @@ pub const SID: &str = "01JAAAAAAAAAAAAAAAAAAAAAAA";
 /// step 5). Every `up` of a test that uses it passes `ZYGO_TEST_KEY=k` (E2 E-3).
 pub fn provider_config(port: u16) -> String {
     format!(
-        "[[model]]\nid = \"test-e2\"\n[[model.provider]]\nname = \"p-e2\"\nbase_url = \"http://127.0.0.1:{port}\"\n\
-         dialects = [\"anthropic\"]\nupstream_model = \"up-e2\"\nkey = \"env:ZYGO_TEST_KEY\"\n\
+        "[[model]]\nid = \"test-e2\"\n[[model.route]]\nprovider = \"p-e2\"\nupstream_model = \"up-e2\"\n\
+         [provider.p-e2]\nbase_url = \"http://127.0.0.1:{port}\"\ndialects = [\"anthropic\"]\nkey = \"env:ZYGO_TEST_KEY\"\n\
          [role.lead]\nmodel = \"test-e2\"\ndescription = \"d\"\nprompt = \"p\"\n"
     )
 }

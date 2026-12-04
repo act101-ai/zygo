@@ -207,7 +207,8 @@ fn dialect_name(d: Dialect) -> &'static str {
 impl Harness {
     /// A proxy on a `ManualClock` with one session of `agent` and one mock upstream of dialect `upstream`; the config
     /// is the role `code` → `MODEL` served by `PROVIDER` with the key `keychain:k-rs`, then `extra_toml`, in which
-    /// `{UPSTREAM}` is the mock's base URL (a second `[[model.provider]]` of `MODEL` on the same mock).
+    /// `{UPSTREAM}` is the mock's base URL (a second `[[model.route]]` of `MODEL` and its `[provider.<name>]` on the
+    /// same mock).
     pub fn start(upstream: Dialect, agent: Agent, extra_toml: &str) -> Harness {
         Harness::start_with_profile(upstream, agent, extra_toml, None)
     }
@@ -234,8 +235,8 @@ impl Harness {
             "[role.code]\nmodel = \"{MODEL}\"\n\n[[model]]\nid = \"{MODEL}\"\n[model.facts]\nreasoning = \"always\"\n\
              effort_levels = [\"low\", \"medium\", \"high\"]\nmax_output_tokens = {MAX_OUTPUT}\ncontext_window = 200000\n\
              sampling = true\nvision = true\nstructured_output = \"native\"\nforced_tool_choice = true\n\n\
-             [[model.provider]]\nname = \"{PROVIDER}\"\nbase_url = \"http://127.0.0.1:{}\"\ndialects = [{}]\n\
-             upstream_model = \"{UPSTREAM_MODEL}\"\nkey = \"keychain:k-rs\"\n\n{}",
+             [[model.route]]\nprovider = \"{PROVIDER}\"\nupstream_model = \"{UPSTREAM_MODEL}\"\n\
+             [provider.{PROVIDER}]\nbase_url = \"http://127.0.0.1:{}\"\ndialects = [{}]\nkey = \"keychain:k-rs\"\n\n{}",
             up.addr.port(),
             dialects.iter().map(|d| format!("\"{}\"", dialect_name(*d))).collect::<Vec<_>>().join(", "),
             extra_toml.replace("{UPSTREAM}", &format!("http://127.0.0.1:{}", up.addr.port())),

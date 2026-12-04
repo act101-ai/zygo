@@ -66,29 +66,32 @@ soft_context_window = 150000
 [model.facts]
 context_window = 200000
 max_output_tokens = 8192
-[[model.provider]]
-name = "p-code"
+[[model.route]]
+provider = "p-code"
+upstream_model = "up-code"
+[provider.p-code]
 base_url = "{URL}"
 dialects = ["anthropic"]
-upstream_model = "up-code"
 
 [[model]]
 id = "test-alt"
-[[model.provider]]
-name = "p-alt"
+[[model.route]]
+provider = "p-alt"
+upstream_model = "up-alt"
+[provider.p-alt]
 base_url = "{URL}"
 dialects = ["anthropic"]
-upstream_model = "up-alt"
 
 [[model]]
 id = "test-hidden"
-[[model.provider]]
-name = "p-sentinel-name"
+[[model.route]]
+provider = "p-sentinel-name"
+upstream_model = "up-sentinel-model"
+price_usd_per_mtok = { input = 1234.5, output = 1234.5, cache_read = 1234.5, cache_write = 1234.5 }
+[provider.p-sentinel-name]
 base_url = "{URL}/sentinel-path"
 dialects = ["openai"]
-upstream_model = "up-sentinel-model"
 key = "env:ZYGO_SENTINEL_KEY_NAME"
-price_usd_per_mtok = { input = 1234.5, output = 1234.5, cache_read = 1234.5, cache_write = 1234.5 }
 flags = { zdr = true, flag_sentinel = "flag-sentinel-value" }
 forward_headers = ["x-sentinel-header"]
 
@@ -1194,7 +1197,7 @@ fn reload_new_sessions_see_new_catalog() {
     let s = setup(true, false, false);
     let url = s.up.url();
     rewrite(&s, |t| {
-        t + &format!("\n[[model]]\nid = \"test-new\"\n[[model.provider]]\nname = \"p-new\"\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\nupstream_model = \"up-new\"\n")
+        t + &format!("\n[[model]]\nid = \"test-new\"\n[[model.route]]\nprovider = \"p-new\"\nupstream_model = \"up-new\"\n[provider.p-new]\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\n")
     });
     s.h.reload().unwrap();
     assert!(grant(&s, &s.alice).config.models.contains(&"test-new".to_string()));
@@ -1489,14 +1492,15 @@ fn team_prices() -> Prices {
     Prices { input: 7.25, output: 11.5, cache_read: 3.75, cache_write: 13.5, ..Default::default() }
 }
 /// `BASE` with the configured rates on `test-code` (a model the built-in catalog does not have) and on a
-/// `claude-haiku-5-5` row that replaces the built-in one.
+/// `claude-haiku-5-5` row that replaces the built-in one: its route is to `anthropic` (routes merge by model and
+/// provider), and the `anthropic` entry replaces the built-in one with the fake upstream.
 fn team_priced(t: String) -> String {
     let price = "price_usd_per_mtok = { input = 7.25, output = 11.5, cache_read = 3.75, cache_write = 13.5 }\n";
     let url = t.split("base_url = \"").nth(1).unwrap().split('"').next().unwrap().to_string();
     let code = "upstream_model = \"up-code\"\n";
     assert!(t.contains(code));
     let t = t.replace(code, &format!("{code}{price}"));
-    format!("{t}\n[[model]]\nid = \"claude-haiku-5-5\"\n[model.facts]\ncontext_window = 1000000\nmax_output_tokens = 128000\n[[model.provider]]\nname = \"p-haiku\"\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\nupstream_model = \"up-haiku\"\n{price}")
+    format!("{t}\n[[model]]\nid = \"claude-haiku-5-5\"\n[model.facts]\ncontext_window = 1000000\nmax_output_tokens = 128000\n[[model.route]]\nprovider = \"anthropic\"\nupstream_model = \"up-haiku\"\n{price}[provider.anthropic]\nbase_url = \"{url}\"\ndialects = [\"anthropic\"]\n")
 }
 /// The first price of the row `id` in the built-in catalog of this binary.
 fn list_prices(id: &str) -> Option<Prices> {

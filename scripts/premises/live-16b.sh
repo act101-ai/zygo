@@ -41,13 +41,15 @@ id = "live-small"
   verified_on = $(date +%Y-%m-%d)
   source = "owner-chosen model, live check 16b"
 
-  [[model.provider]]
-  name = "openai"
-  base_url = "${LIVE_SMALL_BASE_URL:-https://api.openai.com}"
-  dialects = ["openai"]
+  [[model.route]]
+  provider = "openai"
   upstream_model = "$LIVE_SMALL_MODEL"
-  key = "env:OPENAI_API_KEY"
-  enabled = true
+
+[provider.openai]
+kind = "api-key"
+base_url = "${LIVE_SMALL_BASE_URL:-https://api.openai.com}"
+dialects = ["openai"]
+key = "env:OPENAI_API_KEY"
 
 [features]
 results = false

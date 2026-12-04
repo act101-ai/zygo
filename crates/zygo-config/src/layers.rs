@@ -365,6 +365,7 @@ fn merge_elem(dst: &mut Vec<Value>, mut e: Table, i: usize, layer: Layer, path: 
     // A model's routes merge by (model, provider) (A§5.2): a route of a lower layer that this layer does not name stays,
     // with its own source.
     let mut kept_routes = Vec::new();
+    let mut merged_routes = None;
     if path == ["model"] {
         let rp = [ep.as_slice(), &["route".to_string()]].concat();
         let mut routes: Vec<Value> = match old.get("route") {
@@ -402,15 +403,19 @@ fn merge_elem(dst: &mut Vec<Value>, mut e: Table, i: usize, layer: Layer, path: 
                 }
             }
             if !routes.is_empty() {
-                e.insert("route".into(), Value::Array(routes));
+                merged_routes = Some(routes);
             }
         }
     }
+    // Recorded before the lower routes join it: this layer sets only what it names.
     rec.record(&ep, layer, &Value::Table(e.clone()));
     for f in kept_team {
         rec.sources.insert(join(&[ep.as_slice(), &[f.to_string()]].concat()), Layer::Team);
     }
     rec.sources.extend(kept_routes);
+    if let Some(routes) = merged_routes {
+        e.insert("route".into(), Value::Array(routes));
+    }
     dst[at] = Value::Table(e);
 }
 

@@ -37,13 +37,9 @@ soft_context_window = 40000
   verified_on = 2026-11-18
   source = "https://platform.claude.com/docs/en/models/haiku-5-5/overview"
 
-  [[model.provider]]
-  name = "anthropic"
-  base_url = "https://api.anthropic.com"
-  dialects = ["anthropic"]
+  [[model.route]]
+  provider = "anthropic"
   upstream_model = "claude-haiku-5-5"
-  key = "env:ANTHROPIC_API_KEY"
-  enabled = true
 
 T
   for r in lead design plan triage review code read; do

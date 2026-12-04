@@ -127,11 +127,12 @@ fn read_all(dir: &std::path::Path) -> Vec<Vec<u8>> {
 const BASE: &str = r#"
 [[model]]
 id = "test-same"
-[[model.provider]]
-name = "p"
+[[model.route]]
+provider = "p"
+upstream_model = "test-same"
+[provider.p]
 base_url = "{URL}"
 dialects = ["anthropic"]
-upstream_model = "test-same"
 
 [[model]]
 id = "test-none"

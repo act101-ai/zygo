@@ -28,8 +28,8 @@ const SET: [&str; 11] = [
 /// A branch work source and a catalog provider whose key variable (`MYPROVIDER_KEY`) is named by no denylist prefix.
 const CATALOG_CONFIG: &str = concat!(
     "[work]\nsources = [\"branch\"]\n",
-    "[[model]]\nid = \"test-env\"\n[[model.provider]]\nname = \"p-env\"\nbase_url = \"https://example.invalid\"\n",
-    "dialects = [\"anthropic\"]\nupstream_model = \"up-env\"\nkey = \"env:MYPROVIDER_KEY\"\n"
+    "[[model]]\nid = \"test-env\"\n[[model.route]]\nprovider = \"p-env\"\nupstream_model = \"up-env\"\n",
+    "[provider.p-env]\nbase_url = \"https://example.invalid\"\ndialects = [\"anthropic\"]\nkey = \"env:MYPROVIDER_KEY\"\n"
 );
 
 fn assert_no_denied(env: &BTreeMap<String, String>, set: &[&str]) {

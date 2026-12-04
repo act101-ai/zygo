@@ -1142,10 +1142,10 @@ fn keys() -> TestKeys {
     TestKeys(["k-oai"].iter().map(|n| (n.to_string(), Secret::new(format!("test-key-{n}-{}", ulid())))).collect())
 }
 
-/// One `[[model.provider]]` block; an `openai*` provider has `key = "keychain:k-oai"`.
+/// One `[[model.route]]` and its `[provider.<name>]` entry; an `openai*` provider has `key = "keychain:k-oai"`.
 fn prov(name: &str, url: &str, dialects: &str, upstream: &str) -> String {
     let key = if dialects.contains("openai") { "key = \"keychain:k-oai\"\n" } else { "" };
-    format!("[[model.provider]]\nname = \"{name}\"\nbase_url = \"{url}\"\ndialects = {dialects}\nupstream_model = \"{upstream}\"\n{key}\n")
+    format!("[[model.route]]\nprovider = \"{name}\"\nupstream_model = \"{upstream}\"\n[provider.{name}]\nbase_url = \"{url}\"\ndialects = {dialects}\n{key}\n")
 }
 
 fn model(id: &str, provs: &[String]) -> String {
@@ -1156,7 +1156,7 @@ fn config(u: &str) -> String {
     let (o, c, a) = ("[\"openai\"]", "[\"openai-chat\"]", "[\"anthropic\"]");
     let mut t = String::from("[role.code]\nmodel = \"test-oai\"\n\n");
     t += &model("test-oai", &[prov("p-oai", &format!("{u}/oai"), o, "up-oai")]);
-    t += &model("test-oai2", &[prov("p-oai", &format!("{u}/oai2"), o, "up-oai2")]);
+    t += &model("test-oai2", &[prov("p-oai2", &format!("{u}/oai2"), o, "up-oai2")]);
     t += &model("test-fb", &[prov("p-r1", &format!("{u}/r1"), o, "up-r"), prov("p-r2", &format!("{u}/r2"), o, "up-r")]);
     t += &model("test-mix", &[prov("p-resp", &format!("{u}/resp"), o, "up-mix"), prov("p-chat", &format!("{u}/chat"), c, "up-mix-chat")]);
     t += &model("test-both", &[prov("p-both", &format!("{u}/both"), "[\"openai\",\"openai-chat\"]", "up-both")]);

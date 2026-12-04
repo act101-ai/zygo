@@ -180,13 +180,15 @@ id = "live-mock"
   verified_on = 2026-11-18
   source = "scripts/premises/live.sh: mock upstream"
 
-  [[model.provider]]
-  name = "mock"
-  base_url = "$MOCK_URL"
-  dialects = ["anthropic"]
+  [[model.route]]
+  provider = "mock"
   upstream_model = "live-mock"
-  key = "env:ZYGO_LIVE_MOCK_KEY"
-  enabled = true
+
+[provider.mock]
+kind = "api-key"
+base_url = "$MOCK_URL"
+dialects = ["anthropic"]
+key = "env:ZYGO_LIVE_MOCK_KEY"
 
 T
   for r in lead design plan triage review code read; do
