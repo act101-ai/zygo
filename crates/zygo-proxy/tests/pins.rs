@@ -240,3 +240,87 @@ fn pinned_candidate_without_key_is_not_replaced() {
         assert_eq!(post(&t.h, &g, model), (503, "zygo_provider_key_missing".to_string()), "{model}");
     }
 }
+
+/// A local upstream that answers each of `n` requests with one whole Anthropic message (200).
+fn upstream(n: usize) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let t = std::thread::spawn(move || {
+        for _ in 0..n {
+            let (mut c, _) = l.accept().unwrap();
+            c.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            let mut buf = Vec::new();
+            let mut b = [0u8; 4096];
+            let end = loop {
+                if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break i + 4;
+                }
+                let k = c.read(&mut b).unwrap();
+                assert!(k > 0, "the request ended early");
+                buf.extend_from_slice(&b[..k]);
+            };
+            let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+            let len: usize = head.lines().find_map(|l| l.strip_prefix("content-length:")).map_or(0, |v| v.trim().parse().unwrap());
+            while buf.len() < end + len {
+                let k = c.read(&mut b).unwrap();
+                assert!(k > 0, "the body ended early");
+                buf.extend_from_slice(&b[..k]);
+            }
+            let body = json!({"id": "msg_1", "type": "message", "role": "assistant", "model": "up-m-b", "content": [{"type": "text", "text": "hi"}],
+                "stop_reason": "end_turn", "stop_sequence": null, "usage": {"input_tokens": 1, "output_tokens": 1}})
+            .to_string();
+            let _ =
+                write!(c, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    (base, t)
+}
+
+/// A non-streamed request for `model`: the HTTP status.
+fn post_whole(h: &ProxyHandle, g: &SessionGrant, model: &str) -> u16 {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let body = json!({"model": model, "max_tokens": 16, "messages": [{"role": "user", "content": "hello"}]});
+    rt.block_on(async {
+        let r = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(h.url().join("anthropic/v1/messages").unwrap())
+            .header("x-api-key", g.token.as_str())
+            .header("x-zygo-session", g.session.as_str())
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = r.status().as_u16();
+        let _ = r.bytes().await.unwrap();
+        status
+    })
+}
+
+#[test] // A§5.3, §10.4: pinned traffic neither writes nor removes the cache pin of the unpinned list
+fn a_pinned_request_leaves_the_cache_pin_alone() {
+    let (base, up) = upstream(1);
+    // `a` and `c` on a closed port; `b` on the local upstream.
+    let text = text().replace("http://127.0.0.1:9/b", &format!("{base}/b"));
+    let d = TempDir::new().unwrap();
+    std::fs::write(d.path().join("config.toml"), text).unwrap();
+    let cfg = load_with_builtin(&LoadContext { paths: paths(d.path()), repo: None, team: None }, toml::Table::new()).unwrap();
+    let k = ["a", "b", "c"].iter().map(|n| (format!("k-{n}"), Secret::new(format!("test-key-{n}-{}", ulid())))).collect();
+    let o = StartOpts { clock: ManualClock::new(), keys: Arc::new(TestKeys(k)), ..Default::default() };
+    let h = Proxy::start_local_with(Arc::new(cfg), o).unwrap();
+    let g = grant(&h, None);
+    let s = h.session(&g.session).unwrap();
+    // A served pinned request: the unpinned list keeps its config order.
+    assert_eq!(post_whole(&h, &g, "m@b"), 200);
+    up.join().unwrap();
+    assert_eq!(s.pins.lock().unwrap().get("m"), None, "a pinned request wrote the cache pin");
+    assert_eq!(shape(&ok("m", &s)).3, ["a", "b", "c"]);
+    // A failed pinned request: the cache pin stays.
+    s.pins.lock().unwrap().insert("m".into(), "c".into());
+    assert_eq!(post_whole(&h, &g, "m@a"), 503);
+    assert_eq!(s.pins.lock().unwrap().get("m").map(String::as_str), Some("c"), "a pinned failure removed the cache pin");
+    assert_eq!(shape(&ok("m", &s)).3, ["c", "a", "b"]);
+}

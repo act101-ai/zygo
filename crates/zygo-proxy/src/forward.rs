@@ -566,17 +566,21 @@ async fn run(
     }
     let model = resolved.model.clone();
     let pins = || s.pins.lock().unwrap_or_else(|e| e.into_inner());
-    // A served attempt pins its provider once its response is accepted (below).
-    let pin = served.is_some();
+    // A§5.3: the cache pin orders the unpinned list only; a pinned request neither writes nor removes it.
+    let unpinned = resolved.pin.is_none();
+    // A served unpinned attempt pins its provider once its response is accepted (below).
+    let pin = served.is_some() && unpinned;
     let (resp, i, extra, nulls) = match (served, last) {
         (Some(x), _) => x,
         // All attempts failed (§10.4): the pin is removed; the last 5xx or 429 goes to the client.
         (None, Some(x)) => {
-            pins().remove(&model);
+            if unpinned {
+                pins().remove(&model);
+            }
             x
         }
         (None, None) => {
-            if attempted {
+            if attempted && unpinned {
                 pins().remove(&model);
             }
             return Err(refused.filter(|_| !attempted).unwrap_or_else(unavailable));
