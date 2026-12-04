@@ -178,11 +178,12 @@ fn unresolved_key_drops_candidate() {
     assert_eq!(h.upstream_bodies().len(), 1, "no dropped candidate reaches the upstream");
 }
 
-/// A kind with no credential for the request (`claude` with no login, `codex` with no impl yet) drops its candidate:
-/// no credential, for a reason other than a key. A pin to `claude` then gives `zygo_claude_no_login` (AP-7).
+/// A kind with no credential for the request (`claude` with no login) drops its candidate: no credential, for a reason
+/// other than a key. A pin to `claude` then gives `zygo_claude_no_login` (AP-7). The `codex` kind reads a login file;
+/// its tests (`codex_kind`) give it a temporary account directory.
 #[test]
 fn kind_without_impl_drops_candidate() {
-    for k in [Kind::Claude, Kind::Codex] {
+    for k in [Kind::Claude] {
         let r = credential(&provider(k, None), &keys(&key_value()));
         assert_eq!(r.err(), Some(Missing::NoLogin), "{k}");
         assert!(!kind::usable(&provider(k, None), &keys(&key_value()), agent()), "{k}");

@@ -349,8 +349,47 @@ fn builtin_anthropic_rows_have_the_5_minute_rate() {
         assert_eq!(p.cache_write_5m, Some(rate), "{id}");
         assert_eq!(p.cache_write_5m, Some(p.input * 1.25), "{id}");
     }
-    for id in ["gpt-6.2-astra", "gpt-6.2-sol"] {
+    for id in GPT {
         assert_eq!(builtin_prices(id).cache_write_5m, None, "{id}");
+    }
+}
+
+/// The GPT rows of the built-in catalog.
+const GPT: [&str; 10] = [
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
+    "gpt-6.1-sol",
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+];
+
+/// AP-13: the `openai` route of each GPT row added from PA3 has the standard rates of its model page (2026-12-04):
+/// input, output, cached input and the 30-minute cache write (1.25x the input rate); its `codex` route has no price.
+#[test]
+fn builtin_pa3_rows_have_their_page_prices() {
+    for (id, input, output, cache_read, cache_write) in [
+        ("gpt-6.1-terra", 1.0, 5.0, 0.05, 1.25),
+        ("gpt-6.1-sol", 2.0, 10.0, 0.10, 2.50),
+        ("gpt-6-astra", 10.0, 50.0, 1.0, 12.50),
+        ("gpt-6-sol", 2.0, 10.0, 0.20, 2.50),
+        ("gpt-6-luna", 0.10, 0.50, 0.01, 0.125),
+        ("gpt-5.6-sol", 5.0, 30.0, 0.50, 6.25),
+        ("gpt-5.6-terra", 2.0, 12.0, 0.20, 2.50),
+        ("gpt-5.6-luna", 0.20, 1.20, 0.02, 0.25),
+    ] {
+        assert_eq!(builtin_prices(id), flat(input, output, cache_read, cache_write), "{id}");
+        assert!((cache_write - input * 1.25_f64).abs() < 1e-9, "{id}");
+    }
+    let d = defaults();
+    for id in GPT {
+        let row = d.catalog.get(id).unwrap();
+        assert_eq!(row.provider[1].name, "codex", "{id}");
+        assert_eq!(row.provider[1].price_usd_per_mtok, None, "{id}");
     }
 }
 
