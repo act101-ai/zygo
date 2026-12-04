@@ -10,3 +10,8 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 ## Found
 
 - PH-6 (low): `crates/zygo-config/src/layers.rs:566` repository-file warning lists `[guards], [navigation], [limits], [work]` without `[plugin]`; four tests pin the text (`crates/zygo/tests/guard_hook.rs`, `crates/zygo/tests/mail_sync_no_content.rs`).
+- PH-4 (medium): `prune_at` (`crates/zygo-usage/src/store.rs:466`) does not prune `plugin_sessions`, `plugin_faults` or `plugin_sets`; `plugin_faults` has no timestamp and grows without limit.
+- PH-4 (medium): on an old database, the bounded opens create no tables, so `add_plugin_fault` and `insert_plugin_session` (`crates/zygo-usage/src/store.rs:511`, `:528`) fail before a full open; callers (PH-7, PH-14) must write after the full open or treat the error as non-fatal.
+- PH-4 (low): the serve sync route (`crates/zygo-proxy/src/routes.rs:191`) copies the server's `plugin_set` id to the client, whose `plugin_sets` has no rows for it; `query::plugin_sets` shows the id with no plugin list.
+- PH-4 (low): `prepare_insert_request` (`crates/zygo-usage/src/store.rs:26`) drops the set id with no message when the column is missing (file recreated by an older release).
+- PH-4 (low): the set id uses a hand-written SHA-256 (`crates/zygo-usage/src/schema.rs:302`) because the crate has no hash dependency.
