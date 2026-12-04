@@ -47,3 +47,7 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-12 (medium): `UsageFaults` opens the usage store without create (`Store::open_bounded`), so faults are not counted when `usage.db` is missing.
 - PH-12 (low): subagent prompts (`crates/zygo-launch/src/client/claude_code/mod.rs:453`) get core sentences only, no plugin sentences.
 - PH-12 (low): no total time limit for all plugin segments of one HUD render; `Session::open` compiles again if the precompiled file is missing.
+- PH-14 (medium): plugin metrics print under `<marketplace>:<name>:` (`crates/zygo/src/cmd/usage.rs:353`); when PH-24 moves `units` and `guard_events`, the `work_units:` block of `--modules` changes unless PH-24 maps a plugin metric to its module block.
+- PH-14 (medium): the guard interface has only `check(tool-call, level)` in the `PreToolUse` chain (`crates/zygo-work/src/guards.rs:146`); `claims` (SubagentStop), `repeat`, `dispositions` and `lead` cannot move through it as it is (PH-24).
+- PH-14 (medium): plugin guards build git with `zygo_config::repo_file::git_command_for` plus two settings (`crates/zygo-work/src/guards.rs:113`), not the hardened `zygo_plugins::sync::git_command` (PS-C1).
+- PH-14 (low): the engine starts on each `PreToolUse` in any session with plugins, even with no plugin guard (`crates/zygo-work/src/guards.rs:126`); empty notify/deny text records an event and an empty line (`:164`); the plugin toggle rule repeats `toggle_on` of `crates/zygo/src/cmd/hook.rs:154` and reads live config where PH-11 reads launch values (`:135`).
