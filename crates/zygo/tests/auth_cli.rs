@@ -663,7 +663,7 @@ fn auth_login_codex_status_makes_one_live_request() {
     assert_eq!((r.0, r.1.as_str(), r.2.as_str()), (0, want.as_str(), ""));
     let reqs = backend.requests();
     assert_eq!(reqs.len(), 1, "{reqs:?}");
-    assert!(reqs[0].head.starts_with("GET /models HTTP/1.1\r\n"), "{}", reqs[0].head);
+    assert!(reqs[0].head.starts_with("GET /models?client_version="), "{}", reqs[0].head);
     assert_eq!(reqs[0].header("authorization"), Some(format!("Bearer {at}")));
     assert_eq!(reqs[0].header("chatgpt-account-id").as_deref(), Some("acct-4"));
     assert!(token.requests().is_empty(), "a token outside the margin is not renewed");
@@ -676,6 +676,37 @@ fn auth_login_codex_status_makes_one_live_request() {
     assert_eq!((r3.0, r3.1.lines().last()), (1, Some("chat-work live: not sent (no login)")));
     assert_eq!(backend.requests().len(), 1);
     no_token(&[&at, &rt], &[&r, &r2, &r3]);
+}
+
+#[cfg(unix)]
+#[test] // A§5.7 `status` (codex), AP-17 live run: the backend answers `/models` 400 without `client_version`, 200 with
+        // the Codex version of the PA1 record
+fn auth_login_codex_status_sends_the_client_version_of_the_record() {
+    let rec: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/codex-login/result.json")).unwrap())
+            .unwrap();
+    let query = format!("client_version={}", rec["codex_version"].as_str().unwrap());
+    let want_line = format!("GET /models?{query} HTTP/1.1\r\n");
+    let h = Home::new();
+    let backend = fake_cli::FakeHttp::start_by(1, move |r| {
+        if r.head.starts_with(&want_line) {
+            (200, "{\"models\":[]}".into())
+        } else {
+            (400, "{\"detail\":\"client_version is required\"}".into())
+        }
+    });
+    let token = fake_cli::FakeHttp::start(vec![]);
+    let exp = fake_cli::now_s() + 3600;
+    let (at, rt) = (fake_cli::jwt(exp), fake_cli::random_part());
+    let def = h.home().join(".codex");
+    std::fs::create_dir_all(&def).unwrap();
+    std::fs::write(def.join("auth.json"), fake_cli::auth_json(&at, &rt, "acct-5")).unwrap();
+    let tu = format!("{}/oauth/token", token.base);
+    let r = h.run(&["chat", "status"], &[(BACKEND_VAR, &backend.base), (TOKEN_VAR, &tu)]);
+    let reqs = backend.requests();
+    assert_eq!(reqs.len(), 1, "{reqs:?}");
+    assert_eq!((r.0, r.1.lines().last()), (0, Some("chat live: ok (HTTP 200)")), "{}", reqs[0].head.lines().next().unwrap());
+    no_token(&[&at, &rt], &[&r]);
 }
 
 #[cfg(unix)]

@@ -135,6 +135,13 @@ pub struct FakeHttp {
 impl FakeHttp {
     /// Starts an endpoint that answers with each (status, JSON body) of `answers` in turn.
     pub fn start(answers: Vec<(u16, String)>) -> FakeHttp {
+        let n = answers.len();
+        let queue = Mutex::new(answers.into_iter());
+        FakeHttp::start_by(n, move |_| queue.lock().unwrap().next().expect("one answer for each request"))
+    }
+
+    /// Starts an endpoint that answers `n` requests, each with the (status, JSON body) that `answer` gives for it.
+    pub fn start_by(n: usize, answer: impl Fn(&Req) -> (u16, String) + Send + 'static) -> FakeHttp {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         l.set_nonblocking(true).unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
@@ -143,16 +150,14 @@ impl FakeHttp {
         let (keep, halt) = (reqs.clone(), stop.clone());
         let thread = std::thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(9);
-            let mut answers = answers.into_iter();
-            let mut next = answers.next();
-            while let Some((status, body)) = next.take() {
+            let mut left = n;
+            while left > 0 {
                 if halt.load(Ordering::SeqCst) || Instant::now() > deadline {
                     return;
                 }
                 let mut c = match l.accept() {
                     Ok((c, _)) => c,
                     Err(_) => {
-                        next = Some((status, body));
                         std::thread::sleep(Duration::from_millis(5));
                         continue;
                     }
@@ -160,13 +165,14 @@ impl FakeHttp {
                 c.set_nonblocking(false).unwrap();
                 c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let req = read_request(&mut c);
+                let (status, body) = answer(&req);
                 keep.lock().unwrap().push(req);
                 let _ = write!(
                     c,
                     "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
-                next = answers.next();
+                left -= 1;
             }
         });
         FakeHttp { base, reqs, stop, thread: Some(thread) }

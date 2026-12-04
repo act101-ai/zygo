@@ -29,9 +29,12 @@ use crate::Url;
 pub const BASE_URL: &str = "https://chatgpt.com/backend-api/codex";
 /// The path of a model request under `BASE_URL` (PA1 `path`).
 pub const PATH: &str = "/responses";
+/// The Codex version of the PA1 record (`fixtures/codex-login/result.json` `codex_version`): the `version` header and
+/// the `client_version` query of `GET <BASE_URL>/models` (the live run of AP-17: the backend answers 400 without it).
+pub const CLIENT_VERSION: &str = "0.173.0";
 /// The PA1 headers with a plain value in the record, as recorded (Codex 0.173.0).
 const PLAIN: &[(&str, &str)] = &[
-    ("version", "0.173.0"),
+    ("version", CLIENT_VERSION),
     ("x-openai-internal-codex-responses-lite", "true"),
     ("accept", "text/event-stream"),
     ("content-type", "application/json"),

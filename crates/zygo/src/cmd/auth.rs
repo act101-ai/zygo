@@ -741,8 +741,8 @@ fn codex_list(lx: &LoginCtx, acct: &str, out: &mut dyn Write, err: &mut dyn Writ
     Ok(dir)
 }
 
-/// The `list` line, then one refresh when the token is inside the margin (A§5.6 item 3), then one `GET <base>/models`
-/// with the account's token (the request Codex makes first, premise PA1 `paths_codex_called`).
+/// The `list` line, then one refresh when the token is inside the margin (A§5.6 item 3), then one
+/// `GET <base>/models?client_version=<CLIENT_VERSION>` with the account's token (the request Codex makes first, premise PA1 `paths_codex_called`).
 fn codex_status(lx: &LoginCtx, acct: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let p = lx.p;
     let dir = match codex_list(lx, acct, out, err) {
@@ -771,7 +771,9 @@ fn codex_status(lx: &LoginCtx, acct: &str, out: &mut dyn Write, err: &mut dyn Wr
             }
         }
     }
-    let Ok(url) = zygo_proxy::forward::upstream_url(&base, "/models", None) else {
+    // The backend answers 400 without `client_version` (the live run of AP-17).
+    let query = format!("client_version={}", codex::CLIENT_VERSION);
+    let Ok(url) = zygo_proxy::forward::upstream_url(&base, "/models", Some(&query)) else {
         let _ = writeln!(out, "{p} live: not sent (invalid base URL)");
         return 1;
     };
