@@ -63,3 +63,8 @@ Found during the run and not fixed now, one line each.
 - AP-12 (D2): a config file that repeats a built-in subscription entry unchanged (`[provider.claude] kind = "claude"`) is not refused by `serve_faults`: the merged `Config` holds no layer origin for `ProviderDef` and `Route` (`crates/zygo-config/src/check.rs`, `serve_faults`). The server still removes the entry.
 - AP-12 (for AP-16): `docs/passthrough.md:9` names `403 zygo_passthrough_local_only`, and `crates/zygo-proxy/tests/claude_kind.rs:1502` (`docs_readme_and_passthrough_md`) requires that string.
 - AP-16 (for AP-17): the live scripts pin the built-in roles with `[role.<name>] model = "<model>@claude"` in `ZYGO_CONFIG`; no live run has used this config yet.
+- AP-17 (high): `zygo auth codex status` answers "failed (HTTP 400)": the backend needs the `client_version` query on `GET /backend-api/codex/models` (`crates/zygo/src/cmd/auth.rs`, near line 753). Live check: with `?client_version=0.173.0` the answer is 200.
+- AP-17: `codex::refresh` writes `last_refresh` from its `now` argument; with an injected clock the written time is later than the real time (`crates/zygo-proxy/src/kind/codex.rs`, `renew`).
+- AP-17 (AP-14 race): `~/.codex` holds an `auth.lock` file that the Codex program may lock; zygo locks `auth.json.lock`.
+- AP-17: the live refresh step is the ignored test `ap17_refresh_step` in `crates/zygo-proxy/tests/codex_premise.rs`, run only with `--ignored` and `ZYGO_AP17_CODEX_HOME`.
+- AP-17: `cargo test -p zygo-scan --test forbidden_content` took 20.9 s for the target.
