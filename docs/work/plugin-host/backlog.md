@@ -62,3 +62,7 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-16 (low): two CI script tests fail on the base too: `test_fixture_folder_changes_the_crates_that_read_it`, `test_literals_of_the_real_tree_name_no_test_folder_without_an_entry`.
 - PH-16 (low): tests over 10 s under load: `zygo-mcp work_verdict` 65 s, `zygo-launch claude_code` 127 s, `zygo-hooks hook_render_sites` 54 s.
 - PH-17 (low): with no `.wasm` in the fixture tree (D29), `--check` trusts the `<wasm>.pin` record for zygo plugins (`crates/zygo-plugins/src/builtin.rs`, `pinned_digest`); a `.wasm` that names another plugin file makes the pin stop with "digest changed by the fixture rewrite" (`rest_digest`).
+- PH-18 (high): the `zygo doctor` status line preview renders with no plugin, so a release build loses its line 1 segments (`crates/zygo/src/cmd/doctor.rs:378`); an upgrade changes the doctor output.
+- PH-16 (high): `crates/zygo-core/tests/module_table.rs:300` and `:390` fail on the branch: they expect `Module::COUNT == 10`, which is 9 since `compact_tool` moved. CI fails until fixed.
+- PH-18 (medium): in `test-hooks` builds the status line frame loads `zygo-hud` from `target/plugins` when no plugin gives the segments; the no-change set passes through this fallback. Review whether the set still proves the release path.
+- PH-18 (low): `the_line_1_segments_come_from_the_sessions_zygo_hud` (`crates/zygo-hooks/src/statusline/plugins.rs`) compiles the plugin twice, about 6.3 s.
