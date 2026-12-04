@@ -3,11 +3,12 @@
 //! `data` collects what one render shows (bounded stdin, cache v2, lease, workers, deadline); `render` is the pure
 //! render (H§6); `width` holds the width sources. `phase` reads the workspace phase of a member session (H§7.6). `mail` counts the unread mail of a member session (M§9a). The
 //! hook entry is in the `zygo` crate (`cmd/hook.rs`): it reads the real environment and calls `data::collect`, then
-//! `render::render`. `preview` renders fixed sample data for the preview of `zygo doctor` (SL§6.5).
+//! `render::render`. `plugins` is the HUD segment seam of the plugin host (PH§6.3). `preview` renders fixed sample data for the preview of `zygo doctor` (SL§6.5).
 
 pub mod data;
 pub mod mail;
 pub mod phase;
+pub mod plugins;
 pub mod preview;
 pub mod render;
 pub mod width;
@@ -19,6 +20,8 @@ use zygo_core::overrides::Overrides;
 use zygo_core::session_view::SessionView;
 use zygo_core::statusline::Settings;
 use zygo_usage::{Filter, Store};
+
+pub use plugins::{plugin_segments, PluginSegment, StatusPayload};
 
 /// The whole run of the hook (H-C2, §17).
 pub const BOUND: Duration = Duration::from_secs(3);
