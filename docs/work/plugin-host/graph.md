@@ -58,7 +58,7 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 | PH-4 | Attribution tables: `plugin_sets`, `plugin_faults`, the session record, column `plugin_set` on `requests`; `SCHEMA_VERSION` unchanged, old rows read (3 🥟; D27) | — | DONE | implementation | 4661c261; acceptance pass |
 | PH-5 | Marketplace support: the `zygo/` part, manifest, export, import and size checks, code items, snapshot without `zygo/`, rights and roots in the approval text (8 🥟) | PH-3 | DONE | judgment | 54b734c0; acceptance pass |
 | PH-6 | Config: `[plugin.<name>]` tables over the layers, profile key `plugins_exact` (3 🥟) | — | DONE | implementation | ba575583; acceptance pass |
-| PH-7 | Launch: selection (default set, profile, `plugins_exact`, toggles), refusal lines, offline missing-plugins line, precompile, the session's active set and its usage record (8 🥟) | PH-4, PH-5, PH-6 | TODO | judgment | — |
+| PH-7 | Launch: selection (default set, profile, `plugins_exact`, toggles), refusal lines, offline missing-plugins line, precompile, the session's active set and its usage record (8 🥟) | PH-4, PH-5, PH-6 | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-7; attempts=0 |
 | PH-8 | `zygo usage --plugins`: tokens, cost and time by plugin set, each plugin with and without (2 🥟) | PH-4 | DONE | implementation | 0376de56; acceptance pass |
 | PH-9 | MCP tool seam: plugin tools in `tools/list` and `tools/call`, instance pool, a fault is an error result that names the plugin (5 🥟) | PH-7 | TODO | judgment | — |
 | PH-10 | Verb, doctor check and config check seams: `zygo <verb>` runs a plugin verb, `zygo doctor` and `zygo config check` run plugin checks (5 🥟) | PH-7 | TODO | implementation | — |
