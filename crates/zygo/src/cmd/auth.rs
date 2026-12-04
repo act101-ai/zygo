@@ -8,9 +8,11 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use zygo_config::keys::{self, resolve_with, Secret, SecretStore};
-use zygo_config::{load, Dialect, KeyRef, LoadContext, ProviderDef, ProviderKind};
+use zygo_config::{load, takes_pool, Dialect, KeyRef, LoadContext, ProviderDef, ProviderKind};
+use zygo_core::client::ClientSpec;
 use zygo_core::exit::ExitCode;
-use zygo_core::paths::{valid_account_name, Paths};
+use zygo_core::paths::{valid_account_name, Paths, CLAUDE_KIND};
+use zygo_core::Agent;
 use zygo_proxy::kind::codex::{self, LoginState};
 
 #[derive(Parser)]
@@ -404,10 +406,19 @@ impl LoginCtx<'_> {
         self.var("HOME").or_else(|| self.var("USERPROFILE")).filter(|h| h.is_absolute())
     }
 
-    /// The directories that `rm` never removes, nor a directory that holds one: the home, `~/.codex`, Claude Code's
-    /// own directory `~/.claude`, and the directories that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name now.
+    /// The directories that `rm` never removes, nor a directory that holds one: the home, `~/.codex`, the own config
+    /// folder of the Claude login client (`~/.claude`), and the directories that `CLAUDE_CONFIG_DIR` and `CODEX_HOME`
+    /// name now.
     fn protected(&self) -> Vec<PathBuf> {
-        let mut v: Vec<PathBuf> = self.home().map(|h| vec![h.join(".codex"), h.join(".claude"), h]).unwrap_or_default();
+        let mut v: Vec<PathBuf> = self
+            .home()
+            .map(|h| {
+                let mut d = vec![h.join(".codex")];
+                d.extend(claude_client().map(|c| h.join(c.config_dir)));
+                d.push(h);
+                d
+            })
+            .unwrap_or_default();
         v.extend(self.var("CLAUDE_CONFIG_DIR"));
         v.extend(self.var("CODEX_HOME"));
         v
@@ -424,6 +435,12 @@ impl LoginCtx<'_> {
     fn kind_dir(&self, kind: &str) -> PathBuf {
         self.paths.data_dir.join("auth").join(kind)
     }
+}
+
+/// The client that a Claude login is made with: the first client of `Agent::ALL` that sends a Claude credential and
+/// has a config folder (`takes_pool`, A§5.8); its program runs `/login`, and its own config folder is protected.
+fn claude_client() -> Option<&'static ClientSpec> {
+    Agent::ALL.iter().map(|a| a.spec()).find(|s| takes_pool(s))
 }
 
 /// The message of an account name that `valid_account_name` refuses; it holds no user text.
@@ -586,11 +603,15 @@ fn claude_add(lx: &LoginCtx, name: Option<&str>, out: &mut dyn Write, err: &mut 
         Ok(n) => n,
         Err(c) => return c,
     };
-    let prog = match need_program(lx, "claude", err) {
+    let Some(client) = claude_client() else {
+        let _ = writeln!(err, "zygo auth: {}: no client makes a Claude login", lx.p);
+        return ExitCode::Usage as i32;
+    };
+    let prog = match need_program(lx, client.program, err) {
         Ok(p) => p,
         Err(c) => return c,
     };
-    let dir = match make_account_dir(lx, "claude", name) {
+    let dir = match make_account_dir(lx, CLAUDE_KIND, name) {
         Ok(d) => d,
         Err(m) => {
             let _ = writeln!(err, "zygo auth: {}: {m}", lx.p);
@@ -599,7 +620,7 @@ fn claude_add(lx: &LoginCtx, name: Option<&str>, out: &mut dyn Write, err: &mut 
     };
     let _ = writeln!(err, "zygo auth: {}: Claude Code starts with CLAUDE_CONFIG_DIR={}; run /login there, then exit", lx.p, dir.display());
     let hint = format!("zygo auth {} rm {name} removes it", lx.p);
-    let code = run_vendor("claude", &prog, &[], "CLAUDE_CONFIG_DIR", &dir, &hint, err);
+    let code = run_vendor(client.program, &prog, &[], "CLAUDE_CONFIG_DIR", &dir, &hint, err);
     if code == 0 {
         let _ = writeln!(out, "{} {name} {} {}", lx.p, dir.display(), claude_state(&dir));
     }
@@ -622,7 +643,7 @@ fn claude_list(lx: &LoginCtx, name: Option<&str>, out: &mut dyn Write, err: &mut
         let _ = writeln!(out, "{p} {n} {} {}", dir.display(), claude_state(&dir));
         return 0;
     }
-    let mut names: Vec<String> = std::fs::read_dir(lx.kind_dir("claude"))
+    let mut names: Vec<String> = std::fs::read_dir(lx.kind_dir(CLAUDE_KIND))
         .map(|rd| {
             rd.filter_map(Result::ok)
                 .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
@@ -648,7 +669,7 @@ fn claude_rm(lx: &LoginCtx, name: Option<&str>, out: &mut dyn Write, err: &mut d
         return ExitCode::Usage as i32;
     }
     match claude_name(lx, "rm", name, err) {
-        Ok(n) => rm_account(lx, "claude", n, out, err),
+        Ok(n) => rm_account(lx, CLAUDE_KIND, n, out, err),
         Err(c) => c,
     }
 }

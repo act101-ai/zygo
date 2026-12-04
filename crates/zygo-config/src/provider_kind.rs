@@ -30,7 +30,7 @@ impl ProviderKind {
     pub fn name(self) -> &'static str {
         match self {
             ProviderKind::ApiKey => "api-key",
-            ProviderKind::Claude => "claude",
+            ProviderKind::Claude => zygo_core::paths::CLAUDE_KIND,
             ProviderKind::Codex => "codex",
         }
     }

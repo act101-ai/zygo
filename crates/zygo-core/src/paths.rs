@@ -91,9 +91,13 @@ impl Paths {
     /// The directory of Claude account `name` (auth providers design A§5.5): `<data_dir>/auth/claude/<name>`, the
     /// `CLAUDE_CONFIG_DIR` that Claude Code launches with. The caller passes a name that [`valid_account_name`] accepts.
     pub fn claude_account_dir(&self, name: &str) -> PathBuf {
-        self.data_dir.join("auth").join("claude").join(name)
+        self.data_dir.join("auth").join(CLAUDE_KIND).join(name)
     }
 }
+
+/// The text of the provider kind `claude` (auth providers design A-D17): its config text, its `zygo auth` provider
+/// and its folder under `<data_dir>/auth/`. It is a provider kind, not a client name.
+pub const CLAUDE_KIND: &str = "claude";
 
 /// An account name (auth providers design A§5.5): 1 to 48 of `[A-Za-z0-9._-]`, the first not `.`, and not `default`
 /// (reserved). So a name is one path component: never `.`, `..`, a separator or an empty name.
