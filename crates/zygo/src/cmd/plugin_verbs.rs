@@ -85,9 +85,14 @@ pub fn open_with(paths: &Paths, session_dir: Option<&SessionDir>, merged: &dyn F
         print_lines(session.lines());
         return Some(Plugins { session, scratch: None });
     }
-    let m = merged()?;
-    let profile = zygo_config::profile::select(&m, None);
-    let sel = zygo_plugins::select::selection(&m, profile.as_ref());
+    let (m, sel) = match merged() {
+        Some(m) => {
+            let profile = zygo_config::profile::select(&m, None);
+            let sel = zygo_plugins::select::selection(&m, profile.as_ref());
+            (m, sel)
+        }
+        None => first_party_fallback(paths)?,
+    };
     // No selected plugin with a zygo part in the store: no store lock, no engine.
     let state = zygo_plugins::store::state(&paths.plugin_store);
     let any = state.plugins.iter().any(|p| {
@@ -112,6 +117,26 @@ pub fn open_with(paths: &Paths, session_dir: Option<&SessionDir>, merged: &dyn F
     let session = Session::open_with(&sd, paths, git_builder(), opts);
     print_lines(session.lines());
     Some(Plugins { session, scratch: Some(Scratch(scratch)) })
+}
+
+/// PH-21: the selection outside a session when the config does not load. The config's marketplaces and toggles are
+/// not known, so the built-in config stands for it, and the selection is the first-party default set in the store:
+/// each store copy of a plugin of `DEFAULT_SET` whose identity is first-party (`zygo_plugin_host::first_party`: the
+/// marketplace `act101` and the pre-approved digest), pre-approved by the binary. Today's core verbs of those plugins
+/// (`zygo mail ls`) then still run. `None` when the built-in config does not load.
+fn first_party_fallback(paths: &Paths) -> Option<(Merged, zygo_plugins::select::Selection)> {
+    let builtin = Paths { config_file: paths.config_file.with_file_name(".zygo-no-user-config"), ..paths.clone() };
+    let m = zygo_config::load(&LoadContext { paths: builtin, repo: None, team: None }).ok()?;
+    let mut sel = zygo_plugins::select::Selection { pre_approved: zygo_plugins::builtin::approved(), ..Default::default() };
+    for p in zygo_plugins::store::state(&paths.plugin_store).plugins {
+        let e = &p.entry;
+        let first = e.digest.as_deref().is_some_and(|d| zygo_plugin_host::first_party::is_first_party(&e.marketplace, &e.plugin, d));
+        if first && zygo_plugin_host::DEFAULT_SET.contains(&e.plugin.as_str()) {
+            sel.sources.insert(e.marketplace.clone(), p.source.clone());
+            sel.selected.insert(zygo_plugins::select::PluginId { marketplace: e.marketplace.clone(), plugin: e.plugin.clone() });
+        }
+    }
+    Some((m, sel))
 }
 
 fn print_lines(lines: &[String]) {
