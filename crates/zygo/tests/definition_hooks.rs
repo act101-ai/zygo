@@ -110,10 +110,20 @@ fn p1_hook_and_mcp_crates_link_only_the_scanned_crates() {
             }
         }
     }
-    let expect: BTreeSet<String> =
-        ["zygo-config", "zygo-core", "zygo-plugins", "zygo-proxy", "zygo-redact", "zygo-results", "zygo-usage", "zygo-work", "zygo-workspace"]
-            .map(String::from)
-            .into();
+    let expect: BTreeSet<String> = [
+        "zygo-config",
+        "zygo-core",
+        "zygo-plugin-host",
+        "zygo-plugins",
+        "zygo-proxy",
+        "zygo-redact",
+        "zygo-results",
+        "zygo-usage",
+        "zygo-work",
+        "zygo-workspace",
+    ]
+    .map(String::from)
+    .into();
     assert_eq!(seen, expect);
 }
 
@@ -641,6 +651,10 @@ mod unix {
     /// `<root>/<name>`: `view.json` of session `SID` for `agent`, main and effective role `lead`, profile `rust`,
     /// work units, results, compact tool and mail on, `repo_root` = `app`, style `verbose`. With `member`: the marker
     /// `{WS_ID, KEY, worker-1}` (AU58) and the state of `WS_ID` with `KEY` running in `app`.
+    /// The `[features]` keys that are on at the launch of each session of these tests (`USER_CONFIG` turns
+    /// `workspace_tool` on).
+    const TOGGLES: &[&str] = &["results", "work_units", "compact_tool", "mail", "workspace_tool"];
+
     fn session(fx: &Fx, name: &str, agent: Agent, member: bool) -> SessionDir {
         let sd = SessionDir::new(fx.h.root().join(name));
         sd.create().unwrap();
@@ -668,6 +682,9 @@ mod unix {
         }
         .save(&sd)
         .unwrap();
+        // PH-1: the launch selection of the default set (`plugins.json`), as a launch writes it: the workspace hook of a
+        // member and the tool `workspace_down` are of the plugin `zygo-workspace` (PH-23).
+        zygo_plugins::testing::default_set_session(Some(&sd), TOGGLES).unwrap();
         if member {
             let app = fx.app.clone();
             let kind = if agent == "opencode".parse::<Agent>().unwrap() {
@@ -1453,8 +1470,6 @@ mod unix {
             for (name, agent, member) in [("s", "claude-code", false), ("m", "claude-code", true), ("o", "opencode", true)] {
                 let kind = if agent == "opencode" { "opencode".parse::<Agent>().unwrap() } else { "claude-code".parse::<Agent>().unwrap() };
                 let sd = session(fx, name, kind, member);
-                // PH-16: the launch selection of the default set (`plugins.json`), which holds the plugin `zygo-compact`.
-                zygo_plugins::testing::default_set_session(Some(&sd), &["results", "work_units", "compact_tool", "mail"]).unwrap();
                 let stored = zygo_results::Store::put(&sd.results(), "Bash", None, RESULT.as_bytes()).unwrap();
                 let args = ["mcp", "--agent", agent];
                 let list = format!("{INIT}{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}}\n");
