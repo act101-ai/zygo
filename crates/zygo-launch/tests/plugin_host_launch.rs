@@ -265,6 +265,30 @@ fn an_offline_launch_with_no_store_copy_runs_the_core_and_names_the_missing_plug
     assert_eq!(names(&active(&r)), Vec::<String>::new());
 }
 
+/// PH§11 items 6 and 7, PH§6.9, D8: the built-in data, an empty store and no network: the core runs, one line names
+/// each `default_on` plugin of the built-in marketplace.
+#[test]
+fn an_offline_launch_with_the_builtin_data_and_an_empty_store_names_the_default_set() {
+    let rig = rig();
+    let mut defaults = toml::Table::try_from(zygo_config::builtin::defaults()).unwrap();
+    let markets = defaults.get_mut("marketplace").and_then(toml::Value::as_array_mut).expect("the built-in data has a marketplace");
+    let act101 = markets.iter_mut().find(|m| m["name"].as_str() == Some("act101")).expect("the built-in marketplace act101");
+    let mut on: Vec<String> = act101["default_on"].as_array().unwrap().iter().map(|n| format!("act101:{}", n.as_str().unwrap())).collect();
+    on.sort();
+    assert!(!on.is_empty(), "the built-in act101 marketplace has no default_on plugin");
+    // No network: the built-in marketplace points at a folder that does not exist (a user layer may not change a
+    // built-in source); its ref, commit and default_on stay those of the built-in data.
+    act101["source"] = toml::Value::String(rig.root.join("no-network").display().to_string());
+    // The default style plugin is not part of the default set (PS§6.6).
+    write(&rig.paths.config_file, "[plugins]\ndisable = [\"act101:structured-dialog\"]\n");
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.builtin = Some(defaults.clone()));
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(!r.cap.argv.is_empty(), "the agent did not start: {}", r.stderr);
+    assert_eq!(count(&r.stderr, &format!("plugins missing (offline): {}", on.join(", "))), 1, "{}", r.stderr);
+    assert_eq!(r.stderr.lines().filter(|l| l.starts_with("plugins missing")).count(), 1, "{}", r.stderr);
+    assert_eq!(names(&active(&r)), Vec::<String>::new());
+}
+
 #[test] // PH§6.2: each selected plugin is precompiled at launch
 fn each_selected_plugin_is_precompiled_at_launch() {
     let rig = rig();
