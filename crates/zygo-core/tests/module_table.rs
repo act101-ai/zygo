@@ -1,7 +1,7 @@
 //! The close of the feature migration (feature-modules-design FM§6.1, FM§13 items 32 and 33, FM-G1, FM-G2, FM-G5).
 //!
-//! `module_all_and_each_row_equal_the_table` compares `Module::ALL` and each declaration of the ten modules with the
-//! table of FM§6.1, which this file holds as a literal. A node that adds, moves or removes a declaration also changes
+//! `module_all_and_each_row_equal_the_table` compares `Module::ALL` and each declaration of the modules with the
+//! table of FM§6.1 (three since PH-24: the other rows moved into plugins), which this file holds as a literal. A node that adds, moves or removes a declaration also changes
 //! this literal, and runs this target.
 //!
 //! `no_module_toggle_is_read_by_a_field` reads the five sites of FM§6.1 item 2, the `view.mail` reads of
@@ -55,13 +55,14 @@ const KINDS: [Contribution; 8] = [
 /// The table of FM§6.1: each module id with its eight cells in the order of `KINDS`.
 /// PH-16: the row `compact_tool` moved into the plugin `zygo-compact`; its verb `compact-tool` is a verb of `base`.
 /// PH-23: the row `workspace_tool` moved into the plugin `zygo-workspace`; the cells of the row `workspace` are cells of
-/// `base`.
-const TABLE: [(&str, [&[&str]; 8]); 7] = [
+/// `base`. PH-22, PH-24: the rows `mail`, `work_units`, `plan` and `lead_edit` moved into plugins; the segments of
+/// `statusline` moved into the plugins of their segments.
+const TABLE: [(&str, [&[&str]; 8]); 3] = [
     (
         "base",
         [
             &[],
-            &["token", "session-start", "prompt", "pre-compact", "guard", "workspace"],
+            &["token", "session-start", "prompt", "pre-compact", "guard"],
             &[
                 "help",
                 "status",
@@ -69,101 +70,28 @@ const TABLE: [(&str, [&[&str]; 8]); 7] = [
                 "compact",
                 "redaction",
                 "guards",
+                "units",
                 "work",
                 "plugins",
                 "marketplace",
                 "profile",
                 "compact-tool",
                 "decision",
-                "down",
-                "ls",
-                "workspace",
+                "mail",
             ],
             &["redact", "attribution", "nav"],
             &["redaction", "attribution", "navigation"],
-            &["agents", "act-lite", "secret-store", "providers", "server", "plugins", "repo-policy", "tmux", "workspace-files", "mail-twin"],
-            &[
-                "catalog",
-                "server-token",
-                "roles",
-                "schema-rules",
-                "provider-flags",
-                "redaction",
-                "update-clients",
-                "output-style",
-                "limits-members",
-                "mail",
-                "loadouts",
-            ],
+            &["agents", "act-lite", "secret-store", "providers", "server", "plugins", "repo-policy"],
+            &["catalog", "server-token", "roles", "schema-rules", "provider-flags", "redaction", "update-clients", "output-style"],
             &[],
         ],
     ),
     ("results", [&["result_view", "result_search", "result_tree"], &["trim"], &["results"], &["store"], &["output"], &[], &[], &["trimmed"]]),
-    (
-        "work_units",
-        [
-            &["work_begin", "work_verdict"],
-            &["work"],
-            &["units"],
-            &["trailer"],
-            &["scope", "trailers", "claims", "repeat", "dispositions"],
-            &[],
-            &[],
-            &[],
-        ],
-    ),
-    ("mail", [&["mail_send", "mail_read", "mail_list"], &[], &["mail"], &[], &[], &[], &[], &["name", "mail"]]),
-    (
-        "statusline",
-        [
-            &[],
-            &["statusline"],
-            &["statusline"],
-            &[],
-            &[],
-            &["icons", "preview"],
-            &["statusline"],
-            &[
-                "phase",
-                "work",
-                "worktree",
-                "model",
-                "profile",
-                "ctx",
-                "bar",
-                "threshold",
-                "tokens",
-                "spend",
-                "cache",
-                "runtime",
-                "stale",
-                "marker",
-                "update",
-                "git",
-                "effort",
-                "mode",
-                "percent",
-            ],
-        ],
-    ),
-    (
-        "plan",
-        [
-            &["plan_status"],
-            &[],
-            &["plan"],
-            &[],
-            &[],
-            &[],
-            &[],
-            &["plan.program", "plan.bar", "plan.count", "plan.running", "plan.blocked", "plan.round", "plan.ready", "plan.report", "plan.age"],
-        ],
-    ),
-    ("lead_edit", [&[], &["role-guard"], &["lead-edit"], &[], &["lead"], &[], &["limits-lead-edit"], &[]]),
+    ("statusline", [&[], &["statusline"], &["statusline"], &[], &[], &["icons", "preview"], &["statusline"], &[]]),
 ];
 
-/// The modules with `Toggle::Always` (FM§6.1: `base` and the four new modules).
-const ALWAYS: [&str; 4] = ["base", "statusline", "plan", "lead_edit"];
+/// The modules with `Toggle::Always` (FM§6.1: `base` and `statusline`; `plan` and `lead_edit` moved into plugins).
+const ALWAYS: [&str; 2] = ["base", "statusline"];
 
 /// The five sites of FM§6.1 item 2: (file, function or the whole file outside `#[cfg(test)]`).
 const SITES: [(&str, Option<&str>); 5] = [
@@ -315,7 +243,7 @@ fn planted(src: &str) -> TokenStream {
 
 #[test] // FM§6.1 (the order, the table, the metrics note), FM§13 item 32, FM-G2
 fn module_all_and_each_row_equal_the_table() {
-    assert_eq!(Module::COUNT, 10);
+    assert_eq!(Module::COUNT, 3);
     let ids: Vec<&str> = Module::ALL.iter().map(|m| m.as_str()).collect();
     let table_ids: Vec<&str> = TABLE.iter().map(|(id, _)| *id).collect();
     assert_eq!(ids, table_ids, "the order of Module::ALL");
@@ -331,7 +259,10 @@ fn module_all_and_each_row_equal_the_table() {
 
     for (i, kind) in KINDS.into_iter().enumerate() {
         let all: Vec<&str> = TABLE.iter().flat_map(|(id, cells)| want(id, kind, cells[i])).collect();
-        assert_eq!(declared(kind), all, "declared({kind:?})");
+        // PH-16 to PH-24: `declared` also lists the declarations that moved into plugins (`PLUGIN_DECLS`); they have
+        // no module owner, and the table holds the module declarations only.
+        let own: Vec<&str> = declared(kind).into_iter().filter(|n| owner(kind, n).is_some()).collect();
+        assert_eq!(own, all, "declared({kind:?})");
     }
 
     for m in Module::ALL {
@@ -405,7 +336,7 @@ fn no_module_toggle_is_read_by_a_field() {
     assert!(!has_seq(&tokens(guards, &source(guards)), &["fn", "store_on"]), "guards.rs has no fn store_on");
     let start = "crates/zygo-hooks/src/session_start.rs";
     let with_overrides = fn_body(&tokens(start, &source(start)), "with_overrides").expect("fn with_overrides");
-    assert!(has_seq(&with_overrides, &["Module", ":", ":", "ALL"]), "with_overrides loops over Module::ALL");
+    assert!(has_seq(&with_overrides, &["toggle_keys"]), "with_overrides loops over the toggle keys");
     assert!(has_seq(&with_overrides, &["set_toggle"]), "with_overrides calls set_toggle");
 
     let ws = "crates/zygo-hooks/src/workspace.rs";
