@@ -410,10 +410,21 @@ pub(crate) fn take_lock(sp: &SyncPaths, mode: Mode, clock: &dyn Clock) -> Result
         return Err(fail());
     }
     let start = clock.now();
+    // The lock file this sync waits on (S§8.3 step 3, MS-21 review R2-2): each poll opens the path again, so a lock
+    // taken on another file than the one of the first busy poll is `Moved` (the file was unlinked and made again).
+    let mut waited_on: Option<Option<(u64, u64)>> = None;
     loop {
         match sys::get().lock(&sp.lock, true, 0) {
-            Ok(Some(h)) => return Ok(Taken::Held(h)),
+            Ok(Some(h)) => {
+                if waited_on.is_some_and(|id| id != file_id(&sp.lock)) {
+                    return Ok(Taken::Moved);
+                }
+                return Ok(Taken::Held(h));
+            }
             Ok(None) => {
+                if waited_on.is_none() {
+                    waited_on = Some(file_id(&sp.lock));
+                }
                 if mode == Mode::Child || clock.now() >= start + LOCK_WAIT {
                     return Ok(Taken::Busy);
                 }

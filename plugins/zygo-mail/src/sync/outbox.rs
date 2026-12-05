@@ -366,3 +366,23 @@ pub fn sweep(sp: &SyncPaths, keep: Duration, now: SystemTime) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test] // a failed link into outbox/ leaves no tmp/ name (PH-22: moved from the crate zygo-mail-sync)
+    fn failed_link_removes_the_tmp_name() {
+        let t = std::env::temp_dir().join(format!("zygo-mail-outbox-{}", std::process::id()));
+        fs::create_dir_all(&t).unwrap();
+        let (tmp, dst) = (t.join("tmp.json"), t.join("dst.json"));
+        fs::write(&tmp, b"new").unwrap();
+        fs::write(&dst, b"old").unwrap();
+        let r = publish(&tmp, &dst);
+        let (tmp_left, dst_bytes) = (tmp.exists(), fs::read(&dst).unwrap());
+        fs::remove_dir_all(&t).unwrap();
+        assert_eq!(r.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert!(!tmp_left);
+        assert_eq!(dst_bytes, b"old");
+    }
+}

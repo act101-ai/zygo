@@ -209,9 +209,16 @@ impl Store {
         &self.dir
     }
 
-    /// `workspace.json`: `Ok(None)` when it is missing; the error text otherwise.
+    /// `workspace.json`: `Ok(None)` when it is missing; the error text otherwise. A name outside `^[a-z0-9-]{1,32}$`
+    /// is `invalid name` (AU84, `zygo_workspace::state` `validate`): no raw name reaches a line of mail sync.
     pub fn read(&self) -> Result<Option<Workspace>, String> {
-        crate::store::Paths { root: &self.root, id: &self.id }.read_workspace()
+        let ws = crate::store::Paths { root: &self.root, id: &self.id }.read_workspace()?;
+        match ws {
+            Some(w) if !((1..=32).contains(&w.name.len()) && w.name.bytes().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'-'))) => {
+                Err("invalid name".into())
+            }
+            ws => Ok(ws),
+        }
     }
 
     /// `false` only while another holder has `op.lock` (AU83).
