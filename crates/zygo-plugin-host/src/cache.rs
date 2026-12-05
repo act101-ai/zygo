@@ -49,15 +49,26 @@ pub struct Counts {
     pub untrusted: u32,
 }
 
+/// The check of a plugin's bytes before a compile (PH-7): the session's check of the store copy against the store
+/// manifest. An error stops the compile, so no precompiled file is written for bytes that did not pass.
+pub type Verify = Box<dyn Fn(&PluginSource) -> anyhow::Result<()> + Send + Sync>;
+
 /// The precompiled cache in one folder, `~/.cache/zygo/plugins/` in a session.
 pub struct Cache {
     dir: PathBuf,
     counts: Mutex<Counts>,
+    verify: Option<Verify>,
 }
 
 impl Cache {
     pub fn new(dir: &Path) -> Cache {
-        Cache { dir: dir.to_path_buf(), counts: Mutex::new(Counts::default()) }
+        Cache { dir: dir.to_path_buf(), counts: Mutex::new(Counts::default()), verify: None }
+    }
+
+    /// The cache with the check `verify` before each compile (PH-7).
+    pub fn with_verify(mut self, verify: Verify) -> Cache {
+        self.verify = Some(verify);
+        self
     }
 
     /// The counts since this cache was made.
@@ -122,6 +133,9 @@ impl Cache {
     }
 
     fn compile(&self, host: &Host, src: &PluginSource) -> anyhow::Result<Component> {
+        if let Some(verify) = &self.verify {
+            verify(src)?;
+        }
         self.count(|c| c.compiles += 1);
         Component::new(host.engine(), &src.wasm).map_err(|e| anyhow::anyhow!("{e}"))
     }

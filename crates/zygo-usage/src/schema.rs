@@ -298,6 +298,12 @@ pub fn plugin_set_id(rows: &[PluginSetRow]) -> String {
     sha256(&buf).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The SHA-256 of `data` as lowercase hex: the form of the file hashes of the plugin store manifest. The plugin host
+/// checks store bytes with it (PH-7), as it may not add a hash dependency.
+pub fn sha256_hex(data: &[u8]) -> String {
+    sha256(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// SHA-256 (FIPS 180-4). The crate has no hash dependency; the set id needs a stable, collision-resistant hash.
 fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [

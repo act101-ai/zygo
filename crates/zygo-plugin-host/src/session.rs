@@ -1,6 +1,7 @@
 //! The plugins of one session in one process (PH§6.2 "Instances"): the active set that the launcher wrote to
 //! `plugins.json`, loaded from the store copies through the precompiled cache. Faults go to the usage store.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -195,14 +196,19 @@ impl Session {
         let mut lines = Vec::new();
         let mut off = Vec::new();
         let mut sources = Vec::new();
+        let store = StoreIndex::load(&paths.plugin_store);
+        let mut wasm_hashes: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut config = toml::Table::new();
         for p in &active.plugins {
             if faults.count(&p.name) >= OFF_AFTER {
                 off.push(p.name.clone());
                 continue;
             }
-            match read_source(p) {
-                Ok(src) => sources.push(src),
+            match read_source(p, &paths.plugin_store, &store) {
+                Ok((src, wasm_hash)) => {
+                    wasm_hashes.insert(src.label(), wasm_hash);
+                    sources.push(src);
+                }
                 Err(e) => {
                     lines.push(format!("plugin {}: {e:#}; plugin off", p.label()));
                     continue;
@@ -254,7 +260,8 @@ impl Session {
         };
         let set = match Host::new(HostOpts { log: log.clone(), epoch: Epoch::Ticker }) {
             Ok(host) => {
-                let set = host.with_env(env).load_set_cached(sources, &Cache::new(&cache_dir(paths)), Box::new(faults));
+                let cache = Cache::new(&cache_dir(paths)).with_verify(verify_wasm(wasm_hashes));
+                let set = host.with_env(env).load_set_cached(sources, &cache, Box::new(faults));
                 lines.extend(set.lines.iter().cloned());
                 Some(set)
             }
@@ -316,12 +323,81 @@ impl Session {
     }
 }
 
+/// One plugin copy of the store manifest `<plugin_store>/manifest.json` (the part a session checks, PH-7).
+#[derive(serde::Deserialize)]
+struct StoreEntry {
+    marketplace: String,
+    plugin: String,
+    version: String,
+    digest: Option<String>,
+    files: BTreeMap<String, StoreFile>,
+}
+
+#[derive(serde::Deserialize)]
+struct StoreFile {
+    sha256: String,
+}
+
+#[derive(serde::Deserialize)]
+struct StoreIndex {
+    plugins: Vec<StoreEntry>,
+}
+
+impl StoreIndex {
+    /// The store manifest of `root`, or why it cannot be read.
+    fn load(root: &Path) -> Result<StoreIndex, String> {
+        let bytes = fs::read(root.join("manifest.json")).map_err(|e| format!("the store manifest: {e}"))?;
+        serde_json::from_slice(&bytes).map_err(|e| format!("the store manifest: {e}"))
+    }
+}
+
+/// The check of the store copy of `p` against the store manifest (PH-7, review R10): the copy is the store folder
+/// `<plugin_store>/<marketplace>/<name>/<version>/`, its entry has the digest of the set, and the manifest bytes have
+/// the entry's hash. Gives the entry's hash of the component file `rel` (checked before a compile, [`verify_wasm`]).
+/// A folder that is not a store copy is refused, but in a test build (feature `test-support`) it is not checked:
+/// tests write `plugins.json` with plugins built in place.
+fn check_store(p: &ActivePlugin, plugin_store: &Path, store: &Result<StoreIndex, String>, manifest: &[u8], rel: &str) -> anyhow::Result<Option<String>> {
+    if p.store_dir != plugin_store.join(&p.marketplace).join(&p.name).join(&p.version) {
+        if cfg!(feature = "test-support") {
+            return Ok(None);
+        }
+        anyhow::bail!("not a copy of the plugin store");
+    }
+    let store = store.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let entry = store
+        .plugins
+        .iter()
+        .find(|e| e.marketplace == p.marketplace && e.plugin == p.name && e.version == p.version)
+        .ok_or_else(|| anyhow::anyhow!("the store manifest has no entry for the store copy"))?;
+    if entry.digest.as_deref() != Some(p.digest.as_str()) {
+        anyhow::bail!("the store copy's digest is not the digest of the session's set");
+    }
+    let hash = |rel: &str| entry.files.get(rel).map(|f| f.sha256.clone()).ok_or_else(|| anyhow::anyhow!("{rel}: not a file of the store entry"));
+    if zygo_usage::sha256_hex(manifest) != hash("zygo/plugin.toml")? {
+        anyhow::bail!("zygo/plugin.toml: the store copy differs from the store manifest");
+    }
+    Ok(Some(hash(&format!("zygo/{rel}"))?))
+}
+
+/// The check before a compile (PH-7): the component bytes have the hash of their store entry ([`check_store`]); a
+/// plugin with no store check (`None`, a test build) passes.
+fn verify_wasm(hashes: BTreeMap<String, Option<String>>) -> crate::cache::Verify {
+    Box::new(move |src: &PluginSource| match hashes.get(&src.label()) {
+        Some(None) => Ok(()),
+        Some(Some(want)) if zygo_usage::sha256_hex(&src.wasm) == *want => Ok(()),
+        Some(Some(_)) => anyhow::bail!("zygo/{}: the store copy differs from the store manifest", src.manifest.wasm),
+        None => anyhow::bail!("no store check of the plugin"),
+    })
+}
+
 /// The plugin of `p` from its store copy: `zygo/plugin.toml` and its component, each a plain file (no link) within
-/// its limit. The manifest must name the plugin and version of the set and support its interface major.
-fn read_source(p: &ActivePlugin) -> anyhow::Result<PluginSource> {
+/// its limit, checked against the store manifest of `plugin_store` ([`check_store`]). The manifest must name the
+/// plugin and version of the set and support its interface major. Gives the source and the store hash of its
+/// component.
+fn read_source(p: &ActivePlugin, plugin_store: &Path, store: &Result<StoreIndex, String>) -> anyhow::Result<(PluginSource, Option<String>)> {
     let zygo = p.store_dir.join("zygo");
-    let text =
-        String::from_utf8(read_plain(&zygo.join("plugin.toml"), MANIFEST_LIMIT)?).map_err(|_| anyhow::anyhow!("zygo/plugin.toml is not UTF-8"))?;
+    let raw = read_plain(&zygo.join("plugin.toml"), MANIFEST_LIMIT)?;
+    let text = String::from_utf8(raw.clone()).map_err(|_| anyhow::anyhow!("zygo/plugin.toml is not UTF-8"))?;
     let manifest: Manifest = toml::from_str(&text).map_err(|e| anyhow::anyhow!("zygo/plugin.toml: {e}"))?;
     if manifest.name != p.name || manifest.version != p.version {
         anyhow::bail!("zygo/plugin.toml names {} {}, not {} {}", manifest.name, manifest.version, p.name, p.version);
@@ -334,8 +410,9 @@ fn read_source(p: &ActivePlugin) -> anyhow::Result<PluginSource> {
     if !plain {
         anyhow::bail!("wasm {rel:?} is not a file of the zygo folder");
     }
+    let wasm_hash = check_store(p, plugin_store, store, &raw, rel)?;
     let wasm = read_plain(&rel.split('/').fold(zygo, |d, s| d.join(s)), WASM_LIMIT)?;
-    Ok(PluginSource { marketplace: p.marketplace.clone(), manifest, wasm, digest: p.digest.clone() })
+    Ok((PluginSource { marketplace: p.marketplace.clone(), manifest, wasm, digest: p.digest.clone() }, wasm_hash))
 }
 
 /// The bytes of a regular file that is not a link, at most `limit` bytes.
