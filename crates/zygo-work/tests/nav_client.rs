@@ -1,3 +1,7 @@
+mod common {
+    pub mod work_plugin;
+}
+
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -27,6 +31,7 @@ fn navigated_with(id: &str, tool: &str, input: Value) -> bool {
     let t = tempfile::tempdir().unwrap();
     let sd = SessionDir::new(t.path().join("S1"));
     sd.create().unwrap();
+    common::work_plugin::save(&sd);
     let ctx = HookCtx {
         session_dir: &sd,
         session: "S1".into(),

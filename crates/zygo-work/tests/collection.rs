@@ -1,3 +1,7 @@
+mod common {
+    pub mod work_plugin;
+}
+
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -67,6 +71,7 @@ fn env() -> Env {
     let sd = SessionDir::new(t.path().join("sessions").join("S1"));
     sd.create().unwrap();
     view(true).save(&sd).unwrap();
+    common::work_plugin::save(&sd);
     let repo = t.path().join("repo dir");
     std::fs::create_dir_all(repo.join(".git")).unwrap();
     std::fs::create_dir_all(repo.join("src")).unwrap();

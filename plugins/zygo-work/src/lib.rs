@@ -1,6 +1,7 @@
 //! The plugin `zygo-work` (plugin host design PH§6.1 row `zygo-work`, PH-24): the modules `work_units`, `plan` and
 //! `lead_edit` out of the binary. It gives the guards `scope`, `trailers`, `claims`, `repeat`, `dispositions` and
-//! `lead` ([`guard`]) and the MCP tools `work_begin` and `plan_status` ([`tool`]).
+//! `lead` ([`guard`]), the MCP tools `work_begin` and `plan_status` ([`tool`]), the hooks `work` ([`hook`]) and
+//! `role-guard` ([`role_guard`]) and the config check `limits-lead-edit` ([`check`]).
 //!
 //! The code is the code of the crate `zygo-work` that the core does not call in process. On the build machine each
 //! host call is the core's own system call ([`StdHost`]), so the tests of the moved code run there; in the component
@@ -8,12 +9,20 @@
 
 pub mod begin;
 pub mod check;
+pub mod file_lock;
+pub mod fold;
 pub mod guard;
+pub mod hook;
+pub mod lead;
 pub mod metric;
 pub mod plan_report;
+pub mod repo;
+pub mod role_guard;
 pub mod sentence;
 mod shell;
+pub mod sys;
 pub mod tool;
+pub mod wlog;
 
 use std::path::{Path, PathBuf};
 
@@ -126,7 +135,11 @@ pub(crate) mod bindings {
                 import zygo:host/probe@1.1.0;
                 import zygo:host/secrets@1.1.0;
                 import zygo:host/work-units@1.1.0;
+                import zygo:host/invocation@1.1.0;
+                import zygo:host/git-ext@1.1.0;
+                import zygo:host/lock@1.1.0;
                 export zygo:host/guard@1.1.0;
+                export zygo:host/hook@1.1.0;
                 export zygo:host/tool@1.1.0;
                 export zygo:host/config-check@1.1.0;
 
@@ -235,6 +248,41 @@ mod component {
             match core_config::section("limits", core_config::Scope::Session) {
                 Ok(limits) => crate::check::check(&name, limits.as_deref()),
                 Err(_) => Vec::new(),
+            }
+        }
+    }
+
+    impl crate::bindings::exports::zygo::host1_1_0::hook::Guest for Work {
+        /// The hook `work` (`crate::hook`) with the facts of the core's work seam; the session folder is the root
+        /// `session` (D18).
+        fn on_hook(name: String, _event: String, payload: String) -> Option<String> {
+            match name.as_str() {
+                "work" => {
+                    let facts: crate::hook::Facts = work_units::facts().and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default();
+                    let now = facts.now.unwrap_or((clock::wall_ms() / 1000) as i64);
+                    let write_row = |row: &crate::fold::WorkUnitRow| work_units::write(&serde_json::to_string(row).map_err(|e| e.to_string())?);
+                    let canonical = |p: &Path| Wasm.canonical(p);
+                    let exists = |p: &Path| Wasm.exists(p);
+                    let ctx = crate::hook::Ctx {
+                        work_dir: Path::new("session").join("work"),
+                        facts,
+                        now,
+                        write_row: &write_row,
+                        canonical: &canonical,
+                        exists: &exists,
+                        warnings: Default::default(),
+                    };
+                    Some(crate::hook::run(&payload, &ctx))
+                }
+                "role-guard" => {
+                    let facts = work_units::facts().and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default();
+                    let now = (clock::wall_ms() / 1000) as i64;
+                    Some(match crate::role_guard::run(&payload, &facts, Path::new("session"), now) {
+                        Ok(reply) => serde_json::json!({"reply": reply, "warn": []}).to_string(),
+                        Err(e) => format!("\n{e:#}"),
+                    })
+                }
+                _ => Some(format!("\nzygo-work has no hook {name}")),
             }
         }
     }

@@ -33,7 +33,7 @@ pub fn plugin_session(dir: &SessionDir, paths: &Paths) -> Option<Session> {
 }
 
 /// A git builder that gives a command with no program: its start fails, so the plugin gets an error and no git.
-fn no_git() -> GitBuilder {
+pub(crate) fn no_git() -> GitBuilder {
     Arc::new(|_: &std::path::Path| Command::new(""))
 }
 

@@ -326,6 +326,9 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
     })?;
     work.func_wrap("facts", |cx: Cx<'_>, (): ()| Ok((granted(&cx).ok().and_then(work::facts),)))?;
     work.func_wrap("read-tail", |cx: Cx<'_>, (path, max): (String, u64)| Ok((granted(&cx).ok().and_then(|g| work::read_tail(g, &path, max)),)))?;
+    work.func_wrap("read-file", |cx: Cx<'_>, (path, max): (String, u64)| {
+        Ok((granted(&cx).map_err(|_| work::ReadError::Unreadable).and_then(|g| work::read_file(g, &path, max)),))
+    })?;
 
     let mut spawn = linker.instance(&name("spawn", v))?;
     spawn.func_wrap("run", |cx: Cx<'_>, (program, args, stdin, opts): (String, Vec<String>, Vec<u8>, process::RunOpts)| {

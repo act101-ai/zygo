@@ -29,10 +29,10 @@ pub static TABLE: &[Hook] = &[
     Hook { name: STATUSLINE, run: statusline_hud, reads_stdin: false },
     Hook { name: "trim", run: zygo_hooks::trim::run, reads_stdin: true },
     Hook { name: "session-start", run: zygo_hooks::session_start::run, reads_stdin: true },
-    Hook { name: "role-guard", run: zygo_hooks::role_guard::run, reads_stdin: true },
+    Hook { name: ROLE_GUARD, run: zygo_hooks::role_guard::run, reads_stdin: true },
     Hook { name: "prompt", run: prompt_hook, reads_stdin: true },
     Hook { name: "pre-compact", run: zygo_hooks::pre_compact::run, reads_stdin: true },
-    Hook { name: "work", run: zygo_work::hooks::run, reads_stdin: true },
+    Hook { name: WORK, run: zygo_work::hooks::run, reads_stdin: true },
     Hook { name: "guard", run: zygo_work::guards::run, reads_stdin: true },
     Hook { name: "workspace", run: workspace_hook, reads_stdin: true },
 ];
@@ -76,6 +76,15 @@ fn prompt_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
 /// The name of the member hook in `TABLE`. Its code is the hook `workspace` of the plugin `zygo-workspace` (PH-23);
 /// the core part is [`workspace_hook`], and the plugin pass of `run` does not run it a second time.
 const WORKSPACE: &str = "workspace";
+
+/// The name of the hook `work` in `TABLE`: its code is the hook `work` of the plugin `zygo-work`, called by the core's
+/// work seam (`zygo_work::hooks::run_with`, PH-24) with the facts of the call; the plugin pass of `run` does not run
+/// it a second time.
+const WORK: &str = "work";
+
+/// The name of the hook `role-guard` in `TABLE`: its code is the hook `role-guard` of the plugin `zygo-work`, called by
+/// the core's seam (`zygo_hooks::role_guard::run`, PH-24); the plugin pass of `run` does not run it a second time.
+const ROLE_GUARD: &str = "role-guard";
 
 /// `zygo hook workspace --event <event>` (workspaces design W§9.1, H1 D18; PH-23). The core keeps the parts that are
 /// its own: `--event` is required and must be one of `workspace::EVENTS`; a `prompt` line that `zygo hook prompt`
@@ -367,7 +376,7 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
         // has no plugin hooks, as its output is not a hook reply. A stdin that does not parse already gave the core
         // hook's error line, so the plugin hooks do not run on it. The member hook ran its plugin hooks itself.
         match plugin_sd() {
-            Some(sd) if hook.name != WORKSPACE && HookInput::parse(agent, &stdin).is_ok() => {
+            Some(sd) if ![WORKSPACE, WORK, ROLE_GUARD].contains(&hook.name) && HookInput::parse(agent, &stdin).is_ok() => {
                 (with_plugins(core, guarded_plugins(name, agent, &event, &sd, &stdin).unwrap_or(HookOutput::None)), code)
             }
             _ => (core, code),

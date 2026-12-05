@@ -1,6 +1,10 @@
 //! Lead quick edit (L§10.2): the decision of the `role-guard` hook for a Claude Code input. The deadline is an
 //! argument, so no test waits on the 5 s bound.
 
+mod common {
+    pub mod work_plugin;
+}
+
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -80,6 +84,7 @@ fn idle_session(parent: &Path, name: &str, view: &SessionView) -> SessionDir {
     let dir = SessionDir::new(parent.join(name));
     dir.create().unwrap();
     view.save(&dir).unwrap();
+    common::work_plugin::save(&dir);
     dir
 }
 

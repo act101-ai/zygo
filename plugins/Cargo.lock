@@ -883,8 +883,13 @@ dependencies = [
 name = "zygo-work"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
+ "fs4",
+ "hex",
+ "libc",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "toml",
  "zygo-plugin-api",

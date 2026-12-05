@@ -1,4 +1,9 @@
-//! The `work` hook (§13.3): `begin` on `work_begin`, one line per tool call, the fold on `SubagentStop`.
+//! The core's seam of the hook `work` (§13.3; PH-24). The hook itself (`begin` on `work_begin`, one line per tool call,
+//! the fold on `SubagentStop`, the lead-only refusals of `work_verdict` and `plan_status`) is the hook `work` of the
+//! plugin `zygo-work`. The seam keeps what the core reads in process: the toggle rule ([`units_on`]), the config of the
+//! call's folder with its stderr lines ([`session_config`]), the guard levels in force and the current work item of a
+//! `begin` (`crate::current`, as the launcher), which it gives the plugin as the facts of the call
+//! (`work-units.facts`); then it writes the plugin's stderr lines and returns its reply.
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -9,21 +14,19 @@ use std::time::Instant;
 
 use anyhow::anyhow;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use zygo_config::{LoadContext, Merged, RepoFile};
-use zygo_core::hook::{HookInput, HookOutput, HookReply};
+use zygo_core::hook::{HookInput, HookOutput};
 use zygo_core::module::{owner, Contribution, Toggles};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
+use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
-use zygo_core::Agent;
-use zygo_usage::Store;
+use zygo_plugin_host::session::{Session, SessionOpts};
+use zygo_plugin_host::{Call, Outcome, Point, Reply};
 
 use crate::current::{self, WorkItem};
-use crate::fold;
 use crate::guards;
-use crate::log::{self, AgentLock, Begin, CheckResult, Kind, LogLine};
 use crate::policy::Guard;
 use crate::repo;
 
@@ -132,15 +135,6 @@ pub fn run(input: &HookInput) -> anyhow::Result<HookOutput> {
     run_with(input, &env_ctx(&sd))
 }
 
-pub fn post_tool(input: &HookInput) -> anyhow::Result<HookOutput> {
-    let Some(sd) = SessionDir::from_env() else { return Ok(HookOutput::None) };
-    let ctx = env_ctx(&sd);
-    if !units_on(&ctx, &cwd_of(input)?) {
-        return Ok(HookOutput::None);
-    }
-    post_tool_with(input, &ctx)
-}
-
 pub(crate) fn cwd_of(input: &HookInput) -> anyhow::Result<PathBuf> {
     match input.raw.get("cwd").and_then(Value::as_str) {
         Some(c) => Ok(PathBuf::from(c)),
@@ -170,40 +164,83 @@ pub const STATUS_LEAD_ONLY: &str = "plan_status is for the lead; put your status
 pub const MAX_PATH_BYTES: usize = 4096;
 pub const PATH_OVER_4096: &str = "`files` has a path over 4,096 bytes";
 
-fn deny(agent: Agent, reason: &str) -> HookOutput {
-    HookOutput::Json((agent.spec().hook_output)(&HookReply::Deny { reason }))
-}
-
-/// The open unit under `g`; a `begin.json` that does not parse is one stderr line and no open unit (C6).
-fn open_unit(g: &AgentLock, agent: &str, ctx: &HookCtx) -> Option<Begin> {
-    g.read_begin().unwrap_or_else(|_| {
-        (ctx.warn)(&format!("zygo hook: work: {agent}.begin.json does not parse; treated as no open unit"));
-        None
-    })
-}
-
-pub fn run_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
-    // `PreToolUse` on `work_verdict` (`--event verdict`): an `agent_id` key, any value, is a subagent (§8.3 mechanism).
-    if input.cli_event.as_deref() == Some("verdict") {
-        return Ok(if input.has_agent_id { deny(input.agent, VERDICT_LEAD_ONLY) } else { HookOutput::None });
-    }
-    // `PreToolUse` on the status tool (`--event status`, SL§6.7): the same rule, before the read of `work_units`.
-    if input.cli_event.as_deref() == Some("status") {
-        return Ok(if input.has_agent_id { deny(input.agent, STATUS_LEAD_ONLY) } else { HookOutput::None });
+/// The facts of a call for the hook `work` of `zygo-work`: the CLI event, the client and the session ID; for a
+/// `begin` (with arguments that parse) and a `SubagentStop` of a `zygo-` subagent, the levels in force of the config of
+/// the call's folder; for such a `begin` with no `check` or no `files`, the current work item. `None`: the toggle is
+/// off for the call, so the plugin is not called.
+fn facts(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<Option<Value>> {
+    let cli = input.cli_event.as_deref();
+    let mut f = serde_json::json!({"cli_event": cli, "client": input.agent.as_str(), "session": ctx.session, "now": ctx.now});
+    // `--event verdict|status`: the lead-only rule comes before the read of `work_units`.
+    if matches!(cli, Some("verdict" | "status")) {
+        return Ok(Some(f));
     }
     let cwd = cwd_of(input)?;
     if !units_on(ctx, &cwd) {
+        return Ok(None);
+    }
+    let (_, agent_type) = agent_of(input)?;
+    let zygo = is_zygo(agent_type.as_deref());
+    let args = if cli == Some("begin") && (!input.has_agent_id || zygo) {
+        BeginArgs::parse(input.tool_input.as_ref().unwrap_or(&Value::Null)).ok()
+    } else {
+        None
+    };
+    let stop = cli != Some("begin") && input.event.as_deref() == Some("SubagentStop") && zygo;
+    if (args.is_some() || stop)
+        && let Some(m) = (ctx.config)(&cwd)
+    {
+        f["levels"] = serde_json::to_value(levels(ctx, &m, &cwd))?;
+        if let Some(a) = args
+            && (a.check.is_empty() || a.files.is_empty())
+            && let Some(item) = (ctx.item)(&cwd, &m)
+        {
+            f["item"] = serde_json::json!({"unit": item.unit(), "check_hint": item.check_hint, "files_hint": item.files_hint});
+        }
+    }
+    Ok(Some(f))
+}
+
+pub fn run_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
+    run_in(input, ctx, &guards::env_paths(ctx))
+}
+
+/// The tool events of [`run_with`]: the plugin hook tells the events apart; the name stays for its callers.
+pub fn post_tool_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
+    run_with(input, ctx)
+}
+
+/// [`run_with`] with the user paths `paths` of the plugin host. A session with no plugin hook `work` gives no output.
+/// The plugin's reply is `{"reply": <hook reply or null>, "warn": [<line>, ..]}`; a reply that starts with a line
+/// feed is the error of the call (its one `zygo hook: ` stderr line, C6).
+pub fn run_in(input: &HookInput, ctx: &HookCtx, paths: &Paths) -> anyhow::Result<HookOutput> {
+    let Some(facts) = facts(input, ctx)? else { return Ok(HookOutput::None) };
+    if ActiveSet::load(ctx.session_dir).is_none_or(|s| s.plugins.is_empty()) {
         return Ok(HookOutput::None);
     }
-    if input.cli_event.as_deref() == Some("begin") {
-        begin(input, ctx, &cwd)?;
-        return Ok(HookOutput::None);
+    let opts = SessionOpts { work_facts: Some(facts.to_string()), ..Default::default() };
+    let mut session = Session::open_with(ctx.session_dir, paths, guards::git_builder(), opts);
+    // The toggle rule is `units_on` in `facts` (the lead-only events come before it), so no key is off here.
+    let hooks: Vec<_> = session.contributions(Point::Hook, &|_| true).into_iter().filter(|c| c.name == "work").collect();
+    let event = input.event.clone().or_else(|| input.cli_event.clone()).unwrap_or_default();
+    let mut out = HookOutput::None;
+    for c in &hooks {
+        let Outcome::Contributed(Reply::Hook(Some(text))) = session.call(c, Call::Hook { event: event.clone(), payload: input.raw.to_string() })
+        else {
+            continue;
+        };
+        if let Some(e) = text.strip_prefix('\n') {
+            anyhow::bail!("{e}");
+        }
+        let v: Value = serde_json::from_str(&text).map_err(|e| anyhow!("plugin hook work: the reply is not JSON: {e}"))?;
+        for w in v["warn"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            (ctx.warn)(w);
+        }
+        if !v["reply"].is_null() {
+            out = HookOutput::Json(v["reply"].clone());
+        }
     }
-    match input.event.as_deref() {
-        Some("PostToolUse" | "PostToolUseFailure") => post_tool_with(input, ctx),
-        Some("SubagentStop") => subagent_stop_with(input, ctx),
-        _ => Ok(HookOutput::None),
-    }
+    Ok(out)
 }
 
 /// The levels in force for `cwd` (§13.1), session overrides included.
@@ -212,117 +249,10 @@ fn levels(ctx: &HookCtx, m: &Merged, cwd: &Path) -> BTreeMap<String, String> {
     Guard::CONFIGURED.iter().map(|g| (g.name().to_string(), p.level(*g).to_string())).collect()
 }
 
-fn begin(input: &HookInput, ctx: &HookCtx, cwd: &Path) -> anyhow::Result<()> {
-    let (agent, agent_type) = agent_of(input)?;
-    if input.has_agent_id && !is_zygo(agent_type.as_deref()) {
-        return Ok(());
-    }
-    let mut args = BeginArgs::parse(input.tool_input.as_ref().unwrap_or(&Value::Null)).map_err(|e| anyhow!("work_begin: {e}"))?;
-    let merged = (ctx.config)(cwd);
-    if let Some(m) = &merged
-        && (args.check.is_empty() || args.files.is_empty())
-        && let Some(item) = (ctx.item)(cwd, m)
-    {
-        let u = item.unit();
-        if args.unit == u || args.unit.starts_with(&format!("{u}:")) {
-            if args.check.is_empty()
-                && let Some(h) = item.check_hint
-            {
-                args.check = h;
-            }
-            if args.files.is_empty() {
-                args.files = item.files_hint;
-            }
-        }
-    }
-    // A source hint is held to the same limits.
-    args.validate().map_err(|e| anyhow!("work_begin: {e}"))?;
-    let levels = merged.as_ref().map(|m| levels(ctx, m, cwd));
-    let wd = ctx.session_dir.work();
-    let g = log::lock(&wd, &agent)?;
-    let old = open_unit(&g, &agent, ctx);
-    if let Some(o) = &old
-        && o.unit == args.unit
-        && o.round == args.round
-    {
-        if o.stopped_at.is_some() {
-            g.write_begin(Some(&Begin { stopped_at: None, ..o.clone() }))?;
-        }
-        return Ok(());
-    }
-    let at = |kind| LogLine { n: 0, ts: ctx.now, kind };
-    if old.is_some() {
-        g.append(&at(Kind::End { reason: "superseded".into() }))?;
-    }
-    let result = match g.append(&at(Kind::Begin { unit: args.unit.clone(), round: args.round }))? {
-        None => {
-            g.write_begin(None)?;
-            Err(anyhow!("work log full"))
-        }
-        Some(offset) => {
-            if let Some(levels) = levels {
-                g.append(&at(Kind::Levels { levels }))?;
-            }
-            g.write_begin(Some(&Begin {
-                unit: args.unit,
-                round: args.round,
-                check: args.check,
-                files: args.files,
-                began_at: ctx.now,
-                offset,
-                session: ctx.session.clone(),
-                agent_type,
-                stopped_at: None,
-                edit_root: None,
-            }))?;
-            Ok(())
-        }
-    };
-    drop(g);
-    if let Some(o) = old
-        && let Some(mut row) = fold::fold_begin(&wd, &agent, &o)
-    {
-        // A stopped unit ended at its stop, not at the begin that supersedes it.
-        row.ended_at = Some(o.stopped_at.unwrap_or(ctx.now));
-        Store::open(&ctx.usage_db)?.insert_work_unit(&row)?;
-    }
-    result
-}
-
-const EDIT_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
-/// The navigation tools of the two navigation plugins, act101 and act-lite (§10.5, navigation plugin choice design NP§6.3).
-const NAV_TOOLS: [&str; 4] = ["skeleton", "symbols", "symbols_batch", "repo_outline"];
 /// The MCP server names of the two navigation plugins (NP§6.3), the plugins of `zygo_plugins::select::NAV_PLUGINS`,
 /// which this crate does not depend on. The session text names only these plugins (zygo-hooks).
 pub const NAV_SERVERS: [&str; 2] = ["act101", "act-lite"];
-const NAV_KEYS: [&str; 5] = ["path", "file_path", "file", "paths", "files"];
 
-/// A copy of `v` with every object's keys in sorted order.
-fn canon(v: &Value) -> Value {
-    match v {
-        Value::Object(m) => {
-            let mut keys: Vec<&String> = m.keys().collect();
-            keys.sort();
-            Value::Object(keys.into_iter().map(|k| (k.clone(), canon(&m[k]))).collect())
-        }
-        Value::Array(a) => Value::Array(a.iter().map(canon).collect()),
-        x => x.clone(),
-    }
-}
-
-/// 16 hex of SHA-256 of `<tool>\n<input with sorted keys>`.
-fn call_hash(tool: &str, input: &Value) -> String {
-    hex::encode(Sha256::digest(format!("{tool}\n{}", canon(input)).as_bytes()))[..16].to_string()
-}
-
-/// The repository root holding `p`: the nearest ancestor with a `.git` entry, after resolving the nearest existing ancestor.
-pub(crate) fn repo_root(p: &Path) -> Option<String> {
-    let start = p.ancestors().find_map(|a| a.canonicalize().ok())?;
-    start.ancestors().find(|a| a.join(".git").exists()).map(|a| a.to_string_lossy().into_owned())
-}
-
-/// A `.git` entry in `cwd` (or its nearest existing ancestor) or a parent git would search: [`repo_root`], but never at
-/// or above a `GIT_CEILING_DIRECTORIES` entry, nor across a filesystem boundary unless `GIT_DISCOVERY_ACROSS_FILESYSTEM`
 /// is true (git does not look there either).
 fn git_marker(cwd: &Path) -> bool {
     let ceilings: Vec<PathBuf> = std::env::var_os("GIT_CEILING_DIRECTORIES")
@@ -372,187 +302,6 @@ pub(crate) fn normalize(p: &Path) -> PathBuf {
         }
     }
     out
-}
-
-/// `name` is one of the navigation tools of act101 or act-lite (a server whose name ends with one of [`NAV_SERVERS`])
-/// in the client's MCP tool-name form (`ClientSpec::mcp_server`, §10.5, NP§6.3).
-fn nav_tool(name: &str, agent: Agent) -> bool {
-    NAV_TOOLS.iter().any(|t| (agent.spec().mcp_server)(name, t).is_some_and(|s| NAV_SERVERS.iter().any(|n| s.ends_with(n))))
-}
-
-fn nav_paths(input: &Value, cwd: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    for k in NAV_KEYS {
-        let vals: Vec<&str> = match input.get(k) {
-            Some(Value::String(s)) => vec![s.as_str()],
-            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
-            _ => continue,
-        };
-        out.extend(vals.into_iter().map(|p| normalize(&cwd.join(p)).to_string_lossy().into_owned()));
-    }
-    out
-}
-
-/// True when the line fits in `MAX_LINE_BYTES` at any line number.
-fn fits(l: &LogLine) -> bool {
-    serde_json::to_string(&LogLine { n: log::MAX_LINES, ..l.clone() }).is_ok_and(|s| s.len() < log::MAX_LINE_BYTES)
-}
-
-/// `(pushed, pr_opened)` of a Bash command (R10).
-fn push_pr(cmd: &str) -> (bool, bool) {
-    let (mut pushed, mut pr) = (false, false);
-    for seg in cmd.split([';', '|', '&', '\n']) {
-        let w: Vec<&str> = seg.split_whitespace().collect();
-        pr |= w.starts_with(&["gh", "pr", "create"]);
-        if w.first() == Some(&"git") {
-            let mut i = 1;
-            while let Some(x) = w.get(i)
-                && x.starts_with('-')
-            {
-                i += if *x == "-C" || *x == "-c" { 2 } else { 1 };
-            }
-            pushed |= w.get(i) == Some(&"push");
-        }
-    }
-    (pushed, pr)
-}
-
-/// The same hash among the last `REPEAT_WINDOW` calls, with no edit since.
-fn repeated(tail: &[(u64, LogLine)], h: &str) -> bool {
-    let mut calls = 0;
-    for (_, l) in tail.iter().rev() {
-        match &l.kind {
-            Kind::Edit { .. } => return false,
-            Kind::Call { h: x, .. } | Kind::Failed { h: x, .. } => {
-                if x == h {
-                    return true;
-                }
-                calls += 1;
-                if calls == log::REPEAT_WINDOW {
-                    return false;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
-/// `PostToolUse`/`PostToolUseFailure`: `call|failed`, `repeat`, `edit`, `navigated`, `check`, `pushed`, `pr_opened`.
-pub fn post_tool_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
-    let cwd = cwd_of(input)?;
-    let (agent, _) = agent_of(input)?;
-    let tool = input.tool_name.clone().unwrap_or_default();
-    let tin = input.tool_input.clone().unwrap_or(Value::Null);
-    let h = call_hash(&tool, &tin);
-    // A background command's result is not observed: it is no check run.
-    let background = tin.get("run_in_background") == Some(&Value::Bool(true));
-    let failed = input.event.as_deref() == Some("PostToolUseFailure") || input.raw.pointer("/tool_response/interrupted") == Some(&Value::Bool(true));
-    let edit = if !failed && EDIT_TOOLS.contains(&tool.as_str()) {
-        ["file_path", "notebook_path"].iter().find_map(|k| tin.get(k)?.as_str()).map(|p| {
-            let p = cwd.join(p);
-            Kind::Edit { root: p.parent().and_then(repo_root) }
-        })
-    } else {
-        None
-    };
-    let mut nav = None;
-    if !failed && nav_tool(&tool, input.agent) {
-        let mut paths = nav_paths(&tin, &cwd);
-        while !paths.is_empty() && !fits(&LogLine { n: 0, ts: ctx.now, kind: Kind::Navigated { paths: paths.clone() } }) {
-            paths.pop();
-        }
-        nav = (!paths.is_empty()).then_some(Kind::Navigated { paths });
-    }
-    let command = if tool == "Bash" { tin.get("command").and_then(Value::as_str) } else { None };
-    let (pushed, pr) = command.filter(|_| !failed).map_or((false, false), push_pr);
-
-    let wd = ctx.session_dir.work();
-    let g = log::lock(&wd, &agent)?;
-    let tail = g.tail();
-    let b = open_unit(&g, &agent, ctx);
-    if let Some(b) = &b {
-        // A call resumes a stopped unit; an edit sets the repository its check must run in (§13.3).
-        let mut next = Begin { stopped_at: None, ..b.clone() };
-        if let Some(Kind::Edit { root }) = &edit {
-            next.edit_root = root.clone();
-        }
-        if next != *b {
-            g.write_begin(Some(&next))?;
-        }
-    }
-    let mut kinds = vec![if failed { Kind::Failed { tool: tool.clone(), h: h.clone() } } else { Kind::Call { tool: tool.clone(), h: h.clone() } }];
-    if repeated(&tail, &h) {
-        kinds.push(Kind::Repeat { tool });
-        kinds.push(crate::guards::repeat_event());
-    }
-    kinds.extend(edit);
-    kinds.extend(nav);
-    if let (Some(b), Some(cmd)) = (&b, command)
-        && !background
-        && let Some(d) = check_dir(cmd, &b.check)
-    {
-        let dir = d.map_or_else(|| cwd.clone(), |d| cwd.join(d));
-        if b.edit_root.as_deref().is_none_or(|r| repo_root(&dir).as_deref() == Some(r)) {
-            kinds.push(Kind::Check { result: if failed { CheckResult::Failed } else { CheckResult::Passed } });
-        }
-    }
-    if pushed {
-        kinds.push(Kind::Pushed);
-    }
-    if pr {
-        kinds.push(Kind::PrOpened);
-    }
-    for kind in kinds {
-        let l = LogLine { n: 0, ts: ctx.now, kind };
-        if !fits(&l) {
-            let t = serde_json::to_value(&l.kind).ok().and_then(|v| v["t"].as_str().map(String::from)).unwrap_or_default();
-            (ctx.warn)(&format!("zygo hook: work log line over 1 KiB dropped ({t})"));
-            continue;
-        }
-        g.append(&l)?;
-    }
-    Ok(HookOutput::None)
-}
-
-/// `SubagentStop` of a `zygo-` subagent: fold the open unit into its row; the unit stays open, marked stopped (R13).
-fn subagent_stop_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
-    let (agent, agent_type) = agent_of(input)?;
-    if !is_zygo(agent_type.as_deref()) {
-        return Ok(HookOutput::None);
-    }
-    let cwd = cwd_of(input)?;
-    let p = (ctx.config)(&cwd).map(|m| guards::policy(&m, ctx.session_dir, &guards::top(&cwd)));
-    let wd = ctx.session_dir.work();
-    let g = log::lock(&wd, &agent)?;
-    let Some(b) = open_unit(&g, &agent, ctx) else { return Ok(HookOutput::None) };
-    // Claims (§13.4) under the lock, before `stopped_at` and the fold, so the folded row counts its line.
-    let claims = match &p {
-        Some(p) if !b.check.is_empty() => guards::claims(&g, &b, p, ctx, input.agent),
-        _ => Ok(HookOutput::None),
-    };
-    // C6 (Round 3 fix 4): any internal error prints nothing that changes a decision, and one stderr line in all. A fold
-    // error after the claims line drops the claims output (known limit: the "once" is spent).
-    match (claims, stop_fold(g, &b, &wd, &agent, ctx)) {
-        (Ok(out), Ok(())) => Ok(out),
-        (Err(e), Ok(())) => {
-            (ctx.warn)(&format!("zygo hook: claims: {e:#}"));
-            Ok(HookOutput::None)
-        }
-        (Ok(_), Err(e)) => Err(e),
-        (Err(c), Err(e)) => Err(e.context(format!("claims: {c:#}"))),
-    }
-}
-
-/// The stop mark under `g`, then the fold into the unit's row.
-fn stop_fold(g: AgentLock, b: &Begin, wd: &Path, agent: &str, ctx: &HookCtx) -> anyhow::Result<()> {
-    g.write_begin(Some(&Begin { stopped_at: Some(ctx.now), ..b.clone() }))?;
-    drop(g);
-    if let Some(mut row) = fold::fold_begin(wd, agent, b) {
-        row.ended_at = Some(ctx.now);
-        Store::open(&ctx.usage_db)?.insert_work_unit(&row)?;
-    }
-    Ok(())
 }
 
 /// The toggle of the module of the `work` hook, through `Toggles` (FM§6.1, HC§6.3): `overrides.json`, else the session

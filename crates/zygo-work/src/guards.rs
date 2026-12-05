@@ -23,7 +23,7 @@ use zygo_plugin_host::session::{Session, SessionOpts};
 use zygo_plugin_host::{Call, GitBuilder, Outcome, Point, Reply, ToolCall, Verdict};
 
 use crate::hooks::{self, HookCtx};
-use crate::log::{self, AgentLock, Begin, CheckResult, Kind, LogLine};
+use crate::log::{self, Begin, Kind, LogLine};
 use crate::policy::{Guard, Policy};
 use crate::repo;
 
@@ -77,14 +77,13 @@ pub fn pre_tool(input: &HookInput, p: &Policy, nav_lines: u32, ctx: &HookCtx) ->
 }
 
 /// The user paths of this process, with the usage store of `ctx`. When `ctx` has a usage store other than the one of
-/// this process (a test), the precompiled cache and the data root are those of the folder of that store, so the call
-/// writes nothing to the user's cache.
-fn env_paths(ctx: &HookCtx) -> Paths {
+/// this process (a test), the data root is the one of the folder of that store. The precompiled cache stays the
+/// user's (`<cache>/plugins/<digest>-<engine>.cwasm`, keyed by the plugin's digest), so the plugin is compiled once
+/// and not once for each such folder.
+pub(crate) fn env_paths(ctx: &HookCtx) -> Paths {
     let env = Paths::from_env();
     match ctx.usage_db.parent() {
-        Some(home) if ctx.usage_db != env.usage_db => {
-            Paths { usage_db: ctx.usage_db.clone(), cache_dir: home.join("cache"), data_dir: home.join("data"), ..env }
-        }
+        Some(home) if ctx.usage_db != env.usage_db => Paths { usage_db: ctx.usage_db.clone(), data_dir: home.join("data"), ..env },
         _ => Paths { usage_db: ctx.usage_db.clone(), ..env },
     }
 }
@@ -117,7 +116,7 @@ pub fn plugin_guard_rows(s: &mut Session) -> Vec<PluginGuard> {
 
 /// The hardened git command of the `git` right (PS-C1): the caller's repository-selecting and config-injecting `GIT_*`
 /// variables removed, no fsmonitor, no hooks.
-fn git_builder() -> GitBuilder {
+pub(crate) fn git_builder() -> GitBuilder {
     std::sync::Arc::new(|d: &Path| {
         let mut c = zygo_config::repo_file::git_command_for(std::ffi::OsStr::new("git"));
         let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
@@ -215,7 +214,7 @@ fn guard_tool(input: &HookInput, p: Option<(&Policy, u32)>, ctx: &HookCtx, paths
     }
     run_plugins(None, &mut events);
     let written = record(ctx, &t.agent, events)?;
-    Ok(print(input.agent, &written, GuardEvent::PreToolUse))
+    Ok(print(input.agent, &written))
 }
 
 /// The facts of the guarded call that the guards of `zygo-work` read (`work-units.facts`, PH-24): the agent of the
@@ -266,32 +265,10 @@ fn record(ctx: &HookCtx, agent: &str, events: Vec<Event>) -> anyhow::Result<Vec<
     Ok(shown)
 }
 
-fn guard_line(g: Guard, l: Level) -> Kind {
-    Kind::Guard { guard: g.name().into(), level: l.name().into() }
-}
-
-/// The hook events whose guard output `print` renders (CC-6 review round 2 F3): each has its enforce reply.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GuardEvent {
-    /// Enforce refuses the tool call (`HookReply::Deny`).
-    PreToolUse,
-    /// Enforce blocks the stop (`HookReply::Block`).
-    SubagentStop,
-}
-
-impl GuardEvent {
-    /// The hook event name (the `hookEventName` of a notify reply).
-    fn name(self) -> &'static str {
-        match self {
-            GuardEvent::PreToolUse => "PreToolUse",
-            GuardEvent::SubagentStop => "SubagentStop",
-        }
-    }
-}
-
-/// §13.4 output: enforce wins; the enforce texts, then the notify texts, joined by `\n` (G2), rendered for `agent`.
-/// Enforce is a refusal on `PreToolUse` and a block on `SubagentStop`; notify is context text at `event`.
-fn print(agent: Agent, events: &[Event], event: GuardEvent) -> HookOutput {
+/// §13.4 output of `PreToolUse`: enforce wins; the enforce texts, then the notify texts, joined by `\n` (G2), rendered
+/// for `agent`. Enforce is a refusal; notify is context text. The `SubagentStop` output (claims) is the hook `work` of
+/// the plugin `zygo-work` (PH-24).
+fn print(agent: Agent, events: &[Event]) -> HookOutput {
     let texts = |l: Level| events.iter().filter(move |e| e.level == l).map(|e| e.text.as_str());
     let enforce: Vec<&str> = texts(Level::Enforce).collect();
     let all: Vec<&str> = texts(Level::Enforce).chain(texts(Level::Notify)).collect();
@@ -299,11 +276,7 @@ fn print(agent: Agent, events: &[Event], event: GuardEvent) -> HookOutput {
         return HookOutput::None;
     }
     let t = all.join("\n");
-    let reply = match (enforce.is_empty(), event) {
-        (false, GuardEvent::PreToolUse) => HookReply::Deny { reason: &t },
-        (false, GuardEvent::SubagentStop) => HookReply::Block { reason: &t, suppress_prompt: false },
-        (true, _) => HookReply::Context { event: event.name(), text: &t },
-    };
+    let reply = if enforce.is_empty() { HookReply::Context { event: "PreToolUse", text: &t } } else { HookReply::Deny { reason: &t } };
     HookOutput::Json((agent.spec().hook_output)(&reply))
 }
 
@@ -1381,43 +1354,4 @@ pub fn policy(m: &Merged, sd: &SessionDir, top: &Path) -> Policy {
 /// The checkout top for `cwd` (N23 note), else `cwd`.
 pub(crate) fn top(cwd: &Path) -> PathBuf {
     repo::checkout(cwd, Instant::now() + repo::BOUND).map(|c| c.top).unwrap_or_else(|| cwd.to_path_buf())
-}
-
-/// Claims (§13.4) from the `work` hook's SubagentStop path, under `g`, before `stopped_at` and the fold.
-pub(crate) fn claims(g: &AgentLock, b: &Begin, p: &Policy, ctx: &HookCtx, agent: Agent) -> anyhow::Result<HookOutput> {
-    let tail = g.tail();
-    // G5: only when the log shows the whole unit.
-    if !tail.iter().any(|(o, _)| *o == b.offset) || tail.iter().any(|(_, l)| l.kind == Kind::Overflow) {
-        return Ok(HookOutput::None);
-    }
-    let unit: Vec<&Kind> = tail.iter().filter(|(o, _)| *o > b.offset).map(|(_, l)| &l.kind).collect();
-    let checked = unit.iter().any(|k| matches!(k, Kind::Check { .. }));
-    let last_edit = unit.iter().rposition(|k| matches!(k, Kind::Edit { .. }));
-    let passed_after = |i: usize| unit[i..].iter().any(|k| matches!(k, Kind::Check { result: CheckResult::Passed }));
-    if checked && last_edit.is_none_or(passed_after) {
-        return Ok(HookOutput::None);
-    }
-    let level = p.level(Guard::Claims);
-    let line = guard_line(Guard::Claims, level);
-    // G6: continue once; the unit's log decides, not `stop_hook_active`.
-    let blocked_before = unit.contains(&&line);
-    // A line not written (log full) prints nothing, at every level (§13.3; Round 3 fix 1).
-    if g.append(&LogLine { n: 0, ts: ctx.now, kind: line })?.is_none() {
-        return Ok(HookOutput::None);
-    }
-    let text = match level {
-        Level::Monitor => return Ok(HookOutput::None),
-        Level::Notify => format!("zygo: this subagent did not run its acceptance check after its last edit (`{}`).", b.unit),
-        Level::Enforce if !blocked_before => format!(
-            "zygo: run the acceptance check `{}` alone, in the repository you changed, after your last edit, and quote its output in your report; say so if it fails.",
-            b.check
-        ),
-        Level::Enforce => return Ok(HookOutput::None),
-    };
-    Ok(print(agent, &[Event::core(Guard::Claims, level, text)], GuardEvent::SubagentStop))
-}
-
-/// `{"t":"guard","guard":"repeat","level":"monitor"}` (§13.4: monitor only).
-pub(crate) fn repeat_event() -> Kind {
-    guard_line(Guard::Repeat, Level::Monitor)
 }

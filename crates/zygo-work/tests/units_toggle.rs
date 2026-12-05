@@ -1,6 +1,10 @@
 //! FM-28 (FM§6.1 item 2, FM§11 PF3, acceptance item 33): `units_on` reads the `work_units` toggle through `Toggles`
 //! with the three sources overrides, view and config, and each value of today stays.
 
+mod common {
+    pub mod work_plugin;
+}
+
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
@@ -135,6 +139,7 @@ fn session(ov: Ov, v: View) -> (tempfile::TempDir, SessionDir) {
     let t = tempfile::tempdir().unwrap();
     let sd = SessionDir::new(t.path().join("sessions").join("S1"));
     sd.create().unwrap();
+    common::work_plugin::save(&sd);
     match ov {
         Ov::None => {}
         Ov::On => Overrides { work_units: Some(true), ..Default::default() }.save(&sd).unwrap(),

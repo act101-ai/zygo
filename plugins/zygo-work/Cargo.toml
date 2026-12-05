@@ -14,6 +14,16 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 # The `[limits]` section of the config check `limits-lead-edit`.
 toml = "1.2.1"
+# The moved work code of `crates/zygo-work` (the hooks `work` and `role-guard`, the verbs `plan` and `lead-edit`).
+anyhow = "1.0.104"
+sha2 = "0.11.1"
+hex = "0.4.3"
+
+# The build-machine form of the moved code (its tests): the core's file locks and system calls. The component uses
+# the host imports in their place (`crate::sys`, `crate::file_lock`).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+fs4 = "1.1.0"
+libc = "0.2.191"
 
 [dev-dependencies]
 tempfile = "3.27.0"
