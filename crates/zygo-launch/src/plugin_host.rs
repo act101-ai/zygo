@@ -1,6 +1,7 @@
 //! The plugin step of a launch (plugin host design PH§6.9, PH§6.2, PH§6.8): the selected plugins with a zygo part
 //! are checked and precompiled; the active set goes to `plugins.json` and to the usage store.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -12,7 +13,7 @@ use zygo_core::session_dir::SessionDir;
 use zygo_plugin_host::cache::{self, Cache};
 use zygo_plugin_host::session::cache_dir;
 use zygo_plugin_host::{Epoch, Host, HostOpts, MemoryLog, PluginSource, HOST_INTERFACE};
-use zygo_plugins::select::Selection;
+use zygo_plugins::select::{PluginId, Selection};
 use zygo_plugins::snapshot::{approval_of, Approval};
 use zygo_plugins::{store, zygo_part};
 use zygo_usage::{plugin_set_id, PluginSetRow, Store};
@@ -44,10 +45,70 @@ pub fn select(paths: &Paths, cfg: &Merged, sel: &Selection, failures: &[(String,
             return (finish(set), lines);
         }
     };
-    let state = store::state(&paths.plugin_store);
     let host = Host::new(HostOpts { log: Arc::new(MemoryLog::default()), epoch: Epoch::Manual });
     let cache = Cache::new(&cache_dir(paths));
     let mut missing = Vec::new();
+    for c in checked(paths, cfg, sel, failures, &mut lines, &mut missing) {
+        let Checked { id, src, major, store_dir } = c;
+        if let Some(first) = set.plugins.iter().find(|a| a.name == src.manifest.name) {
+            lines.push(format!("plugin {id}: plugin {} has the same name; plugin off", first.label()));
+            continue;
+        }
+        let host = match &host {
+            Ok(h) => h,
+            Err(e) => {
+                lines.push(format!("plugin {id}: the plugin engine did not start: {}; plugin off", esc(&format!("{e:#}"))));
+                continue;
+            }
+        };
+        // PH§6.2: the first launch after a sync compiles; a later launch finds the file. A bad file is compiled again
+        // by the process that loads it.
+        if !cache_dir(paths).join(cache::file_name(&src.digest)).is_file()
+            && let Err(e) = cache.precompile(host, &src)
+        {
+            lines.push(format!("plugin {id}: not compiled: {}; plugin off", esc(&format!("{e:#}"))));
+            continue;
+        }
+        let config = cfg.config.plugin.get(&src.manifest.name).and_then(|t| toml::to_string(t).ok()).unwrap_or_default();
+        set.plugins.push(ActivePlugin {
+            name: src.manifest.name,
+            marketplace: src.marketplace,
+            version: src.manifest.version,
+            digest: src.digest,
+            interface: major,
+            toggle: src.manifest.toggle,
+            store_dir,
+            config,
+        });
+    }
+    drop(lock);
+    if !missing.is_empty() {
+        lines.push(format!("plugins missing (offline): {}", missing.join(", ")));
+    }
+    (finish(set), lines)
+}
+
+/// A selected plugin that passed the checks of [`checked`].
+struct Checked {
+    id: PluginId,
+    src: PluginSource,
+    major: u32,
+    store_dir: PathBuf,
+}
+
+/// The selected plugins of `sel` whose store copy is intact, whose code is approved, that have a zygo part, a host
+/// interface of zygo and a known toggle, in selection order (the caller holds the store lock). A plugin with no store
+/// copy whose sync failed (`failures`) goes to `missing`; a refused zygo part gets a line in `lines`.
+fn checked(
+    paths: &Paths,
+    cfg: &Merged,
+    sel: &Selection,
+    failures: &[(String, String)],
+    lines: &mut Vec<String>,
+    missing: &mut Vec<String>,
+) -> Vec<Checked> {
+    let state = store::state(&paths.plugin_store);
+    let mut out = Vec::new();
     for id in &sel.selected {
         let stored = state
             .plugins
@@ -81,43 +142,30 @@ pub fn select(paths: &Paths, cfg: &Merged, sel: &Selection, failures: &[(String,
             lines.push(format!("plugin {id}: toggle {} is not a [features] key; plugin off", esc(key)));
             continue;
         }
-        if let Some(first) = set.plugins.iter().find(|a| a.name == m.name) {
-            lines.push(format!("plugin {id}: plugin {} has the same name; plugin off", first.label()));
-            continue;
-        }
-        let host = match &host {
-            Ok(h) => h,
-            Err(e) => {
-                lines.push(format!("plugin {id}: the plugin engine did not start: {}; plugin off", esc(&format!("{e:#}"))));
-                continue;
-            }
-        };
         let src = PluginSource { marketplace: id.marketplace.clone(), manifest: m, wasm: part.wasm, digest: part.digest };
-        // PH§6.2: the first launch after a sync compiles; a later launch finds the file. A bad file is compiled again
-        // by the process that loads it.
-        if !cache_dir(paths).join(cache::file_name(&src.digest)).is_file()
-            && let Err(e) = cache.precompile(host, &src)
-        {
-            lines.push(format!("plugin {id}: not compiled: {}; plugin off", esc(&format!("{e:#}"))));
+        out.push(Checked { id: id.clone(), src, major, store_dir: p.dir.clone() });
+    }
+    out
+}
+
+/// The team's plugins of `zygo serve` (PH§6.12, D24, PH-15): the plugins that the served config `cfg` selects (no
+/// profile), read from the server's own store with the checks of a launch ([`checked`]), that contribute a proxy
+/// stage. A user's own plugins never reach this list: the server reads only its own config. No sync runs; a busy
+/// store lock or a failed check leaves the plugin out (the server log carries no plugin line).
+pub fn team_sources(paths: &Paths, cfg: &Merged) -> Vec<PluginSource> {
+    let sel = zygo_plugins::select::selection(cfg, None);
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let Ok(Some(lock)) = store::lock_until(&paths.plugin_store, false, deadline) else { return Vec::new() };
+    let (mut lines, mut missing) = (Vec::new(), Vec::new());
+    let mut out: Vec<PluginSource> = Vec::new();
+    for c in checked(paths, cfg, &sel, &[], &mut lines, &mut missing) {
+        if c.src.manifest.contributes.stages.is_empty() || out.iter().any(|s| s.manifest.name == c.src.manifest.name) {
             continue;
         }
-        let config = cfg.config.plugin.get(&src.manifest.name).and_then(|t| toml::to_string(t).ok()).unwrap_or_default();
-        set.plugins.push(ActivePlugin {
-            name: src.manifest.name,
-            marketplace: src.marketplace,
-            version: src.manifest.version,
-            digest: src.digest,
-            interface: major,
-            toggle: src.manifest.toggle,
-            store_dir: p.dir.clone(),
-            config,
-        });
+        out.push(c.src);
     }
     drop(lock);
-    if !missing.is_empty() {
-        lines.push(format!("plugins missing (offline): {}", missing.join(", ")));
-    }
-    (finish(set), lines)
+    out
 }
 
 /// The set with its id.

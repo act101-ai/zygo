@@ -51,6 +51,20 @@ const HOOK_WAT: &str = r#"(module
     (i32.const 1024))
 )"#;
 
+/// [`HOOK_WAT`] that also exports the proxy stage (PH-15): each request and response passes unchanged.
+fn stage_wat() -> String {
+    let stage = r#"  (func (export "zygo:host/proxy-stage@1.0.0#on-request")
+    (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
+    (i32.store8 (i32.const 2048) (i32.const 0))
+    (i32.const 2048))
+  (func (export "zygo:host/proxy-stage@1.0.0#on-response")
+    (param i32 i32 i32 i32 i32 i32 i32) (result i32)
+    (i32.store8 (i32.const 2048) (i32.const 0))
+    (i32.const 2048))
+)"#;
+    format!("{}{stage}", HOOK_WAT.strip_suffix(')').unwrap())
+}
+
 /// The child of the fault test: the folder of its session directory and the home of its paths.
 const CHILD_DIR: &str = "ZYGO_PH7_CHILD_SESSION_DIR";
 const CHILD_HOME: &str = "ZYGO_PH7_CHILD_HOME";
@@ -109,7 +123,9 @@ fn market(rig: &Rig, specs: &[Spec]) -> PathBuf {
         specs.iter().map(|s| format!(r#"{{"name":"{n}","source":"./plugins/{n}","description":"Demo","version":"1.0.0"}}"#, n = s.name)).collect();
     write(&m.join(".claude-plugin/marketplace.json"), format!(r#"{{"name":"mk","owner":{{"name":"Owner"}},"plugins":[{}]}}"#, entries.join(",")));
     let wasm = component(HOOK_WAT);
+    let staged = component(&stage_wat());
     for s in specs {
+        let wasm = if s.hooks.contains("stages") { &staged } else { &wasm };
         let dir = m.join("plugins").join(s.name);
         write(
             &dir.join(".claude-plugin/plugin.json"),
@@ -122,7 +138,7 @@ fn market(rig: &Rig, specs: &[Spec]) -> PathBuf {
                 s.name, s.interface, s.extra, s.hooks
             ),
         );
-        write(&dir.join("zygo/plugin.wasm"), &wasm);
+        write(&dir.join("zygo/plugin.wasm"), wasm);
     }
     git(&m, &["init", "-q", "-b", "main"]);
     git(&m, &["add", "-A"]);
@@ -417,4 +433,27 @@ fn three_faults_from_separate_processes_turn_the_plugin_off() {
     let c = zygo_plugin_host::Contribution { plugin: "f".into(), point: Point::Hook, name: "trap".into() };
     assert!(matches!(s.call(&c, Call::Hook { event: "Stop".into(), payload: "{}".into() }), Outcome::Absent(_)));
     assert_eq!(store.plugin_fault_count(&session, "f").unwrap(), 3, "a plugin that is off is not called");
+}
+
+#[test] // PH§6.12, D24, PH-15: `zygo serve` reads the team's proxy-stage plugins from its store
+fn the_team_sources_are_the_selected_approved_proxy_stage_plugins_of_the_store() {
+    let rig = rig();
+    let m = rig.root.join("mk");
+    let staged = "[\"quiet\"]\nstages = [\"tag\"]";
+    market(
+        &rig,
+        &[
+            Spec::new("hooky"),
+            Spec { hooks: staged, ..Spec::new("staged") },
+            Spec { hooks: staged, ..Spec::new("unapproved") },
+            Spec { hooks: staged, ..Spec::new("unselected") },
+        ],
+    );
+    user(&rig, &m.display().to_string(), &["hooky", "staged", "unapproved"], "");
+    let digests = synced(&rig, &["hooky", "staged", "unselected"]);
+    let sources = zygo_launch::plugin_host::team_sources(&rig.paths, &merged(&rig));
+    let got: Vec<(String, String, String)> = sources.iter().map(|s| (s.marketplace.clone(), s.manifest.name.clone(), s.digest.clone())).collect();
+    let digest = digests.iter().find(|(p, _)| p == "staged").unwrap().1.clone();
+    assert_eq!(got, [("mk".to_string(), "staged".to_string(), digest)]);
+    assert!(!sources[0].wasm.is_empty(), "the source holds the component bytes");
 }
