@@ -73,20 +73,61 @@ fn prompt_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
     })
 }
 
-/// `zygo hook workspace --event <event>` (workspaces design W§9.1, H1 D18): the one place that reads the real
-/// environment, the zygo path and the paths for the member hooks; `workspace::run` takes them as inputs.
+/// The name of the member hook in `TABLE`. Its code is the hook `workspace` of the plugin `zygo-workspace` (PH-23);
+/// the core part is [`workspace_hook`], and the plugin pass of `run` does not run it a second time.
+const WORKSPACE: &str = "workspace";
+
+/// `zygo hook workspace --event <event>` (workspaces design W§9.1, H1 D18; PH-23). The core keeps the parts that are
+/// its own: `--event` is required and must be one of `workspace::EVENTS`; a `prompt` line that `zygo hook prompt`
+/// consumes ends here (D4, R1: the rule is the core dispatcher's, `prompt::consumes`); no or an empty
+/// `ZYGO_SESSION_DIR` gives nothing. Then the plugin hooks `workspace` run with the CLI event (the client's
+/// `hook_event_name` does not name the member event) and their replies give the output by the rules of
+/// [`workspace_output`].
 fn workspace_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
     let Some(event) = input.cli_event.as_deref() else { anyhow::bail!("workspace: --event is required") };
-    let out = zygo_hooks::workspace::run(
-        event,
-        &serde_json::to_vec(&input.raw)?,
-        &Paths::from_env(),
-        &|k| std::env::var_os(k),
-        &std::env::current_exe().unwrap_or_default(),
-    )?;
-    Ok(match out {
-        Some(text) => HookOutput::Text(text),
-        None => HookOutput::None,
+    if !zygo_hooks::workspace::EVENTS.contains(&event) {
+        anyhow::bail!("workspace: unknown event \"{}\"", esc(event));
+    }
+    let consumed = |p: &str| zygo_hooks::prompt::consumes(p, zygo_core::hook::slash_dispatch());
+    if event == "prompt" && input.raw.get("prompt").and_then(serde_json::Value::as_str).is_some_and(consumed) {
+        return Ok(HookOutput::None);
+    }
+    let Some(sd) = session_dir_from_env() else { return Ok(HookOutput::None) };
+    let paths = Paths::from_env();
+    let ctx = HookCtx { session_dir: &sd, paths: &paths };
+    match plugin_texts(WORKSPACE, event, input, &ctx) {
+        Some(texts) => workspace_output(event, texts, &ctx),
+        None => Ok(HookOutput::None),
+    }
+}
+
+/// The event whose member hook reply is plain text (FX-33): the OpenCode plugin's `chat.message` call takes the
+/// delivery line as it is.
+const TEXT_EVENT: &str = "message";
+
+/// The output of the replies of the plugin hooks `workspace` (PH-23): a reply that starts with a line feed is the
+/// error of the call, the one stderr line of C6 (the rest of the text); a JSON object keeps the keys of the client
+/// contract and is merged as in [`run_plugin_hooks`]; for the event [`TEXT_EVENT`] the first reply that is no JSON
+/// object is the plain text output; any other reply is dropped with one session-log line. Each text passes the scrub of
+/// module text (PH§6.16).
+fn workspace_output(event: &str, texts: Vec<(String, String)>, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
+    let mut objects = Vec::new();
+    let mut plain = None;
+    for (label, text) in texts {
+        if let Some(e) = text.strip_prefix('\n') {
+            anyhow::bail!("{}", esc(e));
+        }
+        match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(serde_json::Value::Object(m)) => objects.push(contract_keys(m)),
+            _ if event == TEXT_EVENT => {
+                plain.get_or_insert_with(|| esc(&text));
+            }
+            _ => ctx.session_dir.append_log(&format!("plugin {label}: hook {WORKSPACE}: the reply is not a JSON object; output dropped")),
+        }
+    }
+    Ok(match (plain, objects.is_empty()) {
+        (Some(t), true) => HookOutput::Text(t),
+        _ => output_of(merge_all(objects)),
     })
 }
 
@@ -120,6 +161,26 @@ pub fn run_plugin_hooks(name: &str, input: &HookInput, ctx: &HookCtx) -> HookOut
 /// The replies of the plugin hooks of `name`, each one a scrubbed object; `None` when the session has no plugin hook of
 /// that name.
 fn plugin_replies(name: &str, input: &HookInput, ctx: &HookCtx) -> Option<Vec<serde_json::Map<String, serde_json::Value>>> {
+    let event = input.event.clone().or_else(|| input.cli_event.clone()).unwrap_or_default();
+    let mut replies = Vec::new();
+    for (label, text) in plugin_texts(name, &event, input, ctx)? {
+        match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(serde_json::Value::Object(m)) => replies.push(contract_keys(m)),
+            _ => ctx.session_dir.append_log(&format!("plugin {label}: hook {}: the reply is not a JSON object; output dropped", esc(name))),
+        }
+    }
+    Some(replies)
+}
+
+/// The keys of the client contract of a reply object, each text through `esc` (PH§6.16).
+fn contract_keys(m: serde_json::Map<String, serde_json::Value>) -> serde_json::Map<String, serde_json::Value> {
+    m.into_iter().filter(|(k, _)| OUTPUT_FIELDS.contains(&k.as_str())).map(|(k, v)| (k, scrub(v))).collect()
+}
+
+/// The reply texts of the plugin hooks of `name` for the event `event`, in contribution order, each with the label of
+/// its plugin; a call that gives no reply or a fault gives none. `None` when the session has no plugin hook of that
+/// name.
+fn plugin_texts(name: &str, event: &str, input: &HookInput, ctx: &HookCtx) -> Option<Vec<(String, String)>> {
     let active = ActiveSet::load(ctx.session_dir).filter(|s| !s.plugins.is_empty())?;
     let git: GitBuilder = std::sync::Arc::new(|d: &std::path::Path| zygo_plugins::sync::git_command(d));
     let mut session = Session::open(ctx.session_dir, ctx.paths, git);
@@ -128,24 +189,16 @@ fn plugin_replies(name: &str, input: &HookInput, ctx: &HookCtx) -> Option<Vec<se
     if hooks.is_empty() {
         return None;
     }
-    let event = input.event.clone().or_else(|| input.cli_event.clone()).unwrap_or_default();
     let payload = input.raw.to_string();
-    let mut replies = Vec::new();
+    let mut texts = Vec::new();
     for c in &hooks {
-        let Outcome::Contributed(Reply::Hook(Some(text))) = session.call(c, Call::Hook { event: event.clone(), payload: payload.clone() }) else {
+        let Outcome::Contributed(Reply::Hook(Some(text))) = session.call(c, Call::Hook { event: event.to_string(), payload: payload.clone() }) else {
             continue;
         };
-        match serde_json::from_str::<serde_json::Value>(&text) {
-            Ok(serde_json::Value::Object(m)) => {
-                replies.push(m.into_iter().filter(|(k, _)| OUTPUT_FIELDS.contains(&k.as_str())).map(|(k, v)| (k, scrub(v))).collect());
-            }
-            _ => {
-                let label = active.plugins.iter().find(|p| p.name == c.plugin).map_or_else(|| c.plugin.clone(), |p| p.label());
-                ctx.session_dir.append_log(&format!("plugin {label}: hook {}: the reply is not a JSON object; output dropped", esc(&c.name)));
-            }
-        }
+        let label = active.plugins.iter().find(|p| p.name == c.plugin).map_or_else(|| c.plugin.clone(), |p| p.label());
+        texts.push((label, text));
     }
-    Some(replies)
+    Some(texts)
 }
 
 /// The effective value of the `[features]` key `key` of a plugin toggle (D21): for a key of `toggle_keys`, the rule of
@@ -312,9 +365,9 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
         );
         // PH§6.3: the plugin hooks of the name run after the core hook; a hook with no stdin (`token`, `statusline`)
         // has no plugin hooks, as its output is not a hook reply. A stdin that does not parse already gave the core
-        // hook's error line, so the plugin hooks do not run on it.
+        // hook's error line, so the plugin hooks do not run on it. The member hook ran its plugin hooks itself.
         match plugin_sd() {
-            Some(sd) if HookInput::parse(agent, &stdin).is_ok() => {
+            Some(sd) if hook.name != WORKSPACE && HookInput::parse(agent, &stdin).is_ok() => {
                 (with_plugins(core, guarded_plugins(name, agent, &event, &sd, &stdin).unwrap_or(HookOutput::None)), code)
             }
             _ => (core, code),

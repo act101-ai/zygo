@@ -236,16 +236,21 @@ fn whole_secs(d: Duration) -> u64 {
     d.as_secs() + u64::from(d.subsec_nanos() > 0)
 }
 
-/// True for an executable file (unix: an execute bit; other systems: any file).
+/// True for an executable file (unix: an execute bit; other systems: any file). In the component the zygo program is
+/// outside the roots: `probe.stat` with links followed, a file with an execute bit.
 fn executable(p: &Path) -> bool {
-    let Ok(m) = std::fs::metadata(p) else { return false };
-    #[cfg(unix)]
+    #[cfg(target_arch = "wasm32")]
+    {
+        use crate::bindings::zygo::host1_1_0::probe;
+        probe::stat(&p.to_string_lossy(), true).is_some_and(|m| m.kind == probe::Kind::File && m.mode & 0o111 != 0)
+    }
+    #[cfg(all(not(target_arch = "wasm32"), unix))]
     {
         use std::os::unix::fs::PermissionsExt;
-        m.is_file() && m.permissions().mode() & 0o111 != 0
+        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     }
-    #[cfg(not(unix))]
-    m.is_file()
+    #[cfg(all(not(target_arch = "wasm32"), not(unix)))]
+    std::fs::metadata(p).is_ok_and(|m| m.is_file())
 }
 
 /// The end of try `try_no` of a wake of `key` at `now` (M§7.3): a wake of an idle member that met the quiet window
@@ -350,6 +355,12 @@ fn write_woken(path: &Path, now: SystemTime) -> anyhow::Result<()> {
 /// rename sees `<path> (deleted)` as its `current_exe` (Linux `/proc/<pid>/exe`): then `<path>` when it is a regular
 /// file. Else `None`.
 pub fn resolve_program(path: &Path) -> Option<PathBuf> {
+    #[cfg(target_arch = "wasm32")]
+    let regular = |p: &Path| {
+        use crate::bindings::zygo::host1_1_0::probe;
+        probe::stat(&p.to_string_lossy(), true).is_some_and(|m| m.kind == probe::Kind::File)
+    };
+    #[cfg(not(target_arch = "wasm32"))]
     let regular = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.is_file());
     if regular(path) {
         return Some(path.to_path_buf());

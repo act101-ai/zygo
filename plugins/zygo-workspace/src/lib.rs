@@ -11,6 +11,7 @@
 //! before the open.
 
 pub mod doctor;
+pub mod hook;
 pub mod sys;
 pub mod tool;
 pub mod tool_state;
@@ -100,6 +101,7 @@ pub(crate) mod bindings {
                 export zygo:host/config-check@1.1.0;
                 export zygo:host/verb@1.1.0;
                 export zygo:host/doctor@1.1.0;
+                export zygo:host/hook@1.1.0;
             }
         ",
         world: "zygo:workspace/workspace",
@@ -209,6 +211,24 @@ mod component {
                 }
                 _ => CheckResult::Fail(format!("zygo-workspace has no doctor check {name}")),
             }
+        }
+    }
+
+    impl crate::bindings::exports::zygo::host1_1_0::hook::Guest for Workspace {
+        /// The hook `workspace` with the CLI event `event` (the core passes the `--event` value) and the hook input
+        /// `payload`; the reply form of [`crate::hook::reply`].
+        fn on_hook(name: String, event: String, payload: String) -> Option<String> {
+            if name != "workspace" {
+                return Some(format!("\nzygo-workspace has no hook {}", crate::zcore::esc(&name)));
+            }
+            let paths = crate::zcore::paths::Paths::from_env();
+            let zygo = crate::sys::current_exe().unwrap_or_default();
+            let env = |k: &str| std::env::var_os(k);
+            let sync =
+                crate::hook::Env { clock: Box::new(crate::hook::SystemClock), spawner: Box::new(crate::hook::ZygoSpawner { zygo: zygo.clone() }) };
+            let wake = crate::hook::TmuxTurnWake { tmux: crate::verb::tmux_program(), zygo };
+            let inputs = crate::hook::Inputs { paths: &paths, env: &env, config: &user_config, sync: &sync, turn_wake: &wake };
+            crate::hook::reply(crate::hook::run(&event, payload.as_bytes(), &inputs))
         }
     }
 

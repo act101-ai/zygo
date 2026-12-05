@@ -218,7 +218,8 @@ fn the_mail_manifest_declares_the_mail_contributions_and_the_d45_rights() {
 }
 
 /// PH-23, PH§6.1 row `zygo-workspace`, D21, D45: the manifest of `zygo-workspace` gives the tool `workspace_down`, the
-/// verbs `down`, `ls` and `workspace`, the doctor check `mail-twin` and the config checks of the former module
+/// hook `workspace` (its children `zygo ws snapshot` and `zygo mail sync` are verbs of `zygo_verbs`), the verbs `down`,
+/// `ls` and `workspace`, the doctor check `mail-twin` and the config checks of the former module
 /// `workspace`, and holds the rights of D45; it has no `toggle` of its own (its tool checks the key `workspace_tool`).
 /// No module of `Module::ALL` declares a contribution of the former module: the declarations are of `PLUGIN_DECLS`.
 #[test]
@@ -232,7 +233,7 @@ fn the_workspace_manifest_declares_its_contributions_and_the_d45_rights() {
     assert_eq!(strings(&m["fs"]), ["workspace", "repo:read"]);
     assert_eq!(strings(&m["exec"]), ["tmux", "zygo", "systemd-run"]);
     assert_eq!(strings(&m["inherit_env"]), ["tmux", "zygo", "systemd-run"]);
-    assert_eq!(strings(&m["zygo_verbs"]), ["down"]);
+    assert_eq!(strings(&m["zygo_verbs"]), ["down", "ws", "mail"]);
     assert_eq!(
         strings(&m["env"]),
         [
@@ -250,12 +251,14 @@ fn the_workspace_manifest_declares_its_contributions_and_the_d45_rights() {
     assert_eq!((m["git"].as_bool(), m["probe"].as_bool()), (Some(true), Some(true)));
     let c = m["contributes"].as_table().unwrap();
     assert_eq!(strings(&c["tools"]), ["workspace_down"]);
+    assert_eq!(strings(&c["hooks"]), ["workspace"]);
     assert_eq!(strings(&c["verbs"]), ["down", "ls", "workspace"]);
     assert_eq!(strings(&c["doctor"]), ["mail-twin"]);
     assert_eq!(strings(&c["config"]), ["limits-members", "mail", "loadouts"]);
     let limits = m["limits"].as_table().unwrap();
     assert!(limits.contains_key("tool.workspace_down"), "[limits] tool.workspace_down");
     assert!(limits.contains_key("doctor.mail-twin"), "[limits] doctor.mail-twin");
+    assert_eq!(limits.get("hook.workspace").and_then(toml::Value::as_integer), Some(4500), "[limits] hook.workspace: the hook cap of D43");
     assert!(owner(Contribution::Tool, "workspace_down").is_none());
     for (kind, name) in [
         (Contribution::Hook, "workspace"),
