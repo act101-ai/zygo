@@ -27,7 +27,5 @@ libc.workspace = true
 zygo-plugin-host = { workspace = true, features = ["test-support"] }
 # `testing`: the default set built from `plugins/` (PH-16).
 zygo-plugins = { workspace = true, features = ["test-support"] }
-# `mail_sync`: the sync files of the mail sync tests (PH-22: they were `zygo-mail-sync`'s).
-zygo-hooks.workspace = true
 tempfile.workspace = true
 rusqlite.workspace = true

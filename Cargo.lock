@@ -4469,7 +4469,6 @@ dependencies = [
  "tokio",
  "zygo-config",
  "zygo-core",
- "zygo-hooks",
  "zygo-plugin-host",
  "zygo-plugins",
  "zygo-redact",
