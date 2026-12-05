@@ -967,7 +967,7 @@ P4-10 (zygo's own updates; fixture server as in `crates/zygo/tests/update.rs`; t
 42. The tick runs with `ZYGO_SESSION` and `ZYGO_WORKSPACE` set, off a TTY and with `-p`; it does not run with `[update] check = false` or `ZYGO_NO_UPDATE_CHECK=1`.
 43. The tick never prompts and never writes the binary (the test binary path is unchanged after a tick that finds a newer version).
 44. A failed GET writes `checked_at`, one session-log line, and no segment.
-45. The status line with `latest` newer than the session view's version shows segment 16: `update <new>`, the last segment of line 1; equal, older, or equal to `skip`: no segment; a 5 KiB or non-JSON file: no segment and no error output.
+45. The status line with `latest` newer than the session view's version shows segment 16: `* update <new>`, the last segment of line 1; equal, older, or equal to `skip`: no segment; a 5 KiB or non-JSON file: no segment and no error output.
 46. Under width pressure, segment 16 is removed first.
 47. `zygo status` prints the update line; the launcher prints the exit line when stderr is a TTY and not otherwise.
 
@@ -1099,4 +1099,4 @@ P4-11 (client updates):
 - 2026-12-02: K§6.2.2 row A-11; plugin sources design PS§6.6, built by PS-3 (phase 5 D96 R7): the criterion A-11.3 (the output style).
 - 2026-12-02: K§6.5.5 (the `zygo status` row and the sentence after the table), K§6.6 (the session view row), K§6.2.2 row A-22 (a note); built by UP-8 (phase 5 D91 R12, D96): the line forms of `zygo status` and `zygo doctor`, the view field `announce_client_updates`, and A-22.2 and A-22.3 are `met` for both clients.
 - 2026-12-03: K§6.2.1 (a table row), K§6.2.5 item 13, new K§6.2.8; operator request: assessment files, a projected grade file for an agent that is not a client, with no evidence. The first is the Antigravity CLI 1.5.20 (`docs/conformance/assessment/antigravity.toml`).
-- 2026-12-05: K§6.5.5 (the table row HUD, the segment 16 bullet); operator request: the text form of segment 16 for a zygo update starts with the marker `*`: `* update <new>`. The marker is plain ASCII and is the same in both icon sets. The client update form does not change.
+- 2026-12-05: K§6.5.5 (the table row HUD, the segment 16 bullet), K§11 item 45; operator request: the text form of segment 16 for a zygo update starts with the marker `*`: `* update <new>`. The marker is plain ASCII and is the same in both icon sets. The client update form does not change.

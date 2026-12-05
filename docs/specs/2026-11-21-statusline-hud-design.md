@@ -153,9 +153,9 @@ The order is that of the default layout of line 1 (AU9); the user can change it 
 | 14 | Trimmed | usage store, bytes ÷ 4 (OP1), session id from `view.json` (H§7.4) | `2` | `✂ 23k` |
 | 14a | Run time | `workspace.json` `members.<pane>.first_started_at`, else `pending.started_at`, else the ULID time of `view.session` (session run time design T§2.2) | `2` | yes, `󰅐 5h12m` |
 | 15 | `stale` / `offline` / `suspended` / `ended` | cache `outcome` and status age (AU20) | `2` / `31` / `33` / `31` | yes, when it applies |
-| 16 | Update `update <new>` (client model design K§6.5.5) | `update.json` `latest` through `zygo_core::update_state`, compared by the caller with the view's `zygo_version`; not the `skip` version | `33` | yes, last group, when pending |
+| 16 | Update `* update <new>` (client model design K§6.5.5) | `update.json` `latest` through `zygo_core::update_state`, compared by the caller with the view's `zygo_version`; not the `skip` version | `33` | yes, last group, when pending |
 
-Segment 16 (UP-3) is a local segment: `stale` does not dim it and `ended` does not drop it. The version passes `zygo_core::esc` (H-C6) and is not cut. It is read on each call and never cached. The client part of K§6.5.5 is added later (UP-8). The segment has one text form, `update <new>` (SL§6.1 rule 2).
+Segment 16 (UP-3) is a local segment: `stale` does not dim it and `ended` does not drop it. The version passes `zygo_core::esc` (H-C6) and is not cut. It is read on each call and never cached. The client part of K§6.5.5 is added later (UP-8). The segment has one text form, `* update <new>` (SL§6.1 rule 2).
 
 Member name and unread mail (M§9a) follow the workspace phase rules (AU25): shown only for a workspace member, read fresh on each call, never cached, hidden on any read error, and never removed for width. The member name passes `zygo_core::esc` (H-C6) and is cut at 32 cells (AU19). The hook never opens a message and reads no message text (M-C2).
 
@@ -310,7 +310,7 @@ With `NO_COLOR` set and non-empty, the HUD prints no escape byte at all and omit
 | Run time | `󰅐` (nf-md-clock_outline) | U+F0150 | `◷` | U+25F7 |
 | Truncation | `…` | U+2026 | `…` | U+2026 |
 
-Rule for the plain set (author): each plain glyph is in WGL4, the character set of the Windows console fonts (Consolas, Lucida Console) and of common Linux console fonts. Exception (OP15): the symbols `▣`, `◔`, `↺`, `✂`, `✉` and `◷` of line 1, and `▶`, `✖` and `▷` of line 2 (SL§6.8), replace label words and are not in WGL4; a console font without them shows a box. No segment has a label word in either set (OP15), except `update <new>` and `r<n>` (OP15 note). Each segment has one text form in each set (SL§6.1 rule 5).
+Rule for the plain set (author): each plain glyph is in WGL4, the character set of the Windows console fonts (Consolas, Lucida Console) and of common Linux console fonts. Exception (OP15): the symbols `▣`, `◔`, `↺`, `✂`, `✉` and `◷` of line 1, and `▶`, `✖` and `▷` of line 2 (SL§6.8), replace label words and are not in WGL4; a console font without them shows a box. No segment has a label word in either set (OP15), except `* update <new>` and `r<n>` (OP15 note). Each segment has one text form in each set (SL§6.1 rule 5).
 
 ### 6.6 Formats and limits
 
@@ -769,3 +769,4 @@ Author's calls for the planner. WS node ids and HUD node ids refer to `docs/work
 | 2026-12-02 | H§3 (the OpenCode non-goal, a note) | status line design SL§6.9 (P5-9), built by SL-18; written by FM-32 (phase 5 D90 R8, D96) | The OpenCode A-9 cell is partial after SL-18: OpenCode meets A-9.8 and A-9.9 through `zygo status` and does not meet A-9.10. |
 | 2026-12-02 | OP15, AU25, OP13, H§6.2 to H§6.6 | operator | The HUD showed `ws down` in a session started by `zygo claude`: a direct member has no tmux session, and `ws` is a fixed label. The tmux state segment is hidden for a direct member. Fixed labels are replaced by an icon and a color. |
 | 2026-12-02 | H§5 (Segment), OP13, OP15 (note), AU7, AU17, AU20, AU25, AU27, H§6.2 (rows 2, 2b, 9), H§6.3, H§6.4 (step 2, examples, color table), H§6.5 (rows Tmux state, Ctx, Mail, Cache, Trimmed, Run time; the plain-set rule), H§6.8, H§14 items 8, 17, 18, 22, 36 | operator (OP15); merged by SL-19 (phase 5 D98 (2), D100) | PR #391 is merged into phase-5 and its OP15 text is applied to the status line of SL§6: one text form for each segment, so its verbose text does not apply; the direct member comes from the view (EN-4); the segment id stays `phase`. |
+| 2026-12-05 | H§6.2 (row 16, the segment 16 note), H§6.5 (the plain-set rule) | operator | The zygo update segment starts with the marker `*`: `* update <new>` (K§6.5.5). The marker is plain ASCII, the same in both icon sets. |
