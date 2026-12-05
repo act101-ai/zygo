@@ -14,7 +14,6 @@ members = [
     "crates/zygo-plugins",
     "crates/zygo-launch",
     "crates/zygo-workspace",
-    "crates/zygo-mail-sync",
     "crates/zygo-plugin-host",
     "crates/zygo-scan",
     "tools/test-edits",
@@ -38,7 +37,6 @@ zygo-hooks = { path = "crates/zygo-hooks" }
 zygo-plugins = { path = "crates/zygo-plugins" }
 zygo-launch = { path = "crates/zygo-launch" }
 zygo-workspace = { path = "crates/zygo-workspace" }
-zygo-mail-sync = { path = "crates/zygo-mail-sync" }
 zygo-plugin-host = { path = "crates/zygo-plugin-host" }
 anyhow = "1.0.104"
 axum = "0.8.9"

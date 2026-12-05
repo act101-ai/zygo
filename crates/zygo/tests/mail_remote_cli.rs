@@ -15,15 +15,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use zygo::cmd::mail::{send_cli, watch_sync_step, watch_with};
+use zygo::cmd::mail::{plugin_verb, send_cli, watch_sync_step, watch_with, SendEnv};
 use zygo_config::{Config, LoadContext, MailConfig};
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
-use zygo_mail_sync::env::{Clock, Env, NoSeam, Probe, Spawner, Verdict, Wake};
-use zygo_mail_sync::outbox::pending;
-use zygo_mail_sync::registry::{write_cache, MemberCache};
-use zygo_mail_sync::state::{read_last_start, save, write_last_start, PublicCache, State, SyncPaths};
-use zygo_mail_sync::sync::{run_with, Mode, Opts, Report};
+use zygo_hooks::mail_sync::{pending, read_last_start, write_cache, write_last_start, Clock, Env, MemberCache, Spawner, SyncPaths};
+use zygo_plugin_host::session::SessionOpts;
+use zygo_plugin_host::{ExecCall, Form, ProcessOutput};
 use zygo_redact::secret::DeadlinePolicy;
 use zygo_workspace::mail::{mail_dir, Message};
 use zygo_workspace::state::{MemberRecord, Workspace};
@@ -65,18 +63,11 @@ fn not_local(v: &str) -> String {
     format!("zygo: {v} is not a local address; zygo mail read, ls and watch take a member of this machine\n")
 }
 
-struct Fixed(SystemTime);
-impl Clock for Fixed {
-    fn now(&self) -> SystemTime {
-        self.0
-    }
-}
-/// No public check runs: a send runs none, and the sync of a `file://` remote maps it to a local path (S§8.2).
-struct NoProbe;
-impl Probe for NoProbe {
-    fn probe(&self, _: &str) -> Verdict {
-        panic!("no public check runs in these tests")
-    }
+/// `mail/sync/state.json` of `sp` with the JSON object `v` (the state the plugin's sync writes, S§8.3).
+fn save(sp: &SyncPaths, v: serde_json::Value) {
+    zygo_workspace::mail::ensure_mail_dir(&sp.mail).unwrap();
+    zygo_workspace::mail::ensure_mail_dir(&sp.sync).unwrap();
+    std::fs::write(&sp.state, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
 }
 /// The spawn seam: each start records the number of outbox files at that moment; `fail` makes the start an error.
 struct Spawns {
@@ -96,12 +87,11 @@ impl Spawner for Spawns {
     }
 }
 /// The wake seam: records the keys of each wake; the time is the fixed clock.
-struct Woke(Arc<Mutex<Vec<Vec<String>>>>);
-impl Wake for Woke {
-    fn wake(&self, _: &Paths, _: &Workspace, keys: &[String], _: &MailConfig, now: SystemTime) {
+fn woke_seam(woke: Arc<Mutex<Vec<Vec<String>>>>) -> Box<dyn Fn(&Paths, &Workspace, &[String], &MailConfig, SystemTime)> {
+    Box::new(move |_: &Paths, _: &Workspace, keys: &[String], _: &MailConfig, now: SystemTime| {
         assert_eq!(now, at(T0));
-        self.0.lock().unwrap().push(keys.to_vec());
-    }
+        woke.lock().unwrap().push(keys.to_vec());
+    })
 }
 
 /// One machine with no remote: `Harness::no_tmux`, config `SYNC_ON` (host `a`), workspace `app` with ALICE `alice`,
@@ -139,15 +129,13 @@ fn cache(sp: &SyncPaths, hosts: &[(&str, &[&str])]) {
 fn cfg(p: &Paths) -> Config {
     zygo_config::load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap().config
 }
-fn env_of(x: &X, fail: bool, policy: DeadlinePolicy) -> Env {
-    Env {
+fn env_of(x: &X, fail: bool, policy: DeadlinePolicy) -> SendEnv {
+    SendEnv {
         paths: x.h.paths.clone(),
-        clock: Box::new(Fixed(at(T0))),
-        probe: Box::new(NoProbe),
-        seam: Box::new(NoSeam),
+        clock: Some(Arc::new(|| at(T0))),
         spawner: Box::new(Spawns { sp: x.sp.clone(), seen: Arc::clone(&x.seen), fail }),
-        wake: Box::new(Woke(Arc::clone(&x.woke))),
-        secret_policy: policy,
+        wake: woke_seam(Arc::clone(&x.woke)),
+        secret_policy: Some(policy),
     }
 }
 /// `send_cli` from `pane` with SUBJECT and `body`: (exit code, stdout, stderr).
@@ -294,8 +282,7 @@ fn own_host_address_is_a_local_send() {
 fn the_other_s7_2_refusals_write_nothing() {
     let x = setup();
     refused(send(&x, Some(ALICE), "carol@b", BODY), "zygo: unknown address; known addresses: bob@b");
-    save(&x.sp, &State { public: Some(PublicCache { url_sha256: vec!["0".repeat(64)], verdict: "public".into(), at: T0 }), ..Default::default() })
-        .unwrap();
+    save(&x.sp, serde_json::json!({"public": {"url_sha256": ["0".repeat(64)], "verdict": "public", "at": T0}}));
     refused(send(&x, Some(ALICE), "bob@b", BODY), PUBLIC);
     config(&x, "");
     refused(send(&x, Some(ALICE), "bob@b", BODY), SYNC_OFF);
@@ -404,13 +391,13 @@ const MEMBERS: &str = "kaaaaaaaa alice 0\nkeeeeeeee elena 0\nknnnnnnnn - 0\n";
 fn ls_ends_with_the_sync_line() {
     let x = setup();
     assert_eq!(ls(&x), format!("{MEMBERS}mail sync: last sync never, 0 in the outbox, 0 refused\n"));
-    save(&x.sp, &State { last_ok: Some(T0), ..Default::default() }).unwrap();
+    save(&x.sp, serde_json::json!({"last_ok": T0}));
     std::fs::create_dir_all(&x.sp.refused).unwrap();
     for (d, n) in [(&x.sp.outbox, 1u128), (&x.sp.outbox, 2), (&x.sp.refused, 3)] {
         std::fs::write(d.join(format!("{}.json", ulid::Ulid::from_parts(T0 * 1000, n))), "{}").unwrap();
     }
     assert_eq!(ls(&x), format!("{MEMBERS}mail sync: last sync 2023-11-14T22:13:20Z, 2 in the outbox, 1 refused\n"));
-    save(&x.sp, &State { last_ok: Some(T0), last_error: Some("fetch".into()), ..Default::default() }).unwrap();
+    save(&x.sp, serde_json::json!({"last_ok": T0, "last_error": "fetch"}));
     assert_eq!(ls(&x), format!("{MEMBERS}mail sync: last sync 2023-11-14T22:13:20Z, 2 in the outbox, 1 refused, last error fetch\n"));
     std::fs::write(&x.sp.state, "[]").unwrap(); // not an object: `load` refuses it
     assert_eq!(ls(&x), format!("{MEMBERS}mail sync: last sync -, 2 in the outbox, 1 refused\n"));
@@ -505,32 +492,25 @@ fn machine(r: &Remote, host: &str, members: &[(&str, &str)]) -> Harness {
 }
 
 /// No child starts in an in-process sync.
-struct NoSpawn;
-impl Spawner for NoSpawn {
-    fn spawn_sync(&self, _: &str) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-/// The wake of an in-process sync does nothing (MS-13 tests the wake).
-struct NoWake;
-impl Wake for NoWake {
-    fn wake(&self, _: &Paths, _: &Workspace, _: &[String], _: &MailConfig, _: SystemTime) {}
+/// What one sync did: the outbox files pushed and the messages delivered (the summary line of `zygo mail sync`).
+struct Report {
+    pushed: usize,
+    delivered: usize,
 }
 
-/// One in-process sync of machine `h` (`run_with`, `Mode::Cli`) with the fixed clock and an hour of secret-pass
-/// budget, as the zygo-mail-sync tests run it. The binary sync takes the 200 ms default, which a slow machine can
-/// miss at the commit-time secret check (global constraint: no deadline test in CI).
+/// One in-process sync of machine `h` (the plugin's verb `sync`, PH-22) with the fixed clock and an hour of
+/// secret-pass budget. The binary sync takes the 200 ms default, which a slow machine can miss at the commit-time
+/// secret check (global constraint: no deadline test in CI). The plugin's program starts (the wake after an import, the
+/// sync child) do nothing (MS-13 tests the wake). It must end with its summary line.
 fn sync_in(h: &Harness) -> Report {
-    let env = Env {
-        paths: h.paths.clone(),
-        clock: Box::new(Fixed(at(T0))),
-        probe: Box::new(NoProbe),
-        seam: Box::new(NoSeam),
-        spawner: Box::new(NoSpawn),
-        wake: Box::new(NoWake),
-        secret_policy: far(),
-    };
-    run_with(&env, WS_ID, Mode::Cli, &Opts::default()).unwrap()
+    let none = std::sync::Arc::new(|_: &ExecCall| Ok(ProcessOutput { status: 0, stdout: Vec::new(), stderr: Vec::new() }));
+    let opts = SessionOpts { clock: Some(Arc::new(|| at(T0))), secret_policy: Some(far()), exec_seam: Some(none), ..Default::default() };
+    let o = plugin_verb(&h.paths, None, vec!["sync".into(), WS_ID.into()], Form::Cli, opts).unwrap();
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let last = o.stdout.lines().last().unwrap_or_default();
+    let counts = last.strip_prefix("zygo: mail sync: ").and_then(|r| r.strip_suffix(" delivered")).and_then(|r| r.split_once(" sent, "));
+    let (pushed, delivered) = counts.unwrap_or_else(|| panic!("no summary line: {}", o.stdout));
+    Report { pushed: pushed.parse().unwrap(), delivered: delivered.parse().unwrap() }
 }
 
 /// Machines `b` (`bob`) and `a` (`alice`) on one remote, each synced in process; then `alice` sends `bob@b` the
@@ -545,14 +525,12 @@ fn sent_to_bob() -> (Remote, Harness, Harness, String) {
     let wa = a.store(WS_ID).read().unwrap().unwrap();
     let spa = SyncPaths::new(&a.paths, WS_ID).unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let env = Env {
+    let env = SendEnv {
         paths: a.paths.clone(),
-        clock: Box::new(Fixed(at(T0))),
-        probe: Box::new(NoProbe),
-        seam: Box::new(NoSeam),
+        clock: Some(Arc::new(|| at(T0))),
         spawner: Box::new(Spawns { sp: spa.clone(), seen: Arc::clone(&seen), fail: false }),
-        wake: Box::new(Woke(Arc::default())),
-        secret_policy: far(),
+        wake: woke_seam(Arc::default()),
+        secret_policy: Some(far()),
     };
     let (mut o, mut e) = (Vec::new(), Vec::new());
     let code = send_cli(&env, &wa, Some(ALICE), "bob@b", "\u{1b}[2Jhi", BODY, &cfg(&a.paths), &mut o, &mut e);
@@ -660,11 +638,7 @@ fn watch_steps(x: &X, looks: u64, fail: bool) -> Watched {
     let env = Env {
         paths: x.h.paths.clone(),
         clock: Box::new(Steps(Arc::clone(&reads))),
-        probe: Box::new(NoProbe),
-        seam: Box::new(NoSeam),
         spawner: Box::new(Starts { reads: Arc::clone(&reads), seen: Arc::clone(&seen), fail }),
-        wake: Box::new(NoWake),
-        secret_policy: far(),
     };
     let base = Instant::now();
     let calls = Cell::new(0u64);
@@ -706,7 +680,7 @@ fn watch_starts_the_sync_child_under_the_workspace_rate_limit() {
 }
 
 #[test] // W6: S§8.1 row 3 (review F1/F3): the looks go on after each start; the step does not wait for the child
-        // (the production `ChildSpawner` does not wait: `spawn_reaped`, tested in zygo-mail-sync)
+        // (the production `ChildSpawner` does not wait: `spawn_reaped`, tested in `zygo_hooks::mail_sync`)
 fn watch_looks_go_on_after_each_start() {
     let x = setup();
     let w = watch_steps(&x, 13, false); // the counting seam returns at once
@@ -751,12 +725,12 @@ fn doctor_prints_the_twin_line_only_while_last_error_is_twin() {
         out(&o).lines().filter(|l| *l == TWIN).count()
     };
     assert_eq!(twins(WS_ID), 0); // no state.json
-    save(&x.sp, &State { last_error: Some("twin".into()), ..Default::default() }).unwrap();
+    save(&x.sp, serde_json::json!({"last_error": "twin"}));
     assert_eq!(twins(WS_ID), 1);
     assert_eq!(twins("nothex"), 0); // no workspace: no line, exit 0
-    save(&x.sp, &State { last_error: Some("collision".into()), ..Default::default() }).unwrap();
+    save(&x.sp, serde_json::json!({"last_error": "collision"}));
     assert_eq!(twins(WS_ID), 0);
-    save(&x.sp, &State { last_ok: Some(T0), ..Default::default() }).unwrap();
+    save(&x.sp, serde_json::json!({"last_ok": T0}));
     assert_eq!(twins(WS_ID), 0);
 }
 
@@ -775,9 +749,9 @@ fn doctor_prints_the_twin_line_for_the_checkout_of_the_current_folder() {
         out(&o).lines().filter(|l| *l == TWIN).count()
     };
     assert_eq!(twins(&h.repo()), 0); // no state.json
-    save(&sp, &State { last_error: Some("twin".into()), ..Default::default() }).unwrap();
+    save(&sp, serde_json::json!({"last_error": "twin"}));
     assert_eq!(twins(&h.repo()), 1);
     assert_eq!(twins(h.root()), 0); // not a checkout: no workspace, no line, exit 0
-    save(&sp, &State { last_ok: Some(T0), ..Default::default() }).unwrap();
+    save(&sp, serde_json::json!({"last_ok": T0}));
     assert_eq!(twins(&h.repo()), 0);
 }

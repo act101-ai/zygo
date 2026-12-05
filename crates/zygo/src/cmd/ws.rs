@@ -10,15 +10,13 @@ use std::time::{Duration, Instant};
 use zygo_core::esc;
 use zygo_core::paths::Paths;
 use zygo_core::session_view::{ResumeNote, SubagentRef};
+use zygo_hooks::mail_sync::{self as outbox, SyncPaths};
 use zygo_hooks::workspace::snapshot_child;
 use zygo_launch::client::adapter_for;
 use zygo_launch::env::Env;
 use zygo_launch::gate::launch_gate;
 use zygo_launch::launcher::AgentSession;
 use zygo_launch::{LaunchOpts, ResumeCtx, Resumed};
-use zygo_mail_sync::branch::remove_worktree;
-use zygo_mail_sync::outbox;
-use zygo_mail_sync::state::SyncPaths;
 use zygo_workspace::admin;
 use zygo_workspace::identity::{valid_pane_key, valid_ws_id};
 use zygo_workspace::mux;
@@ -241,9 +239,17 @@ pub(crate) fn forget_recount(paths: &Paths, ws: &Workspace, counted: (usize, usi
 /// `symlink_metadata` right before that removal (review R2-4): git ran for up to 10 s, and a link put at either
 /// meanwhile is removed as a link. Only a failed filesystem removal is an `Err`, which names the folder.
 fn remove_sync_worktree(sp: &SyncPaths, main_root: &Path) -> Result<(), String> {
-    remove_sync_worktree_with(sp, &mut || {
-        main_root.is_dir() && remove_worktree(main_root, &sp.worktree, Instant::now() + WORKTREE_REMOVE_BOUND).is_ok()
-    })
+    remove_sync_worktree_with(sp, &mut || main_root.is_dir() && remove_worktree(main_root, &sp.worktree, Instant::now() + WORKTREE_REMOVE_BOUND))
+}
+
+/// S§6.3 remove: `git worktree remove --force -- <wt>` in `main_root` through the hardened builder and the
+/// maintenance overrides of mail sync (S-C4), ended at `deadline`; only that path. `true` when git exited 0.
+fn remove_worktree(main_root: &Path, wt: &Path, deadline: Instant) -> bool {
+    let Some(wt) = wt.to_str() else { return false };
+    let mut c = zygo_plugins::sync::git_command(main_root);
+    c.args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "fetch.writeCommitGraph=false"]);
+    c.args(["worktree", "remove", "--force", "--", wt]);
+    zygo_work::repo::run_whole(c, deadline).is_ok_and(|w| w.ok)
 }
 
 /// [`remove_sync_worktree`] with the git step `git` (a test seam): `true` when `git worktree remove` ran and exited 0.
@@ -925,7 +931,7 @@ mod tests {
         let p = temp_paths(td.path());
         let ws = Workspace::new(WS); // main_root empty: no git
         assert_eq!(ask(&p, &ws, false, "n\n"), (Ok(true), String::new(), 0));
-        let outbox = zygo_mail_sync::state::SyncPaths::new(&p, WS).unwrap().outbox;
+        let outbox = SyncPaths::new(&p, WS).unwrap().outbox;
         std::fs::create_dir_all(&outbox).unwrap();
         for f in ["01ARZ3NDEKTSV4RRFFQ69G5FAV.json", "01ARZ3NDEKTSV4RRFFQ69G5FAW.json"] {
             std::fs::write(outbox.join(f), b"{}").unwrap();
@@ -943,7 +949,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let p = temp_paths(td.path());
         let ws = Workspace::new(WS);
-        let refused = zygo_mail_sync::state::SyncPaths::new(&p, WS).unwrap().refused;
+        let refused = SyncPaths::new(&p, WS).unwrap().refused;
         std::fs::create_dir_all(&refused).unwrap();
         for f in ["01ARZ3NDEKTSV4RRFFQ69G5FAV.json", "01ARZ3NDEKTSV4RRFFQ69G5FAW.json", "01ARZ3NDEKTSV4RRFFQ69G5FAX.json"] {
             std::fs::write(refused.join(f), b"{}").unwrap();
@@ -987,7 +993,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let td = tempfile::tempdir().unwrap();
         let p = temp_paths(td.path());
-        let sp = zygo_mail_sync::state::SyncPaths::new(&p, WS).unwrap();
+        let sp = SyncPaths::new(&p, WS).unwrap();
         let mut ws = Workspace::new(WS);
         ws.main_root = td.path().join("plain"); // a folder that is no repository: git fails there
         std::fs::create_dir_all(&ws.main_root).unwrap();
@@ -1016,7 +1022,7 @@ mod tests {
     fn remove_after_git_removes_a_link_made_during_git_and_not_its_target() {
         let td = tempfile::tempdir().unwrap();
         let p = temp_paths(td.path());
-        let sp = zygo_mail_sync::state::SyncPaths::new(&p, WS).unwrap();
+        let sp = SyncPaths::new(&p, WS).unwrap();
         let id_dir = sp.worktree.parent().unwrap().to_path_buf();
         let other = td.path().join("other");
         for swap_id_dir in [true, false] {

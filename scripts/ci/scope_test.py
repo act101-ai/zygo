@@ -1373,7 +1373,7 @@ class OutsideReads(unittest.TestCase):
             # Only the tests of zygo-proxy read fixtures/claude-code/sse and fixtures/codex: the crates that need
             # zygo-proxy (zygo-mcp through zygo-workspace, for example) do not get them from it.
             ("fixtures/claude-code/sse/README.md", {"zygo-proxy"},
-             {"zygo-config", "zygo-mcp", "zygo-mail-sync", "zygo-results", "zygo-work"}),
+             {"zygo-config", "zygo-mcp", "zygo-results", "zygo-work"}),
             ("fixtures/codex/help.txt", {"zygo-proxy"},
              {"zygo-core", "zygo-config", "zygo-plugins", "zygo-redact", "zygo-usage", "zygo-work", "zygo-hooks",
               "zygo-workspace", "zygo-launch", "zygo"}),

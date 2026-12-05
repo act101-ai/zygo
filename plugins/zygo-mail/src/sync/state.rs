@@ -8,9 +8,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use crate::sync::core::Paths;
+use crate::sync::ulid::Ulid;
 use serde::{Deserialize, Serialize};
-use ulid::Ulid;
-use zygo_core::paths::Paths;
 
 /// The paths of the sync state of one workspace (S§15; W§7.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,10 +53,10 @@ impl SyncPaths {
     /// The sync paths of workspace `ws_id`. An id that is not `^[0-9a-f]{16}$` (AU84) is `InvalidInput`, so no
     /// path leaves `workspaces_dir` or `workspace_cache_dir`. It creates nothing.
     pub fn new(paths: &Paths, ws_id: &str) -> std::io::Result<SyncPaths> {
-        if !zygo_workspace::identity::valid_ws_id(ws_id) {
+        if !crate::sync::core::valid_ws_id(ws_id) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "the workspace id is not 16 lower-case hex characters"));
         }
-        let m = zygo_workspace::mail::mail_dir(paths, ws_id);
+        let m = paths.workspaces_dir().join(ws_id).join("mail");
         let outbox = m.join("outbox");
         let sync = m.join("sync");
         Ok(SyncPaths {
@@ -80,73 +80,50 @@ impl SyncPaths {
     }
 
     /// The state of the workspace: the M§5 taker of `mail/lock` that a remote send uses (S§7.6 step 4, FX-28).
-    pub(crate) fn store(&self) -> zygo_workspace::state::Store {
-        zygo_workspace::state::Store::open(&self.paths, &self.ws_id)
+    pub(crate) fn store(&self) -> crate::sync::core::Store {
+        crate::sync::core::Store::open(&self.paths, &self.ws_id)
     }
 }
 
-/// W-C4, M-C4: makes `path`'s folder `0700` (no parent: a missing parent is `NotFound`, MS-21 review R2-1), then writes `bytes` to a `0600` temp file in it,
-/// syncs it and renames it over `path` (`zygo_core::session_dir::write_atomic`), then syncs the folder (unix).
+/// W-C4, M-C4: checks `path`'s folder (no parent made: a missing parent is `NotFound`, MS-21 review R2-1), then
+/// writes `bytes` to a temp file in it, syncs it and renames it over `path` (`crate::sync::core::write_atomic`).
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "write_atomic: the path has no folder"))?;
-    zygo_workspace::mail::ensure_mail_dir(dir)?;
-    zygo_core::session_dir::write_atomic(path, bytes).map_err(to_io)?;
-    sync_dir(dir)
+    crate::sync::core::ensure_mail_dir(dir)?;
+    crate::sync::core::write_atomic(path, bytes)
 }
 
-/// Syncs folder `dir` (unix), so a rename or a new name in it lasts through a power loss: S§19 #14 counts on the
-/// imported log and the state files after a crash. No test can show a power loss.
-fn sync_dir(dir: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    File::open(dir)?.sync_all()?;
-    #[cfg(not(unix))]
-    let _ = dir;
-    Ok(())
-}
-
-/// `write_atomic` for a file under `mail/sync/` or `mail/outbox/`: `mail/` itself is checked first (`0700`, no
-/// link, M-C4), as `write_atomic` checks only the file's own folder.
+/// `write_atomic` for a file under `mail/sync/` or `mail/outbox/`: `mail/` itself is checked first (no link, M-C4),
+/// as `write_atomic` checks only the file's own folder.
 fn write_file(sp: &SyncPaths, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    zygo_workspace::mail::ensure_mail_dir(&sp.mail)?;
+    crate::sync::core::ensure_mail_dir(&sp.mail)?;
     write_atomic(path, bytes)
 }
 
-/// The `io::Error` inside the core writer's `anyhow::Error` (a failed rename is a `tempfile::PersistError`).
-fn to_io(e: anyhow::Error) -> io::Error {
-    match e.downcast::<io::Error>() {
-        Ok(e) => e,
-        Err(e) => match e.downcast::<tempfile::PersistError>() {
-            Ok(p) => p.error,
-            Err(e) => io::Error::other(e),
-        },
+/// Syncs folder `dir` so a rename or a new name in it lasts through a power loss (S§19 #14); WASI may not open a
+/// folder as a file, so a failure is not an error.
+fn sync_dir(dir: &Path) {
+    if let Ok(f) = File::open(dir) {
+        let _ = f.sync_all();
     }
 }
 
-/// Opens `path` for reading with no link follow and no wait on a FIFO. `Ok(None)` when it does not exist; a link
-/// or anything that is not a regular file is `InvalidInput`. (`zygo_workspace::mail::store::open_regular` has a
-/// size cap for messages and gives no error kind, so it does not fit here.)
+/// Opens `path` for reading with no link follow: its metadata is read first (WASI has no `O_NOFOLLOW`).
+/// `Ok(None)` when it does not exist; a link or anything that is not a regular file is `InvalidInput`.
 fn open_regular(path: &Path) -> io::Result<Option<File>> {
     let refused = || io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a regular file", path.display()));
-    let mut o = OpenOptions::new();
-    o.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-    }
-    #[cfg(not(unix))]
     match fs::symlink_metadata(path) {
         Ok(m) if !m.is_file() => return Err(refused()),
-        _ => {}
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
     }
-    let f = match o.open(path) {
+    let f = match File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        #[cfg(unix)]
-        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err(refused()),
         Err(e) => return Err(e),
     };
     if !f.metadata()?.is_file() {
@@ -195,9 +172,19 @@ pub fn make_identity(sp: &SyncPaths) -> std::io::Result<String> {
     if let Some(v) = identity(sp)? {
         return Ok(v);
     }
-    let v = format!("{:032x}", rand::random::<u128>());
+    let v = format!("{:032x}", random_u128());
     write_file(sp, &sp.identity, v.as_bytes())?;
     Ok(v)
+}
+
+/// 128 random bits (WASI random, through the random keys of `RandomState`).
+fn random_u128() -> u128 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut a = std::collections::hash_map::RandomState::new().build_hasher();
+    a.write_u64(0);
+    let mut b = std::collections::hash_map::RandomState::new().build_hasher();
+    b.write_u64(a.finish());
+    (u128::from(a.finish()) << 64) | u128::from(b.finish())
 }
 
 /// S§8.2: the cached public check. A missing `url_sha256` or `at` takes its default, which makes the cache stale
@@ -291,11 +278,7 @@ fn check_state(s: &State) -> io::Result<()> {
         }
     }
     // FX-30: a canonical ULID and a pane key (AU84), so a path made from an entry stays in `mail/<key>/`.
-    if !s
-        .pending_wake
-        .iter()
-        .all(|(id, key)| Ulid::from_string(id).is_ok_and(|u| u.to_string() == *id) && zygo_workspace::identity::valid_pane_key(key))
-    {
+    if !s.pending_wake.iter().all(|(id, key)| Ulid::from_string(id).is_ok_and(|u| u.to_string() == *id) && crate::sync::core::valid_pane_key(key)) {
         return bad("pending_wake");
     }
     Ok(())
@@ -370,15 +353,14 @@ pub fn imported_load(sp: &SyncPaths) -> std::io::Result<HashSet<Ulid>> {
 /// does not end with `\n` (a torn entry), a `\n` goes first, so the new entry is a line of its own. The log is
 /// never trimmed (S§13 limit 6). `mail/` and `mail/sync/` are checked first.
 pub fn imported_append(sp: &SyncPaths, id: Ulid) -> std::io::Result<()> {
-    zygo_workspace::mail::ensure_mail_dir(&sp.mail)?;
-    zygo_workspace::mail::ensure_mail_dir(&sp.sync)?;
+    crate::sync::core::ensure_mail_dir(&sp.mail)?;
+    crate::sync::core::ensure_mail_dir(&sp.sync)?;
+    match fs::symlink_metadata(&sp.imported) {
+        Ok(m) if !m.is_file() => return Err(io::Error::new(io::ErrorKind::InvalidInput, "mail/sync/imported is not a regular file")),
+        _ => {}
+    }
     let mut o = OpenOptions::new();
     o.read(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-    }
     let (mut f, created) = match o.clone().create_new(true).open(&sp.imported) {
         Ok(f) => (f, true),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (o.open(&sp.imported)?, false),
@@ -387,13 +369,6 @@ pub fn imported_append(sp: &SyncPaths, id: Ulid) -> std::io::Result<()> {
     let meta = f.metadata()?;
     if !meta.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "mail/sync/imported is not a regular file"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if meta.permissions().mode() & 0o7777 != 0o600 {
-            f.set_permissions(fs::Permissions::from_mode(0o600))?;
-        }
     }
     let mut line = String::with_capacity(28);
     if meta.len() > 0 {
@@ -410,7 +385,7 @@ pub fn imported_append(sp: &SyncPaths, id: Ulid) -> std::io::Result<()> {
     f.sync_all()?;
     if created {
         // the new name in `sync/` must last too (S§19 #14)
-        sync_dir(&sp.sync)?;
+        sync_dir(&sp.sync);
     }
     Ok(())
 }

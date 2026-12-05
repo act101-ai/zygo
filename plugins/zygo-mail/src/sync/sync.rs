@@ -2,29 +2,26 @@
 //! A pass imports (S§8.5), wakes (S§10.1), commits the outbox after the secret pass (S§8.6 "At commit") and the own
 //! files (S§7.3, S§7.4), pushes, and prunes (S§9). Every `errors.log` line holds a ULID, pattern ids or a check name only (S-C2).
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ulid::Ulid;
-use zygo_config::{Config, LoadContext, SyncOff, SyncSettings};
-use zygo_core::file_lock::{FileLock, Mode as LockMode, NotLocked, TryLockError};
-use zygo_work::repo::Flow;
-use zygo_workspace::mail::{names, store, Delivery, MailError, Message, MAIL_LOCK_WAIT};
-use zygo_workspace::state::{lock_is_at, Store, Workspace};
+use crate::sync::core::{self as names, Config, Delivery, MailError, Store, SyncOff, SyncSettings, Workspace, MAIL_LOCK_WAIT};
+use crate::sync::sys::{self, Flow, Held};
+use crate::sync::ulid::Ulid;
 
-use crate::address;
-use crate::branch::{self, BranchError, Change, Fetched, Pushed};
-use crate::env::{Clock, Crash, Env, Verdict};
-use crate::identity::{self, own_hosts, read_meta, TipMeta};
-use crate::import::{self, Target};
-use crate::outbox::NoticeError;
-use crate::prune::{self, Pruned};
-use crate::public;
-use crate::registry::{write_cache, Ack, MemberCache, Registry, ACK_ENTRIES_MAX, MEMBERS_MAX};
-use crate::secret::{self, Outcome};
-use crate::state::{self, State, SyncPaths};
+use crate::sync::address;
+use crate::sync::branch::{self, BranchError, Change, Fetched, Pushed};
+use crate::sync::env::{Clock, Crash, Env, Verdict};
+use crate::sync::identity::{self, own_hosts, read_meta, TipMeta};
+use crate::sync::import::{self, Target};
+use crate::sync::outbox::NoticeError;
+use crate::sync::prune::{self, Pruned};
+use crate::sync::public;
+use crate::sync::registry::{write_cache, Ack, MemberCache, Registry, ACK_ENTRIES_MAX, MEMBERS_MAX};
+use crate::sync::secret::{self, Outcome};
+use crate::sync::state::{self, State, SyncPaths};
 
 /// S§8.3 step 4: the deadline of one pass.
 pub const PASS_DEADLINE: Duration = Duration::from_secs(120);
@@ -106,10 +103,10 @@ pub(crate) struct Ctx<'a> {
     pub(crate) sp: SyncPaths,
     pub(crate) store: Store,
     pub(crate) ws: Workspace,
-    /// The state folder `<workspaces_dir>/<id>/` that the gate read the record in, held open so its inode is not
-    /// used again while this sync runs (unix; `None` elsewhere): a forget and a new workspace of the same id make a
-    /// new folder (MS-21 review R2-2).
-    state_dir: Option<File>,
+    /// The device and inode of the state folder `<workspaces_dir>/<id>/` that the gate read the record in
+    /// (`probe.stat`): a forget and a new workspace of the same id make a new folder (MS-21 review R2-2). WASI cannot
+    /// hold the folder open, so an inode that the system gives again is not told apart.
+    state_dir: Option<(u64, u64)>,
     pub(crate) cfg: Config,
     pub(crate) s: SyncSettings,
 }
@@ -198,14 +195,15 @@ fn sync_passes(env: &Env, ws_id: &str, mode: Mode, opts: &Opts, pass_deadline: D
     let mut note_open = mode == Mode::Cli;
     loop {
         let lock = match take_lock(&c.sp, mode, &*env.clock) {
-            Ok(Some(f)) => f,
+            Ok(Taken::Held(h)) => h,
             // A pass ran: the holder of the lock owns the mark and runs the next pass (S§8.3 step 17).
-            Ok(None) if report.passes > 0 => return Ok(report),
-            Ok(None) => return Err(SyncError::Busy),
+            Ok(Taken::Busy) if report.passes > 0 => return Ok(report),
+            Ok(Taken::Busy) => return Err(SyncError::Busy),
+            Ok(Taken::Moved) => return forgotten(mode, report),
             Err(_) if c.state_gone() => return forgotten(mode, report),
             Err(f) => return Err(c.stopped(f, false)),
         };
-        match c.recheck(lock.file()) {
+        match c.recheck() {
             Recheck::Same => {}
             Recheck::Forgotten => return forgotten(mode, report),
             Recheck::Unreadable => return Err(record_error()),
@@ -287,12 +285,9 @@ impl Ctx<'_> {
     /// the gate's workspace (its id, name, common folder or main worktree differ, or, on unix, its state folder is a
     /// new one). `Unreadable`: the record cannot be read, as at the gate. A record change that keeps the workspace
     /// (its phase, its snapshot count, its members) is `Same`.
-    fn recheck(&self, lock: &File) -> Recheck {
-        if !lock_is_at(lock, &self.sp.lock) {
-            return Recheck::Forgotten;
-        }
+    fn recheck(&self) -> Recheck {
         let same_dir = match &self.state_dir {
-            Some(d) => file_id(d.metadata()).is_some_and(|id| file_id(std::fs::symlink_metadata(self.store.dir())) == Some(id)),
+            Some(id) => file_id(self.store.dir()) == Some(*id),
             None => true,
         };
         match self.store.read() {
@@ -351,41 +346,19 @@ fn gate<'a>(env: &'a Env, ws_id: &'a str) -> Result<Ctx<'a>, SyncError> {
     let record = record_error;
     let sp = SyncPaths::new(&env.paths, ws_id).map_err(|_| record())?;
     let Ok(Some(ws)) = store.read() else { return Err(record()) };
-    let ctx = LoadContext { paths: env.paths.clone(), repo: Some(ws.main_root.clone()), team: None };
-    let cfg = zygo_config::load(&ctx).map_err(|_| SyncError::Stopped { line: GATE_CONFIG_LINE.into(), check: "config" })?.config;
-    let s = zygo_workspace::mail::sync_for_workspace(&cfg, &ws).map_err(SyncError::Off)?;
-    let state_dir = open_state_dir(store.dir()).map_err(|_| record())?;
+    // The repository file cannot set `[mail]` (layers 1-4: it is read and ignored), so the user scope is the config.
+    let cfg = names::load_config().map_err(|_| SyncError::Stopped { line: GATE_CONFIG_LINE.into(), check: "config" })?;
+    let s = names::sync_for_workspace(&cfg, &ws).map_err(SyncError::Off)?;
+    if !std::fs::symlink_metadata(store.dir()).is_ok_and(|m| m.is_dir()) {
+        return Err(record());
+    }
+    let state_dir = file_id(store.dir());
     Ok(Ctx { env, ws_id, sp, store, ws, state_dir, cfg, s })
 }
 
-/// MS-21 review R2-2: the state folder `dir` opened with no link followed (unix), or `None` (other platforms).
-fn open_state_dir(dir: &Path) -> std::io::Result<Option<File>> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut o = OpenOptions::new();
-        o.read(true).custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC);
-        o.open(dir).map(Some)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-        Ok(None)
-    }
-}
-
-/// The device and inode of `meta` (unix); `None` for an error, and on every other platform.
-fn file_id(meta: std::io::Result<std::fs::Metadata>) -> Option<(u64, u64)> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        meta.ok().map(|m| (m.dev(), m.ino()))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = meta;
-        None
-    }
+/// The device and inode of `dir` (`probe.stat`, no link followed); `None` when it cannot be read.
+fn file_id(dir: &Path) -> Option<(u64, u64)> {
+    sys::get().file_id(dir)
 }
 
 /// S§8.3 steps 1 and 3, S§15: `f` under the gate and the CLI lock. A lock held by another after the CLI wait is
@@ -396,12 +369,13 @@ pub(crate) fn locked<T>(env: &Env, ws_id: &str, f: impl FnOnce(&Ctx) -> Result<T
     let c = gate(env, ws_id)?;
     env.seam.at("after_gate").map_err(|e| c.stopped(e.into(), false))?;
     let out = match take_lock(&c.sp, Mode::Cli, &*env.clock) {
-        Ok(Some(lock)) => match c.recheck(lock.file()) {
+        Ok(Taken::Held(_lock)) => match c.recheck() {
             Recheck::Same => f(&c).map_err(|e| c.stopped(e, true)),
             Recheck::Forgotten => return Err(forgotten_error()),
             Recheck::Unreadable => return Err(record_error()),
         },
-        Ok(None) => return Err(SyncError::Busy),
+        Ok(Taken::Moved) => return Err(forgotten_error()),
+        Ok(Taken::Busy) => return Err(SyncError::Busy),
         Err(_) if c.state_gone() => return Err(forgotten_error()),
         Err(f) => return Err(c.stopped(f, false)),
     };
@@ -411,39 +385,42 @@ pub(crate) fn locked<T>(env: &Env, ws_id: &str, f: impl FnOnce(&Ctx) -> Result<T
     out
 }
 
-/// S§8.3 step 3: the lock on `mail/sync/lock`. Held by another (`Ok(None)`): at once for a child; the CLI tries each
-/// 5 ms until [`LOCK_WAIT`] has passed on the injected clock. A folder, open or lock error is the `lock` stop. A lock
-/// file that is a link or not a regular file is never opened as the lock (no link followed, `O_NONBLOCK` so a FIFO
-/// does not wait, the handle checked), so no sync holds it and `zygo ws forget` goes on without it (S§7.6 step 1,
-/// FX-24 review R2 F4).
-fn take_lock(sp: &SyncPaths, mode: Mode, clock: &dyn Clock) -> Result<Option<FileLock>, Fail> {
+/// What [`take_lock`] got.
+pub(crate) enum Taken {
+    /// The lock, held until the value is dropped.
+    Held(Held),
+    /// Another holder kept it (at once for a child; for the CLI, for the whole [`LOCK_WAIT`]).
+    Busy,
+    /// The locked file is no longer the file at `mail/sync/lock`: `zygo ws forget` unlinked the file this sync waited
+    /// on (MS-21 review F1; the host checks it after it takes the lock, D47).
+    Moved,
+}
+
+/// S§8.3 step 3: the lock on `mail/sync/lock` (`lock.acquire`, the OS lock of the core). Held by another: at once
+/// for a child; the CLI tries each 5 ms until [`LOCK_WAIT`] has passed on the injected clock. A folder, open or lock
+/// error is the `lock` stop. A lock file that is a link or not a regular file is never opened as the lock (the host
+/// follows no link and does not wait on a FIFO), so no sync holds it and `zygo ws forget` goes on without it (S§7.6
+/// step 1, FX-24 review R2 F4).
+pub(crate) fn take_lock(sp: &SyncPaths, mode: Mode, clock: &dyn Clock) -> Result<Taken, Fail> {
     let fail = || stop("lock");
     for d in [&sp.mail, &sp.sync] {
-        zygo_workspace::mail::ensure_mail_dir(d).map_err(|_| fail())?;
+        crate::sync::core::ensure_mail_dir(d).map_err(|_| fail())?;
     }
-    let mut o = OpenOptions::new();
-    o.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-    }
-    let mut f = o.open(&sp.lock).map_err(|_| fail())?;
-    if !f.metadata().is_ok_and(|m| m.is_file()) {
+    if std::fs::symlink_metadata(&sp.lock).is_ok_and(|m| !m.is_file()) {
         return Err(fail());
     }
     let start = clock.now();
     loop {
-        match FileLock::try_lock(f, LockMode::Exclusive) {
-            Ok(l) => return Ok(Some(l)),
-            Err(NotLocked { error: TryLockError::Error(_), .. }) => return Err(fail()),
-            Err(NotLocked { file, error: TryLockError::WouldBlock }) => {
+        match sys::get().lock(&sp.lock, true, 0) {
+            Ok(Some(h)) => return Ok(Taken::Held(h)),
+            Ok(None) => {
                 if mode == Mode::Child || clock.now() >= start + LOCK_WAIT {
-                    return Ok(None);
+                    return Ok(Taken::Busy);
                 }
                 std::thread::sleep(LOCK_POLL);
-                f = file;
             }
+            Err(e) if e.starts_with("moved:") => return Ok(Taken::Moved),
+            Err(_) => return Err(fail()),
         }
     }
 }
@@ -622,7 +599,7 @@ fn prune_step(c: &Ctx, report: &mut Report, base: &str, meta: &TipMeta, identity
 /// so the pass loads the state after it.
 pub(crate) fn public_check(c: &Ctx, report: &mut Report, deadline: Instant) -> Result<(), Fail> {
     let root = &c.ws.main_root;
-    let w = crate::git::run(root, &["remote"], deadline).map_err(|_| stop("remote"))?;
+    let w = crate::sync::git::run(root, &["remote"], deadline).map_err(|_| stop("remote"))?;
     if !w.ok {
         return Err(stop("remote"));
     }
@@ -716,7 +693,7 @@ fn outbox(
         if Instant::now() >= deadline || c.env.clock.now() >= pass_end {
             return Err(stop("deadline"));
         }
-        match secret::check(&value, &c.cfg.redaction, &c.ws.main_root, &c.env.secret_policy) {
+        match secret::check(&value, &c.ws.main_root) {
             Outcome::Clear => {
                 changes.push(Change::Add { path, bytes });
                 sent.push(p);
@@ -774,7 +751,7 @@ fn refuse(c: &Ctx, id: Ulid, ids: &[String], body: Option<&str>, notified: &mut 
         let each = || -> Result<(), NoticeError> {
             for t in targets {
                 let label = t.name.clone().unwrap_or_else(|| t.key.clone());
-                let msg = Message::new("zygo", &label, subject, body.unwrap_or(secret_body), now).map_err(write_error)?;
+                let msg = names::new_message("zygo", &label, subject, body.unwrap_or(secret_body), now).map_err(write_error)?;
                 d.deliver(&t.key, &label, &msg, c.cfg.mail.max_unread).map_err(write_error)?;
                 notified.keys.push(t.key);
                 sent = true;
@@ -787,7 +764,7 @@ fn refuse(c: &Ctx, id: Ulid, ids: &[String], body: Option<&str>, notified: &mut 
         }
         r
     };
-    match crate::outbox::refuse(&c.sp, id, ids, &mut notify, now) {
+    match crate::sync::outbox::refuse(&c.sp, id, ids, &mut notify, now) {
         Ok(None) => {}
         Ok(Some(why)) => c.log(&format!("mail sync: outbox {id}: notice: {why}")),
         Err(_) => c.log(&format!("mail sync: outbox {id}: notice")),
@@ -847,38 +824,27 @@ fn outbox_entries(sp: &SyncPaths) -> std::io::Result<Vec<(Ulid, PathBuf)>> {
 fn refuse_unread(c: &Ctx, id: Ulid, p: &Path) {
     c.log(&format!("mail sync: outbox {id}: read"));
     let dst = c.sp.refused.join(format!("{id}.json"));
-    if zygo_workspace::mail::ensure_mail_dir(&c.sp.refused).is_err() || std::fs::symlink_metadata(&dst).is_ok() {
+    if crate::sync::core::ensure_mail_dir(&c.sp.refused).is_err() || std::fs::symlink_metadata(&dst).is_ok() {
         return;
     }
     if std::fs::rename(p, &dst).is_ok() && std::fs::symlink_metadata(&dst).is_ok_and(|m| m.is_file()) {
-        let mut o = OpenOptions::new();
-        o.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-        }
-        let _ = o.open(&dst).and_then(|f| f.set_modified(c.env.clock.now()));
+        let _ = OpenOptions::new().write(true).open(&dst).and_then(|f| f.set_modified(c.env.clock.now()));
     }
 }
 
 /// The bytes of the outbox file `p` (a regular file, no link followed, at most `FILE_MAX` bytes), its JSON value and
 /// its `to`, an address.
 fn read_message(p: &Path) -> Option<(Vec<u8>, serde_json::Value, String)> {
-    let mut o = OpenOptions::new();
-    o.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    if !std::fs::symlink_metadata(p).ok()?.is_file() {
+        return None;
     }
-    let f = o.open(p).ok()?;
+    let f = std::fs::File::open(p).ok()?;
     if !f.metadata().ok()?.is_file() {
         return None;
     }
     let mut bytes = Vec::new();
-    f.take(store::FILE_MAX + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > store::FILE_MAX {
+    f.take(names::FILE_MAX + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > names::FILE_MAX {
         return None;
     }
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;

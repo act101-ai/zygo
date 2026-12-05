@@ -860,8 +860,7 @@ fn opencode_new_session_after_a_join_gets_the_new_member() {
 #[cfg(unix)]
 #[test] // FX-9, S§10.4: the fixed item 8 holds the "Other machines" clause of its SessionStart
 fn opencode_fixed_item_8_holds_the_other_machines_clause() {
-    use zygo_mail_sync::registry::{write_cache, MemberCache};
-    use zygo_mail_sync::state::SyncPaths;
+    use zygo_hooks::mail_sync::{write_cache, MemberCache, SyncPaths};
     let x = mx("opencode".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
     std::fs::write(&x.paths.config_file, "[mail]\nhost = \"studio\"\n\n[mail.workspace.app]\nsync = \"zygo/mail\"\n").unwrap();
     let cache = |names: &[&str]| {

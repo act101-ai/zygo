@@ -1,10 +1,10 @@
 //! Addresses (mail sync design S§5, S§7.2) and the ULID file name form (S§8.5 "Checks").
 
-use zygo_config::valid_mail_host;
-use zygo_core::ids::{reserved_member_name, valid_member_name, RESERVED_MEMBER_NAMES};
+use crate::sync::core::valid_mail_host;
+use crate::sync::core::{reserved_member_name, valid_member_name, RESERVED_MEMBER_NAMES};
 
 /// Names no address may take (S§7.2; S§16 M§6): the core list of reserved member names.
-pub use zygo_core::ids::RESERVED_MEMBER_NAMES as RESERVED;
+pub use crate::sync::core::RESERVED_MEMBER_NAMES as RESERVED;
 
 /// A member on a host of the side branch, `<name>@<host>` (S§5 Address).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,7 +16,7 @@ pub struct Address {
 /// Where a `to` value sends a message (S§7.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum To {
-    /// A member name or a pane key; callers tell them apart with `zygo_core::ids::reserved_member_name`
+    /// A member name or a pane key; callers tell them apart with `crate::sync::core::reserved_member_name`
     /// (the pane-key form `^k[a-z2-7]{8}$`).
     Local(String),
     Remote(Address),
@@ -75,13 +75,13 @@ pub fn resolve_to(s: &str, own_hosts: &[String]) -> Result<To, AddrError> {
 }
 
 /// The ULID of a message file named `^[0-9A-HJKMNP-TV-Z]{26}\.json$` that decodes without loss (S§8.5 "Checks").
-pub fn ulid_file(name: &str) -> Option<ulid::Ulid> {
+pub fn ulid_file(name: &str) -> Option<crate::sync::ulid::Ulid> {
     let stem = name.strip_suffix(".json")?;
     let crockford =
         stem.len() == 26 && stem.bytes().all(|c| matches!(c, b'0'..=b'9' | b'A'..=b'H' | b'J' | b'K' | b'M' | b'N' | b'P'..=b'T' | b'V'..=b'Z'));
     if !crockford {
         return None;
     }
-    let u = ulid::Ulid::from_string(stem).ok()?;
+    let u = crate::sync::ulid::Ulid::from_string(stem).ok()?;
     (u.to_string() == stem).then_some(u)
 }

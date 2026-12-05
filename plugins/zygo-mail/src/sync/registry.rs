@@ -5,13 +5,13 @@
 //! the prune removes nothing for that host.
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::sync::core::valid_mail_host;
+use crate::sync::core::valid_member_name;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
-use zygo_config::valid_mail_host;
-use zygo_core::ids::valid_member_name;
 
-use crate::address::Address;
-use crate::state::{write_atomic, SyncPaths};
+use crate::sync::address::Address;
+use crate::sync::state::{write_atomic, SyncPaths};
 
 /// The first check a registry or ack file failed: `mode`, `size`, `json`, `version`, `host`, `identity`,
 /// `members`, `member` (registry); `entries`, `entry` (ack). Each is a valid `state.json` `last_error`.
@@ -31,7 +31,7 @@ pub struct Registry {
 pub struct Ack {
     pub host: String,
     pub identity: String,
-    pub imported: BTreeSet<ulid::Ulid>,
+    pub imported: BTreeSet<crate::sync::ulid::Ulid>,
 }
 
 /// The largest registry file, in bytes (S-C5).
@@ -92,7 +92,7 @@ fn owner(fh: &str, host: &str, identity: &str) -> Result<(), Check> {
     if host != fh || !valid_mail_host(host) {
         return Err(Check("host"));
     }
-    if !crate::state::valid_identity(identity.as_bytes()) {
+    if !crate::sync::state::valid_identity(identity.as_bytes()) {
         return Err(Check("identity"));
     }
     Ok(())
@@ -132,7 +132,7 @@ pub fn parse_ack(file_host: &str, mode: &str, size: u64, bytes: &[u8]) -> Result
         return Err(Check("entries"));
     }
     let imported =
-        f.imported.iter().map(|e| crate::address::ulid_file(&format!("{e}.json")).ok_or(Check("entry"))).collect::<Result<BTreeSet<_>, _>>()?;
+        f.imported.iter().map(|e| crate::sync::address::ulid_file(&format!("{e}.json")).ok_or(Check("entry"))).collect::<Result<BTreeSet<_>, _>>()?;
     Ok(Ack { host: f.host, identity: f.identity, imported })
 }
 
@@ -172,14 +172,14 @@ impl MemberCache {
 /// Writes the member cache `0600`, atomically; `mail/` is checked first (`0700`, no link, M-C4). The caller
 /// holds `mail/sync/lock` (S§15).
 pub fn write_cache(sp: &SyncPaths, c: &MemberCache) -> std::io::Result<()> {
-    zygo_workspace::mail::ensure_mail_dir(&sp.mail)?;
+    crate::sync::core::ensure_mail_dir(&sp.mail)?;
     write_atomic(&sp.members, &serde_json::to_vec(c).map_err(std::io::Error::other)?)
 }
 
 /// The member cache. A missing, linked, unreadable or unparsable file is the empty cache. Only hosts in the host
 /// form and names in the M§6 form are kept, checked at each read (AU84); a host left with no names is dropped.
 pub fn read_cache(sp: &SyncPaths) -> MemberCache {
-    let mut c = match crate::state::read_regular(&sp.members) {
+    let mut c = match crate::sync::state::read_regular(&sp.members) {
         Ok(Some(b)) => serde_json::from_slice::<MemberCache>(&b).unwrap_or_default(),
         _ => return MemberCache::default(),
     };

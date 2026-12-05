@@ -93,6 +93,9 @@ pub struct Record {
     pub name: Option<String>,
     #[serde(default)]
     pub direct: bool,
+    /// The name zygo derived for a direct member (E AU14): mail sync publishes no such name.
+    #[serde(default)]
+    pub name_derived: bool,
 }
 
 impl Record {
@@ -106,6 +109,17 @@ impl Record {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Workspace {
     pub id: String,
+    /// The workspace name (mail sync: `[mail.workspace.<name>]`).
+    #[serde(default)]
+    pub name: String,
+    /// The git common folder and the main worktree of the repository (mail sync: the git folder of the side branch).
+    #[serde(default)]
+    pub common_dir: PathBuf,
+    #[serde(default)]
+    pub main_root: PathBuf,
+    /// A launch made the state and no person confirmed it (E AU13).
+    #[serde(default)]
+    pub auto_enlisted: bool,
     #[serde(default)]
     pub phase: String,
     #[serde(default)]

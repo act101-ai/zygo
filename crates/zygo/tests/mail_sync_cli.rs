@@ -10,13 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, SystemTime};
 
-use zygo_config::{builtin_patterns, RedactionConfig, SyncSettings};
 use zygo_core::Agent;
-use zygo_mail_sync::address::Address;
-use zygo_mail_sync::outbox::send_remote_with;
-use zygo_mail_sync::state::{load, SyncPaths};
-use zygo_redact::secret::DeadlinePolicy;
-use zygo_workspace::mail::{mail_dir, store};
+use zygo_hooks::mail_sync::{count, SyncPaths};
+use zygo_workspace::mail::{ensure_mail_dir, mail_dir, store, Message};
 use zygo_workspace::state::MemberRecord;
 
 use common::workspace::{Harness, WS_ID};
@@ -123,14 +119,22 @@ fn sp(h: &Harness) -> SyncPaths {
     SyncPaths::new(&h.paths, WS_ID).unwrap()
 }
 
-/// One message from `from` on host `own` to `to` in the outbox of `h`; the secret pass has a 1 h base, so no clock
-/// decides the test. Returns the ULID.
+/// One message from `from` on host `own` to `to` in the outbox of `h`, as a remote send writes it (`<ULID>.json` in
+/// `mail/outbox/`; the send itself is the plugin's, PH-22). Returns the ULID.
 fn send(h: &Harness, own: &str, from: &str, to: (&str, &str)) -> String {
-    let s = SyncSettings { branch: "zygo/mail".into(), remote: "origin".into(), host: own.into(), sync_gap: Duration::from_secs(60) };
-    let policy = DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() };
-    let red = RedactionConfig { pattern: builtin_patterns(), ..Default::default() };
-    let to = Address { name: to.0.into(), host: to.1.into() };
-    send_remote_with(&sp(h), Ok(&s), Some(from), &to, "s", "b", &red, &h.repo(), SystemTime::now(), &policy).unwrap().to_string()
+    let sp = sp(h);
+    let m = Message::new(&format!("{from}@{own}"), &format!("{}@{}", to.0, to.1), "s", "b", SystemTime::now()).unwrap();
+    for d in [&sp.mail, &sp.outbox] {
+        ensure_mail_dir(d).unwrap();
+    }
+    std::fs::write(sp.outbox.join(format!("{}.json", m.id)), serde_json::to_vec(&m).unwrap()).unwrap();
+    m.id
+}
+
+/// `ci_note_shown` of `mail/sync/state.json` of `h` (S§6.6); `false` with no file.
+fn ci_note_shown(h: &Harness) -> bool {
+    let Ok(b) = std::fs::read(&sp(h).state) else { return false };
+    serde_json::from_slice::<serde_json::Value>(&b).unwrap()["ci_note_shown"].as_bool().unwrap_or(false)
 }
 
 /// The paths at the tip of `refs/heads/zygo/mail` of the bare repository; empty when the branch does not exist.
@@ -185,7 +189,7 @@ fn sync_pushes_the_outbox_message_and_a_second_run_commits_nothing() {
     let o = sync(&a);
     assert!(out(&o).ends_with("zygo: mail sync: 1 sent, 0 delivered\n"), "{}", out(&o));
     assert!(tip_paths(&r).contains(&format!("bob@b/{id}.json")));
-    assert_eq!(zygo_mail_sync::outbox::count(&sp(&a)).unwrap(), 0);
+    assert_eq!(count(&sp(&a)).unwrap(), 0);
     let n = commits(&r);
     let o = sync(&a);
     assert!(out(&o).ends_with("zygo: mail sync: 0 sent, 0 delivered\n"), "{}", out(&o));
@@ -414,11 +418,11 @@ fn ci_note_prints_at_the_first_cli_sync_only() {
     let o = zygo(&a, &["mail", "sync", "--ws-id", WS_ID, "--background"], &[], None);
     assert_eq!((o.status.code(), out(&o), err(&o)), (Some(0), String::new(), String::new()));
     assert!(tip_paths(&r).contains(&"registry/a.json".to_string())); // the child's pass ended
-    assert!(!load(&sp(&a)).unwrap().ci_note_shown);
+    assert!(!ci_note_shown(&a));
     let o = sync(&a);
     assert!(out(&o).starts_with(&format!("{CI_NOTE}\n")), "{}", out(&o));
     assert_eq!(out(&o).matches(CI_NOTE).count(), 1, "{}", out(&o));
-    assert!(load(&sp(&a)).unwrap().ci_note_shown);
+    assert!(ci_note_shown(&a));
     assert!(!out(&sync(&a)).contains(CI_NOTE));
     let b = machine(&r, "b", &[(BOB, "bob")]);
     assert!(out(&sync(&b)).contains(CI_NOTE)); // once per workspace

@@ -89,14 +89,10 @@ fn member_with_mail(id: &str) -> (TempDir, Paths, SessionDir) {
 /// The `stop` event with `payload` through the hook, with the recording wake `w`.
 fn stop(paths: &Paths, dir: &SessionDir, payload: Value, w: &Scheduled) -> Option<String> {
     let zygo = PathBuf::from("/dev/null/zygo");
-    let env = zygo_mail_sync::env::Env {
+    let env = zygo_hooks::mail_sync::Env {
         paths: paths.clone(),
-        clock: Box::new(zygo_mail_sync::env::SystemClock),
-        probe: Box::new(zygo_mail_sync::public::LsRemote),
-        seam: Box::new(zygo_mail_sync::env::NoSeam),
-        spawner: Box::new(zygo_mail_sync::spawn::ChildSpawner { zygo: zygo.clone() }),
-        wake: Box::new(zygo_mail_sync::env::TmuxWake { tmux: "/dev/null/tmux".into() }),
-        secret_policy: Default::default(),
+        clock: Box::new(zygo_hooks::mail_sync::SystemClock),
+        spawner: Box::new(zygo_hooks::mail_sync::ChildSpawner { zygo: zygo.clone() }),
     };
     let sd = dir.root.clone().into_os_string();
     let env_of = |k: &str| if k == "ZYGO_SESSION_DIR" { Some(sd.clone()) } else { None };

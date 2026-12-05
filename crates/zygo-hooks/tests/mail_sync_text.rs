@@ -88,10 +88,8 @@ mod at_session_start {
     use zygo_core::paths::Paths;
     use zygo_core::session_dir::SessionDir;
     use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
+    use zygo_hooks::mail_sync::{write_cache, Clock, Env, MemberCache, Spawner, SyncPaths};
     use zygo_hooks::workspace;
-    use zygo_mail_sync::env::{Clock, Env, NoSeam, Probe, Spawner, TmuxWake, Verdict};
-    use zygo_mail_sync::registry::{write_cache, MemberCache};
-    use zygo_mail_sync::state::SyncPaths;
     use zygo_workspace::mail::mail_dir;
     use zygo_workspace::state::{Phase, Store};
 
@@ -165,15 +163,6 @@ mod at_session_start {
         }
     }
 
-    /// The hook path runs no git (S§7.3).
-    struct NoGit;
-
-    impl Probe for NoGit {
-        fn probe(&self, _https_url: &str) -> Verdict {
-            panic!("the hook path runs no git")
-        }
-    }
-
     /// A sync child that starts and does nothing.
     struct NoChild;
 
@@ -184,15 +173,7 @@ mod at_session_start {
     }
 
     fn env(f: &Fx) -> Env {
-        Env {
-            paths: f.paths.clone(),
-            clock: Box::new(At(UNIX_EPOCH + Duration::from_secs(1_800_000_000))),
-            probe: Box::new(NoGit),
-            seam: Box::new(NoSeam),
-            spawner: Box::new(NoChild),
-            wake: Box::new(TmuxWake { tmux: "/dev/null/tmux".into() }),
-            secret_policy: Default::default(),
-        }
+        Env { paths: f.paths.clone(), clock: Box::new(At(UNIX_EPOCH + Duration::from_secs(1_800_000_000))), spawner: Box::new(NoChild) }
     }
 
     /// Writes the member cache of `f` with `hosts`.

@@ -4,17 +4,17 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Instant;
 
-use ulid::Ulid;
-use zygo_work::repo::{Flow, RunError};
+use crate::sync::sys::{Flow, RunError};
+use crate::sync::ulid::Ulid;
 
-use crate::address;
-use crate::branch::{self, BranchError, Change, Fetched, Pushed};
-use crate::env::Env;
-use crate::identity::{self, read_meta, TipMeta};
-use crate::prune;
-use crate::registry::{Ack, Registry, MEMBERS_MAX};
-use crate::state;
-use crate::sync::{
+use crate::sync::address;
+use crate::sync::branch::{self, BranchError, Change, Fetched, Pushed};
+use crate::sync::env::Env;
+use crate::sync::identity::{self, read_meta, TipMeta};
+use crate::sync::prune;
+use crate::sync::registry::{Ack, Registry, MEMBERS_MAX};
+use crate::sync::state;
+use crate::sync::sync::{
     self, forget_old_hosts, own_blobs, own_names, promote, stop, Ctx, Fail, Mode, Opts, Report, SyncError, MARKER_LINE, MAX_ATTEMPTS, MOVED_LINE,
     PASS_DEADLINE,
 };
@@ -165,7 +165,7 @@ fn waiting(wt: &Path, tip: &str, meta: &TipMeta, host: &str, deadline: Instant) 
 
 /// `git <args>` in `wt` on a zero exit; else `Git(_, step)`.
 fn git_ok(wt: &Path, args: &[&str], step: &'static str, deadline: Instant) -> Result<Vec<u8>, BranchError> {
-    match crate::git::run(wt, args, deadline) {
+    match crate::sync::git::run(wt, args, deadline) {
         Ok(w) if w.ok => Ok(w.out),
         Ok(_) => Err(BranchError::Git(RunError::Failed, step)),
         Err(e) => Err(BranchError::Git(e, step)),
@@ -192,7 +192,7 @@ fn tree_without(wt: &Path, tip: &str, paths: &[String], deadline: Instant) -> Re
 
 /// D4: `host` in the S§5 host form, else the `host` stop, before the gate and the lock, with no `errors.log` line.
 fn check_host(host: &str) -> Result<(), SyncError> {
-    if zygo_config::valid_mail_host(host) {
+    if crate::sync::core::valid_mail_host(host) {
         return Ok(());
     }
     Err(SyncError::Stopped { line: "zygo: mail sync stopped (host); the outbox is kept".into(), check: "host" })

@@ -1,14 +1,14 @@
 //! The side branch plumbing (S§6): the detached, index-only worktree, fetch, bootstrap, tree reads, commit and push.
-//! Every git call goes through [`crate::git::run`] or [`crate::git::stream`] (S-C4), with a deadline. No function
+//! Every git call goes through [`crate::sync::git::run`] or [`crate::sync::git::stream`] (S-C4), with a deadline. No function
 //! runs `worktree prune`, `merge`, `rebase` or `checkout` (S§6.3, S§12), and none writes git's stdin.
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use zygo_work::repo::{Flow, RunError, Streamed};
+use crate::sync::sys::{Flow, RunError, Streamed};
 
-use crate::git;
+use crate::sync::git;
 
 /// S§6.1: the bytes of `ZYGO-MAIL`, the marker that makes a branch zygo's.
 pub const MARKER: &[u8] = b"1\n";
@@ -91,9 +91,36 @@ fn id_out(out: &[u8], step: &'static str) -> Result<String, BranchError> {
     }
 }
 
-/// `p` as UTF-8, else `Io`.
-fn path_str(p: &Path) -> Result<&str, BranchError> {
-    p.to_str().ok_or_else(|| BranchError::Io(format!("path is not UTF-8: {}", p.display())))
+/// The host path of `p` (a path in a root, `sys::Sys::host_path`) as UTF-8, for a git argument; else `Io`.
+fn path_str(p: &Path) -> Result<String, BranchError> {
+    let host = crate::sync::sys::get().host_path(p);
+    host.to_str().map(String::from).ok_or_else(|| BranchError::Io(format!("path is not UTF-8: {}", p.display())))
+}
+
+/// A temp file of [`write_object`] and [`write_blobs`] (prefix [`TEMP_PREFIX`]), deleted on drop.
+struct Temp(PathBuf);
+
+/// The count of the temp names in this instance.
+static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+impl Temp {
+    /// A new file in `dir` with `bytes`, made with create-new.
+    fn new(dir: &Path, bytes: &[u8]) -> std::io::Result<Temp> {
+        let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let p = dir.join(format!("{TEMP_PREFIX}{nanos:x}-{seq:x}"));
+        let t = Temp(p);
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&t.0)?;
+        f.write_all(bytes)?;
+        f.flush()?;
+        Ok(t)
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// A local file error as `Io`.
@@ -104,16 +131,12 @@ fn io(e: std::io::Error) -> BranchError {
 /// The prefix of the temp files of [`write_object`] and [`write_blobs`].
 const TEMP_PREFIX: &str = ".zygo-object";
 
-/// The folder of the worktree `wt` (`<workspace_cache_dir>/<id>/`), made when missing and set to `0700` (the sync
-/// folders, `state.rs`): it holds the temp files of [`write_object`] and [`write_blobs`]. Temp files left by a crash are removed.
+/// The folder of the worktree `wt` (`<workspace_cache_dir>/<id>/`, root `workspace-cache`), made when missing: it
+/// holds the temp files of [`write_object`] and [`write_blobs`]. Temp files left by a crash are removed. (WASI sets
+/// no mode: the folder has the host's default mode.)
 fn tmp_dir(wt: &Path) -> Result<&Path, BranchError> {
     let p = wt.parent().ok_or_else(|| BranchError::Io(format!("no parent folder: {}", wt.display())))?;
     std::fs::create_dir_all(p).map_err(io)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700)).map_err(io)?;
-    }
     for e in std::fs::read_dir(p).map_err(io)? {
         let e = e.map_err(io)?;
         let left = e.file_name().to_str().is_some_and(|n| n.starts_with(TEMP_PREFIX));
@@ -124,12 +147,12 @@ fn tmp_dir(wt: &Path) -> Result<&Path, BranchError> {
     Ok(p)
 }
 
-/// Writes `bytes` as a git object of `kind` through a `0600` temp file in `tmp` (no stdin: the runner's is null)
-/// and `git hash-object -t <kind> -w --no-filters` in `cwd`; returns its id. The temp file is deleted on every path.
+/// Writes `bytes` as a git object of `kind` through a temp file in `tmp` (no stdin: the runner's is empty) and `git
+/// hash-object -t <kind> -w --no-filters` in `cwd`; returns its id. The temp file is deleted on every path.
 fn write_object(cwd: &Path, tmp: &Path, kind: &str, bytes: &[u8], deadline: Instant) -> Result<String, BranchError> {
-    let mut f = tempfile::Builder::new().prefix(TEMP_PREFIX).tempfile_in(tmp).map_err(io)?;
-    f.write_all(bytes).and_then(|()| f.flush()).map_err(io)?;
-    let out = run_git(cwd, &["hash-object", "-t", kind, "-w", "--no-filters", "--", path_str(f.path())?], "hash-object", deadline)?;
+    let f = Temp::new(tmp, bytes).map_err(io)?;
+    let path = path_str(&f.0)?;
+    let out = run_git(cwd, &["hash-object", "-t", kind, "-w", "--no-filters", "--", &path], "hash-object", deadline)?;
     id_out(&out, "hash-object")
 }
 
@@ -175,18 +198,17 @@ pub(crate) fn path_chunks<'a, 'p>(paths: &'a [&'p str]) -> Vec<&'a [&'p str]> {
     chunks(paths, |p| arg_len(p), |_| 0)
 }
 
-/// Writes each of `bodies` as a git blob through its own `0600` temp file in `tmp` and `git hash-object -t blob -w
+/// Writes each of `bodies` as a git blob through its own temp file in `tmp` and `git hash-object -t blob -w
 /// --no-filters` in `cwd`, one call per [`chunks`] run of the temp paths; returns the ids in order. A wrong count or
 /// id is `Git(Failed, "hash-object")`. The temp files are deleted on every path.
 fn write_blobs<'a>(cwd: &Path, tmp: &Path, bodies: impl Iterator<Item = &'a [u8]>, deadline: Instant) -> Result<Vec<String>, BranchError> {
     let mut files = Vec::new();
     for bytes in bodies {
-        let mut f = tempfile::Builder::new().prefix(TEMP_PREFIX).tempfile_in(tmp).map_err(io)?;
-        f.write_all(bytes).and_then(|()| f.flush()).map_err(io)?;
         // Closed here (no fd per body); the path is still deleted on drop.
-        files.push(f.into_temp_path());
+        files.push(Temp::new(tmp, bytes).map_err(io)?);
     }
-    let paths = files.iter().map(|f| path_str(f)).collect::<Result<Vec<_>, _>>()?;
+    let owned = files.iter().map(|f| path_str(&f.0)).collect::<Result<Vec<_>, _>>()?;
+    let paths: Vec<&str> = owned.iter().map(String::as_str).collect();
     let fail = || BranchError::Git(RunError::Failed, "hash-object");
     let mut ids = Vec::with_capacity(paths.len());
     for run in chunks(&paths, |p| arg_len(p), |_| 0) {
@@ -230,7 +252,7 @@ pub fn ensure_worktree(main_root: &Path, wt: &Path, commit: &str, deadline: Inst
     }
     tmp_dir(wt)?;
     let w = path_str(wt)?;
-    run_git(main_root, &["worktree", "add", "--force", "--detach", "--no-checkout", "--", w, commit], "worktree add", deadline)?;
+    run_git(main_root, &["worktree", "add", "--force", "--detach", "--no-checkout", "--", &w, commit], "worktree add", deadline)?;
     Ok(())
 }
 
@@ -457,7 +479,8 @@ pub fn set_tracking(wt: &Path, remote: &str, branch: &str, commit: &str, deadlin
 
 /// S§6.3 remove: `git worktree remove --force -- <wt>` in `main_root`; only that path.
 pub fn remove_worktree(main_root: &Path, wt: &Path, deadline: Instant) -> Result<(), BranchError> {
-    run_git(main_root, &["worktree", "remove", "--force", "--", path_str(wt)?], "worktree remove", deadline)?;
+    let w = path_str(wt)?;
+    run_git(main_root, &["worktree", "remove", "--force", "--", &w], "worktree remove", deadline)?;
     Ok(())
 }
 

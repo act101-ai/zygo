@@ -5,24 +5,21 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Instant;
 
-use ulid::Ulid;
-use zygo_work::repo::{Flow, RunError};
-use zygo_workspace::identity::valid_pane_key;
-use zygo_workspace::mail::names;
-use zygo_workspace::mail::store::{unread, write_synced};
-use zygo_workspace::mail::{ensure_mail_dir, Delivery, MailError, Message, BODY_MAX, MAIL_LOCK_WAIT, SUBJECT_MAX};
-use zygo_workspace::state::{Store, Workspace};
+use crate::sync::core::{self as names, ensure_mail_dir, unread, valid_pane_key, write_synced, Delivery, MailError, Message, Store, Workspace};
+use crate::sync::core::{BODY_MAX, MAIL_LOCK_WAIT, SUBJECT_MAX};
+use crate::sync::sys::{Flow, RunError};
+use crate::sync::ulid::Ulid;
 
-use crate::address::{self, ulid_file};
-use crate::branch::{self, BranchError, Entry};
-use crate::env::{Crash, Seam};
-use crate::state::{imported_append, imported_load, pending_wake_add, SyncPaths};
+use crate::sync::address::{self, ulid_file};
+use crate::sync::branch::{self, BranchError, Entry};
+use crate::sync::env::{Crash, Seam};
+use crate::sync::state::{imported_append, imported_load, pending_wake_add, SyncPaths};
 
 /// S§8.5: the most candidates one import pass reads.
 pub const CANDIDATE_CAP: usize = 500;
 
 /// S§8.5: the largest message blob read, the 8 MiB limit of the maildir reader.
-pub const MESSAGE_MAX: u64 = zygo_workspace::mail::store::FILE_MAX;
+pub const MESSAGE_MAX: u64 = crate::sync::core::FILE_MAX;
 
 /// A local member that can receive mail: its name (the folder `<name>@<own host>`) and its pane key. The pane key is
 /// that of the pass's first read; it sets the folder's inbox room only, and each delivery maps the name to a key
@@ -39,8 +36,8 @@ pub struct Target {
 /// uses it, S§10.1).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Imported {
-    pub delivered: Vec<(String, ulid::Ulid)>,
-    pub acked: Vec<ulid::Ulid>,
+    pub delivered: Vec<(String, crate::sync::ulid::Ulid)>,
+    pub acked: Vec<crate::sync::ulid::Ulid>,
     pub left: usize,
     pub read: Option<Workspace>,
 }

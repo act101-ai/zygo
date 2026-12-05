@@ -27,7 +27,6 @@ Crates, in dependency order:
 - `zygo-redact`, `zygo-results`, `zygo-plugins`, `zygo-work`: redaction, result store, marketplaces, work units.
 - `zygo-proxy`: server, request pipeline, provider translation.
 - `zygo-workspace`: workspace state, snapshot, loadouts, drain, tmux.
-- `zygo-mail-sync`: mail sync between machines over a side branch of the remote.
 - `zygo-mcp`, `zygo-hooks`: the two callback entry points.
 - `zygo-launch`: launcher and agent adapters.
 - `zygo`: the CLI; verbs in `src/cmd/`.

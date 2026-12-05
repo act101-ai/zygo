@@ -7,13 +7,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
-use zygo_config::valid_mail_host;
-use zygo_core::paths::Paths;
-use zygo_work::repo::Flow;
+use crate::sync::core::valid_mail_host;
+use crate::sync::core::Paths;
+use crate::sync::sys::Flow;
 
-use crate::branch::{cat, ls, BranchError, Entry};
-use crate::registry::{parse_ack, parse_registry, Ack, Check, Registry, ACK_MAX, REGISTRY_MAX};
-use crate::state::{State, SyncPaths};
+use crate::sync::branch::{cat, ls, BranchError, Entry};
+use crate::sync::registry::{parse_ack, parse_registry, Ack, Check, Registry, ACK_MAX, REGISTRY_MAX};
+use crate::sync::state::{State, SyncPaths};
 
 /// S§7.5 Collision: the line the CLI prints.
 const COLLISION: &str = "zygo: the mail host name is taken on the side branch by another identity. If that is another machine, set another [mail] host. If it is this workspace from before (a moved repository, a ws forget, a restored backup), run zygo mail sync --take-host.";
@@ -203,6 +203,6 @@ fn moved(paths: &Paths, self_ws: &str, identity: &str) -> Option<String> {
         if [ws.clone(), ws.join("mail"), ws.join("mail/sync")].iter().any(|p| link(p)) {
             return false;
         }
-        SyncPaths::new(paths, n).ok().and_then(|sp| crate::state::identity(&sp).ok().flatten()).is_some_and(|i| i == identity)
+        SyncPaths::new(paths, n).ok().and_then(|sp| crate::sync::state::identity(&sp).ok().flatten()).is_some_and(|i| i == identity)
     })
 }

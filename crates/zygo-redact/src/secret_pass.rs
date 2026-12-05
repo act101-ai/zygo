@@ -1,5 +1,6 @@
 //! The secret pass on one message before it leaves the machine (mail sync S§8.6, S-G4). Moved here from
-//! `zygo-mail-sync` (D48): the plugin host serves it as `secrets.check`, and the mail sync outbox calls it here.
+//! the crate `zygo-mail-sync` (D48): the plugin host serves it as `secrets.check` to the mail sync of the plugin
+//! `zygo-mail` (PH-22).
 use crate::act_lite_store::{read_with, store_path, Lookup};
 use crate::cache::{CachePool, SessionCache, SESSION_CAP_BYTES};
 use crate::patterns::{compile_with_store, Compiled};

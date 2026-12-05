@@ -4350,7 +4350,6 @@ dependencies = [
  "zygo-core",
  "zygo-hooks",
  "zygo-launch",
- "zygo-mail-sync",
  "zygo-mcp",
  "zygo-plugin-host",
  "zygo-plugins",
@@ -4417,7 +4416,6 @@ dependencies = [
  "zygo-config",
  "zygo-core",
  "zygo-hooks",
- "zygo-mail-sync",
  "zygo-plugin-host",
  "zygo-proxy",
  "zygo-results",
@@ -4459,29 +4457,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "zygo-mail-sync"
-version = "0.5.3"
-dependencies = [
- "anyhow",
- "fs4",
- "hex",
- "libc",
- "rand",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "ulid",
- "zygo-config",
- "zygo-core",
- "zygo-mail-sync",
- "zygo-plugins",
- "zygo-redact",
- "zygo-work",
- "zygo-workspace",
-]
-
-[[package]]
 name = "zygo-mcp"
 version = "0.5.3"
 dependencies = [
@@ -4494,7 +4469,7 @@ dependencies = [
  "tokio",
  "zygo-config",
  "zygo-core",
- "zygo-mail-sync",
+ "zygo-hooks",
  "zygo-plugin-host",
  "zygo-plugins",
  "zygo-redact",

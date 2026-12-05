@@ -8,7 +8,9 @@
 #         id is a module of Module::ALL. An id
 #         that names no module passes that check and names a part of a module that stays: statusline-segments (the
 #         line 1 segments of statusline, PH-18) and results-filters (the shaping filters of results, PH-20) each have
-#         their own check in crates/zygo-core/tests/moved_modules.rs.
+#         their own check in crates/zygo-core/tests/moved_modules.rs. An id of the form zygo-<name> names a removed
+#         crate (zygo-mail-sync, PH-22): the run fails, before the build, when crates/<id> is there or a Cargo.toml
+#         names it.
 #
 # In this order: the plugin build (sh scripts/build-plugins.sh, into target/plugins), the Module::ALL check
 # (crates/zygo-core/tests/moved_modules.rs with ZYGO_MOVED_MODULES), then each test target of the no-change set, one
@@ -43,6 +45,29 @@ step() {
     "$@" || failed="$failed
   $name"
 }
+
+# A crate id (zygo-<name>, for example zygo-mail-sync, PH-22): the crate is removed. No workspace member is its folder
+# and no Cargo.toml of the repository names it (a member, a dependency or a package name).
+for id in "$@"; do
+    case $id in
+        zygo-*) ;;
+        *) continue ;;
+    esac
+    printf 'PH-no-change: crate %s removed\n' "$id" >&2
+    named=$(git ls-files --cached --others --exclude-standard -- 'Cargo.toml' '*/Cargo.toml' | while IFS= read -r f; do
+        [ -f "$f" ] && grep -l -e "\"$id\"" -e "^$id[ .=]" -e "/$id\"" "$f"
+    done)
+    if [ -d "crates/$id" ] || [ -n "$named" ]; then
+        [ -d "crates/$id" ] && printf 'PH-no-change: the folder crates/%s is there\n' "$id" >&2
+        [ -n "$named" ] && printf 'PH-no-change: %s names %s\n' "$(printf '%s' "$named" | tr '\n' ' ')" "$id" >&2
+        failed="$failed
+  crate $id removed"
+    fi
+done
+if [ -n "$failed" ]; then
+    printf 'PH-no-change: failed:%s\n' "$failed" >&2
+    exit 1
+fi
 
 if ! sh scripts/build-plugins.sh; then
     printf 'PH-no-change: the plugin build failed\n' >&2

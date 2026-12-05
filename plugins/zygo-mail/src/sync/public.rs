@@ -1,14 +1,14 @@
 //! The public check of a remote (S§8.2): the URL map, the anonymous probe, the verdict lists and the 1 h cache.
 
-use crate::env::{Clock, Probe, Verdict};
-use crate::git::{has_text, sync_git};
-use crate::state::{load, save, PublicCache, SyncPaths};
+use crate::sync::core::scrub_userinfo;
+use crate::sync::env::{Clock, Probe, Verdict};
+use crate::sync::git::{has_text, sync_args};
+use crate::sync::state::{load, save, PublicCache, SyncPaths};
+use crate::sync::sys::{self, Builder, RunError, Whole};
+use crate::text::esc;
 use sha2::{Digest, Sha256};
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
-use zygo_config::display::scrub_userinfo;
-use zygo_work::repo::{run_whole, RunError, Whole};
 
 /// S§8.2 step 2: a remote URL mapped to the `https` URL the probe asks, a local path, or a scheme with no `https` form.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,25 +93,52 @@ pub fn classify(w: &Whole) -> Verdict {
     }
     let err = String::from_utf8_lossy(&w.err);
     match err.lines().map(str::trim).find(|l| !l.is_empty()) {
-        Some(line) => Verdict::Unknown(format!("git ls-remote failed: {}", zygo_core::esc(&scrub_userinfo(line)))),
+        Some(line) => Verdict::Unknown(format!("git ls-remote failed: {}", esc(&scrub_userinfo(line)))),
         None => Verdict::Unknown("git ls-remote failed".into()),
     }
 }
 
-/// S§8.2 step 3: the anonymous `git ls-remote --heads <https_url>`: no credential helper, no ask-pass, no global or
-/// system config, `HOME` an empty folder, no prompt; proxy variables stay as the environment has them.
-pub fn probe_command(https_url: &str, empty_home: &Path) -> Command {
+/// S§8.2 step 3: the arguments and the environment of the anonymous `git ls-remote --heads <https_url>`, run in
+/// the empty folder `empty_home` through the hardened builder: no credential helper, no ask-pass (an empty
+/// `GIT_ASKPASS` turns off every ask-pass of git, `SSH_ASKPASS` with it), no global or system config, `HOME` the empty
+/// folder, no prompt; proxy variables stay as the environment has them.
+pub fn probe_command(https_url: &str, empty_home: &Path) -> (Vec<String>, Vec<(String, String)>) {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    let mut c = sync_git(empty_home);
-    c.args(["-c", "credential.helper=", "-c", "core.askPass=", "ls-remote", "--heads", https_url]);
-    c.env("GIT_CONFIG_GLOBAL", null)
-        .env("GIT_CONFIG_SYSTEM", null)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("HOME", empty_home)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env_remove("GIT_ASKPASS")
-        .env_remove("SSH_ASKPASS");
-    c
+    let args =
+        sync_args(&["-c", "credential.helper=", "-c", "core.askPass=", "ls-remote", "--heads", https_url]).into_iter().map(String::from).collect();
+    let home = sys::get().host_path(empty_home).to_string_lossy().into_owned();
+    let env = [
+        ("GIT_CONFIG_GLOBAL", null),
+        ("GIT_CONFIG_SYSTEM", null),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("HOME", home.as_str()),
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_ASKPASS", ""),
+    ];
+    (args, env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
+}
+
+/// The count of the empty home folders of [`LsRemote`] in this instance.
+static HOME_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// An empty folder in `root` (the root `workspace-cache`), removed on drop: the `HOME` of the probe.
+struct EmptyHome(PathBuf);
+
+impl EmptyHome {
+    fn new(root: &Path) -> std::io::Result<EmptyHome> {
+        let seq = HOME_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let p = root.join(format!(".zygo-probe-home-{nanos:x}-{seq:x}"));
+        std::fs::create_dir_all(root)?;
+        std::fs::create_dir(&p)?;
+        Ok(EmptyHome(p))
+    }
+}
+
+impl Drop for EmptyHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// S§8.2 step 3: how long one probe may run.
@@ -124,9 +151,12 @@ pub fn probe_deadline(now: Instant, deadline: Instant) -> Instant {
 }
 
 /// S§8.2 step 3, S-C9: the production probe, an anonymous `git ls-remote` killed after 10 s, or at the pass deadline
-/// when that comes first ([`Probe::probe_until`]).
-#[derive(Debug, Clone, Copy, Default)]
-pub struct LsRemote;
+/// when that comes first ([`Probe::probe_until`]). `home_root` holds its empty home folders (the root
+/// `workspace-cache`).
+#[derive(Debug, Clone, Default)]
+pub struct LsRemote {
+    pub home_root: PathBuf,
+}
 
 impl Probe for LsRemote {
     fn probe(&self, https_url: &str) -> Verdict {
@@ -135,10 +165,13 @@ impl Probe for LsRemote {
     }
 
     fn probe_until(&self, https_url: &str, deadline: Instant) -> Verdict {
-        let Ok(dir) = tempfile::TempDir::new() else {
+        let Ok(home) = EmptyHome::new(&self.home_root) else {
             return Verdict::Unknown("cannot make an empty home folder".into());
         };
-        match run_whole(probe_command(https_url, dir.path()), probe_deadline(Instant::now(), deadline)) {
+        let (args, env) = probe_command(https_url, &home.0);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        match sys::run_whole(Builder::Hardened, Some(&home.0), &args, &env, probe_deadline(Instant::now(), deadline)) {
             Ok(w) => classify(&w),
             Err(RunError::TimedOut) => Verdict::Unknown("git ls-remote timed out".into()),
             Err(RunError::NotRun) => Verdict::Unknown("git ls-remote did not start".into()),
@@ -151,7 +184,7 @@ impl Probe for LsRemote {
 /// `git push` sends to) not given before. `Err(Failed)` when git fails or gives no URL.
 pub fn remote_urls(main_root: &Path, remote: &str, deadline: Instant) -> Result<Vec<String>, RunError> {
     let lines = |args: &[&str]| -> Result<Vec<String>, RunError> {
-        let w = crate::git::run(main_root, args, deadline)?;
+        let w = crate::sync::git::run(main_root, args, deadline)?;
         let out = String::from_utf8(w.out).map_err(|_| RunError::Failed)?;
         let urls: Vec<String> = out.lines().map(str::trim_end).filter(|l| !l.is_empty()).map(str::to_string).collect();
         if !w.ok || urls.is_empty() {

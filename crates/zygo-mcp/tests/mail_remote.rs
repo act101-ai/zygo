@@ -14,11 +14,9 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_core::Agent;
-use zygo_mail_sync::env::Spawner;
-use zygo_mail_sync::outbox::pending;
-use zygo_mail_sync::registry::{write_cache, MemberCache};
-use zygo_mail_sync::state::{read_last_start, save, write_last_start, PublicCache, State, SyncPaths};
+use zygo_hooks::mail_sync::{read_last_start, write_cache, write_last_start, MemberCache, SyncPaths};
 use zygo_mcp::tools::mail;
+use zygo_mcp::tools::mail::Spawner;
 use zygo_mcp::{McpCtx, Tool, ToolError};
 use zygo_redact::DeadlinePolicy;
 use zygo_workspace::mail::{mail_dir, Message};
@@ -42,6 +40,29 @@ const BAD_FORM: &str = "zygo: not an address; send to a member name, a pane key,
 const NO_CONFIG: &str = "zygo: mail sync cannot run: the config does not load";
 const SEND_TEXT: &str = "Send mail to members of this workspace. to is a member name, a pane key, or all (every other member). To a member on another machine, use `<name>@<host>`. Returns the message ids. Do not poll; zygo wakes you when mail arrives.";
 
+/// The messages in `mail/outbox/` (`<ULID>.json` regular files), in ULID order.
+fn pending(sp: &SyncPaths) -> std::io::Result<Vec<(String, std::path::PathBuf)>> {
+    let Ok(rd) = fs::read_dir(&sp.outbox) else { return Ok(Vec::new()) };
+    let mut v = Vec::new();
+    for e in rd {
+        let e = e?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let (true, Some(stem)) = (e.file_type()?.is_file(), name.strip_suffix(".json")) {
+            if stem.len() == 26 {
+                v.push((stem.to_string(), e.path()));
+            }
+        }
+    }
+    v.sort();
+    Ok(v)
+}
+/// `mail/sync/state.json` with the cached public check `public` (S§8.2).
+fn save_public(sp: &SyncPaths, verdict: &str, at: u64) {
+    zygo_workspace::mail::ensure_mail_dir(&sp.mail).unwrap();
+    zygo_workspace::mail::ensure_mail_dir(&sp.sync).unwrap();
+    let st = json!({"public": {"url_sha256": ["0".repeat(64)], "verdict": verdict, "at": at}});
+    fs::write(&sp.state, serde_json::to_vec_pretty(&st).unwrap()).unwrap();
+}
 fn at(s: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(s)
 }
@@ -145,8 +166,7 @@ fn cache(sp: &SyncPaths, hosts: &[(&str, &[&str])]) {
     write_cache(sp, &c).unwrap();
 }
 fn public(x: &X) {
-    save(&x.sp, &State { public: Some(PublicCache { url_sha256: vec!["0".repeat(64)], verdict: "public".into(), at: T0 }), ..Default::default() })
-        .unwrap();
+    save_public(&x.sp, "public", T0);
 }
 fn tools_p(x: &X, fail: bool, policy: DeadlinePolicy) -> Vec<Box<dyn Tool>> {
     tools_c(x, fail, policy, Arc::new(|| at(T0)))

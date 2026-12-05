@@ -5,17 +5,16 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use ulid::Ulid;
-use zygo_config::schema::{RedactionConfig, SyncOff, SyncSettings};
-use zygo_core::ids::valid_member_name;
-use zygo_redact::secret::DeadlinePolicy;
-use zygo_workspace::mail::store::{write_synced, FILE_MAX};
-use zygo_workspace::mail::{ensure_mail_dir, fire_point, Delivery, MailError, Message, MAIL_LOCK_WAIT};
+use crate::sync::ulid::Ulid;
 
-use crate::address::{ulid_file, Address};
-use crate::registry::read_cache;
-use crate::state::{self, SyncPaths};
-use zygo_redact::secret_pass::{self as secret, Outcome};
+use crate::sync::address::{ulid_file, Address};
+use crate::sync::core::{
+    ensure_mail_dir, new_message, valid_member_name, write_synced, Delivery, MailError, Message, SyncOff, SyncSettings, FILE_MAX, MAIL_LOCK_WAIT,
+};
+use crate::sync::registry::read_cache;
+use crate::sync::secret::{self, Outcome};
+use crate::sync::state::{self, SyncPaths};
+use crate::sync::sys;
 
 /// The age after which a partial write in `outbox/tmp/` is deleted (S§9: "older than 1 h (as M§10)").
 const TMP_MAX_AGE: Duration = Duration::from_secs(3600);
@@ -41,7 +40,7 @@ impl SendError {
             SendError::NoSenderName => "zygo: remote mail needs a sender name; give this member a name in the loadout or with --name".into(),
             SendError::SyncOff => "zygo: mail sync is off for this workspace".into(),
             SendError::Unconfirmed(name) => {
-                format!("zygo: mail sync of {} waits for the operator; run zygo mail sync or zygo up in a terminal", zygo_core::esc(name))
+                format!("zygo: mail sync of {} waits for the operator; run zygo mail sync or zygo up in a terminal", crate::text::esc(name))
             }
             SendError::Public => "zygo: the remote can be read without a login; mail sync refused".into(),
             SendError::UnknownAddress(k) if k.is_empty() => "zygo: unknown address; known addresses: none".into(),
@@ -60,24 +59,8 @@ fn io_err(e: io::Error) -> SendError {
     SendError::Io(MailError::Io(e).to_string())
 }
 
-/// Puts one message to a remote address in `mail/outbox/`, with the default deadline policy of the secret pass
-/// (S§8.6 "At send").
-#[allow(clippy::too_many_arguments)]
-pub fn send_remote(
-    sp: &SyncPaths,
-    settings: Result<&SyncSettings, &SyncOff>,
-    from: Option<&str>,
-    to: &Address,
-    subject: &str,
-    body: &str,
-    redaction: &RedactionConfig,
-    main_root: &Path,
-    now: SystemTime,
-) -> Result<Ulid, SendError> {
-    send_remote_with(sp, settings, from, to, subject, body, redaction, main_root, now, &DeadlinePolicy::default())
-}
-
-/// `send_remote` with the deadline policy of the secret pass given. The rules run in the S§7.2 order (sender
+/// Puts one message to a remote address in `mail/outbox/` (S§8.6 "At send"; the redaction config and the deadline
+/// policy of the secret pass are the host's, `secrets.check`). The rules run in the S§7.2 order (sender
 /// name, sync off, public, unknown address), then the M§5 limits, then the secret pass; a refusal writes nothing.
 /// The file is written in `outbox/tmp/` and linked into `outbox/` (M§5, M-C3).
 /// With `SyncOff::Unconfirmed` the refusal is the E§7.2 line with the workspace name of the state.
@@ -104,23 +87,21 @@ pub fn send_remote(
 /// folder and `mail/` is not a link, `Delivery::begin` makes `mail/` (`0700`) and `mail/lock` (`0600`) when they are
 /// missing, before it reads the state, and they stay after a `NoWorkspace` or `BadState` refusal.
 ///
-/// Hook points (test hooks only, fired with the state folder through `zygo_workspace::mail::fire_point`; an error at
+/// Hook points (test points only, fired with the state folder through `sys::Sys::point`; an error at
 /// each is the send's `Io` error, `zygo: mail: <text>`): `remote_send_before_begin` (after the member cache read and
 /// the secret pass, before `Delivery::begin`), `remote_send_before_link` (under the lock, after the write in
 /// `outbox/tmp/` and right before the link; an error there removes the `tmp/` name), and `remote_send_after_link`
 /// (under the lock, after the link into `outbox/` and its folder sync; the file is linked then).
 #[allow(clippy::too_many_arguments)]
-pub fn send_remote_with(
+pub fn send_remote(
     sp: &SyncPaths,
     settings: Result<&SyncSettings, &SyncOff>,
     from: Option<&str>,
     to: &Address,
     subject: &str,
     body: &str,
-    redaction: &RedactionConfig,
     main_root: &Path,
     now: SystemTime,
-    policy: &DeadlinePolicy,
 ) -> Result<Ulid, SendError> {
     let name = from.filter(|n| valid_member_name(n)).ok_or(SendError::NoSenderName)?;
     let s = match settings {
@@ -141,10 +122,10 @@ pub fn send_remote_with(
     if !cache.knows(to) {
         return Err(SendError::UnknownAddress(cache.addresses()));
     }
-    let msg = Message::new(&format!("{name}@{}", s.host), &format!("{}@{}", to.name, to.host), subject, body, now)
+    let msg = new_message(&format!("{name}@{}", s.host), &format!("{}@{}", to.name, to.host), subject, body, now)
         .map_err(|e| SendError::Io(e.to_string()))?;
     let v = serde_json::to_value(&msg).map_err(|e| io_err(io::Error::other(e)))?;
-    match secret::check(&v, redaction, main_root, policy) {
+    match secret::check(&v, main_root) {
         Outcome::Clear => {}
         Outcome::Finding(ids) => return Err(SendError::Secret(ids)),
         Outcome::CouldNotRun(c) => return Err(SendError::CheckFailed(c)),
@@ -153,7 +134,7 @@ pub fn send_remote_with(
     let bytes = serde_json::to_vec(&msg).map_err(|e| io_err(io::Error::other(e)))?;
     let store = sp.store();
     let hook_err = |e: String| io_err(io::Error::other(e));
-    fire_point(store.dir(), "remote_send_before_begin").map_err(hook_err)?;
+    sys::get().point(store.dir(), "remote_send_before_begin").map_err(hook_err)?;
     // S§7.6 step 4 (FX-28): `mail/lock` shared, held to the end: across the folder makes, the write and the link.
     let _held = Delivery::begin(&store, MAIL_LOCK_WAIT).map_err(|e| SendError::Io(e.to_string()))?;
     for d in [&sp.mail, &sp.outbox, &sp.outbox_tmp] {
@@ -162,7 +143,7 @@ pub fn send_remote_with(
     let file = format!("{id}.json");
     let tmp = sp.outbox_tmp.join(&file);
     write_synced(&tmp, &bytes).map_err(io_err)?;
-    fire_point(store.dir(), "remote_send_before_link").map_err(|e| {
+    sys::get().point(store.dir(), "remote_send_before_link").map_err(|e| {
         let _ = fs::remove_file(&tmp);
         hook_err(e)
     })?;
@@ -170,7 +151,7 @@ pub fn send_remote_with(
     // The message is in the outbox now: an error here would make the sender send it again. A left tmp/ name is a
     // second name of the same file, swept after 1 h.
     let _ = sync_dir(&sp.outbox);
-    fire_point(store.dir(), "remote_send_after_link").map_err(hook_err)?;
+    sys::get().point(store.dir(), "remote_send_after_link").map_err(hook_err)?;
     let _ = fs::remove_file(&tmp);
     Ok(id)
 }
@@ -183,17 +164,12 @@ fn publish(tmp: &Path, dst: &Path) -> io::Result<()> {
     })
 }
 
-/// `fsync` of a folder (unix); elsewhere nothing.
+/// `fsync` of a folder; WASI may not open a folder as a file, so a failure is not an error.
 fn sync_dir(dir: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        fs::File::open(dir)?.sync_all()
+    if let Ok(f) = fs::File::open(dir) {
+        let _ = f.sync_all();
     }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-        Ok(())
-    }
+    Ok(())
 }
 
 /// The folder check of `ensure_mail_root` without making anything, on `dirs` (each in the one before it):
@@ -252,22 +228,15 @@ pub fn refused_count(sp: &SyncPaths) -> io::Result<usize> {
 /// `InvalidInput`.
 fn read_capped(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let not_regular = || io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a regular file", path.display()));
-    let mut o = OpenOptions::new();
-    o.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    match fs::symlink_metadata(path) {
+        Ok(m) if !m.is_file() => return Err(not_regular()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
     }
-    #[cfg(not(unix))]
-    if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
-        return Err(not_regular());
-    }
-    let f = match o.open(path) {
+    let f = match fs::File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        #[cfg(unix)]
-        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err(not_regular()),
         Err(e) => return Err(e),
     };
     if !f.metadata()?.is_file() {
@@ -278,19 +247,12 @@ fn read_capped(path: &Path) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(b))
 }
 
-/// Sets the modification time of the regular file `path` (no link follow).
+/// Sets the modification time of the regular file `path` (its metadata is checked first: no link follow).
 fn set_mtime(path: &Path, t: SystemTime) -> io::Result<()> {
-    let mut o = OpenOptions::new();
-    o.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a regular file", path.display())));
     }
-    // Windows `SetFileTime` needs `FILE_WRITE_ATTRIBUTES`, which a read-only handle does not have (os error 5).
-    #[cfg(not(unix))]
-    o.write(true);
-    o.open(path)?.set_modified(t)
+    OpenOptions::new().write(true).open(path)?.set_modified(t)
 }
 
 /// Why the notice of a refusal (S§8.6) was not delivered.
@@ -402,21 +364,5 @@ pub fn sweep(sp: &SyncPaths, keep: Duration, now: SystemTime) {
                 let _ = fs::remove_file(&p);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test] // a failed link into outbox/ leaves no tmp/ name
-    fn failed_link_removes_the_tmp_name() {
-        let t = tempfile::TempDir::new().unwrap();
-        let (tmp, dst) = (t.path().join("tmp.json"), t.path().join("dst.json"));
-        fs::write(&tmp, b"new").unwrap();
-        fs::write(&dst, b"old").unwrap();
-        assert_eq!(publish(&tmp, &dst).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
-        assert!(!tmp.exists());
-        assert_eq!(fs::read(&dst).unwrap(), b"old");
     }
 }

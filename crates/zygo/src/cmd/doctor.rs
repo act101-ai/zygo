@@ -20,7 +20,6 @@ use zygo_core::Agent;
 use zygo_core::ClientSpec;
 use zygo_hooks::statusline::preview;
 use zygo_hooks::statusline::render::{glyphs, icon_set_with, ColorMode, IconSet, RenderEnv};
-use zygo_mail_sync::identity::Stop;
 use zygo_plugins::check::esc;
 use zygo_plugins::select::{selection, PluginId, Selection, DEFAULT_STYLE_PLUGIN};
 use zygo_plugins::snapshot::{approval_of, missing_commands, Approval};
@@ -627,9 +626,9 @@ fn style_lines(env: &Env, merged: &Merged, sel: &Selection, st: &StoreState, out
 /// which the stopped pass writes and a pass that ends clears. Reads `state.json` only: no git, no lock. A missing or
 /// unreadable file gives no line, so `zygo doctor` still never fails (§8.2).
 pub fn twin_line(paths: &Paths, ws_id: &str) -> Option<String> {
-    let sp = zygo_mail_sync::state::SyncPaths::new(paths, ws_id).ok()?;
-    let st = zygo_mail_sync::state::load(&sp).ok()?;
-    (st.last_error.as_deref() == Some(Stop::Twin.check_name())).then(|| Stop::Twin.line())
+    let sp = zygo_hooks::mail_sync::SyncPaths::new(paths, ws_id).ok()?;
+    (zygo_hooks::mail_sync::last_error(&sp).as_deref() == Some(zygo_hooks::mail_sync::TWIN_CHECK))
+        .then(|| zygo_hooks::mail_sync::TWIN_LINE.to_string())
 }
 
 /// Reports and never refuses: exit 0, except an invalid config (§8.2).

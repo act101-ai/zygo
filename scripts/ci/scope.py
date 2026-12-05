@@ -161,7 +161,6 @@ ALONE_READS = (
     # crates/zygo-workspace/tests/mux.rs (`mux_one_construction_site`, FM§13 item 29) reads each file under crates/
     # for the construction text of the tmux type, so the whole of crates/ is an input of zygo-workspace too.
     ("crates", ("zygo-core", "zygo-workspace")),
-    ("crates/zygo-hooks/src/mail.rs", ("zygo-mail-sync",)),
     # crates/zygo/tests/definition_hooks.rs joins `crates` to the repository root and reads `Cargo.toml` and `src/`
     # of the crates that it names (scope_test.py checks these lines). zygo depends on each other member but
     # zygo-scan, so these are propagating inputs of zygo already; this line covers the folder of zygo-scan.
@@ -203,7 +202,8 @@ ALONE_READS = (
     # The default set of first-party plugins (PH-16): the tests of DEFAULT_SET_CRATES install the plugins that
     # scripts/build-plugins.sh builds from plugins/ into target/plugins (zygo_plugins::testing, feature
     # test-support), so the source and the build script are inputs of these crates. zygo gets plugins/ through its
-    # dependency on zygo-plugins (OUTSIDE_READS); zygo-mcp has zygo-plugins as a dev-dependency only. The HUD tests of
+    # dependency on zygo-plugins (OUTSIDE_READS), and so does zygo-mcp (a dependency since PH-22: the git builder of the
+    # plugin calls); the line below keeps zygo-mcp for its tests. The HUD tests of
     # zygo-hooks render with the built plugin zygo-hud (`statusline::plugins::test_default_set`, feature test-hooks,
     # PH-18); crates/zygo-core/tests/moved_modules.rs reads plugins/zygo-hud/zygo/plugin.toml and
     # plugins/zygo-shaping/zygo/plugin.toml. The shaping tests of zygo-results and zygo-hooks build the filters of

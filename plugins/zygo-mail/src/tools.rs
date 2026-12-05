@@ -7,6 +7,7 @@ use std::path::Path;
 use serde_json::{json, Map, Value};
 
 use crate::store::{self, Paths};
+use crate::sync::cli::{self, Route};
 use crate::{mail, Host, Member};
 
 /// The last sentence of each mail tool description (M§8a item 2).
@@ -82,21 +83,23 @@ fn workspace(p: &Paths<'_>) -> Result<store::Workspace, String> {
     }
 }
 
-/// The call of the tool `name` with the JSON text `args`: the reply text, or the error text.
-pub fn call(host: &dyn Host, root: &Path, name: &str, args: &str) -> Result<String, String> {
+/// The call of the tool `name` with the JSON text `args`: the reply text, or the error text. `cache` is the root of
+/// the workspace caches (mail sync).
+pub fn call(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &str) -> Result<String, String> {
     let Some(m) = host.member().filter(|m| m.mail) else { return Err(format!("zygo-mail: {name}: not a workspace member with mail on")) };
     let args: Value = serde_json::from_str(args).map_err(|_| invalid("arguments must be an object"))?;
     let p = Paths { root, id: &m.workspace };
+    let sp = crate::sync::core::Paths { workspaces: root.to_path_buf(), cache: cache.to_path_buf() };
     let v = match name {
-        "mail_send" => send(host, &p, &m, &args)?,
+        "mail_send" => send(host, &p, &sp, &m, &args)?,
         "mail_read" => read(host, &p, &m, &args)?,
-        "mail_list" => list_tool(&p, &m, &args)?,
+        "mail_list" => list_tool(&p, &sp, &m, &args)?,
         _ => return Err(format!("zygo-mail has no tool {name}")),
     };
     Ok(v.to_string())
 }
 
-fn send(host: &dyn Host, p: &Paths<'_>, m: &Member, args: &Value) -> Result<Value, String> {
+fn send(host: &dyn Host, p: &Paths<'_>, sp: &crate::sync::core::Paths, m: &Member, args: &Value) -> Result<Value, String> {
     let obj = object(args, &["to", "subject", "body"])?;
     let (to, subject, body) = (string(&obj, "to")?, string(&obj, "subject")?, string(&obj, "body")?);
     let ws = workspace(p)?;
@@ -104,8 +107,17 @@ fn send(host: &dyn Host, p: &Paths<'_>, m: &Member, args: &Value) -> Result<Valu
     if ws.phase == "stopping" && !mail::op_lock_free(host, p) {
         return Err(STOPPING.to_string());
     }
+    // S§7.2: a `to` with `@` resolves against the host in force; a remote address goes into the outbox, then the sync
+    // child starts with no gap (S§8.1 row 1).
+    let mut to = to.to_string();
+    if to.contains('@') {
+        match cli::route(sp, &ws, Some(&m.pane), &to, subject, body, "mail_send")? {
+            Route::Sent { id, to } => return Ok(json!({"sent": [{"id": id, "to": to}], "refused": []})),
+            Route::Local(n) => to = n,
+        }
+    }
     let now = host.now_ms();
-    let report = mail::send(host, p, Some(&m.pane), to, subject, body, now).map_err(|e| e.to_string())?;
+    let report = mail::send(host, p, Some(&m.pane), &to, subject, body, now).map_err(|e| e.to_string())?;
     let refused: Vec<String> = report.refused.iter().map(|(_, e)| e.to_string()).collect();
     if report.sent.is_empty() && !refused.is_empty() {
         return Err(refused.join("\n"));
@@ -139,7 +151,7 @@ fn read(host: &dyn Host, p: &Paths<'_>, m: &Member, args: &Value) -> Result<Valu
     Ok(json!({"messages": msgs}))
 }
 
-fn list_tool(p: &Paths<'_>, m: &Member, args: &Value) -> Result<Value, String> {
+fn list_tool(p: &Paths<'_>, sp: &crate::sync::core::Paths, m: &Member, args: &Value) -> Result<Value, String> {
     object(args, &[])?;
     let ws = workspace(p)?;
     let dir = p.mail_dir();
@@ -150,14 +162,18 @@ fn list_tool(p: &Paths<'_>, m: &Member, args: &Value) -> Result<Value, String> {
         .map(|s| json!({"id": s.id, "from": s.from, "subject": s.subject}))
         .collect();
     let members: Vec<Value> = mail::members(&ws).into_iter().map(|t| json!({"key": t.key, "name": t.name})).collect();
-    Ok(json!({"unread": unread, "messages": messages, "members": members}))
+    // S§10.4: the remote addresses of the member cache.
+    let remote = cli::remote_addresses(sp, &ws);
+    Ok(json!({"unread": unread, "messages": messages, "members": members, "remote": remote}))
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::time::Duration;
 
     use super::*;
+    use crate::sync::sys::{Builder, Output, Secret};
 
     const ID: &str = "0123456789abcdef";
     const LEAD: &str = "klead2222";
@@ -190,7 +206,39 @@ mod tests {
         }
     }
 
+    /// The mail sync host calls of these tests: no `[mail]` section, so sync is off; nothing else is called.
+    struct NoSync;
+
+    impl crate::sync::sys::Sys for NoSync {
+        fn git(&self, _: Builder, _: Option<&Path>, _: &[&str], _: &[(&str, &str)], _: Duration) -> Result<Output, String> {
+            Err("no git in these tests".into())
+        }
+        fn now(&self) -> std::time::SystemTime {
+            std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000)
+        }
+        fn lock(&self, _: &Path, _: bool, _: u32) -> Result<Option<crate::sync::sys::Held>, String> {
+            Ok(Some(Box::new(())))
+        }
+        fn file_id(&self, _: &Path) -> Option<(u64, u64)> {
+            None
+        }
+        fn secrets(&self, _: &str, _: &Path) -> Secret {
+            Secret::Clear
+        }
+        fn spawn_sync(&self, _: &str) -> Result<(), String> {
+            Err("no child in these tests".into())
+        }
+        fn wake(&self, _: &str, _: &[String]) {}
+        fn mail_section(&self) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn host_path(&self, p: &Path) -> std::path::PathBuf {
+            p.to_path_buf()
+        }
+    }
+
     fn setup(direct: bool) -> (tempfile_dir::Dir, Fake) {
+        crate::sync::sys::install(std::rc::Rc::new(NoSync));
         let d = tempfile_dir::Dir::new();
         std::fs::create_dir_all(d.0.join(ID)).unwrap();
         let ws = format!(
@@ -237,7 +285,7 @@ mod tests {
     #[test]
     fn send_then_list_then_read() {
         let (d, h) = setup(true);
-        let r = call(&h, &d.0, "mail_send", r#"{"to":"elena","subject":"hi","body":"b1"}"#).unwrap();
+        let r = call(&h, &d.0, &d.0.join("cache"), "mail_send", r#"{"to":"elena","subject":"hi","body":"b1"}"#).unwrap();
         let v: Value = serde_json::from_str(&r).unwrap();
         let id = v["sent"][0]["id"].as_str().unwrap().to_string();
         assert_eq!(r, format!(r#"{{"sent":[{{"id":"{id}","to":"elena","wake":"none"}}],"refused":[]}}"#));
@@ -247,34 +295,41 @@ mod tests {
         assert!(text.starts_with(&format!(r#"{{"version":1,"id":"{id}","from":"lead","to":"elena","sent_at":"2023-11-14T22:13:20Z""#)), "{text}");
         let mut e = h;
         e.member.as_mut().unwrap().pane = ELENA.into();
-        let l: Value = serde_json::from_str(&call(&e, &d.0, "mail_list", "{}").unwrap()).unwrap();
+        let l: Value = serde_json::from_str(&call(&e, &d.0, &d.0.join("cache"), "mail_list", "{}").unwrap()).unwrap();
         assert_eq!(l["unread"], 1);
         assert_eq!(l["members"], json!([{"key":ELENA,"name":"elena"},{"key":LEAD,"name":"lead"}]));
-        let m: Value = serde_json::from_str(&call(&e, &d.0, "mail_read", "{}").unwrap()).unwrap();
+        assert_eq!(l["remote"], json!([]));
+        let m: Value = serde_json::from_str(&call(&e, &d.0, &d.0.join("cache"), "mail_read", "{}").unwrap()).unwrap();
         assert_eq!(m["messages"][0]["subject"], "hi");
-        assert_eq!(call(&e, &d.0, "mail_read", "{}").unwrap(), r#"{"messages":[]}"#);
+        assert_eq!(call(&e, &d.0, &d.0.join("cache"), "mail_read", "{}").unwrap(), r#"{"messages":[]}"#);
     }
 
     #[test]
     fn errors_keep_the_core_texts() {
         let (d, h) = setup(false);
         assert_eq!(
-            call(&h, &d.0, "mail_send", r#"{"to":"bob","subject":"s","body":"b"}"#),
+            call(&h, &d.0, &d.0.join("cache"), "mail_send", r#"{"to":"bob","subject":"s","body":"b"}"#),
             Err("zygo: unknown target; known names: elena, lead".into())
         );
-        assert_eq!(call(&h, &d.0, "mail_send", r#"{"subject":"s","body":"b"}"#), Err("Invalid params: to is required".into()));
-        assert_eq!(call(&h, &d.0, "mail_read", r#"{"max":0}"#), Err("Invalid params: max must be an integer of at least 1".into()));
-        assert_eq!(call(&h, &d.0, "mail_list", r#"{"x":1}"#), Err("Invalid params: unknown key `x`".into()));
+        assert_eq!(call(&h, &d.0, &d.0.join("cache"), "mail_send", r#"{"subject":"s","body":"b"}"#), Err("Invalid params: to is required".into()));
+        assert_eq!(
+            call(&h, &d.0, &d.0.join("cache"), "mail_read", r#"{"max":0}"#),
+            Err("Invalid params: max must be an integer of at least 1".into())
+        );
+        assert_eq!(call(&h, &d.0, &d.0.join("cache"), "mail_list", r#"{"x":1}"#), Err("Invalid params: unknown key `x`".into()));
         std::fs::remove_file(d.0.join(ID).join("workspace.json")).unwrap();
-        assert_eq!(call(&h, &d.0, "mail_list", "{}"), Err(format!("zygo: workspace {ID} has no state")));
+        assert_eq!(call(&h, &d.0, &d.0.join("cache"), "mail_list", "{}"), Err(format!("zygo: workspace {ID} has no state")));
     }
 
     #[test]
     fn full_maildir_is_refused() {
         let (d, mut h) = setup(false);
         h.max = 1;
-        call(&h, &d.0, "mail_send", r#"{"to":"elena","subject":"s","body":"b"}"#).unwrap();
-        assert_eq!(call(&h, &d.0, "mail_send", r#"{"to":"elena","subject":"s","body":"b"}"#), Err("zygo: elena has 1 unread messages".into()));
+        call(&h, &d.0, &d.0.join("cache"), "mail_send", r#"{"to":"elena","subject":"s","body":"b"}"#).unwrap();
+        assert_eq!(
+            call(&h, &d.0, &d.0.join("cache"), "mail_send", r#"{"to":"elena","subject":"s","body":"b"}"#),
+            Err("zygo: elena has 1 unread messages".into())
+        );
         assert_eq!(crate::max_unread_of(Some("keep = \"30d\"\nmax_unread = 7\n")), 7);
         assert_eq!(crate::max_unread_of(None), 500);
     }

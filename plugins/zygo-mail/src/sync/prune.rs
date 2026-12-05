@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
 
-use ulid::Ulid;
-use zygo_work::repo::{Flow, RunError};
+use crate::sync::sys::{Flow, RunError};
+use crate::sync::ulid::Ulid;
 
-use crate::address;
-use crate::branch::{self, BranchError, Change, Entry, Pushed};
-use crate::identity::TipMeta;
+use crate::sync::address;
+use crate::sync::branch::{self, BranchError, Change, Entry, Pushed};
+use crate::sync::identity::TipMeta;
 
 /// S§9 When: a base whose `git rev-list --count` is this or more is due for a prune.
 pub const COMMITS_DUE: u64 = 1000;
@@ -38,7 +38,7 @@ pub fn due(wt: &Path, base: &str, own_ack_len: usize, forced: bool, deadline: In
         return Ok(true);
     }
     let max = format!("--max-count={COMMITS_DUE}");
-    let w = crate::git::run(wt, &["rev-list", "--count", &max, base, "--"], deadline).map_err(|e| BranchError::Git(e, "rev-list"))?;
+    let w = crate::sync::git::run(wt, &["rev-list", "--count", &max, base, "--"], deadline).map_err(|e| BranchError::Git(e, "rev-list"))?;
     let failed = BranchError::Git(RunError::Failed, "rev-list");
     if !w.ok {
         return Err(failed);
@@ -91,7 +91,7 @@ pub fn run(wt: &Path, remote: &str, branch: &str, base: &str, meta: &TipMeta, de
     }
     let removed = removes.len();
     let root = branch::commit(wt, base, None, &removes, deadline)?;
-    if !zygo_config::valid_sync_branch(branch) {
+    if !crate::sync::core::valid_sync_branch(branch) {
         return Err(BranchError::Refused("branch"));
     }
     if !branch::has_marker(wt, base, deadline)? {

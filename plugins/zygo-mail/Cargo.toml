@@ -14,5 +14,17 @@ serde = { version = "1.0.228", features = ["derive"] }
 # `preserve_order`: the key order of a message file and of a reply is the order of the core (D49).
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 unicode-width = "0.2.3"
+# Mail sync (PH-22): the `[mail]` section, the ULIDs of the side branch, the URL hashes of the public check, the
+# userinfo scrub of git text.
+toml = "1.2.1"
+sha2 = "0.11.1"
+hex = "0.4.3"
+regex = "1.13.2"
+
+# `test-hooks`: the test seams of mail sync (`sync::sync::run_with_deadline`); the tests turn it on through the self
+# dev-dependency below. The component build (`scripts/build-plugins.sh`) does not.
+[features]
+test-hooks = []
 
 [dev-dependencies]
+zygo-mail = { path = ".", features = ["test-hooks"] }

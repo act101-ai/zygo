@@ -1,26 +1,22 @@
 //! The test seams of S-C9: the clock, the public probe, the spawn of the sync child and a hook between named
 //! steps. Production code takes the real ones (S§18).
 
-use std::path::PathBuf;
 use std::time::SystemTime;
-use zygo_config::MailConfig;
-use zygo_core::paths::Paths;
-use zygo_redact::secret::DeadlinePolicy;
-use zygo_workspace::mail::wake::after_send_at;
-use zygo_workspace::state::Workspace;
+
+use crate::sync::core::{MailConfig, Paths, Workspace};
 
 /// S-C9: the clock, injected so no test depends on wall-clock time.
 pub trait Clock: Send + Sync {
     fn now(&self) -> SystemTime;
 }
 
-/// S-C9: the production clock.
+/// S-C9: the production clock: the host's wall clock (`clock.wall-ms`, which a host test may fix, D49).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now(&self) -> SystemTime {
-        SystemTime::now()
+        crate::sync::sys::get().now()
     }
 }
 
@@ -37,7 +33,7 @@ pub enum Verdict {
 pub trait Probe: Send + Sync {
     fn probe(&self, https_url: &str) -> Verdict;
     /// The probe, ended by `deadline` at the latest (S§8.3 step 4, FX-40 review F4). A probe that runs no process
-    /// (a test seam) gives [`Probe::probe`]; [`crate::public::LsRemote`] ends its `git ls-remote` at the deadline.
+    /// (a test seam) gives [`Probe::probe`]; [`crate::sync::public::LsRemote`] ends its `git ls-remote` at the deadline.
     fn probe_until(&self, https_url: &str, deadline: std::time::Instant) -> Verdict {
         let _ = deadline;
         self.probe(https_url)
@@ -73,21 +69,19 @@ pub trait Wake: Send + Sync {
     fn wake(&self, paths: &Paths, ws: &Workspace, keys: &[String], cfg: &MailConfig, now: SystemTime);
 }
 
-/// The production wake: the M§7.3 wake through the tmux program `tmux` and the AU26 idle rule, with the deferred
-/// retry of a member in the quiet window (`after_send_at`, FX-35).
-#[derive(Debug, Clone)]
-pub struct TmuxWake {
-    pub tmux: PathBuf,
-}
+/// The production wake: the M§7.3 wake of the core through `zygo mail wake` (the AU26 idle rule and the deferred
+/// retry of a member in the quiet window, FX-35); the core reads the state and the time at its start.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TmuxWake;
 
 impl Wake for TmuxWake {
-    fn wake(&self, paths: &Paths, ws: &Workspace, keys: &[String], cfg: &MailConfig, now: SystemTime) {
-        after_send_at(paths, ws, &self.tmux, keys, cfg, now);
+    fn wake(&self, _paths: &Paths, ws: &Workspace, keys: &[String], _cfg: &MailConfig, _now: SystemTime) {
+        crate::sync::sys::get().wake(&ws.id, keys);
     }
 }
 
-/// S§18: the paths and the seams that one sync run uses. `secret_policy` is the deadline policy of the secret pass
-/// at commit (S§8.6); production code gives `DeadlinePolicy::default()`.
+/// S§18: the paths and the seams that one sync run uses. The deadline policy of the secret pass at commit (S§8.6)
+/// is the host's (`secrets.check`, D48).
 pub struct Env {
     pub paths: Paths,
     pub clock: Box<dyn Clock>,
@@ -95,5 +89,20 @@ pub struct Env {
     pub seam: Box<dyn Seam>,
     pub spawner: Box<dyn Spawner>,
     pub wake: Box<dyn Wake>,
-    pub secret_policy: DeadlinePolicy,
+}
+
+impl Env {
+    /// The production seams of `paths` (S§18): the host clock, the `git ls-remote` probe, no seam, the detached
+    /// `zygo mail sync --background` child and the core wake.
+    pub fn production(paths: Paths) -> Env {
+        let home_root = paths.workspace_cache_dir();
+        Env {
+            paths,
+            clock: Box::new(SystemClock),
+            probe: Box::new(crate::sync::public::LsRemote { home_root }),
+            seam: Box::new(NoSeam),
+            spawner: Box::new(crate::sync::spawn::ChildSpawner),
+            wake: Box::new(TmuxWake),
+        }
+    }
 }

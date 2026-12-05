@@ -20,10 +20,8 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, ResumeNote, SessionView, ViewWorkspace};
 use zygo_core::Agent;
+use zygo_hooks::mail_sync::{self as spawn, due, read_last_start, write_last_start, ChildSpawner, Clock, Env, Spawner, SyncPaths};
 use zygo_hooks::workspace;
-use zygo_mail_sync::env::{Clock, Env, NoSeam, Probe, Spawner, TmuxWake, Verdict};
-use zygo_mail_sync::spawn::{self, due, ChildSpawner};
-use zygo_mail_sync::state::{read_last_start, write_last_start, SyncPaths};
 use zygo_workspace::mail::mail_dir;
 use zygo_workspace::state::{MemberRecord, Phase, Store};
 
@@ -137,29 +135,12 @@ impl Clock for At {
     }
 }
 
-/// The hook path runs no git (review focus #49).
-struct NoGit;
-
-impl Probe for NoGit {
-    fn probe(&self, _https_url: &str) -> Verdict {
-        panic!("the hook path runs no git")
-    }
-}
-
 fn at(secs: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(secs)
 }
 
 fn env_at(f: &Fx, secs: u64, s: &Spawns) -> Env {
-    Env {
-        paths: f.paths.clone(),
-        clock: Box::new(At(at(secs))),
-        probe: Box::new(NoGit),
-        seam: Box::new(NoSeam),
-        spawner: Box::new(s.clone()),
-        wake: Box::new(TmuxWake { tmux: "/dev/null/tmux".into() }),
-        secret_policy: Default::default(),
-    }
+    Env { paths: f.paths.clone(), clock: Box::new(At(at(secs))), spawner: Box::new(s.clone()) }
 }
 
 fn hook(f: &Fx, event: &str, payload: &Value, sync: &Env) -> anyhow::Result<Option<String>> {

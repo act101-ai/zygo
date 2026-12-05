@@ -60,8 +60,8 @@ fn zygo_deps(name: &str) -> BTreeSet<String> {
 
 /// The crates of the hooks and the MCP server, and each crate they link except `zygo-config` (p4) and
 /// `zygo-workspace` (p3).
-const SCANNED: [&str; 10] =
-    ["zygo-core", "zygo-hooks", "zygo-mail-sync", "zygo-mcp", "zygo-plugins", "zygo-proxy", "zygo-redact", "zygo-results", "zygo-usage", "zygo-work"];
+const SCANNED: [&str; 9] =
+    ["zygo-core", "zygo-hooks", "zygo-mcp", "zygo-plugins", "zygo-proxy", "zygo-redact", "zygo-results", "zygo-usage", "zygo-work"];
 /// `zygo hook` (the HUD is `statusline_hud`), `zygo mcp` and the `zygo statusline` verb.
 const CMD_FILES: [&str; 3] = ["crates/zygo/src/cmd/hook.rs", "crates/zygo/src/cmd/mcp.rs", "crates/zygo/src/cmd/statusline.rs"];
 /// Names of the definition read (R§6.1, R§7.3, R§7.4), of its apply step (R§8) and of the code that calls them.
@@ -110,20 +110,10 @@ fn p1_hook_and_mcp_crates_link_only_the_scanned_crates() {
             }
         }
     }
-    let expect: BTreeSet<String> = [
-        "zygo-config",
-        "zygo-core",
-        "zygo-mail-sync",
-        "zygo-plugins",
-        "zygo-proxy",
-        "zygo-redact",
-        "zygo-results",
-        "zygo-usage",
-        "zygo-work",
-        "zygo-workspace",
-    ]
-    .map(String::from)
-    .into();
+    let expect: BTreeSet<String> =
+        ["zygo-config", "zygo-core", "zygo-plugins", "zygo-proxy", "zygo-redact", "zygo-results", "zygo-usage", "zygo-work", "zygo-workspace"]
+            .map(String::from)
+            .into();
     assert_eq!(seen, expect);
 }
 

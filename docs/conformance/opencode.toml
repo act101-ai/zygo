@@ -525,7 +525,7 @@ evidence = ["test:crates/zygo-workspace/tests/mail_wake.rs::after_send_with_wake
 [[grade]]
 criterion = "WA-3.4"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/mail_sync_trigger.rs::session_prompt_and_stop_start_a_child_by_the_same_gap", "test:crates/zygo-mail-sync/tests/sync_pass.rs::import_delivers_and_wakes_by_the_read_under_the_lock", "test:crates/zygo-launch/tests/opencode.rs::oc2_member_message_seen_is_queued_after_the_synthetic_call"]
+evidence = ["test:crates/zygo-hooks/tests/mail_sync_trigger.rs::session_prompt_and_stop_start_a_child_by_the_same_gap", "test:crates/zygo-launch/tests/opencode.rs::oc2_member_message_seen_is_queued_after_the_synthetic_call"]
 
 [[grade]]
 criterion = "WA-3.5"

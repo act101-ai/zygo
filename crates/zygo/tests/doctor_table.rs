@@ -14,8 +14,7 @@ use zygo_core::module::{declared, gate_of, order, Contribution, HostCtx, Toggles
 use zygo_core::paths::Paths;
 use zygo_core::registry::{table_faults, Words};
 use zygo_core::Agent;
-use zygo_mail_sync::identity::Stop;
-use zygo_mail_sync::state::{save, State, SyncPaths};
+use zygo_hooks::mail_sync::{SyncPaths, TWIN_CHECK, TWIN_LINE};
 use zygo_workspace::mux::MuxError;
 use zygo_workspace::state::Store;
 
@@ -266,13 +265,15 @@ fn doctortable_mail_twin_gives_the_twin_line_then_the_update_line() {
         })
         .unwrap();
     let sp = SyncPaths::new(&p, ID).unwrap();
-    save(&sp, &State { last_error: Some(Stop::Twin.check_name().into()), ..Default::default() }).unwrap();
+    zygo_workspace::mail::ensure_mail_dir(&sp.mail).unwrap();
+    zygo_workspace::mail::ensure_mail_dir(&sp.sync).unwrap();
+    std::fs::write(&sp.state, serde_json::json!({ "last_error": TWIN_CHECK }).to_string()).unwrap();
     update_json(&p.cache_dir);
     let secrets = MemStore::new();
     let ws = |n: &str| (n == "ZYGO_WORKSPACE").then(|| OsString::from(ID));
     let env = stub_env(&p, &secrets, &ws);
     let ctx = DoctorCtx { env: &env, merged: &m, cwd: Some(cwd), git: &NoGit };
-    assert_eq!((row("mail-twin").lines)(&ctx), [Stop::Twin.line(), update_line()]);
+    assert_eq!((row("mail-twin").lines)(&ctx), [TWIN_LINE.to_string(), update_line()]);
 }
 
 #[test] // FM§6.9: `report` gives the rows with `in_report` only; the update line of `mail-twin` is not in it
