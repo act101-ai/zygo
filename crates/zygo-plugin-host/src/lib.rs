@@ -3,6 +3,7 @@
 
 pub mod cache;
 mod faults;
+pub mod first_party;
 mod host;
 mod imports;
 mod inspect;

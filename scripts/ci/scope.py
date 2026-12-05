@@ -145,6 +145,8 @@ OUTSIDE_READS = (
     ("crates/zygo-launch/tests/stub_hook", ("zygo-launch",)),
     # `#[path = "../../tests/dead_port/mod.rs"]` in crates/zygo/src/cmd/compact.rs and up.rs (unit tests in `src/`).
     ("crates/zygo/tests/dead_port", ("zygo",)),
+    # src/first_party.rs (zygo-plugin-host): include_str! of the pre-approvals, the first-party identity (review R3).
+    ("crates/zygo-plugins/data/act101-approved.toml", ("zygo-plugin-host",)),
     # src/testing.rs (zygo-plugins, feature test-support): the default set of first-party plugins, built from plugins/
     # into target/plugins (PH-16). The crates that depend on zygo-plugins get it too.
     ("plugins", ("zygo-plugins",)),

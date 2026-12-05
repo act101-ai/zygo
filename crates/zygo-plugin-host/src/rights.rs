@@ -97,8 +97,9 @@ pub fn approval_lines(m: &Manifest) -> Vec<String> {
         push("right probe".to_string());
     }
     if m.work_units {
-        // D32, PH-24: the session's work-unit rows, the work seam facts and the message files of guarded commands.
-        push("right work_units (work unit rows of the session; reads the message file a guarded commit names)".to_string());
+        // D32, PH-24: the session's work-unit rows, the work seam facts, and `read-tail` / `read-file` of any absolute
+        // path. The host gives it to the first-party `zygo-work` only (review R4).
+        push("right work_units (work unit rows of the session; reads any file by its absolute path; act101:zygo-work only)".to_string());
     }
     for (key, ms) in &m.limits {
         let (point, name) = key.split_once('.').unwrap_or((key.as_str(), ""));

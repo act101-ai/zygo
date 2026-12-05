@@ -240,11 +240,16 @@ pub(crate) struct Grant {
     pub config: Vec<String>,
     pub probe: bool,
     pub work_units: bool,
+    /// True for the first-party identity of the plugin ([`crate::first_party::is_first_party`]): only it gets the
+    /// session folder as its `session` root (review R3).
+    pub first_party: bool,
     pub env: Arc<HostEnv>,
 }
 
 impl Grant {
-    pub fn new(m: &Manifest, env: Arc<HostEnv>) -> Grant {
+    /// The grant of the plugin of manifest `m`; `first_party` is true for its first-party identity. The right
+    /// `work_units` is given only to the first-party `zygo-work` (D32, review R4).
+    pub fn new(m: &Manifest, first_party: bool, env: Arc<HostEnv>) -> Grant {
         Grant {
             name: m.name.clone(),
             exec: m.exec.clone(),
@@ -255,7 +260,8 @@ impl Grant {
             zygo_verbs: m.zygo_verbs.clone(),
             config: m.config.clone(),
             probe: m.probe,
-            work_units: m.work_units,
+            work_units: m.work_units && first_party && m.name == crate::first_party::WORK_UNITS,
+            first_party,
             env,
         }
     }
@@ -271,9 +277,10 @@ impl Grant {
         root
     }
 
-    /// The folder of the `session` root: the session folder itself for a plugin of [`HostEnv::own_session`].
+    /// The folder of the `session` root: the session folder itself for the first-party identity of a plugin of
+    /// [`HostEnv::own_session`], never for a plugin by its name alone (review R3).
     pub fn session_root(&self) -> PathBuf {
-        if self.env.own_session.contains(&self.name) {
+        if self.first_party && self.env.own_session.contains(&self.name) {
             return self.env.session_dir.clone();
         }
         self.env.session_dir.join("plugins-state").join(&self.name)

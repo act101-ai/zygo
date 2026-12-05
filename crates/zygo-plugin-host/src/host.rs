@@ -178,6 +178,14 @@ impl Host {
         if let Some(refused) = m.refusals().first() {
             return Err(format!("plugin {label}: {refused}; plugin off"));
         }
+        let first_party = crate::first_party::is_first_party(&src.marketplace, &m.name, &src.digest);
+        if m.work_units && !(first_party && m.name == crate::first_party::WORK_UNITS) {
+            return Err(format!(
+                "plugin {label}: right work_units is only for {}:{}; plugin off",
+                crate::first_party::MARKETPLACE,
+                crate::first_party::WORK_UNITS
+            ));
+        }
         if let Some(other) = loaded.iter().find(|l| l.manifest.name == m.name) {
             return Err(format!("plugin {label}: plugin {} has the same name; plugin off", other.label));
         }
@@ -205,7 +213,7 @@ impl Host {
             };
         }
         let pre = self.linker.instantiate_pre(&component).map_err(|e| format!("plugin {label}: does not link: {e}; plugin off"))?;
-        Ok(Loaded { label, manifest: m.clone(), pre, exports, instance: None, off: None })
+        Ok(Loaded { label, manifest: m.clone(), first_party, pre, exports, instance: None, off: None })
     }
 }
 
@@ -250,6 +258,8 @@ fn ticks(deadline: Duration) -> u64 {
 struct Loaded {
     label: String,
     manifest: Manifest,
+    /// True for the first-party identity of the plugin (review R3, R4).
+    first_party: bool,
     pre: InstancePre<PluginState>,
     /// The export name of each declared point's interface, for example `zygo:host/hook@1.0.0`.
     exports: HashMap<Point, String>,
@@ -397,7 +407,7 @@ fn invoke(
     // No limit: an epoch deadline that the ticker never reaches.
     let deadline = limit.map_or(u64::MAX / 2, ticks);
     if p.instance.is_none() {
-        let grant = env.map(|e| Grant::new(&p.manifest, e.clone()));
+        let grant = env.map(|e| Grant::new(&p.manifest, p.first_party, e.clone()));
         let state = PluginState::new(p.label.clone(), log.clone(), MEMORY_LIMIT, grant, limit).map_err(|e| {
             log.line(&format!("plugin {}: {e}", p.label));
             FaultKind::Trap

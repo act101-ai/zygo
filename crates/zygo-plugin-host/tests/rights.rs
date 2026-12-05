@@ -704,6 +704,55 @@ fn a_program_of_inherit_env_gets_the_full_environment() {
     assert_eq!(tool(&mut set, "alpha", "x-env", "show-two"), Ok("absent".to_string()));
 }
 
+/// Review R3: the session root of a plugin of `own_session` is the session folder itself only for the first-party
+/// identity (marketplace act101 and the pre-approved digest); a plugin of that name from another marketplace, or from
+/// act101 with another digest, gets `plugins-state/<name>` as every plugin does.
+#[test]
+fn the_own_session_root_is_not_given_by_name() {
+    for (marketplace, digest) in [("aaa", "digest-zygo-work"), ("act101", "digest-zygo-work")] {
+        let fx = Fixture::new();
+        let mut env = fx.env();
+        env.own_session = vec!["zygo-work".to_string()];
+        let mut src = plugin("zygo-work", "", &["w-zygo-work"]);
+        src.marketplace = marketplace.to_string();
+        src.digest = digest.to_string();
+        let mut set = load(env, vec![src]);
+        assert_eq!(tool(&mut set, "zygo-work", "w-zygo-work", "session/view.json"), Ok(String::new()));
+        assert!(!fx.session().join("view.json").exists(), "{marketplace}:zygo-work reached the session folder");
+        let file = fx.session().join("plugins-state").join("zygo-work").join("view.json");
+        assert_eq!(std::fs::read_to_string(file).expect("plugins-state file"), "w-zygo-work", "{marketplace}");
+    }
+
+    let fx = Fixture::new();
+    let mut env = fx.env();
+    env.own_session = vec!["zygo-work".to_string()];
+    let mut src = plugin("zygo-work", "", &["w-zygo-work"]);
+    src.digest = zygo_plugin_host::first_party::pinned_digest("zygo-work").expect("pinned").to_string();
+    let mut set = load(env, vec![src]);
+    assert_eq!(tool(&mut set, "zygo-work", "w-zygo-work", "session/view.json"), Ok(String::new()));
+    assert_eq!(std::fs::read_to_string(fx.session().join("view.json")).expect("session file"), "w-zygo-work", "the first-party identity");
+}
+
+/// Review R4 (D32): the right `work_units` is for the first-party `zygo-work` only: another plugin that declares it,
+/// or a `zygo-work` that is not the first-party identity, is off at load with one line.
+#[test]
+fn work_units_is_refused_to_a_plugin_that_is_not_the_first_party_zygo_work() {
+    for (name, marketplace) in [("zygo-work", "aaa"), ("zygo-work", "act101"), ("alpha", "act101")] {
+        let fx = Fixture::new();
+        let mut src = plugin(name, "work_units = true", &["t"]);
+        src.marketplace = marketplace.to_string();
+        let set = host(fx.env()).load_set(vec![src], Box::new(Arc::new(MemoryFaults::default())));
+        assert_eq!(set.lines.len(), 1, "{marketplace}:{name}: {:?}", set.lines);
+        assert!(
+            set.lines[0].starts_with(&format!("plugin {marketplace}:{name}: "))
+                && set.lines[0].contains("work_units")
+                && set.lines[0].ends_with("; plugin off"),
+            "{:?}",
+            set.lines
+        );
+    }
+}
+
 /// D42, D45, D47: the host refuses at load a right it does not give, with one line, and the plugin is off.
 #[test]
 fn a_refused_right_turns_the_plugin_off_with_one_line() {
@@ -771,7 +820,10 @@ fn approval_lines_list_the_rights_of_1_1_0() {
 #[test]
 fn the_work_units_right_is_declared_and_shown() {
     let m = manifest("work_units = true\n[contributes]\ntools = [\"t\"]");
-    assert_eq!(rights::approval_lines(&m), vec!["right work_units (work unit rows of the session; reads the message file a guarded commit names)"]);
+    assert_eq!(
+        rights::approval_lines(&m),
+        vec!["right work_units (work unit rows of the session; reads any file by its absolute path; act101:zygo-work only)"]
+    );
     let inspected = |imports: &[&str]| zygo_plugin_host::Inspected {
         imports: imports.iter().map(|s| s.to_string()).collect(),
         exports: vec!["zygo:host/tool@1.1.0".to_string()],

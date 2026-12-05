@@ -132,6 +132,11 @@ mod tests {
     use crate::manifest::Manifest;
 
     fn grant(dir: &Path, rights: &str, facts: Option<&str>) -> Grant {
+        grant_as(dir, rights, facts, true)
+    }
+
+    /// The grant of `zygo-work`; `first_party` is true for its first-party identity.
+    fn grant_as(dir: &Path, rights: &str, facts: Option<&str>, first_party: bool) -> Grant {
         let text = format!("name = \"zygo-work\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"p.wasm\"\n{rights}\n");
         let m: Manifest = toml::from_str(&text).expect("manifest");
         let env = HostEnv {
@@ -167,7 +172,7 @@ mod tests {
             work_facts: facts.map(str::to_string),
             text_secret: None,
         };
-        Grant::new(&m, Arc::new(env))
+        Grant::new(&m, first_party, Arc::new(env))
     }
 
     fn row(session: &str) -> WorkUnitRow {
@@ -268,5 +273,19 @@ mod tests {
         }
         assert_eq!(read_file(&g, "a.txt", 100), Err(ReadError::Unreadable));
         assert_eq!(read_file(&grant(d.path(), "", None), &s(&f), 100), Err(ReadError::Unreadable));
+    }
+
+    /// Review R4 (D32): a `zygo-work` that is not the first-party identity gets no `work-units` call, though its
+    /// manifest declares `work_units = true`.
+    #[test]
+    fn work_units_needs_the_first_party_identity() {
+        let d = tempfile::tempdir().unwrap();
+        let g = grant_as(d.path(), "work_units = true", Some("{}"), false);
+        let f = d.path().join("a.txt");
+        std::fs::write(&f, b"0123456789").unwrap();
+        assert_eq!(read_file(&g, f.to_str().unwrap(), 100), Err(ReadError::Unreadable));
+        assert_eq!(read_tail(&g, f.to_str().unwrap(), 100), None);
+        assert_eq!(facts(&g), None);
+        assert!(write(&g, &serde_json::to_string(&row("S1")).unwrap()).is_err());
     }
 }

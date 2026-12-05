@@ -443,7 +443,7 @@ mod tests {
             work_facts: None,
             text_secret: None,
         };
-        Grant::new(&m, Arc::new(env))
+        Grant::new(&m, false, Arc::new(env))
     }
 
     /// PH-23, R§10: `core-config.user-sets` gives the caller's fact "the user config file sets this key", for a key whose
