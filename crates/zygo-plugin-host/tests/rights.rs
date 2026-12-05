@@ -241,6 +241,7 @@ impl Fixture {
             session_dir: self.session(),
             repo: None,
             workspace: None,
+            workspace_cache: None,
             config: toml::Table::new(),
             session: SessionFacts { id: "01SESSION".into(), client: "{}".into(), toggles: vec![], guard_level: "monitor".into() },
             results_dir: self.root.join("results"),

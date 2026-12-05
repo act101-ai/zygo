@@ -82,6 +82,9 @@ pub struct HostEnv {
     pub repo: Option<PathBuf>,
     /// The workspace state folder: the `workspace` root of a plugin that declares `fs = ["workspace"]`.
     pub workspace: Option<PathBuf>,
+    /// The workspace cache folder (W§7.1): the `workspace-cache` root of a plugin that declares `fs = ["workspace"]`
+    /// (the side-branch worktrees of mail sync, PH-22).
+    pub workspace_cache: Option<PathBuf>,
     /// The table `[plugin]` merged over the config layers: one table `<name>` for each plugin. A plugin's `config`
     /// import gives its own table `[plugin.<name>]` only.
     pub config: toml::Table,

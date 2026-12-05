@@ -290,6 +290,12 @@ pub(crate) fn private_socket(_path: &str, _create_parent: bool) -> Result<(), St
     Ok(())
 }
 
+/// `invocation.root-path`: the host folder of the root `root` of the plugin (PH-22), as the host resolves a root
+/// path; none for a root the plugin does not have. A plugin passes it to `git-ext.run` and `spawn` (absolute paths).
+pub(crate) fn root_path(g: &Grant, root: &str) -> Option<String> {
+    roots::root_dir(g, root, Access::Read).ok().map(|p| p.to_string_lossy().into_owned())
+}
+
 /// `invocation.cwd`: the working folder of this zygo process; empty when it cannot be read.
 pub(crate) fn cwd() -> String {
     std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
@@ -363,6 +369,7 @@ mod tests {
             session_dir: dir.join("session"),
             repo: None,
             workspace: Some(dir.join("ws")),
+            workspace_cache: Some(dir.join("wscache")),
             config: toml::Table::new(),
             session: Default::default(),
             results_dir: dir.join("results"),
@@ -487,5 +494,22 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(secrets(&g, "not json", root), SecretOutcome::CouldNotRun("message_json".into()));
+    }
+
+    /// PH-22: `fs = ["workspace"]` gives the root `workspace-cache` (the workspace cache folder of today, W§7.1), and
+    /// `invocation.root-path` gives the host folder of each root the plugin has; none for a root it does not have.
+    #[test]
+    fn root_path_gives_the_host_folder_of_a_granted_root() {
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "fs = [\"workspace\"]");
+        let s = |p: PathBuf| Some(p.to_string_lossy().into_owned());
+        assert_eq!(root_path(&g, "workspace"), s(d.path().join("ws")));
+        assert_eq!(root_path(&g, "workspace-cache"), s(d.path().join("wscache")));
+        assert_eq!(root_path(&g, "repo"), None);
+        assert_eq!(root_path(&g, "elsewhere"), None);
+        assert_eq!(root_path(&grant(d.path(), ""), "workspace-cache"), None);
+        let (file, _) = roots::resolve(&g, "workspace-cache/0123456789abcdef/f", Access::Write).expect("a root path");
+        assert!(file.starts_with(d.path().join("wscache").canonicalize().unwrap()), "{}", file.display());
+        assert!(roots::inside_a_root(&g, &d.path().join("wscache")));
     }
 }

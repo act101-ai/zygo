@@ -26,7 +26,7 @@ pub(crate) enum Access {
 }
 
 /// The folder of a root for this plugin, or why the plugin does not have it.
-fn root_dir(g: &Grant, root: &str, access: Access) -> Result<PathBuf, String> {
+pub(crate) fn root_dir(g: &Grant, root: &str, access: Access) -> Result<PathBuf, String> {
     let declared = |r: FsRoot, dir: &Option<PathBuf>| -> Result<PathBuf, String> {
         if !g.fs.contains(&r) {
             return Err(format!("root {root} is not declared: the manifest needs fs = [\"{}\"]", r.as_str()));
@@ -44,7 +44,9 @@ fn root_dir(g: &Grant, root: &str, access: Access) -> Result<PathBuf, String> {
             Ok(dir)
         }
         "workspace" => declared(FsRoot::Workspace, &g.env.workspace),
-        _ => Err(format!("{root:?} is not a file root: the roots are data, session, repo and workspace")),
+        // The second folder of `fs = ["workspace"]`: the workspace cache folder of today (W§7.1, PH-C1).
+        "workspace-cache" => declared(FsRoot::Workspace, &g.env.workspace_cache),
+        _ => Err(format!("{root:?} is not a file root: the roots are data, session, repo, workspace and workspace-cache")),
     }
 }
 
@@ -60,6 +62,7 @@ pub(crate) fn inside_a_root(g: &Grant, path: &Path) -> bool {
     }
     if g.fs.contains(&FsRoot::Workspace) {
         roots.extend(g.env.workspace.clone());
+        roots.extend(g.env.workspace_cache.clone());
     }
     roots.iter().filter_map(|r| r.canonicalize().ok()).any(|r| real.starts_with(&r))
 }
@@ -88,6 +91,9 @@ pub(crate) fn wasi_ctx(g: Option<&Grant>, cli: bool) -> Result<WasiCtx, String> 
         }
         if let (true, Some(ws)) = (g.fs.contains(&FsRoot::Workspace), &g.env.workspace) {
             roots.push(("workspace", ws.clone(), FsPerms::ReadWrite));
+        }
+        if let (true, Some(cache)) = (g.fs.contains(&FsRoot::Workspace), &g.env.workspace_cache) {
+            roots.push(("workspace-cache", cache.clone(), FsPerms::ReadWrite));
         }
         for (name, dir, perms) in roots {
             if perms == FsPerms::ReadWrite {
@@ -123,7 +129,7 @@ pub(crate) fn resolve(g: &Grant, path: &str, access: Access) -> Result<(PathBuf,
     if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
         return Err(format!("{path}: a path in a root holds only plain names"));
     }
-    if matches!(root, "data" | "session") || (root == "workspace" && access == Access::Write) {
+    if matches!(root, "data" | "session") || (matches!(root, "workspace" | "workspace-cache") && access == Access::Write) {
         make_private(&dir).map_err(|e| format!("root {root}: {e}"))?;
     }
     let base = dir.canonicalize().map_err(|e| format!("root {root}: {e}"))?;

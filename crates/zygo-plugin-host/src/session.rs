@@ -151,6 +151,7 @@ impl Session {
             session_dir: dir.root.clone(),
             repo: repo.clone(),
             workspace: Some(opts.workspace.clone().unwrap_or_else(|| paths.workspaces_dir())),
+            workspace_cache: Some(paths.workspace_cache_dir()),
             config,
             session: SessionFacts {
                 id: session,

@@ -93,6 +93,9 @@ interface invocation {
     trap-signals: func(on: bool);
     /// CLI mode only: the first signal recorded since `trap-signals(true)`, and then clear it.
     take-signal: func() -> option<s32>;
+    /// The host folder of the root `root` of the plugin (`data`, `session`, `repo`, `workspace`, `workspace-cache`),
+    /// as an absolute path for `git-ext.run` and `spawn`; none for a root the plugin does not have (PH-22).
+    root-path: func(root: string) -> option<string>;
 }
 
 /// The workspace membership of the session (the marker of the session view, AU58; D47). Every plugin gets it.

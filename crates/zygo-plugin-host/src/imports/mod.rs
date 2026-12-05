@@ -219,6 +219,7 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
         }
         Ok(())
     })?;
+    inv.func_wrap("root-path", |cx: Cx<'_>, (root,): (String,)| Ok((granted(&cx).ok().and_then(|g| ext::root_path(g, &root)),)))?;
     inv.func_wrap("take-signal", |cx: Cx<'_>, (): ()| Ok((if cx.data().cli { ext::take_signal() } else { None },)))?;
 
     let mut member = linker.instance(&name("member", v))?;
