@@ -1,0 +1,32 @@
+# The zygo part of the plugin (plugin host design PH§6.7). It replaces the module `workspace_tool` (PH§6.1; PH-23): the
+# MCP tool `workspace_down`, gated by the `[features]` key `workspace_tool` (D21). The tool runs `zygo down [--now] --
+# <name>` for the workspace of the session's member (AU65), with `ZYGO_SESSION` set, and waits at most 5 s
+# (`spawn.run-until`). The name comes from today's state file, `<workspace root>/<id>/workspace.json` (PH§6.6, PH-C1).
+#
+# The rights are the rights of D45 for `zygo-workspace` (host-extension.md §3). The moved code uses `exec zygo` with
+# the verb `down` and the root `workspace`; `up`, `down`, `ls`, `workspace`, the hook `workspace` and the checks stay
+# in the core in PH-23 (the node report names why), so `tmux`, `systemd-run`, git, `probe`, `repo:read`, `env` and
+# `config` are declared for them and not used yet.
+name = "zygo-workspace"
+version = "1.0.0"
+interface = [1]
+wasm = "plugin.wasm"
+toggle = "workspace_tool"
+fs = ["workspace", "repo:read"]
+exec = ["tmux", "zygo", "systemd-run"]
+inherit_env = ["tmux", "zygo", "systemd-run"]
+zygo_verbs = ["down"]
+git = true
+probe = true
+env = ["ZYGO_WORKSPACE", "ZYGO_PANE", "ZYGO_SESSION", "TMUX", "TMUX_PANE", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"]
+# The moved code reads no core config section (the tool reads only `workspace.json`).
+config = []
+
+# Each limit is the sum of the bounds the moved code takes today, plus 500 ms, under the cap (host-extension.md §3).
+[limits]
+# LIMIT 5 s, the wait for `down` and its output (`crates/zygo-mcp/src/tools/workspace_down.rs:24` before PH-23), + 500 ms
+# for the state read and the reply; the 5 s wait is the plugin's own bound (`spawn.run-until`).
+"tool.workspace_down" = 5500
+
+[contributes]
+tools = ["workspace_down"]

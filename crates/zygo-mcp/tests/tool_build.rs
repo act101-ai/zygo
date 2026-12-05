@@ -6,7 +6,7 @@ mod session_kinds;
 use std::cell::Cell;
 
 use zygo_config::Features;
-use zygo_core::module::{order, Contribution};
+use zygo_core::module::{order, owner, Contribution};
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
@@ -204,8 +204,10 @@ fn toolbuild_a_make_tool_not_of_its_row_is_an_error() {
 
 #[test]
 fn toolbuild_a_row_with_no_listed_name_does_not_call_make() {
-    let table = [ToolGroup { names: &["workspace_down"], make: |_| panic!("make of a row with no listed name"), defs: |_| Vec::new() }];
-    let c = ctx(agent("claude-code"), |f| f.workspace_tool = true);
+    // PH-23: `workspace_down` is a plugin tool with a core shim, whose `make` is the gate; `plan_status` with no session
+    // is a declared tool that is not listed.
+    let table = [ToolGroup { names: &["plan_status"], make: |_| panic!("make of a row with no listed name"), defs: |_| Vec::new() }];
+    let c = ctx(agent("claude-code"), |_| {});
     let t = tools::build_from(&c, &table, never, never).unwrap();
     assert!(t.is_empty());
 }
@@ -241,7 +243,8 @@ fn toolbuild_with_host_lists_the_goldens_names_for_a_member() {
     let c = McpCtx { agent: a, features: s.features.clone(), session_dir: s.session_dir.clone() };
     let mut got = tools::with_host(&c, |h| h.listed_names(Contribution::Tool));
     got.sort_by_key(|n| order::TOOLS.iter().position(|t| t == n).unwrap());
-    // The golden lists the plugin tool `compact` too; the host lists only the tools of the modules.
-    let modules: Vec<String> = session_kinds::golden_names(a, "member").into_iter().filter(|n| n != "compact").collect();
+    // The golden lists the plugin tools too (`compact`; PH-21, PH-23: the tools of `PLUGIN_TOOLS`); the host lists only
+    // the tools of the modules.
+    let modules: Vec<String> = session_kinds::golden_names(a, "member").into_iter().filter(|n| owner(Contribution::Tool, n).is_some()).collect();
     assert_eq!(got, modules);
 }

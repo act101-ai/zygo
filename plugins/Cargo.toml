@@ -3,7 +3,7 @@
 # marketplace plugin folder to `target/plugins/<name>/`. No `.wasm` file is committed (D29).
 [workspace]
 resolver = "3"
-members = ["zygo-plugin-api", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail"]
+members = ["zygo-plugin-api", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace"]
 
 [workspace.package]
 edition = "2024"

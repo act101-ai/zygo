@@ -567,3 +567,12 @@ dependencies = [
  "regex",
  "zygo-plugin-api",
 ]
+
+[[package]]
+name = "zygo-workspace"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "zygo-plugin-api",
+]

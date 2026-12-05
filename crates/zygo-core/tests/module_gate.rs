@@ -137,7 +137,8 @@ fn hostgate_toggles_override_over_view() {
 
 #[test]
 fn hostgate_toggles_view_use_no_ignores_the_view() {
-    let Toggle::Key(k) = m("workspace_tool").spec().toggle else { panic!("workspace_tool has a key") };
+    // PH-23: the key of the plugin `zygo-workspace` (`PLUGIN_TOGGLES`).
+    let k = zygo_core::module::toggle_key("workspace_tool").expect("workspace_tool has a key");
     assert_eq!(k.view, ViewUse::No);
     for value in [true, false] {
         let s = Src { config: vec![("workspace_tool", value)], view: Some(view_all(!value)), ..Default::default() };
@@ -230,8 +231,8 @@ fn hostgate_toggles_unreached_source_is_not_read() {
         assert!(!t.on(m("results")));
         assert!(t.on(m("work_units")));
         assert_eq!(s.reads(), [0, 1, 1], "each source is read at most one time");
-        assert!(t.on(m("workspace_tool")));
-        assert!(t.on(m("workspace_tool")));
+        assert_eq!(t.key_on("workspace_tool"), Some(true));
+        assert_eq!(t.key_on("workspace_tool"), Some(true));
         assert!(t.on(m("work_units")));
         assert_eq!(s.reads(), [1, 1, 1], "each source is read at most one time");
     });
@@ -378,7 +379,8 @@ fn hostgate_pane_member_against_member() {
     let pane_member = Src { config: ALL_ON.to_vec(), view: Some(member_view(false)), ..Default::default() };
     pane_member.ctx(cc, true, |c| {
         assert!(c.supported(m("base"), &pane));
-        assert!(c.listed_names(Contribution::Tool).contains(&"workspace_down"));
+        // PH-23: `workspace_down` of a pane member is of the plugin `zygo-workspace` (`zygo_mcp::tools::workspace_down`).
+        assert!(!c.listed_names(Contribution::Tool).contains(&"workspace_down"));
     });
 }
 

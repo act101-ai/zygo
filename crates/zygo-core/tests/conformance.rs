@@ -1137,11 +1137,12 @@ fn check_listed_value_not_in_the_registry_fails() {
 #[test]
 fn check_listed_missing_grade_row_fails() {
     let (reg, _) = listed_inputs();
-    let row = format!("\n[[grade]]\ncriterion = \"WA-4.1\"\nstatus = \"met\"\nevidence = [\"{TOOLS_LIST_GOLDEN_TEST}\"]\n");
+    // PH-23: `workspace_down` (WA-4.1) is a plugin tool with no declaration; the row of `plan_status` (A-9.11) is planted.
+    let row = format!("\n[[grade]]\ncriterion = \"A-9.11\"\nstatus = \"met\"\nevidence = [\"{TOOLS_LIST_GOLDEN_TEST}\"]\n");
     let grades = planted_grades("opencode.toml", &row, "");
     let faults = listed_faults(&reg, &grades, &tool_listings());
     let texts: Vec<&str> = faults.iter().map(|f| f.text.as_str()).collect();
-    assert_eq!(texts, ["client `opencode`: tool `workspace_down`: criterion `WA-4.1` has no grade"], "{}", shown(&faults));
+    assert_eq!(texts, ["client `opencode`: tool `plan_status`: criterion `A-9.11` has no grade"], "{}", shown(&faults));
     assert_eq!(faults[0].item, 11);
 }
 

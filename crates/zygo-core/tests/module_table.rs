@@ -54,17 +54,47 @@ const KINDS: [Contribution; 8] = [
 
 /// The table of FM§6.1: each module id with its eight cells in the order of `KINDS`.
 /// PH-16: the row `compact_tool` moved into the plugin `zygo-compact`; its verb `compact-tool` is a verb of `base`.
-const TABLE: [(&str, [&[&str]; 8]); 9] = [
+/// PH-23: the row `workspace_tool` moved into the plugin `zygo-workspace`; the cells of the row `workspace` are cells of
+/// `base`.
+const TABLE: [(&str, [&[&str]; 8]); 7] = [
     (
         "base",
         [
             &[],
-            &["token", "session-start", "prompt", "pre-compact", "guard"],
-            &["help", "status", "usage", "compact", "redaction", "guards", "work", "plugins", "marketplace", "profile", "compact-tool", "decision"],
+            &["token", "session-start", "prompt", "pre-compact", "guard", "workspace"],
+            &[
+                "help",
+                "status",
+                "usage",
+                "compact",
+                "redaction",
+                "guards",
+                "work",
+                "plugins",
+                "marketplace",
+                "profile",
+                "compact-tool",
+                "decision",
+                "down",
+                "ls",
+                "workspace",
+            ],
             &["redact", "attribution", "nav"],
             &["redaction", "attribution", "navigation"],
-            &["agents", "act-lite", "secret-store", "providers", "server", "plugins", "repo-policy"],
-            &["catalog", "server-token", "roles", "schema-rules", "provider-flags", "redaction", "update-clients", "output-style"],
+            &["agents", "act-lite", "secret-store", "providers", "server", "plugins", "repo-policy", "tmux", "workspace-files", "mail-twin"],
+            &[
+                "catalog",
+                "server-token",
+                "roles",
+                "schema-rules",
+                "provider-flags",
+                "redaction",
+                "update-clients",
+                "output-style",
+                "limits-members",
+                "mail",
+                "loadouts",
+            ],
             &[],
         ],
     ),
@@ -82,7 +112,6 @@ const TABLE: [(&str, [&[&str]; 8]); 9] = [
             &[],
         ],
     ),
-    ("workspace_tool", [&["workspace_down"], &[], &[], &[], &[], &[], &[], &[]]),
     ("mail", [&["mail_send", "mail_read", "mail_list"], &[], &["mail"], &[], &[], &[], &[], &["name", "mail"]]),
     (
         "statusline",
@@ -130,24 +159,11 @@ const TABLE: [(&str, [&[&str]; 8]); 9] = [
             &["plan.program", "plan.bar", "plan.count", "plan.running", "plan.blocked", "plan.round", "plan.ready", "plan.report", "plan.age"],
         ],
     ),
-    (
-        "workspace",
-        [
-            &[],
-            &["workspace"],
-            &["down", "ls", "workspace"],
-            &[],
-            &[],
-            &["tmux", "workspace-files", "mail-twin"],
-            &["limits-members", "mail", "loadouts"],
-            &[],
-        ],
-    ),
     ("lead_edit", [&[], &["role-guard"], &["lead-edit"], &[], &["lead"], &[], &["limits-lead-edit"], &[]]),
 ];
 
 /// The modules with `Toggle::Always` (FM§6.1: `base` and the four new modules).
-const ALWAYS: [&str; 5] = ["base", "statusline", "plan", "workspace", "lead_edit"];
+const ALWAYS: [&str; 4] = ["base", "statusline", "plan", "lead_edit"];
 
 /// The five sites of FM§6.1 item 2: (file, function or the whole file outside `#[cfg(test)]`).
 const SITES: [(&str, Option<&str>); 5] = [

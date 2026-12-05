@@ -65,17 +65,16 @@ fn hook(name: &str) -> HookDecl {
 #[test]
 fn module_ids_toggles_and_flags_match_rule_2() {
     // HC§6.2 rule 2: (id, (key, default, profile, view, session)).
-    let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 8] = [
+    // PH-23: `workspace_tool` (its key is of the plugin `zygo-workspace`, `PLUGIN_TOGGLES`) and `workspace` moved out.
+    let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 6] = [
         ("base", None),
         ("results", Some(("results", true, true, ViewUse::Replaces, true))),
         ("work_units", Some(("work_units", true, true, ViewUse::Replaces, true))),
-        ("workspace_tool", Some(("workspace_tool", false, false, ViewUse::No, false))),
         ("statusline", None),
         ("plan", None),
-        ("workspace", None),
         ("lead_edit", None),
     ];
-    assert_eq!(Module::COUNT, 8);
+    assert_eq!(Module::COUNT, 6);
     assert_eq!(Module::ALL.map(|m| m.as_str()), table.map(|(id, _)| id));
     for (id, row) in table {
         let want = match row {
@@ -94,6 +93,8 @@ fn module_ids_toggles_and_flags_match_rule_2() {
         [
             ToggleKey { key: "compact_tool", default: true, profile: true, view: ViewUse::Replaces, session: false },
             ToggleKey { key: "mail", default: true, profile: false, view: ViewUse::Both, session: false },
+            // PH-23: the module `workspace_tool` moved into the plugin `zygo-workspace`; its key stays.
+            ToggleKey { key: "workspace_tool", default: false, profile: false, view: ViewUse::No, session: false },
         ]
     );
 }
@@ -118,29 +119,24 @@ fn module_view_use_matches_a_session_view_field() {
 
 #[test]
 fn module_id_text_debug_and_parse() {
-    let ids = ["base", "results", "work_units", "workspace_tool", "statusline", "plan", "workspace", "lead_edit"];
+    let ids = ["base", "results", "work_units", "statusline", "plan", "lead_edit"];
     assert_eq!(Module::ALL.map(|m| m.to_string()), ids);
-    assert_eq!(
-        Module::ALL.map(|m| format!("{m:?}")),
-        ["Base", "Results", "WorkUnits", "WorkspaceTool", "Statusline", "Plan", "Workspace", "LeadEdit"]
-    );
+    assert_eq!(Module::ALL.map(|m| format!("{m:?}")), ["Base", "Results", "WorkUnits", "Statusline", "Plan", "LeadEdit"]);
     for (i, id) in ids.iter().enumerate() {
         assert!(id.parse::<Module>().unwrap() == Module::ALL[i], "{id}");
     }
-    assert_eq!(
-        "x".parse::<Module>().unwrap_err().to_string(),
-        "unknown module `x` (base, results, work_units, workspace_tool, statusline, plan, workspace or lead_edit)"
-    );
+    assert_eq!("x".parse::<Module>().unwrap_err().to_string(), "unknown module `x` (base, results, work_units, statusline, plan or lead_edit)");
 }
 
 #[test]
 fn module_declarations_match_rule_4() {
     // HC§6.2 rule 4: (id, tools, hooks, verbs); the metrics of HC§6.9 (HC-12).
-    let table: [(&str, &[&str], &[&str], &[&str]); 8] = [
+    let table: [(&str, &[&str], &[&str], &[&str]); 6] = [
         (
             "base",
             &[],
-            &["token", "session-start", "prompt", "pre-compact", "guard"],
+            // PH-23: the hook and the verbs of the former module `workspace` are of `base`.
+            &["token", "session-start", "prompt", "pre-compact", "guard", "workspace"],
             &[
                 "help",
                 "status",
@@ -155,14 +151,15 @@ fn module_declarations_match_rule_4() {
                 "compact-tool",
                 "decision",
                 "mail",
+                "down",
+                "ls",
+                "workspace",
             ],
         ),
         ("results", &["result_view", "result_search", "result_tree"], &["trim"], &["results"]),
         ("work_units", &["work_begin", "work_verdict"], &["work"], &["units"]),
-        ("workspace_tool", &["workspace_down"], &[], &[]),
         ("statusline", &[], &["statusline"], &["statusline"]),
         ("plan", &["plan_status"], &[], &["plan"]),
-        ("workspace", &[], &["workspace"], &["down", "ls", "workspace"]),
         ("lead_edit", &[], &["role-guard"], &["lead-edit"]),
     ];
     for (id, tools, hooks, verbs) in table {
@@ -199,7 +196,8 @@ fn module_gates_match_rule_4() {
     for t in ["work_begin", "work_verdict"] {
         assert_gate(t, gate("work_units", "tool", t), true, &[SessionDir], Listed::WhenActive);
     }
-    assert_gate("workspace_down", gate("workspace_tool", "tool", "workspace_down"), true, &[SessionDir, View, PaneMember], Listed::WhenActive);
+    // PH-23: `workspace_down` is of the plugin `zygo-workspace`; the session view and pane member checks are the core
+    // shim's (`zygo_mcp::tools::workspace_down`).
     // PH-21: the mail tools are of the plugin `zygo-mail`; the session view and member checks are the core shim's
     // (`zygo_mcp::tools::mail`).
     for module in Module::ALL {
@@ -280,15 +278,13 @@ fn module_order_verbs_holds_each_declared_verb_once() {
 
 #[test]
 fn module_declared_and_owner() {
-    assert_eq!(
-        declared(Contribution::Tool),
-        ["result_view", "result_search", "result_tree", "work_begin", "work_verdict", "workspace_down", "plan_status",]
-    );
+    assert_eq!(declared(Contribution::Tool), ["result_view", "result_search", "result_tree", "work_begin", "work_verdict", "plan_status",]);
     // PH-21: the mail tools are of the plugin `zygo-mail`; no module declares them.
     for t in ["mail_send", "mail_read", "mail_list"] {
         assert!(owner(Contribution::Tool, t).is_none(), "{t}");
     }
-    assert!(declared(Contribution::Hook).ends_with(&["trim", "work", "statusline", "workspace", "role-guard"]));
+    assert!(owner(Contribution::Tool, "workspace_down").is_none());
+    assert!(declared(Contribution::Hook).ends_with(&["guard", "workspace", "trim", "work", "statusline", "role-guard"]));
     assert!(owner(Contribution::Verb, "units") == Some(m("work_units")));
     assert!(owner(Contribution::Hook, "units").is_none());
     assert!(owner(Contribution::Tool, "nothing").is_none());
@@ -320,36 +316,29 @@ fn module_statusline_owns_its_row() {
     }
 }
 
-#[test] // FM§6.1 the row `workspace`, FM§13 item 32, FM-D16: the module `workspace` holds its row, and `base` and `mail` hold none of it
-fn module_workspace_owns_its_row() {
-    let s = m("workspace").spec();
-    assert_eq!(s.toggle, Toggle::Always, "workspace cannot be turned off (FM§6.3)");
-    let row: [(Contribution, &[&str]); 9] = [
-        (Contribution::Tool, &[]),
+#[test] // FM§6.1 the row `workspace`, FM-D16; PH-23: the module `workspace` moved out, and `base` holds its row
+fn module_workspace_row_is_of_base() {
+    assert!("workspace".parse::<Module>().is_err(), "workspace is not a module");
+    let s = m("base").spec();
+    let row: [(Contribution, &[&str]); 5] = [
         (Contribution::Hook, &["workspace"]),
         (Contribution::Verb, &["down", "ls", "workspace"]),
-        (Contribution::Segment, &[]),
-        (Contribution::Sentence, &[]),
         (Contribution::DoctorCheck, &["tmux", "workspace-files", "mail-twin"]),
         (Contribution::ConfigCheck, &["limits-members", "mail", "loadouts"]),
-        (Contribution::Guard, &[]),
-        (Contribution::Metric, &[]),
+        (Contribution::Tool, &[]),
     ];
     for (kind, want) in row {
-        assert_eq!(kind_names(s, kind), want, "{kind:?} of workspace");
         for name in want {
-            assert!(owner(kind, name) == Some(m("workspace")), "owner of {kind:?} {name}");
-            for other in ["base"] {
-                assert!(!kind_names(m(other).spec(), kind).contains(name), "{other} holds {kind:?} {name}");
-            }
+            assert!(kind_names(s, kind).contains(name), "base lacks {kind:?} {name}");
+            assert!(owner(kind, name) == Some(m("base")), "owner of {kind:?} {name}");
         }
     }
     // HC§6.2 rule 4: the hook keeps `Need::Member`. FM-D16: the config check `mail` and the doctor check `mail-twin`
     // have no gate of the toggle `mail` (no `also`, no need).
-    assert_gate("hook workspace", gate("workspace", "hook", "workspace"), true, &[Need::Member], Listed::WhenActive);
+    assert_gate("hook workspace", gate("base", "hook", "workspace"), true, &[Need::Member], Listed::WhenActive);
     for (kind, name) in [(Contribution::ConfigCheck, "mail"), (Contribution::DoctorCheck, "mail-twin")] {
         let (o, g) = gate_of(kind, name).unwrap();
-        assert!(o == m("workspace"), "gate_of owner of {kind:?} {name}");
+        assert!(o == m("base"), "gate_of owner of {kind:?} {name}");
         assert_gate(&format!("{kind:?} {name}"), *g, true, &[], Listed::WhenActive);
     }
 }
@@ -385,10 +374,10 @@ fn module_lead_edit_owns_its_row() {
     assert_eq!(s.verbs.iter().map(|v| v.capability).collect::<Vec<_>>(), ["A-23"], "capability of verb lead-edit");
 }
 
-#[test] // FM§6.1 the order of `Module::ALL`, FM§13 item 32: the ten modules, less `compact_tool` (PH-16) and `mail` (PH-21, PH§6.13)
+#[test] // FM§6.1 the order of `Module::ALL`, FM§13 item 32: the ten modules, less `compact_tool` (PH-16), `mail` (PH-21), `workspace_tool` and `workspace` (PH-23, PH§6.13)
 fn module_all_is_the_ten_modules() {
-    assert_eq!(Module::COUNT, 8);
-    assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "work_units", "workspace_tool", "statusline", "plan", "workspace", "lead_edit"]);
+    assert_eq!(Module::COUNT, 6);
+    assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "work_units", "statusline", "plan", "lead_edit"]);
 }
 
 #[test] // FM§6.1 the row `plan`, FM-D2, FM§13 item 32: the module `plan` holds its row, and `base` and `work_units` hold none of it

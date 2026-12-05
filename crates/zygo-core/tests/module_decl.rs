@@ -56,8 +56,8 @@ fn faults_with(p: &'static ModuleSpec) -> Vec<String> {
 fn decl_before_of_each_tool_matches_fm_6_2() {
     let hooks = declared(Contribution::Hook);
     let tools = declared(Contribution::Tool);
-    // PH-21: the three mail tools are of the plugin `zygo-mail`.
-    assert_eq!(tools.len(), 7);
+    // PH-21: the three mail tools are of the plugin `zygo-mail`. PH-23: `workspace_down` is of the plugin `zygo-workspace`.
+    assert_eq!(tools.len(), 6);
     for name in tools {
         let want = match name {
             "work_begin" => Some(HookCall { hook: "work", event: "begin" }),
@@ -244,13 +244,11 @@ fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
     for (kind, list) in [(Contribution::DoctorCheck, order::DOCTOR), (Contribution::ConfigCheck, order::CONFIG)] {
         for name in list {
             // FM§6.1: the doctor checks `icons`, `preview` and the config check `statusline` are of the module `statusline`;
-            // the doctor checks `tmux`, `workspace-files`, `mail-twin` and the config checks `limits-members`, `mail`,
-            // `loadouts` are of the module `workspace` (FM-D16 for `mail` and `mail-twin`); the config check
-            // `limits-lead-edit` is of the module `lead_edit`.
+            // the config check `limits-lead-edit` is of the module `lead_edit`. PH-23: the doctor checks `tmux`,
+            // `workspace-files`, `mail-twin` and the config checks `limits-members`, `mail`, `loadouts` of the former
+            // module `workspace` are of `base` (FM-D16 for `mail` and `mail-twin`).
             let id = match (kind, *name) {
                 (Contribution::DoctorCheck, "icons" | "preview") | (Contribution::ConfigCheck, "statusline") => "statusline",
-                (Contribution::DoctorCheck, "tmux" | "workspace-files" | "mail-twin")
-                | (Contribution::ConfigCheck, "limits-members" | "mail" | "loadouts") => "workspace",
                 (Contribution::ConfigCheck, "limits-lead-edit") => "lead_edit",
                 _ => "base",
             };
@@ -272,7 +270,7 @@ fn decl_tool_listed_matches_fm_6_14() {
         ("work_begin", "A-19.5"),
         ("work_verdict", "A-19.5"),
         ("plan_status", "A-9.11"),
-        ("workspace_down", "WA-4.1"),
+        // PH-23: `workspace_down` (WA-4.1) is the tool of the plugin `zygo-workspace`; no module declares it.
     ];
     let tools = declared(Contribution::Tool);
     assert_eq!(tools.len(), table.len());
@@ -333,9 +331,8 @@ fn decl_gate_of_gives_the_owner_and_the_declared_gate() {
     let (o, g) = gate_of(Contribution::Hook, "trim").unwrap();
     assert!(o == m("results"));
     assert_eq!(g.listed, Listed::WhenSupported);
-    let (o, g) = gate_of(Contribution::Tool, "workspace_down").unwrap();
-    assert!(o == m("workspace_tool"));
-    assert_eq!(g.needs, [Need::SessionDir, Need::View, Need::PaneMember]);
+    // PH-23: the tool of the plugin `zygo-workspace` has no gate of the registry; the core shim checks the pane member.
+    assert!(gate_of(Contribution::Tool, "workspace_down").is_none());
     // PH-21: a tool of the plugin `zygo-mail` has no gate of the registry.
     assert!(gate_of(Contribution::Tool, "mail_send").is_none());
     let (o, _) = gate_of(Contribution::Verb, "units").unwrap();

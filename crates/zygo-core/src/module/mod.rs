@@ -20,7 +20,6 @@ mod plan;
 mod results;
 mod statusline;
 mod work_units;
-mod workspace;
 mod workspace_tool;
 
 pub mod order;
@@ -51,12 +50,12 @@ pub use gate::{HostCtx, Toggles};
 /// ```
 /// use zygo_core::module::Module;
 ///
-/// assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "work_units", "workspace_tool", "statusline", "plan", "workspace", "lead_edit"]);
+/// assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "work_units", "statusline", "plan", "lead_edit"]);
 /// assert_eq!(Module::ALL.map(|m| m.as_str().parse::<Module>().unwrap()), Module::ALL);
 /// assert_ne!(Module::ALL[0], Module::ALL[1]);
 /// assert_eq!(
 ///     Module::ALL.map(|m| format!("{m:?}")),
-///     ["Base", "Results", "WorkUnits", "WorkspaceTool", "Statusline", "Plan", "Workspace", "LeadEdit"]
+///     ["Base", "Results", "WorkUnits", "Statusline", "Plan", "LeadEdit"]
 /// );
 /// ```
 ///
@@ -199,7 +198,7 @@ macro_rules! modules {
     };
 }
 
-modules! { Base, Results, WorkUnits, WorkspaceTool, Statusline, Plan, Workspace, LeadEdit }
+modules! { Base, Results, WorkUnits, Statusline, Plan, LeadEdit }
 
 /// The id of each module of `Module::ALL`, in that order, read from the descriptors when the crate compiles.
 static IDS: [&str; Module::COUNT] = {
@@ -219,10 +218,8 @@ impl Module {
             Kind::Base => &base::SPEC,
             Kind::Results => &results::SPEC,
             Kind::WorkUnits => &work_units::SPEC,
-            Kind::WorkspaceTool => &workspace_tool::SPEC,
             Kind::Statusline => &statusline::SPEC,
             Kind::Plan => &plan::SPEC,
-            Kind::Workspace => &workspace::SPEC,
             Kind::LeadEdit => &lead_edit::SPEC,
         }
     }
@@ -233,11 +230,9 @@ impl Module {
             Kind::Base => 0,
             Kind::Results => 1,
             Kind::WorkUnits => 2,
-            Kind::WorkspaceTool => 3,
-            Kind::Statusline => 4,
-            Kind::Plan => 5,
-            Kind::Workspace => 6,
-            Kind::LeadEdit => 7,
+            Kind::Statusline => 3,
+            Kind::Plan => 4,
+            Kind::LeadEdit => 5,
         }
     }
 
@@ -261,7 +256,7 @@ const _: () = {
     }
 };
 
-/// The kind's name (`Base`, `Results`, `WorkUnits`, `WorkspaceTool`, `Statusline`, `Plan`, `Workspace`, `LeadEdit`).
+/// The kind's name (`Base`, `Results`, `WorkUnits`, `Statusline`, `Plan`, `LeadEdit`).
 impl fmt::Debug for Module {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&self.0, f)
@@ -526,7 +521,7 @@ pub enum ViewUse {
 /// The `[features]` keys of the modules that moved out of the binary into a plugin of the default set (plugin host
 /// design PH§6.13, D21). Each keeps its default and its sources; it gates the contributions of the plugin whose
 /// manifest names it as `toggle`. No module of `Module::ALL` has one of these keys.
-pub static PLUGIN_TOGGLES: [ToggleKey; 2] = [compact_tool::TOGGLE, mail::TOGGLE];
+pub static PLUGIN_TOGGLES: [ToggleKey; 3] = [compact_tool::TOGGLE, mail::TOGGLE, workspace_tool::TOGGLE];
 
 /// Each `[features]` key: the key of each module of `Module::ALL` that has one, in that order, then each key of
 /// [`PLUGIN_TOGGLES`] in its order.
@@ -548,8 +543,13 @@ pub fn toggle_key(key: &str) -> Option<ToggleKey> {
 
 /// The tools of the plugins of the default set that moved out of a module (plugin host design PH§6.13), each with
 /// the id of that module. A `tool_calls` row of such a tool keeps that id (HC§6.9).
-pub static PLUGIN_TOOLS: [(&str, &str); 4] =
-    [(tools::COMPACT, compact_tool::TOGGLE.key), (mail::SEND, mail::TOGGLE.key), (mail::READ, mail::TOGGLE.key), (mail::LIST, mail::TOGGLE.key)];
+pub static PLUGIN_TOOLS: [(&str, &str); 5] = [
+    (tools::COMPACT, compact_tool::TOGGLE.key),
+    (mail::SEND, mail::TOGGLE.key),
+    (mail::READ, mail::TOGGLE.key),
+    (mail::LIST, mail::TOGGLE.key),
+    (workspace_tool::DOWN, workspace_tool::TOGGLE.key),
+];
 
 /// The module id of a `tool_calls` row of the tool `name`: the id of the module that declares it, else the id of the
 /// module that the plugin tool moved out of ([`PLUGIN_TOOLS`]). `None` for any other name.
@@ -822,11 +822,9 @@ mod tests {
                 Kind::Base => 0,
                 Kind::Results => 1,
                 Kind::WorkUnits => 2,
-                Kind::WorkspaceTool => 3,
-                Kind::Statusline => 4,
-                Kind::Plan => 5,
-                Kind::Workspace => 6,
-                Kind::LeadEdit => 7,
+                Kind::Statusline => 3,
+                Kind::Plan => 4,
+                Kind::LeadEdit => 5,
             }
         }
         for (i, m) in Module::ALL.iter().enumerate() {

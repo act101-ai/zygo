@@ -94,7 +94,7 @@ fn the_shaping_manifest_declares_the_filters_with_the_results_toggle() {
 
 #[test]
 fn plugin_toggles_keep_their_keys() {
-    assert_eq!(PLUGIN_TOGGLES.map(|k| k.key), ["compact_tool", "mail"]);
+    assert_eq!(PLUGIN_TOGGLES.map(|k| k.key), ["compact_tool", "mail", "workspace_tool"]);
     let keys: Vec<&str> = toggle_keys().iter().map(|k| k.key).collect();
     let mut seen = std::collections::BTreeSet::new();
     for k in &keys {
@@ -108,18 +108,25 @@ fn plugin_toggles_keep_their_keys() {
         })
         .collect();
     assert_eq!(keys[..modules.len()], modules[..], "the module keys come first, in Module::ALL order");
-    assert_eq!(keys[modules.len()..], ["compact_tool", "mail"]);
+    assert_eq!(keys[modules.len()..], ["compact_tool", "mail", "workspace_tool"]);
     let k = toggle_key("compact_tool").expect("compact_tool is a [features] key");
     assert!(k.default && k.profile && !k.session, "{k:?}");
     // PH-21: the key of the module `mail` keeps its default and its sources (D21).
     let k = toggle_key("mail").expect("mail is a [features] key");
     assert!(k.default && !k.profile && !k.session && k.view == ViewUse::Both, "{k:?}");
+    // PH-23: the key of the module `workspace_tool` keeps its default (off) and its sources (D21).
+    let k = toggle_key("workspace_tool").expect("workspace_tool is a [features] key");
+    assert!(!k.default && !k.profile && !k.session && k.view == ViewUse::No, "{k:?}");
     assert_eq!(toggle_key("nope"), None);
 }
 
 #[test]
 fn a_moved_tool_keeps_the_module_id_of_its_rows() {
-    assert_eq!(PLUGIN_TOOLS, [("compact", "compact_tool"), ("mail_send", "mail"), ("mail_read", "mail"), ("mail_list", "mail")]);
+    assert_eq!(
+        PLUGIN_TOOLS,
+        [("compact", "compact_tool"), ("mail_send", "mail"), ("mail_read", "mail"), ("mail_list", "mail"), ("workspace_down", "workspace_tool")]
+    );
+    assert_eq!(tool_row_module("workspace_down"), Some("workspace_tool"));
     assert_eq!(tool_row_module("compact"), Some("compact_tool"));
     for t in ["mail_send", "mail_read", "mail_list"] {
         assert_eq!(tool_row_module(t), Some("mail"), "{t}");
@@ -208,4 +215,45 @@ fn the_mail_manifest_declares_the_mail_contributions_and_the_d45_rights() {
         assert!(owner(kind, name).is_none(), "{name}");
     }
     assert_eq!(owner(Contribution::Verb, "mail").map(|m| m.as_str()), Some("base"), "the verb mail stays a core verb");
+}
+
+/// PH-23, PH§6.1 row `zygo-workspace`, D21, D45: the manifest of `zygo-workspace` gives the tool `workspace_down`, is
+/// gated by the key `workspace_tool`, and holds the rights of D45; no module of `Module::ALL` declares the tool. The
+/// hook `workspace`, the verbs `down`, `ls` and `workspace`, and the checks of the former module `workspace` stay core
+/// contributions of `base` (the node report of PH-23 names why).
+#[test]
+fn the_workspace_manifest_declares_the_tool_and_the_d45_rights() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/zygo-workspace/zygo/plugin.toml");
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let m: toml::Table = text.parse().unwrap_or_else(|e| panic!("{path}: {e}"));
+    let strings = |v: &toml::Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect() };
+    assert_eq!(m["name"].as_str(), Some("zygo-workspace"));
+    assert_eq!(m["toggle"].as_str(), Some("workspace_tool"));
+    assert_eq!(strings(&m["fs"]), ["workspace", "repo:read"]);
+    assert_eq!(strings(&m["exec"]), ["tmux", "zygo", "systemd-run"]);
+    assert_eq!(strings(&m["inherit_env"]), ["tmux", "zygo", "systemd-run"]);
+    assert_eq!(strings(&m["zygo_verbs"]), ["down"]);
+    assert_eq!(
+        strings(&m["env"]),
+        ["ZYGO_WORKSPACE", "ZYGO_PANE", "ZYGO_SESSION", "TMUX", "TMUX_PANE", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"]
+    );
+    assert_eq!((m["git"].as_bool(), m["probe"].as_bool()), (Some(true), Some(true)));
+    let c = m["contributes"].as_table().unwrap();
+    assert_eq!(strings(&c["tools"]), ["workspace_down"]);
+    assert!(m["limits"].as_table().unwrap().contains_key("tool.workspace_down"), "[limits] tool.workspace_down");
+    assert!(owner(Contribution::Tool, "workspace_down").is_none());
+    for (kind, name) in [
+        (Contribution::Hook, "workspace"),
+        (Contribution::Verb, "down"),
+        (Contribution::Verb, "ls"),
+        (Contribution::Verb, "workspace"),
+        (Contribution::DoctorCheck, "tmux"),
+        (Contribution::DoctorCheck, "workspace-files"),
+        (Contribution::DoctorCheck, "mail-twin"),
+        (Contribution::ConfigCheck, "limits-members"),
+        (Contribution::ConfigCheck, "mail"),
+        (Contribution::ConfigCheck, "loadouts"),
+    ] {
+        assert_eq!(owner(kind, name).map(|m| m.as_str()), Some("base"), "{name} stays a core contribution");
+    }
 }

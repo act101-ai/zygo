@@ -646,6 +646,22 @@ fn in_session(mut c: McpCtx, sd: &SessionDir) -> McpCtx {
     c.session_dir = Some(sd.clone());
     c
 }
+/// PH-23 (input building, HC§6.10): the tool `workspace_down` of the plugin `zygo-workspace` of the default set, for
+/// the pane member `ws_id` of the session folder `<sessions>/<session>` of `p`, with the default set installed under
+/// `p` and active with `workspace_tool` on; `exec zygo` runs `program`.
+fn down_tool(program: PathBuf, p: Paths, ws_id: String, session: String) -> WorkspaceDown {
+    zygo_plugins::testing::install_default_set(&p).unwrap();
+    let sd = SessionDir::new(p.sessions_dir.join(&session));
+    sd.create().unwrap();
+    let mut v = member_view();
+    if let Some(w) = v.workspace.as_mut() {
+        w.member.ws_id = ws_id;
+    }
+    v.save(&sd).unwrap();
+    zygo_plugins::testing::default_set_active(&p, &["workspace_tool"]).unwrap().save(&sd).unwrap();
+    let c = in_session(ctx("claude-code".parse::<Agent>().unwrap(), |f| f.workspace_tool = true), &sd);
+    workspace_down::open(&c, &p, Some(program)).expect("the tool workspace_down of zygo-workspace")
+}
 /// An executable `/bin/sh` script `zygo-stub` in `dir`; the caller holds `forks()`.
 #[cfg(unix)]
 fn stub(dir: &Path, body: &str) -> PathBuf {
@@ -677,6 +693,7 @@ fn workspace_down_listed_only_with_the_toggle_and_a_member_marker() {
     let d = tempfile::tempdir().unwrap();
     let sd = session(d.path());
     member_view().save(&sd).unwrap();
+    zygo_plugins::testing::default_set_session(Some(&sd), &["workspace_tool"]).unwrap(); // PH-23: the session's plugins.json
     let has = |t: &[Box<dyn Tool>]| names(t).iter().any(|n| n == "workspace_down");
     for agent in ["claude-code".parse::<Agent>().unwrap(), "opencode".parse::<Agent>().unwrap()] {
         let c = in_session(ctx(agent, |f| f.workspace_tool = true), &sd);
@@ -699,6 +716,7 @@ fn workspace_tool_comes_from_the_config_not_the_view() {
     let d = tempfile::tempdir().unwrap();
     let sd = session(d.path());
     member_view().save(&sd).unwrap();
+    zygo_plugins::testing::default_set_session(Some(&sd), &["workspace_tool"]).unwrap(); // PH-23: the session's plugins.json
     let c = resolve(&paths(d.path(), "[features]\nworkspace_tool = true\n"), Some(sd.clone())).0.unwrap();
     assert!(c.features.workspace_tool);
     assert_eq!(names(&workspace_down::tools(&c)), ["workspace_down"]);
@@ -710,7 +728,7 @@ fn workspace_tool_comes_from_the_config_not_the_view() {
 #[test]
 fn workspace_down_definition() {
     let d = tempfile::tempdir().unwrap();
-    let t = WorkspaceDown::new(PathBuf::from("/nonexistent/zygo"), paths(d.path(), ""), WS_ID.into(), "s".into());
+    let t = down_tool(PathBuf::from("/nonexistent/zygo"), paths(d.path(), ""), WS_ID.into(), "s".into());
     let def = t.def();
     assert_eq!(def.name, "workspace_down");
     assert_eq!(def.description, workspace_down::DESCRIPTION);
@@ -735,7 +753,7 @@ printf '%s' "$ZYGO_SESSION" > "$dir/session"
 cat > "$dir/stdin"
 echo 'zygo: down started; end your turn'"#,
     );
-    let t = WorkspaceDown::new(prog, p, WS_ID.into(), "s".into());
+    let t = down_tool(prog, p, WS_ID.into(), "s".into());
     let read = |f: &str| std::fs::read_to_string(d.path().join(f)).unwrap();
     assert_eq!(t.call(json!({})), Ok(json!("zygo: down started; end your turn")));
     assert_eq!(read("argv"), "down\n--\napp\n");
@@ -756,11 +774,11 @@ fn workspace_down_non_zero_exit_is_a_tool_error_with_the_text() {
     let p = paths(d.path(), "");
     workspace_state(&p);
     let prog = stub(d.path(), "echo 'zygo: workspace app is not up' >&2\nexit 1");
-    let t = WorkspaceDown::new(prog.clone(), p.clone(), WS_ID.into(), "s".into());
+    let t = down_tool(prog.clone(), p.clone(), WS_ID.into(), "s".into());
     assert_eq!(t.call(json!({})), Err(ToolError::Failed("zygo: workspace app is not up".into())));
     // stdout without a final newline, then stderr: the two parts are joined with a newline (M5).
     let prog = stub(d.path(), "printf 'out' \necho 'err' >&2\nexit 1");
-    let t = WorkspaceDown::new(prog, p, WS_ID.into(), "s".into());
+    let t = down_tool(prog, p, WS_ID.into(), "s".into());
     assert_eq!(t.call(json!({})), Err(ToolError::Failed("out\nerr".into())));
 }
 
@@ -782,7 +800,7 @@ sleep 10 &
 echo $! > "$dir/child"
 wait"#,
     );
-    let t = WorkspaceDown::new(prog, p, WS_ID.into(), "s".into());
+    let t = down_tool(prog, p, WS_ID.into(), "s".into());
     let start = Instant::now();
     assert_eq!(t.call(json!({})), Err(ToolError::Failed("zygo: down did not return within 5 s".into())));
     let took = start.elapsed();
@@ -812,7 +830,7 @@ echo $! > "$dir/child"
 echo 'zygo: down started; end your turn'
 exit 0"#,
     );
-    let t = WorkspaceDown::new(prog, p, WS_ID.into(), "s".into());
+    let t = down_tool(prog, p, WS_ID.into(), "s".into());
     let start = Instant::now();
     assert_eq!(t.call(json!({})), Ok(json!(format!("zygo: down started; end your turn\n{HELD_STOPPED}"))));
     let took = start.elapsed();
@@ -826,7 +844,7 @@ fn workspace_down_unknown_key_is_invalid_params() {
     let d = tempfile::tempdir().unwrap();
     let p = paths(d.path(), "");
     workspace_state(&p);
-    let t = WorkspaceDown::new(PathBuf::from("/nonexistent/zygo"), p, WS_ID.into(), "s".into());
+    let t = down_tool(PathBuf::from("/nonexistent/zygo"), p, WS_ID.into(), "s".into());
     assert_eq!(t.call(json!({"wait": true})), Err(ToolError::InvalidParams("unknown key `wait`; the only key is `now`".into())));
     assert_eq!(t.call(json!({"now": "yes"})), Err(ToolError::InvalidParams("now must be true or false".into())));
     for bad in [json!({"now": true, "all": true}), json!({"now": 1}), json!({"now": null})] {
@@ -846,10 +864,10 @@ fn workspace_down_without_workspace_json_names_the_id() {
     let _forks = forks();
     let d = tempfile::tempdir().unwrap();
     let prog = stub(d.path(), "touch \"$(dirname \"$0\")/ran\"");
-    let t = WorkspaceDown::new(prog.clone(), paths(d.path(), ""), WS_ID.into(), "s".into());
+    let t = down_tool(prog.clone(), paths(d.path(), ""), WS_ID.into(), "s".into());
     assert_eq!(t.call(json!({})), Err(ToolError::Failed(format!("zygo: workspace {WS_ID} has no state"))));
     assert!(!d.path().join("ran").exists()); // nothing ran
-    let bad = WorkspaceDown::new(prog, paths(d.path(), ""), "bad".into(), "s".into());
+    let bad = down_tool(prog, paths(d.path(), ""), "bad".into(), "s".into());
     match bad.call(json!({})) {
         Err(ToolError::Failed(m)) => assert!(m.starts_with("zygo: workspace bad: "), "{m}"),
         other => panic!("{other:?}"),
@@ -892,7 +910,7 @@ echo $! > "$dir/child"
 echo 'zygo: workspace app is not up'
 exit 3"#,
     );
-    let t = WorkspaceDown::new(prog, p, WS_ID.into(), "s".into());
+    let t = down_tool(prog, p, WS_ID.into(), "s".into());
     let start = Instant::now();
     assert_eq!(t.call(json!({})), Err(ToolError::Failed(format!("zygo: workspace app is not up\n{HELD_STOPPED}"))));
     let took = start.elapsed();
@@ -910,7 +928,7 @@ fn child_sigchld_ignored() {
     // SAFETY: `signal` with `SIG_IGN` has no memory effect; this process runs this one test only.
     unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
     let dir = PathBuf::from(dir);
-    let t = WorkspaceDown::new(dir.join("zygo-stub"), paths(&dir, ""), WS_ID.into(), "s".into());
+    let t = down_tool(dir.join("zygo-stub"), paths(&dir, ""), WS_ID.into(), "s".into());
     assert_eq!(t.call(json!({})), Ok(json!("zygo: down started; end your turn")));
 }
 
@@ -947,7 +965,7 @@ fn workspace_down_passes_a_name_that_starts_with_a_dash_after_double_dash() {
         r#"printf '%s\n' "$@" > "$(dirname "$0")/argv"
 echo 'zygo: down started; end your turn'"#,
     );
-    let t = WorkspaceDown::new(prog, p.clone(), WS_ID.into(), "s".into());
+    let t = down_tool(prog, p.clone(), WS_ID.into(), "s".into());
     let read = || std::fs::read_to_string(d.path().join("argv")).unwrap();
     for name in ["-x", "--all", "-", "--"] {
         workspace_named(&p, name);
@@ -972,7 +990,7 @@ fn workspace_down_caps_stdout_and_stderr_at_64_kib() {
         r"head -c 100000 /dev/zero | tr '\0' a
 head -c 100000 /dev/zero | tr '\0' b >&2",
     );
-    let t = WorkspaceDown::new(prog, p, WS_ID.into(), "s".into());
+    let t = down_tool(prog, p, WS_ID.into(), "s".into());
     let start = Instant::now();
     assert_eq!(t.call(json!({})), Ok(json!(format!("{}\n{}", "a".repeat(64 * 1024), "b".repeat(64 * 1024)))));
     assert!(start.elapsed() < Duration::from_secs(5));
@@ -985,7 +1003,7 @@ fn workspace_down_with_a_corrupt_workspace_json_names_the_id() {
     let dir = p.workspaces_dir().join(WS_ID);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("workspace.json"), b"{broken").unwrap();
-    let t = WorkspaceDown::new(PathBuf::from("/nonexistent/zygo"), p, WS_ID.into(), "s".into());
+    let t = down_tool(PathBuf::from("/nonexistent/zygo"), p, WS_ID.into(), "s".into());
     match t.call(json!({})) {
         Err(ToolError::Failed(m)) => {
             assert!(m.starts_with(&format!("zygo: workspace {WS_ID}: ")), "{m}");
@@ -1011,7 +1029,7 @@ fn workspace_down_with_a_workspace_json_of_another_id_is_refused() {
     let dir = p.workspaces_dir().join(WS_ID);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(p.workspaces_dir().join(other).join("workspace.json"), dir.join("workspace.json")).unwrap();
-    let t = WorkspaceDown::new(PathBuf::from("/nonexistent/zygo"), p, WS_ID.into(), "s".into());
+    let t = down_tool(PathBuf::from("/nonexistent/zygo"), p, WS_ID.into(), "s".into());
     match t.call(json!({})) {
         Err(ToolError::Failed(m)) => {
             assert!(m.starts_with(&format!("zygo: workspace {WS_ID}: ")), "{m}");
@@ -1034,7 +1052,7 @@ fn workspace_down_tools_call_success_is_not_an_error() {
         r#"printf '%s ' "$@" > "$(dirname "$0")/argv"
 echo 'zygo: down started; end your turn'"#,
     );
-    let listed: Vec<Box<dyn Tool>> = vec![Box::new(WorkspaceDown::new(prog, p, WS_ID.into(), "s".into()))];
+    let listed: Vec<Box<dyn Tool>> = vec![Box::new(down_tool(prog, p, WS_ID.into(), "s".into()))];
     let mut out = Vec::new();
     let req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"workspace_down\",\"arguments\":{\"now\":true}}}\n";
     serve("claude-code".parse::<Agent>().unwrap(), &listed, req.as_bytes(), &mut out).unwrap();
@@ -1080,6 +1098,7 @@ fn enlist_workspace_down_is_not_listed_for_a_direct_member() {
     let d = tempfile::tempdir().unwrap();
     let sd = session(d.path());
     member_view().save(&sd).unwrap();
+    zygo_plugins::testing::default_set_session(Some(&sd), &["workspace_tool"]).unwrap(); // PH-23: the session's plugins.json
     let c = resolve(&paths(d.path(), "[features]\nworkspace_tool = true\n"), Some(sd.clone())).0.unwrap();
     assert_eq!(names(&workspace_down::tools(&c)), ["workspace_down"]);
     let mut v = member_view();
