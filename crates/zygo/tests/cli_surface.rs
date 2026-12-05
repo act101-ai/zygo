@@ -334,6 +334,8 @@ fn member_home(h: &std::path::Path, agent: zygo_core::Agent) -> (zygo_core::sess
     std::fs::create_dir_all(data.join("state")).unwrap();
     std::fs::create_dir_all(h.join(".local/state")).unwrap();
     std::os::unix::fs::symlink(data.join("state"), h.join(".local/state/zygo")).unwrap();
+    zygo_plugins::testing::install_default_set(&paths).unwrap();
+    zygo_plugins::testing::default_set_active(&paths, &[]).unwrap().save(&sd).unwrap();
     (sd, paths)
 }
 
