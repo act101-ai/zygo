@@ -214,3 +214,23 @@ fn a_file_whose_name_does_not_hold_the_verified_digest_is_not_used() {
     let count = fs::read_dir(&dir).expect("dir").count();
     assert_eq!(count, 2, "only the two files of the two verified digests");
 }
+
+/// PH-2 (PH§6.16 "a folder that only the user can write"): a cache folder that another user owns is not trusted,
+/// though no group or other write bit is set (`/`, owned by root). Nothing is read from it; the plugin is compiled in
+/// memory.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_another_user_owns_is_not_trusted() {
+    use std::os::unix::fs::MetadataExt;
+    let root = Path::new("/");
+    // SAFETY: `geteuid` has no side effect.
+    let me = unsafe { libc::geteuid() };
+    let meta = fs::metadata(root).expect("/");
+    if meta.uid() == me || meta.mode() & 0o022 != 0 {
+        return; // run as the owner of `/`: no other user's folder to test with
+    }
+    let cache = Cache::new(root);
+    load_and_call(&host(), &cache, DIGEST);
+    assert_eq!(cache.counts().untrusted, 1, "{:?}", cache.counts());
+    assert!(cache.precompile(&host(), &source(DIGEST)).is_err());
+}

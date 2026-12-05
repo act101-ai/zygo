@@ -204,30 +204,38 @@ enum Trust {
     Untrusted(&'static str),
 }
 
-/// Why a folder is not trusted, if it is not: it is not a folder, or its group or others can write it.
+/// The effective user of this process: the owner that the folder and its files must have (PH§6.16, PH-2).
+#[cfg(unix)]
+fn me() -> u32 {
+    // SAFETY: `geteuid` has no side effect and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// Why a folder is not trusted, if it is not: it is not a folder, another user owns it, or its group or others can
+/// write it.
 #[cfg(unix)]
 fn dir_untrusted(dir: &Path) -> Option<&'static str> {
     use std::os::unix::fs::MetadataExt;
     match fs::metadata(dir) {
         Err(_) => Some("the folder cannot be read"),
         Ok(meta) if !meta.is_dir() => Some("not a folder"),
+        Ok(meta) if meta.uid() != me() => Some("another user owns the folder"),
         Ok(meta) if meta.mode() & 0o022 != 0 => Some("another user can write the folder"),
         Ok(_) => None,
     }
 }
 
-/// Why a file is not trusted, if it is not: it is not a plain file, its group or others can write it, or its owner
-/// is not the folder's owner.
+/// Why a file is not trusted, if it is not: it is not a plain file, another user owns it, or its group or others can
+/// write it.
 #[cfg(unix)]
-fn file_untrusted(dir: &Path, meta: &fs::Metadata) -> Option<&'static str> {
+fn file_untrusted(_dir: &Path, meta: &fs::Metadata) -> Option<&'static str> {
     use std::os::unix::fs::MetadataExt;
-    let dir_uid = fs::metadata(dir).map(|m| m.uid()).ok();
     if !meta.file_type().is_file() {
         Some("not a plain file")
+    } else if meta.uid() != me() {
+        Some("another user owns the file")
     } else if meta.mode() & 0o022 != 0 {
         Some("another user can write the file")
-    } else if dir_uid != Some(meta.uid()) {
-        Some("the file and its folder have different owners")
     } else {
         None
     }
