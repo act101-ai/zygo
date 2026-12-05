@@ -99,6 +99,12 @@ const LOCK_POLL: Duration = Duration::from_millis(5);
 /// does not exist, and with `moved:` when the locked file is no longer at the path.
 pub(crate) fn acquire(g: &Grant, path: &str, mode: LockMode, wait_ms: u32) -> Result<Option<Held>, String> {
     let (file, _) = roots::resolve(g, path, Access::Write)?;
+    acquire_at(&file, path, mode, wait_ms)
+}
+
+/// [`acquire`] of the host file `file`, named `path` in the error texts (`session-files.lock`, D64).
+pub(crate) fn acquire_at(file: &Path, path: &str, mode: LockMode, wait_ms: u32) -> Result<Option<Held>, String> {
+    let file = file.to_path_buf();
     let mut o = fs::OpenOptions::new();
     o.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -429,7 +435,7 @@ mod tests {
             sessions_dir: Some(dir.join("sessions")),
             approvals_file: Some(dir.join("approvals.toml")),
             proxy_status: Some(Arc::new(|d: &Path, t: Duration| Ok(format!("{{\"dir\":{:?},\"ms\":{}}}", d.display().to_string(), t.as_millis())))),
-            own_session: Vec::new(),
+            session_files: Vec::new(),
             repository_loadout: Some(super::super::env::RepositoryLoadout::NotRead),
             user_sets: Some(Arc::new(|key: &str| {
                 if key == "bad.key" {

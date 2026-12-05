@@ -1,6 +1,7 @@
 //! Fold an open unit's log span into its `work_units` row (§13.3); the copy of `crates/zygo-work/src/fold.rs` (PH-24).
 //! The row is `zygo_usage::WorkUnitRow` as JSON, the text of `work-units.write`.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -32,10 +33,18 @@ pub struct WorkUnitRow {
 /// Reads from the unit's `begin` offset to the end of the log, bounded by the 4,000-line × 1 KiB cap (§13.3 note).
 /// `None` when the line at the offset is not this unit's `begin`.
 pub fn fold_begin(dir: &Path, agent: &str, b: &Begin) -> Option<WorkUnitRow> {
-    let mut f = std::fs::File::open(log::log_path(dir, agent)).ok()?;
-    f.seek(SeekFrom::Start(b.offset)).ok()?;
-    let mut buf = Vec::new();
-    f.take(u64::from(log::MAX_LINES) * log::MAX_LINE_BYTES as u64).read_to_end(&mut buf).ok()?;
+    let cap = u64::from(log::MAX_LINES) * log::MAX_LINE_BYTES as u64;
+    // In the component the host reads the log of the session folder (`session-files.read-at`, D64).
+    #[cfg(target_arch = "wasm32")]
+    let buf = crate::sfs::read_at(&log::log_path(dir, agent), b.offset, cap).ok()??.1;
+    #[cfg(not(target_arch = "wasm32"))]
+    let buf = {
+        let mut f = std::fs::File::open(log::log_path(dir, agent)).ok()?;
+        f.seek(SeekFrom::Start(b.offset)).ok()?;
+        let mut buf = Vec::new();
+        f.take(cap).read_to_end(&mut buf).ok()?;
+        buf
+    };
     let text = String::from_utf8_lossy(&buf);
     let mut raw = text.lines();
     let first: LogLine = serde_json::from_str(raw.next()?).ok()?;

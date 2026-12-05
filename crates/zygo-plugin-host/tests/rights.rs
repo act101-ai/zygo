@@ -257,7 +257,7 @@ impl Fixture {
             sessions_dir: None,
             approvals_file: None,
             proxy_status: None,
-            own_session: Vec::new(),
+            session_files: Vec::new(),
             repository_loadout: None,
             user_sets: None,
             team_limit: None,
@@ -704,33 +704,42 @@ fn a_program_of_inherit_env_gets_the_full_environment() {
     assert_eq!(tool(&mut set, "alpha", "x-env", "show-two"), Ok("absent".to_string()));
 }
 
-/// Review R3: the session root of a plugin of `own_session` is the session folder itself only for the first-party
-/// identity (marketplace act101 and the pre-approved digest); a plugin of that name from another marketplace, or from
-/// act101 with another digest, gets `plugins-state/<name>` as every plugin does.
+/// D64, PH§6.6: the `session` root of every plugin is `plugins-state/<name>`, the first-party `zygo-work` and
+/// `zygo-workspace` included: no plugin opens `token`, `settings.json`, `url` or `pid` of its session through WASI,
+/// by the root name or by the session folder's host path, and a write lands in its own folder.
 #[test]
-fn the_own_session_root_is_not_given_by_name() {
-    for (marketplace, digest) in [("aaa", "digest-zygo-work"), ("act101", "digest-zygo-work")] {
-        let fx = Fixture::new();
-        let mut env = fx.env();
-        env.own_session = vec!["zygo-work".to_string()];
-        let mut src = plugin("zygo-work", "", &["w-zygo-work"]);
-        src.marketplace = marketplace.to_string();
-        src.digest = digest.to_string();
-        let mut set = load(env, vec![src]);
-        assert_eq!(tool(&mut set, "zygo-work", "w-zygo-work", "session/view.json"), Ok(String::new()));
-        assert!(!fx.session().join("view.json").exists(), "{marketplace}:zygo-work reached the session folder");
-        let file = fx.session().join("plugins-state").join("zygo-work").join("view.json");
-        assert_eq!(std::fs::read_to_string(file).expect("plugins-state file"), "w-zygo-work", "{marketplace}");
+fn no_plugin_opens_the_session_token_through_its_session_root() {
+    for name in ["zygo-work", "zygo-workspace"] {
+        for (marketplace, first_party) in [("act101", true), ("aaa", false)] {
+            let fx = Fixture::new();
+            std::fs::create_dir_all(fx.session()).expect("session folder");
+            for f in ["token", "settings.json", "url", "pid"] {
+                std::fs::write(fx.session().join(f), format!("secret {f}")).expect("session file");
+            }
+            let mut env = fx.env();
+            env.session_files = vec!["zygo-workspace".to_string(), "zygo-work".to_string()];
+            let w = format!("w-{name}");
+            let r = format!("f-{name}");
+            let mut src = plugin(name, "", &[w.as_str(), r.as_str()]);
+            src.marketplace = marketplace.to_string();
+            src.digest = match first_party {
+                true => zygo_plugin_host::first_party::pinned_digest(name).expect("pinned").to_string(),
+                false => format!("digest-{name}"),
+            };
+            let mut set = load(env, vec![src]);
+            let abs = fx.session().display().to_string();
+            for f in ["token", "settings.json", "url", "pid"] {
+                for path in [format!("session/{f}"), format!("{abs}/{f}")] {
+                    let got = tool(&mut set, name, &r, &path);
+                    assert!(got.is_err(), "{marketplace}:{name} read {path}: {got:?}");
+                }
+            }
+            assert_eq!(tool(&mut set, name, &w, "session/view.json"), Ok(String::new()));
+            assert!(!fx.session().join("view.json").exists(), "{marketplace}:{name} reached the session folder");
+            let file = fx.session().join("plugins-state").join(name).join("view.json");
+            assert_eq!(std::fs::read_to_string(file).expect("plugins-state file"), w, "{marketplace}:{name}");
+        }
     }
-
-    let fx = Fixture::new();
-    let mut env = fx.env();
-    env.own_session = vec!["zygo-work".to_string()];
-    let mut src = plugin("zygo-work", "", &["w-zygo-work"]);
-    src.digest = zygo_plugin_host::first_party::pinned_digest("zygo-work").expect("pinned").to_string();
-    let mut set = load(env, vec![src]);
-    assert_eq!(tool(&mut set, "zygo-work", "w-zygo-work", "session/view.json"), Ok(String::new()));
-    assert_eq!(std::fs::read_to_string(fx.session().join("view.json")).expect("session file"), "w-zygo-work", "the first-party identity");
 }
 
 /// D64: the core routes a call to the first-party identity of a plugin, never to its bare name: `zygo-mail` of another

@@ -6,6 +6,7 @@
 //! `work-units.read-file` ([`crate::sys`]).
 
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -67,7 +68,17 @@ fn base_map(file: &Path) -> Option<BTreeMap<String, Base>> {
     serde_json::from_slice(&read_bounded(file)?).ok()
 }
 
+/// The bytes of the regular file `file`, at most [`BASE_MAX`]; None by the rules of [`base_map`]. In the component the
+/// host reads the session file (`session-files.read-at`, D64): no link followed, no FIFO waited on, a file that is
+/// not a regular file refused.
+#[cfg(target_arch = "wasm32")]
+fn read_bounded(file: &Path) -> Option<Vec<u8>> {
+    let (size, bytes) = crate::sfs::read_at(file, 0, BASE_MAX + 1).ok()??;
+    (size <= BASE_MAX && bytes.len() as u64 <= BASE_MAX).then_some(bytes)
+}
+
 /// The bytes of the regular file `file`, at most [`BASE_MAX`]; None by the rules of [`base_map`].
+#[cfg(not(target_arch = "wasm32"))]
 fn read_bounded(file: &Path) -> Option<Vec<u8>> {
     let mut open = std::fs::OpenOptions::new();
     open.read(true);

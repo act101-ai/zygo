@@ -1,6 +1,6 @@
-//! The first-party identity of a plugin (review R3, R4): the host grants that go beyond PH§6.6 for a moved
-//! first-party plugin (the session folder as its `session` root, D18; the right `work_units`, D32) are given to the
-//! identity of that plugin, never to its bare name: the marketplace `act101` and the code digest that the binary
+//! The first-party identity of a plugin (review R3, R4, D64): the host grants that go beyond PH§6.6 for a moved
+//! first-party plugin (the session files of `session-files`, D64; the right `work_units`, D32) and the core's calls to
+//! a plugin of the default set by name are given to the identity of that plugin, never to its bare name: the marketplace `act101` and the code digest that the binary
 //! pre-approves for that plugin (`crates/zygo-plugins/data/act101-approved.toml`, written by
 //! `scripts/pin-builtin-marketplace.sh`). A plugin of the same name from another marketplace, or from `act101` with
 //! another digest, is not first-party.
@@ -18,10 +18,12 @@ pub const MARKETPLACE: &str = "act101";
 #[cfg(any(test, feature = "test-support"))]
 pub const TEST_MARKETPLACE: &str = "zygo-default-set";
 
-/// The plugins whose `session` root is the session folder itself (D18, PH-23): the workspace hook of `zygo-workspace`
-/// reads and writes the files of its session as the core did (`activity.json`, `view.json`); the guards of `zygo-work`
-/// read the open unit of `work/` (PH-24). Only their first-party identity gets it.
-pub const OWN_SESSION: &[&str] = &["zygo-workspace", "zygo-work"];
+/// The plugins that share files of their session folder with the core at the core's paths (D64): the workspace hook
+/// of `zygo-workspace` (`activity.json`, `view.json`, the mail id files, `session.log`; PH-23) and the hooks, guards,
+/// tools and verbs of `zygo-work` (the work log `work/`, the plan report, the lead edit files; PH-24). Their `session`
+/// root is `plugins-state/<name>` as for every plugin (PH§6.6); only their first-party identity reaches those files,
+/// through the host import `session-files`, and never `token`, `url`, `pid` or `settings.json`.
+pub const SESSION_FILES: &[&str] = &["zygo-workspace", "zygo-work"];
 
 /// The one plugin that gets the right `work_units` (D32), as its first-party identity.
 pub const WORK_UNITS: &str = "zygo-work";

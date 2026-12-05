@@ -1,10 +1,13 @@
 //! The per-agent work log (§13.3): `<dir>/<agent>.jsonl`, one JSON line per fact, and `<agent>.begin.json` for the
 //! open unit. Writers hold an exclusive lock on `<agent>.lock`. The copy of `crates/zygo-work/src/log.rs` for the hooks
 //! of the plugin (PH-24); the core keeps its own for the callers in process (the trim, the compact, `zygo down`). In
-//! the component the lock is the host's OS lock of the same file (`lock.acquire`), and the folder is the session root.
+//! the component the folder is `session/work` and each file and lock of it goes through the host (`session-files`,
+//! D64, [`crate::sfs`]): the lock is the host's OS lock of the same file.
 
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::{self, File, OpenOptions};
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -88,6 +91,18 @@ pub fn begin_path(dir: &Path, agent: &str) -> PathBuf {
 }
 
 /// The bytes of the log's last `TAIL_BYTES` from the first whole line on, with the file offset of that line.
+#[cfg(target_arch = "wasm32")]
+fn tail_window(path: &Path) -> Option<(u64, Vec<u8>)> {
+    // The last `TAIL_BYTES` and the byte before them: the bytes from `from` of the native read.
+    let (len, mut buf) = crate::sfs::read_tail(path, TAIL_BYTES + 1).ok()??;
+    let start = len.saturating_sub(TAIL_BYTES);
+    let from = len.saturating_sub(buf.len() as u64);
+    let pos = if start > 0 { buf.iter().position(|&b| b == b'\n')? + 1 } else { 0 };
+    Some((from + pos as u64, buf.split_off(pos)))
+}
+
+/// The bytes of the log's last `TAIL_BYTES` from the first whole line on, with the file offset of that line.
+#[cfg(not(target_arch = "wasm32"))]
 fn tail_window(path: &Path) -> Option<(u64, Vec<u8>)> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
@@ -133,7 +148,11 @@ pub fn open_unit(dir: &Path, agent: &str) -> Option<Begin> {
 
 /// `Ok(None)` when there is no `begin.json`; `Err` when it cannot be read or does not parse.
 fn read_begin(dir: &Path, agent: &str) -> anyhow::Result<Option<Begin>> {
-    match fs::read(begin_path(dir, agent)) {
+    #[cfg(target_arch = "wasm32")]
+    let read = crate::sfs::read(&begin_path(dir, agent));
+    #[cfg(not(target_arch = "wasm32"))]
+    let read = fs::read(begin_path(dir, agent));
+    match read {
         Ok(b) => Ok(Some(serde_json::from_slice(&b)?)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
@@ -149,6 +168,7 @@ pub fn check_agent(agent: &str) -> anyhow::Result<()> {
 }
 
 /// Read-write-create options, mode 0600 on unix.
+#[cfg(not(target_arch = "wasm32"))]
 fn private() -> OpenOptions {
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut o = OpenOptions::new();
@@ -173,6 +193,8 @@ const LOCK_WAIT_MS: u32 = 4000;
 
 pub fn lock(dir: &Path, agent: &str) -> anyhow::Result<AgentLock> {
     check_agent(agent)?;
+    // In the component the host makes the folder `work` (`session-files.lock`).
+    #[cfg(not(target_arch = "wasm32"))]
     fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let path = dir.join(format!("{agent}.lock"));
     #[cfg(not(target_arch = "wasm32"))]
@@ -203,6 +225,20 @@ impl AgentLock {
     }
 
     /// `None` removes `begin.json`; `Some` writes a temp file and renames it over.
+    #[cfg(target_arch = "wasm32")]
+    pub fn write_begin(&self, b: Option<&Begin>) -> anyhow::Result<()> {
+        let target = begin_path(&self.dir, &self.agent);
+        match b {
+            None => match crate::sfs::remove(&target) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+                _ => Ok(()),
+            },
+            Some(b) => Ok(crate::sfs::write(&target, &serde_json::to_vec(b)?)?),
+        }
+    }
+
+    /// `None` removes `begin.json`; `Some` writes a temp file and renames it over.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn write_begin(&self, b: Option<&Begin>) -> anyhow::Result<()> {
         let target = begin_path(&self.dir, &self.agent);
         let Some(b) = b else {
@@ -211,11 +247,7 @@ impl AgentLock {
                 _ => Ok(()),
             };
         };
-        // WASI has no process id; the writer holds the lock, so one name for the component is enough.
-        #[cfg(not(target_arch = "wasm32"))]
         let id = std::process::id().to_string();
-        #[cfg(target_arch = "wasm32")]
-        let id = "plugin".to_string();
         let tmp = self.dir.join(format!("{}.begin.json.tmp.{id}", self.agent));
         private().write(true).create(true).truncate(true).open(&tmp)?.write_all(&serde_json::to_vec(b)?)?;
         fs::rename(&tmp, &target)?;
@@ -226,6 +258,20 @@ impl AgentLock {
     pub fn append(&self, line: &LogLine) -> anyhow::Result<Option<u64>> {
         let path = log_path(&self.dir, &self.agent);
         // The final 2 KiB hold the last line's number and show whether the file ends with a newline.
+        #[cfg(target_arch = "wasm32")]
+        let (mut len, end, last_byte) = match crate::sfs::read_tail(&path, 2 * MAX_LINE_BYTES as u64)? {
+            Some((len, mut buf)) => {
+                let from = len.saturating_sub(buf.len() as u64);
+                let last_byte = buf.last().copied();
+                if from > 0 {
+                    let cut = buf.iter().position(|&b| b == b'\n').map_or(buf.len(), |i| i + 1);
+                    buf.drain(..cut);
+                }
+                (len, buf, last_byte)
+            }
+            None => (0, Vec::new(), None),
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let (mut len, end, last_byte) = match File::open(&path) {
             Ok(mut f) => {
                 let len = f.metadata()?.len();
@@ -255,12 +301,25 @@ impl AgentLock {
         if text.len() > MAX_LINE_BYTES {
             bail!("work log line over 1 KiB");
         }
-        let mut f = private().append(true).create(true).open(&path).with_context(|| format!("opening {}", path.display()))?;
-        if last_byte.is_some_and(|b| b != b'\n') {
-            f.write_all(b"\n")?;
-            len += 1;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut out = Vec::with_capacity(text.len() + 1);
+            if last_byte.is_some_and(|b| b != b'\n') {
+                out.push(b'\n');
+                len += 1;
+            }
+            out.extend_from_slice(text.as_bytes());
+            crate::sfs::append(&path, &out).with_context(|| format!("writing {}", path.display()))?;
         }
-        f.write_all(text.as_bytes())?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut f = private().append(true).create(true).open(&path).with_context(|| format!("opening {}", path.display()))?;
+            if last_byte.is_some_and(|b| b != b'\n') {
+                f.write_all(b"\n")?;
+                len += 1;
+            }
+            f.write_all(text.as_bytes())?;
+        }
         Ok((!overflow).then_some(len))
     }
 }

@@ -32,6 +32,7 @@ pub mod identity;
 pub mod loadout;
 pub mod mail;
 pub mod mux;
+pub mod own;
 pub mod pool;
 pub mod repair;
 pub mod snapshot;
@@ -97,6 +98,7 @@ pub(crate) mod bindings {
                 import zygo:host/git-ext@1.1.0;
                 import zygo:host/sessions@1.1.0;
                 import zygo:host/approvals@1.1.0;
+                import zygo:host/session-files@1.1.0;
                 export zygo:host/tool@1.1.0;
                 export zygo:host/config-check@1.1.0;
                 export zygo:host/verb@1.1.0;

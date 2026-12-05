@@ -133,14 +133,14 @@ fn check_folder(dir: &SessionDir) -> anyhow::Result<()> {
 /// The member's session view (D2): no `view.json` gives `None`.
 fn read_view(dir: &SessionDir) -> anyhow::Result<Option<View>> {
     let path = dir.view_json();
-    let Some(bytes) = read_session_file(&path)? else { return Ok(None) };
+    let Some(bytes) = crate::own::read(dir, "view.json")? else { return Ok(None) };
     serde_json::from_slice(&bytes).map(Some).map_err(|e| anyhow!("{}: {e}", path.display()))
 }
 
 /// The bytes of a file of the session folder (D2; FIX-22): a missing file gives `None`; a link or a file that is not
 /// a regular file is refused. On unix the open is `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`; WASI has neither flag, so in
 /// the component the metadata is checked before the open (the race that remains is inside the session folder).
-fn read_session_file(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+pub(crate) fn read_session_file(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Ok(m) if m.file_type().is_symlink() => bail!("{}: is a link; not read", path.display()),
@@ -280,7 +280,7 @@ const MAIL_SEEN: &str = "mail-seen.json";
 const MAIL_OFFERED: &str = "mail-offered.json";
 
 fn id_file(c: &Ctx, name: &str) -> Vec<String> {
-    match read_session_file(&c.dir.root.join(name)) {
+    match crate::own::read(c.dir, name) {
         Ok(Some(b)) => serde_json::from_slice(&b).unwrap_or_default(),
         Ok(None) => Vec::new(),
         Err(e) => {
@@ -291,8 +291,7 @@ fn id_file(c: &Ctx, name: &str) -> Vec<String> {
 }
 
 fn set_id_file(c: &Ctx, name: &str, ids: &[String]) {
-    let written =
-        serde_json::to_vec(ids).map_err(anyhow::Error::from).and_then(|b| crate::zcore::session_dir::write_atomic(&c.dir.root.join(name), &b));
+    let written = serde_json::to_vec(ids).map_err(anyhow::Error::from).and_then(|b| crate::own::write(c.dir, name, &b));
     if let Err(e) = written {
         slog(c.dir, c.event, &format!("{name} not written: {e:#}"));
     }
@@ -309,8 +308,7 @@ fn set_mail_seen(c: &Ctx, ids: &[String]) {
 /// The plugin's `message-seen` call (M§7.2; FX-35): `MAIL_SEEN` := (announced ∪ offered) ∩ `new/`; `MAIL_OFFERED` is
 /// removed.
 fn ack_offered(c: &Ctx) {
-    let path = c.dir.root.join(MAIL_OFFERED);
-    if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+    if !crate::own::is_file(&c.dir.root.join(MAIL_OFFERED)) {
         return;
     }
     let offered = id_file(c, MAIL_OFFERED);
@@ -318,7 +316,7 @@ fn ack_offered(c: &Ctx) {
     seen.extend(offered);
     let ids: Vec<String> = unread_ids(c).into_iter().filter(|i| seen.contains(i)).collect();
     set_mail_seen(c, &ids);
-    if let Err(e) = fs::remove_file(&path) {
+    if let Err(e) = crate::own::remove(c.dir, MAIL_OFFERED) {
         slog(c.dir, c.event, &format!("{MAIL_OFFERED} not removed: {e}"));
     }
 }
@@ -840,7 +838,7 @@ fn record_of(m: &MemberRecord, session: &str) -> bool {
 fn bind_note(c: &Ctx, id: &str) {
     let applied = || -> anyhow::Result<()> {
         let path = c.dir.view_json();
-        let Some(bytes) = read_session_file(&path)? else { return Ok(()) };
+        let Some(bytes) = crate::own::read(c.dir, "view.json")? else { return Ok(()) };
         let mut v: Value = serde_json::from_slice(&bytes).map_err(|e| anyhow!("{}: {e}", path.display()))?;
         let Some(w) = v.get_mut("workspace").and_then(Value::as_object_mut) else { return Ok(()) };
         let Some(n) = w.get_mut("resume_note").filter(|n| !n.is_null()) else { return Ok(()) };
@@ -854,7 +852,7 @@ fn bind_note(c: &Ctx, id: &str) {
                 w.insert("resume_note".into(), Value::Null);
             }
         }
-        crate::zcore::session_dir::write_atomic(&path, &serde_json::to_vec(&v)?)
+        crate::own::write(c.dir, "view.json", &serde_json::to_vec(&v)?)
     };
     if let Err(e) = applied() {
         slog(c.dir, c.event, &format!("{e:#}"));

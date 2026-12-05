@@ -116,7 +116,7 @@ pub struct HostEnv {
     /// The zygo data folder: the `data` root of plugin `<name>` is `<data_dir>/plugin-data/<name>/` (D62).
     pub data_dir: PathBuf,
     /// The session folder (`$ZYGO_SESSION_DIR`): the `session` root of plugin `<name>` is
-    /// `<session_dir>/plugins-state/<name>/`.
+    /// `<session_dir>/plugins-state/<name>/`; `session-files` gives the listed files of the folder itself (D64).
     pub session_dir: PathBuf,
     /// The repository of the session: the `repo` root (read only) of a plugin that declares `fs = ["repo:read"]`.
     pub repo: Option<PathBuf>,
@@ -162,9 +162,9 @@ pub struct HostEnv {
     pub approvals_file: Option<PathBuf>,
     /// The proxy status read of `sessions.proxy-status`; `None` gives an error.
     pub proxy_status: Option<ProxyStatus>,
-    /// The plugins whose `session` root is the session folder itself, as today (D18: a moved first-party plugin keeps
-    /// today's paths; the workspace hook writes `activity.json` and `view.json` of its session, PH-23).
-    pub own_session: Vec<String>,
+    /// The plugins whose first-party identity gets the files of its session folder through `session-files` (D64;
+    /// [`crate::first_party::SESSION_FILES`] in production). No plugin gets the session folder as a root.
+    pub session_files: Vec<String>,
     /// The workspace-files read of the caller (`core-config.workspace-files`); `None` when the call has none.
     pub repository_loadout: Option<RepositoryLoadout>,
     /// The read of `core-config.user-sets`; `None` gives an error.
@@ -241,7 +241,7 @@ pub(crate) struct Grant {
     pub probe: bool,
     pub work_units: bool,
     /// True for the first-party identity of the plugin ([`crate::first_party::is_first_party`]): only it gets the
-    /// session folder as its `session` root (review R3).
+    /// files of `session-files` (D64) and the right `work_units` (review R4).
     pub first_party: bool,
     pub env: Arc<HostEnv>,
 }
@@ -277,12 +277,9 @@ impl Grant {
         root
     }
 
-    /// The folder of the `session` root: the session folder itself for the first-party identity of a plugin of
-    /// [`HostEnv::own_session`], never for a plugin by its name alone (review R3).
+    /// The folder of the `session` root: `<session>/plugins-state/<name>/` for every plugin (PH§6.6, D64). A
+    /// first-party plugin reaches the files it shares with the core through `session-files`, never through a root.
     pub fn session_root(&self) -> PathBuf {
-        if self.first_party && self.env.own_session.contains(&self.name) {
-            return self.env.session_dir.clone();
-        }
         self.env.session_dir.join("plugins-state").join(&self.name)
     }
 

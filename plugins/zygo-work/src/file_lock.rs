@@ -1,6 +1,6 @@
 //! The one file-lock guard (§4 C11): a lock that zygo takes ends by an unlock before its descriptor closes. On the
 //! build machine it is the core's fs4 lock (`crates/zygo-core/src/file_lock.rs`); in the component it is the host's
-//! OS lock of the same file (`lock.acquire`, D47), taken by path.
+//! OS lock of the same file (`session-files.lock`, D64), taken by path.
 use std::fs::File;
 
 /// The kind of lock.
@@ -70,10 +70,9 @@ mod native {
     }
 }
 
-/// A lock that the host holds (`lock.held`) and the same file opened for reads and writes. Its drop unlocks.
+/// A lock that the host holds (`lock.held`). Its drop unlocks.
 #[cfg(target_arch = "wasm32")]
 pub struct FileLock {
-    file: File,
     _held: crate::bindings::zygo::host1_1_0::lock::Held,
 }
 
@@ -86,29 +85,21 @@ impl std::fmt::Debug for FileLock {
 
 #[cfg(target_arch = "wasm32")]
 impl FileLock {
-    /// `lock.acquire` of `path` (a file in a root, named by its host path): waits at most `wait_ms`; `Ok(None)` when
-    /// another holder kept it for the whole wait. The host checks that the locked file is still at `path` (the
-    /// check of `lock_is_at`); a folder that does not exist is `NotFound`.
+    /// `session-files.lock` of the session file `path` (`session/<file>`, D64): waits at most `wait_ms`; `Ok(None)`
+    /// when another holder kept it for the whole wait. The host makes the folder `work` and checks that the locked file
+    /// is still at its path (the check of `lock_is_at`).
     pub fn acquire(path: &std::path::Path, mode: Mode, wait_ms: u32) -> std::io::Result<Option<FileLock>> {
-        use crate::bindings::zygo::host1_1_0::lock;
+        use crate::bindings::zygo::host1_1_0::{lock, session_files};
         let m = match mode {
             Mode::Shared => lock::Mode::Shared,
             Mode::Exclusive => lock::Mode::Exclusive,
         };
-        match lock::acquire(&path.to_string_lossy(), m, wait_ms) {
-            Ok(Some(held)) => {
-                let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
-                Ok(Some(FileLock { file, _held: held }))
-            }
+        match session_files::lock(&crate::sfs::file(path)?, m, wait_ms) {
+            Ok(Some(held)) => Ok(Some(FileLock { _held: held })),
             Ok(None) => Ok(None),
             Err(e) if e.starts_with("not found:") => Err(std::io::Error::new(std::io::ErrorKind::NotFound, e)),
             Err(e) => Err(std::io::Error::other(e)),
         }
-    }
-
-    /// The locked file, for reads, writes and metadata.
-    pub fn file(&self) -> &File {
-        &self.file
     }
 }
 

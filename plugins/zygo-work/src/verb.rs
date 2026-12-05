@@ -242,11 +242,19 @@ fn plan(host: &dyn Host, session: &Path, save: bool, args: &[String], facts: &Fa
                 Err(line) => VerbOut::err(1, line),
             }
         }
-        Action::Clear => match std::fs::remove_file(session.join(crate::plan_report::FILE)) {
+        Action::Clear => match remove_file(&session.join(crate::plan_report::FILE)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => VerbOut::err(1, e.to_string()),
             _ => VerbOut::ok("plan report cleared"),
         },
     }
+}
+
+/// Remove a session file: in the component through the host (`session-files.remove`, D64).
+fn remove_file(p: &Path) -> std::io::Result<()> {
+    #[cfg(target_arch = "wasm32")]
+    return crate::sfs::remove(p);
+    #[cfg(not(target_arch = "wasm32"))]
+    std::fs::remove_file(p)
 }
 
 // ---- lead-edit ----

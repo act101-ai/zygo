@@ -203,6 +203,19 @@ impl SessionDir {
     /// `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`, so a link is not followed and a FIFO does not make the writer wait;
     /// only a regular file is written. Every error is ignored.
     pub fn append_log(&self, line: &str) {
+        // The component: the host appends to the log of the calling session (`session-files.append`, D64).
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut text = line.replace(['\n', '\r'], " ");
+            text.push('\n');
+            let _ = crate::bindings::zygo::host1_1_0::session_files::append("session.log", text.as_bytes());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.append_native(line);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn append_native(&self, line: &str) {
         let mut o = fs::OpenOptions::new();
         o.append(true).create(true);
         #[cfg(unix)]

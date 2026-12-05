@@ -22,6 +22,8 @@ pub mod repo;
 pub mod role_guard;
 pub mod segment;
 pub mod sentence;
+#[cfg(target_arch = "wasm32")]
+pub mod sfs;
 mod shell;
 pub mod sys;
 pub mod text;
@@ -35,7 +37,7 @@ use std::path::{Path, PathBuf};
 pub trait Host {
     /// The facts of the core's work seam for this call (`work-units.facts`), as JSON text.
     fn facts(&self) -> Option<String>;
-    /// The bytes of the file `rel` of the session folder (the `session` root of `zygo-work` is the session folder, D18).
+    /// The bytes of the file `rel` of the session folder (in the component through `session-files`, D64).
     fn read_session(&self, rel: &str) -> Option<Vec<u8>>;
     /// The canonical form of an absolute path (`probe.realpath`).
     fn canonical(&self, p: &Path) -> Option<PathBuf>;
@@ -116,7 +118,15 @@ impl Host for StdHost {
     }
 }
 
+/// Write `<dir>/<rel>` at once: a new file `<dir>/.<rel>.tmp` with the bytes, then a rename over the target. In the
+/// component `dir` is the session folder `session` and the host writes the file (`session-files.write`, D64).
+#[cfg(target_arch = "wasm32")]
+fn write_atomic(dir: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
+    sfs::write(&dir.join(rel), bytes).map_err(|e| e.to_string())
+}
+
 /// Write `<dir>/<rel>` at once: a new file `<dir>/.<rel>.tmp` with the bytes, then a rename over the target.
+#[cfg(not(target_arch = "wasm32"))]
 fn write_atomic(dir: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
     let tmp = dir.join(format!(".{rel}.tmp"));
     std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
@@ -143,6 +153,7 @@ pub(crate) mod bindings {
                 import zygo:host/invocation@1.1.0;
                 import zygo:host/git-ext@1.1.0;
                 import zygo:host/lock@1.1.0;
+                import zygo:host/session-files@1.1.0;
                 export zygo:host/guard@1.1.0;
                 export zygo:host/hook@1.1.0;
                 export zygo:host/tool@1.1.0;
@@ -180,7 +191,7 @@ mod component {
         }
 
         fn read_session(&self, rel: &str) -> Option<Vec<u8>> {
-            std::fs::read(Path::new("session").join(rel)).ok()
+            crate::sfs::read(&Path::new("session").join(rel)).ok()
         }
 
         fn canonical(&self, p: &Path) -> Option<PathBuf> {
@@ -262,8 +273,8 @@ mod component {
     }
 
     impl crate::bindings::exports::zygo::host1_1_0::hook::Guest for Work {
-        /// The hook `work` (`crate::hook`) with the facts of the core's work seam; the session folder is the root
-        /// `session` (D18).
+        /// The hook `work` (`crate::hook`) with the facts of the core's work seam; the files of the session folder are
+        /// `session/<file>`, reached through `session-files` (D64, `crate::sfs`).
         fn on_hook(name: String, _event: String, payload: String) -> Option<String> {
             match name.as_str() {
                 "work" => {
@@ -297,8 +308,8 @@ mod component {
     }
 
     impl crate::bindings::exports::zygo::host1_1_0::verb::Guest for Work {
-        /// The verb `name` (`crate::verb`) with the facts of the core's verb seam; the session folder is the root
-        /// `session` (D18).
+        /// The verb `name` (`crate::verb`) with the facts of the core's verb seam; the files of the session folder are
+        /// `session/<file>`, reached through `session-files` (D64, `crate::sfs`).
         fn run(name: String, args: Vec<String>, _tty: bool) -> crate::bindings::exports::zygo::host1_1_0::verb::VerbOutput {
             let facts: crate::verb::Facts = work_units::facts().and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default();
             let o = crate::verb::run(&Wasm, Path::new("session"), &name, &args, &facts);

@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::zcore::session_dir::{write_atomic, SessionDir};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::zcore::session_dir::write_atomic;
+use crate::zcore::session_dir::SessionDir;
 use serde::{Deserialize, Serialize};
 
 /// The schema version this zygo writes in `activity.json` (W§9.1).
@@ -91,15 +93,24 @@ enum Load {
 /// regular file; `None` for a regular file or an entry whose metadata cannot be read. On unix a link is not followed;
 /// on other systems it is (D3), so there a link to a regular file is `None`.
 fn refused_entry(path: &Path) -> Option<Load> {
-    #[cfg(unix)]
-    let m = std::fs::symlink_metadata(path).ok()?;
-    #[cfg(not(unix))]
-    let m = std::fs::metadata(path).ok()?;
-    #[cfg(unix)]
-    if m.file_type().is_symlink() {
-        return Some(Load::Link);
+    // The component: the session folder is not a WASI folder (D64); `probe.stat` with no link followed gives the fact.
+    #[cfg(target_arch = "wasm32")]
+    {
+        use crate::bindings::zygo::host1_1_0::probe;
+        (probe::stat(&path.to_string_lossy(), false)?.kind != probe::Kind::File).then_some(Load::NotRegular)
     }
-    (!m.is_file()).then_some(Load::NotRegular)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        #[cfg(unix)]
+        let m = std::fs::symlink_metadata(path).ok()?;
+        #[cfg(not(unix))]
+        let m = std::fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        if m.file_type().is_symlink() {
+            return Some(Load::Link);
+        }
+        (!m.is_file()).then_some(Load::NotRegular)
+    }
 }
 
 /// The bytes of the file at `path`, at most `MAX_FILE + 1`, or the [`Load`] of a file that cannot be read.
@@ -281,6 +292,15 @@ pub fn update(dir: &SessionDir, bound: Duration, f: &mut dyn FnMut(&mut Activity
         None => {}
     }
     let lock = dir.activity_lock();
+    // The component: the host takes the lock of the calling session's `activity.lock` (`session-files.lock`, D64).
+    #[cfg(target_arch = "wasm32")]
+    let opened = {
+        use crate::bindings::zygo::host1_1_0::{lock as host_lock, session_files};
+        let ms = bound.as_millis().min(u128::from(u32::MAX)) as u32;
+        session_files::lock("activity.lock", host_lock::Mode::Exclusive, ms)
+            .map_err(|e| FileCondition(format!("{}: open lock file: {e}", lock.display())))?
+    };
+    #[cfg(not(target_arch = "wasm32"))]
     let opened = crate::state::lock_file(&lock, bound).map_err(|e| {
         // The store's open names the path itself for a link or an entry that is not a regular file (FX-28): the
         // line names it once.
@@ -294,6 +314,8 @@ pub fn update(dir: &SessionDir, bound: Duration, f: &mut dyn FnMut(&mut Activity
     let Some(_lock) = opened else {
         anyhow::bail!("{}: lock not taken within {} ms", lock.display(), bound.as_millis());
     };
+    // The component writes through the host, which leaves no temporary file in the session folder (D64).
+    #[cfg(not(target_arch = "wasm32"))]
     crate::state::sweep_tmp(&dir.root);
     let mut a = match load(&path) {
         Load::Missing => Activity::default(),
@@ -317,5 +339,12 @@ pub fn update(dir: &SessionDir, bound: Duration, f: &mut dyn FnMut(&mut Activity
             bytes.len()
         );
     }
-    write_atomic(&path, &bytes).map_err(|e| condition(format!("{e:#}")))
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::bindings::zygo::host1_1_0::session_files::write("activity.json", &bytes).map_err(condition)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        write_atomic(&path, &bytes).map_err(|e| condition(format!("{e:#}")))
+    }
 }

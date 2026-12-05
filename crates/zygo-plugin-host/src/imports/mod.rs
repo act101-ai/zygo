@@ -6,6 +6,7 @@
 mod env;
 mod ext;
 mod members;
+mod own;
 mod process;
 mod roots;
 mod work;
@@ -31,9 +32,9 @@ use crate::faults::LogSink;
 /// The interfaces of `zygo:host@1.0.0` that a plugin may import.
 pub(crate) const IMPORTS_1_0: &[&str] = &["log", "config", "state", "results", "session", "clock", "process", "exec", "git"];
 
-/// The interfaces that `zygo:host@1.1.0` adds (D41).
+/// The interfaces that `zygo:host@1.1.0` adds (D41; `session-files`, D64).
 pub(crate) const IMPORTS_1_1: &[&str] =
-    &["invocation", "member", "core-config", "lock", "secrets", "probe", "spawn", "git-ext", "sessions", "approvals", "work-units"];
+    &["invocation", "member", "core-config", "lock", "secrets", "probe", "spawn", "git-ext", "sessions", "approvals", "work-units", "session-files"];
 
 /// The versions under which the host serves the interfaces of 1.0.0 (D41).
 const VERSIONS: &[&str] = &["1.0.0", "1.1.0"];
@@ -247,16 +248,7 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
     })?;
     lock.func_wrap("acquire", |mut cx: Cx<'_>, (path, mode, wait): (String, ext::LockMode, u32)| {
         let got = granted(&cx).and_then(|g| ext::acquire(g, &path, mode, wait));
-        let s = cx.data_mut();
-        let r = got.map(|held| {
-            held.map(|h| {
-                let rep = s.next_lock;
-                s.next_lock = s.next_lock.wrapping_add(1).max(1);
-                s.locks.insert(rep, h);
-                Resource::<ext::Held>::new_own(rep)
-            })
-        });
-        Ok((r,))
+        Ok((keep_lock(cx.data_mut(), got),))
     })?;
 
     let mut secrets = linker.instance(&name("secrets", v))?;
@@ -330,6 +322,19 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
         Ok((granted(&cx).map_err(|_| work::ReadError::Unreadable).and_then(|g| work::read_file(g, &path, max)),))
     })?;
 
+    let mut files = linker.instance(&name("session-files", v))?;
+    files.func_wrap("read-at", |cx: Cx<'_>, (file, offset, max): (String, u64, u64)| {
+        Ok((granted(&cx).and_then(|g| own::read_at(g, &file, offset, max)),))
+    })?;
+    files.func_wrap("read-tail", |cx: Cx<'_>, (file, max): (String, u64)| Ok((granted(&cx).and_then(|g| own::read_tail(g, &file, max)),)))?;
+    files.func_wrap("write", |cx: Cx<'_>, (file, data): (String, Vec<u8>)| Ok((granted(&cx).and_then(|g| own::write(g, &file, &data)),)))?;
+    files.func_wrap("append", |cx: Cx<'_>, (file, data): (String, Vec<u8>)| Ok((granted(&cx).and_then(|g| own::append(g, &file, &data)),)))?;
+    files.func_wrap("remove", |cx: Cx<'_>, (file,): (String,)| Ok((granted(&cx).and_then(|g| own::remove(g, &file)),)))?;
+    files.func_wrap("lock", |mut cx: Cx<'_>, (file, mode, wait): (String, ext::LockMode, u32)| {
+        let got = granted(&cx).and_then(|g| own::lock(g, &file, mode, wait));
+        Ok((keep_lock(cx.data_mut(), got),))
+    })?;
+
     let mut spawn = linker.instance(&name("spawn", v))?;
     spawn.func_wrap("run", |cx: Cx<'_>, (program, args, stdin, opts): (String, Vec<String>, Vec<u8>, process::RunOpts)| {
         let (deadline, cli) = (cx.data().deadline, cx.data().cli);
@@ -362,6 +367,19 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
         },
     )?;
     Ok(())
+}
+
+/// A lock that `lock.acquire` or `session-files.lock` took, kept in the call's handles; the host drops it at the end
+/// of the call (D47).
+fn keep_lock(s: &mut PluginState, got: Result<Option<ext::Held>, String>) -> Result<Option<Resource<ext::Held>>, String> {
+    got.map(|held| {
+        held.map(|h| {
+            let rep = s.next_lock;
+            s.next_lock = s.next_lock.wrapping_add(1).max(1);
+            s.locks.insert(rep, h);
+            Resource::<ext::Held>::new_own(rep)
+        })
+    })
 }
 
 /// The grant of the plugin of a call, or the error of a host with no environment.

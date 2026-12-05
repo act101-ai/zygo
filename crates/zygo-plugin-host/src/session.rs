@@ -78,7 +78,7 @@ pub struct SessionOpts {
     pub text_secret: Option<crate::TextSecret>,
 }
 
-pub use crate::first_party::OWN_SESSION;
+pub use crate::first_party::SESSION_FILES;
 
 /// The proxy status read of this process (`sessions.proxy-status`): the zygo binary sets the core client once at its
 /// start; a later call does nothing.
@@ -250,7 +250,7 @@ impl Session {
             sessions_dir: Some(paths.sessions_dir.clone()),
             approvals_file: Some(paths.approvals_file.clone()),
             proxy_status: opts.proxy_status.clone().or_else(|| PROXY_STATUS.get().cloned()),
-            own_session: OWN_SESSION.iter().map(|s| s.to_string()).collect(),
+            session_files: SESSION_FILES.iter().map(|s| s.to_string()).collect(),
             repository_loadout: opts.repository_loadout,
             user_sets: Some(opts.user_sets.clone().unwrap_or_else(|| user_sets_loader(paths))),
             team_limit: opts.team_limit.clone(),

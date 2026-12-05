@@ -8,7 +8,8 @@
 /// mode (a `verb.run` call from `zygo <verb>`, not the slash form): there stdin, stdout and stderr are zygo's own.
 ///
 /// Version 1.1.0 adds the interfaces `invocation`, `member`, `core-config`, `lock`, `secrets`, `probe`, `spawn` and
-/// `git-ext` (D41), the interfaces `sessions` and `approvals` (PH-23), and the interface `work-units` (D32, PH-24). It changes no interface of 1.0.0: the host serves each import under the names `@1.0.0` and
+/// `git-ext` (D41), the interfaces `sessions` and `approvals` (PH-23), the interface `work-units` (D32, PH-24) and the
+/// interface `session-files` (D64). It changes no interface of 1.0.0: the host serves each import under the names `@1.0.0` and
 /// `@1.1.0`, so a plugin built on 1.0.0 loads unchanged.
 package zygo:host@1.1.0;
 
@@ -289,6 +290,33 @@ interface work-units {
     read-file: func(path: string, max: u64) -> result<list<u8>, read-error>;
 }
 
+/// The files of the calling session's own folder that a first-party plugin shares with the core at the core's paths
+/// (D64): `zygo-work` gets `plan-status.json`, `lead-edit-base.json`, `execute-run.json` and `work/<agent>.jsonl`,
+/// `work/<agent>.begin.json` and `work/<agent>.lock`; `zygo-workspace` gets `activity.json`, `activity.lock`,
+/// `view.json`, `mail-seen.json`, `mail-offered.json` and `session.log` (append only). `<agent>` is 1 to 64 ASCII
+/// letters, digits, `_` and `-`. Only the first-party identity of those plugins gets them; never `token`, `url`, `pid`
+/// or `settings.json`. No link is followed and no FIFO is waited on; a file that is not a regular file is an error.
+interface session-files {
+    use lock.{mode, held};
+    /// Bytes of a file and the file's size when they were read.
+    record chunk {
+        size: u64,
+        bytes: list<u8>,
+    }
+    /// At most `max` bytes (at most 16 MiB) from the byte `offset`; none when the file does not exist.
+    read-at: func(file: string, offset: u64, max: u64) -> result<option<chunk>, string>;
+    /// The last `max` bytes (at most 16 MiB); none when the file does not exist.
+    read-tail: func(file: string, max: u64) -> result<option<chunk>, string>;
+    /// Replace the whole file in one rename (mode 0600); the folder `work` is made when it is missing.
+    write: func(file: string, data: list<u8>) -> result<_, string>;
+    /// Append the data (the file is made with mode 0600 when it is missing).
+    append: func(file: string, data: list<u8>) -> result<_, string>;
+    /// Remove the file: true when it was there.
+    remove: func(file: string) -> result<bool, string>;
+    /// The OS lock of the file, as `lock.acquire` takes it; the folder `work` is made when it is missing.
+    lock: func(file: string, mode: mode, wait-ms: u32) -> result<option<held>, string>;
+}
+
 /// Programs: the second form of right `exec` (D44).
 interface spawn {
     use process.{output};
@@ -484,6 +512,7 @@ world plugin {
     import sessions;
     import approvals;
     import work-units;
+    import session-files;
 
     export proxy-stage;
     export hook;
