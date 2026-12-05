@@ -49,6 +49,10 @@ const SCHEMA_KEYS: [&str; 22] = [
     "version",
 ];
 
+/// PH§6.10 step 2: the account that commits the release's change to `act101` (`.github/workflows/release.yml`); the
+/// scan skips it like a bot.
+const RELEASE_ACCOUNT: &str = "zygo-release";
+
 /// D29: the suffix of the record that stands for the `.wasm` file of a zygo part in the fixture tree, beside it.
 const WASM_RECORD: &str = ".pin";
 
@@ -279,7 +283,7 @@ fn write_fixture_in(clone: &Path, tree: &Path, plugins: &[String]) -> anyhow::Re
         }
     }
 
-    if let Some(hit) = name_hit(tree, &ids) {
+    if let Some(hit) = name_hit(tree, &ids, plugins) {
         bail!("{hit}");
     }
 
@@ -370,7 +374,8 @@ fn disk_modes(root: &Path) -> HashMap<String, String> {
 }
 
 /// The author and committer names and e-mails of the history of `clone`, without the service accounts:
-/// GitHub's web-merge committer (`noreply@github.com`) and any name that ends with `-bot` or `[bot]`.
+/// GitHub's web-merge committer (`noreply@github.com`), the release account ([`RELEASE_ACCOUNT`]) and any name that
+/// ends with `-bot` or `[bot]`.
 fn history_ids(clone: &Path) -> anyhow::Result<Vec<String>> {
     let out = crate::sync::git_command(clone).args(["log", "--format=%an%n%ae%n%cn%n%ce"]).output().map_err(|_| anyhow!("git log failed"))?;
     if !out.status.success() {
@@ -382,7 +387,7 @@ fn history_ids(clone: &Path) -> anyhow::Result<Vec<String>> {
     for pair in lines.chunks(2) {
         if let [name, email] = pair {
             let n = name.to_lowercase();
-            if email.eq_ignore_ascii_case("noreply@github.com") || n.ends_with("-bot") || n.ends_with("[bot]") {
+            if email.eq_ignore_ascii_case("noreply@github.com") || n == RELEASE_ACCOUNT || n.ends_with("-bot") || n.ends_with("[bot]") {
                 continue;
             }
             ids.insert(name.to_string());
@@ -420,11 +425,14 @@ fn has_word(text: &str, w: &str) -> bool {
 /// `<digits>+<handle>@users.noreply.github.com` e-mail. Strings and words under 3 characters and `act101` are
 /// skipped. Scanned per file: each directory and file name of its path (the refusal then names only the
 /// directory above it), then the keys outside `SCHEMA_KEYS` and the string values of a `.json` file, or the
-/// whole text (read lossily) of any other file.
-fn name_hit(tree: &Path, ids: &[String]) -> Option<String> {
+/// whole text (read lossily) of any other file. A name or word that is a kept plugin's name, or a part of it split at
+/// hyphens, is the project's own name (a first-party plugin names its project as author, PH§6.10) and is skipped:
+/// the tree holds it in the plugin's folder name.
+fn name_hit(tree: &Path, ids: &[String], plugins: &[String]) -> Option<String> {
     let email = regex::Regex::new(EMAIL).unwrap();
     let handle = regex::Regex::new(r"^(?:[0-9]+\+)?([^@]+)@users\.noreply\.github\.com$").unwrap();
-    let keep = |s: &String| s.chars().count() >= 3 && s != NEUTRAL;
+    let own: BTreeSet<String> = plugins.iter().flat_map(|p| std::iter::once(p.as_str()).chain(p.split('-'))).map(norm).collect();
+    let keep = |s: &String| s.chars().count() >= 3 && s != NEUTRAL && !own.contains(s);
     let ids: BTreeSet<String> = ids.iter().map(|s| norm(s)).filter(keep).collect();
     let mut words: BTreeSet<String> = ids
         .iter()

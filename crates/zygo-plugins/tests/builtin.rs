@@ -386,6 +386,54 @@ fn write_fixture_skips_service_accounts() {
     write_fixture(&r.dir, &fx.path("out"), &names(&["act-lite"])).unwrap();
 }
 
+#[test] // PH§6.10 step 2: the release's act101 change is a commit by the release account; it is no person
+fn write_fixture_skips_the_release_account() {
+    let fx = Fx::new();
+    let r = build_market(&fx, "m", &[code("act-lite")]);
+    r.write(SKILL, "---\nname: hello\ndescription: Says hello\n---\nCut a release of zygo.\n");
+    commit_as(&r.dir, "zygo-release", "zygo-release@users.noreply.github.com", None);
+    write_fixture(&r.dir, &fx.path("out"), &names(&["act-lite"])).unwrap();
+}
+
+#[test] // the release account of the scan is the one release.yml commits the act101 change with
+fn the_release_account_is_the_identity_of_the_release_commit() {
+    let yml = std::fs::read_to_string(repo_root().join(".github/workflows/release.yml")).unwrap();
+    assert!(
+        yml.contains("-c user.name=zygo-release -c user.email=zygo-release@users.noreply.github.com"),
+        "release.yml commits the act101 change with another identity"
+    );
+}
+
+#[test] // PH§6.10, D23: a first-party plugin names its project as author; the project name is in its folder name too
+fn write_fixture_keeps_an_author_that_is_a_part_of_a_kept_plugin_name() {
+    let fx = Fx::new();
+    let r = build_market(
+        &fx,
+        "m",
+        &[code("zygo-hud").file(
+            ".claude-plugin/plugin.json",
+            r#"{"name":"zygo-hud","version":"1.0.0","description":"The zygo status line.","author":{"name":"zygo"},"license":"MIT"}"#,
+        )],
+    );
+    r.write(".claude-plugin/marketplace.json",
+        r#"{"name":"team","owner":{"name":"act101"},"plugins":[{"name":"zygo-hud","source":"./plugins/zygo-hud","description":"The zygo status line.","version":"1.0.0"}]}"#);
+    r.commit("zygo");
+    let out = fx.path("out");
+    write_fixture(&r.dir, &out, &names(&["zygo-hud"])).unwrap();
+    assert_eq!(json_of(&out.join("plugins/zygo-hud/.claude-plugin/plugin.json"))["author"], json!({"name": "act101"}));
+    assert_eq!(digest_of(&out, "zygo-hud"), digest_of(&r.dir, "zygo-hud"));
+}
+
+#[test] // the project-name rule leaves the other parts of a person name scanned
+fn write_fixture_refuses_a_person_name_beside_a_plugin_name_part() {
+    let fx = Fx::new();
+    refused(
+        fixture_by(&fx, "Lite Probe", "probe@example.invalid", &[(SKILL, "---\nname: hello\ndescription: Says hello\n---\nThanks, probe.\n")]),
+        SKILL,
+        "probe",
+    );
+}
+
 #[test]
 fn write_fixture_matches_unicode_case_and_non_utf8_text() {
     let fx = Fx::new();
