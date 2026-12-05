@@ -288,9 +288,9 @@ fn builtin_layer_has_the_act101_marketplace() {
     assert_eq!(m.len(), 1);
     let a = &m[0];
     assert_eq!((a.name.as_str(), a.source.as_str()), ("act101", "github:act101-ai/act101"));
-    assert_eq!(a.default_on, ["act-lite"]);
-    assert_eq!(a.git_ref, "v2.9.2");
-    assert_eq!(a.commit.as_deref(), Some("9d82bd9714927ac713212c07b60d87fd73a7500f"));
+    assert_eq!(a.default_on, ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
+    assert_eq!(a.git_ref, "v2.9.9");
+    assert_eq!(a.commit.as_deref(), Some("e284271a71ab6986a2c58025d6714275f8ebed57"));
 }
 
 #[test]

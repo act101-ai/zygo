@@ -760,7 +760,7 @@ fn pin_write_refuses_a_history_name_and_prints_none() {
     unchanged(&root);
 }
 
-// ---- Task 3: the pin of v2.9.2 and its fixture ----
+// ---- Task 3: the pin of v2.9.9 and its fixture ----
 
 fn fixture() -> PathBuf {
     repo_root().join("fixtures/act101-marketplace")
@@ -774,17 +774,17 @@ fn toml_of(p: &Path) -> toml::Table {
     std::fs::read_to_string(p).unwrap().parse().unwrap()
 }
 
-const COMMIT: &str = "9d82bd9714927ac713212c07b60d87fd73a7500f";
+const COMMIT: &str = "e284271a71ab6986a2c58025d6714275f8ebed57";
 #[cfg(unix)]
-const ACT_LITE_DIGEST: &str = "8f7ac593245afb9c4cf3ca294e83d2648d76310026ac1f7865acb8476eda496d";
+const ACT_LITE_DIGEST: &str = "6842d15c7015bf0f9092f9b879775a8e22b4c0610ca45bf4bce26393e112e32e";
 
 #[test]
 fn data_file_pins_a_tag_and_a_commit() {
     assert_eq!(zygo_config::builtin::defaults().marketplaces.len(), 1);
     let m = pinned();
     assert_eq!((m.name.as_str(), m.source.as_str()), ("act101", "github:act101-ai/act101"));
-    assert_eq!(m.default_on, ["act-lite"]);
-    assert_eq!(m.git_ref, "v2.9.2");
+    assert_eq!(m.default_on, ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
+    assert_eq!(m.git_ref, "v2.9.9");
     assert_eq!(m.commit.as_deref(), Some(COMMIT));
 }
 
@@ -792,7 +792,7 @@ fn data_file_pins_a_tag_and_a_commit() {
 fn ref_and_commit_agree_across_data_and_fixture() {
     for p in [fixture().join("PIN.toml"), repo_root().join("crates/zygo-plugins/data/act101-approved.toml")] {
         let t = toml_of(&p);
-        assert_eq!(t["ref"], toml::Value::String("v2.9.2".into()), "{}", p.display());
+        assert_eq!(t["ref"], toml::Value::String("v2.9.9".into()), "{}", p.display());
         assert_eq!(t["commit"], toml::Value::String(COMMIT.into()), "{}", p.display());
     }
 }
@@ -802,17 +802,20 @@ fn fixture_commit_lists_act_lite_with_code() {
     let m = json_of(&fixture().join("tree/.claude-plugin/marketplace.json"));
     let list = m["plugins"].as_array().unwrap();
     let listed: Vec<&str> = list.iter().map(|p| p["name"].as_str().unwrap()).collect();
-    assert_eq!(listed, ["act-lite"]);
+    assert_eq!(listed, ["act-lite", "zygo-compact", "zygo-hud", "zygo-mail", "zygo-shaping", "zygo-work", "zygo-workspace"]);
     assert_eq!(list[0]["source"], "./plugin-act-lite");
-    assert_eq!(list[0]["version"], "1.2.3");
+    assert_eq!(list[0]["version"], "1.2.9");
     let files = tree(&fixture().join("tree"));
-    assert_eq!(files.len(), 19);
-    assert!(files.iter().all(|f| f.starts_with(".claude-plugin/") || f.starts_with("plugin-act-lite/")), "{files:?}");
+    assert_eq!(files.len(), 40);
+    assert!(
+        files.iter().all(|f| f.starts_with(".claude-plugin/") || f.starts_with("plugin-act-lite/") || f.starts_with("plugin-zygo-")),
+        "{files:?}"
+    );
     let r = check_dir(&fixture().join("tree"));
     assert!(r.violations.is_empty(), "{:?}", r.violations);
     assert!(r.skipped.is_empty(), "{:?}", r.skipped);
-    assert_eq!(r.plugins.len(), 1);
-    assert_eq!(r.plugins[0].name, "act-lite");
+    let checked: Vec<&str> = r.plugins.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(checked, ["act-lite", "zygo-compact", "zygo-hud", "zygo-mail", "zygo-shaping", "zygo-work", "zygo-workspace"]);
     assert!(r.plugins[0].ok(), "{:?}", r.plugins[0].violations);
     assert!(r.plugins[0].digest.is_some());
 }
@@ -821,10 +824,27 @@ fn fixture_commit_lists_act_lite_with_code() {
 #[test]
 fn approved_data_is_what_render_writes_for_the_fixture() {
     assert_eq!(
-        render_approved(&fixture().join("tree"), "v2.9.2", COMMIT, &names(&["act-lite"])).unwrap(),
+        render_approved(
+            &fixture().join("tree"),
+            "v2.9.9",
+            COMMIT,
+            &names(&["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"])
+        )
+        .unwrap(),
         std::fs::read_to_string(repo_root().join("crates/zygo-plugins/data/act101-approved.toml")).unwrap()
     );
-    assert_eq!(approved(), vec![PreApproval { marketplace: "act101".into(), plugin: "act-lite".into(), digest: ACT_LITE_DIGEST.into() }]);
+    let pinned = [
+        ("act-lite", ACT_LITE_DIGEST),
+        ("zygo-compact", "65c2a7eeb0762a0668c661f9b79d58760e61851162220cdfc177a5994b0a4f71"),
+        ("zygo-hud", "159522a3246bd106fb37242c3ee049e4af1937d66199df6c7b9f6a54f45b371c"),
+        ("zygo-shaping", "7f4c4781b26ecef05cc1872d02a925630a330867d34cccb36530914c70dae339"),
+        ("zygo-mail", "50e6934dddfeeded44712d9dfb66952b7e0c30995e612ec0827a5f6d20da70d5"),
+        ("zygo-workspace", "ba9a097da6f1c992d06221add48981410c54136cf8d9106f79f4e5c6fe463c0b"),
+        ("zygo-work", "151dc82203ddeae7047b4c3100f905a20f761f105c31c32007d46ae99199637f"),
+    ];
+    let want: Vec<PreApproval> =
+        pinned.iter().map(|(n, d)| PreApproval { marketplace: "act101".into(), plugin: (*n).into(), digest: (*d).into() }).collect();
+    assert_eq!(approved(), want);
 }
 
 #[cfg(unix)]
@@ -841,7 +861,7 @@ fn act_lite_language_list_is_for_the_pinned_version() {
     let m = json_of(&fixture().join("tree/.claude-plugin/marketplace.json"));
     let entry = m["plugins"].as_array().unwrap().iter().find(|p| p["name"] == "act-lite").unwrap();
     assert_eq!(compiled, entry["version"].as_str().unwrap());
-    assert_eq!(compiled, "1.2.3");
+    assert_eq!(compiled, "1.2.9");
 }
 
 /// Each person value under `key` at `at` is `act101`; failures name the path and key, never the value.
@@ -966,8 +986,20 @@ fn real_load_selection_carries_the_built_in_digests() {
     let cfg = zygo_config::load(&LoadContext { paths: paths(&fx), repo: None, team: None }).unwrap();
     let sel = selection(&cfg, None);
     assert_eq!(sel.pre_approved, approved());
-    assert_eq!(approved().len(), 1);
-    assert_eq!(sel.selected, BTreeSet::from([id("act101:act-lite"), id("act101:structured-dialog")]));
+    assert_eq!(approved().len(), 7);
+    assert_eq!(
+        sel.selected,
+        BTreeSet::from([
+            id("act101:act-lite"),
+            id("act101:zygo-compact"),
+            id("act101:zygo-hud"),
+            id("act101:zygo-mail"),
+            id("act101:zygo-shaping"),
+            id("act101:zygo-work"),
+            id("act101:zygo-workspace"),
+            id("act101:structured-dialog")
+        ])
+    );
 }
 
 #[test]
@@ -1140,7 +1172,10 @@ fn default_style_is_on_by_default_only_from_the_builtin_layer() {
     let fx = Fx::new();
     let (_, cfg) = sd_world(&fx, "", true, false, &[]);
     assert!(selection(&cfg, None).default_on.contains(&id(SD)));
-    assert_eq!(zygo_config::builtin::defaults().marketplaces[0].default_on, ["act-lite"]);
+    assert_eq!(
+        zygo_config::builtin::defaults().marketplaces[0].default_on,
+        ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]
+    );
     let user = merged(&Fx::new(), &mp("act101", "/x/act101", "v1", None, &["act-lite"]), None);
     assert!(!selection(&user, None).default_on.contains(&id(SD)));
 }

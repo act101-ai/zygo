@@ -10,7 +10,7 @@
     {
       "name": "act-lite",
       "description": "AST-aware code queries, code-health and dependency analysis for AI agents across 43 languages.",
-      "version": "1.2.3",
+      "version": "1.2.9",
       "author": {
         "name": "act101",
         "url": "act101"
@@ -18,6 +18,42 @@
       "source": "./plugin-act-lite",
       "category": "development",
       "homepage": "https://github.com/act101-ai/act-lite"
+    },
+    {
+      "name": "zygo-compact",
+      "source": "./plugin-zygo-compact",
+      "description": "The zygo MCP tool compact: the agent asks zygo to compact the conversation at a boundary of its work.",
+      "version": "1.0.0"
+    },
+    {
+      "name": "zygo-hud",
+      "source": "./plugin-zygo-hud",
+      "description": "The zygo status line segments of line 1: work, model, context, spend, cache, run time and the other segments of the HUD.",
+      "version": "1.0.0"
+    },
+    {
+      "name": "zygo-mail",
+      "source": "./plugin-zygo-mail",
+      "description": "zygo workspace mail: the MCP tools mail_send, mail_read and mail_list, the verb mail, and the status line segments name and mail.",
+      "version": "1.0.0"
+    },
+    {
+      "name": "zygo-shaping",
+      "source": "./plugin-zygo-shaping",
+      "description": "The zygo output shaping filters: the views of cargo test, pytest and go test runs, and repeated lines counted.",
+      "version": "1.0.0"
+    },
+    {
+      "name": "zygo-work",
+      "source": "./plugin-zygo-work",
+      "description": "zygo work units: the guards of a unit of work.",
+      "version": "1.0.0"
+    },
+    {
+      "name": "zygo-workspace",
+      "source": "./plugin-zygo-workspace",
+      "description": "zygo workspaces: the MCP tool workspace_down, which stops the workspace of a pane member.",
+      "version": "1.0.0"
     }
   ]
 }
