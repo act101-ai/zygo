@@ -375,3 +375,7 @@ Any premise outcome that changes this design is a new ledger row.
 - **Release coupling.** A zygo release waits for an `act101` tag. A failed publish blocks the pin, not the build.
 - **First launch needs the network.** A new install offline has the core only until a sync succeeds (D8).
 - **Engine updates.** A wasmtime upgrade makes every precompiled file stale. The cache key holds the engine version, so the next launch compiles again.
+
+## Changes
+
+- 2026-12-04 (D41, D42, D43, D44, D45, D46, D47, D48, D49): `zygo:host` becomes 1.1.0, additive under major 1 (PH§6.4). It adds the imports `invocation`, `member`, `core-config`, `lock`, `secrets`, `probe`, `spawn` and `git-ext`, and a CLI mode for `zygo <verb>` with zygo's stdio and no time limit. PH§6.2: hot points stay at 50 ms; other points take a declared `[limits]` value up to a cap. PH§6.6: the rights `env`, `inherit_env`, `zygo_verbs`, `config` and `probe`; `exec zygo` is the running binary; git runs in any folder. PH§6.1: the default-set rights of D45 replace D28.
