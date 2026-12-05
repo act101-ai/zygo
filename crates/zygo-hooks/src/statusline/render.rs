@@ -17,8 +17,6 @@ use zygo_core::module::{segment, Line};
 use zygo_core::statusline::{Color, Fg as ColorFg, Icons, Settings, Weight};
 use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_proxy::client::SessionStatus;
-use zygo_work::plan::Plan;
-use zygo_work::plan_report::{age, old};
 
 use super::plugins::PluginSegment;
 use super::short;
@@ -227,11 +225,6 @@ struct Glyphs {
     mail: &'static str,
     /// The run time (T§2.4).
     clock: &'static str,
-    /// The running, blocked and ready ids of line 2 (SL§6.8); the same glyphs in both sets (HUD OP15); not in the
-    /// `glyphs()` table.
-    running: &'static str,
-    blocked: &'static str,
-    ready: &'static str,
 }
 
 const STRIPE: &str = "▌";
@@ -259,9 +252,6 @@ const NERD: Glyphs = Glyphs {
     trimmed: "✂",
     mail: "\u{2709}",
     clock: "\u{f0150}",
-    running: "▶",
-    blocked: "✖",
-    ready: "▷",
 };
 
 const PLAIN: Glyphs = Glyphs {
@@ -283,9 +273,6 @@ const PLAIN: Glyphs = Glyphs {
     trimmed: "✂",
     mail: "✉",
     clock: "◷",
-    running: "▶",
-    blocked: "✖",
-    ready: "▷",
 };
 
 const fn table(g: &Glyphs) -> [(&'static str, &'static str); 23] {
@@ -399,6 +386,8 @@ struct Sgr {
 }
 
 const EMPTY: Sgr = Sgr { intensity: Intensity::Normal, fg: Fg::Default };
+/// The dim style; the tests of the transitions use it (the plan bar of line 2 is of `zygo-work` since PH-24).
+#[cfg(test)]
 const DIM: Sgr = Sgr { intensity: Intensity::Dim, fg: Fg::Default };
 
 const fn fg(code: u8) -> Sgr {
@@ -567,16 +556,17 @@ pub const SEGMENTS: &[SegRow] = &[
     SegRow { name: "effort", render: |h, _| h.moved("effort") },
     SegRow { name: "mode", render: |h, _| h.moved("mode") },
     SegRow { name: "percent", render: |h, drops| if drops.contains(&"ctx") { None } else { h.moved("percent") } },
-    // Line 2 (SL§6.8): of the module `plan`, after `statusline` in `Module::ALL`, so last in the order of `segments()`.
-    SegRow { name: "plan.program", render: |h, _| h.plan_program() },
-    SegRow { name: "plan.bar", render: |h, _| h.plan_bar() },
-    SegRow { name: "plan.count", render: |h, _| h.plan_count() },
-    SegRow { name: "plan.running", render: |h, _| h.plan_ids(h.g.running, |p| &p.running, "plan.running") },
-    SegRow { name: "plan.blocked", render: |h, _| h.plan_ids(h.g.blocked, |p| &p.blocked, "plan.blocked") },
-    SegRow { name: "plan.round", render: |h, _| h.plan_round() },
-    SegRow { name: "plan.ready", render: |h, _| h.plan_ids(h.g.ready, |p| &p.ready, "plan.ready") },
+    // Line 2 (SL§6.8): the segments of the plugin `zygo-work` (PH-24), last in the order of `segments()`. The plugin
+    // gives their runs (`Hud::moved`); the frame keeps the coupled rule of `plan.age` and the cut of `plan.report`.
+    SegRow { name: "plan.program", render: |h, _| h.moved("plan.program") },
+    SegRow { name: "plan.bar", render: |h, _| h.moved("plan.bar") },
+    SegRow { name: "plan.count", render: |h, _| h.moved("plan.count") },
+    SegRow { name: "plan.running", render: |h, _| h.moved("plan.running") },
+    SegRow { name: "plan.blocked", render: |h, _| h.moved("plan.blocked") },
+    SegRow { name: "plan.round", render: |h, _| h.moved("plan.round") },
+    SegRow { name: "plan.ready", render: |h, _| h.moved("plan.ready") },
     SegRow { name: "plan.report", render: |h, _| h.plan_report() },
-    SegRow { name: "plan.age", render: |h, drops| if drops.contains(&"plan.report") { None } else { h.plan_age() } },
+    SegRow { name: "plan.age", render: |h, drops| if drops.contains(&"plan.report") { None } else { h.moved("plan.age") } },
 ];
 
 /// The color of a fixed style that does not parse: the default foreground.
@@ -587,25 +577,17 @@ const PLAIN_COLOR: Color = Color { weight: Weight::Normal, fg: ColorFg::Default 
 #[cfg(test)]
 const EFFORT_CELLS: usize = 8;
 
-/// Line 2 (SL§6.8): the cells of the plan bar, the most cells of the program, the ids shown of each list, the floor
-/// of the sentence cut while segments go, and the fewest cells of a sentence that stays.
-const PLAN_BAR_CELLS: u64 = 5;
-const PROGRAM_CELLS: usize = 24;
-const IDS_SHOWN: usize = 3;
+/// Line 2 (SL§6.8): the floor of the sentence cut while segments go, and the fewest cells of a sentence that stays.
+/// The plan bar, the program cut and the id lists are of the plugin `zygo-work` (PH-24).
 const SENTENCE_FLOOR: usize = 20;
 const SENTENCE_MIN: usize = 8;
 
 /// The most cells of the text of a plugin segment (AU19).
 const PLUGIN_CELLS: usize = 32;
 
-/// Text from outside zygo: escaped (H-C6), then cut (AU19).
-fn name(text: &str, max: usize) -> String {
-    truncate(&esc(text), max)
-}
-
 /// `esc(raw)` cut to `max` cells as `truncate` cuts, with each escape (`\n`, `\u{2028}`, …) as one unit: a cut that
 /// would end inside an escape backs off to its start, and the `…` follows the text before it (SL-14 review round 1
-/// L1). Only the line 2 sentence uses it; `name()` of line 1 keeps `truncate`.
+/// L1). Only the line 2 sentence uses it.
 fn escaped_cut(raw: &str, max: usize) -> String {
     let escaped = esc(raw);
     if cells(&escaped) <= max {
@@ -623,15 +605,6 @@ fn escaped_cut(raw: &str, max: usize) -> String {
     }
     out.push_str(TRUNCATION);
     out
-}
-
-/// An icon and the space after it are in the run of their text (H§6.4 step 2); a set with no icon has the text alone.
-fn iconed(icon: &str, text: &str) -> String {
-    if icon.is_empty() {
-        text.to_string()
-    } else {
-        format!("{icon} {text}")
-    }
 }
 
 fn present(v: &Option<String>) -> Option<&str> {
@@ -738,72 +711,13 @@ impl<'a> Hud<'a> {
 
     // ---- line 2 (SL§6.8): local segments, so each run takes its slot color and stale data does not dim it ----
 
-    /// `◆ <program>`: the program escaped, then cut to 24 cells (SL§6.7 "Read").
-    fn plan_program(&self) -> Option<Vec<Run>> {
-        let p = self.d.plan.as_ref()?;
-        Some(vec![run(self.slot("plan.program"), iconed(self.g.graph, &name(&p.program, PROGRAM_CELLS)))])
-    }
-
-    /// The plan with at least one row (SL§6.8: a total of 0 gives no bar and no count).
-    fn counted(&self) -> Option<&Plan> {
-        self.d.plan.as_ref().filter(|p| p.total >= 1)
-    }
-
-    /// floor(5 × done ÷ total) filled cells in the slot `plan.bar`; the empty cells have the fixed style `2` (SL§6.4).
-    fn plan_bar(&self) -> Option<Vec<Run>> {
-        let p = self.counted()?;
-        let filled = (PLAN_BAR_CELLS * u64::from(p.done) / u64::from(p.total)).min(PLAN_BAR_CELLS) as usize;
-        let cells = PLAN_BAR_CELLS as usize;
-        let mut runs = Vec::new();
-        if filled > 0 {
-            runs.push(run(self.slot("plan.bar"), self.g.filled.repeat(filled)));
-        }
-        if filled < cells {
-            runs.push(run(DIM, self.g.empty.repeat(cells - filled)));
-        }
-        Some(runs)
-    }
-
-    /// `<done>/<total>`.
-    fn plan_count(&self) -> Option<Vec<Run>> {
-        let p = self.counted()?;
-        Some(vec![run(self.slot("plan.count"), format!("{}/{}", p.done, p.total))])
-    }
-
-    /// The icon, the first 3 ids of `list`, each escaped, then `+<n>` for the rest; nothing for an empty list.
-    fn plan_ids(&self, icon: &str, list: fn(&Plan) -> &Vec<String>, slot: &str) -> Option<Vec<Run>> {
-        let ids = list(self.d.plan.as_ref()?);
-        if ids.is_empty() {
-            return None;
-        }
-        let mut text = ids.iter().take(IDS_SHOWN).map(|id| esc(id)).collect::<Vec<_>>().join(" ");
-        if ids.len() > IDS_SHOWN {
-            text.push_str(&format!(" +{}", ids.len() - IDS_SHOWN));
-        }
-        Some(vec![run(self.slot(slot), iconed(icon, &text))])
-    }
-
-    /// `r<n>`, the round of the report.
-    fn plan_round(&self) -> Option<Vec<Run>> {
-        let round = self.d.report.as_ref()?.round?;
-        Some(vec![run(self.slot("plan.round"), format!("r{round}"))])
-    }
-
-    /// The sentence of the report: escaped, then cut to the cells that the fitter set, never inside an escape.
+    /// The sentence of the report: the runs of the plugin (the sentence escaped), each text cut to the cells that the
+    /// fitter set, never inside an escape (the cut of the frame, SL§6.8 "Width").
     fn plan_report(&self) -> Option<Vec<Run>> {
+        let runs = self.moved("plan.report")?;
+        let Some(max) = self.cut.get() else { return Some(runs) };
         let raw = &self.d.report.as_ref()?.text;
-        let text = match self.cut.get() {
-            Some(max) => escaped_cut(raw, max),
-            None => esc(raw),
-        };
-        Some(vec![run(self.slot("plan.report"), text)])
-    }
-
-    /// The age of the report from `now` (SL§6.7 "Age"); above 30 minutes the slot `plan.age.old`.
-    fn plan_age(&self) -> Option<Vec<Run>> {
-        let r = self.d.report.as_ref()?;
-        let slot = if old(r.at, self.d.now) { "plan.age.old" } else { "plan.age" };
-        Some(vec![run(self.slot(slot), age(r.at, self.d.now))])
+        Some(runs.into_iter().map(|r| Run { text: escaped_cut(raw, max), ..r }).collect())
     }
 
     /// The runs of the segment `id`; `None` when it has no data, or when it is in `drops` and its declaration is not

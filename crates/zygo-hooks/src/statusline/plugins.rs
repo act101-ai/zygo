@@ -30,7 +30,7 @@ const OFF_SHOWN_CAP: u64 = 64 * 1024;
 
 /// The status payload of a segment call (`segment.render`, as JSON text, [`StatusPayload::text`]): the HUD data of
 /// the render that has a text form, and the icon set of the render (`nerd` or `plain`). The plan and the plan report
-/// stay in the frame.
+/// are the data of the line 2 segments of `zygo-work` (PH-24); the frame keeps the cut of the report sentence.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct StatusPayload {
     pub status: Option<SessionStatus>,
@@ -54,6 +54,8 @@ pub struct StatusPayload {
     pub now: u64,
     pub in_run: bool,
     pub icons: &'static str,
+    pub plan: Option<zygo_work::plan::Plan>,
+    pub report: Option<zygo_work::plan_report::Report>,
 }
 
 impl StatusPayload {
@@ -89,6 +91,8 @@ impl StatusPayload {
                 IconSet::Nerd => "nerd",
                 IconSet::Plain => "plain",
             },
+            plan: d.plan.clone(),
+            report: d.report.clone(),
         }
     }
 
@@ -153,7 +157,8 @@ pub fn plugin_segments(s: &mut Session, payload: &StatusPayload, width: u16) -> 
         if segment_plugin(&c.name).is_some() {
             let Some(runs) = moved_runs(&c.name, &seg.text) else { continue };
             let text = runs.iter().map(|(_, t)| t.as_str()).collect();
-            out.push(PluginSegment { name: c.name, text, drop: seg.drop, line: Line::One, runs });
+            let line = segment(&c.name).map_or(Line::One, |d| d.line);
+            out.push(PluginSegment { name: c.name, text, drop: seg.drop, line, runs });
             continue;
         }
         let text = esc(seg.text.trim());
@@ -230,7 +235,7 @@ pub mod test_default_set {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, OnceLock};
 
-    use zygo_core::module::{segment_plugin, PLUGIN_SEGMENTS};
+    use zygo_core::module::{declared, plugin_owner, segment_plugin, Contribution as Kind, PLUGIN_SEGMENTS};
     use zygo_plugin_host::{
         Call, Contributes, Contribution, Epoch, Host, HostOpts, LoadedSet, Manifest, MemoryFaults, MemoryLog, Outcome, PluginSource, Point, Reply,
     };
@@ -276,8 +281,31 @@ pub mod test_default_set {
         }
     }
 
-    /// The plugins of `PLUGIN_SEGMENTS`, loaded once in this process. A plugin that is not built, or that does not
-    /// load, stops the test with a line that names the build command.
+    /// The text of the session-text sentence `name` of a plugin of the set (the sentences of `PLUGIN_DECLS`, PH-24), as
+    /// the built plugin gives it; `None` with the seam off, for a name of no such sentence, or when the call gives none.
+    /// `session_text::mechanics_with` reads it for a declared plugin sentence that the session's plugins did not give.
+    pub fn sentence(name: &str) -> Option<String> {
+        if OFF.get() || !sentences().contains(&name) {
+            return None;
+        }
+        let c = Contribution { plugin: WORK.to_string(), point: Point::Sentence, name: name.to_string() };
+        match loaded().lock().unwrap_or_else(|e| e.into_inner()).call(&c, Call::Sentence { facts: "{}".into() }) {
+            Outcome::Contributed(Reply::Sentence(Some(text))) => Some(zygo_core::esc(text.trim())).filter(|t| !t.is_empty()),
+            _ => None,
+        }
+    }
+
+    /// The plugin of the moved sentences: each declared sentence of `PLUGIN_DECLS` is of `zygo-work` (PH-24).
+    const WORK: &str = "zygo-work";
+
+    /// The declared sentences of `PLUGIN_DECLS`.
+    fn sentences() -> Vec<&'static str> {
+        declared(Kind::Sentence).into_iter().filter(|n| plugin_owner(Kind::Sentence, n).is_some()).collect()
+    }
+
+    /// The plugins of `PLUGIN_SEGMENTS`, loaded once in this process, with their segments and, for `zygo-work`, the
+    /// moved sentences. A plugin that is not built, or that does not load, stops the test with a line that names the
+    /// build command.
     fn loaded() -> &'static Mutex<LoadedSet> {
         static SET: OnceLock<Mutex<LoadedSet>> = OnceLock::new();
         SET.get_or_init(|| {
@@ -301,7 +329,11 @@ pub mod test_default_set {
                         exec: Vec::new(),
                         git: false,
                         fs: Vec::new(),
-                        contributes: Contributes { segments: decls.iter().map(|d| d.name.to_string()).collect(), ..Default::default() },
+                        contributes: Contributes {
+                            segments: decls.iter().map(|d| d.name.to_string()).collect(),
+                            sentences: if *plugin == WORK { sentences().into_iter().map(str::to_string).collect() } else { Vec::new() },
+                            ..Default::default()
+                        },
                         ..Default::default()
                     };
                     PluginSource { marketplace: "built".into(), manifest, wasm: read("zygo/plugin.wasm"), digest: plugin.to_string() }

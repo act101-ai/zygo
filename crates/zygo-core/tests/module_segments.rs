@@ -41,9 +41,9 @@ fn m(id: &str) -> Module {
     id.parse().unwrap()
 }
 
-/// The declarer of the id `owner_id` of a table row: the plugin `zygo-hud`, else the module.
+/// The declarer of the id `owner_id` of a table row: a plugin (`zygo-hud`, `zygo-mail`, `zygo-work`), else the module.
 fn declarer(owner_id: &'static str) -> SegOwner {
-    if owner_id == "zygo-hud" || owner_id == "zygo-mail" {
+    if owner_id == "zygo-hud" || owner_id == "zygo-mail" || owner_id == "zygo-work" {
         SegOwner::Plugin(owner_id)
     } else {
         SegOwner::Module(m(owner_id))
@@ -203,18 +203,18 @@ fn segreg_a_line_1_name_in_line_2_is_a_fault() {
 
 /// The nine line 2 entries of SL§6.8, in declaration order; of the module `plan` (FM§6.1, FM-D2).
 const LINE2_TABLE: &[Row] = &[
-    ("plan.program", "plan", true, &[("plan.program", "bold blue")]),
-    ("plan.bar", "plan", false, &[("plan.bar", "green")]),
-    ("plan.count", "plan", true, &[("plan.count", "default")]),
-    ("plan.running", "plan", false, &[("plan.running", "cyan")]),
-    ("plan.blocked", "plan", false, &[("plan.blocked", "red")]),
-    ("plan.round", "plan", false, &[("plan.round", "dim")]),
-    ("plan.ready", "plan", false, &[("plan.ready", "dim")]),
-    ("plan.report", "plan", false, &[("plan.report", "default")]),
-    ("plan.age", "plan", false, &[("plan.age", "dim"), ("plan.age.old", "yellow")]),
+    ("plan.program", "zygo-work", true, &[("plan.program", "bold blue")]),
+    ("plan.bar", "zygo-work", false, &[("plan.bar", "green")]),
+    ("plan.count", "zygo-work", true, &[("plan.count", "default")]),
+    ("plan.running", "zygo-work", false, &[("plan.running", "cyan")]),
+    ("plan.blocked", "zygo-work", false, &[("plan.blocked", "red")]),
+    ("plan.round", "zygo-work", false, &[("plan.round", "dim")]),
+    ("plan.ready", "zygo-work", false, &[("plan.ready", "dim")]),
+    ("plan.report", "zygo-work", false, &[("plan.report", "default")]),
+    ("plan.age", "zygo-work", false, &[("plan.age", "dim"), ("plan.age.old", "yellow")]),
 ];
 
-#[test] // SL§6.8: the nine line 2 entries: module, pinned flag, slots and defaults; 22 + 9 declared segments
+#[test] // SL§6.8: the nine line 2 entries (of the plugin `zygo-work`, PH-24): declarer, pinned flag, slots and defaults; 22 + 9 declared segments
 fn line2_each_entry_matches_the_table_of_sl_6_8() {
     let got: Vec<(SegOwner, &SegDecl)> = segments().into_iter().filter(|(_, d)| d.line == Line::Two).collect();
     let ids: Vec<&str> = got.iter().map(|(_, d)| d.name).collect();
@@ -225,7 +225,8 @@ fn line2_each_entry_matches_the_table_of_sl_6_8() {
         assert_eq!(d.pinned, *pinned, "pinned of {id}");
         let want: Vec<Slot> = slots.iter().map(|&(name, default)| Slot { name, default }).collect();
         assert_eq!(d.slots, want.as_slice(), "slots of {id}");
-        assert!(owner(Contribution::Segment, id) == Some(m(owner_id)), "owner of {id}");
+        assert!(owner(Contribution::Segment, id) == owner_module(owner_id), "owner of {id}");
+        assert_eq!(segment_plugin(id), Some(*owner_id), "segment_plugin({id})");
     }
     assert_eq!(segments().len(), 31);
 }

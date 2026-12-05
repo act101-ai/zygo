@@ -5,7 +5,7 @@
 
 use zygo_core::{
     hook::{HookInput, HookOutput},
-    module::{Module, Toggle, ToggleKey},
+    module::ToggleKey,
     overrides::Overrides,
     session_dir::SessionDir,
     session_view::SessionView,
@@ -16,26 +16,15 @@ use zygo_hooks::{
     session_text::{build, mechanics},
 };
 
-/// The module toggle keys that a session override can set, in the order of `Module::ALL`.
+/// The toggle keys that a session override can set, in the order of `toggle_keys` (`Module::ALL`, then
+/// `PLUGIN_TOGGLES`: `work_units` since PH-24).
 fn session_keys() -> Vec<ToggleKey> {
-    Module::ALL
-        .iter()
-        .filter_map(|m| match m.spec().toggle {
-            Toggle::Key(k) if k.session => Some(k),
-            _ => None,
-        })
-        .collect()
+    zygo_core::module::toggle_keys().into_iter().filter(|k| k.session).collect()
 }
 
-/// The module toggle keys that a session override cannot set, in the order of `Module::ALL`.
+/// The toggle keys that a session override cannot set, in the order of `toggle_keys`.
 fn other_keys() -> Vec<&'static str> {
-    Module::ALL
-        .iter()
-        .filter_map(|m| match m.spec().toggle {
-            Toggle::Key(k) if !k.session => Some(k.key),
-            _ => None,
-        })
-        .collect()
+    zygo_core::module::toggle_keys().into_iter().filter(|k| !k.session).map(|k| k.key).collect()
 }
 
 /// An OpenCode view (the session text is plain text) with each toggle on.
@@ -182,18 +171,12 @@ fn reads_field(text: &str, name: &str) -> bool {
 }
 
 /// Acceptance item 33: `with_overrides` has no read and no write of a module toggle field by its name (each
-/// `Toggle::Key` of `Module::ALL`), builds or takes apart no `Overrides` or `SessionView` by a field pattern, and
+/// key of `toggle_keys`), builds or takes apart no `Overrides` or `SessionView` by a field pattern, and
 /// keeps the `session` filter; `text_of` and `mechanics_with_overrides` each go through it.
 #[test]
 fn startoverrides_with_overrides_names_no_toggle_field() {
     let body = fn_body("with_overrides");
-    let names: Vec<&str> = Module::ALL
-        .iter()
-        .filter_map(|m| match m.spec().toggle {
-            Toggle::Key(k) => Some(k.key),
-            Toggle::Always => None,
-        })
-        .collect();
+    let names: Vec<&str> = zygo_core::module::toggle_keys().into_iter().map(|k| k.key).collect();
     assert!(names.contains(&"results") && names.contains(&"work_units"), "{names:?}");
     for name in &names {
         assert!(!reads_field(body, name), "with_overrides names the field `{name}`:\n{body}");

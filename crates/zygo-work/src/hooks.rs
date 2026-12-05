@@ -16,7 +16,7 @@ use anyhow::anyhow;
 use serde_json::Value;
 use zygo_config::{LoadContext, Merged, RepoFile};
 use zygo_core::hook::{HookInput, HookOutput};
-use zygo_core::module::{owner, Contribution, Toggles};
+use zygo_core::module::Toggles;
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::plugin_set::ActiveSet;
@@ -304,9 +304,10 @@ pub(crate) fn normalize(p: &Path) -> PathBuf {
     out
 }
 
-/// The toggle of the module of the `work` hook, through `Toggles` (FM§6.1, HC§6.3): `overrides.json`, else the session
-/// view, else the config for `cwd`, else on (§17.1). The override is read from `overrides.json` directly, as before
-/// (D45); the view is read only when no override gives the value, and the config only when neither gives it.
+/// The toggle of the `work` hook, the `[features]` key `work_units` (a key of `PLUGIN_TOGGLES` since PH-24), through
+/// `Toggles` (FM§6.1, HC§6.3): `overrides.json`, else the session view, else the config for `cwd`, else on (§17.1).
+/// The override is read from `overrides.json` directly, as before (D45); the view is read only when no override gives
+/// the value, and the config only when neither gives it.
 pub fn units_on(ctx: &HookCtx, cwd: &Path) -> bool {
     let ov = Overrides::load(ctx.session_dir);
     let view_cell = OnceCell::new();
@@ -314,7 +315,7 @@ pub fn units_on(ctx: &HookCtx, cwd: &Path) -> bool {
     let overrides = || Some(&ov);
     let config = |k: &str| (ctx.config)(cwd).and_then(|m| m.config.features.toggle(k));
     let toggles = Toggles::new(&config, &view, &overrides);
-    owner(Contribution::Hook, "work").is_none_or(|m| toggles.on(m))
+    toggles.key_on("work_units").unwrap_or(true)
 }
 
 /// [`units_on`] with the production config lookup, for callers without a `HookCtx` (N26).

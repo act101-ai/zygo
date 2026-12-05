@@ -122,8 +122,9 @@ impl<'a> HostCtx<'a> {
         self.supported_with(&module.spec().gate, gate)
     }
 
-    /// `supported`, the module is on in the toggles, and each module of `also` (of the two gates) is on. The toggles
-    /// are read only when `supported` is true. An `also` entry that is not a module id gives false.
+    /// `supported`, the module is on in the toggles, and each entry of `also` (of the two gates) is on: a module id of
+    /// `Module::ALL` by `on`, a key of `PLUGIN_TOGGLES` (a module that moved into a plugin, PH§6.13) by `key_on`. The
+    /// toggles are read only when `supported` is true. Any other `also` entry gives false.
     pub fn active(&self, module: Module, gate: &Gate) -> bool {
         self.active_with_module_gate(module, &module.spec().gate, gate)
     }
@@ -134,7 +135,10 @@ impl<'a> HostCtx<'a> {
     pub fn active_with_module_gate(&self, module: Module, module_gate: &Gate, gate: &Gate) -> bool {
         self.supported_with(module_gate, gate)
             && self.toggles.on(module)
-            && module_gate.also.iter().chain(gate.also).all(|id| Module::from_id(id).is_some_and(|m| self.toggles.on(m)))
+            && module_gate.also.iter().chain(gate.also).all(|id| match Module::from_id(id) {
+                Some(m) => self.toggles.on(m),
+                None => PLUGIN_TOGGLES.iter().any(|k| k.key == *id) && self.toggles.key_on(id) == Some(true),
+            })
     }
 
     /// `active`, or `listed` of `gate` (the gate of the declaration; the `listed` of the module gate is not read) is

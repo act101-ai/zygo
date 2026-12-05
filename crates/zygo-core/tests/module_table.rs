@@ -195,7 +195,8 @@ fn want(id: &str, kind: Contribution, cell: &[&'static str]) -> Vec<&'static str
     cell.iter().copied().filter(|n| !NOT_BUILT.iter().any(|(m, k, x, _)| *m == id && *k == kind && x == n)).collect()
 }
 
-/// The `[features]` key of each module of `Module::ALL` that has a toggle.
+/// The `[features]` key of each module of `Module::ALL` that has a toggle, then the key `work_units` of
+/// `PLUGIN_TOGGLES`: the toggle of the former module (PH-24), still a field of the view and of the overrides.
 fn toggle_keys() -> Vec<&'static str> {
     Module::ALL
         .iter()
@@ -203,6 +204,7 @@ fn toggle_keys() -> Vec<&'static str> {
             Toggle::Key(k) => Some(k.key),
             Toggle::Always => None,
         })
+        .chain(zygo_core::module::toggle_key("work_units").map(|k| k.key))
         .collect()
 }
 

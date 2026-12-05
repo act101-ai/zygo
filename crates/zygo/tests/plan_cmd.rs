@@ -145,6 +145,8 @@ impl Place {
             std::fs::create_dir_all(tmp.path().join(d)).unwrap();
         }
         std::fs::write(tmp.path().join("home/config.toml"), config).unwrap();
+        // PH-24: the verb `plan` is of the plugin `zygo-work`: the home holds the default set, and the session its set.
+        common::default_set_in_session(&tmp.path().join("home"), &SessionDir::new(tmp.path().join("session")), &["work_units"]);
         let p = Place { tmp };
         p.git(&p.repo(), &["init", "-q", "-b", "main"]);
         p

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::Deserialize;
-use zygo_core::module::{Clients, Gate, Module, ModuleSpec, ToolDecl};
+use zygo_core::module::{Clients, Gate, Module, ModuleSpec, ToolDecl, PLUGIN_DECLS};
 use zygo_core::{Agent, ClientSpec};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1535,14 +1535,17 @@ pub fn listing(module_gate: &Gate, decl: &ToolDecl) -> Vec<Listing> {
         .collect()
 }
 
-/// The listings of each declared tool: `Module::ALL` order, then declaration order.
+/// The listings of each declared tool: `Module::ALL` order, each module followed by the declarations of
+/// `PLUGIN_DECLS` placed after it (PH-23, PH-24), then declaration order. A moved declaration keeps the gate of its
+/// own spec.
 pub fn tool_listings() -> Vec<Listing> {
     Module::ALL
         .iter()
         .flat_map(|m| {
-            let s = m.spec();
-            s.tools.iter().flat_map(move |d| listing(&s.gate, d))
+            let moved = PLUGIN_DECLS.iter().filter(move |(after, _)| *after == m.as_str()).map(|(_, s)| *s);
+            std::iter::once(m.spec()).chain(moved)
         })
+        .flat_map(|s| s.tools.iter().flat_map(move |d| listing(&s.gate, d)))
         .collect()
 }
 

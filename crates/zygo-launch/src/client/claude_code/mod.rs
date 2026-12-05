@@ -9,7 +9,7 @@ use zygo_core::module::tools::SERVER;
 use zygo_core::module::{gate_of, order, tool_decl, Contribution, HostCtx, Module, Toggles, ToolDecl};
 use zygo_core::overrides::Overrides;
 use zygo_core::Agent;
-use zygo_hooks::session_text::mechanics;
+use zygo_hooks::session_text::{mechanics_with, session_plugin_sentences};
 use zygo_plugins::snapshot::Snapshot;
 use zygo_proxy::session::{LaunchMode, SessionConfig};
 use zygo_work::policy::Policy;
@@ -450,7 +450,8 @@ fn write_private(p: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 fn agents(ctx: &LaunchCtx, user: Map<String, Value>) -> Value {
     let c = &ctx.config;
-    let mech = mechanics(&ctx.view);
+    // The sentences of the session's plugins (PH§6.3; `trailer` of `zygo-work`, PH-24) at their places.
+    let mech = mechanics_with(&ctx.view, &session_plugin_sentences(&ctx.session_dir, &ctx.paths, &ctx.view));
     let cap = Policy::resolve(&ctx.cfg, ctx.repo_root.as_deref().unwrap_or(&ctx.cwd)).turn_cap();
     let roles = c
         .roles
@@ -873,7 +874,7 @@ mod tests {
     /// A planted tool of the module `work_units` with a `before`; it is not in `Module::ALL`.
     static PLANTED: ToolDecl = ToolDecl {
         name: "planted_tool",
-        gate: Gate { needs: &[Need::SessionDir], ..OPEN },
+        gate: Gate { needs: &[Need::SessionDir], also: &["work_units"], ..OPEN },
         before: Some(HookCall { hook: "work", event: "planted" }),
         listed: "A-19.5",
     };
@@ -932,8 +933,10 @@ mod tests {
         entries(h, "PreToolUse")
     }
 
+    /// The module of the planted tool: `base`, as for each declaration of `PLUGIN_DECLS` (the former module
+    /// `work_units`, PH-24); the gate of the planted tool has `also: ["work_units"]`.
     fn work_units() -> Module {
-        "work_units".parse::<Module>().unwrap()
+        "base".parse::<Module>().unwrap()
     }
 
     fn planted_matcher() -> Option<String> {

@@ -38,6 +38,8 @@ fn session(home: &Path, lead: bool) -> SessionDir {
     assert_eq!((view.lead_edit_lines, view.lead_edit_files), (40, 5));
     // L§6.12: the limit applies during an execute run only.
     zygo_work::lead_edit::start_run(&sd.root, "act101:execute-work").unwrap();
+    // PH-24: the verb `lead-edit` and the hook `role-guard` are of the plugin `zygo-work` of the session's set.
+    common::default_set_in_session(home, &sd, &["work_units"]);
     sd
 }
 

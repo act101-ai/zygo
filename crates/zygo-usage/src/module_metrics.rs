@@ -2,15 +2,13 @@
 //! report data. A metric runs in the read transaction of the report and writes nothing; it has no gate (HC§6.3) and
 //! no deadline (HC§6.5).
 
-use std::collections::BTreeMap;
-
 use anyhow::{anyhow, Result};
 use rusqlite::Transaction;
 use zygo_core::module::Module;
 
 use crate::{
     carry::Rates,
-    query::{tool_call_stats_in, u64_at, Filter},
+    query::{tool_call_stats_in, Filter},
     savings::{has_table, savings_in},
     schema::{ToolCallStats, LATENCY_MS_CAP},
     store::Store,
@@ -38,12 +36,9 @@ pub struct Metric {
 }
 
 /// The behavior table of the declared metrics (HC§6.1): one row for each name of `declared(Contribution::Metric)`.
-pub const METRICS: &[Metric] = &[
-    Metric { name: "kept_out", run: kept_out },
-    Metric { name: "spend_avoided", run: spend_avoided },
-    Metric { name: "units", run: units },
-    Metric { name: "guard_events", run: guard_events },
-];
+/// The metrics `units` and `guard_events` are of the plugin `zygo-work` (PH-24): it counts them over
+/// `Store::metric_rows`.
+pub const METRICS: &[Metric] = &[Metric { name: "kept_out", run: kept_out }, Metric { name: "spend_avoided", run: spend_avoided }];
 
 /// `results` `kept_out`: the net tokens kept out of context (O§6.2), as `Store::report` gives them for `f`.
 fn kept_out(tx: &Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<MetricValue> {
@@ -55,37 +50,6 @@ fn kept_out(tx: &Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, &str, u64) ->
 fn spend_avoided(tx: &Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<MetricValue> {
     let v = savings_in(tx, f, rates)?;
     Ok(MetricValue::Usd { usd: v.spend_usd, unpriced: v.unpriced })
-}
-
-/// `work_units` `units`: the count of distinct `(session, unit)` with `began_at >= since`. No table gives 0.
-fn units(tx: &Transaction<'_>, f: &Filter, _: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<MetricValue> {
-    if !has_table(tx, "work_units")? {
-        return Ok(MetricValue::Count(0));
-    }
-    let n = tx.query_row(
-        "SELECT count(*) FROM (SELECT DISTINCT session, unit FROM work_units WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR began_at >= ?2))",
-        rusqlite::params![f.session, f.since],
-        |r| u64_at(r, 0),
-    )?;
-    Ok(MetricValue::Count(n))
-}
-
-/// `work_units` `guard_events`: the total of all counts of `guard_events`, with the rows and the parse of
-/// `summary_in` (a blob that is not valid JSON is an error). No table gives 0.
-fn guard_events(tx: &Transaction<'_>, f: &Filter, _: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<MetricValue> {
-    if !has_table(tx, "work_units")? {
-        return Ok(MetricValue::Count(0));
-    }
-    let mut q = tx.prepare("SELECT guard_events FROM work_units WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR began_at >= ?2)")?;
-    let blobs = q.query_map(rusqlite::params![f.session, f.since], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut total = 0u64;
-    for b in blobs {
-        let m: BTreeMap<String, BTreeMap<String, u64>> = serde_json::from_str(&b)?;
-        for n in m.values().flat_map(|levels| levels.values()) {
-            total = total.saturating_add(*n);
-        }
-    }
-    Ok(MetricValue::Count(total))
 }
 
 /// The value of one declared metric of `module`.

@@ -4,7 +4,7 @@
 mod session_kinds;
 
 use session_kinds::{make, set_env};
-use zygo_core::module::{declared, order, Contribution, PLUGIN_TOOLS};
+use zygo_core::module::{declared, gate_of, order, Contribution, PLUGIN_TOOLS};
 use zygo_core::registry::{table_faults, Words};
 use zygo_core::Agent;
 use zygo_mcp::tool::ToolDef;
@@ -19,10 +19,11 @@ fn rows() -> Vec<&'static str> {
     TOOLS.iter().flat_map(|g| g.names.iter().copied()).collect()
 }
 
-/// The names of the rows of `TOOLS` that are module tools: not the core shims of the plugin tools of
-/// `PLUGIN_TOOLS` (PH-21: the mail tools; PH-23: `workspace_down`), which no module declares.
+/// The names of the rows of `TOOLS` that are declared tools: not the core shims of the plugin tools of
+/// `PLUGIN_TOOLS` that no module declares (PH-21: the mail tools; PH-23: `workspace_down`). The tools of `zygo-work`
+/// keep their declarations in `PLUGIN_DECLS` (PH-24).
 fn module_rows() -> Vec<&'static str> {
-    rows().into_iter().filter(|n| !PLUGIN_TOOLS.iter().any(|(t, _)| t == n)).collect()
+    rows().into_iter().filter(|n| gate_of(Contribution::Tool, n).is_some() || !PLUGIN_TOOLS.iter().any(|(t, _)| t == n)).collect()
 }
 
 fn names(defs: &[ToolDef]) -> Vec<String> {

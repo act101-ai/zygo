@@ -43,6 +43,9 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         verb("compact"),
         verb("redaction"),
         verb("guards"),
+        // The toggle verb of the plugin `zygo-work` (PH-24): it writes the `[features]` key `work_units` (user config)
+        // or the session override, which are core state (D21), as `compact-tool` does.
+        verb("units"),
         verb("work"),
         verb("plugins"),
         verb("marketplace"),

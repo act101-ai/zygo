@@ -1,11 +1,13 @@
 //! PH-24: the hooks `work` and `role-guard` and the guards of `zygo-work` are of the plugin `zygo-work` of the default
 //! set. [`save`] writes the session's `plugins.json` with its build (`scripts/build-plugins.sh`, in
 //! `$ZYGO_PLUGINS_DIR` or `target/plugins`), as a launch writes it; the digest is a hash of the component bytes. A test
-//! binary uses it with `mod common { pub mod work_plugin; }`.
+//! binary uses it with `mod common { pub mod work_plugin; }`. The first call of a process loads the set one time, so
+//! the precompiled file is in the user's cache before a test calls the plugin, as after a launch (PH§6.2).
 #![allow(dead_code)]
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use zygo_core::plugin_set::{ActivePlugin, ActiveSet};
 use zygo_core::session_dir::SessionDir;
@@ -31,4 +33,9 @@ pub fn save(sd: &SessionDir) {
         config: String::new(),
     };
     ActiveSet { set_id: "default-set".into(), plugins: vec![plugin], toggles: vec!["work_units".into()] }.save(sd).unwrap();
+    static WARM: OnceLock<()> = OnceLock::new();
+    WARM.get_or_init(|| {
+        let git: zygo_plugin_host::GitBuilder = Arc::new(|_: &Path| std::process::Command::new(""));
+        drop(zygo_plugin_host::session::Session::open(sd, &zygo_core::paths::Paths::from_env(), git));
+    });
 }

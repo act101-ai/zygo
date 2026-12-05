@@ -7,7 +7,7 @@ pub mod workspace_down;
 
 use std::cell::OnceCell;
 
-use zygo_core::module::{gate_of, order, owner, tools, Contribution, HostCtx, Module, Toggles};
+use zygo_core::module::{gate_of, order, owner, tools, Contribution, HostCtx, Toggles};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_view::SessionView;
@@ -31,12 +31,10 @@ pub fn build_with(
     build_from(ctx, TOOLS, results, work)
 }
 
-/// The tool `name` of a plugin has a core shim (a row of `TOOLS` that no module owns; the mail tools, PH-21): it
-/// comes from that row only, and the generic plugin path does not list it. The tools `work_begin` and `plan_status` of
-/// the plugin `zygo-work` (PH-24) come from their rows too.
+/// The tool `name` of a plugin has a core shim (a row of `TOOLS` that no module owns; the mail tools, PH-21, and the
+/// tools of `zygo-work`, PH-24): it comes from that row only, and the generic plugin path does not list it.
 pub(crate) fn shimmed(name: &str) -> bool {
-    (owner(Contribution::Tool, name).is_none() || [tools::WORK_BEGIN, tools::PLAN_STATUS].contains(&name))
-        && TOOLS.iter().any(|row| row.names.contains(&name))
+    owner(Contribution::Tool, name).is_none() && TOOLS.iter().any(|row| row.names.contains(&name))
 }
 
 /// [`build_with`] and the tools of `plugins` (PH§6.3 row "MCP tool"). A plugin tool whose name is in `order::TOOLS`
@@ -79,8 +77,8 @@ pub fn with_host<R>(ctx: &McpCtx, f: impl FnOnce(&HostCtx<'_>) -> R) -> R {
 }
 
 /// The body of FM§6.4 over `table` (D50 a, c to e; D64 a). A closure row (its owner module is `results`, or it is the
-/// row of `work_begin` and `work_verdict`) calls its closure when the toggle of the module in `ctx.features` is on; the
-/// `Need` values are not applied. Each other row lists a name that `gate_of` and `listed` accept, calls `make` only
+/// row of `work_begin` and `work_verdict`) calls its closure when the toggle of the module in `ctx.features` is on (the
+/// `[features]` key `work_units` for the row of the moved module, PH-24); the `Need` values are not applied. Each other row lists a name that `gate_of` and `listed` accept, calls `make` only
 /// when it has a listed name, refuses a tool of `make` whose name is not of the row, and keeps the listed tools. The
 /// tools come in `order::TOOLS` order; a name that is not in the list comes after, in the order the rows gave it. Two
 /// tools of one name are refused.
@@ -99,24 +97,25 @@ pub fn build_from(
             let first = row.names.first().copied().unwrap_or_default();
             let module = owner(Contribution::Tool, first);
             match module.map(|m| m.as_str()) {
-                Some("results") => {
-                    if let (Some(m), Some(f)) = (module, results.take()) {
-                        if toggle_on(ctx, m) {
+                _ if row.names.contains(&tools::WORK_BEGIN) => {
+                    if let Some(f) = work.take() {
+                        if toggle_on(ctx, first) {
                             v.extend(f(ctx));
                         }
                     }
                 }
-                Some("work_units") if row.names.contains(&tools::WORK_BEGIN) => {
-                    if let (Some(m), Some(f)) = (module, work.take()) {
-                        if toggle_on(ctx, m) {
+                Some("results") => {
+                    if let Some(f) = results.take() {
+                        if toggle_on(ctx, first) {
                             v.extend(f(ctx));
                         }
                     }
                 }
                 // A row of the tools of a plugin of the default set with a core shim (`PLUGIN_TOOLS`; the mail tools,
                 // PH-21): no module declares them, so the registry gate does not apply; `make` checks the gate of the
-                // moved module (the toggle, the session view and the member marker) and gives the plugin's tools.
-                None if row.names.iter().all(|n| zygo_core::module::tool_row_module(n).is_some()) => {
+                // moved module (the toggle, the session view and the member marker) and gives the plugin's tools. A row
+                // whose names keep a declaration (`plan_status`, PH-24, of `PLUGIN_DECLS`) takes the gated arm below.
+                None if row.names.iter().all(|n| zygo_core::module::tool_row_module(n).is_some() && gate_of(Contribution::Tool, n).is_none()) => {
                     for t in (row.make)(ctx) {
                         let name = t.def().name;
                         anyhow::ensure!(
@@ -156,10 +155,11 @@ pub fn build_from(
     Ok(v)
 }
 
-/// The toggle of the closure row of `module`: the value of its key in `ctx.features` (FM-D18, D50 a). The id of a
+/// The toggle of the closure row of the tool `name`: the value in `ctx.features` of the key of its module (FM-D18, D50
+/// a), the module of `tool_row_module` (`results`, or the moved `work_units` of `PLUGIN_TOOLS`, PH-24). The id of a
 /// module with a toggle key is the key (HC-D7); a module with no key is on.
-fn toggle_on(ctx: &McpCtx, module: Module) -> bool {
-    ctx.features.toggle(module.as_str()).unwrap_or(true)
+fn toggle_on(ctx: &McpCtx, name: &str) -> bool {
+    zygo_core::module::tool_row_module(name).is_none_or(|key| ctx.features.toggle(key).unwrap_or(true))
 }
 
 /// One row of the tool behavior table (FM§5, FM§6.2): the tools of one feature that share state.

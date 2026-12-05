@@ -429,6 +429,7 @@ fn no_view_refuses_with_todays_text() {
     // A session directory in an execute run with no `view.json`.
     let bare = SessionDir::new(fx.t.path().join("bare"));
     bare.create().unwrap();
+    common::work_plugin::save(&bare);
     lead_edit::start_run(&bare.root, "execute-work").unwrap();
     assert_eq!(out_in(Some(&bare), &small), t0());
     assert_eq!(out_in(Some(&bare), &outside), t0());

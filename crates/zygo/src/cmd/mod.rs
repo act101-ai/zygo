@@ -166,13 +166,19 @@ pub(crate) const WORKSPACE_PLUGIN: &str = "zygo-workspace";
 /// The line when the plugin `zygo-workspace` of the default set is not loaded (PH-23).
 pub(crate) const NO_WORKSPACE_PLUGIN: &str = "the plugin zygo-workspace is not loaded; zygo plugins shows the plugins of the default set";
 
-/// The reply of a verb of the plugin `zygo-workspace`.
+/// The reply of a verb of a plugin of the default set (`zygo-workspace`, `zygo-work`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PluginVerbOut {
     pub stdout: String,
     pub stderr: String,
     pub code: i32,
 }
+
+/// The plugin of the default set that gives the verbs `plan` and `lead-edit` (PH-24).
+pub(crate) const WORK_PLUGIN: &str = "zygo-work";
+
+/// The line when the plugin `zygo-work` of the default set is not loaded (PH-24).
+pub(crate) const NO_WORK_PLUGIN: &str = "the plugin zygo-work is not loaded; zygo plugins shows the plugins of the default set";
 
 /// The verb `name` of the plugin `zygo-workspace` (PH-23; the protocol of `plugins/zygo-workspace/src/verb.rs`): the
 /// form (`cli` or `slash`) and `save` or `-` before `args`. The plugins are the session's (`ctx.session_dir`), else
@@ -190,6 +196,22 @@ pub(crate) fn workspace_verb_with(
     args: &[String],
     base: zygo_plugin_host::session::SessionOpts,
 ) -> Result<PluginVerbOut, String> {
+    plugin_verb_with(ctx, WORKSPACE_PLUGIN, NO_WORKSPACE_PLUGIN, name, args, base, true)
+}
+
+/// The verb `name` of the plugin `plugin` of the default set, by the protocol of [`workspace_verb`]; `missing` is the
+/// line when the plugin is not loaded. With `fallback` false, a call in a session uses the plugins of the session only:
+/// the plugins of the user config run in a scratch folder, and a verb that writes the session folder must not write
+/// there. The caller holds no lock of stdin: a CLI call gives zygo's stdin to the plugin.
+pub(crate) fn plugin_verb_with(
+    ctx: &VerbCtx,
+    plugin: &str,
+    missing: &str,
+    name: &str,
+    args: &[String],
+    base: zygo_plugin_host::session::SessionOpts,
+    fallback: bool,
+) -> Result<PluginVerbOut, String> {
     use zygo_plugin_host::{Call, Form, Outcome, Point, Reply};
     let mut full = vec![if ctx.slash { "slash" } else { "cli" }.to_string(), if ctx.save { "save" } else { "-" }.to_string()];
     full.extend(args.iter().cloned());
@@ -200,35 +222,48 @@ pub(crate) fn workspace_verb_with(
     };
     let opts = zygo_plugin_host::session::SessionOpts { cli: !ctx.slash, ..base };
     let mut tries = vec![ctx.session_dir.as_ref()];
-    if ctx.session_dir.is_some() {
+    if ctx.session_dir.is_some() && fallback {
         tries.push(None);
     }
     for sd in tries {
         let Some(plugins) = plugin_verbs::open_with(&ctx.paths, sd, &|| plugin_verbs::local_merged(&ctx.paths), opts.clone()) else { continue };
         let (mut session, _scratch) = plugins.into_parts();
-        let Some(c) = session.contributions(Point::Verb, &|_| true).into_iter().find(|c| c.plugin == WORKSPACE_PLUGIN && c.name == name) else {
+        let Some(c) = session.contributions(Point::Verb, &|_| true).into_iter().find(|c| c.plugin == plugin && c.name == name) else {
             continue;
         };
         return match session.call_as(&c, Call::Verb { args: full, tty: !ctx.slash && std::io::IsTerminal::is_terminal(&std::io::stdout()) }, form) {
             Outcome::Contributed(Reply::Verb(o)) => Ok(PluginVerbOut { stdout: o.stdout, stderr: o.stderr, code: o.code }),
-            Outcome::Contributed(_) => Err(format!("zygo {name}: plugin {WORKSPACE_PLUGIN}: not a verb reply")),
-            Outcome::Absent(kind) => Err(format!("zygo {name}: plugin {WORKSPACE_PLUGIN}: verb fault ({}); no result", kind.as_str())),
+            Outcome::Contributed(_) => Err(format!("zygo {name}: plugin {plugin}: not a verb reply")),
+            Outcome::Absent(kind) => Err(format!("zygo {name}: plugin {plugin}: verb fault ({}); no result", kind.as_str())),
         };
     }
-    Err(format!("zygo {name}: {NO_WORKSPACE_PLUGIN}"))
+    Err(format!("zygo {name}: {missing}"))
 }
 
 /// [`workspace_verb`] for a verb that gives a text: code 0 is the text, code 2 a [`UsageError`], code 3 an
 /// [`EscapedLines`] of the stderr lines, any other code an error with the plugin's stderr; a plugin that is not loaded
 /// or faults is an error with its line.
 pub(crate) fn workspace_text(ctx: &VerbCtx, name: &str, args: &[String]) -> anyhow::Result<String> {
-    match workspace_verb(ctx, name, args) {
+    verb_text(workspace_verb(ctx, name, args))
+}
+
+/// The text of a plugin verb reply by the codes of [`workspace_text`].
+pub(crate) fn verb_text(r: Result<PluginVerbOut, String>) -> anyhow::Result<String> {
+    match r {
         Ok(o) if o.code == 0 => Ok(o.stdout),
         Ok(o) if o.code == 2 => Err(UsageError(o.stderr).into()),
         Ok(o) if o.code == 3 => Err(EscapedLines::new(o.stderr.lines()).into()),
         Ok(o) => Err(anyhow::anyhow!(o.stderr)),
         Err(line) => Err(anyhow::anyhow!(line)),
     }
+}
+
+/// The verb `name` of the plugin `zygo-work` (PH-24) with the facts `facts` of the core's verb seam
+/// (`SessionOpts::work_facts`, read by the plugin through `work-units.facts`), by the codes of [`workspace_text`]. In a
+/// session only the session's plugins run it: its verbs write the session folder (the plan report, the lead edit base).
+pub(crate) fn work_text(ctx: &VerbCtx, name: &str, args: &[String], facts: serde_json::Value) -> anyhow::Result<String> {
+    let base = zygo_plugin_host::session::SessionOpts { work_facts: Some(facts.to_string()), ..Default::default() };
+    verb_text(plugin_verb_with(ctx, WORK_PLUGIN, NO_WORK_PLUGIN, name, args, base, false))
 }
 
 /// The `VerbCtx` of a CLI form.

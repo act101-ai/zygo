@@ -20,8 +20,9 @@ pub const MAX_FILE: u64 = 1 << 20;
 /// The most folders of `docs/work` that rule 3 of SL-D10 reads (SL§6.6 "Bounds").
 pub const MAX_PROGRAMS: usize = 64;
 
-/// The derived values of one work graph (SL§6.6 "What is derived", SL-G4).
-#[derive(Clone, PartialEq, Debug, Default)]
+/// The derived values of one work graph (SL§6.6 "What is derived", SL-G4). Serialized, it is a fact of the plugin
+/// `zygo-work` (the verb `plan` and the line 2 segments, PH-24).
+#[derive(Clone, PartialEq, Debug, Default, serde::Serialize)]
 pub struct Plan {
     /// The program: the name of the folder in `docs/work`.
     pub program: String,

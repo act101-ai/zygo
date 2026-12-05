@@ -82,6 +82,13 @@ fn work_plugin(sd: &SessionDir) {
         config: String::new(),
     };
     zygo_core::plugin_set::ActiveSet { set_id: "default-set".into(), plugins: vec![plugin], toggles: vec!["work_units".into()] }.save(sd).unwrap();
+    // The first call of the process loads the set one time, so the precompiled file is in the user's cache before a
+    // test calls the plugin, as after a launch (PH§6.2).
+    static WARM: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    WARM.get_or_init(|| {
+        let git: zygo_plugin_host::GitBuilder = std::sync::Arc::new(|_: &Path| std::process::Command::new(""));
+        drop(zygo_plugin_host::session::Session::open(sd, &zygo_core::paths::Paths::from_env(), git));
+    });
 }
 
 #[test]

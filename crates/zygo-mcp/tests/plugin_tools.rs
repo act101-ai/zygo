@@ -214,7 +214,9 @@ fn a_plugin_tool_is_listed_with_its_schema_in_its_place() {
         names(&build(&r, &ctx(&r, off)))
     };
     assert!(!core.iter().any(|n| n == "result_tree" || n == "echo"), "{core:?}");
-    assert!(core.iter().any(|n| n == "work_begin"), "the core lists a tool after result_tree: {core:?}");
+    // PH-24: `work_begin` is a tool of the plugin `zygo-work`, which this rig does not hold; `work_verdict` stays a core
+    // tool (D55).
+    assert!(core.iter().any(|n| n == "work_verdict"), "the core lists a tool after result_tree: {core:?}");
 
     let r = rig(Some(&[Spec { name: "p", tools: &["echo", "result_tree"], toggle: None }]));
     let t = build(&r, &ctx(&r, off));

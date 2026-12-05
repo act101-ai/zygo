@@ -33,8 +33,8 @@ const OLD_SECS: u64 = 1_800;
 /// The largest report file that is read, in bytes (SL§6.7 "Read").
 const FILE_MAX: u64 = 4096;
 
-/// One stored report (SL-D13).
-#[derive(Clone, PartialEq, Debug)]
+/// One stored report (SL-D13). Serialized, it is a fact of the plugin `zygo-work` (PH-24).
+#[derive(Clone, PartialEq, Debug, Serialize)]
 pub struct Report {
     /// The time of the store, in seconds since the Unix epoch.
     pub at: u64,

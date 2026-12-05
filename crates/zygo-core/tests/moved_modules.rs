@@ -94,7 +94,7 @@ fn the_shaping_manifest_declares_the_filters_with_the_results_toggle() {
 
 #[test]
 fn plugin_toggles_keep_their_keys() {
-    assert_eq!(PLUGIN_TOGGLES.map(|k| k.key), ["compact_tool", "mail", "workspace_tool"]);
+    assert_eq!(PLUGIN_TOGGLES.map(|k| k.key), ["compact_tool", "mail", "workspace_tool", "work_units"]);
     let keys: Vec<&str> = toggle_keys().iter().map(|k| k.key).collect();
     let mut seen = std::collections::BTreeSet::new();
     for k in &keys {
@@ -108,7 +108,7 @@ fn plugin_toggles_keep_their_keys() {
         })
         .collect();
     assert_eq!(keys[..modules.len()], modules[..], "the module keys come first, in Module::ALL order");
-    assert_eq!(keys[modules.len()..], ["compact_tool", "mail", "workspace_tool"]);
+    assert_eq!(keys[modules.len()..], ["compact_tool", "mail", "workspace_tool", "work_units"]);
     let k = toggle_key("compact_tool").expect("compact_tool is a [features] key");
     assert!(k.default && k.profile && !k.session, "{k:?}");
     // PH-21: the key of the module `mail` keeps its default and its sources (D21).
@@ -117,6 +117,9 @@ fn plugin_toggles_keep_their_keys() {
     // PH-23: the key of the module `workspace_tool` keeps its default (off) and its sources (D21).
     let k = toggle_key("workspace_tool").expect("workspace_tool is a [features] key");
     assert!(!k.default && !k.profile && !k.session && k.view == ViewUse::No, "{k:?}");
+    // PH-24: the key of the module `work_units` keeps its default (on) and its sources (D21).
+    let k = toggle_key("work_units").expect("work_units is a [features] key");
+    assert!(k.default && k.profile && k.session && k.view == ViewUse::Replaces, "{k:?}");
     assert_eq!(toggle_key("nope"), None);
 }
 
@@ -124,8 +127,21 @@ fn plugin_toggles_keep_their_keys() {
 fn a_moved_tool_keeps_the_module_id_of_its_rows() {
     assert_eq!(
         PLUGIN_TOOLS,
-        [("compact", "compact_tool"), ("mail_send", "mail"), ("mail_read", "mail"), ("mail_list", "mail"), ("workspace_down", "workspace_tool")]
+        [
+            ("compact", "compact_tool"),
+            ("work_begin", "work_units"),
+            ("work_verdict", "work_units"),
+            ("plan_status", "plan"),
+            ("mail_send", "mail"),
+            ("mail_read", "mail"),
+            ("mail_list", "mail"),
+            ("workspace_down", "workspace_tool")
+        ]
     );
+    // PH-24: the tools of the former modules `work_units` and `plan` keep the module ids of their rows (HC§6.9).
+    assert_eq!(tool_row_module("work_begin"), Some("work_units"));
+    assert_eq!(tool_row_module("work_verdict"), Some("work_units"));
+    assert_eq!(tool_row_module("plan_status"), Some("plan"));
     assert_eq!(tool_row_module("workspace_down"), Some("workspace_tool"));
     assert_eq!(tool_row_module("compact"), Some("compact_tool"));
     for t in ["mail_send", "mail_read", "mail_list"] {
@@ -139,7 +155,10 @@ fn a_moved_tool_keeps_the_module_id_of_its_rows() {
 /// their order, each with its pinned flag and its color slots with their defaults; the frame keeps the same table.
 #[test]
 fn the_hud_manifest_declares_the_segments_the_frame_keeps() {
-    assert_eq!(PLUGIN_SEGMENTS.map(|(plugin, from, _)| (plugin, from)), [("zygo-mail", "statusline"), ("zygo-hud", "statusline")]);
+    assert_eq!(
+        PLUGIN_SEGMENTS.map(|(plugin, from, _)| (plugin, from)),
+        [("zygo-mail", "statusline"), ("zygo-hud", "statusline"), ("zygo-work", "statusline")]
+    );
     let (_, _, decls) = PLUGIN_SEGMENTS[1];
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/zygo-hud/zygo/plugin.toml");
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -275,4 +294,71 @@ fn the_workspace_manifest_declares_its_contributions_and_the_d45_rights() {
         assert!(owner(kind, name).is_none(), "{name}: no module declares it");
         assert_eq!(plugin_owner(kind, name), Some("zygo-workspace"), "{name} is of PLUGIN_DECLS");
     }
+}
+
+/// PH-24, PH§6.1 row `zygo-work`, D21, D45, D56: the manifest of `zygo-work` gives the contributions of the former
+/// modules `work_units`, `plan` and `lead_edit` (the tools `work_begin` and `plan_status`; `work_verdict` stays in the
+/// core, D55), is gated by the key `work_units`, holds the rights of D45, and lists the contributions of `plan` and
+/// `lead_edit` (but the tool `plan_status`) as `ungated` (D56). The line 2 segments are the table the frame keeps
+/// (`PLUGIN_SEGMENTS`). No module of `Module::ALL` declares a contribution of the former modules: the declarations are
+/// of `PLUGIN_DECLS`; the verb `units` stays a core verb of `base`.
+#[test]
+fn the_work_manifest_declares_its_contributions_and_the_d45_rights() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/zygo-work/zygo/plugin.toml");
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let m: toml::Table = text.parse().unwrap_or_else(|e| panic!("{path}: {e}"));
+    let strings = |v: &toml::Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect() };
+    assert_eq!(m["name"].as_str(), Some("zygo-work"));
+    assert_eq!(m["toggle"].as_str(), Some("work_units"));
+    assert_eq!((m["git"].as_bool(), m["probe"].as_bool(), m["work_units"].as_bool()), (Some(true), Some(true), Some(true)));
+    assert!(m.get("exec").is_none() && m.get("fs").is_none(), "no exec and no fs root of its own");
+    let c = m["contributes"].as_table().unwrap();
+    assert_eq!(strings(&c["tools"]), ["work_begin", "plan_status"]);
+    assert_eq!(strings(&c["hooks"]), ["work", "role-guard"]);
+    assert_eq!(strings(&c["verbs"]), ["plan", "lead-edit"]);
+    assert_eq!(strings(&c["guards"]), ["scope", "trailers", "claims", "repeat", "dispositions", "lead"]);
+    assert_eq!(strings(&c["sentences"]), ["trailer"]);
+    assert_eq!(strings(&c["metrics"]), ["units", "guard_events"]);
+    assert_eq!(strings(&c["config"]), ["limits-lead-edit"]);
+    let (plugin, _, decls) = PLUGIN_SEGMENTS[2];
+    assert_eq!(plugin, "zygo-work");
+    let names: Vec<&str> = decls.iter().map(|d| d.name).collect();
+    assert_eq!(strings(&c["segments"]), names);
+    let tables = m["segment"].as_table().unwrap();
+    assert_eq!(tables.len(), decls.len());
+    for d in decls {
+        assert_eq!(d.line, Line::Two, "{}", d.name);
+        let t = tables[d.name].as_table().unwrap_or_else(|| panic!("no [segment.{}]", d.name));
+        assert_eq!(t.get("pinned").and_then(toml::Value::as_bool).unwrap_or(false), d.pinned, "pinned of {}", d.name);
+        let got: Vec<(&str, &str)> = t["slots"].as_table().unwrap().iter().map(|(k, v)| (k.as_str(), v.as_str().unwrap())).collect();
+        let want: Vec<(&str, &str)> = d.slots.iter().map(|s| (s.name, s.default)).collect();
+        assert_eq!(got, want, "slots of {}", d.name);
+        assert_eq!(segment_plugin(d.name), Some("zygo-work"));
+        assert!(owner(Contribution::Segment, d.name).is_none(), "{}", d.name);
+    }
+    let mut ungated =
+        vec!["hook.role-guard".to_string(), "verb.plan".into(), "verb.lead-edit".into(), "guard.lead".into(), "config.limits-lead-edit".into()];
+    ungated.extend(names.iter().map(|n| format!("segment.{n}")));
+    ungated.sort();
+    let mut got = strings(&m["ungated"]);
+    got.sort();
+    assert_eq!(got, ungated);
+    for (kind, name, from) in [
+        (Contribution::Tool, "work_begin", "work_units"),
+        (Contribution::Tool, "work_verdict", "work_units"),
+        (Contribution::Hook, "work", "work_units"),
+        (Contribution::Guard, "scope", "work_units"),
+        (Contribution::Sentence, "trailer", "work_units"),
+        (Contribution::Metric, "units", "work_units"),
+        (Contribution::Tool, "plan_status", "plan"),
+        (Contribution::Verb, "plan", "plan"),
+        (Contribution::Hook, "role-guard", "lead_edit"),
+        (Contribution::Verb, "lead-edit", "lead_edit"),
+        (Contribution::Guard, "lead", "lead_edit"),
+        (Contribution::ConfigCheck, "limits-lead-edit", "lead_edit"),
+    ] {
+        assert!(owner(kind, name).is_none(), "{name}: no module declares it");
+        assert_eq!(plugin_owner(kind, name), Some(from), "{name} is of PLUGIN_DECLS");
+    }
+    assert_eq!(owner(Contribution::Verb, "units").map(|m| m.as_str()), Some("base"), "the verb units stays a core verb");
 }

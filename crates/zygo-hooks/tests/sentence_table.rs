@@ -40,14 +40,20 @@ fn rows() -> Vec<&'static str> {
     SENTENCES.iter().map(|s| s.name).collect()
 }
 
+/// The declared sentences of the modules: the sentences of the table. `trailer` is a declaration of `PLUGIN_DECLS`,
+/// a sentence of the plugin `zygo-work` (PH-24), with no row.
+fn module_sentences() -> Vec<&'static str> {
+    declared(Contribution::Sentence).into_iter().filter(|n| zygo_core::module::owner(Contribution::Sentence, n).is_some()).collect()
+}
+
 #[test]
 fn sentences_rows_match_the_declared_sentences() {
-    assert_eq!(table_faults(&WORDS, &declared(Contribution::Sentence), &rows()), Vec::<String>::new());
+    assert_eq!(table_faults(&WORDS, &module_sentences(), &rows()), Vec::<String>::new());
 }
 
 #[test]
 fn sentences_planted_declared_sentence_with_no_row_is_a_fault() {
-    let mut decl = declared(Contribution::Sentence);
+    let mut decl = module_sentences();
     decl.push("planted");
     assert_eq!(table_faults(&WORDS, &decl, &rows()), ["sentence planted: no row in the SENTENCES table"]);
 }
@@ -55,13 +61,16 @@ fn sentences_planted_declared_sentence_with_no_row_is_a_fault() {
 #[test]
 fn sentences_order_is_the_five_names() {
     assert_eq!(order::SENTENCES, ["redact", "attribution", "store", "nav", "trailer"]);
-    assert_eq!(rows(), order::SENTENCES);
+    assert_eq!(rows(), order::SENTENCES[..4], "PH-24: `trailer` is of the plugin zygo-work");
 }
 
 #[test]
 fn sentences_text_is_the_act_lite_wording_and_only_nav_sets_text_for() {
     let texts: Vec<&str> = SENTENCES.iter().map(|s| s.text).collect();
-    assert_eq!(texts, [redact!(), attribution!(), store!(), nav!(), trailer!()]);
+    assert_eq!(texts, [redact!(), attribution!(), store!(), nav!()]);
+    // PH-24: the plugin `zygo-work` holds the words of `trailer`.
+    let plugin = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/zygo-work/src/sentence.rs")).unwrap();
+    assert!(plugin.contains(trailer!()), "the words of trailer are not in the plugin");
     let with: Vec<&str> = SENTENCES.iter().filter(|s| s.text_for.is_some()).map(|s| s.name).collect();
     assert_eq!(with, ["nav"]);
 }

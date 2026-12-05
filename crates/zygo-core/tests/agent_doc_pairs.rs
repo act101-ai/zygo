@@ -121,7 +121,7 @@ const ITEM: &str = "pub struct Agent(Kind);";
 const MODULE_BLOCKS: [Pinned; 8] = [
     // Pair 1: a variant path.
     Pinned { info: "compile_fail,E0599", body: &["use zygo_core::module::Module;", "", "let _ = Module::Mail;"] },
-    Pinned { info: "", body: &["use zygo_core::module::Module;", "", "let _ = Module::ALL[5];"] },
+    Pinned { info: "", body: &["use zygo_core::module::Module;", "", "let _ = Module::ALL[2];"] },
     // Pair 2: a read of the field.
     Pinned {
         info: "compile_fail,E0616",
@@ -514,7 +514,7 @@ fn module_a_changed_mark_is_found() {
 fn module_a_removed_twin_is_found() {
     let source = module_source();
     let lines: Vec<&str> = source.lines().collect();
-    let twin_line = lines.iter().position(|l| *l == "/// let _ = Module::ALL[5];").expect("the twin of pair 1");
+    let twin_line = lines.iter().position(|l| *l == "/// let _ = Module::ALL[2];").expect("the twin of pair 1");
     let open = (0..twin_line).rev().find(|&i| lines[i].starts_with("/// ```")).unwrap();
     let close = (twin_line..lines.len()).find(|&i| lines[i] == "/// ```").unwrap();
     let removed: Vec<&str> = lines[..open].iter().chain(&lines[close + 1..]).copied().collect();

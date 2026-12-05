@@ -229,11 +229,11 @@ fn hostgate_toggles_unreached_source_is_not_read() {
         assert!(!t.on(m("results")));
         assert_eq!(s.reads(), [0, 0, 1], "the override decides: the view and the config are not read");
         assert!(!t.on(m("results")));
-        assert!(t.on(m("work_units")));
+        assert_eq!(t.key_on("work_units"), Some(true));
         assert_eq!(s.reads(), [0, 1, 1], "each source is read at most one time");
         assert_eq!(t.key_on("workspace_tool"), Some(true));
         assert_eq!(t.key_on("workspace_tool"), Some(true));
-        assert!(t.on(m("work_units")));
+        assert_eq!(t.key_on("work_units"), Some(true));
         assert_eq!(s.reads(), [1, 1, 1], "each source is read at most one time");
     });
 }
@@ -505,11 +505,11 @@ fn hostgate_listed_names_keeps_declared_order() {
     });
     let units_off = Src { config: ALL_ON.to_vec(), view: Some(SessionView { work_units: false, ..member_view(false) }), ..Default::default() };
     units_off.ctx(cc, true, |c| {
-        // Each tool of `work_units` leaves the list, and each tool whose gate has `also: ["work_units"]`
-        // (`plan_status` of the module `plan`, FM-D2).
+        // Each tool whose gate has `also: ["work_units"]` leaves the list: the tools of the moved `work_units`
+        // (PH-24) and `plan_status` of the moved `plan` (FM-D2).
         let want: Vec<&str> = declared(Contribution::Tool)
             .into_iter()
-            .filter(|n| gate_of(Contribution::Tool, n).is_some_and(|(o, g)| o != m("work_units") && !g.also.contains(&"work_units")))
+            .filter(|n| gate_of(Contribution::Tool, n).is_some_and(|(_, g)| !g.also.contains(&"work_units")))
             .collect();
         assert_eq!(c.listed_names(Contribution::Tool), want);
         let want: Vec<&str> = declared(Contribution::Hook).into_iter().filter(|n| *n != "work").collect();

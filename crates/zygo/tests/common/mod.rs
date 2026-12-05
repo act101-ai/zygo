@@ -20,6 +20,15 @@ pub fn default_set_home<'a>(cmd: &'a mut Command, home: &Path) -> &'a mut Comman
     scratch_home(cmd, home)
 }
 
+/// The default set installed in `home` ([`default_set_home`]) and the session `sd` with its `plugins.json`, as a launch
+/// writes it, with the `[features]` keys `toggles` on at the launch (PH-24: the verbs `plan` and `lead-edit` and the
+/// hooks of `zygo-work` run from the session's plugins).
+pub fn default_set_in_session(home: &Path, sd: &zygo_core::session_dir::SessionDir, toggles: &[&str]) {
+    let paths = home_paths(home);
+    zygo_plugins::testing::install_default_set(&paths).unwrap_or_else(|e| panic!("the default set: {e:#}"));
+    zygo_plugins::testing::default_set_active(&paths, toggles).and_then(|set| set.save(sd)).unwrap_or_else(|e| panic!("plugins.json: {e:#}"));
+}
+
 /// The paths that `Paths::from_env` gives a `zygo` run with the environment of [`scratch_home`].
 pub fn home_paths(home: &Path) -> zygo_core::paths::Paths {
     let (cache_dir, data_dir) =

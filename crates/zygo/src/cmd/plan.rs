@@ -1,23 +1,17 @@
-//! `zygo plan` and `/zygo:plan` (status line design SL§6.7, SL-D12): the plan lines of SL§6.9 with no window number
-//! (H-C4), `report <text> [--program <p>] [--round <n>]` (the store of the tool, with its rules and refusal lines) and
-//! `clear`. A verb of the module `plan` (FM§6.1, FM-26); it works with `work_units` off.
+//! `zygo plan` and `/zygo:plan` (status line design SL§6.7, SL-D12): the verb `plan` of the plugin `zygo-work`
+//! (PH-24; `plugins/zygo-work/src/verb.rs`), ungated (D56): the plan lines of SL§6.9 with no window number (H-C4),
+//! `report <text> [--program <p>] [--round <n>]` (the store of the tool, with its rules and refusal lines) and `clear`.
+//! The core's verb seam gives the facts: the session fact, the clock and, for the show form, the plan and the report
+//! (`current`). `current` and `lines` stay here: `zygo status` shows the plan lines in process.
 
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::anyhow;
 use zygo_work::plan::{self, Plan};
 use zygo_work::plan_report::{self, Report};
 use zygo_work::repo;
 
 use super::verbs::{VerbCtx, SLASH_MARGIN};
-use super::UsageError;
-
-/// The usage line (SL§6.7, D68 d).
-const USAGE: &str = "zygo plan: usage: plan [report <text> [--program <p>] [--round <n>]|clear]";
-
-/// The line of `report` and `clear` outside a session (SL§6.7 "Outside a session").
-const OUTSIDE: &str = "zygo plan: not in a zygo session";
 
 /// The git budget of `current::resolve` for `main_root` (SL§6.6 "Where"): `repo::BOUND` (`zygo-work/src/repo.rs:14`)
 /// is private to its crate, so this is the same 2 s, as `status.rs` has it (D68 a).
@@ -25,59 +19,6 @@ const GIT_BUDGET: Duration = Duration::from_secs(2);
 
 /// The most ids an id list shows; the rest is `+<n>` (SL§6.9).
 const IDS_SHOWN: usize = 3;
-
-/// One parsed command.
-#[derive(Debug, PartialEq)]
-enum Action {
-    Show,
-    Report { text: String, program: Option<String>, round: Option<i64> },
-    Clear,
-}
-
-fn usage() -> anyhow::Error {
-    UsageError(USAGE.to_string()).into()
-}
-
-/// A `--round` value: digits with an optional sign. A whole number that does not fit `i64` is clamped, so `store`
-/// gives the refusal line of the tool (SL§6.7 "the same rules and replies"). `None` for any other text.
-fn whole_number(v: &str) -> Option<i64> {
-    let digits = v.strip_prefix(['+', '-']).unwrap_or(v);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    Some(v.parse::<i64>().unwrap_or(if v.starts_with('-') { i64::MIN } else { i64::MAX }))
-}
-
-/// The arguments (D68 d): `report` takes the other words as the text; `--program <p>` and `--round <n>` can be before
-/// or after it, one time each and only with `report`; any other argument that starts with `--` is a usage error, as
-/// is any word after `clear` and any first word other than `report` or `clear`.
-fn parse(args: &[String]) -> anyhow::Result<Action> {
-    let (mut program, mut round, mut words) = (None, None, Vec::new());
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--program" | "--round" => {
-                let v = it.next().filter(|v| !v.starts_with("--")).ok_or_else(usage)?;
-                if a == "--program" {
-                    if program.replace(v.clone()).is_some() {
-                        return Err(usage());
-                    }
-                } else if round.replace(whole_number(v).ok_or_else(usage)?).is_some() {
-                    return Err(usage());
-                }
-            }
-            a if a.starts_with("--") => return Err(usage()),
-            a => words.push(a),
-        }
-    }
-    let flags = program.is_some() || round.is_some();
-    match words.split_first() {
-        None if !flags => Ok(Action::Show),
-        Some((&"report", text)) => Ok(Action::Report { text: text.join(" "), program, round }),
-        Some((&"clear", [])) if !flags => Ok(Action::Clear),
-        _ => Err(usage()),
-    }
-}
 
 /// `ids` with at most `IDS_SHOWN` ids, then `+<n>` for the rest.
 fn id_list(ids: &[String]) -> String {
@@ -144,39 +85,20 @@ fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// The verb (SL§6.7): the parse first (a usage error, exit 2), then the session check of `report` and `clear`
-/// (exit 2), then the store or the removal. A refusal of the store is the tool line exactly, exit 1 (D68 d). The
-/// show form reads the folder of the process, as `status` does.
-pub fn run(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
-    if ctx.save {
-        return Err(usage());
-    }
-    let action = parse(args)?;
-    let now = unix_now();
-    let session = || ctx.session_dir.as_ref().ok_or_else(|| anyhow::Error::from(UsageError(OUTSIDE.to_string())));
-    match action {
-        Action::Show => {
-            let cwd = std::env::current_dir().ok();
-            let (plan, report) = current(ctx, cwd.as_deref(), now);
-            let out = lines(plan.as_ref(), report.as_ref(), now);
-            Ok(if out.is_empty() { "plan: none".to_string() } else { out.join("\n") })
-        }
-        Action::Report { text, program, round } => {
-            let dir = session()?;
-            let secret = zygo_mcp::tools::plan::session_secret(&ctx.paths, dir);
-            plan_report::store(dir, &text, program.as_deref(), round, now, &*secret).map_err(|line| anyhow!(line))?;
-            Ok("noted".to_string())
-        }
-        Action::Clear => {
-            plan_report::clear(session()?)?;
-            Ok("plan report cleared".to_string())
-        }
-    }
-}
-
-/// The handler of the `VERBS` row.
+/// The handler of the `VERBS` row: the verb `plan` of `zygo-work` (`super::work_text`). The plugin parses the
+/// arguments (a usage error, exit 2), checks the session of `report` and `clear` (exit 2), and stores or removes the
+/// report; a refusal of the store is the tool line exactly, exit 1 (D68 d). Only the show form (no argument) reads the
+/// plan and the report here, from the folder of the process, as `status` does.
 pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
-    run(ctx, args)
+    let now = unix_now();
+    let (plan, report) = if args.is_empty() && !ctx.save {
+        let cwd = std::env::current_dir().ok();
+        current(ctx, cwd.as_deref(), now)
+    } else {
+        (None, None)
+    };
+    let facts = serde_json::json!({ "session": ctx.session_dir.is_some(), "now": now, "plan": plan, "report": report });
+    super::work_text(ctx, "plan", args, facts)
 }
 
 #[cfg(test)]
@@ -186,10 +108,6 @@ mod tests {
     use std::process::Command;
     use zygo_core::session_dir::SessionDir;
     use zygo_work::plan_report::Secret;
-
-    fn v(s: &[&str]) -> Vec<String> {
-        s.iter().map(|t| t.to_string()).collect()
-    }
 
     const GRAPH: &str = "# gx\n\n<!-- work-graph -->\n\n## Nodes\n\n| ID | Node | Depends | State | Capability | Refs |\n|----|------|---------|-------|------------|------|\n| G-1 | Open | — | TODO | implementation | — |\n";
 
@@ -247,32 +165,6 @@ mod tests {
         assert_eq!(git_budget(None), GIT_BUDGET);
         assert_eq!(git_budget(Some(Duration::from_millis(1200))), Duration::from_millis(700));
         assert_eq!(git_budget(Some(Duration::from_millis(400))), Duration::ZERO);
-    }
-
-    #[test] // P1, D68 d
-    fn planverb_parse_forms() {
-        let rep = |t: &str, p: Option<&str>, r: Option<i64>| Action::Report { text: t.into(), program: p.map(str::to_string), round: r };
-        assert_eq!(parse(&v(&[])).unwrap(), Action::Show);
-        assert_eq!(parse(&v(&["clear"])).unwrap(), Action::Clear);
-        assert_eq!(parse(&v(&["report"])).unwrap(), rep("", None, None));
-        assert_eq!(parse(&v(&["report", "a", "-x", "b"])).unwrap(), rep("a -x b", None, None));
-        assert_eq!(parse(&v(&["--round", "-3", "report", "a"])).unwrap(), rep("a", None, Some(-3)));
-        assert_eq!(parse(&v(&["report", "a", "--program", "p", "b"])).unwrap(), rep("a b", Some("p"), None));
-        for bad in [
-            &["report", "a", "--frob"][..],
-            &["--program"],
-            &["report", "--program", "--round", "2"],
-            &["report", "--round", "1.5"],
-            &["report", "--round", "1", "--round", "2"],
-            &["clear", "x"],
-            &["--program", "p", "clear"],
-            &["--round", "2"],
-            &["frob"],
-            &["report", "a", "--"],
-        ] {
-            let e = parse(&v(bad)).unwrap_err();
-            assert_eq!(e.downcast_ref::<UsageError>().map(|u| u.0.as_str()), Some(USAGE), "{bad:?}");
-        }
     }
 
     #[test] // SL§6.7 "Outside a session": rule 3 only (no `ZYGO_WORK`, no report)
