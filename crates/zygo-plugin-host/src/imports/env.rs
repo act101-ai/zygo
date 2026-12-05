@@ -6,14 +6,53 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use wasmtime::component::{ComponentType, Lift, Lower};
+use zygo_redact::DeadlinePolicy;
 
 use crate::manifest::{FsRoot, Manifest};
 
 /// The builder of a git command in a folder. The caller passes the hardened builder of the plugin store
 /// (`zygo_plugins::sync::git_command`, PS-C1), so this crate does not depend on `zygo-plugins` (PH-C8).
 pub type GitBuilder = Arc<dyn Fn(&Path) -> Command + Send + Sync>;
+
+/// The wall clock of the `clock` import (D49): `SystemTime::now` in production, a fixed time in tests.
+pub type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
+
+/// The scope of a `core-config.section` read (D47).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ComponentType, Lift, Lower)]
+#[component(enum)]
+#[repr(u8)]
+pub enum ConfigScope {
+    /// Built-in and user layers.
+    #[component(name = "user")]
+    User,
+    /// The merged config of the session.
+    #[component(name = "session")]
+    Session,
+}
+
+/// The loader of the core config sections (`core-config.section`, D47): the section of a dotted name as TOML text,
+/// `None` when it is absent, `Err` when the config does not load.
+pub type CoreConfig = Arc<dyn Fn(&str, ConfigScope) -> Result<Option<String>, String> + Send + Sync>;
+
+/// One program start of `exec.run`, `spawn.run` or `spawn.start` as the test seam of [`HostEnv::exec_seam`] sees it.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecCall {
+    /// The program name as the plugin gave it (`zygo`, `tmux`).
+    pub program: String,
+    pub args: Vec<String>,
+    pub stdin: Vec<u8>,
+    /// True for `spawn.start` (detached; the seam's output is not used).
+    pub detached: bool,
+}
+
+/// The test seam of the program starts (D49): it gets each start that passed the rights checks, in place of the
+/// program, and gives its output.
+#[doc(hidden)]
+pub type ExecFn = Arc<dyn Fn(&ExecCall) -> Result<super::ProcessOutput, String> + Send + Sync>;
 
 /// `session.facts`: the facts of the session that every plugin may read.
 #[derive(Debug, Clone, Default, PartialEq, Eq, ComponentType, Lift, Lower)]
@@ -56,6 +95,25 @@ pub struct HostEnv {
     /// The `data` root of a moved first-party plugin: its name and the path of today (PH§6.6), for example the mail
     /// store. A plugin not in the map has `<data_dir>/plugins/<name>/`.
     pub moved: BTreeMap<String, PathBuf>,
+    /// The wall clock of `clock.wall-ms` (D49).
+    pub clock: Clock,
+    /// The core config sections of `core-config` (D47); `None` gives `err` (no config).
+    pub core_config: Option<CoreConfig>,
+    /// The deadline policy of `secrets.check` (D48); tests replace it.
+    pub secret_policy: DeadlinePolicy,
+    /// True in a `zygo <verb>` process: a verb call there is in CLI mode (D42).
+    pub cli: bool,
+    /// The test seam of the program starts (D49): when set, `exec.run`, `spawn.run` and `spawn.start` call it in place
+    /// of the program, after the rights checks.
+    #[doc(hidden)]
+    pub exec_seam: Option<ExecFn>,
+}
+
+impl HostEnv {
+    /// The system wall clock.
+    pub fn system_clock() -> Clock {
+        Arc::new(SystemTime::now)
+    }
 }
 
 /// What one plugin may reach: its name, its declared rights and roots, and the session's environment.
@@ -64,12 +122,28 @@ pub(crate) struct Grant {
     pub exec: Vec<String>,
     pub git: bool,
     pub fs: Vec<FsRoot>,
+    pub env_names: Vec<String>,
+    pub inherit_env: Vec<String>,
+    pub zygo_verbs: Vec<String>,
+    pub config: Vec<String>,
+    pub probe: bool,
     pub env: Arc<HostEnv>,
 }
 
 impl Grant {
     pub fn new(m: &Manifest, env: Arc<HostEnv>) -> Grant {
-        Grant { name: m.name.clone(), exec: m.exec.clone(), git: m.git, fs: m.fs.clone(), env }
+        Grant {
+            name: m.name.clone(),
+            exec: m.exec.clone(),
+            git: m.git,
+            fs: m.fs.clone(),
+            env_names: m.env.clone(),
+            inherit_env: m.inherit_env.clone(),
+            zygo_verbs: m.zygo_verbs.clone(),
+            config: m.config.clone(),
+            probe: m.probe,
+            env,
+        }
     }
 
     /// The folder of the `data` root.

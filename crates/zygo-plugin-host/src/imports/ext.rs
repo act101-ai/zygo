@@ -1,0 +1,491 @@
+//! The host functions of the interfaces that `zygo:host@1.1.0` adds (D41 to D48): `invocation`, `member`,
+//! `core-config`, `lock`, `secrets` and `probe`. `spawn` and `git-ext` are in `process`.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::{Duration, Instant};
+
+use wasmtime::component::{ComponentType, Lift, Lower};
+use zygo_core::file_lock::{FileLock, Mode, NotLocked, TryLockError};
+use zygo_core::session_dir::SessionDir;
+use zygo_core::session_view::SessionView;
+
+use super::env::{ConfigScope, Grant};
+use super::roots::{self, Access};
+
+/// `member.facts`.
+#[derive(Debug, Clone, PartialEq, Eq, ComponentType, Lift, Lower)]
+#[component(record)]
+pub struct MemberFacts {
+    pub workspace: String,
+    pub pane: String,
+    pub direct: bool,
+    pub mail: bool,
+}
+
+/// `member.get`: the member marker of the session view of the session folder, with the view's `mail` flag; `None`
+/// with no view or no marker (D47).
+pub(crate) fn member(g: &Grant) -> Option<MemberFacts> {
+    let view = SessionView::load(&SessionDir::new(g.env.session_dir.clone())).ok()?;
+    let w = view.workspace?;
+    Some(MemberFacts { workspace: w.member.ws_id, pane: w.member.pane, direct: w.member.direct, mail: view.mail })
+}
+
+/// `core-config.section`: a section that the manifest lists (`config = [...]`), from the loader of the environment.
+pub(crate) fn section(g: &Grant, name: &str, scope: ConfigScope) -> Result<Option<String>, String> {
+    if !g.config.iter().any(|c| c == name) {
+        return Err(format!("config section {name} is not declared: the manifest needs config = [\"{name}\"]"));
+    }
+    match &g.env.core_config {
+        Some(load) => load(name, scope),
+        None => Err("the core config is not available".to_string()),
+    }
+}
+
+/// `lock.mode`.
+#[allow(dead_code)] // made only by the lift of a plugin's argument
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ComponentType, Lift, Lower)]
+#[component(enum)]
+#[repr(u8)]
+pub enum LockMode {
+    #[component(name = "shared")]
+    Shared,
+    #[component(name = "exclusive")]
+    Exclusive,
+}
+
+/// The host side of a `lock.held` handle.
+pub struct Held(#[allow(dead_code)] FileLock);
+
+/// The wait between two tries of a lock (the poll of the core's lock files).
+const LOCK_POLL: Duration = Duration::from_millis(5);
+
+/// `lock.acquire`: open or create the root file `path` (no link followed, not blocking on a FIFO), mode 0600, and take
+/// its lock within `wait_ms`; then the locked file must still be the file at `path` (same device and inode). `None`:
+/// another holder kept the lock for the whole wait. The error text starts with `not found:` when a folder of the path
+/// does not exist, and with `moved:` when the locked file is no longer at the path.
+pub(crate) fn acquire(g: &Grant, path: &str, mode: LockMode, wait_ms: u32) -> Result<Option<Held>, String> {
+    let (file, _) = roots::resolve(g, path, Access::Write)?;
+    let mut o = fs::OpenOptions::new();
+    o.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let f = match o.open(&file) {
+        Ok(f) => f,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Err(format!("not found: {path}: {e}")),
+        Err(e) => return Err(format!("{path}: {e}")),
+    };
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(format!("{path}: not a regular file"));
+    }
+    let deadline = Instant::now().checked_add(Duration::from_millis(u64::from(wait_ms)));
+    let want = match mode {
+        LockMode::Shared => Mode::Shared,
+        LockMode::Exclusive => Mode::Exclusive,
+    };
+    let mut f = f;
+    let held = loop {
+        match FileLock::try_lock(f, want) {
+            Ok(l) => break l,
+            Err(NotLocked { error: TryLockError::Error(e), .. }) => return Err(format!("{path}: {e}")),
+            Err(NotLocked { file, error: TryLockError::WouldBlock }) => {
+                if deadline.is_some_and(|d| Instant::now() >= d) {
+                    return Ok(None);
+                }
+                std::thread::sleep(LOCK_POLL);
+                f = file;
+            }
+        }
+    };
+    if !lock_is_at(held.file(), &file) {
+        return Err(format!("moved: {path}: the locked file is no longer at the path"));
+    }
+    Ok(Some(Held(held)))
+}
+
+/// The locked file is still the file at `path`: the same device and inode, no link followed (unix).
+fn lock_is_at(lock: &fs::File, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (lock.metadata(), fs::symlink_metadata(path)) {
+            (Ok(open), Ok(at)) => (open.dev(), open.ino()) == (at.dev(), at.ino()),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (lock, path);
+        true
+    }
+}
+
+/// `secrets.outcome`.
+#[derive(Debug, Clone, PartialEq, Eq, ComponentType, Lift, Lower)]
+#[component(variant)]
+pub enum SecretOutcome {
+    #[component(name = "clear")]
+    Clear,
+    #[component(name = "finding")]
+    Finding(Vec<String>),
+    #[component(name = "could-not-run")]
+    CouldNotRun(String),
+}
+
+/// `secrets.check`: the send-time secret pass of mail sync S§8.6 (`zygo_redact::secret_pass::check`) on the message
+/// `json`, with the redaction config of the user scope and the act-lite store of the checkout `root` (D48).
+pub(crate) fn secrets(g: &Grant, json: &str, root: &str) -> SecretOutcome {
+    let Ok(msg) = serde_json::from_str::<serde_json::Value>(json) else {
+        return SecretOutcome::CouldNotRun("message_json".to_string());
+    };
+    let redaction = match g.env.core_config.as_ref().map(|load| load("redaction", ConfigScope::User)) {
+        Some(Ok(Some(text))) => match toml::from_str::<zygo_config::schema::RedactionConfig>(&text) {
+            Ok(r) => r,
+            Err(_) => return SecretOutcome::CouldNotRun("redaction_patterns".to_string()),
+        },
+        Some(Ok(None)) => zygo_config::schema::RedactionConfig::default(),
+        Some(Err(_)) | None => return SecretOutcome::CouldNotRun("redaction_patterns".to_string()),
+    };
+    match zygo_redact::secret_pass::check(&msg, &redaction, Path::new(root), &g.env.secret_policy) {
+        zygo_redact::secret_pass::Outcome::Clear => SecretOutcome::Clear,
+        zygo_redact::secret_pass::Outcome::Finding(ids) => SecretOutcome::Finding(ids),
+        zygo_redact::secret_pass::Outcome::CouldNotRun(c) => SecretOutcome::CouldNotRun(c.to_string()),
+    }
+}
+
+/// `probe.kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ComponentType, Lift, Lower)]
+#[component(enum)]
+#[repr(u8)]
+pub enum Kind {
+    #[component(name = "file")]
+    File,
+    #[component(name = "dir")]
+    Dir,
+    #[component(name = "link")]
+    Link,
+    #[component(name = "fifo")]
+    Fifo,
+    #[component(name = "socket")]
+    Socket,
+    #[component(name = "other")]
+    Other,
+}
+
+/// `probe.meta`.
+#[derive(Debug, Clone, PartialEq, Eq, ComponentType, Lift, Lower)]
+#[component(record)]
+pub struct Meta {
+    pub kind: Kind,
+    pub uid: u32,
+    pub mode: u32,
+    pub dev: u64,
+    pub ino: u64,
+}
+
+/// The refusal of a probe call when the manifest does not declare `probe = true`.
+pub(crate) fn probe_right(g: &Grant) -> Result<(), String> {
+    if g.probe {
+        Ok(())
+    } else {
+        Err("right probe is not granted: the manifest does not declare probe = true".to_string())
+    }
+}
+
+/// `probe.stat`: the metadata of an absolute path, the link itself when `follow` is false; never its content.
+pub(crate) fn stat(path: &str, follow: bool) -> Option<Meta> {
+    let p = PathBuf::from(path);
+    if !p.is_absolute() {
+        return None;
+    }
+    let m = if follow { fs::metadata(&p) } else { fs::symlink_metadata(&p) }.ok()?;
+    let t = m.file_type();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        let kind = if t.is_symlink() {
+            Kind::Link
+        } else if t.is_dir() {
+            Kind::Dir
+        } else if t.is_file() {
+            Kind::File
+        } else if t.is_fifo() {
+            Kind::Fifo
+        } else if t.is_socket() {
+            Kind::Socket
+        } else {
+            Kind::Other
+        };
+        Some(Meta { kind, uid: m.uid(), mode: m.mode(), dev: m.dev(), ino: m.ino() })
+    }
+    #[cfg(not(unix))]
+    {
+        let kind = if t.is_symlink() {
+            Kind::Link
+        } else if t.is_dir() {
+            Kind::Dir
+        } else if t.is_file() {
+            Kind::File
+        } else {
+            Kind::Other
+        };
+        Some(Meta { kind, uid: 0, mode: 0, dev: 0, ino: 0 })
+    }
+}
+
+/// `probe.uid`: the uid of the zygo process (unix; 0 elsewhere).
+pub(crate) fn uid() -> u32 {
+    #[cfg(unix)]
+    {
+        // SAFETY: getuid has no precondition and cannot fail.
+        unsafe { libc::getuid() }
+    }
+    #[cfg(not(unix))]
+    0
+}
+
+/// `probe.private-socket`: the socket and its folder are the user's and the folder has mode 0700; with
+/// `create_parent`, a missing folder is made with mode 0700 (the check of the core's tmux socket, AU62).
+#[cfg(unix)]
+pub(crate) fn private_socket(path: &str, create_parent: bool) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let path = Path::new(path);
+    let refused =
+        || format!("tmux socket {} is not private: the socket and its folder must be yours and the folder must have mode 0700", path.display());
+    let uid = uid();
+    let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return Err(refused());
+    };
+    let meta = match fs::symlink_metadata(parent) {
+        Ok(m) => m,
+        Err(e) if e.kind() == ErrorKind::NotFound && create_parent => {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)
+                .map_err(|e| format!("tmux socket {}: cannot create its folder: {e}", path.display()))?;
+            fs::symlink_metadata(parent).map_err(|_| refused())?
+        }
+        Err(_) => return Err(refused()),
+    };
+    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o777 != 0o700 {
+        return Err(refused());
+    }
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.uid() != uid => Err(refused()),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(refused()),
+    }
+}
+
+/// Other systems: no socket check.
+#[cfg(not(unix))]
+pub(crate) fn private_socket(_path: &str, _create_parent: bool) -> Result<(), String> {
+    Ok(())
+}
+
+/// `invocation.cwd`: the working folder of this zygo process; empty when it cannot be read.
+pub(crate) fn cwd() -> String {
+    std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// `invocation.read-arg-file`: the bytes of `path` when it is one of the verb arguments `args`, read as given or
+/// resolved against the working folder: at most `max` bytes, plus one byte that shows there was more (D42).
+pub(crate) fn read_arg_file(args: &[String], path: &str, max: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    if !args.iter().any(|a| a == path) {
+        return Err(format!("{path}: not an argument of this verb call"));
+    }
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    file.take(max.saturating_add(1)).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    Ok(buf)
+}
+
+/// The first signal that arrived since `trap-signals(true)`; 0 for none.
+static SIGNAL: AtomicI32 = AtomicI32::new(0);
+
+#[cfg(unix)]
+extern "C" fn record(sig: libc::c_int) {
+    let _ = SIGNAL.compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst);
+}
+
+/// The signals that `trap-signals` holds.
+#[cfg(unix)]
+const TRAPPED: [libc::c_int; 3] = [libc::SIGINT, libc::SIGHUP, libc::SIGTERM];
+
+/// `invocation.trap-signals`: while on, SIGINT, SIGHUP and SIGTERM do not end zygo; the first one is recorded. Off
+/// gives the signals their default action again.
+pub(crate) fn trap_signals(on: bool) {
+    #[cfg(unix)]
+    for sig in TRAPPED {
+        let handler = if on { record as extern "C" fn(libc::c_int) as libc::sighandler_t } else { libc::SIG_DFL };
+        // SAFETY: `record` only stores into an atomic, which is async-signal-safe; the action struct is fully set.
+        unsafe {
+            let mut act: libc::sigaction = std::mem::zeroed();
+            act.sa_sigaction = handler;
+            libc::sigemptyset(&mut act.sa_mask);
+            libc::sigaction(sig, &act, std::ptr::null_mut());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = on;
+}
+
+/// `invocation.take-signal`: the first recorded signal, then clear it.
+pub(crate) fn take_signal() -> Option<i32> {
+    match SIGNAL.swap(0, Ordering::SeqCst) {
+        0 => None,
+        s => Some(s),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::imports::env::HostEnv;
+    use crate::manifest::Manifest;
+
+    fn grant(dir: &Path, rights: &str) -> Grant {
+        let text = format!("name = \"alpha\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"p.wasm\"\n{rights}\n");
+        let m: Manifest = toml::from_str(&text).expect("manifest");
+        let env = HostEnv {
+            data_dir: dir.join("data"),
+            session_dir: dir.join("session"),
+            repo: None,
+            workspace: Some(dir.join("ws")),
+            config: toml::Table::new(),
+            session: Default::default(),
+            results_dir: dir.join("results"),
+            git: Arc::new(|d: &Path| {
+                let mut c = std::process::Command::new("git");
+                c.current_dir(d);
+                c
+            }),
+            exec_path: None,
+            moved: BTreeMap::new(),
+            clock: HostEnv::system_clock(),
+            core_config: Some(Arc::new(|name: &str, scope: ConfigScope| Ok(Some(format!("{name} {scope:?}"))))),
+            secret_policy: Default::default(),
+            cli: false,
+            exec_seam: None,
+        };
+        Grant::new(&m, Arc::new(env))
+    }
+
+    /// D47: an exclusive lock keeps a second taker out for its wait; a shared lock admits a second shared one; the
+    /// lock ends with the handle.
+    #[test]
+    fn lock_takes_the_os_lock_of_a_root_file() {
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "fs = [\"workspace\"]");
+        std::fs::create_dir_all(d.path().join("ws/x")).unwrap();
+        let held = acquire(&g, "workspace/x/lock", LockMode::Exclusive, 0).unwrap().expect("free");
+        assert!(acquire(&g, "workspace/x/lock", LockMode::Shared, 20).unwrap().is_none(), "held exclusive");
+        drop(held);
+        let a = acquire(&g, "workspace/x/lock", LockMode::Shared, 0).unwrap().expect("free");
+        let b = acquire(&g, "workspace/x/lock", LockMode::Shared, 0).unwrap().expect("shared with shared");
+        assert!(acquire(&g, "workspace/x/lock", LockMode::Exclusive, 0).unwrap().is_none());
+        drop((a, b));
+        let e = acquire(&g, "workspace/missing/lock", LockMode::Shared, 0).map(|_| ()).unwrap_err();
+        assert!(e.starts_with("not found: "), "{e}");
+        assert!(acquire(&g, "workspace/../lock", LockMode::Shared, 0).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(d.path().join("elsewhere"), d.path().join("ws/x/link")).unwrap();
+            assert!(acquire(&g, "workspace/x/link", LockMode::Shared, 0).is_err(), "no link followed");
+        }
+    }
+
+    /// D47: `member.get` reads the marker of the session view; none with no view.
+    #[test]
+    fn member_reads_the_view_marker() {
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "");
+        assert_eq!(member(&g), None);
+        let sd = SessionDir::new(d.path().join("session"));
+        sd.create().unwrap();
+        let mut view = SessionView { mail: true, ..Default::default() };
+        view.workspace = Some(zygo_core::session_view::ViewWorkspace {
+            member: zygo_core::session_view::Member {
+                ws_id: "0123456789abcdef".into(),
+                pane: "klead2222".into(),
+                direct: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        view.save(&sd).unwrap();
+        assert_eq!(member(&g), Some(MemberFacts { workspace: "0123456789abcdef".into(), pane: "klead2222".into(), direct: true, mail: true }));
+    }
+
+    /// D47: only a declared section is read.
+    #[test]
+    fn section_reads_only_a_declared_section() {
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "config = [\"mail\"]");
+        assert_eq!(section(&g, "mail", ConfigScope::User), Ok(Some("mail User".into())));
+        assert!(section(&g, "workspace", ConfigScope::User).unwrap_err().contains("not declared"));
+    }
+
+    /// D48: metadata only; a relative path gives none.
+    #[cfg(unix)]
+    #[test]
+    fn stat_gives_metadata_of_absolute_paths() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("f");
+        std::fs::write(&f, "x").unwrap();
+        std::os::unix::fs::symlink(&f, d.path().join("l")).unwrap();
+        assert_eq!(stat(f.to_str().unwrap(), false).map(|m| m.kind), Some(Kind::File));
+        assert_eq!(stat(d.path().join("l").to_str().unwrap(), false).map(|m| m.kind), Some(Kind::Link));
+        assert_eq!(stat(d.path().join("l").to_str().unwrap(), true).map(|m| m.kind), Some(Kind::File));
+        assert_eq!(stat("f", false), None);
+        assert_eq!(stat(d.path().to_str().unwrap(), false).map(|m| m.uid), Some(uid()));
+        let sock = d.path().join("s/sock");
+        assert!(private_socket(sock.to_str().unwrap(), false).is_err(), "no folder");
+        assert_eq!(private_socket(sock.to_str().unwrap(), true), Ok(()));
+        assert_eq!(probe_right(&grant(d.path(), "")).map_err(|e| e.contains("probe = true")), Err(true));
+    }
+
+    /// D42: only a path that is a verb argument is read, with the cap plus one byte.
+    #[test]
+    fn read_arg_file_reads_only_an_argument() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("body");
+        std::fs::write(&f, "hello").unwrap();
+        let p = f.to_str().unwrap().to_string();
+        let args = vec!["send".to_string(), "--file".to_string(), p.clone()];
+        assert_eq!(read_arg_file(&args, &p, 10), Ok(b"hello".to_vec()));
+        assert_eq!(read_arg_file(&args, &p, 3), Ok(b"hell".to_vec()));
+        assert!(read_arg_file(&args, "/etc/passwd", 10).is_err());
+    }
+
+    /// D48: the secret pass of the core: a clear message, and a message with a key.
+    #[test]
+    fn secrets_runs_the_core_pass() {
+        let d = tempfile::tempdir().unwrap();
+        let mut g = grant(d.path(), "");
+        let mut env = (*g.env).clone();
+        let builtin = zygo_config::schema::RedactionConfig { pattern: zygo_config::builtin_patterns(), ..Default::default() };
+        let text = toml::to_string(&builtin).unwrap();
+        env.core_config = Some(Arc::new(move |_: &str, _: ConfigScope| Ok(Some(text.clone()))));
+        g.env = Arc::new(env);
+        let root = d.path().to_str().unwrap();
+        assert_eq!(secrets(&g, r#"{"body":"hello"}"#, root), SecretOutcome::Clear);
+        let key = ["AK", "IA", "ABCDEFGHIJKLMNOP"].concat();
+        match secrets(&g, &format!(r#"{{"body":"{key}"}}"#), root) {
+            SecretOutcome::Finding(ids) => assert!(!ids.is_empty()),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(secrets(&g, "not json", root), SecretOutcome::CouldNotRun("message_json".into()));
+    }
+}

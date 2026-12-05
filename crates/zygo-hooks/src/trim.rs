@@ -327,6 +327,7 @@ pub mod test_default_set {
                 git: false,
                 fs: Vec::new(),
                 contributes: Contributes { filters: PLACED.iter().map(|(n, _, _)| n.to_string()).collect(), ..Default::default() },
+                ..Default::default()
             };
             let wasm = read("zygo/plugin.wasm");
             let mut h = std::collections::hash_map::DefaultHasher::new();

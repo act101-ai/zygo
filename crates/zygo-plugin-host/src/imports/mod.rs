@@ -4,24 +4,32 @@
 //! WASI has no folder.
 
 mod env;
+mod ext;
 mod process;
 mod roots;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use wasmtime::component::ResourceTable;
-use wasmtime::component::{ComponentType, Lift, Linker, Lower};
+use wasmtime::component::{ComponentType, Lift, Linker, Lower, Resource, ResourceTable, ResourceType};
 use wasmtime::{ResourceLimiter, StoreContextMut};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 pub(crate) use env::Grant;
-pub use env::{GitBuilder, HostEnv, SessionFacts};
+pub use env::{Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, SessionFacts};
+pub use ext::{MemberFacts, SecretOutcome};
 
 use crate::faults::LogSink;
 
-/// The interfaces of `zygo:host` that a plugin may import.
-pub(crate) const IMPORTS: &[&str] = &["log", "config", "state", "results", "session", "clock", "process", "exec", "git"];
+/// The interfaces of `zygo:host@1.0.0` that a plugin may import.
+pub(crate) const IMPORTS_1_0: &[&str] = &["log", "config", "state", "results", "session", "clock", "process", "exec", "git"];
+
+/// The interfaces that `zygo:host@1.1.0` adds (D41).
+pub(crate) const IMPORTS_1_1: &[&str] = &["invocation", "member", "core-config", "lock", "secrets", "probe", "spawn", "git-ext"];
+
+/// The versions under which the host serves the interfaces of 1.0.0 (D41).
+const VERSIONS: &[&str] = &["1.0.0", "1.1.0"];
 
 /// The data of the store of one plugin instance.
 pub(crate) struct PluginState {
@@ -32,8 +40,16 @@ pub(crate) struct PluginState {
     pub limits: Limits,
     /// What the plugin may reach; `None` when the host has no environment.
     pub grant: Option<Grant>,
-    /// The deadline of the current call: a program that `exec` or `git` runs is stopped at it.
-    pub deadline: Duration,
+    /// The deadline of the current call: a program that `exec` or `git` runs is stopped at it; `None` is no limit
+    /// (CLI mode, D43).
+    pub deadline: Option<Duration>,
+    /// True while a verb call in CLI mode runs (D42).
+    pub cli: bool,
+    /// The arguments of the current verb call: the paths `invocation.read-arg-file` may read.
+    pub args: Vec<String>,
+    /// The `lock.held` handles of the current call, by handle number; the host drops them at the end of the call.
+    pub locks: HashMap<u32, ext::Held>,
+    pub next_lock: u32,
     /// The WASI context: the preopened roots, no network, no environment, no arguments, no stdio.
     pub wasi: WasiCtx,
     pub table: ResourceTable,
@@ -41,8 +57,9 @@ pub(crate) struct PluginState {
 
 impl PluginState {
     /// The store data of a new instance. An error names a root that could not be opened.
-    pub fn new(label: String, log: Arc<dyn LogSink>, memory: usize, grant: Option<Grant>, deadline: Duration) -> Result<PluginState, String> {
-        let wasi = roots::wasi_ctx(grant.as_ref())?;
+    pub fn new(label: String, log: Arc<dyn LogSink>, memory: usize, grant: Option<Grant>, deadline: Option<Duration>) -> Result<PluginState, String> {
+        let cli = grant.as_ref().is_some_and(|g| g.env.cli);
+        let wasi = roots::wasi_ctx(grant.as_ref(), cli)?;
         Ok(PluginState {
             label,
             log,
@@ -50,9 +67,20 @@ impl PluginState {
             limits: Limits { memory, hit: false },
             grant,
             deadline,
+            cli: false,
+            args: Vec::new(),
+            locks: HashMap::new(),
+            next_lock: 1,
             wasi,
             table: ResourceTable::new(),
         })
+    }
+
+    /// The end of a call: every lock handle is dropped (D47) and CLI mode ends.
+    pub fn end_call(&mut self) {
+        self.locks.clear();
+        self.cli = false;
+        self.args.clear();
     }
 }
 
@@ -94,8 +122,8 @@ pub struct ProcessOutput {
     pub stderr: Vec<u8>,
 }
 
-fn name(interface: &str) -> String {
-    format!("zygo:host/{interface}@1.0.0")
+fn name(interface: &str, version: &str) -> String {
+    format!("zygo:host/{interface}@{version}")
 }
 
 type Cx<'a> = StoreContextMut<'a, PluginState>;
@@ -104,18 +132,25 @@ type Cx<'a> = StoreContextMut<'a, PluginState>;
 /// every use, and a component that imports them is refused at load ([`is_allowed_import`]).
 pub(crate) fn define(linker: &mut Linker<PluginState>) -> wasmtime::Result<()> {
     wasmtime_wasi::p2::add_to_linker_sync(linker)?;
+    for v in VERSIONS {
+        define_1_0(linker, v)?;
+    }
+    define_1_1(linker, "1.1.0")
+}
 
-    let mut log = linker.instance(&name("log"))?;
+/// The imports of 1.0.0 under the version name `v`.
+fn define_1_0(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()> {
+    let mut log = linker.instance(&name("log", v))?;
     log.func_wrap("write", |cx: Cx<'_>, (line,): (String,)| {
         let s = cx.data();
         s.log.line(&format!("plugin {} log: {line}", s.label));
         Ok(())
     })?;
 
-    let mut config = linker.instance(&name("config"))?;
+    let mut config = linker.instance(&name("config", v))?;
     config.func_wrap("table", |cx: Cx<'_>, (): ()| Ok((cx.data().grant.as_ref().map(Grant::config_text).unwrap_or_default(),)))?;
 
-    let mut state = linker.instance(&name("state"))?;
+    let mut state = linker.instance(&name("state", v))?;
     state.func_wrap("get", |cx: Cx<'_>, (key,): (String,)| {
         let got = granted(&cx).and_then(|g| roots::read(g, &roots::state_path(&key)?));
         Ok((got.ok(),))
@@ -125,7 +160,7 @@ pub(crate) fn define(linker: &mut Linker<PluginState>) -> wasmtime::Result<()> {
     })?;
     state.func_wrap("remove", |cx: Cx<'_>, (key,): (String,)| Ok((granted(&cx).and_then(|g| roots::remove(g, &roots::state_path(&key)?)),)))?;
 
-    let mut results = linker.instance(&name("results"))?;
+    let mut results = linker.instance(&name("results", v))?;
     results.func_wrap("save", |cx: Cx<'_>, (command, output): (String, String)| {
         let saved = granted(&cx).and_then(|g| {
             zygo_results::Store::put(&g.env.results_dir, &command, Some(&g.env.session.id), output.as_bytes())
@@ -139,29 +174,117 @@ pub(crate) fn define(linker: &mut Linker<PluginState>) -> wasmtime::Result<()> {
         Ok((got,))
     })?;
 
-    let mut session = linker.instance(&name("session"))?;
+    let mut session = linker.instance(&name("session", v))?;
     session.func_wrap("get", |cx: Cx<'_>, (): ()| Ok((cx.data().grant.as_ref().map(|g| g.env.session.clone()).unwrap_or_default(),)))?;
 
-    let mut clock = linker.instance(&name("clock"))?;
-    clock.func_wrap("wall-ms", |_: Cx<'_>, (): ()| {
-        let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let mut clock = linker.instance(&name("clock", v))?;
+    clock.func_wrap("wall-ms", |cx: Cx<'_>, (): ()| {
+        let now = cx.data().grant.as_ref().map_or_else(SystemTime::now, |g| (g.env.clock)());
+        let ms = now.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         Ok((ms,))
     })?;
     clock.func_wrap("monotonic-ns", |cx: Cx<'_>, (): ()| Ok((cx.data().start.elapsed().as_nanos() as u64,)))?;
 
-    linker.instance(&name("process"))?;
+    linker.instance(&name("process", v))?;
 
-    let mut exec = linker.instance(&name("exec"))?;
+    let mut exec = linker.instance(&name("exec", v))?;
     exec.func_wrap("run", |cx: Cx<'_>, (program, args, stdin): (String, Vec<String>, Vec<u8>)| {
         let deadline = cx.data().deadline;
         Ok((granted(&cx).and_then(|g| process::exec(g, &program, &args, stdin, deadline)),))
     })?;
 
-    let mut git = linker.instance(&name("git"))?;
+    let mut git = linker.instance(&name("git", v))?;
     git.func_wrap("run", |cx: Cx<'_>, (dir, args): (String, Vec<String>)| {
         let deadline = cx.data().deadline;
         Ok((granted(&cx).and_then(|g| process::git(g, &dir, &args, deadline)),))
     })?;
+    Ok(())
+}
+
+/// The imports that 1.1.0 adds (D41 to D48), under the version name `v`.
+fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()> {
+    let mut inv = linker.instance(&name("invocation", v))?;
+    inv.func_wrap("cwd", |_: Cx<'_>, (): ()| Ok((ext::cwd(),)))?;
+    inv.func_wrap("cli", |cx: Cx<'_>, (): ()| Ok((cx.data().cli,)))?;
+    inv.func_wrap("read-arg-file", |cx: Cx<'_>, (path, max): (String, u64)| {
+        let s = cx.data();
+        if !s.cli {
+            return Ok((Err("read-arg-file needs CLI mode".to_string()),));
+        }
+        Ok((ext::read_arg_file(&s.args, &path, max),))
+    })?;
+    inv.func_wrap("trap-signals", |cx: Cx<'_>, (on,): (bool,)| {
+        if cx.data().cli {
+            ext::trap_signals(on);
+        }
+        Ok(())
+    })?;
+    inv.func_wrap("take-signal", |cx: Cx<'_>, (): ()| Ok((if cx.data().cli { ext::take_signal() } else { None },)))?;
+
+    let mut member = linker.instance(&name("member", v))?;
+    member.func_wrap("get", |cx: Cx<'_>, (): ()| Ok((granted(&cx).ok().and_then(ext::member),)))?;
+
+    let mut config = linker.instance(&name("core-config", v))?;
+    config.func_wrap("section", |cx: Cx<'_>, (section, scope): (String, ConfigScope)| {
+        Ok((granted(&cx).and_then(|g| ext::section(g, &section, scope)),))
+    })?;
+
+    let mut lock = linker.instance(&name("lock", v))?;
+    lock.resource("held", ResourceType::host::<ext::Held>(), |mut cx, rep| {
+        cx.data_mut().locks.remove(&rep);
+        Ok(())
+    })?;
+    lock.func_wrap("acquire", |mut cx: Cx<'_>, (path, mode, wait): (String, ext::LockMode, u32)| {
+        let got = granted(&cx).and_then(|g| ext::acquire(g, &path, mode, wait));
+        let s = cx.data_mut();
+        let r = got.map(|held| {
+            held.map(|h| {
+                let rep = s.next_lock;
+                s.next_lock = s.next_lock.wrapping_add(1).max(1);
+                s.locks.insert(rep, h);
+                Resource::<ext::Held>::new_own(rep)
+            })
+        });
+        Ok((r,))
+    })?;
+
+    let mut secrets = linker.instance(&name("secrets", v))?;
+    secrets.func_wrap("check", |cx: Cx<'_>, (json, root): (String, String)| {
+        let r = match granted(&cx) {
+            Ok(g) => ext::secrets(g, &json, &root),
+            Err(e) => ext::SecretOutcome::CouldNotRun(e),
+        };
+        Ok((r,))
+    })?;
+
+    let mut probe = linker.instance(&name("probe", v))?;
+    probe.func_wrap("stat", |cx: Cx<'_>, (path, follow): (String, bool)| {
+        Ok((granted(&cx).and_then(ext::probe_right).ok().and_then(|()| ext::stat(&path, follow)),))
+    })?;
+    probe.func_wrap("uid", |cx: Cx<'_>, (): ()| Ok((granted(&cx).and_then(ext::probe_right).map_or(0, |()| ext::uid()),)))?;
+    probe.func_wrap("private-socket", |cx: Cx<'_>, (path, create): (String, bool)| {
+        Ok((granted(&cx).and_then(ext::probe_right).and_then(|()| ext::private_socket(&path, create)),))
+    })?;
+
+    let mut spawn = linker.instance(&name("spawn", v))?;
+    spawn.func_wrap("run", |cx: Cx<'_>, (program, args, stdin, opts): (String, Vec<String>, Vec<u8>, process::RunOpts)| {
+        let (deadline, cli) = (cx.data().deadline, cx.data().cli);
+        Ok((granted(&cx).and_then(|g| process::spawn_run(g, &program, &args, stdin, &opts, deadline, cli)),))
+    })?;
+    spawn.func_wrap("start", |cx: Cx<'_>, (program, args, opts): (String, Vec<String>, process::Detached)| {
+        Ok((granted(&cx).and_then(|g| process::spawn_start(g, &program, &args, &opts)),))
+    })?;
+    spawn.func_wrap("which", |cx: Cx<'_>, (program,): (String,)| Ok((granted(&cx).ok().and_then(|g| process::which(g, &program)),)))?;
+    spawn.func_wrap("zygo-path", |_: Cx<'_>, (): ()| Ok((process::zygo_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),)))?;
+
+    let mut git = linker.instance(&name("git-ext", v))?;
+    git.func_wrap(
+        "run",
+        |cx: Cx<'_>, (builder, dir, args, set_env, stdin): (process::GitKind, Option<String>, Vec<String>, Vec<(String, String)>, Vec<u8>)| {
+            let deadline = cx.data().deadline;
+            Ok((granted(&cx).and_then(|g| process::git_ext(g, builder, dir.as_deref(), &args, &set_env, stdin, deadline)),))
+        },
+    )?;
     Ok(())
 }
 
@@ -175,7 +298,8 @@ fn granted<'a>(cx: &'a Cx<'_>) -> Result<&'a Grant, String> {
 pub(crate) fn is_host_import(import: &str) -> bool {
     let Some(rest) = import.strip_prefix("zygo:host/") else { return false };
     let Some((interface, version)) = rest.split_once('@') else { return false };
-    IMPORTS.contains(&interface) && crate::host::supported_major(version)
+    let known = IMPORTS_1_0.contains(&interface) || (IMPORTS_1_1.contains(&interface) && version != "1.0.0");
+    known && crate::host::supported_major(version)
 }
 
 /// The WASI packages that give a network: a component that imports them is refused (PH§6.2).

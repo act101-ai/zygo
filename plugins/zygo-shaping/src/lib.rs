@@ -38,7 +38,7 @@ pub enum Shaper {
 #[cfg(target_arch = "wasm32")]
 mod component {
     zygo_plugin_api::wit_bindgen::generate!({
-        path: "../../crates/zygo-plugin-host/wit",
+        path: "../../crates/zygo-plugin-host/wit/deps/zygo-host-1.0.0",
         inline: "
             package zygo:shaping;
 

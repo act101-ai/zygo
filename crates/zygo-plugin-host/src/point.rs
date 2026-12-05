@@ -46,6 +46,19 @@ impl Point {
         }
     }
 
+    /// The most that a manifest `[limits]` entry may raise the limit of one contribution to (D43): hook 4500 ms (the
+    /// hook bound), tool 30 s, the D14 points 10 s. `None` for a point whose limit cannot be raised: the hot points
+    /// keep 50 ms, and a verb's limit comes from its form (CLI mode: none; the slash form: the time left of the hook
+    /// bound).
+    pub fn limit_cap(self) -> Option<Duration> {
+        match self {
+            Point::Hook => Some(Duration::from_millis(4500)),
+            Point::Tool => Some(Duration::from_secs(30)),
+            Point::Sentence | Point::Doctor | Point::Config | Point::Metric => Some(Duration::from_secs(10)),
+            Point::ProxyStage | Point::Guard | Point::Segment | Point::Filter | Point::Verb => None,
+        }
+    }
+
     /// The name of the point in a line: `plugin <p>: <point> <name>: …`.
     pub fn as_str(self) -> &'static str {
         match self {

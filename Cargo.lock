@@ -4509,7 +4509,9 @@ name = "zygo-plugin-host"
 version = "0.5.3"
 dependencies = [
  "anyhow",
+ "libc",
  "serde",
+ "serde_json",
  "tempfile",
  "toml",
  "wasmparser",
@@ -4518,8 +4520,10 @@ dependencies = [
  "wat",
  "wit-component",
  "wit-parser",
+ "zygo-config",
  "zygo-core",
  "zygo-plugin-host",
+ "zygo-redact",
  "zygo-results",
  "zygo-usage",
 ]

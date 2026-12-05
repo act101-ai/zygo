@@ -302,6 +302,7 @@ pub mod test_default_set {
                         git: false,
                         fs: Vec::new(),
                         contributes: Contributes { segments: decls.iter().map(|d| d.name.to_string()).collect(), ..Default::default() },
+                        ..Default::default()
                     };
                     PluginSource { marketplace: "built".into(), manifest, wasm: read("zygo/plugin.wasm"), digest: plugin.to_string() }
                 })

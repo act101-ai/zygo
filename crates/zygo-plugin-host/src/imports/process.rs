@@ -1,5 +1,6 @@
-//! The rights `exec` and `git` (PH§6.6): a program runs with no shell, its input given and its output taken through
-//! pipes, and is killed at the deadline of the call.
+//! The rights `exec` and `git` (PH§6.6, D44, D46): a program runs with no shell, its input given and its output taken
+//! through pipes, and is killed at the deadline of the call (none in CLI mode, D43). `exec zygo` is the running zygo
+//! binary.
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -8,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use super::env::Grant;
+use super::env::{ExecCall, Grant};
 use super::roots::{self, Access};
 use super::ProcessOutput;
 
@@ -19,36 +20,255 @@ pub(crate) const MAX_OUTPUT: u64 = 8 << 20;
 /// variable passes, so no key or token reaches a plugin (PH-C7).
 const PASSED: &[&str] = &["HOME", "LANG", "TERM"];
 
-/// `exec.run`: a program that the manifest names (`exec = ["tmux"]`), found on the search `PATH`, with no shell and
-/// with only the variables `PATH`, `HOME`, `LANG` and `TERM`.
-pub(crate) fn exec(g: &Grant, program: &str, args: &[String], stdin: Vec<u8>, deadline: Duration) -> Result<ProcessOutput, String> {
+/// `exec.run`: a program that the manifest names (`exec = ["tmux"]`), with no shell ([`command`]).
+pub(crate) fn exec(g: &Grant, program: &str, args: &[String], stdin: Vec<u8>, deadline: Option<Duration>) -> Result<ProcessOutput, String> {
+    spawn_run(g, program, args, stdin, &RunOpts::default(), deadline, false)
+}
+
+/// The options of `spawn.run` (D44).
+#[derive(Debug, Clone, Default, PartialEq, Eq, wasmtime::component::ComponentType, wasmtime::component::Lift, wasmtime::component::Lower)]
+#[component(record)]
+pub(crate) struct RunOpts {
+    pub cwd: Option<String>,
+    #[component(name = "set-env")]
+    pub set_env: Vec<(String, String)>,
+    #[component(name = "unset-env")]
+    pub unset_env: Vec<String>,
+    pub terminal: bool,
+}
+
+/// The options of `spawn.start` (D44).
+#[derive(Debug, Clone, Default, PartialEq, Eq, wasmtime::component::ComponentType, wasmtime::component::Lift, wasmtime::component::Lower)]
+#[component(record)]
+pub(crate) struct Detached {
+    pub log: Option<String>,
+    #[component(name = "set-env")]
+    pub set_env: Vec<(String, String)>,
+}
+
+/// `spawn.run` (and `exec.run` with no options): [`command`] with the options; `terminal` (CLI mode only) gives the
+/// program zygo's stdin, stdout and stderr, and the output holds only the status. A test seam of the environment
+/// gets the start in place of the program.
+pub(crate) fn spawn_run(
+    g: &Grant,
+    program: &str,
+    args: &[String],
+    stdin: Vec<u8>,
+    opts: &RunOpts,
+    deadline: Option<Duration>,
+    cli: bool,
+) -> Result<ProcessOutput, String> {
+    let what = format!("exec {program}");
+    if opts.terminal && !cli {
+        return Err(format!("{what}: terminal = true needs CLI mode"));
+    }
+    check_program(g, program, args)?;
+    if let Some(seam) = &g.env.exec_seam {
+        return seam(&ExecCall { program: program.to_string(), args: args.to_vec(), stdin, detached: false });
+    }
+    let mut cmd = command(g, program, args)?;
+    if let Some(dir) = &opts.cwd {
+        if !Path::new(dir).is_absolute() {
+            return Err(format!("{what}: cwd {dir} is not an absolute path"));
+        }
+        cmd.current_dir(dir);
+    }
+    for k in &opts.unset_env {
+        cmd.env_remove(k);
+    }
+    for (k, v) in &opts.set_env {
+        cmd.env(k, v);
+    }
+    if opts.terminal {
+        return run_terminal(cmd, deadline, &what);
+    }
+    run(cmd, stdin, deadline, &what)
+}
+
+/// `spawn.start`: the program in a new session (`setsid`), cwd `/`, stdin null, stdout and stderr to the root file
+/// `log` (in a writable root) or the null device. No wait: a thread reaps the child. Gives the pid.
+pub(crate) fn spawn_start(g: &Grant, program: &str, args: &[String], opts: &Detached) -> Result<u32, String> {
+    let what = format!("exec {program}");
+    check_program(g, program, args)?;
+    let log = match &opts.log {
+        Some(p) => {
+            let (file, _) = roots::resolve(g, p, Access::Write)?;
+            Some(file)
+        }
+        None => None,
+    };
+    if let Some(seam) = &g.env.exec_seam {
+        seam(&ExecCall { program: program.to_string(), args: args.to_vec(), stdin: Vec::new(), detached: true })?;
+        return Ok(0);
+    }
+    let mut cmd = command(g, program, args)?;
+    for (k, v) in &opts.set_env {
+        cmd.env(k, v);
+    }
+    let out = match &log {
+        Some(f) => {
+            let file = std::fs::OpenOptions::new().create(true).append(true).open(f).map_err(|e| format!("{what}: log: {e}"))?;
+            let err = file.try_clone().map_err(|e| format!("{what}: log: {e}"))?;
+            (Stdio::from(file), Stdio::from(err))
+        }
+        None => (Stdio::null(), Stdio::null()),
+    };
+    cmd.stdin(Stdio::null()).stdout(out.0).stderr(out.1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.current_dir("/");
+        // SAFETY: the closure runs in the child between fork and exec and calls only `setsid`, which is
+        // async-signal-safe; it allocates nothing.
+        unsafe {
+            cmd.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+        }
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("{what}: cannot start: {e}"))?;
+    let pid = child.id();
+    std::thread::Builder::new()
+        .name("zygo-plugin-reap".into())
+        .spawn(move || {
+            let _ = child.wait();
+        })
+        .map_err(|e| format!("{what}: {e}"))?;
+    Ok(pid)
+}
+
+/// `spawn.which`: the path of a declared program as [`command`] resolves it.
+pub(crate) fn which(g: &Grant, program: &str) -> Option<String> {
+    if !g.exec.iter().any(|p| p == program) {
+        return None;
+    }
+    resolve(g, program).ok().map(|p| p.to_string_lossy().into_owned())
+}
+
+/// The canonical path of the running zygo binary (D44): `current_exe`, made canonical when it can be.
+pub(crate) fn zygo_path() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("exec zygo: the running binary: {e}"))?;
+    Ok(std::fs::canonicalize(&exe).unwrap_or(exe))
+}
+
+/// The rights checks of a program start: the program is declared in `exec`, and the first argument of `zygo` is in
+/// `zygo_verbs` (D44).
+fn check_program(g: &Grant, program: &str, args: &[String]) -> Result<(), String> {
     if !g.exec.iter().any(|p| p == program) {
         return Err(format!("exec {program}: not declared in the manifest (exec = [...])"));
     }
-    let search = g.env.exec_path.clone().or_else(|| std::env::var_os("PATH")).unwrap_or_default();
-    let path = find(program, &search).ok_or_else(|| format!("exec {program}: not found on PATH"))?;
-    let mut cmd = Command::new(path);
-    cmd.args(args).env_clear().env("PATH", &search);
-    for key in PASSED {
-        if let Some(v) = std::env::var_os(key) {
-            cmd.env(key, v);
-        }
+    if program == "zygo" && !args.first().is_some_and(|a| g.zygo_verbs.contains(a)) {
+        return Err(format!(
+            "exec zygo: the first argument {} is not in zygo_verbs ({})",
+            args.first().map_or("(none)", String::as_str),
+            g.zygo_verbs.join(", ")
+        ));
     }
-    run(cmd, stdin, deadline, &format!("exec {program}"))
+    Ok(())
 }
 
-/// `git.run`: git through the given builder, in a folder of one of the plugin's roots.
-pub(crate) fn git(g: &Grant, dir: &str, args: &[String], deadline: Duration) -> Result<ProcessOutput, String> {
+/// The file of a declared program: `zygo` is the running binary, never a `PATH` lookup (D44); any other name is
+/// found on the search `PATH`.
+fn resolve(g: &Grant, program: &str) -> Result<PathBuf, String> {
+    if program == "zygo" {
+        return zygo_path();
+    }
+    let search = g.env.exec_path.clone().or_else(|| std::env::var_os("PATH")).unwrap_or_default();
+    find(program, &search).ok_or_else(|| format!("exec {program}: not found on PATH"))
+}
+
+/// The command of a declared program, with no shell: a program of `inherit_env` gets zygo's full environment; any
+/// other gets only `PATH` (the search path), `HOME`, `LANG` and `TERM` (D44).
+fn command(g: &Grant, program: &str, args: &[String]) -> Result<Command, String> {
+    let path = resolve(g, program)?;
+    let mut cmd = Command::new(path);
+    cmd.args(args);
+    if !g.inherit_env.iter().any(|p| p == program) {
+        let search = g.env.exec_path.clone().or_else(|| std::env::var_os("PATH")).unwrap_or_default();
+        cmd.env_clear().env("PATH", &search);
+        for key in PASSED {
+            if let Some(v) = std::env::var_os(key) {
+                cmd.env(key, v);
+            }
+        }
+    }
+    Ok(cmd)
+}
+
+/// `git.run`: git through the hardened builder in any absolute folder (D46), or in a folder of a root path
+/// (`data/…`), as 1.0.0 gives it.
+pub(crate) fn git(g: &Grant, dir: &str, args: &[String], deadline: Option<Duration>) -> Result<ProcessOutput, String> {
     if !g.git {
         return Err("right git is not granted: the manifest does not declare git = true".to_string());
     }
-    let (folder, _) = roots::resolve(g, dir, Access::Read)?;
-    if !folder.is_dir() {
-        return Err(format!("git: {dir} is not a folder"));
+    let folder = if Path::new(dir).is_absolute() { PathBuf::from(dir) } else { roots::resolve(g, dir, Access::Read)?.0 };
+    git_ext(g, GitKind::Hardened, Some(&folder.to_string_lossy()), args, &[], Vec::new(), deadline)
+}
+
+/// The builder of `git-ext.run` (D46).
+#[allow(dead_code)] // made only by the lift of a plugin's argument
+#[derive(Debug, Clone, Copy, PartialEq, Eq, wasmtime::component::ComponentType, wasmtime::component::Lift, wasmtime::component::Lower)]
+#[component(enum)]
+#[repr(u8)]
+pub(crate) enum GitKind {
+    #[component(name = "hardened")]
+    Hardened,
+    #[component(name = "repo")]
+    Repo,
+}
+
+/// `git-ext.run`: git through the chosen builder, in an absolute folder or none; `set-env` holds only `GIT_*` keys
+/// and a `HOME` that is a folder inside one of the plugin's roots (D46).
+pub(crate) fn git_ext(
+    g: &Grant,
+    builder: GitKind,
+    dir: Option<&str>,
+    args: &[String],
+    set_env: &[(String, String)],
+    stdin: Vec<u8>,
+    deadline: Option<Duration>,
+) -> Result<ProcessOutput, String> {
+    if !g.git {
+        return Err("right git is not granted: the manifest does not declare git = true".to_string());
     }
-    let mut cmd = (g.env.git)(&folder);
+    let folder = match dir {
+        Some(d) => {
+            let p = PathBuf::from(d);
+            if !p.is_absolute() {
+                return Err(format!("git: {d} is not an absolute path"));
+            }
+            if !p.is_dir() {
+                return Err(format!("git: {d} is not a folder"));
+            }
+            Some(p)
+        }
+        None => None,
+    };
+    for (k, v) in set_env {
+        if k == "HOME" {
+            if !roots::inside_a_root(g, Path::new(v)) {
+                return Err(format!("git: HOME {v} is not a folder inside a root of the plugin"));
+            }
+        } else if !k.starts_with("GIT_") {
+            return Err(format!("git: set-env {k} is not a GIT_* key or HOME"));
+        }
+    }
+    let mut cmd = match builder {
+        GitKind::Hardened => (g.env.git)(folder.as_deref().unwrap_or(Path::new("/"))),
+        GitKind::Repo => zygo_config::repo_file::git_command_for(std::ffi::OsStr::new("git")),
+    };
+    match &folder {
+        Some(f) => {
+            cmd.current_dir(f);
+        }
+        None if builder == GitKind::Hardened => {
+            cmd.current_dir("/");
+        }
+        None => {}
+    }
     cmd.args(args);
-    run(cmd, Vec::new(), deadline, "git")
+    for (k, v) in set_env {
+        cmd.env(k, v);
+    }
+    run(cmd, stdin, deadline, "git")
 }
 
 /// The file of a program name on a search path. A name with a path separator is not a program name; a relative
@@ -95,9 +315,34 @@ fn reader(pipe: Option<impl Read + Send + 'static>, tx: mpsc::Sender<(bool, Vec<
     });
 }
 
-/// Run a command with `stdin` as its input, and take its status and output. Past `deadline` the program is killed.
-fn run(mut cmd: Command, stdin: Vec<u8>, deadline: Duration, what: &str) -> Result<ProcessOutput, String> {
-    let end = Instant::now() + deadline;
+/// The status of a command with zygo's stdin, stdout and stderr (`terminal = true`, CLI mode): the output holds no
+/// bytes. Past `deadline` the program is killed.
+fn run_terminal(mut cmd: Command, deadline: Option<Duration>, what: &str) -> Result<ProcessOutput, String> {
+    let end = deadline.and_then(|d| Instant::now().checked_add(d));
+    cmd.stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
+    let mut child = cmd.spawn().map_err(|e| format!("{what}: cannot start: {e}"))?;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(ProcessOutput { status: status.code().unwrap_or(-1), stdout: Vec::new(), stderr: Vec::new() }),
+            Ok(None) if end.is_none_or(|e| Instant::now() < e) => std::thread::sleep(Duration::from_millis(2)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{what}: past the time limit of {} ms; stopped", deadline.unwrap_or_default().as_millis()));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{what}: {e}"));
+            }
+        }
+    }
+}
+
+/// Run a command with `stdin` as its input, and take its status and output. Past `deadline` the program is killed;
+/// `None` is no limit (CLI mode, D43).
+fn run(mut cmd: Command, stdin: Vec<u8>, deadline: Option<Duration>, what: &str) -> Result<ProcessOutput, String> {
+    let end = deadline.and_then(|d| Instant::now().checked_add(d));
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("{what}: cannot start: {e}"))?;
     if let Some(mut pipe) = child.stdin.take() {
@@ -109,11 +354,11 @@ fn run(mut cmd: Command, stdin: Vec<u8>, deadline: Duration, what: &str) -> Resu
     reader(child.stdout.take(), tx.clone(), true);
     reader(child.stderr.take(), tx, false);
 
-    let late = || format!("{what}: past the time limit of {} ms; stopped", deadline.as_millis());
+    let late = || format!("{what}: past the time limit of {} ms; stopped", deadline.unwrap_or_default().as_millis());
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(2)),
+            Ok(None) if end.is_none_or(|e| Instant::now() < e) => std::thread::sleep(Duration::from_millis(2)),
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -128,7 +373,11 @@ fn run(mut cmd: Command, stdin: Vec<u8>, deadline: Duration, what: &str) -> Resu
     };
     let mut out = ProcessOutput { status: status.code().unwrap_or(-1), stdout: Vec::new(), stderr: Vec::new() };
     for _ in 0..2 {
-        let (is_stdout, bytes, over) = rx.recv_timeout(end.saturating_duration_since(Instant::now())).map_err(|_| late())?;
+        let got = match end {
+            Some(e) => rx.recv_timeout(e.saturating_duration_since(Instant::now())).map_err(|_| late()),
+            None => rx.recv().map_err(|_| late()),
+        };
+        let (is_stdout, bytes, over) = got?;
         if over {
             return Err(format!("{what}: output larger than {MAX_OUTPUT} bytes"));
         }

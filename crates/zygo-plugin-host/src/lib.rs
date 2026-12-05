@@ -16,14 +16,18 @@ pub mod usage_faults;
 pub mod testing;
 
 pub use faults::{FaultSink, LogSink, MemoryFaults, MemoryLog, OFF_AFTER};
-pub use host::{Epoch, EpochHandle, Host, HostOpts, LoadedSet, DEFAULT_SET, HOST_INTERFACE, MEMORY_LIMIT, TICK};
-pub use imports::{GitBuilder, HostEnv, ProcessOutput, SessionFacts};
+pub use host::{call_limit, Epoch, EpochHandle, Form, Host, HostOpts, LoadedSet, DEFAULT_SET, HOST_INTERFACE, MEMORY_LIMIT, TICK};
+pub use imports::{Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, MemberFacts, ProcessOutput, SecretOutcome, SessionFacts};
 pub use inspect::{inspect, Inspected};
-pub use manifest::{Contributes, FsRoot, Manifest, PluginSource};
+pub use manifest::{Contributes, FsRoot, Manifest, PluginSource, CREDENTIAL_SECTIONS, ENV_NAMES};
 pub use point::{
     Call, CheckResult, Contribution, Count, FaultKind, Level, Outcome, Point, Reply, RequestMeta, ResponseMeta, SegmentText, StageResult, ToolCall,
     ToolDef, ToolResult, VerbOutput, Verdict,
 };
 
-/// The WIT text of the package `zygo:host@1.0.0` (PH§6.4).
+/// The WIT text of the package `zygo:host@1.1.0` (PH§6.4, D41).
 pub const WIT: &str = include_str!("../wit/host.wit");
+
+/// The WIT text of the package `zygo:host@1.0.0`: the version that the plugins built before 1.1.0 import. The host
+/// serves its interfaces under both names (D41).
+pub const WIT_1_0: &str = include_str!("../wit/deps/zygo-host-1.0.0/host.wit");

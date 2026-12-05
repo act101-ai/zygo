@@ -13,8 +13,9 @@ use zygo_core::session_view::SessionView;
 
 use crate::cache::Cache;
 use crate::faults::{LogSink, OFF_AFTER};
+use crate::host::Form;
 use crate::host::{Epoch, Host, HostOpts, LoadedSet};
-use crate::imports::{GitBuilder, HostEnv, SessionFacts};
+use crate::imports::{Clock, ConfigScope, CoreConfig, ExecFn, GitBuilder, HostEnv, SessionFacts};
 use crate::manifest::{Manifest, PluginSource};
 use crate::point::{Call, Contribution, FaultKind, Outcome, Point};
 use crate::usage_faults::UsageFaults;
@@ -38,6 +39,56 @@ impl LogSink for SessionLog {
     }
 }
 
+/// The options of a session's plugins beyond the session folder: the CLI mode of the process (D42) and the test seams
+/// of D49. `Default` is production: the system clock, the config of the paths, no seam.
+#[derive(Clone, Default)]
+pub struct SessionOpts {
+    /// True in a `zygo <verb>` process (D42).
+    pub cli: bool,
+    /// The wall clock; `None` is the system clock.
+    pub clock: Option<Clock>,
+    /// The core config loader; `None` loads the config of the paths ([`config_loader`]).
+    pub core_config: Option<CoreConfig>,
+    /// The program-start seam (D49).
+    #[doc(hidden)]
+    pub exec_seam: Option<ExecFn>,
+    /// The deadline policy of `secrets.check`; `None` is the default.
+    pub secret_policy: Option<zygo_redact::DeadlinePolicy>,
+    /// The `workspace` root; `None` is the workspace state folder of the paths.
+    pub workspace: Option<PathBuf>,
+}
+
+/// The production loader of `core-config.section` (D47): `user` loads the built-in and user layers (no repository,
+/// no team), `session` adds the repository `repo`. The section of a dotted name is its table in the merged config, as
+/// TOML text.
+pub fn config_loader(paths: &Paths, repo: Option<PathBuf>) -> CoreConfig {
+    let paths = paths.clone();
+    Arc::new(move |name: &str, scope: ConfigScope| {
+        let repo = match scope {
+            ConfigScope::User => None,
+            ConfigScope::Session => repo.clone(),
+        };
+        let merged = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo, team: None }).map_err(|e| format!("{e:#}"))?;
+        let value = toml::Value::try_from(&merged.config).map_err(|e| e.to_string())?;
+        section_of(&value, name)
+    })
+}
+
+/// The table of the dotted `name` in `value`, as TOML text; `None` when absent.
+pub fn section_of(value: &toml::Value, name: &str) -> Result<Option<String>, String> {
+    let mut at = value;
+    for part in name.split('.') {
+        match at.get(part) {
+            Some(v) => at = v,
+            None => return Ok(None),
+        }
+    }
+    match at {
+        toml::Value::Table(t) => toml::to_string(t).map(Some).map_err(|e| e.to_string()),
+        other => Err(format!("config {name} is not a table: {}", other.type_str())),
+    }
+}
+
 /// The loaded plugins of a session.
 pub struct Session {
     active: ActiveSet,
@@ -53,6 +104,11 @@ impl Session {
     /// `paths`. A plugin with [`OFF_AFTER`] faults in the usage store is not loaded. Each plugin that does not load
     /// gives one line in the session log and in [`Session::lines`]. No `plugins.json` is an empty set.
     pub fn open(dir: &SessionDir, paths: &Paths, git: GitBuilder) -> Session {
+        Session::open_with(dir, paths, git, SessionOpts::default())
+    }
+
+    /// [`Session::open`] with the options `opts`.
+    pub fn open_with(dir: &SessionDir, paths: &Paths, git: GitBuilder, opts: SessionOpts) -> Session {
         let log: Arc<dyn LogSink> = Arc::new(SessionLog(dir.clone()));
         let active = ActiveSet::load(dir).unwrap_or_default();
         let session = dir.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -83,11 +139,12 @@ impl Session {
         }
 
         let view = SessionView::load(dir).ok();
+        let repo = view.as_ref().and_then(|v| v.repo_root.clone()).map(PathBuf::from);
         let env = HostEnv {
             data_dir: paths.data_dir.clone(),
             session_dir: dir.root.clone(),
-            repo: view.as_ref().and_then(|v| v.repo_root.clone()).map(PathBuf::from),
-            workspace: Some(paths.workspaces_dir()),
+            repo: repo.clone(),
+            workspace: Some(opts.workspace.clone().unwrap_or_else(|| paths.workspaces_dir())),
             config,
             session: SessionFacts {
                 id: session,
@@ -99,6 +156,11 @@ impl Session {
             git,
             exec_path: None,
             moved: Default::default(),
+            clock: opts.clock.clone().unwrap_or_else(HostEnv::system_clock),
+            core_config: Some(opts.core_config.clone().unwrap_or_else(|| config_loader(paths, repo))),
+            secret_policy: opts.secret_policy.unwrap_or_default(),
+            cli: opts.cli,
+            exec_seam: opts.exec_seam.clone(),
         };
         let set = match Host::new(HostOpts { log: log.clone(), epoch: Epoch::Ticker }) {
             Ok(host) => {
@@ -148,11 +210,16 @@ impl Session {
 
     /// Call a contribution (`LoadedSet::call`). A plugin that is off gives `Absent` with no call.
     pub fn call(&mut self, c: &Contribution, call: Call) -> Outcome {
+        self.call_as(c, call, Form::Normal)
+    }
+
+    /// [`Session::call`] in the form `form` (`LoadedSet::call_as`).
+    pub fn call_as(&mut self, c: &Contribution, call: Call, form: Form) -> Outcome {
         if self.off.iter().any(|p| *p == c.plugin) {
             return Outcome::Absent(FaultKind::Trap);
         }
         match &mut self.set {
-            Some(set) => set.call(c, call),
+            Some(set) => set.call_as(c, call, form),
             None => Outcome::Absent(FaultKind::Trap),
         }
     }

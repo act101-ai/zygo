@@ -1,4 +1,5 @@
-//! The guest bindings of the host interface `zygo:host@1` (`crates/zygo-plugin-host/wit/`; plugin host design PH§6.4).
+//! The guest bindings of the host interface `zygo:host@1.0.0` (`crates/zygo-plugin-host/wit/deps/zygo-host-1.0.0/`,
+//! the version of the plugins built before 1.1.0; plugin host design PH§6.4, D41).
 //!
 //! The imports of the interface are generated here, one time, for every plugin: `log`, `config`, `state`, `results`,
 //! `session`, `clock`, `process`, `exec` and `git`. A plugin uses only the imports it needs; the component keeps only
@@ -9,7 +10,7 @@
 //!
 //! ```ignore
 //! zygo_plugin_api::wit_bindgen::generate!({
-//!     path: "../../crates/zygo-plugin-host/wit",
+//!     path: "../../crates/zygo-plugin-host/wit/deps/zygo-host-1.0.0",
 //!     inline: "package zygo:example; world example { export zygo:host/tool@1.0.0; }",
 //!     world: "zygo:example/example",
 //!     runtime_path: "zygo_plugin_api::wit_bindgen::rt",
@@ -19,7 +20,7 @@
 pub use wit_bindgen;
 
 wit_bindgen::generate!({
-    path: "../../crates/zygo-plugin-host/wit",
+    path: "../../crates/zygo-plugin-host/wit/deps/zygo-host-1.0.0",
     inline: "
         package zygo:api;
 

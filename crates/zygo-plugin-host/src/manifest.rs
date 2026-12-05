@@ -1,11 +1,13 @@
 //! The manifest `zygo/plugin.toml` of a plugin (PH§6.7) and the plugin a set is loaded from.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 use crate::point::Point;
 
 /// The serde form of `zygo/plugin.toml` (PH§6.7).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Manifest {
     /// Equals the marketplace entry name.
     pub name: String,
@@ -27,9 +29,77 @@ pub struct Manifest {
     /// The file roots other than `data` and `session` (PH§6.6).
     #[serde(default)]
     pub fs: Vec<FsRoot>,
+    /// The environment names the plugin reads (D42), from the fixed list [`ENV_NAMES`].
+    #[serde(default)]
+    pub env: Vec<String>,
+    /// The programs of `exec` that get zygo's full environment (D44).
+    #[serde(default)]
+    pub inherit_env: Vec<String>,
+    /// The allowed first arguments of `exec zygo` (D44). Required when `exec` holds `zygo`.
+    #[serde(default)]
+    pub zygo_verbs: Vec<String>,
+    /// The core config sections the plugin reads (D47).
+    #[serde(default)]
+    pub config: Vec<String>,
+    /// Right `probe` (D48): path metadata, the uid, the socket check.
+    #[serde(default)]
+    pub probe: bool,
+    /// The raised time limits of named contributions (D43): `"<point>.<name>" = <ms>`.
+    #[serde(default)]
+    pub limits: BTreeMap<String, u64>,
     /// The names of the contributions, for each extension point.
     #[serde(default)]
     pub contributes: Contributes,
+}
+
+/// The environment names a plugin may declare in `env = [..]` (D42). Another name turns the plugin off.
+pub const ENV_NAMES: &[&str] =
+    &["ZYGO_WORKSPACE", "ZYGO_PANE", "ZYGO_SESSION", "TMUX", "TMUX_PANE", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"];
+
+/// The core config sections that no plugin may read (D47): they hold credentials.
+pub const CREDENTIAL_SECTIONS: &[&str] = &["providers", "auth", "keys"];
+
+impl Manifest {
+    /// One line for each declared right that this host refuses (D42 to D47): an `env` name outside [`ENV_NAMES`], a
+    /// `config` section that holds credentials or is another plugin's table, `exec` with `zygo` and no `zygo_verbs`,
+    /// an `inherit_env` program that `exec` does not declare, and a `[limits]` key that is not `<point>.<name>` of a
+    /// declared contribution of a point whose limit can be raised.
+    pub fn refusals(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for n in &self.env {
+            if !ENV_NAMES.contains(&n.as_str()) {
+                out.push(format!("env {n:?} is not one of {}", ENV_NAMES.join(", ")));
+            }
+        }
+        for c in &self.config {
+            let top = c.split('.').next().unwrap_or_default();
+            if CREDENTIAL_SECTIONS.contains(&top) {
+                out.push(format!("config section {c:?} holds credentials"));
+            } else if top == "plugin" && c != &format!("plugin.{}", self.name) {
+                out.push(format!("config section {c:?} is the table of another plugin"));
+            }
+        }
+        if self.exec.iter().any(|p| p == "zygo") && self.zygo_verbs.is_empty() {
+            out.push("exec holds zygo and zygo_verbs is empty".to_string());
+        }
+        for p in &self.inherit_env {
+            if !self.exec.contains(p) {
+                out.push(format!("inherit_env {p:?} is not a program of exec"));
+            }
+        }
+        for key in self.limits.keys() {
+            let point = key.split_once('.').and_then(|(p, n)| Point::ALL.iter().find(|x| x.as_str() == p).map(|x| (*x, n)));
+            match point {
+                None => out.push(format!("limits key {key:?} is not <point>.<name>")),
+                Some((p, _)) if p.limit_cap().is_none() => out.push(format!("limits key {key:?}: the {} limit cannot be raised", p.as_str())),
+                Some((p, n)) if !self.contributes.names(p).iter().any(|c| c == n) => {
+                    out.push(format!("limits key {key:?}: the manifest declares no {} {n}", p.as_str()))
+                }
+                Some(_) => {}
+            }
+        }
+        out
+    }
 }
 
 /// A file root of PH§6.6.

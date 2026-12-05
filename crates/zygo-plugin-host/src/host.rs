@@ -175,6 +175,9 @@ impl Host {
         if !m.interface.iter().any(|major| HOST_INTERFACE.contains(major)) {
             return Err(format!("plugin {label}: needs host interface {}, zygo has {}; plugin off", majors(&m.interface), majors(HOST_INTERFACE)));
         }
+        if let Some(refused) = m.refusals().first() {
+            return Err(format!("plugin {label}: {refused}; plugin off"));
+        }
         if let Some(other) = loaded.iter().find(|l| l.manifest.name == m.name) {
             return Err(format!("plugin {label}: plugin {} has the same name; plugin off", other.label));
         }
@@ -314,6 +317,12 @@ impl LoadedSet {
     /// memory limit gives `Absent` with one log line and one fault in the sink; the third fault of the session turns
     /// the plugin off, and a plugin that is off is not called.
     pub fn call(&mut self, c: &Contribution, call: Call) -> Outcome {
+        self.call_as(c, call, Form::Normal)
+    }
+
+    /// [`LoadedSet::call`] in the form `form` (D42, D43): a verb call in CLI mode has no time limit and zygo's stdio;
+    /// a slash verb call has the time `left` of the hook bound.
+    pub fn call_as(&mut self, c: &Contribution, call: Call, form: Form) -> Outcome {
         let Some(idx) = self.plugins.iter().position(|p| p.manifest.name == c.plugin) else {
             self.log.line(&format!("plugin {}: not loaded; {} {} absent", c.plugin, c.point.as_str(), c.name));
             return Outcome::Absent(FaultKind::Trap);
@@ -326,7 +335,7 @@ impl LoadedSet {
         if let Some(kind) = self.plugins[idx].off {
             return Outcome::Absent(kind);
         }
-        match invoke(&self.engine, &self.log, self.env.as_ref(), &mut self.plugins[idx], c, call) {
+        match invoke(&self.engine, &self.log, self.env.as_ref(), &mut self.plugins[idx], c, call, form) {
             Ok(reply) => Outcome::Contributed(reply),
             Err(kind) => {
                 let p = &mut self.plugins[idx];
@@ -342,7 +351,34 @@ impl LoadedSet {
     }
 }
 
-/// Make the instance if there is none, then call the function of `call` under the point's deadline.
+/// The form of a call (D42, D43).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// The limit of the point, raised by the manifest's `[limits]` up to the point's cap.
+    Normal,
+    /// A verb call from `zygo <verb>`: CLI mode, no time limit.
+    Cli,
+    /// A verb call of the slash form: the time left of the hook bound, less the reply reserve.
+    Slash { left: Duration },
+}
+
+/// The time limit of a call of `c` (D43): `None` is no limit. A verb in CLI mode has none and a slash verb the time
+/// given; any other call has the manifest's `[limits]` value for `<point>.<name>`, at most the point's cap, else the
+/// point's limit.
+pub fn call_limit(m: &Manifest, c: &Contribution, form: Form) -> Option<Duration> {
+    match (c.point, form) {
+        (Point::Verb, Form::Cli) => return None,
+        (Point::Verb, Form::Slash { left }) => return Some(left),
+        _ => {}
+    }
+    let declared = m.limits.get(&format!("{}.{}", c.point.as_str(), c.name)).map(|ms| Duration::from_millis(*ms));
+    match (declared, c.point.limit_cap()) {
+        (Some(d), Some(cap)) => Some(d.min(cap)),
+        _ => Some(c.point.deadline()),
+    }
+}
+
+/// Make the instance if there is none, then call the function of `call` under the call's time limit ([`call_limit`]).
 fn invoke(
     engine: &Engine,
     log: &Arc<dyn LogSink>,
@@ -350,11 +386,14 @@ fn invoke(
     p: &mut Loaded,
     c: &Contribution,
     call: Call,
+    form: Form,
 ) -> Result<Reply, FaultKind> {
-    let deadline = ticks(c.point.deadline());
+    let limit = call_limit(&p.manifest, c, form);
+    // No limit: an epoch deadline that the ticker never reaches.
+    let deadline = limit.map_or(u64::MAX / 2, ticks);
     if p.instance.is_none() {
         let grant = env.map(|e| Grant::new(&p.manifest, e.clone()));
-        let state = PluginState::new(p.label.clone(), log.clone(), MEMORY_LIMIT, grant, c.point.deadline()).map_err(|e| {
+        let state = PluginState::new(p.label.clone(), log.clone(), MEMORY_LIMIT, grant, limit).map_err(|e| {
             log.line(&format!("plugin {}: {e}", p.label));
             FaultKind::Trap
         })?;
@@ -367,14 +406,20 @@ fn invoke(
     }
     let Some((store, instance)) = p.instance.as_mut() else { return Err(FaultKind::Trap) };
     store.set_epoch_deadline(deadline);
-    store.data_mut().deadline = c.point.deadline();
+    store.data_mut().deadline = limit;
+    store.data_mut().cli = form == Form::Cli && c.point == Point::Verb;
+    if let Call::Verb { args, .. } = &call {
+        store.data_mut().args = args.clone();
+    }
     let export = &p.exports[&c.point];
     let func = instance
         .get_export_index(&mut *store, None, export)
         .and_then(|i| instance.get_export_index(&mut *store, Some(&i), call.function()))
         .ok_or(FaultKind::Trap)?;
     let name = c.name.clone();
-    run(store, instance, &func, name, call).map_err(|e| classify(store, &e))
+    let r = run(store, instance, &func, name, call).map_err(|e| classify(store, &e));
+    store.data_mut().end_call();
+    r
 }
 
 /// Call one typed function and lift its reply.

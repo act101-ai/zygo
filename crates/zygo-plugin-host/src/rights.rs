@@ -45,16 +45,21 @@ pub fn check(m: &Manifest, i: &Inspected) -> Vec<String> {
             continue;
         }
         match host_interface(import).map(|(interface, _)| interface) {
-            Some("exec") if m.exec.is_empty() => errors.push(format!("imports {import} and declares no programs (exec = [...])")),
-            Some("git") if !m.git => errors.push(format!("imports {import} and does not declare git = true")),
+            Some("exec" | "spawn") if m.exec.is_empty() => errors.push(format!("imports {import} and declares no programs (exec = [...])")),
+            Some("git" | "git-ext") if !m.git => errors.push(format!("imports {import} and does not declare git = true")),
+            Some("probe") if !m.probe => errors.push(format!("imports {import} and does not declare probe = true")),
+            Some("core-config") if m.config.is_empty() => errors.push(format!("imports {import} and declares no config sections (config = [...])")),
             _ => {}
         }
     }
+    errors.extend(m.refusals());
     errors
 }
 
 /// The lines of the approval step: one for each right and each file root other than `data` and `session`, in the
-/// form `right exec tmux`, `right git`, `right fs repo:read`.
+/// form `right exec tmux`, `right git (any folder)`, `right fs repo:read`; then the rights of 1.1.0 (D42 to D48):
+/// `right exec <p> (full environment)`, `right exec zygo <verb>`, `right env <name>`, `right config <section>`,
+/// `right probe`, and one line `limit <point> <name> <ms> ms` for each `[limits]` entry (D43).
 pub fn approval_lines(m: &Manifest) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut push = |line: String| {
@@ -63,13 +68,36 @@ pub fn approval_lines(m: &Manifest) -> Vec<String> {
         }
     };
     for program in &m.exec {
-        push(format!("right exec {program}"));
+        if m.inherit_env.contains(program) {
+            push(format!("right exec {program} (full environment)"));
+        } else {
+            push(format!("right exec {program}"));
+        }
+    }
+    if m.exec.iter().any(|p| p == "zygo") {
+        for verb in &m.zygo_verbs {
+            push(format!("right exec zygo {verb}"));
+        }
     }
     if m.git {
-        push("right git".to_string());
+        // D46: git runs in any absolute folder; git `-c core.sshCommand` can already run any program.
+        push("right git (any folder)".to_string());
     }
     for root in m.fs.iter().filter(|r| !matches!(r, FsRoot::Data | FsRoot::Session)) {
         push(format!("right fs {}", root.as_str()));
+    }
+    for name in &m.env {
+        push(format!("right env {name}"));
+    }
+    for section in &m.config {
+        push(format!("right config {section}"));
+    }
+    if m.probe {
+        push("right probe".to_string());
+    }
+    for (key, ms) in &m.limits {
+        let (point, name) = key.split_once('.').unwrap_or((key.as_str(), ""));
+        push(format!("limit {point} {name} {ms} ms"));
     }
     lines
 }

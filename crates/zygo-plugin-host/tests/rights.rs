@@ -247,6 +247,11 @@ impl Fixture {
             git,
             exec_path: Some(self.root.join("bin").into_os_string()),
             moved: BTreeMap::new(),
+            clock: HostEnv::system_clock(),
+            core_config: None,
+            secret_policy: Default::default(),
+            cli: false,
+            exec_seam: None,
         }
     }
 
@@ -417,8 +422,11 @@ fn git_runs_through_the_given_builder_only_when_declared() {
     assert_eq!(out, format!("git g-alpha in {}", fx.data().join("plugins").join("alpha").display()));
     assert_eq!(fx.git_calls.load(Ordering::SeqCst), 1);
 
-    assert!(tool(&mut set, "alpha", "g-alpha", "/").is_err(), "git runs in a root only");
+    // D46: git runs in any absolute folder; a path that is not absolute is refused.
+    assert!(tool(&mut set, "alpha", "g-alpha", "data/../x").is_err(), "git needs an absolute folder");
     assert_eq!(fx.git_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(tool(&mut set, "alpha", "g-alpha", "/"), Ok("git g-alpha in /".to_string()));
+    assert_eq!(fx.git_calls.load(Ordering::SeqCst), 2);
 }
 
 #[test]
@@ -556,6 +564,168 @@ fn a_component_that_imports_the_wasi_network_is_refused_at_load() {
 #[test]
 fn approval_lines_list_each_right_and_root() {
     let m = manifest("exec = [\"tmux\", \"open\"]\ngit = true\nfs = [\"data\", \"repo:read\", \"session\", \"workspace\"]");
-    assert_eq!(rights::approval_lines(&m), vec!["right exec tmux", "right exec open", "right git", "right fs repo:read", "right fs workspace"]);
+    assert_eq!(
+        rights::approval_lines(&m),
+        vec!["right exec tmux", "right exec open", "right git (any folder)", "right fs repo:read", "right fs workspace"]
+    );
     assert_eq!(rights::approval_lines(&manifest("")), Vec::<String>::new());
+}
+
+// ---- zygo:host@1.1.0 (D41 to D49) ----
+
+/// D41: a component that imports the interfaces of 1.0.0 under the name `@1.1.0` links and runs as one built on 1.0.0.
+#[test]
+fn a_component_built_on_1_1_0_gets_the_interfaces_of_1_0_0() {
+    let fx = Fixture::new();
+    let mut src = plugin("alpha", "", &["s"]);
+    src.wasm = component(&DRIVER.replace("@1.0.0\" \"", "@1.1.0\" \""));
+    let imports = inspect(&src.wasm).expect("component").imports;
+    assert!(imports.iter().any(|i| i == "zygo:host/state@1.1.0"), "{imports:?}");
+    let mut set = load(fx.env(), vec![src]);
+    assert_eq!(tool(&mut set, "alpha", "s", "key"), Ok("key".to_string()));
+}
+
+/// The folder of the plugins that `sh scripts/build-plugins.sh` built: `$ZYGO_PLUGINS_DIR`, else `target/plugins`.
+fn built_plugins() -> PathBuf {
+    std::env::var_os("ZYGO_PLUGINS_DIR").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/plugins"))
+}
+
+/// D41: the three plugins built on 1.0.0 load unchanged on the 1.1.0 host, with no rebuild: their components import
+/// only names `@1.0.0`, and each loads with no line.
+#[test]
+fn the_plugins_built_on_1_0_0_load_unchanged() {
+    let dir = built_plugins();
+    let fx = Fixture::new();
+    let mut sources = Vec::new();
+    for name in ["zygo-compact", "zygo-hud", "zygo-shaping"] {
+        let zygo = dir.join(name).join("zygo");
+        let text =
+            std::fs::read_to_string(zygo.join("plugin.toml")).unwrap_or_else(|e| panic!("{}: {e}; run sh scripts/build-plugins.sh", zygo.display()));
+        let manifest: Manifest = toml::from_str(&text).expect("manifest");
+        let wasm = std::fs::read(zygo.join("plugin.wasm")).expect("plugin.wasm");
+        let i = inspect(&wasm).expect("component");
+        for name in i.imports.iter().chain(&i.exports).filter(|n| n.starts_with("zygo:host/")) {
+            assert!(name.ends_with("@1.0.0"), "{name}");
+        }
+        sources.push(PluginSource { marketplace: "zygo".into(), manifest, wasm, digest: String::new() });
+    }
+    let set = host(fx.env()).load_set(sources, Box::new(Arc::new(MemoryFaults::default())));
+    assert_eq!(set.lines, Vec::<String>::new());
+    assert_eq!(set.contributions(Point::Tool).len(), 1);
+    assert!(set.contributions(Point::Segment).len() > 10);
+}
+
+/// D44: `exec zygo` is the running binary, never a `PATH` lookup, and its first argument must be in `zygo_verbs`.
+#[cfg(unix)]
+#[test]
+fn exec_zygo_is_the_running_binary_with_a_verb_of_zygo_verbs() {
+    let fx = Fixture::new();
+    // A program `zygo` on the search path that must not run.
+    fx.script("zygo", "echo from-path");
+    let rights = "exec = [\"zygo\"]\nzygo_verbs = [\"x-verb\"]";
+    let mut set = load(fx.env(), vec![plugin("alpha", rights, &["x-verb", "x-other"])]);
+    // The running binary is this test binary: with the filter `x-verb` it runs no test.
+    let out = tool(&mut set, "alpha", "x-verb", "zygo").expect("zygo x-verb");
+    assert!(out.contains("0 passed") && !out.contains("from-path"), "{out}");
+    let refused = tool(&mut set, "alpha", "x-other", "zygo").expect_err("not in zygo_verbs");
+    assert!(refused.contains("zygo_verbs"), "{refused}");
+}
+
+/// D49: the exec seam gets each start that passed the rights checks, in place of the program.
+#[test]
+fn the_exec_seam_records_the_starts_in_place_of_the_programs() {
+    let fx = Fixture::new();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<ExecCall>::new()));
+    let mut env = fx.env();
+    let s2 = seen.clone();
+    env.exec_seam = Some(Arc::new(move |c: &ExecCall| {
+        s2.lock().unwrap().push(c.clone());
+        Ok(ProcessOutput { status: 0, stdout: b"seam".to_vec(), stderr: Vec::new() })
+    }));
+    let mut set = load(env, vec![plugin("alpha", "exec = [\"tmux\"]", &["x-a"])]);
+    assert_eq!(tool(&mut set, "alpha", "x-a", "tmux"), Ok("seam".to_string()));
+    assert!(tool(&mut set, "alpha", "x-a", "bd").is_err(), "an undeclared program does not reach the seam");
+    let got = seen.lock().unwrap().clone();
+    assert_eq!(got, vec![ExecCall { program: "tmux".into(), args: vec!["x-a".into()], stdin: b"in".to_vec(), detached: false }]);
+}
+
+/// D44: a program of `inherit_env` gets zygo's full environment; any other keeps `PATH`, `HOME`, `LANG`, `TERM`.
+#[cfg(unix)]
+#[test]
+fn a_program_of_inherit_env_gets_the_full_environment() {
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+    let fx = Fixture::new();
+    fx.script("show-env", r#"printf '%s' "${CARGO_MANIFEST_DIR-absent}""#);
+    fx.script("show-two", r#"printf '%s' "${CARGO_MANIFEST_DIR-absent}""#);
+    let rights = "exec = [\"show-env\", \"show-two\"]\ninherit_env = [\"show-env\"]";
+    let mut set = load(fx.env(), vec![plugin("alpha", rights, &["x-env"])]);
+    assert_eq!(tool(&mut set, "alpha", "x-env", "show-env"), Ok(env!("CARGO_MANIFEST_DIR").to_string()));
+    assert_eq!(tool(&mut set, "alpha", "x-env", "show-two"), Ok("absent".to_string()));
+}
+
+/// D42, D45, D47: the host refuses at load a right it does not give, with one line, and the plugin is off.
+#[test]
+fn a_refused_right_turns_the_plugin_off_with_one_line() {
+    let cases = [
+        ("env = [\"HOME\"]", "env \"HOME\" is not one of"),
+        ("config = [\"providers\"]", "config section \"providers\" holds credentials"),
+        ("config = [\"plugin.other\"]", "config section \"plugin.other\" is the table of another plugin"),
+        ("exec = [\"zygo\"]", "exec holds zygo and zygo_verbs is empty"),
+        ("exec = [\"tmux\"]\ninherit_env = [\"bd\"]", "inherit_env \"bd\" is not a program of exec"),
+        ("[limits]\n\"segment.t\" = 100", "the segment limit cannot be raised"),
+        ("[limits]\n\"tool.other\" = 100", "the manifest declares no tool other"),
+    ];
+    for (rights, want) in cases {
+        let fx = Fixture::new();
+        let mut src = plugin("alpha", "", &["t"]);
+        let text =
+            format!("name = \"alpha\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\n{rights}\n\n[contributes]\ntools = [\"t\"]\n");
+        src.manifest = toml::from_str(&text).expect("manifest");
+        let set = host(fx.env()).load_set(vec![src], Box::new(Arc::new(MemoryFaults::default())));
+        assert_eq!(set.lines.len(), 1, "{rights}: {:?}", set.lines);
+        assert!(
+            set.lines[0].starts_with("plugin act101:alpha: ") && set.lines[0].contains(want) && set.lines[0].ends_with("; plugin off"),
+            "{:?}",
+            set.lines
+        );
+    }
+}
+
+/// D42 to D48: the approval step shows each right of 1.1.0.
+#[test]
+fn approval_lines_list_the_rights_of_1_1_0() {
+    let m = manifest(
+        "exec = [\"zygo\", \"tmux\"]\ninherit_env = [\"tmux\"]\nzygo_verbs = [\"mail\"]\ngit = true\nenv = [\"TMUX\"]\nconfig = [\"mail\"]\nprobe = true\nfs = [\"workspace\"]\n[limits]\n\"tool.t\" = 2500\n[contributes]\ntools = [\"t\"]",
+    );
+    assert_eq!(
+        rights::approval_lines(&m),
+        vec![
+            "right exec zygo",
+            "right exec tmux (full environment)",
+            "right exec zygo mail",
+            "right git (any folder)",
+            "right fs workspace",
+            "right env TMUX",
+            "right config mail",
+            "right probe",
+            "limit tool t 2500 ms",
+        ]
+    );
+}
+
+/// D43: the time limit of a call: hot points 50 ms with no raise; a `[limits]` value up to the cap; a CLI verb none;
+/// a slash verb the time left.
+#[test]
+fn the_limit_of_a_call_follows_its_point_its_form_and_the_manifest() {
+    use std::time::Duration;
+    let m = manifest("[limits]\n\"hook.h\" = 4000\n\"tool.t\" = 99000\n[contributes]\nhooks = [\"h\", \"g\"]\ntools = [\"t\"]\nsegments = [\"s\"]\nverbs = [\"v\"]");
+    let c = |point, name: &str| Contribution { plugin: "alpha".into(), point, name: name.into() };
+    assert_eq!(call_limit(&m, &c(Point::Hook, "h"), Form::Normal), Some(Duration::from_millis(4000)));
+    assert_eq!(call_limit(&m, &c(Point::Hook, "g"), Form::Normal), Some(Duration::from_secs(2)));
+    assert_eq!(call_limit(&m, &c(Point::Tool, "t"), Form::Normal), Some(Duration::from_secs(30)));
+    assert_eq!(call_limit(&m, &c(Point::Segment, "s"), Form::Normal), Some(Duration::from_millis(50)));
+    assert_eq!(call_limit(&m, &c(Point::Verb, "v"), Form::Cli), None);
+    let left = Duration::from_millis(1700);
+    assert_eq!(call_limit(&m, &c(Point::Verb, "v"), Form::Slash { left }), Some(left));
+    assert_eq!(call_limit(&m, &c(Point::Verb, "v"), Form::Normal), Some(Duration::from_secs(2)));
 }

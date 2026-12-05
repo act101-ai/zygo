@@ -48,13 +48,40 @@ fn root_dir(g: &Grant, root: &str, access: Access) -> Result<PathBuf, String> {
     }
 }
 
+/// Whether `path` is a folder inside one of the plugin's roots (the `HOME` of `git-ext.run`, D46), links followed.
+pub(crate) fn inside_a_root(g: &Grant, path: &Path) -> bool {
+    let Ok(real) = path.canonicalize() else { return false };
+    if !real.is_dir() {
+        return false;
+    }
+    let mut roots = vec![g.data_root(), g.session_root()];
+    if g.fs.contains(&FsRoot::RepoRead) {
+        roots.extend(g.env.repo.clone());
+    }
+    if g.fs.contains(&FsRoot::Workspace) {
+        roots.extend(g.env.workspace.clone());
+    }
+    roots.iter().filter_map(|r| r.canonicalize().ok()).any(|r| real.starts_with(&r))
+}
+
 /// The WASI context of an instance: no network, an empty environment, no arguments, an empty stdin, stdout and stderr
 /// discarded, and the plugin's roots as the only preopened folders, by root name. The plugin's own roots (`data`,
 /// `session`) and the `workspace` root are made when missing; `repo` is read only.
-pub(crate) fn wasi_ctx(g: Option<&Grant>) -> Result<WasiCtx, String> {
+///
+/// The environment holds the names of the manifest's `env` list that are set in zygo's environment (D42). In a
+/// `zygo <verb>` process (CLI mode, D42) stdin, stdout and stderr are zygo's own.
+pub(crate) fn wasi_ctx(g: Option<&Grant>, cli: bool) -> Result<WasiCtx, String> {
     let mut b = WasiCtxBuilder::new();
     b.allow_tcp(false).allow_udp(false).allow_ip_name_lookup(false);
+    if cli {
+        b.inherit_stdio();
+    }
     if let Some(g) = g {
+        for n in &g.env_names {
+            if let Ok(v) = std::env::var(n) {
+                b.env(n, &v);
+            }
+        }
         let mut roots = vec![("data", g.data_root(), FsPerms::ReadWrite), ("session", g.session_root(), FsPerms::ReadWrite)];
         if let (true, Some(repo)) = (g.fs.contains(&FsRoot::RepoRead), &g.env.repo) {
             roots.push(("repo", repo.clone(), FsPerms::ReadOnly));

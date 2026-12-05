@@ -2,9 +2,14 @@
 /// manifest lists the majors it supports (`interface = [1]`).
 ///
 /// A plugin also gets WASI preview 2 with no network: the file roots of PH§6.6 are its only preopened folders
-/// (`data`, `session`, `repo` read only, `workspace`); the environment and the arguments are empty, stdin is empty,
-/// stdout and stderr are discarded.
-package zygo:host@1.0.0;
+/// (`data`, `session`, `repo` read only, `workspace`); the arguments are empty; the environment holds the names of
+/// the manifest's `env` list that are set (D42). Stdin is empty and stdout and stderr are discarded, except in CLI
+/// mode (a `verb.run` call from `zygo <verb>`, not the slash form): there stdin, stdout and stderr are zygo's own.
+///
+/// Version 1.1.0 adds the interfaces `invocation`, `member`, `core-config`, `lock`, `secrets`, `probe`, `spawn` and
+/// `git-ext` (D41). It changes no interface of 1.0.0: the host serves each import under the names `@1.0.0` and
+/// `@1.1.0`, so a plugin built on 1.0.0 loads unchanged.
+package zygo:host@1.1.0;
 
 // Imports that every plugin gets (PH§6.4).
 
@@ -73,6 +78,140 @@ interface exec {
 interface git {
     use process.{output};
     run: func(dir: string, args: list<string>) -> result<output, string>;
+}
+
+/// The facts of the call's process (D42). Every plugin gets it.
+interface invocation {
+    /// The working folder of the zygo process of this call (`zygo <verb>`, `zygo hook`, `zygo mcp`).
+    cwd: func() -> string;
+    /// True only in a CLI verb call (`zygo <verb>` from a shell, not the slash form).
+    cli: func() -> bool;
+    /// CLI mode only: the bytes of a file that the user named as one verb argument (the argument as given, or
+    /// resolved against `cwd`). At most `max` bytes, plus one byte that shows there was more. Any other path is an error.
+    read-arg-file: func(path: string, max: u64) -> result<list<u8>, string>;
+    /// CLI mode only: while on, SIGINT, SIGHUP and SIGTERM do not end zygo; the host records the first one.
+    trap-signals: func(on: bool);
+    /// CLI mode only: the first signal recorded since `trap-signals(true)`, and then clear it.
+    take-signal: func() -> option<s32>;
+}
+
+/// The workspace membership of the session (the marker of the session view, AU58; D47). Every plugin gets it.
+interface member {
+    record facts {
+        /// The workspace id.
+        workspace: string,
+        /// The pane key.
+        pane: string,
+        /// A direct member (E§5.7): no pane.
+        direct: bool,
+        /// The view's `mail` flag.
+        mail: bool,
+    }
+    get: func() -> option<facts>;
+}
+
+/// The core config sections that the manifest declares (`config = [...]`, D47).
+interface core-config {
+    enum scope {
+        /// Built-in and user layers.
+        user,
+        /// The merged config of the session.
+        session,
+    }
+    /// The section as TOML text; `none` when the section is absent; `err` when the config does not load.
+    section: func(name: string, scope: scope) -> result<option<string>, string>;
+}
+
+/// OS file locks (the locks of the core) on files in the plugin's roots (D47). Every plugin gets it.
+interface lock {
+    enum mode {
+        shared,
+        exclusive,
+    }
+    /// Dropping the handle unlocks. The host drops every handle at the end of the call.
+    resource held {}
+    /// Open or create `path` (`<root>/<relative>`, with no link followed). Wait at most `wait-ms`, then check that the
+    /// locked file is still at `path`. `none` means the lock was not taken in time. The error text starts with
+    /// `not found:` when a folder of the path does not exist, and with `moved:` when the locked file is no longer at
+    /// the path.
+    acquire: func(path: string, mode: mode, wait-ms: u32) -> result<option<held>, string>;
+}
+
+/// The core secret check of a message before it leaves the machine (mail sync S§8.6; D48). Every plugin gets it.
+interface secrets {
+    variant outcome {
+        clear,
+        finding(list<string>),
+        could-not-run(string),
+    }
+    /// `json` is the message as JSON text. `root` is the checkout whose act-lite store is read. The redaction config
+    /// is the user scope.
+    check: func(json: string, root: string) -> outcome;
+}
+
+/// The metadata of any absolute path, never its content (right `probe = true`, D48).
+interface probe {
+    enum kind {
+        file,
+        dir,
+        link,
+        fifo,
+        socket,
+        other,
+    }
+    record meta {
+        kind: kind,
+        uid: u32,
+        mode: u32,
+        dev: u64,
+        ino: u64,
+    }
+    stat: func(path: string, follow: bool) -> option<meta>;
+    /// The uid of the zygo process (unix; 0 elsewhere).
+    uid: func() -> u32;
+    /// The check of a private socket: owner and mode of the socket and its folder. When `create-parent` is true, a
+    /// missing folder is created with mode 0700.
+    private-socket: func(path: string, create-parent: bool) -> result<_, string>;
+}
+
+/// Programs: the second form of right `exec` (D44).
+interface spawn {
+    use process.{output};
+    record options {
+        /// Absolute; none is the zygo process cwd.
+        cwd: option<string>,
+        /// Applied on top of the base environment.
+        set-env: list<tuple<string, string>>,
+        unset-env: list<string>,
+        /// CLI mode only: stdin, stdout and stderr of zygo.
+        terminal: bool,
+    }
+    record detached {
+        /// A root path that gets stdout and stderr; none is the null device.
+        log: option<string>,
+        set-env: list<tuple<string, string>>,
+    }
+    /// As `exec.run`, with the options. It waits for the program up to the call's limit.
+    run: func(program: string, args: list<string>, stdin: list<u8>, opts: options) -> result<output, string>;
+    /// Start a program in a new session (`setsid`), cwd `/`, stdin null. No wait; the host reaps it. Gives the pid.
+    start: func(program: string, args: list<string>, opts: detached) -> result<u32, string>;
+    /// The path of a declared program as the host resolves it, or none.
+    which: func(program: string) -> option<string>;
+    /// The canonical path of the running zygo binary.
+    zygo-path: func() -> string;
+}
+
+/// git with a builder choice (right `git`, D46).
+interface git-ext {
+    use process.{output};
+    enum builder {
+        /// The hardened builder of the plugin store (the builder of `git.run`).
+        hardened,
+        /// The repository-query builder of the core.
+        repo,
+    }
+    /// `dir`: any absolute folder, or none. `set-env`: only `GIT_*` keys and a `HOME` folder inside a root.
+    run: func(builder: builder, dir: option<string>, args: list<string>, set-env: list<tuple<string, string>>, stdin: list<u8>) -> result<output, string>;
 }
 
 // Exports: one interface for each extension point of PH§6.3. Each call names the contribution it is for.
@@ -210,6 +349,14 @@ world plugin {
     import clock;
     import exec;
     import git;
+    import invocation;
+    import member;
+    import core-config;
+    import lock;
+    import secrets;
+    import probe;
+    import spawn;
+    import git-ext;
 
     export proxy-stage;
     export hook;

@@ -260,7 +260,7 @@ fn the_approval_text_holds_each_line_of_approval_lines() {
     let text = approve::approval_text(&report);
     let manifest: Manifest = toml::from_str(MANIFEST).unwrap();
     let lines = rights::approval_lines(&manifest);
-    assert_eq!(lines, vec!["right exec tmux", "right git", "right fs repo:read", "right fs workspace"]);
+    assert_eq!(lines, vec!["right exec tmux", "right git (any folder)", "right fs repo:read", "right fs workspace"]);
     for l in &lines {
         assert!(text.lines().any(|t| t.trim() == l), "{l:?} missing from:\n{text}");
     }

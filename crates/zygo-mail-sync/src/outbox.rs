@@ -14,8 +14,8 @@ use zygo_workspace::mail::{ensure_mail_dir, fire_point, Delivery, MailError, Mes
 
 use crate::address::{ulid_file, Address};
 use crate::registry::read_cache;
-use crate::secret::{self, Outcome};
 use crate::state::{self, SyncPaths};
+use zygo_redact::secret_pass::{self as secret, Outcome};
 
 /// The age after which a partial write in `outbox/tmp/` is deleted (S§9: "older than 1 h (as M§10)").
 const TMP_MAX_AGE: Duration = Duration::from_secs(3600);
