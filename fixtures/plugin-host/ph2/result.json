@@ -1,0 +1,62 @@
+{
+  "premise": "PH2",
+  "result": "recorded",
+  "spec": "plugin host design PH§8 PP2",
+  "date": "2026-12-04",
+  "platform": "linux",
+  "target": "x86_64-linux (host target; the other targets of release.yml were not built)",
+  "bound": "none: the operator reads the two sizes",
+  "before": {
+    "commit": "292480d35467d598cc43d9aae26a5a6c1d6f475c",
+    "subject": "work(PH-1): start",
+    "bytes": 39282736,
+    "stripped_bytes": 29842600,
+    "wasmtime": "none",
+    "toolchain": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "build_seconds": 143,
+    "load_start": [
+      3.78,
+      5.51,
+      8.75
+    ],
+    "load_end": [
+      12.27,
+      8.66,
+      9.5
+    ],
+    "mib": 37.46,
+    "stripped_mib": 28.46
+  },
+  "after": {
+    "commit": "24475b37cba61cc80e5d9d9a8478af3d75501161",
+    "subject": "work(PH-19): start",
+    "bytes": 65372200,
+    "stripped_bytes": 47753016,
+    "wasmtime": "51.0.0",
+    "toolchain": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "build_seconds": 222,
+    "load_start": [
+      12.27,
+      8.66,
+      9.5
+    ],
+    "load_end": [
+      16.38,
+      13.1,
+      11.18
+    ],
+    "mib": 62.34,
+    "stripped_mib": 45.54
+  },
+  "added_bytes": 26089464,
+  "added_mib": 24.88,
+  "added_stripped_bytes": 17910416,
+  "added_stripped_mib": 17.08,
+  "machine": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpu": "Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz",
+    "cpus": 12
+  },
+  "method": "scripts/premises/run-PH2.sh: git archive of each commit, cargo build --release --locked -p zygo; bytes as built, and after strip"
+}

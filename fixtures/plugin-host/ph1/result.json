@@ -1,0 +1,41 @@
+{
+  "premise": "PH1",
+  "result": "pass",
+  "spec": "plugin host design PH§8 PP1",
+  "date": "2026-12-04",
+  "platform": "linux",
+  "not_run": [
+    "macos"
+  ],
+  "bound": "the added time of zygo hook statusline with zygo-hud precompiled is under 10 ms at the median",
+  "added_median_ms": 1.699,
+  "median_hud_ms": 4.66,
+  "median_none_ms": 2.961,
+  "paired_median_ms": 1.698,
+  "runs": 300,
+  "warm": 20,
+  "load_before": [
+    3.97,
+    9.44,
+    10.08
+  ],
+  "load_after": [
+    3.89,
+    9.34,
+    10.04
+  ],
+  "machine": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpu": "Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz",
+    "cpus": 12
+  },
+  "zygo": "zygo 0.5.3",
+  "engine": "wasmtime51.0.0-x86_64-linux",
+  "plugin": "zygo-hud",
+  "plugin_wasm_bytes": 147285,
+  "segment_calls_per_render": 19,
+  "line_hud": "▌▌▌ 𝘇𝘆𝗴𝗼 repo  main  ✂ 0  󰅐 0m  offline",
+  "line_none": "▌▌▌ 𝘇𝘆𝗴𝗼 repo  ✂ 0",
+  "method": "scripts/premises/run-PH1.sh: arms timed in turns; time = process start to exit (python3 perf_counter_ns)"
+}
