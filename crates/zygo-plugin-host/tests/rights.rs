@@ -344,7 +344,7 @@ fn state_writes_under_the_data_root_and_the_session_root_under_plugins_state() {
     assert_eq!(tool(&mut set, "alpha", "s", "key one"), Ok("key one".to_string()));
     let data = files_under(&fx.data());
     assert!(!data.is_empty());
-    assert!(data.iter().all(|f| f.starts_with(fx.data().join("plugins").join("alpha"))), "{data:?}");
+    assert!(data.iter().all(|f| f.starts_with(fx.data().join("plugin-data").join("alpha"))), "{data:?}");
     assert!(data.iter().any(|f| std::fs::read(f).unwrap() == b"key one"), "{data:?}");
 
     assert_eq!(tool(&mut set, "alpha", "write-session", "session/notes.txt"), Ok(String::new()));
@@ -353,7 +353,36 @@ fn state_writes_under_the_data_root_and_the_session_root_under_plugins_state() {
     assert_eq!(files_under(&fx.session()), vec![file]);
 
     assert_eq!(tool(&mut set, "alpha", "write-data", "data/x.txt"), Ok(String::new()));
-    assert_eq!(std::fs::read_to_string(fx.data().join("plugins/alpha/x.txt")).unwrap(), "write-data");
+    assert_eq!(std::fs::read_to_string(fx.data().join("plugin-data/alpha/x.txt")).unwrap(), "write-data");
+}
+
+/// D62 (review R1): the data root is `<data>/plugin-data/<name>`, apart from the plugin store `<data>/plugins/`. An old
+/// data folder `<data>/plugins/<name>` moves once on first use; a store folder of a marketplace of that name stays.
+#[test]
+fn the_data_root_is_apart_from_the_store_and_an_old_data_folder_moves_once() {
+    let fx = Fixture::new();
+    let old = fx.data().join("plugins").join("alpha");
+    std::fs::create_dir_all(old.join("state")).unwrap();
+    std::fs::write(old.join("x.txt"), "old data").unwrap();
+    let store = fx.data().join("plugins").join("beta");
+    std::fs::create_dir_all(store.join("p").join("1.0.0")).unwrap();
+    std::fs::write(store.join("p").join("1.0.0").join("f.txt"), "store copy").unwrap();
+    std::fs::write(
+        fx.data().join("plugins").join("manifest.json"),
+        r#"{"version":1,"marketplaces":{"beta":{"source":"s","ref":"v1","commit":"c"}},"plugins":[{"marketplace":"beta","plugin":"p","version":"1.0.0","digest":"d","files":{}}]}"#,
+    )
+    .unwrap();
+    let mut set = load(fx.env(), vec![plugin("alpha", "", &["f-alpha"]), plugin("beta", "", &["f-beta", "w-beta"])]);
+
+    assert_eq!(tool(&mut set, "alpha", "f-alpha", "data/x.txt"), Ok("old data".to_string()));
+    assert_eq!(std::fs::read_to_string(fx.data().join("plugin-data/alpha/x.txt")).unwrap(), "old data");
+    assert!(!old.exists(), "the old data folder moved");
+
+    assert!(tool(&mut set, "beta", "f-beta", "data/p/1.0.0/f.txt").is_err(), "the store copy is not in the data root");
+    assert_eq!(tool(&mut set, "beta", "w-beta", "data/new.txt"), Ok(String::new()));
+    assert_eq!(std::fs::read_to_string(fx.data().join("plugin-data/beta/new.txt")).unwrap(), "w-beta");
+    assert_eq!(std::fs::read_to_string(store.join("p/1.0.0/f.txt")).unwrap(), "store copy", "the store folder stays");
+    assert!(!store.join("new.txt").exists());
 }
 
 #[test]
@@ -431,7 +460,7 @@ fn git_runs_through_the_given_builder_only_when_declared() {
     assert_eq!(fx.git_calls.load(Ordering::SeqCst), 0);
 
     let out = tool(&mut set, "alpha", "g-alpha", "data").expect("git = true");
-    assert_eq!(out, format!("git g-alpha in {}", fx.data().join("plugins").join("alpha").display()));
+    assert_eq!(out, format!("git g-alpha in {}", fx.data().join("plugin-data").join("alpha").display()));
     assert_eq!(fx.git_calls.load(Ordering::SeqCst), 1);
 
     // D46: git runs in any absolute folder; a path that is not absolute is refused.
@@ -497,7 +526,7 @@ fn a_path_outside_the_roots_is_not_reachable() {
 
     #[cfg(unix)]
     {
-        let alpha = fx.data().join("plugins").join("alpha");
+        let alpha = fx.data().join("plugin-data").join("alpha");
         std::os::unix::fs::symlink(&secret, alpha.join("link")).unwrap();
         std::os::unix::fs::symlink(&fx.root, alpha.join("dir-link")).unwrap();
         assert!(tool(&mut set, "alpha", "f-alpha", "data/link").is_err(), "a link to a file outside");

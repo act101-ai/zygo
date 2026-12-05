@@ -113,7 +113,7 @@ pub struct SessionFacts {
 /// part: its own config table and its own `data` and `session` roots.
 #[derive(Clone)]
 pub struct HostEnv {
-    /// The zygo data folder: the `data` root of plugin `<name>` is `<data_dir>/plugins/<name>/`.
+    /// The zygo data folder: the `data` root of plugin `<name>` is `<data_dir>/plugin-data/<name>/` (D62).
     pub data_dir: PathBuf,
     /// The session folder (`$ZYGO_SESSION_DIR`): the `session` root of plugin `<name>` is
     /// `<session_dir>/plugins-state/<name>/`.
@@ -136,7 +136,7 @@ pub struct HostEnv {
     /// The `PATH` that the `exec` right searches; `None` is the `PATH` of this process.
     pub exec_path: Option<OsString>,
     /// The `data` root of a moved first-party plugin: its name and the path of today (PH§6.6), for example the mail
-    /// store. A plugin not in the map has `<data_dir>/plugins/<name>/`.
+    /// store. A plugin not in the map has `<data_dir>/plugin-data/<name>/`.
     pub moved: BTreeMap<String, PathBuf>,
     /// The wall clock of `clock.wall-ms` (D49).
     pub clock: Clock,
@@ -187,6 +187,47 @@ impl HostEnv {
     }
 }
 
+/// The folder of the plugins' data roots under the zygo data folder (D62).
+pub const DATA_ROOTS: &str = "plugin-data";
+
+/// Move the old data folder `<data_dir>/plugins/<name>/` (before D62) to `root`, once: only when `root` does not exist,
+/// the old folder is a real folder (not a link) and it is not a store folder. A store folder is the folder of a
+/// marketplace of the store manifest `<data_dir>/plugins/manifest.json`; a manifest that does not read keeps every
+/// folder where it is. A move that fails leaves both folders as they are.
+fn move_old_data(data_dir: &Path, name: &str, root: &Path) {
+    if root.symlink_metadata().is_ok() {
+        return;
+    }
+    let store = data_dir.join("plugins");
+    let old = store.join(name);
+    if !old.symlink_metadata().is_ok_and(|m| m.is_dir()) || is_store_folder(&store, name) {
+        return;
+    }
+    let Some(parent) = root.parent() else { return };
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    if b.create(parent).is_ok() {
+        let _ = std::fs::rename(&old, root);
+    }
+}
+
+/// Whether `<store>/<name>` is the folder of a marketplace in the store manifest. No manifest: no store folder. A
+/// manifest that does not read or parse: every folder counts as a store folder.
+fn is_store_folder(store: &Path, name: &str) -> bool {
+    let bytes = match std::fs::read(store.join("manifest.json")) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(_) => return true,
+    };
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return true };
+    let pinned = v.get("marketplaces").and_then(|m| m.as_object()).is_some_and(|m| m.contains_key(name));
+    let stored =
+        v.get("plugins").and_then(|p| p.as_array()).is_some_and(|p| p.iter().any(|e| e.get("marketplace").and_then(|m| m.as_str()) == Some(name)));
+    pinned || stored
+}
+
 /// What one plugin may reach: its name, its declared rights and roots, and the session's environment.
 pub(crate) struct Grant {
     pub name: String,
@@ -219,12 +260,15 @@ impl Grant {
         }
     }
 
-    /// The folder of the `data` root.
+    /// The folder of the `data` root: `<data_dir>/plugin-data/<name>/` (D62), apart from the plugin store
+    /// `<data_dir>/plugins/`. An old data folder `<data_dir>/plugins/<name>/` moves there once, at the first use.
     pub fn data_root(&self) -> PathBuf {
-        match self.env.moved.get(&self.name) {
-            Some(old) => old.clone(),
-            None => self.env.data_dir.join("plugins").join(&self.name),
+        if let Some(old) = self.env.moved.get(&self.name) {
+            return old.clone();
         }
+        let root = self.env.data_dir.join(DATA_ROOTS).join(&self.name);
+        move_old_data(&self.env.data_dir, &self.name, &root);
+        root
     }
 
     /// The folder of the `session` root: the session folder itself for a plugin of [`HostEnv::own_session`].

@@ -185,7 +185,7 @@ Rules:
 
   | Root | Access | Given to |
   |---|---|---|
-  | `data` | read and write | every plugin: `<data_dir>/plugins/<name>/` |
+  | `data` | read and write | every plugin: `<data_dir>/plugin-data/<name>/` (D62) |
   | `session` | read and write | every plugin: `$ZYGO_SESSION_DIR/plugins-state/<name>/` |
   | `repo` | read | a plugin that declares `fs = ["repo:read"]` |
   | `workspace` | read and write | a plugin that declares `fs = ["workspace"]`: the workspace state folder of today |
@@ -289,7 +289,7 @@ P6-7 auth providers is core. Its graph nodes do not change (D17).
 |---|---|---|
 | Plugin code and manifest | plugin store (§15.3) | `~/.cache/zygo/marketplaces/…`, verified store copy |
 | Precompiled modules | `zygo-plugin-host` | `~/.cache/zygo/plugins/` |
-| Plugin data | the plugin | `<data_dir>/plugins/<name>/`, or the mapped old path |
+| Plugin data | the plugin | `<data_dir>/plugin-data/<name>/` (D62), or the mapped old path |
 | Plugin session state | the plugin | `$ZYGO_SESSION_DIR/plugins-state/<name>/` |
 | Plugin sets, faults | `zygo-usage` | the usage database |
 | Approvals | `zygo-plugins` | `approvals.toml`, as today |
@@ -379,3 +379,4 @@ Any premise outcome that changes this design is a new ledger row.
 ## Changes
 
 - 2026-12-04 (D41, D42, D43, D44, D45, D46, D47, D48, D49): `zygo:host` becomes 1.1.0, additive under major 1 (PH§6.4). It adds the imports `invocation`, `member`, `core-config`, `lock`, `secrets`, `probe`, `spawn` and `git-ext`, and a CLI mode for `zygo <verb>` with zygo's stdio and no time limit. PH§6.2: hot points stay at 50 ms; other points take a declared `[limits]` value up to a cap. PH§6.6: the rights `env`, `inherit_env`, `zygo_verbs`, `config` and `probe`; `exec zygo` is the running binary; git runs in any folder. PH§6.1: the default-set rights of D45 replace D28.
+- 2026-12-05 (D62): PH§6.6, PH§6.15: the `data` root of a plugin is `<data_dir>/plugin-data/<name>/`, apart from the plugin store `<data_dir>/plugins/<marketplace>/...`; before, it was `<data_dir>/plugins/<name>/`, so a plugin named like a marketplace got that marketplace's store copies. An old data folder `<data_dir>/plugins/<name>/` moves once, at its first use, when it is not the folder of a marketplace in the store manifest.
