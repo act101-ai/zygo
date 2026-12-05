@@ -760,7 +760,7 @@ fn pin_write_refuses_a_history_name_and_prints_none() {
     unchanged(&root);
 }
 
-// ---- Task 3: the pin of v2.9.9 and its fixture ----
+// ---- Task 3: the pin of v2.9.11 and its fixture ----
 
 fn fixture() -> PathBuf {
     repo_root().join("fixtures/act101-marketplace")
@@ -774,7 +774,7 @@ fn toml_of(p: &Path) -> toml::Table {
     std::fs::read_to_string(p).unwrap().parse().unwrap()
 }
 
-const COMMIT: &str = "e284271a71ab6986a2c58025d6714275f8ebed57";
+const COMMIT: &str = "53b7afb324c9d7bc0bc41f90cc27ffa9cf5c8ace";
 #[cfg(unix)]
 const ACT_LITE_DIGEST: &str = "6842d15c7015bf0f9092f9b879775a8e22b4c0610ca45bf4bce26393e112e32e";
 
@@ -784,7 +784,7 @@ fn data_file_pins_a_tag_and_a_commit() {
     let m = pinned();
     assert_eq!((m.name.as_str(), m.source.as_str()), ("act101", "github:act101-ai/act101"));
     assert_eq!(m.default_on, ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
-    assert_eq!(m.git_ref, "v2.9.9");
+    assert_eq!(m.git_ref, "v2.9.11");
     assert_eq!(m.commit.as_deref(), Some(COMMIT));
 }
 
@@ -792,7 +792,7 @@ fn data_file_pins_a_tag_and_a_commit() {
 fn ref_and_commit_agree_across_data_and_fixture() {
     for p in [fixture().join("PIN.toml"), repo_root().join("crates/zygo-plugins/data/act101-approved.toml")] {
         let t = toml_of(&p);
-        assert_eq!(t["ref"], toml::Value::String("v2.9.9".into()), "{}", p.display());
+        assert_eq!(t["ref"], toml::Value::String("v2.9.11".into()), "{}", p.display());
         assert_eq!(t["commit"], toml::Value::String(COMMIT.into()), "{}", p.display());
     }
 }
@@ -826,7 +826,7 @@ fn approved_data_is_what_render_writes_for_the_fixture() {
     assert_eq!(
         render_approved(
             &fixture().join("tree"),
-            "v2.9.9",
+            "v2.9.11",
             COMMIT,
             &names(&["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"])
         )
@@ -839,8 +839,8 @@ fn approved_data_is_what_render_writes_for_the_fixture() {
         ("zygo-hud", "159522a3246bd106fb37242c3ee049e4af1937d66199df6c7b9f6a54f45b371c"),
         ("zygo-shaping", "7f4c4781b26ecef05cc1872d02a925630a330867d34cccb36530914c70dae339"),
         ("zygo-mail", "50e6934dddfeeded44712d9dfb66952b7e0c30995e612ec0827a5f6d20da70d5"),
-        ("zygo-workspace", "ba9a097da6f1c992d06221add48981410c54136cf8d9106f79f4e5c6fe463c0b"),
-        ("zygo-work", "151dc82203ddeae7047b4c3100f905a20f761f105c31c32007d46ae99199637f"),
+        ("zygo-workspace", "289f968dee0fcdcb0d04f0cfd9eeb3735af4512fc495451ff91fd444184f4b49"),
+        ("zygo-work", "3556b5ed47c38e55b54059c47e8c24b8aa7b60d1e3e19970ce039673a46afa60"),
     ];
     let want: Vec<PreApproval> =
         pinned.iter().map(|(n, d)| PreApproval { marketplace: "act101".into(), plugin: (*n).into(), digest: (*d).into() }).collect();
