@@ -344,7 +344,8 @@ pub fn plugin_verb(paths: &Paths, session_dir: Option<&SessionDir>, args: Vec<St
         let opts = opts.clone();
         let Some(plugins) = super::plugin_verbs::open_with(paths, sd, &|| super::plugin_verbs::local_merged(paths), opts) else { continue };
         let (mut session, _scratch) = plugins.into_parts();
-        let Some(c) = session.contributions(Point::Verb, &|_| true).into_iter().find(|c| c.plugin == "zygo-mail" && c.name == "mail") else {
+        // D64: the first-party `zygo-mail` only, never a plugin of that name from another source.
+        let Some(c) = session.first_party_contribution(Point::Verb, "zygo-mail", "mail") else {
             continue;
         };
         return match session.call_as(&c, Call::Verb { args, tty: false }, form) {

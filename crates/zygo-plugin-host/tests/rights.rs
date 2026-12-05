@@ -733,6 +733,26 @@ fn the_own_session_root_is_not_given_by_name() {
     assert_eq!(std::fs::read_to_string(fx.session().join("view.json")).expect("session file"), "w-zygo-work", "the first-party identity");
 }
 
+/// D64: the core routes a call to the first-party identity of a plugin, never to its bare name: `zygo-mail` of another
+/// marketplace, or of act101 with another digest, is not first-party in a set; the pinned one is.
+#[test]
+fn a_same_named_plugin_of_another_source_is_not_first_party() {
+    for (marketplace, digest) in [("aaa", "digest-zygo-mail"), ("act101", "digest-zygo-mail")] {
+        let fx = Fixture::new();
+        let mut src = plugin("zygo-mail", "", &["t-mail"]);
+        src.marketplace = marketplace.to_string();
+        src.digest = digest.to_string();
+        let set = load(fx.env(), vec![src]);
+        assert!(!set.is_first_party("zygo-mail"), "{marketplace}:zygo-mail");
+    }
+    let fx = Fixture::new();
+    let mut src = plugin("zygo-mail", "", &["t-mail"]);
+    src.digest = zygo_plugin_host::first_party::pinned_digest("zygo-mail").expect("pinned").to_string();
+    let set = load(fx.env(), vec![src]);
+    assert!(set.is_first_party("zygo-mail"));
+    assert!(!set.is_first_party("zygo-work"), "a plugin that is not loaded");
+}
+
 /// Review R4 (D32): the right `work_units` is for the first-party `zygo-work` only: another plugin that declares it,
 /// or a `zygo-work` that is not the first-party identity, is off at load with one line.
 #[test]

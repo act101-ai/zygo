@@ -328,6 +328,13 @@ impl LoadedSet {
         self.plugins.iter().any(|p| p.manifest.name == plugin && p.off.is_some())
     }
 
+    /// Whether the loaded plugin named `plugin` is its first-party identity ([`crate::first_party::is_first_party`]):
+    /// the core routes a call that it makes to a first-party plugin by name only when this is true (D64), so a plugin
+    /// of that name from another source never gets it. False when no plugin of that name is loaded.
+    pub fn is_first_party(&self, plugin: &str) -> bool {
+        self.plugins.iter().any(|p| p.manifest.name == plugin && p.first_party)
+    }
+
     /// Call a contribution within the deadline of its point and the memory limit. A trap, a deadline miss or the
     /// memory limit gives `Absent` with one log line and one fault in the sink; the third fault of the session turns
     /// the plugin off, and a plugin that is off is not called.

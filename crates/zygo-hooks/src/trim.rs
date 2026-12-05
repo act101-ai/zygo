@@ -50,6 +50,8 @@ struct PluginFilter<'s> {
     c: zygo_plugin_host::Contribution,
     /// The contribution name after the scrub of plugin text (PH§6.16).
     name: String,
+    /// True when the plugin is its first-party identity (D64).
+    first_party: bool,
 }
 
 impl Filter for PluginFilter<'_> {
@@ -57,8 +59,14 @@ impl Filter for PluginFilter<'_> {
         &self.name
     }
 
+    /// The plugin name of a first-party plugin; empty for a plugin of another source, so a filter of a plugin named
+    /// `zygo-shaping` that is not the first-party one never takes the place of a core step (D64).
     fn plugin(&self) -> &str {
-        &self.c.plugin
+        if self.first_party {
+            &self.c.plugin
+        } else {
+            ""
+        }
     }
 
     fn matches(&mut self, command: &str) -> bool {
@@ -227,11 +235,13 @@ fn shape_guarded(src: &str, si: &ShapeInput, cmd: Option<&str>, plugins: Option<
 /// The shaping filters of the session's plugins, in the order of PH§6.3: none when there is no session.
 fn plugin_filters(session: Option<&RefCell<Session>>) -> Vec<PluginFilter<'_>> {
     let Some(session) = session else { return Vec::new() };
-    let contributions = {
+    let (contributions, first_party) = {
         let s = session.borrow();
-        s.contributions(Point::Filter, &|t| crate::toggle_on(&s, t))
+        let contributions = s.contributions(Point::Filter, &|t| crate::toggle_on(&s, t));
+        let first_party: Vec<bool> = contributions.iter().map(|c| s.is_first_party(&c.plugin)).collect();
+        (contributions, first_party)
     };
-    contributions.into_iter().map(|c| PluginFilter { session, name: esc(&c.name), c }).collect()
+    contributions.into_iter().zip(first_party).map(|(c, first_party)| PluginFilter { session, name: esc(&c.name), c, first_party }).collect()
 }
 
 /// Test seam (feature `test-hooks`; no other build has it): the filters of `zygo-shaping` (PH-20) from the plugin of

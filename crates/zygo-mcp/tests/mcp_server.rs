@@ -711,6 +711,22 @@ fn workspace_down_listed_only_with_the_toggle_and_a_member_marker() {
     assert!(!has(&build_with(&plain, |_| vec![], |_| vec![]).unwrap()));
 }
 
+/// D64: the core routes `workspace_down` to the first-party `zygo-workspace`, never by its bare name: the same plugin
+/// as `aaa:zygo-workspace` in the session's set gives no tool, so no call reaches it.
+#[test]
+fn workspace_down_is_not_routed_to_a_same_named_plugin_of_another_marketplace() {
+    let d = tempfile::tempdir().unwrap();
+    let sd = session(d.path());
+    member_view().save(&sd).unwrap();
+    zygo_plugins::testing::default_set_session(Some(&sd), &["workspace_tool"]).unwrap();
+    let c = in_session(ctx("claude-code".parse::<Agent>().unwrap(), |f| f.workspace_tool = true), &sd);
+    assert_eq!(names(&workspace_down::tools(&c)), ["workspace_down"], "the first-party plugin gives the tool");
+    let mut set = zygo_core::plugin_set::ActiveSet::load(&sd).unwrap();
+    set.plugins.iter_mut().filter(|p| p.name == "zygo-workspace").for_each(|p| p.marketplace = "aaa".to_string());
+    set.save(&sd).unwrap();
+    assert!(workspace_down::tools(&c).is_empty(), "aaa:zygo-workspace got the tool workspace_down");
+}
+
 #[test]
 fn workspace_tool_comes_from_the_config_not_the_view() {
     let d = tempfile::tempdir().unwrap();

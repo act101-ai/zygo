@@ -94,7 +94,8 @@ impl PluginTool {
             return None;
         }
         let mut session = Session::open_with(sd, paths, super::plugin::git_builder(), opts);
-        let c = session.contributions(Point::Tool, &|_| true).into_iter().find(|c| c.plugin == PLUGIN && c.name == name)?;
+        // D64: the first-party plugin only, never a plugin of that name from another source.
+        let c = session.first_party_contribution(Point::Tool, PLUGIN, name)?;
         let defs = match session.call(&c, Call::ToolList) {
             Outcome::Contributed(Reply::Tools(defs)) => defs,
             _ => {

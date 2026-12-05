@@ -228,7 +228,8 @@ pub(crate) fn plugin_verb_with(
     for sd in tries {
         let Some(plugins) = plugin_verbs::open_with(&ctx.paths, sd, &|| plugin_verbs::local_merged(&ctx.paths), opts.clone()) else { continue };
         let (mut session, _scratch) = plugins.into_parts();
-        let Some(c) = session.contributions(Point::Verb, &|_| true).into_iter().find(|c| c.plugin == plugin && c.name == name) else {
+        // D64: the first-party plugin only, never a plugin of that name from another source.
+        let Some(c) = session.first_party_contribution(Point::Verb, plugin, name) else {
             continue;
         };
         return match session.call_as(&c, Call::Verb { args: full, tty: !ctx.slash && std::io::IsTerminal::is_terminal(&std::io::stdout()) }, form) {

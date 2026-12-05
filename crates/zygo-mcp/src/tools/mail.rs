@@ -164,6 +164,10 @@ fn open(
     });
     let opts = SessionOpts { clock, core_config: Some(core_config), exec_seam, secret_policy, ..Default::default() };
     let mut session = Session::open_with(dir, &paths, super::plugin::git_builder(), opts);
+    // D64: the first-party plugin only, never a plugin of that name from another source.
+    if !session.is_first_party(PLUGIN) {
+        return Vec::new();
+    }
     let contributions: Vec<Contribution> = session.contributions(Point::Tool, &|_| true).into_iter().filter(|c| c.plugin == PLUGIN).collect();
     let Some(first) = contributions.first().cloned() else { return Vec::new() };
     let defs = match session.call(&first, Call::ToolList) {

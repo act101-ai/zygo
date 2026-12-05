@@ -54,7 +54,8 @@ pub fn open(ctx: &McpCtx, paths: &Paths, zygo: Option<PathBuf>) -> Option<Worksp
     }
     let opts = SessionOpts { zygo_program: zygo, ..Default::default() };
     let mut session = Session::open_with(dir, paths, super::plugin::git_builder(), opts);
-    let c = session.contributions(Point::Tool, &|_| true).into_iter().find(|c| c.plugin == PLUGIN && c.name == NAME)?;
+    // D64: the first-party plugin only, never a plugin of that name from another source.
+    let c = session.first_party_contribution(Point::Tool, PLUGIN, NAME)?;
     let defs = match session.call(&c, Call::ToolList) {
         Outcome::Contributed(Reply::Tools(defs)) => defs,
         _ => {

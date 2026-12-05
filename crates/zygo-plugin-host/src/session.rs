@@ -291,6 +291,21 @@ impl Session {
         self.off.iter().any(|p| p == plugin) || self.set.as_ref().is_some_and(|s| s.is_off(plugin))
     }
 
+    /// Whether the loaded plugin named `plugin` is its first-party identity (`LoadedSet::is_first_party`, D64).
+    pub fn is_first_party(&self, plugin: &str) -> bool {
+        self.set.as_ref().is_some_and(|s| s.is_first_party(plugin))
+    }
+
+    /// The contribution `name` to `point` of the first-party plugin `plugin` (D64): the core's call to a plugin of the
+    /// default set by name goes there, never to a plugin of that name from another source. `None` when that plugin is
+    /// not loaded as its first-party identity, is off, or does not give the contribution. Toggles are not checked.
+    pub fn first_party_contribution(&self, point: Point, plugin: &str, name: &str) -> Option<Contribution> {
+        if !self.is_first_party(plugin) {
+            return None;
+        }
+        self.contributions(point, &|_| true).into_iter().find(|c| c.plugin == plugin && c.name == name)
+    }
+
     /// The contributions to `point` in the order of PH§6.3, without those of a plugin that is off and of a plugin
     /// whose `toggle` is off (D21): `toggle_on` gives the effective value of a `[features]` key. A contribution that the
     /// manifest marks `ungated` stays when the toggle is off (D56).
