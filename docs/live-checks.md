@@ -749,6 +749,16 @@ Plugin host design PH§8 (PP1, PP2, PP5), PH-C5; node PH-19, D26. The records ar
 
 Pass: PH1, the added time is under 10 ms at the median on Linux and on macOS; PH5, under 1 ms at the median. PH2 has no bound. Fail of PH1: the controller adds the ledger row of PH§8 (a resident hook process) before PH-20; fail of PH5: a new ledger row before PH-26. Side effects: none outside the scratch folder (the builds write only there; `target/` of the repository is read).
 
+## PH3, PH4 (plugin host: plugin sizes, reproducible build)
+
+Plugin host design PH§8 (PP3, PP4), PH§6.10, D19; node PH-25, D26. The records are `fixtures/plugin-host/ph3/` and `ph4/` and the rows PH3 and PH4 of `docs/premises.md`. No agent, no network beyond the crates of `plugins/Cargo.lock` (in the cargo cache after one `sh scripts/build-plugins.sh`), no key. Never in CI; `sh scripts/check-premises.sh` reads only the records. Needs git, python3 and cargo with the wasm32-wasip2 target of `rust-toolchain.toml`.
+
+1. PH3: `sh scripts/premises/run-PH3.sh` (about 1 minute of builds). `git archive` of `HEAD` into a scratch folder, then `sh scripts/build-plugins.sh` there (release, wasm32-wasip2, each plugin of `plugins/`). For each plugin the record holds the bytes of `zygo/plugin.wasm`, the bytes of the plugin folder `target/plugins/<name>/` (the sum of its regular files) and its largest other file.
+2. PH4, first machine: `sh scripts/premises/run-PH4.sh` (about 1 minute). Two clean checkouts of `HEAD` (`git worktree add --detach` into a scratch folder, at two paths), each built with `sh scripts/build-plugins.sh zygo-work` into its own `target/`; the record holds the two sha256 digests of `zygo/plugin.wasm` and the second-machine command. The script removes both worktrees on exit.
+3. PH4, second machine (another computer, or a CI runner): from a checkout that holds the script, `sh scripts/premises/run-PH4.sh --commit <commit> --plugin zygo-work --expect <digest>`, with the commit and the digest of `fixtures/plugin-host/ph4/result.json` (its `second_machine.command`). One clean checkout, one build; it prints `run-PH4: second machine: same <digest> (…)` and exits 0, or `differs: got …` and exits 1. It writes no record: the operator copies the line into `second_machine` of the record and into the PH4 row, and sets the row to `verified` (same) or `failed` (differs; the record's `result` then is `fail`).
+
+Pass: PH3, each `plugin.wasm` at most 16 MiB, each plugin folder at most 20 MiB and each other file at most 1 MiB; PH4, the same digest from both checkouts and from the second machine. Fail of PH3: a new ledger row before PH-26. Fail of PH4: the pin uses the digest of the release build and the release keeps the built file as the one source (PH§8), by a new ledger row before PH-26. Side effects: none outside the scratch folder (`target/` of the repository is not written; PH4 adds and removes two worktrees of the repository).
+
 ## Results
 
 | Id | Check | Agent | Version | Date | Result | Evidence |

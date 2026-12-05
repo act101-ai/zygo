@@ -1,0 +1,79 @@
+{
+  "premise": "PH3",
+  "result": "pass",
+  "spec": "plugin host design PH§8 PP3; D19",
+  "date": "2026-12-05",
+  "platform": "linux",
+  "machine": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpus": 12
+  },
+  "commit": "2efb0957c6a749c90ffd1dd7d94e405e30ce9f8a",
+  "subject": "work(PH-25): start",
+  "toolchain": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "target": "wasm32-wasip2",
+  "build_seconds": 48,
+  "bound": {
+    "wasm_bytes": 16777216,
+    "folder_bytes": 20971520,
+    "other_file_bytes": 1048576
+  },
+  "sizes": {
+    "zygo-compact": {
+      "wasm_bytes": 62627,
+      "wasm_mib": 0.06,
+      "folder_bytes": 63204,
+      "folder_mib": 0.06,
+      "largest_other_file": "zygo/plugin.toml",
+      "largest_other_bytes": 346,
+      "fits": true
+    },
+    "zygo-hud": {
+      "wasm_bytes": 147285,
+      "wasm_mib": 0.14,
+      "folder_bytes": 149729,
+      "folder_mib": 0.143,
+      "largest_other_file": "zygo/plugin.toml",
+      "largest_other_bytes": 2198,
+      "fits": true
+    },
+    "zygo-mail": {
+      "wasm_bytes": 1886634,
+      "wasm_mib": 1.799,
+      "folder_bytes": 1889293,
+      "folder_mib": 1.802,
+      "largest_other_file": "zygo/plugin.toml",
+      "largest_other_bytes": 2403,
+      "fits": true
+    },
+    "zygo-shaping": {
+      "wasm_bytes": 1029435,
+      "wasm_mib": 0.982,
+      "folder_bytes": 1030371,
+      "folder_mib": 0.983,
+      "largest_other_file": "zygo/plugin.toml",
+      "largest_other_bytes": 696,
+      "fits": true
+    },
+    "zygo-work": {
+      "wasm_bytes": 826157,
+      "wasm_mib": 0.788,
+      "folder_bytes": 830733,
+      "folder_mib": 0.792,
+      "largest_other_file": "zygo/plugin.toml",
+      "largest_other_bytes": 4403,
+      "fits": true
+    },
+    "zygo-workspace": {
+      "wasm_bytes": 1501821,
+      "wasm_mib": 1.432,
+      "folder_bytes": 1504965,
+      "folder_mib": 1.435,
+      "largest_other_file": "zygo/plugin.toml",
+      "largest_other_bytes": 2923,
+      "fits": true
+    }
+  },
+  "method": "scripts/premises/run-PH3.sh: git archive of the commit, sh scripts/build-plugins.sh (release, wasm32-wasip2); folder bytes are the sum of the regular files of target/plugins/<name>/"
+}

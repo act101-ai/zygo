@@ -517,6 +517,30 @@ for id in PH1 PH2 PH5; do
     case "$OUT" in *" $id "* | *" $id)"*) ;; *) fail "ok line lacks ' $id'" ;; esac
 done
 
+# Node PH-25 (plugin host design PH§8 PP3, PP4; D26): the rows PH3 and PH4 and their records.
+CASE="PH: the ok line names PH3 and PH4"
+D=$(mk ph-ids-34)
+run "$D"
+expect_ok
+for id in PH3 PH4; do
+    case "$OUT" in *" $id "* | *" $id)"*) ;; *) fail "ok line lacks ' $id'" ;; esac
+done
+
+for id in PH3 PH4; do
+    CASE="PH: a removed $id row"
+    D=$(mk "ph-removed-$id")
+    edit "$D/docs/premises.md" "/^| $id |/d"
+    run "$D"
+    expect_fail "$id: expected exactly one row, found 0"
+
+    lid=$(printf '%s' "$id" | tr 'A-Z' 'a-z')
+    CASE="PH: a removed $id record"
+    D=$(mk "ph-norec-$id")
+    rm -f "$D/fixtures/plugin-host/$lid/result.json"
+    run "$D"
+    expect_fail "$id: evidence path fixtures/plugin-host/$lid/result.json is missing, not a regular file, or trivial"
+done
+
 CASE="PH: a removed PH5 row"
 D=$(mk ph-removed)
 edit "$D/docs/premises.md" '/^| PH5 |/d'

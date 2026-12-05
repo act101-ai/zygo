@@ -26,11 +26,11 @@ PIDS="PP1"
 # Auth providers design A§7 (nodes AP-1, AP-2, D4): PA rows; no spec-note rule. A PA row may also have the
 # result "facts recorded" (node AP-2: PA1 and PA2 record facts; their pass runs in node AP-17).
 AIDS="PA5 PA1 PA2 PA3"
-# Plugin host design PH§8 (node PH-19, D26): its premises PP1, PP2 and PP5 as PH rows; no spec-note rule. A PH row may
-# also have the result "open" (a platform of the premise was not run: the operator decides) or "facts recorded" (no
-# pass bound: PH2). Its evidence names fixtures/plugin-host/<id in lower case>/result.json, whose top-level "result"
+# Plugin host design PH§8 (nodes PH-19, PH-25; D26): its premises PP1 to PP5 as the PH rows PH1 to PH5; no spec-note
+# rule. A PH row may also have the result "open" (a platform or a machine of the premise was not run: the operator
+# decides) or "facts recorded" (no pass bound: PH2). Its evidence names fixtures/plugin-host/<id in lower case>/result.json, whose top-level "result"
 # agrees with the row: verified and open give pass, failed gives fail, facts recorded gives recorded.
-HIDS="PH1 PH2 PH5"
+HIDS="PH1 PH2 PH3 PH4 PH5"
 
 fail() { printf '%s\n' "check-premises: $*"; exit 1; }
 
