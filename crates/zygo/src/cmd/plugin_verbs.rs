@@ -17,7 +17,7 @@ use zygo_core::module::order;
 use zygo_core::paths::Paths;
 use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_dir::SessionDir;
-use zygo_plugin_host::session::Session;
+use zygo_plugin_host::session::{Session, SessionOpts};
 use zygo_plugin_host::{Call, CheckResult, Contribution, GitBuilder, Outcome, Point, Reply};
 
 use super::verbs::{VerbCtx, VERBS};
@@ -72,11 +72,16 @@ fn git_builder() -> GitBuilder {
 /// session, the selection of `merged` (PH-7 `plugin_host::select`). Each line of a plugin that is not loaded goes to
 /// stderr.
 pub fn open(paths: &Paths, session_dir: Option<&SessionDir>, merged: &dyn Fn() -> Option<Merged>) -> Option<Plugins> {
+    open_with(paths, session_dir, merged, SessionOpts::default())
+}
+
+/// [`open`] with the session options `opts` (the CLI mode and the seams of D42 and D49; PH-21).
+pub fn open_with(paths: &Paths, session_dir: Option<&SessionDir>, merged: &dyn Fn() -> Option<Merged>, opts: SessionOpts) -> Option<Plugins> {
     if let Some(sd) = session_dir {
         if ActiveSet::load(sd).is_none_or(|s| s.plugins.is_empty()) {
             return None;
         }
-        let session = Session::open(sd, paths, git_builder());
+        let session = Session::open_with(sd, paths, git_builder(), opts);
         print_lines(session.lines());
         return Some(Plugins { session, scratch: None });
     }
@@ -104,7 +109,7 @@ pub fn open(paths: &Paths, session_dir: Option<&SessionDir>, merged: &dyn Fn() -
         let _ = std::fs::remove_dir_all(&scratch);
         return None;
     }
-    let session = Session::open(&sd, paths, git_builder());
+    let session = Session::open_with(&sd, paths, git_builder(), opts);
     print_lines(session.lines());
     Some(Plugins { session, scratch: Some(Scratch(scratch)) })
 }

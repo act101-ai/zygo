@@ -533,8 +533,19 @@ pub struct SegRow {
 /// segment has one text form (rule 5).
 pub const SEGMENTS: &[SegRow] = &[
     SegRow { name: "trimmed", render: |h, _| h.trimmed() },
-    SegRow { name: "name", render: |h, drops| h.member_name(h.holds("worktree") && !drops.contains(&"worktree")) },
-    SegRow { name: "mail", render: |h, _| h.mail() },
+    // The segments of the plugin `zygo-mail` (PH-21): the plugin gives their runs (`Hud::moved`); the frame keeps the
+    // coupled rule of `name` (SL§6.1 rule 6).
+    SegRow {
+        name: "name",
+        render: |h, drops| {
+            if h.holds("worktree") && !drops.contains(&"worktree") && h.name_is_worktree() {
+                None
+            } else {
+                h.moved("name")
+            }
+        },
+    },
+    SegRow { name: "mail", render: |h, _| h.moved("mail") },
     // The line 1 segments of the plugin `zygo-hud` (D31): the plugin gives their runs (`Hud::moved`).
     SegRow { name: "phase", render: |h, _| h.moved("phase") },
     SegRow { name: "work", render: |h, _| h.moved("work") },
@@ -570,9 +581,6 @@ pub const SEGMENTS: &[SegRow] = &[
 
 /// The color of a fixed style that does not parse: the default foreground.
 const PLAIN_COLOR: Color = Color { weight: Weight::Normal, fg: ColorFg::Default };
-
-/// The most cells of the member name (H§6.6, AU19).
-const MEMBER_CELLS: usize = 32;
 
 /// The most cells of the segment `effort` (H§6.6, AU19), which the plugin `zygo-hud` cuts; the tests of the frame
 /// check the cut.
@@ -716,20 +724,10 @@ impl<'a> Hud<'a> {
         None
     }
 
-    /// M§9a: the slot `name` (bold, default foreground); hidden while the worktree segment shows the same name (M§13 #11).
-    fn member_name(&self, worktree_shown: bool) -> Option<Vec<Run>> {
-        let n = present(&self.d.member_name)?;
-        if worktree_shown && present(&self.d.worktree) == Some(n) {
-            return None;
-        }
-        Some(vec![run(self.slot("name"), name(n, MEMBER_CELLS))])
-    }
-
-    /// M§9a, M§13 #10: the slot `mail` (yellow); nothing at zero; `99+` above 99.
-    fn mail(&self) -> Option<Vec<Run>> {
-        let n = self.d.unread.filter(|&n| n >= 1)?;
-        let count = if n > 99 { "99+".to_string() } else { n.to_string() };
-        Some(vec![run(self.slot("mail"), iconed(self.g.mail, &count))])
+    /// M§9a, M§13 #11: the member name is the name of the worktree, so the `name` segment hides while the worktree
+    /// segment shows.
+    fn name_is_worktree(&self) -> bool {
+        present(&self.d.member_name).is_some_and(|n| present(&self.d.worktree) == Some(n))
     }
 
     /// OP1: estimated tokens = ceil(bytes ÷ `BYTES_PER_TOKEN`). A local segment.

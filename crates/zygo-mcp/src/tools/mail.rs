@@ -1,13 +1,15 @@
 //! The mail tools mail_send, mail_read, mail_list (M§8, M§8a item 2, M§9).
 
 use std::collections::HashSet;
+use std::io::Write;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use serde_json::{json, Map, Value};
 use zygo_config::{LoadContext, MailConfig};
 use zygo_core::paths::Paths;
+use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_view::{Member, SessionView};
 use zygo_mail_sync::address::{resolve_to, To};
 use zygo_mail_sync::env::{Env, NoSeam, Spawner, SystemClock, TmuxWake};
@@ -16,8 +18,10 @@ use zygo_mail_sync::public::LsRemote;
 use zygo_mail_sync::registry::read_cache;
 use zygo_mail_sync::spawn::{trigger, ChildSpawner};
 use zygo_mail_sync::state::SyncPaths;
+use zygo_plugin_host::session::{Session, SessionOpts};
+use zygo_plugin_host::{Call, ConfigScope, Contribution, CoreConfig, ExecCall, ExecFn, Outcome, Point, ProcessOutput, Reply};
 use zygo_redact::DeadlinePolicy;
-use zygo_workspace::mail::{self, names, store, wake};
+use zygo_workspace::mail;
 use zygo_workspace::state::{Phase, Store, Workspace};
 
 use crate::tool::{McpCtx, Tool, ToolDef, ToolError};
@@ -28,8 +32,6 @@ pub const NO_POLL: &str = "Do not poll; zygo wakes you when mail arrives.";
 /// [`NO_POLL`]: it has no pane, so zygo cannot wake it.
 pub const NO_WAKE: &str = "Do not poll in a loop.";
 
-/// The `max` of `mail_read` when the call gives none.
-const READ_DEFAULT: usize = 10;
 /// The error of `mail_send` while the workspace stops (M§9, AU86).
 const STOPPING: &str = "zygo: workspace is stopping";
 /// The error of an addressed send when the config does not load (MS-19 D2; the text of the sync gate line).
@@ -38,12 +40,14 @@ const NO_CONFIG: &str = "zygo: mail sync cannot run: the config does not load";
 /// The send time: `SystemTime::now` in `tools`, a fixed time in the tests.
 #[doc(hidden)]
 pub type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
-/// The wake after a send (M§7.3) with the keys sent to: `wake::after_send` in `tools`, a recorder in the tests.
+/// The wake after a send (M§7.3) with the keys sent to: a recorder in the tests (the plugin's `zygo mail wake` in
+/// `tools`).
 #[doc(hidden)]
 pub type Waker = Arc<dyn Fn(&Paths, &Workspace, &[String], &MailConfig) + Send + Sync>;
 
-/// The three mail tools, only for a workspace member with mail on (A1, AU58). The user config gives `[mail]`; a config
-/// that cannot be loaded lists no tool.
+/// The three mail tools of the plugin `zygo-mail` (PH-21), only for a workspace member with mail on (A1, AU58). The
+/// user config gives `[mail]`; a config that cannot be loaded lists no tool. The wake after a send is the plugin's
+/// `zygo mail wake` (a child of this binary).
 pub fn tools(ctx: &McpCtx) -> Vec<Box<dyn Tool>> {
     if gate(ctx).is_none() {
         return Vec::new();
@@ -52,8 +56,7 @@ pub fn tools(ctx: &McpCtx) -> Vec<Box<dyn Tool>> {
     let Ok(merged) = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }) else {
         return Vec::new();
     };
-    let wake: Waker = Arc::new(|p: &Paths, ws: &Workspace, keys: &[String], cfg: &MailConfig| wake::after_send(p, ws, &tmux_program(), keys, cfg));
-    tools_with(ctx, paths, merged.config.mail, Arc::new(SystemTime::now), wake)
+    open(ctx, paths, merged.config.mail, None, None, Box::new(production_spawner()), DeadlinePolicy::default())
 }
 
 /// `tools` with the paths, the `[mail]` config, the clock and the waker given.
@@ -79,7 +82,61 @@ pub fn tools_with_sync(
     spawner: Box<dyn Spawner>,
     secret_policy: DeadlinePolicy,
 ) -> Vec<Box<dyn Tool>> {
+    let seam = wake_seam(paths.clone(), cfg.clone(), wake);
+    open(ctx, paths, cfg, Some(clock), Some(seam), spawner, secret_policy)
+}
+
+/// The test seam of the plugin's program starts (D49): `zygo mail wake --ws-id <id> <keys>` calls `wake` with the
+/// state of the workspace as it is after the send (the state the send read under `mail/lock`, M§5 P1); no other
+/// program starts.
+fn wake_seam(paths: Paths, cfg: MailConfig, wake: Waker) -> ExecFn {
+    Arc::new(move |c: &ExecCall| {
+        let ok = ProcessOutput { status: 0, stdout: Vec::new(), stderr: Vec::new() };
+        match c.args.as_slice() {
+            [mail, w, flag, id, keys @ ..] if c.program == "zygo" && mail == "mail" && w == "wake" && flag == "--ws-id" => {
+                if let Ok(Some(ws)) = Store::open(&paths, id).read() {
+                    wake(&paths, &ws, keys, &cfg);
+                }
+                Ok(ok)
+            }
+            _ => Err(format!("{} {:?}: not a program of the test seam", c.program, c.args)),
+        }
+    })
+}
+
+/// The tools of the plugin `zygo-mail` of the session's plugins for the member of `ctx`: none outside a member, with
+/// no `plugins.json`, without the plugin, or when its tool list fails (one stderr line).
+fn open(
+    ctx: &McpCtx,
+    paths: Paths,
+    cfg: MailConfig,
+    clock: Option<Clock>,
+    exec_seam: Option<ExecFn>,
+    spawner: Box<dyn Spawner>,
+    secret_policy: DeadlinePolicy,
+) -> Vec<Box<dyn Tool>> {
     let Some(member) = gate(ctx) else { return Vec::new() };
+    let Some(dir) = ctx.session_dir.as_ref() else { return Vec::new() };
+    if !ActiveSet::load(dir).is_some_and(|s| s.plugins.iter().any(|p| p.name == PLUGIN)) {
+        return Vec::new();
+    }
+    let mail_cfg = cfg.clone();
+    // The `[mail]` section is the config the tools got (today's source); the plugin declares no other section.
+    let core_config: CoreConfig = Arc::new(move |name: &str, _scope: ConfigScope| match name {
+        "mail" => zygo_plugin_host::session::section_text(&mail_cfg).map(Some),
+        _ => Ok(None),
+    });
+    let opts = SessionOpts { clock: clock.clone(), core_config: Some(core_config), exec_seam, ..Default::default() };
+    let mut session = Session::open_with(dir, &paths, super::plugin::git_builder(), opts);
+    let contributions: Vec<Contribution> = session.contributions(Point::Tool, &|_| true).into_iter().filter(|c| c.plugin == PLUGIN).collect();
+    let Some(first) = contributions.first().cloned() else { return Vec::new() };
+    let defs = match session.call(&first, Call::ToolList) {
+        Outcome::Contributed(Reply::Tools(defs)) => defs,
+        _ => {
+            let _ = writeln!(std::io::stderr().lock(), "zygo mcp: plugin {PLUGIN}: tool list failed; its tools are not listed");
+            return Vec::new();
+        }
+    };
     let sync = Env {
         paths: paths.clone(),
         clock: Box::new(SystemClock),
@@ -89,9 +146,20 @@ pub fn tools_with_sync(
         wake: Box::new(TmuxWake { tmux: tmux_program() }),
         secret_policy,
     };
-    let m = Arc::new(Mail { paths, ws_id: member.ws_id, pane: member.pane, direct: member.direct, cfg, clock, wake, sync });
-    vec![Box::new(MailSend(Arc::clone(&m))), Box::new(MailRead(Arc::clone(&m))), Box::new(MailList(m))]
+    let clock = clock.unwrap_or_else(|| Arc::new(SystemTime::now));
+    let m = Arc::new(Mail { paths, ws_id: member.ws_id, pane: member.pane, clock, sync, pool: Arc::new(Mutex::new(session)) });
+    let mut v: Vec<Box<dyn Tool>> = Vec::new();
+    for c in contributions {
+        let Some(d) = defs.iter().find(|d| d.name == c.name) else { continue };
+        let Ok(input_schema) = serde_json::from_str::<Value>(&d.input_schema) else { continue };
+        let def = ToolDef { name: c.name.clone(), description: d.description.clone(), input_schema };
+        v.push(Box::new(MailTool { mail: Arc::clone(&m), contribution: c, def }));
+    }
+    v
 }
+
+/// The plugin of the mail tools.
+const PLUGIN: &str = "zygo-mail";
 
 /// The member marker when `[features] mail` is on, the session view reads, has `mail` on and has a marker (A1).
 fn gate(ctx: &McpCtx) -> Option<Member> {
@@ -138,16 +206,14 @@ struct Mail {
     paths: Paths,
     ws_id: String,
     pane: String,
-    /// The `direct` of the view marker: the tool texts promise no wake.
-    direct: bool,
-    cfg: MailConfig,
     clock: Clock,
-    wake: Waker,
     /// The seams of the sync child start after a remote send (S§8.1 row 1).
     sync: Env,
+    /// The session of the plugin `zygo-mail`.
+    pool: Arc<Mutex<Session>>,
 }
 
-/// Where `mail_send` sends: a local `to` for the M§5 send, or the result of a remote send (S§7.2).
+/// Where `mail_send` sends: a local `to` for the plugin's send, or the result of a remote send (S§7.2).
 enum Route {
     Local(String),
     Sent(Value),
@@ -161,10 +227,6 @@ impl Mail {
             Ok(None) => Err(ToolError::Failed(format!("zygo: workspace {} has no state", self.ws_id))),
             Err(e) => Err(ToolError::Failed(format!("zygo: workspace {}: {e}", self.ws_id))),
         }
-    }
-
-    fn dir(&self) -> PathBuf {
-        mail::mail_dir(&self.paths, &self.ws_id)
     }
 
     /// The merged config, read at each call; `None` when it does not load (MS-19 D2).
@@ -184,13 +246,10 @@ impl Mail {
         read_cache(&sp).addresses().into_iter().filter(|a| seen.insert(a.clone())).collect()
     }
 
-    /// S§7.2: a `to` without `@` is local (M§8). A `to` with `@` resolves against the host in force with sync on;
-    /// a remote address goes through the S§7.2 rules and the S§8.6 send-time pass into the outbox, then the sync
-    /// child starts with no gap (S§8.1 row 1).
+    /// S§7.2: a `to` with `@` resolves against the host in force with sync on; a remote address goes through the S§7.2
+    /// rules and the S§8.6 send-time pass into the outbox, then the sync child starts with no gap (S§8.1 row 1). The
+    /// mail sync moves with PH-22; until then this route stays in the core.
     fn route(&self, ws: &Workspace, to: &str, subject: &str, body: &str) -> Result<Route, ToolError> {
-        if !to.contains('@') {
-            return Ok(Route::Local(to.into()));
-        }
         let Some(cfg) = self.config() else { return Err(ToolError::Failed(NO_CONFIG.into())) };
         let settings = mail::sync_for_workspace(&cfg, ws);
         let own: Vec<String> = settings.iter().map(|s| s.host.clone()).collect();
@@ -219,7 +278,29 @@ impl Mail {
         trigger(&self.sync, &self.ws_id, None, &|t| store.log_error(&format!("mail_send: {t}")));
         Ok(Route::Sent(json!({"sent": [{"id": id.to_string(), "to": format!("{}@{}", a.name, a.host)}], "refused": []})))
     }
+
+    /// The plugin's call of the tool of `c` with `args`. A reply is the parsed JSON of the plugin's text (D49: the
+    /// wire text is the same); an error that starts with `Invalid params: ` is invalid params with the rest of the
+    /// text, as today; a fault names the plugin (PH§6.5).
+    fn plugin_call(&self, c: &Contribution, args: &Value) -> Result<Value, ToolError> {
+        let mut session = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+        if session.is_off(PLUGIN) {
+            return Err(ToolError::Failed(format!("plugin {PLUGIN} off: faults; tool {} has no result", c.name)));
+        }
+        match session.call(c, Call::ToolCall { args: args.to_string() }) {
+            Outcome::Contributed(Reply::ToolResult(r)) if r.is_error => match r.text.strip_prefix(INVALID) {
+                Some(rest) => Err(ToolError::InvalidParams(rest.to_string())),
+                None => Err(ToolError::Failed(r.text)),
+            },
+            Outcome::Contributed(Reply::ToolResult(r)) => Ok(serde_json::from_str(&r.text).unwrap_or(Value::String(r.text))),
+            Outcome::Contributed(_) => Err(ToolError::Failed(format!("plugin {PLUGIN}: tool {}: not a tool result", c.name))),
+            Outcome::Absent(kind) => Err(ToolError::Failed(format!("plugin {PLUGIN}: tool {}: {}; no result", c.name, kind.as_str()))),
+        }
+    }
 }
+
+/// The marker of an argument error in a reply of the plugin.
+const INVALID: &str = "Invalid params: ";
 
 fn failed(e: mail::MailError) -> ToolError {
     ToolError::Failed(e.to_string())
@@ -282,85 +363,46 @@ fn list_def(direct: bool) -> ToolDef {
     )
 }
 
-struct MailSend(Arc<Mail>);
-struct MailRead(Arc<Mail>);
-struct MailList(Arc<Mail>);
-
-impl Tool for MailSend {
-    fn def(&self) -> ToolDef {
-        send_def(self.0.direct)
-    }
-
-    fn call(&self, args: Value) -> Result<Value, ToolError> {
-        let obj = object(&args, &["to", "subject", "body"])?;
-        let (to, subject, body) = (string(obj, "to")?, string(obj, "subject")?, string(obj, "body")?);
-        let m = &self.0;
-        let ws = m.workspace()?;
-        // AU86 with AU83: stopping blocks only while `down` holds `op.lock`.
-        if ws.phase == Phase::Stopping && !Store::open(&m.paths, &m.ws_id).op_lock_free() {
-            return Err(ToolError::Failed(STOPPING.into()));
-        }
-        let to = match m.route(&ws, to, subject, body)? {
-            Route::Sent(v) => return Ok(v),
-            Route::Local(n) => n,
-        };
-        let report = mail::send(&m.paths, &ws, Some(&m.pane), &to, subject, body, &m.cfg, (m.clock)()).map_err(failed)?;
-        let refused: Vec<String> = report.refused.iter().map(|r| r.error.to_string()).collect();
-        if report.sent.is_empty() && !refused.is_empty() {
-            return Err(ToolError::Failed(refused.join("\n")));
-        }
-        // The labels and the wake use the state `send` read under `mail/lock` (M§5 P1), not `ws`.
-        // E§5.7: a direct member has no pane, so zygo cannot wake it: its entry says `"wake": "none"`.
-        let direct = |key: &str| report.workspace.members.get(key).is_some_and(|r| r.direct);
-        let sent: Vec<Value> = report
-            .sent
-            .iter()
-            .map(|s| if direct(&s.key) { json!({"id": s.id, "to": s.label, "wake": "none"}) } else { json!({"id": s.id, "to": s.label}) })
-            .collect();
-        let keys: Vec<String> = report.sent.iter().map(|s| s.key.clone()).collect();
-        if !keys.is_empty() {
-            (m.wake)(&m.paths, &report.workspace, &keys, &m.cfg);
-        }
-        Ok(json!({"sent": sent, "refused": refused}))
-    }
+/// One mail tool of the plugin.
+struct MailTool {
+    mail: Arc<Mail>,
+    contribution: Contribution,
+    def: ToolDef,
 }
 
-impl Tool for MailRead {
+impl Tool for MailTool {
     fn def(&self) -> ToolDef {
-        read_def(self.0.direct)
+        self.def.clone()
     }
 
     fn call(&self, args: Value) -> Result<Value, ToolError> {
-        let obj = object(&args, &["max"])?;
-        let max = match obj.get("max") {
-            None => READ_DEFAULT,
-            Some(v) => match v.as_u64() {
-                Some(n) if n >= 1 => usize::try_from(n).unwrap_or(usize::MAX),
-                _ => return Err(ToolError::InvalidParams("max must be an integer of at least 1".into())),
-            },
-        };
-        let m = &self.0;
-        m.workspace()?;
-        let msgs = store::read(&m.dir(), &m.pane, max).map_err(failed)?;
-        Ok(json!({"messages": msgs}))
-    }
-}
-
-impl Tool for MailList {
-    fn def(&self) -> ToolDef {
-        list_def(self.0.direct)
-    }
-
-    fn call(&self, args: Value) -> Result<Value, ToolError> {
-        object(&args, &[])?;
-        let m = &self.0;
-        let ws = m.workspace()?;
-        let dir = m.dir();
-        let unread = store::unread(&dir, &m.pane).map_err(failed)?;
-        let messages: Vec<Value> =
-            store::list(&dir, &m.pane).map_err(failed)?.into_iter().map(|s| json!({"id": s.id, "from": s.from, "subject": s.subject})).collect();
-        let members: Vec<Value> = names::members(&ws).into_iter().map(|t| json!({"key": t.key, "name": t.name})).collect();
-        Ok(json!({"unread": unread, "messages": messages, "members": members, "remote": m.remote(&ws)}))
+        let m = &self.mail;
+        match self.contribution.name.as_str() {
+            "mail_send" if args.get("to").and_then(Value::as_str).is_some_and(|to| to.contains('@')) => {
+                // A send to `<name>@<host>` (S§7.2): the checks of the plugin, in its order, then the core route.
+                let obj = object(&args, &["to", "subject", "body"])?;
+                let (to, subject, body) = (string(obj, "to")?, string(obj, "subject")?, string(obj, "body")?);
+                let ws = m.workspace()?;
+                // AU86 with AU83: stopping blocks only while `down` holds `op.lock`.
+                if ws.phase == Phase::Stopping && !Store::open(&m.paths, &m.ws_id).op_lock_free() {
+                    return Err(ToolError::Failed(STOPPING.into()));
+                }
+                match m.route(&ws, to, subject, body)? {
+                    Route::Sent(v) => Ok(v),
+                    Route::Local(n) => m.plugin_call(&self.contribution, &json!({"to": n, "subject": subject, "body": body})),
+                }
+            }
+            "mail_list" => {
+                let mut v = m.plugin_call(&self.contribution, &args)?;
+                // S§10.4: the remote addresses of the member cache (the mail sync moves with PH-22).
+                if let Some(obj) = v.as_object_mut() {
+                    let remote = m.workspace().map(|ws| m.remote(&ws)).unwrap_or_default();
+                    obj.insert("remote".into(), json!(remote));
+                }
+                Ok(v)
+            }
+            _ => m.plugin_call(&self.contribution, &args),
+        }
     }
 }
 

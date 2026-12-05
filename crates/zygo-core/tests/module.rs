@@ -65,18 +65,17 @@ fn hook(name: &str) -> HookDecl {
 #[test]
 fn module_ids_toggles_and_flags_match_rule_2() {
     // HC§6.2 rule 2: (id, (key, default, profile, view, session)).
-    let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 9] = [
+    let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 8] = [
         ("base", None),
         ("results", Some(("results", true, true, ViewUse::Replaces, true))),
         ("work_units", Some(("work_units", true, true, ViewUse::Replaces, true))),
         ("workspace_tool", Some(("workspace_tool", false, false, ViewUse::No, false))),
-        ("mail", Some(("mail", true, false, ViewUse::Both, false))),
         ("statusline", None),
         ("plan", None),
         ("workspace", None),
         ("lead_edit", None),
     ];
-    assert_eq!(Module::COUNT, 9);
+    assert_eq!(Module::COUNT, 8);
     assert_eq!(Module::ALL.map(|m| m.as_str()), table.map(|(id, _)| id));
     for (id, row) in table {
         let want = match row {
@@ -88,10 +87,14 @@ fn module_ids_toggles_and_flags_match_rule_2() {
         };
         assert_eq!(m(id).spec().toggle, want, "toggle of {id}");
     }
-    // PH-16: the module `compact_tool` moved into the plugin `zygo-compact`; its key stays (D21).
+    // PH-16, PH-21: the modules `compact_tool` and `mail` moved into the plugins `zygo-compact` and `zygo-mail`; their
+    // keys stay (D21).
     assert_eq!(
         zygo_core::module::PLUGIN_TOGGLES,
-        [ToggleKey { key: "compact_tool", default: true, profile: true, view: ViewUse::Replaces, session: false }]
+        [
+            ToggleKey { key: "compact_tool", default: true, profile: true, view: ViewUse::Replaces, session: false },
+            ToggleKey { key: "mail", default: true, profile: false, view: ViewUse::Both, session: false },
+        ]
     );
 }
 
@@ -115,35 +118,48 @@ fn module_view_use_matches_a_session_view_field() {
 
 #[test]
 fn module_id_text_debug_and_parse() {
-    let ids = ["base", "results", "work_units", "workspace_tool", "mail", "statusline", "plan", "workspace", "lead_edit"];
+    let ids = ["base", "results", "work_units", "workspace_tool", "statusline", "plan", "workspace", "lead_edit"];
     assert_eq!(Module::ALL.map(|m| m.to_string()), ids);
     assert_eq!(
         Module::ALL.map(|m| format!("{m:?}")),
-        ["Base", "Results", "WorkUnits", "WorkspaceTool", "Mail", "Statusline", "Plan", "Workspace", "LeadEdit"]
+        ["Base", "Results", "WorkUnits", "WorkspaceTool", "Statusline", "Plan", "Workspace", "LeadEdit"]
     );
     for (i, id) in ids.iter().enumerate() {
         assert!(id.parse::<Module>().unwrap() == Module::ALL[i], "{id}");
     }
     assert_eq!(
         "x".parse::<Module>().unwrap_err().to_string(),
-        "unknown module `x` (base, results, work_units, workspace_tool, mail, statusline, plan, workspace or lead_edit)"
+        "unknown module `x` (base, results, work_units, workspace_tool, statusline, plan, workspace or lead_edit)"
     );
 }
 
 #[test]
 fn module_declarations_match_rule_4() {
     // HC§6.2 rule 4: (id, tools, hooks, verbs); the metrics of HC§6.9 (HC-12).
-    let table: [(&str, &[&str], &[&str], &[&str]); 9] = [
+    let table: [(&str, &[&str], &[&str], &[&str]); 8] = [
         (
             "base",
             &[],
             &["token", "session-start", "prompt", "pre-compact", "guard"],
-            &["help", "status", "usage", "compact", "redaction", "guards", "work", "plugins", "marketplace", "profile", "compact-tool", "decision"],
+            &[
+                "help",
+                "status",
+                "usage",
+                "compact",
+                "redaction",
+                "guards",
+                "work",
+                "plugins",
+                "marketplace",
+                "profile",
+                "compact-tool",
+                "decision",
+                "mail",
+            ],
         ),
         ("results", &["result_view", "result_search", "result_tree"], &["trim"], &["results"]),
         ("work_units", &["work_begin", "work_verdict"], &["work"], &["units"]),
         ("workspace_tool", &["workspace_down"], &[], &[]),
-        ("mail", &["mail_send", "mail_read", "mail_list"], &[], &["mail"]),
         ("statusline", &[], &["statusline"], &["statusline"]),
         ("plan", &["plan_status"], &[], &["plan"]),
         ("workspace", &[], &["workspace"], &["down", "ls", "workspace"]),
@@ -184,9 +200,8 @@ fn module_gates_match_rule_4() {
         assert_gate(t, gate("work_units", "tool", t), true, &[SessionDir], Listed::WhenActive);
     }
     assert_gate("workspace_down", gate("workspace_tool", "tool", "workspace_down"), true, &[SessionDir, View, PaneMember], Listed::WhenActive);
-    for t in ["mail_send", "mail_read", "mail_list"] {
-        assert_gate(t, gate("mail", "tool", t), true, &[SessionDir, View, Member], Listed::WhenActive);
-    }
+    // PH-21: the mail tools are of the plugin `zygo-mail`; the session view and member checks are the core shim's
+    // (`zygo_mcp::tools::mail`).
     for module in Module::ALL {
         for h in module.spec().hooks {
             let (needs, listed): (&[Need], Listed) = match h.name {
@@ -235,8 +250,9 @@ fn module_tool_constants_name_their_declarations() {
 #[test]
 fn module_order_tools_holds_each_declared_tool_once() {
     let words = Words { entry: "tool", table: "order::TOOLS", set: "the module registry" };
-    // PH-16: `compact` (plugin `zygo-compact`) keeps its place in the order; no module declares it.
-    let with_plugins: Vec<&str> = declared(Contribution::Tool).into_iter().chain([tools::COMPACT]).collect();
+    // PH-16, PH-21: the tools of the plugins of the default set (`PLUGIN_TOOLS`: `compact`, the mail tools) keep
+    // their places in the order; no module declares them.
+    let with_plugins: Vec<&str> = declared(Contribution::Tool).into_iter().chain(zygo_core::module::PLUGIN_TOOLS.map(|(t, _)| t)).collect();
     assert_eq!(table_faults(&words, &with_plugins, order::TOOLS), Vec::<String>::new());
     assert_eq!(
         order::TOOLS,
@@ -266,19 +282,12 @@ fn module_order_verbs_holds_each_declared_verb_once() {
 fn module_declared_and_owner() {
     assert_eq!(
         declared(Contribution::Tool),
-        [
-            "result_view",
-            "result_search",
-            "result_tree",
-            "work_begin",
-            "work_verdict",
-            "workspace_down",
-            "mail_send",
-            "mail_read",
-            "mail_list",
-            "plan_status",
-        ]
+        ["result_view", "result_search", "result_tree", "work_begin", "work_verdict", "workspace_down", "plan_status",]
     );
+    // PH-21: the mail tools are of the plugin `zygo-mail`; no module declares them.
+    for t in ["mail_send", "mail_read", "mail_list"] {
+        assert!(owner(Contribution::Tool, t).is_none(), "{t}");
+    }
     assert!(declared(Contribution::Hook).ends_with(&["trim", "work", "statusline", "workspace", "role-guard"]));
     assert!(owner(Contribution::Verb, "units") == Some(m("work_units")));
     assert!(owner(Contribution::Hook, "units").is_none());
@@ -330,7 +339,7 @@ fn module_workspace_owns_its_row() {
         assert_eq!(kind_names(s, kind), want, "{kind:?} of workspace");
         for name in want {
             assert!(owner(kind, name) == Some(m("workspace")), "owner of {kind:?} {name}");
-            for other in ["base", "mail"] {
+            for other in ["base"] {
                 assert!(!kind_names(m(other).spec(), kind).contains(name), "{other} holds {kind:?} {name}");
             }
         }
@@ -376,13 +385,10 @@ fn module_lead_edit_owns_its_row() {
     assert_eq!(s.verbs.iter().map(|v| v.capability).collect::<Vec<_>>(), ["A-23"], "capability of verb lead-edit");
 }
 
-#[test] // FM§6.1 the order of `Module::ALL`, FM§13 item 32: the ten modules, less `compact_tool` (PH-16, PH§6.13)
+#[test] // FM§6.1 the order of `Module::ALL`, FM§13 item 32: the ten modules, less `compact_tool` (PH-16) and `mail` (PH-21, PH§6.13)
 fn module_all_is_the_ten_modules() {
-    assert_eq!(Module::COUNT, 9);
-    assert_eq!(
-        Module::ALL.map(|m| m.as_str()),
-        ["base", "results", "work_units", "workspace_tool", "mail", "statusline", "plan", "workspace", "lead_edit"]
-    );
+    assert_eq!(Module::COUNT, 8);
+    assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "work_units", "workspace_tool", "statusline", "plan", "workspace", "lead_edit"]);
 }
 
 #[test] // FM§6.1 the row `plan`, FM-D2, FM§13 item 32: the module `plan` holds its row, and `base` and `work_units` hold none of it
@@ -509,7 +515,7 @@ fn module_spec_faults_reports_an_also_that_is_the_module_itself() {
 }
 
 static PLANT_TWINS: ModuleSpec = ModuleSpec {
-    id: "mail",
+    id: "plan",
     toggle: Toggle::Key(ToggleKey { key: "results", default: true, profile: false, view: ViewUse::No, session: false }),
     gate: OPEN,
     tools: &[],
@@ -527,6 +533,6 @@ static PLANT_TWINS: ModuleSpec = ModuleSpec {
 fn module_spec_faults_reports_a_second_id_and_a_second_toggle_key() {
     assert_eq!(
         spec_faults(&[specs(), vec![&PLANT_TWINS]].concat()),
-        ["module id mail: 2 modules have this id", "toggle key results: 2 modules have this key"]
+        ["module id plan: 2 modules have this id", "toggle key results: 2 modules have this key"]
     );
 }

@@ -51,6 +51,9 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         // user config, which is core state (D21).
         verb("compact-tool"),
         verb("decision"),
+        // The verb of the plugin `zygo-mail` (PH-21): the core keeps its command line, the workspace lookup, `watch`,
+        // `sync` and the sends to `<name>@<host>` (PH-22, PH-23), and calls the plugin's verb for the local forms.
+        verb("mail"),
     ],
     segments: &[],
     sentences: &[sentence("redact"), sentence("attribution"), sentence("nav")],

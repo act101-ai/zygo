@@ -1,0 +1,18 @@
+[package]
+name = "zygo-mail"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+zygo-plugin-api.workspace = true
+serde = { version = "1.0.228", features = ["derive"] }
+# `preserve_order`: the key order of a message file and of a reply is the order of the core (D49).
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+unicode-width = "0.2.3"
+
+[dev-dependencies]

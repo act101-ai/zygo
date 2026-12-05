@@ -74,6 +74,12 @@ pub fn config_loader(paths: &Paths, repo: Option<PathBuf>) -> CoreConfig {
     })
 }
 
+/// The TOML text of the section value `value` (a config table), as `core-config.section` gives it: for a test
+/// seam that gives a section from a value of the config schema.
+pub fn section_text<T: serde::Serialize>(value: &T) -> Result<String, String> {
+    toml::to_string(value).map_err(|e| e.to_string())
+}
+
 /// The table of the dotted `name` in `value`, as TOML text; `None` when absent.
 pub fn section_of(value: &toml::Value, name: &str) -> Result<Option<String>, String> {
     let mut at = value;

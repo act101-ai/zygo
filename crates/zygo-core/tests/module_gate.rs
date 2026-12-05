@@ -148,7 +148,8 @@ fn hostgate_toggles_view_use_no_ignores_the_view() {
 
 #[test]
 fn hostgate_toggles_both_needs_config_and_view() {
-    let Toggle::Key(k) = m("mail").spec().toggle else { panic!("mail has a key") };
+    // PH-21: `mail` is the key of the plugin `zygo-mail` (D21), no longer of a module.
+    let k = zygo_core::module::toggle_key("mail").expect("mail has a key");
     assert_eq!(k.view, ViewUse::Both);
     // (view value, config value, on)
     let cases = [
@@ -238,9 +239,10 @@ fn hostgate_toggles_unreached_source_is_not_read() {
 
 #[test]
 fn hostgate_toggles_view_key_of_each_module() {
+    // Each `[features]` key with a view copy: of a module (`t.on`) or of a plugin of the default set (`t.key_on`,
+    // PH-16, PH-21).
     let mut keys = 0;
-    for module in Module::ALL {
-        let Toggle::Key(k) = module.spec().toggle else { continue };
+    for k in zygo_core::module::toggle_keys() {
         if k.view == ViewUse::No {
             continue;
         }
@@ -250,10 +252,11 @@ fn hostgate_toggles_view_key_of_each_module() {
             // `!value` proves that the view value decides.
             let config = if k.view == ViewUse::Both { true } else { !value };
             let s = Src { config: vec![(k.key, config)], view: Some(view_only(k.key, value)), ..Default::default() };
-            assert_eq!(s.run(|t| t.on(module)), value, "{module}: view copy {value}");
+            assert_eq!(s.on(k.key), value, "{}: view copy {value}", k.key);
         }
     }
     assert_eq!(keys, 4);
+    assert!(Module::ALL.iter().all(|m| !matches!(m.spec().toggle, Toggle::Key(k) if k.key == "mail" || k.key == "compact_tool")));
 }
 
 /// The client whose id is `id`.
@@ -348,10 +351,10 @@ fn hostgate_session_dir_need() {
 fn hostgate_view_need_with_an_unreadable_view() {
     // The view source gives none: no view, or a view that cannot be read (HC§6.13).
     let s = Src { config: vec![("results", false), ("compact_tool", true), ("mail", true)], ..Default::default() };
-    let mail = m("mail");
+    let view = gate(Clients::All, &[Need::View]);
     s.ctx(agent("claude-code"), true, |c| {
-        assert!(!c.supported(mail, &mail.spec().tools[0].gate), "`View` is not supported");
-        assert!(c.toggles().on(mail), "the toggle takes the config value");
+        assert!(!c.supported(m("base"), &view), "`View` is not supported");
+        assert_eq!(c.toggles().key_on("mail"), Some(true), "the toggle takes the config value");
         assert!(!c.toggles().on(m("results")), "the toggle takes the config value");
         assert_eq!(c.toggles().key_on("compact_tool"), Some(true), "the toggle takes the config value");
         let names = c.listed_names(Contribution::Tool);
@@ -368,10 +371,8 @@ fn hostgate_pane_member_against_member() {
     direct.ctx(cc, true, |c| {
         assert!(c.supported(m("base"), &member), "a direct member is a member");
         assert!(!c.supported(m("base"), &pane), "a direct member is not a pane member");
+        // PH-21: the mail tools of a direct member are of the plugin `zygo-mail` (`zygo_mcp::tools::mail`).
         let names = c.listed_names(Contribution::Tool);
-        for n in ["mail_send", "mail_read", "mail_list"] {
-            assert!(names.contains(&n), "{n}: {names:?}");
-        }
         assert!(!names.contains(&"workspace_down"), "{names:?}");
     });
     let pane_member = Src { config: ALL_ON.to_vec(), view: Some(member_view(false)), ..Default::default() };

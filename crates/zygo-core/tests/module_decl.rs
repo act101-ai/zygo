@@ -56,7 +56,8 @@ fn faults_with(p: &'static ModuleSpec) -> Vec<String> {
 fn decl_before_of_each_tool_matches_fm_6_2() {
     let hooks = declared(Contribution::Hook);
     let tools = declared(Contribution::Tool);
-    assert_eq!(tools.len(), 10);
+    // PH-21: the three mail tools are of the plugin `zygo-mail`.
+    assert_eq!(tools.len(), 7);
     for name in tools {
         let want = match name {
             "work_begin" => Some(HookCall { hook: "work", event: "begin" }),
@@ -272,9 +273,6 @@ fn decl_tool_listed_matches_fm_6_14() {
         ("work_verdict", "A-19.5"),
         ("plan_status", "A-9.11"),
         ("workspace_down", "WA-4.1"),
-        ("mail_send", "WA-3.5"),
-        ("mail_read", "WA-3.5"),
-        ("mail_list", "WA-3.5"),
     ];
     let tools = declared(Contribution::Tool);
     assert_eq!(tools.len(), table.len());
@@ -335,9 +333,11 @@ fn decl_gate_of_gives_the_owner_and_the_declared_gate() {
     let (o, g) = gate_of(Contribution::Hook, "trim").unwrap();
     assert!(o == m("results"));
     assert_eq!(g.listed, Listed::WhenSupported);
-    let (o, g) = gate_of(Contribution::Tool, "mail_send").unwrap();
-    assert!(o == m("mail"));
-    assert_eq!(g.needs, [Need::SessionDir, Need::View, Need::Member]);
+    let (o, g) = gate_of(Contribution::Tool, "workspace_down").unwrap();
+    assert!(o == m("workspace_tool"));
+    assert_eq!(g.needs, [Need::SessionDir, Need::View, Need::PaneMember]);
+    // PH-21: a tool of the plugin `zygo-mail` has no gate of the registry.
+    assert!(gate_of(Contribution::Tool, "mail_send").is_none());
     let (o, _) = gate_of(Contribution::Verb, "units").unwrap();
     assert!(o == m("work_units"));
     assert!(gate_of(Contribution::Metric, "x").is_none());

@@ -56,12 +56,12 @@ fn client_lists(ctx: &McpCtx, name: &str) -> bool {
 }
 
 /// The plugin tools of `session`, in the order of PH§6.3, without those of a plugin whose toggle is off (D21) and
-/// without a tool that the client does not list ([`client_lists`]). The
+/// without a tool that the client does not list ([`client_lists`]) or that has a core shim ([`crate::tools::shimmed`]). The
 /// definition of each tool is the entry of its name in the plugin's `list()`. A tool with no entry, or whose schema is
 /// not a JSON object, is not listed, with one stderr line; so are the tools of a plugin whose `list()` faults.
 pub fn tools(ctx: &McpCtx, mut session: Session) -> Vec<PluginTool> {
     let mut contributions = crate::tools::with_host(ctx, |h| session.contributions(Point::Tool, &|k| toggle_on(h, k)));
-    contributions.retain(|c| client_lists(ctx, &c.name));
+    contributions.retain(|c| client_lists(ctx, &c.name) && !crate::tools::shimmed(&c.name));
     let mut listed: Vec<(String, Option<Vec<zygo_plugin_host::ToolDef>>)> = Vec::new();
     for c in &contributions {
         if listed.iter().any(|(p, _)| *p == c.plugin) {

@@ -4,7 +4,7 @@
 //! `scripts/accept/PH-no-change.sh <ids>` sets `ZYGO_MOVED_MODULES` to its arguments; each must not be a module id.
 
 use zygo_core::module::{
-    owner, segment_plugin, toggle_key, toggle_keys, tool_row_module, Contribution, Line, Module, Toggle, PLUGIN_SEGMENTS, PLUGIN_TOGGLES,
+    owner, segment_plugin, toggle_key, toggle_keys, tool_row_module, Contribution, Line, Module, Toggle, ViewUse, PLUGIN_SEGMENTS, PLUGIN_TOGGLES,
     PLUGIN_TOOLS,
 };
 
@@ -94,7 +94,7 @@ fn the_shaping_manifest_declares_the_filters_with_the_results_toggle() {
 
 #[test]
 fn plugin_toggles_keep_their_keys() {
-    assert_eq!(PLUGIN_TOGGLES.map(|k| k.key), ["compact_tool"]);
+    assert_eq!(PLUGIN_TOGGLES.map(|k| k.key), ["compact_tool", "mail"]);
     let keys: Vec<&str> = toggle_keys().iter().map(|k| k.key).collect();
     let mut seen = std::collections::BTreeSet::new();
     for k in &keys {
@@ -108,16 +108,22 @@ fn plugin_toggles_keep_their_keys() {
         })
         .collect();
     assert_eq!(keys[..modules.len()], modules[..], "the module keys come first, in Module::ALL order");
-    assert_eq!(keys[modules.len()..], ["compact_tool"]);
+    assert_eq!(keys[modules.len()..], ["compact_tool", "mail"]);
     let k = toggle_key("compact_tool").expect("compact_tool is a [features] key");
     assert!(k.default && k.profile && !k.session, "{k:?}");
+    // PH-21: the key of the module `mail` keeps its default and its sources (D21).
+    let k = toggle_key("mail").expect("mail is a [features] key");
+    assert!(k.default && !k.profile && !k.session && k.view == ViewUse::Both, "{k:?}");
     assert_eq!(toggle_key("nope"), None);
 }
 
 #[test]
 fn a_moved_tool_keeps_the_module_id_of_its_rows() {
-    assert_eq!(PLUGIN_TOOLS, [("compact", "compact_tool")]);
+    assert_eq!(PLUGIN_TOOLS, [("compact", "compact_tool"), ("mail_send", "mail"), ("mail_read", "mail"), ("mail_list", "mail")]);
     assert_eq!(tool_row_module("compact"), Some("compact_tool"));
+    for t in ["mail_send", "mail_read", "mail_list"] {
+        assert_eq!(tool_row_module(t), Some("mail"), "{t}");
+    }
     assert_eq!(tool_row_module("result_view"), Some("results"));
     assert_eq!(tool_row_module("nope"), None);
 }
@@ -126,8 +132,8 @@ fn a_moved_tool_keeps_the_module_id_of_its_rows() {
 /// their order, each with its pinned flag and its color slots with their defaults; the frame keeps the same table.
 #[test]
 fn the_hud_manifest_declares_the_segments_the_frame_keeps() {
-    assert_eq!(PLUGIN_SEGMENTS.map(|(plugin, from, _)| (plugin, from)), [("zygo-hud", "statusline")]);
-    let (_, _, decls) = PLUGIN_SEGMENTS[0];
+    assert_eq!(PLUGIN_SEGMENTS.map(|(plugin, from, _)| (plugin, from)), [("zygo-mail", "statusline"), ("zygo-hud", "statusline")]);
+    let (_, _, decls) = PLUGIN_SEGMENTS[1];
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/zygo-hud/zygo/plugin.toml");
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let m: toml::Table = text.parse().unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -153,4 +159,53 @@ fn the_hud_manifest_declares_the_segments_the_frame_keeps() {
         assert_eq!(segment_plugin(name), Some("zygo-hud"), "{name}");
         assert!(owner(Contribution::Segment, name).is_none(), "{name}");
     }
+}
+
+/// PH-21, PH§6.1 row `zygo-mail`, D21, D45: the manifest of `zygo-mail` gives the three mail tools, the verb `mail`
+/// and the segments `name` and `mail` (the declarations the frame keeps, `PLUGIN_SEGMENTS`), is gated by the key
+/// `mail`, and holds the rights of D45; no module of `Module::ALL` declares one of its contributions.
+#[test]
+fn the_mail_manifest_declares_the_mail_contributions_and_the_d45_rights() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/zygo-mail/zygo/plugin.toml");
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let m: toml::Table = text.parse().unwrap_or_else(|e| panic!("{path}: {e}"));
+    let strings = |v: &toml::Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect() };
+    assert_eq!(m["name"].as_str(), Some("zygo-mail"));
+    assert_eq!(m["toggle"].as_str(), Some("mail"));
+    assert_eq!(strings(&m["fs"]), ["workspace"]);
+    assert_eq!(strings(&m["exec"]), ["zygo", "tmux"]);
+    assert_eq!(strings(&m["inherit_env"]), ["zygo", "tmux"]);
+    assert_eq!(strings(&m["zygo_verbs"]), ["mail"]);
+    assert_eq!(strings(&m["env"]), ["ZYGO_WORKSPACE", "ZYGO_PANE", "ZYGO_SESSION", "TMUX"]);
+    assert_eq!(strings(&m["config"]), ["mail"]);
+    assert_eq!((m["git"].as_bool(), m["probe"].as_bool()), (Some(true), Some(true)));
+    let c = m["contributes"].as_table().unwrap();
+    assert_eq!(strings(&c["tools"]), ["mail_send", "mail_read", "mail_list"]);
+    assert_eq!(strings(&c["verbs"]), ["mail"]);
+    assert_eq!(strings(&c["segments"]), ["name", "mail"]);
+    let limits = m["limits"].as_table().unwrap();
+    for t in ["mail_send", "mail_read", "mail_list"] {
+        assert!(limits.contains_key(&format!("tool.{t}")), "[limits] tool.{t}");
+    }
+    let (plugin, _, decls) = PLUGIN_SEGMENTS[0];
+    assert_eq!(plugin, "zygo-mail");
+    let tables = m["segment"].as_table().unwrap();
+    for d in decls {
+        let t = tables[d.name].as_table().unwrap_or_else(|| panic!("no [segment.{}]", d.name));
+        assert_eq!(t.get("pinned").and_then(toml::Value::as_bool).unwrap_or(false), d.pinned, "pinned of {}", d.name);
+        let got: Vec<(&str, &str)> = t["slots"].as_table().unwrap().iter().map(|(k, v)| (k.as_str(), v.as_str().unwrap())).collect();
+        let want: Vec<(&str, &str)> = d.slots.iter().map(|s| (s.name, s.default)).collect();
+        assert_eq!(got, want, "slots of {}", d.name);
+        assert_eq!(segment_plugin(d.name), Some("zygo-mail"));
+    }
+    for (kind, name) in [
+        (Contribution::Tool, "mail_send"),
+        (Contribution::Tool, "mail_read"),
+        (Contribution::Tool, "mail_list"),
+        (Contribution::Segment, "name"),
+        (Contribution::Segment, "mail"),
+    ] {
+        assert!(owner(kind, name).is_none(), "{name}");
+    }
+    assert_eq!(owner(Contribution::Verb, "mail").map(|m| m.as_str()), Some("base"), "the verb mail stays a core verb");
 }

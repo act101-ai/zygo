@@ -31,6 +31,12 @@ pub fn build_with(
     build_from(ctx, TOOLS, results, work)
 }
 
+/// The tool `name` of a plugin has a core shim (a row of `TOOLS` that no module owns; the mail tools, PH-21): it
+/// comes from that row only, and the generic plugin path does not list it.
+pub(crate) fn shimmed(name: &str) -> bool {
+    owner(Contribution::Tool, name).is_none() && TOOLS.iter().any(|row| row.names.contains(&name))
+}
+
 /// [`build_with`] and the tools of `plugins` (PH§6.3 row "MCP tool"). A plugin tool whose name is in `order::TOOLS`
 /// takes its place there; the other plugin tools come after the core tools, in the order of PH§6.3. A plugin tool with
 /// the name of a core tool is refused.
@@ -103,6 +109,19 @@ pub fn build_from(
                         if toggle_on(ctx, m) {
                             v.extend(f(ctx));
                         }
+                    }
+                }
+                // A row of the tools of a plugin of the default set with a core shim (`PLUGIN_TOOLS`; the mail tools,
+                // PH-21): no module declares them, so the registry gate does not apply; `make` checks the gate of the
+                // moved module (the toggle, the session view and the member marker) and gives the plugin's tools.
+                None if row.names.iter().all(|n| zygo_core::module::tool_row_module(n).is_some()) => {
+                    for t in (row.make)(ctx) {
+                        let name = t.def().name;
+                        anyhow::ensure!(
+                            row.names.contains(&name.as_str()),
+                            "zygo mcp: the row `{first}` made the tool `{name}`, which is not a name of the row"
+                        );
+                        v.push(t);
                     }
                 }
                 _ => {

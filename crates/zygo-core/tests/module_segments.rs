@@ -6,16 +6,16 @@ use zygo_core::module::order::{self, segment_faults, LINE_1, LINE_1_DROPS, LINE_
 use zygo_core::module::{gate_of, owner, segment, segment_plugin, segments, Clients, Contribution, Line, Module, SegDecl, SegOwner, Slot, OPEN};
 use zygo_core::statusline::{check_drop, check_line1, Fault};
 
-/// One row of the table of SL§6.1: the id, the declarer (a module id, or the plugin `zygo-hud` that the line 1 segments
-/// of `statusline` moved to, PH-18, D31), the pinned flag, and the slots with their default texts.
+/// One row of the table of SL§6.1: the id, the declarer (a module id, the plugin `zygo-hud` that the line 1 segments
+/// of `statusline` moved to, PH-18, D31, or the plugin `zygo-mail` that the segments of `mail` moved to, PH-21), the pinned flag, and the slots with their default texts.
 type Row = (&'static str, &'static str, bool, &'static [(&'static str, &'static str)]);
 
 /// The 22 entries of SL§6.1, in the order of `segments()`: `Module::ALL` order, then declaration order; the segments of
 /// `zygo-hud` in the place of `statusline`.
 const TABLE: &[Row] = &[
     ("trimmed", "results", false, &[("trimmed", "dim")]),
-    ("name", "mail", true, &[("name", "bold")]),
-    ("mail", "mail", true, &[("mail", "yellow")]),
+    ("name", "zygo-mail", true, &[("name", "bold")]),
+    ("mail", "zygo-mail", true, &[("mail", "yellow")]),
     ("phase", "zygo-hud", true, &[("phase.building", "yellow"), ("phase.draining", "red"), ("phase.stopping", "bold red"), ("phase.down", "dim")]),
     ("work", "zygo-hud", false, &[("work", "bold blue"), ("work.branch", "blue")]),
     ("worktree", "zygo-hud", false, &[("worktree", "172/yellow")]),
@@ -43,7 +43,7 @@ fn m(id: &str) -> Module {
 
 /// The declarer of the id `owner_id` of a table row: the plugin `zygo-hud`, else the module.
 fn declarer(owner_id: &'static str) -> SegOwner {
-    if owner_id == "zygo-hud" {
+    if owner_id == "zygo-hud" || owner_id == "zygo-mail" {
         SegOwner::Plugin(owner_id)
     } else {
         SegOwner::Module(m(owner_id))
@@ -82,7 +82,7 @@ fn segreg_each_entry_matches_the_table_of_sl_6_1() {
         assert_eq!(d.slots, want.as_slice(), "slots of {id}");
         assert_eq!(segment(id).map(|s| s.name), Some(*id), "segment({id})");
         assert!(owner(Contribution::Segment, id) == owner_module(owner_id), "owner of {id}");
-        assert_eq!(segment_plugin(id), (*owner_id == "zygo-hud").then_some("zygo-hud"), "segment_plugin({id})");
+        assert_eq!(segment_plugin(id), owner_id.starts_with("zygo-").then_some(*owner_id), "segment_plugin({id})");
     }
     assert!(segment("head").is_none());
     assert!(segment("nothing").is_none());

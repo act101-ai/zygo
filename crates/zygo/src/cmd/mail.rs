@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{anyhow, bail};
@@ -12,6 +13,7 @@ use clap::{Args, Subcommand};
 use zygo_config::{Config, SyncOff};
 use zygo_core::esc;
 use zygo_core::paths::Paths;
+use zygo_core::session_dir::SessionDir;
 use zygo_mail_sync::address::{resolve_to, To};
 use zygo_mail_sync::env::{Env, NoSeam, SystemClock, TmuxWake};
 use zygo_mail_sync::ops;
@@ -20,10 +22,12 @@ use zygo_mail_sync::public::LsRemote;
 use zygo_mail_sync::spawn::{trigger, ChildSpawner};
 use zygo_mail_sync::state::{load as load_sync_state, SyncPaths};
 use zygo_mail_sync::sync::{run_with, Mode, Opts, Report, SyncError};
+use zygo_plugin_host::session::SessionOpts;
+use zygo_plugin_host::{Call, ExecCall, ExecFn, Form, Outcome, Point, ProcessOutput, Reply};
 use zygo_redact::secret::DeadlinePolicy;
 use zygo_workspace::identity::{valid_ws_id, workspace_id};
 use zygo_workspace::mail::sync_for_workspace;
-use zygo_workspace::mail::{self, mail_dir, names, store, MailError, BODY_MAX};
+use zygo_workspace::mail::{mail_dir, names, store, MailError, BODY_MAX};
 use zygo_workspace::state::{list_all, Store, Workspace};
 use zygo_workspace::up::{find_checkout, GIT_BOUND};
 
@@ -35,12 +39,12 @@ use super::{cwd_error, cwd_or_exit, finish, op5, op5_exit, print_err, print_out,
 /// same line, N42).
 const NO_WORKSPACE: &str = "zygo: no workspace for this session or folder";
 
-/// E§5.7: the end of the `sent` line of `zygo mail send` for a direct member.
-const NO_WAKE_TAIL: &str = " (no pane: zygo cannot wake it; it reads at its turn end or its next prompt)";
-
 /// The git bound of the `/zygo:mail` checkout lookup: the bound of `admin::status`, so `/zygo:mail` fits the 4.5 s
 /// hook bound as `/zygo:workspace` does (`crates/zygo-workspace/src/admin.rs:29-30`, W§12). The CLI keeps `GIT_BOUND`.
 const SLASH_GIT_BOUND: Duration = Duration::from_secs(2);
+
+/// The time of a slash call of the plugin's verb outside the prompt hook (its 4.5 s bound, `HOOK_DEADLINE`).
+const SLASH_BOUND: Duration = Duration::from_millis(4500);
 
 /// The poll of `zygo mail watch` (A6): a send is seen within 1 s (M§13 #7).
 const WATCH_POLL: Duration = Duration::from_millis(500);
@@ -92,6 +96,13 @@ pub enum MailCmd {
     },
     /// Sync this workspace's mail with the side branch of its remote
     Sync(SyncArgs),
+    /// The hidden wake of the plugin `zygo-mail` after a send (M§7.3; PH-21): the core wake of `keys`.
+    #[command(hide = true)]
+    Wake {
+        #[arg(long)]
+        ws_id: String,
+        keys: Vec<String>,
+    },
 }
 
 // `zygo mail sync` (S§8.1 row 4); a plain comment, so the about text is the doc of `MailCmd::Sync`.
@@ -132,6 +143,9 @@ pub fn run(a: MailArgs) -> i32 {
     if let Some(MailCmd::Sync(s)) = a.sub {
         return sync_run(s);
     }
+    if let Some(MailCmd::Wake { ws_id, keys }) = a.sub {
+        return wake_run(&ws_id, &keys);
+    }
     let paths = Paths::from_env();
     let cwd = match cwd_or_exit() {
         Ok(c) => c,
@@ -143,27 +157,29 @@ pub fn run(a: MailArgs) -> i32 {
     };
     let pane = std::env::var("ZYGO_PANE").ok().filter(|k| !k.is_empty());
     match a.sub {
-        None => finish(ls_text(&paths, &ws, None)),
-        Some(MailCmd::Ls { name }) => finish(ls_text(&paths, &ws, name.as_deref())),
+        None => finish(ls_text(&paths, None, &ws, None, Form::Cli)),
+        Some(MailCmd::Ls { name }) => finish(ls_text(&paths, None, &ws, name.as_deref(), Form::Cli)),
         Some(MailCmd::Read { name, max }) => {
-            let key = match (name, pane) {
-                (Some(n), _) => match one_member(&paths, &ws, &n, "read") {
-                    Ok(k) => k,
+            let mut args = vec!["read".to_string(), ws.id.clone()];
+            match (name, pane) {
+                (Some(n), _) => match member_arg(&paths, &ws, &n) {
+                    Ok(m) => args.extend(["name".to_string(), m, n]),
                     Err(e) => return finish(Err(e)),
                 },
-                (None, Some(k)) => k,
+                (None, Some(k)) => args.extend(["key".to_string(), k]),
                 (None, None) => return finish(Err(UsageError("zygo mail read: no member for this pane; pass --name".into()).into())),
             };
-            let (text, failed) = read_text(&paths, &ws, &key, max);
-            if !text.is_empty() {
-                print_out(&format!("{text}\n"));
-            }
-            match failed {
-                Some(e) => {
+            args.push(max.to_string());
+            match mail_verb(&paths, None, args, Form::Cli, None) {
+                Ok(o) => {
+                    print_out(&o.stdout);
+                    print_err(&lined(&o.stderr));
+                    o.code
+                }
+                Err(e) => {
                     print_err(&format!("{e}\n"));
                     1
                 }
-                None => 0,
             }
         }
         Some(MailCmd::Watch { name, timeout }) => {
@@ -185,7 +201,7 @@ pub fn run(a: MailArgs) -> i32 {
             let mut step = watch_sync_step(&env, &ws);
             watch_with(&mail_dir(&paths, &ws.id), &key, d, WATCH_POLL, &Instant::now, &mut std::io::stdout().lock(), &mut step)
         }
-        Some(MailCmd::Sync(_)) => unreachable!("taken above"),
+        Some(MailCmd::Sync(_) | MailCmd::Wake { .. }) => unreachable!("taken above"),
         Some(MailCmd::Send { to, subject, file, stdin }) => {
             let cfg = match user_config_or_exit(&paths, "mail") {
                 Ok(c) => c,
@@ -266,31 +282,120 @@ pub fn send_cli(
             }
         }
     }
-    let r = match mail::send(&env.paths, ws, pane, &to, subject, body, &cfg.mail, now) {
-        Ok(r) => r,
+    // The local send (ML-4) is the plugin's (PH-21): its `sent` and refused lines use the state its send read under
+    // `mail/lock` (M§5 P1). Its wake (`zygo mail wake`) is `env.wake`, after the send, with that state.
+    let woke: Arc<Mutex<Vec<(String, Vec<String>)>>> = Arc::new(Mutex::new(Vec::new()));
+    let args = vec!["send".to_string(), ws.id.clone(), pane.unwrap_or("-").to_string(), to, subject.to_string(), body.to_string()];
+    let o = match mail_verb(&env.paths, None, args, Form::Cli, Some(wake_recorder(Arc::clone(&woke)))) {
+        Ok(o) => o,
         Err(e) => {
             let _ = writeln!(err, "{e}");
             return 1;
         }
     };
-    // The labels, the wake and the refused lines use the state `send` read under `mail/lock` (M§5 P1), not `ws`.
-    for s in &r.sent {
-        // E§5.7: a direct member has no pane, so the sender is told that zygo cannot wake it.
-        let tail = if r.workspace.members.get(&s.key).is_some_and(|m| m.direct) { NO_WAKE_TAIL } else { "" };
-        let _ = writeln!(out, "sent {} to {}{tail}", esc(&s.id), esc(&s.label));
+    let _ = out.write_all(o.stdout.as_bytes());
+    for (id, keys) in woke.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        if let Ok(Some(w)) = Store::open(&env.paths, &id).read() {
+            env.wake.wake(&env.paths, &w, &keys, &cfg.mail, now);
+        }
     }
-    let keys: Vec<String> = r.sent.iter().map(|s| s.key.clone()).collect();
-    if !keys.is_empty() {
-        env.wake.wake(&env.paths, &r.workspace, &keys, &cfg.mail, now);
+    let _ = err.write_all(o.stderr.as_bytes());
+    o.code
+}
+
+/// The line when the plugin `zygo-mail` of the default set is not loaded (PH-21).
+const NO_PLUGIN: &str = "zygo mail: the plugin zygo-mail is not loaded; zygo plugins shows the plugins of the default set";
+
+/// The output of the plugin's verb `mail`.
+struct VerbOut {
+    stdout: String,
+    stderr: String,
+    code: i32,
+}
+
+/// The verb `mail` of the plugin `zygo-mail` (PH-21; the protocol of `plugins/zygo-mail/src/verb.rs`), in the form
+/// `form`, with the plugins of the session `session_dir` (else of `ZYGO_SESSION`, else of the user config). `seam`
+/// takes the plugin's program starts (the wake). The verb is called whatever the toggle `mail`: the verb is a core
+/// verb, which no toggle turns off (HC§6.3). `Err`: the line when the plugin is not loaded or faults.
+fn mail_verb(paths: &Paths, session_dir: Option<&SessionDir>, args: Vec<String>, form: Form, seam: Option<ExecFn>) -> Result<VerbOut, String> {
+    let from_env = SessionDir::from_env();
+    let sd = session_dir.or(from_env.as_ref());
+    // The session's set first; a session whose set has no `zygo-mail` (a launch before PH-21) falls back to the
+    // selection of the user config, as outside a session.
+    let mut tries = vec![sd];
+    if sd.is_some() {
+        tries.push(None);
     }
-    for x in &r.refused {
-        let _ = writeln!(err, "{}; to {}", x.error, member(&r.workspace, &x.key));
+    for sd in tries {
+        let opts = SessionOpts { exec_seam: seam.clone(), ..Default::default() };
+        let Some(plugins) = super::plugin_verbs::open_with(paths, sd, &|| super::plugin_verbs::local_merged(paths), opts) else { continue };
+        let (mut session, _scratch) = plugins.into_parts();
+        let Some(c) = session.contributions(Point::Verb, &|_| true).into_iter().find(|c| c.plugin == "zygo-mail" && c.name == "mail") else {
+            continue;
+        };
+        return match session.call_as(&c, Call::Verb { args, tty: false }, form) {
+            Outcome::Contributed(Reply::Verb(o)) => Ok(VerbOut { stdout: o.stdout, stderr: o.stderr, code: o.code }),
+            Outcome::Contributed(_) => Err("zygo mail: plugin zygo-mail: not a verb reply".into()),
+            Outcome::Absent(kind) => Err(format!("zygo mail: plugin zygo-mail: verb fault ({}); no result", kind.as_str())),
+        };
     }
-    if r.refused.is_empty() {
-        0
+    Err(NO_PLUGIN.into())
+}
+
+/// The seam of the plugin's program starts in a `zygo mail` call: `zygo mail wake --ws-id <id> <keys>` is recorded,
+/// and the caller wakes after the call; no other program starts.
+fn wake_recorder(woke: Arc<Mutex<Vec<(String, Vec<String>)>>>) -> ExecFn {
+    Arc::new(move |c: &ExecCall| match c.args.as_slice() {
+        [m, w, flag, id, keys @ ..] if c.program == "zygo" && m == "mail" && w == "wake" && flag == "--ws-id" => {
+            woke.lock().unwrap_or_else(|e| e.into_inner()).push((id.clone(), keys.to_vec()));
+            Ok(ProcessOutput { status: 0, stdout: Vec::new(), stderr: Vec::new() })
+        }
+        _ => Err(format!("zygo mail: the plugin may start only zygo mail wake here, not {}", esc(&c.program))),
+    })
+}
+
+/// `text` ended by a newline when it is not empty.
+fn lined(text: &str) -> String {
+    if text.is_empty() || text.ends_with('\n') {
+        text.to_string()
     } else {
-        1
+        format!("{text}\n")
     }
+}
+
+/// The plugin's verb output as the result of a text verb: its stdout, or its stderr as the error (a usage error with
+/// exit 2).
+fn verb_result(r: Result<VerbOut, String>) -> anyhow::Result<String> {
+    match r {
+        Err(e) => Err(anyhow!(e)),
+        Ok(o) if o.code == 0 => Ok(o.stdout),
+        Ok(o) if o.code == 2 => Err(UsageError(o.stderr.trim_end().to_string()).into()),
+        Ok(o) => Err(anyhow!(o.stderr.trim_end().to_string())),
+    }
+}
+
+/// `zygo mail wake --ws-id <id> <keys>` (hidden; PH-21): the wake of M§7.3 after a send of the plugin `zygo-mail`, with
+/// the state of the workspace and the `[mail]` config of the user config (the default when it does not load).
+fn wake_run(ws_id: &str, keys: &[String]) -> i32 {
+    let paths = Paths::from_env();
+    if !valid_ws_id(ws_id) {
+        print_err(&format!("zygo: invalid workspace id {}\n", esc(ws_id)));
+        return 2;
+    }
+    let ws = match Store::open(&paths, ws_id).read() {
+        Ok(Some(ws)) => ws,
+        Ok(None) => {
+            print_err(&format!("zygo: no workspace with id {ws_id}\n"));
+            return 1;
+        }
+        Err(e) => {
+            print_err(&format!("{e}\n"));
+            return 1;
+        }
+    };
+    let cfg = user_config(&paths).map(|c| c.mail).unwrap_or_default();
+    zygo_workspace::mail::wake::after_send(&paths, &ws, &tmux_program(), keys, &cfg);
+    0
 }
 
 /// `zygo mail watch` (M-G5, M§8): each `poll`, the count of files in `new/` of `key` under `dir`; when a file has
@@ -372,7 +477,9 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     };
     let cwd = std::env::current_dir().map_err(|e| anyhow!(cwd_error(&e)))?;
     let ws = workspace_of(&ctx.paths, &cwd, std::env::var_os("ZYGO_WORKSPACE").as_deref(), SLASH_GIT_BOUND)?;
-    ls_text(&ctx.paths, &ws, name)
+    // The slash form gets the time left of the hook bound (D43).
+    let left = zygo_hooks::prompt::verb_time_left().unwrap_or(SLASH_BOUND);
+    ls_text(&ctx.paths, ctx.session_dir.as_ref(), &ws, name, Form::Slash { left })
 }
 
 /// The command-start mail sweep (M§5, AU71): `cur/` files older than `[mail] keep` in each workspace, and the outbox
@@ -618,31 +725,23 @@ pub(crate) fn workspace_of(paths: &Paths, cwd: &Path, zygo_workspace: Option<&Os
 }
 
 /// `ls` (D3, D4; M§8): per member in key order `<key> <name or -> <unread>`, or with `name` each new message of the
-/// one member it names (`one_member`) as `<id> <from> <subject>`; nothing is moved.
-fn ls_text(paths: &Paths, ws: &Workspace, name: Option<&str>) -> anyhow::Result<String> {
-    let dir = mail_dir(paths, &ws.id);
-    let mut lines = Vec::new();
+/// one member it names as `<id> <from> <subject>`; nothing is moved. The lines are the plugin's (PH-21); the sync
+/// line (S§10.3) stays in the core until PH-22.
+fn ls_text(paths: &Paths, session_dir: Option<&SessionDir>, ws: &Workspace, name: Option<&str>, form: Form) -> anyhow::Result<String> {
     match name {
         None => {
-            for t in names::members(ws) {
-                let unread = store::unread(&dir, &t.key).map_or_else(|_| "-".to_string(), |n| n.to_string());
-                lines.push(format!("{} {} {unread}", esc(&t.key), t.name.as_deref().map_or_else(|| "-".to_string(), esc)));
+            let mut text = verb_result(mail_verb(paths, session_dir, vec!["ls".into(), ws.id.clone()], form, None))?;
+            if let Some(l) = sync_line(paths, ws) {
+                text.push('\n');
+                text.push_str(&l);
             }
-            if lines.is_empty() {
-                lines.push("no members".into());
-            }
-            lines.extend(sync_line(paths, ws));
+            Ok(text)
         }
         Some(n) => {
-            for s in store::list(&dir, &one_member(paths, ws, n, "ls")?)? {
-                lines.push(format!("{} {} {}", esc(&s.id), esc(&s.from), esc(&s.subject)));
-            }
-            if lines.is_empty() {
-                return Ok("no new messages".into());
-            }
+            let m = member_arg(paths, ws, n)?;
+            verb_result(mail_verb(paths, session_dir, vec!["ls".into(), ws.id.clone(), m, n.to_string()], form, None))
         }
     }
-    Ok(lines.join("\n"))
 }
 
 /// `secs` since the Unix epoch as RFC 3339 UTC (the `sent_at` form of M§5); `None` out of range.
@@ -699,17 +798,9 @@ fn member_arg(paths: &Paths, ws: &Workspace, n: &str) -> anyhow::Result<String> 
     }
 }
 
-/// `<key> (<name>)`, or `<key>` for a member with no valid name.
-fn member(ws: &Workspace, key: &str) -> String {
-    match ws.members.get(key).and_then(|m| m.valid_name()) {
-        Some(n) => format!("{} ({})", esc(key), esc(n)),
-        None => esc(key),
-    }
-}
-
-/// The one member `n` names for `zygo mail read`, `ls` and `watch` (M§8: "`<n>` is a member of this machine";
-/// M§6 reserves `all`): its pane key. A `n` that resolves to other than one member (`all`, a name two members hold)
-/// is the usage error `zygo mail <verb>: <n> is not one member` (exit 2); an unknown name is the resolve error.
+/// The one member `n` names for `zygo mail watch` (M§8: "`<n>` is a member of this machine"; M§6 reserves `all`): its
+/// pane key. A `n` that resolves to other than one member is the usage error `zygo mail <verb>: <n> is not one member`
+/// (exit 2); an unknown name is the resolve error. `watch` stays in the core with its sync step until PH-22.
 fn one_member(paths: &Paths, ws: &Workspace, n: &str, verb: &str) -> anyhow::Result<String> {
     let m = member_arg(paths, ws, n)?;
     let mut t = names::resolve(ws, &m, None)?;
@@ -717,28 +808,6 @@ fn one_member(paths: &Paths, ws: &Workspace, n: &str, verb: &str) -> anyhow::Res
         return Err(UsageError(format!("zygo mail {verb}: {n} is not one member")).into());
     }
     Ok(t.remove(0).key)
-}
-
-/// `read` (D3, D4): at most `max` messages of the member `key`, each as `<id> <from> <sent_at> <subject>` and its
-/// body lines indented by two spaces. A read that fails gives no text and an error that names the member. `max` 0
-/// reads nothing.
-fn read_text(paths: &Paths, ws: &Workspace, key: &str, max: usize) -> (String, Option<String>) {
-    if max == 0 {
-        return ("no new messages".into(), None);
-    }
-    let got = match store::read(&mail_dir(paths, &ws.id), key, max) {
-        Ok(g) => g,
-        Err(e) => return (String::new(), Some(format!("{e}; mail of {}", member(ws, key)))),
-    };
-    if got.is_empty() {
-        return ("no new messages".into(), None);
-    }
-    let mut lines = Vec::new();
-    for m in got {
-        lines.push(format!("{} {} {} {}", esc(&m.id), esc(&m.from), esc(&m.sent_at), esc(&m.subject)));
-        lines.extend(m.body.lines().map(|l| format!("  {}", esc(l))));
-    }
-    (lines.join("\n"), None)
 }
 
 /// The body of `send` (D5): the file, else stdin when `stdin`, else empty. At most `BODY_MAX + 1` bytes are read; a

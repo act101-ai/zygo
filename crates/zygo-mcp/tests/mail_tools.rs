@@ -85,6 +85,9 @@ fn setup() -> X {
     let p = paths(d.path());
     let sd = SessionDir::new(d.path().join("session"));
     sd.create().unwrap();
+    // PH-21: the mail tools are of the plugin `zygo-mail` of the default set, as a launch installs it.
+    zygo_plugins::testing::install_default_set(&p).unwrap();
+    zygo_plugins::testing::default_set_active(&p, &["mail"]).unwrap().save(&sd).unwrap();
     state(&p, |_| {});
     member_view(true, LEAD).save(&sd).unwrap();
     X { _d: d, p, sd, woke: Arc::new(Mutex::new(Vec::new())) }
@@ -407,6 +410,10 @@ fn fake(name: &'static str) -> impl FnOnce(&McpCtx) -> Vec<Box<dyn Tool>> {
 fn child_build() {
     let Ok(dir) = std::env::var("ZYGO_MCP_MAIL_CASE") else { return };
     let sd = SessionDir::new(dir.into());
+    // PH-21: the mail tools are of the plugin `zygo-mail` of the default set, as a launch installs it.
+    let p = Paths::from_env();
+    zygo_plugins::testing::install_default_set(&p).unwrap();
+    zygo_plugins::testing::default_set_active(&p, &["mail"]).unwrap().save(&sd).unwrap();
     member_view(true, LEAD).save(&sd).unwrap();
     let on = ctx(Some(&sd), true);
     let n = names(&build(&on).unwrap());

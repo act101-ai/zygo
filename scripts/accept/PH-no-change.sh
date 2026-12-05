@@ -4,7 +4,8 @@
 # plugins built from plugins/, and no moved module is in Module::ALL.
 #
 # Usage: sh scripts/accept/PH-no-change.sh <id> [<id> ...]
-#   <id>  a moved module id (for example compact_tool). The run fails when an id is a module of Module::ALL. An id
+#   <id>  a moved module id (for example compact_tool, or mail: the plugin zygo-mail, PH-21). The run fails when an
+#         id is a module of Module::ALL. An id
 #         that names no module passes that check and names a part of a module that stays: statusline-segments (the
 #         line 1 segments of statusline, PH-18) and results-filters (the shaping filters of results, PH-20) each have
 #         their own check in crates/zygo-core/tests/moved_modules.rs.
@@ -52,6 +53,8 @@ step "not in Module::ALL: $*" env ZYGO_MOVED_MODULES="$*" cargo test --locked -p
 # The no-change set of HC§6.10, one line for each crate.
 step zygo-mcp cargo test --locked --no-fail-fast -p zygo-mcp --test tools_list_golden --test readbacks --test work_verdict --test mail_tools --test mcp_server
 step zygo cargo test --locked --no-fail-fast -p zygo --test mcp_stdio --test help_golden --test cli_surface --test slash_parity --test usage_doctor --test definition_doctor --test definition_surfaces
+# The mail CLI of the moved module mail (PH-21): zygo mail ls|read|send through the verb of zygo-mail.
+step zygo-mail-cli cargo test --locked --no-fail-fast -p zygo --test mail_cli
 step zygo-launch cargo test --locked --no-fail-fast -p zygo-launch --test claude_code --test opencode
 step zygo-plugins cargo test --locked --no-fail-fast -p zygo-plugins --test embedded_golden --test snapshot
 step zygo-hooks cargo test --locked --no-fail-fast -p zygo-hooks --test session_text --test subagent_text --test hook_render_sites --test hook_render --test reinject --test statusline_render --test shaping

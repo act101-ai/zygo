@@ -123,6 +123,9 @@ fn setup(pane: &str) -> X {
         .unwrap();
     let sd = SessionDir::new(d.path().join("session"));
     sd.create().unwrap();
+    // PH-21: the mail tools are of the plugin `zygo-mail` of the default set, as a launch installs it.
+    zygo_plugins::testing::install_default_set(&p).unwrap();
+    zygo_plugins::testing::default_set_active(&p, &["mail"]).unwrap().save(&sd).unwrap();
     SessionView {
         mail: true,
         workspace: Some(ViewWorkspace { member: Member { ws_id: ID.into(), pane: pane.into(), ..Default::default() }, ..Default::default() }),
