@@ -258,6 +258,7 @@ impl Fixture {
             approvals_file: None,
             proxy_status: None,
             own_session: Vec::new(),
+            repository_loadout: None,
         }
     }
 

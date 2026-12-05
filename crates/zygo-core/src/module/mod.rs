@@ -836,7 +836,7 @@ mod tests {
     #[test]
     fn module_all_len_is_the_variant_count() {
         assert_eq!(Module::ALL.len(), Module::COUNT);
-        assert_eq!(Module::COUNT, 8);
+        assert_eq!(Module::COUNT, 6);
         let mut seen = [false; Module::COUNT];
         for m in Module::ALL {
             assert!(!seen[m.index()], "{m:?} seen twice");

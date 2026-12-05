@@ -5,6 +5,8 @@
 //! The logic is plain Rust over [`Host`] and the root folder `workspace`, so its tests run on the build machine; only
 //! a `wasm32` build has the component (`component`).
 
+pub mod config;
+pub mod config_check;
 pub mod state;
 pub mod tool;
 
@@ -43,6 +45,8 @@ pub trait Host {
     fn run_zygo(&self, args: &[String], set_env: &[(String, String)], timeout_ms: u64) -> Result<Output, String>;
     /// A monotonic time in ms (`clock.monotonic-ns`).
     fn monotonic_ms(&self) -> u64;
+    /// The `[features]` key `key` is on for the session (`session.get` toggles, D21).
+    fn toggle_on(&self, key: &str) -> bool;
 }
 
 /// The component: the bindings of `zygo:host@1.1.0` and the export `tool`.
@@ -59,7 +63,9 @@ mod component {
                 import zygo:host/member@1.1.0;
                 import zygo:host/invocation@1.1.0;
                 import zygo:host/spawn@1.1.0;
+                import zygo:host/core-config@1.1.0;
                 export zygo:host/tool@1.1.0;
+                export zygo:host/config-check@1.1.0;
             }
         ",
         world: "zygo:workspace/workspace",
@@ -69,8 +75,9 @@ mod component {
 
     use std::path::Path;
 
+    use exports::zygo::host1_1_0::config_check;
     use exports::zygo::host1_1_0::tool::{Guest, ToolDef, ToolResult};
-    use zygo::host1_1_0::{clock, invocation, member, session, spawn};
+    use zygo::host1_1_0::{clock, core_config, invocation, member, session, spawn};
 
     use crate::{Host, Member, Output};
 
@@ -98,6 +105,10 @@ mod component {
         fn monotonic_ms(&self) -> u64 {
             clock::monotonic_ns() / 1_000_000
         }
+
+        fn toggle_on(&self, key: &str) -> bool {
+            session::get().toggles.iter().any(|t| t == key)
+        }
     }
 
     struct Workspace;
@@ -115,6 +126,22 @@ mod component {
                 Ok(text) => ToolResult { text, is_error: false },
                 Err(text) => ToolResult { text, is_error: true },
             }
+        }
+    }
+
+    impl config_check::Guest for Workspace {
+        /// The check `name` on the session sections of the merged config; each violation in the host frame. A config
+        /// that does not load gives no violation (the core reports it).
+        fn check(name: String, _plugin_config: String) -> Vec<String> {
+            use crate::config_check::RepositoryLoadout as R;
+            let section = |s: &str| core_config::section(s, core_config::Scope::Session);
+            let Ok(cfg) = crate::config::Config::from_sections(&section) else { return Vec::new() };
+            let repository = match core_config::workspace_files() {
+                Some(core_config::RepositoryLoadout::Added) => R::Added,
+                Some(core_config::RepositoryLoadout::NotRead) => R::NotRead,
+                Some(core_config::RepositoryLoadout::NotAdded) | None => R::NotAdded,
+            };
+            crate::config_check::check(&name, &cfg, repository).iter().map(|v| v.frame()).collect()
         }
     }
 

@@ -40,6 +40,7 @@ struct Fake {
     took_ms: u64,
     clock: Cell<u64>,
     runs: RefCell<Vec<(Vec<String>, Vec<(String, String)>, u64)>>,
+    toggle: bool,
 }
 
 impl Fake {
@@ -50,6 +51,7 @@ impl Fake {
             took_ms: 10,
             clock: Cell::new(1000),
             runs: RefCell::new(Vec::new()),
+            toggle: true,
         }
     }
 }
@@ -71,6 +73,10 @@ impl Host for Fake {
     }
     fn monotonic_ms(&self) -> u64 {
         self.clock.get()
+    }
+
+    fn toggle_on(&self, key: &str) -> bool {
+        key == "workspace_tool" && self.toggle
     }
 }
 
@@ -175,4 +181,13 @@ fn a_name_that_starts_with_a_dash_is_passed_after_double_dash() {
         assert_eq!(call(&h, t.path(), NAME, "{}"), Ok("zygo: down started; end your turn".into()), "{name}");
         assert_eq!(h.runs.borrow()[0].0, ["down", "--", name]);
     }
+}
+
+/// D21: the tool is listed only while the `[features]` key `workspace_tool` is on; the plugin has no toggle of its own.
+#[test]
+fn the_tool_is_listed_only_with_the_toggle_on() {
+    let mut f = Fake::new(false);
+    assert_eq!(list(&f).len(), 1);
+    f.toggle = false;
+    assert_eq!(list(&f), Vec::new());
 }

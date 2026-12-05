@@ -44,6 +44,12 @@ pub(crate) fn section(g: &Grant, name: &str, scope: ConfigScope) -> Result<Optio
     }
 }
 
+/// `core-config.workspace-files`: the caller's read, for a plugin that declares `config = ["workspace"]`; none for any
+/// other plugin.
+pub(crate) fn workspace_files(g: &Grant) -> Option<super::env::RepositoryLoadout> {
+    g.config.iter().any(|c| c == "workspace").then_some(g.env.repository_loadout).flatten()
+}
+
 /// `lock.mode`.
 #[allow(dead_code)] // made only by the lift of a plugin's argument
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ComponentType, Lift, Lower)]
@@ -390,6 +396,7 @@ mod tests {
             approvals_file: Some(dir.join("approvals.toml")),
             proxy_status: Some(Arc::new(|d: &Path, t: Duration| Ok(format!("{{\"dir\":{:?},\"ms\":{}}}", d.display().to_string(), t.as_millis())))),
             own_session: Vec::new(),
+            repository_loadout: Some(super::super::env::RepositoryLoadout::NotRead),
         };
         Grant::new(&m, Arc::new(env))
     }
@@ -438,6 +445,14 @@ mod tests {
         });
         view.save(&sd).unwrap();
         assert_eq!(member(&g), Some(MemberFacts { workspace: "0123456789abcdef".into(), pane: "klead2222".into(), direct: true, mail: true }));
+    }
+
+    /// PH-23: the caller's workspace-files read goes only to a plugin that declares the section `workspace`.
+    #[test]
+    fn workspace_files_needs_the_workspace_section() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(workspace_files(&grant(d.path(), "config = [\"workspace\"]")), Some(super::super::env::RepositoryLoadout::NotRead));
+        assert_eq!(workspace_files(&grant(d.path(), "config = [\"mail\"]")), None);
     }
 
     /// D47: only a declared section is read.

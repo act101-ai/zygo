@@ -280,19 +280,59 @@ fn violation(path: &str, message: String) -> Violation {
     Violation { severity: Severity::Error, path: path.to_string(), message }
 }
 
-/// The config checks of the plugins (PH§6.3 "Config check"): each check gets its plugin's `[plugin.<name>]` table of
-/// `merged` as TOML text, and each error is an error of the path `plugin.<name>`. An error text that starts with a line
-/// feed is `\n<error|warning>\t<path>\t<message>`: a violation of a core config path (PH-23, the checks of
-/// `zygo-workspace` keep the paths of the core). A check that faults gives no error (PH§6.5).
-pub fn config_violations(paths: &Paths, session_dir: Option<&SessionDir>, merged: &Merged) -> Vec<Violation> {
-    let Some(mut plugins) = open(paths, session_dir, &|| Some(merged.clone())) else { return Vec::new() };
+/// The config checks of the plugins (PH§6.3 "Config check"), each `(contribution name, violation)`: each check gets
+/// its plugin's `[plugin.<name>]` table of `merged` as TOML text, and each error is an error of the path
+/// `plugin.<name>`. An error text that starts with a line feed is `\n<error|warning>\t<path>\t<message>`: a violation
+/// of a core config path (PH-23, the checks of `zygo-workspace` keep the paths of the core). A check that faults gives
+/// no error (PH§6.5). The `core-config` sections of the call are those of `merged`, and `repository` is the
+/// workspace-files read of the caller (`core-config.workspace-files`, PH-23).
+pub fn config_violations(
+    paths: &Paths,
+    session_dir: Option<&SessionDir>,
+    merged: &Merged,
+    repository: Option<zygo_plugin_host::RepositoryLoadout>,
+) -> Vec<(String, Violation)> {
+    let value = config_value(&merged.config);
+    let core_config: zygo_plugin_host::CoreConfig =
+        Arc::new(move |name: &str, _| value.as_ref().map_err(Clone::clone).and_then(|v| zygo_plugin_host::session::section_of(v, name)));
+    let opts =
+        SessionOpts { core_config: Some(core_config), repository_loadout: repository, repo: super::status::repo_top(), ..SessionOpts::default() };
+    let Some(mut plugins) = open_with(paths, session_dir, &|| Some(merged.clone()), opts) else { return Vec::new() };
     let mut out = Vec::new();
     for c in plugins.contributions(Point::Config) {
         let config = merged.config.plugin.get(&c.plugin).and_then(|t| toml::to_string(t).ok()).unwrap_or_default();
         if let Outcome::Contributed(Reply::ConfigErrors(errors)) = plugins.call(&c, Call::Config { config }) {
             let path = format!("plugin.{}", seg(&c.plugin));
-            out.extend(errors.into_iter().map(|message| violation(&path, message)));
+            out.extend(errors.into_iter().map(|message| (c.name.clone(), violation(&path, message))));
         }
     }
     out
+}
+
+/// The merged config as the `core-config` sections of a config check give it: the config schema's value, with
+/// `passthrough = true` in each loadout pane that holds the removed key (the schema keeps it only so that the check
+/// refuses it, and never writes it back).
+fn config_value(cfg: &zygo_config::Config) -> Result<toml::Value, String> {
+    let mut value = toml::Value::try_from(cfg).map_err(|e| e.to_string())?;
+    for (name, l) in &cfg.loadout {
+        for (wi, w) in l.window.iter().enumerate() {
+            for (pi, p) in w.pane.iter().enumerate() {
+                if p.old_passthrough.is_none() {
+                    continue;
+                }
+                let pane = value
+                    .get_mut("loadout")
+                    .and_then(|t| t.get_mut(name))
+                    .and_then(|t| t.get_mut("window"))
+                    .and_then(|t| t.get_mut(wi))
+                    .and_then(|t| t.get_mut("pane"))
+                    .and_then(|t| t.get_mut(pi))
+                    .and_then(toml::Value::as_table_mut);
+                if let Some(pane) = pane {
+                    pane.insert("passthrough".into(), toml::Value::Boolean(true));
+                }
+            }
+        }
+    }
+    Ok(value)
 }

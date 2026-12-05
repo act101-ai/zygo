@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use zygo_config::check::{check_with, release_violations, RepositoryLoadout, PREVIEW_CLIENT};
+use zygo_config::check::{check_contributed, release_violations, RepositoryLoadout, PREVIEW_CLIENT};
 use zygo_config::keys::{self, resolve_with, SecretStore};
 use zygo_config::layers::seg;
 use zygo_config::repo_def::SystemGit;
@@ -180,6 +180,15 @@ fn repository_of(state: &State) -> RepositoryLoadout {
     }
 }
 
+/// The workspace-files read as the host gives it to a plugin config check (`core-config.workspace-files`, PH-23).
+fn host_loadout(r: RepositoryLoadout) -> zygo_plugin_host::RepositoryLoadout {
+    match r {
+        RepositoryLoadout::Added => zygo_plugin_host::RepositoryLoadout::Added,
+        RepositoryLoadout::NotAdded => zygo_plugin_host::RepositoryLoadout::NotAdded,
+        RepositoryLoadout::NotRead => zygo_plugin_host::RepositoryLoadout::NotRead,
+    }
+}
+
 pub fn run() -> i32 {
     let tokens: Vec<String> = std::env::args().skip(2).collect();
     let ctx = LoadContext { paths: Paths::from_env(), repo: std::env::current_dir().ok(), team: None };
@@ -278,7 +287,15 @@ fn run_in(
             0
         }
         Sub::Check => {
-            let mut violations = check_with(&merged.config, repository_of(&v.state));
+            // PH§6.3 "Config check": each plugin check reads its `[plugin.<name>]` table of `merged` (PH-C8: called here,
+            // not in `zygo-config`, which is below the host). A plugin check of a name of `order::CONFIG` (the checks of
+            // `zygo-workspace`, PH-23) is at that name's place; the others follow the core checks.
+            let repository = repository_of(&v.state);
+            let mut plugin =
+                super::plugin_verbs::config_violations(&ctx.paths, SessionDir::from_env().as_ref(), &merged, Some(host_loadout(repository)));
+            let at = |name: &str| plugin.iter().filter(|(n, _)| n == name).map(|(_, v)| v.clone()).collect();
+            let mut violations = check_contributed(&merged.config, repository, &at);
+            plugin.retain(|(n, _)| !zygo_core::module::order::CONFIG.contains(&n.as_str()));
             violations.extend(loadout_checks(&merged.config, &base));
             // K§6.2.7: the loadout check of the release gate reads the config with the repository loadout of approved
             // workspace files (`v.merged`); the other checks read `merged`, as before.
@@ -286,9 +303,7 @@ fn run_in(
             let specs: Vec<&ClientSpec> = gated.iter().map(|s| s.as_ref()).collect();
             let preview = env(PREVIEW_CLIENT);
             violations.extend(release_violations(&v.merged.config, preview.as_deref().and_then(OsStr::to_str), &specs));
-            // PH§6.3 "Config check": each plugin check reads its `[plugin.<name>]` table of `merged` (PH-C8: called here,
-            // not in `zygo-config`, which is below the host).
-            violations.extend(super::plugin_verbs::config_violations(&ctx.paths, SessionDir::from_env().as_ref(), &merged));
+            violations.extend(plugin.into_iter().map(|(_, v)| v));
             // R§10 `config check`: an invalid definition is one warning, so the exit status stays that of the config;
             // an unread one is its line on stderr; the other states print nothing here.
             match &v.state {

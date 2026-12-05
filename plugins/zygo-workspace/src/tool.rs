@@ -8,6 +8,10 @@ use serde_json::Value;
 
 use crate::{state, Host, PAST_LIMIT, UNKNOWN_STATUS};
 
+/// The `[features]` key of the tool (D21; default off). The plugin has no toggle of its own: the hook, the verbs and
+/// the checks of the module `workspace` cannot be turned off (FM§6.3), so the tool's list checks the key.
+pub const TOGGLE: &str = "workspace_tool";
+
 /// The name of the tool.
 pub const NAME: &str = "workspace_down";
 
@@ -38,9 +42,12 @@ pub struct Def {
     pub input_schema: &'static str,
 }
 
-/// The tool, only for a pane member: `down` stops the pane members and never a direct member (automatic
+/// The tool, only when [`TOGGLE`] is on and only for a pane member: `down` stops the pane members and never a direct member (automatic
 /// enlistment), so a direct member and a session outside a workspace get no tool.
 pub fn list(host: &dyn Host) -> Vec<Def> {
+    if !host.toggle_on(TOGGLE) {
+        return Vec::new();
+    }
     match host.member() {
         Some(m) if !m.direct => vec![Def { name: NAME, description: DESCRIPTION, input_schema: INPUT_SCHEMA }],
         _ => Vec::new(),

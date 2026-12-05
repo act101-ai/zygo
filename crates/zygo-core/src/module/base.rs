@@ -91,11 +91,6 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         check("redaction"),
         check("update-clients"),
         check("output-style"),
-        // The config checks of the former module `workspace` (PH-23): rows of `zygo_config::check::CONFIG_CHECKS`, which
-        // every `check` call runs (the launch, `zygo up`), not only `zygo config check`.
-        check("limits-members"),
-        check("mail"),
-        check("loadouts"),
     ],
     guards: &[
         GuardDecl { name: "redaction", gate: OPEN, capability: "A-19" },

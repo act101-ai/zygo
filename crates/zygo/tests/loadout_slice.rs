@@ -2,6 +2,8 @@
 //! `zygo config check` prints `config ok` or the error `loadout.<name>.slice`, and `zygo loadout show` prints the key.
 //! `zygo loadout` is a workspace verb (OP5: exit 2 on Windows), so its test is `cfg(unix)`.
 
+mod common;
+
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -10,6 +12,7 @@ const RULE: &str = "must be a slice unit name, for example \"capped.slice\"";
 /// `zygo <args>` with `<home>/config.toml` = `config`, run in `cwd` (the form of `zygo_at` in `loadout_secrets.rs`).
 fn zygo_at(home: &Path, cwd: &Path, config: &str, args: &[&str]) -> Output {
     std::fs::write(home.join("config.toml"), config).unwrap();
+    zygo_plugins::testing::install_default_set(&common::home_paths(home)).unwrap();
     Command::new(env!("CARGO_BIN_EXE_zygo"))
         .args(args)
         .env("HOME", home)

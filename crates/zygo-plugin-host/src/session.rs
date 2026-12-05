@@ -62,6 +62,11 @@ pub struct SessionOpts {
     /// The proxy status read of `sessions.proxy-status` (PH-23); `None` is the process default
     /// ([`set_proxy_status`]).
     pub proxy_status: Option<ProxyStatus>,
+    /// The workspace-files read of the caller (`core-config.workspace-files`, PH-23).
+    pub repository_loadout: Option<crate::RepositoryLoadout>,
+    /// The `repo` root and the repository layer of `core-config` when the session folder has no view (a CLI verb
+    /// outside a session: the checkout of the zygo process cwd, PH-23).
+    pub repo: Option<PathBuf>,
 }
 
 /// The plugins whose `session` root is the session folder itself (D18, PH-23): the workspace hook of `zygo-workspace`
@@ -164,7 +169,7 @@ impl Session {
         }
 
         let view = SessionView::load(dir).ok();
-        let repo = view.as_ref().and_then(|v| v.repo_root.clone()).map(PathBuf::from);
+        let repo = view.as_ref().and_then(|v| v.repo_root.clone()).map(PathBuf::from).or_else(|| opts.repo.clone());
         let env = HostEnv {
             data_dir: paths.data_dir.clone(),
             session_dir: dir.root.clone(),
@@ -192,6 +197,7 @@ impl Session {
             approvals_file: Some(paths.approvals_file.clone()),
             proxy_status: opts.proxy_status.clone().or_else(|| PROXY_STATUS.get().cloned()),
             own_session: OWN_SESSION.iter().map(|s| s.to_string()).collect(),
+            repository_loadout: opts.repository_loadout,
         };
         let set = match Host::new(HostOpts { log: log.clone(), epoch: Epoch::Ticker }) {
             Ok(host) => {

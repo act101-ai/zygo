@@ -124,6 +124,17 @@ interface core-config {
     }
     /// The section as TOML text; `none` when the section is absent; `err` when the config does not load.
     section: func(name: string, scope: scope) -> result<option<string>, string>;
+    /// What the read of the workspace files (R§10) gave for their `repository` loadout (PH-23).
+    enum repository-loadout {
+        /// Approved files that hold `.zygo/workspace.toml`: `zygo up` plans their loadout.
+        added,
+        /// A read that adds no loadout.
+        not-added,
+        /// No read: no checkout at the folder, or the read failed.
+        not-read,
+    }
+    /// The read of the call's caller (`zygo config check`); none when the call has none. Needs `config = ["workspace"]`.
+    workspace-files: func() -> option<repository-loadout>;
 }
 
 /// OS file locks (the locks of the core) on files in the plugin's roots (D47). Every plugin gets it.

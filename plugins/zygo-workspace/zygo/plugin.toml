@@ -11,7 +11,6 @@ name = "zygo-workspace"
 version = "1.0.0"
 interface = [1]
 wasm = "plugin.wasm"
-toggle = "workspace_tool"
 fs = ["workspace", "repo:read"]
 exec = ["tmux", "zygo", "systemd-run"]
 inherit_env = ["tmux", "zygo", "systemd-run"]
@@ -19,8 +18,8 @@ zygo_verbs = ["down"]
 git = true
 probe = true
 env = ["ZYGO_WORKSPACE", "ZYGO_PANE", "ZYGO_SESSION", "TMUX", "TMUX_PANE", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"]
-# The moved code reads no core config section (the tool reads only `workspace.json`).
-config = []
+# The config checks read `[limits]`, `[mail]`, `[workspace]`, `[loadout]` and the names of `[profile]`.
+config = ["limits", "mail", "workspace", "loadout", "profile"]
 
 # Each limit is the sum of the bounds the moved code takes today, plus 500 ms, under the cap (host-extension.md §3).
 [limits]
@@ -30,3 +29,4 @@ config = []
 
 [contributes]
 tools = ["workspace_down"]
+config = ["limits-members", "mail", "loadouts"]

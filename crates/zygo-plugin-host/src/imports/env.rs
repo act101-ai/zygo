@@ -37,6 +37,19 @@ pub enum ConfigScope {
 /// `None` when it is absent, `Err` when the config does not load.
 pub type CoreConfig = Arc<dyn Fn(&str, ConfigScope) -> Result<Option<String>, String> + Send + Sync>;
 
+/// `core-config.repository-loadout` (PH-23): what the read of the workspace files gave for their `repository` loadout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ComponentType, Lift, Lower)]
+#[component(enum)]
+#[repr(u8)]
+pub enum RepositoryLoadout {
+    #[component(name = "added")]
+    Added,
+    #[component(name = "not-added")]
+    NotAdded,
+    #[component(name = "not-read")]
+    NotRead,
+}
+
 /// The proxy status read of a session (`sessions.proxy-status`, PH-23): the session folder and the bound of the call;
 /// the reply body of the proxy's `GET …/status` as JSON text, or the error text. The caller passes the core client
 /// (`zygo_proxy::client::SessionClient`), so this crate does not depend on `zygo-proxy` (it depends on this crate).
@@ -130,6 +143,8 @@ pub struct HostEnv {
     /// The plugins whose `session` root is the session folder itself, as today (D18: a moved first-party plugin keeps
     /// today's paths; the workspace hook writes `activity.json` and `view.json` of its session, PH-23).
     pub own_session: Vec<String>,
+    /// The workspace-files read of the caller (`core-config.workspace-files`); `None` when the call has none.
+    pub repository_loadout: Option<RepositoryLoadout>,
 }
 
 impl HostEnv {
