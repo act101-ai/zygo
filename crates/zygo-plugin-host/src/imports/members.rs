@@ -215,13 +215,30 @@ pub(crate) fn process(pid: &str) -> Option<ProcFacts> {
 /// The most bytes of a `cgroup` file that `probe.cgroup` gives.
 const CGROUP_MAX: u64 = 64 * 1024;
 
-/// `probe.cgroup`: the text of `<proc>/<pid>/cgroup` (`proc` is `/proc`, or an absolute folder in tests), at most 64
-/// KiB; none when `pid` is not 1 to 10 digits or the file cannot be read.
-pub(crate) fn cgroup(proc_dir: &str, pid: &str) -> Option<String> {
-    if pid == "self" || !valid_pid_text(pid) || !Path::new(proc_dir).is_absolute() {
+/// `probe.cgroup`: the text of `/proc/<pid>/cgroup`, at most 64 KiB; none when `pid` is not 1 to 10 digits or the
+/// file cannot be read. The `proc_dir` of the call is not used (review R5): a plugin folder could hold a
+/// `<pid>/cgroup` link to any file of the user. The WIT signature keeps the argument (1.1.0 does not change).
+pub(crate) fn cgroup(_proc_dir: &str, pid: &str) -> Option<String> {
+    cgroup_in(Path::new("/proc"), pid)
+}
+
+/// [`cgroup`] in the folder `proc`: the test seam of this crate. The file is opened with no link followed at its
+/// last part (unix).
+pub(crate) fn cgroup_in(proc: &Path, pid: &str) -> Option<String> {
+    if pid == "self" || !valid_pid_text(pid) || !proc.is_absolute() {
         return None;
     }
-    let f = fs::File::open(Path::new(proc_dir).join(pid).join("cgroup")).ok()?;
+    let mut o = fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let f = o.open(proc.join(pid).join("cgroup")).ok()?;
+    if !f.metadata().ok()?.is_file() {
+        return None;
+    }
     let mut text = String::new();
     f.take(CGROUP_MAX).read_to_string(&mut text).ok()?;
     Some(text)

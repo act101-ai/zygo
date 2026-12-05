@@ -968,16 +968,34 @@ mod tests {
         std::fs::create_dir_all(d.path().join("proc/42")).unwrap();
         std::fs::write(d.path().join("proc/42/cgroup"), "0::/user.slice/x.scope\n").unwrap();
         let proc_dir = d.path().join("proc").display().to_string();
-        assert_eq!(members::cgroup(&proc_dir, "42").as_deref(), Some("0::/user.slice/x.scope\n"));
-        assert_eq!(members::cgroup(&proc_dir, "self"), None);
-        assert_eq!(members::cgroup("proc", "42"), None, "a relative folder");
-        assert_eq!(members::cgroup(&proc_dir, "43"), None);
+        let proc_dir = Path::new(&proc_dir);
+        assert_eq!(members::cgroup_in(proc_dir, "42").as_deref(), Some("0::/user.slice/x.scope\n"));
+        assert_eq!(members::cgroup_in(proc_dir, "self"), None);
+        assert_eq!(members::cgroup_in(Path::new("proc"), "42"), None, "a relative folder");
+        assert_eq!(members::cgroup_in(proc_dir, "43"), None);
         std::fs::create_dir(d.path().join("pool")).unwrap();
         std::fs::create_dir(d.path().join("pool/b")).unwrap();
         std::fs::write(d.path().join("pool/a"), "").unwrap();
         let listed = members::list_dir(&d.path().join("pool").display().to_string()).unwrap();
         assert_eq!(listed, [("a".to_string(), Kind::File), ("b".to_string(), Kind::Dir)]);
         assert!(members::list_dir("pool").is_err());
+    }
+
+    /// Review R5: `probe.cgroup` reads `/proc` only: a plugin's `proc_dir` with `<pid>/cgroup` as a link to another
+    /// file (for example one it planted in its data root) does not give that file.
+    #[cfg(unix)]
+    #[test]
+    fn probe_cgroup_reads_proc_only() {
+        use crate::imports::members;
+        let d = tempfile::tempdir().unwrap();
+        let secret = d.path().join("secret.txt");
+        std::fs::write(&secret, "the secret").unwrap();
+        std::fs::create_dir_all(d.path().join("fake/1")).unwrap();
+        std::os::unix::fs::symlink("../../secret.txt", d.path().join("fake/1/cgroup")).unwrap();
+        let fake = d.path().join("fake").display().to_string();
+        assert_ne!(members::cgroup(&fake, "1").as_deref(), Some("the secret"));
+        #[cfg(target_os = "linux")]
+        assert_eq!(members::cgroup(&fake, "1"), members::cgroup("/proc", "1"), "the folder of the call is not used");
     }
 
     /// PH-23: a root file named by its absolute host path resolves as its root path (the roots are also preopened under
