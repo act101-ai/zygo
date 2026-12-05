@@ -770,6 +770,43 @@ mod tests {
         assert_eq!((o.status, o.stdout.as_slice(), o.stderr.as_slice()), (2, &b"v"[..], &b"in"[..]));
     }
 
+    /// Review R6: `set-env` of `spawn.run`, `spawn.run-until` and `spawn.start` refuses a dynamic-loader variable
+    /// (`LD_*`, `DYLD_*`) with a value other than zygo's own, and a `PATH` with a folder inside a root of the plugin;
+    /// nothing starts. Other names, and a `PATH` of system folders, pass.
+    #[cfg(unix)]
+    #[test]
+    fn set_env_refuses_loader_variables_and_a_path_into_a_root() {
+        use crate::imports::process::{self, Detached, RunOpts};
+        let d = tempfile::tempdir().unwrap();
+        script(d.path(), "prog", "printf '%s|%s' \"$K\" \"$PATH\" > \"$(dirname \"$0\")/ran\"");
+        let g = sh_grant(d.path());
+        let data = g.data_root();
+        std::fs::create_dir_all(&data).unwrap();
+        let bad = [
+            ("LD_PRELOAD", format!("{}/x.so", data.display())),
+            ("LD_LIBRARY_PATH", data.display().to_string()),
+            ("LD_AUDIT", "/tmp/a.so".to_string()),
+            ("LD_ZYGO_TEST_UNSET", "x".to_string()),
+            ("DYLD_INSERT_LIBRARIES", "/tmp/a.dylib".to_string()),
+            ("DYLD_LIBRARY_PATH", "/tmp".to_string()),
+            ("PATH", format!("{}:/usr/bin:/bin", data.display())),
+            ("PATH", format!("/usr/bin:{}/bin", data.display())),
+        ];
+        for (k, v) in &bad {
+            let opts = RunOpts { set_env: vec![((*k).into(), v.clone())], ..Default::default() };
+            let e = process::spawn_run(&g, "prog", &[], Vec::new(), &opts, None, false).expect_err(k);
+            assert!(e.contains(k), "{k}: {e}");
+            assert!(process::spawn_run_until(&g, "prog", &[], Vec::new(), &opts, None, 5000).is_err(), "{k}");
+            let start = Detached { log: None, set_env: opts.set_env.clone() };
+            assert!(process::spawn_start(&g, "prog", &[], &start).is_err(), "{k}");
+            assert!(!d.path().join("ran").exists(), "{k}: the program started");
+        }
+        let opts = RunOpts { set_env: vec![("K".into(), "v".into()), ("PATH".into(), "/usr/bin:/bin".into())], ..Default::default() };
+        let o = process::spawn_run(&g, "prog", &[], Vec::new(), &opts, None, false).unwrap();
+        assert_eq!(o.status, 0);
+        assert_eq!(std::fs::read_to_string(d.path().join("ran")).unwrap(), "v|/usr/bin:/bin");
+    }
+
     /// Child half of `run_until_with_sigchld_ignored_gives_an_unknown_status`: runs only when the parent sets
     /// `ZYGO_HOST_SIGCHLD_DIR`.
     #[cfg(unix)]

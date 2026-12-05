@@ -63,6 +63,7 @@ pub(crate) fn spawn_run(
         return Err(format!("{what}: terminal = true needs CLI mode"));
     }
     check_program(g, program, args)?;
+    check_env(g, &opts.set_env, &what)?;
     if let Some(seam) = &g.env.exec_seam {
         return seam(&ExecCall { program: program.to_string(), args: args.to_vec(), stdin, detached: false });
     }
@@ -107,6 +108,7 @@ pub(crate) fn spawn_run_until(
         return Err(format!("{what}: run-until has no terminal form"));
     }
     check_program(g, program, args)?;
+    check_env(g, &opts.set_env, &what)?;
     if let Some(seam) = &g.env.exec_seam {
         return seam(&ExecCall { program: program.to_string(), args: args.to_vec(), stdin, detached: false });
     }
@@ -265,6 +267,7 @@ fn run_group(mut cmd: Command, stdin: Vec<u8>, limit: Duration, what: &str) -> R
 pub(crate) fn spawn_start(g: &Grant, program: &str, args: &[String], opts: &Detached) -> Result<u32, String> {
     let what = format!("exec {program}");
     check_program(g, program, args)?;
+    check_env(g, &opts.set_env, &what)?;
     let log = match &opts.log {
         Some(p) => {
             let (file, _) = roots::resolve(g, p, Access::Write)?;
@@ -338,6 +341,57 @@ fn check_program(g: &Grant, program: &str, args: &[String]) -> Result<(), String
         ));
     }
     Ok(())
+}
+
+/// The `set-env` check of a program start (review R6). Refused, so that no plugin turns a declared program into its
+/// own native code:
+/// - a dynamic-loader variable (a name that starts with `LD_` or `DYLD_`: `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`,
+///   `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, ...) with a value other than its value in zygo's own environment;
+/// - a `PATH` other than zygo's own with a folder that is empty, relative, or inside a writable root of the plugin
+///   (`data`, `session`, `workspace`, `workspace-cache`), by its path or by its real path.
+///
+/// A variable with zygo's own value passes: `zygo up` gives tmux the user's environment (D44).
+fn check_env(g: &Grant, set_env: &[(String, String)], what: &str) -> Result<(), String> {
+    for (k, v) in set_env {
+        let own = std::env::var_os(k);
+        if own.as_deref() == Some(std::ffi::OsStr::new(v)) {
+            continue;
+        }
+        if k.starts_with("LD_") || k.starts_with("DYLD_") {
+            return Err(format!("{what}: set-env {k}: a dynamic-loader variable is refused"));
+        }
+        if k == "PATH"
+            && let Some(dir) = std::env::split_paths(v).find(|d| !d.is_absolute() || in_writable_root(g, d))
+        {
+            return Err(format!("{what}: set-env PATH: the folder {} is refused (empty, relative or in a root of the plugin)", dir.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the absolute folder `dir` is inside a writable root of the plugin, by its path or its real path.
+fn in_writable_root(g: &Grant, dir: &Path) -> bool {
+    let mut roots = vec![g.data_root(), g.session_root()];
+    if g.fs.contains(&crate::manifest::FsRoot::Workspace) {
+        roots.extend(g.env.workspace.clone());
+        roots.extend(g.env.workspace_cache.clone());
+    }
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let dir_real = real(dir).or_else(|| {
+        // A folder that does not exist yet: the real path of its nearest existing parent, then the rest.
+        let mut base = dir.to_path_buf();
+        let mut rest = Vec::new();
+        while !base.exists() {
+            rest.push(base.file_name()?.to_os_string());
+            base = base.parent()?.to_path_buf();
+        }
+        let mut r = real(&base)?;
+        r.extend(rest.iter().rev());
+        Some(r)
+    });
+    roots
+        .iter()
+        .any(|root| dir.starts_with(root) || real(root).is_some_and(|r| dir.starts_with(&r) || dir_real.as_ref().is_some_and(|d| d.starts_with(&r))))
 }
 
 /// The file of a declared program: `zygo` is the running binary, never a `PATH` lookup (D44); any other name is
