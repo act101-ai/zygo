@@ -170,6 +170,29 @@ fn save_set(e: &Env, plugins: Vec<ActivePlugin>, toggles: &[&str]) {
     zygo_usage::Store::open(&e.paths.usage_db).unwrap();
 }
 
+/// [`save_set`] with the build of the plugin `zygo-work` after `plugins` (`scripts/build-plugins.sh`; PH-24): its
+/// guard `trailers` runs in the chain, as in a launch with the default set. Its digest is the SHA-256 of its component.
+fn save_with_work(e: &Env, mut plugins: Vec<ActivePlugin>, toggles: &[&str]) {
+    use sha2::Digest;
+    let built = std::env::var_os("ZYGO_PLUGINS_DIR")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/plugins"));
+    let dir = built.join("zygo-work");
+    let wasm = std::fs::read(dir.join("zygo/plugin.wasm")).expect("the build of zygo-work: run scripts/build-plugins.sh");
+    plugins.push(ActivePlugin {
+        name: "zygo-work".into(),
+        marketplace: "zygo-default-set".into(),
+        version: "1.0.0".into(),
+        digest: hex::encode(sha2::Sha256::digest(&wasm)),
+        interface: 1,
+        toggle: Some("work_units".into()),
+        store_dir: dir,
+        config: String::new(),
+    });
+    save_set(e, plugins, toggles);
+}
+
 fn merged(user: &str) -> Merged {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
@@ -289,8 +312,9 @@ fn a_listed_plugin_guard_notifies_at_its_place_in_the_order_list() {
     let e = env();
     let config = cfg(NOTIFY_LEVELS);
     let c = ctx(&e, &config);
+    save_with_work(&e, vec![], &[]);
     assert_eq!(out(&e, &c, &bash(COMMIT, &e)), Some(context(&format!("{OUTPUT}\n{TRAILER}"))));
-    save_set(&e, vec![plugin(&e, "p", &["navigation"], None)], &[]);
+    save_with_work(&e, vec![plugin(&e, "p", &["navigation"], None)], &[]);
     // `navigation` is between `scope` and `output`: before the core output and trailers texts.
     assert_eq!(out(&e, &c, &bash(COMMIT, &e)), Some(context(&format!("navigation Bash\n{OUTPUT}\n{TRAILER}"))));
     assert_eq!(
@@ -306,9 +330,10 @@ fn a_listed_plugin_guard_denies_at_its_policy_level() {
     let config = cfg(NOTIFY_LEVELS);
     let c = ctx(&e, &config);
     // `dispositions` is `enforce` by default.
+    // PH-24: with no `zygo-work` (which owns the name `dispositions` in the default set), so no `trailers` text.
     save_set(&e, vec![plugin(&e, "p", &["dispositions"], None)], &[]);
-    assert_eq!(out(&e, &c, &bash(COMMIT, &e)), Some(deny(&format!("dispositions Bash\n{OUTPUT}\n{TRAILER}"))));
-    assert_eq!(guard_lines(&e), [g("output", "notify"), g("trailers", "notify"), g("dispositions", "enforce")]);
+    assert_eq!(out(&e, &c, &bash(COMMIT, &e)), Some(deny(&format!("dispositions Bash\n{OUTPUT}"))));
+    assert_eq!(guard_lines(&e), [g("output", "notify"), g("dispositions", "enforce")]);
 }
 
 #[test] // the level in force caps a plugin verdict: a deny at `notify` is notify text
@@ -325,7 +350,7 @@ fn a_plugin_allow_changes_nothing() {
     let e = env();
     let config = cfg(NOTIFY_LEVELS);
     let c = ctx(&e, &config);
-    save_set(&e, vec![plugin(&e, "p", &["attribution", "allow-all"], None)], &[]);
+    save_with_work(&e, vec![plugin(&e, "p", &["attribution", "allow-all"], None)], &[]);
     assert_eq!(out(&e, &c, &bash(COMMIT, &e)), Some(context(&format!("{OUTPUT}\n{TRAILER}"))));
     assert_eq!(out(&e, &c, &read(&e)), None);
     assert_eq!(session_log(&e), Vec::<String>::new());
@@ -336,7 +361,7 @@ fn an_unlisted_plugin_guard_runs_after_the_core_guards() {
     let e = env();
     let config = cfg(NOTIFY_LEVELS);
     let c = ctx(&e, &config);
-    save_set(&e, vec![plugin(&e, "p", &["notice"], None)], &[]);
+    save_with_work(&e, vec![plugin(&e, "p", &["notice"], None)], &[]);
     assert_eq!(out(&e, &c, &bash(COMMIT, &e)), Some(context(&format!("{OUTPUT}\n{TRAILER}\nnotice Bash"))));
     assert_eq!(guard_lines(&e), [g("output", "notify"), g("trailers", "notify"), g("notice", "notify")]);
 }
@@ -410,15 +435,16 @@ fn with_no_plugins_json_the_chain_is_the_chain_of_today() {
     let e = env();
     let config = cfg(NOTIFY_LEVELS);
     let c = ctx(&e, &config);
-    assert_eq!(out(&e, &c, &bash(COMMIT, &e)), Some(context(&format!("{OUTPUT}\n{TRAILER}"))));
+    // PH-24: `trailers` is a guard of the plugin `zygo-work`; with no plugin it does not run.
+    assert_eq!(out(&e, &c, &bash(COMMIT, &e)), Some(context(OUTPUT)));
     assert_eq!(out(&e, &c, &write_secret(&e)), Some(deny(&redaction())));
     assert_eq!(out(&e, &c, &read(&e)), None);
-    assert_eq!(guard_lines(&e), [g("output", "notify"), g("trailers", "notify"), g("redaction", "enforce")]);
+    assert_eq!(guard_lines(&e), [g("output", "notify"), g("redaction", "enforce")]);
     assert!(!e.paths.cache_dir.exists(), "no engine started");
     assert!(!e.paths.usage_db.exists(), "no usage store opened");
     // An empty set is no plugin either.
     ActiveSet { set_id: "set".into(), plugins: vec![], toggles: vec![] }.save(&e.sd).unwrap();
-    assert_eq!(out(&e, &c, &bash(COMMIT, &e)), Some(context(&format!("{OUTPUT}\n{TRAILER}"))));
+    assert_eq!(out(&e, &c, &bash(COMMIT, &e)), Some(context(OUTPUT)));
     assert!(!e.paths.cache_dir.exists(), "no engine started");
 }
 

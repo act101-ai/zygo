@@ -880,6 +880,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zygo-work"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zygo-plugin-api",
+]
+
+[[package]]
 name = "zygo-workspace"
 version = "1.0.0"
 dependencies = [

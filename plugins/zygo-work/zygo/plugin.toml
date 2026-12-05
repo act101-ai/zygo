@@ -1,0 +1,18 @@
+# The zygo part of the plugin (plugin host design PH§6.7). It takes the modules `work_units`, `plan` and `lead_edit` out
+# of the binary (PH§6.1 row `zygo-work`; PH-24). The guards `scope` and `trailers` judge a `PreToolUse` call; `claims`,
+# `repeat`, `dispositions` and `lead` keep their names in the chain (PH§6.3 order rule) and allow a `PreToolUse` call,
+# as their core rows had no `PreToolUse` check. The core's guard seam (`crates/zygo-work/src/guards.rs` `guard_tool`)
+# keeps the levels, the log lines and the reply, and gives the facts of the call (`work-units.facts`).
+#
+# The rights are the rights of D45 for `zygo-work` (host-extension.md §3), with `work_units` of D32: the probe of the
+# paths the scope guard resolves outside the roots, and the message file a guarded commit names (`work-units.read-tail`).
+name = "zygo-work"
+version = "1.0.0"
+interface = [1]
+wasm = "plugin.wasm"
+toggle = "work_units"
+probe = true
+work_units = true
+
+[contributes]
+guards = ["scope", "trailers", "claims", "repeat", "dispositions", "lead"]

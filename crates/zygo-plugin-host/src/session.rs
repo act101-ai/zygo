@@ -76,8 +76,9 @@ pub struct SessionOpts {
 }
 
 /// The plugins whose `session` root is the session folder itself (D18, PH-23): the workspace hook of `zygo-workspace`
-/// reads and writes the files of its session as the core did (`activity.json`, `view.json`).
-pub const OWN_SESSION: &[&str] = &["zygo-workspace"];
+/// reads and writes the files of its session as the core did (`activity.json`, `view.json`); the guards of `zygo-work`
+/// read the open unit of `work/` (PH-24).
+pub const OWN_SESSION: &[&str] = &["zygo-workspace", "zygo-work"];
 
 /// The proxy status read of this process (`sessions.proxy-status`): the zygo binary sets the core client once at its
 /// start; a later call does nothing.
