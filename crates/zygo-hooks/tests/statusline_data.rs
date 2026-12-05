@@ -1439,7 +1439,7 @@ fn update_segment_data_a_newer_latest_is_pending() {
     let fx = update_fx(Some(br#"{"latest":"0.5.0"}"#));
     let d = fx.run(&[], T);
     assert_eq!(d.update.as_deref(), Some("0.5.0"));
-    assert!(text(&d).ends_with("  update 0.5.0"), "{}", text(&d));
+    assert!(text(&d).ends_with("  * update 0.5.0"), "{}", text(&d));
 }
 
 #[test] // K§11 item 45: no segment for an equal, an older or a skipped version
@@ -1568,6 +1568,6 @@ fn client_update_data_zygo_update_wins_and_no_ungraded_text() {
     assert_eq!(d.update.as_deref(), Some("0.5.0"));
     assert!(d.client_update.is_some(), "{d:?}");
     let line = text(&d);
-    assert!(line.ends_with("  update 0.5.0"), "{line}");
+    assert!(line.ends_with("  * update 0.5.0"), "{line}");
     assert!(!line.contains("available") && !line.contains("ungraded") && !line.contains("2.1.400"), "{line}");
 }

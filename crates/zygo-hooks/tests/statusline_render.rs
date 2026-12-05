@@ -395,7 +395,7 @@ fn twoline_text_forms_are_the_compact_forms() {
     let d = HudData { trimmed_bytes: Some(92_160), update: Some("0.5.0".into()), ..op13() };
     let out = render(&d, &text_env());
     let cache = format!("{DB} 92%");
-    for want in ["↑1.2m ↓48k", cache.as_str(), "✂ 23k", "update 0.5.0"] {
+    for want in ["↑1.2m ↓48k", cache.as_str(), "✂ 23k", "* update 0.5.0"] {
         assert!(out.contains(want), "{want:?} in {out:?}");
     }
     assert_eq!(out.chars().filter(|c| matches!(c, '▰' | '▱')).count(), 5, "{out:?}");
@@ -1317,9 +1317,9 @@ fn updated(d: HudData) -> HudData {
 
 #[test] // K§6.5.5: compact `update <new>`, yellow, the last group, after the marker
 fn update_segment_compact_shows_update_new_last_in_yellow() {
-    assert_eq!(render(&updated(op13()), &nerd()), format!("{}  \x1b[33mupdate 0.5.0\x1b[0m", op13_compact()));
+    assert_eq!(render(&updated(op13()), &nerd()), format!("{}  \x1b[33m* update 0.5.0\x1b[0m", op13_compact()));
     let stale = render(&updated(stale_case()), &nerd());
-    assert!(stale.ends_with("stale\x1b[0m  \x1b[33mupdate 0.5.0\x1b[0m"), "{stale:?}");
+    assert!(stale.ends_with("stale\x1b[0m  \x1b[33m* update 0.5.0\x1b[0m"), "{stale:?}");
 }
 
 #[test] // K§11 item 46: compact removes the update first, then the H§6.7 order
@@ -1332,7 +1332,7 @@ fn update_segment_is_removed_first_for_width_compact() {
     let (ctx, bar, mark, tokens, spend) = ("\u{f035b} 196k/1m", "▰▰▱▱▱", "⇣600k", "↑1.2m ↓48k", "$3.41");
     let (cache, trimmed) = (format!("{DB} 92%"), "✂ 23k");
     let steps = [
-        ("all", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  stale  update 0.5.0")),
+        ("all", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  stale  * update 0.5.0")),
         ("update", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  stale")),
         ("trimmed", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  stale")),
     ];
@@ -1350,10 +1350,10 @@ fn update_segment_escapes_a_control_character() {
     let escaped = "1.0.0\\u{1b}[31m\\n\\u{202e}x";
     let d = HudData { update: Some(raw.into()), ..op13() };
     let compact = render(&d, &text_env());
-    assert!(compact.ends_with(&format!("  update {escaped}")), "{compact:?}");
+    assert!(compact.ends_with(&format!("  * update {escaped}")), "{compact:?}");
     assert!(!compact.contains('\x1b') && !compact.contains('\n') && !compact.contains('\u{202e}'), "{compact:?}");
     let colored = render(&d, &nerd());
-    assert!(colored.ends_with(&format!("\x1b[33mupdate {escaped}\x1b[0m")), "{colored:?}");
+    assert!(colored.ends_with(&format!("\x1b[33m* update {escaped}\x1b[0m")), "{colored:?}");
 }
 
 #[test] // the golden files do not change: with no update each render is the golden render
@@ -1385,12 +1385,12 @@ fn update_segment_is_local_stale_does_not_dim_it_and_ended_keeps_it() {
     assert_eq!(cells_of.iter().map(|c| c.2).collect::<String>(), "update");
     assert!(cells_of.iter().all(|c| c.3 == (0, Some(33))), "{cells_of:?}");
     let ended = render(&HudData { outcome: Outcome::Ended, status: None, ..updated(op13()) }, &nerd());
-    assert!(ended.ends_with("\x1b[31mended\x1b[0m  \x1b[33mupdate 0.5.0\x1b[0m"), "{ended:?}");
+    assert!(ended.ends_with("\x1b[31mended\x1b[0m  \x1b[33m* update 0.5.0\x1b[0m"), "{ended:?}");
     let plain = render(&updated(op13()), &renv(IconSet::Plain, ColorMode::Off, 200));
     let nerd_text = render(&updated(op13()), &text_env());
     let tail = |s: &str| s.rsplit("  ").next().unwrap().to_string();
     assert_eq!(tail(&plain), tail(&nerd_text));
-    assert!(plain.ends_with("update 0.5.0"), "{plain:?}");
+    assert!(plain.ends_with("* update 0.5.0"), "{plain:?}");
 }
 
 // ---- UP-8: the client update notice in segment 16 (K§6.5.4 "Notice", K§6.5.5; K§11 items 48, 49) ----
@@ -1410,7 +1410,7 @@ fn client_update_segment_shows_the_notice_last_in_yellow() {
 #[test] // K§11 item 49, K§6.5.5: a zygo update and a client update both pending: the segment shows the zygo update only
 fn client_update_segment_with_a_zygo_update_shows_the_zygo_update_only() {
     let both = strip(&render(&client_updated(updated(op13())), &text_env()));
-    assert!(both.ends_with("  update 0.5.0"), "{both:?}");
+    assert!(both.ends_with("  * update 0.5.0"), "{both:?}");
     assert!(!both.contains("available"), "{both:?}");
     assert_eq!(both, strip(&render(&updated(op13()), &text_env())));
 }
@@ -1453,9 +1453,9 @@ fn segreg_update_is_last_and_first_removed() {
     // The read of `update.json` is covered by the UP-3 data tests (`statusline_data`); D53 (j) as amended.
     let d = updated(op13());
     let line = strip(&render(&d, &text_env()));
-    assert!(line.ends_with("  update 0.5.0"), "{line:?}");
+    assert!(line.ends_with("  * update 0.5.0"), "{line:?}");
     let without = strip(&render(&HudData { update: None, ..d.clone() }, &text_env()));
-    assert_eq!(line, format!("{without}  update 0.5.0"));
+    assert_eq!(line, format!("{without}  * update 0.5.0"));
     let narrow = strip(&render(&d, &renv(IconSet::Nerd, ColorMode::Off, (cells(&line) - 1) as u16)));
     assert_eq!(narrow, without);
 }

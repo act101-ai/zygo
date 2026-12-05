@@ -231,7 +231,7 @@ fn update_segment_hook_uses_the_semver_compare() {
         std::fs::write(cache.join("update.json"), json!({ "latest": latest }).to_string()).unwrap();
         let (code, out, err) = f.run(&["hook", "statusline"], IN, b"{}");
         assert_eq!((code, err.as_str()), (0, ""), "{latest} vs {running}");
-        assert_eq!(out.contains(&format!("update {latest}")), shown, "{latest} vs {running}: {out:?}");
+        assert_eq!(out.contains(&format!("* update {latest}")), shown, "{latest} vs {running}: {out:?}");
         assert!(out.contains("zygo"), "no HUD: {out:?}");
     }
 }

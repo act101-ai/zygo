@@ -865,13 +865,14 @@ impl<'a> Hud<'a> {
         Some(vec![run(self.slot("runtime"), iconed(self.g.clock, &run_time_text(self.d.run_time?)))])
     }
 
-    /// K§6.5.5 (one text form, SL§6.1 rule 5): `update <new>` for a zygo update; else, with a client update,
+    /// K§6.5.5 (one text form, SL§6.1 rule 5): `* update <new>` for a zygo update; else, with a client update,
     /// `<client> <new> available (zygo graded <pinned>)`; a zygo update wins (K§11 item 49). Yellow, the same text in
     /// both icon sets, each value escaped (H-C6) and not cut: a wide segment is the first one removed for width. A local
-    /// segment: `stale` does not dim it and `ended` does not drop it.
+    /// segment: `stale` does not dim it and `ended` does not drop it. The marker `*` is plain ASCII, so each terminal
+    /// shows it.
     fn update(&self) -> Option<Vec<Run>> {
         let text = match (present(&self.d.update), &self.d.client_update) {
-            (Some(new), _) => format!("update {}", esc(new)),
+            (Some(new), _) => format!("* update {}", esc(new)),
             (None, Some(c)) => format!("{} {} available (zygo graded {})", esc(&c.client), esc(&c.latest), esc(&c.pinned)),
             (None, None) => return None,
         };
