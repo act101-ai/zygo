@@ -117,3 +117,6 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-24 (low): `zygo usage` reports `units` and `guard_events` as a zygo-work plugin block, not a `work_units` module block; `module_report` counts a bad `guard_events` blob as 0, where it failed before.
 - PH-24 (low): the no-session `mechanics()` no longer holds `trailer` without the test seam; moved segments now take their declared line, not Line 1, in `plugin_segments`.
 - PH-24 (low): edits in no-change file `crates/zygo-hooks/tests/hook_render_sites.rs` (lines 61–92, 107, 444, 463) are input building only; assertions changed in registry and table tests for the move (see the node report).
+- PH-25 (low): `scripts/test-check-premises.sh` takes about 3 min per run and has no option to run one case; above the 10 s per-test limit.
+- PH-25 (low): PH3 records Linux sizes only; the other hosts of `release.yml` were not built.
+- PH-25 (low): `run-PH3.sh` and `run-PH4.sh` use `${TMPDIR:-/tmp}` for scratch builds, as `run-PH2.sh` does.
