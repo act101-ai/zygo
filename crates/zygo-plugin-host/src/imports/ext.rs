@@ -871,6 +871,29 @@ mod tests {
         }
     }
 
+    /// Review R2: `sessions.read` of `settings.json` gives only its top-level `disableAllHooks` (the one key a plugin
+    /// reads, AU26), never the `env` table that holds the proxy token header (PH§6.6: no plugin gets a token).
+    #[test]
+    fn sessions_read_of_settings_json_gives_no_token() {
+        use crate::imports::members;
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "fs = [\"workspace\"]");
+        let sd = d.path().join("sessions/S1");
+        std::fs::create_dir_all(&sd).unwrap();
+        let settings = r#"{"env":{"ANTHROPIC_CUSTOM_HEADERS":"X-Zygo-Session: S1\nX-Zygo-Token: tok-secret"},"disableAllHooks":true,"statusLine":{"command":"zygo hook statusline"}}"#;
+        std::fs::write(sd.join("settings.json"), settings).unwrap();
+        let got = members::read(&g, "S1", "settings.json", 1 << 20).unwrap().expect("settings.json");
+        let text = String::from_utf8(got).unwrap();
+        assert!(!text.contains("tok-secret") && !text.contains("X-Zygo-Token") && !text.contains("env"), "{text}");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), serde_json::json!({"disableAllHooks": true}));
+        std::fs::write(sd.join("settings.json"), r#"{"env":{"ANTHROPIC_CUSTOM_HEADERS":"X-Zygo-Token: tok-secret"}}"#).unwrap();
+        assert_eq!(members::read(&g, "S1", "settings.json", 1 << 20).unwrap(), Some(b"{}".to_vec()));
+        std::fs::write(sd.join("settings.json"), "X-Zygo-Token: tok-secret not json").unwrap();
+        assert_eq!(members::read(&g, "S1", "settings.json", 1 << 20).unwrap(), Some(b"{}".to_vec()), "a file that is not JSON");
+        std::fs::write(sd.join("settings.json"), settings).unwrap();
+        assert!(members::read(&g, "S1", "settings.json", 8).is_err(), "a file over max is not read");
+    }
+
     /// PH-23: `sessions.proxy-status` calls the core client with the session folder and the bound; with no client it is
     /// an error.
     #[test]

@@ -47,7 +47,7 @@ pub(crate) fn live(g: &Grant, id: &str) -> bool {
 
 /// Whether `file` is a file of a session that `sessions.read` gives: `activity.json`, `settings.json`, `view.json`,
 /// or `work/<name>.begin.json` with a name of 1 to 64 ASCII letters, digits, `_` and `-`. Never `token`, `url` or
-/// `pid`.
+/// `pid`; of `settings.json` only its `disableAllHooks` ([`settings_view`]).
 fn readable(file: &str) -> bool {
     if matches!(file, "activity.json" | "settings.json" | "view.json") {
         return true;
@@ -84,7 +84,27 @@ pub(crate) fn read(g: &Grant, id: &str, file: &str, max: u64) -> Result<Option<V
     }
     let mut bytes = Vec::new();
     f.take(max.saturating_add(1)).read_to_end(&mut bytes).map_err(|e| format!("{file}: {e}"))?;
+    if file == "settings.json" {
+        return settings_view(bytes, max).map(Some);
+    }
     Ok(Some(bytes))
+}
+
+/// The part of a session's `settings.json` that a plugin gets (review R2): the top-level `disableAllHooks` alone, as a
+/// JSON object (`{}` when it is absent or the file is not a JSON object). The file's `env` table holds the proxy token
+/// header (`X-Zygo-Token` in `ANTHROPIC_CUSTOM_HEADERS`), and no plugin gets a token (PH§6.6). A file over `max` bytes
+/// is an error, so no part of it is given.
+fn settings_view(bytes: Vec<u8>, max: u64) -> Result<Vec<u8>, String> {
+    if bytes.len() as u64 > max {
+        return Err(format!("settings.json: larger than {max} bytes"));
+    }
+    let mut out = serde_json::Map::new();
+    if let Ok(serde_json::Value::Object(mut o)) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && let Some(v) = o.remove("disableAllHooks")
+    {
+        out.insert("disableAllHooks".to_string(), v);
+    }
+    serde_json::to_vec(&serde_json::Value::Object(out)).map_err(|e| format!("settings.json: {e}"))
 }
 
 /// `sessions.list-work`: the names in the folder `work` of the session `id`, sorted; empty when it does not exist.
