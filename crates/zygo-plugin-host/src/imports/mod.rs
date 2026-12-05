@@ -8,6 +8,7 @@ mod ext;
 mod members;
 mod process;
 mod roots;
+mod work;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -32,7 +33,7 @@ pub(crate) const IMPORTS_1_0: &[&str] = &["log", "config", "state", "results", "
 
 /// The interfaces that `zygo:host@1.1.0` adds (D41).
 pub(crate) const IMPORTS_1_1: &[&str] =
-    &["invocation", "member", "core-config", "lock", "secrets", "probe", "spawn", "git-ext", "sessions", "approvals"];
+    &["invocation", "member", "core-config", "lock", "secrets", "probe", "spawn", "git-ext", "sessions", "approvals", "work-units"];
 
 /// The versions under which the host serves the interfaces of 1.0.0 (D41).
 const VERSIONS: &[&str] = &["1.0.0", "1.1.0"];
@@ -307,6 +308,14 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
     approvals.func_wrap("approve", |cx: Cx<'_>, (ws_id, digest): (String, String)| {
         Ok((granted(&cx).and_then(|g| members::approve(g, &ws_id, &digest)),))
     })?;
+
+    let mut work = linker.instance(&name("work-units", v))?;
+    work.func_wrap("write", |cx: Cx<'_>, (row,): (String,)| Ok((granted(&cx).and_then(|g| work::write(g, &row)),)))?;
+    work.func_wrap("set-verdict", |cx: Cx<'_>, (unit, round, verdict): (String, u32, String)| {
+        Ok((granted(&cx).and_then(|g| work::set_verdict(g, &unit, round, &verdict)),))
+    })?;
+    work.func_wrap("facts", |cx: Cx<'_>, (): ()| Ok((granted(&cx).ok().and_then(work::facts),)))?;
+    work.func_wrap("read-tail", |cx: Cx<'_>, (path, max): (String, u64)| Ok((granted(&cx).ok().and_then(|g| work::read_tail(g, &path, max)),)))?;
 
     let mut spawn = linker.instance(&name("spawn", v))?;
     spawn.func_wrap("run", |cx: Cx<'_>, (program, args, stdin, opts): (String, Vec<String>, Vec<u8>, process::RunOpts)| {

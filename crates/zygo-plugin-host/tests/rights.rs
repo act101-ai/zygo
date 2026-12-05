@@ -261,6 +261,8 @@ impl Fixture {
             repository_loadout: None,
             user_sets: None,
             team_limit: None,
+            usage_db: None,
+            work_facts: None,
         }
     }
 
@@ -732,6 +734,25 @@ fn approval_lines_list_the_rights_of_1_1_0() {
             "limit tool t 2500 ms",
         ]
     );
+}
+
+/// D32, PH-24: the approval step shows the right `work_units`, and a component that imports `work-units` with no
+/// `work_units = true` is refused.
+#[test]
+fn the_work_units_right_is_declared_and_shown() {
+    let m = manifest("work_units = true\n[contributes]\ntools = [\"t\"]");
+    assert_eq!(rights::approval_lines(&m), vec!["right work_units (work unit rows of the session; reads the message file a guarded commit names)"]);
+    let inspected = |imports: &[&str]| zygo_plugin_host::Inspected {
+        imports: imports.iter().map(|s| s.to_string()).collect(),
+        exports: vec!["zygo:host/tool@1.1.0".to_string()],
+    };
+    let none = manifest("[contributes]\ntools = [\"t\"]");
+    assert_eq!(
+        rights::check(&none, &inspected(&["zygo:host/work-units@1.1.0"])),
+        vec!["imports zygo:host/work-units@1.1.0 and does not declare work_units = true"]
+    );
+    assert_eq!(rights::check(&m, &inspected(&["zygo:host/work-units@1.1.0"])), Vec::<String>::new());
+    assert_eq!(rights::check(&m, &inspected(&["zygo:host/work-units@1.0.0"])), vec!["imports zygo:host/work-units@1.0.0, outside zygo:host"]);
 }
 
 /// D43: the time limit of a call: hot points 50 ms with no raise; a `[limits]` value up to the cap; a CLI verb none;

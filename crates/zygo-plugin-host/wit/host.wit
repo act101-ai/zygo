@@ -8,7 +8,7 @@
 /// mode (a `verb.run` call from `zygo <verb>`, not the slash form): there stdin, stdout and stderr are zygo's own.
 ///
 /// Version 1.1.0 adds the interfaces `invocation`, `member`, `core-config`, `lock`, `secrets`, `probe`, `spawn` and
-/// `git-ext` (D41), and the interfaces `sessions` and `approvals` (PH-23). It changes no interface of 1.0.0: the host serves each import under the names `@1.0.0` and
+/// `git-ext` (D41), the interfaces `sessions` and `approvals` (PH-23), and the interface `work-units` (D32, PH-24). It changes no interface of 1.0.0: the host serves each import under the names `@1.0.0` and
 /// `@1.1.0`, so a plugin built on 1.0.0 loads unchanged.
 package zygo:host@1.1.0;
 
@@ -251,6 +251,23 @@ interface approvals {
     approve: func(ws-id: string, digest: string) -> result<bool, string>;
 }
 
+/// The work-unit rows of the calling session in the usage store (right `work_units = true`; D32, PH-24), the facts of
+/// the core's work seam and the tail of a message file. No plugin gets any other usage access.
+interface work-units {
+    /// Write the row (the keys of a `work_units` row: unit, round, session, agent_id, agent_type, began_at, ended_at,
+    /// tool_calls, failed_calls, check_ran, check_passed, guard_events, levels, verdict) as JSON text: insert, or
+    /// update the row of the same session, agent, unit, round and start. A row of another session is refused.
+    write: func(row: string) -> result<_, string>;
+    /// Set the verdict (`keep`, `discard` or `rework`) of the rows of `unit` round `round` of the calling session;
+    /// true when such a row exists.
+    set-verdict: func(unit: string, round: u32, verdict: string) -> result<bool, string>;
+    /// The facts that the core's work seam gives the calls of this process, as JSON text; none outside the seam.
+    facts: func() -> option<string>;
+    /// The last `max` bytes (at most 256 KiB) of the regular file at the absolute `path`: the message file that a
+    /// guarded commit command names (the guard `trailers`); none for anything else.
+    read-tail: func(path: string, max: u64) -> option<string>;
+}
+
 /// Programs: the second form of right `exec` (D44).
 interface spawn {
     use process.{output};
@@ -445,6 +462,7 @@ world plugin {
     import git-ext;
     import sessions;
     import approvals;
+    import work-units;
 
     export proxy-stage;
     export hook;

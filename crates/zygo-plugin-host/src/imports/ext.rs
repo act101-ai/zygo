@@ -430,6 +430,8 @@ mod tests {
                 }
             })),
             team_limit: Some(Arc::new(|| Ok(TeamLimit { max_members: 4, lines: vec!["zygo: team line".to_string()] }))),
+            usage_db: None,
+            work_facts: None,
         };
         Grant::new(&m, Arc::new(env))
     }

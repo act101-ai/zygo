@@ -48,6 +48,7 @@ pub fn check(m: &Manifest, i: &Inspected) -> Vec<String> {
             Some("exec" | "spawn") if m.exec.is_empty() => errors.push(format!("imports {import} and declares no programs (exec = [...])")),
             Some("git" | "git-ext") if !m.git => errors.push(format!("imports {import} and does not declare git = true")),
             Some("probe") if !m.probe => errors.push(format!("imports {import} and does not declare probe = true")),
+            Some("work-units") if !m.work_units => errors.push(format!("imports {import} and does not declare work_units = true")),
             Some("core-config") if m.config.is_empty() => errors.push(format!("imports {import} and declares no config sections (config = [...])")),
             _ => {}
         }
@@ -59,7 +60,7 @@ pub fn check(m: &Manifest, i: &Inspected) -> Vec<String> {
 /// The lines of the approval step: one for each right and each file root other than `data` and `session`, in the
 /// form `right exec tmux`, `right git (any folder)`, `right fs repo:read`; then the rights of 1.1.0 (D42 to D48):
 /// `right exec <p> (full environment)`, `right exec zygo <verb>`, `right env <name>`, `right config <section>`,
-/// `right probe`, and one line `limit <point> <name> <ms> ms` for each `[limits]` entry (D43).
+/// `right probe`, `right work_units (...)` (D32), and one line `limit <point> <name> <ms> ms` for each `[limits]` entry (D43).
 pub fn approval_lines(m: &Manifest) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut push = |line: String| {
@@ -94,6 +95,10 @@ pub fn approval_lines(m: &Manifest) -> Vec<String> {
     }
     if m.probe {
         push("right probe".to_string());
+    }
+    if m.work_units {
+        // D32, PH-24: the session's work-unit rows, the work seam facts and the message files of guarded commands.
+        push("right work_units (work unit rows of the session; reads the message file a guarded commit names)".to_string());
     }
     for (key, ms) in &m.limits {
         let (point, name) = key.split_once('.').unwrap_or((key.as_str(), ""));

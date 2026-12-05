@@ -44,6 +44,10 @@ pub struct Manifest {
     /// Right `probe` (D48): path metadata, the uid, the socket check.
     #[serde(default)]
     pub probe: bool,
+    /// Right `work_units` (D32): the `work_units` rows and verdicts of the calling session, the facts of the core's
+    /// work seam and the tail of a message file that a guarded command names (PH-24).
+    #[serde(default)]
+    pub work_units: bool,
     /// The raised time limits of named contributions (D43): `"<point>.<name>" = <ms>`.
     #[serde(default)]
     pub limits: BTreeMap<String, u64>,

@@ -167,6 +167,11 @@ pub struct HostEnv {
     pub user_sets: Option<UserSets>,
     /// The team read of `core-config.team-max-members`; `None` gives an error.
     pub team_limit: Option<TeamRead>,
+    /// The usage store of the session: the `work-units` import writes the calling session's rows there (D32).
+    pub usage_db: Option<PathBuf>,
+    /// The facts of the core's work seam for the calls of this process (`work-units.facts`, PH-24), as JSON text;
+    /// `None` outside the seam.
+    pub work_facts: Option<String>,
 }
 
 impl HostEnv {
@@ -187,6 +192,7 @@ pub(crate) struct Grant {
     pub zygo_verbs: Vec<String>,
     pub config: Vec<String>,
     pub probe: bool,
+    pub work_units: bool,
     pub env: Arc<HostEnv>,
 }
 
@@ -202,6 +208,7 @@ impl Grant {
             zygo_verbs: m.zygo_verbs.clone(),
             config: m.config.clone(),
             probe: m.probe,
+            work_units: m.work_units,
             env,
         }
     }

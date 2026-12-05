@@ -71,6 +71,8 @@ pub struct SessionOpts {
     /// The `repo` root and the repository layer of `core-config` when the session folder has no view (a CLI verb
     /// outside a session: the checkout of the zygo process cwd, PH-23).
     pub repo: Option<PathBuf>,
+    /// The facts of the core's work seam for the calls of this process (`work-units.facts`, PH-24), as JSON text.
+    pub work_facts: Option<String>,
 }
 
 /// The plugins whose `session` root is the session folder itself (D18, PH-23): the workspace hook of `zygo-workspace`
@@ -214,6 +216,8 @@ impl Session {
             repository_loadout: opts.repository_loadout,
             user_sets: Some(opts.user_sets.clone().unwrap_or_else(|| user_sets_loader(paths))),
             team_limit: opts.team_limit.clone(),
+            usage_db: Some(paths.usage_db.clone()),
+            work_facts: opts.work_facts.clone(),
         };
         let set = match Host::new(HostOpts { log: log.clone(), epoch: Epoch::Ticker }) {
             Ok(host) => {
