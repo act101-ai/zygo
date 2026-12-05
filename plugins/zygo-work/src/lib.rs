@@ -1,7 +1,9 @@
 //! The plugin `zygo-work` (plugin host design PH§6.1 row `zygo-work`, PH-24): the modules `work_units`, `plan` and
 //! `lead_edit` out of the binary. It gives the guards `scope`, `trailers`, `claims`, `repeat`, `dispositions` and
 //! `lead` ([`guard`]), the MCP tools `work_begin` and `plan_status` ([`tool`]), the hooks `work` ([`hook`]) and
-//! `role-guard` ([`role_guard`]) and the config check `limits-lead-edit` ([`check`]).
+//! `role-guard` ([`role_guard`]), the verbs `plan` and `lead-edit` ([`verb`]), the nine line 2 segments of the status
+//! line ([`segment`]), the session-text sentence `trailer` ([`sentence`]), the metrics `units` and `guard_events`
+//! ([`metric`]) and the config check `limits-lead-edit` ([`check`]).
 //!
 //! The code is the code of the crate `zygo-work` that the core does not call in process. On the build machine each
 //! host call is the core's own system call ([`StdHost`]), so the tests of the moved code run there; in the component
@@ -18,10 +20,13 @@ pub mod metric;
 pub mod plan_report;
 pub mod repo;
 pub mod role_guard;
+pub mod segment;
 pub mod sentence;
 mod shell;
 pub mod sys;
+pub mod text;
 pub mod tool;
+pub mod verb;
 pub mod wlog;
 
 use std::path::{Path, PathBuf};
@@ -142,6 +147,10 @@ pub(crate) mod bindings {
                 export zygo:host/hook@1.1.0;
                 export zygo:host/tool@1.1.0;
                 export zygo:host/config-check@1.1.0;
+                export zygo:host/verb@1.1.0;
+                export zygo:host/segment@1.1.0;
+                export zygo:host/sentence@1.1.0;
+                export zygo:host/metric@1.1.0;
 
             }
         ",
@@ -284,6 +293,39 @@ mod component {
                 }
                 _ => Some(format!("\nzygo-work has no hook {name}")),
             }
+        }
+    }
+
+    impl crate::bindings::exports::zygo::host1_1_0::verb::Guest for Work {
+        /// The verb `name` (`crate::verb`) with the facts of the core's verb seam; the session folder is the root
+        /// `session` (D18).
+        fn run(name: String, args: Vec<String>, _tty: bool) -> crate::bindings::exports::zygo::host1_1_0::verb::VerbOutput {
+            let facts: crate::verb::Facts = work_units::facts().and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default();
+            let o = crate::verb::run(&Wasm, Path::new("session"), &name, &args, &facts);
+            crate::bindings::exports::zygo::host1_1_0::verb::VerbOutput { stdout: o.stdout, stderr: o.stderr, code: o.code }
+        }
+    }
+
+    impl crate::bindings::exports::zygo::host1_1_0::segment::Guest for Work {
+        /// A line 2 segment (`crate::segment`): its runs; line 2 has its own drop order (SL§6.8), so the drop priority
+        /// is 0.
+        fn render(name: String, status: String, _width: u32) -> Option<crate::bindings::exports::zygo::host1_1_0::segment::SegmentText> {
+            crate::segment::render(&name, &status).map(|text| crate::bindings::exports::zygo::host1_1_0::segment::SegmentText { text, drop: 0 })
+        }
+    }
+
+    impl crate::bindings::exports::zygo::host1_1_0::sentence::Guest for Work {
+        fn sentence(name: String, _facts: String) -> Option<String> {
+            crate::sentence::sentence(&name)
+        }
+    }
+
+    impl crate::bindings::exports::zygo::host1_1_0::metric::Guest for Work {
+        fn metric(name: String, rows: String) -> Vec<crate::bindings::exports::zygo::host1_1_0::metric::Count> {
+            crate::metric::metric(&name, &rows)
+                .into_iter()
+                .map(|(name, value)| crate::bindings::exports::zygo::host1_1_0::metric::Count { name, value })
+                .collect()
         }
     }
 

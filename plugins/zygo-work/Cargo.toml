@@ -18,6 +18,8 @@ toml = "1.2.1"
 anyhow = "1.0.104"
 sha2 = "0.11.1"
 hex = "0.4.3"
+# The cells of a line 2 segment text (`src/text.rs`), as the frame counts them.
+unicode-width = "0.2.3"
 
 # The build-machine form of the moved code (its tests): the core's file locks and system calls. The component uses
 # the host imports in their place (`crate::sys`, `crate::file_lock`).
