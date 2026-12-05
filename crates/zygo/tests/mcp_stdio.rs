@@ -21,6 +21,9 @@ fn run_mcp(agent: &str, config: &str, view: View, input: &str) -> (Option<i32>, 
     if !matches!(view, View::None) {
         let sd = SessionDir::new(d.path().join("s"));
         sd.create().unwrap();
+        // PH-24: the session holds the default set, as a launch writes `plugins.json` (the tools `work_begin` and
+        // `plan_status` are of the plugin `zygo-work`), with the keys that the view has on.
+        zygo_plugins::testing::default_set_active(&common::home_paths(d.path()), &["results", "work_units"]).unwrap().save(&sd).unwrap();
         match view {
             View::CompactOff => SessionView {
                 session: "s".into(),
