@@ -52,7 +52,6 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| PH-1 | Host core: crate `zygo-plugin-host`, WIT `zygo:host@1`, load and call of a component at each extension point, deadlines, memory limit, faults as absent contributions, three faults off, interface mismatch line, duplicate names refused (13 🥟) | — | DONE | judgment | 2caac664; acceptance pass |
 | PH-2 | Precompiled cache: `<digest>-<engine>.cwasm`, hit, miss, mismatch and bad file compile again (3 🥟) | PH-1 | DONE | implementation | 42f499ca; acceptance pass |
 | PH-3 | Host imports, rights and file roots: `log`, `config`, `state`, `results`, `session`, `clock`; `exec` and `git` only when declared; roots `data`, `session`, `repo`, `workspace`; component inspection (8 🥟) | PH-2 | DONE | judgment | 2004a388; acceptance pass |
 | PH-4 | Attribution tables: `plugin_sets`, `plugin_faults`, the session record, column `plugin_set` on `requests`; `SCHEMA_VERSION` unchanged, old rows read (3 🥟; D27) | — | DONE | implementation | 4661c261; acceptance pass |
@@ -77,7 +76,7 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 | PH-23 | `zygo-workspace` moves out of the binary: modules `workspace` and `workspace_tool` (20 🥟; D28) | PH-22 | DONE | judgment | 96f05324; acceptance pass |
 | PH-24 | `zygo-work` moves out of the binary: modules `work_units`, `plan`, `lead_edit` (20 🥟; D28, D32) | PH-23, PH-14 | DONE | judgment | c72af04b; acceptance pass |
 | PH-25 | Premises PP3, PP4: plugin sizes, reproducible build (3 🥟; a fail of PP4 changes PH-26; D26) | PH-24, PH-17 | DONE | judgment | 61e56d18; acceptance pass |
-| PH-26 | The default set ships: the six plugins published to `act101`, the tag pinned, `default_on` and the pre-approved digests set; `cli_surface` and an offline launch pass against the built-in data (5 🥟; D29, D30) | PH-25, PH-17 | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-26; attempts=0 |
+| PH-26 | The default set ships: the six plugins published to `act101`, the tag pinned, `default_on` and the pre-approved digests set; `cli_surface` and an offline launch pass against the built-in data (5 🥟; D29, D30) | PH-25, PH-17 | DONE | judgment | bcb6dd4d; acceptance pass |
 | PH-27 | Documents: the base-spec changes of PH§12, `CLAUDE.md` crate list, `docs/conformance.md` (5 🥟) | PH-26 | TODO | implementation | — |
 
 ## Log
