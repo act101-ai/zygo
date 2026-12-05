@@ -71,7 +71,7 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 | PH-17 | Release steps: the release builds each `.wasm`, opens the `act101` change, and the pin writes each plugin digest to the pre-approved list (5 🥟) | PH-16 | DONE | implementation | 1709ff76; acceptance pass |
 | PH-18 | `zygo-hud` moves out of the binary: the line 1 segments of `statusline` (8 🥟; D31) | PH-16, PH-12 | DONE | judgment | 2f9c7f84; acceptance pass |
 | PH-19 | Premises PP1, PP2, PP5: hook-path cost, binary size, proxy-path cost (3 🥟; a fail of PP1 reshapes PH-20 to PH-24; D26) | PH-18, PH-11, PH-15 | DONE | judgment | 29646341; acceptance pass |
-| PH-20 | `zygo-shaping` moves out of the binary: filters `cargo-test`, `pytest`, `go-test`, `dedup` (8 🥟) | PH-19, PH-13 | TODO | judgment | — |
+| PH-20 | `zygo-shaping` moves out of the binary: filters `cargo-test`, `pytest`, `go-test`, `dedup` (8 🥟) | PH-19, PH-13 | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-20; attempts=0 |
 | PH-21 | `zygo-mail` moves out of the binary: mail tools, verb `mail`, segments `name` and `mail` (13 🥟; D28) | PH-20 | TODO | judgment | — |
 | PH-22 | Mail sync moves into `zygo-mail`; the crate `zygo-mail-sync` is removed (13 🥟; D28) | PH-21 | TODO | judgment | — |
 | PH-23 | `zygo-workspace` moves out of the binary: modules `workspace` and `workspace_tool` (20 🥟; D28) | PH-22 | TODO | judgment | — |
