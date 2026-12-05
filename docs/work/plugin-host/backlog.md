@@ -120,3 +120,10 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-25 (low): `scripts/test-check-premises.sh` takes about 3 min per run and has no option to run one case; above the 10 s per-test limit.
 - PH-25 (low): PH3 records Linux sizes only; the other hosts of `release.yml` were not built.
 - PH-25 (low): `run-PH3.sh` and `run-PH4.sh` use `${TMPDIR:-/tmp}` for scratch builds, as `run-PH2.sh` does.
+- PH-26 (high): `fixtures/act-lite/languages.json:2` is `"act_lite": "v1.2.3"`, but the pinned tag v2.9.9 holds act-lite 1.2.9 (spec 10.5); `crates/zygo-plugins/tests/builtin.rs:863` `act_lite_language_list_is_for_the_pinned_version` fails. The fixture must be recorded again from act-lite v1.2.9.
+- PH-26 (medium): `check_dir` reports `Malformed: wasm "plugin.wasm" is not a file of the zygo folder` for each zygo plugin in `fixtures/act101-marketplace/tree/`, because D29 keeps only the `.wasm.pin` record; the test asserts ok for act-lite only (`crates/zygo-plugins/tests/builtin.rs:817-819`); `--check` does not check `default_on`.
+- PH-26 (low): `.gitattributes` (`* text=auto eol=lf`) stores `fixtures/act101-marketplace/tree/plugin-act-lite/bin/act-lite-mcp.cmd` with LF, not the tag's CRLF; the digest checks still pass.
+- PH-26 (low): act-lite in v2.9.9 changed its MCP command to `${CLAUDE_PLUGIN_ROOT}/bin/act-lite-mcp` (`fixtures/act101-marketplace/tree/plugin-act-lite/.mcp.json:4`), added `bin/`, and changed three skills.
+- PH-26 (low): the pin's name scan skips a person name equal to a part of a kept plugin name (`crates/zygo-plugins/src/builtin.rs` `name_hit`, `RELEASE_ACCOUNT` line 55); tests added outside Files in `crates/zygo-plugins/tests/builtin.rs` from line 393.
+- PH-26 (low): six `crates/zygo/tests/cli_surface.rs` workspace and hook tests take over 60 s each (default-set template build); `forbidden_content` takes 20 s.
+- PH-26 (low): the first run of the offline launch test may have cloned act101 from github.com; the committed test makes no network call.
