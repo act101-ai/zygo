@@ -386,6 +386,10 @@ mod tests {
             cli: false,
             exec_seam: None,
             zygo_program: None,
+            sessions_dir: Some(dir.join("sessions")),
+            approvals_file: Some(dir.join("approvals.toml")),
+            proxy_status: Some(Arc::new(|d: &Path, t: Duration| Ok(format!("{{\"dir\":{:?},\"ms\":{}}}", d.display().to_string(), t.as_millis())))),
+            own_session: Vec::new(),
         };
         Grant::new(&m, Arc::new(env))
     }
@@ -663,5 +667,159 @@ mod tests {
         let o = process::spawn_run_until(&g, "zygo", &args, Vec::new(), &RunOpts::default(), None, 5000).unwrap();
         assert_eq!(o.stdout, b"down -- app ");
         assert!(process::spawn_run_until(&g, "zygo", &["up".to_string()], Vec::new(), &RunOpts::default(), None, 5000).is_err());
+    }
+
+    /// PH-23: `sessions` needs `fs = ["workspace"]` and a valid id; `live` is the core rule (token and a held `pid`
+    /// lock).
+    #[test]
+    fn sessions_live_is_the_core_rule_behind_the_workspace_right() {
+        use crate::imports::members;
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "fs = [\"workspace\"]");
+        let sd = d.path().join("sessions/S1");
+        std::fs::create_dir_all(&sd).unwrap();
+        assert!(!members::live(&g, "S1"), "no token");
+        std::fs::write(sd.join("token"), "t").unwrap();
+        std::fs::write(sd.join("pid"), "1").unwrap();
+        assert!(!members::live(&g, "S1"), "no holder");
+        let held = FileLock::try_lock(std::fs::File::open(sd.join("pid")).unwrap(), Mode::Exclusive).unwrap();
+        assert!(members::live(&g, "S1"));
+        assert!(!members::live(&grant(d.path(), ""), "S1"), "no workspace right");
+        for bad in ["", "../S1", "S1/..", "S-1", "S1\0"] {
+            assert!(!members::live(&g, bad), "{bad:?}");
+            assert!(members::read(&g, bad, "activity.json", 10).is_err(), "{bad:?}");
+        }
+        drop(held);
+        assert!(!members::live(&g, "S1"));
+    }
+
+    /// PH-23: `sessions.read` gives only the files of its list, capped at `max` + 1, never through a link.
+    #[test]
+    fn sessions_read_gives_the_listed_files_only() {
+        use crate::imports::members;
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "fs = [\"workspace\"]");
+        let sd = d.path().join("sessions/S1");
+        std::fs::create_dir_all(sd.join("work")).unwrap();
+        std::fs::write(sd.join("activity.json"), "0123456789").unwrap();
+        std::fs::write(sd.join("token"), "secret").unwrap();
+        std::fs::write(sd.join("work/a-1.begin.json"), "{}").unwrap();
+        std::fs::write(sd.join("work/b.json"), "{}").unwrap();
+        assert_eq!(members::read(&g, "S1", "activity.json", 100).unwrap(), Some(b"0123456789".to_vec()));
+        assert_eq!(members::read(&g, "S1", "activity.json", 4).unwrap(), Some(b"01234".to_vec()), "max + 1 bytes");
+        assert_eq!(members::read(&g, "S1", "settings.json", 100).unwrap(), None);
+        assert_eq!(members::read(&g, "S1", "work/a-1.begin.json", 100).unwrap(), Some(b"{}".to_vec()));
+        for refused in ["token", "url", "pid", "work/b.json", "work/../token", "work/a b.begin.json", "/etc/passwd"] {
+            assert!(members::read(&g, "S1", refused, 100).is_err(), "{refused}");
+        }
+        assert_eq!(members::list_work(&g, "S1").unwrap(), ["a-1.begin.json", "b.json"]);
+        assert_eq!(members::list_work(&g, "S2").unwrap(), Vec::<String>::new());
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(sd.join("activity.json")).unwrap();
+            std::os::unix::fs::symlink(sd.join("token"), sd.join("activity.json")).unwrap();
+            assert!(members::read(&g, "S1", "activity.json", 100).is_err(), "no link followed");
+        }
+    }
+
+    /// PH-23: `sessions.proxy-status` calls the core client with the session folder and the bound; with no client it is
+    /// an error.
+    #[test]
+    fn sessions_proxy_status_calls_the_core_client() {
+        use crate::imports::members;
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "fs = [\"workspace\"]");
+        let want = format!("{{\"dir\":{:?},\"ms\":1500}}", d.path().join("sessions/S1").display().to_string());
+        assert_eq!(members::proxy_status(&g, "S1", 1500).unwrap(), want);
+        assert!(members::proxy_status(&grant(d.path(), ""), "S1", 1500).is_err());
+    }
+
+    /// PH-23: `sessions.terminate` sends SIGTERM to the process of the session's `pid`; a value that is not a process
+    /// id above 1 is refused.
+    #[cfg(unix)]
+    #[test]
+    fn sessions_terminate_sends_sigterm_to_the_pid_of_the_session() {
+        use std::os::unix::process::ExitStatusExt;
+
+        use crate::imports::members;
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "fs = [\"workspace\"]");
+        let sd = d.path().join("sessions/S1");
+        std::fs::create_dir_all(&sd).unwrap();
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        std::fs::write(sd.join("pid"), format!("{}\n", child.id())).unwrap();
+        members::terminate(&g, "S1").unwrap();
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGTERM));
+        for (text, want) in [("1", "pid file holds 1, which no launcher has"), ("-5", "pid file holds -5"), ("x", "pid file holds no process id: x")]
+        {
+            std::fs::write(sd.join("pid"), text).unwrap();
+            assert!(members::terminate(&g, "S1").unwrap_err().starts_with(want), "{text}");
+        }
+        assert!(members::terminate(&g, "S2").is_err(), "no pid file");
+        assert!(members::terminate(&grant(d.path(), ""), "S1").is_err(), "no workspace right");
+    }
+
+    /// PH-23: `approvals` reads and writes the workspace entries of the approvals file only, behind the workspace right.
+    #[test]
+    fn approvals_store_a_workspace_entry_once() {
+        use crate::imports::members;
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "fs = [\"workspace\"]");
+        let (id, digest) = ("0123456789abcdef", "a".repeat(64));
+        assert!(!members::approved(&g, id, &digest));
+        assert_eq!(members::approve(&g, id, &digest), Ok(true));
+        assert_eq!(members::approve(&g, id, &digest), Ok(false));
+        assert!(members::approved(&g, id, &digest));
+        assert!(!members::approved(&grant(d.path(), ""), id, &digest), "no workspace right");
+        assert!(members::approve(&grant(d.path(), ""), id, &digest).is_err());
+        assert!(members::approve(&g, "short", &digest).is_err());
+        let text = std::fs::read_to_string(d.path().join("approvals.toml")).unwrap();
+        assert!(text.contains("[[workspace]]") && !text.contains("[[plugin"), "{text}");
+    }
+
+    /// PH-23: `probe.process` reads the namespaces and the name of a process; `probe.cgroup` and `probe.list-dir` read
+    /// the given folder; invalid process ids name no path.
+    #[test]
+    fn probe_process_cgroup_and_list_dir() {
+        use crate::imports::members;
+        let d = tempfile::tempdir().unwrap();
+        for bad in ["", "0x1", "../1", "12345678901", "self/../1"] {
+            assert_eq!(members::process(bad), None, "{bad}");
+            assert_eq!(members::cgroup("/proc", bad), None, "{bad}");
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let own = members::process("self").expect("own facts");
+            assert!(own.mnt_ns.starts_with("mnt:[") && own.pid_ns.starts_with("pid:["), "{own:?}");
+            assert!(own.comm.is_some());
+        }
+        std::fs::create_dir_all(d.path().join("proc/42")).unwrap();
+        std::fs::write(d.path().join("proc/42/cgroup"), "0::/user.slice/x.scope\n").unwrap();
+        let proc_dir = d.path().join("proc").display().to_string();
+        assert_eq!(members::cgroup(&proc_dir, "42").as_deref(), Some("0::/user.slice/x.scope\n"));
+        assert_eq!(members::cgroup(&proc_dir, "self"), None);
+        assert_eq!(members::cgroup("proc", "42"), None, "a relative folder");
+        assert_eq!(members::cgroup(&proc_dir, "43"), None);
+        std::fs::create_dir(d.path().join("pool")).unwrap();
+        std::fs::create_dir(d.path().join("pool/b")).unwrap();
+        std::fs::write(d.path().join("pool/a"), "").unwrap();
+        let listed = members::list_dir(&d.path().join("pool").display().to_string()).unwrap();
+        assert_eq!(listed, [("a".to_string(), Kind::File), ("b".to_string(), Kind::Dir)]);
+        assert!(members::list_dir("pool").is_err());
+    }
+
+    /// PH-23: a root file named by its absolute host path resolves as its root path (the roots are also preopened under
+    /// their host paths); a path outside every root does not.
+    #[test]
+    fn an_absolute_path_inside_a_root_is_its_root_path() {
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "fs = [\"workspace\"]");
+        std::fs::create_dir_all(d.path().join("ws/x")).unwrap();
+        let abs = d.path().join("ws/x/lock").display().to_string();
+        let held = acquire(&g, &abs, LockMode::Exclusive, 0).unwrap().expect("free");
+        assert!(acquire(&g, "workspace/x/lock", LockMode::Shared, 0).unwrap().is_none(), "the same file");
+        drop(held);
+        assert!(acquire(&g, &d.path().join("elsewhere/lock").display().to_string(), LockMode::Shared, 0).is_err());
+        assert!(acquire(&g, &d.path().join("ws/../lock").display().to_string(), LockMode::Shared, 0).is_err());
     }
 }

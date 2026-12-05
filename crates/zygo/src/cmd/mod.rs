@@ -590,8 +590,17 @@ fn skips_sweep(c: &Cmd) -> bool {
 }
 
 /// Entry point of the binary; returns the process exit code.
+/// The proxy status read of the plugins of this process (`sessions.proxy-status`, PH-23): the core client of the
+/// session folder `dir`, bounded by `bound`, and its reply as JSON text.
+fn proxy_status(dir: &std::path::Path, bound: std::time::Duration) -> Result<String, String> {
+    let c = zygo_proxy::client::SessionClient::from_session_dir(dir).map_err(|e| e.to_string())?;
+    let status = c.timeout(bound).status().map_err(|e| e.to_string())?;
+    serde_json::to_string(&status).map_err(|e| e.to_string())
+}
+
 pub fn run() -> i32 {
     set_slash_dispatch(slash);
+    zygo_plugin_host::session::set_proxy_status(std::sync::Arc::new(proxy_status));
     let parsed =
         cli_command().try_get_matches().and_then(|m| Cli::from_arg_matches(&m).map(|cli| (cli, m)).map_err(|e| e.format(&mut cli_command())));
     let (cli, matches) = match parsed {

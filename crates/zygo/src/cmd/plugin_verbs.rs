@@ -230,13 +230,21 @@ pub fn help(ctx: &VerbCtx, args: &[String], core: &dyn Fn() -> anyhow::Result<St
     Ok(out.join("\n"))
 }
 
-/// The line of one doctor check result: `<name>: <text>`, `<name>: warn: <text>` or `<name>: fail: <text>`.
-fn check_line(name: &str, r: &CheckResult) -> String {
-    match r {
+/// The line of one doctor check result: `<name>: <text>`, `<name>: warn: <text>` or `<name>: fail: <text>`. A text
+/// that starts with a line feed is the check's own lines (PH-23, the checks of `zygo-workspace` keep the lines of the
+/// core): each line after it, escaped, with no name; `None` when there is none.
+fn check_line(name: &str, r: &CheckResult) -> Option<String> {
+    let text = match r {
+        CheckResult::Ok(t) | CheckResult::Warn(t) | CheckResult::Fail(t) => t,
+    };
+    if let Some(raw) = text.strip_prefix('\n') {
+        return (!raw.is_empty()).then(|| raw.split('\n').map(esc).collect::<Vec<_>>().join("\n"));
+    }
+    Some(match r {
         CheckResult::Ok(t) => format!("{}: {}", esc(name), esc(t)),
         CheckResult::Warn(t) => format!("{}: warn: {}", esc(name), esc(t)),
         CheckResult::Fail(t) => format!("{}: fail: {}", esc(name), esc(t)),
-    }
+    })
 }
 
 /// The doctor checks of the plugins (PH§6.3 "Doctor check"), each `(name, line)` in contribution order. A check that
@@ -245,16 +253,37 @@ pub fn doctor_lines(paths: &Paths, session_dir: Option<&SessionDir>, merged: &Me
     let Some(mut plugins) = open(paths, session_dir, &|| Some(merged.clone())) else { return Vec::new() };
     let mut out = Vec::new();
     for c in plugins.contributions(Point::Doctor) {
-        if let Outcome::Contributed(Reply::Doctor(r)) = plugins.call(&c, Call::Doctor) {
-            out.push((c.name.clone(), check_line(&c.name, &r)));
+        if let Outcome::Contributed(Reply::Doctor(r)) = plugins.call(&c, Call::Doctor)
+            && let Some(line) = check_line(&c.name, &r)
+        {
+            out.push((c.name.clone(), line));
         }
     }
     out
 }
 
+/// One error of a plugin config check: the raw form `\n<error|warning>\t<path>\t<message>`, else an error of `path`.
+fn violation(path: &str, message: String) -> Violation {
+    if let Some(raw) = message.strip_prefix('\n') {
+        let mut parts = raw.splitn(3, '\t');
+        if let (Some(sev), Some(at), Some(text)) = (parts.next(), parts.next(), parts.next()) {
+            let severity = match sev {
+                "warning" => Some(Severity::Warning),
+                "error" => Some(Severity::Error),
+                _ => None,
+            };
+            if let Some(severity) = severity {
+                return Violation { severity, path: at.to_string(), message: text.to_string() };
+            }
+        }
+    }
+    Violation { severity: Severity::Error, path: path.to_string(), message }
+}
+
 /// The config checks of the plugins (PH§6.3 "Config check"): each check gets its plugin's `[plugin.<name>]` table of
-/// `merged` as TOML text, and each error is an error of the path `plugin.<name>`. A check that faults gives no error
-/// (PH§6.5).
+/// `merged` as TOML text, and each error is an error of the path `plugin.<name>`. An error text that starts with a line
+/// feed is `\n<error|warning>\t<path>\t<message>`: a violation of a core config path (PH-23, the checks of
+/// `zygo-workspace` keep the paths of the core). A check that faults gives no error (PH§6.5).
 pub fn config_violations(paths: &Paths, session_dir: Option<&SessionDir>, merged: &Merged) -> Vec<Violation> {
     let Some(mut plugins) = open(paths, session_dir, &|| Some(merged.clone())) else { return Vec::new() };
     let mut out = Vec::new();
@@ -262,7 +291,7 @@ pub fn config_violations(paths: &Paths, session_dir: Option<&SessionDir>, merged
         let config = merged.config.plugin.get(&c.plugin).and_then(|t| toml::to_string(t).ok()).unwrap_or_default();
         if let Outcome::Contributed(Reply::ConfigErrors(errors)) = plugins.call(&c, Call::Config { config }) {
             let path = format!("plugin.{}", seg(&c.plugin));
-            out.extend(errors.into_iter().map(|message| Violation { severity: Severity::Error, path: path.clone(), message }));
+            out.extend(errors.into_iter().map(|message| violation(&path, message)));
         }
     }
     out

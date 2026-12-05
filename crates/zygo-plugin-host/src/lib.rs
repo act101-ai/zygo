@@ -17,7 +17,10 @@ pub mod testing;
 
 pub use faults::{FaultSink, LogSink, MemoryFaults, MemoryLog, OFF_AFTER};
 pub use host::{call_limit, Epoch, EpochHandle, Form, Host, HostOpts, LoadedSet, DEFAULT_SET, HOST_INTERFACE, MEMORY_LIMIT, TICK};
-pub use imports::{Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, MemberFacts, ProcessOutput, SecretOutcome, SessionFacts};
+pub use imports::{
+    Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, MemberFacts, ProcFacts, ProcessOutput, ProxyStatus, SecretOutcome,
+    SessionFacts,
+};
 pub use inspect::{inspect, Inspected};
 pub use manifest::{Contributes, FsRoot, Manifest, PluginSource, CREDENTIAL_SECTIONS, ENV_NAMES};
 pub use point::{

@@ -37,6 +37,11 @@ pub enum ConfigScope {
 /// `None` when it is absent, `Err` when the config does not load.
 pub type CoreConfig = Arc<dyn Fn(&str, ConfigScope) -> Result<Option<String>, String> + Send + Sync>;
 
+/// The proxy status read of a session (`sessions.proxy-status`, PH-23): the session folder and the bound of the call;
+/// the reply body of the proxy's `GET …/status` as JSON text, or the error text. The caller passes the core client
+/// (`zygo_proxy::client::SessionClient`), so this crate does not depend on `zygo-proxy` (it depends on this crate).
+pub type ProxyStatus = Arc<dyn Fn(&Path, std::time::Duration) -> Result<String, String> + Send + Sync>;
+
 /// One program start of `exec.run`, `spawn.run` or `spawn.start` as the test seam of [`HostEnv::exec_seam`] sees it.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +119,17 @@ pub struct HostEnv {
     /// binary; the rights checks and the program start are those of production.
     #[doc(hidden)]
     pub zygo_program: Option<PathBuf>,
+    /// The folder of the session folders (`<cache>/sessions`): the `sessions` import of a plugin that declares
+    /// `fs = ["workspace"]` reads the member sessions there (PH-23).
+    pub sessions_dir: Option<PathBuf>,
+    /// The approvals file (`approvals.toml`): the `approvals` import of a plugin that declares `fs = ["workspace"]`
+    /// reads and writes its workspace entries only (PH-23).
+    pub approvals_file: Option<PathBuf>,
+    /// The proxy status read of `sessions.proxy-status`; `None` gives an error.
+    pub proxy_status: Option<ProxyStatus>,
+    /// The plugins whose `session` root is the session folder itself, as today (D18: a moved first-party plugin keeps
+    /// today's paths; the workspace hook writes `activity.json` and `view.json` of its session, PH-23).
+    pub own_session: Vec<String>,
 }
 
 impl HostEnv {
@@ -161,8 +177,11 @@ impl Grant {
         }
     }
 
-    /// The folder of the `session` root.
+    /// The folder of the `session` root: the session folder itself for a plugin of [`HostEnv::own_session`].
     pub fn session_root(&self) -> PathBuf {
+        if self.env.own_session.contains(&self.name) {
+            return self.env.session_dir.clone();
+        }
         self.env.session_dir.join("plugins-state").join(&self.name)
     }
 

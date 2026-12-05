@@ -5,6 +5,7 @@
 
 mod env;
 mod ext;
+mod members;
 mod process;
 mod roots;
 
@@ -17,8 +18,9 @@ use wasmtime::{ResourceLimiter, StoreContextMut};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 pub(crate) use env::Grant;
-pub use env::{Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, SessionFacts};
+pub use env::{Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, ProxyStatus, SessionFacts};
 pub use ext::{MemberFacts, SecretOutcome};
+pub use members::ProcFacts;
 
 use crate::faults::LogSink;
 
@@ -26,7 +28,8 @@ use crate::faults::LogSink;
 pub(crate) const IMPORTS_1_0: &[&str] = &["log", "config", "state", "results", "session", "clock", "process", "exec", "git"];
 
 /// The interfaces that `zygo:host@1.1.0` adds (D41).
-pub(crate) const IMPORTS_1_1: &[&str] = &["invocation", "member", "core-config", "lock", "secrets", "probe", "spawn", "git-ext"];
+pub(crate) const IMPORTS_1_1: &[&str] =
+    &["invocation", "member", "core-config", "lock", "secrets", "probe", "spawn", "git-ext", "sessions", "approvals"];
 
 /// The versions under which the host serves the interfaces of 1.0.0 (D41).
 const VERSIONS: &[&str] = &["1.0.0", "1.1.0"];
@@ -265,6 +268,34 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
     probe.func_wrap("uid", |cx: Cx<'_>, (): ()| Ok((granted(&cx).and_then(ext::probe_right).map_or(0, |()| ext::uid()),)))?;
     probe.func_wrap("private-socket", |cx: Cx<'_>, (path, create): (String, bool)| {
         Ok((granted(&cx).and_then(ext::probe_right).and_then(|()| ext::private_socket(&path, create)),))
+    })?;
+    probe.func_wrap("process", |cx: Cx<'_>, (pid,): (String,)| {
+        Ok((granted(&cx).and_then(ext::probe_right).ok().and_then(|()| members::process(&pid)),))
+    })?;
+    probe.func_wrap("cgroup", |cx: Cx<'_>, (proc_dir, pid): (String, String)| {
+        Ok((granted(&cx).and_then(ext::probe_right).ok().and_then(|()| members::cgroup(&proc_dir, &pid)),))
+    })?;
+    probe.func_wrap("list-dir", |cx: Cx<'_>, (path,): (String,)| {
+        Ok((granted(&cx).and_then(ext::probe_right).and_then(|()| members::list_dir(&path)),))
+    })?;
+
+    let mut sessions = linker.instance(&name("sessions", v))?;
+    sessions.func_wrap("live", |cx: Cx<'_>, (id,): (String,)| Ok((granted(&cx).is_ok_and(|g| members::live(g, &id)),)))?;
+    sessions.func_wrap("read", |cx: Cx<'_>, (id, file, max): (String, String, u64)| {
+        Ok((granted(&cx).and_then(|g| members::read(g, &id, &file, max)),))
+    })?;
+    sessions.func_wrap("list-work", |cx: Cx<'_>, (id,): (String,)| Ok((granted(&cx).and_then(|g| members::list_work(g, &id)),)))?;
+    sessions.func_wrap("proxy-status", |cx: Cx<'_>, (id, timeout_ms): (String, u64)| {
+        Ok((granted(&cx).and_then(|g| members::proxy_status(g, &id, timeout_ms)),))
+    })?;
+    sessions.func_wrap("terminate", |cx: Cx<'_>, (id,): (String,)| Ok((granted(&cx).and_then(|g| members::terminate(g, &id)),)))?;
+
+    let mut approvals = linker.instance(&name("approvals", v))?;
+    approvals.func_wrap("approved", |cx: Cx<'_>, (ws_id, digest): (String, String)| {
+        Ok((granted(&cx).is_ok_and(|g| members::approved(g, &ws_id, &digest)),))
+    })?;
+    approvals.func_wrap("approve", |cx: Cx<'_>, (ws_id, digest): (String, String)| {
+        Ok((granted(&cx).and_then(|g| members::approve(g, &ws_id, &digest)),))
     })?;
 
     let mut spawn = linker.instance(&name("spawn", v))?;

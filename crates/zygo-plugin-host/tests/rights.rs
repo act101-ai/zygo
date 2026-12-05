@@ -254,6 +254,10 @@ impl Fixture {
             cli: false,
             exec_seam: None,
             zygo_program: None,
+            sessions_dir: None,
+            approvals_file: None,
+            proxy_status: None,
+            own_session: Vec::new(),
         }
     }
 

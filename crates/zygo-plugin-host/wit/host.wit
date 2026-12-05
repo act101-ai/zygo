@@ -2,12 +2,13 @@
 /// manifest lists the majors it supports (`interface = [1]`).
 ///
 /// A plugin also gets WASI preview 2 with no network: the file roots of PH§6.6 are its only preopened folders
-/// (`data`, `session`, `repo` read only, `workspace`); the arguments are empty; the environment holds the names of
+/// (`data`, `session`, `repo` read only, `workspace`), each preopened under its root name and under its absolute host
+/// path (PH-23), so a plugin may name a root file by the path the host gives; the arguments are empty; the environment holds the names of
 /// the manifest's `env` list that are set (D42). Stdin is empty and stdout and stderr are discarded, except in CLI
 /// mode (a `verb.run` call from `zygo <verb>`, not the slash form): there stdin, stdout and stderr are zygo's own.
 ///
 /// Version 1.1.0 adds the interfaces `invocation`, `member`, `core-config`, `lock`, `secrets`, `probe`, `spawn` and
-/// `git-ext` (D41). It changes no interface of 1.0.0: the host serves each import under the names `@1.0.0` and
+/// `git-ext` (D41), and the interfaces `sessions` and `approvals` (PH-23). It changes no interface of 1.0.0: the host serves each import under the names `@1.0.0` and
 /// `@1.1.0`, so a plugin built on 1.0.0 loads unchanged.
 package zygo:host@1.1.0;
 
@@ -175,6 +176,50 @@ interface probe {
     /// The check of a private socket: owner and mode of the socket and its folder. When `create-parent` is true, a
     /// missing folder is created with mode 0700.
     private-socket: func(path: string, create-parent: bool) -> result<_, string>;
+    /// The namespaces and the name of a process (PH-23).
+    record proc-facts {
+        /// The link text of `/proc/<pid>/ns/mnt`; empty on a system with no `/proc`.
+        mnt-ns: string,
+        /// The link text of `/proc/<pid>/ns/pid`; empty on a system with no `/proc`.
+        pid-ns: string,
+        /// `/proc/<pid>/comm` without its final newline; none on a system with no `/proc`.
+        comm: option<string>,
+    }
+    /// The facts of the process `pid` (`self` or 1 to 10 digits); none when `pid` is not valid or a fact cannot be
+    /// read.
+    process: func(pid: string) -> option<proc-facts>;
+    /// The text of `<proc>/<pid>/cgroup` (`proc` an absolute folder, `/proc` outside tests; `pid` 1 to 10 digits), at
+    /// most 64 KiB; none when it cannot be read.
+    cgroup: func(proc: string, pid: string) -> option<string>;
+    /// The names and kinds of the entries of an absolute folder, sorted by name; no link is followed and no entry is
+    /// opened. A name that is not UTF-8 is left out.
+    list-dir: func(path: string) -> result<list<tuple<string, kind>>, string>;
+}
+
+/// The session folders of the members of the user's workspaces (right `fs = ["workspace"]`; PH-23). A session id is
+/// 1 or more ASCII letters and digits; any other id is refused.
+interface sessions {
+    /// True while the session folder holds `token` and another holder locks its `pid` (the core's live rule).
+    live: func(id: string) -> bool;
+    /// At most `max` bytes of a file of the session, plus one byte that shows there was more; none when it does not
+    /// exist. `file` is `activity.json`, `settings.json`, `view.json` or `work/<name>.begin.json`; never `token`. No
+    /// link is followed and no FIFO is waited on.
+    read: func(id: string, file: string, max: u64) -> result<option<list<u8>>, string>;
+    /// The names in the folder `work` of the session, sorted; empty when it does not exist.
+    list-work: func(id: string) -> result<list<string>, string>;
+    /// The proxy status of the session (the reply of the proxy's `GET .../status`) as JSON text, within `timeout-ms`.
+    proxy-status: func(id: string, timeout-ms: u64) -> result<string, string>;
+    /// SIGTERM to the launcher whose process id is in the session's `pid`; a value that is not a number or is 1 or
+    /// less is refused.
+    terminate: func(id: string) -> result<_, string>;
+}
+
+/// The workspace entries of the approvals file (right `fs = ["workspace"]`; PH-23): never a plugin approval.
+interface approvals {
+    /// The entry `(ws-id, digest)` is stored; an unreadable file approves nothing.
+    approved: func(ws-id: string, digest: string) -> bool;
+    /// Store the entry once, under the lock of the file: true when it was added, false when it was there.
+    approve: func(ws-id: string, digest: string) -> result<bool, string>;
 }
 
 /// Programs: the second form of right `exec` (D44).
@@ -369,6 +414,8 @@ world plugin {
     import probe;
     import spawn;
     import git-ext;
+    import sessions;
+    import approvals;
 
     export proxy-stage;
     export hook;

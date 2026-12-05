@@ -100,6 +100,12 @@ pub(crate) fn wasi_ctx(g: Option<&Grant>, cli: bool) -> Result<WasiCtx, String> 
                 make_private(&dir).map_err(|e| format!("root {name}: {e}"))?;
             }
             b.preopened_dir(&dir, name, perms).map_err(|e| format!("root {name}: {e:#}"))?;
+            // PH-23: the same folder under its absolute host path, so a plugin names a root file by the path that the
+            // host gives (`invocation.root-path`, the state and session paths of moved code). A folder whose path is
+            // not UTF-8 or not absolute has its root name only.
+            if let Some(abs) = dir.to_str().filter(|_| dir.is_absolute()) {
+                b.preopened_dir(&dir, abs, perms).map_err(|e| format!("root {name}: {e:#}"))?;
+            }
         }
     }
     Ok(b.build())
@@ -123,6 +129,8 @@ pub(crate) fn resolve(g: &Grant, path: &str, access: Access) -> Result<(PathBuf,
     if path.contains('\0') {
         return Err("a path holds a NUL byte".to_string());
     }
+    let translated = absolute_in_root(g, path);
+    let path = translated.as_deref().unwrap_or(path);
     let (root, rest) = path.split_once('/').unwrap_or((path, ""));
     let dir = root_dir(g, root, access)?;
     let rel = Path::new(rest);
@@ -148,6 +156,26 @@ pub(crate) fn resolve(g: &Grant, path: &str, access: Access) -> Result<(PathBuf,
         }
     }
     Ok((base.join(rel), base))
+}
+
+/// The root path (`<root>/<relative>`) of an absolute host path inside one of the plugin's roots (PH-23: a root is
+/// also preopened under its host path); `None` for any other path. The longest root folder that holds it wins.
+fn absolute_in_root(g: &Grant, path: &str) -> Option<String> {
+    let p = Path::new(path);
+    if !p.is_absolute() {
+        return None;
+    }
+    let mut best: Option<(usize, String)> = None;
+    for name in ["data", "session", "repo", "workspace", "workspace-cache"] {
+        let Ok(dir) = root_dir(g, name, Access::Read) else { continue };
+        let Ok(rest) = p.strip_prefix(&dir) else { continue };
+        let len = dir.as_os_str().len();
+        if best.as_ref().is_none_or(|(l, _)| len > *l) {
+            let rest = rest.to_str()?;
+            best = Some((len, if rest.is_empty() { name.to_string() } else { format!("{name}/{rest}") }));
+        }
+    }
+    best.map(|(_, p)| p)
 }
 
 pub(crate) fn read(g: &Grant, path: &str) -> Result<Vec<u8>, String> {

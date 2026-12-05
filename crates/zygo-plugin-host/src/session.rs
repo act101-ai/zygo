@@ -15,7 +15,7 @@ use crate::cache::Cache;
 use crate::faults::{LogSink, OFF_AFTER};
 use crate::host::Form;
 use crate::host::{Epoch, Host, HostOpts, LoadedSet};
-use crate::imports::{Clock, ConfigScope, CoreConfig, ExecFn, GitBuilder, HostEnv, SessionFacts};
+use crate::imports::{Clock, ConfigScope, CoreConfig, ExecFn, GitBuilder, HostEnv, ProxyStatus, SessionFacts};
 use crate::manifest::{Manifest, PluginSource};
 use crate::point::{Call, Contribution, FaultKind, Outcome, Point};
 use crate::usage_faults::UsageFaults;
@@ -59,6 +59,22 @@ pub struct SessionOpts {
     /// The test seam of `exec zygo` (PH-23, [`HostEnv::zygo_program`]).
     #[doc(hidden)]
     pub zygo_program: Option<PathBuf>,
+    /// The proxy status read of `sessions.proxy-status` (PH-23); `None` is the process default
+    /// ([`set_proxy_status`]).
+    pub proxy_status: Option<ProxyStatus>,
+}
+
+/// The plugins whose `session` root is the session folder itself (D18, PH-23): the workspace hook of `zygo-workspace`
+/// reads and writes the files of its session as the core did (`activity.json`, `view.json`).
+pub const OWN_SESSION: &[&str] = &["zygo-workspace"];
+
+/// The proxy status read of this process (`sessions.proxy-status`): the zygo binary sets the core client once at its
+/// start; a later call does nothing.
+static PROXY_STATUS: std::sync::OnceLock<ProxyStatus> = std::sync::OnceLock::new();
+
+/// Set the proxy status read of this process (the core client of `zygo-proxy`, which depends on this crate).
+pub fn set_proxy_status(f: ProxyStatus) {
+    let _ = PROXY_STATUS.set(f);
 }
 
 /// The production loader of `core-config.section` (D47): `user` loads the built-in and user layers (no repository,
@@ -172,6 +188,10 @@ impl Session {
             cli: opts.cli,
             exec_seam: opts.exec_seam.clone(),
             zygo_program: opts.zygo_program.clone(),
+            sessions_dir: Some(paths.sessions_dir.clone()),
+            approvals_file: Some(paths.approvals_file.clone()),
+            proxy_status: opts.proxy_status.clone().or_else(|| PROXY_STATUS.get().cloned()),
+            own_session: OWN_SESSION.iter().map(|s| s.to_string()).collect(),
         };
         let set = match Host::new(HostOpts { log: log.clone(), epoch: Epoch::Ticker }) {
             Ok(host) => {
