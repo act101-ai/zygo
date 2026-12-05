@@ -132,3 +132,7 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-27 (low): HC§3 keeps the non-goal "A change to the §15 plugin system" (`docs/specs/2026-11-30-host-contract-design.md:42`), which the plugin host changes.
 - PH-27 (low): the `CLAUDE.md` Launch paragraph (line 21) ends the proxy stages at `redaction`, with no `plugin` stage.
 - PH-27 (low): `crates/zygo-core/src/module/base.rs:57-58` says the core keeps mail `sync` and remote sends; the plugin owns them.
+- review R9 (medium): `lock.acquire` `wait_ms` (`crates/zygo-plugin-host/src/imports/ext.rs:100,117`) and `proxy-status` `timeout_ms` (`crates/zygo-plugin-host/src/imports/members.rs:110`) are not capped by the call deadline, and the epoch interrupt does not fire inside a host call; each exec and git call gets the full limit, not the time left (`crates/zygo-plugin-host/src/host.rs:413-414`).
+- review R11 (medium): `CREDENTIAL_SECTIONS = ["providers", "auth", "keys"]` (`crates/zygo-plugin-host/src/manifest.rs:79`) names no real section; `provider`, `server`, `serve` and `marketplaces` (`crates/zygo-config/src/schema.rs:17-50`) pass the D47 check.
+- review R12 (low): `probe.private-socket` with `create_parent` creates folders at any path, relative paths included (`crates/zygo-plugin-host/src/imports/ext.rs:295-310`).
+- review R8 (dropped): the proposed rows D33–D39, D41–D58, D61 and the open rows D40, D59 are by design for Gate 2, which shows them; D13 and D28 show as replaced by proposed rows D43 and D45 until Gate 2.
