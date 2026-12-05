@@ -148,3 +148,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - fix pass 2 (low): the wasm `activity::update` no longer runs `sweep_tmp` on the session folder (`plugins/zygo-workspace/src/activity.rs`); stale `.tmp*` files from older writers stay until a native writer sweeps them.
 - fix pass 2 (low): `docs/specs/2026-11-30-host-contract-design.md` and `docs/specs/2026-11-18-zygo-design.md` do not name the new interface `session-files` (D64).
 - fix pass 2 (low): each test that loads the default set spends 95–140 s building the template once per process (`mcp_server`, `plan_status`, `workspace_hook_plugin`, `plan_cmd`, `guard_hook`).
+- pin v2.9.11 (low): each pin writes `fixtures/act101-marketplace/tree/plugin-act-lite/bin/act-lite-mcp.cmd` with CRLF in the working copy while `.gitattributes` sets `eol=lf`, so the file shows as modified after each pin with no content change.
+- pin v2.9.11 (low): `forbidden_content` takes about 20 s, over the 10 s per-test rule.
