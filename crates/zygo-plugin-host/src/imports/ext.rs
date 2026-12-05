@@ -512,4 +512,23 @@ mod tests {
         assert!(file.starts_with(d.path().join("wscache").canonicalize().unwrap()), "{}", file.display());
         assert!(roots::inside_a_root(&g, &d.path().join("wscache")));
     }
+
+    /// PH-22: `git-ext.run-until` ends git at the sooner of its own bound and the call's limit (S§8.7), with the text
+    /// of a time limit; no call limit (CLI mode) leaves the bound.
+    #[cfg(unix)]
+    #[test]
+    fn run_until_stops_git_at_its_bound() {
+        use crate::imports::process::{self, GitKind};
+        assert_eq!(process::until(None, 250), Some(Duration::from_millis(250)));
+        assert_eq!(process::until(Some(Duration::from_millis(100)), 250), Some(Duration::from_millis(100)));
+        assert_eq!(process::until(Some(Duration::from_secs(9)), 250), Some(Duration::from_millis(250)));
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "git = true");
+        let dir = d.path().to_string_lossy().into_owned();
+        let args: Vec<String> = ["-c", "alias.slow=!sleep 5", "slow"].map(String::from).to_vec();
+        let at = Instant::now();
+        let e = process::git_ext(&g, GitKind::Hardened, Some(&dir), &args, &[], Vec::new(), process::until(None, 200)).unwrap_err();
+        assert!(e.contains("past the time limit"), "{e}");
+        assert!(at.elapsed() < Duration::from_secs(4), "{:?}", at.elapsed());
+    }
 }

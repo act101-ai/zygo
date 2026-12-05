@@ -271,6 +271,13 @@ pub(crate) fn git_ext(
     run(cmd, stdin, deadline, "git")
 }
 
+/// The limit of a `git-ext.run-until` call: the sooner of the call's limit `deadline` (`None` in CLI mode) and the
+/// plugin's own bound `timeout_ms` (PH-22: the git bound of mail sync, S§8.7).
+pub(crate) fn until(deadline: Option<Duration>, timeout_ms: u64) -> Option<Duration> {
+    let own = Duration::from_millis(timeout_ms);
+    Some(deadline.map_or(own, |d| d.min(own)))
+}
+
 /// The file of a program name on a search path. A name with a path separator is not a program name; a relative
 /// entry of the search path is skipped, so the working folder is never searched.
 fn find(program: &str, search: &OsString) -> Option<PathBuf> {

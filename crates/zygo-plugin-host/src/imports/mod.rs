@@ -286,6 +286,14 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
             Ok((granted(&cx).and_then(|g| process::git_ext(g, builder, dir.as_deref(), &args, &set_env, stdin, deadline)),))
         },
     )?;
+    git.func_wrap(
+        "run-until",
+        |cx: Cx<'_>,
+         (builder, dir, args, set_env, stdin, timeout_ms): (process::GitKind, Option<String>, Vec<String>, Vec<(String, String)>, Vec<u8>, u64)| {
+            let deadline = process::until(cx.data().deadline, timeout_ms);
+            Ok((granted(&cx).and_then(|g| process::git_ext(g, builder, dir.as_deref(), &args, &set_env, stdin, deadline)),))
+        },
+    )?;
     Ok(())
 }
 

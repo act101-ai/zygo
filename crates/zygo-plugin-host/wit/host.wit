@@ -215,6 +215,9 @@ interface git-ext {
     }
     /// `dir`: any absolute folder, or none. `set-env`: only `GIT_*` keys and a `HOME` folder inside a root.
     run: func(builder: builder, dir: option<string>, args: list<string>, set-env: list<tuple<string, string>>, stdin: list<u8>) -> result<output, string>;
+    /// `run`, with git stopped after `timeout-ms` when the call's limit is not sooner (the git bound of mail sync,
+    /// S§8.7; PH-22). A stop is an error whose text holds `past the time limit`.
+    run-until: func(builder: builder, dir: option<string>, args: list<string>, set-env: list<tuple<string, string>>, stdin: list<u8>, timeout-ms: u64) -> result<output, string>;
 }
 
 // Exports: one interface for each extension point of PH§6.3. Each call names the contribution it is for.
