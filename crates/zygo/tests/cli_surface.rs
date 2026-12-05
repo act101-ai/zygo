@@ -800,6 +800,16 @@ fn config_check_violation_is_escaped() {
     assert_eq!(String::from_utf8_lossy(&o.stdout), "error: role.\"x\\u{1b}[2K\\nforged\".model: unknown model\n");
 }
 
+#[test] // D67: an old user act101 ref is reported by config check, once
+fn config_check_warns_on_an_old_act101_user_ref() {
+    let pin = zygo_config::builtin::defaults().marketplaces.into_iter().find(|m| m.name == "act101").unwrap().git_ref;
+    let o = with_config("[[marketplace]]\nname = \"act101\"\nref = \"v2.9.7\"\n", &["config", "check"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    let want =
+        format!("config: user marketplace[0]: act101 ref v2.9.7 is below the built-in pin {pin}; the built-in pin applies; delete this entry\n");
+    assert_eq!(err.matches(&want).count(), 1, "{err}");
+}
+
 #[test]
 fn config_show_load_error_is_escaped() {
     let o = with_config(FORGED_PROFILE, &["config", "show"]);
