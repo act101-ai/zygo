@@ -624,6 +624,39 @@ fn auth_login_claude_list_reads_the_presence_of_the_login_only() {
 }
 
 #[cfg(unix)]
+#[test] // operator test: a linked account folder is an account, as at launch (`claude_account` follows the link); list and
+        // status show the folder it points to; rm removes the link only, never that folder
+fn auth_login_claude_linked_account_is_an_account() {
+    let h = Home::new();
+    let target = h.home().join("elsewhere").join("acct");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::write(target.join(".credentials.json"), "{}").unwrap();
+    std::fs::create_dir_all(h.auth("claude")).unwrap();
+    std::os::unix::fs::symlink(&target, h.claude_dir("linked")).unwrap();
+    let real = std::fs::canonicalize(&target).unwrap();
+    let line = format!("sub linked {} {}\n", real.display(), logged_in());
+    assert_eq!(h.run(&["sub", "list"], &[]), (0, line.clone(), String::new()));
+    assert_eq!(h.run(&["sub", "status"], &[]), (0, line.clone(), String::new()));
+    assert_eq!(h.run(&["sub", "status", "linked"], &[]), (0, line.clone(), String::new()));
+    // A link to no directory is no account.
+    std::os::unix::fs::symlink(h.home().join("gone"), h.claude_dir("dangling")).unwrap();
+    let dangling = h.run(&["sub", "status", "dangling"], &[]);
+    assert_eq!(dangling, (1, format!("sub dangling {} no account\n", h.claude_dir("dangling").display()), String::new()));
+    assert_eq!(h.run(&["sub", "list"], &[]), (0, line, String::new()));
+    // rm removes the link and keeps the folder it points to, with its files.
+    let (code, out, err) = h.run(&["sub", "rm", "linked"], &[]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert_eq!(out, format!("sub: removed the link {} of account linked; {} is kept\n", h.claude_dir("linked").display(), real.display()));
+    assert!(std::fs::symlink_metadata(h.claude_dir("linked")).is_err());
+    assert!(target.join(".credentials.json").is_file());
+    // A link whose folder is in use (CLAUDE_CONFIG_DIR) is refused, and the link stays.
+    std::os::unix::fs::symlink(&target, h.claude_dir("busy")).unwrap();
+    assert_eq!(h.run(&["sub", "rm", "busy"], &[("CLAUDE_CONFIG_DIR", target.to_str().unwrap())]).0, 1);
+    assert!(std::fs::symlink_metadata(h.claude_dir("busy")).is_ok_and(|m| m.file_type().is_symlink()));
+    assert!(target.join(".credentials.json").is_file());
+}
+
+#[cfg(unix)]
 #[test] // A§5.7 `list` (codex): the account, its directory, `ok`, `expired` or `no login`, and the expiry time
 fn auth_login_codex_list_shows_ok_expired_or_no_login_with_the_expiry() {
     let h = Home::new();
