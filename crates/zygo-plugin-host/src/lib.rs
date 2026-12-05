@@ -11,6 +11,7 @@ mod manifest;
 mod point;
 pub mod rights;
 pub mod session;
+mod umask;
 pub mod usage_faults;
 
 #[cfg(feature = "test-support")]

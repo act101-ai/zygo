@@ -885,3 +885,26 @@ fn approval_lines_list_each_ungated_contribution() {
         ["right probe", "ungated verb plan (on when the toggle k is off)", "ungated segment plan.bar (on when the toggle k is off)"]
     );
 }
+
+/// PH-22: WASI cannot set a file mode, so a file that a plugin makes is private: `0600` (the mail store and mail sync
+/// modes of before the move). A program that the plugin starts keeps zygo's umask, so its own files keep their modes.
+#[cfg(unix)]
+#[test]
+fn a_file_that_a_plugin_makes_is_private_and_its_programs_keep_zygo_s_umask() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new();
+    fx.script("show-umask", "umask");
+    let mut set = load(fx.env(), vec![plugin("alpha", "exec = [\"show-umask\"]", &["s", "w-alpha", "x-umask"])]);
+    assert_eq!(tool(&mut set, "alpha", "s", "key"), Ok("key".to_string()));
+    assert_eq!(tool(&mut set, "alpha", "w-alpha", "data/new.txt"), Ok(String::new()));
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&fx.data().join("plugin-data/alpha/new.txt")), 0o600, "a file made through WASI");
+    // SAFETY: read the umask of this process by setting it and setting it back.
+    let own = unsafe {
+        let m = libc::umask(0o022);
+        libc::umask(m);
+        m
+    };
+    let shown = tool(&mut set, "alpha", "x-umask", "show-umask").expect("umask");
+    assert_eq!(u32::from_str_radix(shown.trim(), 8).unwrap(), own as u32, "the program's umask");
+}

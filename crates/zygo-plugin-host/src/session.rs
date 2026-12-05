@@ -356,7 +356,13 @@ impl StoreIndex {
 /// the entry's hash. Gives the entry's hash of the component file `rel` (checked before a compile, [`verify_wasm`]).
 /// A folder that is not a store copy is refused, but in a test build (feature `test-support`) it is not checked:
 /// tests write `plugins.json` with plugins built in place.
-fn check_store(p: &ActivePlugin, plugin_store: &Path, store: &Result<StoreIndex, String>, manifest: &[u8], rel: &str) -> anyhow::Result<Option<String>> {
+fn check_store(
+    p: &ActivePlugin,
+    plugin_store: &Path,
+    store: &Result<StoreIndex, String>,
+    manifest: &[u8],
+    rel: &str,
+) -> anyhow::Result<Option<String>> {
     if p.store_dir != plugin_store.join(&p.marketplace).join(&p.name).join(&p.version) {
         if cfg!(feature = "test-support") {
             return Ok(None);

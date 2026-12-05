@@ -406,6 +406,8 @@ fn invoke(
     let limit = call_limit(&p.manifest, c, form);
     // No limit: an epoch deadline that the ticker never reaches.
     let deadline = limit.map_or(u64::MAX / 2, ticks);
+    // PH-22: what the plugin makes through WASI during the call is private (0600 files, 0700 folders).
+    let _private = crate::umask::Private::enter();
     if p.instance.is_none() {
         let grant = env.map(|e| Grant::new(&p.manifest, p.first_party, e.clone()));
         let state = PluginState::new(p.label.clone(), log.clone(), MEMORY_LIMIT, grant, limit).map_err(|e| {
