@@ -127,3 +127,8 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-26 (low): the pin's name scan skips a person name equal to a part of a kept plugin name (`crates/zygo-plugins/src/builtin.rs` `name_hit`, `RELEASE_ACCOUNT` line 55); tests added outside Files in `crates/zygo-plugins/tests/builtin.rs` from line 393.
 - PH-26 (low): six `crates/zygo/tests/cli_surface.rs` workspace and hook tests take over 60 s each (default-set template build); `forbidden_content` takes 20 s.
 - PH-26 (low): the first run of the offline launch test may have cloned act101 from github.com; the committed test makes no network call.
+- PH-27 (medium): the PH spec's own §6.1 table is not as built (`docs/specs/2026-12-03-plugin-host-design.md:103`): the `zygo-work` row lists `work_verdict` and `units` (D55, D57), other rows list `compact-tool` (D37), four HUD segments (D31: 19), and the doctor checks `tmux`, `workspace-files` (D51).
+- PH-27 (medium): PH-C8 names four allowed dependencies, but `zygo-plugin-host` also depends on `zygo-redact` (D48; `docs/specs/2026-12-03-plugin-host-design.md:60`, `crates/zygo-plugin-host/Cargo.toml:16`).
+- PH-27 (low): HC§3 keeps the non-goal "A change to the §15 plugin system" (`docs/specs/2026-11-30-host-contract-design.md:42`), which the plugin host changes.
+- PH-27 (low): the `CLAUDE.md` Launch paragraph (line 21) ends the proxy stages at `redaction`, with no `plugin` stage.
+- PH-27 (low): `crates/zygo-core/src/module/base.rs:57-58` says the core keeps mail `sync` and remote sends; the plugin owns them.
