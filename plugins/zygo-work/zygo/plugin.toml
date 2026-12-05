@@ -2,10 +2,13 @@
 # of the binary (PH§6.1 row `zygo-work`; PH-24). The guards `scope` and `trailers` judge a `PreToolUse` call; `claims`,
 # `repeat`, `dispositions` and `lead` keep their names in the chain (PH§6.3 order rule) and allow a `PreToolUse` call,
 # as their core rows had no `PreToolUse` check. The core's guard seam (`crates/zygo-work/src/guards.rs` `guard_tool`)
-# keeps the levels, the log lines and the reply, and gives the facts of the call (`work-units.facts`).
+# keeps the levels, the log lines and the reply, and gives the facts of the call (`work-units.facts`). The MCP tools
+# `work_begin` and `plan_status` reply and write the plan report (the core shim keeps their gate and their definition
+# with no session; `work_verdict` stays in the core, D55); the config check `limits-lead-edit` reads `[limits]`.
 #
 # The rights are the rights of D45 for `zygo-work` (host-extension.md §3), with `work_units` of D32: the probe of the
 # paths the scope guard resolves outside the roots, and the message file a guarded commit names (`work-units.read-tail`).
+# Every plugin gets `clock` and `secrets` (the secret pass of `plan_status`, `secrets.text-check`).
 name = "zygo-work"
 version = "1.0.0"
 interface = [1]
@@ -13,6 +16,13 @@ wasm = "plugin.wasm"
 toggle = "work_units"
 probe = true
 work_units = true
+# D56: the contributions of the always-on modules `plan` and `lead_edit` that the toggle `work_units` does not gate
+# (the tool `plan_status` keeps its gate `also: ["work_units"]`).
+ungated = ["guard.lead", "config.limits-lead-edit"]
+# The sections the moved code reads: `limits` (the check `limits-lead-edit`, `src/check.rs`).
+config = ["limits"]
 
 [contributes]
+tools = ["work_begin", "plan_status"]
 guards = ["scope", "trailers", "claims", "repeat", "dispositions", "lead"]
+config = ["limits-lead-edit"]

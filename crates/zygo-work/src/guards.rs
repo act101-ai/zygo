@@ -76,9 +76,17 @@ pub fn pre_tool(input: &HookInput, p: &Policy, nav_lines: u32, ctx: &HookCtx) ->
     guard_tool(input, Some((p, nav_lines)), ctx, &env_paths(ctx))
 }
 
-/// The user paths of this process, with the usage store of `ctx`.
+/// The user paths of this process, with the usage store of `ctx`. When `ctx` has a usage store other than the one of
+/// this process (a test), the precompiled cache and the data root are those of the folder of that store, so the call
+/// writes nothing to the user's cache.
 fn env_paths(ctx: &HookCtx) -> Paths {
-    Paths { usage_db: ctx.usage_db.clone(), ..Paths::from_env() }
+    let env = Paths::from_env();
+    match ctx.usage_db.parent() {
+        Some(home) if ctx.usage_db != env.usage_db => {
+            Paths { usage_db: ctx.usage_db.clone(), cache_dir: home.join("cache"), data_dir: home.join("data"), ..env }
+        }
+        _ => Paths { usage_db: ctx.usage_db.clone(), ..env },
+    }
 }
 
 /// One guard contribution of a plugin (PH§6.3 row "Guard"): the contribution and the `[features]` key that gates its

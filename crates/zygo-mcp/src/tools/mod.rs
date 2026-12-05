@@ -32,9 +32,11 @@ pub fn build_with(
 }
 
 /// The tool `name` of a plugin has a core shim (a row of `TOOLS` that no module owns; the mail tools, PH-21): it
-/// comes from that row only, and the generic plugin path does not list it.
+/// comes from that row only, and the generic plugin path does not list it. The tools `work_begin` and `plan_status` of
+/// the plugin `zygo-work` (PH-24) come from their rows too.
 pub(crate) fn shimmed(name: &str) -> bool {
-    owner(Contribution::Tool, name).is_none() && TOOLS.iter().any(|row| row.names.contains(&name))
+    (owner(Contribution::Tool, name).is_none() || [tools::WORK_BEGIN, tools::PLAN_STATUS].contains(&name))
+        && TOOLS.iter().any(|row| row.names.contains(&name))
 }
 
 /// [`build_with`] and the tools of `plugins` (PH§6.3 row "MCP tool"). A plugin tool whose name is in `order::TOOLS`

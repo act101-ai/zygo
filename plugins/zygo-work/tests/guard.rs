@@ -10,7 +10,7 @@ use zygo_work::StdHost;
 fn host(root: &Path, agent: &str) -> StdHost {
     let facts =
         serde_json::json!({"agent": agent, "has_agent_id": true, "cwd": root.join("repo"), "session": "S1", "temp_roots": [root.join("tmp")]});
-    StdHost { session_dir: root.join("session"), facts: Some(facts.to_string()) }
+    StdHost { facts: Some(facts.to_string()), ..StdHost::new(root.join("session")) }
 }
 
 fn setup() -> tempfile::TempDir {

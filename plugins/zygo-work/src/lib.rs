@@ -1,13 +1,19 @@
 //! The plugin `zygo-work` (plugin host design PH§6.1 row `zygo-work`, PH-24): the modules `work_units`, `plan` and
 //! `lead_edit` out of the binary. It gives the guards `scope`, `trailers`, `claims`, `repeat`, `dispositions` and
-//! `lead` ([`guard`]).
+//! `lead` ([`guard`]) and the MCP tools `work_begin` and `plan_status` ([`tool`]).
 //!
 //! The code is the code of the crate `zygo-work` that the core does not call in process. On the build machine each
 //! host call is the core's own system call ([`StdHost`]), so the tests of the moved code run there; in the component
 //! each one is the host import that gives the same fact.
 
+pub mod begin;
+pub mod check;
 pub mod guard;
+pub mod metric;
+pub mod plan_report;
+pub mod sentence;
 mod shell;
+pub mod tool;
 
 use std::path::{Path, PathBuf};
 
@@ -25,12 +31,28 @@ pub trait Host {
     fn exists(&self, p: &Path) -> bool;
     /// The last `max` bytes of the regular file at the absolute path (`work-units.read-tail`).
     fn read_tail(&self, p: &Path, max: u64) -> Option<String>;
+    /// The wall clock in seconds since the Unix epoch (`clock.wall-ms`).
+    fn now_secs(&self) -> u64;
+    /// The secret pass of §16.1 on one text with the patterns of the session config (`secrets.text-check`).
+    fn text_secret(&self, text: &str) -> plan_report::Secret;
+    /// Write the file `rel` of the session folder at once: a new file, then a rename over `rel`.
+    fn write_session(&self, rel: &str, bytes: &[u8]) -> Result<(), String>;
 }
 
-/// The host of the build machine: the core's system calls, the session folder `session_dir` and the facts `facts`.
+/// The host of the build machine: the core's system calls, the session folder `session_dir`, the facts `facts`, the
+/// clock `now` and the result `secret` of each secret pass.
 pub struct StdHost {
     pub session_dir: PathBuf,
     pub facts: Option<String>,
+    pub now: u64,
+    pub secret: plan_report::Secret,
+}
+
+impl StdHost {
+    /// The host of `session_dir` with no facts, the clock 0 and a clear secret pass.
+    pub fn new(session_dir: PathBuf) -> StdHost {
+        StdHost { session_dir, facts: None, now: 0, secret: plan_report::Secret::Clear }
+    }
 }
 
 impl Host for StdHost {
@@ -66,6 +88,28 @@ impl Host for StdHost {
         f.take(max).read_to_end(&mut buf).ok()?;
         Some(String::from_utf8_lossy(&buf).into_owned())
     }
+
+    fn now_secs(&self) -> u64 {
+        self.now
+    }
+
+    fn text_secret(&self, _text: &str) -> plan_report::Secret {
+        self.secret
+    }
+
+    fn write_session(&self, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        write_atomic(&self.session_dir, rel, bytes)
+    }
+}
+
+/// Write `<dir>/<rel>` at once: a new file `<dir>/.<rel>.tmp` with the bytes, then a rename over the target.
+fn write_atomic(dir: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
+    let tmp = dir.join(format!(".{rel}.tmp"));
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, dir.join(rel)).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 /// The bindings of `zygo:host@1.1.0` that the component imports and exports.
@@ -77,9 +121,15 @@ pub(crate) mod bindings {
             package zygo:work;
 
             world work {
+                import zygo:host/clock@1.1.0;
+                import zygo:host/core-config@1.1.0;
                 import zygo:host/probe@1.1.0;
+                import zygo:host/secrets@1.1.0;
                 import zygo:host/work-units@1.1.0;
                 export zygo:host/guard@1.1.0;
+                export zygo:host/tool@1.1.0;
+                export zygo:host/config-check@1.1.0;
+
             }
         ",
         world: "zygo:work/work",
@@ -95,7 +145,8 @@ mod component {
     use std::path::{Path, PathBuf};
 
     use crate::bindings::exports::zygo::host1_1_0::guard::{Guest, Level, ToolCall, Verdict};
-    use crate::bindings::zygo::host1_1_0::{probe, work_units};
+    use crate::bindings::exports::zygo::host1_1_0::tool;
+    use crate::bindings::zygo::host1_1_0::{clock, probe, secrets, work_units};
     use crate::Host;
 
     /// The host of a component call.
@@ -125,6 +176,22 @@ mod component {
         fn read_tail(&self, p: &Path, max: u64) -> Option<String> {
             work_units::read_tail(p.to_str()?, max)
         }
+
+        fn now_secs(&self) -> u64 {
+            clock::wall_ms() / 1000
+        }
+
+        fn text_secret(&self, text: &str) -> crate::plan_report::Secret {
+            match secrets::text_check(text) {
+                secrets::Outcome::Clear => crate::plan_report::Secret::Clear,
+                secrets::Outcome::Finding(_) => crate::plan_report::Secret::Finding,
+                secrets::Outcome::CouldNotRun(_) => crate::plan_report::Secret::CouldNotRun,
+            }
+        }
+
+        fn write_session(&self, rel: &str, bytes: &[u8]) -> Result<(), String> {
+            crate::write_atomic(Path::new("session"), rel, bytes)
+        }
     }
 
     struct Work;
@@ -140,6 +207,34 @@ mod component {
                 crate::guard::Verdict::Allow => Verdict::Allow,
                 crate::guard::Verdict::Notify(t) => Verdict::Notify(t),
                 crate::guard::Verdict::Deny(t) => Verdict::Deny(t),
+            }
+        }
+    }
+
+    impl tool::Guest for Work {
+        fn list() -> Vec<tool::ToolDef> {
+            crate::tool::list()
+                .into_iter()
+                .map(|d| tool::ToolDef { name: d.name.to_string(), description: d.description.to_string(), input_schema: d.input_schema.to_string() })
+                .collect()
+        }
+
+        fn call(name: String, args: String) -> tool::ToolResult {
+            match crate::tool::call(&Wasm, &name, &args) {
+                Ok(text) => tool::ToolResult { text, is_error: false },
+                Err(text) => tool::ToolResult { text, is_error: true },
+            }
+        }
+    }
+
+    impl crate::bindings::exports::zygo::host1_1_0::config_check::Guest for Work {
+        /// The check `name` on the `[limits]` section of the session scope of the config; each violation in the host
+        /// frame. A config that does not load gives no violation (the core reports it).
+        fn check(name: String, _plugin_config: String) -> Vec<String> {
+            use crate::bindings::zygo::host1_1_0::core_config;
+            match core_config::section("limits", core_config::Scope::Session) {
+                Ok(limits) => crate::check::check(&name, limits.as_deref()),
+                Err(_) => Vec::new(),
             }
         }
     }

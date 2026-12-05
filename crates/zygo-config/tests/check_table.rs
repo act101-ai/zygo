@@ -1,6 +1,6 @@
 //! The config check table `CONFIG_CHECKS` (feature modules design FM§6.9, acceptance item 22; node FM-16).
 
-use zygo_config::check::{check, check_with, ConfigCheck, RepositoryLoadout, Severity, CONFIG_CHECKS, WORKSPACE_RULES};
+use zygo_config::check::{check, check_with, ConfigCheck, RepositoryLoadout, Severity, CONFIG_CHECKS, WORKSPACE_RULES, WORK_RULES};
 use zygo_config::Config;
 use zygo_core::module::{declared, order, Contribution};
 use zygo_core::registry::{table_faults, Words};
@@ -8,14 +8,16 @@ use zygo_core::registry::{table_faults, Words};
 const WORDS: Words = Words { entry: "config check", table: "CONFIG_CHECKS", set: "the module registry" };
 
 fn rows() -> Vec<&'static str> {
-    // PH-23: the rows of the checks of the plugin `zygo-workspace` are of `WORKSPACE_RULES`.
-    CONFIG_CHECKS.iter().chain(WORKSPACE_RULES).map(|c| c.name).collect()
+    // PH-23: the rows of the checks of the plugin `zygo-workspace` are of `WORKSPACE_RULES`; PH-24: the row of the
+    // check of the plugin `zygo-work` is of `WORK_RULES`.
+    CONFIG_CHECKS.iter().chain(WORKSPACE_RULES).chain(WORK_RULES).map(|c| c.name).collect()
 }
 
-/// The rows of `CONFIG_CHECKS` and of `WORKSPACE_RULES` (the rules of the checks of `zygo-workspace`, PH-23), in
+/// The rows of `CONFIG_CHECKS`, of `WORKSPACE_RULES` (the rules of the checks of `zygo-workspace`, PH-23) and of
+/// `WORK_RULES` (the rule of the check of `zygo-work`, PH-24), in
 /// `order::CONFIG` order.
 fn all_rows() -> Vec<&'static ConfigCheck> {
-    order::CONFIG.iter().filter_map(|n| CONFIG_CHECKS.iter().chain(WORKSPACE_RULES).find(|c| c.name == *n)).collect()
+    order::CONFIG.iter().filter_map(|n| CONFIG_CHECKS.iter().chain(WORKSPACE_RULES).chain(WORK_RULES).find(|c| c.name == *n)).collect()
 }
 
 /// A config with one fault in each check; the fault of each check is at the path of its pair.
