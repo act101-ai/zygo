@@ -1294,10 +1294,10 @@ class OutsideReads(unittest.TestCase):
         self.assertEqual(self.changed("docs/specs/2026-11-18-zygo-design.md"), {"zygo-config", "zygo-scan", "premises"})
         self.assertEqual(self.changed("docs/passthrough.md"), {"zygo-proxy", "zygo-scan"})
         self.assertEqual(self.changed("README.md"), {"zygo-proxy", "zygo-scan"})
-        # src/shape/runner.rs of zygo-results reads fixtures/shaping: a propagating read. The tests of zygo-hooks read
-        # it: a propagating read.
+        # The tests of zygo-results and zygo-hooks read fixtures/shaping: alone reads. The tests of the plugin
+        # zygo-shaping read it too (PLUGIN_READS, PH-20).
         self.assertEqual(self.changed("fixtures/shaping/gotest/panic/stdout"),
-                         self.dependents("zygo-results") | {"zygo-scan", "premises"})
+                         {"zygo-results", "zygo-hooks", "plugin-zygo-shaping", "zygo-scan", "premises"})
         # src/prompt.rs of zygo-hooks reads fixtures/claude-code: propagating for zygo-hooks. The tests of zygo-redact
         # and zygo-workspace read it: alone. zygo-mcp needs these two and not zygo-hooks.
         got = self.changed("fixtures/claude-code/help.txt")

@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use zygo_results::shape::dedup::{dedup, expand};
+use zygo_shaping::dedup::{dedup, expand};
 
 const W: &str = "warning: warnbuild@0.1.0: libfoo not found; using the bundled copy";
 

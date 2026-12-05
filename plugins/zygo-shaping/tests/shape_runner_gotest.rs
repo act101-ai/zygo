@@ -2,11 +2,9 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use zygo_results::shape::command::parse;
-use zygo_results::shape::command::Runner::{Gotest, Libtest, Pytest};
-use zygo_results::shape::runner::{gotest, gotest_passed_lines, hidden_by, view};
-use zygo_results::shape::{self, ShapeInput, Shaped, Shaper, Step};
-use zygo_results::Kind;
+use zygo_shaping::runner::{gotest, gotest_passed_lines, hidden_by, view};
+use zygo_shaping::Runner::{Gotest, Libtest, Pytest};
+use zygo_shaping::{Shaper, Step};
 use Step::PassedTestsHidden as Passed;
 
 static PASSED_COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[zygo: (\d+) lines of passed tests hidden\]$").unwrap());
@@ -424,22 +422,6 @@ fn summary_with_nothing_hidden_or_no_saving_gives_none() {
     let n = "?   \tx\t[no test files]\n";
     assert!(hidden_by(Gotest, bare(n)));
     assert_eq!(gotest(n), None);
-}
-
-#[test]
-fn pipeline_uses_the_gotest_view() {
-    // O§7.3 step 3 with the `go test` command form and the wrapper `make test`
-    for (name, cmd) in [
-        ("failing-parallel", "go test -v ./..."),
-        ("panic", "go test -v ./..."),
-        ("passing-verbose", "go test -v ./..."),
-        ("failing-parallel", "make test"),
-    ] {
-        let (raw, _) = case(name);
-        let out = shape::run(&raw, &ShapeInput { parsed: Some(parse(cmd)), kind: Kind::Text, threshold: 16384 });
-        let want = Shaped { text: gotest(&raw).unwrap().0, steps: vec![Passed], shaper: Some(Shaper::Gotest), size_view: false };
-        assert_eq!(out, want, "{name}: {cmd}");
-    }
 }
 
 #[test]

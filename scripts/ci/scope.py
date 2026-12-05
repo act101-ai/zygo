@@ -137,8 +137,6 @@ OUTSIDE_READS = (
     # read result.json and the evidence files that the record names in v-premises/ (tests/premise.rs); the paths come
     # from the record at run time, so the entry is the folder.
     ("fixtures/opencode", ("zygo", "zygo-launch")),
-    # src/shape/runner.rs (zygo-results): include_str! of three gotest captures.
-    ("fixtures/shaping", ("zygo-results",)),
     # Files in a `tests/` folder that are part of the crate outside its tests:
     # crates/zygo-launch/Cargo.toml gives `tests/stub_agent/stub.rs` and `tests/stub_hook/stub.rs` as the paths of
     # the `[[bin]]` targets stub-agent and stub-hook. The tests of zygo build stub-agent (`cargo build -p zygo-launch
@@ -192,7 +190,9 @@ ALONE_READS = (
     # tests/codex_premise.rs and tests/support/codex.rs of zygo-proxy) and live.json (tests/codex_premise.rs).
     ("fixtures/codex-login", ("zygo", "zygo-config", "zygo-proxy")),
     ("fixtures/opencode", ("zygo-core", "zygo-hooks", "zygo-workspace")),
-    ("fixtures/shaping", ("zygo-hooks",)),
+    # The shaping tests of zygo-results (tests/shape_*.rs) read the cases; the runner tests that read them moved to
+    # plugins/zygo-shaping (PH-20), whose unit reads plugins/ only, so a case change does not run them.
+    ("fixtures/shaping", ("zygo-hooks", "zygo-results")),
     # crates/zygo-launch/tests/premise.rs calls `fx(f)` with a value (line 127), so the scan takes each literal of the
     # file that names a path under fixtures/; the literal "tmux" (OC-11, the mark check of step f, line 999) names
     # fixtures/tmux. The test reads no file of the folder.
@@ -205,8 +205,11 @@ ALONE_READS = (
     # test-support), so the source and the build script are inputs of these crates. zygo gets plugins/ through its
     # dependency on zygo-plugins (OUTSIDE_READS); zygo-mcp has zygo-plugins as a dev-dependency only. The HUD tests of
     # zygo-hooks render with the built plugin zygo-hud (`statusline::plugins::test_default_set`, feature test-hooks,
-    # PH-18); crates/zygo-core/tests/moved_modules.rs reads plugins/zygo-hud/zygo/plugin.toml.
-    ("plugins", ("zygo-core", "zygo-hooks", "zygo-mcp")),
+    # PH-18); crates/zygo-core/tests/moved_modules.rs reads plugins/zygo-hud/zygo/plugin.toml and
+    # plugins/zygo-shaping/zygo/plugin.toml. The shaping tests of zygo-results and zygo-hooks build the filters of
+    # zygo-shaping from plugins/zygo-shaping/src (tests/common/, PH-20); the shaping tests of zygo-hooks also run the
+    # built plugin (`trim::test_default_set`).
+    ("plugins", ("zygo-core", "zygo-hooks", "zygo-mcp", "zygo-results")),
     ("scripts/build-plugins.sh", ("zygo", "zygo-hooks", "zygo-mcp")),
 )
 
@@ -221,6 +224,11 @@ PLUGINS_DIR = "plugins"
 PLUGIN_PREFIX = "plugin-"
 PLUGIN_INPUTS = ("plugins/Cargo.toml", "plugins/Cargo.lock", "plugins/zygo-plugin-api", "crates/zygo-plugin-host/wit",
                  "scripts/build-plugins.sh")
+# Inputs of one plugin unit outside plugins/: (entry, plugin folder names). The tests of zygo-shaping read the
+# shaping cases (tests/shape_runner_*.rs, the include_str! of three go test captures in src/lib.rs; PH-20).
+PLUGIN_READS = (
+    ("fixtures/shaping", ("zygo-shaping",)),
+)
 
 # The whole-tree crates: the input of each is the root tree id (C§6.4).
 WHOLE_TREE = ("zygo-scan",)
@@ -431,7 +439,8 @@ def unit_inputs(members, toolchain, work_programs, outside_reads, alone_reads, p
         "premises": list(PREMISES_INPUTS) + [WORK_DIR + "/" + p + "/nodes" for p in work_programs],
         "own": own,
         "alone": alone,
-        "plugins": {p: list(toolchain) + list(PLUGIN_INPUTS) + [PLUGINS_DIR + "/" + p] for p in plugins},
+        "plugins": {p: list(toolchain) + list(PLUGIN_INPUTS) + [PLUGINS_DIR + "/" + p] + [e for e, ps in PLUGIN_READS if p in ps]
+                    for p in plugins},
     }
 
 

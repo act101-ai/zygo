@@ -5,8 +5,6 @@
 
 use std::mem::take;
 
-use super::runner::RUNNERS;
-
 /// Only this many bytes of a command are read; a longer one is unsure (O§7.1, O§7.2).
 pub const MAX_COMMAND_BYTES: usize = 4096;
 
@@ -405,19 +403,9 @@ pub enum Runner {
     Gotest,
 }
 
-/// The ids of `RUNNERS`, in table order, made at compile time.
-const RUNNER_IDS: [Runner; RUNNERS.len()] = {
-    let mut ids = [Runner::Libtest; RUNNERS.len()];
-    let mut i = 0;
-    while i < RUNNERS.len() {
-        ids[i] = RUNNERS[i].id;
-        i += 1;
-    }
-    ids
-};
-
-/// Every runner, in the order of the runner table: the runners of a wrapper command (O§7.6).
-pub(super) const ALL_RUNNERS: &[Runner] = &RUNNER_IDS;
+/// Every runner, in the order in which the runners of a wrapper command are tried (O§7.6): the order of the runner
+/// table of the plugin `zygo-shaping` (`plugins/zygo-shaping/src/runner.rs`, `RUNNERS`).
+pub const ALL_RUNNERS: &[Runner] = &[Runner::Libtest, Runner::Pytest, Runner::Gotest];
 
 /// What output shaping needs to know about a command.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -5,7 +5,9 @@
 #
 # Usage: sh scripts/accept/PH-no-change.sh <id> [<id> ...]
 #   <id>  a moved module id (for example compact_tool). The run fails when an id is a module of Module::ALL. An id
-#         that names no module (for example statusline-segments) passes that check.
+#         that names no module passes that check and names a part of a module that stays: statusline-segments (the
+#         line 1 segments of statusline, PH-18) and results-filters (the shaping filters of results, PH-20) each have
+#         their own check in crates/zygo-core/tests/moved_modules.rs.
 #
 # In this order: the plugin build (sh scripts/build-plugins.sh, into target/plugins), the Module::ALL check
 # (crates/zygo-core/tests/moved_modules.rs with ZYGO_MOVED_MODULES), then each test target of the no-change set, one

@@ -1,4 +1,5 @@
-//! Dedup step (O§7.5): runs of equal consecutive lines, lossless.
+//! The filter `dedup` (O§7.5), at the place of step 2 of the core shaping pipeline: runs of equal consecutive lines,
+//! lossless.
 
 /// `None`: no change (no run of 3 or more equal non-blank lines, or a line already counted).
 pub fn dedup(text: &str) -> Option<String> {

@@ -3,14 +3,14 @@
 mod common {
     pub mod shaping;
 }
-use common::shaping::{self, Case};
+use common::shaping::{self, dedup, dedup::dedup, runner, Case};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use zygo_config::ResultsConfig;
 use zygo_core::{hook::HookInput, session_dir::SessionDir, session_view::SessionView, Agent};
 use zygo_hooks::trim::{self, TrimOpts};
-use zygo_results::shape::{clean::clean, command::Runner, dedup::dedup, runner, MIN_SAVING_BYTES, SHAPE_MAX_BYTES};
+use zygo_results::shape::{clean::clean, command::Runner, MIN_SAVING_BYTES, SHAPE_MAX_BYTES};
 use zygo_results::view::size_view;
 
 /// The masked result id (O§8.1).
@@ -387,7 +387,7 @@ fn problems(c: &Case, f: Floor, g: &Got) -> Vec<String> {
             floor(50, &mut p);
             let body = g.view.split_once('\n').map_or("", |(_, b)| b);
             let cleaned = zygo_results::shape::clean::clean(&raw_s, reuse(c)).map_or(raw_s.clone(), |(t, _)| t);
-            if zygo_results::shape::dedup::expand(body) != cleaned {
+            if dedup::expand(body) != cleaned {
                 p.push(format!("{at}: the expanded view differs from the cleaned text (O§8.2)"));
             }
         }
@@ -770,7 +770,7 @@ fn clean_case_view_with_cr_fails_the_clean_plus() {
 /// The view `trim_in` builds for `c`'s raw text when the hook runs on it: `shape::run` as `trim.rs` calls it,
 /// then the O§7.8 shaped marker with the id masked; `None` when the size view would run.
 fn runner_view(c: &Case) -> Option<String> {
-    use zygo_results::shape::{command, run, ShapeInput};
+    use zygo_results::shape::{command, ShapeInput};
     let raw = String::from_utf8(raw_text(c)).unwrap();
     let cmd = c.meta["command"].as_str().unwrap();
     let si = ShapeInput {
@@ -778,7 +778,7 @@ fn runner_view(c: &Case) -> Option<String> {
         kind: zygo_results::kind::sniff(&c.stdout),
         threshold: SessionView::default().trim_threshold_bytes,
     };
-    let sh = run(&raw, &si);
+    let sh = shaping::run(&raw, &si);
     let s = zygo_results::Stored {
         id: ZERO_ID.into(),
         tool: "Bash".into(),

@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use zygo_results::shape::command::Runner::{Gotest, Libtest, Pytest};
-use zygo_results::shape::runner::{hidden_by, libtest, view};
-use zygo_results::shape::{Shaper, Step};
+use zygo_shaping::runner::{hidden_by, libtest, view};
+use zygo_shaping::Runner::{Gotest, Libtest, Pytest};
+use zygo_shaping::{Shaper, Step};
 use Step::{BuildProgressHidden as Build, PassedTestsHidden as Passed};
 
 static TESTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[zygo: (\d+) passed and (\d+) ignored test lines hidden\]$").unwrap());

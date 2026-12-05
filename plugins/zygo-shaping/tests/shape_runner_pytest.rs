@@ -2,11 +2,9 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use zygo_results::shape::command::parse;
-use zygo_results::shape::command::Runner::{Gotest, Libtest, Pytest};
-use zygo_results::shape::runner::{hidden_by, libtest, pytest, view};
-use zygo_results::shape::{self, ShapeInput, Shaped, Shaper, Step};
-use zygo_results::Kind;
+use zygo_shaping::runner::{hidden_by, libtest, pytest, view};
+use zygo_shaping::Runner::{Gotest, Libtest, Pytest};
+use zygo_shaping::{Shaper, Step};
 use Step::PassedTestsHidden as Passed;
 
 static COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[zygo: (\d+) passed or skipped progress lines hidden\]$").unwrap());
@@ -429,62 +427,10 @@ fn summary_with_nothing_hidden_or_no_saving_gives_none() {
 }
 
 #[test]
-fn pipeline_uses_the_pytest_view() {
-    for (name, cmd) in [
-        ("passing", "pytest"),
-        ("failing-verbose", "pytest -v"),
-        ("collection-error", "pytest -v --continue-on-collection-errors"),
-        ("failing-verbose", "python3 -m pytest -v"),
-    ] {
-        let (raw, _) = case(name);
-        let out = shape::run(&raw, &ShapeInput { parsed: Some(parse(cmd)), kind: Kind::Text, threshold: 16384 });
-        let want = Shaped { text: pytest(&raw).unwrap().0, steps: vec![Passed], shaper: Some(Shaper::Pytest), size_view: false };
-        assert_eq!(out, want, "{name}: {cmd}");
-    }
-}
-
-#[test]
 fn last_line_without_newline_stays_verbatim() {
     let (raw, _) = case("passing");
     let t = raw.strip_suffix('\n').unwrap();
     assert_eq!(pytest(t).unwrap().0, pytest(&raw).unwrap().0.strip_suffix('\n').unwrap());
-}
-
-/// Review R2 F1 (O-C9): with live output (`-s`, `--capture=no`, `--capture=tee-sys`) a failing test's prints sit
-/// among the progress lines, so the pytest view does not apply; the stored name stays.
-#[test]
-fn live_output_flags_turn_the_pytest_view_off() {
-    let (raw, _) = case("failing-verbose");
-    let printed = raw.replacen("tests/test_calc.py::test_total FAILED", "inner/test_db.py ss\ntests/test_calc.py::test_total FAILED", 1);
-    assert_ne!(printed, raw);
-    for t in [&raw, &printed] {
-        for cmd in [
-            "pytest -v -s",
-            "pytest -sv",
-            "pytest -vs",
-            "pytest -v --capture=no",
-            "pytest -v --capture no",
-            "pytest -v --capture=tee-sys",
-            "python3 -m pytest -v -s",
-            "uv run pytest -s -v",
-            "cd py && pytest -s",
-            "pytest -v; pytest -s",
-            "pytest -v $FLAGS",
-        ] {
-            let p = parse(cmd);
-            assert!(!p.runners.contains(&Pytest), "{cmd}");
-            let out = shape::run(t, &ShapeInput { parsed: Some(p), kind: Kind::Text, threshold: 16384 });
-            assert_eq!(out, Shaped { text: t.to_string(), steps: vec![], shaper: None, size_view: false }, "{cmd}");
-        }
-        for cmd in ["pytest -v", "pytest -v --capture=fd", "pytest -v -rs", "pytest -v -k test_s", "python3 -m pytest -v"] {
-            let p = parse(cmd);
-            assert_eq!(p.runners, vec![Pytest], "{cmd}");
-            let out = shape::run(t, &ShapeInput { parsed: Some(p), kind: Kind::Text, threshold: 16384 });
-            assert_eq!(out.shaper, Some(Shaper::Pytest), "{cmd}");
-        }
-    }
-    assert_eq!(parse("pytest -s").name, "pytest");
-    assert_eq!(parse("python3 -m pytest --capture=no").name, parse("python3 -m pytest").name);
 }
 
 /// Review R2 F4 (O-C9): the `-rP` `PASSES` section holds captured output of passed tests; it is kept whole.

@@ -57,6 +57,10 @@ impl Filter for PluginFilter<'_> {
         &self.name
     }
 
+    fn plugin(&self) -> &str {
+        &self.c.plugin
+    }
+
     fn matches(&mut self, command: &str) -> bool {
         let call = Call::FilterMatches { command: command.to_string() };
         matches!(self.session.borrow_mut().call(&self.c, call), Outcome::Contributed(Reply::Matches(true)))
@@ -198,14 +202,23 @@ fn compose(stdout: &str, stderr: &str) -> String {
 /// session's plugins are opened from `plugins` inside the guard, and only when the output has a command.
 #[cfg_attr(not(feature = "test-hooks"), allow(unused_variables))]
 fn shape_guarded(src: &str, si: &ShapeInput, cmd: Option<&str>, plugins: Option<(&SessionDir, &Paths)>, opts: &TrimOpts) -> (Shaped, Filtered) {
+    // Test seam: the built `zygo-shaping` loads outside the guard, so a missing build stops the test.
+    #[cfg(feature = "test-hooks")]
+    if cmd.is_some() {
+        test_default_set::load();
+    }
     let steps = || {
         #[cfg(feature = "test-hooks")]
         if opts.shape_panic {
             panic!("forced by ZYGO_TEST_SHAPE_PANIC");
         }
         let session = plugins.zip(cmd).and_then(|((dir, paths), _)| crate::plugin_session(dir, paths)).map(RefCell::new);
-        let mut filters = plugin_filters(session.as_ref());
-        let mut dyns: Vec<&mut dyn Filter> = filters.iter_mut().map(|f| f as &mut dyn Filter).collect();
+        let mut filters: Vec<Box<dyn Filter + '_>> = plugin_filters(session.as_ref()).into_iter().map(|f| Box::new(f) as Box<dyn Filter>).collect();
+        #[cfg(feature = "test-hooks")]
+        if cmd.is_some() && !filters.iter().any(|f| shape::filter::place(&**f).is_some()) {
+            filters.extend(test_default_set::filters());
+        }
+        let mut dyns: Vec<&mut dyn Filter> = filters.iter_mut().map(|f| &mut **f as &mut dyn Filter).collect();
         shape::run_with(src, si, cmd.unwrap_or(""), &mut dyns)
     };
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(steps)).unwrap_or_else(|_| (size_only(src, si.threshold), Filtered::default()))
@@ -219,6 +232,114 @@ fn plugin_filters(session: Option<&RefCell<Session>>) -> Vec<PluginFilter<'_>> {
         s.contributions(Point::Filter, &|t| crate::toggle_on(&s, t))
     };
     contributions.into_iter().map(|c| PluginFilter { session, name: esc(&c.name), c }).collect()
+}
+
+/// Test seam (feature `test-hooks`; no other build has it): the filters of `zygo-shaping` (PH-20) from the plugin of
+/// the default set built from `plugins/` (`sh scripts/build-plugins.sh`, into `$ZYGO_PLUGINS_DIR`, else
+/// `target/plugins` of this repository). A trim with a command whose session gives no filter of `zygo-shaping` (no
+/// `plugins.json`, or none with the plugin) shapes with them, so a shaping test holds the bytes of a launch with the
+/// default set (plugin host design PH§6.13). The plugin is loaded once in each process, from its precompiled file
+/// (`target/plugins-cwasm/`, named by a hash of the `.wasm`; a debug build compiles the component in seconds), and
+/// called with no deadline.
+#[cfg(feature = "test-hooks")]
+pub mod test_default_set {
+    use std::hash::{Hash, Hasher};
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    use zygo_plugin_host::cache::Cache;
+    use zygo_plugin_host::{
+        Call, Contributes, Contribution, Epoch, Host, HostOpts, LoadedSet, Manifest, MemoryFaults, MemoryLog, Outcome, PluginSource, Point, Reply,
+    };
+    use zygo_results::shape::{Filter, PLACED, SHAPING_PLUGIN};
+
+    /// The folder of the built plugins: `$ZYGO_PLUGINS_DIR`, else `target/plugins` of this repository.
+    pub fn built_dir() -> PathBuf {
+        match std::env::var_os("ZYGO_PLUGINS_DIR") {
+            Some(d) if !d.is_empty() => PathBuf::from(d),
+            _ => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/plugins"),
+        }
+    }
+
+    /// A filter of the built `zygo-shaping`.
+    struct Built {
+        c: Contribution,
+    }
+
+    impl Filter for Built {
+        fn name(&self) -> &str {
+            &self.c.name
+        }
+
+        fn plugin(&self) -> &str {
+            &self.c.plugin
+        }
+
+        fn matches(&mut self, command: &str) -> bool {
+            let call = Call::FilterMatches { command: command.to_string() };
+            matches!(set().lock().unwrap_or_else(|e| e.into_inner()).call(&self.c, call), Outcome::Contributed(Reply::Matches(true)))
+        }
+
+        fn shape(&mut self, command: &str, output: &str) -> Option<String> {
+            let call = Call::FilterShape { command: command.to_string(), output: output.to_string() };
+            match set().lock().unwrap_or_else(|e| e.into_inner()).call(&self.c, call) {
+                Outcome::Contributed(Reply::Shape(view)) => view,
+                _ => None,
+            }
+        }
+    }
+
+    /// The filters of `zygo-shaping`, in the order of its manifest.
+    pub fn filters() -> Vec<Box<dyn Filter>> {
+        PLACED
+            .iter()
+            .map(|(name, _, _)| {
+                let c = Contribution { plugin: SHAPING_PLUGIN.to_string(), point: Point::Filter, name: name.to_string() };
+                Box::new(Built { c }) as Box<dyn Filter>
+            })
+            .collect()
+    }
+
+    /// Loads the built plugin once in this process.
+    pub fn load() {
+        set();
+    }
+
+    /// The built `zygo-shaping`, loaded once in this process. A plugin that is not built, or that does not load,
+    /// stops the test with a line that names the build command.
+    fn set() -> &'static Mutex<LoadedSet> {
+        static SET: OnceLock<Mutex<LoadedSet>> = OnceLock::new();
+        SET.get_or_init(|| {
+            let folder = built_dir().join(SHAPING_PLUGIN);
+            let read = |rel: &str| {
+                std::fs::read(folder.join(rel)).unwrap_or_else(|e| {
+                    panic!("{}: {e}: the default set is not built; run `sh scripts/build-plugins.sh`", folder.join(rel).display())
+                })
+            };
+            let json: serde_json::Value = serde_json::from_slice(&read(".claude-plugin/plugin.json")).unwrap_or_default();
+            let manifest = Manifest {
+                name: SHAPING_PLUGIN.to_string(),
+                version: json["version"].as_str().unwrap_or_default().to_string(),
+                interface: vec![1],
+                wasm: "plugin.wasm".into(),
+                toggle: Some("results".into()),
+                exec: Vec::new(),
+                git: false,
+                fs: Vec::new(),
+                contributes: Contributes { filters: PLACED.iter().map(|(n, _, _)| n.to_string()).collect(), ..Default::default() },
+            };
+            let wasm = read("zygo/plugin.wasm");
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            wasm.hash(&mut h);
+            let digest = format!("shaping{:016x}{}", h.finish(), wasm.len());
+            let source = PluginSource { marketplace: "built".into(), manifest, wasm, digest };
+            let host = Host::new(HostOpts { log: Arc::new(MemoryLog::default()), epoch: Epoch::Manual }).expect("the plugin engine");
+            let cache = Cache::new(&built_dir().with_file_name("plugins-cwasm"));
+            let set = host.load_set_cached(vec![source], &cache, Box::new(MemoryFaults::default()));
+            assert!(set.lines.is_empty(), "the built zygo-shaping did not load: {:?}", set.lines);
+            Mutex::new(set)
+        })
+    }
 }
 
 /// Step 5 only, on `src` (O§7.3 above `SHAPE_MAX_BYTES`, O§7.10 on a panic).

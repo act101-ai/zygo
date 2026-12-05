@@ -32,6 +32,66 @@ fn moved_segments_are_not_in_the_statusline_descriptor() {
     assert!(line_1.is_empty(), "line 1 segments of statusline: {}", line_1.join(" "));
 }
 
+/// The argument of `PH-no-change.sh` that names the move of the shaping filters of `results` (PH-20).
+const RESULTS_FILTERS: &str = "results-filters";
+
+/// The filters of `zygo-shaping` (plugin host design PH§6.1 row `zygo-shaping`), in the order of its manifest.
+const SHAPING_FILTERS: [&str; 4] = ["cargo-test", "pytest", "go-test", "dedup"];
+
+/// The folder of the core shaping pipeline.
+const SHAPE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../zygo-results/src/shape");
+
+/// PH§6.13, PH-20: with `results-filters` named, no core filter of the four names remains in the shaping pipeline of
+/// `zygo-results`: no dedup or runner module, and no function that gives the view of one of them. `results` stays in
+/// `Module::ALL`: it keeps the store, the `trim` hook and the `trimmed` segment.
+#[test]
+fn moved_filters_are_not_in_the_core_pipeline() {
+    let named = std::env::var("ZYGO_MOVED_MODULES").unwrap_or_default();
+    if !named.split_whitespace().any(|id| id == RESULTS_FILTERS) {
+        return;
+    }
+    let results: Module = "results".parse().expect("results stays in Module::ALL");
+    assert!(results.spec().hooks.iter().any(|h| h.name == "trim"), "results keeps the trim hook");
+    assert!(results.spec().segments.iter().any(|s| s.name == "trimmed"), "results keeps the trimmed segment");
+    let mut found = Vec::new();
+    for e in std::fs::read_dir(SHAPE_DIR).unwrap_or_else(|e| panic!("{SHAPE_DIR}: {e}")) {
+        let p = e.unwrap().path();
+        let file = p.file_name().unwrap().to_string_lossy().into_owned();
+        if file == "dedup.rs" || file == "runner.rs" || file == "dedup" || file == "runner" {
+            found.push(format!("{file}: a module of a moved filter"));
+        }
+        if p.extension().is_some_and(|x| x == "rs") {
+            let text = std::fs::read_to_string(&p).unwrap();
+            for f in ["dedup", "libtest", "pytest", "gotest", "view"] {
+                for at in [format!("fn {f}("), format!("fn {f}_kept(")] {
+                    if text.contains(&at) {
+                        found.push(format!("{file}: {at}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "core filters in {SHAPE_DIR}:\n{}", found.join("\n"));
+}
+
+/// PH§6.1 row `zygo-shaping`, D21: the manifest of `zygo-shaping` (`plugins/zygo-shaping/zygo/plugin.toml`) lists the
+/// four filters and is gated by the `[features]` key `results`, the key of the module the filters moved out of.
+#[test]
+fn the_shaping_manifest_declares_the_filters_with_the_results_toggle() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/zygo-shaping/zygo/plugin.toml");
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let m: toml::Table = text.parse().unwrap_or_else(|e| panic!("{path}: {e}"));
+    assert_eq!(m["name"].as_str(), Some("zygo-shaping"));
+    assert_eq!(m["toggle"].as_str(), Some("results"));
+    let results: Module = "results".parse().expect("results stays in Module::ALL");
+    assert!(matches!(results.spec().toggle, Toggle::Key(k) if k.key == "results"), "the toggle is the key of results");
+    assert!(m.get("exec").is_none() && m.get("git").is_none() && m.get("fs").is_none(), "zygo-shaping needs no right");
+    let listed: Vec<&str> = m["contributes"]["filters"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert_eq!(listed, SHAPING_FILTERS);
+    let contributes = m["contributes"].as_table().unwrap();
+    assert_eq!(contributes.keys().collect::<Vec<_>>(), ["filters"], "zygo-shaping contributes only filters");
+}
+
 #[test]
 fn plugin_toggles_keep_their_keys() {
     assert_eq!(PLUGIN_TOGGLES.map(|k| k.key), ["compact_tool"]);

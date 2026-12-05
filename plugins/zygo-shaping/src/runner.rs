@@ -1,12 +1,12 @@
-//! Step 3 of the pipeline, the runner views (O§7.6).
+//! The runner views (O§7.6): the filters `cargo-test`, `pytest` and `go-test`, at the place of step 3 of the core
+//! shaping pipeline. Some items are public only for the tests of this crate (`lib.rs`).
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::command::Runner;
-use super::{Shaper, Step};
+use super::{Runner, Shaper, Step};
 
 /// The libtest "Summary that confirms": a line `^test result: (ok|FAILED)\. \d+ passed; \d+ failed;` (O§7.6).
 /// `(?m)` lets it test a whole text and one line.
@@ -14,7 +14,7 @@ static SUMMARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^test result
 
 /// The libtest hidden test forms `^test \S+ \.\.\. (ok|ignored)$` and `^test \S+ \.\.\. ignored, .*$` (O§7.6).
 /// Group 1 is `ok` for a passed test, else the test was ignored.
-static TEST_HIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^test \S+ \.\.\. (ok|ignored|ignored, .*)$").unwrap());
+pub static TEST_HIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^test \S+ \.\.\. (ok|ignored|ignored, .*)$").unwrap());
 
 /// The libtest line of a failed test: part of its failure section (O§7.6).
 static TEST_FAILED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^test \S+ \.\.\. FAILED$").unwrap());
@@ -29,7 +29,7 @@ static PROGRESS: LazyLock<Regex> =
 static BINARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]+(Running|Doc-tests) ").unwrap());
 
 /// The dedup counted form `<line> [repeated <n> times]` (O§7.5).
-static COUNTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" \[repeated [0-9]+ times\]$").unwrap());
+pub static COUNTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" \[repeated [0-9]+ times\]$").unwrap());
 
 /// The pytest "Summary that confirms" `^=+ .*\b(passed|failed|error|errors|skipped)\b.* in [\d.]+s.* =+$` (O§7.6),
 /// tested on the last line of the text.
@@ -48,20 +48,20 @@ static PY_FAILURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^=+ (FAILURES
 
 /// The go test "Summary that confirms" `^(ok|FAIL|\?)\s+\S` (O§7.6), with `\s` as ASCII space or tab.
 /// `(?m)` lets it test a whole text and one line.
-static GO_SUMMARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(ok|FAIL|\?)[ \t]+\S").unwrap());
+pub static GO_SUMMARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^(ok|FAIL|\?)[ \t]+\S").unwrap());
 
 /// The go test hidden form `^\?\s+\S+\s+\[no test files\]$` (O§7.6).
 static GO_NO_TESTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\?[ \t]+\S+[ \t]+\[no test files\]$").unwrap());
 
 /// A go test `=== RUN|PAUSE|CONT|NAME <name>` line (O§7.6 go test rule 1); group 2 is the test name.
-static GO_MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^=== (RUN|PAUSE|CONT|NAME)[ \t]+(\S+)$").unwrap());
+pub static GO_MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^=== (RUN|PAUSE|CONT|NAME)[ \t]+(\S+)$").unwrap());
 
 /// A go test result line `--- PASS|FAIL|SKIP: <name> (<time>)` at any indent (O§7.6 go test rule 2); group 1 is
 /// the result, group 2 the test name.
-static GO_RESULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]*--- (PASS|FAIL|SKIP): (\S+) \(.*\)$").unwrap());
+pub static GO_RESULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]*--- (PASS|FAIL|SKIP): (\S+) \(.*\)$").unwrap());
 
 /// A go test package line (O§7.6 go test rule 4): `ok`, `FAIL`, `PASS`, `panic:` and `exit status` lines.
-static GO_PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^((ok|FAIL|PASS)([ \t].*)?|panic:.*|exit status .*)$").unwrap());
+pub static GO_PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^((ok|FAIL|PASS)([ \t].*)?|panic:.*|exit status .*)$").unwrap());
 
 /// `TEST_FAILED` on a whole text: whether one of its lines is a libtest failed test line.
 static TEST_FAILED_ANY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^test \S+ \.\.\. FAILED$").unwrap());
@@ -224,7 +224,7 @@ fn has_summary(r: Runner, text: &str) -> bool {
 /// `failures:` line, and the `failures:` name list (a `failures:` line and the `    <name>` lines after it).
 /// Pytest: from the first failure header to the end. Go test: a line of a failing test or of a test with no
 /// result line.
-fn section(r: Runner, text: &str) -> Vec<bool> {
+pub fn section(r: Runner, text: &str) -> Vec<bool> {
     (row(r).section)(text)
 }
 
@@ -239,14 +239,24 @@ pub fn view(text: &str, runners: &[Runner]) -> Option<(String, Vec<Step>, Shaper
     (row.view)(text, &keep).map(|(v, s)| (v, s, row.shaper))
 }
 
+/// The reply of the runner filter of `r` (`filters::shape`): `None` when `text` has no summary that confirms `r`;
+/// else the view of `r` ([`view`] with `r` alone), or `text` unchanged when `r` gives no view. The core tries the
+/// runners of a command in order and stops at the first one that confirms (O§7.6).
+pub fn decide(r: Runner, text: &str) -> Option<String> {
+    if !has_summary(r, text) {
+        return None;
+    }
+    Some(view(text, &[r]).map_or_else(|| text.to_string(), |(v, _, _)| v))
+}
+
 /// Whether `text` can have a line in a failure section of `r`: false only when `section(r, text)` is all false.
-fn may_have_section(r: Runner, text: &str) -> bool {
+pub fn may_have_section(r: Runner, text: &str) -> bool {
     (row(r).may_have_section)(text)
 }
 
 /// One flag per `split_inclusive('\n')` line: the union of the failure sections of the runners other than `r`;
 /// empty when `may_have_section` is false for each of them.
-fn other_sections(r: Runner, text: &str) -> Vec<bool> {
+pub fn other_sections(r: Runner, text: &str) -> Vec<bool> {
     let mut keep = Vec::new();
     for o in RUNNERS.iter().map(|row| row.id).filter(|&o| o != r && may_have_section(o, text)) {
         if keep.is_empty() {
@@ -260,22 +270,22 @@ fn other_sections(r: Runner, text: &str) -> Vec<bool> {
 }
 
 /// For a line that matches `TEST_HIDDEN`: whether group 1 is `ok`.
-fn libtest_ok(bare: &str) -> bool {
+pub fn libtest_ok(bare: &str) -> bool {
     bare.strip_prefix("test ").and_then(|r| r.strip_suffix(" ... ok")).is_some_and(|n| !n.is_empty() && !n.contains(char::is_whitespace))
 }
 
 /// `GO_SUMMARY.is_match(bare)`, with the first-byte pre-check.
-fn go_summary_line(bare: &str) -> bool {
+pub fn go_summary_line(bare: &str) -> bool {
     matches!(bare.as_bytes().first(), Some(b'o' | b'F' | b'?')) && GO_SUMMARY.is_match(bare)
 }
 
 /// `GO_PACKAGE.is_match(bare)`, with the first-byte pre-check.
-fn go_package_line(bare: &str) -> bool {
+pub fn go_package_line(bare: &str) -> bool {
     matches!(bare.as_bytes().first(), Some(b'o' | b'F' | b'P' | b'p' | b'e')) && GO_PACKAGE.is_match(bare)
 }
 
 /// `GO_MARK` group 2, or `None` when `GO_MARK` does not match.
-fn go_mark(bare: &str) -> Option<&str> {
+pub fn go_mark(bare: &str) -> Option<&str> {
     if !bare.starts_with("=== ") || !GO_MARK.is_match(bare) {
         return None;
     }
@@ -285,7 +295,7 @@ fn go_mark(bare: &str) -> Option<&str> {
 }
 
 /// `GO_RESULT` groups 1 and 2, or `None` when `GO_RESULT` does not match.
-fn go_result(bare: &str) -> Option<(&str, &str)> {
+pub fn go_result(bare: &str) -> Option<(&str, &str)> {
     let rest = bare.trim_start_matches([' ', '\t']);
     if !rest.starts_with("--- ") || !GO_RESULT.is_match(bare) {
         return None;
@@ -432,7 +442,7 @@ fn pytest_kept(text: &str, keep: &[bool]) -> Option<(String, Vec<Step>)> {
 
 /// The place of one line of a go test text in its runner view (O§7.6 go test rules 1-4).
 #[derive(Clone, Copy, PartialEq)]
-enum GoLine {
+pub enum GoLine {
     /// A line of a test whose results are all `PASS` or `SKIP`: hidden.
     Passed,
     /// A line of a test with a `FAIL` result or with no result line (rule 3): kept.
@@ -442,7 +452,7 @@ enum GoLine {
 }
 
 /// The test key: the package block (counted by its `ok`/`FAIL` summary lines and `[stderr]`) and the test name.
-type GoKey<'a> = (usize, &'a str);
+pub type GoKey<'a> = (usize, &'a str);
 
 /// One `GoLine` for each `split_inclusive('\n')` line of `text` (O§7.6 go test rules 1-4). A line belongs to
 /// the test that names it (`=== ` or result line), else to the test whose open result block holds it
@@ -451,7 +461,7 @@ type GoKey<'a> = (usize, &'a str);
 /// line or that of a test that contains it, at a package line (rule 4) and at a `=== `/`--- ` line that is not
 /// parsed, so a panic stack, a race report or text after `PASS` belongs to no test and stays. A line that ends
 /// in `\r` or in the dedup counted form is never `Passed`.
-fn go_lines(text: &str) -> Vec<GoLine> {
+pub fn go_lines(text: &str) -> Vec<GoLine> {
     let mut pkg = 0usize;
     let mut cur: Option<GoKey> = None;
     let mut open: Vec<(GoKey, usize)> = Vec::new();
@@ -572,277 +582,4 @@ fn gotest_kept(text: &str, keep: &[bool]) -> Option<(String, Vec<Step>)> {
         return None;
     }
     Some((out, vec![Step::PassedTestsHidden]))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Edge lines of changes A, B and D (OS-47 triage): Unicode white space in names, `\r` endings, the dedup
-    /// counted form, near-miss prefixes, indented results, and package lines.
-    const LINES: &[&str] = &[
-        "test a ... ok",
-        "test a ... ignored",
-        "test a ... ignored, x ... ok",
-        "test a ... ignored, ",
-        "test a ... ok ",
-        "test  ... ok",
-        "test ... ok",
-        "test a b ... ok",
-        "test b\u{2003}c ... ok",
-        "test d\u{a0}e ... ok",
-        "test e\u{85}f ... ok",
-        "test g\u{180e}h ... ok",
-        "test i\u{200b}j ... ok",
-        "test f ... ok\r",
-        "test g ... ok [repeated 3 times]",
-        "test i ... okay",
-        "test ok ... ok",
-        "test a ... FAILED",
-        "   Compiling zygo v0.1.0",
-        "test result: ok. 1 passed; 0 failed;",
-        "=== RUN\tTestX",
-        "=== RUN   TestX",
-        "=== RUNNER TestY",
-        "=== RUN",
-        "=== RUN ",
-        "=== RUN   a b",
-        "=== RUN   a\u{2003}b",
-        "=== PAUSE TestX",
-        "=== CONT  TestX",
-        "=== NAME  TestX",
-        "=== RUN   TestZ\r",
-        " === RUN   TestX",
-        "--- PASS: TestX (0.00s)",
-        "--- PASSX: TestX (0.00s)",
-        "    --- PASS: TestX/sub (0.00s)",
-        "\t--- FAIL: TestX (1.2s)",
-        "--- SKIP: TestX (0.00s)",
-        "--- PASS: TestX\u{2003}(0.00s)",
-        "--- PASS: TestX  (0.00s)",
-        "--- PASS: TestX (0.00s) tail",
-        "--- FAIL: TestX (0.00s)\r",
-        "--- PASS:  TestX (0.00s)",
-        "--- PASS: \u{e9}t\u{e9} (0.00s)",
-        "[stderr]",
-        "ok",
-        "okay",
-        "ok  \texample.com/x\t0.1s",
-        "ok example.com/x",
-        "FAIL",
-        "FAIL\texample.com/x\t0.1s",
-        "FAILED",
-        "PASS",
-        "PASSED",
-        "panic: boom",
-        "exit status 1",
-        "exit status",
-        "?   \texample.com/none\t[no test files]",
-        "? ",
-        "",
-        "=== FAILURES ===",
-        "==== short test summary info ====",
-        "= PASSES =",
-        "failures:",
-        "    boom",
-        "---- boom stdout ----",
-    ];
-
-    /// The go test fixture texts (O§7.2 raw text; their `stderr` files are empty, so the raw text is `stdout`).
-    const GO_FIXTURES: &[&str] = &[
-        include_str!("../../../../fixtures/shaping/gotest/failing-parallel/stdout"),
-        include_str!("../../../../fixtures/shaping/gotest/panic/stdout"),
-        include_str!("../../../../fixtures/shaping/gotest/passing-verbose/stdout"),
-    ];
-
-    /// The edge texts of the section guard test: each line of `LINES` alone, with `\n`, between two lines, and
-    /// all of them joined by `\n` and by `\r\n`.
-    fn edge_texts() -> Vec<String> {
-        let mut texts: Vec<String> = LINES.iter().flat_map(|l| [l.to_string(), format!("{l}\n"), format!("x\n{l}\ny\n")]).collect();
-        texts.push(LINES.join("\n"));
-        texts.push(LINES.join("\r\n"));
-        texts
-    }
-
-    /// `section` as it is at 442defa3: go test reads `go_lines_reference`, not the fast `go_lines`.
-    fn section_reference(r: Runner, text: &str) -> Vec<bool> {
-        match r {
-            Runner::Gotest => go_lines_reference(text).into_iter().map(|g| g == GoLine::Kept).collect(),
-            _ => section(r, text),
-        }
-    }
-
-    /// `go_lines` verbatim as it is at commit 442defa3 (before the OS-47 fast path), with the regex `captures`
-    /// calls: the reference that the fast `go_lines` must equal.
-    fn go_lines_reference(text: &str) -> Vec<GoLine> {
-        let mut pkg = 0usize;
-        let mut cur: Option<GoKey> = None;
-        let mut open: Vec<(GoKey, usize)> = Vec::new();
-        let mut owner: Vec<Option<GoKey>> = Vec::new();
-        let mut passed: HashMap<GoKey, bool> = HashMap::new();
-        for line in text.split_inclusive('\n') {
-            let bare = line.strip_suffix('\n').unwrap_or(line);
-            let rest = bare.trim_start_matches([' ', '\t']);
-            let depth = bare.len() - rest.len();
-            let cr = bare.ends_with('\r');
-            while open.last().is_some_and(|&(_, d)| d >= depth) {
-                open.pop();
-            }
-            let summary = GO_SUMMARY.is_match(bare);
-            let o = if bare == "[stderr]" || (summary && !bare.starts_with('?')) {
-                pkg += 1;
-                cur = None;
-                open.clear();
-                None
-            } else if summary && cur.is_none() {
-                None
-            } else if GO_PACKAGE.is_match(bare) {
-                cur = None;
-                open.clear();
-                None
-            } else if let Some(c) = GO_MARK.captures(bare).filter(|_| !cr) {
-                cur = Some((pkg, c.get(2).expect("group 2").as_str()));
-                cur
-            } else if let Some(c) = GO_RESULT.captures(bare).filter(|_| !cr) {
-                let key = (pkg, c.get(2).expect("group 2").as_str());
-                let ok = &c[1] != "FAIL";
-                passed.entry(key).and_modify(|p| *p &= ok).or_insert(ok);
-                open.push((key, depth));
-                let within = |n: &str| n == key.1 || n.strip_prefix(key.1).is_some_and(|r| r.starts_with('/'));
-                if cur.is_some_and(|(p, n)| p == key.0 && within(n)) {
-                    cur = None;
-                }
-                Some(key)
-            } else if rest.starts_with("=== ") || rest.starts_with("--- ") {
-                cur = None;
-                None
-            } else {
-                open.last().map(|&(k, _)| k).or(cur)
-            };
-            owner.push(o);
-        }
-        text.split_inclusive('\n')
-            .zip(owner)
-            .map(|(line, o)| {
-                let bare = line.strip_suffix('\n').unwrap_or(line);
-                match o {
-                    None => GoLine::Free,
-                    Some(k) if passed.get(&k) == Some(&true) && !bare.ends_with('\r') && !COUNTED.is_match(bare) => GoLine::Passed,
-                    Some(_) => GoLine::Kept,
-                }
-            })
-            .collect()
-    }
-
-    #[test]
-    fn runner_fast_path_libtest_test_line_and_ok_match_test_hidden() {
-        for line in LINES {
-            if hidden_by(Runner::Libtest, line) {
-                assert_eq!(line.starts_with("test "), TEST_HIDDEN.is_match(line), "{line:?}");
-            }
-            if let Some(c) = TEST_HIDDEN.captures(line) {
-                assert_eq!(libtest_ok(line), &c[1] == "ok", "{line:?}");
-            }
-        }
-        assert!(libtest_ok("test a ... ok") && !libtest_ok("test a ... ignored, x ... ok"));
-    }
-
-    #[test]
-    fn runner_fast_path_go_guards_give_the_regex_answers() {
-        for line in LINES {
-            assert_eq!(go_summary_line(line), GO_SUMMARY.is_match(line), "{line:?}");
-            assert_eq!(go_package_line(line), GO_PACKAGE.is_match(line), "{line:?}");
-            assert_eq!(go_mark(line), GO_MARK.captures(line).map(|c| c.get(2).expect("group 2").as_str()), "{line:?}");
-            let want = GO_RESULT.captures(line).map(|c| (c.get(1).expect("1").as_str(), c.get(2).expect("2").as_str()));
-            assert_eq!(go_result(line), want, "{line:?}");
-        }
-        assert_eq!(go_mark("=== RUN\tTestX"), Some("TestX"));
-        assert_eq!(go_result("    --- PASS: TestX/sub (0.00s)"), Some(("PASS", "TestX/sub")));
-    }
-
-    #[test]
-    fn runner_fast_path_section_guard_keeps_every_section() {
-        let all = [Runner::Libtest, Runner::Pytest, Runner::Gotest];
-        for t in &edge_texts() {
-            for o in all {
-                if section_reference(o, t).contains(&true) {
-                    assert!(may_have_section(o, t), "{o:?} {t:?}");
-                }
-            }
-            for r in all {
-                // the mask of `view` at 442defa3: both other runners, unguarded
-                let mut old = vec![false; t.split_inclusive('\n').count()];
-                for o in all.into_iter().filter(|&o| o != r) {
-                    for (k, s) in old.iter_mut().zip(section_reference(o, t)) {
-                        *k |= s;
-                    }
-                }
-                let new = other_sections(r, t);
-                assert!(new == old || (new.is_empty() && !old.contains(&true)), "{r:?} {t:?}");
-            }
-        }
-        for o in all {
-            assert!(!may_have_section(o, "test a ... ok\n"), "{o:?}");
-        }
-    }
-
-    #[test]
-    fn registry_each_runner_has_one_row() {
-        // No wildcard arm: a new `Runner` does not compile until it has an arm here, and then the length check
-        // fails until `RUNNERS` has its row.
-        let at = |r: Runner| match r {
-            Runner::Libtest => 0,
-            Runner::Pytest => 1,
-            Runner::Gotest => 2,
-        };
-        assert_eq!(RUNNERS.len(), 3);
-        for (i, row) in RUNNERS.iter().enumerate() {
-            assert_eq!(at(row.id), i, "{:?}", row.id);
-        }
-    }
-
-    #[test]
-    fn registry_runner_rows_give_the_shaper_of_today() {
-        let want = |r: Runner| match r {
-            Runner::Libtest => Shaper::Libtest,
-            Runner::Pytest => Shaper::Pytest,
-            Runner::Gotest => Shaper::Gotest,
-        };
-        for row in RUNNERS {
-            assert_eq!(row.shaper, want(row.id), "{:?}", row.id);
-        }
-    }
-
-    #[test]
-    fn registry_runner_functions_have_no_match_on_a_variant() {
-        // FM§6.11.2, item 27: the five runner functions and `other_sections` read `RUNNERS`, not a `match` on a
-        // variant.
-        let src = include_str!("runner.rs");
-        let code = &src[..src.find("#[cfg(test)]").expect("a test module")];
-        let word = Regex::new(r"\bmatch(es!)?\b").expect("regex");
-        for head in ["pub fn hidden_by(", "fn has_summary(", "fn section(", "pub fn view(", "fn may_have_section(", "fn other_sections(", "fn row("] {
-            let at = code.find(&format!("\n{head}")).unwrap_or_else(|| panic!("{head}"));
-            let body = &code[at + 1..];
-            let body = &body[..body.find("\n}\n").unwrap_or_else(|| panic!("the end of {head}"))];
-            assert!(!body.contains("Runner::") && !word.is_match(body), "{body}");
-            if head == "fn other_sections(" {
-                assert!(body.contains("RUNNERS"), "{body}");
-            }
-        }
-    }
-
-    #[test]
-    fn registry_all_runners_are_the_ids_of_runners() {
-        assert_eq!(super::super::command::ALL_RUNNERS, RUNNERS.iter().map(|r| r.id).collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn runner_fast_path_go_lines_equal_the_reference() {
-        let mut texts = edge_texts();
-        texts.extend(GO_FIXTURES.iter().map(|f| f.to_string()));
-        texts.push(GO_FIXTURES.concat());
-        for t in &texts {
-            assert!(go_lines(t) == go_lines_reference(t), "{t:?}");
-        }
-    }
 }
