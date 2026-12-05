@@ -84,3 +84,4 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 |------|-------|
 | 2026-12-04 | Graph created from the plugin host design (PH§6.14 items 1 to 4); PH-26 and PH-27 wait in backlog.md. P6-1, P6-3, P6-4 and P6-6 are not planned (D17). Rows D26 to D32 proposed. |
 | 2026-12-05 | completion review: 99944d82; fix pass closed R1-R7, R10 and 9 high backlog lines; scoped floor passed (fmt, pin --check, premises, conformance, store_verify); full workspace floor not run (operator rule) |
+| 2026-12-05 | fix pass 2 (a9db0956, a37a8e58) and pin v2.9.11 (d383b394); scoped floor passed again (fmt, pin --check, premises, conformance, store_verify, rights); full floor not run (operator rule) |
