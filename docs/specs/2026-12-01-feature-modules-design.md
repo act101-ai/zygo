@@ -75,6 +75,35 @@ The first six keep the order of HC§6.2. The four new modules have `Toggle::Alwa
 | `workspace` | | `workspace` | `down`, `ls`, `workspace` | | | `tmux`, `workspace-files`, `mail-twin` | `limits-members`, `mail`, `loadouts` | |
 | `lead_edit` | | `role-guard` | `lead-edit` (P5-41) | | `lead` | | `limits-lead-edit` | |
 
+**Change 2026-12-05 (plugin host design PH§12, PH§6.1, PH§6.13, D2, D5; node PH-27).** The table above is the history text. The module table is now the plugin table of PH§6.1, as built. `Module::ALL` holds three core modules, in this order: `base`, `results`, `statusline` (`crates/zygo-core/src/module/mod.rs:202`).
+
+| Core module | Tools | Hooks | Verbs | Sentences | Guards | Doctor checks | Config checks | Segments |
+|---|---|---|---|---|---|---|---|---|
+| `base` | | `token`, `session-start`, `prompt`, `pre-compact`, `guard` | `help`, `status`, `usage`, `compact`, `redaction`, `guards`, `units`, `work`, `plugins`, `marketplace`, `profile`, `compact-tool`, `decision`, `mail` | `redact`, `attribution`, `nav` | `redaction`, `attribution`, `navigation` | `agents`, `act-lite`, `secret-store`, `providers`, `server`, `plugins`, `repo-policy` | `catalog`, `server-token`, `roles`, `schema-rules`, `provider-flags`, `redaction`, `update-clients`, `output-style` | |
+| `results` | `result_view`, `result_search`, `result_tree` | `trim` | `results` | `store` | `output` | | | `trimmed` |
+| `statusline` | | `statusline` | `statusline` | | | `icons`, `preview` | `statusline` | the frame: it places, colors and drops the segments of the plugins |
+
+The default set, in the order of PH§6.1 (each manifest is `plugins/<name>/zygo/plugin.toml`; the built-in data lists each one in `default_on`, §15.9):
+
+| Plugin | Toggle (§15.4) | Contributions | Rights | Replaces module |
+|---|---|---|---|---|
+| `zygo-shaping` | `results` | filters `cargo-test`, `pytest`, `go-test`, `dedup` | none | the filters of `results` |
+| `zygo-hud` | none | the 19 line 1 segments `phase`, `work`, `worktree`, `model`, `profile`, `ctx`, `bar`, `threshold`, `tokens`, `spend`, `cache`, `runtime`, `stale`, `marker`, `update`, `git`, `effort`, `mode`, `percent` (D31) | none | the line 1 segments of `statusline` |
+| `zygo-work` | `work_units`; the plan and lead-edit contributions are `ungated` (D56) | tools `work_begin`, `plan_status`; hooks `work`, `role-guard`; guards `scope`, `trailers`, `claims`, `repeat`, `dispositions`, `lead`; verbs `plan`, `lead-edit`; config check `limits-lead-edit`; sentence `trailer`; metrics `units`, `guard_events`; the nine line 2 segments `plan.*` | git, probe, `work_units` (D32, D54); config `limits`; `[limits]` for its two hooks | `work_units`, `plan`, `lead_edit` |
+| `zygo-compact` | `compact_tool` | tool `compact` | none | `compact_tool` |
+| `zygo-workspace` | none; its tool `workspace_down` checks `workspace_tool` | tool `workspace_down`; hook `workspace`; verbs `up`, `down`, `ls`, `workspace`; doctor check `mail-twin`; config checks `limits-members`, `mail`, `loadouts` (D52) | exec with the full environment `tmux`, `zygo`, `systemd-run`; zygo verbs `down`, `ws`, `mail`; git; probe; fs `workspace`, `repo:read`; nine environment names; config `profile`, `server`, `limits`, `mail`, `workspace`, `loadout`; `[limits]` | `workspace`, `workspace_tool` |
+| `zygo-mail` | `mail` | tools `mail_send`, `mail_read`, `mail_list`; verb `mail` (with `watch` and `sync`); segments `name`, `mail` | exec with the full environment `zygo`, `tmux`; zygo verb `mail`; git; probe; fs `workspace`; environment names `ZYGO_WORKSPACE`, `ZYGO_PANE`, `ZYGO_SESSION`, `TMUX`; config `mail`; `[limits]` for its tools | `mail`, and the crate `zygo-mail-sync` (removed) |
+
+These parts of the moved modules stay in the core:
+
+- The verbs `compact-tool` and `units` stay verbs of `base`: each writes a `[features]` key, which is core state (D37, D57).
+- The tool `work_verdict` stays a core tool (`crates/zygo-mcp/src/tools/work.rs`, D55).
+- The verb `mail` stays declared in `base`: the core keeps its command line, the workspace lookup and the poll of `watch`; the plugin gives the mail and the mail sync (`crates/zygo/src/cmd/mail.rs`).
+- `zygo workspace approve`, the doctor checks `tmux` and `workspace-files`, and the front parts of the `workspace` hook and of `zygo up` stay core (D51).
+- `zygo lead-edit` outside a session is refused by the core before any plugin loads (D58).
+
+The core keeps the declarations of the moved contributions, so the gates, the order lists and the no-change set still apply: `PLUGIN_DECLS` (the declarations of `work_units`, `plan`, `zygo-workspace` and `lead_edit`), `PLUGIN_SEGMENTS`, `PLUGIN_TOGGLES` and `PLUGIN_TOOLS` (`crates/zygo-core/src/module/mod.rs`). A `tool_calls` row of a moved tool keeps the id of the former module (HC§6.9). The on-request plugins of PH§6.1 (`zygo-loop`, `zygo-continue`, `zygo-quota`, `zygo-cargo-build`) are not built yet (D17).
+
 Notes:
 
 - The metrics are those of HC§6.9: two of `results`, two of `work_units`.
@@ -766,3 +795,4 @@ Each item is a test or a command. All items: `cargo fmt --all --check` passes; `
 - 2026-12-01, after the one audit (11 findings, each confirmed against the code): the two closures of `build_with` keep the toggle rule alone, and the four tool functions keep their checks (FM-D18); `VERB_SPECS` and `VERBS` stay, tied by position, with the side lists in `VerbSpec` (FM-D9); the slash capability is A-23; the two `view.mail` reads stay; the type of `now`; `mcp_tool` is added by P5-16 or the boundary check; `with_overrides` does not change; acceptance items 4, 5, 8, 11, 16 to 18 and 33; the visibility of the module `tmux`; the roadmap text of P5-28.
 - 2026-12-01 (lead): FM§6.8 gets the field `text_for` of `Sentence`, because of NP§6.3 (`docs/specs/2026-12-01-navigation-plugin-choice-design.md`): the sentence `nav` names the navigation plugin of the session. `text` stays a constant with the act-lite wording, and the report of HC§6.9 reads `text`. The work graph puts the navigation row (NP-1) before the sentence row (FM-14).
 - 2026-12-02 (FM-32, phase 5 D58 f, D96): FM§6.6 states the OpenCode reason for `prompt` as FM-10 built it (`NOT_CALLED`, `crates/zygo-launch/src/client/opencode/mod.rs:45`), and its line references name the code of the branch. FM§12 does not change.
+- 2026-12-05 (PH-27; plugin host design PH§12 row FM§6.1): the module table of FM§6.1 becomes the plugin table of PH§6.1, as built: the three core modules of `Module::ALL`, the six default-set plugins with their toggles, contributions and rights, and the parts of the moved modules that stay in the core (D37, D51, D55, D57, D58). The table of P5-28 stays as history text.
