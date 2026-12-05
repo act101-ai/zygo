@@ -152,23 +152,10 @@ pub(crate) fn cwd_error(e: &std::io::Error) -> String {
     format!("cannot read the current folder: {}", zygo_core::esc(&e.to_string()))
 }
 
-/// The D10 text of a failed `std::env::current_exe()`, without the `zygo: ` prefix.
-pub(crate) fn exe_error(e: &std::io::Error) -> String {
-    format!("cannot find the zygo binary: {}", zygo_core::esc(&e.to_string()))
-}
-
 /// `std::env::current_dir()` for a CLI arm (D10): on error, prints `zygo: <cwd_error>` and gives exit 1.
 pub(crate) fn cwd_or_exit() -> Result<PathBuf, i32> {
     std::env::current_dir().map_err(|e| {
         print_err(&format!("zygo: {}\n", cwd_error(&e)));
-        1
-    })
-}
-
-/// `std::env::current_exe()` for a CLI arm (D10): on error, prints `zygo: <exe_error>` and gives exit 1.
-pub(crate) fn exe_or_exit() -> Result<PathBuf, i32> {
-    std::env::current_exe().map_err(|e| {
-        print_err(&format!("zygo: {}\n", exe_error(&e)));
         1
     })
 }
@@ -192,6 +179,17 @@ pub(crate) struct PluginVerbOut {
 /// those of the user config. A CLI call runs in CLI mode, with zygo's stdin, stdout and stderr (D42); a slash call gets
 /// the time left of the hook bound (D43). `Err`: the line when the plugin is not loaded or faults.
 pub(crate) fn workspace_verb(ctx: &VerbCtx, name: &str, args: &[String]) -> Result<PluginVerbOut, String> {
+    workspace_verb_with(ctx, name, args, zygo_plugin_host::session::SessionOpts::default())
+}
+
+/// [`workspace_verb`] with the session options `base` (the CLI mode is set from `ctx`): `zygo up` gives the team read
+/// of `core-config.team-max-members` there (PH-23).
+pub(crate) fn workspace_verb_with(
+    ctx: &VerbCtx,
+    name: &str,
+    args: &[String],
+    base: zygo_plugin_host::session::SessionOpts,
+) -> Result<PluginVerbOut, String> {
     use zygo_plugin_host::{Call, Form, Outcome, Point, Reply};
     let mut full = vec![if ctx.slash { "slash" } else { "cli" }.to_string(), if ctx.save { "save" } else { "-" }.to_string()];
     full.extend(args.iter().cloned());
@@ -200,7 +198,7 @@ pub(crate) fn workspace_verb(ctx: &VerbCtx, name: &str, args: &[String]) -> Resu
     } else {
         Form::Cli
     };
-    let opts = zygo_plugin_host::session::SessionOpts { cli: !ctx.slash, ..Default::default() };
+    let opts = zygo_plugin_host::session::SessionOpts { cli: !ctx.slash, ..base };
     let mut tries = vec![ctx.session_dir.as_ref()];
     if ctx.session_dir.is_some() {
         tries.push(None);

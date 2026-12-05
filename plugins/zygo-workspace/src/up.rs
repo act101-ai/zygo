@@ -2102,7 +2102,8 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     Ok(if attach { attach_step(&mux, &name, &socket, opts.tmux_env.as_deref(), quiet, out, err) } else { 0 })
 }
 
-fn run(opts: &UpOpts, git: &OsStr, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+/// `zygo up` for one workspace on `out` and `err`, with the git program `git`.
+pub fn run(opts: &UpOpts, git: &OsStr, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     match preflight_with(&opts.paths, &opts.tmux, opts.name.as_deref(), &opts.cwd, git) {
         Err(e) => {
             say(err, &e.message);
@@ -2137,7 +2138,8 @@ enum Found {
     Skip(String),
 }
 
-fn run_all(opts: &UpOpts, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+/// `zygo up --all` on `out` and `err`.
+pub fn run_all(opts: &UpOpts, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     // D4: refusals before any session check.
     if opts.name.is_some() || opts.loadout.is_some() || opts.reset {
         say(err, ALL_FLAGS);

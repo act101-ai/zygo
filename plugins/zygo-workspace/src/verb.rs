@@ -392,3 +392,162 @@ pub fn down_reply(out: &str, err: &str) -> String {
     all.push_str(err);
     all.trim_end().lines().map(|l| l.strip_prefix("zygo: ").unwrap_or(l)).collect::<Vec<_>>().join("\n")
 }
+
+/// The arguments of `zygo up` as the core gives them: `--loadout <l>`, `--reset`, `--no-attach`, `--all`, `-- <name>`,
+/// each at most once, in that order (`crates/zygo/src/cmd/up.rs` `UpArgs::tokens`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UpArgs {
+    pub name: Option<String>,
+    pub loadout: Option<String>,
+    pub reset: bool,
+    pub no_attach: bool,
+    pub all: bool,
+}
+
+impl UpArgs {
+    /// The tokens of `self`, as the core passes them.
+    pub fn tokens(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        if let Some(l) = &self.loadout {
+            v.extend(["--loadout".to_string(), l.clone()]);
+        }
+        for (on, flag) in [(self.reset, "--reset"), (self.no_attach, "--no-attach"), (self.all, "--all")] {
+            if on {
+                v.push(flag.to_string());
+            }
+        }
+        if let Some(n) = &self.name {
+            v.extend(["--".to_string(), n.clone()]);
+        }
+        v
+    }
+
+    /// The arguments of `tokens` ([`UpArgs::tokens`]).
+    pub fn parse(tokens: &[String]) -> Option<UpArgs> {
+        let mut a = UpArgs::default();
+        let mut it = tokens.iter().map(String::as_str).peekable();
+        if it.peek() == Some(&"--loadout") {
+            it.next();
+            a.loadout = Some(it.next()?.to_string());
+        }
+        for (flag, field) in [("--reset", &mut a.reset), ("--no-attach", &mut a.no_attach), ("--all", &mut a.all)] {
+            if it.peek() == Some(&flag) {
+                *field = true;
+                it.next();
+            }
+        }
+        if it.peek() == Some(&"--") {
+            it.next();
+            a.name = Some(it.next()?.to_string());
+        }
+        it.next().is_none().then_some(a)
+    }
+}
+
+/// The reads of `zygo up` beyond [`Ctx`]: in the component each is a host import or a fact of the host.
+pub struct UpReads<'a> {
+    /// The team read (`core-config.team-max-members`): the `[limits] max_members` that `up` uses and the lines of the
+    /// read.
+    pub team: &'a dyn Fn() -> Result<(u32, Vec<String>), String>,
+    /// `core-config.user-sets`: the user config file sets the dotted key.
+    pub user_sets: &'a dyn Fn(&str) -> Result<bool, String>,
+    /// The environment that the tmux server of a new workspace gets (zygo's own: `inherit_env` in the component).
+    pub vars: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+    /// WS§6.3 item 1: the `systemd-run` program (`sys::program`), `None` when not found.
+    pub systemd_run: Option<PathBuf>,
+}
+
+/// R§9.4 bullet 1, FX-17: the `config check` rule `limits.max_members` on the `max_members` that `up` uses; `Some` is
+/// the stderr line.
+pub fn max_members_line(config: &Config) -> Option<String> {
+    crate::zc::check::limits_members(config).first().map(|v| format!("zygo: {v}; nothing started"))
+}
+
+/// The `UpOpts` of the CLI form; `env` gives `TMUX`, `ZYGO_SESSION` and `XDG_RUNTIME_DIR`. `ZYGO_SESSION` goes to the
+/// library as it is, an empty value too (D8): the library counts an empty value as set for each "inside an agent"
+/// decision (AU64, AU95).
+#[allow(clippy::too_many_arguments)]
+pub fn up_opts(
+    a: &UpArgs,
+    cwd: PathBuf,
+    zygo: PathBuf,
+    paths: Paths,
+    config: Config,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    tmux: PathBuf,
+    reads: &UpReads,
+) -> crate::up::UpOpts {
+    crate::up::UpOpts {
+        name: a.name.clone(),
+        loadout: a.loadout.clone(),
+        reset: a.reset,
+        no_attach: a.no_attach,
+        cwd,
+        zygo,
+        tmux,
+        tmux_env: env("TMUX"),
+        zygo_session: env("ZYGO_SESSION"),
+        vars: reads.vars.clone(),
+        paths,
+        config,
+        default_loadout_set: false,
+        git: None,
+        runtime_dir: env("XDG_RUNTIME_DIR").map(PathBuf::from),
+        systemd_run: reads.systemd_run.clone(),
+        proc_dir: None,
+    }
+}
+
+/// `zygo up` (W§12, W§8), the CLI form after the core's OP5 check and update check: the user config (D3), the team
+/// `[limits] max_members` (R§9.4) with its 1-32 range (exit 1, FX-17), the folder and the binary (D10), then `up::run`
+/// or, with `--all`, `up::run_all` (which refuses a name, `--loadout` and `--reset` itself). `[workspace]
+/// default_loadout` chooses only when the user config file sets it (R§10).
+pub fn up_cli(ctx: &Ctx<'_>, reads: &UpReads<'_>, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let Some(a) = UpArgs::parse(args) else {
+        let _ = writeln!(err, "zygo up: not a call of the core");
+        return 2;
+    };
+    let mut config = match (ctx.user_config)() {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = writeln!(err, "zygo up: {}", esc(&e));
+            return CONFIG_INVALID;
+        }
+    };
+    match (reads.team)() {
+        Ok((max_members, lines)) => {
+            for l in &lines {
+                let _ = writeln!(err, "{l}");
+            }
+            config.limits.max_members = max_members;
+        }
+        Err(e) => {
+            let _ = writeln!(err, "zygo up: team config not read ({}); [limits] max_members from user config", esc(&e));
+        }
+    }
+    if let Some(line) = max_members_line(&config) {
+        let _ = writeln!(err, "{line}");
+        return 1;
+    }
+    let cwd = match &ctx.cwd {
+        Ok(d) => d.clone(),
+        Err(e) => {
+            let _ = writeln!(err, "zygo: {}", cwd_error(e));
+            return 1;
+        }
+    };
+    let zygo = match &ctx.zygo {
+        Ok(p) => p.clone(),
+        Err(e) => {
+            let _ = writeln!(err, "zygo: {}", exe_error(e));
+            return 1;
+        }
+    };
+    let default_loadout_set = (reads.user_sets)("workspace.default_loadout").unwrap_or(false);
+    let opts = crate::up::UpOpts { default_loadout_set, ..up_opts(&a, cwd, zygo, ctx.paths.clone(), config, ctx.env, ctx.tmux.clone(), reads) };
+    if a.all {
+        crate::up::run_all(&opts, out, err)
+    } else {
+        crate::up::run(&opts, std::ffi::OsStr::new("git"), out, err)
+    }
+}

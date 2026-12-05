@@ -18,7 +18,10 @@ use wasmtime::{ResourceLimiter, StoreContextMut};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 pub(crate) use env::Grant;
-pub use env::{Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, ProxyStatus, RepositoryLoadout, SessionFacts};
+pub use env::{
+    Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, ProxyStatus, RepositoryLoadout, SessionFacts, TeamLimit, TeamRead,
+    UserSets,
+};
 pub use ext::{MemberFacts, SecretOutcome};
 pub use members::ProcFacts;
 
@@ -233,6 +236,8 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
         Ok((granted(&cx).and_then(|g| ext::section(g, &section, scope)),))
     })?;
     config.func_wrap("workspace-files", |cx: Cx<'_>, (): ()| Ok((granted(&cx).ok().and_then(ext::workspace_files),)))?;
+    config.func_wrap("user-sets", |cx: Cx<'_>, (key,): (String,)| Ok((granted(&cx).and_then(|g| ext::user_sets(g, &key)),)))?;
+    config.func_wrap("team-max-members", |cx: Cx<'_>, (): ()| Ok((granted(&cx).and_then(ext::team_max_members),)))?;
 
     let mut lock = linker.instance(&name("lock", v))?;
     lock.resource("held", ResourceType::host::<ext::Held>(), |mut cx, rep| {

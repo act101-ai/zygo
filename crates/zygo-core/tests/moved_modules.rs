@@ -218,8 +218,8 @@ fn the_mail_manifest_declares_the_mail_contributions_and_the_d45_rights() {
 }
 
 /// PH-23, PH§6.1 row `zygo-workspace`, D21, D45: the manifest of `zygo-workspace` gives the tool `workspace_down`, the
-/// hook `workspace` (its children `zygo ws snapshot` and `zygo mail sync` are verbs of `zygo_verbs`), the verbs `down`,
-/// `ls` and `workspace`, the doctor check `mail-twin` and the config checks of the former module
+/// hook `workspace` (its children `zygo ws snapshot` and `zygo mail sync` are verbs of `zygo_verbs`), the verbs `up`
+/// (a top-level command of the core, not a `VerbDecl`), `down`, `ls` and `workspace`, the doctor check `mail-twin` and the config checks of the former module
 /// `workspace`, and holds the rights of D45; it has no `toggle` of its own (its tool checks the key `workspace_tool`).
 /// No module of `Module::ALL` declares a contribution of the former module: the declarations are of `PLUGIN_DECLS`.
 #[test]
@@ -252,7 +252,7 @@ fn the_workspace_manifest_declares_its_contributions_and_the_d45_rights() {
     let c = m["contributes"].as_table().unwrap();
     assert_eq!(strings(&c["tools"]), ["workspace_down"]);
     assert_eq!(strings(&c["hooks"]), ["workspace"]);
-    assert_eq!(strings(&c["verbs"]), ["down", "ls", "workspace"]);
+    assert_eq!(strings(&c["verbs"]), ["up", "down", "ls", "workspace"]);
     assert_eq!(strings(&c["doctor"]), ["mail-twin"]);
     assert_eq!(strings(&c["config"]), ["limits-members", "mail", "loadouts"]);
     let limits = m["limits"].as_table().unwrap();

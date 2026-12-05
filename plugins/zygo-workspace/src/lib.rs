@@ -267,6 +267,19 @@ mod component {
                 crate::verb::VerbOut { code, ..Default::default() }
             }
             "workspace" => crate::verb::reply(crate::verb::workspace(&ctx, rest)),
+            // `zygo up` has no slash form: it is a top-level command of the core (W§12).
+            "up" if !slash => {
+                let team = || core_config::team_max_members().map(|t| (t.max_members, t.lines));
+                let user_sets = |k: &str| core_config::user_sets(k);
+                let reads = crate::verb::UpReads {
+                    team: &team,
+                    user_sets: &user_sets,
+                    vars: std::env::vars_os().collect(),
+                    systemd_run: crate::sys::program("systemd-run"),
+                };
+                let code = crate::verb::up_cli(&ctx, &reads, rest, &mut std::io::stdout().lock(), &mut std::io::stderr().lock());
+                crate::verb::VerbOut { code, ..Default::default() }
+            }
             _ => crate::verb::VerbOut { stderr: format!("zygo-workspace has no verb {name}"), code: 1, ..Default::default() },
         }
     }

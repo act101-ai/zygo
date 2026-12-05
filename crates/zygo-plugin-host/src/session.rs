@@ -15,7 +15,7 @@ use crate::cache::Cache;
 use crate::faults::{LogSink, OFF_AFTER};
 use crate::host::Form;
 use crate::host::{Epoch, Host, HostOpts, LoadedSet};
-use crate::imports::{Clock, ConfigScope, CoreConfig, ExecFn, GitBuilder, HostEnv, ProxyStatus, SessionFacts};
+use crate::imports::{Clock, ConfigScope, CoreConfig, ExecFn, GitBuilder, HostEnv, ProxyStatus, SessionFacts, TeamRead, UserSets};
 use crate::manifest::{Manifest, PluginSource};
 use crate::point::{Call, Contribution, FaultKind, Outcome, Point};
 use crate::usage_faults::UsageFaults;
@@ -64,6 +64,10 @@ pub struct SessionOpts {
     pub proxy_status: Option<ProxyStatus>,
     /// The workspace-files read of the caller (`core-config.workspace-files`, PH-23).
     pub repository_loadout: Option<crate::RepositoryLoadout>,
+    /// The read of `core-config.user-sets`; `None` reads the user config of the paths ([`user_sets_loader`]).
+    pub user_sets: Option<UserSets>,
+    /// The team read of `core-config.team-max-members` (PH-23: `zygo up` sets it); `None` gives an error.
+    pub team_limit: Option<TeamRead>,
     /// The `repo` root and the repository layer of `core-config` when the session folder has no view (a CLI verb
     /// outside a session: the checkout of the zygo process cwd, PH-23).
     pub repo: Option<PathBuf>,
@@ -95,6 +99,16 @@ pub fn config_loader(paths: &Paths, repo: Option<PathBuf>) -> CoreConfig {
         let merged = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo, team: None }).map_err(|e| format!("{e:#}"))?;
         let value = toml::Value::try_from(&merged.config).map_err(|e| e.to_string())?;
         section_of(&value, name)
+    })
+}
+
+/// The production read of `core-config.user-sets` (PH-23, R§10): the built-in and user layers of the paths; the key is
+/// set when its value comes from the user layer (`Merged::source_of`), as `zygo up` and `zygo doctor` read it.
+pub fn user_sets_loader(paths: &Paths) -> UserSets {
+    let paths = paths.clone();
+    Arc::new(move |key: &str| {
+        let merged = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }).map_err(|e| format!("{e:#}"))?;
+        Ok(merged.source_of(key) == zygo_config::Layer::User)
     })
 }
 
@@ -198,6 +212,8 @@ impl Session {
             proxy_status: opts.proxy_status.clone().or_else(|| PROXY_STATUS.get().cloned()),
             own_session: OWN_SESSION.iter().map(|s| s.to_string()).collect(),
             repository_loadout: opts.repository_loadout,
+            user_sets: Some(opts.user_sets.clone().unwrap_or_else(|| user_sets_loader(paths))),
+            team_limit: opts.team_limit.clone(),
         };
         let set = match Host::new(HostOpts { log: log.clone(), epoch: Epoch::Ticker }) {
             Ok(host) => {
@@ -297,4 +313,37 @@ fn read_plain(path: &Path, limit: u64) -> anyhow::Result<Vec<u8>> {
         anyhow::bail!("{}: larger than {limit} bytes", name());
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use zygo_core::paths::Paths;
+
+    fn paths(t: &std::path::Path) -> Paths {
+        Paths {
+            config_file: t.join("config.toml"),
+            cache_dir: t.join("cache"),
+            data_dir: t.join("data"),
+            sessions_dir: t.join("cache/sessions"),
+            marketplaces_dir: t.join("cache/marketplaces"),
+            plugin_store: t.join("data/plugins"),
+            approvals_file: t.join("data/approvals.toml"),
+            usage_db: t.join("data/usage.db"),
+        }
+    }
+
+    /// R§10 `up` row (moved with `default_loadout_set` of `crates/zygo/src/cmd/up.rs`, PH-23): `[workspace]
+    /// default_loadout` chooses only when the user config file sets it. Kills: the built-in `solo` counting as the
+    /// user's choice. A config that does not load is the error.
+    #[test]
+    fn default_loadout_set_only_when_the_user_file_sets_it() {
+        let t = tempfile::tempdir().unwrap();
+        let paths = paths(t.path());
+        let read = super::user_sets_loader(&paths);
+        assert_eq!(read("workspace.default_loadout"), Ok(false));
+        std::fs::write(&paths.config_file, "[workspace]\ndefault_loadout = \"solo\"\n").unwrap();
+        assert_eq!(read("workspace.default_loadout"), Ok(true));
+        std::fs::write(&paths.config_file, "[workspace\n").unwrap();
+        assert!(read("workspace.default_loadout").is_err());
+    }
 }

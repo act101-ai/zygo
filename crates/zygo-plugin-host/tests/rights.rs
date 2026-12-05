@@ -259,6 +259,8 @@ impl Fixture {
             proxy_status: None,
             own_session: Vec::new(),
             repository_loadout: None,
+            user_sets: None,
+            team_limit: None,
         }
     }
 

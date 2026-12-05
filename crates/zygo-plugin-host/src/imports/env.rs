@@ -37,6 +37,24 @@ pub enum ConfigScope {
 /// `None` when it is absent, `Err` when the config does not load.
 pub type CoreConfig = Arc<dyn Fn(&str, ConfigScope) -> Result<Option<String>, String> + Send + Sync>;
 
+/// The read of `core-config.user-sets` (PH-23, R§10): true when the user config file sets the dotted key; `err` when
+/// the config does not load.
+pub type UserSets = Arc<dyn Fn(&str) -> Result<bool, String> + Send + Sync>;
+
+/// `core-config.team-limit` (PH-23, R§9.4, R§12): the `[limits] max_members` that `zygo up` uses (the user layer over
+/// the team layer, or the user config when the team layer is not read) and the stderr lines of the team read.
+#[derive(Debug, Clone, PartialEq, Eq, ComponentType, Lift, Lower)]
+#[component(record)]
+pub struct TeamLimit {
+    #[component(name = "max-members")]
+    pub max_members: u32,
+    pub lines: Vec<String>,
+}
+
+/// The team read of `core-config.team-max-members`, set by the caller (the team server and the session `team.toml`
+/// are read by the `zygo` binary).
+pub type TeamRead = Arc<dyn Fn() -> Result<TeamLimit, String> + Send + Sync>;
+
 /// `core-config.repository-loadout` (PH-23): what the read of the workspace files gave for their `repository` loadout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ComponentType, Lift, Lower)]
 #[component(enum)]
@@ -145,6 +163,10 @@ pub struct HostEnv {
     pub own_session: Vec<String>,
     /// The workspace-files read of the caller (`core-config.workspace-files`); `None` when the call has none.
     pub repository_loadout: Option<RepositoryLoadout>,
+    /// The read of `core-config.user-sets`; `None` gives an error.
+    pub user_sets: Option<UserSets>,
+    /// The team read of `core-config.team-max-members`; `None` gives an error.
+    pub team_limit: Option<TeamRead>,
 }
 
 impl HostEnv {

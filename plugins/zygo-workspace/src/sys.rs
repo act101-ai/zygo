@@ -78,15 +78,19 @@ pub fn program(name: &str) -> Option<PathBuf> {
     #[cfg(target_arch = "wasm32")]
     return crate::bindings::zygo::host1_1_0::spawn::which(name).map(PathBuf::from);
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        let path = std::env::var_os("PATH")?;
-        let entries: Vec<PathBuf> = std::env::split_paths(&path).filter(|p| p.is_absolute()).collect();
-        if entries.is_empty() {
-            return None;
-        }
-        let joined = std::env::join_paths(entries).ok()?;
-        which_in(name, &joined)
+    program_in(name, std::env::var_os("PATH").as_deref())
+}
+
+/// The first `name` in the absolute entries of the search path `path` (a relative or empty entry is not searched);
+/// `None` with no path or no absolute entry. The build-machine form of [`program`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn program_in(name: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let entries: Vec<PathBuf> = std::env::split_paths(path?).filter(|p| p.is_absolute()).collect();
+    if entries.is_empty() {
+        return None;
     }
+    let joined = std::env::join_paths(entries).ok()?;
+    which_in(name, &joined)
 }
 
 /// The first file `name` with an execute bit (unix) in the folders of the search path `path`.

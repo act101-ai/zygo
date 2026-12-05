@@ -135,6 +135,18 @@ interface core-config {
     }
     /// The read of the call's caller (`zygo config check`); none when the call has none. Needs `config = ["workspace"]`.
     workspace-files: func() -> option<repository-loadout>;
+    /// Whether the user config file sets the dotted key `key` (R§10: `zygo up` plans `[workspace] default_loadout`
+    /// only then); `err` when the config does not load. Needs the key's section in `config = [...]` (PH-23).
+    user-sets: func(key: string) -> result<bool, string>;
+    /// The `[limits] max_members` that `zygo up` uses and the stderr lines of the team read (R§9.4, R§12).
+    record team-limit {
+        /// The user layer over the team layer; the user config when the team layer is not read.
+        max-members: u32,
+        /// The warnings of the team layer, or the one line of a team layer that is not read.
+        lines: list<string>,
+    }
+    /// The caller's team read (the team server or the session `team.toml`). Needs `config = ["limits"]` (PH-23).
+    team-max-members: func() -> result<team-limit, string>;
 }
 
 /// OS file locks (the locks of the core) on files in the plugin's roots (D47). Every plugin gets it.

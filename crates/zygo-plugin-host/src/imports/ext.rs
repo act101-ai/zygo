@@ -44,6 +44,31 @@ pub(crate) fn section(g: &Grant, name: &str, scope: ConfigScope) -> Result<Optio
     }
 }
 
+/// `core-config.user-sets` (PH-23, R§10): whether the user config file sets the dotted key `key`, for a key whose
+/// first part is a section that the manifest lists (`config = [...]`).
+pub(crate) fn user_sets(g: &Grant, key: &str) -> Result<bool, String> {
+    let section = key.split('.').next().unwrap_or_default();
+    if !g.config.iter().any(|c| c == section) {
+        return Err(format!("config section {section} is not declared: the manifest needs config = [\"{section}\"]"));
+    }
+    match &g.env.user_sets {
+        Some(read) => read(key),
+        None => Err("the core config is not available".to_string()),
+    }
+}
+
+/// `core-config.team-max-members` (PH-23, R§9.4, R§12): the caller's team read, for a plugin that declares
+/// `config = ["limits"]`.
+pub(crate) fn team_max_members(g: &Grant) -> Result<super::env::TeamLimit, String> {
+    if !g.config.iter().any(|c| c == "limits") {
+        return Err("config section limits is not declared: the manifest needs config = [\"limits\"]".to_string());
+    }
+    match &g.env.team_limit {
+        Some(read) => read(),
+        None => Err("the team read of the caller is not available".to_string()),
+    }
+}
+
 /// `core-config.workspace-files`: the caller's read, for a plugin that declares `config = ["workspace"]`; none for any
 /// other plugin.
 pub(crate) fn workspace_files(g: &Grant) -> Option<super::env::RepositoryLoadout> {
@@ -364,7 +389,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::imports::env::HostEnv;
+    use crate::imports::env::{HostEnv, TeamLimit};
     use crate::manifest::Manifest;
 
     fn grant(dir: &Path, rights: &str) -> Grant {
@@ -397,8 +422,52 @@ mod tests {
             proxy_status: Some(Arc::new(|d: &Path, t: Duration| Ok(format!("{{\"dir\":{:?},\"ms\":{}}}", d.display().to_string(), t.as_millis())))),
             own_session: Vec::new(),
             repository_loadout: Some(super::super::env::RepositoryLoadout::NotRead),
+            user_sets: Some(Arc::new(|key: &str| {
+                if key == "bad.key" {
+                    Err("config does not load".to_string())
+                } else {
+                    Ok(key == "workspace.default_loadout")
+                }
+            })),
+            team_limit: Some(Arc::new(|| Ok(TeamLimit { max_members: 4, lines: vec!["zygo: team line".to_string()] }))),
         };
         Grant::new(&m, Arc::new(env))
+    }
+
+    /// PH-23, R§10: `core-config.user-sets` gives the caller's fact "the user config file sets this key", for a key whose
+    /// section the manifest lists; a key of another section is refused; a config that does not load is the error.
+    #[test]
+    fn user_sets_needs_the_section_of_the_key() {
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "config = [\"workspace\", \"bad\"]");
+        assert_eq!(user_sets(&g, "workspace.default_loadout"), Ok(true));
+        assert_eq!(user_sets(&g, "workspace.pool"), Ok(false));
+        assert_eq!(user_sets(&g, "bad.key"), Err("config does not load".to_string()));
+        assert_eq!(
+            user_sets(&g, "limits.max_members"),
+            Err("config section limits is not declared: the manifest needs config = [\"limits\"]".to_string())
+        );
+        assert!(user_sets(&grant(d.path(), ""), "workspace.default_loadout").is_err());
+        let mut none = grant(d.path(), "config = [\"workspace\"]");
+        Arc::get_mut(&mut none.env).unwrap().user_sets = None;
+        assert_eq!(user_sets(&none, "workspace.default_loadout"), Err("the core config is not available".to_string()));
+    }
+
+    /// PH-23, R§9.4, R§12: `core-config.team-max-members` gives the caller's team read of `[limits] max_members` (the
+    /// value that `zygo up` uses and the lines of the read) to a plugin that declares `config = ["limits"]` only; with no
+    /// read set by the caller it is an error.
+    #[test]
+    fn team_max_members_needs_the_limits_section() {
+        let d = tempfile::tempdir().unwrap();
+        let g = grant(d.path(), "config = [\"limits\"]");
+        assert_eq!(team_max_members(&g), Ok(TeamLimit { max_members: 4, lines: vec!["zygo: team line".to_string()] }));
+        assert_eq!(
+            team_max_members(&grant(d.path(), "config = [\"workspace\"]")),
+            Err("config section limits is not declared: the manifest needs config = [\"limits\"]".to_string())
+        );
+        let mut none = grant(d.path(), "config = [\"limits\"]");
+        Arc::get_mut(&mut none.env).unwrap().team_limit = None;
+        assert_eq!(team_max_members(&none), Err("the team read of the caller is not available".to_string()));
     }
 
     /// D47: an exclusive lock keeps a second taker out for its wait; a shared lock admits a second shared one; the

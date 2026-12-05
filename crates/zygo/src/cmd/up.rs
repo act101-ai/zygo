@@ -1,15 +1,15 @@
-//! `zygo up [<name>] [--loadout <l>] [--reset] [--no-attach] [--all]` (W§12, W§8).
+//! `zygo up [<name>] [--loadout <l>] [--reset] [--no-attach] [--all]` (W§12, W§8). The verb is of the plugin
+//! `zygo-workspace` (PH-23, `plugins/zygo-workspace/src/verb.rs` `up_cli`); this row keeps its command line, its help
+//! text and its place, the OP5 check, the update check and the team read of `[limits] max_members` (R§9.4, R§12),
+//! which the plugin reads through `core-config.team-max-members`.
 
-use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use zygo_config::{Config, Layer, LoadContext, Merged};
+use zygo_config::{Config, LoadContext, Merged};
 use zygo_core::paths::Paths;
-use zygo_core::session_dir::SessionDir;
-use zygo_workspace::up::{self, UpOpts};
 
 use super::verbs::VerbCtx;
-use super::{cwd_or_exit, exe_or_exit, op5_exit, print_err, tmux_program, ExitCode};
+use super::{cli_ctx, op5_exit, print_err, print_out, workspace_verb_with, ExitCode};
 
 #[derive(clap::Args)]
 pub struct UpArgs {
@@ -29,9 +29,31 @@ pub struct UpArgs {
     pub all: bool,
 }
 
-/// The CLI form: the OP5 check first, then the update check (auto-update design; `y` ends `up` before any library
-/// call), then the user config (D3) and the team `[limits] max_members` (R§9.4) with its 1-32 range (exit 1, FX-17), the folder and the binary (D10), then `up::up` or, with `--all`, `up::up_all`
-/// (which refuses a name, `--loadout` and `--reset` itself).
+impl UpArgs {
+    /// The tokens of the plugin call, in the plugin's order: `--loadout <l>`, `--reset`, `--no-attach`, `--all`,
+    /// `-- <name>`.
+    fn tokens(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        if let Some(l) = &self.loadout {
+            v.extend(["--loadout".to_string(), l.clone()]);
+        }
+        for (on, flag) in [(self.reset, "--reset"), (self.no_attach, "--no-attach"), (self.all, "--all")] {
+            if on {
+                v.push(flag.to_string());
+            }
+        }
+        if let Some(n) = &self.name {
+            v.extend(["--".to_string(), n.clone()]);
+        }
+        v
+    }
+}
+
+/// The CLI form: the OP5 check first, then the update check (auto-update design; `y` ends `up` before the plugin is
+/// called), then the user config (D3: one line and exit 11 when it does not load; outside a session the plugins are
+/// selected from it, so this refusal comes before the plugin), then the verb `up` of the plugin in CLI mode, which writes its own lines as it goes and gives the exit
+/// code. The plugin reads the team `[limits] max_members` through [`team_limit`]. A plugin that is not loaded or
+/// faults: its line on stderr and exit 1.
 pub fn run(a: &UpArgs) -> i32 {
     if let Some(code) = op5_exit() {
         return code;
@@ -40,55 +62,39 @@ pub fn run(a: &UpArgs) -> i32 {
     if let Some(code) = super::start_check(zygo_core::Agent::DEFAULT.spec(), &[]) {
         return code;
     }
-    let paths = Paths::from_env();
-    // The user config only (D3, AU10, AU22), kept as `Merged` for `default_loadout_set`.
-    let merged = match zygo_config::load(&LoadContext { paths: paths.clone(), repo: None, team: None }) {
-        Ok(m) => m,
-        Err(e) => {
-            print_err(&format!("zygo up: {}\n", zygo_core::esc(&e.to_string())));
-            return ExitCode::ConfigInvalid as i32;
+    let ctx = cli_ctx();
+    if let Err(e) = user_merged(&ctx.paths) {
+        print_err(&format!("zygo up: {}\n", zygo_core::esc(&e.to_string())));
+        return ExitCode::ConfigInvalid as i32;
+    }
+    let read = VerbCtx { slash: false, save: false, session_dir: ctx.session_dir.clone(), paths: ctx.paths.clone() };
+    let team: zygo_plugin_host::TeamRead = Arc::new(move || team_limit(&read));
+    let opts = zygo_plugin_host::session::SessionOpts { team_limit: Some(team), ..Default::default() };
+    match workspace_verb_with(&ctx, "up", &a.tokens(), opts) {
+        Ok(o) => {
+            print_out(&o.stdout);
+            print_err(&o.stderr);
+            o.code
         }
-    };
-    // R§9.4, R§12: the team layer gives `[limits] max_members` only.
-    let verb = VerbCtx { slash: false, save: false, session_dir: SessionDir::from_env(), paths: paths.clone() };
-    let (config, lines) = with_team(&verb, &merged, super::verbs::team(&verb, "up"));
-    for l in &lines {
-        print_err(&format!("{l}\n"));
-    }
-    if let Some(line) = max_members_line(&config) {
-        print_err(&format!("{line}\n"));
-        return 1;
-    }
-    let cwd = match cwd_or_exit() {
-        Ok(d) => d,
-        Err(code) => return code,
-    };
-    let zygo = match exe_or_exit() {
-        Ok(p) => p,
-        Err(code) => return code,
-    };
-    let opts = UpOpts { default_loadout_set: default_loadout_set(&merged), ..opts(a, cwd, zygo, paths, config, &|k| std::env::var_os(k)) };
-    if a.all {
-        up::up_all(&opts)
-    } else {
-        up::up(&opts)
+        Err(line) => {
+            print_err(&format!("{line}\n"));
+            1
+        }
     }
 }
 
-/// R§10 `up` row: true when the user config file sets `[workspace] default_loadout` (as `definition_lines`,
-/// `cmd/doctor.rs`).
-fn default_loadout_set(m: &Merged) -> bool {
-    m.source_of("workspace.default_loadout") == Layer::User
+/// The team read of `core-config.team-max-members` (R§9.4, R§12): the user config only (D3) with the team `[limits]
+/// max_members` of `verbs::team` and the lines of [`with_team`]. A user config that does not load is the error (`run`
+/// and the plugin have refused it first, exit 11).
+fn team_limit(verb: &VerbCtx) -> Result<zygo_plugin_host::TeamLimit, String> {
+    let user = user_merged(&verb.paths).map_err(|e| zygo_core::esc(&e.to_string()))?;
+    let (config, lines) = with_team(verb, &user, super::verbs::team(verb, "up"));
+    Ok(zygo_plugin_host::TeamLimit { max_members: config.limits.max_members, lines })
 }
 
-/// R§9.4 bullet 1, FX-17: the `config check` rule `limits.max_members` (`zygo-config/src/check.rs:119-120`) on the
-/// `max_members` that `up` uses (user layer, or team-merged as `with_team` gives it), as `check_jobs` applies the
-/// `job` and `pool` rules (`zygo-workspace/src/up.rs:797-808`); `Some` is the stderr line. `zygo_config::load` does
-/// not check the range.
-fn max_members_line(config: &Config) -> Option<String> {
-    let mut one = Config::default();
-    one.limits.max_members = config.limits.max_members;
-    zygo_config::check(&one).into_iter().find(|v| v.path == "limits.max_members").map(|v| format!("zygo: {v}; nothing started"))
+/// The built-in and user layers (D3, AU10, AU22).
+fn user_merged(paths: &Paths) -> Result<Merged, zygo_config::ConfigError> {
+    zygo_config::load(&LoadContext { paths: paths.clone(), repo: None, team: None })
 }
 
 /// R§9.4, R§12: the user config of `user` with the team `[limits] max_members` of the team read `team`, and the lines
@@ -129,92 +135,13 @@ fn with_team_max_members(mut user: Config, team: Option<&Config>) -> Config {
     user
 }
 
-/// The `UpOpts` of the CLI form; `env` gives `TMUX` and `ZYGO_SESSION` (`std::env::var_os` outside tests).
-/// `ZYGO_SESSION` goes to the library as it is, an empty value too (D8): the library counts an empty value as set for
-/// each "inside an agent" decision (AU64, AU95; `zygo-workspace/src/env.rs:62`, `up.rs:897`, `up.rs:1094`).
-fn opts(a: &UpArgs, cwd: PathBuf, zygo: PathBuf, paths: Paths, config: Config, env: &dyn Fn(&str) -> Option<OsString>) -> UpOpts {
-    UpOpts {
-        name: a.name.clone(),
-        loadout: a.loadout.clone(),
-        reset: a.reset,
-        no_attach: a.no_attach,
-        cwd,
-        zygo,
-        tmux: tmux_program(),
-        tmux_env: env("TMUX"),
-        zygo_session: env("ZYGO_SESSION"),
-        vars: std::env::vars_os().collect(),
-        paths,
-        config,
-        default_loadout_set: false,
-        git: None,
-        runtime_dir: env("XDG_RUNTIME_DIR").map(PathBuf::from),
-        systemd_run: find_systemd_run(),
-        proc_dir: None,
-    }
-}
-
-/// WS§6.3 item 1: the first `systemd-run` in the absolute entries of `PATH`, as `find_tmux` finds tmux; `None` with no
-/// search when the platform is not Linux.
-#[cfg(target_os = "linux")]
-pub fn find_systemd_run() -> Option<PathBuf> {
-    find_in(std::env::var_os("PATH").as_deref(), &std::env::current_dir().unwrap_or_default())
-}
-
-/// Not Linux: no `systemd-run`, and no search.
-#[cfg(not(target_os = "linux"))]
-pub fn find_systemd_run() -> Option<PathBuf> {
-    None
-}
-
-/// The first `systemd-run` in the absolute entries of the search path `path`; `cwd` is the current folder, against
-/// which a relative entry would resolve (the test seam of [`find_systemd_run`]).
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn find_in(path: Option<&OsStr>, cwd: &Path) -> Option<PathBuf> {
-    let entries = super::doctor::absolute_entries(path)?;
-    which::which_in("systemd-run", Some(entries), cwd).ok()
-}
-
 #[cfg(test)]
 #[path = "../../tests/dead_port/mod.rs"]
 mod dead_port;
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
-
-    use super::{default_loadout_set, max_members_line, opts, with_team, with_team_max_members, UpArgs};
-
-    /// D8 (M1 review round 3, F3): `zygo up` gives the library `ZYGO_SESSION` as it is. An empty value is `Some("")`:
-    /// the library counts it as set for each "inside an agent" decision (AU64, AU95; `zygo-workspace/src/env.rs:62`,
-    /// `up.rs:897`, `up.rs:1094`). Kills: `zygo up` filtering an empty value.
-    #[test]
-    fn zygo_up_passes_zygo_session_as_it_is() {
-        let t = tempfile::tempdir().unwrap();
-        let a = UpArgs { name: None, loadout: None, reset: false, no_attach: false, all: false };
-        fn with(v: &'static str) -> impl Fn(&str) -> Option<OsString> {
-            move |k: &str| if k == "ZYGO_SESSION" { Some(OsString::from(v)) } else { None }
-        }
-        let make = |env: &dyn Fn(&str) -> Option<OsString>| {
-            let paths = crate::cmd::compact::tests::paths(t.path());
-            opts(&a, t.path().into(), t.path().join("zygo"), paths, zygo_config::Config::default(), env)
-        };
-        assert_eq!(make(&with("")).zygo_session, Some("".into()));
-        assert_eq!(make(&|_: &str| None).zygo_session, None);
-        assert_eq!(make(&with("s01")).zygo_session, Some("s01".into()));
-    }
-
-    /// R§10 `up` row: `[workspace] default_loadout` chooses only when the user config file sets it. Kills: the
-    /// built-in `solo` counting as the user's choice.
-    #[test]
-    fn default_loadout_set_only_when_the_user_file_sets_it() {
-        let t = tempfile::tempdir().unwrap();
-        let paths = crate::cmd::compact::tests::paths(t.path());
-        let m = || zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }).unwrap();
-        assert!(!default_loadout_set(&m()));
-        std::fs::write(&paths.config_file, "[workspace]\ndefault_loadout = \"solo\"\n").unwrap();
-        assert!(default_loadout_set(&m()));
-    }
+    use super::{with_team, with_team_max_members};
 
     /// R§9.4, R§12: the helper takes `[limits] max_members` from a team-merged config; the user layer wins over the
     /// team layer (`zygo-config/src/layers.rs:27-28`); every other key stays user-only (D3, AU10, AU22). Kills: the
@@ -237,39 +164,6 @@ mod tests {
         assert_eq!(c.limits.max_members, 6);
     }
 
-    /// R§9.4 bullet 1, FX-17: the line is the `config check` rule `limits.max_members` (`zygo-config/src/check.rs:119-120`)
-    /// with `; nothing started`, for a value outside 1-32 only; the built-in default 8 gives none. Kills: an off-by-one
-    /// range and a line that differs from `config check`.
-    #[test]
-    fn max_members_line_is_the_config_check_rule() {
-        for v in [0, 33, u32::MAX] {
-            let mut c = zygo_config::Config::default();
-            c.limits.max_members = v;
-            assert_eq!(max_members_line(&c).as_deref(), Some("zygo: limits.max_members: must be 1-32; nothing started"), "{v}");
-        }
-        for v in [1, 8, 32] {
-            let mut c = zygo_config::Config::default();
-            c.limits.max_members = v;
-            assert_eq!(max_members_line(&c), None, "{v}");
-        }
-        assert_eq!(zygo_config::Config::default().limits.max_members, 8);
-        assert_eq!(max_members_line(&zygo_config::Config::default()), None);
-    }
-
-    /// R§9.4 bullet 1, FX-17 review F1: only the `limits.max_members` rule refuses; another `config check` error
-    /// (`redaction.content.replacement`, the 1-64 bytes rule of `zygo-config/src/check.rs`) with `max_members` in range
-    /// gives no line. Kills: the first Error-severity violation of any path.
-    #[test]
-    fn max_members_line_ignores_other_check_errors() {
-        let mut c = zygo_config::Config::default();
-        c.redaction.content.replacement = String::new();
-        assert!(zygo_config::check(&c).iter().any(|v| v.path == "redaction.content.replacement" && v.severity == zygo_config::Severity::Error));
-        for v in [1, 8, 32] {
-            c.limits.max_members = v;
-            assert_eq!(max_members_line(&c), None, "{v}");
-        }
-    }
-
     /// R§9.4 bullet 1, FX-17: the check takes the value `with_team` gives (the user layer over the team layer,
     /// `zygo-config/src/layers.rs:27-28`). Kills: a check on the user layer only, or on the team value instead of the
     /// merged value.
@@ -281,8 +175,11 @@ mod tests {
         let user = || zygo_config::load(&zygo_config::LoadContext { paths: ctx.paths.clone(), repo: None, team: None }).unwrap();
         let used = || with_team(&ctx, &user(), crate::cmd::verbs::team(&ctx, "up")).0;
         std::fs::write(&ctx.paths.config_file, "").unwrap();
+        // PH-23: the rule `max_members_line` is of the plugin (`plugins/zygo-workspace/src/verb.rs`, its tests in
+        // `plugins/zygo-workspace/tests/up.rs`); its range is 1-32.
+        let refused = |c: &zygo_config::Config| !(1..=32).contains(&c.limits.max_members);
         assert_eq!(used().limits.max_members, 8);
-        assert!(max_members_line(&used()).is_none(), "no layer");
+        assert!(!refused(&used()), "no layer");
         let cases: [(&str, &str, bool); 5] = [
             ("", "[limits]\nmax_members = 0\n", true),
             ("", "[limits]\nmax_members = 33\n", true),
@@ -293,7 +190,7 @@ mod tests {
         for (u, team, want) in cases {
             std::fs::write(&ctx.paths.config_file, u).unwrap();
             std::fs::write(dir.join("team.toml"), team).unwrap();
-            assert_eq!(max_members_line(&used()).is_some(), want, "user {u:?}, team {team:?}");
+            assert_eq!(refused(&used()), want, "user {u:?}, team {team:?}");
         }
     }
 
@@ -432,74 +329,5 @@ mod tests {
         std::fs::write(&ctx.paths.config_file, format!("[server]\nurl = \"{closed}\"\n")).unwrap();
         assert!(crate::cmd::verbs::team_with(&ctx, "up", &store).is_err());
         assert_eq!(called.get(), 1);
-    }
-}
-
-#[cfg(test)]
-mod systemd_run_tests {
-    use std::ffi::{OsStr, OsString};
-    use std::path::Path;
-
-    use super::{find_in, opts, UpArgs};
-
-    /// An executable `systemd-run` in `dir`.
-    fn put(dir: &Path) {
-        let f = dir.join("systemd-run");
-        std::fs::write(&f, "#!/bin/sh\nexit 0\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-    }
-
-    /// WS§6.3 item 1: the first `systemd-run` in the absolute entries of `PATH`. On a platform that is not Linux,
-    /// `find_systemd_run` gives `None` with no search.
-    #[test]
-    fn systemd_run_is_found_in_an_absolute_path_entry() {
-        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        put(b.path());
-        let path = std::env::join_paths([a.path(), b.path()]).unwrap();
-        let found = find_in(Some(&path), a.path()).map(|p| p.canonicalize().unwrap());
-        assert_eq!(found, Some(b.path().join("systemd-run").canonicalize().unwrap()));
-        #[cfg(not(target_os = "linux"))]
-        assert_eq!(super::find_systemd_run(), None);
-    }
-
-    /// A relative or empty entry of `PATH` is not searched: with the folder that holds `systemd-run` as the current
-    /// folder, the entries `.` and `""` would find it.
-    #[test]
-    fn systemd_run_skips_relative_path_entries() {
-        let a = tempfile::tempdir().unwrap();
-        put(a.path());
-        assert_eq!(find_in(Some(OsStr::new(".")), a.path()), None);
-        assert_eq!(find_in(Some(OsStr::new("")), a.path()), None);
-        assert_eq!(find_in(None, a.path()), None);
-    }
-
-    #[test]
-    fn systemd_run_none_when_no_entry_has_it() {
-        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let path = std::env::join_paths([a.path(), b.path()]).unwrap();
-        assert_eq!(find_in(Some(&path), a.path()), None);
-    }
-
-    /// D62 (l): `runtime_dir` is `XDG_RUNTIME_DIR` as given (an empty value too, which `up` refuses as relative);
-    /// `proc_dir` is `None`.
-    #[test]
-    fn runtime_dir_is_xdg_runtime_dir_as_given() {
-        let t = tempfile::tempdir().unwrap();
-        let a = UpArgs { name: None, loadout: None, reset: false, no_attach: false, all: false };
-        fn with(v: &'static str) -> impl Fn(&str) -> Option<OsString> {
-            move |k: &str| if k == "XDG_RUNTIME_DIR" { Some(OsString::from(v)) } else { None }
-        }
-        let make = |env: &dyn Fn(&str) -> Option<OsString>| {
-            let paths = crate::cmd::compact::tests::paths(t.path());
-            opts(&a, t.path().into(), t.path().join("zygo"), paths, zygo_config::Config::default(), env)
-        };
-        assert_eq!(make(&with("/run/user/1000")).runtime_dir, Some("/run/user/1000".into()));
-        assert_eq!(make(&with("")).runtime_dir, Some("".into()));
-        assert_eq!(make(&|_: &str| None).runtime_dir, None);
-        assert_eq!(make(&|_: &str| None).proc_dir, None);
     }
 }
