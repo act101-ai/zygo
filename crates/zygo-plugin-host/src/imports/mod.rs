@@ -273,6 +273,9 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
     probe.func_wrap("process", |cx: Cx<'_>, (pid,): (String,)| {
         Ok((granted(&cx).and_then(ext::probe_right).ok().and_then(|()| members::process(&pid)),))
     })?;
+    probe.func_wrap("realpath", |cx: Cx<'_>, (path,): (String,)| {
+        Ok((granted(&cx).and_then(ext::probe_right).ok().and_then(|()| members::realpath(&path)),))
+    })?;
     probe.func_wrap("cgroup", |cx: Cx<'_>, (proc_dir, pid): (String, String)| {
         Ok((granted(&cx).and_then(ext::probe_right).ok().and_then(|()| members::cgroup(&proc_dir, &pid)),))
     })?;

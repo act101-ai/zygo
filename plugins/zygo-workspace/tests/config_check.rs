@@ -2,8 +2,8 @@
 //! (`crates/zygo-config/tests/check_table.rs`, `loadout_slice.rs`, `loadout_gate.rs`, `mail_sync_config.rs`), on the
 //! sections as `core-config.section` gives them.
 
-use zygo_workspace::config::Config;
-use zygo_workspace::config_check::{check, valid_slice, RepositoryLoadout, Severity, Violation, NAMES, PASSTHROUGH_REMOVED, SLICE_RULE};
+use zygo_workspace::zc::check::{check, valid_slice, RepositoryLoadout, Severity, Violation, NAMES, PASSTHROUGH_REMOVED, SLICE_RULE};
+use zygo_workspace::zc::Config;
 
 /// The config of the merged TOML text `text`, read section by section as the component reads it.
 fn cfg(text: &str) -> Config {

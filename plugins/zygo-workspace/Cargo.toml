@@ -11,6 +11,28 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 zygo-plugin-api.workspace = true
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
 # The core config sections of the checks and the verbs (PH-23).
 toml = "1.2.1"
+# The moved workspace code of `crates/zygo-workspace` (PH-23), with the crates it uses there.
+anyhow = "1.0.104"
+sha2 = "0.11.1"
+hex = "0.4.3"
+rand = "0.10.4"
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+ulid = "3.0.0"
+tempfile = "3.27.0"
+
+# The build-machine form of the moved code (its tests): the core's file locks and system calls. The component uses
+# the host imports in their place (`crate::sys`).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+fs4 = "1.1.0"
+libc = "0.2.191"
+
+# `test-hooks`: the test seams of the moved code (`mux::testing`, `snapshot::testing`, as in `crates/zygo-workspace`);
+# the tests turn it on through the self dev-dependency below. The component build does not.
+[features]
+test-hooks = []
+
+[dev-dependencies]
+zygo-workspace = { path = ".", features = ["test-hooks"] }

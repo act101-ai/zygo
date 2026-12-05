@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::{state, Host, PAST_LIMIT, UNKNOWN_STATUS};
+use crate::{tool_state as state, Host, PAST_LIMIT, UNKNOWN_STATUS};
 
 /// The `[features]` key of the tool (D21; default off). The plugin has no toggle of its own: the hook, the verbs and
 /// the checks of the module `workspace` cannot be turned off (FM§6.3), so the tool's list checks the key.

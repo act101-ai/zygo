@@ -447,6 +447,21 @@ mod tests {
         assert_eq!(member(&g), Some(MemberFacts { workspace: "0123456789abcdef".into(), pane: "klead2222".into(), direct: true, mail: true }));
     }
 
+    /// PH-23: `probe.realpath` gives the canonical path of an absolute path, links followed; none for a relative or a
+    /// missing path.
+    #[cfg(unix)]
+    #[test]
+    fn probe_realpath_follows_links_of_absolute_paths() {
+        let d = tempfile::tempdir().unwrap();
+        let real = d.path().canonicalize().unwrap().join("real");
+        fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, d.path().join("link")).unwrap();
+        let link = d.path().join("link").join("..").join("link");
+        assert_eq!(super::super::members::realpath(link.to_str().unwrap()), Some(real.to_str().unwrap().to_string()));
+        assert_eq!(super::super::members::realpath("rel/x"), None);
+        assert_eq!(super::super::members::realpath(d.path().join("missing").to_str().unwrap()), None);
+    }
+
     /// PH-23: the caller's workspace-files read goes only to a plugin that declares the section `workspace`.
     #[test]
     fn workspace_files_needs_the_workspace_section() {

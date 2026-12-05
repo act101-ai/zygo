@@ -5,10 +5,30 @@
 //! The logic is plain Rust over [`Host`] and the root folder `workspace`, so its tests run on the build machine; only
 //! a `wasm32` build has the component (`component`).
 
-pub mod config;
-pub mod config_check;
-pub mod state;
+pub mod sys;
 pub mod tool;
+pub mod tool_state;
+pub mod zc;
+pub mod zcore;
+pub mod zproxy;
+pub mod zwork;
+
+pub mod activity;
+pub mod admin;
+pub mod args;
+pub mod down;
+pub mod drain;
+pub mod enlist;
+pub mod env;
+pub mod identity;
+pub mod loadout;
+pub mod mail;
+pub mod mux;
+pub mod pool;
+pub mod repair;
+pub mod snapshot;
+pub mod state;
+pub mod up;
 
 /// The facts of the member of the session (`member.get`, D47).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,9 +69,9 @@ pub trait Host {
     fn toggle_on(&self, key: &str) -> bool;
 }
 
-/// The component: the bindings of `zygo:host@1.1.0` and the export `tool`.
+/// The bindings of `zygo:host@1.1.0` that the component imports and exports.
 #[cfg(target_arch = "wasm32")]
-mod component {
+pub(crate) mod bindings {
     zygo_plugin_api::wit_bindgen::generate!({
         path: "../../crates/zygo-plugin-host/wit",
         inline: "
@@ -64,20 +84,30 @@ mod component {
                 import zygo:host/invocation@1.1.0;
                 import zygo:host/spawn@1.1.0;
                 import zygo:host/core-config@1.1.0;
+                import zygo:host/lock@1.1.0;
+                import zygo:host/probe@1.1.0;
+                import zygo:host/git-ext@1.1.0;
+                import zygo:host/sessions@1.1.0;
+                import zygo:host/approvals@1.1.0;
                 export zygo:host/tool@1.1.0;
                 export zygo:host/config-check@1.1.0;
             }
         ",
         world: "zygo:workspace/workspace",
         runtime_path: "zygo_plugin_api::wit_bindgen::rt",
+        pub_export_macro: true,
         generate_all,
     });
+}
 
+/// The component: the bindings of `zygo:host@1.1.0` and the export `tool`.
+#[cfg(target_arch = "wasm32")]
+mod component {
     use std::path::Path;
 
-    use exports::zygo::host1_1_0::config_check;
-    use exports::zygo::host1_1_0::tool::{Guest, ToolDef, ToolResult};
-    use zygo::host1_1_0::{clock, core_config, invocation, member, session, spawn};
+    use crate::bindings::exports::zygo::host1_1_0::config_check;
+    use crate::bindings::exports::zygo::host1_1_0::tool::{Guest, ToolDef, ToolResult};
+    use crate::bindings::zygo::host1_1_0::{clock, core_config, invocation, member, session, spawn};
 
     use crate::{Host, Member, Output};
 
@@ -133,17 +163,17 @@ mod component {
         /// The check `name` on the session sections of the merged config; each violation in the host frame. A config
         /// that does not load gives no violation (the core reports it).
         fn check(name: String, _plugin_config: String) -> Vec<String> {
-            use crate::config_check::RepositoryLoadout as R;
+            use crate::zc::check::RepositoryLoadout as R;
             let section = |s: &str| core_config::section(s, core_config::Scope::Session);
-            let Ok(cfg) = crate::config::Config::from_sections(&section) else { return Vec::new() };
+            let Ok(cfg) = crate::zc::Config::from_sections(&section) else { return Vec::new() };
             let repository = match core_config::workspace_files() {
                 Some(core_config::RepositoryLoadout::Added) => R::Added,
                 Some(core_config::RepositoryLoadout::NotRead) => R::NotRead,
                 Some(core_config::RepositoryLoadout::NotAdded) | None => R::NotAdded,
             };
-            crate::config_check::check(&name, &cfg, repository).iter().map(|v| v.frame()).collect()
+            crate::zc::check::check(&name, &cfg, repository).iter().map(|v| v.frame()).collect()
         }
     }
 
-    export!(Workspace);
+    crate::bindings::export!(Workspace with_types_in crate::bindings);
 }

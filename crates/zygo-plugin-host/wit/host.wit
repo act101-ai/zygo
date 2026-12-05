@@ -205,6 +205,9 @@ interface probe {
     /// The names and kinds of the entries of an absolute folder, sorted by name; no link is followed and no entry is
     /// opened. A name that is not UTF-8 is left out.
     list-dir: func(path: string) -> result<list<tuple<string, kind>>, string>;
+    /// The canonical form of an absolute path, every link followed (`std::fs::canonicalize`); none when it cannot be
+    /// resolved. WASI has no such call; the moved code compares canonical paths (PH-23).
+    realpath: func(path: string) -> option<string>;
 }
 
 /// The session folders of the members of the user's workspaces (right `fs = ["workspace"]`; PH-23). A session id is

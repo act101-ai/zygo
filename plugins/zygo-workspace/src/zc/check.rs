@@ -4,7 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use crate::config::{client, Config, Loadout, BUILTIN_LOADOUT, CLIENTS, JOBS, LOADOUT_KINDS, REPOSITORY_LOADOUT};
+use crate::zc::{kinds_where, takes_config_dir, takes_pool, Config, Loadout, BUILTIN_LOADOUT, JOBS, LOADOUT_KINDS, REPOSITORY_LOADOUT};
+use crate::zcore::Agent;
 
 const MAIL_HOST_FORM: &str = "must match ^[a-z0-9][a-z0-9-]{0,31}$";
 const MAIL_SYNC_FORM: &str = "must match ^zygo/[a-z0-9][a-z0-9-]{0,31}$";
@@ -136,7 +137,7 @@ pub fn valid_mail_host(s: &str) -> bool {
 }
 
 /// The mail sync branch form (S§11): `^zygo/[a-z0-9][a-z0-9-]{0,31}$`.
-fn valid_sync_branch(s: &str) -> bool {
+pub fn valid_sync_branch(s: &str) -> bool {
     s.strip_prefix("zygo/").is_some_and(valid_mail_host)
 }
 
@@ -228,10 +229,9 @@ fn absolute_after_tilde(p: &str) -> bool {
 /// The structural rules of `[workspace]` and `[loadout.<name>]` (workspaces design W§11).
 pub fn loadout_violations(cfg: &Config, repository: RepositoryLoadout) -> Vec<Violation> {
     let quoted = |kinds: &[&str]| kinds.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>();
-    let kinds_where = |f: fn(&crate::config::Client) -> bool| CLIENTS.iter().filter(|c| f(c)).map(|c| c.id).collect::<Vec<_>>();
-    let only_with = |f: fn(&crate::config::Client) -> bool| format!("only with kind = {}", or_list(&quoted(&kinds_where(f))));
-    let config_dir_only = only_with(|c| c.config_dir);
-    let pool_only = only_with(|c| c.pool);
+    let only_with = |f: fn(&crate::zcore::ClientSpec) -> bool| format!("only with kind = {}", or_list(&quoted(&kinds_where(f))));
+    let config_dir_only = only_with(takes_config_dir);
+    let pool_only = only_with(takes_pool);
     let agent_only = only_with(|_| true);
     let mut v = Vec::new();
     let push = |v: &mut Vec<Violation>, severity: Severity, path: String, message: String| v.push(Violation { severity, path, message });
@@ -281,15 +281,15 @@ fn loadout(
         }
         for (pi, p) in w.pane.iter().enumerate() {
             let pp = format!("{wp}.pane[{pi}]");
-            let spec = client(&p.kind);
+            let spec = p.kind.parse::<Agent>().ok().map(Agent::spec);
             let agent = spec.is_some();
             if !LOADOUT_KINDS.contains(&p.kind.as_str()) {
                 push(Severity::Error, format!("{pp}.kind"), format!("must be {}", or_list(kinds)));
             }
-            if p.passthrough.is_some() {
+            if p.old_passthrough.is_some() {
                 push(Severity::Error, format!("{pp}.passthrough"), PASSTHROUGH_REMOVED.into());
             }
-            if p.config_dir.is_some() && !spec.is_some_and(|c| c.config_dir) {
+            if p.config_dir.is_some() && !spec.is_some_and(takes_config_dir) {
                 push(Severity::Error, format!("{pp}.config_dir"), config_dir_only.into());
             }
             if let Some(job) = p.job.as_deref() {
@@ -305,13 +305,13 @@ fn loadout(
                     orchestrator = true;
                 }
             }
-            if p.pool && !spec.is_some_and(|c| c.pool) {
+            if p.pool && !spec.is_some_and(takes_pool) {
                 push(Severity::Error, format!("{pp}.pool"), pool_only.into());
             }
             if p.pool && p.config_dir.is_some() {
                 push(Severity::Error, format!("{pp}.pool"), "not with config_dir".into());
             }
-            if p.profile.as_ref().is_some_and(|name| !cfg.profiles.contains(name)) {
+            if p.profile.as_ref().is_some_and(|name| !cfg.profile.contains_key(name)) {
                 push(Severity::Warning, format!("{pp}.profile"), "unknown profile".into());
             }
             // M§6; the message never echoes the name (it is user text)

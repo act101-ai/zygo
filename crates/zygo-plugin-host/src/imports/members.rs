@@ -224,3 +224,13 @@ pub(crate) fn list_dir(path: &str) -> Result<Vec<(String, Kind)>, String> {
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
 }
+
+/// `probe.realpath`: `std::fs::canonicalize` of an absolute path (with the Windows verbatim prefix removed, as
+/// `zygo_core::paths::canonical`); none for a relative path, a path that cannot be resolved or one that is not UTF-8.
+pub(crate) fn realpath(path: &str) -> Option<String> {
+    let p = Path::new(path);
+    if !p.is_absolute() {
+        return None;
+    }
+    zygo_core::paths::canonical(p).ok()?.into_os_string().into_string().ok()
+}
