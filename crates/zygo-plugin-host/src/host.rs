@@ -308,7 +308,12 @@ impl LoadedSet {
         keyed.into_iter().map(|(_, e)| Contribution { plugin: self.plugins[e.plugin].manifest.name.clone(), point, name: e.name.clone() }).collect()
     }
 
-    /// Whether the faults of the session turned a plugin off.
+    /// The manifest of the plugin of `c` marks it `ungated` (D56): its `toggle` does not gate it.
+    pub fn is_ungated(&self, c: &Contribution) -> bool {
+        self.plugins.iter().any(|p| p.manifest.name == c.plugin && p.manifest.is_ungated(c.point, &c.name))
+    }
+
+    /// Whether the faults turned `plugin` off.
     pub fn is_off(&self, plugin: &str) -> bool {
         self.plugins.iter().any(|p| p.manifest.name == plugin && p.off.is_some())
     }

@@ -189,6 +189,15 @@ pub(crate) fn secrets(g: &Grant, json: &str, root: &str) -> SecretOutcome {
     }
 }
 
+/// `secrets.text-check`: the secret pass of the session on one text (PH-24, the store rule of `plan_status`); a host
+/// with no pass gives `could-not-run`.
+pub(crate) fn text_secret(g: &Grant, text: &str) -> SecretOutcome {
+    match &g.env.text_secret {
+        Some(pass) => pass(text),
+        None => SecretOutcome::CouldNotRun("no secret pass".to_string()),
+    }
+}
+
 /// `probe.kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ComponentType, Lift, Lower)]
 #[component(enum)]
@@ -432,6 +441,7 @@ mod tests {
             team_limit: Some(Arc::new(|| Ok(TeamLimit { max_members: 4, lines: vec!["zygo: team line".to_string()] }))),
             usage_db: None,
             work_facts: None,
+            text_secret: None,
         };
         Grant::new(&m, Arc::new(env))
     }
@@ -605,6 +615,19 @@ mod tests {
         assert_eq!(read_arg_file(&args, &p, 10), Ok(b"hello".to_vec()));
         assert_eq!(read_arg_file(&args, &p, 3), Ok(b"hell".to_vec()));
         assert!(read_arg_file(&args, "/etc/passwd", 10).is_err());
+    }
+
+    /// PH-24: `secrets.text-check` gives the outcome of the session's pass, and could-not-run with no pass.
+    #[test]
+    fn text_check_runs_the_pass_of_the_session() {
+        let t = tempfile::tempdir().unwrap();
+        let mut g = grant(t.path(), "");
+        assert!(matches!(text_secret(&g, "x"), SecretOutcome::CouldNotRun(_)));
+        let mut env = (*g.env).clone();
+        env.text_secret = Some(Arc::new(|t: &str| if t.contains("key") { SecretOutcome::Finding(vec![]) } else { SecretOutcome::Clear }));
+        g.env = Arc::new(env);
+        assert_eq!(text_secret(&g, "a key"), SecretOutcome::Finding(vec![]));
+        assert_eq!(text_secret(&g, "plain"), SecretOutcome::Clear);
     }
 
     /// D48: the secret pass of the core: a clear message, and a message with a key.

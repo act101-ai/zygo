@@ -263,6 +263,7 @@ impl Fixture {
             team_limit: None,
             usage_db: None,
             work_facts: None,
+            text_secret: None,
         }
     }
 
@@ -770,4 +771,22 @@ fn the_limit_of_a_call_follows_its_point_its_form_and_the_manifest() {
     let left = Duration::from_millis(1700);
     assert_eq!(call_limit(&m, &c(Point::Verb, "v"), Form::Slash { left }), Some(left));
     assert_eq!(call_limit(&m, &c(Point::Verb, "v"), Form::Normal), Some(Duration::from_secs(2)));
+}
+
+/// D56: each `ungated` entry must be `<point>.<name>` of a declared contribution; a declared one is ungated.
+#[test]
+fn ungated_names_a_declared_contribution() {
+    let m: zygo_plugin_host::Manifest = toml::from_str(
+        "name = \"p\"\nversion = \"1.0.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\ntoggle = \"k\"\nungated = [\"verb.plan\", \"verb.nope\", \"plan\"]\n[contributes]\nverbs = [\"plan\"]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        m.refusals(),
+        [
+            "ungated \"verb.nope\" is not <point>.<name> of a declared contribution",
+            "ungated \"plan\" is not <point>.<name> of a declared contribution"
+        ]
+    );
+    assert!(m.is_ungated(zygo_plugin_host::Point::Verb, "plan"));
+    assert!(!m.is_ungated(zygo_plugin_host::Point::Tool, "plan"));
 }

@@ -15,7 +15,7 @@ use crate::cache::Cache;
 use crate::faults::{LogSink, OFF_AFTER};
 use crate::host::Form;
 use crate::host::{Epoch, Host, HostOpts, LoadedSet};
-use crate::imports::{Clock, ConfigScope, CoreConfig, ExecFn, GitBuilder, HostEnv, ProxyStatus, SessionFacts, TeamRead, UserSets};
+use crate::imports::{Clock, ConfigScope, CoreConfig, ExecFn, GitBuilder, HostEnv, ProxyStatus, SecretOutcome, SessionFacts, TeamRead, UserSets};
 use crate::manifest::{Manifest, PluginSource};
 use crate::point::{Call, Contribution, FaultKind, Outcome, Point};
 use crate::usage_faults::UsageFaults;
@@ -73,6 +73,8 @@ pub struct SessionOpts {
     pub repo: Option<PathBuf>,
     /// The facts of the core's work seam for the calls of this process (`work-units.facts`, PH-24), as JSON text.
     pub work_facts: Option<String>,
+    /// The secret pass of `secrets.text-check` (PH-24); `None` is [`text_secret_loader`] of the session.
+    pub text_secret: Option<crate::TextSecret>,
 }
 
 /// The plugins whose `session` root is the session folder itself (D18, PH-23): the workspace hook of `zygo-workspace`
@@ -102,6 +104,38 @@ pub fn config_loader(paths: &Paths, repo: Option<PathBuf>) -> CoreConfig {
         let merged = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo, team: None }).map_err(|e| format!("{e:#}"))?;
         let value = toml::Value::try_from(&merged.config).map_err(|e| e.to_string())?;
         section_of(&value, name)
+    })
+}
+
+/// The production pass of `secrets.text-check` (PH-24; the secret pass of `plan_status`, status line design SL§6.7):
+/// the config of the session is loaded at each call (layers 1 to 4 with the repository `repo` and the team layer of
+/// the session folder's `team.toml`; a team layer that cannot be read or with which the config does not load is left
+/// out, as the hooks do). `clear` with no pass when the secret redaction is off; `could-not-run` when the config or
+/// the patterns do not load or the pass does not end inside its deadline.
+pub fn text_secret_loader(paths: &Paths, dir: &SessionDir, repo: Option<PathBuf>) -> crate::TextSecret {
+    use zygo_redact::cache::{CachePool, SessionCache, SESSION_CAP_BYTES};
+    use zygo_redact::secret::{redact, DeadlinePolicy, RedactError};
+    let (paths, root) = (paths.clone(), dir.root.clone());
+    Arc::new(move |text: &str| {
+        let could_not = |why: &str| SecretOutcome::CouldNotRun(why.to_string());
+        let ctx = zygo_config::LoadContext { paths: paths.clone(), repo: repo.clone(), team: None };
+        let merged = match zygo_config::read_team(&root) {
+            Ok(Some(team)) => zygo_config::load(&zygo_config::LoadContext { team: Some(team), ..ctx.clone() }).or_else(|_| zygo_config::load(&ctx)),
+            _ => zygo_config::load(&ctx),
+        };
+        let Ok(merged) = merged else { return could_not("config") };
+        if !merged.config.features.redaction.secrets {
+            return SecretOutcome::Clear;
+        }
+        let Ok(compiled) = zygo_redact::compile(&merged.config.redaction) else { return could_not("redaction_patterns") };
+        let mut body = serde_json::Value::Array(vec![serde_json::Value::String(text.to_string())]);
+        let mut cache = SessionCache::new(CachePool::new(SESSION_CAP_BYTES, SESSION_CAP_BYTES));
+        match redact(&mut body, &compiled, &mut cache, &DeadlinePolicy::default()) {
+            Ok(f) if f.counts.values().any(|n| *n > 0) => SecretOutcome::Finding(f.counts.keys().cloned().collect()),
+            Ok(_) => SecretOutcome::Clear,
+            Err(RedactError::Blocked { .. }) => SecretOutcome::Finding(Vec::new()),
+            Err(RedactError::Timeout) => could_not("deadline"),
+        }
     })
 }
 
@@ -205,7 +239,7 @@ impl Session {
             exec_path: None,
             moved: Default::default(),
             clock: opts.clock.clone().unwrap_or_else(HostEnv::system_clock),
-            core_config: Some(opts.core_config.clone().unwrap_or_else(|| config_loader(paths, repo))),
+            core_config: Some(opts.core_config.clone().unwrap_or_else(|| config_loader(paths, repo.clone()))),
             secret_policy: opts.secret_policy.unwrap_or_default(),
             cli: opts.cli,
             exec_seam: opts.exec_seam.clone(),
@@ -219,6 +253,7 @@ impl Session {
             team_limit: opts.team_limit.clone(),
             usage_db: Some(paths.usage_db.clone()),
             work_facts: opts.work_facts.clone(),
+            text_secret: Some(opts.text_secret.clone().unwrap_or_else(|| text_secret_loader(paths, dir, repo.clone()))),
         };
         let set = match Host::new(HostOpts { log: log.clone(), epoch: Epoch::Ticker }) {
             Ok(host) => {
@@ -253,7 +288,8 @@ impl Session {
     }
 
     /// The contributions to `point` in the order of PH§6.3, without those of a plugin that is off and of a plugin
-    /// whose `toggle` is off (D21): `toggle_on` gives the effective value of a `[features]` key.
+    /// whose `toggle` is off (D21): `toggle_on` gives the effective value of a `[features]` key. A contribution that the
+    /// manifest marks `ungated` stays when the toggle is off (D56).
     pub fn contributions(&self, point: Point, toggle_on: &dyn Fn(&str) -> bool) -> Vec<Contribution> {
         let Some(set) = &self.set else { return Vec::new() };
         set.contributions(point)
@@ -261,7 +297,7 @@ impl Session {
             .filter(|c| !self.is_off(&c.plugin))
             .filter(|c| {
                 let toggle = self.active.plugins.iter().find(|p| p.name == c.plugin).and_then(|p| p.toggle.as_deref());
-                toggle.is_none_or(toggle_on)
+                toggle.is_none_or(toggle_on) || set.is_ungated(c)
             })
             .collect()
     }
@@ -335,6 +371,25 @@ mod tests {
             approvals_file: t.join("data/approvals.toml"),
             usage_db: t.join("data/usage.db"),
         }
+    }
+
+    /// PH-24: `secrets.text-check` of the session: the built-in patterns find a key; the secret redaction off gives
+    /// clear; a config that does not load cannot run; the config is read at each call.
+    #[test]
+    fn text_secret_loader_runs_the_session_pass_at_each_call() {
+        use crate::SecretOutcome;
+        let t = tempfile::tempdir().unwrap();
+        let paths = paths(t.path());
+        let dir = zygo_core::session_dir::SessionDir::new(t.path().join("s"));
+        dir.create().unwrap();
+        let pass = super::text_secret_loader(&paths, &dir, None);
+        let key = format!("key {}", ["AK", "IA", "ABCDEFGHIJKLMNOP"].concat());
+        assert!(matches!(pass(&key), SecretOutcome::Finding(_)));
+        assert_eq!(pass("a clean status"), SecretOutcome::Clear);
+        std::fs::write(&paths.config_file, "[features.redaction]\nsecrets = false\n").unwrap();
+        assert_eq!(pass(&key), SecretOutcome::Clear);
+        std::fs::write(&paths.config_file, "[features\n").unwrap();
+        assert!(matches!(pass("x"), SecretOutcome::CouldNotRun(_)));
     }
 
     /// R§10 `up` row (moved with `default_loadout_set` of `crates/zygo/src/cmd/up.rs`, PH-23): `[workspace]

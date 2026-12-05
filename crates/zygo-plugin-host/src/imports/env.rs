@@ -73,6 +73,10 @@ pub enum RepositoryLoadout {
 /// (`zygo_proxy::client::SessionClient`), so this crate does not depend on `zygo-proxy` (it depends on this crate).
 pub type ProxyStatus = Arc<dyn Fn(&Path, std::time::Duration) -> Result<String, String> + Send + Sync>;
 
+/// The secret pass of `secrets.text-check` (PH-24): the text, then the outcome of the §16.1 pass with the redaction
+/// config of the session ([`crate::session::text_secret_loader`] in production).
+pub type TextSecret = Arc<dyn Fn(&str) -> super::ext::SecretOutcome + Send + Sync>;
+
 /// One program start of `exec.run`, `spawn.run` or `spawn.start` as the test seam of [`HostEnv::exec_seam`] sees it.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +176,8 @@ pub struct HostEnv {
     /// The facts of the core's work seam for the calls of this process (`work-units.facts`, PH-24), as JSON text;
     /// `None` outside the seam.
     pub work_facts: Option<String>,
+    /// The secret pass of `secrets.text-check` (PH-24); `None` gives `could-not-run`.
+    pub text_secret: Option<TextSecret>,
 }
 
 impl HostEnv {

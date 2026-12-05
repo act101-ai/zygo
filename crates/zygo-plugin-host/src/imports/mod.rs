@@ -21,7 +21,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 pub(crate) use env::Grant;
 pub use env::{
     Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, ProxyStatus, RepositoryLoadout, SessionFacts, TeamLimit, TeamRead,
-    UserSets,
+    TextSecret, UserSets,
 };
 pub use ext::{MemberFacts, SecretOutcome};
 pub use members::ProcFacts;
@@ -263,6 +263,13 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
     secrets.func_wrap("check", |cx: Cx<'_>, (json, root): (String, String)| {
         let r = match granted(&cx) {
             Ok(g) => ext::secrets(g, &json, &root),
+            Err(e) => ext::SecretOutcome::CouldNotRun(e),
+        };
+        Ok((r,))
+    })?;
+    secrets.func_wrap("text-check", |cx: Cx<'_>, (text,): (String,)| {
+        let r = match granted(&cx) {
+            Ok(g) => ext::text_secret(g, &text),
             Err(e) => ext::SecretOutcome::CouldNotRun(e),
         };
         Ok((r,))

@@ -19,7 +19,7 @@ pub use faults::{FaultSink, LogSink, MemoryFaults, MemoryLog, OFF_AFTER};
 pub use host::{call_limit, Epoch, EpochHandle, Form, Host, HostOpts, LoadedSet, DEFAULT_SET, HOST_INTERFACE, MEMORY_LIMIT, TICK};
 pub use imports::{
     Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, MemberFacts, ProcFacts, ProcessOutput, ProxyStatus, RepositoryLoadout,
-    SecretOutcome, SessionFacts, TeamLimit, TeamRead, UserSets,
+    SecretOutcome, SessionFacts, TeamLimit, TeamRead, TextSecret, UserSets,
 };
 pub use inspect::{inspect, Inspected};
 pub use manifest::{Contributes, FsRoot, Manifest, PluginSource, CREDENTIAL_SECTIONS, ENV_NAMES};

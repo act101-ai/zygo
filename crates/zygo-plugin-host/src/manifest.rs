@@ -51,6 +51,10 @@ pub struct Manifest {
     /// The raised time limits of named contributions (D43): `"<point>.<name>" = <ms>`.
     #[serde(default)]
     pub limits: BTreeMap<String, u64>,
+    /// The contributions that the plugin's `toggle` does not gate (D56), each `"<point>.<name>"` of a declared
+    /// contribution: they stay on when the `[features]` key is off, as the always-on modules they moved out of did.
+    #[serde(default)]
+    pub ungated: Vec<String>,
     /// The names of the contributions, for each extension point.
     #[serde(default)]
     pub contributes: Contributes,
@@ -113,7 +117,21 @@ impl Manifest {
                 Some(_) => {}
             }
         }
+        for key in &self.ungated {
+            let declared = key
+                .split_once('.')
+                .and_then(|(p, n)| Point::ALL.iter().find(|x| x.as_str() == p).map(|x| (*x, n)))
+                .is_some_and(|(p, n)| self.contributes.names(p).iter().any(|c| c == n));
+            if !declared {
+                out.push(format!("ungated {key:?} is not <point>.<name> of a declared contribution"));
+            }
+        }
         out
+    }
+
+    /// The contribution `<point>.<name>` is not gated by the plugin's `toggle` (D56).
+    pub fn is_ungated(&self, point: Point, name: &str) -> bool {
+        self.ungated.iter().any(|k| k.split_once('.').is_some_and(|(p, n)| p == point.as_str() && n == name))
     }
 }
 

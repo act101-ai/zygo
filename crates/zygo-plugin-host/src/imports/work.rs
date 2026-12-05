@@ -116,6 +116,7 @@ mod tests {
             team_limit: None,
             usage_db: Some(dir.join("usage.db")),
             work_facts: facts.map(str::to_string),
+            text_secret: None,
         };
         Grant::new(&m, Arc::new(env))
     }

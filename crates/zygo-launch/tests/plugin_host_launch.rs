@@ -330,6 +330,22 @@ fn a_plugin_whose_toggle_is_off_gives_no_contribution() {
     assert_eq!(plugins(&|k| k != "mail"), ["u"]);
 }
 
+#[test] // D56: a contribution that the manifest marks `ungated` stays when the plugin's toggle is off; the others go
+fn an_ungated_contribution_stays_when_the_toggle_is_off() {
+    let rig = rig();
+    let m = rig.root.join("mk");
+    market(&rig, &[Spec { extra: "toggle = \"mail\"\nungated = [\"hook.other\"]\n", hooks: "[\"quiet\", \"other\"]", ..Spec::new("t") }]);
+    user(&rig, &m.display().to_string(), &["t"], "");
+    synced(&rig, &["t"]);
+    let r = run(&rig, None);
+    let sd = session_dir(&rig, &r);
+    let s = Session::open(&sd, &rig.paths, git_builder());
+    assert_eq!(s.lines(), &[] as &[String]);
+    let hooks = |on: &dyn Fn(&str) -> bool| s.contributions(Point::Hook, on).into_iter().map(|c| c.name).collect::<Vec<_>>();
+    assert_eq!(hooks(&|_| true), ["quiet", "other"]);
+    assert_eq!(hooks(&|k| k != "mail"), ["other"]);
+}
+
 /// The child process of the fault test: one session open and one call of the plugin's trapping hook. It runs only
 /// when the parent sets [`CHILD_DIR`].
 #[test]
