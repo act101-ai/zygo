@@ -77,7 +77,7 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 | PH-24 | `zygo-work` moves out of the binary: modules `work_units`, `plan`, `lead_edit` (20 🥟; D28, D32) | PH-23, PH-14 | DONE | judgment | c72af04b; acceptance pass |
 | PH-25 | Premises PP3, PP4: plugin sizes, reproducible build (3 🥟; a fail of PP4 changes PH-26; D26) | PH-24, PH-17 | DONE | judgment | 61e56d18; acceptance pass |
 | PH-26 | The default set ships: the six plugins published to `act101`, the tag pinned, `default_on` and the pre-approved digests set; `cli_surface` and an offline launch pass against the built-in data (5 🥟; D29, D30) | PH-25, PH-17 | DONE | judgment | bcb6dd4d; acceptance pass |
-| PH-27 | Documents: the base-spec changes of PH§12, `CLAUDE.md` crate list, `docs/conformance.md` (5 🥟) | PH-26 | TODO | implementation | — |
+| PH-27 | Documents: the base-spec changes of PH§12, `CLAUDE.md` crate list, `docs/conformance.md` (5 🥟) | PH-26 | IN-PROGRESS | implementation | wt .worktrees/plugin-host/PH-27; attempts=0 |
 
 ## Log
 
