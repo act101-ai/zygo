@@ -533,6 +533,21 @@ mod tests {
         assert_eq!(super::super::members::realpath(d.path().join("missing").to_str().unwrap()), None);
     }
 
+    /// PH-24: `probe.read-link` gives the text of a link at an absolute path, a dangling link included, never what it
+    /// names; none for a path that is not a link, a relative path or a missing path.
+    #[cfg(unix)]
+    #[test]
+    fn probe_read_link_gives_the_text_of_a_link() {
+        let d = tempfile::tempdir().unwrap();
+        let link = d.path().join("dangling");
+        std::os::unix::fs::symlink("../gone/x.rs", &link).unwrap();
+        assert_eq!(super::super::members::read_link(link.to_str().unwrap()), Some("../gone/x.rs".to_string()));
+        fs::write(d.path().join("file"), "x").unwrap();
+        assert_eq!(super::super::members::read_link(d.path().join("file").to_str().unwrap()), None);
+        assert_eq!(super::super::members::read_link("dangling"), None);
+        assert_eq!(super::super::members::read_link(d.path().join("missing").to_str().unwrap()), None);
+    }
+
     /// PH-23: `probe.home` gives the home folder that `HOME` names when it is absolute, else the OS home folder; never a
     /// relative path.
     #[test]

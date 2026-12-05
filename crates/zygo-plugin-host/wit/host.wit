@@ -220,6 +220,9 @@ interface probe {
     /// The canonical form of an absolute path, every link followed (`std::fs::canonicalize`); none when it cannot be
     /// resolved. WASI has no such call; the moved code compares canonical paths (PH-23).
     realpath: func(path: string) -> option<string>;
+    /// The text of the link at an absolute path, never what it names; none for a path that is not a link. WASI cannot
+    /// read a link outside the roots; the scope guard of `zygo-work` judges a dangling link by its target (PH-24).
+    read-link: func(path: string) -> option<string>;
     /// The home folder of the zygo process: `HOME` (`USERPROFILE` on Windows) when absolute, else the OS home folder;
     /// none when there is no absolute one. The `~` of a config path (`[workspace] pool`) expands to it (PH-23).
     home: func() -> option<string>;

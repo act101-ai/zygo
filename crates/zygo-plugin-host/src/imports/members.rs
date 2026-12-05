@@ -235,6 +235,17 @@ pub(crate) fn realpath(path: &str) -> Option<String> {
     zygo_core::paths::canonical(p).ok()?.into_os_string().into_string().ok()
 }
 
+/// `probe.read-link`: the text of the link at the absolute `path` (`std::fs::read_link`), never what it names; none for
+/// a relative path, a path that is not a link or cannot be read, or a text that is not UTF-8. The scope guard of
+/// `zygo-work` judges a dangling link by its target (G9, PH-24); WASI cannot read a link outside the roots.
+pub(crate) fn read_link(path: &str) -> Option<String> {
+    let p = Path::new(path);
+    if !p.is_absolute() {
+        return None;
+    }
+    fs::read_link(p).ok()?.into_os_string().into_string().ok()
+}
+
 /// `probe.home`: the home folder of the zygo process, as the core's pool rule reads it (`zygo_workspace::pool::home`):
 /// `HOME` (`USERPROFILE` on Windows) when it is absolute, else the OS home folder; none when neither is an absolute
 /// path, or the path is not UTF-8.
