@@ -66,3 +66,7 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-16 (high): `crates/zygo-core/tests/module_table.rs:300` and `:390` fail on the branch: they expect `Module::COUNT == 10`, which is 9 since `compact_tool` moved. CI fails until fixed.
 - PH-18 (medium): in `test-hooks` builds the status line frame loads `zygo-hud` from `target/plugins` when no plugin gives the segments; the no-change set passes through this fallback. Review whether the set still proves the release path.
 - PH-18 (low): `the_line_1_segments_come_from_the_sessions_zygo_hud` (`crates/zygo-hooks/src/statusline/plugins.rs`) compiles the plugin twice, about 6.3 s.
+- PH-19 (medium): a launch with no plugins writes the id of the empty plugin set on its usage rows, and `plugin_sets` has no row for that id; the PH-15 contract says a session with no set writes null (`scripts/premises/run-PH5.sh:197`).
+- PH-19 (medium): one status line render calls `zygo-hud` once per segment (19 calls); PP1 speaks of one call. PH1 passes with this cost (1.7 ms added).
+- PH-19 (low): the PH5 mock adds about 40 ms per request after the first on a connection; both arms have it, so the absolute PH5 times are not real-world latency.
+- PH-19 (low): PH2 measured the host target only; whether the musl, macOS and Windows targets of `release.yml` link the engine is not measured.
