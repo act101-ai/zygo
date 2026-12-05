@@ -819,7 +819,7 @@ impl Session<'_> {
         }
         // PH§6.9, PH§6.2, PH§6.8: the zygo plugins of the session, checked and precompiled; the active set goes to
         // `plugins.json` and to the usage store, whose full open ran at the start of the launch.
-        let (plugin_set, plugin_lines) = plugin_host::select(paths, &self.cfg, &sel, &synced.failures, Instant::now() + TOTAL);
+        let (plugin_set, plugin_lines, plugins_missing) = plugin_host::select(paths, &self.cfg, &sel, &synced.failures, Instant::now() + TOTAL);
         for l in &plugin_lines {
             out.line(l);
         }
@@ -904,6 +904,7 @@ impl Session<'_> {
             agent_version: known_version(&self.agent_version),
             announce_client_updates: zygo_config::announce_client_updates(c, adapter.agent().spec()),
             statusline: (!statusline.is_empty()).then(|| statusline.to_value()),
+            plugins_missing,
             ..Default::default()
         };
         // The view holds a copy of each toggle key whose `view` is not `No` (FM§6.3), with the plugin toggles (PH§6.13).

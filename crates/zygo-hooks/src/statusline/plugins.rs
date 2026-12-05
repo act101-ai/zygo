@@ -219,9 +219,21 @@ pub fn apply(d: &mut HudData, session_dir: &Path, paths: &Paths, width: u16) {
 /// [`apply`] with the width and the icon set of the render from `render`, called only when the session has plugins.
 pub fn apply_with(d: &mut HudData, session_dir: &Path, paths: &Paths, render: impl FnOnce() -> (u16, IconSet)) {
     let Some(mut s) = crate::plugin_session(&SessionDir::new(session_dir.to_path_buf()), paths) else { return };
+    d.plugins_missing |= default_not_loaded(&s);
     d.plugin_lines = off_lines(&s, session_dir);
     let (width, icons) = render();
     d.plugins = plugin_segments(&mut s, &StatusPayload::with_icons(d, icons), width);
+}
+
+/// D68: a plugin of the default set (`DEFAULT_SET`) in the session's set did not load at this open (its line ends
+/// `plugin off`), or the engine did not start.
+fn default_not_loaded(s: &Session) -> bool {
+    let lines = s.lines();
+    lines.iter().any(|l| l.starts_with("plugins: ") && l.ends_with("plugins off"))
+        || s.active().plugins.iter().filter(|p| zygo_plugin_host::DEFAULT_SET.contains(&p.name.as_str())).any(|p| {
+            let head = format!("plugin {}: ", p.label());
+            lines.iter().any(|l| l.starts_with(&head) && l.ends_with("plugin off"))
+        })
 }
 
 /// Test seam (feature `test-hooks`; no other build has it): the segments of `PLUGIN_SEGMENTS` from the plugins of the
@@ -435,6 +447,31 @@ mod tests {
             run_time: Some(5_400),
             ..Default::default()
         }
+    }
+
+    #[test] // D68: a plugin of the default set that does not load in the hook sets the notice; a plugin of the set
+            // that is not of the default set does not
+    fn a_default_plugin_that_does_not_load_sets_the_notice() {
+        let t = tempfile::tempdir().unwrap();
+        let (dir, paths) = session(t.path(), false);
+        let broken = |name: &str| ActivePlugin {
+            name: name.into(),
+            marketplace: "act101".into(),
+            version: "1.0.0".into(),
+            digest: "none".into(),
+            interface: 1,
+            toggle: None,
+            store_dir: t.path().join("no-such-store").join(name),
+            config: String::new(),
+        };
+        ActiveSet { set_id: "set".into(), plugins: vec![broken("other")], toggles: Vec::new() }.save(&dir).unwrap();
+        let mut d = data();
+        apply_with(&mut d, &dir.root, &paths, || (200, IconSet::Plain));
+        assert!(!d.plugins_missing);
+        ActiveSet { set_id: "set".into(), plugins: vec![broken("zygo-hud")], toggles: Vec::new() }.save(&dir).unwrap();
+        let mut d = data();
+        apply_with(&mut d, &dir.root, &paths, || (200, IconSet::Plain));
+        assert!(d.plugins_missing);
     }
 
     #[test] // PH§6.13, D31: the session's `zygo-hud` gives the line 1 segments; without it the frame shows none of them

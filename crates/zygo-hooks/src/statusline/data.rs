@@ -992,6 +992,8 @@ pub fn collect(
         test_line2: nth_run(seams.test_line2, seams.line2_every, session_dir),
         plugins: Vec::new(),
         plugin_lines: Vec::new(),
+        // D68: the launch named a default plugin it did not load; `plugins::apply_with` adds a load failure here.
+        plugins_missing: view.as_ref().is_some_and(|v| !v.plugins_missing.is_empty()),
     };
     // The plugin seam (plugin host design PH§6.3 row "HUD segment"), last: each segment gets the data above. The
     // width W and the icon set of the segment call are those of the render (`RenderEnv::from_env`, with the settings

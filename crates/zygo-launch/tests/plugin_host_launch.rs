@@ -457,3 +457,57 @@ fn the_team_sources_are_the_selected_approved_proxy_stage_plugins_of_the_store()
     assert_eq!(got, [("mk".to_string(), "staged".to_string(), digest)]);
     assert!(!sources[0].wasm.is_empty(), "the source holds the component bytes");
 }
+
+// ---- D68: the default plugins that did not load, in the session view ----
+
+/// The `plugins_missing` list of the session view of a launch.
+fn view_missing(r: &Run) -> Vec<String> {
+    let text = r.cap.session.get("view.json").unwrap_or_else(|| panic!("no view.json in the session directory: {}", r.stderr));
+    serde_json::from_str::<zygo_core::session_view::SessionView>(text).unwrap().plugins_missing
+}
+
+#[test] // D68: a full default set names no plugin; a default plugin refused at load is named
+fn d68_the_view_names_each_default_plugin_that_did_not_load() {
+    let full = rig();
+    let m = full.root.join("mk");
+    three(&full);
+    user(&full, &m.display().to_string(), &["a", "c"], "");
+    synced(&full, &["a", "b", "c"]);
+    assert_eq!(view_missing(&run(&full, None)), Vec::<String>::new());
+
+    // `old` needs another host interface (not loaded: missing); `new` waits for approval (its own line: not missing);
+    // `b` is not default_on (not missing).
+    let rig = rig();
+    let m = rig.root.join("mk");
+    market(&rig, &[Spec::new("good"), Spec { interface: "[2]", ..Spec::new("old") }, Spec::new("new"), Spec::new("b")]);
+    user(&rig, &m.display().to_string(), &["good", "old", "new"], "[plugins]\nenable = [\"mk:b\"]\n");
+    synced(&rig, &["good", "old", "b"]);
+    let r = run(&rig, None);
+    assert_eq!(names(&active(&r)), ["b", "good"]);
+    assert_eq!(view_missing(&r), ["mk:old"]);
+}
+
+#[test] // D68: no store copy of the default plugins (offline): each is named
+fn d68_the_view_names_the_default_plugins_with_no_store_copy() {
+    let rig = rig();
+    user(&rig, &rig.root.join("no-such-marketplace").display().to_string(), &["a", "b"], "");
+    let r = run(&rig, None);
+    assert_eq!(view_missing(&r), ["mk:a", "mk:b"]);
+}
+
+#[test] // D68: the marketplace pin has no such plugin (the old act101 tag of the operator test): it is named
+fn d68_the_view_names_a_default_plugin_that_the_pinned_marketplace_lacks() {
+    let rig = rig();
+    let m = rig.root.join("mk");
+    market(&rig, &[Spec::new("a")]);
+    user(&rig, &m.display().to_string(), &["a", "hud"], "");
+    let wide = std::time::Duration::from_secs(3600);
+    let opts = zygo_plugins::sync::SyncOpts { per_marketplace: wide, ..Default::default() };
+    let _ = zygo_plugins::sync::sync_with(&merged(&rig), &rig.paths, wide, &opts);
+    let st = zygo_plugins::store::state(&rig.paths.plugin_store);
+    let a = st.plugins.iter().find(|p| p.entry.plugin == "a").expect("a is stored");
+    zygo_plugins::approve::approve_in(&rig.paths.approvals_file, "mk", "a", a.entry.digest.as_deref().unwrap()).unwrap();
+    let r = run(&rig, None);
+    assert_eq!(names(&active(&r)), ["a"]);
+    assert_eq!(view_missing(&r), ["mk:hud"]);
+}

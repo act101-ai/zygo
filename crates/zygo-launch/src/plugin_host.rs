@@ -24,7 +24,16 @@ use zygo_usage::{plugin_set_id, PluginSetRow, Store};
 /// `plugins missing (offline): <names>` (PH§6.9, D8). Gives the active set and the launch lines.
 ///
 /// A plugin left out for its store copy or its approval gets no line here: the delivery of the launch gives it.
-pub fn select(paths: &Paths, cfg: &Merged, sel: &Selection, failures: &[(String, String)], deadline: Instant) -> (ActiveSet, Vec<String>) {
+///
+/// The third value names each `default_on` plugin of the selection that is not in the active set, except a plugin
+/// whose intact store copy waits for approval or has no zygo part (D68): the session view holds it.
+pub fn select(
+    paths: &Paths,
+    cfg: &Merged,
+    sel: &Selection,
+    failures: &[(String, String)],
+    deadline: Instant,
+) -> (ActiveSet, Vec<String>, Vec<String>) {
     let toggles = zygo_core::module::toggle_keys()
         .into_iter()
         .map(|k| k.key)
@@ -38,17 +47,20 @@ pub fn select(paths: &Paths, cfg: &Merged, sel: &Selection, failures: &[(String,
         Ok(Some(l)) => l,
         Ok(None) => {
             lines.push("plugins: store lock busy; zygo plugins off".to_string());
-            return (finish(set), lines);
+            let missing = missing_defaults(cfg, sel, &set, &[]);
+            return (finish(set), lines, missing);
         }
         Err(e) => {
             lines.push(format!("plugins: {}; zygo plugins off", esc(&format!("{e:#}"))));
-            return (finish(set), lines);
+            let missing = missing_defaults(cfg, sel, &set, &[]);
+            return (finish(set), lines, missing);
         }
     };
     let host = Host::new(HostOpts { log: Arc::new(MemoryLog::default()), epoch: Epoch::Manual });
     let cache = Cache::new(&cache_dir(paths));
     let mut missing = Vec::new();
-    for c in checked(paths, cfg, sel, failures, &mut lines, &mut missing) {
+    let mut quiet = Vec::new();
+    for c in checked(paths, cfg, sel, failures, &mut lines, &mut missing, &mut quiet) {
         let Checked { id, src, major, store_dir } = c;
         if let Some(first) = set.plugins.iter().find(|a| a.name == src.manifest.name) {
             lines.push(format!("plugin {id}: plugin {} has the same name; plugin off", first.label()));
@@ -85,7 +97,16 @@ pub fn select(paths: &Paths, cfg: &Merged, sel: &Selection, failures: &[(String,
     if !missing.is_empty() {
         lines.push(format!("plugins missing (offline): {}", missing.join(", ")));
     }
-    (finish(set), lines)
+    let missing = missing_defaults(cfg, sel, &set, &quiet);
+    (finish(set), lines, missing)
+}
+
+/// D68: each `default_on` plugin of `sel` (`<marketplace>:<plugin>`, in selection order) that is not in `set` and not
+/// in `quiet` (an intact store copy that waits for approval or has no zygo part).
+fn missing_defaults(cfg: &Merged, sel: &Selection, set: &ActiveSet, quiet: &[PluginId]) -> Vec<String> {
+    let default_on = |id: &PluginId| cfg.config.marketplaces.iter().any(|m| m.name == id.marketplace && m.default_on.iter().any(|p| *p == id.plugin));
+    let active = |id: &PluginId| set.plugins.iter().any(|a| a.marketplace == id.marketplace && a.name == id.plugin);
+    sel.selected.iter().filter(|id| default_on(id) && !active(id) && !quiet.contains(id)).map(PluginId::to_string).collect()
 }
 
 /// A selected plugin that passed the checks of [`checked`].
@@ -98,7 +119,8 @@ struct Checked {
 
 /// The selected plugins of `sel` whose store copy is intact, whose code is approved, that have a zygo part, a host
 /// interface of zygo and a known toggle, in selection order (the caller holds the store lock). A plugin with no store
-/// copy whose sync failed (`failures`) goes to `missing`; a refused zygo part gets a line in `lines`.
+/// copy whose sync failed (`failures`) goes to `missing`; a refused zygo part gets a line in `lines`. A plugin whose
+/// intact store copy waits for approval or has no zygo part goes to `quiet` (D68).
 fn checked(
     paths: &Paths,
     cfg: &Merged,
@@ -106,6 +128,7 @@ fn checked(
     failures: &[(String, String)],
     lines: &mut Vec<String>,
     missing: &mut Vec<String>,
+    quiet: &mut Vec<PluginId>,
 ) -> Vec<Checked> {
     let state = store::state(&paths.plugin_store);
     let mut out = Vec::new();
@@ -120,12 +143,19 @@ fn checked(
             }
             continue;
         };
-        if !p.intact || approval_of(paths, sel, &p.entry) == Approval::Needed {
+        if !p.intact {
+            continue;
+        }
+        if approval_of(paths, sel, &p.entry) == Approval::Needed {
+            quiet.push(id.clone());
             continue;
         }
         let part = match zygo_part::read(&paths.plugin_store, &p.entry) {
             Ok(Some(part)) => part,
-            Ok(None) => continue,
+            Ok(None) => {
+                quiet.push(id.clone());
+                continue;
+            }
             Err(e) => {
                 lines.push(format!("plugin {id}: {}; plugin off", esc(&format!("{e:#}"))));
                 continue;
@@ -156,9 +186,9 @@ pub fn team_sources(paths: &Paths, cfg: &Merged) -> Vec<PluginSource> {
     let sel = zygo_plugins::select::selection(cfg, None);
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
     let Ok(Some(lock)) = store::lock_until(&paths.plugin_store, false, deadline) else { return Vec::new() };
-    let (mut lines, mut missing) = (Vec::new(), Vec::new());
+    let (mut lines, mut missing, mut quiet) = (Vec::new(), Vec::new(), Vec::new());
     let mut out: Vec<PluginSource> = Vec::new();
-    for c in checked(paths, cfg, &sel, &[], &mut lines, &mut missing) {
+    for c in checked(paths, cfg, &sel, &[], &mut lines, &mut missing, &mut quiet) {
         if c.src.manifest.contributes.stages.is_empty() || out.iter().any(|s| s.manifest.name == c.src.manifest.name) {
             continue;
         }
