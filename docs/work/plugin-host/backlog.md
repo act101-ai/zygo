@@ -96,3 +96,15 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - PH-22 (low): mail sync git output is read whole with an 8 MiB cap (`git-ext.run-until`), not streamed.
 - PH-22 (low): edits outside the contract's Files: comments in `ws.rs`, `doctor.rs`, `up.rs`, `admin.rs`, `crates/zygo-workspace`; `CLAUDE.md`; `.github/workflows/ci.yml` and `scripts/ci/record_test.py` (record limit 25); `docs/conformance/*.toml`; `docs/premises.md:31`.
 - PH-22 (low): mail test targets are slow under load: `mail_remote_cli` 240 s, `mail_sync_cli` 120 s; plugin `shared_world` builds a fresh setup on each call.
+- PH-23 (medium): the 4500 ms limit of the `workspace` hook (`plugins/zygo-workspace/zygo/plugin.toml`, `"hook.workspace"`) can be reached by a slow mail lock wait plus tmux calls; a timeout is a fault and drops the hook's reply.
+- PH-23 (medium): the hook gives no output and no error line when `ZYGO_SESSION_DIR` is relative or the session has no `plugins.json`; a mail read error now goes to the session log, not stderr.
+- PH-23 (medium): `crates/zygo-launch/tests/stub_hook/stub.rs:111-121` still runs the core library `zygo_hooks::workspace`, not the plugin; the core `run`, `run_with*` and `TmuxTurnWake` in `crates/zygo-hooks/src/workspace.rs` have no production caller; its header doc (line 1) is stale.
+- PH-23 (low): `bind_note` now edits `view.json` as JSON and keeps unknown fields; the `systemd-run` search is no longer Linux-only.
+- PH-23 (low): `local_merged` includes the repo layer (`crates/zygo/src/cmd/plugin_verbs.rs:148-150`).
+- PH-23 (medium): `crates/zygo/tests/usage_modules.rs` fails 5 tests (lines 177, 388, 476): expected text and `module("mail")` predate PH-21; in `zygo usage --modules` the `workspace_tool` block now prints after `mail` with no context line.
+- PH-23 (medium): `crates/zygo/src/cmd/mail.rs:868` `send_labels_and_wakes_from_the_read_under_the_lock` fails, also at af925ffd before PH-23.
+- PH-23 (low): `workspace_approve.rs` test children inherit the real session's `ZYGO_PANE`, `ZYGO_URL` and others; only some are cleared.
+- PH-23 (low): a plugin verb must not run while the caller holds `stdin().lock()`; the hang was fixed by keeping `approve` in the core, with no general guard.
+- PH-23 (low): host tests of `probe.realpath`, `core-config.workspace-files` and the hook tests were written after the code; the hook test was shown to fail by a temporary edit.
+- PH-23 (low): each binary test that installs the default set takes 60–90 s under load; the longest Acceptance target took 252 s; `zygo doctor` takes about 37 s CPU in debug; the ignored `doctortable_the_plugin_gives_the_twin_line` takes about 118 s.
+- PH-23 (low): edits outside the contract's Files: `crates/zygo-mcp/tests/{mcp_server,tool_table,tool_build,module_tools}.rs`, `crates/zygo/tests/cli_surface.rs:337-338` (input only), `crates/zygo-config/tests/check_table.rs`, `crates/zygo/src/cmd/hook.rs`, `.github/workflows/ci.yml` and `scripts/ci/record_test.py` (record limit 26).
