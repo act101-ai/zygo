@@ -3,7 +3,7 @@
 
 use std::cell::OnceCell;
 
-use super::{declared, gates, Clients, Contribution, Gate, Listed, Module, Need, Toggle, ToggleKey, ViewUse, PLUGIN_TOGGLES};
+use super::{declared, declared_gates, Clients, Contribution, Gate, Listed, Module, Need, Toggle, ToggleKey, ViewUse, PLUGIN_TOGGLES};
 use crate::overrides::Overrides;
 use crate::session_view::SessionView;
 use crate::Agent;
@@ -153,7 +153,7 @@ impl<'a> HostCtx<'a> {
     pub fn listed_names(&self, kind: Contribution) -> Vec<&'static str> {
         match rule(kind) {
             Rule::Each => declared(kind),
-            r => self.select(r, Module::ALL.into_iter().flat_map(|m| gates(m.spec(), kind).into_iter().map(move |(n, g)| (m, n, g)))),
+            r => self.select(r, declared_gates(kind).into_iter()),
         }
     }
 

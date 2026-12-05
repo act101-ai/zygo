@@ -8,7 +8,8 @@ use zygo_core::registry::{table_faults, Words};
 const WORDS: Words = Words { entry: "config check", table: "CONFIG_CHECKS", set: "the module registry" };
 
 fn rows() -> Vec<&'static str> {
-    CONFIG_CHECKS.iter().map(|c| c.name).collect()
+    // PH-23: the rows of the checks of the plugin `zygo-workspace` are of `WORKSPACE_RULES`.
+    CONFIG_CHECKS.iter().chain(WORKSPACE_RULES).map(|c| c.name).collect()
 }
 
 /// The rows of `CONFIG_CHECKS` and of `WORKSPACE_RULES` (the rules of the checks of `zygo-workspace`, PH-23), in

@@ -4,8 +4,8 @@
 //! `spec_faults` for a `before` and for a check gate (acceptance items 3 and 23).
 
 use zygo_core::module::{
-    declared, gate_of, order, owner, segments, spec_faults, tool_decl, Clients, Contribution, Decl, Gate, GuardDecl, HookCall, HookDecl, Listed,
-    Module, ModuleSpec, Need, SentenceDecl, Toggle, ToolDecl, VerbDecl, OPEN,
+    declared, gate_of, order, owner, plugin_owner, segments, spec_faults, tool_decl, Clients, Contribution, Decl, Gate, GuardDecl, HookCall,
+    HookDecl, Listed, Module, ModuleSpec, Need, SentenceDecl, Toggle, ToolDecl, VerbDecl, OPEN, PLUGIN_DECLS,
 };
 use zygo_core::registry::{table_faults, Words};
 use zygo_core::ClientSpec;
@@ -244,17 +244,26 @@ fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
     for (kind, list) in [(Contribution::DoctorCheck, order::DOCTOR), (Contribution::ConfigCheck, order::CONFIG)] {
         for name in list {
             // FM§6.1: the doctor checks `icons`, `preview` and the config check `statusline` are of the module `statusline`;
-            // the config check `limits-lead-edit` is of the module `lead_edit`. PH-23: the doctor checks `tmux`,
-            // `workspace-files`, `mail-twin` and the config checks `limits-members`, `mail`, `loadouts` of the former
-            // module `workspace` are of `base` (FM-D16 for `mail` and `mail-twin`).
+            // the doctor checks `tmux`, `workspace-files`, `mail-twin` and the config checks `limits-members`, `mail`,
+            // `loadouts` are of the module `workspace` (FM-D16 for `mail` and `mail-twin`); the config check
+            // `limits-lead-edit` is of the module `lead_edit`. PH-23: the module `workspace` moved into the plugin
+            // `zygo-workspace` (`PLUGIN_DECLS`): no module owns its checks, and `gate_of` gives `base`.
             let id = match (kind, *name) {
                 (Contribution::DoctorCheck, "icons" | "preview") | (Contribution::ConfigCheck, "statusline") => "statusline",
+                (Contribution::DoctorCheck, "tmux" | "workspace-files" | "mail-twin")
+                | (Contribution::ConfigCheck, "limits-members" | "mail" | "loadouts") => "workspace",
                 (Contribution::ConfigCheck, "limits-lead-edit") => "lead_edit",
                 _ => "base",
             };
-            assert!(owner(kind, name) == Some(m(id)), "owner of {kind:?} {name}");
             let (o, g) = gate_of(kind, name).unwrap();
-            assert!(o == m(id), "gate_of owner of {kind:?} {name}");
+            if id == "workspace" {
+                assert!(owner(kind, name).is_none(), "owner of {kind:?} {name}");
+                assert_eq!(plugin_owner(kind, name), Some("zygo-workspace"), "plugin owner of {kind:?} {name}");
+                assert!(o == m("base"), "gate_of owner of {kind:?} {name}");
+            } else {
+                assert!(owner(kind, name) == Some(m(id)), "owner of {kind:?} {name}");
+                assert!(o == m(id), "gate_of owner of {kind:?} {name}");
+            }
             assert_gate(&format!("{kind:?} {name}"), g, &[], &[]);
         }
     }
@@ -294,7 +303,9 @@ fn decl_hook_capability_matches_fm_6_14() {
         ("trim", "A-7"),
         ("work", "A-19"),
     ];
-    let hooks: Vec<HookDecl> = Module::ALL.iter().flat_map(|m| m.spec().hooks.iter().copied()).collect();
+    // PH-23: the hook `workspace` is of the plugin `zygo-workspace` (`PLUGIN_DECLS`).
+    let specs = Module::ALL.iter().map(|m| m.spec()).chain(PLUGIN_DECLS.iter().map(|(_, s)| *s));
+    let hooks: Vec<HookDecl> = specs.flat_map(|s| s.hooks.iter().copied()).collect();
     assert_eq!(hooks.len(), table.len());
     for h in hooks {
         let want = table.iter().find(|(n, _)| *n == h.name).map(|(_, c)| *c);
@@ -304,7 +315,9 @@ fn decl_hook_capability_matches_fm_6_14() {
 
 #[test]
 fn decl_verb_capability_is_a_23() {
-    let verbs: Vec<VerbDecl> = Module::ALL.iter().flat_map(|m| m.spec().verbs.iter().copied()).collect();
+    // PH-23: the verbs `down`, `ls` and `workspace` are of the plugin `zygo-workspace` (`PLUGIN_DECLS`).
+    let specs = Module::ALL.iter().map(|m| m.spec()).chain(PLUGIN_DECLS.iter().map(|(_, s)| *s));
+    let verbs: Vec<VerbDecl> = specs.flat_map(|s| s.verbs.iter().copied()).collect();
     assert_eq!(verbs.len(), declared(Contribution::Verb).len());
     for v in verbs {
         assert_eq!(v.capability, "A-23", "capability of verb {}", v.name);

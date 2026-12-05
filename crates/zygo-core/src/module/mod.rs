@@ -20,6 +20,7 @@ mod plan;
 mod results;
 mod statusline;
 mod work_units;
+mod workspace;
 mod workspace_tool;
 
 pub mod order;
@@ -659,13 +660,49 @@ fn gates(spec: &ModuleSpec, kind: Contribution) -> Vec<(&'static str, &'static G
     }
 }
 
-/// The declared names of `kind`, in `Module::ALL` order and then in declaration order. For segments, the order of
-/// [`segments`]: the segments of [`PLUGIN_SEGMENTS`] are declared too.
+/// The declared names of `kind`, in `Module::ALL` order and then in declaration order; the declarations of
+/// [`PLUGIN_DECLS`] follow the module named with them. For segments, the order of [`segments`]: the segments of
+/// [`PLUGIN_SEGMENTS`] are declared too.
 pub fn declared(kind: Contribution) -> Vec<&'static str> {
     match kind {
         Contribution::Segment => segments().into_iter().map(|(_, d)| d.name).collect(),
-        _ => Module::ALL.iter().flat_map(|m| names(m.spec(), kind)).collect(),
+        _ => Module::ALL
+            .iter()
+            .flat_map(|m| {
+                let moved = PLUGIN_DECLS.iter().filter(move |(after, _)| *after == m.as_str()).flat_map(move |(_, s)| names(s, kind));
+                names(m.spec(), kind).into_iter().chain(moved)
+            })
+            .collect(),
     }
+}
+
+/// Each declaration of `kind` with its module and its gate, in [`declared`] order; a declaration of [`PLUGIN_DECLS`]
+/// has `base`, as in [`gate_of`]. A metric has no gate: empty.
+pub(crate) fn declared_gates(kind: Contribution) -> Vec<(Module, &'static str, &'static Gate)> {
+    Module::ALL
+        .into_iter()
+        .flat_map(|m| {
+            let own = gates(m.spec(), kind).into_iter().map(move |(n, g)| (m, n, g));
+            let moved = PLUGIN_DECLS
+                .iter()
+                .filter(move |(after, _)| *after == m.as_str())
+                .flat_map(move |(_, s)| gates(s, kind).into_iter().map(|(n, g)| (Module(Kind::Base), n, g)));
+            own.chain(moved)
+        })
+        .collect()
+}
+
+/// The hook, the verbs and the checks of the plugins of the default set that moved out of a module that is no longer a
+/// module
+/// (plugin host design PH§6.13; PH-23), each descriptor with the id of the module of `Module::ALL` it follows in
+/// [`declared`] order: the place of the former module. The module of `Module::ALL` declares none of them ([`owner`]
+/// is `None`); [`plugin_owner`] names the plugin, and [`gate_of`] gives the declared gate with `base`, whose toggle
+/// and module gate (always on, the open gate) are the former module's.
+pub static PLUGIN_DECLS: [(&str, &ModuleSpec); 1] = [("plan", &workspace::SPEC)];
+
+/// The plugin of [`PLUGIN_DECLS`] that declares `name` of `kind`; `None` for any other name.
+pub fn plugin_owner(kind: Contribution, name: &str) -> Option<&'static str> {
+    PLUGIN_DECLS.iter().find(|(_, s)| names(s, kind).contains(&name)).map(|(_, s)| s.id)
 }
 
 /// The module of `Module::ALL` that declares `name` of `kind`.
@@ -673,11 +710,14 @@ pub fn owner(kind: Contribution, name: &str) -> Option<Module> {
     Module::ALL.into_iter().find(|m| names(m.spec(), kind).contains(&name))
 }
 
-/// The module of `Module::ALL` that declares `name` of `kind`, and the gate of that declaration. `None` for a metric
-/// (it has no gate) and for a name that is not declared. The gate is the gate of the declaration only: the module gate
+/// The module of `Module::ALL` that declares `name` of `kind`, and the gate of that declaration; for a declaration of
+/// [`PLUGIN_DECLS`], `base` and its gate. `None` for a metric (it has no gate) and for a name that is not declared. The gate is the gate of the declaration only: the module gate
 /// and the module toggle are not included (see `Module::spec().gate`).
 pub fn gate_of(kind: Contribution, name: &str) -> Option<(Module, &'static Gate)> {
-    Module::ALL.into_iter().find_map(|m| gates(m.spec(), kind).into_iter().find(|(n, _)| *n == name).map(|(_, g)| (m, g)))
+    Module::ALL
+        .into_iter()
+        .find_map(|m| gates(m.spec(), kind).into_iter().find(|(n, _)| *n == name).map(|(_, g)| (m, g)))
+        .or_else(|| PLUGIN_DECLS.iter().find_map(|(_, s)| gates(s, kind).into_iter().find(|(n, _)| *n == name).map(|(_, g)| (Module(Kind::Base), g))))
 }
 
 /// The declaration of the tool `name` in `Module::ALL`.

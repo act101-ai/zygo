@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use zygo_core::module::{
-    declared, gate_of, order, owner, spec_faults, tools, Clients, Contribution, Gate, HookCall, HookDecl, Listed, Module, ModuleSpec, Need, Toggle,
-    ToggleKey, ToolDecl, VerbDecl, ViewUse,
+    declared, gate_of, order, owner, plugin_owner, spec_faults, tools, Clients, Contribution, Gate, HookCall, HookDecl, Listed, Module, ModuleSpec,
+    Need, Toggle, ToggleKey, ToolDecl, VerbDecl, ViewUse, PLUGIN_DECLS,
 };
 use zygo_core::overrides::Overrides;
 use zygo_core::registry::{table_faults, Words};
@@ -59,7 +59,9 @@ fn gate(id: &str, kind: &str, name: &str) -> Gate {
 }
 
 fn hook(name: &str) -> HookDecl {
-    Module::ALL.iter().flat_map(|m| m.spec().hooks.iter()).find(|h| h.name == name).copied().unwrap()
+    // PH-23: the hook `workspace` is of the plugin `zygo-workspace` (`PLUGIN_DECLS`).
+    let specs = Module::ALL.iter().map(|m| m.spec()).chain(PLUGIN_DECLS.iter().map(|(_, s)| *s));
+    specs.flat_map(|s| s.hooks.iter()).find(|h| h.name == name).copied().unwrap()
 }
 
 #[test]
@@ -135,8 +137,7 @@ fn module_declarations_match_rule_4() {
         (
             "base",
             &[],
-            // PH-23: the hook and the verbs of the former module `workspace` are of `base`.
-            &["token", "session-start", "prompt", "pre-compact", "guard", "workspace"],
+            &["token", "session-start", "prompt", "pre-compact", "guard"],
             &[
                 "help",
                 "status",
@@ -151,9 +152,6 @@ fn module_declarations_match_rule_4() {
                 "compact-tool",
                 "decision",
                 "mail",
-                "down",
-                "ls",
-                "workspace",
             ],
         ),
         ("results", &["result_view", "result_search", "result_tree"], &["trim"], &["results"]),
@@ -284,7 +282,7 @@ fn module_declared_and_owner() {
         assert!(owner(Contribution::Tool, t).is_none(), "{t}");
     }
     assert!(owner(Contribution::Tool, "workspace_down").is_none());
-    assert!(declared(Contribution::Hook).ends_with(&["guard", "workspace", "trim", "work", "statusline", "role-guard"]));
+    assert!(declared(Contribution::Hook).ends_with(&["trim", "work", "statusline", "workspace", "role-guard"]));
     assert!(owner(Contribution::Verb, "units") == Some(m("work_units")));
     assert!(owner(Contribution::Hook, "units").is_none());
     assert!(owner(Contribution::Tool, "nothing").is_none());
@@ -316,26 +314,41 @@ fn module_statusline_owns_its_row() {
     }
 }
 
-#[test] // FM§6.1 the row `workspace`, FM-D16; PH-23: the module `workspace` moved out, and `base` holds its row
-fn module_workspace_row_is_of_base() {
+#[test] // FM§6.1 the row `workspace`, FM§13 item 32, FM-D16: the plugin `zygo-workspace` holds the row of the former module `workspace` (PH-23), and `base` holds none of it
+fn module_workspace_owns_its_row() {
+    // PH-23: the module `workspace` moved into the plugin `zygo-workspace`; its declarations are of `PLUGIN_DECLS`,
+    // after `plan`, and no module of `Module::ALL` owns them.
     assert!("workspace".parse::<Module>().is_err(), "workspace is not a module");
-    let s = m("base").spec();
-    let row: [(Contribution, &[&str]); 5] = [
+    let (after, s) = PLUGIN_DECLS.iter().find(|(_, s)| s.id == "zygo-workspace").copied().expect("zygo-workspace in PLUGIN_DECLS");
+    assert_eq!(after, "plan");
+    assert_eq!(s.toggle, Toggle::Always, "workspace cannot be turned off (FM§6.3)");
+    let row: [(Contribution, &[&str]); 9] = [
+        (Contribution::Tool, &[]),
         (Contribution::Hook, &["workspace"]),
         (Contribution::Verb, &["down", "ls", "workspace"]),
+        (Contribution::Segment, &[]),
+        (Contribution::Sentence, &[]),
         (Contribution::DoctorCheck, &["tmux", "workspace-files", "mail-twin"]),
         (Contribution::ConfigCheck, &["limits-members", "mail", "loadouts"]),
-        (Contribution::Tool, &[]),
+        (Contribution::Guard, &[]),
+        (Contribution::Metric, &[]),
     ];
     for (kind, want) in row {
+        assert_eq!(kind_names(s, kind), want, "{kind:?} of workspace");
         for name in want {
-            assert!(kind_names(s, kind).contains(name), "base lacks {kind:?} {name}");
-            assert!(owner(kind, name) == Some(m("base")), "owner of {kind:?} {name}");
+            assert!(owner(kind, name).is_none(), "owner of {kind:?} {name}");
+            assert_eq!(plugin_owner(kind, *name), Some("zygo-workspace"), "plugin owner of {kind:?} {name}");
+            for other in ["base"] {
+                assert!(!kind_names(m(other).spec(), kind).contains(name), "{other} holds {kind:?} {name}");
+            }
         }
     }
     // HC§6.2 rule 4: the hook keeps `Need::Member`. FM-D16: the config check `mail` and the doctor check `mail-twin`
-    // have no gate of the toggle `mail` (no `also`, no need).
-    assert_gate("hook workspace", gate("base", "hook", "workspace"), true, &[Need::Member], Listed::WhenActive);
+    // have no gate of the toggle `mail` (no `also`, no need). `gate_of` gives `base`, whose toggle and module gate are
+    // the former module's (always on, the open gate).
+    let (o, g) = gate_of(Contribution::Hook, "workspace").unwrap();
+    assert!(o == m("base"), "gate_of owner of the hook workspace");
+    assert_gate("hook workspace", *g, true, &[Need::Member], Listed::WhenActive);
     for (kind, name) in [(Contribution::ConfigCheck, "mail"), (Contribution::DoctorCheck, "mail-twin")] {
         let (o, g) = gate_of(kind, name).unwrap();
         assert!(o == m("base"), "gate_of owner of {kind:?} {name}");
