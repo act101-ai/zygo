@@ -150,3 +150,5 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - fix pass 2 (low): each test that loads the default set spends 95–140 s building the template once per process (`mcp_server`, `plan_status`, `workspace_hook_plugin`, `plan_cmd`, `guard_hook`).
 - pin v2.9.11 (low): each pin writes `fixtures/act101-marketplace/tree/plugin-act-lite/bin/act-lite-mcp.cmd` with CRLF in the working copy while `.gitattributes` sets `eol=lf`, so the file shows as modified after each pin with no content change.
 - pin v2.9.11 (low): `forbidden_content` takes about 20 s, over the 10 s per-test rule.
+- floor (medium): the PH-22 fix sets the process-wide umask around a plugin call (`crates/zygo-plugin-host/src/umask.rs`), so a concurrent thread can see 0077: `rights` `a_file_that_a_plugin_makes_is_private_and_its_programs_keep_zygo_s_umask` failed once in a parallel run (program umask 022, process umask read as 077) and passed in two reruns.
+- floor (low): `rights` `the_plugins_built_on_1_0_0_load_unchanged` needs `sh scripts/build-plugins.sh` first; with no build it fails with no skip.
