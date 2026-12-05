@@ -871,3 +871,17 @@ fn ungated_names_a_declared_contribution() {
     assert!(m.is_ungated(zygo_plugin_host::Point::Verb, "plan"));
     assert!(!m.is_ungated(zygo_plugin_host::Point::Tool, "plan"));
 }
+
+/// Review R7 (PH§6.11: the approval shows every right): each `ungated` contribution is one approval line, after the
+/// rights, with the toggle that it stays on past; the names keep their `.` parts (`segment.plan.bar`).
+#[test]
+fn approval_lines_list_each_ungated_contribution() {
+    let m: zygo_plugin_host::Manifest = toml::from_str(
+        "name = \"p\"\nversion = \"1.0.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\ntoggle = \"k\"\nprobe = true\nungated = [\"verb.plan\", \"segment.plan.bar\"]\n[contributes]\nverbs = [\"plan\"]\nsegments = [\"plan.bar\"]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        rights::approval_lines(&m),
+        ["right probe", "ungated verb plan (on when the toggle k is off)", "ungated segment plan.bar (on when the toggle k is off)"]
+    );
+}
