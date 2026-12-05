@@ -75,7 +75,7 @@ Plugin host (prefix PH); spec: `docs/specs/2026-12-03-plugin-host-design.md` (PH
 | PH-21 | `zygo-mail` moves out of the binary: mail tools, verb `mail`, segments `name` and `mail` (13 🥟; D28) | PH-20 | DONE | judgment | 4c9c50cc; acceptance pass |
 | PH-22 | Mail sync moves into `zygo-mail`; the crate `zygo-mail-sync` is removed (13 🥟; D28) | PH-21 | DONE | judgment | 8baaef82; acceptance pass |
 | PH-23 | `zygo-workspace` moves out of the binary: modules `workspace` and `workspace_tool` (20 🥟; D28) | PH-22 | DONE | judgment | 96f05324; acceptance pass |
-| PH-24 | `zygo-work` moves out of the binary: modules `work_units`, `plan`, `lead_edit` (20 🥟; D28, D32) | PH-23, PH-14 | TODO | judgment | — |
+| PH-24 | `zygo-work` moves out of the binary: modules `work_units`, `plan`, `lead_edit` (20 🥟; D28, D32) | PH-23, PH-14 | IN-PROGRESS | judgment | wt .worktrees/plugin-host/PH-24; attempts=0 |
 | PH-25 | Premises PP3, PP4: plugin sizes, reproducible build (3 🥟; a fail of PP4 changes PH-26; D26) | PH-24, PH-17 | TODO | judgment | — |
 | PH-26 | The default set ships: the six plugins published to `act101`, the tag pinned, `default_on` and the pre-approved digests set; `cli_surface` and an offline launch pass against the built-in data (5 🥟; D29, D30) | PH-25, PH-17 | TODO | judgment | — |
 | PH-27 | Documents: the base-spec changes of PH§12, `CLAUDE.md` crate list, `docs/conformance.md` (5 🥟) | PH-26 | TODO | implementation | — |
