@@ -1,12 +1,14 @@
-# The zygo part of the plugin (plugin host design PH§6.7). It replaces the module `workspace_tool` (PH§6.1; PH-23): the
-# MCP tool `workspace_down`, gated by the `[features]` key `workspace_tool` (D21). The tool runs `zygo down [--now] --
-# <name>` for the workspace of the session's member (AU65), with `ZYGO_SESSION` set, and waits at most 5 s
-# (`spawn.run-until`). The name comes from today's state file, `<workspace root>/<id>/workspace.json` (PH§6.6, PH-C1).
+# The zygo part of the plugin (plugin host design PH§6.7). It replaces the module `workspace_tool` and takes the verbs
+# and checks of the module `workspace` (PH§6.1; PH-23): the MCP tool `workspace_down`, which runs `zygo down [--now] --
+# <name>` for the workspace of the session's member (AU65) and checks the `[features]` key `workspace_tool` itself
+# (D21); the verbs `down`, `ls` and `workspace` (the core keeps their command lines and `zygo workspace approve`); the
+# doctor check `mail-twin` (the core keeps the update and client lines of its place); and the config checks
+# `limits-members`, `mail` and `loadouts`. The hook `workspace`, `zygo up` and the doctor checks `tmux` and
+# `workspace-files` stay in the core in PH-23 (the node report names why).
 #
-# The rights are the rights of D45 for `zygo-workspace` (host-extension.md §3). The moved code uses `exec zygo` with
-# the verb `down` and the root `workspace`; `up`, `down`, `ls`, `workspace`, the hook `workspace` and the checks stay
-# in the core in PH-23 (the node report names why), so `tmux`, `systemd-run`, git, `probe`, `repo:read`, `env` and
-# `config` are declared for them and not used yet.
+# The rights are the rights of D45 for `zygo-workspace` (host-extension.md §3): the root `workspace` (the state and
+# cache folders of every workspace), `tmux` and `zygo down` for the down, git and `probe` for the checkout lookup and
+# the pool, and the environment names and config sections that the moved code reads.
 name = "zygo-workspace"
 version = "1.0.0"
 interface = [1]

@@ -4,8 +4,8 @@
 //! `scripts/accept/PH-no-change.sh <ids>` sets `ZYGO_MOVED_MODULES` to its arguments; each must not be a module id.
 
 use zygo_core::module::{
-    owner, segment_plugin, toggle_key, toggle_keys, tool_row_module, Contribution, Line, Module, Toggle, ViewUse, PLUGIN_SEGMENTS, PLUGIN_TOGGLES,
-    PLUGIN_TOOLS,
+    owner, plugin_owner, segment_plugin, toggle_key, toggle_keys, tool_row_module, Contribution, Line, Module, Toggle, ViewUse, PLUGIN_SEGMENTS,
+    PLUGIN_TOGGLES, PLUGIN_TOOLS,
 };
 
 #[test]
@@ -217,30 +217,45 @@ fn the_mail_manifest_declares_the_mail_contributions_and_the_d45_rights() {
     assert_eq!(owner(Contribution::Verb, "mail").map(|m| m.as_str()), Some("base"), "the verb mail stays a core verb");
 }
 
-/// PH-23, PH§6.1 row `zygo-workspace`, D21, D45: the manifest of `zygo-workspace` gives the tool `workspace_down`, is
-/// gated by the key `workspace_tool`, and holds the rights of D45; no module of `Module::ALL` declares the tool. The
-/// hook `workspace`, the verbs `down`, `ls` and `workspace`, and the checks of the former module `workspace` stay core
-/// contributions of `base` (the node report of PH-23 names why).
+/// PH-23, PH§6.1 row `zygo-workspace`, D21, D45: the manifest of `zygo-workspace` gives the tool `workspace_down`, the
+/// verbs `down`, `ls` and `workspace`, the doctor check `mail-twin` and the config checks of the former module
+/// `workspace`, and holds the rights of D45; it has no `toggle` of its own (its tool checks the key `workspace_tool`).
+/// No module of `Module::ALL` declares a contribution of the former module: the declarations are of `PLUGIN_DECLS`.
 #[test]
-fn the_workspace_manifest_declares_the_tool_and_the_d45_rights() {
+fn the_workspace_manifest_declares_its_contributions_and_the_d45_rights() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/zygo-workspace/zygo/plugin.toml");
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let m: toml::Table = text.parse().unwrap_or_else(|e| panic!("{path}: {e}"));
     let strings = |v: &toml::Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect() };
     assert_eq!(m["name"].as_str(), Some("zygo-workspace"));
-    assert_eq!(m["toggle"].as_str(), Some("workspace_tool"));
+    assert!(!m.contains_key("toggle"), "no toggle: the tool checks workspace_tool");
     assert_eq!(strings(&m["fs"]), ["workspace", "repo:read"]);
     assert_eq!(strings(&m["exec"]), ["tmux", "zygo", "systemd-run"]);
     assert_eq!(strings(&m["inherit_env"]), ["tmux", "zygo", "systemd-run"]);
     assert_eq!(strings(&m["zygo_verbs"]), ["down"]);
     assert_eq!(
         strings(&m["env"]),
-        ["ZYGO_WORKSPACE", "ZYGO_PANE", "ZYGO_SESSION", "TMUX", "TMUX_PANE", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"]
+        [
+            "ZYGO_WORKSPACE",
+            "ZYGO_PANE",
+            "ZYGO_SESSION",
+            "ZYGO_SESSION_DIR",
+            "TMUX",
+            "TMUX_PANE",
+            "XDG_RUNTIME_DIR",
+            "GIT_CEILING_DIRECTORIES",
+            "GIT_DISCOVERY_ACROSS_FILESYSTEM"
+        ]
     );
     assert_eq!((m["git"].as_bool(), m["probe"].as_bool()), (Some(true), Some(true)));
     let c = m["contributes"].as_table().unwrap();
     assert_eq!(strings(&c["tools"]), ["workspace_down"]);
-    assert!(m["limits"].as_table().unwrap().contains_key("tool.workspace_down"), "[limits] tool.workspace_down");
+    assert_eq!(strings(&c["verbs"]), ["down", "ls", "workspace"]);
+    assert_eq!(strings(&c["doctor"]), ["mail-twin"]);
+    assert_eq!(strings(&c["config"]), ["limits-members", "mail", "loadouts"]);
+    let limits = m["limits"].as_table().unwrap();
+    assert!(limits.contains_key("tool.workspace_down"), "[limits] tool.workspace_down");
+    assert!(limits.contains_key("doctor.mail-twin"), "[limits] doctor.mail-twin");
     assert!(owner(Contribution::Tool, "workspace_down").is_none());
     for (kind, name) in [
         (Contribution::Hook, "workspace"),
@@ -254,6 +269,7 @@ fn the_workspace_manifest_declares_the_tool_and_the_d45_rights() {
         (Contribution::ConfigCheck, "mail"),
         (Contribution::ConfigCheck, "loadouts"),
     ] {
-        assert_eq!(owner(kind, name).map(|m| m.as_str()), Some("base"), "{name} stays a core contribution");
+        assert!(owner(kind, name).is_none(), "{name}: no module declares it");
+        assert_eq!(plugin_owner(kind, name), Some("zygo-workspace"), "{name} is of PLUGIN_DECLS");
     }
 }
