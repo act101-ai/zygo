@@ -18,8 +18,8 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_core::ClientSpec;
-use zygo_hooks::statusline::preview;
 use zygo_hooks::statusline::render::{glyphs, icon_set_with, ColorMode, IconSet, RenderEnv};
+use zygo_hooks::statusline::{plugin_segments, preview, StatusPayload};
 use zygo_plugins::check::esc;
 use zygo_plugins::select::{selection, PluginId, Selection, DEFAULT_STYLE_PLUGIN};
 use zygo_plugins::snapshot::{approval_of, missing_commands, Approval};
@@ -385,7 +385,15 @@ fn preview(ctx: &DoctorCtx) -> Vec<String> {
         r.color = ColorMode::Off;
     }
     let mut out: Vec<String> = faults.iter().map(|f| format!("statusline: {} ignored: {}", f.key, f.reason)).collect();
-    out.extend(preview::lines(&r, &settings).into_iter().filter(|l| !l.is_empty()).map(|l| format!("preview: {l}")));
+    // PH-18, PH§6.3 row "HUD segment": the segments of the plugins (the session's active set; outside a session, the
+    // selection of the merged config), called with the sample data at the width and icon set of the preview.
+    let mut d = preview::sample();
+    let merged = || Some(ctx.merged.clone());
+    if let Some(plugins) = super::plugin_verbs::open(ctx.env.paths, verb.session_dir.as_ref(), &merged) {
+        let (mut session, _scratch) = plugins.into_parts();
+        d.plugins = plugin_segments(&mut session, &StatusPayload::with_icons(&d, r.icons), r.width);
+    }
+    out.extend(preview::lines_of(&d, &r, &settings).into_iter().filter(|l| !l.is_empty()).map(|l| format!("preview: {l}")));
     out
 }
 
