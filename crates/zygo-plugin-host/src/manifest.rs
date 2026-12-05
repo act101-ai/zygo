@@ -53,8 +53,19 @@ pub struct Manifest {
 }
 
 /// The environment names a plugin may declare in `env = [..]` (D42). Another name turns the plugin off.
-pub const ENV_NAMES: &[&str] =
-    &["ZYGO_WORKSPACE", "ZYGO_PANE", "ZYGO_SESSION", "TMUX", "TMUX_PANE", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"];
+/// `ZYGO_SESSION_DIR` (the session test of `zygo workspace approve`) and `XDG_RUNTIME_DIR` (the folder of a slice
+/// wrapper of `zygo up`) are of the moved workspace verbs (PH-23).
+pub const ENV_NAMES: &[&str] = &[
+    "ZYGO_WORKSPACE",
+    "ZYGO_PANE",
+    "ZYGO_SESSION",
+    "ZYGO_SESSION_DIR",
+    "TMUX",
+    "TMUX_PANE",
+    "XDG_RUNTIME_DIR",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+];
 
 /// The core config sections that no plugin may read (D47): they hold credentials.
 pub const CREDENTIAL_SECTIONS: &[&str] = &["providers", "auth", "keys"];

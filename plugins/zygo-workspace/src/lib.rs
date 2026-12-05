@@ -1,13 +1,19 @@
-//! The plugin `zygo-workspace` (plugin host design PH§6.1, PH-23): the module `workspace_tool` out of the binary. It
-//! gives the MCP tool `workspace_down` (workspaces design AU65, the fallback of W§17 PW15): it runs `zygo down` for the
-//! workspace of the session's member and returns at once; the workspace stops after the turn.
+//! The plugin `zygo-workspace` (plugin host design PH§6.1, PH-23): the modules `workspace` and `workspace_tool` out of
+//! the binary. It gives the MCP tool `workspace_down` (workspaces design AU65, the fallback of W§17 PW15), the verbs
+//! `up`, `down`, `ls` and `workspace` ([`verb`]), the hook `workspace`, the doctor checks `tmux`, `workspace-files`
+//! and `mail-twin`, and the config checks `limits-members`, `mail` and `loadouts`.
 //!
-//! The logic is plain Rust over [`Host`] and the root folder `workspace`, so its tests run on the build machine; only
-//! a `wasm32` build has the component (`component`).
+//! The code is the code of the crate `zygo-workspace` and of the core parts it reads (`zcore`, `zc`, `zwork`,
+//! `zproxy`). On the build machine each system call is the core's, so the tests of the moved code run there; in the
+//! component each one is the host import that gives the same fact ([`sys`]). WASI has no file mode and no
+//! `O_NOFOLLOW`: a file or folder the component makes gets the host's default mode, and the privacy of the state rests
+//! on the `0700` folders of the roots `workspace` and `workspace-cache`; a link is refused by a check of its metadata
+//! before the open.
 
 pub mod sys;
 pub mod tool;
 pub mod tool_state;
+pub mod verb;
 pub mod zc;
 pub mod zcore;
 pub mod zproxy;
@@ -91,6 +97,7 @@ pub(crate) mod bindings {
                 import zygo:host/approvals@1.1.0;
                 export zygo:host/tool@1.1.0;
                 export zygo:host/config-check@1.1.0;
+                export zygo:host/verb@1.1.0;
             }
         ",
         world: "zygo:workspace/workspace",
@@ -172,6 +179,53 @@ mod component {
                 Some(core_config::RepositoryLoadout::NotAdded) | None => R::NotAdded,
             };
             crate::zc::check::check(&name, &cfg, repository).iter().map(|v| v.frame()).collect()
+        }
+    }
+
+    impl crate::bindings::exports::zygo::host1_1_0::verb::Guest for Workspace {
+        /// The verb `name` with the core's argument list (`verb::split`).
+        fn run(name: String, args: Vec<String>, _tty: bool) -> crate::bindings::exports::zygo::host1_1_0::verb::VerbOutput {
+            let o = verb_run(&name, &args);
+            crate::bindings::exports::zygo::host1_1_0::verb::VerbOutput { stdout: o.stdout, stderr: o.stderr, code: o.code }
+        }
+    }
+
+    /// The built-in and user layers of the config (`core-config` scope `user`).
+    fn user_config() -> Result<crate::zc::Config, String> {
+        crate::zc::Config::from_sections(&|s: &str| core_config::section(s, core_config::Scope::User))
+    }
+
+    /// The session folder of the call, as the core's `SessionDir::from_env` names it: `ZYGO_SESSION_DIR` when it is set
+    /// and not empty; `None` outside a session.
+    fn session_folder() -> Option<std::path::PathBuf> {
+        std::env::var_os("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()).map(std::path::PathBuf::from)
+    }
+
+    fn verb_run(name: &str, args: &[String]) -> crate::verb::VerbOut {
+        let Some((slash, save, rest)) = crate::verb::split(args) else {
+            return crate::verb::VerbOut { stderr: format!("zygo-workspace: verb {name}: not a call of the core"), code: 2, ..Default::default() };
+        };
+        let env = |k: &str| std::env::var_os(k);
+        let ctx = crate::verb::Ctx {
+            slash,
+            save,
+            paths: crate::zcore::paths::Paths::from_env(),
+            cwd: crate::sys::cwd(),
+            env: &env,
+            user_config: &user_config,
+            tmux: crate::verb::tmux_program(),
+            zygo: crate::sys::current_exe(),
+            session_dir: session_folder(),
+        };
+        match name {
+            "ls" => crate::verb::reply(crate::verb::ls(&ctx, rest)),
+            "down" if slash => crate::verb::reply(crate::verb::down_slash(&ctx, rest)),
+            "down" => {
+                let code = crate::verb::down_cli(&ctx, rest, &mut std::io::stdout().lock(), &mut std::io::stderr().lock());
+                crate::verb::VerbOut { code, ..Default::default() }
+            }
+            "workspace" => crate::verb::reply(crate::verb::workspace(&ctx, rest)),
+            _ => crate::verb::VerbOut { stderr: format!("zygo-workspace has no verb {name}"), code: 1, ..Default::default() },
         }
     }
 

@@ -234,3 +234,23 @@ pub(crate) fn realpath(path: &str) -> Option<String> {
     }
     zygo_core::paths::canonical(p).ok()?.into_os_string().into_string().ok()
 }
+
+/// `probe.home`: the home folder of the zygo process, as the core's pool rule reads it (`zygo_workspace::pool::home`):
+/// `HOME` (`USERPROFILE` on Windows) when it is absolute, else the OS home folder; none when neither is an absolute
+/// path, or the path is not UTF-8.
+pub(crate) fn home() -> Option<String> {
+    home_with(&|k| std::env::var_os(k))
+}
+
+/// [`home`] with the environment `var`.
+pub(crate) fn home_with(var: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<String> {
+    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    var(key)
+        .map(std::path::PathBuf::from)
+        .filter(|h| h.is_absolute())
+        .or_else(std::env::home_dir)
+        .filter(|h| h.is_absolute())?
+        .into_os_string()
+        .into_string()
+        .ok()
+}

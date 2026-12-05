@@ -71,6 +71,51 @@ impl Prog {
     }
 }
 
+/// The path of the program `name` (a program of the manifest's `exec`): the first in the absolute entries of `PATH`
+/// on the build machine (`which`); in the component the path that the host resolves (`spawn.which`). `None` when it is
+/// not found.
+pub fn program(name: &str) -> Option<PathBuf> {
+    #[cfg(target_arch = "wasm32")]
+    return crate::bindings::zygo::host1_1_0::spawn::which(name).map(PathBuf::from);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let path = std::env::var_os("PATH")?;
+        let entries: Vec<PathBuf> = std::env::split_paths(&path).filter(|p| p.is_absolute()).collect();
+        if entries.is_empty() {
+            return None;
+        }
+        let joined = std::env::join_paths(entries).ok()?;
+        which_in(name, &joined)
+    }
+}
+
+/// The first file `name` with an execute bit (unix) in the folders of the search path `path`.
+#[cfg(not(target_arch = "wasm32"))]
+fn which_in(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    std::env::split_paths(path).map(|d| d.join(name)).find(|p| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        }
+        #[cfg(not(unix))]
+        {
+            p.is_file()
+        }
+    })
+}
+
+/// A folder is at `p`, links followed. In the component: `probe.stat` of `p` (a path outside the roots too).
+pub fn is_dir(p: &Path) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use crate::bindings::zygo::host1_1_0::probe;
+        return probe::stat(&p.to_string_lossy(), true).is_some_and(|m| m.kind == probe::Kind::Dir);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    std::fs::metadata(p).is_ok_and(|m| m.is_dir())
+}
+
 /// Nothing is at `p`, no link followed (`lstat` gives `NotFound`). In the component: `probe.stat` of `p` gives none.
 pub fn missing(p: &Path) -> bool {
     #[cfg(target_arch = "wasm32")]
@@ -312,8 +357,8 @@ impl std::fmt::Display for ExitStatus {
 
 /// The part of `std::process::Command` that the moved code uses, for the component: the program is run through
 /// `spawn` (a declared program of `exec`). `env_clear` cannot clear the host's base environment of a program of
-/// `inherit_env`; it removes the names that [`crate::env::cleaned`] takes out (the only names a caller of the core
-/// leaves out of a cleared environment), and the caller's `envs` are set on top.
+/// `inherit_env` (zygo's own); it removes the names that [`crate::env::cleaned`] takes out of zygo's environment (the
+/// one caller of `env_clear`, `new_session`, passes that cleaned environment), and the caller's `envs` are set on top.
 #[cfg(target_arch = "wasm32")]
 #[derive(Debug, Clone)]
 pub struct Command {
@@ -323,8 +368,12 @@ pub struct Command {
 
 #[cfg(target_arch = "wasm32")]
 impl Command {
+    /// The host runs a program of `exec` by its declared name and finds it itself; the component names a program by
+    /// the path that `spawn.which` gave ([`program`]), so the last part of the path is the name that is run.
     pub fn new(program: impl AsRef<std::ffi::OsStr>) -> Command {
-        Command { prog: Prog::new(&program.as_ref().to_string_lossy()), clear: false }
+        let p = Path::new(program.as_ref());
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned());
+        Command { prog: Prog::new(&name), clear: false }
     }
 
     pub fn arg(&mut self, a: impl AsRef<std::ffi::OsStr>) -> &mut Command {
@@ -381,8 +430,12 @@ impl Command {
     pub fn options(&self, terminal: bool) -> crate::bindings::zygo::host1_1_0::spawn::Options {
         let mut unset = self.prog.unset_env.clone();
         if self.clear {
+            // The rule of `env::cleaned` on the host's base environment (zygo's own, `inherit_env`): its names always,
+            // and the names of an agent's launch when `ZYGO_SESSION` is set (inside an agent).
+            let inside = std::env::var_os("ZYGO_SESSION").is_some();
             let set = |n: &&str| self.prog.set_env.iter().any(|(k, _)| k == n);
-            unset.extend(crate::env::REMOVE_ALWAYS.iter().chain(crate::env::REMOVE_INSIDE_AGENT).filter(|n| !set(n)).map(|n| n.to_string()));
+            let agent: &[&str] = if inside { crate::env::REMOVE_INSIDE_AGENT } else { &[] };
+            unset.extend(crate::env::REMOVE_ALWAYS.iter().chain(agent).filter(|n| !set(n)).map(|n| n.to_string()));
         }
         crate::bindings::zygo::host1_1_0::spawn::Options {
             cwd: self.prog.cwd.as_ref().map(|d| d.to_string_lossy().into_owned()),

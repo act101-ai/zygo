@@ -698,6 +698,18 @@ fn a_refused_right_turns_the_plugin_off_with_one_line() {
     }
 }
 
+/// PH-23: `ZYGO_SESSION_DIR` and `XDG_RUNTIME_DIR` are names a plugin may declare in `env` (the names the moved
+/// workspace verbs read); `HOME` stays refused.
+#[test]
+fn the_workspace_env_names_load() {
+    let fx = Fixture::new();
+    let mut src = plugin("alpha", "", &["t"]);
+    let text = "name = \"alpha\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\nenv = [\"ZYGO_SESSION_DIR\", \"XDG_RUNTIME_DIR\"]\n\n[contributes]\ntools = [\"t\"]\n";
+    src.manifest = toml::from_str(text).expect("manifest");
+    let set = host(fx.env()).load_set(vec![src], Box::new(Arc::new(MemoryFaults::default())));
+    assert_eq!(set.lines, Vec::<String>::new());
+}
+
 /// D42 to D48: the approval step shows each right of 1.1.0.
 #[test]
 fn approval_lines_list_the_rights_of_1_1_0() {

@@ -208,6 +208,9 @@ interface probe {
     /// The canonical form of an absolute path, every link followed (`std::fs::canonicalize`); none when it cannot be
     /// resolved. WASI has no such call; the moved code compares canonical paths (PH-23).
     realpath: func(path: string) -> option<string>;
+    /// The home folder of the zygo process: `HOME` (`USERPROFILE` on Windows) when absolute, else the OS home folder;
+    /// none when there is no absolute one. The `~` of a config path (`[workspace] pool`) expands to it (PH-23).
+    home: func() -> option<string>;
 }
 
 /// The session folders of the members of the user's workspaces (right `fs = ["workspace"]`; PH-23). A session id is

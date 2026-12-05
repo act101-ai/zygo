@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::zcore::file_lock::{FileLock, Mode};
 #[cfg(not(target_arch = "wasm32"))]
@@ -550,6 +552,7 @@ const LOCK_FILE: &str = "lock";
 const OP_LOCK_FILE: &str = "op.lock";
 const ERRORS_FILE: &str = "errors.log";
 /// The time between two tries for a lock that another holder has.
+#[cfg(not(target_arch = "wasm32"))]
 const LOCK_POLL: Duration = Duration::from_millis(5);
 /// A temporary file older than this belongs to no live writer (W§7.3).
 const TMP_MAX_AGE: Duration = Duration::from_secs(60);

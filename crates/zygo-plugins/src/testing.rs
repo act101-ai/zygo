@@ -215,7 +215,7 @@ fn make_template() -> anyhow::Result<Template> {
 }
 
 /// The default set installed under `paths`, as a sync and an approval leave it: the store copy of each plugin of the
-/// test marketplace, its approval and its precompiled file, and the lines of [`default_set_config`] appended to the
+/// test marketplace, its approval (added to an approvals file that is there) and its precompiled file, and the lines of [`default_set_config`] appended to the
 /// user config file (made when it does not exist; not again when it has them). The marketplace and the template are
 /// made once for each process.
 pub fn install_default_set(paths: &Paths) -> anyhow::Result<()> {
@@ -225,7 +225,15 @@ pub fn install_default_set(paths: &Paths) -> anyhow::Result<()> {
     if let Some(parent) = paths.approvals_file.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::copy(&t.paths.approvals_file, &paths.approvals_file)?;
+    // An approvals file that is there keeps its entries (a test's workspace approvals, PH-23): the entries of the set
+    // are appended once.
+    let set = std::fs::read_to_string(&t.paths.approvals_file)?;
+    match std::fs::read_to_string(&paths.approvals_file) {
+        Ok(old) if old.contains(&set) => {}
+        Ok(old) => std::fs::write(&paths.approvals_file, format!("{old}{}{set}", if old.is_empty() || old.ends_with('\n') { "\n" } else { "\n\n" }))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::write(&paths.approvals_file, &set)?,
+        Err(e) => return Err(e.into()),
+    }
     if let Some(parent) = paths.config_file.parent() {
         std::fs::create_dir_all(parent)?;
     }

@@ -94,6 +94,7 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 /// The log is cut to its newest whole lines within this size (AU97, D9).
 const LOG_KEEP: u64 = 32 * 1024;
 /// The most bytes read from a launcher's `pid` file (D21).
+#[cfg(not(target_arch = "wasm32"))]
 const PID_MAX_BYTES: u64 = 32;
 /// Pane commands that are shells: step 9 does not warn about them (AU24, D20).
 const SHELLS: [&str; 13] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "ash", "nu", "elvish", "xonsh"];

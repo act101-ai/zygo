@@ -1,26 +1,22 @@
 //! `zygo workspace` and `/zygo:workspace` (W§12): the status of this session's or this folder's workspace; `zygo
 //! workspace approve` (workspace definition design R§7.1): approve this repository's workspace files on this machine.
+//! The status is the verb `workspace` of the plugin `zygo-workspace` (PH-23); this row keeps its command line, its help
+//! text and its slash command. `approve` stays in the core: the plugin loads only when its own approval in the
+//! approvals file reads, and `approve` must run, and report, when that file is missing, invalid or not writable.
 
 use std::io::{BufRead, Write};
 
-use anyhow::anyhow;
-use zygo_workspace::admin;
-
 use super::verbs::VerbCtx;
-use super::{cwd_error, op5, UsageError};
+use super::{op5, workspace_text};
 
-/// `approve` first, before the OP5 check (R§7.1 step 1: it runs on native Windows); else the OP5 check, then (D6) no
-/// `--save` and no argument, then `admin::status` with the current folder (D10) and `ZYGO_WORKSPACE`.
+/// `approve` first, before the OP5 check (R§7.1 step 1: it runs on native Windows); else the OP5 check, then the verb
+/// `workspace` of the plugin (`plugins/zygo-workspace/src/verb.rs` `workspace`).
 pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     if args.first().is_some_and(|a| a == "approve") {
         return approve(ctx, &args[1..], &mut std::io::stdin().lock(), &mut std::io::stderr());
     }
     op5()?;
-    if ctx.save || !args.is_empty() {
-        return Err(UsageError("workspace takes no arguments".into()).into());
-    }
-    let cwd = std::env::current_dir().map_err(|e| anyhow!(cwd_error(&e)))?;
-    admin::status(&ctx.paths, &cwd, std::env::var_os("ZYGO_WORKSPACE").as_deref())
+    workspace_text(ctx, "workspace", args)
 }
 
 /// The reply of `/zygo:workspace approve`, for every argument list (WD-15 plan call 2, the DR-3 form).

@@ -399,7 +399,7 @@ fn agents(store: &Store, ws: &Workspace) -> (usize, usize, usize) {
 /// so the AU62 check refuses it.
 fn parent_missing(sock: &Path) -> bool {
     match sock.parent().filter(|p| !p.as_os_str().is_empty()) {
-        Some(parent) => matches!(fs::symlink_metadata(parent), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
+        Some(parent) => crate::sys::missing(parent),
         None => false,
     }
 }
@@ -781,6 +781,7 @@ fn real_dir(dir: &Path) -> std::io::Result<bool> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         Err(_) => {}
     }
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut b = fs::DirBuilder::new();
     #[cfg(unix)]
     {

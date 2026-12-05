@@ -6,6 +6,7 @@ use std::path::Path;
 use anyhow::bail;
 #[cfg(not(target_arch = "wasm32"))]
 use anyhow::Context;
+#[cfg(not(target_arch = "wasm32"))]
 use serde::Deserialize;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,12 +19,14 @@ pub enum Stored {
     AlreadyPresent,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Deserialize)]
 struct File {
     #[serde(default)]
     workspace: Vec<Entry>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Deserialize)]
 struct Entry {
     id: String,
@@ -42,6 +45,7 @@ fn hex64(s: &str) -> bool {
     lower_hex(s, 64)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl File {
     fn has(&self, ws_id: &str, digest: &str) -> bool {
         self.workspace.iter().any(|e| e.id == ws_id && e.digest == digest)

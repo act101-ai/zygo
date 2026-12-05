@@ -462,6 +462,16 @@ mod tests {
         assert_eq!(super::super::members::realpath(d.path().join("missing").to_str().unwrap()), None);
     }
 
+    /// PH-23: `probe.home` gives the home folder that `HOME` names when it is absolute, else the OS home folder; never a
+    /// relative path.
+    #[test]
+    fn probe_home_is_an_absolute_home_folder() {
+        let abs = |v: Option<&str>| super::super::members::home_with(&|_| v.map(std::ffi::OsString::from));
+        assert_eq!(abs(Some("/home/u")), Some("/home/u".to_string()));
+        assert!(abs(Some("rel/home")).is_none_or(|h| std::path::Path::new(&h).is_absolute()));
+        assert!(abs(None).is_none_or(|h| std::path::Path::new(&h).is_absolute()));
+    }
+
     /// PH-23: the caller's workspace-files read goes only to a plugin that declares the section `workspace`.
     #[test]
     fn workspace_files_needs_the_workspace_section() {

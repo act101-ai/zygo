@@ -17,9 +17,9 @@ inherit_env = ["tmux", "zygo", "systemd-run"]
 zygo_verbs = ["down"]
 git = true
 probe = true
-env = ["ZYGO_WORKSPACE", "ZYGO_PANE", "ZYGO_SESSION", "TMUX", "TMUX_PANE", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"]
-# The config checks read `[limits]`, `[mail]`, `[workspace]`, `[loadout]` and the names of `[profile]`.
-config = ["limits", "mail", "workspace", "loadout", "profile"]
+env = ["ZYGO_WORKSPACE", "ZYGO_PANE", "ZYGO_SESSION", "ZYGO_SESSION_DIR", "TMUX", "TMUX_PANE", "XDG_RUNTIME_DIR", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"]
+# The sections the moved code reads (`src/zc/mod.rs` `SECTIONS`).
+config = ["profile", "server", "limits", "mail", "workspace", "loadout"]
 
 # Each limit is the sum of the bounds the moved code takes today, plus 500 ms, under the cap (host-extension.md §3).
 [limits]
@@ -29,4 +29,5 @@ config = ["limits", "mail", "workspace", "loadout", "profile"]
 
 [contributes]
 tools = ["workspace_down"]
+verbs = ["down", "ls", "workspace"]
 config = ["limits-members", "mail", "loadouts"]

@@ -124,15 +124,6 @@ pub(crate) fn tmux_program() -> PathBuf {
     find_tmux().unwrap_or_else(|| PathBuf::from(NO_TMUX_PATH))
 }
 
-/// A usable session id (D8): `ZYGO_SESSION` as `env` gives it (`std::env::var_os` outside tests), `None` when it is
-/// unset or empty. Its users are the two reads that need a session id: `/zygo:down` (`down::session_of`) and the
-/// `zygo down` CLI form (`down::cli_opts`). It does not decide "inside an agent": that rule counts an empty value as
-/// set (AU64, AU95; `zygo-workspace/src/env.rs:62`, `up.rs:897`, `up.rs:1094`), so `zygo up` passes
-/// `ZYGO_SESSION` as it is.
-pub(crate) fn usable_session_id(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::ffi::OsString> {
-    env("ZYGO_SESSION").filter(|v| !v.is_empty())
-}
-
 /// The merged user config only (D3, AU10, AU22): no repository and no team layer.
 pub(crate) fn user_merged(paths: &Paths) -> Result<zygo_config::Merged, zygo_config::ConfigError> {
     zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None })
@@ -180,6 +171,66 @@ pub(crate) fn exe_or_exit() -> Result<PathBuf, i32> {
         print_err(&format!("zygo: {}\n", exe_error(&e)));
         1
     })
+}
+
+/// The plugin of the default set that gives the workspace verbs, the hook `workspace` and the workspace checks (PH-23).
+pub(crate) const WORKSPACE_PLUGIN: &str = "zygo-workspace";
+
+/// The line when the plugin `zygo-workspace` of the default set is not loaded (PH-23).
+pub(crate) const NO_WORKSPACE_PLUGIN: &str = "the plugin zygo-workspace is not loaded; zygo plugins shows the plugins of the default set";
+
+/// The reply of a verb of the plugin `zygo-workspace`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PluginVerbOut {
+    pub stdout: String,
+    pub stderr: String,
+    pub code: i32,
+}
+
+/// The verb `name` of the plugin `zygo-workspace` (PH-23; the protocol of `plugins/zygo-workspace/src/verb.rs`): the
+/// form (`cli` or `slash`) and `save` or `-` before `args`. The plugins are the session's (`ctx.session_dir`), else
+/// those of the user config. A CLI call runs in CLI mode, with zygo's stdin, stdout and stderr (D42); a slash call gets
+/// the time left of the hook bound (D43). `Err`: the line when the plugin is not loaded or faults.
+pub(crate) fn workspace_verb(ctx: &VerbCtx, name: &str, args: &[String]) -> Result<PluginVerbOut, String> {
+    use zygo_plugin_host::{Call, Form, Outcome, Point, Reply};
+    let mut full = vec![if ctx.slash { "slash" } else { "cli" }.to_string(), if ctx.save { "save" } else { "-" }.to_string()];
+    full.extend(args.iter().cloned());
+    let form = if ctx.slash {
+        Form::Slash { left: zygo_hooks::prompt::verb_time_left().unwrap_or(std::time::Duration::from_millis(4500)) }
+    } else {
+        Form::Cli
+    };
+    let opts = zygo_plugin_host::session::SessionOpts { cli: !ctx.slash, ..Default::default() };
+    let mut tries = vec![ctx.session_dir.as_ref()];
+    if ctx.session_dir.is_some() {
+        tries.push(None);
+    }
+    for sd in tries {
+        let Some(plugins) = plugin_verbs::open_with(&ctx.paths, sd, &|| plugin_verbs::local_merged(&ctx.paths), opts.clone()) else { continue };
+        let (mut session, _scratch) = plugins.into_parts();
+        let Some(c) = session.contributions(Point::Verb, &|_| true).into_iter().find(|c| c.plugin == WORKSPACE_PLUGIN && c.name == name) else {
+            continue;
+        };
+        return match session.call_as(&c, Call::Verb { args: full, tty: !ctx.slash && std::io::IsTerminal::is_terminal(&std::io::stdout()) }, form) {
+            Outcome::Contributed(Reply::Verb(o)) => Ok(PluginVerbOut { stdout: o.stdout, stderr: o.stderr, code: o.code }),
+            Outcome::Contributed(_) => Err(format!("zygo {name}: plugin {WORKSPACE_PLUGIN}: not a verb reply")),
+            Outcome::Absent(kind) => Err(format!("zygo {name}: plugin {WORKSPACE_PLUGIN}: verb fault ({}); no result", kind.as_str())),
+        };
+    }
+    Err(format!("zygo {name}: {NO_WORKSPACE_PLUGIN}"))
+}
+
+/// [`workspace_verb`] for a verb that gives a text: code 0 is the text, code 2 a [`UsageError`], code 3 an
+/// [`EscapedLines`] of the stderr lines, any other code an error with the plugin's stderr; a plugin that is not loaded
+/// or faults is an error with its line.
+pub(crate) fn workspace_text(ctx: &VerbCtx, name: &str, args: &[String]) -> anyhow::Result<String> {
+    match workspace_verb(ctx, name, args) {
+        Ok(o) if o.code == 0 => Ok(o.stdout),
+        Ok(o) if o.code == 2 => Err(UsageError(o.stderr).into()),
+        Ok(o) if o.code == 3 => Err(EscapedLines::new(o.stderr.lines()).into()),
+        Ok(o) => Err(anyhow::anyhow!(o.stderr)),
+        Err(line) => Err(anyhow::anyhow!(line)),
+    }
 }
 
 /// The `VerbCtx` of a CLI form.

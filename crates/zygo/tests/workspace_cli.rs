@@ -38,7 +38,7 @@ fn zygo_cmd(home: &Path, config: &str, path: &OsStr, args: &[&str], extra: &[(&s
     let tmux_tmp = home.join("tmux");
     std::fs::create_dir_all(&tmux_tmp).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
-    common::scratch_home(&mut cmd, home);
+    common::default_set_home(&mut cmd, home);
     for (k, _) in std::env::vars_os() {
         let Some(k) = k.to_str() else { continue };
         if k.starts_with("ZYGO_") || k.starts_with("CLAUDE") || k == "TMUX" || k == "TMUX_PANE" {
@@ -312,6 +312,7 @@ fn slash_verbs_take_the_marker_never_the_cwd() {
     let h = tempfile::tempdir().unwrap();
     let p = paths(h.path());
     std::fs::write(&p.config_file, "").unwrap();
+    zygo_plugins::testing::install_default_set(&p).unwrap();
     let ctx = VerbCtx { slash: true, save: false, session_dir: None, paths: p.clone() };
     let a = |v: &[&str]| -> Vec<String> { v.iter().map(|s| s.to_string()).collect() };
     for args in [a(&[]), a(&["--now"])] {

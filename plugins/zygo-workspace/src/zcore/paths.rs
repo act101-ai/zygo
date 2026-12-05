@@ -1,3 +1,4 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::env;
 use std::path::{Path, PathBuf};
 
@@ -13,18 +14,21 @@ pub struct Paths {
     pub usage_db: PathBuf,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn var(name: &str) -> Option<PathBuf> {
     env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 /// The OS home directory; the temp dir only if the OS gives none. Never a relative path.
+#[cfg(not(target_arch = "wasm32"))]
 fn os_home() -> PathBuf {
     env::home_dir().filter(|h| h.is_absolute()).unwrap_or_else(env::temp_dir)
 }
 
 /// The user config file when `ZYGO_CONFIG` is not set.
+#[cfg(not(target_arch = "wasm32"))]
 fn default_config_file() -> PathBuf {
-    #[cfg(any(unix, target_os = "wasi"))]
+    #[cfg(unix)]
     return var("HOME").unwrap_or_else(os_home).join(".config/zygo/config.toml");
     #[cfg(windows)]
     return var("APPDATA").unwrap_or_else(|| os_home().join("AppData").join("Roaming")).join("zygo").join("config.toml");
@@ -34,6 +38,7 @@ impl Paths {
     /// The folders and the file that hold zygo's own data for the lead guard (lead quick-edit design L§6.4 step 3b):
     /// the cache root (it holds each session directory), the folder of the default user config file (read from the
     /// environment, whatever `ZYGO_CONFIG` says), and the config file in use.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn own_data(&self) -> Vec<PathBuf> {
         let mut roots = vec![self.cache_dir.clone(), self.config_file.clone()];
         roots.extend(default_config_file().parent().map(Path::to_path_buf));
@@ -53,7 +58,8 @@ impl Paths {
         let cache_dir = root("workspace-cache").parent().map(Path::to_path_buf).unwrap_or_default();
         let data_dir = state.parent().map(|p| p.join("share/zygo")).unwrap_or_default();
         Paths {
-            config_file: default_config_file(),
+            // The component reads no config file by its path (`core-config`); this is the default path of the core.
+            config_file: crate::pool::home().map(|h| h.join(".config/zygo/config.toml")).unwrap_or_else(|| data_dir.join("config.toml")),
             sessions_dir: cache_dir.join("sessions"),
             marketplaces_dir: cache_dir.join("marketplaces"),
             plugin_store: data_dir.join("plugins"),
@@ -167,7 +173,7 @@ pub fn plain(p: &std::path::Path) -> PathBuf {
 
 /// `std::fs::canonicalize` followed by `plain`.
 pub fn canonical(p: &std::path::Path) -> std::io::Result<PathBuf> {
-    std::fs::canonicalize(p).map(|c| plain(&c))
+    crate::sys::canonical(p).map(|c| plain(&c))
 }
 
 #[cfg(test)]

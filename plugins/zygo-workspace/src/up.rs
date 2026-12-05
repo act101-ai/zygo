@@ -1385,7 +1385,7 @@ fn slice_checks(opts: &UpOpts, name: &str, id: &str, plan: &Plan) -> Result<Opti
         return Err(Exit { code: 2, message: format!("zygo: {n}: slice {s} needs systemd-run, which is not found; nothing started") });
     };
     let no_runtime = || fail(format!("zygo: {n}: slice {s} needs a runtime folder (XDG_RUNTIME_DIR) for the tmux socket; nothing started"));
-    let Some(rt) = opts.runtime_dir.as_deref().filter(|r| r.is_absolute() && fs::metadata(r).is_ok_and(|m| m.is_dir())) else {
+    let Some(rt) = opts.runtime_dir.as_deref().filter(|r| r.is_absolute() && crate::sys::is_dir(r)) else {
         return Err(no_runtime());
     };
     let socket = own_socket(rt, id);
@@ -2030,7 +2030,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
         .zip(&ids)
         .flat_map(|(w, wids)| w.panes.iter().zip(wids))
         .filter(|(_, id)| id.is_some())
-        .filter_map(|(p, _)| fs::canonicalize(&p.cwd).ok().filter(|c| c.is_dir()).map(|c| (p.key.clone(), c)))
+        .filter_map(|(p, _)| crate::sys::canonical(&p.cwd).ok().filter(|c| crate::sys::is_dir(c)).map(|c| (p.key.clone(), c)))
         .collect();
     let t0 = Instant::now();
     loop {
