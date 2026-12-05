@@ -253,6 +253,7 @@ impl Fixture {
             secret_policy: Default::default(),
             cli: false,
             exec_seam: None,
+            zygo_program: None,
         }
     }
 

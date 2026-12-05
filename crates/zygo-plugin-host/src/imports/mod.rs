@@ -272,6 +272,10 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
         let (deadline, cli) = (cx.data().deadline, cx.data().cli);
         Ok((granted(&cx).and_then(|g| process::spawn_run(g, &program, &args, stdin, &opts, deadline, cli)),))
     })?;
+    spawn.func_wrap("run-until", |cx: Cx<'_>, (program, args, stdin, opts, timeout_ms): (String, Vec<String>, Vec<u8>, process::RunOpts, u64)| {
+        let deadline = cx.data().deadline;
+        Ok((granted(&cx).and_then(|g| process::spawn_run_until(g, &program, &args, stdin, &opts, deadline, timeout_ms)),))
+    })?;
     spawn.func_wrap("start", |cx: Cx<'_>, (program, args, opts): (String, Vec<String>, process::Detached)| {
         Ok((granted(&cx).and_then(|g| process::spawn_start(g, &program, &args, &opts)),))
     })?;

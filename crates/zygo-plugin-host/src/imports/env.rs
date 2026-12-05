@@ -110,6 +110,10 @@ pub struct HostEnv {
     /// of the program, after the rights checks.
     #[doc(hidden)]
     pub exec_seam: Option<ExecFn>,
+    /// The test seam of `exec zygo` (PH-23): when set, the file that `zygo` resolves to in place of the running
+    /// binary; the rights checks and the program start are those of production.
+    #[doc(hidden)]
+    pub zygo_program: Option<PathBuf>,
 }
 
 impl HostEnv {

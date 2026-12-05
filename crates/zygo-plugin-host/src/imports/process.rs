@@ -85,6 +85,181 @@ pub(crate) fn spawn_run(
     run(cmd, stdin, deadline, &what)
 }
 
+/// The status of a program that the kernel reaped itself (SIGCHLD ignored): the host cannot know it (PH-23).
+pub(crate) const UNKNOWN_STATUS: i32 = i32::MIN;
+
+/// `spawn.run-until` (PH-23): [`spawn_run`] with the program in its own process group (unix) and stopped at the
+/// sooner of the call's limit `deadline` and `timeout_ms`. At the stop the whole group is killed and the call fails
+/// with the time limit text; a program that exited while a process of its group still holds stdout or stderr at the
+/// stop gives its status and the output read so far, after the group is killed. A program that the kernel reaped
+/// itself (SIGCHLD ignored) has the status [`UNKNOWN_STATUS`], and no kill follows its exit.
+pub(crate) fn spawn_run_until(
+    g: &Grant,
+    program: &str,
+    args: &[String],
+    stdin: Vec<u8>,
+    opts: &RunOpts,
+    deadline: Option<Duration>,
+    timeout_ms: u64,
+) -> Result<ProcessOutput, String> {
+    let what = format!("exec {program}");
+    if opts.terminal {
+        return Err(format!("{what}: run-until has no terminal form"));
+    }
+    check_program(g, program, args)?;
+    if let Some(seam) = &g.env.exec_seam {
+        return seam(&ExecCall { program: program.to_string(), args: args.to_vec(), stdin, detached: false });
+    }
+    let mut cmd = command(g, program, args)?;
+    if let Some(dir) = &opts.cwd {
+        if !Path::new(dir).is_absolute() {
+            return Err(format!("{what}: cwd {dir} is not an absolute path"));
+        }
+        cmd.current_dir(dir);
+    }
+    for k in &opts.unset_env {
+        cmd.env_remove(k);
+    }
+    for (k, v) in &opts.set_env {
+        cmd.env(k, v);
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    run_group(cmd, stdin, until(deadline, timeout_ms).unwrap_or_default(), &what)
+}
+
+/// A pipe read to its end on a thread into a shared buffer: the first [`MAX_OUTPUT`] bytes are kept and readable at
+/// any time, the rest is read and dropped; `done` gets one message at the end.
+fn shared_reader(pipe: Option<impl Read + Send + 'static>, done: mpsc::Sender<()>) -> std::sync::Arc<std::sync::Mutex<Vec<u8>>> {
+    let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let keep = std::sync::Arc::clone(&buf);
+    std::thread::spawn(move || {
+        if let Some(mut p) = pipe {
+            let mut chunk = [0u8; 8192];
+            loop {
+                match p.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let mut b = keep.lock().unwrap_or_else(|e| e.into_inner());
+                        let room = (MAX_OUTPUT as usize).saturating_sub(b.len());
+                        b.extend_from_slice(&chunk[..n.min(room)]);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        let _ = done.send(());
+    });
+    buf
+}
+
+/// SIGKILL to the process group that `child` leads. The caller has not reaped `child`, so its pid, which is the id of
+/// its group, names no other process.
+#[cfg(unix)]
+fn kill_group(child: &std::process::Child) {
+    // SAFETY: `kill` takes plain integers; see the function comment for why the group id is still ours.
+    unsafe {
+        libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+    }
+}
+
+/// Whether `child` has exited, read without reaping it (`waitid` with `WNOWAIT`), so its group can still be killed;
+/// `Err` when it cannot be read (ECHILD: the kernel reaped it).
+#[cfg(unix)]
+fn exited_unreaped(child: &std::process::Child) -> std::io::Result<bool> {
+    // SAFETY: `info` is zeroed plain data that `waitid` fills; `WNOWAIT` leaves the child unreaped.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        if libc::waitid(libc::P_PID, child.id() as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(info.si_pid() != 0)
+    }
+}
+
+/// The run of [`spawn_run_until`]: the leader of a process group, stopped at `limit`.
+fn run_group(mut cmd: Command, stdin: Vec<u8>, limit: Duration, what: &str) -> Result<ProcessOutput, String> {
+    let end = Instant::now().checked_add(limit);
+    let late = || format!("{what}: past the time limit of {} ms; stopped", limit.as_millis());
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("{what}: cannot start: {e}"))?;
+    if let Some(mut pipe) = child.stdin.take() {
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(&stdin);
+        });
+    }
+    let (tx, rx) = mpsc::channel::<()>();
+    let out = shared_reader(child.stdout.take(), tx.clone());
+    let err = shared_reader(child.stderr.take(), tx);
+    let past = || end.is_some_and(|e| Instant::now() >= e);
+    // The exit, read without a reap on unix while it can be; `Some(None)`: the kernel reaped the child.
+    let mut reaped: Option<Option<i32>> = None;
+    #[cfg(unix)]
+    loop {
+        match exited_unreaped(&child) {
+            Ok(true) => break,
+            Ok(false) if !past() => std::thread::sleep(Duration::from_millis(2)),
+            Ok(false) => {
+                kill_group(&child);
+                let _ = child.wait();
+                return Err(late());
+            }
+            Err(_) => {
+                reaped = Some(None);
+                break;
+            }
+        }
+    }
+    if reaped.is_none() && cfg!(not(unix)) {
+        loop {
+            match child.try_wait() {
+                Ok(Some(st)) => {
+                    reaped = Some(Some(st.code().unwrap_or(-1)));
+                    break;
+                }
+                Ok(None) if !past() => std::thread::sleep(Duration::from_millis(2)),
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(late());
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("{what}: {e}"));
+                }
+            }
+        }
+    }
+    let mut eof = 0;
+    while eof < 2 {
+        let wait = end.map_or(Duration::MAX, |e| e.saturating_duration_since(Instant::now()));
+        if rx.recv_timeout(wait).is_err() {
+            break;
+        }
+        eof += 1;
+    }
+    let held = eof < 2;
+    let status = match reaped {
+        Some(Some(code)) => code,
+        // The kernel reaped the child: no kill, because its pid may already name another process.
+        Some(None) => UNKNOWN_STATUS,
+        None => {
+            #[cfg(unix)]
+            if held {
+                kill_group(&child);
+            }
+            match child.wait() {
+                Ok(st) => st.code().unwrap_or(-1),
+                Err(_) => UNKNOWN_STATUS,
+            }
+        }
+    };
+    let take = |b: &std::sync::Mutex<Vec<u8>>| std::mem::take(&mut *b.lock().unwrap_or_else(|e| e.into_inner()));
+    Ok(ProcessOutput { status, stdout: take(&out), stderr: take(&err) })
+}
+
 /// `spawn.start`: the program in a new session (`setsid`), cwd `/`, stdin null, stdout and stderr to the root file
 /// `log` (in a writable root) or the null device. No wait: a thread reaps the child. Gives the pid.
 pub(crate) fn spawn_start(g: &Grant, program: &str, args: &[String], opts: &Detached) -> Result<u32, String> {
@@ -169,7 +344,10 @@ fn check_program(g: &Grant, program: &str, args: &[String]) -> Result<(), String
 /// found on the search `PATH`.
 fn resolve(g: &Grant, program: &str) -> Result<PathBuf, String> {
     if program == "zygo" {
-        return zygo_path();
+        return match &g.env.zygo_program {
+            Some(p) => Ok(p.clone()),
+            None => zygo_path(),
+        };
     }
     let search = g.env.exec_path.clone().or_else(|| std::env::var_os("PATH")).unwrap_or_default();
     find(program, &search).ok_or_else(|| format!("exec {program}: not found on PATH"))

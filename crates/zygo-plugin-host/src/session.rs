@@ -56,6 +56,9 @@ pub struct SessionOpts {
     pub secret_policy: Option<zygo_redact::DeadlinePolicy>,
     /// The `workspace` root; `None` is the workspace state folder of the paths.
     pub workspace: Option<PathBuf>,
+    /// The test seam of `exec zygo` (PH-23, [`HostEnv::zygo_program`]).
+    #[doc(hidden)]
+    pub zygo_program: Option<PathBuf>,
 }
 
 /// The production loader of `core-config.section` (D47): `user` loads the built-in and user layers (no repository,
@@ -168,6 +171,7 @@ impl Session {
             secret_policy: opts.secret_policy.unwrap_or_default(),
             cli: opts.cli,
             exec_seam: opts.exec_seam.clone(),
+            zygo_program: opts.zygo_program.clone(),
         };
         let set = match Host::new(HostOpts { log: log.clone(), epoch: Epoch::Ticker }) {
             Ok(host) => {

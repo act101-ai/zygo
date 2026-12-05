@@ -385,6 +385,7 @@ mod tests {
             secret_policy: Default::default(),
             cli: false,
             exec_seam: None,
+            zygo_program: None,
         };
         Grant::new(&m, Arc::new(env))
     }
@@ -530,5 +531,137 @@ mod tests {
         let e = process::git_ext(&g, GitKind::Hardened, Some(&dir), &args, &[], Vec::new(), process::until(None, 200)).unwrap_err();
         assert!(e.contains("past the time limit"), "{e}");
         assert!(at.elapsed() < Duration::from_secs(4), "{:?}", at.elapsed());
+    }
+
+    /// An executable `/bin/sh` script `name` in `dir` with `body`.
+    #[cfg(unix)]
+    fn script(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    /// Whether the process `pid` is gone within 2 s (a killed child of an ended parent is a zombie until init reaps it).
+    #[cfg(unix)]
+    fn gone(pid: &str) -> bool {
+        let end = Instant::now() + Duration::from_secs(2);
+        loop {
+            let alive = std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().unwrap().success();
+            if !alive {
+                return true;
+            }
+            if Instant::now() >= end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The grant of `exec = ["prog"]` whose search path is `dir`, then the system folders.
+    #[cfg(unix)]
+    fn sh_grant(dir: &Path) -> Grant {
+        let g = grant(dir, "exec = [\"prog\"]");
+        let mut env = (*g.env).clone();
+        env.exec_path = Some(format!("{}:/usr/bin:/bin", dir.display()).into());
+        Grant { env: Arc::new(env), ..g }
+    }
+
+    /// PH-23: `spawn.run-until` stops the program at its own bound and kills its whole process group (the shell and
+    /// its background child), with the text of a time limit.
+    #[cfg(unix)]
+    #[test]
+    fn run_until_kills_the_group_at_its_bound() {
+        use crate::imports::process::{self, RunOpts};
+        let d = tempfile::tempdir().unwrap();
+        script(d.path(), "prog", "dir=$(dirname \"$0\")\necho $$ > \"$dir/shell\"\nsleep 10 &\necho $! > \"$dir/child\"\nwait");
+        let g = sh_grant(d.path());
+        let at = Instant::now();
+        let e = process::spawn_run_until(&g, "prog", &[], Vec::new(), &RunOpts::default(), None, 300).unwrap_err();
+        assert!(e.contains("past the time limit"), "{e}");
+        assert!(at.elapsed() >= Duration::from_millis(300) && at.elapsed() < Duration::from_secs(3), "{:?}", at.elapsed());
+        for f in ["shell", "child"] {
+            let pid = std::fs::read_to_string(d.path().join(f)).unwrap().trim().to_string();
+            assert!(gone(&pid), "{f} {pid} still runs");
+        }
+    }
+
+    /// PH-23: the program exits, but its background child keeps stdout open: at the bound the host kills the group
+    /// and gives the status and the output read so far.
+    #[cfg(unix)]
+    #[test]
+    fn run_until_gives_the_output_read_so_far_when_a_child_holds_the_pipe() {
+        use crate::imports::process::{self, RunOpts};
+        let d = tempfile::tempdir().unwrap();
+        script(d.path(), "prog", "dir=$(dirname \"$0\")\nsleep 10 &\necho $! > \"$dir/child\"\necho held\nexit 3");
+        let g = sh_grant(d.path());
+        let at = Instant::now();
+        let o = process::spawn_run_until(&g, "prog", &[], Vec::new(), &RunOpts::default(), None, 300).unwrap();
+        assert!(at.elapsed() >= Duration::from_millis(300), "{:?}", at.elapsed());
+        assert_eq!((o.status, o.stdout.as_slice(), o.stderr.as_slice()), (3, &b"held\n"[..], &b""[..]));
+        let pid = std::fs::read_to_string(d.path().join("child")).unwrap().trim().to_string();
+        assert!(gone(&pid), "child {pid} still runs");
+    }
+
+    /// PH-23: a program that ends in time gives its status and output, with `set-env` applied and stdin passed.
+    #[cfg(unix)]
+    #[test]
+    fn run_until_gives_status_and_output_of_a_program_in_time() {
+        use crate::imports::process::{self, RunOpts};
+        let d = tempfile::tempdir().unwrap();
+        script(d.path(), "prog", "printf '%s' \"$K\"\ncat >&2\nexit 2");
+        let g = sh_grant(d.path());
+        let opts = RunOpts { set_env: vec![("K".into(), "v".into())], ..Default::default() };
+        let o = process::spawn_run_until(&g, "prog", &[], b"in".to_vec(), &opts, None, 5000).unwrap();
+        assert_eq!((o.status, o.stdout.as_slice(), o.stderr.as_slice()), (2, &b"v"[..], &b"in"[..]));
+    }
+
+    /// Child half of `run_until_with_sigchld_ignored_gives_an_unknown_status`: runs only when the parent sets
+    /// `ZYGO_HOST_SIGCHLD_DIR`.
+    #[cfg(unix)]
+    #[test]
+    fn child_run_until_sigchld_ignored() {
+        use crate::imports::process::{self, RunOpts, UNKNOWN_STATUS};
+        let Ok(dir) = std::env::var("ZYGO_HOST_SIGCHLD_DIR") else { return };
+        // SAFETY: `signal` with `SIG_IGN` has no memory effect; this process runs this one test only.
+        unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
+        let g = sh_grant(Path::new(&dir));
+        let o = process::spawn_run_until(&g, "prog", &[], Vec::new(), &RunOpts::default(), None, 5000).unwrap();
+        assert_eq!((o.status, o.stdout.as_slice()), (UNKNOWN_STATUS, &b"done\n"[..]));
+    }
+
+    /// PH-23: with SIGCHLD ignored the kernel reaps the program itself; the exit is not an error, its status is
+    /// unknown (the lowest `s32`) and the output is given.
+    #[cfg(unix)]
+    #[test]
+    fn run_until_with_sigchld_ignored_gives_an_unknown_status() {
+        let d = tempfile::tempdir().unwrap();
+        script(d.path(), "prog", "echo done");
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "imports::ext::tests::child_run_until_sigchld_ignored", "--nocapture", "--test-threads=1"])
+            .env("ZYGO_HOST_SIGCHLD_DIR", d.path())
+            .output()
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(o.status.code(), Some(0), "{text}");
+        assert!(text.contains("1 passed"), "{text}");
+    }
+
+    /// PH-23: the test seam `zygo_program` is the file that `exec zygo` runs; the `zygo_verbs` check still applies.
+    #[cfg(unix)]
+    #[test]
+    fn the_zygo_program_seam_is_the_file_of_exec_zygo() {
+        use crate::imports::process::{self, RunOpts};
+        let d = tempfile::tempdir().unwrap();
+        let stub = script(d.path(), "zygo-stub", "printf '%s ' \"$@\"");
+        let g = grant(d.path(), "exec = [\"zygo\"]\nzygo_verbs = [\"down\"]");
+        let mut env = (*g.env).clone();
+        env.zygo_program = Some(stub);
+        let g = Grant { env: Arc::new(env), ..g };
+        let args: Vec<String> = ["down", "--", "app"].map(String::from).to_vec();
+        let o = process::spawn_run_until(&g, "zygo", &args, Vec::new(), &RunOpts::default(), None, 5000).unwrap();
+        assert_eq!(o.stdout, b"down -- app ");
+        assert!(process::spawn_run_until(&g, "zygo", &["up".to_string()], Vec::new(), &RunOpts::default(), None, 5000).is_err());
     }
 }

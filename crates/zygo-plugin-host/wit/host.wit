@@ -196,6 +196,12 @@ interface spawn {
     }
     /// As `exec.run`, with the options. It waits for the program up to the call's limit.
     run: func(program: string, args: list<string>, stdin: list<u8>, opts: options) -> result<output, string>;
+    /// `run` with the program in its own process group, stopped after `timeout-ms` when the call's limit is not sooner
+    /// (the bound of `workspace_down`; PH-23). At the stop the host kills the whole group, and the error text holds
+    /// `past the time limit`. When the program exits but a process of its group still holds stdout or stderr at the
+    /// stop, the host kills the group and gives the status and the output read so far: such a result comes at the stop,
+    /// never before it. A status that the host cannot know (the kernel reaped the program itself) is the lowest `s32`.
+    run-until: func(program: string, args: list<string>, stdin: list<u8>, opts: options, timeout-ms: u64) -> result<output, string>;
     /// Start a program in a new session (`setsid`), cwd `/`, stdin null. No wait; the host reaps it. Gives the pid.
     start: func(program: string, args: list<string>, opts: detached) -> result<u32, string>;
     /// The path of a declared program as the host resolves it, or none.
