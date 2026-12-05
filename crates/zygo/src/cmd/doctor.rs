@@ -29,7 +29,6 @@ use zygo_work::policy::Policy;
 use zygo_workspace::loadout::builtin_solo;
 use zygo_workspace::mux::{self, Multiplexer, MuxError, MIN_VERSION};
 use zygo_workspace::pool;
-use zygo_workspace::up::GIT_BOUND;
 
 use super::status::repo_top;
 use super::verbs::VerbCtx;
@@ -261,8 +260,9 @@ pub const DOCTOR_CHECKS: &[DoctorCheck] = &[
 /// The lines of each check of [`DOCTOR_CHECKS`] that `keep` accepts and whose gate is active, in `order::DOCTOR`
 /// order (FM§6.9 "The gate"). A check has `clients: All` and no need, so the client and the session folder do not
 /// change the result; the toggles come from the merged config only (as `check_with`, FM-16). Each plugin check line
-/// of `plugin` (`(name, line)`, PH§6.3 "Doctor check") follows the core lines of its name's place in `order::DOCTOR`;
-/// the lines of a name outside that list come last, in the given order.
+/// of `plugin` (`(name, line)`, PH§6.3 "Doctor check") is at its name's place in `order::DOCTOR`, before the core lines
+/// that place keeps (`mail-twin`: the twin line of `zygo-workspace`, then the update line; PH-23); the lines of a name
+/// outside that list come last, in the given order.
 fn check_lines(ctx: &DoctorCtx, keep: fn(&DoctorCheck) -> bool, plugin: &[(String, String)]) -> Vec<String> {
     let config = |k: &str| ctx.merged.config.features.toggle(k);
     let view = || None;
@@ -270,16 +270,21 @@ fn check_lines(ctx: &DoctorCtx, keep: fn(&DoctorCheck) -> bool, plugin: &[(Strin
     let host = HostCtx::new(Agent::DEFAULT, false, Toggles::new(&config, &view, &overrides));
     let mut out: Vec<String> = Vec::new();
     for name in order::DOCTOR {
+        out.extend(plugin.iter().filter(|(n, _)| n == name).map(|(_, l)| l.clone()));
         if gate_of(Contribution::DoctorCheck, name).is_some_and(|(m, g)| host.active(m, g))
             && let Some(c) = DOCTOR_CHECKS.iter().find(|c| c.name == *name)
             && keep(c)
         {
             out.extend((c.lines)(ctx));
         }
-        out.extend(plugin.iter().filter(|(n, _)| n == name).map(|(_, l)| l.clone()));
     }
     out.extend(plugin.iter().filter(|(n, _)| !order::DOCTOR.contains(&n.as_str())).map(|(_, l)| l.clone()));
     out
+}
+
+/// The lines of every check with the plugin check lines `plugin` (`(name, line)`), as `zygo doctor` prints them.
+pub fn lines_with(ctx: &DoctorCtx, plugin: &[(String, String)]) -> Vec<String> {
+    check_lines(ctx, |_| true, plugin)
 }
 
 /// The lines of the checks with `in_report` (FM§6.9): no current folder, so no workspace-files or twin line.
@@ -396,18 +401,13 @@ fn workspace_files(ctx: &DoctorCtx) -> Vec<String> {
     definition_lines(cwd, ctx.merged, &paths.approvals_file, &paths.workspace_cache_dir(), ctx.git)
 }
 
-/// S§7.5: the twin line of the workspace of the mail verbs (`ZYGO_WORKSPACE`, else the checkout of the current folder;
-/// none: no line). Then the update line (K§6.5.5, phase 5 D52 (a), (b), (g)): it has no declared check, so it is the
-/// last line of the check that prints directly before it (FM-15 D57 (b)); it prints with or without a current folder.
-/// Then the client lines of the session of `ZYGO_SESSION_DIR` (phase 5 D91): those of `zygo status`.
+/// The core lines of the place `mail-twin`, after the twin line of the plugin `zygo-workspace` (S§7.5; PH-23,
+/// `plugins/zygo-workspace/src/doctor.rs`): the update line (K§6.5.5, phase 5 D52 (a), (b), (g)): it has no declared
+/// check, so it is the last line of the check that prints directly before it (FM-15 D57 (b)); it prints with or without
+/// a current folder. Then the client lines of the session of `ZYGO_SESSION_DIR` (phase 5 D91): those of `zygo status`.
 fn mail_twin(ctx: &DoctorCtx) -> Vec<String> {
     let paths = ctx.env.paths;
     let mut out = Vec::new();
-    if let Some(cwd) = &ctx.cwd {
-        if let Ok(ws) = super::mail::workspace_of(paths, cwd, (ctx.env.env)("ZYGO_WORKSPACE").as_deref(), GIT_BOUND) {
-            out.extend(twin_line(paths, &ws.id));
-        }
-    }
     // K§6.5.5, phase 5 D52 (a), (b), (g): the binary on disk against the last check; the last line.
     out.extend(super::status::update_line(&zygo_core::update_state::read_zygo(&paths.cache_dir), env!("CARGO_PKG_VERSION")));
     out.extend(session_client_lines(ctx.env.env, &paths.cache_dir));
@@ -620,15 +620,6 @@ fn style_lines(env: &Env, merged: &Merged, sel: &Selection, st: &StoreState, out
         let psel = selection(merged, zygo_config::profile::select(merged, Some(name)).as_ref());
         explicit(&format!("profile.{}.output_style", esc(name)), t, &psel, out);
     }
-}
-
-/// Mail sync design S§7.5: the twin line while the `state.json` `last_error` of workspace `ws_id` is the twin check,
-/// which the stopped pass writes and a pass that ends clears. Reads `state.json` only: no git, no lock. A missing or
-/// unreadable file gives no line, so `zygo doctor` still never fails (§8.2).
-pub fn twin_line(paths: &Paths, ws_id: &str) -> Option<String> {
-    let sp = zygo_hooks::mail_sync::SyncPaths::new(paths, ws_id).ok()?;
-    (zygo_hooks::mail_sync::last_error(&sp).as_deref() == Some(zygo_hooks::mail_sync::TWIN_CHECK))
-        .then(|| zygo_hooks::mail_sync::TWIN_LINE.to_string())
 }
 
 /// Reports and never refuses: exit 0, except an invalid config (§8.2).

@@ -26,8 +26,12 @@ config = ["profile", "server", "limits", "mail", "workspace", "loadout"]
 # LIMIT 5 s, the wait for `down` and its output (`crates/zygo-mcp/src/tools/workspace_down.rs:24` before PH-23), + 500 ms
 # for the state read and the reply; the 5 s wait is the plugin's own bound (`spawn.run-until`).
 "tool.workspace_down" = 5500
+# LIMIT 5 s, the checkout lookup of the doctor check `mail-twin` (`GIT_BOUND`, `crates/zygo/src/cmd/doctor.rs` `mail_twin`
+# before PH-23), + 500 ms for the state reads.
+"doctor.mail-twin" = 5500
 
 [contributes]
 tools = ["workspace_down"]
 verbs = ["down", "ls", "workspace"]
 config = ["limits-members", "mail", "loadouts"]
+doctor = ["mail-twin"]

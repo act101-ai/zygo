@@ -10,6 +10,7 @@
 //! on the `0700` folders of the roots `workspace` and `workspace-cache`; a link is refused by a check of its metadata
 //! before the open.
 
+pub mod doctor;
 pub mod sys;
 pub mod tool;
 pub mod tool_state;
@@ -98,6 +99,7 @@ pub(crate) mod bindings {
                 export zygo:host/tool@1.1.0;
                 export zygo:host/config-check@1.1.0;
                 export zygo:host/verb@1.1.0;
+                export zygo:host/doctor@1.1.0;
             }
         ",
         world: "zygo:workspace/workspace",
@@ -187,6 +189,26 @@ mod component {
         fn run(name: String, args: Vec<String>, _tty: bool) -> crate::bindings::exports::zygo::host1_1_0::verb::VerbOutput {
             let o = verb_run(&name, &args);
             crate::bindings::exports::zygo::host1_1_0::verb::VerbOutput { stdout: o.stdout, stderr: o.stderr, code: o.code }
+        }
+    }
+
+    impl crate::bindings::exports::zygo::host1_1_0::doctor::Guest for Workspace {
+        /// The check `mail-twin`: its lines in the raw form (a first `\n`; none: no line), with `ZYGO_WORKSPACE` and the
+        /// current folder of the call.
+        fn check(name: String) -> crate::bindings::exports::zygo::host1_1_0::doctor::CheckResult {
+            use crate::bindings::exports::zygo::host1_1_0::doctor::CheckResult;
+            match name.as_str() {
+                "mail-twin" => {
+                    let cwd = crate::sys::cwd();
+                    let lines = crate::doctor::twin_lines(
+                        &crate::zcore::paths::Paths::from_env(),
+                        cwd.as_deref(),
+                        std::env::var_os("ZYGO_WORKSPACE").as_deref(),
+                    );
+                    CheckResult::Ok(format!("\n{}", lines.join("\n")))
+                }
+                _ => CheckResult::Fail(format!("zygo-workspace has no doctor check {name}")),
+            }
         }
     }
 
