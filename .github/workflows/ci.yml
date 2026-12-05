@@ -317,8 +317,8 @@ jobs:
           HASH = re.compile(r"[0-9a-f]{64}")
           COMMIT = re.compile(r"[0-9a-f]{40}")
           PREFIX = "refs/ci/pass/"
-          # The number of (unit, system) pairs: 16 crates and 5 plugins on one system, install on three, premises on two.
-          MAX_LINES = 26
+          # The number of (unit, system) pairs: 16 crates and 6 plugins on one system, install on three, premises on two.
+          MAX_LINES = 27
           MAX_BYTES = 65536
 
           counts = {"written": 0, "present": 0, "refused": 0, "dropped": 0}
