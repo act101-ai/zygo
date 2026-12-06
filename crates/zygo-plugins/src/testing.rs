@@ -33,6 +33,16 @@ pub const TAG: &str = "v1.0.0";
 /// repository.
 pub const PLUGINS_DIR_VAR: &str = "ZYGO_PLUGINS_DIR";
 
+/// The environment variable that names the git program of the test marketplace and of its sync; without it, `git` of
+/// `PATH`. A test whose `PATH` names a stub git (a git that fails) gives the real one here, so the default set
+/// installs.
+pub const GIT_VAR: &str = "ZYGO_TEST_GIT";
+
+/// The git program of the default set: `$ZYGO_TEST_GIT`, else `git` of `PATH`.
+fn git_program() -> Option<PathBuf> {
+    std::env::var_os(GIT_VAR).filter(|g| !g.is_empty()).map(PathBuf::from)
+}
+
 /// The folder of the built plugins: `$ZYGO_PLUGINS_DIR`, else `target/plugins` of this repository.
 pub fn built_plugins_dir() -> PathBuf {
     match std::env::var_os(PLUGINS_DIR_VAR) {
@@ -75,7 +85,7 @@ fn version_of(dir: &Path) -> anyhow::Result<String> {
 /// `git <args>` in `dir`, with no user or system config and no signing.
 fn git(dir: &Path, args: &[&str]) -> anyhow::Result<()> {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    let out = Command::new("git")
+    let out = Command::new(git_program().unwrap_or_else(|| PathBuf::from("git")))
         .env("GIT_CONFIG_GLOBAL", null)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(["-c", "user.name=zygo-test", "-c", "user.email=zygo-test@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
@@ -192,7 +202,7 @@ fn make_template() -> anyhow::Result<Template> {
         .map_err(|e| anyhow!("the default-set config: {e:?}"))?;
     // A wide bound: on a loaded machine the check of a component can take seconds.
     let wide = Duration::from_secs(600);
-    let rep = sync::sync_with(&merged, &paths, wide, &sync::SyncOpts { per_marketplace: wide, ..Default::default() });
+    let rep = sync::sync_with(&merged, &paths, wide, &sync::SyncOpts { per_marketplace: wide, git_program: git_program(), ..Default::default() });
     if !rep.failures.is_empty() {
         bail!("the sync of the default set failed: {:?}", rep.failures);
     }
