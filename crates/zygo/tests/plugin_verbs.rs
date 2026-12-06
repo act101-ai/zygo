@@ -239,9 +239,9 @@ fn help_lists_a_plugin_verb_at_its_place_in_the_verb_order() {
 }
 
 #[test] // PH§6.3 "Doctor check": ok, warn and fail lines at their place in `order::DOCTOR`; the rest after the core
-// The plugin lines of a place come before the core lines of that place (PH-23, `check_lines` in
-// `crates/zygo/src/cmd/doctor.rs`: the twin line of `zygo-workspace`, then the update line of `mail-twin`).
 fn doctor_check_lines_appear_at_their_place_in_the_doctor_order() {
+    // The plugin lines of a place come before the core lines of that place (PH-23, `check_lines` in
+    // `crates/zygo/src/cmd/doctor.rs`: the twin line of `zygo-workspace`, then the update line of `mail-twin`).
     let h = home("");
     let sd = session(h.path(), "");
     let o = zygo(h.path(), Some(&sd), &["doctor"]);
