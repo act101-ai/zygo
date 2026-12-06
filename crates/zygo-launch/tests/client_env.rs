@@ -115,6 +115,7 @@ fn client_specs_hold_the_concern_11_values() {
             "ANTHROPIC_DEFAULT_HAIKU_MODEL",
             "CLAUDE_CODE_SUBAGENT_MODEL",
             "CLAUDE_CODE_GATEWAY_HINT_HEADERS",
+            "CLAUDE_CODE_DISABLE_AGENT_VIEW",
             "DISABLE_LOGIN_COMMAND",
             "DISABLE_LOGOUT_COMMAND",
         ]

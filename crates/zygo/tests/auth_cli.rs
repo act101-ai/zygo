@@ -383,15 +383,17 @@ fn auth_list_without_a_provider_lists_every_provider() {
         "acme keychain:acme-key set\n\
          anthropic env:ANTHROPIC_API_KEY missing\n\
          chat default {} no login\n\
-         claude no accounts\n\
+         claude default {} no login\n\
          codex default {} no login\n\
          local no key\n\
          oai keychain:oai-key missing\n\
          openai env:OPENAI_API_KEY missing\n\
-         sub no accounts\n\
+         sub default {} no login\n\
          viaenv env:{ENV_VAR} set\n",
         chat.display(),
-        codex.display()
+        home.join(".claude").display(),
+        codex.display(),
+        home.join(".claude").display()
     );
     assert_eq!((code, out.as_str(), err.as_str()), (0, want.as_str(), ""));
     no_secret(&k, &out, &err);
@@ -533,6 +535,10 @@ impl Home {
     fn auth(&self, kind: &str) -> std::path::PathBuf {
         self.home().join(".local/share/zygo/auth").join(kind)
     }
+    /// The `list` line of the account `default` (`~/.claude`) of the provider `sub`, with no login.
+    fn default_line(&self) -> String {
+        format!("sub default {} no login\n", self.home().join(".claude").display())
+    }
     fn claude_dir(&self, n: &str) -> std::path::PathBuf {
         self.auth("claude").join(n)
     }
@@ -660,7 +666,7 @@ fn auth_login_add_without_the_vendor_program_exits_2_naming_it() {
 fn auth_login_claude_list_reads_the_presence_of_the_login_only() {
     use std::os::unix::fs::PermissionsExt;
     let h = Home::new();
-    assert_eq!(h.run(&["sub", "list"], &[]), (0, "sub no accounts\n".into(), String::new()));
+    assert_eq!(h.run(&["sub", "list"], &[]), (0, h.default_line(), String::new()));
     let (a, b) = (h.claude_dir("alpha"), h.claude_dir("beta"));
     std::fs::create_dir_all(&a).unwrap();
     std::fs::create_dir_all(&b).unwrap();
@@ -670,7 +676,7 @@ fn auth_login_claude_list_reads_the_presence_of_the_login_only() {
     std::fs::write(&cred, &secret).unwrap();
     std::fs::set_permissions(&cred, std::fs::Permissions::from_mode(0o000)).unwrap();
     std::fs::write(h.auth("claude").join("a-file"), "").unwrap();
-    let want = format!("sub alpha {} {}\nsub beta {} no login\n", a.display(), logged_in(), b.display());
+    let want = format!("{}sub alpha {} {}\nsub beta {} no login\n", h.default_line(), a.display(), logged_in(), b.display());
     let list = h.run(&["sub", "list"], &[]);
     assert_eq!(list, (0, want.clone(), String::new()));
     let status = h.run(&["sub", "status"], &[]);
@@ -680,6 +686,23 @@ fn auth_login_claude_list_reads_the_presence_of_the_login_only() {
     let none = h.run(&["sub", "status", "gamma"], &[]);
     assert_eq!(none, (1, format!("sub gamma {} no account\n", h.claude_dir("gamma").display()), String::new()));
     no_token(&[&secret], &[&list, &status, &one]);
+}
+
+#[cfg(unix)]
+#[test] // operator report 2026-12-06: `list` shows the account `default`, Claude Code's own login (`~/.claude`, or the
+        // directory of CLAUDE_CONFIG_DIR), which a launch with no `claude_account` uses; `status default` is its line
+fn auth_login_claude_list_shows_the_default_login() {
+    let h = Home::new();
+    let own = h.home().join(".claude");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join(".credentials.json"), "{}").unwrap();
+    let line = format!("sub default {} {}\n", own.display(), logged_in());
+    assert_eq!(h.run(&["sub", "list"], &[]), (0, line.clone(), String::new()));
+    assert_eq!(h.run(&["sub", "status", "default"], &[]), (0, line, String::new()));
+    let other = h.home().join("cfg");
+    std::fs::create_dir_all(&other).unwrap();
+    let env = [("CLAUDE_CONFIG_DIR", other.to_str().unwrap())];
+    assert_eq!(h.run(&["sub", "list"], &env), (0, format!("sub default {} no login\n", other.display()), String::new()));
 }
 
 #[cfg(unix)]
@@ -694,14 +717,15 @@ fn auth_login_claude_linked_account_is_an_account() {
     std::os::unix::fs::symlink(&target, h.claude_dir("linked")).unwrap();
     let real = std::fs::canonicalize(&target).unwrap();
     let line = format!("sub linked {} {}\n", real.display(), logged_in());
-    assert_eq!(h.run(&["sub", "list"], &[]), (0, line.clone(), String::new()));
-    assert_eq!(h.run(&["sub", "status"], &[]), (0, line.clone(), String::new()));
+    let all = format!("{}{line}", h.default_line());
+    assert_eq!(h.run(&["sub", "list"], &[]), (0, all.clone(), String::new()));
+    assert_eq!(h.run(&["sub", "status"], &[]), (0, all.clone(), String::new()));
     assert_eq!(h.run(&["sub", "status", "linked"], &[]), (0, line.clone(), String::new()));
     // A link to no directory is no account.
     std::os::unix::fs::symlink(h.home().join("gone"), h.claude_dir("dangling")).unwrap();
     let dangling = h.run(&["sub", "status", "dangling"], &[]);
     assert_eq!(dangling, (1, format!("sub dangling {} no account\n", h.claude_dir("dangling").display()), String::new()));
-    assert_eq!(h.run(&["sub", "list"], &[]), (0, line, String::new()));
+    assert_eq!(h.run(&["sub", "list"], &[]), (0, all, String::new()));
     // rm removes the link and keeps the folder it points to, with its files.
     let (code, out, err) = h.run(&["sub", "rm", "linked"], &[]);
     assert_eq!((code, err.as_str()), (0, ""), "{out}");

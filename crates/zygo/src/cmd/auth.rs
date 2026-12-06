@@ -441,6 +441,12 @@ impl LoginCtx<'_> {
         self.var("HOME").or_else(|| self.var("USERPROFILE")).filter(|h| h.is_absolute())
     }
 
+    /// The account `default` of the Claude login client: the directory that `CLAUDE_CONFIG_DIR` names, else its own
+    /// config folder in the home (`~/.claude`). A launch with no `claude_account` uses it.
+    fn claude_default_dir(&self) -> Option<PathBuf> {
+        self.var("CLAUDE_CONFIG_DIR").or_else(|| Some(self.home()?.join(claude_client()?.config_dir)))
+    }
+
     /// The directories that `rm` never removes, nor a directory that holds one: the home, `~/.codex`, the own config
     /// folder of the Claude login client (`~/.claude`), and the directories that `CLAUDE_CONFIG_DIR` and `CODEX_HOME`
     /// name now.
@@ -691,10 +697,23 @@ fn claude_folder(dir: &Path) -> Option<PathBuf> {
     m.is_dir().then(|| dir.to_path_buf())
 }
 
-/// `list` and `status` of a Claude provider: each account under `<data_dir>/auth/claude/`, or the named one. A linked
+/// `list` and `status` of a Claude provider: first the account `default` (Claude Code's own login, which a launch
+/// with no `claude_account` uses), then each account under `<data_dir>/auth/claude/`, or the named one. A linked
 /// account shows the directory it points to.
 fn claude_list(lx: &LoginCtx, name: Option<&str>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let p = lx.p;
+    let default_line = |out: &mut dyn Write, dir: &Path| {
+        let state = if dir.is_dir() { claude_state(dir) } else { "no login" };
+        let _ = writeln!(out, "{p} default {} {state}", dir.display());
+    };
+    if name == Some("default") {
+        let Some(dir) = lx.claude_default_dir() else {
+            let _ = writeln!(err, "zygo auth: {p}: no home directory for the account default");
+            return 1;
+        };
+        default_line(out, &dir);
+        return 0;
+    }
     if let Some(n) = name {
         if !valid_account_name(n) {
             let _ = writeln!(err, "zygo auth: {}", bad_name());
@@ -718,7 +737,10 @@ fn claude_list(lx: &LoginCtx, name: Option<&str>, out: &mut dyn Write, err: &mut
         })
         .unwrap_or_default();
     accounts.sort();
-    if accounts.is_empty() {
+    let default = lx.claude_default_dir();
+    if let Some(dir) = &default {
+        default_line(out, dir);
+    } else if accounts.is_empty() {
         let _ = writeln!(out, "{p} no accounts");
     }
     for (n, folder) in accounts {
