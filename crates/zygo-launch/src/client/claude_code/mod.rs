@@ -194,6 +194,13 @@ fn set_rows(ctx: &LaunchCtx) -> Vec<(String, String)> {
     }
     let base = ("ANTHROPIC_BASE_URL", format!("{}/anthropic", ctx.proxy_url.as_str().trim_end_matches('/')));
     let hint = ("CLAUDE_CODE_GATEWAY_HINT_HEADERS", "1".to_string());
+    // Operator report 2026-12-06 (Claude Code 2.1.337, live test): `/background`, `/bg` and the exit dialog's "Move to
+    // background and exit" hand the session to a `claude daemon` that outlives this launch. The daemon keeps the env
+    // of the session that started it: the base URL of a proxy that stops at exit, and a deleted session folder. Each
+    // later request fails (ECONNREFUSED), and a later session that backgrounds in the same config dir reuses that
+    // daemon. Only this variable removed the handoff in the test (CLAUDE_CODE_DISABLE_BG_EXIT_HANDOFF and
+    // CLAUDE_CODE_DISABLE_BACKGROUND_TASKS did not); it also removes the agent view.
+    let no_bg = ("CLAUDE_CODE_DISABLE_AGENT_VIEW", "1".to_string());
     let custom = ("ANTHROPIC_CUSTOM_HEADERS", headers.join("\n"));
     // A§5.4, PA5 (passed): login mode writes the role names as model names, as key mode does; `ANTHROPIC_MODEL` makes
     // the first request of an interactive start carry the main role.
@@ -207,6 +214,7 @@ fn set_rows(ctx: &LaunchCtx) -> Vec<(String, String)> {
         ("ANTHROPIC_DEFAULT_HAIKU_MODEL", alias(c, "read")),
         ("CLAUDE_CODE_SUBAGENT_MODEL", alias(c, "code")),
         hint,
+        no_bg,
         custom,
     ];
     if !login {

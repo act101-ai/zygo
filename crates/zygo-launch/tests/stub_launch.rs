@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use zygo_launch::launcher::LaunchOutcome;
 use zygo_launch::AgentAdapter;
 
-const SET: [&str; 11] = [
+const SET: [&str; 12] = [
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_MODEL",
     "ANTHROPIC_DEFAULT_FABLE_MODEL",
@@ -20,6 +20,7 @@ const SET: [&str; 11] = [
     "ANTHROPIC_DEFAULT_HAIKU_MODEL",
     "CLAUDE_CODE_SUBAGENT_MODEL",
     "CLAUDE_CODE_GATEWAY_HINT_HEADERS",
+    "CLAUDE_CODE_DISABLE_AGENT_VIEW",
     "ANTHROPIC_CUSTOM_HEADERS",
     "DISABLE_LOGIN_COMMAND",
     "DISABLE_LOGOUT_COMMAND",
@@ -67,6 +68,7 @@ fn claude_code_child_environment_has_the_spec_rows_and_no_denylisted_name() {
         ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "read".into()),
         ("CLAUDE_CODE_SUBAGENT_MODEL", "code".into()),
         ("CLAUDE_CODE_GATEWAY_HINT_HEADERS", "1".into()),
+        ("CLAUDE_CODE_DISABLE_AGENT_VIEW", "1".into()),
         ("DISABLE_LOGIN_COMMAND", "1".into()),
         ("DISABLE_LOGOUT_COMMAND", "1".into()),
         (
