@@ -15,7 +15,9 @@ fn fixture(name: &str) -> Value {
 }
 fn session(home: &Path) -> SessionDir {
     std::fs::write(home.join("config.toml"), "").unwrap();
-    let sd = SessionDir::new(home.join("s"));
+    // The session folder is named by the session id, as a launch makes it (§8.2): the host gives a plugin that id
+    // (`Session::open_with`), and `work-units.write` takes rows of that session only (D32).
+    let sd = SessionDir::new(home.join("S1"));
     sd.create().unwrap();
     SessionView {
         session: "S1".into(),
@@ -40,6 +42,8 @@ fn session(home: &Path) -> SessionDir {
     }
     .save(&sd)
     .unwrap();
+    // PH-24: the hook `work` runs from the session's plugin `zygo-work`.
+    common::default_set_in_session(home, &sd, &["work_units"]);
     sd
 }
 fn hook(home: &Path, sd: &SessionDir, event: Option<&str>, stdin: &[u8]) -> (Option<i32>, String, String) {
