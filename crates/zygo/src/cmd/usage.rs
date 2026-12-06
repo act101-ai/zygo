@@ -254,9 +254,9 @@ pub fn context_tokens(module: Module) -> u64 {
 /// The text of `zygo usage --modules` (HC§6.9, FM-D17): the scope line; for each module of `Module::ALL` that declares
 /// a tool, a sentence or a metric, its id, its tools in `order::TOOLS` order, the context line when `context` is over
 /// 0, and its metrics in declaration order (a missing value is the zero of its unit); then a block for each module id
-/// of `PLUGIN_TOOLS` with its tool lines (PH-16); then `other:` with the count of the calls whose stored pair the
-/// registry and `PLUGIN_TOOLS` do not hold, when it is over 0. No stored name is printed. No final
-/// newline.
+/// of `PLUGIN_TOOLS` with its tool lines and no context line, in the former module order (PH-16, D38); then `other:`
+/// with the count of the calls whose stored pair the registry and `PLUGIN_TOOLS` do not hold, when it is over 0. No
+/// stored name is printed. No final newline.
 pub fn modules_text(scope: &str, report: &ModuleReport, context: &dyn Fn(Module) -> u64, priced: bool) -> String {
     modules_text_with(scope, report, context, priced, &[])
 }
@@ -354,7 +354,11 @@ fn tool_line(o: &mut String, report: &ModuleReport, module: &str, name: &str) {
     }
 }
 
-/// The module ids of `PLUGIN_TOOLS`, each once in first-seen order, with their tools in `PLUGIN_TOOLS` order.
+/// The order of the blocks of the modules that moved into plugins: their former order in `Module::ALL`, with
+/// `compact_tool` after `plan` (D38). A module id of `PLUGIN_TOOLS` that is not here follows them.
+const MOVED_BLOCK_ORDER: [&str; 5] = ["work_units", "workspace_tool", "mail", "plan", "compact_tool"];
+
+/// The module ids of `PLUGIN_TOOLS`, each once in `MOVED_BLOCK_ORDER`, with their tools in `PLUGIN_TOOLS` order.
 fn plugin_tool_blocks() -> Vec<(&'static str, Vec<&'static str>)> {
     let mut blocks: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
     for (tool, module) in PLUGIN_TOOLS {
@@ -363,6 +367,7 @@ fn plugin_tool_blocks() -> Vec<(&'static str, Vec<&'static str>)> {
             None => blocks.push((module, vec![tool])),
         }
     }
+    blocks.sort_by_key(|(m, _)| MOVED_BLOCK_ORDER.iter().position(|o| o == m).unwrap_or(MOVED_BLOCK_ORDER.len()));
     blocks
 }
 
