@@ -217,14 +217,16 @@ ALONE_READS = (
     # plugins/zygo-shaping/zygo/plugin.toml. The shaping tests of zygo-results and zygo-hooks build the filters of
     # zygo-shaping from plugins/zygo-shaping/src (tests/common/, PH-20); the shaping tests of zygo-hooks also run the
     # built plugin (`trim::test_default_set`). The guard tests of zygo-work run the built plugin zygo-work (the
-    # session's plugins.json names target/plugins/zygo-work, PH-24).
+    # session's plugins.json names target/plugins/zygo-work, PH-24). The tests of zygo-launch compile
+    # crates/zygo/tests/common (tests/stub_member.rs), which installs the default set; zygo-launch gets plugins/
+    # through its dependency on zygo-plugins.
     ("plugins", ("zygo-core", "zygo-hooks", "zygo-mcp", "zygo-results", "zygo-work")),
-    ("scripts/build-plugins.sh", ("zygo", "zygo-hooks", "zygo-mcp", "zygo-work")),
+    ("scripts/build-plugins.sh", ("zygo", "zygo-hooks", "zygo-launch", "zygo-mcp", "zygo-work")),
 )
 
 # The crates whose tests need the built default set (ALONE_READS `plugins`): the test job runs
 # `sh scripts/build-plugins.sh` before the first of them.
-DEFAULT_SET_CRATES = ("zygo", "zygo-hooks", "zygo-mcp", "zygo-work")
+DEFAULT_SET_CRATES = ("zygo", "zygo-hooks", "zygo-launch", "zygo-mcp", "zygo-work")
 
 # The first-party plugins (plugin host design PH§6.10): each folder of PLUGINS_DIR with zygo/plugin.toml is a unit
 # PLUGIN_PREFIX + <folder name> on PLUGIN_SYSTEMS. PLUGIN_INPUTS are inputs of each plugin unit: the plugin workspace,

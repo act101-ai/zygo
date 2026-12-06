@@ -30,9 +30,9 @@ rustls.workspace = true
 serde.workspace = true
 
 [features]
-# `zygo-workspace/test-hooks`: `tests/stub_member.rs` compiles `crates/zygo/tests/common`, whose workspace harness
-# uses `zygo_workspace::mux::testing` (M2).
-test-hooks = ["zygo-workspace/test-hooks"]
+# `tests/stub_member.rs` compiles `crates/zygo/tests/common`: its workspace harness uses `zygo_workspace::mux::testing`
+# (M2) and it installs the default set with `zygo_plugins::testing` (PH§6.10).
+test-hooks = ["zygo-workspace/test-hooks", "zygo-plugins/test-support"]
 
 [dev-dependencies]
 zygo-launch = { path = ".", features = ["test-hooks"] }
