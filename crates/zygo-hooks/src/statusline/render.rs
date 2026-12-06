@@ -1,6 +1,11 @@
 //! The pure render of the status line HUD (H§6; status line design SL§6.2): data in, line 1 and, when it has content,
 //! line 2 out. It reads no file, no environment and no clock; `RenderEnv::from_env` is the one place that looks at the
 //! environment, through a closure.
+//!
+//! The render is the frame: the layout, the drop rules, the styles and the emitter. The line 1 segments of the plugin
+//! `zygo-hud` (plugin host design PH§6.13, D31) come as runs in `HudData::plugins`; their rows of `SEGMENTS` place
+//! them. Under `test-hooks` only, a segment that no session's plugin gave comes from the default set built from
+//! `plugins/` (`plugins::test_default_set`).
 
 use std::cell::Cell;
 use std::ffi::OsString;
@@ -8,16 +13,14 @@ use std::ffi::OsString;
 use serde::{Deserialize, Serialize};
 use zygo_core::esc;
 use zygo_core::module::order::{LINE_2, LINE_2_DROPS};
-use zygo_core::module::segment;
+use zygo_core::module::{segment, Line};
 use zygo_core::statusline::{Color, Fg as ColorFg, Icons, Settings, Weight};
 use zygo_core::tokens::BYTES_PER_TOKEN;
-use zygo_proxy::client::{SessionStatus, WindowArg};
-use zygo_work::plan::Plan;
-use zygo_work::plan_report::{age, old};
+use zygo_proxy::client::SessionStatus;
 
-use super::data::login_mode;
+use super::plugins::PluginSegment;
+use super::short;
 use super::width::{cells, status_width, truncate, tty_columns};
-use super::{pct, short};
 
 // ---- inputs ----
 
@@ -99,11 +102,23 @@ pub struct HudData {
     /// or empty: no line 2.
     #[cfg(feature = "test-hooks")]
     pub test_line2: Option<String>,
+    /// The segments of the session's plugins, in the order of PH§6.3 (`plugins::plugin_segments`); empty with no
+    /// plugin.
+    pub plugins: Vec<PluginSegment>,
+    /// The off lines of this render (PH§6.5, `plugins::off_lines`), each printed after the HUD lines.
+    pub plugin_lines: Vec<String>,
+    /// A `default_on` plugin of the session's set is missing or failed to load (D68): the view's `plugins_missing`
+    /// is not empty, or a plugin of the default set did not load in this hook. Line 1 ends with [`PLUGINS_MISSING`].
+    pub plugins_missing: bool,
 }
+
+/// D68: the core notice that ends line 1 when a default plugin is missing, in yellow. A local segment that no plugin
+/// renders: stale data does not dim it, an ended session does not drop it, and the fit of line 1 never removes it.
+pub const PLUGINS_MISSING: &str = "plugins missing: zygo plugins sync";
 
 /// A pending release of the session's client (client model design K§6.5.4 "Notice", K§6.5.5): its display name,
 /// the version that the check found, and the pinned version of its descriptor.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ClientUpdate {
     pub client: String,
     pub latest: String,
@@ -217,11 +232,6 @@ struct Glyphs {
     mail: &'static str,
     /// The run time (T§2.4).
     clock: &'static str,
-    /// The running, blocked and ready ids of line 2 (SL§6.8); the same glyphs in both sets (HUD OP15); not in the
-    /// `glyphs()` table.
-    running: &'static str,
-    blocked: &'static str,
-    ready: &'static str,
 }
 
 const STRIPE: &str = "▌";
@@ -249,9 +259,6 @@ const NERD: Glyphs = Glyphs {
     trimmed: "✂",
     mail: "\u{2709}",
     clock: "\u{f0150}",
-    running: "▶",
-    blocked: "✖",
-    ready: "▷",
 };
 
 const PLAIN: Glyphs = Glyphs {
@@ -273,9 +280,6 @@ const PLAIN: Glyphs = Glyphs {
     trimmed: "✂",
     mail: "✉",
     clock: "◷",
-    running: "▶",
-    blocked: "✖",
-    ready: "▷",
 };
 
 const fn table(g: &Glyphs) -> [(&'static str, &'static str); 23] {
@@ -389,6 +393,8 @@ struct Sgr {
 }
 
 const EMPTY: Sgr = Sgr { intensity: Intensity::Normal, fg: Fg::Default };
+/// The dim style; the tests of the transitions use it (the plan bar of line 2 is of `zygo-work` since PH-24).
+#[cfg(test)]
 const DIM: Sgr = Sgr { intensity: Intensity::Dim, fg: Fg::Default };
 
 const fn fg(code: u8) -> Sgr {
@@ -523,69 +529,72 @@ pub struct SegRow {
 /// segment has one text form (rule 5).
 pub const SEGMENTS: &[SegRow] = &[
     SegRow { name: "trimmed", render: |h, _| h.trimmed() },
-    SegRow { name: "name", render: |h, drops| h.member_name(h.holds("worktree") && !drops.contains(&"worktree")) },
-    SegRow { name: "mail", render: |h, _| h.mail() },
-    SegRow { name: "phase", render: |h, _| h.phase() },
-    SegRow { name: "work", render: |h, _| h.work() },
-    SegRow { name: "worktree", render: |h, _| h.worktree() },
-    SegRow { name: "model", render: |h, _| h.model() },
-    SegRow { name: "profile", render: |h, _| h.profile() },
-    SegRow { name: "ctx", render: |h, _| h.ctx() },
-    SegRow { name: "bar", render: |h, drops| if drops.contains(&"ctx") { None } else { h.bar(BAR_CELLS) } },
-    SegRow { name: "threshold", render: |h, _| h.threshold() },
-    SegRow { name: "tokens", render: |h, _| h.tokens() },
-    SegRow { name: "spend", render: |h, _| h.spend() },
-    SegRow { name: "cache", render: |h, _| h.cache() },
-    SegRow { name: "runtime", render: |h, _| h.run_time() },
-    // `stale` and `marker` share one `marker()`; at most one of the two has content (SL§6.1 rule 1).
-    SegRow { name: "stale", render: |h, _| h.marker().filter(|(_, stale)| *stale).map(|(r, _)| vec![r]) },
-    SegRow { name: "marker", render: |h, _| h.marker().filter(|(_, stale)| !*stale).map(|(r, _)| vec![r]) },
-    SegRow { name: "update", render: |h, _| h.update() },
-    SegRow { name: "git", render: |h, _| h.git() },
-    SegRow { name: "effort", render: |h, _| h.effort() },
-    SegRow { name: "mode", render: |h, _| h.mode() },
-    SegRow { name: "percent", render: |h, drops| if drops.contains(&"ctx") { None } else { h.percent() } },
-    // Line 2 (SL§6.8): of the module `plan`, after `statusline` in `Module::ALL`, so last in the order of `segments()`.
-    SegRow { name: "plan.program", render: |h, _| h.plan_program() },
-    SegRow { name: "plan.bar", render: |h, _| h.plan_bar() },
-    SegRow { name: "plan.count", render: |h, _| h.plan_count() },
-    SegRow { name: "plan.running", render: |h, _| h.plan_ids(h.g.running, |p| &p.running, "plan.running") },
-    SegRow { name: "plan.blocked", render: |h, _| h.plan_ids(h.g.blocked, |p| &p.blocked, "plan.blocked") },
-    SegRow { name: "plan.round", render: |h, _| h.plan_round() },
-    SegRow { name: "plan.ready", render: |h, _| h.plan_ids(h.g.ready, |p| &p.ready, "plan.ready") },
+    // The segments of the plugin `zygo-mail` (PH-21): the plugin gives their runs (`Hud::moved`); the frame keeps the
+    // coupled rule of `name` (SL§6.1 rule 6).
+    SegRow {
+        name: "name",
+        render: |h, drops| {
+            if h.holds("worktree") && !drops.contains(&"worktree") && h.name_is_worktree() {
+                None
+            } else {
+                h.moved("name")
+            }
+        },
+    },
+    SegRow { name: "mail", render: |h, _| h.moved("mail") },
+    // The line 1 segments of the plugin `zygo-hud` (D31): the plugin gives their runs (`Hud::moved`).
+    SegRow { name: "phase", render: |h, _| h.moved("phase") },
+    SegRow { name: "work", render: |h, _| h.moved("work") },
+    SegRow { name: "worktree", render: |h, _| h.moved("worktree") },
+    SegRow { name: "model", render: |h, _| h.moved("model") },
+    SegRow { name: "profile", render: |h, _| h.moved("profile") },
+    SegRow { name: "ctx", render: |h, _| h.moved("ctx") },
+    SegRow { name: "bar", render: |h, drops| if drops.contains(&"ctx") { None } else { h.moved("bar") } },
+    SegRow { name: "threshold", render: |h, _| h.moved("threshold") },
+    SegRow { name: "tokens", render: |h, _| h.moved("tokens") },
+    SegRow { name: "spend", render: |h, _| h.moved("spend") },
+    SegRow { name: "cache", render: |h, _| h.moved("cache") },
+    SegRow { name: "runtime", render: |h, _| h.moved("runtime") },
+    // `stale` and `marker` share one marker; at most one of the two has content (SL§6.1 rule 1).
+    SegRow { name: "stale", render: |h, _| h.moved("stale") },
+    SegRow { name: "marker", render: |h, _| h.moved("marker") },
+    SegRow { name: "update", render: |h, _| h.moved("update") },
+    SegRow { name: "git", render: |h, _| h.moved("git") },
+    SegRow { name: "effort", render: |h, _| h.moved("effort") },
+    SegRow { name: "mode", render: |h, _| h.moved("mode") },
+    SegRow { name: "percent", render: |h, drops| if drops.contains(&"ctx") { None } else { h.moved("percent") } },
+    // Line 2 (SL§6.8): the segments of the plugin `zygo-work` (PH-24), last in the order of `segments()`. The plugin
+    // gives their runs (`Hud::moved`); the frame keeps the coupled rule of `plan.age` and the cut of `plan.report`.
+    SegRow { name: "plan.program", render: |h, _| h.moved("plan.program") },
+    SegRow { name: "plan.bar", render: |h, _| h.moved("plan.bar") },
+    SegRow { name: "plan.count", render: |h, _| h.moved("plan.count") },
+    SegRow { name: "plan.running", render: |h, _| h.moved("plan.running") },
+    SegRow { name: "plan.blocked", render: |h, _| h.moved("plan.blocked") },
+    SegRow { name: "plan.round", render: |h, _| h.moved("plan.round") },
+    SegRow { name: "plan.ready", render: |h, _| h.moved("plan.ready") },
     SegRow { name: "plan.report", render: |h, _| h.plan_report() },
-    SegRow { name: "plan.age", render: |h, drops| if drops.contains(&"plan.report") { None } else { h.plan_age() } },
+    SegRow { name: "plan.age", render: |h, drops| if drops.contains(&"plan.report") { None } else { h.moved("plan.age") } },
 ];
 
-/// The cells of the context bar (SL§6.1 rule 5).
-const BAR_CELLS: u128 = 5;
+/// The color of a fixed style that does not parse: the default foreground.
+const PLAIN_COLOR: Color = Color { weight: Weight::Normal, fg: ColorFg::Default };
 
-/// Maximum widths in cells (H§6.6, AU19).
-const WORK_CELLS: usize = 32;
-const WORKTREE_CELLS: usize = 24;
-const MODEL_CELLS: usize = 24;
-const PROFILE_CELLS: usize = 16;
+/// The most cells of the segment `effort` (H§6.6, AU19), which the plugin `zygo-hud` cuts; the tests of the frame
+/// check the cut.
+#[cfg(test)]
 const EFFORT_CELLS: usize = 8;
-const HOST_CELLS: usize = 32;
-const PROVIDER_CELLS: usize = 24;
-const MEMBER_CELLS: usize = 32;
 
-/// Line 2 (SL§6.8): the cells of the plan bar, the most cells of the program, the ids shown of each list, the floor
-/// of the sentence cut while segments go, and the fewest cells of a sentence that stays.
-const PLAN_BAR_CELLS: u64 = 5;
-const PROGRAM_CELLS: usize = 24;
-const IDS_SHOWN: usize = 3;
+/// Line 2 (SL§6.8): the floor of the sentence cut while segments go, and the fewest cells of a sentence that stays.
+/// The plan bar, the program cut and the id lists are of the plugin `zygo-work` (PH-24).
 const SENTENCE_FLOOR: usize = 20;
 const SENTENCE_MIN: usize = 8;
 
-/// Text from outside zygo: escaped (H-C6), then cut (AU19).
-fn name(text: &str, max: usize) -> String {
-    truncate(&esc(text), max)
-}
+/// The most cells of the text of a plugin segment (AU19).
+const PLUGIN_CELLS: usize = 32;
 
 /// `esc(raw)` cut to `max` cells as `truncate` cuts, with each escape (`\n`, `\u{2028}`, …) as one unit: a cut that
 /// would end inside an escape backs off to its start, and the `…` follows the text before it (SL-14 review round 1
-/// L1). Only the line 2 sentence uses it; `name()` of line 1 keeps `truncate`.
+/// L1). Only the line 2 sentence uses it.
 fn escaped_cut(raw: &str, max: usize) -> String {
     let escaped = esc(raw);
     if cells(&escaped) <= max {
@@ -605,15 +614,6 @@ fn escaped_cut(raw: &str, max: usize) -> String {
     out
 }
 
-/// An icon and the space after it are in the run of their text (H§6.4 step 2); a set with no icon has the text alone.
-fn iconed(icon: &str, text: &str) -> String {
-    if icon.is_empty() {
-        text.to_string()
-    } else {
-        format!("{icon} {text}")
-    }
-}
-
 fn present(v: &Option<String>) -> Option<&str> {
     v.as_deref().filter(|s| !s.is_empty())
 }
@@ -627,26 +627,34 @@ struct Hud<'a> {
     d: &'a HudData,
     env: &'a RenderEnv,
     g: &'static Glyphs,
-    /// The status data that the proxy-derived segments use: none with the outcome `ended` (AU20).
-    status: Option<&'a SessionStatus>,
-    /// Stale: every run of a proxy-derived segment is dim, default foreground (AU20).
-    dim: bool,
     /// The layout of line 1 (SL§6.3).
     layout: &'a [&'a [&'a str]],
     /// The settings that give the color of each slot (SL§6.4).
     settings: &'a Settings,
     /// The cells of the line 2 sentence, set by the line 2 fitter (SL§6.8); `None`: no cut.
     cut: Cell<Option<usize>>,
+    /// Test seam: the runs of each plugin segment of this render that the default set built from `plugins/` gave
+    /// (`plugins::test_default_set`), each called once.
+    #[cfg(feature = "test-hooks")]
+    built: std::cell::RefCell<Vec<(String, Option<Vec<(String, String)>>)>>,
 }
 
 impl<'a> Hud<'a> {
     fn new(d: &'a HudData, env: &'a RenderEnv, layout: &'a [&'a [&'a str]], settings: &'a Settings) -> Hud<'a> {
-        let status = if d.outcome == Outcome::Ended { None } else { d.status.as_ref() };
         let g = match env.icons {
             IconSet::Nerd => &NERD,
             IconSet::Plain => &PLAIN,
         };
-        Hud { d, env, g, status, dim: d.stale && status.is_some(), layout, settings, cut: Cell::new(None) }
+        Hud {
+            d,
+            env,
+            g,
+            layout,
+            settings,
+            cut: Cell::new(None),
+            #[cfg(feature = "test-hooks")]
+            built: Default::default(),
+        }
     }
 
     /// True when the layout of line 1 holds the segment `id`.
@@ -659,198 +667,47 @@ impl<'a> Hud<'a> {
         sgr_of(self.settings.color(name), self.env.color)
     }
 
-    /// The style of a run of a proxy-derived segment: `2` alone when the data is stale, whatever the slot (SL§6.1
-    /// rule 8).
-    fn proxy(&self, sgr: Sgr) -> Sgr {
-        if self.dim {
-            DIM
-        } else {
-            sgr
+    /// The runs of the segment `id` of a plugin of `PLUGIN_SEGMENTS` (PH§6.13, D31): the runs that the session's
+    /// plugin gave (`HudData::plugins`), each in its style: a slot of the declaration takes its color from the
+    /// settings (SL§6.4); a fixed value (`=dim`) is that color. `None` when the plugin gave nothing.
+    fn moved(&self, id: &str) -> Option<Vec<Run>> {
+        let runs = match self.d.plugins.iter().find(|p| p.name == id && !p.runs.is_empty()) {
+            Some(p) => p.runs.clone(),
+            None => self.built(id)?,
+        };
+        Some(
+            runs.into_iter()
+                .map(|(style, text)| match style.strip_prefix('=') {
+                    Some(fixed) => run(sgr_of(Color::parse(fixed).unwrap_or(PLAIN_COLOR), self.env.color), text),
+                    None => run(self.slot(&style), text),
+                })
+                .collect(),
+        )
+    }
+
+    /// Test seam (`test-hooks`): when the session's plugins gave no segment `id`, the runs of the default set built
+    /// from `plugins/`, so a test of the HUD renders the bytes of a launch with the default set
+    /// (`plugins::test_default_set`). No other build has it: the segment is absent.
+    #[cfg(feature = "test-hooks")]
+    fn built(&self, id: &str) -> Option<Vec<(String, String)>> {
+        if let Some((_, runs)) = self.built.borrow().iter().find(|(n, _)| n == id) {
+            return runs.clone();
         }
+        let payload = super::plugins::StatusPayload::with_icons(self.d, self.env.icons);
+        let runs = super::plugins::test_default_set::runs(id, &payload, self.env.width);
+        self.built.borrow_mut().push((id.to_string(), runs.clone()));
+        runs
     }
 
-    /// H AU25, HUD OP15: the tmux icon and the state of the tmux session; no label.
-    fn phase(&self) -> Option<Vec<Run>> {
-        let phase = self.d.phase.as_deref()?;
-        let slot = match phase {
-            "building" => "phase.building",
-            "draining" => "phase.draining",
-            "stopping" => "phase.stopping",
-            "down" => "phase.down",
-            _ => return None,
-        };
-        Some(vec![run(self.slot(slot), format!("{} {phase}", self.g.tmux))])
+    #[cfg(not(feature = "test-hooks"))]
+    fn built(&self, _id: &str) -> Option<Vec<(String, String)>> {
+        None
     }
 
-    /// M§9a: the slot `name` (bold, default foreground); hidden while the worktree segment shows the same name (M§13 #11).
-    fn member_name(&self, worktree_shown: bool) -> Option<Vec<Run>> {
-        let n = present(&self.d.member_name)?;
-        if worktree_shown && present(&self.d.worktree) == Some(n) {
-            return None;
-        }
-        Some(vec![run(self.slot("name"), name(n, MEMBER_CELLS))])
-    }
-
-    /// M§9a, M§13 #10: the slot `mail` (yellow); nothing at zero; `99+` above 99.
-    fn mail(&self) -> Option<Vec<Run>> {
-        let n = self.d.unread.filter(|&n| n >= 1)?;
-        let count = if n > 99 { "99+".to_string() } else { n.to_string() };
-        Some(vec![run(self.slot("mail"), iconed(self.g.mail, &count))])
-    }
-
-    /// OP3, AU11 and the marker table of H§6.2.
-    fn work(&self) -> Option<Vec<Run>> {
-        let live = present(&self.d.branch);
-        let value = present(&self.d.work).or_else(|| self.status.and_then(|s| present(&s.work)));
-        let Some(value) = value else {
-            return live.map(|b| vec![run(self.slot("work.branch"), iconed(self.g.branch, &name(b, WORK_CELLS)))]);
-        };
-        let (icon, text) = match value.split_once(':') {
-            Some(("branch", id)) if live.is_some() || !id.is_empty() => (self.g.branch, live.unwrap_or(id)),
-            Some(("github", id)) if id.contains('#') => (self.g.github, &id[id.rfind('#').unwrap_or(0)..]),
-            Some(("work-graph", id)) if !id.is_empty() => (self.g.graph, id),
-            Some(("beads", id)) if !id.is_empty() => (self.g.bead, id),
-            _ => ("", value),
-        };
-        Some(vec![run(self.slot("work"), iconed(icon, &name(text, WORK_CELLS)))])
-    }
-
-    fn worktree(&self) -> Option<Vec<Run>> {
-        let tree = present(&self.d.worktree)?;
-        // H§6.4 step 9: the default `172/yellow` of the slot.
-        Some(vec![run(self.slot("worktree"), format!("{} {}", self.g.worktree, name(tree, WORKTREE_CELLS)))])
-    }
-
-    fn git(&self) -> Option<Vec<Run>> {
-        let mark = |n: Option<u32>, arrow: &str| n.filter(|n| *n > 0).map(|n| format!("{arrow}{n}"));
-        let marks: Vec<String> = [mark(self.d.ahead, AHEAD), mark(self.d.behind, BEHIND)].into_iter().flatten().collect();
-        (!marks.is_empty()).then(|| vec![run(self.slot("git"), marks.join(" "))])
-    }
-
-    /// AU10: the served model without a leading `claude-`; never the effort (SL§6.1 rule 3).
-    fn model(&self) -> Option<Vec<Run>> {
-        let id = present(&self.status?.model)?;
-        let short_id = Some(display_model(id)).filter(|s| !s.is_empty())?;
-        Some(vec![run(self.proxy(self.slot("model")), iconed(self.g.model, &name(short_id, MODEL_CELLS)))])
-    }
-
-    /// SL§6.1 rule 3: the stdin effort level, escaped and cut to 8 cells, the slot `effort` (magenta). A local segment: its data is the
-    /// stdin of this run, so `stale` does not dim it.
-    fn effort(&self) -> Option<Vec<Run>> {
-        Some(vec![run(self.slot("effort"), name(present(&self.d.effort)?, EFFORT_CELLS))])
-    }
-
-    /// AU12: `view.json` (local), else the status (proxy-derived).
-    fn profile(&self) -> Option<Vec<Run>> {
-        let (profile, sgr) = match present(&self.d.profile) {
-            Some(p) => (p, self.slot("profile")),
-            None => (present(&self.status?.profile)?, self.proxy(self.slot("profile"))),
-        };
-        Some(vec![run(sgr, iconed(self.g.profile, &name(profile, PROFILE_CELLS)))])
-    }
-
-    /// AU13 with A§5.8 (A-D30): which login pays. First match wins: the main role's provider by name when its kind
-    /// is a subscription kind (slot `mode`); `serve <host>` for a team session (slot `mode.serve`); else `local`. No
-    /// segment when the status lacks `mode` or `team_session`, or in login mode without the provider fields (a proxy
-    /// older than them, whose login cannot be named).
-    fn mode(&self) -> Option<Vec<Run>> {
-        let s = self.status?;
-        let (_, team) = (s.mode?, s.team_session?);
-        if login_mode(s) && s.main_provider_kind.is_none() {
-            return None;
-        }
-        let paid_by = s.main_provider_kind.filter(|k| k.is_subscription()).and(present(&s.main_provider));
-        Some(vec![if let Some(p) = paid_by {
-            run(self.proxy(self.slot("mode")), name(p, PROVIDER_CELLS))
-        } else if team {
-            let host = present(&self.d.team_host).map(|h| format!(" {}", name(h, HOST_CELLS))).unwrap_or_default();
-            run(self.proxy(self.slot("mode.serve")), format!("serve{host}"))
-        } else {
-            run(self.proxy(self.slot("mode")), "local")
-        }])
-    }
-
-    /// OP2, AU7, HUD OP15: `<ctx icon> used/window`; an unknown number is `-`.
-    fn ctx(&self) -> Option<Vec<Run>> {
-        let s = self.status?;
-        let number = |n: Option<u64>| n.map_or_else(|| "-".to_string(), short);
-        Some(vec![
-            run(self.proxy(self.slot("ctx")), format!("{} {}/", self.g.ctx, number(s.used_context))),
-            run(self.proxy(self.slot("ctx.window")), number(s.context_window)),
-        ])
-    }
-
-    /// AU7, AU17: (used, D), where D is `effective_window` when it is below the model window, else the model
-    /// window. `None` when `used` or the model window is unknown.
-    fn pressure(&self) -> Option<(u128, u128)> {
-        let s = self.status?;
-        let (used, window) = (s.used_context?, s.context_window.filter(|w| *w > 0)?);
-        let d = s.effective_window.filter(|e| *e > 0 && *e < window).unwrap_or(window);
-        Some((u128::from(used), u128::from(d)))
-    }
-
-    /// AU18 and the bar colors of H§6.4: the filled cells take the slot of the level (`bar.low`, `bar.mid`,
-    /// `bar.high`); the empty cells are fixed (SL§6.4).
-    fn bar(&self, cells: u128) -> Option<Vec<Run>> {
-        let (used, d) = self.pressure()?;
-        // round_half_up(used ÷ D × cells), at least 1 when used > 0, at most `cells`.
-        let filled = ((2 * used * cells + d) / (2 * d)).max(u128::from(used > 0)).min(cells);
-        let (color, slot) = if used * 100 < d * 60 {
-            (32, "bar.low")
-        } else if used * 100 < d * 85 {
-            (33, "bar.mid")
-        } else {
-            (31, "bar.high")
-        };
-        let mut runs = Vec::new();
-        if filled > 0 {
-            runs.push(run(self.proxy(self.slot(slot)), self.g.filled.repeat(filled as usize)));
-        }
-        if filled < cells {
-            // Step 5: dim with the level color (fixed, SL§6.4).
-            let rest = if filled > 0 { Sgr { intensity: Intensity::Dim, fg: Fg::Basic(color) } } else { DIM };
-            runs.push(run(self.proxy(rest), self.g.empty.repeat((cells - filled) as usize)));
-        }
-        Some(runs)
-    }
-
-    fn percent(&self) -> Option<Vec<Run>> {
-        let (used, d) = self.pressure()?;
-        Some(vec![run(self.proxy(self.slot("percent")), format!("{}%", (200 * used + d) / (2 * d)))])
-    }
-
-    /// AU28: `⇣off` for the override `off`; `⇣<n>` for a threshold below a known model window.
-    fn threshold(&self) -> Option<Vec<Run>> {
-        let s = self.status?;
-        let text = if s.compact == Some(WindowArg::Off) {
-            "off".to_string()
-        } else {
-            let (threshold, window) = (s.threshold?, s.context_window?);
-            (threshold < window).then(|| short(threshold))?
-        };
-        Some(vec![run(self.proxy(self.slot("threshold")), format!("{}{text}", self.g.threshold))])
-    }
-
-    fn tokens(&self) -> Option<Vec<Run>> {
-        let s = self.status?;
-        let (tin, tout) = (short(s.tokens_in?), short(s.tokens_out?));
-        Some(vec![run(self.proxy(self.slot("tokens")), format!("{AHEAD}{tin} {BEHIND}{tout}"))])
-    }
-
-    /// AU15: the `≈` is one run of the slot `spend.notional` (dim); the rest of the form is the slot `spend` (green).
-    fn spend(&self) -> Option<Vec<Run>> {
-        let s = self.status?;
-        let text = spend_text(s.spend_usd, s.spend_notional, s.requests_total, s.requests_priced)?;
-        Some(match text.strip_prefix(NOTIONAL) {
-            Some(rest) => vec![run(self.proxy(self.slot("spend.notional")), NOTIONAL), run(self.proxy(self.slot("spend")), rest)],
-            None => vec![run(self.proxy(self.slot("spend")), text)],
-        })
-    }
-
-    fn cache(&self) -> Option<Vec<Run>> {
-        let share = self.status?.cache_read_share.filter(|s| s.is_finite())?;
-        let slot = if share < 0.5 { "cache.low" } else { "cache" };
-        Some(vec![run(self.proxy(self.slot(slot)), format!("{} {}", self.g.cache, pct(Some(share))))])
+    /// M§9a, M§13 #11: the member name is the name of the worktree, so the `name` segment hides while the worktree
+    /// segment shows.
+    fn name_is_worktree(&self) -> bool {
+        present(&self.d.member_name).is_some_and(|n| present(&self.d.worktree) == Some(n))
     }
 
     /// OP1: estimated tokens = ceil(bytes ÷ `BYTES_PER_TOKEN`). A local segment.
@@ -859,114 +716,36 @@ impl<'a> Hud<'a> {
         Some(vec![run(self.slot("trimmed"), format!("{} {tokens}", self.g.trimmed))])
     }
 
-    /// T§2.4: `󰅐 <form>` / `◷ <form>`, dim. A local segment (H AU20): `stale` does
-    /// not dim it and `ended` does not drop it.
-    fn run_time(&self) -> Option<Vec<Run>> {
-        Some(vec![run(self.slot("runtime"), iconed(self.g.clock, &run_time_text(self.d.run_time?)))])
-    }
-
-    /// K§6.5.5 (one text form, SL§6.1 rule 5): `update <new>` for a zygo update; else, with a client update,
-    /// `<client> <new> available (zygo graded <pinned>)`; a zygo update wins (K§11 item 49). Yellow, the same text in
-    /// both icon sets, each value escaped (H-C6) and not cut: a wide segment is the first one removed for width. A local
-    /// segment: `stale` does not dim it and `ended` does not drop it.
-    fn update(&self) -> Option<Vec<Run>> {
-        let text = match (present(&self.d.update), &self.d.client_update) {
-            (Some(new), _) => format!("update {}", esc(new)),
-            (None, Some(c)) => format!("{} {} available (zygo graded {})", esc(&c.client), esc(&c.latest), esc(&c.pinned)),
-            (None, None) => return None,
-        };
-        Some(vec![run(self.slot("update"), text)])
-    }
-
     // ---- line 2 (SL§6.8): local segments, so each run takes its slot color and stale data does not dim it ----
 
-    /// `◆ <program>`: the program escaped, then cut to 24 cells (SL§6.7 "Read").
-    fn plan_program(&self) -> Option<Vec<Run>> {
-        let p = self.d.plan.as_ref()?;
-        Some(vec![run(self.slot("plan.program"), iconed(self.g.graph, &name(&p.program, PROGRAM_CELLS)))])
-    }
-
-    /// The plan with at least one row (SL§6.8: a total of 0 gives no bar and no count).
-    fn counted(&self) -> Option<&Plan> {
-        self.d.plan.as_ref().filter(|p| p.total >= 1)
-    }
-
-    /// floor(5 × done ÷ total) filled cells in the slot `plan.bar`; the empty cells have the fixed style `2` (SL§6.4).
-    fn plan_bar(&self) -> Option<Vec<Run>> {
-        let p = self.counted()?;
-        let filled = (PLAN_BAR_CELLS * u64::from(p.done) / u64::from(p.total)).min(PLAN_BAR_CELLS) as usize;
-        let cells = PLAN_BAR_CELLS as usize;
-        let mut runs = Vec::new();
-        if filled > 0 {
-            runs.push(run(self.slot("plan.bar"), self.g.filled.repeat(filled)));
-        }
-        if filled < cells {
-            runs.push(run(DIM, self.g.empty.repeat(cells - filled)));
-        }
-        Some(runs)
-    }
-
-    /// `<done>/<total>`.
-    fn plan_count(&self) -> Option<Vec<Run>> {
-        let p = self.counted()?;
-        Some(vec![run(self.slot("plan.count"), format!("{}/{}", p.done, p.total))])
-    }
-
-    /// The icon, the first 3 ids of `list`, each escaped, then `+<n>` for the rest; nothing for an empty list.
-    fn plan_ids(&self, icon: &str, list: fn(&Plan) -> &Vec<String>, slot: &str) -> Option<Vec<Run>> {
-        let ids = list(self.d.plan.as_ref()?);
-        if ids.is_empty() {
-            return None;
-        }
-        let mut text = ids.iter().take(IDS_SHOWN).map(|id| esc(id)).collect::<Vec<_>>().join(" ");
-        if ids.len() > IDS_SHOWN {
-            text.push_str(&format!(" +{}", ids.len() - IDS_SHOWN));
-        }
-        Some(vec![run(self.slot(slot), iconed(icon, &text))])
-    }
-
-    /// `r<n>`, the round of the report.
-    fn plan_round(&self) -> Option<Vec<Run>> {
-        let round = self.d.report.as_ref()?.round?;
-        Some(vec![run(self.slot("plan.round"), format!("r{round}"))])
-    }
-
-    /// The sentence of the report: escaped, then cut to the cells that the fitter set, never inside an escape.
+    /// The sentence of the report: the runs of the plugin (the sentence escaped), each text cut to the cells that the
+    /// fitter set, never inside an escape (the cut of the frame, SL§6.8 "Width").
     fn plan_report(&self) -> Option<Vec<Run>> {
+        let runs = self.moved("plan.report")?;
+        let Some(max) = self.cut.get() else { return Some(runs) };
         let raw = &self.d.report.as_ref()?.text;
-        let text = match self.cut.get() {
-            Some(max) => escaped_cut(raw, max),
-            None => esc(raw),
-        };
-        Some(vec![run(self.slot("plan.report"), text)])
-    }
-
-    /// The age of the report from `now` (SL§6.7 "Age"); above 30 minutes the slot `plan.age.old`.
-    fn plan_age(&self) -> Option<Vec<Run>> {
-        let r = self.d.report.as_ref()?;
-        let slot = if old(r.at, self.d.now) { "plan.age.old" } else { "plan.age" };
-        Some(vec![run(self.slot(slot), age(r.at, self.d.now))])
-    }
-
-    /// AU20: the marker and whether it is `stale`, the one marker that width can remove.
-    fn marker(&self) -> Option<(Run, bool)> {
-        match self.d.outcome {
-            Outcome::Ended => Some((run(self.slot("marker.ended"), "ended"), false)),
-            Outcome::Suspended => Some((run(self.slot("marker.suspended"), "suspended"), false)),
-            _ if self.status.is_none() => Some((run(self.slot("marker.offline"), "offline"), false)),
-            _ if self.d.stale => Some((run(self.slot("stale"), "stale"), true)),
-            _ => None,
-        }
+        Some(runs.into_iter().map(|r| Run { text: escaped_cut(raw, max), ..r }).collect())
     }
 
     /// The runs of the segment `id`; `None` when it has no data, or when it is in `drops` and its declaration is not
     /// pinned (H§6.7; SL§6.1).
     fn seg(&self, id: &str, drops: &[&str]) -> Option<Vec<Run>> {
-        let row = SEGMENTS.iter().find(|r| r.name == id)?;
+        let Some(row) = SEGMENTS.iter().find(|r| r.name == id) else { return self.plugin_seg(id, drops) };
         if drops.contains(&id) && !segment(id).is_some_and(|d| d.pinned) {
             return None;
         }
         (row.render)(self, drops)
+    }
+
+    /// The run of the plugin segment `id` (PH§6.3), in the style of its slot; `None` when no plugin gave it or it is
+    /// in `drops`. A name with a row of `SEGMENTS` is declared: its row shows it (`Hud::moved` for a segment of
+    /// `PLUGIN_SEGMENTS`), never this one-run form.
+    fn plugin_seg(&self, id: &str, drops: &[&str]) -> Option<Vec<Run>> {
+        if drops.contains(&id) {
+            return None;
+        }
+        let p = plugin_of(self.d, id)?;
+        Some(vec![run(self.slot(id), truncate(&p.text, PLUGIN_CELLS))])
     }
 
     /// AU8, SL-D3: the stripe and one space (not with `NO_COLOR`), then the logo, or on line 2 its reflection or four
@@ -994,7 +773,8 @@ impl<'a> Hud<'a> {
             runs.extend([gap(1), run(EMPTY, esc(text))]);
             return Some(emit(runs, self.env.color != ColorMode::Off));
         }
-        (self.d.plan.is_some() || self.d.report.is_some()).then(|| self.line_2_plan())
+        let plugin = self.d.plugins.iter().any(|p| p.line == Line::Two && plugin_of(self.d, &p.name).is_some());
+        (self.d.plan.is_some() || self.d.report.is_some() || plugin).then(|| self.line_2_plan())
     }
 
     /// SL§6.8 "Width": the line 2 row fitted to W. `left(D)` is W less the row with the drops D and no sentence text
@@ -1059,30 +839,63 @@ impl<'a> Hud<'a> {
     }
 }
 
+/// The plugin segment `id` of `d` in the one-run form: `None` when no plugin gave it, or when `SEGMENTS` has a row of
+/// that name.
+fn plugin_of<'a>(d: &'a HudData, id: &str) -> Option<&'a PluginSegment> {
+    if SEGMENTS.iter().any(|r| r.name == id) {
+        return None;
+    }
+    d.plugins.iter().find(|p| p.name == id)
+}
+
 /// The HUD for `d` (SL§6.2): line 1, fitted to `env.width` (H§6.7); then `\n` and line 2 only during an execute run
-/// (`d.in_run`, L§6.12), when line 2 has content and `settings.line2` is not `false` (SL§6.5, SL-D15). No newline
-/// after the last line (H§6.4 step 7).
+/// (`d.in_run`, L§6.12), when line 2 has content and `settings.line2` is not `false` (SL§6.5, SL-D15); then each off
+/// line of `d.plugin_lines` (PH§6.5), escaped, after a `\n`. No newline after the last line (H§6.4 step 7).
+///
+/// A line 1 plugin segment (PH§6.3) is at its place when the layout holds its name; else it is one group after the
+/// groups of the layout, in the order of `d.plugins`. Its drop is its place in the drop order when the order holds
+/// its name; else it is dropped before each id of the drop order, the highest drop priority first.
 pub fn render(d: &HudData, env: &RenderEnv, settings: &Settings) -> String {
     #[cfg(feature = "test-hooks")]
     if env.force_panic {
         panic!("forced by ZYGO_TEST_RENDER_PANIC");
     }
     let layout = settings.layout();
-    let groups: Vec<Vec<&str>> = layout.iter().map(|g| g.iter().map(String::as_str).collect()).collect();
+    let mut groups: Vec<Vec<&str>> = layout.iter().map(|g| g.iter().map(String::as_str).collect()).collect();
+    let line_1_plugins: Vec<&PluginSegment> = d.plugins.iter().filter(|p| p.line == Line::One && plugin_of(d, &p.name).is_some()).collect();
+    for p in &line_1_plugins {
+        if !groups.iter().any(|g| g.contains(&p.name.as_str())) {
+            groups.push(vec![p.name.as_str()]);
+        }
+    }
     let refs: Vec<&[&str]> = groups.iter().map(Vec::as_slice).collect();
     // SL§6.3: the drop order (the set `drop`, else `LINE_1_DROPS`) without the ids that the layout does not hold; an id
     // of a set `drop` that the layout does not hold has no effect.
     let order = settings.drop_order();
-    let drops: Vec<&str> = order.iter().map(String::as_str).filter(|id| refs.iter().any(|g| g.contains(id))).collect();
+    let mut first: Vec<&PluginSegment> = line_1_plugins.iter().copied().filter(|p| !order.contains(&p.name)).collect();
+    first.sort_by_key(|p| std::cmp::Reverse(p.drop));
+    let drops: Vec<&str> =
+        first.iter().map(|p| p.name.as_str()).chain(order.iter().map(String::as_str).filter(|id| refs.iter().any(|g| g.contains(id)))).collect();
     let hud = Hud::new(d, env, &refs, settings);
-    let line_1 = hud.fit(&drops, |drops| hud.row(false, &refs, [1, 2], 2, drops));
-    if !d.in_run || settings.line2 == Some(false) {
-        return line_1;
+    // D68: the notice is one group after the others, never in the drop order.
+    let notice: Vec<Run> = if d.plugins_missing { vec![gap(2), run(fg(33), PLUGINS_MISSING)] } else { Vec::new() };
+    let mut out = hud.fit(&drops, |drops| {
+        let mut row = hud.row(false, &refs, [1, 2], 2, drops);
+        row.extend(notice.iter().cloned());
+        row
+    });
+    if d.in_run
+        && settings.line2 != Some(false)
+        && let Some(line_2) = hud.line_2()
+    {
+        out.push('\n');
+        out.push_str(&line_2);
     }
-    match hud.line_2() {
-        Some(line_2) => format!("{line_1}\n{line_2}"),
-        None => line_1,
+    for line in &d.plugin_lines {
+        out.push('\n');
+        out.push_str(&esc(line));
     }
+    out
 }
 
 #[cfg(test)]
@@ -1152,6 +965,34 @@ mod tests {
         // No color: no escape at all.
         assert_eq!(emit(vec![run(RED, "a"), gap(1), run(DIM, "b")], false), "a b");
         assert_eq!(emit(Vec::new(), true), "");
+    }
+
+    /// D68: the core notice of the missing default plugins ends line 1: yellow, local (stale does not dim it), kept
+    /// when the session ended and when the row is cut; no notice when nothing is missing.
+    #[test]
+    fn d68_plugins_missing_notice_ends_line_1() {
+        let s = Settings::default();
+        let env = RenderEnv { icons: IconSet::Plain, color: ColorMode::Ansi256, width: 200, force_panic: false };
+        let off = RenderEnv { color: ColorMode::Off, ..env };
+        let quiet = |d: &HudData, e: &RenderEnv| super::super::plugins::test_default_set::without(|| render(d, e, &s));
+        let d = HudData { plugins_missing: true, ..HudData::default() };
+        assert_eq!(quiet(&d, &off), "zygo  plugins missing: zygo plugins sync");
+        let bytes = quiet(&d, &env);
+        assert!(bytes.ends_with("\x1b[33mplugins missing: zygo plugins sync\x1b[0m"), "{bytes:?}");
+        for d in [
+            HudData { plugins_missing: true, stale: true, ..HudData::default() },
+            HudData { plugins_missing: true, outcome: Outcome::Ended, ..HudData::default() },
+        ] {
+            assert_eq!(quiet(&d, &env), bytes, "{d:?}");
+        }
+        // Last on line 1, after the segments; the row is cut before the notice goes.
+        let full = HudData { plugins_missing: true, trimmed_bytes: Some(4096), ..HudData::default() };
+        let line = quiet(&full, &off);
+        assert!(line.contains("1k") && line.ends_with("  plugins missing: zygo plugins sync"), "{line:?}");
+        let narrow = quiet(&full, &RenderEnv { width: 10, ..off });
+        assert!(!narrow.contains("1k") && narrow.ends_with("  plugins missing: zygo plugins sync"), "{narrow:?}");
+        // Nothing missing: no notice.
+        assert!(!quiet(&HudData::default(), &off).contains("plugins missing"));
     }
 
     /// SL§6.1, D53 (c): a pinned segment in a drop list stays at any width; a segment that is not pinned goes.

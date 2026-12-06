@@ -14,7 +14,7 @@ members = [
     "crates/zygo-plugins",
     "crates/zygo-launch",
     "crates/zygo-workspace",
-    "crates/zygo-mail-sync",
+    "crates/zygo-plugin-host",
     "crates/zygo-scan",
     "tools/test-edits",
 ]
@@ -37,7 +37,7 @@ zygo-hooks = { path = "crates/zygo-hooks" }
 zygo-plugins = { path = "crates/zygo-plugins" }
 zygo-launch = { path = "crates/zygo-launch" }
 zygo-workspace = { path = "crates/zygo-workspace" }
-zygo-mail-sync = { path = "crates/zygo-mail-sync" }
+zygo-plugin-host = { path = "crates/zygo-plugin-host" }
 anyhow = "1.0.104"
 axum = "0.8.9"
 axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
@@ -74,7 +74,13 @@ toml_edit = "0.25.19"
 ulid = "3.0.0"
 unicode-width = "0.2.3"
 walkdir = "2.5.0"
+# The plugin host engine (PH§6.2): the component model and the Cranelift compiler only.
+wasmtime = { version = "51.0.0", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
+wasmparser = "0.263.0"
+wat = "1.263.0"
 which = "8.0.6"
+wit-component = "0.263.0"
+wit-parser = "0.263.0"
 
 # Debug builds (cargo build, cargo test) compile these crates with optimization; the release profile does not change.
 # zygo builds its redaction pattern set for each secret check. Without optimization one build takes about 20 ms, and
@@ -95,4 +101,48 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.proc-macro2]
+opt-level = 3
+
+# The plugin engine compiles each plugin with cranelift; without optimization one compile of the default set takes
+# about 50 s, and the tests compile it in many processes.
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+
+[profile.dev.package.cranelift-assembler-x64]
+opt-level = 3
+
+[profile.dev.package.cranelift-bforest]
+opt-level = 3
+
+[profile.dev.package.cranelift-bitset]
+opt-level = 3
+
+[profile.dev.package.cranelift-control]
+opt-level = 3
+
+[profile.dev.package.cranelift-entity]
+opt-level = 3
+
+[profile.dev.package.cranelift-frontend]
+opt-level = 3
+
+[profile.dev.package.cranelift-codegen-shared]
+opt-level = 3
+
+[profile.dev.package.cranelift-native]
+opt-level = 3
+
+[profile.dev.package.regalloc2]
+opt-level = 3
+
+[profile.dev.package.wasmparser]
+opt-level = 3
+
+[profile.dev.package.wasmtime-environ]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
+
+[profile.dev.package.wasmtime]
 opt-level = 3

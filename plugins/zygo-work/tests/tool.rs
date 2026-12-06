@@ -1,0 +1,62 @@
+//! The MCP tools of `zygo-work` on the build machine (PH-24): `work_begin` (the unit test `begin_replies_noted` of
+//! `crates/zygo-mcp/src/tools/work.rs` before PH-24) and `plan_status`. The no-change proof through the host is
+//! `crates/zygo-mcp/tests/plan_status.rs`.
+
+use serde_json::json;
+use zygo_work::plan_report::{Secret, FILE, SECRET_FOUND};
+use zygo_work::tool::{call, list, INVALID, PLAN_STATUS, WORK_BEGIN};
+use zygo_work::StdHost;
+
+fn host() -> (tempfile::TempDir, StdHost) {
+    let t = tempfile::tempdir().unwrap();
+    let h = StdHost { now: 1_000, ..StdHost::new(t.path().to_path_buf()) };
+    (t, h)
+}
+
+#[test]
+fn the_tools_are_listed_in_order() {
+    let names: Vec<&str> = list().iter().map(|d| d.name).collect();
+    assert_eq!(names, [WORK_BEGIN, PLAN_STATUS]);
+    for d in list() {
+        assert!(serde_json::from_str::<serde_json::Value>(d.input_schema).unwrap().is_object(), "{}", d.name);
+    }
+}
+
+#[test]
+fn begin_replies_noted() {
+    let (_t, h) = host();
+    let begin = |v: serde_json::Value| call(&h, WORK_BEGIN, &v.to_string());
+    assert_eq!(
+        begin(json!({"unit": "work-graph:zygo-v1-N12", "round": 2, "check": "", "files": []})),
+        Ok("noted work-graph:zygo-v1-N12 round 2".into())
+    );
+    assert_eq!(begin(json!({"unit": "beads:bd-a1b2", "round": 1, "future_arg": 1})), Ok("noted beads:bd-a1b2 round 1".into()));
+    for bad in [
+        json!({"round": 1}),
+        json!({"unit": "beads", "round": 1}),
+        json!({"unit": "beads:bd-a1b2", "round": 0}),
+        json!({"unit": "beads:bd-a1b2", "round": 1, "check": "x".repeat(1025)}),
+    ] {
+        assert!(begin(bad.clone()).unwrap_err().starts_with(INVALID), "{bad}");
+    }
+    assert_eq!(
+        begin(json!({"unit": "beads:bd-a1b2", "round": 1, "files": ["p".repeat(4097)]})),
+        Err(format!("{INVALID}`files` has a path over 4,096 bytes"))
+    );
+    let files: Vec<String> = (0..64).map(|i| format!("src/f{i}.rs")).collect();
+    assert_eq!(
+        begin(json!({"unit": "beads:bd-a1b2", "round": 1, "check": "c".repeat(1024), "files": files})),
+        Ok("noted beads:bd-a1b2 round 1".into())
+    );
+}
+
+#[test]
+fn plan_status_writes_the_report_and_refuses_a_secret() {
+    let (t, h) = host();
+    assert_eq!(call(&h, PLAN_STATUS, &json!({"text": " in work ", "round": 3}).to_string()), Ok("noted".into()));
+    assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), r#"{"v":1,"at":1000,"text":"in work","round":3}"#);
+    let h = StdHost { secret: Secret::Finding, ..StdHost::new(t.path().to_path_buf()) };
+    assert_eq!(call(&h, PLAN_STATUS, &json!({"text": "x"}).to_string()), Err(SECRET_FOUND.into()));
+    assert_eq!(call(&h, PLAN_STATUS, "[]"), Err("plan_status: the arguments are not an object".into()));
+    assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), r#"{"v":1,"at":1000,"text":"in work","round":3}"#);
+}

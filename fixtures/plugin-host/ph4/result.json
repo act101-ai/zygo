@@ -1,0 +1,43 @@
+{
+  "premise": "PH4",
+  "result": "pass",
+  "spec": "plugin host design PH§8 PP4, PH§6.10",
+  "date": "2026-12-05",
+  "platform": "linux",
+  "machine": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpus": 12
+  },
+  "commit": "2efb0957c6a749c90ffd1dd7d94e405e30ce9f8a",
+  "subject": "work(PH-25): start",
+  "toolchain": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "target": "wasm32-wasip2",
+  "plugin": "zygo-work",
+  "digests": {
+    "first_checkout": "1c48ec9c2ec2e480aa7c47ab03bce2be1866c255f1f3790ab44a2e973d79be66",
+    "second_checkout": "1c48ec9c2ec2e480aa7c47ab03bce2be1866c255f1f3790ab44a2e973d79be66"
+  },
+  "builds": [
+    {
+      "checkout": "a",
+      "sha256": "1c48ec9c2ec2e480aa7c47ab03bce2be1866c255f1f3790ab44a2e973d79be66",
+      "bytes": 826157,
+      "build_seconds": 15
+    },
+    {
+      "checkout": "b",
+      "sha256": "1c48ec9c2ec2e480aa7c47ab03bce2be1866c255f1f3790ab44a2e973d79be66",
+      "bytes": 826157,
+      "build_seconds": 15
+    }
+  ],
+  "same": true,
+  "second_machine": {
+    "result": "not run",
+    "reason": "the executor has one machine and cannot start CI",
+    "command": "sh scripts/premises/run-PH4.sh --commit 2efb0957c6a749c90ffd1dd7d94e405e30ce9f8a --plugin zygo-work --expect 1c48ec9c2ec2e480aa7c47ab03bce2be1866c255f1f3790ab44a2e973d79be66",
+    "where": "a checkout that holds scripts/premises/run-PH4.sh, on a second machine"
+  },
+  "method": "scripts/premises/run-PH4.sh: two git worktree checkouts of the commit at two paths, sh scripts/build-plugins.sh zygo-work in each (release, wasm32-wasip2, own target/), sha256 of zygo/plugin.wasm"
+}

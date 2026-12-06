@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use crate::mail_sync::{ChildSpawner, Env, SystemClock};
 use anyhow::{anyhow, bail};
 use serde_json::Value;
 use std::time::SystemTime;
@@ -34,9 +35,6 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{ResumeNote, SessionView};
 use zygo_core::Agent;
-use zygo_mail_sync::env::{Env, NoSeam, SystemClock, TmuxWake};
-use zygo_mail_sync::public::LsRemote;
-use zygo_mail_sync::spawn::ChildSpawner;
 use zygo_workspace::activity::{self, Activity};
 use zygo_workspace::identity::{valid_pane_key, valid_ws_id};
 use zygo_workspace::mail::wake::{self as mail_wake, Defer, Outcome, Probe, Ready, TmuxDefer};
@@ -690,19 +688,10 @@ pub fn run_with_wake(
     Ok(None)
 }
 
-/// The production mail sync seams of the hook: the system clock and the `<zygo> mail sync` child. The wake is the
-/// real one (mail sync design S§18) with the D2 tmux program; `secret_policy` is the default deadline policy of the
-/// secret pass (S§8.6, `DeadlinePolicy::default()`).
+/// The production mail sync seams of the hook (mail sync design S§18): the system clock and the `<zygo> mail sync`
+/// child.
 fn sync_env(paths: &Paths, zygo: &Path) -> Env {
-    Env {
-        paths: paths.clone(),
-        clock: Box::new(SystemClock),
-        probe: Box::new(LsRemote),
-        seam: Box::new(NoSeam),
-        spawner: Box::new(ChildSpawner { zygo: zygo.to_path_buf() }),
-        wake: Box::new(TmuxWake { tmux: tmux_program() }),
-        secret_policy: Default::default(),
-    }
+    Env { paths: paths.clone(), clock: Box::new(SystemClock), spawner: Box::new(ChildSpawner { zygo: zygo.to_path_buf() }) }
 }
 
 /// The first `<entry>/tmux` over the absolute entries of `PATH` that is an executable file, else `/dev/null/tmux`:
@@ -736,7 +725,7 @@ fn start_sync(c: &Ctx, sync: &Env) {
     }
     let Ok(Some(ws)) = c.store.read() else { return };
     let Ok(s) = zygo_workspace::mail::sync_for_workspace(&m.config, &ws) else { return };
-    zygo_mail_sync::spawn::trigger(sync, &c.ws_id, Some(s.sync_gap), &|t| elog(c, t));
+    crate::mail_sync::trigger(sync, &c.ws_id, Some(s.sync_gap), &|t| elog(c, t));
 }
 
 /// `drain_block_dispatch` of the user config (W§9.2, W-C5); a config that does not load counts as `true` (D16).

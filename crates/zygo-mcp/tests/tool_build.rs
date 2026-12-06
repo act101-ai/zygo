@@ -6,12 +6,12 @@ mod session_kinds;
 use std::cell::Cell;
 
 use zygo_config::Features;
-use zygo_core::module::{order, Contribution};
+use zygo_core::module::{gate_of, order, Contribution};
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_mcp::tool::{Tool, ToolDef, ToolError};
-use zygo_mcp::tools::{self, compact, ToolGroup, TOOLS};
+use zygo_mcp::tools::{self, ToolGroup, TOOLS};
 use zygo_mcp::McpCtx;
 
 /// A tool with only a name.
@@ -108,7 +108,8 @@ fn fns(src: &str) -> Vec<&str> {
 }
 
 /// The tool modules of `crates/zygo-mcp/src/tools/`.
-const TOOL_MODULES: &[&str] = &["compact", "results", "work", "workspace_down", "mail"];
+/// The tool `compact` is a tool of the plugin `zygo-compact` (plugin host design PH§6.1), not of this crate.
+const TOOL_MODULES: &[&str] = &["results", "work", "workspace_down", "mail"];
 
 /// `needle` occurs in `text` with no identifier character before it.
 fn has_word(text: &str, needle: &str) -> bool {
@@ -161,7 +162,7 @@ fn toolbuild_results_off_does_not_call_the_closure() {
     let t = tools::build_with(&c, fake(&called, &["result_view"]), fake(&work, &[])).unwrap();
     assert!(!called.get());
     assert!(work.get());
-    assert_eq!(names(&t), ["compact"]);
+    assert!(names(&t).is_empty(), "{:?}", names(&t));
 }
 
 #[test]
@@ -171,7 +172,7 @@ fn toolbuild_results_on_without_a_session_calls_the_closure_and_lists_its_tools(
     let c = ctx(agent("claude-code"), |_| {});
     let t = tools::build_with(&c, fake(&called, &["result_view", "result_tree"]), fake(&work, &[])).unwrap();
     assert!(called.get());
-    assert_eq!(names(&t), ["compact", "result_view", "result_tree"]);
+    assert_eq!(names(&t), ["result_view", "result_tree"]);
 }
 
 #[test]
@@ -192,23 +193,28 @@ fn toolbuild_closure_rows_read_the_ctx_toggle() {
 
 #[test]
 fn toolbuild_a_make_tool_not_of_its_row_is_an_error() {
-    let table = [ToolGroup { names: &["compact"], make: |_| vec![Box::new(Named("mail_send"))], defs: compact::defs }];
-    let c = ctx(agent("claude-code"), |_| {});
+    let root = tempfile::tempdir().unwrap();
+    let a = agent("claude-code");
+    let s = session_kinds::make("member", a, root.path());
+    let c = McpCtx { agent: a, features: s.features.clone(), session_dir: s.session_dir.clone() };
+    let table = [ToolGroup { names: &["plan_status"], make: |_| vec![Box::new(Named("mail_send"))], defs: |_| Vec::new() }];
     let e = tools::build_from(&c, &table, never, never).err().expect("a tool not of its row is refused").to_string();
-    assert_eq!(e, "zygo mcp: the row `compact` made the tool `mail_send`, which is not a name of the row");
+    assert_eq!(e, "zygo mcp: the row `plan_status` made the tool `mail_send`, which is not a name of the row");
 }
 
 #[test]
 fn toolbuild_a_row_with_no_listed_name_does_not_call_make() {
-    let table = [ToolGroup { names: &["workspace_down"], make: |_| panic!("make of a row with no listed name"), defs: |_| Vec::new() }];
-    let c = ctx(agent("claude-code"), |f| f.workspace_tool = true);
+    // PH-23: `workspace_down` is a plugin tool with a core shim, whose `make` is the gate; `plan_status` with no session
+    // is a declared tool that is not listed.
+    let table = [ToolGroup { names: &["plan_status"], make: |_| panic!("make of a row with no listed name"), defs: |_| Vec::new() }];
+    let c = ctx(agent("claude-code"), |_| {});
     let t = tools::build_from(&c, &table, never, never).unwrap();
     assert!(t.is_empty());
 }
 
 #[test]
 fn toolbuild_tools_follow_order_tools() {
-    let table = [row("work_begin"), row("result_view"), row("compact")];
+    let table = [row("work_begin"), row("result_view")];
     let r = Cell::new(false);
     let w = Cell::new(false);
     let c = ctx(agent("claude-code"), |_| {});
@@ -217,7 +223,7 @@ fn toolbuild_tools_follow_order_tools() {
     let work = fake(&w, &["zz_f", "work_verdict", "zz_c", "work_begin", "zz_a"]);
     let results = fake(&r, &["zz_e", "result_tree", "zz_b", "zz_g", "zz_d"]);
     let t = tools::build_from(&c, &table, results, work).unwrap();
-    assert_eq!(names(&t), ["compact", "result_tree", "work_begin", "work_verdict", "zz_f", "zz_c", "zz_a", "zz_e", "zz_b", "zz_g", "zz_d"]);
+    assert_eq!(names(&t), ["result_tree", "work_begin", "work_verdict", "zz_f", "zz_c", "zz_a", "zz_e", "zz_b", "zz_g", "zz_d"]);
 }
 
 #[test]
@@ -225,8 +231,8 @@ fn toolbuild_two_tools_of_one_name_are_refused_with_the_text_of_today() {
     let r = Cell::new(false);
     let w = Cell::new(false);
     let c = ctx(agent("claude-code"), |_| {});
-    let e = tools::build_with(&c, fake(&r, &["compact"]), fake(&w, &[])).err().expect("a duplicate is refused");
-    assert_eq!(e.to_string(), "zygo mcp: two tools are named `compact`");
+    let e = tools::build_with(&c, fake(&r, &["result_view", "result_view"]), fake(&w, &[])).err().expect("a duplicate is refused");
+    assert_eq!(e.to_string(), "zygo mcp: two tools are named `result_view`");
 }
 
 #[test]
@@ -237,5 +243,8 @@ fn toolbuild_with_host_lists_the_goldens_names_for_a_member() {
     let c = McpCtx { agent: a, features: s.features.clone(), session_dir: s.session_dir.clone() };
     let mut got = tools::with_host(&c, |h| h.listed_names(Contribution::Tool));
     got.sort_by_key(|n| order::TOOLS.iter().position(|t| t == n).unwrap());
-    assert_eq!(got, session_kinds::golden_names(a, "member"));
+    // The golden lists the plugin tools too (`compact`; PH-21, PH-23: the tools of `PLUGIN_TOOLS`); the host lists only
+    // the declared tools: of the modules, and of `PLUGIN_DECLS` (PH-24).
+    let modules: Vec<String> = session_kinds::golden_names(a, "member").into_iter().filter(|n| gate_of(Contribution::Tool, n).is_some()).collect();
+    assert_eq!(got, modules);
 }

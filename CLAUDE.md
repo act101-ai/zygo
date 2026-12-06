@@ -24,10 +24,11 @@ Crates, in dependency order:
 
 - `zygo-core`: ids, paths, session directory, hook payloads; the module data registry (`module`: `Module`, one descriptor file for each module, the order lists; host contract design HC§6.2).
 - `zygo-config`: config layers and built-in data; `zygo-usage`: usage store.
-- `zygo-redact`, `zygo-results`, `zygo-plugins`, `zygo-work`: redaction, result store, marketplaces, work units.
+- `zygo-redact`, `zygo-results`: redaction, result store.
+- `zygo-plugin-host`: the plugin host: the WebAssembly engine, the host interface `zygo:host` (`wit/`), manifests, rights and call limits (plugin host design PH§6.2).
+- `zygo-plugins`, `zygo-work`: marketplaces, work units.
 - `zygo-proxy`: server, request pipeline, provider translation.
 - `zygo-workspace`: workspace state, snapshot, loadouts, drain, tmux.
-- `zygo-mail-sync`: mail sync between machines over a side branch of the remote.
 - `zygo-mcp`, `zygo-hooks`: the two callback entry points.
 - `zygo-launch`: launcher and agent adapters.
 - `zygo`: the CLI; verbs in `src/cmd/`.
@@ -38,6 +39,7 @@ Configuration layers, lowest first (§6.1): built-in defaults, team config, user
 - `fixtures/`: test data from the pinned agents (`claude-code`, `opencode`, `codex`), tmux, the `act101` marketplace and act-lite (`act-lite`: help, status and MCP tool output, language list); `shaping`: command output cases for output shaping; `mail-sync`: the record of the live run of mail sync premise SP1. `scripts/premises/run-all.sh` rewrites the agent fixtures; its OpenCode step (`run-opencode.sh`) needs OpenCode 2.x and writes `fixtures/opencode/` (the OpenCode 2.4.3 data).
 - `tests/forbidden_content.rs`: a test target of `crates/zygo-scan`; scans every file for forbidden words and credential-shaped strings.
 - `tools/test-edits`: crate `zygo-test-edits`, the one workspace member outside `crates/`; the helper of the per-node test-edit check. Run: `sh scripts/check-test-edits.sh <parent> <node file>`; the script builds the helper from `<parent>`. Tests of the script: `sh scripts/test-check-test-edits.sh`.
+- `plugins/`: the first-party zygo plugins, a cargo workspace outside the main build (plugin host design PH§6.10): `zygo-plugin-api` (the guest bindings) and the default set `zygo-compact`, `zygo-hud`, `zygo-shaping`, `zygo-mail`, `zygo-workspace`, `zygo-work`, each a `wasm32-wasip2` crate with its manifest `zygo/plugin.toml`. Build: `sh scripts/build-plugins.sh [<name> ...]` writes `target/plugins/<name>/`; no `.wasm` file is committed.
 - `docs/premises.md`, `docs/conformance.md`: results per agent premise and capability, with the pinned minimum versions. `docs/passthrough.md`: passthrough risk and limits.
 
 ## Releases

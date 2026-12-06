@@ -14,7 +14,7 @@ use zygo_config::keys::default_store;
 use zygo_config::profile::{requested, select, valid_name, validate, Profile};
 use zygo_config::repo_def::{check_default, check_pinned, is_workspace_approved_in, short, GitRunner, Pin, PinnedUse, SystemGit, Use};
 use zygo_config::{load, LoadContext, Merged};
-use zygo_core::module::{Module, Toggle, ViewUse};
+use zygo_core::module::ViewUse;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{LegendEntry, Member, ResumeNote, SessionView, ViewWorkspace, WorkItemView};
@@ -24,6 +24,7 @@ use zygo_plugins::select::{known_plugins, selection, PluginId, Selection};
 use zygo_plugins::snapshot::needs_approval;
 use zygo_plugins::sync::{sync_all_in, TOTAL};
 use zygo_proxy::client::{ClientError, SessionClient, WindowArg};
+use zygo_proxy::plugin_stage::{PluginAttach, SessionStages};
 use zygo_proxy::server::StartOpts;
 use zygo_proxy::session::{LaunchMode, SessionGrant, SessionRequest};
 use zygo_proxy::{Proxy, ProxyHandle};
@@ -37,6 +38,7 @@ use zygo_workspace::identity::workspace_id;
 use crate::adapter::{AgentAdapter, LaunchCtx, PluginRequest};
 use crate::env::Env;
 use crate::launch_mode::{decide, KeySource, LaunchKeys};
+use crate::plugin_host;
 use crate::serve_client::{self, end_rows, write_team, Bounds, Heartbeat, Refused, ServeClient, HEARTBEAT_EVERY};
 use crate::{session_dir, signals};
 
@@ -292,6 +294,9 @@ struct Session<'a> {
     grant: SessionGrant,
     sd: SessionDir,
     proxy_url: zygo_proxy::Url,
+    /// Local mode: the handle that gives the session its plugin set (PH§6.8, PH§6.3 row "Proxy stage"). Serve mode has
+    /// none: a user's own plugins add no stage to a shared server (PH§6.12).
+    plugins: Option<PluginAttach>,
     top: Option<PathBuf>,
 }
 
@@ -529,6 +534,7 @@ impl Launcher {
             work: work.as_ref().map(|w| format!("{}:{}", w.source, w.id)),
             stored_values,
             known_plugins: known,
+            plugin_set: None,
         };
         // §8.2 step 2 note 2026-11-19: held until `finish` has run (declared before the `Finish` guard).
         let _signals = Handling { marks, _installed: signals::install() };
@@ -581,6 +587,10 @@ impl Launcher {
                 let end = End::Serve { client: c, session: grant.session.clone(), heartbeat: None, out: out.clone() };
                 (grant, end, url, None)
             }
+        };
+        let plugins = match &end {
+            End::Local(p) => Some(p.plugin_attach()),
+            End::Serve { .. } => None,
         };
         if let Some(w) = &grant.profile_warning {
             out.line(&format!("zygo: {}; launching without the profile", zygo_plugins::check::esc(w)));
@@ -714,7 +724,23 @@ impl Launcher {
             announce: zygo_config::announce_client_updates(&cfg.config, adapter.agent().spec()),
             running: known_version(&agent_version),
         };
-        let s = Session { opts: &opts, out: &out, cfg, profile, mode, program, agent_version, repo, work, search, proxy_url: url, grant, sd, top };
+        let s = Session {
+            opts: &opts,
+            out: &out,
+            cfg,
+            profile,
+            mode,
+            program,
+            agent_version,
+            repo,
+            work,
+            search,
+            proxy_url: url,
+            plugins,
+            grant,
+            sd,
+            top,
+        };
         let code = s.run(adapter, marks);
         // The end of a direct member (E§5.5): after a spawn, its record and its maildir go when it has no unread mail,
         // else the record stays `ended`; with no spawn, the record that the start took over comes back. A launcher that
@@ -764,8 +790,9 @@ impl Session<'_> {
             return if matches!(e, ClientError::Unreachable(_)) { 12 } else { 1 };
         }
 
-        for l in sync_all_in(&self.cfg, paths, TOTAL).lines {
-            out.line(&l);
+        let synced = sync_all_in(&self.cfg, paths, TOTAL);
+        for l in &synced.lines {
+            out.line(l);
         }
         if let Some(s) = signals::stopped() {
             return 128 + s;
@@ -789,6 +816,26 @@ impl Session<'_> {
         let delivery = adapter.deliver_plugins(&PluginRequest { paths, session_dir: &sd, selection: &sel, search, deadline });
         for l in &delivery.lines {
             out.line(l);
+        }
+        // PH§6.9, PH§6.2, PH§6.8: the zygo plugins of the session, checked and precompiled; the active set goes to
+        // `plugins.json` and to the usage store, whose full open ran at the start of the launch.
+        let (plugin_set, plugin_lines, plugins_missing) = plugin_host::select(paths, &self.cfg, &sel, &synced.failures, Instant::now() + TOTAL);
+        for l in &plugin_lines {
+            out.line(l);
+        }
+        match plugin_host::record(&plugin_set, sd, &self.grant.session, &paths.usage_db) {
+            Some(l) => out.line(&l),
+            // The local proxy writes the set id on each request row and runs the set's proxy stages, before the agent
+            // starts (PH§6.8, PH§6.2).
+            None => {
+                if let Some(a) = &self.plugins {
+                    let stages = (!plugin_set.plugins.is_empty()).then(|| {
+                        let git: zygo_plugin_host::GitBuilder = Arc::new(|d: &Path| zygo_plugins::sync::git_command(d));
+                        SessionStages::local(zygo_plugin_host::session::Session::open(sd, paths, git), sd.clone())
+                    });
+                    a.attach(&self.grant.session, &plugin_set.set_id, stages);
+                }
+            }
         }
         let navigation = delivery.navigation;
         // The act-lite version check runs only when act-lite is the navigation plugin (navigation plugin choice design NP-D9).
@@ -857,12 +904,12 @@ impl Session<'_> {
             agent_version: known_version(&self.agent_version),
             announce_client_updates: zygo_config::announce_client_updates(c, adapter.agent().spec()),
             statusline: (!statusline.is_empty()).then(|| statusline.to_value()),
+            plugins_missing,
             ..Default::default()
         };
-        // The view holds a copy of each module toggle whose `view` is not `No` (FM§6.3).
-        for m in Module::ALL {
-            if let Toggle::Key(k) = m.spec().toggle
-                && k.view != ViewUse::No
+        // The view holds a copy of each toggle key whose `view` is not `No` (FM§6.3), with the plugin toggles (PH§6.13).
+        for k in zygo_core::module::toggle_keys() {
+            if k.view != ViewUse::No
                 && let Some(on) = c.features.toggle(k.key)
             {
                 view.set_toggle(k.key, on);

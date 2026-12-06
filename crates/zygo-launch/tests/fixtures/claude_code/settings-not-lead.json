@@ -32,6 +32,14 @@
         "hooks": [
           {
             "type": "command",
+            "command": "<ZYGO> hook guard"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
             "command": "<ZYGO> hook work"
           }
         ]

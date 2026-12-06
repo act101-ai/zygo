@@ -42,9 +42,13 @@ impl Src {
         f(Toggles::new(&config, &view, &overrides))
     }
 
-    /// `on` of `module` with a new `Toggles`.
+    /// `on` of `module` with a new `Toggles`; for a key of a module that moved into a plugin (`PLUGIN_TOGGLES`,
+    /// PH-16), `key_on` of the key.
     fn on(&self, module: &str) -> bool {
-        self.run(|t| t.on(m(module)))
+        match module.parse::<Module>() {
+            Ok(m) => self.run(|t| t.on(m)),
+            Err(_) => self.run(|t| t.key_on(module)).unwrap_or_else(|| panic!("{module} is no module and no toggle key")),
+        }
     }
 
     /// Gives `f` a `HostCtx` of `agent` over the sources of `self`.
@@ -133,7 +137,8 @@ fn hostgate_toggles_override_over_view() {
 
 #[test]
 fn hostgate_toggles_view_use_no_ignores_the_view() {
-    let Toggle::Key(k) = m("workspace_tool").spec().toggle else { panic!("workspace_tool has a key") };
+    // PH-23: the key of the plugin `zygo-workspace` (`PLUGIN_TOGGLES`).
+    let k = zygo_core::module::toggle_key("workspace_tool").expect("workspace_tool has a key");
     assert_eq!(k.view, ViewUse::No);
     for value in [true, false] {
         let s = Src { config: vec![("workspace_tool", value)], view: Some(view_all(!value)), ..Default::default() };
@@ -144,7 +149,8 @@ fn hostgate_toggles_view_use_no_ignores_the_view() {
 
 #[test]
 fn hostgate_toggles_both_needs_config_and_view() {
-    let Toggle::Key(k) = m("mail").spec().toggle else { panic!("mail has a key") };
+    // PH-21: `mail` is the key of the plugin `zygo-mail` (D21), no longer of a module.
+    let k = zygo_core::module::toggle_key("mail").expect("mail has a key");
     assert_eq!(k.view, ViewUse::Both);
     // (view value, config value, on)
     let cases = [
@@ -164,7 +170,7 @@ fn hostgate_toggles_both_needs_config_and_view() {
 #[test]
 fn hostgate_toggles_session_false_ignores_the_override() {
     for id in ["compact_tool", "mail"] {
-        let Toggle::Key(k) = m(id).spec().toggle else { panic!("{id} has a key") };
+        let k = zygo_core::module::toggle_key(id).unwrap_or_else(|| panic!("{id} has a key"));
         assert!(!k.session, "{id}");
         for value in [true, false] {
             let s = Src {
@@ -182,17 +188,18 @@ fn hostgate_toggles_session_false_ignores_the_override() {
 #[test]
 fn hostgate_toggles_no_source_gives_default() {
     let mut keys = 0;
-    for module in Module::ALL {
-        let Toggle::Key(k) = module.spec().toggle else { continue };
+    for k in zygo_core::module::toggle_keys() {
         keys += 1;
         let s = Src::default();
-        assert_eq!(s.run(|t| t.on(module)), k.default, "{module}");
+        assert_eq!(s.on(k.key), k.default, "{}", k.key);
         let s = Src { view: Some(view_all(!k.default)), ..Default::default() };
         if k.view == ViewUse::No {
-            assert_eq!(s.run(|t| t.on(module)), k.default, "{module}: a view with no copy");
+            assert_eq!(s.on(k.key), k.default, "{}: a view with no copy", k.key);
         }
     }
     assert_eq!(keys, 5);
+    // A key of no module and no plugin toggle has no value.
+    assert_eq!(Src::default().run(|t| t.key_on("nope")), None);
 }
 
 #[test]
@@ -222,20 +229,21 @@ fn hostgate_toggles_unreached_source_is_not_read() {
         assert!(!t.on(m("results")));
         assert_eq!(s.reads(), [0, 0, 1], "the override decides: the view and the config are not read");
         assert!(!t.on(m("results")));
-        assert!(t.on(m("work_units")));
+        assert_eq!(t.key_on("work_units"), Some(true));
         assert_eq!(s.reads(), [0, 1, 1], "each source is read at most one time");
-        assert!(t.on(m("workspace_tool")));
-        assert!(t.on(m("workspace_tool")));
-        assert!(t.on(m("work_units")));
+        assert_eq!(t.key_on("workspace_tool"), Some(true));
+        assert_eq!(t.key_on("workspace_tool"), Some(true));
+        assert_eq!(t.key_on("work_units"), Some(true));
         assert_eq!(s.reads(), [1, 1, 1], "each source is read at most one time");
     });
 }
 
 #[test]
 fn hostgate_toggles_view_key_of_each_module() {
+    // Each `[features]` key with a view copy: of a module (`t.on`) or of a plugin of the default set (`t.key_on`,
+    // PH-16, PH-21).
     let mut keys = 0;
-    for module in Module::ALL {
-        let Toggle::Key(k) = module.spec().toggle else { continue };
+    for k in zygo_core::module::toggle_keys() {
         if k.view == ViewUse::No {
             continue;
         }
@@ -245,10 +253,11 @@ fn hostgate_toggles_view_key_of_each_module() {
             // `!value` proves that the view value decides.
             let config = if k.view == ViewUse::Both { true } else { !value };
             let s = Src { config: vec![(k.key, config)], view: Some(view_only(k.key, value)), ..Default::default() };
-            assert_eq!(s.run(|t| t.on(module)), value, "{module}: view copy {value}");
+            assert_eq!(s.on(k.key), value, "{}: view copy {value}", k.key);
         }
     }
     assert_eq!(keys, 4);
+    assert!(Module::ALL.iter().all(|m| !matches!(m.spec().toggle, Toggle::Key(k) if k.key == "mail" || k.key == "compact_tool")));
 }
 
 /// The client whose id is `id`.
@@ -343,12 +352,12 @@ fn hostgate_session_dir_need() {
 fn hostgate_view_need_with_an_unreadable_view() {
     // The view source gives none: no view, or a view that cannot be read (HC§6.13).
     let s = Src { config: vec![("results", false), ("compact_tool", true), ("mail", true)], ..Default::default() };
-    let mail = m("mail");
+    let view = gate(Clients::All, &[Need::View]);
     s.ctx(agent("claude-code"), true, |c| {
-        assert!(!c.supported(mail, &mail.spec().tools[0].gate), "`View` is not supported");
-        assert!(c.toggles().on(mail), "the toggle takes the config value");
+        assert!(!c.supported(m("base"), &view), "`View` is not supported");
+        assert_eq!(c.toggles().key_on("mail"), Some(true), "the toggle takes the config value");
         assert!(!c.toggles().on(m("results")), "the toggle takes the config value");
-        assert!(c.toggles().on(m("compact_tool")), "the toggle takes the config value");
+        assert_eq!(c.toggles().key_on("compact_tool"), Some(true), "the toggle takes the config value");
         let names = c.listed_names(Contribution::Tool);
         assert!(!names.iter().any(|n| n.starts_with("mail_")), "{names:?}");
     });
@@ -363,16 +372,15 @@ fn hostgate_pane_member_against_member() {
     direct.ctx(cc, true, |c| {
         assert!(c.supported(m("base"), &member), "a direct member is a member");
         assert!(!c.supported(m("base"), &pane), "a direct member is not a pane member");
+        // PH-21: the mail tools of a direct member are of the plugin `zygo-mail` (`zygo_mcp::tools::mail`).
         let names = c.listed_names(Contribution::Tool);
-        for n in ["mail_send", "mail_read", "mail_list"] {
-            assert!(names.contains(&n), "{n}: {names:?}");
-        }
         assert!(!names.contains(&"workspace_down"), "{names:?}");
     });
     let pane_member = Src { config: ALL_ON.to_vec(), view: Some(member_view(false)), ..Default::default() };
     pane_member.ctx(cc, true, |c| {
         assert!(c.supported(m("base"), &pane));
-        assert!(c.listed_names(Contribution::Tool).contains(&"workspace_down"));
+        // PH-23: `workspace_down` of a pane member is of the plugin `zygo-workspace` (`zygo_mcp::tools::workspace_down`).
+        assert!(!c.listed_names(Contribution::Tool).contains(&"workspace_down"));
     });
 }
 
@@ -389,11 +397,10 @@ fn hostgate_lead_need() {
 
 #[test]
 fn hostgate_clients_fact() {
-    let compact = m("compact_tool");
-    let tool = compact.spec().tools[0].gate;
-    assert!(matches!(tool.clients, Clients::Fact(_)));
+    // PH-16: the module `compact_tool` moved into a plugin; a planted gate with its client fact.
+    let tool = gate(Clients::Fact(|c: &ClientSpec| c.lists_compact_tool), &[]);
     let s = Src::default();
-    let got = Agent::ALL.map(|a| s.ctx(a, true, |c| c.supported(compact, &tool)));
+    let got = Agent::ALL.map(|a| s.ctx(a, true, |c| c.supported(m("base"), &tool)));
     assert_eq!(got, Agent::ALL.map(|a| a.spec().lists_compact_tool));
     assert!(got.contains(&true) && got.contains(&false), "one client lists the tool and one does not: {got:?}");
     let none = gate(Clients::Fact(never), &[]);
@@ -498,17 +505,18 @@ fn hostgate_listed_names_keeps_declared_order() {
     });
     let units_off = Src { config: ALL_ON.to_vec(), view: Some(SessionView { work_units: false, ..member_view(false) }), ..Default::default() };
     units_off.ctx(cc, true, |c| {
-        // Each tool of `work_units` leaves the list, and each tool whose gate has `also: ["work_units"]`
-        // (`plan_status` of the module `plan`, FM-D2).
+        // Each tool whose gate has `also: ["work_units"]` leaves the list: the tools of the moved `work_units`
+        // (PH-24) and `plan_status` of the moved `plan` (FM-D2).
         let want: Vec<&str> = declared(Contribution::Tool)
             .into_iter()
-            .filter(|n| gate_of(Contribution::Tool, n).is_some_and(|(o, g)| o != m("work_units") && !g.also.contains(&"work_units")))
+            .filter(|n| gate_of(Contribution::Tool, n).is_some_and(|(_, g)| !g.also.contains(&"work_units")))
             .collect();
         assert_eq!(c.listed_names(Contribution::Tool), want);
         let want: Vec<&str> = declared(Contribution::Hook).into_iter().filter(|n| *n != "work").collect();
         assert_eq!(c.listed_names(Contribution::Hook), want);
     });
-    assert_eq!(Src::default().ctx(cc, false, |c| c.listed_names(Contribution::Tool)), ["compact"]);
+    // PH-16: with no session folder no module tool is listed; `compact` is a plugin tool now.
+    assert_eq!(Src::default().ctx(cc, false, |c| c.listed_names(Contribution::Tool)), Vec::<&str>::new());
 }
 
 #[test]

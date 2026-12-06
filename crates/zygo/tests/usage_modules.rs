@@ -24,7 +24,7 @@ use zygo_work::report::parse_since;
 
 mod common;
 
-const USAGE_TEXT: &str = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules]";
+const USAGE_TEXT: &str = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins]";
 
 fn paths(root: &Path) -> Paths {
     Paths {
@@ -190,27 +190,29 @@ struct Want<'a> {
     units: u64,
     guards: u64,
     other: u64,
+    /// The default set is installed, so the block of the plugin `zygo-work` holds `units` and `guard_events`.
+    plugin: bool,
 }
 
-/// The expected text of `zygo usage --modules` (plan §2a template).
+/// The expected text of `zygo usage --modules` (plan §2a template). The modules `work_units`, `workspace_tool`, `mail`,
+/// `plan` and `compact_tool` moved into plugins of the default set (PH-16, PH-21, PH-23, PH-24): each keeps a block
+/// with its call lines in the former module order and no context line, as a plugin tool has no context estimate
+/// (D38). The metrics `units` and `guard_events` are metrics of the plugin `zygo-work` (PH-24, PH§6.3 row "Metric"):
+/// they print in its plugin block, after the module blocks (PH-14).
 fn expected(w: &Want) -> String {
     let mut t = format!(
-        "scope: {}\nbase:\n  context in each request (estimate): {} tokens\nresults:\n  result_view: {}\n  result_search: 0 calls\n  result_tree: 0 calls\n  context in each request (estimate): {} tokens\n  tokens kept out of context (estimate): {}\n  estimated spend avoided: {}\nwork_units:\n  work_begin: 0 calls\n  work_verdict: 0 calls\n  context in each request (estimate): {} tokens\n  work units: {}\n  guard events: {}\ncompact_tool:\n  compact: {}\n  context in each request (estimate): {} tokens\nworkspace_tool:\n  workspace_down: 0 calls\n  context in each request (estimate): {} tokens\nmail:\n  mail_send: 0 calls\n  mail_read: 0 calls\n  mail_list: 0 calls\n  context in each request (estimate): {} tokens\nplan:\n  plan_status: 0 calls\n  context in each request (estimate): {} tokens",
+        "scope: {}\nbase:\n  context in each request (estimate): {} tokens\nresults:\n  result_view: {}\n  result_search: 0 calls\n  result_tree: 0 calls\n  context in each request (estimate): {} tokens\n  tokens kept out of context (estimate): {}\n  estimated spend avoided: {}\nwork_units:\n  work_begin: 0 calls\n  work_verdict: 0 calls\nworkspace_tool:\n  workspace_down: 0 calls\nmail:\n  mail_send: 0 calls\n  mail_read: 0 calls\n  mail_list: 0 calls\nplan:\n  plan_status: 0 calls\ncompact_tool:\n  compact: {}",
         w.scope,
         k("base"),
         w.rv,
         k("results"),
         w.kept,
         w.spend,
-        k("work_units"),
-        w.units,
-        w.guards,
         w.cp,
-        k("compact_tool"),
-        k("workspace_tool"),
-        k("mail"),
-        k("plan"),
     );
+    if w.plugin {
+        t += &format!("\n{}:zygo-work:\n  work units: {}\n  guard events: {}", zygo_plugins::testing::MARKETPLACE, w.units, w.guards);
+    }
     if w.other > 0 {
         t += &format!("\nother:\n  {} calls of names that this zygo does not know", w.other);
     }
@@ -223,7 +225,9 @@ fn usage_modules_text_on_a_stored_fixture() {
     let p = paths(d.path());
     seed(&p);
     seed_calls(&p);
-    for id in ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "plan"] {
+    // The plugin `zygo-work` gives the metrics `units` and `guard_events` (PH-24).
+    zygo_plugins::testing::install_default_set(&p).unwrap_or_else(|e| panic!("the default set: {e:#}"));
+    for id in ["base", "results"] {
         assert!(k(id) > 0, "{id}: the context line is present");
     }
     let rv = "3 calls, 1 failed, median 30 ms, max 50 ms";
@@ -236,6 +240,7 @@ fn usage_modules_text_on_a_stored_fixture() {
         units: 2,
         guards: 3,
         other: 3,
+        plugin: true,
     });
     let s1 = expected(&Want {
         scope: "session S1",
@@ -246,6 +251,7 @@ fn usage_modules_text_on_a_stored_fixture() {
         units: 1,
         guards: 2,
         other: 2,
+        plugin: true,
     });
     let since = expected(&Want {
         scope: "since 2026-11-18",
@@ -256,6 +262,7 @@ fn usage_modules_text_on_a_stored_fixture() {
         units: 2,
         guards: 3,
         other: 2,
+        plugin: true,
     });
     assert_eq!(run(&p, &["--modules"], None).unwrap(), all);
     assert_eq!(run(&p, &["--modules", "--session", "S1"], None).unwrap(), s1);
@@ -348,7 +355,7 @@ fn usage_modules_spend_forms_equal_usage() {
 fn usage_modules_no_database_zero_values_and_no_file() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    let zero = |spend| Want { scope: "all sessions", rv: "0 calls", cp: "0 calls", kept: 0, spend, units: 0, guards: 0, other: 0 };
+    let zero = |spend| Want { scope: "all sessions", rv: "0 calls", cp: "0 calls", kept: 0, spend, units: 0, guards: 0, other: 0, plugin: false };
     assert_eq!(run(&p, &["--modules"], None).unwrap(), expected(&zero("≈$0.0000")));
     assert!(!p.usage_db.exists() && !p.data_dir.exists());
     std::fs::write(&p.config_file, "[[model]\n").unwrap();
@@ -363,7 +370,7 @@ fn usage_modules_args_and_sync_is_a_usage_error() {
     assert_eq!(s(&["--modules", "--modules"]), Args { modules: true, ..Default::default() });
     assert_eq!(
         s(&["--modules", "--session", "S1", "--since", "2026-11-18"]),
-        Args { session: Some("S1".into()), since: Some("2026-11-18".into()), sync: false, modules: true }
+        Args { session: Some("S1".into()), since: Some("2026-11-18".into()), sync: false, modules: true, plugins: false }
     );
     for a in [&["--modules=x"][..], &["--modules", "--sync"], &["--sync", "--modules"]] {
         assert_eq!(usage::parse(&v(a)).unwrap_err().0, USAGE_TEXT, "{a:?}");
@@ -387,12 +394,13 @@ fn usage_modules_render_no_context_line_when_zero() {
     }
     assert_eq!(
         blocks.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(),
-        ["base:", "results:", "work_units:", "compact_tool:", "workspace_tool:", "mail:", "plan:"],
+        ["base:", "results:", "work_units:", "workspace_tool:", "mail:", "plan:", "compact_tool:"],
         "{out}"
     );
     for (head, body) in &blocks {
         let has = body.iter().any(|l| l.starts_with("context in each request"));
-        if head == "results:" {
+        // `results` has the context 0; the block of a module that moved into a plugin has no context line (D38).
+        if head != "base:" {
             assert!(!has, "{out}");
         } else {
             assert!(body.contains(&"context in each request (estimate): 9 tokens"), "{head}: {out}");
@@ -424,12 +432,11 @@ fn usage_modules_context_tokens_counts_defs_and_sentences() {
     for m in Module::ALL {
         assert_eq!(context_tokens(m), walk(m, false), "{}", m.as_str());
     }
-    for id in ["statusline", "workspace", "lead_edit"] {
-        assert_eq!(k(id), 0, "{id}");
-    }
+    // `workspace` and `lead_edit` are no modules since PH-23 and PH-24; `mail` since PH-21, so its direct definitions
+    // are no longer measured here.
+    assert_eq!(k("statusline"), 0, "statusline");
     let text = |n: &str| zygo_hooks::session_text::SENTENCES.iter().find(|s| s.name == n).unwrap().text.len() as u64;
     assert_eq!(k("base"), (text("redact") + text("attribution") + text("nav")).div_ceil(4));
-    assert_ne!(k("mail"), walk(module("mail"), true));
 }
 
 #[test]
@@ -473,7 +480,7 @@ fn usage_modules_counts_a_call_through_serve_recorded() {
     serve_recorded("claude-code".parse::<Agent>().unwrap(), &tools, input.as_bytes(), &mut out, &calls).unwrap();
     drop(calls);
     let text = run(&p, &["--modules", "--session", "S-rec"], None).unwrap();
-    assert!(text.contains("\ncompact_tool:\n  compact: 1 calls, 0 failed, median 0 ms, max 0 ms\n"), "{text}");
+    assert!(text.ends_with("\ncompact_tool:\n  compact: 1 calls, 0 failed, median 0 ms, max 0 ms"), "{text}");
 }
 
 /// Every file named `usage.db` under `dir`.

@@ -30,6 +30,7 @@ jobs:
       test_os: ${{ steps.plan.outputs.test_os }}
       install_os: ${{ steps.plan.outputs.install_os }}
       premises_os: ${{ steps.plan.outputs.premises_os }}
+      default_set: ${{ steps.plan.outputs.default_set }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -69,7 +70,10 @@ jobs:
   # The cargo tests run on Linux only (operator decision 2026-11-30). No job runs them on macOS or Windows.
   # One cargo call for each crate of the plan: a crate that fails does not discard the result of the other crates, and
   # the features of a crate do not depend on the other crates of the plan. Each crate that passed gets a line in the
-  # result list. The job holds no write token.
+  # result list. The job holds no write token. A unit `plugin-<name>` of the plan is a first-party plugin of plugins/
+  # (PH§6.10): its build (scripts/build-plugins.sh) and the tests of its crate in the plugin workspace. Before the
+  # first crate of the plan that is in DEFAULT_SET (the crates whose tests install the default set), the job builds
+  # every plugin into target/plugins; when that build fails, those crates fail.
   test:
     needs: scope
     if: needs.scope.outputs.test_os != '[]'
@@ -91,6 +95,9 @@ jobs:
         shell: bash
         env:
           PLAN: ${{ needs.scope.outputs.plan }}
+          # Line tables only: full debug info made each test binary about 0.6 GB and filled the runner disk.
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+          DEFAULT_SET: ${{ needs.scope.outputs.default_set }}
           CI_RESULT_LIST: ${{ runner.temp }}/ci-result.txt
         run: |
           set -uo pipefail
@@ -102,10 +109,31 @@ jobs:
             exit 1
           fi
           failed=
+          # The crates that need the built default set, one name on each line; none when the list cannot be read.
+          default_set=$(jq -r '.[]' <<<"${DEFAULT_SET:-[]}") || default_set=
+          built=
+          # One unit: its tests, after the plugin build that it needs. Its exit status is the result of the unit.
+          unit() {
+            case $1 in
+              plugin-*)
+                sh scripts/build-plugins.sh "${1#plugin-}" </dev/null &&
+                  cargo test --manifest-path plugins/Cargo.toml --locked --no-fail-fast -p "${1#plugin-}"
+                ;;
+              *)
+                if grep -qxF -- "$1" <<<"$default_set"; then
+                  if [ -z "$built" ]; then
+                    if sh scripts/build-plugins.sh </dev/null; then built=yes; else built=failed; fi
+                  fi
+                  [ "$built" = yes ] || return 1
+                fi
+                cargo test --locked --no-fail-fast -p "$1"
+                ;;
+            esac
+          }
           # The list comes in on descriptor 3, so cargo and the tests cannot read it from stdin.
           while read -r name hash <&3; do
             echo "::group::cargo test --locked --no-fail-fast -p $name"
-            if cargo test --locked --no-fail-fast -p "$name"; then
+            if unit "$name"; then
               status=0
               printf 'ubuntu %s %s\n' "$name" "$hash" >>"$CI_RESULT_LIST"
             else
@@ -241,6 +269,9 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: Build the tests
+        # The same value as the `test` job: the cache key does not hold it.
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
         if: steps.cache.outputs.cache-hit != 'true'
         run: cargo test --workspace --locked --no-run
   # Writes the pass records: one git ref refs/ci/pass/<system>/<unit>/<hash>/r for each line of a result list that the
@@ -291,8 +322,8 @@ jobs:
           HASH = re.compile(r"[0-9a-f]{64}")
           COMMIT = re.compile(r"[0-9a-f]{40}")
           PREFIX = "refs/ci/pass/"
-          # The number of (unit, system) pairs: 16 crates on one system, install on three, premises on two.
-          MAX_LINES = 21
+          # The number of (unit, system) pairs: 16 crates and 6 plugins on one system, install on three, premises on two.
+          MAX_LINES = 27
           MAX_BYTES = 65536
 
           counts = {"written": 0, "present": 0, "refused": 0, "dropped": 0}

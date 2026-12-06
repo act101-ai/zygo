@@ -1,17 +1,22 @@
 //! `plan_status` (status line design SL§6.7, SL-D11, SL-D13): the lead's one-line report for the status line, stored
-//! in the session folder. A tool of the module `plan` (FM§6.1, FM-26).
+//! in the session folder. A tool of the plugin `zygo-work` (PH-24; formerly of the module `plan`, FM§6.1, FM-26):
+//! this row of `TOOLS` is the core shim of the tool (as the mail row, PH-21): its definition with no session and the
+//! gate of the row; the plugin checks the arguments, runs the secret pass of the host (`secrets.text-check`) and
+//! writes the report.
 
+use std::io::Write;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use zygo_core::paths::Paths;
+use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
-use zygo_redact::cache::{CachePool, SessionCache, SESSION_CAP_BYTES};
-use zygo_redact::secret::{redact, DeadlinePolicy, RedactError};
-use zygo_work::hooks;
-use zygo_work::plan_report::{store, Secret};
+use zygo_plugin_host::session::{Session, SessionOpts};
+use zygo_plugin_host::{Call, Contribution, Outcome, Point, Reply, SecretOutcome};
+use zygo_work::plan_report::Secret;
 
 use crate::tool::{McpCtx, Tool, ToolDef, ToolError};
 
@@ -20,14 +25,20 @@ pub type SecretFn = dyn Fn(&str) -> Secret + Send + Sync;
 /// The clock: seconds since the Unix epoch.
 pub type NowFn = dyn Fn() -> u64 + Send + Sync;
 
+/// The plugin of the tools `work_begin` and `plan_status` (PH-24).
+pub(crate) const PLUGIN: &str = "zygo-work";
 const NAME: &str = "plan_status";
 const DESCRIPTION: &str = "Lead only. When you run a work graph, report one short sentence for the user's status line after each change of state: what is in work and what you wait for. zygo reads the row counts from the graph itself.";
-const KEYS: [&str; 3] = ["text", "program", "round"];
+/// The marker of an argument error in a reply of the plugin.
+const INVALID: &str = "Invalid params: ";
 
-/// The tool of a session; no session folder gives no tool (D64 g: a precondition of the constructor, not a gate).
+/// The tool of a session, from the plugin `zygo-work` of the session's `plugins.json` (PH-24); no session folder gives
+/// no tool (D64 g: a precondition of the constructor, not a gate), and neither does a session without the plugin.
 pub fn tools(ctx: &McpCtx) -> Vec<Box<dyn Tool>> {
     let Some(sd) = ctx.session_dir.as_ref() else { return Vec::new() };
-    vec![Box::new(PlanStatus::new(sd.clone(), session_secret(&Paths::from_env(), sd), Box::new(unix_now)))]
+    let paths = Paths::from_env();
+    let secret = session_secret(&paths, sd);
+    PlanStatus::open(sd, &paths, secret, Box::new(unix_now)).map(|t| Box::new(t) as Box<dyn Tool>).into_iter().collect()
 }
 
 /// The definitions of the row, with no session (FM§6.15). The member kind does not change them.
@@ -52,79 +63,100 @@ fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// The secret pass of §16.1 with the patterns of the session config (SL§6.7, D64 b), loaded at each call. `Clear` with
-/// no pass when the secret redaction is off; `CouldNotRun` when the config or the patterns do not load or the pass
-/// does not end inside its deadline. The act-lite store values are not used (D64 b, u).
+/// The secret pass of §16.1 with the patterns of the session config (SL§6.7, D64 b), loaded at each call: the pass of
+/// `secrets.text-check` (`zygo_plugin_host::session::text_secret_loader`). `Clear` with no pass when the secret
+/// redaction is off; `CouldNotRun` when the config or the patterns do not load or the pass does not end inside its
+/// deadline. The act-lite store values are not used (D64 b, u).
 pub fn session_secret(paths: &Paths, session_dir: &SessionDir) -> Box<SecretFn> {
-    let (paths, sd) = (paths.clone(), session_dir.clone());
-    Box::new(move |text| secret_pass(&paths, &sd, text))
+    let repo = SessionView::load(session_dir).ok().and_then(|v| v.repo_root).map(PathBuf::from);
+    let pass = zygo_plugin_host::session::text_secret_loader(paths, session_dir, repo);
+    Box::new(move |text| match pass(text) {
+        SecretOutcome::Clear => Secret::Clear,
+        SecretOutcome::Finding(_) => Secret::Finding,
+        SecretOutcome::CouldNotRun(_) => Secret::CouldNotRun,
+    })
 }
 
-fn secret_pass(paths: &Paths, sd: &SessionDir, text: &str) -> Secret {
-    let repo = SessionView::load(sd).ok().and_then(|v| v.repo_root).map(PathBuf::from);
-    let (Some(merged), _) = hooks::session_config(paths, Some(sd), repo) else { return Secret::CouldNotRun };
-    if !merged.config.features.redaction.secrets {
-        return Secret::Clear;
-    }
-    let Ok(compiled) = zygo_redact::compile(&merged.config.redaction) else { return Secret::CouldNotRun };
-    let mut body = Value::Array(vec![Value::String(text.to_string())]);
-    let mut cache = SessionCache::new(CachePool::new(SESSION_CAP_BYTES, SESSION_CAP_BYTES));
-    match redact(&mut body, &compiled, &mut cache, &DeadlinePolicy::default()) {
-        Ok(f) if f.counts.values().any(|n| *n > 0) => Secret::Finding,
-        Ok(_) => Secret::Clear,
-        Err(RedactError::Blocked { .. }) => Secret::Finding,
-        Err(RedactError::Timeout) => Secret::CouldNotRun,
+/// A tool of the plugin `zygo-work` (PH-24): the plugin's session, its contribution and its definition. A reply text
+/// that starts with `Invalid params: ` is invalid params with the rest of the text; any other error text is a tool
+/// error; a fault names the plugin (PH§6.5).
+pub struct PluginTool {
+    pool: Arc<Mutex<Session>>,
+    contribution: Contribution,
+    def: ToolDef,
+}
+
+impl PluginTool {
+    /// The tool `name` of the plugin `zygo-work` of the session `sd` with the options `opts`; `None` when the session
+    /// has no such plugin tool or its tool list fails.
+    pub(crate) fn open(sd: &SessionDir, paths: &Paths, name: &str, opts: SessionOpts) -> Option<PluginTool> {
+        if !ActiveSet::load(sd).is_some_and(|s| s.plugins.iter().any(|p| p.name == PLUGIN)) {
+            return None;
+        }
+        let mut session = Session::open_with(sd, paths, super::plugin::git_builder(), opts);
+        // D64: the first-party plugin only, never a plugin of that name from another source.
+        let c = session.first_party_contribution(Point::Tool, PLUGIN, name)?;
+        let defs = match session.call(&c, Call::ToolList) {
+            Outcome::Contributed(Reply::Tools(defs)) => defs,
+            _ => {
+                let _ = writeln!(std::io::stderr().lock(), "zygo mcp: plugin {PLUGIN}: tool list failed; its tools are not listed");
+                return None;
+            }
+        };
+        let d = defs.into_iter().find(|d| d.name == name)?;
+        let input_schema = serde_json::from_str::<Value>(&d.input_schema).ok().filter(Value::is_object)?;
+        let def = ToolDef { name: name.into(), description: d.description, input_schema };
+        Some(PluginTool { pool: Arc::new(Mutex::new(session)), contribution: c, def })
     }
 }
 
-/// The tool: the session folder, the secret check of the text and the clock.
-pub struct PlanStatus {
-    session_dir: SessionDir,
-    check: Box<SecretFn>,
-    now: Box<NowFn>,
+impl Tool for PluginTool {
+    fn def(&self) -> ToolDef {
+        self.def.clone()
+    }
+
+    fn call(&self, args: Value) -> Result<Value, ToolError> {
+        let name = &self.def.name;
+        let mut session = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+        if session.is_off(PLUGIN) {
+            return Err(ToolError::Failed(format!("plugin {PLUGIN} off: faults; tool {name} has no result")));
+        }
+        match session.call(&self.contribution, Call::ToolCall { args: args.to_string() }) {
+            Outcome::Contributed(Reply::ToolResult(r)) if r.is_error => match r.text.strip_prefix(INVALID) {
+                Some(rest) => Err(ToolError::InvalidParams(rest.to_string())),
+                None => Err(ToolError::Failed(r.text)),
+            },
+            Outcome::Contributed(Reply::ToolResult(r)) => Ok(Value::String(r.text)),
+            Outcome::Contributed(_) => Err(ToolError::Failed(format!("plugin {PLUGIN}: tool {name}: not a tool result"))),
+            Outcome::Absent(kind) => Err(ToolError::Failed(format!("plugin {PLUGIN}: tool {name}: {}; no result", kind.as_str()))),
+        }
+    }
 }
+
+/// The tool `plan_status` of the plugin `zygo-work` (PH-24): the plugin writes the report to the session folder; the
+/// secret pass and the clock are those given.
+pub struct PlanStatus(PluginTool);
 
 impl PlanStatus {
-    pub fn new(session_dir: SessionDir, secret: Box<SecretFn>, now: Box<NowFn>) -> PlanStatus {
-        PlanStatus { session_dir, check: secret, now }
-    }
-}
-
-/// A refusal: a tool error with `plan_status: <reason>` (SL§6.7, D64 c).
-fn refuse(reason: &str) -> ToolError {
-    ToolError::Failed(format!("{NAME}: {reason}"))
-}
-
-/// The arguments of one call: their JSON types only (D64 c, e); the rules of SL§6.7 are those of `store`.
-fn parse(args: &Value) -> Result<(&str, Option<&str>, Option<i64>), ToolError> {
-    let Value::Object(a) = args else { return Err(refuse("the arguments are not an object")) };
-    if let Some(k) = a.keys().find(|k| !KEYS.contains(&k.as_str())) {
-        return Err(refuse(&format!("unknown key `{k}`")));
-    }
-    let text = a.get("text").and_then(Value::as_str).ok_or_else(|| refuse("the text is missing or not a string"))?;
-    let program = match a.get("program") {
-        None => None,
-        Some(Value::String(p)) => Some(p.as_str()),
-        Some(_) => return Err(refuse("the program is not a string")),
-    };
-    Ok((text, program, round(a)?))
-}
-
-/// `round` when present: a JSON integer (`null` is not absent).
-fn round(a: &Map<String, Value>) -> Result<Option<i64>, ToolError> {
-    match a.get("round") {
-        None => Ok(None),
-        Some(v) => v.as_i64().map(Some).ok_or_else(|| refuse("the round is not a whole number")),
+    /// The tool of the session `sd`, with the secret pass `secret` and the clock `now`; `None` when the session has no
+    /// plugin `zygo-work`.
+    pub fn open(sd: &SessionDir, paths: &Paths, secret: Box<SecretFn>, now: Box<NowFn>) -> Option<PlanStatus> {
+        let clock: zygo_plugin_host::Clock = Arc::new(move || UNIX_EPOCH + Duration::from_secs(now()));
+        let text_secret: zygo_plugin_host::TextSecret = Arc::new(move |t: &str| match secret(t) {
+            Secret::Clear => SecretOutcome::Clear,
+            Secret::Finding => SecretOutcome::Finding(Vec::new()),
+            Secret::CouldNotRun => SecretOutcome::CouldNotRun(String::new()),
+        });
+        let opts = SessionOpts { clock: Some(clock), text_secret: Some(text_secret), ..Default::default() };
+        PluginTool::open(sd, paths, NAME, opts).map(PlanStatus)
     }
 }
 
 impl Tool for PlanStatus {
     fn def(&self) -> ToolDef {
-        plan_def()
+        self.0.def()
     }
     fn call(&self, args: Value) -> Result<Value, ToolError> {
-        let (text, program, round) = parse(&args)?;
-        store(&self.session_dir, text, program, round, (self.now)(), &*self.check).map_err(ToolError::Failed)?;
-        Ok(Value::String("noted".into()))
+        self.0.call(args)
     }
 }

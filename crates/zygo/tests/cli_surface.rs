@@ -334,6 +334,8 @@ fn member_home(h: &std::path::Path, agent: zygo_core::Agent) -> (zygo_core::sess
     std::fs::create_dir_all(data.join("state")).unwrap();
     std::fs::create_dir_all(h.join(".local/state")).unwrap();
     std::os::unix::fs::symlink(data.join("state"), h.join(".local/state/zygo")).unwrap();
+    zygo_plugins::testing::install_default_set(&paths).unwrap();
+    zygo_plugins::testing::default_set_active(&paths, &[]).unwrap().save(&sd).unwrap();
     (sd, paths)
 }
 
@@ -796,6 +798,16 @@ fn config_check_violation_is_escaped() {
     let o = with_config("[role.\"x\\u001b[2K\\nforged\"]\nmodel = \"nope\"\n", &["config", "check"]);
     assert_eq!(o.status.code(), Some(11));
     assert_eq!(String::from_utf8_lossy(&o.stdout), "error: role.\"x\\u{1b}[2K\\nforged\".model: unknown model\n");
+}
+
+#[test] // D67: an old user act101 ref is reported by config check, once
+fn config_check_warns_on_an_old_act101_user_ref() {
+    let pin = zygo_config::builtin::defaults().marketplaces.into_iter().find(|m| m.name == "act101").unwrap().git_ref;
+    let o = with_config("[[marketplace]]\nname = \"act101\"\nref = \"v2.9.7\"\n", &["config", "check"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    let want =
+        format!("config: user marketplace[0]: act101 ref v2.9.7 is below the built-in pin {pin}; the built-in pin applies; delete this entry\n");
+    assert_eq!(err.matches(&want).count(), 1, "{err}");
 }
 
 #[test]

@@ -1,0 +1,31 @@
+[package]
+name = "zygo-plugin-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# `testing::component`: a component from WAT text, for the tests of this crate and of the crates that call it.
+test-support = ["dep:wat", "dep:wit-component", "dep:wit-parser"]
+
+[dependencies]
+zygo-core.workspace = true
+zygo-results.workspace = true
+zygo-usage.workspace = true
+zygo-config.workspace = true
+zygo-redact.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+wasmtime = { workspace = true }
+wasmtime-wasi = { version = "51.0.0", default-features = false, features = ["p2"] }
+toml.workspace = true
+wasmparser = { workspace = true }
+wat = { workspace = true, optional = true }
+wit-component = { workspace = true, optional = true }
+wit-parser = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+zygo-plugin-host = { path = ".", features = ["test-support"] }

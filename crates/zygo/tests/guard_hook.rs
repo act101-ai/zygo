@@ -37,6 +37,10 @@ fn session(home: &Path) -> SessionDir {
     }
     .save(&sd)
     .unwrap();
+    // PH-24: the guards `scope` and `trailers` are of the plugin `zygo-work` of the default set, as a launch installs it.
+    let paths = common::home_paths(home);
+    zygo_plugins::testing::install_default_set(&paths).unwrap();
+    zygo_plugins::testing::default_set_active(&paths, &["work_units"]).unwrap().save(&sd).unwrap();
     sd
 }
 /// `zygo hook guard` with the environment set on the child only.

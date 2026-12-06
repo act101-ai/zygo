@@ -300,6 +300,7 @@ fn grant_profile(t: &T, agent: Agent, login: bool, profile: Option<Profile>) -> 
         work: None,
         stored_values: vec![],
         known_plugins: Default::default(),
+        plugin_set: None,
     })
     .unwrap()
 }

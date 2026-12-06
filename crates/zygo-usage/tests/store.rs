@@ -191,7 +191,21 @@ fn schema_creates_three_tables_in_wal_mode() {
         .map(|r| r.unwrap())
         .collect();
     names.sort();
-    assert_eq!(names, ["readbacks", "requests", "sync_pending", "tool_calls", "trims", "upstream_errors", "work_units"]); // N37 S4: sync_pending; FIX-10: upstream_errors; O§6.5: readbacks; HC-10: tool_calls
+    assert_eq!(
+        names,
+        [
+            "plugin_faults",
+            "plugin_sessions",
+            "plugin_sets",
+            "readbacks",
+            "requests",
+            "sync_pending",
+            "tool_calls",
+            "trims",
+            "upstream_errors",
+            "work_units"
+        ]
+    ); // N37 S4: sync_pending; FIX-10: upstream_errors; O§6.5: readbacks; HC-10: tool_calls; PH§6.8: plugin_*
     let mode: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
     assert_eq!(mode, "wal");
 }
@@ -229,7 +243,8 @@ fn never_list_columns_are_exact() {
             "adjustments",
             "redactions",
             "repo",
-            "work_item"
+            "work_item",
+            "plugin_set"
         ]
     );
     assert_eq!(cols(&t.db(), "trims"), TRIM_TEN);
@@ -295,6 +310,7 @@ fn request_round_trip_all_columns() {
         redactions: vec![RedactionCount { id: "aws_key".into(), count: 3 }],
         repo: Some("r1".into()),
         work_item: Some("work-graph:zygo-v1/N7".into()),
+        plugin_set: Some("set-1".into()),
     };
     let sparse = req("s1", 2_000); // every Option None, empty lists, false flags
     let other = req("s2", 1_500);
@@ -790,7 +806,10 @@ fn upstream_errors_table_is_created_on_an_existing_database() {
     let t = Tmp::new();
     Store::open(&t.db()).unwrap().insert_request(&req("S1", 1)).unwrap();
     Connection::open(t.db()).unwrap().execute_batch("DROP TABLE upstream_errors").unwrap();
-    assert_eq!(tables(&t.db()), ["readbacks", "requests", "sync_pending", "tool_calls", "trims", "work_units"]);
+    assert_eq!(
+        tables(&t.db()),
+        ["plugin_faults", "plugin_sessions", "plugin_sets", "readbacks", "requests", "sync_pending", "tool_calls", "trims", "work_units"]
+    );
     let s = Store::open(&t.db()).unwrap();
     s.insert_upstream_error(&uerr("S1", 2)).unwrap();
     assert_eq!(s.upstream_errors("S1").unwrap(), vec![uerr("S1", 2)]);

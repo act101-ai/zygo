@@ -9,8 +9,8 @@ test-hooks = []
 
 [dependencies]
 zygo-core.workspace = true
+zygo-plugin-host.workspace = true
 zygo-config.workspace = true
-zygo-mail-sync.workspace = true
 zygo-proxy.workspace = true
 zygo-results.workspace = true
 zygo-usage.workspace = true
@@ -28,5 +28,6 @@ libc.workspace = true
 
 [dev-dependencies]
 zygo-hooks = { path = ".", features = ["test-hooks"] }
+zygo-plugin-host = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 rusqlite.workspace = true

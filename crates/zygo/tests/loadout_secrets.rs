@@ -2,6 +2,8 @@
 //! (W§11, W§12, AU30, AU59, AU98; W§18 #63). `zygo loadout` is a workspace verb (OP5: exit 2 on Windows), so its tests
 //! are `cfg(unix)`; the `config` tests are not gated.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -208,6 +210,7 @@ fn one_pane(args: &[&str]) -> String {
 /// No git variable of the caller reaches `zygo`, and git looks for no repository above `home` (review round 2, 7).
 fn zygo_at(home: &Path, cwd: &Path, config: &str, args: &[&str]) -> Output {
     std::fs::write(home.join("config.toml"), config).unwrap();
+    zygo_plugins::testing::install_default_set(&common::home_paths(home)).unwrap();
     Command::new(env!("CARGO_BIN_EXE_zygo"))
         .args(args)
         .env("HOME", home)

@@ -1,11 +1,15 @@
 //! FM-28 (FM§6.1 item 2, FM§11 PF3, acceptance item 33): `units_on` reads the `work_units` toggle through `Toggles`
 //! with the three sources overrides, view and config, and each value of today stays.
 
+mod common {
+    pub mod work_plugin;
+}
+
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 use zygo_config::{LoadContext, Merged};
-use zygo_core::module::{owner, Contribution};
+use zygo_core::module::{owner, plugin_owner, Contribution};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
@@ -135,6 +139,7 @@ fn session(ov: Ov, v: View) -> (tempfile::TempDir, SessionDir) {
     let t = tempfile::tempdir().unwrap();
     let sd = SessionDir::new(t.path().join("sessions").join("S1"));
     sd.create().unwrap();
+    common::work_plugin::save(&sd);
     match ov {
         Ov::None => {}
         Ov::On => Overrides { work_units: Some(true), ..Default::default() }.save(&sd).unwrap(),
@@ -291,8 +296,12 @@ fn unitstoggle_source_reads_no_toggle_field() {
     assert!(session.contains("units_on("), "`units_on_session` does not call `units_on`");
 }
 
-/// D45 (plan D-c): the `work` hook is of the module `work_units`, so the lookup of `units_on` finds the module.
+/// D45 (plan D-c): the `work` hook is of the former module `work_units` (PH-24: a declaration of `PLUGIN_DECLS`, no
+/// module owns it), so `units_on` reads the key `work_units`.
 #[test]
 fn unitstoggle_work_hook_is_of_the_module_work_units() {
-    assert_eq!(owner(Contribution::Hook, "work").map(|m| m.as_str()), Some("work_units"));
+    assert_eq!(owner(Contribution::Hook, "work"), None);
+    assert_eq!(plugin_owner(Contribution::Hook, "work"), Some("work_units"));
+    let src = std::fs::read_to_string(HOOKS_RS).unwrap();
+    assert!(src.contains("toggles.key_on(\"work_units\")"), "`units_on` reads the key `work_units`");
 }

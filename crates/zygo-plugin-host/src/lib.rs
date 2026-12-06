@@ -1,0 +1,38 @@
+//! The plugin host (PH§6.2): the engine, the linker of the `zygo:host` imports and the call of a contribution at each
+//! extension point within its deadline and memory limit. A fault is an absent contribution (PH§6.5).
+
+pub mod cache;
+mod faults;
+pub mod first_party;
+mod host;
+mod imports;
+mod inspect;
+mod manifest;
+mod point;
+pub mod rights;
+pub mod session;
+mod umask;
+pub mod usage_faults;
+
+#[cfg(feature = "test-support")]
+pub mod testing;
+
+pub use faults::{FaultSink, LogSink, MemoryFaults, MemoryLog, OFF_AFTER};
+pub use host::{call_limit, Epoch, EpochHandle, Form, Host, HostOpts, LoadedSet, DEFAULT_SET, HOST_INTERFACE, MEMORY_LIMIT, TICK};
+pub use imports::{
+    Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, MemberFacts, ProcFacts, ProcessOutput, ProxyStatus, RepositoryLoadout,
+    SecretOutcome, SessionFacts, TeamLimit, TeamRead, TextSecret, UserSets,
+};
+pub use inspect::{inspect, Inspected};
+pub use manifest::{Contributes, FsRoot, Manifest, PluginSource, CREDENTIAL_SECTIONS, ENV_NAMES};
+pub use point::{
+    Call, CheckResult, Contribution, Count, FaultKind, Level, Outcome, Point, Reply, RequestMeta, ResponseMeta, SegmentText, StageResult, ToolCall,
+    ToolDef, ToolResult, VerbOutput, Verdict,
+};
+
+/// The WIT text of the package `zygo:host@1.1.0` (PH§6.4, D41).
+pub const WIT: &str = include_str!("../wit/host.wit");
+
+/// The WIT text of the package `zygo:host@1.0.0`: the version that the plugins built before 1.1.0 import. The host
+/// serves its interfaces under both names (D41).
+pub const WIT_1_0: &str = include_str!("../wit/deps/zygo-host-1.0.0/host.wit");

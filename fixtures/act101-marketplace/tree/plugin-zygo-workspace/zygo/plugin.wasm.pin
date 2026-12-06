@@ -1,0 +1,7 @@
+# Written by scripts/pin-builtin-marketplace.sh (D29). Do not edit.
+# zygo/plugin.wasm of the pinned tag is not kept; this is its record.
+wasm = "zygo/plugin.wasm"
+sha256 = "59d82cc660e5b8bd651038a46a2f3d75aa27c681fd0d9988cd59160dfe906cde"
+bytes = 1503553
+rest = "8cd09c1d4c115921251f1e2eb73de3a84e68fa7d6a7340246461f987c72ca9d9"
+digest = "289f968dee0fcdcb0d04f0cfd9eeb3735af4512fc495451ff91fd444184f4b49"

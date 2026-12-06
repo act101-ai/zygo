@@ -10,14 +10,17 @@ use zygo_work::decisions::record::{valid_id, Class};
 use zygo_work::gate::check::{check_keep, format_problems, Disposition, KeepRequest, Proof};
 use zygo_work::gate::git::{ProcessGit, VerdictGit};
 use zygo_work::guards;
-use zygo_work::hooks::{self, BeginArgs};
+use zygo_work::hooks;
 use zygo_work::policy::Guard;
 
 use crate::tool::{McpCtx, Tool, ToolDef, ToolError};
 
-/// `work_begin` and `work_verdict` (§13.3), inside a session only.
+/// `work_begin` and `work_verdict` (§13.3), inside a session only. `work_begin` is the tool of the plugin `zygo-work`
+/// of the session's `plugins.json` (PH-24), so a session without the plugin lists no `work_begin`; `work_verdict` stays
+/// in the core (D55).
 pub fn tools(ctx: &McpCtx) -> Vec<Box<dyn Tool>> {
     let Some(sd) = ctx.session_dir.as_ref() else { return Vec::new() };
+    let begin = super::plan::PluginTool::open(sd, &Paths::from_env(), "work_begin", Default::default());
     let sd2 = sd.clone();
     let verdict = WorkVerdict::new(
         Paths::from_env().usage_db,
@@ -26,7 +29,9 @@ pub fn tools(ctx: &McpCtx) -> Vec<Box<dyn Tool>> {
         Box::new(move |root| dispositions_level(&Paths::from_env(), &sd2, root)),
         Box::new(|root| Box::new(ProcessGit::new(root))),
     );
-    vec![Box::new(WorkBegin), Box::new(verdict)]
+    let mut v: Vec<Box<dyn Tool>> = begin.map(|t| Box::new(t) as Box<dyn Tool>).into_iter().collect();
+    v.push(Box::new(verdict));
+    v
 }
 
 /// The repository root (`None`: no root) -> the `dispositions` level of one keep and the config warning line, if any.
@@ -47,9 +52,6 @@ pub fn dispositions_level(paths: &Paths, sd: &SessionDir, root: Option<&Path>) -
 
 const VERDICTS: [&str; 3] = ["keep", "discard", "rework"];
 
-/// The reply only: the `work` hook (`--event begin`) records the unit, because only the hook sees `agent_id`.
-pub(crate) struct WorkBegin;
-
 /// The definitions of the row, with no session (FM§6.15). The member kind does not change them.
 pub fn defs(_direct: bool) -> Vec<ToolDef> {
     vec![begin_def(), verdict_def()]
@@ -65,16 +67,6 @@ fn begin_def() -> ToolDef {
             "check": {"type": "string", "maxLength": 1024},
             "files": {"type": "array", "items": {"type": "string"}, "maxItems": 64}
         }, "required": ["unit", "round"]}),
-    }
-}
-
-impl Tool for WorkBegin {
-    fn def(&self) -> ToolDef {
-        begin_def()
-    }
-    fn call(&self, args: Value) -> Result<Value, ToolError> {
-        let a = BeginArgs::parse(&args).map_err(ToolError::InvalidParams)?;
-        Ok(Value::String(format!("noted {} round {}", a.unit, a.round)))
     }
 }
 
@@ -294,7 +286,7 @@ mod tests {
 
     #[test]
     fn definitions() {
-        let d = WorkBegin.def();
+        let d = &defs(false)[0];
         assert_eq!(d.name, "work_begin");
         assert_eq!(d.description, "Record the unit of work you are starting: its id, its round, the one command that proves it done and the files it may change. Call it once, first.");
         assert_eq!(d.input_schema["required"], json!(["unit", "round"]));
@@ -303,32 +295,6 @@ mod tests {
         assert_eq!(v.name, "work_verdict");
         assert_eq!(v.input_schema["properties"]["verdict"]["enum"], json!(["keep", "discard", "rework"]));
         assert_eq!(v.input_schema["required"], json!(["unit", "round", "verdict"]));
-    }
-
-    #[test]
-    fn begin_replies_noted() {
-        assert_eq!(
-            WorkBegin.call(json!({"unit": "work-graph:zygo-v1-N12", "round": 2, "check": "", "files": []})),
-            Ok(json!("noted work-graph:zygo-v1-N12 round 2"))
-        );
-        assert_eq!(WorkBegin.call(json!({"unit": "beads:bd-a1b2", "round": 1, "future_arg": 1})), Ok(json!("noted beads:bd-a1b2 round 1")));
-        for bad in [
-            json!({"round": 1}),
-            json!({"unit": "beads", "round": 1}),
-            json!({"unit": "beads:bd-a1b2", "round": 0}),
-            json!({"unit": "beads:bd-a1b2", "round": 1, "check": "x".repeat(1025)}),
-        ] {
-            assert!(matches!(WorkBegin.call(bad), Err(ToolError::InvalidParams(_))));
-        }
-        assert_eq!(
-            WorkBegin.call(json!({"unit": "beads:bd-a1b2", "round": 1, "files": ["p".repeat(4097)]})),
-            Err(ToolError::InvalidParams("`files` has a path over 4,096 bytes".into()))
-        );
-        let files: Vec<String> = (0..64).map(|i| format!("src/f{i}.rs")).collect();
-        assert_eq!(
-            WorkBegin.call(json!({"unit": "beads:bd-a1b2", "round": 1, "check": "c".repeat(1024), "files": files})),
-            Ok(json!("noted beads:bd-a1b2 round 1"))
-        );
     }
 
     #[test]
@@ -362,7 +328,8 @@ mod tests {
         let mut c = McpCtx { agent: "claude-code".parse::<Agent>().unwrap(), features: Features::default(), session_dir: None };
         assert!(tools(&c).is_empty());
         c.session_dir = Some(SessionDir::new(t.path().join("s")));
+        // PH-24: `work_begin` is of the plugin `zygo-work`; a session with no `plugins.json` lists `work_verdict` only.
         let names: Vec<String> = tools(&c).iter().map(|t| t.def().name).collect();
-        assert_eq!(names, ["work_begin", "work_verdict"]);
+        assert_eq!(names, ["work_verdict"]);
     }
 }

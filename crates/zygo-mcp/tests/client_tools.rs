@@ -12,7 +12,11 @@ fn compact_listing_reads_the_descriptor() {
         };
         for on in [true, false] {
             let ctx = McpCtx { agent: a, features: Features { compact_tool: on, ..Features::default() }, session_dir: None };
-            let names: Vec<String> = tools::build_with(&ctx, |_| vec![], |_| vec![]).unwrap().iter().map(|t| t.def().name).collect();
+            // PH-16: `compact` is the tool of the plugin `zygo-compact` of the default set, built from `plugins/`.
+            let toggles: &[&str] = if on { &["compact_tool"] } else { &[] };
+            let plugins = zygo_plugins::testing::default_set_session(None, toggles).unwrap();
+            let names: Vec<String> =
+                tools::build_with_plugins(&ctx, |_| vec![], |_| vec![], Some(plugins)).unwrap().iter().map(|t| t.def().name).collect();
             let want: Vec<String> = if on && listed { vec!["compact".to_string()] } else { vec![] };
             assert_eq!(names, want, "{a} compact_tool={on}");
         }

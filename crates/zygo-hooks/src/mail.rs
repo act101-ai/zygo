@@ -1,13 +1,12 @@
 //! Workspace mail in the session text (M§8a; owner: node ML-9) and the hook delivery texts (M§7.1, M§7.2; owner:
 //! node ML-10).
+use crate::mail_sync::{read_cache, SyncPaths};
 use zygo_config::JOBS;
 use zygo_core::client::TurnEnd;
 use zygo_core::esc;
 use zygo_core::hook::HookReply;
 use zygo_core::paths::Paths;
 use zygo_core::{Agent, ClientSpec};
-use zygo_mail_sync::registry::read_cache;
-use zygo_mail_sync::state::SyncPaths;
 use zygo_workspace::mail::names;
 use zygo_workspace::state::{MemberRecord, Workspace};
 

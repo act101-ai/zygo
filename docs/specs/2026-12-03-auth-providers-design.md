@@ -150,6 +150,8 @@ id = "claude-opus-5-5"
 | `status [<name>]` | `list` line plus one live request | `list` line | `list` line plus one live request (one refresh if expired) |
 | `rm [<name>]` | removes the key | removes the account directory; `default` refused | removes the account directory; `default` refused |
 
+`zygo auth list` (no provider) *(changed 2026-12-05, D69)* prints, for each configured provider in the order of the provider names, the lines of `zygo auth <provider> list`. It exits 0 when every provider printed its lines; a provider that cannot print gives its stderr line, the others still print, and the exit is 1. The one argument `list` was an exit 2 before (no verb), so every form of `zygo auth <provider> <verb>` keeps its meaning; a provider named `list` keeps `zygo auth list <verb>`.
+
 A missing vendor CLI on `add` → exit 2 with the CLI name. No output holds a secret. `zygo keys` is removed; `zygo doctor` reports the key store backend as today.
 
 ### 5.8 What happens to each passthrough surface (D16)
@@ -216,3 +218,4 @@ Any premise outcome that changes this design is a new ledger row.
 ## Changes
 
 - 2026-12-03 (D34): the `grok` kind (A§5.6a, PA6) moves to Phase 7; this program does not build it.
+- 2026-12-05 (D69, operator): `zygo auth list` with no provider lists every configured provider, with the lines of `zygo auth <provider> list` for each one (A§5.7). The config keeps providers by name, so the order is the name order, not the order of the config file.

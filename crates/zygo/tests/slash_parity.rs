@@ -61,6 +61,7 @@ fn proxy(home: &Path) -> (ProxyHandle, String, PathBuf) {
             work: Some("ENG-42".into()),
             stored_values: vec![],
             known_plugins: Default::default(),
+            plugin_set: None,
         })
         .unwrap();
     let dir = paths(home).sessions_dir.join(&g.session);
@@ -385,6 +386,8 @@ fn every_verb_has_a_row_and_a_cli_command() {
 #[test]
 fn lead_edit_slash_form_only() {
     let a = Arm::new(true, "", None);
+    // PH-24: the verb `lead-edit` is of the plugin `zygo-work` of the session's set.
+    common::default_set_in_session(a.home.path(), &SessionDir::new(a.live.as_ref().unwrap().2.clone()), &["work_units"]);
     let before = a.effect();
     let (code, out, err) = a.cli("lead-edit reset");
     assert_eq!((code, out.as_str(), err.as_str()), (2, "", "zygo lead-edit: type /zygo:lead-edit reset in the session\n"));

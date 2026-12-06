@@ -171,3 +171,23 @@ fn np_nav_act_lite_version_probe_runs_only_for_act_lite() {
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert!(!marker.exists(), "the act-lite probe ran in an act101 session");
 }
+
+#[test] // D67: a user act101 ref below the built-in pin is reported at launch, once, on stderr
+fn d67_launch_warns_on_an_old_act101_user_ref() {
+    let rig = rig();
+    let src = rig.root.join("no-such-market");
+    let market = format!(
+        "[[marketplace]]\nname = \"act101\"\nsource = {}\nref = \"v2.9.11\"\ndefault_on = []\n",
+        toml::Value::String(src.display().to_string())
+    );
+    let user = format!("[[marketplace]]\nname = \"act101\"\nsource = {}\nref = \"v2.9.7\"\n", toml::Value::String(src.display().to_string()));
+    std::fs::write(&rig.paths.config_file, user).unwrap();
+    let a = WithLines(Box::new(claude(&rig)));
+    let r = launch(&rig, &a, CLAUDE_VERSION, |o| {
+        let mut b = builtin();
+        b.extend(toml::from_str::<toml::Table>(&market).unwrap());
+        o.builtin = Some(b);
+    });
+    let want = "zygo: config: user marketplace[0]: act101 ref v2.9.7 is below the built-in pin v2.9.11; the built-in pin applies; delete this entry";
+    assert_eq!(r.stderr.lines().filter(|l| *l == want).count(), 1, "{}", r.stderr);
+}

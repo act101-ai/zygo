@@ -6,7 +6,7 @@ use std::process::Output;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
-use zygo::cmd::doctor::{definition_lines, report, DoctorCheck, DoctorCtx, Env, Probe, DOCTOR_CHECKS};
+use zygo::cmd::doctor::{definition_lines, lines_with, report, DoctorCheck, DoctorCtx, Env, Probe, DOCTOR_CHECKS};
 use zygo_config::keys::MemStore;
 use zygo_config::repo_def::{GitRunner, SystemGit};
 use zygo_config::{load, LoadContext, Merged};
@@ -14,8 +14,7 @@ use zygo_core::module::{declared, gate_of, order, Contribution, HostCtx, Toggles
 use zygo_core::paths::Paths;
 use zygo_core::registry::{table_faults, Words};
 use zygo_core::Agent;
-use zygo_mail_sync::identity::Stop;
-use zygo_mail_sync::state::{save, State, SyncPaths};
+use zygo_hooks::mail_sync::{SyncPaths, TWIN_CHECK, TWIN_LINE};
 use zygo_workspace::mux::MuxError;
 use zygo_workspace::state::Store;
 
@@ -266,13 +265,20 @@ fn doctortable_mail_twin_gives_the_twin_line_then_the_update_line() {
         })
         .unwrap();
     let sp = SyncPaths::new(&p, ID).unwrap();
-    save(&sp, &State { last_error: Some(Stop::Twin.check_name().into()), ..Default::default() }).unwrap();
+    zygo_workspace::mail::ensure_mail_dir(&sp.mail).unwrap();
+    zygo_workspace::mail::ensure_mail_dir(&sp.sync).unwrap();
+    std::fs::write(&sp.state, serde_json::json!({ "last_error": TWIN_CHECK }).to_string()).unwrap();
     update_json(&p.cache_dir);
     let secrets = MemStore::new();
     let ws = |n: &str| (n == "ZYGO_WORKSPACE").then(|| OsString::from(ID));
     let env = stub_env(&p, &secrets, &ws);
     let ctx = DoctorCtx { env: &env, merged: &m, cwd: Some(cwd), git: &NoGit };
-    assert_eq!((row("mail-twin").lines)(&ctx), [Stop::Twin.line(), update_line()]);
+    // PH-23: the twin line is the line of the doctor check `mail-twin` of the plugin `zygo-workspace`
+    // (`plugins/zygo-workspace/tests/doctor.rs`); the core row gives the update line, after the plugin's line.
+    assert_eq!((row("mail-twin").lines)(&ctx), [update_line()]);
+    let plugin = [("mail-twin".to_string(), TWIN_LINE.to_string())];
+    let both: Vec<String> = lines_with(&ctx, &plugin).into_iter().filter(|l| l == TWIN_LINE || l.starts_with("update:")).collect();
+    assert_eq!(both, [TWIN_LINE.to_string(), update_line()]);
 }
 
 #[test] // FM§6.9: `report` gives the rows with `in_report` only; the update line of `mail-twin` is not in it
@@ -327,4 +333,47 @@ fn doctortable_report_and_run_hold_no_check_block() {
         }
         assert!(b.contains("check_lines("), "{sig} does not walk DOCTOR_CHECKS");
     }
+}
+
+/// PH-23: `zygo doctor` prints the twin line of the doctor check `mail-twin` of the plugin `zygo-workspace` at the place
+/// `mail-twin`, once, for the workspace of `ZYGO_WORKSPACE` whose sync state names the twin check.
+#[cfg(unix)]
+#[test]
+#[ignore = "timing: a debug zygo doctor runs for 30 s and more"]
+fn doctortable_the_plugin_gives_the_twin_line() {
+    const ID: &str = "0123456789abcdef";
+    let d = TempDir::new().unwrap();
+    // The built-in marketplace is off (`common::NO_MARKETPLACE`): no sync.
+    let mut cmd = doctor_cmd(d.path(), "[[marketplace]]\nname = \"act101\"\nref = \"\"\n");
+    let home = d.path();
+    let p = Paths {
+        config_file: home.join("config.toml"),
+        sessions_dir: home.join(".cache/zygo/sessions"),
+        marketplaces_dir: home.join(".cache/zygo/marketplaces"),
+        plugin_store: home.join(".local/share/zygo/plugins"),
+        approvals_file: home.join(".local/share/zygo/approvals.toml"),
+        usage_db: home.join(".local/share/zygo/usage.db"),
+        cache_dir: home.join(".cache/zygo"),
+        data_dir: home.join(".local/share/zygo"),
+    };
+    zygo_plugins::testing::install_default_set(&p).unwrap();
+    Store::open(&p, ID)
+        .update(Duration::from_secs(5), &mut |w| {
+            w.name = "app".into();
+            w.tmux_session = "zygo-app".into();
+            Ok(())
+        })
+        .unwrap();
+    let sp = SyncPaths::new(&p, ID).unwrap();
+    zygo_workspace::mail::ensure_mail_dir(&sp.mail).unwrap();
+    zygo_workspace::mail::ensure_mail_dir(&sp.sync).unwrap();
+    std::fs::write(&sp.state, serde_json::json!({ "last_error": TWIN_CHECK }).to_string()).unwrap();
+    // The test process's `HOME` is not `home`, so `Paths::state_dir` put the state under `<data_dir>/state`; the zygo
+    // run's state folder is `<home>/.local/state/zygo`.
+    std::fs::create_dir_all(home.join(".local/state")).unwrap();
+    std::fs::rename(p.data_dir.join("state"), home.join(".local/state/zygo")).unwrap();
+    let o = cmd.env("ZYGO_WORKSPACE", ID).output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(out.lines().filter(|l| *l == TWIN_LINE).count(), 1, "{out}{}", String::from_utf8_lossy(&o.stderr));
 }

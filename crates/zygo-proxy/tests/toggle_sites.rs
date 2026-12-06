@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tempfile::TempDir;
 use zygo_config::profile::Profile;
 use zygo_config::{load, LoadContext, Merged};
-use zygo_core::module::{Module, Toggle, ToggleKey};
+use zygo_core::module::{toggle_keys, ToggleKey};
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_proxy::server::StartOpts;
@@ -14,15 +14,10 @@ use zygo_proxy::session::{LaunchMode, SessionRequest};
 use zygo_proxy::team::TeamConfigReply;
 use zygo_proxy::Proxy;
 
-/// The toggle key of each module of `Module::ALL` that has one, in that order.
+/// Each toggle key of the registry: the key of each module of `Module::ALL` that has one, then each key of the
+/// plugins of the default set that moved out of a module (`toggle_keys`, plugin host design PH§6.13).
 fn keys() -> Vec<ToggleKey> {
-    Module::ALL
-        .iter()
-        .filter_map(|m| match m.spec().toggle {
-            Toggle::Key(k) => Some(k),
-            Toggle::Always => None,
-        })
-        .collect()
+    toggle_keys()
 }
 
 fn both_flags(keys: &[ToggleKey]) {
@@ -82,6 +77,7 @@ fn togglekeys_session_takes_a_profile_key_exactly_when_the_flag_is_set() {
             work: None,
             stored_values: Vec::new(),
             known_plugins: Default::default(),
+            plugin_set: None,
         };
         let g = h.create_session(req).unwrap();
         let f = h.session(&g.session).unwrap().features();

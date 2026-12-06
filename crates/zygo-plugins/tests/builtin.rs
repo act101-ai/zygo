@@ -386,6 +386,54 @@ fn write_fixture_skips_service_accounts() {
     write_fixture(&r.dir, &fx.path("out"), &names(&["act-lite"])).unwrap();
 }
 
+#[test] // PH§6.10 step 2: the release's act101 change is a commit by the release account; it is no person
+fn write_fixture_skips_the_release_account() {
+    let fx = Fx::new();
+    let r = build_market(&fx, "m", &[code("act-lite")]);
+    r.write(SKILL, "---\nname: hello\ndescription: Says hello\n---\nCut a release of zygo.\n");
+    commit_as(&r.dir, "zygo-release", "zygo-release@users.noreply.github.com", None);
+    write_fixture(&r.dir, &fx.path("out"), &names(&["act-lite"])).unwrap();
+}
+
+#[test] // the release account of the scan is the one release.yml commits the act101 change with
+fn the_release_account_is_the_identity_of_the_release_commit() {
+    let yml = std::fs::read_to_string(repo_root().join(".github/workflows/release.yml")).unwrap();
+    assert!(
+        yml.contains("-c user.name=zygo-release -c user.email=zygo-release@users.noreply.github.com"),
+        "release.yml commits the act101 change with another identity"
+    );
+}
+
+#[test] // PH§6.10, D23: a first-party plugin names its project as author; the project name is in its folder name too
+fn write_fixture_keeps_an_author_that_is_a_part_of_a_kept_plugin_name() {
+    let fx = Fx::new();
+    let r = build_market(
+        &fx,
+        "m",
+        &[code("zygo-hud").file(
+            ".claude-plugin/plugin.json",
+            r#"{"name":"zygo-hud","version":"1.0.0","description":"The zygo status line.","author":{"name":"zygo"},"license":"MIT"}"#,
+        )],
+    );
+    r.write(".claude-plugin/marketplace.json",
+        r#"{"name":"team","owner":{"name":"act101"},"plugins":[{"name":"zygo-hud","source":"./plugins/zygo-hud","description":"The zygo status line.","version":"1.0.0"}]}"#);
+    r.commit("zygo");
+    let out = fx.path("out");
+    write_fixture(&r.dir, &out, &names(&["zygo-hud"])).unwrap();
+    assert_eq!(json_of(&out.join("plugins/zygo-hud/.claude-plugin/plugin.json"))["author"], json!({"name": "act101"}));
+    assert_eq!(digest_of(&out, "zygo-hud"), digest_of(&r.dir, "zygo-hud"));
+}
+
+#[test] // the project-name rule leaves the other parts of a person name scanned
+fn write_fixture_refuses_a_person_name_beside_a_plugin_name_part() {
+    let fx = Fx::new();
+    refused(
+        fixture_by(&fx, "Lite Probe", "probe@example.invalid", &[(SKILL, "---\nname: hello\ndescription: Says hello\n---\nThanks, probe.\n")]),
+        SKILL,
+        "probe",
+    );
+}
+
 #[test]
 fn write_fixture_matches_unicode_case_and_non_utf8_text() {
     let fx = Fx::new();
@@ -712,7 +760,7 @@ fn pin_write_refuses_a_history_name_and_prints_none() {
     unchanged(&root);
 }
 
-// ---- Task 3: the pin of v2.9.2 and its fixture ----
+// ---- Task 3: the pin of v2.9.11 and its fixture ----
 
 fn fixture() -> PathBuf {
     repo_root().join("fixtures/act101-marketplace")
@@ -726,17 +774,17 @@ fn toml_of(p: &Path) -> toml::Table {
     std::fs::read_to_string(p).unwrap().parse().unwrap()
 }
 
-const COMMIT: &str = "9d82bd9714927ac713212c07b60d87fd73a7500f";
+const COMMIT: &str = "53b7afb324c9d7bc0bc41f90cc27ffa9cf5c8ace";
 #[cfg(unix)]
-const ACT_LITE_DIGEST: &str = "8f7ac593245afb9c4cf3ca294e83d2648d76310026ac1f7865acb8476eda496d";
+const ACT_LITE_DIGEST: &str = "6842d15c7015bf0f9092f9b879775a8e22b4c0610ca45bf4bce26393e112e32e";
 
 #[test]
 fn data_file_pins_a_tag_and_a_commit() {
     assert_eq!(zygo_config::builtin::defaults().marketplaces.len(), 1);
     let m = pinned();
     assert_eq!((m.name.as_str(), m.source.as_str()), ("act101", "github:act101-ai/act101"));
-    assert_eq!(m.default_on, ["act-lite"]);
-    assert_eq!(m.git_ref, "v2.9.2");
+    assert_eq!(m.default_on, ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
+    assert_eq!(m.git_ref, "v2.9.11");
     assert_eq!(m.commit.as_deref(), Some(COMMIT));
 }
 
@@ -744,7 +792,7 @@ fn data_file_pins_a_tag_and_a_commit() {
 fn ref_and_commit_agree_across_data_and_fixture() {
     for p in [fixture().join("PIN.toml"), repo_root().join("crates/zygo-plugins/data/act101-approved.toml")] {
         let t = toml_of(&p);
-        assert_eq!(t["ref"], toml::Value::String("v2.9.2".into()), "{}", p.display());
+        assert_eq!(t["ref"], toml::Value::String("v2.9.11".into()), "{}", p.display());
         assert_eq!(t["commit"], toml::Value::String(COMMIT.into()), "{}", p.display());
     }
 }
@@ -754,17 +802,20 @@ fn fixture_commit_lists_act_lite_with_code() {
     let m = json_of(&fixture().join("tree/.claude-plugin/marketplace.json"));
     let list = m["plugins"].as_array().unwrap();
     let listed: Vec<&str> = list.iter().map(|p| p["name"].as_str().unwrap()).collect();
-    assert_eq!(listed, ["act-lite"]);
+    assert_eq!(listed, ["act-lite", "zygo-compact", "zygo-hud", "zygo-mail", "zygo-shaping", "zygo-work", "zygo-workspace"]);
     assert_eq!(list[0]["source"], "./plugin-act-lite");
-    assert_eq!(list[0]["version"], "1.2.3");
+    assert_eq!(list[0]["version"], "1.2.9");
     let files = tree(&fixture().join("tree"));
-    assert_eq!(files.len(), 19);
-    assert!(files.iter().all(|f| f.starts_with(".claude-plugin/") || f.starts_with("plugin-act-lite/")), "{files:?}");
+    assert_eq!(files.len(), 40);
+    assert!(
+        files.iter().all(|f| f.starts_with(".claude-plugin/") || f.starts_with("plugin-act-lite/") || f.starts_with("plugin-zygo-")),
+        "{files:?}"
+    );
     let r = check_dir(&fixture().join("tree"));
     assert!(r.violations.is_empty(), "{:?}", r.violations);
     assert!(r.skipped.is_empty(), "{:?}", r.skipped);
-    assert_eq!(r.plugins.len(), 1);
-    assert_eq!(r.plugins[0].name, "act-lite");
+    let checked: Vec<&str> = r.plugins.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(checked, ["act-lite", "zygo-compact", "zygo-hud", "zygo-mail", "zygo-shaping", "zygo-work", "zygo-workspace"]);
     assert!(r.plugins[0].ok(), "{:?}", r.plugins[0].violations);
     assert!(r.plugins[0].digest.is_some());
 }
@@ -773,10 +824,27 @@ fn fixture_commit_lists_act_lite_with_code() {
 #[test]
 fn approved_data_is_what_render_writes_for_the_fixture() {
     assert_eq!(
-        render_approved(&fixture().join("tree"), "v2.9.2", COMMIT, &names(&["act-lite"])).unwrap(),
+        render_approved(
+            &fixture().join("tree"),
+            "v2.9.11",
+            COMMIT,
+            &names(&["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"])
+        )
+        .unwrap(),
         std::fs::read_to_string(repo_root().join("crates/zygo-plugins/data/act101-approved.toml")).unwrap()
     );
-    assert_eq!(approved(), vec![PreApproval { marketplace: "act101".into(), plugin: "act-lite".into(), digest: ACT_LITE_DIGEST.into() }]);
+    let pinned = [
+        ("act-lite", ACT_LITE_DIGEST),
+        ("zygo-compact", "65c2a7eeb0762a0668c661f9b79d58760e61851162220cdfc177a5994b0a4f71"),
+        ("zygo-hud", "159522a3246bd106fb37242c3ee049e4af1937d66199df6c7b9f6a54f45b371c"),
+        ("zygo-shaping", "7f4c4781b26ecef05cc1872d02a925630a330867d34cccb36530914c70dae339"),
+        ("zygo-mail", "50e6934dddfeeded44712d9dfb66952b7e0c30995e612ec0827a5f6d20da70d5"),
+        ("zygo-workspace", "289f968dee0fcdcb0d04f0cfd9eeb3735af4512fc495451ff91fd444184f4b49"),
+        ("zygo-work", "3556b5ed47c38e55b54059c47e8c24b8aa7b60d1e3e19970ce039673a46afa60"),
+    ];
+    let want: Vec<PreApproval> =
+        pinned.iter().map(|(n, d)| PreApproval { marketplace: "act101".into(), plugin: (*n).into(), digest: (*d).into() }).collect();
+    assert_eq!(approved(), want);
 }
 
 #[cfg(unix)]
@@ -793,7 +861,7 @@ fn act_lite_language_list_is_for_the_pinned_version() {
     let m = json_of(&fixture().join("tree/.claude-plugin/marketplace.json"));
     let entry = m["plugins"].as_array().unwrap().iter().find(|p| p["name"] == "act-lite").unwrap();
     assert_eq!(compiled, entry["version"].as_str().unwrap());
-    assert_eq!(compiled, "1.2.3");
+    assert_eq!(compiled, "1.2.9");
 }
 
 /// Each person value under `key` at `at` is `act101`; failures name the path and key, never the value.
@@ -918,8 +986,20 @@ fn real_load_selection_carries_the_built_in_digests() {
     let cfg = zygo_config::load(&LoadContext { paths: paths(&fx), repo: None, team: None }).unwrap();
     let sel = selection(&cfg, None);
     assert_eq!(sel.pre_approved, approved());
-    assert_eq!(approved().len(), 1);
-    assert_eq!(sel.selected, BTreeSet::from([id("act101:act-lite"), id("act101:structured-dialog")]));
+    assert_eq!(approved().len(), 7);
+    assert_eq!(
+        sel.selected,
+        BTreeSet::from([
+            id("act101:act-lite"),
+            id("act101:zygo-compact"),
+            id("act101:zygo-hud"),
+            id("act101:zygo-mail"),
+            id("act101:zygo-shaping"),
+            id("act101:zygo-work"),
+            id("act101:zygo-workspace"),
+            id("act101:structured-dialog")
+        ])
+    );
 }
 
 #[test]
@@ -1092,7 +1172,10 @@ fn default_style_is_on_by_default_only_from_the_builtin_layer() {
     let fx = Fx::new();
     let (_, cfg) = sd_world(&fx, "", true, false, &[]);
     assert!(selection(&cfg, None).default_on.contains(&id(SD)));
-    assert_eq!(zygo_config::builtin::defaults().marketplaces[0].default_on, ["act-lite"]);
+    assert_eq!(
+        zygo_config::builtin::defaults().marketplaces[0].default_on,
+        ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]
+    );
     let user = merged(&Fx::new(), &mp("act101", "/x/act101", "v1", None, &["act-lite"]), None);
     assert!(!selection(&user, None).default_on.contains(&id(SD)));
 }
@@ -1170,4 +1253,210 @@ fn default_style_no_entry_gives_no_line_and_no_failure() {
     assert!(rep.lines.is_empty(), "{rep:?}");
     let rows = zygo_plugins::select::list(&cfg, None, &p, Some(bin(&fx).as_os_str()));
     assert!(rows.iter().any(|r| r == "act101:structured-dialog (not synced)"), "{rows:?}");
+}
+
+// ---- PH-17: a first-party plugin with a `zygo/` part (PH§6.10 steps 3 and 4, D8, D23, D29) ----
+
+/// The manifest of the first-party test plugin `zp` 1.0.0: one hook, no right.
+const ZP_MANIFEST: &str = "name = \"zp\"\nversion = \"1.0.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\n\n[contributes]\nhooks = [\"h\"]\n";
+
+/// A component that exports the hook point and imports nothing; `n` changes its bytes and nothing else.
+fn zp_component(n: u32) -> Vec<u8> {
+    zygo_plugin_host::testing::component(&format!(
+        r#"(module
+  (memory (export "memory") 1)
+  (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32) i32.const 4096)
+  (func (export "zygo:host/hook@1.0.0#on-hook") (param i32 i32 i32 i32 i32 i32) (result i32) i32.const {n})
+)"#,
+        n = 1024 + n
+    ))
+}
+
+/// Plugin `zp` with a valid `zygo/` part.
+fn zp() -> PluginSpec {
+    PluginSpec::new("zp").file("zygo/plugin.toml", ZP_MANIFEST).file("zygo/plugin.wasm", zp_component(0))
+}
+
+/// The record file that stands for `zygo/plugin.wasm` in the fixture tree (D29).
+const ZP_RECORD: &str = "plugins/zp/zygo/plugin.wasm.pin";
+
+#[test]
+fn write_fixture_keeps_no_wasm_and_records_its_digest() {
+    let fx = Fx::new();
+    let r = build_market(&fx, "m", &[zp(), code("act-lite")]);
+    let out = fx.path("out");
+    write_fixture(&r.dir, &out, &names(&["zp", "act-lite"])).unwrap();
+    let files = tree(&out);
+    assert!(files.contains("plugins/zp/zygo/plugin.toml"), "{files:?}");
+    assert!(files.contains(ZP_RECORD), "{files:?}");
+    assert!(!files.iter().any(|f| f.ends_with(".wasm")), "{files:?}");
+    let wasm = zp_component(0);
+    let record: toml::Table = std::fs::read_to_string(out.join(ZP_RECORD)).unwrap().parse().unwrap();
+    assert_eq!(record["sha256"].as_str(), Some(sha_hex(&wasm).as_str()));
+    assert_eq!(record["bytes"].as_integer(), Some(wasm.len() as i64));
+    assert_eq!(record["digest"].as_str(), Some(digest_of(&r.dir, "zp").as_str()));
+    let c = "a".repeat(40);
+    assert_eq!(
+        render_approved(&out, "v1.0.0", &c, &names(&["zp", "act-lite"])).unwrap(),
+        render_approved(&r.dir, "v1.0.0", &c, &names(&["zp", "act-lite"])).unwrap()
+    );
+}
+
+#[test]
+fn render_approved_refuses_a_zygo_part_whose_record_does_not_match() {
+    let fx = Fx::new();
+    let r = build_market(&fx, "m", &[zp()]);
+    let out = fx.path("out");
+    write_fixture(&r.dir, &out, &names(&["zp"])).unwrap();
+    std::fs::write(out.join("plugins/zp/zygo/plugin.toml"), ZP_MANIFEST.replace("hooks = [\"h\"]", "hooks = [\"h\", \"g\"]")).unwrap();
+    let e = render_approved(&out, "v1.0.0", &"a".repeat(40), &names(&["zp"])).unwrap_err();
+    assert_eq!(e.to_string(), "zp: the code beside zygo/plugin.wasm differs from its record zygo/plugin.wasm.pin");
+}
+
+#[test]
+fn render_approved_refuses_a_zygo_part_with_no_wasm_and_no_record() {
+    let fx = Fx::new();
+    let r = build_market(&fx, "m", &[zp()]);
+    let out = fx.path("out");
+    write_fixture(&r.dir, &out, &names(&["zp"])).unwrap();
+    std::fs::remove_file(out.join(ZP_RECORD)).unwrap();
+    let e = render_approved(&out, "v1.0.0", &"a".repeat(40), &names(&["zp"])).unwrap_err();
+    assert!(e.to_string().starts_with("zp: check failed: "), "{e}");
+}
+
+#[test]
+fn render_approved_refuses_a_malformed_wasm_record() {
+    let fx = Fx::new();
+    let r = build_market(&fx, "m", &[zp()]);
+    let out = fx.path("out");
+    write_fixture(&r.dir, &out, &names(&["zp"])).unwrap();
+    for text in ["", "wasm = 1\n", "wasm = \"zygo/plugin.wasm\"\nsha256 = \"x\"\nbytes = 1\nrest = \"x\"\ndigest = \"x\"\n"] {
+        std::fs::write(out.join(ZP_RECORD), text).unwrap();
+        let e = render_approved(&out, "v1.0.0", &"a".repeat(40), &names(&["zp"])).unwrap_err();
+        assert_eq!(e.to_string(), "zp: zygo/plugin.wasm.pin is not a valid record", "{text:?}");
+    }
+}
+
+#[test]
+fn write_fixture_refuses_a_checkout_that_holds_the_record_name() {
+    let fx = Fx::new();
+    let r = build_market(&fx, "m", &[zp().file("zygo/plugin.wasm.pin", "x\n")]);
+    let out = fx.path("out");
+    let e = write_fixture(&r.dir, &out, &names(&["zp"])).unwrap_err();
+    assert_eq!(e.to_string(), "plugins/zp/zygo/plugin.wasm.pin: the name of the record of plugins/zp/zygo/plugin.wasm is taken");
+    assert!(!out.exists());
+}
+
+#[cfg(unix)]
+const MT_ZP: &str =
+    "# The built-in marketplace.\n[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\ndefault_on = [\"act-lite\", \"zp\"]\n";
+
+/// A root whose `default_on` holds `act-lite` and `zp`, pinned at `v1.0.0` of the local marketplace `fx/src`; the
+/// root, the commit and the marketplace.
+#[cfg(unix)]
+fn zp_pinned_root(fx: &Fx) -> (PathBuf, String, Repo) {
+    let r = build_market(fx, "src", &[code("act-lite"), zp()]);
+    let sha = git(&r.dir, &["rev-parse", "v1.0.0^{commit}"]);
+    fx.write("root/crates/zygo-config/data/marketplace.toml", MT_ZP);
+    fx.write("root/crates/zygo-plugins/data/act101-approved.toml", head("", ""));
+    let root = fx.path("root");
+    let o = script(&["--root", s(&root), "--source", &r.src(), "v1.0.0"], None);
+    assert_eq!(code_of(&o), 0, "{}", err(&o));
+    (root, sha, r)
+}
+
+#[cfg(unix)]
+#[test]
+fn pin_write_records_the_digest_of_a_default_on_plugin_with_a_zygo_part() {
+    let fx = Fx::new();
+    let (root, sha, r) = zp_pinned_root(&fx);
+    assert_eq!(
+        std::fs::read_to_string(root.join(APP)).unwrap(),
+        head("v1.0.0", &sha) + &block("act-lite", &digest_of(&r.dir, "act-lite")) + &block("zp", &digest_of(&r.dir, "zp"))
+    );
+    let files = tree(&root.join(FXP).join("tree"));
+    assert!(files.contains("plugins/zp/zygo/plugin.toml"), "{files:?}");
+    assert!(files.contains(ZP_RECORD), "{files:?}");
+    assert!(!files.iter().any(|f| f.ends_with(".wasm")), "{files:?}");
+    let o = script(&["--root", s(&root), "--check"], None);
+    assert_eq!(code_of(&o), 0, "{}", err(&o));
+}
+
+#[cfg(unix)]
+#[test]
+fn pin_check_fails_when_the_stored_digest_differs_from_the_zygo_plugin() {
+    let fx = Fx::new();
+    let (root, _, r) = zp_pinned_root(&fx);
+    let text = std::fs::read_to_string(root.join(APP)).unwrap();
+    let d = digest_of(&r.dir, "zp");
+    let other = format!("{}{}", if d.starts_with('0') { '1' } else { '0' }, &d[1..]);
+    std::fs::write(root.join(APP), text.replace(&d, &other)).unwrap();
+    let o = script(&["--root", s(&root), "--check"], None);
+    assert_eq!(code_of(&o), 1);
+    assert!(err(&o).contains("pin-builtin-marketplace: approved data differs from the fixture"), "{}", err(&o));
+    // The record of the absent `.wasm` changed with the approved data: the code beside it no longer matches.
+    std::fs::write(
+        root.join(FXP).join("tree").join(ZP_RECORD),
+        std::fs::read_to_string(root.join(FXP).join("tree").join(ZP_RECORD)).unwrap().replace(&d, &other),
+    )
+    .unwrap();
+    std::fs::write(root.join(FXP).join("tree/plugins/zp/zygo/plugin.toml"), ZP_MANIFEST.replace("hooks = [\"h\"]", "hooks = [\"h\", \"g\"]"))
+        .unwrap();
+    let o = script(&["--root", s(&root), "--check"], None);
+    assert_eq!(code_of(&o), 1);
+    assert!(
+        err(&o).contains("pin-builtin-marketplace: zp: the code beside zygo/plugin.wasm differs from its record zygo/plugin.wasm.pin"),
+        "{}",
+        err(&o)
+    );
+}
+
+/// The pre-approvals that a binary built with the pin of `root` carries (`approved()` of that build).
+#[cfg(unix)]
+fn pinned_approvals(root: &Path) -> Vec<PreApproval> {
+    approved_from(&std::fs::read_to_string(root.join(APP)).unwrap()).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn pinned_zygo_plugin_is_approved_with_no_prompt() {
+    let fx = Fx::new();
+    let (root, _, r) = zp_pinned_root(&fx);
+    let p = paths(&fx);
+    std::fs::create_dir_all(p.config_file.parent().unwrap()).unwrap();
+    std::fs::write(&p.config_file, "").unwrap();
+    let cfg = load_with_builtin(
+        &LoadContext { paths: p.clone(), repo: None, team: None },
+        mp("act101", &r.src(), "v1.0.0", None, &["zp"]).parse().unwrap(),
+    )
+    .unwrap();
+    let rep = sync_with(&cfg, &p, WIDE_TOTAL, &opts(&fx));
+    assert!(rep.failures.is_empty(), "{:?}", rep.failures);
+    let mut sel = selection(&cfg, None);
+    sel.pre_approved = pinned_approvals(&root);
+    let entry = entry_of(&p, "act101", "zp");
+    assert_eq!(zygo_plugins::snapshot::approval_of(&p, &sel, &entry), zygo_plugins::snapshot::Approval::Version);
+    let d = zygo_plugins::snapshot::delivered_in(&p, &sel, Some(bin(&fx).as_os_str()), far()).unwrap();
+    assert!(d.lines.is_empty(), "{:?}", d.lines);
+    assert!(d.plugins.iter().any(|x| x.id == id("act101:zp")));
+    let part = zygo_plugins::zygo_part::read(&p.plugin_store, &entry).unwrap().unwrap();
+    assert_eq!(part.wasm, zp_component(0));
+    assert_eq!(part.digest, digest_of(&r.dir, "zp"));
+    assert!(!p.approvals_file.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn third_party_plugin_with_the_same_name_is_not_pre_approved() {
+    let fx = Fx::new();
+    let (root, _, _) = zp_pinned_root(&fx);
+    let (p, cfg) = stored_multi(&fx, &[("third", &[zp()])], "");
+    let mut sel = selection(&cfg, None);
+    sel.pre_approved = pinned_approvals(&root);
+    let entry = entry_of(&p, "third", "zp");
+    assert!(sel.pre_approved.iter().any(|a| a.plugin == "zp" && Some(&a.digest) == entry.digest.as_ref()));
+    assert_eq!(zygo_plugins::snapshot::approval_of(&p, &sel, &entry), zygo_plugins::snapshot::Approval::Needed);
+    let d = zygo_plugins::snapshot::delivered_in(&p, &sel, Some(bin(&fx).as_os_str()), far()).unwrap();
+    assert!(!d.plugins.iter().any(|x| x.id == id("third:zp")));
+    assert_eq!(d.lines, ["plugin third:zp: code needs approval; run zygo plugins approve third:zp"]);
 }

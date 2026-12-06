@@ -1,0 +1,526 @@
+//! The engine, the load of a plugin set and the call of a contribution within its limits (PH§6.2 to PH§6.5).
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use wasmtime::component::{Component, ComponentExportIndex, Instance, InstancePre, Linker};
+use wasmtime::{Config, Engine, Store, Trap};
+use zygo_core::module::order;
+
+use crate::faults::{FaultSink, LogSink, OFF_AFTER};
+use crate::imports::{self, Grant, HostEnv, PluginState};
+use crate::manifest::{Manifest, PluginSource};
+use crate::point::*;
+
+/// The majors of `zygo:host` that this zygo supports (PH§6.4).
+pub const HOST_INTERFACE: &[u32] = &[1];
+
+/// The memory limit of one instance (D13): 64 MiB.
+pub const MEMORY_LIMIT: usize = 64 << 20;
+
+/// The time of one epoch tick. A deadline is a number of ticks (PH§6.2).
+pub const TICK: Duration = Duration::from_millis(5);
+
+/// The default set, in the order of the table of PH§6.1. It orders the contributions whose names the order lists of
+/// `zygo_core::module::order` do not hold.
+pub const DEFAULT_SET: &[&str] = &["zygo-shaping", "zygo-hud", "zygo-work", "zygo-compact", "zygo-workspace", "zygo-mail"];
+
+/// How the epoch advances.
+pub enum Epoch {
+    /// A thread of the host ticks once each [`TICK`].
+    Ticker,
+    /// Only [`EpochHandle::tick`] advances the epoch: the tests drive it by hand (PH-C5).
+    Manual,
+}
+
+/// The options of a host.
+pub struct HostOpts {
+    /// Where the fault lines, the off lines and the plugins' own log lines go.
+    pub log: Arc<dyn LogSink>,
+    pub epoch: Epoch,
+}
+
+/// A handle that advances the epoch of a host by one tick.
+#[derive(Clone)]
+pub struct EpochHandle(Engine);
+
+impl EpochHandle {
+    pub fn tick(&self) {
+        self.0.increment_epoch();
+    }
+}
+
+/// Stops the ticker thread when the last host or set that holds it is gone.
+struct TickerGuard(Arc<AtomicBool>);
+
+impl Drop for TickerGuard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The plugin host: the engine with the component model and the linker of the `zygo:host` imports.
+pub struct Host {
+    engine: Engine,
+    linker: Linker<PluginState>,
+    log: Arc<dyn LogSink>,
+    ticker: Option<Arc<TickerGuard>>,
+    env: Option<Arc<HostEnv>>,
+}
+
+impl Host {
+    pub fn new(opts: HostOpts) -> anyhow::Result<Host> {
+        let mut config = Config::new();
+        config.wasm_component_model(true);
+        config.epoch_interruption(true);
+        let engine = Engine::new(&config).map_err(|e| anyhow::anyhow!("plugin engine: {e:#}"))?;
+        let mut linker = Linker::new(&engine);
+        imports::define(&mut linker).map_err(|e| anyhow::anyhow!("plugin host imports: {e:#}"))?;
+        let ticker = match opts.epoch {
+            Epoch::Manual => None,
+            Epoch::Ticker => {
+                let stop = Arc::new(AtomicBool::new(false));
+                let (thread_stop, thread_engine) = (stop.clone(), engine.clone());
+                std::thread::Builder::new().name("zygo-plugin-epoch".into()).spawn(move || {
+                    while !thread_stop.load(Ordering::SeqCst) {
+                        std::thread::sleep(TICK);
+                        thread_engine.increment_epoch();
+                    }
+                })?;
+                Some(Arc::new(TickerGuard(stop)))
+            }
+        };
+        Ok(Host { engine, linker, log: opts.log, ticker, env: None })
+    }
+
+    /// The host with the environment of the session's plugins: their config, roots, result store, session facts and
+    /// git builder (PH§6.4, PH§6.6). Without it the imports that need it answer as empty or not available.
+    pub fn with_env(mut self, env: HostEnv) -> Host {
+        self.env = Some(Arc::new(env));
+        self
+    }
+
+    /// The engine: the precompiled cache compiles with it (PH-2).
+    pub fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    /// The sink of the host's log lines.
+    pub(crate) fn log(&self) -> &Arc<dyn LogSink> {
+        &self.log
+    }
+
+    /// A handle that advances the epoch by hand.
+    pub fn epoch(&self) -> EpochHandle {
+        EpochHandle(self.engine.clone())
+    }
+
+    /// Load a plugin set. A plugin that lists no supported interface major, that is not a component, that imports
+    /// outside `zygo:host` or that does not export a point it declares is refused; so is a second contribution of
+    /// one name. Each refusal is one line of `LoadedSet.lines`.
+    pub fn load_set(&self, plugins: Vec<PluginSource>, faults: Box<dyn FaultSink>) -> LoadedSet {
+        self.load_set_with(plugins, faults, &|src| Component::new(&self.engine, &src.wasm).map_err(|e| anyhow::anyhow!("{e}")))
+    }
+
+    /// [`Host::load_set`] with the component of each plugin from `compile`: the precompiled cache gives a component
+    /// from its file (PH-2).
+    pub(crate) fn load_set_with(
+        &self,
+        mut plugins: Vec<PluginSource>,
+        faults: Box<dyn FaultSink>,
+        compile: &dyn Fn(&PluginSource) -> anyhow::Result<Component>,
+    ) -> LoadedSet {
+        plugins.sort_by_key(|p| plugin_rank(&p.manifest.name));
+        let mut lines = Vec::new();
+        let mut loaded: Vec<Loaded> = Vec::new();
+        for src in plugins {
+            match self.load(&src, &loaded, compile) {
+                Ok(l) => loaded.push(l),
+                Err(line) => lines.push(line),
+            }
+        }
+
+        let mut given: HashMap<(Point, &str), &str> = HashMap::new();
+        let mut entries = Vec::new();
+        for (plugin, l) in loaded.iter().enumerate() {
+            for point in Point::ALL {
+                for (index, name) in l.manifest.contributes.names(*point).iter().enumerate() {
+                    if let Some(first) = given.get(&(*point, name.as_str())) {
+                        lines.push(format!("plugin {}: {} {name} is already given by plugin {first}; refused", l.label, point.as_str()));
+                        continue;
+                    }
+                    given.insert((*point, name.as_str()), l.label.as_str());
+                    entries.push(Entry { point: *point, plugin, index, name: name.clone() });
+                }
+            }
+        }
+
+        LoadedSet {
+            lines,
+            engine: self.engine.clone(),
+            log: self.log.clone(),
+            env: self.env.clone(),
+            faults,
+            plugins: loaded,
+            entries,
+            _ticker: self.ticker.clone(),
+        }
+    }
+
+    fn load(&self, src: &PluginSource, loaded: &[Loaded], compile: &dyn Fn(&PluginSource) -> anyhow::Result<Component>) -> Result<Loaded, String> {
+        let label = src.label();
+        let m = &src.manifest;
+        if !m.interface.iter().any(|major| HOST_INTERFACE.contains(major)) {
+            return Err(format!("plugin {label}: needs host interface {}, zygo has {}; plugin off", majors(&m.interface), majors(HOST_INTERFACE)));
+        }
+        if let Some(refused) = m.refusals().first() {
+            return Err(format!("plugin {label}: {refused}; plugin off"));
+        }
+        let first_party = crate::first_party::is_first_party(&src.marketplace, &m.name, &src.digest);
+        if m.work_units && !(first_party && m.name == crate::first_party::WORK_UNITS) {
+            return Err(format!(
+                "plugin {label}: right work_units is only for {}:{}; plugin off",
+                crate::first_party::MARKETPLACE,
+                crate::first_party::WORK_UNITS
+            ));
+        }
+        if let Some(other) = loaded.iter().find(|l| l.manifest.name == m.name) {
+            return Err(format!("plugin {label}: plugin {} has the same name; plugin off", other.label));
+        }
+        let component = compile(src).map_err(|e| format!("plugin {label}: not a valid component: {e}; plugin off"))?;
+        let ty = component.component_type();
+        if let Some((name, _)) = ty.imports(&self.engine).find(|(name, _)| !imports::is_allowed_import(name)) {
+            return Err(format!("plugin {label}: imports {name}, {}; plugin off", imports::refusal(name)));
+        }
+        let mut exports = HashMap::new();
+        for point in Point::ALL {
+            if m.contributes.names(*point).is_empty() {
+                continue;
+            }
+            let prefix = format!("zygo:host/{}@", point.interface());
+            let found = ty.exports(&self.engine).map(|(name, _)| name).find(|name| name.strip_prefix(prefix.as_str()).is_some_and(supported_major));
+            match found {
+                Some(name) => exports.insert(*point, name.to_string()),
+                None => {
+                    return Err(format!(
+                        "plugin {label}: declares {} contributions and does not export zygo:host/{}; plugin off",
+                        point.as_str(),
+                        point.interface()
+                    ));
+                }
+            };
+        }
+        let pre = self.linker.instantiate_pre(&component).map_err(|e| format!("plugin {label}: does not link: {e}; plugin off"))?;
+        Ok(Loaded { label, manifest: m.clone(), first_party, pre, exports, instance: None, off: None })
+    }
+}
+
+/// Whether the major of a WIT package version (`<major>.<minor>.<patch>`) is in [`HOST_INTERFACE`].
+pub(crate) fn supported_major(version: &str) -> bool {
+    version.split('.').next().and_then(|major| major.parse::<u32>().ok()).is_some_and(|major| HOST_INTERFACE.contains(&major))
+}
+
+/// `n` or `n or m`: the majors of a mismatch line.
+fn majors(list: &[u32]) -> String {
+    list.iter().map(u32::to_string).collect::<Vec<_>>().join(" or ")
+}
+
+/// The load order of plugins: the default set in its order, then the other plugins by name.
+fn plugin_rank(name: &str) -> (usize, String) {
+    match DEFAULT_SET.iter().position(|d| *d == name) {
+        Some(i) => (i, String::new()),
+        None => (DEFAULT_SET.len(), name.to_string()),
+    }
+}
+
+/// The order list of `zygo_core::module::order` for a point, if it has one.
+fn order_list(point: Point) -> Vec<&'static str> {
+    match point {
+        Point::Tool => order::TOOLS.to_vec(),
+        Point::Verb => order::VERBS.to_vec(),
+        Point::Sentence => order::SENTENCES.to_vec(),
+        Point::Guard => order::GUARDS.to_vec(),
+        Point::Doctor => order::DOCTOR.to_vec(),
+        Point::Config => order::CONFIG.to_vec(),
+        Point::Segment => order::LINE_1.iter().chain(order::LINE_2.iter()).flat_map(|g| g.iter().copied()).collect(),
+        Point::ProxyStage | Point::Hook | Point::Filter | Point::Metric => Vec::new(),
+    }
+}
+
+/// The number of epoch ticks of a deadline, rounded up.
+fn ticks(deadline: Duration) -> u64 {
+    deadline.as_nanos().div_ceil(TICK.as_nanos()) as u64
+}
+
+/// One loaded plugin.
+struct Loaded {
+    label: String,
+    manifest: Manifest,
+    /// True for the first-party identity of the plugin (review R3, R4).
+    first_party: bool,
+    pre: InstancePre<PluginState>,
+    /// The export name of each declared point's interface, for example `zygo:host/hook@1.0.0`.
+    exports: HashMap<Point, String>,
+    /// The instance; made at the first call, dropped after a fault.
+    instance: Option<(Store<PluginState>, Instance)>,
+    /// The kind of the fault that turned the plugin off.
+    off: Option<FaultKind>,
+}
+
+/// The sort key of a contribution: the tier (0 core-listed, 1 default set, 2 other), the list or default-set index,
+/// the plugin name and the manifest index.
+type OrderKey = (u8, usize, String, usize);
+
+/// One accepted contribution: its point, the index of its plugin, its index in the manifest list and its name.
+struct Entry {
+    point: Point,
+    plugin: usize,
+    index: usize,
+    name: String,
+}
+
+/// A loaded plugin set: its contributions and their calls.
+pub struct LoadedSet {
+    /// One line for each plugin or contribution refused at load.
+    pub lines: Vec<String>,
+    engine: Engine,
+    log: Arc<dyn LogSink>,
+    env: Option<Arc<HostEnv>>,
+    faults: Box<dyn FaultSink>,
+    plugins: Vec<Loaded>,
+    entries: Vec<Entry>,
+    _ticker: Option<Arc<TickerGuard>>,
+}
+
+impl LoadedSet {
+    /// The contributions to a point, in the order of PH§6.3: the names that the order list of the point holds, in
+    /// its order; then the default set in the order of PH§6.1; then the other plugins by name. Inside one plugin the
+    /// manifest order holds.
+    pub fn contributions(&self, point: Point) -> Vec<Contribution> {
+        let list = order_list(point);
+        let mut keyed: Vec<(OrderKey, &Entry)> = self
+            .entries
+            .iter()
+            .filter(|e| e.point == point)
+            .map(|e| {
+                let plugin = &self.plugins[e.plugin].manifest.name;
+                let key = match (list.iter().position(|n| *n == e.name), DEFAULT_SET.iter().position(|d| d == plugin)) {
+                    (Some(i), _) => (0, i, String::new(), 0),
+                    (None, Some(d)) => (1, d, String::new(), e.index),
+                    (None, None) => (2, 0, plugin.clone(), e.index),
+                };
+                (key, e)
+            })
+            .collect();
+        keyed.sort_by(|a, b| a.0.cmp(&b.0));
+        keyed.into_iter().map(|(_, e)| Contribution { plugin: self.plugins[e.plugin].manifest.name.clone(), point, name: e.name.clone() }).collect()
+    }
+
+    /// The manifest of the plugin of `c` marks it `ungated` (D56): its `toggle` does not gate it.
+    pub fn is_ungated(&self, c: &Contribution) -> bool {
+        self.plugins.iter().any(|p| p.manifest.name == c.plugin && p.manifest.is_ungated(c.point, &c.name))
+    }
+
+    /// Whether the faults turned `plugin` off.
+    pub fn is_off(&self, plugin: &str) -> bool {
+        self.plugins.iter().any(|p| p.manifest.name == plugin && p.off.is_some())
+    }
+
+    /// Whether the loaded plugin named `plugin` is its first-party identity ([`crate::first_party::is_first_party`]):
+    /// the core routes a call that it makes to a first-party plugin by name only when this is true (D64), so a plugin
+    /// of that name from another source never gets it. False when no plugin of that name is loaded.
+    pub fn is_first_party(&self, plugin: &str) -> bool {
+        self.plugins.iter().any(|p| p.manifest.name == plugin && p.first_party)
+    }
+
+    /// Call a contribution within the deadline of its point and the memory limit. A trap, a deadline miss or the
+    /// memory limit gives `Absent` with one log line and one fault in the sink; the third fault of the session turns
+    /// the plugin off, and a plugin that is off is not called.
+    pub fn call(&mut self, c: &Contribution, call: Call) -> Outcome {
+        self.call_as(c, call, Form::Normal)
+    }
+
+    /// [`LoadedSet::call`] in the form `form` (D42, D43): a verb call in CLI mode has no time limit and zygo's stdio;
+    /// a slash verb call has the time `left` of the hook bound.
+    pub fn call_as(&mut self, c: &Contribution, call: Call, form: Form) -> Outcome {
+        let Some(idx) = self.plugins.iter().position(|p| p.manifest.name == c.plugin) else {
+            self.log.line(&format!("plugin {}: not loaded; {} {} absent", c.plugin, c.point.as_str(), c.name));
+            return Outcome::Absent(FaultKind::Trap);
+        };
+        let label = self.plugins[idx].label.clone();
+        if call.point() != c.point {
+            self.log.line(&format!("plugin {label}: {} {}: a {} call; contribution absent", c.point.as_str(), c.name, call.point().as_str()));
+            return Outcome::Absent(FaultKind::Trap);
+        }
+        if let Some(kind) = self.plugins[idx].off {
+            return Outcome::Absent(kind);
+        }
+        match invoke(&self.engine, &self.log, self.env.as_ref(), &mut self.plugins[idx], c, call, form) {
+            Ok(reply) => Outcome::Contributed(reply),
+            Err(kind) => {
+                let p = &mut self.plugins[idx];
+                p.instance = None;
+                self.log.line(&format!("plugin {label}: {} {}: {}; contribution absent", c.point.as_str(), c.name, kind.as_str()));
+                if self.faults.record(&p.manifest.name, c.point, kind) >= OFF_AFTER {
+                    p.off = Some(kind);
+                    self.log.line(&format!("plugin {label} off: faults"));
+                }
+                Outcome::Absent(kind)
+            }
+        }
+    }
+}
+
+/// The form of a call (D42, D43).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// The limit of the point, raised by the manifest's `[limits]` up to the point's cap.
+    Normal,
+    /// A verb call from `zygo <verb>`: CLI mode, no time limit.
+    Cli,
+    /// A verb call of the slash form: the time left of the hook bound, less the reply reserve.
+    Slash { left: Duration },
+}
+
+/// The time limit of a call of `c` (D43): `None` is no limit. A verb in CLI mode has none and a slash verb the time
+/// given; any other call has the manifest's `[limits]` value for `<point>.<name>`, at most the point's cap, else the
+/// point's limit.
+pub fn call_limit(m: &Manifest, c: &Contribution, form: Form) -> Option<Duration> {
+    match (c.point, form) {
+        (Point::Verb, Form::Cli) => return None,
+        (Point::Verb, Form::Slash { left }) => return Some(left),
+        _ => {}
+    }
+    let declared = m.limits.get(&format!("{}.{}", c.point.as_str(), c.name)).map(|ms| Duration::from_millis(*ms));
+    match (declared, c.point.limit_cap()) {
+        (Some(d), Some(cap)) => Some(d.min(cap)),
+        _ => Some(c.point.deadline()),
+    }
+}
+
+/// Make the instance if there is none, then call the function of `call` under the call's time limit ([`call_limit`]).
+fn invoke(
+    engine: &Engine,
+    log: &Arc<dyn LogSink>,
+    env: Option<&Arc<HostEnv>>,
+    p: &mut Loaded,
+    c: &Contribution,
+    call: Call,
+    form: Form,
+) -> Result<Reply, FaultKind> {
+    let limit = call_limit(&p.manifest, c, form);
+    // No limit: an epoch deadline that the ticker never reaches.
+    let deadline = limit.map_or(u64::MAX / 2, ticks);
+    // PH-22: what the plugin makes through WASI during the call is private (0600 files, 0700 folders).
+    let _private = crate::umask::Private::enter();
+    if p.instance.is_none() {
+        let grant = env.map(|e| Grant::new(&p.manifest, p.first_party, e.clone()));
+        let state = PluginState::new(p.label.clone(), log.clone(), MEMORY_LIMIT, grant, limit).map_err(|e| {
+            log.line(&format!("plugin {}: {e}", p.label));
+            FaultKind::Trap
+        })?;
+        let mut store = Store::new(engine, state);
+        store.limiter(|s| &mut s.limits);
+        store.epoch_deadline_trap();
+        store.set_epoch_deadline(deadline);
+        let instance = p.pre.instantiate(&mut store).map_err(|e| classify(&store, &e))?;
+        p.instance = Some((store, instance));
+    }
+    let Some((store, instance)) = p.instance.as_mut() else { return Err(FaultKind::Trap) };
+    store.set_epoch_deadline(deadline);
+    store.data_mut().deadline = limit;
+    store.data_mut().cli = form == Form::Cli && c.point == Point::Verb;
+    if let Call::Verb { args, .. } = &call {
+        store.data_mut().args = args.clone();
+    }
+    let export = &p.exports[&c.point];
+    let func = instance
+        .get_export_index(&mut *store, None, export)
+        .and_then(|i| instance.get_export_index(&mut *store, Some(&i), call.function()))
+        .ok_or(FaultKind::Trap)?;
+    let name = c.name.clone();
+    let r = run(store, instance, &func, name, call).map_err(|e| classify(store, &e));
+    store.data_mut().end_call();
+    r
+}
+
+/// Call one typed function and lift its reply.
+fn run(store: &mut Store<PluginState>, instance: &Instance, func: &ComponentExportIndex, name: String, call: Call) -> wasmtime::Result<Reply> {
+    macro_rules! typed {
+        ($params:ty, $results:ty, $args:expr) => {{
+            let f = instance.get_typed_func::<$params, $results>(&mut *store, func)?;
+            f.call(&mut *store, $args)?
+        }};
+    }
+    Ok(match call {
+        Call::StageRequest { meta, body } => {
+            let (r,) = typed!((String, RequestMeta, Vec<u8>), (StageResult,), (name, meta, body));
+            Reply::Stage(r)
+        }
+        Call::StageResponse { meta, events } => {
+            let (r,) = typed!((String, ResponseMeta, Vec<String>), (StageResult,), (name, meta, events));
+            Reply::Stage(r)
+        }
+        Call::Hook { event, payload } => {
+            let (r,) = typed!((String, String, String), (Option<String>,), (name, event, payload));
+            Reply::Hook(r)
+        }
+        Call::Guard { call, level } => {
+            let (r,) = typed!((String, ToolCall, Level), (Verdict,), (name, call, level));
+            Reply::Guard(r)
+        }
+        Call::Segment { status, width } => {
+            let (r,) = typed!((String, String, u32), (Option<SegmentText>,), (name, status, width));
+            Reply::Segment(r)
+        }
+        Call::FilterMatches { command } => {
+            let (r,) = typed!((String, String), (bool,), (name, command));
+            Reply::Matches(r)
+        }
+        Call::FilterShape { command, output } => {
+            let (r,) = typed!((String, String, String), (Option<String>,), (name, command, output));
+            Reply::Shape(r)
+        }
+        Call::ToolList => {
+            let (r,) = typed!((), (Vec<ToolDef>,), ());
+            Reply::Tools(r)
+        }
+        Call::ToolCall { args } => {
+            let (r,) = typed!((String, String), (ToolResult,), (name, args));
+            Reply::ToolResult(r)
+        }
+        Call::Verb { args, tty } => {
+            let (r,) = typed!((String, Vec<String>, bool), (VerbOutput,), (name, args, tty));
+            Reply::Verb(r)
+        }
+        Call::Sentence { facts } => {
+            let (r,) = typed!((String, String), (Option<String>,), (name, facts));
+            Reply::Sentence(r)
+        }
+        Call::Doctor => {
+            let (r,) = typed!((String,), (CheckResult,), (name,));
+            Reply::Doctor(r)
+        }
+        Call::Config { config } => {
+            let (r,) = typed!((String, String), (Vec<String>,), (name, config));
+            Reply::ConfigErrors(r)
+        }
+        Call::Metric { rows } => {
+            let (r,) = typed!((String, String), (Vec<Count>,), (name, rows));
+            Reply::Metric(r)
+        }
+    })
+}
+
+/// The kind of a fault: `Memory` when the limiter stopped a growth, `Deadline` for an epoch interrupt, else `Trap`.
+fn classify(store: &Store<PluginState>, e: &wasmtime::Error) -> FaultKind {
+    if store.data().limits.hit {
+        FaultKind::Memory
+    } else if e.downcast_ref::<Trap>() == Some(&Trap::Interrupt) {
+        FaultKind::Deadline
+    } else {
+        FaultKind::Trap
+    }
+}

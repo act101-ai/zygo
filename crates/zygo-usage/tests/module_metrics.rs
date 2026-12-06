@@ -179,16 +179,23 @@ fn store_without(t: &Tmp, fill: bool, drop_tables: &[&str]) -> Store {
     Store::open_read_only(&t.db()).unwrap()
 }
 
+/// The declared metrics that a module owns: the metrics of the table. `units` and `guard_events` are declarations of
+/// `PLUGIN_DECLS` (the plugin `zygo-work`, PH-24) with no row.
+fn module_metrics() -> Vec<&'static str> {
+    declared(Contribution::Metric).into_iter().filter(|n| zygo_core::module::owner(Contribution::Metric, n).is_some()).collect()
+}
+
 #[test] // HC§6.1, HC§6.7 rule 3
 fn metrics_table_matches_the_declared_metrics() {
-    let names = declared(Contribution::Metric);
-    assert_eq!(names, ["kept_out", "spend_avoided", "units", "guard_events"]);
+    assert_eq!(declared(Contribution::Metric), ["kept_out", "spend_avoided", "units", "guard_events"]);
+    let names = module_metrics();
+    assert_eq!(names, ["kept_out", "spend_avoided"]);
     assert_eq!(table_faults(&WORDS, &names, &rows()), Vec::<String>::new());
 }
 
 #[test] // HC§6.7 rule 3, texts 1 and 3
 fn metrics_planted_row_with_no_declaration_is_a_fault() {
-    let names = declared(Contribution::Metric);
+    let names = module_metrics();
     let mut planted = rows();
     planted.push("planted");
     assert_eq!(table_faults(&WORDS, &names, &planted), ["METRICS row planted: no metric of the module registry has this id"]);
@@ -234,23 +241,23 @@ fn metrics_results_equal_store_report_for_each_filter_and_rates() {
     assert!(kept[0] != kept[1] && kept[0] != kept[2] && kept[1] != kept[2], "{kept:?}");
 }
 
-#[test] // HC§6.9 `units`, `guard_events`
+#[test] // HC§6.9 `units`, `guard_events`: metrics of the plugin `zygo-work` (PH-24); the core report has no row of them,
+        // and the rows of the plugin's call hold the `work_units` rows of each filter
 fn metrics_units_and_guard_events_for_each_filter() {
     let (_t, st) = filled();
     let mut seen = Vec::new();
     for f in [f0(), fs(), ft()] {
         let rows = st.work_units(&f).unwrap();
-        let n = rows.iter().map(|u| (u.session.clone(), u.unit.clone())).collect::<std::collections::BTreeSet<_>>().len() as u64;
-        let sum: u64 = st.summary(&f).unwrap().guard_events.values().flat_map(|l| l.values()).sum();
         let m = st.module_report(&f, &all).unwrap();
-        assert_eq!(value(&m, "units"), MetricValue::Count(n), "units {f:?}");
-        assert_eq!(value(&m, "guard_events"), MetricValue::Count(sum), "guard_events {f:?}");
+        assert!(m.metrics.iter().all(|r| r.name != "units" && r.name != "guard_events"), "{f:?}: {:?}", m.metrics);
+        let given: serde_json::Value = serde_json::from_str(&st.metric_rows(&f).unwrap()).unwrap();
+        assert_eq!(given["work_units"].as_array().unwrap().len(), rows.len(), "metric rows {f:?}");
         if f == f0() {
-            assert_eq!((n, rows.len()), (3, 5));
+            assert_eq!(rows.len(), 5);
         }
-        seen.push((n, sum));
+        seen.push(rows.len());
     }
-    assert!(seen[0] != seen[1] && seen[0] != seen[2] && seen[1] != seen[2], "{seen:?}");
+    assert!(seen[0] != seen[1] && seen[0] != seen[2], "{seen:?}");
 }
 
 #[test] // Produces: `metrics` in `Module::ALL` order, then declaration order
@@ -259,7 +266,7 @@ fn metrics_module_report_order_and_tools() {
     for f in [f0(), fs()] {
         let m = st.module_report(&f, &all).unwrap();
         let order: Vec<(&str, &str)> = m.metrics.iter().map(|r| (r.module.as_str(), r.name)).collect();
-        assert_eq!(order, [("results", "kept_out"), ("results", "spend_avoided"), ("work_units", "units"), ("work_units", "guard_events")]);
+        assert_eq!(order, [("results", "kept_out"), ("results", "spend_avoided")], "PH-24: `units` and `guard_events` are of zygo-work");
         assert_eq!(m.tools, st.tool_call_stats(&f).unwrap(), "{f:?}");
     }
     let a = st.module_report(&f0(), &all).unwrap().tools;
@@ -274,13 +281,12 @@ fn metrics_missing_tables_give_zero_values_and_no_error() {
     let m = st.module_report(&f0(), &all).unwrap();
     assert_eq!(m.tools, vec![]);
     let values: Vec<MetricValue> = m.metrics.iter().map(|r| r.value).collect();
-    assert_eq!(values, [MetricValue::Tokens(0), MetricValue::Usd { usd: 0.0, unpriced: 0 }, MetricValue::Count(0), MetricValue::Count(0)]);
+    assert_eq!(values, [MetricValue::Tokens(0), MetricValue::Usd { usd: 0.0, unpriced: 0 }]);
 
     let t = Tmp::new();
     let st = store_without(&t, true, &["tool_calls"]);
     let m = st.module_report(&f0(), &all).unwrap();
     assert_eq!(m.tools, vec![]);
-    assert_eq!(value(&m, "units"), MetricValue::Count(3));
 
     let t = Tmp::new();
     let st = store_without(&t, true, &["readbacks"]);
@@ -292,8 +298,6 @@ fn metrics_missing_tables_give_zero_values_and_no_error() {
     let t = Tmp::new();
     let st = store_without(&t, true, &["work_units"]);
     let m = st.module_report(&f0(), &all).unwrap();
-    assert_eq!(value(&m, "units"), MetricValue::Count(0));
-    assert_eq!(value(&m, "guard_events"), MetricValue::Count(0));
     assert!(!m.tools.is_empty());
 }
 
@@ -316,7 +320,8 @@ fn metrics_module_report_writes_nothing() {
     assert!(!t.0.join("usage.db-wal").exists(), "a -wal file is left");
 }
 
-#[test] // P2: one bad `guard_events` row fails both reports
+#[test] // P2: one bad `guard_events` row fails the usage report; the module report reads no `guard_events` since PH-24
+        // (the plugin `zygo-work` gets the row with `null`, `Store::metric_rows`)
 fn metrics_invalid_guard_events_json_fails_as_the_usage_report() {
     let (t, st) = filled();
     Connection::open(t.db())
@@ -328,7 +333,7 @@ fn metrics_invalid_guard_events_json_fails_as_the_usage_report() {
         )
         .unwrap();
     assert!(st.report(&f0(), &all).is_err());
-    assert!(st.module_report(&f0(), &all).is_err());
+    assert!(st.module_report(&f0(), &all).is_ok());
     assert!(st.report(&fs(), &all).is_ok());
     assert!(st.module_report(&fs(), &all).is_ok());
 }

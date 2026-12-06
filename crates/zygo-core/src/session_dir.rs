@@ -82,6 +82,10 @@ impl SessionDir {
     pub fn log(&self) -> PathBuf {
         self.root.join("session.log")
     }
+    /// The active plugin set of the session (plugin host design PH§6.8), written by the launcher.
+    pub fn plugins_json(&self) -> PathBuf {
+        self.root.join("plugins.json")
+    }
     pub fn overrides_json(&self) -> PathBuf {
         self.root.join("overrides.json")
     }

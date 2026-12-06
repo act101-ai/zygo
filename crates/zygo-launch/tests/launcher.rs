@@ -973,9 +973,9 @@ fn act_lite_version_other_than_the_compiled_list_is_logged() {
     assert_eq!(code, 0, "{err}");
     assert!(view(&fx).navigation);
     let l = log(&fx);
-    assert_eq!(l.lines().filter(|x| x.starts_with("act-lite:")).collect::<Vec<_>>(), ["act-lite: installed 9.9.9, language list for 1.2.3"]);
+    assert_eq!(l.lines().filter(|x| x.starts_with("act-lite:")).collect::<Vec<_>>(), ["act-lite: installed 9.9.9, language list for 1.2.9"]);
 
-    script(&fx, "act-lite", "echo 'act-lite 1.2.3'");
+    script(&fx, "act-lite", "echo 'act-lite 1.2.9'");
     let (code, err) = run(&stub(), opts(&fx, "dump", &[]));
     assert_eq!(code, 0, "{err}");
     assert!(!log(&fx).lines().any(|x| x.starts_with("act-lite:")));
@@ -1050,7 +1050,7 @@ fn act_lite_probe_does_not_wait_for_a_background_child() {
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
     assert!(view(&fx).navigation);
     let l = log(&fx);
-    assert_eq!(l.lines().filter(|x| x.starts_with("act-lite:")).collect::<Vec<_>>(), ["act-lite: installed 9.9.9, language list for 1.2.3"]);
+    assert_eq!(l.lines().filter(|x| x.starts_with("act-lite:")).collect::<Vec<_>>(), ["act-lite: installed 9.9.9, language list for 1.2.9"]);
     let pid: i32 = std::fs::read_to_string(&gc).unwrap().trim().parse().unwrap();
     let end = Instant::now() + Duration::from_secs(1);
     let gone = loop {
@@ -1094,7 +1094,7 @@ fn act_lite_probe_that_leaves_its_group_is_still_stopped() {
     let (code, err) = run(&stub(), opts(&fx, "dump", &[]));
     assert_eq!(code, 0, "{err}");
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
-    assert!(log(&fx).lines().any(|x| x == "act-lite: installed 9.9.9, language list for 1.2.3"), "{}", log(&fx));
+    assert!(log(&fx).lines().any(|x| x == "act-lite: installed 9.9.9, language list for 1.2.9"), "{}", log(&fx));
 }
 
 // ---- signals (N57) ----

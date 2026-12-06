@@ -19,6 +19,10 @@ pub enum Rule {
     PluginTooLarge,
     Symlink,
     PathOutside,
+    /// PH§6.7, PH§6.16: the `.wasm` file of the `zygo/` part is not a valid component.
+    BadComponent,
+    /// PH§6.7: an export or import of the component that `rights::check` reports.
+    Rights,
 }
 impl Rule {
     pub fn as_str(&self) -> &'static str {
@@ -33,6 +37,8 @@ impl Rule {
             Rule::PluginTooLarge => "plugin-too-large",
             Rule::Symlink => "symlink",
             Rule::PathOutside => "path-outside",
+            Rule::BadComponent => "bad-component",
+            Rule::Rights => "rights",
         }
     }
 }
@@ -58,6 +64,10 @@ pub enum CodeKind {
     ExternalFile,
     /// PS§6.4: a file under `output-styles/`.
     OutputStyle,
+    /// PH§6.7: the manifest `zygo/plugin.toml`.
+    ZygoManifest,
+    /// PH§6.7: the component file of the `zygo/` part.
+    ZygoWasm,
 }
 impl CodeKind {
     pub fn as_str(&self) -> &'static str {
@@ -72,6 +82,8 @@ impl CodeKind {
             CodeKind::FrontmatterAllowedTools => "frontmatter-allowed-tools",
             CodeKind::ExternalFile => "external-file",
             CodeKind::OutputStyle => "output-style",
+            CodeKind::ZygoManifest => "zygo-manifest",
+            CodeKind::ZygoWasm => "zygo-wasm",
         }
     }
 }
@@ -97,6 +109,8 @@ pub struct PluginReport {
     pub digest: Option<String>,
     pub copied: Vec<String>,
     pub total_bytes: u64,
+    /// PH§6.6, PH§6.11: the rights and file roots of the `zygo/` manifest, one `rights::approval_lines` line each.
+    pub rights: Vec<String>,
 }
 impl PluginReport {
     pub fn ok(&self) -> bool {
@@ -170,6 +184,9 @@ impl CheckReport {
             for v in &p.violations {
                 out.push_str(&format!("  {}\n", violation_line(v)));
             }
+            for r in &p.rights {
+                out.push_str(&format!("  {}\n", esc(r)));
+            }
             for c in &p.code {
                 let mut head = format!("  code {} {}", c.kind.as_str(), esc(&c.path));
                 if !c.name.is_empty() {
@@ -213,7 +230,7 @@ fn violation_line(v: &Violation) -> String {
 /// The text `render()` shows for an item: a file's size, a server without its env values, else the data.
 fn shown(c: &CodeItem) -> String {
     match c.kind {
-        CodeKind::File | CodeKind::ExternalFile | CodeKind::OutputStyle => format!("{} bytes", c.data.len()),
+        CodeKind::File | CodeKind::ExternalFile | CodeKind::OutputStyle | CodeKind::ZygoWasm => format!("{} bytes", c.data.len()),
         CodeKind::McpServer | CodeKind::LspServer => {
             let mut v: Value = serde_json::from_slice(&c.data).unwrap_or_default();
             if let Some(env) = v.get_mut(5) {
@@ -247,7 +264,12 @@ const PARTS: &[&str] = &[
     "bin",
     "output-styles",
     "opencode/plugin.js",
+    ZYGO_DIR,
 ];
+/// PH§6.7: the zygo part of a plugin, its manifest and the one file with the larger size limit.
+pub(crate) const ZYGO_DIR: &str = "zygo";
+pub(crate) const ZYGO_MANIFEST: &str = "zygo/plugin.toml";
+pub(crate) const ZYGO_WASM: &str = "zygo/plugin.wasm";
 
 /// Check a marketplace or single-plugin directory.
 pub fn check_dir(dir: &Path) -> CheckReport {
@@ -638,6 +660,7 @@ fn check_plugin(ctx: &Ctx, prefix: String, external: bool) -> PluginReport {
         digest: None,
         copied: vec![],
         total_bytes: 0,
+        rights: vec![],
     };
     if let Some(l) = first_link(ctx, &prefix, PLUGIN_JSON) {
         p.violations.push(viol(Rule::Symlink, &l, "symlinks are refused"));
@@ -709,14 +732,17 @@ fn check_plugin(ctx: &Ctx, prefix: String, external: bool) -> PluginReport {
     p.copied = copied.into_iter().collect();
 
     // D1, D9: limits count raw bytes as stored (§15.6 note); the copied files are read normalized.
+    // PH§6.7 (D19): `zygo/plugin.wasm` and the total of a plugin with a zygo part have larger limits.
     let mut files: Vec<(&str, Vec<u8>)> = vec![];
     let copied = p.copied.clone();
+    let has_zygo = copied.iter().any(|c| in_zygo(c));
     for rel in &copied {
         let abs = p.dir.join(rel);
         let raw = std::fs::metadata(&abs).map(|m| m.len()).unwrap_or(0);
         p.total_bytes += raw;
-        if raw > FILE_LIMIT {
-            p.violations.push(viol(Rule::FileTooLarge, rel, format!("{raw} bytes, limit {FILE_LIMIT}")));
+        let limit = file_limit(rel);
+        if raw > limit {
+            p.violations.push(viol(Rule::FileTooLarge, rel, format!("{raw} bytes, limit {limit}")));
             continue;
         }
         let bytes = match std::fs::read(&abs) {
@@ -728,8 +754,12 @@ fn check_plugin(ctx: &Ctx, prefix: String, external: bool) -> PluginReport {
         };
         files.push((rel, bytes));
     }
-    if p.total_bytes > PLUGIN_LIMIT {
-        p.violations.push(viol(Rule::PluginTooLarge, ".", format!("{} bytes, limit {PLUGIN_LIMIT}", p.total_bytes)));
+    let plugin_limit = plugin_limit(has_zygo);
+    if p.total_bytes > plugin_limit {
+        p.violations.push(viol(Rule::PluginTooLarge, ".", format!("{} bytes, limit {plugin_limit}", p.total_bytes)));
+    }
+    if has_zygo {
+        check_zygo(&mut p, &files);
     }
 
     let skill_roots = named_of("skills", "skills");
@@ -801,9 +831,14 @@ fn check_plugin(ctx: &Ctx, prefix: String, external: bool) -> PluginReport {
         scan = added;
     }
     // PS§6.4: an external plugin's code covers each byte it delivers. A file over the limit is a violation, not an item.
-    // A file that has an `output-style` item is covered by it.
+    // A file that has an `output-style`, `zygo-manifest` or `zygo-wasm` item is covered by it.
     if external {
-        let styled: BTreeSet<&str> = p.code.iter().filter(|c| c.kind == CodeKind::OutputStyle).map(|c| c.path.as_str()).collect();
+        let styled: BTreeSet<&str> = p
+            .code
+            .iter()
+            .filter(|c| matches!(c.kind, CodeKind::OutputStyle | CodeKind::ZygoManifest | CodeKind::ZygoWasm))
+            .map(|c| c.path.as_str())
+            .collect();
         let mut extra = vec![];
         for (rel, bytes) in &files {
             if !code_files.contains(*rel) && !styled.contains(*rel) {
@@ -1051,6 +1086,84 @@ fn check_skill(out: &mut Vec<Violation>, rel: &str, skill: &str, text: &str) {
 
 const FILE_LIMIT: u64 = 1_048_576;
 const PLUGIN_LIMIT: u64 = 4_194_304;
+/// PH§6.7 (D19): the limit of `zygo/plugin.wasm` and of the total of a plugin with a zygo part.
+const WASM_LIMIT: u64 = 16 * 1_048_576;
+const ZYGO_PLUGIN_LIMIT: u64 = 20 * 1_048_576;
+
+/// The raw-byte limit of the copied file `rel`: 16 MiB for `zygo/plugin.wasm`, 1 MiB for every other file.
+pub(crate) fn file_limit(rel: &str) -> u64 {
+    if rel == ZYGO_WASM {
+        WASM_LIMIT
+    } else {
+        FILE_LIMIT
+    }
+}
+
+/// The raw-byte limit of a whole plugin: 20 MiB with a zygo part, else the 4 MiB of §15.6.
+pub(crate) fn plugin_limit(has_zygo: bool) -> u64 {
+    if has_zygo {
+        ZYGO_PLUGIN_LIMIT
+    } else {
+        PLUGIN_LIMIT
+    }
+}
+
+/// A plugin-relative path of the zygo part: `zygo` itself or a path under `zygo/`.
+pub(crate) fn in_zygo(rel: &str) -> bool {
+    rel.strip_prefix(ZYGO_DIR).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+}
+
+/// PH§6.7, PH§6.16: the zygo part of `p` (whose copied files under the limits are `files`). The manifest parses; its
+/// name and version equal `plugin.json` (the marketplace check holds the entry name equal to it); its `wasm` file is
+/// a copied file under `zygo/` and a valid component whose exports and imports `rights::check` accepts. The manifest
+/// and the `.wasm` file become code items; the manifest's rights go to `p.rights`.
+fn check_zygo(p: &mut PluginReport, files: &[(&str, Vec<u8>)]) {
+    let file = |rel: &str| files.iter().find(|(r, _)| *r == rel).map(|(_, b)| b);
+    let Some(text) = file(ZYGO_MANIFEST) else {
+        if !p.copied.iter().any(|c| c == ZYGO_MANIFEST) {
+            p.violations.push(viol(Rule::Malformed, ZYGO_MANIFEST, "a plugin with a zygo folder needs zygo/plugin.toml"));
+        }
+        return;
+    };
+    let item = |kind, path: &str, data: &[u8]| CodeItem { path: path.to_string(), kind, name: String::new(), data: data.to_vec(), line: None };
+    p.code.push(item(CodeKind::ZygoManifest, ZYGO_MANIFEST, text));
+    let m: zygo_plugin_host::Manifest =
+        match std::str::from_utf8(text).map_err(|e| e.to_string()).and_then(|t| toml::from_str(t).map_err(|e| e.to_string())) {
+            Ok(m) => m,
+            Err(e) => return p.violations.push(viol(Rule::Malformed, ZYGO_MANIFEST, e.trim_end().to_string())),
+        };
+    if m.name != p.name {
+        p.violations.push(viol(Rule::BadName, ZYGO_MANIFEST, format!("manifest name {:?} is not plugin.json name {:?}", m.name, p.name)));
+    }
+    if m.version != p.version {
+        p.violations.push(viol(
+            Rule::VersionMismatch,
+            ZYGO_MANIFEST,
+            format!("manifest version {:?} is not plugin.json version {:?}", m.version, p.version),
+        ));
+    }
+    p.rights = zygo_plugin_host::rights::approval_lines(&m);
+    let wasm_rel = match wasm_path(&m.wasm) {
+        Some(w) if p.copied.contains(&w) => w,
+        _ => return p.violations.push(viol(Rule::Malformed, ZYGO_MANIFEST, format!("wasm {:?} is not a file of the zygo folder", m.wasm))),
+    };
+    // A file over its limit is a violation already, and is not read.
+    let Some(wasm) = file(&wasm_rel) else { return };
+    p.code.push(item(CodeKind::ZygoWasm, &wasm_rel, wasm));
+    let inspected = match zygo_plugin_host::inspect(wasm) {
+        Ok(i) => i,
+        Err(e) => return p.violations.push(viol(Rule::BadComponent, &wasm_rel, e.to_string())),
+    };
+    for e in zygo_plugin_host::rights::check(&m, &inspected) {
+        p.violations.push(viol(Rule::Rights, &wasm_rel, e));
+    }
+}
+
+/// `zygo/<wasm>` for a manifest `wasm` that is a plain relative path, else `None`.
+pub(crate) fn wasm_path(wasm: &str) -> Option<String> {
+    let ok = !wasm.is_empty() && !wasm.contains('\\') && wasm.split('/').all(|s| !s.is_empty() && s != "." && s != "..");
+    ok.then(|| format!("{ZYGO_DIR}/{wasm}"))
+}
 
 /// D1: a text file (no NUL in its first 8000 bytes) is read with each CRLF as LF; any other file raw.
 fn normalize(b: Vec<u8>) -> Vec<u8> {

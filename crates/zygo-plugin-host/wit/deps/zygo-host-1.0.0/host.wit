@@ -1,0 +1,225 @@
+/// The host interface of zygo plugins (PH§6.4). The major version is the first number of the package version; a
+/// manifest lists the majors it supports (`interface = [1]`).
+///
+/// A plugin also gets WASI preview 2 with no network: the file roots of PH§6.6 are its only preopened folders
+/// (`data`, `session`, `repo` read only, `workspace`); the environment and the arguments are empty, stdin is empty,
+/// stdout and stderr are discarded.
+package zygo:host@1.0.0;
+
+// Imports that every plugin gets (PH§6.4).
+
+/// A line to the zygo log, tagged with the plugin name.
+interface log {
+    write: func(line: string);
+}
+
+/// The plugin's own table `[plugin.<name>]`, merged over the config layers, as TOML text.
+interface config {
+    table: func() -> string;
+}
+
+/// A key-value store in the plugin's data root (PH§6.6).
+interface state {
+    get: func(key: string) -> option<list<u8>>;
+    set: func(key: string, value: list<u8>) -> result<_, string>;
+    remove: func(key: string) -> result<_, string>;
+}
+
+/// The result store: save an original output and get its result ID; read a result by ID.
+interface results {
+    save: func(command: string, output: string) -> result<string, string>;
+    read: func(id: string) -> option<string>;
+}
+
+/// The facts of the session.
+interface session {
+    record facts {
+        /// The session ID.
+        id: string,
+        /// The client descriptor facts (K§6.1.4), as JSON text.
+        client: string,
+        /// The effective toggles that are on.
+        toggles: list<string>,
+        /// The guard level: `monitor`, `notify` or `enforce`.
+        guard-level: string,
+    }
+    get: func() -> facts;
+}
+
+/// Wall time and a monotonic time.
+interface clock {
+    /// Milliseconds since the Unix epoch.
+    wall-ms: func() -> u64;
+    /// Nanoseconds since a fixed point in this process.
+    monotonic-ns: func() -> u64;
+}
+
+/// The output of a program that `exec` or `git` ran.
+interface process {
+    record output {
+        status: s32,
+        stdout: list<u8>,
+        stderr: list<u8>,
+    }
+}
+
+/// Run a program that the manifest names (right `exec`, PH§6.6).
+interface exec {
+    use process.{output};
+    run: func(program: string, args: list<string>, stdin: list<u8>) -> result<output, string>;
+}
+
+/// Run git through the hardened builder (right `git`, PH§6.6).
+interface git {
+    use process.{output};
+    run: func(dir: string, args: list<string>) -> result<output, string>;
+}
+
+// Exports: one interface for each extension point of PH§6.3. Each call names the contribution it is for.
+
+/// Proxy stage: after redaction.
+interface proxy-stage {
+    record request-meta {
+        provider: string,
+        model: string,
+        path: string,
+    }
+    record response-meta {
+        status: u16,
+        model: string,
+    }
+    /// `pass` keeps the body; `changed` gives the new body.
+    variant stage-result {
+        pass,
+        changed(list<u8>),
+    }
+    on-request: func(name: string, meta: request-meta, body: list<u8>) -> stage-result;
+    on-response: func(name: string, meta: response-meta, events: list<string>) -> stage-result;
+}
+
+/// Hook: `zygo hook <name>`.
+interface hook {
+    /// The reply is a JSON object of the hook output fields of the client contract; `none` gives no output.
+    on-hook: func(name: string, event: string, payload: string) -> option<string>;
+}
+
+/// Guard: the `PreToolUse` guard run.
+interface guard {
+    enum level {
+        monitor,
+        notify,
+        enforce,
+    }
+    record tool-call {
+        tool: string,
+        /// The tool input, as JSON text.
+        input: string,
+    }
+    variant verdict {
+        allow,
+        notify(string),
+        deny(string),
+    }
+    check: func(name: string, call: tool-call, level: level) -> verdict;
+}
+
+/// HUD segment: the status-line frame.
+interface segment {
+    record segment-text {
+        text: string,
+        /// The drop priority: a higher number is dropped first.
+        drop: u32,
+    }
+    /// `status` is the status payload, as JSON text.
+    render: func(name: string, status: string, width: u32) -> option<segment-text>;
+}
+
+/// Shaping filter: the shaping pipeline.
+interface filter {
+    matches: func(name: string, command: string) -> bool;
+    /// A shorter view, or `none` for no change.
+    shape: func(name: string, command: string, output: string) -> option<string>;
+}
+
+/// MCP tool: the `zygo mcp` tool list.
+interface tool {
+    record tool-def {
+        name: string,
+        description: string,
+        /// The JSON schema of the input, as JSON text.
+        input-schema: string,
+    }
+    record tool-result {
+        text: string,
+        is-error: bool,
+    }
+    /// `%list` escapes the keyword: the function name is `list`.
+    %list: func() -> list<tool-def>;
+    /// `args` is the tool input, as JSON text.
+    call: func(name: string, args: string) -> tool-result;
+}
+
+/// CLI verb: `zygo <verb>`.
+interface verb {
+    record verb-output {
+        stdout: string,
+        stderr: string,
+        code: s32,
+    }
+    run: func(name: string, args: list<string>, tty: bool) -> verb-output;
+}
+
+/// Session-text sentence (D14).
+interface sentence {
+    /// `facts` is the session facts, as JSON text.
+    sentence: func(name: string, facts: string) -> option<string>;
+}
+
+/// Doctor check (D14).
+interface doctor {
+    variant check-result {
+        ok(string),
+        warn(string),
+        fail(string),
+    }
+    check: func(name: string) -> check-result;
+}
+
+/// Config check (D14).
+interface config-check {
+    /// `plugin-config` is the plugin's table, as TOML text. The reply is the list of errors.
+    check: func(name: string, plugin-config: string) -> list<string>;
+}
+
+/// Metric (D14): `zygo usage --modules`.
+interface metric {
+    record count {
+        name: string,
+        value: u64,
+    }
+    /// `rows` is the usage rows, as JSON text.
+    metric: func(name: string, rows: string) -> list<count>;
+}
+
+world plugin {
+    import log;
+    import config;
+    import state;
+    import results;
+    import session;
+    import clock;
+    import exec;
+    import git;
+
+    export proxy-stage;
+    export hook;
+    export guard;
+    export segment;
+    export filter;
+    export tool;
+    export verb;
+    export sentence;
+    export doctor;
+    export config-check;
+    export metric;
+}

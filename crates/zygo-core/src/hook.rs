@@ -52,6 +52,7 @@ impl HookInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
 pub enum HookOutput {
     None,
     Json(Value),
@@ -79,6 +80,8 @@ pub enum HookReply<'a> {
     Block { reason: &'a str, suppress_prompt: bool },
     /// A `PostToolUse` replacement of the tool output, with optional context text.
     ToolOutput { output: &'a Value, context: Option<&'a str> },
+    /// A `PreToolUse` replacement of the whole tool input (D70: the rewrite of a subagent's background `Bash` call).
+    Rewrite { input: &'a Value },
 }
 
 pub type HookFn = fn(&HookInput) -> anyhow::Result<HookOutput>;

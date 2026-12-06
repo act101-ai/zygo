@@ -2255,14 +2255,10 @@ fn turn_end(f: &Fx, w: &Wakes) {
 /// `ws` with the mail sync seams of the production hook but the system clock and a spawner and a probe that the hook
 /// does not use here (no `[mail.workspace.*]` table), and the recording turn-end wake `w`.
 fn ws_wake(f: &Fx, w: &Wakes, event: &str, payload: Value) -> anyhow::Result<Option<String>> {
-    let env = zygo_mail_sync::env::Env {
+    let env = zygo_hooks::mail_sync::Env {
         paths: f.paths.clone(),
-        clock: Box::new(zygo_mail_sync::env::SystemClock),
-        probe: Box::new(zygo_mail_sync::public::LsRemote),
-        seam: Box::new(zygo_mail_sync::env::NoSeam),
-        spawner: Box::new(zygo_mail_sync::spawn::ChildSpawner { zygo: f.zygo.clone() }),
-        wake: Box::new(zygo_mail_sync::env::TmuxWake { tmux: "/dev/null/tmux".into() }),
-        secret_policy: Default::default(),
+        clock: Box::new(zygo_hooks::mail_sync::SystemClock),
+        spawner: Box::new(zygo_hooks::mail_sync::ChildSpawner { zygo: f.zygo.clone() }),
     };
     let sd = f.dir.root.clone().into_os_string();
     workspace::run_with_wake(
@@ -2673,7 +2669,7 @@ impl workspace::TurnWake for RealWake {
 /// The clock of the hook's mail sync seams, fixed at `.0`.
 struct Fixed(std::time::SystemTime);
 
-impl zygo_mail_sync::env::Clock for Fixed {
+impl zygo_hooks::mail_sync::Clock for Fixed {
     fn now(&self) -> std::time::SystemTime {
         self.0
     }
@@ -2681,14 +2677,10 @@ impl zygo_mail_sync::env::Clock for Fixed {
 
 /// `ws_wake` with the clock fixed at `now` and the turn-end wake `w`.
 fn ws_at(f: &Fx, w: &dyn workspace::TurnWake, event: &str, payload: Value, now: std::time::SystemTime) -> anyhow::Result<Option<String>> {
-    let env = zygo_mail_sync::env::Env {
+    let env = zygo_hooks::mail_sync::Env {
         paths: f.paths.clone(),
         clock: Box::new(Fixed(now)),
-        probe: Box::new(zygo_mail_sync::public::LsRemote),
-        seam: Box::new(zygo_mail_sync::env::NoSeam),
-        spawner: Box::new(zygo_mail_sync::spawn::ChildSpawner { zygo: f.zygo.clone() }),
-        wake: Box::new(zygo_mail_sync::env::TmuxWake { tmux: "/dev/null/tmux".into() }),
-        secret_policy: Default::default(),
+        spawner: Box::new(zygo_hooks::mail_sync::ChildSpawner { zygo: f.zygo.clone() }),
     };
     let sd = f.dir.root.clone().into_os_string();
     workspace::run_with_wake(

@@ -1,8 +1,9 @@
 //! The data of the status line HUD (H§7): bounded stdin (AU24), the cache `statusline.json` version 2 with its lease
 //! `statusline.lock` (AU4, H§7.7), the three workers under the deadline, and the failure display inputs (AU20).
 //!
-//! This module reads no process environment and no terminal: each value comes in through `env`, `paths` and `stdin`.
-//! The one exception is the hook's own working directory, the last source of the git directory (H§7.1).
+//! This module reads no process environment: each value comes in through `env`, `paths` and `stdin`. The exceptions
+//! are the hook's own working directory, the last source of the git directory (H§7.1), and the terminal probe of the
+//! width W, read only when the session has plugins (the width of a segment call, `plugins::apply`).
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -29,7 +30,7 @@ use zygo_work::plan::{root_of, select, BUDGET};
 use zygo_work::repo::{hud_git, HudGit};
 
 use super::render::{display_model, ClientUpdate, HudData, Outcome};
-use super::width::terminal_width;
+use super::width::{status_width, terminal_width, tty_columns};
 
 /// The cache file in the session directory (H§7.7).
 pub const CACHE_FILE: &str = "statusline.json";
@@ -263,7 +264,7 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// `bytes` to a unique temp file next to `target` (`<name>.<pid>.<n>.tmp`, mode 0600 on unix), then a rename over
 /// `target`. A failed write leaves no temp file and is ignored (C6).
-fn write_atomic(target: &Path, bytes: &[u8]) {
+pub(super) fn write_atomic(target: &Path, bytes: &[u8]) {
     let Some(name) = target.file_name() else { return };
     let mut tmp_name = name.to_os_string();
     tmp_name.push(format!(".{}.{}.tmp", std::process::id(), TMP_SEQ.fetch_add(1, Ordering::Relaxed)));
@@ -964,7 +965,7 @@ pub fn collect(
     // After the cache write: the stdin never reaches the cache (AU4).
     let Composed { status, stale, outcome, effort, profile, member_name } =
         compose(&cache, &object, view.as_ref(), now, switch_loader(paths, work_end));
-    HudData {
+    let mut data = HudData {
         status,
         stale,
         outcome,
@@ -989,7 +990,20 @@ pub fn collect(
         in_run: zygo_work::lead_edit::in_run(session_dir) || seams.in_run(),
         #[cfg(feature = "test-hooks")]
         test_line2: nth_run(seams.test_line2, seams.line2_every, session_dir),
-    }
+        plugins: Vec::new(),
+        plugin_lines: Vec::new(),
+        // D68: the launch named a default plugin it did not load; `plugins::apply_with` adds a load failure here.
+        plugins_missing: view.as_ref().is_some_and(|v| !v.plugins_missing.is_empty()),
+    };
+    // The plugin seam (plugin host design PH§6.3 row "HUD segment"), last: each segment gets the data above. The
+    // width W and the icon set of the segment call are those of the render (`RenderEnv::from_env`, with the settings
+    // of the hook). No plugin: nothing is read.
+    super::plugins::apply_with(&mut data, session_dir, paths, || {
+        let overrides = zygo_core::overrides::Overrides::load(&SessionDir::new(session_dir.to_path_buf()));
+        let icons = super::render::icon_set_with(env, super::settings(&overrides, view.as_ref()).icons);
+        (status_width(env, &tty_columns), icons)
+    });
+    data
 }
 
 // ---- width source log (P-HUD-1, PH4) ----

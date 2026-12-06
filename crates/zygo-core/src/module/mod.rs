@@ -51,12 +51,12 @@ pub use gate::{HostCtx, Toggles};
 /// ```
 /// use zygo_core::module::Module;
 ///
-/// assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "work_units", "compact_tool", "workspace_tool", "mail", "statusline", "plan", "workspace", "lead_edit"]);
+/// assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "statusline"]);
 /// assert_eq!(Module::ALL.map(|m| m.as_str().parse::<Module>().unwrap()), Module::ALL);
 /// assert_ne!(Module::ALL[0], Module::ALL[1]);
 /// assert_eq!(
 ///     Module::ALL.map(|m| format!("{m:?}")),
-///     ["Base", "Results", "WorkUnits", "CompactTool", "WorkspaceTool", "Mail", "Statusline", "Plan", "Workspace", "LeadEdit"]
+///     ["Base", "Results", "Statusline"]
 /// );
 /// ```
 ///
@@ -73,7 +73,7 @@ pub use gate::{HostCtx, Toggles};
 /// ```
 /// use zygo_core::module::Module;
 ///
-/// let _ = Module::ALL[5];
+/// let _ = Module::ALL[2];
 /// ```
 ///
 /// A read of the field does not compile outside this module (E0616: the field or its type `Kind` is private):
@@ -199,7 +199,7 @@ macro_rules! modules {
     };
 }
 
-modules! { Base, Results, WorkUnits, CompactTool, WorkspaceTool, Mail, Statusline, Plan, Workspace, LeadEdit }
+modules! { Base, Results, Statusline }
 
 /// The id of each module of `Module::ALL`, in that order, read from the descriptors when the crate compiles.
 static IDS: [&str; Module::COUNT] = {
@@ -218,14 +218,7 @@ impl Module {
         match self.0 {
             Kind::Base => &base::SPEC,
             Kind::Results => &results::SPEC,
-            Kind::WorkUnits => &work_units::SPEC,
-            Kind::CompactTool => &compact_tool::SPEC,
-            Kind::WorkspaceTool => &workspace_tool::SPEC,
-            Kind::Mail => &mail::SPEC,
             Kind::Statusline => &statusline::SPEC,
-            Kind::Plan => &plan::SPEC,
-            Kind::Workspace => &workspace::SPEC,
-            Kind::LeadEdit => &lead_edit::SPEC,
         }
     }
 
@@ -234,14 +227,7 @@ impl Module {
         match self.0 {
             Kind::Base => 0,
             Kind::Results => 1,
-            Kind::WorkUnits => 2,
-            Kind::CompactTool => 3,
-            Kind::WorkspaceTool => 4,
-            Kind::Mail => 5,
-            Kind::Statusline => 6,
-            Kind::Plan => 7,
-            Kind::Workspace => 8,
-            Kind::LeadEdit => 9,
+            Kind::Statusline => 2,
         }
     }
 
@@ -265,7 +251,7 @@ const _: () = {
     }
 };
 
-/// The kind's name (`Base`, `Results`, `WorkUnits`, `CompactTool`, `WorkspaceTool`, `Mail`, `Statusline`, `Plan`, `Workspace`, `LeadEdit`).
+/// The kind's name (`Base`, `Results`, `WorkUnits`, `Statusline`, `Plan`, `LeadEdit`).
 impl fmt::Debug for Module {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&self.0, f)
@@ -527,6 +513,48 @@ pub enum ViewUse {
     Both,
 }
 
+/// The `[features]` keys of the modules that moved out of the binary into a plugin of the default set (plugin host
+/// design PH§6.13, D21). Each keeps its default and its sources; it gates the contributions of the plugin whose
+/// manifest names it as `toggle`. No module of `Module::ALL` has one of these keys.
+pub static PLUGIN_TOGGLES: [ToggleKey; 4] = [compact_tool::TOGGLE, mail::TOGGLE, workspace_tool::TOGGLE, work_units::TOGGLE];
+
+/// Each `[features]` key: the key of each module of `Module::ALL` that has one, in that order, then each key of
+/// [`PLUGIN_TOGGLES`] in its order.
+pub fn toggle_keys() -> Vec<ToggleKey> {
+    Module::ALL
+        .iter()
+        .filter_map(|m| match m.spec().toggle {
+            Toggle::Key(k) => Some(k),
+            Toggle::Always => None,
+        })
+        .chain(PLUGIN_TOGGLES)
+        .collect()
+}
+
+/// The `[features]` key `key` of [`toggle_keys`].
+pub fn toggle_key(key: &str) -> Option<ToggleKey> {
+    toggle_keys().into_iter().find(|k| k.key == key)
+}
+
+/// The tools of the plugins of the default set that moved out of a module (plugin host design PH§6.13), each with
+/// the id of that module. A `tool_calls` row of such a tool keeps that id (HC§6.9).
+pub static PLUGIN_TOOLS: [(&str, &str); 8] = [
+    (tools::COMPACT, compact_tool::TOGGLE.key),
+    (tools::WORK_BEGIN, work_units::TOGGLE.key),
+    (tools::WORK_VERDICT, work_units::TOGGLE.key),
+    (tools::PLAN_STATUS, plan::ID),
+    (mail::SEND, mail::TOGGLE.key),
+    (mail::READ, mail::TOGGLE.key),
+    (mail::LIST, mail::TOGGLE.key),
+    (workspace_tool::DOWN, workspace_tool::TOGGLE.key),
+];
+
+/// The module id of a `tool_calls` row of the tool `name`: the id of the module that declares it, else the id of the
+/// module that the plugin tool moved out of ([`PLUGIN_TOOLS`]). `None` for any other name.
+pub fn tool_row_module(name: &str) -> Option<&'static str> {
+    owner(Contribution::Tool, name).map(|m| m.as_str()).or_else(|| PLUGIN_TOOLS.iter().find(|(t, _)| *t == name).map(|(_, m)| *m))
+}
+
 /// The open gate: each client, no need, no other module, listed when active.
 pub const OPEN: Gate = Gate { clients: Clients::All, needs: &[], also: &[], listed: Listed::WhenActive };
 
@@ -534,7 +562,8 @@ pub const OPEN: Gate = Gate { clients: Clients::All, needs: &[], also: &[], list
 pub mod tools {
     /// The name of zygo's MCP server (FM§6.5).
     pub const SERVER: &str = "zygo";
-    /// The tool of the `compact_tool` module.
+    /// The tool of the plugin `zygo-compact` (plugin host design PH§6.1): the proxy sees its calls (§10.2.3 trigger 2),
+    /// and zygo lists it only to a client whose descriptor has `lists_compact_tool`.
     pub const COMPACT: &str = "compact";
     /// The first tool of the `work_units` module.
     pub const WORK_BEGIN: &str = "work_begin";
@@ -628,9 +657,53 @@ fn gates(spec: &ModuleSpec, kind: Contribution) -> Vec<(&'static str, &'static G
     }
 }
 
-/// The declared names of `kind`, in `Module::ALL` order and then in declaration order.
+/// The declared names of `kind`, in `Module::ALL` order and then in declaration order; the declarations of
+/// [`PLUGIN_DECLS`] follow the module named with them. For segments, the order of [`segments`]: the segments of
+/// [`PLUGIN_SEGMENTS`] are declared too.
 pub fn declared(kind: Contribution) -> Vec<&'static str> {
-    Module::ALL.iter().flat_map(|m| names(m.spec(), kind)).collect()
+    match kind {
+        Contribution::Segment => segments().into_iter().map(|(_, d)| d.name).collect(),
+        _ => Module::ALL
+            .iter()
+            .flat_map(|m| {
+                let moved = PLUGIN_DECLS.iter().filter(move |(after, _)| *after == m.as_str()).flat_map(move |(_, s)| names(s, kind));
+                names(m.spec(), kind).into_iter().chain(moved)
+            })
+            .collect(),
+    }
+}
+
+/// Each declaration of `kind` with its module and its gate, in [`declared`] order; a declaration of [`PLUGIN_DECLS`]
+/// has `base`, as in [`gate_of`]. A metric has no gate: empty.
+pub(crate) fn declared_gates(kind: Contribution) -> Vec<(Module, &'static str, &'static Gate)> {
+    Module::ALL
+        .into_iter()
+        .flat_map(|m| {
+            let own = gates(m.spec(), kind).into_iter().map(move |(n, g)| (m, n, g));
+            let moved = PLUGIN_DECLS
+                .iter()
+                .filter(move |(after, _)| *after == m.as_str())
+                .flat_map(move |(_, s)| gates(s, kind).into_iter().map(|(n, g)| (Module(Kind::Base), n, g)));
+            own.chain(moved)
+        })
+        .collect()
+}
+
+/// The declarations of the plugins of the default set that moved out of a module that is no longer a module (plugin
+/// host design PH§6.13; PH-23, PH-24), each descriptor with the id of the module of `Module::ALL` it follows in
+/// [`declared`] order: the place of the former module. The module of `Module::ALL` declares none of them ([`owner`]
+/// is `None`); [`plugin_owner`] gives the id of the descriptor, and [`gate_of`] gives the declared gate with `base`, whose
+/// module gate (the open gate) is the former module's. The former modules `plan` and `lead_edit` were always on. The
+/// former module `work_units` had the toggle `work_units`, which is now a key of [`PLUGIN_TOGGLES`]: each of its
+/// declarations has `also: ["work_units"]` (each metric is not gated). The places keep the order of SL§6.1 and of
+/// each order list: `work_units` after `results`; `plan`, the declarations of `zygo-workspace` and `lead_edit` after
+/// `statusline`.
+pub static PLUGIN_DECLS: [(&str, &ModuleSpec); 4] =
+    [("results", &work_units::SPEC), ("statusline", &plan::SPEC), ("statusline", &workspace::SPEC), ("statusline", &lead_edit::SPEC)];
+
+/// The plugin of [`PLUGIN_DECLS`] that declares `name` of `kind`; `None` for any other name.
+pub fn plugin_owner(kind: Contribution, name: &str) -> Option<&'static str> {
+    PLUGIN_DECLS.iter().find(|(_, s)| names(s, kind).contains(&name)).map(|(_, s)| s.id)
 }
 
 /// The module of `Module::ALL` that declares `name` of `kind`.
@@ -638,26 +711,70 @@ pub fn owner(kind: Contribution, name: &str) -> Option<Module> {
     Module::ALL.into_iter().find(|m| names(m.spec(), kind).contains(&name))
 }
 
-/// The module of `Module::ALL` that declares `name` of `kind`, and the gate of that declaration. `None` for a metric
-/// (it has no gate) and for a name that is not declared. The gate is the gate of the declaration only: the module gate
+/// The module of `Module::ALL` that declares `name` of `kind`, and the gate of that declaration; for a declaration of
+/// [`PLUGIN_DECLS`], `base` and its gate. `None` for a metric (it has no gate) and for a name that is not declared. The gate is the gate of the declaration only: the module gate
 /// and the module toggle are not included (see `Module::spec().gate`).
 pub fn gate_of(kind: Contribution, name: &str) -> Option<(Module, &'static Gate)> {
-    Module::ALL.into_iter().find_map(|m| gates(m.spec(), kind).into_iter().find(|(n, _)| *n == name).map(|(_, g)| (m, g)))
+    Module::ALL
+        .into_iter()
+        .find_map(|m| gates(m.spec(), kind).into_iter().find(|(n, _)| *n == name).map(|(_, g)| (m, g)))
+        .or_else(|| PLUGIN_DECLS.iter().find_map(|(_, s)| gates(s, kind).into_iter().find(|(n, _)| *n == name).map(|(_, g)| (Module(Kind::Base), g))))
 }
 
-/// The declaration of the tool `name` in `Module::ALL`.
+/// The declaration of the tool `name` in `Module::ALL`, else in [`PLUGIN_DECLS`].
 pub fn tool_decl(name: &str) -> Option<&'static ToolDecl> {
-    Module::ALL.iter().flat_map(|m| m.spec().tools).find(|t| t.name == name)
+    Module::ALL.iter().map(|m| m.spec()).chain(PLUGIN_DECLS.iter().map(|(_, s)| *s)).flat_map(|s| s.tools).find(|t| t.name == name)
 }
 
-/// Each declared segment and its module, in `Module::ALL` order and then in declaration order (SL§6.1).
-pub fn segments() -> Vec<(Module, &'static SegDecl)> {
-    Module::ALL.into_iter().flat_map(|m| m.spec().segments.iter().map(move |d| (m, d))).collect()
+/// The declarer of a segment: a module of `Module::ALL`, or a plugin of the default set whose segments moved out of a
+/// module ([`PLUGIN_SEGMENTS`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SegOwner {
+    Module(Module),
+    /// The name of the plugin.
+    Plugin(&'static str),
 }
 
-/// The declaration of the segment `name` in `Module::ALL`.
+/// The segments of the plugins of the default set that moved out of a module (plugin host design PH§6.13, D31):
+/// each entry is the plugin, the id of the module the segments moved out of, and their declarations. The plugin gives
+/// their text; the frame keeps their declarations (names, line, pinned flag, color slots), because the layout and drop
+/// checks, the color settings and the drop rule read them without a plugin (SL§6.1, SL§6.3, SL§6.4).
+///
+/// The segments `name` and `mail` of the plugin `zygo-mail` (PH-21) moved out of the module `mail`, which is no
+/// longer a module; they follow the segments of `statusline` before those of `zygo-hud`, so the order of SL§6.1 holds
+/// (`trimmed`, `name`, `mail`, `phase`, ...). The nine line 2 segments of the plugin `zygo-work` (PH-24) moved out of
+/// the module `plan`, which is no longer a module; they follow those of `zygo-hud`, last, as `plan` followed
+/// `statusline`.
+pub static PLUGIN_SEGMENTS: [(&str, &str, &[SegDecl]); 3] = [
+    (mail::PLUGIN, "statusline", &mail::SEGMENTS),
+    (statusline::HUD_PLUGIN, "statusline", &statusline::HUD_SEGMENTS),
+    (plan::PLUGIN, "statusline", &plan::SEGMENTS),
+];
+
+/// The plugin of [`PLUGIN_SEGMENTS`] that gives the segment `name`; `None` for any other name.
+pub fn segment_plugin(name: &str) -> Option<&'static str> {
+    PLUGIN_SEGMENTS.iter().find(|(_, _, decls)| decls.iter().any(|d| d.name == name)).map(|(p, _, _)| *p)
+}
+
+/// Each declared segment and its declarer, in `Module::ALL` order and then in declaration order (SL§6.1). The segments
+/// of [`PLUGIN_SEGMENTS`] follow the segments of the module they moved out of, so the order of SL§6.1 holds.
+pub fn segments() -> Vec<(SegOwner, &'static SegDecl)> {
+    Module::ALL
+        .into_iter()
+        .flat_map(|m| {
+            let own = m.spec().segments.iter().map(move |d| (SegOwner::Module(m), d));
+            let moved = PLUGIN_SEGMENTS
+                .iter()
+                .filter(move |(_, from, _)| *from == m.as_str())
+                .flat_map(|(plugin, _, decls)| decls.iter().map(move |d| (SegOwner::Plugin(plugin), d)));
+            own.chain(moved)
+        })
+        .collect()
+}
+
+/// The declaration of the segment `name` in [`segments`].
 pub fn segment(name: &str) -> Option<&'static SegDecl> {
-    Module::ALL.iter().flat_map(|m| m.spec().segments).find(|d| d.name == name)
+    segments().into_iter().map(|(_, d)| d).find(|d| d.name == name)
 }
 
 /// Each value of `items` that occurs more than one time, in first-seen order, with its count.
@@ -673,8 +790,8 @@ fn repeats<'a>(items: impl IntoIterator<Item = &'a str>) -> Vec<(&'a str, usize)
 }
 
 /// The breaches of HC§6.2 rule 5 in `specs`, each text with its kind and its name: a name declared more than one time
-/// in one kind; a module id or a toggle key of more than one module; an `also` entry that is not an id of `specs` or
-/// is the module itself. One name in two kinds is not a fault. Also: a tool `before` whose hook is not a hook of
+/// in one kind; a module id or a toggle key of more than one module; an `also` entry that is not an id of `specs` nor
+/// a key of [`PLUGIN_TOGGLES`], or is the module itself. One name in two kinds is not a fault. Also: a tool `before` whose hook is not a hook of
 /// `specs` (FM§6.2, acceptance item 3), and a doctor check or a config check with `clients` that is not `All` or with a
 /// need (FM§6.9, acceptance item 23).
 pub fn spec_faults(specs: &[&ModuleSpec]) -> Vec<String> {
@@ -697,11 +814,14 @@ pub fn spec_faults(specs: &[&ModuleSpec]) -> Vec<String> {
         faults.push(format!("toggle key {key}: {n} modules have this key"));
     }
     let ids: Vec<&str> = specs.iter().map(|s| s.id).collect();
+    // A key of `PLUGIN_TOGGLES` is the toggle of a plugin, not a module: the descriptor of the former module of that
+    // key (`PLUGIN_DECLS`) names it in `also` (PH-24).
+    let plugin_key = |x: &str| PLUGIN_TOGGLES.iter().any(|k| k.key == x);
     let also = |faults: &mut Vec<String>, what: &str, id: &str, gate: &Gate| {
         for x in gate.also {
-            if *x == id {
+            if *x == id && !plugin_key(x) {
                 faults.push(format!("{what}: also {x} is the module itself"));
-            } else if !ids.contains(x) {
+            } else if !ids.contains(x) && !plugin_key(x) {
                 faults.push(format!("{what}: also {x} is not a module id"));
             }
         }
@@ -750,14 +870,7 @@ mod tests {
             match k {
                 Kind::Base => 0,
                 Kind::Results => 1,
-                Kind::WorkUnits => 2,
-                Kind::CompactTool => 3,
-                Kind::WorkspaceTool => 4,
-                Kind::Mail => 5,
-                Kind::Statusline => 6,
-                Kind::Plan => 7,
-                Kind::Workspace => 8,
-                Kind::LeadEdit => 9,
+                Kind::Statusline => 2,
             }
         }
         for (i, m) in Module::ALL.iter().enumerate() {
@@ -769,7 +882,7 @@ mod tests {
     #[test]
     fn module_all_len_is_the_variant_count() {
         assert_eq!(Module::ALL.len(), Module::COUNT);
-        assert_eq!(Module::COUNT, 10);
+        assert_eq!(Module::COUNT, 3);
         let mut seen = [false; Module::COUNT];
         for m in Module::ALL {
             assert!(!seen[m.index()], "{m:?} seen twice");

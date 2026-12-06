@@ -1,5 +1,5 @@
 //! `zygo auth <provider> <verb>` (auth providers design A§5.7, A-G4): the credential of a configured provider, by its
-//! kind. A key is read from stdin, never from argv, and never printed. `zygo keys` is removed (A-D18). A `claude` or
+//! kind. `zygo auth list` (no provider) prints the `list` lines of every configured provider (D69). A key is read from stdin, never from argv, and never printed. `zygo keys` is removed (A-D18). A `claude` or
 //! `codex` account is a directory that the vendor program logs in to (A-D26); no output holds a token (A-G5).
 
 use clap::{Parser, ValueEnum};
@@ -16,7 +16,7 @@ use zygo_core::Agent;
 use zygo_proxy::kind::codex::{self, LoginState};
 
 #[derive(Parser)]
-#[command(name = "zygo auth", no_binary_name = true)]
+#[command(name = "zygo auth", no_binary_name = true, override_usage = "zygo auth <PROVIDER> <VERB> [NAME]\n       zygo auth list")]
 struct AuthArgs {
     /// A configured provider name
     provider: String,
@@ -127,11 +127,18 @@ pub fn run_in(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    let args = match AuthArgs::try_parse_from(tokens) {
-        Ok(a) => a,
-        Err(e) => {
-            let _ = e.print();
-            return e.exit_code();
+    // D69: the one token `list` is the list of every provider. It was an exit 2 before (no verb), so no form changes
+    // meaning; a provider named `list` keeps `zygo auth list <verb>`.
+    let all = matches!(tokens, [t] if t == "list");
+    let args = if all {
+        None
+    } else {
+        match AuthArgs::try_parse_from(tokens) {
+            Ok(a) => Some(a),
+            Err(e) => {
+                let _ = e.print();
+                return e.exit_code();
+            }
         }
     };
     let merged = match load(ctx) {
@@ -142,14 +149,42 @@ pub fn run_in(
         }
     };
     let providers = &merged.config.provider;
+    let Some(args) = args else {
+        // Each provider's `list` lines, in the order of the provider names; a provider that cannot print its line
+        // gives its stderr line, the others still print, and the exit is 1.
+        let mut code = 0;
+        for (p, def) in providers {
+            let c = one(p, def, Verb::List, None, ctx, s, env, read, out, err);
+            if c != 0 {
+                code = 1;
+            }
+        }
+        return code;
+    };
     let p = args.provider.as_str();
     let Some(def) = providers.get(p) else {
         let names: Vec<&str> = providers.keys().map(String::as_str).collect();
         let _ = writeln!(err, "zygo auth: no provider {p}; configured: {}", names.join(", "));
         return ExitCode::Usage as i32;
     };
-    let action = by_kind(def.kind, args.verb);
-    let name = args.name.as_deref();
+    one(p, def, args.verb, args.name.as_deref(), ctx, s, env, read, out, err)
+}
+
+/// The verb `verb` of the provider `p` with the definition `def`, by its kind (A§5.7).
+#[allow(clippy::too_many_arguments)]
+fn one(
+    p: &str,
+    def: &ProviderDef,
+    verb: Verb,
+    name: Option<&str>,
+    ctx: &LoadContext,
+    s: &dyn SecretStore,
+    env: &dyn Fn(&str) -> Option<OsString>,
+    read: &mut dyn FnMut() -> io::Result<String>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let action = by_kind(def.kind, verb);
     if def.kind == ProviderKind::ApiKey && name.is_some() {
         let _ = writeln!(err, "zygo auth: provider {p} of kind {} takes no name", def.kind);
         return ExitCode::Usage as i32;
@@ -519,7 +554,13 @@ fn need_program(lx: &LoginCtx, prog: &str, err: &mut dyn Write) -> Result<PathBu
 /// Removes the account directory `<data_dir>/auth/<kind>/<name>`: `Ok(None)` when there is none. Refused: a link or a
 /// file in place of `<data_dir>/auth`, of the kind folder or of the account; an account that resolves outside the kind
 /// folder; an account that is or holds a protected directory.
-fn remove_account(lx: &LoginCtx, kind: &str, name: &str) -> Result<Option<PathBuf>, (PathBuf, String)> {
+/// What `remove_account` removed: the account directory, or the link of a linked account (its folder is kept).
+enum Removed {
+    Dir(PathBuf),
+    Link { link: PathBuf, kept: PathBuf },
+}
+
+fn remove_account(lx: &LoginCtx, kind: &str, name: &str) -> Result<Option<Removed>, (PathBuf, String)> {
     let auth = lx.paths.data_dir.join("auth");
     let kd = auth.join(kind);
     let target = kd.join(name);
@@ -532,16 +573,18 @@ fn remove_account(lx: &LoginCtx, kind: &str, name: &str) -> Result<Option<PathBu
             Err(e) => return refuse(format!("cannot read {}: {}", d.display(), e.kind())),
         }
     }
-    match std::fs::symlink_metadata(&target) {
+    // A linked account (a link to a directory, which the launch follows) loses its link only, never its folder.
+    let link = match std::fs::symlink_metadata(&target) {
+        Ok(m) if m.file_type().is_symlink() && std::fs::metadata(&target).is_ok_and(|t| t.is_dir()) => true,
         Ok(m) if m.file_type().is_symlink() || !m.is_dir() => return refuse("it is a link or not a directory".into()),
-        Ok(_) => {}
+        Ok(_) => false,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return refuse(format!("cannot read it: {}", e.kind())),
-    }
+    };
     let (Ok(canon), Ok(canon_kd)) = (std::fs::canonicalize(&target), std::fs::canonicalize(&kd)) else {
         return refuse("cannot resolve it".into());
     };
-    if canon.parent() != Some(canon_kd.as_path()) {
+    if !link && canon.parent() != Some(canon_kd.as_path()) {
         return refuse(format!("it is outside {}", kd.display()));
     }
     for p in lx.protected() {
@@ -551,16 +594,26 @@ fn remove_account(lx: &LoginCtx, kind: &str, name: &str) -> Result<Option<PathBu
             }
         }
     }
+    if link {
+        // A directory link is a directory entry on Windows, a file entry elsewhere; neither call follows it.
+        let unlink = if cfg!(windows) { std::fs::remove_dir(&target) } else { std::fs::remove_file(&target) };
+        unlink.map_err(|e| (target.clone(), format!("cannot remove the link: {}", e.kind())))?;
+        return Ok(Some(Removed::Link { link: target, kept: canon }));
+    }
     std::fs::remove_dir_all(&target).map_err(|e| (target.clone(), format!("cannot remove it: {}", e.kind())))?;
-    Ok(Some(target))
+    Ok(Some(Removed::Dir(target)))
 }
 
 /// The `rm` of an account: the output line, or the refusal (exit 1).
 fn rm_account(lx: &LoginCtx, kind: &str, name: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let p = lx.p;
     match remove_account(lx, kind, name) {
-        Ok(Some(dir)) => {
+        Ok(Some(Removed::Dir(dir))) => {
             let _ = writeln!(out, "{p}: removed account {name} ({})", dir.display());
+            0
+        }
+        Ok(Some(Removed::Link { link, kept })) => {
+            let _ = writeln!(out, "{p}: removed the link {} of account {name}; {} is kept", link.display(), kept.display());
             0
         }
         Ok(None) => {
@@ -627,7 +680,19 @@ fn claude_add(lx: &LoginCtx, name: Option<&str>, out: &mut dyn Write, err: &mut 
     code
 }
 
-/// `list` and `status` of a Claude provider: each account under `<data_dir>/auth/claude/`, or the named one.
+/// The folder of the Claude account entry `dir`: `dir` itself, or for a link to a directory (a linked account, which the
+/// launch follows, `claude_account`) the directory it points to. `None` when the entry is not a directory and not a
+/// link to one.
+fn claude_folder(dir: &Path) -> Option<PathBuf> {
+    let m = std::fs::symlink_metadata(dir).ok()?;
+    if m.file_type().is_symlink() {
+        return std::fs::metadata(dir).ok().filter(std::fs::Metadata::is_dir).and_then(|_| std::fs::canonicalize(dir).ok());
+    }
+    m.is_dir().then(|| dir.to_path_buf())
+}
+
+/// `list` and `status` of a Claude provider: each account under `<data_dir>/auth/claude/`, or the named one. A linked
+/// account shows the directory it points to.
 fn claude_list(lx: &LoginCtx, name: Option<&str>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let p = lx.p;
     if let Some(n) = name {
@@ -636,29 +701,28 @@ fn claude_list(lx: &LoginCtx, name: Option<&str>, out: &mut dyn Write, err: &mut
             return ExitCode::Usage as i32;
         }
         let dir = lx.paths.claude_account_dir(n);
-        if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+        let Some(folder) = claude_folder(&dir) else {
             let _ = writeln!(out, "{p} {n} {} no account", dir.display());
             return 1;
-        }
-        let _ = writeln!(out, "{p} {n} {} {}", dir.display(), claude_state(&dir));
+        };
+        let _ = writeln!(out, "{p} {n} {} {}", folder.display(), claude_state(&folder));
         return 0;
     }
-    let mut names: Vec<String> = std::fs::read_dir(lx.kind_dir(CLAUDE_KIND))
+    let mut accounts: Vec<(String, PathBuf)> = std::fs::read_dir(lx.kind_dir(CLAUDE_KIND))
         .map(|rd| {
             rd.filter_map(Result::ok)
-                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
                 .filter_map(|e| e.file_name().into_string().ok())
                 .filter(|n| valid_account_name(n))
+                .filter_map(|n| claude_folder(&lx.paths.claude_account_dir(&n)).map(|f| (n, f)))
                 .collect()
         })
         .unwrap_or_default();
-    names.sort();
-    if names.is_empty() {
+    accounts.sort();
+    if accounts.is_empty() {
         let _ = writeln!(out, "{p} no accounts");
     }
-    for n in names {
-        let dir = lx.paths.claude_account_dir(&n);
-        let _ = writeln!(out, "{p} {n} {} {}", dir.display(), claude_state(&dir));
+    for (n, folder) in accounts {
+        let _ = writeln!(out, "{p} {n} {} {}", folder.display(), claude_state(&folder));
     }
     0
 }

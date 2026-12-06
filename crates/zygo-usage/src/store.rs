@@ -14,16 +14,33 @@ pub struct Store {
     pub(crate) busy_restart: bool,
 }
 
-const INSERT_REQUEST: &str = "INSERT INTO requests (ts, session, token_label, agent, agent_version, agent_id, agent_type, request_class, compaction, route, role_requested, role_served, model, provider, profile, passthrough, status, latency_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_usd, adjustments, redactions, repo, work_item) VALUES (:ts, :session, :token_label, :agent, :agent_version, :agent_id, :agent_type, :request_class, :compaction, :route, :role_requested, :role_served, :model, :provider, :profile, :passthrough, :status, :latency_ms, :input_tokens, :output_tokens, :cache_read_tokens, :cache_write_tokens, :estimated_usd, :adjustments, :redactions, :repo, :work_item)";
+const INSERT_REQUEST: &str = "INSERT INTO requests (ts, session, token_label, agent, agent_version, agent_id, agent_type, request_class, compaction, route, role_requested, role_served, model, provider, profile, passthrough, status, latency_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_usd, adjustments, redactions, repo, work_item, plugin_set) VALUES (:ts, :session, :token_label, :agent, :agent_version, :agent_id, :agent_type, :request_class, :compaction, :route, :role_requested, :role_served, :model, :provider, :profile, :passthrough, :status, :latency_ms, :input_tokens, :output_tokens, :cache_read_tokens, :cache_write_tokens, :estimated_usd, :adjustments, :redactions, :repo, :work_item, :plugin_set)";
+/// [`INSERT_REQUEST`] without `plugin_set`: for a `requests` table that no new full open has touched yet (PH§6.8).
+const INSERT_REQUEST_OLD: &str = "INSERT INTO requests (ts, session, token_label, agent, agent_version, agent_id, agent_type, request_class, compaction, route, role_requested, role_served, model, provider, profile, passthrough, status, latency_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_usd, adjustments, redactions, repo, work_item) VALUES (:ts, :session, :token_label, :agent, :agent_version, :agent_id, :agent_type, :request_class, :compaction, :route, :role_requested, :role_served, :model, :provider, :profile, :passthrough, :status, :latency_ms, :input_tokens, :output_tokens, :cache_read_tokens, :cache_write_tokens, :estimated_usd, :adjustments, :redactions, :repo, :work_item)";
 
 const INSERT_TRIM: &str = "INSERT INTO trims (ts, session, agent_id, tool, kind, stored_bytes, view_bytes, result_id, command, shaper) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
 const INSERT_TRIM_SEVEN: &str = "INSERT INTO trims (ts, session, agent_id, tool, kind, stored_bytes, view_bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+
+/// The request insert on `conn`: [`INSERT_REQUEST`], or [`INSERT_REQUEST_OLD`] when `requests` has no `plugin_set`
+/// column (a store opened without the column check; the row is kept without its set).
+fn prepare_insert_request(conn: &Connection) -> Result<rusqlite::CachedStatement<'_>> {
+    match conn.prepare_cached(INSERT_REQUEST) {
+        Ok(st) => Ok(st),
+        Err(e) if sqlite_message(&e).is_some_and(|m| m == "table requests has no column named plugin_set") => {
+            Ok(conn.prepare_cached(INSERT_REQUEST_OLD)?)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
 
 fn bind_request(stmt: &mut rusqlite::Statement<'_>, r: &RequestRow) -> Result<()> {
     if !r.estimated_usd.is_finite() {
         return Err(anyhow!("estimated_usd is not finite: {}", r.estimated_usd));
     }
-    stmt.execute(named_params! {
+    let (latency_ms, input_tokens, output_tokens) = (i64::try_from(r.latency_ms)?, i64::try_from(r.input_tokens)?, i64::try_from(r.output_tokens)?);
+    let (cache_read_tokens, cache_write_tokens) = (i64::try_from(r.cache_read_tokens)?, i64::try_from(r.cache_write_tokens)?);
+    let (adjustments, redactions) = (serde_json::to_string(&r.adjustments)?, serde_json::to_string(&r.redactions)?);
+    let mut params: Vec<(&str, &dyn rusqlite::ToSql)> = named_params! {
         ":ts": r.ts,
         ":session": r.session,
         ":token_label": r.token_label,
@@ -41,17 +58,22 @@ fn bind_request(stmt: &mut rusqlite::Statement<'_>, r: &RequestRow) -> Result<()
         ":profile": r.profile,
         ":passthrough": r.passthrough,
         ":status": r.status,
-        ":latency_ms": i64::try_from(r.latency_ms)?,
-        ":input_tokens": i64::try_from(r.input_tokens)?,
-        ":output_tokens": i64::try_from(r.output_tokens)?,
-        ":cache_read_tokens": i64::try_from(r.cache_read_tokens)?,
-        ":cache_write_tokens": i64::try_from(r.cache_write_tokens)?,
+        ":latency_ms": latency_ms,
+        ":input_tokens": input_tokens,
+        ":output_tokens": output_tokens,
+        ":cache_read_tokens": cache_read_tokens,
+        ":cache_write_tokens": cache_write_tokens,
         ":estimated_usd": r.estimated_usd,
-        ":adjustments": serde_json::to_string(&r.adjustments)?,
-        ":redactions": serde_json::to_string(&r.redactions)?,
+        ":adjustments": adjustments,
+        ":redactions": redactions,
         ":repo": r.repo,
         ":work_item": r.work_item,
-    })?;
+    }
+    .to_vec();
+    if stmt.parameter_index(":plugin_set")?.is_some() {
+        params.push((":plugin_set", &r.plugin_set));
+    }
+    stmt.execute(params.as_slice())?;
     Ok(())
 }
 
@@ -112,9 +134,12 @@ impl BusyWait {
     }
 }
 
-/// The `trims` columns the full open adds to an older table (O§6.5 item 3), in order.
-const TRIM_COLUMNS: [(&str, &str); 3] = [("result_id", "TEXT"), ("command", "TEXT"), ("shaper", "TEXT")];
-/// The database paths whose `trims` columns this process has checked (O§6.5 item 3: one time per process).
+/// The columns the full open adds to an older table, by table, in order: `trims` (O§6.5 item 3), `requests` (PH§6.8).
+const ADDED_COLUMNS: [(&str, &str, &str); 4] =
+    [("trims", "result_id", "TEXT"), ("trims", "command", "TEXT"), ("trims", "shaper", "TEXT"), ("requests", "plugin_set", "TEXT")];
+/// The tables of [`ADDED_COLUMNS`], in order.
+const ADDED_COLUMN_TABLES: [&str; 2] = ["trims", "requests"];
+/// The database paths whose added columns this process has checked (O§6.5 item 3: one time per process).
 static TRIM_COLUMNS_CHECKED: std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
@@ -126,19 +151,37 @@ fn sqlite_message(e: &rusqlite::Error) -> Option<&str> {
     }
 }
 
-/// The `TRIM_COLUMNS` entries that `PRAGMA table_xinfo(trims)` lacks (`table_info` hides generated columns), plus each name in `report_missing` (the O§16
-/// item 15 seam), in order.
-fn missing_trim_columns(conn: &Connection, report_missing: &[&str]) -> rusqlite::Result<Vec<(&'static str, &'static str)>> {
-    let have: Vec<String> = conn.prepare("PRAGMA table_xinfo(trims)")?.query_map([], |r| r.get(1))?.collect::<rusqlite::Result<_>>()?;
-    Ok(TRIM_COLUMNS.into_iter().filter(|(name, _)| !have.iter().any(|h| h == name) || report_missing.contains(name)).collect())
+/// True when `PRAGMA table_xinfo(table)` lists `column` (`table_info` hides generated columns).
+pub(crate) fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let have: Vec<String> = conn.prepare(&format!("PRAGMA table_xinfo({table})"))?.query_map([], |r| r.get(1))?.collect::<rusqlite::Result<_>>()?;
+    Ok(have.iter().any(|h| h == column))
 }
 
-/// Adds each column of `missing_trim_columns`. "duplicate column name" means another process added it first: success.
-fn add_trim_columns(conn: &Connection, report_missing: &[&str]) -> rusqlite::Result<()> {
-    for (name, ty) in missing_trim_columns(conn, report_missing)? {
-        match conn.execute_batch(&format!("ALTER TABLE trims ADD COLUMN {name} {ty}")) {
-            Err(e) if !sqlite_message(&e).is_some_and(|m| m.starts_with("duplicate column name")) => return Err(e),
-            _ => {}
+/// The [`ADDED_COLUMNS`] entries of `table` that `PRAGMA table_xinfo(table)` lacks, plus each name in `report_missing`
+/// (the O§16 item 15 seam), in order.
+fn missing_columns(conn: &Connection, table: &str, report_missing: &[&str]) -> rusqlite::Result<Vec<(&'static str, &'static str)>> {
+    let have: Vec<String> = conn.prepare(&format!("PRAGMA table_xinfo({table})"))?.query_map([], |r| r.get(1))?.collect::<rusqlite::Result<_>>()?;
+    Ok(ADDED_COLUMNS
+        .into_iter()
+        .filter(|(t, name, _)| *t == table && (!have.iter().any(|h| h == name) || report_missing.contains(name)))
+        .map(|(_, name, ty)| (name, ty))
+        .collect())
+}
+
+#[cfg(test)]
+fn missing_trim_columns(conn: &Connection, report_missing: &[&str]) -> rusqlite::Result<Vec<(&'static str, &'static str)>> {
+    missing_columns(conn, "trims", report_missing)
+}
+
+/// Adds each column of `missing_columns`, table by table. "duplicate column name" means another process added it
+/// first: success.
+fn add_columns(conn: &Connection, report_missing: &[&str]) -> rusqlite::Result<()> {
+    for table in ADDED_COLUMN_TABLES {
+        for (name, ty) in missing_columns(conn, table, report_missing)? {
+            match conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {ty}")) {
+                Err(e) if !sqlite_message(&e).is_some_and(|m| m.starts_with("duplicate column name")) => return Err(e),
+                _ => {}
+            }
         }
     }
     Ok(())
@@ -151,8 +194,8 @@ fn is_busy(e: &rusqlite::Error) -> bool {
 }
 
 impl Store {
-    /// The full open: creates the file and the schema, and adds each missing `trims` column one time per process for
-    /// this path (O§6.5 item 3). The trim hook and the MCP server's read-back write do not use it; they use
+    /// The full open: creates the file and the schema, and adds each missing `trims` and `requests` column one time per
+    /// process for this path (O§6.5 item 3, PH§6.8). The trim hook and the MCP server's read-back write do not use it; they use
     /// [`Store::open_bounded_total`] and [`Store::open_bounded`] (O§7.11).
     pub fn open(path: &Path) -> Result<Store> {
         let checked = TRIM_COLUMNS_CHECKED.lock().unwrap_or_else(|e| e.into_inner()).contains(path);
@@ -184,7 +227,7 @@ impl Store {
                 }
                 conn.execute_batch(SCHEMA)?;
                 if let Some(report_missing) = column_check {
-                    add_trim_columns(&conn, report_missing)?;
+                    add_columns(&conn, report_missing)?;
                 }
                 if version < SCHEMA_VERSION {
                     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -267,7 +310,7 @@ impl Store {
     }
 
     pub fn insert_request(&self, r: &RequestRow) -> Result<()> {
-        bind_request(&mut *self.conn.prepare_cached(INSERT_REQUEST)?, r)
+        bind_request(&mut *prepare_insert_request(&self.conn)?, r)
     }
 
     /// One `upstream_errors` row (§14, FIX-10).
@@ -278,7 +321,7 @@ impl Store {
     /// The request row and its `upstream_errors` row in one `BEGIN IMMEDIATE` transaction: both or neither (FIX-10 M3).
     pub fn insert_request_and_error(&self, r: &RequestRow, e: &UpstreamErrorRow) -> Result<()> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        bind_request(&mut *tx.prepare_cached(INSERT_REQUEST)?, r)?;
+        bind_request(&mut *prepare_insert_request(&tx)?, r)?;
         insert_error(&tx, e)?;
         tx.commit()?;
         Ok(())
@@ -317,7 +360,7 @@ impl Store {
             return Ok(0);
         }
         {
-            let mut stmt = tx.prepare_cached(INSERT_REQUEST)?;
+            let mut stmt = prepare_insert_request(&tx)?;
             for r in rows {
                 bind_request(&mut stmt, r)?;
             }
@@ -347,7 +390,7 @@ impl Store {
         tx.execute("DELETE FROM requests WHERE session = ?1", [session])?;
         tx.execute("DELETE FROM upstream_errors WHERE session = ?1", [session])?;
         {
-            let mut stmt = tx.prepare_cached(INSERT_REQUEST)?;
+            let mut stmt = prepare_insert_request(&tx)?;
             for r in rows {
                 bind_request(&mut stmt, r)?;
             }
@@ -434,6 +477,69 @@ impl Store {
         tx.execute("DELETE FROM work_units WHERE began_at < ?1", [cutoff])?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Writes the rows of a plugin set (PH§6.8) and returns its [`plugin_set_id`]. Idempotent: a set already stored adds
+    /// no row. A set that names one plugin twice is an error and writes nothing.
+    pub fn insert_plugin_set(&self, rows: &[PluginSetRow]) -> Result<String> {
+        let mut names: Vec<&str> = rows.iter().map(|r| r.plugin.as_str()).collect();
+        names.sort_unstable();
+        if let Some(w) = names.windows(2).find(|w| w[0] == w[1]) {
+            return Err(anyhow!("plugin set names plugin {:?} twice", w[0]));
+        }
+        let id = plugin_set_id(rows);
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        {
+            let mut st =
+                tx.prepare_cached("INSERT OR IGNORE INTO plugin_sets (set_id, plugin, version, digest, interface) VALUES (?1, ?2, ?3, ?4, ?5)")?;
+            for r in rows {
+                st.execute(rusqlite::params![id, r.plugin, r.version, r.digest, r.interface])?;
+            }
+        }
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// The rows of the plugin set `set_id`, by plugin name; no row for an unknown id.
+    pub fn plugin_set(&self, set_id: &str) -> Result<Vec<PluginSetRow>> {
+        let mut q = self.conn.prepare_cached("SELECT plugin, version, digest, interface FROM plugin_sets WHERE set_id = ?1 ORDER BY plugin")?;
+        let rows = q.query_map([set_id], |r| Ok(PluginSetRow { plugin: r.get(0)?, version: r.get(1)?, digest: r.get(2)?, interface: r.get(3)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The session record of the plugin set (PH§6.8, D27): one row for each session; a second write replaces the first.
+    pub fn insert_plugin_session(&self, session: &str, set_id: &str, ts: i64) -> Result<()> {
+        self.conn
+            .prepare_cached(
+                "INSERT INTO plugin_sessions (session, plugin_set, ts) VALUES (?1, ?2, ?3) ON CONFLICT(session) DO UPDATE SET plugin_set = excluded.plugin_set, ts = excluded.ts",
+            )?
+            .execute(rusqlite::params![session, set_id, ts])?;
+        Ok(())
+    }
+
+    /// The plugin set id recorded for `session`, if any.
+    pub fn plugin_session(&self, session: &str) -> Result<Option<String>> {
+        use rusqlite::OptionalExtension;
+        Ok(self.conn.prepare_cached("SELECT plugin_set FROM plugin_sessions WHERE session = ?1")?.query_row([session], |r| r.get(0)).optional()?)
+    }
+
+    /// Adds one fault of `plugin` at extension point `point` with `kind` (trap, deadline, memory) in `session` (PH§6.5,
+    /// PH§6.8) and returns the count after the add.
+    pub fn add_plugin_fault(&self, session: &str, plugin: &str, point: &str, kind: &str) -> Result<u32> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "INSERT INTO plugin_faults (session, plugin, point, kind, count) VALUES (?1, ?2, ?3, ?4, 1) ON CONFLICT(session, plugin, point, kind) DO UPDATE SET count = count + 1 RETURNING count",
+            )?
+            .query_row(rusqlite::params![session, plugin, point, kind], |r| r.get(0))?)
+    }
+
+    /// The faults of `plugin` in `session`, over every point and kind (PH§6.5): the count that turns it off.
+    pub fn plugin_fault_count(&self, session: &str, plugin: &str) -> Result<u32> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT COALESCE(SUM(count), 0) FROM plugin_faults WHERE session = ?1 AND plugin = ?2")?
+            .query_row(rusqlite::params![session, plugin], |r| r.get(0))?)
     }
 
     /// Records the verdict on every row of the unit and round (all agents).

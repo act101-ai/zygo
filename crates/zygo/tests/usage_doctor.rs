@@ -506,7 +506,7 @@ fn usage_args_parse_table() {
     assert_eq!(s(&["--sync"]), Args { sync: true, ..Default::default() });
     assert_eq!(
         s(&["--session", "S1", "--since", "2026-11-18"]),
-        Args { session: Some("S1".into()), since: Some("2026-11-18".into()), sync: false, modules: false }
+        Args { session: Some("S1".into()), since: Some("2026-11-18".into()), sync: false, modules: false, plugins: false }
     );
 }
 
@@ -514,7 +514,7 @@ fn usage_args_parse_table() {
 fn usage_args_errors_are_usage_errors() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    let usage_text = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules]";
+    let usage_text = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins]";
     for a in [&["--session"][..], &["--since"], &["--bogus"], &["S1"], &["--session", "a", "--session", "b"], &["--since", "a", "--since", "b"]] {
         let e = run(&p, a, None).unwrap_err();
         assert_eq!(e.downcast_ref::<UsageError>().unwrap_or_else(|| panic!("{a:?}: {e}")).0, usage_text, "{a:?}");
@@ -1672,6 +1672,66 @@ fn preview_doctor_with_line2_false_prints_line_1_only() {
     let want = want_preview(&Settings { line2: Some(false), ..Settings::default() }, &RICH, true);
     assert_eq!(want.len(), 1, "{want:?}");
     assert_eq!(previews(&l), want, "{l:?}");
+}
+
+/// PH-18: a segment plugin whose segment gives its own name as text (a bump allocator; return area at 1024).
+const SEGMENT_WAT: &str = r#"(module
+  (memory (export "memory") 1)
+  (global $heap (mut i32) (i32.const 16384))
+  (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+    (local $p i32)
+    global.get $heap
+    local.get 2
+    i32.add
+    i32.const 1
+    i32.sub
+    i32.const 0
+    local.get 2
+    i32.sub
+    i32.and
+    local.set $p
+    local.get $p
+    local.get 3
+    i32.add
+    global.set $heap
+    local.get $p)
+  (func (export "zygo:host/segment@1.0.0#render") (param i32 i32 i32 i32 i32) (result i32)
+    (i32.store8 (i32.const 1024) (i32.const 1))
+    (i32.store (i32.const 1028) (local.get 0))
+    (i32.store (i32.const 1032) (local.get 1))
+    (i32.store (i32.const 1036) (i32.const 1))
+    (i32.const 1024)))"#;
+
+#[test] // PH-18, PH§6.3 row "HUD segment": the preview of a session renders the segments of the session's plugins
+fn preview_doctor_in_a_session_renders_the_segments_of_its_plugins() {
+    use zygo_core::plugin_set::{ActivePlugin, ActiveSet};
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let sd = SessionDir::new(d.path().join("session"));
+    sd.create().unwrap();
+    let store = d.path().join("store/pv");
+    std::fs::create_dir_all(store.join("zygo")).unwrap();
+    std::fs::write(
+        store.join("zygo/plugin.toml"),
+        "name = \"pv\"\nversion = \"1.0.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\n\n[contributes]\nsegments = [\"pvseg\"]\n",
+    )
+    .unwrap();
+    std::fs::write(store.join("zygo/plugin.wasm"), zygo_plugin_host::testing::component(SEGMENT_WAT)).unwrap();
+    let plugin = ActivePlugin {
+        name: "pv".into(),
+        marketplace: "mk".into(),
+        version: "1.0.0".into(),
+        digest: "digest-pv-ph18".into(),
+        interface: 1,
+        toggle: None,
+        store_dir: store,
+        config: String::new(),
+    };
+    ActiveSet { set_id: "s".into(), plugins: vec![plugin], toggles: vec![] }.save(&sd).unwrap();
+    let vars = [("TERM", "xterm-256color"), ("COLUMNS", "400"), ("ZYGO_SESSION_DIR", sd.root.to_str().unwrap())];
+    let l = preview_report(&p, "", &vars, false);
+    let pv = previews(&l);
+    assert!(pv.first().is_some_and(|one| one.contains("pvseg")), "the preview has no segment of the session's plugin: {l:?}");
 }
 
 #[test] // SL§6.5, H-C6: a fault key of user config with a control character is escaped in the doctor fault line

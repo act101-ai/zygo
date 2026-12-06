@@ -132,7 +132,8 @@ fn seg(s: &str) -> String {
     }
 }
 
-/// §15.2: `((default_on ∪ user enable) − user disable)`, then the profile map, then `∪ required`.
+/// §15.2: `((default_on ∪ user enable) − user disable)`, then the profile map, then `∪ required`. A profile with
+/// `plugins_exact = true` replaces the first part with nothing (PH§6.9, D22).
 pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
     let mut s = Selection::default();
     for m in &cfg.config.marketplaces {
@@ -161,6 +162,11 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
     s.disabled = ids(&cfg.config.plugins.disable);
     s.selected = s.default_on.union(&enable).filter(|i| !s.disabled.contains(i)).cloned().collect();
     if let Some(p) = p {
+        // PH§6.9, D22: `plugins_exact` makes the profile's map the whole selection; `required` still joins it below.
+        if p.plugins_exact {
+            s.disabled.extend(s.selected.iter().filter(|i| !p.plugins.contains_key(&i.to_string())).cloned());
+            s.selected.clear();
+        }
         for (k, on) in &p.plugins {
             let Ok(id) = k.parse::<PluginId>() else { continue };
             if *on {

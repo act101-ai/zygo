@@ -32,6 +32,12 @@ fn hook_output_bytes_equal_the_base_renders() {
             bytes(id, &HookReply::ToolOutput { output: &u, context: Some("M") }),
             r#"{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":{"stdout":"v","stderr":""},"additionalContext":"M"}}"#
         );
+        // D70: the rewrite of a tool input.
+        let i = json!({"command": "x", "run_in_background": true});
+        assert_eq!(
+            bytes(id, &HookReply::Rewrite { input: &i }),
+            r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"command":"x","run_in_background":true}}}"#
+        );
         // The bytes of `mail::stop_block(3)` at 523402a0 (`mail.rs:119-121`), an independent literal (review round 2 F2).
         assert_eq!(
             bytes(id, &HookReply::Block { reason: &delivery_line(3), suppress_prompt: false }),

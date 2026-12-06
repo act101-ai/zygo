@@ -1,9 +1,16 @@
 //! OS-42: runner dispatch under wrappers and unseen live output (O§7.6, O-C9).
 
+mod common {
+    pub mod shaping_plugin;
+}
+
+use common::shaping_plugin::{
+    self as plugin,
+    runner::{libtest, view},
+};
 use zygo_results::shape::command::parse;
 use zygo_results::shape::command::Runner::{Gotest, Libtest, Pytest};
-use zygo_results::shape::runner::{libtest, view};
-use zygo_results::shape::{self, ShapeInput, Shaped, Shaper, Step};
+use zygo_results::shape::{ShapeInput, Shaped, Shaper, Step};
 use zygo_results::Kind;
 
 const WRAPPERS: [&str; 5] = ["make test", "just test", "npm test", "pnpm test", "yarn test"];
@@ -91,7 +98,7 @@ const B: &str = concat!(
 );
 
 fn run(t: &str, cmd: &str) -> Shaped {
-    shape::run(t, &ShapeInput { parsed: Some(parse(cmd)), kind: Kind::Text, threshold: 16384 })
+    plugin::run(t, &ShapeInput { parsed: Some(parse(cmd)), kind: Kind::Text, threshold: 16384 })
 }
 
 fn unchanged(t: &str) -> Shaped {

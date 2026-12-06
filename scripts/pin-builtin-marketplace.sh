@@ -4,6 +4,10 @@
 #   --check  offline, no git: marketplace.toml, PIN.toml, the fixture tree and the approved data agree.
 # The fixture tree has one writer, write_fixture (crates/zygo-plugins/src/builtin.rs), run through
 # the pin_digests example.
+# First-party plugins (plugin host design PH§6.10 step 3, D23): run after the act101 tag that the release's
+# `plugins` job opened the change for exists; until then the clone fails and nothing is pinned. A default_on plugin
+# with a zygo/ part is pinned with a digest over zygo/plugin.toml and zygo/plugin.wasm; the fixture tree keeps no
+# .wasm file, only its record <wasm>.pin, and --check reads the digest from that record (D29).
 set -eu
 LC_ALL=C
 

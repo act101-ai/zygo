@@ -271,7 +271,8 @@ pub(super) fn hook_input(v: Value) -> Value {
     v
 }
 
-/// Claude Code's hook output of `r`: `hookSpecificOutput` for context, a refusal and a tool output, `decision` for a block.
+/// Claude Code's hook output of `r`: `hookSpecificOutput` for context, a refusal, a tool output and a tool input
+/// (`updatedInput`, which Claude Code applies with or without a `permissionDecision`), `decision` for a block.
 pub(super) fn hook_output(r: &HookReply<'_>) -> Value {
     match *r {
         HookReply::Context { event, text } => {
@@ -296,5 +297,6 @@ pub(super) fn hook_output(r: &HookReply<'_>) -> Value {
             "updatedToolOutput": output,
             "additionalContext": m,
         }}),
+        HookReply::Rewrite { input } => json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": input}}),
     }
 }

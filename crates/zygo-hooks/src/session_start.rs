@@ -8,14 +8,13 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use zygo_core::client::SessionText;
 use zygo_core::hook::{error_line, HookInput, HookOutput, HookReply};
-use zygo_core::module::{Module, Toggle};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 
-use crate::session_text::{build, mechanics};
+use crate::session_text::{build_with, mechanics_with, session_plugin_sentences};
 use crate::workspace;
 
 pub fn run(input: &HookInput) -> anyhow::Result<HookOutput> {
@@ -81,14 +80,18 @@ fn subagent_text(dir: &SessionDir) -> anyhow::Result<HookOutput> {
     Ok(HookOutput::Text(mechanics_with_overrides(dir, &SessionView::load(dir)?)))
 }
 
-/// The session text of `v` with the overrides of the session folder applied.
+/// The session text of `v` with the overrides of the session folder applied and the sentences of the session's
+/// plugins (plugin host design PH§6.3).
 fn text_of(dir: &SessionDir, v: &SessionView) -> String {
-    build(&with_overrides(dir, v))
+    let v = with_overrides(dir, v);
+    build_with(&v, &session_plugin_sentences(dir, &Paths::from_env(), &v))
 }
 
-/// `mechanics(v)` with the session overrides of the module toggles applied (T-C5).
+/// `mechanics(v)` with the session overrides of the module toggles applied (T-C5) and the sentences of the
+/// session's plugins (plugin host design PH§6.3).
 pub fn mechanics_with_overrides(dir: &SessionDir, v: &SessionView) -> String {
-    mechanics(&with_overrides(dir, v))
+    let v = with_overrides(dir, v);
+    mechanics_with(&v, &session_plugin_sentences(dir, &Paths::from_env(), &v))
 }
 
 /// A copy of `v` with the overrides of the session folder applied: for each module toggle key with `session: true`
@@ -97,8 +100,7 @@ pub fn mechanics_with_overrides(dir: &SessionDir, v: &SessionView) -> String {
 fn with_overrides(dir: &SessionDir, v: &SessionView) -> SessionView {
     let mut v = v.clone();
     let ov = Overrides::load(dir);
-    for m in Module::ALL {
-        let Toggle::Key(k) = m.spec().toggle else { continue };
+    for k in zygo_core::module::toggle_keys() {
         if !k.session {
             continue;
         }

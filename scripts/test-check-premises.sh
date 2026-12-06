@@ -508,6 +508,80 @@ add_row "$D" "$(row PC99 tmux 3.2 passed fixtures/codex/pc1.txt)"
 run "$D"
 expect_fail "PC99: result 'passed' is not verified or failed"
 
+# Node PH-19 (plugin host design PH§8, D26): the rows PH1, PH2 and PH5 and their records.
+CASE="PH: the ok line names PH1, PH2 and PH5"
+D=$(mk ph-ids)
+run "$D"
+expect_ok
+for id in PH1 PH2 PH5; do
+    case "$OUT" in *" $id "* | *" $id)"*) ;; *) fail "ok line lacks ' $id'" ;; esac
+done
+
+# Node PH-25 (plugin host design PH§8 PP3, PP4; D26): the rows PH3 and PH4 and their records.
+CASE="PH: the ok line names PH3 and PH4"
+D=$(mk ph-ids-34)
+run "$D"
+expect_ok
+for id in PH3 PH4; do
+    case "$OUT" in *" $id "* | *" $id)"*) ;; *) fail "ok line lacks ' $id'" ;; esac
+done
+
+for id in PH3 PH4; do
+    CASE="PH: a removed $id row"
+    D=$(mk "ph-removed-$id")
+    edit "$D/docs/premises.md" "/^| $id |/d"
+    run "$D"
+    expect_fail "$id: expected exactly one row, found 0"
+
+    lid=$(printf '%s' "$id" | tr 'A-Z' 'a-z')
+    CASE="PH: a removed $id record"
+    D=$(mk "ph-norec-$id")
+    rm -f "$D/fixtures/plugin-host/$lid/result.json"
+    run "$D"
+    expect_fail "$id: evidence path fixtures/plugin-host/$lid/result.json is missing, not a regular file, or trivial"
+done
+
+CASE="PH: a removed PH5 row"
+D=$(mk ph-removed)
+edit "$D/docs/premises.md" '/^| PH5 |/d'
+run "$D"
+expect_fail "PH5: expected exactly one row, found 0"
+
+CASE="PH: the result open on a row that is not PH"
+D=$(mk ph-open-other)
+evidence "$D"
+add_row "$D" "$(row PC99 tmux 3.2 open fixtures/codex/pc1.txt)"
+run "$D"
+expect_fail "PC99: result 'open' is only for a PH row"
+
+CASE="PH: the result facts recorded on a row that is neither PA nor PH"
+D=$(mk ph-facts-other)
+evidence "$D"
+add_row "$D" "$(row PC99 tmux 3.2 'facts recorded' fixtures/codex/pc1.txt)"
+run "$D"
+expect_fail "PC99: result 'facts recorded' is only for a PA or PH row"
+
+CASE="PH: a record whose result does not agree with the row"
+D=$(mk ph-disagree)
+edit "$D/fixtures/plugin-host/ph5/result.json" 's/^\(  "result": "\)[^"]*"/\1bogus"/'
+grep -q '"result": "bogus"' "$D/fixtures/plugin-host/ph5/result.json" || fail "planted change did not apply"
+run "$D"
+expect_fail_prefix "PH5: fixtures/plugin-host/ph5/result.json gives result 'bogus', not '"
+
+CASE="PH: a record with no result"
+D=$(mk ph-noresult)
+edit "$D/fixtures/plugin-host/ph1/result.json" '/^  "result": /d'
+run "$D"
+expect_fail_prefix "PH1: fixtures/plugin-host/ph1/result.json gives result '', not '"
+
+CASE="PH: a PH row whose evidence names no record"
+D=$(mk ph-norecord)
+echo 'ph2 other evidence' > "$D/fixtures/plugin-host/ph2/other.txt"
+edit "$D/docs/premises.md" '/^| PH2 |/s#fixtures/plugin-host/ph2/result\.json#fixtures/plugin-host/ph2/other.txt#g'
+grep -q 'ph2/other.txt' "$D/docs/premises.md" || fail "planted change did not apply"
+run "$D"
+expect_fail "PH2: the evidence does not name fixtures/plugin-host/ph2/result.json"
+
 # hdr_twice <dir> <first> <second>: inserts both header lines after the `tmux: ` line, in that order.
 # PC-13: it first drops the copy's real `Codex: ` header lines before the first `## ` (since PC-12).
 hdr_twice() {

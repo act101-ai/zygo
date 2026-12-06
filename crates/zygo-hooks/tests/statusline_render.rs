@@ -106,6 +106,9 @@ fn data(v: &Value) -> HudData {
         // The fixture renders run inside an execute run, so line 2 shows when it has content (SL§6.8, L§6.12).
         in_run: true,
         test_line2: None,
+        plugins: Vec::new(),
+        plugin_lines: Vec::new(),
+        plugins_missing: false,
     }
 }
 

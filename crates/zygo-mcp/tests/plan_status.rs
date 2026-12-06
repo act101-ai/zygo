@@ -10,20 +10,43 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
 use zygo_mcp::server::serve;
 use zygo_mcp::tools::plan::{defs, session_secret, PlanStatus};
+use zygo_mcp::tools::plan::{NowFn, SecretFn};
 use zygo_mcp::Tool;
 use zygo_work::plan_report::{Secret, FILE, SECRET_FOUND, SECRET_NOT_RUN};
 
 use session_kinds::{golden_names, KINDS};
 
+/// PH-24: the tool is of the plugin `zygo-work` of the default set: the session's `plugins.json` names the default set
+/// installed in the test home `root` (`zygo_plugins::testing`), as a launch writes it, with `work_units` on.
 fn session(root: &Path) -> SessionDir {
     let sd = SessionDir::new(root.join("s"));
     sd.create().unwrap();
+    let home = home(root);
+    zygo_plugins::testing::install_default_set(&home).unwrap();
+    zygo_plugins::testing::default_set_active(&home, &["work_units"]).unwrap().save(&sd).unwrap();
     sd
+}
+
+/// The test home `root` of the session `sd` (the parent of its folder).
+fn home_of(sd: &SessionDir) -> Paths {
+    home(sd.root.parent().unwrap())
+}
+
+/// The tool of the plugin over the test home of `sd`, with the secret pass `secret` and the clock `now`.
+fn plan_status(sd: &SessionDir, secret: Box<SecretFn>, now: Box<NowFn>) -> PlanStatus {
+    PlanStatus::open(sd, &home_of(sd), secret, now).expect("the plugin zygo-work gives plan_status")
 }
 
 /// The paths of a test under `root`, with `config` as the user config file.
 fn paths(root: &Path, config: &str) -> Paths {
-    let p = Paths {
+    let p = home(root);
+    std::fs::write(&p.config_file, config).unwrap();
+    p
+}
+
+/// The paths of a test home under `root`.
+fn home(root: &Path) -> Paths {
+    Paths {
         config_file: root.join("config.toml"),
         cache_dir: root.join("cache"),
         data_dir: root.join("data"),
@@ -32,14 +55,12 @@ fn paths(root: &Path, config: &str) -> Paths {
         plugin_store: root.join("data/plugins"),
         approvals_file: root.join("data/approvals.toml"),
         usage_db: root.join("data/usage.db"),
-    };
-    std::fs::write(&p.config_file, config).unwrap();
-    p
+    }
 }
 
 /// A tool whose secret check always gives `secret` and whose clock gives `now`.
 fn tool(sd: &SessionDir, secret: Secret, now: u64) -> PlanStatus {
-    PlanStatus::new(sd.clone(), Box::new(move |_| secret), Box::new(move || now))
+    plan_status(sd, Box::new(move |_| secret), Box::new(move || now))
 }
 
 /// One `tools/call` of `plan_status` through the dispatch; the JSON-RPC reply.
@@ -118,11 +139,11 @@ fn planstatus_secret_of_the_builtin_patterns_is_refused() {
     let sd = session(d.path());
     let p = paths(d.path(), "");
     assert_eq!(session_secret(&p, &sd)(&format!("key {}", aws())), Secret::Finding);
-    let t = PlanStatus::new(sd.clone(), session_secret(&p, &sd), Box::new(|| 7));
+    let t = plan_status(&sd, session_secret(&p, &sd), Box::new(|| 7));
     let (text, is_error) = reply(&call(t, json!({"text": format!("key {}", aws())})));
     assert_eq!((text.as_str(), is_error), (SECRET_FOUND, true));
     assert_eq!(report(&sd), None);
-    let t = PlanStatus::new(sd.clone(), session_secret(&p, &sd), Box::new(|| 7));
+    let t = plan_status(&sd, session_secret(&p, &sd), Box::new(|| 7));
     assert_eq!(reply(&call(t, json!({"text": "a clean status"}))), ("noted".to_string(), false));
 }
 
@@ -132,7 +153,7 @@ fn planstatus_secret_check_that_cannot_run_is_refused() {
     let sd = session(d.path());
     let p = paths(d.path(), "[features\n");
     assert_eq!(session_secret(&p, &sd)("x"), Secret::CouldNotRun);
-    let t = PlanStatus::new(sd.clone(), session_secret(&p, &sd), Box::new(|| 7));
+    let t = plan_status(&sd, session_secret(&p, &sd), Box::new(|| 7));
     let (text, is_error) = reply(&call(t, json!({"text": "x"})));
     assert_eq!((text.as_str(), is_error), (SECRET_NOT_RUN, true));
     assert_eq!(report(&sd), None);

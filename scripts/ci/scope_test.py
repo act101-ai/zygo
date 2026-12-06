@@ -1148,8 +1148,8 @@ class OutsideReads(unittest.TestCase):
         # The guard is not empty: without the tables it gives the known reads, and without the judged list each
         # judged literal.
         bare = literal_faults(texts, self.members, self.tracked, (), ())
-        for start in ("crates/zygo-launch/Cargo.toml:43:", "crates/zygo-launch/Cargo.toml:50:",
-                      "crates/zygo/src/cmd/compact.rs:125:", "crates/zygo/src/cmd/up.rs:179:",
+        for start in ("crates/zygo-launch/Cargo.toml:45:", "crates/zygo-launch/Cargo.toml:52:",
+                      "crates/zygo/src/cmd/compact.rs:125:", "crates/zygo/src/cmd/up.rs:139:",
                       "crates/zygo-launch/tests/stub_member.rs:2:", "crates/zygo-launch/tests/serve_client.rs:32:"):
             self.assertTrue(any(m.startswith(start) for m in bare), start)
         open_list = literal_faults(texts, self.members, self.tracked, scope.OUTSIDE_READS, scope.ALONE_READS, judged={})
@@ -1294,10 +1294,10 @@ class OutsideReads(unittest.TestCase):
         self.assertEqual(self.changed("docs/specs/2026-11-18-zygo-design.md"), {"zygo-config", "zygo-scan", "premises"})
         self.assertEqual(self.changed("docs/passthrough.md"), {"zygo-proxy", "zygo-scan"})
         self.assertEqual(self.changed("README.md"), {"zygo-proxy", "zygo-scan"})
-        # src/shape/runner.rs of zygo-results reads fixtures/shaping: a propagating read. The tests of zygo-hooks read
-        # it: a propagating read.
+        # The tests of zygo-results and zygo-hooks read fixtures/shaping: alone reads. The tests of the plugin
+        # zygo-shaping read it too (PLUGIN_READS, PH-20).
         self.assertEqual(self.changed("fixtures/shaping/gotest/panic/stdout"),
-                         self.dependents("zygo-results") | {"zygo-scan", "premises"})
+                         {"zygo-results", "zygo-hooks", "plugin-zygo-shaping", "zygo-scan", "premises"})
         # src/prompt.rs of zygo-hooks reads fixtures/claude-code: propagating for zygo-hooks. The tests of zygo-redact
         # and zygo-workspace read it: alone. zygo-mcp needs these two and not zygo-hooks.
         got = self.changed("fixtures/claude-code/help.txt")
@@ -1310,7 +1310,7 @@ class OutsideReads(unittest.TestCase):
         self.assertEqual(self.changed(".gitignore"), {"zygo-scan"})
         self.assertEqual(self.changed("scripts/install.sh"), {"zygo-scan", "install"})
         # The mechanism input (ci.yml) changes each unit.
-        every = set(self.members) | {"install", "premises"}
+        every = set(self.members) | {"install", "premises"} | {scope.PLUGIN_PREFIX + p for p in scope.plugins_of(repo_root())}
         self.assertEqual(self.changed(".github/workflows/ci.yml"), every)
         # A file of the CI scripts is no input of a unit (C-G3): it changes the scan alone, which reads each file.
         self.assertEqual(self.changed("scripts/ci/scope.py"), {"zygo-scan"})
@@ -1346,9 +1346,10 @@ class OutsideReads(unittest.TestCase):
 
     def test_fixture_folder_that_no_crate_reads_changes_the_scan_and_premises_only(self):
         # A new top-level folder, a capture folder whose name starts with the name of a read folder, and the folder
-        # that the sources name in comments only. `premises` takes the whole of fixtures/.
+        # that the sources name in comments only, and the plugin host premise records (fixtures/plugin-host: only
+        # scripts/premises and check-premises.sh read them). `premises` takes the whole of fixtures/.
         for f in ["fixtures/zzz-new/x", "fixtures/claude-code-next/a/b.json",
-                  "fixtures/new-file.txt", "fixtures/mail-sync/sp1.txt"]:
+                  "fixtures/new-file.txt", "fixtures/mail-sync/sp1.txt", "fixtures/plugin-host/ph1/result.json"]:
             self.assertEqual(self.changed(f), {"zygo-scan", "premises"}, f)
         # fixtures/tmux is an alone input of zygo-launch (a literal of its tests/premise.rs names it).
         self.assertEqual(self.changed("fixtures/tmux/pw15.txt"), {"zygo-launch", "zygo-scan", "premises"})
@@ -1358,8 +1359,10 @@ class OutsideReads(unittest.TestCase):
     def test_fixture_folder_changes_the_crates_that_read_it(self):
         # (a tracked file, the crates that read its folder, crates that do not and that nothing there changes)
         cases = [
+            # zygo-proxy reads no file there, but it reaches zygo-work (a propagating reader) through zygo-plugin-host,
+            # zygo-results and its dev-dependency zygo-mcp, so the folder changes its hash too.
             ("fixtures/act-lite/languages.json", {"zygo", "zygo-launch", "zygo-plugins", "zygo-work"},
-             {"zygo-core", "zygo-config", "zygo-proxy", "zygo-redact", "zygo-usage"}),
+             {"zygo-core", "zygo-config", "zygo-redact", "zygo-usage"}),
             ("fixtures/act101-marketplace/PIN.toml", {"zygo-plugins"},
              {"zygo-core", "zygo-config", "zygo-proxy", "zygo-redact", "zygo-usage", "zygo-work", "zygo-workspace"}),
             ("fixtures/claude-code/help.txt",
@@ -1373,7 +1376,7 @@ class OutsideReads(unittest.TestCase):
             # Only the tests of zygo-proxy read fixtures/claude-code/sse and fixtures/codex: the crates that need
             # zygo-proxy (zygo-mcp through zygo-workspace, for example) do not get them from it.
             ("fixtures/claude-code/sse/README.md", {"zygo-proxy"},
-             {"zygo-config", "zygo-mcp", "zygo-mail-sync", "zygo-results", "zygo-work"}),
+             {"zygo-config", "zygo-mcp", "zygo-results", "zygo-work"}),
             ("fixtures/codex/help.txt", {"zygo-proxy"},
              {"zygo-core", "zygo-config", "zygo-plugins", "zygo-redact", "zygo-usage", "zygo-work", "zygo-hooks",
               "zygo-workspace", "zygo-launch", "zygo"}),
@@ -1396,7 +1399,7 @@ class OutsideReads(unittest.TestCase):
             self.assertEqual(not_changed & got, set(), f)
         # Each tracked top-level folder of fixtures/ has a case here or in the test of the unread folders.
         tracked = {t.split("/")[1] for t in self.tracked if t.startswith("fixtures/") and t.count("/") > 1}
-        self.assertEqual(tracked - folders, {"tmux", "mail-sync"})
+        self.assertEqual(tracked - folders, {"tmux", "mail-sync", "plugin-host"})
 
     def test_conformance_reads_each_client_fixtures_folder(self):
         # zygo-core's conformance test checks fixtures/<client id> for each client of `Agent::ALL` (the `id` of each
@@ -1701,6 +1704,44 @@ class C11(unittest.TestCase):
         new = self.hashes(ids=fixture_ids(**{"crates/" + crate: "x"}), entries=fixture_entries(**{crate + "/" + name: "x"}),
                           **kwargs)
         return {u for u in base if base[u] != new[u]}
+
+    def plugin_hashes(self, ids):
+        """The hashes of the fixture with the plugins `p1` and `p2` (PH§6.10)."""
+        inputs = scope.unit_inputs(self.members, ("rust-toolchain.toml",), ("prog",), TABLE,
+                                   ALONE + (("plugins", ("app",)),), plugins=("p1", "p2"))
+        return scope.unit_hashes(self.members, inputs, ids, "t1", ())
+
+    def test_each_plugin_is_a_unit_of_its_folder_and_the_plugin_workspace(self):
+        base = self.plugin_hashes(fixture_ids())
+        self.assertEqual(set(base) - self.crates - set(scope.RESERVED), {"plugin-p1", "plugin-p2"})
+        self.assertEqual(scope.record_names({"plugin-p1": "h"}), [("ubuntu", "plugin-p1", "h")])
+
+        def changed(**ids):
+            new = self.plugin_hashes(fixture_ids(**ids))
+            return {u for u in base if base[u] != new[u]}
+        # Its own folder: that plugin, and the crate whose tests read plugins/ (an alone input). Not the other plugin.
+        self.assertEqual(changed(**{"plugins/p1": "x"}), {"plugin-p1"})
+        self.assertEqual(changed(**{"plugins": "x", "plugins/p1": "x"}), {"plugin-p1", "app"})
+        # The plugin workspace, the guest bindings, the host interface and the build script: each plugin.
+        for path in scope.PLUGIN_INPUTS:
+            self.assertTrue({"plugin-p1", "plugin-p2"} <= changed(**{path: "x"}), path)
+        self.assertEqual(changed(**{"plugins/zygo-plugin-api": "x"}), {"plugin-p1", "plugin-p2"})
+        # The workflow: each unit. The toolchain file: each crate and each plugin.
+        self.assertEqual(changed(**{".github/workflows/ci.yml": "x"}), set(base))
+        self.assertEqual(changed(**{"rust-toolchain.toml": "x"}), set(base) - set(scope.RESERVED))
+        # A crate source does not change a plugin.
+        self.assertFalse(changed(**{"crates/core": "x"}) & {"plugin-p1", "plugin-p2"})
+
+    def test_plugins_of_the_work_tree(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(scope.plugins_of(root), ())
+            for name, manifest in (("b-plugin", True), ("a-plugin", True), ("api", False), ("Bad_name", True)):
+                os.makedirs(os.path.join(root, "plugins", name, "zygo"))
+                if manifest:
+                    open(os.path.join(root, "plugins", name, "zygo", "plugin.toml"), "w").close()
+            self.assertEqual(scope.plugins_of(root), ("a-plugin", "b-plugin"))
+        self.assertIn("zygo-compact", scope.plugins_of(repo_root()))
+        self.assertNotIn("zygo-plugin-api", scope.plugins_of(repo_root()))
 
     def test_test_folders_of_a_crate_are_alone_inputs(self):
         self.assertEqual(scope.TEST_FOLDERS, ("tests", "benches", "examples"))
@@ -2106,7 +2147,7 @@ class C11(unittest.TestCase):
                 self.assertEqual(env.get("GIT_CONFIG_VALUE_0"), os.environ.get("GIT_CONFIG_VALUE_0"))
 
     def test_item_10(self):
-        for name in ("install", "premises", "Upper", "under_score", "a/b", "a b", ""):
+        for name in ("install", "premises", "plugin-x", "Upper", "under_score", "a/b", "a b", ""):
             members = dict(self.members, **{name: {"dir": "crates/x", "deps": set()}})
             with self.assertRaises(SystemExit, msg=name) as caught:
                 scope.check_names(members)
@@ -2143,8 +2184,10 @@ class C11(unittest.TestCase):
         # The number of git processes is constant: one for the ids of the input paths, one for the top-level entries
         # of the member folders.
         self.assertEqual(calls, [["git", "cat-file"], ["git", "ls-tree"]])
-        self.assertEqual(set(hashes), set(members) | {"install", "premises"})
-        self.assertEqual(len(scope.record_names(hashes)), len(members) + 3 + 2)
+        plugins = {scope.PLUGIN_PREFIX + p for p in scope.plugins_of(root)}
+        self.assertIn("plugin-zygo-compact", plugins)
+        self.assertEqual(set(hashes), set(members) | {"install", "premises"} | plugins)
+        self.assertEqual(len(scope.record_names(hashes)), len(members) + 3 + 2 + len(plugins))
         self.assertGreater(len(set(hashes.values())), len(members) // 2)
 
     def test_each_input_path_of_the_real_tree_has_an_id(self):
@@ -2281,11 +2324,14 @@ class C11(unittest.TestCase):
             rows = [line for line in done.stdout.splitlines() if line.startswith("| ") and line.endswith("| run |")]
             with open(env["GITHUB_OUTPUT"], encoding="utf-8") as fh:
                 lines = fh.read().splitlines()
-            self.assertEqual([line.split("=", 1)[0] for line in lines], ["plan", "test_os", "install_os", "premises_os"])
+            self.assertEqual([line.split("=", 1)[0] for line in lines],
+                             ["plan", "test_os", "install_os", "premises_os", "default_set"])
             out = {line.split("=", 1)[0]: json.loads(line.split("=", 1)[1]) for line in lines}
             crates = out["plan"]["ubuntu-latest"]["crates"]
             self.assertEqual(len(rows), len(crates) + 3 + 2)
             self.assertIn("zygo-scan", [c["name"] for c in crates])
+            self.assertIn("plugin-zygo-compact", [c["name"] for c in crates])
+            self.assertEqual(out["default_set"], list(scope.DEFAULT_SET_CRATES))
             self.assertEqual(out["test_os"], ["ubuntu-latest"])
             self.assertEqual(out["install_os"], ["ubuntu-latest", "macos-latest", "windows-latest"])
             self.assertEqual(out["premises_os"], ["ubuntu-latest", "macos-latest"])

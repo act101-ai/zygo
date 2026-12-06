@@ -16,11 +16,14 @@ fn run_mcp(agent: &str, config: &str, view: View, input: &str) -> (Option<i32>, 
     let cfg = d.path().join("config.toml");
     std::fs::write(&cfg, config).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
-    common::scratch_home(&mut cmd, d.path());
+    common::default_set_home(&mut cmd, d.path());
     cmd.args(["mcp", "--agent", agent]).env_remove("ZYGO_SESSION_DIR").current_dir(d.path());
     if !matches!(view, View::None) {
         let sd = SessionDir::new(d.path().join("s"));
         sd.create().unwrap();
+        // PH-24: the session holds the default set, as a launch writes `plugins.json` (the tools `work_begin` and
+        // `plan_status` are of the plugin `zygo-work`), with the keys that the view has on.
+        zygo_plugins::testing::default_set_active(&common::home_paths(d.path()), &["results", "work_units"]).unwrap().save(&sd).unwrap();
         match view {
             View::CompactOff => SessionView {
                 session: "s".into(),

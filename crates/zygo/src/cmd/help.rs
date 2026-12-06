@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use zygo_config::{Merged, GUARDS};
-use zygo_core::module::{Module, Toggles};
+use zygo_core::module::Toggles;
 use zygo_core::verbs::{Scope, VerbSpec};
 use zygo_hooks::statusline::short;
 use zygo_plugins::check::esc;
@@ -40,16 +40,16 @@ fn usage(s: &VerbSpec) -> String {
     }
 }
 
-/// The toggle of the module with the id `module` (FM§6.1, HC§6.3), through `Toggles`. `Module` is opaque outside the
-/// registry (HC§6.11), so the module is named by its id. D41: the one source is the merged config, which holds the
+/// The `[features]` key `key` (FM§6.1, HC§6.3; a module key or a plugin key of `PLUGIN_TOGGLES`, PH-16), through
+/// `Toggles`. `Module` is opaque outside the registry (HC§6.11), so the toggle is named by its key. D41: the one source is the merged config, which holds the
 /// session overrides that `Merged::with_overrides` accepted (layer 7), so a team key keeps its value as before; no
 /// separate override or view source.
-fn toggle_on(module: &str, m: &Merged) -> bool {
+fn toggle_on(key: &str, m: &Merged) -> bool {
     let config = |k: &str| m.config.features.toggle(k);
     let view = || None;
     let overrides = || None;
     let toggles = Toggles::new(&config, &view, &overrides);
-    module.parse::<Module>().is_ok_and(|module| toggles.on(module))
+    toggles.key_on(key) == Some(true)
 }
 
 /// `compact`: the session asks the proxy; C7 (`hide`) keeps its number out.
@@ -133,8 +133,9 @@ pub fn run(ctx: &VerbCtx, args: &[String], repo: Option<&Path>, hide: bool) -> a
     Ok(lines.join("\n"))
 }
 
+/// `zygo help [<verb>]` with the plugin verbs of the process (`plugin_verbs::help`, PH§6.3 "CLI verb").
 pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
-    run(ctx, args, repo_top().as_deref(), hide_window(ctx))
+    super::plugin_verbs::help(ctx, args, &|| run(ctx, args, repo_top().as_deref(), hide_window(ctx)))
 }
 
 #[cfg(test)]

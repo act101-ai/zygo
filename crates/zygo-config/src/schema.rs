@@ -42,8 +42,16 @@ pub struct Config {
     #[serde(rename = "marketplace")]
     pub marketplaces: Vec<Marketplace>,
     pub plugins: PluginsConfig,
+    /// The `[plugin.<name>]` tables (plugin host design PH§6.4 `config`): each plugin's own table, merged key by key over
+    /// the layers of §6.1. A table for a plugin that is not installed is kept.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin: BTreeMap<String, toml::Table>,
     pub redaction: RedactionConfig,
     pub schema_rule: Vec<SchemaRule>,
+    /// `plugins_exact` at the top level, kept only so that `config check` refuses it: the key is a profile key
+    /// (PH§6.9, D22). Never written back.
+    #[serde(rename = "plugins_exact", skip_serializing)]
+    pub misplaced_plugins_exact: Option<Removed>,
 }
 
 impl Default for Config {
@@ -73,8 +81,10 @@ impl Default for Config {
             loadout: BTreeMap::new(),
             marketplaces: Vec::new(),
             plugins: PluginsConfig::default(),
+            plugin: BTreeMap::new(),
             redaction: RedactionConfig::default(),
             schema_rule: Vec::new(),
+            misplaced_plugins_exact: None,
         }
     }
 }
@@ -507,6 +517,9 @@ pub struct ProfileConfig {
     /// `CLAUDE_CONFIG_DIR` set to `<data_dir>/auth/claude/<name>`. No flag sets it (A-D7).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_account: Option<String>,
+    /// The profile's `plugins` map is the whole plugin selection of a launch with this profile (PH§6.9, D22).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plugins_exact: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1151,7 +1164,7 @@ pub struct LoadoutPane {
     pub cwd: Option<String>,
 }
 
-/// A removed key that the file holds (any value): read only so that `config check` can refuse it by name.
+/// A removed or misplaced key that the file holds (any value): read only so that `config check` can refuse it by name.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Removed;
 
@@ -1193,6 +1206,10 @@ pub struct PluginsConfig {
     /// (`zygo_config::style_name`) or `"none"`. No key in any layer: the default style.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_style: Option<String>,
+    /// `[plugins] plugins_exact`, kept only so that `config check` refuses it: the key is a profile key (PH§6.9, D22).
+    /// Never written back.
+    #[serde(rename = "plugins_exact", skip_serializing)]
+    pub misplaced_plugins_exact: Option<Removed>,
 }
 
 // ---- redaction (§16) ----

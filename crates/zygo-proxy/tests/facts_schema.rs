@@ -1081,6 +1081,7 @@ fn grant(t: &T, login: bool) -> SessionGrant {
         work: None,
         stored_values: Vec::new(),
         known_plugins: Default::default(),
+        plugin_set: None,
     })
     .unwrap()
 }

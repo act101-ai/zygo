@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
-use zygo_config::{load, LoadContext};
+use zygo_config::{load, LoadContext, Merged};
 use zygo_core::exit::ExitCode;
 use zygo_core::paths::Paths;
+use zygo_proxy::plugin_stage::TeamPlugins;
 use zygo_proxy::serve::{self, ConfigInvalid, ServeOpts, TlsFiles, TlsRequired};
 use zygo_proxy::server::StartOpts;
 use zygo_proxy::team;
@@ -86,6 +87,9 @@ fn run_in(tokens: &[String], paths: &Paths, out: &dyn Fn(&str), err: Sink) -> i3
         None => {
             let ctx = LoadContext { paths: paths.clone(), repo: None, team: None };
             let report = err.clone();
+            // PH§6.12, D24, PH-15: the stages of the proxy-stage plugins of the served config, from the server's store.
+            let store_paths = paths.clone();
+            let team_plugins: TeamPlugins = Arc::new(move |m: &Merged| zygo_launch::plugin_host::team_sources(&store_paths, m));
             let opts = ServeOpts {
                 listen: a.listen,
                 tls: a.tls_cert.zip(a.tls_key).map(|(cert, key)| TlsFiles { cert, key }),
@@ -94,7 +98,7 @@ fn run_in(tokens: &[String], paths: &Paths, out: &dyn Fn(&str), err: Sink) -> i3
                 report: Arc::new(move |l: &str| report(&format!("{l}\n"))),
                 pid_file: Some(paths.data_dir.join("serve.pid")),
                 signals: true,
-                start: StartOpts { usage_db: Some(paths.usage_db.clone()), ..Default::default() },
+                start: StartOpts { usage_db: Some(paths.usage_db.clone()), team_plugins: Some(team_plugins), ..Default::default() },
             };
             match serve::run(opts) {
                 Ok(()) => 0,

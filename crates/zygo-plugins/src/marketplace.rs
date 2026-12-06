@@ -305,7 +305,9 @@ pub fn update_in(env: &Env, name: Option<&str>, accept: bool, sync: bool) -> any
             .clone()
             .or_else(|| manifest.marketplaces.get(&m.name).filter(|r| r.source == m.source && r.git_ref == m.git_ref).map(|r| r.commit.clone()));
         let now = Instant::now();
-        let one = Update { env, m, pin, accept, team: layer_of(&m.name) == Layer::Team, end: now + TOTAL, selected: &selected, manifest: &manifest };
+        let floor = cfg.builtin_ref(&m.name).map(str::to_string);
+        let team = layer_of(&m.name) == Layer::Team;
+        let one = Update { env, m, pin, accept, team, end: now + TOTAL, selected: &selected, manifest: &manifest, floor };
         if let Err(e) = one.run(&mut report, &mut pins) {
             report.failures.push((m.name.clone(), e.to_string()));
         }
@@ -333,6 +335,8 @@ struct Update<'a> {
     end: Instant,
     selected: &'a std::collections::BTreeSet<PluginId>,
     manifest: &'a store::Manifest,
+    /// The built-in pin of a built-in marketplace: no user entry below it is written (D67).
+    floor: Option<String>,
 }
 
 impl Update<'_> {
@@ -452,6 +456,10 @@ impl Update<'_> {
                 return Ok(kept);
             }
         };
+        if let Some(l) = below_pin_line(&m.name, &to_ref, self.floor.as_deref()) {
+            report.lines.push(l);
+            return Ok(kept);
+        }
         let check = probe.checkout_check(&to_commit, step())?;
         let entry = Entry {
             name: m.name.clone(),
@@ -594,6 +602,13 @@ pub(crate) struct Entry {
 }
 
 /// `e` written into `doc`'s `[[marketplace]]`; `true` = it replaced an entry of that name.
+/// D67: the line for a move of the built-in marketplace `name` to `to_ref` below its built-in pin `floor`; such a
+/// move writes no user entry. `None` when the move may be written.
+fn below_pin_line(name: &str, to_ref: &str, floor: Option<&str>) -> Option<String> {
+    let pin = floor.filter(|p| zygo_config::layers::ref_below(to_ref, p))?;
+    Some(format!("marketplace {}: {} is below the built-in pin {}; not written", esc(name), esc(to_ref), esc(pin)))
+}
+
 pub(crate) fn put_entry(doc: &mut toml_edit::DocumentMut, e: &Entry) -> anyhow::Result<bool> {
     use toml_edit::{value, ArrayOfTables, Item, Table};
     if !hex40(&e.commit) {
@@ -660,6 +675,16 @@ mod tests {
         let e = Entry { commit: "abc".into(), ..Default::default() };
         assert_eq!(put_entry(&mut doc, &e).unwrap_err().to_string(), "commit is not a 40-hex id");
         assert_eq!(doc.to_string(), "");
+    }
+
+    #[test] // D67: update writes no user entry for the built-in marketplace below its built-in pin
+    fn update_writes_no_ref_below_the_builtin_pin() {
+        let line = "marketplace act101: v2.9.7 is below the built-in pin v2.9.11; not written";
+        assert_eq!(below_pin_line("act101", "v2.9.7", Some("v2.9.11")).as_deref(), Some(line));
+        for r in ["v2.9.11", "v2.9.12", "main"] {
+            assert_eq!(below_pin_line("act101", r, Some("v2.9.11")), None, "{r}");
+        }
+        assert_eq!(below_pin_line("corp", "v0.1.0", None), None);
     }
 
     #[test]

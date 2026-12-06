@@ -2022,6 +2022,7 @@ fn oc2_plugin_role_guard_measures_the_v2_edit_payload() {
     let dir = SessionDir::new(t.path().join("s"));
     dir.create().unwrap();
     SessionView { lead_edit_lines: 40, lead_edit_files: 5, ..view() }.save(&dir).unwrap();
+    work_plugin(&dir);
     // L§6.12: the limit applies only during an execute run.
     zygo_work::lead_edit::start_run(&dir.root, "execute-work").unwrap();
     let call = |tool: &str, cwd: &Path, args: Value| {
@@ -2062,9 +2063,36 @@ fn status_payload(sid: &str) -> Value {
 fn status_reply(v: &Value) -> String {
     let t = tempfile::tempdir().unwrap();
     let sd = SessionDir::new(t.path().to_path_buf());
+    work_plugin(&sd);
     let mut input = hook_input(v);
     input.cli_event = Some("status".into());
     zygo_work::hooks::run_with(&input, &guard_ctx(&sd, t.path().join("usage.db"), &no_config)).unwrap().to_stdout()
+}
+
+/// PH-24: the hooks `work` and `role-guard` are of the plugin `zygo-work` of the default set: the session's `plugins.json` names its build
+/// (`scripts/build-plugins.sh`, in `$ZYGO_PLUGINS_DIR` or `target/plugins`), as a launch writes it; the digest is a
+/// hash of the component bytes.
+fn work_plugin(sd: &SessionDir) {
+    use std::hash::{Hash, Hasher};
+    let built = std::env::var_os("ZYGO_PLUGINS_DIR")
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/plugins"));
+    let dir = built.join("zygo-work");
+    let wasm = std::fs::read(dir.join("zygo/plugin.wasm")).expect("the build of zygo-work: run scripts/build-plugins.sh");
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    wasm.hash(&mut h);
+    let plugin = zygo_core::plugin_set::ActivePlugin {
+        name: "zygo-work".into(),
+        marketplace: "zygo-default-set".into(),
+        version: "1.0.0".into(),
+        digest: format!("{:016x}", h.finish()),
+        interface: 1,
+        toggle: Some("work_units".into()),
+        store_dir: dir,
+        config: String::new(),
+    };
+    zygo_core::plugin_set::ActiveSet { set_id: "default-set".into(), plugins: vec![plugin], toggles: vec!["work_units".into()] }.save(sd).unwrap();
 }
 
 /// [v2_run_with] with [V2_STUB] and one more line: a `work --event status` call prints `reply`.

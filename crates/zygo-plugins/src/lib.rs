@@ -8,3 +8,6 @@ pub mod snapshot;
 pub mod store;
 pub mod style;
 pub mod sync;
+#[cfg(feature = "test-support")]
+pub mod testing;
+pub mod zygo_part;

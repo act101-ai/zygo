@@ -3,22 +3,27 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
 
 use serde_json::Value;
 use zygo_config::{Level, Merged};
+use zygo_core::esc;
 use zygo_core::hook::{HookInput, HookOutput, HookReply};
 use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
 use zygo_core::overrides::Overrides;
+use zygo_core::paths::Paths;
+use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
+use zygo_plugin_host::session::{Session, SessionOpts};
+use zygo_plugin_host::{Call, GitBuilder, Outcome, Point, Reply, ToolCall, Verdict};
 
 use crate::hooks::{self, HookCtx};
-use crate::log::{self, AgentLock, Begin, CheckResult, Kind, LogLine};
+use crate::log::{self, Begin, Kind, LogLine};
 use crate::policy::{Guard, Policy};
 use crate::repo;
 
@@ -27,11 +32,18 @@ const REDACTION: &str = "`[REDACTED:<id>]` marks a secret zygo removed; never wr
 /// §13.4: the output guard's text.
 const OUTPUT: &str = "zygo: do not shorten output with `| head`/`| tail`; zygo stores large results and gives you `result_search`.";
 
-/// One guard event: the guard, its level in force and its text.
+/// One guard event: the guard (`None` for a plugin guard), its name, its level in force and its text.
 struct Event {
-    guard: Guard,
+    guard: Option<Guard>,
+    name: String,
     level: Level,
     text: String,
+}
+
+impl Event {
+    fn core(guard: Guard, level: Level, text: String) -> Event {
+        Event { guard: Some(guard), name: guard.name().into(), level, text }
+    }
 }
 
 /// `zygo hook guard`; outside a session it does nothing.
@@ -41,26 +53,128 @@ pub fn run(input: &HookInput) -> anyhow::Result<HookOutput> {
 }
 
 /// `PreToolUse` → [`pre_tool`]; other events → nothing. Units off or no config: redaction and attribution only (G3, FIX-21).
+/// The plugin guards load with the user paths of this process ([`Paths::from_env`]) and the usage store of `ctx`.
 pub fn run_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
+    run_in(input, ctx, &env_paths(ctx))
+}
+
+/// [`run_with`] with the user paths `paths` of the plugin host: the precompiled cache, the data root and the usage store
+/// that counts the faults (PH§6.2, PH§6.5).
+pub fn run_in(input: &HookInput, ctx: &HookCtx, paths: &Paths) -> anyhow::Result<HookOutput> {
     if input.event.as_deref() != Some("PreToolUse") {
         return Ok(HookOutput::None);
     }
     let cwd = hooks::cwd_of(input)?;
     let merged = if hooks::units_on(ctx, &cwd) { (ctx.config)(&cwd) } else { None };
     match merged {
-        Some(m) => pre_tool(input, &policy(&m, ctx.session_dir, &top(&cwd)), m.config.navigation.lines, ctx),
-        None => guard_tool(input, None, ctx),
+        Some(m) => guard_tool(input, Some((&policy(&m, ctx.session_dir, &top(&cwd)), m.config.navigation.lines)), ctx, paths),
+        None => guard_tool(input, None, ctx, paths),
     }
 }
 
 pub fn pre_tool(input: &HookInput, p: &Policy, nav_lines: u32, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
-    guard_tool(input, Some((p, nav_lines)), ctx)
+    guard_tool(input, Some((p, nav_lines)), ctx, &env_paths(ctx))
+}
+
+/// The user paths of this process, with the usage store of `ctx`. When `ctx` has a usage store other than the one of
+/// this process (a test), the data root is the one of the folder of that store. The precompiled cache stays the
+/// user's (`<cache>/plugins/<digest>-<engine>.cwasm`, keyed by the plugin's digest), so the plugin is compiled once
+/// and not once for each such folder.
+pub(crate) fn env_paths(ctx: &HookCtx) -> Paths {
+    let env = Paths::from_env();
+    match ctx.usage_db.parent() {
+        Some(home) if ctx.usage_db != env.usage_db => Paths { usage_db: ctx.usage_db.clone(), data_dir: home.join("data"), ..env },
+        _ => Paths { usage_db: ctx.usage_db.clone(), ..env },
+    }
+}
+
+/// One guard contribution of a plugin (PH§6.3 row "Guard"): the contribution and the `[features]` key that gates its
+/// plugin (D21).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginGuard {
+    pub contribution: zygo_plugin_host::Contribution,
+    pub toggle: Option<String>,
+}
+
+/// The guard contributions of the plugins of `s` that are not off, in chain order (PH§6.3 order rule): a name of
+/// `order::GUARDS` at its place there, then each other guard in contribution order. The toggles are not applied here;
+/// the chain skips a guard whose toggle is off.
+pub fn plugin_guard_rows(s: &mut Session) -> Vec<PluginGuard> {
+    let all = s.contributions(Point::Guard, &|_| true);
+    let rank = |name: &str| order::GUARDS.iter().position(|g| *g == name).unwrap_or(order::GUARDS.len());
+    let mut rows: Vec<PluginGuard> = all
+        .into_iter()
+        .map(|c| {
+            let toggle = s.active().plugins.iter().find(|p| p.name == c.plugin).and_then(|p| p.toggle.clone());
+            PluginGuard { contribution: c, toggle }
+        })
+        .collect();
+    // A stable sort: contribution order holds inside one name and among the names outside the list.
+    rows.sort_by_key(|r| rank(&r.contribution.name));
+    rows
+}
+
+/// The hardened git command of the `git` right (PS-C1): the caller's repository-selecting and config-injecting `GIT_*`
+/// variables removed, no fsmonitor, no hooks.
+pub(crate) fn git_builder() -> GitBuilder {
+    std::sync::Arc::new(|d: &Path| {
+        let mut c = zygo_config::repo_file::git_command_for(std::ffi::OsStr::new("git"));
+        let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        c.current_dir(d).arg("--no-optional-locks").args(["-c", "core.fsmonitor=false", "-c"]).arg(format!("core.hooksPath={null}"));
+        c
+    })
+}
+
+/// The plugins of the session and their guards; `None` with no `plugins.json`, an empty set, or no guard: no engine
+/// starts for a session with no plugin. `facts` is the JSON text of the facts of the guarded call that the guards of
+/// `zygo-work` read (`work-units.facts`, PH-24).
+fn plugin_guards(sd: &SessionDir, paths: &Paths, facts: String) -> Option<(Session, ActiveSet, Vec<PluginGuard>)> {
+    let active = ActiveSet::load(sd).filter(|s| !s.plugins.is_empty())?;
+    let opts = SessionOpts { work_facts: Some(facts), ..Default::default() };
+    let mut session = Session::open_with(sd, paths, git_builder(), opts);
+    let rows = plugin_guard_rows(&mut session);
+    (!rows.is_empty()).then_some((session, active, rows))
+}
+
+/// The effective value of the `[features]` key `key` of a plugin toggle (D21): for a key of `toggle_keys`, the toggles of
+/// the chain; for any other key, the launch value of `plugins.json`.
+fn plugin_toggle_on(key: &str, toggles: &Toggles, active: &ActiveSet) -> bool {
+    toggles.key_on(key).unwrap_or_else(|| active.toggles.iter().any(|t| t == key))
+}
+
+/// The level a plugin guard runs at: the level of the core row of its name (a `Policy` row needs a policy, else the
+/// guard does not run, as the core row); `enforce` for a name with no core row, so its verdict decides.
+fn plugin_level(name: &str, p: Option<(&Policy, u32)>) -> Option<Level> {
+    let Some(r) = GUARDS.iter().find(|r| r.name == name) else { return Some(Level::Enforce) };
+    match (r.level, p) {
+        (LevelRule::Fixed(l), _) => Some(l),
+        (LevelRule::Policy, Some((p, _))) => Some(p.level(r.id)),
+        (LevelRule::Policy, None) => None,
+    }
+}
+
+/// The event of one plugin guard call: notify and deny give the scrubbed text (PH§6.16) at the lower of the verdict's
+/// level and the level in force; allow and a fault (an absent contribution, PH§6.5) give none.
+fn plugin_event(session: &mut Session, g: &PluginGuard, t: &PreTool, level: Level) -> Option<Event> {
+    let host_level = match level {
+        Level::Monitor => zygo_plugin_host::Level::Monitor,
+        Level::Notify => zygo_plugin_host::Level::Notify,
+        Level::Enforce => zygo_plugin_host::Level::Enforce,
+    };
+    let call = Call::Guard { call: ToolCall { tool: t.tool.to_string(), input: t.tin.to_string() }, level: host_level };
+    let (verdict_level, text) = match session.call(&g.contribution, call) {
+        Outcome::Contributed(Reply::Guard(Verdict::Notify(text))) => (Level::Notify, text),
+        Outcome::Contributed(Reply::Guard(Verdict::Deny(text))) => (Level::Enforce, text),
+        _ => return None,
+    };
+    Some(Event { guard: None, name: g.contribution.name.clone(), level: verdict_level.min(level), text: esc(&text) })
 }
 
 /// The `PreToolUse` guards (FM§6.10): the rows of [`GUARDS`] in `order::GUARDS` order. A row runs when it has a
 /// `pre_tool`, its level is known (a `Policy` row needs a policy; `None` runs the `Fixed` rows only) and its gate is
-/// active (D48 c).
-fn guard_tool(input: &HookInput, p: Option<(&Policy, u32)>, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
+/// active (D48 c). The guards of the session's plugins (PH§6.3) run after the core row of their name, or after every
+/// core row for a name outside `order::GUARDS`; a plugin guard whose toggle is off does not run (D21).
+fn guard_tool(input: &HookInput, p: Option<(&Policy, u32)>, ctx: &HookCtx, paths: &Paths) -> anyhow::Result<HookOutput> {
     let (agent, _agent_type) = hooks::agent_of(input)?;
     if log::check_agent(&agent).is_err() {
         return Ok(HookOutput::None);
@@ -72,13 +186,8 @@ fn guard_tool(input: &HookInput, p: Option<(&Policy, u32)>, ctx: &HookCtx) -> an
     let segs = command.map(segments).unwrap_or_default();
     // D48 b: the open unit is read only when the call has a policy.
     let unit = p.and_then(|_| log::open_unit(&ctx.session_dir.work(), &agent));
-    let edit_path = ["Edit", "Write", "NotebookEdit"]
-        .iter()
-        .any(|t| t.eq_ignore_ascii_case(tool))
-        .then(|| ["file_path", "notebook_path"].iter().find_map(|k| tin.get(k)?.as_str()))
-        .flatten();
     let nav_lines = p.map_or(0, |(_, n)| n);
-    let t = PreTool { tool, tin, agent, has_agent_id: input.has_agent_id, cwd, command, segs, unit, edit_path, nav_lines, ctx };
+    let t = PreTool { tool, tin, agent, has_agent_id: input.has_agent_id, cwd, command, segs, unit, nav_lines, ctx };
     // D48 d: the three sources of `units_on` (D45), each read at its first use.
     let ov_cell = OnceCell::new();
     let overrides = || Some(ov_cell.get_or_init(|| Overrides::load(ctx.session_dir)));
@@ -87,24 +196,55 @@ fn guard_tool(input: &HookInput, p: Option<(&Policy, u32)>, ctx: &HookCtx) -> an
     let config_cell: OnceCell<Option<Merged>> = OnceCell::new();
     let config = |k: &str| config_cell.get_or_init(|| (ctx.config)(&t.cwd)).as_ref().and_then(|m| m.config.features.toggle(k));
     let host = HostCtx::new(input.agent, true, Toggles::new(&config, &view, &overrides));
+    let mut plugins = plugin_guards(ctx.session_dir, paths, guard_facts(&t));
     let mut events = Vec::new();
+    let mut run_plugins = |name: Option<&str>, events: &mut Vec<Event>| {
+        let Some((session, active, rows)) = &mut plugins else { return };
+        for g in rows.iter().filter(|g| name.map_or(!order::GUARDS.contains(&g.contribution.name.as_str()), |n| g.contribution.name == n)) {
+            if g.toggle.as_deref().is_some_and(|k| !plugin_toggle_on(k, host.toggles(), active)) {
+                continue;
+            }
+            let Some(level) = plugin_level(&g.contribution.name, p) else { continue };
+            events.extend(plugin_event(session, g, &t, level));
+        }
+    };
     for name in order::GUARDS {
-        let Some(r) = GUARDS.iter().find(|r| r.name == *name) else { continue };
-        let Some(f) = r.pre_tool else { continue };
-        let level = match (r.level, p) {
-            (LevelRule::Fixed(l), _) => l,
-            (LevelRule::Policy, Some((p, _))) => p.level(r.id),
-            (LevelRule::Policy, None) => continue,
-        };
-        if !gate_of(Contribution::Guard, name).is_some_and(|(m, g)| host.active(m, g)) {
-            continue;
-        }
-        if let Some(text) = f(&t, level) {
-            events.push(Event { guard: r.id, level, text });
-        }
+        core_event(name, &t, p, &host, &mut events);
+        run_plugins(Some(name), &mut events);
     }
+    run_plugins(None, &mut events);
     let written = record(ctx, &t.agent, events)?;
-    Ok(print(input.agent, &written, GuardEvent::PreToolUse))
+    Ok(print(input.agent, &written))
+}
+
+/// The facts of the guarded call that the guards of `zygo-work` read (`work-units.facts`, PH-24): the agent of the
+/// payload (`main` for the lead), whether it has an `agent_id`, its folder, the session ID and the temp roots (G9).
+fn guard_facts(t: &PreTool) -> String {
+    serde_json::json!({
+        "agent": t.agent,
+        "has_agent_id": t.has_agent_id,
+        "cwd": t.cwd,
+        "session": t.ctx.session,
+        "temp_roots": t.ctx.temp_roots,
+    })
+    .to_string()
+}
+
+/// The event of the core row of `name`, when it runs (see [`guard_tool`]).
+fn core_event(name: &str, t: &PreTool, p: Option<(&Policy, u32)>, host: &HostCtx, events: &mut Vec<Event>) {
+    let Some(r) = GUARDS.iter().find(|r| r.name == name) else { return };
+    let Some(f) = r.pre_tool else { return };
+    let level = match (r.level, p) {
+        (LevelRule::Fixed(l), _) => l,
+        (LevelRule::Policy, Some((p, _))) => p.level(r.id),
+        (LevelRule::Policy, None) => return,
+    };
+    if !gate_of(Contribution::Guard, name).is_some_and(|(m, g)| host.active(m, g)) {
+        return;
+    }
+    if let Some(text) = f(t, level) {
+        events.push(Event::core(r.id, level, text));
+    }
 }
 
 /// One `guard` line per event; the events to print. A line that cannot be written is an error for every guard (G4, C6).
@@ -117,39 +257,18 @@ fn record(ctx: &HookCtx, agent: &str, events: Vec<Event>) -> anyhow::Result<Vec<
     let g = log::lock(&ctx.session_dir.work(), agent)?;
     let mut shown = Vec::new();
     for e in events {
-        if g.append(&LogLine { n: 0, ts: ctx.now, kind: guard_line(e.guard, e.level) })?.is_some() || e.guard != Guard::Navigation {
+        let kind = Kind::Guard { guard: e.name.clone(), level: e.level.name().into() };
+        if g.append(&LogLine { n: 0, ts: ctx.now, kind })?.is_some() || e.guard != Some(Guard::Navigation) {
             shown.push(e);
         }
     }
     Ok(shown)
 }
 
-fn guard_line(g: Guard, l: Level) -> Kind {
-    Kind::Guard { guard: g.name().into(), level: l.name().into() }
-}
-
-/// The hook events whose guard output `print` renders (CC-6 review round 2 F3): each has its enforce reply.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GuardEvent {
-    /// Enforce refuses the tool call (`HookReply::Deny`).
-    PreToolUse,
-    /// Enforce blocks the stop (`HookReply::Block`).
-    SubagentStop,
-}
-
-impl GuardEvent {
-    /// The hook event name (the `hookEventName` of a notify reply).
-    fn name(self) -> &'static str {
-        match self {
-            GuardEvent::PreToolUse => "PreToolUse",
-            GuardEvent::SubagentStop => "SubagentStop",
-        }
-    }
-}
-
-/// §13.4 output: enforce wins; the enforce texts, then the notify texts, joined by `\n` (G2), rendered for `agent`.
-/// Enforce is a refusal on `PreToolUse` and a block on `SubagentStop`; notify is context text at `event`.
-fn print(agent: Agent, events: &[Event], event: GuardEvent) -> HookOutput {
+/// §13.4 output of `PreToolUse`: enforce wins; the enforce texts, then the notify texts, joined by `\n` (G2), rendered
+/// for `agent`. Enforce is a refusal; notify is context text. The `SubagentStop` output (claims) is the hook `work` of
+/// the plugin `zygo-work` (PH-24).
+fn print(agent: Agent, events: &[Event]) -> HookOutput {
     let texts = |l: Level| events.iter().filter(move |e| e.level == l).map(|e| e.text.as_str());
     let enforce: Vec<&str> = texts(Level::Enforce).collect();
     let all: Vec<&str> = texts(Level::Enforce).chain(texts(Level::Notify)).collect();
@@ -157,11 +276,7 @@ fn print(agent: Agent, events: &[Event], event: GuardEvent) -> HookOutput {
         return HookOutput::None;
     }
     let t = all.join("\n");
-    let reply = match (enforce.is_empty(), event) {
-        (false, GuardEvent::PreToolUse) => HookReply::Deny { reason: &t },
-        (false, GuardEvent::SubagentStop) => HookReply::Block { reason: &t, suppress_prompt: false },
-        (true, _) => HookReply::Context { event: event.name(), text: &t },
-    };
+    let reply = if enforce.is_empty() { HookReply::Context { event: "PreToolUse", text: &t } } else { HookReply::Deny { reason: &t } };
     HookOutput::Json((agent.spec().hook_output)(&reply))
 }
 
@@ -185,7 +300,6 @@ pub struct PreTool<'a> {
     segs: Vec<Segment>,
     /// The open unit; read only when the call has a policy (D48 b).
     unit: Option<Begin>,
-    edit_path: Option<&'a str>,
     /// 0 when the call has no policy.
     nav_lines: u32,
     /// The session, the session folder and the temp roots.
@@ -212,10 +326,10 @@ pub struct GuardRow {
 pub const GUARDS: &[GuardRow] = &[
     GuardRow { name: "redaction", id: Guard::Redaction, level: LevelRule::Fixed(Level::Enforce), pre_tool: Some(redaction_text) },
     GuardRow { name: "attribution", id: Guard::Attribution, level: LevelRule::Fixed(Level::Enforce), pre_tool: Some(attribution_of) },
-    GuardRow { name: "scope", id: Guard::Scope, level: LevelRule::Policy, pre_tool: Some(scope_text) },
+    GuardRow { name: "scope", id: Guard::Scope, level: LevelRule::Policy, pre_tool: None },
     GuardRow { name: "navigation", id: Guard::Navigation, level: LevelRule::Policy, pre_tool: Some(navigation_text) },
     GuardRow { name: "output", id: Guard::Output, level: LevelRule::Policy, pre_tool: Some(output_text) },
-    GuardRow { name: "trailers", id: Guard::Trailers, level: LevelRule::Policy, pre_tool: Some(trailers_text) },
+    GuardRow { name: "trailers", id: Guard::Trailers, level: LevelRule::Policy, pre_tool: None },
     GuardRow { name: "claims", id: Guard::Claims, level: LevelRule::Policy, pre_tool: None },
     GuardRow { name: "repeat", id: Guard::Repeat, level: LevelRule::Fixed(Level::Monitor), pre_tool: None },
     GuardRow { name: "dispositions", id: Guard::Dispositions, level: LevelRule::Policy, pre_tool: None },
@@ -238,20 +352,6 @@ fn attribution_of(t: &PreTool, _: Level) -> Option<String> {
     Some(attribution_text(label, &place))
 }
 
-/// G9: a subagent's edit outside the files of its open unit.
-fn scope_text(t: &PreTool, level: Level) -> Option<String> {
-    let (true, Some(b), Some(raw)) = (t.has_agent_id, &t.unit, t.edit_path) else { return None };
-    if b.files.is_empty() {
-        return None;
-    }
-    let path = out_of_scope(&t.cwd.join(raw), &b.files, &t.ctx.temp_roots)?;
-    let mut text = format!("zygo: `{path}` is not in this unit's files; if the change is needed, report it.");
-    if level == Level::Enforce {
-        text.push_str(" Ask the lead to widen the brief.");
-    }
-    Some(text)
-}
-
 /// §13.3: a whole read of a long source file with no navigation call before it.
 fn navigation_text(t: &PreTool, _: Level) -> Option<String> {
     if t.tool.eq_ignore_ascii_case("Read")
@@ -270,16 +370,6 @@ fn navigation_text(t: &PreTool, _: Level) -> Option<String> {
 /// §13.4: output shortened with `head` or `tail`; the gate holds the result store (D48 e).
 fn output_text(t: &PreTool, _: Level) -> Option<String> {
     (t.command.is_some() && shortens_output(&t.segs)).then(|| OUTPUT.into())
-}
-
-/// §13.4: a commit message with no zygo trailers.
-fn trailers_text(t: &PreTool, _: Level) -> Option<String> {
-    let cmd = t.command?;
-    if !commit_text(cmd, &t.segs, &t.cwd).is_some_and(|m| lacks_trailers(&m, t.unit.is_some())) {
-        return None;
-    }
-    let u = t.unit.as_ref().map_or("<unit>", |b| b.unit.as_str());
-    Some(format!("Add the commit trailers `Zygo-Session: {}` and, when your brief names a unit, `Zygo-Work: {u}`, each on its own line at the end of the message.", t.ctx.session))
 }
 
 /// How a shell segment was joined to the one before it.
@@ -586,43 +676,6 @@ fn navigated(ctx: &HookCtx, agent: &str, unit: Option<&Begin>, p: &Path) -> bool
     paths.iter().rev().take(log::REPEAT_WINDOW).any(|q| p.starts_with(Path::new(q.as_str())))
 }
 
-/// G8 (Round 3 fix 2): physical resolution, as the OS does on a write. From the root, one component at a time: a
-/// component that exists is canonicalised (a symlink is followed before any later `..`); `..` is applied lexically only
-/// inside the part that does not exist. A symlink that does not resolve (dangling), the leaf included, is judged by its
-/// target: `read_link`, resolved against the link's directory.
-fn resolve(p: &Path) -> PathBuf {
-    resolve_in(PathBuf::new(), p, 0)
-}
-
-/// Symlink hops followed before a component is kept as it is (the OS stops with `ELOOP` there, so nothing is written).
-const MAX_LINK_HOPS: u32 = 40;
-
-/// [`resolve`] of `p` from `base`, a canonical path or empty; `hops` symlinks followed so far.
-fn resolve_in(base: PathBuf, p: &Path, hops: u32) -> PathBuf {
-    let mut cur = base;
-    for c in p.components() {
-        match c {
-            Component::Prefix(_) | Component::RootDir => cur.push(c),
-            Component::CurDir => {}
-            // `cur` is canonical while it exists, so its parent is the physical one; in the missing part, lexical.
-            Component::ParentDir => {
-                cur.pop();
-            }
-            Component::Normal(n) => {
-                let next = cur.join(n);
-                cur = match next.canonicalize() {
-                    Ok(c) => c,
-                    Err(_) => match std::fs::read_link(&next) {
-                        Ok(target) if hops < MAX_LINK_HOPS => resolve_in(cur, &target, hops + 1),
-                        _ => next,
-                    },
-                };
-            }
-        }
-    }
-    cur
-}
-
 /// G9: `temp_dir` (production: the system temp directory), `/tmp` and `/var/tmp` (the last two on Unix), canonicalised;
 /// one that does not exist is left out.
 pub fn temp_roots(temp_dir: &Path) -> Vec<PathBuf> {
@@ -631,20 +684,6 @@ pub fn temp_roots(temp_dir: &Path) -> Vec<PathBuf> {
         roots.extend([PathBuf::from("/tmp"), PathBuf::from("/var/tmp")]);
     }
     roots.into_iter().filter_map(|r| r.canonicalize().ok()).collect()
-}
-
-/// G8, G9: `Some(<path>)` for the event text when `p` is not listed in `files` (relative to its own repository root, `/`
-/// separated; absolute when it has no repository root); `None` when it is listed or under a temp root.
-fn out_of_scope(p: &Path, files: &[String], temp_roots: &[PathBuf]) -> Option<String> {
-    let p = resolve(p);
-    if temp_roots.iter().any(|r| p.starts_with(r)) {
-        return None;
-    }
-    let Some(root) = p.parent().and_then(hooks::repo_root) else { return Some(p.display().to_string()) };
-    let rel = p.strip_prefix(&root).ok()?;
-    let rel = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
-    let listed = files.iter().any(|f| *f == rel || (f.ends_with('/') && rel.starts_with(f.as_str())));
-    (!listed).then_some(rel)
 }
 
 /// Round 2 fix 5: a `VAR=value` word.
@@ -730,33 +769,6 @@ fn git_sub(w: &[String], cwd: &Path) -> Option<(usize, PathBuf)> {
     w.get(j).map(|_| (j, dir))
 }
 
-/// G14: the text to search of a `git commit` with `-m`/`--message` (the whole command) or `-F`/`--file` (the file's last
-/// `TAIL_BYTES`); `None` for no such commit, or a file message that cannot be read here.
-fn commit_text(cmd: &str, segs: &[Segment], cwd: &Path) -> Option<String> {
-    for (i, s) in segs.iter().enumerate() {
-        let w = program_words(s);
-        let Some((j, dir)) = git_sub(w, cwd) else { continue };
-        if w[j] != "commit" {
-            continue;
-        }
-        let (inline, file) = commit_args(w, j + 1);
-        if inline {
-            return Some(cmd.to_string());
-        }
-        let Some(f) = file else { continue };
-        if f == "-" || f == "/dev/stdin" || after_cd(segs, i) {
-            return None;
-        }
-        return read_last(&dir.join(f));
-    }
-    None
-}
-
-/// A segment before index `i` starts with `cd`: a relative file is then not resolved here.
-fn after_cd(segs: &[Segment], i: usize) -> bool {
-    segs[..i].iter().any(|s| s.words.first().map(String::as_str) == Some("cd"))
-}
-
 /// The option grammar of a git subcommand (git 2.50 `builtin/`): the short options that take a value (attached or the
 /// next word), the short options that take only an attached one, the long options with whether each takes the next word,
 /// and the long name the guards use for each short option they read.
@@ -827,13 +839,6 @@ fn options(w: &[String], from: usize, g: &Grammar) -> Vec<(&'static str, Option<
         k += 1;
     }
     out
-}
-
-/// The `git commit` options in `w` from index `from`: whether a `-m`/`--message` is given, and the last `-F`/`--file` value.
-fn commit_args(w: &[String], from: usize) -> (bool, Option<String>) {
-    let o = options(w, from, &COMMIT);
-    let file = o.iter().rev().find(|(n, _)| *n == "file").and_then(|(_, v)| v.clone());
-    (o.iter().any(|(n, _)| *n == "message"), file)
 }
 
 /// The values of every `file` option in `o`.
@@ -1332,24 +1337,6 @@ fn long_option(table: &[(&'static str, bool)], name: &str) -> Option<(&'static s
     }
 }
 
-/// The last `TAIL_BYTES` of a regular file (§13.3 hook read bound); `None` for anything else or a read error.
-fn read_last(p: &Path) -> Option<String> {
-    if !std::fs::metadata(p).ok()?.is_file() {
-        return None;
-    }
-    let mut f = File::open(p).ok()?;
-    let len = f.metadata().ok()?.len();
-    f.seek(SeekFrom::Start(len.saturating_sub(log::TAIL_BYTES))).ok()?;
-    let mut buf = Vec::new();
-    f.take(log::TAIL_BYTES).read_to_end(&mut buf).ok()?;
-    Some(String::from_utf8_lossy(&buf).into_owned())
-}
-
-/// §13.4: no `Zygo-Session:`, or a unit open and no `Zygo-Work:`.
-fn lacks_trailers(text: &str, unit_open: bool) -> bool {
-    !text.contains("Zygo-Session:") || (unit_open && !text.contains("Zygo-Work:"))
-}
-
 /// The levels in force: config, then each session override alone, clamped to `min_level` (M7). Also feeds the begin hook's `levels` line.
 pub fn policy(m: &Merged, sd: &SessionDir, top: &Path) -> Policy {
     let mut cur = m.clone();
@@ -1367,43 +1354,4 @@ pub fn policy(m: &Merged, sd: &SessionDir, top: &Path) -> Policy {
 /// The checkout top for `cwd` (N23 note), else `cwd`.
 pub(crate) fn top(cwd: &Path) -> PathBuf {
     repo::checkout(cwd, Instant::now() + repo::BOUND).map(|c| c.top).unwrap_or_else(|| cwd.to_path_buf())
-}
-
-/// Claims (§13.4) from the `work` hook's SubagentStop path, under `g`, before `stopped_at` and the fold.
-pub(crate) fn claims(g: &AgentLock, b: &Begin, p: &Policy, ctx: &HookCtx, agent: Agent) -> anyhow::Result<HookOutput> {
-    let tail = g.tail();
-    // G5: only when the log shows the whole unit.
-    if !tail.iter().any(|(o, _)| *o == b.offset) || tail.iter().any(|(_, l)| l.kind == Kind::Overflow) {
-        return Ok(HookOutput::None);
-    }
-    let unit: Vec<&Kind> = tail.iter().filter(|(o, _)| *o > b.offset).map(|(_, l)| &l.kind).collect();
-    let checked = unit.iter().any(|k| matches!(k, Kind::Check { .. }));
-    let last_edit = unit.iter().rposition(|k| matches!(k, Kind::Edit { .. }));
-    let passed_after = |i: usize| unit[i..].iter().any(|k| matches!(k, Kind::Check { result: CheckResult::Passed }));
-    if checked && last_edit.is_none_or(passed_after) {
-        return Ok(HookOutput::None);
-    }
-    let level = p.level(Guard::Claims);
-    let line = guard_line(Guard::Claims, level);
-    // G6: continue once; the unit's log decides, not `stop_hook_active`.
-    let blocked_before = unit.contains(&&line);
-    // A line not written (log full) prints nothing, at every level (§13.3; Round 3 fix 1).
-    if g.append(&LogLine { n: 0, ts: ctx.now, kind: line })?.is_none() {
-        return Ok(HookOutput::None);
-    }
-    let text = match level {
-        Level::Monitor => return Ok(HookOutput::None),
-        Level::Notify => format!("zygo: this subagent did not run its acceptance check after its last edit (`{}`).", b.unit),
-        Level::Enforce if !blocked_before => format!(
-            "zygo: run the acceptance check `{}` alone, in the repository you changed, after your last edit, and quote its output in your report; say so if it fails.",
-            b.check
-        ),
-        Level::Enforce => return Ok(HookOutput::None),
-    };
-    Ok(print(agent, &[Event { guard: Guard::Claims, level, text }], GuardEvent::SubagentStop))
-}
-
-/// `{"t":"guard","guard":"repeat","level":"monitor"}` (§13.4: monitor only).
-pub(crate) fn repeat_event() -> Kind {
-    guard_line(Guard::Repeat, Level::Monitor)
 }

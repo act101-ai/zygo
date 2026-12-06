@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use zygo_core::module::{Module, Toggle, ToggleKey, ViewUse};
+use zygo_core::module::{toggle_keys, ToggleKey, ViewUse};
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
@@ -14,15 +14,10 @@ use zygo_core::Agent;
 use zygo_launch::env::Env;
 use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, LaunchOpts, Launcher, Preflight};
 
-/// The toggle key of each module of `Module::ALL` that has one, in that order.
+/// Each toggle key of the registry: the key of each module of `Module::ALL` that has one, then each key of the
+/// plugins of the default set that moved out of a module (`toggle_keys`, plugin host design PH§6.13).
 fn keys() -> Vec<ToggleKey> {
-    Module::ALL
-        .iter()
-        .filter_map(|m| match m.spec().toggle {
-            Toggle::Key(k) => Some(k),
-            Toggle::Always => None,
-        })
-        .collect()
+    toggle_keys()
 }
 
 /// The view and the raw `view.json` text that the refusal read.

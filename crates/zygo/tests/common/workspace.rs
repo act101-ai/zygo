@@ -60,6 +60,9 @@ fn joined(h: Reader) -> Vec<u8> {
 /// Every user config of the harness holds it (FX-23).
 pub use super::NO_MARKETPLACE;
 
+/// The first line of the user config table of the default set (`zygo_plugins::testing::default_set_config`).
+const DEFAULT_SET_HEADER: &str = "[[marketplace]]\nname = \"zygo-default-set\"";
+
 /// No line of the stderr `err` of `what` comes from a marketplace sync (FX-23): no line is a per-marketplace sync line
 /// (it starts with `marketplace `: `marketplace act101: tag … moved`, a failed fetch) and none is the offline sync
 /// summary `plugins: offline` (an offline sync prints only the summary). `plugins: partial` is not a sync line (a
@@ -197,11 +200,17 @@ impl Drop for Harness {
     /// FX-23: no `zygo` of this harness ran a marketplace sync, unless the test opted in
     /// ([`Harness::allow_marketplace`]). A sync takes `<marketplaces_dir>/<name>.lock` (`zygo-plugins` `sync.rs`
     /// `lock_marketplace`), which makes the folder; this covers the launches in tmux panes, whose stderr the test does
-    /// not read. Not checked while the test already panics.
+    /// not read. Not checked while the test already panics. The local marketplace of the default set (PH-21,
+    /// `zygo_plugins::testing::MARKETPLACE`, a git repository under `target/`) is in every harness config, and a launch
+    /// syncs each configured marketplace (§8.2), so its folder and its lock are not a sync of the built-in marketplace.
     fn drop(&mut self) {
         if !self.marketplace_ok.get() && !std::thread::panicking() {
             let d = &self.paths.marketplaces_dir;
-            assert!(!d.exists(), "a marketplace sync ran (FX-23): {} exists", d.display());
+            let local = zygo_plugins::testing::MARKETPLACE;
+            let names: Vec<String> =
+                std::fs::read_dir(d).map(|r| r.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+            let other: Vec<&String> = names.iter().filter(|n| **n != local && **n != format!("{local}.lock")).collect();
+            assert!(other.is_empty(), "a marketplace sync ran (FX-23): {} holds {other:?}", d.display());
         }
     }
 }
@@ -335,6 +344,9 @@ impl Harness {
         };
         // In the test process the state folder is `<data_dir>/state` (its `HOME` is not `root`); the link makes the
         // binary with `HOME = root` name the same folder.
+        // PH-21: the default set of first-party plugins, as an install selects it (the mail tools and the verb `mail`
+        // are of the plugin `zygo-mail`): in the store, approved and precompiled, and selected by the user config.
+        zygo_plugins::testing::install_default_set(&paths).unwrap_or_else(|e| panic!("the default set: {e:#}"));
         let state = paths.data_dir.join("state");
         std::fs::create_dir_all(&state).unwrap();
         std::fs::create_dir_all(root.join(".local/state")).unwrap();
@@ -353,7 +365,10 @@ impl Harness {
     /// A test that runs a marketplace sync on purpose writes its own config file and opts in
     /// ([`Harness::allow_marketplace`]).
     pub fn config(&self, body: &str) {
-        std::fs::write(&self.paths.config_file, format!("{body}\n{NO_MARKETPLACE}")).unwrap();
+        // The lines of the default set (PH-21) stay at the end.
+        let old = std::fs::read_to_string(&self.paths.config_file).unwrap_or_default();
+        let default_set = old.find(DEFAULT_SET_HEADER).map(|i| old[i..].to_string()).unwrap_or_default();
+        std::fs::write(&self.paths.config_file, format!("{body}\n{NO_MARKETPLACE}{default_set}")).unwrap();
     }
 
     pub fn root(&self) -> &Path {

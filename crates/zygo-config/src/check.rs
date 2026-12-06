@@ -133,39 +133,63 @@ pub struct ConfigCheck {
     pub run: fn(&Config, RepositoryLoadout) -> Vec<Violation>,
 }
 
-/// The config checks (FM§6.9): one row for each name of `order::CONFIG`, in that order. The `table_faults` test is
-/// `crates/zygo-config/tests/check_table.rs`.
+/// The config checks of the modules of the binary (FM§6.9): one row for each name of `order::CONFIG` that a module
+/// declares, in that order. The `table_faults` test is `crates/zygo-config/tests/check_table.rs`.
 pub const CONFIG_CHECKS: &[ConfigCheck] = &[
     ConfigCheck { name: "catalog", run: catalog },
     ConfigCheck { name: "server-token", run: server_token },
     ConfigCheck { name: "roles", run: roles },
     ConfigCheck { name: "statusline", run: statusline },
-    ConfigCheck { name: "limits-members", run: limits_members },
-    ConfigCheck { name: "limits-lead-edit", run: limits_lead_edit },
-    ConfigCheck { name: "mail", run: mail },
     ConfigCheck { name: "schema-rules", run: schema_rules },
-    ConfigCheck { name: "loadouts", run: loadouts },
     ConfigCheck { name: "provider-flags", run: provider_flags },
     ConfigCheck { name: "redaction", run: redaction },
     ConfigCheck { name: "update-clients", run: update_clients },
     ConfigCheck { name: "output-style", run: output_style },
 ];
 
-/// `zygo config check` with what the read of the workspace files gave for their `repository` loadout (R§10): the
-/// violations of each check of [`CONFIG_CHECKS`] whose gate is active, in `order::CONFIG` order (FM§6.9 "The gate").
-/// A check has `clients: All` and no need, so the client and the session folder do not change the result; the toggles
-/// come from the merged config only.
+/// The rules of the config checks `limits-members`, `mail` and `loadouts`, whose `zygo config check` contribution is
+/// of the plugin `zygo-workspace` (PH-23): the core still calls them for a caller that loads no plugin (`zygo serve`
+/// refuses a config with an error; PH§6.13: the team server runs no plugin) and for [`check`].
+pub const WORKSPACE_RULES: &[ConfigCheck] = &[
+    ConfigCheck { name: "limits-members", run: limits_members },
+    ConfigCheck { name: "mail", run: mail },
+    ConfigCheck { name: "loadouts", run: loadouts },
+];
+
+/// The rule of the config check `limits-lead-edit`, whose `zygo config check` contribution is of the plugin
+/// `zygo-work` (PH-24): the core still calls it for a caller that loads no plugin, as [`WORKSPACE_RULES`].
+pub const WORK_RULES: &[ConfigCheck] = &[ConfigCheck { name: "limits-lead-edit", run: limits_lead_edit }];
+
+/// The config check of a caller that loads no plugin, with what the read of the workspace files gave for their
+/// `repository` loadout (R§10): the violations of each check of [`CONFIG_CHECKS`] whose gate is active and of each
+/// rule of [`WORKSPACE_RULES`] and [`WORK_RULES`] (open, as the modules `workspace` and `lead_edit` declared them), in `order::CONFIG` order (FM§6.9
+/// "The gate"). A check has `clients: All` and no need, so the client and the session folder do not change the result;
+/// the toggles come from the merged config only.
 pub fn check_with(cfg: &Config, repository: RepositoryLoadout) -> Vec<Violation> {
+    let rules = |name: &str| WORKSPACE_RULES.iter().chain(WORK_RULES).filter(|c| c.name == name).flat_map(|c| (c.run)(cfg, repository)).collect();
+    // `check_contributed` runs the rows of CONFIG_CHECKS; `rules` gives the rows of WORKSPACE_RULES at their places.
+    check_contributed(cfg, repository, &rules)
+}
+
+/// `zygo config check` (PH-23): [`check_with`] with the violations of each name of `order::CONFIG` that no row of
+/// [`CONFIG_CHECKS`] has from `other` (the checks of the plugins, by contribution name), each at its place.
+pub fn check_contributed(cfg: &Config, repository: RepositoryLoadout, other: &dyn Fn(&str) -> Vec<Violation>) -> Vec<Violation> {
     let config = |k: &str| cfg.features.toggle(k);
     let view = || None;
     let overrides = || None;
     let host = HostCtx::new(Agent::DEFAULT, false, Toggles::new(&config, &view, &overrides));
-    order::CONFIG
-        .iter()
-        .filter(|name| gate_of(Contribution::ConfigCheck, name).is_some_and(|(m, g)| host.active(m, g)))
-        .filter_map(|name| CONFIG_CHECKS.iter().find(|c| c.name == *name))
-        .flat_map(|c| (c.run)(cfg, repository))
-        .collect()
+    let mut out = Vec::new();
+    for name in order::CONFIG {
+        match CONFIG_CHECKS.iter().find(|c| c.name == *name) {
+            Some(c) => {
+                if gate_of(Contribution::ConfigCheck, name).is_some_and(|(m, g)| host.active(m, g)) {
+                    out.extend((c.run)(cfg, repository));
+                }
+            }
+            None => out.extend(other(name)),
+        }
+    }
+    out
 }
 
 fn error(path: String, message: String) -> Violation {
@@ -543,11 +567,11 @@ const NO_RELEASE_SOURCE: &str = "this client has no release source";
 
 /// `[plugins] output_style` and each `[profile.<name>] output_style` (plugin sources design PS§6.8): `"none"` is
 /// valid; a value that is not a style name is an error; a style name of a marketplace that is not configured is a
-/// warning. The value is user text: no message holds it.
+/// warning. The value is user text: no message holds it. First, `plugins_exact` outside a profile (PH§6.9).
 fn output_style(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let keys = std::iter::once(("plugins.output_style".to_string(), cfg.plugins.output_style.as_ref()))
         .chain(cfg.profile.iter().map(|(name, p)| (format!("profile.{}.output_style", seg(name)), p.output_style.as_ref())));
-    let mut v = Vec::new();
+    let mut v = plugins_exact_outside_profile(cfg);
     for (path, value) in keys {
         let Some(text) = value else { continue };
         if text == "none" {
@@ -562,6 +586,18 @@ fn output_style(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
         }
     }
     v
+}
+
+/// The message of a `plugins_exact` key outside a profile (plugin host design PH§6.9, D22).
+pub const PLUGINS_EXACT_OUTSIDE_PROFILE: &str = "plugins_exact is a profile key; set it in [profile.<name>]";
+
+/// An error for `plugins_exact` at the top level or in `[plugins]`: only a profile sets it (PH§6.9, D22).
+fn plugins_exact_outside_profile(cfg: &Config) -> Vec<Violation> {
+    [("plugins_exact", cfg.misplaced_plugins_exact), ("plugins.plugins_exact", cfg.plugins.misplaced_plugins_exact)]
+        .into_iter()
+        .filter(|(_, held)| held.is_some())
+        .map(|(path, _)| error(path.into(), PLUGINS_EXACT_OUTSIDE_PROFILE.into()))
+        .collect()
 }
 
 /// `[update.clients.<id>]` (K§6.5.4): an error for each client whose flag is on and that has no release source; a

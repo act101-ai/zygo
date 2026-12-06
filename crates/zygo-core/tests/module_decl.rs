@@ -4,8 +4,8 @@
 //! `spec_faults` for a `before` and for a check gate (acceptance items 3 and 23).
 
 use zygo_core::module::{
-    declared, gate_of, order, owner, segments, spec_faults, tool_decl, Clients, Contribution, Decl, Gate, GuardDecl, HookCall, HookDecl, Listed,
-    Module, ModuleSpec, Need, SentenceDecl, Toggle, ToolDecl, VerbDecl, OPEN,
+    declared, gate_of, order, owner, plugin_owner, segments, spec_faults, tool_decl, Clients, Contribution, Decl, Gate, GuardDecl, HookCall,
+    HookDecl, Listed, Module, ModuleSpec, Need, SentenceDecl, Toggle, ToolDecl, VerbDecl, OPEN, PLUGIN_DECLS,
 };
 use zygo_core::registry::{table_faults, Words};
 use zygo_core::ClientSpec;
@@ -14,8 +14,34 @@ fn m(id: &str) -> Module {
     id.parse().unwrap()
 }
 
+/// The descriptors of `Module::ALL`, then those of `PLUGIN_DECLS` (PH-23, PH-24).
 fn specs() -> Vec<&'static ModuleSpec> {
-    Module::ALL.iter().map(|m| m.spec()).collect()
+    Module::ALL.iter().map(|m| m.spec()).chain(PLUGIN_DECLS.iter().map(|(_, s)| *s)).collect()
+}
+
+/// The descriptor of the id `id` in [`specs`].
+fn spec(id: &str) -> &'static ModuleSpec {
+    specs().into_iter().find(|s| s.id == id).unwrap_or_else(|| panic!("no descriptor {id}"))
+}
+
+/// A former module of `PLUGIN_DECLS` (PH-24): its declarations have no owner in `Module::ALL`, and `gate_of` gives
+/// `base`.
+fn moved(id: &str) -> bool {
+    matches!(id, "work_units" | "plan" | "lead_edit")
+}
+
+/// Asserts the owner of `name` of `kind`: the module `id`, or for a former module ([`moved`]) no module, the
+/// descriptor `id` of `PLUGIN_DECLS` and the gate of `base`.
+fn assert_owner(kind: Contribution, name: &str, id: &str) {
+    let (o, _) = gate_of(kind, name).unwrap();
+    if moved(id) {
+        assert!(owner(kind, name).is_none(), "owner of {kind:?} {name}");
+        assert_eq!(plugin_owner(kind, name), Some(id), "plugin owner of {kind:?} {name}");
+        assert!(o == m("base"), "gate_of owner of {kind:?} {name}");
+    } else {
+        assert!(owner(kind, name) == Some(m(id)), "owner of {kind:?} {name}");
+        assert!(o == m(id), "gate_of owner of {kind:?} {name}");
+    }
 }
 
 fn never(_: &ClientSpec) -> bool {
@@ -56,7 +82,8 @@ fn faults_with(p: &'static ModuleSpec) -> Vec<String> {
 fn decl_before_of_each_tool_matches_fm_6_2() {
     let hooks = declared(Contribution::Hook);
     let tools = declared(Contribution::Tool);
-    assert_eq!(tools.len(), 11);
+    // PH-21: the three mail tools are of the plugin `zygo-mail`. PH-23: `workspace_down` is of the plugin `zygo-workspace`.
+    assert_eq!(tools.len(), 6);
     for name in tools {
         let want = match name {
             "work_begin" => Some(HookCall { hook: "work", event: "begin" }),
@@ -190,23 +217,24 @@ fn decl_order_config_holds_each_declared_config_check_once() {
 }
 
 fn sentence(owner_id: &str, name: &str) -> SentenceDecl {
-    *m(owner_id).spec().sentences.iter().find(|d| d.name == name).unwrap()
+    *spec(owner_id).sentences.iter().find(|d| d.name == name).unwrap()
 }
 
 fn guard(owner_id: &str, name: &str) -> GuardDecl {
-    *m(owner_id).spec().guards.iter().find(|d| d.name == name).unwrap()
+    *spec(owner_id).guards.iter().find(|d| d.name == name).unwrap()
 }
 
 #[test]
 fn decl_sentences_owner_gate_and_capability_match_the_tables() {
-    // FM§6.8, FM§6.14: (name, owner); each gate open, each capability A-8.
+    // FM§6.8, FM§6.14: (name, owner); each gate open, each capability A-8. PH-24: `trailer` is of the former module
+    // `work_units`: its gate has `also: ["work_units"]`, the key of the module's toggle.
     let table = [("redact", "base"), ("attribution", "base"), ("store", "results"), ("nav", "base"), ("trailer", "work_units")];
     assert_eq!(declared(Contribution::Sentence).len(), table.len());
     for (name, id) in table {
-        assert!(owner(Contribution::Sentence, name) == Some(m(id)), "owner of sentence {name}");
-        let (o, g) = gate_of(Contribution::Sentence, name).unwrap();
-        assert!(o == m(id), "gate_of owner of sentence {name}");
-        assert_gate(&format!("sentence {name}"), g, &[], &[]);
+        assert_owner(Contribution::Sentence, name, id);
+        let (_, g) = gate_of(Contribution::Sentence, name).unwrap();
+        let also: &[&str] = if id == "work_units" { &["work_units"] } else { &[] };
+        assert_gate(&format!("sentence {name}"), g, &[], also);
         assert_eq!(sentence(id, name).capability, "A-8", "capability of sentence {name}");
     }
 }
@@ -214,25 +242,25 @@ fn decl_sentences_owner_gate_and_capability_match_the_tables() {
 #[test]
 fn decl_guards_owner_gate_and_capability_match_the_tables() {
     use Need::*;
-    // FM§6.10, FM§6.14: (name, owner, needs, also, capability).
+    // FM§6.10, FM§6.14: (name, owner, needs, also, capability). PH-24: the guards of the former module `work_units`
+    // have `also: ["work_units"]`, the key of the module's toggle.
     let units: &[&str] = &["work_units"];
     let table: [(&str, &str, &[Need], &[&str], &str); 10] = [
         ("redaction", "base", &[], &[], "A-19"),
         ("attribution", "base", &[], &[], "A-19"),
-        ("scope", "work_units", &[], &[], "A-19"),
+        ("scope", "work_units", &[], units, "A-19"),
         ("navigation", "base", &[], units, "A-19"),
         ("output", "results", &[View], units, "A-19"),
-        ("trailers", "work_units", &[], &[], "A-19"),
-        ("claims", "work_units", &[], &[], "A-19"),
-        ("repeat", "work_units", &[], &[], "A-19"),
-        ("dispositions", "work_units", &[], &[], "A-19"),
+        ("trailers", "work_units", &[], units, "A-19"),
+        ("claims", "work_units", &[], units, "A-19"),
+        ("repeat", "work_units", &[], units, "A-19"),
+        ("dispositions", "work_units", &[], units, "A-19"),
         ("lead", "lead_edit", &[Lead], &[], "A-15"),
     ];
     assert_eq!(declared(Contribution::Guard).len(), table.len());
     for (name, id, needs, also, capability) in table {
-        assert!(owner(Contribution::Guard, name) == Some(m(id)), "owner of guard {name}");
-        let (o, g) = gate_of(Contribution::Guard, name).unwrap();
-        assert!(o == m(id), "gate_of owner of guard {name}");
+        assert_owner(Contribution::Guard, name, id);
+        let (_, g) = gate_of(Contribution::Guard, name).unwrap();
         assert_gate(&format!("guard {name}"), g, needs, also);
         assert_eq!(guard(id, name).capability, capability, "capability of guard {name}");
     }
@@ -245,7 +273,8 @@ fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
             // FM§6.1: the doctor checks `icons`, `preview` and the config check `statusline` are of the module `statusline`;
             // the doctor checks `tmux`, `workspace-files`, `mail-twin` and the config checks `limits-members`, `mail`,
             // `loadouts` are of the module `workspace` (FM-D16 for `mail` and `mail-twin`); the config check
-            // `limits-lead-edit` is of the module `lead_edit`.
+            // `limits-lead-edit` is of the module `lead_edit`. PH-23: the module `workspace` moved into the plugin
+            // `zygo-workspace` (`PLUGIN_DECLS`): no module owns its checks, and `gate_of` gives `base`.
             let id = match (kind, *name) {
                 (Contribution::DoctorCheck, "icons" | "preview") | (Contribution::ConfigCheck, "statusline") => "statusline",
                 (Contribution::DoctorCheck, "tmux" | "workspace-files" | "mail-twin")
@@ -253,9 +282,15 @@ fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
                 (Contribution::ConfigCheck, "limits-lead-edit") => "lead_edit",
                 _ => "base",
             };
-            assert!(owner(kind, name) == Some(m(id)), "owner of {kind:?} {name}");
             let (o, g) = gate_of(kind, name).unwrap();
-            assert!(o == m(id), "gate_of owner of {kind:?} {name}");
+            if id == "workspace" {
+                assert!(owner(kind, name).is_none(), "owner of {kind:?} {name}");
+                assert_eq!(plugin_owner(kind, name), Some("zygo-workspace"), "plugin owner of {kind:?} {name}");
+                assert!(o == m("base"), "gate_of owner of {kind:?} {name}");
+            } else {
+                // PH-24: `limits-lead-edit` is of the former module `lead_edit` (`PLUGIN_DECLS`).
+                assert_owner(kind, name, id);
+            }
             assert_gate(&format!("{kind:?} {name}"), g, &[], &[]);
         }
     }
@@ -263,18 +298,15 @@ fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
 
 #[test]
 fn decl_tool_listed_matches_fm_6_14() {
+    // PH-16: `compact` (A-17.1) is the tool of the plugin `zygo-compact`; no module declares it.
     let table = [
-        ("compact", "A-17.1"),
         ("result_view", "A-7.8"),
         ("result_search", "A-7.8"),
         ("result_tree", "A-7.8"),
         ("work_begin", "A-19.5"),
         ("work_verdict", "A-19.5"),
         ("plan_status", "A-9.11"),
-        ("workspace_down", "WA-4.1"),
-        ("mail_send", "WA-3.5"),
-        ("mail_read", "WA-3.5"),
-        ("mail_list", "WA-3.5"),
+        // PH-23: `workspace_down` (WA-4.1) is the tool of the plugin `zygo-workspace`; no module declares it.
     ];
     let tools = declared(Contribution::Tool);
     assert_eq!(tools.len(), table.len());
@@ -298,7 +330,9 @@ fn decl_hook_capability_matches_fm_6_14() {
         ("trim", "A-7"),
         ("work", "A-19"),
     ];
-    let hooks: Vec<HookDecl> = Module::ALL.iter().flat_map(|m| m.spec().hooks.iter().copied()).collect();
+    // PH-23: the hook `workspace` is of the plugin `zygo-workspace` (`PLUGIN_DECLS`).
+    let specs = Module::ALL.iter().map(|m| m.spec()).chain(PLUGIN_DECLS.iter().map(|(_, s)| *s));
+    let hooks: Vec<HookDecl> = specs.flat_map(|s| s.hooks.iter().copied()).collect();
     assert_eq!(hooks.len(), table.len());
     for h in hooks {
         let want = table.iter().find(|(n, _)| *n == h.name).map(|(_, c)| *c);
@@ -308,7 +342,9 @@ fn decl_hook_capability_matches_fm_6_14() {
 
 #[test]
 fn decl_verb_capability_is_a_23() {
-    let verbs: Vec<VerbDecl> = Module::ALL.iter().flat_map(|m| m.spec().verbs.iter().copied()).collect();
+    // PH-23: the verbs `down`, `ls` and `workspace` are of the plugin `zygo-workspace` (`PLUGIN_DECLS`).
+    let specs = Module::ALL.iter().map(|m| m.spec()).chain(PLUGIN_DECLS.iter().map(|(_, s)| *s));
+    let verbs: Vec<VerbDecl> = specs.flat_map(|s| s.verbs.iter().copied()).collect();
     assert_eq!(verbs.len(), declared(Contribution::Verb).len());
     for v in verbs {
         assert_eq!(v.capability, "A-23", "capability of verb {}", v.name);
@@ -335,11 +371,13 @@ fn decl_gate_of_gives_the_owner_and_the_declared_gate() {
     let (o, g) = gate_of(Contribution::Hook, "trim").unwrap();
     assert!(o == m("results"));
     assert_eq!(g.listed, Listed::WhenSupported);
-    let (o, g) = gate_of(Contribution::Tool, "mail_send").unwrap();
-    assert!(o == m("mail"));
-    assert_eq!(g.needs, [Need::SessionDir, Need::View, Need::Member]);
+    // PH-23: the tool of the plugin `zygo-workspace` has no gate of the registry; the core shim checks the pane member.
+    assert!(gate_of(Contribution::Tool, "workspace_down").is_none());
+    // PH-21: a tool of the plugin `zygo-mail` has no gate of the registry.
+    assert!(gate_of(Contribution::Tool, "mail_send").is_none());
+    // PH-24: the verb `units` stays a core verb of `base`.
     let (o, _) = gate_of(Contribution::Verb, "units").unwrap();
-    assert!(o == m("work_units"));
+    assert!(o == m("base"));
     assert!(gate_of(Contribution::Metric, "x").is_none());
     assert!(gate_of(Contribution::Tool, "nothing").is_none());
     assert!(gate_of(Contribution::Guard, "trim").is_none());

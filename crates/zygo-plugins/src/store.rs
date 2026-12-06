@@ -12,11 +12,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zygo_core::file_lock::{FileLock, Mode, NotLocked};
 
-use crate::check::{check_dir_modes, check_external, valid_name, CheckReport, Rule, Violation};
+use crate::check::{check_dir_modes, check_external, file_limit, in_zygo, plugin_limit, valid_name, CheckReport, Rule, Violation};
 
-/// §15.6 limits on raw bytes.
-const FILE_LIMIT: u64 = 1_048_576;
-const PLUGIN_LIMIT: u64 = 4_194_304;
 const MANIFEST: &str = "manifest.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,10 +139,10 @@ fn open_nofollow(base: &Path, rel: &str) -> Result<File, bool> {
     Ok(f)
 }
 
-/// Reads at most `FILE_LIMIT + 1` bytes.
-fn read_limited(f: File) -> std::io::Result<Vec<u8>> {
+/// Reads at most `limit + 1` bytes.
+fn read_limited(f: File, limit: u64) -> std::io::Result<Vec<u8>> {
     let mut b = vec![];
-    f.take(FILE_LIMIT + 1).read_to_end(&mut b)?;
+    f.take(limit + 1).read_to_end(&mut b)?;
     Ok(b)
 }
 
@@ -185,16 +182,17 @@ pub fn verify(root: &Path, e: &StoredEntry) -> bool {
         let Ok(f) = open_nofollow(&dir, rel) else { return false };
         let exec = exec_bit(&f);
         let ok_exec = !cfg!(unix) || exec == fe.exec;
-        read_limited(f).is_ok_and(|b| b.len() as u64 <= FILE_LIMIT && sha(&b) == fe.sha256) && ok_exec
+        read_limited(f, file_limit(rel)).is_ok_and(|b| b.len() as u64 <= file_limit(rel) && sha(&b) == fe.sha256) && ok_exec
     })
 }
 
-/// One stored file: safe path, listed in the entry, no symlink, ≤ 1 MiB, hash equal.
+/// One stored file: safe path, listed in the entry, no symlink, within its limit (1 MiB; 16 MiB for
+/// `zygo/plugin.wasm`), hash equal.
 pub fn read_verified(root: &Path, e: &StoredEntry, rel: &str) -> anyhow::Result<Vec<u8>> {
     let fe = e.files.get(rel).filter(|_| safe_rel(rel) && entry_ok(e) && dirs_real(root, e)).ok_or_else(|| anyhow!("{rel}: not a stored file"))?;
     let f = open_nofollow(&entry_dir(root, e), rel).map_err(|_| anyhow!("{rel}: not a regular file in the store"))?;
-    let b = read_limited(f).with_context(|| rel.to_string())?;
-    if b.len() as u64 > FILE_LIMIT || sha(&b) != fe.sha256 {
+    let b = read_limited(f, file_limit(rel)).with_context(|| rel.to_string())?;
+    if b.len() as u64 > file_limit(rel) || sha(&b) != fe.sha256 {
         bail!("{rel}: store copy differs from its manifest");
     }
     Ok(b)
@@ -335,7 +333,7 @@ pub(crate) fn stage_by(
     }
     let pj = open_nofollow(plugin_dir, PJ).map_err(|l| viol(if l { Rule::Symlink } else { Rule::Malformed }, PJ, "unreadable"))?;
     let pj: serde_json::Value =
-        read_limited(pj).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| viol(Rule::Malformed, PJ, "not JSON"))?;
+        read_limited(pj, file_limit(PJ)).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| viol(Rule::Malformed, PJ, "not JSON"))?;
     let field = |k: &str| pj.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
     let (name, version) = (field("name"), field("version"));
     let mut entry = StoredEntry { marketplace: marketplace.into(), plugin: name.clone(), version: version.clone(), ..Default::default() };
@@ -356,6 +354,7 @@ pub(crate) fn stage_by(
     b.create(&tmp).map_err(|e| fail(viol(Rule::Malformed, ".", e.to_string())))?;
 
     let mut total = 0u64;
+    let total_limit = plugin_limit(copied.iter().any(|c| in_zygo(c)));
     let mut files: BTreeMap<String, FileEntry> = BTreeMap::new();
     for rel in copied {
         if Instant::now() >= deadline {
@@ -367,14 +366,15 @@ pub(crate) fn stage_by(
         let f = open_nofollow(plugin_dir, rel)
             .map_err(|l| fail(if l { viol(Rule::Symlink, rel, "symlinks are refused") } else { viol(Rule::Malformed, rel, "unreadable") }))?;
         let exec = exec_bit(&f) || modes.get(rel).is_some_and(|m| m == "100755");
-        let bytes = read_limited(f).map_err(|e| fail(viol(Rule::Malformed, rel, e.to_string())))?;
+        let limit = file_limit(rel);
+        let bytes = read_limited(f, limit).map_err(|e| fail(viol(Rule::Malformed, rel, e.to_string())))?;
         let n = bytes.len() as u64;
-        if n > FILE_LIMIT {
-            return Err(fail(viol(Rule::FileTooLarge, rel, format!("over {FILE_LIMIT} bytes"))));
+        if n > limit {
+            return Err(fail(viol(Rule::FileTooLarge, rel, format!("over {limit} bytes"))));
         }
         total += n;
-        if total > PLUGIN_LIMIT {
-            return Err(fail(viol(Rule::PluginTooLarge, ".", format!("over {PLUGIN_LIMIT} bytes"))));
+        if total > total_limit {
+            return Err(fail(viol(Rule::PluginTooLarge, ".", format!("over {total_limit} bytes"))));
         }
         let dst = rel.split('/').fold(tmp.clone(), |p, s| p.join(s));
         let res = (|| -> std::io::Result<()> {

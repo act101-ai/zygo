@@ -22,7 +22,7 @@
    {"matcher":"Bash|Read|Grep|Glob|WebFetch","hooks":[{"type":"command","command":"<ZYGO> hook trim"}]},
    {"matcher":"*","hooks":[{"type":"command","command":"<ZYGO> hook work"}]}],
   "PostToolUseFailure":[{"matcher":"*","hooks":[{"type":"command","command":"<ZYGO> hook work"}]}],
-  "SubagentStop":[{"hooks":[{"type":"command","command":"<ZYGO> hook work"}]}],
+  "SubagentStop":[{"hooks":[{"type":"command","command":"<ZYGO> hook guard"}]},{"hooks":[{"type":"command","command":"<ZYGO> hook work"}]}],
   "SubagentStart":[{"hooks":[{"type":"command","command":"<ZYGO> hook session-start"}]}],
   "SessionStart":[{"hooks":[{"type":"command","command":"<ZYGO> hook session-start"}]}],
   "UserPromptSubmit":[{"hooks":[{"type":"command","command":"<ZYGO> hook prompt"}]}],

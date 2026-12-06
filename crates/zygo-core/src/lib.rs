@@ -6,6 +6,7 @@ pub mod ids;
 pub mod module;
 pub mod overrides;
 pub mod paths;
+pub mod plugin_set;
 pub mod registry;
 pub mod session_dir;
 pub mod session_view;

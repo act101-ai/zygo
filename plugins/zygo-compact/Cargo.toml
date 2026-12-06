@@ -1,0 +1,12 @@
+[package]
+name = "zygo-compact"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+zygo-plugin-api.workspace = true

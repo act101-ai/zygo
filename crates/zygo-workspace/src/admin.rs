@@ -751,7 +751,7 @@ fn mail_lock(store: &Store, label: &str) -> Result<Option<FileLock>, ForgetError
     }
 }
 
-/// S§7.6 step 1 (MS-21): the lock of `mail/sync/lock` (the sync's lock, `SyncPaths::lock` of `zygo-mail-sync`),
+/// S§7.6 step 1 (MS-21): the lock of `mail/sync/lock` (the sync's lock, `SyncPaths::lock` of the plugin `zygo-mail`),
 /// taken at once. `mail/`, `mail/sync/` (each `0700`) and the lock file (`0600`) are made when missing, and no link is
 /// followed, so a sync that starts meanwhile waits for this lock and then finds the workspace gone (review F1).
 /// `None` when `mail/` or `mail/sync/` is a link or not a folder: the workspace has no mail, and nothing is made

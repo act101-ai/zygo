@@ -11,6 +11,7 @@ use zygo_config::{Dialect, Merged};
 
 use crate::cache::CacheStage;
 use crate::errors::ZygoError;
+use crate::plugin_stage::PluginStage;
 use crate::provider::{Candidate, KeyResolver, ProviderStage};
 #[cfg(feature = "test-hooks")]
 use crate::redact_stage::RedactLimits;
@@ -151,13 +152,15 @@ pub struct StageRow {
     pub make: fn(&StageDeps) -> Arc<dyn Stage>,
 }
 
-/// Stages 2 to 6 (§7.3), in order. Each pipeline holds each row; no toggle adds or removes one.
+/// Stages 2 to 6 (§7.3), then the plugin stage (PH§6.3: after `redaction`, PH-C7), in order. Each pipeline holds each
+/// row; no toggle adds or removes one.
 pub const STAGES: &[StageRow] = &[
     StageRow { name: "resolution", make: make_resolution },
     StageRow { name: "meter", make: make_meter },
     StageRow { name: "cache", make: make_cache },
     StageRow { name: "provider", make: make_provider },
     StageRow { name: "redaction", make: make_redaction },
+    StageRow { name: "plugin", make: make_plugin },
 ];
 
 // Each `make_*` is one body for both builds and names its stage type once (`type S`); the `let s: S` holds the type, so
@@ -200,12 +203,19 @@ fn make_redaction(_d: &StageDeps) -> Arc<dyn Stage> {
     Arc::new(s)
 }
 
+/// The plugin stage runs the session's own stages; a session with none passes through it unchanged.
+fn make_plugin(_d: &StageDeps) -> Arc<dyn Stage> {
+    type S = PluginStage;
+    let s: S = S {};
+    Arc::new(s)
+}
+
 pub struct Pipeline {
     pub stages: Vec<Arc<dyn Stage>>,
 }
 
 impl Pipeline {
-    /// The rows of `STAGES` (§7.3): resolution, meter, cache, provider, redaction.
+    /// The rows of `STAGES` (§7.3): resolution, meter, cache, provider, redaction, plugin.
     pub fn new(keys: Arc<dyn KeyResolver>) -> Pipeline {
         Pipeline::with(&StageDeps {
             keys,
@@ -285,7 +295,7 @@ mod tests {
     #[test]
     fn stages_names_are_the_order_of_section_7_3() {
         let names: Vec<&str> = STAGES.iter().map(|r| r.name).collect();
-        assert_eq!(names, ["resolution", "meter", "cache", "provider", "redaction"]);
+        assert_eq!(names, ["resolution", "meter", "cache", "provider", "redaction", "plugin"]);
     }
 
     #[test]
@@ -296,6 +306,7 @@ mod tests {
             std::any::type_name::<CacheStage>(),
             std::any::type_name::<ProviderStage>(),
             std::any::type_name::<RedactStage>(),
+            std::any::type_name::<PluginStage>(),
         ];
         assert_eq!(row_type_names(), want);
     }
@@ -303,7 +314,7 @@ mod tests {
     #[test]
     fn stages_each_constructor_holds_the_rows_in_table_order() {
         let rows = row_type_names();
-        assert_eq!(rows.len(), 5);
+        assert_eq!(rows.len(), 6);
         #[allow(unused_mut)]
         let mut pipelines = vec![("new", Pipeline::new(keys()))];
         #[cfg(feature = "test-hooks")]
@@ -312,7 +323,7 @@ mod tests {
             pipelines.push(("with_redact_limits", Pipeline::with_redact_limits(keys(), vec!["test.invalid".to_string()], RedactLimits::default())));
         }
         for (name, p) in &pipelines {
-            assert_eq!(p.stages.len(), 5, "{name}");
+            assert_eq!(p.stages.len(), 6, "{name}");
             assert_eq!(type_names(p), rows, "{name}");
         }
     }
@@ -327,7 +338,7 @@ mod tests {
         let start = code.find("fn make_resolution").expect("make_resolution");
         let end = code.find("pub struct Pipeline").expect("Pipeline");
         let rows = &code[start..end];
-        for ty in ["ResolveStage", "WindowStage", "CacheStage", "ProviderStage", "RedactStage"] {
+        for ty in ["ResolveStage", "WindowStage", "CacheStage", "ProviderStage", "RedactStage", "PluginStage"] {
             assert_eq!(rows.matches(ty).count(), 1, "{ty} in the `make_*` functions: {rows}");
         }
     }
@@ -353,7 +364,7 @@ mod tests {
             }
         }
         let body = &src[open..=end];
-        for ty in ["ResolveStage", "WindowStage", "CacheStage", "ProviderStage", "RedactStage"] {
+        for ty in ["ResolveStage", "WindowStage", "CacheStage", "ProviderStage", "RedactStage", "PluginStage"] {
             assert!(!body.contains(ty), "{ty} in `with`: {body}");
         }
         for word in ["if ", "if(", "filter"] {

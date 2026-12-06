@@ -6,12 +6,14 @@ license.workspace = true
 
 [dependencies]
 zygo-core.workspace = true
+zygo-plugin-host.workspace = true
 zygo-config.workspace = true
 zygo-results.workspace = true
 zygo-work.workspace = true
 zygo-usage.workspace = true
 zygo-workspace.workspace = true
-zygo-mail-sync.workspace = true
+# The hardened git builder of the `git` right (`git_command`, PH-22: it was reached through `zygo-mail-sync`).
+zygo-plugins.workspace = true
 zygo-redact.workspace = true
 anyhow.workspace = true
 serde.workspace = true
@@ -22,5 +24,8 @@ tokio.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+zygo-plugin-host = { workspace = true, features = ["test-support"] }
+# `testing`: the default set built from `plugins/` (PH-16).
+zygo-plugins = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 rusqlite.workspace = true

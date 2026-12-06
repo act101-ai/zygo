@@ -174,6 +174,7 @@ pub(crate) mod tests {
                 work: Some("ENG-42".into()),
                 stored_values: vec![],
                 known_plugins: Default::default(),
+                plugin_set: None,
             })
             .unwrap();
         let dir = paths(d).sessions_dir.join(&g.session);

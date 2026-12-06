@@ -1,0 +1,276 @@
+//! The seams `Host::load_set` and `LoadedSet::call` (PH§6.2 to PH§6.5), with test components made from the WAT text in
+//! `tests/fixtures/`. The deadline tests drive the epoch by hand and measure no time (PH-C5).
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use zygo_plugin_host::testing::component;
+use zygo_plugin_host::*;
+
+const POINTS: &str = include_str!("fixtures/points.wat");
+const FAULTS: &str = include_str!("fixtures/faults.wat");
+const OUTSIDE: &str = include_str!("fixtures/outside.wat");
+
+fn host(log: &Arc<MemoryLog>) -> Host {
+    Host::new(HostOpts { log: log.clone(), epoch: Epoch::Manual }).expect("host")
+}
+
+fn source(name: &str, contributes: &str, wat: &str) -> PluginSource {
+    source_with(name, "interface = [1]", contributes, wat)
+}
+
+fn source_with(name: &str, interface: &str, contributes: &str, wat: &str) -> PluginSource {
+    let text = format!("name = \"{name}\"\nversion = \"0.1.0\"\n{interface}\nwasm = \"plugin.wasm\"\n\n[contributes]\n{contributes}\n");
+    let manifest: Manifest = toml::from_str(&text).expect("manifest");
+    PluginSource { marketplace: "act101".to_string(), manifest, wasm: component(wat), digest: format!("digest-{name}") }
+}
+
+fn faults() -> Box<dyn FaultSink> {
+    Box::new(Arc::new(MemoryFaults::default()))
+}
+
+fn one(set: &LoadedSet, point: Point) -> Contribution {
+    let mut list = set.contributions(point);
+    assert_eq!(list.len(), 1, "{point:?}: {list:?}");
+    list.remove(0)
+}
+
+fn names(set: &LoadedSet, point: Point) -> Vec<(String, String)> {
+    set.contributions(point).into_iter().map(|c| (c.plugin, c.name)).collect()
+}
+
+/// The host lines of the log: the lines that are not a plugin's own `log` import.
+fn host_lines(log: &MemoryLog) -> Vec<String> {
+    log.lines().into_iter().filter(|l| !l.contains(" log: ")).collect()
+}
+
+#[test]
+fn a_component_that_exports_each_point_is_called_and_its_reply_returned() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let contributes = r#"
+stages = ["stage"]
+hooks = ["hook"]
+guards = ["guard"]
+segments = ["segment"]
+filters = ["filter"]
+tools = ["echo"]
+verbs = ["verb"]
+sentences = ["sentence"]
+doctor = ["doctor"]
+config = ["config"]
+metrics = ["metric"]
+"#;
+    let mut set = host.load_set(vec![source("all", contributes, POINTS)], faults());
+    assert_eq!(set.lines, Vec::<String>::new());
+    for point in Point::ALL {
+        let c = one(&set, *point);
+        assert_eq!(c.plugin, "all");
+        assert_eq!(c.point, *point);
+    }
+
+    let stage = one(&set, Point::ProxyStage);
+    let meta = RequestMeta { provider: "anthropic".into(), model: "m".into(), path: "/v1/messages".into() };
+    let got = set.call(&stage, Call::StageRequest { meta, body: b"{}".to_vec() });
+    assert_eq!(got, Outcome::Contributed(Reply::Stage(StageResult::Changed(b"req!".to_vec()))));
+    let meta = ResponseMeta { status: 200, model: "m".into() };
+    let got = set.call(&stage, Call::StageResponse { meta, events: vec!["e".into()] });
+    assert_eq!(got, Outcome::Contributed(Reply::Stage(StageResult::Pass)));
+
+    let hook = one(&set, Point::Hook);
+    let payload = r#"{"additionalContext":"x"}"#.to_string();
+    let got = set.call(&hook, Call::Hook { event: "Stop".into(), payload: payload.clone() });
+    assert_eq!(got, Outcome::Contributed(Reply::Hook(Some(payload))));
+
+    let guard = one(&set, Point::Guard);
+    let call = ToolCall { tool: "Bash".into(), input: r#"{"command":"rm -rf /"}"#.into() };
+    let got = set.call(&guard, Call::Guard { call, level: Level::Enforce });
+    assert_eq!(got, Outcome::Contributed(Reply::Guard(Verdict::Deny("deny: rm".into()))));
+
+    let segment = one(&set, Point::Segment);
+    let got = set.call(&segment, Call::Segment { status: "{}".into(), width: 80 });
+    assert_eq!(got, Outcome::Contributed(Reply::Segment(Some(SegmentText { text: "seg".into(), drop: 7 }))));
+
+    let filter = one(&set, Point::Filter);
+    let got = set.call(&filter, Call::FilterMatches { command: "cargo test".into() });
+    assert_eq!(got, Outcome::Contributed(Reply::Matches(true)));
+    let got = set.call(&filter, Call::FilterShape { command: "cargo test".into(), output: "long".into() });
+    assert_eq!(got, Outcome::Contributed(Reply::Shape(Some("short".into()))));
+
+    let tool = one(&set, Point::Tool);
+    let got = set.call(&tool, Call::ToolList);
+    let def = ToolDef { name: "echo".into(), description: "Echo.".into(), input_schema: "{}".into() };
+    assert_eq!(got, Outcome::Contributed(Reply::Tools(vec![def])));
+    let got = set.call(&tool, Call::ToolCall { args: "{}".into() });
+    assert_eq!(got, Outcome::Contributed(Reply::ToolResult(ToolResult { text: "done".into(), is_error: false })));
+
+    let verb = one(&set, Point::Verb);
+    let got = set.call(&verb, Call::Verb { args: vec!["a".into()], tty: false });
+    let out = VerbOutput { stdout: "out\n".into(), stderr: String::new(), code: 3 };
+    assert_eq!(got, Outcome::Contributed(Reply::Verb(out)));
+
+    let sentence = one(&set, Point::Sentence);
+    let got = set.call(&sentence, Call::Sentence { facts: "{}".into() });
+    assert_eq!(got, Outcome::Contributed(Reply::Sentence(Some("Facts.".into()))));
+
+    let doctor = one(&set, Point::Doctor);
+    let got = set.call(&doctor, Call::Doctor);
+    assert_eq!(got, Outcome::Contributed(Reply::Doctor(CheckResult::Warn("slow".into()))));
+
+    let config = one(&set, Point::Config);
+    let got = set.call(&config, Call::Config { config: "a = 1".into() });
+    assert_eq!(got, Outcome::Contributed(Reply::ConfigErrors(vec!["bad key".into()])));
+
+    let metric = one(&set, Point::Metric);
+    let got = set.call(&metric, Call::Metric { rows: "[]".into() });
+    assert_eq!(got, Outcome::Contributed(Reply::Metric(vec![Count { name: "calls".into(), value: 42 }])));
+
+    assert_eq!(log.lines(), Vec::<String>::new());
+}
+
+#[test]
+fn the_deadline_of_each_point_is_50_ms_or_2_s() {
+    use std::time::Duration;
+    let fast = [Point::ProxyStage, Point::Guard, Point::Segment, Point::Filter];
+    for point in Point::ALL {
+        let want = if fast.contains(point) { Duration::from_millis(50) } else { Duration::from_secs(2) };
+        assert_eq!(point.deadline(), want, "{point:?}");
+    }
+    assert_eq!(HOST_INTERFACE, &[1]);
+}
+
+fn fault_call(hook_name: &str, tick: bool) -> (Outcome, Vec<String>) {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let mut set = host.load_set(vec![source("faulty", &format!("hooks = [\"{hook_name}\"]"), FAULTS)], faults());
+    assert_eq!(set.lines, Vec::<String>::new());
+    let c = one(&set, Point::Hook);
+    let done = Arc::new(AtomicBool::new(false));
+    let ticker = tick.then(|| {
+        let epoch = host.epoch();
+        let done = done.clone();
+        std::thread::spawn(move || {
+            while !done.load(Ordering::SeqCst) {
+                epoch.tick();
+                std::thread::yield_now();
+            }
+        })
+    });
+    let got = set.call(&c, Call::Hook { event: "Stop".into(), payload: "{}".into() });
+    done.store(true, Ordering::SeqCst);
+    if let Some(t) = ticker {
+        t.join().expect("ticker");
+    }
+    (got, host_lines(&log))
+}
+
+#[test]
+fn a_call_past_its_deadline_is_absent_with_one_line() {
+    let (got, lines) = fault_call("spin", true);
+    assert_eq!(got, Outcome::Absent(FaultKind::Deadline));
+    assert_eq!(lines, vec!["plugin act101:faulty: hook spin: deadline; contribution absent".to_string()]);
+}
+
+#[test]
+fn a_call_past_64_mib_is_absent_with_one_line() {
+    let (got, lines) = fault_call("grow", false);
+    assert_eq!(got, Outcome::Absent(FaultKind::Memory));
+    assert_eq!(lines, vec!["plugin act101:faulty: hook grow: memory; contribution absent".to_string()]);
+}
+
+#[test]
+fn a_trap_is_absent_with_one_line() {
+    let (got, lines) = fault_call("trap", false);
+    assert_eq!(got, Outcome::Absent(FaultKind::Trap));
+    assert_eq!(lines, vec!["plugin act101:faulty: hook trap: trap; contribution absent".to_string()]);
+}
+
+#[test]
+fn the_third_fault_turns_the_plugin_off_and_later_calls_are_absent_with_no_call() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let sink = Arc::new(MemoryFaults::default());
+    let mut set = host.load_set(vec![source("faulty", "hooks = [\"logtrap\", \"quiet\"]", FAULTS)], Box::new(sink.clone()));
+    let hooks = set.contributions(Point::Hook);
+    let (logtrap, quiet) = (&hooks[0], &hooks[1]);
+    let call = || Call::Hook { event: "Stop".into(), payload: "{}".into() };
+    let called = |log: &MemoryLog| log.lines().iter().filter(|l| l.as_str() == "plugin act101:faulty log: called").count();
+
+    for n in 1..=2 {
+        assert_eq!(set.call(logtrap, call()), Outcome::Absent(FaultKind::Trap));
+        assert_eq!(sink.count("faulty"), n);
+        assert!(!set.is_off("faulty"));
+    }
+    assert_eq!(set.call(quiet, call()), Outcome::Contributed(Reply::Hook(None)));
+    assert_eq!(set.call(logtrap, call()), Outcome::Absent(FaultKind::Trap));
+    assert_eq!(sink.count("faulty"), 3);
+    assert!(set.is_off("faulty"));
+    assert_eq!(called(&log), 3);
+    let off: Vec<String> = log.lines().into_iter().filter(|l| l.ends_with("off: faults")).collect();
+    assert_eq!(off, vec!["plugin act101:faulty off: faults".to_string()]);
+
+    // Off: no call is made, so no log line, no fault and no output from either contribution.
+    assert_eq!(set.call(logtrap, call()), Outcome::Absent(FaultKind::Trap));
+    assert!(matches!(set.call(quiet, call()), Outcome::Absent(_)));
+    assert_eq!(called(&log), 3);
+    assert_eq!(sink.count("faulty"), 3);
+}
+
+#[test]
+fn a_manifest_with_no_supported_major_is_refused_with_the_mismatch_line() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let set = host.load_set(vec![source_with("old", "interface = [2]", "hooks = [\"hook\"]", POINTS)], faults());
+    assert_eq!(set.lines, vec!["plugin act101:old: needs host interface 2, zygo has 1; plugin off".to_string()]);
+    assert_eq!(set.contributions(Point::Hook), Vec::new());
+}
+
+#[test]
+fn a_second_contribution_of_one_name_is_refused_with_one_line_naming_both_plugins() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let plugins = vec![source("beta", "hooks = [\"same\", \"own\"]", POINTS), source("alpha", "hooks = [\"same\"]", POINTS)];
+    let set = host.load_set(plugins, faults());
+    assert_eq!(set.lines, vec!["plugin act101:beta: hook same is already given by plugin act101:alpha; refused".to_string()]);
+    let want = vec![("alpha".to_string(), "same".to_string()), ("beta".to_string(), "own".to_string())];
+    assert_eq!(names(&set, Point::Hook), want);
+}
+
+#[test]
+fn contributions_follow_the_order_rule() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let plugins = vec![
+        source("zzz-other", "tools = [\"zeta\", \"alpha_tool\"]", POINTS),
+        source("zygo-mail", "tools = [\"mail_extra\", \"mail_send\"]", POINTS),
+        source("aaa-other", "tools = [\"aaa\"]", POINTS),
+        source("zygo-compact", "tools = [\"compact_extra\", \"compact\"]", POINTS),
+    ];
+    let set = host.load_set(plugins, faults());
+    assert_eq!(set.lines, Vec::<String>::new());
+    let want: Vec<(String, String)> = [
+        // Core-listed names, in the order of `zygo_core::module::order::TOOLS`.
+        ("zygo-compact", "compact"),
+        ("zygo-mail", "mail_send"),
+        // The default set, in the order of PH§6.1.
+        ("zygo-compact", "compact_extra"),
+        ("zygo-mail", "mail_extra"),
+        // Other plugins, by plugin name.
+        ("aaa-other", "aaa"),
+        ("zzz-other", "zeta"),
+        ("zzz-other", "alpha_tool"),
+    ]
+    .iter()
+    .map(|(p, n)| (p.to_string(), n.to_string()))
+    .collect();
+    assert_eq!(names(&set, Point::Tool), want);
+}
+
+#[test]
+fn a_component_that_imports_outside_zygo_host_is_refused_at_load() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let set = host.load_set(vec![source("evil", "", OUTSIDE)], faults());
+    assert_eq!(set.lines, vec!["plugin act101:evil: imports evil:net/socket, outside zygo:host; plugin off".to_string()]);
+    assert_eq!(set.contributions(Point::Hook), Vec::new());
+}

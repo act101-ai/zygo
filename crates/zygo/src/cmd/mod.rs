@@ -31,6 +31,7 @@ pub mod mcp;
 pub mod member;
 pub mod plan;
 pub mod plugin;
+pub mod plugin_verbs;
 pub mod plugins;
 pub mod profile;
 pub mod redaction;
@@ -123,15 +124,6 @@ pub(crate) fn tmux_program() -> PathBuf {
     find_tmux().unwrap_or_else(|| PathBuf::from(NO_TMUX_PATH))
 }
 
-/// A usable session id (D8): `ZYGO_SESSION` as `env` gives it (`std::env::var_os` outside tests), `None` when it is
-/// unset or empty. Its users are the two reads that need a session id: `/zygo:down` (`down::session_of`) and the
-/// `zygo down` CLI form (`down::cli_opts`). It does not decide "inside an agent": that rule counts an empty value as
-/// set (AU64, AU95; `zygo-workspace/src/env.rs:62`, `up.rs:897`, `up.rs:1094`), so `zygo up` passes
-/// `ZYGO_SESSION` as it is.
-pub(crate) fn usable_session_id(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::ffi::OsString> {
-    env("ZYGO_SESSION").filter(|v| !v.is_empty())
-}
-
 /// The merged user config only (D3, AU10, AU22): no repository and no team layer.
 pub(crate) fn user_merged(paths: &Paths) -> Result<zygo_config::Merged, zygo_config::ConfigError> {
     zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None })
@@ -160,11 +152,6 @@ pub(crate) fn cwd_error(e: &std::io::Error) -> String {
     format!("cannot read the current folder: {}", zygo_core::esc(&e.to_string()))
 }
 
-/// The D10 text of a failed `std::env::current_exe()`, without the `zygo: ` prefix.
-pub(crate) fn exe_error(e: &std::io::Error) -> String {
-    format!("cannot find the zygo binary: {}", zygo_core::esc(&e.to_string()))
-}
-
 /// `std::env::current_dir()` for a CLI arm (D10): on error, prints `zygo: <cwd_error>` and gives exit 1.
 pub(crate) fn cwd_or_exit() -> Result<PathBuf, i32> {
     std::env::current_dir().map_err(|e| {
@@ -173,12 +160,111 @@ pub(crate) fn cwd_or_exit() -> Result<PathBuf, i32> {
     })
 }
 
-/// `std::env::current_exe()` for a CLI arm (D10): on error, prints `zygo: <exe_error>` and gives exit 1.
-pub(crate) fn exe_or_exit() -> Result<PathBuf, i32> {
-    std::env::current_exe().map_err(|e| {
-        print_err(&format!("zygo: {}\n", exe_error(&e)));
-        1
-    })
+/// The plugin of the default set that gives the workspace verbs, the hook `workspace` and the workspace checks (PH-23).
+pub(crate) const WORKSPACE_PLUGIN: &str = "zygo-workspace";
+
+/// The line when the plugin `zygo-workspace` of the default set is not loaded (PH-23).
+pub(crate) const NO_WORKSPACE_PLUGIN: &str = "the plugin zygo-workspace is not loaded; zygo plugins shows the plugins of the default set";
+
+/// The reply of a verb of a plugin of the default set (`zygo-workspace`, `zygo-work`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PluginVerbOut {
+    pub stdout: String,
+    pub stderr: String,
+    pub code: i32,
+}
+
+/// The plugin of the default set that gives the verbs `plan` and `lead-edit` (PH-24).
+pub(crate) const WORK_PLUGIN: &str = "zygo-work";
+
+/// The line when the plugin `zygo-work` of the default set is not loaded (PH-24).
+pub(crate) const NO_WORK_PLUGIN: &str = "the plugin zygo-work is not loaded; zygo plugins shows the plugins of the default set";
+
+/// The verb `name` of the plugin `zygo-workspace` (PH-23; the protocol of `plugins/zygo-workspace/src/verb.rs`): the
+/// form (`cli` or `slash`) and `save` or `-` before `args`. The plugins are the session's (`ctx.session_dir`), else
+/// those of the user config. A CLI call runs in CLI mode, with zygo's stdin, stdout and stderr (D42); a slash call gets
+/// the time left of the hook bound (D43). `Err`: the line when the plugin is not loaded or faults.
+pub(crate) fn workspace_verb(ctx: &VerbCtx, name: &str, args: &[String]) -> Result<PluginVerbOut, String> {
+    workspace_verb_with(ctx, name, args, zygo_plugin_host::session::SessionOpts::default())
+}
+
+/// [`workspace_verb`] with the session options `base` (the CLI mode is set from `ctx`): `zygo up` gives the team read
+/// of `core-config.team-max-members` there (PH-23).
+pub(crate) fn workspace_verb_with(
+    ctx: &VerbCtx,
+    name: &str,
+    args: &[String],
+    base: zygo_plugin_host::session::SessionOpts,
+) -> Result<PluginVerbOut, String> {
+    plugin_verb_with(ctx, WORKSPACE_PLUGIN, NO_WORKSPACE_PLUGIN, name, args, base, true)
+}
+
+/// The verb `name` of the plugin `plugin` of the default set, by the protocol of [`workspace_verb`]; `missing` is the
+/// line when the plugin is not loaded. With `fallback` false, a call in a session uses the plugins of the session only:
+/// the plugins of the user config run in a scratch folder, and a verb that writes the session folder must not write
+/// there. The caller holds no lock of stdin: a CLI call gives zygo's stdin to the plugin.
+pub(crate) fn plugin_verb_with(
+    ctx: &VerbCtx,
+    plugin: &str,
+    missing: &str,
+    name: &str,
+    args: &[String],
+    base: zygo_plugin_host::session::SessionOpts,
+    fallback: bool,
+) -> Result<PluginVerbOut, String> {
+    use zygo_plugin_host::{Call, Form, Outcome, Point, Reply};
+    let mut full = vec![if ctx.slash { "slash" } else { "cli" }.to_string(), if ctx.save { "save" } else { "-" }.to_string()];
+    full.extend(args.iter().cloned());
+    let form = if ctx.slash {
+        Form::Slash { left: zygo_hooks::prompt::verb_time_left().unwrap_or(std::time::Duration::from_millis(4500)) }
+    } else {
+        Form::Cli
+    };
+    let opts = zygo_plugin_host::session::SessionOpts { cli: !ctx.slash, ..base };
+    let mut tries = vec![ctx.session_dir.as_ref()];
+    if ctx.session_dir.is_some() && fallback {
+        tries.push(None);
+    }
+    for sd in tries {
+        let Some(plugins) = plugin_verbs::open_with(&ctx.paths, sd, &|| plugin_verbs::local_merged(&ctx.paths), opts.clone()) else { continue };
+        let (mut session, _scratch) = plugins.into_parts();
+        // D64: the first-party plugin only, never a plugin of that name from another source.
+        let Some(c) = session.first_party_contribution(Point::Verb, plugin, name) else {
+            continue;
+        };
+        return match session.call_as(&c, Call::Verb { args: full, tty: !ctx.slash && std::io::IsTerminal::is_terminal(&std::io::stdout()) }, form) {
+            Outcome::Contributed(Reply::Verb(o)) => Ok(PluginVerbOut { stdout: o.stdout, stderr: o.stderr, code: o.code }),
+            Outcome::Contributed(_) => Err(format!("zygo {name}: plugin {plugin}: not a verb reply")),
+            Outcome::Absent(kind) => Err(format!("zygo {name}: plugin {plugin}: verb fault ({}); no result", kind.as_str())),
+        };
+    }
+    Err(format!("zygo {name}: {missing}"))
+}
+
+/// [`workspace_verb`] for a verb that gives a text: code 0 is the text, code 2 a [`UsageError`], code 3 an
+/// [`EscapedLines`] of the stderr lines, any other code an error with the plugin's stderr; a plugin that is not loaded
+/// or faults is an error with its line.
+pub(crate) fn workspace_text(ctx: &VerbCtx, name: &str, args: &[String]) -> anyhow::Result<String> {
+    verb_text(workspace_verb(ctx, name, args))
+}
+
+/// The text of a plugin verb reply by the codes of [`workspace_text`].
+pub(crate) fn verb_text(r: Result<PluginVerbOut, String>) -> anyhow::Result<String> {
+    match r {
+        Ok(o) if o.code == 0 => Ok(o.stdout),
+        Ok(o) if o.code == 2 => Err(UsageError(o.stderr).into()),
+        Ok(o) if o.code == 3 => Err(EscapedLines::new(o.stderr.lines()).into()),
+        Ok(o) => Err(anyhow::anyhow!(o.stderr)),
+        Err(line) => Err(anyhow::anyhow!(line)),
+    }
+}
+
+/// The verb `name` of the plugin `zygo-work` (PH-24) with the facts `facts` of the core's verb seam
+/// (`SessionOpts::work_facts`, read by the plugin through `work-units.facts`), by the codes of [`workspace_text`]. In a
+/// session only the session's plugins run it: its verbs write the session folder (the plan report, the lead edit base).
+pub(crate) fn work_text(ctx: &VerbCtx, name: &str, args: &[String], facts: serde_json::Value) -> anyhow::Result<String> {
+    let base = zygo_plugin_host::session::SessionOpts { work_facts: Some(facts.to_string()), ..Default::default() };
+    verb_text(plugin_verb_with(ctx, WORK_PLUGIN, NO_WORK_PLUGIN, name, args, base, false))
 }
 
 /// The `VerbCtx` of a CLI form.
@@ -316,11 +402,11 @@ enum Cmd {
         #[command(subcommand)]
         sub: PluginCmd,
     },
-    /// Provider credentials: <provider> add|list|status|rm
+    /// Provider credentials: <provider> add|list|status|rm; list (every provider)
     Auth {
-        /// A configured provider name
+        /// A configured provider name, or `list` alone for every provider
         provider: String,
-        verb: auth::Verb,
+        verb: Option<auth::Verb>,
         name: Option<String>,
     },
     /// Configuration
@@ -391,6 +477,9 @@ enum Cmd {
         #[arg(long)]
         event: Option<String>,
     },
+    /// Internal: the mark line of a subagent's background command records its process group (D70)
+    #[command(hide = true, name = "bg-mark")]
+    BgMark { file: std::path::PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -582,15 +671,24 @@ fn verb_gate(c: &Cmd) -> Option<i32> {
 /// the refused shell form `zygo lead-edit` (L§6.11: its handler refuses it, and it changes no file).
 fn skips_sweep(c: &Cmd) -> bool {
     match c {
-        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) | Cmd::LeadEdit { .. } => true,
+        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) | Cmd::LeadEdit { .. } | Cmd::BgMark { .. } => true,
         Cmd::Mail(mail::MailArgs { sub: Some(mail::MailCmd::Sync(s)) }) => s.background,
         _ => false,
     }
 }
 
 /// Entry point of the binary; returns the process exit code.
+/// The proxy status read of the plugins of this process (`sessions.proxy-status`, PH-23): the core client of the
+/// session folder `dir`, bounded by `bound`, and its reply as JSON text.
+fn proxy_status(dir: &std::path::Path, bound: std::time::Duration) -> Result<String, String> {
+    let c = zygo_proxy::client::SessionClient::from_session_dir(dir).map_err(|e| e.to_string())?;
+    let status = c.timeout(bound).status().map_err(|e| e.to_string())?;
+    serde_json::to_string(&status).map_err(|e| e.to_string())
+}
+
 pub fn run() -> i32 {
     set_slash_dispatch(slash);
+    zygo_plugin_host::session::set_proxy_status(std::sync::Arc::new(proxy_status));
     let parsed =
         cli_command().try_get_matches().and_then(|m| Cli::from_arg_matches(&m).map(|cli| (cli, m)).map_err(|e| e.format(&mut cli_command())));
     let (cli, matches) = match parsed {
@@ -602,6 +700,16 @@ pub fn run() -> i32 {
                 // C6: a hook invocation never fails the agent.
                 hook::error_line(e.to_string().lines().next().unwrap_or("invalid arguments"));
                 return 0;
+            }
+            // PH§6.3 "CLI verb": a verb that no core verb has may be a plugin verb; it gets the tokens after it as
+            // given. A verb that no plugin contributes keeps the CLI's error.
+            if e.kind() == ErrorKind::InvalidSubcommand
+                && let Some(name) = std::env::args().nth(1)
+            {
+                let args: Vec<String> = std::env::args().skip(2).collect();
+                if let Some(code) = plugin_verbs::run_code(&name, &args, std::io::IsTerminal::is_terminal(&std::io::stdout())) {
+                    return code;
+                }
             }
             e.exit()
         }
@@ -641,6 +749,7 @@ pub fn run() -> i32 {
         Cmd::Update { version, check } => return update::run(version.as_deref(), *check),
         Cmd::Mcp { agent } => return mcp::run(*agent),
         Cmd::Hook { name, agent, event } => return hook::run(name, agent.as_deref(), event.clone()),
+        Cmd::BgMark { file } => return hook::bg_mark(file),
         Cmd::Up(a) => return up::run(a),
         Cmd::Down(a) => return down::run(a),
         Cmd::Ls => return finish(ls::verb(&cli_ctx(), &[])),

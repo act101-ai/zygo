@@ -124,6 +124,12 @@ fn home(f: &Fx, user_toml: &str) -> PathBuf {
     let h = f.t.path().join("home");
     std::fs::create_dir_all(&h).unwrap();
     std::fs::write(h.join("config.toml"), format!("{user_toml}\n{}", common::NO_MARKETPLACE)).unwrap();
+    // PH-23: the default set (the config checks of `zygo-workspace`); an approvals file of an earlier call is kept.
+    let kept = std::fs::read(approvals(&h)).ok();
+    zygo_plugins::testing::install_default_set(&common::home_paths(&h)).unwrap();
+    if let Some(k) = kept {
+        std::fs::write(approvals(&h), k).unwrap();
+    }
     h
 }
 

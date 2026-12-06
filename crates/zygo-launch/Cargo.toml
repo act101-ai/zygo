@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 zygo-core.workspace = true
+zygo-plugin-host.workspace = true
 zygo-config.workspace = true
 zygo-proxy.workspace = true
 zygo-plugins.workspace = true
@@ -29,12 +30,13 @@ rustls.workspace = true
 serde.workspace = true
 
 [features]
-# `zygo-workspace/test-hooks`: `tests/stub_member.rs` compiles `crates/zygo/tests/common`, whose workspace harness
-# uses `zygo_workspace::mux::testing` (M2).
-test-hooks = ["zygo-workspace/test-hooks"]
+# `tests/stub_member.rs` compiles `crates/zygo/tests/common`: its workspace harness uses `zygo_workspace::mux::testing`
+# (M2) and it installs the default set with `zygo_plugins::testing` (PH§6.10).
+test-hooks = ["zygo-workspace/test-hooks", "zygo-plugins/test-support"]
 
 [dev-dependencies]
 zygo-launch = { path = ".", features = ["test-hooks"] }
+zygo-plugin-host = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 jsonschema = { version = "=0.61.2", default-features = false }
 

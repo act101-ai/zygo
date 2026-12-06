@@ -43,11 +43,20 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         verb("compact"),
         verb("redaction"),
         verb("guards"),
+        // The toggle verb of the plugin `zygo-work` (PH-24): it writes the `[features]` key `work_units` (user config)
+        // or the session override, which are core state (D21), as `compact-tool` does.
+        verb("units"),
         verb("work"),
         verb("plugins"),
         verb("marketplace"),
         verb("profile"),
+        // The toggle verb of the plugin `zygo-compact` (PH-16): it writes the `[features]` key `compact_tool` of the
+        // user config, which is core state (D21).
+        verb("compact-tool"),
         verb("decision"),
+        // The verb of the plugin `zygo-mail` (PH-21): the core keeps its command line, the workspace lookup, `watch`,
+        // `sync` and the sends to `<name>@<host>` (PH-22, PH-23), and calls the plugin's verb for the local forms.
+        verb("mail"),
     ],
     segments: &[],
     sentences: &[sentence("redact"), sentence("attribution"), sentence("nav")],

@@ -1,0 +1,26 @@
+//! The filters of the plugin `zygo-shaping` (plugin host design PH§6.1 row `zygo-shaping`): `cargo-test`, `pytest`,
+//! `go-test` and `dedup`. The core shaping pipeline (`zygo_results::shape`) keeps the eligibility rules: it places
+//! `dedup` at step 2 (O§7.5) when the model may not reuse the text, and each runner filter at step 3 (O§7.6) in the
+//! order of the runners that its command parse names. This file needs only `dedup.rs`, `runner.rs` and the types
+//! `Runner`, `Step` and `Shaper` of its parent module, so a test of the core can include it with them.
+
+use super::{dedup, runner, Runner};
+
+/// The name of each filter, with its runner (`None` for `dedup`), in the order of `zygo/plugin.toml`.
+pub const FILTERS: [(&str, Option<Runner>); 4] =
+    [("cargo-test", Some(Runner::Libtest)), ("pytest", Some(Runner::Pytest)), ("go-test", Some(Runner::Gotest)), ("dedup", None)];
+
+/// Whether the filter `name` shapes the output of a command: true for each filter of the plugin, because the core
+/// decides by its own command parse where each one runs.
+pub fn matches(name: &str, _command: &str) -> bool {
+    FILTERS.iter().any(|(n, _)| *n == name)
+}
+
+/// The reply of the filter `name` on `output`. `dedup`: the counted text, or `None` for no change. A runner filter:
+/// [`runner::decide`]. `None` for a name that is not a filter of the plugin.
+pub fn shape(name: &str, output: &str) -> Option<String> {
+    match FILTERS.iter().find(|(n, _)| *n == name)?.1 {
+        None => dedup::dedup(output),
+        Some(r) => runner::decide(r, output),
+    }
+}

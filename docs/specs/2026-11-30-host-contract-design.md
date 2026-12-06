@@ -15,6 +15,8 @@ This is the first of the four Phase 5 specs (roadmap, "Plan of work" item 1). It
 
 The operator's goal **(operator, 2026-11-27)**: "a fully plugin-driven architecture for every part that we foresee extension." zygo is a plugin host. A feature is delivered as one module. A module is compiled into the binary behind a contract. Clients stay compiled.
 
+**Change 2026-12-05 (plugin host design PH§12, PH§6.1, D1, D2; node PH-27).** The paragraph above is the history text. "A module is compiled into the binary" now reads: "A core module is compiled into the binary; every other feature is a plugin." A plugin is a WebAssembly component that runs in the plugin host (crate `zygo-plugin-host`, interface `zygo:host`, `crates/zygo-plugin-host/wit/host.wit`) and ships through a marketplace (§15). As built, `Module::ALL` holds the three core modules `base`, `results` and `statusline` (`crates/zygo-core/src/module/mod.rs:202`). The six other modules of FM§6.1 moved to the default-set plugins of PH§6.1 (`plugins/*/zygo/plugin.toml`); the core keeps their declarations in `PLUGIN_DECLS` (`work_units`, `plan`, the hook, verbs and checks of `zygo-workspace`, `lead_edit`), `PLUGIN_SEGMENTS` and `PLUGIN_TOGGLES` (`crates/zygo-core/src/module/mod.rs`), so the gates, the order and the no-change set of HC§6.3 to HC§6.10 still apply. Clients stay compiled.
+
 Today no one place lists what a feature owns. A feature crosses many sites, and each site has its own gate:
 
 - The MCP tool list is an `if` chain with hard-coded gates (`build_with`, `crates/zygo-mcp/src/tools/mod.rs:14-37`).
@@ -36,6 +38,7 @@ This spec gives the one contract and the one registry that the other Phase 5 spe
 ## 3. Non-goals
 
 - Third-party modules, modules installed from outside, a module that runs out of process, a manifest file, an approval step **(operator, 2026-11-27)**.
+  **Change 2026-12-05 (plugin host design PH§12, D1; node PH-27):** this non-goal is removed; the line above is the history text. Third-party plugins from a marketplace, a manifest file (`zygo/plugin.toml`) and an approval step of their rights are in scope (PH§6.6, PH§6.7, PH§6.11). A plugin still runs inside the zygo process, in the WebAssembly sandbox, never as a separate program or a native library (PH§3, D3).
 - A change to the §15 plugin system **(operator, 2026-11-27)**.
 - The contract of one contribution kind in full (the tool schema form, the hook wiring form, the segment layout). The feature module spec and the status line spec decide these on the base of HC§6.
 - The migration of a seam. This spec migrates none. The rows P5-10 to P5-28 migrate.
@@ -659,3 +662,4 @@ Each item is a test or a command. All items: `cargo fmt --all --check` passes; `
 - 2026-12-02 (SL-7, D78 b): HC§6.11 note: the exception list holds six entries; the new entry is the removed status line style word of `crates/zygo/src/cmd/statusline.rs` (item `STYLES`), which `zygo statusline` refuses with the line of SL§6.2.
 - 2026-12-03 (L§6.12): HC§6.11 note: the exception list holds seven entries; the new entry is the Claude Code `SessionStart` source `compact` in `crates/zygo-hooks/src/session_start.rs` (item `lead_edit_at_start`), which resets the lead edit count.
 - 2026-12-02 (FM-32; feature modules design FM§12 rows HC§6.2, HC-G2 and HC§6.3, HC§6.9, HC§6.10, HC§11 items 5 and 8): the typed declarations, `capability`, the ten modules and `module::tools::SERVER` (HC§6.2; FM-3, FM-23 to FM-26, FM-31, HC-8); the four tool functions keep their checks behind the host gate, except the two closure rows, which apply the config toggle only (FM-D18, D64 a; FM-5); no block for a module with no tool, sentence or metric (FM-D17; HC-13), also in item 22; the files of FM§6.13 and the one more permitted edit (HC§6.10; FM-22); items 5 and 8 follow FM§6.1 and FM§6.3 (FM-26, FM-30, FM-1).
+- 2026-12-05 (PH-27; plugin host design PH§12, D1): HC§1 "A module is compiled into the binary" becomes "A core module is compiled into the binary; every other feature is a plugin", with the as-built core (`Module::ALL`: `base`, `results`, `statusline`) and the default-set plugins of PH§6.1; the HC§3 non-goal "third-party modules, modules installed from outside, a module that runs out of process, a manifest file, an approval step" is removed. The history text of both stays.

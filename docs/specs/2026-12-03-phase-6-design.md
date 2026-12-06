@@ -34,6 +34,8 @@ The noisy success fixture must save at least 20% of the bytes in the view Zygo w
 
 The existing `cargo test`, `pytest` and `go test` shapers carry forward. Consider `npm test` once there is a fixture for an identifiable underlying runner. Revisit a TOML filter format when a second new filter gives concrete evidence about which rules to share.
 
+**Change 2026-12-05 (plugin host design PH§12, PH§6.1, D5, D17; node PH-27).** This feature is the on-request plugin `zygo-cargo-build` (PH§6.1): it is not in the `zygo` binary and not in the default set, and a user adds it with `zygo plugins enable act101:zygo-cargo-build`. It contributes a shaping filter to the core shaping pipeline, which keeps the eligibility rules, the result marker and the store call (PH§6.1, PH§6.3). The dedup step and the `cargo test`, `pytest` and `go test` shapers named above are now filters of the default-set plugin `zygo-shaping`. The text of this section is not rewritten here: its rewrite as a plugin spec against `zygo:host@1` comes first (D17). Where this text says built-in or default, read it as the history text.
+
 ## 3. Dependency docs
 
 Moved to Phase 7 (`docs/roadmap/phase-7.md`, P7-3).
@@ -56,6 +58,8 @@ Keep a durable record of the node named by each continuation, scoped to the exec
 
 Acceptance runs a graph in which completing A is what makes B ready. After the lead tries to stop, it must start B without operator input or a duplicate assignment. Additional traces cover a stale acceptance result, a repeated stop with no progress, a new node after progress, a stop outside execution, and a drain with unread mail.
 
+**Change 2026-12-05 (plugin host design PH§12, PH§6.1, D5, D17; node PH-27).** This feature is the on-request plugin `zygo-continue` (PH§6.1): it is not in the `zygo` binary and not in the default set, and a user adds it with `zygo plugins enable act101:zygo-continue`. It contributes a hook on the `Stop` event, with the `execute-work` skill as its client part (PH§6.1, PH§6.3). The text of this section is not rewritten here: its rewrite as a plugin spec against `zygo:host@1` comes first (D17). Where this text says built-in or default, read it as the history text.
+
 ## 5. Loop detection
 
 Extend work-unit tool-call recording. Scope the detector to the attributed agent and unit attempt. In a short rolling window, fingerprint the tool and normalized input. Use the exit status and result fingerprint when available to distinguish a retry that changes the outcome. Preserve meaningful differences in inputs. Keep fingerprints and safe outcome metadata in detector state. A notification can show the safe command name or check ID and the repeat count. The detector does not add raw tool inputs or outputs to the work log.
@@ -65,6 +69,8 @@ An edit or other verified progress in the relevant checkout starts a fresh obser
 Use the existing guard levels. `monitor` records the event. `notify`, the default, also surfaces the evidence. `enforce` denies the next known repeated call before it runs and permits a different action. If attribution or the evidence needed for a denial is missing, observe without denying. Item P6-3 uses an active enforce event to ask the lead to redirect, escalate or hand back. The lead or graph controller owns the verdict and may mark the node `BLOCKED`.
 
 Acceptance pairs repeated tests with intervening edits against a failing test that alternates with the same read. The first trace runs quietly. The second produces one actionable event and, at enforce, the next identical attempt is refused even if the agent never reaches Stop. A different attempt still runs.
+
+**Change 2026-12-05 (plugin host design PH§12, PH§6.1, D5, D17; node PH-27).** This feature is the on-request plugin `zygo-loop` (PH§6.1): it is not in the `zygo` binary and not in the default set, and a user adds it with `zygo plugins enable act101:zygo-loop`. It contributes a guard and a `PostToolUse` hook (PH§6.3). The text of this section is not rewritten here: its rewrite as a plugin spec against `zygo:host@1` comes first (D17). Where this text says built-in or default, read it as the history text.
 
 ## 6. Swarm
 
@@ -79,6 +85,8 @@ Add a default quota segment to line 1 in a Claude Code session in login mode (a 
 The bar drains as quota is used. In a narrow pane, drop the reset countdown first and keep the percentage labeled `left`. Use the existing HUD layout and plain-text fallbacks. An absent or invalid percentage hides the segment. An absent or expired reset time still permits a bar with the supplied percentage. Refresh it with the regular HUD input. The segment adds no polling, local token estimate or quota enforcement.
 
 Acceptance covers 0%, 40% and 100% used, missing inputs, a narrow pane, and absence outside login mode. Record a signed-in Claude Code fixture with the payload fields when verifying the client integration.
+
+**Change 2026-12-05 (plugin host design PH§12, PH§6.1, D5, D17; node PH-27).** This feature is the on-request plugin `zygo-quota` (PH§6.1): it is not in the `zygo` binary and not in the default set, and a user adds it with `zygo plugins enable act101:zygo-quota`. It contributes a HUD segment to the core HUD frame (PH§6.1, PH§6.3). The text of this section is not rewritten here: its rewrite as a plugin spec against `zygo:host@1` comes first (D17). Where this text says built-in or default, read it as the history text.
 
 ## 8. Decisions and proposed details
 
@@ -100,3 +108,7 @@ Acceptance covers 0%, 40% and 100% used, missing inputs, a narrow pane, and abse
 ## 9. Auth providers (P6-7)
 
 The design is `docs/specs/2026-12-03-auth-providers-design.md`, approved 2026-12-03, with its ledger `docs/work/auth-providers/decisions.md`. The `grok` kind (A§5.6a) is Phase 7 (P7-2).
+
+## Changes
+
+- 2026-12-05 (PH-27; plugin host design PH§12, D17): P6§2, P6§4, P6§5 and P6§7 each get a note that the feature is an on-request plugin (`zygo-cargo-build`, `zygo-continue`, `zygo-loop`, `zygo-quota`). The sections are not rewritten (D17).

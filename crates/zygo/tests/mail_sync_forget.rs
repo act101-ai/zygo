@@ -11,17 +11,12 @@ use std::process::Output;
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use ulid::Ulid;
 use zygo::cmd::ws::forget_cmd;
-use zygo_config::{builtin_patterns, RedactionConfig, SyncSettings};
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
-use zygo_mail_sync::address::Address;
-use zygo_mail_sync::outbox::{count, send_remote_with, SendError};
-use zygo_mail_sync::registry::{write_cache, MemberCache};
-use zygo_mail_sync::state::SyncPaths;
-use zygo_redact::secret::DeadlinePolicy;
-use zygo_workspace::state::{MemberRecord, Phase};
+use zygo_hooks::mail_sync::{count, write_cache, MemberCache, SyncPaths};
+use zygo_workspace::mail::{ensure_mail_dir, fire_point, Delivery, Message};
+use zygo_workspace::state::{MemberRecord, Phase, Store};
 use zygo_workspace::up::testing::hook;
 
 use common::workspace::{ready_exe, Harness, WS_ID};
@@ -126,20 +121,37 @@ fn state(h: &Harness) -> PathBuf {
     h.root().join(".local/state/zygo/workspaces").join(WS_ID)
 }
 
-/// One message from `from@own` to `to` in the outbox of `sp` (as `tests/mail_sync_cli.rs:105-111`, time fixed), with
-/// `repo` as the main root; the result of the send.
-fn send_at(sp: &SyncPaths, repo: &Path, own: &str, from: &str, to: (&str, &str)) -> Result<Ulid, SendError> {
-    let s = SyncSettings { branch: "zygo/mail".into(), remote: "origin".into(), host: own.into(), sync_gap: Duration::from_secs(60) };
-    let policy = DeadlinePolicy { base: Duration::from_secs(3600), ..Default::default() };
-    let red = RedactionConfig { pattern: builtin_patterns(), ..Default::default() };
-    let to = Address { name: to.0.into(), host: to.1.into() };
+/// One message from `from@own` to `to` in the outbox of the workspace of `paths` (time fixed), written as the remote
+/// send of the plugin `zygo-mail` writes it (PH-22: the send is the plugin's, `plugins/zygo-mail/src/sync/outbox.rs`):
+/// `mail/lock` shared across the folder makes, the write in `outbox/tmp/` and the link into `outbox/`, with the test
+/// points `remote_send_before_link` (an error there removes the `tmp/` name) and `remote_send_after_link`. The ULID,
+/// or the error text.
+fn send_at(paths: &Paths, own: &str, from: &str, to: (&str, &str)) -> Result<String, String> {
+    let sp = SyncPaths::new(paths, WS_ID).map_err(|e| e.to_string())?;
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(SENT);
-    send_remote_with(sp, Ok(&s), Some(from), &to, "s", "b", &red, repo, now, &policy)
+    let m = Message::new(&format!("{from}@{own}"), &format!("{}@{}", to.0, to.1), "s", "b", now).map_err(|e| e.to_string())?;
+    let store = Store::open(paths, WS_ID);
+    let dir = store.dir().to_path_buf();
+    let _held = Delivery::begin(&store, Duration::from_secs(2)).map_err(|e| e.to_string())?;
+    for d in [&sp.mail, &sp.outbox, &sp.outbox_tmp] {
+        ensure_mail_dir(d).map_err(|e| e.to_string())?;
+    }
+    let (tmp, dst) = (sp.outbox_tmp.join(format!("{}.json", m.id)), sp.outbox.join(format!("{}.json", m.id)));
+    std::fs::write(&tmp, serde_json::to_vec(&m).unwrap()).map_err(|e| e.to_string())?;
+    if let Err(e) = fire_point(&dir, "remote_send_before_link") {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    let linked = std::fs::hard_link(&tmp, &dst);
+    let _ = std::fs::remove_file(&tmp);
+    linked.map_err(|e| e.to_string())?;
+    fire_point(&dir, "remote_send_after_link")?;
+    Ok(m.id)
 }
 
 /// One message from `from@own` to `to` in the outbox of `h`, which must be sent.
 fn send(h: &Harness, own: &str, from: &str, to: (&str, &str)) {
-    send_at(&sp(h), &h.repo(), own, from, to).unwrap();
+    send_at(&h.paths, own, from, to).unwrap();
 }
 
 /// A workspace that never synced: the member cache knows `bob@b`, and the repository has a `.git` folder. There is no
@@ -357,7 +369,7 @@ enum Step {
     /// The forget is at `forget_before_mail_lock`: right before it takes `mail/lock` exclusive.
     AtLock,
     /// The send returned.
-    Sent(Result<Ulid, SendError>),
+    Sent(Result<String, String>),
     /// The forget returned: (exit code, stdout, stderr, question).
     Forgot(i32, String, String, String),
     /// The named thread panicked before it reported; its panic comes out at its join.
@@ -469,9 +481,9 @@ impl Threads {
     /// Starts the send of one message from `alice@a` to `bob@b` in the outbox of `h` as the thread `send`; it reports
     /// `Step::Sent`.
     fn send(&mut self, h: &Harness, tx: &mpsc::Sender<Step>) {
-        let (st, ssp, srepo) = (tx.clone(), sp(h), h.repo());
+        let (st, spaths) = (tx.clone(), h.paths.clone());
         self.spawn("send", tx, move || {
-            let _ = st.send(Step::Sent(send_at(&ssp, &srepo, "a", "alice", ("bob", "b"))));
+            let _ = st.send(Step::Sent(send_at(&spaths, "a", "alice", ("bob", "b"))));
         });
     }
 

@@ -1,0 +1,47 @@
+{
+  "premise": "PH5",
+  "result": "pass",
+  "spec": "plugin host design PH§8 PP5",
+  "date": "2026-12-04",
+  "platform": "linux",
+  "bound": "the added time of one request through a pass-through plugin stage is under 1 ms at the median",
+  "added_median_ms": 0.001,
+  "median_pass_ms": 42.003,
+  "median_none_ms": 42.002,
+  "added_median_per_round_ms": [
+    -0.001,
+    -0.02,
+    0.015,
+    -0.008,
+    0.013,
+    0.005
+  ],
+  "rounds": 6,
+  "requests_per_launch": 100,
+  "warm_per_launch": 5,
+  "load_before": [
+    4.94,
+    9.24,
+    10.0
+  ],
+  "load_after": [
+    3.23,
+    8.02,
+    9.53
+  ],
+  "machine": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpu": "Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz",
+    "cpus": 12
+  },
+  "zygo": "zygo 0.5.3",
+  "plugin": "ph5-pass",
+  "plugin_wasm_bytes": 50302,
+  "usage_rows": {
+    "pass": "200 630",
+    "none": "200 630"
+  },
+  "plugin_fault_rows": 0,
+  "method": "scripts/premises/run-PH5.sh: launches of the two arms in turns; time = send to the last byte of the streamed reply"
+}

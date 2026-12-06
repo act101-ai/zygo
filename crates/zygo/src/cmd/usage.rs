@@ -1,24 +1,26 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use anyhow::anyhow;
-use zygo_core::module::{order, owner, Contribution, Module, Unit};
+use zygo_core::module::{order, owner, tool_row_module, Contribution, Module, Unit, PLUGIN_TOOLS};
 use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_hooks::session_text::SENTENCES;
 use zygo_hooks::statusline::pct;
 use zygo_mcp::tools::TOOLS;
+use zygo_plugin_host::{Call, Count, Outcome, Point, Reply};
 use zygo_plugins::check::esc;
-use zygo_usage::module_metrics::{MetricValue, ModuleReport};
-use zygo_usage::{Filter, Rates, Savings, Store, Summary};
+use zygo_usage::module_metrics::{MetricValue, ModuleReport, NO_METRIC_ROWS};
+use zygo_usage::{plugin_set_id, query, Filter, PluginSetUsage, Rates, Savings, Store, Summary};
 use zygo_work::report::parse_since;
 
 use zygo_config::keys::default_store;
-use zygo_config::Catalog;
+use zygo_config::{Catalog, Merged};
 use zygo_launch::serve_client::{from_config, sync_pending, Unreachable};
 
 use super::verbs::{base, VerbCtx};
 use super::UsageError;
 
-const USAGE: &str = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules]";
+const USAGE: &str = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins]";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
@@ -26,6 +28,7 @@ pub struct Args {
     pub since: Option<String>,
     pub sync: bool,
     pub modules: bool,
+    pub plugins: bool,
 }
 
 pub fn parse(args: &[String]) -> Result<Args, UsageError> {
@@ -40,6 +43,7 @@ pub fn parse(args: &[String]) -> Result<Args, UsageError> {
         match flag {
             "--sync" if inline.is_none() => out.sync = true,
             "--modules" if inline.is_none() => out.modules = true,
+            "--plugins" if inline.is_none() => out.plugins = true,
             "--session" | "--since" => {
                 let value = inline.or_else(|| it.next().cloned()).ok_or_else(bad)?;
                 let slot = if flag == "--session" { &mut out.session } else { &mut out.since };
@@ -50,8 +54,9 @@ pub fn parse(args: &[String]) -> Result<Args, UsageError> {
             _ => return Err(bad()),
         }
     }
-    // HC§6.9: `--modules` with `--sync` is a usage error.
-    if out.sync && out.modules {
+    // HC§6.9: `--modules` with `--sync` is a usage error; PH-8: so is `--plugins` with `--sync`, and the two reports
+    // `--modules` and `--plugins` are one at a time.
+    if (out.sync && (out.modules || out.plugins)) || (out.modules && out.plugins) {
         return Err(bad());
     }
     Ok(out)
@@ -164,18 +169,29 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
         (None, Some(d)) => format!("since {}", esc(d)),
         (Some(s), Some(d)) => format!("session {} since {}", esc(s), esc(d)),
     };
-    let catalog = base(ctx, "usage", None, None).ok().map(|m| m.config.catalog);
-    let price = |m: &str, pv: &str, n: u64| catalog.as_ref().and_then(|c| rates(c, m, pv, n));
+    let merged = base(ctx, "usage", None, None).ok();
+    let catalog = merged.as_ref().map(|m| &m.config.catalog);
+    let price = |m: &str, pv: &str, n: u64| catalog.and_then(|c| rates(c, m, pv, n));
     let fail = |e: anyhow::Error| anyhow!("zygo usage: {}", esc(&e.to_string()));
     let f = Filter { session, since };
+    if a.plugins {
+        // As `--modules`: no database gives no group and makes no file.
+        let groups = if ctx.paths.usage_db.exists() {
+            Store::open_read_only(&ctx.paths.usage_db).and_then(|st| plugin_groups(&st, &f)).map_err(fail)?
+        } else {
+            vec![]
+        };
+        return Ok(plugins_text(&scope, &groups));
+    }
     if a.modules {
         // HC§6.9: no database gives zero values and makes no file (`open_read_only` only when the file exists).
-        let r = if ctx.paths.usage_db.exists() {
-            Store::open_read_only(&ctx.paths.usage_db).and_then(|st| st.module_report(&f, &price)).map_err(fail)?
+        let (r, rows) = if ctx.paths.usage_db.exists() {
+            Store::open_read_only(&ctx.paths.usage_db).and_then(|st| Ok((st.module_report(&f, &price)?, st.metric_rows(&f)?))).map_err(fail)?
         } else {
-            ModuleReport::default()
+            (ModuleReport::default(), NO_METRIC_ROWS.to_string())
         };
-        return Ok(modules_text(&scope, &r, &context_tokens, catalog.is_some()));
+        let plugins = plugin_metrics(ctx, &rows, &|| merged.clone());
+        return Ok(modules_text_with(&scope, &r, &context_tokens, catalog.is_some(), &plugins));
     }
     let (s, v) = if ctx.paths.usage_db.exists() {
         Store::open_read_only(&ctx.paths.usage_db).and_then(|st| st.report(&f, &price)).map_err(fail)?
@@ -237,10 +253,46 @@ pub fn context_tokens(module: Module) -> u64 {
 
 /// The text of `zygo usage --modules` (HC§6.9, FM-D17): the scope line; for each module of `Module::ALL` that declares
 /// a tool, a sentence or a metric, its id, its tools in `order::TOOLS` order, the context line when `context` is over
-/// 0, and its metrics in declaration order (a missing value is the zero of its unit); then `other:` with the count of
-/// the calls whose stored pair the registry does not hold, when it is over 0. No stored name is printed. No final
-/// newline.
+/// 0, and its metrics in declaration order (a missing value is the zero of its unit); then a block for each module id
+/// of `PLUGIN_TOOLS` with its tool lines and no context line, in the former module order (PH-16, D38); then `other:`
+/// with the count of the calls whose stored pair the registry and `PLUGIN_TOOLS` do not hold, when it is over 0. No
+/// stored name is printed. No final newline.
 pub fn modules_text(scope: &str, report: &ModuleReport, context: &dyn Fn(Module) -> u64, priced: bool) -> String {
+    modules_text_with(scope, report, context, priced, &[])
+}
+
+/// The metric counts of one plugin (PH§6.3 row "Metric"): its `<marketplace>:<name>` and the counts of each of its
+/// metric contributions, in contribution order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginMetrics {
+    pub label: String,
+    pub counts: Vec<Count>,
+}
+
+/// The metrics of the plugins of this process (PH§6.3 row "Metric"): in a session its active set, outside a session the
+/// selection of `merged`, the config of the report (`plugin_verbs::open`). Each metric contribution gets `rows`, the usage rows of the report's
+/// filter (`Store::metric_rows`); a plugin whose toggle was off at launch is not called (D21). A metric that faults
+/// gives no count (PH§6.5); a plugin with no metric that answered gives no block. In contribution order, one entry for
+/// each plugin.
+pub fn plugin_metrics(ctx: &VerbCtx, rows: &str, merged: &dyn Fn() -> Option<Merged>) -> Vec<PluginMetrics> {
+    let Some(mut plugins) = super::plugin_verbs::open(&ctx.paths, ctx.session_dir.as_ref(), merged) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PluginMetrics> = Vec::new();
+    for c in plugins.contributions(Point::Metric) {
+        let Outcome::Contributed(Reply::Metric(counts)) = plugins.call(&c, Call::Metric { rows: rows.to_string() }) else { continue };
+        let label = plugins.label(&c);
+        match out.iter_mut().find(|p| p.label == label) {
+            Some(p) => p.counts.extend(counts),
+            None => out.push(PluginMetrics { label, counts }),
+        }
+    }
+    out
+}
+
+/// [`modules_text`] with a block for each plugin of `plugins` after the module blocks and before `other:`:
+/// `<marketplace>:<name>:`, then `  <count name>: <value>` for each count. The plugin text passes the scrub (PH§6.16).
+pub fn modules_text_with(scope: &str, report: &ModuleReport, context: &dyn Fn(Module) -> u64, priced: bool, plugins: &[PluginMetrics]) -> String {
     let mut o = format!("scope: {scope}");
     for m in Module::ALL {
         let s = m.spec();
@@ -249,14 +301,7 @@ pub fn modules_text(scope: &str, report: &ModuleReport, context: &dyn Fn(Module)
         }
         let _ = write!(o, "\n{}:", s.id);
         for name in order::TOOLS.iter().filter(|n| owner(Contribution::Tool, n) == Some(m)) {
-            match report.tools.iter().find(|t| t.module == s.id && t.tool == *name) {
-                Some(t) => {
-                    let _ = write!(o, "\n  {name}: {} calls, {} failed, median {} ms, max {} ms", t.calls, t.failed, t.median_ms, t.max_ms);
-                }
-                None => {
-                    let _ = write!(o, "\n  {name}: 0 calls");
-                }
-            }
+            tool_line(&mut o, report, s.id, name);
         }
         let c = context(m);
         if c > 0 {
@@ -276,10 +321,144 @@ pub fn modules_text(scope: &str, report: &ModuleReport, context: &dyn Fn(Module)
             let _ = write!(o, "\n  {}: {text}", d.label);
         }
     }
-    let other: u64 =
-        report.tools.iter().filter(|t| !owner(Contribution::Tool, &t.tool).is_some_and(|m| m.as_str() == t.module)).map(|t| t.calls).sum();
+    // PH-16: each tool that moved out of a module into a plugin of the default set keeps a block with the id of that
+    // module and its call line (`PLUGIN_TOOLS`); the plugin tool has no context line.
+    for (id, tools) in plugin_tool_blocks() {
+        let _ = write!(o, "\n{id}:");
+        for name in tools {
+            tool_line(&mut o, report, id, name);
+        }
+    }
+    for p in plugins {
+        let _ = write!(o, "\n{}:", esc(&p.label));
+        for c in &p.counts {
+            let _ = write!(o, "\n  {}: {}", esc(&c.name), c.value);
+        }
+    }
+    let other: u64 = report.tools.iter().filter(|t| tool_row_module(&t.tool) != Some(t.module.as_str())).map(|t| t.calls).sum();
     if other > 0 {
         let _ = write!(o, "\nother:\n  {other} calls of names that this zygo does not know");
+    }
+    o
+}
+
+/// The line of the tool `name` of the block `module`: its calls, failures, median and maximum latency, or `0 calls`.
+fn tool_line(o: &mut String, report: &ModuleReport, module: &str, name: &str) {
+    match report.tools.iter().find(|t| t.module == module && t.tool == name) {
+        Some(t) => {
+            let _ = write!(o, "\n  {name}: {} calls, {} failed, median {} ms, max {} ms", t.calls, t.failed, t.median_ms, t.max_ms);
+        }
+        None => {
+            let _ = write!(o, "\n  {name}: 0 calls");
+        }
+    }
+}
+
+/// The order of the blocks of the modules that moved into plugins: their former order in `Module::ALL`, with
+/// `compact_tool` after `plan` (D38). A module id of `PLUGIN_TOOLS` that is not here follows them.
+const MOVED_BLOCK_ORDER: [&str; 5] = ["work_units", "workspace_tool", "mail", "plan", "compact_tool"];
+
+/// The module ids of `PLUGIN_TOOLS`, each once in `MOVED_BLOCK_ORDER`, with their tools in `PLUGIN_TOOLS` order.
+fn plugin_tool_blocks() -> Vec<(&'static str, Vec<&'static str>)> {
+    let mut blocks: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
+    for (tool, module) in PLUGIN_TOOLS {
+        match blocks.iter_mut().find(|(m, _)| *m == module) {
+            Some((_, tools)) => tools.push(tool),
+            None => blocks.push((module, vec![tool])),
+        }
+    }
+    blocks.sort_by_key(|(m, _)| MOVED_BLOCK_ORDER.iter().position(|o| o == m).unwrap_or(MOVED_BLOCK_ORDER.len()));
+    blocks
+}
+
+/// The groups of `zygo usage --plugins` for `f` (PH§6.8, D20). With no session this is `query::plugin_sets`; with a
+/// session, the session's request rows with `ts >= since` are grouped here the same way (sorted by set id, `None`
+/// first), and each set's plugins come from `query::plugin_sets`.
+fn plugin_groups(store: &Store, f: &Filter) -> anyhow::Result<Vec<PluginSetUsage>> {
+    let Some(session) = &f.session else { return query::plugin_sets(store, f.since) };
+    let mut by_set: BTreeMap<Option<String>, PluginSetUsage> = BTreeMap::new();
+    for r in store.requests_for_session(session)?.into_iter().filter(|r| f.since.is_none_or(|s| r.ts >= s)) {
+        let g = by_set.entry(r.plugin_set.clone()).or_insert_with(|| PluginSetUsage { plugin_set: r.plugin_set.clone(), ..Default::default() });
+        g.requests += 1;
+        g.input_tokens += r.input_tokens;
+        g.output_tokens += r.output_tokens;
+        g.cache_read_tokens += r.cache_read_tokens;
+        g.cache_write_tokens += r.cache_write_tokens;
+        g.estimated_usd += r.estimated_usd;
+        g.latency_ms += r.latency_ms;
+    }
+    if by_set.keys().any(Option::is_some) {
+        for all in query::plugin_sets(store, None)? {
+            if let Some(g) = by_set.get_mut(&all.plugin_set) {
+                g.plugins = all.plugins;
+            }
+        }
+    }
+    Ok(by_set.into_values().collect())
+}
+
+/// The figures of one group: `requests, in, out, cache read, cache write, $cost, ms`.
+fn plugin_figures(g: &PluginSetUsage) -> String {
+    format!(
+        "{} requests, {} in, {} out, {} cache read, {} cache write, ${:.4}, {} ms",
+        g.requests, g.input_tokens, g.output_tokens, g.cache_read_tokens, g.cache_write_tokens, g.estimated_usd, g.latency_ms
+    )
+}
+
+/// Adds the figures of `g` to `sum`.
+fn add_figures(sum: &mut PluginSetUsage, g: &PluginSetUsage) {
+    sum.requests += g.requests;
+    sum.input_tokens += g.input_tokens;
+    sum.output_tokens += g.output_tokens;
+    sum.cache_read_tokens += g.cache_read_tokens;
+    sum.cache_write_tokens += g.cache_write_tokens;
+    sum.estimated_usd += g.estimated_usd;
+    sum.latency_ms += g.latency_ms;
+}
+
+/// The text of `zygo usage --plugins` (PH§6.8, D20): the scope line; one group for each plugin set in `groups` order
+/// (the first 12 characters of its id, its plugins as `name version`; `no plugins` for the empty set, `plugins not
+/// stored` for an id with no stored rows; `no set` for the requests with no set), with its figures; then each plugin
+/// of a known set, by name, with the figures of the known sets that hold it (`with`) and of those that do not
+/// (`without`). A known set is the empty set or a set with stored rows; the `no set` group and a set whose rows are
+/// not stored are in neither figure. No final newline.
+pub fn plugins_text(scope: &str, groups: &[PluginSetUsage]) -> String {
+    let empty = plugin_set_id(&[]);
+    let known = |g: &PluginSetUsage| g.plugin_set.as_ref().is_some_and(|id| !g.plugins.is_empty() || *id == empty);
+    let mut o = format!("scope: {scope}");
+    if groups.is_empty() {
+        o.push_str("\nby plugin set: none");
+    } else {
+        o.push_str("\nby plugin set:");
+    }
+    for g in groups {
+        let head = match &g.plugin_set {
+            None => "no set:".to_string(),
+            Some(id) => {
+                let names = if !g.plugins.is_empty() {
+                    g.plugins.iter().map(|p| format!("{} {}", esc(&p.plugin), esc(&p.version))).collect::<Vec<_>>().join(", ")
+                } else if *id == empty {
+                    "no plugins".to_string()
+                } else {
+                    "plugins not stored".to_string()
+                };
+                format!("set {}: {names}", esc(&id.chars().take(12).collect::<String>()))
+            }
+        };
+        let _ = write!(o, "\n  {head}\n    {}", plugin_figures(g));
+    }
+    let names: BTreeSet<&str> = groups.iter().filter(|g| known(g)).flat_map(|g| g.plugins.iter().map(|p| p.plugin.as_str())).collect();
+    if names.is_empty() {
+        o.push_str("\nby plugin, with and without: none");
+        return o;
+    }
+    o.push_str("\nby plugin, with and without:");
+    for name in names {
+        let (mut with, mut without) = (PluginSetUsage::default(), PluginSetUsage::default());
+        for g in groups.iter().filter(|g| known(g)) {
+            add_figures(if g.plugins.iter().any(|p| p.plugin == name) { &mut with } else { &mut without }, g);
+        }
+        let _ = write!(o, "\n  {}:\n    with: {}\n    without: {}", esc(name), plugin_figures(&with), plugin_figures(&without));
     }
     o
 }

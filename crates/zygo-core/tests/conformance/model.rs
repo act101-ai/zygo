@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::Deserialize;
-use zygo_core::module::{Clients, Gate, Module, ModuleSpec, ToolDecl};
+use zygo_core::module::{Clients, Gate, Module, ModuleSpec, ToolDecl, PLUGIN_DECLS};
 use zygo_core::{Agent, ClientSpec};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1535,13 +1535,28 @@ pub fn listing(module_gate: &Gate, decl: &ToolDecl) -> Vec<Listing> {
         .collect()
 }
 
-/// The listings of each declared tool: `Module::ALL` order, then declaration order.
+/// The listings of each declared tool: `Module::ALL` order, each module followed by the declarations of
+/// `PLUGIN_DECLS` placed after it (PH-23, PH-24), then declaration order. A moved declaration keeps the gate of its
+/// own spec.
 pub fn tool_listings() -> Vec<Listing> {
     Module::ALL
         .iter()
         .flat_map(|m| {
-            let s = m.spec();
-            s.tools.iter().flat_map(move |d| listing(&s.gate, d))
+            let moved = PLUGIN_DECLS.iter().filter(move |(after, _)| *after == m.as_str()).map(|(_, s)| *s);
+            std::iter::once(m.spec()).chain(moved)
+        })
+        .flat_map(|s| s.tools.iter().flat_map(move |d| listing(&s.gate, d)))
+        .collect()
+}
+
+/// The listings of the plugin tool `compact` (plugin `zygo-compact`, plugin host design PH§6.1), one for each client
+/// of `Agent::ALL`: zygo lists it to a client whose descriptor has `lists_compact_tool` (criterion `A-17.1`).
+pub fn plugin_tool_listings() -> Vec<Listing> {
+    Agent::ALL
+        .iter()
+        .map(|a| {
+            let spec = a.spec();
+            Listing { tool: zygo_core::module::tools::COMPACT, listed: "A-17.1", client: spec.id.into(), accepted: spec.lists_compact_tool }
         })
         .collect()
 }
@@ -1614,9 +1629,15 @@ pub fn decl_caps(spec: &ModuleSpec) -> Vec<DeclCap> {
     out
 }
 
-/// `decl_caps` of each module of `Module::ALL`, in that order.
+/// `decl_caps` of each module of `Module::ALL`, in that order, then the segments of `PLUGIN_SEGMENTS`, each with its
+/// plugin in the place of the module (PH-18, D31), then `decl_caps` of each descriptor of `PLUGIN_DECLS`, with its
+/// plugin as the module (PH-23).
 pub fn declared_caps() -> Vec<DeclCap> {
-    Module::ALL.iter().flat_map(|m| decl_caps(m.spec())).collect()
+    let moved = zygo_core::module::PLUGIN_SEGMENTS.iter().flat_map(|(plugin, _, decls)| {
+        decls.iter().map(move |d| DeclCap { kind: "segment", module: plugin, name: d.name, capability: d.capability })
+    });
+    let plugin_decls = zygo_core::module::PLUGIN_DECLS.iter().flat_map(|(_, spec)| decl_caps(spec));
+    Module::ALL.iter().flat_map(|m| decl_caps(m.spec())).chain(moved).chain(plugin_decls).collect()
 }
 
 /// Item 12 (FM§6.14): each `capability` is a capability id of the registry (not a criterion id). It reads no grade:

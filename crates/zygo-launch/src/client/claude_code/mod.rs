@@ -9,14 +9,14 @@ use zygo_core::module::tools::SERVER;
 use zygo_core::module::{gate_of, order, tool_decl, Contribution, HostCtx, Module, Toggles, ToolDecl};
 use zygo_core::overrides::Overrides;
 use zygo_core::Agent;
-use zygo_hooks::session_text::mechanics;
+use zygo_hooks::session_text::{mechanics_with, session_plugin_sentences};
 use zygo_plugins::snapshot::Snapshot;
 use zygo_proxy::session::{LaunchMode, SessionConfig};
 use zygo_work::policy::Policy;
 use zygo_workspace::args::occurrences;
 
 use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight, ResumeCtx, Resumed};
-use crate::client::saved_program;
+use crate::client::{plugin_hooks, saved_program};
 use crate::env::Env;
 
 const LOGIN_BARE: &str = "login mode does not work with --bare: bare mode reads only API keys";
@@ -450,7 +450,8 @@ fn write_private(p: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 
 fn agents(ctx: &LaunchCtx, user: Map<String, Value>) -> Value {
     let c = &ctx.config;
-    let mech = mechanics(&ctx.view);
+    // The sentences of the session's plugins (PH§6.3; `trailer` of `zygo-work`, PH-24) at their places.
+    let mech = mechanics_with(&ctx.view, &session_plugin_sentences(&ctx.session_dir, &ctx.paths, &ctx.view));
     let cap = Policy::resolve(&ctx.cfg, ctx.repo_root.as_deref().unwrap_or(&ctx.cwd)).turn_cap();
     let roles = c
         .roles
@@ -521,7 +522,10 @@ impl ClaudeCode {
         let overrides_source = || None::<&Overrides>;
         let host = HostCtx::new(this_client(), true, Toggles::new(&config, &view_source, &overrides_source));
         // A workspace member is the AU58 marker in the session view; its hooks are W§9.1.
-        wire(&shell_quote(&self.zygo), &host, ctx.view.workspace.is_some(), &registry_tools())
+        let z = shell_quote(&self.zygo);
+        let mut h = wire(&z, &host, ctx.view.workspace.is_some(), &registry_tools());
+        wire_plugins(&mut h, &z, &plugin_hooks(&ctx.session_dir).names);
+        h
     }
 
     /// §8.5; `attribution` and `includeCoAuthoredBy` in every mode (operator, 2026-11-22); `autoMemoryEnabled` false and
@@ -657,6 +661,7 @@ impl AgentAdapter for ClaudeCode {
             lines.extend(u.unreadable.iter().cloned());
             log.push("degraded: --settings".to_string());
         }
+        log.extend(plugin_hooks(sd).log);
         if has_flag(&ctx.args, "--bare") {
             log.push("degraded: --bare".to_string());
         }
@@ -754,6 +759,8 @@ const WIRING: &[Wire] = &[
     row("SessionEnd", None, "workspace", "--event session-end"),
     row("PostToolUseFailure", Some("*"), "work", ""),
     row("PostToolUseFailure", Some("*"), "workspace", "--event tool-end"),
+    // D70: a subagent's first stop with background tasks running is blocked; the second kills their groups.
+    row("SubagentStop", None, "guard", ""),
     row("SubagentStop", None, "work", ""),
     row("SubagentStop", None, "workspace", "--event subagent-stop"),
     // Lead quick-edit design L§6.12: `Skill` too, so that the main loop's start of `execute-work` starts the execute run.
@@ -831,6 +838,30 @@ fn wire(z: &str, host: &HostCtx, member: bool, tools: &[(Module, &ToolDecl)]) ->
     Value::Object(h)
 }
 
+/// The entries of the plugin hooks `names` (PH§6.3 row "Hook"), after the core entries of each event: a plugin hook
+/// declares no event, so each name gets one entry `<z> hook <name>` on each event of `WIRING`, in the event order of
+/// `WIRING`, with the matcher `*` on an event whose rows have a matcher (the tool events). The hook process gives the
+/// event to the plugin, which answers the events it handles. `names` are plain names (`plugin_hooks`).
+fn wire_plugins(h: &mut Value, z: &str, names: &[String]) {
+    let Value::Object(h) = h else { return };
+    let mut events: Vec<(&str, bool)> = Vec::new();
+    for w in WIRING {
+        match events.iter_mut().find(|(e, _)| *e == w.event) {
+            Some((_, m)) => *m |= w.matcher.is_some(),
+            None => events.push((w.event, w.matcher.is_some())),
+        }
+    }
+    for (event, matcher) in events {
+        for name in names {
+            let hooks = json!([{ "type": "command", "command": format!("{z} hook {name}") }]);
+            let entry = if matcher { json!({ "matcher": "*", "hooks": hooks }) } else { json!({ "hooks": hooks }) };
+            if let Value::Array(a) = h.entry(event).or_insert_with(|| json!([])) {
+                a.push(entry);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -845,7 +876,7 @@ mod tests {
     /// A planted tool of the module `work_units` with a `before`; it is not in `Module::ALL`.
     static PLANTED: ToolDecl = ToolDecl {
         name: "planted_tool",
-        gate: Gate { needs: &[Need::SessionDir], ..OPEN },
+        gate: Gate { needs: &[Need::SessionDir], also: &["work_units"], ..OPEN },
         before: Some(HookCall { hook: "work", event: "planted" }),
         listed: "A-19.5",
     };
@@ -904,8 +935,10 @@ mod tests {
         entries(h, "PreToolUse")
     }
 
+    /// The module of the planted tool: `base`, as for each declaration of `PLUGIN_DECLS` (the former module
+    /// `work_units`, PH-24); the gate of the planted tool has `also: ["work_units"]`.
     fn work_units() -> Module {
-        "work_units".parse::<Module>().unwrap()
+        "base".parse::<Module>().unwrap()
     }
 
     fn planted_matcher() -> Option<String> {

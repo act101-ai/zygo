@@ -1,9 +1,29 @@
 //! Shaping fixture harness (O§8.1): reads the cases under `fixtures/shaping/<shaper>/<case>/`.
 //! A test binary uses it with `mod common { pub mod shaping; }`.
+//!
+//! The filters of the plugin `zygo-shaping` (PH-20) are here too, built from their source for the build machine with the
+//! core types in the place of the plugin's own ([`dedup`], [`runner`]): the checks of a view that need the plugin's
+//! hidden forms read them, as they read the core filters before the move.
 #![allow(dead_code)]
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+
+pub use zygo_results::shape::command::Runner;
+pub use zygo_results::shape::{Shaper, Step};
+
+#[path = "../../../../plugins/zygo-shaping/src/dedup.rs"]
+pub mod dedup;
+#[path = "../../../../plugins/zygo-shaping/src/runner.rs"]
+pub mod runner;
+
+/// Steps 1-4 of the pipeline (O§7.3) with the filters of the built `zygo-shaping` (`trim::test_default_set`), as the
+/// trim hook runs them for a session with the default set.
+pub fn run(raw: &str, si: &zygo_results::shape::ShapeInput) -> zygo_results::shape::Shaped {
+    let mut filters = zygo_hooks::trim::test_default_set::filters();
+    let mut dyns: Vec<&mut dyn zygo_results::shape::Filter> = filters.iter_mut().map(|f| &mut **f as &mut dyn zygo_results::shape::Filter).collect();
+    zygo_results::shape::run_with(raw, si, "", &mut dyns).0
+}
 
 /// One case folder: `meta.json`, `stdout`, `stderr` and `must_keep`.
 pub struct Case {

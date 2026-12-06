@@ -1054,12 +1054,22 @@ fn check_listed_registry_holds_the_fm_6_14_rows() {
     }
 }
 
+/// PH§6.1: the grades of `A-17.1` follow the client rule of the plugin tool `compact`.
+#[test]
+fn check_listed_grades_follow_the_plugin_tool_rule() {
+    let (reg, grades) = listed_inputs();
+    let listings = plugin_tool_listings();
+    assert_eq!(listings.len(), Agent::COUNT);
+    let faults = listed_faults(&reg, &grades, &listings);
+    assert!(faults.is_empty(), "{}", shown(&faults));
+}
+
 /// Item 31: a planted `met` for `A-17.1` in a copy of `opencode.toml` fails and names the tool and the client.
 #[test]
 fn check_listed_planted_met_for_a_tool_the_client_does_not_get_fails() {
     let (reg, _) = listed_inputs();
     let grades = planted_grades("opencode.toml", "criterion = \"A-17.1\"\nstatus = \"not-met\"", "criterion = \"A-17.1\"\nstatus = \"met\"");
-    let faults = listed_faults(&reg, &grades, &tool_listings());
+    let faults = listed_faults(&reg, &grades, &[tool_listings(), plugin_tool_listings()].concat());
     assert_eq!(faults.len(), 1, "{}", shown(&faults));
     assert_eq!(faults[0].item, 11);
     for want in ["`compact`", "`opencode`", "A-17.1"] {
@@ -1127,11 +1137,12 @@ fn check_listed_value_not_in_the_registry_fails() {
 #[test]
 fn check_listed_missing_grade_row_fails() {
     let (reg, _) = listed_inputs();
-    let row = format!("\n[[grade]]\ncriterion = \"WA-4.1\"\nstatus = \"met\"\nevidence = [\"{TOOLS_LIST_GOLDEN_TEST}\"]\n");
+    // PH-23: `workspace_down` (WA-4.1) is a plugin tool with no declaration; the row of `plan_status` (A-9.11) is planted.
+    let row = format!("\n[[grade]]\ncriterion = \"A-9.11\"\nstatus = \"met\"\nevidence = [\"{TOOLS_LIST_GOLDEN_TEST}\"]\n");
     let grades = planted_grades("opencode.toml", &row, "");
     let faults = listed_faults(&reg, &grades, &tool_listings());
     let texts: Vec<&str> = faults.iter().map(|f| f.text.as_str()).collect();
-    assert_eq!(texts, ["client `opencode`: tool `workspace_down`: criterion `WA-4.1` has no grade"], "{}", shown(&faults));
+    assert_eq!(texts, ["client `opencode`: tool `plan_status`: criterion `A-9.11` has no grade"], "{}", shown(&faults));
     assert_eq!(faults[0].item, 11);
 }
 

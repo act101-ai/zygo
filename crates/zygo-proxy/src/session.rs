@@ -14,7 +14,6 @@ use time::OffsetDateTime;
 use zygo_config::profile::{validate, Profile};
 use zygo_config::{CustomRole, Features, GuardsConfig, Merged, Provider, ProviderKind, Role, TokenUsage};
 use zygo_core::ids::ulid;
-use zygo_core::module::{Module, Toggle};
 use zygo_core::Agent;
 use zygo_redact::act_lite_store::{StoredValue, MIN_VALUE_BYTES};
 use zygo_redact::cache::SESSION_CAP_BYTES;
@@ -23,6 +22,7 @@ use zygo_redact::{compile, compile_with_store, CachePool, Compiled, SessionCache
 use crate::client::SessionStatus;
 use crate::errors::ZygoError;
 use crate::kind;
+use crate::plugin_stage::SessionStages;
 use crate::provider::{allowed, KeyResolver};
 use crate::resolve;
 use crate::window::{self, RequestWindows};
@@ -164,6 +164,10 @@ pub struct SessionRequest {
     /// HTTP creation replaces it with the server's own set (`StartOpts::known_plugins`).
     #[serde(skip)]
     pub known_plugins: BTreeSet<String>,
+    /// The id of the session's plugin set (PH§6.8), written on each request row; `None`: no set, a null column. Local
+    /// mode only: over HTTP the field is refused, and a server session has the set of the team's plugins (PH§6.12).
+    #[serde(skip)]
+    pub plugin_set: Option<String>,
 }
 
 /// §7.2 "the session's view with the profile applied".
@@ -262,6 +266,14 @@ pub struct SessionState {
     profile_features: Features,
     usage_note: Option<String>,
     live: Mutex<Live>,
+    plugins: Mutex<Plugins>,
+}
+
+/// The session's plugin set id and the instances of its proxy stages (PH§6.2, PH§6.8).
+#[derive(Default)]
+struct Plugins {
+    set_id: Option<String>,
+    stages: Option<Arc<SessionStages>>,
 }
 
 fn rfc3339(t: OffsetDateTime) -> String {
@@ -269,6 +281,21 @@ fn rfc3339(t: OffsetDateTime) -> String {
 }
 
 impl SessionState {
+    /// The id of the session's plugin set: the column `plugin_set` of each request row (PH§6.8).
+    pub fn plugin_set(&self) -> Option<String> {
+        lock(&self.plugins).set_id.clone()
+    }
+
+    /// The proxy stages of the session's plugins, if it has any.
+    pub(crate) fn stages(&self) -> Option<Arc<SessionStages>> {
+        lock(&self.plugins).stages.clone()
+    }
+
+    /// Sets the session's plugin set: its id and its stages. A request already in the pipeline keeps what it read.
+    pub(crate) fn set_plugins(&self, set_id: Option<String>, stages: Option<Arc<SessionStages>>) {
+        *lock(&self.plugins) = Plugins { set_id, stages };
+    }
+
     /// The profile's features, then the session's `redaction_content` setting.
     pub fn features(&self) -> Features {
         let mut f = self.profile_features.clone();
@@ -466,12 +493,10 @@ pub(crate) fn sha256(s: &str) -> [u8; 32] {
     Sha256::digest(s.as_bytes()).into()
 }
 
-/// The toggle keys of the registry that a profile can set, in `Module::ALL` order (FM§6.3).
+/// The toggle keys of the registry that a profile can set, in `toggle_keys` order: the modules of `Module::ALL`, then
+/// the plugin toggles (FM§6.3, PH§6.13).
 pub(crate) fn profile_keys() -> impl Iterator<Item = &'static str> {
-    Module::ALL.into_iter().filter_map(|m| match m.spec().toggle {
-        Toggle::Key(k) if k.profile => Some(k.key),
-        _ => None,
-    })
+    zygo_core::module::toggle_keys().into_iter().filter(|k| k.profile).map(|k| k.key)
 }
 
 /// `base` with each feature the profile sets (validated: booleans only) laid over it.
@@ -591,6 +616,7 @@ impl Sessions {
                 requests_in_flight: 0,
                 last_request_end: None,
             }),
+            plugins: Mutex::new(Plugins { set_id: req.plugin_set, stages: None }),
         });
         {
             let mut map = lock(&self.map);
@@ -702,13 +728,7 @@ mod tests {
     /// because `create` runs `validate` first and drops a profile with any other key.
     #[test]
     fn togglekeys_profile_features_takes_a_key_exactly_when_the_flag_is_set() {
-        let keys: Vec<_> = Module::ALL
-            .iter()
-            .filter_map(|m| match m.spec().toggle {
-                Toggle::Key(k) => Some(k),
-                Toggle::Always => None,
-            })
-            .collect();
+        let keys = zygo_core::module::toggle_keys();
         assert!(keys.iter().any(|k| k.profile) && keys.iter().any(|k| !k.profile), "both flag values occur: {keys:?}");
         let base = Features::default();
         for k in &keys {

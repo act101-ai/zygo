@@ -1,4 +1,9 @@
+mod common {
+    pub mod work_plugin;
+}
+
 use serde_json::{json, Value};
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use zygo_core::hook::{guarded, HookInput, HookOutput};
@@ -43,6 +48,7 @@ fn env_with(results: bool, threshold: u64, head: u32, tail: u32) -> Env {
     }
     .save(&dir)
     .unwrap();
+    common::work_plugin::save(&dir);
     // Lead quick-edit design L§6.12: the session is in an execute run, so the lead edit limit applies.
     zygo_work::lead_edit::start_run(&dir.root, "execute-work").unwrap();
     Env { _t: t, dir }
@@ -317,6 +323,8 @@ fn trim_writes_only_results_dir_when_units_off() {
     // C3
     let e = env(true);
     Overrides { work_units: Some(false), ..Default::default() }.save(&e.dir).unwrap();
+    // The fixture's `plugins.json` (`env_with`, PH-24) is not a file of this case: trim reads no plugin.
+    std::fs::remove_file(e.dir.plugins_json()).unwrap();
     run_trim(&bash(&lines(5000)), &e).unwrap();
     // `execute-run.json` is the run record of the fixture (`env_with`, L§6.12); trim adds only `results`.
     assert_eq!(dir_names(&e.dir.root), ["execute-run.json", "overrides.json", "results", "view.json"]);

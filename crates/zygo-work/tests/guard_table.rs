@@ -78,10 +78,12 @@ fn guardtable_rows_are_in_order_with_the_table() {
     let want = vec![
         ("redaction", LevelRule::Fixed(Level::Enforce), true),
         ("attribution", LevelRule::Fixed(Level::Enforce), true),
-        ("scope", LevelRule::Policy, true),
+        // PH-24: the `PreToolUse` checks of `scope` and `trailers` are of the plugin `zygo-work`; the rows keep the
+        // level rule that the chain gives them.
+        ("scope", LevelRule::Policy, false),
         ("navigation", LevelRule::Policy, true),
         ("output", LevelRule::Policy, true),
-        ("trailers", LevelRule::Policy, true),
+        ("trailers", LevelRule::Policy, false),
         ("claims", LevelRule::Policy, false),
         ("repeat", LevelRule::Fixed(Level::Monitor), false),
         ("dispositions", LevelRule::Policy, false),
@@ -181,7 +183,31 @@ fn env() -> Env {
     .unwrap();
     let repo = t.path().join("repo");
     std::fs::create_dir_all(repo.join(".git")).unwrap();
+    work_plugin(&sd);
     Env { t, sd, repo }
+}
+
+/// PH-24: the session's `plugins.json` names the build of the plugin `zygo-work` (`scripts/build-plugins.sh`), whose
+/// guards `scope` and `trailers` run in the chain; its digest is the SHA-256 of its component.
+fn work_plugin(sd: &SessionDir) {
+    use sha2::Digest;
+    let built = std::env::var_os("ZYGO_PLUGINS_DIR")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/plugins"));
+    let dir = built.join("zygo-work");
+    let wasm = std::fs::read(dir.join("zygo/plugin.wasm")).expect("the build of zygo-work: run scripts/build-plugins.sh");
+    let plugin = zygo_core::plugin_set::ActivePlugin {
+        name: "zygo-work".into(),
+        marketplace: "zygo-default-set".into(),
+        version: "1.0.0".into(),
+        digest: hex::encode(sha2::Sha256::digest(&wasm)),
+        interface: 1,
+        toggle: Some("work_units".into()),
+        store_dir: dir,
+        config: String::new(),
+    };
+    zygo_core::plugin_set::ActiveSet { set_id: "default-set".into(), plugins: vec![plugin], toggles: vec!["work_units".into()] }.save(sd).unwrap();
 }
 
 fn no_item(_: &Path, _: &Merged) -> Option<WorkItem> {

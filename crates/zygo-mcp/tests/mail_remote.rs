@@ -14,11 +14,8 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_core::Agent;
-use zygo_mail_sync::env::Spawner;
-use zygo_mail_sync::outbox::pending;
-use zygo_mail_sync::registry::{write_cache, MemberCache};
-use zygo_mail_sync::state::{read_last_start, save, write_last_start, PublicCache, State, SyncPaths};
 use zygo_mcp::tools::mail;
+use zygo_mcp::tools::mail::Spawner;
 use zygo_mcp::{McpCtx, Tool, ToolError};
 use zygo_redact::DeadlinePolicy;
 use zygo_workspace::mail::{mail_dir, Message};
@@ -42,6 +39,72 @@ const BAD_FORM: &str = "zygo: not an address; send to a member name, a pane key,
 const NO_CONFIG: &str = "zygo: mail sync cannot run: the config does not load";
 const SEND_TEXT: &str = "Send mail to members of this workspace. to is a member name, a pane key, or all (every other member). To a member on another machine, use `<name>@<host>`. Returns the message ids. Do not poll; zygo wakes you when mail arrives.";
 
+/// The mail sync files of one workspace that these tests read and write (S§5; the forms of the plugin `zygo-mail`,
+/// `sync::state`).
+#[derive(Clone)]
+struct SyncPaths {
+    mail: std::path::PathBuf,
+    outbox: std::path::PathBuf,
+    outbox_tmp: std::path::PathBuf,
+    sync: std::path::PathBuf,
+    state: std::path::PathBuf,
+    members: std::path::PathBuf,
+    last_start: std::path::PathBuf,
+}
+impl SyncPaths {
+    fn new(p: &Paths, id: &str) -> std::io::Result<SyncPaths> {
+        let mail = p.workspaces_dir().join(id).join("mail");
+        let (outbox, sync) = (mail.join("outbox"), mail.join("sync"));
+        Ok(SyncPaths {
+            outbox_tmp: outbox.join("tmp"),
+            state: sync.join("state.json"),
+            members: sync.join("members.json"),
+            last_start: sync.join("last_start"),
+            mail,
+            outbox,
+            sync,
+        })
+    }
+}
+/// `mail/sync/last_start` (S§8.4): the start time; `None` when it is missing or not a number.
+fn read_last_start(sp: &SyncPaths) -> Option<u64> {
+    fs::read_to_string(&sp.last_start).ok()?.trim().parse().ok()
+}
+fn write_last_start(sp: &SyncPaths, unix: u64) -> std::io::Result<()> {
+    zygo_workspace::mail::ensure_mail_dir(&sp.mail)?;
+    zygo_workspace::mail::ensure_mail_dir(&sp.sync)?;
+    fs::write(&sp.last_start, unix.to_string())
+}
+/// `mail/sync/members.json` (S§7.3): the names of each other host.
+fn write_cache(sp: &SyncPaths, hosts: &std::collections::BTreeMap<String, Vec<String>>) -> std::io::Result<()> {
+    zygo_workspace::mail::ensure_mail_dir(&sp.mail)?;
+    zygo_workspace::mail::ensure_mail_dir(&sp.sync)?;
+    fs::write(&sp.members, serde_json::to_vec(&json!({ "hosts": hosts }))?)
+}
+
+/// The messages in `mail/outbox/` (`<ULID>.json` regular files), in ULID order.
+fn pending(sp: &SyncPaths) -> std::io::Result<Vec<(String, std::path::PathBuf)>> {
+    let Ok(rd) = fs::read_dir(&sp.outbox) else { return Ok(Vec::new()) };
+    let mut v = Vec::new();
+    for e in rd {
+        let e = e?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let (true, Some(stem)) = (e.file_type()?.is_file(), name.strip_suffix(".json")) {
+            if stem.len() == 26 {
+                v.push((stem.to_string(), e.path()));
+            }
+        }
+    }
+    v.sort();
+    Ok(v)
+}
+/// `mail/sync/state.json` with the cached public check `public` (S§8.2).
+fn save_public(sp: &SyncPaths, verdict: &str, at: u64) {
+    zygo_workspace::mail::ensure_mail_dir(&sp.mail).unwrap();
+    zygo_workspace::mail::ensure_mail_dir(&sp.sync).unwrap();
+    let st = json!({"public": {"url_sha256": ["0".repeat(64)], "verdict": verdict, "at": at}});
+    fs::write(&sp.state, serde_json::to_vec_pretty(&st).unwrap()).unwrap();
+}
 fn at(s: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(s)
 }
@@ -123,6 +186,9 @@ fn setup(pane: &str) -> X {
         .unwrap();
     let sd = SessionDir::new(d.path().join("session"));
     sd.create().unwrap();
+    // PH-21: the mail tools are of the plugin `zygo-mail` of the default set, as a launch installs it.
+    zygo_plugins::testing::install_default_set(&p).unwrap();
+    zygo_plugins::testing::default_set_active(&p, &["mail"]).unwrap().save(&sd).unwrap();
     SessionView {
         mail: true,
         workspace: Some(ViewWorkspace { member: Member { ws_id: ID.into(), pane: pane.into(), ..Default::default() }, ..Default::default() }),
@@ -135,15 +201,14 @@ fn setup(pane: &str) -> X {
     X { _d: d, p, sd, sp, seen: Arc::new(Mutex::new(Vec::new())), woke: Arc::new(Mutex::new(Vec::new())) }
 }
 fn cache(sp: &SyncPaths, hosts: &[(&str, &[&str])]) {
-    let mut c = MemberCache::default();
+    let mut c = std::collections::BTreeMap::new();
     for (h, ns) in hosts {
-        c.hosts.insert((*h).into(), ns.iter().map(|n| (*n).to_string()).collect());
+        c.insert((*h).to_string(), ns.iter().map(|n| (*n).to_string()).collect::<Vec<_>>());
     }
     write_cache(sp, &c).unwrap();
 }
 fn public(x: &X) {
-    save(&x.sp, &State { public: Some(PublicCache { url_sha256: vec!["0".repeat(64)], verdict: "public".into(), at: T0 }), ..Default::default() })
-        .unwrap();
+    save_public(&x.sp, "public", T0);
 }
 fn tools_p(x: &X, fail: bool, policy: DeadlinePolicy) -> Vec<Box<dyn Tool>> {
     tools_c(x, fail, policy, Arc::new(|| at(T0)))

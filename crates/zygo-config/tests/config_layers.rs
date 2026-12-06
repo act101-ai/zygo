@@ -1156,6 +1156,51 @@ fn type_error_in_team_profile_flag_and_repo_file() {
     }
 }
 
+/// D67: the warning for a user act101 ref below the built-in pin.
+fn below_pin(user: &str, pin: &str) -> String {
+    format!("config: user marketplace[0]: act101 ref {user} is below the built-in pin {pin}; the built-in pin applies; delete this entry")
+}
+
+#[test]
+fn d67_old_user_ref_for_builtin_marketplace_is_ignored() {
+    let b: toml::Table = toml::from_str(
+        "[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"v2.9.11\"\ncommit = \"new\"\ndefault_on = [\"act-lite\"]\n",
+    )
+    .unwrap();
+    let entry = |r: &str| format!("[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"{r}\"\ncommit = \"old\"\n");
+    // Below the pin (with and without the leading `v`): the built-in ref and commit apply, one warning.
+    for old in ["v2.9.7", "2.9.10", "v1.0.0"] {
+        let m = load_with_builtin(&ctx(Some(&entry(old)), None, None), b.clone()).unwrap();
+        let a = &m.config.marketplaces[0];
+        assert_eq!((a.git_ref.as_str(), a.commit.as_deref()), ("v2.9.11", Some("new")), "{old}");
+        assert_eq!(m.warnings, [below_pin(old, "v2.9.11")], "{old}");
+    }
+    // A ref alone (no commit) below the pin: the built-in commit stays.
+    let m = load_with_builtin(&ctx(Some("[[marketplace]]\nname = \"act101\"\nref = \"v2.9.7\"\n"), None, None), b.clone()).unwrap();
+    let a = &m.config.marketplaces[0];
+    assert_eq!((a.git_ref.as_str(), a.commit.as_deref()), ("v2.9.11", Some("new")));
+    assert_eq!(m.warnings, [below_pin("v2.9.7", "v2.9.11")]);
+    // Equal, newer or not semver: the user entry applies as before, no warning.
+    for r in ["v2.9.11", "v2.9.12", "v3.0.0", "main", "53b7afb"] {
+        let m = load_with_builtin(&ctx(Some(&entry(r)), None, None), b.clone()).unwrap();
+        let a = &m.config.marketplaces[0];
+        assert_eq!((a.git_ref.as_str(), a.commit.as_deref()), (r, Some("old")), "{r}");
+        assert!(m.warnings.is_empty(), "{r}: {:?}", m.warnings);
+    }
+}
+
+#[test]
+fn d67_old_user_ref_selects_the_real_builtin_pin() {
+    let pin = zygo_config::builtin::defaults().marketplaces.into_iter().find(|m| m.name == "act101").unwrap();
+    let user = "[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"v2.9.7\"\ncommit = \"4e29bb9a0000000000000000000000000000000\"\n";
+    let m = load(&ctx(Some(user), None, None)).unwrap();
+    let a = m.config.marketplaces.iter().find(|m| m.name == "act101").unwrap();
+    assert_eq!((&a.git_ref, &a.commit), (&pin.git_ref, &pin.commit));
+    assert_eq!(a.default_on, pin.default_on);
+    assert_eq!(m.warnings, [below_pin("v2.9.7", &pin.git_ref)]);
+    assert_eq!(m.builtin_ref("act101"), Some(pin.git_ref.as_str()));
+}
+
 #[test]
 fn bad_pattern_names_the_key_not_the_pattern() {
     let v = secret();

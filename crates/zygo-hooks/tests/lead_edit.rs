@@ -1,6 +1,10 @@
 //! Lead quick edit (L§10.2): the decision of the `role-guard` hook for a Claude Code input. The deadline is an
 //! argument, so no test waits on the 5 s bound.
 
+mod common {
+    pub mod work_plugin;
+}
+
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -80,6 +84,7 @@ fn idle_session(parent: &Path, name: &str, view: &SessionView) -> SessionDir {
     let dir = SessionDir::new(parent.join(name));
     dir.create().unwrap();
     view.save(&dir).unwrap();
+    common::work_plugin::save(&dir);
     dir
 }
 
@@ -424,6 +429,7 @@ fn no_view_refuses_with_todays_text() {
     // A session directory in an execute run with no `view.json`.
     let bare = SessionDir::new(fx.t.path().join("bare"));
     bare.create().unwrap();
+    common::work_plugin::save(&bare);
     lead_edit::start_run(&bare.root, "execute-work").unwrap();
     assert_eq!(out_in(Some(&bare), &small), t0());
     assert_eq!(out_in(Some(&bare), &outside), t0());

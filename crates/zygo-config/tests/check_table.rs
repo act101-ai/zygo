@@ -1,6 +1,6 @@
 //! The config check table `CONFIG_CHECKS` (feature modules design FM§6.9, acceptance item 22; node FM-16).
 
-use zygo_config::check::{check, check_with, RepositoryLoadout, Severity, CONFIG_CHECKS};
+use zygo_config::check::{check, check_with, ConfigCheck, RepositoryLoadout, Severity, CONFIG_CHECKS, WORKSPACE_RULES, WORK_RULES};
 use zygo_config::Config;
 use zygo_core::module::{declared, order, Contribution};
 use zygo_core::registry::{table_faults, Words};
@@ -8,7 +8,16 @@ use zygo_core::registry::{table_faults, Words};
 const WORDS: Words = Words { entry: "config check", table: "CONFIG_CHECKS", set: "the module registry" };
 
 fn rows() -> Vec<&'static str> {
-    CONFIG_CHECKS.iter().map(|c| c.name).collect()
+    // PH-23: the rows of the checks of the plugin `zygo-workspace` are of `WORKSPACE_RULES`; PH-24: the row of the
+    // check of the plugin `zygo-work` is of `WORK_RULES`.
+    CONFIG_CHECKS.iter().chain(WORKSPACE_RULES).chain(WORK_RULES).map(|c| c.name).collect()
+}
+
+/// The rows of `CONFIG_CHECKS`, of `WORKSPACE_RULES` (the rules of the checks of `zygo-workspace`, PH-23) and of
+/// `WORK_RULES` (the rule of the check of `zygo-work`, PH-24), in
+/// `order::CONFIG` order.
+fn all_rows() -> Vec<&'static ConfigCheck> {
+    order::CONFIG.iter().filter_map(|n| CONFIG_CHECKS.iter().chain(WORKSPACE_RULES).chain(WORK_RULES).find(|c| c.name == *n)).collect()
 }
 
 /// A config with one fault in each check; the fault of each check is at the path of its pair.
@@ -95,7 +104,8 @@ fn cfg(text: &str) -> Config {
 fn checktable_rows_match_the_declared_config_checks() {
     let declared = declared(Contribution::ConfigCheck);
     assert_eq!(table_faults(&WORDS, &declared, &rows()), Vec::<String>::new());
-    assert_eq!(rows(), order::CONFIG, "one row for each name of order::CONFIG, in that order");
+    let names: Vec<&str> = all_rows().iter().map(|c| c.name).collect();
+    assert_eq!(names, order::CONFIG, "one row for each name of order::CONFIG, in that order");
     let mut planted = declared.clone();
     planted.push("planted");
     assert_eq!(table_faults(&WORDS, &planted, &rows()), ["config check planted: no row in the CONFIG_CHECKS table"]);
@@ -110,7 +120,7 @@ fn checktable_one_fault_in_each_check_gives_the_violations_in_order_config() {
     let want: Vec<(Severity, String)> =
         EXPECTED.iter().map(|(n, p)| (if WARNINGS.contains(n) { Severity::Warning } else { Severity::Error }, p.to_string())).collect();
     assert_eq!(found, want);
-    for (row, (name, path)) in CONFIG_CHECKS.iter().zip(EXPECTED) {
+    for (row, (name, path)) in all_rows().into_iter().zip(EXPECTED) {
         let paths: Vec<String> = (row.run)(&c, RepositoryLoadout::NotAdded).into_iter().map(|v| v.path).collect();
         assert_eq!((row.name, paths), (name, vec![path.to_string()]));
     }

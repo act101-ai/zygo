@@ -545,6 +545,7 @@ fn l14_a_serve_grant_that_refuses_the_profile_gives_no_pin() {
             work: None,
             stored_values: Vec::new(),
             known_plugins: Default::default(),
+            plugin_set: None,
         })
         .unwrap();
     proxy.shutdown();
@@ -1255,9 +1256,13 @@ fn run_checkout_child(stub: &str) {
     std::fs::write(&p, stub).unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     ready_exe(&p);
+    // The child's harness installs the default set (PH-21) with the real git; its launch reads with the stub.
+    let real_git =
+        std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("git")).find(|g| g.is_file())).expect("git on PATH");
     let o = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "withdrawn_pin_checkout_child", "--ignored", "--nocapture", "--test-threads=1"])
         .env("PATH", &stubbin)
+        .env(zygo_plugins::testing::GIT_VAR, real_git)
         .env(CHILD_APP, &app)
         .env(CHILD_PIN, serde_json::to_string(&pin).unwrap())
         .env(CHILD_APPROVALS, &h.paths.approvals_file)

@@ -65,7 +65,12 @@ pub fn sample() -> HudData {
 
 /// Line 1 and line 2 of `render` for `sample()`; the second item is empty when there is no line 2.
 pub fn lines(env: &RenderEnv, settings: &Settings) -> [String; 2] {
-    let text = render(&sample(), env, settings);
+    lines_of(&sample(), env, settings)
+}
+
+/// [`lines`] for the data `d`: `sample()` with the segments of the plugins (`HudData::plugins`; PH-18).
+pub fn lines_of(d: &HudData, env: &RenderEnv, settings: &Settings) -> [String; 2] {
+    let text = render(d, env, settings);
     match text.split_once('\n') {
         Some((one, two)) => [one.to_string(), two.to_string()],
         None => [text, String::new()],
