@@ -483,12 +483,13 @@ impl<'a> Hud<'a> {
         Some(vec![run("runtime", iconed(self.g.clock, &run_time_text(self.p.number("run_time")?)))])
     }
 
-    /// K§6.5.5: `update <new>` for a zygo update; else `<client> <new> available (zygo graded <pinned>)`. Not cut.
+    /// K§6.5.5: `* update <new>` for a zygo update; else `<client> <new> available (zygo graded <pinned>)`. Not cut.
+    /// The marker `*` is plain ASCII, so each terminal shows it.
     fn update(&self) -> Option<Vec<Run>> {
         let client = self.p.0.get("client_update").filter(|c| c.is_object());
         let field = |c: &Value, key: &str| esc(c.get(key).and_then(Value::as_str).unwrap_or(""));
         let text = match (self.p.present("update"), client) {
-            (Some(new), _) => format!("update {}", esc(new)),
+            (Some(new), _) => format!("* update {}", esc(new)),
             (None, Some(c)) => format!("{} {} available (zygo graded {})", field(c, "client"), field(c, "latest"), field(c, "pinned")),
             (None, None) => return None,
         };

@@ -153,10 +153,10 @@ The order is that of the default layout of line 1 (AU9); the user can change it 
 | 14 | Trimmed | usage store, bytes ÷ 4 (OP1), session id from `view.json` (H§7.4) | `2` | `✂ 23k` |
 | 14a | Run time | `workspace.json` `members.<pane>.first_started_at`, else `pending.started_at`, else the ULID time of `view.session` (session run time design T§2.2) | `2` | yes, `󰅐 5h12m` |
 | 15 | `stale` / `offline` / `suspended` / `ended` | cache `outcome` and status age (AU20) | `2` / `31` / `33` / `31` | yes, when it applies |
-| 16 | Update `update <new>` (client model design K§6.5.5) | `update.json` `latest` through `zygo_core::update_state`, compared by the caller with the view's `zygo_version`; not the `skip` version | `33` | yes, last group, when pending |
+| 16 | Update `* update <new>` (client model design K§6.5.5) | `update.json` `latest` through `zygo_core::update_state`, compared by the caller with the view's `zygo_version`; not the `skip` version | `33` | yes, last group, when pending |
 | 17 | Notice `plugins missing: zygo plugins sync` (plugin host D68) *(changed 2026-12-05)* | `view.json` `plugins_missing` (the launcher), or a default-set plugin that does not load at the hook's open of the session's set | `33` | yes, after the last group, when a `default_on` plugin of the session's set is missing or failed to load |
 
-Segment 16 (UP-3) is a local segment: `stale` does not dim it and `ended` does not drop it. The version passes `zygo_core::esc` (H-C6) and is not cut. It is read on each call and never cached. The client part of K§6.5.5 is added later (UP-8). The segment has one text form, `update <new>` (SL§6.1 rule 2).
+Segment 16 (UP-3) is a local segment: `stale` does not dim it and `ended` does not drop it. The version passes `zygo_core::esc` (H-C6) and is not cut. It is read on each call and never cached. The client part of K§6.5.5 is added later (UP-8). The segment has one text form, `* update <new>` (SL§6.1 rule 2).
 
 Segment 17 *(changed 2026-12-05, plugin host D68)* is a core notice: no plugin renders it, so it shows when the plugin `zygo-hud` is missing too. It is a local segment: `stale` does not dim it and `ended` does not drop it. It is not a registry entry (SL§6.1) and not in a layout or the drop order: it is one group after every other group of line 1, and the fit to the width (H§6.7) never removes it. Its text is fixed. Status line design SL§6.1 (notice `plugins missing`) has its data.
 
@@ -313,7 +313,7 @@ With `NO_COLOR` set and non-empty, the HUD prints no escape byte at all and omit
 | Run time | `󰅐` (nf-md-clock_outline) | U+F0150 | `◷` | U+25F7 |
 | Truncation | `…` | U+2026 | `…` | U+2026 |
 
-Rule for the plain set (author): each plain glyph is in WGL4, the character set of the Windows console fonts (Consolas, Lucida Console) and of common Linux console fonts. Exception (OP15): the symbols `▣`, `◔`, `↺`, `✂`, `✉` and `◷` of line 1, and `▶`, `✖` and `▷` of line 2 (SL§6.8), replace label words and are not in WGL4; a console font without them shows a box. No segment has a label word in either set (OP15), except `update <new>` and `r<n>` (OP15 note). Each segment has one text form in each set (SL§6.1 rule 5).
+Rule for the plain set (author): each plain glyph is in WGL4, the character set of the Windows console fonts (Consolas, Lucida Console) and of common Linux console fonts. Exception (OP15): the symbols `▣`, `◔`, `↺`, `✂`, `✉` and `◷` of line 1, and `▶`, `✖` and `▷` of line 2 (SL§6.8), replace label words and are not in WGL4; a console font without them shows a box. No segment has a label word in either set (OP15), except `* update <new>` and `r<n>` (OP15 note). Each segment has one text form in each set (SL§6.1 rule 5).
 
 ### 6.6 Formats and limits
 
@@ -773,3 +773,4 @@ Author's calls for the planner. WS node ids and HUD node ids refer to `docs/work
 | 2026-12-02 | OP15, AU25, OP13, H§6.2 to H§6.6 | operator | The HUD showed `ws down` in a session started by `zygo claude`: a direct member has no tmux session, and `ws` is a fixed label. The tmux state segment is hidden for a direct member. Fixed labels are replaced by an icon and a color. |
 | 2026-12-02 | H§5 (Segment), OP13, OP15 (note), AU7, AU17, AU20, AU25, AU27, H§6.2 (rows 2, 2b, 9), H§6.3, H§6.4 (step 2, examples, color table), H§6.5 (rows Tmux state, Ctx, Mail, Cache, Trimmed, Run time; the plain-set rule), H§6.8, H§14 items 8, 17, 18, 22, 36 | operator (OP15); merged by SL-19 (phase 5 D98 (2), D100) | PR #391 is merged into phase-5 and its OP15 text is applied to the status line of SL§6: one text form for each segment, so its verbose text does not apply; the direct member comes from the view (EN-4); the segment id stays `phase`. |
 | 2026-12-05 | H§6.2 (row 17 and its note) | author (plugin host D68) | With the default set missing, the HUD showed no line 1 segment and no notice. Line 1 ends with the core notice `plugins missing: zygo plugins sync` (yellow, local) when a `default_on` plugin of the session's set is missing or failed to load. |
+| 2026-12-05 | H§6.2 (row 16, the segment 16 note), H§6.5 (the plain-set rule) | operator | The zygo update segment starts with the marker `*`: `* update <new>` (K§6.5.5). The marker is plain ASCII, the same in both icon sets. |

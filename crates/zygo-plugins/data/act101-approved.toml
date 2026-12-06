@@ -1,6 +1,6 @@
 # Written by scripts/pin-builtin-marketplace.sh. Do not edit.
-ref = "v2.9.11"
-commit = "53b7afb324c9d7bc0bc41f90cc27ffa9cf5c8ace"
+ref = "v2.9.13"
+commit = "dc754c2dcdddf73c11dde5999c5231aff55d32d5"
 
 [[approval]]
 marketplace = "act101"
@@ -15,7 +15,7 @@ digest = "65c2a7eeb0762a0668c661f9b79d58760e61851162220cdfc177a5994b0a4f71"
 [[approval]]
 marketplace = "act101"
 plugin = "zygo-hud"
-digest = "159522a3246bd106fb37242c3ee049e4af1937d66199df6c7b9f6a54f45b371c"
+digest = "05651eb101525b0ee2f135b353cf50f7c4f33633328823863a9dad01be30e019"
 
 [[approval]]
 marketplace = "act101"
