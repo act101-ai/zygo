@@ -200,11 +200,17 @@ impl Drop for Harness {
     /// FX-23: no `zygo` of this harness ran a marketplace sync, unless the test opted in
     /// ([`Harness::allow_marketplace`]). A sync takes `<marketplaces_dir>/<name>.lock` (`zygo-plugins` `sync.rs`
     /// `lock_marketplace`), which makes the folder; this covers the launches in tmux panes, whose stderr the test does
-    /// not read. Not checked while the test already panics.
+    /// not read. Not checked while the test already panics. The local marketplace of the default set (PH-21,
+    /// `zygo_plugins::testing::MARKETPLACE`, a git repository under `target/`) is in every harness config, and a launch
+    /// syncs each configured marketplace (§8.2), so its folder and its lock are not a sync of the built-in marketplace.
     fn drop(&mut self) {
         if !self.marketplace_ok.get() && !std::thread::panicking() {
             let d = &self.paths.marketplaces_dir;
-            assert!(!d.exists(), "a marketplace sync ran (FX-23): {} exists", d.display());
+            let local = zygo_plugins::testing::MARKETPLACE;
+            let names: Vec<String> =
+                std::fs::read_dir(d).map(|r| r.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+            let other: Vec<&String> = names.iter().filter(|n| **n != local && **n != format!("{local}.lock")).collect();
+            assert!(other.is_empty(), "a marketplace sync ran (FX-23): {} holds {other:?}", d.display());
         }
     }
 }
