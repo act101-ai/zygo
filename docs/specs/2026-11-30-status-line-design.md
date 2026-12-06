@@ -503,7 +503,7 @@ P5-1:
 
 1. After P5-1, each of the eight golden files of the two styles and the two `example-*.ansi` files holds, byte for byte. After P5-2, with no config, the four `compact-*.ansi` files and the two `example-*.ansi` files hold. These files do not change.
 2. The `table_faults` test and the order-list test of SL§6.1 pass, and each fails when one name is removed from a list.
-3. With `update.json` that names a newer version, `update <new>` is the last segment of line 1, and it is the first one removed when the width goes down.
+3. With `update.json` that names a newer version, `* update <new>` is the last segment of line 1, and it is the first one removed when the width goes down.
 
 P5-2:
 
@@ -584,3 +584,4 @@ P5-9:
 - 2026-12-02 (SL-19, D100; HUD OP15, operator): PR #391 is merged. The segment `phase` shows the tmux icon, `ctx` the ctx icon; the plain set has symbols in place of label words, on line 1 and line 2 (SL-D7, SL§6.8, SL§11 PS1). The segment ids and slots do not change. `update <new>` (K§6.5.5) and `r<n>` keep their text: no glyph is approved for them (backlog).
 - 2026-12-03 (operator): line 2 shows only during an execute run (SL§6.2, SL§6.8). The hook reads the run record of lead quick-edit design L§6.12. With no readable record, the HUD is line 1 only, whatever the `line2` setting. The preview keeps line 2 as a sample.
 - 2026-12-05 (plugin host D68): line 1 ends with the core notice `plugins missing: zygo plugins sync` (yellow, local, never dropped) when a `default_on` plugin of the session's set is missing or failed to load (SL§6.1, notice `plugins missing`). The data is `plugins_missing` of `view.json`, written by the launcher, and a load failure of a default-set plugin in the hook.
+- 2026-12-05 (operator): the zygo update segment starts with the marker `*`: `* update <new>` (K§6.5.5, SL§13 item 3). The marker is plain ASCII, the same in both icon sets.
