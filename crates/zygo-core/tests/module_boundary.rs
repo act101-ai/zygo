@@ -12,7 +12,7 @@ mod boundary_scan;
 use std::collections::BTreeSet;
 
 use boundary_scan::{parse_exceptions, render, tree, Exception, Violation, REASON_MAX};
-use zygo_core::module::{declared, tools, Contribution};
+use zygo_core::module::{declared, tools, Contribution, PLUGIN_TOOLS};
 use zygo_core::Agent;
 
 /// The folders whose files may hold a registered tool name (HC§6.11).
@@ -36,9 +36,17 @@ const SITES: [(&str, &str, &str); 7] = [
     ("crates/zygo-proxy/src/client.rs", "clear_compact", "the proxy route segment"),
 ];
 
-/// The registered names: each declared tool name, and its model-visible form for each client (HC§6.11).
+/// The registered tool names: each declared tool name and each tool of the default set that moved out of a module
+/// (`PLUGIN_TOOLS`, plugin host design PH§6.13: the core still names those tools, for example `tools::COMPACT`).
+fn registered_tools() -> Vec<&'static str> {
+    let mut tools = declared(Contribution::Tool);
+    tools.extend(PLUGIN_TOOLS.iter().map(|(t, _)| *t).filter(|t| !tools.contains(t)).collect::<Vec<_>>());
+    tools
+}
+
+/// The registered names: each registered tool name, and its model-visible form for each client (HC§6.11).
 fn registered_names() -> BTreeSet<String> {
-    let declared = declared(Contribution::Tool);
+    let declared = registered_tools();
     let mut names: BTreeSet<String> = declared.iter().map(|t| t.to_string()).collect();
     for a in Agent::ALL {
         for t in &declared {
@@ -133,7 +141,7 @@ fn registered_names_are_the_tools_and_their_model_visible_forms() {
     }
     // Each declared name and, for each client, its model-visible form are in the set. Two clients with the same form
     // give one name, so the size of the set is not checked.
-    let declared = declared(Contribution::Tool);
+    let declared = registered_tools();
     let mut want: BTreeSet<String> = declared.iter().map(|t| t.to_string()).collect();
     for a in Agent::ALL {
         want.extend(declared.iter().map(|t| (a.spec().mcp_tool)(tools::SERVER, t)));
