@@ -5,17 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use zygo_config::profile::{validate, Profile};
 use zygo_config::{CatalogView, Dialect};
-use zygo_core::module::{Module, Toggle, ToggleKey};
+use zygo_core::module::{toggle_keys, ToggleKey};
 
-/// The toggle key of each module of `Module::ALL` that has one, in that order.
+/// Each toggle key of the registry: the key of each module of `Module::ALL` that has one, then each key of the
+/// plugins of the default set that moved out of a module (`toggle_keys`, plugin host design PH§6.13).
 fn keys() -> Vec<ToggleKey> {
-    Module::ALL
-        .iter()
-        .filter_map(|m| match m.spec().toggle {
-            Toggle::Key(k) => Some(k),
-            Toggle::Always => None,
-        })
-        .collect()
+    toggle_keys()
 }
 
 /// `validate` of the smallest valid profile `m` whose features hold only `key = value`.
