@@ -344,7 +344,20 @@ mod selecting {
     fn real_builtin_layer_selects_act_lite_by_default() {
         let fx = Fx::new();
         let s = selection(&real(&fx, None), None);
-        assert_eq!(s.selected, ids(&["act101:act-lite", "act101:structured-dialog"]));
+        // D30 (PH-26): the built-in `default_on` also names the six plugins of the default set.
+        assert_eq!(
+            s.selected,
+            ids(&[
+                "act101:act-lite",
+                "act101:structured-dialog",
+                "act101:zygo-compact",
+                "act101:zygo-hud",
+                "act101:zygo-mail",
+                "act101:zygo-shaping",
+                "act101:zygo-work",
+                "act101:zygo-workspace",
+            ])
+        );
         assert!(!s.selected.contains(&id("act101:act101")));
         assert_eq!(s.sources["act101"], "github:act101-ai/act101");
     }
@@ -362,7 +375,8 @@ mod selecting {
         let fx = Fx::new();
         let cfg = real(&fx, Some("[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"v9\"\n"));
         let m = &cfg.config.marketplaces[0];
-        assert_eq!(m.default_on, ["act-lite"]);
+        // D30 (PH-26): the built-in `default_on` (act-lite and the default set) stays with the user's ref.
+        assert_eq!(m.default_on, ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
         assert_eq!(m.git_ref, "v9");
     }
 
