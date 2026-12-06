@@ -134,7 +134,9 @@ fn rig(plugins: Option<&[Spec]>) -> Rig {
         let wasm = component(&wat());
         let mut set = ActiveSet { set_id: "set".into(), plugins: Vec::new(), toggles: Vec::new() };
         for p in plugins {
-            let store_dir: PathBuf = paths.plugin_store.join("mk").join(p.name).join("1.0.0");
+            // A test-build copy outside the plugin store: a folder of the store is checked against the store
+            // manifest, which this rig does not write (R10, ec7acc4c; `check_store`, feature test-support).
+            let store_dir: PathBuf = tmp.path().join("copies").join("mk").join(p.name).join("1.0.0");
             let zygo = store_dir.join("zygo");
             std::fs::create_dir_all(&zygo).unwrap();
             let tools: Vec<String> = p.tools.iter().map(|t| format!("{t:?}")).collect();

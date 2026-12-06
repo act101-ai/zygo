@@ -281,7 +281,9 @@ fn session_with(l: &Local, plugins: &[Plugin]) -> SessionGrant {
     std::fs::create_dir_all(&sd.root).unwrap();
     let mut set = ActiveSet::default();
     for p in plugins {
-        let store_dir = paths.plugin_store.join("m").join(p.name).join("0.1.0");
+        // A test-build copy outside the plugin store: a folder of the store is checked against the store manifest,
+        // which this rig does not write (R10, ec7acc4c; `check_store`, feature test-support).
+        let store_dir = l.d.path().join("copies").join("m").join(p.name).join("0.1.0");
         std::fs::create_dir_all(store_dir.join("zygo")).unwrap();
         std::fs::write(store_dir.join("zygo/plugin.toml"), manifest_text(p)).unwrap();
         std::fs::write(store_dir.join("zygo/plugin.wasm"), component(&wat(p.req, p.resp))).unwrap();
