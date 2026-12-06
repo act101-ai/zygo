@@ -2,6 +2,6 @@
 [[marketplace]]
 name = "act101"
 source = "github:act101-ai/act101"
-ref = "v2.9.11"
-commit = "53b7afb324c9d7bc0bc41f90cc27ffa9cf5c8ace"
+ref = "v2.9.13"
+commit = "dc754c2dcdddf73c11dde5999c5231aff55d32d5"
 default_on = ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]

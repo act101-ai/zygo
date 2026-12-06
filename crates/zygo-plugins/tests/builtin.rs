@@ -760,7 +760,7 @@ fn pin_write_refuses_a_history_name_and_prints_none() {
     unchanged(&root);
 }
 
-// ---- Task 3: the pin of v2.9.11 and its fixture ----
+// ---- Task 3: the pin of v2.9.13 and its fixture ----
 
 fn fixture() -> PathBuf {
     repo_root().join("fixtures/act101-marketplace")
@@ -774,7 +774,7 @@ fn toml_of(p: &Path) -> toml::Table {
     std::fs::read_to_string(p).unwrap().parse().unwrap()
 }
 
-const COMMIT: &str = "53b7afb324c9d7bc0bc41f90cc27ffa9cf5c8ace";
+const COMMIT: &str = "dc754c2dcdddf73c11dde5999c5231aff55d32d5";
 #[cfg(unix)]
 const ACT_LITE_DIGEST: &str = "6842d15c7015bf0f9092f9b879775a8e22b4c0610ca45bf4bce26393e112e32e";
 
@@ -784,7 +784,7 @@ fn data_file_pins_a_tag_and_a_commit() {
     let m = pinned();
     assert_eq!((m.name.as_str(), m.source.as_str()), ("act101", "github:act101-ai/act101"));
     assert_eq!(m.default_on, ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
-    assert_eq!(m.git_ref, "v2.9.11");
+    assert_eq!(m.git_ref, "v2.9.13");
     assert_eq!(m.commit.as_deref(), Some(COMMIT));
 }
 
@@ -792,7 +792,7 @@ fn data_file_pins_a_tag_and_a_commit() {
 fn ref_and_commit_agree_across_data_and_fixture() {
     for p in [fixture().join("PIN.toml"), repo_root().join("crates/zygo-plugins/data/act101-approved.toml")] {
         let t = toml_of(&p);
-        assert_eq!(t["ref"], toml::Value::String("v2.9.11".into()), "{}", p.display());
+        assert_eq!(t["ref"], toml::Value::String("v2.9.13".into()), "{}", p.display());
         assert_eq!(t["commit"], toml::Value::String(COMMIT.into()), "{}", p.display());
     }
 }
@@ -826,7 +826,7 @@ fn approved_data_is_what_render_writes_for_the_fixture() {
     assert_eq!(
         render_approved(
             &fixture().join("tree"),
-            "v2.9.11",
+            "v2.9.13",
             COMMIT,
             &names(&["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"])
         )
@@ -836,7 +836,7 @@ fn approved_data_is_what_render_writes_for_the_fixture() {
     let pinned = [
         ("act-lite", ACT_LITE_DIGEST),
         ("zygo-compact", "65c2a7eeb0762a0668c661f9b79d58760e61851162220cdfc177a5994b0a4f71"),
-        ("zygo-hud", "159522a3246bd106fb37242c3ee049e4af1937d66199df6c7b9f6a54f45b371c"),
+        ("zygo-hud", "05651eb101525b0ee2f135b353cf50f7c4f33633328823863a9dad01be30e019"),
         ("zygo-shaping", "7f4c4781b26ecef05cc1872d02a925630a330867d34cccb36530914c70dae339"),
         ("zygo-mail", "50e6934dddfeeded44712d9dfb66952b7e0c30995e612ec0827a5f6d20da70d5"),
         ("zygo-workspace", "289f968dee0fcdcb0d04f0cfd9eeb3735af4512fc495451ff91fd444184f4b49"),
