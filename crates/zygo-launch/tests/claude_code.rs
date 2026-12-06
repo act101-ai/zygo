@@ -1713,7 +1713,7 @@ fn member_settings_hold_every_workspace_hook() {
         assert_eq!(hook_commands(&s, "StopFailure"), [(None, ws("stop"))], "{work_units}");
         assert_eq!(hook_commands(&s, "SubagentStart"), [(None, format!("{z} hook session-start")), (None, ws("subagent-start"))], "{work_units}");
         let sub: BTreeSet<(Option<String>, String)> = hook_commands(&s, "SubagentStop").into_iter().collect();
-        let mut want = BTreeSet::from([(None, ws("subagent-stop"))]);
+        let mut want = BTreeSet::from([(None, ws("subagent-stop")), (None, format!("{z} hook guard"))]);
         if work_units {
             want.insert((None, format!("{z} hook work")));
         }

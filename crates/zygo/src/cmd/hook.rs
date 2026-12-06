@@ -33,11 +33,43 @@ pub static TABLE: &[Hook] = &[
     Hook { name: "prompt", run: prompt_hook, reads_stdin: true },
     Hook { name: "pre-compact", run: zygo_hooks::pre_compact::run, reads_stdin: true },
     Hook { name: WORK, run: zygo_work::hooks::run, reads_stdin: true },
-    Hook { name: "guard", run: zygo_work::guards::run, reads_stdin: true },
+    Hook { name: "guard", run: guard_hook, reads_stdin: true },
     Hook { name: "workspace", run: workspace_hook, reads_stdin: true },
 ];
 
 pub use zygo_core::hook::error_line;
+
+/// How long the second `SubagentStop` waits after SIGTERM before SIGKILL (D70 item 3); with the wait after SIGKILL,
+/// well inside the hook limit.
+const BG_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// `zygo hook guard` (§13.4, D70): `PreToolUse` runs the guards of `zygo_work::guards`, then the rewrite of a
+/// subagent's background `Bash` call (`zygo_hooks::bg::pre_tool`), which keeps a refusal as it is; `SubagentStop`
+/// blocks a first stop with running background tasks of the subagent and kills their process groups at the second
+/// (`zygo_hooks::bg::subagent_stop`). Outside a session it does nothing.
+fn guard_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
+    let Some(sd) = session_dir_from_env() else { return Ok(HookOutput::None) };
+    match input.event.as_deref() {
+        Some("SubagentStop") => Ok(zygo_hooks::bg::subagent_stop(input, &sd, BG_GRACE)),
+        _ => {
+            let out = zygo_work::guards::run(input)?;
+            match std::env::current_exe() {
+                Ok(zygo) => Ok(zygo_hooks::bg::pre_tool(out, input, &sd, &zygo)),
+                Err(_) => Ok(out),
+            }
+        }
+    }
+}
+
+/// `zygo bg-mark <file>` (D70 item 1): the record of the process group of the calling shell; silent, exit 0, so the
+/// command after the mark line always runs. Windows has no process groups and no mark line.
+pub fn bg_mark(file: &std::path::Path) -> i32 {
+    #[cfg(unix)]
+    zygo_hooks::bg::mark(file);
+    #[cfg(not(unix))]
+    let _ = file;
+    0
+}
 
 /// The name of the status line hook in `TABLE`.
 const STATUSLINE: &str = "statusline";

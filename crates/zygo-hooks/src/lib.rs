@@ -1,3 +1,4 @@
+pub mod bg;
 pub mod mail;
 pub mod mail_sync;
 pub mod pre_compact;

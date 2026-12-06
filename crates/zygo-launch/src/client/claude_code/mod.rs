@@ -759,6 +759,8 @@ const WIRING: &[Wire] = &[
     row("SessionEnd", None, "workspace", "--event session-end"),
     row("PostToolUseFailure", Some("*"), "work", ""),
     row("PostToolUseFailure", Some("*"), "workspace", "--event tool-end"),
+    // D70: a subagent's first stop with background tasks running is blocked; the second kills their groups.
+    row("SubagentStop", None, "guard", ""),
     row("SubagentStop", None, "work", ""),
     row("SubagentStop", None, "workspace", "--event subagent-stop"),
     // Lead quick-edit design L§6.12: `Skill` too, so that the main loop's start of `execute-work` starts the execute run.

@@ -477,6 +477,9 @@ enum Cmd {
         #[arg(long)]
         event: Option<String>,
     },
+    /// Internal: the mark line of a subagent's background command records its process group (D70)
+    #[command(hide = true, name = "bg-mark")]
+    BgMark { file: std::path::PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -668,7 +671,7 @@ fn verb_gate(c: &Cmd) -> Option<i32> {
 /// the refused shell form `zygo lead-edit` (L§6.11: its handler refuses it, and it changes no file).
 fn skips_sweep(c: &Cmd) -> bool {
     match c {
-        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) | Cmd::LeadEdit { .. } => true,
+        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) | Cmd::LeadEdit { .. } | Cmd::BgMark { .. } => true,
         Cmd::Mail(mail::MailArgs { sub: Some(mail::MailCmd::Sync(s)) }) => s.background,
         _ => false,
     }
@@ -746,6 +749,7 @@ pub fn run() -> i32 {
         Cmd::Update { version, check } => return update::run(version.as_deref(), *check),
         Cmd::Mcp { agent } => return mcp::run(*agent),
         Cmd::Hook { name, agent, event } => return hook::run(name, agent.as_deref(), event.clone()),
+        Cmd::BgMark { file } => return hook::bg_mark(file),
         Cmd::Up(a) => return up::run(a),
         Cmd::Down(a) => return down::run(a),
         Cmd::Ls => return finish(ls::verb(&cli_ctx(), &[])),

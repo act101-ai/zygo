@@ -450,6 +450,37 @@ Each check is decided by a test with the stub agents and recorded fixtures, or b
 - The test file layout.
 - The exact words of the §8.6, §8.7 and §10.6 edits, inside the meaning of T§13.
 
+## 19. Background tasks of a subagent (D70)
+
+*(Added 2026-12-05, D70.)* A Claude Code subagent can end its turn while its background `Bash` shells still run. Claude Code then cannot evict the subagent. The core hook `zygo hook guard` stops this. No plugin takes part, so the act101 v2.9.11 pin does not change.
+
+### 19.1 Inputs
+
+- `PreToolUse` of a subagent: the payload has `agent_id` (`fixtures/claude-code/hooks/PreToolUse-Bash-sub.json`). The `Bash` input has `command` and, for a background call, `run_in_background: true`.
+- `SubagentStop`: the payload has `agent_id`, `agent_type`, `stop_hook_active` and `background_tasks` (`fixtures/claude-code/hooks/SubagentStop-sub.json`, `SubagentStop-sub-blocked.json`). One entry of `background_tasks` has `id`, `type`, `status` and `description`. A `shell` entry also has `command`; a `subagent` entry has `agent_type` (`fixtures/claude-code/workspace/SubagentStop-last-dispatched.json`). The `type` values come from the task kind: `shell`, `monitor`, `subagent`, `workflow`, `MCP task` and others. Claude Code lists only `running` and `pending` tasks. It cuts `command` and `description` at 1000 characters and adds `… [+N chars]`.
+- The list holds every task of the session: the lead's shells and the subagent itself too. An entry has no owner field. These facts come from the Claude Code 2.1.337 binary (the function that builds `background_tasks` reads the session task registry); no fixture shows a `shell` entry.
+
+### 19.2 Behaviour
+
+1. **Record and rewrite (`PreToolUse`).** For a `Bash` call with a valid `agent_id` (the agent-name rule of the work log) and `run_in_background: true`, and only when no guard of the same hook denies the call, the hook writes the record `<session>/bg/<agent_id>/<u>.json` with the command as it runs and the original command. `<u>` is the `tool_use_id`. On unix the hook then gives `hookSpecificOutput.updatedInput`: the whole tool input, with `command` replaced by `'<zygo>' bg-mark '<session>/bg/<agent_id>/<u>.pgid'`, a line feed, and the original command byte for byte. The original runs in the same shell as before. The lead's calls (no `agent_id`) and foreground calls do not change. A record that cannot be written gives the guards' output only.
+2. **Mark.** The hidden verb `zygo bg-mark <file>` writes `<pgid> <start token of the group leader>` to `<file>`. It writes only when the group of the calling process leads its own session (Claude Code starts each `Bash` shell detached, so with `setsid`) and when the group leader is not the session's launcher (the `pid` file) or an ancestor of it. It prints nothing and exits 0, so the command after it always runs.
+3. **Block (`SubagentStop`, `stop_hook_active` false).** The subagent's tasks are the `shell` entries whose `command` equals a record's command, or is the cut form of it. When there is one or more, the hook blocks the stop (`{"decision":"block","reason":…}`). The reason is `zygo: this subagent still has background tasks running:`, one line `- <id>: <description> (<original command>)` for each task, and `Stop each background task with your task-stop tool before you finish. A run you must wait for runs in the foreground.` The records stay.
+4. **Kill (`SubagentStop`, `stop_hook_active` true).** The hook sends SIGTERM to each recorded group that is still alive and still this user's, waits up to 2 s, sends SIGKILL to each group still alive, and waits up to 0.5 s more. A group is still the recorded one when its live leader has the recorded start token and this user's id, or when its leader is gone and the group can still be signalled by a user other than root. The hook removes the records and the stop passes.
+5. **Other stops.** A first stop with no task of the subagent passes; the hook removes the records and kills nothing.
+6. **Windows.** There are no process groups. The hook writes the record with the original command and gives no rewrite; there is no mark and no kill. Item 3 applies (the block at the first stop).
+7. **OpenCode.** No change: its hook payloads have no `SubagentStop` event and no `background_tasks`.
+
+### 19.3 Contract and wiring
+
+- The common hook reply gets `HookReply::Rewrite { input }`. Claude Code renders it as `{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":<input>}}`. Claude Code applies `updatedInput` with or without a `permissionDecision`; a deny of any hook wins over it.
+- The Claude Code wiring adds `zygo hook guard` on `SubagentStop`, before `zygo hook work`. The `guard` gate is open, so the entry is in every launch.
+
+### 19.4 Limits
+
+- A command that Claude Code moves to the background by itself (a foreground call that passed its time limit) has no record. Such a task does not block the stop and its group is not killed.
+- A process that leaves the group (`setsid`, a new process group) is not killed.
+- In a permission mode that matches `Bash` rules, the rewritten command can match other rules than the original.
+
 ## Change log
 
 - 2026-11-24 · T§12.2 · author's call (SX-8 review round 1) · step 1 mktemp works on GNU; step 7 sends MAIN, SUB and the step-5 answer; step 8 says when to delete the backup.
@@ -457,3 +488,4 @@ Each check is decided by a test with the stub agents and recorded fixtures, or b
 - 2026-11-26 · T§13 (bullets §8.6 item 7, §8.6 last paragraph, §8.7 N33, §10.6) · author's call (SX-7 premise check) · the merged code of SX-3 to SX-6 wins: the OpenCode `zygo-<role>` prompt keeps the text until ST4; `zygo hook trim`, not `session-start`, gives the copy after a subagent's compaction; with no main role every `zygo/` request gets the mechanics text; the flag skips `zygo-` types and ids that fail the agent-name rule; `SessionStart` is the Claude Code main loop's channel. The §8.5 bullet matches the code and does not change.
 - 2026-11-26 · T§13 (bullets §8.6 item 7, §8.7 Agents row (new), §8.7 N33, and the citations of every bullet) · author's call (SX-7 review round 1) · the transform selects by model: the effective role's model gets the full text, so does the title agent on it; OpenCode subagent and title delivery depends on ST4; item 7 states the `zygo-` `--agents` entry and the trim-call limits; §8.7 Agents states the `zygo-<role>` prompt; citations name the function, not the line.
 - 2026-11-27 · T§1, T§12.1, T§12.2 · operator · the operator never made the "never by an agent" rule; the executor runs and records live checks, the operator approves the result.
+- 2026-12-05 · T§19 (new) · operator (D70) · a subagent cannot finish with background tasks running: `zygo hook guard` records and rewrites each subagent background `Bash` call, blocks the first `SubagentStop` with running tasks of the subagent, and kills the recorded process groups at the second.
