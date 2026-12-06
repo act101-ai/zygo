@@ -160,3 +160,8 @@ Open nodes waiting for a slot in graph.md. Never resume from this file.
 - fix3 (low): `codex_list` (`crates/zygo/src/cmd/auth.rs:823`) does not resolve linked account folders as Claude `list` now does.
 - fix3 (low): `zygo auth list` prints providers in name order, not config-file order (the config map is sorted).
 - fix3 (low): a session started before fix3 has no `plugins_missing` in its view; it shows the D68 notice only when a default-set plugin fails to load at render time.
+- D70 (medium): a foreground Bash command that Claude Code moves to the background by itself (past its time limit) gets no process-group record, so it neither blocks the subagent's stop nor is killed (`crates/zygo-hooks/src/bg.rs`; session-text spec §19.4).
+- D70 (medium): children left in the group of a background command that already finished survive a normal stop (spec §19.2 item 5).
+- D70 (low): with Bash permission rules (not bypass mode), the rewritten command (`zygo bg-mark …` line first) can match other rules than the original and prompt.
+- D70 (low): the macOS (`ps -o lstart=`, `ps -o uid=`) and Windows paths of D70 were not compiled or tested; no fixture shows a `shell` entry of `background_tasks` (shape taken from the Claude Code 2.1.337 binary).
+- D70 (medium): `crates/zygo/tests/module_registry.rs:46` `module_hook_deadlines_equal_the_code_bounds` fails with an unwrap on None, also at c23ec089 before D70.
