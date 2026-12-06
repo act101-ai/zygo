@@ -1571,3 +1571,32 @@ fn client_update_data_zygo_update_wins_and_no_ungraded_text() {
     assert!(line.ends_with("  update 0.5.0"), "{line}");
     assert!(!line.contains("available") && !line.contains("ungraded") && !line.contains("2.1.400"), "{line}");
 }
+
+// ---- D68: the notice of the missing default plugins ----
+
+/// The notice of D68 at the end of line 1.
+const MISSING: &str = "plugins missing: zygo plugins sync";
+
+#[test] // D68: a session whose launch found a default plugin missing (no zygo-hud in plugins.json) renders the notice
+fn d68_a_session_missing_a_default_plugin_renders_the_notice() {
+    let fx = Fx::new();
+    let sd = SessionDir::new(fx.dir.clone());
+    zygo_core::plugin_set::ActiveSet { set_id: "set".into(), plugins: Vec::new(), toggles: Vec::new() }.save(&sd).unwrap();
+    let missing = vec!["act101:zygo-hud".to_string(), "act101:zygo-mail".to_string()];
+    SessionView { session: "S1".into(), plugins_missing: missing, ..Default::default() }.save(&sd).unwrap();
+    let d = fx.run(&[], T);
+    assert!(d.plugins_missing);
+    let line = zygo_hooks::statusline::plugins::test_default_set::without(|| text(&d));
+    assert!(line.ends_with(&format!("  {MISSING}")), "{line:?}");
+    let bytes = zygo_hooks::statusline::plugins::test_default_set::without(|| ansi(&d));
+    assert!(bytes.ends_with(&format!("\x1b[33m{MISSING}\x1b[0m")), "{bytes:?}");
+}
+
+#[test] // D68: a full set (no missing plugin) renders no notice
+fn d68_a_full_set_renders_no_notice() {
+    let fx = Fx::new();
+    let d = fx.run(&[], T);
+    assert!(!d.plugins_missing);
+    let line = zygo_hooks::statusline::plugins::test_default_set::without(|| text(&d));
+    assert!(!line.contains(MISSING), "{line:?}");
+}

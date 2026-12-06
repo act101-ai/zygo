@@ -16,7 +16,7 @@ Commands:
   marketplace   Plugin marketplaces
   plugins       Plugins
   plugin        Plugin tools
-  auth          Provider credentials: <provider> add|list|status|rm
+  auth          Provider credentials: <provider> add|list|status|rm; list (every provider)
   config        Configuration
   update        Replace the binary from the latest release
   help          Every verb, or one verb's details

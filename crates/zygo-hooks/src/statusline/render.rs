@@ -107,7 +107,14 @@ pub struct HudData {
     pub plugins: Vec<PluginSegment>,
     /// The off lines of this render (PH§6.5, `plugins::off_lines`), each printed after the HUD lines.
     pub plugin_lines: Vec<String>,
+    /// A `default_on` plugin of the session's set is missing or failed to load (D68): the view's `plugins_missing`
+    /// is not empty, or a plugin of the default set did not load in this hook. Line 1 ends with [`PLUGINS_MISSING`].
+    pub plugins_missing: bool,
 }
+
+/// D68: the core notice that ends line 1 when a default plugin is missing, in yellow. A local segment that no plugin
+/// renders: stale data does not dim it, an ended session does not drop it, and the fit of line 1 never removes it.
+pub const PLUGINS_MISSING: &str = "plugins missing: zygo plugins sync";
 
 /// A pending release of the session's client (client model design K§6.5.4 "Notice", K§6.5.5): its display name,
 /// the version that the check found, and the pinned version of its descriptor.
@@ -870,7 +877,13 @@ pub fn render(d: &HudData, env: &RenderEnv, settings: &Settings) -> String {
     let drops: Vec<&str> =
         first.iter().map(|p| p.name.as_str()).chain(order.iter().map(String::as_str).filter(|id| refs.iter().any(|g| g.contains(id)))).collect();
     let hud = Hud::new(d, env, &refs, settings);
-    let mut out = hud.fit(&drops, |drops| hud.row(false, &refs, [1, 2], 2, drops));
+    // D68: the notice is one group after the others, never in the drop order.
+    let notice: Vec<Run> = if d.plugins_missing { vec![gap(2), run(fg(33), PLUGINS_MISSING)] } else { Vec::new() };
+    let mut out = hud.fit(&drops, |drops| {
+        let mut row = hud.row(false, &refs, [1, 2], 2, drops);
+        row.extend(notice.iter().cloned());
+        row
+    });
     if d.in_run
         && settings.line2 != Some(false)
         && let Some(line_2) = hud.line_2()
@@ -952,6 +965,34 @@ mod tests {
         // No color: no escape at all.
         assert_eq!(emit(vec![run(RED, "a"), gap(1), run(DIM, "b")], false), "a b");
         assert_eq!(emit(Vec::new(), true), "");
+    }
+
+    /// D68: the core notice of the missing default plugins ends line 1: yellow, local (stale does not dim it), kept
+    /// when the session ended and when the row is cut; no notice when nothing is missing.
+    #[test]
+    fn d68_plugins_missing_notice_ends_line_1() {
+        let s = Settings::default();
+        let env = RenderEnv { icons: IconSet::Plain, color: ColorMode::Ansi256, width: 200, force_panic: false };
+        let off = RenderEnv { color: ColorMode::Off, ..env };
+        let quiet = |d: &HudData, e: &RenderEnv| super::super::plugins::test_default_set::without(|| render(d, e, &s));
+        let d = HudData { plugins_missing: true, ..HudData::default() };
+        assert_eq!(quiet(&d, &off), "zygo  plugins missing: zygo plugins sync");
+        let bytes = quiet(&d, &env);
+        assert!(bytes.ends_with("\x1b[33mplugins missing: zygo plugins sync\x1b[0m"), "{bytes:?}");
+        for d in [
+            HudData { plugins_missing: true, stale: true, ..HudData::default() },
+            HudData { plugins_missing: true, outcome: Outcome::Ended, ..HudData::default() },
+        ] {
+            assert_eq!(quiet(&d, &env), bytes, "{d:?}");
+        }
+        // Last on line 1, after the segments; the row is cut before the notice goes.
+        let full = HudData { plugins_missing: true, trimmed_bytes: Some(4096), ..HudData::default() };
+        let line = quiet(&full, &off);
+        assert!(line.contains("1k") && line.ends_with("  plugins missing: zygo plugins sync"), "{line:?}");
+        let narrow = quiet(&full, &RenderEnv { width: 10, ..off });
+        assert!(!narrow.contains("1k") && narrow.ends_with("  plugins missing: zygo plugins sync"), "{narrow:?}");
+        // Nothing missing: no notice.
+        assert!(!quiet(&HudData::default(), &off).contains("plugins missing"));
     }
 
     /// SL§6.1, D53 (c): a pinned segment in a drop list stays at any width; a segment that is not pinned goes.

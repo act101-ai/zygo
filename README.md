@@ -34,7 +34,7 @@ Update check: `zygo claude`, `zygo opencode` and `zygo up` check for a new relea
 
 Claude subscription: pin a role to the `claude` provider (`[role.lead] model = "claude-opus-5-5@claude"`), and that role runs on your claude.ai login, in local mode only. Other roles keep their own providers. The vendor's consumer terms restrict routing subscription credentials through third-party software; your own account carries that risk. See [docs/passthrough.md](docs/passthrough.md).
 
-Credentials: `zygo auth <provider> add|list|status|rm` manages the credential of each provider: a stored key, or a vendor login.
+Credentials: `zygo auth <provider> add|list|status|rm` manages the credential of each provider: a stored key, or a vendor login. `zygo auth list` shows the credential state of every provider.
 
 Build: `cargo build --release`
 

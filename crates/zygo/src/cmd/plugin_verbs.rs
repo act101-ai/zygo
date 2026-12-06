@@ -102,7 +102,7 @@ pub fn open_with(paths: &Paths, session_dir: Option<&SessionDir>, merged: &dyn F
     if !any {
         return None;
     }
-    let (set, lines) = zygo_launch::plugin_host::select(paths, &m, &sel, &[], Instant::now() + SELECT_BOUND);
+    let (set, lines, _) = zygo_launch::plugin_host::select(paths, &m, &sel, &[], Instant::now() + SELECT_BOUND);
     print_lines(&lines);
     if set.plugins.is_empty() {
         return None;

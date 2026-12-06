@@ -122,6 +122,8 @@ pub struct Merged {
     definition: BTreeMap<String, String>,
     /// Repository profile names that a user profile or a team preset shadows (R§8).
     shadowed: Vec<String>,
+    /// The ref of each built-in marketplace in the built-in layer, by name (D67).
+    builtin_refs: BTreeMap<String, String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -305,6 +307,12 @@ fn merge(base: &mut Table, top: Table, layer: Layer, path: &[String], rec: &mut 
     }
 }
 
+/// D67: `r` and `pin` are both semver tags (a leading `v` allowed) and `r` is below `pin`.
+pub fn ref_below(r: &str, pin: &str) -> bool {
+    let v = |s: &str| semver::Version::parse(s.strip_prefix('v').unwrap_or(s)).ok();
+    matches!((v(r), v(pin)), (Some(a), Some(b)) if a < b)
+}
+
 fn keyed(path: &[String]) -> bool {
     array_key(path, &Table::new()).is_some()
 }
@@ -328,6 +336,17 @@ fn merge_elem(dst: &mut Vec<Value>, mut e: Table, i: usize, layer: Layer, path: 
                 // A user entry may move the built-in marketplace to another ref, not another source (§15.1).
                 if e.get("source").is_some_and(|s| s.as_str() != Some(text(&old, "source"))) {
                     rec.warnings.push(format!("config: user marketplace[{i}]: a user entry cannot change the built-in source; ignored"));
+                    return;
+                }
+                // D67 (PH-C1): a semver ref below the built-in pin is an old pin; the built-in ref and commit stay.
+                let pin = text(&old, "ref");
+                if let Some(r) = e.get("ref").and_then(Value::as_str)
+                    && ref_below(r, pin)
+                {
+                    let name = text(&old, "name");
+                    rec.warnings.push(format!(
+                        "config: user marketplace[{i}]: {name} ref {r} is below the built-in pin {pin}; the built-in pin applies; delete this entry"
+                    ));
                     return;
                 }
                 let t = dst[at].as_table_mut().unwrap();
@@ -540,6 +559,13 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
         sources: BTreeMap::new(),
         definition: BTreeMap::new(),
         shadowed: Vec::new(),
+        builtin_refs: builtin
+            .get("marketplace")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| Some((e.get("name")?.as_str()?.to_string(), e.get("ref")?.as_str()?.to_string())))
+            .collect(),
     };
     if serve {
         // The server's catalog is authoritative (§6.1).
@@ -613,6 +639,11 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
 }
 
 impl Merged {
+    /// The ref of the built-in marketplace `name` in the built-in layer; `None` when `name` is not built in (D67).
+    pub fn builtin_ref(&self, name: &str) -> Option<&str> {
+        self.builtin_refs.get(name).map(String::as_str)
+    }
+
     fn merge(&mut self, top: Table, layer: Layer) {
         let mut rec = Rec { sources: &mut self.sources, team_keys: &mut self.team_keys, warnings: &mut self.warnings };
         merge(&mut self.table, top, layer, &[], &mut rec);
