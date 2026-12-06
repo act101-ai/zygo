@@ -197,7 +197,11 @@ fn make_template() -> anyhow::Result<Template> {
         bail!("the sync of the default set failed: {:?}", rep.failures);
     }
     let host = Host::new(HostOpts { log: std::sync::Arc::new(MemoryLog::default()), epoch: Epoch::Manual })?;
-    let cache = zygo_plugin_host::cache::Cache::new(&cache_dir(&paths));
+    // The precompiled files are shared by the test processes in `target/plugins-cwasm` (named by the code digest and
+    // the engine, PH§6.2): a process compiles only a plugin that no process compiled before, and copies the file.
+    let shared_dir = built_plugins_dir().with_file_name("plugins-cwasm");
+    let shared = zygo_plugin_host::cache::Cache::new(&shared_dir);
+    std::fs::create_dir_all(cache_dir(&paths))?;
     let state = store::state(&paths.plugin_store);
     for name in &names {
         let p = state
@@ -209,7 +213,11 @@ fn make_template() -> anyhow::Result<Template> {
         approve::approve_in(&paths.approvals_file, MARKETPLACE, name, &digest)?;
         let part = zygo_part::read(&paths.plugin_store, &p.entry)?.ok_or_else(|| anyhow!("{name}: no zygo part"))?;
         let src = PluginSource { marketplace: MARKETPLACE.to_string(), manifest: part.manifest, wasm: part.wasm, digest: part.digest };
-        cache.precompile(&host, &src).with_context(|| format!("{name}: precompile"))?;
+        let file = zygo_plugin_host::cache::file_name(&src.digest);
+        if !shared_dir.join(&file).is_file() {
+            shared.precompile(&host, &src).with_context(|| format!("{name}: precompile"))?;
+        }
+        std::fs::copy(shared_dir.join(&file), cache_dir(&paths).join(&file)).with_context(|| format!("{name}: precompiled file"))?;
     }
     Ok(Template { paths, config })
 }

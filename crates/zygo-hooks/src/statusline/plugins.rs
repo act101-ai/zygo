@@ -348,11 +348,18 @@ pub mod test_default_set {
                         },
                         ..Default::default()
                     };
-                    PluginSource { marketplace: "built".into(), manifest, wasm: read("zygo/plugin.wasm"), digest: plugin.to_string() }
+                    let wasm = read("zygo/plugin.wasm");
+                    // The precompiled cache names a file by its digest: the plugin and the hash and size of its bytes.
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    std::hash::Hash::hash(&wasm, &mut h);
+                    let digest = format!("{}{:016x}{}", plugin.replace('-', ""), std::hash::Hasher::finish(&h), wasm.len());
+                    PluginSource { marketplace: "built".into(), manifest, wasm, digest }
                 })
                 .collect();
             let host = Host::new(HostOpts { log: Arc::new(MemoryLog::default()), epoch: Epoch::Manual }).expect("the plugin engine");
-            let set = host.load_set(sources, Box::new(MemoryFaults::default()));
+            // One precompiled file for each built plugin, shared by the test processes (as the `trim` seam does).
+            let cache = zygo_plugin_host::cache::Cache::new(&dir.with_file_name("plugins-cwasm"));
+            let set = host.load_set_cached(sources, &cache, Box::new(MemoryFaults::default()));
             assert!(set.lines.is_empty(), "the built default set did not load: {:?}", set.lines);
             Mutex::new(set)
         })

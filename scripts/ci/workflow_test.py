@@ -279,6 +279,9 @@ class Text(unittest.TestCase):
         self.assertIn(cond + "        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config\n",
                       text)
         self.assertIn(cond + "        run: cargo test --workspace --locked --no-run\n", text)
+        # The cache build and the test step build with the same debug level (the cache key does not hold it).
+        self.assertIn("        env:\n          CARGO_PROFILE_DEV_DEBUG: line-tables-only\n" + cond, text)
+        self.assertIn("          CARGO_PROFILE_DEV_DEBUG: line-tables-only\n", job(self.text, "test"))
         # The push trigger is for main only, so the job runs for no other branch and for no tag.
         self.assertIn("\non:\n  push:\n    branches: [main]\n", self.text)
         # The record job does not wait for this job.

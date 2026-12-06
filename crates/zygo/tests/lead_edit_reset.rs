@@ -168,12 +168,19 @@ fn dirty(w: &Path) {
 }
 
 /// Each file below `dir` with its bytes, sorted.
-fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+/// Each file with the size and a hash of its bytes: a failure message names the changed paths, not the bytes of
+/// every file (the home holds megabytes of plugin files).
+fn tree(dir: &Path) -> Vec<(PathBuf, usize, u64)> {
     let mut v: Vec<_> = walkdir::WalkDir::new(dir)
         .into_iter()
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_file())
-        .map(|e| (e.path().strip_prefix(dir).unwrap().to_path_buf(), std::fs::read(e.path()).unwrap()))
+        .map(|e| {
+            let bytes = std::fs::read(e.path()).unwrap();
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&bytes, &mut h);
+            (e.path().strip_prefix(dir).unwrap().to_path_buf(), bytes.len(), std::hash::Hasher::finish(&h))
+        })
         .collect();
     v.sort();
     v

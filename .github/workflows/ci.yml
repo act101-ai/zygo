@@ -95,6 +95,8 @@ jobs:
         shell: bash
         env:
           PLAN: ${{ needs.scope.outputs.plan }}
+          # Line tables only: full debug info made each test binary about 0.6 GB and filled the runner disk.
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
           DEFAULT_SET: ${{ needs.scope.outputs.default_set }}
           CI_RESULT_LIST: ${{ runner.temp }}/ci-result.txt
         run: |
@@ -267,6 +269,9 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: Build the tests
+        # The same value as the `test` job: the cache key does not hold it.
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
         if: steps.cache.outputs.cache-hit != 'true'
         run: cargo test --workspace --locked --no-run
   # Writes the pass records: one git ref refs/ci/pass/<system>/<unit>/<hash>/r for each line of a result list that the

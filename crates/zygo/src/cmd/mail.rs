@@ -825,6 +825,10 @@ mod tests {
             cache_dir: cache,
             data_dir: data,
         };
+        // PH-22: `send` runs in the plugin zygo-mail, which reads the user config, so the home holds the default set
+        // and the config file holds the limit of `cfg` below.
+        std::fs::write(&paths.config_file, "[mail]\nmax_unread = 1\n").unwrap();
+        zygo_plugins::testing::install_default_set(&paths).unwrap();
         let named = |n: &str| MemberRecord { name: Some(n.into()), ..MemberRecord::new("claude-code".parse::<Agent>().unwrap()) };
         let store = zygo_workspace::state::Store::open(&paths, ID);
         let s5 = Duration::from_secs(5);
