@@ -933,10 +933,12 @@ fn c6_internal_errors_exit_0_without_output() {
     let e = env();
     std::fs::write(e.sd.work(), b"a file where the work directory belongs").unwrap();
     let c = ctx(&e, 1000);
+    // PH-24: the hook runs in the plugin `zygo-work`; the host makes the folder `work` for its lock
+    // (`session-files.lock`, crates/zygo-plugin-host/src/imports/own.rs) and refuses a `work` that is not a folder.
     let l = one_error_line(guarded_run(&e, &c, fixture("PostToolUse-Read-main.json").to_string().as_bytes(), None));
-    assert!(l.starts_with("zygo hook: creating "), "{l}");
+    assert_eq!(l, "zygo hook: locking session/work/main.lock: work: not a folder");
     let l = one_error_line(guarded_run(&e, &c, begin_v(ZC, json!({"unit": U1, "round": 1})).to_string().as_bytes(), Some("begin")));
-    assert!(l.starts_with("zygo hook: creating "), "{l}");
+    assert_eq!(l, format!("zygo hook: locking session/work/{SUB}.lock: work: not a folder"));
     assert!(e.sd.work().is_file()); // nothing recorded
     let e2 = env();
     std::fs::create_dir_all(&e2.db).unwrap(); // the usage store cannot open
