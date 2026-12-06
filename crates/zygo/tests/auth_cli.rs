@@ -358,6 +358,65 @@ fn auth_key_unknown_provider_exits_2_and_lists_the_names() {
     assert_eq!(go(&["", "list"], &MemStore::new(), None, "", &ctx).0, 2);
 }
 
+#[test] // D69: `zygo auth list` (no provider) prints the `list` lines of every configured provider, in the order of
+        // the provider names (the order of the configured names above); no output holds a key
+fn auth_list_without_a_provider_lists_every_provider() {
+    let (d, ctx) = fixture("https://acme.example.invalid");
+    let home = d.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let s = MemStore::new();
+    let (k, ev) = (value("all"), value("envv"));
+    s.set("acme-key", &Secret::new(k.clone())).unwrap();
+    let env = |n: &str| match n {
+        ENV_VAR => Some(OsString::from(&ev)),
+        "HOME" => Some(home.clone().into_os_string()),
+        _ => None,
+    };
+    let mut read = || -> std::io::Result<String> { panic!("list reads no key") };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run_in(&["list".to_string()], &ctx, &s, &env, &mut read, &mut out, &mut err);
+    let (out, err) = (String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap());
+    let codex = home.join(".codex");
+    let chat = ctx.paths.data_dir.join("auth").join("codex").join("default");
+    let chat = if chat.exists() { chat } else { codex.clone() };
+    let want = format!(
+        "acme keychain:acme-key set\n\
+         anthropic env:ANTHROPIC_API_KEY missing\n\
+         chat default {} no login\n\
+         claude no accounts\n\
+         codex default {} no login\n\
+         local no key\n\
+         oai keychain:oai-key missing\n\
+         openai env:OPENAI_API_KEY missing\n\
+         sub no accounts\n\
+         viaenv env:{ENV_VAR} set\n",
+        chat.display(),
+        codex.display()
+    );
+    assert_eq!((code, out.as_str(), err.as_str()), (0, want.as_str(), ""));
+    no_secret(&k, &out, &err);
+    no_secret(&ev, &out, &err);
+}
+
+#[test] // D69: through the binary `zygo auth list` exits 0; `zygo auth <provider>` with no verb still exits 2; a provider
+        // named `list` keeps `zygo auth list <verb>`
+fn auth_list_without_a_provider_through_the_binary() {
+    let d = tempfile::tempdir().unwrap();
+    let cfg = config("https://acme.example.invalid")
+        + "\n[provider.list]\nbase_url = \"https://list.example.invalid\"\ndialects = [\"openai\"]\nkey = \"keychain:list-key\"\n";
+    let o = zygo_bin(d.path(), &cfg, &["auth", "list"]);
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let first: Vec<&str> = out.lines().map(|l| l.split(' ').next().unwrap()).collect();
+    assert_eq!(first, ["acme", "anthropic", "chat", "claude", "codex", "list", "local", "oai", "openai", "sub", "viaenv"], "{out}");
+    assert!(out.lines().any(|l| l == "list keychain:list-key missing"), "{out}");
+    let o = zygo_bin(d.path(), &cfg, &["auth", "list", "list"]);
+    assert_eq!((o.status.code(), String::from_utf8_lossy(&o.stdout).as_ref()), (Some(0), "list keychain:list-key missing\n"));
+    let o = zygo_bin(d.path(), &cfg, &["auth", "acme"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("<VERB>"), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
 #[test] // A§5.7: the binary gives the same exit 2 and the names
 fn auth_key_unknown_provider_through_the_binary() {
     let d = tempfile::tempdir().unwrap();

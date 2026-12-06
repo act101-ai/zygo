@@ -402,11 +402,11 @@ enum Cmd {
         #[command(subcommand)]
         sub: PluginCmd,
     },
-    /// Provider credentials: <provider> add|list|status|rm
+    /// Provider credentials: <provider> add|list|status|rm; list (every provider)
     Auth {
-        /// A configured provider name
+        /// A configured provider name, or `list` alone for every provider
         provider: String,
-        verb: auth::Verb,
+        verb: Option<auth::Verb>,
         name: Option<String>,
     },
     /// Configuration
