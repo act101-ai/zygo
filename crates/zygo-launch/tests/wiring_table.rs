@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::Value;
 use wiring_kinds::{view, KINDS};
 use zygo_core::module::tools::SERVER;
-use zygo_core::module::{declared, gate_of, order, tool_decl, Contribution, HostCtx, Toggles};
+use zygo_core::module::{declared, gate_of, order, tool_decl, Contribution, HostCtx, Toggles, PLUGIN_TOOLS};
 use zygo_core::overrides::Overrides;
 use zygo_core::Agent;
 
@@ -50,7 +50,13 @@ fn wiring_tool_entries_follow_the_declarations() {
         let host = HostCtx::new(agent, true, Toggles::new(&config, &view_source, &overrides_source));
         let mut expected = vec![];
         for name in order::TOOLS {
-            let decl = tool_decl(name).unwrap_or_else(|| panic!("tool {name} is not declared"));
+            // A tool of a plugin of the default set whose module left with no descriptor (`PLUGIN_TOOLS` with no
+            // `PLUGIN_DECLS` entry, PH§6.13: `compact`, the mail tools, `workspace_down`) has no declaration, so no
+            // tool-bound entry.
+            let Some(decl) = tool_decl(name) else {
+                assert!(PLUGIN_TOOLS.iter().any(|(t, _)| t == name), "tool {name} is not declared");
+                continue;
+            };
             let (module, _) = gate_of(Contribution::Tool, name).unwrap();
             if let Some(c) = decl.before {
                 if host.listed(module, &decl.gate) {

@@ -2,7 +2,7 @@
 //! HC§6.2 rule 4, acceptance item 7).
 
 use zygo::cmd::hook::TABLE;
-use zygo_core::module::{declared, order, Contribution, Module};
+use zygo_core::module::{declared, order, Contribution, Module, PLUGIN_DECLS};
 use zygo_core::registry::{table_faults, Words};
 use zygo_core::verbs::VERB_SPECS;
 
@@ -43,7 +43,10 @@ fn module_hooks_a_row_that_names_no_declared_hook_is_a_fault() {
 
 #[test]
 fn module_hook_deadlines_equal_the_code_bounds() {
-    let deadline = |name: &str| Module::ALL.iter().flat_map(|m| m.spec().hooks.iter()).find(|h| h.name == name).unwrap().deadline;
+    // The hooks of each module and of each descriptor that moved out of a module (`PLUGIN_DECLS`, PH§6.13, PH-24:
+    // `role-guard` is a hook of the former module `lead_edit`).
+    let specs = || Module::ALL.iter().map(|m| m.spec()).chain(PLUGIN_DECLS.iter().map(|(_, s)| *s));
+    let deadline = |name: &str| specs().flat_map(|s| s.hooks.iter()).find(|h| h.name == name).unwrap_or_else(|| panic!("hook {name}")).deadline;
     assert_eq!(deadline("statusline"), Some(zygo_hooks::statusline::BOUND));
     assert_eq!(deadline("role-guard"), Some(zygo_work::lead_edit::BOUND));
 }
