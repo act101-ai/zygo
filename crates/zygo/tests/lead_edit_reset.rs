@@ -153,6 +153,10 @@ fn lines(n: usize) -> String {
 fn repo(home: &Path, name: &str) -> PathBuf {
     git(home, &["init", "-q", "-b", "main", name]);
     let w = home.join(name);
+    // No background maintenance after a commit: it writes `.git/objects/maintenance.lock` while a test compares the
+    // files of the home.
+    git(&w, &["config", "maintenance.auto", "false"]);
+    git(&w, &["config", "gc.auto", "0"]);
     std::fs::write(w.join("a"), "one\ntwo\nthree\n").unwrap();
     git(&w, &["add", "-A"]);
     git(&w, &["commit", "-q", "-m", "a"]);

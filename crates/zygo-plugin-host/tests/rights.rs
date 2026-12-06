@@ -928,12 +928,9 @@ fn a_file_that_a_plugin_makes_is_private_and_its_programs_keep_zygo_s_umask() {
     assert_eq!(tool(&mut set, "alpha", "w-alpha", "data/new.txt"), Ok(String::new()));
     let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&fx.data().join("plugin-data/alpha/new.txt")), 0o600, "a file made through WASI");
-    // SAFETY: read the umask of this process by setting it and setting it back.
-    let own = unsafe {
-        let m = libc::umask(0o022);
-        libc::umask(m);
-        m
-    };
+    // The umask of zygo outside the plugin calls, read under the host's lock: the tests of this file run plugin calls
+    // in parallel threads, and each call sets the process umask to 077 while it runs.
+    let own = zygo_plugin_host::testing::outer_umask();
     let shown = tool(&mut set, "alpha", "x-umask", "show-umask").expect("umask");
-    assert_eq!(u32::from_str_radix(shown.trim(), 8).unwrap(), own as u32, "the program's umask");
+    assert_eq!(u32::from_str_radix(shown.trim(), 8).unwrap(), own, "the program's umask");
 }
