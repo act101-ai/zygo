@@ -119,7 +119,8 @@ TEST_FOLDERS = ("tests", "benches", "examples")
 # `fixtures/` (`fn fixture(rel: &str)`); the folders that they read are the first arguments of the calls of that
 # helper, and scope_test.py resolves those calls. An entry for `fixtures` would change the hash of its crates for a
 # capture that no crate reads. A folder without an entry
-# (fixtures/mail-sync: the sources name it in comments only) is an input of the scan and of `premises` only.
+# (fixtures/mail-sync: the sources name it in comments only; fixtures/plugin-host: the plugin host premise records,
+# which only scripts/premises and scripts/check-premises.sh read) is an input of the scan and of `premises` only.
 # fixtures/tmux has an entry for zygo-launch (a literal of tests/premise.rs names it; see the entry), and one file of
 # it has an entry of its own, fixtures/tmux/pw18.txt: a test of zygo-workspace (tests/slice_premise.rs) reads that
 # file and no other file of the folder.
@@ -145,8 +146,10 @@ OUTSIDE_READS = (
     ("crates/zygo-launch/tests/stub_hook", ("zygo-launch",)),
     # `#[path = "../../tests/dead_port/mod.rs"]` in crates/zygo/src/cmd/compact.rs and up.rs (unit tests in `src/`).
     ("crates/zygo/tests/dead_port", ("zygo",)),
-    # src/first_party.rs (zygo-plugin-host): include_str! of the pre-approvals, the first-party identity (review R3).
-    ("crates/zygo-plugins/data/act101-approved.toml", ("zygo-plugin-host",)),
+    # src/first_party.rs (zygo-plugin-host) takes crates/zygo-plugins/data/act101-approved.toml by include_str! (the
+    # first-party identity, review R3). No entry: zygo-plugin-host reaches zygo-plugins (zygo-results, then its
+    # dev-dependency zygo-mcp), so data/ is a propagating input of it already. If that path goes, the scan asks for
+    # the entry again.
     # src/testing.rs (zygo-plugins, feature test-support): the default set of first-party plugins, built from plugins/
     # into target/plugins (PH-16). The crates that depend on zygo-plugins get it too.
     ("plugins", ("zygo-plugins",)),
@@ -158,6 +161,9 @@ OUTSIDE_READS = (
 # is an alone input of that crate too (unit_inputs); it is not listed here.
 ALONE_READS = (
     (".gitattributes", ("zygo-hooks",)),
+    # crates/zygo-plugins/tests/builtin.rs (`the_release_account_is_the_identity_of_the_release_commit`): the release
+    # account of src/builtin.rs is the identity with which release.yml commits the act101 change (PH§6.10 step 2).
+    (".github/workflows/release.yml", ("zygo-plugins",)),
     # crates/zygo-core/tests/client_boundary.rs reads each crates/*/src/**/*.rs file, so the whole of crates/ is an
     # input of zygo-core: a change in each crate runs the tests of zygo-core, and not the tests of its dependents.
     # crates/zygo-workspace/tests/mux.rs (`mux_one_construction_site`, FM§13 item 29) reads each file under crates/

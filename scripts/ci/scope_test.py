@@ -1148,8 +1148,8 @@ class OutsideReads(unittest.TestCase):
         # The guard is not empty: without the tables it gives the known reads, and without the judged list each
         # judged literal.
         bare = literal_faults(texts, self.members, self.tracked, (), ())
-        for start in ("crates/zygo-launch/Cargo.toml:43:", "crates/zygo-launch/Cargo.toml:50:",
-                      "crates/zygo/src/cmd/compact.rs:125:", "crates/zygo/src/cmd/up.rs:179:",
+        for start in ("crates/zygo-launch/Cargo.toml:45:", "crates/zygo-launch/Cargo.toml:52:",
+                      "crates/zygo/src/cmd/compact.rs:125:", "crates/zygo/src/cmd/up.rs:139:",
                       "crates/zygo-launch/tests/stub_member.rs:2:", "crates/zygo-launch/tests/serve_client.rs:32:"):
             self.assertTrue(any(m.startswith(start) for m in bare), start)
         open_list = literal_faults(texts, self.members, self.tracked, scope.OUTSIDE_READS, scope.ALONE_READS, judged={})
@@ -1346,9 +1346,10 @@ class OutsideReads(unittest.TestCase):
 
     def test_fixture_folder_that_no_crate_reads_changes_the_scan_and_premises_only(self):
         # A new top-level folder, a capture folder whose name starts with the name of a read folder, and the folder
-        # that the sources name in comments only. `premises` takes the whole of fixtures/.
+        # that the sources name in comments only, and the plugin host premise records (fixtures/plugin-host: only
+        # scripts/premises and check-premises.sh read them). `premises` takes the whole of fixtures/.
         for f in ["fixtures/zzz-new/x", "fixtures/claude-code-next/a/b.json",
-                  "fixtures/new-file.txt", "fixtures/mail-sync/sp1.txt"]:
+                  "fixtures/new-file.txt", "fixtures/mail-sync/sp1.txt", "fixtures/plugin-host/ph1/result.json"]:
             self.assertEqual(self.changed(f), {"zygo-scan", "premises"}, f)
         # fixtures/tmux is an alone input of zygo-launch (a literal of its tests/premise.rs names it).
         self.assertEqual(self.changed("fixtures/tmux/pw15.txt"), {"zygo-launch", "zygo-scan", "premises"})
@@ -1358,8 +1359,10 @@ class OutsideReads(unittest.TestCase):
     def test_fixture_folder_changes_the_crates_that_read_it(self):
         # (a tracked file, the crates that read its folder, crates that do not and that nothing there changes)
         cases = [
+            # zygo-proxy reads no file there, but it reaches zygo-work (a propagating reader) through zygo-plugin-host,
+            # zygo-results and its dev-dependency zygo-mcp, so the folder changes its hash too.
             ("fixtures/act-lite/languages.json", {"zygo", "zygo-launch", "zygo-plugins", "zygo-work"},
-             {"zygo-core", "zygo-config", "zygo-proxy", "zygo-redact", "zygo-usage"}),
+             {"zygo-core", "zygo-config", "zygo-redact", "zygo-usage"}),
             ("fixtures/act101-marketplace/PIN.toml", {"zygo-plugins"},
              {"zygo-core", "zygo-config", "zygo-proxy", "zygo-redact", "zygo-usage", "zygo-work", "zygo-workspace"}),
             ("fixtures/claude-code/help.txt",
@@ -1396,7 +1399,7 @@ class OutsideReads(unittest.TestCase):
             self.assertEqual(not_changed & got, set(), f)
         # Each tracked top-level folder of fixtures/ has a case here or in the test of the unread folders.
         tracked = {t.split("/")[1] for t in self.tracked if t.startswith("fixtures/") and t.count("/") > 1}
-        self.assertEqual(tracked - folders, {"tmux", "mail-sync"})
+        self.assertEqual(tracked - folders, {"tmux", "mail-sync", "plugin-host"})
 
     def test_conformance_reads_each_client_fixtures_folder(self):
         # zygo-core's conformance test checks fixtures/<client id> for each client of `Agent::ALL` (the `id` of each
