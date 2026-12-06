@@ -239,6 +239,8 @@ fn help_lists_a_plugin_verb_at_its_place_in_the_verb_order() {
 }
 
 #[test] // PH§6.3 "Doctor check": ok, warn and fail lines at their place in `order::DOCTOR`; the rest after the core
+// The plugin lines of a place come before the core lines of that place (PH-23, `check_lines` in
+// `crates/zygo/src/cmd/doctor.rs`: the twin line of `zygo-workspace`, then the update line of `mail-twin`).
 fn doctor_check_lines_appear_at_their_place_in_the_doctor_order() {
     let h = home("");
     let sd = session(h.path(), "");
@@ -247,9 +249,9 @@ fn doctor_check_lines_appear_at_their_place_in_the_doctor_order() {
     assert_eq!(o.status.code(), Some(0), "{out}{}", text(&o.stderr));
     let lines: Vec<&str> = out.lines().collect();
     let at = |l: &str| lines.iter().position(|x| *x == l).unwrap_or_else(|| panic!("no line {l:?}:\n{out}"));
-    assert_eq!(at("server: fine"), at("server: local mode") + 1, "{out}");
+    assert_eq!(at("server: fine") + 1, at("server: local mode"), "{out}");
     let icons = at("icons: warn: slow");
-    assert!(lines[icons - 1].starts_with("icons"), "{out}");
+    assert!(lines[icons + 1].starts_with("icons"), "{out}");
     assert!(icons > at("server: fine"), "{out}");
     assert_eq!(lines.last(), Some(&"custom: fail: broken"), "{out}");
 }
