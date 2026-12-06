@@ -86,3 +86,10 @@ pub fn component(wat: &str) -> Vec<u8> {
     wit_component::embed_component_metadata(&mut module, &resolve, world, wit_component::StringEncoding::UTF8, false).expect("metadata");
     wit_component::ComponentEncoder::default().module(&module).expect("module").validate(true).encode().expect("component")
 }
+
+/// The umask of zygo outside the plugin calls, read under the lock of the umask count (PH-22): a test that reads the
+/// process umask itself can see the `077` of a plugin call in another test thread.
+#[cfg(unix)]
+pub fn outer_umask() -> u32 {
+    crate::umask::outer() as u32
+}
