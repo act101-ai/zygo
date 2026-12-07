@@ -232,7 +232,7 @@ fn line2_each_entry_matches_the_table_of_sl_6_8() {
         assert!(owner(Contribution::Segment, id) == owner_module(owner_id), "owner of {id}");
         assert_eq!(segment_plugin(id), Some(*owner_id), "segment_plugin({id})");
     }
-    assert_eq!(segments().len(), 31);
+    assert_eq!(segments().len(), 33); // quota HUD QH-3: `quota` and `quota.reset` on line 1
 }
 
 #[test] // SL§6.8 groups and drop ranks 1 to 6 (`plan.age` goes with `plan.report`); the SL§6.1 order-list test passes

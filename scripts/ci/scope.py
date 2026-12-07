@@ -182,7 +182,7 @@ ALONE_READS = (
     ("docs/decisions/README.md", ("zygo-work",)),
     ("docs/live-checks.md", ("zygo-core", "zygo-workspace")),
     ("docs/passthrough.md", ("zygo-proxy",)),
-    ("docs/premises.md", ("zygo-config", "zygo-core", "zygo-hooks", "zygo-workspace")),
+    ("docs/premises.md", ("zygo-config", "zygo-core", "zygo-hooks", "zygo-proxy", "zygo-workspace")),
     ("docs/specs/2026-11-18-zygo-design.md", ("zygo-config",)),
     ("README.md", ("zygo-proxy",)),
     ("fixtures/act-lite", ("zygo-plugins",)),
