@@ -486,3 +486,33 @@ fn tool_calls_stats_in_reads_through_the_given_transaction() {
     tx.rollback().unwrap();
     assert_eq!(s.tool_call_stats(&Filter::default()).unwrap(), all_stats());
 }
+
+fn foreign_stats(inserts: &str) -> Vec<ToolCallStats> {
+    let t = Tmp::new();
+    old_db(&t.db());
+    Connection::open(t.db())
+        .unwrap()
+        .execute_batch(&format!("CREATE TABLE tool_calls (ts INTEGER, session TEXT, module, tool, ok, latency_ms INTEGER); {inserts}"))
+        .unwrap();
+    Store::open_read_only(&t.db()).unwrap().tool_call_stats(&Filter::default()).unwrap()
+}
+
+#[test] // a NULL `module` or `tool` reads under the empty name
+fn tool_calls_null_names_in_a_foreign_table_read_as_the_empty_name() {
+    assert_eq!(foreign_stats("INSERT INTO tool_calls VALUES (1, 'S', NULL, 't', 1, 5);"), [stats("", "t", 1, 0, 5, 5)]);
+    assert_eq!(foreign_stats("INSERT INTO tool_calls VALUES (1, 'S', 'm', NULL, 0, 5);"), [stats("m", "", 1, 1, 5, 5)]);
+}
+
+#[test] // an integer `module` and a blob `tool` read under the empty name
+fn tool_calls_non_text_names_in_a_foreign_table_read_as_the_empty_name() {
+    assert_eq!(foreign_stats("INSERT INTO tool_calls VALUES (1, 'S', 7, 't', 1, 5);"), [stats("", "t", 1, 0, 5, 5)]);
+    assert_eq!(foreign_stats("INSERT INTO tool_calls VALUES (1, 'S', 'm', x'00ff', 1, 5);"), [stats("m", "", 1, 0, 5, 5)]);
+}
+
+#[test] // a group whose every `ok` is NULL has 0 failed, with no error
+fn tool_calls_all_null_ok_in_a_foreign_table_counts_zero_failed() {
+    assert_eq!(
+        foreign_stats("INSERT INTO tool_calls VALUES (1, 'S', 'm', 't', NULL, 5), (2, 'S', 'm', 't', NULL, 9);"),
+        [stats("m", "t", 2, 0, 5, 9)]
+    );
+}
