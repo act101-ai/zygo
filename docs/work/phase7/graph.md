@@ -37,7 +37,7 @@ The 🥟 size of each node is at the end of its Node cell and on the `**Size:**`
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| HB-1 | Item 2 (phase5:99): the `plan_status` secret pass also checks the act-lite store when the session has a repository; a store that cannot be read refuses; SL§6.7 amended (1 🥟) | — | IN-PROGRESS | judgment | wt .worktrees/phase7/HB-1; attempts=0 |
+| HB-1 | Item 2 (phase5:99): the `plan_status` secret pass also checks the act-lite store when the session has a repository; a store that cannot be read refuses; SL§6.7 amended (1 🥟) | — | DONE | judgment | a147abf1; acceptance pass |
 | HB-2 | Item 3 (phase5:100): `plan_status` refuses a `program` that holds a secret, in the plugin `zygo-work` and its mirror in `crates/zygo-work`; SL§6.7 amended (2 🥟) | HB-1 | TODO | judgment | — |
 | HB-3 | The act101 cycle for the changed `zygo-work` plugin: an `open` row for the operator (act101 change and tag), then `scripts/pin-builtin-marketplace.sh <tag>` writes the new digest (1 🥟; waits on the operator) | HB-2 | TODO | judgment | — |
 | HB-4 | Items 5 and 6 (phase6:52, 68, 77): Codex refresh locks `auth.lock` then `auth.json.lock` with a bounded wait, and promotes or removes `auth.json.zygo-recovery` under the lock; premise PA7; A§5.6 amended (5 🥟; PA7 can reshape the lock call) | — | IN-PROGRESS | judgment | wt .worktrees/phase7/HB-4; attempts=0 |
