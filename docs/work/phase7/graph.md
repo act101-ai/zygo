@@ -69,3 +69,4 @@ The 🥟 size of each node is at the end of its Node cell and on the `**Size:**`
 | 2026-12-07 | review: whole-branch review 3c7c5121..5cbfa0e8: 1 medium, 4 low; fix pass 6ea6e0c2 fixed 1-4, item 5 backlogged; scoped floor on 6ea6e0c2: 13 node test targets pass, HB-2 script ok, fmt ok |
 | 2026-12-07 | MK-1 to MK-8 added from the zygo marketplace design (D21); HB-3 dropped, replaced by D21; HB-12 depends on each MK node. MK-5 also waits on MK-2 and MK-8 on MK-4 (shared files). 21 nodes, 57 🥟. |
 | 2026-12-07 | Gate 1 for MK-1..MK-8: approved 2026-12-07 "yes" |
+| 2026-12-07 | MK-1 attempt 1: marketplace tree, vendor script, scope inputs, MK-P3 accepted; keep failed: scope_test test_fixture_folder_changes_the_crates_that_read_it, new premise record folder fixtures/zygo-marketplace is not in the no-reader set (like mail-sync) |
