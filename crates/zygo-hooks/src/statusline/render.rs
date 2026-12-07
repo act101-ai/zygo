@@ -929,7 +929,8 @@ impl<'a> Hud<'a> {
     }
 
     /// H§6.7: removes whole segments in the order of `drops` until the row fits W; a row that still does not fit
-    /// is printed as it is.
+    /// is printed as it is. Test seam: `render` calls `fit_runs`, which line 2 alignment needs before the emission.
+    #[cfg(test)]
     fn fit(&self, drops: &[&str], build: impl Fn(&[&str]) -> Vec<Run>) -> String {
         emit(self.fit_runs(drops, build), self.env.color != ColorMode::Off)
     }
