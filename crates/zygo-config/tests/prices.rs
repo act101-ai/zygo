@@ -382,7 +382,9 @@ fn builtin_pa3_rows_have_their_page_prices() {
         ("gpt-5.6-terra", 2.0, 12.0, 0.20, 2.50),
         ("gpt-5.6-luna", 0.20, 1.20, 0.02, 0.25),
     ] {
-        assert_eq!(builtin_prices(id), flat(input, output, cache_read, cache_write), "{id}");
+        // The standard rates; the long-prompt tier has its own test.
+        let standard = Prices { long_context: None, ..builtin_prices(id) };
+        assert_eq!(standard, flat(input, output, cache_read, cache_write), "{id}");
         assert!((cache_write - input * 1.25_f64).abs() < 1e-9, "{id}");
     }
     let d = defaults();
@@ -393,14 +395,41 @@ fn builtin_pa3_rows_have_their_page_prices() {
     }
 }
 
+/// The GPT rows whose own vendor page states a long-prompt tier with a rate for input, output and cache
+/// (checked 2026-12-06): above 272,000 input tokens, input and cache rates x2 and output x1.5. The
+/// gpt-5.6 pages state x2 input and x1.5 output only, with no cache rate, so those rows have no tier.
+const GPT_WITH_TIER: [&str; 7] = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"];
+
 #[test]
-fn builtin_long_context_tier_is_the_haiku_row_only() {
-    let want = LongContextPrices { above: 100_000, input: 0.50, output: 2.50, cache_read: 0.05, cache_write: 1.00, cache_write_5m: Some(0.625) };
+fn builtin_long_context_tier_is_the_checked_set() {
+    let haiku = LongContextPrices { above: 100_000, input: 0.50, output: 2.50, cache_read: 0.05, cache_write: 1.00, cache_write_5m: Some(0.625) };
     for row in &defaults().catalog.0 {
         let p = row.provider[0].price_usd_per_mtok.as_ref().unwrap();
-        let tier = if row.id == "claude-haiku-5-5" { Some(want.clone()) } else { None };
+        let tier = if row.id == "claude-haiku-5-5" {
+            Some(haiku.clone())
+        } else if GPT_WITH_TIER.contains(&row.id.as_str()) {
+            Some(LongContextPrices {
+                above: 272_000,
+                input: p.input * 2.0,
+                output: p.output * 1.5,
+                cache_read: p.cache_read * 2.0,
+                cache_write: p.cache_write * 2.0,
+                cache_write_5m: None,
+            })
+        } else {
+            None
+        };
         assert_eq!(p.long_context, tier, "{}", row.id);
     }
+}
+
+#[test]
+fn gpt_long_prompt_takes_the_tier_above_272000_input_tokens() {
+    let p = builtin_prices("gpt-6.2-sol");
+    let at = TokenUsage { input: 272_000, output: 1_000, ..Default::default() };
+    let over = TokenUsage { input: 272_001, output: 1_000, ..Default::default() };
+    close(p.cost(&at), (272_000.0 * 2.0 + 1_000.0 * 10.0) / 1e6);
+    close(p.cost(&over), (272_001.0 * 4.0 + 1_000.0 * 15.0) / 1e6);
 }
 
 // ---- HUD-8: H§14 #12, price part ----
