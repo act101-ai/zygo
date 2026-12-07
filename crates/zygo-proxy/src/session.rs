@@ -22,6 +22,7 @@ use zygo_redact::{compile, compile_with_store, CachePool, Compiled, SessionCache
 use crate::client::SessionStatus;
 use crate::errors::ZygoError;
 use crate::kind;
+use crate::kind::codex::CodexQuota;
 use crate::plugin_stage::SessionStages;
 use crate::provider::{allowed, KeyResolver};
 use crate::resolve;
@@ -103,6 +104,24 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub enum WindowArg {
     Tokens(u64),
     Off,
+}
+
+/// The `--compact` value: `<n>`, `<n>k` or `<n>m` within `WINDOW_MIN..=WINDOW_MAX`, or `off`. `None` for any other text
+/// (`on` included). One parser for the flag, the loadout pane key and the `[user]` and `[profile.<name>]` key `compact`.
+pub fn parse_window_arg(s: &str) -> Option<WindowArg> {
+    if s == "off" {
+        return Some(WindowArg::Off);
+    }
+    let (digits, unit) = match (s.strip_suffix('k'), s.strip_suffix('m')) {
+        (Some(d), _) => (d, 1_000),
+        (_, Some(d)) => (d, 1_000_000),
+        _ => (s, 1),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n = digits.parse::<u64>().ok()?.checked_mul(unit)?;
+    (WINDOW_MIN..=WINDOW_MAX).contains(&n).then_some(WindowArg::Tokens(n))
 }
 
 impl Serialize for WindowArg {
@@ -245,6 +264,8 @@ struct Live {
     main_loop: Option<MainLoop>,
     requests_in_flight: u64,
     last_request_end: Option<OffsetDateTime>,
+    /// The Codex seven-day window of the last served response that had it (quota HUD design Q§5.3).
+    codex_quota: Option<CodexQuota>,
 }
 
 pub struct SessionState {
@@ -383,8 +404,10 @@ impl SessionState {
             None if self.mode == LaunchMode::Login => (None, None),
             None => {
                 let r = self.config.roles.get(&self.config.main_role);
-                let row = r.and_then(|r| self.cfg.config.catalog.get(&r.model));
-                (r.map(|r| r.model.clone()), row.map(|row| RequestWindows::of(row, window::agent_window(row))))
+                // A pinned role `m@p` names the model `m`; the catalog key and the shown name drop the pin.
+                let name = r.map(|r| zygo_config::pin::parse(&r.model).model);
+                let row = name.as_ref().and_then(|n| self.cfg.config.catalog.get(n));
+                (name, row.map(|row| RequestWindows::of(row, window::agent_window(row))))
             }
         };
         let context_window = w.as_ref().and_then(|w| w.context_window);
@@ -423,7 +446,14 @@ impl SessionState {
             last_request_end: l.last_request_end.map(rfc3339),
             main_provider: None,
             main_provider_kind: None,
+            quota_used_percent: l.codex_quota.map(|q| q.used_percent),
+            quota_resets_at: l.codex_quota.and_then(|q| q.resets_at),
         }
+    }
+
+    /// Replaces the stored Codex seven-day window (the proxy calls it for a served `codex` response that has one).
+    pub(crate) fn set_codex_quota(&self, q: CodexQuota) {
+        lock(&self.live).codex_quota = Some(q);
     }
 
     /// Sets or clears the compaction override (§10.2.4); returns the new value.
@@ -615,6 +645,7 @@ impl Sessions {
                 main_loop: None,
                 requests_in_flight: 0,
                 last_request_end: None,
+                codex_quota: None,
             }),
             plugins: Mutex::new(Plugins { set_id: req.plugin_set, stages: None }),
         });

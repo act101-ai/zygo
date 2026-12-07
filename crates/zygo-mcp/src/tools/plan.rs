@@ -66,7 +66,8 @@ fn unix_now() -> u64 {
 /// The secret pass of §16.1 with the patterns of the session config (SL§6.7, D64 b), loaded at each call: the pass of
 /// `secrets.text-check` (`zygo_plugin_host::session::text_secret_loader`). `Clear` with no pass when the secret
 /// redaction is off; `CouldNotRun` when the config or the patterns do not load or the pass does not end inside its
-/// deadline. The act-lite store values are not used (D64 b, u).
+/// deadline. When the session has a repository and the pattern pass is clear, the act-lite store of the repository is
+/// checked too (D2): a value of the store is a finding, and a store that cannot be read is `CouldNotRun`.
 pub fn session_secret(paths: &Paths, session_dir: &SessionDir) -> Box<SecretFn> {
     let repo = SessionView::load(session_dir).ok().and_then(|v| v.repo_root).map(PathBuf::from);
     let pass = zygo_plugin_host::session::text_secret_loader(paths, session_dir, repo);

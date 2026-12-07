@@ -344,7 +344,7 @@ fn doctortable_the_plugin_gives_the_twin_line() {
     const ID: &str = "0123456789abcdef";
     let d = TempDir::new().unwrap();
     // The built-in marketplace is off (`common::NO_MARKETPLACE`): no sync.
-    let mut cmd = doctor_cmd(d.path(), "[[marketplace]]\nname = \"act101\"\nref = \"\"\n");
+    let mut cmd = doctor_cmd(d.path(), "[[marketplace]]\nname = \"zygo\"\nref = \"\"\n");
     let home = d.path();
     let p = Paths {
         config_file: home.join("config.toml"),

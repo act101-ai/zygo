@@ -166,6 +166,23 @@ fn loadout_checks(cfg: &Config, base: &PaneBase) -> Vec<Violation> {
     out
 }
 
+/// `[user] compact` and `[profile.<name>] compact`: the value must be one that `--compact` accepts (`on` is refused).
+fn scoped_compact_checks(cfg: &Config) -> Vec<Violation> {
+    let user = cfg.user.compact.as_deref().map(|v| ("user.compact".to_string(), "[user] compact".to_string(), v));
+    let profiles = cfg.profile.iter().filter_map(|(n, p)| {
+        p.compact.as_deref().map(|v| (format!("profile.{}.compact", seg(n)), format!("[profile.{}] compact", shown_field(n)), v))
+    });
+    user.into_iter()
+        .chain(profiles)
+        .filter(|(_, _, v)| zygo_proxy::session::parse_window_arg(v).is_none())
+        .map(|(path, key, v)| Violation {
+            severity: Severity::Error,
+            path,
+            message: format!("bad value for {key}: `{}`: use <tokens>, <n>k or <n>m from 100k to 10m, or off", shown_field(v)),
+        })
+        .collect()
+}
+
 /// What the R§10 read gave for the `repository` loadout of the workspace files, as `zygo up` uses it (`up.rs`
 /// `choose`; FX-29): approved files that hold `.zygo/workspace.toml` add it; with no read (no checkout, a failed read)
 /// the files are not known; every other state adds none.
@@ -297,6 +314,7 @@ fn run_in(
             let mut violations = check_contributed(&merged.config, repository, &at);
             plugin.retain(|(n, _)| !zygo_core::module::order::CONFIG.contains(&n.as_str()));
             violations.extend(loadout_checks(&merged.config, &base));
+            violations.extend(scoped_compact_checks(&merged.config));
             // K§6.2.7: the loadout check of the release gate reads the config with the repository loadout of approved
             // workspace files (`v.merged`); the other checks read `merged`, as before.
             let gated: Vec<_> = Agent::ALL.iter().map(|a| gated_spec(a.spec(), env)).collect();

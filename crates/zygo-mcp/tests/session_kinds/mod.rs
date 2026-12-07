@@ -87,6 +87,13 @@ pub fn make(kind: &str, agent: Agent, root: &Path) -> Session {
         )
     };
     std::fs::write(&paths.config_file, config).unwrap();
+    // The plugin tools of `tools::build` open their own sessions over `Paths::from_env()` (`HOME`, set by `set_env`):
+    // they load the precompiled files of the default set from there, and compile each plugin when the folder has none
+    // (about 8 s in a debug build). Only a `HOME` under `root` is written.
+    let home = Paths::from_env();
+    if home.cache_dir.starts_with(root) {
+        zygo_plugins::testing::seed_plugin_cache(&home).unwrap();
+    }
     let session = root.join("session");
     if session.exists() {
         std::fs::remove_dir_all(&session).unwrap();

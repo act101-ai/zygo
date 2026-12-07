@@ -10,7 +10,6 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::Agent;
 use zygo_plugins::check::esc;
 use zygo_proxy::client::{ClientError, SessionClient, WindowArg};
-use zygo_proxy::session::{WINDOW_MAX, WINDOW_MIN};
 use zygo_workspace::state::{valid_session_id, CompactOverride};
 
 use super::verbs::{mirror, Mirror, VerbCtx, NOT_SAVED};
@@ -41,16 +40,7 @@ pub fn parse_window(s: &str) -> Option<Change> {
         "off" => return Some(Change::Set(WindowArg::Off)),
         _ => {}
     }
-    let (digits, unit) = match (s.strip_suffix('k'), s.strip_suffix('m')) {
-        (Some(d), _) => (d, 1_000),
-        (_, Some(d)) => (d, 1_000_000),
-        _ => (s, 1),
-    };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let n = digits.parse::<u64>().ok()?.checked_mul(unit)?;
-    (WINDOW_MIN..=WINDOW_MAX).contains(&n).then_some(Change::Set(WindowArg::Tokens(n)))
+    zygo_proxy::session::parse_window_arg(s).map(Change::Set)
 }
 
 /// The session-API timeout: 4 s for the slash form (inside the hook's bound), 10 s for the CLI (§10.2.4).

@@ -337,7 +337,8 @@ impl LoadedSet {
 
     /// Call a contribution within the deadline of its point and the memory limit. A trap, a deadline miss or the
     /// memory limit gives `Absent` with one log line and one fault in the sink; the third fault of the session turns
-    /// the plugin off, and a plugin that is off is not called.
+    /// the plugin off, and a plugin that is off is not called. A deadline miss at a 50 ms point (stage, guard, segment,
+    /// filter) gives `Absent` and the log line, but is not a fault in the sink and never counts toward off (D13).
     pub fn call(&mut self, c: &Contribution, call: Call) -> Outcome {
         self.call_as(c, call, Form::Normal)
     }
@@ -363,6 +364,10 @@ impl LoadedSet {
                 let p = &mut self.plugins[idx];
                 p.instance = None;
                 self.log.line(&format!("plugin {label}: {} {}: {}; contribution absent", c.point.as_str(), c.name, kind.as_str()));
+                // D13: a deadline miss at a 50 ms point is load, not a defect of the plugin: it is not counted.
+                if kind == FaultKind::Deadline && c.point.is_hot() {
+                    return Outcome::Absent(kind);
+                }
                 if self.faults.record(&p.manifest.name, c.point, kind) >= OFF_AFTER {
                     p.off = Some(kind);
                     self.log.line(&format!("plugin {label} off: faults"));

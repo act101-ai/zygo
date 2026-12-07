@@ -34,12 +34,21 @@ Crates, in dependency order:
 - `zygo`: the CLI; verbs in `src/cmd/`.
 - `zygo-scan`: no code; owns the scan test target `forbidden_content`.
 
-Configuration layers, lowest first (§6.1): built-in defaults, team config, user config `~/.config/zygo/config.toml`, repository `.zygo.toml`, profile, launch flags, session overrides.
+Configuration layers, lowest first (§6.1): built-in defaults, team config, user config `~/.config/zygo/config.toml`, repository `.zygo.toml`, profile, loadout pane, launch flags, session overrides.
 
-- `fixtures/`: test data from the pinned agents (`claude-code`, `opencode`, `codex`), tmux, the `act101` marketplace and act-lite (`act-lite`: help, status and MCP tool output, language list); `shaping`: command output cases for output shaping; `mail-sync`: the record of the live run of mail sync premise SP1. `scripts/premises/run-all.sh` rewrites the agent fixtures; its OpenCode step (`run-opencode.sh`) needs OpenCode 2.x and writes `fixtures/opencode/` (the OpenCode 2.4.3 data).
+Configuration scope rule (operator, 2026-12-06): each setting that a user can choose is a scoped value. When you add or change a feature that has such a setting:
+
+- Give the setting a key or flag at each layer where it can apply: `[user]`, `[profile.<name>]`, the loadout pane, the launch flag and the session verb (`zygo <verb>` at run time).
+- The highest layer that sets a value wins. With no layer set, the built-in default applies.
+- Resolve the layers in one function, at launch; a session override stays above the config layers, also at resume.
+- `zygo config check` refuses a bad value at each layer. At launch, a bad value is skipped to the next lower layer, with one warning line.
+- Test the precedence of each layer, and test that the resolved value reaches its consumers.
+
+- `fixtures/`: test data from the pinned agents (`claude-code`, `opencode`, `codex`), tmux, the zygo marketplace (`zygo-marketplace`: the premise records MK-P1 to MK-P3 and the pin file of the prerelease run) and act-lite (`act-lite`: help, status and MCP tool output, language list); `shaping`: command output cases for output shaping; `mail-sync`: the record of the live run of mail sync premise SP1. `scripts/premises/run-all.sh` rewrites the agent fixtures; its OpenCode step (`run-opencode.sh`) needs OpenCode 2.x and writes `fixtures/opencode/` (the OpenCode 2.4.3 data).
 - `tests/forbidden_content.rs`: a test target of `crates/zygo-scan`; scans every file for forbidden words and credential-shaped strings.
 - `tools/test-edits`: crate `zygo-test-edits`, the one workspace member outside `crates/`; the helper of the per-node test-edit check. Run: `sh scripts/check-test-edits.sh <parent> <node file>`; the script builds the helper from `<parent>`. Tests of the script: `sh scripts/test-check-test-edits.sh`.
 - `plugins/`: the first-party zygo plugins, a cargo workspace outside the main build (plugin host design PH§6.10): `zygo-plugin-api` (the guest bindings) and the default set `zygo-compact`, `zygo-hud`, `zygo-shaping`, `zygo-mail`, `zygo-workspace`, `zygo-work`, each a `wasm32-wasip2` crate with its manifest `zygo/plugin.toml`. Build: `sh scripts/build-plugins.sh [<name> ...]` writes `target/plugins/<name>/`; no `.wasm` file is committed.
+- `marketplace/`: the files of the zygo marketplace that the repository keeps: `README.md`, `LICENSE`, `marketplace.head.json`, `plugins/act-lite/` (a copy at the tag in `act-lite.pin`; `sh scripts/vendor-act-lite.sh <tag>` writes it). `sh scripts/build-marketplace.sh` makes the whole tree in `target/marketplace/` (the plugins of `plugins/` and the client plugin `zygo:zygo`, written by `cargo run -p zygo-plugins --example client_plugin`). The release job `marketplace` runs `sh scripts/publish-marketplace.sh`, which pushes the tree to `act101-ai/zygo-marketplace` and tags it; no committed file holds a pin. Design: `docs/specs/2026-12-07-zygo-marketplace-design.md`.
 - `docs/premises.md`, `docs/conformance.md`: results per agent premise and capability, with the pinned minimum versions. `docs/passthrough.md`: passthrough risk and limits.
 
 ## Releases

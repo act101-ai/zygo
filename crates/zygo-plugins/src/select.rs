@@ -20,13 +20,14 @@ use crate::snapshot::{approval_of, deliver_from, filter_mcp, lock_failed, parts,
 use crate::store::{self, StoreState};
 use crate::style;
 
-/// The navigation plugins, as (marketplace, plugin), in the order of preference (navigation plugin choice design
-/// NP§5): when both are delivered with their MCP server, the first one is the navigation plugin of the session.
-pub const NAV_PLUGINS: [(&str, &str); 2] = [("act101", "act101"), ("act101", "act-lite")];
+/// The navigation plugins (marketplace design MK§6.6): the act-lite id (marketplace, plugin) and the plugin name
+/// `act101`. zygo delivers no act101 plugin; a plugin of this name from any user marketplace, or a client-own one,
+/// is act101 (matched by plugin name, not by marketplace name). When act101 is installed, act-lite is left out.
+pub const NAV_PLUGINS: ((&str, &str), &str) = (("zygo", "act-lite"), "act101");
 
 /// The default style plugin (plugin sources design PS§6.6, PS-D14), as (marketplace, plugin): a plugin id, not a
-/// style name text. It is on by default only for a marketplace `act101` of the built-in layer.
-pub const DEFAULT_STYLE_PLUGIN: (&str, &str) = ("act101", "structured-dialog");
+/// style name text. It is on by default only for a marketplace `zygo` of the built-in layer.
+pub const DEFAULT_STYLE_PLUGIN: (&str, &str) = ("zygo", "structured-dialog");
 
 /// The style request of one launch (PS§6.6 table): the profile value, else `[plugins] output_style`, else the default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -56,8 +57,9 @@ impl fmt::Display for PluginId {
 
 impl FromStr for PluginId {
     type Err = anyhow::Error;
+    /// A legacy id (`act101:<moved plugin>`, MK§6.8) reads as the id of the marketplace `zygo`.
     fn from_str(s: &str) -> anyhow::Result<PluginId> {
-        match s.split_once(':') {
+        match zygo_config::legacy::alias(s).split_once(':') {
             Some((m, p)) if valid_name(m) && valid_name(p) => Ok(PluginId { marketplace: m.into(), plugin: p.into() }),
             _ => bail!("plugin id must be <marketplace>:<plugin>"),
         }
@@ -95,9 +97,22 @@ pub struct Selection {
     pub sources: BTreeMap<String, String>,
     /// The output style request of the launch (PS§6.6).
     pub output_style: StyleRequest,
-    /// The default style plugin that this selection added for the built-in `act101` (PS§6.6); gate rule (a) of
+    /// The default style plugin that this selection added for the built-in `zygo` (PS§6.6); gate rule (a) of
     /// PS§6.11.
     pub default_style: Option<PluginId>,
+    /// MK§6.6 case 2: the display name of the client whose own installed-plugins file holds a plugin `act101`; set by
+    /// the launcher with [`client_own_act101`]. `None`: the client holds none, or has no such file.
+    pub client_act101: Option<String>,
+}
+
+/// MK§6.6 case 2: `Some(spec.name)` when the client's installed-plugins file under `config_dir` has a key
+/// `act101@<marketplace>`. No such file, an unreadable file, a file that is not JSON and a client with no such file
+/// (OpenCode) give `None`.
+pub fn client_own_act101(spec: &zygo_core::client::ClientSpec, config_dir: &Path) -> Option<String> {
+    let path = spec.installed_plugins?.iter().fold(config_dir.to_path_buf(), |p, part| p.join(part));
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let hit = json.get("plugins")?.as_object()?.keys().any(|k| k.split_once('@').map_or(k.as_str(), |(p, _)| p) == NAV_PLUGINS.1);
+    hit.then(|| spec.name.to_string())
 }
 
 impl Selection {
@@ -138,7 +153,13 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
     let mut s = Selection::default();
     for m in &cfg.config.marketplaces {
         s.sources.insert(m.name.clone(), m.source.clone());
-        let of = |list: &[String]| list.iter().filter_map(|n| format!("{}:{n}", m.name).parse::<PluginId>().ok()).collect::<Vec<_>>();
+        // Built from the parts, not parsed: a plugin of the user's marketplace `act101` is not aliased (MK§6.8).
+        let of = |list: &[String]| {
+            list.iter()
+                .filter(|n| valid_name(&m.name) && valid_name(n))
+                .map(|n| PluginId { marketplace: m.name.clone(), plugin: n.clone() })
+                .collect::<Vec<_>>()
+        };
         s.default_on.extend(of(&m.default_on));
         s.required.extend(of(&m.required));
         if cfg.source_of(&format!("marketplace.{}.approvals", seg(&m.name))) == Layer::Team {
@@ -150,7 +171,7 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
         }
         if cfg.source_of(&format!("marketplace.{}", seg(&m.name))) == Layer::Builtin {
             s.pre_approved.extend(crate::builtin::approved().into_iter().filter(|a| a.marketplace == m.name));
-            // PS§6.6, PS-D14: the default style plugin is on by default from the built-in `act101` only.
+            // PS§6.6, PS-D14: the default style plugin is on by default from the built-in `zygo` only.
             if m.name == DEFAULT_STYLE_PLUGIN.0 {
                 let id = PluginId { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into() };
                 s.default_on.insert(id.clone());
@@ -164,7 +185,8 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
     if let Some(p) = p {
         // PH§6.9, D22: `plugins_exact` makes the profile's map the whole selection; `required` still joins it below.
         if p.plugins_exact {
-            s.disabled.extend(s.selected.iter().filter(|i| !p.plugins.contains_key(&i.to_string())).cloned());
+            let named: BTreeSet<PluginId> = p.plugins.keys().filter_map(|k| k.parse().ok()).collect();
+            s.disabled.extend(s.selected.iter().filter(|i| !named.contains(i)).cloned());
             s.selected.clear();
         }
         for (k, on) in &p.plugins {
@@ -313,6 +335,15 @@ pub fn str_arrays(groups: &[Vec<String>]) -> toml_edit::Value {
 /// `f` applied to the parsed user config at `config_file` (every other byte kept); exclusive lock on
 /// `<file>.lock`, temp file plus rename. Nothing is written when `f` fails.
 pub(crate) fn edit_user_config<T>(config_file: &Path, f: impl FnOnce(&mut toml_edit::DocumentMut) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    edit_user_config_if(config_file, |doc| f(doc).map(|out| (out, true)))
+}
+
+/// [`edit_user_config`] where `f` also says whether it changed the document: with `false` nothing is written (the file
+/// keeps its bytes and its time). The lock is held in each case.
+pub(crate) fn edit_user_config_if<T>(
+    config_file: &Path,
+    f: impl FnOnce(&mut toml_edit::DocumentMut) -> anyhow::Result<(T, bool)>,
+) -> anyhow::Result<T> {
     let target = std::fs::canonicalize(config_file).unwrap_or_else(|_| config_file.to_path_buf());
     let dir = target.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
@@ -335,7 +366,10 @@ pub(crate) fn edit_user_config<T>(config_file: &Path, f: impl FnOnce(&mut toml_e
     let mut doc = text
         .parse::<toml_edit::DocumentMut>()
         .map_err(|e| anyhow!("user config {}: {}", target.display(), zygo_config::repo_file::syntax_error(&text, e.message(), e.span())))?;
-    let out = f(&mut doc)?;
+    let (out, changed) = f(&mut doc)?;
+    if !changed {
+        return Ok(out);
+    }
     // F3 (N49): a file with CRLF line ends keeps them.
     let mut body = doc.to_string();
     if text.contains("\r\n") {

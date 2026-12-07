@@ -1,4 +1,4 @@
-//! K§6.1.3 `deliver_plugins` with a populated plugin store (CC-9 review round 1, F1): a synced `act101` marketplace
+//! K§6.1.3 `deliver_plugins` with a populated plugin store (CC-9 review round 1, F1): a synced `zygo` marketplace
 //! with `act-lite` (an MCP server, a command, an agent; its code approved) and `demo` (a skill, a command). Each
 //! expected value is the output of the CC-9 parent (`2881a85e`), whose launcher delivered the plugins itself
 //! (`launcher.rs:620`-`:645` there). No sleeps: the sync budget and the lock deadlines are wide or already passed.
@@ -51,31 +51,45 @@ fn write(p: &Path, bytes: &str) {
     std::fs::write(p, bytes).unwrap();
 }
 
-/// The `act101` marketplace synced into the store, `act-lite`'s code approved, and an `act-lite` program in `bin`.
+/// The `zygo` marketplace synced into the store, `act-lite`'s code approved, and an `act-lite` program in `bin`.
 fn fixture() -> Fx {
     fixture_with(false, "\"act-lite\", \"demo\"")
 }
 
-/// [`fixture`], with `default_on` (the inside of the TOML array) as the marketplace's `default_on`; with `act101`, the
-/// marketplace also holds the plugin `act101` (an MCP server `act101` with the command `act`, a skill), its code approved.
+/// A local marketplace repository `dir` named `name`, tagged `v1.0.0`; `entries` are the manifest plugin entries.
+fn market(dir: &Path, name: &str, entries: &str) {
+    write(&dir.join(".claude-plugin/marketplace.json"), &format!(r#"{{"name":"{name}","owner":{{"name":"Owner"}},"plugins":[{entries}]}}"#));
+}
+
+fn commit_tag(dir: &Path) {
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", "first"]);
+    git(dir, &["tag", "v1.0.0"]);
+}
+
+/// [`fixture`], with `default_on` (the inside of the TOML array) as `default_on` of the marketplaces; with `act101`, a
+/// second marketplace `act101` (the legacy name, MK§6.8) holds the plugin `act101` (an MCP server `act101` with the
+/// command `act`, a skill), its code approved. `act-lite` and `demo` are of the marketplace `zygo`.
 fn fixture_with(act101: bool, default_on: &str) -> Fx {
     let t = tempfile::tempdir().unwrap();
     let root = t.path().to_path_buf();
-    let m = root.join("act101");
-    let act101_entry = if act101 { r#",{"name":"act101","source":"./plugins/act101","description":"Demo","version":"2.0.0"}"# } else { "" };
-    write(
-        &m.join(".claude-plugin/marketplace.json"),
-        &format!(
-            r#"{{"name":"act101","owner":{{"name":"Owner"}},"plugins":[{{"name":"act-lite","source":"./plugins/act-lite","description":"Demo","version":"1.2.3"}},{{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}}{act101_entry}]}}"#
-        ),
+    let m = root.join("zygo");
+    market(
+        &m,
+        "zygo",
+        r#"{"name":"act-lite","source":"./plugins/act-lite","description":"Demo","version":"1.2.3"},{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}"#,
     );
+    let a = root.join("act101");
     if act101 {
+        market(&a, "act101", r#"{"name":"act101","source":"./plugins/act101","description":"Demo","version":"2.0.0"}"#);
         write(
-            &m.join("plugins/act101/.claude-plugin/plugin.json"),
+            &a.join("plugins/act101/.claude-plugin/plugin.json"),
             r#"{"name":"act101","version":"2.0.0","description":"Demo plugin","license":"MIT"}"#,
         );
-        write(&m.join("plugins/act101/.mcp.json"), r#"{"mcpServers":{"act101":{"command":"act","args":["mcp","serve"]}}}"#);
-        write(&m.join("plugins/act101/skills/explore/SKILL.md"), "---\nname: explore\ndescription: Explores\n---\nExplore.\n");
+        write(&a.join("plugins/act101/.mcp.json"), r#"{"mcpServers":{"act101":{"command":"act","args":["mcp","serve"]}}}"#);
+        write(&a.join("plugins/act101/skills/explore/SKILL.md"), "---\nname: explore\ndescription: Explores\n---\nExplore.\n");
+        commit_tag(&a);
     }
     write(
         &m.join("plugins/act-lite/.claude-plugin/plugin.json"),
@@ -87,10 +101,7 @@ fn fixture_with(act101: bool, default_on: &str) -> Fx {
     write(&m.join("plugins/demo/.claude-plugin/plugin.json"), r#"{"name":"demo","version":"1.0.0","description":"Demo plugin","license":"MIT"}"#);
     write(&m.join("plugins/demo/skills/hello/SKILL.md"), "---\nname: hello\ndescription: Says hello\n---\nSay hello.\n");
     write(&m.join("plugins/demo/commands/go.md"), "---\ndescription: Go\n---\nGo.\n");
-    git(&m, &["init", "-q", "-b", "main"]);
-    git(&m, &["add", "-A"]);
-    git(&m, &["commit", "-q", "-m", "first"]);
-    git(&m, &["tag", "v1.0.0"]);
+    commit_tag(&m);
     let h = root.join("home");
     let paths = Paths {
         config_file: h.join("config.toml"),
@@ -103,7 +114,15 @@ fn fixture_with(act101: bool, default_on: &str) -> Fx {
         usage_db: h.join("data/usage.db"),
     };
     let src = toml::Value::String(m.display().to_string());
-    write(&paths.config_file, &format!("[[marketplace]]\nname = \"act101\"\nsource = {src}\nref = \"v1.0.0\"\ndefault_on = [{default_on}]\n"));
+    let on = |names: &[&str]| -> String {
+        names.iter().filter(|n| default_on.contains(&format!("\"{n}\""))).map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")
+    };
+    let mut config = format!("[[marketplace]]\nname = \"zygo\"\nsource = {src}\nref = \"v1.0.0\"\ndefault_on = [{}]\n", on(&["act-lite", "demo"]));
+    if act101 {
+        let asrc = toml::Value::String(a.display().to_string());
+        config.push_str(&format!("[[marketplace]]\nname = \"act101\"\nsource = {asrc}\nref = \"v1.0.0\"\ndefault_on = [{}]\n", on(&["act101"])));
+    }
+    write(&paths.config_file, &config);
     let cfg: Merged = load_with_builtin(&LoadContext { paths: paths.clone(), repo: None, team: None }, toml::Table::new()).unwrap();
     let empty_cfg = root.join("empty-gitconfig");
     write(&empty_cfg, "");
@@ -116,7 +135,7 @@ fn fixture_with(act101: bool, default_on: &str) -> Fx {
     for name in ["act-lite", "act101"].into_iter().filter(|n| default_on.contains(&format!("\"{n}\""))) {
         let p = st.plugins.iter().find(|p| p.entry.plugin == name).unwrap_or_else(|| panic!("synced: {:?}", rep.lines));
         let digest = p.entry.digest.clone().unwrap_or_else(|| panic!("{name} has code"));
-        zygo_plugins::approve::approve_in(&paths.approvals_file, "act101", name, &digest).unwrap();
+        zygo_plugins::approve::approve_in(&paths.approvals_file, &p.entry.marketplace, name, &digest).unwrap();
     }
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -175,10 +194,7 @@ fn deliver(fx: &Fx, id: &str, sd: &SessionDir, search: &Path) -> Out {
 fn snapshot_ids(s: &Snapshot) -> Vec<String> {
     s.plugins
         .iter()
-        .map(|p| match p.marketplace.as_str() {
-            "embedded" => format!("{}:{}", p.marketplace, p.name),
-            _ => format!("{}:{} skills={:?} agents={:?} commands={:?} mcp={:?}", p.marketplace, p.name, p.skills, p.agents, p.commands, p.mcp),
-        })
+        .map(|p| format!("{}:{} skills={:?} agents={:?} commands={:?} mcp={:?}", p.marketplace, p.name, p.skills, p.agents, p.commands, p.mcp))
         .collect()
 }
 
@@ -186,21 +202,17 @@ fn delivered_ids(d: &Delivered) -> Vec<String> {
     d.plugins.iter().map(|p| p.id.to_string()).collect()
 }
 
-/// The `act-lite` and `demo` rows of the parent's snapshot (the embedded plugin is named only: its command list is
-/// the verb table, which `zygo-plugins/tests/snapshot.rs` checks).
-const SNAPSHOT_ON: [&str; 3] = [
-    "embedded:zygo",
-    r#"act101:act-lite skills=[] agents=["navigator"] commands=["nav"] mcp=["act-lite"]"#,
-    r#"act101:demo skills=["hello"] agents=[] commands=["go"] mcp=[]"#,
+/// The `act-lite` and `demo` rows of the parent's snapshot (the binary writes no plugin of its own: the client plugin
+/// `zygo` is a marketplace plugin, MK§6.7).
+const SNAPSHOT_ON: [&str; 2] = [
+    r#"zygo:act-lite skills=[] agents=["navigator"] commands=["nav"] mcp=["act-lite"]"#,
+    r#"zygo:demo skills=["hello"] agents=[] commands=["go"] mcp=[]"#,
 ];
 
-const SNAPSHOT_OFF: [&str; 3] = [
-    "embedded:zygo",
-    r#"act101:act-lite skills=[] agents=["navigator"] commands=["nav"] mcp=[]"#,
-    r#"act101:demo skills=["hello"] agents=[] commands=["go"] mcp=[]"#,
-];
+const SNAPSHOT_OFF: [&str; 2] =
+    [r#"zygo:act-lite skills=[] agents=["navigator"] commands=["nav"] mcp=[]"#, r#"zygo:demo skills=["hello"] agents=[] commands=["go"] mcp=[]"#];
 
-const STORE_PLUGINS: [&str; 2] = ["act101:act-lite", "act101:demo"];
+const STORE_PLUGINS: [&str; 2] = ["zygo:act-lite", "zygo:demo"];
 
 #[test] // K§6.1.3, K-D3: Claude Code's delivery with act-lite on the launch PATH
 fn claude_code_delivers_the_base_snapshot_and_turns_navigation_on() {
@@ -218,7 +230,7 @@ fn claude_code_without_act_lite_on_path_delivers_the_base_snapshot_without_navig
     let sd = session(&fx);
     let o = deliver(&fx, "claude-code", &sd, &fx.empty);
     assert_eq!(o.plugins, SNAPSHOT_OFF);
-    assert_eq!(o.lines, ["plugin act101:act-lite: act-lite not found"]);
+    assert_eq!(o.lines, ["plugin zygo:act-lite: act-lite not found"]);
     assert!(!o.navigation);
 }
 
@@ -267,8 +279,8 @@ fn ids(o: &Out) -> Vec<&str> {
 }
 
 #[test]
-fn np_nav_plugins_are_act101_then_act_lite() {
-    assert_eq!(zygo_plugins::select::NAV_PLUGINS, [("act101", "act101"), ("act101", "act-lite")]);
+fn np_nav_plugins_are_the_act_lite_id_and_the_act101_name() {
+    assert_eq!(zygo_plugins::select::NAV_PLUGINS, (("zygo", "act-lite"), "act101"));
 }
 
 #[test] // NP§13 item 5
@@ -295,7 +307,7 @@ fn np_nav_act101_store_names_act101() {
         assert!(o.navigation, "{id}");
         assert_eq!(o.navigation_plugin, Some("act101"), "{id}");
         assert!(ids(&o).contains(&"act101:act101"), "{id}: {:?}", o.plugins);
-        assert!(!ids(&o).contains(&"act101:act-lite"), "{id}: {:?}", o.plugins);
+        assert!(!ids(&o).contains(&"zygo:act-lite"), "{id}: {:?}", o.plugins);
         drop(o);
         let o = deliver(&fx, id, &sd, &fx.empty);
         assert!(!o.navigation, "{id}");
@@ -310,7 +322,7 @@ fn np_nav_both_delivered_names_act101_first() {
     let both = PathBuf::from(std::env::join_paths([&fx.bin, &fx.act_bin]).unwrap());
     for id in CLIENTS {
         let o = deliver(&fx, id, &sd, &both);
-        assert!(ids(&o).contains(&"act101:act101") && !ids(&o).contains(&"act101:act-lite"), "{id}: {:?}", o.plugins);
+        assert!(ids(&o).contains(&"act101:act101") && !ids(&o).contains(&"zygo:act-lite"), "{id}: {:?}", o.plugins);
         assert!(o.navigation, "{id}");
         assert_eq!(o.navigation_plugin, Some("act101"), "{id}");
     }
@@ -318,10 +330,10 @@ fn np_nav_both_delivered_names_act101_first() {
 
 // ---- NP-2: the navigation plugin choice (navigation plugin choice design NP§6.1, NP§6.2; NP§13 items 7 to 10; NP-C1) ----
 
-const LINE_A: &str = "plugin act101:act-lite: left out; act101:act101 is the navigation plugin";
+const LINE_A: &str = "plugin zygo:act-lite: left out; act101:act101 is the navigation plugin";
 
 fn line_b(cmd: &str) -> String {
-    format!("plugin act101:act101: left out, {cmd} not found; act101:act-lite is the navigation plugin")
+    format!("plugin act101:act101: left out, {cmd} not found; zygo:act-lite is the navigation plugin")
 }
 
 /// The `act101` store with both navigation plugins, both approved.
@@ -355,7 +367,7 @@ fn assert_act101_and_line_a(search: &[&Path], fx: &Fx) {
     for id in CLIENTS {
         let o = deliver(fx, id, &sd, &path);
         assert!(ids(&o).contains(&"act101:act101"), "{id}: {:?}", o.plugins);
-        assert!(!ids(&o).contains(&"act101:act-lite"), "{id}: {:?}", o.plugins);
+        assert!(!ids(&o).contains(&"zygo:act-lite"), "{id}: {:?}", o.plugins);
         assert!(o.navigation, "{id}");
         assert_eq!(o.navigation_plugin, Some("act101"), "{id}");
         assert_printed_once(id, &o, &[LINE_A.to_string()]);
@@ -383,7 +395,7 @@ fn np_choice_each_client_without_act_gets_act_lite_and_line_b() {
     let sd = session(&fx);
     for id in CLIENTS {
         let o = deliver(&fx, id, &sd, &fx.bin);
-        assert!(ids(&o).contains(&"act101:act-lite"), "{id}: {:?}", o.plugins);
+        assert!(ids(&o).contains(&"zygo:act-lite"), "{id}: {:?}", o.plugins);
         assert!(!ids(&o).contains(&"act101:act101"), "{id}: {:?}", o.plugins);
         assert!(o.navigation, "{id}");
         assert_eq!(o.navigation_plugin, Some("act-lite"), "{id}");
@@ -397,11 +409,11 @@ fn np_choice_each_client_without_either_program_has_no_navigation() {
     let sd = session(&fx);
     for id in CLIENTS {
         let o = deliver(&fx, id, &sd, &fx.empty);
-        assert!(ids(&o).contains(&"act101:act-lite"), "{id}: {:?}", o.plugins);
+        assert!(ids(&o).contains(&"zygo:act-lite"), "{id}: {:?}", o.plugins);
         assert!(!ids(&o).contains(&"act101:act101"), "{id}: {:?}", o.plugins);
         assert!(!o.navigation, "{id}");
         assert_eq!(o.navigation_plugin, None, "{id}");
-        let missing = "plugin act101:act-lite: act-lite not found".to_string();
+        let missing = "plugin zygo:act-lite: act-lite not found".to_string();
         if id == "claude-code" {
             assert_printed_once(id, &o, &[line_b("act"), missing]);
         } else {

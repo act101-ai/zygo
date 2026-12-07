@@ -1,5 +1,5 @@
-//! The built-in act101 marketplace: the pre-approved code digests compiled into the binary at the pinned
-//! commit (spec §15.7, §15.9), and the writers the pin script runs (`scripts/pin-builtin-marketplace.sh`).
+//! The built-in marketplace `zygo`: the pre-approved code digests compiled into the binary (the pin file of the build,
+//! MK§6.5; spec §15.7, §15.9), and the writers that `pin_digests` runs (the pin file text, the act-lite copy).
 //!
 //! A first-party plugin with a `zygo/` part (plugin host design PH§6.10, D8, D23) is pinned like any other plugin: its
 //! digest covers `zygo/plugin.toml` and `zygo/plugin.wasm`. The fixture tree keeps no `.wasm` file (D29): in its
@@ -49,7 +49,7 @@ const SCHEMA_KEYS: [&str; 22] = [
     "version",
 ];
 
-/// PH§6.10 step 2: the account that commits the release's change to `act101` (`.github/workflows/release.yml`); the
+/// PH§6.10 step 2: the account that commits the marketplace of the release (`scripts/publish-marketplace.sh`); the
 /// scan skips it like a bot.
 const RELEASE_ACCOUNT: &str = "zygo-release";
 
@@ -87,7 +87,7 @@ impl WasmRecord {
 
     fn text(&self) -> String {
         format!(
-            "# Written by scripts/pin-builtin-marketplace.sh (D29). Do not edit.\n# {} of the pinned tag is not kept; this is its record.\nwasm = {}\nsha256 = {}\nbytes = {}\nrest = {}\ndigest = {}\n",
+            "# Written by pin_digests (D29). Do not edit.\n# {} of the pinned tag is not kept; this is its record.\nwasm = {}\nsha256 = {}\nbytes = {}\nrest = {}\ndigest = {}\n",
             self.wasm,
             q(&self.wasm),
             q(&self.sha256),
@@ -122,9 +122,22 @@ struct Row {
     digest: String,
 }
 
-/// The pre-approvals compiled into the binary, from `data/act101-approved.toml`.
+/// The pre-approvals compiled into the binary: the pin file of the build (`zygo_config::marketplace_pin::builtin`, MK§6.5),
+/// as marketplace `zygo` rows in file order. A build with no pin file has none.
 pub fn approved() -> Vec<PreApproval> {
-    approved_from(include_str!("../data/act101-approved.toml")).expect("built-in approvals are valid TOML")
+    zygo_config::marketplace_pin::builtin().map(approved_from_pin).unwrap_or_default()
+}
+
+/// The pre-approvals of `pin`: one marketplace `zygo` row for each block, in file order.
+pub fn approved_from_pin(pin: &zygo_config::marketplace_pin::Pin) -> Vec<PreApproval> {
+    pin.approvals
+        .iter()
+        .map(|(plugin, digest)| PreApproval {
+            marketplace: zygo_config::marketplace_pin::MARKETPLACE.into(),
+            plugin: plugin.clone(),
+            digest: digest.clone(),
+        })
+        .collect()
 }
 
 /// The `[[approval]]` rows of `text` in file order; the `ref` and `commit` keys are ignored.
@@ -189,11 +202,12 @@ fn check_on_disk(root: &Path) -> CheckReport {
     check_dir_modes(root, Instant::now() + Duration::from_secs(2), Some(disk_modes(root)))
 }
 
-/// The text of `data/act101-approved.toml` for the marketplace checkout at `root`: the header, then one
-/// block per name of `plugins` whose digest is `Some`, in argument order, marketplace `act101`.
+/// The text of an approved-digest file for the marketplace checkout at `root`: the header, then one
+/// block per name of `plugins` whose digest is `Some`, in argument order, marketplace `act101` (the `pin_digests`
+/// example renames it to `zygo`).
 pub fn render_approved(root: &Path, git_ref: &str, commit: &str, plugins: &[String]) -> anyhow::Result<String> {
     let r = check_on_disk(root);
-    let mut out = format!("# Written by scripts/pin-builtin-marketplace.sh. Do not edit.\nref = {}\ncommit = {}\n", q(git_ref), q(commit));
+    let mut out = format!("# Written by pin_digests. Do not edit.\nref = {}\ncommit = {}\n", q(git_ref), q(commit));
     for name in plugins {
         let Some(d) = &pinned_digest(&r, name)? else { continue };
         out.push_str(&format!("\n[[approval]]\nmarketplace = \"act101\"\nplugin = {}\ndigest = {}\n", q(name), q(d)));

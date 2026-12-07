@@ -337,7 +337,7 @@ fn the_written_auth_json_keeps_unknown_keys_has_the_pa2_form_and_holds_the_rotat
     let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     let mut names = names;
     names.sort();
-    assert_eq!(names, ["auth.json", codex::LOCK_FILE]);
+    assert_eq!(names, ["auth.json", codex::LOCK_FILE, codex::VENDOR_LOCK_FILE]);
 }
 
 #[test] // A§5.6 item 3 "atomically": a crash point between the temporary file and the rename leaves the old file whole
@@ -351,14 +351,13 @@ fn a_crash_between_the_temporary_file_and_the_rename_leaves_the_old_file_whole()
     assert_eq!(tok.got().len(), 1, "the crash came after the token endpoint answered");
     assert_eq!(std::fs::read(dir.join("auth.json")).unwrap(), before, "the old file is whole");
     assert_eq!(read_login(&dir).unwrap().access_token().expose(), old.token);
-    // The temporary file of the crash does not stop a later write.
-    let rotated = tok.issued()[0]["refresh_token"].as_str().unwrap().to_string();
-    let mut v = support::auth_json(&dir);
-    v["tokens"]["refresh_token"] = json!(rotated);
-    std::fs::write(dir.join("auth.json"), serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+    // The temporary file of the crash does not stop a later write; the next refresh promotes the recovery file (D6):
+    // the login that the first refresh issued, and no second call to the token endpoint.
     let l = codex::refresh(&dir, &Url::parse(&tok.url()).unwrap(), now()).unwrap();
-    assert_eq!(l.access_token().expose(), issued_token(&tok, 1));
-    assert_eq!(read_login(&dir).unwrap().access_token().expose(), issued_token(&tok, 1));
+    assert_eq!(l.access_token().expose(), issued_token(&tok, 0));
+    assert_eq!(tok.got().len(), 1);
+    assert_eq!(read_login(&dir).unwrap().access_token().expose(), issued_token(&tok, 0));
+    assert!(!dir.join(codex::RECOVERY_FILE).exists());
 }
 
 #[test] // A§5.6 item 3: a write of `auth.json` that fails after a successful refresh never loses the new login
@@ -497,4 +496,203 @@ fn a_malformed_token_endpoint_answer_fails_and_leaves_the_file_unchanged() {
     // A missing login is a failure too.
     let e = codex::refresh(&d.path().join("none"), &url, now()).unwrap_err();
     assert_eq!((e.code(), e.status()), ("no_login", None));
+}
+
+// ---- Locks and the recovery file (D5, D6; A§5.6 "Refresh"; PA7) ----
+
+/// Writes `<dir>/RECOVERY_FILE` as the login `l` in the vendor's form.
+fn put_recovery(dir: &Path, l: &Login) {
+    let scratch = TempDir::new().unwrap();
+    let p = support::write_auth(scratch.path(), l);
+    std::fs::copy(p, dir.join(codex::RECOVERY_FILE)).unwrap();
+}
+
+fn hold(path: PathBuf) -> FileLock {
+    let f = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).unwrap();
+    FileLock::lock(f, Mode::Exclusive).unwrap()
+}
+
+#[test] // D5: LOCK_WAIT is above the refresh POST's worst case (30 s connect + 60 s read) by 10 s
+fn the_lock_wait_is_the_post_timeouts_plus_a_margin() {
+    assert_eq!(codex::LOCK_WAIT, Duration::from_secs(100));
+}
+
+#[test] // D5: auth.lock held by another holder: lock_failed after the bounded wait, no POST
+fn a_held_auth_lock_ends_in_lock_failed_after_the_bounded_wait_and_makes_no_post() {
+    assert_eq!(codex::VENDOR_LOCK_FILE, "auth.lock");
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 100, &tok);
+    let _held = hold(dir.join(codex::VENDOR_LOCK_FILE));
+    let wait = Duration::from_millis(600);
+    let start = std::time::Instant::now();
+    let e = codex::refresh_with_lock_wait(&dir, &Url::parse(&tok.url()).unwrap(), now(), wait).unwrap_err();
+    let waited = start.elapsed();
+    assert_eq!((e.code(), e.status()), ("lock_failed", None));
+    assert!(waited >= wait && waited < wait + Duration::from_secs(3), "{waited:?}");
+    assert!(tok.got().is_empty(), "no POST");
+}
+
+#[test] // D5: a waiter behind a lock released within the bound succeeds
+fn a_waiter_behind_a_lock_released_within_the_bound_succeeds() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 100, &tok);
+    let held = hold(dir.join(codex::VENDOR_LOCK_FILE));
+    let (dir2, url, at) = (dir.clone(), Url::parse(&tok.url()).unwrap(), now());
+    let waiter = std::thread::spawn(move || codex::refresh_with_lock_wait(&dir2, &url, at, Duration::from_secs(5)));
+    std::thread::sleep(Duration::from_millis(300));
+    drop(held);
+    let l = waiter.join().unwrap().unwrap();
+    assert_eq!(l.access_token().expose(), issued_token(&tok, 0));
+    assert_eq!(tok.got().len(), 1);
+}
+
+#[test] // D5: auth.json.lock held by another holder: lock_failed too
+fn a_held_auth_json_lock_ends_in_lock_failed_and_makes_no_post() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 100, &tok);
+    let _held = hold(dir.join(codex::LOCK_FILE));
+    let e = codex::refresh_with_lock_wait(&dir, &Url::parse(&tok.url()).unwrap(), now(), Duration::from_millis(300)).unwrap_err();
+    assert_eq!(e.code(), "lock_failed");
+    assert!(tok.got().is_empty());
+}
+
+#[cfg(unix)]
+#[test] // D5: a missing auth.lock is created with mode 0600
+fn a_missing_auth_lock_is_created_with_mode_0600() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 100, &tok);
+    assert!(!dir.join(codex::VENDOR_LOCK_FILE).exists());
+    codex::refresh(&dir, &Url::parse(&tok.url()).unwrap(), now()).unwrap();
+    let m = std::fs::metadata(dir.join(codex::VENDOR_LOCK_FILE)).unwrap().permissions().mode();
+    assert_eq!(m & 0o777, 0o600);
+}
+
+#[test] // D6: a newer recovery file is promoted and removed; its token is not due: no POST
+fn a_newer_recovery_file_is_promoted_and_removed_and_a_token_not_due_makes_no_post() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 100, &tok);
+    let newer = Login::expiring_in(864_000);
+    put_recovery(&dir, &newer);
+    let rec_rt = support::auth_json(&dir)["tokens"]["refresh_token"].clone();
+    let rec: Value = serde_json::from_slice(&std::fs::read(dir.join(codex::RECOVERY_FILE)).unwrap()).unwrap();
+    let l = codex::refresh(&dir, &Url::parse(&tok.url()).unwrap(), now()).unwrap();
+    assert_eq!(l.access_token().expose(), newer.token);
+    assert!(tok.got().is_empty(), "no POST");
+    assert!(!dir.join(codex::RECOVERY_FILE).exists());
+    assert_eq!(support::auth_json(&dir)["tokens"]["access_token"], newer.token);
+    assert_eq!(support::auth_json(&dir)["tokens"]["refresh_token"], rec["tokens"]["refresh_token"]);
+    assert_ne!(support::auth_json(&dir)["tokens"]["refresh_token"], rec_rt);
+}
+
+#[test] // D6: an older or unparsable recovery file is removed; auth.json stays
+fn an_older_or_unparsable_recovery_file_is_removed_and_auth_json_stays() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, keep) = account(d.path(), "acct", 864_000, &tok);
+    let url = Url::parse(&tok.url()).unwrap();
+    put_recovery(&dir, &Login::expiring_in(100));
+    assert_eq!(codex::refresh(&dir, &url, now()).unwrap().access_token().expose(), keep.token);
+    assert!(!dir.join(codex::RECOVERY_FILE).exists());
+    for junk in [&b"not json"[..], b"{}", br#"{"tokens":{"access_token":"x"}}"#, b""] {
+        std::fs::write(dir.join(codex::RECOVERY_FILE), junk).unwrap();
+        assert_eq!(codex::refresh(&dir, &url, now()).unwrap().access_token().expose(), keep.token);
+        assert!(!dir.join(codex::RECOVERY_FILE).exists(), "{junk:?}");
+    }
+    assert_eq!(support::auth_json(&dir)["tokens"]["access_token"], keep.token);
+    assert!(tok.got().is_empty());
+}
+
+#[test] // D6: a good refresh leaves no stale recovery file
+fn a_good_refresh_removes_a_stale_recovery_file() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 100, &tok);
+    put_recovery(&dir, &Login::expiring_in(50));
+    let l = codex::refresh(&dir, &Url::parse(&tok.url()).unwrap(), now()).unwrap();
+    assert_eq!(l.access_token().expose(), issued_token(&tok, 0));
+    assert!(!dir.join(codex::RECOVERY_FILE).exists());
+}
+
+#[test] // D6: `current` with a recovery file present takes the locked path, also when the token is not due
+fn a_request_with_a_recovery_file_present_takes_the_locked_path() {
+    let t = setup(&Login::expiring_in(400));
+    let dir = t.dir(None);
+    let newer = Login::expiring_in(864_000);
+    put_recovery(&dir, &newer);
+    let g = grant(&t);
+    assert_eq!(post(&t, &g, "code").0, 200);
+    assert!(t.tok.got().is_empty());
+    assert_eq!(t.cx.got()[0].header("authorization"), format!("Bearer {}", newer.token));
+    assert!(!dir.join(codex::RECOVERY_FILE).exists());
+    assert!(dir.join(codex::VENDOR_LOCK_FILE).exists(), "the locked path ran");
+}
+
+#[test] // D6 (review 1): a write-back that fails again under the lock never POSTs the spent token; the recovery login serves
+fn a_recovery_file_whose_write_back_fails_serves_its_login_and_makes_no_post_of_the_spent_token() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 100, &tok);
+    let newer = Login::expiring_in(864_000);
+    put_recovery(&dir, &newer);
+    let rec = std::fs::read(dir.join(codex::RECOVERY_FILE)).unwrap();
+    // The temporary file of the write-back cannot be made: a folder stands in its place.
+    std::fs::create_dir(dir.join(".auth.json.zygo-tmp")).unwrap();
+    let l = codex::refresh(&dir, &Url::parse(&tok.url()).unwrap(), now()).unwrap();
+    assert_eq!(l.access_token().expose(), newer.token, "the recovered login serves");
+    assert!(tok.got().is_empty(), "the spent refresh token is not posted");
+    assert_eq!(std::fs::read(dir.join(codex::RECOVERY_FILE)).unwrap(), rec, "the recovery file stays");
+}
+
+#[test] // D6 (review 2): a login that is not due needs no endpoint, with or without a recovery file
+fn a_login_not_due_is_returned_without_an_endpoint_and_only_a_due_login_is_refused() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, keep) = account(d.path(), "acct", 864_000, &tok);
+    assert_eq!(codex::current_without_endpoint(&dir, now()).unwrap().unwrap().access_token().expose(), keep.token);
+    let newer = Login::expiring_in(1_728_000);
+    put_recovery(&dir, &newer);
+    let l = codex::current_without_endpoint(&dir, now()).unwrap().unwrap();
+    assert_eq!(l.access_token().expose(), newer.token);
+    assert!(!dir.join(codex::RECOVERY_FILE).exists());
+    let (dir2, _) = account(d.path(), "due", 100, &tok);
+    assert_eq!(codex::current_without_endpoint(&dir2, now()).unwrap_err().code(), "endpoint_refused");
+}
+
+#[cfg(unix)]
+#[test] // D6 (review HB-1): a recovery file that cannot be read is not removed: it may hold the only valid refresh token
+fn an_unreadable_recovery_file_is_not_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 100, &tok);
+    put_recovery(&dir, &Login::expiring_in(864_000));
+    let rec = dir.join(codex::RECOVERY_FILE);
+    std::fs::set_permissions(&rec, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&rec).is_ok() {
+        return; // root reads any file: the case cannot be made
+    }
+    let r = codex::refresh(&dir, &Url::parse(&tok.url()).unwrap(), now());
+    assert!(rec.exists(), "the recovery file stays");
+    assert!(r.is_err(), "no renewal runs with the spent token");
+    assert!(tok.got().is_empty(), "no POST");
+}
+
+#[test] // D6 (review HB-2): a request with no login in auth.json and a valid recovery file promotes the recovery file
+fn a_request_with_no_login_in_auth_json_promotes_the_recovery_file() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 864_000, &tok);
+    let newer = Login::expiring_in(1_728_000);
+    put_recovery(&dir, &newer);
+    std::fs::write(dir.join("auth.json"), b"not json").unwrap();
+    let l = codex::current_without_endpoint(&dir, now()).unwrap().expect("the recovery login");
+    assert_eq!(l.access_token().expose(), newer.token);
+    assert!(!dir.join(codex::RECOVERY_FILE).exists());
+    assert_eq!(support::auth_json(&dir)["tokens"]["access_token"], newer.token);
 }

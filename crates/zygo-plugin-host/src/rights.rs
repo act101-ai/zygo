@@ -100,7 +100,7 @@ pub fn approval_lines(m: &Manifest) -> Vec<String> {
     if m.work_units {
         // D32, PH-24: the session's work-unit rows, the work seam facts, and `read-tail` / `read-file` of any absolute
         // path. The host gives it to the first-party `zygo-work` only (review R4).
-        push("right work_units (work unit rows of the session; reads any file by its absolute path; act101:zygo-work only)".to_string());
+        push("right work_units (work unit rows of the session; reads any file by its absolute path; zygo:zygo-work only)".to_string());
     }
     // Review R7 (PH§6.11, D56): an ungated contribution stays on when the plugin's toggle is off.
     for key in &m.ungated {

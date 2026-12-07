@@ -1,0 +1,7 @@
+[plugins]
+enable = ["act101:act101"]
+
+[[marketplace]]
+name = "act101"
+source = "github:act101-ai/act101"
+ref = "v2.9.13"

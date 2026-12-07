@@ -85,7 +85,7 @@ fn drop_model_warning(warnings: &mut Vec<String>) {
 /// and each `Merged.warnings` entry (an invalid `.zygo.toml`, §13.5) are one `zygo hook: ` stderr line each, written
 /// once per process.
 fn env_config(cwd: &Path) -> Option<Merged> {
-    let (top, mut unread) = match repo::find_checkout(cwd, Instant::now() + repo::BOUND) {
+    let (top, mut unread) = match repo::find_checkout(cwd, Instant::now() + repo::bound()) {
         // git says "not a git repository" although a `.git` entry is there: a broken repository (N53 round 2).
         Ok(None) if git_marker(cwd) => (None, Some("git rev-parse: failed".to_string())),
         Ok(c) => (c.map(|c| c.top), None),
@@ -249,7 +249,8 @@ fn levels(ctx: &HookCtx, m: &Merged, cwd: &Path) -> BTreeMap<String, String> {
     Guard::CONFIGURED.iter().map(|g| (g.name().to_string(), p.level(*g).to_string())).collect()
 }
 
-/// The MCP server names of the two navigation plugins (NP§6.3), the plugins of `zygo_plugins::select::NAV_PLUGINS`,
+/// The MCP server names of the two navigation plugins (NP§6.3): `act101` and `act-lite`, the plugins of
+/// `zygo_plugins::select::NAV_PLUGINS` (`(("zygo", "act-lite"), "act101")`: `act-lite` of the marketplace `zygo`),
 /// which this crate does not depend on. The session text names only these plugins (zygo-hooks).
 pub const NAV_SERVERS: [&str; 2] = ["act101", "act-lite"];
 

@@ -2,7 +2,9 @@
 """Tests for scope.py. Run: python3 scripts/ci/scope_test.py"""
 
 import base64
+import bisect
 import contextlib
+import functools
 import hashlib
 import io
 import json
@@ -399,7 +401,7 @@ JUDGED_LINKS = {}
 # a target of another crate, or a test, bench or example target, and no scan reads the call.
 JUDGED_CARGO_CALLS = {
     # `cargo build -p zygo-launch --bin stub-agent` (stub_agent): the source of that binary is
-    # crates/zygo-launch/tests/stub_agent, which OUTSIDE_READS gives to zygo-launch, thus to zygo.
+    # crates/zygo-launch/tests/stub_agent, which OUTSIDE_READS gives to zygo-launch and zygo (its own bin zygo-stub-agent).
     "crates/zygo/tests/common/mod.rs": "builds the stub-agent binary of zygo-launch; OUTSIDE_READS has its source",
     # Line 441 compares an error message of common/mod.rs with the text of that command; it runs no cargo.
     "crates/zygo-launch/tests/stub_member.rs": "an assertion on the text of the stub-agent build message; no call",
@@ -419,6 +421,7 @@ PACKAGE_PAIR = re.compile(r'"(?:-p|--package)"\s*,\s*&?\s*"([^"]+)"')
 CARGO_PACKAGE = re.compile(r'\bcargo\b.*?(?<![\w-])(?:-p|--package)(?:\s+|=)([A-Za-z0-9_-]+)')
 
 
+@functools.lru_cache(maxsize=None)
 def literals(path, line):
     """The string literals of one line of the file `path`. A Rust file: the text in double quotes, but not on a line
     that starts with `//`. A TOML file: the text in double and in single quotes, but not on a line that starts with
@@ -599,6 +602,18 @@ def uncovered(reads, propagating, alone, tracked, members, source_only=None):
     A whole-tree crate (scope.WHOLE_TREE) needs no entry. `source_only` is SOURCE_ONLY_READERS."""
     source_only = SOURCE_ONLY_READERS if source_only is None else source_only
     missing = []
+    # The tracked files under `path`, in the order of `tracked`: a sorted index and a range search, not a scan of the
+    # whole list for each read. The owner and the global-input test of a file do not depend on the read.
+    index = sorted((t, i) for i, t in enumerate(tracked))
+    keys = [t for t, _ in index]
+    owners, globals_ = {}, {}
+
+    def below(path):
+        prefix = path.rstrip("/") + "/"
+        lo, hi = bisect.bisect_left(keys, prefix), bisect.bisect_left(keys, prefix[:-1] + "0")
+        exact = index[bisect.bisect_left(keys, path):bisect.bisect_right(keys, path)]
+        return [tracked[i] for i in sorted(i for _, i in exact + index[lo:hi])]
+
     for crate, path, src in sorted(reads):
         if crate in scope.WHOLE_TREE:  # its input is the whole tree
             continue
@@ -608,10 +623,14 @@ def uncovered(reads, propagating, alone, tracked, members, source_only=None):
         # longer path.
         judged = test_file and src in source_only and scope.under(path, source_only[src]) and (
             path == source_only[src] or any(path == m["dir"] for m in members.values()))
-        for t in tracked:
-            if not scope.under(t, path) or scope.is_global_input(t):
+        for t in below(path):
+            if t not in globals_:
+                globals_[t] = scope.is_global_input(t)
+            if globals_[t]:
                 continue
-            o = owner(t, members)
+            if t not in owners:
+                owners[t] = owner(t, members)
+            o = owners[t]
             if o in ok:
                 test_input = o not in scope.WHOLE_TREE and in_test_folder(t, members[o]["dir"])
                 if not test_input or (test_file and (o == crate or judged)):
@@ -1036,9 +1055,12 @@ class OutsideReads(unittest.TestCase):
         cls.members = scope.members_from_metadata(json.loads(meta))
         cls.tracked = subprocess.run(["git", "ls-files"], cwd=cls.root, check=True, capture_output=True,
                                      text=True).stdout.splitlines()
+        # The files of the real tree are read once for the class. The tests only read these lines.
+        cls.texts = crate_texts(cls.root, cls.members, cls.tracked)
+        cls.scanned = scan(cls.root, cls.members)
 
     def test_scan_finds_path_attributes_that_leave_the_crate(self):
-        reads = outside_reads(self.root, self.members)
+        reads = self.scanned[0]
         self.assertIn(("zygo-launch", "crates/zygo/tests/common"), reads)
         self.assertIn(("zygo-launch", "crates/zygo/tests/dead_port"), reads)
 
@@ -1084,13 +1106,14 @@ class OutsideReads(unittest.TestCase):
             self.assertTrue(missing[0].startswith("zygo-launch reads " + entry + " "), missing)
         # Guard (c). crates/zygo-launch/Cargo.toml gives a file in tests/ as the path of a `[[bin]]`, and
         # crates/zygo/src/cmd takes crates/zygo/tests/dead_port by `#[path]`. An alone entry does not cover them.
-        for entry, crate in (("crates/zygo-launch/tests/stub_agent", "zygo-launch"),
-                             ("crates/zygo-launch/tests/stub_hook", "zygo-launch"),
-                             ("crates/zygo/tests/dead_port", "zygo")):
-            self.assertIn((entry, (crate,)), scope.OUTSIDE_READS)
-            table = tuple(x for x in scope.OUTSIDE_READS if x != (entry, (crate,)))
-            missing = uncovered(reads, table, scope.ALONE_READS + ((entry, (crate,)),), self.tracked, self.members)
-            self.assertTrue(missing and all(m.startswith(crate + " reads " + entry) for m in missing), missing)
+        for entry, crates in (("crates/zygo-launch/tests/stub_agent", ("zygo", "zygo-launch")),
+                              ("crates/zygo-launch/tests/stub_hook", ("zygo-launch",)),
+                              ("crates/zygo/tests/dead_port", ("zygo",))):
+            self.assertIn((entry, crates), scope.OUTSIDE_READS)
+            table = tuple(x for x in scope.OUTSIDE_READS if x != (entry, crates))
+            missing = uncovered(reads, table, scope.ALONE_READS + ((entry, crates),), self.tracked, self.members)
+            self.assertTrue(missing and all(any(m.startswith(c + " reads " + entry) for c in crates) for m in missing),
+                            missing)
             self.assertTrue(all(m.endswith("add it to OUTSIDE_READS") for m in missing), missing)
 
     def test_source_only_readers_read_no_test_folder(self):
@@ -1142,14 +1165,14 @@ class OutsideReads(unittest.TestCase):
                                    self.tracked, self.members), [])
 
     def test_literals_of_the_real_tree_name_no_test_folder_without_an_entry(self):
-        texts = crate_texts(self.root, self.members, self.tracked)
+        texts = self.texts
         self.assertGreater(len(texts), 300)
         self.assertEqual(literal_faults(texts, self.members, self.tracked, scope.OUTSIDE_READS, scope.ALONE_READS), [])
         # The guard is not empty: without the tables it gives the known reads, and without the judged list each
         # judged literal.
         bare = literal_faults(texts, self.members, self.tracked, (), ())
         for start in ("crates/zygo-launch/Cargo.toml:45:", "crates/zygo-launch/Cargo.toml:52:",
-                      "crates/zygo/src/cmd/compact.rs:125:", "crates/zygo/src/cmd/up.rs:139:",
+                      "crates/zygo/src/cmd/compact.rs:115:", "crates/zygo/src/cmd/up.rs:139:",
                       "crates/zygo-launch/tests/stub_member.rs:2:", "crates/zygo-launch/tests/serve_client.rs:32:"):
             self.assertTrue(any(m.startswith(start) for m in bare), start)
         open_list = literal_faults(texts, self.members, self.tracked, scope.OUTSIDE_READS, scope.ALONE_READS, judged={})
@@ -1166,14 +1189,14 @@ class OutsideReads(unittest.TestCase):
         self.assertEqual(JUDGED_LINKS, {})
 
     def test_cargo_calls_of_the_real_tree_are_judged(self):
-        texts = crate_texts(self.root, self.members, self.tracked)
+        texts = self.texts
         self.assertEqual(cargo_call_faults(texts, self.members), [])
         # Each judged file still holds a call, and the guard finds the known call.
         found = {m.split(":")[0] for m in cargo_call_faults(texts, self.members, judged={})}
         self.assertEqual(found, set(JUDGED_CARGO_CALLS))
         self.assertIn("crates/zygo/tests/common/mod.rs", found)
         # The source of the binary that this call builds is a propagating input of zygo-launch.
-        self.assertIn(("crates/zygo-launch/tests/stub_agent", ("zygo-launch",)), scope.OUTSIDE_READS)
+        self.assertIn(("crates/zygo-launch/tests/stub_agent", ("zygo", "zygo-launch")), scope.OUTSIDE_READS)
         bad = ['    walk(&ws_root().join("crates").join(name).join("tests"));',
                '    walk(&ws_root().join("crates").join(name));',
                '    walk(&ws_root().join("crates"));',
@@ -1185,7 +1208,7 @@ class OutsideReads(unittest.TestCase):
     def test_scan_finds_a_walk_below_a_root_folder(self):
         # crates/zygo-core/tests/client_boundary.rs: `let root = workspace_root();` then `root.join("crates")`, and a
         # walk of each crates/*/src. The scan gives the folder that is joined to the root.
-        self.assertIn(("zygo-core", "crates"), outside_reads(self.root, self.members))
+        self.assertIn(("zygo-core", "crates"), self.scanned[0])
 
     def test_each_crate_source_folder_is_an_input_of_zygo_core(self):
         for name, m in sorted(self.members.items()):
@@ -1195,7 +1218,7 @@ class OutsideReads(unittest.TestCase):
         self.assertNotIn("zygo-config", self.changed("crates/zygo-usage/src/lib.rs"))
 
     def test_scan_resolves_the_fixture_helpers(self):
-        reads, unresolved = scan(self.root, self.members)
+        reads, unresolved = self.scanned
         # No line joins an unknown name to the repository root.
         self.assertEqual(unresolved, [])
         # `fn fixture(rel)` / `fn fx(rel)` / `fn help_words_changed(rel)` join `rel` to fixtures/: the scan gives the
@@ -1240,16 +1263,19 @@ class OutsideReads(unittest.TestCase):
     def changed(self, *files):
         """The units whose hash changes when `files` change. A changed file changes the object id of each input path
         that holds it, and the root tree id. The tables and the member graph are the real ones."""
-        inputs = scope.real_inputs(self.root, self.members)
-        paths = scope.input_paths(inputs)
+        cls = type(self)
+        if "inputs" not in cls.__dict__:  # the real inputs and the entries of the tracked files: one for the class
+            cls.inputs = scope.real_inputs(self.root, self.members)
+            cls.paths = scope.input_paths(cls.inputs)
+            cls.base_tops = {m["dir"]: {t[len(m["dir"]) + 1:].split("/")[0] for t in self.tracked
+                                        if scope.under(t, m["dir"]) and t != m["dir"]}
+                             for m in self.members.values() if m["dir"]}
+        inputs, paths = cls.inputs, cls.paths
         before = {p: "a" for p in paths}
         after = {p: "b" if any(scope.under(f, p) for f in files) else "a" for p in paths}
         # The top-level entries of each member folder: those of the tracked files, and those of `files`.
-        tops = {}
-        for m in self.members.values():
-            if m["dir"]:
-                tops[m["dir"]] = {t[len(m["dir"]) + 1:].split("/")[0] for t in self.tracked + list(files)
-                                  if scope.under(t, m["dir"]) and t != m["dir"]}
+        tops = {d: names | {f[len(d) + 1:].split("/")[0] for f in files if scope.under(f, d) and f != d}
+                for d, names in cls.base_tops.items()}
         e0 = {d: {n: "a" for n in names} for d, names in tops.items()}
         e1 = {d: {n: "b" if any(scope.under(f, d + "/" + n) for f in files) else "a" for n in names}
               for d, names in tops.items()}
@@ -1344,6 +1370,22 @@ class OutsideReads(unittest.TestCase):
         for f in files:
             self.assertTrue(any(scope.under(f, p) and c == ("zygo-core",) for p, c in reads.items()), f)
 
+    def test_marketplace_source_and_its_scripts_are_inputs_of_zygo_plugins(self):
+        # MK-1 (D15, D16): the marketplace source and the two scripts that write the tree and the act-lite copy.
+        # The tests of zygo-plugins read them (alone): the dependents of zygo-plugins do not get them.
+        for f in ["marketplace/act-lite.pin", "marketplace/plugins/act-lite/.claude-plugin/plugin.json",
+                  "marketplace/marketplace.head.json", "marketplace/README.md", "scripts/build-marketplace.sh",
+                  "scripts/vendor-act-lite.sh"]:
+            self.assertEqual(self.changed(f) - {"premises"}, {"zygo-plugins", "zygo-scan"}, f)
+        self.assertEqual(self.changed("scripts/test-build-marketplace.sh") - {"premises"}, {"zygo-scan"})
+
+    def test_publish_script_is_an_input_of_zygo_plugins_and_its_test_of_the_scan_only(self):
+        # MK-5: the script calls the pin tool example of zygo-plugins (`pin_digests render`); its test reads the
+        # script and no crate reads the test.
+        self.assertEqual(self.changed("scripts/publish-marketplace.sh") - {"premises"}, {"zygo-plugins", "zygo-scan"})
+        self.assertEqual(self.changed("scripts/test-publish-marketplace.sh") - {"premises"}, {"zygo-scan"})
+        self.assertEqual(self.changed("scripts/accept/MK-5.sh") - {"premises"}, {"zygo-scan"})
+
     def test_fixture_folder_that_no_crate_reads_changes_the_scan_and_premises_only(self):
         # A new top-level folder, a capture folder whose name starts with the name of a read folder, and the folder
         # that the sources name in comments only, and the plugin host premise records (fixtures/plugin-host: only
@@ -1351,6 +1393,8 @@ class OutsideReads(unittest.TestCase):
         for f in ["fixtures/zzz-new/x", "fixtures/claude-code-next/a/b.json",
                   "fixtures/new-file.txt", "fixtures/mail-sync/sp1.txt", "fixtures/plugin-host/ph1/result.json"]:
             self.assertEqual(self.changed(f), {"zygo-scan", "premises"}, f)
+        # fixtures/zygo-marketplace is an alone input of zygo-config (MK-6: tests/release_pin.rs reads the MK-P1 record).
+        self.assertEqual(self.changed("fixtures/zygo-marketplace/MK-P1.json"), {"zygo-config", "zygo-scan", "premises"})
         # fixtures/tmux is an alone input of zygo-launch (a literal of its tests/premise.rs names it).
         self.assertEqual(self.changed("fixtures/tmux/pw15.txt"), {"zygo-launch", "zygo-scan", "premises"})
         pr = ["fixtures/mail-sync/sp1.txt", "scripts/premises/run-opencode.sh", "docs/roadmap/x.md"]
@@ -1363,8 +1407,6 @@ class OutsideReads(unittest.TestCase):
             # zygo-results and its dev-dependency zygo-mcp, so the folder changes its hash too.
             ("fixtures/act-lite/languages.json", {"zygo", "zygo-launch", "zygo-plugins", "zygo-work"},
              {"zygo-core", "zygo-config", "zygo-redact", "zygo-usage"}),
-            ("fixtures/act101-marketplace/PIN.toml", {"zygo-plugins"},
-             {"zygo-core", "zygo-config", "zygo-proxy", "zygo-redact", "zygo-usage", "zygo-work", "zygo-workspace"}),
             ("fixtures/claude-code/help.txt",
              {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-redact", "zygo-workspace"},
              {"zygo-config", "zygo-plugins", "zygo-usage", "zygo-work"}),
@@ -1399,7 +1441,7 @@ class OutsideReads(unittest.TestCase):
             self.assertEqual(not_changed & got, set(), f)
         # Each tracked top-level folder of fixtures/ has a case here or in the test of the unread folders.
         tracked = {t.split("/")[1] for t in self.tracked if t.startswith("fixtures/") and t.count("/") > 1}
-        self.assertEqual(tracked - folders, {"tmux", "mail-sync", "plugin-host"})
+        self.assertEqual(tracked - folders, {"tmux", "mail-sync", "plugin-host", "zygo-marketplace"})
 
     def test_conformance_reads_each_client_fixtures_folder(self):
         # zygo-core's conformance test checks fixtures/<client id> for each client of `Agent::ALL` (the `id` of each

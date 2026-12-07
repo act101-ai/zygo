@@ -1,0 +1,19 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "zygo",
+  "description": "The zygo marketplace: the first-party zygo plugins, act-lite and structured-dialog.",
+  "owner": {
+    "name": "act101",
+    "url": "https://github.com/act101-ai"
+  },
+  "plugins": [
+    {
+      "name": "structured-dialog",
+      "source": {
+        "source": "github",
+        "repo": "act101-ai/structured-dialog"
+      },
+      "description": "The structured-dialog output style: a fixed, short form for the answers of the agent."
+    }
+  ]
+}

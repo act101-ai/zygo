@@ -572,6 +572,25 @@ fn config_check_hides_user_info_in_a_bad_compact_value() {
     assert!(!err(&o).contains("SECRET"));
 }
 
+#[test] // scoped compact: `[user] compact` and `[profile.<name>] compact` take what `--compact` takes, as a pane key does
+fn config_check_refuses_a_bad_user_and_profile_compact() {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path();
+    let good = "[user]\ncompact = \"1m\"\n[profile.a]\ncompact = \"off\"\n[profile.b]\ncompact = \"600k\"\n";
+    let o = zygo_at(home, home, good, &["config", "check"]);
+    assert_eq!((o.status.code(), out(&o).as_str(), err(&o).as_str()), (Some(0), "config ok\n", ""));
+    let bad = "[user]\ncompact = \"on\"\n[profile.a]\ncompact = \"5k\"\n";
+    let o = zygo_at(home, home, bad, &["config", "check"]);
+    assert_eq!(
+        (o.status.code(), out(&o).as_str()),
+        (
+            Some(11),
+            "error: user.compact: bad value for [user] compact: `on`: use <tokens>, <n>k or <n>m from 100k to 10m, or off\n\
+             error: profile.a.compact: bad value for [profile.a] compact: `5k`: use <tokens>, <n>k or <n>m from 100k to 10m, or off\n"
+        )
+    );
+}
+
 #[test] // round 2 finding 6; kills: a folder lookup for a shown layer that cannot hold a loadout
 fn config_show_of_a_layer_without_loadouts_runs_no_folder_lookup() {
     let t = tempfile::tempdir().unwrap();

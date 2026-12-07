@@ -273,3 +273,4 @@ Each item is a test. All items: `cargo fmt --all --check` passes; `cargo test --
 ## Change log
 
 - 2026-12-01: first text.
+- 2026-12-07 (D15, D18, D19 of `docs/work/phase7/decisions.md`, MK§6.6): NP§5, NP§6.1 and NP§6.5 change. The navigation plugins are `zygo:act-lite` and `act101`; `act101` is a user marketplace plugin or a client-own plugin, not a built-in one. When it is installed, `zygo:act-lite` is left out with one launch line. The installers enable no act101 plugin and write no plugin setting.

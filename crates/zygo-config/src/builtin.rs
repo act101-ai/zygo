@@ -42,6 +42,11 @@ pub fn defaults() -> Config {
         ..Config::default()
     };
     c.redaction.pattern = builtin_patterns();
+    // MK§6.5: the ref is the tag of this version; the commit comes from the pin file of the build, if it has one.
+    for m in &mut c.marketplaces {
+        m.git_ref = format!("v{}", env!("CARGO_PKG_VERSION"));
+        m.commit = crate::marketplace_pin::builtin().map(|p| p.commit.clone());
+    }
     c.join_routes();
     c
 }

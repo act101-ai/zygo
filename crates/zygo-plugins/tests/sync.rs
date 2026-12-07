@@ -344,39 +344,41 @@ mod selecting {
     fn real_builtin_layer_selects_act_lite_by_default() {
         let fx = Fx::new();
         let s = selection(&real(&fx, None), None);
-        // D30 (PH-26): the built-in `default_on` also names the six plugins of the default set.
+        // D30 (PH-26): the built-in `default_on` also names the six plugins of the default set, and (MK§6.5) the client
+        // plugin `zygo`.
         assert_eq!(
             s.selected,
             ids(&[
-                "act101:act-lite",
-                "act101:structured-dialog",
-                "act101:zygo-compact",
-                "act101:zygo-hud",
-                "act101:zygo-mail",
-                "act101:zygo-shaping",
-                "act101:zygo-work",
-                "act101:zygo-workspace",
+                "zygo:act-lite",
+                "zygo:structured-dialog",
+                "zygo:zygo",
+                "zygo:zygo-compact",
+                "zygo:zygo-hud",
+                "zygo:zygo-mail",
+                "zygo:zygo-shaping",
+                "zygo:zygo-work",
+                "zygo:zygo-workspace",
             ])
         );
         assert!(!s.selected.contains(&id("act101:act101")));
-        assert_eq!(s.sources["act101"], "github:act101-ai/act101");
+        assert_eq!(s.sources["zygo"], "github:act101-ai/zygo-marketplace");
     }
 
     #[test]
     fn user_entry_cannot_change_the_builtin_source() {
         let fx = Fx::new();
-        let cfg = real(&fx, Some("[[marketplace]]\nname = \"act101\"\nsource = \"github:other/x\"\nref = \"v9\"\n"));
-        assert_eq!(cfg.config.marketplaces[0].source, "github:act101-ai/act101");
+        let cfg = real(&fx, Some("[[marketplace]]\nname = \"zygo\"\nsource = \"github:other/x\"\nref = \"v9\"\n"));
+        assert_eq!(cfg.config.marketplaces[0].source, "github:act101-ai/zygo-marketplace");
         assert!(
             cfg.warnings.contains(&"config: user marketplace[0]: a user entry cannot change the built-in source; ignored".to_string()),
             "{:?}",
             cfg.warnings
         );
         let fx = Fx::new();
-        let cfg = real(&fx, Some("[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"v9\"\n"));
+        let cfg = real(&fx, Some("[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\nref = \"v9\"\n"));
         let m = &cfg.config.marketplaces[0];
         // D30 (PH-26): the built-in `default_on` (act-lite and the default set) stays with the user's ref.
-        assert_eq!(m.default_on, ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
+        assert_eq!(m.default_on, ["zygo", "act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
         assert_eq!(m.git_ref, "v9");
     }
 
@@ -1515,7 +1517,7 @@ mod syncing {
             f
         };
         let builtin: toml::Table =
-            "[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\ndefault_on = [\"act-lite\"]\n".parse().unwrap();
+            "[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\ndefault_on = [\"act-lite\"]\n".parse().unwrap();
         let load = |user: &str| -> Merged {
             let p = paths(&fx);
             std::fs::create_dir_all(p.config_file.parent().unwrap()).unwrap();
@@ -1528,8 +1530,8 @@ mod syncing {
         let r = sync_with(&cfg, &p, WIDE_TOTAL, &o);
         assert!(!m.exists());
         assert!(r.lines.is_empty() && r.failures.is_empty(), "{r:?}");
-        assert!(selection(&cfg, None).selected.contains(&id("act101:act-lite")));
-        let r = sync_with(&load("[[marketplace]]\nname = \"act101\"\nref = \"v1\"\n"), &p, WIDE_TOTAL, &o);
+        assert!(selection(&cfg, None).selected.contains(&id("zygo:act-lite")));
+        let r = sync_with(&load("[[marketplace]]\nname = \"zygo\"\nref = \"v1\"\n"), &p, WIDE_TOTAL, &o);
         assert!(m.exists(), "{r:?}");
         let nowhere = if cfg!(windows) { r"C:\nowhere" } else { "/nowhere" };
         let r = sync_with(&load(&mp("u", nowhere, "", None, &[])), &p, WIDE_TOTAL, &opts(&fx));

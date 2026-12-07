@@ -149,12 +149,15 @@ The order is that of the default layout of line 1 (AU9); the user can change it 
 | 10 | Threshold `⇣N` | status `threshold`, `compact` (AU28) | `2` | yes, when shown (AU28) |
 | 11 | Tokens | status `tokens_in`, `tokens_out` | `2` | `↑1.2m ↓48k` |
 | 12 | Spend `$X` / `≈$X` | status `spend_usd`, `spend_notional`, `requests_total`, `requests_priced` (AU15) | `32`; `≈` `2` | yes |
+| 12a | Quota `7d <bar> <L>% left`; reset `· resets in <time>` *(added 2026-12-06)* | status `main_provider_kind` and the quota fields, or the stdin `rate_limits.seven_day` (Q§5.3) | bar `quota.low`, `quota.mid`, `quota.high`; reset `2` | yes, in place of the spend for a subscription kind |
 | 13 | Cache | status `cache_read_share` | `2`; `31` below 50 % | `󰆼 92%` |
 | 14 | Trimmed | usage store, bytes ÷ 4 (OP1), session id from `view.json` (H§7.4) | `2` | `✂ 23k` |
 | 14a | Run time | `workspace.json` `members.<pane>.first_started_at`, else `pending.started_at`, else the ULID time of `view.session` (session run time design T§2.2) | `2` | yes, `󰅐 5h12m` |
 | 15 | `stale` / `offline` / `suspended` / `ended` | cache `outcome` and status age (AU20) | `2` / `31` / `33` / `31` | yes, when it applies |
 | 16 | Update `* update <new>` (client model design K§6.5.5) | `update.json` `latest` through `zygo_core::update_state`, compared by the caller with the view's `zygo_version`; not the `skip` version | `33` | yes, last group, when pending |
 | 17 | Notice `plugins missing: zygo plugins sync` (plugin host D68) *(changed 2026-12-05)* | `view.json` `plugins_missing` (the launcher), or a default-set plugin that does not load at the hook's open of the session's set | `33` | yes, after the last group, when a `default_on` plugin of the session's set is missing or failed to load |
+
+*Change 2026-12-06 (node QH-8).* Segment 12a is new: the seven-day subscription quota that is left, in place of segment 12 when the main role's provider is a subscription (`claude` or `codex`) and the quota data is valid. The text, the levels, the data and the width rules are in the quota HUD design (`docs/specs/2026-12-03-quota-hud-design.md`), Q§5. No rule of this section changes.
 
 Segment 16 (UP-3) is a local segment: `stale` does not dim it and `ended` does not drop it. The version passes `zygo_core::esc` (H-C6) and is not cut. It is read on each call and never cached. The client part of K§6.5.5 is added later (UP-8). The segment has one text form, `* update <new>` (SL§6.1 rule 2).
 

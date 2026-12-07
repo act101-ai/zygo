@@ -1,0 +1,29 @@
+{
+  "premise": "MK-P1",
+  "recorded": "2026-12-07",
+  "result": "pass",
+  "zygo_tag": "v0.6.7-rc.2",
+  "zygo_commit": "0dfdb0e3120c1b4bbf21e2176e6d606be058ba72",
+  "run_url": "https://github.com/act101-ai/zygo/actions/runs/47871526998",
+  "marketplace_repository": "https://github.com/act101-ai/zygo-marketplace",
+  "marketplace_tag": "v0.6.7-rc.2",
+  "marketplace_commit": "22bc3d4a9c1cd7e4c26c6f5de96ee68dc2db5014",
+  "assets": [
+    "marketplace-pin.toml",
+    "SHA256SUMS",
+    "VERSION",
+    "zygo-aarch64-apple-darwin",
+    "zygo-aarch64-pc-windows-msvc.exe",
+    "zygo-aarch64-unknown-linux-musl",
+    "zygo-x86_64-apple-darwin",
+    "zygo-x86_64-pc-windows-msvc.exe",
+    "zygo-x86_64-unknown-linux-musl"
+  ],
+  "earlier_attempt": {
+    "zygo_tag": "v0.6.7-rc.1",
+    "zygo_commit": "04f6b59a",
+    "run_url": "https://github.com/act101-ai/zygo/actions/runs/47861744333",
+    "result": "fail",
+    "note": "The ci stage failed (branch test defects, fixed on phase-7 since). The marketplace, build and publish jobs were skipped; nothing was pushed to the marketplace."
+  }
+}

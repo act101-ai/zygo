@@ -306,6 +306,11 @@ status = "met"
 evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]
 
 [[grade]]
+criterion = "A-9.12"
+status = "not-met"
+reason = "zygo writes no status surface for OpenCode"
+
+[[grade]]
 criterion = "A-10.1"
 status = "met"
 evidence = ["test:crates/zygo-launch/tests/launcher.rs::denylist_removes_provider_and_routing_names", "test:crates/zygo-launch/tests/launcher.rs::denylist_folds_case_with_windows_rules", "test:crates/zygo-launch/tests/opencode.rs::launch_sets_the_opencode_environment"]
@@ -319,7 +324,7 @@ reason = "OPENCODE_CONFIG_CONTENT holds only the {file:} reference to the token 
 [[grade]]
 criterion = "A-11.1"
 status = "met"
-evidence = ["test:crates/zygo-launch/tests/opencode.rs::delivery_writes_the_opencode_forms", "test:crates/zygo-launch/tests/opencode.rs::embedded_skill_is_delivered_always", "premise:docs/premises.md#P5"]
+evidence = ["test:crates/zygo-launch/tests/opencode.rs::delivery_writes_the_opencode_forms", "premise:docs/premises.md#P5"]
 
 [[grade]]
 criterion = "A-11.2"

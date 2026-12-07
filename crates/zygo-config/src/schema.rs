@@ -517,6 +517,10 @@ pub struct ProfileConfig {
     /// `CLAUDE_CONFIG_DIR` set to `<data_dir>/auth/claude/<name>`. No flag sets it (A-D7).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_account: Option<String>,
+    /// The compaction window of a launch with this profile: `<tokens>`, `<n>k`, `<n>m` or `"off"`, as `--compact`. Over
+    /// `[user] compact`; under a loadout pane `compact` and the flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact: Option<String>,
     /// The profile's `plugins` map is the whole plugin selection of a launch with this profile (PH§6.9, D22).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub plugins_exact: bool,
@@ -544,6 +548,10 @@ pub struct UserConfig {
     pub prompt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_profile: Option<String>,
+    /// The compaction window of every launch: `<tokens>`, `<n>k`, `<n>m` or `"off"`, as `--compact`. The lowest layer
+    /// of the window (profile `compact`, loadout pane `compact`, `--compact` and `zygo compact` win).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact: Option<String>,
 }
 
 // ---- server and proxy (§7) ----

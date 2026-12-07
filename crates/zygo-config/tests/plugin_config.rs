@@ -52,20 +52,20 @@ fn plugin_table(m: &Merged, name: &str) -> Table {
 
 #[test]
 fn plugin_keys_merge_key_by_key_over_the_layers() {
-    let team = "[plugin.\"act101:zygo-mail\"]\nteam_only = 1\nuser_over_team = \"team\"\nrepo_over_all = \"team\"\n";
-    let user = "[plugin.\"act101:zygo-mail\"]\nuser_only = 2\nuser_over_team = \"user\"\nrepo_over_all = \"user\"\n";
-    let repo = "version = 1\n[plugin.\"act101:zygo-mail\"]\nrepo_over_all = \"repo\"\n";
+    let team = "[plugin.\"zygo:zygo-mail\"]\nteam_only = 1\nuser_over_team = \"team\"\nrepo_over_all = \"team\"\n";
+    let user = "[plugin.\"zygo:zygo-mail\"]\nuser_only = 2\nuser_over_team = \"user\"\nrepo_over_all = \"user\"\n";
+    let repo = "version = 1\n[plugin.\"zygo:zygo-mail\"]\nrepo_over_all = \"repo\"\n";
     let m = load_all(user, Some(team), Some(repo));
     assert!(m.warnings.is_empty(), "warnings: {:?}", m.warnings);
-    let t = plugin_table(&m, "act101:zygo-mail");
+    let t = plugin_table(&m, "zygo:zygo-mail");
     assert_eq!(t.get("team_only"), Some(&Value::Integer(1)));
     assert_eq!(t.get("user_only"), Some(&Value::Integer(2)));
     assert_eq!(t.get("user_over_team"), Some(&Value::String("user".into())));
     assert_eq!(t.get("repo_over_all"), Some(&Value::String("repo".into())));
     assert_eq!(t.len(), 4);
-    assert_eq!(m.source_of("plugin.\"act101:zygo-mail\".team_only"), Layer::Team);
-    assert_eq!(m.source_of("plugin.\"act101:zygo-mail\".user_over_team"), Layer::User);
-    assert_eq!(m.source_of("plugin.\"act101:zygo-mail\".repo_over_all"), Layer::Repository);
+    assert_eq!(m.source_of("plugin.\"zygo:zygo-mail\".team_only"), Layer::Team);
+    assert_eq!(m.source_of("plugin.\"zygo:zygo-mail\".user_over_team"), Layer::User);
+    assert_eq!(m.source_of("plugin.\"zygo:zygo-mail\".repo_over_all"), Layer::Repository);
 }
 
 #[test]
@@ -80,11 +80,11 @@ fn a_table_for_a_plugin_that_is_not_installed_loads_and_is_kept() {
 
 #[test]
 fn plugins_exact_with_a_plugins_map_loads() {
-    let user = "[profile.bench]\nplugins_exact = true\nplugins = { \"act101:zygo-loop\" = true }\n";
+    let user = "[profile.bench]\nplugins_exact = true\nplugins = { \"zygo:zygo-loop\" = true }\n";
     let m = load_all(user, None, None);
     let p = &m.config.profile["bench"];
     assert!(p.plugins_exact);
-    assert_eq!(p.plugins.get("act101:zygo-loop"), Some(&true));
+    assert_eq!(p.plugins.get("zygo:zygo-loop"), Some(&true));
     let selected = select(&m, Some("bench")).unwrap();
     assert!(selected.plugins_exact);
     assert_eq!(selected.plugins, p.plugins);
@@ -102,7 +102,7 @@ fn plugins_exact_outside_a_profile_is_refused_by_config_check() {
 
 #[test]
 fn a_config_with_neither_key_loads_as_today() {
-    let user = "[profile.p]\nplugins = { \"act101:zygo-loop\" = true }\n";
+    let user = "[profile.p]\nplugins = { \"zygo:zygo-loop\" = true }\n";
     let m = load_all(user, None, None);
     assert!(m.config.plugin.is_empty());
     assert!(!m.config.profile["p"].plugins_exact);

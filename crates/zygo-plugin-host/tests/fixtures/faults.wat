@@ -1,6 +1,7 @@
 ;; A plugin whose hook faults. The first letter of the contribution name picks the fault:
 ;; `s` spins until the deadline, `g` grows the memory past 64 MiB, `t` traps, `l` writes the log line `called` and
-;; then traps. Any other name gives no output.
+;; then traps. Any other name gives no output. The segment export (`render`) spins for `s` and traps for `t`; any other
+;; name gives none.
 (module
   (import "zygo:host/log@1.0.0" "write" (func $log (param i32 i32)))
   (memory (export "memory") 1)
@@ -42,6 +43,18 @@
       (then
         (call $log (i32.const 2048) (i32.const 6))
         unreachable))
+    ;; none
+    (i32.store8 (i32.const 1024) (i32.const 0))
+    (i32.const 1024))
+
+  (func (export "zygo:host/segment@1.0.0#render")
+    (param i32 i32 i32 i32 i32) (result i32)
+    ;; s: spin
+    (if (i32.eq (i32.load8_u (local.get 0)) (i32.const 115))
+      (then (loop $spin (br $spin))))
+    ;; t: trap
+    (if (i32.eq (i32.load8_u (local.get 0)) (i32.const 116))
+      (then unreachable))
     ;; none
     (i32.store8 (i32.const 1024) (i32.const 0))
     (i32.const 1024))

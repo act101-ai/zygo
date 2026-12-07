@@ -20,7 +20,7 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{LegendEntry, Member, ResumeNote, SessionView, ViewWorkspace, WorkItemView};
 use zygo_core::update_state::{read_client, read_zygo, ClientResult, Zygo};
 use zygo_core::{Agent, ClientSpec};
-use zygo_plugins::select::{known_plugins, selection, PluginId, Selection};
+use zygo_plugins::select::{client_own_act101, known_plugins, selection, PluginId, Selection};
 use zygo_plugins::snapshot::needs_approval;
 use zygo_plugins::sync::{sync_all_in, TOTAL};
 use zygo_proxy::client::{ClientError, SessionClient, WindowArg};
@@ -149,6 +149,9 @@ pub struct LaunchOpts {
     pub pool_member: bool,
     pub server: Option<String>,
     pub compact: Option<WindowArg>,
+    /// A stored `zygo compact on` at a resume: native compaction; no profile or `[user]` `compact` applies. `compact`
+    /// (the flag) still wins when both are set.
+    pub compact_cleared: bool,
     pub yolo: bool,
     pub env: Env,
     pub cwd: PathBuf,
@@ -224,6 +227,7 @@ impl LaunchOpts {
             pool_member: false,
             server: None,
             compact: None,
+            compact_cleared: false,
             yolo: false,
             env,
             cwd,
@@ -781,7 +785,13 @@ impl Session<'_> {
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
-        let compact = opts.compact.map(|w| SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_compact(w)));
+        // A profile that the session refused is not applied (serve mode), so its `compact` is not either.
+        let profile = self.profile.as_ref().filter(|_| self.grant.profile_warning.is_none());
+        let (window, dropped) = resolve_compact(opts.compact, opts.compact_cleared, profile, self.cfg.config.user.compact.as_deref());
+        for l in &dropped {
+            out.line(l);
+        }
+        let compact = window.map(|w| SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_compact(w)));
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
@@ -797,7 +807,9 @@ impl Session<'_> {
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
-        let sel = selection(&self.cfg, self.profile.as_ref());
+        let mut sel = selection(&self.cfg, self.profile.as_ref());
+        // MK§6.6 case 2: a client-own act101 plugin; the config folder is the one the client gets from `opts.env`.
+        sel.client_act101 = own_config_dir(adapter.agent().spec(), &opts.env).and_then(|d| client_own_act101(adapter.agent().spec(), &d));
         // PS§6.11: the question of an interactive launch, with no store lock held; a stop recorded at its return ends
         // the launch. The wait has no time limit: the delivery deadline starts after it.
         if let Some(ask) = &opts.approve {
@@ -939,7 +951,7 @@ impl Session<'_> {
             args: opts.args.clone(),
             mode: self.mode,
             yolo: opts.yolo,
-            compact: opts.compact,
+            compact: window,
             cwd: opts.cwd.clone(),
             repo_root: self.top.clone(),
             env: opts.env.clone(),
@@ -1112,6 +1124,33 @@ fn finish(sd: &SessionDir, end: End, paths: &Paths) {
     session_dir::remove_except_results(sd);
 }
 
+/// The compaction window of a launch, highest layer first: `--compact` (a loadout pane's value arrives as the flag),
+/// else `compact_cleared` (a stored `zygo compact on`: native compaction, no config layer applies), else the applied
+/// profile's `compact`, else `[user] compact`. Each config layer is parsed alone: a value that the `--compact` parser
+/// refuses is skipped for the next lower layer and gives one line in the second result (`zygo config check` reports
+/// it too). No value: no window is set at launch.
+fn resolve_compact(flag: Option<WindowArg>, cleared: bool, profile: Option<&Profile>, user: Option<&str>) -> (Option<WindowArg>, Vec<String>) {
+    if flag.is_some() || cleared {
+        return (flag, Vec::new());
+    }
+    let layers = [
+        profile.and_then(|p| p.compact.as_deref().map(|v| (format!("[profile.{}] compact", p.name), v))),
+        user.map(|v| ("[user] compact".to_string(), v)),
+    ];
+    let mut dropped = Vec::new();
+    for (key, v) in layers.into_iter().flatten() {
+        match zygo_proxy::session::parse_window_arg(v) {
+            Some(w) => return (Some(w), dropped),
+            None => dropped.push(format!(
+                "zygo: {} ignored: bad value `{}`: use <tokens>, <n>k or <n>m from 100k to 10m, or off",
+                zygo_plugins::check::esc(&key),
+                zygo_plugins::check::esc(v)
+            )),
+        }
+    }
+    (None, dropped)
+}
+
 /// The Claude account of a launch (auth providers design A§5.5, A-D20, A-D31): for Claude Code with an applied profile
 /// that names `claude_account`, sets `CLAUDE_CONFIG_DIR` in `opts.env` to the account directory
 /// (`Paths::claude_account_dir`). zygo reads nothing in it. No change: another client; no profile (a pool member gets
@@ -1139,6 +1178,14 @@ fn claude_account(agent: Agent, profile: Option<&Profile>, opts: &mut LaunchOpts
     opts.env.0.retain(|(k, _)| !k.to_str().is_some_and(same));
     opts.env.0.push((VAR.into(), dir.into_os_string()));
     Ok(())
+}
+
+/// The config folder of the client for this launch: the variable `spec.config_dir_env` of `env`, else the client's
+/// folder under the home folder (as the settings files are found). `None` when neither is set.
+fn own_config_dir(spec: &zygo_core::client::ClientSpec, env: &Env) -> Option<PathBuf> {
+    let var = |n: &str| env.get(n).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    spec.config_dir_env.and_then(var).or_else(|| var(home).map(|h| h.join(spec.config_dir)))
 }
 
 fn heartbeat_every(#[allow(unused_variables)] opts: &LaunchOpts) -> Duration {
@@ -1463,8 +1510,44 @@ fn compiled_act_lite() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{known_version, unreachable_line, version_refusal};
+    use super::{known_version, resolve_compact, unreachable_line, version_refusal};
+    use zygo_config::profile::Profile;
     use zygo_core::Agent;
+    use zygo_proxy::client::WindowArg::{Off, Tokens};
+
+    fn prof(name: &str, compact: &str) -> Profile {
+        Profile { name: name.into(), compact: Some(compact.into()), ..Default::default() }
+    }
+
+    #[test] // the compaction window: the flag (a loadout pane arrives as the flag), else the profile, else `[user]`
+    fn compact_resolves_flag_over_profile_over_user() {
+        let p = prof("a", "200k");
+        let r = |f, c, p: Option<&Profile>, u| resolve_compact(f, c, p, u);
+        assert_eq!(r(None, false, None, None), (None, vec![]), "no layer: no window");
+        assert_eq!(r(None, false, None, Some("1m")).0, Some(Tokens(1_000_000)), "user value applies");
+        assert_eq!(r(None, false, Some(&p), Some("1m")).0, Some(Tokens(200_000)), "profile over user");
+        assert_eq!(r(None, false, Some(&Profile::default()), Some("off")).0, Some(Off), "profile without the key");
+        assert_eq!(r(Some(Tokens(300_000)), false, Some(&p), Some("1m")).0, Some(Tokens(300_000)), "flag or pane over profile");
+        assert_eq!(r(Some(Off), false, Some(&p), None).0, Some(Off), "flag off over profile");
+    }
+
+    #[test] // runtime `zygo compact on` (stored Cleared) is the top layer: no config layer applies, `off` is another thing
+    fn compact_cleared_ignores_the_config_layers() {
+        let p = prof("a", "200k");
+        assert_eq!(resolve_compact(None, true, Some(&p), Some("1m")), (None, vec![]));
+        assert_eq!(resolve_compact(Some(Off), true, Some(&p), Some("1m")).0, Some(Off), "a flag still wins");
+    }
+
+    #[test] // a layer that `--compact` refuses is skipped for the next lower layer, with one line each
+    fn compact_skips_an_invalid_layer_with_a_warning() {
+        let (w, lines) = resolve_compact(None, false, Some(&prof("a", "on")), Some("1m"));
+        assert_eq!(w, Some(Tokens(1_000_000)));
+        assert_eq!(lines, ["zygo: [profile.a] compact ignored: bad value `on`: use <tokens>, <n>k or <n>m from 100k to 10m, or off"]);
+        let (w, lines) = resolve_compact(None, false, Some(&prof("a", "5k")), Some("on"));
+        assert_eq!((w, lines.len()), (None, 2));
+        let (w, lines) = resolve_compact(None, false, Some(&prof("a", "300k")), Some("on"));
+        assert_eq!((w, lines.len()), (Some(Tokens(300_000)), 0), "a lower invalid layer is not read");
+    }
 
     #[test] // UP-4, D52 (d) to (f): the gate of the exit line
     fn exit_update_line_only_on_a_tty_after_a_spawn() {

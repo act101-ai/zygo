@@ -390,15 +390,16 @@ fn marketplace_keeps_team_required() {
 
 #[test]
 fn builtin_marketplace_source_fixed() {
-    let b: toml::Table =
-        toml::from_str("[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n")
-            .unwrap();
-    let user = "[[marketplace]]\nname = \"act101\"\nsource = \"github:other/x\"\nref = \"v9\"\n";
+    let b: toml::Table = toml::from_str(
+        "[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n",
+    )
+    .unwrap();
+    let user = "[[marketplace]]\nname = \"zygo\"\nsource = \"github:other/x\"\nref = \"v9\"\n";
     let m = load_with_builtin(&ctx(Some(user), None, None), b.clone()).unwrap();
     let a = &m.config.marketplaces[0];
-    assert_eq!((a.source.as_str(), a.git_ref.as_str()), ("github:act101-ai/act101", "v1"));
+    assert_eq!((a.source.as_str(), a.git_ref.as_str()), ("github:act101-ai/zygo-marketplace", "v1"));
     assert_eq!(m.warnings, ["config: user marketplace[0]: a user entry cannot change the built-in source; ignored"]);
-    let user = "[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"v2\"\ncommit = \"c\"\n";
+    let user = "[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\nref = \"v2\"\ncommit = \"c\"\n";
     let m = load_with_builtin(&ctx(Some(user), None, None), b).unwrap();
     let a = &m.config.marketplaces[0];
     assert_eq!(a.git_ref, "v2");
@@ -410,28 +411,28 @@ fn builtin_marketplace_source_fixed() {
 #[test]
 fn user_ref_without_commit_clears_the_builtin_commit() {
     let b: toml::Table = toml::from_str(&format!(
-        "[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"v2.9.2\"\ncommit = \"{}\"\ndefault_on = [\"act-lite\"]\n",
+        "[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\nref = \"v2.9.2\"\ncommit = \"{}\"\ndefault_on = [\"act-lite\"]\n",
         "a".repeat(40)
     ))
     .unwrap();
     // (a) a user ref alone: the built-in commit does not stay.
-    let user = "[[marketplace]]\nname = \"act101\"\nref = \"v3.0.0\"\n";
+    let user = "[[marketplace]]\nname = \"zygo\"\nref = \"v3.0.0\"\n";
     let m = load_with_builtin(&ctx(Some(user), None, None), b.clone()).unwrap();
     let a = &m.config.marketplaces[0];
     assert_eq!(a.git_ref, "v3.0.0");
     assert_eq!(a.commit, None);
-    assert_eq!(a.source, "github:act101-ai/act101");
+    assert_eq!(a.source, "github:act101-ai/zygo-marketplace");
     assert_eq!(a.default_on, ["act-lite"]);
-    assert_eq!(m.source_of("marketplace.act101"), Layer::Builtin);
+    assert_eq!(m.source_of("marketplace.zygo"), Layer::Builtin);
     assert!(m.warnings.is_empty());
     // (b) a user ref and commit: both kept.
-    let user = format!("[[marketplace]]\nname = \"act101\"\nref = \"v3.0.0\"\ncommit = \"{}\"\n", "b".repeat(40));
+    let user = format!("[[marketplace]]\nname = \"zygo\"\nref = \"v3.0.0\"\ncommit = \"{}\"\n", "b".repeat(40));
     let m = load_with_builtin(&ctx(Some(&user), None, None), b.clone()).unwrap();
     let a = &m.config.marketplaces[0];
     assert_eq!(a.git_ref, "v3.0.0");
     assert_eq!(a.commit.as_deref(), Some(&*"b".repeat(40)));
     // (c) a user commit alone keeps the built-in ref.
-    let user = format!("[[marketplace]]\nname = \"act101\"\ncommit = \"{}\"\n", "c".repeat(40));
+    let user = format!("[[marketplace]]\nname = \"zygo\"\ncommit = \"{}\"\n", "c".repeat(40));
     let m = load_with_builtin(&ctx(Some(&user), None, None), b.clone()).unwrap();
     let a = &m.config.marketplaces[0];
     assert_eq!(a.git_ref, "v2.9.2");
@@ -854,7 +855,7 @@ fn show_escapes_keys_and_values() {
 
 fn round2_builtin() -> toml::Table {
     toml::from_str(
-        "[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"v1\"\n[[redaction.pattern]]\nid = \"aws\"\npattern = \"AKIA[0-9A-Z]{16}\"\ndescription = \"d\"\n",
+        "[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\nref = \"v1\"\n[[redaction.pattern]]\nid = \"aws\"\npattern = \"AKIA[0-9A-Z]{16}\"\ndescription = \"d\"\n",
     )
     .unwrap()
 }
@@ -865,7 +866,7 @@ fn empty_keyed_array_adds_nothing() {
     let user = "marketplace = []\n[redaction]\npattern = []\n";
     let m = load_with_builtin(&team_ctx(team, user), round2_builtin()).unwrap();
     let names: Vec<_> = m.config.marketplaces.iter().map(|x| x.name.as_str()).collect();
-    assert_eq!(names, ["act101", "team"]);
+    assert_eq!(names, ["zygo", "team"]);
     assert_eq!(m.config.marketplaces[1].required, ["p"]);
     let ids: Vec<_> = m.config.redaction.pattern.iter().map(|x| x.id.as_str()).collect();
     assert_eq!(ids, ["aws", "t1"]);
@@ -1156,18 +1157,19 @@ fn type_error_in_team_profile_flag_and_repo_file() {
     }
 }
 
-/// D67: the warning for a user act101 ref below the built-in pin.
+/// D67: the warning for a user zygo ref below the built-in pin.
 fn below_pin(user: &str, pin: &str) -> String {
-    format!("config: user marketplace[0]: act101 ref {user} is below the built-in pin {pin}; the built-in pin applies; delete this entry")
+    format!("config: user marketplace[0]: zygo ref {user} is below the built-in pin {pin}; the built-in pin applies; delete this entry")
 }
 
 #[test]
 fn d67_old_user_ref_for_builtin_marketplace_is_ignored() {
     let b: toml::Table = toml::from_str(
-        "[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"v2.9.11\"\ncommit = \"new\"\ndefault_on = [\"act-lite\"]\n",
+        "[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\nref = \"v2.9.11\"\ncommit = \"new\"\ndefault_on = [\"act-lite\"]\n",
     )
     .unwrap();
-    let entry = |r: &str| format!("[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"{r}\"\ncommit = \"old\"\n");
+    let entry =
+        |r: &str| format!("[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\nref = \"{r}\"\ncommit = \"old\"\n");
     // Below the pin (with and without the leading `v`): the built-in ref and commit apply, one warning.
     for old in ["v2.9.7", "2.9.10", "v1.0.0"] {
         let m = load_with_builtin(&ctx(Some(&entry(old)), None, None), b.clone()).unwrap();
@@ -1176,7 +1178,7 @@ fn d67_old_user_ref_for_builtin_marketplace_is_ignored() {
         assert_eq!(m.warnings, [below_pin(old, "v2.9.11")], "{old}");
     }
     // A ref alone (no commit) below the pin: the built-in commit stays.
-    let m = load_with_builtin(&ctx(Some("[[marketplace]]\nname = \"act101\"\nref = \"v2.9.7\"\n"), None, None), b.clone()).unwrap();
+    let m = load_with_builtin(&ctx(Some("[[marketplace]]\nname = \"zygo\"\nref = \"v2.9.7\"\n"), None, None), b.clone()).unwrap();
     let a = &m.config.marketplaces[0];
     assert_eq!((a.git_ref.as_str(), a.commit.as_deref()), ("v2.9.11", Some("new")));
     assert_eq!(m.warnings, [below_pin("v2.9.7", "v2.9.11")]);
@@ -1191,14 +1193,14 @@ fn d67_old_user_ref_for_builtin_marketplace_is_ignored() {
 
 #[test]
 fn d67_old_user_ref_selects_the_real_builtin_pin() {
-    let pin = zygo_config::builtin::defaults().marketplaces.into_iter().find(|m| m.name == "act101").unwrap();
-    let user = "[[marketplace]]\nname = \"act101\"\nsource = \"github:act101-ai/act101\"\nref = \"v2.9.7\"\ncommit = \"4e29bb9a0000000000000000000000000000000\"\n";
+    let pin = zygo_config::builtin::defaults().marketplaces.into_iter().find(|m| m.name == "zygo").unwrap();
+    let user = "[[marketplace]]\nname = \"zygo\"\nsource = \"github:act101-ai/zygo-marketplace\"\nref = \"v0.1.0\"\ncommit = \"4e29bb9a0000000000000000000000000000000\"\n";
     let m = load(&ctx(Some(user), None, None)).unwrap();
-    let a = m.config.marketplaces.iter().find(|m| m.name == "act101").unwrap();
+    let a = m.config.marketplaces.iter().find(|m| m.name == "zygo").unwrap();
     assert_eq!((&a.git_ref, &a.commit), (&pin.git_ref, &pin.commit));
     assert_eq!(a.default_on, pin.default_on);
-    assert_eq!(m.warnings, [below_pin("v2.9.7", &pin.git_ref)]);
-    assert_eq!(m.builtin_ref("act101"), Some(pin.git_ref.as_str()));
+    assert_eq!(m.warnings, [below_pin("v0.1.0", &pin.git_ref)]);
+    assert_eq!(m.builtin_ref("zygo"), Some(pin.git_ref.as_str()));
 }
 
 #[test]

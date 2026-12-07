@@ -111,6 +111,19 @@ pub fn config_loader(paths: &Paths, repo: Option<PathBuf>) -> CoreConfig {
 /// out, as the hooks do). `clear` with no pass when the secret redaction is off; `could-not-run` when the config or
 /// the patterns do not load or the pass does not end inside its deadline.
 pub fn text_secret_loader(paths: &Paths, dir: &SessionDir, repo: Option<PathBuf>) -> crate::TextSecret {
+    text_secret_with(paths, dir, repo, Arc::new(zygo_redact::act_lite_store::Lookup::system))
+}
+
+/// [`text_secret_loader`] with the act-lite store lookup given by `lookup` (a test passes its own, so no process
+/// variable is set). With `repo` set and the pattern pass clear, the act-lite store of the repository is checked too
+/// (`zygo_redact::secret_pass::check_with`): a value of the store is a finding; a store file that exists and cannot be
+/// read is `could-not-run`; no store file leaves the pattern result.
+fn text_secret_with(
+    paths: &Paths,
+    dir: &SessionDir,
+    repo: Option<PathBuf>,
+    lookup: Arc<dyn Fn() -> zygo_redact::act_lite_store::Lookup + Send + Sync>,
+) -> crate::TextSecret {
     use zygo_redact::cache::{CachePool, SessionCache, SESSION_CAP_BYTES};
     use zygo_redact::secret::{redact, DeadlinePolicy, RedactError};
     let (paths, root) = (paths.clone(), dir.root.clone());
@@ -128,11 +141,19 @@ pub fn text_secret_loader(paths: &Paths, dir: &SessionDir, repo: Option<PathBuf>
         let Ok(compiled) = zygo_redact::compile(&merged.config.redaction) else { return could_not("redaction_patterns") };
         let mut body = serde_json::Value::Array(vec![serde_json::Value::String(text.to_string())]);
         let mut cache = SessionCache::new(CachePool::new(SESSION_CAP_BYTES, SESSION_CAP_BYTES));
-        match redact(&mut body, &compiled, &mut cache, &DeadlinePolicy::default()) {
+        let by_pattern = match redact(&mut body, &compiled, &mut cache, &DeadlinePolicy::default()) {
             Ok(f) if f.counts.values().any(|n| *n > 0) => SecretOutcome::Finding(f.counts.keys().cloned().collect()),
             Ok(_) => SecretOutcome::Clear,
             Err(RedactError::Blocked { .. }) => SecretOutcome::Finding(Vec::new()),
             Err(RedactError::Timeout) => could_not("deadline"),
+        };
+        let (SecretOutcome::Clear, Some(root)) = (&by_pattern, repo.as_deref()) else { return by_pattern };
+        // `check_with` flattens every string of the value, so the one-string array is scanned as the pattern pass does.
+        let msg = serde_json::Value::Array(vec![serde_json::Value::String(text.to_string())]);
+        match zygo_redact::secret_pass::check_with(&msg, &merged.config.redaction, root, &DeadlinePolicy::default(), &lookup()) {
+            zygo_redact::secret_pass::Outcome::Clear => SecretOutcome::Clear,
+            zygo_redact::secret_pass::Outcome::Finding(ids) => SecretOutcome::Finding(ids),
+            zygo_redact::secret_pass::Outcome::CouldNotRun(c) => SecretOutcome::CouldNotRun(c.to_string()),
         }
     })
 }
@@ -485,6 +506,51 @@ mod tests {
         assert_eq!(pass(&key), SecretOutcome::Clear);
         std::fs::write(&paths.config_file, "[features\n").unwrap();
         assert!(matches!(pass("x"), SecretOutcome::CouldNotRun(_)));
+    }
+
+    /// SL§6.7 (D2): with a repository the act-lite store is part of the pass. A value only the store holds is a
+    /// finding; a store file that cannot be read cannot run; no store file and a clean text is clear; no repository
+    /// keeps the pattern-only result.
+    #[test]
+    fn text_secret_loader_checks_the_act_lite_store_of_the_repository() {
+        use crate::SecretOutcome;
+        use zygo_redact::act_lite_store::{store_path, Lookup};
+        let t = tempfile::tempdir().unwrap();
+        let paths = paths(t.path());
+        let dir = zygo_core::session_dir::SessionDir::new(t.path().join("s"));
+        dir.create().unwrap();
+        let repo = t.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let act = t.path().join("act");
+        let lookup = {
+            let act = act.clone();
+            std::sync::Arc::new(move || {
+                let act = act.clone();
+                Lookup {
+                    env: Box::new(move |k| (k == "ACT_CONFIG_DIR").then(|| act.clone().into_os_string())),
+                    home: None,
+                    known_config: None,
+                    windows: false,
+                }
+            })
+        };
+        let secret = "zq9-only-the-store-knows-this-value";
+        let text = format!("note {secret} end");
+        let with_repo = super::text_secret_with(&paths, &dir, Some(repo.clone()), lookup.clone());
+        let no_repo = super::text_secret_with(&paths, &dir, None, lookup.clone());
+        // no store file: patterns only
+        assert_eq!(with_repo(&text), SecretOutcome::Clear);
+        let file = store_path(&repo, &lookup());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!("API_TOKEN={secret}\n")).unwrap();
+        assert!(matches!(with_repo(&text), SecretOutcome::Finding(_)));
+        assert_eq!(with_repo("a clean status"), SecretOutcome::Clear);
+        assert_eq!(no_repo(&text), SecretOutcome::Clear);
+        // a store file that cannot be read
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(with_repo("a clean status"), SecretOutcome::CouldNotRun("act_lite_store".to_string()));
+        assert_eq!(no_repo("a clean status"), SecretOutcome::Clear);
     }
 
     /// R§10 `up` row (moved with `default_loadout_set` of `crates/zygo/src/cmd/up.rs`, PH-23): `[workspace]

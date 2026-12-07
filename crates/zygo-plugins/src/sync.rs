@@ -670,7 +670,7 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
     let modes = modes.unwrap_or_default();
     for p in r.plugins.iter().filter(|p| selected.iter().any(|i| i.plugin == p.name)) {
         let scope = format!("{}:{}", m.name, p.name);
-        let why = if p.name == "zygo" {
+        let why = if crate::embedded::is_reserved(&m.name, &p.name) {
             Some("plugin name zygo is reserved".to_string())
         } else if let Some(v) = p.violations.first() {
             Some(check_failed(v))

@@ -454,7 +454,7 @@ class Release(unittest.TestCase):
         self.text = workflow("release.yml")
 
     def test_ci_job_calls_ci_yml(self):
-        self.assertEqual(job_names(self.text), ["ci", "plugins", "build", "publish"])
+        self.assertEqual(job_names(self.text), ["ci", "marketplace", "build", "publish"])
         self.assertEqual(job(self.text, "ci"), "  ci:\n    uses: ./.github/workflows/ci.yml\n"
                                                "    permissions:\n      contents: write\n")
 
@@ -464,96 +464,77 @@ class Release(unittest.TestCase):
         self.assertIn("      contents: write\n", job(self.text, "ci"))
         self.assertIn("\npermissions:\n  contents: read\n", self.text)
 
-    def test_build_needs_ci_and_runs_whatever_the_plugins_result(self):
-        # results.md, result.p3 = yes: skipped jobs in the called workflow give the result `success`. PH§13: a failed
-        # publish of the plugins blocks the pin, not the build, so `build` waits for `plugins` and reads only `ci`.
-        self.assertTrue(job(self.text, "build").startswith(
-            "  build:\n    needs: [ci, plugins]\n"
-            "    if: ${{ !cancelled() && needs.ci.result == 'success' }}\n    strategy:\n"))
+    def test_job_order_ci_marketplace_build_publish(self):
+        # MK§6.4: `ci`, then `marketplace` (publish, tag, pin), then `build` with the pin, then `publish`.
+        self.assertTrue(job(self.text, "marketplace").startswith(
+            "  marketplace:\n    needs: ci\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n"))
+        # No `if`: `build` runs only when `marketplace` succeeded (a failed publish stops the release, D17).
+        self.assertTrue(job(self.text, "build").startswith("  build:\n    needs: marketplace\n    strategy:\n"))
+        self.assertIn("    needs: build\n", job(self.text, "publish"))
         self.assertIn("    if: ${{ !cancelled() && needs.build.result == 'success' }}\n", job(self.text, "publish"))
+        self.assertNotIn("plugins", job_names(self.text))
 
-    def test_plugins_job_builds_the_wasm_files_and_opens_the_act101_change_before_the_build(self):
-        # PH§6.10 steps 1 and 2 (D23); the pin (step 3) is not part of the workflow.
-        plugins = job(self.text, "plugins")
-        self.assertTrue(plugins.startswith("  plugins:\n    needs: ci\n    runs-on: ubuntu-latest\n"
-                                           "    permissions:\n      contents: read\n"), plugins)
-        self.assertLess(job_names(self.text).index("plugins"), job_names(self.text).index("build"))
-        self.assertEqual(script(step(plugins, "Build plugins")), "sh scripts/build-plugins.sh\n")
-        self.assertIn("          name: plugins-wasm\n          path: target/plugins\n", plugins)
-        # The publish job downloads `zygo-*` and counts 6 assets: the plugin artifact is not one of them.
-        self.assertIn("          pattern: zygo-*\n", job(self.text, "publish"))
-        opener = step(plugins, "Open the act101 change")
-        self.assertIn("          GH_TOKEN: ${{ secrets.ACT101_TOKEN }}\n", opener)
-        self.assertNotIn("sh scripts/pin-builtin-marketplace.sh", script(opener))
-        self.assertNotIn("${{", script(opener))
-        self.assertLess(plugins.index("- name: Build plugins"), plugins.index("- name: Open the act101 change"))
+    def test_marketplace_job_builds_publishes_and_uploads_the_pin(self):
+        market = job(self.text, "marketplace")
+        self.assertLess(market.index("- name: Tag matches the crate version"), market.index("- name: Build the marketplace tree"))
+        self.assertLess(market.index("- name: Build the marketplace tree"), market.index("- name: Publish and tag the marketplace"))
+        self.assertEqual(script(step(market, "Build the marketplace tree")), "sh scripts/build-marketplace.sh\n")
+        self.assertEqual(script(step(market, "Fetch crates")), "cargo fetch --locked\n")
+        publish = step(market, "Publish and tag the marketplace")
+        self.assertIn('sh scripts/publish-marketplace.sh "$GITHUB_REF_NAME"\n', script(publish))
+        self.assertIn("          ZYGO_MARKETPLACE_DEPLOY_KEY: ${{ secrets.ZYGO_MARKETPLACE_DEPLOY_KEY }}\n", publish)
+        self.assertIn("          name: marketplace-pin\n          path: marketplace-pin.toml\n", market)
+        self.assertIn("          if-no-files-found: error\n", market)
+        self.assertIn("          persist-credentials: false\n", market)
 
-    def run_opener(self, market):
-        """The script of the step "Open the act101 change" in a scratch folder: `target/plugins` holds the built plugin
-        `zygo-x`; the clone copies the local repository `market`; `gh` and `git push` write their arguments to a log."""
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", tmp]))
-        work, bin_dir, log = os.path.join(tmp, "work"), os.path.join(tmp, "bin"), os.path.join(tmp, "log")
-        built = os.path.join(work, "target", "plugins", "zygo-x")
-        for d in (os.path.join(built, ".claude-plugin"), os.path.join(built, "zygo"), bin_dir):
-            os.makedirs(d)
-        files = {".claude-plugin/plugin.json": '{"name": "zygo-x", "version": "1.2.3", "description": "X."}\n',
-                 "zygo/plugin.toml": 'name = "zygo-x"\n', "zygo/plugin.wasm": "wasm"}
-        for rel, text in files.items():
-            with open(os.path.join(built, rel), "w", encoding="utf-8") as f:
-                f.write(text)
-        real = subprocess.run(["bash", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
-        stubs = {
-            "gh": 'echo "gh $*" >> "$STUB_LOG"\n',
-            "git": ('case " $* " in\n'
-                    '  *" clone "*) for a; do d=$a; done; cp -R "$STUB_MARKET" "$d" ;;\n'
-                    '  *" push "*) echo "git $*" >> "$STUB_LOG" ;;\n'
-                    '  *) exec "%s" "$@" ;;\nesac\n' % real),
-        }
-        for name, body in stubs.items():
-            path = os.path.join(bin_dir, name)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write("#!/bin/sh\n" + body)
-            os.chmod(path, 0o755)
-        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"], STUB_LOG=log, STUB_MARKET=market,
-                   GH_TOKEN="t", ACT101_REPO="act101-ai/act101", GITHUB_REF_NAME="v9.9.9",
-                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-        run = script(step(job(self.text, "plugins"), "Open the act101 change"))
-        code = subprocess.run(["bash", "-c", run], cwd=work, env=env).returncode
-        with open(log, encoding="utf-8") as f:
-            return code, f.read().splitlines(), os.path.join(work, "act101")
+    def test_one_secret_and_no_act101_token(self):
+        # MK§6.4: the release holds the deploy key and no other secret; `ACT101_TOKEN` is not read.
+        self.assertNotIn("ACT101_TOKEN", self.text)
+        self.assertNotIn("act101-ai/act101", self.text)
+        self.assertEqual(re.findall(r"secrets\.([A-Z0-9_]+)", self.text), ["ZYGO_MARKETPLACE_DEPLOY_KEY"])
+        self.assertNotIn("plugins-wasm", self.text)
 
-    def market(self, plugins):
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", tmp]))
-        os.makedirs(os.path.join(tmp, ".claude-plugin"))
-        with open(os.path.join(tmp, ".claude-plugin", "marketplace.json"), "w", encoding="utf-8") as f:
-            json.dump({"name": "act101-marketplace", "plugins": plugins}, f)
-        git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
-        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-        for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "first"]):
-            subprocess.run(git + args, check=True, env=env)
-        return tmp
+    def test_tag_version_check_runs_in_the_marketplace_job_with_the_crate_version(self):
+        run = script(step(job(self.text, "marketplace"), "Tag matches the crate version"))
+        root = os.path.join(WORKFLOWS, "..", "..")
+        version = subprocess.run(["bash", "-c", run], cwd=root, env=dict(os.environ, GITHUB_REF_NAME="v0.0.0-x"),
+                                 capture_output=True, text=True)
+        self.assertEqual(version.returncode, 1, run)
+        self.assertIn("does not match Cargo.toml version", version.stdout)
+        with open(os.path.join(root, "Cargo.toml"), encoding="utf-8") as f:
+            current = re.search(r'^version *= *"([^"]+)"', f.read().split("[workspace.package]", 1)[1], re.M).group(1)
+        ok = subprocess.run(["bash", "-c", run], cwd=root, env=dict(os.environ, GITHUB_REF_NAME="v" + current))
+        self.assertEqual(ok.returncode, 0, run)
+        self.assertNotIn("Tag matches the crate version", job(self.text, "build"))
 
-    def test_opener_adds_each_plugin_folder_and_entry_and_opens_one_pull_request(self):
-        lite = {"name": "act-lite", "source": "./plugin-act-lite", "version": "1.0.0"}
-        code, log, repo = self.run_opener(self.market([lite]))
-        self.assertEqual(code, 0)
-        with open(os.path.join(repo, ".claude-plugin", "marketplace.json"), encoding="utf-8") as f:
-            plugins = json.load(f)["plugins"]
-        self.assertEqual(plugins, [lite, {"name": "zygo-x", "source": "./plugin-zygo-x", "description": "X.", "version": "1.2.3"}])
-        with open(os.path.join(repo, "plugin-zygo-x", "zygo", "plugin.wasm"), encoding="utf-8") as f:
-            self.assertEqual(f.read(), "wasm")
-        self.assertEqual(log[0], "gh auth setup-git")
-        self.assertIn("git -C act101 push --force origin zygo-plugins-v9.9.9", log)
-        self.assertTrue(log[-1].startswith("gh pr create --repo act101-ai/act101 --head zygo-plugins-v9.9.9 "), log)
+    def test_build_takes_the_pin(self):
+        build = job(self.text, "build")
+        download = build[build.index("      - uses: actions/download-artifact@"):]
+        self.assertTrue(download.startswith(
+            "      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0\n"
+            "        with:\n          name: marketplace-pin\n          path: marketplace-pin\n"), download)
+        cargo = step(build, "Build")
+        self.assertIn("          ZYGO_MARKETPLACE_PIN: ${{ github.workspace }}/marketplace-pin/marketplace-pin.toml\n", cargo)
+        self.assertIn("          ZYGO_REQUIRE_PIN: '1'\n", cargo)
+        self.assertLess(build.index("name: marketplace-pin"), build.index("- name: Build\n"))
 
-    def test_opener_replaces_the_entry_of_a_plugin_that_is_there(self):
-        old = {"name": "zygo-x", "source": "./plugin-zygo-x", "description": "Old.", "version": "1.0.0", "category": "c"}
-        code, _, repo = self.run_opener(self.market([old]))
-        self.assertEqual(code, 0)
-        with open(os.path.join(repo, ".claude-plugin", "marketplace.json"), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["plugins"], [dict(old, description="X.", version="1.2.3")])
+    def test_publish_counts_seven_files_and_attaches_the_pin(self):
+        publish = job(self.text, "publish")
+        self.assertIn("          name: marketplace-pin\n", publish)
+        run = script(step(publish, "Checksums and release"))
+        self.assertIn("set -- zygo-* marketplace-pin.toml\n", run)
+        self.assertIn('[ "$count" -ne 7 ]', run)
+        self.assertIn('gh release create "$GITHUB_REF_NAME" zygo-* marketplace-pin.toml SHA256SUMS VERSION ', run)
+
+    def test_publish_refuses_a_wrong_count_of_files(self):
+        run = script(step(job(self.text, "publish"), "Checksums and release"))
+        with tempfile.TemporaryDirectory() as work:
+            for name in ("zygo-a", "zygo-b", "zygo-c", "zygo-d", "zygo-e", "zygo-f"):
+                open(os.path.join(work, name), "w").close()
+            # six binaries and no pin file: refused with the count
+            bad = subprocess.run(["bash", "-c", run], cwd=work, capture_output=True, text=True)
+            self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+            self.assertIn("expected 7 assets", bad.stdout)
 
     def test_release_repository_check_finds_the_constant(self):
         # The step reads the source file that holds RELEASE_REPO; a move of the constant must move the step (v0.5.1).

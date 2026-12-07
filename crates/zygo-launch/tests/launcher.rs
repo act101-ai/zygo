@@ -204,6 +204,8 @@ struct Seen {
     plugin_ids: Vec<String>,
     delivered: Option<bool>,
     compact: Option<WindowArg>,
+    /// The session's compaction window when `build` runs (the session API `status`).
+    session_compact: Option<WindowArg>,
     #[cfg_attr(not(unix), allow(dead_code))]
     agent_version: String,
     repo: Option<String>,
@@ -268,6 +270,7 @@ impl AgentAdapter for Stub {
             plugin_ids,
             delivered,
             compact: ctx.compact,
+            session_compact: SessionClient::from_session_dir(&ctx.session_dir.root).and_then(|c| c.status()).ok().and_then(|s| s.compact),
             agent_version: ctx.agent_version.clone(),
             repo: ctx.repo.clone(),
             work: ctx.work.as_ref().map(|w| format!("{}:{}", w.source, w.id)),
@@ -973,9 +976,9 @@ fn act_lite_version_other_than_the_compiled_list_is_logged() {
     assert_eq!(code, 0, "{err}");
     assert!(view(&fx).navigation);
     let l = log(&fx);
-    assert_eq!(l.lines().filter(|x| x.starts_with("act-lite:")).collect::<Vec<_>>(), ["act-lite: installed 9.9.9, language list for 1.2.9"]);
+    assert_eq!(l.lines().filter(|x| x.starts_with("act-lite:")).collect::<Vec<_>>(), ["act-lite: installed 9.9.9, language list for 1.3.9"]);
 
-    script(&fx, "act-lite", "echo 'act-lite 1.2.9'");
+    script(&fx, "act-lite", "echo 'act-lite 1.3.9'");
     let (code, err) = run(&stub(), opts(&fx, "dump", &[]));
     assert_eq!(code, 0, "{err}");
     assert!(!log(&fx).lines().any(|x| x.starts_with("act-lite:")));
@@ -1050,7 +1053,7 @@ fn act_lite_probe_does_not_wait_for_a_background_child() {
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
     assert!(view(&fx).navigation);
     let l = log(&fx);
-    assert_eq!(l.lines().filter(|x| x.starts_with("act-lite:")).collect::<Vec<_>>(), ["act-lite: installed 9.9.9, language list for 1.2.9"]);
+    assert_eq!(l.lines().filter(|x| x.starts_with("act-lite:")).collect::<Vec<_>>(), ["act-lite: installed 9.9.9, language list for 1.3.9"]);
     let pid: i32 = std::fs::read_to_string(&gc).unwrap().trim().parse().unwrap();
     let end = Instant::now() + Duration::from_secs(1);
     let gone = loop {
@@ -1094,7 +1097,7 @@ fn act_lite_probe_that_leaves_its_group_is_still_stopped() {
     let (code, err) = run(&stub(), opts(&fx, "dump", &[]));
     assert_eq!(code, 0, "{err}");
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
-    assert!(log(&fx).lines().any(|x| x == "act-lite: installed 9.9.9, language list for 1.2.9"), "{}", log(&fx));
+    assert!(log(&fx).lines().any(|x| x == "act-lite: installed 9.9.9, language list for 1.3.9"), "{}", log(&fx));
 }
 
 // ---- signals (N57) ----
@@ -2024,4 +2027,43 @@ fn claude_account_has_no_effect_for_opencode() {
     assert_eq!(code, 2, "{err}");
     assert!(!err.contains("zygo auth claude add"), "{err}");
     assert_eq!(st.last().config_dir, None, "{err}");
+}
+
+// ---- scoped compaction window: `[user] compact`, `[profile.<name>] compact`, the flag ----
+
+/// The launch of profile `w` (or none) with `compact` as the flag; the preflight refusal stops it after the build.
+fn compact_launch(fx: &Fx, st: &Stub, profile: bool, flag: Option<WindowArg>) -> (i32, String) {
+    let mut o = opts(fx, "dump", &[]);
+    o.top = Some(None);
+    o.profile = profile.then(|| "w".to_string());
+    o.compact = flag;
+    run(st, o)
+}
+
+#[test] // the resolved window reaches both the session and `LaunchCtx.compact`, never `opts.compact` alone
+fn scoped_compact_reaches_the_session_and_the_adapter() {
+    let fx = fx();
+    fx.config("[user]\ncompact = \"1m\"\n[profile.w]\ncompact = \"200k\"\n");
+    let seen = |profile, flag| {
+        let st = refused(&fx);
+        let (code, err) = compact_launch(&fx, &st, profile, flag);
+        assert_eq!(code, 2, "{err}");
+        let s = st.last();
+        (s.compact, s.session_compact)
+    };
+    let t = |n| (Some(WindowArg::Tokens(n)), Some(WindowArg::Tokens(n)));
+    assert_eq!(seen(false, None), t(1_000_000), "user value applies");
+    assert_eq!(seen(true, None), t(200_000), "profile over user");
+    assert_eq!(seen(true, Some(WindowArg::Tokens(300_000))), t(300_000), "flag or pane over profile");
+}
+
+#[test] // a profile value that does not parse does not hide a valid `[user]` value; one warning line
+fn invalid_profile_compact_falls_to_the_user_value_with_a_warning() {
+    let fx = fx();
+    fx.config("[user]\ncompact = \"1m\"\n[profile.w]\ncompact = \"on\"\n");
+    let st = refused(&fx);
+    let (code, err) = compact_launch(&fx, &st, true, None);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!((st.last().compact, st.last().session_compact), (Some(WindowArg::Tokens(1_000_000)), Some(WindowArg::Tokens(1_000_000))));
+    assert!(err.contains("zygo: [profile.w] compact ignored: bad value `on`"), "{err}");
 }

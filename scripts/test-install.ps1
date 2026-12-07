@@ -121,7 +121,8 @@ try {
     if ($r.Code -ne 0) { Fail "exit $($r.Code): $($r.Out)" }
     if (-not (Same (Join-Path $d 'zygo.exe') $FixtureExe)) { Fail 'wrong bytes' }
     if ($r.Out -notmatch 'installed zygo') { Fail $r.Out }
-    if ((Get-Log) -ne 'act-lite-installer|zygo plugins enable act101:act-lite --yes|zygo plugins disable act101:act101') { Fail "log: $(Get-Log)" }
+    if ($r.Out -notmatch 'installed act-lite: zygo uses plugin zygo:act-lite') { Fail $r.Out }
+    if ((Get-Log) -ne 'act-lite-installer') { Fail "log: $(Get-Log)" }
 
     $Case = 'idempotent'
     $before = Get-Item (Join-Path $d 'zygo.exe')
@@ -185,35 +186,32 @@ try {
     $d = Join-Path $T 'bin8'
     Set-Acts @('act-lite')
     $r = Invoke-Install $base $d
-    if ($r.Code -ne 0 -or $r.Out -notmatch 'using plugin act101:act-lite') { Fail $r.Out }
-    if ((Get-Log) -ne 'zygo plugins enable act101:act-lite --yes|zygo plugins disable act101:act101') { Fail "log: $(Get-Log)" }
+    if ($r.Code -ne 0 -or $r.Out -notmatch 'found act-lite: zygo uses plugin zygo:act-lite') { Fail $r.Out }
+    if ((Get-Log) -ne '') { Fail "log: $(Get-Log)" }
 
-    $Case = 'act_found_selects_the_act101_plugin'
-    Set-Acts @('act', 'act-lite')
-    $r = Invoke-Install $base $d
-    if ($r.Code -ne 0 -or $r.Out -notmatch 'found act: using plugin act101:act101') { Fail $r.Out }
-    if ((Get-Log) -ne 'zygo plugins enable act101:act101 --yes|zygo plugins disable act101:act-lite') { Fail "log: $(Get-Log)" }
+    # MK§6.6: with act found, no act-lite program is installed and no zygo plugins command runs.
+    $Case = 'act_found_installs_no_act_lite_and_writes_no_plugin_setting'
+    foreach ($set in @(@('act'), @('act', 'act-lite'))) {
+        Set-Acts $set
+        $r = Invoke-Install $base $d
+        if ($r.Code -ne 0 -or $r.Out -notmatch 'found act: zygo leaves act-lite out when the act101 plugin is installed') { Fail $r.Out }
+        if ((Get-Log) -ne '') { Fail "log: $(Get-Log)" }
+    }
 
     $Case = 'nektos_act_is_not_act101'
     Set-Acts @('nektos')
     $r = Invoke-Install $base $d
-    if ($r.Code -ne 0 -or (Get-Log) -notmatch '^act-lite-installer\|') { Fail "$($r.Out) log: $(Get-Log)" }
+    if ($r.Code -ne 0 -or $r.Out -notmatch 'installed act-lite: zygo uses plugin zygo:act-lite' -or (Get-Log) -ne 'act-lite-installer') { Fail "$($r.Out) log: $(Get-Log)" }
 
     $Case = 'dry_run_reports_the_navigation_choice'
     $d = Join-Path $T 'bin9'
     Set-Acts @('act')
     $r = Invoke-Install $base $d @('-DryRun')
-    if ($r.Code -ne 0 -or $r.Out -notmatch 'found act: would enable act101:act101 and disable act101:act-lite') { Fail $r.Out }
+    if ($r.Code -ne 0 -or $r.Out -notmatch 'found act: zygo leaves act-lite out when the act101 plugin is installed') { Fail $r.Out }
     Set-Acts
     $r = Invoke-Install $base $d @('-DryRun')
     if ($r.Code -ne 0 -or $r.Out -notmatch 'would install act-lite with file:///') { Fail $r.Out }
     if ((Get-Log) -ne '' -or (Test-Path $d)) { Fail "dry run ran: $(Get-Log)" }
-
-    $Case = 'plugin_failure_fails'
-    $d = Join-Path $T 'bin10'
-    Set-Acts @('act')
-    $r = Invoke-Install $base $d @() @{ ZYGO_STUB_FAIL = '1' }
-    if ($r.Code -eq 0 -or $r.Out -notmatch 'zygo plugins enable act101:act101 --yes failed') { Fail $r.Out }
 
     $Case = 'act_lite_install_failure_fails'
     $d = Join-Path $T 'bin11'

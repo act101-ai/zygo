@@ -20,7 +20,8 @@ use zygo_core::statusline::{Icons, Settings};
 use zygo_hooks::statusline::data::{collect, login_mode};
 use zygo_hooks::statusline::render::run_time_text;
 use zygo_hooks::statusline::render::{
-    color_mode, glyphs, icon_set, icon_set_on, icon_set_with, spend_text, ClientUpdate, ColorMode, HudData, IconSet, Outcome, RenderEnv, SEGMENTS,
+    color_mode, glyphs, icon_set, icon_set_on, icon_set_with, spend_text, ClientUpdate, ColorMode, HudData, IconSet, Outcome, Quota, RenderEnv,
+    SEGMENTS,
 };
 use zygo_hooks::statusline::settings;
 use zygo_hooks::statusline::width::{cells, status_width, terminal_width, truncate, STATUS_INDENT, STATUS_RIGHT_GAP};
@@ -93,6 +94,7 @@ fn data(v: &Value) -> HudData {
         profile: text(&v["view"]["profile"]),
         effort: text(&v["stdin"]["effort"]),
         trimmed_bytes: v["trimmed_bytes"].as_u64(),
+        quota: None,
         phase: None,
         member_name: None,
         unread: None,
@@ -1452,7 +1454,8 @@ fn segreg_table_has_one_row_per_declared_segment() {
 #[test] // SL§6.1 rule 2, SL§13 item 3: a pending update is the last segment of line 1 and the first removed for width
 fn segreg_update_is_last_and_first_removed() {
     assert_eq!(LINE_1.last(), Some(&&["update"][..]));
-    assert_eq!(LINE_1_DROPS[0], "update");
+    // Quota HUD D5 (Q§5.6): `quota.reset` is rank 1, before `update`.
+    assert_eq!(LINE_1_DROPS[..2], ["quota.reset", "update"]);
     // The read of `update.json` is covered by the UP-3 data tests (`statusline_data`); D53 (j) as amended.
     let d = updated(op13());
     let line = strip(&render(&d, &text_env()));
@@ -1849,10 +1852,10 @@ fn line2_bytes(name: &str) -> &'static str {
             "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m \x1b[2;37mzʎƃo\x1b[0m \x1b[1;34m◆ phase5\x1b[0m  \x1b[32m▰\x1b[0m\x1b[2m▱▱▱▱\x1b[0m 12/31  \x1b[36m▶ CX-3 CX-4\x1b[0m  \x1b[31m✖ PR-2\x1b[0m  \x1b[2mr2  ▷ HC-1 HC-2 HC-5 +4\x1b[0m  waiting on CI for CX-3 \x1b[2m3m\x1b[0m"
         }
         "compact-plain-color" => {
-            "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m      \x1b[1;34m♦ phase5\x1b[0m  \x1b[32m■\x1b[0m\x1b[2m□□□□\x1b[0m 12/31  \x1b[36m▶ CX-3 CX-4\x1b[0m  \x1b[31m✖ PR-2\x1b[0m  \x1b[2mr2  ▷ HC-1 HC-2 HC-5 +4\x1b[0m  waiting on CI for CX-3 \x1b[2m3m\x1b[0m"
+            "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m    \x1b[1;34m♦ phase5\x1b[0m  \x1b[32m■\x1b[0m\x1b[2m□□□□\x1b[0m 12/31  \x1b[36m▶ CX-3 CX-4\x1b[0m  \x1b[31m✖ PR-2\x1b[0m  \x1b[2mr2  ▷ HC-1 HC-2 HC-5 +4\x1b[0m  waiting on CI for CX-3 \x1b[2m3m\x1b[0m"
         }
         "compact-nerd-nocolor" => "zʎƃo ◆ phase5  ▰▱▱▱▱ 12/31  ▶ CX-3 CX-4  ✖ PR-2  r2  ▷ HC-1 HC-2 HC-5 +4  waiting on CI for CX-3 3m",
-        "compact-plain-nocolor" => "     ♦ phase5  ■□□□□ 12/31  ▶ CX-3 CX-4  ✖ PR-2  r2  ▷ HC-1 HC-2 HC-5 +4  waiting on CI for CX-3 3m",
+        "compact-plain-nocolor" => "   ♦ phase5  ■□□□□ 12/31  ▶ CX-3 CX-4  ✖ PR-2  r2  ▷ HC-1 HC-2 HC-5 +4  waiting on CI for CX-3 3m",
         other => panic!("{other}"),
     }
 }
@@ -2249,4 +2252,283 @@ fn provider_segment_login_mode_holds_only_for_mode_login() {
         "passthrough": true}))
     .unwrap();
     assert!(!login_mode(&old));
+}
+
+// ---- hud:line2-align: the graph name of line 2 starts in the column of the branch name of line 1 (SL§6.8, change
+// of 2026-12-04) ----
+
+/// The screen column of the first `needle` in the row `row` of SGR-free text: `cells`, but a private-use (Nerd) glyph
+/// is 1 cell, as Claude Code lays it out (H§12 PH6).
+fn column_of(row: &str, needle: &str) -> usize {
+    let at = row.find(needle).unwrap_or_else(|| panic!("{needle:?} not in {row:?}"));
+    let private = row[..at].chars().filter(|c| matches!(*c as u32, 0xE000..=0xF8FF | 0xF_0000..=0xF_FFFD | 0x10_0000..=0x10_FFFD)).count();
+    cells(&row[..at]) - private
+}
+
+/// The rows of `render(d, env, s)` without escapes: line 1 and line 2.
+fn two_rows(d: &HudData, env: &RenderEnv, s: &Settings) -> (String, String) {
+    let text = strip(&zygo_hooks::statusline::render::render(d, env, s));
+    let (one, two) = text.split_once('\n').unwrap_or_else(|| panic!("no line 2 in {text:?}"));
+    (one.to_string(), two.to_string())
+}
+
+/// `full()` with the segments `phase`, `name` and `mail` before the branch on line 1.
+fn full_with_lead() -> HudData {
+    HudData { phase: Some("building".into()), member_name: Some("lead".into()), unread: Some(3), ..full() }
+}
+
+/// The column of the graph name of line 2 when no branch shows on line 1 (the layout before 2026-12-04): the head
+/// (stripe and space with color, then 4 cells), one space, the graph glyph and one space.
+fn natural_program_column(env: &RenderEnv) -> usize {
+    (if env.color == ColorMode::Off { 0 } else { 4 }) + 4 + 1 + 2
+}
+
+/// The operator (2026-12-04): "the graph name in statusline line2 should align with the branch name in line1". In
+/// both icon sets, with and without color, the first character of `phase5` on line 2 is in the column of the first
+/// character of the branch `main` on line 1; line 1 does not change.
+#[test]
+fn line2_graph_name_starts_in_the_column_of_the_branch_name() {
+    for (name, env) in four_cases() {
+        for (case, d) in [("branch first", full()), ("phase, name and mail first", full_with_lead())] {
+            let (one, two) = two_rows(&d, &env, &Settings::default());
+            let (branch, program) = (column_of(&one, "main"), column_of(&two, "phase5"));
+            assert_eq!(program, branch, "{name}, {case}: branch at {branch}, graph name at {program}\n{one}\n{two}");
+            let alone = render(&HudData { plan: None, report: None, ..d.clone() }, &env);
+            assert_eq!(one, strip(&alone), "{name}, {case}: line 1 changed");
+        }
+    }
+}
+
+/// With no branch on line 1 (another work source, no `work` in the layout, or `work` dropped for width), line 2
+/// keeps the layout before 2026-12-04.
+#[test]
+fn line2_keeps_its_layout_without_the_branch_on_line_1() {
+    let graph = HudData { work: Some("work-graph:P-3".into()), ..full_with_lead() };
+    let no_work = Settings { line1: Some(vec![vec!["phase".into(), "name".into(), "mail".into()], vec!["model".into()]]), ..Settings::default() };
+    for (name, env) in four_cases() {
+        for (case, d, s) in [("graph work", &graph, &Settings::default()), ("no work in layout", &full_with_lead(), &no_work)] {
+            let (_, two) = two_rows(d, &env, s);
+            assert_eq!(column_of(&two, "phase5"), natural_program_column(&env), "{name}, {case}: {two:?}");
+        }
+        // W = 8: line 1 drops `work` (the last drop), so no branch shows.
+        let narrow = RenderEnv { width: 8, ..env };
+        let (one, two) = two_rows(&full_with_lead(), &narrow, &Settings::default());
+        assert!(!one.contains("main"), "{name}: {one:?}");
+        assert_eq!(column_of(&two, "phase5"), natural_program_column(&env), "{name}, narrow: {two:?}");
+    }
+}
+
+/// SL§6.8 "Width" with the padding: from W = 40 line 2 fits W, and the graph name stays under the branch name while
+/// the branch shows. Below that, a row whose padding does not fit has the layout without padding.
+#[test]
+fn line2_aligned_row_fits_the_width() {
+    for icons in [IconSet::Nerd, IconSet::Plain] {
+        for w in 10..=140u16 {
+            let env = renv(icons, ColorMode::Off, w);
+            let (one, two) = two_rows(&full_with_lead(), &env, &Settings::default());
+            assert!(cells(&two) <= usize::from(w) || w < 40, "{icons:?} W = {w}: {two:?}");
+            let (program, natural) = (column_of(&two, "phase5"), natural_program_column(&env));
+            if !one.contains("main") {
+                assert_eq!(program, natural, "{icons:?} W = {w}\n{one}\n{two}");
+                continue;
+            }
+            let branch = column_of(&one, "main");
+            // The padding goes only when the padded row would not fit W.
+            let padded_too_wide = cells(&two) as isize + branch as isize - natural as isize > w as isize;
+            assert!(program == branch || (program == natural && padded_too_wide), "{icons:?} W = {w}\n{one}\n{two}");
+        }
+    }
+}
+
+// ---- QH-6: the quota gauge (quota HUD design Q§5.1, Q§5.4 to Q§5.6, Q§9) ----
+
+const TWO_DAYS_4H: u64 = 2 * 86_400 + 4 * 3600;
+
+/// OP13 data with the gauge `left` percent, the reset 2 days and 4 hours after `now` (0), the spend cleared as `compose`
+/// does (Q§5.1), and the main kind `kind`.
+fn gauged(left: u8, kind: ProviderKind) -> HudData {
+    let mut d = op13();
+    d.quota = Some(Quota { left, resets_at: Some(TWO_DAYS_4H) });
+    status(&mut d).main_provider_kind = Some(kind);
+    status(&mut d).spend_usd = None;
+    d
+}
+
+/// The cells of the first row with the character `c` or one of `●`: their styles, in order.
+fn styles_of(out: &str, chars: &[char]) -> Vec<Sty> {
+    grid(out).into_iter().filter(|c| c.0 == 0 && chars.contains(&c.2)).map(|c| c.3).collect()
+}
+
+#[test]
+fn quota_examples_of_the_bar_text_cells_and_slot() {
+    // (L, text, SGR of the filled cells)
+    for (left, text, sgr) in [
+        (100, "7d ▰▰▰▰▰ 100% left · resets in 2d04h", "32"),
+        (60, "7d ▰▰▰▱▱ 60% left · resets in 2d04h", "32"),
+        (30, "7d ▰▰▱▱▱ 30% left · resets in 2d04h", "33"),
+        (10, "7d ▰▱▱▱▱ 10% left · resets in 2d04h", "31"),
+        (0, "7d ▱▱▱▱▱ 0% left · resets in 2d04h", ""),
+    ] {
+        let d = gauged(left, ProviderKind::Claude);
+        let line = compact_text(&d);
+        assert!(line.contains(&format!("  {text}")), "{left}: {line:?}");
+        let colored = render(&d, &nerd());
+        let colored = colored.split("7d ").nth(1).unwrap_or_default();
+        if sgr.is_empty() {
+            assert!(!colored.contains("m▰"), "{left}: {colored:?}");
+            assert!(colored.contains("\x1b[2m▱▱▱▱▱"), "{left}: {colored:?}");
+        } else {
+            let filled = "▰".repeat(text.matches('▰').count());
+            assert!(colored.contains(&format!("\x1b[{sgr}m{filled}\x1b[")), "{left}: {colored:?}");
+        }
+    }
+}
+
+#[test]
+fn quota_level_edges_are_41_40_15_14() {
+    for (left, sgr) in [(41, "32"), (40, "33"), (15, "33"), (14, "31")] {
+        let out = render(&gauged(left, ProviderKind::Claude), &nerd());
+        let gauge = out.split("7d ").nth(1).unwrap_or_default();
+        assert!(gauge.starts_with(&format!("\x1b[{sgr}m▰")), "{left}: {out:?}");
+    }
+}
+
+#[test]
+fn quota_small_shares_keep_one_cell_and_zero_none() {
+    for (left, filled) in [(1, 1), (9, 1), (10, 1), (0, 0)] {
+        let line = compact_text(&gauged(left, ProviderKind::Claude));
+        assert_eq!(line.matches('▰').count() - op13_filled(), filled, "{left}: {line:?}");
+    }
+}
+
+/// The filled cells of the context bar of OP13.
+fn op13_filled() -> usize {
+    compact_text(&op13()).matches('▰').count()
+}
+
+#[test]
+fn quota_a_narrow_width_drops_the_reset_first_then_the_gauge_after_spend() {
+    let d = gauged(60, ProviderKind::Claude);
+    let full = strip(&render(&d, &text_env()));
+    let line = full.lines().next().unwrap().to_string();
+    let w = cells(&line);
+    let at = |width: usize| strip(&render(&d, &renv(IconSet::Nerd, ColorMode::Off, width as u16)));
+    // `update` is not set, so `quota.reset` is the first to go.
+    let first = at(w - 1);
+    assert!(first.contains("7d ▰▰▰▱▱ 60% left") && !first.contains("resets in"), "{first:?}");
+    // Narrower: the segments that rank before `quota` go; `quota.reset` never shows without `quota`.
+    for width in (20..w).rev() {
+        let out = at(width);
+        assert!(!out.contains("resets in") || out.contains("% left"), "{width}: {out:?}");
+        if !out.contains("% left") {
+            assert!(out.contains("opus") || cells(&out) <= width, "{width}: {out:?}");
+            return;
+        }
+        assert!(!out.contains("resets in") || width >= w, "{width}: {out:?}");
+    }
+    panic!("the gauge never dropped");
+}
+
+#[test]
+fn quota_the_gauge_drops_after_spend_with_the_default_order() {
+    let drops = LINE_1_DROPS;
+    let at = |id: &str| drops.iter().position(|d| *d == id).unwrap();
+    assert_eq!([at("quota.reset"), at("spend") + 1], [0, at("quota")]);
+}
+
+#[test]
+fn quota_override_of_quota_mid_applies_and_no_color_prints_no_escape() {
+    let d = gauged(30, ProviderKind::Claude);
+    let mut colors = std::collections::BTreeMap::new();
+    colors.insert("quota.mid".to_string(), zygo_core::statusline::Color::parse("blue").unwrap());
+    let out = zygo_hooks::statusline::render::render(&d, &nerd(), &Settings { colors, ..Default::default() });
+    assert!(out.contains("\x1b[34m▰▰"), "{out:?}");
+    assert!(!render(&d, &text_env()).contains('\x1b'));
+}
+
+#[test]
+fn quota_replaces_spend_and_the_plain_set_uses_squares() {
+    let with_gauge = compact_text(&gauged(60, ProviderKind::Claude));
+    assert!(!with_gauge.contains('$'), "{with_gauge:?}");
+    let without = compact_text(&op13());
+    assert!(without.contains("$3.41") && !without.contains("% left"), "{without:?}");
+    let plain = render(&gauged(60, ProviderKind::Claude), &renv(IconSet::Plain, ColorMode::Off, 200));
+    assert!(plain.contains("7d ■■■□□ 60% left · resets in 2d04h"), "{plain:?}");
+}
+
+#[test]
+fn quota_stale_dims_the_codex_gauge_and_not_the_claude_gauge() {
+    let stale = |kind: ProviderKind| HudData { stale: true, ..gauged(60, kind) };
+    let cells_of = |d: &HudData| styles_of(&render(d, &nerd()), &['▰', '▱']);
+    let codex = cells_of(&stale(ProviderKind::Codex));
+    assert!(!codex.is_empty() && codex.iter().all(|s| s.0 == 2), "{codex:?}");
+    let claude = cells_of(&stale(ProviderKind::Claude));
+    // The context bar is dim when stale (first five cells); the gauge cells follow: filled green, empty dim.
+    let gauge = &claude[claude.len() - 5..];
+    assert_eq!(gauge[0], (0, Some(32)), "{claude:?}");
+    let reset = grid(&render(&stale(ProviderKind::Claude), &nerd()));
+    let r = reset.iter().find(|c| c.2 == '·').unwrap();
+    assert_eq!(r.3, (2, None), "quota.reset keeps the slot style: dim by default");
+}
+
+// ---- review fix M1: the alignment needs the graph glyph of `plan.program` ----
+
+/// A plan with no `plan.program` run (the plugin is off, missing or over its call limit) does not panic and gives
+/// line 2 as it is without the alignment, while the branch shows on line 1.
+#[test]
+fn line2_without_plan_program_is_not_aligned_and_does_not_panic() {
+    use zygo_core::module::Line;
+    use zygo_hooks::statusline::plugins::{test_default_set, PluginSegment};
+    let seg = |name: &str, line, text: &str| PluginSegment {
+        name: name.into(),
+        text: String::new(),
+        drop: 0,
+        line,
+        runs: vec![("=dim".into(), text.into())],
+    };
+    let env = renv(IconSet::Nerd, ColorMode::Off, 120);
+    let render_in = |plugins: Vec<PluginSegment>| {
+        let d = HudData { plugins, work: None, ..full_with_lead() };
+        test_default_set::without(|| strip(&zygo_hooks::statusline::render::render(&d, &env, &Settings::default())))
+    };
+    // No plan segment at all: line 2 is the head alone.
+    let text = render_in(vec![seg("work", Line::One, "main")]);
+    let (one, two) = text.split_once('\n').unwrap_or_else(|| panic!("no line 2 in {text:?}"));
+    assert!(one.contains("main"), "{one:?}");
+    assert_eq!(two.trim_end(), REFLECTION);
+    // Another plan segment: one gap after the head, as with no branch.
+    let text = render_in(vec![seg("work", Line::One, "main"), seg("plan.count", Line::Two, "12/31")]);
+    assert_eq!(text.split_once('\n').unwrap().1, format!("{REFLECTION} 12/31"));
+}
+
+// ---- the spend hides only when the quota gauge draws ----
+
+/// Spend (Q§5.2, segment 12a): the gauge replaces the spend only when a plugin draws the `quota` segment. A set with no
+/// `quota` segment (the legacy `zygo-hud`), or a `quota` call with no content, keeps the spend.
+#[test]
+fn quota_hides_the_spend_only_when_the_gauge_draws() {
+    use zygo_core::module::Line;
+    use zygo_hooks::statusline::plugins::{test_default_set, PluginSegment};
+    let seg = |name: &str, text: &str| PluginSegment {
+        name: name.into(),
+        text: String::new(),
+        drop: 0,
+        line: Line::One,
+        runs: if text.is_empty() { vec![] } else { vec![("=dim".into(), text.into())] },
+    };
+    let env = renv(IconSet::Nerd, ColorMode::Off, 200);
+    let render_in = |plugins: Vec<PluginSegment>| {
+        let mut d = op13();
+        d.quota = Some(Quota { left: 60, resets_at: Some(TWO_DAYS_4H) });
+        status(&mut d).main_provider_kind = Some(ProviderKind::Claude);
+        let d = HudData { plugins, ..d };
+        test_default_set::without(|| strip(&zygo_hooks::statusline::render::render(&d, &env, &Settings::default())))
+    };
+    let first = |t: String| t.lines().next().unwrap_or_default().to_string();
+    let no_quota = first(render_in(vec![seg("spend", "$3.41")]));
+    assert!(no_quota.contains("$3.41"), "no quota segment: {no_quota:?}");
+    let empty_quota = first(render_in(vec![seg("spend", "$3.41"), seg("quota", "")]));
+    assert!(empty_quota.contains("$3.41"), "quota with no content: {empty_quota:?}");
+    let gauge = first(render_in(vec![seg("spend", "$3.41"), seg("quota", "7d 60% left")]));
+    assert!(gauge.contains("60% left") && !gauge.contains("$3.41"), "gauge draws: {gauge:?}");
 }

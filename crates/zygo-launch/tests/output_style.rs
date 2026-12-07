@@ -195,9 +195,9 @@ use zygo_plugins::select::selection;
 use zygo_plugins::store::{PinEntry, StoredEntry};
 
 const MK: &str = "[[marketplace]]\nname = \"mk\"\nsource = \"/x/mk\"\nref = \"v1\"\n";
-const ACT: &str = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act101\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
+const ACT: &str = "[[marketplace]]\nname = \"zygo\"\nsource = \"/x/zygo\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
 const SKILL: (&str, &str) = ("skills/hello/SKILL.md", "---\nname: hello\ndescription: d\n---\nbody\n");
-const SD_APPROVAL: &str = "plugin act101:structured-dialog: code needs approval; run zygo plugins approve act101:structured-dialog";
+const SD_APPROVAL: &str = "plugin zygo:structured-dialog: code needs approval; run zygo plugins approve zygo:structured-dialog";
 
 static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -402,10 +402,10 @@ fn output_style_login_mode_writes_the_key() {
     assert_eq!(o.style(), Some("acme:a"));
 }
 
-// The default fixture without git: the built-in `act101` with the stored `structured-dialog`.
+// The default fixture without git: the built-in `zygo` with the stored `structured-dialog`.
 
 fn sd_plugin(fx: &Fx, styles: &[(&str, &str)]) -> StoredEntry {
-    add(fx, "act101", "structured-dialog", styles)
+    add(fx, "zygo", "structured-dialog", styles)
 }
 
 const SD_STYLE: (&str, &str) = ("output-styles/structured-dialog.md", "Be structured.\n");
@@ -460,7 +460,7 @@ fn default_style_disabled_writes_nothing() {
     let fx = fx();
     let e = sd_plugin(&fx, &[SD_STYLE]);
     approve(&fx, &e);
-    let o = launch(&fx, dflt("[plugins]\ndisable = [\"act101:structured-dialog\"]\n"));
+    let o = launch(&fx, dflt("[plugins]\ndisable = [\"zygo:structured-dialog\"]\n"));
     assert!(!o.session.join("plugins/structured-dialog").exists());
     assert_eq!(o.style(), None);
     assert!(!o.lines.iter().any(|l| l.contains("structured-dialog")), "{:?}", o.lines);
@@ -514,15 +514,41 @@ fn default_style_explicit_key_wins() {
 }
 
 #[test]
-fn default_style_user_layer_act101_is_not_on_by_default() {
+fn default_style_user_layer_zygo_is_not_on_by_default() {
     let fx = fx();
     let e = sd_plugin(&fx, &[SD_STYLE]);
     approve(&fx, &e);
     let cfg = merged(&fx, ACT, "");
-    let id = PluginId { marketplace: "act101".into(), plugin: "structured-dialog".into() };
+    let id = PluginId { marketplace: "zygo".into(), plugin: "structured-dialog".into() };
     assert!(!selection(&cfg, None).default_on.contains(&id));
     let o = launch(&fx, cc(ACT));
     assert!(!o.session.join("plugins/structured-dialog").exists());
     assert_eq!(o.style(), None);
     assert!(o.style_lines().is_empty(), "{:?}", o.lines);
+}
+
+// ---- HB-11: a failed plugin snapshot still reports a requested output style that is not applied (PS§6.6) ----
+
+/// The delivery lines of Claude Code when the snapshot fails: the session folder is a file, so `plugins/` cannot be made.
+fn failed_snapshot_lines(user: &str) -> Vec<String> {
+    let fx = fx();
+    let cfg = merged(&fx, user, "");
+    let sel = selection(&cfg, zygo_config::profile::select(&cfg, None).as_ref());
+    let blocked = fx.root.join("session-is-a-file");
+    std::fs::write(&blocked, "x").unwrap();
+    let sd = SessionDir::new(blocked);
+    let req = PluginRequest { paths: &fx.paths, session_dir: &sd, selection: &sel, search: None, deadline: deadline() };
+    let claude = ClaudeCode::new("claude", fx.root.join("managed-settings.json"), fx.root.join("bin").join("zygo"));
+    claude.deliver_plugins(&req).lines
+}
+
+#[test]
+fn failed_snapshot_with_an_explicit_style_adds_the_not_applied_line() {
+    let lines = failed_snapshot_lines(&format!("{MK}[plugins]\noutput_style = \"mk:acme\"\n"));
+    assert_eq!(lines, vec!["plugins: partial".to_string(), "output style mk:acme: not applied, plugin mk:acme is not delivered".to_string()]);
+}
+
+#[test]
+fn failed_snapshot_with_the_default_request_gives_only_partial() {
+    assert_eq!(failed_snapshot_lines(MK), vec!["plugins: partial".to_string()]);
 }

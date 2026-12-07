@@ -171,7 +171,7 @@ Rules:
 
 - A trap, a deadline miss or a memory limit ends the call. The host treats the contribution as absent for that call: no stage change, no hook output, no segment, no filter, a guard allow.
 - A tool or verb fault returns an error result that names the plugin, and exit code 1 for a verb.
-- The host writes one log line and counts the fault in the usage store (PH§6.8).
+- The host writes one log line and counts the fault in the usage store (PH§6.8). Exception (D13, 2026-12-06): a deadline miss at a 50 ms point (proxy stage, guard, segment, filter) is a load effect, not a defect. It gives the absent contribution and the log line, but it is not counted in the usage store and does not count toward the three faults. A trap or a memory limit at any point, and a deadline miss at a 2 s point, count as before.
 - After three faults in one session, the host turns the plugin off for the rest of that session and prints one line on the next HUD refresh: `plugin <name> off: faults`.
 - A guard at `enforce` that faults allows the call. This matches P6§5: "If attribution or the evidence needed for a denial is missing, observe without denying."
 - A hook always exits 0 (PH-C2).
@@ -378,5 +378,8 @@ Any premise outcome that changes this design is a new ledger row.
 
 ## Changes
 
+- 2026-12-06 (D13): PH§6.5: a deadline miss at a hot point (proxy stage, guard, segment, filter) gives an absent contribution with its log line, but it does not reach the `plugin_faults` usage store and does not turn the plugin off. A trap, a memory fault, and a deadline miss at a 2 s point count as before.
 - 2026-12-04 (D41, D42, D43, D44, D45, D46, D47, D48, D49): `zygo:host` becomes 1.1.0, additive under major 1 (PH§6.4). It adds the imports `invocation`, `member`, `core-config`, `lock`, `secrets`, `probe`, `spawn` and `git-ext`, and a CLI mode for `zygo <verb>` with zygo's stdio and no time limit. PH§6.2: hot points stay at 50 ms; other points take a declared `[limits]` value up to a cap. PH§6.6: the rights `env`, `inherit_env`, `zygo_verbs`, `config` and `probe`; `exec zygo` is the running binary; git runs in any folder. PH§6.1: the default-set rights of D45 replace D28.
 - 2026-12-05 (D62): PH§6.6, PH§6.15: the `data` root of a plugin is `<data_dir>/plugin-data/<name>/`, apart from the plugin store `<data_dir>/plugins/<marketplace>/...`; before, it was `<data_dir>/plugins/<name>/`, so a plugin named like a marketplace got that marketplace's store copies. An old data folder `<data_dir>/plugins/<name>/` moves once, at its first use, when it is not the folder of a marketplace in the store manifest.
+- 2026-12-07 (D15, D16, D17 of `docs/work/phase7/decisions.md`, proposed): PH-G7, PH§6.10 and the risk "Release coupling" of PH§13 are replaced by `docs/specs/2026-12-07-zygo-marketplace-design.md` (MK§6.1, MK§6.4, MK§6.5). The built-in marketplace becomes `zygo` (`act101-ai/zygo-marketplace`); one release run publishes it, tags it and pins it; a failed publish stops the release; no zygo release waits for an `act101` tag. The sections are not rewritten. Where PH§6.1, PH§6.9 and PH§6.15 write `act101:<plugin>` for a default-set plugin, read `zygo:<plugin>`.
+- 2026-12-07 (D15 to D17, D21 of `docs/work/phase7/decisions.md`; approved with MK-7): the replacement of PH-G7, PH§6.10 and the risk "Release coupling" of PH§13 by `docs/specs/2026-12-07-zygo-marketplace-design.md` is in force. The first release run with the new flow passed (prerelease v0.6.7-rc.2, MK-P1).

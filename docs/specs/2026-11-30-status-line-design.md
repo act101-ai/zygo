@@ -106,6 +106,8 @@ A test fails unless: each name in the four lists is a declared segment of that l
 | `threshold` | 10 | `statusline` | 3 | 10 | no | `threshold` `dim` |
 | `tokens` | 11 | `statusline` | 4 | 6 | no | `tokens` `dim` |
 | `spend` | 12 | `statusline` | 5 | 11 | no | `spend` `green`, `spend.notional` `dim` |
+| `quota` | 12a | `statusline` | 5 | 11, after `spend` | no | `quota.low` `green`, `quota.mid` `yellow`, `quota.high` `red` |
+| `quota.reset` | 12a | `statusline` | 5 | 1, before `update` | no | `quota.reset` `dim` |
 | `cache` | 13 | `statusline` | 6 | 4 | no | `cache` `dim`, `cache.low` `red` |
 | `trimmed` | 14 | `results` | 7 | 3 | no | `trimmed` `dim` |
 | `runtime` | 14a | `statusline` | 8 | 5 | no | `runtime` `dim` |
@@ -116,6 +118,8 @@ A test fails unless: each name in the four lists is a declared segment of that l
 | `effort` | 6 | `statusline` | opt | 7 | no | `effort` `magenta` |
 | `mode` | 8 | `statusline` | opt | 2 | no | `mode` `dim`, `mode.serve` `green` |
 | `percent` | 9 | `statusline` | opt | 9 | no | `percent` `default` |
+
+*Change 2026-12-06 (quota HUD design Q§5.1, Q§5.2; node QH-8).* The two rows `quota` and `quota.reset` are new. Both are in the group of `spend`. `quota.reset` has drop rank 1, before `update` (QH-3 set it in `LINE_1_DROPS`); `quota` goes right after `spend`. The ranks of the other rows are relative and do not change. The rules of this section do not change. The rules of the gauge are in the quota HUD design (`docs/specs/2026-12-03-quota-hud-design.md`).
 
 Rules of the table:
 
@@ -175,6 +179,8 @@ The values above are the defaults (`LINE_1`, and `LINE_1_DROPS` without the segm
 - `drop` is the order in which segments are removed when the line is too wide: the first id goes first. A segment of the layout that is not in `drop` is not removed. The algorithm is today's (`fit`, `render.rs:838-848`): whole segments only; a line that is too wide after all drops is printed as it is.
 - When `drop` is not set, the drop order is `LINE_1_DROPS` without the ids that the layout does not hold. Thus a user who sets only `line1` gets a correct order.
 
+*Change 2026-12-06 (Q§5.2; node QH-8).* The default `line1` holds `["spend", "quota", "quota.reset"]` in the spend group (`spend` and `quota` never both show), and the default `drop` starts with `"quota.reset", "update"` and holds `"quota"` right after `"spend"`. The rules of this section do not change. A user whose `line1` is set and does not hold `quota` does not see the gauge. Rules: quota HUD design (`docs/specs/2026-12-03-quota-hud-design.md`).
+
 **Valid values.** `line1`: at least one group; no empty group; each id is a declared segment of line 1; no id two times. `drop`: each id is a declared segment of line 1 that is not pinned; no id two times. An id of `drop` that the layout does not hold is permitted and has no effect.
 
 **A bad value (SL-D6).** Four places check, and the hook writes nothing to stderr for a bad value:
@@ -203,6 +209,7 @@ A color value is one or two words in this order: an optional `bold` or `dim`; th
 - In 16-color mode (H AU23) an index prints its `/<name>` color, or the default foreground when it has none. In `NO_COLOR` mode no color prints.
 - The slots and their defaults are in the tables of SL§6.1 and SL§6.8. A slot that is not in the table keeps its default.
 - Fixed and not in a slot: the stripe, the logo, the reflection, the bar levels (60 % and 85 %), the cache level (50 %), and the dim color of empty bar cells.
+- *Change 2026-12-06 (Q§5.4; node QH-8):* the quota bar levels (more than 40 % left, 15 % to 40 %, less than 15 %) and the fixed quota styles are fixed and not in a slot. The three quota slots `quota.low`, `quota.mid` and `quota.high` and the slot `quota.reset` set the colors. Rules: the quota HUD design (`docs/specs/2026-12-03-quota-hud-design.md`).
 - Fault: a slot name that does not exist, or a value that is not of the grammar. The four checks of SL-D6 apply, slot by slot.
 
 ### 6.5 Layers, verb and preview (P5-5)
@@ -303,7 +310,7 @@ The slash form `/zygo:plan` does the same; `slash_parity.rs` gets rows for the t
 
 **Storage (SL-D13).** The file `plan-status.json` in the session directory, written with `write_atomic` (`crates/zygo-core/src/session_dir.rs:155`): `{"v": 1, "at": <unix seconds>, "text": "…", "program": "…", "round": <n>}`, with the optional fields absent when not given. A new report replaces the file. The file ends with the session directory. It is not the usage store and not the workspace state, so SL-C3 holds with no amendment.
 
-**Secret pass.** Before the write, the text goes through the secret pass of §16.1 (`zygo_redact::secret::redact`, `crates/zygo-redact/src/secret.rs:74`) with the patterns of the session, when the secret redaction is on for the session. A finding refuses the report: `plan_status: the text holds a secret; not stored`. A pass that does not end inside its deadline, or that cannot run (for example the patterns do not load), refuses it: `plan_status: the secret check did not run; not stored`. Nothing is written.
+**Secret pass.** Before the write, the text goes through the secret pass of §16.1 (`zygo_redact::secret::redact`, `crates/zygo-redact/src/secret.rs:74`) with the patterns of the session and, when the session has a repository, the act-lite store of that repository (`zygo_redact::secret_pass::check`, the store found through the process environment; the text goes in as a one-string array), when the secret redaction is on for the session. A finding refuses the report: `plan_status: the text holds a secret; not stored`. A pass that does not end inside its deadline, or that cannot run (for example the patterns do not load, or a store file exists and cannot be read), refuses it: `plan_status: the secret check did not run; not stored`. Nothing is written. A repository with no store file gives the patterns only. *(changed 2026-12-06, D2, built by HB-1.)* The program, when given, goes through the same pass after the text, as its own string; a finding in the program refuses with `plan_status: the program holds a secret; not stored`, and a pass that cannot run refuses with the line above. The order is text, program, round, then the text check and the program check; a later check is not called after a refusal. *(changed 2026-12-06, D3, built by HB-2.)*
 
 **Read.** Each reader opens the file as SL§6.6 opens a graph (a regular file, no wait), new on each call, at most 4 KiB. The agent can write this file with its shell, so the reader applies the rules of the tool again to each field. A file that is not the object above, or a `text` that fails its rule, is "no report"; a `program` or a `round` that fails its rule is absent. On print, the text and the program are escaped and then cut (H-C6, H AU19).
 
@@ -585,3 +592,4 @@ P5-9:
 - 2026-12-03 (operator): line 2 shows only during an execute run (SL§6.2, SL§6.8). The hook reads the run record of lead quick-edit design L§6.12. With no readable record, the HUD is line 1 only, whatever the `line2` setting. The preview keeps line 2 as a sample.
 - 2026-12-05 (plugin host D68): line 1 ends with the core notice `plugins missing: zygo plugins sync` (yellow, local, never dropped) when a `default_on` plugin of the session's set is missing or failed to load (SL§6.1, notice `plugins missing`). The data is `plugins_missing` of `view.json`, written by the launcher, and a load failure of a default-set plugin in the hook.
 - 2026-12-05 (operator): the zygo update segment starts with the marker `*`: `* update <new>` (K§6.5.5, SL§13 item 3). The marker is plain ASCII, the same in both icon sets.
+- 2026-12-04 (operator, unit hud:line2-align): "the graph name in statusline line2 should align with the branch name in line1". When the fitted line 1 shows the branch name (the segment `work` with a `branch:` value, or no work value and a live branch), the first character of the `plan.program` name on line 2 is in the screen column of the first character of the branch name, in both icon sets and with and without color. The space between the head of line 2 and `◆`/`♦` changes: it grows, or in the plain set it can take the four spaces of the head. The column counts each Nerd private-use glyph as 1 cell, as Claude Code lays it out (H§12 PH6); the width fit of SL§6.8 still counts it as 2 (H§6.7). The width steps of SL§6.8 count the padding; when the last row of the steps does not fit W with the padding, line 2 is fitted again without it. With no branch on line 1 (another work source, `work` not in the layout, or `work` removed for width), line 2 does not change. Line 1 does not change. This entry replaces the sentence "The space after the head of line 2 is always one" of SL§6.2 for the case of a branch on line 1.

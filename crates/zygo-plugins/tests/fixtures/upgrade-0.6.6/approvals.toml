@@ -1,0 +1,17 @@
+# approvals of zygo 0.6.6
+
+[[approval]]
+marketplace = "act101"
+plugin = "act-lite"
+digest = "1111111111111111111111111111111111111111111111111111111111111111"
+
+[[approval]]
+marketplace = "act101"
+plugin = "structured-dialog"
+digest = "2222222222222222222222222222222222222222222222222222222222222222"
+source = "https://github.com/act101-ai/structured-dialog.git"
+
+[[approval]]
+marketplace = "act101"
+plugin = "act101"
+digest = "3333333333333333333333333333333333333333333333333333333333333333"

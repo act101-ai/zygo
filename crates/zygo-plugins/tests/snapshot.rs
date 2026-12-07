@@ -115,33 +115,29 @@ fn keys(path: &std::path::Path) -> Vec<String> {
 }
 
 #[test]
-fn claude_snapshot_has_plugin_dirs_and_the_embedded_plugin() {
+fn claude_snapshot_has_the_plugin_dirs_and_no_plugin_of_its_own() {
     let fx = Fx::new();
     let demo = PluginSpec::new("demo").file("commands/go.md", CMD).file("agents/rev.md", AGENT);
     let (paths, cfg) = stored(&fx, &[demo], "");
     let session = fx.path("session");
     let s = snap(&paths, &session, "claude-code".parse::<Agent>().unwrap(), &selection(&cfg, None), None).unwrap();
-    let mut want: std::collections::BTreeSet<String> = embedded::files().into_iter().map(|(n, _)| format!("plugins/zygo/{n}")).collect();
-    assert_eq!(want.len(), 23);
-    want.extend(
-        [
-            "plugins/demo/.claude-plugin/plugin.json",
-            "plugins/demo/skills/hello/SKILL.md",
-            "plugins/demo/commands/go.md",
-            "plugins/demo/agents/rev.md",
-        ]
-        .map(String::from),
-    );
+    let want: std::collections::BTreeSet<String> = [
+        "plugins/demo/.claude-plugin/plugin.json",
+        "plugins/demo/skills/hello/SKILL.md",
+        "plugins/demo/commands/go.md",
+        "plugins/demo/agents/rev.md",
+    ]
+    .map(String::from)
+    .into();
     assert_eq!(tree(&session), want);
-    assert_eq!(s.plugins.len(), 2);
-    assert_eq!((s.plugins[0].name.as_str(), s.plugins[0].marketplace.as_str()), ("zygo", "embedded"));
-    let d = &s.plugins[1];
+    assert_eq!(s.plugins.len(), 1);
+    let d = &s.plugins[0];
     assert_eq!((d.marketplace.as_str(), d.name.as_str()), ("team", "demo"));
     assert_eq!(
         (d.skills.clone(), d.commands.clone(), d.agents.clone(), d.mcp.clone()),
         (vec!["hello".to_string()], vec!["go".to_string()], vec!["rev".to_string()], vec![])
     );
-    assert_eq!(s.plugin_dirs(), vec![session.join("plugins/zygo"), session.join("plugins/demo")]);
+    assert_eq!(s.plugin_dirs(), vec![session.join("plugins/demo")]);
     assert!(s.lines.is_empty() && s.details.is_empty());
 }
 
@@ -194,23 +190,23 @@ fn team_pre_approval_delivers_without_the_approvals_file() {
 #[test]
 fn builtin_style_pre_approval_delivers_only_on_an_exact_triple() {
     let fx = Fx::new();
-    let r = build_market(&fx, "act101-repo", &[code("act-lite")]);
-    let builtin: toml::Table = mp("act101", &r.src(), "v1.0.0", None, &["act-lite"]).parse().unwrap();
+    let r = build_market(&fx, "zygo-repo", &[code("act-lite")]);
+    let builtin: toml::Table = mp("zygo", &r.src(), "v1.0.0", None, &["act-lite"]).parse().unwrap();
     let paths = paths(&fx);
     std::fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
     std::fs::write(&paths.config_file, "").unwrap();
     let cfg = zygo_config::load_with_builtin(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }, builtin).unwrap();
     let rep = zygo_plugins::sync::sync_with(&cfg, &paths, WIDE_TOTAL, &opts(&fx));
     assert!(rep.failures.is_empty(), "{:?}", rep.failures);
-    let d = digest(&paths, "act101", "act-lite");
+    let d = digest(&paths, "zygo", "act-lite");
     let pre = |m: &str, p: &str, d: &str| PreApproval { marketplace: m.into(), plugin: p.into(), digest: d.into() };
-    let line = "plugin act101:act-lite: code needs approval; run zygo plugins approve act101:act-lite".to_string();
+    let line = "plugin zygo:act-lite: code needs approval; run zygo plugins approve zygo:act-lite".to_string();
     let base = selection(&cfg, None);
     let mut n = 0;
     for (item, delivered) in [
-        (pre("act101", "act-lite", &d), true),
-        (pre("act101", "act-lite", &"0".repeat(64)), false),
-        (pre("act101", "other", &d), false),
+        (pre("zygo", "act-lite", &d), true),
+        (pre("zygo", "act-lite", &"0".repeat(64)), false),
+        (pre("zygo", "other", &d), false),
         (pre("team2", "act-lite", &d), false),
     ] {
         let mut sel = base.clone();
@@ -261,7 +257,7 @@ fn entries_not_selected_or_from_another_source_are_not_delivered() {
     let cfg = merged(&fx, &(user(&fx, &["demo", "other"]) + "[plugins]\ndisable = [\"team:other\"]\n"), None);
     let sel = selection(&cfg, None);
     let s = snap(&paths, &fx.path("s1"), "claude-code".parse::<Agent>().unwrap(), &sel, None).unwrap();
-    assert_eq!(s.plugins.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["zygo", "demo"]);
+    assert_eq!(s.plugins.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["demo"]);
     assert_eq!(delivered_in(&paths, &sel, None, far()).unwrap().plugins.iter().map(|p| p.id.to_string()).collect::<Vec<_>>(), ["team:demo"]);
 
     let elsewhere = fx.path("elsewhere").display().to_string();
@@ -389,9 +385,7 @@ fn reserved_zygo_name_in_the_manifest_is_never_delivered() {
     let cfg = merged(&fx, &user(&fx, &["demo", "zygo"]), None);
     let s = snap(&paths, &fx.path("session"), "claude-code".parse::<Agent>().unwrap(), &selection(&cfg, None), None).unwrap();
     assert_eq!(s.details, vec!["plugin team:zygo: name zygo is reserved"]);
-    let pj = std::fs::read(fx.path("session/plugins/zygo/.claude-plugin/plugin.json")).unwrap();
-    let want = embedded::files().into_iter().find(|(n, _)| n == ".claude-plugin/plugin.json").unwrap().1;
-    assert_eq!(pj, want);
+    assert!(!fx.path("session/plugins/zygo").exists());
     assert!(s.plugins.iter().all(|p| p.marketplace != "team" || p.name != "zygo"));
 }
 
@@ -437,23 +431,21 @@ fn snapshot_preserves_executable_bits() {
 }
 
 #[test]
-fn busy_store_lock_still_delivers_the_embedded_plugin() {
+fn busy_store_lock_leaves_the_snapshot_empty_and_partial() {
     let fx = Fx::new();
     let (paths, cfg) = stored(&fx, &[PluginSpec::new("demo")], "");
     let sel = selection(&cfg, None);
     let held = lock_until(&paths.plugin_store, true, far()).unwrap().unwrap();
     let session = fx.path("session");
     let s = zygo_plugins::snapshot::snapshot_in(&paths, &session, "claude-code".parse::<Agent>().unwrap(), &sel, None, Instant::now()).unwrap();
-    assert!(session.join("plugins/zygo/skills/zygo-cli/SKILL.md").is_file());
-    assert_eq!(s.plugins.len(), 1);
-    assert_eq!(s.plugins[0].name, "zygo");
+    assert!(s.plugins.is_empty() && !session.join("plugins/zygo").exists());
     assert_eq!(s.lines, vec!["plugins: partial"]);
     assert_eq!(s.details, vec!["store lock busy"]);
     let e = delivered_in(&paths, &sel, None, Instant::now()).expect_err("busy").to_string();
     assert!(e.contains("store lock busy"), "{e}");
     drop(held);
     let s = snap(&paths, &fx.path("s2"), "claude-code".parse::<Agent>().unwrap(), &sel, None).unwrap();
-    assert_eq!(s.plugins.len(), 2);
+    assert_eq!(s.plugins.len(), 1);
     assert_eq!(delivered_in(&paths, &sel, None, far()).unwrap().plugins.len(), 1);
 }
 
@@ -615,13 +607,12 @@ fn contract_signatures_exist() {
 
 const MANIFEST_INVALID: &str = "store manifest is invalid; run zygo plugins sync";
 
-/// A lock I/O error: the embedded plugin only, `plugins: partial`, one detail with the error kind and no path.
+/// A lock I/O error: no plugin, `plugins: partial`, one detail with the error kind and no path.
 fn assert_lock_failed(fx: &Fx, paths: &zygo_core::paths::Paths, cfg: &zygo_config::Merged) {
     let sel = selection(cfg, None);
     let session = fx.path("session");
     let s = snap(paths, &session, "claude-code".parse::<Agent>().unwrap(), &sel, None).unwrap();
-    assert!(session.join("plugins/zygo/skills/zygo-cli/SKILL.md").is_file());
-    assert_eq!(s.plugins.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["zygo"]);
+    assert!(s.plugins.is_empty() && !session.join("plugins/zygo").exists());
     assert_eq!(s.lines, vec!["plugins: partial"]);
     assert_eq!(s.details.len(), 1, "{:?}", s.details);
     let d = &s.details[0];
@@ -633,7 +624,7 @@ fn assert_lock_failed(fx: &Fx, paths: &zygo_core::paths::Paths, cfg: &zygo_confi
 }
 
 #[test]
-fn store_lock_error_still_delivers_the_embedded_plugin() {
+fn store_lock_error_leaves_the_snapshot_empty_and_partial() {
     let fx = Fx::new();
     let (paths, cfg) = stored(&fx, &[PluginSpec::new("demo")], "");
     std::fs::remove_dir_all(&paths.plugin_store).unwrap();
@@ -656,7 +647,7 @@ fn invalid_manifest_is_partial_in_the_snapshot_and_in_list() {
     let (paths, cfg) = stored(&fx, &[PluginSpec::new("demo")], "");
     std::fs::write(paths.plugin_store.join("manifest.json"), "{garbage").unwrap();
     let s = snap(&paths, &fx.path("session"), "claude-code".parse::<Agent>().unwrap(), &selection(&cfg, None), None).unwrap();
-    assert_eq!(s.plugins.len(), 1);
+    assert!(s.plugins.is_empty());
     assert_eq!(s.lines, vec!["plugins: partial"]);
     assert_eq!(s.details, vec![MANIFEST_INVALID]);
     assert_eq!(list(&cfg, None, &paths, None), ["team:demo (not synced)".to_string(), format!("  {MANIFEST_INVALID}")]);
@@ -687,7 +678,7 @@ fn mcp_rewrite_keeps_key_order_and_number_text() {
     approve(&paths, "team", "demo");
     let empty = empty_dir(&fx, "empty");
     let s = snap(&paths, &fx.path("session"), "claude-code".parse::<Agent>().unwrap(), &selection(&cfg, None), Some(empty.as_os_str())).unwrap();
-    assert_eq!(s.plugins[1].mcp, ["zeta", "alpha"]);
+    assert_eq!(s.plugins[0].mcp, ["zeta", "alpha"]);
     let out = std::fs::read_to_string(fx.path("session/plugins/demo/.mcp.json")).unwrap();
     let (z, a) = (out.find("\"zeta\"").unwrap(), out.find("\"alpha\"").unwrap());
     assert!(z < a && !out.contains("\"gone\""), "{out}");
@@ -708,14 +699,13 @@ fn session_write_failure_is_not_blamed_on_the_store() {
         let n = (target - session.as_os_str().len() - 1).clamp(1, 100);
         session.push("d".repeat(n));
     }
-    assert!(session.as_os_str().len() + "/plugins/zygo/.claude-plugin/plugin.json".len() < PATH_MAX);
+    assert!(session.as_os_str().len() + "/plugins/demo/.claude-plugin/plugin.json".len() < PATH_MAX);
     assert!(session.as_os_str().len() + "/plugins/demo/".len() + rel.len() >= PATH_MAX);
     let s = snap(&paths, &session, "claude-code".parse::<Agent>().unwrap(), &selection(&cfg, None), None).unwrap();
     assert_eq!(s.details, vec!["plugin team:demo: cannot write the session snapshot"]);
     assert_eq!(s.lines, vec!["plugins: partial"]);
-    assert_eq!(s.plugins.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["zygo"]);
+    assert!(s.plugins.is_empty());
     assert!(!session.join("plugins/demo").exists());
-    assert!(session.join("plugins/zygo/skills/zygo-cli/SKILL.md").is_file());
 }
 
 /// Two manifest keys that differ only in case: on a case-folding file system the second write meets the first
@@ -749,8 +739,8 @@ fn stale_session_plugins_are_removed() {
     }
     let session = fx.path("session");
     snap(&paths, &session, "claude-code".parse::<Agent>().unwrap(), &selection(&cfg, None), None).unwrap();
-    let mut want: std::collections::BTreeSet<String> = embedded::files().into_iter().map(|(n, _)| format!("plugins/zygo/{n}")).collect();
-    want.extend(["plugins/demo/.claude-plugin/plugin.json", "plugins/demo/skills/hello/SKILL.md"].map(String::from));
+    let want: std::collections::BTreeSet<String> =
+        ["plugins/demo/.claude-plugin/plugin.json", "plugins/demo/skills/hello/SKILL.md"].map(String::from).into();
     assert_eq!(tree(&session), want);
     assert!(!fx.path("session/plugins/gone").exists());
 }
@@ -781,12 +771,12 @@ fn relative_path_entries_are_not_searched() {
 
 use zygo_plugins::snapshot::Delivered;
 
-const LINE_A: &str = "plugin act101:act-lite: left out; act101:act101 is the navigation plugin";
+const LINE_A: &str = "plugin zygo:act-lite: left out; act101:act101 is the navigation plugin";
 /// Line B′ (D33): act101 passes the delivery checks but has no MCP server.
-const LINE_B_NO_SERVER: &str = "plugin act101:act101: left out, no MCP server; act101:act-lite is the navigation plugin";
+const LINE_B_NO_SERVER: &str = "plugin act101:act101: left out, no MCP server; zygo:act-lite is the navigation plugin";
 
 fn line_b(cmd: &str) -> String {
-    format!("plugin act101:act101: left out, {cmd} not found; act101:act-lite is the navigation plugin")
+    format!("plugin act101:act101: left out, {cmd} not found; zygo:act-lite is the navigation plugin")
 }
 
 fn cc() -> Agent {
@@ -800,12 +790,12 @@ fn nav_spec(name: &'static str, cmd: &str) -> PluginSpec {
         .file("scripts/run.sh", "echo one\n")
 }
 
-/// The `act101` marketplace with `act101` and `nav_spec("act-lite", "act-lite")`, both `default_on`, synced; the code of
-/// each plugin in `approved` is approved.
+/// The marketplace `act101` with `act101` and the marketplace `zygo` with `nav_spec("act-lite", "act-lite")`, both
+/// `default_on`, synced; the code of each plugin in `approved` is approved.
 fn nav_market(fx: &Fx, act101: PluginSpec, extra_user: &str, approved: &[&str]) -> (zygo_core::paths::Paths, zygo_config::Merged) {
-    let (paths, cfg) = stored_multi(fx, &[("act101", &[act101, nav_spec("act-lite", "act-lite")])], extra_user);
+    let (paths, cfg) = stored_multi(fx, &[("act101", &[act101]), ("zygo", &[nav_spec("act-lite", "act-lite")])], extra_user);
     for p in approved {
-        approve(&paths, "act101", p);
+        approve(&paths, if *p == "act-lite" { "zygo" } else { "act101" }, p);
     }
     (paths, cfg)
 }
@@ -817,8 +807,9 @@ fn nav_store(fx: &Fx, extra_user: &str) -> (zygo_core::paths::Paths, zygo_config
 
 /// The user config of [`nav_store`] with `extra` after the marketplace block.
 fn nav_cfg(fx: &Fx, extra: &str) -> zygo_config::Merged {
-    let src = Repo { dir: fx.path("origin-act101") }.src();
-    merged(fx, &(mp("act101", &src, "v1.0.0", None, &["act101", "act-lite"]) + extra), None)
+    let a = Repo { dir: fx.path("origin-act101") }.src();
+    let z = Repo { dir: fx.path("origin-zygo") }.src();
+    merged(fx, &(mp("act101", &a, "v1.0.0", None, &["act101"]) + &mp("zygo", &z, "v1.0.0", None, &["act-lite"]) + extra), None)
 }
 
 /// A new `PATH` folder with one stub program for each name of `progs`: a hard link to the test binary (a copy when the
@@ -858,10 +849,10 @@ fn assert_act101_and_line_a(fx: &Fx, progs: &[&str]) {
     let s = snap(&paths, &session, cc(), &sel, p).unwrap();
     assert!(session.join("plugins/act101").is_dir());
     assert!(!session.join("plugins/act-lite").exists());
-    assert_eq!(names(&s), ["zygo", "act101"]);
+    assert_eq!(names(&s), ["act101"]);
     assert_eq!(mcp_of(&s, "act101"), ["act101"]);
     assert_eq!(s.lines, [LINE_A]);
-    assert!(!s.lines.iter().any(|l| l == "plugin act101:act-lite: act-lite not found"), "{:?}", s.lines);
+    assert!(!s.lines.iter().any(|l| l == "plugin zygo:act-lite: act-lite not found"), "{:?}", s.lines);
     assert!(s.details.is_empty(), "{:?}", s.details);
     assert!(!s.lines.iter().any(|l| l == "plugins: partial"), "{:?}", s.lines);
     let d = delivered_in(&paths, &sel, p, far()).unwrap();
@@ -872,7 +863,7 @@ fn assert_act101_and_line_a(fx: &Fx, progs: &[&str]) {
     drop(d);
     // The control: with no `PATH`, act101 is not available (item 10).
     let s = snap(&paths, &fx.path("s-none"), cc(), &sel, None).unwrap();
-    assert_eq!(s.lines, [line_b("act"), "plugin act101:act-lite: act-lite not found".to_string()]);
+    assert_eq!(s.lines, [line_b("act"), "plugin zygo:act-lite: act-lite not found".to_string()]);
 }
 
 #[test] // NP§13 item 7
@@ -896,13 +887,13 @@ fn np_choice_without_act_gives_act_lite_and_line_b() {
     let s = snap(&paths, &session, cc(), &sel, p).unwrap();
     assert!(session.join("plugins/act-lite").is_dir());
     assert!(!session.join("plugins/act101").exists());
-    assert_eq!(names(&s), ["zygo", "act-lite"]);
+    assert_eq!(names(&s), ["act-lite"]);
     assert_eq!(mcp_of(&s, "act-lite"), ["act-lite"]);
     assert_eq!(s.lines, [line_b("act")]);
     assert!(!s.lines.iter().any(|l| l == "plugin act101:act101: act not found"), "{:?}", s.lines);
     assert!(s.details.is_empty(), "{:?}", s.details);
     let d = delivered_in(&paths, &sel, p, far()).unwrap();
-    assert_eq!(ids(&d), ["act101:act-lite"]);
+    assert_eq!(ids(&d), ["zygo:act-lite"]);
     assert_eq!(d.lines, [line_b("act")]);
     assert_eq!(d.choice, Some(line_b("act")));
 }
@@ -914,12 +905,12 @@ fn np_choice_without_either_program_gives_act_lite_with_no_server() {
     let sel = selection(&cfg, None);
     let empty = nav_bin(&fx, &[]);
     let s = snap(&paths, &fx.path("session"), cc(), &sel, Some(empty.as_os_str())).unwrap();
-    assert_eq!(names(&s), ["zygo", "act-lite"]);
+    assert_eq!(names(&s), ["act-lite"]);
     assert!(mcp_of(&s, "act-lite").is_empty());
-    assert_eq!(s.lines, [line_b("act"), "plugin act101:act-lite: act-lite not found".to_string()]);
+    assert_eq!(s.lines, [line_b("act"), "plugin zygo:act-lite: act-lite not found".to_string()]);
     assert!(s.details.is_empty(), "{:?}", s.details);
     let d = delivered_in(&paths, &sel, Some(empty.as_os_str()), far()).unwrap();
-    assert_eq!(ids(&d), ["act101:act-lite"]);
+    assert_eq!(ids(&d), ["zygo:act-lite"]);
     assert_eq!(d.choice, Some(line_b("act")));
 }
 
@@ -932,10 +923,10 @@ fn np_choice_act101_without_a_server_is_left_out() {
     let bin = nav_bin(&fx, &["act", "act-lite"]);
     let p = Some(bin.as_os_str());
     let s = snap(&paths, &fx.path("session"), cc(), &sel, p).unwrap();
-    assert_eq!(names(&s), ["zygo", "act-lite"]);
+    assert_eq!(names(&s), ["act-lite"]);
     assert_eq!(s.lines, [LINE_B_NO_SERVER]);
     let d = delivered_in(&paths, &sel, p, far()).unwrap();
-    assert_eq!(ids(&d), ["act101:act-lite"]);
+    assert_eq!(ids(&d), ["zygo:act-lite"]);
     assert_eq!(d.choice.as_deref(), Some(LINE_B_NO_SERVER));
     drop(d);
     // A `.mcp.json` with no server is the same case.
@@ -944,7 +935,7 @@ fn np_choice_act101_without_a_server_is_left_out() {
     let (paths, cfg) = nav_market(&fx, empty_servers, "", &["act101", "act-lite"]);
     let bin = nav_bin(&fx, &["act", "act-lite"]);
     let d = delivered_in(&paths, &selection(&cfg, None), Some(bin.as_os_str()), far()).unwrap();
-    assert_eq!(ids(&d), ["act101:act-lite"]);
+    assert_eq!(ids(&d), ["zygo:act-lite"]);
     assert_eq!(d.lines, [LINE_B_NO_SERVER]);
 }
 
@@ -957,10 +948,10 @@ fn np_choice_act101_not_approved_gives_act_lite_and_no_choice_line() {
     let p = Some(bin.as_os_str());
     let want = ["plugin act101:act101: code needs approval; run zygo plugins approve act101:act101"];
     let s = snap(&paths, &fx.path("session"), cc(), &sel, p).unwrap();
-    assert_eq!(names(&s), ["zygo", "act-lite"]);
+    assert_eq!(names(&s), ["act-lite"]);
     assert_eq!(s.lines, want);
     let d = delivered_in(&paths, &sel, p, far()).unwrap();
-    assert_eq!(ids(&d), ["act101:act-lite"]);
+    assert_eq!(ids(&d), ["zygo:act-lite"]);
     assert_eq!(d.lines, want);
     assert_eq!(d.choice, None);
 }
@@ -977,11 +968,11 @@ fn np_choice_act101_store_copy_changed_gives_act_lite_and_no_choice_line() {
     let bin = nav_bin(&fx, &["act", "act-lite"]);
     let p = Some(bin.as_os_str());
     let s = snap(&paths, &fx.path("session"), cc(), &sel, p).unwrap();
-    assert_eq!(names(&s), ["zygo", "act-lite"]);
+    assert_eq!(names(&s), ["act-lite"]);
     assert_eq!(s.details, ["plugin act101:act101: store copy differs from its manifest; run zygo plugins sync"]);
     assert_eq!(s.lines, ["plugins: partial"]);
     let d = delivered_in(&paths, &sel, p, far()).unwrap();
-    assert_eq!(ids(&d), ["act101:act-lite"]);
+    assert_eq!(ids(&d), ["zygo:act-lite"]);
     assert_eq!(d.choice, None);
 }
 
@@ -992,9 +983,9 @@ fn np_choice_act_lite_not_a_candidate_gives_act101_and_no_choice_line() {
     let sel = selection(&cfg, None);
     let bin = nav_bin(&fx, &["act", "act-lite"]);
     let p = Some(bin.as_os_str());
-    let want = ["plugin act101:act-lite: code needs approval; run zygo plugins approve act101:act-lite"];
+    let want = ["plugin zygo:act-lite: code needs approval; run zygo plugins approve zygo:act-lite"];
     let s = snap(&paths, &fx.path("session"), cc(), &sel, p).unwrap();
-    assert_eq!(names(&s), ["zygo", "act101"]);
+    assert_eq!(names(&s), ["act101"]);
     assert_eq!(s.lines, want);
     let d = delivered_in(&paths, &sel, p, far()).unwrap();
     assert_eq!(ids(&d), ["act101:act101"]);
@@ -1006,11 +997,11 @@ fn np_choice_act_lite_not_a_candidate_gives_act101_and_no_choice_line() {
 fn np_choice_only_one_navigation_plugin_is_as_today() {
     let fx = Fx::new();
     let (paths, _) = nav_store(&fx, "");
-    let only_act101 = selection(&nav_cfg(&fx, "[plugins]\ndisable = [\"act101:act-lite\"]\n"), None);
+    let only_act101 = selection(&nav_cfg(&fx, "[plugins]\ndisable = [\"zygo:act-lite\"]\n"), None);
     let empty = nav_bin(&fx, &[]);
     let s = snap(&paths, &fx.path("s1"), cc(), &only_act101, Some(empty.as_os_str())).unwrap();
-    assert_eq!(names(&s), ["zygo", "act101"]);
-    let a = &s.plugins[1];
+    assert_eq!(names(&s), ["act101"]);
+    let a = &s.plugins[0];
     assert_eq!(a.skills, ["hello"]);
     assert!(a.mcp.is_empty());
     assert_eq!(s.lines, ["plugin act101:act101: act not found"]);
@@ -1019,10 +1010,10 @@ fn np_choice_only_one_navigation_plugin_is_as_today() {
     let only_lite = selection(&nav_cfg(&fx, "[plugins]\ndisable = [\"act101:act101\"]\n"), None);
     let bin = nav_bin(&fx, &["act-lite"]);
     let s = snap(&paths, &fx.path("s2"), cc(), &only_lite, Some(bin.as_os_str())).unwrap();
-    assert_eq!(names(&s), ["zygo", "act-lite"]);
+    assert_eq!(names(&s), ["act-lite"]);
     assert!(s.lines.is_empty(), "{:?}", s.lines);
     let d = delivered_in(&paths, &only_lite, Some(bin.as_os_str()), far()).unwrap();
-    assert_eq!(ids(&d), ["act101:act-lite"]);
+    assert_eq!(ids(&d), ["zygo:act-lite"]);
     assert_eq!(d.choice, None);
 }
 
@@ -1031,23 +1022,28 @@ fn np_choice_profile_chooses() {
     let fx = Fx::new();
     let (paths, _) = nav_store(&fx, "");
     // NP§13 item 13: a user config that enables act101 (act-lite is the marketplace default), under the profile.
-    let src = Repo { dir: fx.path("origin-act101") }.src();
-    let cfg = merged(&fx, &(mp("act101", &src, "v1.0.0", None, &["act-lite"]) + "[plugins]\nenable = [\"act101:act101\"]\n"), None);
+    let a = Repo { dir: fx.path("origin-act101") }.src();
+    let z = Repo { dir: fx.path("origin-zygo") }.src();
+    let cfg = merged(
+        &fx,
+        &(mp("act101", &a, "v1.0.0", None, &[]) + &mp("zygo", &z, "v1.0.0", None, &["act-lite"]) + "[plugins]\nenable = [\"act101:act101\"]\n"),
+        None,
+    );
     let base = selection(&cfg, None);
-    assert!(base.default_on.contains(&"act101:act-lite".parse::<zygo_plugins::select::PluginId>().unwrap()), "{:?}", base.default_on);
+    assert!(base.default_on.contains(&"zygo:act-lite".parse::<zygo_plugins::select::PluginId>().unwrap()), "{:?}", base.default_on);
     assert!(!base.default_on.contains(&"act101:act101".parse::<zygo_plugins::select::PluginId>().unwrap()), "{:?}", base.default_on);
     assert!(base.selected.contains(&"act101:act101".parse::<zygo_plugins::select::PluginId>().unwrap()), "{:?}", base.selected);
     let bin = nav_bin(&fx, &["act", "act-lite"]);
     let p = Some(bin.as_os_str());
     let profile =
         |m: &[(&str, bool)]| zygo_config::profile::Profile { plugins: m.iter().map(|(k, v)| (k.to_string(), *v)).collect(), ..Default::default() };
-    let lite = profile(&[("act101:act-lite", true), ("act101:act101", false)]);
+    let lite = profile(&[("zygo:act-lite", true), ("act101:act101", false)]);
     let s = snap(&paths, &fx.path("s1"), cc(), &selection(&cfg, Some(&lite)), p).unwrap();
-    assert_eq!(names(&s), ["zygo", "act-lite"]);
+    assert_eq!(names(&s), ["act-lite"]);
     assert!(s.lines.is_empty(), "{:?}", s.lines);
-    let both = profile(&[("act101:act-lite", true)]);
+    let both = profile(&[("zygo:act-lite", true)]);
     let s = snap(&paths, &fx.path("s2"), cc(), &selection(&cfg, Some(&both)), p).unwrap();
-    assert_eq!(names(&s), ["zygo", "act101"]);
+    assert_eq!(names(&s), ["act101"]);
     assert_eq!(s.lines, [LINE_A]);
 }
 
@@ -1065,13 +1061,18 @@ fn np_choice_line_b_escapes_the_command() {
 fn np_choice_required_act_lite_is_left_out() {
     let fx = Fx::new();
     let (paths, _) = nav_store(&fx, "");
-    let src = Repo { dir: fx.path("origin-act101") }.src();
-    let cfg = merged(&fx, "", Some(&(mp("act101", &src, "v1.0.0", None, &["act101"]) + "required = [\"act-lite\"]\n")));
+    let a = Repo { dir: fx.path("origin-act101") }.src();
+    let z = Repo { dir: fx.path("origin-zygo") }.src();
+    let cfg = merged(
+        &fx,
+        "",
+        Some(&(mp("act101", &a, "v1.0.0", None, &["act101"]) + &mp("zygo", &z, "v1.0.0", None, &[]) + "required = [\"act-lite\"]\n")),
+    );
     let sel = selection(&cfg, None);
-    assert!(sel.required.contains(&"act101:act-lite".parse::<zygo_plugins::select::PluginId>().unwrap()), "{:?}", sel.required);
+    assert!(sel.required.contains(&"zygo:act-lite".parse::<zygo_plugins::select::PluginId>().unwrap()), "{:?}", sel.required);
     let bin = nav_bin(&fx, &["act", "act-lite"]);
     let s = snap(&paths, &fx.path("session"), cc(), &sel, Some(bin.as_os_str())).unwrap();
-    assert_eq!(names(&s), ["zygo", "act101"]);
+    assert_eq!(names(&s), ["act101"]);
     assert_eq!(s.lines, [LINE_A]);
 }
 
@@ -1081,9 +1082,10 @@ fn np_choice_plugins_list_prints_line_a_once() {
     let (paths, _) = nav_store(&fx, "");
     // A manifest entry `act101:zygo`, selected, gives one delivery detail.
     let mut m = read_manifest(&paths.plugin_store).unwrap().unwrap();
-    let mut e = m.plugins.iter().find(|e| e.plugin == "act-lite" && e.marketplace == "act101").unwrap().clone();
+    let mut e = m.plugins.iter().find(|e| e.plugin == "act-lite" && e.marketplace == "zygo").unwrap().clone();
     e.plugin = "zygo".into();
-    copy_tree(&paths.plugin_store.join("act101/act-lite/1.0.0"), &paths.plugin_store.join("act101/zygo/1.0.0"));
+    e.marketplace = "act101".into();
+    copy_tree(&paths.plugin_store.join("zygo/act-lite/1.0.0"), &paths.plugin_store.join("act101/zygo/1.0.0"));
     m.plugins.push(e);
     write_manifest(&paths.plugin_store, &m).unwrap();
     let detail = "  plugin act101:zygo: name zygo is reserved";
@@ -1094,14 +1096,279 @@ fn np_choice_plugins_list_prints_line_a_once() {
     assert_eq!(l.iter().filter(|x| **x == line).count(), 1, "{l:?}");
     // After the three rows, before the detail.
     assert_eq!(l.len(), 5, "{l:?}");
-    assert!(l[2].starts_with("act101:zygo 1.0.0"), "{l:?}");
+    assert!(l[1].starts_with("act101:zygo 1.0.0"), "{l:?}");
     assert_eq!(l[3], line, "{l:?}");
     assert_eq!(l[4], detail, "{l:?}");
     // The rows do not change, apart from the status word of the disabled plugin.
-    let off = list(&nav_cfg(&fx, "[plugins]\nenable = [\"act101:zygo\"]\ndisable = [\"act101:act-lite\"]\n"), None, &paths, p);
+    let off = list(&nav_cfg(&fx, "[plugins]\nenable = [\"act101:zygo\"]\ndisable = [\"zygo:act-lite\"]\n"), None, &paths, p);
     assert!(!off.iter().any(|x| x.contains("left out")), "{off:?}");
     assert_eq!(off.last().map(String::as_str), Some(detail), "{off:?}");
-    assert_eq!(l[0], off[0].replace("(disabled)", "(default)"));
-    assert!(l[0].starts_with("act101:act-lite 1.0.0 (default)"), "{l:?}");
+    assert_eq!(l[2], off[2].replace("(disabled)", "(default)"));
+    assert!(l[2].starts_with("zygo:act-lite 1.0.0 (default)"), "{l:?}");
+    assert_eq!(l[0], off[0]);
     assert_eq!(l[1], off[1]);
+}
+
+// ---- MK-4: the act101 startup rule (marketplace design MK§6.6) ----
+//
+// The rows: `user` (case 1: a user marketplace delivers a plugin named act101), `user_unusable` (case 1, its command is
+// not found: choice line B), `own` (case 2: the client's own installed-plugins file holds act101), `own_and_unusable`
+// (both: case 2 decides), `none` (no act101: act-lite is delivered), `act_program` (the program `act` alone does not
+// count), `own_file` (the reader of the installed-plugins file). The client rows run for Claude Code (`_cc`) and, where
+// the row applies, for OpenCode (`_oc`; it has case 1 only).
+
+const MK_LINE_USER: &str = "plugin zygo:act-lite: left out; vendor:act101 is the navigation plugin";
+const MK_LINE_OWN: &str = "plugin zygo:act-lite: left out; act101 is installed in Claude Code";
+
+fn oc() -> Agent {
+    "opencode".parse::<Agent>().unwrap()
+}
+
+/// The marketplace `zygo` with act-lite (approved), and, when `act101` is `Some`, the marketplace `vendor` with it
+/// (approved). The marketplace name `vendor` is not `act101`: the match is by plugin name.
+fn mk_store(fx: &Fx, act101: Option<PluginSpec>) -> (zygo_core::paths::Paths, zygo_config::Merged) {
+    let lite = [nav_spec("act-lite", "act-lite")];
+    let mut markets: Vec<(&str, &[PluginSpec])> = vec![("zygo", &lite)];
+    let own = act101.map(|a| [a]);
+    if let Some(o) = &own {
+        markets.push(("vendor", o));
+    }
+    let (paths, cfg) = stored_multi(fx, &markets, "");
+    approve(&paths, "zygo", "act-lite");
+    if own.is_some() {
+        approve(&paths, "vendor", "act101");
+    }
+    (paths, cfg)
+}
+
+/// A client config folder whose installed-plugins file holds `keys`.
+fn mk_client_dir(fx: &Fx, keys: &[&str]) -> PathBuf {
+    let dir = fx.path("client");
+    std::fs::create_dir_all(dir.join("plugins")).unwrap();
+    let plugins: serde_json::Map<String, serde_json::Value> = keys.iter().map(|k| (k.to_string(), serde_json::json!([]))).collect();
+    std::fs::write(dir.join("plugins/installed_plugins.json"), serde_json::json!({"version": 2, "plugins": plugins}).to_string()).unwrap();
+    dir
+}
+
+fn mk_own(fx: &Fx, agent: Agent, keys: &[&str]) -> Option<String> {
+    zygo_plugins::select::client_own_act101(agent.spec(), &mk_client_dir(fx, keys))
+}
+
+#[test] // row `user`, Claude Code
+fn mk_nav_user_act101_leaves_act_lite_out_cc() {
+    let fx = Fx::new();
+    let (paths, cfg) = mk_store(&fx, Some(nav_spec("act101", "act")));
+    let sel = selection(&cfg, None);
+    let bin = nav_bin(&fx, &["act", "act-lite"]);
+    let session = fx.path("session");
+    let s = snap(&paths, &session, cc(), &sel, Some(bin.as_os_str())).unwrap();
+    assert_eq!(names(&s), ["act101"]);
+    assert!(!session.join("plugins/act-lite").exists());
+    assert_eq!(s.lines, [MK_LINE_USER]);
+}
+
+#[test] // row `user`, OpenCode
+fn mk_nav_user_act101_leaves_act_lite_out_oc() {
+    let fx = Fx::new();
+    let (paths, cfg) = mk_store(&fx, Some(nav_spec("act101", "act")));
+    let bin = nav_bin(&fx, &["act", "act-lite"]);
+    let d = delivered_in(&paths, &selection(&cfg, None), Some(bin.as_os_str()), far()).unwrap();
+    assert_eq!(ids(&d), ["vendor:act101"]);
+    assert_eq!(d.lines, [MK_LINE_USER]);
+    assert_eq!(oc().spec().installed_plugins, None);
+}
+
+#[test] // row `user_unusable`, Claude Code: choice line B, act-lite stays
+fn mk_nav_user_unusable_keeps_act_lite_cc() {
+    let fx = Fx::new();
+    let (paths, cfg) = mk_store(&fx, Some(nav_spec("act101", "act")));
+    let sel = selection(&cfg, None);
+    let bin = nav_bin(&fx, &["act-lite"]);
+    let s = snap(&paths, &fx.path("session"), cc(), &sel, Some(bin.as_os_str())).unwrap();
+    assert_eq!(names(&s), ["act-lite"]);
+    assert_eq!(s.lines, ["plugin vendor:act101: left out, act not found; zygo:act-lite is the navigation plugin"]);
+}
+
+#[test] // row `user_unusable`, OpenCode
+fn mk_nav_user_unusable_keeps_act_lite_oc() {
+    let fx = Fx::new();
+    let (paths, cfg) = mk_store(&fx, Some(nav_spec("act101", "act")));
+    let bin = nav_bin(&fx, &["act-lite"]);
+    let d = delivered_in(&paths, &selection(&cfg, None), Some(bin.as_os_str()), far()).unwrap();
+    assert_eq!(ids(&d), ["zygo:act-lite"]);
+    assert_eq!(d.lines, ["plugin vendor:act101: left out, act not found; zygo:act-lite is the navigation plugin"]);
+}
+
+#[test] // row `own`, Claude Code: a client-own act101 leaves act-lite out, with the case 2 line
+fn mk_nav_own_act101_leaves_act_lite_out_cc() {
+    let fx = Fx::new();
+    let (paths, cfg) = mk_store(&fx, None);
+    let mut sel = selection(&cfg, None);
+    sel.client_act101 = mk_own(&fx, cc(), &["act101@act101-marketplace"]);
+    assert_eq!(sel.client_act101.as_deref(), Some("Claude Code"));
+    let bin = nav_bin(&fx, &["act-lite"]);
+    let session = fx.path("session");
+    let s = snap(&paths, &session, cc(), &sel, Some(bin.as_os_str())).unwrap();
+    assert_eq!(names(&s), Vec::<&str>::new());
+    assert!(!session.join("plugins/act-lite").exists());
+    assert_eq!(s.lines, [MK_LINE_OWN]);
+    assert!(s.details.is_empty(), "{:?}", s.details);
+}
+
+#[test] // row `own`, OpenCode: no installed-plugins file, so no case 2
+fn mk_nav_own_act101_does_not_apply_to_opencode_oc() {
+    let fx = Fx::new();
+    let (paths, cfg) = mk_store(&fx, None);
+    assert_eq!(mk_own(&fx, oc(), &["act101@x"]), None);
+    let bin = nav_bin(&fx, &["act-lite"]);
+    let d = delivered_in(&paths, &selection(&cfg, None), Some(bin.as_os_str()), far()).unwrap();
+    assert_eq!(ids(&d), ["zygo:act-lite"]);
+    assert!(d.lines.is_empty(), "{:?}", d.lines);
+}
+
+#[test] // row `own_and_unusable`: a user act101 with no command and a client-own one: case 2 decides
+fn mk_nav_own_and_unusable_user_act101_leaves_act_lite_out_cc() {
+    let fx = Fx::new();
+    let (paths, cfg) = mk_store(&fx, Some(nav_spec("act101", "act")));
+    let mut sel = selection(&cfg, None);
+    sel.client_act101 = mk_own(&fx, cc(), &["act101@x"]);
+    let bin = nav_bin(&fx, &["act-lite"]);
+    let s = snap(&paths, &fx.path("session"), cc(), &sel, Some(bin.as_os_str())).unwrap();
+    assert!(!names(&s).contains(&"act-lite"), "{:?}", names(&s));
+    assert_eq!(s.lines.iter().filter(|l| *l == MK_LINE_OWN).count(), 1, "{:?}", s.lines);
+    assert!(!s.lines.iter().any(|l| l.contains("is the navigation plugin")), "{:?}", s.lines);
+}
+
+#[test] // row `none`, Claude Code: no act101, act-lite is delivered as each default plugin is
+fn mk_nav_none_delivers_act_lite_cc() {
+    let fx = Fx::new();
+    let (paths, cfg) = mk_store(&fx, None);
+    let bin = nav_bin(&fx, &["act-lite"]);
+    let s = snap(&paths, &fx.path("session"), cc(), &selection(&cfg, None), Some(bin.as_os_str())).unwrap();
+    assert_eq!(names(&s), ["act-lite"]);
+    assert_eq!(mcp_of(&s, "act-lite"), ["act-lite"]);
+    assert!(s.lines.is_empty(), "{:?}", s.lines);
+}
+
+#[test] // row `none`, OpenCode
+fn mk_nav_none_delivers_act_lite_oc() {
+    let fx = Fx::new();
+    let (paths, cfg) = mk_store(&fx, None);
+    let bin = nav_bin(&fx, &["act-lite"]);
+    let d = delivered_in(&paths, &selection(&cfg, None), Some(bin.as_os_str()), far()).unwrap();
+    assert_eq!(ids(&d), ["zygo:act-lite"]);
+    assert!(d.lines.is_empty() && d.choice.is_none(), "{:?}", d.lines);
+}
+
+#[test] // row `act_program`: the program `act` alone does not count (Claude Code)
+fn mk_nav_act_program_alone_does_not_count_cc() {
+    let fx = Fx::new();
+    let (paths, cfg) = mk_store(&fx, None);
+    let bin = nav_bin(&fx, &["act", "act-lite"]);
+    let s = snap(&paths, &fx.path("session"), cc(), &selection(&cfg, None), Some(bin.as_os_str())).unwrap();
+    assert_eq!(names(&s), ["act-lite"]);
+    assert!(s.lines.is_empty(), "{:?}", s.lines);
+}
+
+#[test] // row `act_program` (OpenCode)
+fn mk_nav_act_program_alone_does_not_count_oc() {
+    let fx = Fx::new();
+    let (paths, cfg) = mk_store(&fx, None);
+    let bin = nav_bin(&fx, &["act", "act-lite"]);
+    let d = delivered_in(&paths, &selection(&cfg, None), Some(bin.as_os_str()), far()).unwrap();
+    assert_eq!(ids(&d), ["zygo:act-lite"]);
+    assert!(d.lines.is_empty(), "{:?}", d.lines);
+}
+
+#[test] // row `own_file`: the plugin name decides; a bad or missing file is no case 2
+fn mk_nav_own_file_reads_the_plugin_name_only_cc() {
+    let fx = Fx::new();
+    assert_eq!(mk_own(&fx, cc(), &["act101@a", "other@b"]).as_deref(), Some("Claude Code"));
+    assert_eq!(mk_own(&fx, cc(), &["other@act101", "act101-extra@m", "my-act101@m"]), None);
+    assert_eq!(mk_own(&fx, cc(), &[]), None);
+    let dir = mk_client_dir(&fx, &["act101@a"]);
+    let f = dir.join("plugins/installed_plugins.json");
+    for bad in ["", "not json", "[]", "{\"plugins\": 3}", "{\"plugins\": [\"act101@a\"]}"] {
+        std::fs::write(&f, bad).unwrap();
+        assert_eq!(zygo_plugins::select::client_own_act101(cc().spec(), &dir), None, "{bad:?}");
+    }
+    assert_eq!(zygo_plugins::select::client_own_act101(cc().spec(), &fx.path("no-such-dir")), None);
+}
+
+// ---- MK-8: the client plugin `zygo` comes from the marketplace `zygo` (MK§6.7) ----
+
+/// The plugin `zygo` as a marketplace spec: the files of `embedded::files`, the way `scripts/build-marketplace.sh`
+/// writes them, with the version of the test marketplace in its manifest.
+fn client_spec() -> PluginSpec {
+    let version = format!("\"version\": \"{}\"", env!("CARGO_PKG_VERSION"));
+    embedded::files().into_iter().fold(PluginSpec::new("zygo"), |s, (rel, bytes)| {
+        let bytes = if rel == ".claude-plugin/plugin.json" {
+            String::from_utf8(bytes).unwrap().replace(&version, "\"version\": \"1.0.0\"").into_bytes()
+        } else {
+            bytes
+        };
+        s.file(Box::leak(rel.into_boxed_str()), bytes)
+    })
+}
+
+#[test]
+fn mk_client_plugin_reserved_names() {
+    assert!(!embedded::is_reserved("zygo", "zygo"));
+    assert!(embedded::is_reserved("team", "zygo"));
+    assert!(embedded::is_reserved("act101", "zygo"));
+    assert!(!embedded::is_reserved("team", "demo"));
+    assert!(!embedded::is_reserved("zygo", "act-lite"));
+}
+
+#[test]
+fn mk_client_plugin_is_delivered_from_the_marketplace_zygo_with_no_approval() {
+    let fx = Fx::new();
+    let (paths, cfg) = stored_multi(&fx, &[("zygo", &[client_spec()])], "");
+    let sel = selection(&cfg, None);
+    assert!(sel.default_on.iter().any(|id| id.to_string() == "zygo:zygo"));
+    // no approval of any kind was given: the plugin has no code and no digest
+    assert_eq!(entry_of(&paths, "zygo", "zygo").digest, None);
+    let d = delivered_in(&paths, &sel, None, far()).unwrap();
+    assert_eq!(ids(&d), ["zygo:zygo"]);
+    assert!(d.lines.is_empty() && d.details.is_empty(), "{:?} {:?}", d.lines, d.details);
+    let session = fx.path("session");
+    let s = snap(&paths, &session, cc(), &sel, None).unwrap();
+    assert!(s.lines.is_empty() && s.details.is_empty(), "{:?} {:?}", s.lines, s.details);
+    assert_eq!(s.plugins.len(), 1);
+    let p = &s.plugins[0];
+    assert_eq!((p.marketplace.as_str(), p.name.as_str()), ("zygo", "zygo"));
+    assert_eq!(p.dir, Some(session.join("plugins/zygo")));
+    // the client names stay: /zygo:<verb> (one command file for each verb) and the skill zygo:zygo-cli
+    assert_eq!(p.commands.len(), VERB_SPECS.len());
+    for v in VERB_SPECS {
+        assert!(session.join(format!("plugins/zygo/commands/{}.md", v.name)).is_file(), "{}", v.name);
+        assert!(p.commands.iter().any(|c| c == v.name), "{}", v.name);
+    }
+    assert!(p.skills.iter().any(|k| k == "zygo-cli"), "{:?}", p.skills);
+    assert_eq!(std::fs::read(session.join("plugins/zygo/skills/zygo-cli/SKILL.md")).unwrap(), file("skills/zygo-cli/SKILL.md").into_bytes());
+}
+
+#[test]
+fn mk_client_plugin_of_another_marketplace_is_refused_at_sync_and_at_delivery() {
+    let fx = Fx::new();
+    let r = build_market(&fx, "origin", &[client_spec(), PluginSpec::new("demo")]);
+    let cfg = merged(&fx, &mp("team", &r.src(), "v1.0.0", None, &["demo", "zygo"]), None);
+    let paths = paths(&fx);
+    let rep = zygo_plugins::sync::sync_with(&cfg, &paths, WIDE_TOTAL, &opts(&fx));
+    assert_eq!(rep.failures, [("team:zygo".to_string(), "plugin name zygo is reserved".to_string())]);
+    // a planted store entry is not delivered either
+    plant_zygo(&paths);
+    let s = snap(&paths, &fx.path("session"), cc(), &selection(&cfg, None), None).unwrap();
+    assert_eq!(s.details, vec!["plugin team:zygo: name zygo is reserved"]);
+    assert_eq!(names(&s), ["demo"]);
+    assert!(!fx.path("session/plugins/zygo").exists());
+}
+
+#[test]
+fn mk_client_plugin_missing_from_the_store_is_not_in_the_snapshot() {
+    let fx = Fx::new();
+    let (paths, cfg) = stored_multi(&fx, &[("zygo", &[client_spec()])], "");
+    std::fs::remove_dir_all(paths.plugin_store.join("zygo/zygo")).unwrap();
+    let s = snap(&paths, &fx.path("session"), cc(), &selection(&cfg, None), None).unwrap();
+    assert!(s.plugins.is_empty() && !fx.path("session/plugins/zygo").exists());
 }

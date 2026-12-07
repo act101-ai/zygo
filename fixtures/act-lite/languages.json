@@ -1,7 +1,7 @@
 {
-  "act_lite": "v1.2.9",
-  "retrieved_from": "https://github.com/act101-ai/act-lite/tree/v1.2.9",
-  "file_names_from": "https://github.com/act101-ai/act-lite/blob/v1.2.9/README.md#languages",
+  "act_lite": "v1.3.9",
+  "retrieved_from": "https://github.com/act101-ai/act-lite/tree/v1.3.9",
+  "file_names_from": "https://github.com/act101-ai/act-lite/blob/v1.3.9/README.md#languages",
   "languages_count": 43,
   "same_names_as_mcp_status_tool": true,
   "languages": [
@@ -11,7 +11,7 @@
       "extensions": [
         "astro"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/astro.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/astro.rs"
     },
     {
       "language": "Bash",
@@ -20,7 +20,7 @@
         "sh",
         "bash"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/bash.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/bash.rs"
     },
     {
       "language": "C",
@@ -29,7 +29,7 @@
         "c",
         "h"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/c.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/c.rs"
     },
     {
       "language": "CMake",
@@ -37,7 +37,7 @@
       "extensions": [
         "cmake"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/cmake.rs",
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/cmake.rs",
       "file_names": [
         "CMakeLists.txt"
       ]
@@ -52,7 +52,7 @@
         "hpp",
         "h"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/cpp.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/cpp.rs"
     },
     {
       "language": "C#",
@@ -61,7 +61,7 @@
         "cs",
         "csx"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/csharp.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/csharp.rs"
     },
     {
       "language": "CSS",
@@ -69,7 +69,7 @@
       "extensions": [
         "css"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/css.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/css.rs"
     },
     {
       "language": "Dart",
@@ -77,7 +77,7 @@
       "extensions": [
         "dart"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/dart.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/dart.rs"
     },
     {
       "language": "Dockerfile",
@@ -85,7 +85,7 @@
       "extensions": [
         "dockerfile"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/dockerfile.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/dockerfile.rs"
     },
     {
       "language": "Elixir",
@@ -94,7 +94,7 @@
         "ex",
         "exs"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/elixir.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/elixir.rs"
     },
     {
       "language": "Go",
@@ -102,7 +102,7 @@
       "extensions": [
         "go"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/go.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/go.rs"
     },
     {
       "language": "GraphQL",
@@ -112,7 +112,7 @@
         "graphqls",
         "gql"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/graphql.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/graphql.rs"
     },
     {
       "language": "HCL/Terraform",
@@ -121,7 +121,7 @@
         "hcl",
         "tf"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/hcl_terraform.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/hcl_terraform.rs"
     },
     {
       "language": "HTML",
@@ -130,7 +130,7 @@
         "html",
         "htm"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/html.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/html.rs"
     },
     {
       "language": "Java",
@@ -138,7 +138,7 @@
       "extensions": [
         "java"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/java.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/java.rs"
     },
     {
       "language": "JavaScript",
@@ -148,7 +148,7 @@
         "mjs",
         "cjs"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/javascript.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/javascript.rs"
     },
     {
       "language": "JSON",
@@ -156,7 +156,7 @@
       "extensions": [
         "json"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/json.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/json.rs"
     },
     {
       "language": "JSONC",
@@ -165,7 +165,7 @@
         "jsonc",
         "code-workspace"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/jsonc.rs",
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/jsonc.rs",
       "file_names": [
         "tsconfig.json",
         "jsconfig.json",
@@ -182,7 +182,7 @@
       "extensions": [
         "jsx"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/jsx.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/jsx.rs"
     },
     {
       "language": "Julia",
@@ -190,7 +190,7 @@
       "extensions": [
         "jl"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/julia.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/julia.rs"
     },
     {
       "language": "Kotlin",
@@ -199,7 +199,7 @@
         "kt",
         "kts"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/kotlin.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/kotlin.rs"
     },
     {
       "language": "Lua",
@@ -207,7 +207,7 @@
       "extensions": [
         "lua"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/lua.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/lua.rs"
     },
     {
       "language": "Make",
@@ -216,7 +216,7 @@
         "mk",
         "mak"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/make.rs",
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/make.rs",
       "file_names": [
         "Makefile",
         "makefile",
@@ -233,7 +233,7 @@
         "mkd",
         "mkdn"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/markdown.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/markdown.rs"
     },
     {
       "language": "Nix",
@@ -241,7 +241,7 @@
       "extensions": [
         "nix"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/nix.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/nix.rs"
     },
     {
       "language": "PHP",
@@ -249,7 +249,7 @@
       "extensions": [
         "php"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/php.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/php.rs"
     },
     {
       "language": "Protocol Buffers",
@@ -257,7 +257,7 @@
       "extensions": [
         "proto"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/protobuf.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/protobuf.rs"
     },
     {
       "language": "Python",
@@ -267,7 +267,7 @@
         "pyi",
         "pyw"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/python.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/python.rs"
     },
     {
       "language": "R",
@@ -276,7 +276,7 @@
         "R",
         "r"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/r.rs",
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/r.rs",
       "file_names": [
         ".Rprofile"
       ]
@@ -288,7 +288,7 @@
         "rb",
         "rake"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/ruby.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/ruby.rs"
     },
     {
       "language": "Rust",
@@ -296,7 +296,7 @@
       "extensions": [
         "rs"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/rust.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/rust.rs"
     },
     {
       "language": "Scala",
@@ -305,7 +305,7 @@
         "scala",
         "sc"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/scala.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/scala.rs"
     },
     {
       "language": "SCSS",
@@ -313,7 +313,7 @@
       "extensions": [
         "scss"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/scss.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/scss.rs"
     },
     {
       "language": "SQL",
@@ -321,7 +321,7 @@
       "extensions": [
         "sql"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/sql.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/sql.rs"
     },
     {
       "language": "Svelte",
@@ -329,7 +329,7 @@
       "extensions": [
         "svelte"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/svelte.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/svelte.rs"
     },
     {
       "language": "Swift",
@@ -337,7 +337,7 @@
       "extensions": [
         "swift"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/swift.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/swift.rs"
     },
     {
       "language": "TOML",
@@ -345,7 +345,7 @@
       "extensions": [
         "toml"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/toml.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/toml.rs"
     },
     {
       "language": "TSX",
@@ -353,7 +353,7 @@
       "extensions": [
         "tsx"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/tsx.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/tsx.rs"
     },
     {
       "language": "TypeScript",
@@ -363,7 +363,7 @@
         "mts",
         "cts"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/typescript.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/typescript.rs"
     },
     {
       "language": "Vue",
@@ -371,7 +371,7 @@
       "extensions": [
         "vue"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/vue.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/vue.rs"
     },
     {
       "language": "XML",
@@ -391,7 +391,7 @@
         "resx",
         "xaml"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/xml.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/xml.rs"
     },
     {
       "language": "YAML",
@@ -400,7 +400,7 @@
         "yaml",
         "yml"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/yaml.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/yaml.rs"
     },
     {
       "language": "Zig",
@@ -408,7 +408,7 @@
       "extensions": [
         "zig"
       ],
-      "source": "https://github.com/act101-ai/act-lite/blob/v1.2.9/crates/act-lite-parser/src/languages/zig.rs"
+      "source": "https://github.com/act101-ai/act-lite/blob/v1.3.9/crates/act-lite-parser/src/languages/zig.rs"
     }
   ]
 }

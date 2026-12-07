@@ -3,8 +3,9 @@
 # Usage: install.sh [--version <v>] [--dry-run]
 # Environment: ZYGO_INSTALL_DIR (default $HOME/.local/bin), ZYGO_BASE_URL (mirror), ZYGO_TARGET (target triple),
 # ZYGO_ACT_LITE_INSTALLER (URL of act-lite's install.sh).
-# Code navigation: act101's `act` found -> plugin act101:act101; else `act-lite` found -> act101:act-lite;
-# else act-lite is installed by its own installer and act101:act-lite is used.
+# Code navigation (marketplace design MK§6.6): act101's `act` found -> no act-lite program is installed; zygo leaves
+# act-lite out when the act101 plugin is installed. Else `act-lite` found -> it is used; else act-lite is installed by
+# its own installer. No plugin setting is written: zygo:act-lite is on by default.
 REPO="act101-ai/zygo"
 set -eu
 
@@ -83,12 +84,9 @@ main() {
         echo "would verify checksum"
         echo "would install $dest"
         case $nav in
-            act) echo "found act: would enable act101:act101 and disable act101:act-lite" ;;
-            act-lite) echo "found act-lite: would enable act101:act-lite and disable act101:act101" ;;
-            none)
-                echo "would install act-lite with $act_lite_installer"
-                echo "would enable act101:act-lite and disable act101:act101"
-                ;;
+            act) echo "found act: zygo leaves act-lite out when the act101 plugin is installed" ;;
+            act-lite) echo "found act-lite: zygo uses plugin zygo:act-lite" ;;
+            none) echo "would install act-lite with $act_lite_installer" ;;
         esac
         exit 0
     fi
@@ -139,26 +137,16 @@ main() {
         echo "installed zygo $label to $dest"
     fi
 
-    # The plugin selection is written with the zygo just installed (spec §15.2); stdin is closed so a
-    # `curl | sh` script is not read by a child.
-    plugin() {
-        "$dest" plugins "$@" </dev/null >/dev/null ||
-            { echo "install: zygo plugins $* failed; run it again when the cause is fixed" >&2; exit 1; }
-    }
-    if [ "$nav" = none ]; then
-        get "$act_lite_installer" "$alsh" || { echo "install: cannot download $act_lite_installer" >&2; exit 1; }
-        sh "$alsh" </dev/null || { echo "install: act-lite install failed; see https://github.com/act101-ai/act-lite#install" >&2; exit 1; }
-        nav=act-lite
-    fi
-    if [ "$nav" = act ]; then
-        plugin enable act101:act101 --yes
-        plugin disable act101:act-lite
-        echo "found act: using plugin act101:act101"
-    else
-        plugin enable act101:act-lite --yes
-        plugin disable act101:act101
-        echo "using plugin act101:act-lite"
-    fi
+    # With act found, no act-lite program is installed and no plugin setting is written.
+    case $nav in
+        act) echo "found act: zygo leaves act-lite out when the act101 plugin is installed" ;;
+        act-lite) echo "found act-lite: zygo uses plugin zygo:act-lite" ;;
+        none)
+            get "$act_lite_installer" "$alsh" || { echo "install: cannot download $act_lite_installer" >&2; exit 1; }
+            sh "$alsh" </dev/null || { echo "install: act-lite install failed; see https://github.com/act101-ai/act-lite#install" >&2; exit 1; }
+            echo "installed act-lite: zygo uses plugin zygo:act-lite"
+            ;;
+    esac
 
     case ":$PATH:" in
         *":$dir:"*) ;;

@@ -218,7 +218,7 @@
         "A-9": {
           "tier": "extra",
           "grade": "partial",
-          "value": 0.9090909090909091,
+          "value": 0.9166666666666666,
           "url": "https://code.claude.com/docs/en/statusline",
           "missing": [
             {
@@ -292,16 +292,16 @@
           "partial": 1,
           "none": 0,
           "na": 0,
-          "met": 19,
-          "applicable": 20
+          "met": 20,
+          "applicable": 21
         },
         "total": {
           "full": 23,
           "partial": 4,
           "none": 0,
           "na": 0,
-          "met": 79,
-          "applicable": 84
+          "met": 80,
+          "applicable": 85
         },
         "bar": {
           "verdict": "meets bar",
@@ -614,12 +614,17 @@
         "A-9": {
           "tier": "extra",
           "grade": "partial",
-          "value": 0.9,
+          "value": 0.8181818181818182,
           "url": "https://opencode.ai/docs/cli/",
           "missing": [
             {
               "criterion": "A-9.10",
               "text": "The user's line 1 layout, icon set and colors apply to the client's status surface.",
+              "reason": "zygo writes no status surface for OpenCode"
+            },
+            {
+              "criterion": "A-9.12",
+              "text": "The seven-day subscription quota that is left shows on the client's status surface when the main role's provider is a subscription (`claude` or `codex`).",
               "reason": "zygo writes no status surface for OpenCode"
             }
           ],
@@ -718,7 +723,7 @@
           "none": 2,
           "na": 0,
           "met": 15,
-          "applicable": 19
+          "applicable": 20
         },
         "total": {
           "full": 16,
@@ -726,7 +731,7 @@
           "none": 2,
           "na": 0,
           "met": 64,
-          "applicable": 82
+          "applicable": 83
         },
         "bar": {
           "verdict": "meets bar",
@@ -741,7 +746,7 @@
         "total": 84,
         "core": 96,
         "standard": 76,
-        "extra": 65
+        "extra": 63
       }
     }
   ],
@@ -1254,13 +1259,18 @@
         "A-9": {
           "tier": "extra",
           "grade": "partial",
-          "value": 0.9090909090909091,
+          "value": 0.8333333333333334,
           "url": "https://antigravity.google/docs/cli/statusline/",
           "missing": [
             {
               "criterion": "A-9.6",
               "text": "Each status command that zygo writes runs in each shell the client uses.",
               "reason": "Mechanism: none. agy runs status commands via sh -c / cmd /c; the cmd /c quoting of the zygo command on Windows is unverified."
+            },
+            {
+              "criterion": "A-9.12",
+              "text": "The seven-day subscription quota that is left shows on the client's status surface when the main role's provider is a subscription (`claude` or `codex`).",
+              "reason": "no status surface that zygo writes"
             }
           ],
           "na": [],
@@ -1420,7 +1430,7 @@
           "none": 2,
           "na": 0,
           "met": 15,
-          "applicable": 20
+          "applicable": 21
         },
         "total": {
           "full": 10,
@@ -1428,7 +1438,7 @@
           "none": 9,
           "na": 0,
           "met": 45,
-          "applicable": 84
+          "applicable": 85
         },
         "bar": {
           "verdict": "below bar",
@@ -1445,7 +1455,7 @@
         "total": 55,
         "core": 62,
         "standard": 43,
-        "extra": 56
+        "extra": 55
       },
       "assessment": true,
       "note": "Projected grades: what zygo can implement for agy within the Antigravity terms (clause 6, read 2026-12-03), not what zygo implements. No zygo proxy in agy's model path: 6(a) forbids its OAuth tokens in third-party software and 6(b) a raw model proxy or a changed runtime; no login pool (6(c)). Role routing is by subagent model tier only. Verified locally: agy 1.5.20 --version and --help (--settings is per session). Decision: no-go as a client."

@@ -302,6 +302,11 @@ status = "met"
 evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]
 
 [[grade]]
+criterion = "A-9.12"
+status = "met"
+evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::quota_examples_of_the_bar_text_cells_and_slot", "test:crates/zygo-hooks/tests/statusline_render.rs::quota_replaces_spend_and_the_plain_set_uses_squares", "test:crates/zygo-hooks/tests/statusline_data.rs::quota_claude_left_is_the_rounded_remainder", "test:crates/zygo-hooks/tests/statusline_data.rs::quota_codex_gauge_from_the_status_fields", "test:crates/zygo-proxy/tests/codex_quota.rs::a_codex_response_stores_the_window_and_a_later_one_replaces_it"]
+
+[[grade]]
 criterion = "A-10.1"
 status = "met"
 evidence = ["test:crates/zygo-launch/tests/launcher.rs::denylist_removes_provider_and_routing_names", "test:crates/zygo-launch/tests/launcher.rs::denylist_removes_the_claude_code_markers_and_the_member_names", "test:crates/zygo-launch/tests/launcher.rs::denylist_folds_case_with_windows_rules", "test:crates/zygo-launch/tests/stub_launch.rs::non_member_child_has_neither_workspace_name_nor_a_marker"]
@@ -320,7 +325,7 @@ evidence = ["test:crates/zygo-launch/tests/premise.rs::claude_code_plugin_snapsh
 [[grade]]
 criterion = "A-11.2"
 status = "met"
-evidence = ["test:crates/zygo-plugins/tests/snapshot.rs::claude_snapshot_has_plugin_dirs_and_the_embedded_plugin", "test:crates/zygo-launch/tests/claude_code.rs::settings_env_agents_and_mcp_match_fixtures"]
+evidence = ["test:crates/zygo-launch/tests/claude_code.rs::settings_env_agents_and_mcp_match_fixtures"]
 
 [[grade]]
 criterion = "A-11.3"

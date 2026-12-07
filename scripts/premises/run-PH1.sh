@@ -70,7 +70,7 @@ git_ -C "$M" tag v1.0.0
 # The config: the built-in marketplace off (no sync, no network), one model on a provider that is never called.
 cat >"$H/config.toml" <<T
 [[marketplace]]
-name = "act101"
+name = "zygo"
 ref = ""
 
 [[model]]

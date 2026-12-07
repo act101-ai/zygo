@@ -705,3 +705,27 @@ fn one_budget_per_operation() {
     assert!(e >= Duration::from_secs(2) && e < Duration::from_secs(4), "{e:?}");
     // 2 s of budget used, 2 s of slack below the 6 s of per-call bounds
 }
+
+// §13.2 note 2026-12-06: `resolve_unit` is `resolve` with no lookup.
+#[test]
+fn resolve_unit_explicit_wins_then_detection_order_then_branch() {
+    let env = Env::new();
+    let d = repo_with(&env, "ru", "feat-x", &[]);
+    // Branch fallback: the sources before `branch` give nothing.
+    let u = current::resolve_unit(&d, &all()).unwrap();
+    assert_eq!((u.unit().as_str(), u.title.as_deref()), ("branch:feat-x", None));
+    // Detection order: `github` on branch `7-fix` wins over `branch` only when it is listed first.
+    let g = repo_with(&env, "ru-gh", "7-fix", &["https://github.com/o/r.git"]);
+    let u = current::resolve_unit(&g, &cfg(&["github", "branch"])).unwrap();
+    assert_eq!((u.unit().as_str(), u.title.as_deref()), ("github:o-r-7", None));
+    assert_eq!(current::resolve_unit(&g, &cfg(&["branch", "github"])).unwrap().unit(), "branch:7-fix");
+    let only_branch = current::resolve_unit(&d, &cfg(&["branch"])).unwrap();
+    assert_eq!(only_branch.unit(), "branch:feat-x");
+    assert!(current::resolve_unit(&d, &cfg(&["no-such-source"])).is_none());
+    // Explicit setting wins over detection.
+    fs::write(d.join(".git/zygo-work"), "branch other\n").unwrap();
+    let u = current::resolve_unit(&d, &all()).unwrap();
+    assert_eq!((u.unit().as_str(), u.lookup_failed.as_deref()), ("branch:other", None));
+    // Not a repository: none.
+    assert!(current::resolve_unit(&plain(&env), &all()).is_none());
+}

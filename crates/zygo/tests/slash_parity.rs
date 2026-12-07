@@ -298,8 +298,8 @@ const SAME: &[(&str, &str, bool, i32, &str, bool)] = &[
     ("plan", "report waiting on CI", false, 2, PLAN_OUTSIDE, false),
     ("plan", "clear", false, 2, PLAN_OUTSIDE, false),
     ("plan", "report x --frob", true, 2, PLAN_USAGE, false),
-    ("plugins", "", false, 0, "act101:act-lite (not synced)\nact101:structured-dialog (not synced)", false),
-    ("plugins", "list", false, 0, "act101:act-lite (not synced)\nact101:structured-dialog (not synced)", false),
+    ("plugins", "", false, 0, "zygo:act-lite (not synced)\nzygo:structured-dialog (not synced)", false),
+    ("plugins", "list", false, 0, "zygo:act-lite (not synced)\nzygo:structured-dialog (not synced)", false),
     ("plugins", "disable nope:x", false, 1, "marketplace nope is not configured", false),
     ("marketplace", "list", false, 0, "act101 github:act101-ai/act101 ", false),
     ("marketplace", "remove nope", false, 1, "marketplace nope is not configured", false),
@@ -408,7 +408,7 @@ const STATUSLINE_REMOVED: &str = "zygo statusline: the compact and verbose style
 
 /// Status line design SL§6.5: the first line of the no-argument form of `statusline` when no layer sets a key.
 const STATUSLINE_SHOW: &str =
-    "line1: phase,name,mail,work,worktree model,profile ctx,bar,threshold tokens spend cache trimmed runtime stale,marker update (default)\n";
+    "line1: phase,name,mail,work,worktree model,profile ctx,bar,threshold tokens spend,quota,quota.reset cache trimmed runtime stale,marker update (default)\n";
 
 /// Status line design SL§6.5: the usage line of `statusline`.
 const STATUSLINE_USAGE: &str =
@@ -612,6 +612,24 @@ fn limits_are_refused_with_the_limit_named_by_both_forms() {
         assert_eq!(a.effect(), before, "{line}: slash changed state");
         assert_eq!(b.effect(), before, "{line}: CLI changed state");
     }
+}
+
+/// MK§6.7: the client plugin `zygo` has one `commands/<verb>.md` for each slash verb, in `embedded::files` and, when
+/// the marketplace tree exists (`scripts/accept/MK-8.sh` writes it), in `plugins/zygo/` of that tree. The CI `test` job
+/// builds no tree, so the tree compare is skipped there.
+#[test]
+fn client_plugin_has_one_command_for_each_slash_verb() {
+    let verbs: BTreeSet<String> = VERBS.iter().map(|v| v.spec.name.to_owned()).collect();
+    let commands = |files: Vec<String>| -> BTreeSet<String> {
+        files.iter().filter_map(|p| p.strip_prefix("commands/").and_then(|p| p.strip_suffix(".md")).map(str::to_owned)).collect()
+    };
+    let made = commands(zygo_plugins::embedded::files().into_iter().map(|(p, _)| p).collect());
+    assert_eq!(made, verbs);
+    let tree = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/marketplace/plugins/zygo");
+    let Ok(dir) = std::fs::read_dir(tree.join("commands")) else { return };
+    let built = commands(dir.flatten().map(|e| format!("commands/{}", e.file_name().to_string_lossy())).collect());
+    assert_eq!(built, verbs, "the marketplace tree");
+    assert!(tree.join("skills/zygo-cli/SKILL.md").is_file());
 }
 
 /// §20 #17c: `help` lists the verbs that have a `commands/<verb>.md`, each verb works, an unknown verb blocks with the `help` text.

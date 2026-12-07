@@ -82,6 +82,46 @@ For a Windows tester (x86_64 or arm64); N38 closes without them. Every command i
 9. Clean up: `Remove-Item Env:ANTHROPIC_API_KEY, Env:ZYGO_CONFIG; Remove-Item probe.json, zygo-probe-key.txt, live-win.toml`.
 10. Report three lines `W-<id> pass|fail: <shell or output>` with the date to the owner; the rows below are then filled.
 
+## PQ1 (quota in the status-line payload)
+
+Node QH-1; `docs/specs/2026-12-03-quota-hud-design.md` Q§7. From the checkout, on Linux or macOS, with tmux 3.2 or later, `python3`, `jq` and `git`, and Claude Code logged in:
+
+```sh
+cargo build -p zygo --features test-hooks
+sh scripts/premises/live-quota-claude.sh --zygo target/debug/zygo
+```
+
+- The build needs the `test-hooks` feature: the script reads the dump of `ZYGO_TEST_HUD_DUMP`, which holds the payload key `rate_limits` as the payload has it.
+- It prints one `LIVE PQ1 pass|fail (agent <version>): ...` line and writes `fixtures/claude-code/hud/pq1-rate-limits.json`: the JSON types and ranges of `rate_limits.seven_day.used_percentage` and `resets_at`, never a value. It exits 0; a fail line does not change the exit status.
+- One `zygo claude` session in login mode on the stored login (all roles pinned to the `claude` provider), real `HOME` and the caller's `CLAUDE_CONFIG_DIR`, in a private tmux server (`tmux -L zygo-pq1-<pid>`), one short turn (`Reply with the single word ready. Use no tool.`). A second print-mode run (`zygo claude -- -p --debug-file`) looks for rate-limit header names; the record holds names only, and `[]` with a note when the debug file shows none. Only on a fail with no `rate_limits`, a third run with no proxy records whether Claude Code sends `rate_limits` itself.
+- Spend: three short answers at most (two when the first run passes). Claude Code asks once whether it trusts the temporary worktree; the script answers yes.
+
+## PQ2 (Codex rate-limit headers)
+
+Node QH-2; `docs/specs/2026-12-03-quota-hud-design.md` Q§7. From the checkout, on Linux or macOS, with `python3`, `openssl`, `timeout` and Codex 0.173.0 or later, logged in with ChatGPT (`codex login` first; the script never runs it and never refreshes the token):
+
+```sh
+sh scripts/premises/live-quota-codex.sh
+```
+
+- It prints one `LIVE PQ2 facts recorded|fail (agent <version>): ...` line and writes `fixtures/codex-login/pq2-rate-limits.json`: for the `primary` and `secondary` windows, the form, parsed type and range of `used-percent`, `reset-at` and `reset-after-seconds`, and the `window-minutes` value; never a value of the other three. It exits 0; a fail result does not change the exit status.
+- One `codex exec` on a copy of `~/.codex/auth.json` (mode 0600, deleted on exit), through a loopback recorder that ends TLS for `chatgpt.com` only (the method of `live-codex-login.sh`); nothing is written in `~/.codex`.
+- Spend: one short model answer.
+
+## QH-9 (quota gauge, live)
+
+Node QH-9; `docs/specs/2026-12-03-quota-hud-design.md` Q-G1, Q§5.3, Q§7. From the checkout, on Linux, with tmux 3.2 or later, `python3`, `jq` and `git`, Claude Code logged in, Codex logged in with ChatGPT (`codex login` first; the script never runs it and the Codex access token must live more than one hour) and the plugins built (`sh scripts/build-plugins.sh`):
+
+```sh
+cargo build -p zygo --features test-hooks
+sh scripts/premises/live-quota-hud.sh --zygo target/debug/zygo
+```
+
+- Two interactive `zygo claude` sessions in a private tmux server, one short turn each: (a) the main role on `claude`: line 1 shows `7d <bar> <L>% left` and no spend; (b) the main role on a `codex` route: the status reply holds `main_provider_kind` `codex`, a `quota_used_percent` from 0 to 100 and a `quota_resets_at` after the run start, and line 1 shows the gauge.
+- It prints `LIVE PQ1 pass|fail` and `LIVE PQ2 pass|fail` and sets `live_gauge` in `fixtures/claude-code/hud/pq1-rate-limits.json` and `through_proxy` and `live_gauge` in `fixtures/codex-login/pq2-rate-limits.json` (booleans only). It exits 0; a fail line does not change the exit status.
+- `~/.codex/auth.json` is read by the zygo proxy only. Spend: one short answer on each login.
+- The acceptance `sh scripts/accept/QH-9.sh` reads the records only.
+
 ## P-HUD-1 (status line HUD)
 
 Node LIV-1; `docs/specs/2026-11-21-statusline-hud-design.md` H§12. From the checkout, on Linux or macOS, with tmux 3.2 or later, `python3`, `jq` and `git`, Claude Code logged in, and `claude` and `opencode` on `PATH` (`lib.sh` checks both; the script starts no OpenCode):
@@ -758,6 +798,16 @@ Plugin host design PH§8 (PP3, PP4), PH§6.10, D19; node PH-25, D26. The records
 3. PH4, second machine (another computer, or a CI runner): from a checkout that holds the script, `sh scripts/premises/run-PH4.sh --commit <commit> --plugin zygo-work --expect <digest>`, with the commit and the digest of `fixtures/plugin-host/ph4/result.json` (its `second_machine.command`). One clean checkout, one build; it prints `run-PH4: second machine: same <digest> (…)` and exits 0, or `differs: got …` and exits 1. It writes no record: the operator copies the line into `second_machine` of the record and into the PH4 row, and sets the row to `verified` (same) or `failed` (differs; the record's `result` then is `fail`).
 
 Pass: PH3, each `plugin.wasm` at most 16 MiB, each plugin folder at most 20 MiB and each other file at most 1 MiB; PH4, the same digest from both checkouts and from the second machine. Fail of PH3: a new ledger row before PH-26. Fail of PH4: the pin uses the digest of the release build and the release keeps the built file as the one source (PH§8), by a new ledger row before PH-26. Side effects: none outside the scratch folder (`target/` of the repository is not written; PH4 adds and removes two worktrees of the repository).
+
+## MK-P1, MK-P2, MK-P3 (zygo marketplace: publish, client-own plugin, manifest name)
+
+Zygo marketplace design MK§8, MK§10 item 6; D15 to D17, D31; nodes MK-1, MK-4, MK-6. The records are `fixtures/zygo-marketplace/MK-P1.json`, `MK-P2.json` and `MK-P3.json` and the rows MK-P1 to MK-P3 of `docs/premises.md`. `sh scripts/check-premises.sh` reads only the records.
+
+1. MK-P1 (needs the operator; network; the deploy key of `act101-ai/zygo`): push one prerelease tag of zygo, for example `v0.6.7-rc.2`, on a commit that holds the release flow. Read the run of `release.yml`: the marketplace tag of the same name, the asset `marketplace-pin.toml`, the six binaries. A tag that the rule refuses to move must stay unmoved. Pass: the `marketplace` job pushes `main` and the tag, and the `build` job compiles the pin in. Fail: the tag rule gets the deploy key as a bypass actor for creation only, or the job uses a GitHub App token (MK§8).
+2. MK-P2 (Claude Code on `PATH`, no key; a scratch `HOME` and `CLAUDE_CONFIG_DIR`): start Claude Code with `--plugin-dir` of the session plugin folder beside a plugin of the client's own. The `init` message lists both. `scripts/premises/live-doctor.sh` is the older check of the same line of `zygo doctor`.
+3. MK-P3 (Claude Code on `PATH`, no key; a scratch `HOME` and `CLAUDE_CONFIG_DIR`): `sh scripts/build-marketplace.sh` with `MARKETPLACE_OUT` set to a scratch folder, then `claude plugin marketplace add <folder>`, `list` and `remove zygo`. Pass: exit 0 and the name `zygo` in the list.
+
+Side effects: MK-P1 writes the marketplace repository and a GitHub release; the other two write only scratch folders.
 
 ## Results
 

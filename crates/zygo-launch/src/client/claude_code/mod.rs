@@ -330,10 +330,9 @@ fn bad_hooks_line(value: &Value) -> String {
 /// FIX-21 round 2 F1, §8.5 Flags: zygo's settings `zygo` with the user's settings `user` merged in. `attribution`,
 /// `includeCoAuthoredBy` and `autoMemoryEnabled` stay zygo's (a user boolean `disableAllHooks` is an ordinary key and wins; `user_settings` has already removed a non-boolean one). `hooks`: per event, the user's entries, then zygo's; a user `hooks` value or event
 /// that is not an object or a list leaves zygo's in place. `env`: per name, a user name wins; a user `env` that is not an
-/// object leaves zygo's in place. `permissions`: per key, a user key wins, except `denyInsteadOfPrompting`, which stays
-/// zygo's; a user `permissions` that is not an object leaves zygo's in place. Every other user key is kept and wins over zygo's key of the same name, as a user
+/// object leaves zygo's in place. `permissions` in a `yolo` launch (operator, 2026-12-06): `denyInsteadOfPrompting` stays zygo's (true) and the user's other `permissions` keys are kept; a user `permissions` that is not an object leaves zygo's in place. Without `yolo` zygo writes no `permissions`, and a user `permissions` passes as written. Every other user key is kept as the user wrote it and wins over zygo's key of the same name, as a user
 /// `--agents` key does (§8.5 Subagents).
-fn merge_settings(mut zygo: Value, user: Map<String, Value>) -> Value {
+fn merge_settings(mut zygo: Value, user: Map<String, Value>, yolo: bool) -> Value {
     let z = zygo.as_object_mut().expect("zygo's settings are a JSON object");
     for (k, v) in user {
         match k.as_str() {
@@ -355,14 +354,16 @@ fn merge_settings(mut zygo: Value, user: Map<String, Value>) -> Value {
                     }
                 }
             }
+            "permissions" if yolo => {
+                if let (Value::Object(keys), Some(Value::Object(zp))) = (v, z.get_mut("permissions")) {
+                    for (name, value) in keys {
+                        zp.entry(name).or_insert(value);
+                    }
+                }
+            }
             "env" => {
                 if let (Value::Object(names), Some(Value::Object(ze))) = (v, z.get_mut("env")) {
                     ze.extend(names);
-                }
-            }
-            "permissions" => {
-                if let (Value::Object(keys), Some(Value::Object(zp))) = (v, z.get_mut("permissions")) {
-                    zp.extend(keys.into_iter().filter(|(k, _)| k != "denyInsteadOfPrompting"));
                 }
             }
             _ => {
@@ -536,8 +537,9 @@ impl ClaudeCode {
         h
     }
 
-    /// §8.5; `attribution` and `includeCoAuthoredBy` in every mode (operator, 2026-11-22); `autoMemoryEnabled` false and
-    /// `permissions.denyInsteadOfPrompting` true in every mode (operator, 2026-11-30).
+    /// §8.5; `attribution` and `includeCoAuthoredBy` in every mode (operator, 2026-11-22); `autoMemoryEnabled` false in every mode (operator, 2026-11-30). `permissions`
+    /// = `{ "denyInsteadOfPrompting": true }` in a `--yolo` launch only (operator, 2026-12-06: it keeps the agent from dangerous
+    /// commands by forcing it to break them into comprehensible ones); no `permissions` key otherwise (operator, 2026-12-06, premise PS2).
     fn settings(&self, ctx: &LaunchCtx, env: &[(String, String)]) -> Value {
         let z = shell_quote(&self.zygo);
         let env: Map<String, Value> = env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
@@ -546,7 +548,6 @@ impl ClaudeCode {
             "attribution": { "commit": "", "pr": "", "sessionUrl": false },
             "includeCoAuthoredBy": false,
             "autoMemoryEnabled": false,
-            "permissions": { "denyInsteadOfPrompting": true },
             "statusLine": { "type": "command", "command": format!("{z} hook statusline"), "refreshInterval": refresh_interval(ctx) },
             "hooks": self.hooks(ctx),
             "env": env,
@@ -569,6 +570,9 @@ impl ClaudeCode {
                 o
             })
             .collect();
+        if ctx.yolo {
+            s["permissions"] = json!({ "denyInsteadOfPrompting": true });
+        }
         if ctx.mode == LaunchMode::Key {
             s["apiKeyHelper"] = json!(format!("{z} hook token"));
         }
@@ -635,7 +639,7 @@ impl AgentAdapter for ClaudeCode {
         let user = has_user_settings(&ctx.args).then(|| user_settings(ctx));
         let mut file = self.settings(ctx, &env);
         if let Some(u) = &user {
-            file = merge_settings(file, u.merged.clone());
+            file = merge_settings(file, u.merged.clone(), ctx.yolo);
         }
         let hooks_off = file.get("disableAllHooks") == Some(&Value::Bool(true));
         write_private(&settings, file.to_string().as_bytes())?;

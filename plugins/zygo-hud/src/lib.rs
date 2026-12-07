@@ -294,6 +294,14 @@ fn run(style: &str, text: impl Into<String>) -> Run {
 /// The fixed style of a stale run (SL§6.1 rule 8) and of the empty cells of a bar with no filled cell (SL§6.4).
 const DIM: &str = "=dim";
 
+/// The fixed style of the label and the text of the quota gauge: the default foreground (Q§5.4).
+const PLAIN_STYLE: &str = "=default";
+
+/// The levels of the quota gauge (Q§5.4): more than `QUOTA_LOW` percent left is low use, `QUOTA_MID` to `QUOTA_LOW`
+/// is mid use, less is high use. Constants, not slots.
+const QUOTA_LOW: u128 = 40;
+const QUOTA_MID: u128 = 15;
+
 struct Hud<'a> {
     p: Payload<'a>,
     g: &'static Glyphs,
@@ -472,6 +480,54 @@ impl<'a> Hud<'a> {
         })
     }
 
+    /// Q§5.3: the style of a run of the gauge: `=dim` when the status data is stale and the main kind is `codex`
+    /// (proxy data), else `style`. The `claude` gauge comes from the payload of this run and is never dimmed.
+    fn gauge<'s>(&self, style: &'s str) -> &'s str {
+        if self.dim && self.status.and_then(|s| s.text("main_provider_kind")) == Some("codex") {
+            DIM
+        } else {
+            style
+        }
+    }
+
+    /// Q§5.1, Q§5.4: the percent left, 0 to 100; no gauge for another value.
+    fn quota_left(&self) -> Option<u64> {
+        self.p.0.get("quota")?.get("left")?.as_u64().filter(|l| *l <= 100)
+    }
+
+    /// Q§5.4: `7d <bar> <L>% left`; the filled cells take the slot of the level, the empty cells are dim with the
+    /// color of the level (dim alone with no filled cell); the label and the text are the default foreground.
+    fn quota(&self) -> Option<Vec<Run>> {
+        let left = u128::from(self.quota_left()?);
+        let cells = BAR_CELLS;
+        let filled = ((2 * left * cells + 100) / 200).max(u128::from(left > 0)).min(cells);
+        let (color, slot) = if left > QUOTA_LOW {
+            ("=dim green", "quota.low")
+        } else if left >= QUOTA_MID {
+            ("=dim yellow", "quota.mid")
+        } else {
+            ("=dim red", "quota.high")
+        };
+        let mut runs = vec![run(self.gauge(PLAIN_STYLE), "7d ")];
+        if filled > 0 {
+            runs.push(run(self.gauge(slot), self.g.filled.repeat(filled as usize)));
+        }
+        if filled < cells {
+            let rest = if filled > 0 { color } else { DIM };
+            runs.push(run(self.gauge(rest), self.g.empty.repeat((cells - filled) as usize)));
+        }
+        runs.push(run(self.gauge(PLAIN_STYLE), format!(" {left}% left")));
+        Some(runs)
+    }
+
+    /// Q§5.5: `· resets in <time>` while the gauge shows and the reset is after `now`.
+    fn quota_reset(&self) -> Option<Vec<Run>> {
+        self.quota_left()?;
+        let at = self.p.0.get("quota")?.get("resets_at")?.as_u64()?;
+        let left = at.checked_sub(self.p.number("now").unwrap_or(0)).filter(|s| *s > 0)?;
+        Some(vec![run(self.gauge("quota.reset"), format!("· resets in {}", run_time_text(left)))])
+    }
+
     fn cache(&self) -> Option<Vec<Run>> {
         let share = self.status?.float("cache_read_share").filter(|s| s.is_finite())?;
         let slot = if share < 0.5 { "cache.low" } else { "cache" };
@@ -520,6 +576,8 @@ impl<'a> Hud<'a> {
             "threshold" => self.threshold(),
             "tokens" => self.tokens(),
             "spend" => self.spend(),
+            "quota" => self.quota(),
+            "quota.reset" => self.quota_reset(),
             "cache" => self.cache(),
             "runtime" => self.run_time(),
             // `stale` and `marker` share one marker; at most one of the two has content (SL§6.1 rule 1).
@@ -644,5 +702,74 @@ mod tests {
         let p = r#"{"worktree":"a\nb","work":"branch:","branch":"0123456789012345678901234567890123456789"}"#;
         assert_eq!(runs("worktree", p), Some(vec![pair("worktree", "\u{f0645} a\\nb")]));
         assert_eq!(runs("work", p), Some(vec![pair("work", "\u{e0a0} 0123456789012345678901234567890…")]));
+    }
+
+    fn quota_payload(left: u64, extra: &str) -> String {
+        format!(r#"{{"quota":{{"left":{left},"resets_at":187200}},"now":0,"status":{{"main_provider_kind":"claude"}}{extra}}}"#)
+    }
+
+    #[test]
+    fn quota_text_filled_cells_and_slot_follow_the_share_left() {
+        for (left, filled, slot) in [(100, 5, "quota.low"), (60, 3, "quota.low"), (30, 2, "quota.mid"), (10, 1, "quota.high"), (0, 0, "quota.high")] {
+            let rest = 5 - filled;
+            let mut want = vec![pair("=default", "7d ")];
+            if filled > 0 {
+                want.push(pair(slot, &"▰".repeat(filled)));
+            }
+            if rest > 0 {
+                let color = if filled > 0 { format!("=dim {}", ["green", "yellow", "red"][["quota.low", "quota.mid", "quota.high"].iter().position(|s| *s == slot).unwrap()]) } else { "=dim".to_string() };
+                want.push(pair(&color, &"▱".repeat(rest)));
+            }
+            want.push(pair("=default", &format!(" {left}% left")));
+            assert_eq!(runs("quota", &quota_payload(left, "")), Some(want), "{left}");
+        }
+    }
+
+    #[test]
+    fn quota_level_edges_and_small_shares() {
+        let slot = |left: u64| runs("quota", &quota_payload(left, "")).unwrap()[1].0.clone();
+        assert_eq!([slot(41), slot(40), slot(15), slot(14)], ["quota.low", "quota.mid", "quota.mid", "quota.high"]);
+        let filled = |left: u64| runs("quota", &quota_payload(left, "")).unwrap().iter().map(|r| r.1.matches('▰').count()).sum::<usize>();
+        assert_eq!([filled(1), filled(9), filled(10), filled(0), filled(100)], [1, 1, 1, 0, 5]);
+        assert_eq!(runs("quota", &quota_payload(0, "")).unwrap()[1], pair("=dim", "▱▱▱▱▱"));
+        assert_eq!(runs("quota", &quota_payload(5, "")).unwrap()[1], pair("quota.high", "▰"));
+    }
+
+    #[test]
+    fn quota_plain_set_uses_squares() {
+        let r = runs("quota", &quota_payload(60, r#","icons":"plain""#)).unwrap();
+        assert_eq!((r[1].1.as_str(), r[2].1.as_str()), ("■■■", "□□"));
+    }
+
+    #[test]
+    fn quota_without_a_valid_share_gives_nothing() {
+        for bad in [r#"{}"#, r#"{"quota":3}"#, r#"{"quota":{}}"#, r#"{"quota":{"left":101}}"#, r#"{"quota":{"left":"5"}}"#, r#"{"quota":{"left":-1}}"#] {
+            assert_eq!(runs("quota", bad), None, "{bad}");
+            assert_eq!(runs("quota.reset", bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn quota_reset_counts_down_in_the_run_time_form() {
+        let at = |resets: &str, now: u64| runs("quota.reset", &format!(r#"{{"quota":{{"left":50{resets}}},"now":{now}}}"#));
+        assert_eq!(at(r#","resets_at":187200"#, 0), Some(vec![pair("quota.reset", "· resets in 2d04h")]));
+        assert_eq!(at(r#","resets_at":3000"#, 0), Some(vec![pair("quota.reset", "· resets in 50m")]));
+        assert_eq!(at(r#","resets_at":18420"#, 0), Some(vec![pair("quota.reset", "· resets in 5h07m")]));
+        assert_eq!(at(r#","resets_at":1100"#, 1000), Some(vec![pair("quota.reset", "· resets in 1m")]));
+        assert_eq!(at(r#","resets_at":1000"#, 1000), None);
+        assert_eq!(at(r#","resets_at":900"#, 1000), None);
+        assert_eq!(at("", 1000), None);
+        assert_eq!(at(r#","resets_at":"5""#, 0), None);
+    }
+
+    #[test]
+    fn quota_stale_dims_the_codex_gauge_only() {
+        let p = |kind: &str| format!(r#"{{"stale":true,"quota":{{"left":60}},"status":{{"main_provider_kind":"{kind}"}}}}"#);
+        let styles = |kind: &str| runs("quota", &p(kind)).unwrap().into_iter().map(|r| r.0).collect::<Vec<_>>();
+        assert_eq!(styles("codex"), ["=dim", "=dim", "=dim", "=dim"]);
+        assert_eq!(styles("claude"), ["=default", "quota.low", "=dim green", "=default"]);
+        let reset = |kind: &str| runs("quota.reset", &p(kind).replace(r#""left":60"#, r#""left":60,"resets_at":99"#)).unwrap();
+        assert_eq!(reset("codex")[0].0, "=dim");
+        assert_eq!(reset("claude")[0].0, "quota.reset");
     }
 }

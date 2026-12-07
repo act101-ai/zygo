@@ -294,8 +294,8 @@ fn choose_off_gives_none() {
 
 #[test]
 fn choose_default_with_one_style_applies_the_client_value() {
-    assert_eq!(DEFAULT_STYLE_PLUGIN, ("act101", "structured-dialog"));
-    let plugins = [sp("act101", "structured-dialog", &[("structured-dialog", false)])];
+    assert_eq!(DEFAULT_STYLE_PLUGIN, ("zygo", "structured-dialog"));
+    let plugins = [sp("zygo", "structured-dialog", &[("structured-dialog", false)])];
     assert_eq!(choose(&StyleRequest::DefaultStyle, &plugins), Choice::Apply("structured-dialog:structured-dialog".into()));
 }
 
@@ -303,9 +303,9 @@ fn choose_default_with_one_style_applies_the_client_value() {
 fn choose_default_other_cases_give_none() {
     let cases = [
         vec![],
-        vec![sp("act101", "structured-dialog", &[])],
-        vec![sp("act101", "structured-dialog", &[("a", false), ("b", false)])],
-        vec![sp("act101", "structured-dialog", &[("structured-dialog", true)])],
+        vec![sp("zygo", "structured-dialog", &[])],
+        vec![sp("zygo", "structured-dialog", &[("a", false), ("b", false)])],
+        vec![sp("zygo", "structured-dialog", &[("structured-dialog", true)])],
         vec![sp("team", "structured-dialog", &[("structured-dialog", false)])],
     ];
     for plugins in cases {

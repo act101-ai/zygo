@@ -128,6 +128,14 @@ metrics = ["metric"]
     assert_eq!(log.lines(), Vec::<String>::new());
 }
 
+#[test] // D13: the hot points are the variants ProxyStage, Guard, Segment, Filter, not a deadline value
+fn the_hot_points_are_proxy_stage_guard_segment_and_filter() {
+    for point in Point::ALL {
+        let hot = matches!(point, Point::ProxyStage | Point::Guard | Point::Segment | Point::Filter);
+        assert_eq!(point.is_hot(), hot, "{point:?}");
+    }
+}
+
 #[test]
 fn the_deadline_of_each_point_is_50_ms_or_2_s() {
     use std::time::Duration;
@@ -214,6 +222,67 @@ fn the_third_fault_turns_the_plugin_off_and_later_calls_are_absent_with_no_call(
     assert!(matches!(set.call(quiet, call()), Outcome::Absent(_)));
     assert_eq!(called(&log), 3);
     assert_eq!(sink.count("faulty"), 3);
+}
+
+/// Call `contribution` three times with the epoch ticked by hand; the sink and the log tell what the faults did.
+fn three_faults(contributes: &str, point: Point, name: &str, tick: bool, call: impl Fn() -> Call) -> (Vec<Outcome>, u32, bool, Vec<String>) {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let sink = Arc::new(MemoryFaults::default());
+    let mut set = host.load_set(vec![source("faulty", contributes, FAULTS)], Box::new(sink.clone()));
+    assert_eq!(set.lines, Vec::<String>::new());
+    let c = set.contributions(point).into_iter().find(|c| c.name == name).expect("contribution");
+    let mut got = Vec::new();
+    for _ in 0..3 {
+        let done = Arc::new(AtomicBool::new(false));
+        let epoch = host.epoch();
+        let flag = done.clone();
+        let ticker = tick.then(|| {
+            std::thread::spawn(move || {
+                while !flag.load(Ordering::SeqCst) {
+                    epoch.tick();
+                    std::thread::yield_now();
+                }
+            })
+        });
+        got.push(set.call(&c, call()));
+        done.store(true, Ordering::SeqCst);
+        if let Some(t) = ticker {
+            t.join().expect("ticker");
+        }
+    }
+    (got, sink.count("faulty"), set.is_off("faulty"), host_lines(&log))
+}
+
+fn segment() -> Call {
+    Call::Segment { status: "{}".into(), width: 80 }
+}
+
+#[test]
+fn a_deadline_miss_at_a_segment_point_is_absent_and_never_turns_the_plugin_off() {
+    let (got, count, off, lines) = three_faults("segments = [\"spin\"]", Point::Segment, "spin", true, segment);
+    assert_eq!(got, vec![Outcome::Absent(FaultKind::Deadline); 3]);
+    assert_eq!(count, 0);
+    assert!(!off);
+    assert_eq!(lines, vec!["plugin act101:faulty: segment spin: deadline; contribution absent".to_string(); 3]);
+}
+
+#[test]
+fn three_traps_at_a_segment_point_turn_the_plugin_off() {
+    let (got, count, off, lines) = three_faults("segments = [\"trap\"]", Point::Segment, "trap", false, segment);
+    assert_eq!(got, vec![Outcome::Absent(FaultKind::Trap); 3]);
+    assert_eq!(count, 3);
+    assert!(off);
+    assert_eq!(lines.last().map(String::as_str), Some("plugin act101:faulty off: faults"));
+}
+
+#[test]
+fn three_deadline_misses_at_a_hook_point_turn_the_plugin_off() {
+    let hook = || Call::Hook { event: "Stop".into(), payload: "{}".into() };
+    let (got, count, off, _) = three_faults("hooks = [\"spin\"]", Point::Hook, "spin", true, hook);
+    assert_eq!(got, vec![Outcome::Absent(FaultKind::Deadline); 3]);
+    assert_eq!(count, 3);
+    assert!(off);
 }
 
 #[test]

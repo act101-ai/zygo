@@ -184,3 +184,17 @@ fn embedded_files_match_the_goldens() {
     let p = problems(&root, &got, bless);
     assert!(p.is_empty(), "{}", p.join("\n"));
 }
+
+/// MK§6.7: the marketplace tree that `scripts/build-marketplace.sh` writes holds the files of `files()` as
+/// `plugins/zygo/`, byte for byte. The CI `test` job builds no tree, so the compare runs only when the tree exists
+/// (`scripts/accept/MK-8.sh` writes it first); the generator output is the compare of `embedded_files_match_the_goldens`.
+#[test]
+fn the_marketplace_tree_holds_the_embedded_files_when_it_exists() {
+    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/marketplace/plugins/zygo");
+    if !tree.is_dir() {
+        eprintln!("no marketplace tree: the compare is in scripts/accept/MK-8.sh");
+        return;
+    }
+    let p = problems(&tree, &zygo_plugins::embedded::files(), false);
+    assert!(p.is_empty(), "{}", p.join("\n"));
+}

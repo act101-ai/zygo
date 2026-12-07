@@ -187,7 +187,7 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
     check.plugins.sort_by(|a, b| a.name.cmp(&b.name));
     let plugin_id = |p: &str| PluginId { marketplace: name.clone(), plugin: p.to_string() };
     // Only a plugin sync can install: no check violation and not the reserved name (sync.rs `sync_marketplace`).
-    let ok = |p: &&PluginReport| p.violations.is_empty() && p.name != crate::embedded::NAME;
+    let ok = |p: &&PluginReport| p.violations.is_empty() && !crate::embedded::is_reserved(&name, &p.name);
     let enabled: Vec<PluginId> = match &opts.enable {
         Enable::None => vec![],
         Enable::All => check.plugins.iter().filter(ok).map(|p| plugin_id(&p.name)).collect(),
@@ -270,6 +270,15 @@ pub struct Change {
     pub old_digest: Option<String>,
     pub new_digest: Option<String>,
     pub block: String,
+    /// D9: the source of an external entry before and after a move, `github:<owner>/<repo>[@<ref>][#<sha>]`;
+    /// `None` when the source did not move.
+    pub old_source: Option<String>,
+    pub new_source: Option<String>,
+}
+
+/// `github:<owner>/<repo>[@<ref>][#<sha>]`.
+fn source_text(repo: &str, git_ref: Option<&str>, sha: Option<&str>) -> String {
+    format!("github:{repo}{}{}", git_ref.map(|r| format!("@{r}")).unwrap_or_default(), sha.map(|s| format!("#{s}")).unwrap_or_default())
 }
 
 #[derive(Debug, Default)]
@@ -312,7 +321,7 @@ pub fn update_in(env: &Env, name: Option<&str>, accept: bool, sync: bool) -> any
             report.failures.push((m.name.clone(), e.to_string()));
         }
     }
-    if sync && (!report.moves.is_empty() || !pins.is_empty()) {
+    if sync && (!report.moves.is_empty() || !pins.is_empty() || !report.changes.is_empty()) {
         let opts = SyncOpts { external_pins: pins, ..env.git.clone() };
         let r = sync_with(&(env.load)()?, env.paths, TOTAL, &opts);
         for l in &r.lines {
@@ -359,8 +368,9 @@ impl Update<'_> {
         Ok(())
     }
 
-    /// PS§6.8 update (b): each selected external plugin with no `sha` and a store record is resolved again (PS§6.2
-    /// items 3 and 4) in a probe of its source; a commit other than the record is a change and an update pin.
+    /// PS§6.8 update (b), D9: each selected external plugin with a store record is read again in a probe of its
+    /// source: a `sha` is the commit, else PS§6.2 items 3 and 4 resolve it. A commit other than the record, or a moved
+    /// source (`repo`, `ref` or `sha` differs from the record), is a change; an entry without `sha` also gets an update pin.
     fn external(&self, git: &Git, probe: &Probe, at: &str, report: &mut UpdateReport, pins: &mut BTreeMap<PluginId, String>) -> anyhow::Result<()> {
         let m = self.m;
         let id = |p: &str| PluginId { marketplace: m.name.clone(), plugin: p.to_string() };
@@ -375,14 +385,26 @@ impl Update<'_> {
             return Ok(());
         }
         let check = probe.checkout_check(at, self.step())?;
-        for x in check.external.iter().filter(|x| x.sha.is_none()) {
+        for x in &check.external {
             let Some(old) = recorded(&x.plugin) else { continue };
             let o = old.origin.as_ref().expect("recorded has an origin");
+            let moved = o.repo != x.repo || o.git_ref != x.git_ref || o.sha != x.sha;
+            let (old_source, new_source) = if moved {
+                (
+                    Some(source_text(&o.repo, o.git_ref.as_deref(), o.sha.as_deref())),
+                    Some(source_text(&x.repo, x.git_ref.as_deref(), x.sha.as_deref())),
+                )
+            } else {
+                (None, None)
+            };
             let one = || -> anyhow::Result<Option<(String, PluginReport)>> {
                 let url = clone_url(&format!("github:{}", x.repo))?;
                 let src = Probe::clone(git, &self.env.paths.marketplaces_dir, &url, self.step())?;
-                let commit = g(resolve_external(git, &src.dir, x.git_ref.as_deref(), self.step()))?;
-                if commit == o.commit {
+                let commit = match &x.sha {
+                    Some(sha) => sha.clone(),
+                    None => g(resolve_external(git, &src.dir, x.git_ref.as_deref(), self.step()))?,
+                };
+                if commit == o.commit && !moved {
                     return Ok(None);
                 }
                 let d = self.step();
@@ -409,8 +431,12 @@ impl Update<'_> {
                         old_digest: old.digest.clone(),
                         new_digest: rep.digest.clone(),
                         block: render_plugin(&rep),
+                        old_source,
+                        new_source,
                     });
-                    pins.insert(id(&x.plugin), commit);
+                    if x.sha.is_none() {
+                        pins.insert(id(&x.plugin), commit);
+                    }
                 }
                 Err(e) => report.failures.push((scope, e.to_string())),
             }
@@ -495,6 +521,8 @@ impl Update<'_> {
                 old_digest: old.and_then(|o| o.digest.clone()),
                 new_digest: p.digest.clone(),
                 block: render_plugin(p),
+                old_source: None,
+                new_source: None,
             });
         }
         Ok(Some(to_commit))

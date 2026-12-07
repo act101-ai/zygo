@@ -1,0 +1,8 @@
+# `zygo marketplace update act101` of zygo 0.6.6 changed the ref of the built-in entry
+[[marketplace]]
+name = "act101"
+ref = "v2.9.9"
+commit = "53b7afb324c9d7bc0bc41f90cc27ffa9cf5c8ace"
+
+[plugins]
+enable = ["act101:act101"]

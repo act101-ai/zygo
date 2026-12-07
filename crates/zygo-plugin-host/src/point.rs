@@ -37,12 +37,17 @@ impl Point {
         Point::Metric,
     ];
 
+    /// True for the hot points (D13): proxy stages, guards, HUD segments and shaping filters.
+    pub fn is_hot(self) -> bool {
+        matches!(self, Point::ProxyStage | Point::Guard | Point::Segment | Point::Filter)
+    }
+
     /// The time limit of one call (D13): 50 ms on proxy stages, guards, HUD segments and shaping filters; 2 s on the
     /// other points.
     pub fn deadline(self) -> Duration {
         match self {
-            Point::ProxyStage | Point::Guard | Point::Segment | Point::Filter => Duration::from_millis(50),
-            Point::Hook | Point::Tool | Point::Verb | Point::Sentence | Point::Doctor | Point::Config | Point::Metric => Duration::from_secs(2),
+            _ if self.is_hot() => Duration::from_millis(50),
+            _ => Duration::from_secs(2),
         }
     }
 

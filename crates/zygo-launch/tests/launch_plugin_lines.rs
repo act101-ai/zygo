@@ -191,3 +191,75 @@ fn d67_launch_warns_on_an_old_act101_user_ref() {
     let want = "zygo: config: user marketplace[0]: act101 ref v2.9.7 is below the built-in pin v2.9.11; the built-in pin applies; delete this entry";
     assert_eq!(r.stderr.lines().filter(|l| *l == want).count(), 1, "{}", r.stderr);
 }
+
+// ---- MK-4: a client-own act101 (marketplace design MK§6.6 case 2) reaches the view of the launch ----
+
+/// The installed-plugins file of Claude Code under `dir`, with the keys `keys`.
+fn mk_installed(dir: &std::path::Path, keys: &[&str]) {
+    std::fs::create_dir_all(dir.join("plugins")).unwrap();
+    let plugins: serde_json::Map<String, serde_json::Value> = keys.iter().map(|k| (k.to_string(), serde_json::json!([]))).collect();
+    std::fs::write(dir.join("plugins/installed_plugins.json"), serde_json::json!({"version": 2, "plugins": plugins}).to_string()).unwrap();
+}
+
+fn mk_view(r: &Run) -> serde_json::Value {
+    serde_json::from_str(&r.cap.session["view.json"]).unwrap()
+}
+
+#[test] // MK§6.6 case 2, Claude Code: the file under the home folder; the navigation plugin of the session is act101
+fn mk_nav_own_act101_is_the_navigation_plugin_cc() {
+    let rig = rig();
+    mk_installed(&rig.user.join(".claude"), &["act101@act101-marketplace"]);
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |_| {});
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let view = mk_view(&r);
+    assert_eq!(view["navigation"], true, "{view}");
+    assert_eq!(view["navigation_plugin"], "act101", "{view}");
+}
+
+#[test] // `CLAUDE_CONFIG_DIR` of the launch names the folder, not the home folder
+fn mk_nav_own_act101_reads_the_config_dir_variable_cc() {
+    let rig = rig();
+    let dir = rig.root.join("account");
+    mk_installed(&dir, &["act101@x"]);
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.env.0.push(("CLAUDE_CONFIG_DIR".into(), dir.clone().into_os_string())));
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(mk_view(&r)["navigation_plugin"], "act101");
+    // The home folder holds the key, the named folder does not: no navigation plugin.
+    let rig = rig_with_home_key();
+    let other = rig.root.join("empty-account");
+    mk_installed(&other, &["other@x"]);
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.env.0.push(("CLAUDE_CONFIG_DIR".into(), other.clone().into_os_string())));
+    assert!(!mk_view(&r).as_object().unwrap().contains_key("navigation_plugin"), "{}", r.stderr);
+}
+
+fn rig_with_home_key() -> Rig {
+    let rig = rig();
+    mk_installed(&rig.user.join(".claude"), &["act101@x"]);
+    rig
+}
+
+#[test] // no act101 in the file, a plugin of another name, or a bad file: no navigation plugin and a normal launch
+fn mk_nav_none_has_no_navigation_plugin_cc() {
+    for file in [None, Some("{\"plugins\": {\"other@x\": []}}"), Some("not json")] {
+        let rig = rig();
+        if let Some(f) = file {
+            std::fs::create_dir_all(rig.user.join(".claude/plugins")).unwrap();
+            std::fs::write(rig.user.join(".claude/plugins/installed_plugins.json"), f).unwrap();
+        }
+        let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |_| {});
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        let view = mk_view(&r);
+        assert_eq!(view["navigation"], false, "{file:?}");
+        assert!(!view.as_object().unwrap().contains_key("navigation_plugin"), "{file:?}: {view}");
+    }
+}
+
+#[test] // OpenCode has no installed-plugins file: a Claude Code file in the home folder changes nothing
+fn mk_nav_own_act101_does_not_apply_to_opencode_oc() {
+    let rig = rig();
+    mk_installed(&rig.user.join(".claude"), &["act101@x"]);
+    let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |_| {});
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let view = mk_view(&r);
+    assert!(!view.as_object().unwrap().contains_key("navigation_plugin"), "{view}");
+}

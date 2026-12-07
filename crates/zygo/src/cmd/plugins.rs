@@ -179,7 +179,7 @@ pub(crate) enum Asked {
 
 /// D14, PS§6.11: the one approval function. Shows the code of the stored copy and asks; never while holding a lock,
 /// never inside an agent session. `tty`: a person answers at a terminal; then the default style plugin of the
-/// built-in `act101` gets a source approval (gate rules (a) and (b)); `--yes` and an answer with no terminal give a
+/// built-in `zygo` gets a source approval (gate rules (a) and (b)); `--yes` and an answer with no terminal give a
 /// version approval. `stop`: a stop signal recorded with the answer writes nothing.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn approve_one(
@@ -972,9 +972,9 @@ mod tests {
 
     // ---- PS-4: the source approval at the verb (PS§6.11; items 36 to 40). The store is staged with no git. ----
 
-    const SD: &str = "act101:structured-dialog";
+    const SD: &str = "zygo:structured-dialog";
     const SD_URL: &str = "https://github.com/act101-ai/structured-dialog.git";
-    const ACT_BUILTIN: &str = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act101\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
+    const ACT_BUILTIN: &str = "[[marketplace]]\nname = \"zygo\"\nsource = \"/x/zygo\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
 
     /// Stages `<mk>:<name>` with one style `style` (a code item), records it with the source `/x/<mk>` and `origin` =
     /// `repo`; gives its digest.
@@ -1002,9 +1002,9 @@ mod tests {
         e.digest.unwrap()
     }
 
-    /// The default fixture in `c.paths`: `act101:structured-dialog` with `origin`; gives the digest.
+    /// The default fixture in `c.paths`: `zygo:structured-dialog` with `origin`; gives the digest.
     fn default_stored(c: &VerbCtx, style: &str) -> String {
-        stage_one(&c.paths, "act101", "structured-dialog", style, Some("act101-ai/structured-dialog"))
+        stage_one(&c.paths, "zygo", "structured-dialog", style, Some("act101-ai/structured-dialog"))
     }
 
     fn builtin_act101() -> toml::Table {
@@ -1068,7 +1068,7 @@ mod tests {
         default_stored(&c, "A.\n");
         term(&c, &["approve", SD], "y\n", true).0.unwrap();
         let first = std::fs::read(&c.paths.approvals_file).unwrap();
-        stage_one(&c.paths, "act101", "structured-dialog", "B.\n", Some("other/structured-dialog"));
+        stage_one(&c.paths, "zygo", "structured-dialog", "B.\n", Some("other/structured-dialog"));
         let other = "https://github.com/other/structured-dialog.git";
         let (out, shown) = term(&c, &["approve", SD], "y\n", true);
         assert!(shown.ends_with(&format!("approve {SD} and its later versions from {other}? [y/N] ")), "{shown}");
@@ -1083,12 +1083,12 @@ mod tests {
     #[test] // item 39: each other plugin gets a version approval at a terminal
     fn source_approval_other_plugins_terminal_yes_writes_a_version_row() {
         let team_ext = "[[marketplace]]\nname = \"team\"\nsource = \"/x/team\"\nref = \"v1\"\ndefault_on = [\"ext\"]\n";
-        let user_act = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act101\"\nref = \"v1\"\ndefault_on = [\"structured-dialog\"]\n";
+        let user_act = "[[marketplace]]\nname = \"zygo\"\nsource = \"/x/zygo\"\nref = \"v1\"\ndefault_on = [\"structured-dialog\"]\n";
         // (case, user, team, plugin, origin)
         let cases = [
             ("i: external", team_ext, None, "team:ext", "o/ext"),
             ("ii: team default", "", Some(team_ext), "team:ext", "o/ext"),
-            ("iii: user-layer act101", user_act, None, SD, "act101-ai/structured-dialog"),
+            ("iii: user-layer zygo", user_act, None, SD, "act101-ai/structured-dialog"),
         ];
         for (case, user, team, id, repo) in cases {
             let (c, _t) = ctx(false, false);
@@ -1207,7 +1207,7 @@ mod tests {
             stop: Box::new(move || s.load(Ordering::SeqCst)),
         };
         let ask = super::super::client::launch_callback(c.paths.clone(), io);
-        let id = PluginId { marketplace: "act101".into(), plugin: "structured-dialog".into() };
+        let id = PluginId { marketplace: "zygo".into(), plugin: "structured-dialog".into() };
         let lines = ask(&[id], &selection(&cfg, None));
         assert!(lines.is_empty(), "{lines:?}");
         assert!(flag2.load(Ordering::SeqCst), "the answer was read");

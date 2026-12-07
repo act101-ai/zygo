@@ -862,8 +862,8 @@ fn test_crate_dir(rel: &str) -> Result<&str, String> {
 /// `[[test]]` table, `autotests`, `autobins`, and on `[lib]` or a `[[bin]]` a `harness`, `required-features`
 /// or `path` key or `test = false`. Two forms change no target that the walk counts and are let through: a
 /// `[[test]]` array whose each entry has a `path` that leaves the crate and a `name` that is no file stem of an
-/// entry of `<crate>/tests/`; and a `[[bin]]` with `test = false` and a relative `path` with no `\`, `:` or `..`
-/// that is no root of the walk.
+/// entry of `<crate>/tests/`; and a `[[bin]]` with `test = false` and a `path` that leaves the crate, or a
+/// relative `path` with no `\`, `:` or `..` that is no root of the walk.
 fn crate_manifest(root: &Path, crate_dir: &str, rel: &str) -> Result<(), String> {
     let manifest = format!("{crate_dir}/Cargo.toml");
     let path = root.join(&manifest);
@@ -895,7 +895,7 @@ fn crate_manifest(root: &Path, crate_dir: &str, rel: &str) -> Result<(), String>
         }
     }
     let lib = table.get("lib").into_iter();
-    let bins = table.get("bin").and_then(|b| b.as_array()).into_iter().flatten().filter(|b| !bin_off_the_walk(b));
+    let bins = table.get("bin").and_then(|b| b.as_array()).into_iter().flatten().filter(|b| !bin_off_the_walk(crate_dir, b));
     for target in lib.chain(bins) {
         for key in ["harness", "required-features", "path"] {
             if target.get(key).is_some() {
@@ -909,15 +909,15 @@ fn crate_manifest(root: &Path, crate_dir: &str, rel: &str) -> Result<(), String>
     Ok(())
 }
 
-/// A `[[bin]]` that Cargo never builds as a test and whose source is no root of the walk: `test = false` and a
-/// relative `path` with no `\`, `:` or `..` component for which `walk_root` is false.
-fn bin_off_the_walk(bin: &toml::Value) -> bool {
+/// A `[[bin]]` that Cargo never builds as a test and whose source is no root of the walk: `test = false` and either
+/// a `path` that leaves the crate (`leaves_crate`), or a relative `path` with no `\`, `:` or `..` component for
+/// which `walk_root` is false.
+fn bin_off_the_walk(crate_dir: &str, bin: &toml::Value) -> bool {
     let Some(p) = bin.get("path").and_then(|p| p.as_str()) else { return false };
-    bin.get("test").and_then(|t| t.as_bool()) == Some(false)
-        && !p.starts_with('/')
-        && !p.contains(['\\', ':'])
-        && !p.split('/').any(|c| c == "..")
-        && !walk_root(p)
+    if bin.get("test").and_then(|t| t.as_bool()) != Some(false) {
+        return false;
+    }
+    leaves_crate(crate_dir, p) || !p.starts_with('/') && !p.contains(['\\', ':']) && !p.split('/').any(|c| c == "..") && !walk_root(p)
 }
 
 /// A crate-relative path that is a root of the walk of `reach` or a Cargo default binary: `src/lib.rs`,

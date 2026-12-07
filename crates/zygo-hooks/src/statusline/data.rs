@@ -29,7 +29,7 @@ use zygo_usage::Store;
 use zygo_work::plan::{root_of, select, BUDGET};
 use zygo_work::repo::{hud_git, HudGit};
 
-use super::render::{display_model, ClientUpdate, HudData, Outcome};
+use super::render::{display_model, ClientUpdate, HudData, Outcome, Quota};
 use super::width::{status_width, terminal_width, tty_columns};
 
 /// The cache file in the session directory (H§7.7).
@@ -143,6 +143,11 @@ struct StatusPart {
     main_provider: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "known_kind")]
     main_provider_kind: Option<ProviderKind>,
+    /// The `codex` seven-day used percent and its reset (quota HUD design Q§5.3); the payload's values never come here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quota_used_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quota_resets_at: Option<u64>,
 }
 
 impl StatusPart {
@@ -175,6 +180,8 @@ impl StatusPart {
             team_session: s.team_session,
             main_provider: s.main_provider.clone(),
             main_provider_kind: s.main_provider_kind,
+            quota_used_percent: s.quota_used_percent,
+            quota_resets_at: s.quota_resets_at,
         }
     }
 
@@ -205,6 +212,8 @@ impl StatusPart {
             team_session: self.team_session,
             main_provider: self.main_provider.clone(),
             main_provider_kind: self.main_provider_kind,
+            quota_used_percent: self.quota_used_percent,
+            quota_resets_at: self.quota_resets_at,
             ..Default::default()
         }
     }
@@ -429,6 +438,10 @@ struct Input {
     effort: Option<String>,
     /// `model.id`: a string that is not empty (AU10; login mode only).
     model: Option<String>,
+    /// `rate_limits.seven_day.used_percentage`: a JSON number; any other shape reads as absent (Q§4).
+    quota_used: Option<f64>,
+    /// `rate_limits.seven_day.resets_at`: a JSON integer of Unix seconds; any other shape reads as absent.
+    quota_resets_at: Option<u64>,
 }
 
 impl Input {
@@ -437,7 +450,10 @@ impl Input {
         let cwd = text(o.get("cwd")).or_else(|| text(o.get("workspace").and_then(|w| w.get("current_dir"))));
         let effort = text(o.get("effort")).or_else(|| text(o.get("effort").and_then(|e| e.get("level"))));
         let model = text(o.get("model").and_then(|m| m.get("id")));
-        Input { cwd, effort, model }
+        let seven = o.get("rate_limits").and_then(|r| r.get("seven_day"));
+        let quota_used = seven.and_then(|w| w.get("used_percentage")).and_then(Value::as_f64);
+        let quota_resets_at = seven.and_then(|w| w.get("resets_at")).and_then(Value::as_u64);
+        Input { cwd, effort, model, quota_used, quota_resets_at }
     }
 }
 
@@ -566,6 +582,22 @@ struct Composed {
     effort: Option<String>,
     profile: Option<String>,
     member_name: Option<String>,
+    quota: Option<Quota>,
+}
+
+/// The quota of the main kind (Q§5.3): `claude` reads the payload, `codex` the status fields, any other kind or no
+/// status gives none. U is valid when finite and in 0..=100; R is kept when it is after `now`.
+fn quota_of(status: Option<&SessionStatus>, input: &Input, now: u64) -> Option<Quota> {
+    let status = status?;
+    let (used, resets_at) = match status.main_provider_kind? {
+        ProviderKind::Claude => (input.quota_used?, input.quota_resets_at),
+        ProviderKind::Codex => (status.quota_used_percent?, status.quota_resets_at),
+        ProviderKind::ApiKey => return None,
+    };
+    if !used.is_finite() || !(0.0..=100.0).contains(&used) {
+        return None;
+    }
+    Some(Quota { left: (100.0 - used + 0.5).floor() as u8, resets_at: resets_at.filter(|r| *r > now) })
 }
 
 /// The whole composition from the cache, the stdin and the view, at `now` (Unix seconds): the status (`hud_status`,
@@ -573,8 +605,11 @@ struct Composed {
 /// valid (M§6, M§9a). The phase and the run time are not here: they come from a `workspace.json` read, not from the
 /// view. It reads `cache` only; `collect` calls it after the cache write, so the stdin never reaches the cache (AU4).
 fn compose(cache: &Cache, stdin: &Map<String, Value>, view: Option<&SessionView>, now: u64, catalog: impl FnOnce() -> Option<Catalog>) -> Composed {
+    let status = hud_status(cache, stdin, view, catalog);
+    let quota = quota_of(status.as_ref(), &Input::of(stdin), now);
     Composed {
-        status: hud_status(cache, stdin, view, catalog),
+        status,
+        quota,
         stale: cache.status.as_ref().is_some_and(|s| now.saturating_sub(s.at) > STALE_SECS),
         outcome: cache.outcome,
         effort: Input::of(stdin).effort,
@@ -691,15 +726,19 @@ const HUD_ENV: &[&str] =
     &["ZYGO_SESSION_DIR", "ZYGO_WORK", "ZYGO_URL", "NO_COLOR", "ZYGO_NERD_FONT", "TERM", "COLORTERM", "WT_SESSION", "TERM_PROGRAM", "COLUMNS"];
 
 /// `{"stdin_keys": [...], "effort": <the stdin value>, "env": {<name>: <value or null>}}` to `path` (P-HUD-1: PH4,
-/// PH5).
+/// PH5). The key `rate_limits` holds the stdin value of that key as the payload has it, and is absent when the
+/// payload has none (premise PQ1).
 fn dump(path: &Path, stdin: &Map<String, Value>, env: &dyn Fn(&str) -> Option<OsString>) {
     let vars: Map<String, Value> =
         HUD_ENV.iter().map(|k| (k.to_string(), env(k).map_or(Value::Null, |v| Value::String(v.to_string_lossy().into_owned())))).collect();
-    let out = serde_json::json!({
+    let mut out = serde_json::json!({
         "stdin_keys": stdin.keys().collect::<Vec<_>>(),
         "effort": stdin.get("effort").cloned().unwrap_or(Value::Null),
         "env": vars,
     });
+    if let (Some(rate_limits), Some(map)) = (stdin.get("rate_limits"), out.as_object_mut()) {
+        map.insert("rate_limits".into(), rate_limits.clone());
+    }
     write_atomic(path, out.to_string().as_bytes());
 }
 
@@ -963,7 +1002,7 @@ pub fn collect(
     drop(lease);
 
     // After the cache write: the stdin never reaches the cache (AU4).
-    let Composed { status, stale, outcome, effort, profile, member_name } =
+    let Composed { status, stale, outcome, effort, profile, member_name, quota } =
         compose(&cache, &object, view.as_ref(), now, switch_loader(paths, work_end));
     let mut data = HudData {
         status,
@@ -976,6 +1015,7 @@ pub fn collect(
         branch: git.branch,
         profile,
         effort,
+        quota,
         trimmed_bytes,
         phase: member.phase,
         member_name,
@@ -1161,7 +1201,7 @@ mod tests {
         };
         let v = SessionView { profile: Some("p1".into()), workspace: Some(member("mia")), ..view() };
         // The status part was fetched at 7; one second past the stale age.
-        let Composed { status, stale, outcome, effort, profile, member_name } =
+        let Composed { status, stale, outcome, effort, profile, member_name, .. } =
             compose(&c, &stdin, Some(&v), 7 + STALE_SECS + 1, || Some(small_catalog()));
         let s = status.expect("a status");
         assert_eq!((s.model.as_deref(), s.context_window, s.threshold), (Some("claude-t-small"), Some(200_000), None));

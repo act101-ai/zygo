@@ -653,7 +653,7 @@ fn bad_toml_error_does_not_echo_the_source() {
 
 #[test]
 fn style_name_profile_that_sets_only_output_style_is_valid() {
-    let p = Profile { name: "rust".into(), output_style: Some("act101:structured-dialog".into()), ..Default::default() };
+    let p = Profile { name: "rust".into(), output_style: Some("zygo:structured-dialog".into()), ..Default::default() };
     assert_eq!(run(p), Ok(()));
     let p = Profile { name: "rust".into(), output_style: Some("none".into()), ..Default::default() };
     assert_eq!(run(p), Ok(()));

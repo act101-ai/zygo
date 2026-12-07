@@ -145,20 +145,25 @@ pub struct PluginDelivery {
     /// Navigation present (§10.5, NP§6.3): a navigation plugin is delivered with its MCP server; true exactly when
     /// `navigation_plugin` is set.
     pub navigation: bool,
-    /// The plugin name of the first entry of `zygo_plugins::select::NAV_PLUGINS` that is delivered with its MCP server
-    /// (`act101` or `act-lite`); `None` when no navigation plugin is.
+    /// The navigation plugin (`act101` or `act-lite`, `zygo_plugins::select::NAV_PLUGINS`); `None` when there is none.
     pub navigation_plugin: Option<&'static str>,
     pub value: PluginValue,
 }
 
-/// The plugin name of the first `NAV_PLUGINS` entry for which `delivered(marketplace, plugin)` holds: the plugin is
-/// delivered with its MCP server (NP§5, NP§6.3).
-fn navigation_plugin(delivered: impl Fn(&str, &str) -> bool) -> Option<&'static str> {
-    NAV_PLUGINS.iter().find(|(m, p)| delivered(m, p)).map(|(_, p)| *p)
+/// The navigation plugin of the session (MK§6.6, NP§6.3): `act101` when a delivered plugin of that name has its MCP
+/// server (`user_act101`) or the client holds its own (`own_act101`); else `act-lite` when it is delivered with its
+/// MCP server (`lite`); else none.
+fn navigation_plugin(user_act101: bool, own_act101: bool, lite: bool) -> Option<&'static str> {
+    let (lite_id, act101) = NAV_PLUGINS;
+    if user_act101 || own_act101 {
+        Some(act101)
+    } else {
+        lite.then_some(lite_id.1)
+    }
 }
 
-/// The session snapshot (§15.3, D3) of `agent`: the snapshot's lines, or `plugins: partial` and an empty snapshot when
-/// it fails.
+/// The session snapshot (§15.3, D3) of `agent`: the snapshot's lines, or `plugins: partial` (then the not-applied line of an
+/// explicit style request) and an empty snapshot when it fails.
 pub fn snapshot_delivery(agent: Agent, req: &PluginRequest<'_>) -> PluginDelivery {
     let (lines, snap) = match snapshot_in(req.paths, &req.session_dir.root, agent, req.selection, req.search, req.deadline) {
         Ok(mut s) => {
@@ -171,20 +176,36 @@ pub fn snapshot_delivery(agent: Agent, req: &PluginRequest<'_>) -> PluginDeliver
             }
             (lines, s)
         }
-        Err(_) => (vec!["plugins: partial".to_string()], Snapshot::default()),
+        Err(_) => {
+            let mut lines = vec!["plugins: partial".to_string()];
+            // PS§6.6: no plugin is delivered, so an explicit request still gets its not-applied line.
+            if let Choice::NotApplied(l) = style::choose(&req.selection.output_style, &[]) {
+                lines.push(l);
+            }
+            (lines, Snapshot::default())
+        }
     };
-    let navigation_plugin = navigation_plugin(|m, n| snap.plugins.iter().any(|p| p.marketplace == m && p.name == n && !p.mcp.is_empty()));
+    let (lite_id, act101) = NAV_PLUGINS;
+    let with_server =
+        |m: Option<&str>, n: &str| snap.plugins.iter().any(|p| m.is_none_or(|m| p.marketplace == m) && p.name == n && !p.mcp.is_empty());
+    let navigation_plugin =
+        navigation_plugin(with_server(None, act101), req.selection.client_act101.is_some(), with_server(Some(lite_id.0), lite_id.1));
     PluginDelivery { lines, navigation: navigation_plugin.is_some(), navigation_plugin, value: PluginValue::new(snap) }
 }
 
 /// The approved store plugins under the shared store lock (§15.3); empty when the lock was not obtained.
 pub fn converted_delivery(req: &PluginRequest<'_>) -> PluginDelivery {
     let d = delivered_in(req.paths, req.selection, req.search, req.deadline).ok();
-    let navigation_plugin = navigation_plugin(|m, n| {
+    let (lite_id, act101) = NAV_PLUGINS;
+    let with_server = |m: Option<&str>, n: &str| {
         d.iter().flat_map(|d| &d.plugins).any(|p| {
-            p.id.marketplace == m && p.id.plugin == n && p.entry.files.contains_key(".mcp.json") && missing_commands(&p.dir, req.search).is_empty()
+            m.is_none_or(|m| p.id.marketplace == m)
+                && p.id.plugin == n
+                && p.entry.files.contains_key(".mcp.json")
+                && missing_commands(&p.dir, req.search).is_empty()
         })
-    });
+    };
+    let navigation_plugin = navigation_plugin(with_server(None, act101), false, with_server(Some(lite_id.0), lite_id.1));
     PluginDelivery {
         // PS§6.7: OpenCode has no output style; an explicit request gives one line.
         lines: style::opencode_line(&req.selection.output_style).into_iter().collect(),

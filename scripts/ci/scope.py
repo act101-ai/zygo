@@ -121,6 +121,7 @@ TEST_FOLDERS = ("tests", "benches", "examples")
 # capture that no crate reads. A folder without an entry
 # (fixtures/mail-sync: the sources name it in comments only; fixtures/plugin-host: the plugin host premise records,
 # which only scripts/premises and scripts/check-premises.sh read) is an input of the scan and of `premises` only.
+# fixtures/zygo-marketplace (the record of premise MK-P1 and its asset) is an alone input of zygo-config (MK-6).
 # fixtures/tmux has an entry for zygo-launch (a literal of tests/premise.rs names it; see the entry), and one file of
 # it has an entry of its own, fixtures/tmux/pw18.txt: a test of zygo-workspace (tests/slice_premise.rs) reads that
 # file and no other file of the folder.
@@ -141,15 +142,12 @@ OUTSIDE_READS = (
     # Files in a `tests/` folder that are part of the crate outside its tests:
     # crates/zygo-launch/Cargo.toml gives `tests/stub_agent/stub.rs` and `tests/stub_hook/stub.rs` as the paths of
     # the `[[bin]]` targets stub-agent and stub-hook. The tests of zygo build stub-agent (`cargo build -p zygo-launch
-    # --bin stub-agent`, crates/zygo/tests/common/mod.rs) and run it.
-    ("crates/zygo-launch/tests/stub_agent", ("zygo-launch",)),
+    # --bin stub-agent`, crates/zygo/tests/common/mod.rs) and run it. crates/zygo/Cargo.toml builds the same source as
+    # its own `[[bin]]` zygo-stub-agent (feature stub-agent), so zygo reads it outside its tests too.
+    ("crates/zygo-launch/tests/stub_agent", ("zygo", "zygo-launch")),
     ("crates/zygo-launch/tests/stub_hook", ("zygo-launch",)),
     # `#[path = "../../tests/dead_port/mod.rs"]` in crates/zygo/src/cmd/compact.rs and up.rs (unit tests in `src/`).
     ("crates/zygo/tests/dead_port", ("zygo",)),
-    # src/first_party.rs (zygo-plugin-host) takes crates/zygo-plugins/data/act101-approved.toml by include_str! (the
-    # first-party identity, review R3). No entry: zygo-plugin-host reaches zygo-plugins (zygo-results, then its
-    # dev-dependency zygo-mcp), so data/ is a propagating input of it already. If that path goes, the scan asks for
-    # the entry again.
     # src/testing.rs (zygo-plugins, feature test-support): the default set of first-party plugins, built from plugins/
     # into target/plugins (PH-16). The crates that depend on zygo-plugins get it too.
     ("plugins", ("zygo-plugins",)),
@@ -161,9 +159,8 @@ OUTSIDE_READS = (
 # is an alone input of that crate too (unit_inputs); it is not listed here.
 ALONE_READS = (
     (".gitattributes", ("zygo-hooks",)),
-    # crates/zygo-plugins/tests/builtin.rs (`the_release_account_is_the_identity_of_the_release_commit`): the release
-    # account of src/builtin.rs is the identity with which release.yml commits the act101 change (PH§6.10 step 2).
-    (".github/workflows/release.yml", ("zygo-plugins",)),
+    # MK-6: crates/zygo-config/tests/release_pin.rs reads the record MK-P1.json and the asset marketplace-pin.toml.
+    ("fixtures/zygo-marketplace", ("zygo-config",)),
     # crates/zygo-core/tests/client_boundary.rs reads each crates/*/src/**/*.rs file, so the whole of crates/ is an
     # input of zygo-core: a change in each crate runs the tests of zygo-core, and not the tests of its dependents.
     # crates/zygo-workspace/tests/mux.rs (`mux_one_construction_site`, FM§13 item 29) reads each file under crates/
@@ -176,17 +173,18 @@ ALONE_READS = (
     # `#[path = "../../zygo/tests/common/mod.rs"]` (stub_member.rs) and `…/dead_port/mod.rs` (serve_client.rs).
     ("crates/zygo/tests/common", ("zygo-launch",)),
     ("crates/zygo/tests/dead_port", ("zygo-launch",)),
+    # crates/zygo/tests/legacy_upgrade.rs reads the 0.6.6 upgrade fixtures that crates/zygo-plugins/tests/migrate.rs owns.
+    ("crates/zygo-plugins/tests/fixtures/upgrade-0.6.6", ("zygo",)),
     ("docs/conformance", ("zygo-core",)),
     ("docs/conformance.json", ("zygo-core",)),
     ("docs/conformance.md", ("zygo-core",)),
     ("docs/decisions/README.md", ("zygo-work",)),
     ("docs/live-checks.md", ("zygo-core", "zygo-workspace")),
     ("docs/passthrough.md", ("zygo-proxy",)),
-    ("docs/premises.md", ("zygo-config", "zygo-core", "zygo-hooks", "zygo-workspace")),
+    ("docs/premises.md", ("zygo-config", "zygo-core", "zygo-hooks", "zygo-proxy", "zygo-workspace")),
     ("docs/specs/2026-11-18-zygo-design.md", ("zygo-config",)),
     ("README.md", ("zygo-proxy",)),
     ("fixtures/act-lite", ("zygo-plugins",)),
-    ("fixtures/act101-marketplace", ("zygo-plugins",)),
     ("fixtures/claude-code", ("zygo-launch", "zygo-redact", "zygo-workspace")),
     ("fixtures/claude-code/hooks", ("zygo-work",)),
     ("fixtures/claude-code/q7", ("zygo-proxy",)),
@@ -206,7 +204,13 @@ ALONE_READS = (
     ("fixtures/tmux", ("zygo-launch",)),
     ("fixtures/tmux/pw18.txt", ("zygo-workspace",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
-    ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),
+    # MK-1 (D15, D16): the marketplace source (the act-lite copy, its pin, the README and the head of the manifest)
+    # and the two scripts that write the tree and the copy; the tests of zygo-plugins read them. MK-5: the publish script
+    # calls the pin tool example of zygo-plugins.
+    ("marketplace", ("zygo-plugins",)),
+    ("scripts/build-marketplace.sh", ("zygo-plugins",)),
+    ("scripts/publish-marketplace.sh", ("zygo-plugins",)),
+    ("scripts/vendor-act-lite.sh", ("zygo-plugins",)),
     # The default set of first-party plugins (PH-16): the tests of DEFAULT_SET_CRATES install the plugins that
     # scripts/build-plugins.sh builds from plugins/ into target/plugins (zygo_plugins::testing, feature
     # test-support), so the source and the build script are inputs of these crates. zygo gets plugins/ through its
@@ -375,9 +379,10 @@ BUILD_INPUTS = ("Cargo.toml", "Cargo.lock", ".cargo", ".gitattributes")
 INSTALL_INPUTS = ("scripts/install.sh", "scripts/install.ps1", "scripts/test-install.sh", "scripts/test-install.ps1",
                   "crates/zygo/src/cmd/update.rs")
 # The paths that the premises job reads. docs/work/<program>/nodes of each program is an input too.
+# scripts/build-marketplace.sh: premise MK-P3 in docs/premises.md cites it as evidence (the tree it builds).
 # scope_test.py fails when docs/premises.md cites a path outside this list.
 PREMISES_INPUTS = ("scripts/check-premises.sh", "scripts/test-check-premises.sh", "scripts/premises", "fixtures",
-                   "docs/premises.md", "docs/live-checks.md", "docs/conformance.md",
+                   "docs/premises.md", "docs/live-checks.md", "docs/conformance.md", "scripts/build-marketplace.sh",
                    # The spec files that the premise scripts name. No script reads docs/specs/ as a whole.
                    # scope_test.py fails when a premise script names a spec file that is not here.
                    "docs/specs/2026-11-18-zygo-design.md", "docs/specs/2026-11-20-workspaces-design.md",

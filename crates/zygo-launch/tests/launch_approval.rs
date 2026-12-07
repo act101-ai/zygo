@@ -20,7 +20,7 @@ use zygo_plugins::store::{self, Origin, PinEntry};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
-const ACT: &str = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act101\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
+const ACT: &str = "[[marketplace]]\nname = \"zygo\"\nsource = \"/x/zygo\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
 const DEMO_LINE: &str = "plugin mk:demo: code needs approval; run zygo plugins approve mk:demo";
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -64,9 +64,9 @@ fn code(p: &Paths, mk: &str, name: &str, body: &str) -> String {
     stage_as(p, mk, name, &[("scripts/run.sh", body), ("skills/hello/SKILL.md", "---\nname: hello\ndescription: d\n---\nbody\n")], None, mk).unwrap()
 }
 
-/// The default fixture: `act101:structured-dialog` with one style (a code item) and `origin`.
+/// The default fixture: `zygo:structured-dialog` with one style (a code item) and `origin`.
 fn default_style(p: &Paths) -> String {
-    stage_as(p, "act101", "structured-dialog", &[("output-styles/a.md", "A.\n")], Some("act101-ai/structured-dialog"), "act101").unwrap()
+    stage_as(p, "zygo", "structured-dialog", &[("output-styles/a.md", "A.\n")], Some("act101-ai/structured-dialog"), "zygo").unwrap()
 }
 
 fn user(rig: &Rig, text: &str) {
@@ -78,8 +78,8 @@ fn mk_on(on: &[&str]) -> String {
     format!("[[marketplace]]\nname = \"mk\"\nsource = \"/x/mk\"\nref = \"v1\"\ndefault_on = [{}]\n", list.join(", "))
 }
 
-/// The built-in layer of the harness with the marketplace `act101` of the default fixture.
-fn with_act101() -> toml::Table {
+/// The built-in layer of the harness with the marketplace `zygo` of the default fixture.
+fn with_zygo() -> toml::Table {
     let mut b = builtin();
     let t: toml::Table = ACT.parse().unwrap();
     b.insert("marketplace".into(), t["marketplace"].clone());
@@ -133,11 +133,11 @@ fn launch_approval_yes_delivers_in_this_launch() {
     user(&rig, "");
     let (cb, calls) = recording(&rig.paths, 1, vec![]);
     let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
-        o.builtin = Some(with_act101());
+        o.builtin = Some(with_zygo());
         o.approve = Some(cb);
     });
     assert_eq!(r.code, 0, "{}", r.stderr);
-    assert_eq!(*calls.lock().unwrap(), [vec![id("act101:structured-dialog")]]);
+    assert_eq!(*calls.lock().unwrap(), [vec![id("zygo:structured-dialog")]]);
     assert!(delivered(&r, "structured-dialog"), "{:?}", r.cap.plugins.keys());
     assert_eq!(r.cap.settings["outputStyle"], "structured-dialog:a");
     assert!(!r.stderr.contains("code needs approval"), "{}", r.stderr);

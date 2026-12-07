@@ -1,16 +1,18 @@
 //! The status line preview of `zygo doctor` (status line design SL§6.5, SL§10): fixed sample data, rendered with the
 //! settings in effect. Pure: no clock, no file, no environment.
 
+use zygo_config::ProviderKind;
 use zygo_core::statusline::Settings;
 use zygo_proxy::client::{LaunchMode, SessionStatus};
 use zygo_work::plan::Plan;
 use zygo_work::plan_report::Report;
 
-use super::render::{render, HudData, Outcome, RenderEnv};
+use super::render::{render, HudData, Outcome, Quota, RenderEnv};
 
 /// The sample data of the preview (SL§10): compiled in, fixed values. Each segment of line 1 and of line 2 has
-/// content, but `stale`: it shares one marker with `marker` (SL§6.1 rule 1), and the sample shows `suspended`, so no
-/// proxy-derived run is dim and each changed color shows. The member name is not the worktree name, so `name` shows.
+/// content, but `spend` and `stale`. The quota clears `spend` (D13), so the sample has no spend. `stale` shares one marker
+/// with `marker` (SL§6.1 rule 1), and the sample shows `suspended`, so no proxy-derived run is dim and each changed
+/// color shows. The member name is not the worktree name, so `name` shows.
 pub fn sample() -> HudData {
     let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     HudData {
@@ -22,13 +24,14 @@ pub fn sample() -> HudData {
             threshold: Some(160_000),
             tokens_in: Some(1_250_000),
             tokens_out: Some(48_000),
-            spend_usd: Some(3.42),
-            spend_notional: Some(false),
+            // D13, D17: the composed data of a quota clears the spend, so the sample has none.
+            spend_usd: None,
             requests_total: Some(40),
             requests_priced: Some(40),
             cache_read_share: Some(0.82),
             mode: Some(LaunchMode::Key),
             team_session: Some(true),
+            main_provider_kind: Some(ProviderKind::Claude),
             ..SessionStatus::default()
         }),
         stale: false,
@@ -57,6 +60,8 @@ pub fn sample() -> HudData {
         }),
         report: Some(Report { at: 1_000_000, text: "review round 1 passed".into(), program: Some("sample".into()), round: Some(2) }),
         now: 1_000_300,
+        // D13: the quota of the main provider kind (`claude`) shows in place of the spend; it resets in 2 d 4 h.
+        quota: Some(Quota { left: 60, resets_at: Some(1_000_300 + 2 * 86_400 + 4 * 3_600) }),
         // The preview shows what line 2 looks like, so the sample is in an execute run (L§6.12, SL§6.8).
         in_run: true,
         ..HudData::default()
@@ -99,7 +104,8 @@ mod tests {
         let head = render(&HudData::default(), &PLAIN_OFF, &only(&["update"]));
         for (_, d) in segments() {
             // SL§6.1 rule 1: `stale` and `marker` share one marker; the sample shows `marker` (`suspended`).
-            if d.line != Line::One || d.name == "stale" {
+            // D13: the quota clears `spend`, so the sample shows no spend.
+            if d.line != Line::One || d.name == "stale" || d.name == "spend" {
                 continue;
             }
             assert_ne!(lines(&PLAIN_OFF, &only(&[d.name]))[0], head, "{}", d.name);
@@ -113,6 +119,14 @@ mod tests {
         for part in [&plan.program, &count, &plan.running[0], &plan.blocked[0], &plan.ready[0], &round, &report.text, &age(report.at, s.now)] {
             assert!(two.contains(part.as_str()), "{part}: {two:?}");
         }
+    }
+
+    /// Q§5.7, D13: the sample shows the quota block in place of the spend.
+    #[test]
+    fn preview_sample_shows_the_quota_in_place_of_the_spend() {
+        let one = &lines(&PLAIN_OFF, &Settings { line2: Some(false), ..Settings::default() })[0];
+        assert!(one.contains("7d ■■■□□ 60% left · resets in 2d04h"), "{one:?}");
+        assert!(!one.contains('$'), "{one:?}");
     }
 
     /// SL§13 item 19: the preview follows a custom `line1` and a changed color.
