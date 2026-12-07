@@ -23,7 +23,9 @@ fn name_ok(s: &str) -> bool {
 
 impl StyleName {
     /// `<m>:<p>` (short) or `<m>:<p>:<style>` (long); the style part is 1-64 bytes with no control character.
+    /// A legacy id (`act101:<moved plugin>`, MK§6.8) reads as the id of the marketplace `zygo` (`legacy::alias`).
     pub fn parse(s: &str) -> Option<StyleName> {
+        let s = crate::legacy::alias(s);
         let mut it = s.splitn(3, ':');
         let (m, p) = (it.next()?, it.next()?);
         if !name_ok(m) || !name_ok(p) {
@@ -57,13 +59,16 @@ mod tests {
     use super::*;
 
     fn accepted() -> Vec<String> {
-        vec!["act101:structured-dialog".into(), "team:two:a".into(), "m:p:Fancy Style".into(), "m:p:a:b".into(), format!("m:p:{}", "s".repeat(64))]
+        vec!["zygo:structured-dialog".into(), "team:two:a".into(), "m:p:Fancy Style".into(), "m:p:a:b".into(), format!("m:p:{}", "s".repeat(64))]
     }
 
     #[test]
     fn style_name_parse_accepts_the_two_forms() {
-        let n = StyleName::parse("act101:structured-dialog").unwrap();
-        assert_eq!(n, StyleName { marketplace: "act101".into(), plugin: "structured-dialog".into(), style: None });
+        let n = StyleName::parse("zygo:structured-dialog").unwrap();
+        assert_eq!(n, StyleName { marketplace: "zygo".into(), plugin: "structured-dialog".into(), style: None });
+        // MK§6.8: a legacy id reads through the alias.
+        assert_eq!(StyleName::parse("act101:structured-dialog"), Some(n));
+        assert_eq!(StyleName::parse("act101:act101").unwrap().marketplace, "act101");
         assert_eq!(StyleName::parse("team:two:a").unwrap().style.as_deref(), Some("a"));
         assert_eq!(StyleName::parse("m:p:Fancy Style").unwrap().style.as_deref(), Some("Fancy Style"));
         assert_eq!(StyleName::parse("m:p:a:b").unwrap().style.as_deref(), Some("a:b"));

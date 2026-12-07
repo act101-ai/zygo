@@ -263,6 +263,9 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - MK-1 (2026-12-07): `marketplace/marketplace.head.json`: the external entry `structured-dialog` has a description that the implementer wrote and no version; check the text against the act101-ai/structured-dialog plugin before the first marketplace tag.
 - MK-2 (2026-12-07): `crates/zygo-launch/src/signals.rs:228` `nested_installs_restore_and_ignored_stays_ignored` fails under parallel test runs and passes alone (shared process signal state).
 - MK-2 (2026-12-07): the `nav_bin` test helper copies the test binary into `TMPDIR`; with `/tmp` a nearly full tmpfs, many tests fail with "No space left on device". Make the copy smaller or reuse one copy per run.
+- MK-3 (2026-12-07): `crates/zygo-hooks/src/statusline/plugins.rs:334`: `zygo doctor` panics ("the default set is not built") when `target/plugins` is missing and the binary comes from a `cargo test -p zygo` build.
+- MK-3 (2026-12-07): `crates/zygo-plugins/src/select.rs`: the "output style … not applied" line prints the style as written, so a legacy `output_style` shows `act101:structured-dialog` for the plugin `zygo:structured-dialog`.
+- MK-3 (2026-12-07): `zygo_plugins::migrate` adds a user `act101` marketplace entry even when the team layer defines `act101`; the user entry then overrides the team entry.
 
 ### plugin-host
 

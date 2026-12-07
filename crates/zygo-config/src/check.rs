@@ -572,6 +572,7 @@ fn output_style(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let keys = std::iter::once(("plugins.output_style".to_string(), cfg.plugins.output_style.as_ref()))
         .chain(cfg.profile.iter().map(|(name, p)| (format!("profile.{}.output_style", seg(name)), p.output_style.as_ref())));
     let mut v = plugins_exact_outside_profile(cfg);
+    v.extend(legacy_ids(cfg));
     for (path, value) in keys {
         let Some(text) = value else { continue };
         if text == "none" {
@@ -586,6 +587,27 @@ fn output_style(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
         }
     }
     v
+}
+
+/// MK§6.8: one warning for each legacy plugin id (`act101:<moved plugin>`) that the merged config holds, with the new
+/// id: `[plugins] enable`, `disable`, `output_style`, and each profile's `plugins` keys and `output_style`. The
+/// user config has none after the one-time rewrite; a team or repository file can still have them.
+fn legacy_ids(cfg: &Config) -> Vec<Violation> {
+    use crate::legacy::{alias, is_legacy};
+    let mut found: Vec<(String, &str)> = Vec::new();
+    for (key, list) in [("enable", &cfg.plugins.enable), ("disable", &cfg.plugins.disable)] {
+        found.extend(list.iter().enumerate().map(|(i, id)| (format!("plugins.{key}[{i}]"), id.as_str())));
+    }
+    found.extend(cfg.plugins.output_style.as_deref().map(|t| ("plugins.output_style".to_string(), t)));
+    for (name, p) in &cfg.profile {
+        found.extend(p.plugins.keys().map(|k| (format!("profile.{}.plugins.{}", seg(name), seg(k)), k.as_str())));
+        found.extend(p.output_style.as_deref().map(|t| (format!("profile.{}.output_style", seg(name)), t)));
+    }
+    found
+        .into_iter()
+        .filter(|(_, id)| is_legacy(id))
+        .map(|(path, id)| Violation { severity: Severity::Warning, path, message: format!("legacy plugin id; use {}", alias(id)) })
+        .collect()
 }
 
 /// The message of a `plugins_exact` key outside a profile (plugin host design PH§6.9, D22).

@@ -5,6 +5,7 @@ pub mod display;
 pub mod features;
 pub mod keys;
 pub mod layers;
+pub mod legacy;
 pub mod marketplace_pin;
 pub mod pin;
 mod pin_parse;

@@ -57,8 +57,9 @@ impl fmt::Display for PluginId {
 
 impl FromStr for PluginId {
     type Err = anyhow::Error;
+    /// A legacy id (`act101:<moved plugin>`, MK§6.8) reads as the id of the marketplace `zygo`.
     fn from_str(s: &str) -> anyhow::Result<PluginId> {
-        match s.split_once(':') {
+        match zygo_config::legacy::alias(s).split_once(':') {
             Some((m, p)) if valid_name(m) && valid_name(p) => Ok(PluginId { marketplace: m.into(), plugin: p.into() }),
             _ => bail!("plugin id must be <marketplace>:<plugin>"),
         }
@@ -152,7 +153,13 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
     let mut s = Selection::default();
     for m in &cfg.config.marketplaces {
         s.sources.insert(m.name.clone(), m.source.clone());
-        let of = |list: &[String]| list.iter().filter_map(|n| format!("{}:{n}", m.name).parse::<PluginId>().ok()).collect::<Vec<_>>();
+        // Built from the parts, not parsed: a plugin of the user's marketplace `act101` is not aliased (MK§6.8).
+        let of = |list: &[String]| {
+            list.iter()
+                .filter(|n| valid_name(&m.name) && valid_name(n))
+                .map(|n| PluginId { marketplace: m.name.clone(), plugin: n.clone() })
+                .collect::<Vec<_>>()
+        };
         s.default_on.extend(of(&m.default_on));
         s.required.extend(of(&m.required));
         if cfg.source_of(&format!("marketplace.{}.approvals", seg(&m.name))) == Layer::Team {
@@ -178,7 +185,8 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
     if let Some(p) = p {
         // PH§6.9, D22: `plugins_exact` makes the profile's map the whole selection; `required` still joins it below.
         if p.plugins_exact {
-            s.disabled.extend(s.selected.iter().filter(|i| !p.plugins.contains_key(&i.to_string())).cloned());
+            let named: BTreeSet<PluginId> = p.plugins.keys().filter_map(|k| k.parse().ok()).collect();
+            s.disabled.extend(s.selected.iter().filter(|i| !named.contains(i)).cloned());
             s.selected.clear();
         }
         for (k, on) in &p.plugins {
@@ -327,6 +335,15 @@ pub fn str_arrays(groups: &[Vec<String>]) -> toml_edit::Value {
 /// `f` applied to the parsed user config at `config_file` (every other byte kept); exclusive lock on
 /// `<file>.lock`, temp file plus rename. Nothing is written when `f` fails.
 pub(crate) fn edit_user_config<T>(config_file: &Path, f: impl FnOnce(&mut toml_edit::DocumentMut) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    edit_user_config_if(config_file, |doc| f(doc).map(|out| (out, true)))
+}
+
+/// [`edit_user_config`] where `f` also says whether it changed the document: with `false` nothing is written (the file
+/// keeps its bytes and its time). The lock is held in each case.
+pub(crate) fn edit_user_config_if<T>(
+    config_file: &Path,
+    f: impl FnOnce(&mut toml_edit::DocumentMut) -> anyhow::Result<(T, bool)>,
+) -> anyhow::Result<T> {
     let target = std::fs::canonicalize(config_file).unwrap_or_else(|_| config_file.to_path_buf());
     let dir = target.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
@@ -349,7 +366,10 @@ pub(crate) fn edit_user_config<T>(config_file: &Path, f: impl FnOnce(&mut toml_e
     let mut doc = text
         .parse::<toml_edit::DocumentMut>()
         .map_err(|e| anyhow!("user config {}: {}", target.display(), zygo_config::repo_file::syntax_error(&text, e.message(), e.span())))?;
-    let out = f(&mut doc)?;
+    let (out, changed) = f(&mut doc)?;
+    if !changed {
+        return Ok(out);
+    }
     // F3 (N49): a file with CRLF line ends keeps them.
     let mut body = doc.to_string();
     if text.contains("\r\n") {

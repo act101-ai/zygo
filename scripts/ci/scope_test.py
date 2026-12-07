@@ -1353,6 +1353,13 @@ class OutsideReads(unittest.TestCase):
             self.assertEqual(self.changed(f) - {"premises"}, {"zygo-plugins", "zygo-scan"}, f)
         self.assertEqual(self.changed("scripts/test-build-marketplace.sh") - {"premises"}, {"zygo-scan"})
 
+    def test_publish_script_is_an_input_of_zygo_plugins_and_its_test_of_the_scan_only(self):
+        # MK-5: the script calls the pin tool example of zygo-plugins (`pin_digests render`); its test reads the
+        # script and no crate reads the test.
+        self.assertEqual(self.changed("scripts/publish-marketplace.sh") - {"premises"}, {"zygo-plugins", "zygo-scan"})
+        self.assertEqual(self.changed("scripts/test-publish-marketplace.sh") - {"premises"}, {"zygo-scan"})
+        self.assertEqual(self.changed("scripts/accept/MK-5.sh") - {"premises"}, {"zygo-scan"})
+
     def test_fixture_folder_that_no_crate_reads_changes_the_scan_and_premises_only(self):
         # A new top-level folder, a capture folder whose name starts with the name of a read folder, and the folder
         # that the sources name in comments only, and the plugin host premise records (fixtures/plugin-host: only

@@ -203,9 +203,11 @@ ALONE_READS = (
     ("fixtures/tmux/pw18.txt", ("zygo-workspace",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
     # MK-1 (D15, D16): the marketplace source (the act-lite copy, its pin, the README and the head of the manifest)
-    # and the two scripts that write the tree and the copy; the tests of zygo-plugins read them.
+    # and the two scripts that write the tree and the copy; the tests of zygo-plugins read them. MK-5: the publish script
+    # calls the pin tool example of zygo-plugins.
     ("marketplace", ("zygo-plugins",)),
     ("scripts/build-marketplace.sh", ("zygo-plugins",)),
+    ("scripts/publish-marketplace.sh", ("zygo-plugins",)),
     ("scripts/vendor-act-lite.sh", ("zygo-plugins",)),
     # The default set of first-party plugins (PH-16): the tests of DEFAULT_SET_CRATES install the plugins that
     # scripts/build-plugins.sh builds from plugins/ into target/plugins (zygo_plugins::testing, feature

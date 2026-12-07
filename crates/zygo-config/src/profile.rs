@@ -164,7 +164,8 @@ pub fn validate(
         if !form {
             return Err(viol(path, "not of the form <marketplace>:<plugin>"));
         }
-        if !known_plugins.contains(key) {
+        // MK§6.8: a legacy id is known when its new id is.
+        if !known_plugins.contains(&*crate::legacy::alias(key)) {
             return Err(viol(path, "not in a configured marketplace"));
         }
     }

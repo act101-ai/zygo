@@ -1,0 +1,3 @@
+# the installer of zygo 0.6.6 selected the act101 plugin
+[plugins]
+enable = ["act101:act101"]
