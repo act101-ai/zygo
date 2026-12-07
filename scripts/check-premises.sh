@@ -122,7 +122,11 @@ in_repo() {
   esac
   case " $IR_OK " in *" $edir "*) return 0 ;; esac
   [ -d "$edir" ] || return 0
-  [ "$(cd -P "$REAL/$edir" 2>/dev/null && pwd -P)" = "$REAL/$edir" ] || return 1
+  # cd -P in this shell (no process for each directory): PWD is then the physical path; cd "$REAL" goes back.
+  cd -P "$REAL/$edir" 2>/dev/null || return 1
+  _ir=$PWD
+  cd "$REAL" || fail "cannot go back to $REAL"
+  [ "$_ir" = "$REAL/$edir" ] || return 1
   case $edir in *[[:space:]]*) ;; *) IR_OK="$IR_OK $edir" ;; esac
   return 0
 }
@@ -202,12 +206,15 @@ res2=$(awk '/^\| Id \| Item \|/ { if (n++) { print NR; exit } }' "$P")
 # ROWS: "line<TAB>id" for every row of the Results table.
 ROWS=$(printf '%s\n' "$TROWS" | awk -F'\t' '$3 == "r" { print $1 "\t" $2 }')
 [ -n "$ROWS" ] || fail "$P has no Results table (a header row '| Id | Item |' and its rows)"
-while IFS=$TAB read -r ln id; do
-  printf '%s\n' "$id" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]*$' ||
-    fail "$P:$ln: row id '$id' is empty or not of the form [A-Za-z0-9][A-Za-z0-9-]*"
-done <<EOF_ROWS
-$ROWS
+# One awk run finds the first row whose id is not of that form (a process for each row was a large part of
+# the run time); it reads to the end, as every reader of a pipe here does.
+bad=$(printf '%s\n' "$ROWS" | awk -F'\t' '!b && $2 !~ /^[A-Za-z0-9][A-Za-z0-9-]*$/ { b = 1; print $1 "\t" substr($0, length($1) + 2) }')
+if [ -n "$bad" ]; then
+  IFS=$TAB read -r ln id <<EOF_ROWS
+$bad
 EOF_ROWS
+  fail "$P:$ln: row id '$id' is empty or not of the form [A-Za-z0-9][A-Za-z0-9-]*"
+fi
 IDLIST=$(printf '%s\n' "$TROWS" | cut -f2)
 # $W/ids: IDLIST as a file. The number of rows of an id is how many table lines of the whole file have
 # that id as their first cell (the lines of $W/ids that are exactly the id); awk counts them for all
@@ -409,7 +416,7 @@ while IFS= read -r ln <&3; do
 
   # Node MS-25 Produces: SP1-SP6 are checked against the mail-sync spec (its S§20 items).
   case "$id" in SP*)
-    [ "$(printf '%s\n' "$S20M" | grep -c "^- \*\*$id\*\* ")" -gt 0 ] || fail "$id: the mail-sync spec S§20 has no item **$id**" ;;
+    case $NL$S20M in *"$NL- **$id** "*) ;; *) fail "$id: the mail-sync spec S§20 has no item **$id**" ;; esac ;;
   esac
   if [ "$result" = failed ]; then
     case "$id" in
@@ -477,6 +484,10 @@ for f in scripts/premises/live scripts/premises/live*.sh docs/live-checks.md; do
   [ -e "$f" ] && SCOPE="$SCOPE $f"
 done
 set -f
+# One find looks for all three kinds of path (a name with white space, a name with ':', a symlink); it finds
+# none in the usual case, and then the three checks below (each of which would run its own find) are not run.
+# shellcheck disable=SC2086
+if [ -n "$(find $SCOPE \( -name '*[[:space:]]*' -o -name '*:*' -o -type l \) -print 2>/dev/null | sed -n 1p)" ]; then
 # shellcheck disable=SC2086
 bad=$(find $SCOPE -name '*[[:space:]]*' 2>/dev/null | sed -n 1p)
 [ -z "$bad" ] || fail "a path in the scan scope holds whitespace: '$bad'"
@@ -487,6 +498,7 @@ bad=$(find $SCOPE -name '*:*' 2>/dev/null | sed -n 1p)
 # shellcheck disable=SC2086
 lnk=$(find $SCOPE -type l 2>/dev/null | sed -n 1p)
 [ -z "$lnk" ] || fail "$lnk is a symlink; a symlink in the scan scope is not scanned and is not evidence"
+fi
 # settings-schema.json is the upstream schema kept verbatim (its source is beside it); so is the
 # Codex config.schema.json (from the pinned rust-v0.172.0 tag, K§6.3.7). Their own example texts
 # ("//Users/alice/…", "Bearer token") are exempt from the path and bearer rules and from the
@@ -527,6 +539,74 @@ VX="^($(printf '%s' "$VERBATIM" | sed 's/[.]/\\./g; s/ /|/g')):[0-9]+:"
 # NOTES: the N38 lines, each NUL deleted, as the shell did before TF-3 (scan and name_scan match on
 # NOTES, so a blank in place of a NUL would change a hit: "sk-<NUL>ant-" is "sk-ant-"; TF-3 round 2).
 NOTES=$( (grep -anH 'N38' "$SPEC" docs/conformance.md 2>/dev/null | tr -d '\000') || true)
+# The scans (scan, cx_scan and env_scan, below) each read the whole scope with grep -r, and there are
+# many of them: the file reads were most of the run time. A call of one of them only queues its arguments
+# and its ERE (the files $W/pat.s, $W/pat.c and $W/pat.e, one ERE on each line); run_scans, called after the last
+# call, reads each scope one time and runs the queue in order. For a scope (s: SCOPE; c: fixtures/codex;
+# e: fixtures/claude-code and fixtures/opencode), one grep -r with every ERE of the scope, in any case
+# (a superset of what each scan matches), writes the lines that match to $W/u.<scope> as "path:line:text"
+# (in the order of the scan's own grep -r) and, in a second run, the same lines as text only to $W/ut.<scope>
+# (an ERE must see the text and not the prefix: ^ and a leading class are at the start of the text);
+# $W/ub.<scope> is $W/u.<scope> with each NUL changed to a blank. For scope s, the N38 lines (NOTES, which a
+# scan matches as whole "path:line:text" lines) follow in each file. The scan then asks its own ERE (and
+# its own case rule) of $W/m.<scope> (the text lines): no match gives no hit line and no process but that
+# grep; a match gives the same hit lines as the grep -r of the scan would (fast_h). When a prepass grep
+# fails (grep exit 2 or more: an unreadable file), FAST is 0 and each scan reads the scope itself, so every
+# error message is as it was.
+FAST=0
+SQ=0
+q_add() { # <kind> <ERE> <arg>...
+  SQ=$((SQ + 1))
+  eval "Q${SQ}k=\$1 Q${SQ}_1=\$2 Q${SQ}_2=\${3-} Q${SQ}_3=\${4-} Q${SQ}_4=\${5-} Q${SQ}_5=\${6-}"
+  case $1 in s) _qs=s ;; c) _qs=c ;; *) _qs=e ;; esac
+  printf '%s\n' "$2" >>"$W/pat.$_qs"
+}
+scan() { q_add s "$@"; }
+cx_scan() { q_add c "$@"; }
+env_scan() { q_add e "$@"; }
+# fast_h <scope> <ERE> <grep option> <exempt ERE>: writes $W/h as the pipeline of the scan does: one grep
+# on $W/m.<scope> gives the line numbers of the matches (the lines go through tr, so awk never sees a NUL);
+# awk takes those lines of $W/ub.<scope> and drops the lines that the exempt ERE matches (it is the VX
+# prefix, or "^$" for none: the same ERE for awk and for grep -E).
+fast_h() {
+  : >"$W/h"
+  grep -n $3 -- "$2" "$W/m.$1" >"$W/gn"
+  case $? in
+    0) ;;
+    1) return 0 ;;
+    *) FAST=0; return 1 ;;
+  esac
+  tr '\000' ' ' <"$W/gn" | FH_X="$4" awk -F: 'NR == FNR { w[$1]; next } FNR in w && $0 !~ ENVIRON["FH_X"]' - "$W/ub.$1" >"$W/h"
+}
+run_scans() {
+  FAST=1
+  for _rs in s c e; do
+    [ -s "$W/pat.$_rs" ] || continue
+    case $_rs in s) _sc=$SCOPE ;; c) _sc=fixtures/codex ;; *) _sc="fixtures/claude-code fixtures/opencode" ;; esac
+    # shellcheck disable=SC2086
+    command grep -rn -aiE -f "$W/pat.$_rs" -- $_sc >"$W/u.$_rs" 2>/dev/null
+    _r1=$?
+    # shellcheck disable=SC2086
+    command grep -rh -aiE -f "$W/pat.$_rs" -- $_sc >"$W/ut.$_rs" 2>/dev/null
+    _r2=$?
+    if [ "$_r1" -gt 1 ] || [ "$_r2" -gt 1 ]; then FAST=0; break; fi
+    command tr '\000' ' ' <"$W/u.$_rs" >"$W/ub.$_rs" || { FAST=0; break; }
+    cp "$W/ut.$_rs" "$W/m.$_rs" 2>/dev/null || { FAST=0; break; }
+    if [ "$_rs" = s ]; then
+      printf '%s\n' "$NOTES" >>"$W/m.s" && printf '%s\n' "$NOTES" >>"$W/ub.s" || { FAST=0; break; }
+    fi
+  done
+  _n=1
+  while [ "$_n" -le "$SQ" ]; do
+    eval "_k=\$Q${_n}k _1=\$Q${_n}_1 _2=\$Q${_n}_2 _3=\$Q${_n}_3 _4=\$Q${_n}_4 _5=\$Q${_n}_5"
+    case $_k in
+      s) scan_do "$_1" "$_2" "$_3" "$_4" "$_5" ;;
+      c) cx_scan_do "$_1" "$_2" "$_3" "$_4" ;;
+      *) env_scan_do "$_1" "$_2" "$_3" ;;
+    esac
+    _n=$((_n + 1))
+  done
+}
 # scan <ERE> <exempt ERE> <label> [i] [<drop sed -E script>]: the first line that matches and is not
 # exempt fails; i: the ERE matches any case (the exempt ERE never does). The exempt ERE drops the whole
 # hit line, so it is only the VX line prefix (a verbatim file); an exempt form inside a line is a drop
@@ -548,23 +628,47 @@ NOTES=$( (grep -anH 'N38' "$SPEC" docs/conformance.md 2>/dev/null | tr -d '\000'
 # gives the answer, so a tool failure still leaves the line a hit.
 # all_dropped <ERE> <drop sed -E script> <file> <grep option>...: 0 only when sed gives exit 0 on the
 # file and grep, with the options, then finds the ERE in no line of the result. It writes no tool
-# failure: the loop does that.
+# failure: the loop does that. When sed gives exit 0 and grep gives exit 0 (a line is left), AD_N is the
+# number of the first such line: the loop would skip each line before it (its sed gives exit 0 and its grep
+# gives exit 1, as they do in the one run) and print that line, so the caller prints line AD_N of the hit
+# file (a sed run) and does not start the loop (two processes for each line before it were most of the
+# run time of a scan with a hit line that passes). For any other result AD_N is empty and the loop runs.
+AD_N=""
 all_dropped() {
   _ad_e=$1 _ad_s=$2 _ad_f=$3
   shift 3
+  AD_N=""
   LC_ALL=C command sed -E "$_ad_s" <"$_ad_f" >"$W/d" 2>/dev/null || return 1
   LC_ALL=C command grep "$@" -- "$_ad_e" <"$W/d" >/dev/null 2>&1
-  [ $? -eq 1 ]
+  _ad_r=$?
+  [ "$_ad_r" -ne 0 ] || {
+    # A line is left: its number, from the same grep with -n in place of -q.
+    _ad_o=""
+    for _ad_a in "$@"; do
+      case $_ad_a in -q) ;; -q?*) _ad_o="$_ad_o -${_ad_a#-q}" ;; *) _ad_o="$_ad_o $_ad_a" ;; esac
+    done
+    # shellcheck disable=SC2086
+    _ad_l=$(LC_ALL=C command grep -n $_ad_o -- "$_ad_e" <"$W/d" 2>/dev/null | LC_ALL=C command sed -n 1p) &&
+      AD_N=${_ad_l%%:*}
+    case $AD_N in *[!0-9]*) AD_N="" ;; esac
+  }
+  [ "$_ad_r" -eq 1 ]
 }
-scan() {
+scan_do() {
   RULE=$3
   o=-aE; [ "${4:-}" != i ] || o=-aiE
+  if [ "$FAST" = 1 ] && fast_h s "$1" "$o" "${2:-^\$}"; then :
+  else
   # shellcheck disable=SC2086
   (LC_ALL=C grep -rn $o -- "$1" $SCOPE; printf '%s\n' "$NOTES" | LC_ALL=C grep $o -- "$1") |
     LC_ALL=C grep -av -E -- "${2:-^\$}" | tr '\000' ' ' >"$W/h"
-  hit=""
+  fi
+  hit="" AD_N=""
   # shellcheck disable=SC2086
   if [ -s "$W/h" ] && { [ -z "${5:-}" ] || ! all_dropped "$1" "$5" "$W/h" -q $o; }; then
+    if [ -n "$AD_N" ]; then
+      hit=$(LC_ALL=C command sed -n "${AD_N}p" "$W/h")
+    else
     hit=$(while IFS= read -r ln; do
       if [ -n "${5:-}" ]; then
         d=$(printf '%s\n' "$ln" | LC_ALL=C sed -E "$5") || d=$ln
@@ -575,6 +679,7 @@ scan() {
       cat >/dev/null
       break
     done <"$W/h")
+    fi
   fi
   [ -z "$hit" ] || fail "forbidden content ($3): $(printf '%s\n' "$hit" | cut -c1-160)"
   tool_check
@@ -621,14 +726,20 @@ scan 'eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.' '' 'JWT'
 # cx_scan <ERE> <label> [i] [<drop sed -E script>]: as scan, over fixtures/codex only (PC-11 leak
 # classes of Codex captures); the verbatim files are exempt. As in scan, grep and sed run with
 # LC_ALL=C and a drop sed that fails leaves the line a hit (TF-5 round 2).
-cx_scan() {
+cx_scan_do() {
   RULE=$2
   o=-aE; [ "${3:-}" != i ] || o=-aiE
+  if [ "$FAST" = 1 ] && fast_h c "$1" "$o" "$VX"; then :
+  else
   # shellcheck disable=SC2086
   LC_ALL=C grep -rn $o -- "$1" fixtures/codex | LC_ALL=C grep -av -E -- "$VX" | tr '\000' ' ' >"$W/h"
-  hit=""
+  fi
+  hit="" AD_N=""
   # shellcheck disable=SC2086
   if [ -s "$W/h" ] && { [ -z "${4:-}" ] || ! all_dropped "$1" "$4" "$W/h" -q $o; }; then
+    if [ -n "$AD_N" ]; then
+      hit=$(LC_ALL=C command sed -n "${AD_N}p" "$W/h")
+    else
     hit=$(while IFS= read -r ln; do
       if [ -n "${4:-}" ]; then
         d=$(printf '%s\n' "$ln" | LC_ALL=C sed -E "$4") || d=$ln
@@ -639,6 +750,7 @@ cx_scan() {
       cat >/dev/null
       break
     done <"$W/h")
+    fi
   fi
   [ -z "$hit" ] || fail "forbidden content ($2): $(printf '%s\n' "$hit" | cut -c1-160)"
   tool_check
@@ -668,13 +780,19 @@ cx_scan "${L}[a-z]{1,8}_[0-7][0-9A-HJKMNP-TV-Z]{25}([^0-9A-Za-z]|\$)" 'time-bear
 # prefix, so ^ is the line start); the hit fails only when the ERE still matches the result. grep and
 # sed run with LC_ALL=C, byte by byte, so the time stays linear on long lines (review round 2 G4). A
 # drop sed that fails leaves the text a hit (TF-5 round 2). The verbatim files are exempt.
-env_scan() {
+env_scan_do() {
   RULE=$2
+  if [ "$FAST" = 1 ] && fast_h e "$1" -aE "$VX"; then :
+  else
   LC_ALL=C grep -rn -aE -- "$1" fixtures/claude-code fixtures/opencode | LC_ALL=C grep -av -E -- "$VX" | tr '\000' ' ' >"$W/h"
-  hit=""
+  fi
+  hit="" AD_N=""
   # $W/t: the text of each hit line (the line without the text up to its second ":", as ${ln#*:*:}).
   if [ -s "$W/h" ] && { [ -z "${3:-}" ] || ! { LC_ALL=C command sed 's/^[^:]*:[^:]*://' <"$W/h" >"$W/t" 2>/dev/null &&
     all_dropped "$1" "$3" "$W/t" -qaE; }; }; then
+    if [ -n "$AD_N" ]; then
+      hit=$(LC_ALL=C command sed -n "${AD_N}p" "$W/h")
+    else
     hit=$(while IFS= read -r ln; do
       if [ -n "${3:-}" ]; then
         d=$(printf '%s\n' "${ln#*:*:}" | LC_ALL=C sed -E "$3") || d=${ln#*:*:}
@@ -685,14 +803,17 @@ env_scan() {
       cat >/dev/null
       break
     done <"$W/h")
+    fi
   fi
   [ -z "$hit" ] || fail "forbidden content ($2): $(printf '%s\n' "$hit" | cut -c1-160)"
   tool_check
 }
-# ci <text>: an ERE for the text in any case ([Ss][Hh]...); the text holds no ERE syntax but . / ( ) | -.
-ci() {
-  printf '%s' "$1" | awk '{ for (i = 1; i <= length($0); i++) { c = substr($0, i, 1); u = toupper(c); l = tolower(c)
-    printf "%s", (u != l ? "[" u l "]" : c) } }'
+# ci_all <text>...: an ERE for each text in any case ([Ss][Hh]...), one on each line; the text holds no ERE
+# syntax but . / ( ) | - and no newline. One awk run makes all of them (a process for each was a large part of
+# the run time). The caller reads the lines in order.
+ci_all() {
+  printf '%s\n' "$@" | awk '{ for (i = 1; i <= length($0); i++) { c = substr($0, i, 1); u = toupper(c); l = tolower(c)
+    printf "%s", (u != l ? "[" u l "]" : c) } printf "\n" }'
 }
 CR=$(printf '\r')
 NBSP=$(printf '\302\240')
@@ -709,33 +830,46 @@ EIN='([[:blank:]]|\\t)*'
 EWS='([[:blank:]]|\\t|'"$NBSP"'|\\u00[aA]0)*'
 EQ='(\\?["'"'"'])?'
 EEND='(["'"'"'\\'"$CR"']|$)'
-ESH=$(ci shell)
-EOS=$(ci 'os version')
+# The case-free forms of the texts below, from one ci_all run (in this order): shell, os version, the shell
+# path directories, bin/), the Windows shell names, the shell names, the OS names, windows, hell, s version,
+# x-stainless-arch and x-stainless-runtime-version.
+CIO=$(ci_all shell 'os version' \
+  '((/usr(/local)?)?/bin/|/opt/homebrew/bin/|/home/linuxbrew/\.linuxbrew/bin/|/run/current-system/sw/bin/|/nix/store/' \
+  'bin/)' '(bash|pwsh|powershell|cmd)' \
+  '(zsh|bash|fish|sh|tcsh|csh|ksh|mksh|dash|nu|xonsh|pwsh|powershell|cmd)(\.exe)?' \
+  '(darwin|linux|windows|macos|ubuntu|debian|fedora|freebsd|openbsd|nixos)' windows hell 's version' \
+  x-stainless-arch x-stainless-runtime-version)
+{ IFS= read -r ESH; IFS= read -r EOS; IFS= read -r CI_SHD; IFS= read -r CI_BIN; IFS= read -r CI_WIN
+  IFS= read -r CI_SHN; IFS= read -r CI_OSN; IFS= read -r CI_WINDOWS; IFS= read -r CI_HELL; IFS= read -r CI_SVER
+  IFS= read -r CI_XSA; IFS= read -r CI_XSR; } <<EOF_CI
+$CIO
+EOF_CI
 # Review round 3 H3: the host values of scrub.py SHELL_VAL and OS_VAL (Linuxbrew, NixOS and Nix store
 # shell paths, a Windows path to a shell .exe, plain or with escaped backslashes; Windows_NT, "Windows "
 # and Linux and BSD distributions).
-SHD="$(ci '((/usr(/local)?)?/bin/|/opt/homebrew/bin/|/home/linuxbrew/\.linuxbrew/bin/|/run/current-system/sw/bin/|/nix/store/')"'[0-9A-Za-z]+-[^/[:space:]"'"'"'\\]+/'"$(ci 'bin/)')"
-SHW='[A-Za-z]:(\\{1,2}[^\\"'"'$CR"']+)*\\{1,2}'"$(ci '(bash|pwsh|powershell|cmd)')"'\.[Ee][Xx][Ee]'
-SHV="($SHD?$(ci '(zsh|bash|fish|sh|tcsh|csh|ksh|mksh|dash|nu|xonsh|pwsh|powershell|cmd)(\.exe)?')|$SHW)"'([^A-Za-z0-9_./-]|$)'
-OSV="($(ci '(darwin|linux|windows|macos|ubuntu|debian|fedora|freebsd|openbsd|nixos)')[[:blank:]]*[0-9]|$(ci windows)[_ ])"
+SHD="$CI_SHD"'[0-9A-Za-z]+-[^/[:space:]"'"'"'\\]+/'"$CI_BIN"
+SHW='[A-Za-z]:(\\{1,2}[^\\"'"'$CR"']+)*\\{1,2}'"$CI_WIN"'\.[Ee][Xx][Ee]'
+SHV="($SHD?$CI_SHN|$SHW)"'([^A-Za-z0-9_./-]|$)'
+OSV="($CI_OSN[[:blank:]]*[0-9]|$CI_WINDOWS[_ ])"
 EVAL='[^\\"'"'"'[:space:]]'
 # The drop keeps the character after the placeholder (group 3: EWS and EQ are groups 1 and 2), which
 # may start the next line.
 env_scan "$ENL$EIN-$EWS$ESH:$EWS$EQ$EVAL" 'shell name' "s/$ESH:$EWS$EQ\\(omitted\\)$EEND/\\3/g"
-env_scan "${ENL}${EIN}S$(ci hell):$EWS$EQ$SHV" 'shell name'
+env_scan "${ENL}${EIN}S${CI_HELL}:$EWS$EQ$SHV" 'shell name'
 env_scan "$ENL$EIN-$EWS$EOS:$EWS$EQ$EVAL" 'OS version' "s/$EOS:$EWS$EQ\\(os omitted\\)$EEND/\\3/g"
-env_scan "${ENL}${EIN}O$(ci 's version'):$EWS$EQ$OSV" 'OS version'
+env_scan "${ENL}${EIN}O${CI_SVER}:$EWS$EQ$OSV" 'OS version'
 # The Stainless SDK's arch and runtime version headers (scrub.py STAINLESS_RE; F3), any case; only the
 # key's own placeholder as the whole value is dropped (G5; group 3: XSA and XSR hold groups 1 and 2).
 # x-stainless-os, the OS family, is kept.
-XSA="$(ci x-stainless-arch)"'(\\?["'"'"'])?[[:space:]]*[:=][[:space:]]*(\\?["'"'"'])?'
-XSR="$(ci x-stainless-runtime-version)"'(\\?["'"'"'])?[[:space:]]*[:=][[:space:]]*(\\?["'"'"'])?'
+XSA="$CI_XSA"'(\\?["'"'"'])?[[:space:]]*[:=][[:space:]]*(\\?["'"'"'])?'
+XSR="$CI_XSR"'(\\?["'"'"'])?[[:space:]]*[:=][[:space:]]*(\\?["'"'"'])?'
 XSV='[^"'"'"'\\[:space:],]'
 env_scan "$XSA$XSV" 'Stainless arch' "s/$XSA"'\(arch omitted\)'"$EEND/\\3/g"
 env_scan "$XSR$XSV" 'Stainless runtime version' "s/$XSR"'\(version omitted\)'"$EEND/\\3/g"
 # The pid of a Claude Code messaging socket (scrub.py CC_SOCK; review round 2 G7; round 3 H5: also
 # with escaped slashes).
 env_scan '/cc-socks\\*/[0-9]+\.sock' 'socket pid'
+run_scans
 
 # name_scan <label> <name> [<word characters>] [<exempt ERE>]: the name as a whole word (any case;
 # it may hold spaces), also right after a JSON backslash escape. Word characters: A-Za-z0-9_ unless
