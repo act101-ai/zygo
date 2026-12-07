@@ -108,6 +108,20 @@ sh scripts/premises/live-quota-codex.sh
 - One `codex exec` on a copy of `~/.codex/auth.json` (mode 0600, deleted on exit), through a loopback recorder that ends TLS for `chatgpt.com` only (the method of `live-codex-login.sh`); nothing is written in `~/.codex`.
 - Spend: one short model answer.
 
+## QH-9 (quota gauge, live)
+
+Node QH-9; `docs/specs/2026-12-03-quota-hud-design.md` Q-G1, Q§5.3, Q§7. From the checkout, on Linux, with tmux 3.2 or later, `python3`, `jq` and `git`, Claude Code logged in, Codex logged in with ChatGPT (`codex login` first; the script never runs it and the Codex access token must live more than one hour) and the plugins built (`sh scripts/build-plugins.sh`):
+
+```sh
+cargo build -p zygo --features test-hooks
+sh scripts/premises/live-quota-hud.sh --zygo target/debug/zygo
+```
+
+- Two interactive `zygo claude` sessions in a private tmux server, one short turn each: (a) the main role on `claude`: line 1 shows `7d <bar> <L>% left` and no spend; (b) the main role on a `codex` route: the status reply holds `main_provider_kind` `codex`, a `quota_used_percent` from 0 to 100 and a `quota_resets_at` after the run start, and line 1 shows the gauge.
+- It prints `LIVE PQ1 pass|fail` and `LIVE PQ2 pass|fail` and sets `live_gauge` in `fixtures/claude-code/hud/pq1-rate-limits.json` and `through_proxy` and `live_gauge` in `fixtures/codex-login/pq2-rate-limits.json` (booleans only). It exits 0; a fail line does not change the exit status.
+- `~/.codex/auth.json` is read by the zygo proxy only. Spend: one short answer on each login.
+- The acceptance `sh scripts/accept/QH-9.sh` reads the records only.
+
 ## P-HUD-1 (status line HUD)
 
 Node LIV-1; `docs/specs/2026-11-21-statusline-hud-design.md` H§12. From the checkout, on Linux or macOS, with tmux 3.2 or later, `python3`, `jq` and `git`, Claude Code logged in, and `claude` and `opencode` on `PATH` (`lib.sh` checks both; the script starts no OpenCode):

@@ -549,7 +549,7 @@ fn ap17_refresh_step() {
 // run of `scripts/premises/live-quota-codex.sh`; these tests read the record only.
 
 const PQ2_TOP: [&str; 5] = ["codex_version", "date", "primary", "secondary", "seven_day_window"];
-const PQ2_TOP_ALLOWED: [&str; 7] = ["codex_version", "date", "primary", "secondary", "seven_day_window", "through_proxy", "result"];
+const PQ2_TOP_ALLOWED: [&str; 8] = ["codex_version", "date", "primary", "secondary", "seven_day_window", "through_proxy", "live_gauge", "result"];
 const PQ2_TYPED: [&str; 3] = ["used_percent", "reset_at", "reset_after_seconds"];
 
 fn pq2_path() -> PathBuf {
@@ -590,8 +590,8 @@ fn pq2_check_keys(v: &Value) -> Result<(), String> {
     if !matches!(v["seven_day_window"].as_str(), Some("primary" | "secondary" | "none")) {
         return Err("`seven_day_window` is not primary, secondary or none".into());
     }
-    if !matches!(v["result"].as_str(), Some("facts recorded" | "fail")) {
-        return Err("`result` is not `facts recorded` or `fail`".into());
+    if !matches!(v["result"].as_str(), Some("facts recorded" | "pass" | "fail")) {
+        return Err("`result` is not `facts recorded`, `pass` or `fail`".into());
     }
     Ok(())
 }
@@ -610,7 +610,7 @@ fn pq2_check_windows(v: &Value) -> Result<(), String> {
 /// With `facts recorded`: the seven-day window has 10080 minutes, `used_percent` parses to 0..=100, `reset_at` to an
 /// integer.
 fn pq2_check_seven_day(v: &Value) -> Result<(), String> {
-    if v["result"] != json!("facts recorded") {
+    if !matches!(v["result"].as_str(), Some("facts recorded" | "pass")) {
         return Ok(());
     }
     let w = v["seven_day_window"].as_str().filter(|w| *w != "none").ok_or("`facts recorded` with no seven-day window")?;
@@ -716,4 +716,69 @@ fn pq2_record_holds_no_token_and_no_account_id() {
         v["note"] = json!(secret);
         assert!(pq2_parse(&v.to_string()).is_err(), "{what}");
     }
+}
+
+// QH-9: the live acceptance of PQ2 "through the zygo proxy": the record holds `through_proxy` and `live_gauge`
+// (booleans); a `verified` row of `docs/premises.md` needs both true.
+
+/// The result column of the row `id` in `docs/premises.md`.
+fn premises_row_result(text: &str, id: &str) -> Result<String, String> {
+    let line = text.lines().find(|l| l.starts_with(&format!("| {id} |"))).ok_or_else(|| format!("no row {id}"))?;
+    line.split('|').nth(6).map(|c| c.trim().to_string()).ok_or_else(|| format!("row {id} has no result column"))
+}
+
+/// `through_proxy` and `live_gauge` are booleans; with the row `verified` both are true.
+fn pq2_check_live(v: &Value, row_result: &str) -> Result<(), String> {
+    for k in ["through_proxy", "live_gauge"] {
+        let b = v.get(k).ok_or_else(|| format!("no `{k}`"))?.as_bool().ok_or_else(|| format!("`{k}` is not a boolean"))?;
+        if !b && row_result == "verified" {
+            return Err(format!("`{k}` is false while the row says verified"));
+        }
+    }
+    Ok(())
+}
+
+fn pq2_row_result() -> String {
+    let text = load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/premises.md")).expect("docs/premises.md");
+    premises_row_result(&text, "PQ2").unwrap()
+}
+
+#[test]
+fn pq2_through_proxy_and_live_gauge_are_in_the_record() {
+    pq2_check_live(&pq2_record(), &pq2_row_result()).unwrap();
+    let mut v = pq2_sample();
+    assert!(pq2_check_live(&v, "facts recorded").is_err(), "absent keys");
+    v["through_proxy"] = json!(true);
+    assert!(pq2_check_live(&v, "facts recorded").is_err(), "live_gauge absent");
+    v["live_gauge"] = json!("true");
+    assert!(pq2_check_live(&v, "facts recorded").is_err(), "not a boolean");
+    v["live_gauge"] = json!(true);
+    assert!(pq2_check_live(&v, "verified").is_ok());
+}
+
+#[test]
+fn pq2_through_proxy_false_is_not_verified() {
+    let mut v = pq2_sample();
+    v["through_proxy"] = json!(true);
+    v["live_gauge"] = json!(false);
+    assert!(pq2_check_live(&v, "verified").is_err());
+    assert!(pq2_check_live(&v, "failed").is_ok());
+    v["live_gauge"] = json!(true);
+    v["through_proxy"] = json!(false);
+    assert!(pq2_check_live(&v, "verified").is_err());
+    assert!(pq2_check_live(&v, "failed").is_ok());
+}
+
+#[test]
+fn pq2_through_proxy_row_and_record_agree_on_the_result() {
+    let row = pq2_row_result();
+    let rec = pq2_record();
+    let want = match row.as_str() {
+        "verified" => "pass",
+        "failed" => "fail",
+        other => panic!("PQ2 row result is {other}"),
+    };
+    assert_eq!(rec["result"], json!(want));
+    assert!(premises_row_result("| PQ2 | a | b | 1 | d | verified | e |", "PQ2").unwrap() == "verified");
+    assert!(premises_row_result("| PQ1 | a |", "PQ2").is_err());
 }

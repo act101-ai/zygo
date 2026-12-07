@@ -116,7 +116,18 @@ fn record_holds_types_and_ranges_only() {
     let keys: Vec<&str> = r.as_object().unwrap().keys().map(String::as_str).collect();
     for k in &keys {
         assert!(
-            ["claude_code_version", "date", "through_proxy", "seven_day", "rate_limit_header_names", "result", "direct_session", "note"].contains(k),
+            [
+                "claude_code_version",
+                "date",
+                "through_proxy",
+                "seven_day",
+                "rate_limit_header_names",
+                "result",
+                "direct_session",
+                "note",
+                "live_gauge"
+            ]
+            .contains(k),
             "unexpected key {k}"
         );
     }
@@ -131,4 +142,52 @@ fn collect_strings(v: &Value, out: &mut Vec<String>) {
         Value::Object(m) => m.values().for_each(|x| collect_strings(x, out)),
         _ => {}
     }
+}
+
+// QH-9: the live acceptance of the gauge. The record holds `live_gauge` (a boolean): a `claude` main role session
+// showed `7d ... % left` on line 1 and no spend. The PQ1 row of `docs/premises.md` is `verified` only with it true.
+
+fn pq1_row_result() -> String {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/premises.md")).expect("docs/premises.md");
+    row_result(&text, "PQ1").unwrap()
+}
+
+fn row_result(text: &str, id: &str) -> Result<String, String> {
+    let line = text.lines().find(|l| l.starts_with(&format!("| {id} |"))).ok_or_else(|| format!("no row {id}"))?;
+    line.split('|').nth(6).map(|c| c.trim().to_string()).ok_or_else(|| format!("row {id} has no result column"))
+}
+
+fn check_live(r: &Value, row: &str) -> Result<(), String> {
+    for key in ["through_proxy", "live_gauge"] {
+        let b = r.get(key).ok_or_else(|| format!("no `{key}`"))?.as_bool().ok_or_else(|| format!("`{key}` is not a boolean"))?;
+        if !b && row == "verified" {
+            return Err(format!("`{key}` is false while the row says verified"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn record_has_live_gauge_and_the_row_agrees() {
+    let r = record();
+    check_live(&r, &pq1_row_result()).unwrap();
+    let want = match pq1_row_result().as_str() {
+        "verified" => "pass",
+        "failed" => "fail",
+        other => panic!("PQ1 row result is {other}"),
+    };
+    assert_eq!(r["result"], json!(want));
+}
+
+#[test]
+fn live_gauge_absent_or_false_fails_a_verified_row() {
+    let ok = json!({ "through_proxy": true, "live_gauge": true });
+    assert!(check_live(&ok, "verified").is_ok());
+    assert!(check_live(&json!({ "through_proxy": true }), "verified").is_err());
+    assert!(check_live(&json!({ "through_proxy": true, "live_gauge": "yes" }), "failed").is_err());
+    let off = json!({ "through_proxy": true, "live_gauge": false });
+    assert!(check_live(&off, "verified").is_err());
+    assert!(check_live(&off, "failed").is_ok());
+    assert_eq!(row_result("| PQ1 | a | b | 1 | d | verified | e |", "PQ1").unwrap(), "verified");
+    assert!(row_result("| PQ2 | a |", "PQ1").is_err());
 }

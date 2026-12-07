@@ -44,5 +44,7 @@
     "window_minutes": 0
   },
   "seven_day_window": "primary",
-  "result": "facts recorded"
+  "result": "pass",
+  "through_proxy": true,
+  "live_gauge": true
 }
