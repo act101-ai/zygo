@@ -186,6 +186,7 @@ ALONE_READS = (
     ("docs/specs/2026-11-18-zygo-design.md", ("zygo-config",)),
     ("README.md", ("zygo-proxy",)),
     ("fixtures/act-lite", ("zygo-plugins",)),
+    # Still read by crates/zygo-plugins/tests/builtin.rs; MK-2 deletes the folder and this row with it.
     ("fixtures/act101-marketplace", ("zygo-plugins",)),
     ("fixtures/claude-code", ("zygo-launch", "zygo-redact", "zygo-workspace")),
     ("fixtures/claude-code/hooks", ("zygo-work",)),
@@ -207,6 +208,11 @@ ALONE_READS = (
     ("fixtures/tmux/pw18.txt", ("zygo-workspace",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
     ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),
+    # MK-1 (D15, D16): the marketplace source (the act-lite copy, its pin, the README and the head of the manifest)
+    # and the two scripts that write the tree and the copy; the tests of zygo-plugins read them.
+    ("marketplace", ("zygo-plugins",)),
+    ("scripts/build-marketplace.sh", ("zygo-plugins",)),
+    ("scripts/vendor-act-lite.sh", ("zygo-plugins",)),
     # The default set of first-party plugins (PH-16): the tests of DEFAULT_SET_CRATES install the plugins that
     # scripts/build-plugins.sh builds from plugins/ into target/plugins (zygo_plugins::testing, feature
     # test-support), so the source and the build script are inputs of these crates. zygo gets plugins/ through its
