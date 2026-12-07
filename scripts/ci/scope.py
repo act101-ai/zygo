@@ -120,7 +120,8 @@ TEST_FOLDERS = ("tests", "benches", "examples")
 # helper, and scope_test.py resolves those calls. An entry for `fixtures` would change the hash of its crates for a
 # capture that no crate reads. A folder without an entry
 # (fixtures/mail-sync: the sources name it in comments only; fixtures/plugin-host: the plugin host premise records,
-# which only scripts/premises and scripts/check-premises.sh read) is an input of the scan and of `premises` only.
+# which only scripts/premises and scripts/check-premises.sh read; fixtures/zygo-marketplace: the zygo marketplace
+# premise records) is an input of the scan and of `premises` only.
 # fixtures/tmux has an entry for zygo-launch (a literal of tests/premise.rs names it; see the entry), and one file of
 # it has an entry of its own, fixtures/tmux/pw18.txt: a test of zygo-workspace (tests/slice_premise.rs) reads that
 # file and no other file of the folder.

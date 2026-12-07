@@ -1356,9 +1356,11 @@ class OutsideReads(unittest.TestCase):
     def test_fixture_folder_that_no_crate_reads_changes_the_scan_and_premises_only(self):
         # A new top-level folder, a capture folder whose name starts with the name of a read folder, and the folder
         # that the sources name in comments only, and the plugin host premise records (fixtures/plugin-host: only
-        # scripts/premises and check-premises.sh read them). `premises` takes the whole of fixtures/.
+        # scripts/premises and check-premises.sh read them), and the zygo marketplace premise records
+        # (fixtures/zygo-marketplace). `premises` takes the whole of fixtures/.
         for f in ["fixtures/zzz-new/x", "fixtures/claude-code-next/a/b.json",
-                  "fixtures/new-file.txt", "fixtures/mail-sync/sp1.txt", "fixtures/plugin-host/ph1/result.json"]:
+                  "fixtures/new-file.txt", "fixtures/mail-sync/sp1.txt", "fixtures/plugin-host/ph1/result.json",
+                  "fixtures/zygo-marketplace/MK-P3.json"]:
             self.assertEqual(self.changed(f), {"zygo-scan", "premises"}, f)
         # fixtures/tmux is an alone input of zygo-launch (a literal of its tests/premise.rs names it).
         self.assertEqual(self.changed("fixtures/tmux/pw15.txt"), {"zygo-launch", "zygo-scan", "premises"})
@@ -1408,7 +1410,7 @@ class OutsideReads(unittest.TestCase):
             self.assertEqual(not_changed & got, set(), f)
         # Each tracked top-level folder of fixtures/ has a case here or in the test of the unread folders.
         tracked = {t.split("/")[1] for t in self.tracked if t.startswith("fixtures/") and t.count("/") > 1}
-        self.assertEqual(tracked - folders, {"tmux", "mail-sync", "plugin-host"})
+        self.assertEqual(tracked - folders, {"tmux", "mail-sync", "plugin-host", "zygo-marketplace"})
 
     def test_conformance_reads_each_client_fixtures_folder(self):
         # zygo-core's conformance test checks fixtures/<client id> for each client of `Agent::ALL` (the `id` of each
