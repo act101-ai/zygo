@@ -69,13 +69,20 @@ fn digest(word: &str) -> String {
     hex::encode(Sha256::digest(word.as_bytes()))
 }
 
+/// The digest check of lower-case words, by word. The words of a tree repeat, and a digest costs far more than a
+/// lookup. One cache belongs to one `set`.
+type Memo = std::collections::HashMap<String, bool>;
+
 /// ASCII letter runs of 3..=40 characters whose digest is in `set`.
-fn hits(line: &str, set: &HashSet<&str>) -> Vec<String> {
+fn hits(line: &str, set: &HashSet<&str>, memo: &mut Memo) -> Vec<String> {
     let mut found = Vec::new();
     let mut run = String::new();
     let mut flush = |run: &mut String| {
-        if (3..=40).contains(&run.len()) && set.contains(digest(&run.to_lowercase()).as_str()) {
-            found.push(run.clone());
+        if (3..=40).contains(&run.len()) {
+            let lower = run.to_lowercase();
+            if *memo.entry(lower).or_insert_with_key(|w| set.contains(digest(w).as_str())) {
+                found.push(run.clone());
+            }
         }
         run.clear();
     };
@@ -112,9 +119,9 @@ fn creds() -> Vec<Regex> {
         .collect()
 }
 
-fn findings(line: &str, set: &HashSet<&str>, creds: &[Regex]) -> Vec<&'static str> {
+fn findings(line: &str, set: &HashSet<&str>, memo: &mut Memo, creds: &[Regex]) -> Vec<&'static str> {
     let mut out = Vec::new();
-    if !hits(line, set).is_empty() {
+    if !hits(line, set, memo).is_empty() {
         out.push("forbidden word");
     }
     if creds.iter().any(|r| r.is_match(line)) {
@@ -125,6 +132,7 @@ fn findings(line: &str, set: &HashSet<&str>, creds: &[Regex]) -> Vec<&'static st
 
 fn scan(paths: &[PathBuf], set: &HashSet<&str>, creds: &[Regex]) -> Vec<String> {
     let mut bad = Vec::new();
+    let mut memo = Memo::new();
     for p in paths {
         // A file removed after the listing (the `file_list` probe) has nothing to scan.
         let bytes = match std::fs::read(p) {
@@ -134,7 +142,7 @@ fn scan(paths: &[PathBuf], set: &HashSet<&str>, creds: &[Regex]) -> Vec<String> 
         };
         let text = String::from_utf8_lossy(&bytes);
         for (i, line) in text.lines().enumerate() {
-            for f in findings(line, set, creds) {
+            for f in findings(line, set, &mut memo, creds) {
                 bad.push(format!("{}:{}: {f}", p.display(), i + 1));
             }
         }
@@ -228,6 +236,6 @@ fn list_has_no_clear_words() {
 fn self_check() {
     let local = digest("zygo");
     let set: HashSet<&str> = [local.as_str()].into_iter().collect();
-    assert_eq!(hits("a Zygo b", &set), vec!["Zygo".to_string()]);
-    assert!(hits("other words", &set).is_empty());
+    assert_eq!(hits("a Zygo b", &set, &mut Memo::new()), vec!["Zygo".to_string()]);
+    assert!(hits("other words", &set, &mut Memo::new()).is_empty());
 }
