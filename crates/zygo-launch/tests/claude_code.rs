@@ -2524,3 +2524,33 @@ fn launch_mode_serve_mode_takes_the_keys_as_the_server_holds_them() {
     let pinned = load_with_builtin(&LoadContext { paths: fx.paths.clone(), repo: None, team: None }, builtin()).unwrap();
     assert_eq!(decide(&pinned, None, agent, KeySource::Server, None), Ok(LaunchMode::Login));
 }
+
+#[test] // §8.5 per-session settings file (operator, 2026-12-06): kills: `denyInsteadOfPrompting` missing in a --yolo launch; a `permissions` key without --yolo
+fn yolo_sets_deny_instead_of_prompting_and_others_write_no_permissions() {
+    for yolo in [true, false] {
+        let fx = fx();
+        let mut c = ctx(&fx, "");
+        c.yolo = yolo;
+        cc(&fx).build(&c).unwrap();
+        let s = settings(&fx);
+        if yolo {
+            assert_eq!(s["permissions"], json!({"denyInsteadOfPrompting": true}));
+        } else {
+            assert!(s.get("permissions").is_none());
+        }
+    }
+}
+
+#[test] // §8.5 Flags (operator, 2026-12-06): kills: in --yolo a user `denyInsteadOfPrompting` that wins or a user `permissions` key lost; without --yolo a changed user `permissions`
+fn yolo_keeps_user_permissions_keys_but_not_deny_instead_of_prompting() {
+    let user = r#"{"allow": ["Bash"], "denyInsteadOfPrompting": false}"#;
+    for yolo in [true, false] {
+        let fx = fx();
+        let mut c = ctx(&fx, "");
+        c.yolo = yolo;
+        c.args = strings(&[&format!(r#"--settings={{"permissions": {user}}}"#)]);
+        cc(&fx).build(&c).unwrap();
+        let want = if yolo { json!({"allow": ["Bash"], "denyInsteadOfPrompting": true}) } else { serde_json::from_str(user).unwrap() };
+        assert_eq!(settings(&fx)["permissions"], want, "{yolo}");
+    }
+}
