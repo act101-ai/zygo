@@ -543,6 +543,21 @@ fn po1_failed_bash_has_no_trim_entry() {
     }
 }
 
+/// The work item is live in the session text (§13.2 note 2026-12-06): no `zygo-<role>` prompt, built at launch, names it.
+#[test]
+fn no_role_prompt_holds_a_work_item_line() {
+    let fx = fx();
+    let mut c = ctx(&fx, "");
+    c.view.work_item = Some(zygo_core::session_view::WorkItemView { unit: "branch:main".into(), title: Some("T".into()) });
+    let agents = agents_of(&cc(&fx).build(&c).unwrap().args);
+    let zygo: Vec<_> = agents.as_object().unwrap().iter().filter(|(k, _)| k.starts_with("zygo-")).collect();
+    assert!(!zygo.is_empty());
+    for (k, a) in zygo {
+        let p = a["prompt"].as_str().unwrap();
+        assert!(!p.contains("Work item:") && !p.contains("branch:main"), "{k}");
+    }
+}
+
 #[test]
 fn turn_cap_sets_max_turns() {
     let fx = fx();

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 
 /// Total budget of one public operation, shared by all its child commands.
-pub(crate) const BOUND: Duration = Duration::from_secs(2);
+pub const BOUND: Duration = Duration::from_secs(2);
 
 /// A checkout: its top directory, the shared git directory and the main worktree (all canonical),
 /// plus the deadline of the operation that found it.

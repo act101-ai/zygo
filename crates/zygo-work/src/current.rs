@@ -90,19 +90,35 @@ pub fn resolve_noted(repo: &Path, cfg: &WorkConfig) -> (Option<WorkItem>, Vec<St
 /// [`resolve_noted`] with a different total budget. For tests only.
 #[doc(hidden)]
 pub fn resolve_noted_with_budget(repo: &Path, cfg: &WorkConfig, budget: Duration) -> (Option<WorkItem>, Vec<String>) {
+    resolve_with(repo, cfg, budget, true)
+}
+
+/// The current item of [`resolve`] by detection only: the same rule (explicit setting, else detection in `[work]
+/// sources` order, `branch` last by its place in the list), with no lookup, so no title, URL or status. One 2 s budget
+/// for the git calls. `None` when `repo` is not in a checkout or no source gives an id.
+pub fn resolve_unit(repo: &Path, cfg: &WorkConfig) -> Option<WorkItem> {
+    resolve_with(repo, cfg, repo::BOUND, false).0
+}
+
+fn resolve_with(repo: &Path, cfg: &WorkConfig, budget: Duration, lookup: bool) -> (Option<WorkItem>, Vec<String>) {
     let mut notes = Vec::new();
     let Some(co) = repo::checkout(repo, Instant::now() + budget) else { return (None, notes) };
+    let make = |src: &dyn Source, id: String| if lookup { build(src, &co, id) } else { bare(src, id) };
     if let Some((src, id)) = setting(&co, &mut notes) {
-        return (Some(build(src.as_ref(), &co, id)), notes);
+        return (Some(make(src.as_ref(), id)), notes);
     }
     let branch = repo::branch(repo, co.deadline);
     for name in &cfg.sources {
         let Some(src) = sources::by_name(name) else { continue };
         if let Some(id) = src.detect(&co, branch.as_deref(), &mut notes) {
-            return (Some(build(src.as_ref(), &co, id)), notes);
+            return (Some(make(src.as_ref(), id)), notes);
         }
     }
     (None, notes)
+}
+
+fn bare(src: &dyn Source, id: String) -> WorkItem {
+    WorkItem { source: src.name().into(), id, title: None, url: None, status: None, check_hint: None, files_hint: Vec::new(), lookup_failed: None }
 }
 
 pub fn resolve(repo: &Path, cfg: &WorkConfig) -> Option<WorkItem> {
