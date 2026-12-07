@@ -2470,3 +2470,27 @@ fn quota_stale_dims_the_codex_gauge_and_not_the_claude_gauge() {
     let r = reset.iter().find(|c| c.2 == '·').unwrap();
     assert_eq!(r.3, (2, None), "quota.reset keeps the slot style: dim by default");
 }
+
+// ---- review fix M1: the alignment needs the graph glyph of `plan.program` ----
+
+/// A plan with no `plan.program` run (the plugin is off, missing or over its call limit) does not panic and gives
+/// line 2 as it is without the alignment, while the branch shows on line 1.
+#[test]
+fn line2_without_plan_program_is_not_aligned_and_does_not_panic() {
+    use zygo_core::module::Line;
+    use zygo_hooks::statusline::plugins::{test_default_set, PluginSegment};
+    let seg = |name: &str, line, text: &str| PluginSegment { name: name.into(), text: String::new(), drop: 0, line, runs: vec![("=dim".into(), text.into())] };
+    let env = renv(IconSet::Nerd, ColorMode::Off, 120);
+    let render_in = |plugins: Vec<PluginSegment>| {
+        let d = HudData { plugins, work: None, ..full_with_lead() };
+        test_default_set::without(|| strip(&zygo_hooks::statusline::render::render(&d, &env, &Settings::default())))
+    };
+    // No plan segment at all: line 2 is the head alone.
+    let text = render_in(vec![seg("work", Line::One, "main")]);
+    let (one, two) = text.split_once('\n').unwrap_or_else(|| panic!("no line 2 in {text:?}"));
+    assert!(one.contains("main"), "{one:?}");
+    assert_eq!(two.trim_end(), REFLECTION);
+    // Another plan segment: one gap after the head, as with no branch.
+    let text = render_in(vec![seg("work", Line::One, "main"), seg("plan.count", Line::Two, "12/31")]);
+    assert_eq!(text.split_once('\n').unwrap().1, format!("{REFLECTION} 12/31"));
+}

@@ -862,7 +862,7 @@ impl<'a> Hud<'a> {
             self.aligned(self.row(true, LINE_2, [1, 1], 2, drops))
         };
         let sentence = self.d.report.as_ref().map_or(0, |r| cells(&esc(&r.text)));
-        let left = |drops: &[&str]| w as isize - (width(&build(drops, None)) - sentence) as isize;
+        let left = |drops: &[&str]| w as isize - width(&build(drops, None)).saturating_sub(sentence) as isize;
         let whole = &LINE_2_DROPS[..LINE_2_DROPS.iter().position(|id| *id == "plan.report").unwrap_or(LINE_2_DROPS.len())];
         for k in 0..=whole.len() {
             let cut = left(&whole[..k]).max(sentence.min(SENTENCE_FLOOR) as isize) as usize;
@@ -887,8 +887,13 @@ impl<'a> Hud<'a> {
         if self.d.plan.is_none() {
             return runs;
         }
-        // The head, then the lead gap and `plan.program`, the first segment of `LINE_2` and pinned.
+        // The head, then the lead gap and `plan.program`, the first segment of `LINE_2` and pinned. Without that glyph
+        // after the head (the plugin gave no run) there is nothing to align.
         let lead = self.head(true).len();
+        let at_glyph = runs.get(lead).is_some_and(|r| r.gap) && runs.get(lead + 1).is_some_and(|r| !r.gap && r.text.starts_with(self.g.graph));
+        if !at_glyph {
+            return runs;
+        }
         let before: usize = runs[..lead].iter().map(|r| screen_cells(&r.text)).sum();
         let program = before + 1 + screen_cells(self.g.graph) + 1;
         let shift = target as isize - program as isize;
