@@ -205,7 +205,7 @@ mod tests {
     use crate::cmd::verbs::tests::{cfg, ov, sd, usage_text, v};
 
     /// The no-argument form with no value in any layer: `LINE_1`, the derived drop order, the optional segments.
-    const DEFAULT: &str = "line1: phase,name,mail,work,worktree model,profile ctx,bar,threshold tokens spend cache trimmed runtime stale,marker update (default)\ndrop: update trimmed cache runtime tokens threshold spend profile model bar stale worktree ctx work (default)\nicons: auto (default)\nline2: on (default)\ncolors: default\nnot shown: git effort mode percent";
+    const DEFAULT: &str = "line1: phase,name,mail,work,worktree model,profile ctx,bar,threshold tokens spend,quota,quota.reset cache trimmed runtime stale,marker update (default)\ndrop: quota.reset update trimmed cache runtime tokens threshold spend quota profile model bar stale worktree ctx work (default)\nicons: auto (default)\nline2: on (default)\ncolors: default\nnot shown: git effort mode percent";
 
     /// The session settings of `overrides.json` in `dir`, read by the rule of the hook.
     fn session(dir: &Path) -> Settings {
@@ -390,7 +390,7 @@ mod tests {
         std::fs::write(s.overrides_json(), r#"{"statusline":{"line1":[["work","model"]],"icons":"plain","colors":{"ctx":"bold blue"}}}"#).unwrap();
         assert_eq!(
             run(&ctx(d.path(), Some(&dir)), &[]).unwrap(),
-            "line1: work,model (session)\ndrop: model work (default)\nicons: plain (session)\nline2: off (launch)\ncolors: ctx=bold blue, model=cyan\nnot shown: trimmed name mail phase worktree profile ctx bar threshold tokens spend cache runtime stale marker update git effort mode percent"
+            "line1: work,model (session)\ndrop: model work (default)\nicons: plain (session)\nline2: off (launch)\ncolors: ctx=bold blue, model=cyan\nnot shown: trimmed name mail phase worktree profile ctx bar threshold tokens spend quota quota.reset cache runtime stale marker update git effort mode percent"
         );
         std::fs::write(d.path().join("config.toml"), "[statusline]\nline2 = false\nicons = 7\n").unwrap();
         let out = run(&ctx(d.path(), None), &[]).unwrap();

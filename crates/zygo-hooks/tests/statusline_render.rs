@@ -2479,7 +2479,13 @@ fn quota_stale_dims_the_codex_gauge_and_not_the_claude_gauge() {
 fn line2_without_plan_program_is_not_aligned_and_does_not_panic() {
     use zygo_core::module::Line;
     use zygo_hooks::statusline::plugins::{test_default_set, PluginSegment};
-    let seg = |name: &str, line, text: &str| PluginSegment { name: name.into(), text: String::new(), drop: 0, line, runs: vec![("=dim".into(), text.into())] };
+    let seg = |name: &str, line, text: &str| PluginSegment {
+        name: name.into(),
+        text: String::new(),
+        drop: 0,
+        line,
+        runs: vec![("=dim".into(), text.into())],
+    };
     let env = renv(IconSet::Nerd, ColorMode::Off, 120);
     let render_in = |plugins: Vec<PluginSegment>| {
         let d = HudData { plugins, work: None, ..full_with_lead() };

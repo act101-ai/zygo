@@ -408,7 +408,7 @@ const STATUSLINE_REMOVED: &str = "zygo statusline: the compact and verbose style
 
 /// Status line design SL§6.5: the first line of the no-argument form of `statusline` when no layer sets a key.
 const STATUSLINE_SHOW: &str =
-    "line1: phase,name,mail,work,worktree model,profile ctx,bar,threshold tokens spend cache trimmed runtime stale,marker update (default)\n";
+    "line1: phase,name,mail,work,worktree model,profile ctx,bar,threshold tokens spend,quota,quota.reset cache trimmed runtime stale,marker update (default)\n";
 
 /// Status line design SL§6.5: the usage line of `statusline`.
 const STATUSLINE_USAGE: &str =
