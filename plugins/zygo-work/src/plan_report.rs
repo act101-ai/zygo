@@ -18,6 +18,9 @@ pub const SECRET_FOUND: &str = "plan_status: the text holds a secret; not stored
 /// The refusal line for `Secret::CouldNotRun` (SL§6.7 "Secret pass").
 pub const SECRET_NOT_RUN: &str = "plan_status: the secret check did not run; not stored";
 
+/// The refusal line for a program that the secret check finds a secret in (SL§6.7 "Secret pass", D3).
+pub const SECRET_IN_PROGRAM: &str = "plan_status: the program holds a secret; not stored";
+
 /// The result of the secret check on the text (SL§6.7 "Secret pass").
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Secret {
@@ -102,6 +105,13 @@ pub fn store(
         Secret::Clear => {}
         Secret::Finding => return Err(SECRET_FOUND.to_string()),
         Secret::CouldNotRun => return Err(SECRET_NOT_RUN.to_string()),
+    }
+    if let Some(p) = program {
+        match secret(p) {
+            Secret::Clear => {}
+            Secret::Finding => return Err(SECRET_IN_PROGRAM.to_string()),
+            Secret::CouldNotRun => return Err(SECRET_NOT_RUN.to_string()),
+        }
     }
     let wire = Wire { v: 1, at: now, text, program, round };
     let bytes = serde_json::to_vec(&wire).map_err(|e| format!("plan_status: the report was not written: {e}"))?;
