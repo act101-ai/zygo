@@ -20,7 +20,8 @@ use zygo_core::statusline::{Icons, Settings};
 use zygo_hooks::statusline::data::{collect, login_mode};
 use zygo_hooks::statusline::render::run_time_text;
 use zygo_hooks::statusline::render::{
-    color_mode, glyphs, icon_set, icon_set_on, icon_set_with, spend_text, ClientUpdate, ColorMode, HudData, IconSet, Outcome, RenderEnv, SEGMENTS,
+    color_mode, glyphs, icon_set, icon_set_on, icon_set_with, spend_text, ClientUpdate, ColorMode, HudData, IconSet, Outcome, Quota, RenderEnv,
+    SEGMENTS,
 };
 use zygo_hooks::statusline::settings;
 use zygo_hooks::statusline::width::{cells, status_width, terminal_width, truncate, STATUS_INDENT, STATUS_RIGHT_GAP};
@@ -93,6 +94,7 @@ fn data(v: &Value) -> HudData {
         profile: text(&v["view"]["profile"]),
         effort: text(&v["stdin"]["effort"]),
         trimmed_bytes: v["trimmed_bytes"].as_u64(),
+        quota: None,
         phase: None,
         member_name: None,
         unread: None,
@@ -2336,4 +2338,135 @@ fn line2_aligned_row_fits_the_width() {
             assert!(program == branch || (program == natural && padded_too_wide), "{icons:?} W = {w}\n{one}\n{two}");
         }
     }
+}
+
+// ---- QH-6: the quota gauge (quota HUD design Q§5.1, Q§5.4 to Q§5.6, Q§9) ----
+
+const TWO_DAYS_4H: u64 = 2 * 86_400 + 4 * 3600;
+
+/// OP13 data with the gauge `left` percent, the reset 2 days and 4 hours after `now` (0), the spend cleared as `compose`
+/// does (Q§5.1), and the main kind `kind`.
+fn gauged(left: u8, kind: ProviderKind) -> HudData {
+    let mut d = op13();
+    d.quota = Some(Quota { left, resets_at: Some(TWO_DAYS_4H) });
+    status(&mut d).main_provider_kind = Some(kind);
+    status(&mut d).spend_usd = None;
+    d
+}
+
+/// The cells of the first row with the character `c` or one of `●`: their styles, in order.
+fn styles_of(out: &str, chars: &[char]) -> Vec<Sty> {
+    grid(out).into_iter().filter(|c| c.0 == 0 && chars.contains(&c.2)).map(|c| c.3).collect()
+}
+
+#[test]
+fn quota_examples_of_the_bar_text_cells_and_slot() {
+    // (L, text, SGR of the filled cells)
+    for (left, text, sgr) in [
+        (100, "7d ▰▰▰▰▰ 100% left · resets in 2d04h", "32"),
+        (60, "7d ▰▰▰▱▱ 60% left · resets in 2d04h", "32"),
+        (30, "7d ▰▰▱▱▱ 30% left · resets in 2d04h", "33"),
+        (10, "7d ▰▱▱▱▱ 10% left · resets in 2d04h", "31"),
+        (0, "7d ▱▱▱▱▱ 0% left · resets in 2d04h", ""),
+    ] {
+        let d = gauged(left, ProviderKind::Claude);
+        let line = compact_text(&d);
+        assert!(line.contains(&format!("  {text}")), "{left}: {line:?}");
+        let colored = render(&d, &nerd());
+        let colored = colored.split("7d ").nth(1).unwrap_or_default();
+        if sgr.is_empty() {
+            assert!(!colored.contains("m▰"), "{left}: {colored:?}");
+            assert!(colored.contains("\x1b[2m▱▱▱▱▱"), "{left}: {colored:?}");
+        } else {
+            let filled = "▰".repeat(text.matches('▰').count());
+            assert!(colored.contains(&format!("\x1b[{sgr}m{filled}\x1b[")), "{left}: {colored:?}");
+        }
+    }
+}
+
+#[test]
+fn quota_level_edges_are_41_40_15_14() {
+    for (left, sgr) in [(41, "32"), (40, "33"), (15, "33"), (14, "31")] {
+        let out = render(&gauged(left, ProviderKind::Claude), &nerd());
+        let gauge = out.split("7d ").nth(1).unwrap_or_default();
+        assert!(gauge.starts_with(&format!("\x1b[{sgr}m▰")), "{left}: {out:?}");
+    }
+}
+
+#[test]
+fn quota_small_shares_keep_one_cell_and_zero_none() {
+    for (left, filled) in [(1, 1), (9, 1), (10, 1), (0, 0)] {
+        let line = compact_text(&gauged(left, ProviderKind::Claude));
+        assert_eq!(line.matches('▰').count() - op13_filled(), filled, "{left}: {line:?}");
+    }
+}
+
+/// The filled cells of the context bar of OP13.
+fn op13_filled() -> usize {
+    compact_text(&op13()).matches('▰').count()
+}
+
+#[test]
+fn quota_a_narrow_width_drops_the_reset_first_then_the_gauge_after_spend() {
+    let d = gauged(60, ProviderKind::Claude);
+    let full = strip(&render(&d, &text_env()));
+    let line = full.lines().next().unwrap().to_string();
+    let w = cells(&line);
+    let at = |width: usize| strip(&render(&d, &renv(IconSet::Nerd, ColorMode::Off, width as u16)));
+    // `update` is not set, so `quota.reset` is the first to go.
+    let first = at(w - 1);
+    assert!(first.contains("7d ▰▰▰▱▱ 60% left") && !first.contains("resets in"), "{first:?}");
+    // Narrower: the segments that rank before `quota` go; `quota.reset` never shows without `quota`.
+    for width in (20..w).rev() {
+        let out = at(width);
+        assert!(!out.contains("resets in") || out.contains("% left"), "{width}: {out:?}");
+        if !out.contains("% left") {
+            assert!(out.contains("opus") || cells(&out) <= width, "{width}: {out:?}");
+            return;
+        }
+        assert!(!out.contains("resets in") || width >= w, "{width}: {out:?}");
+    }
+    panic!("the gauge never dropped");
+}
+
+#[test]
+fn quota_the_gauge_drops_after_spend_with_the_default_order() {
+    let drops = LINE_1_DROPS;
+    let at = |id: &str| drops.iter().position(|d| *d == id).unwrap();
+    assert_eq!([at("quota.reset"), at("spend") + 1], [0, at("quota")]);
+}
+
+#[test]
+fn quota_override_of_quota_mid_applies_and_no_color_prints_no_escape() {
+    let d = gauged(30, ProviderKind::Claude);
+    let mut colors = std::collections::BTreeMap::new();
+    colors.insert("quota.mid".to_string(), zygo_core::statusline::Color::parse("blue").unwrap());
+    let out = zygo_hooks::statusline::render::render(&d, &nerd(), &Settings { colors, ..Default::default() });
+    assert!(out.contains("\x1b[34m▰▰"), "{out:?}");
+    assert!(!render(&d, &text_env()).contains('\x1b'));
+}
+
+#[test]
+fn quota_replaces_spend_and_the_plain_set_uses_squares() {
+    let with_gauge = compact_text(&gauged(60, ProviderKind::Claude));
+    assert!(!with_gauge.contains('$'), "{with_gauge:?}");
+    let without = compact_text(&op13());
+    assert!(without.contains("$3.41") && !without.contains("% left"), "{without:?}");
+    let plain = render(&gauged(60, ProviderKind::Claude), &renv(IconSet::Plain, ColorMode::Off, 200));
+    assert!(plain.contains("7d ■■■□□ 60% left · resets in 2d04h"), "{plain:?}");
+}
+
+#[test]
+fn quota_stale_dims_the_codex_gauge_and_not_the_claude_gauge() {
+    let stale = |kind: ProviderKind| HudData { stale: true, ..gauged(60, kind) };
+    let cells_of = |d: &HudData| styles_of(&render(d, &nerd()), &['▰', '▱']);
+    let codex = cells_of(&stale(ProviderKind::Codex));
+    assert!(!codex.is_empty() && codex.iter().all(|s| s.0 == 2), "{codex:?}");
+    let claude = cells_of(&stale(ProviderKind::Claude));
+    // The context bar is dim when stale (first five cells); the gauge cells follow: filled green, empty dim.
+    let gauge = &claude[claude.len() - 5..];
+    assert_eq!(gauge[0], (0, Some(32)), "{claude:?}");
+    let reset = grid(&render(&stale(ProviderKind::Claude), &nerd()));
+    let r = reset.iter().find(|c| c.2 == '·').unwrap();
+    assert_eq!(r.3, (2, None), "quota.reset keeps the slot style: dim by default");
 }
