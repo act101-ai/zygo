@@ -1,9 +1,17 @@
-//! The embedded `zygo` plugin (spec §15.5): commands generated from `VERB_SPECS` plus the `zygo-cli` skill.
-//! It holds no code, so it needs no approval (§15.7).
+//! The client plugin `zygo` (spec §15.5, MK§6.7): commands generated from `VERB_SPECS` plus the `zygo-cli` skill.
+//! It holds no code, so it needs no approval (§15.7). The binary does not write it into a session: the build script
+//! of the marketplace (`scripts/build-marketplace.sh`) writes it into the tree of the marketplace `zygo` with
+//! `cargo run -p zygo-plugins --example client_plugin`, and the marketplace delivers it as `zygo:zygo`.
 
 use zygo_core::verbs::VERB_SPECS;
 
 pub const NAME: &str = "zygo";
+
+/// True for a plugin with the reserved name `zygo` of any marketplace but the built-in one (MK§6.7): the built-in
+/// marketplace `zygo` delivers the client plugin; no other source may.
+pub fn is_reserved(marketplace: &str, plugin: &str) -> bool {
+    plugin == NAME && marketplace != zygo_config::marketplace_pin::MARKETPLACE
+}
 
 const SKILL: &str = include_str!("../embedded/skills/zygo-cli/SKILL.md");
 

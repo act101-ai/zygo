@@ -198,7 +198,7 @@ pub fn doctor_line(label: &str, name: &StyleName, sel: &Selection, paths: &Paths
         let Some(p) = state.plugins.iter().find(|p| p.entry.marketplace == id.marketplace && p.entry.plugin == id.plugin) else {
             return Err(format!("plugin {id} is not in the store; run zygo plugins sync"));
         };
-        if !p.intact || sel.sources.get(&id.marketplace) != Some(&p.source) || id.plugin == embedded::NAME {
+        if !p.intact || sel.sources.get(&id.marketplace) != Some(&p.source) || embedded::is_reserved(&id.marketplace, &id.plugin) {
             return Err(format!("plugin {id} is not delivered"));
         }
         if approval_of(paths, sel, &p.entry) == Approval::Needed {

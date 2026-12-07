@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 use zygo_core::client::opencode;
 use zygo_core::Agent;
 use zygo_plugins::snapshot::{command_found, Delivered};
-use zygo_plugins::{embedded, store};
+use zygo_plugins::store;
 use zygo_proxy::client::WindowArg;
 
 use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight, ResumeCtx, Resumed};
@@ -385,19 +385,19 @@ fn abs(dir: &Path, rel: &str) -> String {
     zygo_core::paths::plain(&rel.split('/').fold(dir.to_path_buf(), |p, s| p.join(s))).to_string_lossy().into_owned()
 }
 
-/// The skills, agents, commands, MCP servers and plugin files of the embedded plugin and the delivered plugins in the
-/// OpenCode forms of §15.3, written under `dir` and added to `d`; the first plugin to hold a key keeps it.
+/// The skills, agents, commands, MCP servers and plugin files of the delivered plugins in the OpenCode forms of §15.3,
+/// written under `dir` and added to `d`; the first plugin to hold a key keeps it. The client plugin `zygo:zygo` is a
+/// delivered plugin (MK§6.7); OpenCode takes its skills only, since zygo handles the slash commands itself.
 fn deliver(ctx: &LaunchCtx, dir: &Path, d: &mut Delivery) -> anyhow::Result<()> {
     let delivered = ctx.plugins.get::<Delivered>();
     let Some(x) = delivered else {
         d.partial = true;
-        return install_embedded(dir, d);
+        return Ok(());
     };
     d.lines.extend(x.lines.iter().cloned());
     d.log.extend(x.details.iter().cloned());
     d.partial = !x.details.is_empty();
     let mut claimed: BTreeMap<(&'static str, String), String> = BTreeMap::new();
-    install_embedded_claiming(dir, d, &mut claimed)?;
     let search = ctx.env.get("PATH");
     for p in &x.plugins {
         let Ok(files) = read_plugin(ctx, p) else {
@@ -405,18 +405,15 @@ fn deliver(ctx: &LaunchCtx, dir: &Path, d: &mut Delivery) -> anyhow::Result<()> 
             d.partial = true;
             continue;
         };
+        let files = if is_client_plugin(&p.id) { files.into_iter().filter(|(r, _, _)| r.starts_with("skills/")).collect() } else { files };
         install_plugin(dir, &p.id.to_string(), &p.id.plugin, &files, search, &mut claimed, d)?;
     }
     Ok(())
 }
 
-fn install_embedded(dir: &Path, d: &mut Delivery) -> anyhow::Result<()> {
-    install_embedded_claiming(dir, d, &mut BTreeMap::new())
-}
-
-fn install_embedded_claiming(dir: &Path, d: &mut Delivery, claimed: &mut BTreeMap<(&'static str, String), String>) -> anyhow::Result<()> {
-    let files: Files = embedded::files().into_iter().filter(|(r, _)| r.starts_with("skills/")).map(|(r, b)| (r, b, false)).collect();
-    install_skills(dir, "embedded:zygo", embedded::NAME, &files, claimed, d)
+/// The client plugin `zygo` of the built-in marketplace.
+fn is_client_plugin(id: &zygo_plugins::select::PluginId) -> bool {
+    id.plugin == "zygo" && id.marketplace == zygo_config::marketplace_pin::MARKETPLACE
 }
 
 /// Takes `key` of `kind` for `id`; `false` (and a launch line) when another plugin holds it.

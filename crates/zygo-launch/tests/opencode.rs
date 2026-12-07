@@ -3228,6 +3228,14 @@ fn acme(fx: &Fx) -> DeliveredPlugin {
     )
 }
 
+/// The client plugin `zygo:zygo` as the marketplace `zygo` delivers it (MK§6.7): the files of `embedded::files`.
+fn client_plugin(fx: &Fx) -> DeliveredPlugin {
+    let files: Vec<(&str, String)> =
+        zygo_plugins::embedded::files().into_iter().map(|(r, b)| (&*Box::leak(r.into_boxed_str()), String::from_utf8(b).unwrap())).collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|(r, t)| (*r, t.as_str())).collect();
+    put_plugin(&fx.paths.plugin_store, "zygo", "zygo", &files, &[])
+}
+
 fn with_plugins(fx: &Fx, plugins: Vec<DeliveredPlugin>, lines: &[&str], details: &[&str]) -> LaunchCtx {
     let d = delivered(&fx.paths.plugin_store, plugins, lines, details);
     ctx(fx, |c| c.plugins = PluginValue::new(d))
@@ -3278,13 +3286,23 @@ fn delivery_writes_the_opencode_forms() {
 }
 
 #[test]
-fn embedded_skill_is_delivered_always() {
+fn client_skill_comes_from_the_delivered_plugin_zygo_and_its_commands_stay_out() {
     let fx = fx();
-    let c = ctx(&fx, |_| {});
+    let c = with_plugins(&fx, vec![client_plugin(&fx)], &[], &[]);
     let (spec, cfg) = built(&c);
     let skill = text(&c.session_dir.root.join("opencode/skills/zygo-zygo-cli/SKILL.md"));
     assert!(skill.lines().any(|l| l == "name: zygo-zygo-cli"), "{skill}");
     assert!(cfg.get("commands").is_none_or(|m| m.as_object().unwrap().keys().all(|k| !k.starts_with("zygo-"))));
+    assert!(spec.lines.is_empty(), "{:?}", spec.lines);
+}
+
+#[test]
+fn no_delivered_plugins_means_no_client_skill() {
+    let fx = fx();
+    let c = ctx(&fx, |_| {});
+    let (spec, cfg) = built(&c);
+    assert!(!c.session_dir.root.join("opencode/skills").exists());
+    assert!(cfg.get("skills").is_none_or(|l| l.as_array().unwrap().is_empty()), "{:?}", cfg.get("skills"));
     assert_eq!(spec.lines, ["plugins: partial"]);
 }
 
@@ -3947,14 +3965,14 @@ fn launch_sets_the_opencode_environment() {
     assert!(!env.contains_key("ANTHROPIC_API_KEY") && !env.contains_key("OPENAI_API_KEY"));
     let tree: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(l.out.join("tree.json")).unwrap()).unwrap();
     assert!(tree.contains_key("plugins/zygo/index.js"), "{:?}", tree.keys());
-    assert!(tree.contains_key("skills/zygo-zygo-cli/SKILL.md"));
+    assert!(!tree.contains_key("skills/zygo-zygo-cli/SKILL.md"), "the binary writes no client skill");
     let cfg: Value = serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).unwrap();
     // OC-1: apiKey is a `{file:}` reference to the session's `token` file, not the token.
     let key = cfg["providers"]["zygo"]["settings"]["apiKey"].as_str().unwrap();
     assert_eq!(key, format!("{{file:{}/token}}", env["ZYGO_SESSION_DIR"].replace('\\', "/")));
     // C3: the token lives only in the session's `token` file, never in another file, the environment, argv or stderr.
     let session: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(l.out.join("session.json")).unwrap()).unwrap();
-    for f in ["token", "view.json", "session.log", "opencode/plugins/zygo/index.js", "opencode/skills/zygo-zygo-cli/SKILL.md"] {
+    for f in ["token", "view.json", "session.log", "opencode/plugins/zygo/index.js"] {
         assert!(session.contains_key(f), "{f}: {:?}", session.keys());
     }
     let token = session["token"].trim();
@@ -4149,7 +4167,7 @@ fn oc2_folder_the_user_config_dir_reaches_the_child_unchanged() {
 #[test]
 fn oc2_folder_plugins_and_skills_are_named_by_absolute_path() {
     let fx = fx();
-    let c = with_plugins(&fx, vec![acme(&fx)], &[], &[]);
+    let c = with_plugins(&fx, vec![client_plugin(&fx), acme(&fx)], &[], &[]);
     let (_, cfg) = built(&c);
     let oc_dir = c.session_dir.root.join("opencode");
     let plugin = text(&oc_dir.join("plugins/zygo/index.js"));
@@ -4171,11 +4189,11 @@ fn oc2_folder_plugins_and_skills_are_named_by_absolute_path() {
         let p = Path::new(p.as_str().unwrap());
         assert!(p.is_absolute() && p.is_dir(), "{}", p.display());
     }
-    // Without delivered plugins: the zygo plugin alone, and the embedded skills.
+    // Without delivered plugins: the zygo plugin alone, and no skill.
     let c = ctx(&fx, |_| {});
     let (_, cfg) = built(&c);
     assert_eq!(cfg["plugins"], json!([oc_path(&c, "plugins/zygo")]));
-    assert!(cfg["skills"].as_array().unwrap().contains(&json!(oc_path(&c, "skills/zygo-zygo-cli"))));
+    assert!(cfg.get("skills").is_none_or(|l| l.as_array().unwrap().is_empty()));
 }
 
 // ---- pins `<model>@<provider>` (auth providers design A§5.3, A-D22) ----

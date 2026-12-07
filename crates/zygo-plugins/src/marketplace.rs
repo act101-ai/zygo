@@ -187,7 +187,7 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
     check.plugins.sort_by(|a, b| a.name.cmp(&b.name));
     let plugin_id = |p: &str| PluginId { marketplace: name.clone(), plugin: p.to_string() };
     // Only a plugin sync can install: no check violation and not the reserved name (sync.rs `sync_marketplace`).
-    let ok = |p: &&PluginReport| p.violations.is_empty() && p.name != crate::embedded::NAME;
+    let ok = |p: &&PluginReport| p.violations.is_empty() && !crate::embedded::is_reserved(&name, &p.name);
     let enabled: Vec<PluginId> = match &opts.enable {
         Enable::None => vec![],
         Enable::All => check.plugins.iter().filter(ok).map(|p| plugin_id(&p.name)).collect(),

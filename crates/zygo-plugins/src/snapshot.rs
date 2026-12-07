@@ -51,7 +51,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// The `--plugin-dir` list, embedded plugin first.
+    /// The `--plugin-dir` list, in delivery order.
     pub fn plugin_dirs(&self) -> Vec<PathBuf> {
         self.plugins.iter().filter_map(|p| p.dir.clone()).collect()
     }
@@ -159,7 +159,7 @@ fn verdicts(paths: &Paths, sel: &Selection, state: &StoreState) -> Vec<Verdict> 
             out.push(Verdict::Detail(format!("plugin {id}: store copy differs from its manifest; run zygo plugins sync")));
             continue;
         }
-        if id.plugin == embedded::NAME {
+        if embedded::is_reserved(&id.marketplace, &id.plugin) {
             out.push(Verdict::Detail(format!("plugin {id}: name {} is reserved", embedded::NAME)));
             continue;
         }
@@ -432,8 +432,8 @@ fn write_plugin(paths: &Paths, p: &DeliveredPlugin, dest: &Path, search_path: Op
     Ok(f)
 }
 
-/// D3: `<session>/plugins` cleared, the embedded plugin first, then (under the shared store lock) one dir per
-/// delivered plugin. `Ok` whenever the embedded plugin was written.
+/// D3: `<session>/plugins` cleared, then (under the shared store lock) one dir per delivered plugin. The client
+/// plugin `zygo` is one of them, from the marketplace `zygo` (MK§6.7); the binary writes no plugin of its own.
 pub fn snapshot_in(
     paths: &Paths,
     session_dir: &Path,
@@ -449,26 +449,9 @@ pub fn snapshot_in(
     let mut snap = Snapshot::default();
     let root = session_dir.join("plugins");
     fresh_dir(&root)?;
-    let own = root.join(embedded::NAME);
-    let files = embedded::files();
-    for (rel, bytes) in &files {
-        write_file(&own, rel, bytes, false)?;
-    }
-    let (skills, agents, commands) = parts(files.iter().map(|(n, _)| n.as_str()));
-    snap.plugins.push(SnapshotPlugin {
-        marketplace: "embedded".into(),
-        name: embedded::NAME.into(),
-        dir: Some(own),
-        skills,
-        agents,
-        commands,
-        mcp: vec![],
-        styles: vec![],
-    });
-
     let delivered = match deliver(paths, sel, search_path, deadline) {
         Ok(Some(d)) => d,
-        // §15.5 "always in the snapshot": a busy lock or a lock I/O error leaves the embedded plugin only.
+        // A busy lock or a lock I/O error leaves the snapshot empty and partial.
         Ok(None) => {
             snap.lines.push(PARTIAL.into());
             snap.details.push(BUSY.into());

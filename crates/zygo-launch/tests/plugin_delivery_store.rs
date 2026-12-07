@@ -194,10 +194,7 @@ fn deliver(fx: &Fx, id: &str, sd: &SessionDir, search: &Path) -> Out {
 fn snapshot_ids(s: &Snapshot) -> Vec<String> {
     s.plugins
         .iter()
-        .map(|p| match p.marketplace.as_str() {
-            "embedded" => format!("{}:{}", p.marketplace, p.name),
-            _ => format!("{}:{} skills={:?} agents={:?} commands={:?} mcp={:?}", p.marketplace, p.name, p.skills, p.agents, p.commands, p.mcp),
-        })
+        .map(|p| format!("{}:{} skills={:?} agents={:?} commands={:?} mcp={:?}", p.marketplace, p.name, p.skills, p.agents, p.commands, p.mcp))
         .collect()
 }
 
@@ -205,19 +202,15 @@ fn delivered_ids(d: &Delivered) -> Vec<String> {
     d.plugins.iter().map(|p| p.id.to_string()).collect()
 }
 
-/// The `act-lite` and `demo` rows of the parent's snapshot (the embedded plugin is named only: its command list is
-/// the verb table, which `zygo-plugins/tests/snapshot.rs` checks).
-const SNAPSHOT_ON: [&str; 3] = [
-    "embedded:zygo",
+/// The `act-lite` and `demo` rows of the parent's snapshot (the binary writes no plugin of its own: the client plugin
+/// `zygo` is a marketplace plugin, MK§6.7).
+const SNAPSHOT_ON: [&str; 2] = [
     r#"zygo:act-lite skills=[] agents=["navigator"] commands=["nav"] mcp=["act-lite"]"#,
     r#"zygo:demo skills=["hello"] agents=[] commands=["go"] mcp=[]"#,
 ];
 
-const SNAPSHOT_OFF: [&str; 3] = [
-    "embedded:zygo",
-    r#"zygo:act-lite skills=[] agents=["navigator"] commands=["nav"] mcp=[]"#,
-    r#"zygo:demo skills=["hello"] agents=[] commands=["go"] mcp=[]"#,
-];
+const SNAPSHOT_OFF: [&str; 2] =
+    [r#"zygo:act-lite skills=[] agents=["navigator"] commands=["nav"] mcp=[]"#, r#"zygo:demo skills=["hello"] agents=[] commands=["go"] mcp=[]"#];
 
 const STORE_PLUGINS: [&str; 2] = ["zygo:act-lite", "zygo:demo"];
 

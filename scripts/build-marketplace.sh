@@ -2,6 +2,8 @@
 # Writes the zygo marketplace tree (MK§6.3, D15) to target/marketplace/:
 #   README.md, LICENSE                 from marketplace/
 #   plugins/act-lite/                  from marketplace/plugins/act-lite/ (the copy of scripts/vendor-act-lite.sh)
+#   plugins/zygo/                      the client plugin zygo (MK§6.7): the commands and the skill of the binary, written by
+#                                      `cargo run -p zygo-plugins --example client_plugin`
 #   plugins/<name>/                    one for each folder of target/plugins/ (scripts/build-plugins.sh)
 #   .claude-plugin/marketplace.json    marketplace/marketplace.head.json, then one entry for each plugin folder; all
 #                                      entries in name order; the description and the version of a built entry come
@@ -49,9 +51,12 @@ for d in "$PLUGINS"/*/; do
     [ -d "$d" ] || fail "no plugin folder in $PLUGINS"
     name=$(basename "$d")
     [ "$name" != act-lite ] || fail "$PLUGINS/act-lite: the name is taken by the vendored copy"
+    [ "$name" != zygo ] || fail "$PLUGINS/zygo: the name is taken by the client plugin"
     [ -f "$d.claude-plugin/plugin.json" ] || fail "$name: no .claude-plugin/plugin.json"
     cp -R "$d" "$TMP/plugins/$name"
 done
+cargo run -q --locked --offline --manifest-path "$ROOT/Cargo.toml" -p zygo-plugins --example client_plugin -- "$TMP/plugins/zygo" ||
+    fail "could not write the client plugin zygo"
 
 # The manifest: the head, then one entry for each plugin folder that the head does not list, in name order.
 python3 -I - "$SRC/marketplace.head.json" "$TMP" <<'PY' || fail "could not write the manifest"
