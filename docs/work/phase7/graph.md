@@ -57,3 +57,4 @@ The 🥟 size of each node is at the end of its Node cell and on the `**Size:**`
 |------|-------|
 | 2026-12-06 | Graph created from design.md (items 2 to 12 of the triage of 2026-12-06; item 1 refuted, no node); 12 nodes, 20 🥟. D2 to D10 approved by the operator; D1 waits for Gate 1. |
 | 2026-12-06 | HB-13 added (D13): hot-point deadline misses no longer turn a plugin off; HB-12 depends on it; 13 nodes, 21 🥟. |
+| 2026-12-07 | review: whole-branch review 3c7c5121..5cbfa0e8: 1 medium, 4 low; fix pass 6ea6e0c2 fixed 1-4, item 5 backlogged; scoped floor on 6ea6e0c2: 13 node test targets pass, HB-2 script ok, fmt ok |
