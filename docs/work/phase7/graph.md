@@ -57,7 +57,7 @@ The 🥟 size of each node is at the end of its Node cell and on the `**Size:**`
 | MK-4 | MK§6.6: with act101 installed (a user marketplace plugin `act101`, or a client-own `act101`), `zygo:act-lite` is left out; the installers enable no act101 plugin; premise MK-P2 (5 🥟; MK-P2 can remove the client-own case) | MK-2 | DONE | judgment | 4eaf31ac; acceptance pass |
 | MK-5 | MK§6.4: `scripts/publish-marketplace.sh`; `release.yml` jobs `ci` → `marketplace` → `build` (with the pin) → `publish`; no `ACT101_TOKEN`; tested against a local bare repository (5 🥟) | MK-1, MK-2 | DONE | judgment | 308affaa; acceptance pass |
 | MK-6 | MK§10: the operator actions of D22 (an `open` row), then one prerelease tag proves the flow on the real repository; record of premise MK-P1 (1 🥟; waits on the operator) | MK-5 | DONE | judgment | 6db205e5; acceptance pass |
-| MK-7 | MK§9 slice MK-7: dated spec notes (§15, PS, NP, PH), `CLAUDE.md`, `docs/premises.md` rows MK-P1 to MK-P3, `docs/live-checks.md` (2 🥟) | MK-1, MK-2, MK-3, MK-4, MK-5, MK-6, MK-8 | TODO | implementation | — |
+| MK-7 | MK§9 slice MK-7: dated spec notes (§15, PS, NP, PH), `CLAUDE.md`, `docs/premises.md` rows MK-P1 to MK-P3, `docs/live-checks.md` (2 🥟) | MK-1, MK-2, MK-3, MK-4, MK-5, MK-6, MK-8 | IN-PROGRESS | implementation | wt .worktrees/phase7/MK-7; attempts=0 |
 | MK-8 | MK§6.7: the client plugin `zygo` leaves the binary and becomes `zygo:zygo` of the marketplace, written by `scripts/build-marketplace.sh` (5 🥟; the operator can drop it, D20) | MK-2, MK-4 | DONE | implementation | 13ed0b90; acceptance pass |
 
 ## Log
