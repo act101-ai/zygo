@@ -404,8 +404,10 @@ impl SessionState {
             None if self.mode == LaunchMode::Login => (None, None),
             None => {
                 let r = self.config.roles.get(&self.config.main_role);
-                let row = r.and_then(|r| self.cfg.config.catalog.get(&r.model));
-                (r.map(|r| r.model.clone()), row.map(|row| RequestWindows::of(row, window::agent_window(row))))
+                // A pinned role `m@p` names the model `m`; the catalog key and the shown name drop the pin.
+                let name = r.map(|r| zygo_config::pin::parse(&r.model).model);
+                let row = name.as_ref().and_then(|n| self.cfg.config.catalog.get(n));
+                (name, row.map(|row| RequestWindows::of(row, window::agent_window(row))))
             }
         };
         let context_window = w.as_ref().and_then(|w| w.context_window);

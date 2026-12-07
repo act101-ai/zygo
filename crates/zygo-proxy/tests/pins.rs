@@ -52,7 +52,7 @@ fn text() -> String {
     for p in ["a", "b", "c", "d"] {
         t += &provider(p);
     }
-    t + &model("m", &["a", "b", "c"]) + &model("solo", &["a"])
+    t + &model("m", &["a", "b", "c"]) + "[model.facts]\ncontext_window = 123456\n" + &model("solo", &["a"])
 }
 
 fn paths(d: &Path) -> Paths {
@@ -324,4 +324,15 @@ fn a_pinned_request_leaves_the_cache_pin_alone() {
     assert_eq!(post_whole(&h, &g, "m@a"), 503);
     assert_eq!(s.pins.lock().unwrap().get("m").map(String::as_str), Some("c"), "a pinned failure removed the cache pin");
     assert_eq!(shape(&ok("m", &s)).3, ["c", "a", "b"]);
+}
+
+#[test]
+fn a_pinned_main_role_shows_its_model_and_window_before_the_first_request() {
+    let t = start(&["a", "b", "c"]);
+    let s = session(&t, None);
+    let main = s.config.main_role.clone();
+    assert_eq!(s.config.roles[&main].model, "m@b", "main role {main} is pinned");
+    let st = s.status();
+    assert_eq!(st.model.as_deref(), Some("m"));
+    assert_eq!(st.context_window, Some(123456));
 }
