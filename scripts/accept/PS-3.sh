@@ -1,6 +1,6 @@
 #!/bin/sh
 # Acceptance of node PS-3 (docs/work/phase5/nodes/PS-3.md): the suites of the five packages, then
-# check-premises.sh, then the pin check of the built-in marketplace; it stops at the first failure. Then each test
+# check-premises.sh; it stops at the first failure. (The pin check of the old act101 marketplace went with MK-2.) Then each test
 # group of the contract must run one test or more: `style_name_` (zygo-config), `choose_` (target `style` of
 # zygo-plugins), `output_style_` (target `output_style` of zygo-launch, and zygo), `default_style_` (zygo-plugins,
 # target `output_style` of zygo-launch, and zygo). 0 tests in a group is a fail.
@@ -15,11 +15,6 @@ cargo test -p zygo-config -p zygo-plugins -p zygo-launch -p zygo -p zygo-core --
 }
 cat "$log"
 sh scripts/check-premises.sh
-sh scripts/pin-builtin-marketplace.sh --check
-git diff --quiet -- crates/zygo-plugins/data/act101-approved.toml || {
-	echo "PS-3: crates/zygo-plugins/data/act101-approved.toml changed"
-	exit 1
-}
 
 # count <source path of the target, as cargo prints it after `Running`> <test name prefix>: the passed tests of
 # that prefix in that target. Cargo prints `Running tests/<x>.rs (...)` for a test target and

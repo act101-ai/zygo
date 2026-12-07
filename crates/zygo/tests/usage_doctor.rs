@@ -999,7 +999,7 @@ fn doctor_plugins_store_states() {
     fill(&p, &market(&d.path().join("src")), d.path());
     let l = plug_lines(&p, None, None);
     assert!(has(&l, "plugin store: manifest valid, plugins: 1"), "{l:?}");
-    assert!(has(&l, "plugin act101:act-lite: not in store; run zygo plugins sync"), "{l:?}");
+    assert!(has(&l, "plugin zygo:act-lite: not in store; run zygo plugins sync"), "{l:?}");
     let mcp = p.plugin_store.join("team/demo/1.0.0/.mcp.json");
     let mut bytes = std::fs::read(&mcp).unwrap();
     bytes.push(b' ');
@@ -1750,7 +1750,7 @@ fn preview_doctor_fault_line_escapes_a_control_key() {
 // Library calls (plan R14); the store is staged with no git, as in `zygo-launch` `tests/output_style.rs` (plan R12).
 
 const ST_MK: &str = "[[marketplace]]\nname = \"mk\"\nsource = \"/x/mk\"\nref = \"v1\"\n";
-const ST_ACT: &str = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act101\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
+const ST_ACT: &str = "[[marketplace]]\nname = \"zygo\"\nsource = \"/x/zygo\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
 const ST_ENABLE: &str = "[plugins]\nenable = [\"mk:acme\"]\n";
 
 /// The plugin `<mk>:<name>` with a skill and `styles`, staged into the store of `p` and recorded in its manifest with
@@ -1865,25 +1865,25 @@ fn output_style_short_form_doctor_and_list() {
     );
 }
 
-const SD_LABEL: &str = "output style act101:structured-dialog (default)";
+const SD_LABEL: &str = "output style zygo:structured-dialog (default)";
 
 #[test]
 fn default_style_doctor_ok_needs_approval_and_disabled() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    let e = st_put(&p, "act101", "structured-dialog", &[("output-styles/structured-dialog.md", "Be structured.\n")]);
+    let e = st_put(&p, "zygo", "structured-dialog", &[("output-styles/structured-dialog.md", "Be structured.\n")]);
     assert_eq!(
         st_lines(&p, "", ST_ACT),
-        [format!("{SD_LABEL}: plugin act101:structured-dialog needs approval; run zygo plugins approve act101:structured-dialog")]
+        [format!("{SD_LABEL}: plugin zygo:structured-dialog needs approval; run zygo plugins approve zygo:structured-dialog")]
     );
     st_approve(&p, &e);
     assert_eq!(st_lines(&p, "", ST_ACT), [format!("{SD_LABEL}: ok")]);
     let rows = st_list(&p, "", ST_ACT);
     assert!(
-        rows.iter().any(|r| r.starts_with("act101:structured-dialog ") && r.contains("(default)") && r.contains("structured-dialog (selected)")),
+        rows.iter().any(|r| r.starts_with("zygo:structured-dialog ") && r.contains("(default)") && r.contains("structured-dialog (selected)")),
         "{rows:?}"
     );
-    assert!(st_lines(&p, "[plugins]\ndisable = [\"act101:structured-dialog\"]\n", ST_ACT).is_empty());
+    assert!(st_lines(&p, "[plugins]\ndisable = [\"zygo:structured-dialog\"]\n", ST_ACT).is_empty());
     assert!(st_lines(&p, "[plugins]\noutput_style = \"none\"\n", ST_ACT).is_empty());
 }
 
@@ -1891,14 +1891,14 @@ fn default_style_doctor_ok_needs_approval_and_disabled() {
 fn default_style_doctor_reasons_of_a_bad_plugin() {
     let d = TempDir::new().unwrap();
     let p = paths(&d.path().join("two"));
-    let e = st_put(&p, "act101", "structured-dialog", &[("output-styles/a.md", "A.\n"), ("output-styles/b.md", "B.\n")]);
+    let e = st_put(&p, "zygo", "structured-dialog", &[("output-styles/a.md", "A.\n"), ("output-styles/b.md", "B.\n")]);
     st_approve(&p, &e);
     assert_eq!(
         st_lines(&p, "", ST_ACT),
-        [format!("{SD_LABEL}: plugin act101:structured-dialog has 2 styles (a, b); write act101:structured-dialog:<style>")]
+        [format!("{SD_LABEL}: plugin zygo:structured-dialog has 2 styles (a, b); write zygo:structured-dialog:<style>")]
     );
     let p = paths(&d.path().join("forced"));
-    let e = st_put(&p, "act101", "structured-dialog", &[("output-styles/f.md", "---\nforce-for-plugin: true\n---\nF.\n")]);
+    let e = st_put(&p, "zygo", "structured-dialog", &[("output-styles/f.md", "---\nforce-for-plugin: true\n---\nF.\n")]);
     st_approve(&p, &e);
     assert_eq!(st_lines(&p, "", ST_ACT), [format!("{SD_LABEL}: the style sets force-for-plugin")]);
 }

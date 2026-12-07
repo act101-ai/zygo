@@ -147,10 +147,6 @@ OUTSIDE_READS = (
     ("crates/zygo-launch/tests/stub_hook", ("zygo-launch",)),
     # `#[path = "../../tests/dead_port/mod.rs"]` in crates/zygo/src/cmd/compact.rs and up.rs (unit tests in `src/`).
     ("crates/zygo/tests/dead_port", ("zygo",)),
-    # src/first_party.rs (zygo-plugin-host) takes crates/zygo-plugins/data/act101-approved.toml by include_str! (the
-    # first-party identity, review R3). No entry: zygo-plugin-host reaches zygo-plugins (zygo-results, then its
-    # dev-dependency zygo-mcp), so data/ is a propagating input of it already. If that path goes, the scan asks for
-    # the entry again.
     # src/testing.rs (zygo-plugins, feature test-support): the default set of first-party plugins, built from plugins/
     # into target/plugins (PH-16). The crates that depend on zygo-plugins get it too.
     ("plugins", ("zygo-plugins",)),
@@ -187,8 +183,6 @@ ALONE_READS = (
     ("docs/specs/2026-11-18-zygo-design.md", ("zygo-config",)),
     ("README.md", ("zygo-proxy",)),
     ("fixtures/act-lite", ("zygo-plugins",)),
-    # Still read by crates/zygo-plugins/tests/builtin.rs; MK-2 deletes the folder and this row with it.
-    ("fixtures/act101-marketplace", ("zygo-plugins",)),
     ("fixtures/claude-code", ("zygo-launch", "zygo-redact", "zygo-workspace")),
     ("fixtures/claude-code/hooks", ("zygo-work",)),
     ("fixtures/claude-code/q7", ("zygo-proxy",)),
@@ -208,7 +202,6 @@ ALONE_READS = (
     ("fixtures/tmux", ("zygo-launch",)),
     ("fixtures/tmux/pw18.txt", ("zygo-workspace",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
-    ("scripts/pin-builtin-marketplace.sh", ("zygo-plugins",)),
     # MK-1 (D15, D16): the marketplace source (the act-lite copy, its pin, the README and the head of the manifest)
     # and the two scripts that write the tree and the copy; the tests of zygo-plugins read them.
     ("marketplace", ("zygo-plugins",)),

@@ -1,18 +1,16 @@
 //! The first-party identity of a plugin (review R3, R4, D64): the host grants that go beyond PH§6.6 for a moved
 //! first-party plugin (the session files of `session-files`, D64; the right `work_units`, D32) and the core's calls to
-//! a plugin of the default set by name are given to the identity of that plugin, never to its bare name: the marketplace `act101` and the code digest that the binary
-//! pre-approves for that plugin (`crates/zygo-plugins/data/act101-approved.toml`, written by
-//! `scripts/pin-builtin-marketplace.sh`). A plugin of the same name from another marketplace, or from `act101` with
+//! a plugin of the default set by name are given to the identity of that plugin, never to its bare name: the marketplace `zygo` and the code digest that the binary
+//! pre-approves for that plugin (the pin file compiled into `zygo-config`, MK§6.5: `zygo_config::marketplace_pin::builtin`).
+//! A build with no pin file has no first-party digest. A plugin of the same name from another marketplace, or from `zygo` with
 //! another digest, is not first-party.
 //!
 //! In a test build (feature `test-support`) the local test marketplace of the built default set
 //! (`zygo_plugins::testing::MARKETPLACE`) is first-party too, with any digest: its plugins are built from `plugins/`
 //! in the test run, so their digests are not the pinned ones.
 
-use std::sync::OnceLock;
-
 /// The marketplace of the first-party plugins.
-pub const MARKETPLACE: &str = "act101";
+pub const MARKETPLACE: &str = "zygo";
 
 /// The test marketplace of the built default set (`zygo_plugins::testing::MARKETPLACE`).
 #[cfg(any(test, feature = "test-support"))]
@@ -28,23 +26,20 @@ pub const SESSION_FILES: &[&str] = &["zygo-workspace", "zygo-work"];
 /// The one plugin that gets the right `work_units` (D32), as its first-party identity.
 pub const WORK_UNITS: &str = "zygo-work";
 
-/// The pre-approvals of the binary, as `(plugin, digest)` of marketplace [`MARKETPLACE`].
-fn pinned() -> &'static [(String, String)] {
-    static PINNED: OnceLock<Vec<(String, String)>> = OnceLock::new();
-    PINNED.get_or_init(|| {
-        let text = include_str!("../../zygo-plugins/data/act101-approved.toml");
-        let Ok(t) = text.parse::<toml::Table>() else { return Vec::new() };
-        let rows = t.get("approval").and_then(|a| a.as_array()).cloned().unwrap_or_default();
-        rows.iter()
-            .filter(|r| r.get("marketplace").and_then(|m| m.as_str()) == Some(MARKETPLACE))
-            .filter_map(|r| Some((r.get("plugin")?.as_str()?.to_string(), r.get("digest")?.as_str()?.to_string())))
-            .collect()
-    })
+use zygo_config::marketplace_pin::{self, Pin};
+
+/// The pinned digest of the first-party plugin `name` in `pin`.
+fn digest_in<'a>(pin: &'a Pin, name: &str) -> Option<&'a str> {
+    pin.approvals.iter().find(|(p, _)| p == name).map(|(_, d)| d.as_str())
 }
 
-/// The pinned digest of the first-party plugin `name`, if the binary pre-approves one.
+/// The pinned digest of the first-party plugin `name`, if the binary pre-approves one (the pin file of the build).
 pub fn pinned_digest(name: &str) -> Option<&'static str> {
-    pinned().iter().find(|(p, _)| p == name).map(|(_, d)| d.as_str())
+    digest_in(marketplace_pin::builtin()?, name)
+}
+
+fn identity(pin: Option<&Pin>, marketplace: &str, name: &str, digest: &str) -> bool {
+    marketplace == MARKETPLACE && !digest.is_empty() && pin.and_then(|p| digest_in(p, name)) == Some(digest)
 }
 
 /// Whether the plugin `name` of `marketplace` with the code digest `digest` is the first-party plugin of that name.
@@ -53,20 +48,35 @@ pub fn is_first_party(marketplace: &str, name: &str, digest: &str) -> bool {
     if marketplace == TEST_MARKETPLACE {
         return true;
     }
-    marketplace == MARKETPLACE && !digest.is_empty() && pinned_digest(name) == Some(digest)
+    identity(marketplace_pin::builtin(), marketplace, name, digest)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn pin() -> Pin {
+        Pin {
+            git_ref: "v1.0.0".into(),
+            commit: "a".repeat(40),
+            approvals: vec![("zygo-work".into(), "11".repeat(32)), ("zygo-mail".into(), "22".repeat(32))],
+        }
+    }
+
     #[test]
     fn the_identity_is_the_marketplace_and_the_pinned_digest() {
-        let d = pinned_digest("zygo-work").expect("zygo-work is pinned");
-        assert!(is_first_party("act101", "zygo-work", d));
-        assert!(!is_first_party("aaa", "zygo-work", d), "another marketplace");
-        assert!(!is_first_party("act101", "zygo-work", "digest-zygo-work"), "another digest");
-        assert!(!is_first_party("act101", "zygo-mail", d), "the digest of another plugin");
-        assert!(!is_first_party("act101", "zygo-work", ""));
+        let p = pin();
+        let d = digest_in(&p, "zygo-work").unwrap();
+        assert!(identity(Some(&p), "zygo", "zygo-work", d));
+        assert!(!identity(Some(&p), "aaa", "zygo-work", d), "another marketplace");
+        assert!(!identity(Some(&p), "act101", "zygo-work", d), "the old marketplace name");
+        assert!(!identity(Some(&p), "zygo", "zygo-work", "digest-zygo-work"), "another digest");
+        assert!(!identity(Some(&p), "zygo", "zygo-mail", d), "the digest of another plugin");
+        assert!(!identity(Some(&p), "zygo", "zygo-work", ""));
+    }
+
+    #[test]
+    fn a_build_with_no_pin_has_no_first_party_digest() {
+        assert!(!identity(None, "zygo", "zygo-work", &"11".repeat(32)));
     }
 }

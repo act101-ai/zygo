@@ -288,15 +288,15 @@ fn an_offline_launch_with_the_builtin_data_and_an_empty_store_names_the_default_
     let rig = rig();
     let mut defaults = toml::Table::try_from(zygo_config::builtin::defaults()).unwrap();
     let markets = defaults.get_mut("marketplace").and_then(toml::Value::as_array_mut).expect("the built-in data has a marketplace");
-    let act101 = markets.iter_mut().find(|m| m["name"].as_str() == Some("act101")).expect("the built-in marketplace act101");
-    let mut on: Vec<String> = act101["default_on"].as_array().unwrap().iter().map(|n| format!("act101:{}", n.as_str().unwrap())).collect();
+    let zygo_m = markets.iter_mut().find(|m| m["name"].as_str() == Some("zygo")).expect("the built-in marketplace zygo");
+    let mut on: Vec<String> = zygo_m["default_on"].as_array().unwrap().iter().map(|n| format!("zygo:{}", n.as_str().unwrap())).collect();
     on.sort();
-    assert!(!on.is_empty(), "the built-in act101 marketplace has no default_on plugin");
+    assert!(!on.is_empty(), "the built-in zygo marketplace has no default_on plugin");
     // No network: the built-in marketplace points at a folder that does not exist (a user layer may not change a
     // built-in source); its ref, commit and default_on stay those of the built-in data.
-    act101["source"] = toml::Value::String(rig.root.join("no-network").display().to_string());
+    zygo_m["source"] = toml::Value::String(rig.root.join("no-network").display().to_string());
     // The default style plugin is not part of the default set (PS§6.6).
-    write(&rig.paths.config_file, "[plugins]\ndisable = [\"act101:structured-dialog\"]\n");
+    write(&rig.paths.config_file, "[plugins]\ndisable = [\"zygo:structured-dialog\"]\n");
     let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.builtin = Some(defaults.clone()));
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert!(!r.cap.argv.is_empty(), "the agent did not start: {}", r.stderr);

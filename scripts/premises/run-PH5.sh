@@ -161,11 +161,11 @@ live_run ph5-none
 start_mock
 MOCK_RUN=$RUN
 mock_config "$RUN/zygo.toml"
-printf '[[marketplace]]\nname = "act101"\nref = ""\n' >>"$RUN/zygo.toml"
+printf '[[marketplace]]\nname = "zygo"\nref = ""\n' >>"$RUN/zygo.toml"
 NONE_RUN=$RUN NONE_H=$H NONE_R=$R
 live_run ph5-pass
 mock_config "$RUN/zygo.toml"
-printf '[[marketplace]]\nname = "act101"\nref = ""\n' >>"$RUN/zygo.toml"
+printf '[[marketplace]]\nname = "zygo"\nref = ""\n' >>"$RUN/zygo.toml"
 PASS_RUN=$RUN PASS_H=$H PASS_R=$R
 echo y | live_exec "$ZYGO_BIN" marketplace add "$M" --name ph5 --ref v1.0.0 --enable ph5-pass >"$W/add.txt" 2>&1 ||
   { cat "$W/add.txt" >&2; echo "run-PH5: zygo marketplace add failed" >&2; exit 1; }

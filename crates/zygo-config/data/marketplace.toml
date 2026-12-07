@@ -1,7 +1,6 @@
-# The built-in marketplace (§15.9). scripts/pin-builtin-marketplace.sh writes ref and commit; do not edit them.
+# The built-in marketplace (MK§6.5). It holds no ref and no commit: the built-in layer adds the ref `v<version>`
+# and, when the build has a pin file (`ZYGO_MARKETPLACE_PIN`), the commit. No script writes this file.
 [[marketplace]]
-name = "act101"
-source = "github:act101-ai/act101"
-ref = "v2.9.13"
-commit = "dc754c2dcdddf73c11dde5999c5231aff55d32d5"
-default_on = ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]
+name = "zygo"
+source = "github:act101-ai/zygo-marketplace"
+default_on = ["zygo", "act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]

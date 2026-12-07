@@ -26,6 +26,9 @@ regex-syntax.workspace = true
 ulid.workspace = true
 fs4.workspace = true
 
+[build-dependencies]
+toml.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 

@@ -1,0 +1,145 @@
+//! The pin of the built-in marketplace `zygo` (MK§6.5, D17): the parse of the pin file and each refusal, the ref
+//! of the built-in layer, and the rule that a user entry `zygo` cannot change the built-in source. The compile-in
+//! of the file (`ZYGO_MARKETPLACE_PIN`, `ZYGO_REQUIRE_PIN`) is checked by `scripts/accept/MK-2.sh`.
+
+use zygo_config::marketplace_pin::{default_on, parse, PinError, NO_CODE};
+use zygo_config::{builtin, load, LoadContext};
+use zygo_core::paths::Paths;
+
+const VERSION: &str = "0.6.7";
+
+fn commit() -> String {
+    "ab".repeat(20)
+}
+
+fn digest(n: usize) -> String {
+    format!("{n:02x}").repeat(32)
+}
+
+/// The text of a pin file for `VERSION`, one block for each `default_on` plugin with code, except those in `skip`.
+fn text_with(git_ref: &str, commit: &str, skip: &[&str]) -> String {
+    let mut t = format!("# Written by pin_digests. Do not edit.\nref = \"{git_ref}\"\ncommit = \"{commit}\"\n");
+    for (i, p) in default_on().iter().filter(|p| !NO_CODE.contains(&p.as_str())).enumerate() {
+        if !skip.contains(&p.as_str()) {
+            t.push_str(&format!("\n[[approval]]\nmarketplace = \"zygo\"\nplugin = \"{p}\"\ndigest = \"{}\"\n", digest(i + 1)));
+        }
+    }
+    t
+}
+
+fn good() -> String {
+    text_with("v0.6.7", &commit(), &[])
+}
+
+#[test]
+fn pin_parse_reads_the_ref_the_commit_and_each_digest() {
+    let p = parse(&good(), VERSION).unwrap();
+    assert_eq!((p.git_ref.as_str(), p.commit.as_str()), ("v0.6.7", commit().as_str()));
+    let names: Vec<&str> = p.approvals.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
+    assert_eq!(p.approvals[0].1, digest(1));
+}
+
+#[test]
+fn pin_parse_takes_a_prerelease_version() {
+    let t = text_with("v1.0.0-rc.1", &commit(), &[]);
+    assert!(parse(&t, "1.0.0-rc.1").is_ok());
+    assert!(matches!(parse(&t, "1.0.0"), Err(PinError::Ref { .. })));
+}
+
+#[test]
+fn pin_parse_needs_no_digest_for_a_plugin_without_code() {
+    assert!(NO_CODE.contains(&"zygo"));
+    assert!(!good().contains("plugin = \"zygo\"\n"));
+    assert!(parse(&good(), VERSION).is_ok());
+}
+
+#[test]
+fn pin_parse_refuses_a_ref_other_than_v_version() {
+    for r in ["v0.6.6", "0.6.7", "main", "v0.6.7-rc.1", ""] {
+        let e = parse(&text_with(r, &commit(), &[]), VERSION).unwrap_err();
+        assert_eq!(e, PinError::Ref { found: r.into(), want: "v0.6.7".into() }, "{r}");
+    }
+    assert!(matches!(parse(&good().replace("ref = ", "tag = "), VERSION), Err(PinError::Malformed(_))));
+}
+
+#[test]
+fn pin_parse_refuses_a_commit_that_is_not_40_hex_characters() {
+    for c in ["", "abc123", &"a".repeat(39), &"a".repeat(41), &"g".repeat(40), &"A".repeat(40)] {
+        let e = parse(&text_with("v0.6.7", c, &[]), VERSION).unwrap_err();
+        assert_eq!(e, PinError::Commit(c.into()), "{c}");
+    }
+    assert!(matches!(parse(&good().replace("commit = ", "sha = "), VERSION), Err(PinError::Malformed(_))));
+}
+
+#[test]
+fn pin_parse_refuses_a_missing_digest_of_a_plugin_with_code() {
+    for p in default_on().iter().filter(|p| !NO_CODE.contains(&p.as_str())) {
+        let e = parse(&text_with("v0.6.7", &commit(), &[p]), VERSION).unwrap_err();
+        assert_eq!(e, PinError::Missing(p.clone()), "{p}");
+    }
+}
+
+#[test]
+fn pin_parse_refuses_a_bad_approval_block() {
+    let other = good().replacen("marketplace = \"zygo\"", "marketplace = \"act101\"", 1);
+    assert!(matches!(parse(&other, VERSION), Err(PinError::Approval(_))), "another marketplace");
+    let short = good().replacen(&digest(1), "abcd", 1);
+    assert!(matches!(parse(&short, VERSION), Err(PinError::Approval(_))), "a short digest");
+    let twice = format!("{}\n[[approval]]\nmarketplace = \"zygo\"\nplugin = \"act-lite\"\ndigest = \"{}\"\n", good(), digest(9));
+    assert!(matches!(parse(&twice, VERSION), Err(PinError::Approval(_))), "two blocks of one plugin");
+    let no_key = good().replacen("plugin = \"act-lite\"\n", "", 1);
+    assert!(matches!(parse(&no_key, VERSION), Err(PinError::Approval(_))), "a block with no plugin");
+}
+
+#[test]
+fn pin_parse_refuses_text_that_is_not_a_pin_file() {
+    for t in
+        ["", "not toml [", "ref = 3\ncommit = \"x\"\n", "approval = 3\nref = \"v0.6.7\"\ncommit = \"abababababababababababababababababababab\"\n"]
+    {
+        assert!(parse(t, VERSION).is_err(), "{t:?}");
+    }
+}
+
+#[test]
+fn builtin_pin_agrees_with_the_built_in_layer() {
+    let m = &builtin::defaults().marketplaces[0];
+    assert_eq!(m.git_ref, format!("v{}", env!("CARGO_PKG_VERSION")));
+    match zygo_config::marketplace_pin::builtin() {
+        Some(p) => {
+            assert_eq!(p.git_ref, m.git_ref);
+            assert_eq!(m.commit.as_deref(), Some(p.commit.as_str()));
+        }
+        None => assert_eq!(m.commit, None, "a build with no pin file has no commit"),
+    }
+}
+
+fn ctx_with(user: &str) -> (tempfile::TempDir, LoadContext) {
+    let d = tempfile::tempdir().unwrap();
+    let config_file = d.path().join("config.toml");
+    std::fs::write(&config_file, user).unwrap();
+    let paths = Paths {
+        config_file,
+        cache_dir: d.path().join("cache"),
+        data_dir: d.path().join("data"),
+        sessions_dir: d.path().join("cache/sessions"),
+        marketplaces_dir: d.path().join("cache/marketplaces"),
+        plugin_store: d.path().join("data/plugins"),
+        approvals_file: d.path().join("data/approvals.toml"),
+        usage_db: d.path().join("data/usage.db"),
+    };
+    (d, LoadContext { paths, repo: None, team: None })
+}
+
+#[test]
+fn a_user_entry_zygo_cannot_change_the_builtin_source() {
+    let built = builtin::defaults().marketplaces.remove(0);
+    let user =
+        "[[marketplace]]\nname = \"zygo\"\nsource = \"github:other/x\"\nref = \"v9.9.9\"\ncommit = \"ffffffffffffffffffffffffffffffffffffffff\"\n";
+    let (_d, c) = ctx_with(user);
+    let m = load(&c).unwrap();
+    let z = m.config.marketplaces.iter().find(|x| x.name == "zygo").unwrap();
+    assert_eq!(z.source, "github:act101-ai/zygo-marketplace");
+    assert_eq!((&z.git_ref, &z.commit), (&built.git_ref, &built.commit));
+    assert_eq!(m.warnings, ["config: user marketplace[0]: a user entry cannot change the built-in source; ignored"]);
+}

@@ -1,13 +1,10 @@
 //! The pin tool of the marketplace scripts.
 //!
-//! - `scripts/pin-builtin-marketplace.sh` (the act101 marketplace, until MK-2 removes it): `render <root> <ref>
-//!   <commit> <plugin>...` prints the approved data file, `fixture <clone> <tree> <plugin>...` writes the trimmed,
-//!   neutralized fixture tree.
 //! - `scripts/vendor-act-lite.sh` (MK-1): `fixture <src> <dest>` writes the act-lite copy; `<src>` is a checkout of
 //!   `act101-ai/act-lite` and `<dest>` becomes a marketplace tree with the plugin `act-lite` in `plugin/`.
 //! - The zygo marketplace pin (MK§6.5): `render <tree> <ref> <commit>` prints the pin file text of the tree: `ref`,
 //!   `commit`, and one `[[approval]]` block of marketplace `zygo` for each `default_on` plugin of
-//!   `crates/zygo-config/data/marketplace.toml` that has code.
+//!   `crates/zygo-config/data/marketplace.toml` that has code (`zygo_config::marketplace_pin::NO_CODE` names those that have none).
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -45,7 +42,9 @@ fn default_on() -> anyhow::Result<Vec<String>> {
 
 /// The pin file text of the marketplace tree at `tree`.
 fn render_pin(tree: &Path, git_ref: &str, commit: &str) -> anyhow::Result<String> {
-    let text = render_approved(tree, git_ref, commit, &default_on()?)?;
+    // A plugin of `NO_CODE` (the client plugin `zygo`: commands and a skill) has no digest in the pin file.
+    let with_code: Vec<String> = default_on()?.into_iter().filter(|p| !zygo_config::marketplace_pin::NO_CODE.contains(&p.as_str())).collect();
+    let text = render_approved(tree, git_ref, commit, &with_code)?;
     let (_, rest) = text.split_once('\n').ok_or_else(|| anyhow!("no header in the approved text"))?;
     let rest = rest.replace("marketplace = \"act101\"\n", &format!("marketplace = \"{MARKETPLACE}\"\n"));
     Ok(format!("# Written by scripts/build-marketplace.sh. Do not edit.\n{rest}"))
@@ -55,13 +54,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["render", tree, r, c] => render_pin(Path::new(tree), r, c).map(|t| print!("{t}")),
-        ["render", root, r, c, plugins @ ..] => render_approved(Path::new(root), r, c, &names(plugins)).map(|t| print!("{t}")),
         ["fixture", src, dest] => write_fixture(Path::new(src), Path::new(dest), &names(&[ACT_LITE])),
-        ["fixture", clone, tree, plugins @ ..] => write_fixture(Path::new(clone), Path::new(tree), &names(plugins)),
         _ => {
-            eprintln!(
-                "usage: pin_digests render <tree> <ref> <commit>\n       pin_digests fixture <src> <dest>\n       pin_digests (render <root> <ref> <commit> | fixture <clone> <tree>) <plugin>..."
-            );
+            eprintln!("usage: pin_digests render <tree> <ref> <commit>\n       pin_digests fixture <src> <dest>");
             return ExitCode::from(2);
         }
     };

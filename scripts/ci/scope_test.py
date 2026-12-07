@@ -1374,8 +1374,6 @@ class OutsideReads(unittest.TestCase):
             # zygo-results and its dev-dependency zygo-mcp, so the folder changes its hash too.
             ("fixtures/act-lite/languages.json", {"zygo", "zygo-launch", "zygo-plugins", "zygo-work"},
              {"zygo-core", "zygo-config", "zygo-redact", "zygo-usage"}),
-            ("fixtures/act101-marketplace/PIN.toml", {"zygo-plugins"},
-             {"zygo-core", "zygo-config", "zygo-proxy", "zygo-redact", "zygo-usage", "zygo-work", "zygo-workspace"}),
             ("fixtures/claude-code/help.txt",
              {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-redact", "zygo-workspace"},
              {"zygo-config", "zygo-plugins", "zygo-usage", "zygo-work"}),

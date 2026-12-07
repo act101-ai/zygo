@@ -21,8 +21,8 @@ use zygo_plugins::select::{selection, PluginId, Selection};
 use zygo_plugins::store::{self, Origin, PinEntry};
 use zygo_plugins::sync::SyncOpts;
 
-const SD: &str = "act101:structured-dialog";
-const ACT: &str = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act101\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
+const SD: &str = "zygo:structured-dialog";
+const ACT: &str = "[[marketplace]]\nname = \"zygo\"\nsource = \"/x/zygo\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
 const MK: &str = "[[marketplace]]\nname = \"mk\"\nsource = \"/x/mk\"\nref = \"v1\"\ndefault_on = [\"demo\", \"a\", \"b\"]\n";
 
 fn far() -> Instant {
@@ -79,7 +79,7 @@ fn code(p: &Paths, name: &str, body: &str) {
 }
 
 fn default_style(p: &Paths) {
-    stage(p, "act101", "structured-dialog", &[("output-styles/a.md", "A.\n")], Some("act101-ai/structured-dialog"));
+    stage(p, "zygo", "structured-dialog", &[("output-styles/a.md", "A.\n")], Some("act101-ai/structured-dialog"));
 }
 
 /// The built-in layer of a case: `ACT` for the default fixture, else none.

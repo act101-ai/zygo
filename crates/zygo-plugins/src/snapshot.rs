@@ -97,7 +97,7 @@ pub enum Approval {
 }
 
 /// PS§6.11 gate rules (a) and (b): the source URL when `entry` is the default style plugin that `sel` added for the
-/// built-in `act101`, is selected by default, and has an `origin`; else `None`.
+/// built-in `zygo`, is selected by default, and has an `origin`; else `None`.
 pub fn source_approvable(sel: &Selection, entry: &StoredEntry) -> Option<String> {
     let id = PluginId { marketplace: entry.marketplace.clone(), plugin: entry.plugin.clone() };
     if sel.default_style.as_ref() != Some(&id) || !sel.default_on.contains(&id) {

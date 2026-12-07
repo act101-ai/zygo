@@ -283,23 +283,24 @@ fn minimum_agent_versions_match_premises() {
 }
 
 #[test]
-fn builtin_layer_has_the_act101_marketplace() {
+fn builtin_layer_has_the_zygo_marketplace() {
     let m = defaults().marketplaces;
     assert_eq!(m.len(), 1);
     let a = &m[0];
-    assert_eq!((a.name.as_str(), a.source.as_str()), ("act101", "github:act101-ai/act101"));
-    assert_eq!(a.default_on, ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
-    assert_eq!(a.git_ref, "v2.9.13");
-    assert_eq!(a.commit.as_deref(), Some("dc754c2dcdddf73c11dde5999c5231aff55d32d5"));
+    assert_eq!((a.name.as_str(), a.source.as_str()), ("zygo", "github:act101-ai/zygo-marketplace"));
+    assert_eq!(a.default_on, ["zygo", "act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
+    // MK§6.5: the ref is the tag of this build's version; the commit is the pin file's, and none without a pin file.
+    assert_eq!(a.git_ref, format!("v{}", env!("CARGO_PKG_VERSION")));
+    assert_eq!(a.commit, zygo_config::marketplace_pin::builtin().map(|p| p.commit.clone()));
 }
 
 #[test]
 fn load_returns_the_builtin_marketplace() {
     let m = loaded();
     let names: Vec<&str> = m.config.marketplaces.iter().map(|x| x.name.as_str()).collect();
-    assert_eq!(names, ["act101"]);
-    assert_eq!(m.config.marketplaces[0].source, "github:act101-ai/act101");
-    assert_eq!(m.source_of("marketplace.act101"), Layer::Builtin);
+    assert_eq!(names, ["zygo"]);
+    assert_eq!(m.config.marketplaces[0].source, "github:act101-ai/zygo-marketplace");
+    assert_eq!(m.source_of("marketplace.zygo"), Layer::Builtin);
 }
 
 /// A§5.6 item 8, PA3: each model id of PA3 with a vendor model page is in the catalog with an `openai` and a `codex`

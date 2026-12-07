@@ -195,9 +195,9 @@ use zygo_plugins::select::selection;
 use zygo_plugins::store::{PinEntry, StoredEntry};
 
 const MK: &str = "[[marketplace]]\nname = \"mk\"\nsource = \"/x/mk\"\nref = \"v1\"\n";
-const ACT: &str = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act101\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
+const ACT: &str = "[[marketplace]]\nname = \"zygo\"\nsource = \"/x/zygo\"\nref = \"v1\"\ndefault_on = [\"act-lite\"]\n";
 const SKILL: (&str, &str) = ("skills/hello/SKILL.md", "---\nname: hello\ndescription: d\n---\nbody\n");
-const SD_APPROVAL: &str = "plugin act101:structured-dialog: code needs approval; run zygo plugins approve act101:structured-dialog";
+const SD_APPROVAL: &str = "plugin zygo:structured-dialog: code needs approval; run zygo plugins approve zygo:structured-dialog";
 
 static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -402,10 +402,10 @@ fn output_style_login_mode_writes_the_key() {
     assert_eq!(o.style(), Some("acme:a"));
 }
 
-// The default fixture without git: the built-in `act101` with the stored `structured-dialog`.
+// The default fixture without git: the built-in `zygo` with the stored `structured-dialog`.
 
 fn sd_plugin(fx: &Fx, styles: &[(&str, &str)]) -> StoredEntry {
-    add(fx, "act101", "structured-dialog", styles)
+    add(fx, "zygo", "structured-dialog", styles)
 }
 
 const SD_STYLE: (&str, &str) = ("output-styles/structured-dialog.md", "Be structured.\n");
@@ -460,7 +460,7 @@ fn default_style_disabled_writes_nothing() {
     let fx = fx();
     let e = sd_plugin(&fx, &[SD_STYLE]);
     approve(&fx, &e);
-    let o = launch(&fx, dflt("[plugins]\ndisable = [\"act101:structured-dialog\"]\n"));
+    let o = launch(&fx, dflt("[plugins]\ndisable = [\"zygo:structured-dialog\"]\n"));
     assert!(!o.session.join("plugins/structured-dialog").exists());
     assert_eq!(o.style(), None);
     assert!(!o.lines.iter().any(|l| l.contains("structured-dialog")), "{:?}", o.lines);
@@ -514,12 +514,12 @@ fn default_style_explicit_key_wins() {
 }
 
 #[test]
-fn default_style_user_layer_act101_is_not_on_by_default() {
+fn default_style_user_layer_zygo_is_not_on_by_default() {
     let fx = fx();
     let e = sd_plugin(&fx, &[SD_STYLE]);
     approve(&fx, &e);
     let cfg = merged(&fx, ACT, "");
-    let id = PluginId { marketplace: "act101".into(), plugin: "structured-dialog".into() };
+    let id = PluginId { marketplace: "zygo".into(), plugin: "structured-dialog".into() };
     assert!(!selection(&cfg, None).default_on.contains(&id));
     let o = launch(&fx, cc(ACT));
     assert!(!o.session.join("plugins/structured-dialog").exists());

@@ -22,11 +22,11 @@ use crate::style;
 
 /// The navigation plugins, as (marketplace, plugin), in the order of preference (navigation plugin choice design
 /// NP§5): when both are delivered with their MCP server, the first one is the navigation plugin of the session.
-pub const NAV_PLUGINS: [(&str, &str); 2] = [("act101", "act101"), ("act101", "act-lite")];
+pub const NAV_PLUGINS: [(&str, &str); 2] = [("act101", "act101"), ("zygo", "act-lite")];
 
 /// The default style plugin (plugin sources design PS§6.6, PS-D14), as (marketplace, plugin): a plugin id, not a
-/// style name text. It is on by default only for a marketplace `act101` of the built-in layer.
-pub const DEFAULT_STYLE_PLUGIN: (&str, &str) = ("act101", "structured-dialog");
+/// style name text. It is on by default only for a marketplace `zygo` of the built-in layer.
+pub const DEFAULT_STYLE_PLUGIN: (&str, &str) = ("zygo", "structured-dialog");
 
 /// The style request of one launch (PS§6.6 table): the profile value, else `[plugins] output_style`, else the default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -95,7 +95,7 @@ pub struct Selection {
     pub sources: BTreeMap<String, String>,
     /// The output style request of the launch (PS§6.6).
     pub output_style: StyleRequest,
-    /// The default style plugin that this selection added for the built-in `act101` (PS§6.6); gate rule (a) of
+    /// The default style plugin that this selection added for the built-in `zygo` (PS§6.6); gate rule (a) of
     /// PS§6.11.
     pub default_style: Option<PluginId>,
 }
@@ -150,7 +150,7 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
         }
         if cfg.source_of(&format!("marketplace.{}", seg(&m.name))) == Layer::Builtin {
             s.pre_approved.extend(crate::builtin::approved().into_iter().filter(|a| a.marketplace == m.name));
-            // PS§6.6, PS-D14: the default style plugin is on by default from the built-in `act101` only.
+            // PS§6.6, PS-D14: the default style plugin is on by default from the built-in `zygo` only.
             if m.name == DEFAULT_STYLE_PLUGIN.0 {
                 let id = PluginId { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into() };
                 s.default_on.insert(id.clone());
