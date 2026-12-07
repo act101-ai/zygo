@@ -51,7 +51,7 @@ fn claude_code_flags_are_in_the_pinned_help() {
     let rig = rig();
     let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.yolo = true);
     let flags: BTreeSet<&str> = r.cap.argv.iter().map(String::as_str).filter(|a| a.starts_with("--")).collect();
-    assert_eq!(flags, ["--agents", "--dangerously-skip-permissions", "--mcp-config", "--plugin-dir", "--settings"].into_iter().collect());
+    assert_eq!(flags, ["--agents", "--dangerously-skip-permissions", "--mcp-config", "--settings"].into_iter().collect());
     let help = fx("claude-code/help.txt");
     for f in &flags {
         assert!(help_has_flag(&help, f), "{f} is not in the pinned --help");
@@ -170,7 +170,9 @@ fn claude_code_plugin_snapshot_loads_plugin_colon_skill() {
     assert!(observed.contains(&"zygo-probe:probe-skill"));
     assert!(init["plugins"].as_array().unwrap().iter().any(|p| p["name"] == "zygo-probe"));
     let ids: BTreeSet<String> = ids_of(&r.cap.plugins);
-    assert_eq!(ids, ["zygo:zygo-cli".to_string()].into());
+    // MK-8: the binary writes no plugin of its own; with no marketplace plugin delivered, the snapshot is empty.
+    assert!(ids.is_empty(), "{ids:?}");
+    assert!(!r.cap.argv.iter().any(|a| a == "--plugin-dir"), "no --plugin-dir without a delivered plugin");
 }
 
 #[test]

@@ -201,7 +201,7 @@ try {
     $Case = 'nektos_act_is_not_act101'
     Set-Acts @('nektos')
     $r = Invoke-Install $base $d
-    if ($r.Code -ne 0 -or (Get-Log) -notmatch '^act-lite-installer\|') { Fail "$($r.Out) log: $(Get-Log)" }
+    if ($r.Code -ne 0 -or $r.Out -notmatch 'installed act-lite: zygo uses plugin zygo:act-lite' -or (Get-Log) -ne 'act-lite-installer') { Fail "$($r.Out) log: $(Get-Log)" }
 
     $Case = 'dry_run_reports_the_navigation_choice'
     $d = Join-Path $T 'bin9'

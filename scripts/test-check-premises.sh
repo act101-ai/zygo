@@ -554,12 +554,12 @@ add_row "$D" "$(row PC99 tmux 3.2 open fixtures/codex/pc1.txt)"
 run "$D"
 expect_fail "PC99: result 'open' is only for a PH row"
 
-CASE="PH: the result facts recorded on a row that is neither PA nor PH"
+CASE="PH: the result facts recorded on a row that is not PA, PH or PQ2"
 D=$(mk ph-facts-other)
 evidence "$D"
 add_row "$D" "$(row PC99 tmux 3.2 'facts recorded' fixtures/codex/pc1.txt)"
 run "$D"
-expect_fail "PC99: result 'facts recorded' is only for a PA or PH row"
+expect_fail "PC99: result 'facts recorded' is only for a PA, PH or PQ2 row"
 
 CASE="PH: a record whose result does not agree with the row"
 D=$(mk ph-disagree)
