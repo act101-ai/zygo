@@ -802,6 +802,8 @@ commit = "4f2c…"                           # written by zygo: the commit `ref`
 
 **Change 2026-12-05 (plugin host design PH§12, PH§5, PH§6.7; node PH-27).** A plugin may hold a `zygo/` part: the folder `zygo/` with the manifest `zygo/plugin.toml` and the WebAssembly component `zygo/plugin.wasm`. A plugin with a zygo part is a zygo plugin; the core runs its component in the plugin host (crate `zygo-plugin-host`, interface `zygo:host`, `crates/zygo-plugin-host/wit/host.wit`, now 1.1.0; PH§6.4, D41). Its marketplace entry needs no new key. `zygo/` is a part that the store copies (`PARTS`, `crates/zygo-plugins/src/check.rs`); the client snapshot (§15.3) does not copy it, and the host reads it from the verified store copy (PH§6.7). The manifest names the plugin, its version (equal to `plugin.json`), the host interface majors (`interface = [1]`), the component file, an optional `[features]` toggle (§15.4) with the contributions it does not gate (`ungated`, D56), its rights and file roots (§15.7), its raised call limits (`[limits]`, D43) and its contributions (`[contributes]`: `tools`, `hooks`, `verbs`, `guards`, `segments`, `filters`, `sentences`, `doctor`, `config`, `metrics`, `stages`). The first-party zygo plugins are built from `plugins/<name>/zygo/plugin.toml` in this repository (PH§6.10).
 
+*(2026-12-07, zygo marketplace design MK§6.1, D15, D18)* The built-in marketplace is `zygo` = `github:act101-ai/zygo-marketplace`, with the manifest name `zygo`; its plugin ids are `zygo:<plugin>`. A user entry `[[marketplace]] act101` is a user marketplace like each other. Each config reader reads a legacy id `act101:<moved plugin>` as `zygo:<plugin>`.
+
 ### 15.2 Selection
 
 - `zygo plugins enable|disable <marketplace>:<plugin>` writes `[plugins] enable` / `disable` in user config.
@@ -823,6 +825,8 @@ commit = "4f2c…"                           # written by zygo: the commit `ref`
 
 *(Note 2026-11-18, N30 planning: the launch prints one line per plugin that needs approval, one per missing MCP command, and the moved-tag, skipped-source (each form of PS§6.1), not-applied output style (PS§6.6, PS§6.7) *(changed 2026-12-01, plugin sources design)* and offline/partial lines; any other plugin condition (store copy changed, reserved name, duplicate name, lock busy) counts toward `plugins: partial` and is printed in full only by `zygo plugins sync` and `zygo plugins list`.)*
 
+*(2026-12-07, zygo marketplace design MK§6.4, MK§6.5, D17)* The built-in marketplace ref is `v<workspace version>`, and its commit and digests come from the pin file that the release run writes and compiles in (`ZYGO_MARKETPLACE_PIN`, module `zygo_config::marketplace_pin`). No committed file holds a pin. A build with no pin grants no first-party rights to the `zygo:*` plugins (D29).
+
 ### 15.4 Feature toggles
 
 Built-in features are switched in config, per user, team and profile; every toggle defaults to `true` **(author)**, except `workspace_tool`: `[features] results`, `work_units`, `compact_tool`, `redaction.secrets` (cannot be turned off by a profile or repository), `redaction.content`, and `workspace_tool`, default `false`, which lists the MCP tool `workspace_down` (it runs `zygo down` for the session's workspace, detached) in a workspace member session (workspaces design AU65). `[features] mail`, default `true`, lists the mail tools and gives the session mail item of a workspace member (workspace mail design M§8, M§8a; `crates/zygo-config/src/features.rs:15-16`). A profile may set `features` too: the keys `results`, `work_units`, `compact_tool` (each module toggle whose `profile` flag is set, feature modules design FM§6.3) and `redaction.content`; it cannot set `workspace_tool`, `mail` or `redaction.secrets` (`features_ok`, `crates/zygo-config/src/profile.rs:166-203`: `not a feature key` for `workspace_tool` and `mail`, `redaction.secrets cannot be set by a profile` for `redaction.secrets`). *(Note 2026-12-02, phase 5 FM-32: feature modules design FM§6.3, FM§12 row §15.4 (P5-19), built by FM-2.)* Navigation is switched by selecting or deselecting the navigation plugins `act101:act-lite` and `act101:act101` (§10.5, §15.2) *(changed 2026-12-01, navigation plugin choice design)*. The `compact` tool keeps the name `compact`: act-lite's skills call a tool of that name when the session has one *(A1)*.
@@ -832,6 +836,8 @@ Built-in features are switched in config, per user, team and profile; every togg
 ### 15.5 The embedded `zygo` plugin
 
 Compiled into the binary and always in the snapshot: one `commands/<verb>.md` per §17.1 verb, each with `disable-model-invocation: true` *(A2)*, and the `zygo-cli` skill (how to use `zygo compact`, `zygo status`, `zygo work`, `zygo usage`, `zygo marketplace`, `zygo plugins`; "never state or guess the context window"). OpenCode gets the skill (it has no prompt hook for `/zygo:compact`).
+
+*(2026-12-07, zygo marketplace design MK§6.7, D20)* The embedded client plugin `zygo` is the marketplace plugin `zygo:zygo`, on by default. `scripts/build-marketplace.sh` writes it through `cargo run -p zygo-plugins --example client_plugin`; the snapshot no longer writes it. Its client names do not change.
 
 ### 15.6 Plugin check
 
@@ -873,6 +879,8 @@ Each failure is a structure violation, so the check fails. The check also prints
 
 `zygo plugin check` prints the same lines. A third-party plugin is never pre-approved (PH§6.11): each right and file root is shown and asked for.
 
+*(2026-12-07, zygo marketplace design MK§6.5, MK§6.6, D17, D19, D29)* The first-party identity of a `zygo:*` plugin is tied to the digest in the release pin, not to a committed file. `act101-approved.toml` is deleted. A user approves a first-party plugin once; a build with no pin gives it no first-party rights. "act101 is installed" is true when a user marketplace delivers a plugin named `act101` with its MCP server, or the client's own installed-plugins file holds one; then `zygo:act-lite` is left out.
+
 ### 15.8 Managing marketplaces
 
 - `zygo marketplace add <source> [--name <n>] [--ref <tag|commit>] [--enable all|<plugin>,…]`: fetches the source; without `--ref`, takes the highest semver tag (`v` prefix allowed; no tag → refused, naming `--ref`); records `ref` and `commit`; checks every plugin (§15.6); lists each plugin with its version, license and code; writes the entry to user config. The name defaults to the marketplace's `name`. An external plugin is listed with its source and is not enabled by `--enable`; `zygo plugins enable` fetches it. *(changed 2026-12-01, plugin sources design)*
@@ -891,6 +899,8 @@ Each failure is a structure violation, so the check fails. The check also prints
 - When both are selected, a session gets `act101:act101` only, when it is available (§15.2). *(changed 2026-12-01, navigation plugin choice design)*
 
 **Change 2026-12-05 (plugin host design PH§12, PH§6.9, PH§6.10, D5, D8, D23, D30; node PH-27).** `default_on` holds the default set. The built-in data (`crates/zygo-config/data/marketplace.toml`) pins `act101` at tag `v2.9.9` with `default_on = ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]`. The six zygo plugins are the default set of PH§6.1: they give the features that were modules before (FM§6.1), so an upgrade changes nothing for the user (PH-C1). A user may disable each of them as any other `default_on` plugin. The on-request zygo plugins (PH§6.1) are off until the user enables them. The pin covers the first-party zygo plugins: `scripts/pin-builtin-marketplace.sh <tag>` writes the code digest of each `default_on` plugin, over its zygo part too, to the pre-approved data (`crates/zygo-plugins/data/act101-approved.toml`), so a default-set plugin that matches its pinned digest needs no approval question. The fixture tree keeps no `.wasm` file, only its record `<wasm>.pin` (D29). The first-party plugins are built from `plugins/` and published to `act101` by the release (PH§6.10, D39). With no network and no store copy, a launch runs the core only and prints one line: `plugins missing (offline): <names>` (PH§6.9).
+
+*(2026-12-07, zygo marketplace design MK§6.1 to MK§6.4, D15 to D17, D21)* The owner is the zygo release: the job `marketplace` builds the tree of `scripts/build-marketplace.sh`, publishes it to `act101-ai/zygo-marketplace` and tags it `v<version>`; the job `build` compiles the pin file in. `zygo:act-lite` is a copy in `marketplace/plugins/act-lite/` (`scripts/vendor-act-lite.sh <tag>`). `zygo:structured-dialog` is an external entry. `scripts/pin-builtin-marketplace.sh` is deleted.
 
 ## 16. Redaction
 

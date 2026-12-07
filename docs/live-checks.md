@@ -799,6 +799,16 @@ Plugin host design PH§8 (PP3, PP4), PH§6.10, D19; node PH-25, D26. The records
 
 Pass: PH3, each `plugin.wasm` at most 16 MiB, each plugin folder at most 20 MiB and each other file at most 1 MiB; PH4, the same digest from both checkouts and from the second machine. Fail of PH3: a new ledger row before PH-26. Fail of PH4: the pin uses the digest of the release build and the release keeps the built file as the one source (PH§8), by a new ledger row before PH-26. Side effects: none outside the scratch folder (`target/` of the repository is not written; PH4 adds and removes two worktrees of the repository).
 
+## MK-P1, MK-P2, MK-P3 (zygo marketplace: publish, client-own plugin, manifest name)
+
+Zygo marketplace design MK§8, MK§10 item 6; D15 to D17, D31; nodes MK-1, MK-4, MK-6. The records are `fixtures/zygo-marketplace/MK-P1.json`, `MK-P2.json` and `MK-P3.json` and the rows MK-P1 to MK-P3 of `docs/premises.md`. `sh scripts/check-premises.sh` reads only the records.
+
+1. MK-P1 (needs the operator; network; the deploy key of `act101-ai/zygo`): push one prerelease tag of zygo, for example `v0.6.7-rc.2`, on a commit that holds the release flow. Read the run of `release.yml`: the marketplace tag of the same name, the asset `marketplace-pin.toml`, the six binaries. A tag that the rule refuses to move must stay unmoved. Pass: the `marketplace` job pushes `main` and the tag, and the `build` job compiles the pin in. Fail: the tag rule gets the deploy key as a bypass actor for creation only, or the job uses a GitHub App token (MK§8).
+2. MK-P2 (Claude Code on `PATH`, no key; a scratch `HOME` and `CLAUDE_CONFIG_DIR`): start Claude Code with `--plugin-dir` of the session plugin folder beside a plugin of the client's own. The `init` message lists both. `scripts/premises/live-doctor.sh` is the older check of the same line of `zygo doctor`.
+3. MK-P3 (Claude Code on `PATH`, no key; a scratch `HOME` and `CLAUDE_CONFIG_DIR`): `sh scripts/build-marketplace.sh` with `MARKETPLACE_OUT` set to a scratch folder, then `claude plugin marketplace add <folder>`, `list` and `remove zygo`. Pass: exit 0 and the name `zygo` in the list.
+
+Side effects: MK-P1 writes the marketplace repository and a GitHub release; the other two write only scratch folders.
+
 ## Results
 
 | Id | Check | Agent | Version | Date | Result | Evidence |

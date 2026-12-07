@@ -1,6 +1,6 @@
 # zygo: the zygo marketplace — design
 
-**Status:** proposed 2026-12-07; the gate rows are D15 to D22 of the ledger.
+**Status:** approved 2026-12-07; the gate rows are D15 to D22 of the ledger.
 **Date:** 2026-12-07
 **Ledger:** `docs/work/phase7/decisions.md` (rows `D<n>`)
 **Base specs:** `docs/specs/2026-11-18-zygo-design.md` (`§n`; §15.1 to §15.9), `docs/specs/2026-12-01-plugin-sources-design.md` (`PS§n`), `docs/specs/2026-12-01-navigation-plugin-choice-design.md` (`NP§n`), `docs/specs/2026-12-03-plugin-host-design.md` (`PH§n`). `MK§n` is a section of this document; `MK-Pn` are its premises.
@@ -390,3 +390,4 @@ The other acceptance items:
 | Date | Rows | Change |
 |---|---|---|
 | 2026-12-07 | D15 to D22 (proposed) | First version of this design. |
+| 2026-12-07 | D15 to D22 (approved); D23 to D31 | Approved. Dated notes in the base specs (§15.1, §15.3, §15.5, §15.7, §15.9), PS, NP and PH. Premises MK-P1 to MK-P3 recorded in `docs/premises.md`; the pin module is `zygo_config::marketplace_pin` (D24). |
