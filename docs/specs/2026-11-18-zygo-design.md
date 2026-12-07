@@ -569,6 +569,7 @@ prompt = "Prefer small, reviewable commits."                        # ≤ 2048 b
 plugins = { "team:my-skills" = true, "team:noisy-plugin" = false }  # §15.2, <marketplace>:<plugin>
 features = { work_units = false }                                   # §15.4 keys; optional
 output_style = "act101:structured-dialog"   # plugin sources design PS§6.6; "none" = no style; no key = the default style
+compact = "600k"                                                    # compaction window, `--compact` syntax; over `[user] compact`
   [profile.rust.roles.bench]                                        # ≤ 8 custom roles
   model = "claude-haiku-5-5"
   description = "Runs and summarizes benchmarks."                   # one line, ≤ 256 bytes
@@ -578,6 +579,7 @@ output_style = "act101:structured-dialog"   # plugin sources design PS§6.6; "no
 [user]
 prompt = "Answer in British English."   # the user prompt, ≤ 2048 bytes, applies to every session
 default_profile = "rust"                # optional
+compact = "1m"                         # optional: the compaction window (`--compact` syntax); profile `compact`, loadout pane `compact`, `--compact` and `zygo compact` win in that order
 ```
 
 A repository profile file holds one profile, named by its file stem, with `overrides` and `disabled` only:

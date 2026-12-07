@@ -781,7 +781,8 @@ impl Session<'_> {
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
-        let compact = opts.compact.map(|w| SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_compact(w)));
+        let window = resolve_compact(opts.compact, self.profile.as_ref(), self.cfg.config.user.compact.as_deref());
+        let compact = window.map(|w| SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_compact(w)));
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
@@ -939,7 +940,7 @@ impl Session<'_> {
             args: opts.args.clone(),
             mode: self.mode,
             yolo: opts.yolo,
-            compact: opts.compact,
+            compact: window,
             cwd: opts.cwd.clone(),
             repo_root: self.top.clone(),
             env: opts.env.clone(),
@@ -1110,6 +1111,16 @@ fn finish(sd: &SessionDir, end: End, paths: &Paths) {
         }
     }
     session_dir::remove_except_results(sd);
+}
+
+/// The compaction window of a launch: `--compact` (a loadout pane's value arrives as the flag), else the applied
+/// profile's `compact`, else `[user] compact`. A config value that the `--compact` parser refuses is ignored; `zygo config
+/// check` reports it. No value: no window is set at launch.
+fn resolve_compact(flag: Option<WindowArg>, profile: Option<&Profile>, user: Option<&str>) -> Option<WindowArg> {
+    flag.or_else(|| {
+        let text = profile.and_then(|p| p.compact.as_deref()).or(user)?;
+        zygo_proxy::session::parse_window_arg(text)
+    })
 }
 
 /// The Claude account of a launch (auth providers design A§5.5, A-D20, A-D31): for Claude Code with an applied profile
@@ -1463,8 +1474,28 @@ fn compiled_act_lite() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{known_version, unreachable_line, version_refusal};
+    use super::{known_version, resolve_compact, unreachable_line, version_refusal};
+    use zygo_config::profile::Profile;
     use zygo_core::Agent;
+    use zygo_proxy::client::WindowArg::{Off, Tokens};
+
+    #[test] // the compaction window: the flag (a loadout pane arrives as the flag), else the profile, else `[user]`
+    fn compact_resolves_flag_over_profile_over_user() {
+        let p = Profile { compact: Some("200k".into()), ..Default::default() };
+        assert_eq!(resolve_compact(None, None, None), None, "no layer: no window");
+        assert_eq!(resolve_compact(None, None, Some("1m")), Some(Tokens(1_000_000)), "user value applies");
+        assert_eq!(resolve_compact(None, Some(&p), Some("1m")), Some(Tokens(200_000)), "profile over user");
+        assert_eq!(resolve_compact(None, Some(&Profile::default()), Some("off")), Some(Off), "profile without the key");
+        assert_eq!(resolve_compact(Some(Tokens(300_000)), Some(&p), Some("1m")), Some(Tokens(300_000)), "flag or pane over profile");
+        assert_eq!(resolve_compact(Some(Off), Some(&p), None), Some(Off), "flag off over profile");
+        assert_eq!(resolve_compact(None, Some(&p), None), Some(Tokens(200_000)), "profile alone");
+    }
+
+    #[test] // a config value that `--compact` refuses sets no window (`zygo config check` reports it)
+    fn compact_ignores_a_value_the_flag_refuses() {
+        assert_eq!(resolve_compact(None, None, Some("on")), None);
+        assert_eq!(resolve_compact(None, None, Some("5k")), None);
+    }
 
     #[test] // UP-4, D52 (d) to (f): the gate of the exit line
     fn exit_update_line_only_on_a_tty_after_a_spawn() {

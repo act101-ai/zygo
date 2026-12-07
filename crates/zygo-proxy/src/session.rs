@@ -105,6 +105,24 @@ pub enum WindowArg {
     Off,
 }
 
+/// The `--compact` value: `<n>`, `<n>k` or `<n>m` within `WINDOW_MIN..=WINDOW_MAX`, or `off`. `None` for any other text
+/// (`on` included). One parser for the flag, the loadout pane key and the `[user]` and `[profile.<name>]` key `compact`.
+pub fn parse_window_arg(s: &str) -> Option<WindowArg> {
+    if s == "off" {
+        return Some(WindowArg::Off);
+    }
+    let (digits, unit) = match (s.strip_suffix('k'), s.strip_suffix('m')) {
+        (Some(d), _) => (d, 1_000),
+        (_, Some(d)) => (d, 1_000_000),
+        _ => (s, 1),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n = digits.parse::<u64>().ok()?.checked_mul(unit)?;
+    (WINDOW_MIN..=WINDOW_MAX).contains(&n).then_some(WindowArg::Tokens(n))
+}
+
 impl Serialize for WindowArg {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self {
