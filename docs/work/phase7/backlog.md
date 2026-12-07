@@ -261,6 +261,8 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - Review (low): `valid_account_name` (`crates/zygo-core/src/paths.rs`) accepts Windows device names (`CON`, `NUL`, `aux`), names that end in `.`, and names that differ only in case. [phase6:75]
 - phase7 review (2026-12-07): `scripts/check-premises.sh:33` `AIDS` does not include PA7, and the script accepts no `open` result for PA rows; the PA7 row in `docs/premises.md` is not checked against `fixtures/codex-login/lock/result.json`. [phase7 review 5]
 - MK-1 (2026-12-07): `marketplace/marketplace.head.json`: the external entry `structured-dialog` has a description that the implementer wrote and no version; check the text against the act101-ai/structured-dialog plugin before the first marketplace tag.
+- MK-2 (2026-12-07): `crates/zygo-launch/src/signals.rs:228` `nested_installs_restore_and_ignored_stays_ignored` fails under parallel test runs and passes alone (shared process signal state).
+- MK-2 (2026-12-07): the `nav_bin` test helper copies the test binary into `TMPDIR`; with `/tmp` a nearly full tmpfs, many tests fail with "No space left on device". Make the copy smaller or reuse one copy per run.
 
 ### plugin-host
 
