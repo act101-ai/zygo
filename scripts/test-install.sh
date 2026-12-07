@@ -223,39 +223,40 @@ rm -rf "$T/bin"
 acts
 ZYGO_TARGET=$TRIPLE inst
 expect_ok
-expect_out "using plugin act101:act-lite"
-[ "$(log)" = "act-lite-installer
-zygo plugins enable act101:act-lite --yes
-zygo plugins disable act101:act101" ] || fail "log: $(log)"
+expect_out "installed act-lite: zygo uses plugin zygo:act-lite"
+[ "$(log)" = "act-lite-installer" ] || fail "log: $(log)"
 expect_no_temp
 
 CASE=act_lite_found_is_used_and_not_reinstalled
 acts act-lite
 ZYGO_TARGET=$TRIPLE inst
 expect_ok
-expect_out "using plugin act101:act-lite"
-[ "$(log)" = "zygo plugins enable act101:act-lite --yes
-zygo plugins disable act101:act101" ] || fail "log: $(log)"
+expect_out "found act-lite: zygo uses plugin zygo:act-lite"
+[ -z "$(log)" ] || fail "log: $(log)"
 
-CASE=act_found_selects_the_act101_plugin
-acts act act-lite
-ZYGO_TARGET=$TRIPLE inst
-expect_ok
-expect_out "found act: using plugin act101:act101"
-[ "$(log)" = "zygo plugins enable act101:act101 --yes
-zygo plugins disable act101:act-lite" ] || fail "log: $(log)"
+# MK§6.6: with act found, no act-lite program is installed and no zygo plugins command runs (the stub zygo and the
+# act-lite installer log each call), whether or not act-lite is also found.
+CASE=act_found_installs_no_act_lite_and_writes_no_plugin_setting
+for set in "act" "act act-lite"; do
+    acts $set
+    : >"$T/log"
+    ZYGO_TARGET=$TRIPLE inst
+    expect_ok
+    expect_out "found act: zygo leaves act-lite out when the act101 plugin is installed"
+    [ -z "$(log)" ] || fail "log for [$set]: $(log)"
+done
 
 CASE=nektos_act_is_not_act101
 acts nektos
 ZYGO_TARGET=$TRIPLE inst
 expect_ok
-expect_out "using plugin act101:act-lite"
-case "$(log)" in act-lite-installer*) ;; *) fail "act-lite not installed: $(log)" ;; esac
+expect_out "installed act-lite: zygo uses plugin zygo:act-lite"
+[ "$(log)" = "act-lite-installer" ] || fail "act-lite not installed: $(log)"
 
 CASE=dry_run_reports_the_navigation_choice
 rm -rf "$T/bin"
-for pair in "act:found act: would enable act101:act101 and disable act101:act-lite" \
-    "act-lite:found act-lite: would enable act101:act-lite and disable act101:act101" \
+for pair in "act:found act: zygo leaves act-lite out when the act101 plugin is installed" \
+    "act-lite:found act-lite: zygo uses plugin zygo:act-lite" \
     ":would install act-lite with file://$T/al/install.sh"; do
     acts ${pair%%:*}
     ZYGO_TARGET=$TRIPLE inst --dry-run
@@ -265,20 +266,14 @@ for pair in "act:found act: would enable act101:act101 and disable act101:act-li
 done
 [ ! -e "$T/bin" ] || fail "dry run created $T/bin"
 
-CASE=plugin_failure_exits_1
-acts act
-ZYGO_STUB_FAIL=1 ZYGO_TARGET=$TRIPLE inst
-expect_rc 1
-expect_out "zygo plugins enable act101:act101 --yes failed"
-[ -x "$T/bin/zygo" ] || fail "zygo was not installed"
-ZYGO_STUB_FAIL=
-
 CASE=act_lite_install_failure_exits_1
 acts
 AL_FAIL=1 ZYGO_TARGET=$TRIPLE inst
 expect_rc 1
 expect_out "act-lite install failed"
 case "$(log)" in *plugins*) fail "plugins ran after a failed act-lite install" ;; esac
+CASE=no_install_runs_a_plugin_command
+case "$(log)" in *"zygo plugins"*) fail "a plugin command ran: $(log)" ;; esac
 AL_FAIL=
 expect_no_temp
 

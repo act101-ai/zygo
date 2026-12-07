@@ -20,9 +20,10 @@ use crate::snapshot::{approval_of, deliver_from, filter_mcp, lock_failed, parts,
 use crate::store::{self, StoreState};
 use crate::style;
 
-/// The navigation plugins, as (marketplace, plugin), in the order of preference (navigation plugin choice design
-/// NP§5): when both are delivered with their MCP server, the first one is the navigation plugin of the session.
-pub const NAV_PLUGINS: [(&str, &str); 2] = [("act101", "act101"), ("zygo", "act-lite")];
+/// The navigation plugins (marketplace design MK§6.6): the act-lite id (marketplace, plugin) and the plugin name
+/// `act101`. zygo delivers no act101 plugin; a plugin of this name from any user marketplace, or a client-own one,
+/// is act101 (matched by plugin name, not by marketplace name). When act101 is installed, act-lite is left out.
+pub const NAV_PLUGINS: ((&str, &str), &str) = (("zygo", "act-lite"), "act101");
 
 /// The default style plugin (plugin sources design PS§6.6, PS-D14), as (marketplace, plugin): a plugin id, not a
 /// style name text. It is on by default only for a marketplace `zygo` of the built-in layer.
@@ -98,6 +99,19 @@ pub struct Selection {
     /// The default style plugin that this selection added for the built-in `zygo` (PS§6.6); gate rule (a) of
     /// PS§6.11.
     pub default_style: Option<PluginId>,
+    /// MK§6.6 case 2: the display name of the client whose own installed-plugins file holds a plugin `act101`; set by
+    /// the launcher with [`client_own_act101`]. `None`: the client holds none, or has no such file.
+    pub client_act101: Option<String>,
+}
+
+/// MK§6.6 case 2: `Some(spec.name)` when the client's installed-plugins file under `config_dir` has a key
+/// `act101@<marketplace>`. No such file, an unreadable file, a file that is not JSON and a client with no such file
+/// (OpenCode) give `None`.
+pub fn client_own_act101(spec: &zygo_core::client::ClientSpec, config_dir: &Path) -> Option<String> {
+    let path = spec.installed_plugins?.iter().fold(config_dir.to_path_buf(), |p, part| p.join(part));
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let hit = json.get("plugins")?.as_object()?.keys().any(|k| k.split_once('@').map_or(k.as_str(), |(p, _)| p) == NAV_PLUGINS.1);
+    hit.then(|| spec.name.to_string())
 }
 
 impl Selection {

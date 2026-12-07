@@ -286,8 +286,8 @@ fn ids(o: &Out) -> Vec<&str> {
 }
 
 #[test]
-fn np_nav_plugins_are_act101_then_act_lite() {
-    assert_eq!(zygo_plugins::select::NAV_PLUGINS, [("act101", "act101"), ("zygo", "act-lite")]);
+fn np_nav_plugins_are_the_act_lite_id_and_the_act101_name() {
+    assert_eq!(zygo_plugins::select::NAV_PLUGINS, (("zygo", "act-lite"), "act101"));
 }
 
 #[test] // NP§13 item 5

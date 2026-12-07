@@ -1,6 +1,6 @@
 # zygo
 
-zygo is one native binary that wraps Claude Code and OpenCode (and other coding agents to come): it routes each agent role to a chosen model through a local proxy, decreases token waste, redacts secrets from requests, tracks work units, and delivers plugins from approved marketplaces. Code navigation and the delivery skills come from the act-lite plugin, which zygo delivers from its built-in `act101` marketplace and which is on by default, or from the act101 plugin, when you enable it and `act` is installed. A session gets one of the two, never both.
+zygo is one native binary that wraps Claude Code and OpenCode (and other coding agents to come): it routes each agent role to a chosen model through a local proxy, decreases token waste, redacts secrets from requests, tracks work units, and delivers plugins from approved marketplaces. Code navigation and the delivery skills come from the act-lite plugin, which zygo delivers from its built-in `act101` marketplace and which is on by default, or from the act101 plugin, when it is installed. A session gets one of the two, never both.
 
 ---
 
@@ -88,7 +88,7 @@ On Windows, including Git Bash, set `ZYGO_NERD_FONT=1` after you install the fon
 
 - Anti-pattern: Full file reads to find one method pollutes the context window with irrelevant code
 - Anti-pattern: Random file chunk reads pollute the context window less, but repeated misses cause repeated LLM submissions, wasting tokens
-* Solution: Navigate your codebase and documentation following the structural tree using act-lite, or the act101 plugin, when you enable it and `act` is installed.
+* Solution: Navigate your codebase and documentation following the structural tree using act-lite, or the act101 plugin, when it is installed (zygo then leaves act-lite out).
 
 ### Tool Results Store
 
@@ -121,7 +121,7 @@ On Windows, including Git Bash, set `ZYGO_NERD_FONT=1` after you install the fon
 - Anti-pattern: Coding agent fails to deliver software in cohesive, testable units.
 - Anti-pattern: Coding agent drifts from plan/design across long-running sessions.
 * Solution: Plan and build software using a proven graph methodology for autonomous agentic execution.
-* These skills are delivered by the act-lite plugin (on by default), or the act101 plugin, when you enable it and `act` is installed.
+* These skills are delivered by the act-lite plugin (on by default), or the act101 plugin, when it is installed (zygo then leaves act-lite out).
 
 ### Native Terminal Multiplexing (v0.2.1)
 

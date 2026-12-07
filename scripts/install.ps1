@@ -2,8 +2,9 @@
 # Usage: install.ps1 [-Version <v>] [-DryRun]
 # Environment: ZYGO_INSTALL_DIR (default %LOCALAPPDATA%\zygo\bin), ZYGO_BASE_URL (mirror), ZYGO_TARGET (target triple),
 # ZYGO_ACT_LITE_INSTALLER (URL of act-lite's install.ps1).
-# Code navigation: act101's `act` found -> plugin act101:act101; else `act-lite` found -> act101:act-lite;
-# else act-lite is installed by its own installer and act101:act-lite is used.
+# Code navigation (marketplace design MK§6.6): act101's `act` found -> no act-lite program is installed; zygo leaves
+# act-lite out when the act101 plugin is installed. Else `act-lite` found -> it is used; else act-lite is installed by
+# its own installer. No plugin setting is written: zygo:act-lite is on by default.
 param(
     [string]$Version = '',
     [switch]$DryRun
@@ -80,12 +81,9 @@ function Install-Zygo {
         Write-Output 'would verify checksum'
         Write-Output "would install $dest"
         switch ($nav) {
-            'act' { Write-Output 'found act: would enable act101:act101 and disable act101:act-lite' }
-            'act-lite' { Write-Output 'found act-lite: would enable act101:act-lite and disable act101:act101' }
-            default {
-                Write-Output "would install act-lite with $actLiteInstaller"
-                Write-Output 'would enable act101:act-lite and disable act101:act101'
-            }
+            'act' { Write-Output 'found act: zygo leaves act-lite out when the act101 plugin is installed' }
+            'act-lite' { Write-Output 'found act-lite: zygo uses plugin zygo:act-lite' }
+            default { Write-Output "would install act-lite with $actLiteInstaller" }
         }
         return
     }
@@ -118,21 +116,19 @@ function Install-Zygo {
             Write-Output "installed zygo $label to $dest"
         }
 
-        # act-lite's installer runs in a child process, so nothing it does can end this host.
-        if ($nav -eq 'none') {
+        # With act found, no act-lite program is installed and no plugin setting is written.
+        if ($nav -eq 'act') {
+            Write-Output 'found act: zygo leaves act-lite out when the act101 plugin is installed'
+        } elseif ($nav -eq 'act-lite') {
+            Write-Output 'found act-lite: zygo uses plugin zygo:act-lite'
+        } else {
+            # act-lite's installer runs in a child process, so nothing it does can end this host.
             Get-Remote $actLiteInstaller $alps
             $hostExe = (Get-Process -Id $PID).Path
             & $hostExe -NoProfile -ExecutionPolicy Bypass -File $alps
             if ($LASTEXITCODE -ne 0) { Fail 'act-lite install failed; see https://github.com/act101-ai/act-lite#install' }
-            $nav = 'act-lite'
+            Write-Output 'installed act-lite: zygo uses plugin zygo:act-lite'
         }
-        # The plugin selection is written with the zygo just installed (spec §15.2), with empty input.
-        $use = if ($nav -eq 'act') { @('act101:act101', 'act101:act-lite') } else { @('act101:act-lite', 'act101:act101') }
-        foreach ($step in @(@('enable', $use[0], '--yes'), @('disable', $use[1]))) {
-            $null | & $dest plugins @step | Out-Null
-            if ($LASTEXITCODE -ne 0) { Fail "zygo plugins $($step -join ' ') failed; run it again when the cause is fixed" }
-        }
-        if ($nav -eq 'act') { Write-Output 'found act: using plugin act101:act101' } else { Write-Output 'using plugin act101:act-lite' }
     } finally {
         Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $tmp, $sums, $alps
     }

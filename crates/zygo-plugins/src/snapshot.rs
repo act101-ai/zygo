@@ -204,7 +204,7 @@ pub(crate) fn deliver_from(paths: &Paths, sel: &Selection, state: &StoreState, l
             Verdict::NeedsApproval(id) => d.lines.push(format!("plugin {id}: code needs approval; run zygo plugins approve {id}")),
         }
     }
-    choose_navigation(paths, &mut d, search_path);
+    choose_navigation(paths, &mut d, sel, search_path);
     d
 }
 
@@ -227,22 +227,28 @@ fn unavailable(paths: &Paths, p: &DeliveredPlugin, search_path: Option<&OsStr>) 
     Some(f.missing.into_iter().next().map_or(Unavailable::NoServer, |(_, c)| Unavailable::Command(c)))
 }
 
-/// NP§6.1, NP§6.2: when both `NAV_PLUGINS` are delivered, the first one stays if it is available, else the second one
-/// stays; the other one leaves `d.plugins`, and the choice line goes to `d.lines` (after the approval lines) and
-/// `d.choice`. With one candidate or none, delivery does not change.
-fn choose_navigation(paths: &Paths, d: &mut Delivered, search_path: Option<&OsStr>) {
-    let pos = |(m, n): (&str, &str)| d.plugins.iter().position(|p| p.id.marketplace == m && p.id.plugin == n);
-    let (Some(first), Some(second)) = (pos(NAV_PLUGINS[0]), pos(NAV_PLUGINS[1])) else { return };
-    let (a, b) = (&d.plugins[first].id, &d.plugins[second].id);
-    let (out, line) = match unavailable(paths, &d.plugins[first], search_path) {
-        None => (second, format!("plugin {b}: left out; {a} is the navigation plugin")),
-        Some(why) => {
+/// MK§6.6, NP§6.2: act101 is installed when a delivered plugin has the name `act101` (case 1, any marketplace) with a
+/// usable MCP server, or when the client holds its own `act101` (case 2, `sel.client_act101`). Then `zygo:act-lite`
+/// leaves `d.plugins`, and the line goes to `d.lines` (after the approval lines) and `d.choice`. A delivered `act101`
+/// with no usable MCP server and no client-own one is the other way round: it leaves, act-lite stays (choice line B).
+/// With no act-lite delivered, delivery does not change.
+fn choose_navigation(paths: &Paths, d: &mut Delivered, sel: &Selection, search_path: Option<&OsStr>) {
+    let (lite_id, act101) = NAV_PLUGINS;
+    let Some(lite) = d.plugins.iter().position(|p| p.id.marketplace == lite_id.0 && p.id.plugin == lite_id.1) else { return };
+    let user = d.plugins.iter().position(|p| p.id.plugin == act101 && p.id.marketplace != lite_id.0);
+    let b = d.plugins[lite].id.clone();
+    let why = user.and_then(|u| unavailable(paths, &d.plugins[u], search_path));
+    let (out, line) = match (user, why, &sel.client_act101) {
+        (Some(u), None, _) => (lite, format!("plugin {b}: left out; {} is the navigation plugin", d.plugins[u].id)),
+        (_, _, Some(client)) => (lite, format!("plugin {b}: left out; {act101} is installed in {}", zygo_core::esc(client))),
+        (Some(u), Some(why), None) => {
             let reason = match why {
                 Unavailable::Command(c) => format!("{} not found", zygo_core::esc(&c)),
                 Unavailable::NoServer => "no MCP server".to_string(),
             };
-            (first, format!("plugin {a}: left out, {reason}; {b} is the navigation plugin"))
+            (u, format!("plugin {}: left out, {reason}; {b} is the navigation plugin", d.plugins[u].id))
         }
+        (None, _, None) => return,
     };
     d.plugins.remove(out);
     d.lines.push(line.clone());

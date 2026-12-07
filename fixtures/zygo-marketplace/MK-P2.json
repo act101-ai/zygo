@@ -1,0 +1,11 @@
+{
+  "premise": "MK-P2",
+  "claim": "Claude Code loads a client-own plugin in a session that zygo starts with its session plugin folder",
+  "result": "loaded",
+  "claude_version": "2.1.337",
+  "isolation": "HOME and CLAUDE_CONFIG_DIR set to scratch folders; placeholder key and a dead base URL",
+  "init_plugins": [
+    "act101@probe-market",
+    "zygo@inline"
+  ]
+}

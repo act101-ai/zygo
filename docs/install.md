@@ -34,15 +34,17 @@ zygo goes to `%LOCALAPPDATA%\zygo\bin\zygo.exe`. To pass parameters (`-Version v
 
 ## Code navigation
 
-After zygo is installed, the installers choose the plugin that gives agents code navigation:
+After zygo is installed, the installers prepare code navigation. They enable or disable no plugin: `zygo:act-lite` is on by default.
 
 | Found on `PATH` | Result |
 |---|---|
-| act101's `act` (its `act --version` prints `act <version>`) | `act101:act101` is enabled and approved; `act101:act-lite` is disabled |
-| `act-lite` | `act101:act-lite` is enabled; `act101:act101` is disabled |
-| neither | act-lite's own installer runs (its defaults and `ACT_LITE_*` variables apply), then as for `act-lite` |
+| act101's `act` (its `act --version` prints `act <version>`) | No act-lite program is installed. The installer prints `found act: zygo leaves act-lite out when the act101 plugin is installed` |
+| `act-lite` | It is used; nothing is installed |
+| neither | act-lite's own installer runs (its defaults and `ACT_LITE_*` variables apply) |
 
-nektos/act, the GitHub Actions runner, is also named `act`. Its `act --version` prints `act version <version>`, so it does not count as act101's `act`. The choice is written with `zygo plugins enable` and `zygo plugins disable`. To change it later, run those commands yourself. A session never gets both plugins. When both are enabled, zygo delivers `act101:act101` if `act` is found and prints one line that names the plugin it left out. A profile chooses one with its `plugins` map, for example `plugins = { "act101:act-lite" = true, "act101:act101" = false }`. If a step fails, the installer names the command and exits 1. The zygo binary stays installed.
+nektos/act, the GitHub Actions runner, is also named `act`. Its `act --version` prints `act version <version>`, so it does not count as act101's `act`.
+
+zygo delivers no act101 plugin. A session gets act101 navigation only when the act101 plugin is installed by other means: add its marketplace with `zygo marketplace add`, or install it in Claude Code (`claude plugin install`). With the act101 plugin installed, `zygo:act-lite` is left out of the session, and the launch prints one line: `plugin zygo:act-lite: left out; <id> is the navigation plugin` for a plugin from a zygo marketplace, or `plugin zygo:act-lite: left out; act101 is installed in Claude Code` for a plugin that Claude Code holds itself. OpenCode has no plugins of its own, so only the first case applies there. The program `act` alone does not count: with no act101 plugin, the session keeps act-lite. A profile can switch act-lite off with its `plugins` map, for example `plugins = { "zygo:act-lite" = false }`.
 
 On Windows, act-lite's installer adds its own directory to the user `PATH`.
 

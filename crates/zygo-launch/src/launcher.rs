@@ -20,7 +20,7 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{LegendEntry, Member, ResumeNote, SessionView, ViewWorkspace, WorkItemView};
 use zygo_core::update_state::{read_client, read_zygo, ClientResult, Zygo};
 use zygo_core::{Agent, ClientSpec};
-use zygo_plugins::select::{known_plugins, selection, PluginId, Selection};
+use zygo_plugins::select::{client_own_act101, known_plugins, selection, PluginId, Selection};
 use zygo_plugins::snapshot::needs_approval;
 use zygo_plugins::sync::{sync_all_in, TOTAL};
 use zygo_proxy::client::{ClientError, SessionClient, WindowArg};
@@ -807,7 +807,9 @@ impl Session<'_> {
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
-        let sel = selection(&self.cfg, self.profile.as_ref());
+        let mut sel = selection(&self.cfg, self.profile.as_ref());
+        // MK§6.6 case 2: a client-own act101 plugin; the config folder is the one the client gets from `opts.env`.
+        sel.client_act101 = own_config_dir(adapter.agent().spec(), &opts.env).and_then(|d| client_own_act101(adapter.agent().spec(), &d));
         // PS§6.11: the question of an interactive launch, with no store lock held; a stop recorded at its return ends
         // the launch. The wait has no time limit: the delivery deadline starts after it.
         if let Some(ask) = &opts.approve {
@@ -1176,6 +1178,14 @@ fn claude_account(agent: Agent, profile: Option<&Profile>, opts: &mut LaunchOpts
     opts.env.0.retain(|(k, _)| !k.to_str().is_some_and(same));
     opts.env.0.push((VAR.into(), dir.into_os_string()));
     Ok(())
+}
+
+/// The config folder of the client for this launch: the variable `spec.config_dir_env` of `env`, else the client's
+/// folder under the home folder (as the settings files are found). `None` when neither is set.
+fn own_config_dir(spec: &zygo_core::client::ClientSpec, env: &Env) -> Option<PathBuf> {
+    let var = |n: &str| env.get(n).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    spec.config_dir_env.and_then(var).or_else(|| var(home).map(|h| h.join(spec.config_dir)))
 }
 
 fn heartbeat_every(#[allow(unused_variables)] opts: &LaunchOpts) -> Duration {
