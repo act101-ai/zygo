@@ -526,3 +526,29 @@ fn default_style_user_layer_act101_is_not_on_by_default() {
     assert_eq!(o.style(), None);
     assert!(o.style_lines().is_empty(), "{:?}", o.lines);
 }
+
+// ---- HB-11: a failed plugin snapshot still reports a requested output style that is not applied (PS§6.6) ----
+
+/// The delivery lines of Claude Code when the snapshot fails: the session folder is a file, so `plugins/` cannot be made.
+fn failed_snapshot_lines(user: &str) -> Vec<String> {
+    let fx = fx();
+    let cfg = merged(&fx, user, "");
+    let sel = selection(&cfg, zygo_config::profile::select(&cfg, None).as_ref());
+    let blocked = fx.root.join("session-is-a-file");
+    std::fs::write(&blocked, "x").unwrap();
+    let sd = SessionDir::new(blocked);
+    let req = PluginRequest { paths: &fx.paths, session_dir: &sd, selection: &sel, search: None, deadline: deadline() };
+    let claude = ClaudeCode::new("claude", fx.root.join("managed-settings.json"), fx.root.join("bin").join("zygo"));
+    claude.deliver_plugins(&req).lines
+}
+
+#[test]
+fn failed_snapshot_with_an_explicit_style_adds_the_not_applied_line() {
+    let lines = failed_snapshot_lines(&format!("{MK}[plugins]\noutput_style = \"mk:acme\"\n"));
+    assert_eq!(lines, vec!["plugins: partial".to_string(), "output style mk:acme: not applied, plugin mk:acme is not delivered".to_string()]);
+}
+
+#[test]
+fn failed_snapshot_with_the_default_request_gives_only_partial() {
+    assert_eq!(failed_snapshot_lines(MK), vec!["plugins: partial".to_string()]);
+}

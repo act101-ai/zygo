@@ -157,8 +157,8 @@ fn navigation_plugin(delivered: impl Fn(&str, &str) -> bool) -> Option<&'static 
     NAV_PLUGINS.iter().find(|(m, p)| delivered(m, p)).map(|(_, p)| *p)
 }
 
-/// The session snapshot (§15.3, D3) of `agent`: the snapshot's lines, or `plugins: partial` and an empty snapshot when
-/// it fails.
+/// The session snapshot (§15.3, D3) of `agent`: the snapshot's lines, or `plugins: partial` (then the not-applied line of an
+/// explicit style request) and an empty snapshot when it fails.
 pub fn snapshot_delivery(agent: Agent, req: &PluginRequest<'_>) -> PluginDelivery {
     let (lines, snap) = match snapshot_in(req.paths, &req.session_dir.root, agent, req.selection, req.search, req.deadline) {
         Ok(mut s) => {
@@ -171,7 +171,14 @@ pub fn snapshot_delivery(agent: Agent, req: &PluginRequest<'_>) -> PluginDeliver
             }
             (lines, s)
         }
-        Err(_) => (vec!["plugins: partial".to_string()], Snapshot::default()),
+        Err(_) => {
+            let mut lines = vec!["plugins: partial".to_string()];
+            // PS§6.6: no plugin is delivered, so an explicit request still gets its not-applied line.
+            if let Choice::NotApplied(l) = style::choose(&req.selection.output_style, &[]) {
+                lines.push(l);
+            }
+            (lines, Snapshot::default())
+        }
     };
     let navigation_plugin = navigation_plugin(|m, n| snap.plugins.iter().any(|p| p.marketplace == m && p.name == n && !p.mcp.is_empty()));
     PluginDelivery { lines, navigation: navigation_plugin.is_some(), navigation_plugin, value: PluginValue::new(snap) }
