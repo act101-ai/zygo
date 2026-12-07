@@ -1202,19 +1202,19 @@ mod tests {
         let v = SessionView { profile: Some("p1".into()), workspace: Some(member("mia")), ..view() };
         // The status part was fetched at 7; one second past the stale age.
         let Composed { status, stale, outcome, effort, profile, member_name, .. } =
-            compose(&c, &stdin, Some(&v), 7 + STALE_SECS + 1, true, || Some(small_catalog()));
+            compose(&c, &stdin, Some(&v), 7 + STALE_SECS + 1, || Some(small_catalog()));
         let s = status.expect("a status");
         assert_eq!((s.model.as_deref(), s.context_window, s.threshold), (Some("claude-t-small"), Some(200_000), None));
         assert_eq!(
             (stale, outcome, effort.as_deref(), profile.as_deref(), member_name.as_deref()),
             (true, Outcome::Offline, Some("high"), Some("p1"), Some("mia"))
         );
-        assert!(!compose(&c, &stdin, Some(&v), 7 + STALE_SECS, true, || Some(small_catalog())).stale);
+        assert!(!compose(&c, &stdin, Some(&v), 7 + STALE_SECS, || Some(small_catalog())).stale);
         // A member name that is not valid is none (M§6).
         let bad = SessionView { workspace: Some(member("Mia")), ..view() };
-        assert_eq!(compose(&c, &stdin, Some(&bad), 7, true, || Some(small_catalog())).member_name, None);
+        assert_eq!(compose(&c, &stdin, Some(&bad), 7, || Some(small_catalog())).member_name, None);
         // With no view: no status switch, no profile and no member name.
-        let none = compose(&c, &stdin, None, 7, true, || -> Option<Catalog> { panic!("no dialect: the catalog is not read") });
+        let none = compose(&c, &stdin, None, 7, || -> Option<Catalog> { panic!("no dialect: the catalog is not read") });
         assert_eq!((none.status, none.profile, none.member_name), (cached(&c), None, None));
     }
 
