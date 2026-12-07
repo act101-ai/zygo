@@ -44,6 +44,8 @@ pub struct StatusPayload {
     pub profile: Option<String>,
     pub effort: Option<String>,
     pub trimmed_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quota: Option<super::render::Quota>,
     pub phase: Option<String>,
     pub member_name: Option<String>,
     pub unread: Option<usize>,
@@ -78,6 +80,7 @@ impl StatusPayload {
             profile: d.profile.clone(),
             effort: d.effort.clone(),
             trimmed_bytes: d.trimmed_bytes,
+            quota: d.quota,
             phase: d.phase.clone(),
             member_name: d.member_name.clone(),
             unread: d.unread,
