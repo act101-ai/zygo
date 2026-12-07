@@ -1697,20 +1697,20 @@ fn quota_claude_invalid_reset_is_dropped() {
     assert_eq!(d.quota, Some(Quota { left: 60, resets_at: Some(T + 1) }));
 }
 
-/// Q§9: the main kind `claude` takes the gauge from the payload and the composed spend is cleared; the cache and the
-/// payload for the plugin: the quota is a field there, the spend is not.
+/// Q§9: the main kind `claude` takes the gauge from the payload; the composed spend stays (the HUD hides it only when
+/// the gauge draws, segment 12a); the cache and the payload for the plugin hold both.
 #[test]
-fn quota_claude_gauge_from_the_payload_clears_the_spend() {
+fn quota_claude_gauge_from_the_payload_keeps_the_spend() {
     let fx = Fx::new();
     quota_cache(&fx, Some("claude"), json!({ "quota_used_percent": 5.0 }));
     let d = quota_run(&fx, seven(json!(40), json!(T + 9)));
     assert_eq!(d.quota, Some(Quota { left: 60, resets_at: Some(T + 9) }));
-    assert_eq!(spend(&d), None);
+    assert_eq!(spend(&d), Some(3.41));
     // The rest of the status stays.
     assert_eq!(d.status.as_ref().and_then(|s| s.used_context), Some(1000));
     let payload: Value = serde_json::from_str(&zygo_hooks::statusline::plugins::StatusPayload::of(&d).text()).unwrap();
     assert_eq!(payload["quota"], json!({ "left": 60, "resets_at": T + 9 }));
-    assert!(payload["status"].get("spend_usd").is_none_or(Value::is_null), "{payload}");
+    assert_eq!(payload["status"]["spend_usd"].as_f64(), Some(3.41), "{payload}");
     // No quota: the field is absent.
     let d = quota_run(&fx, None);
     let payload: Value = serde_json::from_str(&zygo_hooks::statusline::plugins::StatusPayload::of(&d).text()).unwrap();
@@ -1747,7 +1747,7 @@ fn quota_codex_gauge_from_the_status_fields() {
     quota_cache(&fx, Some("codex"), json!({ "quota_used_percent": 25.0, "quota_resets_at": T + 77 }));
     let d = quota_run(&fx, seven(json!(90), json!(T + 9)));
     assert_eq!(d.quota, Some(Quota { left: 75, resets_at: Some(T + 77) }));
-    assert_eq!(spend(&d), None);
+    assert_eq!(spend(&d), Some(3.41));
     // No payload at all: the same.
     let d = quota_run(&fx, None);
     assert_eq!(d.quota, Some(Quota { left: 75, resets_at: Some(T + 77) }));
@@ -1767,7 +1767,7 @@ fn quota_codex_fields_are_cached_from_the_fetched_status() {
     });
     let fx = Fx::served(&server);
     let d = quota_run(&fx, None);
-    assert_eq!((d.quota, spend(&d)), (Some(Quota { left: 70, resets_at: Some(T + 500) }), None));
+    assert_eq!((d.quota, spend(&d)), (Some(Quota { left: 70, resets_at: Some(T + 500) }), Some(3.41)));
     assert_eq!(server.hits(), 1);
     let cache = fx.cache();
     assert_eq!((cache["status"]["quota_used_percent"].as_f64(), cache["status"]["quota_resets_at"].as_u64()), (Some(30.0), Some(T + 500)));
@@ -1840,10 +1840,10 @@ fn quota_mixed_session_the_main_kind_decides() {
     assert_eq!(quota_run(&fx, seven(json!(40), json!(T + 9))).quota, None);
 }
 
-/// Q§5.2, Q-G7: a `line1` that holds `spend` and not `quota` keeps the spend, with a valid quota of kind `claude`;
-/// a `line1` that holds `quota` still clears it.
+/// Q§5.2, Q-G7: the composed spend stays with a valid quota of kind `claude`, whatever `line1` holds; the render hides
+/// it only when the gauge draws.
 #[test]
-fn quota_spend_stays_when_line1_has_no_quota() {
+fn quota_spend_stays_whatever_line1_holds() {
     let fx = Fx::new();
     quota_cache(&fx, Some("claude"), json!({}));
     std::fs::write(fx.dir.join("overrides.json"), json!({ "statusline": { "line1": [["model"], ["spend"]] } }).to_string()).unwrap();
@@ -1851,5 +1851,5 @@ fn quota_spend_stays_when_line1_has_no_quota() {
     assert_eq!(spend(&d), Some(3.41));
     std::fs::write(fx.dir.join("overrides.json"), json!({ "statusline": { "line1": [["spend", "quota"]] } }).to_string()).unwrap();
     let d = quota_run(&fx, seven(json!(40), json!(T + 9)));
-    assert_eq!(spend(&d), None);
+    assert_eq!(spend(&d), Some(3.41));
 }

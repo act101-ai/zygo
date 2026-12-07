@@ -586,7 +586,8 @@ pub const SEGMENTS: &[SegRow] = &[
     SegRow { name: "bar", render: |h, drops| if drops.contains(&"ctx") { None } else { h.moved("bar") } },
     SegRow { name: "threshold", render: |h, _| h.moved("threshold") },
     SegRow { name: "tokens", render: |h, _| h.moved("tokens") },
-    SegRow { name: "spend", render: |h, _| h.moved("spend") },
+    // Segment 12a: the gauge replaces the spend only when it draws; else the spend shows.
+    SegRow { name: "spend", render: |h, _| if h.holds("quota") && h.moved("quota").is_some() { None } else { h.moved("spend") } },
     SegRow { name: "quota", render: |h, _| h.moved("quota") },
     // `quota.reset` goes with `quota` (Q§5.1): no reset time while `quota` is dropped or has no content.
     SegRow {

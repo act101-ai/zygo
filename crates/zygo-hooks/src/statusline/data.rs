@@ -604,23 +604,9 @@ fn quota_of(status: Option<&SessionStatus>, input: &Input, now: u64) -> Option<Q
 /// AU10), `stale` (AU20), the outcome, the stdin `effort`, the profile of the view (AU12) and its member name, when
 /// valid (M§6, M§9a). The phase and the run time are not here: they come from a `workspace.json` read, not from the
 /// view. It reads `cache` only; `collect` calls it after the cache write, so the stdin never reaches the cache (AU4).
-fn compose(
-    cache: &Cache,
-    stdin: &Map<String, Value>,
-    view: Option<&SessionView>,
-    now: u64,
-    gauge_in_layout: bool,
-    catalog: impl FnOnce() -> Option<Catalog>,
-) -> Composed {
-    let mut status = hud_status(cache, stdin, view, catalog);
+fn compose(cache: &Cache, stdin: &Map<String, Value>, view: Option<&SessionView>, now: u64, catalog: impl FnOnce() -> Option<Catalog>) -> Composed {
+    let status = hud_status(cache, stdin, view, catalog);
     let quota = quota_of(status.as_ref(), &Input::of(stdin), now);
-    if quota.is_some() && gauge_in_layout {
-        // D17: the gauge replaces the spend, in the composed data only; the cache keeps it. Only when line 1 holds
-        // `quota` (Q§5.2, Q-G7): else the spend shows.
-        if let Some(s) = status.as_mut() {
-            s.spend_usd = None;
-        }
-    }
     Composed {
         status,
         quota,
@@ -1016,12 +1002,8 @@ pub fn collect(
     drop(lease);
 
     // After the cache write: the stdin never reaches the cache (AU4).
-    let gauge_in_layout = {
-        let overrides = zygo_core::overrides::Overrides::load(&SessionDir::new(session_dir.to_path_buf()));
-        super::settings(&overrides, view.as_ref()).layout().iter().any(|g| g.iter().any(|id| id == "quota"))
-    };
     let Composed { status, stale, outcome, effort, profile, member_name, quota } =
-        compose(&cache, &object, view.as_ref(), now, gauge_in_layout, switch_loader(paths, work_end));
+        compose(&cache, &object, view.as_ref(), now, switch_loader(paths, work_end));
     let mut data = HudData {
         status,
         stale,

@@ -2500,3 +2500,35 @@ fn line2_without_plan_program_is_not_aligned_and_does_not_panic() {
     let text = render_in(vec![seg("work", Line::One, "main"), seg("plan.count", Line::Two, "12/31")]);
     assert_eq!(text.split_once('\n').unwrap().1, format!("{REFLECTION} 12/31"));
 }
+
+// ---- the spend hides only when the quota gauge draws ----
+
+/// Spend (Q§5.2, segment 12a): the gauge replaces the spend only when a plugin draws the `quota` segment. A set with no
+/// `quota` segment (the legacy `zygo-hud`), or a `quota` call with no content, keeps the spend.
+#[test]
+fn quota_hides_the_spend_only_when_the_gauge_draws() {
+    use zygo_core::module::Line;
+    use zygo_hooks::statusline::plugins::{test_default_set, PluginSegment};
+    let seg = |name: &str, text: &str| PluginSegment {
+        name: name.into(),
+        text: String::new(),
+        drop: 0,
+        line: Line::One,
+        runs: if text.is_empty() { vec![] } else { vec![("=dim".into(), text.into())] },
+    };
+    let env = renv(IconSet::Nerd, ColorMode::Off, 200);
+    let render_in = |plugins: Vec<PluginSegment>| {
+        let mut d = op13();
+        d.quota = Some(Quota { left: 60, resets_at: Some(TWO_DAYS_4H) });
+        status(&mut d).main_provider_kind = Some(ProviderKind::Claude);
+        let d = HudData { plugins, ..d };
+        test_default_set::without(|| strip(&zygo_hooks::statusline::render::render(&d, &env, &Settings::default())))
+    };
+    let first = |t: String| t.lines().next().unwrap_or_default().to_string();
+    let no_quota = first(render_in(vec![seg("spend", "$3.41")]));
+    assert!(no_quota.contains("$3.41"), "no quota segment: {no_quota:?}");
+    let empty_quota = first(render_in(vec![seg("spend", "$3.41"), seg("quota", "")]));
+    assert!(empty_quota.contains("$3.41"), "quota with no content: {empty_quota:?}");
+    let gauge = first(render_in(vec![seg("spend", "$3.41"), seg("quota", "7d 60% left")]));
+    assert!(gauge.contains("60% left") && !gauge.contains("$3.41"), "gauge draws: {gauge:?}");
+}
