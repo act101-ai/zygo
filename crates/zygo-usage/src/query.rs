@@ -217,6 +217,14 @@ fn table_exists(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<bool> {
     Ok(tx.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)", [name], |r| r.get(0))?)
 }
 
+/// The text at column `i`, or the empty name (a foreign name, HC§6.13 (1)) when the value is not valid UTF-8.
+fn name_at(r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<String> {
+    match r.get_ref(i)? {
+        rusqlite::types::ValueRef::Text(b) => Ok(std::str::from_utf8(b).map(str::to_owned).unwrap_or_default()),
+        _ => Ok(String::new()),
+    }
+}
+
 /// The figures of each `(module, tool)` of `tool_calls`, sorted by `module`, then `tool`.
 const TOOL_CALL_STATS_SQL: &str = "WITH c AS (SELECT CASE WHEN typeof(module) = 'text' THEN module ELSE '' END AS module, CASE WHEN typeof(tool) = 'text' THEN tool ELSE '' END AS tool, ok, MIN(MAX(COALESCE(CAST(latency_ms AS INTEGER), 0), 0), ?3) AS ms FROM tool_calls WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)), r AS (SELECT module, tool, ms, ROW_NUMBER() OVER (PARTITION BY module, tool ORDER BY ms) AS rn, COUNT(*) OVER (PARTITION BY module, tool) AS n FROM c), g AS (SELECT module, tool, count(*) AS calls, COALESCE(SUM(ok = 0), 0) AS failed, MAX(ms) AS max_ms FROM c GROUP BY module, tool) SELECT g.module, g.tool, g.calls, g.failed, r.ms, g.max_ms FROM g JOIN r ON r.module = g.module AND r.tool = g.tool AND r.rn = (r.n + 1) / 2 ORDER BY g.module, g.tool";
 
@@ -231,8 +239,8 @@ pub fn tool_call_stats_in(tx: &rusqlite::Transaction<'_>, f: &Filter) -> Result<
     let mut q = tx.prepare(TOOL_CALL_STATS_SQL)?;
     let rows = q.query_map(rusqlite::params![f.session, f.since, LATENCY_MS_CAP], |r| {
         Ok(ToolCallStats {
-            module: r.get(0)?,
-            tool: r.get(1)?,
+            module: name_at(r, 0)?,
+            tool: name_at(r, 1)?,
             calls: u64_at(r, 2)?,
             failed: u64_at(r, 3)?,
             median_ms: u64_at(r, 4)?,

@@ -309,6 +309,11 @@ fn refresh_at(dir: &Path, endpoint: &Url, now: SystemTime, crash: bool, wait: Du
 /// None when the account has no login.
 pub(crate) fn current(dir: &Path, endpoint: Option<&Url>, now: SystemTime, post: Post) -> Result<Option<Login>, RefreshFailed> {
     match read_login(dir) {
+        // No valid login in `auth.json`: a recovery file may hold one (D6), so it takes the locked path.
+        Err(_) if dir.join(RECOVERY_FILE).exists() => match renew_waiting(dir, endpoint, now, post, false, LOCK_WAIT) {
+            Err(e) if e.code() == "no_login" => Ok(None),
+            r => r.map(Some),
+        },
         Err(_) => Ok(None),
         // A recovery file takes the locked path (D6), also when the token is not due.
         // Only a due login needs the endpoint.
@@ -357,7 +362,7 @@ fn renew_waiting(dir: &Path, endpoint: Option<&Url>, now: SystemTime, post: Post
     // Under both locks: a recovery file is promoted or removed, then the file is read again, as another process may
     // have renewed it.
     // A valid recovery file that cannot be written back stays, and its login is used in memory, not `auth.json`.
-    let kept = settle_recovery(dir);
+    let kept = settle_recovery(dir).map_err(|_| fail("recovery_unreadable", None))?;
     let mut v = kept.or_else(|| read_auth(dir)).ok_or_else(|| fail("no_login", None))?;
     let login = login_of(&v).ok_or_else(|| fail("no_login", None))?;
     if !login.due(now) {
@@ -433,26 +438,29 @@ fn lock_bounded(path: &Path, wait: Duration) -> Result<zygo_core::file_lock::Fil
 /// Under both locks (D6): `RECOVERY_FILE` that parses as a login whose access token expires later than that of
 /// `auth.json` (or when `auth.json` holds no login) is written back and removed; any other recovery file is removed.
 /// A recovery file that cannot be written back stays, and its login is returned: it holds the valid refresh token,
-/// where `auth.json` holds a spent one.
-fn settle_recovery(dir: &Path) -> Option<Value> {
+/// where `auth.json` holds a spent one. A recovery file that cannot be read (not an absent one) stays, and the call
+/// is an error: it may hold the only valid refresh token.
+fn settle_recovery(dir: &Path) -> Result<Option<Value>, std::io::Error> {
     let path = dir.join(RECOVERY_FILE);
-    if !path.exists() {
-        return None;
-    }
-    let rec = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => Some(b),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let rec = bytes.and_then(|b| serde_json::from_slice::<Value>(&b).ok());
     let newer = rec.as_ref().and_then(login_of).is_some_and(|r| read_auth(dir).as_ref().and_then(login_of).is_none_or(|a| r.expires() > a.expires()));
     match rec {
         Some(v) if newer => {
             if write_back(dir, &v, false).is_ok() {
                 let _ = std::fs::remove_file(&path);
-                None
+                Ok(None)
             } else {
-                Some(v)
+                Ok(Some(v))
             }
         }
         _ => {
             let _ = std::fs::remove_file(&path);
-            None
+            Ok(None)
         }
     }
 }
