@@ -120,8 +120,8 @@ TEST_FOLDERS = ("tests", "benches", "examples")
 # helper, and scope_test.py resolves those calls. An entry for `fixtures` would change the hash of its crates for a
 # capture that no crate reads. A folder without an entry
 # (fixtures/mail-sync: the sources name it in comments only; fixtures/plugin-host: the plugin host premise records,
-# which only scripts/premises and scripts/check-premises.sh read; fixtures/zygo-marketplace: the zygo marketplace
-# premise records) is an input of the scan and of `premises` only.
+# which only scripts/premises and scripts/check-premises.sh read) is an input of the scan and of `premises` only.
+# fixtures/zygo-marketplace (the record of premise MK-P1 and its asset) is an alone input of zygo-config (MK-6).
 # fixtures/tmux has an entry for zygo-launch (a literal of tests/premise.rs names it; see the entry), and one file of
 # it has an entry of its own, fixtures/tmux/pw18.txt: a test of zygo-workspace (tests/slice_premise.rs) reads that
 # file and no other file of the folder.
@@ -158,6 +158,8 @@ OUTSIDE_READS = (
 # is an alone input of that crate too (unit_inputs); it is not listed here.
 ALONE_READS = (
     (".gitattributes", ("zygo-hooks",)),
+    # MK-6: crates/zygo-config/tests/release_pin.rs reads the record MK-P1.json and the asset marketplace-pin.toml.
+    ("fixtures/zygo-marketplace", ("zygo-config",)),
     # crates/zygo-core/tests/client_boundary.rs reads each crates/*/src/**/*.rs file, so the whole of crates/ is an
     # input of zygo-core: a change in each crate runs the tests of zygo-core, and not the tests of its dependents.
     # crates/zygo-workspace/tests/mux.rs (`mux_one_construction_site`, FM§13 item 29) reads each file under crates/

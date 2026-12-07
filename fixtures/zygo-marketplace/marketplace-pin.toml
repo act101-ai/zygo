@@ -1,0 +1,38 @@
+# Written by scripts/publish-marketplace.sh. Do not edit.
+ref = "v0.6.7-rc.2"
+commit = "22bc3d4a9c1cd7e4c26c6f5de96ee68dc2db5014"
+
+[[approval]]
+marketplace = "zygo"
+plugin = "act-lite"
+digest = "6842d15c7015bf0f9092f9b879775a8e22b4c0610ca45bf4bce26393e112e32e"
+
+[[approval]]
+marketplace = "zygo"
+plugin = "zygo-compact"
+digest = "65c2a7eeb0762a0668c661f9b79d58760e61851162220cdfc177a5994b0a4f71"
+
+[[approval]]
+marketplace = "zygo"
+plugin = "zygo-hud"
+digest = "dafbbaacd6f06f986833c28f44a2c96587af524974797953add99fdf359d3985"
+
+[[approval]]
+marketplace = "zygo"
+plugin = "zygo-shaping"
+digest = "7f4c4781b26ecef05cc1872d02a925630a330867d34cccb36530914c70dae339"
+
+[[approval]]
+marketplace = "zygo"
+plugin = "zygo-mail"
+digest = "50e6934dddfeeded44712d9dfb66952b7e0c30995e612ec0827a5f6d20da70d5"
+
+[[approval]]
+marketplace = "zygo"
+plugin = "zygo-workspace"
+digest = "289f968dee0fcdcb0d04f0cfd9eeb3735af4512fc495451ff91fd444184f4b49"
+
+[[approval]]
+marketplace = "zygo"
+plugin = "zygo-work"
+digest = "55cd34e63a07a6d80c4abfefbd1b4e00ded7b17e6b9f18657ae4d0eef30cabb7"

@@ -1363,12 +1363,12 @@ class OutsideReads(unittest.TestCase):
     def test_fixture_folder_that_no_crate_reads_changes_the_scan_and_premises_only(self):
         # A new top-level folder, a capture folder whose name starts with the name of a read folder, and the folder
         # that the sources name in comments only, and the plugin host premise records (fixtures/plugin-host: only
-        # scripts/premises and check-premises.sh read them), and the zygo marketplace premise records
-        # (fixtures/zygo-marketplace). `premises` takes the whole of fixtures/.
+        # scripts/premises and check-premises.sh read them). `premises` takes the whole of fixtures/.
         for f in ["fixtures/zzz-new/x", "fixtures/claude-code-next/a/b.json",
-                  "fixtures/new-file.txt", "fixtures/mail-sync/sp1.txt", "fixtures/plugin-host/ph1/result.json",
-                  "fixtures/zygo-marketplace/MK-P3.json"]:
+                  "fixtures/new-file.txt", "fixtures/mail-sync/sp1.txt", "fixtures/plugin-host/ph1/result.json"]:
             self.assertEqual(self.changed(f), {"zygo-scan", "premises"}, f)
+        # fixtures/zygo-marketplace is an alone input of zygo-config (MK-6: tests/release_pin.rs reads the MK-P1 record).
+        self.assertEqual(self.changed("fixtures/zygo-marketplace/MK-P1.json"), {"zygo-config", "zygo-scan", "premises"})
         # fixtures/tmux is an alone input of zygo-launch (a literal of its tests/premise.rs names it).
         self.assertEqual(self.changed("fixtures/tmux/pw15.txt"), {"zygo-launch", "zygo-scan", "premises"})
         pr = ["fixtures/mail-sync/sp1.txt", "scripts/premises/run-opencode.sh", "docs/roadmap/x.md"]
