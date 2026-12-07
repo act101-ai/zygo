@@ -259,14 +259,21 @@ fn key_add(
     }
     match s.set_reporting(name, &Secret::new(value)) {
         Ok((b, fallback)) => {
-            if let Some(f) = fallback {
-                let _ = writeln!(err, "zygo auth: OS secret store refused ({}); stored in file {}", f.reason, f.file.display());
-            }
             let _ = writeln!(out, "{p}: stored keychain:{name} in {b}");
-            0
+            match fallback {
+                Some(f) if f.stale => {
+                    let _ = writeln!(err, "zygo auth: stale entry for keychain:{name} stays in file {} ({}); remove it", f.file.display(), f.reason);
+                    1
+                }
+                Some(f) => {
+                    let _ = writeln!(err, "zygo auth: OS secret store refused ({}); stored in file {}", f.reason, f.file.display());
+                    0
+                }
+                None => 0,
+            }
         }
         Err(e) => {
-            let _ = writeln!(err, "zygo auth: cannot store keychain:{name}: {}", keys::error_kind(&e));
+            let _ = writeln!(err, "zygo auth: cannot store keychain:{name}: {e:#}");
             1
         }
     }
@@ -1063,6 +1070,21 @@ mod tests {
         assert!(err.starts_with("zygo auth: OS secret store refused ("), "{err}");
         assert!(err.ends_with(&format!("); stored in file {}\n", file.display())), "{err}");
         assert!(!err.contains(&v));
+    }
+
+    #[test]
+    fn add_on_a_corrupt_file_exits_1_names_the_file_and_leaves_the_os_store_unchanged() {
+        let (_d, ctx) = fixture();
+        let mem = Arc::new(MemStore::new());
+        let secret = format!("c-{}", ulid::Ulid::generate());
+        let file = corrupt_file(&ctx, &secret);
+        let a = Auto::new(Some(Box::new(Os(mem.clone(), false))), FileStore::new(file.clone()));
+        let v = format!("av-{}", ulid::Ulid::generate());
+        let (code, out, err) = go(&["acme", "add"], &a, None, &format!("{v}\n"), &ctx);
+        assert_eq!((code, out.as_str()), (1, ""));
+        assert!(err.starts_with("zygo auth: ") && err.contains(&file.display().to_string()), "{err}");
+        assert!(err.contains("not valid TOML") && !err.contains(&secret) && !err.contains(&v), "{err}");
+        assert!(mem.get("acme").unwrap().is_none());
     }
 
     #[test]

@@ -283,3 +283,39 @@ fn resolve_with_tells_a_store_error_from_absence() {
     let ok = Auto::new(None, FileStore::new(d.0.join("none.toml")));
     assert_eq!(resolve_with(&KeyRef::Keychain("a".into()), &ok, &no_env).unwrap(), None);
 }
+
+#[test]
+fn auto_set_on_a_corrupt_file_errs_with_the_path_and_leaves_the_os_store_unchanged() {
+    let d = Dir::new();
+    let secret = val("leak");
+    std::fs::write(d.file(), format!("a = {}\n", secret.expose())).unwrap();
+    let (os, flags) = fake();
+    let a = Auto::new(Some(os), FileStore::new(d.file()));
+    let v = val("new");
+    let e = format!("{:#}", a.set_reporting("n", &v).unwrap_err());
+    assert!(e.contains("is not valid TOML") && e.contains("keys.toml"), "{e}");
+    assert!(!e.contains(secret.expose()) && !e.contains(v.expose()), "{e}");
+    assert_eq!(flags.mem.get("n").unwrap(), None);
+    assert!(a.set("n", &v).is_err());
+    assert_eq!(flags.mem.get("n").unwrap(), None);
+}
+
+#[test]
+fn auto_set_reports_a_stale_file_entry_whose_delete_fails() {
+    let d = Dir::new();
+    let file = FileStore::new(d.file());
+    file.set("n", &val("old")).unwrap();
+    // A directory in the place of the lock file makes the delete fail after the read passes.
+    std::fs::remove_file(d.0.join("keys.toml.lock")).unwrap();
+    std::fs::create_dir(d.0.join("keys.toml.lock")).unwrap();
+    let (os, flags) = fake();
+    let a = Auto::new(Some(os), file);
+    let v = val("new");
+    let (b, fb) = a.set_reporting("n", &v).unwrap();
+    assert_eq!(b, Backend::OsKeychain);
+    let fb = fb.expect("stale report");
+    assert!(fb.stale);
+    assert_eq!(fb.file, d.file());
+    assert!(!fb.reason.is_empty() && !fb.reason.contains(v.expose()), "{}", fb.reason);
+    assert_eq!(flags.mem.get("n").unwrap(), Some(v));
+}
