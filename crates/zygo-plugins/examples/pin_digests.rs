@@ -12,7 +12,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::{anyhow, bail, Context};
 use zygo_plugins::builtin::{render_approved, write_fixture};
 
 /// The plugin that `fixture <src> <dest>` copies.
