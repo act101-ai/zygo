@@ -22,6 +22,7 @@ use zygo_redact::{compile, compile_with_store, CachePool, Compiled, SessionCache
 use crate::client::SessionStatus;
 use crate::errors::ZygoError;
 use crate::kind;
+use crate::kind::codex::CodexQuota;
 use crate::plugin_stage::SessionStages;
 use crate::provider::{allowed, KeyResolver};
 use crate::resolve;
@@ -263,6 +264,8 @@ struct Live {
     main_loop: Option<MainLoop>,
     requests_in_flight: u64,
     last_request_end: Option<OffsetDateTime>,
+    /// The Codex seven-day window of the last served response that had it (quota HUD design Q§5.3).
+    codex_quota: Option<CodexQuota>,
 }
 
 pub struct SessionState {
@@ -441,7 +444,14 @@ impl SessionState {
             last_request_end: l.last_request_end.map(rfc3339),
             main_provider: None,
             main_provider_kind: None,
+            quota_used_percent: l.codex_quota.map(|q| q.used_percent),
+            quota_resets_at: l.codex_quota.and_then(|q| q.resets_at),
         }
+    }
+
+    /// Replaces the stored Codex seven-day window (the proxy calls it for a served `codex` response that has one).
+    pub(crate) fn set_codex_quota(&self, q: CodexQuota) {
+        lock(&self.live).codex_quota = Some(q);
     }
 
     /// Sets or clears the compaction override (§10.2.4); returns the new value.
@@ -633,6 +643,7 @@ impl Sessions {
                 main_loop: None,
                 requests_in_flight: 0,
                 last_request_end: None,
+                codex_quota: None,
             }),
             plugins: Mutex::new(Plugins { set_id: req.plugin_set, stages: None }),
         });

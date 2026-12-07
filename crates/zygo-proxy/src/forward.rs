@@ -624,6 +624,13 @@ async fn run(
     let key = c.credential.scrub_key().map(|k| k.expose().trim_ascii());
     let estimate = string_bytes(&ctx.body).div_ceil(BYTES_PER_TOKEN);
     let mut headers = response_headers(resp.headers(), translated, s.team_label.is_some());
+    // The `codex` kind: the seven-day window of the rate-limit headers is kept in the session (quota HUD design Q§5.3,
+    // D16); a response without it leaves the stored value as it is. The headers are only read.
+    if c.provider.kind == ProviderKind::Codex {
+        if let Some(q) = codex::seven_day(resp.headers()) {
+            s.set_codex_quota(q);
+        }
+    }
     if bare_stream {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
     }

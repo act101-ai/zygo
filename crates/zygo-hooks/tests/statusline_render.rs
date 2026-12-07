@@ -1452,7 +1452,8 @@ fn segreg_table_has_one_row_per_declared_segment() {
 #[test] // SL§6.1 rule 2, SL§13 item 3: a pending update is the last segment of line 1 and the first removed for width
 fn segreg_update_is_last_and_first_removed() {
     assert_eq!(LINE_1.last(), Some(&&["update"][..]));
-    assert_eq!(LINE_1_DROPS[0], "update");
+    // Quota HUD D5 (Q§5.6): `quota.reset` is rank 1, before `update`.
+    assert_eq!(LINE_1_DROPS[..2], ["quota.reset", "update"]);
     // The read of `update.json` is covered by the UP-3 data tests (`statusline_data`); D53 (j) as amended.
     let d = updated(op13());
     let line = strip(&render(&d, &text_env()));
@@ -1849,10 +1850,10 @@ fn line2_bytes(name: &str) -> &'static str {
             "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m \x1b[2;37mzʎƃo\x1b[0m \x1b[1;34m◆ phase5\x1b[0m  \x1b[32m▰\x1b[0m\x1b[2m▱▱▱▱\x1b[0m 12/31  \x1b[36m▶ CX-3 CX-4\x1b[0m  \x1b[31m✖ PR-2\x1b[0m  \x1b[2mr2  ▷ HC-1 HC-2 HC-5 +4\x1b[0m  waiting on CI for CX-3 \x1b[2m3m\x1b[0m"
         }
         "compact-plain-color" => {
-            "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m      \x1b[1;34m♦ phase5\x1b[0m  \x1b[32m■\x1b[0m\x1b[2m□□□□\x1b[0m 12/31  \x1b[36m▶ CX-3 CX-4\x1b[0m  \x1b[31m✖ PR-2\x1b[0m  \x1b[2mr2  ▷ HC-1 HC-2 HC-5 +4\x1b[0m  waiting on CI for CX-3 \x1b[2m3m\x1b[0m"
+            "\x1b[31m▌\x1b[33m▌\x1b[36m▌\x1b[0m    \x1b[1;34m♦ phase5\x1b[0m  \x1b[32m■\x1b[0m\x1b[2m□□□□\x1b[0m 12/31  \x1b[36m▶ CX-3 CX-4\x1b[0m  \x1b[31m✖ PR-2\x1b[0m  \x1b[2mr2  ▷ HC-1 HC-2 HC-5 +4\x1b[0m  waiting on CI for CX-3 \x1b[2m3m\x1b[0m"
         }
         "compact-nerd-nocolor" => "zʎƃo ◆ phase5  ▰▱▱▱▱ 12/31  ▶ CX-3 CX-4  ✖ PR-2  r2  ▷ HC-1 HC-2 HC-5 +4  waiting on CI for CX-3 3m",
-        "compact-plain-nocolor" => "     ♦ phase5  ■□□□□ 12/31  ▶ CX-3 CX-4  ✖ PR-2  r2  ▷ HC-1 HC-2 HC-5 +4  waiting on CI for CX-3 3m",
+        "compact-plain-nocolor" => "   ♦ phase5  ■□□□□ 12/31  ▶ CX-3 CX-4  ✖ PR-2  r2  ▷ HC-1 HC-2 HC-5 +4  waiting on CI for CX-3 3m",
         other => panic!("{other}"),
     }
 }
@@ -2249,4 +2250,90 @@ fn provider_segment_login_mode_holds_only_for_mode_login() {
         "passthrough": true}))
     .unwrap();
     assert!(!login_mode(&old));
+}
+
+// ---- hud:line2-align: the graph name of line 2 starts in the column of the branch name of line 1 (SL§6.8, change
+// of 2026-12-04) ----
+
+/// The screen column of the first `needle` in the row `row` of SGR-free text: `cells`, but a private-use (Nerd) glyph
+/// is 1 cell, as Claude Code lays it out (H§12 PH6).
+fn column_of(row: &str, needle: &str) -> usize {
+    let at = row.find(needle).unwrap_or_else(|| panic!("{needle:?} not in {row:?}"));
+    let private = row[..at].chars().filter(|c| matches!(*c as u32, 0xE000..=0xF8FF | 0xF_0000..=0xF_FFFD | 0x10_0000..=0x10_FFFD)).count();
+    cells(&row[..at]) - private
+}
+
+/// The rows of `render(d, env, s)` without escapes: line 1 and line 2.
+fn two_rows(d: &HudData, env: &RenderEnv, s: &Settings) -> (String, String) {
+    let text = strip(&zygo_hooks::statusline::render::render(d, env, s));
+    let (one, two) = text.split_once('\n').unwrap_or_else(|| panic!("no line 2 in {text:?}"));
+    (one.to_string(), two.to_string())
+}
+
+/// `full()` with the segments `phase`, `name` and `mail` before the branch on line 1.
+fn full_with_lead() -> HudData {
+    HudData { phase: Some("building".into()), member_name: Some("lead".into()), unread: Some(3), ..full() }
+}
+
+/// The column of the graph name of line 2 when no branch shows on line 1 (the layout before 2026-12-04): the head
+/// (stripe and space with color, then 4 cells), one space, the graph glyph and one space.
+fn natural_program_column(env: &RenderEnv) -> usize {
+    (if env.color == ColorMode::Off { 0 } else { 4 }) + 4 + 1 + 2
+}
+
+/// The operator (2026-12-04): "the graph name in statusline line2 should align with the branch name in line1". In
+/// both icon sets, with and without color, the first character of `phase5` on line 2 is in the column of the first
+/// character of the branch `main` on line 1; line 1 does not change.
+#[test]
+fn line2_graph_name_starts_in_the_column_of_the_branch_name() {
+    for (name, env) in four_cases() {
+        for (case, d) in [("branch first", full()), ("phase, name and mail first", full_with_lead())] {
+            let (one, two) = two_rows(&d, &env, &Settings::default());
+            let (branch, program) = (column_of(&one, "main"), column_of(&two, "phase5"));
+            assert_eq!(program, branch, "{name}, {case}: branch at {branch}, graph name at {program}\n{one}\n{two}");
+            let alone = render(&HudData { plan: None, report: None, ..d.clone() }, &env);
+            assert_eq!(one, strip(&alone), "{name}, {case}: line 1 changed");
+        }
+    }
+}
+
+/// With no branch on line 1 (another work source, no `work` in the layout, or `work` dropped for width), line 2
+/// keeps the layout before 2026-12-04.
+#[test]
+fn line2_keeps_its_layout_without_the_branch_on_line_1() {
+    let graph = HudData { work: Some("work-graph:P-3".into()), ..full_with_lead() };
+    let no_work = Settings { line1: Some(vec![vec!["phase".into(), "name".into(), "mail".into()], vec!["model".into()]]), ..Settings::default() };
+    for (name, env) in four_cases() {
+        for (case, d, s) in [("graph work", &graph, &Settings::default()), ("no work in layout", &full_with_lead(), &no_work)] {
+            let (_, two) = two_rows(d, &env, s);
+            assert_eq!(column_of(&two, "phase5"), natural_program_column(&env), "{name}, {case}: {two:?}");
+        }
+        // W = 8: line 1 drops `work` (the last drop), so no branch shows.
+        let narrow = RenderEnv { width: 8, ..env };
+        let (one, two) = two_rows(&full_with_lead(), &narrow, &Settings::default());
+        assert!(!one.contains("main"), "{name}: {one:?}");
+        assert_eq!(column_of(&two, "phase5"), natural_program_column(&env), "{name}, narrow: {two:?}");
+    }
+}
+
+/// SL§6.8 "Width" with the padding: from W = 40 line 2 fits W, and the graph name stays under the branch name while
+/// the branch shows. Below that, a row whose padding does not fit has the layout without padding.
+#[test]
+fn line2_aligned_row_fits_the_width() {
+    for icons in [IconSet::Nerd, IconSet::Plain] {
+        for w in 10..=140u16 {
+            let env = renv(icons, ColorMode::Off, w);
+            let (one, two) = two_rows(&full_with_lead(), &env, &Settings::default());
+            assert!(cells(&two) <= usize::from(w) || w < 40, "{icons:?} W = {w}: {two:?}");
+            let (program, natural) = (column_of(&two, "phase5"), natural_program_column(&env));
+            if !one.contains("main") {
+                assert_eq!(program, natural, "{icons:?} W = {w}\n{one}\n{two}");
+                continue;
+            }
+            let branch = column_of(&one, "main");
+            // The padding goes only when the padded row would not fit W.
+            let padded_too_wide = cells(&two) as isize + branch as isize - natural as isize > w as isize;
+            assert!(program == branch || (program == natural && padded_too_wide), "{icons:?} W = {w}\n{one}\n{two}");
+        }
+    }
 }

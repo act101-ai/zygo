@@ -26,6 +26,8 @@ const TABLE: &[Row] = &[
     ("threshold", "zygo-hud", false, &[("threshold", "dim")]),
     ("tokens", "zygo-hud", false, &[("tokens", "dim")]),
     ("spend", "zygo-hud", false, &[("spend", "green"), ("spend.notional", "dim")]),
+    ("quota", "zygo-hud", false, &[("quota.low", "green"), ("quota.mid", "yellow"), ("quota.high", "red")]),
+    ("quota.reset", "zygo-hud", false, &[("quota.reset", "dim")]),
     ("cache", "zygo-hud", false, &[("cache", "dim"), ("cache.low", "red")]),
     ("runtime", "zygo-hud", false, &[("runtime", "dim")]),
     ("stale", "zygo-hud", false, &[("stale", "dim")]),
@@ -114,14 +116,14 @@ fn segreg_each_gate_is_the_gate_of_its_module() {
     }
 }
 
-#[test] // SL§6.3 defaults; SL§6.1 drop ranks 1 to 18
+#[test] // SL§6.3 defaults; SL§6.1 drop ranks 1 to 20
 fn segreg_order_lists_have_the_default_values() {
     let line_1: &[&[&str]] = &[
         &["phase", "name", "mail", "work", "worktree"],
         &["model", "profile"],
         &["ctx", "bar", "threshold"],
         &["tokens"],
-        &["spend"],
+        &["spend", "quota", "quota.reset"],
         &["cache"],
         &["trimmed"],
         &["runtime"],
@@ -130,6 +132,7 @@ fn segreg_order_lists_have_the_default_values() {
     ];
     assert_eq!(LINE_1, line_1);
     let drops: &[&str] = &[
+        "quota.reset",
         "update",
         "mode",
         "trimmed",
@@ -141,6 +144,7 @@ fn segreg_order_lists_have_the_default_values() {
         "percent",
         "threshold",
         "spend",
+        "quota",
         "profile",
         "model",
         "bar",
