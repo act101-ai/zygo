@@ -1452,7 +1452,8 @@ fn segreg_table_has_one_row_per_declared_segment() {
 #[test] // SL§6.1 rule 2, SL§13 item 3: a pending update is the last segment of line 1 and the first removed for width
 fn segreg_update_is_last_and_first_removed() {
     assert_eq!(LINE_1.last(), Some(&&["update"][..]));
-    assert_eq!(LINE_1_DROPS[0], "update");
+    // Quota HUD D5 (Q§5.6): `quota.reset` is rank 1, before `update`.
+    assert_eq!(LINE_1_DROPS[..2], ["quota.reset", "update"]);
     // The read of `update.json` is covered by the UP-3 data tests (`statusline_data`); D53 (j) as amended.
     let d = updated(op13());
     let line = strip(&render(&d, &text_env()));
