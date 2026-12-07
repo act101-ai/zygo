@@ -69,3 +69,4 @@ Quota HUD (prefix QH); spec: `docs/specs/2026-12-03-quota-hud-design.md` (Q§n):
 | 2026-12-06 | QH-3 attempt 1: keep with the shared CARGO_TARGET_DIR; the test read target/plugins of the main checkout (CARGO_MANIFEST_DIR of a reused build), not the node's; retry with ZYGO_PLUGINS_DIR set to the node checkout |
 | 2026-12-06 | QH-3 attempt 2: ZYGO_PLUGINS_DIR did not help; zygo-core segments() came from the shared target's reused build. Acceptance passes with the node's own target dir; keep without CARGO_TARGET_DIR |
 | 2026-12-06 | completion review: 70d65f5f |
+| 2026-12-06 | Gate 2 approved 2026-12-06 "yes"; the 7 low backlog lines stay open; delivery waits for the phase-7 PR |
