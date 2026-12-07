@@ -343,13 +343,8 @@ pub(crate) async fn post(http: &reqwest::Client, url: &Url, body: Vec<u8>) -> Re
     Ok((status, out))
 }
 
-/// The steps of `refresh` after its endpoint check; the token endpoint is reached through `post`.
-pub(crate) fn renew(dir: &Path, endpoint: &Url, now: SystemTime, post: Post, crash: bool) -> Result<Login, RefreshFailed> {
-    renew_waiting(dir, Some(endpoint), now, post, crash, LOCK_WAIT)
-}
-
-/// `renew` with the wait for each lock set to `wait`. With no `endpoint`, a login that is not due is returned and a
-/// due login is refused.
+/// The steps of `refresh` after its endpoint check, with the wait for each lock set to `wait`; the token endpoint is
+/// reached through `post`. With no `endpoint`, a login that is not due is returned and a due login is refused.
 fn renew_waiting(dir: &Path, endpoint: Option<&Url>, now: SystemTime, post: Post, crash: bool, wait: Duration) -> Result<Login, RefreshFailed> {
     let fail = |code: &str, status| RefreshFailed::new(code, status);
     // No login in the account: no lock file is made there.
