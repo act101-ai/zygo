@@ -1902,3 +1902,15 @@ fn default_style_doctor_reasons_of_a_bad_plugin() {
     st_approve(&p, &e);
     assert_eq!(st_lines(&p, "", ST_ACT), [format!("{SD_LABEL}: the style sets force-for-plugin")]);
 }
+
+#[test] // Q§5.7, QH-7: the layout holds `spend` and the sample shows the quota block, so the report lists `spend` as not shown
+fn preview_doctor_lists_spend_as_not_shown_in_the_sample() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let l = preview_report(&p, "", &RICH, false);
+    let last = l.iter().rposition(|x| x.starts_with("preview: ")).unwrap();
+    assert_eq!(l[last + 1], "preview not shown: spend", "{l:?}");
+    // A layout with no `spend` has nothing to list.
+    let l = preview_report(&p, CUSTOM, &RICH, true);
+    assert!(!l.iter().any(|x| x.starts_with("preview not shown")), "{l:?}");
+}

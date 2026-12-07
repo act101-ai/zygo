@@ -394,6 +394,10 @@ fn preview(ctx: &DoctorCtx) -> Vec<String> {
         d.plugins = plugin_segments(&mut session, &StatusPayload::with_icons(&d, r.icons), r.width);
     }
     out.extend(preview::lines_of(&d, &r, &settings).into_iter().filter(|l| !l.is_empty()).map(|l| format!("preview: {l}")));
+    // Q§5.7: the sample shows the quota block, so `spend` is not shown in it (D13).
+    if d.quota.is_some() && settings.layout().iter().any(|g| g.iter().any(|id| id == "spend")) {
+        out.push("preview not shown: spend".to_string());
+    }
     out
 }
 
