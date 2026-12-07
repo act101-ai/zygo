@@ -49,7 +49,7 @@ Quota HUD (prefix QH); spec: `docs/specs/2026-12-03-quota-hud-design.md` (Q§n):
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| QH-1 | Premise PQ1: the Claude Code payload holds `rate_limits.seven_day` through the zygo proxy; the HUD dump records `rate_limits` (3 🥟; a fail reshapes QH-5, or adds a proxy fix node) | — | TODO | judgment | — |
+| QH-1 | Premise PQ1: the Claude Code payload holds `rate_limits.seven_day` through the zygo proxy; the HUD dump records `rate_limits` (3 🥟; a fail reshapes QH-5, or adds a proxy fix node) | — | IN-PROGRESS | judgment | wt .worktrees/quota-hud/QH-1; attempts=0 |
 | QH-2 | Premise PQ2: the facts of the Codex `x-codex-primary-*` and `x-codex-secondary-*` headers: types, ranges, window minutes (3 🥟; a fail reshapes QH-4, or cancels the `codex` source of QH-4, QH-5, QH-6) | QH-1 | TODO | judgment | — |
 | QH-3 | Declarations and order: segments `quota` and `quota.reset` with their slots in `HUD_SEGMENTS` and the `zygo-hud` manifest, the `spend` group of `LINE_1`, the two drop ranks, two `SEGMENTS` rows (2 🥟) | — | TODO | implementation | — |
 | QH-4 | Proxy, `codex` kind: read the rate-limit headers of each served Codex response, keep the 10080-minute window in the session, `SessionStatus.quota_used_percent` and `quota_resets_at` (5 🥟; PQ2 can reshape) | — | TODO | judgment | — |
