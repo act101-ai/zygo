@@ -1,0 +1,23 @@
+{
+  "premise": "MK-P3",
+  "claim": "Claude Code accepts the marketplace manifest name zygo",
+  "result": "accepted",
+  "claude_version": "2.1.337 (Claude Code)",
+  "date": "2026-12-07",
+  "isolation": "HOME and CLAUDE_CONFIG_DIR set to fresh scratch folders; the operator's Claude config was not read or changed",
+  "tree": "output of scripts/build-marketplace.sh (MARKETPLACE_OUT set to a scratch folder), manifest name zygo",
+  "commands": [
+    "claude plugin marketplace add <tree>",
+    "claude plugin marketplace list",
+    "claude plugin marketplace remove zygo",
+    "claude plugin marketplace list"
+  ],
+  "output": [
+    "Adding marketplace…✔ Successfully added marketplace: zygo (declared in user settings)",
+    "exit 0",
+    "Configured marketplaces: anthropic-plugin-directory (Built in), zygo (Folder source)",
+    "✔ Successfully removed marketplace: zygo",
+    "exit 0",
+    "Configured marketplaces: anthropic-plugin-directory (Built in)"
+  ]
+}
