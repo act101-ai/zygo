@@ -97,6 +97,13 @@ pub struct SessionStatus {
     /// still parses.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known_kind")]
     pub main_provider_kind: Option<ProviderKind>,
+    /// The used percent of the Codex seven-day window, from the last served `codex` response that had it (quota HUD
+    /// design Q§5.3, D16); `None` before one, and from a proxy older than the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_used_percent: Option<f64>,
+    /// The reset time (seconds since the epoch) of that window, when the response gave one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_resets_at: Option<u64>,
 }
 
 /// A kind this build knows, else `None`; a value that is not a string is an error, as for the other fields. For
