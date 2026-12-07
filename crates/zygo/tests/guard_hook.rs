@@ -177,9 +177,13 @@ fn real_git() -> PathBuf {
 }
 #[cfg(unix)]
 const ENFORCE: &str = "version = 1\n[guards]\nscope = \"enforce\"\n";
-/// Past both 2 s bounds.
+/// Past the shortened git bound `SHORT_BOUND`.
 #[cfg(unix)]
 const SLEEP: &str = "sleep 3";
+/// `ZYGO_GIT_BOUND_MS` of the probes of a slow git call: the repo lookup of the guard and of the work hook run under
+/// this bound, not the 2 s of production, so a timeout takes 0.4 s, not 2 s. A real `git` call takes milliseconds.
+#[cfg(unix)]
+const SHORT_BOUND: &[(&str, &str)] = &[("ZYGO_GIT_BOUND_MS", "400")];
 
 #[cfg(unix)]
 #[derive(Clone, Copy)]
@@ -310,28 +314,25 @@ fn binary_guard_repo_file_enforce_denies_with_real_git() {
 #[cfg(unix)]
 #[test]
 fn binary_guard_slow_rev_parse_says_unread_once() {
-    assert_lines_once(Probe { stub: Some(("rev-parse", SLEEP)), ..P }, &unread("git rev-parse: timed out"));
+    assert_lines_once(Probe { stub: Some(("rev-parse", SLEEP)), env: SHORT_BOUND, ..P }, &unread("git rev-parse: timed out"));
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "timing: real git inside the 2 s repo lookup bound of the guard/work hook"]
 fn binary_guard_slow_worktree_list_says_unread_once() {
-    assert_lines_once(Probe { stub: Some(("worktree", SLEEP)), ..P }, &unread("git worktree list: timed out"));
+    assert_lines_once(Probe { stub: Some(("worktree", SLEEP)), env: SHORT_BOUND, ..P }, &unread("git worktree list: timed out"));
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "timing: real git inside the 2 s repo lookup bound of the guard/work hook"]
 fn binary_guard_slow_default_branch_says_unread_once() {
-    assert_lines_once(Probe { stub: Some(("refs/remotes/origin/HEAD", SLEEP)), ..P }, &unread("git symbolic-ref: timed out"));
+    assert_lines_once(Probe { stub: Some(("refs/remotes/origin/HEAD", SLEEP)), env: SHORT_BOUND, ..P }, &unread("git symbolic-ref: timed out"));
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "timing: real git inside the 2 s repo lookup bound of the guard/work hook"]
 fn binary_guard_slow_show_says_unread_once() {
-    assert_lines_once(Probe { stub: Some(("show", SLEEP)), ..P }, &unread("git show: timed out"));
+    assert_lines_once(Probe { stub: Some(("show", SLEEP)), env: SHORT_BOUND, ..P }, &unread("git show: timed out"));
 }
 
 #[cfg(unix)]

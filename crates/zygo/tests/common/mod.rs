@@ -75,6 +75,10 @@ pub fn stub_agent_in(dir: &Path) -> Result<PathBuf, String> {
 /// inherited environment, so the build uses the same target dir (`CARGO_TARGET_DIR`, else the workspace `target`).
 /// Panics with the cargo output when the build fails or the file is still missing; it never skips.
 pub fn stub_agent() -> PathBuf {
+    // The tests of `zygo` have the stub as a binary of the package (`zygo-stub-agent`, feature `stub-agent`): no build.
+    if let Some(p) = option_env!("CARGO_BIN_EXE_zygo-stub-agent") {
+        return PathBuf::from(p);
+    }
     static BUILT: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     let built = BUILT.get_or_init(|| {
         let exe = std::env::current_exe().map_err(|e| format!("the path of the test binary: {e}"))?;

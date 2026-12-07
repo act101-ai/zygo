@@ -85,7 +85,7 @@ fn drop_model_warning(warnings: &mut Vec<String>) {
 /// and each `Merged.warnings` entry (an invalid `.zygo.toml`, §13.5) are one `zygo hook: ` stderr line each, written
 /// once per process.
 fn env_config(cwd: &Path) -> Option<Merged> {
-    let (top, mut unread) = match repo::find_checkout(cwd, Instant::now() + repo::BOUND) {
+    let (top, mut unread) = match repo::find_checkout(cwd, Instant::now() + repo::bound()) {
         // git says "not a git repository" although a `.git` entry is there: a broken repository (N53 round 2).
         Ok(None) if git_marker(cwd) => (None, Some("git rev-parse: failed".to_string())),
         Ok(c) => (c.map(|c| c.top), None),

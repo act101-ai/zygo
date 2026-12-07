@@ -232,6 +232,24 @@ fn make_template() -> anyhow::Result<Template> {
     Ok(Template { paths, config })
 }
 
+/// The precompiled files of the default set in the plugin cache folder of `paths`, each one only when it is not there.
+/// A test that opens a plugin session over its own home (`PlanStatus::open`, the plugin tools of `zygo mcp`) with no
+/// call of [`install_default_set`] gives the cache a file; with none, the open compiles each plugin (about 8 s in a
+/// debug build) instead of loading its file.
+pub fn seed_plugin_cache(paths: &Paths) -> anyhow::Result<()> {
+    let from = cache_dir(&template()?.paths);
+    let to = cache_dir(paths);
+    std::fs::create_dir_all(&to)?;
+    for e in std::fs::read_dir(&from)? {
+        let e = e?;
+        let dest = to.join(e.file_name());
+        if e.file_type()?.is_file() && !dest.exists() {
+            std::fs::copy(e.path(), &dest).with_context(|| dest.display().to_string())?;
+        }
+    }
+    Ok(())
+}
+
 /// The default set installed under `paths`, as a sync and an approval leave it: the store copy of each plugin of the
 /// test marketplace, its approval (added to an approvals file that is there) and its precompiled file, and the lines of [`default_set_config`] appended to the
 /// user config file (made when it does not exist; not again when it has them). The marketplace and the template are

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::record::valid_id;
-use crate::repo::{git_run, RunError, BOUND};
+use crate::repo::{bound, git_run, RunError};
 
 /// The newest `limit` commits of `top` with a line `Zygo-Decision: <id>` in the message: `(full id, subject)`, newest
 /// first. `--basic-regexp` and `--encoding=UTF-8` override the user's `grep.patternType` and `i18n.logOutputEncoding`.
@@ -13,7 +13,7 @@ pub fn trailer_commits(top: &Path, id: &str, limit: usize) -> Result<Vec<(String
     if !valid_id(id) {
         return Err("zygo decision: commits left out: bad id".to_string());
     }
-    let deadline = Instant::now() + BOUND;
+    let deadline = Instant::now() + bound();
     let n = limit.to_string();
     let grep = format!("--grep=^Zygo-Decision: {id}$");
     let args = ["log", "-n", &n, "--basic-regexp", "--encoding=UTF-8", &grep, "--format=%H%x09%s", "--"];
