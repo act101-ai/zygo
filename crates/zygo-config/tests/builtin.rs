@@ -88,10 +88,10 @@ fn every_row_has_source_and_date() {
         let f = row.facts.as_ref().unwrap_or_else(|| panic!("{} has no facts", row.id));
         assert!(f.source.as_deref().unwrap().starts_with("https://"), "{}", row.id);
         // The Anthropic rows were checked again when HUD-4 added `cache_write_5m` and `long_context`; the GPT rows of
-        // PA3 were added from their model pages by AP-13.
+        // PA3 were added from their model pages by AP-13. HB-8 checked the seven gpt-6 rows again for the long-prompt tier.
         let verified_on = match i {
             0..4 => "2026-11-21",
-            4 | 5 => "2026-11-18",
+            4..11 => "2026-12-06",
             _ => "2026-12-04",
         };
         assert_eq!(f.verified_on.as_deref(), Some(verified_on), "{}", row.id);
