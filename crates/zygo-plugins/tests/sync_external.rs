@@ -296,8 +296,83 @@ fn external_update_with_no_new_commit_is_current() {
     assert_eq!(ext_entry(&p).unwrap(), before);
 }
 
+// The marketplace `team` again at tag `v1.1.0` with `entries` after the two relative plugins (D9: the entry moved).
+fn republish(m: &Repo, entries: &[String]) {
+    let mut list = vec![
+        r#"{"name":"demo","source":"./plugins/demo","description":"Demo","version":"1.0.0"}"#.to_string(),
+        r#"{"name":"more","source":"./plugins/more","description":"More","version":"1.0.0"}"#.to_string(),
+    ];
+    list.extend(entries.iter().cloned());
+    m.write(MJ, format!(r#"{{"name":"team","owner":{{"name":"Owner"}},"plugins":[{}]}}"#, list.join(",")));
+    m.commit("second");
+    m.tag("v1.1.0");
+}
+
+fn change_of(rep: &UpdateReport) -> &zygo_plugins::marketplace::Change {
+    assert!(rep.failures.is_empty(), "{rep:?}");
+    assert_eq!(rep.changes.len(), 1, "{rep:?}");
+    &rep.changes[0]
+}
+
 #[test]
-fn external_update_leaves_a_sha_entry() {
+fn external_update_repo_move_at_the_same_commit_is_a_change_with_both_sources() {
+    let fx = Fx::new();
+    let src = source_repo(&fx, "ext", "ext", "1.0.0");
+    let head = git(&src.dir, &["rev-parse", "HEAD"]);
+    let copy = fx.path("gh/o/ext2.git");
+    let out = std::process::Command::new("git").arg("clone").arg("-q").arg("--bare").arg(&src.dir).arg(&copy).output().unwrap();
+    assert!(out.status.success());
+    let m = market_with(&fx, &[ext("")]);
+    assert!(sync(&fx, &cfg_on(&fx, &m, &["ext"])).failures.is_empty());
+    let moved = r#"{"name":"ext","source":{"source":"github","repo":"o/ext2"}}"#.to_string();
+    republish(&m, &[moved]);
+    let rep = update(&fx, &gh_opts(&fx));
+    let c = change_of(&rep);
+    assert_eq!(c.id, id("team:ext"));
+    assert_eq!(c.old_source.as_deref(), Some("github:o/ext"));
+    assert_eq!(c.new_source.as_deref(), Some("github:o/ext2"));
+    let o = ext_entry(&paths(&fx)).unwrap().origin.unwrap();
+    assert_eq!((o.repo.as_str(), o.commit.as_str()), ("o/ext2", head.as_str()));
+}
+
+#[test]
+fn external_update_added_sha_is_a_change_and_gets_no_update_pin() {
+    let fx = Fx::new();
+    let src = source_repo(&fx, "ext", "ext", "1.0.0");
+    let first = git(&src.dir, &["rev-parse", "HEAD"]);
+    let m = market_with(&fx, &[ext("")]);
+    assert!(sync(&fx, &cfg_on(&fx, &m, &["ext"])).failures.is_empty());
+    let second = bump(&src, "second");
+    bump(&src, "third");
+    republish(&m, &[ext(&format!(r#","sha":"{second}""#))]);
+    let rep = update(&fx, &gh_opts(&fx));
+    let c = change_of(&rep);
+    assert_eq!(c.old_source.as_deref(), Some("github:o/ext"));
+    let want = format!("github:o/ext#{second}");
+    assert_eq!(c.new_source.as_deref(), Some(want.as_str()));
+    assert_ne!(first, second);
+    // The pin is the sha, not the moved head.
+    assert_eq!(origin_commit(&paths(&fx)), second);
+}
+
+#[test]
+fn external_update_changed_sha_is_a_change() {
+    let fx = Fx::new();
+    let src = source_repo(&fx, "ext", "ext", "1.0.0");
+    let first = git(&src.dir, &["rev-parse", "HEAD"]);
+    let m = market_with(&fx, &[ext(&format!(r#","sha":"{first}""#))]);
+    assert!(sync(&fx, &cfg_on(&fx, &m, &["ext"])).failures.is_empty());
+    let second = bump(&src, "second");
+    republish(&m, &[ext(&format!(r#","sha":"{second}""#))]);
+    let rep = update(&fx, &gh_opts(&fx));
+    let c = change_of(&rep);
+    assert_eq!(c.old_source, Some(format!("github:o/ext#{first}")));
+    assert_eq!(c.new_source, Some(format!("github:o/ext#{second}")));
+    assert_eq!(origin_commit(&paths(&fx)), second);
+}
+
+#[test]
+fn external_update_unmoved_sha_entry_at_the_same_commit_stays_current() {
     let fx = Fx::new();
     let src = source_repo(&fx, "ext", "ext", "1.0.0");
     let first = git(&src.dir, &["rev-parse", "HEAD"]);

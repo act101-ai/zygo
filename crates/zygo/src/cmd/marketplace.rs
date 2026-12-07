@@ -6,7 +6,7 @@ use anyhow::anyhow;
 use zygo_config::display::display_source;
 use zygo_config::{load, load_with_builtin, LoadContext, Merged};
 use zygo_plugins::check::esc;
-use zygo_plugins::marketplace::{add_in, list_in, remove_in, render_plugin, update_in, AddOpts, Enable, Env};
+use zygo_plugins::marketplace::{add_in, list_in, remove_in, render_plugin, update_in, AddOpts, Change, Enable, Env};
 use zygo_plugins::select::PluginId;
 use zygo_plugins::sync::SyncOpts;
 
@@ -231,11 +231,7 @@ pub fn run_io(
             }
             out.extend(r.lines.iter().cloned());
             for c in &r.changes {
-                out.push(format!("plugin {}: {} -> {}", esc(&c.id.to_string()), esc(c.old_version.as_deref().unwrap_or("new")), esc(&c.new_version)));
-                if c.old_digest != c.new_digest {
-                    out.push("  code changed".into());
-                    out.extend(c.block.trim_end().lines().map(str::to_string));
-                }
+                out.extend(change_lines(c));
             }
             if let Some(s) = &r.sync {
                 out.extend(s.failures.iter().map(|(scope, why)| format!("  {}: {}", esc(scope), esc(why))));
@@ -256,6 +252,20 @@ pub fn run_io(
         _ => return Err(usage()),
     }
     Ok(out.join("\n"))
+}
+
+/// The report of one `Change`: the version line, the source line of a moved source (PS§6.8, D9), the code block.
+fn change_lines(c: &Change) -> Vec<String> {
+    let id = esc(&c.id.to_string());
+    let mut out = vec![format!("plugin {id}: {} -> {}", esc(c.old_version.as_deref().unwrap_or("new")), esc(&c.new_version))];
+    if let (Some(old), Some(new)) = (&c.old_source, &c.new_source) {
+        out.push(format!("plugin {id}: source {} -> {}", esc(old), esc(new)));
+    }
+    if c.old_digest != c.new_digest {
+        out.push("  code changed".into());
+        out.extend(c.block.trim_end().lines().map(str::to_string));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -387,6 +397,43 @@ mod tests {
 
     fn sha(dir: &Path) -> String {
         git(dir, &["rev-parse", "v1.0.0^{commit}"])
+    }
+
+    #[test]
+    fn change_lines_name_the_old_and_new_source_of_a_moved_entry() {
+        let mut c = Change {
+            id: "team:ext".parse().unwrap(),
+            old_version: Some("1.0.0".into()),
+            new_version: "1.0.0".into(),
+            old_digest: Some("d".into()),
+            new_digest: Some("d".into()),
+            block: String::new(),
+            old_source: Some("github:o/ext".into()),
+            new_source: Some("github:o/other@v2#".to_string() + &"a".repeat(40)),
+        };
+        let lines = change_lines(&c);
+        assert_eq!(lines[0], "plugin team:ext: 1.0.0 -> 1.0.0");
+        assert_eq!(lines[1], format!("plugin team:ext: source github:o/ext -> github:o/other@v2#{}", "a".repeat(40)));
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        c.old_source = None;
+        c.new_source = None;
+        assert_eq!(change_lines(&c).len(), 1);
+    }
+
+    #[test]
+    fn change_lines_escape_a_source_with_control_characters() {
+        let c = Change {
+            id: "team:ext".parse().unwrap(),
+            old_version: None,
+            new_version: "1".into(),
+            old_digest: None,
+            new_digest: None,
+            block: String::new(),
+            old_source: Some("github:o/a".into()),
+            new_source: Some("github:o/b@x\u{1b}[2K\nplugin team:forged: ok".into()),
+        };
+        let lines = change_lines(&c);
+        assert!(lines.iter().all(|l| !l.contains('\u{1b}')) && lines.len() == 2, "{lines:?}");
     }
 
     #[test]
