@@ -22,10 +22,6 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - AP-17 (AP-14 race): `~/.codex` holds an `auth.lock` file that the Codex program may lock; zygo locks `auth.json.lock`. [phase6:68]
 - Fix pass (H3): no code reads `auth.json.zygo-recovery`; until the operator moves it over `auth.json`, the next refresh uses the spent token and fails, and a later good refresh does not delete a stale recovery file (`crates/zygo-proxy/src/kind/codex.rs`, `RECOVERY_FILE`). [phase6:77]
 
-### plugin-host
-
-- fix pass (high, design, closed by a37a8e58 in fix pass 2): first-party `zygo-workspace` and `zygo-work` keep the whole session folder as a read-write root (R3): they can read `token`, `settings.json` (token header), `url`, `pid` and write `plugins.json`, `view.json`; PH§6.6 says no plugin gets an auth token. [plugin-host:140]
-
 ## Medium
 
 ### phase5
@@ -433,3 +429,4 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - phase6: fixed 4 (13, 35, 61, 66); obsolete 17 (14, 17, 24, 27, 28, 30, 31, 32, 37, 38, 39, 44, 48, 53, 58, 64, 69)
 - plugin-host: fixed 20 (19, 22, 24, 32, 35, 43, 48, 51, 56, 65, 66, 80, 88, 123, 126, 132, 139, 155, 156, 157); obsolete 4 (59, 77, 113, 138)
 - quota-hud: fixed 0 (); obsolete 0 ()
+- plugin-host:140 (high, R3, the session folder as a read-write root of `zygo-workspace` and `zygo-work`): refuted in the phase7 triage of 2026-12-06; fixed by a37a8e58 (plugin-host fix pass 2). No phase7 node (`docs/work/phase7/design.md` §2 item 1).

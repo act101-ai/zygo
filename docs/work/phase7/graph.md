@@ -1,0 +1,57 @@
+# Phase7 Work Graph
+
+<!-- work-graph -->
+
+**Goal:** Fix the 11 open high lines of `docs/work/phase7/backlog.md`, pin the changed `zygo-work` plugin, and prepare the release v0.6.7.
+**Authority:** design.md, with its ledger decisions.md (rows Dn); status line `docs/specs/2026-11-30-status-line-design.md` (SL§n); auth providers `docs/specs/2026-12-03-auth-providers-design.md` (A§n, premises PAn); plugin sources `docs/specs/2026-12-01-plugin-sources-design.md` (PS§n); plugin host `docs/specs/2026-12-03-plugin-host-design.md` (PH§n); host contract `docs/specs/2026-11-30-host-contract-design.md` (HC§n); client model `docs/specs/2026-11-25-client-model-design.md` (K§n)
+**Run:** parallel=3 · worktrees=.worktrees/phase7/ · disk-per-node=—
+
+To continue in any session: "resume the work in `docs/work/phase7/graph.md`".
+
+The 🥟 size of each node is at the end of its Node cell and on the `**Size:**` line of its contract (`docs/sizing.md`). The program is 12 nodes and 20 🥟.
+
+## Global constraints
+
+- Size each work item in 🥟 — `CLAUDE.md` "Work graphs"; `docs/sizing.md`.
+- When the graph is complete, the delivery pull request deletes `graph.md`, `history.md` and `nodes/`; `decisions.md` and `design.md` stay; `backlog.md` stays only with open lines — `CLAUDE.md` "Work graphs".
+- Each Acceptance command is scoped to one crate and one test target or name filter, or is one script of `scripts/accept/`; no workspace-wide run in a node; each test takes at most 10 seconds — operator's standing instructions "Scope tests and CI to blast radius" and "Maximum 10 seconds per test" (2026-12-06).
+- Each node checkout builds with its own target dir: no shared `CARGO_TARGET_DIR`, because cargo reuses a build of another checkout — quota-hud graph Log, "Acceptance passes with the node's own target dir; keep without CARGO_TARGET_DIR" (2026-12-06).
+- A node that needs a built plugin builds it in its own checkout (`sh scripts/build-plugins.sh <name>`) and deletes `plugins/target/` before `keep`; no `.wasm` file is committed — `CLAUDE.md` "Architecture" (`plugins/`); quota-hud graph Log, "keep without CARGO_TARGET_DIR" (2026-12-06).
+- No CI test runs a real `codex` program or reads a real login; the live premise PA7 runs by hand with made-up tokens and a scratch `CODEX_HOME` — `docs/specs/2026-11-25-client-model-design.md` K§4 K-C5; `docs/specs/2026-12-03-auth-providers-design.md` A§7.
+- Each premise run has its record in `fixtures/` and a row in `docs/premises.md`; an outcome that changes the design is a new ledger row before the dependent work goes on — `docs/specs/2026-12-03-auth-providers-design.md` A§7.
+- A spec change is a dated amendment in the spec section that the node names, with the ledger row id — D2, D3, D4, D5, D6, D9.
+- No node makes a tag or a push; the act101 change and tag are an `open` row for the operator (HB-3) — D3, D10.
+- The release version is 0.6.7, an odd patch number for the project's own changes — `CLAUDE.md` "Releases"; D10.
+
+## Verification floor
+
+- Rust tests, each crate that a node changes: `cargo test --locked --no-fail-fast -p <crate>` (CI, one call for each planned crate) — `CLAUDE.md` "Commands"
+- Plugin `zygo-work`: `sh scripts/build-plugins.sh zygo-work && cargo test --manifest-path plugins/Cargo.toml --locked --no-fail-fast -p zygo-work` — `.github/workflows/ci.yml`
+- Format: `cargo fmt --all --check` — `CLAUDE.md` "Commands"
+- Scan of every file: `cargo test -p zygo-scan --test forbidden_content` — `CLAUDE.md` "Architecture"
+- Premises: `sh scripts/check-premises.sh` → exit 0 — `CLAUDE.md` "Commands"
+- Pin: `sh scripts/pin-builtin-marketplace.sh --check` → exit 0 — `scripts/pin-builtin-marketplace.sh`
+- CI scripts: `python3 -m unittest discover -s scripts/ci -p '*_test.py'` — `CLAUDE.md` "Commands"
+
+## Nodes
+
+| ID | Node | Depends | State | Capability | Refs |
+|----|------|---------|-------|------------|------|
+| HB-1 | Item 2 (phase5:99): the `plan_status` secret pass also checks the act-lite store when the session has a repository; a store that cannot be read refuses; SL§6.7 amended (1 🥟) | — | TODO | judgment | — |
+| HB-2 | Item 3 (phase5:100): `plan_status` refuses a `program` that holds a secret, in the plugin `zygo-work` and its mirror in `crates/zygo-work`; SL§6.7 amended (2 🥟) | HB-1 | TODO | judgment | — |
+| HB-3 | The act101 cycle for the changed `zygo-work` plugin: an `open` row for the operator (act101 change and tag), then `scripts/pin-builtin-marketplace.sh <tag>` writes the new digest (1 🥟; waits on the operator) | HB-2 | TODO | judgment | — |
+| HB-4 | Items 5 and 6 (phase6:52, 68, 77): Codex refresh locks `auth.lock` then `auth.json.lock` with a bounded wait, and promotes or removes `auth.json.zygo-recovery` under the lock; premise PA7; A§5.6 amended (5 🥟; PA7 can reshape the lock call) | — | TODO | judgment | — |
+| HB-5 | Item 10 (phase6:19): `Auto::set_reporting` reads the key file before the OS write; `zygo auth <p> add` prints the true message with the file path and exits 1 (1 🥟) | — | TODO | implementation | — |
+| HB-6 | Item 4 (phase6:18): `zygo auth server add\|list\|rm` for `[server] token`; `zygo auth list` shows a `server` line; A§5.7 amended (2 🥟) | HB-4, HB-5 | TODO | implementation | — |
+| HB-7 | Item 11 (phase5:150): `marketplace update` checks `sha` entries too and shows a source move (old and new source) in each `Change`; PS§6.8 amended (3 🥟) | — | TODO | judgment | — |
+| HB-8 | Item 7 (phase6:41): a `long_context` tier on GPT `openai` routes, only where the model's own vendor price page states it (1 🥟; the page check can reduce it to no row) | — | TODO | implementation | — |
+| HB-9 | Item 8 (phase5:187): `TOOL_CALL_STATS_SQL` counts a NULL or non-text `module`/`tool` under the empty name and an all-NULL `ok` group as 0 failed (1 🥟) | — | TODO | implementation | — |
+| HB-10 | Item 9 (phase6:21): the session status of a pinned main role (`m@p`) shows `m` and its window data before the first request (1 🥟) | — | TODO | implementation | — |
+| HB-11 | Item 12 (phase5:180): when the plugin snapshot fails, an explicit style request also gets its not-applied line after `plugins: partial` (1 🥟) | — | TODO | implementation | — |
+| HB-12 | Release preparation v0.6.7: workspace version 0.6.6 to 0.6.7 in `Cargo.toml` and `Cargo.lock`; no tag, no push (1 🥟) | HB-1, HB-2, HB-3, HB-4, HB-5, HB-6, HB-7, HB-8, HB-9, HB-10, HB-11 | TODO | mechanical | — |
+
+## Log
+
+| Date | Event |
+|------|-------|
+| 2026-12-06 | Graph created from design.md (items 2 to 12 of the triage of 2026-12-06; item 1 refuted, no node); 12 nodes, 20 🥟. D2 to D10 approved by the operator; D1 waits for Gate 1. |

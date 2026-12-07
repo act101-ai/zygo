@@ -1,0 +1,11 @@
+# HB-2 — `plan_status` refuses a `program` that holds a secret
+
+**Size:** 2 🥟
+**Capability:** judgment (security: a new secret pass on a stored field; first-party plugin code)
+**Spec:** design.md §2 item 3; D3; SL§6.7 "Secret pass" (`docs/specs/2026-11-30-status-line-design.md:313`)
+**Files:** `plugins/zygo-work/src/plan_report.rs`, `crates/zygo-work/src/plan_report.rs`, `docs/specs/2026-11-30-status-line-design.md`, `scripts/accept/HB-2.sh` (new)
+**Consumes:** `text_secret_loader` (HB-1)
+**Produces:** `store(host: &dyn Host, text: &str, program: Option<&str>, round: Option<i64>, now: u64, secret: &dyn Fn(&str) -> Secret) -> Result<(), String>` (plugin, `plugins/zygo-work/src/plan_report.rs:80`) and `store(dir: &SessionDir, …)` (mirror, `crates/zygo-work/src/plan_report.rs:108`): same signatures; after `secret(text)` is `Clear` and when `program` is `Some(p)`, `secret(p)` runs; `Finding` refuses with a program reason (`plan_status: the program holds a secret; not stored`), `CouldNotRun` refuses with `SECRET_NOT_RUN`; no file is written after a refusal. The order stays text, program, round, then the secret checks; a later check is not called after a refusal.
+**Seams:** `plan_report::store` in both crates, with an injected `secret` closure; the verb path `plugins/zygo-work/src/verb.rs:240` passes `host.text_secret` and needs no change.
+**Acceptance:** `sh scripts/accept/HB-2.sh` → exit 0; the script runs `sh scripts/build-plugins.sh zygo-work`, `cargo test --manifest-path plugins/Cargo.toml --locked -p zygo-work plan_report` and `cargo test --locked -p zygo-work plan_report`, and each call must run 1 test or more; it deletes `plugins/target/` at the end. The tests show: a secret in `program` refuses and writes no file; a clean program is stored; `CouldNotRun` on the program refuses.
+**Premises:** the plugin digest of `zygo-work` changes; `crates/zygo-plugins/data/act101-approved.toml` is not edited here (HB-3 does it), so `sh scripts/pin-builtin-marketplace.sh --check` still passes: it checks the pinned fixture, not the local build → as written; it fails → the node keeps the pinned data unchanged and records the failure in the Log for HB-3. The SL§6.7 amendment (dated, citing D3) states that the program also goes through the pass.
