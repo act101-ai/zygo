@@ -553,6 +553,12 @@ pub const SEGMENTS: &[SegRow] = &[
     SegRow { name: "threshold", render: |h, _| h.moved("threshold") },
     SegRow { name: "tokens", render: |h, _| h.moved("tokens") },
     SegRow { name: "spend", render: |h, _| h.moved("spend") },
+    SegRow { name: "quota", render: |h, _| h.moved("quota") },
+    // `quota.reset` goes with `quota` (Q§5.1): no reset time while `quota` is dropped or has no content.
+    SegRow {
+        name: "quota.reset",
+        render: |h, drops| if drops.contains(&"quota") || h.moved("quota").is_none() { None } else { h.moved("quota.reset") },
+    },
     SegRow { name: "cache", render: |h, _| h.moved("cache") },
     SegRow { name: "runtime", render: |h, _| h.moved("runtime") },
     // `stale` and `marker` share one marker; at most one of the two has content (SL§6.1 rule 1).

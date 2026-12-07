@@ -90,7 +90,7 @@ pub const LINE_1: &[&[&str]] = &[
     &["model", "profile"],
     &["ctx", "bar", "threshold"],
     &["tokens"],
-    &["spend"],
+    &["spend", "quota", "quota.reset"],
     &["cache"],
     &["trimmed"],
     &["runtime"],
@@ -98,9 +98,10 @@ pub const LINE_1: &[&[&str]] = &[
     &["update"],
 ];
 
-/// The default drop order of status line 1, first removed first: the drop ranks 1 to 18 of SL§6.1. The render uses it
+/// The default drop order of status line 1, first removed first: the drop ranks 1 to 20 of SL§6.1. The render uses it
 /// without the ids that its layout does not hold (SL§6.3).
 pub const LINE_1_DROPS: &[&str] = &[
+    "quota.reset",
     "update",
     "mode",
     "trimmed",
@@ -112,6 +113,7 @@ pub const LINE_1_DROPS: &[&str] = &[
     "percent",
     "threshold",
     "spend",
+    "quota",
     "profile",
     "model",
     "bar",

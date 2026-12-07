@@ -18,6 +18,8 @@ segments = [
     "threshold",
     "tokens",
     "spend",
+    "quota",
+    "quota.reset",
     "cache",
     "runtime",
     "stale",
@@ -62,6 +64,12 @@ slots = { "tokens" = "dim" }
 
 [segment.spend]
 slots = { "spend" = "green", "spend.notional" = "dim" }
+
+[segment.quota]
+slots = { "quota.low" = "green", "quota.mid" = "yellow", "quota.high" = "red" }
+
+[segment."quota.reset"]
+slots = { "quota.reset" = "dim" }
 
 [segment.cache]
 slots = { "cache" = "dim", "cache.low" = "red" }

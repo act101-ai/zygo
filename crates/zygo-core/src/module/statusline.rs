@@ -40,7 +40,7 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
 
 /// The line 1 segments of the plugin [`HUD_PLUGIN`] (D31): the table of SL§6.1 without the segments of `results` and
 /// `mail`, in its order; `git`, `effort`, `mode` and `percent` are not in the default layout.
-pub(super) static HUD_SEGMENTS: [SegDecl; 19] = [
+pub(super) static HUD_SEGMENTS: [SegDecl; 21] = [
     SegDecl {
         pinned: true,
         ..seg(
@@ -57,6 +57,8 @@ pub(super) static HUD_SEGMENTS: [SegDecl; 19] = [
     seg("threshold", &[slot("threshold", "dim")]),
     seg("tokens", &[slot("tokens", "dim")]),
     seg("spend", &[slot("spend", "green"), slot("spend.notional", "dim")]),
+    seg("quota", &[slot("quota.low", "green"), slot("quota.mid", "yellow"), slot("quota.high", "red")]),
+    seg("quota.reset", &[slot("quota.reset", "dim")]),
     seg("cache", &[slot("cache", "dim"), slot("cache.low", "red")]),
     seg("runtime", &[slot("runtime", "dim")]),
     seg("stale", &[slot("stale", "dim")]),
