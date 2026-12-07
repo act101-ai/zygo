@@ -22,6 +22,10 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - AP-17 (AP-14 race): `~/.codex` holds an `auth.lock` file that the Codex program may lock; zygo locks `auth.json.lock`. [phase6:68]
 - Fix pass (H3): no code reads `auth.json.zygo-recovery`; until the operator moves it over `auth.json`, the next refresh uses the spent token and fails, and a later good refresh does not delete a stale recovery file (`crates/zygo-proxy/src/kind/codex.rs`, `RECOVERY_FILE`). [phase6:77]
 
+## Planned
+
+- Subagent background tasks (operator, 2026-12-06, "yes"): a subagent leaves wait loops running after it finishes (for example `while pgrep -f "<text>"; do sleep 5; done`, where `pgrep -f` matches the loop's own shell, or `until grep -q … <task output>` on a task that was stopped), and the loops keep the subagent from finishing. Plan: a live premise first — the `SubagentStop` payload's `background_tasks` with a running task, and whether a block makes the subagent stop its tasks — then zygo's `SubagentStop` hook blocks once when `background_tasks` is not empty and lists the tasks to stop (`crates/zygo-launch/src/client/claude_code/mod.rs` `SubagentStop` rows). [phase7]
+
 ## Medium
 
 ### phase5
