@@ -260,16 +260,32 @@ fn mk_upgrade_7_a_user_entry_with_a_ref_and_no_source_gets_the_source() {
     let r = migrate::run(&p).unwrap();
     assert!(r.source_added && !r.entry_added, "{r:?}");
     let t = text(&p.config_file);
+    // The old ref v2.9.9 is below the 0.6.6 built-in pin, which applied to this entry: the pin is written, ref and commit.
     assert!(
         t.contains(
-            "name = \"act101\"\nref = \"v2.9.9\"\ncommit = \"53b7afb324c9d7bc0bc41f90cc27ffa9cf5c8ace\"\nsource = \"github:act101-ai/act101\"\n"
+            "name = \"act101\"\nref = \"v2.9.13\"\ncommit = \"dc754c2dcdddf73c11dde5999c5231aff55d32d5\"\nsource = \"github:act101-ai/act101\"\n"
         ),
         "{t}"
     );
     assert_eq!(t.matches("[[marketplace]]").count(), 1);
     let cfg = load(&p, None, ZYGO_MK);
     let m = cfg.config.marketplaces.iter().find(|m| m.name == "act101").unwrap();
-    assert_eq!((m.source.as_str(), m.git_ref.as_str()), ("github:act101-ai/act101", "v2.9.9"));
+    assert_eq!((m.source.as_str(), m.git_ref.as_str()), ("github:act101-ai/act101", "v2.9.13"));
+}
+
+#[test]
+fn mk_upgrade_7_a_user_entry_without_source_at_or_above_the_pin_keeps_its_ref() {
+    for r in ["v2.9.13", "v2.9.14"] {
+        let fx = Fx::new();
+        let p = paths(&fx);
+        std::fs::create_dir_all(p.config_file.parent().unwrap()).unwrap();
+        let cfg = format!("[[marketplace]]\nname = \"act101\"\nref = \"{r}\"\ncommit = \"abc\"\n");
+        std::fs::write(&p.config_file, &cfg).unwrap();
+        migrate::run(&p).unwrap();
+        let t = text(&p.config_file);
+        assert!(t.contains(&format!("ref = \"{r}\"\ncommit = \"abc\"\n")), "{t}");
+        assert!(t.contains("source = \"github:act101-ai/act101\""), "{t}");
+    }
 }
 
 #[test]

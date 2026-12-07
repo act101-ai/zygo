@@ -249,7 +249,8 @@ fn levels(ctx: &HookCtx, m: &Merged, cwd: &Path) -> BTreeMap<String, String> {
     Guard::CONFIGURED.iter().map(|g| (g.name().to_string(), p.level(*g).to_string())).collect()
 }
 
-/// The MCP server names of the two navigation plugins (NP§6.3), the plugins of `zygo_plugins::select::NAV_PLUGINS`,
+/// The MCP server names of the two navigation plugins (NP§6.3): `act101` and `act-lite`, the plugins of
+/// `zygo_plugins::select::NAV_PLUGINS` (`(("zygo", "act-lite"), "act101")`: `act-lite` of the marketplace `zygo`),
 /// which this crate does not depend on. The session text names only these plugins (zygo-hooks).
 pub const NAV_SERVERS: [&str; 2] = ["act101", "act-lite"];
 

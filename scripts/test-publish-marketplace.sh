@@ -8,7 +8,11 @@
 #   4. An unchanged tree: no new commit when the head holds this trailer (main pushed, tag lost); an empty commit
 #      with the trailer when the head holds another one; a second run after each gives the same pin.
 #   5. A changed tree under a new tag: one new commit on top, no force.
-#   6. A bad tag and a missing tree are refused.
+#   6. Two runs of one commit at the same moment: the push of `main` is refused because the other run pushed first
+#      (a hook of the remote refuses it and puts the other run's tag there): the run reads that tag, with the same
+#      trailer it exits 0 with the pin, with another trailer it exits 1; the same when only the push of the tag is
+#      refused (the existing tag fallback).
+#   7. A bad tag and a missing tree are refused.
 set -eu
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -139,7 +143,53 @@ check "changed tree: a file removed from the tree is removed from the clone" sh 
 		sh scripts/publish-marketplace.sh v1.2.0 2>/dev/null &&
 	[ -z "$(git -C "$2" ls-tree -r --name-only v1.2.0 | grep "plugins/x")" ]' _ "$T/tree2" "$R" "$A" "$T/pin5c.toml" "$T/pin-stub"
 
-# 6. bad input
+# 6. the other run was first
+#    The hook of the remote refuses the push of the ref $2 and, as the other run, puts the tag v7.0.0 of the remote $3 there.
+mkhook() { # mkhook <remote> <ref> <other remote>
+	cat >"$1/hooks/pre-receive" <<HOOK
+#!/bin/sh
+while read old new ref; do
+	if [ "\$ref" = "$2" ]; then
+		unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+		git fetch -q "$3" refs/tags/v7.0.0:refs/tags/v7.0.0
+		exit 1
+	fi
+done
+exit 0
+HOOK
+	chmod +x "$1/hooks/pre-receive"
+}
+RX=$(newremote rx)
+run "$RX" v7.0.0 "$A" "$T/tree1" "$T/pin6x.toml"
+RY=$(newremote ry)
+run "$RY" v7.0.0 "$B" "$T/tree1" "$T/pin6y.toml"
+for what in main tag; do
+	if [ "$what" = main ]; then ref=refs/heads/main; else ref=refs/tags/v7.0.0; fi
+	R7=$(newremote "r7$what")
+	mkhook "$R7" "$ref" "$RX"
+	if run "$R7" v7.0.0 "$A" "$T/tree1" "$T/pin7$what.toml"; then ok "push of $what refused, same trailer: exit 0"; else
+		cat "$T/err.log"
+		bad "push of $what refused, same trailer: exit 0"
+	fi
+	check "push of $what refused, same trailer: the pin names the tag commit" [ "$(pincommit "$T/pin7$what.toml")" = "$(tagcommit "$R7" v7.0.0)" ]
+	check "push of $what refused, same trailer: the tag is the one of the other run" [ "$(tagcommit "$R7" v7.0.0)" = "$(tagcommit "$RX" v7.0.0)" ]
+	check "push of $what refused, same trailer: the pin names the ref" grep -q '^ref = "v7.0.0"$' "$T/pin7$what.toml"
+	R7=$(newremote "r7b$what")
+	mkhook "$R7" "$ref" "$RY"
+	rm -f "$T/pin7b$what.toml"
+	if run "$R7" v7.0.0 "$A" "$T/tree1" "$T/pin7b$what.toml"; then bad "push of $what refused, other trailer: exit non-zero"; else ok "push of $what refused, other trailer: exit non-zero"; fi
+	check "push of $what refused, other trailer: the line names the tag" grep -q 'v7.0.0' "$T/err.log"
+	check "push of $what refused, other trailer: no pin file" [ ! -e "$T/pin7b$what.toml" ]
+done
+#    A refused push of main with no tag at the remote still fails.
+R7=$(newremote r7n)
+printf '#!/bin/sh\nexit 1\n' >"$R7/hooks/pre-receive"
+chmod +x "$R7/hooks/pre-receive"
+if run "$R7" v7.0.0 "$A" "$T/tree1" "$T/pin7n.toml"; then bad "push of main refused, no tag: exit non-zero"; else ok "push of main refused, no tag: exit non-zero"; fi
+check "push of main refused, no tag: the line says so" grep -q 'cannot push main' "$T/err.log"
+check "push of main refused, no tag: no pin file" [ ! -e "$T/pin7n.toml" ]
+
+# 7. bad input
 if sh scripts/publish-marketplace.sh 'main' 2>/dev/null; then bad "a tag that is not v<digit> is refused"; else ok "a tag that is not v<digit> is refused"; fi
 if sh scripts/publish-marketplace.sh 'v1;rm' 2>/dev/null; then bad "a tag with a bad character is refused"; else ok "a tag with a bad character is refused"; fi
 if sh scripts/publish-marketplace.sh 2>/dev/null; then bad "no tag is refused"; else ok "no tag is refused"; fi
