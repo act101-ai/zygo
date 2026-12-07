@@ -60,3 +60,58 @@ fn plan_status_writes_the_report_and_refuses_a_secret() {
     assert_eq!(call(&h, PLAN_STATUS, "[]"), Err("plan_status: the arguments are not an object".into()));
     assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), r#"{"v":1,"at":1000,"text":"in work","round":3}"#);
 }
+
+/// A check that gives `on_program` for the text `leaky-prog` and `Clear` for any other; it records each call.
+fn program_check(calls: &std::cell::RefCell<Vec<String>>, on_program: Secret) -> impl Fn(&str) -> Secret + '_ {
+    move |t: &str| {
+        calls.borrow_mut().push(t.to_string());
+        if t == "leaky-prog" {
+            on_program
+        } else {
+            Secret::Clear
+        }
+    }
+}
+
+#[test]
+fn plan_report_program_with_a_secret_refuses_and_writes_no_file() {
+    let (t, h) = host();
+    let calls = std::cell::RefCell::new(Vec::new());
+    let r = zygo_work::plan_report::store(&h, "ok", Some("leaky-prog"), Some(2), 1_000, &program_check(&calls, Secret::Finding));
+    assert_eq!(r, Err("plan_status: the program holds a secret; not stored".to_string()));
+    assert_eq!(*calls.borrow(), vec!["ok".to_string(), "leaky-prog".to_string()]);
+    assert!(!t.path().join(FILE).exists());
+}
+
+#[test]
+fn plan_report_clean_program_is_stored() {
+    let (t, h) = host();
+    let calls = std::cell::RefCell::new(Vec::new());
+    zygo_work::plan_report::store(&h, "ok", Some("phase7"), Some(1), 1_000, &program_check(&calls, Secret::Finding)).unwrap();
+    assert_eq!(*calls.borrow(), vec!["ok".to_string(), "phase7".to_string()]);
+    assert_eq!(
+        std::fs::read_to_string(t.path().join(FILE)).unwrap(),
+        r#"{"v":1,"at":1000,"text":"ok","program":"phase7","round":1}"#
+    );
+}
+
+#[test]
+fn plan_report_program_could_not_run_refuses() {
+    let (t, h) = host();
+    let calls = std::cell::RefCell::new(Vec::new());
+    let r = zygo_work::plan_report::store(&h, "ok", Some("leaky-prog"), None, 1_000, &program_check(&calls, Secret::CouldNotRun));
+    assert_eq!(r, Err(zygo_work::plan_report::SECRET_NOT_RUN.to_string()));
+    assert!(!t.path().join(FILE).exists());
+}
+
+#[test]
+fn plan_report_text_refusal_skips_the_program_check() {
+    let (_t, h) = host();
+    let calls = std::cell::RefCell::new(Vec::new());
+    let r = zygo_work::plan_report::store(&h, "ok", Some("leaky-prog"), None, 1_000, &|t: &str| {
+        calls.borrow_mut().push(t.to_string());
+        Secret::Finding
+    });
+    assert_eq!(r, Err(SECRET_FOUND.to_string()));
+    assert_eq!(*calls.borrow(), vec!["ok".to_string()]);
+}

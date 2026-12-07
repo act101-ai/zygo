@@ -46,6 +46,9 @@ pub struct Report {
     pub round: Option<u8>,
 }
 
+/// The refusal line for a program that the secret check finds a secret in (SL§6.7 "Secret pass", D3).
+pub const SECRET_IN_PROGRAM: &str = "plan_status: the program holds a secret; not stored";
+
 /// The result of the secret check on the text (SL§6.7 "Secret pass").
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Secret {
@@ -101,7 +104,7 @@ struct Wire<'a> {
 }
 
 /// Stores a report (SL§6.7). The text is trimmed. Then the rules apply in the order
-/// text, program, round, and last `secret` on the trimmed text; the first refusal is
+/// text, program, round, and last `secret` on the trimmed text, then on the program when there is one (D3); the first refusal is
 /// returned, and a later check is not called. Then one `write_atomic` of the object of
 /// SL-D13. Each `Err` is the whole line `plan_status: <reason>`; after an `Err` no file
 /// is written or changed.
@@ -127,6 +130,13 @@ pub fn store(
         Secret::Clear => {}
         Secret::Finding => return Err(SECRET_FOUND.to_string()),
         Secret::CouldNotRun => return Err(SECRET_NOT_RUN.to_string()),
+    }
+    if let Some(p) = program {
+        match secret(p) {
+            Secret::Clear => {}
+            Secret::Finding => return Err(SECRET_IN_PROGRAM.to_string()),
+            Secret::CouldNotRun => return Err(SECRET_NOT_RUN.to_string()),
+        }
     }
     let wire = Wire { v: 1, at: now, text, program, round };
     let bytes = serde_json::to_vec(&wire).map_err(|e| format!("plan_status: the report was not written: {e}"))?;

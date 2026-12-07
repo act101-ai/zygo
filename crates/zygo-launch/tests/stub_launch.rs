@@ -487,7 +487,7 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
     assert_eq!(s["attribution"], json!({"commit": "", "pr": "", "sessionUrl": false}));
     assert_eq!(s["includeCoAuthoredBy"], false);
     assert_eq!(s["autoMemoryEnabled"], json!(false));
-    assert!(s.get("permissions").is_none());
+    assert_eq!(s["permissions"], json!({"denyInsteadOfPrompting": true})); // --yolo (operator, 2026-12-06)
     assert_eq!(s["apiKeyHelper"], format!("{q} hook token"));
     assert_eq!(s["model"], "lead");
     assert_eq!(s["availableModels"], json!(roles.keys().collect::<Vec<_>>()));
