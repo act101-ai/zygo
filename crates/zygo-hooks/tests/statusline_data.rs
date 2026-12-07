@@ -1839,3 +1839,17 @@ fn quota_mixed_session_the_main_kind_decides() {
     quota_cache(&fx, Some("api-key"), json!({ "quota_used_percent": 90.0, "quota_resets_at": T + 77 }));
     assert_eq!(quota_run(&fx, seven(json!(40), json!(T + 9))).quota, None);
 }
+
+/// Q§5.2, Q-G7: a `line1` that holds `spend` and not `quota` keeps the spend, with a valid quota of kind `claude`;
+/// a `line1` that holds `quota` still clears it.
+#[test]
+fn quota_spend_stays_when_line1_has_no_quota() {
+    let fx = Fx::new();
+    quota_cache(&fx, Some("claude"), json!({}));
+    std::fs::write(fx.dir.join("overrides.json"), json!({ "statusline": { "line1": [["model"], ["spend"]] } }).to_string()).unwrap();
+    let d = quota_run(&fx, seven(json!(40), json!(T + 9)));
+    assert_eq!(spend(&d), Some(3.41));
+    std::fs::write(fx.dir.join("overrides.json"), json!({ "statusline": { "line1": [["spend", "quota"]] } }).to_string()).unwrap();
+    let d = quota_run(&fx, seven(json!(40), json!(T + 9)));
+    assert_eq!(spend(&d), None);
+}
