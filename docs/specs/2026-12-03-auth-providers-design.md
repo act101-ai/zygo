@@ -152,6 +152,17 @@ id = "claude-opus-5-5"
 
 `zygo auth list` (no provider) *(changed 2026-12-05, D69)* prints, for each configured provider in the order of the provider names, the lines of `zygo auth <provider> list`. It exits 0 when every provider printed its lines; a provider that cannot print gives its stderr line, the others still print, and the exit is 1. The one argument `list` was an exit 2 before (no verb), so every form of `zygo auth <provider> <verb>` keeps its meaning; a provider named `list` keeps `zygo auth list <verb>`.
 
+`zygo auth server <verb>` *(changed 2026-12-06, D4 of `docs/work/phase7/decisions.md`)* stores, lists and removes the team server token of `[server] token`, which no command handled after `zygo keys` was removed. It acts as the `api-key` column does, with the label `server` for the provider name:
+
+| Verb | `server` |
+|---|---|
+| `add` | reads the token from stdin into the `keychain:` ref of `[server] token`. An `env:` ref → exit 2 with the variable name; no `[server] token` → exit 2. A plain string is read as a `keychain:` ref by the same parser as provider keys. |
+| `list` | the line `server <ref> set\|missing`, or `server no key` when `[server] token` is not set |
+| `rm` | removes the token |
+| `status` | exit 2 (usage): the token has no live request in v0.6.7 |
+
+`zygo auth list` (no provider) prints the `server` line after the provider lines; a failed read of the token gives the exit 1 as for a provider. A provider named `server` keeps `zygo auth server <verb>`, as a provider named `list` keeps `zygo auth list <verb>`; the `server` line of `zygo auth list` stays. A name after the verb → exit 2.
+
 A missing vendor CLI on `add` → exit 2 with the CLI name. No output holds a secret. `zygo keys` is removed; `zygo doctor` reports the key store backend as today.
 
 ### 5.8 What happens to each passthrough surface (D16)

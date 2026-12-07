@@ -389,7 +389,8 @@ fn auth_list_without_a_provider_lists_every_provider() {
          oai keychain:oai-key missing\n\
          openai env:OPENAI_API_KEY missing\n\
          sub default {} no login\n\
-         viaenv env:{ENV_VAR} set\n",
+         viaenv env:{ENV_VAR} set\n\
+         server no key\n",
         chat.display(),
         home.join(".claude").display(),
         codex.display(),
@@ -410,7 +411,7 @@ fn auth_list_without_a_provider_through_the_binary() {
     let out = String::from_utf8_lossy(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
     let first: Vec<&str> = out.lines().map(|l| l.split(' ').next().unwrap()).collect();
-    assert_eq!(first, ["acme", "anthropic", "chat", "claude", "codex", "list", "local", "oai", "openai", "sub", "viaenv"], "{out}");
+    assert_eq!(first, ["acme", "anthropic", "chat", "claude", "codex", "list", "local", "oai", "openai", "sub", "viaenv", "server"], "{out}");
     assert!(out.lines().any(|l| l == "list keychain:list-key missing"), "{out}");
     let o = zygo_bin(d.path(), &cfg, &["auth", "list", "list"]);
     assert_eq!((o.status.code(), String::from_utf8_lossy(&o.stdout).as_ref()), (Some(0), "list keychain:list-key missing\n"));
@@ -1035,4 +1036,106 @@ fn auth_login_no_output_holds_a_token() {
     assert_eq!(token.requests().len(), 1);
     let refs: Vec<&(i32, String, String)> = runs.iter().collect();
     no_token(&[&at, &rt, &new_at, &cred, "acct-7"], &refs);
+}
+
+// ---- `zygo auth server add|list|rm` (HB-6, D4): the team server token of `[server] token`.
+
+/// A fixture whose config is [`config`] plus `extra`.
+fn fixture_with(extra: &str) -> (tempfile::TempDir, LoadContext) {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("config.toml"), config("https://acme.example.invalid") + extra).unwrap();
+    let ctx = LoadContext { paths: paths(d.path()), repo: None, team: None };
+    (d, ctx)
+}
+
+const SERVER_CFG: &str = "\n[server]\nurl = \"https://team.example.invalid\"\ntoken = \"keychain:team-token\"\n";
+
+#[test] // A§5.7 `server add`: the stdin token goes into the ref of `[server] token`; `list` shows `set`, then `missing` after `rm`
+fn auth_server_add_list_rm_use_the_ref_of_the_server_token() {
+    let (_d, ctx) = fixture_with(SERVER_CFG);
+    let s = MemStore::new();
+    let v = value("srv");
+    let (code, out, err) = go(&["server", "add"], &s, None, &format!("{v}\n"), &ctx);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, format!("server: stored keychain:team-token in {}\n", Backend::OsKeychain).as_str(), ""));
+    assert_eq!(s.get("team-token").unwrap().unwrap().expose(), v);
+    assert!(s.get("server").unwrap().is_none());
+    no_secret(&v, &out, &err);
+    assert_eq!(go(&["server", "list"], &s, None, "", &ctx), (0, "server keychain:team-token set\n".into(), String::new()));
+    assert_eq!(go(&["server", "rm"], &s, None, "", &ctx), (0, "server: removed keychain:team-token\n".into(), String::new()));
+    assert!(s.get("team-token").unwrap().is_none());
+    assert_eq!(go(&["server", "list"], &s, None, "", &ctx), (0, "server keychain:team-token missing\n".into(), String::new()));
+    assert_eq!(go(&["server", "rm"], &s, None, "", &ctx), (0, "server: no key keychain:team-token\n".into(), String::new()));
+}
+
+#[test] // A§5.7 `server list`: no `[server] token` gives `server no key`; `add` and `rm` exit 2
+fn auth_server_without_a_token_ref() {
+    let (_d, ctx) = fixture_with("");
+    let s = MemStore::new();
+    assert_eq!(go(&["server", "list"], &s, None, "", &ctx), (0, "server no key\n".into(), String::new()));
+    for verb in ["add", "rm"] {
+        let (code, out, err) = go(&["server", verb], &s, None, "x\n", &ctx);
+        assert_eq!((code, out.as_str()), (2, ""), "{verb}");
+        assert!(err.starts_with("zygo auth: ") && err.contains("[server] token"), "{err}");
+    }
+}
+
+#[test] // A§5.7 `server add`: an `env:` ref exits 2 with the variable name and stores nothing; `rm` the same
+fn auth_server_env_ref_exits_2_naming_the_variable() {
+    let (_d, ctx) = fixture_with("\n[server]\ntoken = \"env:ZYGO_HB6_TOKEN\"\n");
+    let s = MemStore::new();
+    for verb in ["add", "rm"] {
+        let (code, out, err) = go(&["server", verb], &s, None, "tok\n", &ctx);
+        assert_eq!((code, out.as_str()), (2, ""), "{verb}");
+        assert!(err.contains("ZYGO_HB6_TOKEN") && err.starts_with("zygo auth: "), "{err}");
+        assert_eq!(err.lines().count(), 1, "{err}");
+    }
+    assert!(s.get("ZYGO_HB6_TOKEN").unwrap().is_none() && s.get("server").unwrap().is_none());
+    let (code, out, _) = go(&["server", "list"], &s, None, "", &ctx);
+    assert_eq!((code, out.as_str()), (0, "server env:ZYGO_HB6_TOKEN missing\n"));
+}
+
+#[test] // A§5.7 `server status` and `server add <name>` exit 2 (usage); nothing is stored
+fn auth_server_status_and_a_name_exit_2() {
+    let (_d, ctx) = fixture_with(SERVER_CFG);
+    let s = MemStore::new();
+    let (code, out, err) = go(&["server", "status"], &s, None, "", &ctx);
+    assert_eq!((code, out.as_str()), (2, ""));
+    assert!(err.starts_with("zygo auth: ") && err.contains("status"), "{err}");
+    let (code, out, _) = go(&["server", "add", "x"], &s, None, "tok\n", &ctx);
+    assert_eq!((code, out.as_str()), (2, ""));
+    assert!(s.get("team-token").unwrap().is_none());
+}
+
+#[test] // A§5.7: `zygo auth list` prints the `server` line after the provider lines
+fn auth_list_holds_a_server_line() {
+    let (_d, ctx) = fixture_with(SERVER_CFG);
+    let s = MemStore::new();
+    s.set("team-token", &Secret::new(value("lst"))).unwrap();
+    // `go` has no HOME, so the subscription providers print their own stderr lines and the exit is 1; the `server` line
+    // is not among them.
+    let (_, out, err) = go(&["list"], &s, None, "", &ctx);
+    assert!(!err.contains("server"), "{err}");
+    assert_eq!(out.lines().last(), Some("server keychain:team-token set"), "{out}");
+    assert_eq!(out.lines().filter(|l| l.starts_with("server ")).count(), 1, "{out}");
+    let (_d, ctx) = fixture_with("");
+    let (_, out, _) = go(&["list"], &s, None, "", &ctx);
+    assert_eq!(out.lines().last(), Some("server no key"), "{out}");
+}
+
+#[test] // A§5.7: a provider named `server` keeps the provider verbs, as a provider named `list` does
+fn auth_a_provider_named_server_keeps_the_provider_verbs() {
+    let (_d, ctx) = fixture_with(&format!(
+        "{SERVER_CFG}\n[provider.server]\nbase_url = \"https://srv.example.invalid\"\ndialects = [\"openai\"]\nkey = \"keychain:prov-key\"\n"
+    ));
+    let s = MemStore::new();
+    let v = value("prov");
+    let (code, out, _) = go(&["server", "add"], &s, None, &format!("{v}\n"), &ctx);
+    assert_eq!((code, out.as_str()), (0, format!("server: stored keychain:prov-key in {}\n", Backend::OsKeychain).as_str()));
+    assert!(s.get("prov-key").unwrap().is_some() && s.get("team-token").unwrap().is_none());
+    assert_eq!(go(&["server", "list"], &s, None, "", &ctx), (0, "server keychain:prov-key set\n".into(), String::new()));
+    // `zygo auth list` still ends with the token line, after the provider's own line.
+    let (_, out, _) = go(&["list"], &s, None, "", &ctx);
+    let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("server ")).collect();
+    assert_eq!(lines, ["server keychain:prov-key set", "server keychain:team-token missing"], "{out}");
+    assert_eq!(out.lines().last(), Some("server keychain:team-token missing"), "{out}");
 }

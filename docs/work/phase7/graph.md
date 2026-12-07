@@ -8,7 +8,7 @@
 
 To continue in any session: "resume the work in `docs/work/phase7/graph.md`".
 
-The 🥟 size of each node is at the end of its Node cell and on the `**Size:**` line of its contract (`docs/sizing.md`). The program is 12 nodes and 20 🥟.
+The 🥟 size of each node is at the end of its Node cell and on the `**Size:**` line of its contract (`docs/sizing.md`). The program is 13 nodes and 21 🥟.
 
 ## Global constraints
 
@@ -42,16 +42,18 @@ The 🥟 size of each node is at the end of its Node cell and on the `**Size:**`
 | HB-3 | The act101 cycle for the changed `zygo-work` plugin: an `open` row for the operator (act101 change and tag), then `scripts/pin-builtin-marketplace.sh <tag>` writes the new digest (1 🥟; waits on the operator) | HB-2 | TODO | judgment | — |
 | HB-4 | Items 5 and 6 (phase6:52, 68, 77): Codex refresh locks `auth.lock` then `auth.json.lock` with a bounded wait, and promotes or removes `auth.json.zygo-recovery` under the lock; premise PA7; A§5.6 amended (5 🥟; PA7 can reshape the lock call) | — | DONE | judgment | 8fd8eee9; acceptance pass |
 | HB-5 | Item 10 (phase6:19): `Auto::set_reporting` reads the key file before the OS write; `zygo auth <p> add` prints the true message with the file path and exits 1 (1 🥟) | — | DONE | implementation | ddc531e8; acceptance pass |
-| HB-6 | Item 4 (phase6:18): `zygo auth server add\|list\|rm` for `[server] token`; `zygo auth list` shows a `server` line; A§5.7 amended (2 🥟) | HB-4, HB-5 | IN-PROGRESS | implementation | wt .worktrees/phase7/HB-6; attempts=0 |
+| HB-6 | Item 4 (phase6:18): `zygo auth server add\|list\|rm` for `[server] token`; `zygo auth list` shows a `server` line; A§5.7 amended (2 🥟) | HB-4, HB-5 | DONE | implementation | ba4b49c4; acceptance pass |
 | HB-7 | Item 11 (phase5:150): `marketplace update` checks `sha` entries too and shows a source move (old and new source) in each `Change`; PS§6.8 amended (3 🥟) | — | DONE | judgment | 70c39c91; acceptance pass |
 | HB-8 | Item 7 (phase6:41): a `long_context` tier on GPT `openai` routes, only where the model's own vendor price page states it (1 🥟; the page check can reduce it to no row) | — | DONE | implementation | e1af4480; acceptance pass |
 | HB-9 | Item 8 (phase5:187): `TOOL_CALL_STATS_SQL` counts a NULL or non-text `module`/`tool` under the empty name and an all-NULL `ok` group as 0 failed (1 🥟) | — | DONE | implementation | cd018cfd; acceptance pass |
 | HB-10 | Item 9 (phase6:21): the session status of a pinned main role (`m@p`) shows `m` and its window data before the first request (1 🥟) | — | IN-PROGRESS | implementation | wt .worktrees/phase7/HB-10; attempts=0 |
-| HB-11 | Item 12 (phase5:180): when the plugin snapshot fails, an explicit style request also gets its not-applied line after `plugins: partial` (1 🥟) | — | TODO | implementation | — |
-| HB-12 | Release preparation v0.6.7: workspace version 0.6.6 to 0.6.7 in `Cargo.toml` and `Cargo.lock`; no tag, no push (1 🥟) | HB-1, HB-2, HB-3, HB-4, HB-5, HB-6, HB-7, HB-8, HB-9, HB-10, HB-11 | TODO | mechanical | — |
+| HB-11 | Item 12 (phase5:180): when the plugin snapshot fails, an explicit style request also gets its not-applied line after `plugins: partial` (1 🥟) | — | IN-PROGRESS | implementation | wt .worktrees/phase7/HB-11; attempts=0 |
+| HB-12 | Release preparation v0.6.7: workspace version 0.6.6 to 0.6.7 in `Cargo.toml` and `Cargo.lock`; no tag, no push (1 🥟) | HB-1, HB-2, HB-3, HB-4, HB-5, HB-6, HB-7, HB-8, HB-9, HB-10, HB-11, HB-13 | TODO | mechanical | — |
+| HB-13 | D13: a deadline miss at a hot point (stage, guard, segment, filter) gives an absent contribution and does not count toward turning the plugin off; a trap or memory fault still counts; PH§6.5 amended (1 🥟) | — | TODO | implementation | — |
 
 ## Log
 
 | Date | Event |
 |------|-------|
 | 2026-12-06 | Graph created from design.md (items 2 to 12 of the triage of 2026-12-06; item 1 refuted, no node); 12 nodes, 20 🥟. D2 to D10 approved by the operator; D1 waits for Gate 1. |
+| 2026-12-06 | HB-13 added (D13): hot-point deadline misses no longer turn a plugin off; HB-12 depends on it; 13 nodes, 21 🥟. |
