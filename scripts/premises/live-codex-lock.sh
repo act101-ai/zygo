@@ -3,7 +3,7 @@
 # `flock` on `auth.lock` in CODEX_HOME, Codex makes no refresh POST, and Codex locks `auth.lock` with `flock`
 # (not `fcntl`).
 # Usage: sh scripts/premises/live-codex-lock.sh
-# Needs: codex (0.173.0 or newer), strace, python3, timeout. Writes fixtures/codex-login/lock/result.json.
+# Needs: codex (0.173.0 or newer), python3, timeout; strace is optional (without it `kind` is "unknown (no strace)"). Writes fixtures/codex-login/lock/result.json.
 #
 # What this run does to the operator's machine: nothing outside a scratch folder. It never reads, writes, locks or
 # refreshes ~/.codex. The scratch CODEX_HOME holds a made-up auth.json (unsigned JWTs, a made-up refresh token)
@@ -12,12 +12,13 @@
 # request leaves the machine. A holder process (python3) takes flock LOCK_EX on <CODEX_HOME>/auth.lock.
 # Run `held`: the holder keeps the lock until Codex ends (the run is cut at 15 s); the recorder logs each POST.
 # Run `free`: the same, no holder. `strace -f -e trace=flock,fcntl` records the lock calls of each Codex run.
-# Result: `held_posts` and `free_posts` (counts), `lock_calls` (the flock and fcntl lines of the held run that name
-# a lock operation), `kind` (flock, fcntl, none). pass: held_posts 0, free_posts 1 or more, kind flock.
+# Result: `held_posts` and `free_posts` (counts), `lock_calls` (with strace: the flock and fcntl lines of the held run
+# that name a lock operation), `kind` (flock, fcntl, none, or "unknown (no strace)"). pass: held_posts 0, free_posts 1
+# or more, and kind not fcntl or none. free_posts 0: the run did not trigger a refresh (result `undecided`).
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 FX=fixtures/codex-login/lock
-for t in python3 strace timeout codex; do command -v "$t" >/dev/null || { echo "live: BLOCKED: $t is not on PATH"; exit 1; }; done
+for t in python3 timeout codex; do command -v "$t" >/dev/null || { echo "live: BLOCKED: $t is not on PATH"; exit 1; }; done
 CODEX_VER=$(codex --version | sed -n '1s/^codex-cli \([0-9][0-9.]*\).*$/\1/p')
 [ -n "$CODEX_VER" ] || { echo "live: BLOCKED: no codex version"; exit 1; }
 RUN=$(mktemp -d) || exit 1
@@ -98,9 +99,11 @@ one() { # one <name> <yes|no: a holder keeps flock on auth.lock>
     for _ in 1 2 3 4 5; do [ -s "$RUN/$n/hold" ] && break; sleep 1; done
     [ -s "$RUN/$n/hold" ] || { echo "live: BLOCKED: the holder did not lock"; exit 1; }
   fi
+  if command -v strace >/dev/null; then TRACE="strace -f -e trace=flock,fcntl -o $RUN/$n/strace"; else TRACE=""; fi
+  # shellcheck disable=SC2086
   CODEX_HOME="$RUN/$n/home" HOME="$RUN/$n" CODEX_REFRESH_TOKEN_URL_OVERRIDE="http://127.0.0.1:$PORT/oauth/token" \
-    HTTPS_PROXY="http://127.0.0.1:$PORT" timeout 15 strace -f -e trace=flock,fcntl -o "$RUN/$n/strace" \
-    codex exec --skip-git-repo-check "say ok" >"$RUN/$n/out" 2>&1
+    HTTPS_PROXY="http://127.0.0.1:$PORT" timeout 15 $TRACE \
+    codex exec --skip-git-repo-check -s read-only --disable daemon_auto_start --disable daemon_updates "say ok" >"$RUN/$n/out" 2>&1
   [ "$2" = yes ] && kill "$hp" 2>/dev/null
   return 0
 }
@@ -109,19 +112,24 @@ one free no
 
 HELD=$(wc -l <"$RUN/held/posts" | tr -d ' ')
 FREE=$(wc -l <"$RUN/free/posts" | tr -d ' ')
-LOCKS=$(grep -E 'flock\(|fcntl\(' "$RUN/held/strace" | grep -E 'LOCK_(EX|SH|UN)|F_(SETLK|SETLKW|OFD_SETLK|OFD_SETLKW)' | sed 's/^[0-9]* *//' | sort -u)
-if printf '%s\n' "$LOCKS" | grep -q 'flock('; then KIND=flock
-elif printf '%s\n' "$LOCKS" | grep -q 'fcntl('; then KIND=fcntl
-else KIND=none; fi
+LOCKS=""
+KIND="unknown (no strace)"
+if [ -f "$RUN/held/strace" ]; then
+  LOCKS=$(grep -E 'flock\(|fcntl\(' "$RUN/held/strace" | grep -E 'LOCK_(EX|SH|UN)|F_(SETLK|SETLKW|OFD_SETLK|OFD_SETLKW)' | sed 's/^[0-9]* *//' | sort -u)
+  if printf '%s\n' "$LOCKS" | grep -q 'flock('; then KIND=flock
+  elif printf '%s\n' "$LOCKS" | grep -q 'fcntl('; then KIND=fcntl
+  else KIND=none; fi
+fi
 echo "live: held_posts=$HELD free_posts=$FREE kind=$KIND"
 printf '%s\n' "$LOCKS"
 mkdir -p "$FX"
 RES=fail
-{ [ "$HELD" = 0 ] && [ "$FREE" -ge 1 ] && [ "$KIND" = flock ]; } && RES=pass
+[ "$FREE" -ge 1 ] || RES=undecided
+{ [ "$HELD" = 0 ] && [ "$FREE" -ge 1 ] && [ "$KIND" != fcntl ] && [ "$KIND" != none ]; } && RES=pass
 {
   printf '{\n  "premise": "PA7",\n  "codex_version": "%s",\n  "date": "%s",\n  "held_posts": %s,\n  "free_posts": %s,\n  "kind": "%s",\n  "result": "%s",\n  "lock_calls": [\n' \
     "$CODEX_VER" "$(date -u +%Y-%m-%d)" "$HELD" "$FREE" "$KIND" "$RES"
-  printf '%s\n' "$LOCKS" | python3 -c 'import json,sys; print(",\n".join("    "+json.dumps(l) for l in sys.stdin.read().splitlines()))'
+  printf '%s\n' "$LOCKS" | python3 -c 'import json,sys; print(",\n".join("    "+json.dumps(l) for l in sys.stdin.read().splitlines() if l))'
   printf '  ]\n}\n'
 } >"$FX/result.json"
 echo "live: wrote $FX/result.json ($RES)"

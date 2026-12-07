@@ -512,6 +512,11 @@ fn hold(path: PathBuf) -> FileLock {
     FileLock::lock(f, Mode::Exclusive).unwrap()
 }
 
+#[test] // D5: LOCK_WAIT is above the refresh POST's worst case (30 s connect + 60 s read) by 10 s
+fn the_lock_wait_is_the_post_timeouts_plus_a_margin() {
+    assert_eq!(codex::LOCK_WAIT, Duration::from_secs(100));
+}
+
 #[test] // D5: auth.lock held by another holder: lock_failed after the bounded wait, no POST
 fn a_held_auth_lock_ends_in_lock_failed_after_the_bounded_wait_and_makes_no_post() {
     assert_eq!(codex::VENDOR_LOCK_FILE, "auth.lock");
@@ -519,12 +524,28 @@ fn a_held_auth_lock_ends_in_lock_failed_after_the_bounded_wait_and_makes_no_post
     let tok = TokenEndpoint::start();
     let (dir, _) = account(d.path(), "acct", 100, &tok);
     let _held = hold(dir.join(codex::VENDOR_LOCK_FILE));
+    let wait = Duration::from_millis(600);
     let start = std::time::Instant::now();
-    let e = codex::refresh(&dir, &Url::parse(&tok.url()).unwrap(), now()).unwrap_err();
+    let e = codex::refresh_with_lock_wait(&dir, &Url::parse(&tok.url()).unwrap(), now(), wait).unwrap_err();
     let waited = start.elapsed();
     assert_eq!((e.code(), e.status()), ("lock_failed", None));
-    assert!(waited >= codex::LOCK_WAIT && waited < codex::LOCK_WAIT + Duration::from_secs(3), "{waited:?}");
+    assert!(waited >= wait && waited < wait + Duration::from_secs(3), "{waited:?}");
     assert!(tok.got().is_empty(), "no POST");
+}
+
+#[test] // D5: a waiter behind a lock released within the bound succeeds
+fn a_waiter_behind_a_lock_released_within_the_bound_succeeds() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 100, &tok);
+    let held = hold(dir.join(codex::VENDOR_LOCK_FILE));
+    let (dir2, url, at) = (dir.clone(), Url::parse(&tok.url()).unwrap(), now());
+    let waiter = std::thread::spawn(move || codex::refresh_with_lock_wait(&dir2, &url, at, Duration::from_secs(5)));
+    std::thread::sleep(Duration::from_millis(300));
+    drop(held);
+    let l = waiter.join().unwrap().unwrap();
+    assert_eq!(l.access_token().expose(), issued_token(&tok, 0));
+    assert_eq!(tok.got().len(), 1);
 }
 
 #[test] // D5: auth.json.lock held by another holder: lock_failed too
@@ -533,7 +554,7 @@ fn a_held_auth_json_lock_ends_in_lock_failed_and_makes_no_post() {
     let tok = TokenEndpoint::start();
     let (dir, _) = account(d.path(), "acct", 100, &tok);
     let _held = hold(dir.join(codex::LOCK_FILE));
-    let e = codex::refresh(&dir, &Url::parse(&tok.url()).unwrap(), now()).unwrap_err();
+    let e = codex::refresh_with_lock_wait(&dir, &Url::parse(&tok.url()).unwrap(), now(), Duration::from_millis(300)).unwrap_err();
     assert_eq!(e.code(), "lock_failed");
     assert!(tok.got().is_empty());
 }
