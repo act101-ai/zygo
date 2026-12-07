@@ -933,3 +933,43 @@ fn a_file_that_a_plugin_makes_is_private_and_its_programs_keep_zygo_s_umask() {
     let shown = tool(&mut set, "alpha", "x-umask", "show-umask").expect("umask");
     assert_eq!(u32::from_str_radix(shown.trim(), 8).unwrap(), own, "the program's umask");
 }
+
+/// MK§6.8: a legacy `act101:<moved plugin>` whose digest is in the table of the last built-in act101 pin (v2.9.13) is
+/// first-party as `zygo:<moved plugin>`: `zygo-work` keeps `work_units` and stays on. An unknown digest is off (D29: unpinned
+/// code has no first-party rights), and a name that did not move gets nothing, whatever its digest.
+#[test]
+fn the_legacy_act101_set_keeps_its_first_party_rights_by_digest() {
+    let known = zygo_plugin_host::first_party::legacy_digest("zygo-work").expect("a legacy digest of zygo-work");
+    let fx = Fixture::new();
+    let mut src = plugin("zygo-work", "work_units = true", &["t"]);
+    src.marketplace = "act101".to_string();
+    src.digest = known.to_string();
+    let set = host(fx.env()).load_set(vec![src], Box::new(Arc::new(MemoryFaults::default())));
+    assert_eq!(set.lines, Vec::<String>::new());
+    assert!(set.is_first_party("zygo-work"));
+
+    let mut src = plugin("zygo-work", "work_units = true", &["t"]);
+    src.marketplace = "act101".to_string();
+    src.digest = "digest-zygo-work".to_string();
+    let set = host(fx.env()).load_set(vec![src], Box::new(Arc::new(MemoryFaults::default())));
+    assert_eq!(set.lines.len(), 1, "{:?}", set.lines);
+    assert!(set.lines[0].starts_with("plugin act101:zygo-work: ") && set.lines[0].ends_with("; plugin off"), "{:?}", set.lines);
+
+    let mut src = plugin("other", "work_units = true", &["t"]);
+    src.marketplace = "act101".to_string();
+    src.digest = known.to_string();
+    let set = host(fx.env()).load_set(vec![src], Box::new(Arc::new(MemoryFaults::default())));
+    assert_eq!(set.lines.len(), 1, "{:?}", set.lines);
+    let mut src = plugin("other", "", &["t"]);
+    src.marketplace = "act101".to_string();
+    src.digest = known.to_string();
+    let set = host(fx.env()).load_set(vec![src], Box::new(Arc::new(MemoryFaults::default())));
+    assert!(!set.is_first_party("other"));
+
+    // The digest of another plugin of the table is not the digest of this one.
+    let mut src = plugin("zygo-work", "work_units = true", &["t"]);
+    src.marketplace = "act101".to_string();
+    src.digest = zygo_plugin_host::first_party::legacy_digest("zygo-hud").expect("zygo-hud").to_string();
+    let set = host(fx.env()).load_set(vec![src], Box::new(Arc::new(MemoryFaults::default())));
+    assert_eq!(set.lines.len(), 1, "{:?}", set.lines);
+}
