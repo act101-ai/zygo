@@ -59,9 +59,9 @@ pub fn session_model(usage_db: &Path, session: &str, role: &str) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-/// `git rev-parse --verify -q HEAD` of `top` under `repo::BOUND`; `Some` only for 40 or 64 lower-case hex.
+/// `git rev-parse --verify -q HEAD` of `top` under `repo::bound()`; `Some` only for 40 or 64 lower-case hex.
 pub fn head(top: &Path) -> Option<String> {
-    let out = repo::git(top, &["rev-parse", "--verify", "-q", "HEAD"], Instant::now() + repo::BOUND)?;
+    let out = repo::git(top, &["rev-parse", "--verify", "-q", "HEAD"], Instant::now() + repo::bound())?;
     Some(out.trim_end().to_string()).filter(|h| valid_hex(h))
 }
 

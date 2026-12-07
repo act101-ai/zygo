@@ -75,6 +75,15 @@ impl Fx {
     }
 }
 
+/// `dest` as the test binary. The binary is hundreds of MB in a debug build: a link takes no time, a copy takes seconds.
+fn link_self(dest: &Path) {
+    let exe = std::env::current_exe().unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&exe, dest).unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(&exe, dest).map(drop).unwrap();
+}
+
 /// The built-in layer without its marketplace (no network).
 fn builtin() -> toml::Table {
     let mut t = toml::Table::try_from(zygo_config::builtin::defaults()).unwrap();
@@ -768,7 +777,8 @@ fn files_under(dir: &Path) -> BTreeMap<String, String> {
     files
 }
 
-/// The files under `root` (not under `skip`, when it is not empty) whose bytes hold `needle`.
+/// The files under `root` (not under `skip`, when it is not empty) whose bytes hold `needle`. A link is not read: the
+/// link of `link_self` leads to the test binary, hundreds of MB that are not a file of the fixture.
 fn files_with(root: &Path, needle: &[u8], skip: &Path) -> Vec<PathBuf> {
     let mut hits = Vec::new();
     let mut todo = vec![root.to_path_buf()];
@@ -777,6 +787,9 @@ fn files_with(root: &Path, needle: &[u8], skip: &Path) -> Vec<PathBuf> {
         for e in entries.flatten() {
             let p = e.path();
             if !skip.as_os_str().is_empty() && p.starts_with(skip) {
+                continue;
+            }
+            if e.file_type().is_ok_and(|t| t.is_symlink()) {
                 continue;
             }
             if p.is_dir() {
@@ -1246,7 +1259,7 @@ fn lost_session_prints_the_relaunch_message_once_and_clears_the_mark() {
 fn team_and_session_tokens_stay_where_the_spec_puts_them() {
     // C3, §8.4
     let fx = fx();
-    std::fs::copy(std::env::current_exe().unwrap(), fx.bin.join(format!("opencode{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    link_self(&fx.bin.join(format!("opencode{}", std::env::consts::EXE_SUFFIX)));
     let s = server("");
     fx.config(&format!("[server]\nurl = \"{}\"\ntoken = \"env:N37_TEAM_SECRET\"\n", s.h.url()));
     let t = s.alice.expose();

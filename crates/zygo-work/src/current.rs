@@ -84,7 +84,7 @@ fn setting(co: &Checkout, notes: &mut Vec<String>) -> Option<(Box<dyn Source>, S
 
 /// Like [`resolve`], plus the notes for the error sink. All child commands share one 2 s budget.
 pub fn resolve_noted(repo: &Path, cfg: &WorkConfig) -> (Option<WorkItem>, Vec<String>) {
-    resolve_noted_with_budget(repo, cfg, repo::BOUND)
+    resolve_noted_with_budget(repo, cfg, repo::bound())
 }
 
 /// [`resolve_noted`] with a different total budget. For tests only.
@@ -97,7 +97,7 @@ pub fn resolve_noted_with_budget(repo: &Path, cfg: &WorkConfig, budget: Duration
 /// sources` order, `branch` last by its place in the list), with no lookup, so no title, URL or status. One 2 s budget
 /// for the git calls. `None` when `repo` is not in a checkout or no source gives an id.
 pub fn resolve_unit(repo: &Path, cfg: &WorkConfig) -> Option<WorkItem> {
-    resolve_with(repo, cfg, repo::BOUND, false).0
+    resolve_with(repo, cfg, repo::bound(), false).0
 }
 
 fn resolve_with(repo: &Path, cfg: &WorkConfig, budget: Duration, lookup: bool) -> (Option<WorkItem>, Vec<String>) {
@@ -148,7 +148,7 @@ fn checkout(repo: &Path, budget: Duration) -> Result<Checkout> {
 }
 
 pub fn set(repo: &Path, cfg: &WorkConfig, arg: &str) -> Result<WorkItem> {
-    set_with_budget(repo, cfg, arg, repo::BOUND)
+    set_with_budget(repo, cfg, arg, repo::bound())
 }
 
 /// [`set`] with a different total budget. For tests only.
@@ -170,7 +170,7 @@ pub fn set_with_budget(repo: &Path, cfg: &WorkConfig, arg: &str, budget: Duratio
 }
 
 pub fn clear(repo: &Path) -> Result<()> {
-    clear_with_budget(repo, repo::BOUND)
+    clear_with_budget(repo, repo::bound())
 }
 
 /// [`clear`] with a different total budget. For tests only.

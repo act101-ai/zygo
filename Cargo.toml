@@ -85,6 +85,13 @@ wit-parser = "0.263.0"
 # Debug builds (cargo build, cargo test) compile these crates with optimization; the release profile does not change.
 # zygo builds its redaction pattern set for each secret check. Without optimization one build takes about 20 ms, and
 # the tests build the set some thousands of times.
+# sha2 hashes the wasm files of each plugin (about 16 MB) at each load of the default set; unoptimized this takes 0.5 s.
+[profile.dev.package."sha2@0.11.1"]
+opt-level = 3
+
+[profile.dev.package."sha2@0.10.9"]
+opt-level = 3
+
 [profile.dev.package.regex-automata]
 opt-level = 3
 

@@ -7,6 +7,11 @@ license.workspace = true
 [features]
 test-hooks = ["zygo-config/test-hooks", "zygo-hooks/test-hooks", "zygo-launch/test-hooks", "zygo-workspace/test-hooks"]
 
+# `stub-agent`: the tests build the stub agent of zygo-launch as a binary of this package, so `cargo test -p zygo` needs no
+# nested `cargo build` (which took over 60 s on a fresh target directory). The dev-dependency on this package turns it
+# on for tests only; a release build has no stub.
+stub-agent = []
+
 [dependencies]
 zygo-core.workspace = true
 zygo-plugin-host.workspace = true
@@ -44,7 +49,14 @@ walkdir.workspace = true
 tempfile.workspace = true
 fs4.workspace = true
 ulid.workspace = true
-zygo = { path = ".", features = ["test-hooks"] }
+zygo = { path = ".", features = ["test-hooks", "stub-agent"] }
 zygo-plugin-host = { workspace = true, features = ["test-support"] }
 # `testing`: the default set built from `plugins/` (PH-16).
 zygo-plugins = { workspace = true, features = ["test-support"] }
+
+[[bin]]
+name = "zygo-stub-agent"
+path = "../zygo-launch/tests/stub_agent/stub.rs"
+required-features = ["stub-agent"]
+test = false
+doc = false

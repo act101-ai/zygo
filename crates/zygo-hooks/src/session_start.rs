@@ -51,7 +51,7 @@ fn lead_edit_at_start(input: &HookInput, dir: &SessionDir, v: &SessionView) {
         return;
     }
     let Some(cwd) = input.raw.get("cwd").and_then(Value::as_str).map(Path::new).filter(|c| c.is_absolute()) else { return };
-    let deadline = std::time::Instant::now() + zygo_work::repo::BOUND;
+    let deadline = std::time::Instant::now() + zygo_work::repo::bound();
     if let Ok(Some((top, base))) = zygo_work::lead_edit::checkout_count(cwd, deadline)
         && std::time::Instant::now() < deadline
     {
@@ -90,7 +90,7 @@ fn cwd_of(input: &HookInput) -> Option<&Path> {
 /// repository, a git error or no live unit: the stored value stays.
 fn with_live_work_item(dir: &SessionDir, v: &mut SessionView, cwd: Option<&Path>) {
     let Some(cwd) = cwd else { return };
-    let Some(co) = zygo_work::repo::checkout(cwd, std::time::Instant::now() + zygo_work::repo::BOUND) else { return };
+    let Some(co) = zygo_work::repo::checkout(cwd, std::time::Instant::now() + zygo_work::repo::bound()) else { return };
     let (m, _) = zygo_work::hooks::session_config(&Paths::from_env(), Some(dir), Some(co.top));
     let Some(m) = m else { return };
     let Some(live) = zygo_work::current::resolve_unit(cwd, &m.config.work) else { return };

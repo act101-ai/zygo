@@ -1353,5 +1353,5 @@ pub fn policy(m: &Merged, sd: &SessionDir, top: &Path) -> Policy {
 
 /// The checkout top for `cwd` (N23 note), else `cwd`.
 pub(crate) fn top(cwd: &Path) -> PathBuf {
-    repo::checkout(cwd, Instant::now() + repo::BOUND).map(|c| c.top).unwrap_or_else(|| cwd.to_path_buf())
+    repo::checkout(cwd, Instant::now() + repo::bound()).map(|c| c.top).unwrap_or_else(|| cwd.to_path_buf())
 }

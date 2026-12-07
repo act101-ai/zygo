@@ -13,6 +13,12 @@ use regex::Regex;
 /// Total budget of one public operation, shared by all its child commands.
 pub const BOUND: Duration = Duration::from_secs(2);
 
+/// [`BOUND`], or the budget that `ZYGO_GIT_BOUND_MS` sets (`zygo_config::repo_file::git_bound`): one bound for the git
+/// calls of the hooks, which a test of a slow call shortens.
+pub fn bound() -> Duration {
+    zygo_config::repo_file::git_bound()
+}
+
 /// A checkout: its top directory, the shared git directory and the main worktree (all canonical),
 /// plus the deadline of the operation that found it.
 pub struct Checkout {
@@ -612,7 +618,7 @@ pub fn normalize_remote(url: &str) -> Option<String> {
 }
 
 pub fn repository_id(cwd: &Path) -> Option<String> {
-    repository_id_with_budget(cwd, BOUND)
+    repository_id_with_budget(cwd, bound())
 }
 
 /// [`repository_id`] with a different total budget. For tests only.

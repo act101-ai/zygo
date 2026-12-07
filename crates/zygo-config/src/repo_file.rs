@@ -47,6 +47,15 @@ pub fn syntax_error(text: &str, message: &str, span: Option<std::ops::Range<usiz
 
 const KEPT: [&str; 5] = ["guards", "navigation", "limits", "work", "plugin"];
 const GIT_BOUND: Duration = Duration::from_secs(2);
+
+/// The environment variable that sets the git budget in milliseconds (`ZYGO_GIT_BOUND_MS`): a test of a git call
+/// that runs past its bound waits for the bound, so it sets a short one. Unset or not a number of 1 or more: 2 s.
+pub const GIT_BOUND_ENV: &str = "ZYGO_GIT_BOUND_MS";
+
+/// The git budget of one read: [`GIT_BOUND`], or the value of [`GIT_BOUND_ENV`].
+pub fn git_bound() -> Duration {
+    std::env::var(GIT_BOUND_ENV).ok().and_then(|v| v.parse::<u64>().ok()).filter(|ms| *ms > 0).map_or(GIT_BOUND, Duration::from_millis)
+}
 /// §13.5: the largest `.zygo.toml` zygo reads (64 KiB, as `.zygo/workspace.toml` in R§6.1 step 4).
 pub const REPO_FILE_MAX: usize = 65536;
 
@@ -274,7 +283,7 @@ fn confirm_absent(run: RunGit, branch: &str, said: &str, deadline: Instant) -> O
 
 /// The `git` calls share one 2 s budget.
 pub fn read_default_branch(repo: &Path) -> RepoFile {
-    read_with(&|args, deadline, cap| run_capped(git_command(), repo, args, deadline, cap), Instant::now() + GIT_BOUND)
+    read_with(&|args, deadline, cap| run_capped(git_command(), repo, args, deadline, cap), Instant::now() + git_bound())
 }
 
 /// [`read_default_branch`] with `run` running each `git` call, every call by the one `deadline`.
