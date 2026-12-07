@@ -19,14 +19,12 @@ jobs:
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: write
-  # Plugin host design PH§6.10 steps 1 and 2 (D8, D23): the release builds the `.wasm` file of each first-party
-  # plugin of plugins/ (scripts/build-plugins.sh), keeps the built folders as the artifact `plugins-wasm`, and opens a
-  # change to the act101 marketplace repository with each plugin folder at ./plugin-<name> and its marketplace entry.
-  # Step 3, the pin (scripts/pin-builtin-marketplace.sh <tag>), follows by hand after the act101 tag exists; step 4 is
-  # the zygo release that ships the pin. A failed publish blocks the pin, not the build (PH§13): the `build` job waits
-  # for this job and runs whatever its result. The secret ACT101_TOKEN may push a branch to act101-ai/act101 and open
-  # a pull request there; this job holds no write token of this repository.
-  plugins:
+  # MK§6.4 (D17): the pin of the binary is a build input of the release, not a committed file. This job builds the
+  # marketplace tree (the `.wasm` file of each first-party plugin of plugins/, the act-lite copy), publishes it to
+  # act101-ai/zygo-marketplace, makes the tag of this version one time, and writes the pin file from a new clone of
+  # that tag. A failed publish stops the release: `build` needs this job with the result `success`. The job holds one
+  # secret, the deploy key of the marketplace repository, and no write token of this repository.
+  marketplace:
     needs: ci
     runs-on: ubuntu-latest
     permissions:
@@ -35,70 +33,37 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Build plugins
+      - name: Tag matches the crate version
         shell: bash
-        run: sh scripts/build-plugins.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: plugins-wasm
-          path: target/plugins
-          if-no-files-found: error
-      - name: Open the act101 change
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.ACT101_TOKEN }}
-          ACT101_REPO: act101-ai/act101
         run: |
-          set -euo pipefail
-          if [ -z "$GH_TOKEN" ]; then
-            echo "ACT101_TOKEN is not set: no act101 change"
+          version=$(awk '/^\[workspace.package\]/{p=1;next} /^\[/{p=0} p && /^version *=/{gsub(/"/,"",$3); print $3; exit}' Cargo.toml)
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
             exit 1
           fi
-          gh auth setup-git
-          git clone --quiet --depth 1 "https://github.com/$ACT101_REPO.git" act101
-          branch="zygo-plugins-$GITHUB_REF_NAME"
-          git -C act101 checkout -q -b "$branch"
-          python3 - target/plugins act101 <<'PY'
-          import json, os, shutil, sys
-          built, repo = sys.argv[1], sys.argv[2]
-          path = os.path.join(repo, ".claude-plugin", "marketplace.json")
-          with open(path, encoding="utf-8") as f:
-              market = json.load(f)
-          for name in sorted(os.listdir(built)):
-              src = os.path.join(built, name)
-              if not os.path.isfile(os.path.join(src, "zygo", "plugin.toml")):
-                  continue
-              dest = os.path.join(repo, "plugin-" + name)
-              shutil.rmtree(dest, ignore_errors=True)
-              shutil.copytree(src, dest)
-              with open(os.path.join(src, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
-                  pj = json.load(f)
-              entry = {"name": name, "source": "./plugin-" + name, "description": pj["description"], "version": pj["version"]}
-              plugins = market.setdefault("plugins", [])
-              at = [i for i, e in enumerate(plugins) if e.get("name") == name]
-              if at:
-                  plugins[at[0]].update(entry)
-              else:
-                  plugins.append(entry)
-          with open(path, "w", encoding="utf-8") as f:
-              json.dump(market, f, indent=2, ensure_ascii=False)
-              f.write("\n")
-          PY
-          git -C act101 add -A
-          if git -C act101 diff --cached --quiet; then
-            echo "act101 holds these plugins already"
-            exit 0
+      - name: Fetch crates
+        shell: bash
+        run: cargo fetch --locked
+      - name: Build the marketplace tree
+        shell: bash
+        run: sh scripts/build-marketplace.sh
+      - name: Publish and tag the marketplace
+        shell: bash
+        env:
+          ZYGO_MARKETPLACE_DEPLOY_KEY: ${{ secrets.ZYGO_MARKETPLACE_DEPLOY_KEY }}
+        run: |
+          if [ -z "$ZYGO_MARKETPLACE_DEPLOY_KEY" ]; then
+            echo "ZYGO_MARKETPLACE_DEPLOY_KEY is not set: no marketplace publish"
+            exit 1
           fi
-          git -C act101 -c user.name=zygo-release -c user.email=zygo-release@users.noreply.github.com \
-            commit -q -m "zygo $GITHUB_REF_NAME: first-party plugins"
-          git -C act101 push --force origin "$branch"
-          if [ -z "$(gh pr list --repo "$ACT101_REPO" --head "$branch" --state open --json number --jq '.[].number')" ]; then
-            gh pr create --repo "$ACT101_REPO" --head "$branch" --title "zygo $GITHUB_REF_NAME: first-party plugins" \
-              --body "The first-party plugins of zygo $GITHUB_REF_NAME, built by its release (plugin host design PH§6.10). After the merge, tag this repository; the zygo pin (scripts/pin-builtin-marketplace.sh) reads that tag."
-          fi
+          sh scripts/publish-marketplace.sh "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: marketplace-pin
+          path: marketplace-pin.toml
+          if-no-files-found: error
   build:
-    needs: [ci, plugins]
-    if: ${{ !cancelled() && needs.ci.result == 'success' }}
+    needs: marketplace
     strategy:
       fail-fast: false
       matrix:
@@ -148,20 +113,19 @@ jobs:
       - name: Add target
         shell: bash
         run: rustup target add ${{ matrix.target }}
-      - name: Tag matches the crate version
-        shell: bash
-        run: |
-          version=$(awk '/^\[workspace.package\]/{p=1;next} /^\[/{p=0} p && /^version *=/{gsub(/"/,"",$3); print $3; exit}' Cargo.toml)
-          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
-            echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
-            exit 1
-          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: marketplace-pin
+          path: marketplace-pin
       - name: Release repository matches the binary
         shell: bash
         run: |
           grep -q "RELEASE_REPO: &str = \"${{ github.repository }}\"" crates/zygo-launch/src/update_check.rs
       - name: Build
         shell: bash
+        env:
+          ZYGO_MARKETPLACE_PIN: ${{ github.workspace }}/marketplace-pin/marketplace-pin.toml
+          ZYGO_REQUIRE_PIN: '1'
         run: cargo build --release --locked -p zygo --target ${{ matrix.target }}
       - name: Static binary check
         if: startsWith(matrix.runner, 'ubuntu')
@@ -185,7 +149,7 @@ jobs:
           if-no-files-found: error
   publish:
     needs: build
-    # A failed `plugins` job does not stop the release (PH§13); the status check would follow it through `build`.
+    # A failed `marketplace` job stops the release (MK§6.4): `build` needs it, and this job needs `build`.
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -195,15 +159,18 @@ jobs:
         with:
           pattern: zygo-*
           merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: marketplace-pin
       - name: Checksums and release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -- zygo-*
+          set -- zygo-* marketplace-pin.toml
           count=$#
-          if [ "$count" -ne 6 ]; then
-            echo "expected 6 assets, found $count"
+          if [ "$count" -ne 7 ] || [ ! -f marketplace-pin.toml ]; then
+            echo "expected 7 assets (six binaries and marketplace-pin.toml), found $count"
             exit 1
           fi
           sha256sum zygo-* > SHA256SUMS
@@ -213,4 +180,4 @@ jobs:
           flags=()
           core=${GITHUB_REF_NAME%%+*}
           if [[ "$core" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" zygo-* SHA256SUMS VERSION --generate-notes "${flags[@]}" --repo "$GITHUB_REPOSITORY"
+          gh release create "$GITHUB_REF_NAME" zygo-* marketplace-pin.toml SHA256SUMS VERSION --generate-notes "${flags[@]}" --repo "$GITHUB_REPOSITORY"
