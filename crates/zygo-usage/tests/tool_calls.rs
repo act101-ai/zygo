@@ -416,6 +416,20 @@ fn tool_calls_latency_is_clamped() {
     );
 } // mutation: no clamp; no CAST
 
+#[test] // HC§6.13 (1): a name that is not valid UTF-8 reads as the empty (foreign) name and does not fail the read
+fn tool_calls_a_non_utf8_name_does_not_fail_the_read() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    s.insert_tool_call(&call("S1", "a", "ok", true, 5, T1)).unwrap();
+    Connection::open(t.db())
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO tool_calls (ts, session, module, tool, ok, latency_ms) VALUES (100, 'S1', CAST(x'ff' AS TEXT), CAST(x'c328' AS TEXT), 1, 9)",
+        )
+        .unwrap();
+    assert_eq!(s.tool_call_stats(&Filter::default()).unwrap(), [stats("a", "ok", 1, 0, 5, 5), stats("", "", 1, 0, 9, 9)]);
+}
+
 #[test] // a NULL `latency_ms` (only in a foreign table shape with no NOT NULL) reads as 0
 fn tool_calls_null_latency_in_a_foreign_table_reads_as_zero() {
     let t = Tmp::new();

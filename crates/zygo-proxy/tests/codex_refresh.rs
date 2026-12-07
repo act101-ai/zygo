@@ -663,3 +663,36 @@ fn a_login_not_due_is_returned_without_an_endpoint_and_only_a_due_login_is_refus
     let (dir2, _) = account(d.path(), "due", 100, &tok);
     assert_eq!(codex::current_without_endpoint(&dir2, now()).unwrap_err().code(), "endpoint_refused");
 }
+
+#[cfg(unix)]
+#[test] // D6 (review HB-1): a recovery file that cannot be read is not removed: it may hold the only valid refresh token
+fn an_unreadable_recovery_file_is_not_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 100, &tok);
+    put_recovery(&dir, &Login::expiring_in(864_000));
+    let rec = dir.join(codex::RECOVERY_FILE);
+    std::fs::set_permissions(&rec, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&rec).is_ok() {
+        return; // root reads any file: the case cannot be made
+    }
+    let r = codex::refresh(&dir, &Url::parse(&tok.url()).unwrap(), now());
+    assert!(rec.exists(), "the recovery file stays");
+    assert!(r.is_err(), "no renewal runs with the spent token");
+    assert!(tok.got().is_empty(), "no POST");
+}
+
+#[test] // D6 (review HB-2): a request with no login in auth.json and a valid recovery file promotes the recovery file
+fn a_request_with_no_login_in_auth_json_promotes_the_recovery_file() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 864_000, &tok);
+    let newer = Login::expiring_in(1_728_000);
+    put_recovery(&dir, &newer);
+    std::fs::write(dir.join("auth.json"), b"not json").unwrap();
+    let l = codex::current_without_endpoint(&dir, now()).unwrap().expect("the recovery login");
+    assert_eq!(l.access_token().expose(), newer.token);
+    assert!(!dir.join(codex::RECOVERY_FILE).exists());
+    assert_eq!(support::auth_json(&dir)["tokens"]["access_token"], newer.token);
+}

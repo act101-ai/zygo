@@ -128,6 +128,14 @@ metrics = ["metric"]
     assert_eq!(log.lines(), Vec::<String>::new());
 }
 
+#[test] // D13: the hot points are the variants ProxyStage, Guard, Segment, Filter, not a deadline value
+fn the_hot_points_are_proxy_stage_guard_segment_and_filter() {
+    for point in Point::ALL {
+        let hot = matches!(point, Point::ProxyStage | Point::Guard | Point::Segment | Point::Filter);
+        assert_eq!(point.is_hot(), hot, "{point:?}");
+    }
+}
+
 #[test]
 fn the_deadline_of_each_point_is_50_ms_or_2_s() {
     use std::time::Duration;

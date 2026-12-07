@@ -365,7 +365,7 @@ impl LoadedSet {
                 p.instance = None;
                 self.log.line(&format!("plugin {label}: {} {}: {}; contribution absent", c.point.as_str(), c.name, kind.as_str()));
                 // D13: a deadline miss at a 50 ms point is load, not a defect of the plugin: it is not counted.
-                if kind == FaultKind::Deadline && c.point.deadline() == Duration::from_millis(50) {
+                if kind == FaultKind::Deadline && c.point.is_hot() {
                     return Outcome::Absent(kind);
                 }
                 if self.faults.record(&p.manifest.name, c.point, kind) >= OFF_AFTER {
