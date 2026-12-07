@@ -72,6 +72,8 @@ pub struct Fallback {
     /// The error kind, for example `PlatformFailure`.
     pub reason: String,
     pub file: PathBuf,
+    /// False: the file took the value. True: the OS store took the value and the stale entry in `file` stays.
+    pub stale: bool,
 }
 
 /// In-memory store; reports `OsKeychain`.
@@ -290,19 +292,22 @@ impl SecretStore for Auto {
     fn set(&self, name: &str, value: &Secret) -> Result<Backend> {
         self.set_reporting(name, value).map(|(b, _)| b)
     }
-    /// OS store taken: a stale file entry is removed. OS store refused: the file takes the value.
+    /// With an OS store the key file is read first: a read error returns `Err` and the OS store is not written.
+    /// OS store taken: a stale file entry is removed; when that delete fails, `Ok` carries a stale report.
+    /// OS store refused: the file takes the value.
     fn set_reporting(&self, name: &str, value: &Secret) -> Result<(Backend, Option<Fallback>)> {
         let Some(o) = &self.os else {
             return Ok((self.file.set(name, value)?, None));
         };
+        self.file.read()?;
         match o.set(name, value) {
-            Ok(b) => {
-                self.file.delete(name)?;
-                Ok((b, None))
-            }
+            Ok(b) => match self.file.delete(name) {
+                Ok(_) => Ok((b, None)),
+                Err(e) => Ok((b, Some(Fallback { reason: error_kind(&e).into(), file: self.file.path.clone(), stale: true }))),
+            },
             Err(e) => {
                 let b = self.file.set(name, value)?;
-                Ok((b, Some(Fallback { reason: error_kind(&e).into(), file: self.file.path.clone() })))
+                Ok((b, Some(Fallback { reason: error_kind(&e).into(), file: self.file.path.clone(), stale: false })))
             }
         }
     }
