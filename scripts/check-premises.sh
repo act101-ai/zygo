@@ -23,6 +23,9 @@ SSPEC=docs/specs/2026-11-24-session-text-design.md
 SIDS="ST1 ST2 ST3 ST4"
 # Plugin sources design PS§11 (node PS-3, plan R2): PP rows; no spec-note rule.
 PIDS="PP1"
+# Quota HUD design Q§7 (node QH-1): PQ rows; no spec-note rule. The evidence names fixtures/claude-code/hud/pq1-rate-limits.json
+# (for PQ1), whose top-level "result" agrees with the row: verified gives pass, failed gives fail.
+QIDS="PQ1"
 # Auth providers design A§7 (nodes AP-1, AP-2, D4): PA rows; no spec-note rule. A PA row may also have the
 # result "facts recorded" (node AP-2: PA1 and PA2 record facts; their pass runs in node AP-17).
 AIDS="PA5 PA1 PA2 PA3"
@@ -307,9 +310,9 @@ sp_answered() {
   return 1
 }
 
-# Each id of IDS, WIDS, MIDS, SIDS, PIDS, AIDS and HIDS has exactly one row. bad: the first id that does not, a blank
+# Each id of IDS, WIDS, MIDS, SIDS, PIDS, QIDS, AIDS and HIDS has exactly one row. bad: the first id that does not, a blank
 # and its number of rows.
-bad=$(awk -v req="$IDS $WIDS $MIDS $SIDS $PIDS $AIDS $HIDS" '{ c[$0]++ }
+bad=$(awk -v req="$IDS $WIDS $MIDS $SIDS $PIDS $QIDS $AIDS $HIDS" '{ c[$0]++ }
   END { n = split(req, r, " "); for (i = 1; i <= n; i++) if (c[r[i]] != 1) { print r[i] " " (c[r[i]] + 0); exit } }' "$W/ids")
 [ -z "$bad" ] || fail "${bad%% *}: expected exactly one row, found ${bad#* }"
 
@@ -389,6 +392,15 @@ while IFS= read -r ln <&3; do
     rec=fixtures/plugin-host/$(printf '%s' "$id" | tr 'A-Z' 'a-z')/result.json
     case " $allpaths " in *" $rec "*) ;; *) fail "$id: the evidence does not name $rec" ;; esac
     case $result in verified | open) want=pass ;; failed) want=fail ;; *) want=recorded ;; esac
+    got=$(sed -n 's/^  "result": *"\([^"]*\)".*$/\1/p' "$rec" | sed -n 1p)
+    [ "$got" = "$want" ] || fail "$id: $rec gives result '$got', not '$want' (the row says $result)" ;;
+  esac
+
+  # Node QH-1 (quota HUD design Q§7): a PQ row names its record, and the record's result agrees with the row.
+  case " $QIDS " in *" $id "*)
+    rec=fixtures/claude-code/hud/pq1-rate-limits.json
+    case " $allpaths " in *" $rec "*) ;; *) fail "$id: the evidence does not name $rec" ;; esac
+    case $result in verified) want=pass ;; *) want=fail ;; esac
     got=$(sed -n 's/^  "result": *"\([^"]*\)".*$/\1/p' "$rec" | sed -n 1p)
     [ "$got" = "$want" ] || fail "$id: $rec gives result '$got', not '$want' (the row says $result)" ;;
   esac

@@ -691,15 +691,19 @@ const HUD_ENV: &[&str] =
     &["ZYGO_SESSION_DIR", "ZYGO_WORK", "ZYGO_URL", "NO_COLOR", "ZYGO_NERD_FONT", "TERM", "COLORTERM", "WT_SESSION", "TERM_PROGRAM", "COLUMNS"];
 
 /// `{"stdin_keys": [...], "effort": <the stdin value>, "env": {<name>: <value or null>}}` to `path` (P-HUD-1: PH4,
-/// PH5).
+/// PH5). The key `rate_limits` holds the stdin value of that key as the payload has it, and is absent when the
+/// payload has none (premise PQ1).
 fn dump(path: &Path, stdin: &Map<String, Value>, env: &dyn Fn(&str) -> Option<OsString>) {
     let vars: Map<String, Value> =
         HUD_ENV.iter().map(|k| (k.to_string(), env(k).map_or(Value::Null, |v| Value::String(v.to_string_lossy().into_owned())))).collect();
-    let out = serde_json::json!({
+    let mut out = serde_json::json!({
         "stdin_keys": stdin.keys().collect::<Vec<_>>(),
         "effort": stdin.get("effort").cloned().unwrap_or(Value::Null),
         "env": vars,
     });
+    if let (Some(rate_limits), Some(map)) = (stdin.get("rate_limits"), out.as_object_mut()) {
+        map.insert("rate_limits".into(), rate_limits.clone());
+    }
     write_atomic(path, out.to_string().as_bytes());
 }
 

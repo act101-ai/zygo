@@ -1,0 +1,20 @@
+{
+  "claude_code_version": "2.1.337",
+  "date": "2026-12-06",
+  "through_proxy": true,
+  "seven_day": {
+    "used_percentage": {
+      "type": "number",
+      "min": 0,
+      "max": 100
+    },
+    "resets_at": {
+      "type": "integer",
+      "min": 1796617152,
+      "max": 1797225552
+    }
+  },
+  "rate_limit_header_names": [],
+  "result": "pass",
+  "note": "no rate-limit header name in the debug file of one served response"
+}
