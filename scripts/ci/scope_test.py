@@ -1149,7 +1149,7 @@ class OutsideReads(unittest.TestCase):
         # judged literal.
         bare = literal_faults(texts, self.members, self.tracked, (), ())
         for start in ("crates/zygo-launch/Cargo.toml:45:", "crates/zygo-launch/Cargo.toml:52:",
-                      "crates/zygo/src/cmd/compact.rs:125:", "crates/zygo/src/cmd/up.rs:139:",
+                      "crates/zygo/src/cmd/compact.rs:115:", "crates/zygo/src/cmd/up.rs:139:",
                       "crates/zygo-launch/tests/stub_member.rs:2:", "crates/zygo-launch/tests/serve_client.rs:32:"):
             self.assertTrue(any(m.startswith(start) for m in bare), start)
         open_list = literal_faults(texts, self.members, self.tracked, scope.OUTSIDE_READS, scope.ALONE_READS, judged={})
