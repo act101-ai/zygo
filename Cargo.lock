@@ -4322,7 +4322,7 @@ dependencies = [
 
 [[package]]
 name = "zygo"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -4363,7 +4363,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-config"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "fs4",
@@ -4386,7 +4386,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-core"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "fs4",
@@ -4402,7 +4402,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-hooks"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -4426,7 +4426,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-launch"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -4458,7 +4458,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-mcp"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -4480,7 +4480,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-plugin-host"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -4504,7 +4504,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-plugins"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "fs4",
@@ -4527,7 +4527,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-proxy"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -4563,7 +4563,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-redact"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -4583,7 +4583,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-results"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "fs4",
@@ -4603,7 +4603,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-scan"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "hex",
  "regex",
@@ -4615,7 +4615,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-test-edits"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "proc-macro2",
  "syn 3.0.10",
@@ -4624,7 +4624,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-usage"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "rusqlite",
@@ -4636,7 +4636,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-work"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "fs4",
@@ -4661,7 +4661,7 @@ dependencies = [
 
 [[package]]
 name = "zygo-workspace"
-version = "0.6.6"
+version = "0.6.7-rc.2"
 dependencies = [
  "anyhow",
  "fs4",
