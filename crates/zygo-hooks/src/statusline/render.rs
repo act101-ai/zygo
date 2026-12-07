@@ -453,14 +453,37 @@ struct Run {
     sgr: Sgr,
     text: String,
     gap: bool,
+    /// The run shows the branch name of line 1: the screen cells (`screen_cells`) in the run before the name. Line 2
+    /// starts its graph name in that column (SL§6.8, change of 2026-12-04).
+    branch: Option<usize>,
 }
 
 fn run(sgr: Sgr, text: impl Into<String>) -> Run {
-    Run { sgr, text: text.into(), gap: false }
+    Run { sgr, text: text.into(), gap: false, branch: None }
 }
 
 fn gap(n: usize) -> Run {
-    Run { sgr: EMPTY, text: " ".repeat(n), gap: true }
+    Run { sgr: EMPTY, text: " ".repeat(n), gap: true, branch: None }
+}
+
+/// The cells that a row takes on the screen, for the column of a run: as `cells`, but a private-use (Nerd) glyph is
+/// 1 cell, as Claude Code lays it out (H§12 PH6, verified 2026-11-22). `cells` counts it as 2 so that a fitted row is
+/// never wider than computed (H§6.7); a column computed with it would be one cell to the right for each glyph.
+fn screen_cells(s: &str) -> usize {
+    let private = |c: &char| matches!(*c as u32, 0xE000..=0xF8FF | 0xF_0000..=0xF_FFFD | 0x10_0000..=0x10_FFFD);
+    cells(s) - s.chars().filter(private).count()
+}
+
+/// The screen column of the branch name in `runs`, when a run shows it.
+fn branch_column(runs: &[Run]) -> Option<usize> {
+    let mut column = 0;
+    for r in runs {
+        if let Some(offset) = r.branch {
+            return Some(column + offset);
+        }
+        column += screen_cells(&r.text);
+    }
+    None
 }
 
 /// H§6.4 step 6: the escapes from the current style `c` to the next style `n`.
@@ -639,6 +662,9 @@ struct Hud<'a> {
     settings: &'a Settings,
     /// The cells of the line 2 sentence, set by the line 2 fitter (SL§6.8); `None`: no cut.
     cut: Cell<Option<usize>>,
+    /// The screen column of the branch name on the fitted line 1; `None` when line 1 shows no branch. Line 2 starts
+    /// its graph name there (SL§6.8, change of 2026-12-04).
+    align: Cell<Option<usize>>,
     /// Test seam: the runs of each plugin segment of this render that the default set built from `plugins/` gave
     /// (`plugins::test_default_set`), each called once.
     #[cfg(feature = "test-hooks")]
@@ -658,6 +684,7 @@ impl<'a> Hud<'a> {
             layout,
             settings,
             cut: Cell::new(None),
+            align: Cell::new(None),
             #[cfg(feature = "test-hooks")]
             built: Default::default(),
         }
@@ -681,14 +708,32 @@ impl<'a> Hud<'a> {
             Some(p) => p.runs.clone(),
             None => self.built(id)?,
         };
-        Some(
-            runs.into_iter()
-                .map(|(style, text)| match style.strip_prefix('=') {
-                    Some(fixed) => run(sgr_of(Color::parse(fixed).unwrap_or(PLAIN_COLOR), self.env.color), text),
-                    None => run(self.slot(&style), text),
-                })
-                .collect(),
-        )
+        let mut runs: Vec<Run> = runs
+            .into_iter()
+            .map(|(style, text)| match style.strip_prefix('=') {
+                Some(fixed) => run(sgr_of(Color::parse(fixed).unwrap_or(PLAIN_COLOR), self.env.color), text),
+                None => run(self.slot(&style), text),
+            })
+            .collect();
+        if id == "work" && self.work_is_branch() {
+            // The plugin text is the branch icon and one space, then the name; a set with no icon has the name alone.
+            if let Some(first) = runs.first_mut() {
+                let icon = self.g.branch;
+                first.branch = Some(if !icon.is_empty() && first.text.starts_with(icon) { screen_cells(icon) + 1 } else { 0 });
+            }
+        }
+        Some(runs)
+    }
+
+    /// True when the segment `work` shows the branch name: no work value and a live branch, or a `branch:` value (the
+    /// rule of the plugin `zygo-hud`; the status `work` is the fallback and `ended` has no status, AU11, AU20).
+    fn work_is_branch(&self) -> bool {
+        let live = present(&self.d.branch);
+        let fallback = self.d.status.as_ref().filter(|_| self.d.outcome != Outcome::Ended).and_then(|s| present(&s.work));
+        match present(&self.d.work).or(fallback) {
+            None => live.is_some(),
+            Some(v) => v.strip_prefix("branch:").is_some_and(|id| live.is_some() || !id.is_empty()),
+        }
     }
 
     /// Test seam (`test-hooks`): when the session's plugins gave no segment `id`, the runs of the default set built
@@ -788,12 +833,22 @@ impl<'a> Hud<'a> {
     /// to max(left, min(20, its cells)), and the first row that fits is printed. Then, below 8 cells left, `plan.report`
     /// and `plan.age` go; else the sentence is cut to what is left. A row that still does not fit is printed as it is.
     fn line_2_plan(&self) -> String {
-        let color = self.env.color != ColorMode::Off;
+        let width = |runs: &[Run]| runs.iter().map(|r| cells(&r.text)).sum::<usize>();
+        let mut row = self.line_2_fit();
+        if self.align.get().is_some() && width(&row) > usize::from(self.env.width) {
+            self.align.set(None);
+            row = self.line_2_fit();
+        }
+        emit(row, self.env.color != ColorMode::Off)
+    }
+
+    /// The fitting of `line_2_plan`, with the padding of `align` in each row.
+    fn line_2_fit(&self) -> Vec<Run> {
         let w = usize::from(self.env.width);
         let width = |runs: &[Run]| runs.iter().map(|r| cells(&r.text)).sum::<usize>();
         let build = |drops: &[&str], cut: Option<usize>| {
             self.cut.set(cut);
-            self.row(true, LINE_2, [1, 1], 2, drops)
+            self.aligned(self.row(true, LINE_2, [1, 1], 2, drops))
         };
         let sentence = self.d.report.as_ref().map_or(0, |r| cells(&esc(&r.text)));
         let left = |drops: &[&str]| w as isize - (width(&build(drops, None)) - sentence) as isize;
@@ -802,12 +857,39 @@ impl<'a> Hud<'a> {
             let cut = left(&whole[..k]).max(sentence.min(SENTENCE_FLOOR) as isize) as usize;
             let row = build(&whole[..k], Some(cut));
             if width(&row) <= w {
-                return emit(row, color);
+                return row;
             }
         }
         let rest = left(whole);
-        let row = if rest < SENTENCE_MIN as isize { build(LINE_2_DROPS, None) } else { build(whole, Some(rest as usize)) };
-        emit(row, color)
+        if rest < SENTENCE_MIN as isize {
+            build(LINE_2_DROPS, None)
+        } else {
+            build(whole, Some(rest as usize))
+        }
+    }
+
+    /// The line 2 row `runs` with the graph name in the column `align`: the spaces between the head and the graph
+    /// glyph change. With the reflection one space stays; the four spaces of the plain head can go. No change with
+    /// no `align` or no `plan.program`.
+    fn aligned(&self, mut runs: Vec<Run>) -> Vec<Run> {
+        let Some(target) = self.align.get() else { return runs };
+        if self.d.plan.is_none() {
+            return runs;
+        }
+        // The head, then the lead gap and `plan.program`, the first segment of `LINE_2` and pinned.
+        let lead = self.head(true).len();
+        let before: usize = runs[..lead].iter().map(|r| screen_cells(&r.text)).sum();
+        let program = before + 1 + screen_cells(self.g.graph) + 1;
+        let shift = target as isize - program as isize;
+        if shift >= 0 {
+            runs[lead] = gap(1 + shift as usize);
+        } else if self.g.reflection.is_empty() {
+            // The plain head ends in a gap of 4: the 5 spaces before the glyph can go down to none.
+            let spaces = (4 + 1 + shift).max(0) as usize;
+            runs[lead - 1] = gap(0);
+            runs[lead] = gap(spaces);
+        }
+        runs
     }
 
     /// One row: the head, then each group that has a segment. `lead` is the gap after the head when the first
@@ -833,6 +915,11 @@ impl<'a> Hud<'a> {
     /// H§6.7: removes whole segments in the order of `drops` until the row fits W; a row that still does not fit
     /// is printed as it is.
     fn fit(&self, drops: &[&str], build: impl Fn(&[&str]) -> Vec<Run>) -> String {
+        emit(self.fit_runs(drops, build), self.env.color != ColorMode::Off)
+    }
+
+    /// The runs of `fit`, before the emission.
+    fn fit_runs(&self, drops: &[&str], build: impl Fn(&[&str]) -> Vec<Run>) -> Vec<Run> {
         let width = |runs: &[Run]| runs.iter().map(|r| cells(&r.text)).sum::<usize>();
         let mut row = build(&[]);
         for n in 1..=drops.len() {
@@ -841,7 +928,7 @@ impl<'a> Hud<'a> {
             }
             row = build(&drops[..n]);
         }
-        emit(row, self.env.color != ColorMode::Off)
+        row
     }
 }
 
@@ -885,11 +972,13 @@ pub fn render(d: &HudData, env: &RenderEnv, settings: &Settings) -> String {
     let hud = Hud::new(d, env, &refs, settings);
     // D68: the notice is one group after the others, never in the drop order.
     let notice: Vec<Run> = if d.plugins_missing { vec![gap(2), run(fg(33), PLUGINS_MISSING)] } else { Vec::new() };
-    let mut out = hud.fit(&drops, |drops| {
+    let row_1 = hud.fit_runs(&drops, |drops| {
         let mut row = hud.row(false, &refs, [1, 2], 2, drops);
         row.extend(notice.iter().cloned());
         row
     });
+    hud.align.set(branch_column(&row_1));
+    let mut out = emit(row_1, env.color != ColorMode::Off);
     if d.in_run
         && settings.line2 != Some(false)
         && let Some(line_2) = hud.line_2()
