@@ -111,12 +111,16 @@ fn rewrite_config(paths: &Paths, out: &mut Migrated) -> anyhow::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.into()),
     };
-    // A first look with no lock: the usual run (nothing to do) takes no lock and writes no file. An unparsable file
-    // goes on to the locked path, which gives the one message of the other writers.
-    if let Ok(mut doc) = text.parse::<DocumentMut>()
-        && !rewrite(&mut doc)?.any()
-    {
-        return Ok(());
+    // A first look with no lock: the usual run (nothing to do) takes no lock and writes no file. A file that does not
+    // parse is not this step's failure: it stays as it is, and the config load of the command reports it once (a
+    // second line here would break the one-line form of `zygo up` and of the closed-stderr exit 11).
+    match text.parse::<DocumentMut>() {
+        Ok(mut doc) => {
+            if !rewrite(&mut doc)?.any() {
+                return Ok(());
+            }
+        }
+        Err(_) => return Ok(()),
     }
     let changes = edit_user_config_if(&paths.config_file, |doc| {
         let c = rewrite(doc)?;

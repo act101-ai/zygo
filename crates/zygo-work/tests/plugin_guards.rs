@@ -390,15 +390,15 @@ fn a_plugin_guard_that_traps_allows_and_counts_one_fault() {
     assert_eq!(fault_count(&e, "f"), 2);
 }
 
-#[test] // PH§6.5, D13: a guard at `enforce` past its 50 ms deadline allows the call, with one log line and one fault
-fn a_plugin_guard_past_its_deadline_allows_and_counts_one_fault() {
+#[test] // PH§6.5, D13: a guard at `enforce` past its 50 ms deadline allows the call, with one log line and no fault (a hot point: load, not a defect)
+fn a_plugin_guard_past_its_deadline_allows_and_counts_no_fault() {
     let e = env();
     let config = cfg(NOTIFY_LEVELS);
     let c = ctx(&e, &config);
     save_set(&e, vec![plugin(&e, "f", &["spin-all"], None)], &[]);
     assert_eq!(out(&e, &c, &read(&e)), None);
     assert_eq!(session_log(&e), ["plugin act101:f: guard spin-all: deadline; contribution absent"]);
-    assert_eq!(fault_count(&e, "f"), 1);
+    assert_eq!(fault_count(&e, "f"), 0);
 }
 
 #[test] // PH§6.16: the guard text passes the scrub of module text (`zygo_core::esc`)

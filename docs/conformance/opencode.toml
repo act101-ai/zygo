@@ -324,7 +324,7 @@ reason = "OPENCODE_CONFIG_CONTENT holds only the {file:} reference to the token 
 [[grade]]
 criterion = "A-11.1"
 status = "met"
-evidence = ["test:crates/zygo-launch/tests/opencode.rs::delivery_writes_the_opencode_forms", "test:crates/zygo-launch/tests/opencode.rs::embedded_skill_is_delivered_always", "premise:docs/premises.md#P5"]
+evidence = ["test:crates/zygo-launch/tests/opencode.rs::delivery_writes_the_opencode_forms", "premise:docs/premises.md#P5"]
 
 [[grade]]
 criterion = "A-11.2"

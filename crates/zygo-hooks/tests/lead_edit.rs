@@ -1256,10 +1256,12 @@ fn reset_at_start_fails_silently_and_needs_quick_edit() {
     let off = session(fx.t.path(), "off", &view(0, 0));
     let _ = start_out(&off, &start(&fx.w, "compact", false));
     assert_eq!(lead_edit::read_base(&off.root, &top), None);
-    // No repository, a missing directory, a relative cwd: the output is that of a start with no reset.
+    // No repository, a missing directory, a relative cwd: the output is that of a start with no reset (`startup`) in the
+    // same cwd (the session text resolves its work item live from the cwd, so the cwd is the same for both).
     let want = start_out(&fx.dir, &start(&fx.w, "startup", false));
     for cwd in [fx.out.clone(), fx.t.path().join("gone"), PathBuf::from("relative")] {
-        assert_eq!(start_out(&fx.dir, &start(&cwd, "compact", false)), want, "{cwd:?}");
+        let no_reset = start_out(&fx.dir, &start(&cwd, "startup", false));
+        assert_eq!(start_out(&fx.dir, &start(&cwd, "compact", false)), no_reset, "{cwd:?}");
     }
     // A write that fails (a directory at the base file) changes nothing in the output.
     fs::create_dir(fx.dir.root.join(lead_edit::BASE_FILE)).unwrap();
