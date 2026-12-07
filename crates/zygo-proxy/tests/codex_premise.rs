@@ -543,3 +543,177 @@ fn ap17_refresh_step() {
     };
     std::fs::write(out, format!("{r:#}\n")).unwrap();
 }
+
+// QH-2: premise PQ2 of the quota HUD design (Q§7): the facts of the Codex `x-codex-primary-*` and
+// `x-codex-secondary-*` rate-limit headers. The record `fixtures/codex-login/pq2-rate-limits.json` comes from a live
+// run of `scripts/premises/live-quota-codex.sh`; these tests read the record only.
+
+const PQ2_TOP: [&str; 5] = ["codex_version", "date", "primary", "secondary", "seven_day_window"];
+const PQ2_TOP_ALLOWED: [&str; 7] = ["codex_version", "date", "primary", "secondary", "seven_day_window", "through_proxy", "result"];
+const PQ2_TYPED: [&str; 3] = ["used_percent", "reset_at", "reset_after_seconds"];
+
+fn pq2_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/codex-login/pq2-rate-limits.json")
+}
+
+/// The PQ2 record at `text` as JSON, after the secret-form scan.
+fn pq2_parse(text: &str) -> Result<Value, String> {
+    if let Some(form) = secret_form(text) {
+        return Err(format!("the record holds a value of the form of {form}"));
+    }
+    serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))
+}
+
+/// Each key of the Produces line of node QH-2 is present; no key outside the allowed ones; the value types.
+fn pq2_check_keys(v: &Value) -> Result<(), String> {
+    let o = v.as_object().ok_or("the record is not a JSON object")?;
+    for k in PQ2_TOP.iter().chain(["result"].iter()) {
+        if !o.contains_key(*k) {
+            return Err(format!("no `{k}`"));
+        }
+    }
+    if let Some(k) = o.keys().find(|k| !PQ2_TOP_ALLOWED.contains(&k.as_str())) {
+        return Err(format!("unexpected key `{k}`"));
+    }
+    for w in ["primary", "secondary"] {
+        for k in PQ2_TYPED {
+            for f in ["header_form", "parsed_type", "min", "max"] {
+                if at(v, &format!("{w}.{k}.{f}")).is_none() {
+                    return Err(format!("no `{w}.{k}.{f}`"));
+                }
+            }
+        }
+        if at(v, &format!("{w}.window_minutes")).is_none() {
+            return Err(format!("no `{w}.window_minutes`"));
+        }
+    }
+    if !matches!(v["seven_day_window"].as_str(), Some("primary" | "secondary" | "none")) {
+        return Err("`seven_day_window` is not primary, secondary or none".into());
+    }
+    if !matches!(v["result"].as_str(), Some("facts recorded" | "fail")) {
+        return Err("`result` is not `facts recorded` or `fail`".into());
+    }
+    Ok(())
+}
+
+/// `window_minutes` of both windows are integers.
+fn pq2_check_windows(v: &Value) -> Result<(), String> {
+    for w in ["primary", "secondary"] {
+        let m = at(v, &format!("{w}.window_minutes")).ok_or_else(|| format!("no `{w}.window_minutes`"))?;
+        if !(m.is_i64() || m.is_u64()) {
+            return Err(format!("`{w}.window_minutes` is not an integer"));
+        }
+    }
+    Ok(())
+}
+
+/// With `facts recorded`: the seven-day window has 10080 minutes, `used_percent` parses to 0..=100, `reset_at` to an
+/// integer.
+fn pq2_check_seven_day(v: &Value) -> Result<(), String> {
+    if v["result"] != json!("facts recorded") {
+        return Ok(());
+    }
+    let w = v["seven_day_window"].as_str().filter(|w| *w != "none").ok_or("`facts recorded` with no seven-day window")?;
+    if at(v, &format!("{w}.window_minutes")).and_then(Value::as_i64) != Some(10080) {
+        return Err(format!("`{w}.window_minutes` is not 10080"));
+    }
+    let p = at(v, &format!("{w}.used_percent")).ok_or("no used_percent")?;
+    if !matches!(p["parsed_type"].as_str(), Some("integer" | "number")) {
+        return Err("`used_percent` does not parse to a number".into());
+    }
+    let (lo, hi) = (p["min"].as_f64(), p["max"].as_f64());
+    if !(lo.is_some_and(|x| x >= 0.0) && hi.is_some_and(|x| x <= 100.0) && lo <= hi) {
+        return Err("`used_percent` range is not within 0 to 100".into());
+    }
+    if at(v, &format!("{w}.reset_at.parsed_type")) != Some(&json!("integer")) {
+        return Err("`reset_at` does not parse to an integer".into());
+    }
+    Ok(())
+}
+
+/// A complete record with made-up values.
+fn pq2_sample() -> Value {
+    let typed = |max: i64| {
+        json!({
+            "used_percent": { "header_form": "decimal number", "parsed_type": "number", "min": 0, "max": 100 },
+            "reset_at": { "header_form": "unix seconds", "parsed_type": "integer", "min": 1, "max": max },
+            "reset_after_seconds": { "header_form": "seconds", "parsed_type": "integer", "min": 0, "max": 604_800 }
+        })
+    };
+    let mut p = typed(2);
+    let mut s = typed(3);
+    p["window_minutes"] = json!(300);
+    s["window_minutes"] = json!(10080);
+    json!({ "codex_version": "0.173.0", "date": "2026-12-06", "primary": p, "secondary": s, "seven_day_window": "secondary", "result": "facts recorded" })
+}
+
+fn pq2_record() -> Value {
+    pq2_parse(&load(&pq2_path()).expect("the PQ2 record exists")).expect("the PQ2 record parses")
+}
+
+#[test]
+fn pq2_record_exists_with_each_key_of_the_produces_line() {
+    pq2_check_keys(&pq2_record()).unwrap();
+    assert!(pq2_check_keys(&pq2_sample()).is_ok());
+    for k in PQ2_TOP.iter().chain(["result"].iter()) {
+        let mut v = pq2_sample();
+        v.as_object_mut().unwrap().remove(*k);
+        assert!(pq2_check_keys(&v).is_err(), "{k}");
+    }
+    let mut v = pq2_sample();
+    remove(&mut v, "secondary.reset_at.parsed_type");
+    assert!(pq2_check_keys(&v).is_err());
+    let mut v = pq2_sample();
+    v["extra"] = json!(1);
+    assert!(pq2_check_keys(&v).is_err());
+}
+
+#[test]
+fn pq2_window_minutes_are_integers() {
+    pq2_check_windows(&pq2_record()).unwrap();
+    for bad in [json!("300"), json!(300.5), json!(null)] {
+        let mut v = pq2_sample();
+        set(&mut v, "primary.window_minutes", bad);
+        assert!(pq2_check_windows(&v).is_err());
+    }
+}
+
+#[test]
+fn pq2_seven_day_window_has_10080_minutes_and_typed_values() {
+    pq2_check_seven_day(&pq2_record()).unwrap();
+    assert!(pq2_check_seven_day(&pq2_sample()).is_ok());
+    let mut v = pq2_sample();
+    set(&mut v, "secondary.window_minutes", json!(300));
+    assert!(pq2_check_seven_day(&v).is_err());
+    let mut v = pq2_sample();
+    set(&mut v, "seven_day_window", json!("none"));
+    assert!(pq2_check_seven_day(&v).is_err());
+    let mut v = pq2_sample();
+    set(&mut v, "secondary.used_percent.max", json!(150));
+    assert!(pq2_check_seven_day(&v).is_err());
+    let mut v = pq2_sample();
+    set(&mut v, "secondary.reset_at.parsed_type", json!("string"));
+    assert!(pq2_check_seven_day(&v).is_err());
+    let mut v = pq2_sample();
+    set(&mut v, "result", json!("fail"));
+    set(&mut v, "seven_day_window", json!("none"));
+    assert!(pq2_check_seven_day(&v).is_ok());
+}
+
+#[test]
+fn pq2_record_holds_no_token_and_no_account_id() {
+    let text = load(&pq2_path()).unwrap();
+    assert_eq!(secret_form(&text), None);
+    let lower = text.to_ascii_lowercase();
+    assert!(!lower.contains("bearer") && !lower.contains("refresh_token") && !lower.contains("account_id"), "{text}");
+    for (what, secret) in [
+        ("jwt", "eyJhbGciOiJub25lIn0.eyJleHAiOjF9AAAA"),
+        ("bearer", "Bearer abcdefghijklmnop12345678"),
+        ("refresh", "rt.abcdefghijklmnop12345678"),
+        ("uuid", "0123abcd-0123-abcd-0123-0123456789ab"),
+    ] {
+        let mut v = pq2_sample();
+        v["note"] = json!(secret);
+        assert!(pq2_parse(&v.to_string()).is_err(), "{what}");
+    }
+}

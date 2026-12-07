@@ -1,0 +1,48 @@
+{
+  "codex_version": "0.173.0",
+  "date": "2026-12-07",
+  "primary": {
+    "used_percent": {
+      "header_form": "decimal integer",
+      "parsed_type": "integer",
+      "min": 0,
+      "max": 100
+    },
+    "reset_at": {
+      "header_form": "unix seconds",
+      "parsed_type": "integer",
+      "min": 1796617823,
+      "max": 1797226283
+    },
+    "reset_after_seconds": {
+      "header_form": "decimal integer",
+      "parsed_type": "integer",
+      "min": 0,
+      "max": 608400
+    },
+    "window_minutes": 10080
+  },
+  "secondary": {
+    "used_percent": {
+      "header_form": "decimal integer",
+      "parsed_type": "integer",
+      "min": 0,
+      "max": 100
+    },
+    "reset_at": {
+      "header_form": "empty",
+      "parsed_type": "string",
+      "min": null,
+      "max": null
+    },
+    "reset_after_seconds": {
+      "header_form": "decimal integer",
+      "parsed_type": "integer",
+      "min": 0,
+      "max": 608400
+    },
+    "window_minutes": 0
+  },
+  "seven_day_window": "primary",
+  "result": "facts recorded"
+}

@@ -96,6 +96,18 @@ sh scripts/premises/live-quota-claude.sh --zygo target/debug/zygo
 - One `zygo claude` session in login mode on the stored login (all roles pinned to the `claude` provider), real `HOME` and the caller's `CLAUDE_CONFIG_DIR`, in a private tmux server (`tmux -L zygo-pq1-<pid>`), one short turn (`Reply with the single word ready. Use no tool.`). A second print-mode run (`zygo claude -- -p --debug-file`) looks for rate-limit header names; the record holds names only, and `[]` with a note when the debug file shows none. Only on a fail with no `rate_limits`, a third run with no proxy records whether Claude Code sends `rate_limits` itself.
 - Spend: three short answers at most (two when the first run passes). Claude Code asks once whether it trusts the temporary worktree; the script answers yes.
 
+## PQ2 (Codex rate-limit headers)
+
+Node QH-2; `docs/specs/2026-12-03-quota-hud-design.md` Q§7. From the checkout, on Linux or macOS, with `python3`, `openssl`, `timeout` and Codex 0.173.0 or later, logged in with ChatGPT (`codex login` first; the script never runs it and never refreshes the token):
+
+```sh
+sh scripts/premises/live-quota-codex.sh
+```
+
+- It prints one `LIVE PQ2 facts recorded|fail (agent <version>): ...` line and writes `fixtures/codex-login/pq2-rate-limits.json`: for the `primary` and `secondary` windows, the form, parsed type and range of `used-percent`, `reset-at` and `reset-after-seconds`, and the `window-minutes` value; never a value of the other three. It exits 0; a fail result does not change the exit status.
+- One `codex exec` on a copy of `~/.codex/auth.json` (mode 0600, deleted on exit), through a loopback recorder that ends TLS for `chatgpt.com` only (the method of `live-codex-login.sh`); nothing is written in `~/.codex`.
+- Spend: one short model answer.
+
 ## P-HUD-1 (status line HUD)
 
 Node LIV-1; `docs/specs/2026-11-21-statusline-hud-design.md` H§12. From the checkout, on Linux or macOS, with tmux 3.2 or later, `python3`, `jq` and `git`, Claude Code logged in, and `claude` and `opencode` on `PATH` (`lib.sh` checks both; the script starts no OpenCode):
