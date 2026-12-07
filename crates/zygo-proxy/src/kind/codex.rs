@@ -268,8 +268,9 @@ impl RefreshFailed {
 pub(crate) type Post<'a> = &'a dyn Fn(&Url, Vec<u8>) -> Result<(u16, Vec<u8>), ()>;
 
 /// Renews the login of the account `dir` when its token is inside the margin of PA2 at `now` (A§5.6 item 3, A§6
-/// `refresh(account)`): takes the exclusive lock on `LOCK_FILE` beside `auth.json`, reads the file again, renews only
-/// when the token is still inside the margin, and writes the file back atomically in the vendor's form. Returns the
+/// `refresh(account)`): takes `VENDOR_LOCK_FILE` and then `LOCK_FILE` beside `auth.json`, each with a bounded wait,
+/// settles the recovery file (D6), reads the file again, renews only when the token is still inside the margin, and
+/// writes the file back atomically in the vendor's form. Returns the
 /// login the file holds afterward. Blocks; call it from a thread that does not run async tasks. `endpoint` is the
 /// token endpoint (`REFRESH_URL`): https, or http to a loopback host.
 pub fn refresh(dir: &Path, endpoint: &Url, now: SystemTime) -> Result<Login, RefreshFailed> {
@@ -301,7 +302,7 @@ fn refresh_at(dir: &Path, endpoint: &Url, now: SystemTime, crash: bool, wait: Du
         .read_timeout(POST_READ_TIMEOUT)
         .build()
         .map_err(|_| RefreshFailed::new("no_answer", None))?;
-    renew_waiting(dir, endpoint, now, &|u, b| rt.block_on(post(&http, u, b)), crash, wait)
+    renew_waiting(dir, Some(endpoint), now, &|u, b| rt.block_on(post(&http, u, b)), crash, wait)
 }
 
 /// The login of `dir` for a request at `now`: as read when its token is outside the margin, else renewed by `renew`.
@@ -310,16 +311,17 @@ pub(crate) fn current(dir: &Path, endpoint: Option<&Url>, now: SystemTime, post:
     match read_login(dir) {
         Err(_) => Ok(None),
         // A recovery file takes the locked path (D6), also when the token is not due.
-        Ok(_) if dir.join(RECOVERY_FILE).exists() => match endpoint {
-            Some(e) => renew(dir, e, now, post, false).map(Some),
-            None => Err(RefreshFailed::new("endpoint_refused", None)),
-        },
+        // Only a due login needs the endpoint.
+        Ok(_) if dir.join(RECOVERY_FILE).exists() => renew_waiting(dir, endpoint, now, post, false, LOCK_WAIT).map(Some),
         Ok(l) if !l.due(now) => Ok(Some(l)),
-        Ok(_) => match endpoint {
-            Some(e) => renew(dir, e, now, post, false).map(Some),
-            None => Err(RefreshFailed::new("endpoint_refused", None)),
-        },
+        Ok(_) => renew_waiting(dir, endpoint, now, post, false, LOCK_WAIT).map(Some),
     }
+}
+
+/// `current` with no token endpoint (the refresh URL is not allowed), and a POST that must not be reached (a test seam).
+#[cfg(feature = "test-hooks")]
+pub fn current_without_endpoint(dir: &Path, now: SystemTime) -> Result<Option<Login>, RefreshFailed> {
+    current(dir, None, now, &|_, _| panic!("a POST without an endpoint"))
 }
 
 /// The POST of a refresh body with `http`: JSON, the answer read up to `ANSWER_MAX` bytes.
@@ -338,11 +340,12 @@ pub(crate) async fn post(http: &reqwest::Client, url: &Url, body: Vec<u8>) -> Re
 
 /// The steps of `refresh` after its endpoint check; the token endpoint is reached through `post`.
 pub(crate) fn renew(dir: &Path, endpoint: &Url, now: SystemTime, post: Post, crash: bool) -> Result<Login, RefreshFailed> {
-    renew_waiting(dir, endpoint, now, post, crash, LOCK_WAIT)
+    renew_waiting(dir, Some(endpoint), now, post, crash, LOCK_WAIT)
 }
 
-/// `renew` with the wait for each lock set to `wait`.
-fn renew_waiting(dir: &Path, endpoint: &Url, now: SystemTime, post: Post, crash: bool, wait: Duration) -> Result<Login, RefreshFailed> {
+/// `renew` with the wait for each lock set to `wait`. With no `endpoint`, a login that is not due is returned and a
+/// due login is refused.
+fn renew_waiting(dir: &Path, endpoint: Option<&Url>, now: SystemTime, post: Post, crash: bool, wait: Duration) -> Result<Login, RefreshFailed> {
     let fail = |code: &str, status| RefreshFailed::new(code, status);
     // No login in the account: no lock file is made there.
     if !dir.join("auth.json").is_file() {
@@ -353,12 +356,14 @@ fn renew_waiting(dir: &Path, endpoint: &Url, now: SystemTime, post: Post, crash:
     let _held = lock_bounded(&dir.join(LOCK_FILE), wait).map_err(|_| fail("lock_failed", None))?;
     // Under both locks: a recovery file is promoted or removed, then the file is read again, as another process may
     // have renewed it.
-    settle_recovery(dir);
-    let mut v = read_auth(dir).ok_or_else(|| fail("no_login", None))?;
+    // A valid recovery file that cannot be written back stays, and its login is used in memory, not `auth.json`.
+    let kept = settle_recovery(dir);
+    let mut v = kept.or_else(|| read_auth(dir)).ok_or_else(|| fail("no_login", None))?;
     let login = login_of(&v).ok_or_else(|| fail("no_login", None))?;
     if !login.due(now) {
         return Ok(login);
     }
+    let endpoint = endpoint.ok_or_else(|| fail("endpoint_refused", None))?;
     let rt = v["tokens"].get("refresh_token").and_then(Value::as_str).filter(|t| !t.is_empty()).ok_or_else(|| fail("no_login", None))?.to_string();
     let body = serde_json::json!({
         "client_id": CLIENT_ID,
@@ -427,11 +432,12 @@ fn lock_bounded(path: &Path, wait: Duration) -> Result<zygo_core::file_lock::Fil
 
 /// Under both locks (D6): `RECOVERY_FILE` that parses as a login whose access token expires later than that of
 /// `auth.json` (or when `auth.json` holds no login) is written back and removed; any other recovery file is removed.
-/// A recovery file that cannot be written back stays.
-fn settle_recovery(dir: &Path) {
+/// A recovery file that cannot be written back stays, and its login is returned: it holds the valid refresh token,
+/// where `auth.json` holds a spent one.
+fn settle_recovery(dir: &Path) -> Option<Value> {
     let path = dir.join(RECOVERY_FILE);
     if !path.exists() {
-        return;
+        return None;
     }
     let rec = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
     let newer = rec.as_ref().and_then(login_of).is_some_and(|r| read_auth(dir).as_ref().and_then(login_of).is_none_or(|a| r.expires() > a.expires()));
@@ -439,10 +445,14 @@ fn settle_recovery(dir: &Path) {
         Some(v) if newer => {
             if write_back(dir, &v, false).is_ok() {
                 let _ = std::fs::remove_file(&path);
+                None
+            } else {
+                Some(v)
             }
         }
         _ => {
             let _ = std::fs::remove_file(&path);
+            None
         }
     }
 }

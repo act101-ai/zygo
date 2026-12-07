@@ -1139,3 +1139,36 @@ fn auth_a_provider_named_server_keeps_the_provider_verbs() {
     assert_eq!(lines, ["server keychain:prov-key set", "server keychain:team-token missing"], "{out}");
     assert_eq!(out.lines().last(), Some("server keychain:team-token missing"), "{out}");
 }
+
+/// A store whose read fails.
+struct BadGet;
+impl SecretStore for BadGet {
+    fn backend(&self) -> Backend {
+        Backend::OsKeychain
+    }
+    fn get(&self, _: &str) -> anyhow::Result<Option<Secret>> {
+        anyhow::bail!("os get failed")
+    }
+    fn set(&self, _: &str, _: &Secret) -> anyhow::Result<Backend> {
+        anyhow::bail!("os set failed")
+    }
+    fn delete(&self, _: &str) -> anyhow::Result<bool> {
+        anyhow::bail!("os delete failed")
+    }
+}
+
+#[test] // A§5.7 `server list`: a key store read error exits as a provider's `list` does (0, the line says `error`)
+fn auth_server_list_with_a_store_read_error_exits_as_a_provider_list_does() {
+    let (_d, ctx) = fixture_with(SERVER_CFG);
+    let (pc, pout, perr) = go(&["acme", "list"], &BadGet, None, "", &ctx);
+    let (sc, sout, serr) = go(&["server", "list"], &BadGet, None, "", &ctx);
+    assert_eq!((pc, pout.as_str()), (0, "acme keychain:acme-key error\n"));
+    assert_eq!((sc, sout.as_str()), (0, "server keychain:team-token error\n"));
+    assert_eq!((perr.lines().count(), serr.lines().count()), (1, 1), "{perr} {serr}");
+    // `zygo auth list` ends as its provider lines do.
+    // The server line adds no exit of its own: the code is that of the same list without a `[server]` table.
+    let (_d2, ctx2) = fixture_with("");
+    let (ac, aout, aerr) = go(&["list"], &BadGet, None, "", &ctx);
+    assert_eq!(ac, go(&["list"], &BadGet, None, "", &ctx2).0, "{aerr}");
+    assert!(aout.contains("server keychain:team-token error\n"), "{aout}");
+}

@@ -201,10 +201,11 @@ fn server(
     let key = token.as_ref();
     match verb {
         Verb::Add => key_add(SERVER, key, s, read, out, err),
-        Verb::List => match key_list(SERVER, key, s, env, out, err) {
-            Ok(_) => 0,
-            Err(()) => 1,
-        },
+        // As a provider's `list`: a store read error is marked on the line and in one stderr line; the exit is 0.
+        Verb::List => {
+            let _ = key_list(SERVER, key, s, env, out, err);
+            0
+        }
         Verb::Rm => key_rm(SERVER, key, s, out, err),
         Verb::Status => {
             let _ = writeln!(err, "zygo auth: server has no status; use server list");

@@ -80,7 +80,8 @@ struct Wire<'a> {
 }
 
 /// Stores a report (SL§6.7). The text is trimmed. Then the rules apply in the order text, program, round, and last
-/// `secret` on the trimmed text; the first refusal is returned, and a later check is not called. Then one atomic write
+/// `secret` on the trimmed text, then on the program when there is one (D3); the first refusal is returned, and a
+/// later check is not called. Then one atomic write
 /// of the object of SL-D13 to the session folder. Each `Err` is the whole line `plan_status: <reason>`; after an `Err`
 /// no file is written or changed.
 pub fn store(

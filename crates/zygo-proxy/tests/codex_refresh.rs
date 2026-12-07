@@ -632,3 +632,34 @@ fn a_request_with_a_recovery_file_present_takes_the_locked_path() {
     assert!(!dir.join(codex::RECOVERY_FILE).exists());
     assert!(dir.join(codex::VENDOR_LOCK_FILE).exists(), "the locked path ran");
 }
+
+#[test] // D6 (review 1): a write-back that fails again under the lock never POSTs the spent token; the recovery login serves
+fn a_recovery_file_whose_write_back_fails_serves_its_login_and_makes_no_post_of_the_spent_token() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 100, &tok);
+    let newer = Login::expiring_in(864_000);
+    put_recovery(&dir, &newer);
+    let rec = std::fs::read(dir.join(codex::RECOVERY_FILE)).unwrap();
+    // The temporary file of the write-back cannot be made: a folder stands in its place.
+    std::fs::create_dir(dir.join(".auth.json.zygo-tmp")).unwrap();
+    let l = codex::refresh(&dir, &Url::parse(&tok.url()).unwrap(), now()).unwrap();
+    assert_eq!(l.access_token().expose(), newer.token, "the recovered login serves");
+    assert!(tok.got().is_empty(), "the spent refresh token is not posted");
+    assert_eq!(std::fs::read(dir.join(codex::RECOVERY_FILE)).unwrap(), rec, "the recovery file stays");
+}
+
+#[test] // D6 (review 2): a login that is not due needs no endpoint, with or without a recovery file
+fn a_login_not_due_is_returned_without_an_endpoint_and_only_a_due_login_is_refused() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, keep) = account(d.path(), "acct", 864_000, &tok);
+    assert_eq!(codex::current_without_endpoint(&dir, now()).unwrap().unwrap().access_token().expose(), keep.token);
+    let newer = Login::expiring_in(1_728_000);
+    put_recovery(&dir, &newer);
+    let l = codex::current_without_endpoint(&dir, now()).unwrap().unwrap();
+    assert_eq!(l.access_token().expose(), newer.token);
+    assert!(!dir.join(codex::RECOVERY_FILE).exists());
+    let (dir2, _) = account(d.path(), "due", 100, &tok);
+    assert_eq!(codex::current_without_endpoint(&dir2, now()).unwrap_err().code(), "endpoint_refused");
+}

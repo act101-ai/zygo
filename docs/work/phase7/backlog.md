@@ -259,6 +259,7 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - Review (low): the codex refresh `rename` replaces a symbolic link at `auth.json` with a regular file; the link target keeps the spent refresh token (`crates/zygo-proxy/src/kind/codex.rs:337-363`). [phase6:73]
 - Review (low): `<model>[1m]@<provider>` is not parsed (`zygo_unknown_model`); no spec line or error message names the accepted order `<model>@<provider>[1m]`. [phase6:74]
 - Review (low): `valid_account_name` (`crates/zygo-core/src/paths.rs`) accepts Windows device names (`CON`, `NUL`, `aux`), names that end in `.`, and names that differ only in case. [phase6:75]
+- phase7 review (2026-12-07): `scripts/check-premises.sh:33` `AIDS` does not include PA7, and the script accepts no `open` result for PA rows; the PA7 row in `docs/premises.md` is not checked against `fixtures/codex-login/lock/result.json`. [phase7 review 5]
 
 ### plugin-host
 
