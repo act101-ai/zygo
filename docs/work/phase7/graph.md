@@ -72,3 +72,4 @@ The 🥟 size of each node is at the end of its Node cell and on the `**Size:**`
 | 2026-12-07 | MK-1 attempt 1: marketplace tree, vendor script, scope inputs, MK-P3 accepted; keep failed: scope_test test_fixture_folder_changes_the_crates_that_read_it, new premise record folder fixtures/zygo-marketplace is not in the no-reader set (like mail-sync) |
 | 2026-12-07 | completion review: d029d462 (2 reviewers: HB 6 findings, MK 6 findings; fix pass d194dbfa, d029d462 fixed 12 items; 8 to backlog, 1 to D29; scoped floor passed on d029d462) |
 | 2026-12-07 | CI fix: rc.1 run 47861744333 failed 10 tests + 2 script jobs, all from the branch, none from the version; fixed in c14da821, 35b25052; v0.6.7-rc.2 (0dfdb0e3) run 47871526998 |
+| 2026-12-07 | completion floor: 9f8b scoped floor passed on 706fdc61 (fmt, 12 cargo targets, scripts/ci 168, check-premises) |
