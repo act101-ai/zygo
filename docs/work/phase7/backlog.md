@@ -266,6 +266,9 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - MK-3 (2026-12-07): `crates/zygo-hooks/src/statusline/plugins.rs:334`: `zygo doctor` panics ("the default set is not built") when `target/plugins` is missing and the binary comes from a `cargo test -p zygo` build.
 - MK-3 (2026-12-07): `crates/zygo-plugins/src/select.rs`: the "output style … not applied" line prints the style as written, so a legacy `output_style` shows `act101:structured-dialog` for the plugin `zygo:structured-dialog`.
 - MK-3 (2026-12-07): `zygo_plugins::migrate` adds a user `act101` marketplace entry even when the team layer defines `act101`; the user entry then overrides the team entry.
+- MK-4 (2026-12-07): `README.md:3` still says act-lite comes from the built-in `act101` marketplace; the built-in marketplace is `zygo` since MK-2. No node's Files hold `README.md` after MK-4.
+- MK-4 (2026-12-07): `scripts/premises/ver.sh` (`pinned_agents`) rejects OpenCode "v2.4.3" against the minimum 2.4.3: the version word keeps its leading `v`.
+- MK-4 (2026-12-07): `crates/zygo-work/src/hooks.rs:252`: the comment describes the old `NAV_PLUGINS` shape.
 
 ### plugin-host
 
