@@ -142,8 +142,9 @@ OUTSIDE_READS = (
     # Files in a `tests/` folder that are part of the crate outside its tests:
     # crates/zygo-launch/Cargo.toml gives `tests/stub_agent/stub.rs` and `tests/stub_hook/stub.rs` as the paths of
     # the `[[bin]]` targets stub-agent and stub-hook. The tests of zygo build stub-agent (`cargo build -p zygo-launch
-    # --bin stub-agent`, crates/zygo/tests/common/mod.rs) and run it.
-    ("crates/zygo-launch/tests/stub_agent", ("zygo-launch",)),
+    # --bin stub-agent`, crates/zygo/tests/common/mod.rs) and run it. crates/zygo/Cargo.toml builds the same source as
+    # its own `[[bin]]` zygo-stub-agent (feature stub-agent), so zygo reads it outside its tests too.
+    ("crates/zygo-launch/tests/stub_agent", ("zygo", "zygo-launch")),
     ("crates/zygo-launch/tests/stub_hook", ("zygo-launch",)),
     # `#[path = "../../tests/dead_port/mod.rs"]` in crates/zygo/src/cmd/compact.rs and up.rs (unit tests in `src/`).
     ("crates/zygo/tests/dead_port", ("zygo",)),
@@ -378,9 +379,10 @@ BUILD_INPUTS = ("Cargo.toml", "Cargo.lock", ".cargo", ".gitattributes")
 INSTALL_INPUTS = ("scripts/install.sh", "scripts/install.ps1", "scripts/test-install.sh", "scripts/test-install.ps1",
                   "crates/zygo/src/cmd/update.rs")
 # The paths that the premises job reads. docs/work/<program>/nodes of each program is an input too.
+# scripts/build-marketplace.sh: premise MK-P3 in docs/premises.md cites it as evidence (the tree it builds).
 # scope_test.py fails when docs/premises.md cites a path outside this list.
 PREMISES_INPUTS = ("scripts/check-premises.sh", "scripts/test-check-premises.sh", "scripts/premises", "fixtures",
-                   "docs/premises.md", "docs/live-checks.md", "docs/conformance.md",
+                   "docs/premises.md", "docs/live-checks.md", "docs/conformance.md", "scripts/build-marketplace.sh",
                    # The spec files that the premise scripts name. No script reads docs/specs/ as a whole.
                    # scope_test.py fails when a premise script names a spec file that is not here.
                    "docs/specs/2026-11-18-zygo-design.md", "docs/specs/2026-11-20-workspaces-design.md",
