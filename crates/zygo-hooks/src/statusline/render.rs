@@ -71,6 +71,8 @@ pub struct HudData {
     /// The stdin `effort`: the optional segment `effort` (SL§6.1).
     pub effort: Option<String>,
     pub trimmed_bytes: Option<u64>,
+    /// The seven-day quota of the main provider kind (quota HUD design Q§5.3); `None` shows no gauge.
+    pub quota: Option<Quota>,
     /// The workspace phase; only `building`, `draining`, `stopping` and `down` show (AU25).
     pub phase: Option<String>,
     /// The member name of `view.json`, checked at the read (M§6, M§9a).
@@ -110,6 +112,15 @@ pub struct HudData {
     /// A `default_on` plugin of the session's set is missing or failed to load (D68): the view's `plugins_missing`
     /// is not empty, or a plugin of the default set did not load in this hook. Line 1 ends with [`PLUGINS_MISSING`].
     pub plugins_missing: bool,
+}
+
+/// The seven-day quota left: `left` is the percent left, 0 to 100; `resets_at` is Unix seconds, kept only when it is
+/// after the time of the render.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Quota {
+    pub left: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
 }
 
 /// D68: the core notice that ends line 1 when a default plugin is missing, in yellow. A local segment that no plugin

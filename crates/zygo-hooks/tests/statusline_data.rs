@@ -21,7 +21,7 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::statusline::Settings;
 use zygo_hooks::statusline::data::{collect, fetch_cap, line2_seam, log_width, width_source, LINE2_RUNS_FILE};
-use zygo_hooks::statusline::render::{color_mode, ClientUpdate, ColorMode, HudData, IconSet, Outcome, RenderEnv};
+use zygo_hooks::statusline::render::{color_mode, ClientUpdate, ColorMode, HudData, IconSet, Outcome, Quota, RenderEnv};
 use zygo_proxy::client::{LaunchMode, SessionStatus};
 use zygo_usage::{Store, TrimRow};
 
@@ -1599,4 +1599,243 @@ fn d68_a_full_set_renders_no_notice() {
     assert!(!d.plugins_missing);
     let line = zygo_hooks::statusline::plugins::test_default_set::without(|| text(&d));
     assert!(!line.contains(MISSING), "{line:?}");
+}
+
+// ---- the quota (quota HUD design Q§5.3, Q§9) ----
+
+/// A fresh cache whose status part has the spend 3.41, the main kind `kind` (none: no `main_provider_kind`) and the
+/// extra status keys `extra`.
+fn quota_cache(fx: &Fx, kind: Option<&str>, extra: Value) {
+    let mut status = json!({ "at": T, "model": "opus-4.7", "used": 1000, "window": 200_000, "denominator": 200_000, "spend_usd": 3.41 });
+    if let Some(kind) = kind {
+        status["main_provider_kind"] = json!(kind);
+    }
+    for (k, v) in extra.as_object().unwrap() {
+        status[k] = v.clone();
+    }
+    let cache = json!({ "v": 2, "at": T, "outcome": "ok", "retry_at": 0, "latency_ms": 5, "status": status, "git": { "at": T, "cwd": fx.plain, "linked": false } });
+    std::fs::write(fx.dir.join("statusline.json"), cache.to_string()).unwrap();
+}
+
+/// One `collect` with a stdin that holds `rate_limits` (none: the key is absent).
+fn quota_run(fx: &Fx, rate_limits: Option<Value>) -> HudData {
+    let mut stdin = fx.stdin(&fx.plain);
+    if let Some(r) = rate_limits {
+        stdin["rate_limits"] = r;
+    }
+    fx.run_with(Box::new(Cursor::new(stdin.to_string().into_bytes())), &[], T, FAR)
+}
+
+fn seven(u: Value, r: Value) -> Option<Value> {
+    Some(json!({ "five_hour": { "used_percentage": 1, "resets_at": T + 5 }, "seven_day": { "used_percentage": u, "resets_at": r } }))
+}
+
+fn spend(d: &HudData) -> Option<f64> {
+    d.status.as_ref().and_then(|s| s.spend_usd)
+}
+
+/// Q§9: the cases of U with the main kind `claude`: no gauge, and the spend stays.
+#[test]
+fn quota_claude_invalid_used_gives_no_gauge() {
+    let fx = Fx::new();
+    quota_cache(&fx, Some("claude"), json!({}));
+    let cases = [
+        ("no rate_limits", None),
+        ("no seven_day", Some(json!({ "five_hour": { "used_percentage": 1 } }))),
+        ("U absent", Some(json!({ "seven_day": { "resets_at": T + 9 } }))),
+        ("U a text", seven(json!("40"), json!(T + 9))),
+        ("U below 0", seven(json!(-0.5), json!(T + 9))),
+        ("U above 100", seven(json!(100.5), json!(T + 9))),
+        ("U null", seven(Value::Null, json!(T + 9))),
+        ("seven_day not an object", Some(json!({ "seven_day": 40 }))),
+    ];
+    for (name, rl) in cases {
+        let d = quota_run(&fx, rl);
+        assert_eq!((d.quota, spend(&d)), (None, Some(3.41)), "{name}");
+    }
+}
+
+/// Q§9: the bounds of U, and `left = round_half_up(100 − U)`.
+#[test]
+fn quota_claude_left_is_the_rounded_remainder() {
+    let fx = Fx::new();
+    quota_cache(&fx, Some("claude"), json!({}));
+    for (u, left) in [
+        (json!(0), 100),
+        (json!(100), 0),
+        (json!(40), 60),
+        (json!(40.4), 60),
+        (json!(40.5), 60),
+        (json!(40.6), 59),
+        (json!(99.5), 1),
+        (json!(99.6), 0),
+        (json!(0.4), 100),
+    ] {
+        let d = quota_run(&fx, seven(u.clone(), json!(T + 9)));
+        assert_eq!(d.quota, Some(Quota { left, resets_at: Some(T + 9) }), "{u}");
+    }
+}
+
+/// Q§9: the cases of R: the gauge stays and the reset is dropped.
+#[test]
+fn quota_claude_invalid_reset_is_dropped() {
+    let fx = Fx::new();
+    quota_cache(&fx, Some("claude"), json!({}));
+    let cases = [
+        ("R absent", Some(json!({ "seven_day": { "used_percentage": 40 } }))),
+        ("R a text", seven(json!(40), json!("soon"))),
+        ("R a fraction", seven(json!(40), json!(1_800_000_100.5))),
+        ("R negative", seven(json!(40), json!(-5))),
+        ("R at now", seven(json!(40), json!(T))),
+        ("R before now", seven(json!(40), json!(T - 1))),
+    ];
+    for (name, rl) in cases {
+        let d = quota_run(&fx, rl);
+        assert_eq!(d.quota, Some(Quota { left: 60, resets_at: None }), "{name}");
+    }
+    let d = quota_run(&fx, seven(json!(40), json!(T + 1)));
+    assert_eq!(d.quota, Some(Quota { left: 60, resets_at: Some(T + 1) }));
+}
+
+/// Q§9: the main kind `claude` takes the gauge from the payload and the composed spend is cleared; the cache and the
+/// payload for the plugin: the quota is a field there, the spend is not.
+#[test]
+fn quota_claude_gauge_from_the_payload_clears_the_spend() {
+    let fx = Fx::new();
+    quota_cache(&fx, Some("claude"), json!({ "quota_used_percent": 5.0 }));
+    let d = quota_run(&fx, seven(json!(40), json!(T + 9)));
+    assert_eq!(d.quota, Some(Quota { left: 60, resets_at: Some(T + 9) }));
+    assert_eq!(spend(&d), None);
+    // The rest of the status stays.
+    assert_eq!(d.status.as_ref().and_then(|s| s.used_context), Some(1000));
+    let payload: Value = serde_json::from_str(&zygo_hooks::statusline::plugins::StatusPayload::of(&d).text()).unwrap();
+    assert_eq!(payload["quota"], json!({ "left": 60, "resets_at": T + 9 }));
+    assert!(payload["status"].get("spend_usd").is_none_or(Value::is_null), "{payload}");
+    // No quota: the field is absent.
+    let d = quota_run(&fx, None);
+    let payload: Value = serde_json::from_str(&zygo_hooks::statusline::plugins::StatusPayload::of(&d).text()).unwrap();
+    assert!(payload.get("quota").is_none(), "{payload}");
+}
+
+/// Q§9: the payload values never reach `statusline.json`; the spend stays there.
+#[test]
+fn quota_payload_values_never_reach_the_cache() {
+    let fx = Fx::new();
+    quota_cache(&fx, Some("claude"), json!({}));
+    let before = std::fs::read(fx.dir.join("statusline.json")).unwrap();
+    let d = quota_run(&fx, seven(json!(40), json!(T + 9)));
+    assert!(d.quota.is_some());
+    let cache = fx.cache();
+    assert!(cache["status"].get("quota_used_percent").is_none() && cache["status"].get("quota_resets_at").is_none(), "{cache}");
+    assert_eq!(cache["status"]["spend_usd"].as_f64(), Some(3.41));
+    assert!(!String::from_utf8_lossy(&std::fs::read(fx.dir.join("statusline.json")).unwrap()).contains("seven_day"));
+    drop(before);
+    // A fetched status of kind `claude` that carries codex fields does not put the payload into the cache either.
+    let server = Server::ok(&SessionStatus { main_provider_kind: Some(zygo_config::ProviderKind::Claude), ..op13() });
+    let fx = Fx::served(&server);
+    let d = quota_run(&fx, seven(json!(10), json!(T + 9)));
+    assert_eq!(d.quota, Some(Quota { left: 90, resets_at: Some(T + 9) }));
+    let cache = fx.cache();
+    assert!(cache["status"].get("quota_used_percent").is_none() && cache["status"].get("quota_resets_at").is_none(), "{cache}");
+    assert_eq!(cache["status"]["spend_usd"].as_f64(), Some(3.41));
+}
+
+/// Q§9: the main kind `codex` takes the gauge from the status fields; the payload `rate_limits` is ignored.
+#[test]
+fn quota_codex_gauge_from_the_status_fields() {
+    let fx = Fx::new();
+    quota_cache(&fx, Some("codex"), json!({ "quota_used_percent": 25.0, "quota_resets_at": T + 77 }));
+    let d = quota_run(&fx, seven(json!(90), json!(T + 9)));
+    assert_eq!(d.quota, Some(Quota { left: 75, resets_at: Some(T + 77) }));
+    assert_eq!(spend(&d), None);
+    // No payload at all: the same.
+    let d = quota_run(&fx, None);
+    assert_eq!(d.quota, Some(Quota { left: 75, resets_at: Some(T + 77) }));
+    // The cached fields come back from `statusline.json` after a run.
+    let cache = fx.cache();
+    assert_eq!((cache["status"]["quota_used_percent"].as_f64(), cache["status"]["quota_resets_at"].as_u64()), (Some(25.0), Some(T + 77)));
+}
+
+/// Q§9: the `codex` fields go through the cache: a fetched status writes them, and the next run reads them back.
+#[test]
+fn quota_codex_fields_are_cached_from_the_fetched_status() {
+    let server = Server::ok(&SessionStatus {
+        main_provider_kind: Some(zygo_config::ProviderKind::Codex),
+        quota_used_percent: Some(30.0),
+        quota_resets_at: Some(T + 500),
+        ..op13()
+    });
+    let fx = Fx::served(&server);
+    let d = quota_run(&fx, None);
+    assert_eq!((d.quota, spend(&d)), (Some(Quota { left: 70, resets_at: Some(T + 500) }), None));
+    assert_eq!(server.hits(), 1);
+    let cache = fx.cache();
+    assert_eq!((cache["status"]["quota_used_percent"].as_f64(), cache["status"]["quota_resets_at"].as_u64()), (Some(30.0), Some(T + 500)));
+    assert_eq!(cache["status"]["spend_usd"].as_f64(), Some(3.41));
+    let d = quota_run(&fx, None);
+    assert_eq!((d.quota, server.hits()), (Some(Quota { left: 70, resets_at: Some(T + 500) }), 1));
+}
+
+/// Q§9: `codex` with a field that is not valid, or a reset at or before `now`.
+#[test]
+fn quota_codex_validity() {
+    let fx = Fx::new();
+    for u in [-1.0, 100.5] {
+        quota_cache(&fx, Some("codex"), json!({ "quota_used_percent": u, "quota_resets_at": T + 9 }));
+        let d = quota_run(&fx, None);
+        assert_eq!((d.quota, spend(&d)), (None, Some(3.41)), "{u}");
+    }
+    quota_cache(&fx, Some("codex"), json!({}));
+    let d = quota_run(&fx, seven(json!(40), json!(T + 9)));
+    assert_eq!((d.quota, spend(&d)), (None, Some(3.41)), "no status fields, the payload ignored");
+    quota_cache(&fx, Some("codex"), json!({ "quota_used_percent": 25.0, "quota_resets_at": T }));
+    assert_eq!(quota_run(&fx, None).quota, Some(Quota { left: 75, resets_at: None }));
+    quota_cache(&fx, Some("codex"), json!({ "quota_used_percent": 25.0 }));
+    assert_eq!(quota_run(&fx, None).quota, Some(Quota { left: 75, resets_at: None }));
+}
+
+/// Q§9: the kinds `api-key`, an unknown one (`grok`) and no kind give no gauge, and the spend stays.
+#[test]
+fn quota_other_kinds_give_no_gauge_and_keep_the_spend() {
+    let fx = Fx::new();
+    for kind in [Some("api-key"), Some("grok"), None] {
+        quota_cache(&fx, kind, json!({ "quota_used_percent": 25.0, "quota_resets_at": T + 9 }));
+        let d = quota_run(&fx, seven(json!(40), json!(T + 9)));
+        assert_eq!((d.quota, spend(&d)), (None, Some(3.41)), "{kind:?}");
+    }
+}
+
+/// Q§9: no status data at all: no gauge.
+#[test]
+fn quota_no_status_data_gives_no_gauge() {
+    let fx = Fx::new();
+    let d = quota_run(&fx, seven(json!(40), json!(T + 9)));
+    assert_eq!((d.quota, d.status.is_none()), (None, true));
+}
+
+/// Q§9, D17: a subscription kind with no valid quota keeps the spend.
+#[test]
+fn quota_subscription_without_a_valid_quota_keeps_the_spend() {
+    let fx = Fx::new();
+    quota_cache(&fx, Some("claude"), json!({}));
+    let d = quota_run(&fx, seven(json!("x"), json!(T + 9)));
+    assert_eq!((d.quota, spend(&d)), (None, Some(3.41)));
+    quota_cache(&fx, Some("codex"), json!({}));
+    let d = quota_run(&fx, None);
+    assert_eq!((d.quota, spend(&d)), (None, Some(3.41)));
+}
+
+/// Q§9, D18: a session that mixes kinds: the main kind decides, whatever the other sources hold.
+#[test]
+fn quota_mixed_session_the_main_kind_decides() {
+    let fx = Fx::new();
+    // Main `claude` with codex fields in the status: the payload wins.
+    quota_cache(&fx, Some("claude"), json!({ "quota_used_percent": 90.0, "quota_resets_at": T + 77 }));
+    assert_eq!(quota_run(&fx, seven(json!(40), json!(T + 9))).quota, Some(Quota { left: 60, resets_at: Some(T + 9) }));
+    // Main `codex` with a valid payload: the status fields win.
+    quota_cache(&fx, Some("codex"), json!({ "quota_used_percent": 90.0, "quota_resets_at": T + 77 }));
+    assert_eq!(quota_run(&fx, seven(json!(40), json!(T + 9))).quota, Some(Quota { left: 10, resets_at: Some(T + 77) }));
+    // Main `api-key` with both: nothing.
+    quota_cache(&fx, Some("api-key"), json!({ "quota_used_percent": 90.0, "quota_resets_at": T + 77 }));
+    assert_eq!(quota_run(&fx, seven(json!(40), json!(T + 9))).quota, None);
 }
