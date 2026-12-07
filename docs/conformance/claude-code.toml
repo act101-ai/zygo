@@ -325,7 +325,7 @@ evidence = ["test:crates/zygo-launch/tests/premise.rs::claude_code_plugin_snapsh
 [[grade]]
 criterion = "A-11.2"
 status = "met"
-evidence = ["test:crates/zygo-plugins/tests/snapshot.rs::claude_snapshot_has_plugin_dirs_and_the_embedded_plugin", "test:crates/zygo-launch/tests/claude_code.rs::settings_env_agents_and_mcp_match_fixtures"]
+evidence = ["test:crates/zygo-launch/tests/claude_code.rs::settings_env_agents_and_mcp_match_fixtures"]
 
 [[grade]]
 criterion = "A-11.3"

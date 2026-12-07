@@ -324,6 +324,17 @@ fn mk_upgrade_8_a_failed_step_leaves_the_other_file_and_the_failed_file_as_they_
 }
 
 #[test]
+fn mk_upgrade_8_a_user_config_that_does_not_parse_is_no_failure_of_the_step_and_stays_as_it_is() {
+    // The config load of the command reports it once; the step adds no second line.
+    let fx = Fx::new();
+    let p = paths(&fx);
+    std::fs::create_dir_all(p.config_file.parent().unwrap()).unwrap();
+    std::fs::write(&p.config_file, "[limits\nsecret-marker").unwrap();
+    assert_eq!(migrate::run(&p).unwrap(), Migrated::default());
+    assert_eq!(text(&p.config_file), "[limits\nsecret-marker");
+}
+
+#[test]
 fn mk_upgrade_8_no_file_is_made_when_nothing_exists() {
     let fx = Fx::new();
     let p = paths(&fx);
