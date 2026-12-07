@@ -67,6 +67,29 @@ pub const RECOVERY_FILE: &str = "auth.json.zygo-recovery";
 /// The largest answer of the token endpoint read.
 pub(crate) const ANSWER_MAX: usize = 1 << 20;
 
+/// The seven-day window of a Codex response (quota HUD design Q§5.3, D16): its used percent and its reset time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CodexQuota {
+    /// `x-codex-<w>-used-percent`, a finite number; range checks stay in the HUD.
+    pub used_percent: f64,
+    /// `x-codex-<w>-reset-at` when it is digits only, else `None`.
+    pub resets_at: Option<u64>,
+}
+
+/// The minutes of the seven-day window.
+const SEVEN_DAYS_MIN: u64 = 10080;
+
+/// The window of a response whose `x-codex-<w>-window-minutes` is 10080, the primary first. `None` with neither window
+/// at 10080, with no headers, or with a `used-percent` that is not a finite number; `resets_at` is `None` when
+/// `reset-at` is not digits.
+pub fn seven_day(headers: &HeaderMap) -> Option<CodexQuota> {
+    let text = |w: &str, f: &str| headers.get(format!("x-codex-{w}-{f}")).and_then(|v| v.to_str().ok()).map(str::trim);
+    let w = ["primary", "secondary"].into_iter().find(|w| text(w, "window-minutes").and_then(|m| m.parse::<u64>().ok()) == Some(SEVEN_DAYS_MIN))?;
+    let used_percent = text(w, "used-percent")?.parse::<f64>().ok().filter(|u| u.is_finite())?;
+    let resets_at = text(w, "reset-at").filter(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit())).and_then(|r| r.parse().ok());
+    Some(CodexQuota { used_percent, resets_at })
+}
+
 /// The account directory (A§5.6 item 1, A-D25): `default` or none = `<home>/.codex`; another name =
 /// `<data_dir>/auth/codex/<name>`.
 pub fn account_dir(paths: &Paths, home: &Path, account: Option<&str>) -> PathBuf {
