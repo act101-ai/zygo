@@ -7,9 +7,6 @@
   },
   "includeCoAuthoredBy": false,
   "autoMemoryEnabled": false,
-  "permissions": {
-    "denyInsteadOfPrompting": true
-  },
   "statusLine": {
     "type": "command",
     "command": "<ZYGO> hook statusline",

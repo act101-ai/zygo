@@ -9,7 +9,6 @@
  "attribution":{"commit":"","pr":"","sessionUrl":false},
  "includeCoAuthoredBy":false,
  "autoMemoryEnabled":false,
- "permissions":{"denyInsteadOfPrompting":true},
  "statusLine":{"type":"command","command":"<ZYGO> hook statusline","refreshInterval":30},
  "hooks":{
   "PreToolUse":[

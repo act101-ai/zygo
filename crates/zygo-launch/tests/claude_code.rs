@@ -471,7 +471,9 @@ fn settings_force_no_claude_attribution() {
         assert_eq!(s["attribution"], json!({"commit": "", "pr": "", "sessionUrl": false}), "{name}");
         assert_eq!(s["includeCoAuthoredBy"], json!(false), "{name}");
         assert_eq!(s["autoMemoryEnabled"], json!(false), "{name}");
-        assert_eq!(s["permissions"]["denyInsteadOfPrompting"], json!(true), "{name}");
+        if !name.contains("user") {
+            assert!(s.get("permissions").is_none(), "{name}");
+        }
         let guard = (Some("Edit|Write|NotebookEdit|Read|Bash".to_string()), format!("{} hook guard", shell_quote(&cc.zygo)));
         assert!(hook_commands(&s, "PreToolUse").contains(&guard), "{name}");
         if name.contains("user") {
@@ -480,7 +482,7 @@ fn settings_force_no_claude_attribution() {
             assert!(hook_commands(&s, "PreToolUse").contains(&(Some("Bash".to_string()), "user-pre".to_string())), "{name}");
             assert!(hook_commands(&s, "Stop").contains(&(None, "user-stop".to_string())), "{name}");
             assert_eq!(s["model"], "user-model", "{name}");
-            assert_eq!(s["permissions"], json!({"allow": ["Bash"], "denyInsteadOfPrompting": true}), "{name}");
+            assert_eq!(s["permissions"], json!({"allow": ["Bash"], "denyInsteadOfPrompting": false}), "{name}");
             assert_eq!(s["env"]["USER_VAR"], "1", "{name}");
             assert!(s["env"]["ANTHROPIC_BASE_URL"].as_str().is_some_and(|u| u.ends_with("/anthropic")), "{name}");
             assert_eq!(spec.lines, [MERGE_WARN], "{name}");
@@ -838,15 +840,15 @@ fn unreadable_user_settings_keep_only_zygos_file() {
     }
 }
 
-#[test] // §8.5 Flags: kills: a user `permissions` that is not an object and replaces zygo's `permissions`
-fn user_permissions_that_are_not_an_object_leave_zygos() {
+#[test] // §8.5 Flags: kills: zygo writes no `permissions`; a user `permissions` of any shape passes unchanged (operator, 2026-12-06)
+fn user_permissions_pass_as_the_user_wrote_them() {
     for value in ["5", "null", r#""x""#, "[]", "true"] {
         let fx = fx();
         let mut c = ctx(&fx, "");
         c.args = strings(&[&format!(r#"--settings={{"permissions": {value}, "autoMemoryEnabled": true}}"#)]);
         cc(&fx).build(&c).unwrap();
         let s = settings(&fx);
-        assert_eq!(s["permissions"], json!({"denyInsteadOfPrompting": true}), "{value}");
+        assert_eq!(s["permissions"], serde_json::from_str::<Value>(value).unwrap(), "{value}");
         assert_eq!(s["autoMemoryEnabled"], json!(false), "{value}");
     }
 }
