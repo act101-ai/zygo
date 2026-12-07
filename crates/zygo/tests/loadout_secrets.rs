@@ -585,8 +585,8 @@ fn config_check_refuses_a_bad_user_and_profile_compact() {
         (o.status.code(), out(&o).as_str()),
         (
             Some(11),
-            "error: user.compact: bad compact value `on`: use <tokens>, <n>k or <n>m from 100k to 10m, or off\n\
-             error: profile.a.compact: bad compact value `5k`: use <tokens>, <n>k or <n>m from 100k to 10m, or off\n"
+            "error: user.compact: bad value for [user] compact: `on`: use <tokens>, <n>k or <n>m from 100k to 10m, or off\n\
+             error: profile.a.compact: bad value for [profile.a] compact: `5k`: use <tokens>, <n>k or <n>m from 100k to 10m, or off\n"
         )
     );
 }

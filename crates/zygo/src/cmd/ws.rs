@@ -628,6 +628,12 @@ pub(crate) fn effective_compact(rec: &MemberRecord) -> Option<String> {
     }
 }
 
+/// A stored `zygo compact on` (`CompactOverride::Cleared`): the launch uses native compaction and no config layer
+/// (profile or `[user] compact`) sets a window. This is not `off`, which disables compaction.
+pub(crate) fn compact_cleared(rec: &MemberRecord) -> bool {
+    matches!(rec.compact, Some(CompactOverride::Cleared))
+}
+
 /// The resume note inputs of a member launch (W§8.2 step 4, W§9.4, AU72): none unless `note_pending`; bound to the
 /// agent session that the launch resumes, none for a fresh start.
 pub(crate) fn resume_note(rec: &MemberRecord, resumed: Option<&str>) -> Option<ResumeNote> {

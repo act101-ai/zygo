@@ -28,6 +28,9 @@ pub(crate) struct Launch {
     /// Compaction window in tokens, or off
     #[arg(long)]
     pub(crate) compact: Option<String>,
+    /// A stored `zygo compact on` of a saved member (`ws::compact_cleared`); never a flag.
+    #[arg(skip)]
+    pub(crate) compact_cleared: bool,
     /// Skip permission prompts
     #[arg(long)]
     pub(crate) yolo: bool,
@@ -103,6 +106,7 @@ pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) 
     o.pool_member = l.pool_member;
     o.server = l.server.clone();
     o.compact = compact;
+    o.compact_cleared = l.compact_cleared;
     o.yolo = l.yolo;
     o.definition = l.definition.clone();
     Ok(o)
@@ -130,6 +134,7 @@ pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
         passthrough: false,
         server: l.server.clone(),
         compact: super::super::ws::effective_compact(rec),
+        compact_cleared: super::super::ws::compact_cleared(rec),
         yolo: l.yolo,
         config_dir: if resumed { None } else { l.config_dir.clone() },
         name: None,
@@ -200,6 +205,7 @@ mod tests {
             passthrough: false,
             server: Some("https://s.invalid".into()),
             compact: compact.map(String::from),
+            compact_cleared: false,
             yolo: true,
             config_dir: None,
             name: None,
@@ -312,6 +318,23 @@ mod tests {
         assert_eq!(config_dir(&o).as_deref(), Some(d.as_str()));
         assert_eq!(o.env.0.iter().filter(|(k, _)| k == "CLAUDE_CONFIG_DIR").count(), 1);
         assert_eq!(o.env.get("PATH").map(|v| v.to_string_lossy().into_owned()).as_deref(), Some("/bin"));
+    }
+
+    #[test] // runtime `zygo compact on` is the top layer: a resume keeps native compaction, not the config layers
+    fn a_stored_cleared_override_reaches_the_launcher_as_cleared() {
+        use zygo_workspace::state::{CompactOverride, MemberRecord};
+        let mut r = MemberRecord::new(this_client());
+        r.launch.compact = Some("600k".into());
+        r.compact = Some(CompactOverride::Cleared);
+        let l = launch_of(&r, true);
+        assert_eq!((l.compact.as_deref(), l.compact_cleared), (None, true));
+        let o = opts(&l).unwrap();
+        assert_eq!((o.compact, o.compact_cleared), (None, true));
+        r.compact = Some(CompactOverride::Set("off".into()));
+        let o = opts(&launch_of(&r, true)).unwrap();
+        assert_eq!((o.compact, o.compact_cleared), (Some(WindowArg::Off), false));
+        r.compact = None;
+        assert!(!opts(&launch_of(&r, true)).unwrap().compact_cleared);
     }
 
     #[test]

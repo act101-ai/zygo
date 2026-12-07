@@ -168,15 +168,17 @@ fn loadout_checks(cfg: &Config, base: &PaneBase) -> Vec<Violation> {
 
 /// `[user] compact` and `[profile.<name>] compact`: the value must be one that `--compact` accepts (`on` is refused).
 fn scoped_compact_checks(cfg: &Config) -> Vec<Violation> {
-    let user = cfg.user.compact.as_deref().map(|v| ("user.compact".to_string(), v));
-    let profiles = cfg.profile.iter().filter_map(|(n, p)| p.compact.as_deref().map(|v| (format!("profile.{}.compact", seg(n)), v)));
+    let user = cfg.user.compact.as_deref().map(|v| ("user.compact".to_string(), "[user] compact".to_string(), v));
+    let profiles = cfg.profile.iter().filter_map(|(n, p)| {
+        p.compact.as_deref().map(|v| (format!("profile.{}.compact", seg(n)), format!("[profile.{}] compact", shown_field(n)), v))
+    });
     user.into_iter()
         .chain(profiles)
-        .filter(|(_, v)| zygo_proxy::session::parse_window_arg(v).is_none())
-        .map(|(path, v)| Violation {
+        .filter(|(_, _, v)| zygo_proxy::session::parse_window_arg(v).is_none())
+        .map(|(path, key, v)| Violation {
             severity: Severity::Error,
             path,
-            message: format!("bad compact value `{}`: use <tokens>, <n>k or <n>m from 100k to 10m, or off", shown_field(v)),
+            message: format!("bad value for {key}: `{}`: use <tokens>, <n>k or <n>m from 100k to 10m, or off", shown_field(v)),
         })
         .collect()
 }

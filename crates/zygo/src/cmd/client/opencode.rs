@@ -22,6 +22,9 @@ pub(crate) struct LaunchOpenCode {
     pub(crate) server: Option<String>,
     #[arg(long)]
     pub(crate) compact: Option<String>,
+    /// A stored `zygo compact on` of a saved member (`ws::compact_cleared`); never a flag.
+    #[arg(skip)]
+    pub(crate) compact_cleared: bool,
     #[arg(long)]
     pub(crate) yolo: bool,
     #[arg(long)]
@@ -77,6 +80,7 @@ pub(crate) fn launch_opts(a: &LaunchOpenCode, env: Env, cwd: PathBuf, paths: Pat
     o.profile = a.profile.clone();
     o.server = a.server.clone();
     o.compact = compact;
+    o.compact_cleared = a.compact_cleared;
     o.yolo = a.yolo;
     o.definition = a.definition.clone();
     Ok(o)
@@ -101,6 +105,7 @@ pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
         profile: l.profile.clone(),
         server: l.server.clone(),
         compact: super::super::ws::effective_compact(rec),
+        compact_cleared: super::super::ws::compact_cleared(rec),
         yolo: l.yolo,
         name: None,
         definition: l.definition.clone(),
@@ -144,6 +149,7 @@ mod tests {
             profile: Some("p1".into()),
             server: Some("https://example.invalid".into()),
             compact: compact.map(String::from),
+            compact_cleared: false,
             yolo: true,
             name: None,
             definition: None,

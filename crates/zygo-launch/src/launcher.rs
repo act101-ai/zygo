@@ -149,6 +149,9 @@ pub struct LaunchOpts {
     pub pool_member: bool,
     pub server: Option<String>,
     pub compact: Option<WindowArg>,
+    /// A stored `zygo compact on` at a resume: native compaction; no profile or `[user]` `compact` applies. `compact`
+    /// (the flag) still wins when both are set.
+    pub compact_cleared: bool,
     pub yolo: bool,
     pub env: Env,
     pub cwd: PathBuf,
@@ -224,6 +227,7 @@ impl LaunchOpts {
             pool_member: false,
             server: None,
             compact: None,
+            compact_cleared: false,
             yolo: false,
             env,
             cwd,
@@ -781,7 +785,12 @@ impl Session<'_> {
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
-        let window = resolve_compact(opts.compact, self.profile.as_ref(), self.cfg.config.user.compact.as_deref());
+        // A profile that the session refused is not applied (serve mode), so its `compact` is not either.
+        let profile = self.profile.as_ref().filter(|_| self.grant.profile_warning.is_none());
+        let (window, dropped) = resolve_compact(opts.compact, opts.compact_cleared, profile, self.cfg.config.user.compact.as_deref());
+        for l in &dropped {
+            out.line(l);
+        }
         let compact = window.map(|w| SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_compact(w)));
         if let Some(s) = signals::stopped() {
             return 128 + s;
@@ -1113,14 +1122,31 @@ fn finish(sd: &SessionDir, end: End, paths: &Paths) {
     session_dir::remove_except_results(sd);
 }
 
-/// The compaction window of a launch: `--compact` (a loadout pane's value arrives as the flag), else the applied
-/// profile's `compact`, else `[user] compact`. A config value that the `--compact` parser refuses is ignored; `zygo config
-/// check` reports it. No value: no window is set at launch.
-fn resolve_compact(flag: Option<WindowArg>, profile: Option<&Profile>, user: Option<&str>) -> Option<WindowArg> {
-    flag.or_else(|| {
-        let text = profile.and_then(|p| p.compact.as_deref()).or(user)?;
-        zygo_proxy::session::parse_window_arg(text)
-    })
+/// The compaction window of a launch, highest layer first: `--compact` (a loadout pane's value arrives as the flag),
+/// else `compact_cleared` (a stored `zygo compact on`: native compaction, no config layer applies), else the applied
+/// profile's `compact`, else `[user] compact`. Each config layer is parsed alone: a value that the `--compact` parser
+/// refuses is skipped for the next lower layer and gives one line in the second result (`zygo config check` reports
+/// it too). No value: no window is set at launch.
+fn resolve_compact(flag: Option<WindowArg>, cleared: bool, profile: Option<&Profile>, user: Option<&str>) -> (Option<WindowArg>, Vec<String>) {
+    if flag.is_some() || cleared {
+        return (flag, Vec::new());
+    }
+    let layers = [
+        profile.and_then(|p| p.compact.as_deref().map(|v| (format!("[profile.{}] compact", p.name), v))),
+        user.map(|v| ("[user] compact".to_string(), v)),
+    ];
+    let mut dropped = Vec::new();
+    for (key, v) in layers.into_iter().flatten() {
+        match zygo_proxy::session::parse_window_arg(v) {
+            Some(w) => return (Some(w), dropped),
+            None => dropped.push(format!(
+                "zygo: {} ignored: bad value `{}`: use <tokens>, <n>k or <n>m from 100k to 10m, or off",
+                zygo_plugins::check::esc(&key),
+                zygo_plugins::check::esc(v)
+            )),
+        }
+    }
+    (None, dropped)
 }
 
 /// The Claude account of a launch (auth providers design A§5.5, A-D20, A-D31): for Claude Code with an applied profile
@@ -1479,22 +1505,38 @@ mod tests {
     use zygo_core::Agent;
     use zygo_proxy::client::WindowArg::{Off, Tokens};
 
-    #[test] // the compaction window: the flag (a loadout pane arrives as the flag), else the profile, else `[user]`
-    fn compact_resolves_flag_over_profile_over_user() {
-        let p = Profile { compact: Some("200k".into()), ..Default::default() };
-        assert_eq!(resolve_compact(None, None, None), None, "no layer: no window");
-        assert_eq!(resolve_compact(None, None, Some("1m")), Some(Tokens(1_000_000)), "user value applies");
-        assert_eq!(resolve_compact(None, Some(&p), Some("1m")), Some(Tokens(200_000)), "profile over user");
-        assert_eq!(resolve_compact(None, Some(&Profile::default()), Some("off")), Some(Off), "profile without the key");
-        assert_eq!(resolve_compact(Some(Tokens(300_000)), Some(&p), Some("1m")), Some(Tokens(300_000)), "flag or pane over profile");
-        assert_eq!(resolve_compact(Some(Off), Some(&p), None), Some(Off), "flag off over profile");
-        assert_eq!(resolve_compact(None, Some(&p), None), Some(Tokens(200_000)), "profile alone");
+    fn prof(name: &str, compact: &str) -> Profile {
+        Profile { name: name.into(), compact: Some(compact.into()), ..Default::default() }
     }
 
-    #[test] // a config value that `--compact` refuses sets no window (`zygo config check` reports it)
-    fn compact_ignores_a_value_the_flag_refuses() {
-        assert_eq!(resolve_compact(None, None, Some("on")), None);
-        assert_eq!(resolve_compact(None, None, Some("5k")), None);
+    #[test] // the compaction window: the flag (a loadout pane arrives as the flag), else the profile, else `[user]`
+    fn compact_resolves_flag_over_profile_over_user() {
+        let p = prof("a", "200k");
+        let r = |f, c, p: Option<&Profile>, u| resolve_compact(f, c, p, u);
+        assert_eq!(r(None, false, None, None), (None, vec![]), "no layer: no window");
+        assert_eq!(r(None, false, None, Some("1m")).0, Some(Tokens(1_000_000)), "user value applies");
+        assert_eq!(r(None, false, Some(&p), Some("1m")).0, Some(Tokens(200_000)), "profile over user");
+        assert_eq!(r(None, false, Some(&Profile::default()), Some("off")).0, Some(Off), "profile without the key");
+        assert_eq!(r(Some(Tokens(300_000)), false, Some(&p), Some("1m")).0, Some(Tokens(300_000)), "flag or pane over profile");
+        assert_eq!(r(Some(Off), false, Some(&p), None).0, Some(Off), "flag off over profile");
+    }
+
+    #[test] // runtime `zygo compact on` (stored Cleared) is the top layer: no config layer applies, `off` is another thing
+    fn compact_cleared_ignores_the_config_layers() {
+        let p = prof("a", "200k");
+        assert_eq!(resolve_compact(None, true, Some(&p), Some("1m")), (None, vec![]));
+        assert_eq!(resolve_compact(Some(Off), true, Some(&p), Some("1m")).0, Some(Off), "a flag still wins");
+    }
+
+    #[test] // a layer that `--compact` refuses is skipped for the next lower layer, with one line each
+    fn compact_skips_an_invalid_layer_with_a_warning() {
+        let (w, lines) = resolve_compact(None, false, Some(&prof("a", "on")), Some("1m"));
+        assert_eq!(w, Some(Tokens(1_000_000)));
+        assert_eq!(lines, ["zygo: [profile.a] compact ignored: bad value `on`: use <tokens>, <n>k or <n>m from 100k to 10m, or off"]);
+        let (w, lines) = resolve_compact(None, false, Some(&prof("a", "5k")), Some("on"));
+        assert_eq!((w, lines.len()), (None, 2));
+        let (w, lines) = resolve_compact(None, false, Some(&prof("a", "300k")), Some("on"));
+        assert_eq!((w, lines.len()), (Some(Tokens(300_000)), 0), "a lower invalid layer is not read");
     }
 
     #[test] // UP-4, D52 (d) to (f): the gate of the exit line
