@@ -71,6 +71,7 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - AP-11: each status request runs the provider-key check, so a `keychain:` key is read from the OS key store on every status line poll (`crates/zygo-proxy/src/session.rs`, `main_provider`). [phase6:47]
 - Review (medium): `launch_mode::decide` ignores `require_zdr`, which stage 5 applies; with `require_zdr = true`, a non-ZDR `anthropic` and a ZDR `claude`, the launch picks key mode and each request fails with `zygo_claude_no_login` (`crates/zygo-launch/src/launch_mode.rs:103-106`). [phase6:71]
 - HB-8 (2026-12-06): the gpt-5.6 Sol, Terra and Luna pages state 2x input and 1.5x output above 272K input tokens but no cache rate; `LongContextPrices` needs `cache_read` and `cache_write`, so these rows have no `long_context` tier and long prompts are under-reported. Decide the cache rule (or an optional cache field) with the vendor text. [phase7:HB-8]
+- HB-13 investigation (2026-12-06): `zygo status` and the `X-Zygo-Work` header show `branch:main` while the repository is on `phase-7`; the header value is fixed at launch and is not the live work item. [phase7]
 
 ### plugin-host
 
