@@ -269,6 +269,8 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - MK-4 (2026-12-07): `README.md:3` still says act-lite comes from the built-in `act101` marketplace; the built-in marketplace is `zygo` since MK-2. No node's Files hold `README.md` after MK-4.
 - MK-4 (2026-12-07): `scripts/premises/ver.sh` (`pinned_agents`) rejects OpenCode "v2.4.3" against the minimum 2.4.3: the version word keeps its leading `v`.
 - MK-4 (2026-12-07): `crates/zygo-work/src/hooks.rs:252`: the comment describes the old `NAV_PLUGINS` shape.
+- MK-8 (2026-12-07): `scripts/ci/scope_test.py`: 6 `OutsideReads` tests fail on the branch (also at 190f7f90): `crates/zygo/tests/legacy_upgrade.rs` (MK-3) reads `crates/zygo-plugins/tests/fixtures/upgrade-0.6.6` with no `ALONE_READS` entry. The CI `scope-test` job fails until it is fixed; fix in the completion fix pass.
+- MK-8 (2026-12-07): `crates/zygo-plugins/tests/builtin.rs:401` `the_release_account_is_the_identity_of_the_release_commit` fails: MK-5 removed the act101 commit identity from `release.yml`. The test is stale; CI fails on `zygo-plugins` until the completion fix pass removes or retargets it.
 
 ### plugin-host
 
