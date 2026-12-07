@@ -401,7 +401,7 @@ JUDGED_LINKS = {}
 # a target of another crate, or a test, bench or example target, and no scan reads the call.
 JUDGED_CARGO_CALLS = {
     # `cargo build -p zygo-launch --bin stub-agent` (stub_agent): the source of that binary is
-    # crates/zygo-launch/tests/stub_agent, which OUTSIDE_READS gives to zygo-launch, thus to zygo.
+    # crates/zygo-launch/tests/stub_agent, which OUTSIDE_READS gives to zygo-launch and zygo (its own bin zygo-stub-agent).
     "crates/zygo/tests/common/mod.rs": "builds the stub-agent binary of zygo-launch; OUTSIDE_READS has its source",
     # Line 441 compares an error message of common/mod.rs with the text of that command; it runs no cargo.
     "crates/zygo-launch/tests/stub_member.rs": "an assertion on the text of the stub-agent build message; no call",
@@ -1106,13 +1106,14 @@ class OutsideReads(unittest.TestCase):
             self.assertTrue(missing[0].startswith("zygo-launch reads " + entry + " "), missing)
         # Guard (c). crates/zygo-launch/Cargo.toml gives a file in tests/ as the path of a `[[bin]]`, and
         # crates/zygo/src/cmd takes crates/zygo/tests/dead_port by `#[path]`. An alone entry does not cover them.
-        for entry, crate in (("crates/zygo-launch/tests/stub_agent", "zygo-launch"),
-                             ("crates/zygo-launch/tests/stub_hook", "zygo-launch"),
-                             ("crates/zygo/tests/dead_port", "zygo")):
-            self.assertIn((entry, (crate,)), scope.OUTSIDE_READS)
-            table = tuple(x for x in scope.OUTSIDE_READS if x != (entry, (crate,)))
-            missing = uncovered(reads, table, scope.ALONE_READS + ((entry, (crate,)),), self.tracked, self.members)
-            self.assertTrue(missing and all(m.startswith(crate + " reads " + entry) for m in missing), missing)
+        for entry, crates in (("crates/zygo-launch/tests/stub_agent", ("zygo", "zygo-launch")),
+                              ("crates/zygo-launch/tests/stub_hook", ("zygo-launch",)),
+                              ("crates/zygo/tests/dead_port", ("zygo",))):
+            self.assertIn((entry, crates), scope.OUTSIDE_READS)
+            table = tuple(x for x in scope.OUTSIDE_READS if x != (entry, crates))
+            missing = uncovered(reads, table, scope.ALONE_READS + ((entry, crates),), self.tracked, self.members)
+            self.assertTrue(missing and all(any(m.startswith(c + " reads " + entry) for c in crates) for m in missing),
+                            missing)
             self.assertTrue(all(m.endswith("add it to OUTSIDE_READS") for m in missing), missing)
 
     def test_source_only_readers_read_no_test_folder(self):
@@ -1195,7 +1196,7 @@ class OutsideReads(unittest.TestCase):
         self.assertEqual(found, set(JUDGED_CARGO_CALLS))
         self.assertIn("crates/zygo/tests/common/mod.rs", found)
         # The source of the binary that this call builds is a propagating input of zygo-launch.
-        self.assertIn(("crates/zygo-launch/tests/stub_agent", ("zygo-launch",)), scope.OUTSIDE_READS)
+        self.assertIn(("crates/zygo-launch/tests/stub_agent", ("zygo", "zygo-launch")), scope.OUTSIDE_READS)
         bad = ['    walk(&ws_root().join("crates").join(name).join("tests"));',
                '    walk(&ws_root().join("crates").join(name));',
                '    walk(&ws_root().join("crates"));',
