@@ -88,6 +88,8 @@ Acceptance covers 0%, 40% and 100% used, missing inputs, a narrow pane, and abse
 
 **Change 2026-12-05 (plugin host design PH§12, PH§6.1, D5, D17; node PH-27).** This feature is the on-request plugin `zygo-quota` (PH§6.1): it is not in the `zygo` binary and not in the default set, and a user adds it with `zygo plugins enable act101:zygo-quota`. It contributes a HUD segment to the core HUD frame (PH§6.1, PH§6.3). The text of this section is not rewritten here: its rewrite as a plugin spec against `zygo:host@1` comes first (D17). Where this text says built-in or default, read it as the history text.
 
+**Change 2026-12-06 (quota HUD design; node QH-8).** The quota HUD design (`docs/specs/2026-12-03-quota-hud-design.md`) replaces this section. Its Q§5 gives the segments `quota` and `quota.reset`, the data for `claude` and `codex`, the bar and the countdown. Where this section differs, the quota HUD design decides.
+
 ## 8. Decisions and proposed details
 
 | ID | Decision | Status |

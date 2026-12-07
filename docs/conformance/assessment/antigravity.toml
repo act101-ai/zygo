@@ -338,6 +338,11 @@ reason = "Mechanism: zygo mcp via mcp_config.json. plan_status listed as an MCP 
 source = ["https://antigravity.google/docs/mcp/"]
 
 [[grade]]
+criterion = "A-9.12"
+status = "not-met"
+reason = "no status surface that zygo writes"
+
+[[grade]]
 criterion = "A-10.1"
 status = "met"
 reason = "Mechanism: launcher builds the child environment of agy. zygo starts agy as a child and applies the §8.4 denylist; agy reads only $EDITOR and GEMINI_API_KEY."

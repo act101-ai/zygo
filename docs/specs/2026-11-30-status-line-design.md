@@ -106,6 +106,8 @@ A test fails unless: each name in the four lists is a declared segment of that l
 | `threshold` | 10 | `statusline` | 3 | 10 | no | `threshold` `dim` |
 | `tokens` | 11 | `statusline` | 4 | 6 | no | `tokens` `dim` |
 | `spend` | 12 | `statusline` | 5 | 11 | no | `spend` `green`, `spend.notional` `dim` |
+| `quota` | 12a | `statusline` | 5 | 11, after `spend` | no | `quota.low` `green`, `quota.mid` `yellow`, `quota.high` `red` |
+| `quota.reset` | 12a | `statusline` | 5 | 1, before `update` | no | `quota.reset` `dim` |
 | `cache` | 13 | `statusline` | 6 | 4 | no | `cache` `dim`, `cache.low` `red` |
 | `trimmed` | 14 | `results` | 7 | 3 | no | `trimmed` `dim` |
 | `runtime` | 14a | `statusline` | 8 | 5 | no | `runtime` `dim` |
@@ -116,6 +118,8 @@ A test fails unless: each name in the four lists is a declared segment of that l
 | `effort` | 6 | `statusline` | opt | 7 | no | `effort` `magenta` |
 | `mode` | 8 | `statusline` | opt | 2 | no | `mode` `dim`, `mode.serve` `green` |
 | `percent` | 9 | `statusline` | opt | 9 | no | `percent` `default` |
+
+*Change 2026-12-06 (quota HUD design Q§5.1, Q§5.2; node QH-8).* The two rows `quota` and `quota.reset` are new. Both are in the group of `spend`. `quota.reset` has drop rank 1, before `update` (QH-3 set it in `LINE_1_DROPS`); `quota` goes right after `spend`. The ranks of the other rows are relative and do not change. The rules of this section do not change. The rules of the gauge are in the quota HUD design (`docs/specs/2026-12-03-quota-hud-design.md`).
 
 Rules of the table:
 
@@ -175,6 +179,8 @@ The values above are the defaults (`LINE_1`, and `LINE_1_DROPS` without the segm
 - `drop` is the order in which segments are removed when the line is too wide: the first id goes first. A segment of the layout that is not in `drop` is not removed. The algorithm is today's (`fit`, `render.rs:838-848`): whole segments only; a line that is too wide after all drops is printed as it is.
 - When `drop` is not set, the drop order is `LINE_1_DROPS` without the ids that the layout does not hold. Thus a user who sets only `line1` gets a correct order.
 
+*Change 2026-12-06 (Q§5.2; node QH-8).* The default `line1` holds `["spend", "quota", "quota.reset"]` in the spend group (`spend` and `quota` never both show), and the default `drop` starts with `"quota.reset", "update"` and holds `"quota"` right after `"spend"`. The rules of this section do not change. A user whose `line1` is set and does not hold `quota` does not see the gauge. Rules: quota HUD design (`docs/specs/2026-12-03-quota-hud-design.md`).
+
 **Valid values.** `line1`: at least one group; no empty group; each id is a declared segment of line 1; no id two times. `drop`: each id is a declared segment of line 1 that is not pinned; no id two times. An id of `drop` that the layout does not hold is permitted and has no effect.
 
 **A bad value (SL-D6).** Four places check, and the hook writes nothing to stderr for a bad value:
@@ -203,6 +209,7 @@ A color value is one or two words in this order: an optional `bold` or `dim`; th
 - In 16-color mode (H AU23) an index prints its `/<name>` color, or the default foreground when it has none. In `NO_COLOR` mode no color prints.
 - The slots and their defaults are in the tables of SL§6.1 and SL§6.8. A slot that is not in the table keeps its default.
 - Fixed and not in a slot: the stripe, the logo, the reflection, the bar levels (60 % and 85 %), the cache level (50 %), and the dim color of empty bar cells.
+- *Change 2026-12-06 (Q§5.4; node QH-8):* the quota bar levels (more than 40 % left, 15 % to 40 %, less than 15 %) and the fixed quota styles are fixed and not in a slot. The three quota slots `quota.low`, `quota.mid` and `quota.high` and the slot `quota.reset` set the colors. Rules: the quota HUD design (`docs/specs/2026-12-03-quota-hud-design.md`).
 - Fault: a slot name that does not exist, or a value that is not of the grammar. The four checks of SL-D6 apply, slot by slot.
 
 ### 6.5 Layers, verb and preview (P5-5)
