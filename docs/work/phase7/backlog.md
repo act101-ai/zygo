@@ -278,6 +278,8 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - review (2026-12-07): `scripts/publish-marketplace.sh:57`: `StrictHostKeyChecking=accept-new` trusts the first GitHub host key; pin the published GitHub host keys before the deploy-key push.
 - review fix (2026-12-07): `crates/zygo-usage/src/module_metrics.rs` (`metric_rows`) reads `session`, `module` and `tool` as `String`; a non-UTF-8 value fails the read, as `tool_call_stats_in` did before the fix pass.
 - review fix (2026-12-07): `crates/zygo-usage/src/query.rs` `tool_call_stats_in`: several different non-UTF-8 names give several `("","")` rows, not one merged `other` row.
+- CI fix (2026-12-07): `crates/zygo/tests/legacy_upgrade.rs` took 65 s in one local run (6 s in another); above the 10 s test limit under load.
+- CI fix (2026-12-07): `scripts/test-check-premises.sh` (263 cases) takes about 4 minutes locally; above the 10 s test limit.
 
 ### plugin-host
 
