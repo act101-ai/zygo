@@ -152,13 +152,30 @@ fn layout_read_takes_line1_and_drop_and_leaves_out_a_bad_one() {
 }
 
 /// SL§6.3: `layout` is the set `line1`, else `LINE_1`; `drop_order` is the set `drop`, else `LINE_1_DROPS` without
-/// the ids that the layout does not hold (for the default layout: the 14 ids of the SL§6.3 example).
+/// the ids that the layout does not hold (for the default layout: the 14 ids of the SL§6.3 example, and the
+/// quota segments `quota` and `quota.reset` of QH-3).
 #[test]
 fn layout_and_drop_order_give_the_set_value_else_the_default() {
     let none = Settings::default();
     assert_eq!(none.layout(), groups(LINE_1));
-    let spec =
-        ["update", "trimmed", "cache", "runtime", "tokens", "threshold", "spend", "profile", "model", "bar", "stale", "worktree", "ctx", "work"];
+    let spec = [
+        "quota.reset",
+        "update",
+        "trimmed",
+        "cache",
+        "runtime",
+        "tokens",
+        "threshold",
+        "spend",
+        "quota",
+        "profile",
+        "model",
+        "bar",
+        "stale",
+        "worktree",
+        "ctx",
+        "work",
+    ];
     assert_eq!(none.drop_order(), ids(&spec));
     let custom = Settings { line1: Some(groups(&[&["model", "work"], &["git"]])), ..Default::default() };
     assert_eq!(custom.layout(), groups(&[&["model", "work"], &["git"]]));
