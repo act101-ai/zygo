@@ -476,9 +476,8 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
     assert_eq!(a[2], "--settings");
     assert_eq!(PathBuf::from(&a[3]), sd.join("settings.json"));
     assert_eq!(a[4], "--agents");
-    assert_eq!(a[6], "--plugin-dir");
-    assert_eq!(PathBuf::from(&a[7]), sd.join("plugins"));
-    assert_eq!(a[8..], ["--dangerously-skip-permissions", "--print", "hello"]);
+    // MK-8: no marketplace plugin is delivered here, so there is no `--plugin-dir`.
+    assert_eq!(a[6..], ["--dangerously-skip-permissions", "--print", "hello"]);
     // settings (§8.5)
     let q = spec_quote(&rig.zygo);
     let roles = zygo_config::builtin::defaults().role; // BTreeMap, sorted by name
@@ -534,10 +533,8 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
     }
     // MCP (A-6): the plain path, not a shell string
     assert_eq!(r.cap.mcp, json!({"mcpServers": {"zygo": {"command": rig.zygo.to_string_lossy(), "args": ["mcp", "--agent", "claude-code"]}}}));
-    // plugin snapshot (§15.3): the embedded plugin is on disk where --plugin-dir points
-    let manifest: Value = serde_json::from_str(&r.cap.plugins["zygo/.claude-plugin/plugin.json"]).unwrap();
-    assert_eq!(manifest["name"], "zygo");
-    assert!(r.cap.plugins["zygo/skills/zygo-cli/SKILL.md"].starts_with("---\nname: zygo-cli\n"));
+    // plugin snapshot (§15.3), MK-8: the binary writes no plugin of its own, so nothing is on disk for `--plugin-dir`
+    assert!(r.cap.plugins.is_empty(), "{:?}", r.cap.plugins.keys());
 }
 
 /// Runs, through `ZYGO_STUB_SHELL`, every command string in the generated settings. On Linux and macOS the shell is `/bin/sh`
@@ -703,7 +700,8 @@ fn opencode_child_environment_flags_and_inline_config_match_the_spec() {
         cfg["mcp"]["servers"]["zygo"],
         json!({"type": "local", "command": [rig.zygo.to_string_lossy(), "mcp", "--agent", "opencode"], "codemode": false, "protocol": "legacy"})
     );
-    assert!(r.cap.ocdir.contains_key("plugins/zygo/index.js") && r.cap.ocdir.contains_key("skills/zygo-zygo-cli/SKILL.md"));
+    // MK-8: the binary writes no client skill; `zygo:zygo` of the marketplace delivers it.
+    assert!(r.cap.ocdir.contains_key("plugins/zygo/index.js") && !r.cap.ocdir.contains_key("skills/zygo-zygo-cli/SKILL.md"));
     // C3, A-10.2: the token is only in the `token` file of the session dir
     let leaks: Vec<&String> = r.cap.session.iter().filter(|(k, v)| *k != "token" && v.contains(token)).map(|(k, _)| k).collect();
     assert!(leaks.is_empty(), "{leaks:?}");
