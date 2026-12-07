@@ -4,10 +4,16 @@ set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
-T=$(mktemp -d)
-trap 'rm -rf "$T"' EXIT
-trap 'rm -rf "$T"; exit 130' INT
-trap 'rm -rf "$T"; exit 143' TERM
+# TCP_BLOCK (set only for a job that the parallel run below starts): the file of one block of cases; the job
+# uses the scratch directory and the pristine tree of the run that started it and removes nothing.
+if [ -n "${TCP_BLOCK:-}" ]; then
+    T=$TCP_T
+else
+    T=$(mktemp -d)
+    trap 'rm -rf "$T"' EXIT
+    trap 'rm -rf "$T"; exit 130' INT
+    trap 'rm -rf "$T"; exit 143' TERM
+fi
 
 CASE=""
 OUT=""
@@ -43,6 +49,7 @@ OWN="fixtures/claude-code/settings-schema.json fixtures/codex/config.schema.json
     fixtures/codex/config.schema.source.txt fixtures/opencode/help/opencode.txt scripts/premises/live-claude.sh"
 # LINK: the cp option that makes a hard link for each file (set by mk_pristine), or nothing.
 LINK=""
+[ -z "${TCP_BLOCK:-}" ] || LINK=$TCP_LINK
 
 # mk_pristine: makes $PR and its checksum list $PR.sums, and sets LINK.
 mk_pristine() {
@@ -95,7 +102,7 @@ pristine_guard() {
 # (a copy when LINK is empty); and fixtures/codex (made when the tree has none). Prints its path.
 mk() {
     tick other
-    d="$T/$1"
+    d="$T/${TCP_K:+$TCP_K-}$1"
     mkdir -p "$d/scripts" "$d/fixtures/codex"
     cp "$PR/scripts/check-premises.sh" "$d/scripts/"
     # shellcheck disable=SC2086
@@ -241,16 +248,17 @@ expect_fail_prefix() {
 # a process that writes into a pipe whose reader has exited gets EPIPE and may print an error on
 # stderr in place of a silent death.
 ERR=""
+ERRF="$T/err.${TCP_K:-0}"
 run_split() {
     pristine_guard
     tick other
     if [ "${4:-}" = nopipe ]; then
-        OUT=$( (trap '' PIPE; export N2_FORBIDDEN_NAMES="$2"; exec "$3" "$1/scripts/check-premises.sh") 2>"$T/err")
+        OUT=$( (trap '' PIPE; export N2_FORBIDDEN_NAMES="$2"; exec "$3" "$1/scripts/check-premises.sh") 2>"$ERRF")
     else
-        OUT=$( (export N2_FORBIDDEN_NAMES="$2"; exec "$3" "$1/scripts/check-premises.sh") 2>"$T/err")
+        OUT=$( (export N2_FORBIDDEN_NAMES="$2"; exec "$3" "$1/scripts/check-premises.sh") 2>"$ERRF")
     fi
     RC=$?
-    ERR=$(cat "$T/err")
+    ERR=$(cat "$ERRF")
     N=$((N + 1))
     tick check
 }
@@ -273,7 +281,263 @@ expect_fail_alone() {
     expect_fail "$1"
 }
 
-mk_pristine
+# TCP_SERIAL=1 runs the cases one after the other in this process. By default the cases are split at the
+# lines that start with CASE= into blocks, and a bounded number of jobs (TCP_JOBS; default the number of
+# processors, at most 16) runs the blocks at the same time, each in its own process. A block makes its own
+# trees with mk, so no block needs the state of another; what the blocks share (functions, constants, the
+# shim directories) is defined above the line "# TCP_CASES". The first block that fails (in file order)
+# gives the message and the exit 1; the cases of the blocks are counted. The text after "# TCP_EPILOGUE"
+# runs after all the blocks.
+# lnof <dir> <line>: the line number of the exact line in <dir>/docs/premises.md.
+lnof() {
+    grep -nxF -- "$2" "$1/docs/premises.md" | cut -d: -f1
+}
+
+# hdr_twice <dir> <first> <second>: inserts both header lines after the `tmux: ` line, in that order.
+# PC-13: it first drops the copy's real `Codex: ` header lines before the first `## ` (since PC-12).
+hdr_twice() {
+    awk -v a="$2" -v b="$3" '/^Codex: / && !h { next } /^## / { h = 1 } { print } /^tmux: / { print a; print b }' "$1/docs/premises.md" > "$1/docs/premises.md.new" &&
+        mv "$1/docs/premises.md.new" "$1/docs/premises.md"
+    [ "$(grep -c '^Codex: ' "$1/docs/premises.md")" -eq 2 ] || fail "planted change did not apply"
+}
+
+# TF-3 round 3 helpers.
+# pad_after <file> <ERE> <n> <line>: inserts the line n times after the first line that matches the ERE.
+pad_after() {
+    R="$2" L="$4" awk -v n="$3" '{ print } !d && $0 ~ ENVIRON["R"] { for (i = 0; i < n; i++) print ENVIRON["L"]; d = 1 }' "$1" > "$1.new" &&
+        mv "$1.new" "$1"
+}
+
+# pad_before <file> <ERE> <n> <line>: inserts the line n times before the first line that matches the ERE.
+pad_before() {
+    R="$2" L="$4" awk -v n="$3" '!d && $0 ~ ENVIRON["R"] { for (i = 0; i < n; i++) print ENVIRON["L"]; d = 1 } { print }' "$1" > "$1.new" &&
+        mv "$1.new" "$1"
+}
+
+# sec_sub <file> <start ERE> <end ERE> <text> <new text>: in each line from the line that matches the
+# start ERE to the line before the one that matches the end ERE, the first <text> becomes <new text>
+# (a SOH in it then becomes a NUL).
+sec_sub() {
+    A="$2" B="$3" X="$4" Y="$5" awk '$0 ~ ENVIRON["A"] { f = 1 } $0 ~ ENVIRON["B"] { f = 0 }
+        f && (i = index($0, ENVIRON["X"])) { $0 = substr($0, 1, i - 1) ENVIRON["Y"] substr($0, i + length(ENVIRON["X"])) } { print }' "$1" > "$1.new" &&
+        mv "$1.new" "$1"
+    soh_to_nul "$1"
+}
+
+# spec_nul_case <name> <start ERE> <end ERE> <note text> <failure text>: a NUL inside the dated note
+# of a failed row in that spec section.
+spec_nul_case() {
+    CASE="TF-3 R3-3: under bash, a NUL inside the $1 note"
+    D=$(mk "tf3_note$1")
+    sec_sub "$D/$ZSPEC" "$2" "$3" "$4" "$(printf '%s' "$4" | sed "s/N2/N${SOH}2/")"
+    run_split "$D" '' bash
+    if [ -n "$AWK_NUL" ]; then expect_ok_alone; else expect_fail_alone "$5"; fi
+}
+
+# spec_pad_case <name> <ERE of the next heading>: many lines at the end of that spec section, after
+# the dated note of its failed row.
+spec_pad_case() {
+    CASE="TF-3 R3-4: under bash with SIGPIPE ignored, a large spec section $1"
+    D=$(mk "tf3_pipesec$1")
+    pad_before "$D/$ZSPEC" "$2" 4000 'padding text at the end of the section, to fill a pipe buffer'
+    run_split "$D" '' bash nopipe
+    expect_ok_alone
+}
+
+# find_pad_case <name> <kind> <name prefix> <failure prefix>: 1000 entries of that kind (file or
+# symlink) with long names in fixtures/codex/pad, so the find output is larger than a pipe buffer.
+# find's stderr goes to /dev/null in the script (a scope path may be missing), so an EPIPE of find
+# is not seen on stderr; these cases keep the result (the first path find prints).
+find_pad_case() {
+    CASE="TF-3 R3-4: under bash with SIGPIPE ignored, many paths $1"
+    D=$(mk "tf3_pipefind$2")
+    mkdir -p "$D/fixtures/codex/pad"
+    i=0
+    while [ "$i" -lt 1000 ]; do
+        f="$D/fixtures/codex/pad/$3-padding-name-long-enough-to-fill-a-pipe-buffer-with-few-entries-of-the-find-output-$i"
+        if [ "$2" = link ]; then ln -s pc1.txt "$f"; else : > "$f"; fi
+        i=$((i + 1))
+    done
+    run_split "$D" '' bash nopipe
+    expect_no_stderr
+    expect_fail_prefix "$4"
+}
+
+# env_case <name> <planted line> <failure text after "forbidden content ">: one planted line in
+# fixtures/claude-code, and the failure it must give.
+env_case() {
+    CASE="PC-13 R1: $1"
+    D=$(mk "pc13r1_$N")
+    printf '%s\n' "$2" > "$D/fixtures/claude-code/plant.txt"
+    run "$D"
+    expect_fail "forbidden content ($3): fixtures/claude-code/plant.txt:1:$2"
+}
+
+# env_file <name> <file> <planted line> <failure text after "forbidden content ">: as env_case, in the
+# named file under fixtures/claude-code.
+env_file() {
+    CASE="PC-13 R2: $1"
+    D=$(mk "pc13r2_$N")
+    printf '%s\n' "$3" > "$D/fixtures/claude-code/$2"
+    run "$D"
+    expect_fail "forbidden content ($4): $(printf '%s\n' "fixtures/claude-code/$2:1:$3" | cut -c1-160)"
+}
+
+# run_shim <dir> <shim dir>: as run, with the shim dir first on PATH.
+run_shim() {
+    pristine_guard
+    tick other
+    OUT=$(unset N2_FORBIDDEN_NAMES; SED_REAL="$SED_REAL" PATH="$2:$PATH" sh "$1/scripts/check-premises.sh" 2>&1)
+    RC=$?
+    N=$((N + 1))
+    tick check
+}
+
+# run_grepfail <dir> <GF_A> <GF_B> [<names>]: as run_names, with the grepfail shim first on PATH.
+run_grepfail() {
+    pristine_guard
+    tick other
+    OUT=$(N2_FORBIDDEN_NAMES="${4:-}" GREP_REAL="$GREP_REAL" GF_A="$2" GF_B="$3" PATH="$T/grepfail:$PATH" sh "$1/scripts/check-premises.sh" 2>&1)
+    RC=$?
+    N=$((N + 1))
+    tick check
+}
+
+# expect_line <text>: exit 1 and a line of the output that starts "check-premises: <text>".
+expect_line() {
+    [ "$RC" -eq 1 ] || fail "exit $RC, expected 1"
+    case "
+$OUT" in *"
+check-premises: $1"*) ;; *) fail "no line starts with 'check-premises: $1'" ;; esac
+}
+
+ID_FORM="is empty or not of the form [A-Za-z0-9][A-Za-z0-9-]*"
+NOHDR="has no header line 'Cursor: <version>' before the first '## ' of docs/premises.md"
+INREPO='is not a plain path inside the repository (a symlink, `.`/`//` part, or unreadable directory)'
+SCH=fixtures/claude-code/settings-schema.json
+SRC=fixtures/claude-code/settings-schema.source.txt
+CSCH=fixtures/codex/config.schema.json
+CSRC=fixtures/codex/config.schema.source.txt
+LIVE=scripts/premises/live-claude.sh
+MAILF=fixtures/codex/mail.txt
+ZERO=0000000000000000000000000000000000000000000000000000000000000000
+BINF=fixtures/codex/bin.dat
+ZSPEC=docs/specs/2026-11-18-zygo-design.md
+TAB=$(printf '\t')
+CR=$(printf '\r')
+NBSP=$(printf '\302\240')
+XN="x-api""-key"
+XU="X-Api""-Key"
+FF=$(printf '\377')
+BQ='\\\"'
+SED_REAL=$(command -v sed)
+GREP_REAL=$(command -v grep)
+TR_REAL=$(command -v tr)
+AWK_NUL=""
+[ "$(printf 'a\000b\n' | awk '{ print length($0) }')" != 3 ] || AWK_NUL=1
+
+shim_dirs() {
+mkdir -p "$T/sedfail" "$T/sedbsd"
+cat > "$T/sedfail/sed" <<'SHIM'
+#!/bin/sh
+case "$*" in *omitted*)
+    in=$(cat)
+    case "
+$in" in *"
+"fixtures/codex/xk.txt:* | *zzplant*) exit 1 ;; esac
+    printf '%s\n' "$in" | "$SED_REAL" "$@"
+    exit ;;
+esac
+exec "$SED_REAL" "$@"
+SHIM
+cat > "$T/sedbsd/sed" <<'SHIM'
+#!/bin/sh
+case "$*" in *omitted*)
+    if [ "${LC_ALL:-}" != C ]; then
+        in=$(cat)
+        case "$in" in *"$(printf '\377')"*) echo "sed: RE error: illegal byte sequence" >&2; exit 1 ;; esac
+        printf '%s\n' "$in" | "$SED_REAL" "$@"
+        exit
+    fi ;;
+esac
+exec "$SED_REAL" "$@"
+SHIM
+chmod +x "$T/sedfail/sed" "$T/sedbsd/sed"
+mkdir -p "$T/grepfail"
+cat > "$T/grepfail/grep" <<'SHIM'
+#!/bin/sh
+a=$*
+if printf '%s' "$a" | "$GREP_REAL" -qF -- "$GF_A" && printf '%s' "$a" | "$GREP_REAL" -qF -- "$GF_B"; then
+    echo "grep: shim error" >&2
+    exit 2
+fi
+exec "$GREP_REAL" "$@"
+SHIM
+chmod +x "$T/grepfail/grep"
+mkdir -p "$T/trbsd"
+cat > "$T/trbsd/tr" <<'SHIM'
+#!/bin/sh
+if [ "${LC_ALL:-}" != C ]; then
+    f=$(mktemp "${TMPDIR:-/tmp}/trbsd.XXXXXX") || exit 1
+    cat > "$f"
+    if LC_ALL=C "$GREP_REAL" -q "$(printf '\377')" "$f"; then
+        rm -f "$f"
+        echo "tr: Illegal byte sequence" >&2
+        exit 1
+    fi
+    "$TR_REAL" "$@" < "$f"
+    s=$?
+    rm -f "$f"
+    exit "$s"
+fi
+exec "$TR_REAL" "$@"
+SHIM
+chmod +x "$T/trbsd/tr"
+}
+
+# TCP_DISPATCH
+if [ -z "${TCP_BLOCK:-}" ]; then
+    mk_pristine
+    shim_dirs
+    if [ "${TCP_SERIAL:-}" != 1 ]; then
+        J=${TCP_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null)}
+        case $J in '' | *[!0-9]* | 0) J=4 ;; esac
+        [ "$J" -le 16 ] || J=16
+        mkdir "$T/blk" || fail "no scratch directory"
+        awk -v d="$T/blk" '
+            /^# TCP_CASES$/ { on = 1; next }
+            /^# TCP_EPILOGUE$/ { on = 2; next }
+            on == 1 && /^CASE=/ { if (f != "") close(f); f = sprintf("%s/%03d", d, ++n) }
+            on == 1 && f != "" { print > f }
+            on == 2 { print > (d "/epilogue") }' "$0"
+        export TCP_T="$T" TCP_LINK="$LINK" TCPLOG="${TCPLOG:-}"
+        # The blocks that hold the most runs start first (one awk run counts them).
+        awk '/^[[:space:]]*(run|run_names|run_split|run_shim|run_grepfail)( |$)|check-premises\.sh/ { c[FILENAME]++ }
+            FNR == 1 { c[FILENAME] += 0 }
+            END { for (f in c) print c[f], f }' "$T"/blk/[0-9]* | sort -rn | awk '{ print $2 }' |
+            xargs -P "$J" -I '{}' sh -c 'TCP_BLOCK=$1 TCP_K=${1##*/} sh "$0" >"$1.out" 2>&1; echo $? >"$1.rc"' "$0" '{}'
+        N=0
+        for b in "$T"/blk/[0-9]*; do
+            case ${b##*/} in *.*) continue ;; esac
+            if [ ! -s "$b.rc" ] || [ "$(cat "$b.rc")" != 0 ]; then
+                cat "$b.out" >&2
+                [ -s "$b.rc" ] || echo "test-check-premises: a job died: $b" >&2
+                exit 1
+            fi
+            N=$((N + $(cat "$b.n")))
+        done
+        CASE="epilogue"
+        . "$T/blk/epilogue"
+        exit 0
+    fi
+else
+    # The job removes its own trees at the end (the removals of all the jobs then run at the same time).
+    trap 'echo "$N" >"$TCP_BLOCK.n"; rm -rf "$T/$TCP_K"-*' EXIT
+    . "$TCP_BLOCK"
+    exit 0
+fi
+
+# TCP_CASES
 
 CASE="real tree"
 D=$(mk real)
@@ -381,12 +645,7 @@ case "$OUT" in
     *) fail "output does not start with 'check-premises: forbidden content (macOS home path): fixtures/codex/other.json:'" ;;
 esac
 
-# lnof <dir> <line>: the line number of the exact line in <dir>/docs/premises.md.
-lnof() {
-    grep -nxF -- "$2" "$1/docs/premises.md" | cut -d: -f1
-}
 
-ID_FORM="is empty or not of the form [A-Za-z0-9][A-Za-z0-9-]*"
 
 CASE="a row with an empty Id"
 D=$(mk emptyid)
@@ -582,13 +841,6 @@ grep -q 'ph2/other.txt' "$D/docs/premises.md" || fail "planted change did not ap
 run "$D"
 expect_fail "PH2: the evidence does not name fixtures/plugin-host/ph2/result.json"
 
-# hdr_twice <dir> <first> <second>: inserts both header lines after the `tmux: ` line, in that order.
-# PC-13: it first drops the copy's real `Codex: ` header lines before the first `## ` (since PC-12).
-hdr_twice() {
-    awk -v a="$2" -v b="$3" '/^Codex: / && !h { next } /^## / { h = 1 } { print } /^tmux: / { print a; print b }' "$1/docs/premises.md" > "$1/docs/premises.md.new" &&
-        mv "$1/docs/premises.md.new" "$1/docs/premises.md"
-    [ "$(grep -c '^Codex: ' "$1/docs/premises.md")" -eq 2 ] || fail "planted change did not apply"
-}
 
 CASE="the same header line twice"
 D=$(mk hdrsame)
@@ -621,7 +873,6 @@ add_row "$D" "$(row PC99 Codex 0.172.0 verified fixtures/codex/pc1.txt)"
 run "$D"
 expect_ok
 
-NOHDR="has no header line 'Cursor: <version>' before the first '## ' of docs/premises.md"
 
 CASE="a date cell with a backslash sequence"
 D=$(mk datebs)
@@ -741,7 +992,6 @@ echo 'outside evidence' > "$T/symdir_out/ev.sh"
 ln -s "$T/symdir_out" "$D/scripts/premises/ext"
 add_row "$D" "$(row PC99 tmux 3.2 verified scripts/premises/ext/ev.sh)"
 run "$D"
-INREPO='is not a plain path inside the repository (a symlink, `.`/`//` part, or unreadable directory)'
 expect_fail "PC99: evidence path scripts/premises/ext/ev.sh $INREPO"
 
 # PC-9 round 3 (G4): a '.' or '//' part in the directory is refused too, with the same message.
@@ -818,10 +1068,6 @@ L='    | PC97 | indented |' awk '{ print } /^\| Q7 \|/ { print ENVIRON["L"] }' "
 run "$D"
 expect_fail "docs/premises.md:$(lnof "$D" "$(grep '^| PW6 |' "$D/docs/premises.md")"): row 'PW6' is outside the Results table"
 
-SCH=fixtures/claude-code/settings-schema.json
-SRC=fixtures/claude-code/settings-schema.source.txt
-CSCH=fixtures/codex/config.schema.json
-CSRC=fixtures/codex/config.schema.source.txt
 
 CASE="a name appended to the verbatim schema"
 D=$(mk verb_append)
@@ -869,7 +1115,6 @@ ln -s ../../../fixtures/opencode/help/opencode.txt "$D/scripts/premises/live/lin
 run "$D"
 expect_fail "scripts/premises/live/link.txt is a symlink; a symlink in the scan scope is not scanned and is not evidence"
 
-LIVE=scripts/premises/live-claude.sh
 CASE="a forbidden name in a live script"
 D=$(mk live_name)
 printf '%s\n' '# owner alice' >> "$D/$LIVE"
@@ -955,7 +1200,6 @@ printf '%s\n' '# key sk-ant-test' > "$D/fixtures/codex/a b.txt"
 run "$D"
 expect_fail "a path in the scan scope holds whitespace: 'fixtures/codex/a b.txt'"
 
-MAILF=fixtures/codex/mail.txt
 CASE="G4: a percent-hack address at example.invalid"
 D=$(mk g4_pct)
 printf '%s\n' 'bob%corp.com@example.invalid' > "$D/$MAILF"
@@ -1074,7 +1318,6 @@ grep -q "^sha256: $SPIN   \$" "$D/$SRC" || fail "planted change did not apply"
 run "$D"
 expect_ok
 
-ZERO=0000000000000000000000000000000000000000000000000000000000000000
 CASE="G7: the first of two sha256 lines is right"
 D=$(mk g7_first)
 L="sha256: $ZERO" awk '{ print } /^sha256:/ { print ENVIRON["L"] }' "$D/$SRC" > "$D/$SRC.new" && mv "$D/$SRC.new" "$D/$SRC"
@@ -1096,7 +1339,6 @@ expect_fail "scripts/premises/live-zz.sh is a symlink; a symlink in the scan sco
 
 # grep reads every file as text (-a), so a hit in a binary file is a line with its content, not a
 # "Binary file … matches" message (stdout on BSD grep, stderr on GNU grep).
-BINF=fixtures/codex/bin.dat
 CASE="H1: a binary file with an e-mail address"
 D=$(mk h1_mail)
 printf 'a\0b bob@corp.com\n' > "$D/$BINF"
@@ -1275,31 +1517,8 @@ rl=$(grep -n '^| PC99 |' "$D/docs/premises.md" | cut -d: -f1)
 run_split "$D" '' bash
 expect_fail_alone "docs/premises.md:$rl: row 'PC99' holds a SOH byte (\\001), the placeholder of an escaped '|'"
 
-# TF-3 round 3 helpers.
-# pad_after <file> <ERE> <n> <line>: inserts the line n times after the first line that matches the ERE.
-pad_after() {
-    R="$2" L="$4" awk -v n="$3" '{ print } !d && $0 ~ ENVIRON["R"] { for (i = 0; i < n; i++) print ENVIRON["L"]; d = 1 }' "$1" > "$1.new" &&
-        mv "$1.new" "$1"
-}
-# pad_before <file> <ERE> <n> <line>: inserts the line n times before the first line that matches the ERE.
-pad_before() {
-    R="$2" L="$4" awk -v n="$3" '!d && $0 ~ ENVIRON["R"] { for (i = 0; i < n; i++) print ENVIRON["L"]; d = 1 } { print }' "$1" > "$1.new" &&
-        mv "$1.new" "$1"
-}
-# sec_sub <file> <start ERE> <end ERE> <text> <new text>: in each line from the line that matches the
-# start ERE to the line before the one that matches the end ERE, the first <text> becomes <new text>
-# (a SOH in it then becomes a NUL).
-sec_sub() {
-    A="$2" B="$3" X="$4" Y="$5" awk '$0 ~ ENVIRON["A"] { f = 1 } $0 ~ ENVIRON["B"] { f = 0 }
-        f && (i = index($0, ENVIRON["X"])) { $0 = substr($0, 1, i - 1) ENVIRON["Y"] substr($0, i + length(ENVIRON["X"])) } { print }' "$1" > "$1.new" &&
-        mv "$1.new" "$1"
-    soh_to_nul "$1"
-}
 # AWK_NUL: 1 when awk reads a NUL as a character (gawk, mawk); empty when a NUL ends the line for it
 # (BSD awk). The spec section cases expect the pre-TF-3 result of the host's awk.
-AWK_NUL=""
-[ "$(printf 'a\000b\n' | awk '{ print length($0) }')" != 3 ] || AWK_NUL=1
-ZSPEC=docs/specs/2026-11-18-zygo-design.md
 
 # TF-3 round 3 R3-1: after the first hit line, the hit loops only read to the end (no drop script),
 # so a rule with a drop script and many hit lines is as fast as one hit; the failure line stays.
@@ -1336,15 +1555,6 @@ soh_to_nul "$D/docs/premises.md"
 run_split "$D" '' bash
 expect_ok_alone
 
-# spec_nul_case <name> <start ERE> <end ERE> <note text> <failure text>: a NUL inside the dated note
-# of a failed row in that spec section.
-spec_nul_case() {
-    CASE="TF-3 R3-3: under bash, a NUL inside the $1 note"
-    D=$(mk "tf3_note$1")
-    sec_sub "$D/$ZSPEC" "$2" "$3" "$4" "$(printf '%s' "$4" | sed "s/N2/N${SOH}2/")"
-    run_split "$D" '' bash
-    if [ -n "$AWK_NUL" ]; then expect_ok_alone; else expect_fail_alone "$5"; fi
-}
 spec_nul_case 19 '^## 19\. ' '^## 19a\. ' 'N2, P6a:' 'P6a: failed, but spec §19 has no dated note *(Note YYYY-MM-DD, N2, P6a: …)*'
 spec_nul_case 19a '^## 19a\. ' '^## 20\. ' 'N2, Q7:' 'Q7: failed, but spec §19a has no dated note *(Note YYYY-MM-DD, N2, Q7: …)*'
 spec_nul_case 10.5 '^### 10\.5 ' '^### 10\.6 ' 'N2, P6a:' 'P6a: failed, but spec §10.5 has no dated note amending the language list'
@@ -1373,37 +1583,10 @@ add_lines "$D" '| PX1 | x |'
 run_split "$D" '' bash nopipe
 expect_fail_alone "docs/premises.md:$hl: row 'PX1' is outside the Results table"
 
-# spec_pad_case <name> <ERE of the next heading>: many lines at the end of that spec section, after
-# the dated note of its failed row.
-spec_pad_case() {
-    CASE="TF-3 R3-4: under bash with SIGPIPE ignored, a large spec section $1"
-    D=$(mk "tf3_pipesec$1")
-    pad_before "$D/$ZSPEC" "$2" 4000 'padding text at the end of the section, to fill a pipe buffer'
-    run_split "$D" '' bash nopipe
-    expect_ok_alone
-}
 spec_pad_case 19 '^## 19a\. '
 spec_pad_case 19a '^## 20\. '
 spec_pad_case 10.5 '^### 10\.6 '
 
-# find_pad_case <name> <kind> <name prefix> <failure prefix>: 1000 entries of that kind (file or
-# symlink) with long names in fixtures/codex/pad, so the find output is larger than a pipe buffer.
-# find's stderr goes to /dev/null in the script (a scope path may be missing), so an EPIPE of find
-# is not seen on stderr; these cases keep the result (the first path find prints).
-find_pad_case() {
-    CASE="TF-3 R3-4: under bash with SIGPIPE ignored, many paths $1"
-    D=$(mk "tf3_pipefind$2")
-    mkdir -p "$D/fixtures/codex/pad"
-    i=0
-    while [ "$i" -lt 1000 ]; do
-        f="$D/fixtures/codex/pad/$3-padding-name-long-enough-to-fill-a-pipe-buffer-with-few-entries-of-the-find-output-$i"
-        if [ "$2" = link ]; then ln -s pc1.txt "$f"; else : > "$f"; fi
-        i=$((i + 1))
-    done
-    run_split "$D" '' bash nopipe
-    expect_no_stderr
-    expect_fail_prefix "$4"
-}
 find_pad_case 'with whitespace' space 'a b' "a path in the scan scope holds whitespace: 'fixtures/codex/pad/a b-padding-name-"
 find_pad_case "with ':'" colon 'a:b' 'a path in the scan scope holds '"':'"': fixtures/codex/pad/a:b-padding-name-'
 find_pad_case 'that are symlinks' link 'ab' 'fixtures/codex/pad/ab-padding-name-'
@@ -1448,16 +1631,6 @@ expect_ok
 
 # PC-13 review round 1 F5, F6, F8: the forms of scrub.py ENV_SHELL and ENV_OS, the exact placeholders
 # only, and an escaped backslash then "n" is not a newline. F3: the Stainless arch and runtime version.
-TAB=$(printf '\t')
-# env_case <name> <planted line> <failure text after "forbidden content ">: one planted line in
-# fixtures/claude-code, and the failure it must give.
-env_case() {
-    CASE="PC-13 R1: $1"
-    D=$(mk "pc13r1_$N")
-    printf '%s\n' "$2" > "$D/fixtures/claude-code/plant.txt"
-    run "$D"
-    expect_fail "forbidden content ($3): fixtures/claude-code/plant.txt:1:$2"
-}
 env_case "lower case shell" 'x\n - shell: zsh\n' 'shell name'
 env_case "upper case OS version" ' - OS VERSION: Darwin 25.6.0' 'OS version'
 env_case "a tab after the colon" " - Shell:${TAB}zsh" 'shell name'
@@ -1480,17 +1653,6 @@ expect_ok
 
 # PC-13 review round 2. G1 (fail closed): any run of backslashes then n or r, a carriage return or a
 # \u000a escape starts a line; the reviewer's .sse partial_json and .summary.json forms fail.
-CR=$(printf '\r')
-NBSP=$(printf '\302\240')
-# env_file <name> <file> <planted line> <failure text after "forbidden content ">: as env_case, in the
-# named file under fixtures/claude-code.
-env_file() {
-    CASE="PC-13 R2: $1"
-    D=$(mk "pc13r2_$N")
-    printf '%s\n' "$3" > "$D/fixtures/claude-code/$2"
-    run "$D"
-    expect_fail "forbidden content ($4): $(printf '%s\n' "fixtures/claude-code/$2:1:$3" | cut -c1-160)"
-}
 env_file "G1 .sse partial_json" plant.sse 'data: {"delta":{"type":"input_json_delta","partial_json":"{\"text\": \"a\\n - Shell: zsh\"}"}}' 'shell name'
 env_file "G1 .summary.json" plant.summary.json '{"summary": "a\\n - OS Version: Darwin 25.6.0"}' 'OS version'
 env_case "R2 G1 escaped backslash then n" 'x\\n - Shell: zsh' 'shell name'
@@ -1590,8 +1752,6 @@ expect_ok
 # value end or the line end; round 2 F1) is dropped from a hit line; a value left on the line still
 # fails, in any case. One tree, the planted file written again for each line.
 D=$(mk tf5_xk)
-XN="x-api""-key"
-XU="X-Api""-Key"
 for l in \
     "$XU: [omitted] and $XN: realvalue1" \
     "$XU: [omitted] $XU: realvalue1" \
@@ -1604,6 +1764,7 @@ for l in \
     expect_fail "forbidden content (x-api-key value): fixtures/codex/xk.txt:1:$l"
 done
 CASE="TF-5 R1 F1: an omitted x-api-key value in any case passes"
+D=$(mk tf5_148)
 printf '%s\n' "$XU: [omitted]" "X-API""-KEY: [omitted]" "{\"$XU\":\"[omitted]\"}" > "$D/fixtures/codex/xk.txt"
 run "$D"
 expect_ok
@@ -1612,8 +1773,6 @@ expect_ok
 # line end; F1); a byte that is not UTF-8 (F2); a value that starts with a backslash and the
 # double-escaped JSON form (older gaps). FF: the byte 0xff. BQ: a backslash-escaped quote of a
 # JSON string inside a JSON string (three backslashes and a quote).
-FF=$(printf '\377')
-BQ='\\\"'
 for l in \
     "$XN: [omitted].realvalue1" \
     "$XN: [omitted]+AbCd/123=" \
@@ -1630,12 +1789,14 @@ for l in \
     expect_fail "forbidden content (x-api-key value): fixtures/codex/xk.txt:1:$l"
 done
 CASE="TF-5 R2: an omitted value before a comma and the omitted double-escaped JSON form pass"
+D=$(mk tf5_149)
 printf '%s\n' "$XN: [omitted],abc" "$BQ$XN$BQ:$BQ[omitted]$BQ" > "$D/fixtures/codex/xk.txt"
 run "$D"
 expect_ok
 # Rejected (round 2): a NUL after "[omitted]" becomes a blank, a value end, so the word after it
 # stands with no header name and passes.
 CASE="TF-5 R2: an omitted value, a NUL and a word pass"
+D=$(mk tf5_150)
 printf '%s\n' "$XN: [omitted]${SOH}realvalue" > "$D/fixtures/codex/xk.txt"
 soh_to_nul "$D/fixtures/codex/xk.txt"
 run "$D"
@@ -1646,43 +1807,8 @@ expect_ok
 # line of the input, because the script also gives all the hit lines to one sed run), so the line must
 # count as a hit (fail closed). sedbsd: as BSD sed in a UTF-8 locale, the drop sed fails on a byte that is not
 # UTF-8 unless LC_ALL is C, so the drop step must run with LC_ALL=C.
-SED_REAL=$(command -v sed)
-mkdir -p "$T/sedfail" "$T/sedbsd"
-cat > "$T/sedfail/sed" <<'SHIM'
-#!/bin/sh
-case "$*" in *omitted*)
-    in=$(cat)
-    case "
-$in" in *"
-"fixtures/codex/xk.txt:* | *zzplant*) exit 1 ;; esac
-    printf '%s\n' "$in" | "$SED_REAL" "$@"
-    exit ;;
-esac
-exec "$SED_REAL" "$@"
-SHIM
-cat > "$T/sedbsd/sed" <<'SHIM'
-#!/bin/sh
-case "$*" in *omitted*)
-    if [ "${LC_ALL:-}" != C ]; then
-        in=$(cat)
-        case "$in" in *"$(printf '\377')"*) echo "sed: RE error: illegal byte sequence" >&2; exit 1 ;; esac
-        printf '%s\n' "$in" | "$SED_REAL" "$@"
-        exit
-    fi ;;
-esac
-exec "$SED_REAL" "$@"
-SHIM
-chmod +x "$T/sedfail/sed" "$T/sedbsd/sed"
-# run_shim <dir> <shim dir>: as run, with the shim dir first on PATH.
-run_shim() {
-    pristine_guard
-    tick other
-    OUT=$(unset N2_FORBIDDEN_NAMES; SED_REAL="$SED_REAL" PATH="$2:$PATH" sh "$1/scripts/check-premises.sh" 2>&1)
-    RC=$?
-    N=$((N + 1))
-    tick check
-}
 CASE="TF-5 R2: an omitted value fails when the drop sed fails"
+D=$(mk tf5_151)
 printf '%s\n' "$XN: [omitted]" > "$D/fixtures/codex/xk.txt"
 run_shim "$D" "$T/sedfail"
 expect_fail "forbidden content (x-api-key value): fixtures/codex/xk.txt:1:$XN: [omitted]"
@@ -1697,23 +1823,28 @@ rm -f "$D/fixtures/codex/xk.txt"
 # zzplant line passes with the real sed: its placeholder is dropped. Each line with 0xff holds a host
 # value that the drop leaves, so it fails.
 CASE="TF-5 R2: cx_scan, an OS placeholder fails when the drop sed fails"
+D=$(mk tf5_152)
 printf '%s\n' '"platformOs":"(os omitted)" zzplant' > "$D/fixtures/codex/cx.txt"
 run_shim "$D" "$T/sedfail"
 expect_fail "forbidden content (OS name): fixtures/codex/cx.txt:1:\"platformOs\":\"(os omitted)\" zzplant"
 CASE="TF-5 R2: cx_scan, an OS name with a byte that is not UTF-8, under a sed that stops on it"
+D=$(mk tf5_153)
 printf '%s\n' "\"platformOs\":\"linux$FF\"" > "$D/fixtures/codex/cx.txt"
 run_shim "$D" "$T/sedbsd"
 expect_fail "forbidden content (OS name): fixtures/codex/cx.txt:1:\"platformOs\":\"linux$FF\""
 rm -f "$D/fixtures/codex/cx.txt"
 CASE="TF-5 R2: env_scan, a shell placeholder fails when the drop sed fails"
+D=$(mk tf5_154)
 printf '%s\n' 'zzplant\n- Shell: (omitted)' > "$D/fixtures/claude-code/env.txt"
 run_shim "$D" "$T/sedfail"
 expect_fail 'forbidden content (shell name): fixtures/claude-code/env.txt:1:zzplant\n- Shell: (omitted)'
 CASE="TF-5 R2: env_scan, a shell name with a byte that is not UTF-8, under a sed that stops on it"
+D=$(mk tf5_155)
 printf '%s\n' "- Shell: zsh$FF" > "$D/fixtures/claude-code/env.txt"
 run_shim "$D" "$T/sedbsd"
 expect_fail "forbidden content (shell name): fixtures/claude-code/env.txt:1:- Shell: zsh$FF"
 CASE="TF-5 R2: cx_scan and env_scan, the zzplant lines pass with the real sed"
+D=$(mk tf5_156)
 printf '%s\n' '"platformOs":"(os omitted)" zzplant' > "$D/fixtures/codex/cx.txt"
 printf '%s\n' 'zzplant\n- Shell: (omitted)' > "$D/fixtures/claude-code/env.txt"
 run "$D"
@@ -1745,34 +1876,6 @@ for c in \
 done
 # F3: a grep error fails the check. The grepfail shim exits 2 for a grep call whose arguments hold
 # both fixed strings GF_A and GF_B; every other call runs the real grep (GREP_REAL).
-GREP_REAL=$(command -v grep)
-mkdir -p "$T/grepfail"
-cat > "$T/grepfail/grep" <<'SHIM'
-#!/bin/sh
-a=$*
-if printf '%s' "$a" | "$GREP_REAL" -qF -- "$GF_A" && printf '%s' "$a" | "$GREP_REAL" -qF -- "$GF_B"; then
-    echo "grep: shim error" >&2
-    exit 2
-fi
-exec "$GREP_REAL" "$@"
-SHIM
-chmod +x "$T/grepfail/grep"
-# run_grepfail <dir> <GF_A> <GF_B> [<names>]: as run_names, with the grepfail shim first on PATH.
-run_grepfail() {
-    pristine_guard
-    tick other
-    OUT=$(N2_FORBIDDEN_NAMES="${4:-}" GREP_REAL="$GREP_REAL" GF_A="$2" GF_B="$3" PATH="$T/grepfail:$PATH" sh "$1/scripts/check-premises.sh" 2>&1)
-    RC=$?
-    N=$((N + 1))
-    tick check
-}
-# expect_line <text>: exit 1 and a line of the output that starts "check-premises: <text>".
-expect_line() {
-    [ "$RC" -eq 1 ] || fail "exit $RC, expected 1"
-    case "
-$OUT" in *"
-check-premises: $1"*) ;; *) fail "no line starts with 'check-premises: $1'" ;; esac
-}
 for c in \
     "x-api-key value|-q -aiE -- |[xX]-[aA][pP][iI]|codex/xk.txt|$XN: [omitted]" \
     "OS name|-q -aE -- |platform(Os|codex/cx.txt|\"platformOs\":\"(os omitted)\"" \
@@ -1785,9 +1888,11 @@ for c in \
     rm -f "$D/fixtures/$f"
 done
 CASE="TF-5 R3 F3: the name grep fails with an error"
+D=$(mk tf5_157)
 run_grepfail "$D" "-rnaiE -- " "zzforbidq" zzforbidq
 expect_line "grep error (forbidden name from N2_FORBIDDEN_NAMES"
 CASE="TF-5 R3 F3: an unreadable fixture"
+D=$(mk tf5_158)
 printf '%s\n' "nothing here" > "$D/fixtures/codex/unread.txt"
 chmod 000 "$D/fixtures/codex/unread.txt"
 run "$D"
@@ -1803,8 +1908,10 @@ for l in "a ${FF}zzforbidq b" "a zzforbidq$FF b"; do
     run_names "$D" zzforbidq
     expect_fail "forbidden name from N2_FORBIDDEN_NAMES: fixtures/codex/nm.txt:1"
 done
+CASE="TF-5 R3 F4: a forbidden name with a letter outside ASCII, in upper case"
 UL=$(locale -a 2>/dev/null | LC_ALL=C "$GREP_REAL" -i -x -E 'c\.utf-?8|en_US\.utf-?8' | sed -n 1p)
-CASE="TF-5 R3 F4: a forbidden name with a letter outside ASCII, in upper case (locale ${UL:-none})"
+    CASE="$CASE (locale ${UL:-none})"
+D=$(mk tf5_160)
 [ -n "$UL" ] || fail "no UTF-8 locale (C.UTF-8 or en_US.UTF-8) in locale -a"
 printf '%s\n' "a ZZCHLO$(printf '\303\213') b" > "$D/fixtures/codex/nm.txt"
 OUT=$(LC_ALL="$UL" N2_FORBIDDEN_NAMES="zzchlo$(printf '\303\253')" sh "$D/scripts/check-premises.sh" 2>&1)
@@ -1814,26 +1921,6 @@ expect_fail "forbidden name from N2_FORBIDDEN_NAMES: fixtures/codex/nm.txt:1"
 rm -f "$D/fixtures/codex/nm.txt"
 # macOS CI run 46133671018: BSD tr in a UTF-8 locale stops on 0xff and the line is lost. trbsd: a tr
 # that fails on input with 0xff unless LC_ALL is C (TR_REAL: the real tr).
-TR_REAL=$(command -v tr)
-mkdir -p "$T/trbsd"
-cat > "$T/trbsd/tr" <<'SHIM'
-#!/bin/sh
-if [ "${LC_ALL:-}" != C ]; then
-    f=$(mktemp "${TMPDIR:-/tmp}/trbsd.XXXXXX") || exit 1
-    cat > "$f"
-    if LC_ALL=C "$GREP_REAL" -q "$(printf '\377')" "$f"; then
-        rm -f "$f"
-        echo "tr: Illegal byte sequence" >&2
-        exit 1
-    fi
-    "$TR_REAL" "$@" < "$f"
-    s=$?
-    rm -f "$f"
-    exit "$s"
-fi
-exec "$TR_REAL" "$@"
-SHIM
-chmod +x "$T/trbsd/tr"
 for c in \
     "x-api-key value|codex/xk.txt|$XN: realkey$FF|" \
     "forbidden name from N2_FORBIDDEN_NAMES|codex/nm.txt|a zzforbidq$FF b|zzforbidq"; do
@@ -1863,6 +1950,7 @@ case "$(printf '%s\n' "$OUT" | tail -n 1)" in
     *) fail "last line does not start with 'rescrub tests: ok ('" ;;
 esac
 
+# TCP_EPILOGUE
 # Isolation: no case changed a shared file of the pristine tree (its checksum list is as it was made).
 CASE="the pristine tree is unchanged"
 pristine_guard
