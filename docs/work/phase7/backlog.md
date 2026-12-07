@@ -276,6 +276,8 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - review (2026-12-07): `crates/zygo-plugins/src/embedded.rs:12`: `is_reserved` checks the marketplace name only; a team-layer `[[marketplace]] name = "zygo"` with another source delivers its `zygo:zygo` (the source guard at `layers.rs:333-339` covers the user layer only).
 - review (2026-12-07): `crates/zygo-plugins/src/builtin.rs:169`: `pinned_digest` still accepts a D29 `<wasm>.pin` record in place of a `.wasm` file; MK-2 deleted those records.
 - review (2026-12-07): `scripts/publish-marketplace.sh:57`: `StrictHostKeyChecking=accept-new` trusts the first GitHub host key; pin the published GitHub host keys before the deploy-key push.
+- review fix (2026-12-07): `crates/zygo-usage/src/module_metrics.rs` (`metric_rows`) reads `session`, `module` and `tool` as `String`; a non-UTF-8 value fails the read, as `tool_call_stats_in` did before the fix pass.
+- review fix (2026-12-07): `crates/zygo-usage/src/query.rs` `tool_call_stats_in`: several different non-UTF-8 names give several `("","")` rows, not one merged `other` row.
 
 ### plugin-host
 
