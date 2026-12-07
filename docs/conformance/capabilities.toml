@@ -204,6 +204,10 @@ text = "The user's line 1 layout, icon set and colors apply to the client's stat
 id = "A-9.11"
 text = "The `plan_status` tool is listed to the model of a session with `[features] work_units` on."
 
+[[capability.criterion]]
+id = "A-9.12"
+text = "The seven-day subscription quota that is left shows on the client's status surface when the main role's provider is a subscription (`claude` or `codex`)."
+
 [[capability]]
 id = "A-10"
 name = "Secrets hygiene"

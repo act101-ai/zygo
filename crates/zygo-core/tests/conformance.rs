@@ -976,6 +976,41 @@ fn check_status_plan_criteria_have_the_sl_6_9_texts_and_grades() {
     assert_eq!((oc.status, oc.reason.as_deref()), (Status::NotMet, Some("zygo writes no status surface for OpenCode")));
 }
 
+/// Q§5.8 "Conformance" (D19, D11): A-9.12 follows A-9.11 with the text of D19; Claude Code is `met` and cites the
+/// quota tests of QH-4, QH-5 and QH-6, each of its evidence items counts (K§6.2.3); OpenCode is `not-met`.
+#[test]
+fn check_quota_criterion_has_the_d19_text_and_grades() {
+    let (reg, grades) = listed_inputs();
+    let a9 = reg.capability.iter().find(|c| c.id == "A-9").expect("A-9");
+    let ids: Vec<&str> = a9.criterion.iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(ids.last(), Some(&"A-9.12"), "{ids:?}");
+    assert_eq!(ids[ids.len() - 2], "A-9.11", "{ids:?}");
+    assert_eq!(
+        a9.criterion.last().map(|x| x.text.as_str()),
+        Some("The seven-day subscription quota that is left shows on the client's status surface when the main role's provider is a subscription (`claude` or `codex`).")
+    );
+    let sub: Vec<GradeFile> =
+        grades.iter().map(|g| GradeFile { grade: g.grade.iter().filter(|e| e.criterion == "A-9.12").cloned().collect(), ..g.clone() }).collect();
+    for g in &sub {
+        assert_eq!(g.grade.len(), 1, "client `{}`", g.client);
+    }
+    let resolved = resolve(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &sub);
+    assert_eq!(grade_of(&sub, "claude-code", "A-9.12").status, Status::Met);
+    let r = resolved.get("claude-code", "A-9.12").expect("claude-code: A-9.12");
+    for c in [
+        "test:crates/zygo-hooks/tests/statusline_render.rs::quota_",
+        "test:crates/zygo-hooks/tests/statusline_data.rs::quota_",
+        "test:crates/zygo-proxy/tests/codex_quota.rs::",
+    ] {
+        assert!(r.evidence.iter().any(|e| e.text.starts_with(c)), "no {c}");
+    }
+    for e in &r.evidence {
+        assert!(e.result.is_ok(), "{}: {:?}", e.text, e.result);
+    }
+    let oc = grade_of(&sub, "opencode", "A-9.12");
+    assert_eq!((oc.status, oc.reason.as_deref()), (Status::NotMet, Some("zygo writes no status surface for OpenCode")));
+}
+
 /// K§11 item 52, K§6.2.2 A-22 (UP-8, D91): A-22.2 and A-22.3 are `met` for each client; each cites the PU row of its
 /// client, and each of its evidence items counts (K§6.2.3).
 #[test]
