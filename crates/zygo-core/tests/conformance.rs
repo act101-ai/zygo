@@ -1512,6 +1512,7 @@ fn check_3_cargo_targets_off_the_walk_accepted() {
     let pkg = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n";
     for extra in [
         "[[bin]]\nname = \"stub\"\npath = \"tests/helper/stub.rs\"\ntest = false\n",
+        "[[bin]]\nname = \"stub\"\npath = \"../other/tests/stub.rs\"\nrequired-features = [\"x\"]\ntest = false\n",
         "[[test]]\nname = \"outside\"\npath = \"../../tests/outside.rs\"\n",
     ] {
         let d = repo_with(&[("crates/demo/Cargo.toml", &format!("{pkg}{extra}"))]);
