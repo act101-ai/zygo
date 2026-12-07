@@ -49,7 +49,7 @@ const SCHEMA_KEYS: [&str; 22] = [
     "version",
 ];
 
-/// PH§6.10 step 2: the account that commits the release's change to `act101` (`.github/workflows/release.yml`); the
+/// PH§6.10 step 2: the account that commits the marketplace of the release (`scripts/publish-marketplace.sh`); the
 /// scan skips it like a bot.
 const RELEASE_ACCOUNT: &str = "zygo-release";
 

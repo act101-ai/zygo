@@ -158,9 +158,6 @@ OUTSIDE_READS = (
 # is an alone input of that crate too (unit_inputs); it is not listed here.
 ALONE_READS = (
     (".gitattributes", ("zygo-hooks",)),
-    # crates/zygo-plugins/tests/builtin.rs (`the_release_account_is_the_identity_of_the_release_commit`): the release
-    # account of src/builtin.rs is the identity with which release.yml commits the act101 change (PH§6.10 step 2).
-    (".github/workflows/release.yml", ("zygo-plugins",)),
     # crates/zygo-core/tests/client_boundary.rs reads each crates/*/src/**/*.rs file, so the whole of crates/ is an
     # input of zygo-core: a change in each crate runs the tests of zygo-core, and not the tests of its dependents.
     # crates/zygo-workspace/tests/mux.rs (`mux_one_construction_site`, FM§13 item 29) reads each file under crates/
@@ -173,6 +170,8 @@ ALONE_READS = (
     # `#[path = "../../zygo/tests/common/mod.rs"]` (stub_member.rs) and `…/dead_port/mod.rs` (serve_client.rs).
     ("crates/zygo/tests/common", ("zygo-launch",)),
     ("crates/zygo/tests/dead_port", ("zygo-launch",)),
+    # crates/zygo/tests/legacy_upgrade.rs reads the 0.6.6 upgrade fixtures that crates/zygo-plugins/tests/migrate.rs owns.
+    ("crates/zygo-plugins/tests/fixtures/upgrade-0.6.6", ("zygo",)),
     ("docs/conformance", ("zygo-core",)),
     ("docs/conformance.json", ("zygo-core",)),
     ("docs/conformance.md", ("zygo-core",)),

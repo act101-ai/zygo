@@ -239,6 +239,12 @@ fn rename_keys(item: &mut Item) -> usize {
     }
 }
 
+/// 0.6.6 ignored a `ref` below the built-in pin in an entry with no `source` (the pin applied). The entry gets the
+/// pin as its ref (and commit), so the plugin syncs at the same ref as before the upgrade.
+fn below_floor(r: &str) -> bool {
+    zygo_config::layers::ref_below(r, ENTRY_REF)
+}
+
 /// MK§6.8, the user's marketplace `act101`: an entry with no `source` gets the legacy source; a selected
 /// `act101:act101` with no entry gets the legacy entry with the last built-in pin.
 fn marketplace_entry(doc: &mut DocumentMut, selected: bool, c: &mut Changes) -> anyhow::Result<()> {
@@ -251,6 +257,10 @@ fn marketplace_entry(doc: &mut DocumentMut, selected: bool, c: &mut Changes) -> 
                 found = true;
                 if !t.contains_key("source") {
                     t.insert("source", value(ENTRY_SOURCE));
+                    if t.get("ref").and_then(Item::as_str).is_some_and(below_floor) {
+                        t.insert("ref", value(ENTRY_REF));
+                        t.insert("commit", value(ENTRY_COMMIT));
+                    }
                     c.source_added = true;
                 }
             }
@@ -262,6 +272,10 @@ fn marketplace_entry(doc: &mut DocumentMut, selected: bool, c: &mut Changes) -> 
                     found = true;
                     if !t.contains_key("source") {
                         t.insert("source", ENTRY_SOURCE.into());
+                        if t.get("ref").and_then(toml_edit::Value::as_str).is_some_and(below_floor) {
+                            t.insert("ref", ENTRY_REF.into());
+                            t.insert("commit", ENTRY_COMMIT.into());
+                        }
                         c.source_added = true;
                     }
                 }

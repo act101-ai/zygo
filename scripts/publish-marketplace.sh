@@ -107,10 +107,21 @@ else
     if [ "$commit" = yes ]; then
         g -c user.name=zygo-release -c user.email=zygo-release@users.noreply.github.com \
             commit -q --allow-empty -m "zygo $TAG" -m "Zygo-Commit: $ZCOMMIT" || fail "cannot commit"
-        g push -q origin HEAD:refs/heads/main 2>"$W/err" || fail "cannot push main: $(tail -n 1 "$W/err")"
+        if ! g push -q origin HEAD:refs/heads/main 2>"$W/err"; then
+            # A run of the same commit may have pushed first (main is not a fast-forward now): when the remote
+            # has the tag, its trailer decides (MK§6.10); otherwise the push failed for another reason.
+            if remote_has_tag; then
+                use_tag
+                commit=tag
+            else
+                fail "cannot push main: $(tail -n 1 "$W/err")"
+            fi
+        fi
     fi
-    g tag "$TAG" HEAD || fail "cannot make the tag $TAG"
-    if ! g push -q origin "refs/tags/$TAG:refs/tags/$TAG" 2>"$W/err"; then
+    if [ "$commit" != tag ]; then
+        g tag "$TAG" HEAD || fail "cannot make the tag $TAG"
+    fi
+    if [ "$commit" != tag ] && ! g push -q origin "refs/tags/$TAG:refs/tags/$TAG" 2>"$W/err"; then
         # Another run may have pushed the tag first: then its trailer decides.
         if remote_has_tag; then
             g tag -d "$TAG" >/dev/null

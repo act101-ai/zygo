@@ -386,7 +386,7 @@ fn write_fixture_skips_service_accounts() {
     write_fixture(&r.dir, &fx.path("out"), &names(&["act-lite"])).unwrap();
 }
 
-#[test] // PH§6.10 step 2: the release's act101 change is a commit by the release account; it is no person
+#[test] // PH§6.10 step 2: the release's marketplace commit is by the release account; it is no person
 fn write_fixture_skips_the_release_account() {
     let fx = Fx::new();
     let r = build_market(&fx, "m", &[code("act-lite")]);
@@ -395,12 +395,12 @@ fn write_fixture_skips_the_release_account() {
     write_fixture(&r.dir, &fx.path("out"), &names(&["act-lite"])).unwrap();
 }
 
-#[test] // the release account of the scan is the one release.yml commits the act101 change with
+#[test] // the release account of the scan is the one scripts/publish-marketplace.sh commits the marketplace with
 fn the_release_account_is_the_identity_of_the_release_commit() {
-    let yml = std::fs::read_to_string(repo_root().join(".github/workflows/release.yml")).unwrap();
+    let sh = std::fs::read_to_string(repo_root().join("scripts/publish-marketplace.sh")).unwrap();
     assert!(
-        yml.contains("-c user.name=zygo-release -c user.email=zygo-release@users.noreply.github.com"),
-        "release.yml commits the act101 change with another identity"
+        sh.contains("-c user.name=zygo-release -c user.email=zygo-release@users.noreply.github.com"),
+        "publish-marketplace.sh commits with another identity"
     );
 }
 

@@ -47,7 +47,7 @@ fn render_pin(tree: &Path, git_ref: &str, commit: &str) -> anyhow::Result<String
     let text = render_approved(tree, git_ref, commit, &with_code)?;
     let (_, rest) = text.split_once('\n').ok_or_else(|| anyhow!("no header in the approved text"))?;
     let rest = rest.replace("marketplace = \"act101\"\n", &format!("marketplace = \"{MARKETPLACE}\"\n"));
-    Ok(format!("# Written by scripts/build-marketplace.sh. Do not edit.\n{rest}"))
+    Ok(format!("# Written by scripts/publish-marketplace.sh. Do not edit.\n{rest}"))
 }
 
 fn main() -> ExitCode {
