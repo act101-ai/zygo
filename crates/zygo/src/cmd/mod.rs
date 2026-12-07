@@ -677,6 +677,30 @@ fn skips_sweep(c: &Cmd) -> bool {
     }
 }
 
+/// The commands that write or launch (MK§6.8): they run the one-time rewrite of 0.6.6 state before the config load.
+/// Hooks, `zygo mcp`, `zygo ws`, `zygo mail` and the read-only verbs keep their time bounds and read through the alias.
+fn migrates(c: &Cmd) -> bool {
+    matches!(
+        c,
+        Cmd::Claude(_)
+            | Cmd::Opencode(_)
+            | Cmd::Up(_)
+            | Cmd::Plugins { .. }
+            | Cmd::Marketplace { .. }
+            | Cmd::Profile { .. }
+            | Cmd::Config { .. }
+            | Cmd::Loadout(_)
+    )
+}
+
+/// `zygo_plugins::migrate::run` for the paths of the environment; a failure is one warning line (the alias still
+/// gives the correct selection, and the next command tries again).
+fn migrate_state() {
+    if let Err(e) = zygo_plugins::migrate::run(&Paths::from_env()) {
+        eprintln!("zygo: plugin id migration: {e}; the legacy ids are still read as zygo ids");
+    }
+}
+
 /// Entry point of the binary; returns the process exit code.
 /// The proxy status read of the plugins of this process (`sessions.proxy-status`, PH-23): the core client of the
 /// session folder `dir`, bounded by `bound`, and its reply as JSON text.
@@ -728,6 +752,9 @@ pub fn run() -> i32 {
         if !cfg!(windows) {
             mail::sweep(&p, SystemTime::now());
         }
+    }
+    if migrates(&cli.command) {
+        migrate_state();
     }
     let command = match cli.command {
         Cmd::Ws(a) => return ws::dispatch(a),

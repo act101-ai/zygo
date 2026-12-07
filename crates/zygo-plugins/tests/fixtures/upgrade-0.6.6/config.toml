@@ -1,0 +1,19 @@
+# zygo user config, written by zygo 0.6.6
+
+[plugins]
+# the plugins that I turned on
+enable = [
+  "act101:zygo-hud", # the status bar
+  "acme:tool",
+  "act101:zygo-work",
+]
+disable = ["act101:zygo-mail"] # too loud
+output_style = "act101:structured-dialog" # my style
+
+# a profile for benchmarks
+[profile.bench]
+plugins = { "act101:zygo-work" = true, "act101:zygo-shaping" = false }
+output_style = "act101:structured-dialog:plain"
+
+[user]
+default_profile = "none"

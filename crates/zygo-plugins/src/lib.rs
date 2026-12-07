@@ -3,6 +3,7 @@ pub mod builtin;
 pub mod check;
 pub mod embedded;
 pub mod marketplace;
+pub mod migrate;
 pub mod select;
 pub mod snapshot;
 pub mod store;
