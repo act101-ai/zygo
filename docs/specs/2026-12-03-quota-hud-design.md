@@ -1,6 +1,6 @@
 # zygo: seven-day quota HUD (P6-6) — design
 
-**Status:** proposed 2026-12-03 (D1); amended 2026-12-06 with the operator's decisions D13 and D14 and the author's proposals D15 to D19: the spend block depends on the provider kind of the main role.
+**Status:** approved 2026-12-06 (D1); proposed 2026-12-03; amended 2026-12-06 with the operator's decisions D13 and D14 and the author's proposals D15 to D19: the spend block depends on the provider kind of the main role.
 **Date:** 2026-12-03
 **Ledger:** `docs/work/quota-hud/decisions.md` (rows `D<n>`)
 **Frame:** the Phase 6 design `docs/specs/2026-12-03-phase-6-design.md` (`P6§n`): P6§7 and the decision P6-D7. This document expands P6§7 and replaces it as the authority for P6-6.
