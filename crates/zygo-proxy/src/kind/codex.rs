@@ -59,6 +59,19 @@ const REFRESH_REASON: &str = "proactive_expiry";
 pub const MARGIN: Duration = Duration::from_secs(300);
 /// The lock file of an account, beside `auth.json` (PA2 records no lock file of the Codex program).
 pub const LOCK_FILE: &str = "auth.json.lock";
+
+/// The lock file of the Codex CLI beside `auth.json` (D5, PA7): zygo locks it before `LOCK_FILE`, so a refresh by
+/// the CLI and one by zygo never run at once. Created with mode 0600 when missing.
+pub const VENDOR_LOCK_FILE: &str = "auth.lock";
+
+/// The connect timeout of the refresh POST.
+const POST_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The read timeout of the refresh POST.
+const POST_READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The longest wait for one of the two locks (D5): above the worst case of a refresh in flight (the POST's connect
+/// and read timeouts) by a margin of 10 s. A wait that passes it ends in `lock_failed`.
+pub const LOCK_WAIT: Duration = Duration::from_secs(POST_CONNECT_TIMEOUT.as_secs() + POST_READ_TIMEOUT.as_secs() + 10);
 /// The temporary file of a write-back, beside `auth.json`; written only under the lock.
 const TEMP_FILE: &str = ".auth.json.zygo-tmp";
 /// The recovery file, beside `auth.json`: the renewed login in the vendor's form (mode 0600) when the write of
@@ -260,17 +273,23 @@ pub(crate) type Post<'a> = &'a dyn Fn(&Url, Vec<u8>) -> Result<(u16, Vec<u8>), (
 /// login the file holds afterward. Blocks; call it from a thread that does not run async tasks. `endpoint` is the
 /// token endpoint (`REFRESH_URL`): https, or http to a loopback host.
 pub fn refresh(dir: &Path, endpoint: &Url, now: SystemTime) -> Result<Login, RefreshFailed> {
-    refresh_at(dir, endpoint, now, false)
+    refresh_at(dir, endpoint, now, false, LOCK_WAIT)
+}
+
+/// `refresh` with the wait for each lock set to `wait` (a test seam: `LOCK_WAIT` is too long to wait out in a test).
+#[cfg(feature = "test-hooks")]
+pub fn refresh_with_lock_wait(dir: &Path, endpoint: &Url, now: SystemTime, wait: Duration) -> Result<Login, RefreshFailed> {
+    refresh_at(dir, endpoint, now, false, wait)
 }
 
 /// `refresh`, with a crash point between the temporary file and the rename: the write stops there and the temporary
 /// file stays, as after a crash of the process.
 #[cfg(feature = "test-hooks")]
 pub fn refresh_crash_before_rename(dir: &Path, endpoint: &Url, now: SystemTime) -> Result<Login, RefreshFailed> {
-    refresh_at(dir, endpoint, now, true)
+    refresh_at(dir, endpoint, now, true, LOCK_WAIT)
 }
 
-fn refresh_at(dir: &Path, endpoint: &Url, now: SystemTime, crash: bool) -> Result<Login, RefreshFailed> {
+fn refresh_at(dir: &Path, endpoint: &Url, now: SystemTime, crash: bool, wait: Duration) -> Result<Login, RefreshFailed> {
     if !crate::provider::upstream_allowed(endpoint.as_str()) {
         return Err(RefreshFailed::new("endpoint_refused", None));
     }
@@ -278,11 +297,11 @@ fn refresh_at(dir: &Path, endpoint: &Url, now: SystemTime, crash: bool) -> Resul
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_| RefreshFailed::new("no_answer", None))?;
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(30))
-        .read_timeout(Duration::from_secs(60))
+        .connect_timeout(POST_CONNECT_TIMEOUT)
+        .read_timeout(POST_READ_TIMEOUT)
         .build()
         .map_err(|_| RefreshFailed::new("no_answer", None))?;
-    renew(dir, endpoint, now, &|u, b| rt.block_on(post(&http, u, b)), crash)
+    renew_waiting(dir, endpoint, now, &|u, b| rt.block_on(post(&http, u, b)), crash, wait)
 }
 
 /// The login of `dir` for a request at `now`: as read when its token is outside the margin, else renewed by `renew`.
@@ -290,6 +309,11 @@ fn refresh_at(dir: &Path, endpoint: &Url, now: SystemTime, crash: bool) -> Resul
 pub(crate) fn current(dir: &Path, endpoint: Option<&Url>, now: SystemTime, post: Post) -> Result<Option<Login>, RefreshFailed> {
     match read_login(dir) {
         Err(_) => Ok(None),
+        // A recovery file takes the locked path (D6), also when the token is not due.
+        Ok(_) if dir.join(RECOVERY_FILE).exists() => match endpoint {
+            Some(e) => renew(dir, e, now, post, false).map(Some),
+            None => Err(RefreshFailed::new("endpoint_refused", None)),
+        },
         Ok(l) if !l.due(now) => Ok(Some(l)),
         Ok(_) => match endpoint {
             Some(e) => renew(dir, e, now, post, false).map(Some),
@@ -314,18 +338,22 @@ pub(crate) async fn post(http: &reqwest::Client, url: &Url, body: Vec<u8>) -> Re
 
 /// The steps of `refresh` after its endpoint check; the token endpoint is reached through `post`.
 pub(crate) fn renew(dir: &Path, endpoint: &Url, now: SystemTime, post: Post, crash: bool) -> Result<Login, RefreshFailed> {
+    renew_waiting(dir, endpoint, now, post, crash, LOCK_WAIT)
+}
+
+/// `renew` with the wait for each lock set to `wait`.
+fn renew_waiting(dir: &Path, endpoint: &Url, now: SystemTime, post: Post, crash: bool, wait: Duration) -> Result<Login, RefreshFailed> {
     let fail = |code: &str, status| RefreshFailed::new(code, status);
     // No login in the account: no lock file is made there.
     if !dir.join("auth.json").is_file() {
         return Err(fail("no_login", None));
     }
-    let mut lock = OpenOptions::new();
-    lock.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut lock, 0o600);
-    let lock = lock.open(dir.join(LOCK_FILE)).map_err(|_| fail("lock_failed", None))?;
-    let _held = zygo_core::file_lock::FileLock::lock(lock, zygo_core::file_lock::Mode::Exclusive).map_err(|_| fail("lock_failed", None))?;
-    // Under the lock: the file again, as another process may have renewed it.
+    // The CLI's lock first, then zygo's own, always in this order.
+    let _vendor = lock_bounded(&dir.join(VENDOR_LOCK_FILE), wait).map_err(|_| fail("lock_failed", None))?;
+    let _held = lock_bounded(&dir.join(LOCK_FILE), wait).map_err(|_| fail("lock_failed", None))?;
+    // Under both locks: a recovery file is promoted or removed, then the file is read again, as another process may
+    // have renewed it.
+    settle_recovery(dir);
     let mut v = read_auth(dir).ok_or_else(|| fail("no_login", None))?;
     let login = login_of(&v).ok_or_else(|| fail("no_login", None))?;
     if !login.due(now) {
@@ -370,7 +398,53 @@ pub(crate) fn renew(dir: &Path, endpoint: &Url, now: SystemTime, post: Post, cra
         let code = format!("write_failed_kept_in_{RECOVERY_FILE}");
         return Err(RefreshFailed { code, status: None, renewed: Some(renewed) });
     }
+    let _ = std::fs::remove_file(dir.join(RECOVERY_FILE));
     Ok(renewed)
+}
+
+/// An exclusive lock on `path` (created with mode 0600 when missing), polled until `wait` has passed.
+fn lock_bounded(path: &Path, wait: Duration) -> Result<zygo_core::file_lock::FileLock, ()> {
+    use zygo_core::file_lock::{FileLock, Mode, TryLockError};
+    let mut o = OpenOptions::new();
+    o.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut file = o.open(path).map_err(|_| ())?;
+    let end = std::time::Instant::now() + wait;
+    loop {
+        match FileLock::try_lock(file, Mode::Exclusive) {
+            Ok(l) => return Ok(l),
+            Err(n) => match n.error {
+                TryLockError::WouldBlock if std::time::Instant::now() < end => {
+                    file = n.file;
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                _ => return Err(()),
+            },
+        }
+    }
+}
+
+/// Under both locks (D6): `RECOVERY_FILE` that parses as a login whose access token expires later than that of
+/// `auth.json` (or when `auth.json` holds no login) is written back and removed; any other recovery file is removed.
+/// A recovery file that cannot be written back stays.
+fn settle_recovery(dir: &Path) {
+    let path = dir.join(RECOVERY_FILE);
+    if !path.exists() {
+        return;
+    }
+    let rec = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let newer = rec.as_ref().and_then(login_of).is_some_and(|r| read_auth(dir).as_ref().and_then(login_of).is_none_or(|a| r.expires() > a.expires()));
+    match rec {
+        Some(v) if newer => {
+            if write_back(dir, &v, false).is_ok() {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+        _ => {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 /// Writes `v` to `<dir>/RECOVERY_FILE` with mode 0600, synced; an older recovery file is replaced.

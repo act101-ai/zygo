@@ -499,3 +499,75 @@ fn planreport_clear_missing_ok() {
     plan_report::clear(&d).unwrap();
     plan_report::clear(&d).unwrap();
 }
+
+// ---------------------------------------------------------------- the program goes through the secret pass (HB-2, D3)
+
+/// The check that gives `on_program` for the text `leaky` and `Clear` for any other string; it records each call.
+fn program_check<'a>(calls: &'a RefCell<Vec<String>>, on_program: Secret) -> impl Fn(&str) -> Secret + 'a {
+    move |t: &str| {
+        calls.borrow_mut().push(t.to_string());
+        if t == "leaky-prog" {
+            on_program
+        } else {
+            Secret::Clear
+        }
+    }
+}
+
+#[test]
+fn plan_report_program_with_a_secret_refuses_and_writes_no_file() {
+    let (_t, d) = session();
+    let calls = RefCell::new(Vec::new());
+    let r = store(&d, "ok", Some("leaky-prog"), Some(2), NOW, &program_check(&calls, Secret::Finding));
+    assert_eq!(r, Err("plan_status: the program holds a secret; not stored".to_string()));
+    assert_eq!(*calls.borrow(), vec!["ok".to_string(), "leaky-prog".to_string()]);
+    assert!(names(&d).is_empty(), "no file: {:?}", names(&d));
+}
+
+#[test]
+fn plan_report_program_refusal_keeps_the_earlier_file() {
+    let (_t, d) = session();
+    store(&d, "earlier", None, None, NOW, &clear_check).unwrap();
+    let before = std::fs::read(file(&d)).unwrap();
+    let calls = RefCell::new(Vec::new());
+    store(&d, "new", Some("leaky-prog"), None, NOW + 1, &program_check(&calls, Secret::Finding)).unwrap_err();
+    assert_eq!(std::fs::read(file(&d)).unwrap(), before);
+}
+
+#[test]
+fn plan_report_clean_program_is_stored() {
+    let (_t, d) = session();
+    let calls = RefCell::new(Vec::new());
+    store(&d, "ok", Some("phase7"), Some(1), NOW, &program_check(&calls, Secret::Finding)).unwrap();
+    assert_eq!(*calls.borrow(), vec!["ok".to_string(), "phase7".to_string()]);
+    assert_eq!(stored(&d), json!({"v": 1, "at": NOW, "text": "ok", "program": "phase7", "round": 1}));
+}
+
+#[test]
+fn plan_report_program_could_not_run_refuses() {
+    let (_t, d) = session();
+    let calls = RefCell::new(Vec::new());
+    let r = store(&d, "ok", Some("leaky-prog"), None, NOW, &program_check(&calls, Secret::CouldNotRun));
+    assert_eq!(r, Err(SECRET_NOT_RUN.to_string()));
+    assert!(names(&d).is_empty());
+}
+
+#[test]
+fn plan_report_text_refusal_skips_the_program_check() {
+    let (_t, d) = session();
+    let calls = RefCell::new(Vec::new());
+    let r = store(&d, "ok", Some("leaky-prog"), None, NOW, &|t: &str| {
+        calls.borrow_mut().push(t.to_string());
+        Secret::Finding
+    });
+    assert_eq!(r, Err(SECRET_FOUND.to_string()));
+    assert_eq!(*calls.borrow(), vec!["ok".to_string()]);
+}
+
+#[test]
+fn plan_report_no_program_means_one_check() {
+    let (_t, d) = session();
+    let calls = RefCell::new(Vec::new());
+    store(&d, "ok", None, None, NOW, &program_check(&calls, Secret::Finding)).unwrap();
+    assert_eq!(*calls.borrow(), vec!["ok".to_string()]);
+}
