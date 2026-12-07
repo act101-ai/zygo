@@ -16,23 +16,23 @@ Project rules:
 
 - Size each work item in 🥟 — `CLAUDE.md` "Work graphs"; `docs/sizing.md`.
 - When the graph is complete, the delivery pull request deletes `graph.md`, `history.md` and `nodes/`; `decisions.md` stays; `backlog.md` stays only with open lines — `CLAUDE.md` "Work graphs".
-- Each Acceptance command is scoped to one crate and one test target or name filter, or is one script of `scripts/accept/`; no workspace-wide run in a node; each test takes at most 10 seconds — operator, "Scope tests and CI to blast radius", "Maximum 10 seconds per test"; `scripts/accept/FM-32.sh` is the precedent of an acceptance script.
+- Each Acceptance command is scoped to one crate and one test target or name filter, or is one script of `scripts/accept/`; no workspace-wide run in a node; each test takes at most 10 seconds — operator's standing instructions, "Scope tests and CI to blast radius" and "Maximum 10 seconds per test" (2026-12-06); `scripts/accept/FM-32.sh` is the precedent of an acceptance script.
 - No CI test runs a real `claude` or `codex` program, and no CI test reads a real login — `docs/specs/2026-11-25-client-model-design.md` K§4 K-C5.
-- No CI test measures wall-clock time; the clock of a test is injected (`HudData.now`, the `now` of `collect`) — K§4 K-C6.
+- No CI test measures wall-clock time; the clock of a test is injected (`HudData.now`, the `now` of `collect`) — `docs/specs/2026-11-25-client-model-design.md` K§4 K-C6.
 
 Quota HUD (prefix QH); spec: `docs/specs/2026-12-03-quota-hud-design.md` (Q§n):
 
-- The line 1 segment text comes from the plugin `zygo-hud` (`plugins/zygo-hud/src/lib.rs`); the frame keeps the declarations (`HUD_SEGMENTS`, `crates/zygo-core/src/module/statusline.rs`), the layout, the drop rule and the coupled rules (`SEGMENTS`, `crates/zygo-hooks/src/statusline/render.rs`). The declaration table and `plugins/zygo-hud/zygo/plugin.toml` stay equal — plugin host design PH§6.13 (PH D31); `crates/zygo-core/tests/moved_modules.rs`.
-- A test that renders line 1 needs the built plugin: `sh scripts/build-plugins.sh zygo-hud` first (`statusline::plugins::test_default_set`); an acceptance script of this graph builds it.
+- The line 1 segment text comes from the plugin `zygo-hud` (`plugins/zygo-hud/src/lib.rs`); the frame keeps the declarations (`HUD_SEGMENTS`, `crates/zygo-core/src/module/statusline.rs`), the layout, the drop rule and the coupled rules (`SEGMENTS`, `crates/zygo-hooks/src/statusline/render.rs`). The declaration table and `plugins/zygo-hud/zygo/plugin.toml` stay equal — plugin host design `docs/specs/2026-12-03-plugin-host-design.md` PH§6.13 (PH D31); `crates/zygo-core/tests/moved_modules.rs`.
+- A test that renders line 1 needs the built plugin: `sh scripts/build-plugins.sh zygo-hud` first (`statusline::plugins::test_default_set`); an acceptance script of this graph builds it — `CLAUDE.md` "Architecture" (`plugins/`: no `.wasm` file is committed); `.github/workflows/ci.yml` (plugin build before its tests).
 - No polling, no local estimate, no added request and no added file; the proxy reads the Codex headers only on responses that it serves, and never stops or slows a request because of the quota — Q§3, Q-G6 (D16).
 - The seven-day window only: no five-hour bar, no Codex window of another length than 10080 minutes — Q§3 (D14).
 - `spend` keeps its text, its place in the default layout and its drop rank; `spend` and `quota` never show together; `compose` sets the exclusion, not the drop rule of `fit` — Q§3, Q§5.1 (D13, D17).
 - Only the main role's kind and quota count; the kind is `main_provider_kind` of the status reply — Q§5.3 (D15, D18).
-- The payload of `zygo hook statusline` never reaches `statusline.json` — H AU4; Q§5.3.
-- No change to the context bar, its colors or its slots; no status surface for OpenCode; no quota in `zygo status` — Q§3.
-- A segment call of a plugin has 50 ms — PH§6.2 (PH D13).
-- Only QH-1, QH-2 and QH-9 use the operator's Claude and Codex logins; no node runs `claude login` or `codex login` — Q§7; A§7 (A D4).
-- Each premise run has its record in `fixtures/` and a row in `docs/premises.md`; an outcome that changes the design is a new ledger row before the node that depends on it starts — Q§7.
+- The payload of `zygo hook statusline` never reaches `statusline.json` — `docs/specs/2026-11-21-statusline-hud-design.md` H AU4; `docs/specs/2026-12-03-quota-hud-design.md` Q§5.3.
+- No change to the context bar, its colors or its slots; no status surface for OpenCode; no quota in `zygo status` — `docs/specs/2026-12-03-quota-hud-design.md` Q§3.
+- A segment call of a plugin has 50 ms — `docs/specs/2026-12-03-plugin-host-design.md` PH§6.2 (PH D13).
+- Only QH-1, QH-2 and QH-9 use the operator's Claude and Codex logins; no node runs `claude login` or `codex login` — `docs/specs/2026-12-03-quota-hud-design.md` Q§7; `docs/specs/2026-12-03-auth-providers-design.md` A§7 (A D4).
+- Each premise run has its record in `fixtures/` and a row in `docs/premises.md`; an outcome that changes the design is a new ledger row before the node that depends on it starts — `docs/specs/2026-12-03-quota-hud-design.md` Q§7.
 - A `file:line` of Q§6 that the tree no longer holds is corrected in the node contract (line "Corrections to Q§6"), not in the spec — planning brief of 2026-12-06.
 
 ## Verification floor
@@ -53,7 +53,7 @@ Quota HUD (prefix QH); spec: `docs/specs/2026-12-03-quota-hud-design.md` (Q§n):
 | QH-2 | Premise PQ2: the facts of the Codex `x-codex-primary-*` and `x-codex-secondary-*` headers: types, ranges, window minutes (3 🥟; a fail reshapes QH-4, or cancels the `codex` source of QH-4, QH-5, QH-6) | QH-1 | TODO | judgment | — |
 | QH-3 | Declarations and order: segments `quota` and `quota.reset` with their slots in `HUD_SEGMENTS` and the `zygo-hud` manifest, the `spend` group of `LINE_1`, the two drop ranks, two `SEGMENTS` rows (2 🥟) | — | TODO | implementation | — |
 | QH-4 | Proxy, `codex` kind: read the rate-limit headers of each served Codex response, keep the 10080-minute window in the session, `SessionStatus.quota_used_percent` and `quota_resets_at` (5 🥟; PQ2 can reshape) | — | TODO | judgment | — |
-| QH-5 | HUD data: `HudData.quota` from the payload (main kind `claude`) or the status fields (main kind `codex`), the validity rules, the spend cleared when the quota is set, the quota in the plugin payload (5 🥟; PQ1, PQ2 can reshape) | QH-4 | TODO | judgment | — |
+| QH-5 | HUD data: `HudData.quota` from the payload (main kind `claude`) or the status fields (main kind `codex`), the validity rules, the spend cleared when the quota is set, the quota in the plugin payload (5 🥟; PQ1, PQ2 can reshape) | QH-1, QH-3, QH-4 | TODO | judgment | — |
 | QH-6 | HUD render: the plugin `zygo-hud` draws `quota` (draining 5-cell bar, three levels, `<L>% left`) and `quota.reset` (`· resets in <time>`); the frame couples `quota.reset` to `quota`; stale dims the `codex` gauge only (5 🥟) | QH-3, QH-5 | TODO | implementation | — |
 | QH-7 | Preview: the `zygo doctor` sample shows the quota block with main kind `claude`; `spend` is listed as not shown (2 🥟) | QH-6 | TODO | implementation | — |
 | QH-8 | Conformance A-9.12 (D19 text, grades, evidence), `docs/conformance.md` and `.json` written again; dated notes in SL§6.1, SL§6.3, SL§6.4, H§6.2 and P6§7 (2 🥟) | QH-7 | TODO | implementation | — |
@@ -63,4 +63,6 @@ Quota HUD (prefix QH); spec: `docs/specs/2026-12-03-quota-hud-design.md` (Q§n):
 
 | Date | Event |
 |------|-------|
-| 2026-12-06 | Graph created from the approved quota HUD design (Q§1 to Q§9, D1 to D19); 9 nodes, 30 🥟. Q§ header says the nodes go to `docs/work/phase6/graph.md`; that graph is complete and deleted (62daef0e), so the program has its own graph here. Q§6 references checked against `phase-7` at 64864d67; each stale one is corrected in its node contract. |
+| 2026-12-06 | Graph created from the approved quota HUD design (Q§1 to Q§9, D1 to D19); 9 nodes, 30 🥟. The Q§ header names `docs/work/phase6/graph.md`; that graph is complete and deleted (62daef0e), so the program has its own graph here. |
+| 2026-12-06 | Q§6 references checked against `phase-7` at 64864d67; each stale one is corrected in its node contract. |
+| 2026-12-06 | Format corrected for `check`: Consumes hold node items only (existing code moved to Seams); QH-5 depends on QH-1 and QH-3 (shared `data.rs`, `render.rs`); ledger States in the tool's form; constraint citations name the spec files. |

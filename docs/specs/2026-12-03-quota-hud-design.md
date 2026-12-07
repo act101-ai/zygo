@@ -301,3 +301,7 @@ Commands:
 - `cargo test -p zygo-core --test conformance` → pass, with A-9.12 in the tree.
 - `cargo test -p zygo-scan --test forbidden_content` → pass.
 - The PQ1 record exists in `fixtures/claude-code/hud/`, the PQ2 record exists at `fixtures/codex-login/pq2-rate-limits.json`, and `docs/premises.md` has a row for each.
+
+## Changes
+
+- 2026-12-06: The ledger State cells now have the work-graph tool's form. D5 is replaced by D13: from D5, the two segments `quota` and `quota.reset` and their coupling (as `bar` and `percent` with `ctx`, Q§5.1) stand; D13 keeps rank 1 for `quota.reset`. D9 is replaced by D15: from D9, the payload read at each run without a cache stands for kind `claude` (Q§5.3). D11 is replaced by D19, which keeps the grades. D12 stands for `claude`; D16 adds PQ2. The question that each approval answered is in the git history of `docs/work/quota-hud/decisions.md`.
