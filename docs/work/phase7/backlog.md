@@ -271,6 +271,11 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - MK-4 (2026-12-07): `crates/zygo-work/src/hooks.rs:252`: the comment describes the old `NAV_PLUGINS` shape.
 - MK-8 (2026-12-07): `scripts/ci/scope_test.py`: 6 `OutsideReads` tests fail on the branch (also at 190f7f90): `crates/zygo/tests/legacy_upgrade.rs` (MK-3) reads `crates/zygo-plugins/tests/fixtures/upgrade-0.6.6` with no `ALONE_READS` entry. The CI `scope-test` job fails until it is fixed; fix in the completion fix pass.
 - MK-8 (2026-12-07): `crates/zygo-plugins/tests/builtin.rs:401` `the_release_account_is_the_identity_of_the_release_commit` fails: MK-5 removed the act101 commit identity from `release.yml`. The test is stale; CI fails on `zygo-plugins` until the completion fix pass removes or retargets it.
+- review (2026-12-07): `crates/zygo/src/cmd/auth.rs:162-165`: with a provider named `server`, `zygo auth list` prints two lines that start with `server` (the provider and the `[server] token`).
+- review (2026-12-07): `crates/zygo-plugins/src/migrate.rs:151-156`: a 0.6.6 installer `disable = ["act101:act-lite"]` becomes `zygo:act-lite`; when the act101 plugin is later unusable the session has no navigation plugin and no choice line says why (MK§6.6 vs MK§6.8).
+- review (2026-12-07): `crates/zygo-plugins/src/embedded.rs:12`: `is_reserved` checks the marketplace name only; a team-layer `[[marketplace]] name = "zygo"` with another source delivers its `zygo:zygo` (the source guard at `layers.rs:333-339` covers the user layer only).
+- review (2026-12-07): `crates/zygo-plugins/src/builtin.rs:169`: `pinned_digest` still accepts a D29 `<wasm>.pin` record in place of a `.wasm` file; MK-2 deleted those records.
+- review (2026-12-07): `scripts/publish-marketplace.sh:57`: `StrictHostKeyChecking=accept-new` trusts the first GitHub host key; pin the published GitHub host keys before the deploy-key push.
 
 ### plugin-host
 
