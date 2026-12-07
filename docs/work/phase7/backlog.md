@@ -260,6 +260,7 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - Review (low): `<model>[1m]@<provider>` is not parsed (`zygo_unknown_model`); no spec line or error message names the accepted order `<model>@<provider>[1m]`. [phase6:74]
 - Review (low): `valid_account_name` (`crates/zygo-core/src/paths.rs`) accepts Windows device names (`CON`, `NUL`, `aux`), names that end in `.`, and names that differ only in case. [phase6:75]
 - phase7 review (2026-12-07): `scripts/check-premises.sh:33` `AIDS` does not include PA7, and the script accepts no `open` result for PA rows; the PA7 row in `docs/premises.md` is not checked against `fixtures/codex-login/lock/result.json`. [phase7 review 5]
+- MK-1 (2026-12-07): `marketplace/marketplace.head.json`: the external entry `structured-dialog` has a description that the implementer wrote and no version; check the text against the act101-ai/structured-dialog plugin before the first marketplace tag.
 
 ### plugin-host
 
