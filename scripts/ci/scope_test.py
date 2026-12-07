@@ -2,7 +2,9 @@
 """Tests for scope.py. Run: python3 scripts/ci/scope_test.py"""
 
 import base64
+import bisect
 import contextlib
+import functools
 import hashlib
 import io
 import json
@@ -419,6 +421,7 @@ PACKAGE_PAIR = re.compile(r'"(?:-p|--package)"\s*,\s*&?\s*"([^"]+)"')
 CARGO_PACKAGE = re.compile(r'\bcargo\b.*?(?<![\w-])(?:-p|--package)(?:\s+|=)([A-Za-z0-9_-]+)')
 
 
+@functools.lru_cache(maxsize=None)
 def literals(path, line):
     """The string literals of one line of the file `path`. A Rust file: the text in double quotes, but not on a line
     that starts with `//`. A TOML file: the text in double and in single quotes, but not on a line that starts with
@@ -599,6 +602,18 @@ def uncovered(reads, propagating, alone, tracked, members, source_only=None):
     A whole-tree crate (scope.WHOLE_TREE) needs no entry. `source_only` is SOURCE_ONLY_READERS."""
     source_only = SOURCE_ONLY_READERS if source_only is None else source_only
     missing = []
+    # The tracked files under `path`, in the order of `tracked`: a sorted index and a range search, not a scan of the
+    # whole list for each read. The owner and the global-input test of a file do not depend on the read.
+    index = sorted((t, i) for i, t in enumerate(tracked))
+    keys = [t for t, _ in index]
+    owners, globals_ = {}, {}
+
+    def below(path):
+        prefix = path.rstrip("/") + "/"
+        lo, hi = bisect.bisect_left(keys, prefix), bisect.bisect_left(keys, prefix[:-1] + "0")
+        exact = index[bisect.bisect_left(keys, path):bisect.bisect_right(keys, path)]
+        return [tracked[i] for i in sorted(i for _, i in exact + index[lo:hi])]
+
     for crate, path, src in sorted(reads):
         if crate in scope.WHOLE_TREE:  # its input is the whole tree
             continue
@@ -608,10 +623,14 @@ def uncovered(reads, propagating, alone, tracked, members, source_only=None):
         # longer path.
         judged = test_file and src in source_only and scope.under(path, source_only[src]) and (
             path == source_only[src] or any(path == m["dir"] for m in members.values()))
-        for t in tracked:
-            if not scope.under(t, path) or scope.is_global_input(t):
+        for t in below(path):
+            if t not in globals_:
+                globals_[t] = scope.is_global_input(t)
+            if globals_[t]:
                 continue
-            o = owner(t, members)
+            if t not in owners:
+                owners[t] = owner(t, members)
+            o = owners[t]
             if o in ok:
                 test_input = o not in scope.WHOLE_TREE and in_test_folder(t, members[o]["dir"])
                 if not test_input or (test_file and (o == crate or judged)):
@@ -1036,9 +1055,12 @@ class OutsideReads(unittest.TestCase):
         cls.members = scope.members_from_metadata(json.loads(meta))
         cls.tracked = subprocess.run(["git", "ls-files"], cwd=cls.root, check=True, capture_output=True,
                                      text=True).stdout.splitlines()
+        # The files of the real tree are read once for the class. The tests only read these lines.
+        cls.texts = crate_texts(cls.root, cls.members, cls.tracked)
+        cls.scanned = scan(cls.root, cls.members)
 
     def test_scan_finds_path_attributes_that_leave_the_crate(self):
-        reads = outside_reads(self.root, self.members)
+        reads = self.scanned[0]
         self.assertIn(("zygo-launch", "crates/zygo/tests/common"), reads)
         self.assertIn(("zygo-launch", "crates/zygo/tests/dead_port"), reads)
 
@@ -1142,7 +1164,7 @@ class OutsideReads(unittest.TestCase):
                                    self.tracked, self.members), [])
 
     def test_literals_of_the_real_tree_name_no_test_folder_without_an_entry(self):
-        texts = crate_texts(self.root, self.members, self.tracked)
+        texts = self.texts
         self.assertGreater(len(texts), 300)
         self.assertEqual(literal_faults(texts, self.members, self.tracked, scope.OUTSIDE_READS, scope.ALONE_READS), [])
         # The guard is not empty: without the tables it gives the known reads, and without the judged list each
@@ -1166,7 +1188,7 @@ class OutsideReads(unittest.TestCase):
         self.assertEqual(JUDGED_LINKS, {})
 
     def test_cargo_calls_of_the_real_tree_are_judged(self):
-        texts = crate_texts(self.root, self.members, self.tracked)
+        texts = self.texts
         self.assertEqual(cargo_call_faults(texts, self.members), [])
         # Each judged file still holds a call, and the guard finds the known call.
         found = {m.split(":")[0] for m in cargo_call_faults(texts, self.members, judged={})}
@@ -1185,7 +1207,7 @@ class OutsideReads(unittest.TestCase):
     def test_scan_finds_a_walk_below_a_root_folder(self):
         # crates/zygo-core/tests/client_boundary.rs: `let root = workspace_root();` then `root.join("crates")`, and a
         # walk of each crates/*/src. The scan gives the folder that is joined to the root.
-        self.assertIn(("zygo-core", "crates"), outside_reads(self.root, self.members))
+        self.assertIn(("zygo-core", "crates"), self.scanned[0])
 
     def test_each_crate_source_folder_is_an_input_of_zygo_core(self):
         for name, m in sorted(self.members.items()):
@@ -1195,7 +1217,7 @@ class OutsideReads(unittest.TestCase):
         self.assertNotIn("zygo-config", self.changed("crates/zygo-usage/src/lib.rs"))
 
     def test_scan_resolves_the_fixture_helpers(self):
-        reads, unresolved = scan(self.root, self.members)
+        reads, unresolved = self.scanned
         # No line joins an unknown name to the repository root.
         self.assertEqual(unresolved, [])
         # `fn fixture(rel)` / `fn fx(rel)` / `fn help_words_changed(rel)` join `rel` to fixtures/: the scan gives the
@@ -1240,16 +1262,19 @@ class OutsideReads(unittest.TestCase):
     def changed(self, *files):
         """The units whose hash changes when `files` change. A changed file changes the object id of each input path
         that holds it, and the root tree id. The tables and the member graph are the real ones."""
-        inputs = scope.real_inputs(self.root, self.members)
-        paths = scope.input_paths(inputs)
+        cls = type(self)
+        if "inputs" not in cls.__dict__:  # the real inputs and the entries of the tracked files: one for the class
+            cls.inputs = scope.real_inputs(self.root, self.members)
+            cls.paths = scope.input_paths(cls.inputs)
+            cls.base_tops = {m["dir"]: {t[len(m["dir"]) + 1:].split("/")[0] for t in self.tracked
+                                        if scope.under(t, m["dir"]) and t != m["dir"]}
+                             for m in self.members.values() if m["dir"]}
+        inputs, paths = cls.inputs, cls.paths
         before = {p: "a" for p in paths}
         after = {p: "b" if any(scope.under(f, p) for f in files) else "a" for p in paths}
         # The top-level entries of each member folder: those of the tracked files, and those of `files`.
-        tops = {}
-        for m in self.members.values():
-            if m["dir"]:
-                tops[m["dir"]] = {t[len(m["dir"]) + 1:].split("/")[0] for t in self.tracked + list(files)
-                                  if scope.under(t, m["dir"]) and t != m["dir"]}
+        tops = {d: names | {f[len(d) + 1:].split("/")[0] for f in files if scope.under(f, d) and f != d}
+                for d, names in cls.base_tops.items()}
         e0 = {d: {n: "a" for n in names} for d, names in tops.items()}
         e1 = {d: {n: "b" if any(scope.under(f, d + "/" + n) for f in files) else "a" for n in names}
               for d, names in tops.items()}
