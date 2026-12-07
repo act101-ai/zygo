@@ -1,5 +1,5 @@
 //! `zygo auth <provider> <verb>` (auth providers design A§5.7, A-G4): the credential of a configured provider, by its
-//! kind. `zygo auth list` (no provider) prints the `list` lines of every configured provider (D69). A key is read from stdin, never from argv, and never printed. `zygo keys` is removed (A-D18). A `claude` or
+//! kind. `zygo auth list` (no provider) prints the `list` lines of every configured provider (D69) and the `server` line. `zygo auth server add|list|rm` is the team server token (HB-6, D4). A key is read from stdin, never from argv, and never printed. `zygo keys` is removed (A-D18). A `claude` or
 //! `codex` account is a directory that the vendor program logs in to (A-D26); no output holds a token (A-G5).
 
 use clap::{Parser, ValueEnum};
@@ -159,15 +159,58 @@ pub fn run_in(
                 code = 1;
             }
         }
+        // The `server` line: the team server token (HB-6, D4).
+        if server(Verb::List, None, &merged.config.server.token, s, env, read, out, err) != 0 {
+            code = 1;
+        }
         return code;
     };
     let p = args.provider.as_str();
+    // HB-6, D4: `server` is the team server token unless a provider is named `server` (as `list` above).
+    if p == SERVER && !providers.contains_key(p) {
+        return server(args.verb, args.name.as_deref(), &merged.config.server.token, s, env, read, out, err);
+    }
     let Some(def) = providers.get(p) else {
         let names: Vec<&str> = providers.keys().map(String::as_str).collect();
         let _ = writeln!(err, "zygo auth: no provider {p}; configured: {}", names.join(", "));
         return ExitCode::Usage as i32;
     };
     one(p, def, args.verb, args.name.as_deref(), ctx, s, env, read, out, err)
+}
+
+/// The label of the team server token in `zygo auth server <verb>` and in its `list` line.
+const SERVER: &str = "server";
+
+/// `zygo auth server <verb>` (A§5.7): the token of `[server] token` by the `api-key` verbs; `status` and a name are
+/// usage errors.
+#[allow(clippy::too_many_arguments)]
+fn server(
+    verb: Verb,
+    name: Option<&str>,
+    token: &Option<KeyRef>,
+    s: &dyn SecretStore,
+    env: &dyn Fn(&str) -> Option<OsString>,
+    read: &mut dyn FnMut() -> io::Result<String>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    if name.is_some() {
+        let _ = writeln!(err, "zygo auth: server takes no name");
+        return ExitCode::Usage as i32;
+    }
+    let key = token.as_ref();
+    match verb {
+        Verb::Add => key_add(SERVER, key, s, read, out, err),
+        Verb::List => match key_list(SERVER, key, s, env, out, err) {
+            Ok(_) => 0,
+            Err(()) => 1,
+        },
+        Verb::Rm => key_rm(SERVER, key, s, out, err),
+        Verb::Status => {
+            let _ = writeln!(err, "zygo auth: server has no status; use server list");
+            ExitCode::Usage as i32
+        }
+    }
 }
 
 /// The verb `verb` of the provider `p` with the definition `def`, by its kind (A§5.7).
@@ -191,13 +234,13 @@ fn one(
     }
     let lx = LoginCtx { p, paths: &ctx.paths, env };
     match action {
-        Action::KeyAdd => key_add(p, def, s, read, out, err),
+        Action::KeyAdd => key_add(p, def.key.as_ref(), s, read, out, err),
         Action::KeyList => {
-            let _ = key_list(p, def, s, env, out, err);
+            let _ = key_list(p, def.key.as_ref(), s, env, out, err);
             0
         }
         Action::KeyStatus => key_status(p, def, s, env, out, err),
-        Action::KeyRm => key_rm(p, def, s, out, err),
+        Action::KeyRm => key_rm(p, def.key.as_ref(), s, out, err),
         Action::ClaudeAdd => claude_add(&lx, name, out, err),
         Action::ClaudeList => claude_list(&lx, name, out, err),
         Action::ClaudeRm => claude_rm(&lx, name, out, err),
@@ -219,16 +262,25 @@ fn one(
     }
 }
 
-/// The name of the `keychain:` ref of `def`; else one stderr line and the exit code 2.
-fn keychain_name<'a>(p: &str, def: &'a ProviderDef, err: &mut dyn Write) -> Result<&'a str, i32> {
-    match &def.key {
+/// The name of the `keychain:` ref `key` of `label` (a provider name, or `server`); else one stderr line and the exit
+/// code 2.
+fn keychain_name<'a>(label: &str, key: Option<&'a KeyRef>, err: &mut dyn Write) -> Result<&'a str, i32> {
+    match key {
         Some(KeyRef::Keychain(n)) => Ok(n),
+        Some(KeyRef::Env(v)) if label == SERVER => {
+            let _ = writeln!(err, "zygo auth: [server] token reads from the variable {v}; set or unset {v} in your shell");
+            Err(ExitCode::Usage as i32)
+        }
         Some(KeyRef::Env(v)) => {
-            let _ = writeln!(err, "zygo auth: provider {p} reads its key from the variable {v}; set or unset {v} in your shell");
+            let _ = writeln!(err, "zygo auth: provider {label} reads its key from the variable {v}; set or unset {v} in your shell");
+            Err(ExitCode::Usage as i32)
+        }
+        None if label == SERVER => {
+            let _ = writeln!(err, "zygo auth: no [server] token reference; set token = \"keychain:<name>\" in the [server] table");
             Err(ExitCode::Usage as i32)
         }
         None => {
-            let _ = writeln!(err, "zygo auth: provider {p} has no key reference; set key = \"keychain:<name>\" in its entry");
+            let _ = writeln!(err, "zygo auth: provider {label} has no key reference; set key = \"keychain:<name>\" in its entry");
             Err(ExitCode::Usage as i32)
         }
     }
@@ -236,13 +288,13 @@ fn keychain_name<'a>(p: &str, def: &'a ProviderDef, err: &mut dyn Write) -> Resu
 
 fn key_add(
     p: &str,
-    def: &ProviderDef,
+    key: Option<&KeyRef>,
     s: &dyn SecretStore,
     read: &mut dyn FnMut() -> io::Result<String>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    let name = match keychain_name(p, def, err) {
+    let name = match keychain_name(p, key, err) {
         Ok(n) => n,
         Err(code) => return code,
     };
@@ -285,13 +337,13 @@ type KeyState = Result<Option<Option<Secret>>, ()>;
 /// Writes the `list` line of `p` and returns the key state; a store error is one stderr line.
 fn key_list(
     p: &str,
-    def: &ProviderDef,
+    key: Option<&KeyRef>,
     s: &dyn SecretStore,
     env: &dyn Fn(&str) -> Option<OsString>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> KeyState {
-    let Some(r) = &def.key else {
+    let Some(r) = key else {
         let _ = writeln!(out, "{p} no key");
         return Ok(None);
     };
@@ -315,7 +367,7 @@ fn key_status(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    let key = match key_list(p, def, s, env, out, err) {
+    let key = match key_list(p, def.key.as_ref(), s, env, out, err) {
         Ok(Some(Some(k))) => Some(k),
         Ok(None) => None,
         Ok(Some(None)) => {
@@ -395,8 +447,8 @@ fn get_status(url: zygo_proxy::Url, headers: Vec<(&'static str, reqwest::header:
     }
 }
 
-fn key_rm(p: &str, def: &ProviderDef, s: &dyn SecretStore, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let name = match keychain_name(p, def, err) {
+fn key_rm(p: &str, key: Option<&KeyRef>, s: &dyn SecretStore, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let name = match keychain_name(p, key, err) {
         Ok(n) => n,
         Err(code) => return code,
     };
