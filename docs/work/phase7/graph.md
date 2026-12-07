@@ -49,7 +49,7 @@ The 🥟 size of each node is at the end of its Node cell and on the `**Size:**`
 | HB-10 | Item 9 (phase6:21): the session status of a pinned main role (`m@p`) shows `m` and its window data before the first request (1 🥟) | — | DONE | implementation | 190472dc; acceptance pass |
 | HB-11 | Item 12 (phase5:180): when the plugin snapshot fails, an explicit style request also gets its not-applied line after `plugins: partial` (1 🥟) | — | IN-PROGRESS | implementation | wt .worktrees/phase7/HB-11; attempts=0 |
 | HB-12 | Release preparation v0.6.7: workspace version 0.6.6 to 0.6.7 in `Cargo.toml` and `Cargo.lock`; no tag, no push (1 🥟) | HB-1, HB-2, HB-3, HB-4, HB-5, HB-6, HB-7, HB-8, HB-9, HB-10, HB-11, HB-13 | TODO | mechanical | — |
-| HB-13 | D13: a deadline miss at a hot point (stage, guard, segment, filter) gives an absent contribution and does not count toward turning the plugin off; a trap or memory fault still counts; PH§6.5 amended (1 🥟) | — | TODO | implementation | — |
+| HB-13 | D13: a deadline miss at a hot point (stage, guard, segment, filter) gives an absent contribution and does not count toward turning the plugin off; a trap or memory fault still counts; PH§6.5 amended (1 🥟) | — | IN-PROGRESS | implementation | wt .worktrees/phase7/HB-13; attempts=0 |
 
 ## Log
 
