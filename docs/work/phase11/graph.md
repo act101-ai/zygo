@@ -34,9 +34,9 @@
 | ML-1 | The mail plugin refuses a bad workspace record and tells a new workspace from a forgotten one · 5 🥟 | — | DONE | implementation | 36cbe697; acceptance pass |
 | ML-2 | The workspace hook gives its reply within its limit and reports each refused input · 3 🥟 | — | DONE | implementation | fd766337; acceptance pass |
 | ML-3 | `zygo up` reads cgroups through the host and tells a tmux error from a server outside its slice · 2 🥟 | — | DONE | implementation | 724b74cc; acceptance pass |
-| MP-3 | A release pin with no act-lite block builds, and the pin tool writes a pin for a tree that has no act-lite folder · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/phase11/MP-3; attempts=0 |
+| MP-3 | A release pin with no act-lite block builds, and the pin tool writes a pin for a tree that has no act-lite folder · 1 🥟 | — | DONE | mechanical | 1a193feb; acceptance pass |
 | PX-1 | The launch mode and the status line choose the route that stage 5 serves under `require_zdr`, and a missing key gives `zygo_provider_key_missing` · 3 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/phase11/PX-1; attempts=0 |
-| HH-1 | Every plugin session runs git through the one hardened builder, and `git-ext` set-env passes no variable that makes git run or load other code · 3 🥟 | ST-1 | TODO | implementation | — |
+| HH-1 | Every plugin session runs git through the one hardened builder, and `git-ext` set-env passes no variable that makes git run or load other code · 3 🥟 | ST-1 | IN-PROGRESS | implementation | wt .worktrees/phase11/HH-1; attempts=0 |
 | HH-2 | A plugin call waits no longer than its time left, makes the tmux socket folder only at an absolute path, and never changes zygo's process umask · 3 🥟 | HH-1 | TODO | implementation | — |
 | US-1 | The usage store reports with bad or missing rows, prunes the plugin tables and counts plugin faults with no usage.db · 5 🥟 | HH-2 | TODO | implementation | — |
 | LM-1 | A zygo session's `/model` leaves the operator's default model as it was, the PA5 run cleans up, and the `behavesAs` result is a premise record · 5 🥟 | HH-1 | TODO | judgment | — |

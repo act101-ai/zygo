@@ -11,6 +11,9 @@ pub const MARKETPLACE: &str = "zygo";
 /// The `default_on` plugins that have no code (commands and skills only): the pin file holds no digest for them.
 pub const NO_CODE: &[&str] = &["zygo"];
 
+/// The `default_on` plugins that the marketplace lists with an external source: the pin file holds no digest for them.
+pub const EXTERNAL: &[&str] = &["act-lite"];
+
 /// A pin file, checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pin {
@@ -33,7 +36,7 @@ pub enum PinError {
     Commit(String),
     /// An approval block is not of marketplace `zygo`, or its digest is not 64 hex characters, or its plugin repeats.
     Approval(String),
-    /// A `default_on` plugin with code has no approval block.
+    /// A name of `pinned_names()` has no approval block.
     Missing(String),
 }
 
@@ -65,6 +68,12 @@ pub fn default_on() -> Vec<String> {
         .and_then(|d| d.as_array())
         .map(|d| d.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
         .unwrap_or_default()
+}
+
+/// The `default_on` names that a pin file must hold: each name that is not in `NO_CODE` and not in `EXTERNAL`, in the
+/// order of the data file.
+pub fn pinned_names() -> Vec<String> {
+    default_on().into_iter().filter(|p| !NO_CODE.contains(&p.as_str()) && !EXTERNAL.contains(&p.as_str())).collect()
 }
 
 /// Parses and checks the pin file `text` for the build of `version` (`CARGO_PKG_VERSION`, no `v`).
@@ -101,8 +110,8 @@ pub fn parse(text: &str, version: &str) -> Result<Pin, PinError> {
         }
         approvals.push((p.to_string(), d.to_string()));
     }
-    for p in default_on() {
-        if !NO_CODE.contains(&p.as_str()) && !seen.contains(&p) {
+    for p in pinned_names() {
+        if !seen.contains(&p) {
             return Err(PinError::Missing(p));
         }
     }

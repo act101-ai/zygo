@@ -11,3 +11,4 @@
 - The host `cgroup` ignores its `proc` argument and reads `/proc`, so `UpOpts.proc_dir` has no effect in the component [crates/zygo-plugin-host/src/imports/members.rs:221] (found in ML-3)
 - A tmux call cut by the workspace hook budget still prints "tmux timed out after 2 s" [plugins/zygo-workspace/src/mux/mod.rs:512] (found in ML-2)
 - OC-PARSE stays `fail`: the live check expects `run -mzygo/code` to give a model, and OpenCode 2.4.3 refuses it (P3) [docs/live-checks.md] (found in OP-1)
+- `EXTERNAL` in the pin parser is a hard-coded list that duplicates the external source of `marketplace.toml` and can drift from it [crates/zygo-config/src/pin_parse.rs] (found in MP-3)
