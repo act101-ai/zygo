@@ -1924,3 +1924,12 @@ fn attribution_known_limits() {
         assert_eq!(out(&c, &bash(None, cmd, &e.repo)), None, "{cmd}");
     }
 }
+
+#[test] // J2, review M3; kills: a `warn` line of the plugin reply passed to the sink as it is (ESC, CSI, BEL, line feed)
+fn warn_lines_of_the_work_hook_reach_the_sink_escaped() {
+    let reply = json!({"reply": null, "warn": ["zygo hook: work: a\u{1b}[31m\u{7}\nforged.begin.json does not parse", 5, "plain"]});
+    let got = std::cell::RefCell::new(Vec::<String>::new());
+    hooks::relay_warns(&reply, &|s: &str| got.borrow_mut().push(s.to_string()));
+    let want = ["zygo hook: work: a\\u{1b}[31m\\u{07}\\nforged.begin.json does not parse", "plain"];
+    assert_eq!(*got.borrow(), want);
+}

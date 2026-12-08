@@ -210,6 +210,13 @@ pub fn post_tool_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOu
     run_with(input, ctx)
 }
 
+/// Each `warn` line of the plugin reply goes to `warn` as one line: the text can hold payload data, so it passes the scrub of module text (PH§6.16).
+pub fn relay_warns(reply: &Value, warn: &dyn Fn(&str)) {
+    for w in reply["warn"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        warn(&zygo_core::esc(w));
+    }
+}
+
 /// [`run_with`] with the user paths `paths` of the plugin host. A session with no plugin hook `work` gives no output.
 /// The plugin's reply is `{"reply": <hook reply or null>, "warn": [<line>, ..]}`; a reply that starts with a line
 /// feed is the error of the call (its one `zygo hook: ` stderr line, C6).
@@ -236,9 +243,7 @@ pub fn run_in(input: &HookInput, ctx: &HookCtx, paths: &Paths) -> anyhow::Result
             anyhow::bail!("{e}");
         }
         let v: Value = serde_json::from_str(&text).map_err(|e| anyhow!("plugin hook work: the reply is not JSON: {e}"))?;
-        for w in v["warn"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-            (ctx.warn)(w);
-        }
+        relay_warns(&v, ctx.warn);
         if let Some(m) = zygo_plugin_host::hook_reply::object(v["reply"].clone()) {
             out = HookOutput::Json(Value::Object(m));
         }
