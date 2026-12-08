@@ -81,7 +81,7 @@ Reasons, from `PR` §2 A: the private server gets the client's environment, so `
 
 - A TUI launch (no subcommand, with or without a directory): `--standalone` is the first token.
 - A command path of the table: `--standalone` is the token directly after the last word of the path.
-- When the user's tokens before `--` already hold `--standalone`, zygo adds none.
+- When the user's tokens before `--` hold `--standalone` or `--standalone=true`, zygo adds none. A token that turns it off (`--standalone=false`, `--standalone false`, `--no-standalone`) is refused (V§6.1.3).
 - Each other command path of `SUBCOMMANDS` gets no flag and passes as the user typed it.
 
 **6.1.3 Refusals (author).** The launch stops with exit 2 and OpenCode does not start, in these cases:
@@ -90,8 +90,9 @@ Reasons, from `PR` §2 A: the private server gets the client's environment, so `
 |---|---|
 | The user's tokens before `--` hold `--server` or `--server=<v>` | `zygo: --server is not supported; zygo starts OpenCode with its own server` |
 | The user's tokens before `--` hold `--service` | `zygo: opencode <sub> manages the shared OpenCode service; run it without zygo` |
-| The subcommand is `service` or `pair` | the same line |
-| The subcommand is `acp`, when premise PV6 fails | the same line |
+| The user's tokens before `--` hold `--standalone=false`, `--standalone false` or `--no-standalone` (OC-PARSE P11: OpenCode accepts each and then uses the shared service) | `zygo: --standalone off is not supported; zygo starts OpenCode with its own private server` |
+| The subcommand is `service`, `pair` or `machine` (OC-PARSE P12) | the same line as `--service` |
+| The subcommand is `acp`, when premise PV6 fails (2026-12-08: PV6 holds on 2.4.3, so `acp` passes) | the same line |
 
 The check is the adapter's `refusal`, which the launcher calls before `build` (`crates/zygo-launch/src/launcher.rs:783-786`). At that place the session directory and the view exist, as they do for a preflight refusal today.
 
@@ -199,10 +200,12 @@ A flag of the help files that is not in this table gets the class Remove, so tha
 - zygo removes `-m <v>`, `--model <v>`, `--model=<v>`, `--agent <v>` and `--agent=<v>` from the tokens before `--`;
 - an agent pick sets the inline `default_agent` to the value as typed;
 - a model pick sets the inline `model` to the value as typed, and also the `model` of the default agent (`agents.<default_agent>.model`), so that the result does not depend on which of the two keys OpenCode reads first.
+- `-m=<v>` is read as `-m <v>` (OC-PARSE P9: `run -m=<v>` takes the model; the TUI refuses `-m` in each form, so zygo removes it).
+- A model of the form `zygo/<role>@<provider>` (the pin of A§5.3), from the TUI pick or from `-m`, `--model` of `run` and `mini`, adds the key `<role>@<provider>` to `providers.zygo.models`, with the entry of `<role>` and the name `<role>@<provider>`. OpenCode 2.4.3 uses that key and sends `<role>@<provider>` as the request model, which the proxy reads as the pin (premise checked live 2026-12-08; with only the role keys OpenCode refuses `zygo/lead@anthropic`: `Model unavailable`). A pin of a role that the session lacks adds no key.
 
 With the subcommand `run` or `mini` the tokens stay, because these commands take them. The rule of the effective role (§8.3) does not change. An agent pick that names a subagent is not checked by zygo; OpenCode decides what it does with such a `default_agent`.
 
-**6.3.3 `--yolo`.** `--auto` goes first for the TUI and directly after `run`. Each other subcommand gets none, with today's line and log entry (`crates/zygo-launch/src/client/opencode/mod.rs:510-519`). `NO_AUTO` becomes: `upgrade`, `update`, `uninstall`, `acp`, `api`, `debug`, `auth`, `mcp`, `plugin`, `models`, `stats`, `mini`, `session`, `service`, `reload`, `machine`, `pair`, `serve`. When zygo adds both flags, the order is `--standalone --auto`.
+**6.3.3 `--yolo`.** `--auto` goes first for the TUI and directly after `run`. Each other subcommand gets none, with today's line and log entry (`crates/zygo-launch/src/client/opencode/mod.rs:510-519`). `NO_AUTO` becomes: `upgrade`, `update`, `uninstall`, `acp`, `api`, `debug`, `auth`, `mcp`, `plugin`, `models`, `stats`, `mini`, `session`, `service`, `reload`, `machine`, `pair`, `serve`. When zygo adds both flags, the order is `--standalone --auto`. When a token before `--` is named `--auto` (its text before any `=`), zygo adds none: OpenCode 2.4.3 refuses a second `--auto` (OC-PARSE P10, exit 1).
 
 **6.3.4 Session id and resume.** `ResumeKind::Capture` stays: the plugin sends the main session (V§6.4.4). A resume adds `--session=<id>` as the first token for a TUI launch, and directly after the subcommand for `run` and for `mini` (the descriptor's `session_args_after` holds the two names). zygo does not make a session id itself.
 
@@ -478,3 +481,4 @@ P5-38:
 - 2026-12-02 (SL-17; status line design SL§12): V§6.4.5 gets step 4, the lead check of `plan_status` (SL§6.7), with a sentence that step 4 uses the session kind of steps 2 and 3 and so has the limits of K1 to K3; the steps after it are 5 and 6; V§13 item 13 counts six steps.
 - 2026-12-02 (OC-12; D98 (1), oc-parse P7): V§6.1.3 gets a dated note: a name of `SUBCOMMANDS` after an unknown flag, or after a flag that is not a root value flag of 2.4.3, is the subcommand, so the refusals hold for `--pure service`, `-x pair`, `--format service` and `-m service`; the root value flags of the pinned help keep their value.
 - 2026-12-08 (OP-1): `machine` leaves `STANDALONE` (OC-PARSE P12: OpenCode 2.4.3 refuses `--standalone` for it); the walk and `command_path` follow the measured value rule (P8); the readings are recorded in `fixtures/opencode/live/oc-parse.txt`.
+- 2026-12-08 (OP-2): V§6.1.3 refuses a token that turns `--standalone` off and the subcommand `machine`; PV6 holds on 2.4.3 (run in a private network namespace), so `acp` passes; V§6.3.2 reads `-m=<v>` and adds the model key of a pinned pick; V§6.3.3 adds no second `--auto`; `session.deleted` is recorded in `fixtures/opencode/events.json`.

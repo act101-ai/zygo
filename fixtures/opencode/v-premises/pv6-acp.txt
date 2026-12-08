@@ -1,0 +1,8 @@
+first capture:
+PID PID /tmp/run/bin/opencode acp
+PID PID /tmp/run/bin/opencode serve --stdio --port 0
+second capture (after the end of acp):
+server is the acp process or below it: yes
+mark in the server environment: yes
+--service in a command line: no
+processes left after the end of acp: 0

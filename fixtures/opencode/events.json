@@ -300,6 +300,22 @@
       }
     }
   },
+  "session.deleted": {
+    "count": 1,
+    "first": {
+      "id": "evt-44",
+      "created": 0,
+      "type": "session.deleted",
+      "durable": {
+        "aggregateID": "ses-11",
+        "seq": 0,
+        "version": 2
+      },
+      "data": {
+        "sessionID": "ses-11"
+      }
+    }
+  },
   "session.execution.started": {
     "count": 16,
     "first": {

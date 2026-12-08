@@ -781,8 +781,8 @@ fn oc2_path_refusal_lines() {
     assert_eq!(oc2_refused(&["serve", "--service"]), service("serve"));
     assert_eq!(oc2_refused(&["service", "status"]), service("service"));
     assert_eq!(oc2_refused(&["pair"]), service("pair"));
-    // PV6 did not run; its default branch `fails` refuses `acp`
-    assert_eq!(oc2_refused(&["acp"]), service("acp"));
+    // PV6 holds (2026-12-08): `acp` passes
+    assert_eq!(oc2_refused(&["acp"]), None);
     assert_eq!(oc2_refused(&["--service"]), service("--service"), "no subcommand: the flag names the line");
     for args in [&["serve"][..], &["run", "--", "--server"], &["--", "--service"], &["./service"], &[]] {
         assert_eq!(oc2_refused(args), None, "{args:?}");
@@ -883,7 +883,7 @@ fn oc2_cli_a_root_boolean_does_not_bypass_the_refusal() {
         (&["--standalone", "service", "start"][..], "service"),
         (&["--auto", "pair"], "pair"),
         (&["-c", "service"], "service"),
-        (&["--continue", "acp"], "acp"),
+        (&["--continue", "machine"], "machine"),
         (&["--fork", "service"], "service"),
         (&["--thinking", "pair"], "pair"),
     ] {
@@ -899,8 +899,6 @@ fn oc12_a_flag_without_a_root_value_does_not_bypass_the_refusal() {
         (&["-x", "pair"], "pair"),
         (&["--format", "service", "start"], "service"),
         (&["-m", "service", "--help"], "service"),
-        // PV6 did not run; its default branch `fails` refuses `acp`
-        (&["--agent", "acp"], "acp"),
         // a boolean takes `true` (oc-parse P8, `--print-logs true pair`)
         (&["--print-logs", "true", "pair"], "pair"),
     ] {
@@ -916,6 +914,8 @@ fn oc12_a_flag_without_a_root_value_does_not_bypass_the_refusal() {
         &["--pure", "X", "service"],
         &["--model", "zygo/lead", "service"],
         &["--pure", "true", "pair"],
+        // PV6 holds (2026-12-08): `acp` passes
+        &["--agent", "acp"],
     ] {
         assert_eq!(oc2_refused(args), None, "{args:?}");
     }
