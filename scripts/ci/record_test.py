@@ -88,7 +88,7 @@ class Record(unittest.TestCase):
             f.write(self.text)
         self.env = dict(self.genv, PATH=shim_dir + os.pathsep + os.environ["PATH"], SHIM_LOG=self.log,
                         SHIM_REAL_GIT=shutil.which("git"), RECORD_REMOTE=self.remote, RECORD_LISTS=self.lists,
-                        RECORD_SCOPE="success", RECORD_SCOPE_TEST="success", RECORD_COMMIT=self.commit)
+                        RECORD_SCOPE="success", RECORD_SCOPE_TEST="success", RECORD_CHECK="success", RECORD_COMMIT=self.commit)
         for name in ("GH_TOKEN", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
             self.env.pop(name, None)
 
@@ -227,6 +227,26 @@ class Record(unittest.TestCase):
                 self.assertEqual(self.counts(out), [0, 0, 0, 0])
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.refs(), {})
+
+    def test_failed_check_writes_no_record_for_zygo_and_the_others(self):
+        pairs = [("ubuntu", "zygo", HASH), ("ubuntu", "zygo-core", HASH), ("macos", "premises", HASH)]
+        self.put("a", "ubuntu zygo %s\nubuntu zygo-core %s\n" % (HASH, HASH))
+        self.put("b", "macos premises %s\n" % HASH)
+        for result in ("failure", "cancelled", ""):
+            code, out = self.record(pairs, RECORD_CHECK=result)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.counts(out), [2, 0, 0, 0], out)
+            self.assertEqual(self.refs(), {ref("ubuntu", "zygo-core"): self.commit, ref("macos", "premises"): self.commit})
+            self.assertIn("no record for zygo", out)
+            self.rgit("update-ref", "-d", ref("ubuntu", "zygo-core"))
+            self.rgit("update-ref", "-d", ref("macos", "premises"))
+        # A check that passed, or that did not start, leaves the record of zygo.
+        for result in ("success", "skipped"):
+            code, out = self.record(pairs, RECORD_CHECK=result)
+            self.assertEqual(self.counts(out), [3, 0, 0, 0], out)
+            self.assertIn(ref("ubuntu", "zygo"), self.refs())
+            for p in pairs:
+                self.rgit("update-ref", "-d", ref(*p))
 
     def test_no_result_list_writes_nothing(self):
         pairs = [("ubuntu", "zygo-core", HASH)]

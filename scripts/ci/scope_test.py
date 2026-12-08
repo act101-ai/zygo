@@ -1290,21 +1290,26 @@ class OutsideReads(unittest.TestCase):
     def test_test_folder_of_a_crate_changes_that_crate_and_not_its_dependents(self):
         # zygo-core: each other crate but zygo-test-edits needs it. zygo-scan is the whole-tree crate.
         self.assertGreater(len(self.dependents("zygo-core")), 10)
-        # zygo-workspace reads the whole of crates/ alone (tests/mux.rs), so it is in each set of a path under crates/.
-        self.assertEqual(self.changed("crates/zygo-core/tests/ids.rs"), {"zygo-core", "zygo-workspace", "zygo-scan"})
-        self.assertEqual(self.changed("crates/zygo-core/benches/b.rs"), {"zygo-core", "zygo-workspace", "zygo-scan"})
+        # zygo-core reads the whole of crates/ alone (client_boundary.rs), so it is in each set of a path under crates/.
+        # zygo-workspace reads only the folders of its dependents (tests/mux.rs), so it is not in these sets.
+        self.assertEqual(self.changed("crates/zygo-core/tests/ids.rs"), {"zygo-core", "zygo-scan"})
+        self.assertEqual(self.changed("crates/zygo-core/benches/b.rs"), {"zygo-core", "zygo-scan"})
         self.assertEqual(self.changed("crates/zygo-core/src/lib.rs"), self.dependents("zygo-core") | {"zygo-scan"})
         self.assertEqual(self.changed("crates/zygo-core/Cargo.toml"), self.dependents("zygo-core") | {"zygo-scan"})
         self.assertEqual(self.changed("crates/zygo-core/build.rs"), self.dependents("zygo-core") | {"zygo-scan"})
         # A folder that is not tests/, benches/ or examples/ propagates: src/builtin.rs takes data/ by include_str!.
         self.assertEqual(self.changed("crates/zygo-config/data/catalog.toml"),
                          self.dependents("zygo-config") | {"zygo-core", "zygo-scan"})
-        # zygo-core (client_boundary.rs) and zygo-workspace (tests/mux.rs) read the whole of crates/ alone, so they are
-        # in each of the next sets.
+        # zygo-core (client_boundary.rs) reads the whole of crates/ alone, and zygo-workspace (tests/mux.rs) reads the
+        # folders of the crates that depend on it: zygo-mcp, zygo-hooks, zygo-launch and zygo.
         self.assertEqual(self.changed("crates/zygo-launch/tests/stub_launch.rs"),
                          {"zygo-launch", "zygo-core", "zygo-workspace", "zygo-scan"})
         self.assertEqual(self.changed("crates/zygo-proxy/examples/responses_encode.rs"),
-                         {"zygo-proxy", "zygo-core", "zygo-workspace", "zygo-scan"})
+                         {"zygo-proxy", "zygo-core", "zygo-scan"})
+        # zygo-workspace depends on zygo-proxy, so a change of its sources still plans zygo-workspace: that is the
+        # closure, not the read of tests/mux.rs. A change of a test of zygo-proxy does not.
+        self.assertNotIn("zygo-workspace", self.changed("crates/zygo-proxy/tests/claude_kind.rs"))
+        self.assertIn("zygo-workspace", self.changed("crates/zygo-proxy/src/lib.rs"))
         self.assertEqual(self.changed("crates/zygo/tests/cli_surface.rs"),
                          {"zygo", "zygo-core", "zygo-workspace", "zygo-scan"})
         # The tests of zygo-launch compile crates/zygo/tests/common and .../dead_port (`#[path]`).
@@ -1347,8 +1352,8 @@ class OutsideReads(unittest.TestCase):
     def test_cited_crate_is_an_input_of_zygo_core_alone(self):
         # docs/conformance/*.toml cites tests of zygo-hooks, so each file of that crate is an input of zygo-core's
         # conformance test. It is no input of the dependents of zygo-core: zygo-proxy and zygo-workspace depend on
-        # zygo-core but not on zygo-hooks. zygo-workspace is in the set because it reads the whole of crates/ alone
-        # (tests/mux.rs).
+        # zygo-core but not on zygo-hooks. zygo-workspace is in the set because zygo-hooks depends on it and
+        # tests/mux.rs reads the folder of each dependent.
         self.assertEqual(self.changed("crates/zygo-hooks/src/token.rs"),
                          {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-workspace", "zygo-scan"})
 
@@ -2310,14 +2315,14 @@ class C11(unittest.TestCase):
             core = {n for n in members if "zygo-core" in scope.closure(n, members)}
             self.assertGreater(len(core), 10)
             exact = [
-                # A test file of zygo-core: zygo-core alone, and no crate that needs it (zygo-workspace reads the whole
-                # of crates/ alone, tests/mux.rs).
-                ("crates/zygo-core/tests/client.rs", {"zygo-core", "zygo-workspace", "zygo-scan"}),
-                ("crates/zygo-core/tests/a-new-test.rs", {"zygo-core", "zygo-workspace", "zygo-scan"}),
+                # A test file of zygo-core: zygo-core alone, and no crate that needs it.
+                ("crates/zygo-core/tests/client.rs", {"zygo-core", "zygo-scan"}),
+                ("crates/zygo-core/tests/a-new-test.rs", {"zygo-core", "zygo-scan"}),
                 ("crates/zygo-core/src/lib.rs", core | {"zygo-scan"}),
                 ("crates/zygo-core/Cargo.toml", core | {"zygo-scan"}),
                 ("crates/zygo-core/build.rs", core | {"zygo-scan"}),
-                # zygo-core (tests/client_boundary.rs) and zygo-workspace (tests/mux.rs) read the whole of crates/ alone.
+                # zygo-core (tests/client_boundary.rs) reads the whole of crates/ alone; zygo-workspace (tests/mux.rs)
+                # reads the folders of its dependents.
                 ("crates/zygo-launch/tests/stub_launch.rs", {"zygo-launch", "zygo-core", "zygo-workspace", "zygo-scan"}),
                 ("crates/zygo/tests/cli_surface.rs", {"zygo", "zygo-core", "zygo-workspace", "zygo-scan"}),
                 # Only a test of zygo-config reads this spec file: no crate that needs zygo-config runs.
@@ -2327,7 +2332,7 @@ class C11(unittest.TestCase):
                 self.assertEqual(changed(path), want, path)
             # A change of the mode only: the same units as a change of the content.
             self.assertEqual(changed("crates/zygo-core/Cargo.toml", "100755"), core | {"zygo-scan"})
-            self.assertEqual(changed("crates/zygo-core/tests/client.rs", "100755"), {"zygo-core", "zygo-workspace", "zygo-scan"})
+            self.assertEqual(changed("crates/zygo-core/tests/client.rs", "100755"), {"zygo-core", "zygo-scan"})
             # The checkout has no change: the index and the objects of the test are in the temporary folder.
             self.assertTrue(os.listdir(os.path.join(tmp, "objects")))
 
@@ -2367,7 +2372,7 @@ class C11(unittest.TestCase):
             with open(env["GITHUB_OUTPUT"], encoding="utf-8") as fh:
                 lines = fh.read().splitlines()
             self.assertEqual([line.split("=", 1)[0] for line in lines],
-                             ["plan", "test_os", "install_os", "premises_os", "default_set", "test_shards"])
+                             ["plan", "test_os", "check_os", "install_os", "premises_os", "default_set", "test_shards"])
             out = {line.split("=", 1)[0]: json.loads(line.split("=", 1)[1]) for line in lines}
             crates = out["plan"]["ubuntu-latest"]["crates"]
             self.assertEqual(len(rows), len(crates) + 3 + 2)
@@ -2375,6 +2380,7 @@ class C11(unittest.TestCase):
             self.assertIn("plugin-zygo-compact", [c["name"] for c in crates])
             self.assertEqual(out["default_set"], list(scope.DEFAULT_SET_CRATES))
             self.assertEqual(out["test_os"], ["ubuntu-latest"])
+            self.assertEqual(out["check_os"], ["ubuntu-latest", "macos-latest", "windows-latest"])
             self.assertEqual(out["test_shards"], scope.test_shards(crates))
             self.assertEqual(len(out["test_shards"]), scope.MAX_TEST_SHARDS)
             self.assertEqual(out["install_os"], ["ubuntu-latest", "macos-latest", "windows-latest"])
@@ -2383,6 +2389,46 @@ class C11(unittest.TestCase):
                 summary = fh.read()
             for row in rows:
                 self.assertIn(row, summary)
+
+
+class CheckAndMux(unittest.TestCase):
+    """CI-1: the `check` matrix of the plan, and the folders that tests/mux.rs reads."""
+
+    def test_check_os_has_the_three_systems_when_zygo_is_in_the_plan(self):
+        names = [("ubuntu", "zygo", "a" * 64), ("ubuntu", "zygo-core", "b" * 64)]
+        plan = scope.make_plan(names, {})
+        self.assertEqual(scope.check_os(plan), ["ubuntu-latest", "macos-latest", "windows-latest"])
+        self.assertEqual(scope.check_os(scope.make_plan(names, None)),
+                         ["ubuntu-latest", "macos-latest", "windows-latest"])
+
+    def test_check_os_is_empty_when_zygo_is_not_in_the_plan(self):
+        names = [("ubuntu", "zygo", "a" * 64), ("ubuntu", "zygo-core", "b" * 64)]
+        self.assertEqual(scope.check_os(scope.make_plan(names, {names[1]: "c"})), ["ubuntu-latest", "macos-latest",
+                                                                                   "windows-latest"])
+        self.assertEqual(scope.check_os(scope.make_plan(names, {names[0]: "c"})), [])
+        self.assertEqual(scope.check_os(scope.make_plan([("ubuntu", "zygo-core", "b" * 64)], {})), [])
+        self.assertEqual(scope.check_os(scope.make_plan([], {})), [])
+
+    def test_plan_output_has_the_check_os_line(self):
+        self.assertIn("  check_os=<JSON>", scope.__doc__)
+
+    def test_workspace_reads_the_folders_of_its_dependents(self):
+        root = repo_root()
+        members = scope.members_from_metadata(json.loads(subprocess.run(
+            ["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=root, check=True, capture_output=True,
+            text=True).stdout))
+        dependents = sorted(n for n in members if "zygo-workspace" in members[n]["deps"])
+        self.assertTrue(dependents)
+        entry = dict(scope.ALONE_READS)
+        for name in dependents:
+            self.assertIn("zygo-workspace", entry.get("crates/" + name, ()), name)
+        self.assertEqual(sorted(p for p, cs in scope.ALONE_READS if "zygo-workspace" in cs and p.startswith("crates/")),
+                         sorted("crates/" + n for n in dependents))
+        # tests/mux.rs reads the same folders: its list names each dependent, and no other crate.
+        with open(os.path.join(root, "crates", "zygo-workspace", "tests", "mux.rs"), encoding="utf-8") as fh:
+            text = fh.read()
+        listed = re.findall(r'root\.join\("crates/([a-z0-9-]+)"\)', text)
+        self.assertEqual(sorted(set(listed) - {"zygo-workspace"}), dependents)
 
 
 class Shards(unittest.TestCase):
