@@ -327,6 +327,14 @@ impl Session {
         self.contributions(point, &|_| true).into_iter().find(|c| c.plugin == plugin && c.name == name)
     }
 
+    /// The hook contributions `name` of the first-party plugin `plugin` that are on (`LoadedSet::first_party_hooks`), and
+    /// one line for each hook `name` of another plugin, which is dropped. Toggles are not checked.
+    pub fn first_party_hooks(&self, plugin: &str, name: &str) -> (Vec<Contribution>, Vec<String>) {
+        let Some(set) = &self.set else { return (Vec::new(), Vec::new()) };
+        let (kept, lines) = set.first_party_hooks(plugin, name);
+        (kept.into_iter().filter(|c| !self.is_off(&c.plugin)).collect(), lines)
+    }
+
     /// The contributions to `point` in the order of PH§6.3, without those of a plugin that is off and of a plugin
     /// whose `toggle` is off (D21): `toggle_on` gives the effective value of a `[features]` key. A contribution that the
     /// manifest marks `ungated` stays when the toggle is off (D56).

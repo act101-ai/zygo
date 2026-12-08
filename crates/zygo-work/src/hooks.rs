@@ -23,7 +23,7 @@ use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_plugin_host::session::{Session, SessionOpts};
-use zygo_plugin_host::{Call, Outcome, Point, Reply};
+use zygo_plugin_host::{Call, Outcome, Reply};
 
 use crate::current::{self, WorkItem};
 use crate::guards;
@@ -221,7 +221,10 @@ pub fn run_in(input: &HookInput, ctx: &HookCtx, paths: &Paths) -> anyhow::Result
     let opts = SessionOpts { work_facts: Some(facts.to_string()), ..Default::default() };
     let mut session = Session::open_with(ctx.session_dir, paths, guards::git_builder(), opts);
     // The toggle rule is `units_on` in `facts` (the lead-only events come before it), so no key is off here.
-    let hooks: Vec<_> = session.contributions(Point::Hook, &|_| true).into_iter().filter(|c| c.name == "work").collect();
+    let (hooks, dropped) = session.first_party_hooks("zygo-work", "work");
+    for line in &dropped {
+        (ctx.warn)(line);
+    }
     let event = input.event.clone().or_else(|| input.cli_event.clone()).unwrap_or_default();
     let mut out = HookOutput::None;
     for c in &hooks {

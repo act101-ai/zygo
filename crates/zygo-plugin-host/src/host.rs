@@ -335,6 +335,20 @@ impl LoadedSet {
         self.plugins.iter().any(|p| p.manifest.name == plugin && p.first_party)
     }
 
+    /// The hook contributions `name` of the first-party plugin `plugin` (D64), and one line for each hook `name` of
+    /// another plugin, which is dropped: the core routes the hooks `role-guard` and `work` to `zygo-work` only.
+    pub fn first_party_hooks(&self, plugin: &str, name: &str) -> (Vec<Contribution>, Vec<String>) {
+        let (mut kept, mut lines) = (Vec::new(), Vec::new());
+        for c in self.contributions(Point::Hook).into_iter().filter(|c| c.name == name) {
+            if c.plugin == plugin && self.is_first_party(plugin) {
+                kept.push(c);
+            } else if let Some(l) = self.plugins.iter().find(|l| l.manifest.name == c.plugin) {
+                lines.push(format!("plugin {}: hook {name} is only for the first-party plugin {plugin}; dropped", l.label));
+            }
+        }
+        (kept, lines)
+    }
+
     /// Call a contribution within the deadline of its point and the memory limit. A trap, a deadline miss or the
     /// memory limit gives `Absent` with one log line and one fault in the sink; the third fault of the session turns
     /// the plugin off, and a plugin that is off is not called. A deadline miss at a 50 ms point (stage, guard, segment,

@@ -343,3 +343,57 @@ fn a_component_that_imports_outside_zygo_host_is_refused_at_load() {
     assert_eq!(set.lines, vec!["plugin act101:evil: imports evil:net/socket, outside zygo:host; plugin off".to_string()]);
     assert_eq!(set.contributions(Point::Hook), Vec::new());
 }
+
+fn marketplace_source(marketplace: &str, name: &str, contributes: &str) -> PluginSource {
+    let mut src = source(name, contributes, POINTS);
+    src.marketplace = marketplace.to_string();
+    src
+}
+
+fn hooks_of(set: &LoadedSet, plugin: &str, name: &str) -> (Vec<(String, String)>, Vec<String>) {
+    let (kept, lines) = set.first_party_hooks(plugin, name);
+    (kept.into_iter().map(|c| (c.plugin, c.name)).collect(), lines)
+}
+
+#[test]
+fn first_party_hooks_drop_the_hook_of_a_plugin_that_is_not_first_party_with_one_line_each() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let set = host.load_set(vec![source("other", "hooks = [\"role-guard\", \"work\", \"keep\"]", POINTS)], faults());
+    assert_eq!(set.lines, Vec::<String>::new());
+    for name in ["role-guard", "work"] {
+        let (kept, lines) = hooks_of(&set, "zygo-work", name);
+        assert!(kept.is_empty(), "{name}: {kept:?}");
+        assert_eq!(lines, vec![format!("plugin act101:other: hook {name} is only for the first-party plugin zygo-work; dropped")]);
+    }
+    assert_eq!(
+        hooks_of(&set, "zygo-work", "keep"),
+        (vec![], vec![format!("plugin act101:other: hook keep is only for the first-party plugin zygo-work; dropped")])
+    );
+    assert_eq!(hooks_of(&set, "zygo-work", "absent"), (vec![], vec![]));
+}
+
+#[test]
+fn first_party_hooks_keep_the_hooks_of_the_first_party_zygo_work_with_no_line() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let tm = zygo_plugin_host::first_party::TEST_MARKETPLACE;
+    let set = host.load_set(vec![marketplace_source(tm, "zygo-work", "hooks = [\"role-guard\", \"work\"]")], faults());
+    assert_eq!(set.lines, Vec::<String>::new());
+    for name in ["role-guard", "work"] {
+        assert_eq!(hooks_of(&set, "zygo-work", name), (vec![("zygo-work".to_string(), name.to_string())], vec![]));
+    }
+}
+
+#[test]
+fn first_party_hooks_drop_a_same_named_zygo_work_of_another_marketplace() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let set = host.load_set(vec![marketplace_source("act101", "zygo-work", "hooks = [\"role-guard\", \"work\"]")], faults());
+    assert_eq!(set.lines, Vec::<String>::new());
+    for name in ["role-guard", "work"] {
+        let (kept, lines) = hooks_of(&set, "zygo-work", name);
+        assert!(kept.is_empty(), "{name}: {kept:?}");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+    }
+}
