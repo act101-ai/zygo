@@ -27,6 +27,16 @@ pub const SESSION_FILES: &[&str] = &["zygo-workspace", "zygo-work"];
 /// The one plugin that gets the right `work_units` (D32), as its first-party identity.
 pub const WORK_UNITS: &str = "zygo-work";
 
+/// The first-party plugin that owns a hook that the core routes by name (D64): `role-guard` and `work` go to
+/// `zygo-work`, `workspace` to `zygo-workspace`. `None` for any other hook name.
+pub fn hook_owner(hook: &str) -> Option<&'static str> {
+    match hook {
+        "role-guard" | "work" => Some(WORK_UNITS),
+        "workspace" => Some("zygo-workspace"),
+        _ => None,
+    }
+}
+
 /// The code digests of the moved plugins as the last built-in act101 pin (marketplace `act101` at v2.9.13, commit
 /// `dc754c2dcdddf73c11dde5999c5231aff55d32d5`, zygo 0.6.6) shipped them (MK§6.8). Source: the digest function of the
 /// pin (`zygo_plugins::builtin::render_approved`, the `pin_digests` example) run on a clone of

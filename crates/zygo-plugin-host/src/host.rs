@@ -147,16 +147,11 @@ impl Host {
         for (plugin, l) in loaded.iter().enumerate() {
             for point in Point::ALL {
                 for (index, name) in l.manifest.contributes.names(*point).iter().enumerate() {
-                    if *point == Point::Hook
-                        && !(l.first_party && l.manifest.name == crate::first_party::WORK_UNITS)
-                        && FIRST_PARTY_HOOKS.contains(&name.as_str())
-                    {
-                        lines.push(format!(
-                            "plugin {}: hook {name} is only for the first-party plugin {}; refused",
-                            l.label,
-                            crate::first_party::WORK_UNITS
-                        ));
-                        continue;
+                    if let Some(owner) = (*point == Point::Hook).then(|| crate::first_party::hook_owner(name)).flatten() {
+                        if !(l.first_party && l.manifest.name == owner) {
+                            lines.push(format!("plugin {}: hook {name} is only for the first-party plugin {owner}; refused", l.label));
+                            continue;
+                        }
                     }
                     if let Some(first) = given.get(&(*point, name.as_str())) {
                         lines.push(format!("plugin {}: {} {name} is already given by plugin {first}; refused", l.label, point.as_str()));
@@ -237,10 +232,6 @@ pub(crate) fn supported_major(version: &str) -> bool {
 fn majors(list: &[u32]) -> String {
     list.iter().map(u32::to_string).collect::<Vec<_>>().join(" or ")
 }
-
-/// The hooks that the core routes to the first-party `zygo-work` only: another plugin that gives one is refused at load,
-/// so it never takes the name from `zygo-work`.
-const FIRST_PARTY_HOOKS: [&str; 2] = ["role-guard", "work"];
 
 /// The load order of plugins: the default set in its order, then the other plugins by name.
 fn plugin_rank(name: &str) -> (usize, String) {

@@ -218,7 +218,15 @@ fn plugin_texts(name: &str, event: &str, input: &HookInput, ctx: &HookCtx) -> Op
     let git: GitBuilder = std::sync::Arc::new(|d: &std::path::Path| zygo_plugins::sync::git_command(d));
     let mut session = Session::open(ctx.session_dir, ctx.paths, git);
     let toggle_on = |key: &str| toggle_on(&active, ctx.session_dir, key);
-    let hooks: Vec<_> = session.contributions(Point::Hook, &toggle_on).into_iter().filter(|c| c.name == name).collect();
+    let mut hooks: Vec<_> = session.contributions(Point::Hook, &toggle_on).into_iter().filter(|c| c.name == name).collect();
+    if let Some(owner) = zygo_plugin_host::first_party::hook_owner(name) {
+        // The core routes this hook to its first-party owner only (D64); a line for a hook of another plugin is logged.
+        let (kept, dropped) = session.first_party_hooks(owner, name);
+        for line in &dropped {
+            ctx.session_dir.append_log(line);
+        }
+        hooks.retain(|h| kept.iter().any(|k| k.plugin == h.plugin));
+    }
     if hooks.is_empty() {
         return None;
     }
