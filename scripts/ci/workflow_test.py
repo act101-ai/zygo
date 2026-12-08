@@ -84,9 +84,8 @@ def script(step_text):
 
 
 def plan_of(crates):
-    """A plan with `crates` on ubuntu, and with install and premises on each system that has them."""
-    plan = scope.make_plan([("ubuntu", name, HASH) for name in crates], {})
-    return json.dumps(plan, separators=(",", ":"))
+    """The shard (the `matrix.shard` value of the test job) that holds `crates`, each with the hash HASH."""
+    return json.dumps({"id": 1, "crates": [{"name": name, "hash": HASH} for name in crates]}, separators=(",", ":"))
 
 
 class Legs(unittest.TestCase):
@@ -123,7 +122,7 @@ class Legs(unittest.TestCase):
         return data if binary else data.decode()
 
     def test_each_crate_that_passed_gets_a_line(self):
-        code, out = self.run_step(self.test_step, PLAN=plan_of(["a", "b-c", "d"]))
+        code, out = self.run_step(self.test_step, SHARD=plan_of(["a", "b-c", "d"]))
         self.assertEqual(code, 0, out)
         self.assertEqual(self.read(self.log).splitlines(),
                          ["test --locked --no-fail-fast -p " + n for n in ("a", "b-c", "d")])
@@ -132,7 +131,7 @@ class Legs(unittest.TestCase):
         self.assertEqual(self.read(self.summary), "")
 
     def test_failed_crate_does_not_stop_the_next_crates(self):
-        code, out = self.run_step(self.test_step, PLAN=plan_of(["a", "b", "c"]), STUB_FAIL="b")
+        code, out = self.run_step(self.test_step, SHARD=plan_of(["a", "b", "c"]), STUB_FAIL="b")
         # Three calls in the order of the plan; the list holds the first and the third crate; the step fails.
         self.assertEqual(self.read(self.log).splitlines(),
                          ["test --locked --no-fail-fast -p " + n for n in ("a", "b", "c")])
@@ -142,21 +141,21 @@ class Legs(unittest.TestCase):
         self.assertIn('"Re-run all jobs"', self.read(self.summary))
 
     def test_each_crate_fails(self):
-        code, _ = self.run_step(self.test_step, PLAN=plan_of(["a"]), STUB_FAIL="a")
+        code, _ = self.run_step(self.test_step, SHARD=plan_of(["a"]), STUB_FAIL="a")
         self.assertEqual(code, 1)
         self.assertEqual(self.read(self.list), "")
 
     def test_plan_that_cannot_be_read_or_holds_no_crate_is_a_failure(self):
         # The job starts only when the plan holds a crate. A step that tests nothing must not pass.
-        for plan in ("", "{", "{}", plan_of([]), '{"ubuntu-latest":{"crates":"x"}}'):
-            code, out = self.run_step(self.test_step, PLAN=plan)
+        for plan in ("", "{", "{}", plan_of([]), '{"crates":"x"}'):
+            code, out = self.run_step(self.test_step, SHARD=plan)
             self.assertEqual(code, 1, plan)
             self.assertIn("::error::", out)
             self.assertEqual(self.read(self.log), "")
             self.assertEqual(self.read(self.list), "")
 
     def test_cargo_cannot_read_the_list_of_crates(self):
-        code, out = self.run_step(self.test_step, PLAN=plan_of(["a", "b", "c"]), STUB_READ="1")
+        code, out = self.run_step(self.test_step, SHARD=plan_of(["a", "b", "c"]), STUB_READ="1")
         self.assertEqual(code, 0, out)
         self.assertEqual(len(self.read(self.log).splitlines()), 3)
 
@@ -168,7 +167,7 @@ class Legs(unittest.TestCase):
 
     def test_plugin_unit_is_built_and_tested_in_the_plugin_workspace(self):
         self.stub_build()
-        code, out = self.run_step(self.test_step, PLAN=plan_of(["a", "plugin-zygo-x"]), DEFAULT_SET='["b"]',
+        code, out = self.run_step(self.test_step, SHARD=plan_of(["a", "plugin-zygo-x"]), DEFAULT_SET='["b"]',
                                   WORK=os.path.join(self.tmp, "work"))
         self.assertEqual(code, 0, out)
         self.assertEqual(self.read(self.log).splitlines(), [
@@ -179,7 +178,7 @@ class Legs(unittest.TestCase):
 
     def test_default_set_is_built_once_before_its_first_crate(self):
         self.stub_build()
-        code, out = self.run_step(self.test_step, PLAN=plan_of(["a", "b", "c"]), DEFAULT_SET='["b","c"]',
+        code, out = self.run_step(self.test_step, SHARD=plan_of(["a", "b", "c"]), DEFAULT_SET='["b","c"]',
                                   WORK=os.path.join(self.tmp, "work"))
         self.assertEqual(code, 0, out)
         self.assertEqual(self.read(self.log).splitlines(), [
@@ -188,7 +187,7 @@ class Legs(unittest.TestCase):
 
     def test_failed_default_set_build_fails_its_crates_only(self):
         self.stub_build(fail=True)
-        code, out = self.run_step(self.test_step, PLAN=plan_of(["a", "b", "c"]), DEFAULT_SET='["b","c"]',
+        code, out = self.run_step(self.test_step, SHARD=plan_of(["a", "b", "c"]), DEFAULT_SET='["b","c"]',
                                   WORK=os.path.join(self.tmp, "work"))
         self.assertEqual(code, 1, out)
         # One build try; the crates that need it fail with no cargo call.
@@ -198,7 +197,7 @@ class Legs(unittest.TestCase):
 
     def test_test_step_has_the_plan_and_bash(self):
         self.assertIn("        shell: bash\n", self.test_step)
-        self.assertIn("          PLAN: ${{ needs.scope.outputs.plan }}\n", self.test_step)
+        self.assertIn("          SHARD: ${{ toJSON(matrix.shard) }}\n", self.test_step)
         self.assertIn("          DEFAULT_SET: ${{ needs.scope.outputs.default_set }}\n", self.test_step)
         self.assertIn("          CI_RESULT_LIST: ${{ runner.temp }}/ci-result.txt\n", self.test_step)
         # No expression in the script text: the plan comes in through the environment.
@@ -292,7 +291,7 @@ class Text(unittest.TestCase):
         self.assertIn("        run: python3 scripts/ci/scope.py plan\n", text)
         self.assertIn("          GH_TOKEN: ${{ github.token }}\n", text)
         self.assertIn("          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n", text)
-        for name in ("plan", "test_os", "install_os", "premises_os", "default_set"):
+        for name in ("plan", "test_os", "install_os", "premises_os", "default_set", "test_shards"):
             self.assertIn("      %s: ${{ steps.plan.outputs.%s }}\n" % (name, name), text)
         # The job needs no history, and it has no diff base.
         self.assertNotIn("fetch-depth", self.text)
@@ -302,8 +301,9 @@ class Text(unittest.TestCase):
     def test_matrix_jobs_skip_an_empty_list(self):
         # An empty matrix is an error, so each job compares its list with the text of an empty JSON list.
         test = job(self.text, "test")
-        self.assertIn("    needs: scope\n    if: needs.scope.outputs.test_os != '[]'\n    runs-on: ubuntu-latest\n", test)
-        self.assertNotIn("matrix", test)
+        self.assertIn("    needs: scope\n    if: needs.scope.outputs.test_os != '[]'\n"
+                      "    strategy:\n      fail-fast: false\n      matrix:\n"
+                      "        shard: ${{ fromJSON(needs.scope.outputs.test_shards) }}\n    runs-on: ubuntu-latest\n", test)
         for name in ("install", "premises"):
             text = job(self.text, name)
             self.assertIn("    needs: scope\n    if: needs.scope.outputs.%s_os != '[]'\n" % name, text)
@@ -321,7 +321,7 @@ class Text(unittest.TestCase):
         self.assertIn("--no-run", script_lines(job(self.text, "cache")))
 
     def test_artifact_names_and_retention(self):
-        names = {"test": "ci-result-test-ubuntu-latest-${{ github.run_attempt }}",
+        names = {"test": "ci-result-test-${{ matrix.shard.id }}-${{ github.run_attempt }}",
                  "install": "ci-result-install-${{ matrix.os }}-${{ github.run_attempt }}",
                  "premises": "ci-result-premises-${{ matrix.os }}-${{ github.run_attempt }}"}
         for name, artifact in names.items():

@@ -2367,7 +2367,7 @@ class C11(unittest.TestCase):
             with open(env["GITHUB_OUTPUT"], encoding="utf-8") as fh:
                 lines = fh.read().splitlines()
             self.assertEqual([line.split("=", 1)[0] for line in lines],
-                             ["plan", "test_os", "install_os", "premises_os", "default_set"])
+                             ["plan", "test_os", "install_os", "premises_os", "default_set", "test_shards"])
             out = {line.split("=", 1)[0]: json.loads(line.split("=", 1)[1]) for line in lines}
             crates = out["plan"]["ubuntu-latest"]["crates"]
             self.assertEqual(len(rows), len(crates) + 3 + 2)
@@ -2375,12 +2375,99 @@ class C11(unittest.TestCase):
             self.assertIn("plugin-zygo-compact", [c["name"] for c in crates])
             self.assertEqual(out["default_set"], list(scope.DEFAULT_SET_CRATES))
             self.assertEqual(out["test_os"], ["ubuntu-latest"])
+            self.assertEqual(out["test_shards"], scope.test_shards(crates))
+            self.assertEqual(len(out["test_shards"]), scope.MAX_TEST_SHARDS)
             self.assertEqual(out["install_os"], ["ubuntu-latest", "macos-latest", "windows-latest"])
             self.assertEqual(out["premises_os"], ["ubuntu-latest", "macos-latest"])
             with open(env["GITHUB_STEP_SUMMARY"], encoding="utf-8") as fh:
                 summary = fh.read()
             for row in rows:
                 self.assertIn(row, summary)
+
+
+class Shards(unittest.TestCase):
+    """scope.test_shards: the planned crates split over at most MAX_TEST_SHARDS parallel jobs (D5)."""
+
+    def crates(self, names):
+        return [{"name": n, "hash": "h" + n} for n in names]
+
+    def names(self, shards):
+        return sorted(c["name"] for s in shards for c in s["crates"])
+
+    def test_shard_each_crate_in_exactly_one_shard(self):
+        names = ["zygo", "zygo-core", "zygo-launch", "zygo-proxy", "zygo-redact", "plugin-zygo-hud", "zygo-new"]
+        shards = scope.test_shards(self.crates(names))
+        self.assertEqual(self.names(shards), sorted(names))
+        for shard in shards:
+            for crate in shard["crates"]:
+                self.assertEqual(crate["hash"], "h" + crate["name"])
+
+    def test_shard_none_empty_and_count_at_most_the_maximum(self):
+        self.assertEqual(scope.MAX_TEST_SHARDS, 4)
+        for n in range(1, 30):
+            names = ["c%d" % i for i in range(n)]
+            shards = scope.test_shards(self.crates(names))
+            self.assertLessEqual(len(shards), scope.MAX_TEST_SHARDS)
+            self.assertEqual(len(shards), min(n, scope.MAX_TEST_SHARDS))
+            self.assertTrue(all(s["crates"] for s in shards))
+            self.assertEqual(self.names(shards), sorted(names))
+            self.assertEqual([s["id"] for s in shards], list(range(1, len(shards) + 1)))
+
+    def test_shard_one_crate_gives_one_shard(self):
+        shards = scope.test_shards(self.crates(["zygo-core"]))
+        self.assertEqual(shards, [{"id": 1, "crates": self.crates(["zygo-core"])}])
+
+    def test_shard_no_crate_gives_no_shard(self):
+        self.assertEqual(scope.test_shards([]), [])
+
+    def test_shard_is_stable_and_sorted_by_name(self):
+        names = sorted(scope.TEST_WEIGHTS)
+        a = scope.test_shards(self.crates(names))
+        b = scope.test_shards(self.crates(list(reversed(names))))
+        self.assertEqual(a, b)
+        for shard in a:
+            listed = [c["name"] for c in shard["crates"]]
+            self.assertEqual(listed, sorted(listed))
+
+    def test_shard_heavy_crates_do_not_share_a_shard(self):
+        shards = scope.test_shards(self.crates(sorted(scope.TEST_WEIGHTS)))
+        where = {c["name"]: s["id"] for s in shards for c in s["crates"]}
+        heavy = sorted(scope.TEST_WEIGHTS, key=lambda n: -scope.TEST_WEIGHTS[n])[:scope.MAX_TEST_SHARDS]
+        self.assertEqual(len({where[n] for n in heavy}), scope.MAX_TEST_SHARDS)
+
+    def test_shard_all_crate_plan_finishes_below_the_limit(self):
+        shards = scope.test_shards(self.crates(sorted(scope.TEST_WEIGHTS)))
+        for shard in shards:
+            self.assertLess(scope.shard_seconds(shard), 25 * 60 / 2)
+
+    def test_shard_default_set_crates_pay_the_plugin_build_once_per_shard(self):
+        shard = {"id": 1, "crates": self.crates(["zygo", "zygo-launch", "zygo-core"])}
+        w = scope.TEST_WEIGHTS
+        self.assertEqual(scope.shard_seconds(shard),
+                         w["zygo"] + w["zygo-launch"] + w["zygo-core"] + scope.PLUGIN_BUILD_SECONDS)
+        shard = {"id": 1, "crates": self.crates(["zygo-core"])}
+        self.assertEqual(scope.shard_seconds(shard), w["zygo-core"])
+
+    def test_shard_unknown_crate_gets_the_default_weight(self):
+        shard = {"id": 1, "crates": self.crates(["zygo-unknown"])}
+        self.assertEqual(scope.shard_seconds(shard), scope.DEFAULT_TEST_WEIGHT)
+
+    def test_shard_weight_table_names_real_crates_and_plugins(self):
+        root = repo_root()
+        for name in scope.TEST_WEIGHTS:
+            if name.startswith(scope.PLUGIN_PREFIX):
+                path = os.path.join(root, scope.PLUGINS_DIR, name[len(scope.PLUGIN_PREFIX):], "zygo", "plugin.toml")
+            else:
+                path = os.path.join(root, "crates", name, "Cargo.toml")
+                if not os.path.isfile(path):
+                    path = os.path.join(root, "tools", name.replace("zygo-", ""), "Cargo.toml")
+            self.assertTrue(os.path.isfile(path), name)
+
+    def test_shard_of_a_failed_record_read_plan_holds_every_crate_once(self):
+        names = [("ubuntu", "zygo-core", "a" * 64), ("ubuntu", "zygo-redact", "b" * 64)]
+        plan = scope.make_plan(names, None)
+        shards = scope.test_shards(plan["ubuntu-latest"]["crates"])
+        self.assertEqual(self.names(shards), ["zygo-core", "zygo-redact"])
 
 
 PREMISES_CITED = re.compile(r"`((?:fixtures|docs|scripts)/[^` ]+)`")

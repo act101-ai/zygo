@@ -31,6 +31,7 @@ jobs:
       install_os: ${{ steps.plan.outputs.install_os }}
       premises_os: ${{ steps.plan.outputs.premises_os }}
       default_set: ${{ steps.plan.outputs.default_set }}
+      test_shards: ${{ steps.plan.outputs.test_shards }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -68,7 +69,12 @@ jobs:
       - name: Format check
         run: cargo fmt --all --check
   # The cargo tests run on Linux only (operator decision 2026-11-30). No job runs them on macOS or Windows.
-  # One cargo call for each crate of the plan: a crate that fails does not discard the result of the other crates, and
+  # The planned crates run in parallel jobs (D5 of phase 8; cascade design §6.6): the matrix is `test_shards` of the
+  # scope job, at most 4 shards, and scope.py gives each crate to exactly one shard by the weight table that it holds.
+  # A shard that fails does not stop the other shards (fail-fast: false), and it fails the run; its crates have no
+  # result line, so the record job writes no record for them. Each shard reads the Rust cache, builds the plugins
+  # itself when it holds a DEFAULT_SET crate, and uploads its own result list.
+  # One cargo call for each crate of the shard: a crate that fails does not discard the result of the other crates, and
   # the features of a crate do not depend on the other crates of the plan. Each crate that passed gets a line in the
   # result list. The job holds no write token. A unit `plugin-<name>` of the plan is a first-party plugin of plugins/
   # (PH§6.10): its build (scripts/build-plugins.sh) and the tests of its crate in the plugin workspace. Before the
@@ -77,6 +83,10 @@ jobs:
   test:
     needs: scope
     if: needs.scope.outputs.test_os != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.scope.outputs.test_shards) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -94,18 +104,18 @@ jobs:
       - name: Test
         shell: bash
         env:
-          PLAN: ${{ needs.scope.outputs.plan }}
+          SHARD: ${{ toJSON(matrix.shard) }}
           # Line tables only: full debug info made each test binary about 0.6 GB and filled the runner disk.
           CARGO_PROFILE_DEV_DEBUG: line-tables-only
           DEFAULT_SET: ${{ needs.scope.outputs.default_set }}
           CI_RESULT_LIST: ${{ runner.temp }}/ci-result.txt
         run: |
           set -uo pipefail
-          # The crates of the plan: one line `<name> <hash>` for each. The job starts only when the plan holds a
-          # crate, so a plan that cannot be read, or that holds no crate, is a failure.
-          crates=$(jq -r '.["ubuntu-latest"].crates[] | "\(.name) \(.hash)"' <<<"$PLAN") || crates=
+          # The crates of this shard: one line `<name> <hash>` for each. A shard holds a crate, so a shard that
+          # cannot be read, or that holds no crate, is a failure.
+          crates=$(jq -r '.crates[] | "\(.name) \(.hash)"' <<<"$SHARD") || crates=
           if [ -z "$crates" ]; then
-            echo "::error::the plan cannot be read, or it holds no crate"
+            echo "::error::the shard cannot be read, or it holds no crate"
             exit 1
           fi
           failed=
@@ -148,7 +158,7 @@ jobs:
             {
               echo "The cargo tests failed for:$failed."
               echo 'To run them again, use "Re-run all jobs": each unit that passed has a record and does not run again.'
-              echo '"Re-run failed jobs" runs each crate of this job again.'
+              echo '"Re-run failed jobs" runs each crate of the failed shards again.'
             } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
             exit 1
           fi
@@ -156,7 +166,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ci-result-test-ubuntu-latest-${{ github.run_attempt }}
+          name: ci-result-test-${{ matrix.shard.id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-result.txt
           if-no-files-found: ignore
           retention-days: 1
