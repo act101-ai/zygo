@@ -455,6 +455,26 @@ fn dropped_hook_line_has_no_control_character_in_the_name_or_the_marketplace() {
 }
 
 #[test]
+fn refused_and_already_given_lines_have_no_control_character_in_the_name() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let bad = "a\u{1b}[31m\u{9b}2J\u{7}b\nc";
+    let mut refused = source("other", "hooks = [\"work\"]", POINTS);
+    refused.manifest.name = bad.to_string();
+    let set = host.load_set(vec![refused], faults());
+    assert_eq!(set.lines.len(), 1, "{:?}", set.lines);
+    assert!(no_control(&set.lines[0]), "{:?}", set.lines[0]);
+    assert!(set.lines[0].ends_with("hook work is only for the first-party plugin zygo-work; refused"), "{:?}", set.lines[0]);
+
+    let mut second = source("zzz", "tools = [\"same\"]", POINTS);
+    second.manifest.name = bad.to_string();
+    let set = host.load_set(vec![source("aaa", "tools = [\"same\"]", POINTS), second], faults());
+    assert_eq!(set.lines.len(), 1, "{:?}", set.lines);
+    assert!(no_control(&set.lines[0]), "{:?}", set.lines[0]);
+    assert!(set.lines[0].contains("is already given by plugin"), "{:?}", set.lines[0]);
+}
+
+#[test]
 fn dropped_hook_line_is_empty_for_work_and_role_guard_in_each_set() {
     let log = Arc::new(MemoryLog::default());
     let host = host(&log);
