@@ -124,6 +124,42 @@ pub struct Workspace {
     pub phase: String,
     #[serde(default)]
     pub members: BTreeMap<String, Record>,
+    /// The creation token of the record (`zygo_workspace::state::Workspace::created`); absent in a record of an older zygo.
+    #[serde(default)]
+    pub created: Option<String>,
+}
+
+/// The checks of AU84 that follow the id (`zygo_workspace::state` `validate`), in its order: version, name,
+/// tmux_session, then the keys of `panes`, `members` and `fresh_members`.
+fn check_record(value: &serde_json::Value, version: Option<u64>, ws: &Workspace) -> Result<(), &'static str> {
+    let keys_ok = |list: Option<&serde_json::Value>, field: Option<&str>| match list {
+        None => true,
+        Some(serde_json::Value::Array(a)) => a.iter().all(|e| {
+            let k = match field {
+                Some(f) => e.get(f),
+                None => Some(e),
+            };
+            k.and_then(serde_json::Value::as_str).is_some_and(valid_pane_key)
+        }),
+        Some(_) => false,
+    };
+    if version != Some(1) {
+        Err("invalid version")
+    } else if !valid_ws_name(&ws.name) {
+        Err("invalid name")
+    } else if value.get("tmux_session").and_then(serde_json::Value::as_str).and_then(|t| t.strip_prefix("zygo-")) != Some(ws.name.as_str()) {
+        Err("invalid tmux_session")
+    } else if !keys_ok(value.get("panes"), Some("key")) || !keys_ok(value.get("fresh_members"), None) || ws.members.keys().any(|k| !valid_pane_key(k))
+    {
+        Err("invalid pane key")
+    } else {
+        Ok(())
+    }
+}
+
+/// `^[a-z0-9-]{1,32}$` (AU84).
+fn valid_ws_name(s: &str) -> bool {
+    (1..=32).contains(&s.len()) && s.bytes().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'-'))
 }
 
 /// `^k[a-z2-7]{8}$` (AU84).
@@ -204,12 +240,16 @@ impl Paths<'_> {
             return Err(format!("{shown}: state file is larger than 1 MiB"));
         }
         let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("{shown}: {e}"))?;
-        if value.get("version").and_then(serde_json::Value::as_u64).is_some_and(|v| v > 1) {
+        let version = value.get("version").and_then(serde_json::Value::as_u64);
+        if version.is_some_and(|v| v > 1) {
             return Err("workspace state is from a newer zygo; run zygo update".to_string());
         }
-        let ws: Workspace = serde_json::from_value(value).map_err(|e| format!("{shown}: {e}"))?;
+        let ws: Workspace = serde_json::from_value(value.clone()).map_err(|e| format!("{shown}: {e}"))?;
         if ws.id != self.id {
             return Err(format!("{shown}: id {} is not the folder's id", ws.id));
+        }
+        if let Err(reason) = check_record(&value, version, &ws) {
+            return Err(format!("{shown}: {reason}"));
         }
         Ok(Some(ws))
     }
