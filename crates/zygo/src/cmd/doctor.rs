@@ -413,28 +413,10 @@ fn preview(ctx: &DoctorCtx) -> Vec<String> {
     out
 }
 
-thread_local! {
-    /// Set while `guard_render` runs on this thread: the panic output of this thread is silent.
-    static SILENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 /// Runs `render`; a panic in it is `Err(())` (the payload can hold a secret, C3) and its panic output is silent. The
-/// process-wide hook is installed once and wraps the previous one; it is silent only while the flag of the calling
-/// thread is set, so no call swaps the hook and a panic of another thread keeps its output.
+/// call swaps no hook: the process hook of `install_panic_hook` is silent while the flag of this thread is set.
 fn guard_render<T>(render: impl FnOnce() -> T) -> Result<T, ()> {
-    static INSTALL: std::sync::Once = std::sync::Once::new();
-    INSTALL.call_once(|| {
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            if !SILENT.with(|s| s.get()) {
-                previous(info);
-            }
-        }));
-    });
-    let was = SILENT.with(|s| s.replace(true));
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(render));
-    SILENT.with(|s| s.set(was));
-    result.map_err(|_| ())
+    crate::silently(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(render))).map_err(|_| ())
 }
 
 fn repo_policy(ctx: &DoctorCtx) -> Vec<String> {
@@ -817,19 +799,22 @@ mod tests {
         assert!(!lines[0].contains("forced by ZYGO_TEST_RENDER_PANIC"), "the line holds the panic text: {lines:?}");
     }
 
-    /// The guard swaps no process-wide hook: a hook of the process is called for a panic after `preview`, as before.
+    /// The guard swaps no process-wide hook: a hook built as production builds it stays the hook after `guard_render`,
+    /// is not called for a panic inside the guard, and is called for a panic outside it. The calls are counted on this
+    /// thread only, so a panic of a parallel test does not count.
     #[test]
     fn slfault_the_render_guard_leaves_the_panic_hook() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        static CALLED: AtomicBool = AtomicBool::new(false);
+        use std::cell::Cell;
+        thread_local! { static CALLS: Cell<u32> = const { Cell::new(0) }; }
         let before = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| CALLED.store(true, Ordering::SeqCst)));
+        std::panic::set_hook(crate::silent_while_flagged(|_| CALLS.with(|c| c.set(c.get() + 1))));
         let silent = guard_render(|| panic!("secret payload"));
-        assert!(silent.is_err());
-        assert!(!CALLED.load(Ordering::SeqCst), "the guard did not silence its own panic");
+        let inside = CALLS.with(Cell::get);
         let _ = std::panic::catch_unwind(|| panic!("outside the guard"));
-        let called = CALLED.load(Ordering::SeqCst);
+        let outside = CALLS.with(Cell::get);
         std::panic::set_hook(before);
-        assert!(called, "the hook of the process was lost");
+        assert!(silent.is_err());
+        assert_eq!(inside, 0, "the guard did not silence its own panic");
+        assert_eq!(outside, 1, "the hook of the process was lost");
     }
 }

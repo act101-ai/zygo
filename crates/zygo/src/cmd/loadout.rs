@@ -242,9 +242,22 @@ fn shown_token(token: &str, role: Role) -> String {
 }
 
 /// A content value is shown only when it names a regular file relative to `base` (the AU30 rule; an absolute value
-/// replaces `base`; a link is not followed, so a link is hidden).
+/// replaces `base`; a link is not followed, so a value with a link in any component is hidden).
 fn names_a_file(base: &Path, value: &str) -> bool {
-    std::fs::symlink_metadata(base.join(value)).is_ok_and(|m| m.is_file())
+    let is_file = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
+    let path = Path::new(value);
+    // A value outside `base` (an absolute path) is checked at its last component only.
+    let Ok(under) = base.join(path).strip_prefix(base).map(Path::to_path_buf) else { return is_file(&base.join(path)) };
+    let mut walked = base.to_path_buf();
+    let parts: Vec<_> = under.components().collect();
+    for (i, part) in parts.iter().enumerate() {
+        walked.push(part);
+        let Ok(m) = std::fs::symlink_metadata(&walked) else { return false };
+        if m.file_type().is_symlink() || (i + 1 == parts.len() && !m.is_file()) {
+            return false;
+        }
+    }
+    !parts.is_empty()
 }
 
 /// Each argument of a pane of `agent` whose folder is `base`, as `loadout show` and `config show` print it (D5). The
@@ -650,6 +663,9 @@ mod tests {
         std::fs::create_dir(b.join("dir")).unwrap();
         std::os::unix::fs::symlink(b.join("missing"), b.join("dangling")).unwrap();
         std::os::unix::fs::symlink(b.join("a.json"), b.join("link")).unwrap();
+        std::fs::create_dir(b.join("real")).unwrap();
+        std::fs::write(b.join("real/a.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(b.join("real"), b.join("linkdir")).unwrap();
         let abs = b.join("a.json").to_str().unwrap().to_string();
         let args = [
             "--mcp-config",
@@ -663,6 +679,10 @@ mod tests {
             "link",
             "--agents",
             &abs,
+            "--agents",
+            "linkdir/a.json",
+            "--agents",
+            "real/a.json",
             "--settings=a.json",
             "--settings=SECRET3.json",
             "--plugin-url=SECRET5",
@@ -687,6 +707,10 @@ mod tests {
             H,
             "--agents",
             &abs,
+            "--agents",
+            H,
+            "--agents",
+            "real/a.json",
             "--settings=a.json",
             "--settings=<inline JSON not shown>",
             "--plugin-url=<inline JSON not shown>",
