@@ -24,6 +24,16 @@ pub use imports::{
     Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, MemberFacts, ProcFacts, ProcessOutput, ProxyStatus, RepositoryLoadout,
     SecretOutcome, SessionFacts, TeamLimit, TeamRead, TextSecret, UserSets,
 };
+/// The one git builder of every plugin session (PH§6.4, PS-C1): `zygo_config::repo_file::hardened_git_command` with the
+/// maintenance overrides (mail sync S-C4).
+pub fn hardened_git() -> GitBuilder {
+    std::sync::Arc::new(|d: &std::path::Path| {
+        let mut c = zygo_config::repo_file::hardened_git_command(d);
+        c.args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "fetch.writeCommitGraph=false"]);
+        c
+    })
+}
+
 pub use inspect::{inspect, Inspected};
 pub use manifest::{without_token, Contributes, FsRoot, Manifest, PluginSource, CREDENTIAL_SECTIONS, ENV_NAMES};
 pub use point::{
