@@ -28,6 +28,7 @@ jobs:
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
       test_os: ${{ steps.plan.outputs.test_os }}
+      check_os: ${{ steps.plan.outputs.check_os }}
       install_os: ${{ steps.plan.outputs.install_os }}
       premises_os: ${{ steps.plan.outputs.premises_os }}
       default_set: ${{ steps.plan.outputs.default_set }}
@@ -289,18 +290,49 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: line-tables-only
         if: steps.cache.outputs.cache-hit != 'true'
         run: cargo test --workspace --locked --no-run
-  # The required check `test`: it passes when each shard passed, or when no shard started (no crate in the plan).
+  # The build of the release binary, with no test feature, on each system. The dev-dependency of crates/zygo turns `test-hooks` and `stub-agent` on in each test build, so the test
+  # shards never build the binary as the release does, and no other job compiles for macOS or Windows. One
+  # `cargo check` of the binary on the native target of each runner: it compiles, runs no test and gives no result
+  # list. It starts when the plan holds the crate zygo (its hash covers each input of the binary), so a second run on
+  # the same commit and a release call with records start no leg. A failed leg fails the required check `test` and
+  # stops the record of zygo (the record job reads its result), so the next run checks again. The Linux leg reads the
+  # shared Rust cache of the test shards and does not save it.
+  check:
+    needs: scope
+    if: needs.scope.outputs.check_os != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.scope.outputs.check_os) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.os == 'Linux'
+        with:
+          shared-key: test
+          save-if: false
+      - name: Install libdbus (keyring Secret Service)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - name: Check the binary
+        run: cargo check --locked -p zygo --bin zygo
+  # The required check `test`: it passes when each shard passed, or when no shard started (no crate in the plan), and
+  # when the `check` job passed or did not start.
   test:
-    needs: test-shard
+    needs: [test-shard, check]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Shard results
         env:
           RESULT: ${{ needs.test-shard.result }}
+          CHECK: ${{ needs.check.result }}
         run: |
-          echo "test shards: $RESULT"
-          [ "$RESULT" = success ] || [ "$RESULT" = skipped ]
+          echo "test shards: $RESULT; check: $CHECK"
+          { [ "$RESULT" = success ] || [ "$RESULT" = skipped ]; } && { [ "$CHECK" = success ] || [ "$CHECK" = skipped ]; }
   # Writes the pass records: one git ref refs/ci/pass/<system>/<unit>/<hash>/r for each line of a result list that the
   # plan also holds. The ref points to the evidence commit. This is the one job with a write token. It has no checkout
   # and runs no file of the repository: its script is the inline text below, and scripts/ci/record_test.py runs the
@@ -308,7 +340,7 @@ jobs:
   # a run red: the job continues on an error, and the script exits 0 in each case; a problem is a warning. A record
   # that is not written causes one more test run of its unit.
   record:
-    needs: [scope, scope-test, test, install, premises]
+    needs: [scope, scope-test, test, check, install, premises]
     if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -330,6 +362,7 @@ jobs:
           RECORD_PLAN: ${{ needs.scope.outputs.plan }}
           RECORD_SCOPE: ${{ needs.scope.result }}
           RECORD_SCOPE_TEST: ${{ needs.scope-test.result }}
+          RECORD_CHECK: ${{ needs.check.result }}
           # The evidence commit: the head commit of a pull request, the commit of each other run.
           RECORD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           RECORD_LISTS: ${{ runner.temp }}/ci-result
@@ -498,6 +531,9 @@ jobs:
                   reason = check(line, pairs)
                   if reason:
                       drop(reason)
+                  elif line.split(" ")[1] == "zygo" and e.get("RECORD_CHECK") not in ("success", "skipped"):
+                      # The binary was not checked, or the check failed: zygo has no record, so the next run checks again.
+                      print("record: the check job did not pass; no record for zygo", flush=True)
                   elif tuple(line.split(" ")) not in valid:
                       valid.append(tuple(line.split(" ")))
               if len(valid) > MAX_LINES:
