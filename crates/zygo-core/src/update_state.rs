@@ -88,9 +88,17 @@ fn text(m: &Map<String, Value>, k: &str) -> Option<String> {
     m.get(k).and_then(Value::as_str).map(str::to_string)
 }
 
-/// The JSON object in `path`; `None` when the file is missing, larger than [`MAX_READ`], not JSON or not an object.
+/// The JSON object in `path`; `None` when the file is missing, not a regular file (a FIFO does not block the open),
+/// larger than [`MAX_READ`], not JSON or not an object.
 fn read_bounded(path: &Path) -> Option<Map<String, Value>> {
-    let f = std::fs::File::open(path).ok()?;
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut o, libc::O_NONBLOCK);
+    let f = o.open(path).ok()?;
+    if !f.metadata().ok()?.is_file() {
+        return None;
+    }
     let mut bytes = Vec::new();
     f.take(MAX_READ + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 > MAX_READ {
