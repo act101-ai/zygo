@@ -879,13 +879,30 @@ mod output {
             let opts = AddOpts { name: Some("act101".into()), git_ref: Some(git_ref.into()), ..A() };
             with_layers(&t, &builtin, None, |env| add_in(env, &r.src(), &opts))
         };
+        let mdir = &t.paths.marketplaces_dir;
+        let (old_cache, probe) =
+            (mdir.join(format!("act101.old-{}", zygo_core::ids::ulid())), mdir.join(format!(".probe-{}", zygo_core::ids::ulid())));
+        let ago = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+        for d in [&old_cache, &probe] {
+            std::fs::create_dir_all(d).unwrap();
+            let mut o = std::fs::OpenOptions::new();
+            // Windows opens a directory handle only with FILE_FLAG_BACKUP_SEMANTICS, and sets its time only for write.
+            #[cfg(windows)]
+            std::os::windows::fs::OpenOptionsExt::custom_flags(o.write(true), 0x0200_0000);
+            #[cfg(not(windows))]
+            o.read(true);
+            o.open(d).unwrap().set_modified(ago).unwrap();
+        }
         let e = add("v1.0.0").unwrap_err().to_string();
         assert_eq!(e, "marketplace act101: v1.0.0 is below the built-in pin v1.1.0; not written");
         assert!(!t.paths.config_file.exists());
-        assert_eq!(cache_entries(&t), Vec::<String>::new());
+        let leftover: Vec<String> = cache_entries(&t).into_iter().filter(|n| n.contains(".old-") || n.starts_with(".probe-")).collect();
+        assert_eq!(leftover.len(), 2, "a refused add removes nothing: {leftover:?}");
+        assert!(old_cache.exists() && probe.exists());
         for ok in ["v1.1.0", "v1.2.0"] {
             add(ok).unwrap();
             assert_eq!(user_entries(&t)[0].git_ref, ok);
+            assert!(!old_cache.exists() && !probe.exists(), "an accepted add removes them");
         }
     }
 

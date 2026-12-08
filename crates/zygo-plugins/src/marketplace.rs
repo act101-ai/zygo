@@ -206,8 +206,6 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
     // D5: everything under the marketplace lock; the sync below takes the same lock itself.
     let replaced = {
         let _lock = lock_marketplace(env.paths, &name, end)?.ok_or_else(|| anyhow!("marketplace {name} is locked; try again"))?;
-        remove_old_caches(mdir, &name);
-        remove_stale_probes(mdir);
         let cfg = (env.load)()?;
         let built_in =
             cfg.config.marketplaces.iter().find(|m| m.name == name && cfg.source_of(&format!("marketplace.{}", key_seg(&name))) == Layer::Builtin);
@@ -218,6 +216,9 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
         if let Some(line) = below_pin_line(&name, &git_ref, cfg.builtin_ref(&name)) {
             bail!("{line}");
         }
+        // J8: a refused add leaves the cache folder as it was; the cleanup runs only when the add is accepted.
+        remove_old_caches(mdir, &name);
+        remove_stale_probes(mdir);
         probe.into_cache(&name)?;
         let entry = Entry { name: name.clone(), source: src.to_string(), git_ref: git_ref.clone(), commit: commit.clone(), default_on: None };
         let replaced = edit_user_config(&env.paths.config_file, |doc| put_entry(doc, &entry))?;
