@@ -26,7 +26,7 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| J1 | Only the first-party `zygo-work` supplies the `role-guard` and `work` hooks; another plugin's hook of that name is dropped with one warning line (review M2) · 5 🥟 | — | TODO | judgment | — |
+| J1 | Only the first-party `zygo-work` supplies the `role-guard` and `work` hooks; another plugin's hook of that name is dropped with one warning line (review M2) · 5 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/phase9/J1; attempts=0 |
 | J2 | The `warn` lines of the `work` hook pass the scrub of module text before stderr (review M3) · 2 🥟 | J1 | TODO | implementation | — |
 | J3 | `drain::hooks_off` stops its `settings.json` read at a size cap (H2 report) · 1 🥟 | — | TODO | implementation | — |
 | J4 | The test `run_until_gives_the_output_read_so_far_when_a_child_holds_the_pipe` cannot fail with ETXTBSY (PR #409 CI) · 2 🥟 | — | TODO | implementation | — |
