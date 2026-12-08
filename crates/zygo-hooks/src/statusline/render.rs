@@ -955,8 +955,9 @@ impl<'a> Hud<'a> {
     }
 
     /// The line 2 row `runs` with the graph name in the column `align`: the spaces between the head and the graph
-    /// glyph change. With the reflection one space stays; the four spaces of the plain head can go. No change with
-    /// no `align` or no `plan.program`.
+    /// glyph change. With the reflection one space stays; the four spaces of the plain head can go. The glyph stands
+    /// one column left of the program's column and two spaces follow it (change of 2026-12-08), except where the
+    /// plain head shrinks. No change with no `align` or no `plan.program`.
     fn aligned(&self, mut runs: Vec<Run>) -> Vec<Run> {
         let Some(target) = self.align.get() else { return runs };
         if self.d.plan.is_none() {
@@ -972,9 +973,12 @@ impl<'a> Hud<'a> {
         let before: usize = runs[..lead].iter().map(|r| screen_cells(&r.text)).sum();
         let program = before + 1 + screen_cells(self.g.graph) + 1;
         let shift = target as isize - program as isize;
-        if shift >= 0 {
-            runs[lead] = gap(1 + shift as usize);
-        } else if self.g.reflection.is_empty() {
+        if shift >= 1 || (shift == 0 && self.g.reflection.is_empty()) {
+            // One space moves from before the glyph to after it: the program stays in its column. With the reflection
+            // the gap before the glyph keeps its one space.
+            runs[lead] = gap(shift as usize);
+            runs[lead + 1].text = format!("{} {}", self.g.graph, &runs[lead + 1].text[self.g.graph.len()..]);
+        } else if shift < 0 && self.g.reflection.is_empty() {
             // The plain head ends in a gap of 4: the 5 spaces before the glyph can go down to none.
             let spaces = (4 + 1 + shift).max(0) as usize;
             runs[lead - 1] = gap(0);

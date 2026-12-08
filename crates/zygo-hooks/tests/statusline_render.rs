@@ -2300,6 +2300,21 @@ fn line2_graph_name_starts_in_the_column_of_the_branch_name() {
     }
 }
 
+/// The operator (2026-12-08): "you just need to move the space". On an aligned line 2 the work-graph glyph stands one
+/// column left of the branch glyph of line 1 and two spaces separate it from the program, so the program stays in the
+/// column of the branch name.
+#[test]
+fn line2_graph_glyph_stands_left_of_the_branch_glyph_with_two_spaces_after_it() {
+    for (name, env) in four_cases() {
+        let (one, two) = two_rows(&full_with_lead(), &env, &Settings::default());
+        let (branch, program) = (column_of(&one, "main"), column_of(&two, "phase5"));
+        let glyph = if two.contains('◆') { "◆" } else { "♦" };
+        assert_eq!(column_of(&two, glyph) + 3, branch, "{name}: the glyph is one column left of the branch glyph\n{one}\n{two}");
+        assert!(two.contains(&format!("{glyph}  phase5")), "{name}: two spaces after the glyph\n{two}");
+        assert_eq!(program, branch, "{name}: the program stays in the column of the branch name");
+    }
+}
+
 /// With no branch on line 1 (another work source, no `work` in the layout, or `work` dropped for width), line 2
 /// keeps the layout before 2026-12-04.
 #[test]
@@ -2310,6 +2325,7 @@ fn line2_keeps_its_layout_without_the_branch_on_line_1() {
         for (case, d, s) in [("graph work", &graph, &Settings::default()), ("no work in layout", &full_with_lead(), &no_work)] {
             let (_, two) = two_rows(d, &env, s);
             assert_eq!(column_of(&two, "phase5"), natural_program_column(&env), "{name}, {case}: {two:?}");
+            assert!(two.contains("◆ phase5") || two.contains("♦ phase5"), "{name}, {case}: one space after the glyph: {two:?}");
         }
         // W = 8: line 1 drops `work` (the last drop), so no branch shows.
         let narrow = RenderEnv { width: 8, ..env };
