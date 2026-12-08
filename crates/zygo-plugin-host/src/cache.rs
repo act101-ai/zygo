@@ -160,7 +160,8 @@ impl Cache {
     fn write(&self, path: &Path, component: &Component) -> anyhow::Result<()> {
         let bytes = component.serialize().map_err(|e| anyhow::anyhow!("{e}"))?;
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("plugin.cwasm");
-        let tmp = self.dir.join(format!(".{name}.{}.tmp", std::process::id()));
+        // A unique name per write: two threads of one process that write the same file do not share a temporary file.
+        let tmp = self.dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), zygo_core::ids::ulid()));
         let _ = fs::remove_file(&tmp);
         let result = (|| -> anyhow::Result<()> {
             let mut options = fs::OpenOptions::new();

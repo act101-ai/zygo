@@ -17,7 +17,8 @@ use zygo_usage::sha256_hex;
 
 const POINTS: &str = include_str!("fixtures/points.wat");
 const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-const MANIFEST: &str = "name = \"cached\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\n\n[contributes]\nhooks = [\"hook\"]\n";
+// The fixture exports each point, so the manifest declares each one (PH§6.7 check at load).
+const MANIFEST: &str = "name = \"cached\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\n\n[contributes]\nstages = [\"x\"]\nhooks = [\"hook\"]\nguards = [\"x\"]\nsegments = [\"x\"]\nfilters = [\"x\"]\ntools = [\"x\"]\nverbs = [\"x\"]\nsentences = [\"x\"]\ndoctor = [\"x\"]\nconfig = [\"x\"]\nmetrics = [\"x\"]\n";
 
 struct Rig {
     _tmp: tempfile::TempDir,
