@@ -375,6 +375,36 @@ fn hooks_off_never_follows_a_link_or_waits_on_a_fifo() {
     }
 }
 
+// H2 report: the read stops at `VIEW_MAX`; a file one byte over it counts as hooks on, a file at the cap is read.
+#[test]
+fn hooks_off_stops_at_the_size_cap() {
+    let t = TempDir::new().unwrap();
+    let d = SessionDir::new(t.path().to_path_buf());
+    let cap = zygo_core::session_view::VIEW_MAX as usize;
+    let head = r#"{"disableAllHooks": true}"#;
+    for (len, want) in [(cap, true), (cap + 1, false)] {
+        let text = format!("{head}{}", " ".repeat(len - head.len()));
+        assert_eq!(text.len(), len);
+        std::fs::write(d.settings_json(), text).unwrap();
+        assert_eq!(drain::hooks_off(&d), want, "{len} bytes");
+    }
+}
+
+// H2 report: a link to an endless device gives `false` at once.
+#[cfg(unix)]
+#[test]
+fn hooks_off_does_not_read_a_link_to_dev_zero() {
+    let t = TempDir::new().unwrap();
+    let d = SessionDir::new(t.path().to_path_buf());
+    std::os::unix::fs::symlink("/dev/zero", d.settings_json()).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(drain::hooks_off(&d));
+    });
+    let got = rx.recv_timeout(Duration::from_secs(10)).expect("the hooks_off read did not end");
+    assert!(!got);
+}
+
 #[test] // FIX-24: the busy reasons are the texts of AU26 and W§9.3 step 6
 fn reason_texts_are_the_spec_texts() {
     assert_eq!(HOOKS_OFF, "hooks off: its --settings sets disableAllHooks");
