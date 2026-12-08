@@ -2448,6 +2448,12 @@ class Shards(unittest.TestCase):
         shard = {"id": 1, "crates": self.crates(["zygo-core"])}
         self.assertEqual(scope.shard_seconds(shard), w["zygo-core"])
 
+    def test_shard_plugin_host_alone_builds_the_default_set(self):
+        # rights.rs `the_plugins_built_on_1_0_0_load_unchanged` reads target/plugins (PR #409 shard 4).
+        self.assertIn("zygo-plugin-host", scope.DEFAULT_SET_CRATES)
+        shard = {"id": 1, "crates": self.crates(["zygo-plugin-host"])}
+        self.assertEqual(scope.shard_seconds(shard), scope.TEST_WEIGHTS["zygo-plugin-host"] + scope.PLUGIN_BUILD_SECONDS)
+
     def test_shard_unknown_crate_gets_the_default_weight(self):
         shard = {"id": 1, "crates": self.crates(["zygo-unknown"])}
         self.assertEqual(scope.shard_seconds(shard), scope.DEFAULT_TEST_WEIGHT)

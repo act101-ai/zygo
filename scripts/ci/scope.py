@@ -223,14 +223,15 @@ ALONE_READS = (
     # built plugin (`trim::test_default_set`). The guard tests of zygo-work run the built plugin zygo-work (the
     # session's plugins.json names target/plugins/zygo-work, PH-24). The tests of zygo-launch compile
     # crates/zygo/tests/common (tests/stub_member.rs), which installs the default set; zygo-launch gets plugins/
-    # through its dependency on zygo-plugins.
-    ("plugins", ("zygo-core", "zygo-hooks", "zygo-mcp", "zygo-results", "zygo-work")),
-    ("scripts/build-plugins.sh", ("zygo", "zygo-hooks", "zygo-launch", "zygo-mcp", "zygo-work")),
+    # through its dependency on zygo-plugins. The rights tests of zygo-plugin-host load the built zygo-compact,
+    # zygo-hud and zygo-shaping (`the_plugins_built_on_1_0_0_load_unchanged`, D41).
+    ("plugins", ("zygo-core", "zygo-hooks", "zygo-mcp", "zygo-plugin-host", "zygo-results", "zygo-work")),
+    ("scripts/build-plugins.sh", ("zygo", "zygo-hooks", "zygo-launch", "zygo-mcp", "zygo-plugin-host", "zygo-work")),
 )
 
 # The crates whose tests need the built default set (ALONE_READS `plugins`): the test job runs
 # `sh scripts/build-plugins.sh` before the first of them.
-DEFAULT_SET_CRATES = ("zygo", "zygo-hooks", "zygo-launch", "zygo-mcp", "zygo-work")
+DEFAULT_SET_CRATES = ("zygo", "zygo-hooks", "zygo-launch", "zygo-mcp", "zygo-plugin-host", "zygo-work")
 
 # The test job runs the planned crates in at most MAX_TEST_SHARDS parallel jobs (D5 of phase 8; cascade design §6.6).
 # TEST_WEIGHTS: seconds of one `cargo test -p <crate>` on a runner with a warm Rust cache, the greater of the
