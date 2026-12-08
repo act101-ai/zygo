@@ -152,8 +152,12 @@ fn oc2_path_subcommands_and_standalone_follow_the_pinned_help() {
     assert_eq!(SUBCOMMANDS, names.as_slice());
     let table: Vec<Vec<String>> = STANDALONE.iter().map(|p| p.iter().map(|w| w.to_string()).collect()).collect();
     assert_eq!(table[0], Vec::<String>::new(), "the first path is the root (TUI)");
+    // OP-1 (oc-parse P12): the help of `machine` lists --standalone and OpenCode 2.4.3 refuses it there
+    let refused: &[&[&str]] = &[&["machine"]];
     for (name, path, row, _) in &files {
-        if *row {
+        if *row && refused.iter().any(|r| path.first().is_some_and(|w| Some(w.as_str()) == r.first().copied())) {
+            assert!(!table.contains(path), "{name}: {path:?} refuses --standalone and is in STANDALONE");
+        } else if *row {
             let covered = table.contains(path) || table.iter().any(|t| !t.is_empty() && path.starts_with(t));
             assert!(covered, "{name}: {path:?} has a --standalone row and no path of STANDALONE");
         } else {
@@ -167,7 +171,7 @@ fn oc2_path_subcommands_and_standalone_follow_the_pinned_help() {
         assert!(files.iter().any(|(_, p, row, _)| p == t && *row), "{t:?}: no help file with a --standalone row");
         assert!(t.first().is_none_or(|w| SUBCOMMANDS.contains(&w.as_str())), "{t:?}");
     }
-    assert_eq!(table.len(), 14, "the root and the 13 command paths of V§6.1.2");
+    assert_eq!(table.len(), 13, "the root and the 12 command paths of V§6.1.2 that accept the flag");
 }
 
 #[test]
@@ -244,10 +248,10 @@ fn oc12_walk_a_subcommand_word_after_a_non_root_flag_is_the_subcommand() {
         (&["-p", "run"], Some((1, "run"))),
         // the last letter `m` is not a root value flag
         (&["-xm", "pair"], Some((1, "pair"))),
-        // D61 (k): a word that is not a subcommand name stays the value
-        (&["--pure", "true", "service"], Some((2, "service"))),
-        (&["--pure", "X", "service"], Some((2, "service"))),
-        (&["--model", "zygo/lead", "run", "hi"], Some((2, "run"))),
+        // OP-1 (oc-parse P8): the word after an unknown or non-root flag is the first positional, a directory
+        (&["--pure", "true", "service"], None),
+        (&["--pure", "X", "service"], None),
+        (&["--model", "zygo/lead", "run", "hi"], None),
         (&["-m", "zygo/code"], None),
         (&["--cors", "a", "b", "serve"], None),
     ];
@@ -284,7 +288,7 @@ fn oc12_is_print_follows_the_walk() {
         (&["-p", "x"], false),
         (&["--pure", "run", "task"], true),
         (&["-m", "run"], true),
-        (&["--model", "zygo/lead", "run", "hi"], true),
+        (&["--model", "zygo/lead", "run", "hi"], false),
         (&["-m", "zygo/code"], false),
         (&["--session", "run"], false),
         (&["--prompt", "run"], false),
@@ -317,4 +321,62 @@ fn oc12_root_value_flags_follow_the_pinned_root_help() {
     for f in ROOT_VALUE_FLAGS {
         assert!(!COMMAND_BOOLEANS.contains(f), "{f}");
     }
+}
+
+#[test] // OP-1 ([phase5:213]): an unlisted flag after the subcommand takes no word, so the word that completes a path stays the path word
+fn op1_command_path_an_unlisted_flag_does_not_take_the_path_word() {
+    use zygo_core::client::opencode::command_path;
+    assert_eq!(command_path(&s(&["debug", "--pure", "config"])), [(0, "debug"), (2, "config")]);
+    assert_eq!(command_path(&s(&["debug", "-x", "agents"])), [(0, "debug"), (2, "agents")]);
+    // a flag that takes a value by the pinned help (a Required row of ARG_FLAGS or a root value flag) keeps its value
+    assert_eq!(command_path(&s(&["debug", "--log-level", "config"])), [(0, "debug")]);
+    assert_eq!(command_path(&s(&["debug", "--format", "agents"])), [(0, "debug")]);
+    assert_eq!(command_path(&s(&["debug", "--format", "json", "agents"])), [(0, "debug"), (3, "agents")]);
+    // a boolean takes only `true` or `false`
+    assert_eq!(command_path(&s(&["debug", "--print-logs", "true", "config"])), [(0, "debug"), (3, "config")]);
+    // `=` and `--no-` never take a word
+    assert_eq!(command_path(&s(&["debug", "--log-level=debug", "config"])), [(0, "debug"), (2, "config")]);
+    assert_eq!(command_path(&s(&["mcp", "--no-x", "list"])), [(0, "mcp"), (2, "list")]);
+}
+
+/// The text of the OC-PARSE record of OpenCode 2.4.3 (`fixtures/opencode/live/oc-parse.txt`).
+fn oc_parse_record() -> String {
+    std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/opencode/live/oc-parse.txt")).unwrap()
+}
+
+#[test] // OP-1 ([phase5:80], OC-PARSE rows P12): `machine` refuses --standalone on 2.4.3; `session` and `auth` accept it
+fn op1_standalone_groups_follow_the_oc_parse_record() {
+    use zygo_core::client::opencode::{command_path, STANDALONE};
+    let record = oc_parse_record();
+    let exit_of = |args: &str| -> i32 {
+        let line =
+            record.lines().find(|l| l.starts_with("P12 ") && l.contains(&format!("args={args};"))).unwrap_or_else(|| panic!("no P12 row for {args}"));
+        line.split("exit ").nth(1).unwrap().split(';').next().unwrap().trim().parse().unwrap()
+    };
+    for group in ["session", "auth"] {
+        let (before, after) = (format!("{group} --standalone list"), format!("{group} list --standalone"));
+        assert_eq!((exit_of(&before), exit_of(&after)), (0, 0), "{group}");
+        assert!(STANDALONE.contains(&[group].as_slice()), "{group}");
+        assert_eq!(command_path(&s(&[group, "list"])), [(0, group)]);
+    }
+    // both forms exit 1: the group has no path in STANDALONE
+    assert_eq!((exit_of("machine --standalone list"), exit_of("machine list --standalone")), (1, 1));
+    assert!(!STANDALONE.iter().any(|p| p.first() == Some(&"machine")));
+    assert_eq!(command_path(&s(&["machine", "list"])), [(0, "machine")]);
+}
+
+#[test] // OP-1 ([phase5:212], OC-PARSE rows P8): `subcommand` gives the command that the record shows for each form
+fn op1_subcommand_follows_the_oc_parse_record() {
+    use zygo_core::client::opencode::subcommand;
+    let mut seen = 0;
+    for line in oc_parse_record().lines().filter(|l| l.starts_with("P8 ")) {
+        let args = line.split("args=").nth(1).unwrap().split(';').next().unwrap();
+        let reading = line.split("reading: ").nth(1).unwrap().trim();
+        let tokens: Vec<String> = args.split(' ').map(String::from).collect();
+        let want = reading.strip_suffix(" help").unwrap();
+        let got = subcommand(&tokens).map(|(_, n)| n).unwrap_or("root");
+        assert_eq!(got, want, "{args}");
+        seen += 1;
+    }
+    assert!(seen >= 4, "the forms of [phase5:212] and the forms around them");
 }

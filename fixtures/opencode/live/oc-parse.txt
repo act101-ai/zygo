@@ -1,7 +1,30 @@
 P1 run --auto false "tracer-parse-bool": exit 0; prompt: tracer-parse-bool; reading: false is value
 P2 run --tracer-x val "tracer-parse-unknown": exit 1; prompt: none; reading: val is no request (exit 1: Unrecognized flag: --tracer-x in command opencode run)
 P3 run -mzygo/code "tracer-parse-cluster": exit 1; model of the request: none (exit 1: Missing value for flag --model. Expected: string)
-P4 debug config: exit 0; {"build":{"model":{"providerID":"zygo","model":"lead"}},"title":{"model":{"providerID":"zygo","model":"read"}}}; stderr: 
-P5 TUI -mzygo/code: exit 1; stderr: plugin act101:act-lite: act-lite not found||ERRORS|
-P6 TUI --model (no value): exit 124; stderr: plugin act101:act-lite: act-lite not found|live: timeout after 20s|received SIGTERM again during shutdown; exiting. Still pending:|
+P4 debug config: exit 0; {"build":{"model":{"providerID":"zygo","model":"lead"}},"title":{"model":{"providerID":"zygo","model":"read"}}}; stderr: plugin zygo:act-lite: code needs approval; run zygo plugins approve zygo:act-lite
+P5 args=-mzygo/code; exit 1; reading: Unrecognized flag: -m in command opencode
+P6 args=--model; exit 1; reading: Unrecognized flag: --model in command opencode
+P9 args=run -m=zygo/code; exit 0; reading: model of the request live-mock-code
+P9 args=-m=zygo/code; exit 1; reading: Unrecognized flag: -m in command opencode
+P10 args=run --auto --auto; exit 1; reading: prompt none (exit 1: Invalid value for flag --auto: "2 occurrences". Expected: at most 1 value)
+P11 args=--standalone=false; exit 124; reading: ran to the bound (accepted)
+P11 args=--standalone false; exit 124; reading: ran to the bound (accepted)
+P11 args=--no-standalone; exit 124; reading: ran to the bound (accepted)
 P7 --pure service --help: service help; -m service --help: service help
+P8 args=--session service --help; reading: root help
+P8 args=--pure X service --help; reading: root help
+P8 args=-xs pair --help; reading: root help
+P8 args=X service --help; reading: root help
+P8 args=--model X pair --help; reading: root help
+P8 args=--print-logs true pair --help; reading: pair help
+P8 args=--print-logs X pair --help; reading: root help
+P8 args=--log-level pair --help; reading: root help
+P12 args=machine --standalone list; exit 1; reading: --standalone starts a server for this command only; a machine needs one that keeps running.
+P12 args=machine list --standalone; exit 1; reading: --standalone starts a server for this command only; a machine needs one that keeps running.
+P12 args=session --standalone list; exit 0; reading: no refusal line
+P12 args=session list --standalone; exit 0; reading: no refusal line
+P12 args=auth --standalone list; exit 0; reading: no refusal line
+P12 args=auth list --standalone; exit 0; reading: no refusal line
+P12 args=machine --standalone; exit 0; reading: no refusal line
+P12 args=session --standalone; exit 0; reading: no refusal line
+P12 args=auth --standalone; exit 0; reading: no refusal line
