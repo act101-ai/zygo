@@ -349,7 +349,7 @@ impl LoadedSet {
             if c.plugin == plugin && self.is_first_party(plugin) {
                 kept.push(c);
             } else if let Some(l) = self.plugins.iter().find(|l| l.manifest.name == c.plugin) {
-                lines.push(format!("plugin {}: hook {name} is only for the first-party plugin {plugin}; dropped", l.label));
+                lines.push(format!("plugin {}: hook {name} is only for the first-party plugin {plugin}; dropped", zygo_core::esc(&l.label)));
             }
         }
         (kept, lines)
