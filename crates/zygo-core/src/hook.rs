@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
 
 use serde_json::Value;
 
@@ -86,18 +86,55 @@ pub enum HookReply<'a> {
 
 pub type HookFn = fn(&HookInput) -> anyhow::Result<HookOutput>;
 
-/// C6 wrapper: a hook never breaks the agent. Exit code is always 0.
+thread_local! {
+    /// Set while [`silently`] runs on this thread: the panic hook of [`silent_while_flagged`] prints nothing for a panic of this thread.
+    static SILENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The `file:line` of the last panic that [`silent_while_flagged`] kept silent on this thread; [`guarded`] reads it.
+    static SILENT_AT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with the panic output of this thread silent. It swaps no hook: the process hook ([`silent_while_flagged`])
+/// reads the flag, and a panic of another thread keeps its output.
+pub fn silently<T>(f: impl FnOnce() -> T) -> T {
+    let was = SILENT.with(|s| s.replace(true));
+    let result = f();
+    SILENT.with(|s| s.set(was));
+    result
+}
+
+/// A panic hook that calls `print` unless the flag of the panicking thread is set by [`silently`].
+pub fn silent_while_flagged(
+    print: impl Fn(&panic::PanicHookInfo<'_>) + Send + Sync + 'static,
+) -> Box<dyn Fn(&panic::PanicHookInfo<'_>) + Send + Sync + 'static> {
+    Box::new(move |i| {
+        if SILENT.with(|s| s.get()) {
+            let at = i.location().map(|l| format!("{}:{}", l.file(), l.line()));
+            SILENT_AT.with(|a| *a.borrow_mut() = at);
+        } else {
+            print(i);
+        }
+    })
+}
+
+static FLAG_HOOK: Once = Once::new();
+
+/// C6 wrapper: a hook never breaks the agent. Exit code is always 0. A panic gives one line, `zygo hook: internal error at <file>:<line>`, with no payload (C3). It swaps no hook per call: the first call
+/// installs once a flag-aware hook over the previous one (for a process that has none, such as a test binary).
 pub fn guarded(f: &dyn Fn(&[u8]) -> anyhow::Result<HookOutput>, stdin: &[u8]) -> (String, i32) {
-    let previous = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
-    let result = panic::catch_unwind(AssertUnwindSafe(|| f(stdin)));
-    panic::set_hook(previous);
+    FLAG_HOOK.call_once(|| {
+        let previous = panic::take_hook();
+        panic::set_hook(silent_while_flagged(move |i| previous(i)));
+    });
+    SILENT_AT.with(|a| *a.borrow_mut() = None);
+    let result = silently(|| panic::catch_unwind(AssertUnwindSafe(|| f(stdin))));
     let msg = match result {
         Ok(Ok(out)) => return (out.to_stdout(), 0),
         Ok(Err(e)) => format!("{e:#}"),
-        Err(p) => {
-            p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".to_string())
-        }
+        // A panic payload can hold user or secret text (C3): the line gives a location, never the payload.
+        Err(_) => match SILENT_AT.with(|a| a.borrow_mut().take()) {
+            Some(at) => format!("internal error at {at}"),
+            None => "internal error".to_string(),
+        },
     };
     error_line(&msg);
     (String::new(), 0)

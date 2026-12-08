@@ -68,6 +68,7 @@ pub struct Host {
     log: Arc<dyn LogSink>,
     ticker: Option<Arc<TickerGuard>>,
     env: Option<Arc<HostEnv>>,
+    check_rights: bool,
 }
 
 impl Host {
@@ -92,13 +93,21 @@ impl Host {
                 Some(Arc::new(TickerGuard(stop)))
             }
         };
-        Ok(Host { engine, linker, log: opts.log, ticker, env: None })
+        Ok(Host { engine, linker, log: opts.log, ticker, env: None, check_rights: true })
     }
 
     /// The host with the environment of the session's plugins: their config, roots, result store, session facts and
     /// git builder (PH§6.4, PH§6.6). Without it the imports that need it answer as empty or not available.
     pub fn with_env(mut self, env: HostEnv) -> Host {
         self.env = Some(Arc::new(env));
+        self
+    }
+
+    /// The host that skips the check of a component against its manifest at load (PH§6.7), so a test can drive the
+    /// guard of each host function with a component that imports more than its manifest grants. Not for the launcher.
+    #[doc(hidden)]
+    pub fn without_rights_check(mut self) -> Host {
+        self.check_rights = false;
         self
     }
 
@@ -147,19 +156,22 @@ impl Host {
         for (plugin, l) in loaded.iter().enumerate() {
             for point in Point::ALL {
                 for (index, name) in l.manifest.contributes.names(*point).iter().enumerate() {
-                    if *point == Point::Hook
-                        && !(l.first_party && l.manifest.name == crate::first_party::WORK_UNITS)
-                        && FIRST_PARTY_HOOKS.contains(&name.as_str())
-                    {
-                        lines.push(format!(
-                            "plugin {}: hook {name} is only for the first-party plugin {}; refused",
-                            l.label,
-                            crate::first_party::WORK_UNITS
-                        ));
-                        continue;
+                    if let Some(owner) = (*point == Point::Hook).then(|| crate::first_party::hook_owner(name)).flatten() {
+                        if !(l.first_party && l.manifest.name == owner) {
+                            lines.push(format!(
+                                "plugin {}: hook {name} is only for the first-party plugin {owner}; refused",
+                                zygo_core::esc(&l.label)
+                            ));
+                            continue;
+                        }
                     }
                     if let Some(first) = given.get(&(*point, name.as_str())) {
-                        lines.push(format!("plugin {}: {} {name} is already given by plugin {first}; refused", l.label, point.as_str()));
+                        lines.push(format!(
+                            "plugin {}: {} {name} is already given by plugin {}; refused",
+                            zygo_core::esc(&l.label),
+                            point.as_str(),
+                            zygo_core::esc(first)
+                        ));
                         continue;
                     }
                     given.insert((*point, name.as_str()), l.label.as_str());
@@ -223,6 +235,15 @@ impl Host {
                 }
             };
         }
+        // PH§6.7: the check of the component against its manifest, from the names already read for the checks above; a
+        // cache edited after the approval step gives no undeclared import.
+        let inspected = crate::inspect::Inspected {
+            exports: ty.exports(&self.engine).map(|(name, _)| name.to_string()).collect(),
+            imports: ty.imports(&self.engine).map(|(name, _)| name.to_string()).collect(),
+        };
+        if let Some(error) = self.check_rights.then(|| crate::rights::check(m, &inspected)).as_ref().and_then(|e| e.first()) {
+            return Err(format!("plugin {}: {}; plugin off", zygo_core::esc(&label), zygo_core::esc(error)));
+        }
         let pre = self.linker.instantiate_pre(&component).map_err(|e| format!("plugin {label}: does not link: {e}; plugin off"))?;
         Ok(Loaded { label, manifest: m.clone(), first_party, pre, exports, instance: None, off: None })
     }
@@ -237,10 +258,6 @@ pub(crate) fn supported_major(version: &str) -> bool {
 fn majors(list: &[u32]) -> String {
     list.iter().map(u32::to_string).collect::<Vec<_>>().join(" or ")
 }
-
-/// The hooks that the core routes to the first-party `zygo-work` only: another plugin that gives one is refused at load,
-/// so it never takes the name from `zygo-work`.
-const FIRST_PARTY_HOOKS: [&str; 2] = ["role-guard", "work"];
 
 /// The load order of plugins: the default set in its order, then the other plugins by name.
 fn plugin_rank(name: &str) -> (usize, String) {
@@ -358,7 +375,7 @@ impl LoadedSet {
             if c.plugin == plugin && self.is_first_party(plugin) {
                 kept.push(c);
             } else if let Some(l) = self.plugins.iter().find(|l| l.manifest.name == c.plugin) {
-                lines.push(format!("plugin {}: hook {name} is only for the first-party plugin {plugin}; dropped", l.label));
+                lines.push(format!("plugin {}: hook {name} is only for the first-party plugin {plugin}; dropped", zygo_core::esc(&l.label)));
             }
         }
         (kept, lines)

@@ -251,6 +251,26 @@ pub(crate) fn probe_right(g: &Grant) -> Result<(), String> {
     }
 }
 
+/// `probe.link-count`: the number of hard links of an absolute path, the link itself when `follow` is false; none for
+/// a path that is not there, not absolute, or on a system with no link count.
+pub(crate) fn link_count(path: &str, follow: bool) -> Option<u32> {
+    let p = PathBuf::from(path);
+    if !p.is_absolute() {
+        return None;
+    }
+    let m = if follow { fs::metadata(&p) } else { fs::symlink_metadata(&p) }.ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        u32::try_from(m.nlink()).ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = m;
+        None
+    }
+}
+
 /// `probe.stat`: the metadata of an absolute path, the link itself when `follow` is false; never its content.
 pub(crate) fn stat(path: &str, follow: bool) -> Option<Meta> {
     let p = PathBuf::from(path);
@@ -616,6 +636,25 @@ mod tests {
         assert!(private_socket(sock.to_str().unwrap(), false).is_err(), "no folder");
         assert_eq!(private_socket(sock.to_str().unwrap(), true), Ok(()));
         assert_eq!(probe_right(&grant(d.path(), "")).map_err(|e| e.contains("probe = true")), Err(true));
+    }
+
+    /// K4: the count of hard links of an existing absolute path; none for a missing or a relative path.
+    #[cfg(unix)]
+    #[test]
+    fn link_count_counts_hard_links() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("f");
+        std::fs::write(&f, "x").unwrap();
+        let (fp, lp, sp) = (f.to_str().unwrap(), d.path().join("l"), d.path().join("s"));
+        assert_eq!(link_count(fp, true), Some(1));
+        std::fs::hard_link(&f, &lp).unwrap();
+        std::os::unix::fs::symlink(&f, &sp).unwrap();
+        assert_eq!(link_count(fp, false), Some(2));
+        assert_eq!(link_count(lp.to_str().unwrap(), true), Some(2));
+        assert_eq!(link_count(sp.to_str().unwrap(), true), Some(2));
+        assert_eq!(link_count(sp.to_str().unwrap(), false), Some(1));
+        assert_eq!(link_count(d.path().join("gone").to_str().unwrap(), true), None);
+        assert_eq!(link_count("f", true), None);
     }
 
     /// D42: only a path that is a verb argument is read, with the cap plus one byte.

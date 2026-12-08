@@ -11,7 +11,10 @@
 /// `git-ext` (D41), the interfaces `sessions` and `approvals` (PH-23), the interface `work-units` (D32, PH-24) and the
 /// interface `session-files` (D64). It changes no interface of 1.0.0: the host serves each import under the names `@1.0.0` and
 /// `@1.1.0`, so a plugin built on 1.0.0 loads unchanged.
-package zygo:host@1.1.0;
+///
+/// Version 1.2.0 adds the function `probe.link-count` and changes no other item: the host serves each interface of 1.1.0
+/// under `@1.1.0` and `@1.2.0`, so a plugin built on 1.1.0 loads unchanged. The text of 1.1.0 is in `deps/zygo-host-1.1.0`.
+package zygo:host@1.2.0;
 
 // Imports that every plugin gets (PH§6.4).
 
@@ -200,6 +203,9 @@ interface probe {
         ino: u64,
     }
     stat: func(path: string, follow: bool) -> option<meta>;
+    /// The number of hard links of an existing absolute path, the link itself when `follow` is false (added in 1.2.0);
+    /// none for a path that is not there, not absolute, or on a system with no link count.
+    link-count: func(path: string, follow: bool) -> option<u32>;
     /// The uid of the zygo process (unix; 0 elsewhere).
     uid: func() -> u32;
     /// The check of a private socket: owner and mode of the socket and its folder. When `create-parent` is true, a

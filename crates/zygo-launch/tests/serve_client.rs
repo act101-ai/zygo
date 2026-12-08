@@ -777,16 +777,16 @@ fn files_under(dir: &Path) -> BTreeMap<String, String> {
     files
 }
 
-/// The files under `root` (not under `skip`, when it is not empty) whose bytes hold `needle`. A link is not read: the
+/// The files under `root` (not under a folder of `skip`) whose bytes hold `needle`. A link is not read: the
 /// link of `link_self` leads to the test binary, hundreds of MB that are not a file of the fixture.
-fn files_with(root: &Path, needle: &[u8], skip: &Path) -> Vec<PathBuf> {
+fn files_with(root: &Path, needle: &[u8], skip: &[&Path]) -> Vec<PathBuf> {
     let mut hits = Vec::new();
     let mut todo = vec![root.to_path_buf()];
     while let Some(d) = todo.pop() {
         let Ok(entries) = std::fs::read_dir(&d) else { continue };
         for e in entries.flatten() {
             let p = e.path();
-            if !skip.as_os_str().is_empty() && p.starts_with(skip) {
+            if skip.iter().any(|s| p.starts_with(s)) {
                 continue;
             }
             if e.file_type().is_ok_and(|t| t.is_symlink()) {
@@ -1284,10 +1284,10 @@ fn team_and_session_tokens_stay_where_the_spec_puts_them() {
     #[cfg(unix)]
     assert_eq!(std::fs::read_to_string(fx.out.join("team_mode")).unwrap(), "600");
     assert!(session.iter().all(|(k, v)| !v.contains(t) && (k == "token" || !v.contains(&st))));
-    assert!(files_with(&fx.root, t.as_bytes(), &fx.out).is_empty());
-    assert!(files_with(&fx.root, st.as_bytes(), &fx.out).is_empty());
-    assert!(files_with(&s.root, t.as_bytes(), Path::new("")).is_empty());
-    assert!(files_with(&s.root, st.as_bytes(), Path::new("")).is_empty());
+    assert!(files_with(&fx.root, t.as_bytes(), &[&fx.out, &fx.bin]).is_empty());
+    assert!(files_with(&fx.root, st.as_bytes(), &[&fx.out, &fx.bin]).is_empty());
+    assert!(files_with(&s.root, t.as_bytes(), &[]).is_empty());
+    assert!(files_with(&s.root, st.as_bytes(), &[]).is_empty());
     assert!(s.lines.lock().unwrap().iter().all(|l| !l.contains(t) && !l.contains(&st)));
     s.h.shutdown();
 } // mutations: the `[server] token` env name not denylisted (the token reaches the agent's env); team.toml missing or not 0600
@@ -1733,3 +1733,16 @@ fn two_sighups_from_a_hangup_still_run_the_cleanup() {
         )
     );
 } // mutation: a second SIGHUP escalates (the harness ends by SIGHUP, session files left)
+
+#[test]
+fn files_with_skips_each_named_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let (out, bin) = (t.path().join("out"), t.path().join("bin"));
+    for d in [&out, &bin] {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join("f"), b"a needle here").unwrap();
+    }
+    assert_eq!(files_with(t.path(), b"needle", &[]).len(), 2);
+    assert!(files_with(t.path(), b"needle", &[&out, &bin]).is_empty());
+    assert_eq!(files_with(t.path(), b"needle", &[&out]), vec![bin.join("f")]);
+}

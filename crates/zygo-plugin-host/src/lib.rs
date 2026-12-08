@@ -31,9 +31,13 @@ pub use point::{
     ToolDef, ToolResult, VerbOutput, Verdict,
 };
 
-/// The WIT text of the package `zygo:host@1.1.0` (PH§6.4, D41).
+/// The WIT text of the package `zygo:host@1.2.0` (PH§6.4, D41, D5 of phase 10).
 pub const WIT: &str = include_str!("../wit/host.wit");
 
 /// The WIT text of the package `zygo:host@1.0.0`: the version that the plugins built before 1.1.0 import. The host
 /// serves its interfaces under both names (D41).
 pub const WIT_1_0: &str = include_str!("../wit/deps/zygo-host-1.0.0/host.wit");
+
+/// The WIT text of the package `zygo:host@1.1.0`: the version that the plugins built before 1.2.0 import. The host
+/// serves its interfaces under both names (D5 of phase 10).
+pub const WIT_1_1: &str = include_str!("../wit/deps/zygo-host-1.1.0/host.wit");

@@ -11,8 +11,10 @@ const POINTS: &str = include_str!("fixtures/points.wat");
 const FAULTS: &str = include_str!("fixtures/faults.wat");
 const OUTSIDE: &str = include_str!("fixtures/outside.wat");
 
+/// The host with the check of a component against its manifest off (PH§6.7): the driver fixtures export every point and
+/// declare only some. The check at load is tested in `tests/rights.rs`.
 fn host(log: &Arc<MemoryLog>) -> Host {
-    Host::new(HostOpts { log: log.clone(), epoch: Epoch::Manual }).expect("host")
+    Host::new(HostOpts { log: log.clone(), epoch: Epoch::Manual }).expect("host").without_rights_check()
 }
 
 fn source(name: &str, contributes: &str, wat: &str) -> PluginSource {
@@ -429,4 +431,62 @@ fn first_party_hooks_are_refused_at_load_for_a_first_party_plugin_other_than_zyg
     let set = host.load_set(plugins, faults());
     assert_eq!(set.lines, vec![format!("plugin {tm}:zygo-compact: hook role-guard is only for the first-party plugin zygo-work; refused")]);
     assert_eq!(hooks_of(&set, "zygo-work", "role-guard"), (vec![("zygo-work".to_string(), "role-guard".to_string())], vec![]));
+}
+
+fn no_control(s: &str) -> bool {
+    !s.chars().any(|c| c.is_control())
+}
+
+#[test]
+fn dropped_hook_line_has_no_control_character_in_the_name_or_the_marketplace() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let bad = "a\u{1b}[31m\u{9b}2J\u{7}b\nc";
+    let mut named = source("other", "hooks = [\"keep\"]", POINTS);
+    named.manifest.name = bad.to_string();
+    let mut market = source("other2", "hooks = [\"keep\"]", POINTS);
+    market.marketplace = bad.to_string();
+    for src in [named, market] {
+        let set = host.load_set(vec![src], faults());
+        let (kept, lines) = set.first_party_hooks("zygo-work", "keep");
+        assert!(kept.is_empty());
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(no_control(&lines[0]), "{:?}", lines[0]);
+        assert!(lines[0].ends_with("hook keep is only for the first-party plugin zygo-work; dropped"), "{:?}", lines[0]);
+    }
+}
+
+#[test]
+fn refused_and_already_given_lines_have_no_control_character_in_the_name() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let bad = "a\u{1b}[31m\u{9b}2J\u{7}b\nc";
+    let mut refused = source("other", "hooks = [\"work\"]", POINTS);
+    refused.manifest.name = bad.to_string();
+    let set = host.load_set(vec![refused], faults());
+    assert_eq!(set.lines.len(), 1, "{:?}", set.lines);
+    assert!(no_control(&set.lines[0]), "{:?}", set.lines[0]);
+    assert!(set.lines[0].ends_with("hook work is only for the first-party plugin zygo-work; refused"), "{:?}", set.lines[0]);
+
+    let mut second = source("zzz", "tools = [\"same\"]", POINTS);
+    second.manifest.name = bad.to_string();
+    let set = host.load_set(vec![source("aaa", "tools = [\"same\"]", POINTS), second], faults());
+    assert_eq!(set.lines.len(), 1, "{:?}", set.lines);
+    assert!(no_control(&set.lines[0]), "{:?}", set.lines[0]);
+    assert!(set.lines[0].contains("is already given by plugin"), "{:?}", set.lines[0]);
+}
+
+#[test]
+fn dropped_hook_line_is_empty_for_work_and_role_guard_in_each_set() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let sets = [
+        host.load_set(vec![source("other", "hooks = [\"role-guard\", \"work\", \"keep\"]", POINTS)], faults()),
+        host.load_set(vec![marketplace_source("act101", "zygo-work", "hooks = [\"role-guard\", \"work\"]")], faults()),
+    ];
+    for set in &sets {
+        for name in ["role-guard", "work"] {
+            assert_eq!(hooks_of(set, "zygo-work", name), (vec![], vec![]));
+        }
+    }
 }

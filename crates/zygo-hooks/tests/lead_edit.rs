@@ -306,9 +306,32 @@ fn edit_text_not_found_uses_the_input_size() {
     assert_eq!(out(&fx, &edit(&fx.w.join("a"), "not there\n", "new\n", true)), t3("the edit cannot be computed"));
 }
 
+/// Panics when a `.git` entry (file, folder or link) is in `dir` or above it: G1 then fails closed with
+/// "git rev-parse: failed" and cannot say "outside a repository".
+fn no_git_above(dir: &Path) {
+    for d in dir.ancestors() {
+        let git = d.join(".git");
+        assert!(fs::symlink_metadata(&git).is_err(), "a .git entry above the test folder makes G1 fail closed: {}; remove it", git.display());
+    }
+}
+
+#[test]
+fn outside_a_repository_precondition_names_a_git_entry_above() {
+    let t = TempDir::new().unwrap();
+    let b = t.path().join("a").join("b");
+    fs::create_dir_all(&b).unwrap();
+    // The temp folder is in no repository; the helper returns.
+    no_git_above(&b);
+    fs::create_dir(t.path().join("a").join(".git")).unwrap();
+    let panic = std::panic::catch_unwind(|| no_git_above(&b)).unwrap_err();
+    let text = panic.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(text.contains(&t.path().join("a").join(".git").display().to_string()), "{text}");
+}
+
 #[test]
 fn outside_a_repository_is_permitted_with_no_limit() {
     let fx = fx();
+    no_git_above(&fx.out);
     let note = fx.out.join("note.md");
     assert_eq!(out(&fx, &write(&note, &body(500))), "");
     fs::write(&note, body(500)).unwrap();
@@ -1364,4 +1387,90 @@ fn planning_edit_is_permitted_at_the_limit_through_the_plugin() {
     // A planning file does not enter the count: the start base and the plugin's count agree.
     fs::write(fx.w.join("docs/specs/x.md"), body(30)).unwrap();
     assert_eq!(out(&fx, &write(&fx.w.join("docs/specs/x.md"), &body(31))), "");
+}
+
+/// K8: a `NotebookEdit` of a planning path is permitted at the limit; any other notebook has no measure.
+#[test]
+fn notebook_edit_of_a_planning_path_is_permitted_through_the_plugin() {
+    let fx = fx_with(4, 1);
+    fs::write(fx.w.join("a"), body(10).replace("line 1\n", "one\n").replace("line 2\n", "two\n")).unwrap();
+    for dir in ["docs/work/p", "docs/workshop", "src"] {
+        fs::create_dir_all(fx.w.join(dir)).unwrap();
+    }
+    let nb = |rel: &str| call("NotebookEdit", &fx.w, json!({"notebook_path": text(&fx.w.join(rel)), "new_source": "x", "edit_mode": "replace"}));
+    assert_eq!(out(&fx, &nb("docs/work/p/nb.ipynb")), "");
+    assert_eq!(out(&fx, &nb("src/nb.ipynb")), t3("this tool has no measure"));
+    assert_eq!(out(&fx, &nb("docs/workshop/nb.ipynb")), t3("this tool has no measure"));
+}
+
+/// K4: the component reads the link count (`probe.link-count`), so a planning path that is a hard link of a counted
+/// file is counted; a planning file with one link is not.
+#[cfg(unix)]
+#[test]
+fn hard_linked_planning_path_is_counted_through_the_plugin() {
+    let fx = fx_with(4, 1);
+    fs::write(fx.w.join("a"), body(10).replace("line 1\n", "one\n").replace("line 2\n", "two\n")).unwrap();
+    fs::create_dir_all(fx.w.join("docs/work/p")).unwrap();
+    fs::hard_link(fx.w.join("a"), fx.w.join("docs/work/p/x.md")).unwrap();
+    fs::write(fx.w.join("docs/work/p/y.md"), body(10)).unwrap();
+    // The hard link is another path of a counted file: it is a new file in the count and is above the limit.
+    let linked = out(&fx, &edit(&fx.w.join("docs/work/p/x.md"), "line 5", "five", false));
+    assert_eq!(linked, t2(2, 1));
+    // A planning file with one link is permitted.
+    assert_eq!(out(&fx, &edit(&fx.w.join("docs/work/p/y.md"), "line 5", "five", false)), "");
+    // A notebook at a hard-linked planning path has no measure.
+    fs::hard_link(fx.w.join("a"), fx.w.join("docs/work/p/nb.ipynb")).unwrap();
+    let nb =
+        call("NotebookEdit", &fx.w, json!({"notebook_path": text(&fx.w.join("docs/work/p/nb.ipynb")), "new_source": "x", "edit_mode": "replace"}));
+    assert_eq!(out(&fx, &nb), t3("this tool has no measure"));
+}
+
+/// A Claude Code `PostToolUse` input of the main loop for the edit `v` (a `PreToolUse` input).
+fn after(v: &Value) -> Value {
+    let mut p = v.clone();
+    p["hook_event_name"] = json!("PostToolUse");
+    p["tool_response"] = json!({"success": true});
+    p
+}
+
+/// The hook `work` of the plugin for the `PostToolUse` input `v` (the lead's post-tool step).
+fn post_work(fx: &Fx, v: &Value) {
+    let bytes = serde_json::to_vec(v).unwrap();
+    let input = HookInput::parse("claude-code".parse::<Agent>().unwrap(), &bytes).unwrap();
+    let ctx = zygo_work::hooks::HookCtx {
+        session_dir: &fx.dir,
+        session: "00000000-0000-4000-8000-000000000001".into(),
+        usage_db: fx.t.path().join("usage.db"),
+        now: 1_000,
+        config: &|_| None,
+        item: &|_, _| None,
+        warn: &|l| panic!("{l}"),
+        temp_roots: Vec::new(),
+    };
+    zygo_work::hooks::run_in(&input, &ctx, &zygo_core::paths::Paths::from_env()).unwrap();
+}
+
+/// L§6.4 step 9a: the link is made after the pre-check. The write through the planning path changes the counted file
+/// without a measure. The post-tool step sees the link count, and from then on no planning path is exempt: the next
+/// guard call counts the change, also for a planning path that has one link.
+#[cfg(unix)]
+#[test]
+fn planning_link_made_after_the_pre_check_is_counted_on_the_next_call() {
+    let fx = fx_with(4, 5);
+    // The hook `work` runs when the view has the toggle `work_units`, as after a launch.
+    SessionView { work_units: true, ..view(4, 5) }.save(&fx.dir).unwrap();
+    fs::create_dir_all(fx.w.join("docs/work/p")).unwrap();
+    let (x, z) = (fx.w.join("docs/work/p/x.md"), fx.w.join("docs/work/p/z.md"));
+    fs::write(&x, body(10)).unwrap();
+    fs::write(&z, body(10)).unwrap();
+    let first = edit(&x, "line 5", "five", false);
+    // The pre-check: one link, permitted.
+    assert_eq!(out(&fx, &first), "");
+    // The race: the path becomes a hard link of the counted file, and the client writes 9 changed lines through it.
+    fs::remove_file(&x).unwrap();
+    fs::hard_link(fx.w.join("a"), &x).unwrap();
+    fs::write(&x, body(10).replace("line", "LINE")).unwrap();
+    post_work(&fx, &after(&first));
+    // The next call, to another planning path with one link, counts the change: 10 lines out and 10 in, and the edit (2), limit 4.
+    assert_eq!(out(&fx, &edit(&z, "line 5", "five", false)), t1(22, 4));
 }

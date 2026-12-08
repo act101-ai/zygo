@@ -192,10 +192,13 @@ pub fn run_with(input: &HookInput, dispatch: Option<SlashDispatch>, deadline: Du
     let cwd = input.raw.get("cwd").and_then(Value::as_str).map(PathBuf::from);
     // The worker is not joined: on a timeout it ends with the process.
     std::thread::spawn(move || {
-        let reply = with_verb_cwd(cwd, || match until {
-            Some(t) => with_verb_deadline(t, || dispatch(&v, &a)),
-            // `None`: the deadline is past the end of the clock, so the verb has no deadline to keep.
-            None => dispatch(&v, &a),
+        // `silently`: the panic flag is per thread, so the worker sets it; `guarded` writes the one line (C6).
+        let reply = zygo_core::hook::silently(|| {
+            with_verb_cwd(cwd, || match until {
+                Some(t) => with_verb_deadline(t, || dispatch(&v, &a)),
+                // `None`: the deadline is past the end of the clock, so the verb has no deadline to keep.
+                None => dispatch(&v, &a),
+            })
         });
         let _ = tx.send(reply);
     });

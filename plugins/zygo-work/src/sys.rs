@@ -309,6 +309,23 @@ pub fn kind(p: &Path, follow: bool) -> Result<Kind, std::io::ErrorKind> {
     }
 }
 
+/// The number of hard links of the existing path `p`, no link followed at `p` (`probe.link-count` in the component);
+/// none for a path that is not there or a system with no link count.
+pub fn link_count(p: &Path) -> Option<u32> {
+    #[cfg(target_arch = "wasm32")]
+    return crate::bindings::zygo::host1_2_0::probe::link_count(&p.to_string_lossy(), false);
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(p).ok().and_then(|m| u32::try_from(m.nlink()).ok())
+    }
+    #[cfg(all(not(unix), not(target_arch = "wasm32")))]
+    {
+        let _ = p;
+        None
+    }
+}
+
 /// The link text at the absolute path `p` (`probe.read-link` in the component).
 pub fn read_link(p: &Path) -> Option<PathBuf> {
     #[cfg(target_arch = "wasm32")]

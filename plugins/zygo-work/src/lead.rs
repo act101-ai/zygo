@@ -132,6 +132,13 @@ pub struct Run {
     pub skill: String,
     #[serde(default)]
     pub started: i64,
+    /// The graph of the run, as the core writes it (kept when the record is written again).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<String>,
+    /// L§6.4 step 9a: a write through a planning path changed a file with more than one link (the link was made after
+    /// the pre-check). From then on no planning path is exempt in this run: each edit is counted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exempt_broken: bool,
 }
 
 /// L§6.12: true for the name of the `execute-work` skill: `execute-work`, or `<plugin>:execute-work` with a plugin
@@ -145,7 +152,7 @@ pub fn is_execute_work(name: &str) -> bool {
 
 /// L§6.12: writes the run record (a new file and a rename). A record that exists is replaced.
 pub fn start_run(session_dir: &Path, skill: &str, now: i64) -> Result<(), String> {
-    let run = Run { skill: skill.to_string(), started: now };
+    let run = Run { skill: skill.to_string(), started: now, graph: None, exempt_broken: false };
     let bytes = serde_json::to_vec(&run).map_err(|e| e.to_string())?;
     crate::write_atomic(session_dir, RUN_FILE, &bytes)
 }
@@ -154,6 +161,31 @@ pub fn start_run(session_dir: &Path, skill: &str, now: i64) -> Result<(), String
 /// (not a regular file, above 64 KiB, not the object) counts as no run. It writes nothing.
 pub fn in_run(session_dir: &Path) -> bool {
     read_bounded(&session_dir.join(RUN_FILE)).is_some_and(|b| serde_json::from_slice::<Run>(&b).is_ok())
+}
+
+/// The run record, when the session directory holds one that reads as [`Run`].
+fn read_run(session_dir: &Path) -> Option<Run> {
+    serde_json::from_slice(&read_bounded(&session_dir.join(RUN_FILE))?).ok()
+}
+
+/// L§6.4 step 9a: true when [`note_written`] found that the planning exemption did not hold in this run.
+fn exemption_broken(session_dir: &Path) -> bool {
+    read_run(session_dir).is_some_and(|r| r.exempt_broken)
+}
+
+/// L§6.4 step 9a, the post-tool step: `target` was written by a permitted lead edit. When it is a planning path that
+/// now has more than one hard link, the pre-check missed a link made before the write: the write changed a counted
+/// file and was not measured. The run record notes it, and the next guard call counts each edit. A target that git
+/// cannot place, or a session with no run record, notes nothing.
+pub fn note_written(session_dir: &Path, target: &Path, deadline: Instant) {
+    let Some(mut run) = read_run(session_dir).filter(|r| !r.exempt_broken) else { return };
+    let Ok(Found::In(place)) = locate(target, deadline) else { return };
+    if planning(place.rel.as_bytes()) && !sole_link(&place.top.join(&place.rel)) {
+        run.exempt_broken = true;
+        if let Ok(bytes) = serde_json::to_vec(&run) {
+            let _ = crate::write_atomic(session_dir, RUN_FILE, &bytes);
+        }
+    }
 }
 
 /// L§6.7: `limits.lead_edit_lines` and `limits.lead_edit_files`.
@@ -426,19 +458,10 @@ fn planning(rel: &[u8]) -> bool {
 }
 
 /// False for an existing file that has more than one hard link: `docs/work/x.md` can be `src/lib.rs`. A target that is
-/// not there yet is true. Where the build has no link count (the component: `probe.stat` gives no link count; not
-/// unix), the path alone decides.
+/// not there yet is true, and so is one on a system with no link count (the path alone decides). In the component the
+/// count is `probe.link-count`.
 fn sole_link(target: &Path) -> bool {
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
-    {
-        use std::os::unix::fs::MetadataExt;
-        std::fs::symlink_metadata(target).map_or(true, |m| m.nlink() == 1)
-    }
-    #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
-    {
-        let _ = target;
-        true
-    }
+    sys::link_count(target).is_none_or(|n| n <= 1)
 }
 
 /// The state of a checkout against its `HEAD`: each tracked file that differs with its changed lines (G3), and each
@@ -806,6 +829,7 @@ fn decide_in(
     deadline: Instant,
 ) -> Result<Decision, String> {
     let notebook = tool.eq_ignore_ascii_case("NotebookEdit");
+    let exempt = !session_dir.is_some_and(exemption_broken);
     let write = tool.eq_ignore_ascii_case("Write");
     let text = |key: &str| input.and_then(|i| i.get(key)).and_then(Value::as_str);
     let target = checked_target(tool, input, cwd, own)?;
@@ -815,7 +839,11 @@ fn decide_in(
         Found::In(place) => place,
     };
     // Step 6.
+    // A notebook has no measure: a planning notebook is permitted (step 9a), any other is refused. No step 7 to 9.
     if notebook {
+        if exempt && planning(place.rel.as_bytes()) && sole_link(&place.top.join(&place.rel)) {
+            return Ok(Decision::Permit);
+        }
         return Err(NO_MEASURE.into());
     }
     // Step 7.
@@ -850,7 +878,7 @@ fn decide_in(
     }
     // Step 9a: a planning file is permitted. `place.rel` is below the canonical top, as the count sees it. A target that
     // is a regular file with more than one link is also another path: it is counted.
-    if planning(place.rel.as_bytes()) && sole_link(&place.top.join(&place.rel)) {
+    if exempt && planning(place.rel.as_bytes()) && sole_link(&place.top.join(&place.rel)) {
         return Ok(Decision::Permit);
     }
     // Step 10.

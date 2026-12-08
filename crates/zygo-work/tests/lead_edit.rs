@@ -200,9 +200,32 @@ fn count_worktree_has_its_own_head() {
     assert_eq!(inside(&second.join("a")), c(5, 1));
 }
 
+/// Panics when a `.git` entry (file, folder or link) is in `dir` or above it: G1 then fails closed with
+/// "git rev-parse: failed" and cannot say "outside a repository".
+fn no_git_above(dir: &Path) {
+    for d in dir.ancestors() {
+        let git = d.join(".git");
+        assert!(fs::symlink_metadata(&git).is_err(), "a .git entry above the test folder makes G1 fail closed: {}; remove it", git.display());
+    }
+}
+
+#[test]
+fn outside_a_repository_precondition_names_a_git_entry_above() {
+    let t = TempDir::new().unwrap();
+    let b = t.path().join("a").join("b");
+    fs::create_dir_all(&b).unwrap();
+    // The temp folder is in no repository; the helper returns.
+    no_git_above(&b);
+    fs::create_dir(t.path().join("a").join(".git")).unwrap();
+    let panic = std::panic::catch_unwind(|| no_git_above(&b)).unwrap_err();
+    let text = panic.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(text.contains(&t.path().join("a").join(".git").display().to_string()), "{text}");
+}
+
 #[test]
 fn outside_a_repository_is_its_own_result() {
     let t = TempDir::new().unwrap();
+    no_git_above(t.path());
     assert_eq!(count(&t.path().join("note.md"), far()), Ok(Measured::Outside));
     assert_eq!(count(&t.path().join("missing").join("deeper").join("note.md"), far()), Ok(Measured::Outside));
 }
@@ -237,6 +260,7 @@ fn target_with_a_parent_component_is_a_failure() {
     let (t, w) = repo();
     let out = t.path().join("out");
     fs::create_dir(&out).unwrap();
+    no_git_above(&out);
     let failed = Err("git rev-parse: failed".to_string());
     // The nearest ancestor that exists is `out`, in no work tree; the path names a file in `w`.
     assert_eq!(count(&out.join("missing").join("..").join("..").join("w").join("a"), far()), failed);
@@ -388,6 +412,7 @@ fn lead_base_checkout_count_gives_top_head_and_count() {
 #[test]
 fn lead_base_checkout_count_outside_and_failures() {
     let t = TempDir::new().unwrap();
+    no_git_above(t.path());
     assert_eq!(lead_edit::checkout_count(t.path(), far()), Ok(None), "in no git work tree");
     assert_eq!(lead_edit::checkout_count(&t.path().join("missing"), far()), Err("git rev-parse: failed".to_string()));
     git(t.path(), &["init", "-q", "-b", "main", "w"]);

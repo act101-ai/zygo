@@ -89,10 +89,7 @@ fn plan_report_clean_program_is_stored() {
     let calls = std::cell::RefCell::new(Vec::new());
     zygo_work::plan_report::store(&h, "ok", Some("phase7"), Some(1), 1_000, &program_check(&calls, Secret::Finding)).unwrap();
     assert_eq!(*calls.borrow(), vec!["ok".to_string(), "phase7".to_string()]);
-    assert_eq!(
-        std::fs::read_to_string(t.path().join(FILE)).unwrap(),
-        r#"{"v":1,"at":1000,"text":"ok","program":"phase7","round":1}"#
-    );
+    assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), r#"{"v":1,"at":1000,"text":"ok","program":"phase7","round":1}"#);
 }
 
 #[test]
