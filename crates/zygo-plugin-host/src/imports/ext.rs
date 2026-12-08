@@ -49,8 +49,11 @@ pub(crate) fn section(g: &Grant, name: &str, scope: ConfigScope) -> Result<Optio
 /// first part is a section that the manifest lists (`config = [...]`). A credential key is never set for a plugin (D3,
 /// D5): a key under [`CREDENTIAL_SECTIONS`] and `server.token` give `false`, whatever the user config holds.
 pub(crate) fn user_sets(g: &Grant, key: &str) -> Result<bool, String> {
-    let section = key.split('.').next().unwrap_or_default();
-    if CREDENTIAL_SECTIONS.contains(&section) || key == "server.token" {
+    // The reader parses the key with `split_key` and answers for the longest recorded prefix: decide on the same
+    // parse, not on the raw text.
+    let segs = zygo_config::layers::split_key(key);
+    let section = segs.first().map(String::as_str).unwrap_or_default();
+    if CREDENTIAL_SECTIONS.contains(&section) || segs.starts_with(&["server".to_string(), "token".to_string()]) {
         return Ok(false);
     }
     if !g.config.iter().any(|c| c == section) {

@@ -1131,3 +1131,19 @@ fn credential_user_sets_hides_each_credential_section() {
         assert_eq!(tool(&mut set, "any", "u-any", &key), Ok("false".to_string()), "{key}");
     }
 }
+
+/// D3, D5: the guard decides on the parsed key, as the reader does. A quoted token, a key below the token and a
+/// quoted credential section name give "not set", though the reader would answer true for each.
+#[test]
+fn credential_user_sets_decides_on_the_parsed_key() {
+    let fx = Fixture::new();
+    let paths = config_paths(&fx.root);
+    std::fs::write(&paths.config_file, "[server]\ntoken = \"env:ZYGO_TEST_TOKEN\"\n[provider.p]\nbase_url = \"https://p.example.invalid\"\n")
+        .expect("config");
+    let mut env = fx.env();
+    env.user_sets = Some(zygo_plugin_host::session::user_sets_loader(&paths));
+    let mut set = load(env, vec![config_reader("srv", "config = [\"server\"]")]);
+    for key in ["server.\"token\"", "server.token.x", "\"server\".token", "\"provider\".p.base_url", "server.\"tok\\en\""] {
+        assert_eq!(tool(&mut set, "srv", "u-srv", key), Ok("false".to_string()), "{key}");
+    }
+}
