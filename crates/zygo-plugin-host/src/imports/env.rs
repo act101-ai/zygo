@@ -13,8 +13,7 @@ use zygo_redact::DeadlinePolicy;
 
 use crate::manifest::{FsRoot, Manifest};
 
-/// The builder of a git command in a folder. The caller passes the hardened builder of the plugin store
-/// (`zygo_plugins::sync::git_command`, PS-C1), so this crate does not depend on `zygo-plugins` (PH-C8).
+/// The builder of a git command in a folder. The caller passes [`crate::hardened_git`] (PS-C1); a test passes its own.
 pub type GitBuilder = Arc<dyn Fn(&Path) -> Command + Send + Sync>;
 
 /// The wall clock of the `clock` import (D49): `SystemTime::now` in production, a fixed time in tests.

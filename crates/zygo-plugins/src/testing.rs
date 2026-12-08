@@ -327,5 +327,5 @@ pub fn default_set_session(session_dir: Option<&SessionDir>, toggles: &[&str]) -
         }
     };
     default_set_active(&t.paths, toggles)?.save(&dir)?;
-    Ok(Session::open(&dir, &t.paths, std::sync::Arc::new(|d: &Path| sync::git_command(d))))
+    Ok(Session::open(&dir, &t.paths, zygo_plugin_host::hardened_git()))
 }

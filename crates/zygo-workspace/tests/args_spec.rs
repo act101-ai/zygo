@@ -31,7 +31,9 @@ fn oc2_cli_session_args_at_follows_run_and_mini() {
 
 #[test]
 fn subcommand_reads_the_descriptor() {
-    assert_eq!(subcommand(agent("opencode"), &s(&["-m", "x", "run", "hi"])), Some((2, "run")));
+    assert_eq!(subcommand(agent("opencode"), &s(&["--log-level", "debug", "run", "hi"])), Some((2, "run")));
+    // `-m` is no root flag: `x` is the directory (oc-parse P8, `--model X pair`)
+    assert_eq!(subcommand(agent("opencode"), &s(&["-m", "x", "run", "hi"])), None);
     assert_eq!(subcommand(agent("opencode"), &s(&["--print-logs", "true"])), None);
     assert_eq!(subcommand(agent("claude-code"), &s(&["mcp", "list"])), None);
 }

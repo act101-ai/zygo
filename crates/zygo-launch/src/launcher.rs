@@ -851,8 +851,7 @@ impl Session<'_> {
             None => {
                 if let Some(a) = &self.plugins {
                     let stages = (!plugin_set.plugins.is_empty()).then(|| {
-                        let git: zygo_plugin_host::GitBuilder = Arc::new(|d: &Path| zygo_plugins::sync::git_command(d));
-                        SessionStages::local(zygo_plugin_host::session::Session::open(sd, paths, git), sd.clone())
+                        SessionStages::local(zygo_plugin_host::session::Session::open(sd, paths, zygo_plugin_host::hardened_git()), sd.clone())
                     });
                     a.attach(&self.grant.session, &plugin_set.set_id, stages);
                 }

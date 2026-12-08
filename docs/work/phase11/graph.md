@@ -30,17 +30,17 @@
 | ST-1 | A running session keeps loading its launch plugins after a sync restages them, and a store writer cannot change what it loads · 5 🥟 | — | DONE | implementation | 5a4bda0f; acceptance pass |
 | TR-1 | Only the build's own pin pre-approves plugin code, the built-in `zygo` source cannot be replaced, and the 0.6.6 rewrite keeps navigation · 5 🥟 | — | DONE | implementation | db7f3c0b; acceptance pass |
 | CI-1 | CI builds the release binary without test features on Linux, macOS and Windows, and a crate change outside zygo-workspace's closure no longer runs the zygo-workspace tests · 3 🥟 | — | DONE | implementation | 4ee5e203; acceptance pass |
-| OP-1 | The OpenCode command-path parser agrees with the recorded OpenCode 2.4.3 readings, and the readings are recorded · 3 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/phase11/OP-1; attempts=0 |
+| OP-1 | The OpenCode command-path parser agrees with the recorded OpenCode 2.4.3 readings, and the readings are recorded · 3 🥟 | — | DONE | implementation | 3006e98c; acceptance pass |
 | ML-1 | The mail plugin refuses a bad workspace record and tells a new workspace from a forgotten one · 5 🥟 | — | DONE | implementation | 36cbe697; acceptance pass |
 | ML-2 | The workspace hook gives its reply within its limit and reports each refused input · 3 🥟 | — | DONE | implementation | fd766337; acceptance pass |
 | ML-3 | `zygo up` reads cgroups through the host and tells a tmux error from a server outside its slice · 2 🥟 | — | DONE | implementation | 724b74cc; acceptance pass |
 | MP-3 | A release pin with no act-lite block builds, and the pin tool writes a pin for a tree that has no act-lite folder · 1 🥟 | — | DONE | mechanical | 1a193feb; acceptance pass |
 | PX-1 | The launch mode and the status line choose the route that stage 5 serves under `require_zdr`, and a missing key gives `zygo_provider_key_missing` · 3 🥟 | — | DONE | implementation | 57eb9c71; acceptance pass |
-| HH-1 | Every plugin session runs git through the one hardened builder, and `git-ext` set-env passes no variable that makes git run or load other code · 3 🥟 | ST-1 | IN-PROGRESS | implementation | wt .worktrees/phase11/HH-1; attempts=0 |
-| HH-2 | A plugin call waits no longer than its time left, makes the tmux socket folder only at an absolute path, and never changes zygo's process umask · 3 🥟 | HH-1 | TODO | implementation | — |
+| HH-1 | Every plugin session runs git through the one hardened builder, and `git-ext` set-env passes no variable that makes git run or load other code · 3 🥟 | ST-1 | DONE | implementation | 9e9bfaca; acceptance pass |
+| HH-2 | A plugin call waits no longer than its time left, makes the tmux socket folder only at an absolute path, and never changes zygo's process umask · 3 🥟 | HH-1 | IN-PROGRESS | implementation | wt .worktrees/phase11/HH-2; attempts=0 |
 | US-1 | The usage store reports with bad or missing rows, prunes the plugin tables and counts plugin faults with no usage.db · 5 🥟 | HH-2 | TODO | implementation | — |
 | LM-1 | A zygo session's `/model` leaves the operator's default model as it was, the PA5 run cleans up, and the `behavesAs` result is a premise record · 5 🥟 | HH-1 | TODO | judgment | — |
-| OP-2 | An OpenCode launch never reaches the shared service, never doubles `--auto`, sends a pinned pick to the proxy, and runs `acp` · 5 🥟 | OP-1 | TODO | implementation | — |
+| OP-2 | An OpenCode launch never reaches the shared service, never doubles `--auto`, sends a pinned pick to the proxy, and runs `acp` · 5 🥟 | OP-1 | IN-PROGRESS | implementation | wt .worktrees/phase11/OP-2; attempts=0 |
 | BG-1 | Every shell group that a subagent's Bash call leaves running blocks the first stop and dies at the stop that passes, on Linux and macOS · 5 🥟 | OP-2 | TODO | judgment | — |
 | BG-2 | A Claude Code session allows the bg-mark line, so a rewritten Bash call keeps the permission decision of its original · 2 🥟 | BG-1, LM-1, TR-1 | TODO | implementation | — |
 | ML-4 | `zygo workspace` shows each member's name, and the live check LC_EN measures it · 2 🥟 | LM-1 | TODO | implementation | — |

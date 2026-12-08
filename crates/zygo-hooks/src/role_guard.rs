@@ -46,8 +46,7 @@ pub fn guard_roots(input: &HookInput, dir: Option<&SessionDir>, deadline: Instan
     let own: Vec<PathBuf> = own.iter().cloned().chain(std::iter::once(dir.root.clone())).collect();
     let left = deadline.saturating_duration_since(Instant::now()).as_millis().min(u128::from(u64::MAX)) as u64;
     let facts = json!({"main_role": main_role, "limit": limit, "own": own, "deadline_ms": left});
-    // The hook's git runs through `git-ext` with the core's repository-query builder; `git.run` is not used.
-    let git: GitBuilder = crate::no_git();
+    let git: GitBuilder = zygo_plugin_host::hardened_git();
     let opts = SessionOpts { work_facts: Some(facts.to_string()), ..Default::default() };
     let mut session = Session::open_with(dir, &Paths::from_env(), git, opts);
     let (hooks, dropped) = session.first_party_hooks("zygo-work", "role-guard");

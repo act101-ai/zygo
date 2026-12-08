@@ -329,13 +329,15 @@ fn agent_session_args_go_before_the_users_args_and_after_opencode_run() {
     for (args, want) in [
         // OC-7 (V§6.1.2, D55 (e)): `--standalone` right after `run`, and first for a TUI launch
         (s(&["run", "hello"]), s(&["run", "--standalone", "--session=ses_1", "hello"])),
-        (s(&["--model", "zygo/lead", "run", "hi"]), s(&["--model", "zygo/lead", "run", "--standalone", "--session=ses_1", "hi"])),
+        // a root value flag takes its word, so `run` is the subcommand (oc-parse P8)
+        (s(&["--log-level", "debug", "run", "hi"]), s(&["--log-level", "debug", "run", "--standalone", "--session=ses_1", "hi"])),
         // OC-8 (V§6.3.2): the TUI pick goes into the inline config, not the arguments
         (s(&["--model", "zygo/lead"]), s(&["--standalone", "--session=ses_1"])),
         (s(&["--", "run"]), s(&["--standalone", "--session=ses_1", "--", "run"])),
         // FIX-24 diff review round 3, finding 5: the walk of `subcommand` (the 1.19.6 rule gives an unlisted flag the
         // next token). OC-12: `run` after an unknown flag is the subcommand (oc-parse P7)
-        (s(&["--zzunknown", "X", "run", "msg"]), s(&["--zzunknown", "X", "run", "--standalone", "--session=ses_1", "msg"])),
+        // OP-1 (oc-parse P8): an unknown flag takes no word, so `X` is the directory of a TUI launch and `run` is not the subcommand
+        (s(&["--zzunknown", "X", "run", "msg"]), s(&["--standalone", "--session=ses_1", "--zzunknown", "X", "run", "msg"])),
         (s(&["--zzunknown", "run", "msg"]), s(&["--zzunknown", "run", "--standalone", "--session=ses_1", "msg"])),
         (s(&[]), s(&["--standalone", "--session=ses_1"])),
     ] {
