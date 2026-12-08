@@ -8,7 +8,7 @@ use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_plugin_host::session::{Session, SessionOpts};
-use zygo_plugin_host::{Call, GitBuilder, Outcome, Point, Reply};
+use zygo_plugin_host::{Call, GitBuilder, Outcome, Reply};
 
 /// The core's seam of the hook `role-guard` (§8.3, lead quick-edit design L§6.1, L§6.4, L§6.12; PH-24). The hook
 /// itself is the hook `role-guard` of the plugin `zygo-work`: the run record of an `execute-work` call, the lead edit
@@ -50,7 +50,10 @@ pub fn guard_roots(input: &HookInput, dir: Option<&SessionDir>, deadline: Instan
     let git: GitBuilder = crate::no_git();
     let opts = SessionOpts { work_facts: Some(facts.to_string()), ..Default::default() };
     let mut session = Session::open_with(dir, &Paths::from_env(), git, opts);
-    let hooks: Vec<_> = session.contributions(Point::Hook, &|_| true).into_iter().filter(|c| c.name == "role-guard").collect();
+    let (hooks, dropped) = session.first_party_hooks("zygo-work", "role-guard");
+    for line in &dropped {
+        zygo_core::hook::error_line(line);
+    }
     let event = input.event.clone().unwrap_or_default();
     let mut out = HookOutput::None;
     for c in &hooks {

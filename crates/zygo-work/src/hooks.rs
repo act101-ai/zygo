@@ -23,7 +23,7 @@ use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_plugin_host::session::{Session, SessionOpts};
-use zygo_plugin_host::{Call, Outcome, Point, Reply};
+use zygo_plugin_host::{Call, Outcome, Reply};
 
 use crate::current::{self, WorkItem};
 use crate::guards;
@@ -210,6 +210,13 @@ pub fn post_tool_with(input: &HookInput, ctx: &HookCtx) -> anyhow::Result<HookOu
     run_with(input, ctx)
 }
 
+/// Each `warn` line of the plugin reply goes to `warn` as one line: the text can hold payload data, so it passes the scrub of module text (PH§6.16).
+pub fn relay_warns(reply: &Value, warn: &dyn Fn(&str)) {
+    for w in reply["warn"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        warn(&zygo_core::esc(w));
+    }
+}
+
 /// [`run_with`] with the user paths `paths` of the plugin host. A session with no plugin hook `work` gives no output.
 /// The plugin's reply is `{"reply": <hook reply or null>, "warn": [<line>, ..]}`; a reply that starts with a line
 /// feed is the error of the call (its one `zygo hook: ` stderr line, C6).
@@ -221,7 +228,10 @@ pub fn run_in(input: &HookInput, ctx: &HookCtx, paths: &Paths) -> anyhow::Result
     let opts = SessionOpts { work_facts: Some(facts.to_string()), ..Default::default() };
     let mut session = Session::open_with(ctx.session_dir, paths, guards::git_builder(), opts);
     // The toggle rule is `units_on` in `facts` (the lead-only events come before it), so no key is off here.
-    let hooks: Vec<_> = session.contributions(Point::Hook, &|_| true).into_iter().filter(|c| c.name == "work").collect();
+    let (hooks, dropped) = session.first_party_hooks("zygo-work", "work");
+    for line in &dropped {
+        (ctx.warn)(line);
+    }
     let event = input.event.clone().or_else(|| input.cli_event.clone()).unwrap_or_default();
     let mut out = HookOutput::None;
     for c in &hooks {
@@ -233,9 +243,7 @@ pub fn run_in(input: &HookInput, ctx: &HookCtx, paths: &Paths) -> anyhow::Result
             anyhow::bail!("{e}");
         }
         let v: Value = serde_json::from_str(&text).map_err(|e| anyhow!("plugin hook work: the reply is not JSON: {e}"))?;
-        for w in v["warn"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-            (ctx.warn)(w);
-        }
+        relay_warns(&v, ctx.warn);
         if let Some(m) = zygo_plugin_host::hook_reply::object(v["reply"].clone()) {
             out = HookOutput::Json(Value::Object(m));
         }

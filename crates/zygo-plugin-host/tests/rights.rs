@@ -192,6 +192,57 @@ const DRIVER: &str = r#"
 )
 "#;
 
+/// A plugin that reads the core config: the tool `u` calls `core-config.user-sets` with its input as the key and gives
+/// `true` or `false`; the tool `s` calls `core-config.section` for the session scope with its input as the name and
+/// gives the text, or `none`. An error of the import is a tool error.
+const CORE_CONFIG_READER: &str = r#"
+(module
+  (import "zygo:host/core-config@1.1.0" "user-sets" (func $user-sets (param i32 i32 i32)))
+  (import "zygo:host/core-config@1.1.0" "section" (func $section (param i32 i32 i32 i32)))
+  (memory (export "memory") 1)
+  (global $heap (mut i32) (i32.const 16384))
+  (data (i32.const 2048) "none")
+  (data (i32.const 2056) "true")
+  (data (i32.const 2064) "false")
+
+  (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+    (local $p i32)
+    (local.set $p
+      (i32.and
+        (i32.sub (i32.add (global.get $heap) (local.get 2)) (i32.const 1))
+        (i32.sub (i32.const 0) (local.get 2))))
+    (global.set $heap (i32.add (local.get $p) (local.get 3)))
+    (local.get $p))
+
+  (func $reply (param $ptr i32) (param $len i32) (param $error i32) (result i32)
+    (i32.store (i32.const 1100) (local.get $ptr))
+    (i32.store (i32.const 1104) (local.get $len))
+    (i32.store8 (i32.const 1108) (local.get $error))
+    (i32.const 1100))
+
+  (func (export "zygo:host/tool@1.0.0#list") (result i32)
+    (i32.const 1300))
+
+  (func (export "zygo:host/tool@1.0.0#call") (param $np i32) (param $nl i32) (param $ap i32) (param $al i32) (result i32)
+    (if (i32.eq (i32.load8_u (local.get $np)) (i32.const 117))
+      (then
+        ;; result<bool, string> at 1024
+        (call $user-sets (local.get $ap) (local.get $al) (i32.const 1024))
+        (if (i32.load8_u (i32.const 1024))
+          (then (return (call $reply (i32.load (i32.const 1028)) (i32.load (i32.const 1032)) (i32.const 1)))))
+        (if (i32.load8_u (i32.const 1028))
+          (then (return (call $reply (i32.const 2056) (i32.const 4) (i32.const 0)))))
+        (return (call $reply (i32.const 2064) (i32.const 5) (i32.const 0)))))
+    ;; result<option<string>, string> at 1024
+    (call $section (local.get $ap) (local.get $al) (i32.const 1) (i32.const 1024))
+    (if (i32.load8_u (i32.const 1024))
+      (then (return (call $reply (i32.load (i32.const 1028)) (i32.load (i32.const 1032)) (i32.const 1)))))
+    (if (i32.load8_u (i32.const 1028))
+      (then (return (call $reply (i32.load (i32.const 1032)) (i32.load (i32.const 1036)) (i32.const 0)))))
+    (call $reply (i32.const 2048) (i32.const 4) (i32.const 0)))
+)
+"#;
+
 /// A plugin that exports the hook point and imports nothing.
 const HOOK_ONLY: &str = r#"
 (module
@@ -994,4 +1045,105 @@ fn credential_server_section_loses_its_token() {
     let same = "token = \"kept\"\n";
     assert_eq!(without_token("mail", same), Ok(same.to_string()));
     assert!(without_token("server", "not toml [").is_err(), "a section that does not parse is refused");
+}
+
+/// A plugin that reads the core config through the production loaders of `paths`.
+fn config_reader(name: &str, rights: &str) -> PluginSource {
+    let (u, s) = (format!("u-{name}"), format!("s-{name}"));
+    let mut src = plugin(name, rights, &[&u, &s]);
+    src.wasm = component(CORE_CONFIG_READER);
+    src
+}
+
+fn config_paths(root: &Path) -> zygo_core::paths::Paths {
+    zygo_core::paths::Paths {
+        config_file: root.join("config.toml"),
+        cache_dir: root.join("cache"),
+        data_dir: root.join("data"),
+        sessions_dir: root.join("cache/sessions"),
+        marketplaces_dir: root.join("cache/marketplaces"),
+        plugin_store: root.join("data/plugins"),
+        approvals_file: root.join("data/approvals.toml"),
+        usage_db: root.join("data/usage.db"),
+    }
+}
+
+const PROVIDER_CONFIG: &str = "main_role = \"lead\"\n[role.lead]\nmodel = \"m\"\n\
+    [provider.p]\nkind = \"codex\"\naccount = \"acct-secret\"\nkey = \"env:KEY_SECRET\"\nbase_url = \"https://p.example.invalid\"\n\
+    [[model]]\nid = \"m\"\n[[model.route]]\nprovider = \"p\"\nupstream_model = \"u\"\n";
+
+/// Review L5, D5: a plugin that declares `catalog` or `model` reads no provider `key` and no `account` of a route's
+/// provider entry. A regression test: `catalog` names no section and `model` is an array, which `section` refuses.
+#[test]
+fn credential_catalog_and_model_give_no_provider_key_or_account() {
+    let fx = Fixture::new();
+    let paths = config_paths(&fx.root);
+    std::fs::write(&paths.config_file, PROVIDER_CONFIG).expect("config");
+    let mut env = fx.env();
+    env.core_config = Some(zygo_plugin_host::session::config_loader(&paths, None));
+    let mut set = load(env, vec![config_reader("cat", "config = [\"catalog\"]"), config_reader("mod", "config = [\"model\"]")]);
+    for (plugin, name) in [("cat", "catalog"), ("mod", "model")] {
+        let got = tool(&mut set, plugin, &format!("s-{plugin}"), name);
+        let text = match &got {
+            Ok(t) | Err(t) => t,
+        };
+        assert!(
+            !text.contains("acct-secret") && !text.contains("KEY_SECRET") && !text.contains("key") && !text.contains("account"),
+            "{name}: {got:?}"
+        );
+    }
+    assert_eq!(
+        tool(&mut set, "cat", "s-cat", "model"),
+        Err("config section model is not declared: the manifest needs config = [\"model\"]".to_string())
+    );
+}
+
+/// D3, D5: `user_sets("server.token")` gives "not set" when the user config sets the token; another `server` key still
+/// answers from the user layer.
+#[test]
+fn credential_user_sets_hides_the_server_token() {
+    let fx = Fixture::new();
+    let paths = config_paths(&fx.root);
+    std::fs::write(&paths.config_file, "[server]\nurl = \"https://x.example.invalid\"\ntoken = \"env:SERVER_TOKEN\"\n").expect("config");
+    let mut env = fx.env();
+    env.user_sets = Some(zygo_plugin_host::session::user_sets_loader(&paths));
+    let mut set = load(env, vec![config_reader("srv", "config = [\"server\"]")]);
+    assert_eq!(tool(&mut set, "srv", "u-srv", "server.url"), Ok("true".to_string()));
+    assert_eq!(tool(&mut set, "srv", "u-srv", "server.token"), Ok("false".to_string()));
+}
+
+/// D3, D5: `user_sets` gives "not set" for a key under each name of `CREDENTIAL_SECTIONS`, though the user config
+/// sets it. No manifest declares such a section (`refusals`), so the read needs no declaration to be refused.
+#[test]
+fn credential_user_sets_hides_each_credential_section() {
+    let fx = Fixture::new();
+    let paths = config_paths(&fx.root);
+    std::fs::write(
+        &paths.config_file,
+        "[provider.p]\nbase_url = \"https://p.example.invalid\"\ndialects = [\"anthropic\"]\n[[serve.tokens]]\nlabel = \"l\"\nsha256 = \"00\"\n",
+    )
+    .expect("config");
+    let mut env = fx.env();
+    env.user_sets = Some(zygo_plugin_host::session::user_sets_loader(&paths));
+    let mut set = load(env, vec![config_reader("any", "config = [\"server\"]")]);
+    for section in CREDENTIAL_SECTIONS {
+        let key = if *section == "serve" { "serve.tokens".to_string() } else { format!("{section}.p.base_url") };
+        assert_eq!(tool(&mut set, "any", "u-any", &key), Ok("false".to_string()), "{key}");
+    }
+}
+
+/// D3, D5: the guard decides on the parsed key, as the reader does. A quoted token, a key below the token and a
+/// quoted credential section name give "not set", though the reader would answer true for each.
+#[test]
+fn credential_user_sets_decides_on_the_parsed_key() {
+    let fx = Fixture::new();
+    let paths = config_paths(&fx.root);
+    std::fs::write(&paths.config_file, "[server]\ntoken = \"env:ZYGO_TEST_TOKEN\"\n[provider.p]\nbase_url = \"https://p.example.invalid\"\n")
+        .expect("config");
+    let mut env = fx.env();
+    env.user_sets = Some(zygo_plugin_host::session::user_sets_loader(&paths));
+    let mut set = load(env, vec![config_reader("srv", "config = [\"server\"]")]);
+    for key in ["server.\"token\"", "server.token.x", "\"server\".token", "\"provider\".p.base_url", "server.\"tok\\en\""] {
+        assert_eq!(tool(&mut set, "srv", "u-srv", key), Ok("false".to_string()), "{key}");
+    }
 }

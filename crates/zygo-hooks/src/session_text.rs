@@ -177,7 +177,7 @@ fn lead_edit(v: &SessionView) -> Option<String> {
     }
     Some(if v.lead_quick_edit() {
         format!(
-            "Your file edits: zygo limits them only during an execute run, from the start of the execute-work skill until /clear. During an execute run, in a git repository, zygo permits an edit while the change that is not committed there stays inside the lead edit limit (changed lines {}, files {}) and refuses it above the limit; outside a git repository, zygo permits each edit, so write your own notes, plans and scratch files there. Outside an execute run, zygo permits each edit. {REFUSED_FILE} {RUN_PLAN}",
+            "Your file edits: zygo limits them only during an execute run, from the start of the execute-work skill until /clear. During an execute run, in a git repository, zygo permits an edit while the change that is not committed there stays inside the lead edit limit (changed lines {}, files {}) and refuses it above the limit; outside a git repository, zygo permits each edit, so write your own notes, plans and scratch files there. Outside an execute run, zygo permits each edit. During an execute run, zygo permits an edit of a file under `docs/work/` or `docs/specs/` and does not count it. {REFUSED_FILE} {RUN_PLAN}",
             v.lead_edit_limit()[0],
             v.lead_edit_limit()[1]
         )

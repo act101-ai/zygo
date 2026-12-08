@@ -386,6 +386,31 @@ fn ignored(place: &Place, deadline: Instant) -> Result<bool, String> {
     }
 }
 
+/// L§5: the planning folders. A lead edit below one is permitted and is not counted (operator, 2026-12-08).
+const PLANNING: [&str; 2] = ["docs/work", "docs/specs"];
+
+/// True when `rel` (a path below the checkout top, `/` between components) is below one of [`PLANNING`], compared by
+/// component: `docs/workshop/x.md` is not.
+fn planning(rel: &[u8]) -> bool {
+    let parts: Vec<&[u8]> = rel.split(|b| *b == b'/').collect();
+    parts.len() > 2 && PLANNING.iter().any(|dir| dir.split('/').zip(&parts).all(|(a, b)| a.as_bytes() == *b))
+}
+
+/// False for an existing file that has more than one hard link: `docs/work/x.md` can be `src/lib.rs`. A target that is
+/// not there yet is true. Where the system has no link count (not unix), the path alone decides.
+fn sole_link(target: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(target).map_or(true, |m| m.nlink() == 1)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = target;
+        true
+    }
+}
+
 /// The state of a checkout against its `HEAD`: each tracked file that differs with its changed lines (G3), and each
 /// file that is not tracked and not ignored (G4). Paths are git's bytes, relative to the top directory.
 struct Tree {
@@ -434,6 +459,9 @@ fn tree(top: &Path, deadline: Instant) -> Result<Tree, String> {
         // `<added>\t<removed>\t<path>`; a binary file has `-` for each number.
         let mut cells = row.splitn(3, |b| *b == b'\t');
         let (Some(added), Some(removed), Some(path)) = (cells.next(), cells.next(), cells.next()) else { return Err(failed("diff")) };
+        if planning(path) {
+            continue;
+        }
         if added == b"-" && removed == b"-" {
             // git gives no numbers (a binary file by git's test, or the attribute `-diff` or `binary`).
             if Instant::now() >= deadline {
@@ -452,7 +480,7 @@ fn tree(top: &Path, deadline: Instant) -> Result<Tree, String> {
         return Err(failed("ls-files"));
     }
     // An entry that ends in `/` is a nested repository: not counted.
-    let new = others.out.split(|b| *b == 0).filter(|e| !e.is_empty() && !e.ends_with(b"/")).map(<[u8]>::to_vec).collect();
+    let new = others.out.split(|b| *b == 0).filter(|e| !e.is_empty() && !e.ends_with(b"/") && !planning(e)).map(<[u8]>::to_vec).collect();
     Ok(Tree { tracked, new })
 }
 
@@ -830,6 +858,11 @@ fn decide_in(
     // Step 9.
     if ignored(&place, deadline)? {
         return Err(IGNORED.into());
+    }
+    // Step 9a: a planning file is permitted. `place.rel` is below the canonical top, as the count sees it.
+    // A target that is a regular file with more than one link is also another path (L§6.4): it is counted.
+    if planning(place.rel.as_bytes()) && sole_link(&place.top.join(&place.rel)) {
+        return Ok(Decision::Permit);
     }
     // Step 10.
     let tree = tree(&place.top, deadline)?;

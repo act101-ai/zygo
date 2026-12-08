@@ -168,7 +168,7 @@ pub(crate) fn join<S: AsRef<str>>(segs: &[S]) -> String {
 }
 
 /// Inverse of `join`.
-fn split_key(key: &str) -> Vec<String> {
+pub fn split_key(key: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut chars = key.chars();

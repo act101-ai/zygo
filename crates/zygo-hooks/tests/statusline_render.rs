@@ -52,7 +52,7 @@ fn op13_compact() -> String {
 /// H§6.4 example 1: compact, threshold 600k, main worktree.
 fn example_1() -> String {
     format!(
-        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m  \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m \x1b[32m▰▰\x1b[2m▱▱▱\x1b[0m \x1b[2m⇣600k  ↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m"
+        "{STRIPE}\x1b[1;97m{LOGO}\x1b[0m \x1b[1;34m{BRANCH} main\x1b[0m  \x1b[35m{CPU} opus-4.7\x1b[0m \x1b[36m{PROFILE} fast\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m \x1b[32m▰▰\x1b[2m▱▱▱\x1b[0m \x1b[2m600k  ↑1.2m ↓48k\x1b[0m  \x1b[32m$3.41\x1b[0m  \x1b[2m{DB} 92%  ✂ 23k\x1b[0m"
     )
 }
 
@@ -458,16 +458,16 @@ fn h14_04_emission_examples_1_and_3_are_golden() {
 fn h14_08_ctx_numbers_bar_and_threshold_mark() {
     // Model window 1,000,000, used 196,000, no threshold.
     let none = compact_text(&op13());
-    assert!(none.contains(&format!("{CTX} 196k/1m ▰▱▱▱▱")) && !none.contains('⇣'), "{none}");
+    assert!(none.contains(&format!("{CTX} 196k/1m ▰▱▱▱▱")) && !none.contains("600k"), "{none}");
     // A threshold below the window.
     let set = with(|s| (s.threshold, s.effective_window) = (Some(600_000), Some(600_000)));
-    assert!(compact_text(&set).contains(&format!("{CTX} 196k/1m ▰▰▱▱▱ ⇣600k  ")), "{}", compact_text(&set));
+    assert!(compact_text(&set).contains(&format!("{CTX} 196k/1m ▰▰▱▱▱ 600k  ")), "{}", compact_text(&set));
     // Override `off`.
     let off = with(|s| s.compact = Some(WindowArg::Off));
-    assert!(compact_text(&off).contains(&format!("{CTX} 196k/1m ▰▱▱▱▱ ⇣off  ")), "{}", compact_text(&off));
+    assert!(compact_text(&off).contains(&format!("{CTX} 196k/1m ▰▱▱▱▱ off  ")), "{}", compact_text(&off));
     // A threshold that is not below the window.
     let at = with(|s| (s.threshold, s.effective_window) = (Some(1_000_000), Some(1_000_000)));
-    assert!(!compact_text(&at).contains('⇣') && compact_text(&at).contains(&format!("{CTX} 196k/1m ▰▱▱▱▱")));
+    assert!(!compact_text(&at).contains("600k") && compact_text(&at).contains(&format!("{CTX} 196k/1m ▰▱▱▱▱")));
     // H§6.6, FIX-15: ctx numbers in the `b` range.
     let big = with(|s| {
         (s.context_window, s.effective_window, s.threshold, s.used_context) = (Some(2_000_000_000), Some(2_000_000_000), None, Some(1_250_000_000));
@@ -479,16 +479,16 @@ fn h14_08_ctx_numbers_bar_and_threshold_mark() {
         (s.context_window, s.effective_window, s.threshold, s.used_context) = (Some(200_000), Some(180_000), None, Some(90_000));
     });
     assert!(compact_text(&safety).contains(&format!("{CTX} 90k/200k ▰▰▰▱▱")), "{}", compact_text(&safety));
-    assert!(!compact_text(&safety).contains('⇣'));
+    assert!(!compact_text(&safety).contains("600k"));
 
     // Model window unknown: `󰍛 196k/-`, no bar, no percent, no numeric mark.
     let unknown = with(|s| (s.context_window, s.effective_window, s.threshold) = (None, None, Some(600_000)));
     assert!(compact_text(&unknown).contains(&format!("{CTX} 196k/-  ↑1.2m")), "{}", compact_text(&unknown));
     let out = compact_text(&unknown);
-    assert!(!out.contains('▰') && !out.contains('▱') && !out.contains('⇣') && !out.contains("20%"), "{out}");
+    assert!(!out.contains('▰') && !out.contains('▱') && !out.contains("20%"), "{out}");
     // Window unknown with `compact = off`.
     let unknown_off = with(|s| (s.context_window, s.effective_window, s.compact) = (None, None, Some(WindowArg::Off)));
-    assert!(compact_text(&unknown_off).contains(&format!("{CTX} 196k/- ⇣off  ")), "{}", compact_text(&unknown_off));
+    assert!(compact_text(&unknown_off).contains(&format!("{CTX} 196k/- off  ")), "{}", compact_text(&unknown_off));
 
     // `used_context` unknown: `󰍛 -/1m`, no bar, no percent.
     let unused = with(|s| s.used_context = None);
@@ -502,7 +502,7 @@ fn h14_08_ctx_numbers_bar_and_threshold_mark() {
 
     // Soft 190,000 with safety 180,000 on a 200,000 window: the status has `threshold` 180,000.
     let clamped = with(|s| (s.context_window, s.effective_window, s.threshold) = (Some(200_000), Some(180_000), Some(180_000)));
-    assert!(compact_text(&clamped).contains(&format!("{CTX} 196k/200k ▰▰▰▰▰ ⇣180k  ")), "{}", compact_text(&clamped));
+    assert!(compact_text(&clamped).contains(&format!("{CTX} 196k/200k ▰▰▰▰▰ 180k  ")), "{}", compact_text(&clamped));
 
     // `[1m]` on a 200k model: `context_window` 200,000, `effective_window` 180,000, used 150,000 → 150/180.
     let one_m = with(|s| {
@@ -515,7 +515,7 @@ fn h14_08_ctx_numbers_bar_and_threshold_mark() {
     assert!(render(&op13(), &nerd()).contains(&format!("\x1b[0m  {CTX} 196k/\x1b[2m1m\x1b[0m ")));
     // The plain set marks the threshold with U+25BC.
     let plain = render(&threshold_case(), &renv(IconSet::Plain, ColorMode::Off, 200));
-    assert!(plain.contains("◔ 196k/1m ■■□□□ ▼600k  "), "{plain}");
+    assert!(plain.contains("◔ 196k/1m ■■□□□ 600k  "), "{plain}");
 }
 
 // ---- H§14 #9: bar ----
@@ -539,11 +539,11 @@ fn h14_09_bar_colors_and_fill() {
     assert!(render(&used(0), &nerd()).contains(&format!("{CTX} 0/\x1b[2m1m ▱▱▱▱▱  ↑1.2m ↓48k\x1b[0m  ")), "{:?}", render(&used(0), &nerd()));
     // Used above the threshold: every cell, red.
     let over = with(|s| (s.threshold, s.effective_window, s.used_context) = (Some(600_000), Some(600_000), Some(700_000)));
-    assert!(compact_text(&over).contains(" ▰▰▰▰▰ ⇣600k"), "{}", compact_text(&over));
-    assert!(render(&over, &nerd()).contains("\x1b[31m▰▰▰▰▰\x1b[0m \x1b[2m⇣600k"), "{:?}", render(&over, &nerd()));
+    assert!(compact_text(&over).contains(" ▰▰▰▰▰ 600k"), "{}", compact_text(&over));
+    assert!(render(&over, &nerd()).contains("\x1b[31m▰▰▰▰▰\x1b[0m \x1b[2m600k"), "{:?}", render(&over, &nerd()));
     // AU17: threshold 600k and used 300k is a fraction of 0.5, not 0.3.
     let half = with(|s| (s.threshold, s.effective_window, s.used_context) = (Some(600_000), Some(600_000), Some(300_000)));
-    assert!(compact_text(&half).contains(&format!("{CTX} 300k/1m ▰▰▰▱▱ ⇣600k")), "{}", compact_text(&half));
+    assert!(compact_text(&half).contains(&format!("{CTX} 300k/1m ▰▰▰▱▱ 600k")), "{}", compact_text(&half));
     // The plain set draws the bar with U+25A0 and U+25A1.
     assert!(render(&op13(), &renv(IconSet::Plain, ColorMode::Off, 200)).contains(" ■□□□□  "));
 }
@@ -588,7 +588,7 @@ fn h14_20_compact_drops_segments_in_order_and_width_sources() {
     let head = format!("▌▌▌ {LOGO}");
     let (work, tree) = (format!(" {BRANCH} main"), format!(" {TREE} hud-work"));
     let (model, profile) = (format!("{CPU} opus-4.7"), format!("{PROFILE} fast"));
-    let (ctx, bar, mark, tokens, spend) = ("\u{f035b} 196k/1m", "▰▰▱▱▱", "⇣600k", "↑1.2m ↓48k", "$3.41");
+    let (ctx, bar, mark, tokens, spend) = ("\u{f035b} 196k/1m", "▰▰▱▱▱", "600k", "↑1.2m ↓48k", "$3.41");
     let (cache, trimmed) = (format!("{DB} 92%"), "✂ 23k");
     // One step per segment, in the H§6.7 order.
     let steps = [
@@ -613,11 +613,11 @@ fn h14_20_compact_drops_segments_in_order_and_width_sources() {
     };
     // The row for the fit width w.
     let at = |w: usize| cols(w + usize::from(STATUS_INDENT + STATUS_RIGHT_GAP));
-    assert_eq!(cells(&steps[0].1), 114);
+    assert_eq!(cells(&steps[0].1), 113);
     assert_eq!(cols(200), steps[0].1);
-    // PH4: the status area is 4 cells narrower than the terminal: the 114-cell row needs `COLUMNS` 118.
-    assert_eq!(cols(118), steps[0].1);
-    assert_eq!(cols(117), steps[1].1);
+    // PH4: the status area is 4 cells narrower than the terminal: the 113-cell row needs `COLUMNS` 117.
+    assert_eq!(cols(117), steps[0].1);
+    assert_eq!(cols(116), steps[1].1);
     for pair in steps.windows(2) {
         let (before, (name, after)) = (&pair[0].1, &pair[1]);
         // The row before this step still fits at its own width; one cell less drops exactly this segment.
@@ -798,7 +798,6 @@ fn the_glyph_table_names_each_icon_of_a_set() {
         ("ctx", CTX, "◔"),
         ("bar-filled", "▰", "■"),
         ("bar-empty", "▱", "□"),
-        ("threshold", "⇣", "▼"),
         ("notional", "≈", "≈"),
         ("cache", DB, "↺"),
         ("trimmed", "✂", "✂"),
@@ -807,7 +806,7 @@ fn the_glyph_table_names_each_icon_of_a_set() {
     ] {
         assert_eq!((n[name], p[name]), (nerd, plain), "{name}");
     }
-    assert_eq!(n.len(), 23);
+    assert_eq!(n.len(), 22);
 }
 
 // ---- segments ----
@@ -1070,11 +1069,11 @@ fn workspace_phase() {
     assert_eq!(
         compact_text(&d),
         format!(
-            "{LOGO} {TMUX} draining {BRANCH} main  {CPU} opus-4.7 {PROFILE} fast  {CTX} 512k/1m ▰▰▰▰▱ ⇣600k  ↑9.8m ↓210k  ≈$21.07  {DB} 88%  ✂ 1.1m"
+            "{LOGO} {TMUX} draining {BRANCH} main  {CPU} opus-4.7 {PROFILE} fast  {CTX} 512k/1m ▰▰▰▰▱ 600k  ↑9.8m ↓210k  ≈$21.07  {DB} 88%  ✂ 1.1m"
         )
     );
     assert!(
-        render(&d, &nerd()).contains("\x1b[31m▰▰▰▰\x1b[2m▱\x1b[0m \x1b[2m⇣600k  ↑9.8m ↓210k  ≈\x1b[0m\x1b[32m$21.07\x1b[0m"),
+        render(&d, &nerd()).contains("\x1b[31m▰▰▰▰\x1b[2m▱\x1b[0m \x1b[2m600k  ↑9.8m ↓210k  ≈\x1b[0m\x1b[32m$21.07\x1b[0m"),
         "{:?}",
         render(&d, &nerd())
     );
@@ -1290,7 +1289,7 @@ fn run_time_width_compact_goes_third_after_trimmed_and_cache() {
     let head = format!("▌▌▌ {LOGO}");
     let (work, tree) = (format!(" {BRANCH} main"), format!(" {TREE} hud-work"));
     let (model, profile) = (format!("{CPU} opus-4.7"), format!("{PROFILE} fast"));
-    let (ctx, bar, mark, tokens, spend) = ("\u{f035b} 196k/1m", "▰▰▱▱▱", "⇣600k", "↑1.2m ↓48k", "$3.41");
+    let (ctx, bar, mark, tokens, spend) = ("\u{f035b} 196k/1m", "▰▰▱▱▱", "600k", "↑1.2m ↓48k", "$3.41");
     let (cache, trimmed, rt) = (format!("{DB} 92%"), "✂ 23k", format!("{CLOCK} 5h12m"));
     // The Nerd clock counts 2 cells (H§6.7).
     assert_eq!(cells(&rt), 8);
@@ -1336,7 +1335,7 @@ fn update_segment_is_removed_first_for_width_compact() {
     let head = format!("▌▌▌ {LOGO}");
     let (work, tree) = (format!(" {BRANCH} main"), format!(" {TREE} hud-work"));
     let (model, profile) = (format!("{CPU} opus-4.7"), format!("{PROFILE} fast"));
-    let (ctx, bar, mark, tokens, spend) = ("\u{f035b} 196k/1m", "▰▰▱▱▱", "⇣600k", "↑1.2m ↓48k", "$3.41");
+    let (ctx, bar, mark, tokens, spend) = ("\u{f035b} 196k/1m", "▰▰▱▱▱", "600k", "↑1.2m ↓48k", "$3.41");
     let (cache, trimmed) = (format!("{DB} 92%"), "✂ 23k");
     let steps = [
         ("all", format!("{head}{work}{tree}  {model} {profile}  {ctx} {bar} {mark}  {tokens}  {spend}  {cache}  {trimmed}  stale  * update 0.5.0")),
@@ -1644,9 +1643,9 @@ fn layout_session_line1_that_adds_git_drops_git_at_its_rank() {
     let session = r#"{"statusline":{"line1":[["work","git"],["ctx","bar","threshold"],["tokens"]]}}"#;
     let s = hook_settings(Some(session), Some(user));
     assert_eq!(s.drop_order(), ["tokens", "git", "threshold", "bar", "ctx", "work"]);
-    let full = format!("{LOGO} {BRANCH} main ↑1  {CTX} 196k/1m ▰▰▱▱▱ ⇣600k  ↑1.2m ↓48k");
-    let no_tokens = format!("{LOGO} {BRANCH} main ↑1  {CTX} 196k/1m ▰▰▱▱▱ ⇣600k");
-    let no_git = format!("{LOGO} {BRANCH} main  {CTX} 196k/1m ▰▰▱▱▱ ⇣600k");
+    let full = format!("{LOGO} {BRANCH} main ↑1  {CTX} 196k/1m ▰▰▱▱▱ 600k  ↑1.2m ↓48k");
+    let no_tokens = format!("{LOGO} {BRANCH} main ↑1  {CTX} 196k/1m ▰▰▱▱▱ 600k");
+    let no_git = format!("{LOGO} {BRANCH} main  {CTX} 196k/1m ▰▰▱▱▱ 600k");
     let at = |w: usize| laid_text(&width_all(), &s, w as u16);
     assert_eq!(at(cells(&full)), full);
     assert_eq!(at(cells(&full) - 1), no_tokens);
@@ -2301,6 +2300,21 @@ fn line2_graph_name_starts_in_the_column_of_the_branch_name() {
     }
 }
 
+/// The operator (2026-12-08): "you just need to move the space". On an aligned line 2 the work-graph glyph stands one
+/// column left of the branch glyph of line 1 and two spaces separate it from the program, so the program stays in the
+/// column of the branch name.
+#[test]
+fn line2_graph_glyph_stands_left_of_the_branch_glyph_with_two_spaces_after_it() {
+    for (name, env) in four_cases() {
+        let (one, two) = two_rows(&full_with_lead(), &env, &Settings::default());
+        let (branch, program) = (column_of(&one, "main"), column_of(&two, "phase5"));
+        let glyph = if two.contains('◆') { "◆" } else { "♦" };
+        assert_eq!(column_of(&two, glyph) + 3, branch, "{name}: the glyph is one column left of the branch glyph\n{one}\n{two}");
+        assert!(two.contains(&format!("{glyph}  phase5")), "{name}: two spaces after the glyph\n{two}");
+        assert_eq!(program, branch, "{name}: the program stays in the column of the branch name");
+    }
+}
+
 /// With no branch on line 1 (another work source, no `work` in the layout, or `work` dropped for width), line 2
 /// keeps the layout before 2026-12-04.
 #[test]
@@ -2311,6 +2325,7 @@ fn line2_keeps_its_layout_without_the_branch_on_line_1() {
         for (case, d, s) in [("graph work", &graph, &Settings::default()), ("no work in layout", &full_with_lead(), &no_work)] {
             let (_, two) = two_rows(d, &env, s);
             assert_eq!(column_of(&two, "phase5"), natural_program_column(&env), "{name}, {case}: {two:?}");
+            assert!(two.contains("◆ phase5") || two.contains("♦ phase5"), "{name}, {case}: one space after the glyph: {two:?}");
         }
         // W = 8: line 1 drops `work` (the last drop), so no branch shows.
         let narrow = RenderEnv { width: 8, ..env };

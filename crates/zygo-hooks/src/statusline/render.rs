@@ -254,7 +254,6 @@ struct Glyphs {
     ctx: &'static str,
     filled: &'static str,
     empty: &'static str,
-    threshold: &'static str,
     cache: &'static str,
     trimmed: &'static str,
     mail: &'static str,
@@ -282,7 +281,6 @@ const NERD: Glyphs = Glyphs {
     ctx: "\u{f035b}",
     filled: "▰",
     empty: "▱",
-    threshold: "⇣",
     cache: "\u{f01bc}",
     trimmed: "✂",
     mail: "\u{2709}",
@@ -303,14 +301,13 @@ const PLAIN: Glyphs = Glyphs {
     ctx: "◔",
     filled: "■",
     empty: "□",
-    threshold: "▼",
     cache: "↺",
     trimmed: "✂",
     mail: "✉",
     clock: "◷",
 };
 
-const fn table(g: &Glyphs) -> [(&'static str, &'static str); 23] {
+const fn table(g: &Glyphs) -> [(&'static str, &'static str); 22] {
     [
         ("stripe", STRIPE),
         ("logo", g.logo),
@@ -329,7 +326,6 @@ const fn table(g: &Glyphs) -> [(&'static str, &'static str); 23] {
         ("ctx", g.ctx),
         ("bar-filled", g.filled),
         ("bar-empty", g.empty),
-        ("threshold", g.threshold),
         ("notional", NOTIONAL),
         ("cache", g.cache),
         ("trimmed", g.trimmed),
@@ -338,8 +334,8 @@ const fn table(g: &Glyphs) -> [(&'static str, &'static str); 23] {
     ]
 }
 
-static NERD_TABLE: [(&str, &str); 23] = table(&NERD);
-static PLAIN_TABLE: [(&str, &str); 23] = table(&PLAIN);
+static NERD_TABLE: [(&str, &str); 22] = table(&NERD);
+static PLAIN_TABLE: [(&str, &str); 22] = table(&PLAIN);
 
 /// The (name, glyph) table of a set, in the order of H§6.5, for the `zygo doctor` icon test line (AU2). A use that
 /// has no glyph in the plain set has an empty glyph there.
@@ -959,8 +955,9 @@ impl<'a> Hud<'a> {
     }
 
     /// The line 2 row `runs` with the graph name in the column `align`: the spaces between the head and the graph
-    /// glyph change. With the reflection one space stays; the four spaces of the plain head can go. No change with
-    /// no `align` or no `plan.program`.
+    /// glyph change. With the reflection one space stays; the four spaces of the plain head can go. The glyph stands
+    /// one column left of the program's column and two spaces follow it (change of 2026-12-08), except where the
+    /// plain head shrinks. No change with no `align` or no `plan.program`.
     fn aligned(&self, mut runs: Vec<Run>) -> Vec<Run> {
         let Some(target) = self.align.get() else { return runs };
         if self.d.plan.is_none() {
@@ -976,9 +973,12 @@ impl<'a> Hud<'a> {
         let before: usize = runs[..lead].iter().map(|r| screen_cells(&r.text)).sum();
         let program = before + 1 + screen_cells(self.g.graph) + 1;
         let shift = target as isize - program as isize;
-        if shift >= 0 {
-            runs[lead] = gap(1 + shift as usize);
-        } else if self.g.reflection.is_empty() {
+        if shift >= 1 || (shift == 0 && self.g.reflection.is_empty()) {
+            // One space moves from before the glyph to after it: the program stays in its column. With the reflection
+            // the gap before the glyph keeps its one space.
+            runs[lead] = gap(shift as usize);
+            runs[lead + 1].text = format!("{} {}", self.g.graph, &runs[lead + 1].text[self.g.graph.len()..]);
+        } else if shift < 0 && self.g.reflection.is_empty() {
             // The plain head ends in a gap of 4: the 5 spaces before the glyph can go down to none.
             let spaces = (4 + 1 + shift).max(0) as usize;
             runs[lead - 1] = gap(0);
@@ -1165,8 +1165,8 @@ mod tests {
         assert_eq!(emit(vec![gap(1), run(DIM, "a"), gap(1)], true), " \x1b[2ma\x1b[0m ");
         // Dim green and dim default are not one style (the bar, then the threshold).
         assert_eq!(
-            emit(vec![run(GREEN, "▰"), run(DIM_GREEN, "▱"), gap(1), run(DIM, "⇣1k"), gap(2), run(DIM, "↑1")], true),
-            "\x1b[32m▰\x1b[2m▱\x1b[0m \x1b[2m⇣1k  ↑1\x1b[0m"
+            emit(vec![run(GREEN, "▰"), run(DIM_GREEN, "▱"), gap(1), run(DIM, "1k"), gap(2), run(DIM, "↑1")], true),
+            "\x1b[32m▰\x1b[2m▱\x1b[0m \x1b[2m1k  ↑1\x1b[0m"
         );
         // Runs of the empty style, and a row that ends in it, need no escape.
         assert_eq!(emit(vec![run(EMPTY, "a"), gap(1), run(EMPTY, "b")], true), "a b");

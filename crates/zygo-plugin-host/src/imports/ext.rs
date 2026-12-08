@@ -14,6 +14,7 @@ use zygo_core::session_view::SessionView;
 
 use super::env::{ConfigScope, Grant};
 use super::roots::{self, Access};
+use crate::manifest::CREDENTIAL_SECTIONS;
 
 /// `member.facts`.
 #[derive(Debug, Clone, PartialEq, Eq, ComponentType, Lift, Lower)]
@@ -45,9 +46,16 @@ pub(crate) fn section(g: &Grant, name: &str, scope: ConfigScope) -> Result<Optio
 }
 
 /// `core-config.user-sets` (PH-23, R§10): whether the user config file sets the dotted key `key`, for a key whose
-/// first part is a section that the manifest lists (`config = [...]`).
+/// first part is a section that the manifest lists (`config = [...]`). A credential key is never set for a plugin (D3,
+/// D5): a key under [`CREDENTIAL_SECTIONS`] and `server.token` give `false`, whatever the user config holds.
 pub(crate) fn user_sets(g: &Grant, key: &str) -> Result<bool, String> {
-    let section = key.split('.').next().unwrap_or_default();
+    // The reader parses the key with `split_key` and answers for the longest recorded prefix: decide on the same
+    // parse, not on the raw text.
+    let segs = zygo_config::layers::split_key(key);
+    let section = segs.first().map(String::as_str).unwrap_or_default();
+    if CREDENTIAL_SECTIONS.contains(&section) || segs.starts_with(&["server".to_string(), "token".to_string()]) {
+        return Ok(false);
+    }
     if !g.config.iter().any(|c| c == section) {
         return Err(format!("config section {section} is not declared: the manifest needs config = [\"{section}\"]"));
     }
@@ -692,13 +700,21 @@ mod tests {
         assert!(at.elapsed() < Duration::from_secs(4), "{:?}", at.elapsed());
     }
 
-    /// An executable `/bin/sh` script `name` in `dir` with `body`.
+    /// An executable `/bin/sh` script `name` in `dir` with `body`. A child `sh` writes the file, so the test
+    /// process never holds a write descriptor of it: a fork of another test thread cannot copy one into a child
+    /// that then fails to execute the script with `ETXTBSY`.
     #[cfg(unix)]
     fn script(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
+        use std::io::Write;
         let p = dir.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&p)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(format!("#!/bin/sh\n{body}\n").as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
         p
     }
 

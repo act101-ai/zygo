@@ -147,6 +147,17 @@ impl Host {
         for (plugin, l) in loaded.iter().enumerate() {
             for point in Point::ALL {
                 for (index, name) in l.manifest.contributes.names(*point).iter().enumerate() {
+                    if *point == Point::Hook
+                        && !(l.first_party && l.manifest.name == crate::first_party::WORK_UNITS)
+                        && FIRST_PARTY_HOOKS.contains(&name.as_str())
+                    {
+                        lines.push(format!(
+                            "plugin {}: hook {name} is only for the first-party plugin {}; refused",
+                            l.label,
+                            crate::first_party::WORK_UNITS
+                        ));
+                        continue;
+                    }
                     if let Some(first) = given.get(&(*point, name.as_str())) {
                         lines.push(format!("plugin {}: {} {name} is already given by plugin {first}; refused", l.label, point.as_str()));
                         continue;
@@ -226,6 +237,10 @@ pub(crate) fn supported_major(version: &str) -> bool {
 fn majors(list: &[u32]) -> String {
     list.iter().map(u32::to_string).collect::<Vec<_>>().join(" or ")
 }
+
+/// The hooks that the core routes to the first-party `zygo-work` only: another plugin that gives one is refused at load,
+/// so it never takes the name from `zygo-work`.
+const FIRST_PARTY_HOOKS: [&str; 2] = ["role-guard", "work"];
 
 /// The load order of plugins: the default set in its order, then the other plugins by name.
 fn plugin_rank(name: &str) -> (usize, String) {
@@ -333,6 +348,20 @@ impl LoadedSet {
     /// of that name from another source never gets it. False when no plugin of that name is loaded.
     pub fn is_first_party(&self, plugin: &str) -> bool {
         self.plugins.iter().any(|p| p.manifest.name == plugin && p.first_party)
+    }
+
+    /// The hook contributions `name` of the first-party plugin `plugin` (D64), and one line for each hook `name` of
+    /// another plugin, which is dropped: the core routes the hooks `role-guard` and `work` to `zygo-work` only.
+    pub fn first_party_hooks(&self, plugin: &str, name: &str) -> (Vec<Contribution>, Vec<String>) {
+        let (mut kept, mut lines) = (Vec::new(), Vec::new());
+        for c in self.contributions(Point::Hook).into_iter().filter(|c| c.name == name) {
+            if c.plugin == plugin && self.is_first_party(plugin) {
+                kept.push(c);
+            } else if let Some(l) = self.plugins.iter().find(|l| l.manifest.name == c.plugin) {
+                lines.push(format!("plugin {}: hook {name} is only for the first-party plugin {plugin}; dropped", l.label));
+            }
+        }
+        (kept, lines)
     }
 
     /// Call a contribution within the deadline of its point and the memory limit. A trap, a deadline miss or the

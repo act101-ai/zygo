@@ -389,15 +389,20 @@ fn preview(ctx: &DoctorCtx) -> Vec<String> {
     // selection of the merged config), called with the sample data at the width and icon set of the preview.
     let mut d = preview::sample();
     let merged = || Some(ctx.merged.clone());
-    if let Some(plugins) = super::plugin_verbs::open(ctx.env.paths, verb.session_dir.as_ref(), &merged) {
-        let (mut session, _scratch) = plugins.into_parts();
-        d.plugins = plugin_segments(&mut session, &StatusPayload::with_icons(&d, r.icons), r.width);
-    }
-    // SL-8 L1: a panic in the render is one fail line; the other checks of the run go on.
-    match guard_render(|| preview::lines_of(&d, &r, &settings)) {
+    let opened = super::plugin_verbs::open(ctx.env.paths, verb.session_dir.as_ref(), &merged);
+    // SL-8 L1: a panic in a plugin segment or in the render is one fail line, without the payload (C3); the other
+    // checks of the run go on.
+    let rendered = guard_render(|| {
+        if let Some(plugins) = opened {
+            let (mut session, _scratch) = plugins.into_parts();
+            d.plugins = plugin_segments(&mut session, &StatusPayload::with_icons(&d, r.icons), r.width);
+        }
+        preview::lines_of(&d, &r, &settings)
+    });
+    match rendered {
         Ok(lines) => out.extend(lines.into_iter().filter(|l| !l.is_empty()).map(|l| format!("preview: {l}"))),
-        Err(message) => {
-            out.push(format!("preview: fail: render panicked: {}", esc(&message)));
+        Err(()) => {
+            out.push("preview: fail: render panicked".to_string());
             return out;
         }
     }
@@ -408,15 +413,10 @@ fn preview(ctx: &DoctorCtx) -> Vec<String> {
     out
 }
 
-/// Runs `render`; a panic in it is `Err` with its message and the panic output is silent (as `hook::guarded`).
-fn guard_render<T>(render: impl FnOnce() -> T) -> Result<T, String> {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(render));
-    std::panic::set_hook(previous);
-    result.map_err(|p| {
-        p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".to_string())
-    })
+/// Runs `render`; a panic in it is `Err(())` (the payload can hold a secret, C3) and its panic output is silent. The
+/// call swaps no hook: the process hook of `install_panic_hook` is silent while the flag of this thread is set.
+fn guard_render<T>(render: impl FnOnce() -> T) -> Result<T, ()> {
+    crate::silently(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(render))).map_err(|_| ())
 }
 
 fn repo_policy(ctx: &DoctorCtx) -> Vec<String> {
@@ -796,6 +796,25 @@ mod tests {
         let lines = preview(&ctx);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].starts_with("preview: fail: "), "{lines:?}");
-        assert!(lines[0].contains("forced by ZYGO_TEST_RENDER_PANIC"), "{lines:?}");
+        assert!(!lines[0].contains("forced by ZYGO_TEST_RENDER_PANIC"), "the line holds the panic text: {lines:?}");
+    }
+
+    /// The guard swaps no process-wide hook: a hook built as production builds it stays the hook after `guard_render`,
+    /// is not called for a panic inside the guard, and is called for a panic outside it. The calls are counted on this
+    /// thread only, so a panic of a parallel test does not count.
+    #[test]
+    fn slfault_the_render_guard_leaves_the_panic_hook() {
+        use std::cell::Cell;
+        thread_local! { static CALLS: Cell<u32> = const { Cell::new(0) }; }
+        let before = std::panic::take_hook();
+        std::panic::set_hook(crate::silent_while_flagged(|_| CALLS.with(|c| c.set(c.get() + 1))));
+        let silent = guard_render(|| panic!("secret payload"));
+        let inside = CALLS.with(Cell::get);
+        let _ = std::panic::catch_unwind(|| panic!("outside the guard"));
+        let outside = CALLS.with(Cell::get);
+        std::panic::set_hook(before);
+        assert!(silent.is_err());
+        assert_eq!(inside, 0, "the guard did not silence its own panic");
+        assert_eq!(outside, 1, "the hook of the process was lost");
     }
 }
