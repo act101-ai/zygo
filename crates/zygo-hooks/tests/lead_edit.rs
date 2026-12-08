@@ -1424,3 +1424,53 @@ fn hard_linked_planning_path_is_counted_through_the_plugin() {
         call("NotebookEdit", &fx.w, json!({"notebook_path": text(&fx.w.join("docs/work/p/nb.ipynb")), "new_source": "x", "edit_mode": "replace"}));
     assert_eq!(out(&fx, &nb), t3("this tool has no measure"));
 }
+
+/// A Claude Code `PostToolUse` input of the main loop for the edit `v` (a `PreToolUse` input).
+fn after(v: &Value) -> Value {
+    let mut p = v.clone();
+    p["hook_event_name"] = json!("PostToolUse");
+    p["tool_response"] = json!({"success": true});
+    p
+}
+
+/// The hook `work` of the plugin for the `PostToolUse` input `v` (the lead's post-tool step).
+fn post_work(fx: &Fx, v: &Value) {
+    let bytes = serde_json::to_vec(v).unwrap();
+    let input = HookInput::parse("claude-code".parse::<Agent>().unwrap(), &bytes).unwrap();
+    let ctx = zygo_work::hooks::HookCtx {
+        session_dir: &fx.dir,
+        session: "00000000-0000-4000-8000-000000000001".into(),
+        usage_db: fx.t.path().join("usage.db"),
+        now: 1_000,
+        config: &|_| None,
+        item: &|_, _| None,
+        warn: &|l| panic!("{l}"),
+        temp_roots: Vec::new(),
+    };
+    zygo_work::hooks::run_in(&input, &ctx, &zygo_core::paths::Paths::from_env()).unwrap();
+}
+
+/// L§6.4 step 9a: the link is made after the pre-check. The write through the planning path changes the counted file
+/// without a measure. The post-tool step sees the link count, and from then on no planning path is exempt: the next
+/// guard call counts the change, also for a planning path that has one link.
+#[cfg(unix)]
+#[test]
+fn planning_link_made_after_the_pre_check_is_counted_on_the_next_call() {
+    let fx = fx_with(4, 5);
+    // The hook `work` runs when the view has the toggle `work_units`, as after a launch.
+    SessionView { work_units: true, ..view(4, 5) }.save(&fx.dir).unwrap();
+    fs::create_dir_all(fx.w.join("docs/work/p")).unwrap();
+    let (x, z) = (fx.w.join("docs/work/p/x.md"), fx.w.join("docs/work/p/z.md"));
+    fs::write(&x, body(10)).unwrap();
+    fs::write(&z, body(10)).unwrap();
+    let first = edit(&x, "line 5", "five", false);
+    // The pre-check: one link, permitted.
+    assert_eq!(out(&fx, &first), "");
+    // The race: the path becomes a hard link of the counted file, and the client writes 9 changed lines through it.
+    fs::remove_file(&x).unwrap();
+    fs::hard_link(fx.w.join("a"), &x).unwrap();
+    fs::write(&x, body(10).replace("line", "LINE")).unwrap();
+    post_work(&fx, &after(&first));
+    // The next call, to another planning path with one link, counts the change: 10 lines out and 10 in, and the edit (2), limit 4.
+    assert_eq!(out(&fx, &edit(&z, "line 5", "five", false)), t1(22, 4));
+}
