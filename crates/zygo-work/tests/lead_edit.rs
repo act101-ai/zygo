@@ -532,3 +532,17 @@ fn planning_a_link_or_parent_path_does_not_become_exempt() {
     assert!(matches!(call("Write", &w, "docs/specs/../../src/n.md", &body(9)), Decision::NoCount(_)));
     let _ = t;
 }
+
+#[cfg(unix)]
+#[test]
+fn planning_a_hard_link_to_a_counted_file_is_not_exempt() {
+    let (_t, w) = at_limit();
+    fs::create_dir_all(w.join("docs/work")).unwrap();
+    fs::hard_link(w.join("a"), w.join("docs/work/x.md")).unwrap();
+    // The path is under `docs/work`, but the file is also `a`: counted, so it is over the file limit.
+    assert!(matches!(call("Write", &w, "docs/work/x.md", &body(30)), Decision::OverFiles { .. }));
+    // A file with one link is still exempt, and a path that is not there yet.
+    fs::write(w.join("docs/work/y.md"), "line 0\n").unwrap();
+    assert_eq!(call("Write", &w, "docs/work/y.md", &body(30)), Decision::Permit);
+    assert_eq!(call("Write", &w, "docs/work/new.md", &body(30)), Decision::Permit);
+}
