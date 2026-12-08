@@ -42,3 +42,4 @@
 | Date | Event |
 |------|-------|
 | 2026-12-08 | Graph created from the operator's approval of the 10-item phase-8 backlog list. |
+| 2026-12-08 | J1 attempt 1 (e2c75e2d): first_party_hooks drops other plugins' role-guard and work hooks; gap: at load the first plugin to give a hook name keeps it (host.rs:149-152), so an earlier plugin's role-guard refuses zygo-work's hook and no guard runs |
