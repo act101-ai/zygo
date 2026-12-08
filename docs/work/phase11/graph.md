@@ -49,7 +49,7 @@
 | ML-7 | The no-mail-content walks of S§19 #24 run again against the plugin sync · 5 🥟 | ML-6 | DROPPED(deferred to docs/backlog.md: D101) | implementation | — |
 | MP-1 | A marketplace entry of the form `git-subdir` syncs a plugin from a folder of a GitHub repository, and a moved marketplace pin resolves each external plugin again · 3 🥟 | HH-1, TR-1, ML-4 | TODO | implementation | — |
 | MP-2 | `zygo:act-lite` from the folder `plugin` of `act101-ai/act-lite` is delivered at each version with no question, and no other plugin or source gets that approval · 2 🥟 | MP-1 | TODO | judgment | — |
-| MP-4 | The vendoring tool of act-lite is gone, and no test of `zygo-plugins` reads the vendored copy · 1 🥟 | MP-3, TR-1, CI-1 | IN-PROGRESS | mechanical | wt .worktrees/phase11/MP-4; attempts=0 |
+| MP-4 | The vendoring tool of act-lite is gone, and no test of `zygo-plugins` reads the vendored copy · 1 🥟 | MP-3, TR-1, CI-1 | DONE | mechanical | 7531b0d5; acceptance pass |
 | MP-5 | The zygo marketplace tree lists act-lite as an external entry of `act101-ai/act-lite`, and the zygo repository holds no act-lite copy · 2 🥟 | MP-1, MP-2, MP-4, ST-1 | TODO | implementation | — |
 | DR-1 | Each `zygo doctor` line and each launch notice tells the truth about the session · 8 🥟 | ST-1, MP-2 | TODO | judgment | — |
 | SP-1 | Each spec, user doc and module comment named by the phase 11 spec-gap lines states the code as built · 3 🥟 | CI-1, MP-5, DR-1, BG-2, US-1 | TODO | mechanical | — |
