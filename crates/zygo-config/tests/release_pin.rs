@@ -2,7 +2,7 @@
 //! tag and holds a digest for each `default_on` plugin with code. The remote check is in `scripts/accept/MK-6.sh`.
 
 use std::path::PathBuf;
-use zygo_config::marketplace_pin::{default_on, parse, NO_CODE};
+use zygo_config::marketplace_pin::{parse, pinned_names};
 
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/zygo-marketplace")
@@ -30,7 +30,7 @@ fn the_recorded_asset_parses_for_the_version_of_the_recorded_tag() {
 fn the_recorded_asset_holds_a_digest_for_each_default_on_plugin_with_code() {
     let text = std::fs::read_to_string(dir().join("marketplace-pin.toml")).unwrap();
     let pin = parse(&text, &recorded_version()).unwrap();
-    let want: Vec<String> = default_on().iter().filter(|p| !NO_CODE.contains(&p.as_str())).cloned().collect();
+    let want = pinned_names();
     assert!(!want.is_empty());
     for name in want {
         let found = pin.approvals.iter().find(|(n, _)| *n == name);
