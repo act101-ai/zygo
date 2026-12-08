@@ -29,6 +29,7 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 
 ## Medium
 
+- Status-line program pick (review of PR #408, 2026-12-08): a program name in two folders (`docs/work/foo` and `docs/sdlc/foo`) counts as two open programs, and `zygo statusline program foo` always picks `docs/work/foo` (`crates/zygo-work/src/plan.rs:111`); the `docs/sdlc` one is pickable only through the run record. Decide a qualified pick form (for example `<dir>/<program>`) or one program per name.
 ### phase5
 
 - (medium, EN-2 plan and review round 2) `live-mail.sh --en1` has no offline self-test: `scripts/live-selftest.sh` is outside the Files line of EN-2. The safety and verdict functions `en1_open` (namespace gate), `run_procs` (path boundary of the sweep) and `en1_cause` (the cause of 1.3) read only `/proc` and files, so stub-based tests can cover them. [phase5:22]
