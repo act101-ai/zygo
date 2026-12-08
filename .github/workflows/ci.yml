@@ -55,8 +55,10 @@ jobs:
           persist-credentials: false
       - name: Script tests
         run: python3 -m unittest discover -s scripts/ci -p '*_test.py'
-  # The format check runs in its own job, on Linux only: the format does not depend on the operating system. It is not
-  # a unit: it has no hash and no pass record, and the record job does not wait for it. It runs on every workflow
+  # The format check runs in its own job, on Linux only, for the main workspace and for the plugin workspace (plugins/,
+  # a second cargo workspace that `cargo fmt --all` of the root does not reach): the format does not depend on the
+  # operating system. It is not a unit: it has no hash and no pass record, and the record job does not wait for it. It
+  # runs on every workflow
   # start, with no `needs`, so it runs also when the scope job fails or the plan holds no crate. rustfmt reads the
   # sources only; it compiles nothing, so the job has no cache. rust-toolchain.toml names the rustfmt component, so
   # rustup installs it with the pinned toolchain.
@@ -68,6 +70,8 @@ jobs:
           persist-credentials: false
       - name: Format check
         run: cargo fmt --all --check
+      - name: Format check of the plugin workspace
+        run: cargo fmt --manifest-path plugins/Cargo.toml --all --check
   # The cargo tests run on Linux only (operator decision 2026-11-30). No job runs them on macOS or Windows.
   # The planned crates run in parallel jobs (D5 of phase 8; cascade design §6.6): the matrix is `test_shards` of the
   # scope job, at most 4 shards, and scope.py gives each crate to exactly one shard by the weight table that it holds.

@@ -35,10 +35,10 @@
 | K4 | The wasm `zygo-work` guard reads a link count through a new `probe` function, so a planning path hard-linked to a counted file is counted (backlog Medium) · 5 🥟 (risk: the WIT version rule) | K8 | DONE | judgment | 5d2766df; acceptance pass |
 | K5 | `zygo_core::hook::guarded` swaps no process-wide panic hook per call (backlog Low) · 2 🥟 | K1 | DONE | judgment | 18020889; acceptance pass |
 | K6 | The script helper of `crates/zygo-plugin-host/tests/rights.rs` writes through a child process, as J4 did in `ext.rs` (backlog Low) · 1 🥟 | — | DONE | mechanical | 49492277; acceptance pass |
-| K7 | The plugin workspace passes `cargo fmt --check`, and the `fmt` job of CI checks it (backlog Low) · 2 🥟 | K4 | IN-PROGRESS | implementation | wt .worktrees/phase10/K7; attempts=0 |
+| K7 | The plugin workspace passes `cargo fmt --check`, and the `fmt` job of CI checks it (backlog Low) · 2 🥟 | K4 | DONE | implementation | 70ce829f; acceptance pass |
 | K8 | A `NotebookEdit` of a planning path is permitted before the refusal "this tool has no measure" (backlog Low) · 2 🥟 | — | DONE | implementation | 576dd8c0; acceptance pass |
 | K9 | A test that is not ignored shows that a refused `marketplace add` of a changed built-in source keeps the old cache (backlog Low) · 1 🥟 | — | DONE | mechanical | 57505ba5; acceptance pass |
-| K10 | The test `outside_a_repository_is_permitted_with_no_limit` does not fail when the G1 git call times out under load (backlog Low) · 2 🥟 | K4 | IN-PROGRESS | implementation | wt .worktrees/phase10/K10; attempts=0 |
+| K10 | The "outside a repository" tests name a stray `.git` entry above the temp folder as their cause (backlog Low) · 1 🥟 | K4 | IN-PROGRESS | implementation | wt .worktrees/phase10/K10; attempts=0 |
 | K11 | A read of `update.json` or `update-clients.json` does not block on a FIFO (phase-7 backlog, UP-3 and UP-4) · 2 🥟 | — | DONE | implementation | 2f973c30; acceptance pass |
 | K12 | `files_with` in `serve_client.rs` skips `fx.bin` by path (phase-7 backlog, OC-7) · 1 🥟 | — | DONE | mechanical | 12da44af; acceptance pass |
 
