@@ -1397,39 +1397,50 @@ fn slice_checks(opts: &UpOpts, name: &str, id: &str, plan: &Plan) -> Result<Opti
     Ok(Some(Slice { name: slice.clone(), wrapper: start_wrapper(systemd_run, slice), socket }))
 }
 
-/// The largest cgroup file that the cgroup check reads (WS§6.3 item 7, D65 c).
-const CGROUP_MAX: u64 = 64 * 1024;
-
-/// WS§6.3 item 7 (D65 c): process `pid` is in `slice` when `pid` is 1 to 10 ASCII digits and its
-/// `<proc_dir>/<pid>/cgroup` is at most [`CGROUP_MAX`] bytes, is UTF-8, and has a line whose third `:` field (the
-/// path) has a `/` part equal to `slice`. Each other case, a read that fails too, is `false`.
+/// WS§6.3 item 7 (D65 c): process `pid` is in `slice` when `pid` is 1 to 10 ASCII digits and its cgroup text
+/// ([`crate::sys::cgroup_text`]: at most 64 KiB, UTF-8) has a line whose third `:` field (the path) has a `/` part
+/// equal to `slice`. Each other case, a read that fails too, is `false`.
 fn in_slice(proc_dir: &Path, pid: &str, slice: &str) -> bool {
-    use std::io::Read;
     if pid.is_empty() || pid.len() > 10 || !pid.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
-    let Ok(file) = fs::File::open(proc_dir.join(pid).join("cgroup")) else {
-        return false;
-    };
-    let mut bytes = Vec::new();
-    if file.take(CGROUP_MAX + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > CGROUP_MAX {
-        return false;
-    }
-    let Ok(text) = String::from_utf8(bytes) else {
+    let Some(text) = crate::sys::cgroup_text(proc_dir, pid) else {
         return false;
     };
     text.lines().any(|l| l.splitn(3, ':').nth(2).is_some_and(|path| path.split('/').any(|part| part == slice)))
 }
 
-/// WS§6.3 items 7 and 8: the server of `mux` and the pane `first_pane` are both in `slice`. A tmux error fails it.
-fn cgroup_ok(mux: &Mux, proc_dir: &Path, slice: &str, first_pane: &str) -> bool {
-    let Ok(server) = mux.server_pid() else {
-        return false;
+/// The answer of the cgroup check of WS§6.3 items 7 and 8: a fault of tmux or of the stored pane is not "outside".
+enum Cgroup {
+    /// The server and the first pane are in the slice.
+    In,
+    /// The server or the pane is outside the slice.
+    Outside,
+    /// A tmux call failed, so the cgroup of the server or of the pane is not known.
+    Tmux(MuxError),
+    /// The stored pane is not in the session (`None`: the state stores no pane).
+    StalePane(Option<String>),
+}
+
+/// WS§6.3 items 7 and 8: the server of `mux` and the pane `first_pane` are both in `slice`.
+fn cgroup_check(mux: &Mux, proc_dir: &Path, slice: &str, first_pane: Option<&str>) -> Cgroup {
+    let server = match mux.server_pid() {
+        Ok(s) => s,
+        Err(e) => return Cgroup::Tmux(e),
     };
-    let Ok(pane) = mux.display(first_pane, "#{pane_pid}") else {
-        return false;
+    let Some(first_pane) = first_pane else {
+        return Cgroup::StalePane(None);
     };
-    in_slice(proc_dir, &server, slice) && in_slice(proc_dir, &pane, slice)
+    let pane = match mux.display(first_pane, "#{pane_pid}") {
+        Ok(p) => p,
+        Err(MuxError::NoTarget { .. }) => return Cgroup::StalePane(Some(first_pane.to_string())),
+        Err(e) => return Cgroup::Tmux(e),
+    };
+    if in_slice(proc_dir, &server, slice) && in_slice(proc_dir, &pane, slice) {
+        Cgroup::In
+    } else {
+        Cgroup::Outside
+    }
 }
 
 /// The `/proc` folder of the cgroup checks: `opts.proc_dir`, else `/proc`.
@@ -1632,9 +1643,20 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                         message: format!("zygo: loadout {}: slice {}: {SLICE_RULE}; nothing started", esc(&cur.loadout), esc(s)),
                     });
                 }
-                if !first_stored_pane(&session, cur).is_some_and(|p| cgroup_ok(&mux6, proc_root(opts), s, &p)) {
-                    let n = esc(&name);
-                    return Err(fail(format!("zygo: {n}: its tmux server is not in slice {}; run zygo down -- {n}, then zygo up", esc(s))));
+                let n = esc(&name);
+                match cgroup_check(&mux6, proc_root(opts), s, first_stored_pane(&session, cur).as_deref()) {
+                    Cgroup::In => {}
+                    Cgroup::Outside => {
+                        return Err(fail(format!("zygo: {n}: its tmux server is not in slice {}; run zygo down -- {n}, then zygo up", esc(s))));
+                    }
+                    Cgroup::Tmux(e) => {
+                        return Err(fail(format!("zygo: {n}: cannot check the slice of its tmux server, tmux: {e}; nothing changed")));
+                    }
+                    Cgroup::StalePane(p) => {
+                        let pane =
+                            p.map_or_else(|| "the state stores no pane".to_string(), |p| format!("its stored pane {p} is not in the tmux session"));
+                        return Err(fail(format!("zygo: {n}: cannot check the slice of its tmux server, {pane}; nothing changed")));
+                    }
                 }
             }
             // FIX-29 round 2 (AU68): end any build hold that a failed release left, best effort.
@@ -1941,7 +1963,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     // WS§6.3 item 7 (D65 d): a server started in a slice and its first pane must be in it. The socket passed
     // `check_path`, so it holds no `'`.
     if let Some(s) = &slice
-        && !cgroup_ok(&mux9, proc_root(opts), &s.name, &window_target(&session, first_index))
+        && !matches!(cgroup_check(&mux9, proc_root(opts), &s.name, Some(&window_target(&session, first_index))), Cgroup::In)
     {
         let line = format!(
             "zygo: {}: the tmux server is not in slice {}; nothing started; if a tmux server runs already on the socket, stop it: tmux -S '{}' kill-server",

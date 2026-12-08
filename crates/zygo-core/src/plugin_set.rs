@@ -1,6 +1,7 @@
 //! The active plugin set of a session (plugin host design PH§6.8, PH§6.9): the launcher writes it to
 //! `plugins.json` in the session directory; each hook, MCP and verb process of the session reads it.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,37 @@ impl ActiveSet {
     /// Writes `plugins.json` in `dir`: a unique temp file, then a rename.
     pub fn save(&self, dir: &SessionDir) -> anyhow::Result<()> {
         write_atomic(&dir.plugins_json(), &serde_json::to_vec_pretty(self)?)
+    }
+}
+
+/// The record of the plugin copy of a session (`<session>/plugin-set/manifest.json`, PH§6.2): for each plugin of the
+/// set, its digest and the hash of each copied file. Written by the launch; a session checks its copy against it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyRecord {
+    pub plugins: Vec<CopyEntry>,
+}
+
+/// One plugin of a [`CopyRecord`]; `files` are keyed by the path under the plugin folder (`zygo/plugin.toml`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyEntry {
+    pub marketplace: String,
+    pub plugin: String,
+    pub version: String,
+    pub digest: String,
+    pub files: BTreeMap<String, CopyFile>,
+}
+
+/// The SHA-256 of a copied file, in lower-case hex.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyFile {
+    pub sha256: String,
+}
+
+impl CopyRecord {
+    /// Writes `plugin-set/manifest.json` in `dir`: a unique temp file, then a rename.
+    pub fn save(&self, dir: &SessionDir) -> anyhow::Result<()> {
+        std::fs::create_dir_all(dir.plugin_set())?;
+        write_atomic(&dir.plugin_set().join("manifest.json"), &serde_json::to_vec_pretty(self)?)
     }
 }
 

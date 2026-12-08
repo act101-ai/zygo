@@ -2,7 +2,7 @@
 //! of the built-in layer, and the rule that a user entry `zygo` cannot change the built-in source. The compile-in
 //! of the file (`ZYGO_MARKETPLACE_PIN`, `ZYGO_REQUIRE_PIN`) is checked by `scripts/accept/MK-2.sh`.
 
-use zygo_config::marketplace_pin::{default_on, parse, PinError, NO_CODE};
+use zygo_config::marketplace_pin::{default_on, parse, pinned_names, PinError, EXTERNAL, NO_CODE};
 use zygo_config::{builtin, load, LoadContext};
 use zygo_core::paths::Paths;
 
@@ -16,10 +16,10 @@ fn digest(n: usize) -> String {
     format!("{n:02x}").repeat(32)
 }
 
-/// The text of a pin file for `VERSION`, one block for each `default_on` plugin with code, except those in `skip`.
+/// The text of a pin file for `VERSION`, one block for each name of `pinned_names()`, except those in `skip`.
 fn text_with(git_ref: &str, commit: &str, skip: &[&str]) -> String {
     let mut t = format!("# Written by pin_digests. Do not edit.\nref = \"{git_ref}\"\ncommit = \"{commit}\"\n");
-    for (i, p) in default_on().iter().filter(|p| !NO_CODE.contains(&p.as_str())).enumerate() {
+    for (i, p) in pinned_names().iter().enumerate() {
         if !skip.contains(&p.as_str()) {
             t.push_str(&format!("\n[[approval]]\nmarketplace = \"zygo\"\nplugin = \"{p}\"\ndigest = \"{}\"\n", digest(i + 1)));
         }
@@ -36,7 +36,7 @@ fn pin_parse_reads_the_ref_the_commit_and_each_digest() {
     let p = parse(&good(), VERSION).unwrap();
     assert_eq!((p.git_ref.as_str(), p.commit.as_str()), ("v0.6.7", commit().as_str()));
     let names: Vec<&str> = p.approvals.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["act-lite", "zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
+    assert_eq!(names, ["zygo-compact", "zygo-hud", "zygo-shaping", "zygo-mail", "zygo-workspace", "zygo-work"]);
     assert_eq!(p.approvals[0].1, digest(1));
 }
 
@@ -74,10 +74,35 @@ fn pin_parse_refuses_a_commit_that_is_not_40_hex_characters() {
 
 #[test]
 fn pin_parse_refuses_a_missing_digest_of_a_plugin_with_code() {
-    for p in default_on().iter().filter(|p| !NO_CODE.contains(&p.as_str())) {
-        let e = parse(&text_with("v0.6.7", &commit(), &[p]), VERSION).unwrap_err();
+    for p in pinned_names() {
+        let e = parse(&text_with("v0.6.7", &commit(), &[&p]), VERSION).unwrap_err();
         assert_eq!(e, PinError::Missing(p.clone()), "{p}");
     }
+}
+
+#[test]
+fn pin_parse_needs_no_block_for_an_external_plugin() {
+    assert_eq!(EXTERNAL, ["act-lite"]);
+    assert!(!good().contains("plugin = \"act-lite\""));
+    assert!(parse(&good(), VERSION).is_ok());
+}
+
+#[test]
+fn pin_parse_takes_a_block_of_an_external_plugin() {
+    let t = format!("{}\n[[approval]]\nmarketplace = \"zygo\"\nplugin = \"act-lite\"\ndigest = \"{}\"\n", good(), digest(9));
+    let p = parse(&t, VERSION).unwrap();
+    assert!(p.approvals.iter().any(|(n, d)| n == "act-lite" && *d == digest(9)));
+}
+
+#[test]
+fn pinned_names_are_the_default_on_names_that_the_pin_holds() {
+    let pinned = pinned_names();
+    for n in NO_CODE.iter().chain(EXTERNAL) {
+        assert!(!pinned.iter().any(|p| p == n), "{n}");
+    }
+    let want: Vec<String> = default_on().into_iter().filter(|p| !NO_CODE.contains(&p.as_str()) && !EXTERNAL.contains(&p.as_str())).collect();
+    assert_eq!(pinned, want);
+    assert!(!pinned.is_empty());
 }
 
 #[test]
@@ -86,9 +111,9 @@ fn pin_parse_refuses_a_bad_approval_block() {
     assert!(matches!(parse(&other, VERSION), Err(PinError::Approval(_))), "another marketplace");
     let short = good().replacen(&digest(1), "abcd", 1);
     assert!(matches!(parse(&short, VERSION), Err(PinError::Approval(_))), "a short digest");
-    let twice = format!("{}\n[[approval]]\nmarketplace = \"zygo\"\nplugin = \"act-lite\"\ndigest = \"{}\"\n", good(), digest(9));
+    let twice = format!("{}\n[[approval]]\nmarketplace = \"zygo\"\nplugin = \"zygo-compact\"\ndigest = \"{}\"\n", good(), digest(9));
     assert!(matches!(parse(&twice, VERSION), Err(PinError::Approval(_))), "two blocks of one plugin");
-    let no_key = good().replacen("plugin = \"act-lite\"\n", "", 1);
+    let no_key = good().replacen("plugin = \"zygo-compact\"\n", "", 1);
     assert!(matches!(parse(&no_key, VERSION), Err(PinError::Approval(_))), "a block with no plugin");
 }
 

@@ -640,14 +640,11 @@ fn no_built_in_entry_means_no_built_in_digests() {
 }
 
 #[test]
-fn built_in_digests_stay_with_team_approvals() {
+fn built_in_digests_stay_and_team_approvals_add_none() {
     let fx = Fx::new();
     let team = mp("t", "/t", "v1", None, &[]) + &format!("approvals = [{{ plugin = \"a\", digest = \"{}\" }}]\n", "ab".repeat(32));
     let cfg = zygo_config::load(&LoadContext { paths: paths(&fx), repo: None, team: Some(team.parse().unwrap()) }).unwrap();
-    assert_eq!(
-        selection(&cfg, None).pre_approved,
-        [approved(), vec![PreApproval { marketplace: "t".into(), plugin: "a".into(), digest: "ab".repeat(32) }]].concat()
-    );
+    assert_eq!(selection(&cfg, None).pre_approved, approved());
 }
 
 /// MK§6.5, item 13: a build with no pin file pre-approves nothing and still syncs by the ref; each default plugin
@@ -943,24 +940,17 @@ fn zp() -> PluginSpec {
     PluginSpec::new("zp").file("zygo/plugin.toml", ZP_MANIFEST).file("zygo/plugin.wasm", zp_component(0))
 }
 
-/// The record file that stands for `zygo/plugin.wasm` in the fixture tree (D29).
-const ZP_RECORD: &str = "plugins/zp/zygo/plugin.wasm.pin";
-
 #[test]
-fn write_fixture_keeps_no_wasm_and_records_its_digest() {
+fn write_fixture_copies_the_wasm_like_each_file_and_writes_no_record() {
     let fx = Fx::new();
     let r = build_market(&fx, "m", &[zp(), code("act-lite")]);
     let out = fx.path("out");
     write_fixture(&r.dir, &out, &names(&["zp", "act-lite"])).unwrap();
     let files = tree(&out);
     assert!(files.contains("plugins/zp/zygo/plugin.toml"), "{files:?}");
-    assert!(files.contains(ZP_RECORD), "{files:?}");
-    assert!(!files.iter().any(|f| f.ends_with(".wasm")), "{files:?}");
-    let wasm = zp_component(0);
-    let record: toml::Table = std::fs::read_to_string(out.join(ZP_RECORD)).unwrap().parse().unwrap();
-    assert_eq!(record["sha256"].as_str(), Some(sha_hex(&wasm).as_str()));
-    assert_eq!(record["bytes"].as_integer(), Some(wasm.len() as i64));
-    assert_eq!(record["digest"].as_str(), Some(digest_of(&r.dir, "zp").as_str()));
+    assert!(files.contains("plugins/zp/zygo/plugin.wasm"), "{files:?}");
+    assert!(!files.iter().any(|f| f.ends_with(".pin")), "{files:?}");
+    assert_eq!(std::fs::read(out.join("plugins/zp/zygo/plugin.wasm")).unwrap(), zp_component(0));
     let c = "a".repeat(40);
     assert_eq!(
         render_approved(&out, "v1.0.0", &c, &names(&["zp", "act-lite"])).unwrap(),
@@ -968,49 +958,20 @@ fn write_fixture_keeps_no_wasm_and_records_its_digest() {
     );
 }
 
+/// PH§6.11, `[plugin-host:64]`: a record beside a missing `.wasm` file proves nothing; the check fails.
 #[test]
-fn render_approved_refuses_a_zygo_part_whose_record_does_not_match() {
+fn render_approved_refuses_a_zygo_part_with_no_wasm_whatever_file_is_beside_it() {
     let fx = Fx::new();
     let r = build_market(&fx, "m", &[zp()]);
     let out = fx.path("out");
     write_fixture(&r.dir, &out, &names(&["zp"])).unwrap();
-    std::fs::write(out.join("plugins/zp/zygo/plugin.toml"), ZP_MANIFEST.replace("hooks = [\"h\"]", "hooks = [\"h\", \"g\"]")).unwrap();
-    let e = render_approved(&out, "v1.0.0", &"a".repeat(40), &names(&["zp"])).unwrap_err();
-    assert_eq!(e.to_string(), "zp: the code beside zygo/plugin.wasm differs from its record zygo/plugin.wasm.pin");
-}
-
-#[test]
-fn render_approved_refuses_a_zygo_part_with_no_wasm_and_no_record() {
-    let fx = Fx::new();
-    let r = build_market(&fx, "m", &[zp()]);
-    let out = fx.path("out");
-    write_fixture(&r.dir, &out, &names(&["zp"])).unwrap();
-    std::fs::remove_file(out.join(ZP_RECORD)).unwrap();
-    let e = render_approved(&out, "v1.0.0", &"a".repeat(40), &names(&["zp"])).unwrap_err();
-    assert!(e.to_string().starts_with("zp: check failed: "), "{e}");
-}
-
-#[test]
-fn render_approved_refuses_a_malformed_wasm_record() {
-    let fx = Fx::new();
-    let r = build_market(&fx, "m", &[zp()]);
-    let out = fx.path("out");
-    write_fixture(&r.dir, &out, &names(&["zp"])).unwrap();
-    for text in ["", "wasm = 1\n", "wasm = \"zygo/plugin.wasm\"\nsha256 = \"x\"\nbytes = 1\nrest = \"x\"\ndigest = \"x\"\n"] {
-        std::fs::write(out.join(ZP_RECORD), text).unwrap();
+    let wasm = out.join("plugins/zp/zygo/plugin.wasm");
+    for beside in ["", "wasm = \"zygo/plugin.wasm\"\n"] {
+        std::fs::remove_file(&wasm).ok();
+        std::fs::write(out.join("plugins/zp/zygo/plugin.wasm.pin"), beside).unwrap();
         let e = render_approved(&out, "v1.0.0", &"a".repeat(40), &names(&["zp"])).unwrap_err();
-        assert_eq!(e.to_string(), "zp: zygo/plugin.wasm.pin is not a valid record", "{text:?}");
+        assert!(e.to_string().starts_with("zp: check failed: "), "{e}");
     }
-}
-
-#[test]
-fn write_fixture_refuses_a_checkout_that_holds_the_record_name() {
-    let fx = Fx::new();
-    let r = build_market(&fx, "m", &[zp().file("zygo/plugin.wasm.pin", "x\n")]);
-    let out = fx.path("out");
-    let e = write_fixture(&r.dir, &out, &names(&["zp"])).unwrap_err();
-    assert_eq!(e.to_string(), "plugins/zp/zygo/plugin.wasm.pin: the name of the record of plugins/zp/zygo/plugin.wasm is taken");
-    assert!(!out.exists());
 }
 
 /// A marketplace holding `act-lite` and `zp` (a zygo part), tagged `v1.0.0`, and the pre-approvals of a build whose pin

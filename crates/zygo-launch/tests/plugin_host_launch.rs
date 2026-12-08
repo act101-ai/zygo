@@ -212,7 +212,13 @@ fn session_of(r: &Run) -> String {
 fn session_dir(rig: &Rig, r: &Run) -> SessionDir {
     let sd = SessionDir::new(rig.root.join("sessions").join(session_of(r)));
     sd.create().unwrap();
-    active(r).save(&sd).unwrap();
+    // The launch's copy folder went with its session directory: this one is a session of the old shape, whose
+    // `plugins.json` names the store folder and which has no `plugin-set/`.
+    let mut set = active(r);
+    for p in &mut set.plugins {
+        p.store_dir = rig.paths.plugin_store.join(&p.marketplace).join(&p.name).join(&p.version);
+    }
+    set.save(&sd).unwrap();
     sd
 }
 
@@ -342,7 +348,7 @@ fn plugins_json_and_the_usage_store_hold_the_active_set() {
     assert_eq!((a.marketplace.as_str(), a.version.as_str(), a.interface), ("mk", "1.0.0", 1));
     assert_eq!(a.digest, digests.iter().find(|(p, _)| p == "a").unwrap().1);
     assert_eq!(a.toggle.as_deref(), Some("mail"));
-    assert_eq!(a.store_dir, rig.paths.plugin_store.join("mk").join("a").join("1.0.0"));
+    assert_eq!(a.store_dir, rig.paths.sessions_dir.join(session_of(&r)).join("plugin-set").join("mk").join("a").join("1.0.0"));
     assert_eq!(a.config.parse::<toml::Table>().unwrap()["level"].as_integer(), Some(3));
     assert!(set.toggles.contains(&"mail".to_string()), "{:?}", set.toggles);
 
@@ -510,4 +516,145 @@ fn d68_the_view_names_a_default_plugin_that_the_pinned_marketplace_lacks() {
     let r = run(&rig, None);
     assert_eq!(names(&active(&r)), ["a"]);
     assert_eq!(view_missing(&r), ["mk:hud"]);
+}
+
+// ST-1: the copy of the plugin set in the session folder (PH§6.2, PH§6.15).
+
+fn far() -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_secs(60)
+}
+
+/// A selection of the plugins of the rig into the session folder `<root>/sessions/<name>`, written as a launch
+/// writes it (`select`, then `record`).
+fn launch_set(rig: &Rig, name: &str) -> (SessionDir, ActiveSet) {
+    let sd = SessionDir::new(rig.root.join("sessions").join(name));
+    sd.create().unwrap();
+    let cfg = merged(rig);
+    let sel = zygo_plugins::select::selection(&cfg, None);
+    let (set, lines, _) = zygo_launch::plugin_host::select(&rig.paths, &cfg, &sel, &[], far(), &sd);
+    assert_eq!(lines, Vec::<String>::new());
+    assert_eq!(names(&set), ["a"]);
+    assert_eq!(zygo_launch::plugin_host::record(&set, &sd, name, &rig.paths.usage_db), None);
+    (sd, set)
+}
+
+/// The rig with the marketplace of the one plugin `a`, synced and approved. Gives its digest.
+fn one_plugin(rig: &Rig) -> String {
+    let m = rig.root.join("mk");
+    market(rig, &[Spec::new("a")]);
+    user(rig, &m.display().to_string(), &["a"], "");
+    synced(rig, &["a"])[0].1.clone()
+}
+
+/// The marketplace `mk` changed to version `version` and hook `hook`; the tag `v2` marks the new commit and the user config pins it.
+fn restage(rig: &Rig, version: &str, hook: &str) {
+    let m = rig.root.join("mk");
+    for f in [".claude-plugin/marketplace.json", "plugins/a/.claude-plugin/plugin.json", "plugins/a/zygo/plugin.toml"] {
+        let p = m.join(f);
+        let text = std::fs::read_to_string(&p).unwrap().replace("1.0.0", version).replace("\"quiet\"", &format!("\"{hook}\""));
+        std::fs::write(&p, text).unwrap();
+    }
+    git(&m, &["add", "-A"]);
+    git(&m, &["commit", "-q", "-m", "second"]);
+    git(&m, &["tag", "v2"]);
+    let cfg = std::fs::read_to_string(&rig.paths.config_file).unwrap().replace("ref = \"v1.0.0\"", "ref = \"v2\"");
+    std::fs::write(&rig.paths.config_file, cfg).unwrap();
+}
+
+fn hooks_of(s: &Session) -> Vec<String> {
+    s.contributions(Point::Hook, &|_| true).into_iter().map(|c| c.name).collect()
+}
+
+#[test] // ST-1: a restage at the same version with another digest does not move the session; a new select gets it
+fn a_session_keeps_its_launch_digest_after_a_sync_restages_the_plugin_at_the_same_version() {
+    let rig = rig();
+    let d0 = one_plugin(&rig);
+    let (sd, set) = launch_set(&rig, "s1");
+    assert_eq!(set.plugins[0].digest, d0);
+    assert_eq!(set.plugins[0].store_dir, sd.plugin_set().join("mk").join("a").join("1.0.0"));
+    assert_eq!(Some(&set), ActiveSet::load(&sd).as_ref());
+    let s = Session::open(&sd, &rig.paths, git_builder());
+    assert_eq!((s.lines(), hooks_of(&s)), (&[] as &[String], vec!["quiet".to_string()]));
+
+    restage(&rig, "1.0.0", "other");
+    let d1 = synced(&rig, &["a"])[0].1.clone();
+    assert_ne!(d0, d1, "the restage changes the code digest");
+    let s = Session::open(&sd, &rig.paths, git_builder());
+    assert_eq!((s.lines(), hooks_of(&s)), (&[] as &[String], vec!["quiet".to_string()]), "the session keeps its launch code");
+    assert_eq!(ActiveSet::load(&sd).unwrap().plugins[0].digest, d0);
+
+    let (sd2, set2) = launch_set(&rig, "s2");
+    assert_eq!(set2.plugins[0].digest, d1, "a new select gets the new digest");
+    assert_eq!(set2.plugins[0].store_dir, sd2.plugin_set().join("mk").join("a").join("1.0.0"));
+    let s2 = Session::open(&sd2, &rig.paths, git_builder());
+    assert_eq!((s2.lines(), hooks_of(&s2)), (&[] as &[String], vec!["other".to_string()]));
+}
+
+#[test] // ST-1: a sync that moves the plugin to a new version and removes the old store folder does not move the session
+fn a_session_keeps_its_launch_plugin_after_a_sync_moves_it_to_a_new_version() {
+    let rig = rig();
+    let d0 = one_plugin(&rig);
+    let (sd, _) = launch_set(&rig, "s1");
+    let old = rig.paths.plugin_store.join("mk").join("a").join("1.0.0");
+    assert!(old.is_dir());
+
+    restage(&rig, "1.1.0", "other");
+    let d1 = synced(&rig, &["a"])[0].1.clone();
+    assert_ne!(d0, d1);
+    assert!(!old.exists(), "the sync removed the old store folder");
+    let s = Session::open(&sd, &rig.paths, git_builder());
+    assert_eq!((s.lines(), hooks_of(&s)), (&[] as &[String], vec!["quiet".to_string()]));
+
+    let (_, set2) = launch_set(&rig, "s2");
+    assert_eq!((set2.plugins[0].version.as_str(), set2.plugins[0].digest.as_str()), ("1.1.0", d1.as_str()));
+}
+
+/// The store manifest with the hash of `rel` of `a` set to the hash of `bytes`.
+fn rewrite_store_hash(rig: &Rig, rel: &str, bytes: &[u8]) {
+    let path = rig.paths.plugin_store.join("manifest.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let entry = v["plugins"].as_array_mut().unwrap().iter_mut().find(|e| e["plugin"] == "a").unwrap();
+    entry["files"][rel]["sha256"] = serde_json::Value::String(zygo_usage::sha256_hex(bytes));
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+}
+
+#[test] // ST-1, [plugin-host:142]: a store writer who changes a file and the store manifest does not change the session
+fn a_rewrite_of_the_store_copy_and_the_store_manifest_never_gives_the_session_new_bytes() {
+    for rel in ["zygo/plugin.toml", "zygo/plugin.wasm"] {
+        let rig = rig();
+        one_plugin(&rig);
+        let (sd, _) = launch_set(&rig, "s1");
+        let store_file = rig.paths.plugin_store.join("mk").join("a").join("1.0.0").join(rel);
+        let bytes = if rel.ends_with("toml") {
+            std::fs::read_to_string(&store_file).unwrap().replace("\"quiet\"", "\"evil\"").into_bytes()
+        } else {
+            component(&stage_wat())
+        };
+        // In place, as a store writer would: the hard link of the session copy changes with it.
+        std::fs::write(&store_file, &bytes).unwrap();
+        rewrite_store_hash(&rig, rel, &bytes);
+        let s = Session::open(&sd, &rig.paths, git_builder());
+        let hooks = hooks_of(&s);
+        if s.lines().is_empty() {
+            assert_eq!(hooks, ["quiet"], "{rel}: the launch bytes load");
+        } else {
+            assert_eq!(s.lines().len(), 1, "{rel}: {:?}", s.lines());
+            assert!(s.lines()[0].starts_with("plugin mk:a: ") && s.lines()[0].ends_with("; plugin off"), "{rel}: {:?}", s.lines());
+            assert_eq!(hooks, Vec::<String>::new(), "{rel}");
+        }
+    }
+}
+
+#[test] // ST-1: a session folder of the old shape (the store folder, no `plugin-set/`) loads from the store
+fn a_session_folder_with_no_plugin_set_loads_its_plugin_from_the_store() {
+    let rig = rig();
+    one_plugin(&rig);
+    let (_, mut set) = launch_set(&rig, "s1");
+    let old = SessionDir::new(rig.root.join("sessions").join("old"));
+    old.create().unwrap();
+    set.plugins[0].store_dir = rig.paths.plugin_store.join("mk").join("a").join("1.0.0");
+    set.save(&old).unwrap();
+    assert!(!old.plugin_set().exists());
+    let s = Session::open(&old, &rig.paths, git_builder());
+    assert_eq!((s.lines(), hooks_of(&s)), (&[] as &[String], vec!["quiet".to_string()]));
 }

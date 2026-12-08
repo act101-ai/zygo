@@ -86,6 +86,11 @@ impl SessionDir {
     pub fn plugins_json(&self) -> PathBuf {
         self.root.join("plugins.json")
     }
+    /// The copy of the zygo part of each plugin of the active set and its record `manifest.json` (PH§6.2), written by
+    /// the launcher: `<marketplace>/<name>/<version>/zygo/` under it.
+    pub fn plugin_set(&self) -> PathBuf {
+        self.root.join("plugin-set")
+    }
     pub fn overrides_json(&self) -> PathBuf {
         self.root.join("overrides.json")
     }

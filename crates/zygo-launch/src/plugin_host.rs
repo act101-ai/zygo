@@ -1,20 +1,22 @@
 //! The plugin step of a launch (plugin host design PH§6.9, PH§6.2, PH§6.8): the selected plugins with a zygo part
 //! are checked and precompiled; the active set goes to `plugins.json` and to the usage store.
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use zygo_config::Merged;
 use zygo_core::esc;
 use zygo_core::paths::Paths;
-use zygo_core::plugin_set::{ActivePlugin, ActiveSet};
+use zygo_core::plugin_set::{ActivePlugin, ActiveSet, CopyEntry, CopyFile, CopyRecord};
 use zygo_core::session_dir::SessionDir;
 use zygo_plugin_host::cache::{self, Cache};
 use zygo_plugin_host::session::cache_dir;
 use zygo_plugin_host::{Epoch, Host, HostOpts, MemoryLog, PluginSource, HOST_INTERFACE};
 use zygo_plugins::select::{PluginId, Selection};
 use zygo_plugins::snapshot::{approval_of, Approval};
+use zygo_plugins::store::StoredEntry;
 use zygo_plugins::{store, zygo_part};
 use zygo_usage::{plugin_set_id, PluginSetRow, Store};
 
@@ -27,12 +29,18 @@ use zygo_usage::{plugin_set_id, PluginSetRow, Store};
 ///
 /// The third value names each `default_on` plugin of the selection that is not in the active set, except a plugin
 /// whose intact store copy waits for approval or has no zygo part (D68): the session view holds it.
+///
+/// Under the store lock, the zygo part of each plugin of the set goes to `<session>/plugin-set/` (PH§6.2): each file
+/// a hard link to the store file, or a plain copy when the link fails, checked against the store entry. The record
+/// `plugin-set/manifest.json` holds the digests and hashes. A plugin's `store_dir` is its copy folder, so a later sync
+/// or a writer of the store does not change what the session loads. A copy that fails gives a line and no plugin.
 pub fn select(
     paths: &Paths,
     cfg: &Merged,
     sel: &Selection,
     failures: &[(String, String)],
     deadline: Instant,
+    sd: &SessionDir,
 ) -> (ActiveSet, Vec<String>, Vec<String>) {
     let toggles = zygo_core::module::toggle_keys()
         .into_iter()
@@ -60,8 +68,9 @@ pub fn select(
     let cache = Cache::new(&cache_dir(paths));
     let mut missing = Vec::new();
     let mut quiet = Vec::new();
+    let mut record = CopyRecord::default();
     for c in checked(paths, cfg, sel, failures, &mut lines, &mut missing, &mut quiet) {
-        let Checked { id, src, major, store_dir } = c;
+        let Checked { id, src, major, entry, store_dir: from } = c;
         if let Some(first) = set.plugins.iter().find(|a| a.name == src.manifest.name) {
             lines.push(format!("plugin {id}: plugin {} has the same name; plugin off", first.label()));
             continue;
@@ -81,6 +90,20 @@ pub fn select(
             lines.push(format!("plugin {id}: not compiled: {}; plugin off", esc(&format!("{e:#}"))));
             continue;
         }
+        let (store_dir, copied) = match copy_part(&from, &sd.plugin_set(), &entry, &src.manifest.wasm) {
+            Ok(r) => r,
+            Err(e) => {
+                lines.push(format!("plugin {id}: {}; plugin off", esc(&format!("{e:#}"))));
+                continue;
+            }
+        };
+        record.plugins.push(CopyEntry {
+            marketplace: src.marketplace.clone(),
+            plugin: src.manifest.name.clone(),
+            version: src.manifest.version.clone(),
+            digest: src.digest.clone(),
+            files: copied,
+        });
         let config = cfg.config.plugin.get(&src.manifest.name).and_then(|t| toml::to_string(t).ok()).unwrap_or_default();
         set.plugins.push(ActivePlugin {
             name: src.manifest.name,
@@ -94,6 +117,12 @@ pub fn select(
         });
     }
     drop(lock);
+    if !record.plugins.is_empty()
+        && let Err(e) = record.save(sd)
+    {
+        lines.push(format!("plugins: cannot write the plugin set copy: {}; zygo plugins off", esc(&format!("{e:#}"))));
+        set.plugins.clear();
+    }
     if !missing.is_empty() {
         lines.push(format!("plugins missing (offline): {}", missing.join(", ")));
     }
@@ -114,7 +143,37 @@ struct Checked {
     id: PluginId,
     src: PluginSource,
     major: u32,
+    entry: StoredEntry,
     store_dir: PathBuf,
+}
+
+/// The zygo part of the store copy `from`: `zygo/plugin.toml` and the component `zygo/<wasm>`, each a hard link in the
+/// copy folder of `entry` under `root` (a plain copy when the link fails), then read back and checked against the
+/// store entry's hash. Gives the copy folder and the hash of each copied file (the caller holds the store lock).
+fn copy_part(from: &Path, root: &Path, entry: &StoredEntry, wasm: &str) -> anyhow::Result<(PathBuf, BTreeMap<String, CopyFile>)> {
+    let dir = root.join(&entry.marketplace).join(&entry.plugin).join(&entry.version);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    let mut files = BTreeMap::new();
+    for rel in ["zygo/plugin.toml".to_string(), format!("zygo/{wasm}")] {
+        let want = entry.files.get(&rel).ok_or_else(|| anyhow::anyhow!("{rel}: not a file of the store entry"))?;
+        let (src, dst) = (from.join(&rel), dir.join(&rel));
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if std::fs::hard_link(&src, &dst).is_err() {
+            let _ = std::fs::remove_file(&dst);
+            std::fs::copy(&src, &dst).map_err(|e| anyhow::anyhow!("{rel}: cannot copy: {e}"))?;
+        }
+        let sha256 = zygo_usage::sha256_hex(&std::fs::read(&dst)?);
+        if sha256 != want.sha256 {
+            let _ = std::fs::remove_dir_all(&dir);
+            anyhow::bail!("{rel}: the copy differs from the store manifest");
+        }
+        files.insert(rel, CopyFile { sha256 });
+    }
+    Ok((dir, files))
 }
 
 /// The selected plugins of `sel` whose store copy is intact, whose code is approved, that have a zygo part, a host
@@ -173,7 +232,7 @@ fn checked(
             continue;
         }
         let src = PluginSource { marketplace: id.marketplace.clone(), manifest: m, wasm: part.wasm, digest: part.digest };
-        out.push(Checked { id: id.clone(), src, major, store_dir: p.dir.clone() });
+        out.push(Checked { id: id.clone(), src, major, entry: p.entry.clone(), store_dir: p.dir.clone() });
     }
     out
 }

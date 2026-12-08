@@ -694,9 +694,11 @@ fn migrates(c: &Cmd) -> bool {
 }
 
 /// `zygo_plugins::migrate::run` for the paths of the environment; a failure is one warning line (the alias still
-/// gives the correct selection, and the next command tries again).
+/// gives the correct selection, and the next command tries again). The team layer is read only when the rewrite would
+/// add the user entry `act101` (MK§6.8): the session's `team.toml`, else the configured server.
 fn migrate_state() {
-    if let Err(e) = zygo_plugins::migrate::run(&Paths::from_env()) {
+    let team = || verbs::team(&cli_ctx(), "migrate").map_err(|e| e.to_string());
+    if let Err(e) = zygo_plugins::migrate::run(&Paths::from_env(), &team) {
         eprintln!("zygo: plugin id migration: {e}; the legacy ids are still read as zygo ids");
     }
 }
