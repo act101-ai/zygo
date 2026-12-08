@@ -160,9 +160,12 @@ for f in sorted(sys.argv[2:]):
 print(out)
 PY
 }
-# first_err <file>: its first line that says something (no blank line, no ERROR or ERRORS heading, no
-# "plugin <name>: <x> not found" line of a marketplace plugin), blanks and colour codes removed.
+# first_err <file>: OpenCode's own error line (the line after an ERROR or ERRORS heading); else its first line that says
+# something (no blank line, no heading, no "plugin <name>: <x> not found" line of a marketplace plugin), blanks and colour
+# codes removed. A zygo warning line (a plugin that needs approval) comes before the error and is not the error.
 first_err() {
+  _fe=$(sed 's/\x1b\[[0-9;]*m//g; s/^[[:space:]]*//' "$1" | sed -n '/^ERRORS\{0,1\}$/{n;p;q;}' | cut -c1-160)
+  [ -z "$_fe" ] || { echo "$_fe"; return; }
   sed 's/\x1b\[[0-9;]*m//g; s/^[[:space:]]*//' "$1" | sed -n '/^$/d; /^ERRORS\{0,1\}$/d; /^plugin [^ ]*: .* not found$/d; p' | sed -n '1p' | cut -c1-160
 }
 
@@ -192,11 +195,30 @@ rc=0; run_zygo opencode -- debug config </dev/null >"$RUN/dc.json" 2>"$RUN/p4.er
 # The output is a list of the config sources; the agents entries are in the one that has "agent" or "agents".
 p4=$(jq -c '[.. | objects | select(has("agent") or has("agents")) | (.agent // .agents) | {build: .build, title: .title}] | .[0] // "no agent entries"' "$RUN/dc.json" 2>/dev/null || echo "not JSON")
 echo "P4 debug config: exit $rc; $p4; stderr: $(first_err "$RUN/p4.err")" >>"$P"
-# P5 and P6 (w): a TUI launch with -m<v>, and with a --model that has no value (no terminal; recorded only).
-rc=0; run_zygo opencode -- -mzygo/code </dev/null >"$RUN/p5.out" 2>"$RUN/p5.err" || rc=$?
-echo "P5 TUI -mzygo/code: exit $rc; stderr: $(first_err "$RUN/p5.err")" >>"$P"
-rc=0; run_zygo opencode -- --model </dev/null >"$RUN/p6.out" 2>"$RUN/p6.err" || rc=$?
-echo "P6 TUI --model (no value): exit $rc; stderr: $(first_err "$RUN/p6.err")" >>"$P"
+# P5 and P6 (w, [phase5:96]): a TUI launch with -m<v>, and with a --model that has no value, raw (no zygo, so
+# zygo removes no flag) and with no user plugin in the config folder: the error line is OpenCode's own. No terminal.
+raw_row() { # <label> <args...>: the exit code and the error line (the line after the ERROR heading) of a raw call
+  l=$1; shift
+  rc=0; live_exec "$OPENCODE_BIN" "$@" </dev/null >"$RUN/raw.out" 2>&1 || rc=$?
+  e=$(sed 's/\x1b\[[0-9;]*m//g; s/^[[:space:]]*//' "$RUN/raw.out" | sed -n '/^ERRORS\{0,1\}$/{n;p;q;}' | cut -c1-160)
+  if [ "$rc" -eq 124 ]; then e="ran to the bound (accepted)"; fi
+  echo "$l args=$*; exit $rc; reading: ${e:-no error line}" >>"$P"
+}
+raw_row P5 -mzygo/code
+raw_row P6 --model
+# P9 and P10 (OP-2): `-m=<v>` for run (through zygo: the model of the request) and for the TUI (raw); `--auto --auto`
+# for run (through zygo: the prompt reaches the mock when the flag is accepted twice).
+rc=0; run_zygo opencode -- run -m=zygo/code "tracer-parse-eq" </dev/null >"$RUN/p9.out" 2>"$RUN/p9.err" || rc=$?
+i=$(req_info tracer-parse-eq); p9=${i%%"	"*}
+echo "P9 args=run -m=zygo/code; exit $rc; reading: model of the request ${p9:-none (exit $rc: $(first_err "$RUN/p9.err"))}" >>"$P"
+raw_row P9 -m=zygo/code
+rc=0; run_zygo opencode -- run --auto --auto "tracer-parse-twice" </dev/null >"$RUN/p10.out" 2>"$RUN/p10.err" || rc=$?
+i=$(req_info tracer-parse-twice); t=${i#*"	"}
+echo "P10 args=run --auto --auto; exit $rc; reading: prompt ${t:-none (exit $rc: $(first_err "$RUN/p10.err"))}" >>"$P"
+# P11 (OP-2): the TUI forms of --standalone that are not a bare flag (raw; the TUI runs to the bound when it accepts them).
+raw_row P11 --standalone=false
+raw_row P11 --standalone false
+raw_row P11 --no-standalone
 stop_mock
 # P7 (cc): which help an unknown root flag before `service` gives; only --help runs, so the service is not
 # reached. Line 2 of each help text names it (line 1 is DESCRIPTION in both).
@@ -204,14 +226,40 @@ root_l=$(sed -n '2p' "$REPO_DIR/fixtures/opencode/help/opencode.txt" | sed 's/^ 
 svc_l=$(sed -n '2p' "$REPO_DIR/fixtures/opencode/help/service.txt" | sed 's/^ *//')
 help_of() {
   live_exec "$OPENCODE_BIN" "$@" </dev/null >"$RUN/p7.out" 2>&1 || true
-  if grep -qF -- "$svc_l" "$RUN/p7.out"; then echo service; elif grep -qF -- "$root_l" "$RUN/p7.out"; then echo root; else echo "neither ($(first_err "$RUN/p7.out"))"; fi
+  if grep -qF -- "$root_l" "$RUN/p7.out"; then echo root; elif grep -qF -- "$svc_l" "$RUN/p7.out"; then echo service; else echo "neither ($(first_err "$RUN/p7.out"))"; fi
 }
 p7a=$(help_of --pure service --help)
 p7b=$(help_of -m service --help)
 echo "P7 --pure service --help: $p7a help; -m service --help: $p7b help" >>"$P"
+# P8 ([phase5:212]): which command the walk of `subcommand` finds; only --help runs. A flag before the word that names a
+# command takes no word, except a root value flag (`--session`, `-s`, `--log-level`, ...) and a boolean before `true`.
+help_reading() {
+  live_exec "$OPENCODE_BIN" "$@" </dev/null >"$RUN/p8.out" 2>&1 || true
+  # The root help lists each command name with its text, so the root help is tested first.
+  if grep -qF -- "$root_l" "$RUN/p8.out"; then echo "root help"; return; fi
+  for c in service pair; do
+    if grep -qF -- "$(sed -n '2p' "$REPO_DIR/fixtures/opencode/help/$c.txt" | sed 's/^ *//')" "$RUN/p8.out"; then echo "$c help"; return; fi
+  done
+  echo "neither ($(first_err "$RUN/p8.out"))"
+}
+for f in "--session service --help" "--pure X service --help" "-xs pair --help" "X service --help" \
+  "--model X pair --help" "--print-logs true pair --help" "--print-logs X pair --help" "--log-level pair --help" \
+  "--log-level debug pair --help" "--session X service --help"; do
+  # shellcheck disable=SC2086
+  echo "P8 args=$f; reading: $(help_reading $f)" >>"$P"
+done
+# P12 ([phase5:80]): where --standalone goes after a group; the group alone prints its help.
+for f in "machine --standalone list" "machine list --standalone" "session --standalone list" "session list --standalone" \
+  "auth --standalone list" "auth list --standalone" "machine --standalone" "session --standalone" "auth --standalone"; do
+  rc=0
+  # shellcheck disable=SC2086
+  live_exec "$OPENCODE_BIN" $f </dev/null >"$RUN/p12.out" 2>&1 || rc=$?
+  e=$(sed 's/\x1b\[[0-9;]*m//g' "$RUN/p12.out" | sed -n '/--standalone starts a server/p' | cut -c1-160)
+  echo "P12 args=$f; exit $rc; reading: ${e:-no refusal line}" >>"$P"
+done
 LIVE_TIMEOUT=
 scrub "$P" >"$FX/oc-parse.txt"
-if [ "$p1" = value ] && [ "$p2" = value ] && [ "$p3" = live-mock-code ] && [ "$p4" != "not JSON" ] && [ "$p4" != '"no agent entries"' ] && [ "$p7a" = root ] && [ "$p7b" = root ]; then
+if [ "$p1" = value ] && [ "$p2" = value ] && [ "$p3" = live-mock-code ] && [ "$p4" != "not JSON" ] && [ "$p4" != '"no agent entries"' ] && [ "$p7a" = service ] && [ "$p7b" = service ]; then
   r=pass
 else
   r=fail

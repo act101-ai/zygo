@@ -159,8 +159,8 @@ fn unresolved_key_is_missing() {
 }
 
 /// The request path: a candidate whose key does not resolve drops and the next one serves; when each candidate
-/// dropped for that reason the reply is 503 `zygo_provider_key_missing`; when another reason dropped one, it is
-/// `zygo_provider_unavailable`.
+/// dropped for that reason the reply is 503 `zygo_provider_key_missing`; an unpinned `claude` candidate with no login
+/// does not count (PX-1), so `m-kinds` (`gone`, then `sub`) is `zygo_provider_key_missing` too.
 #[test]
 fn unresolved_key_drops_candidate() {
     let h = harness();
@@ -174,7 +174,7 @@ fn unresolved_key_drops_candidate() {
         assert_eq!((s.as_u16(), error_type(&b)), (503, "zygo_provider_key_missing".to_string()), "{model}");
     }
     let (s, _, b) = h.post(M, &msg_for("m-kinds"));
-    assert_eq!((s.as_u16(), error_type(&b)), (503, "zygo_provider_unavailable".to_string()));
+    assert_eq!((s.as_u16(), error_type(&b)), (503, "zygo_provider_key_missing".to_string()));
     assert_eq!(h.upstream_bodies().len(), 1, "no dropped candidate reaches the upstream");
 }
 
@@ -186,7 +186,7 @@ fn kind_without_impl_drops_candidate() {
     for k in [Kind::Claude] {
         let r = credential(&provider(k, None), &keys(&key_value()));
         assert_eq!(r.err(), Some(Missing::NoLogin), "{k}");
-        assert!(!kind::usable(&provider(k, None), &keys(&key_value()), agent()), "{k}");
+        assert!(!kind::usable(&provider(k, None), &keys(&key_value()), agent(), false), "{k}");
     }
     let h = harness();
     h.reply_with(200, "application/json", OK.to_vec());
@@ -199,13 +199,13 @@ fn kind_without_impl_drops_candidate() {
 #[test]
 fn usable_is_the_stage_5_check() {
     let k = keys(&key_value());
-    assert!(kind::usable(&provider(Kind::ApiKey, Some("k-set")), &k, agent()));
-    assert!(kind::usable(&provider(Kind::ApiKey, None), &k, agent()));
-    assert!(!kind::usable(&provider(Kind::ApiKey, Some("k-gone")), &k, agent()));
+    assert!(kind::usable(&provider(Kind::ApiKey, Some("k-set")), &k, agent(), false));
+    assert!(kind::usable(&provider(Kind::ApiKey, None), &k, agent(), false));
+    assert!(!kind::usable(&provider(Kind::ApiKey, Some("k-gone")), &k, agent(), false));
     let off = Provider { enabled: false, ..provider(Kind::ApiKey, Some("k-set")) };
-    assert!(!kind::usable(&off, &k, agent()));
+    assert!(!kind::usable(&off, &k, agent(), false));
     let clear = Provider { base_url: "http://upstream.invalid".into(), ..provider(Kind::ApiKey, Some("k-set")) };
-    assert!(!kind::usable(&clear, &k, agent()));
+    assert!(!kind::usable(&clear, &k, agent(), false));
 }
 
 /// The credential never prints its secret.

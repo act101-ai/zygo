@@ -218,9 +218,12 @@ fn yargs_number(s: &str) -> bool {
 /// Whether the OpenCode flag `token` takes `after`, the next token, as its value (FIX-24 matrix; FIX-31): `=` or
 /// a `--no-` prefix: never; the name is the token for a long flag and `-<last letter>` for a short token, because the
 /// value goes to the last letter; a name in `booleans` takes only `true` or `false`; any other name takes the next token
-/// unless it starts with `-`. The one value rule of [`subcommand`] (with the subcommand-word rule of [`walk`]) and of
-/// the AU30 walk. The booleans are the 2.x tables (V§6.3.1); the value rule is the yargs rule of 1.19.6, which no
-/// premise has measured for 2.x (D61 k, w).
+/// unless it starts with `-`. The one value rule of the AU30 walk. The booleans are the 2.x tables (V§6.3.1). The
+/// value rule is the yargs rule of 1.19.6. OpenCode 2.4.3 measured: `run --auto false` takes `false` (OC-PARSE P1);
+/// `run --tracer-x val` is refused, `Unrecognized flag`, exit 1 (P2), so an unlisted flag of a command never reaches a
+/// launch; at the root an unknown flag takes no word (P8: `--pure X service --help` prints the root help, as does
+/// `--model X pair --help`). The walk of [`subcommand`] and [`command_path`] therefore apply this rule only to a flag
+/// with a value by the pinned help ([`takes_pinned_value`]).
 fn takes_value(token: &str, after: Option<&str>, booleans: &[&str]) -> bool {
     if token.contains('=') || token.starts_with("--no-") {
         return false;
@@ -267,8 +270,11 @@ pub const SUBCOMMANDS: &[&str] = &[
     "serve",
 ];
 
-/// The command paths whose pinned help lists `--standalone` (V§6.1.2): the root (the TUI, the empty path) first. A
-/// test compares the table with the help files of `fixtures/opencode/help/`.
+/// The command paths whose pinned help lists `--standalone` and that accept it on 2.4.3 (V§6.1.2): the root (the TUI,
+/// the empty path) first. `machine` is not here: its help lists the flag, and OpenCode 2.4.3 exits 1 with `--standalone
+/// starts a server for this command only; a machine needs one that keeps running` for `machine --standalone list` and
+/// for `machine list --standalone` (OC-PARSE P12). `session` and `auth` accept the flag after the group word and after
+/// the leaf (P12). A test compares the table with the help files of `fixtures/opencode/help/`.
 pub const STANDALONE: &[&[&str]] = &[
     &[],
     &["run"],
@@ -279,7 +285,6 @@ pub const STANDALONE: &[&[&str]] = &[
     &["reload"],
     &["stats"],
     &["auth"],
-    &["machine"],
     &["debug", "config"],
     &["debug", "agents"],
     &["mcp", "list"],
@@ -294,8 +299,9 @@ pub fn subcommand(args: &[String]) -> Option<(usize, &str)> {
 }
 
 /// The words of the command path of `args` with their token index: the [`subcommand`], then, only when the two words
-/// are a path of [`STANDALONE`], the next token after it that is not a flag and not a flag value (before `--`). Empty
-/// for a TUI launch.
+/// are a path of [`STANDALONE`], the next token after it that is not a flag and not a flag value (before `--`). A flag
+/// takes the next word only when the pinned help says so ([`takes_pinned_value`]); the word that completes a path is
+/// the path word after any other flag (`debug --pure config` is `debug config`). Empty for a TUI launch.
 pub fn command_path(args: &[String]) -> Vec<(usize, &'static str)> {
     let Some((at, sub)) = subcommand(args) else { return Vec::new() };
     // The static name of the table entry; `subcommand` gives only names of SUBCOMMANDS (the one rule of V§6.1.2).
@@ -314,20 +320,36 @@ pub fn command_path(args: &[String]) -> Vec<(usize, &'static str)> {
             }
             break;
         }
-        if takes_value(token, args.get(next).map(String::as_str), COMMAND_BOOLEANS) {
+        if takes_pinned_value(token, args.get(next).map(String::as_str)) {
             next += 1;
         }
     }
     path
 }
 
+/// Whether the flag `token` takes `after` as its value by the pinned help: [`takes_value`], and the flag is a
+/// boolean of [`COMMAND_BOOLEANS`] before `true` or `false`, a root value flag ([`ROOT_VALUE_FLAGS`]) or a row of
+/// [`ARG_FLAGS`] with [`Arity::Required`] or [`Arity::Variadic`]. An unlisted flag takes no word: OpenCode 2.4.3 refuses
+/// it in a command and reads the next word as the directory at the root (OC-PARSE P2, P8).
+fn takes_pinned_value(token: &str, after: Option<&str>) -> bool {
+    if !takes_value(token, after, COMMAND_BOOLEANS) {
+        return false;
+    }
+    let name = value_name(token);
+    COMMAND_BOOLEANS.contains(&name.as_str())
+        || ROOT_VALUE_FLAGS.contains(&name.as_str())
+        || ARG_FLAGS.iter().any(|f| f.arity != Arity::None && f.names.contains(&name.as_str()))
+}
+
 /// The first token of `args` that does not start with `-` (or is `-`) and is not the value of a flag, and its index
 /// (W§7.2; FIX-24 diff review round 3, findings 2 and 5). Whether a flag (long or short, listed in the table or not)
 /// takes the next token is [`takes_value`] with the booleans of [`COMMAND_BOOLEANS`] (OpenCode 2 design V§6.3.1, D61 t):
 /// the root booleans of [`GLOBAL_BOOLEANS`] and also each command boolean, which is not a valid root form before a
-/// subcommand, so that no boolean hides the subcommand (and so the refusal). A flag that is not in
-/// [`ROOT_VALUE_FLAGS`] does not take a name of [`SUBCOMMANDS`] (OpenCode 2.4.3 reads it as the subcommand, oc-parse
-/// P7; OC-12). `--` ends the flags and there is no subcommand after it. [`subcommand`] filters it.
+/// subcommand, so that no boolean hides the subcommand (and so the refusal). Only a flag of [`ROOT_VALUE_FLAGS`] takes
+/// the next word, and a boolean takes `true` or `false`: OpenCode 2.4.3 reads the next word after any other flag as the
+/// first positional, so `--pure service --help` is the `service` help (oc-parse P7; OC-12) and `--pure X service --help`
+/// is the root help, with `X` as the directory (oc-parse P8; [phase5:212]). `--` ends the flags and there is no
+/// subcommand after it. [`subcommand`] filters it.
 fn walk(args: &[String]) -> Option<(usize, &str)> {
     let mut next = 0;
     while next < args.len() {
@@ -340,10 +362,10 @@ fn walk(args: &[String]) -> Option<(usize, &str)> {
             return Some((next - 1, token));
         }
         let after = args.get(next).map(String::as_str);
-        // OC-12 (oc-parse P7): a name of SUBCOMMANDS is the subcommand, not the value of an unknown flag or of a flag
-        // that is not a root value flag of 2.4.3; a root value flag takes the next word as its help says.
-        let subcommand_word = after.is_some_and(|w| SUBCOMMANDS.contains(&w));
-        if takes_value(token, after, COMMAND_BOOLEANS) && (!subcommand_word || ROOT_VALUE_FLAGS.contains(&value_name(token).as_str())) {
+        // OC-12, OP-1 (oc-parse P7, P8): only a root value flag takes the next word, and a boolean takes `true` or
+        // `false`; the word after an unknown flag or after a flag that is not a root flag is a positional.
+        let name = value_name(token);
+        if takes_value(token, after, COMMAND_BOOLEANS) && (ROOT_VALUE_FLAGS.contains(&name.as_str()) || COMMAND_BOOLEANS.contains(&name.as_str())) {
             next += 1;
         }
     }

@@ -379,12 +379,9 @@ impl SessionState {
     pub fn main_provider(&self, cfg: &Merged, keys: &dyn KeyResolver) -> Option<Provider> {
         let r = resolve::resolve(&self.config.main_role, self.agent.spec().dialect, self, cfg).ok()?;
         let require_zdr = cfg.config.proxy.require_zdr;
-        r.candidates.into_iter().find(|p| {
-            let usable = match p.kind {
-                ProviderKind::Claude => p.enabled && allowed(&p.base_url, &[]) && self.mode == LaunchMode::Login,
-                _ => kind::usable(p, keys, self.agent),
-            };
-            usable && !(require_zdr && !p.flags.zdr)
+        r.candidates.into_iter().find(|p| match p.kind {
+            ProviderKind::Claude => p.enabled && !(require_zdr && !p.flags.zdr) && allowed(&p.base_url, &[]) && self.mode == LaunchMode::Login,
+            _ => kind::usable(p, keys, self.agent, require_zdr),
         })
     }
 

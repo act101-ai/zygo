@@ -92,6 +92,9 @@ impl Stage for ProviderStage {
         // §7.4: the candidates are the enabled providers; §6.2: key_missing when each one lacked its key.
         let enabled = ctx.candidates.iter().filter(|c| c.provider.enabled).count();
         let mut missing = 0;
+        // An unpinned `claude` candidate that drops for no login is no cause an operator can fix with a key: it does
+        // not count in `enabled` for the key-missing rule (A§5.4).
+        let mut unpinned_claude_dropped = 0;
         let mut kept = Vec::with_capacity(enabled);
         let candidates = std::mem::take(&mut ctx.candidates);
         let req = kind::RequestCtx { keys: &*self.keys, agent: ctx.session.agent, headers: &ctx.headers };
@@ -124,6 +127,9 @@ impl Stage for ProviderStage {
                 }
                 Err(Missing::NoLogin) => {
                     claude_no_login |= c.provider.kind == ProviderKind::Claude;
+                    if c.provider.kind == ProviderKind::Claude && !pinned {
+                        unpinned_claude_dropped += 1;
+                    }
                     if c.provider.kind == ProviderKind::Codex && codex_no_login.is_none() {
                         codex_no_login = Some(c.provider.name.clone());
                     }
@@ -144,6 +150,7 @@ impl Stage for ProviderStage {
         if let Some(p) = codex_no_login {
             return Err(ZygoError::auth_missing(&p));
         }
+        let enabled = enabled - unpinned_claude_dropped;
         Err(if enabled > 0 && missing == enabled {
             ZygoError::new(StatusCode::SERVICE_UNAVAILABLE, "zygo_provider_key_missing", "no provider key for this model")
         } else {

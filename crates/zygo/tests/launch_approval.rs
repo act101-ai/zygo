@@ -220,7 +220,7 @@ fn launch_approval_not_interactive_never_reads() {
         ("Claude Code --print", cc, s(&["--print"]), &none, true),
         // Review finding F2: OpenCode's print mode is the subcommand `run`.
         ("OpenCode run", oc, s(&["run", "task"]), &none, true),
-        ("OpenCode --model m run", oc, s(&["--model", "m", "run", "task"]), &none, true),
+        ("OpenCode --log-level debug run", oc, s(&["--log-level", "debug", "run", "task"]), &none, true),
         ("ZYGO_SESSION empty", cc, s(&[]), &session, true),
         ("ZYGO_WORKSPACE", oc, s(&[]), &pane, true),
     ];
