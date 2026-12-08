@@ -44,16 +44,16 @@
 | BG-1 | Every shell group that a subagent's Bash call leaves running blocks the first stop and dies at the stop that passes, on Linux and macOS · 5 🥟 | OP-2 | TODO | judgment | — |
 | BG-2 | A Claude Code session allows the bg-mark line, so a rewritten Bash call keeps the permission decision of its original · 2 🥟 | BG-1, LM-1, TR-1 | TODO | implementation | — |
 | ML-4 | `zygo workspace` shows each member's name, and the live check LC_EN measures it · 2 🥟 | LM-1 | TODO | implementation | — |
-| ML-5 | The OpenCode member test runs the plugin workspace hook, and the dead core hook is gone · 5 🥟 | ML-2 | TODO | judgment | — |
-| ML-6 | The moved mail sync tests assert again what the old tests asserted, or the report proves why not · 3 🥟 | ML-1 | TODO | judgment | — |
-| ML-7 | The no-mail-content walks of S§19 #24 run again against the plugin sync · 5 🥟 | ML-6 | TODO | implementation | — |
+| ML-5 | The OpenCode member test runs the plugin workspace hook, and the dead core hook is gone · 5 🥟 | ML-2 | DROPPED(deferred to docs/backlog.md: D101) | judgment | — |
+| ML-6 | The moved mail sync tests assert again what the old tests asserted, or the report proves why not · 3 🥟 | ML-1 | DROPPED(deferred to docs/backlog.md: D101) | judgment | — |
+| ML-7 | The no-mail-content walks of S§19 #24 run again against the plugin sync · 5 🥟 | ML-6 | DROPPED(deferred to docs/backlog.md: D101) | implementation | — |
 | MP-1 | A marketplace entry of the form `git-subdir` syncs a plugin from a folder of a GitHub repository, and a moved marketplace pin resolves each external plugin again · 3 🥟 | HH-1, TR-1, ML-4 | TODO | implementation | — |
 | MP-2 | `zygo:act-lite` from the folder `plugin` of `act101-ai/act-lite` is delivered at each version with no question, and no other plugin or source gets that approval · 2 🥟 | MP-1 | TODO | judgment | — |
 | MP-4 | The vendoring tool of act-lite is gone, and no test of `zygo-plugins` reads the vendored copy · 1 🥟 | MP-3, TR-1, CI-1 | TODO | mechanical | — |
 | MP-5 | The zygo marketplace tree lists act-lite as an external entry of `act101-ai/act-lite`, and the zygo repository holds no act-lite copy · 2 🥟 | MP-1, MP-2, MP-4, ST-1 | TODO | implementation | — |
 | DR-1 | Each `zygo doctor` line and each launch notice tells the truth about the session · 8 🥟 | ST-1, MP-2 | TODO | judgment | — |
 | SP-1 | Each spec, user doc and module comment named by the phase 11 spec-gap lines states the code as built · 3 🥟 | CI-1, MP-5, DR-1, BG-2, US-1 | TODO | mechanical | — |
-| RL-1 | The workspace builds as version 0.9.1, and the global backlog holds no line that phase 11 closed · 1 🥟 | SP-1, ML-3, ML-5, ML-7, PX-1 | TODO | mechanical | — |
+| RL-1 | The workspace builds as version 0.9.1, and the global backlog holds no line that phase 11 closed · 1 🥟 | SP-1, ML-1, ML-2, ML-3, PX-1 | TODO | mechanical | — |
 
 ## Log
 
