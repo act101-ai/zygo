@@ -26,7 +26,7 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| H1 | Phase-7 backlog cleanup and docs sweep: fixed, obsolete and duplicate lines gone; CLAUDE.md names the plugin proxy stage; workspace.rs comments name the V2 `message` hook · 1 🥟 | — | TODO | mechanical | — |
+| H1 | Phase-7 backlog cleanup and docs sweep: fixed, obsolete and duplicate lines gone; CLAUDE.md names the plugin proxy stage; workspace.rs comments name the V2 `message` hook · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/phase8/H1; attempts=0 |
 | H2 | `SessionView::load` refuses a linked or oversized `view.json` (SL-8 L4) · 2 🥟 | H1 | TODO | implementation | — |
 | H3 | `zygo marketplace add --ref` refuses a ref below the built-in pin (fix3) · 2 🥟 | H1 | TODO | implementation | — |
 | H4 | Plugin verb stdout and stderr reach the terminal with control sequences escaped (PH-10) · 2 🥟 | H1 | TODO | implementation | — |
