@@ -1,0 +1,44 @@
+# Phase 9 Work Graph
+
+<!-- work-graph -->
+
+**Goal:** Remediate the ten lines of the phase-8 backlog for release v0.8.3.
+**Authority:** the operator's approval "approve" (2026-12-08) of the 10-item list and the three author's calls, and "you have the con. execute the new batch" (2026-12-08); `docs/work/phase8/backlog.md`; `docs/specs/2026-12-03-plugin-host-design.md`; `docs/specs/2026-11-20-workspaces-design.md`; `docs/specs/2026-11-29-ci-result-cascade-design.md`
+**Run:** parallel=3 · worktrees=.worktrees/phase9/ · disk-per-node=—
+
+## Global constraints
+
+- Each Acceptance command runs one crate and one test target; no full-suite or package-wide run — "each Acceptance command scoped to one crate and one test target, ≤10 s per test" (2026-12-08)
+- Tests and CI cover only the blast radius of the change — "Scope tests and CI to the blast radius of the change." (2026-12-08)
+- At most 5 minutes of testing per node, and each test finishes in 10 s or less — "At most 5 minutes of testing per work item, 10 seconds per test, and 25 minutes per PR CI run." (2026-12-08)
+- In CI, no test runs twice — `docs/specs/2026-11-29-ci-result-cascade-design.md`
+- Format: `cargo fmt --all --check` passes — `CLAUDE.md`
+- Each plugin text that reaches a terminal passes the scrub of module text — `docs/specs/2026-12-03-plugin-host-design.md`
+- The three author's calls are approved: a non-first-party `role-guard` or `work` hook is dropped with one warning line; on non-unix `SessionView::load` refuses a link; `user_sets` answers "not set" for a credential key and `server.token` — "approve" (2026-12-08)
+- The release is v0.8.3: an odd patch number for the project's own changes — `CLAUDE.md`
+
+## Verification floor
+
+- Rust: `cargo fmt --all --check`, then the Acceptance command of each node, one crate and one target each
+- Docs: `sh scripts/check-premises.sh`
+
+## Nodes
+
+| ID | Node | Depends | State | Capability | Refs |
+|----|------|---------|-------|------------|------|
+| J1 | Only the first-party `zygo-work` supplies the `role-guard` and `work` hooks; another plugin's hook of that name is dropped with one warning line (review M2) · 5 🥟 | — | TODO | judgment | — |
+| J2 | The `warn` lines of the `work` hook pass the scrub of module text before stderr (review M3) · 2 🥟 | J1 | TODO | implementation | — |
+| J3 | `drain::hooks_off` stops its `settings.json` read at a size cap (H2 report) · 1 🥟 | — | TODO | implementation | — |
+| J4 | The test `run_until_gives_the_output_read_so_far_when_a_child_holds_the_pipe` cannot fail with ETXTBSY (PR #409 CI) · 2 🥟 | — | TODO | implementation | — |
+| J5 | On non-unix, `SessionView::load` refuses a linked `view.json`; the 1 MiB cap stays (review L3) · 2 🥟 | — | TODO | implementation | — |
+| J6 | The doctor preview fail line holds no panic payload, the panic guard swaps no process-wide hook per call, and `plugin_segments` runs under the guard (review L4, H9 report) · 3 🥟 | — | TODO | judgment | — |
+| J7 | A plugin gets no provider `key` ref or `account` through a declared section, and `user_sets` answers "not set" for a credential key and `server.token` (review L5) · 3 🥟 | J4 | TODO | judgment | — |
+| J8 | A refused `zygo marketplace add` removes no old cache and no stale probe (H3 report) · 1 🥟 | — | TODO | mechanical | — |
+| J9 | A test shows that `run_code` escapes control sequences in plugin verb stdout and stderr (H4 report) · 1 🥟 | — | TODO | mechanical | — |
+| J10 | `loadout show` does not follow a link when it decides whether a content value names a file (H2 report) · 1 🥟 | — | TODO | mechanical | — |
+
+## Log
+
+| Date | Event |
+|------|-------|
+| 2026-12-08 | Graph created from the operator's approval of the 10-item phase-8 backlog list. |
