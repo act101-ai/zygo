@@ -1,7 +1,7 @@
 #!/bin/sh
 # Writes the zygo marketplace tree (MK§6.3, D15) to target/marketplace/:
 #   README.md, LICENSE                 from marketplace/
-#   plugins/act-lite/                  from marketplace/plugins/act-lite/ (the copy of scripts/vendor-act-lite.sh)
+#   plugins/act-lite/                  from marketplace/plugins/act-lite/
 #   plugins/zygo/                      the client plugin zygo (MK§6.7): the commands and the skill of the binary, written by
 #                                      `cargo run -p zygo-plugins --example client_plugin`
 #   plugins/<name>/                    one for each folder of target/plugins/ (scripts/build-plugins.sh)

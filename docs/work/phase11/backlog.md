@@ -15,3 +15,8 @@
 - A user `[provider.claude.flags]` table with no `kind` replaces the built-in `claude` kind, so the provider loads as `ApiKey` and its route is dropped [crates/zygo-config] (found in PX-1)
 - A TUI launch with `--model zygo/lead run hi` removes the pick and walks again, so the rest becomes a `run` launch with the token first (`--session=ses_1 run --standalone hi`); OpenCode 2.4.3 refuses `--model` at the root [crates/zygo-launch] (found in OP-1)
 - The doc comment of `git-ext.run` still says set-env takes any `GIT_*` key; HH-1 made it an allow-list [crates/zygo-plugin-host/wit/host.wit:371] (found in HH-1)
+- `CLAUDE.md` (the `marketplace/` line), `docs/specs/2026-11-18-zygo-design.md`, `docs/specs/2026-12-07-zygo-marketplace-design.md` and `marketplace/act-lite.pin` still name the removed `scripts/vendor-act-lite.sh` [CLAUDE.md] (found in MP-4)
+- `call_bounds.rs` does not exercise `spawn.run-until` and `git-ext.run-until`, which share the bounded helper [crates/zygo-plugin-host/tests/call_bounds.rs] (found in HH-2)
+- The call end is taken at the start of `invoke`, so instance creation counts against the call limit [crates/zygo-plugin-host/src/host.rs:468] (found in HH-2)
+- `--standalone=0` and other off values beyond the three measured forms are not refused (OC-PARSE P11 measured three) [crates/zygo-launch/src/client/opencode/mod.rs] (found in OP-2)
+- The full `all` part of `run-opencode.sh` was not rerun after the new `session.deleted` delete step; `v2_probe.py` lists `session.deleted` as a 1.x name [scripts/premises/opencode/v2_probe.py:515] (found in OP-2)

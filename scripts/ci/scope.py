@@ -191,7 +191,6 @@ ALONE_READS = (
     ("docs/premises.md", ("zygo-config", "zygo-core", "zygo-hooks", "zygo-proxy", "zygo-workspace")),
     ("docs/specs/2026-11-18-zygo-design.md", ("zygo-config",)),
     ("README.md", ("zygo-proxy",)),
-    ("fixtures/act-lite", ("zygo-plugins",)),
     ("fixtures/claude-code", ("zygo-launch", "zygo-redact", "zygo-workspace")),
     ("fixtures/claude-code/hooks", ("zygo-work",)),
     ("fixtures/claude-code/q7", ("zygo-proxy",)),
@@ -217,7 +216,6 @@ ALONE_READS = (
     ("marketplace", ("zygo-plugins",)),
     ("scripts/build-marketplace.sh", ("zygo-plugins",)),
     ("scripts/publish-marketplace.sh", ("zygo-plugins",)),
-    ("scripts/vendor-act-lite.sh", ("zygo-plugins",)),
     # The default set of first-party plugins (PH-16): the tests of DEFAULT_SET_CRATES install the plugins that
     # scripts/build-plugins.sh builds from plugins/ into target/plugins (zygo_plugins::testing, feature
     # test-support), so the source and the build script are inputs of these crates. zygo gets plugins/ through its

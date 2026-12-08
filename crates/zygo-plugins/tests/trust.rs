@@ -7,7 +7,7 @@ mod common;
 use common::*;
 use zygo_config::{load, load_with_builtin, LoadContext, Merged};
 use zygo_core::paths::Paths;
-use zygo_plugins::builtin::{approved, render_approved, write_fixture};
+use zygo_plugins::builtin::{approved, render_approved};
 use zygo_plugins::migrate::{self, Migrated};
 use zygo_plugins::select::{selection, PluginId};
 use zygo_plugins::snapshot::{approval_of, delivered_in, Approval};
@@ -229,14 +229,11 @@ fn zp() -> PluginSpec {
 }
 
 #[test]
-fn render_approved_fails_on_a_record_with_no_wasm_and_write_fixture_writes_the_wasm_and_no_record() {
+fn render_approved_fails_on_a_record_with_no_wasm() {
     let fx = Fx::new();
     let r = build_market(&fx, "m", &[zp()]);
     let out = fx.path("out");
-    write_fixture(&r.dir, &out, &["zp".to_string()]).unwrap();
-    let files = tree(&out);
-    assert!(files.contains("plugins/zp/zygo/plugin.wasm"), "{files:?}");
-    assert!(!files.iter().any(|f| f.ends_with(".pin")), "{files:?}");
+    copy_tree(&r.dir, &out);
     std::fs::remove_file(out.join("plugins/zp/zygo/plugin.wasm")).unwrap();
     std::fs::write(out.join("plugins/zp/zygo/plugin.wasm.pin"), "digest = \"x\"\n").unwrap();
     let e = render_approved(&out, "v1.0.0", &"a".repeat(40), &["zp".to_string()]).unwrap_err();
