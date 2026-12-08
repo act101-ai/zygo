@@ -290,6 +290,17 @@ impl SessionView {
     /// open, for a device that waits at open, such as a tty with no carrier, the wait moves from the open to the
     /// read; the read result is unchanged.
     pub fn load(dir: &SessionDir) -> anyhow::Result<Self> {
+        Self::read(dir, false)
+    }
+
+    /// `load` that follows a link, with the same `O_NONBLOCK`, FIFO check and `VIEW_MAX` cap. Only the member
+    /// `SessionStart` uses it, to print the session text when `view.json` is a link; the member part still refuses
+    /// the link (D2).
+    pub fn load_through_link(dir: &SessionDir) -> anyhow::Result<Self> {
+        Self::read(dir, true)
+    }
+
+    fn read(dir: &SessionDir, follow: bool) -> anyhow::Result<Self> {
         use std::io::Read;
         let path = dir.view_json();
         let mut options = std::fs::OpenOptions::new();
@@ -297,9 +308,12 @@ impl SessionView {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW);
+            let nofollow = if follow { 0 } else { libc::O_NOFOLLOW };
+            options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | nofollow);
         }
-        let mut f = options.open(&path)?;
+        #[cfg(not(unix))]
+        let _ = follow;
+        let mut f = options.open(&path).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileTypeExt;
@@ -383,12 +397,15 @@ mod tests {
         let dir = dir_with_view(&tmp);
         let _ = std::fs::remove_file(dir.view_json());
         std::os::unix::fs::symlink("/dev/zero", dir.view_json()).unwrap();
-        assert!(super::SessionView::load(&dir).is_err());
+        let e = super::SessionView::load(&dir).unwrap_err().to_string();
+        assert!(e.starts_with(&format!("{}: ", dir.view_json().display())), "{e}");
         let target = tmp.path().join("real.json");
         std::fs::write(&target, valid_view_bytes()).unwrap();
         std::fs::remove_file(dir.view_json()).unwrap();
         std::os::unix::fs::symlink(&target, dir.view_json()).unwrap();
         assert!(super::SessionView::load(&dir).is_err());
+        // The member `SessionStart` reads the session text through a link, with the same cap and FIFO check.
+        assert!(super::SessionView::load_through_link(&dir).is_ok());
     }
 
     #[cfg(unix)]

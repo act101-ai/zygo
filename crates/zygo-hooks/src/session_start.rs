@@ -134,6 +134,11 @@ fn with_overrides(dir: &SessionDir, v: &SessionView) -> SessionView {
 }
 
 /// The hook output of `text` for `agent`, by the client's session text delivery mode.
+/// `true` when `path` is a link (not followed).
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
 fn output(agent: Agent, text: String) -> HookOutput {
     match agent.spec().session_text {
         SessionText::StartHook => HookOutput::Json((agent.spec().hook_output)(&HookReply::Context { event: "SessionStart", text: &text })),
@@ -544,6 +549,14 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
     }
     let v = match SessionView::load(dir) {
         Ok(v) => v,
+        // D2: a linked `view.json` is refused, but its session text still prints (a bounded read, no member part).
+        Err(_) if member && is_link(&dir.view_json()) => {
+            dir.append_log(&format!("workspace hook session-start: {}: is a link; not read", dir.view_json().display()));
+            return Ok(match SessionView::load_through_link(dir) {
+                Ok(v) => output(v.agent, text_of(dir, &v, cwd_of(input))),
+                Err(_) => HookOutput::None,
+            });
+        }
         Err(e) if member => {
             dir.append_log(&format!("workspace hook session-start: {e:#}"));
             return Ok(HookOutput::None);

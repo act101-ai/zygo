@@ -732,12 +732,16 @@ fn session_start_read_errors_member_and_not() {
     let missing = f.t.path().join("missing");
     ws_state(&f, Phase::Up, rec_pending());
     let view = f.dir.view_json().display().to_string();
+    let want = base(&f);
     link_view(&f);
-    assert_eq!(ss_text(&f, &ssm(AS1), &missing), base(&f));
+    // D2: the link is refused (the line names the path), the session text of the target prints.
+    assert_eq!(ss_text(&f, &ssm(AS1), &missing), want);
     assert_eq!(slog(&f), [format!("workspace hook session-start: {view}: is a link; not read")]);
     assert_eq!(member(&f), rec_pending());
-    assert_eq!(view_note(&f), Some(note_iu())); // the copy still holds the note
-                                                // A member SessionStart whose view.json is a FIFO (FIX-22): no wait, one line, no output, no change.
+    // The target still holds the note (the load refuses the link, so read the target).
+    let target: SessionView = serde_json::from_slice(&fs::read(f.t.path().join("v.json")).unwrap()).unwrap();
+    assert_eq!(target.workspace.unwrap().resume_note, Some(note_iu()));
+    // A member SessionStart whose view.json is a FIFO (FIX-22): no wait, one line, no output, no change.
     let f = fx_note();
     let missing = f.t.path().join("missing");
     ws_state(&f, Phase::Up, rec_pending());
@@ -772,12 +776,13 @@ fn session_start_read_errors_member_and_not() {
         }
         assert!(out.is_empty() && !g.dir.log().exists(), "linked {linked}");
     }
-    // The OpenCode per-request call (no flag) on a member view that is a link: the output of a regular view, no line.
+    // The OpenCode per-request call (no flag) on a member view that is a link: D2 refuses it, the load error names
+    // the path, and no line is written.
     let f = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
-    let g = fx_with("opencode".parse::<Agent>().unwrap(), Some(marker(ID, KEY, Some(note_iu()))));
     link_view(&f);
-    let (missing, gm) = (f.t.path().join("missing"), g.t.path().join("missing"));
-    assert_eq!(ss_text(&f, &oc_start(), &missing), ss_text(&g, &oc_start(), &gm));
+    let missing = f.t.path().join("missing");
+    let e = session_start::run_member(&oc_start(), &f.dir, &f.paths, &missing, &mut Vec::new()).unwrap_err();
+    assert!(format!("{e:#}").starts_with(&format!("{}: ", f.dir.view_json().display())), "{e:#}");
     assert!(!f.dir.log().exists());
     assert!(fs::symlink_metadata(f.dir.view_json()).unwrap().file_type().is_symlink());
 }
@@ -1549,21 +1554,20 @@ fn hostile_inputs_change_nothing() {
     set_act(&f, true, 1);
     assert_eq!(ws(&f, "stop", fixture("Stop-main")).unwrap(), None);
     assert_eq!(bt(&f), (false, 0));
-    // A launch that is not a member keeps today's behaviour, any size.
+    // A launch that is not a member: D2 refuses a view over 1 MiB (the load error), as `run_in` does.
     let f = fx_with("claude-code".parse::<Agent>().unwrap(), None);
     pad_view(&f);
-    let text = ss_text(&f, &ss(AS1), &f.zygo);
-    assert_eq!(text, context(&serde_json::from_str(&session_start::run_in(&ss(AS1), &f.dir).unwrap().to_stdout()).unwrap()));
-    assert_eq!(text, base(&f));
+    let e = session_start::run_member(&ss(AS1), &f.dir, &f.paths, &f.zygo, &mut Vec::new()).unwrap_err();
+    assert!(format!("{e:#}").contains("larger than"), "{e:#}");
+    assert_eq!(format!("{e:#}"), format!("{:#}", session_start::run_in(&ss(AS1), &f.dir).unwrap_err()));
     assert!(!f.dir.activity_json().exists() && !f.dir.log().exists() && !f.paths.state_dir().exists());
-    // A non-member view.json that is a link: today's `session-start` read follows it.
+    // A non-member view.json that is a link: D2 refuses it, as `run_in` does.
     let f = fx_with("claude-code".parse::<Agent>().unwrap(), None);
     fs::rename(f.dir.view_json(), f.t.path().join("v.json")).unwrap();
     std::os::unix::fs::symlink(f.t.path().join("v.json"), f.dir.view_json()).unwrap();
-    assert_eq!(
-        ss_text(&f, &ss(AS1), &f.zygo),
-        context(&serde_json::from_str(&session_start::run_in(&ss(AS1), &f.dir).unwrap().to_stdout()).unwrap())
-    );
+    let e = session_start::run_member(&ss(AS1), &f.dir, &f.paths, &f.zygo, &mut Vec::new()).unwrap_err();
+    assert!(format!("{e:#}").starts_with(&format!("{}: ", f.dir.view_json().display())), "{e:#}");
+    assert_eq!(format!("{e:#}"), format!("{:#}", session_start::run_in(&ss(AS1), &f.dir).unwrap_err()));
     assert!(!f.dir.log().exists());
     // An activity.json that is a link, a FIFO, both it and session.log FIFOs, or of a newer zygo. A link and a FIFO
     // are persistent file conditions (round 3 S2, S4): `pre-tool`, `tool-end` and `stop` write no line, a `prompt`
