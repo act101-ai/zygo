@@ -80,7 +80,8 @@ jobs:
   # (PH§6.10): its build (scripts/build-plugins.sh) and the tests of its crate in the plugin workspace. Before the
   # first crate of the plan that is in DEFAULT_SET (the crates whose tests install the default set), the job builds
   # every plugin into target/plugins; when that build fails, those crates fail.
-  test:
+  test-shard:
+    name: test ${{ matrix.shard.id }}
     needs: scope
     if: needs.scope.outputs.test_os != '[]'
     strategy:
@@ -284,6 +285,18 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: line-tables-only
         if: steps.cache.outputs.cache-hit != 'true'
         run: cargo test --workspace --locked --no-run
+  # The required check `test`: it passes when each shard passed, or when no shard started (no crate in the plan).
+  test:
+    needs: test-shard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Shard results
+        env:
+          RESULT: ${{ needs.test-shard.result }}
+        run: |
+          echo "test shards: $RESULT"
+          [ "$RESULT" = success ] || [ "$RESULT" = skipped ]
   # Writes the pass records: one git ref refs/ci/pass/<system>/<unit>/<hash>/r for each line of a result list that the
   # plan also holds. The ref points to the evidence commit. This is the one job with a write token. It has no checkout
   # and runs no file of the repository: its script is the inline text below, and scripts/ci/record_test.py runs the

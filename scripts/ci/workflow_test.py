@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scope  # noqa: E402
 
 WORKFLOWS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows")
-LEGS = ("scope", "scope-test", "fmt", "test", "install", "premises", "cache")
+LEGS = ("scope", "scope-test", "fmt", "test-shard", "install", "premises", "cache")
 HASH = "0123456789abcdef" * 4
 
 # A `cargo` that is first in PATH. It writes its arguments to STUB_LOG. Its exit status is 1 when the crate after
@@ -101,7 +101,7 @@ class Legs(unittest.TestCase):
         self.log = os.path.join(self.tmp, "cargo.log")
         self.list = os.path.join(self.tmp, "ci-result.txt")
         self.summary = os.path.join(self.tmp, "summary")
-        self.test_step = step(job(workflow(), "test"), "Test")
+        self.test_step = step(job(workflow(), "test-shard"), "Test")
 
     def run_step(self, step_text, **env):
         path = os.path.join(self.tmp, "step.sh")
@@ -255,10 +255,23 @@ class Text(unittest.TestCase):
 
     def test_jobs(self):
         self.assertEqual(job_names(self.text),
-                         ["scope", "scope-test", "fmt", "test", "install", "premises", "cache", "record"])
+                         ["scope", "scope-test", "fmt", "test-shard", "install", "premises", "cache", "test", "record"])
+
+    def test_test_job_is_the_required_check_over_the_shards(self):
+        # The main ruleset requires a check named `test`; a matrix job reports one check per shard, under its own name.
+        self.assertIn("  test-shard:\n    name: test ${{ matrix.shard.id }}\n", self.text)
+        text = job(self.text, "test")
+        self.assertTrue(text.startswith("  test:\n    needs: test-shard\n    if: always()\n    runs-on: ubuntu-latest\n"))
+        self.assertIn("          RESULT: ${{ needs.test-shard.result }}\n", text)
+        self.assertIn('          [ "$RESULT" = success ] || [ "$RESULT" = skipped ]\n', text)
+        self.assertNotIn("actions/checkout@", text)
+        self.assertNotIn("github.token", text)
+        self.assertNotIn("permissions:", text)
+        # The record job waits for the shards through this job.
+        self.assertIn(" test,", job(self.text, "record").split("\n")[1])
 
     def test_test_job_reads_the_shared_cache_and_does_not_save(self):
-        text = job(self.text, "test")
+        text = job(self.text, "test-shard")
         self.assertIn("      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3\n"
                       "        with:\n          shared-key: test\n          save-if: false\n", text)
 
@@ -280,7 +293,7 @@ class Text(unittest.TestCase):
         self.assertIn(cond + "        run: cargo test --workspace --locked --no-run\n", text)
         # The cache build and the test step build with the same debug level (the cache key does not hold it).
         self.assertIn("        env:\n          CARGO_PROFILE_DEV_DEBUG: line-tables-only\n" + cond, text)
-        self.assertIn("          CARGO_PROFILE_DEV_DEBUG: line-tables-only\n", job(self.text, "test"))
+        self.assertIn("          CARGO_PROFILE_DEV_DEBUG: line-tables-only\n", job(self.text, "test-shard"))
         # The push trigger is for main only, so the job runs for no other branch and for no tag.
         self.assertIn("\non:\n  push:\n    branches: [main]\n", self.text)
         # The record job does not wait for this job.
@@ -300,7 +313,7 @@ class Text(unittest.TestCase):
 
     def test_matrix_jobs_skip_an_empty_list(self):
         # An empty matrix is an error, so each job compares its list with the text of an empty JSON list.
-        test = job(self.text, "test")
+        test = job(self.text, "test-shard")
         self.assertIn("    needs: scope\n    if: needs.scope.outputs.test_os != '[]'\n"
                       "    strategy:\n      fail-fast: false\n      matrix:\n"
                       "        shard: ${{ fromJSON(needs.scope.outputs.test_shards) }}\n    runs-on: ubuntu-latest\n", test)
@@ -313,7 +326,7 @@ class Text(unittest.TestCase):
 
     def test_cargo_tests_run_on_linux_only(self):
         for name in job_names(self.text):
-            if name not in ("test", "cache", "fmt"):
+            if name not in ("test-shard", "cache", "fmt"):
                 self.assertNotIn("cargo ", script_lines(job(self.text, name)), name)
         # The fmt job runs the format check and no test.
         self.assertNotIn("cargo test", script_lines(job(self.text, "fmt")))
@@ -321,7 +334,7 @@ class Text(unittest.TestCase):
         self.assertIn("--no-run", script_lines(job(self.text, "cache")))
 
     def test_artifact_names_and_retention(self):
-        names = {"test": "ci-result-test-${{ matrix.shard.id }}-${{ github.run_attempt }}",
+        names = {"test-shard": "ci-result-test-${{ matrix.shard.id }}-${{ github.run_attempt }}",
                  "install": "ci-result-install-${{ matrix.os }}-${{ github.run_attempt }}",
                  "premises": "ci-result-premises-${{ matrix.os }}-${{ github.run_attempt }}"}
         for name, artifact in names.items():
@@ -334,7 +347,7 @@ class Text(unittest.TestCase):
             self.assertIn("          retention-days: 1\n", text)
 
     def test_failed_leg_summary_line(self):
-        text = script(step(job(self.text, "test"), "Test"))
+        text = script(step(job(self.text, "test-shard"), "Test"))
         self.assertIn('"Re-run all jobs"', text)
         self.assertIn("GITHUB_STEP_SUMMARY", text)
 

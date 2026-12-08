@@ -20,4 +20,3 @@ Lines found during the phase-8 run (2026-12-08). Each names its evidence.
 - Credential reach (review L5): `catalog` stays declarable and its route `provider` entries carry `key` refs and `account` (`crates/zygo-config/src/schema.rs:302-321`); `user_sets("server.token")` tells a plugin whether a token is set (`crates/zygo-plugin-host/src/imports/ext.rs:49-57`).
 - Marketplace add (H3 report): a refused add still runs `remove_old_caches` and `remove_stale_probes` first (`crates/zygo-plugins/src/marketplace.rs:209-210`); no test covers an aged cache at refusal.
 - Plugin verb output (H4 report): `run_code` in `crates/zygo/src/cmd/plugin_verbs.rs` has no test of `esc_lines` on plugin stdout and stderr.
-- CI matrix name (review): each `test` matrix job name shows the whole shard object (`.github/workflows/ci.yml`).
