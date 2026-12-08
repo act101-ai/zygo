@@ -62,8 +62,8 @@ pub fn guard_roots(input: &HookInput, dir: Option<&SessionDir>, deadline: Instan
             anyhow::bail!("{e}");
         }
         let v: Value = serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("plugin hook role-guard: the reply is not JSON: {e}"))?;
-        if !v["reply"].is_null() {
-            out = HookOutput::Json(v["reply"].clone());
+        if let Some(m) = zygo_plugin_host::hook_reply::object(v["reply"].clone()) {
+            out = HookOutput::Json(Value::Object(m));
         }
     }
     Ok(out)

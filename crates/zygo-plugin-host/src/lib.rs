@@ -4,6 +4,7 @@
 pub mod cache;
 mod faults;
 pub mod first_party;
+pub mod hook_reply;
 mod host;
 mod imports;
 mod inspect;
@@ -24,7 +25,7 @@ pub use imports::{
     SecretOutcome, SessionFacts, TeamLimit, TeamRead, TextSecret, UserSets,
 };
 pub use inspect::{inspect, Inspected};
-pub use manifest::{Contributes, FsRoot, Manifest, PluginSource, CREDENTIAL_SECTIONS, ENV_NAMES};
+pub use manifest::{without_token, Contributes, FsRoot, Manifest, PluginSource, CREDENTIAL_SECTIONS, ENV_NAMES};
 pub use point::{
     Call, CheckResult, Contribution, Count, FaultKind, Level, Outcome, Point, Reply, RequestMeta, ResponseMeta, SegmentText, StageResult, ToolCall,
     ToolDef, ToolResult, VerbOutput, Verdict,

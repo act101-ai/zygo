@@ -30,11 +30,11 @@
 | H2 | `SessionView::load` refuses a linked or oversized `view.json` (SL-8 L4) · 2 🥟 | H1 | DONE | implementation | c6cb7f8d; acceptance pass |
 | H3 | `zygo marketplace add --ref` refuses a ref below the built-in pin (fix3) · 2 🥟 | H1 | DONE | implementation | c7882afc; acceptance pass |
 | H4 | Plugin verb stdout and stderr reach the terminal with control sequences escaped (PH-10) · 2 🥟 | H1 | DONE | implementation | 37fc961e; acceptance pass |
-| H5 | Plugin hook replies of the `work` and `role-guard` seams keep only contract keys and pass the module-text scrub (PH-24) · 3 🥟 | H1 | IN-PROGRESS | judgment | wt .worktrees/phase8/H5; attempts=0 |
-| H6 | `CREDENTIAL_SECTIONS` names the real credential sections; `server.token` never reaches a plugin (review R11) · 2 🥟 | H1 | IN-PROGRESS | judgment | wt .worktrees/phase8/H6; attempts=0 |
+| H5 | Plugin hook replies of the `work` and `role-guard` seams keep only contract keys and pass the module-text scrub (PH-24) · 3 🥟 | H1 | DONE | judgment | 7de5b325; acceptance pass |
+| H6 | `CREDENTIAL_SECTIONS` names the real credential sections; `server.token` never reaches a plugin (review R11) · 2 🥟 | H1 | DONE | judgment | 2beca1ad; acceptance pass |
 | H7 | Premise version parse reads `opencode v2.4.3` as `2.4.3` (OC-11, MK-4) · 1 🥟 | H1 | DONE | mechanical | f0e5b06d; acceptance pass |
 | H8 | The cgroup check accepts the slice only below the user manager (WS-6 L6) · 2 🥟 | H1 | IN-PROGRESS | implementation | wt .worktrees/phase8/H8; attempts=0 |
-| H9 | A render panic in the doctor preview gives one fail line; the rest of `zygo doctor` runs (SL-8 L1) · 2 🥟 | H1 | TODO | implementation | — |
+| H9 | A render panic in the doctor preview gives one fail line; the rest of `zygo doctor` runs (SL-8 L1) · 2 🥟 | H1 | IN-PROGRESS | implementation | wt .worktrees/phase8/H9; attempts=0 |
 | H10 | The CI `test` job spreads the planned crates over parallel jobs; each crate runs once · 3 🥟 | H1 | TODO | judgment | — |
 
 ## Log
