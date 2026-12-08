@@ -76,7 +76,20 @@ pub const ENV_NAMES: &[&str] = &[
 ];
 
 /// The core config sections that no plugin may read (D47): they hold credentials.
-pub const CREDENTIAL_SECTIONS: &[&str] = &["providers", "auth", "keys"];
+/// These are the config names of D3: `provider`, `serve` and `marketplace` hold credentials. `server` is declarable
+/// but a plugin reads it through [`without_token`].
+pub const CREDENTIAL_SECTIONS: &[&str] = &["provider", "serve", "marketplace"];
+
+/// The TOML text of the core config section `name` as a plugin may read it: the key `token` of `server` is removed
+/// (D3). Another section is unchanged. A `server` text that does not parse is an error: no text goes out unchecked.
+pub fn without_token(name: &str, text: &str) -> Result<String, String> {
+    if name != "server" {
+        return Ok(text.to_string());
+    }
+    let mut table: toml::Table = toml::from_str(text).map_err(|e| format!("config section {name} does not parse: {e}"))?;
+    table.remove("token");
+    toml::to_string(&table).map_err(|e| format!("config section {name} does not serialize: {e}"))
+}
 
 impl Manifest {
     /// One line for each declared right that this host refuses (D42 to D47): an `env` name outside [`ENV_NAMES`], a
