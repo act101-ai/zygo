@@ -25,10 +25,6 @@ const STYLES: [&str; 2] = ["compact", "verbose"];
 const USAGE: &str =
     "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>|program <name>]";
 
-/// The line of `zygo statusline program <name> --save`: a program name belongs to one repository, so it has no key in
-/// user config (SL§6.6).
-const PROGRAM_NOT_SAVED: &str = "zygo statusline: program is not saved to user config; set [statusline] program in .zygo.toml";
-
 /// The two layers of the settings in effect, the source name of each, and the faults of the lower one: in a session
 /// `overrides.json` (`session`) over `view.json` (`launch`); outside user config (`user config`) over nothing.
 struct Layers {
@@ -212,9 +208,6 @@ pub fn run(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
         return Err(UsageError(REMOVED.into()).into());
     }
     let (words, change) = parse(first, rest)?;
-    if ctx.save && matches!(change, StatuslineChange::Program(_)) {
-        return Err(UsageError(PROGRAM_NOT_SAVED.into()).into());
-    }
     let m = base(ctx, "statusline", None, None)?;
     set_session(ctx, &m, SessionChange { verb: "statusline", words, setting: Setting::Statusline(change) })
 }

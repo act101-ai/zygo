@@ -153,7 +153,7 @@ pub struct LaunchOpts {
     /// (the flag) still wins when both are set.
     pub compact_cleared: bool,
     /// `--statusline-program` (a loadout pane's value arrives as the flag): the program that line 2 of the status line
-    /// shows (SL§6.6). Over the repository file's `[statusline] program`; `zygo statusline program` is above it.
+    /// shows (SL§6.6). Over the profile, repository file and user config `program`; `zygo statusline program` is above it.
     pub statusline_program: Option<String>,
     pub yolo: bool,
     pub env: Env,
@@ -892,8 +892,10 @@ impl Session<'_> {
         for f in &faults {
             out.line(&format!("zygo: [statusline] {} ignored: {}", f.key, f.reason));
         }
-        // SL§6.6: the program pick of the launch (flag or pane over the repository file); the session verb is above it.
-        let (program, lines) = resolve_statusline_program(opts.statusline_program.as_deref(), c.statusline.program_pick());
+        // SL§6.6: the program pick of the launch (flag or pane, profile, repository file, user config); the session verb is above it.
+        let applied = self.profile.as_ref().filter(|_| self.grant.profile_warning.is_none());
+        let (user_program, repo_program) = self.cfg.program_layers();
+        let (program, lines) = resolve_statusline_program(opts.statusline_program.as_deref(), applied, repo_program, user_program);
         for l in &lines {
             out.line(l);
         }
@@ -1162,26 +1164,38 @@ fn resolve_compact(flag: Option<WindowArg>, cleared: bool, profile: Option<&Prof
 }
 
 /// The `program` pick of a launch (status line design SL§6.6), highest layer first: `--statusline-program` (a loadout
-/// pane's value arrives as the flag), else the repository file's `[statusline] program` (`repo`, as
-/// `StatuslineConfig::program_pick` gives it). A layer with a bad value is skipped for the next lower layer and gives one
-/// line in the second result (`zygo config check` reports it too). The session verb `zygo statusline program` is above
-/// all of these and is read when the line is drawn.
-fn resolve_statusline_program(flag: Option<&str>, repo: Result<Option<String>, zygo_core::statusline::Fault>) -> (Option<String>, Vec<String>) {
+/// pane's value arrives as the flag), the applied profile's `program`, the repository file's `[statusline] program`, the
+/// `[statusline] program` of user config. A layer with a bad value is skipped for the next lower layer and gives one line in
+/// the second result (`zygo config check` reports it too). The session verb `zygo statusline program` is above all of
+/// these and is read when the line is drawn.
+fn resolve_statusline_program(
+    flag: Option<&str>,
+    profile: Option<&Profile>,
+    repo: Option<toml::Value>,
+    user: Option<toml::Value>,
+) -> (Option<String>, Vec<String>) {
+    let layers = [
+        ("--statusline-program".to_string(), flag.map(|v| toml::Value::String(v.into()))),
+        (
+            profile.map(|p| format!("[profile.{}] program", p.name)).unwrap_or_default(),
+            profile.and_then(|p| p.program.clone()).map(toml::Value::String),
+        ),
+        ("[statusline] program in .zygo.toml".to_string(), repo),
+        ("[statusline] program".to_string(), user),
+    ];
     let mut lines = Vec::new();
-    let mut warn = |label: &str, reason: &str| lines.push(format!("zygo: {label} ignored: {reason}"));
-    if let Some(v) = flag {
-        match zygo_core::statusline::check_program(v) {
-            Ok(name) => return (Some(name.to_string()), lines),
-            Err(reason) => warn("--statusline-program", reason),
+    for (label, value) in layers {
+        let Some(value) = value else { continue };
+        let checked = match value.as_str() {
+            Some(v) => zygo_core::statusline::check_program(v).map(str::to_string),
+            None => Err(zygo_core::statusline::EXPECTED_PROGRAM),
+        };
+        match checked {
+            Ok(name) => return (Some(name), lines),
+            Err(reason) => lines.push(format!("zygo: {} ignored: {reason}", zygo_plugins::check::esc(&label))),
         }
     }
-    match repo {
-        Ok(name) => (name, lines),
-        Err(f) => {
-            warn("[statusline] program in .zygo.toml", &f.reason);
-            (None, lines)
-        }
-    }
+    (None, lines)
 }
 
 /// The Claude account of a launch (auth providers design A§5.5, A-D20, A-D31): for Claude Code with an applied profile
@@ -1582,31 +1596,42 @@ mod tests {
         assert_eq!((w, lines.len()), (Some(Tokens(300_000)), 0), "a lower invalid layer is not read");
     }
 
-    #[test] // SL§6.6: the program pick: the flag (a loadout pane arrives as the flag), else the repository file
-    fn statusline_program_resolves_flag_over_repository() {
+    fn pv(v: &str) -> Option<toml::Value> {
+        Some(toml::Value::String(v.into()))
+    }
+
+    fn pprof(program: &str) -> Profile {
+        Profile { name: "p".into(), program: Some(program.into()), ..Default::default() }
+    }
+
+    #[test] // SL§6.6: each layer wins over the next lower one: flag > profile > repository file > user config
+    fn statusline_program_precedence_of_each_adjacent_pair() {
         use super::resolve_statusline_program as r;
-        assert_eq!(r(None, Ok(None)), (None, vec![]), "no layer: no pick");
-        assert_eq!(r(None, Ok(Some("repo".into()))), (Some("repo".into()), vec![]), "the repository file");
-        assert_eq!(r(Some("flag"), Ok(Some("repo".into()))), (Some("flag".into()), vec![]), "flag or pane over the repository file");
+        let p = pprof("profile");
+        assert_eq!(r(None, None, None, None), (None, vec![]), "no layer: no pick");
+        assert_eq!(r(None, None, None, pv("user")).0.as_deref(), Some("user"), "user alone");
+        assert_eq!(r(None, None, pv("repo"), pv("user")).0.as_deref(), Some("repo"), "repository over user");
+        assert_eq!(r(None, Some(&p), pv("repo"), pv("user")).0.as_deref(), Some("profile"), "profile over repository");
+        assert_eq!(r(Some("flag"), Some(&p), pv("repo"), pv("user")), (Some("flag".into()), vec![]), "flag (or pane) over profile");
+        assert_eq!(r(None, Some(&Profile::default()), pv("repo"), None).0.as_deref(), Some("repo"), "a profile without the key");
+        assert_eq!(r(Some("flag"), None, None, None).0.as_deref(), Some("flag"));
     }
 
     #[test] // a bad layer is skipped for the next lower layer, with one line each
     fn statusline_program_skips_a_bad_layer_with_a_warning() {
         use super::resolve_statusline_program as r;
-        use zygo_core::statusline::Fault;
         let bad = "expected a program name: not empty, no / and no ..";
-        let (p, lines) = r(Some("a/b"), Ok(Some("repo".into())));
-        assert_eq!(p.as_deref(), Some("repo"));
-        assert_eq!(lines, [format!("zygo: --statusline-program ignored: {bad}")]);
-        let (p, lines) = r(Some(""), Ok(None));
-        assert_eq!((p, lines.len()), (None, 1));
-        let fault = Fault { key: "program".into(), reason: bad.into() };
-        let (p, lines) = r(None, Err(fault.clone()));
-        assert_eq!(p, None);
-        assert_eq!(lines, [format!("zygo: [statusline] program in .zygo.toml ignored: {bad}")]);
-        let (p, lines) = r(Some("a/b"), Err(fault));
-        assert_eq!((p, lines.len()), (None, 2));
-        let (p, lines) = r(Some("flag"), Err(Fault { key: "program".into(), reason: bad.into() }));
+        let (p, lines) = r(Some("a/b"), None, pv("repo"), None);
+        assert_eq!((p.as_deref(), lines), (Some("repo"), vec![format!("zygo: --statusline-program ignored: {bad}")]));
+        let (p, lines) = r(None, Some(&pprof("")), pv("repo"), pv("user"));
+        assert_eq!((p.as_deref(), lines), (Some("repo"), vec![format!("zygo: [profile.p] program ignored: {bad}")]));
+        let (p, lines) = r(None, None, pv(".."), pv("user"));
+        assert_eq!((p.as_deref(), lines), (Some("user"), vec![format!("zygo: [statusline] program in .zygo.toml ignored: {bad}")]));
+        let (p, lines) = r(Some("x/y"), Some(&pprof("a..b")), pv("a/b"), pv(""));
+        assert_eq!((p, lines.len()), (None, 4));
+        let (p, lines) = r(None, None, None, Some(toml::Value::Integer(3)));
+        assert_eq!((p, lines), (None, vec!["zygo: [statusline] program ignored: expected a program name".to_string()]));
+        let (p, lines) = r(Some("flag"), Some(&pprof("a/b")), None, None);
         assert_eq!((p.as_deref(), lines.len()), (Some("flag"), 0), "a lower bad layer is not read");
     }
 

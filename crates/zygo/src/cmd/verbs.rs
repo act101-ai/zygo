@@ -95,7 +95,7 @@ pub enum StatuslineChange {
         slot: String,
         value: Option<Color>,
     },
-    /// The program that line 2 shows (SL§6.6, SL-D10 rule 2). Session only: it has no user config key.
+    /// The program that line 2 shows (SL§6.6, SL-D10 rule 2); `--save` writes `[statusline] program` of user config.
     Program(Option<String>),
 }
 
@@ -168,8 +168,7 @@ impl StatuslineChange {
             StatuslineChange::Icons(Some(i)) => set_user_key(config_file, &path, i.as_str()),
             StatuslineChange::Line2(Some(b)) => set_user_key(config_file, &path, *b),
             StatuslineChange::Color { value: Some(c), .. } => set_user_key(config_file, &path, c.text()),
-            // A program name belongs to one repository: no user config key (the verb refuses `--save` before this).
-            StatuslineChange::Program(_) => Ok(()),
+            StatuslineChange::Program(Some(name)) => set_user_key(config_file, &path, name.as_str()),
             _ => remove_user_key(config_file, &path),
         }
     }

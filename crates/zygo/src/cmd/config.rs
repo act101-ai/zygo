@@ -169,6 +169,23 @@ fn loadout_checks(cfg: &Config, base: &PaneBase) -> Vec<Violation> {
     out
 }
 
+/// `[statusline] program` of user config when the repository file sets it too: the merged config holds the repository
+/// value, which `check` reads, so a bad user value under it is checked here (SL§6.6).
+fn shadowed_program_check(m: &zygo_config::Merged) -> Vec<Violation> {
+    let (user, repo) = m.program_layers();
+    let reason = match (user, repo) {
+        (Some(u), Some(_)) => match u.as_str() {
+            Some(v) => zygo_core::statusline::check_program(v).err(),
+            None => Some(zygo_core::statusline::EXPECTED_PROGRAM),
+        },
+        _ => None,
+    };
+    reason
+        .map(|r| Violation { severity: Severity::Error, path: "statusline.program".into(), message: format!("{r} (user config)") })
+        .into_iter()
+        .collect()
+}
+
 /// `[user] compact` and `[profile.<name>] compact`: the value must be one that `--compact` accepts (`on` is refused).
 fn scoped_compact_checks(cfg: &Config) -> Vec<Violation> {
     let user = cfg.user.compact.as_deref().map(|v| ("user.compact".to_string(), "[user] compact".to_string(), v));
@@ -318,6 +335,7 @@ fn run_in(
             plugin.retain(|(n, _)| !zygo_core::module::order::CONFIG.contains(&n.as_str()));
             violations.extend(loadout_checks(&merged.config, &base));
             violations.extend(scoped_compact_checks(&merged.config));
+            violations.extend(shadowed_program_check(&merged));
             // K§6.2.7: the loadout check of the release gate reads the config with the repository loadout of approved
             // workspace files (`v.merged`); the other checks read `merged`, as before.
             let gated: Vec<_> = Agent::ALL.iter().map(|a| gated_spec(a.spec(), env)).collect();

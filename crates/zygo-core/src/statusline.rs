@@ -70,9 +70,9 @@ pub struct Settings {
     pub line2: Option<bool>,
     /// The color of each set slot (SL§6.4, SL-D8); a slot that is not here has its default.
     pub colors: BTreeMap<String, Color>,
-    /// The program that line 2 shows (SL§6.6, SL-D10 rule 2): the name of a work graph folder. Set by the repository
-    /// file, the loadout pane, the launch flag (all resolved at launch into `view.json`) and `zygo statusline program`
-    /// (`overrides.json`); never a user config key.
+    /// The program that line 2 shows (SL§6.6, SL-D10 rule 2): the name of a work graph folder. Layers, lowest first: user
+    /// config `[statusline] program`, the repository file, `[profile.<name>] program`, the loadout pane, the launch flag
+    /// (all resolved at launch into `view.json`), and `zygo statusline program` (`overrides.json`, read over the view).
     pub program: Option<String>,
 }
 

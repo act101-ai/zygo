@@ -578,10 +578,6 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
     if let Some(team) = team {
         m.merge(team, Layer::Team);
     }
-    // A program name belongs to one repository: user config does not set `[statusline] program` (SL§6.6).
-    if user.get_mut("statusline").and_then(Value::as_table_mut).is_some_and(|t| t.remove("program").is_some()) {
-        m.warnings.push("config: [statusline] program in user config ignored; set it in .zygo.toml".into());
-    }
     m.merge(user, Layer::User);
 
     if let Some(repo) = &ctx.repo {
@@ -643,6 +639,17 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
 }
 
 impl Merged {
+    /// The `[statusline] program` value of the user layer and of the repository file, each as set (SL§6.6); the merged
+    /// config holds the repository value over the user value, so the launcher reads the layers here to skip a bad one.
+    pub fn program_layers(&self) -> (Option<toml::Value>, Option<toml::Value>) {
+        let program = |t: &Table| value_at(t, &["statusline", "program"]).cloned();
+        let repo = match &self.repo_file {
+            RepoFile::Found { table, .. } => program(table),
+            _ => None,
+        };
+        (program(&self.user_table), repo)
+    }
+
     /// The ref of the built-in marketplace `name` in the built-in layer; `None` when `name` is not built in (D67).
     pub fn builtin_ref(&self, name: &str) -> Option<&str> {
         self.builtin_refs.get(name).map(String::as_str)

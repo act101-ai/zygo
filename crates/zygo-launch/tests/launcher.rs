@@ -1675,6 +1675,15 @@ fn slprogram_flag_reaches_the_view_and_a_bad_one_is_skipped_with_one_line() {
     fx.config("[statusline]\nline2 = false\n");
     let (view, _) = view_of(Some("ranch-hub"));
     assert_eq!(view, Some(serde_json::json!({ "line2": false, "program": "ranch-hub" })));
+    // User config `program` is the lowest layer: it reaches the view alone, and the flag is over it.
+    fx.config("[statusline]\nprogram = \"from-user\"\n");
+    assert_eq!(view_of(None).0, Some(serde_json::json!({ "program": "from-user" })));
+    assert_eq!(view_of(Some("from-flag")).0, Some(serde_json::json!({ "program": "from-flag" })));
+    // A bad flag falls to the user value, with one line.
+    let (view, err) = view_of(Some("a/b"));
+    assert_eq!(view, Some(serde_json::json!({ "program": "from-user" })));
+    assert_eq!(err.lines().filter(|l| l.contains("statusline-program")).count(), 1, "{err}");
+    fx.config("[statusline]\nline2 = false\n");
     let (view, err) = view_of(Some("a/b"));
     assert_eq!(view, Some(serde_json::json!({ "line2": false })));
     let want = "zygo: --statusline-program ignored: expected a program name: not empty, no / and no ..";

@@ -2227,10 +2227,10 @@ fn with_lead_repo_file(user: &str, team: Option<&str>, repo: &str) -> Merged {
     zygo_config::layers::load_with_repo_reader(&cx.c, builtin, |_| repo_file::from_text("main".into(), repo)).unwrap()
 }
 
-/// SL§6.6: `.zygo.toml` may set `[statusline] program` and no other key of `[statusline]`; user config may not set
-/// it; `config check` refuses a bad value (empty, `/`, `..`, not a string).
+/// SL§6.6: `.zygo.toml` may set `[statusline] program` and no other key of `[statusline]`; user config sets it too,
+/// under the repository file; `config check` refuses a bad value (empty, `/`, `..`, not a string).
 #[test]
-fn slprogram_repo_file_sets_program_and_user_config_does_not() {
+fn slprogram_repo_file_and_user_config_set_program() {
     let m = with_lead_repo_file("", None, "[statusline]\nprogram = \"ranch\"\n");
     assert_eq!(m.config.statusline.program_pick(), Ok(Some("ranch".to_string())));
     assert_eq!((m.source_of("statusline.program"), m.warnings.is_empty()), (Layer::Repository, true));
@@ -2239,13 +2239,15 @@ fn slprogram_repo_file_sets_program_and_user_config_does_not() {
     assert_eq!(m.config.statusline.program_pick(), Ok(Some("ranch".to_string())));
     assert_eq!(m.config.statusline.line2, None);
     assert_eq!(m.warnings, [".zygo.toml: [statusline] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
-    // A user config `program` is dropped with one warning; the repository value holds.
+    // User config sets it too, under the repository file: `program_layers` gives each layer as set.
     let m = with_lead_repo_file("[statusline]\nprogram = \"mine\"\nline2 = false\n", None, "");
-    assert_eq!(m.config.statusline.program_pick(), Ok(None));
+    assert_eq!(m.config.statusline.program_pick(), Ok(Some("mine".to_string())));
+    assert_eq!((m.source_of("statusline.program"), m.warnings.is_empty()), (Layer::User, true));
     assert_eq!(m.config.statusline.line2, Some(toml::Value::Boolean(false)));
-    assert_eq!(m.warnings, ["config: [statusline] program in user config ignored; set it in .zygo.toml"]);
     let m = with_lead_repo_file("[statusline]\nprogram = \"mine\"\n", None, "[statusline]\nprogram = \"ranch\"\n");
-    assert_eq!(m.config.statusline.program_pick(), Ok(Some("ranch".to_string())));
+    assert_eq!(m.config.statusline.program_pick(), Ok(Some("ranch".to_string())), "the repository file over user config");
+    let (user, repo) = m.program_layers();
+    assert_eq!((user, repo), (Some("mine".into()), Some("ranch".into())));
 }
 
 #[test]
@@ -2260,6 +2262,25 @@ fn slprogram_config_check_refuses_a_bad_value() {
         assert_eq!(errors(&format!("[statusline]\nprogram = {v}\n")), [bad], "{v}");
     }
     assert_eq!(errors("[statusline]\nprogram = 3\n"), ["Error statusline.program: expected a program name"]);
+}
+
+/// SL§6.6: `config check` refuses a bad `program` in user config (also under a repository value) and in a profile.
+#[test]
+fn slprogram_config_check_refuses_a_bad_user_and_profile_value() {
+    let bad = "expected a program name: not empty, no / and no ..";
+    let errors = |user: &str| -> Vec<String> { check(&loaded(user).config).iter().map(|v| format!("{:?} {v}", v.severity)).collect() };
+    assert_eq!(errors("[statusline]\nprogram = \"ok\"\n"), Vec::<String>::new());
+    assert_eq!(errors("[statusline]\nprogram = \"a/b\"\n"), [format!("Error statusline.program: {bad}")]);
+    // A profile `program` is checked by the profile validation; a profile that sets only it is not empty.
+    let profile = |program: &str| {
+        let m = loaded(&format!("[profile.p]\nprogram = \"{program}\"\n"));
+        let p = zygo_config::profile::select(&m, Some("p")).unwrap();
+        let c = &m.config;
+        zygo_config::profile::validate(&p, &c.role, &c.main_role, &c.catalog.view(), Dialect::Anthropic, &BTreeSet::new()).map_err(|v| v.to_string())
+    };
+    assert_eq!(profile("ranch"), Ok(()));
+    assert_eq!(profile("a/b"), Err(format!("profile.p.program: {bad}")));
+    assert_eq!(profile(""), Err(format!("profile.p.program: {bad}")));
 }
 
 #[test]

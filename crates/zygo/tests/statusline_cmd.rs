@@ -139,10 +139,10 @@ fn twoline_cli_compact_and_verbose_exit_2() {
 fn twoline_cli_help_shows_statusline_default() {
     let f = fx("", true);
     let help = ok(f.cli("help", OUT));
-    assert!(help.lines().any(|l| l == "statusline [line1|drop|icons|line2|color …] — Status line settings (now: default)"), "{help}");
+    assert!(help.lines().any(|l| l == "statusline [line1|drop|icons|line2|color|program …] — Status line settings (now: default)"), "{help}");
     assert_eq!(
         ok(f.cli("help statusline", OUT)),
-        "statusline [line1|drop|icons|line2|color …]\nStatus line settings\nscope: session, --save\nnow: default\n"
+        "statusline [line1|drop|icons|line2|color|program …]\nStatus line settings\nscope: session, --save\nnow: default\n"
     );
 }
 
@@ -152,15 +152,15 @@ fn twoline_cli_help_shows_statusline_default() {
 fn help_lists_statusline() {
     let f = fx("", true);
     let help = ok(f.cli("help", OUT));
-    assert!(help.lines().any(|l| l == "statusline [line1|drop|icons|line2|color …] — Status line settings (now: default)"), "{help}");
+    assert!(help.lines().any(|l| l == "statusline [line1|drop|icons|line2|color|program …] — Status line settings (now: default)"), "{help}");
     assert_eq!(
         ok(f.cli("help statusline", OUT)),
-        "statusline [line1|drop|icons|line2|color …]\nStatus line settings\nscope: session, --save\nnow: default\n"
+        "statusline [line1|drop|icons|line2|color|program …]\nStatus line settings\nscope: session, --save\nnow: default\n"
     );
     for at in [IN, OUT] {
         assert_eq!(ok(f.cli("help statusline", at)).lines().last(), Some("now: default"));
     }
-    assert!(f.slash("help", IN).lines().any(|l| l == "statusline [line1|drop|icons|line2|color …] — Status line settings (now: default)"));
+    assert!(f.slash("help", IN).lines().any(|l| l == "statusline [line1|drop|icons|line2|color|program …] — Status line settings (now: default)"));
     let top = ok(f.cli("--help", OUT));
     assert!(top.lines().any(|l| l.split_whitespace().next() == Some("statusline")), "{top}");
     let own = ok(f.cli("statusline --help", OUT));
@@ -177,7 +177,7 @@ fn embedded_plugin_has_the_command_and_the_skill_names_it() {
     };
     let t = text("commands/statusline.md");
     assert!(t.contains("description: \"Status line settings\""), "{t}");
-    assert!(t.contains("argument-hint: \"[line1|drop|icons|line2|color …]\""), "{t}");
+    assert!(t.contains("argument-hint: \"[line1|drop|icons|line2|color|program …]\""), "{t}");
     assert!(t.contains("zygo statusline $ARGUMENTS"), "{t}");
     let skill = text("skills/zygo-cli/SKILL.md");
     assert!(skill.contains("`zygo statusline` shows the status line settings"), "{skill}");
@@ -408,9 +408,9 @@ fn slprogram_verb_sets_and_resets_the_session_pick() {
     assert_eq!(f.config(), "");
 }
 
-/// A bad name, no name and `--save` give exit 2 and write nothing; the slash form is the same verb.
+/// A bad name and no name give exit 2 and write nothing, also with `--save`; the slash form is the same verb.
 #[test]
-fn slprogram_verb_refuses_a_bad_name_and_save() {
+fn slprogram_verb_refuses_a_bad_name() {
     let f = fx("", true);
     let bad = "zygo statusline: expected a program name: not empty, no / and no ..\n";
     for line in ["statusline program a/b", "statusline program ..", "statusline program a..b"] {
@@ -418,9 +418,18 @@ fn slprogram_verb_refuses_a_bad_name_and_save() {
     }
     assert_eq!(f.cli("statusline program", IN), (2, String::new(), USAGE.to_string()));
     assert_eq!(f.cli("statusline program a b", IN), (2, String::new(), USAGE.to_string()));
-    let not_saved = "zygo statusline: program is not saved to user config; set [statusline] program in .zygo.toml\n";
-    assert_eq!(f.cli("statusline program gx --save", IN), (2, String::new(), not_saved.to_string()));
-    assert_eq!(f.cli("statusline program gx --save", OUT), (2, String::new(), not_saved.to_string()));
-    assert_eq!((f.overrides(), f.config()), (None, String::new()));
     assert_eq!(f.slash("statusline program hx", IN), "statusline program set for this session");
+}
+
+/// SL§6.5: `--save` writes `[statusline] program` of user config (in a session and outside), and `reset --save` removes it.
+#[test]
+fn slprogram_save_writes_the_user_key() {
+    let f = fx("", true);
+    assert_eq!(ok(f.cli("statusline program gx --save", IN)), "statusline program set for this session; saved to user config\n");
+    assert!(f.overrides().is_some_and(|o| o.contains(r#""program":"gx""#)));
+    assert_eq!(f.config(), "[statusline]\nprogram = \"gx\"\n");
+    assert_eq!(ok(f.cli("statusline program hx --save", OUT)), "statusline program saved to user config\n");
+    assert_eq!(f.config(), "[statusline]\nprogram = \"hx\"\n");
+    assert_eq!(ok(f.cli("statusline program reset --save", OUT)), "statusline program reset saved to user config\n");
+    assert!(!f.config().contains("program"), "{}", f.config());
 }
