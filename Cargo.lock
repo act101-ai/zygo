@@ -4412,6 +4412,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "time",
+ "toml",
  "unicode-width",
  "zygo-config",
  "zygo-core",

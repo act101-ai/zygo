@@ -260,7 +260,7 @@ pub mod test_default_set {
 
     use zygo_core::module::{declared, plugin_owner, segment_plugin, Contribution as Kind, PLUGIN_SEGMENTS};
     use zygo_plugin_host::{
-        Call, Contributes, Contribution, Epoch, Host, HostOpts, LoadedSet, Manifest, MemoryFaults, MemoryLog, Outcome, PluginSource, Point, Reply,
+        Call, Contribution, Epoch, Host, HostOpts, LoadedSet, Manifest, MemoryFaults, MemoryLog, Outcome, PluginSource, Point, Reply,
     };
 
     use super::{moved_runs, StatusPayload};
@@ -335,36 +335,21 @@ pub mod test_default_set {
             let dir = built_dir();
             let sources = PLUGIN_SEGMENTS
                 .iter()
-                .map(|(plugin, _, decls)| {
+                .map(|(plugin, _, _)| {
                     let folder = dir.join(plugin);
                     let read = |rel: &str| {
                         std::fs::read(folder.join(rel)).unwrap_or_else(|e| {
                             panic!("{}: {e}: the default set is not built; run `sh scripts/build-plugins.sh`", folder.join(rel).display())
                         })
                     };
-                    let json: serde_json::Value = serde_json::from_slice(&read(".claude-plugin/plugin.json")).unwrap_or_default();
-                    let manifest = Manifest {
-                        name: plugin.to_string(),
-                        version: json["version"].as_str().unwrap_or_default().to_string(),
-                        interface: vec![1],
-                        wasm: "plugin.wasm".into(),
-                        toggle: None,
-                        exec: Vec::new(),
-                        git: false,
-                        fs: Vec::new(),
-                        contributes: Contributes {
-                            segments: decls.iter().map(|d| d.name.to_string()).collect(),
-                            sentences: if *plugin == WORK { sentences().into_iter().map(str::to_string).collect() } else { Vec::new() },
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    };
+                    // The built manifest: the load checks the component against it (PH§6.7).
+                    let manifest: Manifest = toml::from_slice(&read("zygo/plugin.toml")).unwrap_or_else(|e| panic!("{plugin}: plugin.toml: {e}"));
                     let wasm = read("zygo/plugin.wasm");
                     // The precompiled cache names a file by its digest: the plugin and the hash and size of its bytes.
                     let mut h = std::collections::hash_map::DefaultHasher::new();
                     std::hash::Hash::hash(&wasm, &mut h);
                     let digest = format!("{}{:016x}{}", plugin.replace('-', ""), std::hash::Hasher::finish(&h), wasm.len());
-                    PluginSource { marketplace: "built".into(), manifest, wasm, digest }
+                    PluginSource { marketplace: zygo_plugin_host::first_party::TEST_MARKETPLACE.into(), manifest, wasm, digest }
                 })
                 .collect();
             let host = Host::new(HostOpts { log: Arc::new(MemoryLog::default()), epoch: Epoch::Manual }).expect("the plugin engine");
