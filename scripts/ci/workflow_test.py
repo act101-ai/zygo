@@ -368,6 +368,14 @@ class Text(unittest.TestCase):
         # The record job does not wait for this job and does not read its result.
         self.assertNotIn("fmt", job(self.text, "record"))
 
+    def test_fmt_job_checks_the_plugin_workspace(self):
+        text = job(self.text, "fmt")
+        self.assertIn("        run: cargo fmt --all --check\n", text)
+        self.assertIn("        run: cargo fmt --manifest-path plugins/Cargo.toml --all --check\n", text)
+        self.assertNotIn("needs:", text)
+        self.assertNotIn("if:", text)
+        self.assertNotIn("ci-result", text)
+
     def test_no_write_permission_in_the_legs(self):
         self.assertIn("\npermissions:\n  contents: read\njobs:\n", self.text)
         self.assertEqual(self.text.count("contents: write"), 1)

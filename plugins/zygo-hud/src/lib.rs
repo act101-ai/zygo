@@ -761,7 +761,11 @@ mod tests {
                 want.push(pair(slot, &"▰".repeat(filled)));
             }
             if rest > 0 {
-                let color = if filled > 0 { format!("=dim {}", ["green", "yellow", "red"][["quota.low", "quota.mid", "quota.high"].iter().position(|s| *s == slot).unwrap()]) } else { "=dim".to_string() };
+                let color = if filled > 0 {
+                    format!("=dim {}", ["green", "yellow", "red"][["quota.low", "quota.mid", "quota.high"].iter().position(|s| *s == slot).unwrap()])
+                } else {
+                    "=dim".to_string()
+                };
                 want.push(pair(&color, &"▱".repeat(rest)));
             }
             want.push(pair("=default", &format!(" {left}% left")));
@@ -782,7 +786,10 @@ mod tests {
             v
         };
         // 5h 60% (3 cells, low), 7d 30% (2 cells, mid): both, both, 5h only, neither, neither.
-        assert_eq!(stacked(60, 30, ""), Some(want(&[("quota.low on quota.mid", 2), ("quota.low on =bright-black", 1), ("=bright-black on =bright-black", 2)])));
+        assert_eq!(
+            stacked(60, 30, ""),
+            Some(want(&[("quota.low on quota.mid", 2), ("quota.low on =bright-black", 1), ("=bright-black on =bright-black", 2)]))
+        );
         // 5h 30% (2 cells, mid), 7d 60% (3 cells, low): both, both, 7d only, neither, neither.
         let r = stacked(30, 60, "").unwrap();
         assert_eq!(r[1], pair("quota.mid on quota.low", "\u{2580}\u{2580}"));
@@ -832,7 +839,9 @@ mod tests {
 
     #[test]
     fn quota_without_a_valid_share_gives_nothing() {
-        for bad in [r#"{}"#, r#"{"quota":3}"#, r#"{"quota":{}}"#, r#"{"quota":{"left":101}}"#, r#"{"quota":{"left":"5"}}"#, r#"{"quota":{"left":-1}}"#] {
+        for bad in
+            [r#"{}"#, r#"{"quota":3}"#, r#"{"quota":{}}"#, r#"{"quota":{"left":101}}"#, r#"{"quota":{"left":"5"}}"#, r#"{"quota":{"left":-1}}"#]
+        {
             assert_eq!(runs("quota", bad), None, "{bad}");
             assert_eq!(runs("quota.reset", bad), None, "{bad}");
         }
