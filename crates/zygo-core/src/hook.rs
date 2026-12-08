@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
 
 use serde_json::Value;
 
@@ -86,12 +86,41 @@ pub enum HookReply<'a> {
 
 pub type HookFn = fn(&HookInput) -> anyhow::Result<HookOutput>;
 
-/// C6 wrapper: a hook never breaks the agent. Exit code is always 0.
+thread_local! {
+    /// Set while [`silently`] runs on this thread: the panic hook of [`silent_while_flagged`] prints nothing for a panic of this thread.
+    static SILENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with the panic output of this thread silent. It swaps no hook: the process hook ([`silent_while_flagged`])
+/// reads the flag, and a panic of another thread keeps its output.
+pub fn silently<T>(f: impl FnOnce() -> T) -> T {
+    let was = SILENT.with(|s| s.replace(true));
+    let result = f();
+    SILENT.with(|s| s.set(was));
+    result
+}
+
+/// A panic hook that calls `print` unless the flag of the panicking thread is set by [`silently`].
+pub fn silent_while_flagged(
+    print: impl Fn(&panic::PanicHookInfo<'_>) + Send + Sync + 'static,
+) -> Box<dyn Fn(&panic::PanicHookInfo<'_>) + Send + Sync + 'static> {
+    Box::new(move |i| {
+        if !SILENT.with(|s| s.get()) {
+            print(i);
+        }
+    })
+}
+
+static FLAG_HOOK: Once = Once::new();
+
+/// C6 wrapper: a hook never breaks the agent. Exit code is always 0. It swaps no hook per call: the first call
+/// installs once a flag-aware hook over the previous one (for a process that has none, such as a test binary).
 pub fn guarded(f: &dyn Fn(&[u8]) -> anyhow::Result<HookOutput>, stdin: &[u8]) -> (String, i32) {
-    let previous = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
-    let result = panic::catch_unwind(AssertUnwindSafe(|| f(stdin)));
-    panic::set_hook(previous);
+    FLAG_HOOK.call_once(|| {
+        let previous = panic::take_hook();
+        panic::set_hook(silent_while_flagged(move |i| previous(i)));
+    });
+    let result = silently(|| panic::catch_unwind(AssertUnwindSafe(|| f(stdin))));
     let msg = match result {
         Ok(Ok(out)) => return (out.to_stdout(), 0),
         Ok(Err(e)) => format!("{e:#}"),

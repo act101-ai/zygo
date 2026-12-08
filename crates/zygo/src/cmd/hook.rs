@@ -378,8 +378,8 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
         return 0;
     };
     if hook.name == STATUSLINE {
-        // The workers of the status line can still run after `guarded` restores the panic hook, so the silent
-        // hook is set for the whole process first; a worker panic then writes only its own line (H§7.7, C6).
+        // The workers of the status line panic on other threads, where the flag of `guarded` is not set, so the
+        // silent hook is set for the whole process first; a worker panic then writes only its own line (H§7.7, C6).
         std::panic::set_hook(Box::new(|_| {}));
     }
     let (out, code) = if hook.reads_stdin {
