@@ -42,3 +42,4 @@
 | Date | Event |
 |------|-------|
 | 2026-12-07 | Graph created from the operator's phase-8 scope approval and docs/work/phase7/backlog.md. |
+| 2026-12-07 | completion review: 7b1c5a3a |
