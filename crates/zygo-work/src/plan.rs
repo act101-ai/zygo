@@ -88,6 +88,9 @@ pub fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
 /// The clock of the `until` checks: `Instant::now`, or a test clock.
 type Clock<'a> = &'a dyn Fn() -> Instant;
 
+/// The folder of the work graphs that is read first, below the repository root.
+const WORK_DIR: &str = "docs/work";
+
 /// The marker that a `graph.md` must hold (as the `work-graph` source, `sources.rs`).
 const MARKER: &str = "<!-- work-graph -->";
 
@@ -219,10 +222,17 @@ fn read_text(path: &Path) -> Option<String> {
 /// The node rows of `graph.md` and of `history.md` of `<root>/docs/work/<program>/`;
 /// `None` for each malformed case of SL§6.6, a bad program name, or `until` past.
 fn read_rows(root: &Path, program: &str, until: Instant, now: Clock) -> Option<(Vec<Row>, Vec<Row>)> {
-    if !program_name(program) || now() >= until {
+    if !program_name(program) {
         return None;
     }
-    let dir = root.join("docs/work").join(program);
+    read_rows_in(&root.join(WORK_DIR).join(program), until, now)
+}
+
+/// [`read_rows`] for the program folder `dir` (any folder that holds a `graph.md`).
+fn read_rows_in(dir: &Path, until: Instant, now: Clock) -> Option<(Vec<Row>, Vec<Row>)> {
+    if now() >= until {
+        return None;
+    }
     let graph = read_text(&dir.join("graph.md"))?;
     if !graph.contains(MARKER) {
         return None;
@@ -284,6 +294,13 @@ fn read_with(root: &Path, program: &str, until: Instant, now: Clock) -> Option<P
     Some(derive(program, &graph, &history))
 }
 
+/// The plan of the program folder `rel` (a path below `root`): the display name is the name of the folder.
+fn read_folder(root: &Path, rel: &Path, until: Instant, now: Clock) -> Option<Plan> {
+    let name = rel.file_name()?.to_str().filter(|n| program_name(n))?;
+    let (graph, history) = read_rows_in(&root.join(rel), until, now)?;
+    Some(derive(name, &graph, &history))
+}
+
 /// The program of a `ZYGO_WORK` value of the form `work-graph:<program>/<node>`
 /// (SL-D10 rule 2): a program name and a non-empty node part; else `None`.
 fn work_program(work: &str) -> Option<&str> {
@@ -291,13 +308,12 @@ fn work_program(work: &str) -> Option<&str> {
     (program_name(program) && !node.is_empty()).then_some(program)
 }
 
-/// The plan of the one open program of `<root>/docs/work` (SL-D10 rule 3): at most
-/// `MAX_PROGRAMS` folder entries in name order (a symbolic link is not a folder here),
-/// a name that is not a program name or a graph that `read` refuses is skipped; two
-/// open programs give `None`.
-fn only_open(root: &Path, until: Instant, now: Clock) -> Option<Plan> {
+/// The folder below `dir` that holds a program: the names of its folder entries in name order (a symbolic link is
+/// not a folder here); `None` when `until` is past.
+fn folders(dir: &Path, until: Instant, now: Clock) -> Option<Vec<String>> {
     let mut names: Vec<std::ffi::OsString> = Vec::new();
-    for entry in std::fs::read_dir(root.join("docs/work")).ok()? {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Some(Vec::new()) };
+    for entry in entries {
         if now() >= until {
             return None;
         }
@@ -307,48 +323,157 @@ fn only_open(root: &Path, until: Instant, now: Clock) -> Option<Plan> {
         }
     }
     names.sort_by(|a, b| a.as_encoded_bytes().cmp(b.as_encoded_bytes()));
-    let mut found = None;
-    for name in names.iter().take(MAX_PROGRAMS) {
-        let Some(program) = name.to_str().filter(|p| program_name(p)) else { continue };
-        let Some((graph, history)) = read_rows(root, program, until, now) else {
+    Some(names.into_iter().take(MAX_PROGRAMS).filter_map(|n| n.into_string().ok()).collect())
+}
+
+/// The folders that can hold programs, below `root`: `docs/work` first, then each other `docs/<dir>` in name order.
+fn graph_dirs(root: &Path, until: Instant, now: Clock) -> Option<Vec<PathBuf>> {
+    let mut dirs = vec![PathBuf::from(WORK_DIR)];
+    for name in folders(&root.join("docs"), until, now)? {
+        let dir = Path::new("docs").join(name);
+        if dir != Path::new(WORK_DIR) {
+            dirs.push(dir);
+        }
+    }
+    Some(dirs)
+}
+
+/// The program folders of `root` in scan order, at most `MAX_PROGRAMS` for all the folders of [`graph_dirs`]
+/// (SL§6.6 "Bounds"): a name that is not a program name counts and is skipped later. `None` when `until` is past.
+fn candidates(root: &Path, until: Instant, now: Clock) -> Option<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for dir in graph_dirs(root, until, now)? {
+        for name in folders(&root.join(&dir), until, now)? {
+            if out.len() >= MAX_PROGRAMS {
+                return Some(out);
+            }
+            out.push(dir.join(name));
+        }
+    }
+    Some(out)
+}
+
+/// The plan of the program `name`: in `docs/work`, else in the first other `docs/<dir>` that has it.
+fn by_name(root: &Path, name: &str, until: Instant, now: Clock) -> Option<Plan> {
+    if !program_name(name) {
+        return None;
+    }
+    if let Some(plan) = read_folder(root, &Path::new(WORK_DIR).join(name), until, now) {
+        return Some(plan);
+    }
+    for dir in graph_dirs(root, until, now)?.into_iter().skip(1) {
+        if let Some(plan) = read_folder(root, &dir.join(name), until, now) {
+            return Some(plan);
+        }
+    }
+    None
+}
+
+/// The program folder of a graph path of the run record: `graph.md` or a folder, relative to `root`, with normal
+/// components only (`.` is dropped; no `..`, no root); `None` otherwise.
+fn graph_folder(graph: &str) -> Option<PathBuf> {
+    use std::path::Component;
+    let path = Path::new(graph);
+    let folder = if path.file_name()? == "graph.md" { path.parent()? } else { path };
+    let mut out = PathBuf::new();
+    for c in folder.components() {
+        match c {
+            Component::Normal(n) => out.push(n),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    (out.components().count() > 0).then_some(out)
+}
+
+/// The plan of the run record's `graph` (rule 3): a bare program name (no `/`, not `graph.md`) is looked up as a name;
+/// any other value is a graph path or a folder.
+fn run_plan(root: &Path, graph: &str, until: Instant, now: Clock) -> Option<Plan> {
+    if !graph.contains('/') && graph != "graph.md" {
+        return by_name(root, graph, until, now);
+    }
+    read_folder(root, &graph_folder(graph)?, until, now)
+}
+
+/// The outcome of rule 5 and 6 of SL-D10: the one open program of the scan, or the number of open programs.
+fn open_programs(root: &Path, until: Instant, now: Clock) -> Outcome {
+    let mut found: Vec<Plan> = Vec::new();
+    let Some(folders) = candidates(root, until, now) else { return Outcome::None };
+    for rel in folders {
+        let Some(name) = rel.file_name().and_then(|n| n.to_str()).filter(|n| program_name(n)) else { continue };
+        let Some((graph, history)) = read_rows_in(&root.join(&rel), until, now) else {
             if now() >= until {
-                return None;
+                return Outcome::None;
             }
             continue;
         };
         if graph.iter().any(is_open) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(derive(program, &graph, &history));
+            found.push(derive(name, &graph, &history));
         }
     }
-    found.filter(|_| now() < until)
+    if now() >= until {
+        return Outcome::None;
+    }
+    match found.len() {
+        0 => Outcome::None,
+        1 => Outcome::Plan(found.remove(0)),
+        n => Outcome::Ambiguous(n),
+    }
 }
 
-/// The plan for the status line by rules 1 to 3 of SL-D10, in order; rule 4 is `None`.
-/// Rule 1: the program that the agent reported (`reported`), when `read` gives a plan.
-/// Rule 2: the program of `work`, the value of `ZYGO_WORK`, used only in the form
-/// `work-graph:<program>/<node>`, when `read` gives a plan. Rule 3: the one program
-/// of `<root>/docs/work` whose `graph.md` has an open row (`TODO`, `PLANNED`,
-/// `IN-PROGRESS`, `BLOCKED(…)`), of the first `MAX_PROGRAMS` folders in name order.
+/// The program names and paths that rules 1 to 4 of SL-D10 use.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Picks<'a> {
+    /// Rule 1: the program of the stored plan report.
+    pub reported: Option<&'a str>,
+    /// Rule 2: the program of the session or config pick (`zygo statusline program`, SL§6.5).
+    pub picked: Option<&'a str>,
+    /// Rule 3: the graph of the execute run record: a path relative to the root (`graph.md` or its folder), or a bare
+    /// program name.
+    pub run_graph: Option<&'a str>,
+    /// Rule 4: the value of `ZYGO_WORK`, used only in the form `work-graph:<program>/<node>`.
+    pub work: Option<&'a str>,
+}
+
+/// The result of [`select`].
+#[derive(Clone, PartialEq, Debug)]
+pub enum Outcome {
+    /// A plan: line 2 shows it.
+    Plan(Plan),
+    /// Two or more programs are open and no rule chose one: the number of open programs.
+    Ambiguous(usize),
+    /// No plan, or `until` past.
+    None,
+}
+
+/// The plan for the status line by the rules of SL-D10, in order: 1 the program that the agent reported; 2 the pick
+/// of the session or config; 3 the graph of the execute run record; 4 the program of `ZYGO_WORK` (form
+/// `work-graph:<program>/<node>`); 5 the one program of the scan (`docs/work` first, then each other `docs/<dir>`,
+/// at most `MAX_PROGRAMS` folders in all) whose `graph.md` has an open row (`TODO`, `PLANNED`, `IN-PROGRESS`,
+/// `BLOCKED(…)`); 6 with two or more open programs, `Ambiguous`. A rule whose program gives no plan passes to the next.
 /// `None` when `until` is past at any check. Writes nothing.
-pub fn select(root: &Path, reported: Option<&str>, work: Option<&str>, until: Instant) -> Option<Plan> {
-    select_with(root, reported, work, until, &Instant::now)
+pub fn select(root: &Path, picks: &Picks, until: Instant) -> Outcome {
+    select_with(root, picks, until, &Instant::now)
 }
 
 /// `select` with the clock `now` (the test seam of the `until` checks).
-fn select_with(root: &Path, reported: Option<&str>, work: Option<&str>, until: Instant, now: Clock) -> Option<Plan> {
-    if let Some(plan) = reported.and_then(|p| read_with(root, p, until, now)) {
-        return Some(plan);
+fn select_with(root: &Path, picks: &Picks, until: Instant, now: Clock) -> Outcome {
+    let named = [picks.reported, picks.picked];
+    for name in named.into_iter().flatten() {
+        if let Some(plan) = by_name(root, name, until, now) {
+            return Outcome::Plan(plan);
+        }
     }
-    if let Some(plan) = work.and_then(work_program).and_then(|p| read_with(root, p, until, now)) {
-        return Some(plan);
+    if let Some(plan) = picks.run_graph.and_then(|g| run_plan(root, g, until, now)) {
+        return Outcome::Plan(plan);
+    }
+    if let Some(plan) = picks.work.and_then(work_program).and_then(|p| by_name(root, p, until, now)) {
+        return Outcome::Plan(plan);
     }
     if now() >= until {
-        return None;
+        return Outcome::None;
     }
-    only_open(root, until, now)
+    open_programs(root, until, now)
 }
 
 #[cfg(test)]
@@ -406,16 +531,26 @@ mod tests {
         }
     }
 
-    /// L4: an `until` that passes at any check of `select` (rules 1, 2 and 3) gives no plan.
+    /// L4: an `until` that passes at any check of `select` (each rule of SL-D10) gives no plan.
     #[test]
     fn planread_until_passes_during_select() {
         let root = fixture_root();
-        for (reported, work) in [(Some("fx"), None), (None, Some("work-graph:fx/F-1")), (None, None)] {
-            let select = |until: Instant, now: Clock| select_with(root.path(), reported, work, until, now);
+        let rules = [
+            Picks { reported: Some("fx"), ..Picks::default() },
+            Picks { picked: Some("fx"), ..Picks::default() },
+            Picks { run_graph: Some("docs/work/fx/graph.md"), ..Picks::default() },
+            Picks { work: Some("work-graph:fx/F-1"), ..Picks::default() },
+            Picks::default(),
+        ];
+        for picks in rules {
+            let select = |until: Instant, now: Clock| match select_with(root.path(), &picks, until, now) {
+                Outcome::Plan(p) => Some(p),
+                _ => None,
+            };
             let (plan, calls) = with_clock(usize::MAX, select);
-            assert_eq!(plan.map(|p| p.program), Some("fx".to_string()));
+            assert_eq!(plan.map(|p| p.program), Some("fx".to_string()), "{picks:?}");
             for k in 0..calls {
-                assert_eq!(with_clock(k, select).0, None, "{reported:?} {work:?}: until passes at check {k}");
+                assert_eq!(with_clock(k, select).0, None, "{picks:?}: until passes at check {k}");
             }
         }
     }

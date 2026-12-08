@@ -469,6 +469,9 @@ fn statusline(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     for f in cfg.statusline.settings().1 {
         v.push(error(format!("statusline.{}", f.key), f.reason));
     }
+    if let Err(f) = cfg.statusline.program_pick() {
+        v.push(error(format!("statusline.{}", f.key), f.reason));
+    }
     v
 }
 

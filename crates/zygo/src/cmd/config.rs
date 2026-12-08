@@ -145,6 +145,9 @@ fn loadout_checks(cfg: &Config, base: &PaneBase) -> Vec<Violation> {
                     let message = full.strip_prefix(&prefix).unwrap_or(&full).to_string();
                     out.push(Violation { severity: Severity::Error, path: format!("{path}.compact"), message });
                 }
+                if let Some(Err(reason)) = p.statusline_program.as_deref().map(zygo_core::statusline::check_program) {
+                    out.push(Violation { severity: Severity::Error, path: format!("{path}.statusline_program"), message: reason.into() });
+                }
                 if p.server.as_deref().is_some_and(has_user_info) {
                     out.push(Violation {
                         severity: Severity::Error,

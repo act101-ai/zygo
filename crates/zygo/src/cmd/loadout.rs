@@ -333,6 +333,7 @@ pub(crate) fn hide_secrets(l: &mut Loadout, base: &PaneBase) {
             p.kind = shown_field(&p.kind);
             scrub(&mut p.profile);
             scrub(&mut p.compact);
+            scrub(&mut p.statusline_program);
             scrub(&mut p.config_dir);
             scrub(&mut p.name);
             scrub(&mut p.job);

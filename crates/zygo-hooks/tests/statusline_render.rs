@@ -103,6 +103,7 @@ fn data(v: &Value) -> HudData {
         update: None,
         client_update: None,
         plan: None,
+        ambiguous: None,
         report: None,
         now: 0,
         // The fixture renders run inside an execute run, so line 2 shows when it has content (SL§6.8, L§6.12).
@@ -2531,4 +2532,52 @@ fn quota_hides_the_spend_only_when_the_gauge_draws() {
     assert!(empty_quota.contains("$3.41"), "quota with no content: {empty_quota:?}");
     let gauge = first(render_in(vec![seg("spend", "$3.41"), seg("quota", "7d 60% left")]));
     assert!(gauge.contains("60% left") && !gauge.contains("$3.41"), "gauge draws: {gauge:?}");
+}
+
+// ---- the ambiguous outcome (status line design SL§6.6, SL-D10 rule 6) ----
+
+const AMBIGUOUS: &str = "⚠ 2 open programs: close one or pick with zygo statusline program <name>";
+
+/// An execute run with two open programs and no plan.
+fn ambiguous(n: usize) -> HudData {
+    HudData { plan: None, report: None, ambiguous: Some(n), ..full() }
+}
+
+/// With an execute run, two open programs and no pick, line 2 is the one warning; `icons plain` has `!` for the sign.
+#[test]
+fn ambiguous_line_2_is_the_warning_text() {
+    let out = render(&ambiguous(2), &text_env());
+    assert_eq!(line2_of(&out), format!("{REFLECTION} {AMBIGUOUS}"));
+    assert_eq!(line2_at(&ambiguous(7), 200).as_deref(), Some(AMBIGUOUS.replace('2', "7").as_str()));
+    let plain = render(&ambiguous(2), &RenderEnv { icons: IconSet::Plain, ..text_env() });
+    assert_eq!(strip(line2_of(&plain)).trim_start(), AMBIGUOUS.replace('⚠', "!"));
+}
+
+/// The warning is in the warning style of the status line (yellow), after the head.
+#[test]
+fn ambiguous_line_2_is_yellow() {
+    let out = painted(&ambiguous(2), &Settings::default(), ColorMode::Ansi256);
+    assert!(line2_of(&out).ends_with(&format!("\x1b[33m{AMBIGUOUS}\x1b[0m")), "{out:?}");
+}
+
+/// It shows only in an execute run and not with `line2 = false`; a plan is shown in its place.
+#[test]
+fn ambiguous_line_2_needs_the_run_and_line2_on() {
+    let off = zygo_hooks::statusline::render::render(&ambiguous(2), &text_env(), &Settings { line2: Some(false), ..Default::default() });
+    assert_eq!(off.lines().count(), 1, "{off}");
+    let idle = render(&HudData { in_run: false, ..ambiguous(2) }, &text_env());
+    assert_eq!(idle.lines().count(), 1, "{idle}");
+    let none = render(&HudData { ambiguous: None, plan: None, report: None, ..full() }, &text_env());
+    assert_eq!(none.lines().count(), 1, "{none}");
+    let both = render(&HudData { ambiguous: Some(2), ..full() }, &text_env());
+    assert!(!line2_of(&both).contains("open programs"), "{both}");
+}
+
+/// Width: the row is fitted by dropping the hint; a row that does not fit then is printed as it is.
+#[test]
+fn ambiguous_line_2_drops_its_hint_when_narrow() {
+    let whole = cells(REFLECTION) + 1 + cells(AMBIGUOUS);
+    assert_eq!(line2_at(&ambiguous(2), whole as u16).as_deref(), Some(AMBIGUOUS));
+    assert_eq!(line2_at(&ambiguous(2), whole as u16 - 1).as_deref(), Some("⚠ 2 open programs"));
+    assert_eq!(line2_at(&ambiguous(2), 5).as_deref(), Some("⚠ 2 open programs"));
 }

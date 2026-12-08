@@ -813,9 +813,25 @@ pub struct StatuslineConfig {
     /// `settings` checks it slot by slot (SL-D6).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub colors: Option<toml::Value>,
+    /// `program` (status line design SL§6.6): the work graph program that line 2 shows. The one key of `[statusline]`
+    /// that the repository file `.zygo.toml` may set; user config does not (a program name belongs to one repository).
+    /// Any TOML value loads; `program_pick` checks it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<toml::Value>,
 }
 
 impl StatuslineConfig {
+    /// The repository's `program` pick: `Ok(None)` when not set, the name when valid, else the fault of the key
+    /// (`program`, with a fixed reason).
+    pub fn program_pick(&self) -> Result<Option<String>, Fault> {
+        let Some(value) = &self.program else { return Ok(None) };
+        let Some(name) = value.as_str() else { return Err(Fault { key: "program".into(), reason: statusline::EXPECTED_PROGRAM.into() }) };
+        match statusline::check_program(name) {
+            Ok(name) => Ok(Some(name.to_string())),
+            Err(reason) => Err(Fault { key: "program".into(), reason: reason.into() }),
+        }
+    }
+
     /// The settings of the `[statusline]` keys and the faults of the keys left out, in key order (SL-D6). The one read
     /// of `[statusline]` for `config check`, the launcher, the verb and doctor. A value with no JSON form (a datetime,
     /// a non-finite float, alone or inside an array or table) is the fault `not a JSON value`; every other value is
@@ -1162,6 +1178,11 @@ pub struct LoadoutPane {
     pub server: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compact: Option<String>,
+    /// The work graph program that line 2 of the status line shows (status line design SL§6.6), as the flag
+    /// `--statusline-program`. Over the repository file `[statusline] program`; under the flag and `zygo statusline
+    /// program`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statusline_program: Option<String>,
     /// Only with a kind that [`takes_config_dir`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<String>,

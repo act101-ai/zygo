@@ -91,7 +91,12 @@ pub enum StatuslineChange {
     Drop(Option<Vec<String>>),
     Icons(Option<Icons>),
     Line2(Option<bool>),
-    Color { slot: String, value: Option<Color> },
+    Color {
+        slot: String,
+        value: Option<Color>,
+    },
+    /// The program that line 2 shows (SL§6.6, SL-D10 rule 2). Session only: it has no user config key.
+    Program(Option<String>),
 }
 
 impl StatuslineChange {
@@ -103,6 +108,7 @@ impl StatuslineChange {
             StatuslineChange::Icons(v) => v.is_none(),
             StatuslineChange::Line2(v) => v.is_none(),
             StatuslineChange::Color { value, .. } => value.is_none(),
+            StatuslineChange::Program(v) => v.is_none(),
         }
     }
 
@@ -114,6 +120,7 @@ impl StatuslineChange {
             StatuslineChange::Icons(v) => (vec!["icons"], v.map(|i| serde_json::Value::from(i.as_str()))),
             StatuslineChange::Line2(v) => (vec!["line2"], v.map(serde_json::Value::Bool)),
             StatuslineChange::Color { slot, value } => (vec!["colors", slot.as_str()], value.map(|c| serde_json::Value::from(c.text()))),
+            StatuslineChange::Program(v) => (vec!["program"], v.clone().map(serde_json::Value::from)),
         }
     }
 
@@ -161,6 +168,8 @@ impl StatuslineChange {
             StatuslineChange::Icons(Some(i)) => set_user_key(config_file, &path, i.as_str()),
             StatuslineChange::Line2(Some(b)) => set_user_key(config_file, &path, *b),
             StatuslineChange::Color { value: Some(c), .. } => set_user_key(config_file, &path, c.text()),
+            // A program name belongs to one repository: no user config key (the verb refuses `--save` before this).
+            StatuslineChange::Program(_) => Ok(()),
             _ => remove_user_key(config_file, &path),
         }
     }

@@ -578,6 +578,10 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
     if let Some(team) = team {
         m.merge(team, Layer::Team);
     }
+    // A program name belongs to one repository: user config does not set `[statusline] program` (SL§6.6).
+    if user.get_mut("statusline").and_then(Value::as_table_mut).is_some_and(|t| t.remove("program").is_some()) {
+        m.warnings.push("config: [statusline] program in user config ignored; set it in .zygo.toml".into());
+    }
     m.merge(user, Layer::User);
 
     if let Some(repo) = &ctx.repo {

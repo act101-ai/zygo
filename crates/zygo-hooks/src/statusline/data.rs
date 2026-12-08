@@ -26,11 +26,12 @@ use zygo_proxy::kind::claude::CredentialType;
 use zygo_proxy::session::MODEL_NAME_MAX;
 use zygo_proxy::window::context_window;
 use zygo_usage::Store;
-use zygo_work::plan::{root_of, select, BUDGET};
+use zygo_work::plan::{root_of, select, Outcome as Selection, Picks, BUDGET};
 use zygo_work::repo::{hud_git, HudGit};
 
 use super::render::{display_model, ClientUpdate, HudData, Outcome, Quota};
 use super::width::{status_width, terminal_width, tty_columns};
+use zygo_core::overrides::Overrides;
 
 /// The cache file in the session directory (H§7.7).
 pub const CACHE_FILE: &str = "statusline.json";
@@ -866,6 +867,10 @@ pub fn collect(
     let report = zygo_work::plan_report::load(&SessionDir::new(session_dir.to_path_buf()), now);
     let reported = report.as_ref().and_then(|r| r.program.clone());
     let view = SessionView::load(&SessionDir::new(session_dir.to_path_buf())).ok();
+    // The program pick (SL-D10 rule 2): the session verb over the launch pick of `view.json`; the graph of the run record
+    // (rule 3). Both are read on this thread, with no wait.
+    let picked = super::settings(&Overrides::load(&SessionDir::new(session_dir.to_path_buf())), view.as_ref()).program;
+    let run_graph = zygo_work::lead_edit::run_graph(session_dir);
     // One `workspace.json` read gives the phase and the run-time start (T§2.6, H§7.6).
     let member = view.as_ref().map(|v| super::phase::member_read(paths, v)).unwrap_or_default();
     let cwd: PathBuf = input.cwd.map(PathBuf::from).or_else(|| std::env::current_dir().ok()).unwrap_or_default();
@@ -923,8 +928,12 @@ pub fn collect(
     let start_plan = |git: &GitPart| {
         let root = git.common_dir.as_deref().and_then(|c| root_of(Path::new(c)))?;
         let until = plan_until(Instant::now(), work_end, plan_budget(&seams), seams.plan_delay)?;
-        let (work, reported) = (var(env, "ZYGO_WORK"), reported.clone());
-        Some((worker("plan", move || select(&root, reported.as_deref(), work.as_deref(), until)), until))
+        let (work, reported, picked, run_graph) = (var(env, "ZYGO_WORK"), reported.clone(), picked.clone(), run_graph.clone());
+        let pick = move || {
+            let picks = Picks { reported: reported.as_deref(), picked: picked.as_deref(), run_graph: run_graph.as_deref(), work: work.as_deref() };
+            select(&root, &picks, until)
+        };
+        Some((worker("plan", pick), until))
     };
     // With no git try in this run, the git part of this render is the cached one of this cwd: the plan read starts
     // now, before the waits, so a status fetch that hangs does not take its time (SL-10 review L2).
@@ -988,7 +997,11 @@ pub fn collect(
     // The git data of this render: the new try, else the cached part of this cwd.
     let git = git_new.clone().or_else(|| cache.git.clone().filter(|g| g.cwd == cwd_key)).unwrap_or_default();
     let plan_run = early_plan.unwrap_or_else(|| start_plan(&git));
-    let plan = plan_run.and_then(|(rx, until)| wait(&rx, until).flatten());
+    let (plan, ambiguous) = match plan_run.and_then(|(rx, until)| wait(&rx, until)) {
+        Some(Selection::Plan(p)) => (Some(p), None),
+        Some(Selection::Ambiguous(n)) => (None, Some(n)),
+        Some(Selection::None) | None => (None, None),
+    };
     if holder {
         if git_new.is_some() {
             cache.git = git_new;
@@ -1025,6 +1038,7 @@ pub fn collect(
         update,
         client_update,
         plan,
+        ambiguous,
         report,
         now,
         in_run: zygo_work::lead_edit::in_run(session_dir) || seams.in_run(),

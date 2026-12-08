@@ -1655,6 +1655,32 @@ fn slset_unknown_key_prints_no_line_and_line2_reaches_the_view() {
     assert!(!err.contains(TAG), "{err}");
 }
 
+/// SL§6.6: `--statusline-program` (a loadout pane's value arrives as it) reaches the view as `{"program": ...}`; a bad
+/// value gives one launcher line and no key.
+#[test]
+fn slprogram_flag_reaches_the_view_and_a_bad_one_is_skipped_with_one_line() {
+    let fx = fx();
+    let view_of = |program: Option<&str>| {
+        let st = refused(&fx);
+        let mut o = opts(&fx, "dump", &[]);
+        o.top = Some(None);
+        o.statusline_program = program.map(String::from);
+        let (code, err) = run(&st, o);
+        assert_eq!(code, 2, "{err}");
+        (st.last().view.expect("view.json was written").statusline, err)
+    };
+    let (view, err) = view_of(Some("ranch-hub"));
+    assert_eq!(view, Some(serde_json::json!({ "program": "ranch-hub" })));
+    assert!(!err.contains("ignored"), "{err}");
+    fx.config("[statusline]\nline2 = false\n");
+    let (view, _) = view_of(Some("ranch-hub"));
+    assert_eq!(view, Some(serde_json::json!({ "line2": false, "program": "ranch-hub" })));
+    let (view, err) = view_of(Some("a/b"));
+    assert_eq!(view, Some(serde_json::json!({ "line2": false })));
+    let want = "zygo: --statusline-program ignored: expected a program name: not empty, no / and no ..";
+    assert_eq!(err.lines().filter(|l| l.contains("statusline-program")).collect::<Vec<_>>(), [want]);
+}
+
 // ---- SL-5: `line1` and `drop` in the view (status line design SL§6.3, SL§6.5, SL-D6 rule 2; SL§13 item 11) ----
 
 /// SL§6.5: a valid `line1` reaches the view as it is, and no derived `drop` is written.

@@ -152,6 +152,9 @@ pub struct LaunchOpts {
     /// A stored `zygo compact on` at a resume: native compaction; no profile or `[user]` `compact` applies. `compact`
     /// (the flag) still wins when both are set.
     pub compact_cleared: bool,
+    /// `--statusline-program` (a loadout pane's value arrives as the flag): the program that line 2 of the status line
+    /// shows (SL§6.6). Over the repository file's `[statusline] program`; `zygo statusline program` is above it.
+    pub statusline_program: Option<String>,
     pub yolo: bool,
     pub env: Env,
     pub cwd: PathBuf,
@@ -228,6 +231,7 @@ impl LaunchOpts {
             server: None,
             compact: None,
             compact_cleared: false,
+            statusline_program: None,
             yolo: false,
             env,
             cwd,
@@ -884,10 +888,16 @@ impl Session<'_> {
         let member = opts.member.clone();
         // The `statusline` object of the view holds only the valid keys of `[statusline]`; each key with a bad value
         // gives one line and the launch continues (status line design SL§6.5, SL-D6 rule 2).
-        let (statusline, faults) = c.statusline.settings();
+        let (mut statusline, faults) = c.statusline.settings();
         for f in &faults {
             out.line(&format!("zygo: [statusline] {} ignored: {}", f.key, f.reason));
         }
+        // SL§6.6: the program pick of the launch (flag or pane over the repository file); the session verb is above it.
+        let (program, lines) = resolve_statusline_program(opts.statusline_program.as_deref(), c.statusline.program_pick());
+        for l in &lines {
+            out.line(l);
+        }
+        statusline.program = program;
         // The base gives the module toggle copies, which the loop below sets from the registry (FM§6.3), and a later
         // field until the launcher sets it (statusline HUD design H§17 note 1).
         let mut view = SessionView {
@@ -1149,6 +1159,29 @@ fn resolve_compact(flag: Option<WindowArg>, cleared: bool, profile: Option<&Prof
         }
     }
     (None, dropped)
+}
+
+/// The `program` pick of a launch (status line design SL§6.6), highest layer first: `--statusline-program` (a loadout
+/// pane's value arrives as the flag), else the repository file's `[statusline] program` (`repo`, as
+/// `StatuslineConfig::program_pick` gives it). A layer with a bad value is skipped for the next lower layer and gives one
+/// line in the second result (`zygo config check` reports it too). The session verb `zygo statusline program` is above
+/// all of these and is read when the line is drawn.
+fn resolve_statusline_program(flag: Option<&str>, repo: Result<Option<String>, zygo_core::statusline::Fault>) -> (Option<String>, Vec<String>) {
+    let mut lines = Vec::new();
+    let mut warn = |label: &str, reason: &str| lines.push(format!("zygo: {label} ignored: {reason}"));
+    if let Some(v) = flag {
+        match zygo_core::statusline::check_program(v) {
+            Ok(name) => return (Some(name.to_string()), lines),
+            Err(reason) => warn("--statusline-program", reason),
+        }
+    }
+    match repo {
+        Ok(name) => (name, lines),
+        Err(f) => {
+            warn("[statusline] program in .zygo.toml", &f.reason);
+            (None, lines)
+        }
+    }
 }
 
 /// The Claude account of a launch (auth providers design A§5.5, A-D20, A-D31): for Claude Code with an applied profile
@@ -1547,6 +1580,34 @@ mod tests {
         assert_eq!((w, lines.len()), (None, 2));
         let (w, lines) = resolve_compact(None, false, Some(&prof("a", "300k")), Some("on"));
         assert_eq!((w, lines.len()), (Some(Tokens(300_000)), 0), "a lower invalid layer is not read");
+    }
+
+    #[test] // SL§6.6: the program pick: the flag (a loadout pane arrives as the flag), else the repository file
+    fn statusline_program_resolves_flag_over_repository() {
+        use super::resolve_statusline_program as r;
+        assert_eq!(r(None, Ok(None)), (None, vec![]), "no layer: no pick");
+        assert_eq!(r(None, Ok(Some("repo".into()))), (Some("repo".into()), vec![]), "the repository file");
+        assert_eq!(r(Some("flag"), Ok(Some("repo".into()))), (Some("flag".into()), vec![]), "flag or pane over the repository file");
+    }
+
+    #[test] // a bad layer is skipped for the next lower layer, with one line each
+    fn statusline_program_skips_a_bad_layer_with_a_warning() {
+        use super::resolve_statusline_program as r;
+        use zygo_core::statusline::Fault;
+        let bad = "expected a program name: not empty, no / and no ..";
+        let (p, lines) = r(Some("a/b"), Ok(Some("repo".into())));
+        assert_eq!(p.as_deref(), Some("repo"));
+        assert_eq!(lines, [format!("zygo: --statusline-program ignored: {bad}")]);
+        let (p, lines) = r(Some(""), Ok(None));
+        assert_eq!((p, lines.len()), (None, 1));
+        let fault = Fault { key: "program".into(), reason: bad.into() };
+        let (p, lines) = r(None, Err(fault.clone()));
+        assert_eq!(p, None);
+        assert_eq!(lines, [format!("zygo: [statusline] program in .zygo.toml ignored: {bad}")]);
+        let (p, lines) = r(Some("a/b"), Err(fault));
+        assert_eq!((p, lines.len()), (None, 2));
+        let (p, lines) = r(Some("flag"), Err(Fault { key: "program".into(), reason: bad.into() }));
+        assert_eq!((p.as_deref(), lines.len()), (Some("flag"), 0), "a lower bad layer is not read");
     }
 
     #[test] // UP-4, D52 (d) to (f): the gate of the exit line

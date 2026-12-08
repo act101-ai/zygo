@@ -18,7 +18,8 @@ use zygo_core::session_view::SessionView;
 const REMOVED: &str = "zygo statusline: the compact and verbose styles are removed; type zygo statusline for the settings\n";
 
 /// The usage line of SL§6.5, as stderr prints it.
-const USAGE: &str = "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>]\n";
+const USAGE: &str =
+    "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>|program <name>]\n";
 
 /// A home directory with a user config, and a session `S1` that has no proxy (the HUD shows `offline`).
 struct Fx {
@@ -252,7 +253,7 @@ fn slset_config_check_gives_the_statusline_line2_error() {
 fn hook_statusline_takes_line2_from_the_overrides_then_the_view() {
     let f = fx("", false);
     let sd = SessionDir::new(f.dir.clone());
-    zygo_work::lead_edit::start_run(&f.dir, "execute-work").unwrap();
+    zygo_work::lead_edit::start_run(&f.dir, "execute-work", None).unwrap();
     SessionView { session: "S1".into(), statusline: Some(json!({ "line2": false })), ..Default::default() }.save(&sd).unwrap();
     for (overrides, lines) in [(None, 1), (Some(json!({ "statusline": { "line2": true } })), 2)] {
         if let Some(o) = overrides {
@@ -312,7 +313,9 @@ fn slverb_no_argument_prints_the_lines_with_their_sources() {
     SessionView { session: "S1".into(), statusline: Some(json!({ "icons": "nerd" })), ..Default::default() }.save(&sd).unwrap();
     std::fs::write(sd.overrides_json(), r#"{"statusline":{"drop":["work"]}}"#).unwrap();
     let inside = ok(f.cli("statusline", IN));
-    for l in ["drop: work (session)", "icons: nerd (launch)", "line2: on (default)", "colors: default", "not shown: git effort mode percent"] {
+    for l in
+        ["drop: work (session)", "icons: nerd (launch)", "line2: on (default) · no run open", "colors: default", "not shown: git effort mode percent"]
+    {
         assert!(inside.lines().any(|x| x == l), "{l}: {inside}");
     }
     let outside = ok(f.cli("statusline", OUT));
@@ -346,4 +349,78 @@ fn slverb_hook_takes_the_session_line1_over_the_view() {
     let after = f.run(&["hook", "statusline"], IN, b"{}");
     assert_eq!((after.0, after.2.as_str()), (0, ""), "{after:?}");
     assert!(after.1.contains("offline"), "{after:?}");
+}
+
+// ---- the program pick and the reason of line 2 (status line design SL§6.5, SL§6.6) ----
+
+/// A work graph with one open row, as `<home>/docs/work/<program>/graph.md`; the home folder is a git repository.
+fn open_program(f: &Fx, program: &str) {
+    let home = f.home.path();
+    if !home.join(".git").exists() {
+        let o = Command::new("git").args(["init", "-q", "-b", "main"]).arg(home).env("GIT_CONFIG_GLOBAL", home.join(".gitconfig")).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+    let dir = home.join("docs/work").join(program);
+    std::fs::create_dir_all(&dir).unwrap();
+    let graph = "# g\n\n<!-- work-graph -->\n\n## Nodes\n\n| ID | Node | Depends | State | Capability | Refs |\n|----|------|---------|-------|------------|------|\n| G-1 | Open | — | TODO | implementation | — |\n";
+    std::fs::write(dir.join("graph.md"), graph).unwrap();
+}
+
+/// The `line2:` line of the no-argument form in the session.
+fn line2_line(f: &Fx) -> String {
+    ok(f.cli("statusline", IN)).lines().find(|l| l.starts_with("line2:")).unwrap().to_string()
+}
+
+/// SL§6.2: the no-argument form tells why line 2 shows or not: no run, a run with a plan, a run with two open programs and
+/// no plan. Outside a session the line is unchanged; with `line2` off it has no reason.
+#[test]
+fn slprogram_no_argument_tells_why_line_2_shows_or_not() {
+    let f = fx("", true);
+    assert_eq!(line2_line(&f), "line2: on (default) · no run open");
+    open_program(&f, "gx");
+    assert_eq!(line2_line(&f), "line2: on (default) · no run open");
+    zygo_work::lead_edit::start_run(&f.dir, "execute-work", None).unwrap();
+    assert_eq!(line2_line(&f), "line2: on (default) · run open · plan gx");
+    open_program(&f, "hx");
+    assert_eq!(line2_line(&f), "line2: on (default) · run open · 2 open programs");
+    zygo_work::lead_edit::start_run(&f.dir, "execute-work", Some("docs/work/hx/graph.md")).unwrap();
+    assert_eq!(line2_line(&f), "line2: on (default) · run open · plan hx");
+    let outside = ok(f.cli("statusline", OUT));
+    assert!(outside.lines().any(|l| l == "line2: on (default)"), "{outside}");
+    ok(f.cli("statusline line2 off", IN));
+    assert_eq!(line2_line(&f), "line2: off (session)");
+}
+
+/// SL§6.5: `zygo statusline program <name>` sets the session pick and `reset` removes it; the plan of the session follows.
+#[test]
+fn slprogram_verb_sets_and_resets_the_session_pick() {
+    let f = fx("", true);
+    open_program(&f, "gx");
+    open_program(&f, "hx");
+    zygo_work::lead_edit::start_run(&f.dir, "execute-work", None).unwrap();
+    assert_eq!(ok(f.cli("statusline program hx", IN)), "statusline program set for this session\n");
+    assert!(f.overrides().is_some_and(|o| o.contains(r#""program":"hx""#)), "{:?}", f.overrides());
+    assert_eq!(line2_line(&f), "line2: on (default) · run open · plan hx");
+    assert_eq!(ok(f.cli("statusline program gx", IN)), "statusline program set for this session\n");
+    assert_eq!(line2_line(&f), "line2: on (default) · run open · plan gx");
+    assert_eq!(ok(f.cli("statusline program reset", IN)), "statusline program reset for this session\n");
+    assert_eq!(line2_line(&f), "line2: on (default) · run open · 2 open programs");
+    assert_eq!(f.config(), "");
+}
+
+/// A bad name, no name and `--save` give exit 2 and write nothing; the slash form is the same verb.
+#[test]
+fn slprogram_verb_refuses_a_bad_name_and_save() {
+    let f = fx("", true);
+    let bad = "zygo statusline: expected a program name: not empty, no / and no ..\n";
+    for line in ["statusline program a/b", "statusline program ..", "statusline program a..b"] {
+        assert_eq!(f.cli(line, IN), (2, String::new(), bad.to_string()), "{line}");
+    }
+    assert_eq!(f.cli("statusline program", IN), (2, String::new(), USAGE.to_string()));
+    assert_eq!(f.cli("statusline program a b", IN), (2, String::new(), USAGE.to_string()));
+    let not_saved = "zygo statusline: program is not saved to user config; set [statusline] program in .zygo.toml\n";
+    assert_eq!(f.cli("statusline program gx --save", IN), (2, String::new(), not_saved.to_string()));
+    assert_eq!(f.cli("statusline program gx --save", OUT), (2, String::new(), not_saved.to_string()));
+    assert_eq!((f.overrides(), f.config()), (None, String::new()));
+    assert_eq!(f.slash("statusline program hx", IN), "statusline program set for this session");
 }

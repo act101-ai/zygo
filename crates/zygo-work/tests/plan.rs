@@ -3,7 +3,15 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use zygo_work::plan::{self, Plan, BUDGET, MAX_FILE, MAX_PROGRAMS};
+use zygo_work::plan::{self, Outcome, Picks, Plan, BUDGET, MAX_FILE, MAX_PROGRAMS};
+
+/// The plan that `plan::select` gives for rules 1, 4 and 5 of SL-D10 (`reported`, `work`), or `None`.
+fn sel(root: &Path, reported: Option<&str>, work: Option<&str>, until: Instant) -> Option<Plan> {
+    match plan::select(root, &Picks { reported, work, ..Picks::default() }, until) {
+        Outcome::Plan(p) => Some(p),
+        _ => None,
+    }
+}
 
 /// An `until` that does not pass during a test.
 fn far() -> Instant {
@@ -426,13 +434,13 @@ fn planread_until_past() {
     // select: rule 1, rule 2 and rule 3 each give a plan with `far()`, none with a past `until`.
     let g = setup(tmp.path(), "gx", &one_row("G-1", "DONE"), None);
     assert!(g.is_dir());
-    assert_eq!(plan::select(tmp.path(), Some("gx"), None, far()).unwrap().program, "gx");
-    assert_eq!(plan::select(tmp.path(), None, Some("work-graph:gx/G-1"), far()).unwrap().program, "gx");
-    assert_eq!(plan::select(tmp.path(), None, None, far()), Some(expected()));
+    assert_eq!(sel(tmp.path(), Some("gx"), None, far()).unwrap().program, "gx");
+    assert_eq!(sel(tmp.path(), None, Some("work-graph:gx/G-1"), far()).unwrap().program, "gx");
+    assert_eq!(sel(tmp.path(), None, None, far()), Some(expected()));
     let past = Instant::now();
-    assert_eq!(plan::select(tmp.path(), Some("gx"), None, past), None);
-    assert_eq!(plan::select(tmp.path(), None, Some("work-graph:gx/G-1"), past), None);
-    assert_eq!(plan::select(tmp.path(), None, None, past), None);
+    assert_eq!(sel(tmp.path(), Some("gx"), None, past), None);
+    assert_eq!(sel(tmp.path(), None, Some("work-graph:gx/G-1"), past), None);
+    assert_eq!(sel(tmp.path(), None, None, past), None);
 }
 
 // ---------------------------------------------------------------- group C
@@ -449,7 +457,7 @@ fn one_row(id: &str, state: &str) -> String {
 
 /// The program that `select` gives, or `None`.
 fn selected(root: &Path, reported: Option<&str>, work: Option<&str>) -> Option<String> {
-    plan::select(root, reported, work, far()).map(|p| p.program)
+    sel(root, reported, work, far()).map(|p| p.program)
 }
 
 /// A root with two open graphs: the fixture as `fx` and one `TODO` row as `gx`.
@@ -464,7 +472,7 @@ fn two_open() -> tempfile::TempDir {
 fn planread_select_rule1_reported() {
     let tmp = two_open();
     assert_eq!(selected(tmp.path(), Some("gx"), None).as_deref(), Some("gx"));
-    assert_eq!(plan::select(tmp.path(), Some("fx"), Some("work-graph:gx/G-1"), far()), Some(expected()));
+    assert_eq!(sel(tmp.path(), Some("fx"), Some("work-graph:gx/G-1"), far()), Some(expected()));
 }
 
 #[test]
@@ -479,7 +487,7 @@ fn planread_select_rule3_one_open_graph() {
     let tmp = tempfile::tempdir().unwrap();
     setup_fixture(tmp.path(), "fx");
     setup(tmp.path(), "cx", &one_row("C-1", "DONE"), None);
-    assert_eq!(plan::select(tmp.path(), None, None, far()), Some(expected()));
+    assert_eq!(sel(tmp.path(), None, None, far()), Some(expected()));
 }
 
 #[test]
@@ -497,6 +505,7 @@ fn planread_select_rule4_none() {
 fn planread_select_two_open_graphs_none() {
     let tmp = two_open();
     assert_eq!(selected(tmp.path(), None, None), None);
+    assert_eq!(plan::select(tmp.path(), &Picks::default(), far()), Outcome::Ambiguous(2));
     // control: with `gx` closed, rule 3 gives `fx`.
     setup(tmp.path(), "gx", &one_row("G-1", "DONE"), None);
     assert_eq!(selected(tmp.path(), None, None).as_deref(), Some("fx"));
@@ -573,4 +582,114 @@ fn planread_rule3_skips_linked_folder() {
     std::fs::remove_file(tmp.path().join("docs/work/lx")).unwrap();
     setup_fixture(tmp.path(), "lx");
     assert_eq!(selected(tmp.path(), None, None).as_deref(), Some("lx"));
+}
+
+// ---------------------------------------------------------------- the run graph, the pick, other folders
+
+/// Writes `graph` to `<root>/<rel>/graph.md`.
+fn setup_at(root: &Path, rel: &str, graph: &str) {
+    let dir = root.join(rel);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("graph.md"), graph).unwrap();
+}
+
+/// The program that `select` gives for `picks`, or `None`.
+fn pick_program(root: &Path, picks: &Picks) -> Option<String> {
+    match plan::select(root, picks, far()) {
+        Outcome::Plan(p) => Some(p.program),
+        _ => None,
+    }
+}
+
+#[test]
+fn planpick_two_open_programs_are_ambiguous_and_the_count_is_the_open_programs() {
+    let tmp = two_open();
+    setup(tmp.path(), "hx", &one_row("H-1", "PLANNED"), None);
+    setup(tmp.path(), "dx", &one_row("D-1", "DONE"), None);
+    assert_eq!(plan::select(tmp.path(), &Picks::default(), far()), Outcome::Ambiguous(3));
+    assert_eq!(plan::select(tmp.path(), &Picks::default(), Instant::now()), Outcome::None);
+}
+
+#[test]
+fn planpick_order_is_report_pick_run_graph_work_scan() {
+    let tmp = two_open();
+    setup_at(tmp.path(), "docs/sdlc/rx", &one_row("R-1", "TODO"));
+    let all = Picks { reported: Some("gx"), picked: Some("fx"), run_graph: Some("docs/sdlc/rx/graph.md"), work: Some("work-graph:gx/G-1") };
+    assert_eq!(pick_program(tmp.path(), &all).as_deref(), Some("gx"), "1 the report");
+    let all = Picks { reported: None, ..all };
+    assert_eq!(pick_program(tmp.path(), &all).as_deref(), Some("fx"), "2 the pick");
+    let all = Picks { picked: None, ..all };
+    assert_eq!(pick_program(tmp.path(), &all).as_deref(), Some("rx"), "3 the run graph");
+    let all = Picks { run_graph: None, ..all };
+    assert_eq!(pick_program(tmp.path(), &all).as_deref(), Some("gx"), "4 ZYGO_WORK");
+    let all = Picks { work: None, ..all };
+    assert_eq!(plan::select(tmp.path(), &all, far()), Outcome::Ambiguous(3), "6 ambiguous");
+}
+
+#[test]
+fn planpick_a_rule_without_a_plan_passes_to_the_next() {
+    let tmp = two_open();
+    let picks = Picks { reported: Some("nx"), picked: Some("../fx"), run_graph: Some("docs/work/nx/graph.md"), work: Some("work-graph:gx/G-1") };
+    assert_eq!(pick_program(tmp.path(), &picks).as_deref(), Some("gx"));
+}
+
+#[test]
+fn planpick_the_run_graph_is_a_graph_file_or_a_folder_below_the_root() {
+    let tmp = two_open();
+    setup_at(tmp.path(), "docs/sdlc/rx", &one_row("R-1", "DONE"));
+    for graph in ["docs/sdlc/rx/graph.md", "docs/sdlc/rx", "./docs/sdlc/rx/graph.md"] {
+        let picks = Picks { run_graph: Some(graph), ..Picks::default() };
+        assert_eq!(pick_program(tmp.path(), &picks).as_deref(), Some("rx"), "{graph}");
+    }
+    for graph in ["../docs/work/fx/graph.md", "/etc/graph.md", "graph.md", "", "docs/work/../work/fx/graph.md"] {
+        let picks = Picks { run_graph: Some(graph), ..Picks::default() };
+        assert_eq!(plan::select(tmp.path(), &picks, far()), Outcome::Ambiguous(2), "{graph:?} is not read");
+    }
+}
+
+#[test]
+fn planpick_the_run_graph_can_be_a_bare_program_name() {
+    let tmp = two_open();
+    setup_at(tmp.path(), "docs/sdlc/rx", &one_row("R-1", "DONE"));
+    let picks = Picks { run_graph: Some("rx"), ..Picks::default() };
+    assert_eq!(pick_program(tmp.path(), &picks).as_deref(), Some("rx"));
+    let picks = Picks { run_graph: Some("gx"), ..Picks::default() };
+    assert_eq!(pick_program(tmp.path(), &picks).as_deref(), Some("gx"));
+}
+
+#[test]
+fn planpick_the_scan_reads_other_docs_folders_after_docs_work() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup_at(tmp.path(), "docs/sdlc/ranch-hub-mvp", &one_row("R-1", "TODO"));
+    let p = plan::select(tmp.path(), &Picks::default(), far());
+    assert_eq!(p, Outcome::Plan(Plan { program: "ranch-hub-mvp".into(), total: 1, ready: vec!["R-1".into()], ..Plan::default() }));
+    // A graph with no marker is not a graph; a folder of docs without a graph is skipped.
+    setup_at(tmp.path(), "docs/specs/nx", &fixture_text("no-marker.md"));
+    std::fs::create_dir_all(tmp.path().join("docs/empty/zx")).unwrap();
+    assert!(matches!(plan::select(tmp.path(), &Picks::default(), far()), Outcome::Plan(_)));
+    // An open program of `docs/work` and one of `docs/sdlc` are two open programs.
+    setup(tmp.path(), "fx", &one_row("F-1", "TODO"), None);
+    assert_eq!(plan::select(tmp.path(), &Picks::default(), far()), Outcome::Ambiguous(2));
+    // A name pick finds the program in either folder; `docs/work` is first for a name in both.
+    let by = |name| pick_program(tmp.path(), &Picks { picked: Some(name), ..Picks::default() });
+    assert_eq!(by("ranch-hub-mvp").as_deref(), Some("ranch-hub-mvp"));
+    setup_at(tmp.path(), "docs/sdlc/fx", &one_row("S-1", "DONE"));
+    let picked = plan::select(tmp.path(), &Picks { picked: Some("fx"), ..Picks::default() }, far());
+    assert_eq!(picked, Outcome::Plan(Plan { program: "fx".into(), total: 1, ready: vec!["F-1".into()], ..Plan::default() }));
+}
+
+#[test]
+fn planpick_the_folder_bound_covers_all_scanned_folders() {
+    let tmp = tempfile::tempdir().unwrap();
+    for i in 0..40 {
+        setup(tmp.path(), &format!("a{i:02}"), &one_row(&format!("A-{i}"), "DONE"), None);
+    }
+    for i in 0..=24 {
+        setup_at(tmp.path(), &format!("docs/sdlc/b{i:02}"), &one_row(&format!("B-{i}"), "DONE"));
+    }
+    // 40 + 25 folders: the last one is the 65th and is not read.
+    setup_at(tmp.path(), "docs/sdlc/b24", &one_row("B-24", "TODO"));
+    assert_eq!(plan::select(tmp.path(), &Picks::default(), far()), Outcome::None);
+    std::fs::remove_dir_all(tmp.path().join("docs/work/a00")).unwrap();
+    assert!(matches!(plan::select(tmp.path(), &Picks::default(), far()), Outcome::Plan(p) if p.program == "b24"));
 }

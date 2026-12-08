@@ -1268,7 +1268,7 @@ fn twoline_line_2_only_with_a_readable_run_record() {
     assert!(!d.in_run);
     assert_eq!(text(&d).lines().count(), 1, "no record: {}", text(&d));
 
-    zygo_work::lead_edit::start_run(&fx.dir, "act101:execute-work").unwrap();
+    zygo_work::lead_edit::start_run(&fx.dir, "act101:execute-work", None).unwrap();
     let d = fx.run(&line2, T);
     assert!(d.in_run);
     assert_eq!(text(&d).lines().count(), 2, "record: {}", text(&d));

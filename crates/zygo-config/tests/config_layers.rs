@@ -1513,7 +1513,10 @@ fn statusline_and_update_defaults() {
     assert_eq!(c.statusline.style, None);
     assert!(c.update.check);
     assert_eq!(cfg(""), c);
-    assert_eq!(cfg("[statusline]\n").statusline, StatuslineConfig { style: None, line1: None, drop: None, icons: None, line2: None, colors: None });
+    assert_eq!(
+        cfg("[statusline]\n").statusline,
+        StatuslineConfig { style: None, line1: None, drop: None, icons: None, line2: None, colors: None, program: None }
+    );
     assert_eq!(cfg("[update]\n").update, UpdateConfig { check: true, clients: BTreeMap::new() });
     let m = load(&ctx(None, None, None)).unwrap();
     assert_eq!((m.config.statusline.style.as_deref(), m.config.update.check), (None, true));
@@ -1881,6 +1884,7 @@ fn workspace_and_loadout_defaults() {
             old_passthrough: None,
             server: None,
             compact: None,
+            statusline_program: None,
             config_dir: None,
             pool: false,
             cwd: None
@@ -1910,6 +1914,7 @@ fn loadout_parses_as_w11_writes_it() {
         old_passthrough: None,
         server: Some("https://zygo.example".into()),
         compact: Some("600k".into()),
+        statusline_program: None,
         config_dir: Some("~/.claude-work".into()),
         pool: false,
         cwd: None,
@@ -2220,6 +2225,41 @@ fn with_lead_repo_file(user: &str, team: Option<&str>, repo: &str) -> Merged {
     let cx = ctx(Some(user), Some(PathBuf::from("repo")), team);
     let builtin = toml::Table::try_from(builtin::defaults()).unwrap();
     zygo_config::layers::load_with_repo_reader(&cx.c, builtin, |_| repo_file::from_text("main".into(), repo)).unwrap()
+}
+
+/// SL§6.6: `.zygo.toml` may set `[statusline] program` and no other key of `[statusline]`; user config may not set
+/// it; `config check` refuses a bad value (empty, `/`, `..`, not a string).
+#[test]
+fn slprogram_repo_file_sets_program_and_user_config_does_not() {
+    let m = with_lead_repo_file("", None, "[statusline]\nprogram = \"ranch\"\n");
+    assert_eq!(m.config.statusline.program_pick(), Ok(Some("ranch".to_string())));
+    assert_eq!((m.source_of("statusline.program"), m.warnings.is_empty()), (Layer::Repository, true));
+    // Another key of the table is ignored with the known note; `program` stays.
+    let m = with_lead_repo_file("", None, "[statusline]\nprogram = \"ranch\"\nline2 = false\n");
+    assert_eq!(m.config.statusline.program_pick(), Ok(Some("ranch".to_string())));
+    assert_eq!(m.config.statusline.line2, None);
+    assert_eq!(m.warnings, [".zygo.toml: [statusline] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
+    // A user config `program` is dropped with one warning; the repository value holds.
+    let m = with_lead_repo_file("[statusline]\nprogram = \"mine\"\nline2 = false\n", None, "");
+    assert_eq!(m.config.statusline.program_pick(), Ok(None));
+    assert_eq!(m.config.statusline.line2, Some(toml::Value::Boolean(false)));
+    assert_eq!(m.warnings, ["config: [statusline] program in user config ignored; set it in .zygo.toml"]);
+    let m = with_lead_repo_file("[statusline]\nprogram = \"mine\"\n", None, "[statusline]\nprogram = \"ranch\"\n");
+    assert_eq!(m.config.statusline.program_pick(), Ok(Some("ranch".to_string())));
+}
+
+#[test]
+fn slprogram_config_check_refuses_a_bad_value() {
+    let errors = |repo: &str| -> Vec<String> {
+        let m = with_lead_repo_file("", None, repo);
+        check(&m.config).iter().map(|v| format!("{:?} {v}", v.severity)).collect()
+    };
+    assert_eq!(errors("[statusline]\nprogram = \"ranch-hub\"\n"), Vec::<String>::new());
+    let bad = "Error statusline.program: expected a program name: not empty, no / and no ..";
+    for v in ["\"\"", "\"a/b\"", "\"..\"", "\"x..y\""] {
+        assert_eq!(errors(&format!("[statusline]\nprogram = {v}\n")), [bad], "{v}");
+    }
+    assert_eq!(errors("[statusline]\nprogram = 3\n"), ["Error statusline.program: expected a program name"]);
 }
 
 #[test]

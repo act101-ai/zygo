@@ -172,6 +172,16 @@ fn graph(root: &Path, program: &str, id: &str) -> PathBuf {
     path
 }
 
+/// `<root>/<rel>/graph.md`: a work graph with one open row `<id>`, in a folder of the caller's choice.
+fn graph_at(root: &Path, rel: &str, id: &str) -> PathBuf {
+    let path = graph(root, "tmp-x", id);
+    let dir = root.join(rel);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::rename(&path, dir.join("graph.md")).unwrap();
+    std::fs::remove_dir(path.parent().unwrap()).unwrap();
+    dir.join("graph.md")
+}
+
 /// The plan of `program` at `root`, which must exist.
 fn expect(root: &Path, program: &str) -> Plan {
     plan::read(root, program, far()).unwrap_or_else(|| panic!("no plan {program} at {}", root.display()))
@@ -479,4 +489,63 @@ fn line2_cached_git_part_starts_the_plan_read_before_the_status_fetch() {
     std::fs::write(s.join("statusline.json"), cached.to_string()).unwrap();
     let run = child(t.path(), &s, &m, T + 1, &[("ZYGO_TEST_STATUSLINE_BLOCK", "1")], None);
     assert_eq!(run.plan, some(expect(&m, "fx")));
+}
+
+// ---- the pick, the run graph and the ambiguous outcome (SL-D10 rules 2, 3 and 6) ----
+
+/// Rule 6: two open programs and no pick give no plan and `ambiguous: Some(2)`; with one closed there is a plan.
+#[test]
+fn pick_two_open_programs_are_ambiguous() {
+    let t = tmp();
+    let m = repo_at(t.path(), "m");
+    graph(&m, "fx", "F-1");
+    graph(&m, "gx", "G-1");
+    let run = child(t.path(), &session(t.path(), "a"), &m, T, &[], None);
+    assert_eq!(run.plan, "None");
+    assert!(run.rest.contains("ambiguous: Some(2)"), "{}", run.rest);
+    // A graph in another folder of `docs` counts too.
+    graph_at(&m, "docs/sdlc/hx", "H-1");
+    let run = child(t.path(), &session(t.path(), "b"), &m, T, &[], None);
+    assert!(run.rest.contains("ambiguous: Some(3)"), "{}", run.rest);
+}
+
+/// Rule 2: the session verb's `overrides.json` pick comes over the launch pick of `view.json`; each comes over the
+/// scan. With no pick the two open programs are ambiguous.
+#[test]
+fn pick_session_pick_over_launch_pick() {
+    let t = tmp();
+    let m = repo_at(t.path(), "m");
+    graph(&m, "fx", "F-1");
+    graph(&m, "gx", "G-1");
+    graph_at(&m, "docs/sdlc/hx", "H-1");
+    let s = session(t.path(), "a");
+    let sd = SessionDir::new(s.clone());
+    let launch = SessionView { session: "S1".into(), statusline: Some(serde_json::json!({ "program": "fx" })), ..Default::default() };
+    launch.save(&sd).unwrap();
+    assert_eq!(child(t.path(), &s, &m, T, &[], None).plan, some(expect(&m, "fx")), "the launch pick");
+    let session_pick = zygo_core::overrides::Overrides { statusline: Some(serde_json::json!({ "program": "hx" })), ..Default::default() };
+    session_pick.save(&sd).unwrap();
+    let run = child(t.path(), &s, &m, T, &[], None);
+    assert!(run.plan.contains("program: \"hx\""), "the session pick: {}", run.plan);
+    // `reset` removes the key: the launch pick is back. A bad session value is ignored alone.
+    zygo_core::overrides::Overrides { statusline: Some(serde_json::json!({ "program": "a/b" })), ..Default::default() }.save(&sd).unwrap();
+    assert_eq!(child(t.path(), &s, &m, T, &[], None).plan, some(expect(&m, "fx")), "a bad session value");
+}
+
+/// Rule 3: the graph of the run record gives the plan when two programs are open; the report (rule 1) and the pick
+/// (rule 2) come before it.
+#[test]
+fn pick_run_graph_gives_the_plan() {
+    let t = tmp();
+    let m = repo_at(t.path(), "m");
+    graph(&m, "fx", "F-1");
+    graph(&m, "gx", "G-1");
+    graph_at(&m, "docs/sdlc/hx", "H-1");
+    let s = session(t.path(), "a");
+    zygo_work::lead_edit::start_run(&s, "execute-work", Some("docs/sdlc/hx/graph.md")).unwrap();
+    let run = child(t.path(), &s, &m, T, &[], None);
+    assert!(run.plan.contains("program: \"hx\""), "{}", run.plan);
+    assert!(run.rest.contains("in_run: true") && run.rest.contains("ambiguous: None"), "{}", run.rest);
+    report_file(&s, T, "gx");
+    assert_eq!(child(t.path(), &s, &m, T, &[], None).plan, some(expect(&m, "gx")), "the report is rule 1");
 }

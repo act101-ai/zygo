@@ -91,6 +91,9 @@ pub struct HudData {
     /// The derived part of the plan (status line design SL§6.6); `None` with no git part, a `common_dir` whose final
     /// name is not `.git`, no plan, or when the budget ends. Line 2 shows it (SL§6.8).
     pub plan: Option<zygo_work::plan::Plan>,
+    /// The number of open programs when two or more are open and no rule of SL-D10 chose one (`Outcome::Ambiguous`);
+    /// `None` otherwise. With no `plan`, line 2 shows the warning of [`ambiguous_text`].
+    pub ambiguous: Option<usize>,
     /// The plan report of the session (SL§6.7), read in `collect`, new on each run; its `program` is the argument
     /// `reported` of the plan selection (rule 1 of SL-D10).
     pub report: Option<zygo_work::plan_report::Report>,
@@ -126,6 +129,17 @@ pub struct Quota {
 /// D68: the core notice that ends line 1 when a default plugin is missing, in yellow. A local segment that no plugin
 /// renders: stale data does not dim it, an ended session does not drop it, and the fit of line 1 never removes it.
 pub const PLUGINS_MISSING: &str = "plugins missing: zygo plugins sync";
+
+/// The line 2 warning of an execute run with `n` open programs and no pick (SL§6.6, SL-D10 rule 6). `icon` is `⚠`, or `!`
+/// with the plain icon set. `short` is the form without the hint, for a narrow terminal.
+pub fn ambiguous_text(icon: &str, n: usize, short: bool) -> String {
+    let head = format!("{icon} {n} open programs");
+    if short {
+        head
+    } else {
+        format!("{head}: close one or pick with zygo statusline program <name>")
+    }
+}
 
 /// A pending release of the session's client (client model design K§6.5.4 "Notice", K§6.5.5): its display name,
 /// the version that the check found, and the pinned version of its descriptor.
@@ -836,8 +850,27 @@ impl<'a> Hud<'a> {
             runs.extend([gap(1), run(EMPTY, esc(text))]);
             return Some(emit(runs, self.env.color != ColorMode::Off));
         }
+        if let (None, Some(n)) = (&self.d.plan, self.d.ambiguous) {
+            return Some(self.line_2_ambiguous(n));
+        }
         let plugin = self.d.plugins.iter().any(|p| p.line == Line::Two && plugin_of(self.d, &p.name).is_some());
         (self.d.plan.is_some() || self.d.report.is_some() || plugin).then(|| self.line_2_plan())
+    }
+
+    /// The line 2 warning for `n` open programs (SL§6.6): the head, one space, then [`ambiguous_text`] in the warning
+    /// style of the status line (yellow, as the notice of line 1). `fit_runs` drops the hint when the row is wider than
+    /// W; a row that still does not fit is printed as it is.
+    fn line_2_ambiguous(&self, n: usize) -> String {
+        let icon = match self.env.icons {
+            IconSet::Nerd => "⚠",
+            IconSet::Plain => "!",
+        };
+        let row = self.fit_runs(&["hint"], |drops| {
+            let mut runs = self.head(true);
+            runs.extend([gap(1), run(fg(33), esc(&ambiguous_text(icon, n, !drops.is_empty())))]);
+            runs
+        });
+        emit(row, self.env.color != ColorMode::Off)
     }
 
     /// SL§6.8 "Width": the line 2 row fitted to W. `left(D)` is W less the row with the drops D and no sentence text

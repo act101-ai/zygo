@@ -335,6 +335,23 @@ pub fn from_text(branch: String, text: &str) -> RepoFile {
             table.insert(k, v);
         } else if KEPT.contains(&k.as_str()) {
             table.insert(k, v);
+        } else if k == "statusline" {
+            // The one key of `[statusline]` that a repository may set is `program` (status line design SL§6.6); any
+            // other key, or a value that is not a table, makes `statusline` an ignored name.
+            let mut sl = match v {
+                Value::Table(t) => t,
+                _ => {
+                    ignored.push(k);
+                    continue;
+                }
+            };
+            let program = sl.remove("program");
+            if !sl.is_empty() {
+                ignored.push(k.clone());
+            }
+            if let Some(p) = program {
+                table.insert(k, Value::Table(Table::from_iter([("program".to_string(), p)])));
+            }
         } else {
             ignored.push(k);
         }

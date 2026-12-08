@@ -10,7 +10,7 @@ use zygo_config::Merged;
 use zygo_core::module::{segments, Line};
 use zygo_core::overrides::Overrides;
 use zygo_core::session_view::SessionView;
-use zygo_core::statusline::{check_color, check_drop, check_line1, slot, Fault, Icons, Settings, EXPECTED_ICONS, UNKNOWN_SLOT};
+use zygo_core::statusline::{check_color, check_drop, check_line1, check_program, slot, Fault, Icons, Settings, EXPECTED_ICONS, UNKNOWN_SLOT};
 
 use super::verbs::{base, set_session, SessionChange, Setting, StatuslineChange, VerbCtx};
 use super::UsageError;
@@ -22,7 +22,12 @@ const REMOVED: &str = "zygo statusline: the compact and verbose styles are remov
 const STYLES: [&str; 2] = ["compact", "verbose"];
 
 /// The usage line of SL§6.5.
-const USAGE: &str = "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>]";
+const USAGE: &str =
+    "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>|program <name>]";
+
+/// The line of `zygo statusline program <name> --save`: a program name belongs to one repository, so it has no key in
+/// user config (SL§6.6).
+const PROGRAM_NOT_SAVED: &str = "zygo statusline: program is not saved to user config; set [statusline] program in .zygo.toml";
 
 /// The two layers of the settings in effect, the source name of each, and the faults of the lower one: in a session
 /// `overrides.json` (`session`) over `view.json` (`launch`); outside user config (`user config`) over nothing.
@@ -84,6 +89,23 @@ pub(crate) fn now(ctx: &VerbCtx, m: Option<&Merged>) -> Option<String> {
     Some(changed.map_or_else(|| "default".to_string(), |(_, name)| format!("changed ({name})")))
 }
 
+/// Why line 2 shows or not in this session (SL§6.2, SL§6.6), as the text after `line2: on (<source>)`: ` · no run open`,
+/// or ` · run open` and then ` · plan <program>`, ` · <n> open programs` or ` · no plan found`. Empty outside a session.
+/// The plan is read as the status line reads it (`plan::outcome`).
+fn line2_why(ctx: &VerbCtx) -> String {
+    let Some(dir) = &ctx.session_dir else { return String::new() };
+    if !zygo_work::lead_edit::in_run(&dir.root) {
+        return " · no run open".into();
+    }
+    let cwd = std::env::current_dir().ok();
+    let found = match super::plan::outcome(ctx, cwd.as_deref(), super::plan::unix_now()) {
+        zygo_work::plan::Outcome::Plan(p) => format!("plan {}", zygo_core::esc(&p.program)),
+        zygo_work::plan::Outcome::Ambiguous(n) => format!("{n} open programs"),
+        zygo_work::plan::Outcome::None => "no plan found".into(),
+    };
+    format!(" · run open · {found}")
+}
+
 /// The no-argument form (SL§6.5): outside a session first one line for each fault of user config, then each setting
 /// with its source, the colors, and the declared line-1 segments that the layout does not hold.
 fn show(ctx: &VerbCtx) -> anyhow::Result<String> {
@@ -99,8 +121,9 @@ fn show(ctx: &VerbCtx) -> anyhow::Result<String> {
     out.push(format!("line1: {} ({})", groups.join(" "), l.source(|x| x.line1.is_some())));
     out.push(format!("drop: {} ({})", s.drop_order().join(" "), l.source(|x| x.drop.is_some())));
     out.push(format!("icons: {} ({})", s.icons.unwrap_or(Icons::Auto).as_str(), l.source(|x| x.icons.is_some())));
-    let line2 = if s.line2.unwrap_or(true) { "on" } else { "off" };
-    out.push(format!("line2: {line2} ({})", l.source(|x| x.line2.is_some())));
+    let on = s.line2.unwrap_or(true);
+    let why = if on { line2_why(ctx) } else { String::new() };
+    out.push(format!("line2: {} ({}){why}", if on { "on" } else { "off" }, l.source(|x| x.line2.is_some())));
     let colors: Vec<String> = s.colors.iter().map(|(k, c)| format!("{k}={}", c.text())).collect();
     out.push(format!("colors: {}", if colors.is_empty() { "default".to_string() } else { colors.join(", ") }));
     let hidden: Vec<&str> = segments()
@@ -158,6 +181,13 @@ fn parse(first: &str, rest: &[String]) -> anyhow::Result<(String, StatuslineChan
             };
             ("line2".to_string(), StatuslineChange::Line2(on))
         }
+        ("program", [w]) => {
+            let name = match *w {
+                "reset" => None,
+                w => Some(check_program(w).map_err(|reason| bad(Fault { key: "program".into(), reason: reason.into() }))?.to_string()),
+            };
+            ("program".to_string(), StatuslineChange::Program(name))
+        }
         ("color", [name, value @ ..]) if !value.is_empty() => {
             let value = value.join(" ");
             let color = if value == "reset" {
@@ -182,6 +212,9 @@ pub fn run(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
         return Err(UsageError(REMOVED.into()).into());
     }
     let (words, change) = parse(first, rest)?;
+    if ctx.save && matches!(change, StatuslineChange::Program(_)) {
+        return Err(UsageError(PROGRAM_NOT_SAVED.into()).into());
+    }
     let m = base(ctx, "statusline", None, None)?;
     set_session(ctx, &m, SessionChange { verb: "statusline", words, setting: Setting::Statusline(change) })
 }
@@ -250,6 +283,7 @@ mod tests {
             ("icons plain", "icons"),
             ("line2 off", "line2"),
             ("color ctx bold blue", "color ctx"),
+            ("program ranch", "program"),
         ];
         for (line, key) in forms {
             assert_eq!(said(&c, line).unwrap(), format!("statusline {key} set for this session"), "{line}");
@@ -260,6 +294,7 @@ mod tests {
             icons: Some(Icons::Plain),
             line2: Some(false),
             colors: [("ctx".to_string(), Color { weight: Weight::Bold, fg: Fg::Base(4) })].into(),
+            program: Some("ranch".into()),
         };
         assert_eq!(session(&dir), want);
         for (_, key) in forms {
@@ -382,7 +417,8 @@ mod tests {
     fn slverb_no_argument_prints_each_setting_with_its_source() {
         let d = TempDir::new().unwrap();
         let dir = sd(d.path());
-        assert_eq!(run(&ctx(d.path(), Some(&dir)), &[]).unwrap(), DEFAULT);
+        // In a session the `line2:` line also tells why line 2 shows or not (SL§6.6); outside it is as before.
+        assert_eq!(run(&ctx(d.path(), Some(&dir)), &[]).unwrap(), DEFAULT.replace("line2: on (default)", "line2: on (default) · no run open"));
         assert_eq!(run(&ctx(d.path(), None), &[]).unwrap(), DEFAULT);
         let s = SessionDir::new(dir.clone());
         let launch = serde_json::json!({ "icons": "nerd", "line2": false, "colors": { "model": "cyan" } });

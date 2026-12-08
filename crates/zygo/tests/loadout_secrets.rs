@@ -451,6 +451,22 @@ fn config_check_reports_loadout_compact_server_and_removable_args() {
     assert!(!out(&o).contains("sekrit") && !err(&o).contains("sekrit"));
 }
 
+#[test] // SL§6.6: a loadout pane `statusline_program` that is empty or holds `/` or `..` is an error
+fn config_check_refuses_a_bad_pane_statusline_program() {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path();
+    let cfg = "[loadout.pair]\n[[loadout.pair.window]]\n[[loadout.pair.window.pane]]\nkind = \"claude-code\"\nstatusline_program = \"a/b\"\n\
+               [[loadout.pair.window.pane]]\nkind = \"opencode\"\nstatusline_program = \"ranch-hub\"\n\
+               [[loadout.pair.window.pane]]\nkind = \"claude-code\"\nstatusline_program = \"\"\n";
+    let o = zygo_at(home, home, cfg, &["config", "check"]);
+    assert_eq!(o.status.code(), Some(11), "{}", err(&o));
+    let bad = "expected a program name: not empty, no / and no ..";
+    assert_eq!(
+        out(&o),
+        format!("error: loadout.pair.window[0].pane[0].statusline_program: {bad}\nerror: loadout.pair.window[0].pane[2].statusline_program: {bad}\n")
+    );
+}
+
 #[test] // round 1 B1
 fn config_check_never_labels_a_value_that_starts_with_a_dash() {
     let t = tempfile::tempdir().unwrap();

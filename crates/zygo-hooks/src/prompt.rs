@@ -39,11 +39,14 @@ pub fn run_in_env(
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> anyhow::Result<HookOutput> {
     let start = Instant::now();
-    let skill = input.raw.get("prompt").and_then(Value::as_str).and_then(execute_work_skill).filter(|_| !input.has_agent_id);
+    let prompt = input.raw.get("prompt").and_then(Value::as_str);
+    let skill = prompt.and_then(execute_work_skill).filter(|_| !input.has_agent_id);
     // Only an execute-work prompt reads `ZYGO_SESSION_DIR`: any other prompt reads no session view (H1 D4).
     if let Some(skill) = skill {
         if let Some(dir) = env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()) {
-            zygo_work::lead_edit::start_run(&PathBuf::from(dir), skill)?;
+            let cwd = input.raw.get("cwd").and_then(Value::as_str);
+            let graph = prompt.and_then(|p| execute_work_graph(p, cwd));
+            zygo_work::lead_edit::start_run(&PathBuf::from(dir), skill, graph.as_deref())?;
         }
     }
     match run_with(input, dispatch, deadline) {
@@ -111,6 +114,30 @@ pub fn execute_work_skill(prompt: &str) -> Option<&str> {
     let word = prompt.split_whitespace().next().filter(|_| prompt.starts_with('/'))?;
     let name = word.strip_prefix('/')?;
     zygo_work::lead_edit::is_execute_work(name).then_some(name)
+}
+
+/// SL-D10 rule 3: the graph that a typed `execute-work` prompt names, from the first word after the skill name: the
+/// repo-relative path of a `graph.md` or of a folder, or a bare program name. A path under `cwd` is made relative to it
+/// (`.` parts dropped). `None` for no word, a flag, a path with `..` or outside `cwd`, or any other word. The check is
+/// of the text only: the status line reads the file.
+pub fn execute_work_graph(prompt: &str, cwd: Option<&str>) -> Option<String> {
+    use std::path::{Component, Path};
+    let word = prompt.split_whitespace().nth(1).filter(|w| !w.starts_with('-'))?;
+    let path = Path::new(word);
+    let path = match (path.is_absolute(), cwd) {
+        (true, Some(cwd)) => path.strip_prefix(cwd).ok()?,
+        (true, None) => return None,
+        (false, _) => path,
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::Normal(n) => parts.push(n.to_str().filter(|n| zygo_work::plan::program_name(n))?),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// A `/zygo:<verb>` line, trailing whitespace trimmed: the line test of `run_with` (§17.1).
