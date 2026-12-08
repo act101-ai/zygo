@@ -389,15 +389,20 @@ fn preview(ctx: &DoctorCtx) -> Vec<String> {
     // selection of the merged config), called with the sample data at the width and icon set of the preview.
     let mut d = preview::sample();
     let merged = || Some(ctx.merged.clone());
-    if let Some(plugins) = super::plugin_verbs::open(ctx.env.paths, verb.session_dir.as_ref(), &merged) {
-        let (mut session, _scratch) = plugins.into_parts();
-        d.plugins = plugin_segments(&mut session, &StatusPayload::with_icons(&d, r.icons), r.width);
-    }
-    // SL-8 L1: a panic in the render is one fail line; the other checks of the run go on.
-    match guard_render(|| preview::lines_of(&d, &r, &settings)) {
+    let opened = super::plugin_verbs::open(ctx.env.paths, verb.session_dir.as_ref(), &merged);
+    // SL-8 L1: a panic in a plugin segment or in the render is one fail line, without the payload (C3); the other
+    // checks of the run go on.
+    let rendered = guard_render(|| {
+        if let Some(plugins) = opened {
+            let (mut session, _scratch) = plugins.into_parts();
+            d.plugins = plugin_segments(&mut session, &StatusPayload::with_icons(&d, r.icons), r.width);
+        }
+        preview::lines_of(&d, &r, &settings)
+    });
+    match rendered {
         Ok(lines) => out.extend(lines.into_iter().filter(|l| !l.is_empty()).map(|l| format!("preview: {l}"))),
-        Err(message) => {
-            out.push(format!("preview: fail: render panicked: {}", esc(&message)));
+        Err(()) => {
+            out.push("preview: fail: render panicked".to_string());
             return out;
         }
     }
@@ -408,15 +413,28 @@ fn preview(ctx: &DoctorCtx) -> Vec<String> {
     out
 }
 
-/// Runs `render`; a panic in it is `Err` with its message and the panic output is silent (as `hook::guarded`).
-fn guard_render<T>(render: impl FnOnce() -> T) -> Result<T, String> {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
+thread_local! {
+    /// Set while `guard_render` runs on this thread: the panic output of this thread is silent.
+    static SILENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `render`; a panic in it is `Err(())` (the payload can hold a secret, C3) and its panic output is silent. The
+/// process-wide hook is installed once and wraps the previous one; it is silent only while the flag of the calling
+/// thread is set, so no call swaps the hook and a panic of another thread keeps its output.
+fn guard_render<T>(render: impl FnOnce() -> T) -> Result<T, ()> {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !SILENT.with(|s| s.get()) {
+                previous(info);
+            }
+        }));
+    });
+    let was = SILENT.with(|s| s.replace(true));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(render));
-    std::panic::set_hook(previous);
-    result.map_err(|p| {
-        p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".to_string())
-    })
+    SILENT.with(|s| s.set(was));
+    result.map_err(|_| ())
 }
 
 fn repo_policy(ctx: &DoctorCtx) -> Vec<String> {
@@ -796,6 +814,22 @@ mod tests {
         let lines = preview(&ctx);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].starts_with("preview: fail: "), "{lines:?}");
-        assert!(lines[0].contains("forced by ZYGO_TEST_RENDER_PANIC"), "{lines:?}");
+        assert!(!lines[0].contains("forced by ZYGO_TEST_RENDER_PANIC"), "the line holds the panic text: {lines:?}");
+    }
+
+    /// The guard swaps no process-wide hook: a hook of the process is called for a panic after `preview`, as before.
+    #[test]
+    fn slfault_the_render_guard_leaves_the_panic_hook() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static CALLED: AtomicBool = AtomicBool::new(false);
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| CALLED.store(true, Ordering::SeqCst)));
+        let silent = guard_render(|| panic!("secret payload"));
+        assert!(silent.is_err());
+        assert!(!CALLED.load(Ordering::SeqCst), "the guard did not silence its own panic");
+        let _ = std::panic::catch_unwind(|| panic!("outside the guard"));
+        let called = CALLED.load(Ordering::SeqCst);
+        std::panic::set_hook(before);
+        assert!(called, "the hook of the process was lost");
     }
 }
