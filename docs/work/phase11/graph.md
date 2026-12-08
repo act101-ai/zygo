@@ -31,7 +31,7 @@
 | TR-1 | Only the build's own pin pre-approves plugin code, the built-in `zygo` source cannot be replaced, and the 0.6.6 rewrite keeps navigation · 5 🥟 | — | DONE | implementation | db7f3c0b; acceptance pass |
 | CI-1 | CI builds the release binary without test features on Linux, macOS and Windows, and a crate change outside zygo-workspace's closure no longer runs the zygo-workspace tests · 3 🥟 | — | DONE | implementation | 4ee5e203; acceptance pass |
 | OP-1 | The OpenCode command-path parser agrees with the recorded OpenCode 2.4.3 readings, and the readings are recorded · 3 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/phase11/OP-1; attempts=0 |
-| ML-1 | The mail plugin refuses a bad workspace record and tells a new workspace from a forgotten one · 5 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/phase11/ML-1; attempts=0 |
+| ML-1 | The mail plugin refuses a bad workspace record and tells a new workspace from a forgotten one · 5 🥟 | — | DONE | implementation | 36cbe697; acceptance pass |
 | ML-2 | The workspace hook gives its reply within its limit and reports each refused input · 3 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/phase11/ML-2; attempts=0 |
 | ML-3 | `zygo up` reads cgroups through the host and tells a tmux error from a server outside its slice · 2 🥟 | — | TODO | implementation | — |
 | MP-3 | A release pin with no act-lite block builds, and the pin tool writes a pin for a tree that has no act-lite folder · 1 🥟 | — | TODO | mechanical | — |
