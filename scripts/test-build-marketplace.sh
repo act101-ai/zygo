@@ -81,8 +81,8 @@ cargo run -q --locked --offline -p zygo-plugins --example pin_digests -- render 
 	bad "pin_digests render writes the pin file text"
 }
 if grep -qx 'ref = "v0.0.0-test"' "$T/pin.txt" && grep -qx "commit = \"$C40\"" "$T/pin.txt" &&
-	[ "$(grep -c '^\[\[approval\]\]$' "$T/pin.txt")" = 7 ] &&
-	[ "$(grep -c '^marketplace = "zygo"$' "$T/pin.txt")" = 7 ] && ! grep -q act101 "$T/pin.txt"; then
+	[ "$(grep -c '^\[\[approval\]\]$' "$T/pin.txt")" = 6 ] &&
+	[ "$(grep -c '^marketplace = "zygo"$' "$T/pin.txt")" = 6 ] && ! grep -q act101 "$T/pin.txt"; then
 	ok "pin_digests render writes the pin file text"
 else
 	cat "$T/pin.txt"
