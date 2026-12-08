@@ -13,6 +13,7 @@ Lines found during the phase-8 run (2026-12-08). Each names its evidence.
 
 ## Low
 
+- Flaky test (PR #409 CI, 2026-12-08): `imports::ext::tests::run_until_gives_the_output_read_so_far_when_a_child_holds_the_pipe` (`crates/zygo-plugin-host/src/imports/ext.rs:759`) failed once with `Text file busy (os error 26)`: the test writes a script and executes it while a parallel fork can still hold the write handle. A rerun passed.
 - H2 on non-unix (review L3): `O_NOFOLLOW` applies only under `#[cfg(unix)]` (`crates/zygo-core/src/session_view.rs`), so a link is still followed there; the 1 MiB cap applies everywhere.
 - Doctor panic payload (review L4): `preview: fail: render panicked: <msg>` prints the payload (`crates/zygo/src/cmd/doctor.rs:400`), against `crates/zygo/src/lib.rs:3`; `guard_render` swaps the process-wide panic hook, which can race parallel lib tests.
 - Doctor `plugin_segments` (H9 report): the call before the render in `preview` is not under `guard_render`.
