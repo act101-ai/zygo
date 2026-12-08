@@ -160,7 +160,7 @@ fn verbs_match_spec() {
         ("marketplace", "[list|add|update|remove …]"),
         ("profile", "[<name>|none]"),
         ("compact-tool", "on|off"),
-        ("statusline", "[line1|drop|icons|line2|color …]"),
+        ("statusline", "[line1|drop|icons|line2|color|program …]"),
         ("down", "[--now] [--timeout <dur>] [--wait] [--all] [--] [<name>]"),
         ("ls", ""),
         ("workspace", "[approve [--yes] [--digest <hex>]]"),
