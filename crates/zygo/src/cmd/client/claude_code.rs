@@ -28,6 +28,9 @@ pub(crate) struct Launch {
     /// Compaction window in tokens, or off
     #[arg(long)]
     pub(crate) compact: Option<String>,
+    /// The work graph program that line 2 of the status line shows (SL§6.6)
+    #[arg(long)]
+    pub(crate) statusline_program: Option<String>,
     /// A stored `zygo compact on` of a saved member (`ws::compact_cleared`); never a flag.
     #[arg(skip)]
     pub(crate) compact_cleared: bool,
@@ -106,6 +109,7 @@ pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) 
     o.pool_member = l.pool_member;
     o.server = l.server.clone();
     o.compact = compact;
+    o.statusline_program = l.statusline_program.clone();
     o.compact_cleared = l.compact_cleared;
     o.yolo = l.yolo;
     o.definition = l.definition.clone();
@@ -118,6 +122,7 @@ fn saved_launch(l: &Launch) -> zygo_workspace::state::Launch {
         profile: l.profile.clone(),
         server: l.server.clone(),
         compact: l.compact.clone(),
+        statusline_program: l.statusline_program.clone(),
         yolo: l.yolo,
         config_dir: l.config_dir.clone(),
         args: l.rest.clone(),
@@ -134,6 +139,7 @@ pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
         passthrough: false,
         server: l.server.clone(),
         compact: super::super::ws::effective_compact(rec),
+        statusline_program: l.statusline_program.clone(),
         compact_cleared: super::super::ws::compact_cleared(rec),
         yolo: l.yolo,
         config_dir: if resumed { None } else { l.config_dir.clone() },
@@ -163,6 +169,9 @@ fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
     }
     if let Some(c) = l.compact {
         named.push(("compact", Some(c)));
+    }
+    if let Some(p) = l.statusline_program {
+        named.push(("statusline-program", Some(p)));
     }
     if l.yolo {
         named.push(("yolo", None));
@@ -206,6 +215,7 @@ mod tests {
             server: Some("https://s.invalid".into()),
             compact: compact.map(String::from),
             compact_cleared: false,
+            statusline_program: None,
             yolo: true,
             config_dir: None,
             name: None,
@@ -352,6 +362,19 @@ mod tests {
         let o = opts(&off).unwrap();
         assert!(!o.pool_member);
         assert!(!o.yolo);
+    }
+
+    #[test] // SL§6.6: the flag (a loadout pane's saved value arrives as it) reaches the launch options, the saved launch and the resume command
+    fn statusline_program_flag_reaches_the_options_the_saved_launch_and_the_resume_flags() {
+        let l = Launch { statusline_program: Some("ranch-hub".into()), ..args(None) };
+        assert_eq!(opts(&l).unwrap().statusline_program.as_deref(), Some("ranch-hub"));
+        assert_eq!(opts(&args(None)).unwrap().statusline_program, None);
+        assert_eq!(saved_launch(&l).statusline_program.as_deref(), Some("ranch-hub"));
+        let mut r = MemberRecord::new(this_client());
+        r.launch.statusline_program = Some("ranch-hub".into());
+        assert_eq!(launch_of(&r, true).statusline_program.as_deref(), Some("ranch-hub"));
+        assert_eq!(opts(&launch_of(&r, false)).unwrap().statusline_program.as_deref(), Some("ranch-hub"));
+        assert_eq!(resume_flags(&r).0, [("statusline-program", Some("ranch-hub".to_string()))]);
     }
 
     #[test] // A§5.8, A§9 item 3: `--passthrough` is refused with the pin form, before any launch option is made

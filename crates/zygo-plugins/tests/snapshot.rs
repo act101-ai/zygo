@@ -36,7 +36,7 @@ fn embedded_has_one_command_per_verb() {
     assert_eq!(embedded::files().iter().filter(|(n, _)| n.starts_with("commands/")).count(), 21);
     assert!(file("commands/compact.md").contains("argument-hint: \"<tokens|on|off>\""));
     assert!(file("commands/plan.md").contains("[report <text>|clear]"));
-    assert!(file("commands/statusline.md").contains("argument-hint: \"[line1|drop|icons|line2|color …]\""));
+    assert!(file("commands/statusline.md").contains("argument-hint: \"[line1|drop|icons|line2|color|program …]\""));
     assert!(file("commands/statusline.md").contains("description: \"Status line settings\""));
     assert!(!file("commands/status.md").contains("argument-hint"));
     let down = file("commands/down.md");

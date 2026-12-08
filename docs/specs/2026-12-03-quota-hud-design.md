@@ -43,6 +43,7 @@ The data differs by kind (D16):
 - Polling, a local token estimate or any other source of quota data (P6§7). The Codex response headers (D16) are not polling: the proxy reads them on responses that it serves anyway.
 - Quota enforcement: zygo never stops or slows a request because of the quota (P6§7).
 - The five-hour window (`rate_limits.five_hour`, and the Codex window of another length than 10080 minutes). The operator confirmed 2026-12-06: the HUD shows only the seven-day bar (D14).
+  *(Note 2026-12-07, D21: reversed for kind `claude`. The HUD shows the five-hour window as the foreground half of a stacked bar when colors are on; see Q§5.4. The Codex window of another length than 10080 minutes stays a non-goal: Codex stays seven-day only.)*
 - The quota in `zygo status`. That verb gets no client payload, so it has no quota data.
 - The quota for a `grok` login (A§5.6a). Grok has no known quota data. (The `codex` kind is in scope since 2026-12-06: D13, D16.)
 - A change to the spend segment. It keeps its text, its place in the default layout and its drop rank, and shows when the gauge does not (D13).
@@ -165,6 +166,8 @@ The slot names follow `bar.low`, `bar.mid` and `bar.high`: the name says how muc
 - The label `7d` and the text `<L>% left` print in the default foreground.
 - The levels (40 and 15) and the style of the label, the text and the empty cells are fixed. They are not slots. SL§6.4 "Fixed and not in a slot" gets them.
 - In `NO_COLOR` mode no color prints. The glyphs and the text still show.
+
+**Stacked bar (2026-12-07, D21).** With colors on, the Nerd icon set and a valid `rate_limits.five_hour.used_percentage` (kind `claude`; the hook gives the five-hour percent left to the plugin as `quota_five_left`), the bar is stacked. The label is `5h/7d`. Each of the 5 cells is the upper half block `▀`: its foreground is the 5-hour fill (the same fill rule as above, from the five-hour L), its background the 7-day fill. A filled half takes the slot of its own window's level (`quota.low`, `quota.mid`, `quota.high`); an empty half is the fixed gray `bright-black`. The text `<L>% left` and the reset countdown are the 7-day values. The 7-day-only bar above shows when colors are off, with the plain icon set, with no valid five-hour value, and for kind `codex`. A plugin run style may be `<style> on <style>`: the color of the second is the background. Premise: Claude Code passes SGR background codes (`4x`, `10x`, `48;5;n`) through; verified live on Claude Code 2.1.339 on 2026-12-08 (`docs/live-checks.md` QH-BG, `fixtures/claude-code/hud/qh-bg.json`).
 
 **Examples** (Nerd set; the reset 2 days and 4 hours away):
 

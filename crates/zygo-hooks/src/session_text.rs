@@ -165,6 +165,10 @@ fn nav_text(v: &SessionView) -> Option<String> {
 const REFUSED_FILE: &str =
     "A file that belongs in the repository and that zygo refuses goes to the zygo-code subagent; never put it in a file outside the repository in its place.";
 
+/// SL-D10 rule 1: the sentence that has the lead report its program at the start of an execute run, so that line 2 of the
+/// status line shows the right plan; in both lead edit sentences.
+const RUN_PLAN: &str = "At the start of an execute run, call the MCP tool `plan_status` with the program.";
+
 /// §8.6 item 6a (lead quick-edit design L§6.8, L§6.12): the lead edit sentence, in the text when the effective role is
 /// the main role, whatever roles are enabled. zygo limits lead edits only during an execute run.
 fn lead_edit(v: &SessionView) -> Option<String> {
@@ -173,13 +177,13 @@ fn lead_edit(v: &SessionView) -> Option<String> {
     }
     Some(if v.lead_quick_edit() {
         format!(
-            "Your file edits: zygo limits them only during an execute run, from the start of the execute-work skill until /clear. During an execute run, in a git repository, zygo permits an edit while the change that is not committed there stays inside the lead edit limit (changed lines {}, files {}) and refuses it above the limit; outside a git repository, zygo permits each edit, so write your own notes, plans and scratch files there. Outside an execute run, zygo permits each edit. {REFUSED_FILE}",
+            "Your file edits: zygo limits them only during an execute run, from the start of the execute-work skill until /clear. During an execute run, in a git repository, zygo permits an edit while the change that is not committed there stays inside the lead edit limit (changed lines {}, files {}) and refuses it above the limit; outside a git repository, zygo permits each edit, so write your own notes, plans and scratch files there. Outside an execute run, zygo permits each edit. {REFUSED_FILE} {RUN_PLAN}",
             v.lead_edit_limit()[0],
             v.lead_edit_limit()[1]
         )
     } else {
         format!(
-            "Your file edits: during an execute run, from the start of the execute-work skill until /clear, zygo refuses each one; outside an execute run, zygo permits each one. {REFUSED_FILE}"
+            "Your file edits: during an execute run, from the start of the execute-work skill until /clear, zygo refuses each one; outside an execute run, zygo permits each one. {REFUSED_FILE} {RUN_PLAN}"
         )
     })
 }

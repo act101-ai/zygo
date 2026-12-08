@@ -50,7 +50,7 @@ fn env_with(results: bool, threshold: u64, head: u32, tail: u32) -> Env {
     .unwrap();
     common::work_plugin::save(&dir);
     // Lead quick-edit design L§6.12: the session is in an execute run, so the lead edit limit applies.
-    zygo_work::lead_edit::start_run(&dir.root, "execute-work").unwrap();
+    zygo_work::lead_edit::start_run(&dir.root, "execute-work", None).unwrap();
     Env { _t: t, dir }
 }
 fn env(results: bool) -> Env {

@@ -95,6 +95,7 @@ fn data(v: &Value) -> HudData {
         effort: text(&v["stdin"]["effort"]),
         trimmed_bytes: v["trimmed_bytes"].as_u64(),
         quota: None,
+        quota_five_left: None,
         phase: None,
         member_name: None,
         unread: None,
@@ -103,6 +104,7 @@ fn data(v: &Value) -> HudData {
         update: None,
         client_update: None,
         plan: None,
+        ambiguous: None,
         report: None,
         now: 0,
         // The fixture renders run inside an execute run, so line 2 shows when it has content (SL§6.8, L§6.12).
@@ -2359,6 +2361,32 @@ fn styles_of(out: &str, chars: &[char]) -> Vec<Sty> {
     grid(out).into_iter().filter(|c| c.0 == 0 && chars.contains(&c.2)).map(|c| c.3).collect()
 }
 
+/// D21: the stacked 5h/7d bar through the built plugin: `▀`, the foreground the 5h fill, the background the 7d fill.
+#[test]
+fn quota_stacked_bar_encodes_five_hour_as_foreground_and_seven_day_as_background() {
+    let mut d = gauged(60, ProviderKind::Claude); // 7d: 3 cells, green
+    d.quota_five_left = Some(30); // 5h: 2 cells, yellow
+    let colored = render(&d, &nerd());
+    // Cells 0-1: yellow fg on green bg; cell 2: gray fg, the green bg stays; cells 3-4: gray on gray (bright black).
+    assert!(colored.contains("5h/7d \x1b[33;42m▀▀\x1b[90m▀\x1b[100m▀▀\x1b[0m 60% left"), "{colored:?}");
+    assert!(colored.contains("resets in 2d04h"), "{colored:?}");
+    assert!(!colored.contains("7d ▰") && !colored.contains("5h left"), "{colored:?}");
+}
+
+/// D21: with colors off, with plain icons or with no five-hour value the bar is today's 7d-only bar.
+#[test]
+fn quota_stacked_bar_falls_back_to_the_seven_day_bar() {
+    let mut d = gauged(60, ProviderKind::Claude);
+    d.quota_five_left = Some(30);
+    let off = compact_text(&d);
+    assert!(off.contains("  7d ▰▰▰▱▱ 60% left · resets in 2d04h") && !off.contains('▀'), "{off:?}");
+    let plain = render(&d, &renv(IconSet::Plain, ColorMode::Ansi256, 200));
+    assert!(!plain.contains('▀') && plain.contains("7d "), "{plain:?}");
+    d.quota_five_left = None;
+    let none = render(&d, &nerd());
+    assert!(!none.contains('▀') && none.contains("7d "), "{none:?}");
+}
+
 #[test]
 fn quota_examples_of_the_bar_text_cells_and_slot() {
     // (L, text, SGR of the filled cells)
@@ -2531,4 +2559,52 @@ fn quota_hides_the_spend_only_when_the_gauge_draws() {
     assert!(empty_quota.contains("$3.41"), "quota with no content: {empty_quota:?}");
     let gauge = first(render_in(vec![seg("spend", "$3.41"), seg("quota", "7d 60% left")]));
     assert!(gauge.contains("60% left") && !gauge.contains("$3.41"), "gauge draws: {gauge:?}");
+}
+
+// ---- the ambiguous outcome (status line design SL§6.6, SL-D10 rule 6) ----
+
+const AMBIGUOUS: &str = "⚠ 2 open programs: close one or pick with zygo statusline program <name>";
+
+/// An execute run with two open programs and no plan.
+fn ambiguous(n: usize) -> HudData {
+    HudData { plan: None, report: None, ambiguous: Some(n), ..full() }
+}
+
+/// With an execute run, two open programs and no pick, line 2 is the one warning; `icons plain` has `!` for the sign.
+#[test]
+fn ambiguous_line_2_is_the_warning_text() {
+    let out = render(&ambiguous(2), &text_env());
+    assert_eq!(line2_of(&out), format!("{REFLECTION} {AMBIGUOUS}"));
+    assert_eq!(line2_at(&ambiguous(7), 200).as_deref(), Some(AMBIGUOUS.replace('2', "7").as_str()));
+    let plain = render(&ambiguous(2), &RenderEnv { icons: IconSet::Plain, ..text_env() });
+    assert_eq!(strip(line2_of(&plain)).trim_start(), AMBIGUOUS.replace('⚠', "!"));
+}
+
+/// The warning is in the warning style of the status line (yellow), after the head.
+#[test]
+fn ambiguous_line_2_is_yellow() {
+    let out = painted(&ambiguous(2), &Settings::default(), ColorMode::Ansi256);
+    assert!(line2_of(&out).ends_with(&format!("\x1b[33m{AMBIGUOUS}\x1b[0m")), "{out:?}");
+}
+
+/// It shows only in an execute run and not with `line2 = false`; a plan is shown in its place.
+#[test]
+fn ambiguous_line_2_needs_the_run_and_line2_on() {
+    let off = zygo_hooks::statusline::render::render(&ambiguous(2), &text_env(), &Settings { line2: Some(false), ..Default::default() });
+    assert_eq!(off.lines().count(), 1, "{off}");
+    let idle = render(&HudData { in_run: false, ..ambiguous(2) }, &text_env());
+    assert_eq!(idle.lines().count(), 1, "{idle}");
+    let none = render(&HudData { ambiguous: None, plan: None, report: None, ..full() }, &text_env());
+    assert_eq!(none.lines().count(), 1, "{none}");
+    let both = render(&HudData { ambiguous: Some(2), ..full() }, &text_env());
+    assert!(!line2_of(&both).contains("open programs"), "{both}");
+}
+
+/// Width: the row is fitted by dropping the hint; a row that does not fit then is printed as it is.
+#[test]
+fn ambiguous_line_2_drops_its_hint_when_narrow() {
+    let whole = cells(REFLECTION) + 1 + cells(AMBIGUOUS);
+    assert_eq!(line2_at(&ambiguous(2), whole as u16).as_deref(), Some(AMBIGUOUS));
+    assert_eq!(line2_at(&ambiguous(2), whole as u16 - 1).as_deref(), Some("⚠ 2 open programs"));
+    assert_eq!(line2_at(&ambiguous(2), 5).as_deref(), Some("⚠ 2 open programs"));
 }

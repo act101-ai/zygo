@@ -521,6 +521,10 @@ pub struct ProfileConfig {
     /// `[user] compact`; under a loadout pane `compact` and the flag.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compact: Option<String>,
+    /// The work graph program that line 2 shows in a launch with this profile (status line design SL§6.6). Over
+    /// `[statusline] program` of user config and of `.zygo.toml`; under a loadout pane and the flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
     /// The profile's `plugins` map is the whole plugin selection of a launch with this profile (PH§6.9, D22).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub plugins_exact: bool,
@@ -813,9 +817,26 @@ pub struct StatuslineConfig {
     /// `settings` checks it slot by slot (SL-D6).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub colors: Option<toml::Value>,
+    /// `program` (status line design SL§6.6): the work graph program that line 2 shows. The lowest layer of the pick
+    /// (user config); the repository file `.zygo.toml` (the one key of `[statusline]` it may set), `[profile.<name>]
+    /// program`, the loadout pane, the flag and `zygo statusline program` are above it, in that order. Any TOML value
+    /// loads; `program_pick` and the launcher check it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<toml::Value>,
 }
 
 impl StatuslineConfig {
+    /// The repository's `program` pick: `Ok(None)` when not set, the name when valid, else the fault of the key
+    /// (`program`, with a fixed reason).
+    pub fn program_pick(&self) -> Result<Option<String>, Fault> {
+        let Some(value) = &self.program else { return Ok(None) };
+        let Some(name) = value.as_str() else { return Err(Fault { key: "program".into(), reason: statusline::EXPECTED_PROGRAM.into() }) };
+        match statusline::check_program(name) {
+            Ok(name) => Ok(Some(name.to_string())),
+            Err(reason) => Err(Fault { key: "program".into(), reason: reason.into() }),
+        }
+    }
+
     /// The settings of the `[statusline]` keys and the faults of the keys left out, in key order (SL-D6). The one read
     /// of `[statusline]` for `config check`, the launcher, the verb and doctor. A value with no JSON form (a datetime,
     /// a non-finite float, alone or inside an array or table) is the fault `not a JSON value`; every other value is
@@ -1162,6 +1183,11 @@ pub struct LoadoutPane {
     pub server: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compact: Option<String>,
+    /// The work graph program that line 2 of the status line shows (status line design SL§6.6), as the flag
+    /// `--statusline-program`. Over `[statusline] program` of user config and of `.zygo.toml` and over
+    /// `[profile.<name>] program`; under the flag and `zygo statusline program`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statusline_program: Option<String>,
     /// Only with a kind that [`takes_config_dir`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<String>,

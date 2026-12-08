@@ -112,12 +112,16 @@ pub fn write_base(session_dir: &Path, top: &Path, base: &Base) -> std::io::Resul
 /// `execute-work` skill by the main loop until `/clear`.
 pub const RUN_FILE: &str = "execute-run.json";
 
-/// L§6.12: the record of an execute run: the skill name that started it and the start time (Unix seconds).
+/// L§6.12: the record of an execute run: the skill name that started it, the start time (Unix seconds) and the
+/// graph of the run, when the prompt named one (status line design SL§6.6, SL-D10 rule 3).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Run {
     pub skill: String,
     #[serde(default)]
     pub started: i64,
+    /// The graph of the run as the repo-relative path of its `graph.md`; a record of an older version has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<String>,
 }
 
 /// L§6.12: true for the name of the `execute-work` skill: `execute-work`, or `<plugin>:execute-work` with a plugin
@@ -129,9 +133,10 @@ pub fn is_execute_work(name: &str) -> bool {
     }
 }
 
-/// L§6.12: writes the run record (a new file and a rename). A record that exists is replaced.
-pub fn start_run(session_dir: &Path, skill: &str) -> std::io::Result<()> {
-    let run = Run { skill: skill.to_string(), started: time::OffsetDateTime::now_utc().unix_timestamp() };
+/// L§6.12: writes the run record (a new file and a rename) with the `graph` of the run, if any. A record that exists
+/// is replaced.
+pub fn start_run(session_dir: &Path, skill: &str, graph: Option<&str>) -> std::io::Result<()> {
+    let run = Run { skill: skill.to_string(), started: time::OffsetDateTime::now_utc().unix_timestamp(), graph: graph.map(str::to_string) };
     let bytes = serde_json::to_vec(&run).map_err(std::io::Error::other)?;
     zygo_core::session_dir::write_atomic(&session_dir.join(RUN_FILE), &bytes).map_err(std::io::Error::other)
 }
@@ -140,6 +145,11 @@ pub fn start_run(session_dir: &Path, skill: &str) -> std::io::Result<()> {
 /// (not a regular file, above 64 KiB, not the object) counts as no run. It writes nothing.
 pub fn in_run(session_dir: &Path) -> bool {
     read_bounded(&session_dir.join(RUN_FILE)).is_some_and(|b| serde_json::from_slice::<Run>(&b).is_ok())
+}
+
+/// The `graph` of the run record (SL-D10 rule 3), when the record reads as [`Run`] and names one. It writes nothing.
+pub fn run_graph(session_dir: &Path) -> Option<String> {
+    serde_json::from_slice::<Run>(&read_bounded(&session_dir.join(RUN_FILE))?).ok()?.graph
 }
 
 /// L§6.12: deletes the run record. No record is no error.

@@ -39,11 +39,14 @@ pub fn run_in_env(
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> anyhow::Result<HookOutput> {
     let start = Instant::now();
-    let skill = input.raw.get("prompt").and_then(Value::as_str).and_then(execute_work_skill).filter(|_| !input.has_agent_id);
+    let prompt = input.raw.get("prompt").and_then(Value::as_str);
+    let skill = prompt.and_then(execute_work_skill).filter(|_| !input.has_agent_id);
     // Only an execute-work prompt reads `ZYGO_SESSION_DIR`: any other prompt reads no session view (H1 D4).
     if let Some(skill) = skill {
         if let Some(dir) = env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()) {
-            zygo_work::lead_edit::start_run(&PathBuf::from(dir), skill)?;
+            let cwd = input.raw.get("cwd").and_then(Value::as_str);
+            let graph = prompt.and_then(|p| execute_work_graph(p, || repository_roots(cwd)));
+            zygo_work::lead_edit::start_run(&PathBuf::from(dir), skill, graph.as_deref())?;
         }
     }
     match run_with(input, dispatch, deadline) {
@@ -111,6 +114,30 @@ pub fn execute_work_skill(prompt: &str) -> Option<&str> {
     let word = prompt.split_whitespace().next().filter(|_| prompt.starts_with('/'))?;
     let name = word.strip_prefix('/')?;
     zygo_work::lead_edit::is_execute_work(name).then_some(name)
+}
+
+/// SL-D10 rule 3: the graph that a typed `execute-work` prompt names, from the first word after the skill name: a
+/// bare program name or the path `docs/<dir>/<program>[/graph.md]`, by the rule of `zygo_work::plan::graph_text`
+/// (the rule of the plan reader). An absolute path is made relative to a repository root that `roots` gives (the
+/// working tree top and the main worktree root; the `cwd` can be a subfolder, so it is not the base); `roots` is
+/// called only for an absolute path. `None` for no word, a flag, a path outside the roots, or any other word. The check
+/// is of the text only: the status line reads the file and refuses a symbolic link.
+pub fn execute_work_graph(prompt: &str, roots: impl FnOnce() -> Vec<std::path::PathBuf>) -> Option<String> {
+    let word = prompt.split_whitespace().nth(1).filter(|w| !w.starts_with('-'))?;
+    let path = std::path::Path::new(word);
+    if !path.is_absolute() {
+        return zygo_work::plan::graph_text(word);
+    }
+    let rel = roots().iter().find_map(|r| path.strip_prefix(r).ok().map(|p| p.to_path_buf()))?;
+    zygo_work::plan::graph_text(rel.to_str()?)
+}
+
+/// The repository roots of the hook `cwd` for [`execute_work_graph`]: the top of the working tree and the main
+/// worktree root; none when `cwd` is no text or not in a repository, or git does not answer within a second.
+fn repository_roots(cwd: Option<&str>) -> Vec<std::path::PathBuf> {
+    let Some(git) = cwd.and_then(|c| zygo_work::repo::hud_git(std::path::Path::new(c), Duration::from_secs(1))) else { return Vec::new() };
+    let main = zygo_work::plan::root_of(&git.common_dir);
+    std::iter::once(git.top).chain(main).collect()
 }
 
 /// A `/zygo:<verb>` line, trailing whitespace trimmed: the line test of `run_with` (§17.1).

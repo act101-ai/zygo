@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use zygo_work::plan::{self, Plan};
+use zygo_work::plan::{self, Outcome, Picks, Plan};
 use zygo_work::plan_report::{self, Report};
 use zygo_work::repo;
 
@@ -55,17 +55,41 @@ pub fn lines(plan: Option<&Plan>, report: Option<&Report>, now: u64) -> Vec<Stri
     out
 }
 
-/// The plan and the report (SL-D10, SL§6.6 "Where"). In a session: the report of the session folder, and the plan by
-/// rules 1 to 3 with the reported program and `work` (`ZYGO_WORK`). Outside a session: no report, rule 3 only. The
-/// root is `main_root` of the checkout that holds `repo`, found before `git_until`; with no root there is no plan. The
-/// graph read ends at `plan::BUDGET` after the root, and not after `git_until` (SL-16 review M1, D72 n).
-fn current_with(ctx: &VerbCtx, repo: Option<&Path>, now: u64, work: Option<&str>, git_until: Instant) -> (Option<Plan>, Option<Report>) {
+/// The outcome of the plan selection and the report (SL-D10, SL§6.6 "Where"). In a session: the report of the session
+/// folder, and the plan by the rules with the reported program, the session pick (`zygo statusline program`), the graph
+/// of the run record and `work` (`ZYGO_WORK`). Outside a session: no report, the scan only. The root is `main_root` of
+/// the checkout that holds `repo`, found before `git_until`; with no root there is no plan. The graph read ends at
+/// `plan::BUDGET` after the root, and not after `git_until` (SL-16 review M1, D72 n).
+fn outcome_with(ctx: &VerbCtx, repo: Option<&Path>, now: u64, work: Option<&str>, git_until: Instant) -> (Outcome, Option<Report>) {
     let report = ctx.session_dir.as_ref().and_then(|d| plan_report::load(d, now));
     let work = ctx.session_dir.as_ref().and(work);
-    let reported = report.as_ref().and_then(|r| r.program.as_deref());
+    let (picked, run_graph) = match &ctx.session_dir {
+        Some(d) => {
+            let settings = zygo_hooks::statusline::settings(
+                &zygo_core::overrides::Overrides::load(d),
+                zygo_core::session_view::SessionView::load(d).ok().as_ref(),
+            );
+            (settings.program, zygo_work::lead_edit::run_graph(&d.root))
+        }
+        None => (None, None),
+    };
+    let picks =
+        Picks { reported: report.as_ref().and_then(|r| r.program.as_deref()), picked: picked.as_deref(), run_graph: run_graph.as_deref(), work };
     let root = repo.and_then(|r| repo::checkout(r, git_until)).map(|c| c.main_root);
-    let plan = root.and_then(|r| plan::select(&r, reported, work, (Instant::now() + plan::BUDGET).min(git_until)));
-    (plan, report)
+    let outcome = root.map_or(Outcome::None, |r| plan::select(&r, &picks, (Instant::now() + plan::BUDGET).min(git_until)));
+    (outcome, report)
+}
+
+/// [`outcome_with`] as the plan and the report: no plan for `Ambiguous`.
+fn current_with(ctx: &VerbCtx, repo: Option<&Path>, now: u64, work: Option<&str>, git_until: Instant) -> (Option<Plan>, Option<Report>) {
+    let (outcome, report) = outcome_with(ctx, repo, now, work, git_until);
+    (if let Outcome::Plan(p) = outcome { Some(p) } else { None }, report)
+}
+
+/// [`outcome_with`] with `ZYGO_WORK` and the git budget of [`current`].
+pub fn outcome(ctx: &VerbCtx, repo: Option<&Path>, now: u64) -> Outcome {
+    let budget = git_budget(zygo_hooks::prompt::verb_time_left());
+    outcome_with(ctx, repo, now, std::env::var("ZYGO_WORK").ok().as_deref(), Instant::now() + budget).0
 }
 
 /// `current_with` with `ZYGO_WORK` and the git budget: `GIT_BUDGET`, and in a slash verb at most the time left of the
@@ -81,7 +105,7 @@ fn git_budget(left: Option<Duration>) -> Duration {
     left.map_or(GIT_BUDGET, |t| t.saturating_sub(SLASH_MARGIN).min(GIT_BUDGET))
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 

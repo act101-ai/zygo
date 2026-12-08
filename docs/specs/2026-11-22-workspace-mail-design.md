@@ -31,7 +31,7 @@ The operator asked for a durable mailbox in zygo **(operator, 2026-11-22)**. Wor
 
 ## 3. Non-goals
 
-- Mail between workspaces or OS users. Mail between machines is the mail sync design (`docs/specs/2026-11-24-mail-sync-design.md`, phase-3 items P3-2 to P3-4): a side branch of the repository's remote **(operator, 2026-11-22)**.
+- Mail between workspaces or OS users. Mail between machines is the mail sync design (`docs/specs/2026-11-24-mail-sync-design.md`, phase-3 items P3-2 to P3-4): a side branch of the repository's remote **(operator, 2026-11-22)**. *(Note 2026-12-08, operator: the non-goal "Mail between workspaces" is reversed in a narrow form. Mail between workspaces of the same OS user on the same machine, only between workspaces that the operator pairs, is the workspace pair mail design, `docs/specs/2026-12-08-workspace-pair-mail-design.md`. Mail between OS users stays a non-goal.)*
 - Network delivery, read receipts, threads, priorities, or an order other than the ULID order.
 - A workflow (a fixed lead/worker protocol, merge rules, review steps). Mail is a primitive.
 - Triggers and automatic actions on mail, other than the wake of M§7.

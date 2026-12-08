@@ -12,7 +12,7 @@ use zygo_launch::env::{child_env, Env};
 
 /// The parent rows: each name that the base denylist removes by its exact name or a provider prefix, and five that it
 /// keeps.
-const ROWS: [&str; 19] = [
+const ROWS: [&str; 20] = [
     "PATH",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
@@ -26,6 +26,7 @@ const ROWS: [&str; 19] = [
     "CLAUDE_CODE_CHILD_SESSION",
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_CODE_BRIDGE_SESSION_ID",
+    "CLAUDE_CODE_ENTRYPOINT",
     "ZYGO_WORKSPACE",
     "ZYGO_PANE",
     "GH_TOKEN",
@@ -79,6 +80,7 @@ fn each_client_child_loses_the_base_denylist_rows() {
                 "CLAUDECODE",
                 "CLAUDE_CODE_BRIDGE_SESSION_ID",
                 "CLAUDE_CODE_CHILD_SESSION",
+                "CLAUDE_CODE_ENTRYPOINT",
                 "CLAUDE_CODE_OAUTH_TOKEN",
                 "CLAUDE_CODE_SESSION_ID",
                 "CLAUDE_CODE_USE_BEDROCK",
@@ -102,7 +104,10 @@ fn client_specs_hold_the_concern_11_values() {
     let creds = ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
     let c = spec("claude-code");
     assert_eq!(c.env_deny, creds);
-    assert_eq!(c.env_markers, ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_BRIDGE_SESSION_ID"]);
+    assert_eq!(
+        c.env_markers,
+        ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT"]
+    );
     assert_eq!(
         c.env_set,
         [

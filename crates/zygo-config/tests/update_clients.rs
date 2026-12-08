@@ -11,7 +11,8 @@ use zygo_core::paths::Paths;
 use zygo_core::{Agent, ClientSpec};
 
 const TEAM_DROP: &str = "config: [update] in team config ignored; only user config may set them";
-const REPO_DROP: &str = ".zygo.toml: [update] ignored; the repository file may set only [guards], [navigation], [limits], [work]";
+const REPO_DROP: &str =
+    ".zygo.toml: [update] ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program";
 
 #[must_use = "the directory is removed when this value drops; bind it"]
 struct Cx {

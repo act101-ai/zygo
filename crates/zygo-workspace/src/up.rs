@@ -921,6 +921,7 @@ fn fresh_member(agent: zygo_core::Agent, pp: &PlanPane) -> MemberRecord {
     m.launch.pool = pp.pool_member;
     m.launch.server = pp.server.clone();
     m.launch.compact = pp.compact.clone();
+    m.launch.statusline_program = pp.statusline_program.clone();
     m.launch.config_dir = pp.config_dir.clone();
     // R§9.5: a pool member's directory, set at plan time (the launcher callback writes the same value, AU92).
     if pp.pool {

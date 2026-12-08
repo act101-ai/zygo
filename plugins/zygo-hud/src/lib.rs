@@ -302,6 +302,10 @@ const PLAIN_STYLE: &str = "=default";
 const QUOTA_LOW: u128 = 40;
 const QUOTA_MID: u128 = 15;
 
+/// D21: the cell of the stacked quota bar, the empty half of a cell (a fixed dim gray) and the label style.
+const STACK_GLYPH: &str = "\u{2580}";
+const STACK_EMPTY: &str = "=bright-black";
+
 struct Hud<'a> {
     p: Payload<'a>,
     g: &'static Glyphs,
@@ -495,19 +499,62 @@ impl<'a> Hud<'a> {
         self.p.0.get("quota")?.get("left")?.as_u64().filter(|l| *l <= 100)
     }
 
+    /// Q§5.4: the cells filled for `left` percent: round half up, at least 1 when `left > 0`, at most `BAR_CELLS`.
+    fn filled_cells(left: u128) -> u128 {
+        ((2 * left * BAR_CELLS + 100) / 200).max(u128::from(left > 0)).min(BAR_CELLS)
+    }
+
+    /// Q§5.4: the level of `left`: the slot of the filled cells and the dim color of the empty cells.
+    fn level(left: u128) -> (&'static str, &'static str) {
+        if left > QUOTA_LOW {
+            ("quota.low", "=dim green")
+        } else if left >= QUOTA_MID {
+            ("quota.mid", "=dim yellow")
+        } else {
+            ("quota.high", "=dim red")
+        }
+    }
+
+    /// D21: the five-hour percent left, 0 to 100. The host sets it only for kind `claude` with a `five_hour` window and
+    /// colors on; the plain icon set never has the stacked bar.
+    fn quota_five_left(&self) -> Option<u64> {
+        if self.p.text("icons") == Some("plain") {
+            return None;
+        }
+        self.p.0.get("quota_five_left")?.as_u64().filter(|l| *l <= 100)
+    }
+
+    /// D21: the stacked bar. Each cell is `▀`: the foreground is the 5-hour fill of the cell, the background the
+    /// 7-day fill. A filled half has the slot of its own window's level; an empty half is `STACK_EMPTY`.
+    fn quota_stacked(&self, five: u128, seven: u128) -> Vec<Run> {
+        let (five_filled, seven_filled) = (Self::filled_cells(five), Self::filled_cells(seven));
+        let half = |filled: u128, i: u128, left: u128| if i < filled { Self::level(left).0 } else { STACK_EMPTY };
+        let mut runs = vec![run(self.gauge(PLAIN_STYLE), "5h/7d ")];
+        for i in 0..BAR_CELLS {
+            let style = format!("{} on {}", half(five_filled, i, five), half(seven_filled, i, seven));
+            match runs.last_mut() {
+                Some(last) if i > 0 && last.0 == style => last.1.push_str(STACK_GLYPH),
+                _ => runs.push(run(&style, STACK_GLYPH)),
+            }
+        }
+        runs
+    }
+
     /// Q§5.4: `7d <bar> <L>% left`; the filled cells take the slot of the level, the empty cells are dim with the
-    /// color of the level (dim alone with no filled cell); the label and the text are the default foreground.
+    /// color of the level (dim alone with no filled cell); the label and the text are the default foreground. With
+    /// the five-hour data (D21) the label is `5h/7d` and the bar is stacked; the text is the 7-day text.
     fn quota(&self) -> Option<Vec<Run>> {
         let left = u128::from(self.quota_left()?);
+        let text = run(self.gauge(PLAIN_STYLE), format!(" {left}% left"));
+        if let Some(five) = self.quota_five_left() {
+            let mut runs = self.quota_stacked(u128::from(five), left);
+            runs.push(text);
+            return Some(runs);
+        }
         let cells = BAR_CELLS;
-        let filled = ((2 * left * cells + 100) / 200).max(u128::from(left > 0)).min(cells);
-        let (color, slot) = if left > QUOTA_LOW {
-            ("=dim green", "quota.low")
-        } else if left >= QUOTA_MID {
-            ("=dim yellow", "quota.mid")
-        } else {
-            ("=dim red", "quota.high")
-        };
+        let filled = Self::filled_cells(left);
+        let (slot, empty) = Self::level(left);
+        let color = empty;
         let mut runs = vec![run(self.gauge(PLAIN_STYLE), "7d ")];
         if filled > 0 {
             runs.push(run(self.gauge(slot), self.g.filled.repeat(filled as usize)));
@@ -516,7 +563,7 @@ impl<'a> Hud<'a> {
             let rest = if filled > 0 { color } else { DIM };
             runs.push(run(self.gauge(rest), self.g.empty.repeat((cells - filled) as usize)));
         }
-        runs.push(run(self.gauge(PLAIN_STYLE), format!(" {left}% left")));
+        runs.push(text);
         Some(runs)
     }
 
@@ -722,6 +769,51 @@ mod tests {
             }
             want.push(pair("=default", &format!(" {left}% left")));
             assert_eq!(runs("quota", &quota_payload(left, "")), Some(want), "{left}");
+        }
+    }
+
+    fn stacked(five: u64, left: u64, extra: &str) -> Option<Vec<Run>> {
+        runs("quota", &quota_payload(left, &format!(r#","quota_five_left":{five}{extra}"#)))
+    }
+
+    #[test] // D21: all four fill combinations; each half takes its own window's slot
+    fn quota_stacked_cell_encoding_covers_the_four_fills() {
+        let want = |cells: &[(&str, usize)]| {
+            let mut v = vec![pair("=default", "5h/7d ")];
+            v.extend(cells.iter().map(|(s, n)| pair(s, &"\u{2580}".repeat(*n))));
+            v.push(pair("=default", " 30% left"));
+            v
+        };
+        // 5h 60% (3 cells, low), 7d 30% (2 cells, mid): both, both, 5h only, neither, neither.
+        assert_eq!(stacked(60, 30, ""), Some(want(&[("quota.low on quota.mid", 2), ("quota.low on =bright-black", 1), ("=bright-black on =bright-black", 2)])));
+        // 5h 30% (2 cells, mid), 7d 60% (3 cells, low): both, both, 7d only, neither, neither.
+        let r = stacked(30, 60, "").unwrap();
+        assert_eq!(r[1], pair("quota.mid on quota.low", "\u{2580}\u{2580}"));
+        assert_eq!(r[2], pair("=bright-black on quota.low", "\u{2580}"));
+        assert_eq!(r[3], pair("=bright-black on =bright-black", "\u{2580}\u{2580}"));
+        // Each half has its own level: 5h 10% is red, 7d 100% is green.
+        assert_eq!(stacked(10, 100, "").unwrap()[1], pair("quota.high on quota.low", "\u{2580}"));
+        // Same cell count as the 7d-only bar.
+        let cells = |r: &Vec<Run>| r.iter().map(|x| x.1.matches('\u{2580}').count()).sum::<usize>();
+        assert_eq!(cells(&stacked(60, 60, "").unwrap()), 5);
+    }
+
+    #[test] // D21: percent and reset text show the 7d window only
+    fn quota_stacked_text_is_the_seven_day_text() {
+        let r = stacked(5, 82, "").unwrap();
+        assert_eq!(r.last().unwrap(), &pair("=default", " 82% left"));
+        assert_eq!(runs("quota.reset", &quota_payload(82, r#","quota_five_left":5"#)), Some(vec![pair("quota.reset", "\u{b7} resets in 2d04h")]));
+    }
+
+    #[test] // D21: plain icons, no five-hour value or an invalid one give today's 7d-only bar
+    fn quota_stacked_falls_back_to_the_seven_day_bar() {
+        let today = runs("quota", &quota_payload(60, "")).unwrap();
+        assert_eq!(today[0], pair("=default", "7d "));
+        assert_eq!(stacked(40, 60, r#","icons":"plain""#).unwrap()[0], pair("=default", "7d "));
+        assert_eq!(stacked(40, 60, r#","icons":"plain""#).unwrap()[1], pair("quota.low", "\u{25a0}\u{25a0}\u{25a0}"));
+        for bad in ["101", "\"5\"", "-1", "null"] {
+            let r = runs("quota", &quota_payload(60, &format!(r#","quota_five_left":{bad}"#))).unwrap();
+            assert_eq!(r, today, "{bad}");
         }
     }
 

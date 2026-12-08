@@ -412,7 +412,7 @@ const STATUSLINE_SHOW: &str =
 
 /// Status line design SL§6.5: the usage line of `statusline`.
 const STATUSLINE_USAGE: &str =
-    "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>]";
+    "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>|program <name>|reset]";
 
 /// One place for a `statusline` form with no proxy (SL-7 review M1): a home with an empty user config and, for
 /// `session`, the session folder `S1` with a `view.json`. Returns the home and the session folder.

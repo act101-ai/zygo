@@ -32,6 +32,9 @@ pub struct Profile {
     /// The compaction window text of the profile (`--compact` syntax); checked by `zygo config check`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compact: Option<String>,
+    /// The program that line 2 shows (status line design SL§6.6); checked by `config check` (`check::roles`) and by the launch, which skips a bad value (not `validate`: a bad `program` must not drop the profile).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
     /// The `plugins` map is the whole plugin selection (plugin host design PH§6.9, D22).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub plugins_exact: bool,
@@ -58,6 +61,7 @@ pub fn select(cfg: &Merged, flag: Option<&str>) -> Option<Profile> {
         output_style: c.output_style.clone(),
         claude_account: c.claude_account.clone(),
         compact: c.compact.clone(),
+        program: c.program.clone(),
         plugins_exact: c.plugins_exact,
     })
 }
@@ -104,6 +108,7 @@ pub fn validate(
         || p.output_style.is_some()
         || p.claude_account.is_some()
         || p.compact.is_some()
+        || p.program.is_some()
         || p.plugins_exact;
     if !any {
         return Err(viol(base, "sets no part"));

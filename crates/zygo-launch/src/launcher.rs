@@ -152,6 +152,9 @@ pub struct LaunchOpts {
     /// A stored `zygo compact on` at a resume: native compaction; no profile or `[user]` `compact` applies. `compact`
     /// (the flag) still wins when both are set.
     pub compact_cleared: bool,
+    /// `--statusline-program` (a loadout pane's value arrives as the flag): the program that line 2 of the status line
+    /// shows (SL§6.6). Over the profile, repository file and user config `program`; `zygo statusline program` is above it.
+    pub statusline_program: Option<String>,
     pub yolo: bool,
     pub env: Env,
     pub cwd: PathBuf,
@@ -228,6 +231,7 @@ impl LaunchOpts {
             server: None,
             compact: None,
             compact_cleared: false,
+            statusline_program: None,
             yolo: false,
             env,
             cwd,
@@ -779,6 +783,11 @@ impl Launcher {
 }
 
 impl Session<'_> {
+    /// The profile of this launch when the session applies it: a profile that the session refused (serve mode) is not.
+    fn applied_profile(&self) -> Option<&Profile> {
+        self.profile.as_ref().filter(|_| self.grant.profile_warning.is_none())
+    }
+
     /// §8.2 steps 2a-5.
     fn run(self, adapter: &dyn AgentAdapter, marks: &Marks) -> i32 {
         let (opts, out, sd, paths) = (self.opts, self.out, &self.sd, &self.opts.paths);
@@ -786,7 +795,7 @@ impl Session<'_> {
             return 128 + s;
         }
         // A profile that the session refused is not applied (serve mode), so its `compact` is not either.
-        let profile = self.profile.as_ref().filter(|_| self.grant.profile_warning.is_none());
+        let profile = self.applied_profile();
         let (window, dropped) = resolve_compact(opts.compact, opts.compact_cleared, profile, self.cfg.config.user.compact.as_deref());
         for l in &dropped {
             out.line(l);
@@ -884,10 +893,18 @@ impl Session<'_> {
         let member = opts.member.clone();
         // The `statusline` object of the view holds only the valid keys of `[statusline]`; each key with a bad value
         // gives one line and the launch continues (status line design SL§6.5, SL-D6 rule 2).
-        let (statusline, faults) = c.statusline.settings();
+        let (mut statusline, faults) = c.statusline.settings();
         for f in &faults {
             out.line(&format!("zygo: [statusline] {} ignored: {}", f.key, f.reason));
         }
+        // SL§6.6: the program pick of the launch (flag or pane, profile, repository file, user config); the session verb is above it.
+        let applied = self.applied_profile();
+        let (user_program, repo_program) = self.cfg.program_layers();
+        let (program, lines) = resolve_statusline_program(opts.statusline_program.as_deref(), applied, repo_program, user_program);
+        for l in &lines {
+            out.line(l);
+        }
+        statusline.program = program;
         // The base gives the module toggle copies, which the loop below sets from the registry (FM§6.3), and a later
         // field until the launcher sets it (statusline HUD design H§17 note 1).
         let mut view = SessionView {
@@ -1149,6 +1166,41 @@ fn resolve_compact(flag: Option<WindowArg>, cleared: bool, profile: Option<&Prof
         }
     }
     (None, dropped)
+}
+
+/// The `program` pick of a launch (status line design SL§6.6), highest layer first: `--statusline-program` (a loadout
+/// pane's value arrives as the flag), the applied profile's `program`, the repository file's `[statusline] program`, the
+/// `[statusline] program` of user config. A layer with a bad value is skipped for the next lower layer and gives one line in
+/// the second result (`zygo config check` reports it too). The session verb `zygo statusline program` is above all of
+/// these and is read when the line is drawn.
+fn resolve_statusline_program(
+    flag: Option<&str>,
+    profile: Option<&Profile>,
+    repo: Option<toml::Value>,
+    user: Option<toml::Value>,
+) -> (Option<String>, Vec<String>) {
+    let layers = [
+        ("--statusline-program".to_string(), flag.map(|v| toml::Value::String(v.into()))),
+        (
+            profile.map(|p| format!("[profile.{}] program", p.name)).unwrap_or_default(),
+            profile.and_then(|p| p.program.clone()).map(toml::Value::String),
+        ),
+        ("[statusline] program in .zygo.toml".to_string(), repo),
+        ("[statusline] program".to_string(), user),
+    ];
+    let mut lines = Vec::new();
+    for (label, value) in layers {
+        let Some(value) = value else { continue };
+        let checked = match value.as_str() {
+            Some(v) => zygo_core::statusline::check_program(v).map(str::to_string),
+            None => Err(zygo_core::statusline::EXPECTED_PROGRAM),
+        };
+        match checked {
+            Ok(name) => return (Some(name), lines),
+            Err(reason) => lines.push(format!("zygo: {} ignored: {reason}", zygo_plugins::check::esc(&label))),
+        }
+    }
+    (None, lines)
 }
 
 /// The Claude account of a launch (auth providers design A§5.5, A-D20, A-D31): for Claude Code with an applied profile
@@ -1547,6 +1599,45 @@ mod tests {
         assert_eq!((w, lines.len()), (None, 2));
         let (w, lines) = resolve_compact(None, false, Some(&prof("a", "300k")), Some("on"));
         assert_eq!((w, lines.len()), (Some(Tokens(300_000)), 0), "a lower invalid layer is not read");
+    }
+
+    fn pv(v: &str) -> Option<toml::Value> {
+        Some(toml::Value::String(v.into()))
+    }
+
+    fn pprof(program: &str) -> Profile {
+        Profile { name: "p".into(), program: Some(program.into()), ..Default::default() }
+    }
+
+    #[test] // SL§6.6: each layer wins over the next lower one: flag > profile > repository file > user config
+    fn statusline_program_precedence_of_each_adjacent_pair() {
+        use super::resolve_statusline_program as r;
+        let p = pprof("profile");
+        assert_eq!(r(None, None, None, None), (None, vec![]), "no layer: no pick");
+        assert_eq!(r(None, None, None, pv("user")).0.as_deref(), Some("user"), "user alone");
+        assert_eq!(r(None, None, pv("repo"), pv("user")).0.as_deref(), Some("repo"), "repository over user");
+        assert_eq!(r(None, Some(&p), pv("repo"), pv("user")).0.as_deref(), Some("profile"), "profile over repository");
+        assert_eq!(r(Some("flag"), Some(&p), pv("repo"), pv("user")), (Some("flag".into()), vec![]), "flag (or pane) over profile");
+        assert_eq!(r(None, Some(&Profile::default()), pv("repo"), None).0.as_deref(), Some("repo"), "a profile without the key");
+        assert_eq!(r(Some("flag"), None, None, None).0.as_deref(), Some("flag"));
+    }
+
+    #[test] // a bad layer is skipped for the next lower layer, with one line each
+    fn statusline_program_skips_a_bad_layer_with_a_warning() {
+        use super::resolve_statusline_program as r;
+        let bad = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+        let (p, lines) = r(Some("a/b"), None, pv("repo"), None);
+        assert_eq!((p.as_deref(), lines), (Some("repo"), vec![format!("zygo: --statusline-program ignored: {bad}")]));
+        let (p, lines) = r(None, Some(&pprof("")), pv("repo"), pv("user"));
+        assert_eq!((p.as_deref(), lines), (Some("repo"), vec![format!("zygo: [profile.p] program ignored: {bad}")]));
+        let (p, lines) = r(None, None, pv(".."), pv("user"));
+        assert_eq!((p.as_deref(), lines), (Some("user"), vec![format!("zygo: [statusline] program in .zygo.toml ignored: {bad}")]));
+        let (p, lines) = r(Some("x/y"), Some(&pprof(".x")), pv("a/b"), pv(""));
+        assert_eq!((p, lines.len()), (None, 4));
+        let (p, lines) = r(None, None, None, Some(toml::Value::Integer(3)));
+        assert_eq!((p, lines), (None, vec!["zygo: [statusline] program ignored: expected a program name".to_string()]));
+        let (p, lines) = r(Some("flag"), Some(&pprof("a/b")), None, None);
+        assert_eq!((p.as_deref(), lines.len()), (Some("flag"), 0), "a lower bad layer is not read");
     }
 
     #[test] // UP-4, D52 (d) to (f): the gate of the exit line

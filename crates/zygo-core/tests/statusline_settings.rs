@@ -29,6 +29,40 @@ fn slset_read_leaves_out_a_bad_line2_with_one_fault() {
     }
 }
 
+/// SL§6.6: `program` is a program name (1 to 48 of `[A-Za-z0-9._-]`, the first not `.`, as the picker); a bad one is left out with one fault; `over` and `to_value`
+/// keep it.
+#[test]
+fn slprogram_read_over_and_to_value() {
+    let ok = Settings { program: Some("ranch-hub-mvp".into()), ..Default::default() };
+    assert_eq!(Settings::read(&json!({"program": "ranch-hub-mvp"})), (ok.clone(), vec![]));
+    for name in ["a..b", "v1.2_x", "A", &"x".repeat(48)] {
+        assert_eq!(Settings::read(&json!({"program": name})).1, vec![], "{name}");
+    }
+    // One rule with the picker (`zygo_work::plan::program_name`).
+    assert!(zygo_core::statusline::program_name("a..b") && !zygo_core::statusline::program_name("a/b"));
+    for (v, reason) in [
+        (json!(""), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
+        (json!("a/b"), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
+        (json!(".."), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
+        (json!("a b"), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
+        (json!(".hidden"), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
+        (json!("é"), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
+        (json!("x".repeat(49)), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
+        (json!("a:b"), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
+        (json!(3), "expected a program name"),
+        (json!(null), "expected a program name"),
+    ] {
+        let (s, faults) = Settings::read(&json!({ "program": v }));
+        assert_eq!((s, faults), (Settings::default(), vec![fault("program", reason)]), "{v}");
+    }
+    let other = Settings { program: Some("other".into()), ..Default::default() };
+    assert_eq!(ok.over(&other).program.as_deref(), Some("ranch-hub-mvp"));
+    assert_eq!(Settings::default().over(&other).program.as_deref(), Some("other"));
+    assert_eq!(ok.to_value(), json!({"program": "ranch-hub-mvp"}));
+    assert!(!ok.is_empty());
+    assert_eq!(Settings::read(&ok.to_value()), (ok, vec![]));
+}
+
 /// `over` takes each set key from `self`, else from `lower`; `to_value` holds only the set keys.
 #[test]
 fn slset_over_to_value_and_is_empty() {

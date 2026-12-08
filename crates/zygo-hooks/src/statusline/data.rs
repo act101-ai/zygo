@@ -26,11 +26,12 @@ use zygo_proxy::kind::claude::CredentialType;
 use zygo_proxy::session::MODEL_NAME_MAX;
 use zygo_proxy::window::context_window;
 use zygo_usage::Store;
-use zygo_work::plan::{root_of, select, BUDGET};
+use zygo_work::plan::{root_of, select, Outcome as Selection, Picks, BUDGET};
 use zygo_work::repo::{hud_git, HudGit};
 
 use super::render::{display_model, ClientUpdate, HudData, Outcome, Quota};
 use super::width::{status_width, terminal_width, tty_columns};
+use zygo_core::overrides::Overrides;
 
 /// The cache file in the session directory (H§7.7).
 pub const CACHE_FILE: &str = "statusline.json";
@@ -442,6 +443,8 @@ struct Input {
     quota_used: Option<f64>,
     /// `rate_limits.seven_day.resets_at`: a JSON integer of Unix seconds; any other shape reads as absent.
     quota_resets_at: Option<u64>,
+    /// `rate_limits.five_hour.used_percentage`: a JSON number; any other shape reads as absent (quota HUD design Q§5.4, D21).
+    five_used: Option<f64>,
 }
 
 impl Input {
@@ -453,7 +456,8 @@ impl Input {
         let seven = o.get("rate_limits").and_then(|r| r.get("seven_day"));
         let quota_used = seven.and_then(|w| w.get("used_percentage")).and_then(Value::as_f64);
         let quota_resets_at = seven.and_then(|w| w.get("resets_at")).and_then(Value::as_u64);
-        Input { cwd, effort, model, quota_used, quota_resets_at }
+        let five_used = o.get("rate_limits").and_then(|r| r.get("five_hour")).and_then(|w| w.get("used_percentage")).and_then(Value::as_f64);
+        Input { cwd, effort, model, quota_used, quota_resets_at, five_used }
     }
 }
 
@@ -583,6 +587,21 @@ struct Composed {
     profile: Option<String>,
     member_name: Option<String>,
     quota: Option<Quota>,
+    /// The five-hour percent left, for kind `claude` only (D21).
+    quota_five_left: Option<u8>,
+}
+
+/// The percent left of a used percentage: valid when finite and in 0..=100 (Q§5.3).
+fn left_of(used: f64) -> Option<u8> {
+    (used.is_finite() && (0.0..=100.0).contains(&used)).then(|| (100.0 - used + 0.5).floor() as u8)
+}
+
+/// The five-hour percent left (D21): the payload of kind `claude` only; `codex` status data carries no 300-minute window.
+fn five_left_of(status: Option<&SessionStatus>, input: &Input) -> Option<u8> {
+    match status?.main_provider_kind? {
+        ProviderKind::Claude => left_of(input.five_used?),
+        _ => None,
+    }
 }
 
 /// The quota of the main kind (Q§5.3): `claude` reads the payload, `codex` the status fields, any other kind or no
@@ -594,10 +613,7 @@ fn quota_of(status: Option<&SessionStatus>, input: &Input, now: u64) -> Option<Q
         ProviderKind::Codex => (status.quota_used_percent?, status.quota_resets_at),
         ProviderKind::ApiKey => return None,
     };
-    if !used.is_finite() || !(0.0..=100.0).contains(&used) {
-        return None;
-    }
-    Some(Quota { left: (100.0 - used + 0.5).floor() as u8, resets_at: resets_at.filter(|r| *r > now) })
+    Some(Quota { left: left_of(used)?, resets_at: resets_at.filter(|r| *r > now) })
 }
 
 /// The whole composition from the cache, the stdin and the view, at `now` (Unix seconds): the status (`hud_status`,
@@ -607,9 +623,11 @@ fn quota_of(status: Option<&SessionStatus>, input: &Input, now: u64) -> Option<Q
 fn compose(cache: &Cache, stdin: &Map<String, Value>, view: Option<&SessionView>, now: u64, catalog: impl FnOnce() -> Option<Catalog>) -> Composed {
     let status = hud_status(cache, stdin, view, catalog);
     let quota = quota_of(status.as_ref(), &Input::of(stdin), now);
+    let quota_five_left = quota.and(five_left_of(status.as_ref(), &Input::of(stdin)));
     Composed {
         status,
         quota,
+        quota_five_left,
         stale: cache.status.as_ref().is_some_and(|s| now.saturating_sub(s.at) > STALE_SECS),
         outcome: cache.outcome,
         effort: Input::of(stdin).effort,
@@ -866,6 +884,10 @@ pub fn collect(
     let report = zygo_work::plan_report::load(&SessionDir::new(session_dir.to_path_buf()), now);
     let reported = report.as_ref().and_then(|r| r.program.clone());
     let view = SessionView::load(&SessionDir::new(session_dir.to_path_buf())).ok();
+    // The program pick (SL-D10 rule 2): the session verb over the launch pick of `view.json`; the graph of the run record
+    // (rule 3). Both are read on this thread, with no wait.
+    let picked = super::settings(&Overrides::load(&SessionDir::new(session_dir.to_path_buf())), view.as_ref()).program;
+    let run_graph = zygo_work::lead_edit::run_graph(session_dir);
     // One `workspace.json` read gives the phase and the run-time start (T§2.6, H§7.6).
     let member = view.as_ref().map(|v| super::phase::member_read(paths, v)).unwrap_or_default();
     let cwd: PathBuf = input.cwd.map(PathBuf::from).or_else(|| std::env::current_dir().ok()).unwrap_or_default();
@@ -923,8 +945,12 @@ pub fn collect(
     let start_plan = |git: &GitPart| {
         let root = git.common_dir.as_deref().and_then(|c| root_of(Path::new(c)))?;
         let until = plan_until(Instant::now(), work_end, plan_budget(&seams), seams.plan_delay)?;
-        let (work, reported) = (var(env, "ZYGO_WORK"), reported.clone());
-        Some((worker("plan", move || select(&root, reported.as_deref(), work.as_deref(), until)), until))
+        let (work, reported, picked, run_graph) = (var(env, "ZYGO_WORK"), reported.clone(), picked.clone(), run_graph.clone());
+        let pick = move || {
+            let picks = Picks { reported: reported.as_deref(), picked: picked.as_deref(), run_graph: run_graph.as_deref(), work: work.as_deref() };
+            select(&root, &picks, until)
+        };
+        Some((worker("plan", pick), until))
     };
     // With no git try in this run, the git part of this render is the cached one of this cwd: the plan read starts
     // now, before the waits, so a status fetch that hangs does not take its time (SL-10 review L2).
@@ -988,7 +1014,11 @@ pub fn collect(
     // The git data of this render: the new try, else the cached part of this cwd.
     let git = git_new.clone().or_else(|| cache.git.clone().filter(|g| g.cwd == cwd_key)).unwrap_or_default();
     let plan_run = early_plan.unwrap_or_else(|| start_plan(&git));
-    let plan = plan_run.and_then(|(rx, until)| wait(&rx, until).flatten());
+    let (plan, ambiguous) = match plan_run.and_then(|(rx, until)| wait(&rx, until)) {
+        Some(Selection::Plan(p)) => (Some(p), None),
+        Some(Selection::Ambiguous(n)) => (None, Some(n)),
+        Some(Selection::None) | None => (None, None),
+    };
     if holder {
         if git_new.is_some() {
             cache.git = git_new;
@@ -1002,7 +1032,7 @@ pub fn collect(
     drop(lease);
 
     // After the cache write: the stdin never reaches the cache (AU4).
-    let Composed { status, stale, outcome, effort, profile, member_name, quota } =
+    let Composed { status, stale, outcome, effort, profile, member_name, quota, quota_five_left } =
         compose(&cache, &object, view.as_ref(), now, switch_loader(paths, work_end));
     let mut data = HudData {
         status,
@@ -1016,6 +1046,8 @@ pub fn collect(
         profile,
         effort,
         quota,
+        // D21: the stacked bar needs colors; with none, the 7d-only bar shows.
+        quota_five_left: quota_five_left.filter(|_| super::render::color_mode(env) != super::render::ColorMode::Off),
         trimmed_bytes,
         phase: member.phase,
         member_name,
@@ -1025,6 +1057,7 @@ pub fn collect(
         update,
         client_update,
         plan,
+        ambiguous,
         report,
         now,
         in_run: zygo_work::lead_edit::in_run(session_dir) || seams.in_run(),

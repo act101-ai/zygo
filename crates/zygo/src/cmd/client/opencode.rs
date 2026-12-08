@@ -22,6 +22,9 @@ pub(crate) struct LaunchOpenCode {
     pub(crate) server: Option<String>,
     #[arg(long)]
     pub(crate) compact: Option<String>,
+    /// The work graph program that line 2 of the status line shows (SL§6.6)
+    #[arg(long)]
+    pub(crate) statusline_program: Option<String>,
     /// A stored `zygo compact on` of a saved member (`ws::compact_cleared`); never a flag.
     #[arg(skip)]
     pub(crate) compact_cleared: bool,
@@ -80,6 +83,7 @@ pub(crate) fn launch_opts(a: &LaunchOpenCode, env: Env, cwd: PathBuf, paths: Pat
     o.profile = a.profile.clone();
     o.server = a.server.clone();
     o.compact = compact;
+    o.statusline_program = a.statusline_program.clone();
     o.compact_cleared = a.compact_cleared;
     o.yolo = a.yolo;
     o.definition = a.definition.clone();
@@ -92,6 +96,7 @@ fn saved_launch(a: &LaunchOpenCode) -> zygo_workspace::state::Launch {
         profile: a.profile.clone(),
         server: a.server.clone(),
         compact: a.compact.clone(),
+        statusline_program: a.statusline_program.clone(),
         yolo: a.yolo,
         args: a.rest.clone(),
         ..zygo_workspace::state::Launch::new(this_client())
@@ -105,6 +110,7 @@ pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
         profile: l.profile.clone(),
         server: l.server.clone(),
         compact: super::super::ws::effective_compact(rec),
+        statusline_program: l.statusline_program.clone(),
         compact_cleared: super::super::ws::compact_cleared(rec),
         yolo: l.yolo,
         name: None,
@@ -132,6 +138,9 @@ fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
     if let Some(c) = l.compact {
         named.push(("compact", Some(c)));
     }
+    if let Some(p) = l.statusline_program {
+        named.push(("statusline-program", Some(p)));
+    }
     if l.yolo {
         named.push(("yolo", None));
     }
@@ -150,6 +159,7 @@ mod tests {
             server: Some("https://example.invalid".into()),
             compact: compact.map(String::from),
             compact_cleared: false,
+            statusline_program: None,
             yolo: true,
             name: None,
             definition: None,
@@ -190,6 +200,18 @@ mod tests {
         for v in ["on", "12x"] {
             assert_eq!(opts(&args(Some(v))).err(), Some(bad_compact("opencode", v)));
         }
+    }
+
+    #[test] // SL§6.6: the flag (a loadout pane's saved value arrives as it) reaches the launch options, the saved launch and the resume command
+    fn statusline_program_flag_reaches_the_options_the_saved_launch_and_the_resume_flags() {
+        let a = LaunchOpenCode { statusline_program: Some("ranch-hub".into()), ..args(None) };
+        assert_eq!(opts(&a).unwrap().statusline_program.as_deref(), Some("ranch-hub"));
+        assert_eq!(opts(&args(None)).unwrap().statusline_program, None);
+        assert_eq!(saved_launch(&a).statusline_program.as_deref(), Some("ranch-hub"));
+        let mut r = MemberRecord::new(this_client());
+        r.launch.statusline_program = Some("ranch-hub".into());
+        assert_eq!(launch_open_code_of(&r).statusline_program.as_deref(), Some("ranch-hub"));
+        assert_eq!(resume_flags(&r).0, [("statusline-program", Some("ranch-hub".to_string()))]);
     }
 
     #[test]

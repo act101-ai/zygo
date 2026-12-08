@@ -41,6 +41,10 @@ pub const EXPECTED_ICONS: &str = "expected auto, nerd or plain";
 pub const EXPECTED_COLOR: &str = "expected a color value";
 /// The reason of a slot of `colors` that no declared segment has.
 pub const UNKNOWN_SLOT: &str = "unknown slot";
+/// The reason of a `program` value that is not a string.
+pub const EXPECTED_PROGRAM: &str = "expected a program name";
+/// The reason of a `program` value that is not a program name (see [`program_name`]).
+pub const BAD_PROGRAM: &str = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
 /// The reason of a color value with a control character.
 pub const CONTROL: &str = "a control character";
 /// The reason of a color value with three words or more.
@@ -66,6 +70,10 @@ pub struct Settings {
     pub line2: Option<bool>,
     /// The color of each set slot (SL§6.4, SL-D8); a slot that is not here has its default.
     pub colors: BTreeMap<String, Color>,
+    /// The program that line 2 shows (SL§6.6, SL-D10 rule 2): the name of a work graph folder. Layers, lowest first: user
+    /// config `[statusline] program`, the repository file, `[profile.<name>] program`, the loadout pane, the launch flag
+    /// (all resolved at launch into `view.json`), and `zygo statusline program` (`overrides.json`, read over the view).
+    pub program: Option<String>,
 }
 
 /// One key of a `statusline` value that was left out, and why.
@@ -298,6 +306,21 @@ pub fn check_color(slot_name: &str, value: &str) -> Result<Color, Fault> {
     Color::parse(value).map_err(|reason| Fault { key, reason })
 }
 
+/// True when `s` is a program name (SL§6.7): 1 to 48 of `[A-Za-z0-9._-]`, the first not `.`. The one rule of the
+/// `program` setting, the plan reader (`zygo_work::plan::program_name`) and the prompt hook.
+pub fn program_name(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 48 && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Checks a `program` value (SL§6.6): it must be a [`program_name`]. The reason is a fixed text.
+pub fn check_program(value: &str) -> Result<&str, &'static str> {
+    if program_name(value) {
+        Ok(value)
+    } else {
+        Err(BAD_PROGRAM)
+    }
+}
+
 /// The valid slots of a `colors` value; the fault of each other slot is added to `faults`, in input order.
 fn read_colors(v: &Value, faults: &mut Vec<Fault>) -> BTreeMap<String, Color> {
     let mut colors = BTreeMap::new();
@@ -391,6 +414,13 @@ impl Settings {
         if let Some(x) = obj.get("colors") {
             s.colors = read_colors(x, &mut faults);
         }
+        if let Some(x) = obj.get("program") {
+            match x.as_str().map(check_program) {
+                Some(Ok(name)) => s.program = Some(name.to_string()),
+                Some(Err(reason)) => faults.push(Fault::new("program", reason)),
+                None => faults.push(Fault::new("program", EXPECTED_PROGRAM)),
+            }
+        }
         (s, faults)
     }
 
@@ -402,6 +432,7 @@ impl Settings {
             icons: self.icons.or(lower.icons),
             line2: self.line2.or(lower.line2),
             colors: lower.colors.iter().chain(&self.colors).map(|(k, c)| (k.clone(), *c)).collect(),
+            program: self.program.clone().or(lower.program.clone()),
         }
     }
 
@@ -422,6 +453,9 @@ impl Settings {
         }
         if !self.colors.is_empty() {
             m.insert("colors".into(), self.colors.iter().map(|(k, c)| (k.clone(), Value::from(c.text()))).collect());
+        }
+        if let Some(name) = &self.program {
+            m.insert("program".into(), Value::from(name.as_str()));
         }
         Value::Object(m)
     }

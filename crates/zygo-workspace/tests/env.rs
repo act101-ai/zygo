@@ -37,6 +37,7 @@ fn name_lists_are_the_au64_lists() {
             "CLAUDE_CODE_CHILD_SESSION",
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_CODE_BRIDGE_SESSION_ID",
+            "CLAUDE_CODE_ENTRYPOINT",
         ][..]
     );
     assert_eq!(

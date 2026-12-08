@@ -1,6 +1,6 @@
 ---
 name: work-graph
-description: The work graph format that plan-work creates and execute-work runs, and the process rules that the work skills share. Load it when you have to read, validate, hand-edit or archive a work graph (graph.md, nodes/<id>.md, decisions.md, history.md, backlog.md), map a graph to another node ledger, or run scripts/work_graph.py (check, ready, status, start, keep, decide, approve, log, brief, report, archive).
+description: The work graph format that plan-work creates and execute-work runs, and the process rules that the work skills share. Load it when you have to read, validate, hand-edit or archive a work graph (graph.md, nodes/<id>.md, decisions.md, history.md, backlog.md), map a graph to another node ledger, or run scripts/work_graph.py (check, ready, status, start, keep, decide, approve, log, brief, report, archive, close).
 ---
 
 # Work graph

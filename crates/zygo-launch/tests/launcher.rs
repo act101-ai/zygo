@@ -143,14 +143,30 @@ fn set_rows_replace_parent_values_and_are_not_reported() {
 fn denylist_removes_the_claude_code_markers_and_the_member_names() {
     // AU64, AU58
     let fx = fx();
-    let gone = ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_BRIDGE_SESSION_ID", "ZYGO_WORKSPACE", "ZYGO_PANE"];
+    let gone = [
+        "CLAUDECODE",
+        "CLAUDE_CODE_CHILD_SESSION",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_BRIDGE_SESSION_ID",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "ZYGO_WORKSPACE",
+        "ZYGO_PANE",
+    ];
     let kept = ["ZYGO_CONFIG", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "PATH"];
     let rows: Vec<(&str, &str)> = gone.iter().chain(&kept).map(|n| (*n, "v")).collect();
     let (child, removed) = child_env_with(&env_of(&rows), &fx.merged(), &[], false);
     assert_eq!(names(&child), ["CLAUDE_CODE_MAX_OUTPUT_TOKENS", "PATH", "ZYGO_CONFIG"]);
     assert_eq!(
         removed,
-        ["CLAUDECODE", "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "ZYGO_PANE", "ZYGO_WORKSPACE"]
+        [
+            "CLAUDECODE",
+            "CLAUDE_CODE_BRIDGE_SESSION_ID",
+            "CLAUDE_CODE_CHILD_SESSION",
+            "CLAUDE_CODE_ENTRYPOINT",
+            "CLAUDE_CODE_SESSION_ID",
+            "ZYGO_PANE",
+            "ZYGO_WORKSPACE"
+        ]
     );
     // A member launch sets both names: the set rows win and nothing is reported.
     let set = [("ZYGO_WORKSPACE".to_string(), "ws-1".to_string()), ("ZYGO_PANE".to_string(), "p-1".to_string())];
@@ -976,9 +992,9 @@ fn act_lite_version_other_than_the_compiled_list_is_logged() {
     assert_eq!(code, 0, "{err}");
     assert!(view(&fx).navigation);
     let l = log(&fx);
-    assert_eq!(l.lines().filter(|x| x.starts_with("act-lite:")).collect::<Vec<_>>(), ["act-lite: installed 9.9.9, language list for 1.3.9"]);
+    assert_eq!(l.lines().filter(|x| x.starts_with("act-lite:")).collect::<Vec<_>>(), ["act-lite: installed 9.9.9, language list for 1.3.11"]);
 
-    script(&fx, "act-lite", "echo 'act-lite 1.3.9'");
+    script(&fx, "act-lite", "echo 'act-lite 1.3.11'");
     let (code, err) = run(&stub(), opts(&fx, "dump", &[]));
     assert_eq!(code, 0, "{err}");
     assert!(!log(&fx).lines().any(|x| x.starts_with("act-lite:")));
@@ -1053,7 +1069,7 @@ fn act_lite_probe_does_not_wait_for_a_background_child() {
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
     assert!(view(&fx).navigation);
     let l = log(&fx);
-    assert_eq!(l.lines().filter(|x| x.starts_with("act-lite:")).collect::<Vec<_>>(), ["act-lite: installed 9.9.9, language list for 1.3.9"]);
+    assert_eq!(l.lines().filter(|x| x.starts_with("act-lite:")).collect::<Vec<_>>(), ["act-lite: installed 9.9.9, language list for 1.3.11"]);
     let pid: i32 = std::fs::read_to_string(&gc).unwrap().trim().parse().unwrap();
     let end = Instant::now() + Duration::from_secs(1);
     let gone = loop {
@@ -1097,7 +1113,7 @@ fn act_lite_probe_that_leaves_its_group_is_still_stopped() {
     let (code, err) = run(&stub(), opts(&fx, "dump", &[]));
     assert_eq!(code, 0, "{err}");
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
-    assert!(log(&fx).lines().any(|x| x == "act-lite: installed 9.9.9, language list for 1.3.9"), "{}", log(&fx));
+    assert!(log(&fx).lines().any(|x| x == "act-lite: installed 9.9.9, language list for 1.3.11"), "{}", log(&fx));
 }
 
 // ---- signals (N57) ----
@@ -1637,6 +1653,100 @@ fn slset_unknown_key_prints_no_line_and_line2_reaches_the_view() {
     let (view, err) = statusline_of(&fx, Some("[statusline]\nglyphs = 7\nline2 = false\n"));
     assert_eq!(view, Some(serde_json::json!({ "line2": false })));
     assert!(!err.contains(TAG), "{err}");
+}
+
+/// SL§6.6: `--statusline-program` (a loadout pane's value arrives as it) reaches the view as `{"program": ...}`; a bad
+/// value gives one launcher line and no key.
+#[test]
+fn slprogram_flag_reaches_the_view_and_a_bad_one_is_skipped_with_one_line() {
+    let fx = fx();
+    let view_of = |program: Option<&str>| {
+        let st = refused(&fx);
+        let mut o = opts(&fx, "dump", &[]);
+        o.top = Some(None);
+        o.statusline_program = program.map(String::from);
+        let (code, err) = run(&st, o);
+        assert_eq!(code, 2, "{err}");
+        (st.last().view.expect("view.json was written").statusline, err)
+    };
+    let (view, err) = view_of(Some("ranch-hub"));
+    assert_eq!(view, Some(serde_json::json!({ "program": "ranch-hub" })));
+    assert!(!err.contains("ignored"), "{err}");
+    fx.config("[statusline]\nline2 = false\n");
+    let (view, _) = view_of(Some("ranch-hub"));
+    assert_eq!(view, Some(serde_json::json!({ "line2": false, "program": "ranch-hub" })));
+    // User config `program` is the lowest layer: it reaches the view alone, and the flag is over it.
+    fx.config("[statusline]\nprogram = \"from-user\"\n");
+    assert_eq!(view_of(None).0, Some(serde_json::json!({ "program": "from-user" })));
+    assert_eq!(view_of(Some("from-flag")).0, Some(serde_json::json!({ "program": "from-flag" })));
+    // A bad flag falls to the user value, with one line.
+    let (view, err) = view_of(Some("a/b"));
+    assert_eq!(view, Some(serde_json::json!({ "program": "from-user" })));
+    assert_eq!(err.lines().filter(|l| l.contains("statusline-program")).count(), 1, "{err}");
+    fx.config("[statusline]\nline2 = false\n");
+    let (view, err) = view_of(Some("a/b"));
+    assert_eq!(view, Some(serde_json::json!({ "line2": false })));
+    let want = "zygo: --statusline-program ignored: expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+    assert_eq!(err.lines().filter(|l| l.contains("statusline-program")).collect::<Vec<_>>(), [want]);
+}
+
+/// The `statusline` of the view and the stderr text of a launch of profile `w` (or none); the preflight refusal stops
+/// it after the build. `top` is the repository top level in place of the `checkout` call.
+fn program_launch(fx: &Fx, profile: bool, top: Option<PathBuf>) -> (Option<serde_json::Value>, Option<WindowArg>, String) {
+    let st = refused(fx);
+    let mut o = opts(fx, "dump", &[]);
+    o.top = Some(top);
+    o.profile = profile.then(|| "w".to_string());
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    let last = st.last();
+    (last.view.expect("view.json was written").statusline, last.compact, err)
+}
+
+/// SL§6.6 (scope rule): a valid `[profile.<name>] program` is over the `[statusline] program` of user config and
+/// reaches the view; without the profile the user value applies.
+#[test]
+fn slprogram_profile_value_over_the_user_value_reaches_the_view() {
+    let fx = fx();
+    fx.config("[statusline]\nprogram = \"from-user\"\n[profile.w]\nprogram = \"from-profile\"\n");
+    let (view, _, err) = program_launch(&fx, true, None);
+    assert_eq!(view, Some(serde_json::json!({ "program": "from-profile" })), "{err}");
+    assert!(!err.contains("ignored"), "{err}");
+    assert_eq!(program_launch(&fx, false, None).0, Some(serde_json::json!({ "program": "from-user" })));
+}
+
+/// SL§6.6: a bad profile `program` does not drop the profile (its `compact` still applies); the user value wins, with
+/// one warning line and no "launching without the profile" line.
+#[test]
+fn slprogram_bad_profile_value_is_skipped_and_the_profile_stays() {
+    let fx = fx();
+    fx.config("[user]\ncompact = \"1m\"\n[statusline]\nprogram = \"from-user\"\n[profile.w]\ncompact = \"200k\"\nprogram = \"a/b\"\n");
+    let (view, compact, err) = program_launch(&fx, true, None);
+    assert_eq!(compact, Some(WindowArg::Tokens(200_000)), "the profile is applied: {err}");
+    assert_eq!(view, Some(serde_json::json!({ "program": "from-user" })));
+    let bad = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+    assert_eq!(err.lines().filter(|l| l.contains("program")).collect::<Vec<_>>(), [format!("zygo: [profile.w] program ignored: {bad}")]);
+    assert!(!err.contains("without the profile"), "{err}");
+}
+
+/// SL§6.6: the `[statusline] program` of `.zygo.toml` is over the user value; a bad one falls to the user value.
+#[test]
+fn slprogram_repository_file_value_over_the_user_value() {
+    let fx = fx();
+    git_repo(&fx.cwd, "main", "https://example.invalid/acme/widgets.git");
+    let commit = |text: &str| {
+        write(&fx.cwd.join(".zygo.toml"), text);
+        git(&fx.cwd, &["add", ".zygo.toml"]);
+        git(&fx.cwd, &["commit", "-q", "-m", "repo file"]);
+    };
+    fx.config("[statusline]\nprogram = \"from-user\"\n");
+    commit("[statusline]\nprogram = \"from-repo\"\n");
+    let (view, _, err) = program_launch(&fx, false, Some(fx.cwd.clone()));
+    assert_eq!(view, Some(serde_json::json!({ "program": "from-repo" })), "{err}");
+    commit("[statusline]\nprogram = \"a/b\"\n");
+    let (view, _, err) = program_launch(&fx, false, Some(fx.cwd.clone()));
+    assert_eq!(view, Some(serde_json::json!({ "program": "from-user" })), "{err}");
+    assert_eq!(err.lines().filter(|l| l.contains("program in .zygo.toml ignored")).count(), 1, "{err}");
 }
 
 // ---- SL-5: `line1` and `drop` in the view (status line design SL§6.3, SL§6.5, SL-D6 rule 2; SL§13 item 11) ----

@@ -73,6 +73,9 @@ pub struct HudData {
     pub trimmed_bytes: Option<u64>,
     /// The seven-day quota of the main provider kind (quota HUD design Q§5.3); `None` shows no gauge.
     pub quota: Option<Quota>,
+    /// The five-hour quota left, percent (quota HUD design D21): set for kind `claude` with a `five_hour` window and
+    /// colors on. The plugin draws the stacked 5h/7d bar from it.
+    pub quota_five_left: Option<u8>,
     /// The workspace phase; only `building`, `draining`, `stopping` and `down` show (AU25).
     pub phase: Option<String>,
     /// The member name of `view.json`, checked at the read (M§6, M§9a).
@@ -91,6 +94,9 @@ pub struct HudData {
     /// The derived part of the plan (status line design SL§6.6); `None` with no git part, a `common_dir` whose final
     /// name is not `.git`, no plan, or when the budget ends. Line 2 shows it (SL§6.8).
     pub plan: Option<zygo_work::plan::Plan>,
+    /// The number of open programs when two or more are open and no rule of SL-D10 chose one (`Outcome::Ambiguous`);
+    /// `None` otherwise. With no `plan`, line 2 shows the warning of [`ambiguous_text`].
+    pub ambiguous: Option<usize>,
     /// The plan report of the session (SL§6.7), read in `collect`, new on each run; its `program` is the argument
     /// `reported` of the plan selection (rule 1 of SL-D10).
     pub report: Option<zygo_work::plan_report::Report>,
@@ -126,6 +132,17 @@ pub struct Quota {
 /// D68: the core notice that ends line 1 when a default plugin is missing, in yellow. A local segment that no plugin
 /// renders: stale data does not dim it, an ended session does not drop it, and the fit of line 1 never removes it.
 pub const PLUGINS_MISSING: &str = "plugins missing: zygo plugins sync";
+
+/// The line 2 warning of an execute run with `n` open programs and no pick (SL§6.6, SL-D10 rule 6). `icon` is `⚠`, or `!`
+/// with the plain icon set. `short` is the form without the hint, for a narrow terminal.
+pub fn ambiguous_text(icon: &str, n: usize, short: bool) -> String {
+    let head = format!("{icon} {n} open programs");
+    if short {
+        head
+    } else {
+        format!("{head}: close one or pick with zygo statusline program <name>")
+    }
+}
 
 /// A pending release of the session's client (client model design K§6.5.4 "Notice", K§6.5.5): its display name,
 /// the version that the check found, and the pinned version of its descriptor.
@@ -396,24 +413,35 @@ enum Fg {
     Indexed(u8),
 }
 
-/// H§6.4 step 1: a style is a pair (intensity, foreground).
+/// The background of a style (quota HUD design D21; only the stacked quota bar sets one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Bg {
+    Default,
+    /// A 16-color code: `40`-`47`, `100`-`107`.
+    Basic(u8),
+    /// `48;5;n`.
+    Indexed(u8),
+}
+
+/// H§6.4 step 1: a style is a triple (intensity, foreground, background).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Sgr {
     intensity: Intensity,
     fg: Fg,
+    bg: Bg,
 }
 
-const EMPTY: Sgr = Sgr { intensity: Intensity::Normal, fg: Fg::Default };
+const EMPTY: Sgr = Sgr { intensity: Intensity::Normal, fg: Fg::Default, bg: Bg::Default };
 /// The dim style; the tests of the transitions use it (the plan bar of line 2 is of `zygo-work` since PH-24).
 #[cfg(test)]
-const DIM: Sgr = Sgr { intensity: Intensity::Dim, fg: Fg::Default };
+const DIM: Sgr = Sgr { intensity: Intensity::Dim, fg: Fg::Default, bg: Bg::Default };
 
 const fn fg(code: u8) -> Sgr {
-    Sgr { intensity: Intensity::Normal, fg: Fg::Basic(code) }
+    Sgr { intensity: Intensity::Normal, fg: Fg::Basic(code), bg: Bg::Default }
 }
 
 const fn bold(code: u8) -> Sgr {
-    Sgr { intensity: Intensity::Bold, fg: Fg::Basic(code) }
+    Sgr { intensity: Intensity::Bold, fg: Fg::Basic(code), bg: Bg::Default }
 }
 
 /// SL§6.4: the style of a color value (a color number above 7 is taken modulo 8, so no code overflows). A base color is `30`-`37`, a `bright-` color `90`-`97`; an index is `38;5;n`
@@ -433,7 +461,18 @@ fn sgr_of(c: Color, mode: ColorMode) -> Sgr {
         ColorFg::Index { fallback: Some(k), .. } => Fg::Basic(30 + (k & 7)),
         ColorFg::Index { fallback: None, .. } => Fg::Default,
     };
-    Sgr { intensity, fg }
+    Sgr { intensity, fg, bg: Bg::Default }
+}
+
+/// D21: the style `fg_style` with the foreground of `bg_style` as its background (a stacked quota cell). The
+/// weight of `bg_style` is dropped: a background has none.
+fn on(fg_style: Sgr, bg_style: Sgr) -> Sgr {
+    let bg = match bg_style.fg {
+        Fg::Default => Bg::Default,
+        Fg::Basic(n) => Bg::Basic(n + 10),
+        Fg::Indexed(n) => Bg::Indexed(n),
+    };
+    Sgr { bg, ..fg_style }
 }
 
 impl Sgr {
@@ -452,6 +491,13 @@ impl Sgr {
                 Fg::Basic(n) => parts.push(n.to_string()),
                 Fg::Indexed(n) => parts.push(format!("38;5;{n}")),
                 Fg::Default => {}
+            }
+        }
+        if self.bg != from.bg {
+            match self.bg {
+                Bg::Basic(n) => parts.push(n.to_string()),
+                Bg::Indexed(n) => parts.push(format!("48;5;{n}")),
+                Bg::Default => {}
             }
         }
         parts.join(";")
@@ -504,7 +550,8 @@ fn transition(c: Sgr, n: Sgr, out: &mut String) {
     }
     let intensity_stays_on = c.intensity == Intensity::Normal || c.intensity == n.intensity;
     let fg_stays_on = c.fg == Fg::Default || n.fg != Fg::Default;
-    if intensity_stays_on && fg_stays_on {
+    let bg_stays_on = c.bg == Bg::Default || n.bg != Bg::Default;
+    if intensity_stays_on && fg_stays_on && bg_stays_on {
         out.push_str(&format!("\x1b[{}m", n.codes(c)));
     } else {
         out.push_str("\x1b[0m");
@@ -712,6 +759,14 @@ impl<'a> Hud<'a> {
         sgr_of(self.settings.color(name), self.env.color)
     }
 
+    /// The style of one plugin style word: `=` and a fixed color value, or a slot.
+    fn style_of(&self, style: &str) -> Sgr {
+        match style.strip_prefix('=') {
+            Some(fixed) => sgr_of(Color::parse(fixed).unwrap_or(PLAIN_COLOR), self.env.color),
+            None => self.slot(style),
+        }
+    }
+
     /// The runs of the segment `id` of a plugin of `PLUGIN_SEGMENTS` (PH§6.13, D31): the runs that the session's
     /// plugin gave (`HudData::plugins`), each in its style: a slot of the declaration takes its color from the
     /// settings (SL§6.4); a fixed value (`=dim`) is that color. `None` when the plugin gave nothing.
@@ -722,9 +777,10 @@ impl<'a> Hud<'a> {
         };
         let mut runs: Vec<Run> = runs
             .into_iter()
-            .map(|(style, text)| match style.strip_prefix('=') {
-                Some(fixed) => run(sgr_of(Color::parse(fixed).unwrap_or(PLAIN_COLOR), self.env.color), text),
-                None => run(self.slot(&style), text),
+            .map(|(style, text)| match style.split_once(" on ") {
+                // D21: `<style> on <style>`: the foreground of the first, the color of the second as background.
+                Some((fg_style, bg_style)) => run(on(self.style_of(fg_style), self.style_of(bg_style)), text),
+                None => run(self.style_of(&style), text),
             })
             .collect();
         if id == "work" && self.work_is_branch() {
@@ -756,7 +812,10 @@ impl<'a> Hud<'a> {
         if let Some((_, runs)) = self.built.borrow().iter().find(|(n, _)| n == id) {
             return runs.clone();
         }
-        let payload = super::plugins::StatusPayload::with_icons(self.d, self.env.icons);
+        let mut payload = super::plugins::StatusPayload::with_icons(self.d, self.env.icons);
+        if self.env.color == ColorMode::Off {
+            payload.quota_five_left = None; // D21: the stacked bar needs colors
+        }
         let runs = super::plugins::test_default_set::runs(id, &payload, self.env.width);
         self.built.borrow_mut().push((id.to_string(), runs.clone()));
         runs
@@ -820,7 +879,7 @@ impl<'a> Hud<'a> {
         }
         runs.push(match (second_row, self.g.reflection.is_empty()) {
             (false, _) => run(bold(97), self.g.logo),
-            (true, false) => run(Sgr { intensity: Intensity::Dim, fg: Fg::Basic(37) }, self.g.reflection),
+            (true, false) => run(Sgr { intensity: Intensity::Dim, fg: Fg::Basic(37), bg: Bg::Default }, self.g.reflection),
             (true, true) => gap(4),
         });
         runs
@@ -836,8 +895,27 @@ impl<'a> Hud<'a> {
             runs.extend([gap(1), run(EMPTY, esc(text))]);
             return Some(emit(runs, self.env.color != ColorMode::Off));
         }
+        if let (None, Some(n)) = (&self.d.plan, self.d.ambiguous) {
+            return Some(self.line_2_ambiguous(n));
+        }
         let plugin = self.d.plugins.iter().any(|p| p.line == Line::Two && plugin_of(self.d, &p.name).is_some());
         (self.d.plan.is_some() || self.d.report.is_some() || plugin).then(|| self.line_2_plan())
+    }
+
+    /// The line 2 warning for `n` open programs (SL§6.6): the head, one space, then [`ambiguous_text`] in the warning
+    /// style of the status line (yellow, as the notice of line 1). `fit_runs` drops the hint when the row is wider than
+    /// W; a row that still does not fit is printed as it is.
+    fn line_2_ambiguous(&self, n: usize) -> String {
+        let icon = match self.env.icons {
+            IconSet::Nerd => "⚠",
+            IconSet::Plain => "!",
+        };
+        let row = self.fit_runs(&["hint"], |drops| {
+            let mut runs = self.head(true);
+            runs.extend([gap(1), run(fg(33), esc(&ambiguous_text(icon, n, !drops.is_empty())))]);
+            runs
+        });
+        emit(row, self.env.color != ColorMode::Off)
     }
 
     /// SL§6.8 "Width": the line 2 row fitted to W. `left(D)` is W less the row with the drops D and no sentence text
@@ -1019,13 +1097,31 @@ mod tests {
 
     const RED: Sgr = fg(31);
     const GREEN: Sgr = fg(32);
-    const DIM_GREEN: Sgr = Sgr { intensity: Intensity::Dim, fg: Fg::Basic(32) };
-    const AMBER: Sgr = Sgr { intensity: Intensity::Normal, fg: Fg::Indexed(172) };
+    const DIM_GREEN: Sgr = Sgr { intensity: Intensity::Dim, fg: Fg::Basic(32), bg: Bg::Default };
+    const AMBER: Sgr = Sgr { intensity: Intensity::Normal, fg: Fg::Indexed(172), bg: Bg::Default };
 
     fn between(c: Sgr, n: Sgr) -> String {
         let mut out = String::new();
         transition(c, n, &mut out);
         out
+    }
+
+    /// D21: a background is a part of the style: set, changed, kept while the foreground changes, and cleared by a reset.
+    #[test]
+    fn emitter_backgrounds() {
+        let on_green = on(fg(33), GREEN);
+        let on_gray = on(Sgr { fg: Fg::Indexed(240), ..EMPTY }, Sgr { fg: Fg::Basic(90), ..EMPTY });
+        assert_eq!(on_green.bg, Bg::Basic(42));
+        assert_eq!(on_gray.bg, Bg::Basic(100));
+        assert_eq!(between(EMPTY, on_green), "\x1b[33;42m");
+        assert_eq!(between(on_green, on(fg(90), GREEN)), "\x1b[90m"); // the background stays
+        assert_eq!(between(on_green, on(fg(33), fg(31))), "\x1b[41m");
+        assert_eq!(between(on_green, fg(33)), "\x1b[0m\x1b[33m"); // the background goes: a reset
+        assert_eq!(between(on_green, EMPTY), "\x1b[0m");
+        assert_eq!(on(fg(33), Sgr { fg: Fg::Indexed(238), ..EMPTY }).bg, Bg::Indexed(238));
+        assert_eq!(between(EMPTY, on(fg(33), Sgr { fg: Fg::Indexed(238), ..EMPTY })), "\x1b[33;48;5;238m");
+        assert_eq!(emit(vec![run(on_green, "▀"), run(on_green, "▀")], true), "\x1b[33;42m▀▀\x1b[0m");
+        assert_eq!(emit(vec![run(on_green, "▀")], false), "▀");
     }
 
     /// H§14 #4: each transition kind of H§6.4 step 6.
@@ -1040,7 +1136,7 @@ mod tests {
         assert_eq!(between(EMPTY, RED), "\x1b[31m");
         assert_eq!(between(EMPTY, DIM), "\x1b[2m");
         assert_eq!(between(EMPTY, AMBER), "\x1b[38;5;172m");
-        assert_eq!(between(EMPTY, Sgr { intensity: Intensity::Dim, fg: Fg::Basic(37) }), "\x1b[2;37m");
+        assert_eq!(between(EMPTY, Sgr { intensity: Intensity::Dim, fg: Fg::Basic(37), bg: Bg::Default }), "\x1b[2;37m");
         assert_eq!(between(RED, fg(33)), "\x1b[33m"); // the stripe: one color to the next
         assert_eq!(between(GREEN, DIM_GREEN), "\x1b[2m"); // the bar: dim added to the green
         assert_eq!(between(DIM, DIM_GREEN), "\x1b[32m");
@@ -1051,7 +1147,7 @@ mod tests {
         assert_eq!(between(DIM, GREEN), "\x1b[0m\x1b[32m"); // intensity back to normal
         assert_eq!(between(bold(34), DIM), "\x1b[0m\x1b[2m"); // to another intensity
         assert_eq!(between(DIM_GREEN, DIM), "\x1b[0m\x1b[2m"); // foreground back to default
-        assert_eq!(between(bold(97), Sgr { intensity: Intensity::Dim, fg: Fg::Basic(37) }), "\x1b[0m\x1b[2;37m");
+        assert_eq!(between(bold(97), Sgr { intensity: Intensity::Dim, fg: Fg::Basic(37), bg: Bg::Default }), "\x1b[0m\x1b[2;37m");
         assert_eq!(between(DIM_GREEN, AMBER), "\x1b[0m\x1b[38;5;172m");
     }
 
@@ -1231,7 +1327,7 @@ mod tests {
             ("phase.draining", RED),
             ("phase.stopping", bold(31)),
             ("phase.down", DIM),
-            ("name", Sgr { intensity: Intensity::Bold, fg: Fg::Default }),
+            ("name", Sgr { intensity: Intensity::Bold, fg: Fg::Default, bg: Bg::Default }),
             ("mail", fg(33)),
             ("work", bold(34)),
             ("work.branch", fg(34)),

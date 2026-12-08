@@ -403,7 +403,8 @@ pub fn serve_faults(cfg: &Config) -> Vec<Violation> {
 
 /// The model of each `[role.<name>]`, and the pins (A§5.3, A-D22) of each `[role.<name>] model`, profile `overrides`
 /// value and profile `roles.<name>.model`. A profile's unknown model is left to the profile check at launch (§11.3).
-/// Each profile's `claude_account` name (auth providers design A§5.5): `zygo_core::paths::valid_account_name`.
+/// Each profile's `claude_account` name (auth providers design A§5.5): `zygo_core::paths::valid_account_name`, and each
+/// profile's `program` (SL§6.6): `zygo_core::statusline::check_program`.
 fn roles(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let mut v = Vec::new();
     for (name, r) in &cfg.role {
@@ -425,6 +426,9 @@ fn roles(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
         }
         if p.claude_account.as_deref().is_some_and(|a| !zygo_core::paths::valid_account_name(a)) {
             v.push(error(format!("{}.claude_account", join(&["profile", pname.as_str()])), crate::profile::ACCOUNT_NAME.into()));
+        }
+        if let Some(Err(reason)) = p.program.as_deref().map(zygo_core::statusline::check_program) {
+            v.push(error(format!("{}.program", join(&["profile", pname.as_str()])), reason.into()));
         }
     }
     v
@@ -467,6 +471,9 @@ fn statusline(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
         });
     }
     for f in cfg.statusline.settings().1 {
+        v.push(error(format!("statusline.{}", f.key), f.reason));
+    }
+    if let Err(f) = cfg.statusline.program_pick() {
         v.push(error(format!("statusline.{}", f.key), f.reason));
     }
     v
