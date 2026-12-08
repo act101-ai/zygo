@@ -416,7 +416,7 @@ fn preview(ctx: &DoctorCtx) -> Vec<String> {
 /// Runs `render`; a panic in it is `Err(())` (the payload can hold a secret, C3) and its panic output is silent. The
 /// call swaps no hook: the process hook of `install_panic_hook` is silent while the flag of this thread is set.
 fn guard_render<T>(render: impl FnOnce() -> T) -> Result<T, ()> {
-    crate::silently(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(render))).map_err(|_| ())
+    zygo_core::hook::silently(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(render))).map_err(|_| ())
 }
 
 fn repo_policy(ctx: &DoctorCtx) -> Vec<String> {
@@ -807,7 +807,7 @@ mod tests {
         use std::cell::Cell;
         thread_local! { static CALLS: Cell<u32> = const { Cell::new(0) }; }
         let before = std::panic::take_hook();
-        std::panic::set_hook(crate::silent_while_flagged(|_| CALLS.with(|c| c.set(c.get() + 1))));
+        std::panic::set_hook(zygo_core::hook::silent_while_flagged(|_| CALLS.with(|c| c.set(c.get() + 1))));
         let silent = guard_render(|| panic!("secret payload"));
         let inside = CALLS.with(Cell::get);
         let _ = std::panic::catch_unwind(|| panic!("outside the guard"));
