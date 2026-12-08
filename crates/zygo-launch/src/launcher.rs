@@ -1632,7 +1632,7 @@ mod tests {
         assert_eq!((p.as_deref(), lines), (Some("repo"), vec![format!("zygo: [profile.p] program ignored: {bad}")]));
         let (p, lines) = r(None, None, pv(".."), pv("user"));
         assert_eq!((p.as_deref(), lines), (Some("user"), vec![format!("zygo: [statusline] program in .zygo.toml ignored: {bad}")]));
-        let (p, lines) = r(Some("x/y"), Some(&pprof("a..b")), pv("a/b"), pv(""));
+        let (p, lines) = r(Some("x/y"), Some(&pprof(".x")), pv("a/b"), pv(""));
         assert_eq!((p, lines.len()), (None, 4));
         let (p, lines) = r(None, None, None, Some(toml::Value::Integer(3)));
         assert_eq!((p, lines), (None, vec!["zygo: [statusline] program ignored: expected a program name".to_string()]));
