@@ -243,7 +243,8 @@ help_reading() {
   echo "neither ($(first_err "$RUN/p8.out"))"
 }
 for f in "--session service --help" "--pure X service --help" "-xs pair --help" "X service --help" \
-  "--model X pair --help" "--print-logs true pair --help" "--print-logs X pair --help" "--log-level pair --help"; do
+  "--model X pair --help" "--print-logs true pair --help" "--print-logs X pair --help" "--log-level pair --help" \
+  "--log-level debug pair --help" "--session X service --help"; do
   # shellcheck disable=SC2086
   echo "P8 args=$f; reading: $(help_reading $f)" >>"$P"
 done
