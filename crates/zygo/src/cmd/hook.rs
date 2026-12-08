@@ -13,6 +13,7 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_hooks::statusline;
+use zygo_plugin_host::hook_reply::contract_keys;
 use zygo_plugin_host::session::Session;
 use zygo_plugin_host::{Call, GitBuilder, Outcome, Point, Reply};
 
@@ -172,10 +173,6 @@ fn workspace_output(event: &str, texts: Vec<(String, String)>, ctx: &HookCtx) ->
     })
 }
 
-/// The keys of a hook reply in the client contract (K§6.1.2 concern 3): the top-level keys of the Claude Code hook
-/// output, which the OpenCode plugin reads too. A plugin reply keeps only these keys (PH§6.3 row "Hook").
-const OUTPUT_FIELDS: &[&str] = &["continue", "stopReason", "suppressOutput", "systemMessage", "decision", "reason", "hookSpecificOutput"];
-
 /// The text keys whose values of two replies are joined, core text first, with a newline. Any other key keeps the
 /// value of the first reply that gives it.
 const JOINED: &[&str] = &["additionalContext", "systemMessage", "reason", "stopReason", "permissionDecisionReason"];
@@ -211,11 +208,6 @@ fn plugin_replies(name: &str, input: &HookInput, ctx: &HookCtx) -> Option<Vec<se
         }
     }
     Some(replies)
-}
-
-/// The keys of the client contract of a reply object, each text through `esc` (PH§6.16).
-fn contract_keys(m: serde_json::Map<String, serde_json::Value>) -> serde_json::Map<String, serde_json::Value> {
-    m.into_iter().filter(|(k, _)| OUTPUT_FIELDS.contains(&k.as_str())).map(|(k, v)| (k, scrub(v))).collect()
 }
 
 /// The reply texts of the plugin hooks of `name` for the event `event`, in contribution order, each with the label of
@@ -256,17 +248,6 @@ fn toggle_on(active: &ActiveSet, sd: &SessionDir, key: &str) -> bool {
     let overrides_value = Overrides::load(sd);
     let overrides = || Some(&overrides_value);
     Toggles::new(&config, &view, &overrides).key_on(key).unwrap_or(launch)
-}
-
-/// Each text of `v`, at any depth, through `esc` (PH§6.16).
-fn scrub(v: serde_json::Value) -> serde_json::Value {
-    use serde_json::Value;
-    match v {
-        Value::String(s) => Value::String(esc(&s)),
-        Value::Array(a) => Value::Array(a.into_iter().map(scrub).collect()),
-        Value::Object(m) => Value::Object(m.into_iter().map(|(k, v)| (k, scrub(v))).collect()),
-        other => other,
-    }
 }
 
 /// `b` merged into `a`: a key that `a` lacks is added; two objects merge at depth; two texts of a [`JOINED`] key are

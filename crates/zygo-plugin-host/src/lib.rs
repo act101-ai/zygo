@@ -4,6 +4,7 @@
 pub mod cache;
 mod faults;
 pub mod first_party;
+pub mod hook_reply;
 mod host;
 mod imports;
 mod inspect;
