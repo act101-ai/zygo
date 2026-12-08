@@ -692,13 +692,21 @@ mod tests {
         assert!(at.elapsed() < Duration::from_secs(4), "{:?}", at.elapsed());
     }
 
-    /// An executable `/bin/sh` script `name` in `dir` with `body`.
+    /// An executable `/bin/sh` script `name` in `dir` with `body`. A child `sh` writes the file, so the test
+    /// process never holds a write descriptor of it: a fork of another test thread cannot copy one into a child
+    /// that then fails to execute the script with `ETXTBSY`.
     #[cfg(unix)]
     fn script(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
+        use std::io::Write;
         let p = dir.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&p)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(format!("#!/bin/sh\n{body}\n").as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
         p
     }
 
