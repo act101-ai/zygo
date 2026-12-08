@@ -36,6 +36,7 @@
 | J8 | A refused `zygo marketplace add` removes no old cache and no stale probe (H3 report) · 1 🥟 | — | TODO | mechanical | — |
 | J9 | A test shows that `run_code` escapes control sequences in plugin verb stdout and stderr (H4 report) · 1 🥟 | — | TODO | mechanical | — |
 | J10 | `loadout show` does not follow a link when it decides whether a content value names a file (H2 report) · 1 🥟 | — | TODO | mechanical | — |
+| J11 | The threshold segment shows the compaction level with no arrow glyph (operator, 2026-12-08) · 1 🥟 | — | TODO | implementation | — |
 
 ## Log
 
