@@ -162,13 +162,7 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
         };
         s.default_on.extend(of(&m.default_on));
         s.required.extend(of(&m.required));
-        if cfg.source_of(&format!("marketplace.{}.approvals", seg(&m.name))) == Layer::Team {
-            s.pre_approved.extend(m.approvals.iter().map(|a| PreApproval {
-                marketplace: m.name.clone(),
-                plugin: a.plugin.clone(),
-                digest: a.digest.clone(),
-            }));
-        }
+        // PH§6.11, D10: only the pin file of the build pre-approves code; a team `approvals` row pre-approves nothing.
         if cfg.source_of(&format!("marketplace.{}", seg(&m.name))) == Layer::Builtin {
             s.pre_approved.extend(crate::builtin::approved().into_iter().filter(|a| a.marketplace == m.name));
             // PS§6.6, PS-D14: the default style plugin is on by default from the built-in `zygo` only.

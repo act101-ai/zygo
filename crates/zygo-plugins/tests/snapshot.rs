@@ -174,7 +174,7 @@ fn code_plugin_waits_for_approval_and_a_changed_script_needs_a_new_one() {
 }
 
 #[test]
-fn team_pre_approval_delivers_without_the_approvals_file() {
+fn team_approval_row_pre_approves_nothing() {
     let fx = Fx::new();
     let (paths, _) = stored(&fx, &[code("demo")], "");
     let d1 = digest(&paths, "team", "demo");
@@ -182,8 +182,8 @@ fn team_pre_approval_delivers_without_the_approvals_file() {
     let cfg = merged(&fx, "", Some(&team));
     let sel = selection(&cfg, None);
     let s = snap(&paths, &fx.path("session"), "claude-code".parse::<Agent>().unwrap(), &sel, None).unwrap();
-    assert!(fx.path("session/plugins/demo/scripts/run.sh").is_file());
-    assert!(s.lines.is_empty());
+    assert!(!fx.path("session/plugins/demo").exists());
+    assert_eq!(s.lines, vec![approve_line("demo")]);
     assert!(!paths.approvals_file.exists());
 }
 
@@ -515,15 +515,14 @@ fn list_shows_needs_approval_changed_missing_and_details() {
     let cfg_demo = merged(&fx, &user(&fx, &["demo"]), None);
     assert_eq!(list(&cfg, None, &paths, p).first().unwrap(), &row("needs approval"));
 
-    // team pre-approval counts only on the full triple
+    // a team approval row pre-approves nothing, whatever the triple (PH§6.11)
     let d = digest(&paths, "team", "demo");
     let team = |plugin: &str, digest: &str| {
         mp("team", &origin_src(&fx), "v1.0.0", None, &["demo"]) + &format!("approvals = [{{ plugin = \"{plugin}\", digest = \"{digest}\" }}]\n")
     };
-    for (plugin, dg, want) in [("demo", d.as_str(), "approved"), ("demo", &"0".repeat(64), "needs approval"), ("other", d.as_str(), "needs approval")]
-    {
+    for (plugin, dg) in [("demo", d.as_str()), ("demo", &"0".repeat(64)), ("other", d.as_str())] {
         let c = merged(&fx, "", Some(&team(plugin, dg)));
-        assert_eq!(list(&c, None, &paths, p)[0], row(want), "{plugin} {dg}");
+        assert_eq!(list(&c, None, &paths, p)[0], row("needs approval"), "{plugin} {dg}");
     }
     assert!(!paths.approvals_file.exists());
 
