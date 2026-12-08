@@ -31,7 +31,7 @@
 | J3 | `drain::hooks_off` stops its `settings.json` read at a size cap (H2 report) · 1 🥟 | — | DONE | implementation | f24918f3; acceptance pass |
 | J4 | The test `run_until_gives_the_output_read_so_far_when_a_child_holds_the_pipe` cannot fail with ETXTBSY (PR #409 CI) · 2 🥟 | — | DONE | implementation | e22c2c38; acceptance pass |
 | J5 | On non-unix, `SessionView::load` refuses a linked `view.json`; the 1 MiB cap stays (review L3) · 2 🥟 | — | DONE | implementation | db70f92f; acceptance pass |
-| J6 | The doctor preview fail line holds no panic payload, the panic guard swaps no process-wide hook per call, and `plugin_segments` runs under the guard (review L4, H9 report) · 3 🥟 | — | TODO | judgment | — |
+| J6 | The doctor preview fail line holds no panic payload, the panic guard swaps no process-wide hook per call, and `plugin_segments` runs under the guard (review L4, H9 report) · 3 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/phase9/J6; attempts=0 |
 | J7 | A plugin gets no provider `key` ref or `account` through a declared section, and `user_sets` answers "not set" for a credential key and `server.token` (review L5) · 3 🥟 | J4 | TODO | judgment | — |
 | J8 | A refused `zygo marketplace add` removes no old cache and no stale probe (H3 report) · 1 🥟 | — | TODO | mechanical | — |
 | J9 | A test shows that `run_code` escapes control sequences in plugin verb stdout and stderr (H4 report) · 1 🥟 | — | TODO | mechanical | — |
