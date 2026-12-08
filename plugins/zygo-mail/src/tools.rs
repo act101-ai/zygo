@@ -242,7 +242,7 @@ mod tests {
         let d = tempfile_dir::Dir::new();
         std::fs::create_dir_all(d.0.join(ID)).unwrap();
         let ws = format!(
-            r#"{{"version":1,"id":"{ID}","phase":"up","members":{{"{LEAD}":{{"name":"lead"}},"{ELENA}":{{"name":"elena","direct":{direct}}}}}}}"#
+            r#"{{"version":1,"id":"{ID}","name":"app","tmux_session":"zygo-app","phase":"up","members":{{"{LEAD}":{{"name":"lead"}},"{ELENA}":{{"name":"elena","direct":{direct}}}}}}}"#
         );
         std::fs::write(d.0.join(ID).join("workspace.json"), ws).unwrap();
         let m = Member { workspace: ID.into(), pane: LEAD.into(), direct: false, mail: true };
