@@ -36,7 +36,7 @@
 | J8 | A refused `zygo marketplace add` removes no old cache and no stale probe (H3 report) · 1 🥟 | — | DONE | mechanical | 5d5bf164; acceptance pass |
 | J9 | A test shows that `run_code` escapes control sequences in plugin verb stdout and stderr (H4 report) · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/phase9/J9; attempts=0 |
 | J10 | `loadout show` does not follow a link when it decides whether a content value names a file (H2 report) · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/phase9/J10; attempts=0 |
-| J11 | The threshold segment shows the compaction level with no arrow glyph (operator, 2026-12-08) · 1 🥟 | — | TODO | implementation | — |
+| J11 | The threshold segment shows the compaction level with no arrow glyph (operator, 2026-12-08) · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/phase9/J11; attempts=0 |
 | J12 | On an aligned line 2, the space before the work-graph glyph moves to after it (operator, 2026-12-08) · 1 🥟 | J11 | TODO | implementation | — |
 | J13 | A lead edit under `docs/work/` or `docs/specs/` is permitted and not counted during an execute run (operator, 2026-12-08) · 2 🥟 | — | TODO | implementation | — |
 
