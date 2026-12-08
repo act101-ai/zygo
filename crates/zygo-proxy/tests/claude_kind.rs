@@ -1738,8 +1738,8 @@ fn pinned_claude_without_login_is_claude_no_login_and_unpinned_drops() {
     assert_eq!(r.0, 200, "{}", String::from_utf8_lossy(&r.2));
     let u = t.up.at("/mix/v1/messages");
     assert_eq!((hv(&u.headers, "x-api-key"), u.headers.get("authorization").is_none()), ("test-key-same", true));
-    // Unpinned, no other candidate serves (`p-anth` has no key): no provider.
-    assert_eq!(st(&send(&t, "POST", M, &pt(&g), Some(mb("claude-test-1")))), (503, "zygo_provider_unavailable".to_string()));
+    // Unpinned, no other candidate serves (`p-anth` has no key; `claude` has no login and does not count): no key.
+    assert_eq!(st(&send(&t, "POST", M, &pt(&g), Some(mb("claude-test-1")))), (503, "zygo_provider_key_missing".to_string()));
     assert!(t.anth.got().is_empty());
 }
 

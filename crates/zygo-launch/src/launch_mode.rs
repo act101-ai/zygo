@@ -60,13 +60,15 @@ pub enum KeySource<'a> {
 /// (a role that the profile turns off, an unknown name, no route) does not count. Login mode when the first usable
 /// candidate of any of them has the kind `claude`; else key mode. A `claude` route is usable exactly when it is
 /// enabled and the client's descriptor names a Claude credential: the login comes with the request, not from `keys`.
-/// Another route is usable by the stage 5 check (`zygo_proxy::kind::usable`) in local mode.
+/// Another route is usable by the stage 5 check (`zygo_proxy::kind::usable`) in local mode. Under `require_zdr` of
+/// `cfg`, a route without the `zdr` flag is never usable, for each kind and each key source.
 ///
 /// For a client that sends no Claude login, a name pinned to a provider of the kind `claude` is refused; an unpinned
 /// `claude` route drops, as a candidate with a missing key does.
 pub fn decide(cfg: &Merged, profile: Option<&Profile>, agent: Agent, keys: KeySource, model_flag: Option<&str>) -> Result<LaunchMode, PinRefused> {
     let c = &cfg.config;
     let dialect = agent.spec().dialect;
+    let require_zdr = c.proxy.require_zdr;
     let login_client = CredentialType::for_agent(agent).is_some();
     let names = std::iter::once(c.main_role.as_str())
         .chain(c.role.keys().map(String::as_str))
@@ -82,12 +84,12 @@ pub fn decide(cfg: &Merged, profile: Option<&Profile>, agent: Agent, keys: KeySo
             return Err(PinRefused { role: r.requested, provider: pinned.clone() });
         }
         let first = r.candidates.iter().find(|p| match (p.kind, keys) {
-            (ProviderKind::Claude, _) => p.enabled && login_client,
-            // The server holds the `api-key` keys and checks them at stage 5; the base URL rule still applies. A
-            // `codex` route reads the local `auth.json`, which takes no key.
-            (ProviderKind::ApiKey, KeySource::Server) => p.enabled && upstream_allowed(&p.base_url),
-            (_, KeySource::Server) => usable(p, &NoKeys, agent),
-            (_, KeySource::Local(k)) => usable(p, k, agent),
+            (ProviderKind::Claude, _) => p.enabled && login_client && !(require_zdr && !p.flags.zdr),
+            // The server holds the `api-key` keys and checks them at stage 5; the base URL rule and `require_zdr`
+            // still apply. A `codex` route reads the local `auth.json`, which takes no key.
+            (ProviderKind::ApiKey, KeySource::Server) => p.enabled && upstream_allowed(&p.base_url) && !(require_zdr && !p.flags.zdr),
+            (_, KeySource::Server) => usable(p, &NoKeys, agent, require_zdr),
+            (_, KeySource::Local(k)) => usable(p, k, agent, require_zdr),
         });
         login |= first.is_some_and(|p| p.kind == ProviderKind::Claude);
     }
