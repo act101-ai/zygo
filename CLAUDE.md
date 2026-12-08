@@ -59,5 +59,6 @@ Configuration scope rule (operator, 2026-12-06): each setting that a user can ch
 
 - Size work items in 🥟 as `docs/sizing.md` says.
 - Work programs live in `docs/work/<program>/`.
-- When a work graph is complete (every node `DONE` or `DROPPED`), the delivery pull request deletes `graph.md`, `history.md` and `nodes/`. `decisions.md` and `design.md` stay. A `backlog.md` stays only when it has open lines. Git history keeps the deleted files.
+- When a work graph is complete (every node `DONE` or `DROPPED`), the delivery pull request deletes `graph.md`, `history.md` and `nodes/`. `decisions.md` and `design.md` stay. Git history keeps the deleted files.
 - A graph with an open node keeps all its files.
+- Findings that a program does not fix go to the global backlog `docs/backlog.md`, one line each, with a `[source:line]` tag. A batch program takes its lines from there, and its delivery removes the lines that it closed. When the work-graph tool writes a program `backlog.md`, the delivery moves its open lines into `docs/backlog.md` and deletes the file.

@@ -1,0 +1,12 @@
+# ML-2 — The workspace hook gives its reply within its limit and reports each refused input
+
+**Spec:** design.md §3.9; workspaces design W§9.1, W-C1 (C6), AU56 (`docs/specs/2026-11-20-workspaces-design.md`); workspace mail design M§7.3 "Waits", M-C1 (`docs/specs/2026-11-22-workspace-mail-design.md`); plugin host design PH§6.5 (`docs/specs/2026-12-03-plugin-host-design.md`)
+**Files:** `plugins/zygo-workspace/src/hook.rs`, `plugins/zygo-workspace/src/mail/wake.rs`, `plugins/zygo-workspace/zygo/plugin.toml`, `crates/zygo/src/cmd/hook.rs`, `crates/zygo/tests/workspace_hook_faults.rs` (new)
+**Consumes:** —
+**Produces:** —
+**Seams:** `zygo hook workspace --event <event>` of the `zygo` binary with the built default set; a `tmux` stub on `PATH`
+**Acceptance:** `cargo test -p zygo --test workspace_hook_faults` → all tests pass
+
+`[plugin-host:99]`. The host limit of the hook is 4500 ms (`plugins/zygo-workspace/zygo/plugin.toml:37-39`). The waits of one call can add up to more: the wake lock (1 s, `mail/wake.rs:29`, `:168`), the ready probe (1 s, `hook.rs:445`), two tmux calls (2 s each, `mux/mod.rs:466`; `mail/wake.rs:183`), the deferred wake and the snapshot lock (1 s, `snapshot.rs:50`; `hook.rs:760`). A call past the limit is a fault, and the host drops the reply (PH§6.5). Required: when each bounded wait of one hook call runs to its bound, the hook still gives its reply, and the host records no fault for the call. The limit stays at or under the hook cap (D43).
+
+`[plugin-host:100]`. The core `workspace_hook` (`crates/zygo/src/cmd/hook.rs:128-144`) takes any non-empty `ZYGO_SESSION_DIR`, a relative one too (`hook.rs:315-318`). With a relative folder, or a session with no `plugins.json`, `plugin_texts` gives `None` (`hook.rs:224`) and the hook gives no output and no error line. The old core hook refused a relative folder with one error line (`crates/zygo-hooks/src/workspace.rs:70-82`). A mail read error now goes to the session log only (`plugins/zygo-workspace/src/hook.rs:263-274`). Required: a relative `ZYGO_SESSION_DIR`, a session folder that is a link or not a folder, a member session with no `plugins.json`, and a mail read error each give exactly one stderr line, and the hook exits 0 (C6). No hook decision changes. Proposed choice: the mail read error uses the error reply of the plugin (a reply that starts with a line feed, `crates/zygo/src/cmd/hook.rs:150-160`), so the core prints the one line.
