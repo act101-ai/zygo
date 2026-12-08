@@ -38,7 +38,7 @@
 | K7 | The plugin workspace passes `cargo fmt --check`, and the `fmt` job of CI checks it (backlog Low) · 2 🥟 | K4 | IN-PROGRESS | implementation | wt .worktrees/phase10/K7; attempts=0 |
 | K8 | A `NotebookEdit` of a planning path is permitted before the refusal "this tool has no measure" (backlog Low) · 2 🥟 | — | DONE | implementation | 576dd8c0; acceptance pass |
 | K9 | A test that is not ignored shows that a refused `marketplace add` of a changed built-in source keeps the old cache (backlog Low) · 1 🥟 | — | DONE | mechanical | 57505ba5; acceptance pass |
-| K10 | The test `outside_a_repository_is_permitted_with_no_limit` does not fail when the G1 git call times out under load (backlog Low) · 2 🥟 | K4 | TODO | implementation | — |
+| K10 | The test `outside_a_repository_is_permitted_with_no_limit` does not fail when the G1 git call times out under load (backlog Low) · 2 🥟 | K4 | IN-PROGRESS | implementation | wt .worktrees/phase10/K10; attempts=0 |
 | K11 | A read of `update.json` or `update-clients.json` does not block on a FIFO (phase-7 backlog, UP-3 and UP-4) · 2 🥟 | — | DONE | implementation | 2f973c30; acceptance pass |
 | K12 | `files_with` in `serve_client.rs` skips `fx.bin` by path (phase-7 backlog, OC-7) · 1 🥟 | — | DONE | mechanical | 12da44af; acceptance pass |
 
