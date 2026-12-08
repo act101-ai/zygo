@@ -393,12 +393,30 @@ fn preview(ctx: &DoctorCtx) -> Vec<String> {
         let (mut session, _scratch) = plugins.into_parts();
         d.plugins = plugin_segments(&mut session, &StatusPayload::with_icons(&d, r.icons), r.width);
     }
-    out.extend(preview::lines_of(&d, &r, &settings).into_iter().filter(|l| !l.is_empty()).map(|l| format!("preview: {l}")));
+    // SL-8 L1: a panic in the render is one fail line; the other checks of the run go on.
+    match guard_render(|| preview::lines_of(&d, &r, &settings)) {
+        Ok(lines) => out.extend(lines.into_iter().filter(|l| !l.is_empty()).map(|l| format!("preview: {l}"))),
+        Err(message) => {
+            out.push(format!("preview: fail: render panicked: {}", esc(&message)));
+            return out;
+        }
+    }
     // Q§5.7: the sample shows the quota block, so `spend` is not shown in it (D13).
     if d.quota.is_some() && settings.layout().iter().any(|g| g.iter().any(|id| id == "spend")) {
         out.push("preview not shown: spend".to_string());
     }
     out
+}
+
+/// Runs `render`; a panic in it is `Err` with its message and the panic output is silent (as `hook::guarded`).
+fn guard_render<T>(render: impl FnOnce() -> T) -> Result<T, String> {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(render));
+    std::panic::set_hook(previous);
+    result.map_err(|p| {
+        p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".to_string())
+    })
 }
 
 fn repo_policy(ctx: &DoctorCtx) -> Vec<String> {
@@ -740,5 +758,44 @@ mod tests {
         let env = |k: &str| (k == "ZYGO_SESSION_DIR").then(|| dir.clone());
         assert_eq!(session_client_lines(&env, t.path()), ["client: Claude Code 2.1.400 ungraded"]);
         assert_eq!(session_client_lines(&|_| None, t.path()), Vec::<String>::new());
+    }
+
+    /// SL-8 L1: a panic in the status line render gives one `preview` fail line; `preview` does not unwind, and the
+    /// lines that come before the render stay.
+    #[test]
+    fn slfault_a_render_panic_gives_one_preview_fail_line() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        let paths = Paths {
+            config_file: d.join("config.toml"),
+            cache_dir: d.join("cache"),
+            data_dir: d.join("data"),
+            sessions_dir: d.join("cache/sessions"),
+            marketplaces_dir: d.join("cache/marketplaces"),
+            plugin_store: d.join("data/plugins"),
+            approvals_file: d.join("data/approvals.toml"),
+            usage_db: d.join("data/usage.db"),
+        };
+        let merged = load(&LoadContext { paths: paths.clone(), repo: None, team: None }).unwrap();
+        let secrets = zygo_config::keys::MemStore::default();
+        let env_fn = |k: &str| (k == "ZYGO_TEST_RENDER_PANIC").then(|| OsString::from("1"));
+        let probe = |_: &str| Probe::NotFound;
+        let env = Env {
+            paths: &paths,
+            repo: None,
+            search_path: None,
+            claude_config_dir: None,
+            secrets: &secrets,
+            env: &env_fn,
+            probe: &probe,
+            server: None,
+            tmux: Err(MuxError::Spawn { message: "none".into() }),
+            tty: false,
+        };
+        let ctx = DoctorCtx { env: &env, merged: &merged, cwd: None, git: &SystemGit };
+        let lines = preview(&ctx);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].starts_with("preview: fail: "), "{lines:?}");
+        assert!(lines[0].contains("forced by ZYGO_TEST_RENDER_PANIC"), "{lines:?}");
     }
 }
