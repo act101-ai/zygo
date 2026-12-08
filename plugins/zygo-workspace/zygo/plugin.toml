@@ -34,8 +34,9 @@ config = ["profile", "server", "limits", "mail", "workspace", "loadout"]
 # LIMIT 5 s, the checkout lookup of the doctor check `mail-twin` (`GIT_BOUND`, `crates/zygo/src/cmd/doctor.rs` `mail_twin`
 # before PH-23), + 500 ms for the state reads.
 "doctor.mail-twin" = 5500
-# LIMIT the 4.5 s hook bound of today (D43, the cap of a hook): the lock waits (1 s each, AU56), the proxy status read
-# (1 s, M§7.3) and the tmux calls of the mail wake (2 s each, `mux::BOUND`) of one call stay under it, as in the core.
+# LIMIT the 4.5 s hook bound of today (D43, the cap of a hook). The waits of one call (the lock waits of 1 s each, AU56,
+# the proxy status read of 1 s, M§7.3, and the tmux calls of 2 s each, `mux::BOUND`) add up to more, so they share one
+# budget of 3.5 s (`mail::wake::CALL_BUDGET`): each wait is cut to the time left, and the call replies inside this limit.
 "hook.workspace" = 4500
 
 [contributes]

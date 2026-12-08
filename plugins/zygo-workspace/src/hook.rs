@@ -101,6 +101,8 @@ struct Ctx<'a> {
     store: Store,
     paths: &'a Paths,
     config: &'a dyn Fn() -> Result<Config, String>,
+    /// The first mail read error of the call: the reply of the call is that error (M-C1, C6).
+    mail_error: std::cell::RefCell<Option<String>>,
 }
 
 /// The session folder of `ZYGO_SESSION_DIR` (D2): an absolute path whose last part is a folder and not a link.
@@ -207,7 +209,7 @@ fn ctx_of<'a>(
         }
         return None;
     }
-    Some(Ctx { event, dir, view, ws_id: m.ws_id, pane: m.pane, store, paths, config })
+    Some(Ctx { event, dir, view, ws_id: m.ws_id, pane: m.pane, store, paths, config, mail_error: std::cell::RefCell::new(None) })
 }
 
 /// The member context of the session folder `dir` (D2, D6): a refused folder is an error; a `view.json` that cannot
@@ -240,7 +242,7 @@ fn change(c: &Ctx, f: &mut dyn FnMut(&mut Activity)) {
             slog(c.dir, c.event, &text);
         }
     };
-    match activity::update(c.dir, activity::LOCK_BOUND, f) {
+    match activity::update(c.dir, mail_wake::bound(activity::LOCK_BOUND), f) {
         Err(e) if e.is::<activity::FileCondition>() => persistent(format!("{e:#}")),
         Err(e) => slog(c.dir, c.event, &format!("{e:#}")),
         Ok(()) => {}
@@ -258,8 +260,9 @@ fn unread_mail(c: &Ctx) -> usize {
     unread_ids(c).len()
 }
 
-/// The ids of the unread messages of the member, oldest first; a read error writes one session-log line and counts as
-/// none (M-C1, C6: the stderr of a plugin call is not zygo's); mail off: none, and `mail/` is not read.
+/// The ids of the unread messages of the member, oldest first; a read error counts as none, writes one session-log line
+/// and becomes the error reply of the call, which the core writes as the one stderr line (M-C1, C6); mail off: none,
+/// and `mail/` is not read.
 fn unread_ids(c: &Ctx) -> Vec<String> {
     if !c.view.mail {
         return Vec::new();
@@ -268,6 +271,7 @@ fn unread_ids(c: &Ctx) -> Vec<String> {
         Ok(ids) => ids,
         Err(e) => {
             slog(c.dir, c.event, &e.to_string());
+            c.mail_error.borrow_mut().get_or_insert_with(|| e.to_string());
             Vec::new()
         }
     }
@@ -540,38 +544,49 @@ pub fn run(event: &str, stdin: &[u8], i: &Inputs) -> anyhow::Result<Option<Strin
         bail!("hook input is not a JSON object");
     }
     let dir = SessionDir::new(PathBuf::from(sd));
+    mail_wake::start_call();
     let Some(c) = member(event, &dir, i.paths, i.config)? else { return Ok(None) };
+    let out = dispatch(&c, &payload, i)?;
+    match c.mail_error.take() {
+        Some(e) => bail!("{}", esc(&e)),
+        None => Ok(out),
+    }
+}
+
+/// The work of one event of a member (see [`run`]).
+fn dispatch(c: &Ctx, payload: &Value, i: &Inputs) -> anyhow::Result<Option<String>> {
+    let event = c.event;
     let (sync, turn_wake) = (i.sync, i.turn_wake);
-    let main = main_loop(&payload);
+    let main = main_loop(payload);
     if matches!(event, "prompt" | "stop" | "tool-end") || (event == "session" && main) {
-        start_sync(&c, sync);
+        start_sync(c, sync);
     }
     match event {
         "pre-tool" => {
             if payload.get("tool_name").and_then(Value::as_str) == Some("Agent")
-                && let Some(reason) = deny_reason(&c)
+                && let Some(reason) = deny_reason(c)
             {
                 return Ok(Some(deny_json(c.view.agent, reason)));
             }
             if main {
-                change(&c, &mut |a| a.tools_running = a.tools_running.saturating_add(1));
+                change(c, &mut |a| a.tools_running = a.tools_running.saturating_add(1));
             }
         }
-        "tool-end" if main => change(&c, &mut |a| a.tools_running = a.tools_running.saturating_sub(1)),
+        "tool-end" if main => change(c, &mut |a| a.tools_running = a.tools_running.saturating_sub(1)),
         "prompt" => {
             if c.view.agent.spec().blocks_prompt_while_stopping
                 && c.store.phase_unlocked() == Some(Phase::Stopping)
                 && !c.store.op_lock_free()
-                && !direct(&c)
+                && !direct(c)
             {
                 let block = HookReply::Block { reason: STOPPING, suppress_prompt: false };
                 return Ok(Some((c.view.agent.spec().hook_output)(&block).to_string()));
             }
             if main {
-                change(&c, &mut start_turn);
+                change(c, &mut start_turn);
                 match c.view.agent.spec().session_text {
                     SessionText::StartHook => {
-                        let n = unread_mail(&c);
+                        let n = unread_mail(c);
                         if n > 0 {
                             let line = delivery_line(n);
                             let reply = HookReply::Context { event: "UserPromptSubmit", text: &line };
@@ -585,53 +600,53 @@ pub fn run(event: &str, stdin: &[u8], i: &Inputs) -> anyhow::Result<Option<Strin
         "stop" if main => {
             if payload.get("hook_event_name").and_then(Value::as_str) == Some("Stop") && payload.get("stop_hook_active") == Some(&Value::Bool(false))
             {
-                let n = unread_mail(&c);
-                if n > 0 && (!matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping)) || direct(&c)) {
+                let n = unread_mail(c);
+                if n > 0 && (!matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping)) || direct(c)) {
                     let reason = delivery_line(n);
                     return Ok(Some((c.view.agent.spec().hook_output)(&HookReply::Block { reason: &reason, suppress_prompt: false }).to_string()));
                 }
             }
-            change(&c, &mut |a| {
+            change(c, &mut |a| {
                 a.busy = false;
                 a.tools_running = 0;
             });
             match c.view.agent.spec().turn_end {
-                TurnEnd::Wake => schedule_after_turn(&c, turn_wake),
+                TurnEnd::Wake => schedule_after_turn(c, turn_wake),
                 TurnEnd::StopBlock => {}
             }
         }
         "message" if main => {
-            if main_session(&c, payload_id(&payload, "sessionID")) {
-                let ids = unread_ids(&c);
+            if main_session(c, payload_id(payload, "sessionID")) {
+                let ids = unread_ids(c);
                 if !ids.is_empty() {
-                    set_id_file(&c, MAIL_OFFERED, &ids);
+                    set_id_file(c, MAIL_OFFERED, &ids);
                     return Ok(Some(delivery_line(ids.len())));
                 }
             }
         }
         "message-seen" if main => {
-            if main_session(&c, payload_id(&payload, "sessionID")) {
-                ack_offered(&c);
+            if main_session(c, payload_id(payload, "sessionID")) {
+                ack_offered(c);
             }
         }
-        "mail-wake" if main => mail_wake_event(&c, &payload, sync, turn_wake),
-        "session-end" if main => change(&c, &mut |a| a.tools_running = 0),
+        "mail-wake" if main => mail_wake_event(c, payload, sync, turn_wake),
+        "session-end" if main => change(c, &mut |a| a.tools_running = 0),
         "session" if main => {
-            let id = payload_id(&payload, "sessionID");
-            record_session(&c, id, sync);
+            let id = payload_id(payload, "sessionID");
+            record_session(c, id, sync);
             if let Some(id) = id {
-                bind_note(&c, id);
+                bind_note(c, id);
             }
         }
         "subagent-start" => {
-            if let Some(id) = payload_id(&payload, "agent_id") {
+            if let Some(id) = payload_id(payload, "agent_id") {
                 let ty = payload.get("agent_type").and_then(Value::as_str).unwrap_or("");
-                change(&c, &mut |a| a.subagent_start(id, ty));
+                change(c, &mut |a| a.subagent_start(id, ty));
             }
         }
         "subagent-stop" => {
-            if let Some(id) = payload_id(&payload, "agent_id") {
-                change(&c, &mut |a| {
+            if let Some(id) = payload_id(payload, "agent_id") {
+                change(c, &mut |a| {
                     a.subagent_stop(id);
                 });
             }
@@ -757,7 +772,7 @@ fn record_session(c: &Ctx, id: Option<&str>, sync: &Env) {
     let session = c.view.session.clone();
     let mut id_changed = false;
     let mut is_direct = false;
-    let result = c.store.update(snapshot::HOOK_WAIT, &mut |w| {
+    let result = c.store.update(mail_wake::bound(snapshot::HOOK_WAIT), &mut |w| {
         let Some(m) = w.members.get_mut(&c.pane) else {
             bail!("no member record for pane {}; not changed", c.pane);
         };

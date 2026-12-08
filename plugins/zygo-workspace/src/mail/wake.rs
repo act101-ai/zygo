@@ -27,6 +27,24 @@ const STATUS_BOUND: Duration = Duration::from_secs(2);
 /// The bound of the proxy status read and of the wake lock on a hook path: the OpenCode `stop` call and the
 /// `mail-wake` event (M§7.3 "Waits"; AU56 `activity::LOCK_BOUND`).
 pub const HOOK_BOUND: Duration = Duration::from_secs(1);
+/// The time that the waits of one hook call may use together. The host limit of the hook is 4500 ms (`zygo/plugin.toml`);
+/// the rest is for the start of the call and the reply (PH§6.5: a call past the limit is a fault and its reply is dropped).
+pub const CALL_BUDGET: Duration = Duration::from_millis(3500);
+
+thread_local! {
+    static CALL_END: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Starts the budget of one hook call: from now, every wait that passes through [`bound`] shares [`CALL_BUDGET`].
+pub fn start_call() {
+    CALL_END.with(|e| e.set(Some(std::time::Instant::now() + CALL_BUDGET)));
+}
+
+/// `wait` cut to the time that is left of the hook call; `wait` itself when no call budget runs (a verb, a sender).
+pub fn bound(wait: Duration) -> Duration {
+    CALL_END.with(|e| e.get()).map_or(wait, |end| wait.min(end.saturating_duration_since(std::time::Instant::now())))
+}
+
 /// The last try of a wake that meets the quiet window or `wake_gap`: the first wake is try 1, its retries 2 to 4
 /// (M§7.3). Four tries let a chain of quiet window, gap and quiet window again still end in a wake (FX-35 F1).
 pub const MAX_TRIES: u8 = 4;
@@ -99,7 +117,7 @@ pub fn ready_at(session_dir: &Path, now: SystemTime, status_bound: Duration) -> 
     let act = activity::read(&sd).map_err(|e| e.to_string());
     let status = SessionClient::from_session_dir(session_dir)
         .map_err(|e| e.to_string())
-        .and_then(|c| c.timeout(status_bound).status().map_err(|e| e.to_string()));
+        .and_then(|c| c.timeout(bound(status_bound)).status().map_err(|e| e.to_string()));
     let (act, status) = (act.as_ref().map_err(String::as_str), status.as_ref().map_err(String::as_str));
     match drain::idle(act, status, now) {
         Idle::Idle | Idle::IdleRuleSkipped => Ready::Idle,
@@ -165,7 +183,7 @@ pub fn wake(store: &Store, ws: &Workspace, mux: &dyn Multiplexer, key: &str, gap
     }
     // The sender waits for the lock (A1): a holder that woke the pane wrote `woken_at`, so the gap rule below skips.
     // The hold is bounded by the tmux call bounds. A hook waits at most `HOOK_BOUND` (M§7.3 "Waits").
-    let _lock = match lock_file(&md.join(LOCK), lock_bound) {
+    let _lock = match lock_file(&md.join(LOCK), bound(lock_bound)) {
         Ok(Some(f)) => f,
         Ok(None) => return fail(&"wake.lock not taken"),
         Err(e) => return fail(&e),
