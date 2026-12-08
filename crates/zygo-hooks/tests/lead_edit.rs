@@ -306,9 +306,32 @@ fn edit_text_not_found_uses_the_input_size() {
     assert_eq!(out(&fx, &edit(&fx.w.join("a"), "not there\n", "new\n", true)), t3("the edit cannot be computed"));
 }
 
+/// Panics when a `.git` entry (file, folder or link) is in `dir` or above it: G1 then fails closed with
+/// "git rev-parse: failed" and cannot say "outside a repository".
+fn no_git_above(dir: &Path) {
+    for d in dir.ancestors() {
+        let git = d.join(".git");
+        assert!(fs::symlink_metadata(&git).is_err(), "a .git entry above the test folder makes G1 fail closed: {}; remove it", git.display());
+    }
+}
+
+#[test]
+fn outside_a_repository_precondition_names_a_git_entry_above() {
+    let t = TempDir::new().unwrap();
+    let b = t.path().join("a").join("b");
+    fs::create_dir_all(&b).unwrap();
+    // The temp folder is in no repository; the helper returns.
+    no_git_above(&b);
+    fs::create_dir(t.path().join("a").join(".git")).unwrap();
+    let panic = std::panic::catch_unwind(|| no_git_above(&b)).unwrap_err();
+    let text = panic.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(text.contains(&t.path().join("a").join(".git").display().to_string()), "{text}");
+}
+
 #[test]
 fn outside_a_repository_is_permitted_with_no_limit() {
     let fx = fx();
+    no_git_above(&fx.out);
     let note = fx.out.join("note.md");
     assert_eq!(out(&fx, &write(&note, &body(500))), "");
     fs::write(&note, body(500)).unwrap();
