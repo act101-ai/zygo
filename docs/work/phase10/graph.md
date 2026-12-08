@@ -39,7 +39,7 @@
 | K8 | A `NotebookEdit` of a planning path is permitted before the refusal "this tool has no measure" (backlog Low) · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/phase10/K8; attempts=0 |
 | K9 | A test that is not ignored shows that a refused `marketplace add` of a changed built-in source keeps the old cache (backlog Low) · 1 🥟 | — | DONE | mechanical | 57505ba5; acceptance pass |
 | K10 | The test `outside_a_repository_is_permitted_with_no_limit` does not fail when the G1 git call times out under load (backlog Low) · 2 🥟 | K4 | TODO | implementation | — |
-| K11 | A read of `update.json` or `update-clients.json` does not block on a FIFO (phase-7 backlog, UP-3 and UP-4) · 2 🥟 | — | TODO | implementation | — |
+| K11 | A read of `update.json` or `update-clients.json` does not block on a FIFO (phase-7 backlog, UP-3 and UP-4) · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/phase10/K11; attempts=0 |
 | K12 | `files_with` in `serve_client.rs` skips `fx.bin` by path (phase-7 backlog, OC-7) · 1 🥟 | — | TODO | mechanical | — |
 
 ## Log
