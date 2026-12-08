@@ -34,7 +34,7 @@
 | K3 | The dropped-hook line passes the scrub of module text at its source (backlog Medium) · 1 🥟 | K1 | TODO | mechanical | — |
 | K4 | The wasm `zygo-work` guard reads a link count through a new `probe` function, so a planning path hard-linked to a counted file is counted (backlog Medium) · 5 🥟 (risk: the WIT version rule) | K8 | TODO | judgment | — |
 | K5 | `zygo_core::hook::guarded` swaps no process-wide panic hook per call (backlog Low) · 2 🥟 | K1 | TODO | judgment | — |
-| K6 | The script helper of `crates/zygo-plugin-host/tests/rights.rs` writes through a child process, as J4 did in `ext.rs` (backlog Low) · 1 🥟 | — | TODO | mechanical | — |
+| K6 | The script helper of `crates/zygo-plugin-host/tests/rights.rs` writes through a child process, as J4 did in `ext.rs` (backlog Low) · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/phase10/K6; attempts=0 |
 | K7 | The plugin workspace passes `cargo fmt --check`, and the `fmt` job of CI checks it (backlog Low) · 2 🥟 | K4 | TODO | implementation | — |
 | K8 | A `NotebookEdit` of a planning path is permitted before the refusal "this tool has no measure" (backlog Low) · 2 🥟 | — | TODO | implementation | — |
 | K9 | A test that is not ignored shows that a refused `marketplace add` of a changed built-in source keeps the old cache (backlog Low) · 1 🥟 | — | TODO | mechanical | — |
