@@ -18,7 +18,7 @@ CI (`.github/workflows/ci.yml`) starts for each pull request and each push to `m
 
 zygo is one binary that wraps a coding agent. The base spec is `docs/specs/2026-11-18-zygo-design.md`; later specs in `docs/specs/` extend it.
 
-Launch (`zygo claude`, `zygo opencode`; spec §8.2): the launcher loads the config, starts the proxy in its own process on `127.0.0.1`, creates the session directory `~/.cache/zygo/sessions/<session>/`, syncs plugins, writes the agent's per-session config and starts the agent as a child. The agent calls zygo back: `zygo hook <name>` (hooks, status line) and `zygo mcp` (tools `compact`, `result_*`, `work_*`, `plan_status`, `workspace_down`, `mail_*`). Each model request passes the proxy stages identity, resolution, meter, cache, provider, redaction (§7.3). `zygo serve` runs the proxy as a team server; hooks, MCP, results and plugins stay local. `zygo up` and `zygo down` drive tmux; there is no daemon.
+Launch (`zygo claude`, `zygo opencode`; spec §8.2): the launcher loads the config, starts the proxy in its own process on `127.0.0.1`, creates the session directory `~/.cache/zygo/sessions/<session>/`, syncs plugins, writes the agent's per-session config and starts the agent as a child. The agent calls zygo back: `zygo hook <name>` (hooks, status line) and `zygo mcp` (tools `compact`, `result_*`, `work_*`, `plan_status`, `workspace_down`, `mail_*`). Each model request passes the proxy stages identity, resolution, meter, cache, provider, redaction, plugin (§7.3). `zygo serve` runs the proxy as a team server; hooks, MCP, results and plugins stay local. `zygo up` and `zygo down` drive tmux; there is no daemon.
 
 Crates, in dependency order:
 
