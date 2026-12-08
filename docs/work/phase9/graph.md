@@ -49,3 +49,4 @@
 | 2026-12-08 | J2 attempt 1: keep failed: acceptance exit 101 |
 | 2026-12-08 | J2 attempt 1: keep failed at guards.rs:120 because the node checkout has no plugin build (target/plugins); not a code defect. Attempt 2: keep with ZYGO_PLUGINS_DIR=<repo>/target/plugins |
 | 2026-12-08 | J11 attempt 1 (9ae0b828): glyph removed; tests outside the contract still expect it (statusline_render.rs, golden file, usage_doctor.rs NERD_GLYPHS); contract widened (D11) |
+| 2026-12-08 | completion review: 0b651819; 8 findings fixed (groups a, b, c); floor passed |
