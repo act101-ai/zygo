@@ -14,6 +14,7 @@ use zygo_core::session_view::SessionView;
 
 use super::env::{ConfigScope, Grant};
 use super::roots::{self, Access};
+use crate::manifest::CREDENTIAL_SECTIONS;
 
 /// `member.facts`.
 #[derive(Debug, Clone, PartialEq, Eq, ComponentType, Lift, Lower)]
@@ -45,9 +46,13 @@ pub(crate) fn section(g: &Grant, name: &str, scope: ConfigScope) -> Result<Optio
 }
 
 /// `core-config.user-sets` (PH-23, R§10): whether the user config file sets the dotted key `key`, for a key whose
-/// first part is a section that the manifest lists (`config = [...]`).
+/// first part is a section that the manifest lists (`config = [...]`). A credential key is never set for a plugin (D3,
+/// D5): a key under [`CREDENTIAL_SECTIONS`] and `server.token` give `false`, whatever the user config holds.
 pub(crate) fn user_sets(g: &Grant, key: &str) -> Result<bool, String> {
     let section = key.split('.').next().unwrap_or_default();
+    if CREDENTIAL_SECTIONS.contains(&section) || key == "server.token" {
+        return Ok(false);
+    }
     if !g.config.iter().any(|c| c == section) {
         return Err(format!("config section {section} is not declared: the manifest needs config = [\"{section}\"]"));
     }
