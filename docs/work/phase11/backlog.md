@@ -20,3 +20,4 @@
 - The call end is taken at the start of `invoke`, so instance creation counts against the call limit [crates/zygo-plugin-host/src/host.rs:468] (found in HH-2)
 - `--standalone=0` and other off values beyond the three measured forms are not refused (OC-PARSE P11 measured three) [crates/zygo-launch/src/client/opencode/mod.rs] (found in OP-2)
 - The full `all` part of `run-opencode.sh` was not rerun after the new `session.deleted` delete step; `v2_probe.py` lists `session.deleted` as a 1.x name [scripts/premises/opencode/v2_probe.py:515] (found in OP-2)
+- Overlapping Claude Code sessions on one config folder (a `zygo up` layout) can leave a role name as the default model: B keeps the value that A set; one shared keep record per config folder would close it [crates/zygo-launch/src/client/claude_code/mod.rs] (found in LM-1 design)
