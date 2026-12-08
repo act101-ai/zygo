@@ -27,7 +27,7 @@
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | J1 | Only the first-party `zygo-work` supplies the `role-guard` and `work` hooks; another plugin's hook of that name is dropped with one warning line (review M2) · 5 🥟 | — | DONE | judgment | f8332cb9; acceptance pass |
-| J2 | The `warn` lines of the `work` hook pass the scrub of module text before stderr (review M3) · 2 🥟 | J1 | TODO | implementation | — |
+| J2 | The `warn` lines of the `work` hook pass the scrub of module text before stderr (review M3) · 2 🥟 | J1 | IN-PROGRESS | implementation | wt .worktrees/phase9/J2; attempts=0 |
 | J3 | `drain::hooks_off` stops its `settings.json` read at a size cap (H2 report) · 1 🥟 | — | DONE | implementation | f24918f3; acceptance pass |
 | J4 | The test `run_until_gives_the_output_read_so_far_when_a_child_holds_the_pipe` cannot fail with ETXTBSY (PR #409 CI) · 2 🥟 | — | DONE | implementation | e22c2c38; acceptance pass |
 | J5 | On non-unix, `SessionView::load` refuses a linked `view.json`; the 1 MiB cap stays (review L3) · 2 🥟 | — | DONE | implementation | db70f92f; acceptance pass |
