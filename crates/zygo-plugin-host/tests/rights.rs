@@ -318,13 +318,50 @@ impl Fixture {
         }
     }
 
-    /// Write an executable script into `<root>/bin`.
+    /// Write an executable `/bin/sh` script into `<root>/bin`. A child `sh` writes the file, so the test
+    /// process never holds a write descriptor of it: a fork of another test thread cannot copy one into a child
+    /// that then fails to execute the script with `ETXTBSY`.
     #[cfg(unix)]
     fn script(&self, name: &str, body: &str) {
-        use std::os::unix::fs::PermissionsExt;
+        use std::io::Write;
         let path = self.root.join("bin").join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("script");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn sh");
+        child.stdin.take().expect("stdin").write_all(format!("#!/bin/sh\n{body}\n").as_bytes()).expect("script");
+        assert!(child.wait().expect("wait").success());
+    }
+}
+
+/// While four threads fork in a loop, the fixture writes 20 scripts and runs each: none fails with `ETXTBSY`.
+#[cfg(unix)]
+#[test]
+fn fixture_script_survives_parallel_forks() {
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let forks: Vec<_> = (0..4)
+        .map(|_| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    let _ = Command::new("/bin/true").status();
+                }
+            })
+        })
+        .collect();
+    let fx = Fixture::new();
+    for i in 0..20 {
+        let name = format!("s{i}");
+        fx.script(&name, &format!("echo out{i}"));
+        let out = Command::new(fx.root.join("bin").join(&name)).output().expect("run the script");
+        assert!(out.status.success(), "script {i}: {:?}", out.status);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("out{i}\n"));
+    }
+    stop.store(true, Ordering::SeqCst);
+    for f in forks {
+        f.join().expect("fork thread");
     }
 }
 
