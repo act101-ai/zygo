@@ -217,7 +217,11 @@ impl Session {
         let mut lines = Vec::new();
         let mut off = Vec::new();
         let mut sources = Vec::new();
-        let store = StoreIndex::load(&paths.plugin_store);
+        // PH§6.2: a session with a copy record reads its copy and the record, never the shared store.
+        let set_root = dir.plugin_set();
+        let copy = set_root.join("manifest.json").exists() || active.plugins.iter().any(|p| p.store_dir.starts_with(&set_root));
+        let root = if copy { &set_root } else { &paths.plugin_store };
+        let store = StoreIndex::load(root);
         let mut wasm_hashes: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut config = toml::Table::new();
         for p in &active.plugins {
@@ -225,7 +229,7 @@ impl Session {
                 off.push(p.name.clone());
                 continue;
             }
-            match read_source(p, &paths.plugin_store, &store) {
+            match read_source(p, root, &store, copy) {
                 Ok((src, wasm_hash)) => {
                     wasm_hashes.insert(src.label(), wasm_hash);
                     sources.push(src);
@@ -398,7 +402,8 @@ impl StoreIndex {
 /// The check of the store copy of `p` against the store manifest (PH-7, review R10): the copy is the store folder
 /// `<plugin_store>/<marketplace>/<name>/<version>/`, its entry has the digest of the set, and the manifest bytes have
 /// the entry's hash. Gives the entry's hash of the component file `rel` (checked before a compile, [`verify_wasm`]).
-/// A folder that is not a store copy is refused, but in a test build (feature `test-support`) it is not checked:
+/// With `copy` (a session with a copy record, PH§6.2) `plugin_store` is the session's `plugin-set/` folder and the check
+/// always holds. A folder that is not a store copy is refused, but in a test build (feature `test-support`) it is not checked:
 /// tests write `plugins.json` with plugins built in place.
 fn check_store(
     p: &ActivePlugin,
@@ -406,9 +411,10 @@ fn check_store(
     store: &Result<StoreIndex, String>,
     manifest: &[u8],
     rel: &str,
+    copy: bool,
 ) -> anyhow::Result<Option<String>> {
     if p.store_dir != plugin_store.join(&p.marketplace).join(&p.name).join(&p.version) {
-        if cfg!(feature = "test-support") {
+        if cfg!(feature = "test-support") && !copy {
             return Ok(None);
         }
         anyhow::bail!("not a copy of the plugin store");
@@ -444,7 +450,12 @@ fn verify_wasm(hashes: BTreeMap<String, Option<String>>) -> crate::cache::Verify
 /// its limit, checked against the store manifest of `plugin_store` ([`check_store`]). The manifest must name the
 /// plugin and version of the set and support its interface major. Gives the source and the store hash of its
 /// component.
-fn read_source(p: &ActivePlugin, plugin_store: &Path, store: &Result<StoreIndex, String>) -> anyhow::Result<(PluginSource, Option<String>)> {
+fn read_source(
+    p: &ActivePlugin,
+    plugin_store: &Path,
+    store: &Result<StoreIndex, String>,
+    copy: bool,
+) -> anyhow::Result<(PluginSource, Option<String>)> {
     let zygo = p.store_dir.join("zygo");
     let raw = read_plain(&zygo.join("plugin.toml"), MANIFEST_LIMIT)?;
     let text = String::from_utf8(raw.clone()).map_err(|_| anyhow::anyhow!("zygo/plugin.toml is not UTF-8"))?;
@@ -460,7 +471,7 @@ fn read_source(p: &ActivePlugin, plugin_store: &Path, store: &Result<StoreIndex,
     if !plain {
         anyhow::bail!("wasm {rel:?} is not a file of the zygo folder");
     }
-    let wasm_hash = check_store(p, plugin_store, store, &raw, rel)?;
+    let wasm_hash = check_store(p, plugin_store, store, &raw, rel, copy)?;
     let wasm = read_plain(&rel.split('/').fold(zygo, |d, s| d.join(s)), WASM_LIMIT)?;
     Ok((PluginSource { marketplace: p.marketplace.clone(), manifest, wasm, digest: p.digest.clone() }, wasm_hash))
 }

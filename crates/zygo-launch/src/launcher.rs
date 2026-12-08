@@ -840,7 +840,7 @@ impl Session<'_> {
         }
         // PH§6.9, PH§6.2, PH§6.8: the zygo plugins of the session, checked and precompiled; the active set goes to
         // `plugins.json` and to the usage store, whose full open ran at the start of the launch.
-        let (plugin_set, plugin_lines, plugins_missing) = plugin_host::select(paths, &self.cfg, &sel, &synced.failures, Instant::now() + TOTAL);
+        let (plugin_set, plugin_lines, plugins_missing) = plugin_host::select(paths, &self.cfg, &sel, &synced.failures, Instant::now() + TOTAL, sd);
         for l in &plugin_lines {
             out.line(l);
         }
