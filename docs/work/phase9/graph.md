@@ -48,3 +48,4 @@
 | 2026-12-08 | J1 attempt 1 (e2c75e2d): first_party_hooks drops other plugins' role-guard and work hooks; gap: at load the first plugin to give a hook name keeps it (host.rs:149-152), so an earlier plugin's role-guard refuses zygo-work's hook and no guard runs |
 | 2026-12-08 | J2 attempt 1: keep failed: acceptance exit 101 |
 | 2026-12-08 | J2 attempt 1: keep failed at guards.rs:120 because the node checkout has no plugin build (target/plugins); not a code defect. Attempt 2: keep with ZYGO_PLUGINS_DIR=<repo>/target/plugins |
+| 2026-12-08 | J11 attempt 1 (9ae0b828): glyph removed; tests outside the contract still expect it (statusline_render.rs, golden file, usage_doctor.rs NERD_GLYPHS); contract widened (D11) |
