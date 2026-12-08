@@ -26,3 +26,12 @@ ver_ge() {
   done
   return 0
 }
+
+# agent_ver <--version output> (node H7): CR removed; nothing when more than one line is left; else
+# the first word that starts with a digit, or with v and a digit (the v cut), with a build suffix
+# (from the first +) cut; a -prerelease stays. Nothing when no word fits.
+agent_ver() {
+  _av_t=$(printf '%s\n' "$1" | tr -d '\r')
+  [ "$(printf '%s\n' "$_av_t" | wc -l | tr -d ' ')" = 1 ] || return 0
+  printf '%s\n' "$_av_t" | tr -s '[:blank:]' '\n' | sed -n '/^v\{0,1\}[0-9]/{s/^v//; s/+.*$//; p; q;}'
+}

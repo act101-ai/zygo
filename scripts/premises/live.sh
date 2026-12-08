@@ -57,13 +57,6 @@ live_traps() {
   trap 'live_end 143' TERM
 }
 
-# agent_ver <--version output>: CR removed; nothing when more than one line is left; else the first
-# word (leading blanks skipped) with a build suffix (from the first +) cut; a -prerelease stays.
-agent_ver() {
-  _av_t=$(printf '%s\n' "$1" | tr -d '\r')
-  [ "$(printf '%s\n' "$_av_t" | wc -l | tr -d ' ')" = 1 ] || return 0
-  printf '%s\n' "$_av_t" | sed 's/^[[:blank:]]*//; s/[[:blank:]].*$//; s/+.*$//'
-}
 # agent_ok <version word> <min> (author's call, 2026-11-21, SemVer order): a release passes at or
 # above min; a prerelease <core>-<pre> passes only when <core> is above min; an empty <pre> fails.
 agent_ok() {

@@ -214,6 +214,10 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
         if built_in.is_some_and(|m| m.source != src) {
             bail!("marketplace {name} is built in; its source cannot change");
         }
+        // D67: no user entry below the built-in pin.
+        if let Some(line) = below_pin_line(&name, &git_ref, cfg.builtin_ref(&name)) {
+            bail!("{line}");
+        }
         probe.into_cache(&name)?;
         let entry = Entry { name: name.clone(), source: src.to_string(), git_ref: git_ref.clone(), commit: commit.clone(), default_on: None };
         let replaced = edit_user_config(&env.paths.config_file, |doc| put_entry(doc, &entry))?;
