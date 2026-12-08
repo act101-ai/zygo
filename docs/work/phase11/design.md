@@ -260,3 +260,5 @@ Marketplace design:
 Base spec `docs/specs/2026-11-18-zygo-design.md`: §15.1 "Layout" (the source forms) and the note of 2026-12-07 at §15.1 that names the act-lite copy.
 
 ## Changes
+
+- D102 (replaces D94): §4.10 items 1 and 2 are lead work, node AL-1, not operator actions. Item 1 was already in place on 2026-12-08 (ruleset `default` of `act101-ai/act-lite`). The text of §4.10 stays.

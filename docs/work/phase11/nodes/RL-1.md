@@ -16,3 +16,5 @@ Required behaviour: `Cargo.toml:23` is `version = "0.9.1"`, and `Cargo.lock` hol
 **Depends:** all other phase 11 nodes.
 
 RL-1 deletes from `docs/backlog.md` each line that a `DONE` node of phase 11 closed, as that node's contract names it.
+
+D102: RL-1 also depends on AL-1, the act-lite plugin check.
