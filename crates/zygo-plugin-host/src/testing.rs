@@ -1,6 +1,6 @@
 //! Test components from WAT text (feature `test-support`). No network, no file write.
 
-use crate::{WIT, WIT_1_0};
+use crate::{WIT, WIT_1_0, WIT_1_1};
 
 /// The WASI preview 2 packages that a test component may import, in dependency order: the WIT of the
 /// `wasmtime-wasi` version that the host links.
@@ -59,18 +59,20 @@ pub fn component(wat: &str) -> Vec<u8> {
 
     let mut resolve = wit_parser::Resolve::default();
     resolve.push_str("host-1.0.0.wit", WIT_1_0).expect("zygo:host@1.0.0 WIT");
+    resolve.push_str("host-1.1.0.wit", WIT_1_1).expect("zygo:host@1.1.0 WIT");
     resolve.push_str("host.wit", WIT).expect("zygo:host WIT");
     for (file, text) in WASI_WIT {
         resolve.push_str(file, text).expect("WASI WIT");
     }
     let mut world = String::from("package zygo:test-plugin;\n\nworld plugin {\n");
     for i in crate::imports::IMPORTS_1_0.iter().filter(|i| **i != "process") {
-        let v = if named.iter().any(|(n, v)| n == i && v == "1.1.0") { "1.1.0" } else { "1.0.0" };
+        let v = named.iter().find(|(n, v)| n == i && v != "1.0.0").map_or("1.0.0", |(_, v)| v.as_str());
         world.push_str(&format!("    import zygo:host/{i}@{v};\n"));
     }
     for i in crate::imports::IMPORTS_1_1 {
         if named.iter().any(|(n, _)| n == i) {
-            world.push_str(&format!("    import zygo:host/{i}@1.1.0;\n"));
+            let v = named.iter().find(|(n, _)| n == i).map_or("1.1.0", |(_, v)| v.as_str());
+            world.push_str(&format!("    import zygo:host/{i}@{v};\n"));
         }
     }
     for i in WASI_IMPORTS {

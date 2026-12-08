@@ -426,19 +426,10 @@ fn planning(rel: &[u8]) -> bool {
 }
 
 /// False for an existing file that has more than one hard link: `docs/work/x.md` can be `src/lib.rs`. A target that is
-/// not there yet is true. Where the build has no link count (the component: `probe.stat` gives no link count; not
-/// unix), the path alone decides.
+/// not there yet is true, and so is one on a system with no link count (the path alone decides). In the component the
+/// count is `probe.link-count`.
 fn sole_link(target: &Path) -> bool {
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
-    {
-        use std::os::unix::fs::MetadataExt;
-        std::fs::symlink_metadata(target).map_or(true, |m| m.nlink() == 1)
-    }
-    #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
-    {
-        let _ = target;
-        true
-    }
+    sys::link_count(target).is_none_or(|n| n <= 1)
 }
 
 /// The state of a checkout against its `HEAD`: each tracked file that differs with its changed lines (G3), and each

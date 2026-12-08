@@ -1379,3 +1379,25 @@ fn notebook_edit_of_a_planning_path_is_permitted_through_the_plugin() {
     assert_eq!(out(&fx, &nb("src/nb.ipynb")), t3("this tool has no measure"));
     assert_eq!(out(&fx, &nb("docs/workshop/nb.ipynb")), t3("this tool has no measure"));
 }
+
+/// K4: the component reads the link count (`probe.link-count`), so a planning path that is a hard link of a counted
+/// file is counted; a planning file with one link is not.
+#[cfg(unix)]
+#[test]
+fn hard_linked_planning_path_is_counted_through_the_plugin() {
+    let fx = fx_with(4, 1);
+    fs::write(fx.w.join("a"), body(10).replace("line 1\n", "one\n").replace("line 2\n", "two\n")).unwrap();
+    fs::create_dir_all(fx.w.join("docs/work/p")).unwrap();
+    fs::hard_link(fx.w.join("a"), fx.w.join("docs/work/p/x.md")).unwrap();
+    fs::write(fx.w.join("docs/work/p/y.md"), body(10)).unwrap();
+    // The hard link is another path of a counted file: it is a new file in the count and is above the limit.
+    let linked = out(&fx, &edit(&fx.w.join("docs/work/p/x.md"), "line 5", "five", false));
+    assert_eq!(linked, t2(2, 1));
+    // A planning file with one link is permitted.
+    assert_eq!(out(&fx, &edit(&fx.w.join("docs/work/p/y.md"), "line 5", "five", false)), "");
+    // A notebook at a hard-linked planning path has no measure.
+    fs::hard_link(fx.w.join("a"), fx.w.join("docs/work/p/nb.ipynb")).unwrap();
+    let nb =
+        call("NotebookEdit", &fx.w, json!({"notebook_path": text(&fx.w.join("docs/work/p/nb.ipynb")), "new_source": "x", "edit_mode": "replace"}));
+    assert_eq!(out(&fx, &nb), t3("this tool has no measure"));
+}

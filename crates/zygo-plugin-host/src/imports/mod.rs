@@ -37,7 +37,7 @@ pub(crate) const IMPORTS_1_1: &[&str] =
     &["invocation", "member", "core-config", "lock", "secrets", "probe", "spawn", "git-ext", "sessions", "approvals", "work-units", "session-files"];
 
 /// The versions under which the host serves the interfaces of 1.0.0 (D41).
-const VERSIONS: &[&str] = &["1.0.0", "1.1.0"];
+const VERSIONS: &[&str] = &["1.0.0", "1.1.0", "1.2.0"];
 
 /// The data of the store of one plugin instance.
 pub(crate) struct PluginState {
@@ -143,7 +143,8 @@ pub(crate) fn define(linker: &mut Linker<PluginState>) -> wasmtime::Result<()> {
     for v in VERSIONS {
         define_1_0(linker, v)?;
     }
-    define_1_1(linker, "1.1.0")
+    define_1_1(linker, "1.1.0")?;
+    define_1_1(linker, "1.2.0")
 }
 
 /// The imports of 1.0.0 under the version name `v`.
@@ -209,7 +210,7 @@ fn define_1_0(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
     Ok(())
 }
 
-/// The imports that 1.1.0 adds (D41 to D48), under the version name `v`.
+/// The imports that 1.1.0 adds (D41 to D48), under the version name `v`; `probe.link-count` only under `1.2.0`.
 fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()> {
     let mut inv = linker.instance(&name("invocation", v))?;
     inv.func_wrap("cwd", |_: Cx<'_>, (): ()| Ok((ext::cwd(),)))?;
@@ -271,6 +272,11 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
     probe.func_wrap("stat", |cx: Cx<'_>, (path, follow): (String, bool)| {
         Ok((granted(&cx).and_then(ext::probe_right).ok().and_then(|()| ext::stat(&path, follow)),))
     })?;
+    if v == "1.2.0" {
+        probe.func_wrap("link-count", |cx: Cx<'_>, (path, follow): (String, bool)| {
+            Ok((granted(&cx).and_then(ext::probe_right).ok().and_then(|()| ext::link_count(&path, follow)),))
+        })?;
+    }
     probe.func_wrap("uid", |cx: Cx<'_>, (): ()| Ok((granted(&cx).and_then(ext::probe_right).map_or(0, |()| ext::uid()),)))?;
     probe.func_wrap("private-socket", |cx: Cx<'_>, (path, create): (String, bool)| {
         Ok((granted(&cx).and_then(ext::probe_right).and_then(|()| ext::private_socket(&path, create)),))

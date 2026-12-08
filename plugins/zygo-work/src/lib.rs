@@ -136,7 +136,7 @@ fn write_atomic(dir: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
-/// The bindings of `zygo:host@1.1.0` that the component imports and exports.
+/// The bindings of `zygo:host@1.1.0` (and `probe@1.2.0`) that the component imports and exports.
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod bindings {
     zygo_plugin_api::wit_bindgen::generate!({
@@ -148,6 +148,7 @@ pub(crate) mod bindings {
                 import zygo:host/clock@1.1.0;
                 import zygo:host/core-config@1.1.0;
                 import zygo:host/probe@1.1.0;
+                import zygo:host/probe@1.2.0;
                 import zygo:host/secrets@1.1.0;
                 import zygo:host/work-units@1.1.0;
                 import zygo:host/invocation@1.1.0;
