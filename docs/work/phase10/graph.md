@@ -40,7 +40,7 @@
 | K9 | A test that is not ignored shows that a refused `marketplace add` of a changed built-in source keeps the old cache (backlog Low) · 1 🥟 | — | DONE | mechanical | 57505ba5; acceptance pass |
 | K10 | The test `outside_a_repository_is_permitted_with_no_limit` does not fail when the G1 git call times out under load (backlog Low) · 2 🥟 | K4 | TODO | implementation | — |
 | K11 | A read of `update.json` or `update-clients.json` does not block on a FIFO (phase-7 backlog, UP-3 and UP-4) · 2 🥟 | — | DONE | implementation | 2f973c30; acceptance pass |
-| K12 | `files_with` in `serve_client.rs` skips `fx.bin` by path (phase-7 backlog, OC-7) · 1 🥟 | — | TODO | mechanical | — |
+| K12 | `files_with` in `serve_client.rs` skips `fx.bin` by path (phase-7 backlog, OC-7) · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/phase10/K12; attempts=0 |
 
 ## Log
 
