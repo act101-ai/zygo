@@ -97,7 +97,7 @@ pub(crate) fn wasi_ctx(g: Option<&Grant>, cli: bool) -> Result<WasiCtx, String> 
         }
         for (name, dir, perms) in roots {
             if perms == FsPerms::ReadWrite {
-                make_private(&dir).map_err(|e| format!("root {name}: {e}"))?;
+                private_root(&dir).map_err(|e| format!("root {name}: {e}"))?;
             }
             b.preopened_dir(&dir, name, perms).map_err(|e| format!("root {name}: {e:#}"))?;
             // PH-23: the same folder under its absolute host path, so a plugin names a root file by the path that the
@@ -123,6 +123,20 @@ fn make_private(dir: &Path) -> std::io::Result<()> {
     b.create(dir)
 }
 
+/// A writable root with mode 0700 (PH-22). WASI cannot set the mode of a file, so what a plugin makes in a root stays
+/// private by the folder: a missing root is made with mode 0700, and an existing one gets mode 0700.
+fn private_root(dir: &Path) -> std::io::Result<()> {
+    make_private(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if fs::metadata(dir)?.permissions().mode() & 0o777 != 0o700 {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
+}
+
 /// The file of a plugin path, with the root it is in. The plugin's own roots (`data`, `session`) and a written
 /// `workspace` root are made when missing.
 pub(crate) fn resolve(g: &Grant, path: &str, access: Access) -> Result<(PathBuf, PathBuf), String> {
@@ -138,7 +152,7 @@ pub(crate) fn resolve(g: &Grant, path: &str, access: Access) -> Result<(PathBuf,
         return Err(format!("{path}: a path in a root holds only plain names"));
     }
     if matches!(root, "data" | "session") || (matches!(root, "workspace" | "workspace-cache") && access == Access::Write) {
-        make_private(&dir).map_err(|e| format!("root {root}: {e}"))?;
+        private_root(&dir).map_err(|e| format!("root {root}: {e}"))?;
     }
     let base = dir.canonicalize().map_err(|e| format!("root {root}: {e}"))?;
     let mut at = base.clone();

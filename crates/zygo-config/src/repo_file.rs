@@ -106,6 +106,70 @@ pub fn git_command_for(program: &OsStr) -> Command {
     c
 }
 
+const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+/// The config that every hardened git call gets on its command line (after the user's global config).
+const OVERRIDES: &[&str] = &[
+    "core.fsmonitor=false",
+    "core.autocrlf=false",
+    "protocol.ext.allow=never",
+    "filter.lfs.process=",
+    "filter.lfs.smudge=",
+    "filter.lfs.clean=",
+    "filter.lfs.required=false",
+    "submodule.recurse=false",
+];
+
+/// D1: `git` in `cwd` with nothing from a repository's own config able to run: no fsmonitor, no hooks, no
+/// LFS filter, no submodules, no `ext::` transport, no inherited repository or config variables. Global and
+/// system config are read (credentials, CA, proxy are the user's).
+pub fn hardened_git_command(cwd: &Path) -> Command {
+    hardened_git_command_by(OsStr::new("git"), cwd)
+}
+
+/// [`hardened_git_command`] with `program` in place of `git` (a test's fake `git`).
+pub fn hardened_git_command_by(program: &OsStr, cwd: &Path) -> Command {
+    let mut c = Command::new(program);
+    c.current_dir(cwd).arg("--no-optional-locks");
+    c.args(["-c", OVERRIDES[0], "-c"]).arg(format!("core.hooksPath={NULL}"));
+    for kv in &OVERRIDES[1..] {
+        c.args(["-c", kv]);
+    }
+    for k in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CONFIG",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_CONFIG_NOSYSTEM",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+    ] {
+        c.env_remove(k);
+    }
+    for (k, _) in std::env::vars_os() {
+        if k.to_str().is_some_and(|k| k.to_ascii_uppercase().starts_with("GIT_CONFIG")) {
+            c.env_remove(k);
+        }
+    }
+    c.env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
+        .env("GIT_ALLOW_PROTOCOL", "file:https:ssh")
+        .env("LC_ALL", "C");
+    if let Some(p) = cwd.parent() {
+        c.env("GIT_CEILING_DIRECTORIES", p);
+    }
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        c.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    }
+    c
+}
+
 /// Kills `child`'s process group (unix: `libc::kill(-(child.id() as i32), libc::SIGKILL)`; the child must have been
 /// started with `process_group(0)` and not yet reaped) or its process tree (Windows: `taskkill /T /F /PID <id>`,
 /// stdout and stderr null; a descendant that left the tree survives). Does not reap.

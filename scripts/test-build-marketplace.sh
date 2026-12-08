@@ -1,12 +1,11 @@
 #!/bin/sh
-# Tests of scripts/build-marketplace.sh and scripts/vendor-act-lite.sh (MK§9 slice MK-1).
+# Tests of scripts/build-marketplace.sh (MK§9 slice MK-1).
 #   1. The real build writes a tree that `zygo plugin check` accepts, with the manifest name `zygo`.
 #   2. The manifest lists each plugin folder of the tree and no other; the entries are in name order;
 #      structured-dialog is the external entry.
 #   3. The tag of marketplace/act-lite.pin equals act_lite of fixtures/act-lite/languages.json.
 #   4. A tree with one broken manifest entry makes the build script fail and leaves no tree.
 #   5. A missing plugin folder and a bad pin make the build script fail and leave no tree.
-#   6. The vendor script refuses a bad tag and writes nothing.
 set -eu
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -82,8 +81,8 @@ cargo run -q --locked --offline -p zygo-plugins --example pin_digests -- render 
 	bad "pin_digests render writes the pin file text"
 }
 if grep -qx 'ref = "v0.0.0-test"' "$T/pin.txt" && grep -qx "commit = \"$C40\"" "$T/pin.txt" &&
-	[ "$(grep -c '^\[\[approval\]\]$' "$T/pin.txt")" = 7 ] &&
-	[ "$(grep -c '^marketplace = "zygo"$' "$T/pin.txt")" = 7 ] && ! grep -q act101 "$T/pin.txt"; then
+	[ "$(grep -c '^\[\[approval\]\]$' "$T/pin.txt")" = 6 ] &&
+	[ "$(grep -c '^marketplace = "zygo"$' "$T/pin.txt")" = 6 ] && ! grep -q act101 "$T/pin.txt"; then
 	ok "pin_digests render writes the pin file text"
 else
 	cat "$T/pin.txt"
@@ -121,18 +120,6 @@ MARKETPLACE_PLUGINS=$T/plugins-nojson MARKETPLACE_OUT=$T/out-nojson ZYGO_BIN=$ZY
 [ ! -e "$T/out-nojson" ] && ok "no tree after a folder with no plugin.json" || bad "no tree after a folder with no plugin.json"
 MARKETPLACE_PLUGINS=$T/none MARKETPLACE_OUT=$T/out-none ZYGO_BIN=$ZYGO sh scripts/build-marketplace.sh >/dev/null 2>&1 && bad "a missing plugin directory fails" || ok "a missing plugin directory fails"
 [ ! -e "$T/out-none" ] && ok "no tree after a missing plugin directory" || bad "no tree after a missing plugin directory"
-
-# 6. the vendor script refuses a bad tag before it touches anything.
-before=$(cksum marketplace/act-lite.pin)
-for t in '' '-x' 'a b' '../x' 'v1;rm'; do
-	sh scripts/vendor-act-lite.sh "$t" >/dev/null 2>&1 && bad "vendor refuses tag '$t'" || ok "vendor refuses tag '$t'"
-done
-sh scripts/vendor-act-lite.sh >/dev/null 2>&1 && bad "vendor refuses no tag" || ok "vendor refuses no tag"
-[ "$before" = "$(cksum marketplace/act-lite.pin)" ] && ok "a refused vendor run changes nothing" || bad "a refused vendor run changes nothing"
-# An act-lite source with no plugin/ folder is refused and writes nothing.
-mkdir "$T/src" && git -C "$T/src" init -q && git -C "$T/src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x && git -C "$T/src" tag v0.0.1
-MARKETPLACE_ACT_LITE_SOURCE=$T/src sh scripts/vendor-act-lite.sh v0.0.1 >/dev/null 2>&1 && bad "vendor refuses a tag with no plugin/" || ok "vendor refuses a tag with no plugin/"
-[ "$before" = "$(cksum marketplace/act-lite.pin)" ] && ok "no write after a refused source" || bad "no write after a refused source"
 
 if [ "$fails" -ne 0 ]; then
 	echo "test-build-marketplace: $fails failed"

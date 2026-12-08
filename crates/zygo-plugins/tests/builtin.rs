@@ -15,7 +15,7 @@ use zygo_core::paths::Paths;
 #[cfg(unix)]
 use zygo_core::Agent;
 use zygo_plugins::approve::PreApproval;
-use zygo_plugins::builtin::{approved, approved_from, approved_from_pin, render_approved, write_fixture};
+use zygo_plugins::builtin::{approved, approved_from, approved_from_pin, render_approved};
 use zygo_plugins::check::check_dir;
 use zygo_plugins::select::{selection, PluginId};
 #[cfg(unix)]
@@ -45,26 +45,7 @@ fn json_of(p: &Path) -> Value {
     serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
 }
 
-/// `git add -A`, then a commit by `name <email>` (committer `committer` when `Some`), with no developer git config.
-fn commit_as(dir: &Path, name: &str, email: &str, committer: Option<(&str, &str)>) {
-    git(dir, &["add", "-A"]);
-    let mut c = std::process::Command::new("git");
-    c.current_dir(dir)
-        .env("GIT_CONFIG_GLOBAL", NULL)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .arg("-c")
-        .arg(format!("user.name={name}"))
-        .arg("-c")
-        .arg(format!("user.email={email}"))
-        .args(["-c", "commit.gpgsign=false", "commit", "-q", "-m", "id"]);
-    if let Some((n, e)) = committer {
-        c.env("GIT_COMMITTER_NAME", n).env("GIT_COMMITTER_EMAIL", e);
-    }
-    let out = c.output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-}
-
-// ---- Task 1: approved_from, render_approved, write_fixture ----
+// ---- Task 1: approved_from, render_approved----
 
 #[test]
 fn render_approved_writes_one_block_per_plugin_with_code() {
@@ -115,7 +96,7 @@ fn fixture_disk_modes_give_the_digest_sync_stores() {
     let r = build_market(&fx, "m", &[code("act-lite").file("skills/hello/tool", "echo two\n").exec("skills/hello/tool")]);
     let sha = git(&r.dir, &["rev-parse", "v1.0.0^{commit}"]);
     let out = fx.path("out");
-    write_fixture(&r.dir, &out, &names(&["act-lite"])).unwrap();
+    copy_tree(&r.dir, &out);
     let run = out.join("plugins/act-lite/skills/hello/tool");
     assert!(std::fs::metadata(&run).unwrap().permissions().mode() & 0o111 != 0);
     let p = paths(&fx);
@@ -152,312 +133,10 @@ fn approved_from_a_file_without_approvals_is_empty() {
     assert!(approved_from("").unwrap().is_empty());
 }
 
-#[test]
-fn write_fixture_keeps_only_the_named_plugins() {
-    let fx = Fx::new();
-    let r = build_market(&fx, "m", &[code("act-lite"), code("other")]);
-    r.write("README.md", "r\n");
-    r.write("install.sh", "echo i\n");
-    r.commit("more");
-    let out = fx.path("out");
-    write_fixture(&r.dir, &out, &names(&["act-lite"])).unwrap();
-    assert_eq!(
-        tree(&out),
-        BTreeSet::from(
-            [
-                ".claude-plugin/marketplace.json",
-                "plugins/act-lite/.claude-plugin/plugin.json",
-                "plugins/act-lite/scripts/run.sh",
-                "plugins/act-lite/skills/hello/SKILL.md"
-            ]
-            .map(String::from)
-        )
-    );
-    let m = json_of(&out.join(".claude-plugin/marketplace.json"));
-    let listed: Vec<&str> = m["plugins"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
-    assert_eq!(listed, ["act-lite"]);
-    assert_eq!(digest_of(&out, "act-lite"), digest_of(&r.dir, "act-lite"));
-}
-
-#[test]
-fn write_fixture_neutralizes_every_person_field() {
-    let fx = Fx::new();
-    let r = build_market(&fx, "m", &[code("act-lite").file(".claude-plugin/plugin.json",
-        r#"{"name":"act-lite","version":"1.0.0","description":"Demo plugin","license":"MIT","author":{"name":"Author Two","email":"two@example.invalid"},"authors":[{"name":"Author Two"},"Maint Three"],"maintainers":["Maint Three"],"contributors":[{"name":"Helper Four","url":"https://example.invalid/h"}]}"#)]);
-    r.write(".claude-plugin/marketplace.json",
-        r#"{"name":"team","owner":{"name":"Owner","url":"https://example.invalid/o"},"plugins":[{"name":"act-lite","source":"./plugins/act-lite","description":"Demo","version":"1.0.0","author":{"name":"Author Two","url":"https://example.invalid/a"}}]}"#);
-    r.commit("names");
-    let out = fx.path("out");
-    write_fixture(&r.dir, &out, &names(&["act-lite"])).unwrap();
-    let m = json_of(&out.join(".claude-plugin/marketplace.json"));
-    assert_eq!(m["owner"], json!({"name": "act101", "url": "act101"}));
-    assert_eq!(m["plugins"][0]["author"], json!({"name": "act101", "url": "act101"}));
-    assert_eq!(m["plugins"][0]["description"], "Demo");
-    let p = json_of(&out.join("plugins/act-lite/.claude-plugin/plugin.json"));
-    assert_eq!(p["author"], json!({"name": "act101", "email": "act101"}));
-    assert_eq!(p["authors"], json!([{"name": "act101"}, "act101"]));
-    assert_eq!(p["maintainers"], json!(["act101"]));
-    assert_eq!(p["contributors"], json!([{"name": "act101", "url": "act101"}]));
-    assert_eq!(p["license"], "MIT");
-    assert_eq!(digest_of(&out, "act-lite"), digest_of(&r.dir, "act-lite"));
-}
-
-#[test]
-fn write_fixture_stops_when_a_rewrite_changes_a_digest() {
-    let fx = Fx::new();
-    let r = build_market(&fx, "m", &[code("act-lite").file("scripts/meta.json", "{\"author\": {\"name\": \"x\"}}\n")]);
-    let e = write_fixture(&r.dir, &fx.path("out"), &names(&["act-lite"])).unwrap_err();
-    assert_eq!(e.to_string(), "act-lite: digest changed by the fixture rewrite");
-}
-
-#[test]
-fn write_fixture_refuses_a_history_name_in_a_kept_file() {
-    let fx = Fx::new();
-    let r = build_market(&fx, "m", &[code("act-lite")]);
-    r.write("plugins/act-lite/skills/hello/SKILL.md", "---\nname: hello\ndescription: Says hello\n---\nWritten by probe author.\n");
-    commit_as(&r.dir, "Probe Author", "probe@example.invalid", None);
-    let e = write_fixture(&r.dir, &fx.path("out"), &names(&["act-lite"])).unwrap_err().to_string();
-    assert_eq!(e, "plugins/act-lite/skills/hello/SKILL.md: holds a name or e-mail of the source checkout");
-    assert!(!e.to_lowercase().contains("probe"));
-}
-
-#[test]
-fn write_fixture_skips_the_github_web_committer() {
-    let fx = Fx::new();
-    let r = build_market(&fx, "m", &[code("act-lite")]);
-    r.write("plugins/act-lite/skills/hello/SKILL.md", "---\nname: hello\ndescription: Says hello\n---\nSee https://github.com/example.\n");
-    commit_as(&r.dir, "Probe Author", "probe@example.invalid", Some(("GitHub", "noreply@github.com")));
-    write_fixture(&r.dir, &fx.path("out"), &names(&["act-lite"])).unwrap();
-}
-
-const SKILL: &str = "plugins/act-lite/skills/hello/SKILL.md";
-
-/// `write_fixture` of a market with `act-lite` and `files`, committed by `name <email>`.
-fn fixture_by(fx: &Fx, name: &str, email: &str, files: &[(&str, &str)]) -> anyhow::Result<()> {
-    let r = build_market(fx, "m", &[code("act-lite")]);
-    for (p, t) in files {
-        r.write(p, t);
-    }
-    commit_as(&r.dir, name, email, None);
-    write_fixture(&r.dir, &fx.path("out"), &names(&["act-lite"]))
-}
-
-/// `res` is the name-scan refusal for `path`, and its text holds no `part` of the name.
-fn refused(res: anyhow::Result<()>, path: &str, part: &str) {
-    let e = res.unwrap_err().to_string();
-    assert_eq!(e, format!("{path}: holds a name or e-mail of the source checkout"));
-    assert!(!e.to_lowercase().contains(part), "{e}");
-}
-
-#[test]
-fn write_fixture_refuses_a_first_name_alone() {
-    let fx = Fx::new();
-    refused(
-        fixture_by(&fx, "Probe Author", "probe@example.invalid", &[(SKILL, "---\nname: hello\ndescription: Says hello\n---\nThanks, Probe!\n")]),
-        SKILL,
-        "probe",
-    );
-}
-
-#[test]
-fn write_fixture_refuses_a_name_with_other_whitespace() {
-    let fx = Fx::new();
-    refused(
-        fixture_by(&fx, "Jo Li", "jo@example.invalid", &[(SKILL, "---\nname: hello\ndescription: Says hello\n---\nThanks to JO  \n LI.\n")]),
-        SKILL,
-        "jo",
-    );
-    let fx = Fx::new();
-    refused(
-        fixture_by(&fx, "Jo  Li", "jo@example.invalid", &[(SKILL, "---\nname: hello\ndescription: Says hello\n---\nThanks to jo li.\n")]),
-        SKILL,
-        "jo",
-    );
-}
-
-#[test]
-fn write_fixture_refuses_a_name_as_a_json_key() {
-    let fx = Fx::new();
-    refused(
-        fixture_by(&fx, "Probe Author", "probe@example.invalid", &[("plugins/act-lite/notes.json", "{\"thanks\": {\"Probe Author\": true}}\n")]),
-        "plugins/act-lite/notes.json",
-        "probe",
-    );
-}
-
-#[test]
-fn write_fixture_refuses_a_name_in_markdown_front_matter() {
-    let fx = Fx::new();
-    refused(
-        fixture_by(
-            &fx,
-            "Probe Author",
-            "probe@example.invalid",
-            &[(SKILL, "---\nname: hello\ndescription: Says hello\ncredit: PROBE\n---\nSay hello.\n")],
-        ),
-        SKILL,
-        "probe",
-    );
-}
-
-#[test]
-fn write_fixture_matches_name_words_at_word_boundaries_only() {
-    let fx = Fx::new();
-    fixture_by(
-        &fx,
-        "Probe Author",
-        "probe@example.invalid",
-        &[(SKILL, "---\nname: hello\ndescription: Says hello\n---\nReprobe the authored probes.\n")],
-    )
-    .unwrap();
-}
-
-/// `res` is the name-scan refusal for a file or directory name under `at`, and its text holds no `part`.
-fn refused_at(res: anyhow::Result<()>, at: &str, part: &str) {
-    let e = res.unwrap_err().to_string();
-    assert_eq!(e, format!("{at}: a file or directory name holds a name or e-mail of the source checkout"));
-    assert!(!e.to_lowercase().contains(part), "{e}");
-}
-
-#[test]
-fn write_fixture_refuses_a_name_word_in_a_path() {
-    let fx = Fx::new();
-    refused_at(
-        fixture_by(&fx, "Probe Author", "probe@example.invalid", &[("plugins/act-lite/docs/probe.md", "Notes.\n")]),
-        "plugins/act-lite/docs",
-        "probe",
-    );
-    let fx = Fx::new();
-    refused_at(
-        fixture_by(&fx, "Probe Author", "probe@example.invalid", &[("plugins/act-lite/probe/notes.md", "Notes.\n")]),
-        "plugins/act-lite",
-        "probe",
-    );
-}
-
-#[test]
-fn write_fixture_refuses_a_camel_case_name() {
-    for text in ["probeAuthor", "ProbeAuthor", "byProbeTeam"] {
-        let fx = Fx::new();
-        refused(
-            fixture_by(
-                &fx,
-                "Probe Author",
-                "probe@example.invalid",
-                &[(SKILL, &format!("---\nname: hello\ndescription: Says hello\n---\nSee {text}.\n"))],
-            ),
-            SKILL,
-            "probe",
-        );
-    }
-}
-
-#[test]
-fn write_fixture_refuses_a_github_handle() {
-    let fx = Fx::new();
-    refused(
-        fixture_by(
-            &fx,
-            "Probe Author",
-            "12345+phandle@users.noreply.github.com",
-            &[(SKILL, "---\nname: hello\ndescription: Says hello\n---\nThanks @phandle.\n")],
-        ),
-        SKILL,
-        "phandle",
-    );
-}
-
-#[test]
-fn write_fixture_refuses_a_part_of_a_hyphenated_name() {
-    let fx = Fx::new();
-    refused(
-        fixture_by(&fx, "Anne-Probe", "anne@example.invalid", &[(SKILL, "---\nname: hello\ndescription: Says hello\n---\nThanks, Anne.\n")]),
-        SKILL,
-        "anne",
-    );
-}
-
-#[test]
-fn write_fixture_skips_service_accounts() {
-    let fx = Fx::new();
-    let r = build_market(&fx, "m", &[code("act-lite")]);
-    r.write(SKILL, "---\nname: hello\ndescription: Says hello\n---\nCut a release: act-release-bot and helper[bot] help.\n");
-    commit_as(&r.dir, "act-release-bot", "release@example.invalid", Some(("helper[bot]", "helper@example.invalid")));
-    write_fixture(&r.dir, &fx.path("out"), &names(&["act-lite"])).unwrap();
-}
-
-#[test] // PH§6.10 step 2: the release's marketplace commit is by the release account; it is no person
-fn write_fixture_skips_the_release_account() {
-    let fx = Fx::new();
-    let r = build_market(&fx, "m", &[code("act-lite")]);
-    r.write(SKILL, "---\nname: hello\ndescription: Says hello\n---\nCut a release of zygo.\n");
-    commit_as(&r.dir, "zygo-release", "zygo-release@users.noreply.github.com", None);
-    write_fixture(&r.dir, &fx.path("out"), &names(&["act-lite"])).unwrap();
-}
-
-#[test] // the release account of the scan is the one scripts/publish-marketplace.sh commits the marketplace with
-fn the_release_account_is_the_identity_of_the_release_commit() {
-    let sh = std::fs::read_to_string(repo_root().join("scripts/publish-marketplace.sh")).unwrap();
-    assert!(
-        sh.contains("-c user.name=zygo-release -c user.email=zygo-release@users.noreply.github.com"),
-        "publish-marketplace.sh commits with another identity"
-    );
-}
-
-#[test] // PH§6.10, D23: a first-party plugin names its project as author; the project name is in its folder name too
-fn write_fixture_keeps_an_author_that_is_a_part_of_a_kept_plugin_name() {
-    let fx = Fx::new();
-    let r = build_market(
-        &fx,
-        "m",
-        &[code("zygo-hud").file(
-            ".claude-plugin/plugin.json",
-            r#"{"name":"zygo-hud","version":"1.0.0","description":"The zygo status line.","author":{"name":"zygo"},"license":"MIT"}"#,
-        )],
-    );
-    r.write(".claude-plugin/marketplace.json",
-        r#"{"name":"team","owner":{"name":"act101"},"plugins":[{"name":"zygo-hud","source":"./plugins/zygo-hud","description":"The zygo status line.","version":"1.0.0"}]}"#);
-    r.commit("zygo");
-    let out = fx.path("out");
-    write_fixture(&r.dir, &out, &names(&["zygo-hud"])).unwrap();
-    assert_eq!(json_of(&out.join("plugins/zygo-hud/.claude-plugin/plugin.json"))["author"], json!({"name": "act101"}));
-    assert_eq!(digest_of(&out, "zygo-hud"), digest_of(&r.dir, "zygo-hud"));
-}
-
-#[test] // the project-name rule leaves the other parts of a person name scanned
-fn write_fixture_refuses_a_person_name_beside_a_plugin_name_part() {
-    let fx = Fx::new();
-    refused(
-        fixture_by(&fx, "Lite Probe", "probe@example.invalid", &[(SKILL, "---\nname: hello\ndescription: Says hello\n---\nThanks, probe.\n")]),
-        SKILL,
-        "probe",
-    );
-}
-
-#[test]
-fn write_fixture_matches_unicode_case_and_non_utf8_text() {
-    let fx = Fx::new();
-    refused(
-        fixture_by(&fx, "Zoë Probe", "zoe@example.invalid", &[(SKILL, "---\nname: hello\ndescription: Says hello\n---\nZOË wrote this.\n")]),
-        SKILL,
-        "zoë",
-    );
-    let fx = Fx::new();
-    let r = build_market(&fx, "m", &[code("act-lite")]);
-    r.write("plugins/act-lite/notes.txt", b"\xff\xfe thanks probe \xff\n");
-    commit_as(&r.dir, "Probe Author", "probe@example.invalid", None);
-    refused(write_fixture(&r.dir, &fx.path("out"), &names(&["act-lite"])), "plugins/act-lite/notes.txt", "probe");
-}
-
 // ---- Task 2: the pin and the act-lite copy (MK§6.5) ----
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// The act-lite copy of the zygo marketplace source (MK-1).
-fn act_lite_src() -> PathBuf {
-    repo_root().join("marketplace/plugins/act-lite")
 }
 
 fn pinned() -> zygo_config::Marketplace {
@@ -525,25 +204,15 @@ fn act_lite_copy_passes_the_check_with_code() {
     assert!(p.digest.is_some());
 }
 
-#[test]
-fn act_lite_language_list_is_for_the_vendored_version() {
-    let langs = json_of(&repo_root().join("fixtures/act-lite/languages.json"));
-    let compiled = langs["act_lite"].as_str().unwrap().trim_start_matches('v').to_string();
-    let plugin = json_of(&act_lite_src().join(".claude-plugin/plugin.json"));
-    assert_eq!(compiled, plugin["version"].as_str().unwrap());
-    let pin = std::fs::read_to_string(repo_root().join("marketplace/act-lite.pin")).unwrap();
-    assert!(pin.contains(&format!("tag = \"v{compiled}\"")), "{pin}");
-}
-
-/// A marketplace repository `name` of the zygo form: the act-lite copy at `plugins/act-lite`, listed in the manifest.
-/// Not committed yet.
+/// A marketplace repository of the zygo form: a plugin `act-lite` at `plugins/act-lite` with code (an `.mcp.json` that names
+/// one command), listed in the manifest. Not committed yet.
 fn act_lite_tree(repo: &Repo) {
-    copy_tree(&act_lite_src(), &repo.dir.join("plugins/act-lite"));
-    let version = json_of(&act_lite_src().join(".claude-plugin/plugin.json"))["version"].clone();
+    repo.write("plugins/act-lite/.claude-plugin/plugin.json", r#"{"name":"act-lite","version":"1.0.0","description":"Demo plugin","license":"MIT"}"#);
+    repo.write("plugins/act-lite/.mcp.json", r#"{"mcpServers":{"act-lite":{"command":"act-lite","args":["mcp"]}}}"#);
     let m = json!({
         "name": "zygo",
         "owner": {"name": "act101"},
-        "plugins": [{"name": "act-lite", "source": "./plugins/act-lite", "description": "act-lite", "version": version}]
+        "plugins": [{"name": "act-lite", "source": "./plugins/act-lite", "description": "act-lite", "version": "1.0.0"}]
     });
     repo.write(".claude-plugin/marketplace.json", serde_json::to_string_pretty(&m).unwrap());
 }
@@ -940,31 +609,13 @@ fn zp() -> PluginSpec {
     PluginSpec::new("zp").file("zygo/plugin.toml", ZP_MANIFEST).file("zygo/plugin.wasm", zp_component(0))
 }
 
-#[test]
-fn write_fixture_copies_the_wasm_like_each_file_and_writes_no_record() {
-    let fx = Fx::new();
-    let r = build_market(&fx, "m", &[zp(), code("act-lite")]);
-    let out = fx.path("out");
-    write_fixture(&r.dir, &out, &names(&["zp", "act-lite"])).unwrap();
-    let files = tree(&out);
-    assert!(files.contains("plugins/zp/zygo/plugin.toml"), "{files:?}");
-    assert!(files.contains("plugins/zp/zygo/plugin.wasm"), "{files:?}");
-    assert!(!files.iter().any(|f| f.ends_with(".pin")), "{files:?}");
-    assert_eq!(std::fs::read(out.join("plugins/zp/zygo/plugin.wasm")).unwrap(), zp_component(0));
-    let c = "a".repeat(40);
-    assert_eq!(
-        render_approved(&out, "v1.0.0", &c, &names(&["zp", "act-lite"])).unwrap(),
-        render_approved(&r.dir, "v1.0.0", &c, &names(&["zp", "act-lite"])).unwrap()
-    );
-}
-
 /// PH§6.11, `[plugin-host:64]`: a record beside a missing `.wasm` file proves nothing; the check fails.
 #[test]
 fn render_approved_refuses_a_zygo_part_with_no_wasm_whatever_file_is_beside_it() {
     let fx = Fx::new();
     let r = build_market(&fx, "m", &[zp()]);
     let out = fx.path("out");
-    write_fixture(&r.dir, &out, &names(&["zp"])).unwrap();
+    copy_tree(&r.dir, &out);
     let wasm = out.join("plugins/zp/zygo/plugin.wasm");
     for beside in ["", "wasm = \"zygo/plugin.wasm\"\n"] {
         std::fs::remove_file(&wasm).ok();

@@ -48,9 +48,9 @@ pub(crate) struct PluginState {
     pub limits: Limits,
     /// What the plugin may reach; `None` when the host has no environment.
     pub grant: Option<Grant>,
-    /// The deadline of the current call: a program that `exec` or `git` runs is stopped at it; `None` is no limit
-    /// (CLI mode, D43).
-    pub deadline: Option<Duration>,
+    /// The end of the current call, its start plus its limit: a host call that waits or runs a program waits at most
+    /// until it ([`PluginState::left`]); `None` is no limit (CLI mode, D43).
+    pub end: Option<Instant>,
     /// True while a verb call in CLI mode runs (D42).
     pub cli: bool,
     /// The arguments of the current verb call: the paths `invocation.read-arg-file` may read.
@@ -65,7 +65,7 @@ pub(crate) struct PluginState {
 
 impl PluginState {
     /// The store data of a new instance. An error names a root that could not be opened.
-    pub fn new(label: String, log: Arc<dyn LogSink>, memory: usize, grant: Option<Grant>, deadline: Option<Duration>) -> Result<PluginState, String> {
+    pub fn new(label: String, log: Arc<dyn LogSink>, memory: usize, grant: Option<Grant>, limit: Option<Duration>) -> Result<PluginState, String> {
         let cli = grant.as_ref().is_some_and(|g| g.env.cli);
         let wasi = roots::wasi_ctx(grant.as_ref(), cli)?;
         Ok(PluginState {
@@ -74,7 +74,7 @@ impl PluginState {
             start: Instant::now(),
             limits: Limits { memory, hit: false },
             grant,
-            deadline,
+            end: limit.and_then(|l| Instant::now().checked_add(l)),
             cli: false,
             args: Vec::new(),
             locks: HashMap::new(),
@@ -82,6 +82,18 @@ impl PluginState {
             wasi,
             table: ResourceTable::new(),
         })
+    }
+
+    /// The time left to the end of the call: `Ok(None)` with no limit (CLI mode, D43). A host call that starts with
+    /// no time left fails at once.
+    pub fn left(&self) -> Result<Option<Duration>, String> {
+        match self.end {
+            None => Ok(None),
+            Some(end) => match end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) {
+                Some(d) => Ok(Some(d)),
+                None => Err("past the time limit of the call; no time left".to_string()),
+            },
+        }
     }
 
     /// The end of a call: every lock handle is dropped (D47) and CLI mode ends.
@@ -198,14 +210,12 @@ fn define_1_0(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
 
     let mut exec = linker.instance(&name("exec", v))?;
     exec.func_wrap("run", |cx: Cx<'_>, (program, args, stdin): (String, Vec<String>, Vec<u8>)| {
-        let deadline = cx.data().deadline;
-        Ok((granted(&cx).and_then(|g| process::exec(g, &program, &args, stdin, deadline)),))
+        Ok((left_and_granted(&cx).and_then(|(g, deadline)| process::exec(g, &program, &args, stdin, deadline)),))
     })?;
 
     let mut git = linker.instance(&name("git", v))?;
     git.func_wrap("run", |cx: Cx<'_>, (dir, args): (String, Vec<String>)| {
-        let deadline = cx.data().deadline;
-        Ok((granted(&cx).and_then(|g| process::git(g, &dir, &args, deadline)),))
+        Ok((left_and_granted(&cx).and_then(|(g, deadline)| process::git(g, &dir, &args, deadline)),))
     })?;
     Ok(())
 }
@@ -248,7 +258,7 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
         Ok(())
     })?;
     lock.func_wrap("acquire", |mut cx: Cx<'_>, (path, mode, wait): (String, ext::LockMode, u32)| {
-        let got = granted(&cx).and_then(|g| ext::acquire(g, &path, mode, wait));
+        let got = left_and_granted(&cx).and_then(|(g, left)| ext::acquire(g, &path, mode, wait_for(wait.into(), left)));
         Ok((keep_lock(cx.data_mut(), got),))
     })?;
 
@@ -305,7 +315,7 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
     })?;
     sessions.func_wrap("list-work", |cx: Cx<'_>, (id,): (String,)| Ok((granted(&cx).and_then(|g| members::list_work(g, &id)),)))?;
     sessions.func_wrap("proxy-status", |cx: Cx<'_>, (id, timeout_ms): (String, u64)| {
-        Ok((granted(&cx).and_then(|g| members::proxy_status(g, &id, timeout_ms)),))
+        Ok((left_and_granted(&cx).and_then(|(g, left)| members::proxy_status(g, &id, wait_for(timeout_ms, left))),))
     })?;
     sessions.func_wrap("terminate", |cx: Cx<'_>, (id,): (String,)| Ok((granted(&cx).and_then(|g| members::terminate(g, &id)),)))?;
 
@@ -337,21 +347,20 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
     files.func_wrap("append", |cx: Cx<'_>, (file, data): (String, Vec<u8>)| Ok((granted(&cx).and_then(|g| own::append(g, &file, &data)),)))?;
     files.func_wrap("remove", |cx: Cx<'_>, (file,): (String,)| Ok((granted(&cx).and_then(|g| own::remove(g, &file)),)))?;
     files.func_wrap("lock", |mut cx: Cx<'_>, (file, mode, wait): (String, ext::LockMode, u32)| {
-        let got = granted(&cx).and_then(|g| own::lock(g, &file, mode, wait));
+        let got = left_and_granted(&cx).and_then(|(g, left)| own::lock(g, &file, mode, wait_for(wait.into(), left)));
         Ok((keep_lock(cx.data_mut(), got),))
     })?;
 
     let mut spawn = linker.instance(&name("spawn", v))?;
     spawn.func_wrap("run", |cx: Cx<'_>, (program, args, stdin, opts): (String, Vec<String>, Vec<u8>, process::RunOpts)| {
-        let (deadline, cli) = (cx.data().deadline, cx.data().cli);
-        Ok((granted(&cx).and_then(|g| process::spawn_run(g, &program, &args, stdin, &opts, deadline, cli)),))
+        let cli = cx.data().cli;
+        Ok((left_and_granted(&cx).and_then(|(g, deadline)| process::spawn_run(g, &program, &args, stdin, &opts, deadline, cli)),))
     })?;
     spawn.func_wrap("run-until", |cx: Cx<'_>, (program, args, stdin, opts, timeout_ms): (String, Vec<String>, Vec<u8>, process::RunOpts, u64)| {
-        let deadline = cx.data().deadline;
-        Ok((granted(&cx).and_then(|g| process::spawn_run_until(g, &program, &args, stdin, &opts, deadline, timeout_ms)),))
+        Ok((left_and_granted(&cx).and_then(|(g, deadline)| process::spawn_run_until(g, &program, &args, stdin, &opts, deadline, timeout_ms)),))
     })?;
     spawn.func_wrap("start", |cx: Cx<'_>, (program, args, opts): (String, Vec<String>, process::Detached)| {
-        Ok((granted(&cx).and_then(|g| process::spawn_start(g, &program, &args, &opts)),))
+        Ok((left_and_granted(&cx).and_then(|(g, _)| process::spawn_start(g, &program, &args, &opts)),))
     })?;
     spawn.func_wrap("which", |cx: Cx<'_>, (program,): (String,)| Ok((granted(&cx).ok().and_then(|g| process::which(g, &program)),)))?;
     spawn.func_wrap("zygo-path", |_: Cx<'_>, (): ()| Ok((process::zygo_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),)))?;
@@ -360,16 +369,15 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
     git.func_wrap(
         "run",
         |cx: Cx<'_>, (builder, dir, args, set_env, stdin): (process::GitKind, Option<String>, Vec<String>, Vec<(String, String)>, Vec<u8>)| {
-            let deadline = cx.data().deadline;
-            Ok((granted(&cx).and_then(|g| process::git_ext(g, builder, dir.as_deref(), &args, &set_env, stdin, deadline)),))
+            Ok((left_and_granted(&cx).and_then(|(g, deadline)| process::git_ext(g, builder, dir.as_deref(), &args, &set_env, stdin, deadline)),))
         },
     )?;
     git.func_wrap(
         "run-until",
         |cx: Cx<'_>,
          (builder, dir, args, set_env, stdin, timeout_ms): (process::GitKind, Option<String>, Vec<String>, Vec<(String, String)>, Vec<u8>, u64)| {
-            let deadline = process::until(cx.data().deadline, timeout_ms);
-            Ok((granted(&cx).and_then(|g| process::git_ext(g, builder, dir.as_deref(), &args, &set_env, stdin, deadline)),))
+            Ok((left_and_granted(&cx)
+                .and_then(|(g, left)| process::git_ext(g, builder, dir.as_deref(), &args, &set_env, stdin, process::until(left, timeout_ms))),))
         },
     )?;
     Ok(())
@@ -386,6 +394,19 @@ fn keep_lock(s: &mut PluginState, got: Result<Option<ext::Held>, String>) -> Res
             Resource::<ext::Held>::new_own(rep)
         })
     })
+}
+
+/// The grant and the time left of the call ([`PluginState::left`]): a host call that waits or runs a program starts
+/// with it, and fails at once when the call has no time left.
+fn left_and_granted<'a>(cx: &'a Cx<'_>) -> Result<(&'a Grant, Option<Duration>), String> {
+    let g = granted(cx)?;
+    Ok((g, cx.data().left()?))
+}
+
+/// The wait of a host call: the plugin's own `wait_ms` at most, and the time left of the call at most.
+fn wait_for(wait_ms: u64, left: Option<Duration>) -> Duration {
+    let own = Duration::from_millis(wait_ms);
+    left.map_or(own, |l| l.min(own))
 }
 
 /// The grant of the plugin of a call, or the error of a host with no environment.

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use wasmtime::component::{Component, ComponentExportIndex, Instance, InstancePre, Linker};
 use wasmtime::{Config, Engine, Store, Trap};
@@ -464,8 +464,8 @@ fn invoke(
     let limit = call_limit(&p.manifest, c, form);
     // No limit: an epoch deadline that the ticker never reaches.
     let deadline = limit.map_or(u64::MAX / 2, ticks);
-    // PH-22: what the plugin makes through WASI during the call is private (0600 files, 0700 folders).
-    let _private = crate::umask::Private::enter();
+    // The call's one end (D43): the host calls that wait or run a program stop at it.
+    let end = limit.and_then(|l| Instant::now().checked_add(l));
     if p.instance.is_none() {
         let grant = env.map(|e| Grant::new(&p.manifest, p.first_party, e.clone()));
         let state = PluginState::new(p.label.clone(), log.clone(), MEMORY_LIMIT, grant, limit).map_err(|e| {
@@ -481,7 +481,7 @@ fn invoke(
     }
     let Some((store, instance)) = p.instance.as_mut() else { return Err(FaultKind::Trap) };
     store.set_epoch_deadline(deadline);
-    store.data_mut().deadline = limit;
+    store.data_mut().end = end;
     store.data_mut().cli = form == Form::Cli && c.point == Point::Verb;
     if let Call::Verb { args, .. } = &call {
         store.data_mut().args = args.clone();

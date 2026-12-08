@@ -182,8 +182,6 @@ fn exited_unreaped(child: &std::process::Child) -> std::io::Result<bool> {
 
 /// The run of [`spawn_run_until`]: the leader of a process group, stopped at `limit`.
 fn run_group(mut cmd: Command, stdin: Vec<u8>, limit: Duration, what: &str) -> Result<ProcessOutput, String> {
-    // PH-22: the program gets zygo's umask, not the `077` of the plugin call.
-    crate::umask::restore_in_child(&mut cmd);
     let end = Instant::now().checked_add(limit);
     let late = || format!("{what}: past the time limit of {} ms; stopped", limit.as_millis());
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -304,7 +302,6 @@ pub(crate) fn spawn_start(g: &Grant, program: &str, args: &[String], opts: &Deta
             cmd.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
         }
     }
-    crate::umask::restore_in_child(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("{what}: cannot start: {e}"))?;
     let pid = child.id();
     std::thread::Builder::new()
@@ -450,8 +447,24 @@ pub(crate) enum GitKind {
     Repo,
 }
 
-/// `git-ext.run`: git through the chosen builder, in an absolute folder or none; `set-env` holds only `GIT_*` keys
-/// and a `HOME` that is a folder inside one of the plugin's roots (D46).
+/// The names of `git-ext.run` `set-env` that no value can turn into a program or a config source.
+const SET_ENV_PLAIN: [&str; 4] = ["GIT_OPTIONAL_LOCKS", "GIT_TERMINAL_PROMPT", "GIT_CONFIG_NOSYSTEM", "GIT_DISCOVERY_ACROSS_FILESYSTEM"];
+
+/// The names that point git at a config file or a program: only the empty value or the null device passes.
+const SET_ENV_NULL_ONLY: [&str; 3] = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_ASKPASS"];
+
+/// Whether `git-ext.run` may set `name` to `value` (D46, PH§6.4): a fixed allow-list of the names that first-party
+/// plugins pass. A name is compared in upper case, as Windows does. A `GIT_TRACE*` name only writes a trace.
+fn set_env_allowed(name: &str, value: &str) -> bool {
+    let n = name.to_ascii_uppercase();
+    if SET_ENV_PLAIN.contains(&n.as_str()) || n == "GIT_CEILING_DIRECTORIES" || n.starts_with("GIT_TRACE") {
+        return true;
+    }
+    SET_ENV_NULL_ONLY.contains(&n.as_str()) && matches!(value, "" | "/dev/null" | "NUL")
+}
+
+/// `git-ext.run`: git through the chosen builder, in an absolute folder or none; `set-env` holds only the names of
+/// [`set_env_allowed`] and a `HOME` that is a folder inside one of the plugin's roots (D46).
 pub(crate) fn git_ext(
     g: &Grant,
     builder: GitKind,
@@ -482,8 +495,8 @@ pub(crate) fn git_ext(
             if !roots::inside_a_root(g, Path::new(v)) {
                 return Err(format!("git: HOME {v} is not a folder inside a root of the plugin"));
             }
-        } else if !k.starts_with("GIT_") {
-            return Err(format!("git: set-env {k} is not a GIT_* key or HOME"));
+        } else if !set_env_allowed(k, v) {
+            return Err(format!("git: set-env {k}={v} is not allowed: a name outside the allow-list, or a program or config file value"));
         }
     }
     let mut cmd = match builder {
@@ -560,8 +573,6 @@ fn reader(pipe: Option<impl Read + Send + 'static>, tx: mpsc::Sender<(bool, Vec<
 /// The status of a command with zygo's stdin, stdout and stderr (`terminal = true`, CLI mode): the output holds no
 /// bytes. Past `deadline` the program is killed.
 fn run_terminal(mut cmd: Command, deadline: Option<Duration>, what: &str) -> Result<ProcessOutput, String> {
-    // PH-22: the program gets zygo's umask, not the `077` of the plugin call.
-    crate::umask::restore_in_child(&mut cmd);
     let end = deadline.and_then(|d| Instant::now().checked_add(d));
     cmd.stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
     let mut child = cmd.spawn().map_err(|e| format!("{what}: cannot start: {e}"))?;
@@ -586,8 +597,6 @@ fn run_terminal(mut cmd: Command, deadline: Option<Duration>, what: &str) -> Res
 /// Run a command with `stdin` as its input, and take its status and output. Past `deadline` the program is killed;
 /// `None` is no limit (CLI mode, D43).
 fn run(mut cmd: Command, stdin: Vec<u8>, deadline: Option<Duration>, what: &str) -> Result<ProcessOutput, String> {
-    // PH-22: the program gets zygo's umask, not the `077` of the plugin call.
-    crate::umask::restore_in_child(&mut cmd);
     let end = deadline.and_then(|d| Instant::now().checked_add(d));
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("{what}: cannot start: {e}"))?;

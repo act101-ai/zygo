@@ -36,8 +36,8 @@
 | ML-3 | `zygo up` reads cgroups through the host and tells a tmux error from a server outside its slice · 2 🥟 | — | DONE | implementation | 724b74cc; acceptance pass |
 | MP-3 | A release pin with no act-lite block builds, and the pin tool writes a pin for a tree that has no act-lite folder · 1 🥟 | — | DONE | mechanical | 1a193feb; acceptance pass |
 | PX-1 | The launch mode and the status line choose the route that stage 5 serves under `require_zdr`, and a missing key gives `zygo_provider_key_missing` · 3 🥟 | — | DONE | implementation | 57eb9c71; acceptance pass |
-| HH-1 | Every plugin session runs git through the one hardened builder, and `git-ext` set-env passes no variable that makes git run or load other code · 3 🥟 | ST-1 | IN-PROGRESS | implementation | wt .worktrees/phase11/HH-1; attempts=0 |
-| HH-2 | A plugin call waits no longer than its time left, makes the tmux socket folder only at an absolute path, and never changes zygo's process umask · 3 🥟 | HH-1 | TODO | implementation | — |
+| HH-1 | Every plugin session runs git through the one hardened builder, and `git-ext` set-env passes no variable that makes git run or load other code · 3 🥟 | ST-1 | DONE | implementation | 9e9bfaca; acceptance pass |
+| HH-2 | A plugin call waits no longer than its time left, makes the tmux socket folder only at an absolute path, and never changes zygo's process umask · 3 🥟 | HH-1 | DONE | implementation | 3aece7fa; acceptance pass |
 | US-1 | The usage store reports with bad or missing rows, prunes the plugin tables and counts plugin faults with no usage.db · 5 🥟 | HH-2 | TODO | implementation | — |
 | LM-1 | A zygo session's `/model` leaves the operator's default model as it was, the PA5 run cleans up, and the `behavesAs` result is a premise record · 5 🥟 | HH-1 | TODO | judgment | — |
 | OP-2 | An OpenCode launch never reaches the shared service, never doubles `--auto`, sends a pinned pick to the proxy, and runs `acp` · 5 🥟 | OP-1 | IN-PROGRESS | implementation | wt .worktrees/phase11/OP-2; attempts=0 |
@@ -49,7 +49,7 @@
 | ML-7 | The no-mail-content walks of S§19 #24 run again against the plugin sync · 5 🥟 | ML-6 | DROPPED(deferred to docs/backlog.md: D101) | implementation | — |
 | MP-1 | A marketplace entry of the form `git-subdir` syncs a plugin from a folder of a GitHub repository, and a moved marketplace pin resolves each external plugin again · 3 🥟 | HH-1, TR-1, ML-4 | TODO | implementation | — |
 | MP-2 | `zygo:act-lite` from the folder `plugin` of `act101-ai/act-lite` is delivered at each version with no question, and no other plugin or source gets that approval · 2 🥟 | MP-1 | TODO | judgment | — |
-| MP-4 | The vendoring tool of act-lite is gone, and no test of `zygo-plugins` reads the vendored copy · 1 🥟 | MP-3, TR-1, CI-1 | IN-PROGRESS | mechanical | wt .worktrees/phase11/MP-4; attempts=0 |
+| MP-4 | The vendoring tool of act-lite is gone, and no test of `zygo-plugins` reads the vendored copy · 1 🥟 | MP-3, TR-1, CI-1 | DONE | mechanical | 7531b0d5; acceptance pass |
 | MP-5 | The zygo marketplace tree lists act-lite as an external entry of `act101-ai/act-lite`, and the zygo repository holds no act-lite copy · 2 🥟 | MP-1, MP-2, MP-4, ST-1 | TODO | implementation | — |
 | DR-1 | Each `zygo doctor` line and each launch notice tells the truth about the session · 8 🥟 | ST-1, MP-2 | TODO | judgment | — |
 | SP-1 | Each spec, user doc and module comment named by the phase 11 spec-gap lines states the code as built · 3 🥟 | CI-1, MP-5, DR-1, BG-2, US-1 | TODO | mechanical | — |
