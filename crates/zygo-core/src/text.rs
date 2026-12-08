@@ -19,9 +19,23 @@ pub fn esc(s: &str) -> String {
     o
 }
 
+/// As `esc`, but `\n` and `\t` stay, so multi-line output keeps its layout; `\r` and every other control character are escaped.
+pub fn esc_lines(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for part in s.split_inclusive(['\n', '\t']) {
+        let (body, keep) = match part.chars().last() {
+            Some(c @ ('\n' | '\t')) => (&part[..part.len() - 1], Some(c)),
+            _ => (part, None),
+        };
+        o.push_str(&esc(body));
+        o.extend(keep);
+    }
+    o
+}
+
 #[cfg(test)]
 mod tests {
-    use super::esc;
+    use super::{esc, esc_lines};
 
     #[test]
     fn line_and_paragraph_separators_are_escaped() {
@@ -40,5 +54,22 @@ mod tests {
             .map(|c| format!("U+{:04X}", c as u32))
             .collect();
         assert!(raw.is_empty(), "not escaped: {raw:?}");
+    }
+
+    #[test]
+    fn esc_lines_escapes_esc_csi_osc_bel_c1() {
+        assert_eq!(esc_lines("\x1b[31mred\x1b[0m"), "\\u{1b}[31mred\\u{1b}[0m");
+        assert_eq!(esc_lines("\x1b]0;title\x07"), "\\u{1b}]0;title\\u{07}");
+        assert_eq!(esc_lines("a\u{9b}31mb\u{9d}c"), "a\\u{9b}31mb\\u{9d}c");
+    }
+
+    #[test]
+    fn esc_lines_escapes_bidi_and_separators() {
+        assert_eq!(esc_lines("a\u{202e}b\u{2066}c\u{2028}d"), "a\\u{202e}b\\u{2066}c\\u{2028}d");
+    }
+
+    #[test]
+    fn esc_lines_keeps_newline_and_tab_and_escapes_cr() {
+        assert_eq!(esc_lines("a\nb\tc\rd"), "a\nb\tc\\rd");
     }
 }

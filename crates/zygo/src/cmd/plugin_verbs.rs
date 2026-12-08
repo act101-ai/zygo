@@ -12,11 +12,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use zygo_config::layers::seg;
 use zygo_config::{LoadContext, Merged, Severity, Violation};
-use zygo_core::esc;
 use zygo_core::module::order;
 use zygo_core::paths::Paths;
 use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_dir::SessionDir;
+use zygo_core::{esc, esc_lines};
 use zygo_plugin_host::session::{Session, SessionOpts};
 use zygo_plugin_host::{Call, CheckResult, Contribution, GitBuilder, Outcome, Point, Reply};
 
@@ -183,8 +183,8 @@ pub fn run_code(name: &str, args: &[String], tty: bool) -> Option<i32> {
     let c = plugins.contributions(Point::Verb).into_iter().find(|c| c.name == name)?;
     match plugins.call(&c, Call::Verb { args: args.to_vec(), tty }) {
         Outcome::Contributed(Reply::Verb(o)) => {
-            print_out(&o.stdout);
-            print_err(&o.stderr);
+            print_out(&esc_lines(&o.stdout));
+            print_err(&esc_lines(&o.stderr));
             Some(o.code)
         }
         Outcome::Contributed(_) => {

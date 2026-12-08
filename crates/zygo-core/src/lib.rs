@@ -17,7 +17,7 @@ pub mod update_state;
 pub mod verbs;
 
 pub use client::{Agent, ClientSpec, Dialect};
-pub use text::esc;
+pub use text::{esc, esc_lines};
 
 #[cfg(test)]
 mod tests {
