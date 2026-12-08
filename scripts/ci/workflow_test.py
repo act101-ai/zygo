@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scope  # noqa: E402
 
 WORKFLOWS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows")
-LEGS = ("scope", "scope-test", "fmt", "test-shard", "install", "premises", "cache")
+LEGS = ("scope", "scope-test", "fmt", "test-shard", "install", "premises", "cache", "check")
 HASH = "0123456789abcdef" * 4
 
 # A `cargo` that is first in PATH. It writes its arguments to STUB_LOG. Its exit status is 1 when the crate after
@@ -255,15 +255,16 @@ class Text(unittest.TestCase):
 
     def test_jobs(self):
         self.assertEqual(job_names(self.text),
-                         ["scope", "scope-test", "fmt", "test-shard", "install", "premises", "cache", "test", "record"])
+                         ["scope", "scope-test", "fmt", "test-shard", "install", "premises", "cache", "check", "test", "record"])
 
     def test_test_job_is_the_required_check_over_the_shards(self):
         # The main ruleset requires a check named `test`; a matrix job reports one check per shard, under its own name.
         self.assertIn("  test-shard:\n    name: test ${{ matrix.shard.id }}\n", self.text)
         text = job(self.text, "test")
-        self.assertTrue(text.startswith("  test:\n    needs: test-shard\n    if: always()\n    runs-on: ubuntu-latest\n"))
+        self.assertTrue(text.startswith("  test:\n    needs: [test-shard, check]\n    if: always()\n    runs-on: ubuntu-latest\n"))
         self.assertIn("          RESULT: ${{ needs.test-shard.result }}\n", text)
-        self.assertIn('          [ "$RESULT" = success ] || [ "$RESULT" = skipped ]\n', text)
+        self.assertIn("          CHECK: ${{ needs.check.result }}\n", text)
+        self.assertIn('[ "$RESULT" = success ] || [ "$RESULT" = skipped ]', text)
         self.assertNotIn("actions/checkout@", text)
         self.assertNotIn("github.token", text)
         self.assertNotIn("permissions:", text)
@@ -304,7 +305,7 @@ class Text(unittest.TestCase):
         self.assertIn("        run: python3 scripts/ci/scope.py plan\n", text)
         self.assertIn("          GH_TOKEN: ${{ github.token }}\n", text)
         self.assertIn("          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n", text)
-        for name in ("plan", "test_os", "install_os", "premises_os", "default_set", "test_shards"):
+        for name in ("plan", "test_os", "check_os", "install_os", "premises_os", "default_set", "test_shards"):
             self.assertIn("      %s: ${{ steps.plan.outputs.%s }}\n" % (name, name), text)
         # The job needs no history, and it has no diff base.
         self.assertNotIn("fetch-depth", self.text)
@@ -324,9 +325,44 @@ class Text(unittest.TestCase):
                           "        os: ${{ fromJSON(needs.scope.outputs.%s_os) }}\n" % name, text)
             self.assertIn("    runs-on: ${{ matrix.os }}\n", text)
 
+    def test_check_job_builds_the_binary_without_features_on_each_system(self):
+        text = job(self.text, "check")
+        self.assertIn("    needs: scope\n    if: needs.scope.outputs.check_os != '[]'\n", text)
+        self.assertIn("      fail-fast: false\n      matrix:\n        os: ${{ fromJSON(needs.scope.outputs.check_os) }}\n",
+                      text)
+        self.assertIn("    runs-on: ${{ matrix.os }}\n", text)
+        # One cargo call, on the native target of the runner, with no feature and no test.
+        self.assertEqual(script_lines(text).count("cargo check --locked -p zygo --bin zygo"), 1)
+        self.assertEqual(re.findall(r"^ *run: (cargo .*)$", text, re.M), ["cargo check --locked -p zygo --bin zygo"])
+        self.assertNotIn("--features", text)
+        self.assertNotIn("--all-features", text)
+        self.assertNotIn("--target", text)
+        self.assertNotIn("cargo test", text)
+        self.assertNotIn("persist-credentials: true", text)
+        # Linux: libdbus and the shared cache that the test shards read.
+        self.assertIn("libdbus-1-dev pkg-config", text)
+        self.assertIn("if: runner.os == 'Linux'", text)
+        self.assertIn("          shared-key: test\n          save-if: false\n", text)
+
+    def test_test_job_fails_when_check_failed(self):
+        # The script of the required check, run with each pair of results of the shards and of the check job.
+        text = script(step(job(self.text, "test"), "Shard results"))
+        for shards, check, passes in (("success", "success", True), ("skipped", "skipped", True),
+                                      ("success", "skipped", True), ("skipped", "success", True),
+                                      ("success", "failure", False), ("skipped", "failure", False),
+                                      ("success", "cancelled", False), ("failure", "success", False),
+                                      ("failure", "failure", False), ("cancelled", "success", False)):
+            done = subprocess.run(["bash", "-c", text], env=dict(os.environ, RESULT=shards, CHECK=check),
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode == 0, passes, (shards, check, done.stdout, done.stderr))
+
+    def test_check_job_is_in_the_plan_matrix_not_a_unit(self):
+        # The leg gets no result list: the record of the crate zygo is written by the test shard.
+        self.assertNotIn("upload-artifact", job(self.text, "check"))
+
     def test_cargo_tests_run_on_linux_only(self):
         for name in job_names(self.text):
-            if name not in ("test-shard", "cache", "fmt"):
+            if name not in ("test-shard", "cache", "fmt", "check"):
                 self.assertNotIn("cargo ", script_lines(job(self.text, name)), name)
         # The fmt job runs the format check and no test.
         self.assertNotIn("cargo test", script_lines(job(self.text, "fmt")))
@@ -444,7 +480,7 @@ class RecordJob(unittest.TestCase):
                       "github.event.pull_request.head.repo.full_name == github.repository) }}\n", self.text)
 
     def test_needs_permissions_and_no_checkout(self):
-        self.assertIn("    needs: [scope, scope-test, test, install, premises]\n", self.text)
+        self.assertIn("    needs: [scope, scope-test, test, check, install, premises]\n", self.text)
         self.assertIn("    continue-on-error: true\n    permissions:\n      contents: write\n", self.text)
         self.assertNotIn("actions/checkout", self.text)
         self.assertIn("        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 ", self.text)
@@ -463,6 +499,7 @@ class RecordJob(unittest.TestCase):
                      "RECORD_PLAN: ${{ needs.scope.outputs.plan }}",
                      "RECORD_SCOPE: ${{ needs.scope.result }}",
                      "RECORD_SCOPE_TEST: ${{ needs.scope-test.result }}",
+                     "RECORD_CHECK: ${{ needs.check.result }}",
                      "RECORD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}",
                      "RECORD_LISTS: ${{ runner.temp }}/ci-result"):
             self.assertIn("          " + line + "\n", text)

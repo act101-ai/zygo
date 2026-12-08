@@ -102,13 +102,15 @@ pub fn open_with(paths: &Paths, session_dir: Option<&SessionDir>, merged: &dyn F
     if !any {
         return None;
     }
-    let (set, lines, _) = zygo_launch::plugin_host::select(paths, &m, &sel, &[], Instant::now() + SELECT_BOUND);
-    print_lines(&lines);
-    if set.plugins.is_empty() {
-        return None;
-    }
+    // The scratch folder holds the copy of the plugin set (PH§6.2); it goes with the folder.
     let scratch = scratch_dir(paths)?;
     let sd = SessionDir::new(scratch.clone());
+    let (set, lines, _) = zygo_launch::plugin_host::select(paths, &m, &sel, &[], Instant::now() + SELECT_BOUND, &sd);
+    print_lines(&lines);
+    if set.plugins.is_empty() {
+        let _ = std::fs::remove_dir_all(&scratch);
+        return None;
+    }
     if let Err(e) = set.save(&sd) {
         print_err(&format!("zygo: cannot write the plugin set: {}; zygo plugins off\n", esc(&format!("{e:#}"))));
         let _ = std::fs::remove_dir_all(&scratch);
