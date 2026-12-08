@@ -12,3 +12,4 @@
 - A tmux call cut by the workspace hook budget still prints "tmux timed out after 2 s" [plugins/zygo-workspace/src/mux/mod.rs:512] (found in ML-2)
 - OC-PARSE stays `fail`: the live check expects `run -mzygo/code` to give a model, and OpenCode 2.4.3 refuses it (P3) [docs/live-checks.md] (found in OP-1)
 - `EXTERNAL` in the pin parser is a hard-coded list that duplicates the external source of `marketplace.toml` and can drift from it [crates/zygo-config/src/pin_parse.rs] (found in MP-3)
+- A user `[provider.claude.flags]` table with no `kind` replaces the built-in `claude` kind, so the provider loads as `ApiKey` and its route is dropped [crates/zygo-config] (found in PX-1)
