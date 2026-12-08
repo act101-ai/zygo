@@ -21,8 +21,9 @@ in the session.
      base that the operator or the project declares; the default branch.
      Never the branch's own upstream. With no commit after the base, there
      is nothing to deliver: say so and stop.
-   - **A graph** with a `TODO` or `IN-PROGRESS` node is not finished: say
-     so and stop.
+   - **A graph** with a node that is not `DONE` or `DROPPED`: name the
+     nodes. Do not stop. The PR body lists them as carried to the backlog,
+     and step 3 moves them.
 
 2. **Review,** only when no Log has a `completion review` entry (Small
    work): the review, its fix pass and the full floor (common §9, §7).
@@ -30,17 +31,38 @@ in the session.
    brief by hand: the diff range, the request, and the rules and
    severity scale of common §9. The backlog lines go in the PR body.
 
-3. **Read the CI configuration** one time, to know what a push starts.
+3. **Close the program,** with a graph. Run `report` first, for step 8.
+   Then run
+   `work_graph.py close <graph> --sweep --approval "<words>"` and commit
+   its changes in the delivery branch.
+   - It carries each node that is not `DONE` or `DROPPED` to `backlog.md`
+     as an open line.
+   - It adds a closeout row to `decisions.md`: `approved` with the words,
+     `proposed` without `--approval`.
+   - A merged delivery PR leaves no `graph.md`, `history.md` or `nodes/`
+     behind. `decisions.md`, `design.md` and a `backlog.md` with open lines
+     stay (format §1).
+   - `--sweep` also closes each other program of the repository whose
+     nodes are all `DONE` or `DROPPED`, in the same PR. It keeps a program
+     that a still-open program's files name; report it.
+   - For `<words>`, quote exactly what the operator wrote in this session
+     to authorize the delivery (for example "ship it"). Never invent them:
+     with none, leave `--approval` out.
+   - Keep the ledger summary that `close` prints for the PR body and the
+     report.
+
+4. **Read the CI configuration** one time, to know what a push starts.
    Do not run a local copy of the CI matrix.
 
-4. **Open the PR** one time, as ready, after Gate 2 (common §6).
+5. **Open the PR** one time, as ready, after Gate 2 (common §6).
    - Merge the base into the work branch only for a conflict.
    - Use the project's conventions for the title and the body. Otherwise
      the body gives what changed, why, each check with its result, the
-     review result and the open items.
+     review result, the open items and a "Ledger" section with the ledger
+     summary of `close`.
    - A rejected push: merge the new remote commits and push again.
 
-5. **One CI round.** Wait by common §10.
+6. **One CI round.** Wait by common §10.
    - On a failure, read the log of the failing job. Fix what the work
      caused, test-first.
    - All fixes for one CI round go in one push.
@@ -49,13 +71,14 @@ in the session.
      is no graph).
    - Report a failure that the work did not cause, with the log excerpt.
 
-6. **Review feedback** from a PR reviewer. Read every item first. Check
+7. **Review feedback** from a PR reviewer. Read every item first. Check
    each item against the code. Fix the correct ones test-first, in one
    push. Answer each item where it was raised.
 
-7. **Report** the branch, the base, the PR link, each check with its
-   result, and the CI and PR state. With a graph, the state comes from
-   `report` (common §10).
+8. **Report** the branch, the base, the PR link, each check with its
+   result, the ledger summary of `close`, each program that the sweep
+   kept, and the CI and PR state. With a graph, the state comes from the
+   `report` of step 3 (common §10).
 
 ## After delivery
 

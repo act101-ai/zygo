@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check, schedule, report and archive a work graph.
+"""Check, schedule, report, archive and close a work graph.
 
 Bundled with the work-graph companion of the plan-work and execute-work
 skills. Standard library only.
@@ -9,6 +9,9 @@ skills. Standard library only.
     work_graph.py status  <graph.md>   counts per state, the ready set, the schedule, stuck nodes
     work_graph.py archive <graph.md> [--dry-run]
                                        move closed rows and old Log entries to history.md
+    work_graph.py close   <graph.md> [--dry-run] [--approval "<words>"] [--sweep [--repo <dir>]]
+                                       carry unfinished nodes to backlog.md, then delete graph.md,
+                                       history.md and nodes/ (and a backlog.md with no open line)
 
     --rows <file|->  read the nodes from a custom ledger's JSON export instead of
                      the node table (check, ready, status; archive then moves only
@@ -34,6 +37,8 @@ import datetime as dt
 import importlib.util
 import json
 import re
+import shutil
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -68,6 +73,11 @@ DEFAULT_PARALLEL = 3  # operator decision 2026-10-21
 GRAPH = "graph.md"
 HISTORY = "history.md"
 DECISIONS = "decisions.md"
+BACKLOG = "backlog.md"
+MARKER = "<!-- work-graph -->"
+SIZE_RE = re.compile(r"(\d+)\s*🥟")
+NODES = "nodes"
+BACKLOG_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
 DECISION_HEADER = ("ID", "Date", "Decision", "By", "Reason", "State")
 DECISION_ID_RE = re.compile(r"^D[1-9]\d*$")
 DECISION_BY = ("operator", "author")
@@ -80,6 +90,12 @@ graph commands (this file):
   status  <graph.md>     counts per state, the ready set, the schedule, stuck nodes
   archive <graph.md> [--dry-run]
                          move closed rows and old Log entries to history.md
+  close   <graph.md> [--dry-run] [--approval "<words>"] [--sweep [--repo <dir>]]
+                         carry each node that is not DONE or DROPPED to backlog.md, record a decision (approved in
+                         the --approval words, else proposed),
+                         then delete graph.md, history.md, nodes/ and a backlog.md with no open line;
+                         --sweep also closes each other finished program of the repository,
+                         unless an open program's files name its graph.md, history.md or nodes/
 """
 
 
@@ -785,16 +801,159 @@ def archive(graph: Graph, dry_run: bool = False) -> list[str]:
     return moves
 
 
+def open_backlog_lines(path: Path) -> list[str]:
+    """The open lines of backlog.md: list items that are not struck through (~~text~~)
+    and not checked ([x])."""
+    lines = read_lines(path) or []
+    items = [m.group(1).strip() for m in map(BACKLOG_ITEM_RE.match, lines) if m]
+    return [i for i in items if not (i.startswith("~~") and i.endswith("~~")) and not i.lower().startswith("[x]")]
+
+
+def backlog_line(graph: Graph, row: Row) -> str:
+    """One open backlog line for an unfinished node: its id, title, state and
+    dependencies, and the contract fields of its node file (the file is deleted)."""
+    head = f"- {row.id} {row.node} (state: {row.state}; depends: {', '.join(row.depends) or NONE})."
+    fields = contract(graph, row.id) or {}
+    return " ".join([head] + [f"{k}: {fields[k]}." for k in CONTRACT_FIELDS if k in fields])
+
+
+def row_size(row: Row) -> int | None:
+    """The size in 🥟 that the Node or Refs cell of a row carries (`3 🥟`), or None."""
+    match = SIZE_RE.search(row.node) or SIZE_RE.search(row.refs)
+    return int(match.group(1)) if match else None
+
+
+def ledger_summary(graph: Graph, unfinished: list[Row], decision_lines: list[str] | None, backlog_before: int) -> list[str]:
+    """The ledger lines that `close` prints first: nodes by final state with their
+    🥟 totals (a total only when a row of the group carries a size), the decision
+    rows by state (after the closeout row), and the open backlog lines before and after."""
+    def group(name: str, rows: list[Row]) -> str:
+        sizes = [n for n in map(row_size, rows) if n is not None]
+        return f"{name} {len(rows)}" + (f" ({sum(sizes)} 🥟)" if sizes else "")
+
+    rows = graph.all_rows()
+    nodes = [("DONE", [r for r in rows if r.state == "DONE"]),
+             ("DROPPED", [r for r in rows if r.state.startswith("DROPPED(")]),
+             ("carried to backlog", unfinished)]
+    tally = {"approved": 0, "open": 0, "replaced": 0, "other": 0}
+    for _, cells in decision_table(decision_lines)[1] if decision_lines is not None else []:
+        kind = cells[-1].split(" ", 1)[0]
+        tally[kind if kind in tally else "other"] += 1
+    decisions_text = " · ".join(f"{k} {v}" for k, v in tally.items()) if decision_lines is not None else "none"
+    return ["ledger: nodes " + " · ".join(group(n, r) for n, r in nodes),
+            f"ledger: decisions {decisions_text}",
+            f"ledger: backlog open lines before {backlog_before} · after {backlog_before + len(unfinished)}"]
+
+
+def close(graph: Graph, dry_run: bool = False, approval: str | None = None) -> list[str]:
+    """Close the program: carry each node that is not DONE or DROPPED to backlog.md
+    as an open line, record the closeout in decisions.md, then delete graph.md,
+    history.md and nodes/, and backlog.md when it has no open line. decisions.md,
+    design.md and every other file stay. Returns one line per change."""
+    run = load_run()
+    if run is None:
+        raise ValueError("close needs work_graph_run.py beside work_graph.py")
+    root = graph.root
+    unfinished = [r for r in graph.all_rows() if not r.closed]
+    before = len(open_backlog_lines(root / BACKLOG))
+    lines = run.ledger_lines(graph) if unfinished else graph.docs.get(DECISIONS)
+    out: list[str] = []
+    if unfinished:
+        added = [backlog_line(graph, r) for r in unfinished]
+        out += [f"{'would add' if dry_run else 'added'} {r.id} {r.state} to {root / BACKLOG}" for r in unfinished]
+        ids = ", ".join(r.id for r in unfinished)
+        text = f"Closeout of the program: {ids} not finished; carried to {BACKLOG}, graph files deleted"
+        if approval is None:
+            new_id = run.add_decision(
+                lines, f"{text}. Rule: graph-format.md, life cycle (unfinished rows go to the backlog at closeout)",
+                "author", "the delivery closes the program; no operator words were given", "proposed")
+        else:
+            new_id = run.add_decision(lines, text, "operator", "the operator authorized the delivery",
+                                      run.approved_state(approval))
+        out.append(f"{'would add' if dry_run else 'added'} {new_id} to {root / DECISIONS}")
+        if not dry_run:
+            write_docs(graph, {DECISIONS: lines})
+            old = read_lines(root / BACKLOG)
+            body = old if old is not None else ["# Backlog", ""]
+            while body and not body[-1].strip():
+                body.pop()
+            (root / BACKLOG).write_text("\n".join(body + [""] * (old is None) + added) + "\n", encoding="utf-8")
+    out = ledger_summary(graph, unfinished, lines, before) + out
+    targets = [root / GRAPH, root / HISTORY, root / NODES]
+    if (root / BACKLOG).is_file() and not unfinished and not open_backlog_lines(root / BACKLOG):
+        targets.append(root / BACKLOG)
+    found = [t for t in targets if t.exists()]
+    if not dry_run:
+        for target in found:
+            if target.is_dir():
+                shutil.rmtree(target)
+            else:
+                target.unlink()
+    return out + [f"{'would delete' if dry_run else 'deleted'} {t}" for t in found]
+
+
+def repo_root(start: Path) -> Path:
+    """The top of the git work tree that holds `start`."""
+    done = subprocess.run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise ValueError(f"{start}: not in a git work tree; name the repository with --repo")
+    return Path(done.stdout.strip())
+
+
+def program_references(program: Path, name: str) -> str | None:
+    """The first file of `program` that names `<name>/graph.md`, `<name>/history.md` or
+    `<name>/nodes/`, or None."""
+    pattern = re.compile(re.escape(name) + r"/(?:graph\.md|history\.md|nodes/)")
+    for path in sorted(p for p in program.rglob("*") if p.is_file()):
+        try:
+            if pattern.search(path.read_text(encoding="utf-8")):
+                return str(path)
+        except (UnicodeDecodeError, OSError):
+            continue
+    return None
+
+
+def sweep(graph: Graph, repo: Path, dry_run: bool = False, approval: str | None = None) -> list[str]:
+    """Close every other program of the repository (`docs/*/<program>/graph.md` with the
+    work-graph marker) whose nodes are all DONE or DROPPED. A program that an open
+    program's files reference stays, and the line names the reference. A program that
+    cannot be read stays, and the line says why. Returns one line per change, each
+    prefixed with the program's name."""
+    found = []
+    for path in sorted(repo.glob("docs/*/*/graph.md")):
+        if path.parent.resolve() != graph.root.resolve() and MARKER in path.read_text(encoding="utf-8", errors="replace"):
+            found.append(load(path))
+    broken = {g.root: (conflict_markers(g) or g.malformed) for g in found}
+    open_programs = [g for g in found if not broken[g.root] and any(not r.closed for r in g.all_rows())]
+    out: list[str] = []
+    for other in found:
+        name = other.root.name
+        if broken[other.root]:
+            out += [f"{name}: kept, {line}" for line in broken[other.root]]
+        elif other in open_programs:
+            continue
+        elif ref := next(filter(None, (program_references(o.root, name) for o in open_programs)), None):
+            out.append(f"{name}: kept, referenced by {ref}")
+        else:
+            out += [f"{name}: {line}" for line in close(other, dry_run, approval)]
+    return out
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The parser of the graph commands. The run commands have their own (work_graph_run.py)."""
     run = load_run()
     parser = argparse.ArgumentParser(prog="work_graph.py", description=__doc__.splitlines()[0],
                                      epilog=USAGE + ("\n" + run.USAGE if run else ""),
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["check", "ready", "status", "archive"])
+    parser.add_argument("command", choices=["check", "ready", "status", "archive", "close"])
     parser.add_argument("graph", type=Path, help="the path of graph.md")
     parser.add_argument("--rows", help="a custom ledger's JSON export (file, or - for stdin)")
-    parser.add_argument("--dry-run", action="store_true", help="archive: report the moves, write nothing")
+    parser.add_argument("--dry-run", action="store_true", help="archive, close: report the moves, change nothing")
+    parser.add_argument("--sweep", action="store_true",
+                        help="close: also close each other program of the repository whose nodes are all closed")
+    parser.add_argument("--approval", metavar="WORDS",
+                        help="close: the operator's own words; the closeout row is approved in them (else proposed)")
+    parser.add_argument("--repo", type=Path, help="close --sweep: the repository (default: the git top level)")
     return parser
 
 
@@ -813,14 +972,25 @@ def main(argv: list[str] | None = None) -> int:
             print(f"rows: not valid JSON ({err})")
             return 1
     graph = load(args.graph, rows=rows)
-    if args.command == "archive":
-        refusals = ([f"{graph.path}: not found"] if graph.missing else []) or conflict_markers(graph) or graph.malformed
+    if args.command != "close" and (args.sweep or args.approval is not None):
+        print("--sweep and --approval belong to close")
+        return 1
+    if args.approval is not None and not args.approval.strip():
+        print("--approval needs the operator's words")
+        return 1
+    if args.command in ("archive", "close"):
+        closed_already = args.command == "close" and graph.missing
+        refusals = [] if closed_already else ([f"{graph.path}: not found"] if graph.missing else []) \
+            or conflict_markers(graph) or graph.malformed
         if refusals:
             for line in refusals:
                 print(line)
             return 1
         try:
-            moves = archive(graph, dry_run=args.dry_run)
+            moves = [f"{graph.path}: already closed"] if closed_already else \
+                close(graph, args.dry_run, args.approval) if args.command == "close" else archive(graph, dry_run=args.dry_run)
+            if args.sweep:
+                moves += sweep(graph, args.repo or repo_root(graph.root), args.dry_run, args.approval)
         except ValueError as err:
             print(err)
             return 1

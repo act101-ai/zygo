@@ -24,6 +24,7 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 
 ## Planned
 
+- Marketplacing (operator, 2026-12-08, "put marketplacing on the backlog"): deliver act-lite through its own marketplace (`act-lite-marketplace` of `act101-ai/act-lite`, source `./plugin`) as an external entry of the zygo marketplace, in place of the copy in `marketplace/plugins/act-lite/` (D16, MK§6.2). Needs: a plugin in a subfolder of an external source (PS§6.1, PS§6.3), the trust rule for it (PS§6.11), and a decision row that replaces D16. Gain: an act-lite release reaches users with no zygo PR or release.
 - Subagent background tasks (operator, 2026-12-06, "yes"): a subagent leaves wait loops running after it finishes (for example `while pgrep -f "<text>"; do sleep 5; done`, where `pgrep -f` matches the loop's own shell, or `until grep -q … <task output>` on a task that was stopped), and the loops keep the subagent from finishing. Plan: a live premise first — the `SubagentStop` payload's `background_tasks` with a running task, and whether a block makes the subagent stop its tasks — then zygo's `SubagentStop` hook blocks once when `background_tasks` is not empty and lists the tasks to stop (`crates/zygo-launch/src/client/claude_code/mod.rs` `SubagentStop` rows). [phase7]
 
 ## Medium
