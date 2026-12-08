@@ -77,7 +77,8 @@ pub const ENV_NAMES: &[&str] = &[
 
 /// The core config sections that no plugin may read (D47): they hold credentials.
 /// These are the config names of D3: `provider`, `serve` and `marketplace` hold credentials. `server` is declarable
-/// but a plugin reads it through [`without_token`].
+/// but a plugin reads it through [`without_token`]. Each name is a TOML key: `marketplace` is the key of the list
+/// `Config.marketplaces` (`[[marketplace]]`), not `marketplaces`.
 pub const CREDENTIAL_SECTIONS: &[&str] = &["provider", "serve", "marketplace"];
 
 /// The TOML text of the core config section `name` as a plugin may read it: the key `token` of `server` is removed
@@ -233,5 +234,24 @@ impl PluginSource {
     /// `<marketplace>:<name>`, the form of a plugin in the load lines.
     pub fn label(&self) -> String {
         format!("{}:{}", self.marketplace, self.manifest.name)
+    }
+}
+
+#[cfg(test)]
+mod credential_sections_tests {
+    use super::CREDENTIAL_SECTIONS;
+
+    /// Each name of `CREDENTIAL_SECTIONS` is a top-level key of the serialized core config, so a rename of a key in
+    /// `zygo-config` fails here.
+    #[test]
+    fn credential_sections_are_top_level_config_keys() {
+        let config: zygo_config::Config =
+            toml::from_str("[provider.p]\nkind = \"api-key\"\n\n[[marketplace]]\nname = \"m\"\nsource = \"https://example.com/m.git\"\n")
+                .expect("config parses");
+        let text = toml::to_string(&config).expect("config serializes");
+        let table: toml::Table = text.parse().expect("serialized config is TOML");
+        for name in CREDENTIAL_SECTIONS {
+            assert!(table.contains_key(*name), "`{name}` is not a top-level key of the core config:\n{text}");
+        }
     }
 }
