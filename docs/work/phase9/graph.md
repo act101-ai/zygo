@@ -28,9 +28,9 @@
 |----|------|---------|-------|------------|------|
 | J1 | Only the first-party `zygo-work` supplies the `role-guard` and `work` hooks; another plugin's hook of that name is dropped with one warning line (review M2) · 5 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/phase9/J1; attempts=0 |
 | J2 | The `warn` lines of the `work` hook pass the scrub of module text before stderr (review M3) · 2 🥟 | J1 | TODO | implementation | — |
-| J3 | `drain::hooks_off` stops its `settings.json` read at a size cap (H2 report) · 1 🥟 | — | TODO | implementation | — |
-| J4 | The test `run_until_gives_the_output_read_so_far_when_a_child_holds_the_pipe` cannot fail with ETXTBSY (PR #409 CI) · 2 🥟 | — | TODO | implementation | — |
-| J5 | On non-unix, `SessionView::load` refuses a linked `view.json`; the 1 MiB cap stays (review L3) · 2 🥟 | — | TODO | implementation | — |
+| J3 | `drain::hooks_off` stops its `settings.json` read at a size cap (H2 report) · 1 🥟 | — | DONE | implementation | f24918f3; acceptance pass |
+| J4 | The test `run_until_gives_the_output_read_so_far_when_a_child_holds_the_pipe` cannot fail with ETXTBSY (PR #409 CI) · 2 🥟 | — | DONE | implementation | e22c2c38; acceptance pass |
+| J5 | On non-unix, `SessionView::load` refuses a linked `view.json`; the 1 MiB cap stays (review L3) · 2 🥟 | — | DONE | implementation | db70f92f; acceptance pass |
 | J6 | The doctor preview fail line holds no panic payload, the panic guard swaps no process-wide hook per call, and `plugin_segments` runs under the guard (review L4, H9 report) · 3 🥟 | — | TODO | judgment | — |
 | J7 | A plugin gets no provider `key` ref or `account` through a declared section, and `user_sets` answers "not set" for a credential key and `server.token` (review L5) · 3 🥟 | J4 | TODO | judgment | — |
 | J8 | A refused `zygo marketplace add` removes no old cache and no stale probe (H3 report) · 1 🥟 | — | TODO | mechanical | — |
@@ -42,3 +42,4 @@
 | Date | Event |
 |------|-------|
 | 2026-12-08 | Graph created from the operator's approval of the 10-item phase-8 backlog list. |
+| 2026-12-08 | J1 attempt 1 (e2c75e2d): first_party_hooks drops other plugins' role-guard and work hooks; gap: at load the first plugin to give a hook name keeps it (host.rs:149-152), so an earlier plugin's role-guard refuses zygo-work's hook and no guard runs |

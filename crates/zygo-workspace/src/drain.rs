@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use zygo_core::session_dir::SessionDir;
+use zygo_core::session_view::VIEW_MAX;
 use zygo_proxy::client::SessionStatus;
 
 use crate::activity::Activity;
@@ -22,13 +23,14 @@ pub const EVENTS_OFF: &str = "member events off: launched with --bare, --pure or
 /// AU26 hooks off (FIX-24): `true` only when the session folder's `settings.json` is a JSON object whose top-level
 /// `disableAllHooks` is `true`. It reads the merged settings file that zygo wrote and the agent runs with (the only
 /// source a launch can turn hooks off from, AU26). It never waits on a FIFO; on unix it never follows a link (on
-/// other systems a link is followed, as `activity::read`). No size or time limit. Every other outcome is `false`.
+/// other systems a link is followed, as `activity::read`). The read stops one byte past `VIEW_MAX` (1 MiB); a larger
+/// file counts as hooks on. Every other outcome is `false`.
 pub fn hooks_off(dir: &SessionDir) -> bool {
     let Ok(Opened::File(mut f)) = open_nofollow(std::fs::OpenOptions::new().read(true), &dir.settings_json()) else {
         return false;
     };
     let mut bytes = Vec::new();
-    if f.read_to_end(&mut bytes).is_err() {
+    if f.by_ref().take(VIEW_MAX + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > VIEW_MAX {
         return false;
     }
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else {

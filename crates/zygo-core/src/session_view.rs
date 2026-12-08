@@ -284,7 +284,8 @@ impl SessionView {
 
     /// Reads `view.json`. A FIFO does not make the read wait: on unix the open is `O_NONBLOCK`, and a FIFO is the
     /// error `<path>: is a FIFO`; every other entry gives the result of a plain read (`O_NONBLOCK` is cleared before
-    /// it). A link is refused: on unix the open is `O_NOFOLLOW`, so a link is an open error. A file larger than `VIEW_MAX`
+    /// it). A link is refused: on unix the open is `O_NOFOLLOW`, so a link is an open error; elsewhere `refuse_link` checks
+    /// `symlink_metadata` before the open. A file larger than `VIEW_MAX`
     /// (1 MiB) is the error `<path>: larger than <VIEW_MAX> bytes`; the read stops one byte past the cap (SL-8 L4, D2,
     /// 2026-12-07; this reverses FIX-22 "a link is followed, no size cap"). Because of the `O_NONBLOCK`
     /// open, for a device that waits at open, such as a tty with no carrier, the wait moves from the open to the
@@ -312,7 +313,9 @@ impl SessionView {
             options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | nofollow);
         }
         #[cfg(not(unix))]
-        let _ = follow;
+        if !follow {
+            refuse_link(&path)?;
+        }
         let mut f = options.open(&path).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
         #[cfg(unix)]
         {
@@ -346,6 +349,17 @@ impl SessionView {
     /// Unique temp file, then rename.
     pub fn save(&self, dir: &SessionDir) -> anyhow::Result<()> {
         write_atomic(&dir.view_json(), &serde_json::to_vec(self)?)
+    }
+}
+
+/// The link check of `SessionView::load` on a system without `O_NOFOLLOW`: a link, also a dangling one, is the error
+/// `<path>: is a link`; a regular file and a missing path pass (the open reports a missing path). The check and the open
+/// are two steps: a link made between them is followed, and the `VIEW_MAX` cap still bounds the read (J5, D4).
+#[cfg_attr(unix, allow(dead_code))]
+fn refuse_link(path: &std::path::Path) -> anyhow::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => anyhow::bail!("{}: is a link", path.display()),
+        _ => Ok(()),
     }
 }
 
@@ -406,6 +420,23 @@ mod tests {
         assert!(super::SessionView::load(&dir).is_err());
         // The member `SessionStart` reads the session text through a link, with the same cap and FIFO check.
         assert!(super::SessionView::load_through_link(&dir).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test] // J5: the link check refuses a link, also a dangling one; a regular file and a missing path pass
+    fn link_check_refuses_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real.json");
+        std::fs::write(&real, valid_view_bytes()).unwrap();
+        assert!(super::refuse_link(&real).is_ok());
+        assert!(super::refuse_link(&tmp.path().join("missing.json")).is_ok());
+        let link = tmp.path().join("link.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let e = super::refuse_link(&link).unwrap_err().to_string();
+        assert_eq!(e, format!("{}: is a link", link.display()));
+        let dangling = tmp.path().join("dangling.json");
+        std::os::unix::fs::symlink(tmp.path().join("gone.json"), &dangling).unwrap();
+        assert!(super::refuse_link(&dangling).is_err());
     }
 
     #[cfg(unix)]
