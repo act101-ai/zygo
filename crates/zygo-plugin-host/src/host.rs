@@ -68,6 +68,7 @@ pub struct Host {
     log: Arc<dyn LogSink>,
     ticker: Option<Arc<TickerGuard>>,
     env: Option<Arc<HostEnv>>,
+    check_rights: bool,
 }
 
 impl Host {
@@ -92,13 +93,21 @@ impl Host {
                 Some(Arc::new(TickerGuard(stop)))
             }
         };
-        Ok(Host { engine, linker, log: opts.log, ticker, env: None })
+        Ok(Host { engine, linker, log: opts.log, ticker, env: None, check_rights: true })
     }
 
     /// The host with the environment of the session's plugins: their config, roots, result store, session facts and
     /// git builder (PH§6.4, PH§6.6). Without it the imports that need it answer as empty or not available.
     pub fn with_env(mut self, env: HostEnv) -> Host {
         self.env = Some(Arc::new(env));
+        self
+    }
+
+    /// The host that skips the check of a component against its manifest at load (PH§6.7), so a test can drive the
+    /// guard of each host function with a component that imports more than its manifest grants. Not for the launcher.
+    #[doc(hidden)]
+    pub fn without_rights_check(mut self) -> Host {
+        self.check_rights = false;
         self
     }
 
@@ -225,6 +234,15 @@ impl Host {
                     ));
                 }
             };
+        }
+        // PH§6.7: the check of the component against its manifest, from the names already read for the checks above; a
+        // cache edited after the approval step gives no undeclared import.
+        let inspected = crate::inspect::Inspected {
+            exports: ty.exports(&self.engine).map(|(name, _)| name.to_string()).collect(),
+            imports: ty.imports(&self.engine).map(|(name, _)| name.to_string()).collect(),
+        };
+        if let Some(error) = self.check_rights.then(|| crate::rights::check(m, &inspected)).as_ref().and_then(|e| e.first()) {
+            return Err(format!("plugin {}: {}; plugin off", zygo_core::esc(&label), zygo_core::esc(error)));
         }
         let pre = self.linker.instantiate_pre(&component).map_err(|e| format!("plugin {label}: does not link: {e}; plugin off"))?;
         Ok(Loaded { label, manifest: m.clone(), first_party, pre, exports, instance: None, off: None })
