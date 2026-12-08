@@ -20,7 +20,7 @@ use zygo_plugin_host::testing::component;
 const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 /// A plugin with a verb, a doctor check and a config check. The first letter of a name picks the reply:
-/// - verb: `b` traps; `e` gives its first argument as stdout, code 0; any other gives stdout `out\n`, stderr `err\n`,
+/// - verb: `b` traps; `e` gives its first argument as stdout and as stderr, code 0; any other gives stdout `out\n`, stderr `err\n`,
 ///   code 3.
 /// - doctor check: `s` gives ok `fine`, `i` gives warn `slow`, any other gives fail `broken`.
 /// - config check: an empty table gives no error; any other gives one error, the table text.
@@ -67,11 +67,11 @@ const WAT: &str = r#"(module
       (then unreachable))
     (if (i32.eq (i32.load8_u (local.get 0)) (i32.const 101))
       (then
-        ;; verb-output { stdout: args[0], stderr: "", code: 0 } at 1056
+        ;; verb-output { stdout: args[0], stderr: args[0], code: 0 } at 1056
         (i32.store (i32.const 1056) (i32.load (local.get 2)))
         (i32.store (i32.const 1060) (i32.load (i32.add (local.get 2) (i32.const 4))))
-        (i32.store (i32.const 1064) (i32.const 0))
-        (i32.store (i32.const 1068) (i32.const 0))
+        (i32.store (i32.const 1064) (i32.load (local.get 2)))
+        (i32.store (i32.const 1068) (i32.load (i32.add (local.get 2) (i32.const 4))))
         (i32.store (i32.const 1072) (i32.const 0))
         (return (i32.const 1056))))
     (i32.const 1024))
@@ -192,7 +192,16 @@ fn a_plugin_verb_writes_its_stdout_and_stderr_and_exits_with_its_code() {
     let o = zygo(h.path(), Some(&sd), &["hello", "a"]);
     assert_eq!((text(&o.stdout), text(&o.stderr), o.status.code()), ("out\n".into(), "err\n".into(), Some(3)));
     let o = zygo(h.path(), Some(&sd), &["echo", "first", "--save", "second"]);
-    assert_eq!((text(&o.stdout), text(&o.stderr), o.status.code()), ("first".into(), String::new(), Some(0)));
+    assert_eq!((text(&o.stdout), text(&o.stderr), o.status.code()), ("first".into(), "first".into(), Some(0)));
+}
+
+#[test] // PH§6.16: a verb's stdout and stderr reach the terminal with each control sequence escaped, line feeds kept
+fn plugin_verb_output_escapes_control_sequences_and_keeps_line_feeds() {
+    let h = home("");
+    let sd = session(h.path(), "");
+    let o = zygo(h.path(), Some(&sd), &["echo", "a\x1b[31mred\x07\nb\u{9b}c"]);
+    let want = "a\\u{1b}[31mred\\u{07}\nb\\u{9b}c";
+    assert_eq!((text(&o.stdout), text(&o.stderr), o.status.code()), (want.into(), want.into(), Some(0)));
 }
 
 #[test] // PH§6.5: a verb fault exits 1 with one line that names the plugin
