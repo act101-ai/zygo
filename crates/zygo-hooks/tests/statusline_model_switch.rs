@@ -80,7 +80,7 @@ fn switch_in_passthrough_shows_the_stdin_model_and_its_catalog_window() {
             && c.contains(&format!("{CTX} 150k/200k"))
             && !c.contains("t-big")
             && !c.contains("T small")
-            && !c.contains('⇣'),
+            && !c.contains("600k"),
         "{c}"
     );
     // 75 % of the window: 4 of 5 cells.
@@ -155,7 +155,7 @@ fn override_off_still_shows_after_a_switch() {
     let before = SessionStatus { compact: Some(WindowArg::Off), threshold: None, effective_window: None, ..served(Some("claude-t-big"), Some(true)) };
     let s = follow_stdin_model(before, &stdin(json!({ "model": { "id": "claude-t-small" } })), A, catalog);
     assert_eq!((s.compact, s.threshold, s.context_window), (Some(WindowArg::Off), None, Some(200_000)));
-    assert!(hud(&s).contains("⇣off"));
+    assert!(hud(&s).contains("150k/200k ▰▰▰▰▱ off"), "{}", hud(&s));
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn catalog_row_is_matched_by_upstream_model_on_the_dialect() {
         catalog()
     });
     assert_eq!((&s, loads.get()), (&steady, 1));
-    assert!(hud(&s).contains("⇣600k"));
+    assert!(hud(&s).contains(" 600k"));
     // A switch to an alias row shows the row id, as the proxy reports it, with the row's window.
     let s = follow_stdin_model(served(Some("claude-t-big"), Some(true)), &up, A, catalog);
     assert_eq!((s.model.as_deref(), s.context_window, s.threshold), (Some("t-alias"), Some(400_000), None));

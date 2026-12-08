@@ -527,7 +527,7 @@ fn h14_16_spend_forms_of_unpriced_requests() {
 // ---- H§14 #17 ----
 
 /// H§14 #17 and review focus 7: a status reply of an older server parses with every new field `None`; the HUD has
-/// no model, mode, tokens, spend or `⇣` segment and keeps `ctx <used>/-`; the fetch counts as a success.
+/// no model, mode, tokens, spend or threshold segment and keeps `ctx <used>/-`; the fetch counts as a success.
 #[test]
 #[ignore = "timing: collect waits only 200 ms for the stdin that sets the asserted cwd and effort"]
 fn h14_17_old_status_reply_drops_only_the_new_segments() {
@@ -1044,7 +1044,7 @@ fn h14_27_cache_holds_data_and_stdin_is_fresh() {
     assert_eq!(fx.cache()["v"].as_u64(), Some(2));
 }
 
-/// The cache keeps the `⇣` value and the bar denominator in place of the window fields of the reply (H-C4, AU17,
+/// The cache keeps the threshold value and the bar denominator in place of the window fields of the reply (H-C4, AU17,
 /// AU28), and the render from the cache equals the render of the reply.
 #[test]
 #[ignore = "timing: collect waits only 200 ms for the stdin that sets the asserted cwd and effort"]
@@ -1053,7 +1053,7 @@ fn cache_keeps_the_threshold_mark_and_the_bar_denominator() {
     let server = Server::ok(&with);
     let fx = Fx::served(&server);
     let d = fx.run(&[], T);
-    assert!(text(&d).contains(&format!("{CTX} 300k/1m ▰▰▰▱▱ ⇣600k")), "{}", text(&d));
+    assert!(text(&d).contains(&format!("{CTX} 300k/1m ▰▰▰▱▱ 600k")), "{}", text(&d));
     let cache = fx.cache();
     assert_eq!((cache["status"]["threshold"].as_u64(), cache["status"]["denominator"].as_u64()), (Some(600_000), Some(600_000)));
     let fresh = HudData { status: Some(with), profile: Some("fast".into()), effort: Some("high".into()), ..Default::default() };
@@ -1061,14 +1061,14 @@ fn cache_keeps_the_threshold_mark_and_the_bar_denominator() {
     // From the cache alone, 10 s later.
     assert_eq!(text(&fx.run(&[], T + 10)), text(&fresh));
 
-    // `compact = off`: `⇣off`, also with an unknown window. A threshold that is not below the window: no mark.
+    // `compact = off`: `off`, also with an unknown window. A threshold that is not below the window: no mark.
     server.set_status(&SessionStatus { compact: Some(zygo_proxy::client::WindowArg::Off), context_window: None, ..op13() });
     let d = fx.run(&[], T + 31);
-    assert!(text(&d).contains(&format!("{CTX} 196k/- ⇣off")), "{}", text(&d));
+    assert!(text(&d).contains(&format!("{CTX} 196k/- off")), "{}", text(&d));
     assert_eq!(fx.cache()["status"]["threshold"].as_str(), Some("off"));
     server.set_status(&SessionStatus { threshold: Some(1_000_000), ..op13() });
     let d = fx.run(&[], T + 62);
-    assert!(!text(&d).contains('⇣'), "{}", text(&d));
+    assert!(!text(&d).contains("600k") && !text(&d).contains("1m ▰▰▰▰▰ "), "{}", text(&d));
     assert_eq!(fx.cache()["status"].get("threshold"), None);
 }
 

@@ -107,7 +107,6 @@ pub struct Glyphs {
     ctx: &'static str,
     filled: &'static str,
     empty: &'static str,
-    threshold: &'static str,
     cache: &'static str,
     clock: &'static str,
 }
@@ -129,7 +128,6 @@ pub const NERD: Glyphs = Glyphs {
     ctx: "\u{f035b}",
     filled: "▰",
     empty: "▱",
-    threshold: "⇣",
     cache: "\u{f01bc}",
     clock: "\u{f0150}",
 };
@@ -146,7 +144,6 @@ pub const PLAIN: Glyphs = Glyphs {
     ctx: "◔",
     filled: "■",
     empty: "□",
-    threshold: "▼",
     cache: "↺",
     clock: "◷",
 };
@@ -456,7 +453,7 @@ impl<'a> Hud<'a> {
         Some(vec![run(self.proxy("percent"), format!("{}%", (200 * used + d) / (2 * d)))])
     }
 
-    /// AU28: `⇣off` for the override `off`; `⇣<n>` for a threshold below a known model window.
+    /// AU28: `off` for the override `off`; `<n>` for a threshold below a known model window.
     fn threshold(&self) -> Option<Vec<Run>> {
         let s = self.status?;
         let text = if s.text("compact") == Some("off") {
@@ -465,7 +462,7 @@ impl<'a> Hud<'a> {
             let (threshold, window) = (s.number("threshold")?, s.number("context_window")?);
             (threshold < window).then(|| short(threshold))?
         };
-        Some(vec![run(self.proxy("threshold"), format!("{}{text}", self.g.threshold))])
+        Some(vec![run(self.proxy("threshold"), text)])
     }
 
     fn tokens(&self) -> Option<Vec<Run>> {

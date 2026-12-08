@@ -392,7 +392,7 @@ fn statusline_hud_with_and_without_override() {
         (
             0,
             format!(
-                "\u{1b}[31m▌\u{1b}[33m▌\u{1b}[36m▌\u{1b}[0m \u{1b}[1;97m{HUD_LOGO}\u{1b}[0m \u{1b}[1;34mENG-42\u{1b}[0m  \u{1b}[35m{HUD_MODEL} opus-5-5\u{1b}[0m  \u{f035b} -/\u{1b}[2m1m ⇣800k  ↑0 ↓0\u{1b}[0m  \u{1b}[32m$0.00\u{1b}[0m"
+                "\u{1b}[31m▌\u{1b}[33m▌\u{1b}[36m▌\u{1b}[0m \u{1b}[1;97m{HUD_LOGO}\u{1b}[0m \u{1b}[1;34mENG-42\u{1b}[0m  \u{1b}[35m{HUD_MODEL} opus-5-5\u{1b}[0m  \u{f035b} -/\u{1b}[2m1m 800k  ↑0 ↓0\u{1b}[0m  \u{1b}[32m$0.00\u{1b}[0m"
             )
             .as_str(),
             ""
@@ -413,14 +413,14 @@ fn statusline_hud_with_and_without_override() {
     SessionClient::from_session_dir(&dir).unwrap().set_compact(WindowArg::Tokens(600_000)).unwrap();
     let env = Env { no_color: true, ..env };
     let (code, out, _) = zygo(d.path(), &["hook", "statusline"], &env, b"{}");
-    assert_eq!((code, out), (0, format!("{HUD_LOGO} ENG-42  {HUD_MODEL} opus-5-5  \u{f035b} -/1m ⇣600k  ↑0 ↓0  $0.00")));
+    assert_eq!((code, out), (0, format!("{HUD_LOGO} ENG-42  {HUD_MODEL} opus-5-5  \u{f035b} -/1m 600k  ↑0 ↓0  $0.00")));
     assert!(!paths(d.path()).usage_db.exists());
     assert_eq!(std::fs::read_to_string(dir.join("session.log")).unwrap(), log, "the width did not change");
 
     // Bad stdin does not break the HUD (AU24); the cache answers within 30 s.
     for stdin in [&b""[..], b"[]", b"not json", b"{\"cwd\":"] {
         let (code, out, err) = zygo(d.path(), &["hook", "statusline"], &env, stdin);
-        assert_eq!((code, out, err), (0, format!("{HUD_LOGO} ENG-42  {HUD_MODEL} opus-5-5  \u{f035b} -/1m ⇣600k  ↑0 ↓0  $0.00"), String::new()));
+        assert_eq!((code, out, err), (0, format!("{HUD_LOGO} ENG-42  {HUD_MODEL} opus-5-5  \u{f035b} -/1m 600k  ↑0 ↓0  $0.00"), String::new()));
     }
 }
 

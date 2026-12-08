@@ -117,7 +117,7 @@ struct StatusPart {
     /// The bar denominator D (AU17); present only with a known window.
     #[serde(skip_serializing_if = "Option::is_none")]
     denominator: Option<u64>,
-    /// The `⇣` value: a number that is below the window, or `off` (AU28).
+    /// The threshold value: a number that is below the window, or `off` (AU28).
     #[serde(skip_serializing_if = "Option::is_none")]
     threshold: Option<WindowArg>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1164,7 +1164,7 @@ mod tests {
         }])
     }
 
-    /// The cache after a fetch in passthrough: served `claude-t-big`, window 1m, `⇣600k`.
+    /// The cache after a fetch in passthrough: served `claude-t-big`, window 1m, `600k`.
     fn cache() -> Cache {
         let s = SessionStatus {
             session: "S1".into(),

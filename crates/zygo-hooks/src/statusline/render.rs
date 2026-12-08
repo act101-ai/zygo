@@ -254,7 +254,6 @@ struct Glyphs {
     ctx: &'static str,
     filled: &'static str,
     empty: &'static str,
-    threshold: &'static str,
     cache: &'static str,
     trimmed: &'static str,
     mail: &'static str,
@@ -282,7 +281,6 @@ const NERD: Glyphs = Glyphs {
     ctx: "\u{f035b}",
     filled: "▰",
     empty: "▱",
-    threshold: "⇣",
     cache: "\u{f01bc}",
     trimmed: "✂",
     mail: "\u{2709}",
@@ -303,14 +301,13 @@ const PLAIN: Glyphs = Glyphs {
     ctx: "◔",
     filled: "■",
     empty: "□",
-    threshold: "▼",
     cache: "↺",
     trimmed: "✂",
     mail: "✉",
     clock: "◷",
 };
 
-const fn table(g: &Glyphs) -> [(&'static str, &'static str); 23] {
+const fn table(g: &Glyphs) -> [(&'static str, &'static str); 22] {
     [
         ("stripe", STRIPE),
         ("logo", g.logo),
@@ -329,7 +326,6 @@ const fn table(g: &Glyphs) -> [(&'static str, &'static str); 23] {
         ("ctx", g.ctx),
         ("bar-filled", g.filled),
         ("bar-empty", g.empty),
-        ("threshold", g.threshold),
         ("notional", NOTIONAL),
         ("cache", g.cache),
         ("trimmed", g.trimmed),
@@ -338,8 +334,8 @@ const fn table(g: &Glyphs) -> [(&'static str, &'static str); 23] {
     ]
 }
 
-static NERD_TABLE: [(&str, &str); 23] = table(&NERD);
-static PLAIN_TABLE: [(&str, &str); 23] = table(&PLAIN);
+static NERD_TABLE: [(&str, &str); 22] = table(&NERD);
+static PLAIN_TABLE: [(&str, &str); 22] = table(&PLAIN);
 
 /// The (name, glyph) table of a set, in the order of H§6.5, for the `zygo doctor` icon test line (AU2). A use that
 /// has no glyph in the plain set has an empty glyph there.
@@ -1165,8 +1161,8 @@ mod tests {
         assert_eq!(emit(vec![gap(1), run(DIM, "a"), gap(1)], true), " \x1b[2ma\x1b[0m ");
         // Dim green and dim default are not one style (the bar, then the threshold).
         assert_eq!(
-            emit(vec![run(GREEN, "▰"), run(DIM_GREEN, "▱"), gap(1), run(DIM, "⇣1k"), gap(2), run(DIM, "↑1")], true),
-            "\x1b[32m▰\x1b[2m▱\x1b[0m \x1b[2m⇣1k  ↑1\x1b[0m"
+            emit(vec![run(GREEN, "▰"), run(DIM_GREEN, "▱"), gap(1), run(DIM, "1k"), gap(2), run(DIM, "↑1")], true),
+            "\x1b[32m▰\x1b[2m▱\x1b[0m \x1b[2m1k  ↑1\x1b[0m"
         );
         // Runs of the empty style, and a row that ends in it, need no escape.
         assert_eq!(emit(vec![run(EMPTY, "a"), gap(1), run(EMPTY, "b")], true), "a b");
