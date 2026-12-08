@@ -34,11 +34,11 @@
 | J6 | The doctor preview fail line holds no panic payload, the panic guard swaps no process-wide hook per call, and `plugin_segments` runs under the guard (review L4, H9 report) · 3 🥟 | — | DONE | judgment | 605e8ab8; acceptance pass |
 | J7 | A plugin gets no provider `key` ref or `account` through a declared section, and `user_sets` answers "not set" for a credential key and `server.token` (review L5) · 3 🥟 | J4 | DONE | judgment | 460ae08b; acceptance pass |
 | J8 | A refused `zygo marketplace add` removes no old cache and no stale probe (H3 report) · 1 🥟 | — | DONE | mechanical | 5d5bf164; acceptance pass |
-| J9 | A test shows that `run_code` escapes control sequences in plugin verb stdout and stderr (H4 report) · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/phase9/J9; attempts=0 |
-| J10 | `loadout show` does not follow a link when it decides whether a content value names a file (H2 report) · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/phase9/J10; attempts=0 |
+| J9 | A test shows that `run_code` escapes control sequences in plugin verb stdout and stderr (H4 report) · 1 🥟 | — | DONE | mechanical | 47a166b0; acceptance pass |
+| J10 | `loadout show` does not follow a link when it decides whether a content value names a file (H2 report) · 1 🥟 | — | DONE | mechanical | b78995b6; acceptance pass |
 | J11 | The threshold segment shows the compaction level with no arrow glyph (operator, 2026-12-08) · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/phase9/J11; attempts=0 |
 | J12 | On an aligned line 2, the space before the work-graph glyph moves to after it (operator, 2026-12-08) · 1 🥟 | J11 | TODO | implementation | — |
-| J13 | A lead edit under `docs/work/` or `docs/specs/` is permitted and not counted during an execute run (operator, 2026-12-08) · 2 🥟 | — | TODO | implementation | — |
+| J13 | A lead edit under `docs/work/` or `docs/specs/` is permitted and not counted during an execute run (operator, 2026-12-08) · 2 🥟 | — | DONE | implementation | 8746d539; acceptance pass |
 
 ## Log
 
@@ -48,3 +48,4 @@
 | 2026-12-08 | J1 attempt 1 (e2c75e2d): first_party_hooks drops other plugins' role-guard and work hooks; gap: at load the first plugin to give a hook name keeps it (host.rs:149-152), so an earlier plugin's role-guard refuses zygo-work's hook and no guard runs |
 | 2026-12-08 | J2 attempt 1: keep failed: acceptance exit 101 |
 | 2026-12-08 | J2 attempt 1: keep failed at guards.rs:120 because the node checkout has no plugin build (target/plugins); not a code defect. Attempt 2: keep with ZYGO_PLUGINS_DIR=<repo>/target/plugins |
+| 2026-12-08 | J11 attempt 1 (9ae0b828): glyph removed; tests outside the contract still expect it (statusline_render.rs, golden file, usage_doctor.rs NERD_GLYPHS); contract widened (D11) |

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
-use zygo_work::lead_edit::{self, changed_lines, count, lines, Base, Count, Measured};
+use zygo_work::lead_edit::{self, changed_lines, count, lines, Base, Count, Decision, Limit, Measured};
 
 const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
@@ -459,4 +459,76 @@ fn lead_base_symbolic_link_to_a_base_file_is_no_base() {
     assert_eq!(lead_edit::read_base(&real, Path::new("/co/a")), Some(base("h", 1, 1)));
     std::os::unix::fs::symlink(real.join("lead-edit-base.json"), session.join("lead-edit-base.json")).unwrap();
     assert_eq!(lead_edit::read_base(&session, Path::new("/co/a")), None);
+}
+
+fn call(tool: &str, w: &Path, rel: &str, text: &str) -> Decision {
+    let path = w.join(rel).to_string_lossy().into_owned();
+    let input = if tool == "Write" {
+        serde_json::json!({"file_path": path, "content": text})
+    } else {
+        serde_json::json!({"file_path": path, "old_string": "line 0\n", "new_string": text})
+    };
+    lead_edit::decide(tool, Some(&input), None, Limit { lines: 4, files: 1 }, &[], None, far())
+}
+
+/// A checkout at the limit: 4 changed lines in 1 file.
+fn at_limit() -> (TempDir, PathBuf) {
+    let (t, w) = repo();
+    fs::write(w.join("a"), body(10).replace("line 1\n", "one\n").replace("line 2\n", "two\n")).unwrap();
+    (t, w)
+}
+
+#[test]
+fn planning_edit_of_a_planning_path_is_permitted_at_the_limit() {
+    let (_t, w) = at_limit();
+    fs::create_dir_all(w.join("docs/work/p")).unwrap();
+    fs::create_dir_all(w.join("docs/specs")).unwrap();
+    fs::write(w.join("docs/work/p/graph.md"), "line 0\n").unwrap();
+    for tool in ["Edit", "Write"] {
+        assert_eq!(call(tool, &w, "docs/work/p/graph.md", &body(30)), Decision::Permit, "{tool}");
+        assert_eq!(call(tool, &w, "docs/specs/x.md", &body(30)), Decision::Permit, "{tool}");
+    }
+}
+
+#[test]
+fn planning_changed_lines_do_not_count_toward_a_later_code_edit() {
+    let (_t, w) = repo();
+    fs::create_dir_all(w.join("docs/work/p")).unwrap();
+    fs::create_dir_all(w.join("docs/specs")).unwrap();
+    fs::write(w.join("docs/work/p/graph.md"), body(50)).unwrap();
+    fs::write(w.join("docs/specs/x.md"), body(50)).unwrap();
+    fs::write(w.join("docs/specs/y.md"), body(50)).unwrap();
+    assert_eq!(inside(&w.join("a")), c(0, 0));
+    assert_eq!(call("Write", &w, "six", &body(2)), Decision::Permit);
+    // A tracked planning file that changed does not count either.
+    git(&w, &["add", "-A"]);
+    git(&w, &["commit", "-q", "-m", "p"]);
+    fs::write(w.join("docs/specs/x.md"), body(5)).unwrap();
+    assert_eq!(inside(&w.join("a")), c(0, 0));
+}
+
+#[test]
+fn planning_other_paths_are_still_counted() {
+    let (_t, w) = at_limit();
+    fs::create_dir_all(w.join("docs/workshop")).unwrap();
+    fs::write(w.join("CLAUDE.md"), body(1)).unwrap();
+    fs::write(w.join("docs/other.md"), body(1)).unwrap();
+    fs::write(w.join("docs/workshop/x.md"), body(1)).unwrap();
+    assert_eq!(inside(&w.join("a")), c(7, 4));
+    assert!(matches!(call("Write", &w, "CLAUDE.md", &body(2)), Decision::OverFiles { .. }));
+    assert!(matches!(call("Write", &w, "docs/other.md", &body(2)), Decision::OverFiles { .. }));
+    assert!(matches!(call("Write", &w, "docs/workshop/x.md", &body(9)), Decision::OverFiles { .. }));
+}
+
+#[cfg(unix)]
+#[test]
+fn planning_a_link_or_parent_path_does_not_become_exempt() {
+    let (t, w) = at_limit();
+    fs::create_dir_all(w.join("docs")).unwrap();
+    fs::create_dir_all(w.join("src")).unwrap();
+    std::os::unix::fs::symlink(w.join("src"), w.join("docs/work")).unwrap();
+    // The link target is `src`: the count sees `src/n.md`, which is not exempt.
+    assert!(matches!(call("Write", &w, "docs/work/n.md", &body(9)), Decision::OverFiles { .. }));
+    assert!(matches!(call("Write", &w, "docs/specs/../../src/n.md", &body(9)), Decision::NoCount(_)));
+    let _ = t;
 }

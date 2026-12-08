@@ -242,9 +242,9 @@ fn shown_token(token: &str, role: Role) -> String {
 }
 
 /// A content value is shown only when it names a regular file relative to `base` (the AU30 rule; an absolute value
-/// replaces `base`; a link is followed).
+/// replaces `base`; a link is not followed, so a link is hidden).
 fn names_a_file(base: &Path, value: &str) -> bool {
-    std::fs::metadata(base.join(value)).is_ok_and(|m| m.is_file())
+    std::fs::symlink_metadata(base.join(value)).is_ok_and(|m| m.is_file())
 }
 
 /// Each argument of a pane of `agent` whose folder is `base`, as `loadout show` and `config show` print it (D5). The
@@ -641,7 +641,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test] // D4; kills: only the first `--mcp-config` value hidden; the process folder in place of `base`;
-            // `symlink_metadata` or `exists` in place of `is_file`; the next token after a content flag with no value hidden;
+            // `metadata` (a followed link) or `exists` in place of `symlink_metadata` with `is_file`; the next token after a content flag with no value hidden;
             // a token after `--` read as a content value (review round 2, 5(e): JSON after `--` is hidden too)
     fn shown_args_show_a_content_value_only_when_it_names_a_file() {
         let t = tempfile::tempdir().unwrap();
@@ -649,6 +649,7 @@ mod tests {
         std::fs::write(b.join("a.json"), "{}").unwrap();
         std::fs::create_dir(b.join("dir")).unwrap();
         std::os::unix::fs::symlink(b.join("missing"), b.join("dangling")).unwrap();
+        std::os::unix::fs::symlink(b.join("a.json"), b.join("link")).unwrap();
         let abs = b.join("a.json").to_str().unwrap().to_string();
         let args = [
             "--mcp-config",
@@ -658,6 +659,8 @@ mod tests {
             "dir",
             "--json-schema",
             "dangling",
+            "--agents",
+            "link",
             "--agents",
             &abs,
             "--settings=a.json",
@@ -679,6 +682,8 @@ mod tests {
             "--agents",
             H,
             "--json-schema",
+            H,
+            "--agents",
             H,
             "--agents",
             &abs,
