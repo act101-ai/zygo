@@ -396,6 +396,21 @@ fn planning(rel: &[u8]) -> bool {
     parts.len() > 2 && PLANNING.iter().any(|dir| dir.split('/').zip(&parts).all(|(a, b)| a.as_bytes() == *b))
 }
 
+/// False for an existing file that has more than one hard link: `docs/work/x.md` can be `src/lib.rs`. A target that is
+/// not there yet is true. Where the system has no link count (not unix), the path alone decides.
+fn sole_link(target: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(target).map_or(true, |m| m.nlink() == 1)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = target;
+        true
+    }
+}
+
 /// The state of a checkout against its `HEAD`: each tracked file that differs with its changed lines (G3), and each
 /// file that is not tracked and not ignored (G4). Paths are git's bytes, relative to the top directory.
 struct Tree {
@@ -845,7 +860,8 @@ fn decide_in(
         return Err(IGNORED.into());
     }
     // Step 9a: a planning file is permitted. `place.rel` is below the canonical top, as the count sees it.
-    if planning(place.rel.as_bytes()) {
+    // A target that is a regular file with more than one link is also another path (L§6.4): it is counted.
+    if planning(place.rel.as_bytes()) && sole_link(&place.top.join(&place.rel)) {
         return Ok(Decision::Permit);
     }
     // Step 10.

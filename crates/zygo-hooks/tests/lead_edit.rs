@@ -1350,3 +1350,18 @@ fn reset_at_start_fails_silently_and_needs_quick_edit() {
     assert_eq!(start_out(&fx.dir, &start(&fx.w, "compact", false)), want);
     assert!(fx.dir.root.join(lead_edit::BASE_FILE).is_dir());
 }
+
+/// J13 through the real hook and the built plugin: a planning edit is permitted at the limit, a code edit is not.
+#[test]
+fn planning_edit_is_permitted_at_the_limit_through_the_plugin() {
+    let fx = fx_with(4, 1);
+    fs::write(fx.w.join("a"), body(10).replace("line 1\n", "one\n").replace("line 2\n", "two\n")).unwrap();
+    fs::create_dir_all(fx.w.join("docs/work/p")).unwrap();
+    fs::create_dir_all(fx.w.join("docs/specs")).unwrap();
+    assert_eq!(out(&fx, &write(&fx.w.join("docs/work/p/graph.md"), &body(30))), "");
+    assert_eq!(out(&fx, &write(&fx.w.join("docs/specs/x.md"), &body(30))), "");
+    assert_ne!(out(&fx, &write(&fx.w.join("src.txt"), &body(30))), "");
+    // A planning file does not enter the count: the start base and the plugin's count agree.
+    fs::write(fx.w.join("docs/specs/x.md"), body(30)).unwrap();
+    assert_eq!(out(&fx, &write(&fx.w.join("docs/specs/x.md"), &body(31))), "");
+}
