@@ -1,0 +1,9 @@
+{
+  "check": "QH-BG",
+  "claude_code_version": "2.1.339",
+  "date": "2026-12-08",
+  "status_line_output": "BG TEST: \u001b[33;42m▀▀\u001b[90m▀\u001b[100m▀▀\u001b[0m  \u001b[41m red-bg \u001b[0m \u001b[44m blue-bg \u001b[0m",
+  "observed_by": "operator",
+  "observation": "it's full color including backgrounds",
+  "result": "pass"
+}
