@@ -122,12 +122,12 @@ pub(crate) fn list_work(g: &Grant, id: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// `sessions.proxy-status`: the proxy status of the session `id` as JSON text, within `timeout_ms` (the core client
+/// `sessions.proxy-status`: the proxy status of the session `id` as JSON text, within `timeout` (the plugin's `timeout_ms`, at most the time left of the call; the core client
 /// of [`super::HostEnv::proxy_status`]).
-pub(crate) fn proxy_status(g: &Grant, id: &str, timeout_ms: u64) -> Result<String, String> {
+pub(crate) fn proxy_status(g: &Grant, id: &str, timeout: Duration) -> Result<String, String> {
     let dir = session_folder(g, id)?;
     let f = g.env.proxy_status.as_ref().ok_or_else(|| "this zygo has no proxy status client".to_string())?;
-    f(&dir, Duration::from_millis(timeout_ms))
+    f(&dir, timeout)
 }
 
 /// `sessions.terminate`: SIGTERM to the launcher whose process id is in `<session>/pid` (D21 of the workspaces

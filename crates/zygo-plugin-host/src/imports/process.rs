@@ -182,8 +182,6 @@ fn exited_unreaped(child: &std::process::Child) -> std::io::Result<bool> {
 
 /// The run of [`spawn_run_until`]: the leader of a process group, stopped at `limit`.
 fn run_group(mut cmd: Command, stdin: Vec<u8>, limit: Duration, what: &str) -> Result<ProcessOutput, String> {
-    // PH-22: the program gets zygo's umask, not the `077` of the plugin call.
-    crate::umask::restore_in_child(&mut cmd);
     let end = Instant::now().checked_add(limit);
     let late = || format!("{what}: past the time limit of {} ms; stopped", limit.as_millis());
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -304,7 +302,6 @@ pub(crate) fn spawn_start(g: &Grant, program: &str, args: &[String], opts: &Deta
             cmd.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
         }
     }
-    crate::umask::restore_in_child(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("{what}: cannot start: {e}"))?;
     let pid = child.id();
     std::thread::Builder::new()
@@ -576,8 +573,6 @@ fn reader(pipe: Option<impl Read + Send + 'static>, tx: mpsc::Sender<(bool, Vec<
 /// The status of a command with zygo's stdin, stdout and stderr (`terminal = true`, CLI mode): the output holds no
 /// bytes. Past `deadline` the program is killed.
 fn run_terminal(mut cmd: Command, deadline: Option<Duration>, what: &str) -> Result<ProcessOutput, String> {
-    // PH-22: the program gets zygo's umask, not the `077` of the plugin call.
-    crate::umask::restore_in_child(&mut cmd);
     let end = deadline.and_then(|d| Instant::now().checked_add(d));
     cmd.stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
     let mut child = cmd.spawn().map_err(|e| format!("{what}: cannot start: {e}"))?;
@@ -602,8 +597,6 @@ fn run_terminal(mut cmd: Command, deadline: Option<Duration>, what: &str) -> Res
 /// Run a command with `stdin` as its input, and take its status and output. Past `deadline` the program is killed;
 /// `None` is no limit (CLI mode, D43).
 fn run(mut cmd: Command, stdin: Vec<u8>, deadline: Option<Duration>, what: &str) -> Result<ProcessOutput, String> {
-    // PH-22: the program gets zygo's umask, not the `077` of the plugin call.
-    crate::umask::restore_in_child(&mut cmd);
     let end = deadline.and_then(|d| Instant::now().checked_add(d));
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("{what}: cannot start: {e}"))?;
