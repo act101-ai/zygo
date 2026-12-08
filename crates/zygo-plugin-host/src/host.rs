@@ -149,12 +149,20 @@ impl Host {
                 for (index, name) in l.manifest.contributes.names(*point).iter().enumerate() {
                     if let Some(owner) = (*point == Point::Hook).then(|| crate::first_party::hook_owner(name)).flatten() {
                         if !(l.first_party && l.manifest.name == owner) {
-                            lines.push(format!("plugin {}: hook {name} is only for the first-party plugin {owner}; refused", l.label));
+                            lines.push(format!(
+                                "plugin {}: hook {name} is only for the first-party plugin {owner}; refused",
+                                zygo_core::esc(&l.label)
+                            ));
                             continue;
                         }
                     }
                     if let Some(first) = given.get(&(*point, name.as_str())) {
-                        lines.push(format!("plugin {}: {} {name} is already given by plugin {first}; refused", l.label, point.as_str()));
+                        lines.push(format!(
+                            "plugin {}: {} {name} is already given by plugin {}; refused",
+                            zygo_core::esc(&l.label),
+                            point.as_str(),
+                            zygo_core::esc(first)
+                        ));
                         continue;
                     }
                     given.insert((*point, name.as_str()), l.label.as_str());

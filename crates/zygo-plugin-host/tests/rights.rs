@@ -243,6 +243,43 @@ const CORE_CONFIG_READER: &str = r#"
 )
 "#;
 
+/// A plugin whose tool `t` calls `probe.link-count("/", false)` and answers `some` or `none`. `@V@` is the version.
+const LINK_COUNT: &str = r#"
+(module
+  (import "zygo:host/probe@@V@" "link-count" (func $link-count (param i32 i32 i32 i32)))
+  (memory (export "memory") 1)
+  (global $heap (mut i32) (i32.const 16384))
+  (data (i32.const 2048) "none")
+  (data (i32.const 2056) "some")
+  (data (i32.const 2064) "/")
+
+  (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+    (local $p i32)
+    (local.set $p
+      (i32.and
+        (i32.sub (i32.add (global.get $heap) (local.get 2)) (i32.const 1))
+        (i32.sub (i32.const 0) (local.get 2))))
+    (global.set $heap (i32.add (local.get $p) (local.get 3)))
+    (local.get $p))
+
+  (func $reply (param $ptr i32) (param $len i32) (param $error i32) (result i32)
+    (i32.store (i32.const 1100) (local.get $ptr))
+    (i32.store (i32.const 1104) (local.get $len))
+    (i32.store8 (i32.const 1108) (local.get $error))
+    (i32.const 1100))
+
+  (func (export "zygo:host/tool@1.0.0#list") (result i32)
+    (i32.const 1300))
+
+  (func (export "zygo:host/tool@1.0.0#call") (param $np i32) (param $nl i32) (param $ap i32) (param $al i32) (result i32)
+    ;; option<u32> at 1024: tag byte, then the value
+    (call $link-count (i32.const 2064) (i32.const 1) (i32.const 0) (i32.const 1024))
+    (if (i32.load8_u (i32.const 1024))
+      (then (return (call $reply (i32.const 2056) (i32.const 4) (i32.const 0)))))
+    (call $reply (i32.const 2048) (i32.const 4) (i32.const 0)))
+)
+"#;
+
 /// A plugin that exports the hook point and imports nothing.
 const HOOK_ONLY: &str = r#"
 (module
@@ -1183,4 +1220,44 @@ fn credential_user_sets_decides_on_the_parsed_key() {
     for key in ["server.\"token\"", "server.token.x", "\"server\".token", "\"provider\".p.base_url", "server.\"tok\\en\""] {
         assert_eq!(tool(&mut set, "srv", "u-srv", key), Ok("false".to_string()), "{key}");
     }
+}
+
+fn link_count_plugin(rights: &str, version: &str) -> PluginSource {
+    let mut src = plugin("alpha", rights, &["t"]);
+    src.wasm = component(&LINK_COUNT.replace("@V@", version));
+    src
+}
+
+/// PH 1.2.0: `probe.link-count` gives a number to a plugin with `probe = true` and `none` to one without the right.
+#[test]
+#[cfg(unix)]
+fn link_count_needs_the_probe_right() {
+    let fx = Fixture::new();
+    let mut set = load(fx.env(), vec![link_count_plugin("probe = true", "1.2.0")]);
+    assert_eq!(tool(&mut set, "alpha", "t", ""), Ok("some".to_string()));
+    let mut set = load(fx.env(), vec![link_count_plugin("", "1.2.0")]);
+    assert_eq!(tool(&mut set, "alpha", "t", ""), Ok("none".to_string()));
+}
+
+/// PH 1.2.0: `link-count` is defined under `probe@1.2.0` only. No core module can import it from `probe@1.1.0`, because the
+/// WIT of 1.1.0 lacks it, so the component is written by hand. Under 1.2.0 it links; under 1.1.0 it does not, and the
+/// plugin is off with one line.
+#[test]
+fn link_count_is_not_in_probe_1_1_0() {
+    let fx = Fixture::new();
+    let hand = |version: &str| {
+        let text = format!(
+            "(component (import \"zygo:host/probe@{version}\" (instance (export \"link-count\" \
+             (func (param \"path\" string) (param \"follow\" bool) (result (option u32)))))))"
+        );
+        let mut src = plugin("alpha", "probe = true", &[]);
+        src.manifest =
+            toml::from_str("name = \"alpha\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\nprobe = true\n").expect("manifest");
+        src.wasm = wat::parse_str(text).expect("component");
+        host(fx.env()).load_set(vec![src], Box::new(Arc::new(MemoryFaults::default())))
+    };
+    assert_eq!(hand("1.2.0").lines, Vec::<String>::new());
+    let set = hand("1.1.0");
+    assert_eq!(set.lines.len(), 1, "{:?}", set.lines);
+    assert!(set.lines[0].contains("does not link") && set.lines[0].ends_with("; plugin off"), "{:?}", set.lines);
 }
