@@ -1409,8 +1409,8 @@ class OutsideReads(unittest.TestCase):
         cases = [
             # zygo-proxy reads no file there, but it reaches zygo-work (a propagating reader) through zygo-plugin-host,
             # zygo-results and its dev-dependency zygo-mcp, so the folder changes its hash too.
-            ("fixtures/act-lite/languages.json", {"zygo", "zygo-launch", "zygo-work"},
-             {"zygo-core", "zygo-config", "zygo-plugins", "zygo-redact", "zygo-usage"}),
+            ("fixtures/act-lite/languages.json", {"zygo", "zygo-launch", "zygo-plugins", "zygo-work"},
+             {"zygo-core", "zygo-config", "zygo-redact", "zygo-usage"}),
             ("fixtures/claude-code/help.txt",
              {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-redact", "zygo-workspace"},
              {"zygo-config", "zygo-plugins", "zygo-usage", "zygo-work"}),

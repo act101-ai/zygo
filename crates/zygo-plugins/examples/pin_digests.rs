@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::anyhow;
-use zygo_plugins::builtin::{render_approved};
+use zygo_plugins::builtin::render_approved;
 
 /// The marketplace name of the pin file (D15).
 const MARKETPLACE: &str = "zygo";
