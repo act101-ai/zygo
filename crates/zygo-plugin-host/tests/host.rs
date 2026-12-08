@@ -11,8 +11,10 @@ const POINTS: &str = include_str!("fixtures/points.wat");
 const FAULTS: &str = include_str!("fixtures/faults.wat");
 const OUTSIDE: &str = include_str!("fixtures/outside.wat");
 
+/// The host with the check of a component against its manifest off (PH§6.7): the driver fixtures export every point and
+/// declare only some. The check at load is tested in `tests/rights.rs`.
 fn host(log: &Arc<MemoryLog>) -> Host {
-    Host::new(HostOpts { log: log.clone(), epoch: Epoch::Manual }).expect("host")
+    Host::new(HostOpts { log: log.clone(), epoch: Epoch::Manual }).expect("host").without_rights_check()
 }
 
 fn source(name: &str, contributes: &str, wat: &str) -> PluginSource {

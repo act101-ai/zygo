@@ -403,6 +403,12 @@ fn fixture_script_survives_parallel_forks() {
 }
 
 fn host(env: HostEnv) -> Host {
+    strict_host(env).without_rights_check()
+}
+
+/// The host as the launcher builds it: it checks each component against its manifest at load (PH§6.7). `host` skips
+/// the check, so the tests of the guard of each host function can load a driver that imports more than it declares.
+fn strict_host(env: HostEnv) -> Host {
     Host::new(HostOpts { log: Arc::new(MemoryLog::default()), epoch: Epoch::Manual }).expect("host").with_env(env)
 }
 
@@ -775,7 +781,7 @@ fn the_plugins_built_on_1_0_0_load_unchanged() {
         }
         sources.push(PluginSource { marketplace: "zygo".into(), manifest, wasm, digest: String::new() });
     }
-    let set = host(fx.env()).load_set(sources, Box::new(Arc::new(MemoryFaults::default())));
+    let set = strict_host(fx.env()).load_set(sources, Box::new(Arc::new(MemoryFaults::default())));
     assert_eq!(set.lines, Vec::<String>::new());
     assert_eq!(set.contributions(Point::Tool).len(), 1);
     assert!(set.contributions(Point::Segment).len() > 10);
@@ -1235,6 +1241,8 @@ fn link_count_needs_the_probe_right() {
     let fx = Fixture::new();
     let mut set = load(fx.env(), vec![link_count_plugin("probe = true", "1.2.0")]);
     assert_eq!(tool(&mut set, "alpha", "t", ""), Ok("some".to_string()));
+    // The guard of the host function, with the load check off; the check at load is in
+    // `load_refuses_an_import_that_the_manifest_does_not_grant`.
     let mut set = load(fx.env(), vec![link_count_plugin("", "1.2.0")]);
     assert_eq!(tool(&mut set, "alpha", "t", ""), Ok("none".to_string()));
 }
@@ -1260,4 +1268,18 @@ fn link_count_is_not_in_probe_1_1_0() {
     let set = hand("1.1.0");
     assert_eq!(set.lines.len(), 1, "{:?}", set.lines);
     assert!(set.lines[0].contains("does not link") && set.lines[0].ends_with("; plugin off"), "{:?}", set.lines);
+}
+
+/// PH§6.7: `Host::load` runs the check of a component against its manifest. A component that imports `probe` with no
+/// `probe = true` gives one line and the plugin is off; the same component with the right loads.
+#[test]
+fn load_refuses_an_import_that_the_manifest_does_not_grant() {
+    let fx = Fixture::new();
+    let set = strict_host(fx.env()).load_set(vec![link_count_plugin("", "1.2.0")], Box::new(Arc::new(MemoryFaults::default())));
+    assert_eq!(set.lines.len(), 1, "{:?}", set.lines);
+    assert_eq!(set.lines[0], "plugin zygo:alpha: imports zygo:host/probe@1.2.0 and does not declare probe = true; plugin off");
+    assert!(set.contributions(Point::Tool).is_empty());
+    let set = strict_host(fx.env()).load_set(vec![link_count_plugin("probe = true", "1.2.0")], Box::new(Arc::new(MemoryFaults::default())));
+    assert_eq!(set.lines, Vec::<String>::new());
+    assert_eq!(set.contributions(Point::Tool).len(), 1);
 }
