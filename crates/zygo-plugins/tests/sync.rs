@@ -259,7 +259,6 @@ mod selecting {
     use std::collections::BTreeSet;
     use zygo_config::profile::select;
     use zygo_config::{load, LoadContext};
-    use zygo_plugins::approve::PreApproval;
     use zygo_plugins::select::*;
 
     fn id(s: &str) -> PluginId {
@@ -315,20 +314,20 @@ mod selecting {
     }
 
     #[test]
-    fn team_approvals_count_only_when_the_team_set_them() {
+    fn team_approvals_pre_approve_nothing() {
         let fx = Fx::new();
         let d = "a".repeat(64);
         let appr = format!("approvals = [{{ plugin = \"a\", digest = \"{d}\" }}]\n");
         let team = mp("t", "/team", "v1", None, &[]) + &appr;
         let user = mp("u", "/user", "v1", None, &[]) + &appr;
-        let want = vec![PreApproval { marketplace: "t".into(), plugin: "a".into(), digest: d.clone() }];
+        // PH§6.11, D10: a team row pre-approves nothing; only the pin file of the build does.
         let s = selection(&merged(&fx, &user, Some(&team)), None);
-        assert_eq!(s.pre_approved, want);
+        assert!(s.pre_approved.is_empty(), "{:?}", s.pre_approved);
         assert_eq!(s.sources["t"], "/team");
         assert_eq!(s.sources["u"], "/user");
         let fx = Fx::new();
         let user = mp("t", "/team", "v2", None, &[]);
-        assert_eq!(selection(&merged(&fx, &user, Some(&team)), None).pre_approved, want);
+        assert!(selection(&merged(&fx, &user, Some(&team)), None).pre_approved.is_empty());
     }
 
     fn real(fx: &Fx, user: Option<&str>) -> zygo_config::Merged {
