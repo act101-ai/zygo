@@ -182,9 +182,17 @@ fn graph_at(root: &Path, rel: &str, id: &str) -> PathBuf {
     dir.join("graph.md")
 }
 
+/// The plan of `program` at `root` by the production entry `plan::select` (rule 1); `None` unless it is that program.
+fn read(root: &Path, program: &str, until: Instant) -> Option<Plan> {
+    match plan::select(root, &plan::Picks { reported: Some(program), ..Default::default() }, until) {
+        plan::Outcome::Plan(p) if p.program == program => Some(p),
+        _ => None,
+    }
+}
+
 /// The plan of `program` at `root`, which must exist.
 fn expect(root: &Path, program: &str) -> Plan {
-    plan::read(root, program, far()).unwrap_or_else(|| panic!("no plan {program} at {}", root.display()))
+    read(root, program, far()).unwrap_or_else(|| panic!("no plan {program} at {}", root.display()))
 }
 
 /// A stub `git` in `<t>/bin` that appends its arguments to `<t>/git.log` and runs the real `git`.
@@ -233,7 +241,7 @@ fn planhud_linked_worktree_reads_the_main_worktree_graph() {
     graph(&m, "gx", "G-1");
     let main_root = repo::checkout(&wt, far()).expect("a checkout").main_root;
     assert_eq!(main_root, m.canonicalize().unwrap());
-    assert_eq!(plan::read(&wt, "fx", far()), None, "the linked worktree has a graph of its own");
+    assert_eq!(read(&wt, "fx", far()), None, "the linked worktree has a graph of its own");
 
     let s = session(t.path(), "a");
     let run = child(t.path(), &s, &wt, T, &[("ZYGO_WORK", "work-graph:fx/F-1")], None);
@@ -493,7 +501,7 @@ fn line2_cached_git_part_starts_the_plan_read_before_the_status_fetch() {
 
 // ---- the pick, the run graph and the ambiguous outcome (SL-D10 rules 2, 3 and 6) ----
 
-/// Rule 6: two open programs and no pick give no plan and `ambiguous: Some(2)`; with one closed there is a plan.
+/// Rule 6: two open programs and no pick give no plan and `ambiguous: Some(2)`; with the others closed there is a plan.
 #[test]
 fn pick_two_open_programs_are_ambiguous() {
     let t = tmp();
@@ -507,6 +515,16 @@ fn pick_two_open_programs_are_ambiguous() {
     graph_at(&m, "docs/sdlc/hx", "H-1");
     let run = child(t.path(), &session(t.path(), "b"), &m, T, &[], None);
     assert!(run.rest.contains("ambiguous: Some(3)"), "{}", run.rest);
+    // With one open program only (the others are closed) there is a plan, and no `ambiguous`.
+    for (dir, id) in [("docs/work/gx", "G-1"), ("docs/sdlc/hx", "H-1")] {
+        let file = m.join(dir).join("graph.md");
+        let closed =
+            std::fs::read_to_string(&file).unwrap().replace(&format!("| {id} | One row | — | TODO"), &format!("| {id} | One row | — | DONE"));
+        std::fs::write(&file, closed).unwrap();
+    }
+    let run = child(t.path(), &session(t.path(), "c"), &m, T, &[], None);
+    assert_eq!(run.plan, some(expect(&m, "fx")));
+    assert!(!run.rest.contains("ambiguous: Some"), "{}", run.rest);
 }
 
 /// Rule 2: the session verb's `overrides.json` pick comes over the launch pick of `view.json`; each comes over the

@@ -32,7 +32,7 @@ pub struct Profile {
     /// The compaction window text of the profile (`--compact` syntax); checked by `zygo config check`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compact: Option<String>,
-    /// The program that line 2 shows (status line design SL§6.6); checked by `zygo_core::statusline::check_program`.
+    /// The program that line 2 shows (status line design SL§6.6); checked by `config check` (`check::roles`) and by the launch, which skips a bad value (not `validate`: a bad `program` must not drop the profile).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
     /// The `plugins` map is the whole plugin selection (plugin host design PH§6.9, D22).
@@ -115,9 +115,6 @@ pub fn validate(
     }
     if p.claude_account.as_deref().is_some_and(|a| !zygo_core::paths::valid_account_name(a)) {
         return Err(viol(format!("{base}.claude_account"), ACCOUNT_NAME));
-    }
-    if let Some(Err(reason)) = p.program.as_deref().map(zygo_core::statusline::check_program) {
-        return Err(viol(format!("{base}.program"), reason));
     }
     if let Some(t) = &p.prompt {
         text_ok(&format!("{base}.prompt"), t, 2048, Text::Free)?;

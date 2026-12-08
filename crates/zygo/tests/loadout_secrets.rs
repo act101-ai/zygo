@@ -460,11 +460,29 @@ fn config_check_refuses_a_bad_pane_statusline_program() {
                [[loadout.pair.window.pane]]\nkind = \"claude-code\"\nstatusline_program = \"\"\n";
     let o = zygo_at(home, home, cfg, &["config", "check"]);
     assert_eq!(o.status.code(), Some(11), "{}", err(&o));
-    let bad = "expected a program name: not empty, no / and no ..";
+    let bad = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
     assert_eq!(
         out(&o),
         format!("error: loadout.pair.window[0].pane[0].statusline_program: {bad}\nerror: loadout.pair.window[0].pane[2].statusline_program: {bad}\n")
     );
+}
+
+/// SL§6.6: a bad `[statusline] program` of user config under a `.zygo.toml` value is not read by the merged-config
+/// check; `config check` reports it with the source `(user config)`. A good user value gives no line.
+#[test]
+fn config_check_refuses_a_bad_user_program_under_a_repository_program() {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path();
+    let r = repo(home);
+    std::fs::write(r.join(".zygo.toml"), "[statusline]\nprogram = \"ranch\"\n").unwrap();
+    git(&r, &["add", ".zygo.toml"]);
+    git(&r, &["commit", "-q", "-m", "repo file"]);
+    let o = zygo_at(home, &r, "[statusline]\nprogram = \"a/b\"\n", &["config", "check"]);
+    assert_eq!(o.status.code(), Some(11), "{}", err(&o));
+    let bad = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+    assert_eq!(out(&o), format!("error: statusline.program: {bad} (user config)\n"));
+    let o = zygo_at(home, &r, "[statusline]\nprogram = \"mine\"\n", &["config", "check"]);
+    assert_eq!((o.status.code(), out(&o)), (Some(0), "config ok\n".to_string()), "{}", err(&o));
 }
 
 #[test] // round 1 B1

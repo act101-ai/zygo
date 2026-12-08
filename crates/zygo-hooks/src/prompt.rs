@@ -45,7 +45,7 @@ pub fn run_in_env(
     if let Some(skill) = skill {
         if let Some(dir) = env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()) {
             let cwd = input.raw.get("cwd").and_then(Value::as_str);
-            let graph = prompt.and_then(|p| execute_work_graph(p, cwd));
+            let graph = prompt.and_then(|p| execute_work_graph(p, || repository_roots(cwd)));
             zygo_work::lead_edit::start_run(&PathBuf::from(dir), skill, graph.as_deref())?;
         }
     }
@@ -116,28 +116,28 @@ pub fn execute_work_skill(prompt: &str) -> Option<&str> {
     zygo_work::lead_edit::is_execute_work(name).then_some(name)
 }
 
-/// SL-D10 rule 3: the graph that a typed `execute-work` prompt names, from the first word after the skill name: the
-/// repo-relative path of a `graph.md` or of a folder, or a bare program name. A path under `cwd` is made relative to it
-/// (`.` parts dropped). `None` for no word, a flag, a path with `..` or outside `cwd`, or any other word. The check is
-/// of the text only: the status line reads the file.
-pub fn execute_work_graph(prompt: &str, cwd: Option<&str>) -> Option<String> {
-    use std::path::{Component, Path};
+/// SL-D10 rule 3: the graph that a typed `execute-work` prompt names, from the first word after the skill name: a
+/// bare program name or the path `docs/<dir>/<program>[/graph.md]`, by the rule of `zygo_work::plan::graph_text`
+/// (the rule of the plan reader). An absolute path is made relative to a repository root that `roots` gives (the
+/// working tree top and the main worktree root; the `cwd` can be a subfolder, so it is not the base); `roots` is
+/// called only for an absolute path. `None` for no word, a flag, a path outside the roots, or any other word. The check
+/// is of the text only: the status line reads the file and refuses a symbolic link.
+pub fn execute_work_graph(prompt: &str, roots: impl FnOnce() -> Vec<std::path::PathBuf>) -> Option<String> {
     let word = prompt.split_whitespace().nth(1).filter(|w| !w.starts_with('-'))?;
-    let path = Path::new(word);
-    let path = match (path.is_absolute(), cwd) {
-        (true, Some(cwd)) => path.strip_prefix(cwd).ok()?,
-        (true, None) => return None,
-        (false, _) => path,
-    };
-    let mut parts: Vec<&str> = Vec::new();
-    for c in path.components() {
-        match c {
-            Component::Normal(n) => parts.push(n.to_str().filter(|n| zygo_work::plan::program_name(n))?),
-            Component::CurDir => {}
-            _ => return None,
-        }
+    let path = std::path::Path::new(word);
+    if !path.is_absolute() {
+        return zygo_work::plan::graph_text(word);
     }
-    (!parts.is_empty()).then(|| parts.join("/"))
+    let rel = roots().iter().find_map(|r| path.strip_prefix(r).ok().map(|p| p.to_path_buf()))?;
+    zygo_work::plan::graph_text(rel.to_str()?)
+}
+
+/// The repository roots of the hook `cwd` for [`execute_work_graph`]: the top of the working tree and the main
+/// worktree root; none when `cwd` is no text or not in a repository, or git does not answer within a second.
+fn repository_roots(cwd: Option<&str>) -> Vec<std::path::PathBuf> {
+    let Some(git) = cwd.and_then(|c| zygo_work::repo::hud_git(std::path::Path::new(c), Duration::from_secs(1))) else { return Vec::new() };
+    let main = zygo_work::plan::root_of(&git.common_dir);
+    std::iter::once(git.top).chain(main).collect()
 }
 
 /// A `/zygo:<verb>` line, trailing whitespace trimmed: the line test of `run_with` (§17.1).

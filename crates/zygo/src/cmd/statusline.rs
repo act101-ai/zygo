@@ -23,7 +23,7 @@ const STYLES: [&str; 2] = ["compact", "verbose"];
 
 /// The usage line of SL§6.5.
 const USAGE: &str =
-    "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>|program <name>]";
+    "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>|program <name>|reset]";
 
 /// The two layers of the settings in effect, the source name of each, and the faults of the lower one: in a session
 /// `overrides.json` (`session`) over `view.json` (`launch`); outside user config (`user config`) over nothing.
@@ -102,6 +102,17 @@ fn line2_why(ctx: &VerbCtx) -> String {
     format!(" · run open · {found}")
 }
 
+/// The source label of the layer that sets `[statusline] program` of the merged config.
+fn program_source(layer: zygo_config::layers::Layer) -> &'static str {
+    use zygo_config::layers::Layer;
+    match layer {
+        Layer::User => "user config",
+        Layer::Repository => "repository file",
+        Layer::Team => "team config",
+        _ => "default",
+    }
+}
+
 /// The no-argument form (SL§6.5): outside a session first one line for each fault of user config, then each setting
 /// with its source, the colors, and the declared line-1 segments that the layout does not hold.
 fn show(ctx: &VerbCtx) -> anyhow::Result<String> {
@@ -120,6 +131,15 @@ fn show(ctx: &VerbCtx) -> anyhow::Result<String> {
     let on = s.line2.unwrap_or(true);
     let why = if on { line2_why(ctx) } else { String::new() };
     out.push(format!("line2: {} ({}){why}", if on { "on" } else { "off" }, l.source(|x| x.line2.is_some())));
+    // Outside a session `[statusline] program` is not in `settings()`: the merged config holds the layer that wins.
+    let program = match &m {
+        Some(m) => m.config.statusline.program_pick().ok().flatten().map(|p| (p, program_source(m.source_of("statusline.program")))),
+        None => s.program.clone().map(|p| (p, l.source(|x| x.program.is_some()))),
+    };
+    out.push(match program {
+        Some((name, source)) => format!("program: {} ({source})", zygo_core::esc(&name)),
+        None => "program: (none)".to_string(),
+    });
     let colors: Vec<String> = s.colors.iter().map(|(k, c)| format!("{k}={}", c.text())).collect();
     out.push(format!("colors: {}", if colors.is_empty() { "default".to_string() } else { colors.join(", ") }));
     let hidden: Vec<&str> = segments()
@@ -231,7 +251,7 @@ mod tests {
     use crate::cmd::verbs::tests::{cfg, ov, sd, usage_text, v};
 
     /// The no-argument form with no value in any layer: `LINE_1`, the derived drop order, the optional segments.
-    const DEFAULT: &str = "line1: phase,name,mail,work,worktree model,profile ctx,bar,threshold tokens spend,quota,quota.reset cache trimmed runtime stale,marker update (default)\ndrop: quota.reset update trimmed cache runtime tokens threshold spend quota profile model bar stale worktree ctx work (default)\nicons: auto (default)\nline2: on (default)\ncolors: default\nnot shown: git effort mode percent";
+    const DEFAULT: &str = "line1: phase,name,mail,work,worktree model,profile ctx,bar,threshold tokens spend,quota,quota.reset cache trimmed runtime stale,marker update (default)\ndrop: quota.reset update trimmed cache runtime tokens threshold spend quota profile model bar stale worktree ctx work (default)\nicons: auto (default)\nline2: on (default)\nprogram: (none)\ncolors: default\nnot shown: git effort mode percent";
 
     /// The session settings of `overrides.json` in `dir`, read by the rule of the hook.
     fn session(dir: &Path) -> Settings {
@@ -419,12 +439,23 @@ mod tests {
         std::fs::write(s.overrides_json(), r#"{"statusline":{"line1":[["work","model"]],"icons":"plain","colors":{"ctx":"bold blue"}}}"#).unwrap();
         assert_eq!(
             run(&ctx(d.path(), Some(&dir)), &[]).unwrap(),
-            "line1: work,model (session)\ndrop: model work (default)\nicons: plain (session)\nline2: off (launch)\ncolors: ctx=bold blue, model=cyan\nnot shown: trimmed name mail phase worktree profile ctx bar threshold tokens spend quota quota.reset cache runtime stale marker update git effort mode percent"
+            "line1: work,model (session)\ndrop: model work (default)\nicons: plain (session)\nline2: off (launch)\nprogram: (none)\ncolors: ctx=bold blue, model=cyan\nnot shown: trimmed name mail phase worktree profile ctx bar threshold tokens spend quota quota.reset cache runtime stale marker update git effort mode percent"
         );
-        std::fs::write(d.path().join("config.toml"), "[statusline]\nline2 = false\nicons = 7\n").unwrap();
+        // The program line: the layer that sets it names the source (SL§6.6).
+        let program = |launch: &str, session: &str| {
+            let sv = SessionView { session: "S1".into(), statusline: serde_json::from_str(launch).ok(), ..Default::default() };
+            sv.save(&s).unwrap();
+            std::fs::write(s.overrides_json(), session).unwrap();
+            run(&ctx(d.path(), Some(&dir)), &[]).unwrap().lines().find(|l| l.starts_with("program:")).unwrap().to_string()
+        };
+        assert_eq!(program("null", "{}"), "program: (none)");
+        assert_eq!(program(r#"{"program":"ranch"}"#, "{}"), "program: ranch (launch)");
+        assert_eq!(program(r#"{"program":"ranch"}"#, r#"{"statusline":{"program":"mine"}}"#), "program: mine (session)");
+        std::fs::write(d.path().join("config.toml"), "[statusline]\nline2 = false\nicons = 7\nprogram = \"mine\"\n").unwrap();
         let out = run(&ctx(d.path(), None), &[]).unwrap();
         assert_eq!(out.lines().next(), Some("statusline: icons ignored: expected auto, nerd or plain"), "{out}");
         assert!(out.lines().any(|l| l == "line2: off (user config)") && out.lines().any(|l| l == "icons: auto (default)"), "{out}");
+        assert!(out.lines().any(|l| l == "program: mine (user config)"), "{out}");
         // SL-7 review M2 (R8): `--save` with no argument prints the same lines and writes nothing, in a session and
         // outside one.
         let files = || (std::fs::read(d.path().join("config.toml")).unwrap(), std::fs::read(s.overrides_json()).unwrap());

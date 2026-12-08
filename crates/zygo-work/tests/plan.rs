@@ -13,6 +13,12 @@ fn sel(root: &Path, reported: Option<&str>, work: Option<&str>, until: Instant) 
     }
 }
 
+/// The plan of `program` at `root` by the production entry `plan::select` (rule 1, `reported`); `None` unless the plan
+/// is the one of `program`, so the scan (rule 5) cannot stand in for it.
+fn read(root: &Path, program: &str, until: Instant) -> Option<Plan> {
+    sel(root, Some(program), None, until).filter(|p| p.program == program)
+}
+
 /// An `until` that does not pass during a test.
 fn far() -> Instant {
     Instant::now() + Duration::from_secs(24 * 3600)
@@ -163,14 +169,14 @@ fn graph_with(from: &str, to: &str) -> String {
 fn assert_control() {
     let tmp = tempfile::tempdir().unwrap();
     setup_fixture(tmp.path(), "fx");
-    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(expected()));
+    assert_eq!(read(tmp.path(), "fx", far()), Some(expected()));
 }
 
 /// `read` of `graph` (and the good `history.md`) as program `fx`.
 fn read_graph(graph: &str) -> Option<Plan> {
     let tmp = tempfile::tempdir().unwrap();
     setup(tmp.path(), "fx", graph, Some(&fixture_text("history.md")));
-    plan::read(tmp.path(), "fx", far())
+    read(tmp.path(), "fx", far())
 }
 
 #[test]
@@ -192,14 +198,14 @@ fn planread_fixture_matches_work_graph_script() {
     setup_fixture(tmp.path(), "fx");
     let e = expected();
     assert_eq!((e.total, e.done), (10, 3));
-    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(e));
+    assert_eq!(read(tmp.path(), "fx", far()), Some(e));
 }
 
 #[test]
 fn planread_history_absent() {
     let tmp = tempfile::tempdir().unwrap();
     setup(tmp.path(), "fx", &fixture_text("graph.md"), None);
-    let p = plan::read(tmp.path(), "fx", far()).expect("graph.md alone is read");
+    let p = read(tmp.path(), "fx", far()).expect("graph.md alone is read");
     assert_eq!(p.total, 8);
     assert_eq!(p.done, 1);
     assert_eq!(p.running, vec!["F-2"]);
@@ -212,7 +218,7 @@ fn planread_crlf_same_as_lf() {
     let tmp = tempfile::tempdir().unwrap();
     let crlf = |s: String| s.replace('\n', "\r\n");
     setup(tmp.path(), "fx", &crlf(fixture_text("graph.md")), Some(&crlf(fixture_text("history.md"))));
-    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(expected()));
+    assert_eq!(read(tmp.path(), "fx", far()), Some(expected()));
 }
 
 #[test]
@@ -267,7 +273,7 @@ fn planread_malformed_duplicate_across_files() {
     assert_control();
     let tmp = tempfile::tempdir().unwrap();
     setup(tmp.path(), "fx", &fixture_text("graph.md"), Some(&fixture_text("dup-history.md")));
-    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+    assert_eq!(read(tmp.path(), "fx", far()), None);
 }
 
 #[test]
@@ -281,7 +287,7 @@ fn planread_malformed_duplicate_in_graph() {
 fn read_history(history: &str) -> Option<Plan> {
     let tmp = tempfile::tempdir().unwrap();
     setup(tmp.path(), "fx", &fixture_text("graph.md"), Some(history));
-    plan::read(tmp.path(), "fx", far())
+    read(tmp.path(), "fx", far())
 }
 
 /// The good fixture `history.md` with `from` replaced by `to`.
@@ -337,20 +343,20 @@ fn planread_history_above_one_mib() {
     let tmp = tempfile::tempdir().unwrap();
     let h = fixture_text("history.md");
     setup(tmp.path(), "fx", &fixture_text("graph.md"), Some(&padded(&h, MAX_FILE)));
-    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(expected()));
+    assert_eq!(read(tmp.path(), "fx", far()), Some(expected()));
     setup(tmp.path(), "fx", &fixture_text("graph.md"), Some(&padded(&h, MAX_FILE + 1)));
-    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+    assert_eq!(read(tmp.path(), "fx", far()), None);
 }
 
 #[test]
 fn planread_missing_graph() {
     assert_control();
     let tmp = tempfile::tempdir().unwrap();
-    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+    assert_eq!(read(tmp.path(), "fx", far()), None);
     let dir = tmp.path().join("docs/work/fx");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("history.md"), fixture_text("history.md")).unwrap();
-    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+    assert_eq!(read(tmp.path(), "fx", far()), None);
 }
 
 /// `text` with a `0xFF` byte in place of the Refs cell of the row that starts with `row`.
@@ -367,11 +373,11 @@ fn planread_non_utf8() {
     let dir = setup_fixture(tmp.path(), "fx");
     let row = "| F-1 | Done in the graph | — | DONE | implementation |";
     std::fs::write(dir.join("graph.md"), with_bad_byte(&fixture_text("graph.md"), row)).unwrap();
-    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+    assert_eq!(read(tmp.path(), "fx", far()), None);
     let dir = setup_fixture(tmp.path(), "fx");
     let row = "| H-1 | Done in the history | — | DONE | implementation |";
     std::fs::write(dir.join("history.md"), with_bad_byte(&fixture_text("history.md"), row)).unwrap();
-    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+    assert_eq!(read(tmp.path(), "fx", far()), None);
 }
 
 #[test]
@@ -380,10 +386,10 @@ fn planread_bad_program_not_read() {
     setup_fixture(tmp.path(), "fx");
     setup_fixture(tmp.path(), "..x");
     setup_fixture(tmp.path(), "a/b");
-    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(expected()));
-    assert_eq!(plan::read(tmp.path(), "..x", far()), None);
-    assert_eq!(plan::read(tmp.path(), "a/b", far()), None);
-    assert_eq!(plan::read(tmp.path(), "../work/fx", far()), None);
+    assert_eq!(read(tmp.path(), "fx", far()), Some(expected()));
+    assert_eq!(read(tmp.path(), "..x", far()), None);
+    assert_eq!(read(tmp.path(), "a/b", far()), None);
+    assert_eq!(read(tmp.path(), "../work/fx", far()), None);
 }
 
 #[cfg(unix)]
@@ -395,7 +401,7 @@ fn planread_fifo_at_graph() {
     std::fs::remove_file(dir.join("graph.md")).unwrap();
     mkfifo(&dir.join("graph.md"));
     // No writer: a read that waits hangs here.
-    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+    assert_eq!(read(tmp.path(), "fx", far()), None);
 }
 
 /// The good fixture as `fx`, with `name` replaced by a symbolic link to a copy in another folder.
@@ -406,10 +412,10 @@ fn symlink_case(name: &str) {
     std::fs::create_dir_all(&elsewhere).unwrap();
     std::fs::write(elsewhere.join(name), fixture_text(name)).unwrap();
     let dir = setup_fixture(tmp.path(), "fx");
-    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(expected()));
+    assert_eq!(read(tmp.path(), "fx", far()), Some(expected()));
     std::fs::remove_file(dir.join(name)).unwrap();
     std::os::unix::fs::symlink(elsewhere.join(name), dir.join(name)).unwrap();
-    assert_eq!(plan::read(tmp.path(), "fx", far()), None);
+    assert_eq!(read(tmp.path(), "fx", far()), None);
 }
 
 #[cfg(unix)]
@@ -428,9 +434,9 @@ fn planread_symlink_at_history() {
 fn planread_until_past() {
     let tmp = tempfile::tempdir().unwrap();
     setup_fixture(tmp.path(), "fx");
-    assert_eq!(plan::read(tmp.path(), "fx", far()), Some(expected()));
+    assert_eq!(read(tmp.path(), "fx", far()), Some(expected()));
     let past = Instant::now();
-    assert_eq!(plan::read(tmp.path(), "fx", past), None);
+    assert_eq!(read(tmp.path(), "fx", past), None);
     // select: rule 1, rule 2 and rule 3 each give a plan with `far()`, none with a past `until`.
     let g = setup(tmp.path(), "gx", &one_row("G-1", "DONE"), None);
     assert!(g.is_dir());
@@ -645,6 +651,63 @@ fn planpick_the_run_graph_is_a_graph_file_or_a_folder_below_the_root() {
         let picks = Picks { run_graph: Some(graph), ..Picks::default() };
         assert_eq!(plan::select(tmp.path(), &picks, far()), Outcome::Ambiguous(2), "{graph:?} is not read");
     }
+}
+
+/// The one path rule of the run record: `docs/<dir>/<program>[/graph.md]` (see `plan::graph_text`).
+#[test]
+fn planpick_graph_text_is_the_one_path_rule() {
+    for (text, want) in [
+        ("docs/work/fx/graph.md", Some("docs/work/fx/graph.md")),
+        ("./docs/work/fx/", Some("docs/work/fx")),
+        ("fx", Some("fx")),
+        ("graph.md", None),
+        ("fx/graph.md", None),
+        ("docs/work/fx/sub/graph.md", None),
+        ("docs/work", None),
+        ("docs/.git/fx", None),
+        ("docs/work/f x", None),
+        ("docs/work/fx/notes.md", None),
+        ("../docs/work/fx", None),
+        ("/docs/work/fx", None),
+        ("", None),
+    ] {
+        assert_eq!(plan::graph_text(text).as_deref(), want, "{text:?}");
+    }
+    let tmp = two_open();
+    for graph in ["fx/graph.md", "docs/work/fx/sub/graph.md"] {
+        let picks = Picks { run_graph: Some(graph), ..Picks::default() };
+        assert_eq!(plan::select(tmp.path(), &picks, far()), Outcome::Ambiguous(2), "{graph:?} is not read");
+    }
+}
+
+/// A symbolic link at `docs/<dir>` or at the program folder is not followed: not by the scan, by a name pick or by the
+/// run record (the same rule for all three).
+#[cfg(unix)]
+#[test]
+fn planpick_a_symlinked_docs_folder_or_program_folder_is_skipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tmp.path().join("outside");
+    setup_at(&outside, "linked/lx", &one_row("L-1", "TODO"));
+    setup_at(&outside, "real/px", &one_row("P-1", "TODO"));
+    std::fs::create_dir_all(tmp.path().join("docs/work")).unwrap();
+    // `docs/sdlc` is a link to a folder with a program, and `docs/specs/px` is a link to a program folder.
+    std::os::unix::fs::symlink(outside.join("linked"), tmp.path().join("docs/sdlc")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("docs/specs")).unwrap();
+    std::os::unix::fs::symlink(outside.join("real/px"), tmp.path().join("docs/specs/px")).unwrap();
+    assert_eq!(plan::select(tmp.path(), &Picks::default(), far()), Outcome::None, "the scan");
+    for picks in [
+        Picks { reported: Some("lx"), ..Picks::default() },
+        Picks { reported: Some("px"), ..Picks::default() },
+        Picks { run_graph: Some("docs/sdlc/lx/graph.md"), ..Picks::default() },
+        Picks { run_graph: Some("docs/specs/px"), ..Picks::default() },
+    ] {
+        assert_eq!(plan::select(tmp.path(), &picks, far()), Outcome::None, "{picks:?}");
+    }
+    // The same program as a real folder is read.
+    std::fs::remove_file(tmp.path().join("docs/sdlc")).unwrap();
+    setup_at(tmp.path(), "docs/sdlc/lx", &one_row("L-1", "TODO"));
+    let picks = Picks { run_graph: Some("docs/sdlc/lx/graph.md"), ..Picks::default() };
+    assert_eq!(pick_program(tmp.path(), &picks).as_deref(), Some("lx"));
 }
 
 #[test]

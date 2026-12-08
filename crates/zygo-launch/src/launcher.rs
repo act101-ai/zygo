@@ -783,6 +783,11 @@ impl Launcher {
 }
 
 impl Session<'_> {
+    /// The profile of this launch when the session applies it: a profile that the session refused (serve mode) is not.
+    fn applied_profile(&self) -> Option<&Profile> {
+        self.profile.as_ref().filter(|_| self.grant.profile_warning.is_none())
+    }
+
     /// §8.2 steps 2a-5.
     fn run(self, adapter: &dyn AgentAdapter, marks: &Marks) -> i32 {
         let (opts, out, sd, paths) = (self.opts, self.out, &self.sd, &self.opts.paths);
@@ -790,7 +795,7 @@ impl Session<'_> {
             return 128 + s;
         }
         // A profile that the session refused is not applied (serve mode), so its `compact` is not either.
-        let profile = self.profile.as_ref().filter(|_| self.grant.profile_warning.is_none());
+        let profile = self.applied_profile();
         let (window, dropped) = resolve_compact(opts.compact, opts.compact_cleared, profile, self.cfg.config.user.compact.as_deref());
         for l in &dropped {
             out.line(l);
@@ -893,7 +898,7 @@ impl Session<'_> {
             out.line(&format!("zygo: [statusline] {} ignored: {}", f.key, f.reason));
         }
         // SL§6.6: the program pick of the launch (flag or pane, profile, repository file, user config); the session verb is above it.
-        let applied = self.profile.as_ref().filter(|_| self.grant.profile_warning.is_none());
+        let applied = self.applied_profile();
         let (user_program, repo_program) = self.cfg.program_layers();
         let (program, lines) = resolve_statusline_program(opts.statusline_program.as_deref(), applied, repo_program, user_program);
         for l in &lines {
@@ -1620,7 +1625,7 @@ mod tests {
     #[test] // a bad layer is skipped for the next lower layer, with one line each
     fn statusline_program_skips_a_bad_layer_with_a_warning() {
         use super::resolve_statusline_program as r;
-        let bad = "expected a program name: not empty, no / and no ..";
+        let bad = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
         let (p, lines) = r(Some("a/b"), None, pv("repo"), None);
         assert_eq!((p.as_deref(), lines), (Some("repo"), vec![format!("zygo: --statusline-program ignored: {bad}")]));
         let (p, lines) = r(None, Some(&pprof("")), pv("repo"), pv("user"));

@@ -613,10 +613,7 @@ fn quota_of(status: Option<&SessionStatus>, input: &Input, now: u64) -> Option<Q
         ProviderKind::Codex => (status.quota_used_percent?, status.quota_resets_at),
         ProviderKind::ApiKey => return None,
     };
-    if !used.is_finite() || !(0.0..=100.0).contains(&used) {
-        return None;
-    }
-    Some(Quota { left: (100.0 - used + 0.5).floor() as u8, resets_at: resets_at.filter(|r| *r > now) })
+    Some(Quota { left: left_of(used)?, resets_at: resets_at.filter(|r| *r > now) })
 }
 
 /// The whole composition from the cache, the stdin and the view, at `now` (Unix seconds): the status (`hud_status`,

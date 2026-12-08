@@ -43,8 +43,8 @@ pub const EXPECTED_COLOR: &str = "expected a color value";
 pub const UNKNOWN_SLOT: &str = "unknown slot";
 /// The reason of a `program` value that is not a string.
 pub const EXPECTED_PROGRAM: &str = "expected a program name";
-/// The reason of a `program` value that is empty or holds `/` or `..`.
-pub const BAD_PROGRAM: &str = "expected a program name: not empty, no / and no ..";
+/// The reason of a `program` value that is not a program name (see [`program_name`]).
+pub const BAD_PROGRAM: &str = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
 /// The reason of a color value with a control character.
 pub const CONTROL: &str = "a control character";
 /// The reason of a color value with three words or more.
@@ -306,12 +306,19 @@ pub fn check_color(slot_name: &str, value: &str) -> Result<Color, Fault> {
     Color::parse(value).map_err(|reason| Fault { key, reason })
 }
 
-/// Checks a `program` value (SL§6.6): not empty, no `/` and no `..`. The reason is a fixed text.
+/// True when `s` is a program name (SL§6.7): 1 to 48 of `[A-Za-z0-9._-]`, the first not `.`. The one rule of the
+/// `program` setting, the plan reader (`zygo_work::plan::program_name`) and the prompt hook.
+pub fn program_name(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 48 && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Checks a `program` value (SL§6.6): it must be a [`program_name`]. The reason is a fixed text.
 pub fn check_program(value: &str) -> Result<&str, &'static str> {
-    if value.is_empty() || value.contains('/') || value.contains("..") {
-        return Err(BAD_PROGRAM);
+    if program_name(value) {
+        Ok(value)
+    } else {
+        Err(BAD_PROGRAM)
     }
-    Ok(value)
 }
 
 /// The valid slots of a `colors` value; the fault of each other slot is added to `faults`, in input order.

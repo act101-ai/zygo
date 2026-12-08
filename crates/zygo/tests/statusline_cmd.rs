@@ -19,7 +19,7 @@ const REMOVED: &str = "zygo statusline: the compact and verbose styles are remov
 
 /// The usage line of SL§6.5, as stderr prints it.
 const USAGE: &str =
-    "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>|program <name>]\n";
+    "zygo statusline: usage: statusline [line1 <group>…|drop <id>…|icons auto|nerd|plain|line2 on|off|color <slot> <value>|program <name>|reset]\n";
 
 /// A home directory with a user config, and a session `S1` that has no proxy (the HUD shows `offline`).
 struct Fx {
@@ -313,9 +313,14 @@ fn slverb_no_argument_prints_the_lines_with_their_sources() {
     SessionView { session: "S1".into(), statusline: Some(json!({ "icons": "nerd" })), ..Default::default() }.save(&sd).unwrap();
     std::fs::write(sd.overrides_json(), r#"{"statusline":{"drop":["work"]}}"#).unwrap();
     let inside = ok(f.cli("statusline", IN));
-    for l in
-        ["drop: work (session)", "icons: nerd (launch)", "line2: on (default) · no run open", "colors: default", "not shown: git effort mode percent"]
-    {
+    for l in [
+        "drop: work (session)",
+        "icons: nerd (launch)",
+        "line2: on (default) · no run open",
+        "program: (none)",
+        "colors: default",
+        "not shown: git effort mode percent",
+    ] {
         assert!(inside.lines().any(|x| x == l), "{l}: {inside}");
     }
     let outside = ok(f.cli("statusline", OUT));
@@ -412,8 +417,14 @@ fn slprogram_verb_sets_and_resets_the_session_pick() {
 #[test]
 fn slprogram_verb_refuses_a_bad_name() {
     let f = fx("", true);
-    let bad = "zygo statusline: expected a program name: not empty, no / and no ..\n";
-    for line in ["statusline program a/b", "statusline program ..", "statusline program a..b"] {
+    let bad = "zygo statusline: expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .\n";
+    for line in [
+        "statusline program a/b",
+        "statusline program ..",
+        "statusline program .hidden",
+        "statusline program a:b",
+        "statusline program xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    ] {
         assert_eq!(f.cli(line, IN), (2, String::new(), bad.to_string()), "{line}");
     }
     assert_eq!(f.cli("statusline program", IN), (2, String::new(), USAGE.to_string()));

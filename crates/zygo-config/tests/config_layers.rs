@@ -515,7 +515,10 @@ fn repo_file_from_default_branch() {
     assert_eq!(m.config.guards.claims, Level::Enforce);
     assert_eq!(m.source_of("guards.claims"), Layer::Repository);
     assert!(!m.config.proxy.require_zdr);
-    assert_eq!(m.warnings, [".zygo.toml: [proxy] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
+    assert_eq!(
+        m.warnings,
+        [".zygo.toml: [proxy] ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program"]
+    );
 }
 
 #[test]
@@ -1029,7 +1032,10 @@ fn errors_are_one_line() {
 fn repo_foreign_tables_one_line() {
     let d = repo_with("rf9", "[guards]\nclaims = \"enforce\"\n[proxy]\nrequire_zdr = true\n[server]\nurl = \"x\"\n");
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
-    assert_eq!(m.warnings, [".zygo.toml: [proxy], [server] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
+    assert_eq!(
+        m.warnings,
+        [".zygo.toml: [proxy], [server] ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program"]
+    );
 }
 
 #[test]
@@ -1044,7 +1050,7 @@ fn load_and_profile_errors_escape_names() {
 fn repo_ignored_table_names_are_escaped() {
     let d = repo_with("rf10", "[guards]\nclaims = \"enforce\"\n[\"x\\u001b[2K\\nforged\"]\na = 1\n");
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
-    assert_eq!(m.warnings, [".zygo.toml: [x\\u{1b}[2K\\nforged] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
+    assert_eq!(m.warnings, [".zygo.toml: [x\\u{1b}[2K\\nforged] ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program"]);
 }
 
 #[test]
@@ -1345,7 +1351,7 @@ fn team_floors_hold_over_repository() {
     assert_eq!(
         m.warnings,
         [
-            ".zygo.toml: [features], [marketplace] ignored; the repository file may set only [guards], [navigation], [limits], [work]",
+            ".zygo.toml: [features], [marketplace] ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program",
             ".zygo.toml: guards.min_level ignored; only user or team config may set it",
         ]
     );
@@ -1592,7 +1598,7 @@ fn repo_file_drops_statusline_and_update() {
     assert_eq!(m.config.statusline.style, None);
     assert!(m.config.update.check);
     assert_eq!(m.source_of("statusline.style"), Layer::Builtin);
-    assert_eq!(m.warnings, [".zygo.toml: [statusline], [update] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
+    assert_eq!(m.warnings, [".zygo.toml: [statusline], [update] ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program"]);
 }
 
 /// SL§6.2, SL§9 row P5-2, SL§13 item 5: the key loads with any string and has no effect; `config check` gives one
@@ -1788,7 +1794,7 @@ fn h14_34_repo_file_statusline_is_ignored_with_one_note() {
         other => panic!("{other:?}"),
     }
     // The one note: the launcher prints each warning as one stderr line.
-    let note = ".zygo.toml: [statusline] ignored; the repository file may set only [guards], [navigation], [limits], [work]";
+    let note = ".zygo.toml: [statusline] ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program";
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
     assert_eq!(m.warnings, [note]);
     assert!(!note.contains('\n'));
@@ -1946,7 +1952,10 @@ fn w18_62_repo_file_loadout_is_ignored_with_the_existing_warning() {
     }
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
     assert!(m.config.loadout.is_empty());
-    assert_eq!(m.warnings, [".zygo.toml: [loadout] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
+    assert_eq!(
+        m.warnings,
+        [".zygo.toml: [loadout] ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program"]
+    );
 }
 
 #[test]
@@ -2131,7 +2140,10 @@ fn mail_repo_file_table_is_dropped() {
     }
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
     assert_eq!((m.config.mail.clone(), m.source_of("mail.keep")), (MailConfig::default(), Layer::Builtin));
-    assert_eq!(m.warnings, [".zygo.toml: [mail] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
+    assert_eq!(
+        m.warnings,
+        [".zygo.toml: [mail] ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program"]
+    );
 }
 
 const NAME_GRAMMAR: &str = "must be 1-32 of [a-z0-9-], starting with a letter";
@@ -2238,7 +2250,7 @@ fn slprogram_repo_file_and_user_config_set_program() {
     let m = with_lead_repo_file("", None, "[statusline]\nprogram = \"ranch\"\nline2 = false\n");
     assert_eq!(m.config.statusline.program_pick(), Ok(Some("ranch".to_string())));
     assert_eq!(m.config.statusline.line2, None);
-    assert_eq!(m.warnings, [".zygo.toml: [statusline] ignored; the repository file may set only [guards], [navigation], [limits], [work]"]);
+    assert_eq!(m.warnings, [".zygo.toml: [statusline.line2] ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program"]);
     // User config sets it too, under the repository file: `program_layers` gives each layer as set.
     let m = with_lead_repo_file("[statusline]\nprogram = \"mine\"\nline2 = false\n", None, "");
     assert_eq!(m.config.statusline.program_pick(), Ok(Some("mine".to_string())));
@@ -2250,6 +2262,29 @@ fn slprogram_repo_file_and_user_config_set_program() {
     assert_eq!((user, repo), (Some("mine".into()), Some("ranch".into())));
 }
 
+/// A `.zygo.toml` with `program` and other `[statusline]` keys warns about each other key and not about `[statusline]`.
+#[test]
+fn slprogram_repo_file_warns_only_about_the_other_keys() {
+    let tail = "ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program";
+    let m = with_lead_repo_file("", None, "[statusline]\nicons = \"plain\"\nprogram = \"ranch\"\nline2 = false\n");
+    assert_eq!(m.config.statusline.program_pick(), Ok(Some("ranch".to_string())));
+    assert_eq!(m.warnings, [format!(".zygo.toml: [statusline.icons], [statusline.line2] {tail}")]);
+    // No `program`: the whole table is ignored, as before.
+    let m = with_lead_repo_file("", None, "[statusline]\nline2 = false\n");
+    assert_eq!(m.warnings, [format!(".zygo.toml: [statusline] {tail}")]);
+}
+
+/// The team layer cannot set `[statusline]` (`USER_ONLY`): its `program` is dropped with the known warning, so
+/// `program_layers` has no team value and the user value is the lowest layer of the pick.
+#[test]
+fn slprogram_team_config_does_not_set_program() {
+    let m = with_lead_repo_file("", Some("[statusline]\nprogram = \"team\"\n"), "");
+    assert_eq!((m.config.statusline.program_pick(), m.program_layers()), (Ok(None), (None, None)));
+    assert!(m.warnings.iter().any(|w| w == "config: [statusline] in team config ignored; only user config may set them"), "{:?}", m.warnings);
+    let m = with_lead_repo_file("[statusline]\nprogram = \"mine\"\n", Some("[statusline]\nprogram = \"team\"\n"), "");
+    assert_eq!(m.config.statusline.program_pick(), Ok(Some("mine".to_string())));
+}
+
 #[test]
 fn slprogram_config_check_refuses_a_bad_value() {
     let errors = |repo: &str| -> Vec<String> {
@@ -2257,30 +2292,36 @@ fn slprogram_config_check_refuses_a_bad_value() {
         check(&m.config).iter().map(|v| format!("{:?} {v}", v.severity)).collect()
     };
     assert_eq!(errors("[statusline]\nprogram = \"ranch-hub\"\n"), Vec::<String>::new());
-    let bad = "Error statusline.program: expected a program name: not empty, no / and no ..";
-    for v in ["\"\"", "\"a/b\"", "\"..\"", "\"x..y\""] {
+    let bad = "Error statusline.program: expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+    for v in ["\"\"", "\"a/b\"", "\"..\"", "\".hid\"", "\"a b\"", "\"é\""] {
         assert_eq!(errors(&format!("[statusline]\nprogram = {v}\n")), [bad], "{v}");
     }
     assert_eq!(errors("[statusline]\nprogram = 3\n"), ["Error statusline.program: expected a program name"]);
 }
 
-/// SL§6.6: `config check` refuses a bad `program` in user config (also under a repository value) and in a profile.
+/// SL§6.6: `check` refuses a bad `program` in the merged config and in a profile (a bad user value under a repository
+/// value is checked by the `config check` verb: `crates/zygo/tests/loadout_secrets.rs`). The
+/// profile check at launch (`profile::validate`) does not refuse it: the launch skips the value, not the profile.
 #[test]
 fn slprogram_config_check_refuses_a_bad_user_and_profile_value() {
-    let bad = "expected a program name: not empty, no / and no ..";
+    let bad = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
     let errors = |user: &str| -> Vec<String> { check(&loaded(user).config).iter().map(|v| format!("{:?} {v}", v.severity)).collect() };
     assert_eq!(errors("[statusline]\nprogram = \"ok\"\n"), Vec::<String>::new());
     assert_eq!(errors("[statusline]\nprogram = \"a/b\"\n"), [format!("Error statusline.program: {bad}")]);
-    // A profile `program` is checked by the profile validation; a profile that sets only it is not empty.
-    let profile = |program: &str| {
-        let m = loaded(&format!("[profile.p]\nprogram = \"{program}\"\n"));
+    // A profile `program` is checked by `config check`; a profile that sets only it is not empty.
+    assert_eq!(errors("[profile.p]\nprogram = \"ranch\"\n"), Vec::<String>::new());
+    for v in ["a/b", "", ".x", "a b"] {
+        assert_eq!(errors(&format!("[profile.p]\nprogram = \"{v}\"\n")), [format!("Error profile.p.program: {bad}")], "{v:?}");
+    }
+    let validate = |program: &str| {
+        let m = loaded(&format!("[profile.p]\nprogram = \"{program}\"\nroles = {{}}\n"));
         let p = zygo_config::profile::select(&m, Some("p")).unwrap();
         let c = &m.config;
         zygo_config::profile::validate(&p, &c.role, &c.main_role, &c.catalog.view(), Dialect::Anthropic, &BTreeSet::new()).map_err(|v| v.to_string())
     };
-    assert_eq!(profile("ranch"), Ok(()));
-    assert_eq!(profile("a/b"), Err(format!("profile.p.program: {bad}")));
-    assert_eq!(profile(""), Err(format!("profile.p.program: {bad}")));
+    assert_eq!(validate("ranch"), Ok(()));
+    assert_eq!(validate("a/b"), Ok(()), "the launch skips a bad program and keeps the profile");
+    assert_eq!(validate(""), Ok(()));
 }
 
 #[test]
@@ -2355,7 +2396,7 @@ fn slverb_team_and_repo_statusline_keys_are_ignored() {
     assert_eq!(m.config.statusline.settings(), (Settings { line2: Some(false), ..Default::default() }, vec![]));
     for w in [
         "config: [statusline] in team config ignored; only user config may set them",
-        ".zygo.toml: [statusline] ignored; the repository file may set only [guards], [navigation], [limits], [work]",
+        ".zygo.toml: [statusline] ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program",
     ] {
         assert!(m.warnings.iter().any(|x| x == w), "{:?}", m.warnings);
     }

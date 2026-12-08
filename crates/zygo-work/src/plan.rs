@@ -38,10 +38,7 @@ pub struct Plan {
     pub ready: Vec<String>,
 }
 
-/// True when `s` is a program name (SL§6.7): 1 to 48 of `[A-Za-z0-9._-]`, the first not `.`.
-pub fn program_name(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 48 && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
+pub use zygo_core::statusline::program_name;
 
 /// The main worktree root for a git common folder (SL§6.6 "Where"): the parent when
 /// the final name is `.git`; `None` for any other folder (a bare `repo.git`, a
@@ -219,16 +216,8 @@ fn read_text(path: &Path) -> Option<String> {
     String::from_utf8(read_capped(path, MAX_FILE)?).ok()
 }
 
-/// The node rows of `graph.md` and of `history.md` of `<root>/docs/work/<program>/`;
-/// `None` for each malformed case of SL§6.6, a bad program name, or `until` past.
-fn read_rows(root: &Path, program: &str, until: Instant, now: Clock) -> Option<(Vec<Row>, Vec<Row>)> {
-    if !program_name(program) {
-        return None;
-    }
-    read_rows_in(&root.join(WORK_DIR).join(program), until, now)
-}
-
-/// [`read_rows`] for the program folder `dir` (any folder that holds a `graph.md`).
+/// The node rows of `graph.md` and of `history.md` of the program folder `dir` (any folder that holds a `graph.md`);
+/// `None` for each malformed case of SL§6.6 or `until` past.
 fn read_rows_in(dir: &Path, until: Instant, now: Clock) -> Option<(Vec<Row>, Vec<Row>)> {
     if now() >= until {
         return None;
@@ -277,28 +266,28 @@ fn derive(program: &str, graph: &[Row], history: &[Row]) -> Plan {
     }
 }
 
-/// The plan of `<root>/docs/work/<program>/` (SL§6.6): `graph.md` and, when it exists,
-/// `history.md`. `None` when `program` is not a program name (SL§6.7), when `until` is
-/// past, when `graph.md` is missing, not a regular file, above `MAX_FILE`, not UTF-8,
-/// or malformed (no marker, no node row, a row that does not have six cells, an id or
-/// a state that does not match `WG:34-36`, an id two times across the two files), and
-/// when `history.md` exists and is not read or is malformed. A dependency that names
-/// no row is not done (SL-D14). Writes nothing.
-pub fn read(root: &Path, program: &str, until: Instant) -> Option<Plan> {
-    read_with(root, program, until, &Instant::now)
-}
-
-/// `read` with the clock `now` (the test seam of the `until` checks).
-fn read_with(root: &Path, program: &str, until: Instant, now: Clock) -> Option<Plan> {
-    let (graph, history) = read_rows(root, program, until, now)?;
-    Some(derive(program, &graph, &history))
-}
-
-/// The plan of the program folder `rel` (a path below `root`): the display name is the name of the folder.
+/// The plan of the program folder `rel` (a path below `root`, from [`graph_text`] or the scan): the display name is the
+/// name of the folder. `None` for a path with a symbolic link or a non-folder on the way, or when `graph.md` is missing,
+/// not a regular file, above `MAX_FILE`, not UTF-8, or malformed (no marker, no node row, a row that does not have six
+/// cells, an id or a state that does not match `WG:34-36`, an id two times across the two files), and when `history.md`
+/// exists and is not read or is malformed. A dependency that names no row is not done (SL-D14).
 fn read_folder(root: &Path, rel: &Path, until: Instant, now: Clock) -> Option<Plan> {
     let name = rel.file_name()?.to_str().filter(|n| program_name(n))?;
+    if !plain_folders(root, rel) {
+        return None;
+    }
     let (graph, history) = read_rows_in(&root.join(rel), until, now)?;
     Some(derive(name, &graph, &history))
+}
+
+/// True when each part of `rel` below `root` is a folder and not a symbolic link (`symlink_metadata`): the rule of the
+/// scan ([`folders`]) for a path that a run record or a pick names.
+fn plain_folders(root: &Path, rel: &Path) -> bool {
+    let mut path = root.to_path_buf();
+    rel.components().all(|c| {
+        path.push(c);
+        std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir())
+    })
 }
 
 /// The program of a `ZYGO_WORK` value of the form `work-graph:<program>/<node>`
@@ -369,30 +358,38 @@ fn by_name(root: &Path, name: &str, until: Instant, now: Clock) -> Option<Plan> 
     None
 }
 
-/// The program folder of a graph path of the run record: `graph.md` or a folder, relative to `root`, with normal
-/// components only (`.` is dropped; no `..`, no root); `None` otherwise.
-fn graph_folder(graph: &str) -> Option<PathBuf> {
+/// The one rule of the graph path of the run record (SL-D10 rule 3), for the prompt hook that writes it and the plan
+/// reader that reads it: a bare program name, or `docs/<dir>/<program>` with an optional `/graph.md`, each part a
+/// [`program_name`], `.` parts dropped (no `..`, no root). The normal form, else `None`. Text only: [`read_folder`]
+/// checks the folders on disk.
+pub fn graph_text(graph: &str) -> Option<String> {
     use std::path::Component;
-    let path = Path::new(graph);
-    let folder = if path.file_name()? == "graph.md" { path.parent()? } else { path };
-    let mut out = PathBuf::new();
-    for c in folder.components() {
+    let mut parts: Vec<&str> = Vec::new();
+    for c in Path::new(graph).components() {
         match c {
-            Component::Normal(n) => out.push(n),
+            Component::Normal(n) => parts.push(n.to_str().filter(|n| program_name(n))?),
             Component::CurDir => {}
             _ => return None,
         }
     }
-    (out.components().count() > 0).then_some(out)
+    let ok = match parts[..] {
+        [name] => name != "graph.md",
+        ["docs", _, _] => true,
+        ["docs", _, _, "graph.md"] => true,
+        _ => false,
+    };
+    ok.then(|| parts.join("/"))
 }
 
-/// The plan of the run record's `graph` (rule 3): a bare program name (no `/`, not `graph.md`) is looked up as a name;
-/// any other value is a graph path or a folder.
+/// The plan of the run record's `graph` (rule 3): a bare program name is looked up as a name; any other value is a
+/// `docs/<dir>/<program>` folder or its `graph.md` (see [`graph_text`]).
 fn run_plan(root: &Path, graph: &str, until: Instant, now: Clock) -> Option<Plan> {
-    if !graph.contains('/') && graph != "graph.md" {
-        return by_name(root, graph, until, now);
+    let text = graph_text(graph)?;
+    if !text.contains('/') {
+        return by_name(root, &text, until, now);
     }
-    read_folder(root, &graph_folder(graph)?, until, now)
+    let folder: PathBuf = text.split('/').take(3).collect();
+    read_folder(root, &folder, until, now)
 }
 
 /// The outcome of rule 5 and 6 of SL-D10: the one open program of the scan, or the number of open programs.
@@ -521,7 +518,7 @@ mod tests {
     #[test]
     fn planread_until_passes_during_read() {
         let root = fixture_root();
-        let read = |until: Instant, now: Clock| read_with(root.path(), "fx", until, now);
+        let read = |until: Instant, now: Clock| by_name(root.path(), "fx", until, now);
         let (plan, calls) = with_clock(usize::MAX, read);
         // total 2 and ready F-1: history.md was read (F-1 depends on the history row H-1).
         assert_eq!(plan.map(|p| (p.total, p.ready)), Some((2, vec!["F-1".to_string()])));

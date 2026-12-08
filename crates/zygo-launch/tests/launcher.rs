@@ -1686,8 +1686,67 @@ fn slprogram_flag_reaches_the_view_and_a_bad_one_is_skipped_with_one_line() {
     fx.config("[statusline]\nline2 = false\n");
     let (view, err) = view_of(Some("a/b"));
     assert_eq!(view, Some(serde_json::json!({ "line2": false })));
-    let want = "zygo: --statusline-program ignored: expected a program name: not empty, no / and no ..";
+    let want = "zygo: --statusline-program ignored: expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
     assert_eq!(err.lines().filter(|l| l.contains("statusline-program")).collect::<Vec<_>>(), [want]);
+}
+
+/// The `statusline` of the view and the stderr text of a launch of profile `w` (or none); the preflight refusal stops
+/// it after the build. `top` is the repository top level in place of the `checkout` call.
+fn program_launch(fx: &Fx, profile: bool, top: Option<PathBuf>) -> (Option<serde_json::Value>, Option<WindowArg>, String) {
+    let st = refused(fx);
+    let mut o = opts(fx, "dump", &[]);
+    o.top = Some(top);
+    o.profile = profile.then(|| "w".to_string());
+    let (code, err) = run(&st, o);
+    assert_eq!(code, 2, "{err}");
+    let last = st.last();
+    (last.view.expect("view.json was written").statusline, last.compact, err)
+}
+
+/// SL§6.6 (scope rule): a valid `[profile.<name>] program` is over the `[statusline] program` of user config and
+/// reaches the view; without the profile the user value applies.
+#[test]
+fn slprogram_profile_value_over_the_user_value_reaches_the_view() {
+    let fx = fx();
+    fx.config("[statusline]\nprogram = \"from-user\"\n[profile.w]\nprogram = \"from-profile\"\n");
+    let (view, _, err) = program_launch(&fx, true, None);
+    assert_eq!(view, Some(serde_json::json!({ "program": "from-profile" })), "{err}");
+    assert!(!err.contains("ignored"), "{err}");
+    assert_eq!(program_launch(&fx, false, None).0, Some(serde_json::json!({ "program": "from-user" })));
+}
+
+/// SL§6.6: a bad profile `program` does not drop the profile (its `compact` still applies); the user value wins, with
+/// one warning line and no "launching without the profile" line.
+#[test]
+fn slprogram_bad_profile_value_is_skipped_and_the_profile_stays() {
+    let fx = fx();
+    fx.config("[user]\ncompact = \"1m\"\n[statusline]\nprogram = \"from-user\"\n[profile.w]\ncompact = \"200k\"\nprogram = \"a/b\"\n");
+    let (view, compact, err) = program_launch(&fx, true, None);
+    assert_eq!(compact, Some(WindowArg::Tokens(200_000)), "the profile is applied: {err}");
+    assert_eq!(view, Some(serde_json::json!({ "program": "from-user" })));
+    let bad = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+    assert_eq!(err.lines().filter(|l| l.contains("program")).collect::<Vec<_>>(), [format!("zygo: [profile.w] program ignored: {bad}")]);
+    assert!(!err.contains("without the profile"), "{err}");
+}
+
+/// SL§6.6: the `[statusline] program` of `.zygo.toml` is over the user value; a bad one falls to the user value.
+#[test]
+fn slprogram_repository_file_value_over_the_user_value() {
+    let fx = fx();
+    git_repo(&fx.cwd, "main", "https://example.invalid/acme/widgets.git");
+    let commit = |text: &str| {
+        write(&fx.cwd.join(".zygo.toml"), text);
+        git(&fx.cwd, &["add", ".zygo.toml"]);
+        git(&fx.cwd, &["commit", "-q", "-m", "repo file"]);
+    };
+    fx.config("[statusline]\nprogram = \"from-user\"\n");
+    commit("[statusline]\nprogram = \"from-repo\"\n");
+    let (view, _, err) = program_launch(&fx, false, Some(fx.cwd.clone()));
+    assert_eq!(view, Some(serde_json::json!({ "program": "from-repo" })), "{err}");
+    commit("[statusline]\nprogram = \"a/b\"\n");
+    let (view, _, err) = program_launch(&fx, false, Some(fx.cwd.clone()));
+    assert_eq!(view, Some(serde_json::json!({ "program": "from-user" })), "{err}");
+    assert_eq!(err.lines().filter(|l| l.contains("program in .zygo.toml ignored")).count(), 1, "{err}");
 }
 
 // ---- SL-5: `line1` and `drop` in the view (status line design SL§6.3, SL§6.5, SL-D6 rule 2; SL§13 item 11) ----
