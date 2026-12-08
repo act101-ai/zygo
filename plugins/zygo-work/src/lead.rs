@@ -815,7 +815,11 @@ fn decide_in(
         Found::In(place) => place,
     };
     // Step 6.
+    // A notebook has no measure: a planning notebook is permitted (step 9a), any other is refused. No step 7 to 9.
     if notebook {
+        if planning(place.rel.as_bytes()) && sole_link(&place.top.join(&place.rel)) {
+            return Ok(Decision::Permit);
+        }
         return Err(NO_MEASURE.into());
     }
     // Step 7.

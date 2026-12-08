@@ -316,3 +316,63 @@ fn a_write_over_a_hostile_file_gives_a_valid_state() {
     assert!(update_state::write_client(d.path(), "claude", &|c| c.latest = Some("1.0.0".into())));
     assert_eq!(json(&d.path().join(CLIENTS)), serde_json::json!({"claude":{"checked_at":null,"latest":"1.0.0"},"codex":{"checked_at":1}}));
 }
+
+/// Runs `f` in a thread; a call that blocks fails the test after 5 s and does not hang it.
+#[cfg(unix)]
+fn within_5s<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| panic!("{what} blocks on a FIFO"))
+}
+
+#[cfg(unix)]
+fn fifo(path: &Path) {
+    let c = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "mkfifo");
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_at_update_json_reads_empty_and_a_write_does_not_block() {
+    let d = cache();
+    fifo(&d.path().join(ZYGO));
+    let dir = d.path().to_path_buf();
+    assert_eq!(
+        within_5s("read_zygo", {
+            let dir = dir.clone();
+            move || update_state::read_zygo(&dir)
+        }),
+        Zygo::default()
+    );
+    let ok = within_5s("write_zygo", move || update_state::write_zygo(&dir, &|z| z.skip = Some("1.0.0".into())));
+    let p = d.path().join(ZYGO);
+    if ok {
+        assert_eq!(update_state::read_zygo(d.path()).skip.as_deref(), Some("1.0.0"));
+    } else {
+        assert!(!std::fs::metadata(&p).unwrap().is_file(), "a failed write leaves the FIFO");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_at_update_clients_json_reads_empty_and_a_write_does_not_block() {
+    let d = cache();
+    fifo(&d.path().join(CLIENTS));
+    let dir = d.path().to_path_buf();
+    assert_eq!(
+        within_5s("read_client", {
+            let dir = dir.clone();
+            move || update_state::read_client(&dir, "claude")
+        }),
+        ClientResult::default()
+    );
+    let ok = within_5s("write_client", move || update_state::write_client(&dir, "claude", &|r| r.latest = Some("1.0.0".into())));
+    let p = d.path().join(CLIENTS);
+    if ok {
+        assert_eq!(update_state::read_client(d.path(), "claude").latest.as_deref(), Some("1.0.0"));
+    } else {
+        assert!(!std::fs::metadata(&p).unwrap().is_file(), "a failed write leaves the FIFO");
+    }
+}
