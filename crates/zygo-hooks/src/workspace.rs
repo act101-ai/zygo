@@ -507,7 +507,7 @@ fn main_loop(p: &Value) -> bool {
 /// through `env` (none or empty: nothing), then parses the input; a prompt line that `zygo hook prompt` consumes ends
 /// here (D4, R1); then the session folder, the view and the marker. `pre-tool` can give the deny JSON of W§9.2, a
 /// Claude Code `prompt` the block JSON of AU86 or the mail delivery line (M§7.2), a Claude Code `stop` the mail
-/// block JSON of M§7.1, and a main-loop `message` (the OpenCode plugin's `chat.message` call, M§7.2; FX-33) the
+/// block JSON of M§7.1, and a main-loop `message` (the V2 OpenCode plugin's `message` from its prompt hook (`ctx.session.hook("prompt")`, V§6.4.8), M§7.2; FX-33) the
 /// delivery line as plain text while `new/` holds mail; every other call gives `None`. `session` (main loop), `prompt`, `stop` and `tool-end` start the
 /// mail sync child when sync is on and the gap has passed; a child that does not start changes no output (S§8.1,
 /// S§8.4, S-C1). The dispatcher is the one that the `zygo` binary registers (`slash_dispatch`).
@@ -598,7 +598,7 @@ pub fn run_with_wake(
             if main {
                 change(&c, &mut start_turn);
                 // M§7.2, ML-10 D3: a Claude Code prompt adds the delivery line; the OpenCode plugin drops this output
-                // and gets the line from its `chat.message` call (the `message` event, FX-33).
+                // and gets the line from its `message` (V2 prompt hook, `ctx.session.hook("prompt")`, V§6.4.8; FX-33).
                 match c.view.agent.spec().session_text {
                     SessionText::StartHook => {
                         let n = unread_mail(&c);
@@ -636,7 +636,7 @@ pub fn run_with_wake(
                 TurnEnd::StopBlock => {}
             }
         }
-        // M§7.2 (FX-33, FX-35): the OpenCode plugin's `chat.message` call for a user message. Only for the recorded
+        // M§7.2 (FX-33, FX-35): the V2 OpenCode plugin's `message` from its prompt hook (`ctx.session.hook("prompt")`, V§6.4.8) for a user message. Only for the recorded
         // main session (`main_session`), it gives the delivery line, which the plugin adds to that message, so the
         // per-request session text holds no mail line, and records the ids as offered (`MAIL_OFFERED`); they count as
         // announced only at the plugin's `message-seen` call. It changes nothing in `activity.json` and starts no

@@ -786,7 +786,7 @@ fn work_units_is_refused_to_a_plugin_that_is_not_the_first_party_zygo_work() {
 fn a_refused_right_turns_the_plugin_off_with_one_line() {
     let cases = [
         ("env = [\"HOME\"]", "env \"HOME\" is not one of"),
-        ("config = [\"providers\"]", "config section \"providers\" holds credentials"),
+        ("config = [\"provider\"]", "config section \"provider\" holds credentials"),
         ("config = [\"plugin.other\"]", "config section \"plugin.other\" is the table of another plugin"),
         ("exec = [\"zygo\"]", "exec holds zygo and zygo_verbs is empty"),
         ("exec = [\"tmux\"]\ninherit_env = [\"bd\"]", "inherit_env \"bd\" is not a program of exec"),
@@ -972,4 +972,26 @@ fn the_legacy_act101_set_keeps_its_first_party_rights_by_digest() {
     src.digest = zygo_plugin_host::first_party::legacy_digest("zygo-hud").expect("zygo-hud").to_string();
     let set = host(fx.env()).load_set(vec![src], Box::new(Arc::new(MemoryFaults::default())));
     assert_eq!(set.lines.len(), 1, "{:?}", set.lines);
+}
+
+/// D3, R11: a manifest that declares a credential section is refused; `server` is accepted.
+#[test]
+fn credential_sections_are_refused_and_server_is_accepted() {
+    for name in ["provider", "serve", "marketplace", "provider.x"] {
+        let m = manifest(&format!("config = [{name:?}]"));
+        assert_eq!(m.refusals(), vec![format!("config section {name:?} holds credentials")], "{name}");
+    }
+    let m = manifest("config = [\"server\"]");
+    assert_eq!(m.refusals(), Vec::<String>::new());
+}
+
+/// D3: the `server` section that a plugin reads holds no `token`; another section is unchanged.
+#[test]
+fn credential_server_section_loses_its_token() {
+    let got = without_token("server", "url = \"https://x\"\ntoken = \"secret\"\n").expect("server");
+    assert_eq!(toml::from_str::<toml::Table>(&got).unwrap(), toml::from_str::<toml::Table>("url = \"https://x\"").unwrap());
+    assert!(!got.contains("secret"));
+    let same = "token = \"kept\"\n";
+    assert_eq!(without_token("mail", same), Ok(same.to_string()));
+    assert!(without_token("server", "not toml [").is_err(), "a section that does not parse is refused");
 }

@@ -870,6 +870,25 @@ mod output {
         assert_eq!(t.config(), text);
     }
 
+    #[test]
+    fn add_ref_below_the_builtin_pin_is_refused_and_at_or_above_is_added() {
+        let t = T::new();
+        let r = bare_repo(&t, "pinned", &["v1.0.0", "v1.1.0", "v1.2.0"]);
+        let builtin = format!("[[marketplace]]\nname = \"act101\"\nsource = {}\nref = \"v1.1.0\"\n", toml::Value::String(r.src()));
+        let add = |git_ref: &str| {
+            let opts = AddOpts { name: Some("act101".into()), git_ref: Some(git_ref.into()), ..A() };
+            with_layers(&t, &builtin, None, |env| add_in(env, &r.src(), &opts))
+        };
+        let e = add("v1.0.0").unwrap_err().to_string();
+        assert_eq!(e, "marketplace act101: v1.0.0 is below the built-in pin v1.1.0; not written");
+        assert!(!t.paths.config_file.exists());
+        assert_eq!(cache_entries(&t), Vec::<String>::new());
+        for ok in ["v1.1.0", "v1.2.0"] {
+            add(ok).unwrap();
+            assert_eq!(user_entries(&t)[0].git_ref, ok);
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     #[ignore = "timing: add and update run git under the 20 s production TOTAL and the 2 s git_modes bound"]

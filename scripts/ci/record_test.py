@@ -256,6 +256,15 @@ class Record(unittest.TestCase):
         self.assertEqual(self.counts(out), [1, 0, 0, 0])
         self.assertEqual(len(self.calls("push")[0]["argv"][5:]), 1)
 
+    def test_shard_lists_write_records_only_for_crates_that_passed(self):
+        # Shard 2 failed: its crate has no line in a list, so the plan holds it and the run writes no record for it.
+        pairs = [("ubuntu", "zygo-core", HASH), ("ubuntu", "zygo-proxy", OTHER)]
+        self.put("ci-result-test-1-1", "ubuntu zygo-core %s\n" % HASH)
+        code, out = self.record(pairs)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.counts(out), [1, 0, 0, 0])
+        self.assertEqual(len(self.calls("push")[0]["argv"][5:]), 1)
+
     def test_existing_ref_is_success(self):
         pairs = [("ubuntu", "zygo-core", HASH), ("ubuntu", "zygo", HASH)]
         self.put("a", "ubuntu zygo-core %s\nubuntu zygo %s\n" % (HASH, HASH))

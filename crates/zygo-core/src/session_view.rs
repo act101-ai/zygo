@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 use crate::session_dir::{write_atomic, SessionDir};
 use crate::Agent;
 
+/// The most bytes `SessionView::load` reads from `view.json`: 1 MiB (SL-8 L4). zygo writes a few KiB.
+pub const VIEW_MAX: u64 = 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionView {
     pub session: String,
@@ -281,10 +284,23 @@ impl SessionView {
 
     /// Reads `view.json`. A FIFO does not make the read wait: on unix the open is `O_NONBLOCK`, and a FIFO is the
     /// error `<path>: is a FIFO`; every other entry gives the result of a plain read (`O_NONBLOCK` is cleared before
-    /// it). A link is followed. The whole file is read; there is no size cap (FIX-22). Because of the `O_NONBLOCK`
+    /// it). A link is refused: on unix the open is `O_NOFOLLOW`, so a link is an open error. A file larger than `VIEW_MAX`
+    /// (1 MiB) is the error `<path>: larger than <VIEW_MAX> bytes`; the read stops one byte past the cap (SL-8 L4, D2,
+    /// 2026-12-07; this reverses FIX-22 "a link is followed, no size cap"). Because of the `O_NONBLOCK`
     /// open, for a device that waits at open, such as a tty with no carrier, the wait moves from the open to the
     /// read; the read result is unchanged.
     pub fn load(dir: &SessionDir) -> anyhow::Result<Self> {
+        Self::read(dir, false)
+    }
+
+    /// `load` that follows a link, with the same `O_NONBLOCK`, FIFO check and `VIEW_MAX` cap. Only the member
+    /// `SessionStart` uses it, to print the session text when `view.json` is a link; the member part still refuses
+    /// the link (D2).
+    pub fn load_through_link(dir: &SessionDir) -> anyhow::Result<Self> {
+        Self::read(dir, true)
+    }
+
+    fn read(dir: &SessionDir, follow: bool) -> anyhow::Result<Self> {
         use std::io::Read;
         let path = dir.view_json();
         let mut options = std::fs::OpenOptions::new();
@@ -292,9 +308,12 @@ impl SessionView {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+            let nofollow = if follow { 0 } else { libc::O_NOFOLLOW };
+            options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | nofollow);
         }
-        let mut f = options.open(&path)?;
+        #[cfg(not(unix))]
+        let _ = follow;
+        let mut f = options.open(&path).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileTypeExt;
@@ -314,7 +333,10 @@ impl SessionView {
             }
         }
         let mut bytes = Vec::new();
-        f.read_to_end(&mut bytes)?;
+        f.by_ref().take(VIEW_MAX + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > VIEW_MAX {
+            anyhow::bail!("{}: larger than {VIEW_MAX} bytes", path.display());
+        }
         let mut view: SessionView = serde_json::from_slice(&bytes)?;
         // Status line design SL§6.2: the removed key `statusline_style` is not kept, so a save does not write it.
         view.extra.0.remove("statusline_style");
@@ -354,5 +376,50 @@ mod tests {
     fn enlist_marker_without_direct_is_written_as_before() {
         let m = Member { ws_id: WS.into(), pane: KEY.into(), name: Some("lead".into()), ..Member::default() };
         assert_eq!(serde_json::to_string(&m).unwrap(), r#"{"ws_id":"0123456789abcdef","pane":"kabcdefgh","name":"lead"}"#);
+    }
+
+    #[cfg(unix)]
+    fn dir_with_view(tmp: &tempfile::TempDir) -> crate::session_dir::SessionDir {
+        let dir = crate::session_dir::SessionDir::new(tmp.path().to_path_buf());
+        dir.create().unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    fn valid_view_bytes() -> Vec<u8> {
+        serde_json::to_vec(&super::SessionView::default()).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test] // SL-8 L4: a link is refused, also one to a device that never ends
+    fn load_refuses_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = dir_with_view(&tmp);
+        let _ = std::fs::remove_file(dir.view_json());
+        std::os::unix::fs::symlink("/dev/zero", dir.view_json()).unwrap();
+        let e = super::SessionView::load(&dir).unwrap_err().to_string();
+        assert!(e.starts_with(&format!("{}: ", dir.view_json().display())), "{e}");
+        let target = tmp.path().join("real.json");
+        std::fs::write(&target, valid_view_bytes()).unwrap();
+        std::fs::remove_file(dir.view_json()).unwrap();
+        std::os::unix::fs::symlink(&target, dir.view_json()).unwrap();
+        assert!(super::SessionView::load(&dir).is_err());
+        // The member `SessionStart` reads the session text through a link, with the same cap and FIFO check.
+        assert!(super::SessionView::load_through_link(&dir).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test] // SL-8 L4: one byte over the cap is refused, the cap itself is read
+    fn load_refuses_a_file_over_the_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = dir_with_view(&tmp);
+        let mut ok = valid_view_bytes();
+        ok.resize(super::VIEW_MAX as usize, b' ');
+        std::fs::write(dir.view_json(), &ok).unwrap();
+        assert!(super::SessionView::load(&dir).is_ok());
+        ok.push(b' ');
+        std::fs::write(dir.view_json(), &ok).unwrap();
+        let e = super::SessionView::load(&dir).unwrap_err().to_string();
+        assert!(e.contains("larger than"), "{e}");
     }
 }

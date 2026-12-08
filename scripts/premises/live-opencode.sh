@@ -6,14 +6,13 @@
 # probe-config-dir holds) and appends each hook call to $RUN/plugin-log/calls.jsonl.
 # OC-11 adds OC-PARSE (the D61 w and cc parser readings) and OC2-LIVE (V§13 item 21, steps a to f, in a
 # workspace on a private tmux server; record fixtures/opencode/live/run-2x.json). Only OpenCode is needed
-# (N2_AGENTS); its version check is this script's own: live.sh agent_ver reads "opencode v2.4.3" as
-# "opencode" (backlog).
+# (N2_AGENTS).
 N2_AGENTS=opencode
 . "$(dirname "$0")/lib.sh"
 . "$PREMISES_DIR/live.sh"
 live_traps
 _oc_v=$("$OPENCODE_BIN" --version 2>/dev/null || true)
-LIVE_OC_VER=$(printf '%s\n' "$_oc_v" | tr -d '\r' | sed -n '1s/^opencode v\([0-9][0-9A-Za-z.-]*\)[[:blank:]]*$/\1/p')
+LIVE_OC_VER=$(agent_ver "$_oc_v")
 agent_ok "$LIVE_OC_VER" "$PIN_OC" || {
   echo "live: opencode is $(agent_show "$_oc_v"); the minimum is $PIN_OC (docs/premises.md); put a version at or above it first on PATH"; exit 1; }
 LIVE_VER=$LIVE_OC_VER

@@ -175,6 +175,22 @@ fi
 pdefaults; printf '%s\n' '2.5.0-' >"$T/oc.txt"; prun
 pcheck "P15 empty prerelease" 1 "live: opencode is 2.5.0-; the minimum is 2.4.3" && ok "P15 empty prerelease"
 
+# --- A: agent_ver (ver.sh) reads the first version word (node H7) -----------------------------
+# acase <case> <want> <--version output>
+acase() {
+  name="$1 agent_ver '$(printf '%s' "$3" | tr '\n' '|')' -> '$2'"
+  got=$( . "$HERE/ver.sh"; agent_ver "$3" 2>&1 )
+  if [ "$got" = "$2" ]; then ok "$name"; else no "$name" "got '$got'"; fi
+}
+acase A1 2.1.332 "2.1.332 (Claude Code)"
+acase A2 2.4.3 "opencode v2.4.3"
+acase A3 2.4.3 "v2.4.3"
+acase A4 2.4.3-beta "2.4.3-beta"
+acase A5 "" "2.1.332${NL}2.1.333"
+acase A6 "" "opencode"
+acase A7 2.4.3 "opencode v2.4.3+build.5"
+acase A8 "" "version vX"
+
 # --- K: check-premises.sh agent rows at or above the header; act-lite exact ---------------------
 K=$T/k
 kmiss=""

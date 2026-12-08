@@ -39,7 +39,7 @@ pub(crate) fn section(g: &Grant, name: &str, scope: ConfigScope) -> Result<Optio
         return Err(format!("config section {name} is not declared: the manifest needs config = [\"{name}\"]"));
     }
     match &g.env.core_config {
-        Some(load) => load(name, scope),
+        Some(load) => load(name, scope)?.map(|text| crate::manifest::without_token(name, &text)).transpose(),
         None => Err("the core config is not available".to_string()),
     }
 }

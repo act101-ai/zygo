@@ -236,8 +236,8 @@ pub fn run_in(input: &HookInput, ctx: &HookCtx, paths: &Paths) -> anyhow::Result
         for w in v["warn"].as_array().into_iter().flatten().filter_map(Value::as_str) {
             (ctx.warn)(w);
         }
-        if !v["reply"].is_null() {
-            out = HookOutput::Json(v["reply"].clone());
+        if let Some(m) = zygo_plugin_host::hook_reply::object(v["reply"].clone()) {
+            out = HookOutput::Json(Value::Object(m));
         }
     }
     Ok(out)

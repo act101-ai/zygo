@@ -223,14 +223,48 @@ ALONE_READS = (
     # built plugin (`trim::test_default_set`). The guard tests of zygo-work run the built plugin zygo-work (the
     # session's plugins.json names target/plugins/zygo-work, PH-24). The tests of zygo-launch compile
     # crates/zygo/tests/common (tests/stub_member.rs), which installs the default set; zygo-launch gets plugins/
-    # through its dependency on zygo-plugins.
-    ("plugins", ("zygo-core", "zygo-hooks", "zygo-mcp", "zygo-results", "zygo-work")),
-    ("scripts/build-plugins.sh", ("zygo", "zygo-hooks", "zygo-launch", "zygo-mcp", "zygo-work")),
+    # through its dependency on zygo-plugins. The rights tests of zygo-plugin-host load the built zygo-compact,
+    # zygo-hud and zygo-shaping (`the_plugins_built_on_1_0_0_load_unchanged`, D41).
+    ("plugins", ("zygo-core", "zygo-hooks", "zygo-mcp", "zygo-plugin-host", "zygo-results", "zygo-work")),
+    ("scripts/build-plugins.sh", ("zygo", "zygo-hooks", "zygo-launch", "zygo-mcp", "zygo-plugin-host", "zygo-work")),
 )
 
 # The crates whose tests need the built default set (ALONE_READS `plugins`): the test job runs
 # `sh scripts/build-plugins.sh` before the first of them.
-DEFAULT_SET_CRATES = ("zygo", "zygo-hooks", "zygo-launch", "zygo-mcp", "zygo-work")
+DEFAULT_SET_CRATES = ("zygo", "zygo-hooks", "zygo-launch", "zygo-mcp", "zygo-plugin-host", "zygo-work")
+
+# The test job runs the planned crates in at most MAX_TEST_SHARDS parallel jobs (D5 of phase 8; cascade design §6.6).
+# TEST_WEIGHTS: seconds of one `cargo test -p <crate>` on a runner with a warm Rust cache, the greater of the
+# values in the logs of CI runs 47982385682 (all crates, one zygo-core change) and 47984966691 (PR #408). A crate or
+# plugin that the table does not name gets DEFAULT_TEST_WEIGHT. PLUGIN_BUILD_SECONDS: `sh scripts/build-plugins.sh`
+# for the default set (the build lines of run 47984966691), paid once by each shard that holds a DEFAULT_SET_CRATES crate.
+MAX_TEST_SHARDS = 4
+DEFAULT_TEST_WEIGHT = 30
+PLUGIN_BUILD_SECONDS = 65
+TEST_WEIGHTS = {
+    "zygo": 340,
+    "zygo-launch": 215,
+    "zygo-plugin-host": 125,
+    "zygo-workspace": 135,
+    "zygo-proxy": 75,
+    "zygo-hooks": 60,
+    "zygo-results": 55,
+    "zygo-config": 45,
+    "zygo-scan": 40,
+    "zygo-plugins": 35,
+    "zygo-core": 35,
+    "zygo-work": 30,
+    "zygo-mcp": 25,
+    "zygo-test-edits": 10,
+    "zygo-usage": 10,
+    "zygo-redact": 5,
+    "plugin-zygo-compact": 25,
+    "plugin-zygo-hud": 25,
+    "plugin-zygo-mail": 25,
+    "plugin-zygo-shaping": 25,
+    "plugin-zygo-work": 25,
+    "plugin-zygo-workspace": 25,
+}
 
 # The first-party plugins (plugin host design PH§6.10): each folder of PLUGINS_DIR with zygo/plugin.toml is a unit
 # PLUGIN_PREFIX + <folder name> on PLUGIN_SYSTEMS. PLUGIN_INPUTS are inputs of each plugin unit: the plugin workspace,
@@ -714,6 +748,31 @@ def plan_from_read(names, records):
     return make_plan(names, records)
 
 
+def shard_seconds(shard):
+    """The expected seconds of one shard: the weights of its crates, and one plugin build when it holds a
+    DEFAULT_SET_CRATES crate."""
+    names = [c["name"] for c in shard["crates"]]
+    seconds = sum(TEST_WEIGHTS.get(n, DEFAULT_TEST_WEIGHT) for n in names)
+    if any(n in DEFAULT_SET_CRATES for n in names):
+        seconds += PLUGIN_BUILD_SECONDS
+    return seconds
+
+
+def test_shards(crates):
+    """The planned crates of the test job split into at most MAX_TEST_SHARDS shards: [{"id": n, "crates": [..]}].
+    Each crate is in exactly one shard and no shard is empty. Greedy by weight: the heaviest crate first, each into
+    the shard with the least expected time (a shard that holds no DEFAULT_SET_CRATES crate yet pays the plugin build
+    when it takes one). The result does not depend on the order of `crates`."""
+    count = min(MAX_TEST_SHARDS, len(crates))
+    shards = [{"id": i + 1, "crates": []} for i in range(count)]
+    for crate in sorted(crates, key=lambda c: (-TEST_WEIGHTS.get(c["name"], DEFAULT_TEST_WEIGHT), c["name"])):
+        best = min(shards, key=lambda s: (shard_seconds({"crates": s["crates"] + [crate]}), s["id"]))
+        best["crates"].append(crate)
+    for shard in shards:
+        shard["crates"].sort(key=lambda c: c["name"])
+    return shards
+
+
 def plan_lists(plan):
     """(test_os, install_os, premises_os): the matrix values with a crate, with install and with premises."""
     return ([v for v, leg in plan.items() if leg["crates"]],
@@ -753,12 +812,13 @@ def plan_main():
     records, via = with_legacy(names, old, records)
     plan = plan_from_read(names, records)
     test_os, install_os, premises_os = plan_lists(plan)
+    shards = test_shards(plan["ubuntu-latest"]["crates"])
     text = table(names, records, via)
     print(text, end="", flush=True)
     append(os.environ.get("GITHUB_STEP_SUMMARY"), text)
     append(os.environ.get("GITHUB_OUTPUT"), "".join("%s=%s\n" % (key, json.dumps(value, separators=(",", ":"))) for key, value in (
         ("plan", plan), ("test_os", test_os), ("install_os", install_os), ("premises_os", premises_os),
-        ("default_set", list(DEFAULT_SET_CRATES)))))
+        ("default_set", list(DEFAULT_SET_CRATES)), ("test_shards", shards))))
 
 
 def main(argv):
