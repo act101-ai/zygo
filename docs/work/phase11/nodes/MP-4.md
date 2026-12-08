@@ -24,3 +24,29 @@ Each removed test is a test-logic edit: write one entry for it in the node file 
 The copy `marketplace/plugins/act-lite/` and `marketplace/act-lite.pin` stay in this node. Node MP-5 deletes them when the marketplace lists the external entry.
 
 **Note for the lead.** Node TR-1 changes `write_fixture` (no `<wasm>.pin` record) and tests it. This node removes the function after TR-1. If MP-4 is cut before TR-1 starts, TR-1 can leave the `write_fixture` part out.
+
+## Test logic edits
+
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_keeps_only_the_named_plugins — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_neutralizes_every_person_field — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_stops_when_a_rewrite_changes_a_digest — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_refuses_a_history_name_in_a_kept_file — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_skips_the_github_web_committer — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_refuses_a_first_name_alone — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_refuses_a_name_with_other_whitespace — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_refuses_a_name_as_a_json_key — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_refuses_a_name_in_markdown_front_matter — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_matches_name_words_at_word_boundaries_only — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_refuses_a_name_word_in_a_path — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_refuses_a_camel_case_name — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_refuses_a_github_handle — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_refuses_a_part_of_a_hyphenated_name — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_skips_service_accounts — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_skips_the_release_account — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::the_release_account_is_the_identity_of_the_release_commit — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_keeps_an_author_that_is_a_part_of_a_kept_plugin_name — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_refuses_a_person_name_beside_a_plugin_name_part — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_matches_unicode_case_and_non_utf8_text — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::act_lite_language_list_is_for_the_vendored_version — write_fixture and the vendored copy are gone (MP-4)
+- removed crates/zygo-plugins/tests/builtin.rs::write_fixture_copies_the_wasm_like_each_file_and_writes_no_record — write_fixture and the vendored copy are gone (MP-4)
+- renamed crates/zygo-plugins/tests/trust.rs::render_approved_fails_on_a_record_with_no_wasm_and_write_fixture_writes_the_wasm_and_no_record -> render_approved_fails_on_a_record_with_no_wasm — the write_fixture part is removed (MP-4)

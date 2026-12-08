@@ -1376,11 +1376,10 @@ class OutsideReads(unittest.TestCase):
             self.assertTrue(any(scope.under(f, p) and c == ("zygo-core",) for p, c in reads.items()), f)
 
     def test_marketplace_source_and_its_scripts_are_inputs_of_zygo_plugins(self):
-        # MK-1 (D15, D16): the marketplace source and the two scripts that write the tree and the act-lite copy.
+        # MK-1 (D15, D16): the marketplace source and the script that writes the tree.
         # The tests of zygo-plugins read them (alone): the dependents of zygo-plugins do not get them.
         for f in ["marketplace/act-lite.pin", "marketplace/plugins/act-lite/.claude-plugin/plugin.json",
-                  "marketplace/marketplace.head.json", "marketplace/README.md", "scripts/build-marketplace.sh",
-                  "scripts/vendor-act-lite.sh"]:
+                  "marketplace/marketplace.head.json", "marketplace/README.md", "scripts/build-marketplace.sh"]:
             self.assertEqual(self.changed(f) - {"premises"}, {"zygo-plugins", "zygo-scan"}, f)
         self.assertEqual(self.changed("scripts/test-build-marketplace.sh") - {"premises"}, {"zygo-scan"})
 
@@ -1410,8 +1409,8 @@ class OutsideReads(unittest.TestCase):
         cases = [
             # zygo-proxy reads no file there, but it reaches zygo-work (a propagating reader) through zygo-plugin-host,
             # zygo-results and its dev-dependency zygo-mcp, so the folder changes its hash too.
-            ("fixtures/act-lite/languages.json", {"zygo", "zygo-launch", "zygo-plugins", "zygo-work"},
-             {"zygo-core", "zygo-config", "zygo-redact", "zygo-usage"}),
+            ("fixtures/act-lite/languages.json", {"zygo", "zygo-launch", "zygo-work"},
+             {"zygo-core", "zygo-config", "zygo-plugins", "zygo-redact", "zygo-usage"}),
             ("fixtures/claude-code/help.txt",
              {"zygo", "zygo-core", "zygo-hooks", "zygo-launch", "zygo-redact", "zygo-workspace"},
              {"zygo-config", "zygo-plugins", "zygo-usage", "zygo-work"}),
