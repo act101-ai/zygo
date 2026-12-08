@@ -416,3 +416,17 @@ fn first_party_hooks_are_refused_at_load_for_a_plugin_that_is_not_first_party_an
         assert_eq!(hooks_of(&set, "zygo-work", name), (vec![("zygo-work".to_string(), name.to_string())], vec![]));
     }
 }
+
+#[test]
+fn first_party_hooks_are_refused_at_load_for_a_first_party_plugin_other_than_zygo_work() {
+    let log = Arc::new(MemoryLog::default());
+    let host = host(&log);
+    let tm = zygo_plugin_host::first_party::TEST_MARKETPLACE;
+    let plugins = vec![
+        marketplace_source(tm, "zygo-compact", "hooks = [\"role-guard\"]"),
+        marketplace_source(tm, "zygo-work", "hooks = [\"role-guard\", \"work\"]"),
+    ];
+    let set = host.load_set(plugins, faults());
+    assert_eq!(set.lines, vec![format!("plugin {tm}:zygo-compact: hook role-guard is only for the first-party plugin zygo-work; refused")]);
+    assert_eq!(hooks_of(&set, "zygo-work", "role-guard"), (vec![("zygo-work".to_string(), "role-guard".to_string())], vec![]));
+}

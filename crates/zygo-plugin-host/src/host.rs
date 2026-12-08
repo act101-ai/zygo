@@ -147,7 +147,10 @@ impl Host {
         for (plugin, l) in loaded.iter().enumerate() {
             for point in Point::ALL {
                 for (index, name) in l.manifest.contributes.names(*point).iter().enumerate() {
-                    if *point == Point::Hook && !l.first_party && FIRST_PARTY_HOOKS.contains(&name.as_str()) {
+                    if *point == Point::Hook
+                        && !(l.first_party && l.manifest.name == crate::first_party::WORK_UNITS)
+                        && FIRST_PARTY_HOOKS.contains(&name.as_str())
+                    {
                         lines.push(format!(
                             "plugin {}: hook {name} is only for the first-party plugin {}; refused",
                             l.label,
