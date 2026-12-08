@@ -1413,7 +1413,8 @@ const CGROUP_MAX: u64 = 64 * 1024;
 
 /// WS§6.3 item 7 (D65 c): process `pid` is in `slice` when `pid` is 1 to 10 ASCII digits and its
 /// `<proc_dir>/<pid>/cgroup` is at most [`CGROUP_MAX`] bytes, is UTF-8, and has a line whose third `:` field (the
-/// path) has a `/` part equal to `slice`. Each other case, a read that fails too, is `false`.
+/// path) has a `/` part equal to `slice` after a part `user@<digits>.service` (D4: the slice is below the user
+/// manager, as `systemd-run --user` puts it). Each other case, a read that fails too, is `false`.
 fn in_slice(proc_dir: &Path, pid: &str, slice: &str) -> bool {
     use std::io::Read;
     if pid.is_empty() || pid.len() > 10 || !pid.bytes().all(|b| b.is_ascii_digit()) {
@@ -1429,7 +1430,18 @@ fn in_slice(proc_dir: &Path, pid: &str, slice: &str) -> bool {
     let Ok(text) = String::from_utf8(bytes) else {
         return false;
     };
-    text.lines().any(|l| l.splitn(3, ':').nth(2).is_some_and(|path| path.split('/').any(|part| part == slice)))
+    text.lines().any(|l| l.splitn(3, ':').nth(2).is_some_and(|path| slice_below_user_manager(path, slice)))
+}
+
+/// D4: `path` has a part `user@<digits>.service` and, after it, a part equal to `slice`.
+fn slice_below_user_manager(path: &str, slice: &str) -> bool {
+    let is_manager = |part: &str| {
+        part.strip_prefix("user@")
+            .and_then(|r| r.strip_suffix(".service"))
+            .is_some_and(|uid| !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let mut parts = path.split('/');
+    parts.any(is_manager) && parts.any(|part| part == slice)
 }
 
 /// WS§6.3 items 7 and 8: the server of `mux` and the pane `first_pane` are both in `slice`. A tmux error fails it.

@@ -933,6 +933,22 @@ fn slice_cgroup_xcapped_part_is_not_the_slice() {
     refused_start(&f);
 }
 
+#[test] // D4: a `capped.slice` below the system manager is not the slice; one before `user@<uid>.service` neither
+fn slice_cgroup_slice_outside_the_user_manager_is_refused() {
+    let _g = serial();
+    for path in [
+        "0::/system.slice/capped.slice/run-p1.scope\n",
+        "0::/capped.slice/user.slice/user-1000.slice/user@1000.service/run-p1.scope\n",
+        "0::/user.slice/user-1000.slice/capped.slice/user@1000.service/run-p1.scope\n",
+        "0::/user.slice/user-1000.slice/user@.service/capped.slice/run-p1.scope\n",
+        "0::/user.slice/user-1000.slice/user@x1.service/capped.slice/run-p1.scope\n",
+    ] {
+        let f = fx(Some(SLICE));
+        cgroup(&f, SERVER_PID, path);
+        refused_start(&f);
+    }
+}
+
 #[test] // item 10: both in the slice; a line of a cgroup v1 hierarchy before the line of the slice does not stop it
 fn slice_cgroup_both_in_the_slice_with_cgroup_v1_lines() {
     let _g = serial();
