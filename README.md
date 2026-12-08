@@ -1,4 +1,5 @@
-# zygo
+
+# <img width="32" height="32" alt="" src="https://github.com/user-attachments/assets/fbfd7af1-263d-4608-a819-f9db3a58ce18" /> zygo
 
 zygo is one native binary that wraps Claude Code and OpenCode (and other coding agents to come): it routes each agent role to a chosen model through a local proxy, decreases token waste, redacts secrets from requests, tracks work units, and delivers plugins from approved marketplaces. Code navigation and the delivery skills come from the act-lite plugin, which zygo delivers from its built-in `zygo` marketplace and which is on by default, or from the act101 plugin, when it is installed. A session gets one of the two, never both.
 
