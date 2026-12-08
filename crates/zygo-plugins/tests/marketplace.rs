@@ -906,6 +906,36 @@ mod output {
         }
     }
 
+    #[test]
+    fn add_builtin_source_refusal_keeps_the_cache_and_the_aged_folders() {
+        let t = T::new();
+        let r = bare_repo(&t, "other", &["v1.0.0"]);
+        let builtin = "[[marketplace]]\nname = \"act101\"\nsource = \"/x/act\"\nref = \"v1\"\n";
+        let opts = AddOpts { name: Some("act101".into()), ..A() };
+        let mdir = &t.paths.marketplaces_dir;
+        let live = mdir.join("act101");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::write(live.join("marker"), "live").unwrap();
+        let (old_cache, probe) =
+            (mdir.join(format!("act101.old-{}", zygo_core::ids::ulid())), mdir.join(format!(".probe-{}", zygo_core::ids::ulid())));
+        let ago = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+        for d in [&old_cache, &probe] {
+            std::fs::create_dir_all(d).unwrap();
+            let mut o = std::fs::OpenOptions::new();
+            // Windows opens a directory handle only with FILE_FLAG_BACKUP_SEMANTICS, and sets its time only for write.
+            #[cfg(windows)]
+            std::os::windows::fs::OpenOptionsExt::custom_flags(o.write(true), 0x0200_0000);
+            #[cfg(not(windows))]
+            o.read(true);
+            o.open(d).unwrap().set_modified(ago).unwrap();
+        }
+        let e = with_layers(&t, builtin, None, |env| add_in(env, &r.src(), &opts)).unwrap_err();
+        assert_eq!(e.to_string(), "marketplace act101 is built in; its source cannot change");
+        assert!(!t.paths.config_file.exists());
+        assert_eq!(std::fs::read_to_string(live.join("marker")).unwrap(), "live");
+        assert!(old_cache.exists() && probe.exists(), "a refused add removes nothing");
+    }
+
     #[cfg(unix)]
     #[test]
     #[ignore = "timing: add and update run git under the 20 s production TOTAL and the 2 s git_modes bound"]

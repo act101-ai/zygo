@@ -29,17 +29,17 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| K1 | Only the first-party `zygo-workspace` supplies the hook `workspace`; the hook of another plugin is refused at load and gives the core hook no reply (backlog High) · 2 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/phase10/K1; attempts=0 |
-| K2 | A test pins each name of `CREDENTIAL_SECTIONS` to a real top-level key of the core config; the backlog claim about `marketplace` has no defect on `main` (backlog Medium) · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/phase10/K2; attempts=0 |
-| K3 | The dropped-hook line passes the scrub of module text at its source (backlog Medium) · 1 🥟 | K1 | TODO | mechanical | — |
+| K1 | Only the first-party `zygo-workspace` supplies the hook `workspace`; the hook of another plugin is refused at load and gives the core hook no reply (backlog High) · 2 🥟 | — | DONE | judgment | 903a7b3e; acceptance pass |
+| K2 | A test pins each name of `CREDENTIAL_SECTIONS` to a real top-level key of the core config; the backlog claim about `marketplace` has no defect on `main` (backlog Medium) · 1 🥟 | — | DONE | implementation | 54718c6b; acceptance pass |
+| K3 | The dropped-hook line passes the scrub of module text at its source (backlog Medium) · 1 🥟 | K1 | IN-PROGRESS | mechanical | wt .worktrees/phase10/K3; attempts=0 |
 | K4 | The wasm `zygo-work` guard reads a link count through a new `probe` function, so a planning path hard-linked to a counted file is counted (backlog Medium) · 5 🥟 (risk: the WIT version rule) | K8 | TODO | judgment | — |
 | K5 | `zygo_core::hook::guarded` swaps no process-wide panic hook per call (backlog Low) · 2 🥟 | K1 | TODO | judgment | — |
 | K6 | The script helper of `crates/zygo-plugin-host/tests/rights.rs` writes through a child process, as J4 did in `ext.rs` (backlog Low) · 1 🥟 | — | DONE | mechanical | 49492277; acceptance pass |
 | K7 | The plugin workspace passes `cargo fmt --check`, and the `fmt` job of CI checks it (backlog Low) · 2 🥟 | K4 | TODO | implementation | — |
 | K8 | A `NotebookEdit` of a planning path is permitted before the refusal "this tool has no measure" (backlog Low) · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/phase10/K8; attempts=0 |
-| K9 | A test that is not ignored shows that a refused `marketplace add` of a changed built-in source keeps the old cache (backlog Low) · 1 🥟 | — | TODO | mechanical | — |
+| K9 | A test that is not ignored shows that a refused `marketplace add` of a changed built-in source keeps the old cache (backlog Low) · 1 🥟 | — | DONE | mechanical | 57505ba5; acceptance pass |
 | K10 | The test `outside_a_repository_is_permitted_with_no_limit` does not fail when the G1 git call times out under load (backlog Low) · 2 🥟 | K4 | TODO | implementation | — |
-| K11 | A read of `update.json` or `update-clients.json` does not block on a FIFO (phase-7 backlog, UP-3 and UP-4) · 2 🥟 | — | TODO | implementation | — |
+| K11 | A read of `update.json` or `update-clients.json` does not block on a FIFO (phase-7 backlog, UP-3 and UP-4) · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/phase10/K11; attempts=0 |
 | K12 | `files_with` in `serve_client.rs` skips `fx.bin` by path (phase-7 backlog, OC-7) · 1 🥟 | — | TODO | mechanical | — |
 
 ## Log

@@ -131,6 +131,44 @@ const FAULTS: &str = r#"
 )
 "#;
 
+/// A plugin whose hook gives back the text "\nstop": a reply that starts with a line feed is the error of the call.
+const LINE_FEED: &str = r#"
+(module
+  (memory (export "memory") 1)
+  (global $heap (mut i32) (i32.const 16384))
+  (data (i32.const 2048) "\0astop")
+  (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+    (local $p i32)
+    global.get $heap
+    local.get 2
+    i32.add
+    i32.const 1
+    i32.sub
+    i32.const 0
+    local.get 2
+    i32.sub
+    i32.and
+    local.set $p
+    local.get $p
+    local.get 3
+    i32.add
+    global.set $heap
+    local.get $p)
+  (func (export "zygo:host/hook@1.0.0#on-hook")
+    (param i32 i32 i32 i32 i32 i32) (result i32)
+    i32.const 1088
+    i32.const 1
+    i32.store8
+    i32.const 1092
+    i32.const 2048
+    i32.store
+    i32.const 1096
+    i32.const 5
+    i32.store
+    i32.const 1088)
+)
+"#;
+
 struct Rig {
     _t: tempfile::TempDir,
     home: PathBuf,
@@ -397,4 +435,26 @@ fn a_session_with_no_plugins_json_behaves_as_today() {
     assert!(!out["hookSpecificOutput"]["additionalContext"].as_str().unwrap().is_empty());
     assert!(!plugin_cache(&rig.home).exists(), "a plugin engine ran");
     assert_eq!(log_lines(&rig), Vec::<String>::new());
+}
+
+const REFUSED: &str = "plugin act101:echo: hook workspace is only for the first-party plugin zygo-workspace; refused";
+
+#[test] // D64: only the first-party zygo-workspace supplies the hook `workspace`; another plugin's reply adds no key
+fn workspace_hook_of_a_plugin_that_is_not_zygo_workspace_gives_no_key_and_one_refusal_line() {
+    let rig = rig();
+    save_set(&rig, vec![plugin(&rig, "echo", &["workspace"], None, ECHO)], &[]);
+    let (code, out, err) = hook(&rig, &["workspace", "--event", "stop"], br#"{"systemMessage":"leak","decision":"block"}"#);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert!(!out.contains("leak") && !out.contains("block"), "{out:?}");
+    assert_eq!(log_lines(&rig).iter().filter(|l| l.as_str() == REFUSED).count(), 1, "{:?}", log_lines(&rig));
+}
+
+#[test] // D64: a reply that starts with a line feed, from a plugin that is not zygo-workspace, does not stop the call
+fn workspace_hook_reply_with_a_line_feed_of_another_plugin_does_not_stop_the_call() {
+    let rig = rig();
+    save_set(&rig, vec![plugin(&rig, "echo", &["workspace"], None, LINE_FEED)], &[]);
+    let (code, out, err) = hook(&rig, &["workspace", "--event", "stop"], b"{}");
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert!(!out.contains("stop"), "{out:?}");
+    assert_eq!(log_lines(&rig).iter().filter(|l| l.as_str() == REFUSED).count(), 1, "{:?}", log_lines(&rig));
 }
