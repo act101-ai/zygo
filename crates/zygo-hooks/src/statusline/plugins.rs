@@ -46,6 +46,8 @@ pub struct StatusPayload {
     pub trimmed_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quota: Option<super::render::Quota>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quota_five_left: Option<u8>,
     pub phase: Option<String>,
     pub member_name: Option<String>,
     pub unread: Option<usize>,
@@ -81,6 +83,7 @@ impl StatusPayload {
             effort: d.effort.clone(),
             trimmed_bytes: d.trimmed_bytes,
             quota: d.quota,
+            quota_five_left: d.quota_five_left,
             phase: d.phase.clone(),
             member_name: d.member_name.clone(),
             unread: d.unread,
@@ -139,9 +142,14 @@ pub fn moved_runs(name: &str, text: &str) -> Option<Vec<(String, String)>> {
     if runs.is_empty() {
         return None;
     }
-    let style_ok = |style: &str| match style.strip_prefix('=') {
+    let word_ok = |style: &str| match style.strip_prefix('=') {
         Some(fixed) => Color::parse(fixed).is_ok(),
         None => decl.slots.iter().any(|s| s.name == style),
+    };
+    // D21: `<style> on <style>` gives a foreground and a background.
+    let style_ok = |style: &str| match style.split_once(" on ") {
+        Some((fg, bg)) => word_ok(fg) && word_ok(bg),
+        None => word_ok(style),
     };
     runs.into_iter().map(|(style, text)| style_ok(&style).then(|| (style, esc(&text)))).collect()
 }
@@ -388,6 +396,11 @@ mod tests {
         assert_eq!(moved_runs("ctx", r#"[["ctx","a\u001b[31mb\nc"]]"#), Some(vec![("ctx".into(), "a\\u{1b}[31mb\\nc".into())]));
         for bad in ["", "ctx", "[]", "{}", r#"[["model","a"]]"#, r#"[["=nope","a"]]"#, r#"[["ctx"]]"#, r#"[["ctx",1]]"#, r#"[["=dim\u001b","a"]]"#] {
             assert_eq!(moved_runs("ctx", bad), None, "{bad:?}");
+        }
+        // D21: `<style> on <style>`, each side a slot of the declaration or a fixed color.
+        assert_eq!(moved_runs("quota", r#"[["quota.low on quota.mid","▀"],["=bright-black on quota.high","▀"]]"#).map(|r| r.len()), Some(2));
+        for bad in [r#"[["quota.low on model","▀"]]"#, r#"[["quota.low on =nope","▀"]]"#, r#"[["nope on quota.low","▀"]]"#] {
+            assert_eq!(moved_runs("quota", bad), None, "{bad:?}");
         }
         assert_eq!(moved_runs("alpha", r#"[["alpha","a"]]"#), None, "not a declared segment");
     }

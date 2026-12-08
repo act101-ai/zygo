@@ -1825,6 +1825,38 @@ fn quota_subscription_without_a_valid_quota_keeps_the_spend() {
     assert_eq!((d.quota, spend(&d)), (None, Some(3.41)));
 }
 
+/// D21: the five-hour left of kind `claude` comes from `rate_limits.five_hour.used_percentage`; no value, an invalid
+/// value, another kind or no color gives none.
+#[test]
+fn quota_five_hour_left_reads_the_payload_of_kind_claude_with_colors() {
+    let fx = Fx::new();
+    quota_cache(&fx, Some("claude"), json!({}));
+    assert_eq!(quota_run(&fx, seven(json!(40), json!(T + 9))).quota_five_left, Some(99));
+    let with = |five: Value| Some(json!({ "five_hour": five, "seven_day": { "used_percentage": 40, "resets_at": T + 9 } }));
+    assert_eq!(quota_run(&fx, with(json!({ "used_percentage": 82.4 }))).quota_five_left, Some(18));
+    for bad in
+        [json!({}), json!({ "used_percentage": "5" }), json!({ "used_percentage": 100.5 }), json!({ "used_percentage": -1 }), json!(7), Value::Null]
+    {
+        assert_eq!(quota_run(&fx, with(bad.clone())).quota_five_left, None, "{bad}");
+    }
+    let no_five = Some(json!({ "seven_day": { "used_percentage": 40, "resets_at": T + 9 } }));
+    assert_eq!(quota_run(&fx, no_five).quota_five_left, None);
+    // No 7d gauge: no stacked bar.
+    assert_eq!(quota_run(&fx, Some(json!({ "five_hour": { "used_percentage": 1 } }))).quota_five_left, None);
+    // Colors off.
+    let stdin = {
+        let mut v = fx.stdin(&fx.plain);
+        v["rate_limits"] = seven(json!(40), json!(T + 9)).unwrap();
+        v
+    };
+    let d = fx.run_with(Box::new(Cursor::new(stdin.to_string().into_bytes())), &[("NO_COLOR", "1")], T, FAR);
+    assert_eq!((d.quota.is_some(), d.quota_five_left), (true, None));
+    // Codex status data carries no 300-minute window.
+    quota_cache(&fx, Some("codex"), json!({ "quota_used_percent": 25.0, "quota_resets_at": T + 9 }));
+    let d = quota_run(&fx, seven(json!(40), json!(T + 9)));
+    assert_eq!((d.quota.is_some(), d.quota_five_left), (true, None));
+}
+
 /// Q§9, D18: a session that mixes kinds: the main kind decides, whatever the other sources hold.
 #[test]
 fn quota_mixed_session_the_main_kind_decides() {

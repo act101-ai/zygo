@@ -443,6 +443,8 @@ struct Input {
     quota_used: Option<f64>,
     /// `rate_limits.seven_day.resets_at`: a JSON integer of Unix seconds; any other shape reads as absent.
     quota_resets_at: Option<u64>,
+    /// `rate_limits.five_hour.used_percentage`: a JSON number; any other shape reads as absent (quota HUD design Q§5.4, D21).
+    five_used: Option<f64>,
 }
 
 impl Input {
@@ -454,7 +456,8 @@ impl Input {
         let seven = o.get("rate_limits").and_then(|r| r.get("seven_day"));
         let quota_used = seven.and_then(|w| w.get("used_percentage")).and_then(Value::as_f64);
         let quota_resets_at = seven.and_then(|w| w.get("resets_at")).and_then(Value::as_u64);
-        Input { cwd, effort, model, quota_used, quota_resets_at }
+        let five_used = o.get("rate_limits").and_then(|r| r.get("five_hour")).and_then(|w| w.get("used_percentage")).and_then(Value::as_f64);
+        Input { cwd, effort, model, quota_used, quota_resets_at, five_used }
     }
 }
 
@@ -584,6 +587,21 @@ struct Composed {
     profile: Option<String>,
     member_name: Option<String>,
     quota: Option<Quota>,
+    /// The five-hour percent left, for kind `claude` only (D21).
+    quota_five_left: Option<u8>,
+}
+
+/// The percent left of a used percentage: valid when finite and in 0..=100 (Q§5.3).
+fn left_of(used: f64) -> Option<u8> {
+    (used.is_finite() && (0.0..=100.0).contains(&used)).then(|| (100.0 - used + 0.5).floor() as u8)
+}
+
+/// The five-hour percent left (D21): the payload of kind `claude` only; `codex` status data carries no 300-minute window.
+fn five_left_of(status: Option<&SessionStatus>, input: &Input) -> Option<u8> {
+    match status?.main_provider_kind? {
+        ProviderKind::Claude => left_of(input.five_used?),
+        _ => None,
+    }
 }
 
 /// The quota of the main kind (Q§5.3): `claude` reads the payload, `codex` the status fields, any other kind or no
@@ -608,9 +626,11 @@ fn quota_of(status: Option<&SessionStatus>, input: &Input, now: u64) -> Option<Q
 fn compose(cache: &Cache, stdin: &Map<String, Value>, view: Option<&SessionView>, now: u64, catalog: impl FnOnce() -> Option<Catalog>) -> Composed {
     let status = hud_status(cache, stdin, view, catalog);
     let quota = quota_of(status.as_ref(), &Input::of(stdin), now);
+    let quota_five_left = quota.and(five_left_of(status.as_ref(), &Input::of(stdin)));
     Composed {
         status,
         quota,
+        quota_five_left,
         stale: cache.status.as_ref().is_some_and(|s| now.saturating_sub(s.at) > STALE_SECS),
         outcome: cache.outcome,
         effort: Input::of(stdin).effort,
@@ -1015,7 +1035,7 @@ pub fn collect(
     drop(lease);
 
     // After the cache write: the stdin never reaches the cache (AU4).
-    let Composed { status, stale, outcome, effort, profile, member_name, quota } =
+    let Composed { status, stale, outcome, effort, profile, member_name, quota, quota_five_left } =
         compose(&cache, &object, view.as_ref(), now, switch_loader(paths, work_end));
     let mut data = HudData {
         status,
@@ -1029,6 +1049,8 @@ pub fn collect(
         profile,
         effort,
         quota,
+        // D21: the stacked bar needs colors; with none, the 7d-only bar shows.
+        quota_five_left: quota_five_left.filter(|_| super::render::color_mode(env) != super::render::ColorMode::Off),
         trimmed_bytes,
         phase: member.phase,
         member_name,

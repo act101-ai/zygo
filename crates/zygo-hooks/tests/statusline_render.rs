@@ -95,6 +95,7 @@ fn data(v: &Value) -> HudData {
         effort: text(&v["stdin"]["effort"]),
         trimmed_bytes: v["trimmed_bytes"].as_u64(),
         quota: None,
+        quota_five_left: None,
         phase: None,
         member_name: None,
         unread: None,
@@ -2358,6 +2359,32 @@ fn gauged(left: u8, kind: ProviderKind) -> HudData {
 /// The cells of the first row with the character `c` or one of `●`: their styles, in order.
 fn styles_of(out: &str, chars: &[char]) -> Vec<Sty> {
     grid(out).into_iter().filter(|c| c.0 == 0 && chars.contains(&c.2)).map(|c| c.3).collect()
+}
+
+/// D21: the stacked 5h/7d bar through the built plugin: `▀`, the foreground the 5h fill, the background the 7d fill.
+#[test]
+fn quota_stacked_bar_encodes_five_hour_as_foreground_and_seven_day_as_background() {
+    let mut d = gauged(60, ProviderKind::Claude); // 7d: 3 cells, green
+    d.quota_five_left = Some(30); // 5h: 2 cells, yellow
+    let colored = render(&d, &nerd());
+    // Cells 0-1: yellow fg on green bg; cell 2: gray fg, the green bg stays; cells 3-4: gray on gray (bright black).
+    assert!(colored.contains("5h/7d \x1b[33;42m▀▀\x1b[90m▀\x1b[100m▀▀\x1b[0m 60% left"), "{colored:?}");
+    assert!(colored.contains("resets in 2d04h"), "{colored:?}");
+    assert!(!colored.contains("7d ▰") && !colored.contains("5h left"), "{colored:?}");
+}
+
+/// D21: with colors off, with plain icons or with no five-hour value the bar is today's 7d-only bar.
+#[test]
+fn quota_stacked_bar_falls_back_to_the_seven_day_bar() {
+    let mut d = gauged(60, ProviderKind::Claude);
+    d.quota_five_left = Some(30);
+    let off = compact_text(&d);
+    assert!(off.contains("  7d ▰▰▰▱▱ 60% left · resets in 2d04h") && !off.contains('▀'), "{off:?}");
+    let plain = render(&d, &renv(IconSet::Plain, ColorMode::Ansi256, 200));
+    assert!(!plain.contains('▀') && plain.contains("7d "), "{plain:?}");
+    d.quota_five_left = None;
+    let none = render(&d, &nerd());
+    assert!(!none.contains('▀') && none.contains("7d "), "{none:?}");
 }
 
 #[test]
