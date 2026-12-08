@@ -34,7 +34,7 @@
 | H6 | `CREDENTIAL_SECTIONS` names the real credential sections; `server.token` never reaches a plugin (review R11) · 2 🥟 | H1 | DONE | judgment | 2beca1ad; acceptance pass |
 | H7 | Premise version parse reads `opencode v2.4.3` as `2.4.3` (OC-11, MK-4) · 1 🥟 | H1 | DONE | mechanical | f0e5b06d; acceptance pass |
 | H8 | The cgroup check accepts the slice only below the user manager (WS-6 L6) · 2 🥟 | H1 | DONE | implementation | 46ea1989; acceptance pass |
-| H9 | A render panic in the doctor preview gives one fail line; the rest of `zygo doctor` runs (SL-8 L1) · 2 🥟 | H1 | IN-PROGRESS | implementation | wt .worktrees/phase8/H9; attempts=0 |
+| H9 | A render panic in the doctor preview gives one fail line; the rest of `zygo doctor` runs (SL-8 L1) · 2 🥟 | H1 | DONE | implementation | 2594af4f; acceptance pass |
 | H10 | The CI `test` job spreads the planned crates over parallel jobs; each crate runs once · 3 🥟 | H1 | IN-PROGRESS | judgment | wt .worktrees/phase8/H10; attempts=0 |
 
 ## Log
