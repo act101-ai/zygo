@@ -1365,3 +1365,17 @@ fn planning_edit_is_permitted_at_the_limit_through_the_plugin() {
     fs::write(fx.w.join("docs/specs/x.md"), body(30)).unwrap();
     assert_eq!(out(&fx, &write(&fx.w.join("docs/specs/x.md"), &body(31))), "");
 }
+
+/// K8: a `NotebookEdit` of a planning path is permitted at the limit; any other notebook has no measure.
+#[test]
+fn notebook_edit_of_a_planning_path_is_permitted_through_the_plugin() {
+    let fx = fx_with(4, 1);
+    fs::write(fx.w.join("a"), body(10).replace("line 1\n", "one\n").replace("line 2\n", "two\n")).unwrap();
+    for dir in ["docs/work/p", "docs/workshop", "src"] {
+        fs::create_dir_all(fx.w.join(dir)).unwrap();
+    }
+    let nb = |rel: &str| call("NotebookEdit", &fx.w, json!({"notebook_path": text(&fx.w.join(rel)), "new_source": "x", "edit_mode": "replace"}));
+    assert_eq!(out(&fx, &nb("docs/work/p/nb.ipynb")), "");
+    assert_eq!(out(&fx, &nb("src/nb.ipynb")), t3("this tool has no measure"));
+    assert_eq!(out(&fx, &nb("docs/workshop/nb.ipynb")), t3("this tool has no measure"));
+}
