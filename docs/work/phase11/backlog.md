@@ -23,3 +23,4 @@
 - Overlapping Claude Code sessions on one config folder (a `zygo up` layout) can leave a role name as the default model: B keeps the value that A set; one shared keep record per config folder would close it [crates/zygo-launch/src/client/claude_code/mod.rs] (found in LM-1 design)
 - `open_bounded_create`: a process that opens the file while another still makes its schema reads `user_version` 0 and errors; the fault counts only locally [crates/zygo-usage/src/store.rs] (found in US-1)
 - `crates/zygo/tests/bg_hook.rs` fails when `TMPDIR` is `/tmp` on the lead machine (`zygo hook: .zygo.toml not read (git rev-parse: failed)`); it passes with `TMPDIR=/dev/shm` [crates/zygo/tests/bg_hook.rs:35] (found in BG-1)
+- `zygo plan` in a bare repository has no test: its behaviour depends on `Checkout.main_root` being absent [crates/zygo/src/cmd/plan.rs] (found in SL-1)
