@@ -64,7 +64,7 @@ fn forced(text: &str) -> bool {
 
 /// The style name of a file: a frontmatter `name` of one line that is not empty, else the last path segment
 /// without `.md`.
-fn style_name(rel: &str, text: &str) -> String {
+pub(crate) fn style_name(rel: &str, text: &str) -> String {
     let fm = frontmatter(text).unwrap_or_default();
     if let Some(e) = fm.iter().find(|e| e.key == "name") {
         let v = e.value.trim();
