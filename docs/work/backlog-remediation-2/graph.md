@@ -39,7 +39,7 @@
 | C1 | The three binary tests of `work_hook` pass · 1 🥟 | — | DONE | implementation | c3255ade; acceptance pass |
 | C2 | `bg_hook` passes with `TMPDIR=/tmp` on the operator's machine · 1 🥟 | — | DONE | implementation | 05c3bd35; acceptance pass |
 | C3 | The signal tests of `zygo-launch` pass in a parallel run · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-2/C3; attempts=0 |
-| C4 | No test copies a test binary into the temp folder · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/C4; attempts=0 |
+| C4 | No test copies a test binary into the temp folder · 2 🥟 | — | DONE | implementation | f52fd4c9; acceptance pass |
 | C5 | The ignore file, the install guide, the WIT comment and the marketplace spec match the code · 1 🥟 | — | DONE | mechanical | db32f390; acceptance pass |
 | S1 | `zygo statusline program docs/sdlc/foo` shows the `docs/sdlc/foo` graph when `docs/work/foo` also exists, at each config layer · 3 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/S1; attempts=0 |
 | S2 | A `plan_status` report with `program: docs/sdlc/foo` shows that graph, and the tool description names the path form · 2 🥟 | S1 | TODO | implementation | — |
