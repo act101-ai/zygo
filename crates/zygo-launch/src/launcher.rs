@@ -948,6 +948,7 @@ impl Session<'_> {
             return signals::or_stopped(1);
         }
 
+        let session_config = config.clone();
         let ctx = LaunchCtx {
             agent: adapter.agent(),
             program: self.program.clone(),
@@ -1020,6 +1021,19 @@ impl Session<'_> {
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
+        // Held until this function returns: its `Drop` runs after the agent ended on every path, before `finish`.
+        let log_sd = sd.clone();
+        let log_out = out.clone();
+        let _end_guard = adapter.end_guard(
+            &session_config,
+            &env,
+            Box::new(move |line, to_stderr| {
+                log_sd.append_log(line);
+                if to_stderr {
+                    log_out.line(line);
+                }
+            }),
+        );
         let child = Command::new(&self.program).args(&spec.args).env_clear().envs(env.0.iter().map(|(k, v)| (k, v))).current_dir(&opts.cwd).spawn();
         let mut child = match child {
             Ok(c) => c,
