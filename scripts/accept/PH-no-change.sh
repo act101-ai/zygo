@@ -16,7 +16,6 @@
 # (crates/zygo-core/tests/moved_modules.rs with ZYGO_MOVED_MODULES), then each test target of the no-change set, one
 # cargo call for each crate. The tests that need the default set get it from target/plugins through
 # zygo_plugins::testing (default_set_marketplace, install_default_set). Each step runs; the exit is 1 when one failed.
-# HC§6.10 names crates/zygo-proxy/tests/passthrough.rs; that target is now claude_kind.rs (commit 99398864).
 # Exit 0: each step passed; 1: a step failed; 2: usage.
 set -u
 cd "$(dirname "$0")/../.."

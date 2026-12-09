@@ -46,7 +46,7 @@ This design makes the provider the one abstraction (D17): a named entry with a *
 - **Dialect:** the provider's API style: `anthropic`, `openai` (Responses), `openai-chat`. The type exists (`zygo_core::Dialect`).
 - **Route:** one way to serve a model: `{ provider, upstream_model, price }`.
 - **Account:** one login. For `codex`: a `CODEX_HOME` directory, named by the provider entry. For `claude`: the `CLAUDE_CONFIG_DIR` that Claude Code launches with, chosen per session (A§5.5).
-- **Pin:** a role's chosen provider: `<model>@<provider>` (D22).
+- **Pin:** a role's chosen provider: `<model>@<provider>` (D22); with the one-million window, `<model>@<provider>[1m]` (A§5.3: the suffix comes last).
 - **Login mode:** a Claude Code launch that keeps Claude Code's own login (today's passthrough launch, §12.3). **Key mode:** a launch with `apiKeyHelper` (today's normal launch).
 
 ## 5. Behaviour
@@ -102,6 +102,7 @@ id = "claude-opus-5-5"
 
 - No pin exists today: a role names a model only (`schema.rs:375-397`); §10.4 "pinning" is the runtime cache pin (`crates/zygo-proxy/src/session.rs:247`). This design adds the config pin.
 - Each place that names a model for a role takes `<model>` or `<model>@<provider>`: `[role.<name>] model`, a profile's `overrides`, `roles.<name>.model`, and `--model`.
+- **The order of the `[1m]` suffix.** `resolve_with` removes a final `[1m]` before it parses the pin (`crates/zygo-proxy/src/resolve.rs:53-57`), so the accepted form of a pin with the one-million window is `<model>@<provider>[1m]`. The form `<model>[1m]@<provider>` has the suffix inside the provider name and gives `zygo_unknown_model` (`:63`).
 - `resolve()` (`crates/zygo-proxy/src/resolve.rs:29-75`): with a pin, the candidate list is the pinned route only; without a pin, the routes in config order, as today. The runtime cache pin still applies inside an unpinned list.
 - The built-in roles stay unpinned, and each Claude model lists `anthropic` before `claude` (D21). The operator pins roles in the operator's own config or profile, for example `overrides = { lead = "claude-opus-5-5@claude", code = "gpt-6.2-astra@codex" }`.
 
@@ -236,3 +237,4 @@ Any premise outcome that changes this design is a new ledger row.
 - 2026-12-03 (D34): the `grok` kind (A§5.6a, PA6) moves to Phase 7; this program does not build it.
 - 2026-12-05 (D69, operator): `zygo auth list` with no provider lists every configured provider, with the lines of `zygo auth <provider> list` for each one (A§5.7). The config keeps providers by name, so the order is the name order, not the order of the config file.
 - 2026-12-06 (D5, D6, operator): A§5.6 "Refresh" is now as follows. The refresh takes two exclusive locks, in this order: `auth.lock` (the file that Codex locks; created with mode 0600 when missing), then `auth.json.lock` (zygo's own). Each wait is bounded (`LOCK_WAIT`, 100 s: the refresh POST's 30 s connect and 60 s read timeouts plus a 10 s margin, so a waiter behind a refresh in flight does not fail) and ends in `lock_failed`, with no POST. Under both locks, before the read: when `auth.json.zygo-recovery` parses as a login whose access-token `exp` is later than that of `auth.json`, it is written back to `auth.json` and removed; else it is removed. After each good write back, a recovery file is removed. A request on an account whose recovery file exists takes the locked path, also when the token is not due. PA7 (A§7) is the live check that Codex waits on `auth.lock`. It failed on Codex 0.173.0: Codex takes `flock` on `auth.lock` after its refresh POST, only for its write (`fixtures/codex-login/lock/result.json`, `kind: flock`, `held_posts: 1`). zygo keeps both locks: the `flock` of `auth.lock` keeps a zygo write and a Codex write apart. A Codex refresh at the same moment as a zygo refresh can still spend the refresh token twice; the recovery file covers the zygo side (D30 in `docs/work/phase7/decisions.md`; see its row in `docs/premises.md`).
+- 2026-12-08 (phase 11, node SP-1, `[phase6:74]`): A§5.3 and the term "Pin" state the order of the `[1m]` suffix as built: `<model>@<provider>[1m]` is accepted, and `<model>[1m]@<provider>` gives `zygo_unknown_model`.

@@ -100,7 +100,7 @@ No change. The check ignores the system proxy, as `zygo update` does (N36, updat
 2. y installs, prints the relaunch line, exits 0, and does not start the agent.
 3. N launches.
 4. s writes the skip. The same version does not prompt again. A newer version prompts.
-5. These cases give no prompt and no request: non-TTY, `-p`, `ZYGO_SESSION`, `ZYGO_WORKSPACE`, `[update] check = false`, `ZYGO_NO_UPDATE_CHECK=1`, and a check less than 24 h old.
+5. These cases give no prompt and no request: non-TTY, print mode (Claude Code `-p` or `--print`; OpenCode `run`), `ZYGO_SESSION`, `ZYGO_WORKSPACE`, `[update] check = false`, `ZYGO_NO_UPDATE_CHECK=1`, and a check less than 24 h old.
 6. An unreachable server: the launch starts with no delay of more than 2 s.
 7. Other live sessions: the extra line shows. On Windows the install is deferred.
 
@@ -131,3 +131,4 @@ All cited line numbers were verified against the repo on 2026-11-21 (branch feat
 | 2026-11-23 | When the check is skipped (`ZYGO_SESSION` and `ZYGO_WORKSPACE` bullets) | author's call (M5 diff review round 2, finding 6) | One meaning everywhere: an empty value counts as set, as AU64 and AU95 count it (`crates/zygo/src/cmd/mod.rs:112-116`). This also applies to `zygo claude` and `zygo opencode`. |
 | 2026-12-01 | Check | lead (K§12 row "U", K-D36) | UP-1: the start check reads and writes update.json through zygo_core::update_state. |
 | 2026-12-02 | When the check is skipped (print-mode bullet) | phase-5 completion review F2 | The print mode is per client (`ClientSpec::print_mode`): Claude Code `-p`/`--print`, OpenCode `run`. `zygo opencode run` asked; `zygo opencode -p <password>` did not. |
+| 2026-12-08 | Acceptance item 5 | phase 11 node SP-1 (`[phase5:210]`) | The item names print mode per client (Claude Code `-p`/`--print`, OpenCode `run`), as the note of 2026-12-02 says. |

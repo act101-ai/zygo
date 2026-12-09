@@ -2,7 +2,9 @@
 //! `Agent::DEFAULT` and `Agent::spec()`, which gives each client's descriptor (`ClientSpec`, K§6.1.2).
 //! `FromStr`, `as_str` and the serde form are built from the descriptors. The only matches on the kind are in the
 //! `client` module tree; today, this file (not enforced by a check; the review gate covers it). The per-client files
-//! are private: their functions are reached through `Agent::spec()`.
+//! are private, but `opencode`: it is `pub mod` because its parser functions (`subcommand`, `command_path`, the
+//! `SUBCOMMANDS` and `STANDALONE` tables) are read from outside this crate by `zygo-launch` and `zygo` (D55 a). The rest of their
+//! functions are reached through `Agent::spec()`.
 
 use std::fmt;
 use std::str::FromStr;

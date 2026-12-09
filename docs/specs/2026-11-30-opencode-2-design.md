@@ -89,7 +89,7 @@ Reasons, from `PR` §2 A: the private server gets the client's environment, so `
 | Case | Line |
 |---|---|
 | The user's tokens before `--` hold `--server` or `--server=<v>` | `zygo: --server is not supported; zygo starts OpenCode with its own server` |
-| The user's tokens before `--` hold `--service` | `zygo: opencode <sub> manages the shared OpenCode service; run it without zygo` |
+| The user's tokens before `--` hold `--service` | `zygo: opencode <sub> manages the shared OpenCode service; run it without zygo`, where `<sub>` is the subcommand, or the text `--service` when no subcommand is present |
 | The user's tokens before `--` hold `--standalone=false`, `--standalone false` or `--no-standalone` (OC-PARSE P11: OpenCode accepts each and then uses the shared service) | `zygo: --standalone off is not supported; zygo starts OpenCode with its own private server` |
 | The subcommand is `service`, `pair` or `machine` (OC-PARSE P12) | the same line as `--service` |
 | The subcommand is `acp`, when premise PV6 fails (2026-12-08: PV6 holds on 2.4.3, so `acp` passes) | the same line |
@@ -207,7 +207,7 @@ With the subcommand `run` or `mini` the tokens stay, because these commands take
 
 **6.3.3 `--yolo`.** `--auto` goes first for the TUI and directly after `run`. Each other subcommand gets none, with today's line and log entry (`crates/zygo-launch/src/client/opencode/mod.rs:510-519`). `NO_AUTO` becomes: `upgrade`, `update`, `uninstall`, `acp`, `api`, `debug`, `auth`, `mcp`, `plugin`, `models`, `stats`, `mini`, `session`, `service`, `reload`, `machine`, `pair`, `serve`. When zygo adds both flags, the order is `--standalone --auto`. When a token before `--` is named `--auto` (its text before any `=`), zygo adds none: OpenCode 2.4.3 refuses a second `--auto` (OC-PARSE P10, exit 1).
 
-**6.3.4 Session id and resume.** `ResumeKind::Capture` stays: the plugin sends the main session (V§6.4.4). A resume adds `--session=<id>` as the first token for a TUI launch, and directly after the subcommand for `run` and for `mini` (the descriptor's `session_args_after` holds the two names). zygo does not make a session id itself.
+**6.3.4 Session id and resume.** `ResumeKind::Capture` stays: the plugin sends the main session (V§6.4.4). A resume adds `--session=<id>` directly after `--standalone` for a TUI launch (`--standalone` stays the first token, V§6.1.2; `--auto` of `--yolo` stands between the two), and directly after the subcommand for `run` and for `mini` (the descriptor's `session_args_after` holds the two names). zygo does not make a session id itself.
 
 Known limit (replaces AU27 limit 2): OpenCode 2 makes a new session for a `--session` id that does not exist (`PR` §3 item 6). A resume of a deleted session thus starts an empty session with the old id, and the failed-fast rule (W§8.2 step 7) does not see it.
 
@@ -482,3 +482,4 @@ P5-38:
 - 2026-12-02 (OC-12; D98 (1), oc-parse P7): V§6.1.3 gets a dated note: a name of `SUBCOMMANDS` after an unknown flag, or after a flag that is not a root value flag of 2.4.3, is the subcommand, so the refusals hold for `--pure service`, `-x pair`, `--format service` and `-m service`; the root value flags of the pinned help keep their value.
 - 2026-12-08 (OP-1): `machine` leaves `STANDALONE` (OC-PARSE P12: OpenCode 2.4.3 refuses `--standalone` for it); the walk and `command_path` follow the measured value rule (P8); the readings are recorded in `fixtures/opencode/live/oc-parse.txt`.
 - 2026-12-08 (OP-2): V§6.1.3 refuses a token that turns `--standalone` off and the subcommand `machine`; PV6 holds on 2.4.3 (run in a private network namespace), so `acp` passes; V§6.3.2 reads `-m=<v>` and adds the model key of a pinned pick; V§6.3.3 adds no second `--auto`; `session.deleted` is recorded in `fixtures/opencode/events.json`.
+- 2026-12-08 (phase 11, SP-1, `[phase5:81]`, `[phase5:82]`): V§6.3.4 says `--session=<id>` comes directly after `--standalone` for a TUI launch, as built (`place_standalone` runs last). The `--service` row of V§6.1.3 gives `<sub>` as the subcommand, or `--service` when there is none.

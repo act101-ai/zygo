@@ -50,16 +50,16 @@ Further constraints from the code:
 ## 4. Non-goals
 
 - A change to the marketplace manifest format, the plugin package or the plugin check (§15.1, §15.6, PH§6.7).
-- A change to the trust rules: version approval, source approval and team approvals stay (§15.7, PS§6.11).
+- A change to the trust rules: version approval, source approval and team approvals stay (§15.7, PS§6.11). *(Amended 2026-12-08, phase 11 nodes MP-1 to MP-5, node SP-1; `docs/work/phase11/design.md` §4.6: the built-in source approval for `zygo:act-lite` is added, as a second exception to the approval of a digest; it gives delivery only.)*
 - A change to the act101 repository. Its folders `plugin-zygo-*` and `plugin-act-lite` stay or go as its owner decides.
 - A build of act-lite or of structured-dialog. Each keeps its own repository and releases.
-- A new source form. The `github` object of PS§6.1 is sufficient.
+- A new source form. The `github` object of PS§6.1 is sufficient. *(Amended 2026-12-08, phase 11 nodes MP-1 to MP-5, node SP-1; `docs/work/phase11/design.md` §4.3: the form `git-subdir` is added for act-lite, because act-lite is the folder `plugin` of its repository.)*
 - An offline first launch with plugins. It runs the core only, as D8 says.
 
 ## 5. Terms
 
 - **Marketplace repository**: `act101-ai/zygo-marketplace`.
-- **Marketplace source**: the folder `marketplace/` of the zygo repository. It holds each file of the marketplace repository that is not built.
+- **Marketplace source**: the folder `marketplace/` of the zygo repository. It holds each file of the marketplace repository that is not built: `README.md`, `LICENSE` and `marketplace.head.json`. *(Amended 2026-12-08, phase 11 nodes MP-1 to MP-5, node SP-1; `docs/work/phase11/design.md` §4.11: it holds no copy of act-lite.)*
 - **Marketplace tree**: the full content of one marketplace commit. `scripts/build-marketplace.sh` writes it to `target/marketplace/`.
 - **Pin**: the tag, the commit and the code digests of one marketplace tree. One file holds it: the **pin file**.
 - **Moved plugins**: the eight plugins whose id changes from `act101:<p>` to `zygo:<p>`: `act-lite`, `structured-dialog`, `zygo-compact`, `zygo-hud`, `zygo-shaping`, `zygo-mail`, `zygo-workspace`, `zygo-work`.
@@ -86,10 +86,11 @@ Further constraints from the code:
   plugins/zygo-shaping/
   plugins/zygo-work/
   plugins/zygo-workspace/
-  plugins/act-lite/               the copy of MK§6.2
   ```
 
-- **Manifest.** The format that zygo reads today (§15.1; `fixtures/act101-marketplace/tree/.claude-plugin/marketplace.json`): the keys `$schema`, `name`, `description`, `owner` and `plugins`. Each entry has `name`, `source`, `description` and `version`. A built plugin has the source `./plugins/<name>`. `structured-dialog` keeps the external source `{"source": "github", "repo": "act101-ai/structured-dialog"}` that the act101 manifest has today.
+  *(Amended 2026-12-08, design.md §4.1, §4.11: the tree has no folder `plugins/act-lite/`. act-lite is an external entry of the manifest, MK§6.2.)*
+
+- **Manifest.** The format that zygo reads today (§15.1; `fixtures/act101-marketplace/tree/.claude-plugin/marketplace.json`): the keys `$schema`, `name`, `description`, `owner` and `plugins`. Each entry has `name`, `source`, `description` and `version`. A built plugin has the source `./plugins/<name>`. `structured-dialog` keeps the external source `{"source": "github", "repo": "act101-ai/structured-dialog"}` that the act101 manifest has today. *(Amended 2026-12-08, phase 11 nodes MP-1 to MP-5, node SP-1; `docs/work/phase11/design.md` §4.3: `act-lite` is an external entry with the source `{"source": "git-subdir", "url": "https://github.com/act101-ai/act-lite.git", "path": "plugin"}`. The two external entries have no `version`, no `ref` and no `sha`: each follows the default branch of its repository, and the description is the text of the upstream `plugin.json` at the time of the edit.)*
 - **Tags.** One tag for each zygo release, with the same name: zygo `v0.6.7` gives marketplace `v0.6.7`. A prerelease tag (`v1.0.0-rc.1`) gives the same prerelease tag. The code agrees with this choice: `zygo marketplace add` takes the highest semver tag (`crates/zygo-plugins/src/marketplace.rs:134`), and the rule of D67 compares semver refs.
 - **A release with no plugin change** makes no new commit. Its tag names the commit of the earlier release.
 - **No GitHub release objects.** A tag is the release of the marketplace. The plugin files are in the tree; a download asset adds nothing.
@@ -100,18 +101,18 @@ Finding: act-lite is not built by zygo. Its plugin source is the folder `plugin/
 
 Decision:
 
-- zygo delivers act-lite by default, so the zygo marketplace holds it. The zygo repository keeps a copy of the act-lite plugin folder at one act-lite tag, in `marketplace/plugins/act-lite/`.
-- `sh scripts/vendor-act-lite.sh <tag>` writes the copy from `act101-ai/act-lite` and the record `marketplace/act-lite.pin` (tag, commit). It uses the fixture writer of today (`write_fixture`, `crates/zygo-plugins/src/builtin.rs:207`), which keeps only the plugin parts and makes person names neutral.
-- The act-lite tag of the copy must equal `act_lite` of `fixtures/act-lite/languages.json` (§10.5). A test compares them.
-- A new act-lite version reaches zygo through one pull request in the zygo repository. The release reads no act-lite repository.
+- zygo delivers act-lite by default, so the zygo marketplace lists it. *(Replaced 2026-12-08, phase 11 nodes MP-1 to MP-5, design.md §4.1 to §4.11; this row replaces D16.)* The entry is external, of the form `git-subdir`: the repository `act101-ai/act-lite`, the folder `plugin` (PS§6.1). The zygo repository keeps no copy of act-lite: `marketplace/plugins/act-lite/`, `marketplace/act-lite.pin`, `scripts/vendor-act-lite.sh`, the fixture writer `write_fixture` and its tests are gone.
+- A new act-lite version reaches a user with no zygo pull request and no zygo release: a new install and `zygo marketplace update` take the head of the default branch of act-lite, and a zygo upgrade moves the marketplace pin, which resolves each external plugin again (PS§6.2 item 2). A launch with a current store makes no git call.
+- The trust of act-lite is the built-in source approval (PS§6.11): the plugin `zygo:act-lite` from the folder `plugin` of `act101-ai/act-lite` is delivered at each digest with no question. The release pin holds no digest for it. It gives no first-party rights, which stay with the pinned digest.
+- `fixtures/act-lite/languages.json` stays compiled in, at the act-lite version of its record. No test compares it with a vendored tag. The release reads no act-lite repository (MK-G3).
 - `structured-dialog` stays an external plugin (PS§6.1) of the repository `act101-ai/structured-dialog`. Its id becomes `zygo:structured-dialog`. Its trust rule (the source approval of PS§6.11) does not change.
 
 ### 6.3 The marketplace source and the tree **(author)**
 
-- `marketplace/` in the zygo repository holds `README.md`, `LICENSE`, `marketplace.head.json` (the manifest with no built entry), `plugins/act-lite/` and `act-lite.pin`.
+- `marketplace/` in the zygo repository holds `README.md`, `LICENSE` and `marketplace.head.json` (the manifest with no built entry; it lists the external entries `act-lite` and `structured-dialog`). *(Amended 2026-12-08, design.md §4.11.)*
 - `sh scripts/build-marketplace.sh` writes the marketplace tree to `target/marketplace/`:
   1. It runs `scripts/build-plugins.sh` (the `.wasm` builds of today).
-  2. It copies `marketplace/` and each folder of `target/plugins/` to `plugins/<name>/`.
+  2. It copies `marketplace/` and each folder of `target/plugins/` to `plugins/<name>/`. *(Amended 2026-12-08: no act-lite folder is copied; act-lite is an external entry of the head.)*
   3. It writes the files of the plugin `zygo` (MK§6.7).
   4. It writes `.claude-plugin/marketplace.json`: the head, then one entry for each plugin folder, in name order. The description and the version come from each `plugin.json`.
   5. It runs the marketplace check of `zygo plugin check` on the tree. A violation stops the script.
@@ -166,7 +167,7 @@ Rules:
 
   It holds no `ref` and no `commit`. No script writes this file.
 - **The ref** is `v<workspace version>`. The built-in layer adds it at load from the crate version. The tag rule of MK§6.1 makes this correct for each build.
-- **The commit and the digests** come from the pin file. A build script of `zygo-config` reads the file that `ZYGO_MARKETPLACE_PIN` names and compiles its content in. It refuses a file whose ref is not `v<workspace version>`, whose commit is not 40 hex characters, or that lacks the digest of a `default_on` plugin that has code. With `ZYGO_REQUIRE_PIN=1` and no file, the build fails.
+- **The commit and the digests** come from the pin file. A build script of `zygo-config` reads the file that `ZYGO_MARKETPLACE_PIN` names and compiles its content in. It refuses a file whose ref is not `v<workspace version>`, whose commit is not 40 hex characters, or that lacks the digest of a `default_on` plugin that has code. *(Amended 2026-12-08, phase 11 node MP-3, design.md §4.6: a `default_on` plugin that the marketplace lists with an external source, `act-lite` (`EXTERNAL`, `crates/zygo-config/src/pin_parse.rs`), needs no block: the pin file holds none, and the pin tool writes a pin for a tree that has no act-lite folder.)* With `ZYGO_REQUIRE_PIN=1` and no file, the build fails.
 - **The pin file form** is the form of `crates/zygo-plugins/data/act101-approved.toml` today, with the marketplace `zygo`: `ref`, `commit`, then one `[[approval]]` block for each plugin.
 - **The readers.** `zygo_plugins::builtin::approved` (`builtin.rs:126`) and `zygo_plugin_host::first_party` (`first_party.rs:32`) read the compiled-in pin. `first_party::MARKETPLACE` becomes `zygo`.
 - **A build with no pin file** (a developer build, a build from source) has the ref and no commit and no digest. The first sync records the commit of the tag, as the sync does today for a ref with no commit (`crates/zygo-plugins/src/sync.rs:581`). Each default plugin with code then needs one approval. Reason: a build that the release did not make has no proof of the plugin bytes. A person who builds from a release tag can pass the asset `marketplace-pin.toml` and get the release pin.
@@ -244,7 +245,7 @@ An install of zygo 0.6.6 or older holds legacy ids in five places. The rule for 
 | State | Owner |
 |---|---|
 | The marketplace repository, its commits and tags | the `marketplace` job of the zygo release |
-| `marketplace/` (README, licence, manifest head, act-lite copy) | pull requests of the zygo repository |
+| `marketplace/` (README, licence, manifest head) | pull requests of the zygo repository |
 | The pin file | the `marketplace` job; an input of `build`; an asset of the release |
 | The user config and the approvals file | zygo commands; the rewrite of MK§6.8 one time |
 
@@ -254,7 +255,7 @@ An install of zygo 0.6.6 or older holds legacy ids in five places. The rule for 
 - **A failure partway.** `marketplace` pushed `main` and failed before the tag: the next run finds no tag, finds the tree unchanged, makes no commit and pushes the tag. `build` failed after the tag: the next run uses the tag.
 - **Two actors.** Two release runs push the same tag: the second push is refused, and that run reads the tag of the first and checks its trailer.
 - **A moved tag.** The binary holds the commit. A tag that moved gives the line of today, `tag <ref> moved` (`sync.rs:598`), and the pinned commit is used. The tag rule of MK§10 refuses the move at GitHub.
-- **A changed plugin at the pinned commit** cannot occur: the commit names the content.
+- **A changed plugin at the pinned commit** cannot occur for a plugin of the tree: the commit names the content. *(Amended 2026-12-08, design.md §4.5, §4.6: an external entry follows its source, so its bytes are those of the source at the fetch. A new install, `zygo marketplace update` and a zygo upgrade fetch the head of the default branch of act-lite; the built-in source approval covers each digest of `zygo:act-lite`.)*
 - **A plugin named like a moved plugin in another marketplace** is not first-party: the identity is the marketplace `zygo` and the pinned digest (`first_party.rs:51`).
 
 ## 7. Alternatives rejected
@@ -262,7 +263,7 @@ An install of zygo 0.6.6 or older holds legacy ids in five places. The rule for 
 - **Keep the pin as committed files, written after the release.** A person or a bot must open a pin change after each release. The committed pin is one release old. This is the manual step that the operator rejected.
 - **Commit the digests before the tag, checked by CI.** The digests of the developer machine must equal those of the release runner. Premise PH4 is open, so a release could fail on a digest that no code change caused.
 - **Publish on each merge to `main`.** Each plugin change then needs a second pull request for the pin. The tag would no longer name a zygo release.
-- **act-lite as an external source in the manifest.** The plugin is in the folder `plugin/` of its repository. zygo accepts only a plugin at the repository root (PS§6.3 item 4) and no `git-subdir` form (PS§6.1).
+- **act-lite as an external source in the manifest.** The plugin is in the folder `plugin/` of its repository. zygo accepted only a plugin at the repository root (PS§6.3 item 4) and no `git-subdir` form (PS§6.1). *(Reversed 2026-12-08, phase 11 design.md §4.3, §4.12: zygo accepts the form `git-subdir`, and act-lite is an external entry; the vendored copy is gone.)*
 - **Read act-lite at release time.** The release would read a repository outside MK-G3, and a release could change act-lite with no review.
 - **A second built-in marketplace for act-lite.** It adds a second pin and a second sync at each launch, for one plugin.
 - **Keep the name `act101` for the new repository.** The ids would stay, but a user's own act101 marketplace would collide with the built-in name (MK-G5).
@@ -383,6 +384,8 @@ The other acceptance items:
 - **The first release in this flow.** A defect in the `marketplace` job stops a release. The prerelease run of MK§10 item 6 finds it first.
 - **The act101 choice of existing users.** The rewrite adds a user marketplace entry with the old pin (MK§6.8). That pin gets no later update from zygo; the user runs `zygo marketplace update act101`.
 - **A new install with `act`.** It has no act101 plugin from zygo (MK-C3). act-lite is delivered until act101 is installed; its program is not installed, so the launch prints the missing-command line of §15.3.
+- **The `main` branch of act-lite is a root of trust** *(2026-12-08, design.md §4.6)*. Each zygo user receives the head of `main` of `act101-ai/act-lite` with no question (the built-in source approval). The review of an act-lite change in a zygo pull request goes away. The limits: a branch ruleset for `main` (no force push, no deletion), one CI step in act-lite that runs `zygo plugin check plugin`, and the rule that `main` holds a `plugin.json` version only when that release exists.
+- **act-lite cannot be read or fails the check at a pin move** *(2026-12-08, design.md §4.9)*. The launch prints `plugins: partial` and goes on, with the earlier external copy when the store holds one, else with no act-lite (`zygo plugins list` shows `zygo:act-lite (not synced)`); the next launch tries again. A store that holds only the vendored copy of an older zygo gets the approval lines of PS§6.11 until the next launch that reads act-lite replaces it. With no network the store is not changed (`plugins: offline`).
 - **Deploy key loss.** The key can write the marketplace. The tag rule and the pinned commit limit the harm: a released binary reads only its pinned commit.
 
 ## Changes
@@ -391,3 +394,4 @@ The other acceptance items:
 |---|---|---|
 | 2026-12-07 | D15 to D22 (proposed) | First version of this design. |
 | 2026-12-07 | D15 to D22 (approved); D23 to D31 | Approved. Dated notes in the base specs (§15.1, §15.3, §15.5, §15.7, §15.9), PS, NP and PH. Premises MK-P1 to MK-P3 recorded in `docs/premises.md`; the pin module is `zygo_config::marketplace_pin` (D24). |
+| 2026-12-08 | MK§4, MK§5, MK§6.1 (Layout, Manifest), MK§6.2, MK§6.3, MK§6.5, MK§6.9, MK§6.10, MK§7, MK§12 | phase 11 nodes MP-1 to MP-5 (design.md §4); node SP-1 | act-lite is an external `git-subdir` entry of `act101-ai/act-lite` (folder `plugin`) in place of a vendored copy; the built-in source approval delivers it; a moved marketplace pin resolves each external plugin again; the pin check needs no act-lite block. This replaces D16 (MK§6.2). |

@@ -44,7 +44,7 @@ One function gives the start, for the HUD and for `zygo status` **(author)**. In
 - `d` ≥ 86400: `<D>d<hh>h`, `D` no padding, hours two digits. `1d00h`, `2d04h`, `12d07h`, `100d00h`. Every `u64` has a form; no cap.
 - Floor at each unit. No rounding up, so the figure never shows a time that has not passed.
 
-**Fixed width within each range (operator).** The second unit always has two digits, so the width does not change while the first number keeps its digit count. The width changes only at 10m, 1h, 10h, 1d, 10d and 100d. The segment is the last segment of its row (T§2.4), so these changes do not move the segments before it. Padding the first number with spaces was rejected: the operator's examples (`5h12m`, `2d04h`) have no padding.
+**Fixed width within each range (operator).** The second unit always has two digits, so the width does not change while the first number keeps its digit count. The width changes only at 10m, 1h, 10h, 1d, 10d and 100d. The segment is one segment of line 1, in its own group after the trimmed group (T§2.4), so these changes move only the segments after it: the `stale`/`offline`/`suspended`/`ended` marker and `update`. Padding the first number with spaces was rejected: the operator's examples (`5h12m`, `2d04h`) have no padding.
 
 ### 2.4 HUD segment (Claude Code)
 
@@ -63,7 +63,7 @@ One function gives the start, for the HUD and for `zygo status` **(author)**. In
 
 Reasons for the place **(author)**:
 
-- Last in the row: the width changes of T§2.3 move no other segment. Only the marker after it in compact can move, and the marker shows only on a fault.
+- After the trimmed group and before the marker group: the width changes of T§2.3 move no segment before it. Only the marker and `update` after it can move, and the marker shows only on a fault.
 - Not in the first group: the first group holds segments that are never removed (phase, and the M§9a member name and mail). The run time is less urgent than the work item and the context.
 - Removal order: the run time changes slowly and the user reads it seldom. The figures of H-G1 (context, tokens, spend) stay longer. Trimmed and cache go first, as they do today, because they are the least used in a narrow pane.
 
@@ -142,7 +142,7 @@ Each flow, as a builder walks it. "Start write" is `record_start_fields` (`crate
 | Session with no workspace (W-C6: outside a git repository, or not enlisted) | No marker in `view.json`. | ULID time of `view.session`. |
 | Team session (serve) with no workspace | The id is made on the server. | T§2.6. |
 | OpenCode member | The plugin `session` call commits (`workspace.rs:308-310`). No HUD (H§3). | `zygo status` prints `runtime: …`. |
-| Small terminal width | H§6.7 removes segments in the T§3.1 order. | Compact: the run time goes third. Verbose: second on row 1; row 2 does not change. |
+| Small terminal width | H§6.7 removes segments in the T§3.1 order. | Line 1 drops segments in its drop order (SL§6.3, `LINE_1_DROPS`): the run time goes after `update`, trimmed and cache (T§2.4). There is no verbose place. |
 | `workspace.json` unreadable for a member | T§2.2 rule 2. | No segment, no status line. |
 
 ## 6. Files expected to change
@@ -167,8 +167,8 @@ Unit tests, each with an injected `now`. No test reads the wall clock or waits (
 3. **Clock behind start:** start > now gives `0m`.
 4. **Commit:** a hook commit and an exit commit of a record with no field set it to `pending.started_at`; a second commit does not change it; a commit with `pending.started_at = 0` leaves it absent; a `NotStarted` exit does not set it.
 5. **Migration:** a `workspace.json` member without the field parses, and a write keeps every other field unchanged; a record with the field read and written by the state code keeps it.
-6. **HUD bytes:** the T§3.1 compact, verbose and stale examples, byte for byte, with `now` = start + 18720 (`ZYGO_TEST_NOW`, `test-hooks`); the plain set shows `◷ 5h12m` (HUD OP15, 2026-12-02); `stale` does not change the run time run.
-7. **Width:** a compact row that fits only without trimmed, cache and run time keeps tokens; one cell more of width keeps the run time. A verbose row 1 that fits only without mode and run time keeps profile.
+6. **HUD bytes:** the T§3.1 compact and stale examples, byte for byte, with `now` = start + 18720 (`ZYGO_TEST_NOW`, `test-hooks`); the plain set shows `◷ 5h12m` (HUD OP15, 2026-12-02); `stale` does not change the run time run.
+7. **Width:** a line 1 that fits only without trimmed, cache and run time keeps tokens (`update` and `quota.reset` not shown); one cell more of width keeps the run time.
 8. **`zygo status`:** with a session dir and `now` = start + 187200, the output has `runtime: 2d04h` right after the `session:` line, also when the proxy is unreachable; outside a session there is no `runtime:` line; the existing `inside_a_session` and `outside_a_session` tests (`status.rs:103-139`) pass.
 
 ## 8. Alternatives rejected
@@ -194,3 +194,4 @@ What would change these calls: if the operator wants the run time never removed 
 | 2026-12-02 | T§2.4 (title, the operator line, rows Text, Place and Width; row Verbose place removed) | status line design SL§12 (P5-2), built by SL-2 | The status line has two lines and no style, so the verbose place of the run time goes. The run time is one segment of line 1, with one text form and its place in the default layout and drop order. |
 | 2026-12-02 | T§2.4 (row Text), T§3 (row H§6.5 icon table), T§7 (item 6) | operator (HUD OP15); merged by SL-19 | The plain set shows `◷` U+25F7 in place of the word `run`: no label word. |
 | 2026-12-08 | T§3 (row H§6.7 compact order) | phase 9 review fix (node J11) | The threshold segment has no `⇣` glyph. |
+| 2026-12-08 | T§2.3 (the sentence on the place of the run time), T§2.4 (the first reason for the place), T§5 (row Small terminal width), T§7 (items 6 and 7) | phase 11 node SP-1 (`[phase5:93]`); status line design SL§12 | These four places followed the old compact and verbose rows. They follow T§2.4 now: the run time is one segment of line 1 with its own group, it goes after `update`, trimmed and cache in the drop order, and there is no verbose place or verbose example. |
