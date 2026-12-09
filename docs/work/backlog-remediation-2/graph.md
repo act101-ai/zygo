@@ -30,11 +30,11 @@
 | A6 | A Codex token refresh through a symbolic link at `auth.json` writes the link target and keeps the link · 1 🥟 | — | DONE | judgment | 4efefea8; acceptance pass |
 | A7 | A process group whose leader is gone is killed only when a live member proves it is the group the Bash call left · 2 🥟 | — | DONE | judgment | 70ef9f05; acceptance pass |
 | B1 | A user `[provider.claude.flags]` table with no `kind` keeps the built-in `claude` kind and its route · 2 🥟 | — | DONE | implementation | 7d406963; acceptance pass |
-| B2 | A request whose served candidates lack their key gets `zygo_provider_key_missing`, also when another candidate is skipped by `require_zdr` or a refused URL · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/B2; attempts=0 |
-| B3 | A non-streaming Codex client gets the collected answer of a stream larger than `COPY_MAX` · 2 🥟 | A6 | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-2/B3; attempts=0 |
+| B2 | A request whose served candidates lack their key gets `zygo_provider_key_missing`, also when another candidate is skipped by `require_zdr` or a refused URL · 1 🥟 | — | DONE | implementation | 09747322; acceptance pass |
+| B3 | A non-streaming Codex client gets the collected answer of a stream larger than `COPY_MAX` · 2 🥟 | A6 | DONE | judgment | 0a54559e; acceptance pass |
 | B4 | A status-line poll reads a `keychain:` key from the OS key store at most once in 60 seconds · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/B4; attempts=0 |
-| B5 | A launch whose default style plugin has two or more styles prints one warning line with the doctor's reason · 1 🥟 | — | TODO | implementation | — |
-| B6 | A failed team read in the plugin migration prints one warning line · 1 🥟 | — | TODO | implementation | — |
+| B5 | A launch whose default style plugin has two or more styles prints one warning line with the doctor's reason · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/B5; attempts=0 |
+| B6 | A failed team read in the plugin migration prints one warning line · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/B6; attempts=0 |
 | B7 | Each hook call of the workspace plugin gets its own wait, also in a reused plugin instance · 1 🥟 | — | TODO | implementation | — |
 | C1 | The three binary tests of `work_hook` pass · 1 🥟 | — | TODO | implementation | — |
 | C2 | `bg_hook` passes with `TMPDIR=/tmp` on the operator's machine · 1 🥟 | — | TODO | implementation | — |
