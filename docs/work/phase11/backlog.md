@@ -35,3 +35,6 @@
 - `docs/install.md` still names the default style plugin `act101:structured-dialog`, not `zygo:structured-dialog` [docs/install.md:53] (found in SP-1)
 - The session runtime spec still names the verbose row 1 groups, drop order and example bytes that SL§12 removed [docs/specs/2026-11-24-session-runtime-design.md:90] (found in SP-1)
 - PH§6.1 default-set Rights column is wrong for zygo-work (git, probe, work_units) and zygo-mail (exec, fs, env) [docs/specs/2026-12-03-plugin-host-design.md] (found in SP-1)
+- Review F5 (low): the hook-call wait end `CALL_END` is never cleared, so a later call in a reused plugin instance gets a zero wait [plugins/zygo-workspace/src/mail/wake.rs:35] (found in the phase 11 completion review)
+- Review F6 (low): candidates skipped for `require_zdr` or a refused base URL count as enabled but never as missing, so a missing key gives `zygo_provider_unavailable` [crates/zygo-proxy/src/provider.rs:93] (found in the phase 11 completion review)
+- Review F7 (low): every subagent Bash call now leaves a `.pgid` record, and `target` kills a group whose leader is gone with no start-token check [crates/zygo-hooks/src/bg.rs] (found in the phase 11 completion review)

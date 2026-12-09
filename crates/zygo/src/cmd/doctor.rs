@@ -10,7 +10,7 @@ use semver::Version;
 use zygo_config::keys::{default_store, error_kind, resolve_with, SecretStore};
 use zygo_config::repo_def::{repository_loadout, short, GitRunner, SystemGit, Use, REPOSITORY_LOADOUT};
 use zygo_config::style_name::StyleName;
-use zygo_config::{load, KeyRef, Layer, LoadContext, LoadoutPane, Merged, StatuslineConfig, BUILTIN_LOADOUT};
+use zygo_config::{load, KeyRef, Layer, LoadContext, LoadoutPane, Merged, BUILTIN_LOADOUT};
 use zygo_core::exit::ExitCode;
 use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
 use zygo_core::paths::Paths;
@@ -387,7 +387,8 @@ fn preview_settings(ctx: &DoctorCtx) -> (VerbCtx, Settings, Vec<Fault>, &'static
 
 /// The icon set of the status line (SL-D7): `ZYGO_NERD_FONT` first, then the `[statusline] icons` key of the merged
 /// user config, then AU2. A bad `icons` value counts as not set.
-fn icon_set_of(env: &dyn Fn(&str) -> Option<OsString>, cfg: &StatuslineConfig) -> IconSet {
+#[cfg(test)]
+fn icon_set_of(env: &dyn Fn(&str) -> Option<OsString>, cfg: &zygo_config::StatuslineConfig) -> IconSet {
     icon_set_with(env, cfg.settings().0.icons)
 }
 
