@@ -46,3 +46,4 @@
 | Date | Event |
 |------|-------|
 | 2026-12-09 | Graph created from design.md. |
+| 2026-12-09 | completion review: 0d9989d6 |
