@@ -30,7 +30,7 @@
 | F3 | `zygo config check` refuses a repeated built-in subscription entry under `[serve]` · 2 🥟 | — | DONE | implementation | 1b0cc1b3; acceptance pass |
 | F4 | A third-party plugin tool is counted under its own label · 2 🥟 | — | DONE | implementation | a3fb00cf; acceptance pass |
 | F5 | The repository-file warning lists `[plugin]` · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-5/F5; attempts=0 |
-| F6 | A tmux call cut by the hook budget names the limit it used · 2 🥟 | — | TODO | implementation | |
+| F6 | A tmux call cut by the hook budget names the limit it used · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F6; attempts=0 |
 | F7 | The forget probe draws no `created` token · 1 🥟 | F6 | TODO | mechanical | |
 | F8 | A test keeps `EXTERNAL` equal to the marketplace head · 1 🥟 | — | TODO | mechanical | |
 | F9 | A repeated `--enable` of `zygo marketplace add` is refused · 1 🥟 | — | TODO | mechanical | |
