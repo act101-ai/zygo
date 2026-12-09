@@ -35,9 +35,21 @@ thread_local! {
     static CALL_END: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
 }
 
-/// Starts the budget of one hook call: from now, every wait that passes through [`bound`] shares [`CALL_BUDGET`].
-pub fn start_call() {
+/// The budget of one hook call; the budget ends when this value drops, on each path of the call.
+#[must_use = "the budget of the call ends when the guard drops"]
+pub struct CallBudget(());
+
+impl Drop for CallBudget {
+    fn drop(&mut self) {
+        CALL_END.with(|e| e.set(None));
+    }
+}
+
+/// Starts the budget of one hook call: from now until the guard drops, every wait that passes through [`bound`]
+/// shares [`CALL_BUDGET`]. A reused plugin instance gets a new budget for each call and none between calls.
+pub fn start_call() -> CallBudget {
     CALL_END.with(|e| e.set(Some(std::time::Instant::now() + CALL_BUDGET)));
+    CallBudget(())
 }
 
 /// `wait` cut to the time that is left of the hook call; `wait` itself when no call budget runs (a verb, a sender).
