@@ -27,7 +27,6 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| ST-1 | A running session keeps loading its launch plugins after a sync restages them, and a store writer cannot change what it loads · 5 🥟 | — | DONE | implementation | 5a4bda0f; acceptance pass |
 | TR-1 | Only the build's own pin pre-approves plugin code, the built-in `zygo` source cannot be replaced, and the 0.6.6 rewrite keeps navigation · 5 🥟 | — | DONE | implementation | db7f3c0b; acceptance pass |
 | CI-1 | CI builds the release binary without test features on Linux, macOS and Windows, and a crate change outside zygo-workspace's closure no longer runs the zygo-workspace tests · 3 🥟 | — | DONE | implementation | 4ee5e203; acceptance pass |
 | OP-1 | The OpenCode command-path parser agrees with the recorded OpenCode 2.4.3 readings, and the readings are recorded · 3 🥟 | — | DONE | implementation | 3006e98c; acceptance pass |
@@ -50,7 +49,7 @@
 | MP-1 | A marketplace entry of the form `git-subdir` syncs a plugin from a folder of a GitHub repository, and a moved marketplace pin resolves each external plugin again · 3 🥟 | HH-1, TR-1, ML-4 | DONE | implementation | 55487403; acceptance pass |
 | MP-2 | `zygo:act-lite` from the folder `plugin` of `act101-ai/act-lite` is delivered at each version with no question, and no other plugin or source gets that approval · 2 🥟 | MP-1 | DONE | judgment | 07b56497; acceptance pass |
 | MP-4 | The vendoring tool of act-lite is gone, and no test of `zygo-plugins` reads the vendored copy · 1 🥟 | MP-3, TR-1, CI-1 | DONE | mechanical | 7531b0d5; acceptance pass |
-| MP-5 | The zygo marketplace tree lists act-lite as an external entry of `act101-ai/act-lite`, and the zygo repository holds no act-lite copy · 2 🥟 | MP-1, MP-2, MP-4, ST-1 | IN-PROGRESS | implementation | wt .worktrees/phase11/MP-5; attempts=0 |
+| MP-5 | The zygo marketplace tree lists act-lite as an external entry of `act101-ai/act-lite`, and the zygo repository holds no act-lite copy · 2 🥟 | MP-1, MP-2, MP-4, ST-1 | DONE | implementation | 91039d7d; acceptance pass |
 | DR-1 | Each `zygo doctor` line and each launch notice tells the truth about the session · 8 🥟 | ST-1, MP-2 | IN-PROGRESS | judgment | wt .worktrees/phase11/DR-1; attempts=0 |
 | SP-1 | Each spec, user doc and module comment named by the phase 11 spec-gap lines states the code as built · 3 🥟 | CI-1, MP-5, DR-1, BG-2, US-1, SL-1 | TODO | mechanical | — |
 | AL-1 | A `main` of act-lite that zygo's plugin check refuses cannot merge · 1 🥟 | — | DONE | implementation | 8c6fbd77; acceptance pass |

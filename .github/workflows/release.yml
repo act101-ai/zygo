@@ -20,7 +20,7 @@ jobs:
     permissions:
       contents: write
   # MK§6.4 (D17): the pin of the binary is a build input of the release, not a committed file. This job builds the
-  # marketplace tree (the `.wasm` file of each first-party plugin of plugins/, the act-lite copy), publishes it to
+  # marketplace tree (the `.wasm` file of each first-party plugin of plugins/), publishes it to
   # act101-ai/zygo-marketplace, makes the tag of this version one time, and writes the pin file from a new clone of
   # that tag. A failed publish stops the release: `build` needs this job with the result `success`. The job holds one
   # secret, the deploy key of the marketplace repository, and no write token of this repository.

@@ -30,3 +30,4 @@
 - `live-mail.sh --en1` accepts a stale `ZYGO_BIN` that loads the wrong plugin set [scripts/premises/live-mail.sh] (found in ML-4)
 - `zygo marketplace add` takes only one `--enable` [crates/zygo/src/cmd/mod.rs:526] (found in ML-4)
 - `clone_url` accepts `.` and `..` as an owner or repo name (`github:o/..`) [crates/zygo-plugins/src/sync.rs] (found in MP-1)
+- The marketplace design, phase 7 decisions and docs/backlog.md still describe the act-lite copy and its pin, removed by MP-5 [docs/specs/2026-12-07-zygo-marketplace-design.md] (found in MP-5)

@@ -10,7 +10,7 @@ name as the zygo tag.
 
 | Plugin | What it is |
 | --- | --- |
-| `act-lite` | AST-aware code queries over MCP. A copy of the plugin folder of `act101-ai/act-lite`. |
+| `act-lite` | AST-aware code queries over MCP. An external entry of `act101-ai/act-lite`. |
 | `structured-dialog` | The output style. An external entry of `act101-ai/structured-dialog`. |
 | `zygo-compact` | The MCP tool `compact`. |
 | `zygo-hud` | The status line segments of line 1. |
