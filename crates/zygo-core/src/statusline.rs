@@ -312,9 +312,32 @@ pub fn program_name(s: &str) -> bool {
     !s.is_empty() && s.len() <= 48 && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// Checks a `program` value (SL§6.6): it must be a [`program_name`]. The reason is a fixed text.
+/// The one rule of the graph path of the run record (SL-D10 rule 3) and of the `program` pick: a bare program name, or
+/// `docs/<dir>/<program>` with an optional `/graph.md`, each part a [`program_name`], `.` parts dropped (no `..`, no
+/// root). The normal form, else `None`. Text only: the plan reader checks the folders on disk.
+pub fn graph_text(graph: &str) -> Option<String> {
+    use std::path::Component;
+    let mut parts: Vec<&str> = Vec::new();
+    for c in std::path::Path::new(graph).components() {
+        match c {
+            Component::Normal(n) => parts.push(n.to_str().filter(|n| program_name(n))?),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    let ok = match parts[..] {
+        [name] => name != "graph.md",
+        ["docs", _, _] => true,
+        ["docs", _, _, "graph.md"] => true,
+        _ => false,
+    };
+    ok.then(|| parts.join("/"))
+}
+
+/// Checks a `program` value (SL§6.6): a [`program_name`], or the path form `docs/<dir>/<program>[/graph.md]` (see
+/// [`graph_text`]). The reason is a fixed text.
 pub fn check_program(value: &str) -> Result<&str, &'static str> {
-    if program_name(value) {
+    if program_name(value) || graph_text(value).is_some() {
         Ok(value)
     } else {
         Err(BAD_PROGRAM)

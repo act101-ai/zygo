@@ -38,7 +38,7 @@ pub struct Plan {
     pub ready: Vec<String>,
 }
 
-pub use zygo_core::statusline::program_name;
+pub use zygo_core::statusline::{graph_text, program_name};
 
 /// The main worktree root for a git common folder (SL§6.6 "Where"): the parent when
 /// the final name is `.git`; `None` for any other folder (a bare `repo.git`, a
@@ -358,29 +358,6 @@ fn by_name(root: &Path, name: &str, until: Instant, now: Clock) -> Option<Plan> 
     None
 }
 
-/// The one rule of the graph path of the run record (SL-D10 rule 3), for the prompt hook that writes it and the plan
-/// reader that reads it: a bare program name, or `docs/<dir>/<program>` with an optional `/graph.md`, each part a
-/// [`program_name`], `.` parts dropped (no `..`, no root). The normal form, else `None`. Text only: [`read_folder`]
-/// checks the folders on disk.
-pub fn graph_text(graph: &str) -> Option<String> {
-    use std::path::Component;
-    let mut parts: Vec<&str> = Vec::new();
-    for c in Path::new(graph).components() {
-        match c {
-            Component::Normal(n) => parts.push(n.to_str().filter(|n| program_name(n))?),
-            Component::CurDir => {}
-            _ => return None,
-        }
-    }
-    let ok = match parts[..] {
-        [name] => name != "graph.md",
-        ["docs", _, _] => true,
-        ["docs", _, _, "graph.md"] => true,
-        _ => false,
-    };
-    ok.then(|| parts.join("/"))
-}
-
 /// The plan of the run record's `graph` (rule 3): a bare program name is looked up as a name; any other value is a
 /// `docs/<dir>/<program>` folder or its `graph.md` (see [`graph_text`]).
 fn run_plan(root: &Path, graph: &str, until: Instant, now: Clock) -> Option<Plan> {
@@ -477,11 +454,12 @@ pub fn roots_of(top: Option<&Path>, main_root: Option<&Path>) -> Vec<PathBuf> {
 
 /// `select` with the clock `now` (the test seam of the `until` checks).
 fn select_with(root: &Path, picks: &Picks, until: Instant, now: Clock) -> Outcome {
-    let named = [picks.reported, picks.picked];
-    for name in named.into_iter().flatten() {
-        if let Some(plan) = by_name(root, name, until, now) {
-            return Outcome::Plan(plan);
-        }
+    if let Some(plan) = picks.reported.and_then(|name| by_name(root, name, until, now)) {
+        return Outcome::Plan(plan);
+    }
+    // Rule 2: a bare name is looked up as a name; the path form reads only its folder.
+    if let Some(plan) = picks.picked.and_then(|pick| run_plan(root, pick, until, now)) {
+        return Outcome::Plan(plan);
     }
     if let Some(plan) = picks.run_graph.and_then(|g| run_plan(root, g, until, now)) {
         return Outcome::Plan(plan);

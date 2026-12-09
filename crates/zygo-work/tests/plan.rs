@@ -756,3 +756,32 @@ fn planpick_the_folder_bound_covers_all_scanned_folders() {
     std::fs::remove_dir_all(tmp.path().join("docs/work/a00")).unwrap();
     assert!(matches!(plan::select(tmp.path(), &Picks::default(), far()), Outcome::Plan(p) if p.program == "b24"));
 }
+
+/// S1: a path pick `docs/<dir>/<program>` reads only its folder; a bare name reads `docs/work` first.
+#[test]
+fn planpick_path_form_reads_only_its_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path(), "fx", &one_row("W-1", "TODO"), None);
+    setup_at(tmp.path(), "docs/sdlc/fx", &one_row("S-1", "TODO"));
+    let by = |name| match plan::select(tmp.path(), &Picks { picked: Some(name), ..Picks::default() }, far()) {
+        Outcome::Plan(p) => p.ready,
+        other => panic!("{name}: {other:?}"),
+    };
+    assert_eq!(by("docs/sdlc/fx"), vec!["S-1".to_string()]);
+    assert_eq!(by("docs/sdlc/fx/graph.md"), vec!["S-1".to_string()]);
+    assert_eq!(by("./docs/sdlc/fx"), vec!["S-1".to_string()]);
+    assert_eq!(by("docs/work/fx"), vec!["W-1".to_string()]);
+    assert_eq!(by("fx"), vec!["W-1".to_string()], "a bare name reads docs/work first");
+}
+
+#[test]
+fn planpick_path_form_does_not_fall_back_to_another_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path(), "fx", &one_row("W-1", "DONE"), None);
+    // The path names a folder with no graph: the pick is not read, and the scan gives no open program.
+    let picks = Picks { picked: Some("docs/sdlc/fx"), ..Picks::default() };
+    assert_eq!(plan::select(tmp.path(), &picks, far()), Outcome::None);
+    // A bad path is not read either.
+    let picks = Picks { picked: Some("docs/sdlc/../work/fx"), ..Picks::default() };
+    assert_eq!(plan::select(tmp.path(), &picks, far()), Outcome::None);
+}
