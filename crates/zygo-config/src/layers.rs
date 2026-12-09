@@ -264,7 +264,14 @@ fn merge(base: &mut Table, top: Table, layer: Layer, path: &[String], rec: &mut 
                 if !dst.is_table() {
                     *dst = Value::Table(Table::new());
                 }
-                for (name, pv) in profiles {
+                for (name, mut pv) in profiles {
+                    // A provider entry with no `kind` keeps the kind of the lower entry of that name.
+                    if k == "provider" {
+                        let lower = dst.as_table().and_then(|t| t.get(&name)).and_then(Value::as_table).and_then(|t| t.get("kind")).cloned();
+                        if let (Some(kind), Value::Table(t)) = (lower, &mut pv) {
+                            t.entry("kind").or_insert(kind);
+                        }
+                    }
                     let mut pp = p.clone();
                     pp.push(name.clone());
                     rec.record(&pp, layer, &pv);
