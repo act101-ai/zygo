@@ -7,6 +7,10 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 ## Planned
 
 
+## High
+
+- `zygo restore` (operator, 2026-12-09, after the host OOM of 2026-12-08 23:46): after a crash, zygo keeps no record of the direct sessions that ran (`zygo claude` in a plain terminal): the folders of the sessions from before the crash hold only `results/` (`~/.cache/zygo/sessions/01M9CQDF6FS7N7H1JJ0AA4A0JW`), so the folder, account, agent session id and branch of each session are lost; only `zygo up` workspaces restore (`docs/specs/2026-12-01-workspace-slice-design.md:144`). No verb maps a process or a scratchpad to its session either; finding the session that ran the OOM process took a search of three accounts' transcripts. Needs: a durable session record written at launch and closed at a clean exit, `zygo restore` (list the sessions that did not exit cleanly and resume them), and a process or folder to session lookup. A program of its own, with `define-work`. [operator:2026-12-09]
+
 ## Medium
 
 - Status-line program pick (review of PR #408, 2026-12-08): a program name in two folders (`docs/work/foo` and `docs/sdlc/foo`) counts as two open programs, and `zygo statusline program foo` always picks `docs/work/foo` (`crates/zygo-work/src/plan.rs:111`); the `docs/sdlc` one is pickable only through the run record. Decide a qualified pick form (for example `<dir>/<program>`) or one program per name.
