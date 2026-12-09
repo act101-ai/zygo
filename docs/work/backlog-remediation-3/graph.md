@@ -31,7 +31,7 @@
 | A5 | A non-streaming Codex client gets 502 `zygo_upstream_failed` with the upstream message on `response.failed` · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-3/A5; attempts=0 |
 | A6 | Codex refresh stamps the wall clock, does not panic inside a runtime, and has no dead `RefreshFailed` path · 2 🥟 | A5 | TODO | implementation | — |
 | A7 | `config show` labels an inherited provider `kind` with the layer that set it · 1 🥟 | — | DONE | implementation | b23fa11a; acceptance pass |
-| A8 | `zygo auth`: one line for a provider named `server`, arguments parsed before a key-store probe, linked Codex folders listed by target · 2 🥟 | — | TODO | implementation | — |
+| A8 | `zygo auth`: one line for a provider named `server`, arguments parsed before a key-store probe, linked Codex folders listed by target · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-3/A8; attempts=0 |
 | A9 | A SessionStart resolves the git checkout one time and gives the same output · 2 🥟 | — | TODO | judgment | — |
 | A10 | The workspace plugin accepts a tmux server only in a slice below `user@<digits>.service` · 1 🥟 | — | TODO | implementation | — |
 | B1 | A hot plugin call gets its full 50 ms after the instance exists · 1 🥟 | — | TODO | judgment | — |
