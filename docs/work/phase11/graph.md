@@ -52,7 +52,7 @@
 | SP-1 | Each spec, user doc and module comment named by the phase 11 spec-gap lines states the code as built · 3 🥟 | CI-1, MP-5, DR-1, BG-2, US-1, SL-1 | DONE | mechanical | 336230ce; acceptance pass |
 | AL-1 | A `main` of act-lite that zygo's plugin check refuses cannot merge · 1 🥟 | — | DONE | implementation | 8c6fbd77; acceptance pass |
 | SL-1 | The status line and `zygo plan` find the plan of a git worktree · 2 🥟 | — | DONE | implementation | bb9400bd; acceptance pass |
-| RL-1 | The workspace builds as version 0.9.1, and the global backlog holds no line that phase 11 closed · 1 🥟 | SP-1, ML-1, ML-2, ML-3, PX-1, AL-1, SL-1 | TODO | mechanical | — |
+| RL-1 | The workspace builds as version 0.9.1, and the global backlog holds no line that phase 11 closed · 1 🥟 | SP-1, ML-1, ML-2, ML-3, PX-1, AL-1, SL-1 | IN-PROGRESS | mechanical | wt .worktrees/phase11/RL-1; attempts=0 |
 
 ## Log
 
