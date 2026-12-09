@@ -50,3 +50,4 @@
 |------|-------|
 | 2026-12-09 | Graph created from design.md. |
 | 2026-12-09 | work branch history rewritten to drop 1,464 committed build files under plugins/target/ (review finding 1); node commit hashes in Refs are the pre-rewrite ids |
+| 2026-12-09 | completion review: 8d6ff685 |
