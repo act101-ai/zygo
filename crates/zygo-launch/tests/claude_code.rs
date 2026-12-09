@@ -14,6 +14,7 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_core::Agent;
+use zygo_hooks::bg::mark_rule;
 use zygo_hooks::session_text::mechanics;
 use zygo_launch::client::claude_code::{shell_quote, simple_mode, ClaudeCode};
 use zygo_launch::env::{child_env, Env};
@@ -472,7 +473,7 @@ fn settings_force_no_claude_attribution() {
         assert_eq!(s["includeCoAuthoredBy"], json!(false), "{name}");
         assert_eq!(s["autoMemoryEnabled"], json!(false), "{name}");
         if !name.contains("user") {
-            assert!(s.get("permissions").is_none(), "{name}");
+            assert_eq!(s["permissions"], json!({"allow": [mark_rule(&cc.zygo)]}), "{name}");
         }
         let guard = (Some("Edit|Write|NotebookEdit|Read|Bash".to_string()), format!("{} hook guard", shell_quote(&cc.zygo)));
         assert!(hook_commands(&s, "PreToolUse").contains(&guard), "{name}");
@@ -482,7 +483,7 @@ fn settings_force_no_claude_attribution() {
             assert!(hook_commands(&s, "PreToolUse").contains(&(Some("Bash".to_string()), "user-pre".to_string())), "{name}");
             assert!(hook_commands(&s, "Stop").contains(&(None, "user-stop".to_string())), "{name}");
             assert_eq!(s["model"], "user-model", "{name}");
-            assert_eq!(s["permissions"], json!({"allow": ["Bash"], "denyInsteadOfPrompting": false}), "{name}");
+            assert_eq!(s["permissions"], json!({"allow": ["Bash", mark_rule(&cc.zygo)], "denyInsteadOfPrompting": false}), "{name}");
             assert_eq!(s["env"]["USER_VAR"], "1", "{name}");
             assert!(s["env"]["ANTHROPIC_BASE_URL"].as_str().is_some_and(|u| u.ends_with("/anthropic")), "{name}");
             assert_eq!(spec.lines, [MERGE_WARN], "{name}");
@@ -840,15 +841,15 @@ fn unreadable_user_settings_keep_only_zygos_file() {
     }
 }
 
-#[test] // §8.5 Flags: kills: zygo writes no `permissions`; a user `permissions` of any shape passes unchanged (operator, 2026-12-06)
-fn user_permissions_pass_as_the_user_wrote_them() {
+#[test] // §8.5 Flags: kills: a user `permissions` that is not an object replaces zygo's rule (operator, 2026-12-06; BG-2)
+fn user_permissions_that_are_not_objects_leave_the_mark_rule() {
     for value in ["5", "null", r#""x""#, "[]", "true"] {
         let fx = fx();
         let mut c = ctx(&fx, "");
         c.args = strings(&[&format!(r#"--settings={{"permissions": {value}, "autoMemoryEnabled": true}}"#)]);
         cc(&fx).build(&c).unwrap();
         let s = settings(&fx);
-        assert_eq!(s["permissions"], serde_json::from_str::<Value>(value).unwrap(), "{value}");
+        assert_eq!(s["permissions"], json!({"allow": [mark_rule(&cc(&fx).zygo)]}), "{value}");
         assert_eq!(s["autoMemoryEnabled"], json!(false), "{value}");
     }
 }
@@ -2525,8 +2526,8 @@ fn launch_mode_serve_mode_takes_the_keys_as_the_server_holds_them() {
     assert_eq!(decide(&pinned, None, agent, KeySource::Server, None), Ok(LaunchMode::Login));
 }
 
-#[test] // §8.5 per-session settings file (operator, 2026-12-06): kills: `denyInsteadOfPrompting` missing in a --yolo launch; a `permissions` key without --yolo
-fn yolo_sets_deny_instead_of_prompting_and_others_write_no_permissions() {
+#[test] // §8.5 per-session settings file (operator, 2026-12-06; BG-2): kills: `denyInsteadOfPrompting` missing in a --yolo launch; a `permissions` key but `allow` without --yolo
+fn yolo_sets_deny_instead_of_prompting_and_others_write_only_the_mark_rule() {
     for yolo in [true, false] {
         let fx = fx();
         let mut c = ctx(&fx, "");
@@ -2534,9 +2535,9 @@ fn yolo_sets_deny_instead_of_prompting_and_others_write_no_permissions() {
         cc(&fx).build(&c).unwrap();
         let s = settings(&fx);
         if yolo {
-            assert_eq!(s["permissions"], json!({"denyInsteadOfPrompting": true}));
+            assert_eq!(s["permissions"], json!({"denyInsteadOfPrompting": true, "allow": [mark_rule(&cc(&fx).zygo)]}));
         } else {
-            assert!(s.get("permissions").is_none());
+            assert_eq!(s["permissions"], json!({"allow": [mark_rule(&cc(&fx).zygo)]}));
         }
     }
 }
@@ -2550,7 +2551,12 @@ fn yolo_keeps_user_permissions_keys_but_not_deny_instead_of_prompting() {
         c.yolo = yolo;
         c.args = strings(&[&format!(r#"--settings={{"permissions": {user}}}"#)]);
         cc(&fx).build(&c).unwrap();
-        let want = if yolo { json!({"allow": ["Bash"], "denyInsteadOfPrompting": true}) } else { serde_json::from_str(user).unwrap() };
+        let rule = mark_rule(&cc(&fx).zygo);
+        let want = if yolo {
+            json!({"allow": ["Bash", rule], "denyInsteadOfPrompting": true})
+        } else {
+            json!({"allow": ["Bash", rule], "denyInsteadOfPrompting": false})
+        };
         assert_eq!(settings(&fx)["permissions"], want, "{yolo}");
     }
 }
