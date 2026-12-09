@@ -300,6 +300,28 @@ fn restore(dir: &SessionDir, old: Option<Vec<u8>>) -> std::io::Result<()> {
     res
 }
 
+/// The bytes of user config before a `--save`: `Ok(None)` for a missing file; `Err` for a file that cannot be read
+/// (it is then not restored).
+fn read_config(file: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(file) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Puts user config back as [`read_config`] read it: no file when it was missing; nothing when it was unreadable.
+fn restore_config(file: &Path, prior: &std::io::Result<Option<Vec<u8>>>) -> std::io::Result<()> {
+    match prior {
+        Ok(Some(b)) => std::fs::write(file, b),
+        Ok(None) => match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+        Err(_) => Ok(()),
+    }
+}
+
 /// The value that `mirror` writes into the member record (AU105).
 pub(crate) enum Mirror {
     /// `member.overrides`: the whole `overrides.json`, read under the state lock.
@@ -412,21 +434,27 @@ pub fn set_session(ctx: &VerbCtx, m: &Merged, c: SessionChange) -> anyhow::Resul
     // From the bytes read above, by the parse rule of `Overrides::load`: the file is opened once (M4 review round 3).
     let mut next = Overrides::parse(old.as_deref());
     setting.apply(&mut next);
-    // With `--save`, user config is written first: a save that fails changes nothing else.
+    // With `--save`, user config is written first: a save that fails changes nothing else. Its prior content is kept:
+    // a verb that exits 1 after the save (a failed `overrides.json` write, a refused PATCH) puts it back.
+    let prior = ctx.save.then(|| read_config(&ctx.paths.config_file));
     if ctx.save {
         setting.save(&ctx.paths.config_file).map_err(|e| anyhow!("zygo {verb}: saving to user config failed: {e}"))?;
     }
-    next.save(dir)?;
+    let undo_config = |e: anyhow::Error| match prior.as_ref().map(|p| restore_config(&ctx.paths.config_file, p)) {
+        Some(Err(r)) => anyhow!("{e}; restoring config.toml failed: {r}"),
+        _ => e,
+    };
+    next.save(dir).map_err(&undo_config)?;
     let mut lost: Option<ClientError> = None;
     if let (Some(client), Setting::RedactionContent(b)) = (client, &setting) {
         match client.set_settings(&SessionSettings { redaction_content: Some(*b) }) {
             Ok(_) => {}
             // F5: only a clear refusal (an HTTP error status) is rolled back.
             Err(e @ ClientError::Reply { status, .. }) if !(200..300).contains(&status) => {
-                return Err(match restore(dir, old) {
+                return Err(undo_config(match restore(dir, old) {
                     Ok(()) => anyhow!("redaction failed: {e}"),
                     Err(r) => anyhow!("redaction failed: {e}; restoring overrides.json failed: {r}"),
-                });
+                }));
             }
             // A lost PATCH keeps the new `overrides.json`, so it is mirrored (AU105).
             Err(e) => lost = Some(e),
@@ -730,6 +758,22 @@ pub(crate) mod tests {
         let c = ctx(d.path(), Some(&none));
         assert_eq!(err_text(set_session(&c, &m0(&c), redaction_off())), "redaction failed: zygo_refused: no");
         assert!(!none.join("overrides.json").exists());
+    }
+
+    /// A refused PATCH with `--save` puts `config.toml` back as it was: its old bytes, or no file.
+    #[test]
+    fn patch_refused_with_save_restores_user_config() {
+        let d = TempDir::new().unwrap();
+        let s = fake_session(d.path(), "S9", Some(REFUSED));
+        let c = VerbCtx { save: true, ..ctx(d.path(), Some(&s)) };
+        assert_eq!(err_text(set_session(&c, &m0(&c), redaction_off())), "redaction failed: zygo_refused: no");
+        assert!(!d.path().join("config.toml").exists(), "a missing file stays missing");
+        assert!(!s.join("overrides.json").exists());
+
+        let old = b"[features]\nresults = true\n";
+        std::fs::write(d.path().join("config.toml"), old).unwrap();
+        assert_eq!(err_text(set_session(&c, &m0(&c), redaction_off())), "redaction failed: zygo_refused: no");
+        assert_eq!(std::fs::read(d.path().join("config.toml")).unwrap(), old);
     }
 
     #[test]

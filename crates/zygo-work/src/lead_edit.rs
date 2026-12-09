@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::repo::{git_cmd, run_bounded_err, run_bounded_out, Checkout, Ran, RunError};
+use crate::repo::{git_cmd, run_bounded_err, run_bounded_out, Ran, RunError};
 
 /// L§6.5: the one deadline of the guard, for its git calls and its file reads.
 pub const BOUND: Duration = Duration::from_secs(5);
