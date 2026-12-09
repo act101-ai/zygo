@@ -601,7 +601,13 @@ fn binary_guard_denies_claude_attribution_in_a_pr_body() {
         "permissionDecisionReason": "zygo: Claude attribution is never allowed in commits, tags, notes, pull requests, issues, comments, reviews or releases. `noreply@anthropic.com` is in a command argument; reword that text without it and run the command again."}})
     );
     v["tool_input"] = json!({"command": "gh pr create --title t --body \"Adds the Claude Code host\""});
-    assert_eq!(hook(home, &sd, v.to_string().as_bytes()), (Some(0), String::new(), String::new()));
+    // BG-1: a subagent call that the guard allows is not denied; it gets the mark line, then the original command.
+    let (code, out, err) = hook(home, &sd, v.to_string().as_bytes());
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let out: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(out["hookSpecificOutput"]["permissionDecision"], Value::Null);
+    let command = out["hookSpecificOutput"]["updatedInput"]["command"].as_str().unwrap();
+    assert!(command.ends_with("\ngh pr create --title t --body \"Adds the Claude Code host\""), "{command}");
 }
 
 // ---- P5-39: the lead quick edit through the binary (lead quick-edit design L§10.4) ----

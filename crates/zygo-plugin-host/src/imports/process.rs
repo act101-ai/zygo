@@ -448,7 +448,14 @@ pub(crate) enum GitKind {
 }
 
 /// The names of `git-ext.run` `set-env` that no value can turn into a program or a config source.
-const SET_ENV_PLAIN: [&str; 4] = ["GIT_OPTIONAL_LOCKS", "GIT_TERMINAL_PROMPT", "GIT_CONFIG_NOSYSTEM", "GIT_DISCOVERY_ACROSS_FILESYSTEM"];
+const SET_ENV_PLAIN: [&str; 6] = [
+    "GIT_OPTIONAL_LOCKS",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_NO_LAZY_FETCH",
+    "GIT_NO_REPLACE_OBJECTS",
+];
 
 /// The names that point git at a config file or a program: only the empty value or the null device passes.
 const SET_ENV_NULL_ONLY: [&str; 3] = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_ASKPASS"];

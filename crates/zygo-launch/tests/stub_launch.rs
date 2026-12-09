@@ -192,7 +192,8 @@ fn assert_only_zygos_settings(r: &Run, rig: &Rig) {
     assert_eq!(r.cap.settings["attribution"], json!({"commit": "", "pr": "", "sessionUrl": false}), "{}", r.stderr);
     assert_eq!(r.cap.settings["includeCoAuthoredBy"], false);
     assert_eq!(r.cap.settings["autoMemoryEnabled"], json!(false));
-    assert!(r.cap.settings.get("permissions").is_none());
+    // BG-2: the only permission zygo writes is the allow rule of the bg-mark line.
+    assert_eq!(r.cap.settings["permissions"], json!({"allow": [zygo_hooks::bg::mark_rule(&rig.zygo)]}));
     let guard = format!("{} hook guard", spec_quote(&rig.zygo));
     assert!(hook_commands(&r.cap.settings, "PreToolUse").contains(&guard), "{}", r.cap.settings);
 }
@@ -495,7 +496,8 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
     assert_eq!(s["attribution"], json!({"commit": "", "pr": "", "sessionUrl": false}));
     assert_eq!(s["includeCoAuthoredBy"], false);
     assert_eq!(s["autoMemoryEnabled"], json!(false));
-    assert_eq!(s["permissions"], json!({"denyInsteadOfPrompting": true})); // --yolo (operator, 2026-12-06)
+    // --yolo (operator, 2026-12-06) and the allow rule of the bg-mark line (BG-2)
+    assert_eq!(s["permissions"], json!({"denyInsteadOfPrompting": true, "allow": [zygo_hooks::bg::mark_rule(&rig.zygo)]}));
     assert_eq!(s["apiKeyHelper"], format!("{q} hook token"));
     assert_eq!(s["model"], "lead");
     assert_eq!(s["availableModels"], json!(roles.keys().collect::<Vec<_>>()));

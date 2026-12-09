@@ -231,6 +231,11 @@
       }
     ]
   },
+  "permissions": {
+    "allow": [
+      "Bash(<ZYGO> bg-mark:*)"
+    ]
+  },
   "apiKeyHelper": "<ZYGO> hook token",
   "model": "lead",
   "availableModels": [

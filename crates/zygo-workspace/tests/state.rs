@@ -55,6 +55,7 @@ fn full() -> Workspace {
     ws.phase = Phase::Up;
     ws.tmux_socket = Some("/tmp/tmux-1000/default".into());
     ws.snapshot_at = Some(1_700_000_050);
+    ws.created = Some("0123456789abcdef".into()); // ML-1: `Workspace::new` draws a random token; the test fixes it
     ws.windows.push(Window {
         index: 0,
         name: Some("main".into()),
@@ -110,6 +111,7 @@ fn json_has_the_fields_of_w7_2() {
         "version": 1, "id": ID, "name": "app", "common_dir": "/srv/app/.git", "main_root": "/srv/app",
         "tmux_socket": "/tmp/tmux-1000/default", "tmux_session": "zygo-app", "loadout": "solo",
         "phase": "up", "phase_since": 1700000000u64, "down_all": false, "snapshot_at": 1700000050u64,
+        "created": "0123456789abcdef",
         "windows": [{"index": 0, "name": "main", "layout": "b25d,200x50,0,0,0", "width": 200, "height": 50, "active": true, "zoomed": false}],
         "panes": [{"key": KEY, "window": 0, "index": 0, "active": true, "cwd": "/srv/app", "kind": "claude-code"}],
         "members": {KEY: {
