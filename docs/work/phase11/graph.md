@@ -50,7 +50,7 @@
 | MP-4 | The vendoring tool of act-lite is gone, and no test of `zygo-plugins` reads the vendored copy · 1 🥟 | MP-3, TR-1, CI-1 | DONE | mechanical | 7531b0d5; acceptance pass |
 | MP-5 | The zygo marketplace tree lists act-lite as an external entry of `act101-ai/act-lite`, and the zygo repository holds no act-lite copy · 2 🥟 | MP-1, MP-2, MP-4, ST-1 | DONE | implementation | 91039d7d; acceptance pass |
 | DR-1 | Each `zygo doctor` line and each launch notice tells the truth about the session · 8 🥟 | ST-1, MP-2 | DONE | judgment | e596a23d; acceptance pass |
-| SP-1 | Each spec, user doc and module comment named by the phase 11 spec-gap lines states the code as built · 3 🥟 | CI-1, MP-5, DR-1, BG-2, US-1, SL-1 | TODO | mechanical | — |
+| SP-1 | Each spec, user doc and module comment named by the phase 11 spec-gap lines states the code as built · 3 🥟 | CI-1, MP-5, DR-1, BG-2, US-1, SL-1 | IN-PROGRESS | mechanical | wt .worktrees/phase11/SP-1; attempts=0 |
 | AL-1 | A `main` of act-lite that zygo's plugin check refuses cannot merge · 1 🥟 | — | DONE | implementation | 8c6fbd77; acceptance pass |
 | SL-1 | The status line and `zygo plan` find the plan of a git worktree · 2 🥟 | — | DONE | implementation | bb9400bd; acceptance pass |
 | RL-1 | The workspace builds as version 0.9.1, and the global backlog holds no line that phase 11 closed · 1 🥟 | SP-1, ML-1, ML-2, ML-3, PX-1, AL-1, SL-1 | TODO | mechanical | — |
