@@ -15,7 +15,7 @@ use zygo_core::Agent;
 
 use crate::approve::{is_approved_in, source_approved_in, source_url};
 use crate::embedded;
-use crate::select::{PluginId, Selection, NAV_PLUGINS};
+use crate::select::{PluginId, Selection, BUILTIN_SOURCE, NAV_PLUGINS};
 use crate::store::{self, ManifestState, StoreLock, StoreState, StoredEntry};
 use crate::style::{self, Style};
 
@@ -106,11 +106,27 @@ pub fn source_approvable(sel: &Selection, entry: &StoredEntry) -> Option<String>
     source_url(&entry.origin.as_ref()?.repo)
 }
 
-/// PS§6.11: the approval state of `entry`. No digest → `None`; a source approval row for its source URL (rule (c)) →
+/// Design.md §4.6: the source URL when `entry` is the plugin of `BUILTIN_SOURCE` from the built-in marketplace that
+/// `sel` holds, and its `origin` has the repository and the path of `BUILTIN_SOURCE`; else `None`. A constant of the
+/// binary: no row and no config layer changes it.
+fn builtin_source_url(sel: &Selection, entry: &StoredEntry) -> Option<String> {
+    let id = PluginId { marketplace: entry.marketplace.clone(), plugin: entry.plugin.clone() };
+    let o = entry.origin.as_ref()?;
+    let (repo, path) = BUILTIN_SOURCE.1;
+    if sel.builtin_source.as_ref() != Some(&id) || o.repo != repo || o.path.as_deref() != Some(path) {
+        return None;
+    }
+    source_url(repo)
+}
+
+/// PS§6.11: the approval state of `entry`. No digest → `None`; the built-in source approval or a source approval row for its source URL (rule (c)) →
 /// `Source`; the digest approved or pre-approved → `Version`; else `Needed`.
 pub fn approval_of(paths: &Paths, sel: &Selection, entry: &StoredEntry) -> Approval {
     let id = PluginId { marketplace: entry.marketplace.clone(), plugin: entry.plugin.clone() };
     let Some(digest) = entry.digest.as_deref() else { return Approval::None };
+    if let Some(url) = builtin_source_url(sel, entry) {
+        return Approval::Source(url);
+    }
     if let Some(url) = source_approvable(sel, entry)
         && source_approved_in(&paths.approvals_file, &id.marketplace, &id.plugin, &url)
     {

@@ -29,6 +29,10 @@ pub const NAV_PLUGINS: ((&str, &str), &str) = (("zygo", "act-lite"), "act101");
 /// style name text. It is on by default only for a marketplace `zygo` of the built-in layer.
 pub const DEFAULT_STYLE_PLUGIN: (&str, &str) = ("zygo", "structured-dialog");
 
+/// The built-in source approval (design.md §4.6): `((marketplace, plugin), (repository, path))`. A store entry of that
+/// plugin in the built-in `zygo`, with an `origin` of that repository and path, is delivered at each digest.
+pub const BUILTIN_SOURCE: ((&str, &str), (&str, &str)) = (("zygo", "act-lite"), ("act101-ai/act-lite", "plugin"));
+
 /// The style request of one launch (PS§6.6 table): the profile value, else `[plugins] output_style`, else the default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum StyleRequest {
@@ -100,6 +104,9 @@ pub struct Selection {
     /// The default style plugin that this selection added for the built-in `zygo` (PS§6.6); gate rule (a) of
     /// PS§6.11.
     pub default_style: Option<PluginId>,
+    /// The plugin of `BUILTIN_SOURCE` when this selection holds the built-in marketplace that gets the pin
+    /// pre-approvals; the gate approves it by its source (design.md §4.6).
+    pub builtin_source: Option<PluginId>,
     /// MK§6.6 case 2: the display name of the client whose own installed-plugins file holds a plugin `act101`; set by
     /// the launcher with [`client_own_act101`]. `None`: the client holds none, or has no such file.
     pub client_act101: Option<String>,
@@ -165,6 +172,9 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
         // PH§6.11, D10: only the pin file of the build pre-approves code; a team `approvals` row pre-approves nothing.
         if cfg.source_of(&format!("marketplace.{}", seg(&m.name))) == Layer::Builtin {
             s.pre_approved.extend(crate::builtin::approved().into_iter().filter(|a| a.marketplace == m.name));
+            if m.name == BUILTIN_SOURCE.0 .0 {
+                s.builtin_source = Some(PluginId { marketplace: BUILTIN_SOURCE.0 .0.into(), plugin: BUILTIN_SOURCE.0 .1.into() });
+            }
             // PS§6.6, PS-D14: the default style plugin is on by default from the built-in `zygo` only.
             if m.name == DEFAULT_STYLE_PLUGIN.0 {
                 let id = PluginId { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into() };
