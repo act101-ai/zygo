@@ -1717,3 +1717,55 @@ fn status_main_provider_follows_the_pin_and_drops_a_disabled_provider() {
     let l = h.create_session(in_mode(LaunchMode::Login)).unwrap();
     assert_eq!(provider_of(&h, &l), (json!("claude"), json!("claude")));
 }
+
+// ---- AP-11 / D10: the status path reads a `keychain:` key at most once in 60 s ----
+
+/// A resolver that counts its reads.
+struct CountingKeys(std::sync::atomic::AtomicUsize);
+
+impl zygo_proxy::provider::KeyResolver for CountingKeys {
+    fn resolve(&self, _r: &zygo_config::KeyRef) -> Option<zygo_config::keys::Secret> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(zygo_config::keys::Secret::new("key-value"))
+    }
+}
+
+/// A proxy on a config whose `anthropic` key is `keychain:k`, with a counting resolver and a manual clock.
+fn start_counting(d: &TempDir) -> (ProxyHandle, Arc<ManualClock>, Arc<CountingKeys>) {
+    let mut c = cfg(d);
+    for row in c.config.catalog.0.iter_mut() {
+        for p in row.provider.iter_mut().filter(|p| p.name == "anthropic") {
+            p.key = Some(zygo_config::KeyRef::Keychain("k".into()));
+        }
+    }
+    let clock = ManualClock::new();
+    let keys = Arc::new(CountingKeys(Default::default()));
+    let opts = StartOpts { keys: keys.clone(), clock: clock.clone(), ..Default::default() };
+    (Proxy::start_local_with(Arc::new(c), opts).unwrap(), clock, keys)
+}
+
+#[test]
+fn keychain_key_is_read_once_for_many_status_replies_within_60_seconds() {
+    let d = TempDir::new().unwrap();
+    let (h, clock, keys) = start_counting(&d);
+    let g = h.create_session(in_mode(LaunchMode::Key)).unwrap();
+    for _ in 0..5 {
+        assert_eq!(provider_of(&h, &g).0, json!("anthropic"));
+        clock.advance(Duration::from_secs(10));
+    }
+    assert_eq!(keys.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn keychain_key_is_read_again_after_60_seconds() {
+    let d = TempDir::new().unwrap();
+    let (h, clock, keys) = start_counting(&d);
+    let g = h.create_session(in_mode(LaunchMode::Key)).unwrap();
+    provider_of(&h, &g);
+    clock.advance(Duration::from_secs(59));
+    provider_of(&h, &g);
+    assert_eq!(keys.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    clock.advance(Duration::from_secs(1));
+    provider_of(&h, &g);
+    assert_eq!(keys.0.load(std::sync::atomic::Ordering::SeqCst), 2);
+}

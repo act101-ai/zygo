@@ -378,3 +378,22 @@ fn slcolor_over_joins_colors_slot_by_slot() {
     assert_eq!(merged.to_value(), json!({"icons": "nerd", "colors": {"model": "cyan", "profile": "dim", "work": "bold 39"}}));
     assert_eq!(Settings::read(&json!({"icons": "auto"})).0.over(&view).icons, Some(Icons::Auto));
 }
+
+/// S1: the `program` value takes the path form `docs/<dir>/<program>[/graph.md]` at each layer that reads it
+/// (`Settings::read`, the one `check_program` of config check, the launch flag and the session verb).
+#[test]
+fn slprogram_path_form_is_accepted_and_bad_paths_are_refused() {
+    use zygo_core::statusline::{check_program, BAD_PROGRAM};
+    for ok in ["docs/sdlc/foo", "docs/work/foo/graph.md", "./docs/sdlc/foo"] {
+        assert_eq!(check_program(ok), Ok(ok), "{ok}");
+        let want = Settings { program: Some(ok.into()), ..Default::default() };
+        assert_eq!(Settings::read(&json!({"program": ok})), (want.clone(), vec![]), "{ok}");
+        let low = Settings { program: Some("other".into()), ..Default::default() };
+        assert_eq!(want.over(&low).program.as_deref(), Some(ok));
+        assert_eq!(want.to_value(), json!({"program": ok}));
+    }
+    for bad in ["docs/sdlc", "docs/sdlc/foo/bar", "docs/sdlc/../foo", "../docs/sdlc/foo", "/docs/sdlc/foo", "docs/sdlc/f oo", "foo/graph.md", "a/b"] {
+        assert_eq!(check_program(bad), Err(BAD_PROGRAM), "{bad}");
+        assert_eq!(Settings::read(&json!({"program": bad})), (Settings::default(), vec![fault("program", BAD_PROGRAM)]), "{bad}");
+    }
+}

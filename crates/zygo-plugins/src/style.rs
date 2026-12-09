@@ -143,14 +143,20 @@ fn bad_form(key: &str) -> String {
 }
 
 /// PS§6.6 over the delivered plugins, given as `find(marketplace, plugin) -> Some((plugin name, styles))`.
-/// `DefaultStyle` gives `Apply` only when the default style plugin has exactly one style and it is not forced, else
-/// `None` (never `NotApplied`).
+/// `DefaultStyle` gives `Apply` when the default style plugin has exactly one style and it is not forced, `NotApplied`
+/// with the reason of `zygo doctor` when it has two or more styles, else `None`.
 pub(crate) fn choose_by(request: &StyleRequest, find: &dyn Fn(&str, &str) -> Option<(String, Vec<Style>)>) -> Choice {
     match request {
         StyleRequest::Off => Choice::None,
         StyleRequest::DefaultStyle => match find(DEFAULT_STYLE_PLUGIN.0, DEFAULT_STYLE_PLUGIN.1) {
             Some((plugin, styles)) => match styles.as_slice() {
                 [s] if !s.forced => Choice::Apply(client_value(&plugin, &s.name)),
+                [_, _, ..] => {
+                    let id = format!("{}:{}", DEFAULT_STYLE_PLUGIN.0, DEFAULT_STYLE_PLUGIN.1);
+                    let name = StyleName { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into(), style: None };
+                    let reason = pick(&name, &id, &styles).err().unwrap_or_default();
+                    Choice::NotApplied(format!("output style {id} (default): not applied, {reason}"))
+                }
                 _ => Choice::None,
             },
             None => Choice::None,

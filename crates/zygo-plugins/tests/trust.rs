@@ -8,7 +8,7 @@ use common::*;
 use zygo_config::{load, load_with_builtin, LoadContext, Merged};
 use zygo_core::paths::Paths;
 use zygo_plugins::builtin::{approved, render_approved};
-use zygo_plugins::migrate::{self, Migrated};
+use zygo_plugins::migrate;
 use zygo_plugins::select::{selection, PluginId};
 use zygo_plugins::snapshot::{approval_of, delivered_in, Approval};
 
@@ -160,8 +160,8 @@ fn migrate_changes_nothing_in_this_run_when_the_team_read_fails_and_tries_again_
     let fx = Fx::new();
     let p = write_config(&fx, SELECT_ACT101);
     let before = std::fs::read_to_string(&p.config_file).unwrap();
-    let r = migrate::run(&p, &|| Err("server down".into())).unwrap();
-    assert_eq!(r, Migrated::default());
+    let e = migrate::run(&p, &|| Err("server down".into())).unwrap_err();
+    assert!(matches!(&e, migrate::MigrateError::Config(m) if m == "team read: server down"), "{e:?}");
     assert_eq!(std::fs::read_to_string(&p.config_file).unwrap(), before);
     let r = migrate::run(&p, &|| Ok(None)).unwrap();
     assert!(r.entry_added);

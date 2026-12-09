@@ -939,3 +939,71 @@ fn bad_2xx_body_is_502_openai_shape() {
     assert_eq!(s, 502);
     assert_eq!(oai_err(&b), json!({"type":"zygo_upstream_bad_response","message":"upstream response could not be translated"}));
 }
+
+// ---- the `codex` collector (A§5.6 item 4): a stream is read as it arrives ----
+
+fn cx_event(v: Value) -> Vec<u8> {
+    format!("event: {}\ndata: {v}\n\n", v["type"].as_str().unwrap()).into_bytes()
+}
+
+fn cx_delta(n: usize) -> Vec<u8> {
+    cx_event(json!({"type":"response.output_text.delta","delta":"x".repeat(n)}))
+}
+
+fn cx_done(text: &str) -> Vec<u8> {
+    cx_event(json!({"type":"response.completed","response":{"id":"r","status":"completed","output":[{"type":"message","text":text}]}}))
+}
+
+/// Feeds `chunks` to a collector until it stops asking for more.
+fn cx_feed(chunks: impl IntoIterator<Item = Vec<u8>>) -> zygo_proxy::kind::codex::Collect {
+    use zygo_proxy::kind::codex::{Collect, Collector};
+    let mut c = Collector::new();
+    for ch in chunks {
+        match c.push(&ch) {
+            Collect::More => {}
+            done => return done,
+        }
+    }
+    c.finish().map_or(Collect::More, Collect::Done)
+}
+
+#[test]
+fn collect_a_6_mib_stream_with_a_small_answer_is_served_whole() {
+    use zygo_proxy::kind::codex::Collect;
+    let mut chunks: Vec<Vec<u8>> = (0..64).map(|_| cx_delta(100_000)).collect();
+    chunks.push(cx_done("small"));
+    assert!(chunks.iter().map(Vec::len).sum::<usize>() > 6 << 20);
+    let Collect::Done(out) = cx_feed(chunks) else { panic!("no answer") };
+    let r: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(r["output"][0]["text"], "small");
+}
+
+#[test]
+fn collect_finds_an_event_split_across_chunks_and_crlf() {
+    use zygo_proxy::kind::codex::Collect;
+    let all: Vec<u8> = [cx_delta(10), cx_done("split")].concat();
+    let all = String::from_utf8(all).unwrap().replace('\n', "\r\n").into_bytes();
+    let Collect::Done(out) = cx_feed(all.chunks(1).map(<[u8]>::to_vec)) else { panic!("no answer") };
+    assert_eq!(serde_json::from_slice::<Value>(&out).unwrap()["output"][0]["text"], "split");
+}
+
+#[test]
+fn collect_takes_a_last_event_with_no_blank_line() {
+    use zygo_proxy::kind::codex::Collect;
+    let mut last = cx_done("tail");
+    last.truncate(last.len() - 2);
+    assert!(matches!(cx_feed([last]), Collect::Done(_)));
+}
+
+#[test]
+fn collect_a_stream_with_no_terminal_event_gives_none() {
+    use zygo_proxy::kind::codex::Collect;
+    assert_eq!(cx_feed([cx_delta(10), cx_delta(10)]), Collect::More);
+}
+
+#[test]
+fn collect_a_kept_answer_over_copy_max_is_too_large() {
+    use zygo_proxy::kind::codex::Collect;
+    assert_eq!(cx_feed([cx_done(&"x".repeat(COPY_MAX + 1))]), Collect::TooLarge);
+    assert_eq!(cx_feed([cx_delta(COPY_MAX + 1)]), Collect::TooLarge);
+}

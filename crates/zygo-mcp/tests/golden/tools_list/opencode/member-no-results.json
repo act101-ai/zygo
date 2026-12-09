@@ -125,7 +125,7 @@
     },
     {
       "name": "plan_status",
-      "description": "Lead only. When you run a work graph, report one short sentence for the user's status line after each change of state: what is in work and what you wait for. zygo reads the row counts from the graph itself.",
+      "description": "Lead only. When you run a work graph, report one short sentence for the user's status line after each change of state: what is in work and what you wait for. zygo reads the row counts from the graph itself. Give `program` as the program name, or as the path `docs/<dir>/<program>` (or its `graph.md`) when the graph is not in `docs/work`.",
       "inputSchema": {
         "type": "object",
         "properties": {

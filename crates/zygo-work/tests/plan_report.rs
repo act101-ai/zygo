@@ -571,3 +571,59 @@ fn plan_report_no_program_means_one_check() {
     store(&d, "ok", None, None, NOW, &program_check(&calls, Secret::Finding)).unwrap();
     assert_eq!(*calls.borrow(), vec!["ok".to_string()]);
 }
+
+// ---------------------------------------------------------------- the path form of the program (S2, SL-D10 rule 1)
+
+/// Writes a program graph with one `TODO` row `id` at `<root>/<dir>/graph.md`.
+fn path_form_graph(root: &std::path::Path, dir: &str, id: &str) {
+    let d = root.join(dir);
+    std::fs::create_dir_all(&d).unwrap();
+    let text = format!(
+        "# Work Graph\n\n<!-- work-graph -->\n\n## Nodes\n\n| ID | Node | Depends | State | Capability | Refs |\n|----|------|---------|-------|------------|------|\n| {id} | One row | — | TODO | implementation | — |\n"
+    );
+    std::fs::write(d.join("graph.md"), text).unwrap();
+}
+
+#[test]
+fn path_form_store_and_load_keep_the_path() {
+    for p in ["docs/sdlc/foo", "docs/sdlc/foo/graph.md", "./docs/sdlc/foo", "foo"] {
+        let (_t, d) = session();
+        store(&d, "ok", Some(p), None, NOW, &clear_check).unwrap_or_else(|e| panic!("{p}: {e}"));
+        assert_eq!(load(&d, NOW).and_then(|r| r.program).as_deref(), Some(p), "{p}");
+    }
+}
+
+#[test]
+fn path_form_store_refuses_a_bad_path() {
+    for p in ["docs/sdlc/../work/x", "/docs/sdlc/foo", "docs/foo", "docs/sdlc/foo/bar", "docs/sdlc/.x", "a/b"] {
+        let (_t, d) = session();
+        assert!(store(&d, "ok", Some(p), None, NOW, &clear_check).is_err(), "{p}");
+        assert!(!file(&d).exists(), "{p}: no file after a refusal");
+    }
+}
+
+#[test]
+fn path_form_load_drops_a_bad_path() {
+    let (_t, d) = session();
+    put(&d, &json!({"v": 1, "at": NOW, "text": "t", "program": "docs/sdlc/../x", "round": 2}));
+    assert_eq!(load(&d, NOW), Some(Report { round: Some(2), ..plain(NOW, "t") }));
+}
+
+#[test]
+fn path_form_report_selects_that_graph() {
+    use std::time::{Duration, Instant};
+    use zygo_work::plan::{select, Outcome, Picks};
+    let root = tempfile::tempdir().unwrap();
+    path_form_graph(root.path(), "docs/work/foo", "W-1");
+    path_form_graph(root.path(), "docs/sdlc/foo", "S-1");
+    let far = Instant::now() + Duration::from_secs(3600);
+    for (p, want) in [("docs/sdlc/foo", "S-1"), ("docs/sdlc/foo/graph.md", "S-1"), ("docs/work/foo", "W-1"), ("foo", "W-1")] {
+        let (_t, d) = session();
+        store(&d, "ok", Some(p), None, NOW, &clear_check).unwrap();
+        let reported = load(&d, NOW).unwrap().program.unwrap();
+        match select(root.path(), &Picks { reported: Some(&reported), ..Picks::default() }, far) {
+            Outcome::Plan(plan) => assert_eq!(plan.ready, vec![want.to_string()], "{p}"),
+            other => panic!("{p}: {other:?}"),
+        }
+    }
+}

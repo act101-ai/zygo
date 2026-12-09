@@ -432,6 +432,38 @@ mod unix {
         assert!(!sd.root.join("bg/a590dc80aeb0c1e6b").exists());
     }
 
+    /// A record of the leaderless group of `c`, with the file time set to `at`.
+    fn leaderless_record(sd: &SessionDir, name: &str, mut c: Child, at: std::time::SystemTime) -> (i32, PathBuf) {
+        let pg = c.id() as i32;
+        let p = mark_path(sd, name);
+        bg::write_mark(&p, pg).unwrap();
+        c.wait().unwrap();
+        assert!(group_alive(pg), "the child must outlive its leader");
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(at).unwrap();
+        (pg, p)
+    }
+
+    #[test] // [phase11:40]: a leaderless group with a member that started before its record is killed
+    fn leaderless_group_with_an_older_member_is_killed() {
+        let (_d, sd) = session();
+        let (pg, p) = leaderless_record(&sd, "l1", leaving_group(), std::time::SystemTime::now() + Duration::from_secs(60));
+        bg::subagent_stop(&input(&stop(json!([]), true)), &sd, Duration::from_secs(2));
+        wait_dead(pg);
+        assert!(!group_alive(pg), "a group with a member older than its record stayed alive");
+        assert!(!p.exists());
+    }
+
+    #[test] // [phase11:40]: a leaderless group whose members all started after its record may be another program's: kept, record removed
+    fn leaderless_group_with_only_newer_members_is_not_killed() {
+        let (_d, sd) = session();
+        let (pg, p) = leaderless_record(&sd, "l2", leaving_group(), std::time::SystemTime::now() - Duration::from_secs(3600));
+        bg::subagent_stop(&input(&stop(json!([]), true)), &sd, Duration::from_millis(300));
+        assert!(group_alive(pg), "a group with no member older than its record was killed");
+        assert!(!p.exists());
+        // SAFETY: plain integers; the test's own group.
+        unsafe { libc::kill(-pg, libc::SIGKILL) };
+    }
+
     /// `ps -o lstart= -p <pid>` as the mark shell and the hook read it (C locale, UTC).
     fn lstart(pid: i32) -> String {
         let o = Command::new("ps").env("LC_ALL", "C").env("TZ", "UTC").args(["-o", "lstart=", "-p", &pid.to_string()]).output().unwrap();

@@ -593,6 +593,18 @@ fn make_account_dir(lx: &LoginCtx, kind: &str, name: &str) -> Result<PathBuf, St
     Ok(dir)
 }
 
+/// The existing account folder of `kind` that `name` equals under ASCII case folding but not exactly (D6): two such
+/// folders are one folder on macOS and Windows file systems. `Err` is the exit code after one stderr line.
+fn case_twin(lx: &LoginCtx, kind: &str, name: &str, err: &mut dyn Write) -> Result<(), i32> {
+    let Ok(rd) = std::fs::read_dir(lx.kind_dir(kind)) else { return Ok(()) };
+    let twin = rd.flatten().map(|e| e.file_name()).find(|n| n.to_str().is_some_and(|n| n != name && n.eq_ignore_ascii_case(name)));
+    if let Some(t) = twin {
+        let _ = writeln!(err, "zygo auth: {}: the account {} exists; a name that differs only in case is refused", lx.p, t.to_string_lossy());
+        return Err(ExitCode::Usage as i32);
+    }
+    Ok(())
+}
+
 /// Runs the vendor program `prog` with `args` and `var` = `dir`; the terminal is the program's. 0 when it ends with
 /// success; else one stderr line and exit 1. The account directory stays.
 fn run_vendor(prog: &str, path: &Path, args: &[&str], var: &str, dir: &Path, rm_hint: &str, err: &mut dyn Write) -> i32 {
@@ -722,6 +734,9 @@ fn claude_add(lx: &LoginCtx, name: Option<&str>, out: &mut dyn Write, err: &mut 
         Ok(n) => n,
         Err(c) => return c,
     };
+    if let Err(c) = case_twin(lx, CLAUDE_KIND, name, err) {
+        return c;
+    }
     let Some(client) = claude_client() else {
         let _ = writeln!(err, "zygo auth: {}: no client makes a Claude login", lx.p);
         return ExitCode::Usage as i32;
@@ -875,6 +890,11 @@ fn codex_add(lx: &LoginCtx, acct: &str, out: &mut dyn Write, err: &mut dyn Write
         Ok(d) => d,
         Err(c) => return c,
     };
+    if acct != "default" {
+        if let Err(c) = case_twin(lx, "codex", acct, err) {
+            return c;
+        }
+    }
     let prog = match need_program(lx, "codex", err) {
         Ok(p) => p,
         Err(c) => return c,

@@ -365,7 +365,7 @@ interface git-ext {
         /// The repository-query builder of the core.
         repo,
     }
-    /// `dir`: any absolute folder, or none. `set-env`: only `GIT_*` keys and a `HOME` folder inside a root.
+    /// `dir`: any absolute folder, or none. `set-env`: only the names of the allow-list of `set_env_allowed` (`GIT_OPTIONAL_LOCKS`, `GIT_TERMINAL_PROMPT`, `GIT_CONFIG_NOSYSTEM`, `GIT_DISCOVERY_ACROSS_FILESYSTEM`, `GIT_NO_LAZY_FETCH`, `GIT_NO_REPLACE_OBJECTS`, `GIT_CEILING_DIRECTORIES`; `GIT_TRACE*` only with a value that turns tracing off; `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_ASKPASS` only empty or the null device), and a `HOME` folder inside a root when the same list sets `GIT_CONFIG_GLOBAL` to the null device.
     run: func(builder: builder, dir: option<string>, args: list<string>, set-env: list<tuple<string, string>>, stdin: list<u8>) -> result<output, string>;
     /// `run`, with git stopped after `timeout-ms` when the call's limit is not sooner (the git bound of mail sync,
     /// S§8.7; PH-22). A stop is an error whose text holds `past the time limit`.

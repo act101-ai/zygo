@@ -670,9 +670,7 @@ async fn run(
     // line stages (K§6.4.4 (4)). Its length is no longer known.
     let mut raw: Upstream = Box::pin(resp.bytes_stream());
     if collect {
-        let bytes = read_capped(raw).await.map_err(|e| read_failed(slot, c, &adjustments, e))?;
-        let r = codex::collect(&bytes).ok_or_else(|| read_failed(slot, c, &adjustments, upstream_bad_response()))?;
-        let out = Bytes::from(serde_json::to_vec(&r).unwrap_or_default());
+        let out = collect_answer(raw).await.map_err(|e| read_failed(slot, c, &adjustments, e))?;
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers.remove(CONTENT_LENGTH);
         raw = futures_util::stream::once(async move { Ok(out) }).boxed();
@@ -1342,6 +1340,21 @@ async fn read_capped(mut s: Upstream) -> Result<Bytes, ZygoError> {
         buf.extend_from_slice(&c);
     }
     Ok(buf.freeze())
+}
+
+/// The one Response object of a `codex` stream (at most COPY_MAX bytes), read as the stream arrives: the stream itself
+/// may be longer than COPY_MAX. A stream with no terminal event is `502 zygo_upstream_bad_response`; a Response
+/// object over COPY_MAX is `502 zygo_upstream_too_large`.
+async fn collect_answer(mut s: Upstream) -> Result<Bytes, ZygoError> {
+    let mut col = codex::Collector::new();
+    while let Some(c) = s.next().await {
+        match col.push(&c.map_err(|_| unavailable())?) {
+            codex::Collect::More => {}
+            codex::Collect::Done(out) => return Ok(Bytes::from(out)),
+            codex::Collect::TooLarge => return Err(upstream_too_large()),
+        }
+    }
+    col.finish().map(Bytes::from).ok_or_else(upstream_bad_response)
 }
 
 /// The text that replaces the provider key (K§6.4.4), as `translate::scrub` writes it.

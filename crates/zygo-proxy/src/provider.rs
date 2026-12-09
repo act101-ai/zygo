@@ -90,12 +90,13 @@ impl Stage for ProviderStage {
     fn on_request(&self, ctx: &mut RequestCtx) -> Result<(), ZygoError> {
         let require_zdr = ctx.cfg.config.proxy.require_zdr;
         // §7.4: the candidates are the enabled providers; §6.2: key_missing when each one lacked its key.
-        let enabled = ctx.candidates.iter().filter(|c| c.provider.enabled).count();
+        // A candidate skipped by `require_zdr` or a refused base URL counts toward neither number (design §3.6).
+        let mut enabled = 0;
         let mut missing = 0;
         // An unpinned `claude` candidate that drops for no login is no cause an operator can fix with a key: it does
         // not count in `enabled` for the key-missing rule (A§5.4).
         let mut unpinned_claude_dropped = 0;
-        let mut kept = Vec::with_capacity(enabled);
+        let mut kept = Vec::new();
         let candidates = std::mem::take(&mut ctx.candidates);
         let req = kind::RequestCtx { keys: &*self.keys, agent: ctx.session.agent, headers: &ctx.headers };
         let pinned = ctx.resolved.as_ref().is_some_and(|r| r.pin.is_some());
@@ -119,6 +120,7 @@ impl Stage for ProviderStage {
             if !c.provider.enabled || (require_zdr && !c.provider.flags.zdr) || !allowed(&c.provider.base_url, &self.test_hosts) {
                 continue;
             }
+            enabled += 1;
             match kind::of(c.provider.kind).credential(&c.provider, &req) {
                 Ok(cr) => c.credential = cr,
                 Err(Missing::NoKey) => {

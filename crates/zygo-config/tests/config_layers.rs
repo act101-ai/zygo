@@ -2445,3 +2445,32 @@ fn style_name_output_style_merges_by_layer() {
     assert_eq!(m.config.plugins.output_style.as_deref(), Some("none"));
     assert_eq!(loaded("").config.plugins.output_style, None);
 }
+
+// ---- B1: a provider entry with no `kind` keeps the lower kind ----
+
+fn provider_kind_of(builtin: &str, user: &str) -> ProviderKind {
+    let tail = "[[model]]\nid = \"a\"\n[[model.route]]\nprovider = \"claude\"\nupstream_model = \"u\"\n";
+    let m = load_with_builtin(&ctx(Some(&(user.to_string() + tail)), None, None), builtin.parse().unwrap()).unwrap();
+    m.config.catalog.0[0].provider[0].kind
+}
+
+#[test]
+fn provider_kind_less_user_entry_keeps_the_lower_kind() {
+    let kind = provider_kind_of("[provider.claude]\nkind = \"claude\"\n", "[provider.claude.flags]\nzdr = true\n");
+    assert_eq!(kind, ProviderKind::Claude);
+}
+
+#[test]
+fn provider_kind_in_user_entry_replaces_the_lower_kind() {
+    let kind = provider_kind_of(
+        "[provider.claude]\nkind = \"claude\"\n",
+        "[provider.claude]\nkind = \"api-key\"\nbase_url = \"https://p.example.invalid\"\ndialects = [\"anthropic\"]\n",
+    );
+    assert_eq!(kind, ProviderKind::ApiKey);
+}
+
+#[test]
+fn provider_kind_less_entry_with_no_lower_entry_stays_api_key() {
+    let kind = provider_kind_of("", "[provider.claude]\nbase_url = \"https://p.example.invalid\"\ndialects = [\"anthropic\"]\n");
+    assert_eq!(kind, ProviderKind::ApiKey);
+}

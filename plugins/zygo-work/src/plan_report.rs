@@ -43,6 +43,31 @@ pub fn program_name(s: &str) -> bool {
     !s.is_empty() && s.len() <= 48 && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// True when `s` is a `program` value: a [`program_name`], or the path form `docs/<dir>/<program>[/graph.md]`, each part a
+/// program name, `.` parts dropped (no `..`, no root). The copy of `zygo_core::statusline::check_program`.
+pub fn program_value(s: &str) -> bool {
+    use std::path::Component;
+    if program_name(s) {
+        return true;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for c in std::path::Path::new(s).components() {
+        match c {
+            Component::Normal(n) => match n.to_str().filter(|n| program_name(n)) {
+                Some(n) => parts.push(n),
+                None => return false,
+            },
+            Component::CurDir => {}
+            _ => return false,
+        }
+    }
+    match parts[..] {
+        [name] => name != "graph.md",
+        ["docs", _, _] | ["docs", _, _, "graph.md"] => true,
+        _ => false,
+    }
+}
+
 /// The rules of SL§6.7 on a trimmed text: 1 to `TEXT_MAX` bytes and one line with no control character
 /// (`char::is_control`: C0, DEL, C1). `Err` is the reason, without the prefix.
 fn check_text(text: &str) -> Result<&str, &'static str> {
@@ -94,7 +119,7 @@ pub fn store(
 ) -> Result<(), String> {
     let text = check_text(text.trim()).map_err(|r| format!("plan_status: {r}"))?;
     if let Some(p) = program
-        && !program_name(p)
+        && !program_value(p)
     {
         return Err(format!("plan_status: {BAD_PROGRAM}"));
     }

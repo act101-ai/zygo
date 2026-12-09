@@ -23,6 +23,7 @@ use zygo_core::paths::Paths;
 
 use super::{Credential, LoginDirs, Missing, ProviderKind, RequestCtx};
 use crate::errors::ZygoError;
+use crate::tee::COPY_MAX;
 use crate::Url;
 
 /// The Codex backend (PA1 `base_url`); `ProviderKind::Codex.fixed()` holds the same value.
@@ -57,11 +58,12 @@ const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const REFRESH_REASON: &str = "proactive_expiry";
 /// A token that expires within this time of now is renewed (PA2 `margin_s`).
 pub const MARGIN: Duration = Duration::from_secs(300);
-/// The lock file of an account, beside `auth.json` (PA2 records no lock file of the Codex program).
+/// The lock file of an account, beside `auth.json`, or beside its target when `auth.json` is a symbolic link (PA2
+/// records no lock file of the Codex program).
 pub const LOCK_FILE: &str = "auth.json.lock";
 
-/// The lock file of the Codex CLI beside `auth.json` (D5, PA7): zygo locks it before `LOCK_FILE`, so a refresh by
-/// the CLI and one by zygo never run at once. Created with mode 0600 when missing.
+/// The lock file of the Codex CLI beside `auth.json`, or beside its target when it is a link (D5, PA7): zygo locks it
+/// before `LOCK_FILE`, so a refresh by the CLI and one by zygo never run at once. Created with mode 0600 when missing.
 pub const VENDOR_LOCK_FILE: &str = "auth.lock";
 
 /// The connect timeout of the refresh POST.
@@ -352,8 +354,11 @@ fn renew_waiting(dir: &Path, endpoint: Option<&Url>, now: SystemTime, post: Post
         return Err(fail("no_login", None));
     }
     // The CLI's lock first, then zygo's own, always in this order.
-    let _vendor = lock_bounded(&dir.join(VENDOR_LOCK_FILE), wait).map_err(|_| fail("lock_failed", None))?;
-    let _held = lock_bounded(&dir.join(LOCK_FILE), wait).map_err(|_| fail("lock_failed", None))?;
+    // Both locks lie in the folder of the file that `auth.json` names when it is a link, so that every writer of one
+    // target takes the same locks.
+    let lock_dir = lock_dir(dir);
+    let _vendor = lock_bounded(&lock_dir.join(VENDOR_LOCK_FILE), wait).map_err(|_| fail("lock_failed", None))?;
+    let _held = lock_bounded(&lock_dir.join(LOCK_FILE), wait).map_err(|_| fail("lock_failed", None))?;
     // Under both locks: a recovery file is promoted or removed, then the file is read again, as another process may
     // have renewed it.
     // A valid recovery file that cannot be written back stays, and its login is used in memory, not `auth.json`.
@@ -405,6 +410,17 @@ fn renew_waiting(dir: &Path, endpoint: Option<&Url>, now: SystemTime, post: Post
     }
     let _ = std::fs::remove_file(dir.join(RECOVERY_FILE));
     Ok(renewed)
+}
+
+/// The folder of the two locks of an account: the folder of the target of `auth.json` when it is a symbolic link that
+/// resolves, else the account folder `dir`.
+fn lock_dir(dir: &Path) -> PathBuf {
+    let link = dir.join("auth.json");
+    let is_link = std::fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink());
+    match is_link.then(|| std::fs::canonicalize(&link).ok()).flatten() {
+        Some(target) => target.parent().map_or_else(|| dir.to_path_buf(), Path::to_path_buf),
+        None => dir.to_path_buf(),
+    }
 }
 
 /// An exclusive lock on `path` (created with mode 0600 when missing), polled until `wait` has passed.
@@ -494,9 +510,13 @@ fn vendor_code(answer: &[u8]) -> Option<String> {
 }
 
 /// Writes `v` to `<dir>/auth.json` atomically: a temporary file beside it with the mode of the old file, synced, then
-/// renamed over it. `crash`: stop after the temporary file, before the rename.
+/// renamed over it. When `auth.json` is a symbolic link, the write goes to the file that the link names (the temporary
+/// file beside that file) and the link stays. `crash`: stop after the temporary file, before the rename.
 fn write_back(dir: &Path, v: &Value, crash: bool) -> std::io::Result<()> {
-    let path = dir.join("auth.json");
+    let link = dir.join("auth.json");
+    // A dangling link fails here, before any write: nothing is changed.
+    let path = if std::fs::symlink_metadata(&link)?.file_type().is_symlink() { std::fs::canonicalize(&link)? } else { link };
+    let dir = path.parent().unwrap_or(dir);
     let tmp = dir.join(TEMP_FILE);
     let perms = std::fs::metadata(&path)?.permissions();
     let bytes = serde_json::to_vec_pretty(v).map_err(std::io::Error::other)?;
@@ -619,17 +639,75 @@ pub(crate) fn force_fields(body: &Bytes) -> Result<Bytes, ZygoError> {
     serde_json::to_vec(&v).map(Bytes::from).map_err(|_| ZygoError::bad_request("the body could not be written"))
 }
 
-/// The one Response object of a streamed answer (PA1 `event_names`): the `response` of its `response.completed`
-/// (or `response.incomplete`) event. None when the stream holds no such event.
-pub(crate) fn collect(sse: &[u8]) -> Option<Value> {
-    let text = String::from_utf8_lossy(sse).replace("\r\n", "\n");
-    text.split("\n\n").find_map(|block| {
-        let data: Vec<&str> = block.lines().filter_map(|l| l.strip_prefix("data:")).map(|d| d.strip_prefix(' ').unwrap_or(d)).collect();
-        let v: Value = serde_json::from_str(&data.join("\n")).ok()?;
-        matches!(v.get("type").and_then(Value::as_str), Some("response.completed" | "response.incomplete"))
-            .then(|| v.get("response").filter(|r| r.is_object()).cloned())
-            .flatten()
-    })
+/// The Response object of one SSE block: the `response` of a `response.completed` (or `response.incomplete`) event.
+fn terminal(block: &[u8]) -> Option<Value> {
+    let text = String::from_utf8_lossy(block);
+    let data: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("data:")).map(|d| d.strip_prefix(' ').unwrap_or(d)).collect();
+    let v: Value = serde_json::from_str(&data.join("\n")).ok()?;
+    matches!(v.get("type").and_then(Value::as_str), Some("response.completed" | "response.incomplete"))
+        .then(|| v.get("response").filter(|r| r.is_object()).cloned())
+        .flatten()
+}
+
+/// What `Collector::push` has seen so far.
+#[derive(Debug, PartialEq)]
+pub enum Collect {
+    /// No terminal event yet: more of the stream is needed.
+    More,
+    /// The one Response object, as JSON of at most `COPY_MAX` bytes; the rest of the stream is not needed.
+    Done(Vec<u8>),
+    /// A block, or the Response object, is over `COPY_MAX` bytes.
+    TooLarge,
+}
+
+/// The one Response object of a streamed answer (PA1 `event_names`), found as the bytes arrive: only the SSE block
+/// in progress is held, so memory is bounded by `COPY_MAX`, not by the length of the stream.
+#[derive(Default)]
+pub struct Collector {
+    block: Vec<u8>,
+}
+
+impl Collector {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn block_done(&mut self) -> Collect {
+        let found = terminal(&self.block);
+        self.block.clear();
+        match found.map(|r| serde_json::to_vec(&r)) {
+            None => Collect::More,
+            Some(Ok(out)) if out.len() <= COPY_MAX => Collect::Done(out),
+            Some(_) => Collect::TooLarge,
+        }
+    }
+
+    /// The next bytes of the stream. A `\r\n` counts as `\n`, also when a chunk ends between the two.
+    pub fn push(&mut self, chunk: &[u8]) -> Collect {
+        for &b in chunk {
+            if b == b'\n' && self.block.last() == Some(&b'\r') {
+                self.block.pop();
+            }
+            self.block.push(b);
+            if self.block.ends_with(b"\n\n") {
+                match self.block_done() {
+                    Collect::More => {}
+                    done => return done,
+                }
+            } else if self.block.len() > COPY_MAX {
+                return Collect::TooLarge;
+            }
+        }
+        Collect::More
+    }
+
+    /// The stream ended: the last block needs no blank line after it. None when no terminal event came.
+    pub fn finish(mut self) -> Option<Vec<u8>> {
+        match self.block_done() {
+            Collect::Done(out) => Some(out),
+            _ => None,
+        }
+    }
 }
 
 /// `url` has the host (ASCII case-insensitive) and the effective port of `base`.

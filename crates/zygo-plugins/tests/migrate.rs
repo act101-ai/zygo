@@ -381,3 +381,26 @@ fn mk_upgrade_9_two_commands_at_the_same_moment_make_one_rewrite_and_lose_no_lin
     assert_eq!(a.matches("marketplace = \"zygo\"").count(), 2, "{a}");
     assert!(zygo_plugins::approve::is_approved_in(&p.approvals_file, "act101", "act-lite", &"1".repeat(64)));
 }
+
+#[test]
+fn team_read_failure_is_an_error_and_writes_nothing() {
+    let fx = Fx::new();
+    let p = install(&fx, "selected-act101.toml", None);
+    let before = text(&p.config_file);
+    let err = migrate::run(&p, &|| Err("server down".to_string())).unwrap_err();
+    assert_eq!(err.to_string(), "user config: team read: server down");
+    assert_eq!(text(&p.config_file), before);
+    // The next run, with a working team read, adds the entry.
+    let r = migrate::run(&p, &|| Ok(None)).unwrap();
+    assert!(r.entry_added, "{r:?}");
+}
+
+#[test]
+fn team_read_is_not_made_when_the_entry_is_not_due() {
+    let fx = Fx::new();
+    let p = install(&fx, "entry-with-source.toml", None);
+    let before = text(&p.config_file);
+    let r = migrate::run(&p, &|| Err("server down".to_string())).unwrap();
+    assert_eq!(r, Migrated::default());
+    assert_eq!(text(&p.config_file), before);
+}
