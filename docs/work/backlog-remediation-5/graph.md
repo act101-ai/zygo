@@ -26,7 +26,7 @@
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | F1 | `verbs.log` rolls on write under a lock, through one shared append helper · 5 🥟 | — | DONE | implementation | 61a0dc7d; acceptance pass |
-| F2 | The scratch-session failure paths of a plugin verb are tested · 1 🥟 | F1 | TODO | implementation | |
+| F2 | The scratch-session failure paths of a plugin verb are tested · 1 🥟 | F1 | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F2; attempts=0 |
 | F3 | `zygo config check` refuses a repeated built-in subscription entry under `[serve]` · 2 🥟 | — | DONE | implementation | 1b0cc1b3; acceptance pass |
 | F4 | A third-party plugin tool is counted under its own label · 2 🥟 | — | DONE | implementation | a3fb00cf; acceptance pass |
 | F5 | The repository-file warning lists `[plugin]` · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-5/F5; attempts=0 |
