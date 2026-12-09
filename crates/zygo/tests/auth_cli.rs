@@ -636,6 +636,22 @@ fn auth_login_claude_add_without_a_name_exits_2() {
 }
 
 #[cfg(unix)]
+#[test] // D6: `add` refuses a name that equals an existing account folder under ASCII case folding; the same name is kept
+fn auth_login_add_refuses_a_case_only_twin() {
+    let h = Home::new();
+    std::fs::create_dir_all(h.claude_dir("Work")).unwrap();
+    std::fs::create_dir_all(h.codex_dir("Work")).unwrap();
+    for args in [["sub", "add", "work"], ["chat-work", "add", "work"]] {
+        let (code, out, err) = h.run(&args, &[(fake_cli::MODE, "login")]);
+        let want = format!("zygo auth: {}: the account Work exists; a name that differs only in case is refused\n", args[0]);
+        assert_eq!((code, out.as_str(), err.as_str()), (2, "", want.as_str()));
+    }
+    assert!(fake_cli::log_lines(&h.log).is_empty());
+    let r = h.run(&["sub", "add", "Work"], &[(fake_cli::MODE, "login")]);
+    assert_eq!(r.0, 0, "{}", r.2);
+}
+
+#[cfg(unix)]
 #[test] // A§5.7 `add` (codex): without `<name>` the account is `default`, CODEX_HOME = ~/.codex
 fn auth_login_codex_add_without_a_name_uses_default() {
     let h = Home::new();
