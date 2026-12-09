@@ -32,7 +32,7 @@
 | E6 | The approval prompt shows `approve::approval_text` · 1 🥟 | — | DONE | mechanical | b55a0457; acceptance pass |
 | E7 | A server refuses a config file that repeats a built-in subscription entry or route · 3 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-4/E7; attempts=0 |
 | E8 | A call of a plugin tool with no registry row writes a `tool_calls` row under the plugin label · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-4/E8; attempts=0 |
-| E9 | `--standalone=<value>` with a value that is not `true` is refused · 1 🥟 | — | TODO | mechanical | — |
+| E9 | `--standalone=<value>` with a value that is not `true` is refused · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-4/E9; attempts=0 |
 | E10 | The status-line `program` reason names the path form · 1 🥟 | — | TODO | mechanical | — |
 | E11 | The `plan_status` program refusal names the path form · 1 🥟 | — | TODO | mechanical | — |
 | E12 | `shaping_latency` measures nothing in a debug build and keeps the O§8.5 budget in release · 2 🥟 | — | TODO | implementation | — |
