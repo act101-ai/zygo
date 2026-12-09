@@ -255,6 +255,8 @@ fn providers(cfg: &Config, e: &mut impl FnMut(String, String)) {
         match &p.account {
             Some(_) if !kind.takes_account() => e(format!("{pp}.account"), not_taken()),
             Some(a) if a.is_empty() => e(format!("{pp}.account"), "must not be empty".into()),
+            // `default` names the Codex program's own directory, so a provider account may be `default`.
+            Some(a) if a != "default" && !zygo_core::paths::valid_account_name(a) => e(format!("{pp}.account"), crate::profile::ACCOUNT_NAME.into()),
             _ => {}
         }
     }

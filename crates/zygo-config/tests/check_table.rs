@@ -201,3 +201,18 @@ fn account_name_check_refuses_paths_device_names_and_a_trailing_dot() {
         assert_eq!(run(ok), Vec::<String>::new(), "{ok:?}");
     }
 }
+
+#[test] // design.md §3.1: a provider `account` that `valid_account_name` refuses is an error; `work` and `default` are not
+fn account_check_refuses_a_bad_provider_account() {
+    let run = |name: &str| -> Vec<String> {
+        let row = CONFIG_CHECKS.iter().find(|c| c.name == "catalog").unwrap();
+        let c = cfg(&format!("[provider.mine]\nkind = \"codex\"\naccount = {name:?}\n"));
+        (row.run)(&c, RepositoryLoadout::NotAdded).into_iter().map(|v| v.path).collect()
+    };
+    for bad in ["../x", "CON", "nul", "a."] {
+        assert_eq!(run(bad), ["provider.mine.account"], "{bad:?}");
+    }
+    for ok in ["work", "default"] {
+        assert_eq!(run(ok), Vec::<String>::new(), "{ok:?}");
+    }
+}
