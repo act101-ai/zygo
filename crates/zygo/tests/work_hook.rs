@@ -58,6 +58,8 @@ fn hook(home: &Path, sd: &SessionDir, event: Option<&str>, stdin: &[u8]) -> (Opt
         .env("ZYGO_CONFIG", home.join("config.toml"))
         .env("ZYGO_SESSION_DIR", &sd.root)
         .env_remove("ZYGO_AGENT")
+        // The home is a bare temp folder: a `.git` entry above it (a stray one in the temp root) is no repository of the test.
+        .env("GIT_CEILING_DIRECTORIES", home.parent().unwrap())
         .current_dir(home);
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     common::write_stdin(child.stdin.take().unwrap(), stdin);
