@@ -169,6 +169,44 @@ const LINE_FEED: &str = r#"
 )
 "#;
 
+/// A plugin whose hook gives back the plain text "2 new", a line feed, "from lead": a reply of two lines.
+const TWO_LINES: &str = r#"
+(module
+  (memory (export "memory") 1)
+  (global $heap (mut i32) (i32.const 16384))
+  (data (i32.const 2048) "2 new\0afrom lead")
+  (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+    (local $p i32)
+    global.get $heap
+    local.get 2
+    i32.add
+    i32.const 1
+    i32.sub
+    i32.const 0
+    local.get 2
+    i32.sub
+    i32.and
+    local.set $p
+    local.get $p
+    local.get 3
+    i32.add
+    global.set $heap
+    local.get $p)
+  (func (export "zygo:host/hook@1.0.0#on-hook")
+    (param i32 i32 i32 i32 i32 i32) (result i32)
+    i32.const 1088
+    i32.const 1
+    i32.store8
+    i32.const 1092
+    i32.const 2048
+    i32.store
+    i32.const 1096
+    i32.const 15
+    i32.store
+    i32.const 1088)
+)
+"#;
+
 struct Rig {
     _t: tempfile::TempDir,
     home: PathBuf,
@@ -390,7 +428,7 @@ fn a_faulting_plugin_hook_keeps_the_core_output() {
     assert_eq!(fault_count(&rig, "f"), 1);
 }
 
-#[test] // PH§6.16: plugin hook text passes the scrub of module text (`zygo_core::esc`)
+#[test] // PH§6.16, D6: plugin hook text passes the scrub of module text with lines (`zygo_core::esc_lines`)
 fn the_hook_text_passes_the_same_scrub_as_module_text() {
     let rig = rig();
     save_set(&rig, vec![plugin(&rig, "echo", &["stop-rule"], None, ECHO)], &[]);
@@ -403,10 +441,25 @@ fn the_hook_text_passes_the_same_scrub_as_module_text() {
     let (code, out, _) = hook(&rig, &["stop-rule"], input.to_string().as_bytes());
     assert_eq!(code, Some(0));
     let out = json_of(&out);
-    let want = zygo_core::esc(forged);
-    assert_eq!(want, "ok\\u{1b}[2K\\nzygo: forged\\u{202e}");
+    let want = zygo_core::esc_lines(forged);
+    assert_eq!(want, "ok\\u{1b}[2K\nzygo: forged\\u{202e}");
     assert_eq!(out["reason"], json!(want));
     assert_eq!(out["hookSpecificOutput"]["additionalContext"], json!(want));
+}
+
+#[test] // D6: a two-line text keeps its two lines and an ESC in it stays escaped
+fn multi_line_hook_text_keeps_its_lines_and_escapes_other_controls() {
+    let rig = rig();
+    save_set(&rig, vec![plugin(&rig, "echo", &["stop-rule"], None, ECHO)], &[]);
+    let input = json!({
+        "hook_event_name": "Stop",
+        "hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": "one\u{1b}[2K\ntwo\tx\r"},
+    });
+    let (code, out, _) = hook(&rig, &["stop-rule"], input.to_string().as_bytes());
+    assert_eq!(code, Some(0));
+    let text = json_of(&out)["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string();
+    assert_eq!(text, "one\\u{1b}[2K\ntwo\tx\\r");
+    assert_eq!(text.lines().count(), 2);
 }
 
 #[test] // D21: a plugin whose toggle is off gives no contribution; with the toggle on it runs
@@ -457,4 +510,16 @@ fn workspace_hook_reply_with_a_line_feed_of_another_plugin_does_not_stop_the_cal
     assert_eq!((code, err.as_str()), (Some(0), ""));
     assert!(!out.contains("stop"), "{out:?}");
     assert_eq!(log_lines(&rig).iter().filter(|l| l.as_str() == REFUSED).count(), 1, "{:?}", log_lines(&rig));
+}
+
+#[test] // E2 review M1: the plain text of the `message` event is one line (the OpenCode plugin reads the first line only)
+fn workspace_hook_message_plain_text_is_one_line_with_the_line_feed_escaped() {
+    let rig = rig();
+    let mut ws = plugin(&rig, "zygo-workspace", &["workspace"], None, TWO_LINES);
+    ws.marketplace = zygo_plugin_host::first_party::TEST_MARKETPLACE.into();
+    save_set(&rig, vec![ws], &[]);
+    let (code, out, err) = hook(&rig, &["workspace", "--event", "message"], b"{}");
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{:?}", log_lines(&rig));
+    assert_eq!(out.trim_end_matches('\n').lines().count(), 1, "{out:?}");
+    assert!(out.contains("2 new") && out.contains("from lead"), "{out:?}");
 }

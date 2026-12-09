@@ -407,6 +407,8 @@ JUDGED_CARGO_CALLS = {
     "crates/zygo-launch/tests/stub_member.rs": "an assertion on the text of the stub-agent build message; no call",
     # Line 637: the message that says how to write an expected file again, for the crate's own test `shaping`.
     "crates/zygo-hooks/tests/shaping.rs": "a hint text that names the crate's own test target; no call",
+    # Line 40: the debug-build message that says how to run the crate's own test `shaping_latency` in release.
+    "crates/zygo-hooks/tests/shaping_latency.rs": "a hint text that names the crate's own test target; no call",
     # Line 2806: the message that says how to write the V2 plugin golden again, for the crate's own test `opencode`.
     "crates/zygo-launch/tests/opencode.rs": "a hint text that names the crate's own test target; no call",
     # Line 391: `cargo test -p a --test t` in the text of a made-up work node; the test parses it and runs nothing.

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
 use zygo_config::{load, load_with_builtin, LoadContext, Merged};
-use zygo_plugins::approve::{approve_in, approve_source_in};
+use zygo_plugins::approve::{approval_text, approve_in, approve_source_in};
 use zygo_plugins::select::{list, selection, set_enabled, PluginId, Selection};
 use zygo_plugins::snapshot::{approval_of, delivered_in, source_approvable, Approval};
 use zygo_plugins::store::{self, StoredEntry};
@@ -184,7 +184,7 @@ pub(crate) enum Asked {
 /// D14, PS§6.11: the one approval function. Shows the code of the stored copy and asks; never while holding a lock,
 /// never inside an agent session. `tty`: a person answers at a terminal; then the default style plugin of the
 /// built-in `zygo` gets a source approval (gate rules (a) and (b)); `--yes` and an answer with no terminal give a
-/// version approval. `stop`: a stop signal recorded with the answer writes nothing.
+/// version approval. `stop`: a stop signal recorded with the answer, or before the write, writes nothing.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn approve_one(
     ctx: &VerbCtx,
@@ -204,7 +204,7 @@ pub(crate) fn approve_one(
     if matches!(approval_of(&ctx.paths, sel, &entry), Approval::Version | Approval::Source(_)) {
         return Ok(Asked::Already);
     }
-    let shown = report.render().trim_end().to_string();
+    let shown = approval_text(&report);
     if ctx.slash {
         return Ok(Asked::Shown(shown));
     }
@@ -241,6 +241,10 @@ pub(crate) fn approve_one(
     let fresh = store::inspect(root, &entry).map_err(|_| again())?;
     if fresh.plugins.first().and_then(|p| p.digest.as_deref()) != Some(digest.as_str()) {
         return Err(again());
+    }
+    // A stop recorded while the lock was awaited or the copy was checked: nothing is written.
+    if stop() {
+        return Ok(Asked::Declined);
     }
     match &source {
         Some(url) => {
@@ -1044,6 +1048,45 @@ mod tests {
     fn rows(c: &VerbCtx) -> Vec<toml::Table> {
         let t: toml::Table = std::fs::read_to_string(&c.paths.approvals_file).unwrap().parse().unwrap();
         t["approval"].as_array().unwrap().iter().map(|r| r.as_table().unwrap().clone()).collect()
+    }
+
+    /// E6: the prompt holds each line of `approval_text` of the stored copy, then the question.
+    #[test]
+    fn approval_prompt_holds_each_line_of_approval_text() {
+        let (c, _t) = ctx(false, false);
+        default_stored(&c, "A.\n");
+        let id = PluginId { marketplace: "zygo".into(), plugin: "structured-dialog".into() };
+        let entry = stored_entry(&c.paths, "structured-dialog");
+        let expected = approval_text(&store::inspect(&c.paths.plugin_store, &entry).unwrap());
+        assert!(expected.lines().count() > 1, "{expected}");
+        let (out, shown) = term(&c, &["approve", SD], "n\n", false);
+        assert_eq!(out.unwrap(), "not approved; run zygo plugins approve zygo:structured-dialog");
+        assert_eq!(shown, format!("{expected}\napprove {id}? [y/N] "));
+        for line in expected.lines() {
+            assert!(shown.lines().any(|l| l == line), "{line}\n{shown}");
+        }
+    }
+
+    /// A4: a stop recorded after the answer `y` and before the write gives `Declined` and writes no row; a stop that
+    /// comes with the answer does the same. The stop test is read twice: with the answer, and after the store lock.
+    #[test]
+    fn approve_stop_after_the_answer_writes_no_row() {
+        for (tty, stops_at) in [(true, 2), (false, 2), (true, 1)] {
+            let (c, _t) = ctx(false, false);
+            default_stored(&c, "A.\n");
+            std::fs::create_dir_all(c.paths.config_file.parent().unwrap()).unwrap();
+            std::fs::write(&c.paths.config_file, "").unwrap();
+            let cfg = load_with_builtin(&LoadContext { paths: c.paths.clone(), repo: None, team: None }, builtin_act101()).unwrap();
+            let id = PluginId { marketplace: "zygo".into(), plugin: "structured-dialog".into() };
+            let calls = Cell::new(0);
+            let stop = || {
+                calls.set(calls.get() + 1);
+                calls.get() >= stops_at
+            };
+            let asked = approve_one(&c, &selection(&cfg, None), &id, false, tty, &mut Cursor::new("y\n"), &mut std::io::sink(), &stop).unwrap();
+            assert!(matches!(asked, Asked::Declined), "tty {tty} stop at {stops_at}");
+            assert!(!c.paths.approvals_file.exists(), "tty {tty} stop at {stops_at}");
+        }
     }
 
     #[test] // item 36: a terminal answer `y` writes the source row and keeps each earlier byte

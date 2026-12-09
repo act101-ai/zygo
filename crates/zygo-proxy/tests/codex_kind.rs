@@ -401,6 +401,33 @@ fn a_request_that_is_not_streamed_gets_one_collected_answer() {
     assert_eq!(err(&r).1, "zygo_upstream_bad_response");
 }
 
+#[test] // D6: a non-streamed answer that ends in `response.failed` is a 502 with the upstream message; an empty completed one is a 200
+fn non_streamed_codex_failed_end_is_an_upstream_error_and_empty_completed_is_ok() {
+    let t = setup();
+    let g = grant(&t);
+    let failed = |e: Value| format!("event: response.failed\ndata: {}\n\n", json!({"type":"response.failed","sequence_number":1,"response":e}));
+    let msg = "The model is overloaded";
+    t.cx.answer(200, "text/event-stream", &[], failed(json!({"id":"resp_cx","status":"failed","error":{"code":"server_error","message":msg}})));
+    let r = post(&t, &g, &mb("code", false));
+    assert_eq!(r.0, 502);
+    assert_eq!(err(&r), (502, "zygo_upstream_failed".to_string(), msg.to_string()));
+    // No message: a fixed one, still the failure code. The access token in a message is scrubbed.
+    t.cx.answer(200, "text/event-stream", &[], failed(json!({"status":"failed"})));
+    let r = post(&t, &g, &mb("code", false));
+    assert_eq!(err(&r), (502, "zygo_upstream_failed".to_string(), "upstream response failed".to_string()));
+    let tk = t.login.token.clone();
+    t.cx.answer(200, "text/event-stream", &[], failed(json!({"error":{"message":format!("bad {tk} end")}})));
+    let r = post(&t, &g, &mb("code", false));
+    assert_eq!(err(&r), (502, "zygo_upstream_failed".to_string(), "bad [REDACTED] end".to_string()));
+    // A completed answer with an empty output is a valid answer.
+    let done = json!({"type":"response.completed","sequence_number":1,"response":{"id":"resp_cx","object":"response","model":"gpt-6.2-sol","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":0,"total_tokens":1}}});
+    t.cx.answer(200, "text/event-stream", &[], format!("event: response.completed\ndata: {done}\n\n"));
+    let r = post(&t, &g, &mb("code", false));
+    assert_eq!(r.0, 200, "{}", String::from_utf8_lossy(&r.2));
+    let v: Value = serde_json::from_slice(&r.2).unwrap();
+    assert_eq!(v["content"], json!([]));
+}
+
 #[test] // A§5.6 item 6, K§6.4.4: the access token in an upstream answer body or header is scrubbed
 fn the_access_token_in_an_upstream_body_or_header_is_scrubbed() {
     let t = setup();

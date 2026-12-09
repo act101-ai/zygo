@@ -328,3 +328,57 @@ fn serve_faults_ignores_the_serve_token() {
     assert_eq!(f, [format!("provider.mine: {}", check::SUBSCRIPTION_LOCAL_ONLY)]);
     assert!(check::serve_faults(&builtin::defaults()).is_empty());
 }
+
+/// `user` over `builtin`, with `team` as the team layer.
+fn load_team(builtin: &str, team: &str, user: &str) -> Merged {
+    let mut cx = ctx(user);
+    cx.c.team = Some(team.parse().unwrap());
+    load_with_builtin(&cx.c, builtin.parse().unwrap()).unwrap()
+}
+
+#[test]
+fn inherited_kind_keeps_the_origin_of_the_layer_that_set_it() {
+    // A team `kind` under a kind-less user table: the kind stays a team key with the team origin.
+    let m = load_team("", "[provider.x]\nkind = \"codex\"\n", "[provider.x]\naccount = \"me\"\n");
+    assert_eq!(m.config.provider["x"].kind, ProviderKind::Codex);
+    assert_eq!((m.source_of("provider.x.kind"), m.source_of("provider.x.account")), (Layer::Team, Layer::User));
+    assert!(m.team_keys.contains("provider.x.kind") && !m.team_keys.contains("provider.x.account"));
+    let out = m.show(None, &|_| false);
+    assert!(out.contains("provider.x.kind = \"codex\"  # team\n"), "{out}");
+    assert!(out.contains("provider.x.account = \"me\"  # user\n"), "{out}");
+    // A built-in `kind` under a kind-less team table does not become a team key.
+    let b = "[provider.y]\nkind = \"codex\"\n";
+    let m = load_team(b, "[provider.y]\naccount = \"t\"\n", "");
+    assert_eq!(m.source_of("provider.y.kind"), Layer::Builtin);
+    assert!(!m.team_keys.contains("provider.y.kind") && m.team_keys.contains("provider.y.account"));
+    // A user `kind` stays a user key.
+    let m = load_team("", "", "[provider.z]\nkind = \"codex\"\n");
+    assert_eq!(m.source_of("provider.z.kind"), Layer::User);
+}
+
+/// The `serve_faults_in` lines on `user` over the real built-in layer.
+fn file_faults(user: &str) -> Vec<String> {
+    check::serve_faults_in(&load(&ctx(user).c).unwrap()).into_iter().map(|v| v.to_string()).collect()
+}
+
+#[test] // D9: a config file that repeats a built-in subscription entry or route is a serve fault
+fn repeated_builtin_subscription_entry_or_route_is_a_serve_fault() {
+    let m = |s: &str| format!("{s}: {}", check::SUBSCRIPTION_LOCAL_ONLY);
+    // The built-in config alone gives none.
+    assert_eq!(file_faults(""), Vec::<String>::new());
+    // An entry equal to the built-in one is a fault when a file sets it; `serve_faults` on the merged config is not.
+    assert_eq!(file_faults("[provider.claude]\nkind = \"claude\"\n"), [m("provider.claude")]);
+    assert_eq!(file_faults("[provider.codex]\nkind = \"codex\"\n"), [m("provider.codex")]);
+    let c = load(&ctx("[provider.claude]\nkind = \"claude\"\n").c).unwrap().config;
+    assert!(check::serve_faults(&c).is_empty());
+    // A route equal to the built-in one is a fault when a file sets it, and only that route.
+    let b = builtin::defaults();
+    let row = b.catalog.0.iter().find(|r| r.route.iter().any(|r| r.provider == "claude")).unwrap();
+    let text = format!("[[model]]\nid = \"{}\"\n[[model.route]]\nprovider = \"claude\"\n", row.id);
+    let m0 = load(&ctx(&text).c).unwrap();
+    let mi = m0.config.catalog.0.iter().position(|r| r.id == row.id).unwrap();
+    let ri = m0.config.catalog.0[mi].route.iter().position(|r| r.provider == "claude").unwrap();
+    assert_eq!(file_faults(&text), [m(&format!("model[{mi}].route[{ri}].provider"))]);
+    // A file that sets an api-key entry only gives none.
+    assert_eq!(file_faults(&api("a", "anthropic")), Vec::<String>::new());
+}

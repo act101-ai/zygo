@@ -380,6 +380,21 @@ def run(m):
     check("M28", r2.returncode != 0 and "MOCK_ALT_KEY equals MOCK_KEY" in r2.stderr,
           "exit %r, stderr %r" % (r2.returncode, r2.stderr))
 
+    # M29 (E13): the mock sets TCP_NODELAY on each connection. Headers and body leave in two
+    # writes; with Nagle on, the body of the second reply on a kept-alive connection waits for the
+    # client's delayed ACK (about 40 ms on Linux). The median of the later replies must come with no such wait (under 30 ms).
+    c = http.client.HTTPConnection("127.0.0.1", m.port, timeout=10)
+    spans = []
+    for _ in range(10):
+        t0 = time.monotonic()
+        c.request("GET", "/v1/models", headers={"authorization": "Bearer " + KEY})
+        r = c.getresponse()
+        r.read()
+        spans.append(time.monotonic() - t0)
+    c.close()
+    # The median, not the maximum: one slow reply on a busy host must not fail the case.
+    check("M29", sorted(spans[1:])[len(spans[1:]) // 2] < 0.03, "the second and later replies took %r s" % (spans,))
+
     # M9 (last: it stops the mock): another credential gives 401 and ABORT.
     st, _, _ = m.req("POST", "/v1/responses", {"model": "m", "input": "m9"}, auth="other")
     check("M9", st == 401 and os.path.exists(os.path.join(m.dir, "ABORT")), "got %s" % st)

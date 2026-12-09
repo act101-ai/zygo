@@ -227,7 +227,7 @@ pub(crate) fn dir_of(p: &Provider, dirs: &LoginDirs) -> Option<PathBuf> {
 }
 
 /// A refresh that did not renew the login (A§5.6 item 3): the vendor's error code, or zygo's word for the failure
-/// (`no_login`, `lock_failed`, `no_answer`, `bad_answer`, `unknown`, `endpoint_refused`, `write_failed`), and the
+/// (`no_login`, `in_runtime`, `lock_failed`, `no_answer`, `bad_answer`, `unknown`, `endpoint_refused`, `write_failed`), and the
 /// HTTP status of the token endpoint's answer. It holds no token: a vendor code that holds one becomes `unknown`.
 /// After a renewal whose write of `auth.json` failed, the code is `write_failed_kept_in_<RECOVERY_FILE>` and `renewed`
 /// holds the new login (its `Debug` prints no token).
@@ -273,7 +273,8 @@ pub(crate) type Post<'a> = &'a dyn Fn(&Url, Vec<u8>) -> Result<(u16, Vec<u8>), (
 /// `refresh(account)`): takes `VENDOR_LOCK_FILE` and then `LOCK_FILE` beside `auth.json`, each with a bounded wait,
 /// settles the recovery file (D6), reads the file again, renews only when the token is still inside the margin, and
 /// writes the file back atomically in the vendor's form. Returns the
-/// login the file holds afterward. Blocks; call it from a thread that does not run async tasks. `endpoint` is the
+/// login the file holds afterward. Blocks: called inside a Tokio runtime it returns the code `in_runtime` and does
+/// nothing. `last_refresh` holds the wall-clock time; `now` only decides whether a renewal is due. `endpoint` is the
 /// token endpoint (`REFRESH_URL`): https, or http to a loopback host.
 pub fn refresh(dir: &Path, endpoint: &Url, now: SystemTime) -> Result<Login, RefreshFailed> {
     refresh_at(dir, endpoint, now, false, LOCK_WAIT)
@@ -295,6 +296,9 @@ pub fn refresh_crash_before_rename(dir: &Path, endpoint: &Url, now: SystemTime) 
 fn refresh_at(dir: &Path, endpoint: &Url, now: SystemTime, crash: bool, wait: Duration) -> Result<Login, RefreshFailed> {
     if !crate::provider::upstream_allowed(endpoint.as_str()) {
         return Err(RefreshFailed::new("endpoint_refused", None));
+    }
+    if tokio::runtime::Handle::try_current().is_ok() {
+        return Err(RefreshFailed::new("in_runtime", None));
     }
     let _ = rustls::crypto::ring::default_provider().install_default();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_| RefreshFailed::new("no_answer", None))?;
@@ -393,7 +397,7 @@ fn renew_waiting(dir: &Path, endpoint: Option<&Url>, now: SystemTime, post: Post
             tokens.insert(k.into(), Value::String(t.to_string()));
         }
     }
-    let at = time::OffsetDateTime::from(now).to_offset(time::UtcOffset::UTC);
+    let at = time::OffsetDateTime::from(SystemTime::now()).to_offset(time::UtcOffset::UTC);
     let stamp = at.format(&time::format_description::well_known::Rfc3339).map_err(|_| fail("write_failed", None))?;
     if let Some(o) = v.as_object_mut() {
         o.insert("last_refresh".into(), Value::String(stamp));
@@ -639,14 +643,27 @@ pub(crate) fn force_fields(body: &Bytes) -> Result<Bytes, ZygoError> {
     serde_json::to_vec(&v).map(Bytes::from).map_err(|_| ZygoError::bad_request("the body could not be written"))
 }
 
-/// The Response object of one SSE block: the `response` of a `response.completed` (or `response.incomplete`) event.
-fn terminal(block: &[u8]) -> Option<Value> {
+/// How a stream ended, by one SSE block.
+enum Ended {
+    /// The `response` of a `response.completed` (or `response.incomplete`) event.
+    Response(Value),
+    /// A `response.failed` event, with the upstream `response.error.message` when it has one.
+    Failed(Option<String>),
+}
+
+/// The end of the stream in one SSE block, if it is a terminal event.
+fn terminal(block: &[u8]) -> Option<Ended> {
     let text = String::from_utf8_lossy(block);
     let data: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("data:")).map(|d| d.strip_prefix(' ').unwrap_or(d)).collect();
     let v: Value = serde_json::from_str(&data.join("\n")).ok()?;
-    matches!(v.get("type").and_then(Value::as_str), Some("response.completed" | "response.incomplete"))
-        .then(|| v.get("response").filter(|r| r.is_object()).cloned())
-        .flatten()
+    match v.get("type").and_then(Value::as_str) {
+        Some("response.completed" | "response.incomplete") => v.get("response").filter(|r| r.is_object()).cloned().map(Ended::Response),
+        Some("response.failed") => {
+            let message = v.pointer("/response/error/message").or_else(|| v.pointer("/error/message"));
+            Some(Ended::Failed(message.and_then(Value::as_str).map(str::to_owned)))
+        }
+        _ => None,
+    }
 }
 
 /// What `Collector::push` has seen so far.
@@ -656,6 +673,8 @@ pub enum Collect {
     More,
     /// The one Response object, as JSON of at most `COPY_MAX` bytes; the rest of the stream is not needed.
     Done(Vec<u8>),
+    /// The stream ended in `response.failed`; the upstream message, when it has one.
+    Failed(Option<String>),
     /// A block, or the Response object, is over `COPY_MAX` bytes.
     TooLarge,
 }
@@ -675,10 +694,13 @@ impl Collector {
     fn block_done(&mut self) -> Collect {
         let found = terminal(&self.block);
         self.block.clear();
-        match found.map(|r| serde_json::to_vec(&r)) {
+        match found {
             None => Collect::More,
-            Some(Ok(out)) if out.len() <= COPY_MAX => Collect::Done(out),
-            Some(_) => Collect::TooLarge,
+            Some(Ended::Failed(m)) => Collect::Failed(m),
+            Some(Ended::Response(r)) => match serde_json::to_vec(&r) {
+                Ok(out) if out.len() <= COPY_MAX => Collect::Done(out),
+                _ => Collect::TooLarge,
+            },
         }
     }
 
@@ -701,9 +723,14 @@ impl Collector {
         Collect::More
     }
 
-    /// The stream ended: the last block needs no blank line after it. None when no terminal event came.
-    pub fn finish(mut self) -> Option<Vec<u8>> {
-        match self.block_done() {
+    /// The stream ended: the last block needs no blank line after it. `More` when no terminal event came.
+    pub fn end(mut self) -> Collect {
+        self.block_done()
+    }
+
+    /// The Response object at the end of the stream. None when no completed answer came.
+    pub fn finish(self) -> Option<Vec<u8>> {
+        match self.end() {
             Collect::Done(out) => Some(out),
             _ => None,
         }

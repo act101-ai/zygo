@@ -102,3 +102,39 @@ fn no_cwd_or_no_repository_gives_the_stored_value() {
     fs::create_dir(&plain).unwrap();
     assert!(text(&d, Some(&plain)).contains("Work item: branch:main — T"));
 }
+
+/// A9: a SessionStart (`compact`, quick edit on) in a repository gives the live work item and writes the lead-edit
+/// base of the checkout (the work item lookup shares its checkout with `resolve_unit_at`).
+#[test]
+fn compact_start_gives_the_same_work_item_and_base() {
+    let t = tempfile::tempdir().unwrap();
+    let w = repo(t.path(), "a");
+    fs::write(w.join("n.txt"), "x\ny\n").unwrap();
+    let dir = SessionDir::new(t.path().join("s"));
+    dir.create().unwrap();
+    SessionView {
+        session: "S1".into(),
+        agent: "claude-code".parse::<Agent>().unwrap(),
+        main_role: "lead".into(),
+        effective_role: Some("lead".into()),
+        lead_edit_lines: 40,
+        lead_edit_files: 5,
+        work_item: stored("branch:main", Some("old")),
+        work_units: true,
+        ..Default::default()
+    }
+    .save(&dir)
+    .unwrap();
+    let raw = serde_json::json!({ "cwd": w, "hook_event_name": "SessionStart", "source": "compact" });
+    let input = HookInput::parse("claude-code".parse::<Agent>().unwrap(), raw.to_string().as_bytes()).unwrap();
+    let out = session_start::run_in(&input, &dir).unwrap().to_stdout();
+    assert!(out.contains("Work item: branch:a"), "{out}");
+
+    let far = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+    let co = zygo_work::repo::checkout(&w, far).unwrap();
+    let (top, base) = zygo_work::lead_edit::checkout_count(&w, far).unwrap().unwrap();
+    assert_eq!(zygo_work::lead_edit::read_base(&dir.root, &top), Some(base));
+    let cfg = zygo_config::WorkConfig::default();
+    assert_eq!(zygo_work::current::resolve_unit_at(&co, &cfg), zygo_work::current::resolve_unit(&w, &cfg));
+    assert_eq!(zygo_work::current::resolve_unit_at(&co, &cfg).unwrap().unit(), "branch:a");
+}

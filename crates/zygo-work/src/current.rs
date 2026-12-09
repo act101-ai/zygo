@@ -100,9 +100,20 @@ pub fn resolve_unit(repo: &Path, cfg: &WorkConfig) -> Option<WorkItem> {
     resolve_with(repo, cfg, repo::bound(), false).0
 }
 
+/// [`resolve_unit`] for a checkout that is already found: no git call finds it again, and the calls here use its
+/// deadline.
+pub fn resolve_unit_at(co: &Checkout, cfg: &WorkConfig) -> Option<WorkItem> {
+    resolve_in(co, &co.top, cfg, false).0
+}
+
 fn resolve_with(repo: &Path, cfg: &WorkConfig, budget: Duration, lookup: bool) -> (Option<WorkItem>, Vec<String>) {
+    let Some(co) = repo::checkout(repo, Instant::now() + budget) else { return (None, Vec::new()) };
+    resolve_in(&co, repo, cfg, lookup)
+}
+
+/// The resolution in the found checkout `co`; `repo` is the directory that `git branch` runs in.
+fn resolve_in(co: &Checkout, repo: &Path, cfg: &WorkConfig, lookup: bool) -> (Option<WorkItem>, Vec<String>) {
     let mut notes = Vec::new();
-    let Some(co) = repo::checkout(repo, Instant::now() + budget) else { return (None, notes) };
     let make = |src: &dyn Source, id: String| if lookup { build(src, &co, id) } else { bare(src, id) };
     if let Some((src, id)) = setting(&co, &mut notes) {
         return (Some(make(src.as_ref(), id)), notes);

@@ -207,6 +207,14 @@ fn upstream_encoded(status: StatusCode) -> ZygoError {
     ZygoError::new(s, "zygo_upstream_encoded", "upstream response body has a content-encoding")
 }
 
+/// A `codex` answer that ended in `response.failed`: a 502 with the upstream message, cleaned (`pc14_message`) and
+/// without the provider key (K§6.4.4).
+fn upstream_failed(message: Option<String>, key: Option<&str>) -> ZygoError {
+    let m = message.map(|m| key.filter(|k| !k.is_empty()).map_or(m.clone(), |k| m.replace(k, "[REDACTED]"))).filter(|m| !m.is_empty());
+    let m = m.map_or_else(|| "upstream response failed".to_string(), |m| pc14_message(&m));
+    ZygoError::new(StatusCode::BAD_GATEWAY, "zygo_upstream_failed", m)
+}
+
 fn upstream_bad_response() -> ZygoError {
     ZygoError::new(StatusCode::BAD_GATEWAY, "zygo_upstream_bad_response", "upstream response could not be translated")
 }
@@ -670,7 +678,7 @@ async fn run(
     // line stages (K§6.4.4 (4)). Its length is no longer known.
     let mut raw: Upstream = Box::pin(resp.bytes_stream());
     if collect {
-        let out = collect_answer(raw).await.map_err(|e| read_failed(slot, c, &adjustments, e))?;
+        let out = collect_answer(raw, key).await.map_err(|e| read_failed(slot, c, &adjustments, e))?;
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers.remove(CONTENT_LENGTH);
         raw = futures_util::stream::once(async move { Ok(out) }).boxed();
@@ -1343,18 +1351,25 @@ async fn read_capped(mut s: Upstream) -> Result<Bytes, ZygoError> {
 }
 
 /// The one Response object of a `codex` stream (at most COPY_MAX bytes), read as the stream arrives: the stream itself
-/// may be longer than COPY_MAX. A stream with no terminal event is `502 zygo_upstream_bad_response`; a Response
+/// may be longer than COPY_MAX. A stream with no terminal event is `502 zygo_upstream_bad_response`; one that ends in `response.failed` is
+/// `502 zygo_upstream_failed`; a Response
 /// object over COPY_MAX is `502 zygo_upstream_too_large`.
-async fn collect_answer(mut s: Upstream) -> Result<Bytes, ZygoError> {
+async fn collect_answer(mut s: Upstream, key: Option<&str>) -> Result<Bytes, ZygoError> {
     let mut col = codex::Collector::new();
     while let Some(c) = s.next().await {
         match col.push(&c.map_err(|_| unavailable())?) {
             codex::Collect::More => {}
             codex::Collect::Done(out) => return Ok(Bytes::from(out)),
+            codex::Collect::Failed(m) => return Err(upstream_failed(m, key)),
             codex::Collect::TooLarge => return Err(upstream_too_large()),
         }
     }
-    col.finish().map(Bytes::from).ok_or_else(upstream_bad_response)
+    match col.end() {
+        codex::Collect::Done(out) => Ok(Bytes::from(out)),
+        codex::Collect::Failed(m) => Err(upstream_failed(m, key)),
+        codex::Collect::TooLarge => Err(upstream_too_large()),
+        codex::Collect::More => Err(upstream_bad_response()),
+    }
 }
 
 /// The text that replaces the provider key (K§6.4.4), as `translate::scrub` writes it.

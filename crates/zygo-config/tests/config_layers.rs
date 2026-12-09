@@ -2292,9 +2292,9 @@ fn slprogram_config_check_refuses_a_bad_value() {
         check(&m.config).iter().map(|v| format!("{:?} {v}", v.severity)).collect()
     };
     assert_eq!(errors("[statusline]\nprogram = \"ranch-hub\"\n"), Vec::<String>::new());
-    let bad = "Error statusline.program: expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+    let bad = format!("Error statusline.program: {}", zygo_core::statusline::BAD_PROGRAM);
     for v in ["\"\"", "\"a/b\"", "\"..\"", "\".hid\"", "\"a b\"", "\"é\""] {
-        assert_eq!(errors(&format!("[statusline]\nprogram = {v}\n")), [bad], "{v}");
+        assert_eq!(errors(&format!("[statusline]\nprogram = {v}\n")), [bad.clone()], "{v}");
     }
     assert_eq!(errors("[statusline]\nprogram = 3\n"), ["Error statusline.program: expected a program name"]);
 }
@@ -2304,7 +2304,7 @@ fn slprogram_config_check_refuses_a_bad_value() {
 /// profile check at launch (`profile::validate`) does not refuse it: the launch skips the value, not the profile.
 #[test]
 fn slprogram_config_check_refuses_a_bad_user_and_profile_value() {
-    let bad = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+    let bad = zygo_core::statusline::BAD_PROGRAM;
     let errors = |user: &str| -> Vec<String> { check(&loaded(user).config).iter().map(|v| format!("{:?} {v}", v.severity)).collect() };
     assert_eq!(errors("[statusline]\nprogram = \"ok\"\n"), Vec::<String>::new());
     assert_eq!(errors("[statusline]\nprogram = \"a/b\"\n"), [format!("Error statusline.program: {bad}")]);

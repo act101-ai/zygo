@@ -1695,7 +1695,7 @@ fn slprogram_flag_reaches_the_view_and_a_bad_one_is_skipped_with_one_line() {
     fx.config("[statusline]\nline2 = false\n");
     let (view, err) = view_of(Some("a/b"));
     assert_eq!(view, Some(serde_json::json!({ "line2": false })));
-    let want = "zygo: --statusline-program ignored: expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+    let want = format!("zygo: --statusline-program ignored: {}", zygo_core::statusline::BAD_PROGRAM);
     assert_eq!(err.lines().filter(|l| l.contains("statusline-program")).collect::<Vec<_>>(), [want]);
 }
 
@@ -1733,7 +1733,7 @@ fn slprogram_bad_profile_value_is_skipped_and_the_profile_stays() {
     let (view, compact, err) = program_launch(&fx, true, None);
     assert_eq!(compact, Some(WindowArg::Tokens(200_000)), "the profile is applied: {err}");
     assert_eq!(view, Some(serde_json::json!({ "program": "from-user" })));
-    let bad = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+    let bad = zygo_core::statusline::BAD_PROGRAM;
     assert_eq!(err.lines().filter(|l| l.contains("program")).collect::<Vec<_>>(), [format!("zygo: [profile.w] program ignored: {bad}")]);
     assert!(!err.contains("without the profile"), "{err}");
 }

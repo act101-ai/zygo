@@ -460,7 +460,7 @@ fn config_check_refuses_a_bad_pane_statusline_program() {
                [[loadout.pair.window.pane]]\nkind = \"claude-code\"\nstatusline_program = \"\"\n";
     let o = zygo_at(home, home, cfg, &["config", "check"]);
     assert_eq!(o.status.code(), Some(11), "{}", err(&o));
-    let bad = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+    let bad = zygo_core::statusline::BAD_PROGRAM;
     assert_eq!(
         out(&o),
         format!("error: loadout.pair.window[0].pane[0].statusline_program: {bad}\nerror: loadout.pair.window[0].pane[2].statusline_program: {bad}\n")
@@ -479,7 +479,7 @@ fn config_check_refuses_a_bad_user_program_under_a_repository_program() {
     git(&r, &["commit", "-q", "-m", "repo file"]);
     let o = zygo_at(home, &r, "[statusline]\nprogram = \"a/b\"\n", &["config", "check"]);
     assert_eq!(o.status.code(), Some(11), "{}", err(&o));
-    let bad = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+    let bad = zygo_core::statusline::BAD_PROGRAM;
     assert_eq!(out(&o), format!("error: statusline.program: {bad} (user config)\n"));
     let o = zygo_at(home, &r, "[statusline]\nprogram = \"mine\"\n", &["config", "check"]);
     assert_eq!((o.status.code(), out(&o)), (Some(0), "config ok\n".to_string()), "{}", err(&o));

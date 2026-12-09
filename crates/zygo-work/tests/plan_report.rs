@@ -249,12 +249,15 @@ fn planreport_store_refusal_texts() {
     assert_eq!(s(" ", None, None), "plan_status: the text is empty");
     assert_eq!(s(&"z".repeat(201), None, None), "plan_status: the text is over 200 bytes");
     assert_eq!(s("a\nb", None, None), "plan_status: the text holds a control character");
-    assert_eq!(s("ok", Some(".."), None), "plan_status: the program is not 1 to 48 of [A-Za-z0-9._-] with a first character that is not '.'");
+    assert_eq!(
+        s("ok", Some(".."), None),
+        "plan_status: expected a program name (1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .) or a path docs/<dir>/<program>[/graph.md]"
+    );
     assert_eq!(s("ok", None, Some(0)), "plan_status: the round is not 1 to 99");
     assert_eq!(s("", Some(".."), Some(0)), "plan_status: the text is empty", "the text rule is first");
     assert_eq!(
         s("ok", Some(".."), Some(0)),
-        "plan_status: the program is not 1 to 48 of [A-Za-z0-9._-] with a first character that is not '.'",
+        "plan_status: expected a program name (1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .) or a path docs/<dir>/<program>[/graph.md]",
         "the program rule is before the round rule"
     );
 }

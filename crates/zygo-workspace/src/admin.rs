@@ -705,6 +705,7 @@ fn forget_run(
         Err(e) => return Err(ForgetError::Line(format!("zygo: {e}"))),
     };
     // D15: the state again under `op.lock`.
+    let mut readable = true;
     let (label, ws) = match read_capped(&store) {
         Ok(None) => return Err(ForgetError::Line(format!("zygo: no workspace named {}", esc(arg)))),
         Err(StateError::Newer { .. }) => return Err(ForgetError::Line(NEWER.into())),
@@ -713,7 +714,10 @@ fn forget_run(
             check_readable(&store, &ws, tmux, tmux_env)?;
             (ws.name.clone(), ws)
         }
-        Err(_) => (id.clone(), check_invalid(&store, &id, tmux, tmux_env)?),
+        Err(_) => {
+            readable = false;
+            (id.clone(), check_invalid(&store, &id, tmux, tmux_env)?)
+        }
     };
     // S§7.6 step 1: held until this function returns, after `remove`.
     let _sync = sync_lock(paths, &id, &label)?;
@@ -726,7 +730,7 @@ fn forget_run(
     let mail = mail_lock(&store, &label)?;
     // S§7.6 step 4 (FX-28): under `mail/lock`, before the rename; an `Err` drops `mail` before `op` (review F7).
     before_rename(&ws).map_err(|reason| ForgetError::Line(format!("zygo: cannot forget {label}: {reason}")))?;
-    remove(paths, &store, &id, &label, op, mail).map_err(ForgetError::Line)
+    remove(paths, &store, &id, &label, readable, op, mail).map_err(ForgetError::Line)
 }
 
 /// S§7.6 step 4 (FX-24; M§5 P1, the removal of every maildir): `mail/lock` taken exclusive, waiting at most
@@ -911,7 +915,7 @@ fn check_invalid(store: &Store, id: &str, tmux: &Path, tmux_env: Option<&OsStr>)
 /// `<state>/mail/lock`; each taker checks that ([`crate::state::lock_is_at`]) and finds no workspace, whatever a
 /// `zygo up` of the same id wrote after `op` was released (FX-24 review R2 F3). On an early return the parameters drop
 /// in reverse order, `mail` before `op`, too.
-fn remove(paths: &Paths, store: &Store, id: &str, label: &str, op: OpLock, mail: Option<FileLock>) -> Result<String, String> {
+fn remove(paths: &Paths, store: &Store, id: &str, label: &str, readable: bool, op: OpLock, mail: Option<FileLock>) -> Result<String, String> {
     let cannot = |e: &dyn fmt::Display| format!("zygo: cannot forget {label}: {e}");
     let lock = match lock_file(&store.dir().join("lock"), snapshot::OP_WAIT) {
         Ok(Some(f)) => f,
@@ -919,12 +923,18 @@ fn remove(paths: &Paths, store: &Store, id: &str, label: &str, op: OpLock, mail:
         Err(e) => return Err(cannot(&e)),
     };
     // E§5.8: a join takes no `op.lock`, so a session can join after `check_readable`; under `lock` no join writes, so
-    // this read is the state that the rename moves. A state that cannot be read now goes on as the checks decided.
-    if let Ok(Some(ws)) = read_capped(store) {
-        let live = store.live_direct(&ws);
-        if !live.is_empty() {
-            return Err(direct_line(&ws.name, &live));
+    // this read is the state that the rename moves. D8: a `Newer` state, or any error after a readable first read,
+    // refuses and deletes nothing; a state that was not readable at the first read goes on as the checks decided.
+    match read_capped(store) {
+        Ok(Some(ws)) => {
+            let live = store.live_direct(&ws);
+            if !live.is_empty() {
+                return Err(direct_line(&ws.name, &live));
+            }
         }
+        Err(StateError::Newer { .. }) => return Err(NEWER.into()),
+        Err(e) if readable => return Err(cannot(&e)),
+        Ok(None) | Err(_) => {}
     }
     fire(store.dir(), "forget_before_state").map_err(|e| cannot(&e))?;
     let tomb = tombstone(paths, id);

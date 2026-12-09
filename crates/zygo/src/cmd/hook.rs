@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Instant;
 
-use zygo_core::esc;
 use zygo_core::hook::{guarded, HookFn, HookInput, HookOutput};
 use zygo_core::module::Toggles;
 use zygo_core::overrides::Overrides;
@@ -12,6 +11,7 @@ use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
+use zygo_core::{esc, esc_lines};
 use zygo_hooks::statusline;
 use zygo_plugin_host::hook_reply::contract_keys;
 use zygo_plugin_host::session::Session;
@@ -93,7 +93,7 @@ fn statusline_hud(_input: &HookInput) -> anyhow::Result<HookOutput> {
     statusline::data::log_width(&dir, source, width);
     let data =
         statusline::data::collect(Box::new(std::io::stdin()), &dir.root, &Paths::from_env(), &env, start + statusline::BOUND, &super::update::newer);
-    let settings = statusline::settings(&Overrides::load(&dir), SessionView::load(&dir).ok().as_ref());
+    let settings = statusline::settings(&Overrides::load(&dir), data.view.as_ref());
     let render_env = statusline::render::RenderEnv::from_env(&env, &settings);
     Ok(HookOutput::Text(statusline::render::render(&data, &render_env, &settings)))
 }
@@ -156,8 +156,9 @@ const TEXT_EVENT: &str = "message";
 /// The output of the replies of the plugin hooks `workspace` (PH-23): a reply that starts with a line feed is the
 /// error of the call, the one stderr line of C6 (the rest of the text); a JSON object keeps the keys of the client
 /// contract and is merged as in [`run_plugin_hooks`]; for the event [`TEXT_EVENT`] the first reply that is no JSON
-/// object is the plain text output; any other reply is dropped with one session-log line. Each text passes the scrub of
-/// module text (PH§6.16).
+/// object is the plain text output, on one line (`esc`: the OpenCode plugin reads the first line only); any other reply is
+/// dropped with one session-log line. Each text passes the scrub of module text (PH§6.16); the texts of JSON objects
+/// keep their line feeds (`esc_lines`, D6).
 fn workspace_output(event: &str, texts: Vec<(String, String)>, ctx: &HookCtx) -> anyhow::Result<HookOutput> {
     let mut objects = Vec::new();
     let mut plain = None;
@@ -192,7 +193,7 @@ pub struct HookCtx<'a> {
 
 /// The merged output of each plugin hook of `name`, in contribution order (PH§6.3 row "Hook"): each reply is a JSON
 /// object that keeps the keys of the client contract, with each text through the scrub of module text
-/// ([`zygo_core::esc`], PH§6.16). A fault is an absent contribution: the host writes its log line and counts it
+/// ([`zygo_core::esc_lines`], D6, PH§6.16: line feeds stay, other control characters are escaped). A fault is an absent contribution: the host writes its log line and counts it
 /// (PH§6.5). A session with no `plugins.json`, or with no plugin, gives `None` and starts no engine. A plugin whose
 /// `[features]` toggle is off is not called (D21).
 pub fn run_plugin_hooks(name: &str, input: &HookInput, ctx: &HookCtx) -> HookOutput {

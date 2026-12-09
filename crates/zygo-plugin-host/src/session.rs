@@ -40,10 +40,37 @@ impl LogSink for SessionLog {
     }
 }
 
+/// The log of the plugins of a verb outside a session: a file that stays after the run. The rules of
+/// `SessionDir::append_log`: no symlink, a regular file, mode 0600, one line per entry.
+struct FileLog(PathBuf);
+
+impl LogSink for FileLog {
+    fn line(&self, line: &str) {
+        use std::io::Write;
+        let mut o = std::fs::OpenOptions::new();
+        o.append(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+        }
+        let Ok(mut f) = o.open(&self.0) else { return };
+        if !f.metadata().is_ok_and(|m| m.file_type().is_file()) {
+            return;
+        }
+        let mut text = line.replace(['\n', '\r'], " ");
+        text.push('\n');
+        let _ = f.write_all(text.as_bytes());
+    }
+}
+
 /// The options of a session's plugins beyond the session folder: the CLI mode of the process (D42) and the test seams
 /// of D49. `Default` is production: the system clock, the config of the paths, no seam.
 #[derive(Clone, Default)]
 pub struct SessionOpts {
+    /// A log file for the host lines in place of the session log: a verb outside a session, whose session folder
+    /// does not stay.
+    pub log_file: Option<PathBuf>,
     /// True in a `zygo <verb>` process (D42).
     pub cli: bool,
     /// The wall clock; `None` is the system clock.
@@ -209,7 +236,10 @@ impl Session {
 
     /// [`Session::open`] with the options `opts`.
     pub fn open_with(dir: &SessionDir, paths: &Paths, git: GitBuilder, opts: SessionOpts) -> Session {
-        let log: Arc<dyn LogSink> = Arc::new(SessionLog(dir.clone()));
+        let log: Arc<dyn LogSink> = match &opts.log_file {
+            Some(f) => Arc::new(FileLog(f.clone())),
+            None => Arc::new(SessionLog(dir.clone())),
+        };
         let active = ActiveSet::load(dir).unwrap_or_default();
         let session = dir.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let faults = UsageFaults::new(&paths.usage_db, &session);

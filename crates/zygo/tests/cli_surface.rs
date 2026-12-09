@@ -776,6 +776,7 @@ fn with_config(config: &str, args: &[&str]) -> std::process::Output {
         .env("LOCALAPPDATA", d.path())
         .env("APPDATA", d.path())
         .env("ZYGO_CONFIG", d.path().join("config.toml"))
+        .env("GIT_CEILING_DIRECTORIES", d.path().parent().unwrap())
         .env_remove("ZYGO_SESSION_DIR")
         .env_remove("ZYGO_AGENT")
         .env_remove("XDG_DATA_HOME")

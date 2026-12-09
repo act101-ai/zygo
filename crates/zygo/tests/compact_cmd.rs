@@ -109,7 +109,13 @@ fn zygo(home: &Path, args: &[&str], env: &Env, stdin: &[u8]) -> (i32, String, St
 /// `zygo <args>` in `home` with `env`, all three streams piped; the caller feeds stdin.
 fn spawn_zygo(home: &Path, args: &[&str], env: &Env) -> std::process::Child {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
-    cmd.args(args).current_dir(home).env("HOME", home).env("LOCALAPPDATA", home).env("APPDATA", home).env("ZYGO_CONFIG", home.join("config.toml"));
+    cmd.args(args)
+        .current_dir(home)
+        .env("HOME", home)
+        .env("LOCALAPPDATA", home)
+        .env("APPDATA", home)
+        .env("ZYGO_CONFIG", home.join("config.toml"))
+        .env("GIT_CEILING_DIRECTORIES", home.parent().unwrap());
     for (k, v) in [("ZYGO_SESSION", env.session.map(Path::new)), ("ZYGO_SESSION_DIR", env.dir), ("ZYGO_AGENT", env.agent.map(Path::new))] {
         match v {
             Some(v) => cmd.env(k, v),

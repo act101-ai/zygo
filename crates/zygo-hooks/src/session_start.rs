@@ -13,6 +13,7 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
+use zygo_work::repo::Checkout;
 
 use crate::session_text::{build_with, mechanics_with, session_plugin_sentences};
 use crate::workspace;
@@ -32,13 +33,17 @@ pub fn run_in(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutput>
     }
     let v = SessionView::load(dir)?;
     lead_edit_at_start(input, dir, &v);
-    Ok(output(v.agent, text_of(dir, &v, cwd_of(input))))
+    Ok(output(v.agent, text_of(dir, &v, checkout_of(input).as_ref())))
 }
 
 /// Lead quick-edit design L§6.12, for a `SessionStart` of the main loop: `source` `clear` ends the execute run (the
 /// record is deleted); `source` `compact` or `clear` resets the lead edit count of the checkout of the input `cwd`, as
 /// `/zygo:lead-edit reset` does, when lead quick edit is on. Each failure (no absolute `cwd`, no repository, a git
 /// error or the bound, a write error) is silent: it changes no output of the hook (C6).
+///
+/// The reset finds its checkout by the rules of the guard (`checkout_count`: the canonical top key, a mount point in
+/// the work tree, no `GIT_CEILING_DIRECTORIES`, no `GIT_TRACE*`) and under its own bound. The live work item finds
+/// its checkout by the rules of `zygo work`, under its own bound, so a slow count never starves it.
 fn lead_edit_at_start(input: &HookInput, dir: &SessionDir, v: &SessionView) {
     if input.has_agent_id || input.event.as_deref() != Some("SessionStart") {
         return;
@@ -50,7 +55,7 @@ fn lead_edit_at_start(input: &HookInput, dir: &SessionDir, v: &SessionView) {
     if !matches!(source, Some("compact" | "clear")) || !v.lead_quick_edit() {
         return;
     }
-    let Some(cwd) = input.raw.get("cwd").and_then(Value::as_str).map(Path::new).filter(|c| c.is_absolute()) else { return };
+    let Some(cwd) = cwd_of(input) else { return };
     let deadline = std::time::Instant::now() + zygo_work::repo::bound();
     if let Ok(Some((top, base))) = zygo_work::lead_edit::checkout_count(cwd, deadline)
         && std::time::Instant::now() < deadline
@@ -80,6 +85,12 @@ fn subagent_text(dir: &SessionDir) -> anyhow::Result<HookOutput> {
     Ok(HookOutput::Text(mechanics_with_overrides(dir, &SessionView::load(dir)?)))
 }
 
+/// The checkout of the absolute `cwd` of the hook input, under its own bound. None: no `cwd`, no
+/// repository, a git error or the bound.
+fn checkout_of(input: &HookInput) -> Option<Checkout> {
+    zygo_work::repo::checkout(cwd_of(input)?, std::time::Instant::now() + zygo_work::repo::bound())
+}
+
 /// The absolute `cwd` of the hook input, if it has one.
 fn cwd_of(input: &HookInput) -> Option<&Path> {
     input.raw.get("cwd").and_then(Value::as_str).map(Path::new).filter(|c| c.is_absolute())
@@ -88,12 +99,11 @@ fn cwd_of(input: &HookInput) -> Option<&Path> {
 /// `v` with its work item resolved live for `cwd` (§13.2 note 2026-12-06): by detection only, by the rule of
 /// `zygo work`. The same unit as stored keeps the stored title; another unit has no title (no lookup). No `cwd`, no
 /// repository, a git error or no live unit: the stored value stays.
-fn with_live_work_item(dir: &SessionDir, v: &mut SessionView, cwd: Option<&Path>) {
-    let Some(cwd) = cwd else { return };
-    let Some(co) = zygo_work::repo::checkout(cwd, std::time::Instant::now() + zygo_work::repo::bound()) else { return };
-    let (m, _) = zygo_work::hooks::session_config(&Paths::from_env(), Some(dir), Some(co.top));
+fn with_live_work_item(dir: &SessionDir, v: &mut SessionView, co: Option<&Checkout>) {
+    let Some(co) = co else { return };
+    let (m, _) = zygo_work::hooks::session_config(&Paths::from_env(), Some(dir), Some(co.top.clone()));
     let Some(m) = m else { return };
-    let Some(live) = zygo_work::current::resolve_unit(cwd, &m.config.work) else { return };
+    let Some(live) = zygo_work::current::resolve_unit_at(co, &m.config.work) else { return };
     let unit = live.unit();
     if v.work_item.as_ref().is_some_and(|w| w.unit == unit) {
         return;
@@ -103,9 +113,9 @@ fn with_live_work_item(dir: &SessionDir, v: &mut SessionView, cwd: Option<&Path>
 
 /// The session text of `v` with the overrides of the session folder applied, the live work item and the sentences of
 /// the session's plugins (plugin host design PH§6.3).
-fn text_of(dir: &SessionDir, v: &SessionView, cwd: Option<&Path>) -> String {
+fn text_of(dir: &SessionDir, v: &SessionView, co: Option<&Checkout>) -> String {
     let mut v = with_overrides(dir, v);
-    with_live_work_item(dir, &mut v, cwd);
+    with_live_work_item(dir, &mut v, co);
     build_with(&v, &session_plugin_sentences(dir, &Paths::from_env(), &v))
 }
 
@@ -543,7 +553,7 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         // read is printed with no note, and the refusal is the one stderr line.
         error_line(&format!("{e:#}"));
         return Ok(match SessionView::load(dir) {
-            Ok(v) => output(v.agent, text_of(dir, &v, cwd_of(input))),
+            Ok(v) => output(v.agent, text_of(dir, &v, checkout_of(input).as_ref())),
             Err(_) => HookOutput::None,
         });
     }
@@ -553,7 +563,7 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         Err(_) if member && is_link(&dir.view_json()) => {
             dir.append_log(&format!("workspace hook session-start: {}: is a link; not read", dir.view_json().display()));
             return Ok(match SessionView::load_through_link(dir) {
-                Ok(v) => output(v.agent, text_of(dir, &v, cwd_of(input))),
+                Ok(v) => output(v.agent, text_of(dir, &v, checkout_of(input).as_ref())),
                 Err(_) => HookOutput::None,
             });
         }
@@ -564,7 +574,7 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         Err(e) => return Err(e),
     };
     lead_edit_at_start(input, dir, &v);
-    let text = text_of(dir, &v, cwd_of(input));
+    let text = text_of(dir, &v, checkout_of(input).as_ref());
     if v.workspace.is_none() || workspace::check_folder(dir).is_err() {
         return Ok(output(v.agent, text));
     }

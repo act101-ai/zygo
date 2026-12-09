@@ -113,6 +113,7 @@ fn data(v: &Value) -> HudData {
         plugins: Vec::new(),
         plugin_lines: Vec::new(),
         plugins_missing: false,
+        view: None,
     }
 }
 

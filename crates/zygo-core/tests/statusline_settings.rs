@@ -41,14 +41,14 @@ fn slprogram_read_over_and_to_value() {
     // One rule with the picker (`zygo_work::plan::program_name`).
     assert!(zygo_core::statusline::program_name("a..b") && !zygo_core::statusline::program_name("a/b"));
     for (v, reason) in [
-        (json!(""), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
-        (json!("a/b"), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
-        (json!(".."), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
-        (json!("a b"), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
-        (json!(".hidden"), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
-        (json!("é"), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
-        (json!("x".repeat(49)), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
-        (json!("a:b"), "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not ."),
+        (json!(""), zygo_core::statusline::BAD_PROGRAM),
+        (json!("a/b"), zygo_core::statusline::BAD_PROGRAM),
+        (json!(".."), zygo_core::statusline::BAD_PROGRAM),
+        (json!("a b"), zygo_core::statusline::BAD_PROGRAM),
+        (json!(".hidden"), zygo_core::statusline::BAD_PROGRAM),
+        (json!("é"), zygo_core::statusline::BAD_PROGRAM),
+        (json!("x".repeat(49)), zygo_core::statusline::BAD_PROGRAM),
+        (json!("a:b"), zygo_core::statusline::BAD_PROGRAM),
         (json!(3), "expected a program name"),
         (json!(null), "expected a program name"),
     ] {
@@ -392,6 +392,7 @@ fn slprogram_path_form_is_accepted_and_bad_paths_are_refused() {
         assert_eq!(want.over(&low).program.as_deref(), Some(ok));
         assert_eq!(want.to_value(), json!({"program": ok}));
     }
+    assert!(BAD_PROGRAM.contains("docs/<dir>/<program>"), "the reason names the path form: {BAD_PROGRAM}");
     for bad in ["docs/sdlc", "docs/sdlc/foo/bar", "docs/sdlc/../foo", "../docs/sdlc/foo", "/docs/sdlc/foo", "docs/sdlc/f oo", "foo/graph.md", "a/b"] {
         assert_eq!(check_program(bad), Err(BAD_PROGRAM), "{bad}");
         assert_eq!(Settings::read(&json!({"program": bad})), (Settings::default(), vec![fault("program", BAD_PROGRAM)]), "{bad}");

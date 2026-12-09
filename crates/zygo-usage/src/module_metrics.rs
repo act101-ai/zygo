@@ -10,7 +10,7 @@ use crate::{
     carry::Rates,
     query::name_at,
     query::{tool_call_stats_in, Filter},
-    savings::{has_table, savings_in},
+    savings::{has_table, savings_in, Savings},
     schema::{ToolCallStats, LATENCY_MS_CAP},
     store::Store,
 };
@@ -27,8 +27,8 @@ pub enum MetricValue {
     },
 }
 
-/// The function of one metric: it reads through the report's transaction and writes nothing.
-pub type MetricFn = fn(&Transaction<'_>, &Filter, &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<MetricValue>;
+/// The function of one metric: it reads the savings that the report computed one time and writes nothing.
+pub type MetricFn = fn(&Savings) -> MetricValue;
 
 /// One row of the behavior table `METRICS` (HC§6.1): the declared metric name and its function.
 pub struct Metric {
@@ -42,15 +42,14 @@ pub struct Metric {
 pub const METRICS: &[Metric] = &[Metric { name: "kept_out", run: kept_out }, Metric { name: "spend_avoided", run: spend_avoided }];
 
 /// `results` `kept_out`: the net tokens kept out of context (O§6.2), as `Store::report` gives them for `f`.
-fn kept_out(tx: &Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<MetricValue> {
-    Ok(MetricValue::Tokens(savings_in(tx, f, rates)?.kept_out_tokens))
+fn kept_out(v: &Savings) -> MetricValue {
+    MetricValue::Tokens(v.kept_out_tokens)
 }
 
 /// `results` `spend_avoided`: the carried spend (O§6.3) and the count of unpriced requests, as `Store::report` gives
 /// them for `f`.
-fn spend_avoided(tx: &Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<MetricValue> {
-    let v = savings_in(tx, f, rates)?;
-    Ok(MetricValue::Usd { usd: v.spend_usd, unpriced: v.unpriced })
+fn spend_avoided(v: &Savings) -> MetricValue {
+    MetricValue::Usd { usd: v.spend_usd, unpriced: v.unpriced }
 }
 
 /// The value of one declared metric of `module`.
@@ -77,11 +76,13 @@ impl Store {
         // One deferred read transaction: every value comes from the same snapshot.
         let tx = self.conn.unchecked_transaction()?;
         let tools = tool_call_stats_in(&tx, f)?;
+        // The savings query runs one time; each savings metric reads its figure from the result.
+        let savings = savings_in(&tx, f, rates)?;
         let mut metrics = Vec::new();
         for module in Module::ALL {
             for d in module.spec().metrics {
                 let row = METRICS.iter().find(|m| m.name == d.name).ok_or_else(|| anyhow!("metric {}: no row in the METRICS table", d.name))?;
-                metrics.push(MetricResult { module, name: d.name, value: (row.run)(&tx, f, rates)? });
+                metrics.push(MetricResult { module, name: d.name, value: (row.run)(&savings) });
             }
         }
         tx.finish()?;

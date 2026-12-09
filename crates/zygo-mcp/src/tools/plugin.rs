@@ -144,6 +144,10 @@ impl Tool for PluginTool {
         self.def.clone()
     }
 
+    fn plugin_label(&self) -> Option<String> {
+        Some(self.plugin.clone())
+    }
+
     /// The plugin's `call(name, args)`. Arguments that the input schema refuses ([`invalid_params`]) are invalid
     /// params, with no call. A result with `is-error` is an error result with the plugin's text; a fault is an error
     /// result that names the plugin (PH§6.5).

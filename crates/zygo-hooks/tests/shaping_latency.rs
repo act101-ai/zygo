@@ -34,6 +34,14 @@ fn serial() -> MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A debug build measures nothing: the budget holds for release only (O§8.5, D13). Say so, and skip the run.
+fn debug_build() -> bool {
+    if cfg!(debug_assertions) {
+        eprintln!("shaping_latency: debug build, nothing measured; run: cargo test -p zygo-hooks --release --test shaping_latency -- --ignored");
+    }
+    cfg!(debug_assertions)
+}
+
 /// Nearest rank: the `q`-th percentile of `sorted` (Decision 6).
 fn percentile(sorted: &[Duration], q: usize) -> Duration {
     sorted[(q * sorted.len()).div_ceil(100) - 1]
@@ -210,6 +218,9 @@ fn steps_over(n: usize, budget: Duration) -> Vec<String> {
 #[ignore = "timing: shaping latency budget, run on demand"]
 fn shaping_steps_on_64_kib_p95_within_5_ms() {
     let _g = serial();
+    if debug_build() {
+        return;
+    }
     let over = steps_over(STEPS_SMALL_BYTES, STEPS_SMALL_P95);
     assert!(over.is_empty(), "O§8.5 steps on 64 KiB, p95 > 5 ms: {over:?}");
 }
@@ -218,6 +229,9 @@ fn shaping_steps_on_64_kib_p95_within_5_ms() {
 #[ignore = "timing: shaping latency budget, run on demand"]
 fn shaping_steps_on_4_mib_p95_within_100_ms() {
     let _g = serial();
+    if debug_build() {
+        return;
+    }
     let over = steps_over(STEPS_LARGE_BYTES, STEPS_LARGE_P95);
     assert!(over.is_empty(), "O§8.5 steps on 4 MiB, p95 > 100 ms: {over:?}");
 }
@@ -248,6 +262,9 @@ fn cr_heavy_4_mib() -> Vec<(&'static str, String)> {
 #[ignore = "timing: shaping latency budget, run on demand"]
 fn clean_cr_heavy_4_mib_p95_within_100_ms() {
     let _g = serial();
+    if debug_build() {
+        return;
+    }
     let mut over = vec![];
     for (name, text) in cr_heavy_4_mib() {
         assert!(text.len() <= STEPS_LARGE_BYTES, "{name}");
@@ -271,6 +288,9 @@ fn clean_cr_heavy_4_mib_p95_within_100_ms() {
 #[ignore = "timing: shaping latency budget, run on demand"]
 fn hook_process_shape_on_p95_within_50_ms_of_shape_off() {
     let _g = serial();
+    if debug_build() {
+        return;
+    }
     let big = largest();
     let input = serde_json::to_vec(&shaping::hook_input(&big)).unwrap();
     let (on, off) = (session(true), session(false));
@@ -291,6 +311,9 @@ fn hook_process_shape_on_p95_within_50_ms_of_shape_off() {
 #[ignore = "timing: shaping latency budget, run on demand"]
 fn hook_process_under_write_lock_p95_within_hook_db_bound_plus_50_ms() {
     let _g = serial();
+    if debug_build() {
+        return;
+    }
     let input = serde_json::to_vec(&shaping::hook_input(&largest())).unwrap();
     let t = session(true);
     let lock = rusqlite::Connection::open(t.path().join("usage.db")).unwrap();
