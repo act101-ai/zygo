@@ -29,3 +29,4 @@
 - `docs/live-checks.md` still calls `L.2n` a note and "the work of node EN-7" [docs/live-checks.md:715] (found in ML-4)
 - `live-mail.sh --en1` accepts a stale `ZYGO_BIN` that loads the wrong plugin set [scripts/premises/live-mail.sh] (found in ML-4)
 - `zygo marketplace add` takes only one `--enable` [crates/zygo/src/cmd/mod.rs:526] (found in ML-4)
+- `clone_url` accepts `.` and `..` as an owner or repo name (`github:o/..`) [crates/zygo-plugins/src/sync.rs] (found in MP-1)
