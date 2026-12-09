@@ -54,7 +54,7 @@
 | DR-1 | Each `zygo doctor` line and each launch notice tells the truth about the session · 8 🥟 | ST-1, MP-2 | TODO | judgment | — |
 | SP-1 | Each spec, user doc and module comment named by the phase 11 spec-gap lines states the code as built · 3 🥟 | CI-1, MP-5, DR-1, BG-2, US-1, SL-1 | TODO | mechanical | — |
 | AL-1 | A `main` of act-lite that zygo's plugin check refuses cannot merge · 1 🥟 | — | DONE | implementation | 8c6fbd77; acceptance pass |
-| SL-1 | The status line and `zygo plan` find the plan of a git worktree · 2 🥟 | — | TODO | implementation | — |
+| SL-1 | The status line and `zygo plan` find the plan of a git worktree · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/phase11/SL-1; attempts=0 |
 | RL-1 | The workspace builds as version 0.9.1, and the global backlog holds no line that phase 11 closed · 1 🥟 | SP-1, ML-1, ML-2, ML-3, PX-1, AL-1, SL-1 | TODO | mechanical | — |
 
 ## Log
