@@ -15,11 +15,16 @@ mod update_ws;
 
 use update_common::*;
 
+/// Held for the whole of each test: the tests assert time bounds, so no two of them run at the same time, with or
+/// without `--test-threads=1`.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 mod start_check {
     use super::*;
 
     #[test] // auto-update #6
     fn an_unreachable_server_is_silent_and_bounded() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         // Nothing listens: the connection is refused.
         let closed = dead_port::closed_port();
         // Listens and never accepts: the connection opens (backlog) and no reply comes.
@@ -56,6 +61,7 @@ mod workspace_check {
 
     #[test] // M5 round 2 finding 5, round 3 finding 3: a server that accepts and never answers ends at the 2 s bound
     fn ws_run_with_a_stalled_server_starts_the_member_at_the_bound() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         // The total time limit of the check (auto-update design, "Check").
         const BOUND: Duration = Duration::from_secs(2);
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -79,6 +85,7 @@ mod workspace_check {
 
     #[test] // M5 round 2 finding 5: `n`, `s` and `skip` start the member and install nothing; `s` and `skip` keep the skip
     fn ws_run_other_answers_start_the_member() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         for (answer, skip) in [(&b"n\n"[..], None), (b"s\n", Some(NEW)), (b"skip\n", Some(NEW))] {
             let h = locked(Harness::no_tmux);
             let f = Fixture::start(vec![version_file(NEW)]);
