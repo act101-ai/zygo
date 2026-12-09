@@ -48,6 +48,7 @@ fn run(home: &Path, name: &str, sd: Option<&SessionDir>, stdin: &[u8]) -> (Optio
         .env("LOCALAPPDATA", home)
         .env("APPDATA", home)
         .env("ZYGO_CONFIG", home.join("config.toml"))
+        .env("GIT_CEILING_DIRECTORIES", home.parent().unwrap())
         .env_remove("ZYGO_AGENT")
         .current_dir(home);
     match sd {
