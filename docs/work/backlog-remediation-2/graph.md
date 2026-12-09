@@ -42,7 +42,7 @@
 | C4 | No test copies a test binary into the temp folder · 2 🥟 | — | DONE | implementation | f52fd4c9; acceptance pass |
 | C5 | The ignore file, the install guide, the WIT comment and the marketplace spec match the code · 1 🥟 | — | DONE | mechanical | db32f390; acceptance pass |
 | S1 | `zygo statusline program docs/sdlc/foo` shows the `docs/sdlc/foo` graph when `docs/work/foo` also exists, at each config layer · 3 🥟 | — | DONE | implementation | 1bc50835; acceptance pass |
-| S2 | A `plan_status` report with `program: docs/sdlc/foo` shows that graph, and the tool description names the path form · 2 🥟 | S1 | TODO | implementation | — |
+| S2 | A `plan_status` report with `program: docs/sdlc/foo` shows that graph, and the tool description names the path form · 2 🥟 | S1 | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/S2; attempts=0 |
 
 ## Log
 
