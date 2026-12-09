@@ -390,7 +390,7 @@ fn auth_list_without_a_provider_lists_every_provider() {
          openai env:OPENAI_API_KEY missing\n\
          sub default {} no login\n\
          viaenv env:{ENV_VAR} set\n\
-         server no key\n",
+         server token no key\n",
         chat.display(),
         home.join(".claude").display(),
         codex.display(),

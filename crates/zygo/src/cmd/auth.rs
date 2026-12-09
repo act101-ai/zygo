@@ -1,5 +1,5 @@
 //! `zygo auth <provider> <verb>` (auth providers design A§5.7, A-G4): the credential of a configured provider, by its
-//! kind. `zygo auth list` (no provider) prints the `list` lines of every configured provider (D69) and the `server` line. `zygo auth server add|list|rm` is the team server token (HB-6, D4). A key is read from stdin, never from argv, and never printed. `zygo keys` is removed (A-D18). A `claude` or
+//! kind. `zygo auth list` (no provider) prints the `list` lines of every configured provider (D69) and the `server token` line. `zygo auth server add|list|rm` is the team server token (HB-6, D4). A key is read from stdin, never from argv, and never printed. `zygo keys` is removed (A-D18). A `claude` or
 //! `codex` account is a directory that the vendor program logs in to (A-D26); no output holds a token (A-G5).
 
 use clap::{Parser, ValueEnum};
@@ -104,7 +104,6 @@ pub fn read_line_secret(r: &mut dyn BufRead) -> io::Result<String> {
 pub fn run() -> i32 {
     let tokens: Vec<String> = std::env::args().skip(2).collect();
     let ctx = LoadContext { paths: Paths::from_env(), repo: std::env::current_dir().ok(), team: None };
-    let store = keys::default_store(&ctx.paths);
     let mut read = || {
         if io::stdin().is_terminal() {
             super::print_err("key: ");
@@ -113,7 +112,38 @@ pub fn run() -> i32 {
             read_line_secret(&mut io::stdin().lock())
         }
     };
-    run_in(&tokens, &ctx, &store, &|n| std::env::var_os(n), &mut read, &mut io::stdout(), &mut io::stderr())
+    run_probing(&tokens, &ctx, &|| keys::default_store(&ctx.paths), &|n| std::env::var_os(n), &mut read, &mut io::stdout(), &mut io::stderr())
+}
+
+/// The arguments of `zygo auth`: `Ok(None)` for the one token `list` (D69: the list of every provider; it was an
+/// exit 2 before, so no form changes meaning; a provider named `list` keeps `zygo auth list <verb>`). `Err` is the
+/// exit code, after the usage or `--help` text.
+fn parse_args(tokens: &[String]) -> Result<Option<AuthArgs>, i32> {
+    if matches!(tokens, [t] if t == "list") {
+        return Ok(None);
+    }
+    AuthArgs::try_parse_from(tokens).map(Some).map_err(|e| {
+        let _ = e.print();
+        e.exit_code()
+    })
+}
+
+/// `zygo auth` with the key store made by `probe`: the arguments parse first, so a bad argument or `--help` never
+/// probes the OS key store.
+fn run_probing<S: SecretStore>(
+    tokens: &[String],
+    ctx: &LoadContext,
+    probe: &dyn Fn() -> S,
+    env: &dyn Fn(&str) -> Option<OsString>,
+    read: &mut dyn FnMut() -> io::Result<String>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    if let Err(code) = parse_args(tokens) {
+        return code;
+    }
+    let store = probe();
+    run_in(tokens, ctx, &store, env, read, out, err)
 }
 
 /// `zygo auth` with the arguments after `auth`, the config of `ctx`, the key store `s`, the environment `env` and the
@@ -127,19 +157,9 @@ pub fn run_in(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    // D69: the one token `list` is the list of every provider. It was an exit 2 before (no verb), so no form changes
-    // meaning; a provider named `list` keeps `zygo auth list <verb>`.
-    let all = matches!(tokens, [t] if t == "list");
-    let args = if all {
-        None
-    } else {
-        match AuthArgs::try_parse_from(tokens) {
-            Ok(a) => Some(a),
-            Err(e) => {
-                let _ = e.print();
-                return e.exit_code();
-            }
-        }
+    let args = match parse_args(tokens) {
+        Ok(a) => a,
+        Err(code) => return code,
     };
     let merged = match load(ctx) {
         Ok(m) => m,
@@ -159,10 +179,9 @@ pub fn run_in(
                 code = 1;
             }
         }
-        // The `server` line: the team server token (HB-6, D4).
-        if server(Verb::List, None, &merged.config.server.token, s, env, read, out, err) != 0 {
-            code = 1;
-        }
+        // The team server token line (HB-6, D4). It starts with `server token`, so a provider named `server` (D7) keeps
+        // its own `server` line. A store read error is marked on the line; the exit stays as for a provider's `list`.
+        let _ = key_list("server token", merged.config.server.token.as_ref(), s, env, out, err);
         return code;
     };
     let p = args.provider.as_str();
@@ -924,7 +943,9 @@ fn codex_add(lx: &LoginCtx, acct: &str, out: &mut dyn Write, err: &mut dyn Write
 /// Writes the `list` line of the `codex` account `acct` and returns its directory; `Err` is an exit code.
 fn codex_list(lx: &LoginCtx, acct: &str, out: &mut dyn Write, err: &mut dyn Write) -> Result<PathBuf, i32> {
     let dir = codex_dir(lx, acct, err)?;
-    let _ = writeln!(out, "{} {acct} {} {}", lx.p, dir.display(), codex_words(codex::state(&dir, SystemTime::now())));
+    // As the Claude list: a linked account folder shows the directory it points to.
+    let shown = claude_folder(&dir).unwrap_or_else(|| dir.clone());
+    let _ = writeln!(out, "{} {acct} {} {}", lx.p, shown.display(), codex_words(codex::state(&dir, SystemTime::now())));
     Ok(dir)
 }
 
@@ -1237,5 +1258,77 @@ mod tests {
         let (_, out, _) = go(&["viaenv", "list"], &s, Some("present"), "", &ctx);
         assert_eq!(out, "viaenv env:ZYGO_N5_LIST set\n");
         assert!(!out.contains("present"));
+    }
+
+    /// A config with a provider named `server` (D7) and a Codex provider on the account `lnk`.
+    fn write_cfg(ctx: &LoadContext, cfg: &str) {
+        std::fs::write(&ctx.paths.config_file, cfg).unwrap();
+    }
+
+    #[test]
+    fn list_gives_one_server_line_for_a_provider_named_server_and_one_server_token_line() {
+        let (_d, ctx) = fixture();
+        write_cfg(&ctx, "[provider.server]\nbase_url = \"https://s.example.invalid\"\ndialects = [\"anthropic\"]\nkey = \"keychain:srv\"\n");
+        let s = MemStore::new();
+        let (_, out, _) = go(&["list"], &s, None, "", &ctx);
+        let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("server")).collect();
+        assert_eq!(lines, ["server keychain:srv missing", "server token no key"], "{out}");
+        assert_eq!(out.lines().filter(|l| l.starts_with("server token")).count(), 1);
+    }
+
+    #[test]
+    fn a_bad_argument_is_answered_before_any_store_probe() {
+        let (_d, ctx) = fixture();
+        let probed = std::cell::Cell::new(false);
+        let toks: Vec<String> = vec!["acme".into(), "bogus-verb".into()];
+        let mut read = || -> io::Result<String> { panic!("no key read") };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run_probing(
+            &toks,
+            &ctx,
+            &|| {
+                probed.set(true);
+                MemStore::new()
+            },
+            &|_| None,
+            &mut read,
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 2);
+        assert!(!probed.get(), "the key store was probed");
+        let toks: Vec<String> = vec!["acme".into(), "list".into()];
+        let code = run_probing(
+            &toks,
+            &ctx,
+            &|| {
+                probed.set(true);
+                MemStore::new()
+            },
+            &|_| None,
+            &mut read,
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0);
+        assert!(probed.get());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn codex_list_prints_the_target_of_a_linked_account_folder() {
+        let (d, ctx) = fixture();
+        write_cfg(&ctx, "[provider.chat]\nkind = \"codex\"\naccount = \"lnk\"\n");
+        let target = d.path().join("elsewhere");
+        std::fs::create_dir_all(&target).unwrap();
+        let kind_dir = ctx.paths.data_dir.join("auth").join("codex");
+        std::fs::create_dir_all(&kind_dir).unwrap();
+        let link = kind_dir.join("lnk");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let (code, out, err) = go(&["chat", "list"], &MemStore::new(), None, "", &ctx);
+        let want = std::fs::canonicalize(&target).unwrap();
+        assert_eq!(code, 0, "{err}");
+        assert!(out.starts_with(&format!("chat lnk {} ", want.display())), "{out}");
+        assert!(!out.contains(&link.display().to_string()), "{out}");
     }
 }
