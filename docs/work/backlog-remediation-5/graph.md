@@ -14,6 +14,7 @@
 - In CI, no test runs twice — `CLAUDE.md`
 - Format: `cargo fmt --all --check` and `cargo fmt --manifest-path plugins/Cargo.toml --all --check` pass — `CLAUDE.md`
 - The delivery removes the backlog lines that the program closed — `CLAUDE.md`
+- No push until every pass is done, all tests pass and the branch review is complete; each work-graph command runs with `--no-push` — "you don't need to push until everything is done, all tests passing, and branch review complete" (2026-12-09); D11
 
 ## Verification floor
 
