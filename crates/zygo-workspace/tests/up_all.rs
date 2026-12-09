@@ -158,9 +158,9 @@ fn hold(path: PathBuf) -> fs::File {
     f
 }
 
-/// A readable state: `root/.git` made, name, session, paths, loadout `solo`, phase `down`, then `f`.
+/// A readable state: `root` made a repository by `repo()`, name, session, paths, loadout `solo`, phase `down`, then `f`.
 fn ws_state(p: &Paths, id: &str, name: &str, root: &Path, f: impl Fn(&mut Workspace)) -> Store {
-    fs::create_dir_all(root.join(".git")).unwrap();
+    repo(root.parent().unwrap(), root.file_name().unwrap().to_str().unwrap());
     let store = Store::open(p, id);
     store
         .update(S5, &mut |ws| {
