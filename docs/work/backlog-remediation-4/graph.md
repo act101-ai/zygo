@@ -33,7 +33,7 @@
 | E7 | A server refuses a config file that repeats a built-in subscription entry or route · 3 🥟 | — | DONE | judgment | 7de4796b; acceptance pass |
 | E8 | A call of a plugin tool with no registry row writes a `tool_calls` row under the plugin label · 2 🥟 | — | DONE | implementation | 61ddf69e; acceptance pass |
 | E9 | `--standalone=<value>` with a value that is not `true` is refused · 1 🥟 | — | DONE | mechanical | 440f43a5; acceptance pass |
-| E10 | The status-line `program` reason names the path form · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-4/E10; attempts=0 |
+| E10 | The status-line `program` reason names the path form · 1 🥟 | — | DONE | mechanical | 38e85af3; acceptance pass |
 | E11 | The `plan_status` program refusal names the path form · 1 🥟 | — | DONE | mechanical | 1ed61ef1; acceptance pass |
 | E12 | `shaping_latency` measures nothing in a debug build and keeps the O§8.5 budget in release · 2 🥟 | — | DONE | implementation | 15d27224; acceptance pass |
 | E13 | The premise mock upstream sets `TCP_NODELAY` on each connection · 1 🥟 | — | DONE | mechanical | cfb4844f; acceptance pass |
