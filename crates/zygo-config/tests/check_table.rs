@@ -216,3 +216,34 @@ fn account_check_refuses_a_bad_provider_account() {
         assert_eq!(run(ok), Vec::<String>::new(), "{ok:?}");
     }
 }
+
+/// F3, D6: the violations of `zygo config check` on `user` over the real built-in layer: `check_with`, then the serve
+/// origin faults.
+fn served_check(user: &str) -> Vec<(String, String)> {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    let config_file = p.join("config.toml");
+    std::fs::write(&config_file, user).unwrap();
+    let paths = zygo_core::paths::Paths {
+        config_file,
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    };
+    let m = zygo_config::load(&zygo_config::LoadContext { paths, repo: None, team: None }).unwrap();
+    let v = check_with(&m.config, RepositoryLoadout::NotRead);
+    zygo_config::check::with_serve_origin_faults(&m, v).into_iter().map(|v| (v.path, v.message)).collect()
+}
+
+#[test] // F3, D6: with a [serve] token, a file entry equal to the built-in subscription entry is refused; with none it passes
+fn serve_token_check_refuses_a_repeated_builtin_subscription_entry() {
+    let entry = "[provider.claude]\nkind = \"claude\"\n";
+    let serve = "[serve]\ntokens = [{ label = \"alice\", sha256 = \"00\" }]\n";
+    assert_eq!(served_check(entry), Vec::new());
+    assert_eq!(served_check(&format!("{serve}{entry}")), [("provider.claude".to_string(), "subscription providers are local only".to_string())]);
+    assert_eq!(served_check(serve), Vec::new());
+}
