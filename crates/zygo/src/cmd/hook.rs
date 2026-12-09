@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Instant;
 
-use zygo_core::esc;
 use zygo_core::hook::{guarded, HookFn, HookInput, HookOutput};
 use zygo_core::module::Toggles;
 use zygo_core::overrides::Overrides;
@@ -12,6 +11,7 @@ use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
+use zygo_core::{esc, esc_lines};
 use zygo_hooks::statusline;
 use zygo_plugin_host::hook_reply::contract_keys;
 use zygo_plugin_host::session::Session;
@@ -168,7 +168,7 @@ fn workspace_output(event: &str, texts: Vec<(String, String)>, ctx: &HookCtx) ->
         match serde_json::from_str::<serde_json::Value>(&text) {
             Ok(serde_json::Value::Object(m)) => objects.push(contract_keys(m)),
             _ if event == TEXT_EVENT => {
-                plain.get_or_insert_with(|| esc(&text));
+                plain.get_or_insert_with(|| esc_lines(&text));
             }
             _ => ctx.session_dir.append_log(&format!("plugin {label}: hook {WORKSPACE}: the reply is not a JSON object; output dropped")),
         }
