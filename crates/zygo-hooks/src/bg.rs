@@ -376,10 +376,55 @@ mod unix {
         unsafe { libc::kill(-pg, 0) == 0 }
     }
 
-    /// Whether the group of the record `text` may be killed: its leader is alive with the recorded start and this
-    /// user's id, or its leader is gone and the group can still be signalled by a user other than root (a group id
-    /// is not given to a new process while its group exists, so the group is the recorded one).
-    fn target(text: &str) -> Option<i32> {
+    /// The seconds in a `ps -o etime=` text, `[[dd-]hh:]mm:ss`.
+    fn etime_secs(text: &str) -> Option<u64> {
+        let (days, rest) = match text.split_once('-') {
+            Some((d, r)) => (d.parse::<u64>().ok()?, r),
+            None => (0, text),
+        };
+        let mut secs = 0;
+        let mut parts = 0;
+        for part in rest.split(':') {
+            secs = secs * 60 + part.parse::<u64>().ok()?;
+            parts += 1;
+        }
+        (1..=3).contains(&parts).then_some(days * 86_400 + secs)
+    }
+
+    /// The tolerance of the start times: `etime` counts whole seconds, so a start time is up to one second late.
+    const START_SLACK: Duration = Duration::from_secs(2);
+
+    /// Whether a live member of the group `pg` started no later than `record` (the time of the `.pgid` file), read
+    /// from the elapsed time that `ps -A -o pgid=,etime=` gives (Linux and macOS alike). `None` when `ps` fails or its
+    /// output is unreadable: the group is then not killed and its record stays.
+    fn member_older_than(pg: i32, record: std::time::SystemTime) -> Option<bool> {
+        let o = std::process::Command::new("ps").env("LC_ALL", "C").args(["-A", "-o", "pgid=,etime="]).output().ok()?;
+        let now = std::time::SystemTime::now();
+        if !o.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&o.stdout);
+        let mut seen = false;
+        let mut older = false;
+        for line in text.lines() {
+            let mut f = line.split_whitespace();
+            let (Some(g), Some(e)) = (f.next(), f.next()) else { continue };
+            seen = true;
+            if g.parse::<i32>().ok() != Some(pg) {
+                continue;
+            }
+            let Some(age) = etime_secs(e) else { return None };
+            let started = now.checked_sub(Duration::from_secs(age)).unwrap_or(std::time::UNIX_EPOCH);
+            older |= started <= record + START_SLACK;
+        }
+        seen.then_some(older)
+    }
+
+    /// Whether the group of the record `text` (the file `path`) may be killed: its leader is alive with the recorded
+    /// start and this user's id; or its leader is gone, the user is not root, and a live member of the group started
+    /// no later than the record (D9: the group id stays in use while any member lives, so such a member proves the
+    /// group is the recorded one). With no such member the record file is removed and nothing is killed.
+    fn target(text: &str, path: &Path) -> Option<i32> {
         let (pg, token) = text.trim().split_once(char::is_whitespace)?;
         let pg: i32 = pg.parse().ok()?;
         let token = token.trim();
@@ -389,9 +434,19 @@ mod unix {
         // SAFETY: plain calls.
         let (uid, euid) = unsafe { (libc::getuid(), libc::geteuid()) };
         if alive(pg) {
-            (start_matches(pg, token) && uid_of(pg) == Some(uid)).then_some(pg)
-        } else {
-            (euid != 0 && group_alive(pg)).then_some(pg)
+            return (start_matches(pg, token) && uid_of(pg) == Some(uid)).then_some(pg);
+        }
+        if euid == 0 || !group_alive(pg) {
+            return None;
+        }
+        let record = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+        match member_older_than(pg, record) {
+            Some(true) => Some(pg),
+            Some(false) => {
+                let _ = std::fs::remove_file(path);
+                None
+            }
+            None => None,
         }
     }
 
@@ -402,8 +457,7 @@ mod unix {
         let mut groups: Vec<i32> = rd
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|x| x == "pgid"))
-            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-            .filter_map(|t| target(&t))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok().and_then(|t| target(&t, &e.path())))
             .collect();
         groups.sort_unstable();
         groups.dedup();
