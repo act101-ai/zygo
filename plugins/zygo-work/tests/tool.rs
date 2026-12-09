@@ -61,6 +61,17 @@ fn plan_status_writes_the_report_and_refuses_a_secret() {
     assert_eq!(std::fs::read_to_string(t.path().join(FILE)).unwrap(), r#"{"v":1,"at":1000,"text":"in work","round":3}"#);
 }
 
+#[test]
+fn plan_status_bad_program_refusal_names_the_path_form_and_writes_no_file() {
+    let (t, h) = host();
+    for bad in ["..", ".x", "a b", "docs/x"] {
+        let r = call(&h, PLAN_STATUS, &json!({"text": "x", "program": bad}).to_string()).unwrap_err();
+        assert!(r.starts_with("plan_status: "), "{bad}: {r}");
+        assert!(r.contains("docs/<dir>/<program>"), "{bad}: {r}");
+    }
+    assert!(!t.path().join(FILE).exists());
+}
+
 /// A check that gives `on_program` for the text `leaky-prog` and `Clear` for any other; it records each call.
 fn program_check(calls: &std::cell::RefCell<Vec<String>>, on_program: Secret) -> impl Fn(&str) -> Secret + '_ {
     move |t: &str| {
