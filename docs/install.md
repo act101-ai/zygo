@@ -50,15 +50,15 @@ On Windows, act-lite's installer adds its own directory to the user `PATH`.
 
 ## Output style
 
-The style `structured-dialog` of the plugin `act101:structured-dialog` is the default output style of a Claude Code session. The first launch fetches the plugin. The plugin has code, so it needs one approval: before the approval, a launch with no terminal prints `plugin act101:structured-dialog: code needs approval; run zygo plugins approve act101:structured-dialog`, and the session gets no style. Run `zygo plugins approve act101:structured-dialog` one time, in a shell, to start the delivery. The installers do not approve the plugin.
+The style `structured-dialog` of the plugin `zygo:structured-dialog` is the default output style of a Claude Code session. The first launch fetches the plugin. The plugin has code, so it needs one approval: before the approval, a launch with no terminal prints `plugin zygo:structured-dialog: code needs approval; run zygo plugins approve zygo:structured-dialog`, and the session gets no style. Run `zygo plugins approve zygo:structured-dialog` one time, in a shell, to start the delivery. The installers do not approve the plugin.
 
 - The default style needs a plugin with exactly one style that is not forced. When the default style plugin has more than one style, or its one style is forced (`force-for-plugin`), zygo selects no default style and prints no line about it; `zygo doctor` gives the reason. The plugin `structured-dialog` has one style, named `structured-dialog` (read from the file `output-styles/structured-dialog.md` of `act101-ai/structured-dialog` on 2026-12-08), and it is not forced.
 - `output_style = "none"` in `[plugins]` or in a profile selects no style.
-- `zygo plugins disable act101:structured-dialog` removes the plugin and its line.
+- `zygo plugins disable zygo:structured-dialog` removes the plugin and its line.
 - `output_style = "<marketplace>:<plugin>"` (a plugin with one style) or `"<marketplace>:<plugin>:<style>"` in `[plugins]` or in a profile selects another style; the profile value wins.
 - `zygo doctor` gives the state of the selected style, and `zygo plugins list` marks it with ` (selected)`.
 
-A launch in a terminal asks for the approval of a plugin that needs it, and the answer `y` delivers the plugin in that launch. The approval of `act101:structured-dialog` at a terminal holds for its later versions from the same repository. `zygo plugins approve act101:structured-dialog --yes` approves one version only. To stop the delivery, disable the plugin. To take the approval back, remove its row from `~/.local/share/zygo/approvals.toml`. A launch with no terminal, in print mode or in a workspace pane asks nothing and prints the command.
+A launch in a terminal asks for the approval of a plugin that needs it, and the answer `y` delivers the plugin in that launch. The approval of `zygo:structured-dialog` at a terminal holds for its later versions from the same repository. `zygo plugins approve zygo:structured-dialog --yes` approves one version only. To stop the delivery, disable the plugin. To take the approval back, remove its row from `~/.local/share/zygo/approvals.toml`. A launch with no terminal, in print mode or in a workspace pane asks nothing and prints the command.
 
 OpenCode has no output style: a launch whose config names a style prints one line, and the default style gives no line.
 
