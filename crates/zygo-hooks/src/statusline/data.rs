@@ -26,7 +26,7 @@ use zygo_proxy::kind::claude::CredentialType;
 use zygo_proxy::session::MODEL_NAME_MAX;
 use zygo_proxy::window::context_window;
 use zygo_usage::Store;
-use zygo_work::plan::{root_of, select, Outcome as Selection, Picks, BUDGET};
+use zygo_work::plan::{root_of, roots_of, select_in, Outcome as Selection, Picks, BUDGET};
 use zygo_work::repo::{hud_git, HudGit};
 
 use super::render::{display_model, ClientUpdate, HudData, Outcome, Quota};
@@ -242,6 +242,10 @@ struct GitPart {
     /// `.git` (SL§6.6). None in a part of an older zygo and for a path that is not UTF-8.
     #[serde(skip_serializing_if = "Option::is_none")]
     common_dir: Option<String>,
+    /// The canonical top folder of the worktree (`HudGit.top`): the first plan root (SL§6.6). None in a part of an
+    /// older zygo and for a path that is not UTF-8.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top: Option<String>,
 }
 
 impl GitPart {
@@ -253,6 +257,7 @@ impl GitPart {
             linked: g.git_dir != g.common_dir,
             worktree: g.top.file_name().map(|n| n.to_string_lossy().into_owned()),
             common_dir: g.common_dir.to_str().map(str::to_string),
+            top: g.top.to_str().map(str::to_string),
             branch: g.branch,
             ahead: g.ahead,
             behind: g.behind,
@@ -941,14 +946,20 @@ pub fn collect(
         (rx, work_end.min(Instant::now() + budget + GIT_GRACE))
     });
 
-    // The plan (SL§6.6): no git process; the root is the parent of the `common_dir` of the git part, named `.git`.
+    // The plan (SL§6.6): no git process; the roots are the worktree top of the git part, then the parent of its
+    // `common_dir` named `.git` (the main worktree).
     let start_plan = |git: &GitPart| {
-        let root = git.common_dir.as_deref().and_then(|c| root_of(Path::new(c)))?;
+        let main = git.common_dir.as_deref().and_then(|c| root_of(Path::new(c)));
+        let roots = roots_of(git.top.as_deref().map(Path::new), main.as_deref());
+        if roots.is_empty() {
+            return None;
+        }
         let until = plan_until(Instant::now(), work_end, plan_budget(&seams), seams.plan_delay)?;
         let (work, reported, picked, run_graph) = (var(env, "ZYGO_WORK"), reported.clone(), picked.clone(), run_graph.clone());
         let pick = move || {
             let picks = Picks { reported: reported.as_deref(), picked: picked.as_deref(), run_graph: run_graph.as_deref(), work: work.as_deref() };
-            select(&root, &picks, until)
+            let refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+            select_in(&refs, &picks, until)
         };
         Some((worker("plan", pick), until))
     };

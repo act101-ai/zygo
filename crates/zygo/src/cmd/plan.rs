@@ -4,7 +4,7 @@
 //! The core's verb seam gives the facts: the session fact, the clock and, for the show form, the plan and the report
 //! (`current`). `current` and `lines` stay here: `zygo status` shows the plan lines in process.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use zygo_work::plan::{self, Outcome, Picks, Plan};
@@ -57,8 +57,8 @@ pub fn lines(plan: Option<&Plan>, report: Option<&Report>, now: u64) -> Vec<Stri
 
 /// The outcome of the plan selection and the report (SL-D10, SL§6.6 "Where"). In a session: the report of the session
 /// folder, and the plan by the rules with the reported program, the session pick (`zygo statusline program`), the graph
-/// of the run record and `work` (`ZYGO_WORK`). Outside a session: no report, the scan only. The root is `main_root` of
-/// the checkout that holds `repo`, found before `git_until`; with no root there is no plan. The graph read ends at
+/// of the run record and `work` (`ZYGO_WORK`). Outside a session: no report, the scan only. The roots are the top folder, then `main_root`, of
+/// the checkout that holds `repo`, found before `git_until` (SL§6.6 "Where"); with no root there is no plan. The graph read ends at
 /// `plan::BUDGET` after the root, and not after `git_until` (SL-16 review M1, D72 n).
 fn outcome_with(ctx: &VerbCtx, repo: Option<&Path>, now: u64, work: Option<&str>, git_until: Instant) -> (Outcome, Option<Report>) {
     let report = ctx.session_dir.as_ref().and_then(|d| plan_report::load(d, now));
@@ -75,8 +75,9 @@ fn outcome_with(ctx: &VerbCtx, repo: Option<&Path>, now: u64, work: Option<&str>
     };
     let picks =
         Picks { reported: report.as_ref().and_then(|r| r.program.as_deref()), picked: picked.as_deref(), run_graph: run_graph.as_deref(), work };
-    let root = repo.and_then(|r| repo::checkout(r, git_until)).map(|c| c.main_root);
-    let outcome = root.map_or(Outcome::None, |r| plan::select(&r, &picks, (Instant::now() + plan::BUDGET).min(git_until)));
+    let roots = repo.and_then(|r| repo::checkout(r, git_until)).map(|c| plan::roots_of(Some(&c.top), Some(&c.main_root))).unwrap_or_default();
+    let refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+    let outcome = plan::select_in(&refs, &picks, (Instant::now() + plan::BUDGET).min(git_until));
     (outcome, report)
 }
 
