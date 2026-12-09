@@ -266,15 +266,29 @@ fn merge(base: &mut Table, top: Table, layer: Layer, path: &[String], rec: &mut 
                 }
                 for (name, mut pv) in profiles {
                     // A provider entry with no `kind` keeps the kind of the lower entry of that name.
-                    if k == "provider" {
-                        let lower = dst.as_table().and_then(|t| t.get(&name)).and_then(Value::as_table).and_then(|t| t.get("kind")).cloned();
-                        if let (Some(kind), Value::Table(t)) = (lower, &mut pv) {
-                            t.entry("kind").or_insert(kind);
-                        }
-                    }
                     let mut pp = p.clone();
                     pp.push(name.clone());
+                    let mut inherited = None;
+                    if k == "provider" {
+                        let lower = dst.as_table().and_then(|t| t.get(&name)).and_then(Value::as_table).and_then(|t| t.get("kind")).cloned();
+                        if let (Some(kind), Value::Table(t)) = (lower, &mut pv)
+                            && !t.contains_key("kind")
+                        {
+                            // The inherited kind keeps the origin of the layer that set it.
+                            let mut kp = pp.clone();
+                            kp.push("kind".into());
+                            inherited = Some((join(&kp), rec.source(&join(&kp)).or_else(|| rec.source(&join(&pp))).unwrap_or(Layer::Builtin)));
+                            t.insert("kind".into(), kind);
+                        }
+                    }
+                    let kind_was_team = inherited.as_ref().is_some_and(|(key, _)| rec.team_keys.contains(key));
                     rec.record(&pp, layer, &pv);
+                    if let Some((key, origin)) = inherited {
+                        rec.sources.insert(key.clone(), origin);
+                        if !kind_was_team {
+                            rec.team_keys.remove(&key);
+                        }
+                    }
                     dst.as_table_mut().unwrap().insert(name, pv);
                 }
                 continue;
