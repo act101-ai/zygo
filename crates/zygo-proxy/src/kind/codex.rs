@@ -58,11 +58,12 @@ const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const REFRESH_REASON: &str = "proactive_expiry";
 /// A token that expires within this time of now is renewed (PA2 `margin_s`).
 pub const MARGIN: Duration = Duration::from_secs(300);
-/// The lock file of an account, beside `auth.json` (PA2 records no lock file of the Codex program).
+/// The lock file of an account, beside `auth.json`, or beside its target when `auth.json` is a symbolic link (PA2
+/// records no lock file of the Codex program).
 pub const LOCK_FILE: &str = "auth.json.lock";
 
-/// The lock file of the Codex CLI beside `auth.json` (D5, PA7): zygo locks it before `LOCK_FILE`, so a refresh by
-/// the CLI and one by zygo never run at once. Created with mode 0600 when missing.
+/// The lock file of the Codex CLI beside `auth.json`, or beside its target when it is a link (D5, PA7): zygo locks it
+/// before `LOCK_FILE`, so a refresh by the CLI and one by zygo never run at once. Created with mode 0600 when missing.
 pub const VENDOR_LOCK_FILE: &str = "auth.lock";
 
 /// The connect timeout of the refresh POST.
@@ -353,8 +354,11 @@ fn renew_waiting(dir: &Path, endpoint: Option<&Url>, now: SystemTime, post: Post
         return Err(fail("no_login", None));
     }
     // The CLI's lock first, then zygo's own, always in this order.
-    let _vendor = lock_bounded(&dir.join(VENDOR_LOCK_FILE), wait).map_err(|_| fail("lock_failed", None))?;
-    let _held = lock_bounded(&dir.join(LOCK_FILE), wait).map_err(|_| fail("lock_failed", None))?;
+    // Both locks lie in the folder of the file that `auth.json` names when it is a link, so that every writer of one
+    // target takes the same locks.
+    let lock_dir = lock_dir(dir);
+    let _vendor = lock_bounded(&lock_dir.join(VENDOR_LOCK_FILE), wait).map_err(|_| fail("lock_failed", None))?;
+    let _held = lock_bounded(&lock_dir.join(LOCK_FILE), wait).map_err(|_| fail("lock_failed", None))?;
     // Under both locks: a recovery file is promoted or removed, then the file is read again, as another process may
     // have renewed it.
     // A valid recovery file that cannot be written back stays, and its login is used in memory, not `auth.json`.
@@ -406,6 +410,17 @@ fn renew_waiting(dir: &Path, endpoint: Option<&Url>, now: SystemTime, post: Post
     }
     let _ = std::fs::remove_file(dir.join(RECOVERY_FILE));
     Ok(renewed)
+}
+
+/// The folder of the two locks of an account: the folder of the target of `auth.json` when it is a symbolic link that
+/// resolves, else the account folder `dir`.
+fn lock_dir(dir: &Path) -> PathBuf {
+    let link = dir.join("auth.json");
+    let is_link = std::fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink());
+    match is_link.then(|| std::fs::canonicalize(&link).ok()).flatten() {
+        Some(target) => target.parent().map_or_else(|| dir.to_path_buf(), Path::to_path_buf),
+        None => dir.to_path_buf(),
+    }
 }
 
 /// An exclusive lock on `path` (created with mode 0600 when missing), polled until `wait` has passed.
