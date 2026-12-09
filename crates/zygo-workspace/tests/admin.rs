@@ -2196,6 +2196,28 @@ fn forget_runs_before_rename_under_mail_lock_and_its_err_deletes_nothing() {
     assert!(fs::symlink_metadata(p.workspaces_dir().join(ID)).is_err());
 }
 
+#[test] // D8 (E5): a state that turns newer after the checks, before the read under `lock`, is refused; the folder and its mail stay
+fn forget_newer_state_under_lock_deletes_nothing() {
+    let _s = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let p = paths(t);
+    ws_state(&p, ID, "app", &t.join("r/app"), |_| {});
+    fs::create_dir_all(mail_dir(&p, ID)).unwrap();
+    let mail = mail_dir(&p, ID).join("keep.txt");
+    fs::write(&mail, b"mail").unwrap();
+    let file = p.workspaces_dir().join(ID).join("workspace.json");
+    let mut rename = |_: &Workspace| {
+        let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        v["version"] = json!(2);
+        fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+        Ok(())
+    };
+    assert_eq!(forget_renaming(&p, &t.join("none"), "app", &mut |_: &Workspace| Ok(true), &mut rename), (1, String::new(), format!("{AU29}\n")));
+    assert!(file.exists());
+    assert_eq!(fs::read(&mail).unwrap(), b"mail");
+}
+
 #[test] // S§7.6 step 1 (MS-21 review F3): a mail/ that is a link or not a folder is not followed: no mail, no lock
 fn forget_does_not_follow_a_mail_link() {
     let _s = serial();
