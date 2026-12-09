@@ -29,7 +29,7 @@
 | A3 | A quoted frontmatter key is found, and a style name that can fake a row field is refused · 2 🥟 | — | DONE | implementation | 2d25e60e; acceptance pass |
 | A4 | A stop after the approval answer and before the write writes no approval row · 1 🥟 | — | DONE | judgment | babf9472; acceptance pass |
 | A5 | A non-streaming Codex client gets 502 `zygo_upstream_failed` with the upstream message on `response.failed` · 2 🥟 | — | DONE | implementation | 9aa85acc; acceptance pass |
-| A6 | Codex refresh stamps the wall clock, does not panic inside a runtime, and has no dead `RefreshFailed` path · 2 🥟 | A5 | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-3/A6; attempts=0 |
+| A6 | Codex refresh stamps the wall clock, does not panic inside a runtime, and has no dead `RefreshFailed` path · 2 🥟 | A5 | DONE | implementation | 80c68663; acceptance pass |
 | A7 | `config show` labels an inherited provider `kind` with the layer that set it · 1 🥟 | — | DONE | implementation | b23fa11a; acceptance pass |
 | A8 | `zygo auth`: one line for a provider named `server`, arguments parsed before a key-store probe, linked Codex folders listed by target · 2 🥟 | — | DONE | implementation | d46b56f3; acceptance pass |
 | A9 | A SessionStart resolves the git checkout one time and gives the same output · 2 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-3/A9; attempts=0 |
