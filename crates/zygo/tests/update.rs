@@ -1,119 +1,17 @@
 //! `zygo update` against a local fixture server (the release base is replaced through the `test-hooks` seam).
 
-use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex};
 
 mod common;
 mod dead_port;
+#[path = "common/update.rs"]
+mod update_common;
+#[cfg(unix)]
+#[path = "common/update_ws.rs"]
+mod update_ws;
 
-/// Held while a copy of the binary is written and while a child is spawned, so no other test's `fork` holds a write
-/// descriptor of an executable that is being exec'd (ETXTBSY).
-static COPY_LOCK: Mutex<()> = Mutex::new(());
-
-const CUR: &str = env!("CARGO_PKG_VERSION");
-const NEW: &str = "9.9.9";
-
-fn asset() -> String {
-    let os = std::env::consts::OS;
-    let arch = std::env::consts::ARCH;
-    match os {
-        "macos" => format!("zygo-{arch}-apple-darwin"),
-        "linux" => format!("zygo-{arch}-unknown-linux-musl"),
-        _ => format!("zygo-{arch}-pc-windows-msvc.exe"),
-    }
-}
-
-fn sums(name: &str, bytes: &[u8]) -> String {
-    format!("{}  {name}\n", hex::encode(Sha256::digest(bytes)))
-}
-
-struct Fixture {
-    port: u16,
-    log: Arc<Mutex<Vec<String>>>,
-}
-
-impl Fixture {
-    fn start(files: Vec<(String, Vec<u8>)>) -> Fixture {
-        Fixture::start_failing(files, Vec::new())
-    }
-
-    /// [`Fixture::start`], and each path of `failing` answers `500 Internal Server Error`.
-    fn start_failing(files: Vec<(String, Vec<u8>)>, failing: Vec<String>) -> Fixture {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let log = Arc::new(Mutex::new(Vec::new()));
-        let log2 = log.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut s) = stream else { continue };
-                let mut buf = Vec::new();
-                let mut chunk = [0u8; 1024];
-                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
-                    match s.read(&mut chunk) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
-                    }
-                }
-                let head = String::from_utf8_lossy(&buf).to_string();
-                let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
-                log2.lock().unwrap().push(path.clone());
-                let hit = files.iter().find(|(p, _)| *p == path);
-                let (status, body): (&str, &[u8]) = match hit {
-                    _ if failing.contains(&path) => ("500 Internal Server Error", b"failed"),
-                    Some((_, b)) => ("200 OK", b),
-                    None => ("404 Not Found", b"not found"),
-                };
-                let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                let _ = s.write_all(body);
-                let _ = s.flush();
-            }
-        });
-        Fixture { port, log }
-    }
-
-    /// A server that answers each request with `version` (as the VERSION file) after one try of the exclusive lock of
-    /// `lock`; the second value records, for each request, whether that try took the lock (then let it go).
-    fn start_probing(version: &str, lock: PathBuf) -> (Fixture, Arc<Mutex<Vec<bool>>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let (log, probes) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
-        let (log2, probes2) = (log.clone(), probes.clone());
-        let body = format!("{version}\n");
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut s) = stream else { continue };
-                let mut buf = Vec::new();
-                let mut chunk = [0u8; 1024];
-                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
-                    match s.read(&mut chunk) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
-                    }
-                }
-                let path = String::from_utf8_lossy(&buf).split_whitespace().nth(1).unwrap_or("").to_string();
-                log2.lock().unwrap().push(path);
-                let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock).unwrap();
-                let taken = zygo_core::file_lock::FileLock::try_lock(file, zygo_core::file_lock::Mode::Exclusive).is_ok();
-                probes2.lock().unwrap().push(taken);
-                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-                let _ = s.flush();
-            }
-        });
-        (Fixture { port, log }, probes)
-    }
-
-    fn base(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
-    }
-
-    fn requests(&self) -> Vec<String> {
-        self.log.lock().unwrap().clone()
-    }
-}
+use update_common::*;
 
 struct Setup {
     dir: tempfile::TempDir,
@@ -149,17 +47,6 @@ fn out(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).to_string()
 }
 
-fn err(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).to_string()
-}
-
-fn no_temp(dir: &Path) {
-    for e in std::fs::read_dir(dir).unwrap() {
-        let n = e.unwrap().file_name().to_string_lossy().to_string();
-        assert!(!n.starts_with(".zygo-update-"), "left over temp file {n}");
-    }
-}
-
 /// Bytes and (on Unix) inode of the copy, taken before a run.
 fn snapshot(p: &Path) -> (Vec<u8>, u64) {
     let b = std::fs::read(p).unwrap();
@@ -173,14 +60,6 @@ fn snapshot(p: &Path) -> (Vec<u8>, u64) {
 fn assert_unchanged(s: &Setup, before: &(Vec<u8>, u64)) {
     assert_eq!(&snapshot(&s.copy), before, "binary changed");
     no_temp(s.dir.path());
-}
-
-fn version_file(v: &str) -> (String, Vec<u8>) {
-    ("/latest/download/VERSION".to_string(), format!("{v}\n").into_bytes())
-}
-
-fn release(v: &str, bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
-    vec![(format!("/download/v{v}/SHA256SUMS"), sums(&asset(), bytes).into_bytes()), (format!("/download/v{v}/{}", asset()), bytes.to_vec())]
 }
 
 #[test]
@@ -447,93 +326,9 @@ fn a_state_with_a_version_that_is_not_semver_shows_no_update() {
 
 mod start {
     use super::*;
-    use std::collections::VecDeque;
-    use std::ffi::OsString;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-    use zygo::cmd::update::{start_check, PromptIo, StartOutcome};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use zygo::cmd::update::StartOutcome;
     use zygo_config::Config;
-    use zygo_core::paths::Paths;
-    use zygo_core::{Agent, ClientSpec};
-
-    /// A terminal that is not one: the TTY flag, the answers to give, and what was asked and said.
-    struct FakeIo {
-        tty: bool,
-        answers: VecDeque<&'static str>,
-        asked: Vec<String>,
-        said: Vec<String>,
-    }
-
-    impl FakeIo {
-        fn tty(answers: &[&'static str]) -> FakeIo {
-            FakeIo { tty: true, answers: answers.iter().copied().collect(), asked: Vec::new(), said: Vec::new() }
-        }
-    }
-
-    impl PromptIo for FakeIo {
-        fn is_tty(&self) -> bool {
-            self.tty
-        }
-        fn ask(&mut self, prompt: &str) -> std::io::Result<String> {
-            self.asked.push(prompt.to_string());
-            Ok(format!("{}\n", self.answers.pop_front().unwrap_or("")))
-        }
-        fn say(&mut self, line: &str) {
-            self.said.push(line.to_string());
-        }
-    }
-
-    /// A temp home: the zygo paths under it and a file that stands for the binary (never the test binary).
-    struct Home {
-        dir: tempfile::TempDir,
-        paths: Paths,
-        exe: PathBuf,
-    }
-
-    const OLD: &[u8] = b"old-binary";
-
-    fn home() -> Home {
-        let dir = tempfile::tempdir().unwrap();
-        let cache = dir.path().join("cache");
-        let data = dir.path().join("data");
-        let paths = Paths {
-            config_file: dir.path().join("config.toml"),
-            sessions_dir: cache.join("sessions"),
-            marketplaces_dir: cache.join("marketplaces"),
-            plugin_store: data.join("plugins"),
-            approvals_file: data.join("approvals.toml"),
-            usage_db: data.join("usage.db"),
-            cache_dir: cache,
-            data_dir: data,
-        };
-        let bin = dir.path().join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        let exe = bin.join(if cfg!(windows) { "zygo.exe" } else { "zygo" });
-        std::fs::write(&exe, OLD).unwrap();
-        Home { dir, paths, exe }
-    }
-
-    fn spec(id: &str) -> &'static ClientSpec {
-        id.parse::<Agent>().unwrap().spec()
-    }
-
-    fn check_cfg(h: &Home, spec: &ClientSpec, cfg: &Config, base: &str, args: &[&str], env: &[(&str, &str)], io: &mut FakeIo) -> StartOutcome {
-        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        let env = |k: &str| {
-            if k == "ZYGO_RELEASE_BASE" {
-                return Some(OsString::from(base));
-            }
-            env.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v))
-        };
-        start_check(&h.paths, cfg, spec, &args, &env, &h.exe, io)
-    }
-
-    fn check(h: &Home, base: &str, io: &mut FakeIo) -> StartOutcome {
-        check_cfg(h, spec("claude-code"), &Config::default(), base, &[], &[], io)
-    }
-
-    fn prompt(new: &str) -> String {
-        format!("zygo {new} is available (you have {CUR}). Update now? [y/N/s]")
-    }
 
     fn cache_file(h: &Home) -> PathBuf {
         h.paths.cache_dir.join("update.json")
@@ -545,11 +340,6 @@ mod start {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         v["checked_at"] = serde_json::json!(now - 25 * 60 * 60);
         std::fs::write(cache_file(h), serde_json::to_vec(&v).unwrap()).unwrap();
-    }
-
-    fn assert_not_installed(h: &Home) {
-        assert_eq!(std::fs::read(&h.exe).unwrap(), OLD, "binary changed");
-        no_temp(h.exe.parent().unwrap());
     }
 
     /// A live session directory under `h`: `token`, and `pid` locked while the returned file is open.
@@ -725,34 +515,6 @@ mod start {
         assert_eq!(f.requests(), vec!["/latest/download/VERSION"]);
     }
 
-    #[test] // auto-update #6
-    #[ignore = "timing: asserts elapsed time against the 2 s check bound"]
-    fn an_unreachable_server_is_silent_and_bounded() {
-        // Nothing listens: the connection is refused.
-        let closed = dead_port::closed_port();
-        // Listens and never accepts: the connection opens (backlog) and no reply comes.
-        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
-        let stalled = silent.local_addr().unwrap().port();
-        for port in [closed, stalled] {
-            let h = home();
-            let mut io = FakeIo::tty(&["y"]);
-            let t = Instant::now();
-            let got = check(&h, &format!("http://127.0.0.1:{port}"), &mut io);
-            let took = t.elapsed();
-            assert_eq!(got, StartOutcome::Continue);
-            // The limit is 2 s for the request; the margin covers the scheduler of a loaded test host.
-            assert!(took < Duration::from_millis(2500), "{took:?}");
-            assert!(io.asked.is_empty() && io.said.is_empty(), "{:?} {:?}", io.asked, io.said);
-            assert_not_installed(&h);
-
-            // The failed check counts as the check of these 24 h: the next launch does not wait again.
-            let t = Instant::now();
-            assert_eq!(check(&h, &format!("http://127.0.0.1:{port}"), &mut io), StartOutcome::Continue);
-            assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
-        }
-        drop(silent);
-    }
-
     #[test] // auto-update #7; no CI job runs the Windows branch (CI runs cargo tests on Linux only); run it by hand on Windows
     fn other_live_sessions_add_the_line() {
         let mut files = vec![version_file(NEW)];
@@ -926,23 +688,12 @@ mod start {
 #[cfg(unix)]
 mod workspace_check {
     use super::*;
+    use crate::update_ws::*;
     use common::workspace::{Guarded, Harness, WS_ID};
     use std::ffi::{OsStr, OsString};
     use std::os::unix::fs::MetadataExt;
     use std::time::Duration;
     use zygo_core::Agent;
-    use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind};
-
-    /// `f` while `COPY_LOCK` is held: every spawn and fork of this module runs under it (D8).
-    fn locked<R>(f: impl FnOnce() -> R) -> R {
-        let _g = COPY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        f()
-    }
-
-    /// The prompt of the auto-update design.
-    fn prompt(new: &str) -> String {
-        format!("zygo {new} is available (you have {CUR}). Update now? [y/N/s]")
-    }
 
     /// Polls `f` every 20 ms until it is true or `bound` is over; the last result.
     fn until(bound: Duration, mut f: impl FnMut() -> bool) -> bool {
@@ -981,26 +732,9 @@ mod workspace_check {
         }
     }
 
-    /// `c` with the update check on: the harness opt-out removed, the fixture release base, and a TTY assumed (D7).
-    fn checked(mut c: Command, base: &OsStr) -> Command {
-        c.env_remove("ZYGO_NO_UPDATE_CHECK").env("ZYGO_RELEASE_BASE", base).env("ZYGO_TEST_ASSUME_TTY", "1");
-        c
-    }
-
-    fn update_json(h: &Harness) -> PathBuf {
-        h.paths.cache_dir.join("update.json")
-    }
-
     /// The number of entries of the state folder of workspaces; 0 when it does not exist.
     fn state_entries(h: &Harness) -> usize {
         std::fs::read_dir(h.paths.data_dir.join("state/workspaces")).map(|d| d.count()).unwrap_or(0)
-    }
-
-    /// The record that `up` writes for a new loadout member (`zygo-workspace/src/up.rs:565-568`).
-    fn loadout_member() -> MemberRecord {
-        let mut r = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
-        r.state = MemberState::Running;
-        r
     }
 
     #[test]
@@ -1174,57 +908,6 @@ mod workspace_check {
         // AU93
     }
 
-    /// The pane key of the `ws run` tests.
-    const KEY: &str = "kaaaaaaaa";
-
-    /// What one `ws run` of the member pane gave.
-    struct Run {
-        o: Output,
-        out: PathBuf,
-        took: Duration,
-    }
-
-    /// `exe ws run` of a loadout member pane (the record that `up` writes, W§8.1 step 8), with `answer` on stdin and
-    /// `extra` in the environment. With `check`, the update check is on (fixture `base`); else the harness opt-out
-    /// stays. `exe` is a `setup()` copy for each answer that can install.
-    fn ws_run_member(h: &Harness, exe: &Path, base: &OsStr, check: bool, answer: &[u8], extra: &[(&str, &OsStr)]) -> Run {
-        h.seed(WS_ID, &mut |w| {
-            w.panes =
-                vec![Pane { key: KEY.into(), cwd: h.repo(), kind: PaneKind::Agent("claude-code".parse::<Agent>().unwrap()), ..Default::default() }];
-            w.members.clear();
-            w.members.insert(KEY.into(), loadout_member());
-        });
-        let (out, stub) = h.stub("claude-code".parse::<Agent>().unwrap(), "a");
-        let mut c = Command::new(exe);
-        c.args(["ws", "run", "--ws-id", WS_ID, "--pane", KEY]).env_clear().envs(h.env()).envs(stub);
-        if check {
-            c = checked(c, base);
-        }
-        for (k, v) in extra {
-            c.env(k, v);
-        }
-        c.current_dir(h.root()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let t0 = std::time::Instant::now();
-        let mut child = locked(|| Guarded::spawn(c));
-        common::write_stdin(child.stdin().unwrap(), answer);
-        let o = child.output("ws run");
-        Run { o, out, took: t0.elapsed() }
-    }
-
-    /// The member started and ended as a normal `ws run`: exit 0 (the test shell after the member), the agent ran, its
-    /// record does not stay `running` without a launcher, and `ZYGO_RELAUNCHED` reached neither the agent nor the
-    /// shell (AU64).
-    fn assert_member_ran(h: &Harness, r: &Run) {
-        let e = err(&r.o);
-        assert_eq!(r.o.status.code(), Some(0), "{e}");
-        assert!(r.out.join("argv.json").exists(), "the agent did not start: {e}");
-        assert_ne!(h.store(WS_ID).read().unwrap().unwrap().members[KEY].state, MemberState::Running);
-        let agent = std::fs::read_to_string(r.out.join("env.json")).unwrap();
-        assert!(!agent.contains("ZYGO_RELAUNCHED"), "{agent}");
-        let shell = std::fs::read_to_string(h.root().join("shell/env")).unwrap();
-        assert!(!shell.lines().any(|l| l.starts_with("ZYGO_RELAUNCHED=")), "{shell}");
-    }
-
     /// The requests of one check and one install of `NEW`.
     fn check_and_install() -> Vec<String> {
         vec!["/latest/download/VERSION".to_string(), format!("/download/v{NEW}/SHA256SUMS"), format!("/download/v{NEW}/{}", asset())]
@@ -1370,47 +1053,6 @@ mod workspace_check {
         let f = Fixture::start_failing(files, vec![failing.clone()]);
         let line = format!("zygo update: cannot download {}{failing}: HTTP 500 Internal Server Error", f.base());
         failed_install_starts_the_member(&f, &line);
-    }
-
-    #[test] // M5 round 2 finding 5, round 3 finding 3: a server that accepts and never answers ends at the 2 s bound
-    #[ignore = "timing: asserts elapsed time against the 2 s check bound"]
-    fn ws_run_with_a_stalled_server_starts_the_member_at_the_bound() {
-        // The total time limit of the check (auto-update design, "Check").
-        const BOUND: Duration = Duration::from_secs(2);
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        // Each connection is accepted and kept open with no answer.
-        std::thread::spawn(move || {
-            let mut held = Vec::new();
-            for c in l.incoming().flatten() {
-                held.push(c);
-            }
-        });
-        let h = locked(Harness::no_tmux);
-        let base = OsString::from(format!("http://127.0.0.1:{port}"));
-        let r = ws_run_member(&h, Path::new(env!("CARGO_BIN_EXE_zygo")), &base, true, b"", &[]);
-        let e = err(&r.o);
-        assert!(!e.contains("is available") && !e.contains("zygo update"), "{e}");
-        assert_member_ran(&h, &r);
-        assert!(r.took >= BOUND - Duration::from_millis(200), "{:?}: the run did not wait for the bound", r.took);
-        assert!(r.took < BOUND + Duration::from_secs(3), "{:?}", r.took);
-    }
-
-    #[test] // M5 round 2 finding 5: `n`, `s` and `skip` start the member and install nothing; `s` and `skip` keep the skip
-    #[ignore = "timing: the 2 s update check and the 2 s launcher probes of ws run"]
-    fn ws_run_other_answers_start_the_member() {
-        for (answer, skip) in [(&b"n\n"[..], None), (b"s\n", Some(NEW)), (b"skip\n", Some(NEW))] {
-            let h = locked(Harness::no_tmux);
-            let f = Fixture::start(vec![version_file(NEW)]);
-            let r = ws_run_member(&h, Path::new(env!("CARGO_BIN_EXE_zygo")), OsStr::new(&f.base()), true, answer, &[]);
-            let e = err(&r.o);
-            assert!(e.starts_with(&format!("{} ", prompt(NEW))), "{e}");
-            assert!(!e.contains("zygo update") && !e.contains("updated to"), "{e}");
-            assert_member_ran(&h, &r);
-            assert_eq!(f.requests(), vec!["/latest/download/VERSION"]);
-            let v: serde_json::Value = serde_json::from_slice(&std::fs::read(update_json(&h)).unwrap()).unwrap();
-            assert_eq!(v["skip"].as_str(), skip, "{answer:?}: {v}");
-        }
     }
 }
 
