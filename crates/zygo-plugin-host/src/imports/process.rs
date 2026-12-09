@@ -454,17 +454,44 @@ const SET_ENV_PLAIN: [&str; 4] = ["GIT_OPTIONAL_LOCKS", "GIT_TERMINAL_PROMPT", "
 const SET_ENV_NULL_ONLY: [&str; 3] = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_ASKPASS"];
 
 /// Whether `git-ext.run` may set `name` to `value` (D46, PH§6.4): a fixed allow-list of the names that first-party
-/// plugins pass. A name is compared in upper case, as Windows does. A `GIT_TRACE*` name only writes a trace.
+/// plugins pass. A name is compared in upper case, as Windows does. A `GIT_TRACE*` name passes only with a value that
+/// turns tracing off (`""`, `0`, `false`, in any case): any other value is a file or socket that git writes. The null
+/// device is `/dev/null` on Unix and `NUL` on Windows only: on Unix `NUL` is a relative file that a plugin can write.
 fn set_env_allowed(name: &str, value: &str) -> bool {
     let n = name.to_ascii_uppercase();
-    if SET_ENV_PLAIN.contains(&n.as_str()) || n == "GIT_CEILING_DIRECTORIES" || n.starts_with("GIT_TRACE") {
+    if n.starts_with("GIT_TRACE") {
+        return value.is_empty() || value == "0" || value.eq_ignore_ascii_case("false");
+    }
+    if SET_ENV_PLAIN.contains(&n.as_str()) || n == "GIT_CEILING_DIRECTORIES" {
         return true;
     }
-    SET_ENV_NULL_ONLY.contains(&n.as_str()) && matches!(value, "" | "/dev/null" | "NUL")
+    let null_device = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    SET_ENV_NULL_ONLY.contains(&n.as_str()) && (value.is_empty() || value == null_device)
+}
+
+/// The error of the first `set-env` pair that [`git_ext`] refuses, or `Ok`. A `HOME` passes only inside a root of the
+/// plugin (`in_root`) and only when the same list sets `GIT_CONFIG_GLOBAL` to an allowed null value, so git reads no
+/// `<root>/.gitconfig` that the plugin wrote.
+fn check_set_env(set_env: &[(String, String)], in_root: impl Fn(&Path) -> bool) -> Result<(), String> {
+    for (k, v) in set_env {
+        if k == "HOME" {
+            if !in_root(Path::new(v)) {
+                return Err(format!("git: HOME {v} is not a folder inside a root of the plugin"));
+            }
+            let null_global = set_env.iter().any(|(k, v)| k.eq_ignore_ascii_case("GIT_CONFIG_GLOBAL") && set_env_allowed(k, v));
+            if !null_global {
+                return Err(format!("git: set-env HOME={v} is not allowed without GIT_CONFIG_GLOBAL set to the null device"));
+            }
+        } else if !set_env_allowed(k, v) {
+            return Err(format!("git: set-env {k}={v} is not allowed: a name outside the allow-list, or a program or config file value"));
+        }
+    }
+    Ok(())
 }
 
 /// `git-ext.run`: git through the chosen builder, in an absolute folder or none; `set-env` holds only the names of
-/// [`set_env_allowed`] and a `HOME` that is a folder inside one of the plugin's roots (D46).
+/// [`set_env_allowed`] and a `HOME` that is a folder inside one of the plugin's roots, with `GIT_CONFIG_GLOBAL` set to
+/// the null device in the same list ([`check_set_env`], D46).
 pub(crate) fn git_ext(
     g: &Grant,
     builder: GitKind,
@@ -490,15 +517,7 @@ pub(crate) fn git_ext(
         }
         None => None,
     };
-    for (k, v) in set_env {
-        if k == "HOME" {
-            if !roots::inside_a_root(g, Path::new(v)) {
-                return Err(format!("git: HOME {v} is not a folder inside a root of the plugin"));
-            }
-        } else if !set_env_allowed(k, v) {
-            return Err(format!("git: set-env {k}={v} is not allowed: a name outside the allow-list, or a program or config file value"));
-        }
-    }
+    check_set_env(set_env, |p| roots::inside_a_root(g, p))?;
     let mut cmd = match builder {
         GitKind::Hardened => (g.env.git)(folder.as_deref().unwrap_or(Path::new("/"))),
         GitKind::Repo => zygo_config::repo_file::git_command_for(std::ffi::OsStr::new("git")),
@@ -643,4 +662,26 @@ fn run(mut cmd: Command, stdin: Vec<u8>, deadline: Option<Duration>, what: &str)
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod set_env_tests {
+    use super::*;
+
+    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+    #[test]
+    fn home_passes_only_with_the_null_device_as_global_config() {
+        let root = |p: &Path| p.starts_with("/root");
+        let e = check_set_env(&pairs(&[("HOME", "/root/h")]), root).expect_err("HOME alone");
+        assert!(e.contains("GIT_CONFIG_GLOBAL"), "{e}");
+        assert!(check_set_env(&pairs(&[("HOME", "/root/h"), ("GIT_CONFIG_GLOBAL", "/root/h/.gitconfig")]), root).is_err());
+        assert!(check_set_env(&pairs(&[("GIT_CONFIG_GLOBAL", NULL), ("HOME", "/root/h")]), root).is_ok());
+        assert!(check_set_env(&pairs(&[("HOME", "/root/h"), ("GIT_CONFIG_GLOBAL", "")]), root).is_ok());
+        assert!(check_set_env(&pairs(&[("HOME", "/other"), ("GIT_CONFIG_GLOBAL", NULL)]), root).is_err());
+    }
 }

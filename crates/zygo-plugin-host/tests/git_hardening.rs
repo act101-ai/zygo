@@ -210,6 +210,8 @@ impl Fixture {
     }
 }
 
+const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
 /// `git-ext.run` with the one pair `name=value`: `Ok(())`, or the error text.
 fn set_env(set: &mut LoadedSet, pair: &str) -> Result<(), String> {
     let c = Contribution { plugin: "alpha".to_string(), point: Point::Tool, name: "t".to_string() };
@@ -249,12 +251,29 @@ fn set_env_refuses_each_name_that_makes_git_run_or_load_other_code() {
         "git_exec_path=/tmp/exec".to_string(),
         "GIT_CONFIG_GLOBAL=/dev/null/../../tmp/x".to_string(),
         "LD_PRELOAD=/tmp/x.so".to_string(),
+        "GIT_TRACE=/tmp/trace".to_string(),
+        "GIT_TRACE2_EVENT=af_unix:/tmp/socket".to_string(),
+        "GIT_TRACE_PACKET=1".to_string(),
+        "XDG_CONFIG_HOME=/tmp/xdg".to_string(),
     ];
     for pair in &refused {
         let e = set_env(&mut set, pair).expect_err(pair);
         assert!(e.contains("set-env"), "{pair}: {e}");
     }
     assert_eq!(fx.git_calls.load(Ordering::SeqCst), 0, "a refused name starts no git");
+}
+
+#[test]
+fn set_env_takes_the_null_device_of_the_platform_only() {
+    let fx = Fixture::new();
+    let mut set = fx.set();
+    let (ok, refused) = if cfg!(windows) { ("NUL", "/dev/null") } else { ("/dev/null", "NUL") };
+    for name in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
+        assert_eq!(set_env(&mut set, &format!("{name}={ok}")), Ok(()));
+        // `NUL` is a plugin-writable relative file on Unix; `/dev/null` is no device on Windows.
+        let e = set_env(&mut set, &format!("{name}={refused}")).expect_err(refused);
+        assert!(e.contains("set-env"), "{e}");
+    }
 }
 
 #[test]
@@ -275,10 +294,8 @@ fn set_env_accepts_each_name_and_value_that_a_first_party_plugin_passes() {
     ];
     let mut accepted: Vec<String> = vec![
         // mail sync, `plugins/zygo-mail/src/sync/public.rs`
-        "GIT_CONFIG_GLOBAL=/dev/null".into(),
-        "GIT_CONFIG_SYSTEM=/dev/null".into(),
-        "GIT_CONFIG_GLOBAL=NUL".into(),
-        "GIT_CONFIG_SYSTEM=NUL".into(),
+        format!("GIT_CONFIG_GLOBAL={NULL_DEVICE}"),
+        format!("GIT_CONFIG_SYSTEM={NULL_DEVICE}"),
         "GIT_CONFIG_GLOBAL=".into(),
         "GIT_CONFIG_NOSYSTEM=1".into(),
         "GIT_TERMINAL_PROMPT=0".into(),
@@ -289,7 +306,7 @@ fn set_env_accepts_each_name_and_value_that_a_first_party_plugin_passes() {
         "GIT_CEILING_DIRECTORIES=/tmp".into(),
         "GIT_DISCOVERY_ACROSS_FILESYSTEM=1".into(),
     ];
-    accepted.extend(traces.iter().map(|t| format!("{t}=0")));
+    accepted.extend(traces.iter().flat_map(|t| ["0", "", "false", "False"].map(|v| format!("{t}={v}"))));
     for pair in &accepted {
         assert_eq!(set_env(&mut set, pair), Ok(()), "{pair}");
     }

@@ -221,7 +221,7 @@ fn plugin_replies(name: &str, input: &HookInput, ctx: &HookCtx) -> Option<Vec<se
 /// name.
 fn plugin_texts(name: &str, event: &str, input: &HookInput, ctx: &HookCtx) -> Option<Vec<(String, String)>> {
     let active = ActiveSet::load(ctx.session_dir).filter(|s| !s.plugins.is_empty())?;
-    let git: GitBuilder = std::sync::Arc::new(|d: &std::path::Path| zygo_plugins::sync::git_command(d));
+    let git: GitBuilder = zygo_plugin_host::hardened_git();
     let mut session = Session::open(ctx.session_dir, ctx.paths, git);
     let toggle_on = |key: &str| toggle_on(&active, ctx.session_dir, key);
     let mut hooks: Vec<_> = session.contributions(Point::Hook, &toggle_on).into_iter().filter(|c| c.name == name).collect();

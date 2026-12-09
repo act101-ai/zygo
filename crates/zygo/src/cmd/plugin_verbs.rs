@@ -65,7 +65,7 @@ impl Plugins {
 }
 
 fn git_builder() -> GitBuilder {
-    Arc::new(|d: &std::path::Path| zygo_plugins::sync::git_command(d))
+    zygo_plugin_host::hardened_git()
 }
 
 /// The plugins of this process; `None` when there is none. In the session `session_dir`, its active set; outside a
