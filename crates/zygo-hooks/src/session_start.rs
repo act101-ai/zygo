@@ -32,17 +32,19 @@ pub fn run_in(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutput>
         return subagent_text(dir);
     }
     let v = SessionView::load(dir)?;
-    // One resolution of the checkout, under one bound, for the lead edit reset and the live work item.
-    let co = cwd_of(input).and_then(|c| zygo_work::repo::checkout(c, std::time::Instant::now() + zygo_work::repo::bound()));
-    lead_edit_at_start(input, dir, &v, co.as_ref());
-    Ok(output(v.agent, text_of(dir, &v, co.as_ref())))
+    lead_edit_at_start(input, dir, &v);
+    Ok(output(v.agent, text_of(dir, &v, checkout_of(input).as_ref())))
 }
 
 /// Lead quick-edit design L§6.12, for a `SessionStart` of the main loop: `source` `clear` ends the execute run (the
 /// record is deleted); `source` `compact` or `clear` resets the lead edit count of the checkout of the input `cwd`, as
 /// `/zygo:lead-edit reset` does, when lead quick edit is on. Each failure (no absolute `cwd`, no repository, a git
 /// error or the bound, a write error) is silent: it changes no output of the hook (C6).
-fn lead_edit_at_start(input: &HookInput, dir: &SessionDir, v: &SessionView, co: Option<&Checkout>) {
+///
+/// The reset finds its checkout by the rules of the guard (`checkout_count`: the canonical top key, a mount point in
+/// the work tree, no `GIT_CEILING_DIRECTORIES`, no `GIT_TRACE*`) and under its own bound. The live work item finds
+/// its checkout by the rules of `zygo work`, under its own bound, so a slow count never starves it.
+fn lead_edit_at_start(input: &HookInput, dir: &SessionDir, v: &SessionView) {
     if input.has_agent_id || input.event.as_deref() != Some("SessionStart") {
         return;
     }
@@ -53,9 +55,10 @@ fn lead_edit_at_start(input: &HookInput, dir: &SessionDir, v: &SessionView, co: 
     if !matches!(source, Some("compact" | "clear")) || !v.lead_quick_edit() {
         return;
     }
-    let Some(co) = co else { return };
-    if let Ok(Some((top, base))) = zygo_work::lead_edit::checkout_count_at(co)
-        && std::time::Instant::now() < co.deadline
+    let Some(cwd) = cwd_of(input) else { return };
+    let deadline = std::time::Instant::now() + zygo_work::repo::bound();
+    if let Ok(Some((top, base))) = zygo_work::lead_edit::checkout_count(cwd, deadline)
+        && std::time::Instant::now() < deadline
     {
         let _ = zygo_work::lead_edit::write_base(&dir.root, &top, &base);
     }
@@ -82,7 +85,7 @@ fn subagent_text(dir: &SessionDir) -> anyhow::Result<HookOutput> {
     Ok(HookOutput::Text(mechanics_with_overrides(dir, &SessionView::load(dir)?)))
 }
 
-/// The checkout of the absolute `cwd` of the hook input, found one time under one bound. None: no `cwd`, no
+/// The checkout of the absolute `cwd` of the hook input, under its own bound. None: no `cwd`, no
 /// repository, a git error or the bound.
 fn checkout_of(input: &HookInput) -> Option<Checkout> {
     zygo_work::repo::checkout(cwd_of(input)?, std::time::Instant::now() + zygo_work::repo::bound())
@@ -570,9 +573,8 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         }
         Err(e) => return Err(e),
     };
-    let co = checkout_of(input);
-    lead_edit_at_start(input, dir, &v, co.as_ref());
-    let text = text_of(dir, &v, co.as_ref());
+    lead_edit_at_start(input, dir, &v);
+    let text = text_of(dir, &v, checkout_of(input).as_ref());
     if v.workspace.is_none() || workspace::check_folder(dir).is_err() {
         return Ok(output(v.agent, text));
     }

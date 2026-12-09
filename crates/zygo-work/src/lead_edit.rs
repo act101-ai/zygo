@@ -563,21 +563,10 @@ pub fn count(target: &Path, deadline: Instant) -> Result<Measured, String> {
 pub fn checkout_count(cwd: &Path, deadline: Instant) -> Result<Option<(PathBuf, Base)>, String> {
     let dir = zygo_core::paths::canonical(cwd).map_err(|_| git_reason("rev-parse", RunError::Failed))?;
     let Some(top) = top_of(&dir, deadline)? else { return Ok(None) };
-    count_of(top, deadline).map(Some)
-}
-
-/// [`checkout_count`] for a checkout that is already found: its top directory and its deadline are used, so no
-/// `rev-parse` call runs again. Never `Ok(None)`, as the checkout exists; the `Option` keeps the type of
-/// [`checkout_count`].
-pub fn checkout_count_at(co: &Checkout) -> Result<Option<(PathBuf, Base)>, String> {
-    count_of(co.top.clone(), co.deadline).map(Some)
-}
-
-fn count_of(top: PathBuf, deadline: Instant) -> Result<(PathBuf, Base), String> {
     let tree = tree(&top, deadline)?;
     let (lines, files) = (tree.lines(&top, deadline)?, tree.files());
     let head = head(&top, deadline)?;
-    Ok((top, Base { head, lines, files }))
+    Ok(Some((top, Base { head, lines, files })))
 }
 
 /// A search for the occurrences of `needle` (not empty) in `hay` that do not overlap, in order (Knuth-Morris-Pratt:
