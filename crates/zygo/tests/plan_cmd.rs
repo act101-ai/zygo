@@ -318,7 +318,10 @@ fn planverb_cli_refusals_are_the_tool_lines() {
     let cases: [(&[&str], &str); 6] = [
         (&["report"], "plan_status: the text is empty"),
         (&["report", &long], "plan_status: the text is over 200 bytes"),
-        (&["report", "x", "--program", ".x"], "plan_status: the program is not 1 to 48 of [A-Za-z0-9._-] with a first character that is not '.'"),
+        (
+            &["report", "x", "--program", ".x"],
+            "plan_status: expected a program name (1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .) or a path docs/<dir>/<program>[/graph.md]",
+        ),
         (&["report", "x", "--round", "100"], "plan_status: the round is not 1 to 99"),
         (&["report", "x", "--round", "99999999999999999999"], "plan_status: the round is not 1 to 99"),
         (&["report", &key], SECRET_FOUND),

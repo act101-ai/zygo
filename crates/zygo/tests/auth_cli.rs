@@ -1186,5 +1186,5 @@ fn auth_server_list_with_a_store_read_error_exits_as_a_provider_list_does() {
     let (_d2, ctx2) = fixture_with("");
     let (ac, aout, aerr) = go(&["list"], &BadGet, None, "", &ctx);
     assert_eq!(ac, go(&["list"], &BadGet, None, "", &ctx2).0, "{aerr}");
-    assert!(aout.contains("server keychain:team-token error\n"), "{aout}");
+    assert!(aout.contains("server token keychain:team-token error\n"), "{aout}");
 }

@@ -61,7 +61,7 @@ pub enum Secret {
 }
 
 /// The reason for a program that `check_program` refuses.
-const BAD_PROGRAM: &str = "the program is not 1 to 48 of [A-Za-z0-9._-] with a first character that is not '.'";
+const BAD_PROGRAM: &str = "expected a program name (1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .) or a path docs/<dir>/<program>[/graph.md]";
 
 /// The reason for a round outside 1 to 99.
 const BAD_ROUND: &str = "the round is not 1 to 99";
