@@ -32,7 +32,7 @@
 | B1 | A user `[provider.claude.flags]` table with no `kind` keeps the built-in `claude` kind and its route · 2 🥟 | — | DONE | implementation | 7d406963; acceptance pass |
 | B2 | A request whose served candidates lack their key gets `zygo_provider_key_missing`, also when another candidate is skipped by `require_zdr` or a refused URL · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/B2; attempts=0 |
 | B3 | A non-streaming Codex client gets the collected answer of a stream larger than `COPY_MAX` · 2 🥟 | A6 | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-2/B3; attempts=0 |
-| B4 | A status-line poll reads a `keychain:` key from the OS key store at most once in 60 seconds · 2 🥟 | — | TODO | implementation | — |
+| B4 | A status-line poll reads a `keychain:` key from the OS key store at most once in 60 seconds · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/B4; attempts=0 |
 | B5 | A launch whose default style plugin has two or more styles prints one warning line with the doctor's reason · 1 🥟 | — | TODO | implementation | — |
 | B6 | A failed team read in the plugin migration prints one warning line · 1 🥟 | — | TODO | implementation | — |
 | B7 | Each hook call of the workspace plugin gets its own wait, also in a reused plugin instance · 1 🥟 | — | TODO | implementation | — |
