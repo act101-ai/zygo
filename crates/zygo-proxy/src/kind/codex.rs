@@ -639,14 +639,27 @@ pub(crate) fn force_fields(body: &Bytes) -> Result<Bytes, ZygoError> {
     serde_json::to_vec(&v).map(Bytes::from).map_err(|_| ZygoError::bad_request("the body could not be written"))
 }
 
-/// The Response object of one SSE block: the `response` of a `response.completed` (or `response.incomplete`) event.
-fn terminal(block: &[u8]) -> Option<Value> {
+/// How a stream ended, by one SSE block.
+enum Ended {
+    /// The `response` of a `response.completed` (or `response.incomplete`) event.
+    Response(Value),
+    /// A `response.failed` event, with the upstream `response.error.message` when it has one.
+    Failed(Option<String>),
+}
+
+/// The end of the stream in one SSE block, if it is a terminal event.
+fn terminal(block: &[u8]) -> Option<Ended> {
     let text = String::from_utf8_lossy(block);
     let data: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("data:")).map(|d| d.strip_prefix(' ').unwrap_or(d)).collect();
     let v: Value = serde_json::from_str(&data.join("\n")).ok()?;
-    matches!(v.get("type").and_then(Value::as_str), Some("response.completed" | "response.incomplete"))
-        .then(|| v.get("response").filter(|r| r.is_object()).cloned())
-        .flatten()
+    match v.get("type").and_then(Value::as_str) {
+        Some("response.completed" | "response.incomplete") => v.get("response").filter(|r| r.is_object()).cloned().map(Ended::Response),
+        Some("response.failed") => {
+            let message = v.pointer("/response/error/message").or_else(|| v.pointer("/error/message"));
+            Some(Ended::Failed(message.and_then(Value::as_str).map(str::to_owned)))
+        }
+        _ => None,
+    }
 }
 
 /// What `Collector::push` has seen so far.
@@ -656,6 +669,8 @@ pub enum Collect {
     More,
     /// The one Response object, as JSON of at most `COPY_MAX` bytes; the rest of the stream is not needed.
     Done(Vec<u8>),
+    /// The stream ended in `response.failed`; the upstream message, when it has one.
+    Failed(Option<String>),
     /// A block, or the Response object, is over `COPY_MAX` bytes.
     TooLarge,
 }
@@ -675,10 +690,13 @@ impl Collector {
     fn block_done(&mut self) -> Collect {
         let found = terminal(&self.block);
         self.block.clear();
-        match found.map(|r| serde_json::to_vec(&r)) {
+        match found {
             None => Collect::More,
-            Some(Ok(out)) if out.len() <= COPY_MAX => Collect::Done(out),
-            Some(_) => Collect::TooLarge,
+            Some(Ended::Failed(m)) => Collect::Failed(m),
+            Some(Ended::Response(r)) => match serde_json::to_vec(&r) {
+                Ok(out) if out.len() <= COPY_MAX => Collect::Done(out),
+                _ => Collect::TooLarge,
+            },
         }
     }
 
@@ -701,9 +719,14 @@ impl Collector {
         Collect::More
     }
 
-    /// The stream ended: the last block needs no blank line after it. None when no terminal event came.
-    pub fn finish(mut self) -> Option<Vec<u8>> {
-        match self.block_done() {
+    /// The stream ended: the last block needs no blank line after it. `More` when no terminal event came.
+    pub fn end(mut self) -> Collect {
+        self.block_done()
+    }
+
+    /// The Response object at the end of the stream. None when no completed answer came.
+    pub fn finish(self) -> Option<Vec<u8>> {
+        match self.end() {
             Collect::Done(out) => Some(out),
             _ => None,
         }
