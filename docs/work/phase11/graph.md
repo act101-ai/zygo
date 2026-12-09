@@ -43,7 +43,7 @@
 | OP-2 | An OpenCode launch never reaches the shared service, never doubles `--auto`, sends a pinned pick to the proxy, and runs `acp` · 5 🥟 | OP-1 | DONE | implementation | 6b5049d5; acceptance pass |
 | BG-1 | Every shell group that a subagent's Bash call leaves running blocks the first stop and dies at the stop that passes, on Linux and macOS · 5 🥟 | OP-2 | DONE | judgment | fc4a8cc3; acceptance pass |
 | BG-2 | A Claude Code session allows the bg-mark line, so a rewritten Bash call keeps the permission decision of its original · 2 🥟 | BG-1, LM-1, TR-1 | TODO | implementation | — |
-| ML-4 | `zygo workspace` shows each member's name, and the live check LC_EN measures it · 2 🥟 | LM-1 | TODO | implementation | — |
+| ML-4 | `zygo workspace` shows each member's name, and the live check LC_EN measures it · 2 🥟 | LM-1 | IN-PROGRESS | implementation | wt .worktrees/phase11/ML-4; attempts=0 |
 | ML-5 | The OpenCode member test runs the plugin workspace hook, and the dead core hook is gone · 5 🥟 | ML-2 | DROPPED(deferred to docs/backlog.md: D101) | judgment | — |
 | ML-6 | The moved mail sync tests assert again what the old tests asserted, or the report proves why not · 3 🥟 | ML-1 | DROPPED(deferred to docs/backlog.md: D101) | judgment | — |
 | ML-7 | The no-mail-content walks of S§19 #24 run again against the plugin sync · 5 🥟 | ML-6 | DROPPED(deferred to docs/backlog.md: D101) | implementation | — |
