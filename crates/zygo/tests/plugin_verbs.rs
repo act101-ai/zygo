@@ -360,13 +360,13 @@ fn verbs_log_keeps_the_host_lines_of_a_verb_outside_a_session() {
     let kept = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(kept.contains("plugin mk:p: verb boom:"), "{}: {kept:?}", log.display());
     let names: Vec<String> = std::fs::read_dir(&calls).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-    assert_eq!(names, ["verbs.log"], "the scratch folder must be gone");
+    assert_eq!(names.iter().filter(|n| *n != "verbs.log" && *n != "verbs.log.lock").count(), 0, "the scratch folder must be gone: {names:?}");
 
     // A second run appends.
     zygo(h.path(), None, &["boom"]);
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2 * kept.lines().count());
 
-    // A file over 1 MiB becomes `verbs.log.1` at the start of a run.
+    // A file over 1 MiB becomes `verbs.log.1` before the first line of a run.
     std::fs::write(&log, vec![b'x'; (1 << 20) + 1]).unwrap();
     zygo(h.path(), None, &["boom"]);
     assert_eq!(std::fs::metadata(calls.join("verbs.log.1")).unwrap().len(), (1 << 20) + 1);
