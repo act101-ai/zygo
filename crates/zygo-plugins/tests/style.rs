@@ -300,11 +300,26 @@ fn choose_default_with_one_style_applies_the_client_value() {
 }
 
 #[test]
+fn choose_default_with_two_styles_gives_the_doctor_reason() {
+    let plugins = [sp("zygo", "structured-dialog", &[("a", false), ("b", false)])];
+    assert_eq!(
+        choose(&StyleRequest::DefaultStyle, &plugins),
+        not_applied("zygo:structured-dialog (default)", "plugin zygo:structured-dialog has 2 styles (a, b); write zygo:structured-dialog:<style>")
+    );
+}
+
+#[test]
+fn choose_default_with_two_styles_one_forced_still_gives_the_list_reason() {
+    let plugins = [sp("zygo", "structured-dialog", &[("a", true), ("b", false)])];
+    let Choice::NotApplied(l) = choose(&StyleRequest::DefaultStyle, &plugins) else { panic!("not a line") };
+    assert!(l.contains("has 2 styles (a, b)"), "{l}");
+}
+
+#[test]
 fn choose_default_other_cases_give_none() {
     let cases = [
         vec![],
         vec![sp("zygo", "structured-dialog", &[])],
-        vec![sp("zygo", "structured-dialog", &[("a", false), ("b", false)])],
         vec![sp("zygo", "structured-dialog", &[("structured-dialog", true)])],
         vec![sp("team", "structured-dialog", &[("structured-dialog", false)])],
     ];

@@ -33,10 +33,10 @@
 | B2 | A request whose served candidates lack their key gets `zygo_provider_key_missing`, also when another candidate is skipped by `require_zdr` or a refused URL · 1 🥟 | — | DONE | implementation | 09747322; acceptance pass |
 | B3 | A non-streaming Codex client gets the collected answer of a stream larger than `COPY_MAX` · 2 🥟 | A6 | DONE | judgment | 0a54559e; acceptance pass |
 | B4 | A status-line poll reads a `keychain:` key from the OS key store at most once in 60 seconds · 2 🥟 | — | DONE | implementation | 87f5d8c8; acceptance pass |
-| B5 | A launch whose default style plugin has two or more styles prints one warning line with the doctor's reason · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/B5; attempts=0 |
+| B5 | A launch whose default style plugin has two or more styles prints one warning line with the doctor's reason · 1 🥟 | — | DONE | implementation | 2fc101b3; acceptance pass |
 | B6 | A failed team read in the plugin migration prints one warning line · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/B6; attempts=0 |
 | B7 | Each hook call of the workspace plugin gets its own wait, also in a reused plugin instance · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/B7; attempts=0 |
-| C1 | The three binary tests of `work_hook` pass · 1 🥟 | — | TODO | implementation | — |
+| C1 | The three binary tests of `work_hook` pass · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/C1; attempts=0 |
 | C2 | `bg_hook` passes with `TMPDIR=/tmp` on the operator's machine · 1 🥟 | — | TODO | implementation | — |
 | C3 | The signal tests of `zygo-launch` pass in a parallel run · 1 🥟 | — | TODO | mechanical | — |
 | C4 | No test copies a test binary into the temp folder · 2 🥟 | — | TODO | implementation | — |
