@@ -93,7 +93,7 @@ fn statusline_hud(_input: &HookInput) -> anyhow::Result<HookOutput> {
     statusline::data::log_width(&dir, source, width);
     let data =
         statusline::data::collect(Box::new(std::io::stdin()), &dir.root, &Paths::from_env(), &env, start + statusline::BOUND, &super::update::newer);
-    let settings = statusline::settings(&Overrides::load(&dir), SessionView::load(&dir).ok().as_ref());
+    let settings = statusline::settings(&Overrides::load(&dir), data.view.as_ref());
     let render_env = statusline::render::RenderEnv::from_env(&env, &settings);
     Ok(HookOutput::Text(statusline::render::render(&data, &render_env, &settings)))
 }

@@ -276,6 +276,15 @@ fn hud(fx: &Fx) -> HudData {
     collect(Box::new(Cursor::new(stdin)), &fx.dir, &fx.paths(), &env, Instant::now() + Duration::from_secs(10), &|_, _| false)
 }
 
+#[test] // SL-3 review L5: one read of `view.json`; `HudData` carries it for the settings
+fn collect_carries_the_view() {
+    let fx = Fx::new();
+    assert_eq!(hud(&fx).view, None);
+    fx.view(Some(ID));
+    let want = SessionView::load(&SessionDir::new(fx.dir.clone())).unwrap();
+    assert_eq!(hud(&fx).view, Some(want));
+}
+
 /// Nerd icons, with color.
 fn ansi(d: &HudData, width: u16) -> String {
     render(d, &RenderEnv { icons: IconSet::Nerd, color: ColorMode::Ansi256, width, force_panic: false })

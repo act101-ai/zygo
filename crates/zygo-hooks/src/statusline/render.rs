@@ -118,6 +118,9 @@ pub struct HudData {
     /// A `default_on` plugin of the session's set is missing or failed to load (D68): the view's `plugins_missing`
     /// is not empty, or a plugin of the default set did not load in this hook. Line 1 ends with [`PLUGINS_MISSING`].
     pub plugins_missing: bool,
+    /// The `view.json` of the session folder, read one time by `collect`; the settings of the hook use it (SL-3 review
+    /// L5). `None` when the file does not load.
+    pub view: Option<zygo_core::session_view::SessionView>,
 }
 
 /// The seven-day quota left: `left` is the percent left, 0 to 100; `resets_at` is Unix seconds, kept only when it is
