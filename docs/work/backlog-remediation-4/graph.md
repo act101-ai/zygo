@@ -43,3 +43,4 @@
 | Date | Event |
 |------|-------|
 | 2026-12-09 | Graph created from design.md. |
+| 2026-12-09 | completion review: a799a43f; floor pass on 4ad56dbd |
