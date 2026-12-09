@@ -10,7 +10,7 @@
 use serde::Serialize;
 use zygo_core::session_dir::{write_atomic, SessionDir};
 
-use crate::plan::{program_name, read_capped};
+use crate::plan::{check_program, read_capped};
 
 /// The name of the report file in the session folder (SL-D13).
 pub const FILE: &str = "plan-status.json";
@@ -60,7 +60,7 @@ pub enum Secret {
     CouldNotRun,
 }
 
-/// The reason for a program that `program_name` refuses.
+/// The reason for a program that `check_program` refuses.
 const BAD_PROGRAM: &str = "the program is not 1 to 48 of [A-Za-z0-9._-] with a first character that is not '.'";
 
 /// The reason for a round outside 1 to 99.
@@ -118,7 +118,7 @@ pub fn store(
 ) -> Result<(), String> {
     let text = check_text(text.trim()).map_err(|r| format!("plan_status: {r}"))?;
     if let Some(p) = program
-        && !program_name(p)
+        && check_program(p).is_err()
     {
         return Err(format!("plan_status: {BAD_PROGRAM}"));
     }
@@ -161,7 +161,7 @@ pub fn load(dir: &SessionDir, now: u64) -> Option<Report> {
     if now.saturating_sub(at) > END_SECS {
         return None;
     }
-    let program = obj.get("program").and_then(|p| p.as_str()).filter(|p| program_name(p)).map(str::to_string);
+    let program = obj.get("program").and_then(|p| p.as_str()).filter(|p| check_program(p).is_ok()).map(str::to_string);
     let round = obj.get("round").and_then(|r| r.as_i64()).and_then(check_round);
     Some(Report { at, text: text.to_string(), program, round })
 }

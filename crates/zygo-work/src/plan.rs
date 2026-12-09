@@ -38,7 +38,7 @@ pub struct Plan {
     pub ready: Vec<String>,
 }
 
-pub use zygo_core::statusline::{graph_text, program_name};
+pub use zygo_core::statusline::{check_program, graph_text, program_name};
 
 /// The main worktree root for a git common folder (SL§6.6 "Where"): the parent when
 /// the final name is `.git`; `None` for any other folder (a bare `repo.git`, a
@@ -398,7 +398,7 @@ fn open_programs(root: &Path, until: Instant, now: Clock) -> Outcome {
 /// The program names and paths that rules 1 to 4 of SL-D10 use.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Picks<'a> {
-    /// Rule 1: the program of the stored plan report.
+    /// Rule 1: the program of the stored plan report: a bare program name, or the path form `docs/<dir>/<program>[/graph.md]`.
     pub reported: Option<&'a str>,
     /// Rule 2: the program of the session or config pick (`zygo statusline program`, SL§6.5).
     pub picked: Option<&'a str>,
@@ -454,7 +454,7 @@ pub fn roots_of(top: Option<&Path>, main_root: Option<&Path>) -> Vec<PathBuf> {
 
 /// `select` with the clock `now` (the test seam of the `until` checks).
 fn select_with(root: &Path, picks: &Picks, until: Instant, now: Clock) -> Outcome {
-    if let Some(plan) = picks.reported.and_then(|name| by_name(root, name, until, now)) {
+    if let Some(plan) = picks.reported.and_then(|name| run_plan(root, name, until, now)) {
         return Outcome::Plan(plan);
     }
     // Rule 2: a bare name is looked up as a name; the path form reads only its folder.

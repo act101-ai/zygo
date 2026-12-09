@@ -17,7 +17,7 @@ pub const INVALID: &str = "Invalid params: ";
 
 const BEGIN_DESCRIPTION: &str = "Record the unit of work you are starting: its id, its round, the one command that proves it done and the files it may change. Call it once, first.";
 const BEGIN_SCHEMA: &str = r#"{"type":"object","properties":{"unit":{"type":"string"},"round":{"type":"integer","minimum":1},"check":{"type":"string","maxLength":1024},"files":{"type":"array","items":{"type":"string"},"maxItems":64}},"required":["unit","round"]}"#;
-const PLAN_DESCRIPTION: &str = "Lead only. When you run a work graph, report one short sentence for the user's status line after each change of state: what is in work and what you wait for. zygo reads the row counts from the graph itself.";
+const PLAN_DESCRIPTION: &str = "Lead only. When you run a work graph, report one short sentence for the user's status line after each change of state: what is in work and what you wait for. zygo reads the row counts from the graph itself. Give `program` as the program name, or as the path `docs/<dir>/<program>` (or its `graph.md`) when the graph is not in `docs/work`.";
 /// The schema holds types only (D64 d): the rules of SL§6.7 are zygo's, so no client refuses a call before zygo does.
 const PLAN_SCHEMA: &str = r#"{"type":"object","properties":{"text":{"type":"string"},"program":{"type":"string"},"round":{"type":"integer"}},"required":["text"],"additionalProperties":false}"#;
 const PLAN_KEYS: [&str; 3] = ["text", "program", "round"];
