@@ -34,7 +34,7 @@
 | B3 | A non-streaming Codex client gets the collected answer of a stream larger than `COPY_MAX` · 2 🥟 | A6 | DONE | judgment | 0a54559e; acceptance pass |
 | B4 | A status-line poll reads a `keychain:` key from the OS key store at most once in 60 seconds · 2 🥟 | — | DONE | implementation | 87f5d8c8; acceptance pass |
 | B5 | A launch whose default style plugin has two or more styles prints one warning line with the doctor's reason · 1 🥟 | — | DONE | implementation | 2fc101b3; acceptance pass |
-| B6 | A failed team read in the plugin migration prints one warning line · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/B6; attempts=0 |
+| B6 | A failed team read in the plugin migration prints one warning line · 1 🥟 | — | DONE | implementation | 4fd2dfa8; acceptance pass |
 | B7 | Each hook call of the workspace plugin gets its own wait, also in a reused plugin instance · 1 🥟 | — | DONE | implementation | a41d0f34; acceptance pass |
 | C1 | The three binary tests of `work_hook` pass · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/C1; attempts=0 |
 | C2 | `bg_hook` passes with `TMPDIR=/tmp` on the operator's machine · 1 🥟 | — | TODO | implementation | — |
