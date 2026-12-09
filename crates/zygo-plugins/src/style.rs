@@ -2,6 +2,7 @@
 //! forced mark. A forced style is listed and is not written to a session.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::path::Path;
 
 use serde_json::Value;
@@ -11,7 +12,7 @@ use zygo_core::paths::Paths;
 use crate::check::{frontmatter, frontmatter_lines};
 use crate::embedded;
 use crate::select::{PluginId, Selection, StyleRequest, DEFAULT_STYLE_PLUGIN};
-use crate::snapshot::{approval_of, Approval, SnapshotPlugin};
+use crate::snapshot::{approval_of, deliver_set, Approval, SnapshotPlugin};
 use crate::store::{self, StoreState, StoredEntry};
 
 const DIR: &str = "output-styles/";
@@ -156,17 +157,26 @@ pub(crate) fn choose_by(request: &StyleRequest, find: &dyn Fn(&str, &str) -> Opt
         },
         StyleRequest::Named { text, key } => {
             let Some(name) = StyleName::parse(text) else { return Choice::NotApplied(bad_form(key)) };
-            let shown = zygo_core::esc(text);
-            let id = format!("{}:{}", name.marketplace, name.plugin);
-            let Some((plugin, styles)) = find(&name.marketplace, &name.plugin) else {
-                return Choice::NotApplied(format!("output style {shown}: not applied, plugin {id} is not delivered"));
-            };
-            match pick(&name, &id, &styles) {
-                Ok(s) => Choice::Apply(client_value(&plugin, &s.name)),
-                Err(r) => Choice::NotApplied(format!("output style {shown}: not applied, {r}")),
+            match choose_named(&name, find) {
+                Ok(v) => Choice::Apply(v),
+                Err(r) => Choice::NotApplied(format!("output style {}: not applied, {r}", zygo_core::esc(&resolved(&name)))),
             }
         }
     }
+}
+
+/// The name as zygo resolved it (a legacy id reads as the marketplace `zygo`, MK§6.8).
+fn resolved(name: &StyleName) -> String {
+    let id = format!("{}:{}", name.marketplace, name.plugin);
+    name.style.as_ref().map_or(id.clone(), |s| format!("{id}:{s}"))
+}
+
+/// The one decision of PS§6.6 for a style name over the delivered plugins: the client value that the launch applies,
+/// or the reason that it does not. The launch and `zygo doctor` both call it.
+fn choose_named(name: &StyleName, find: &dyn Fn(&str, &str) -> Option<(String, Vec<Style>)>) -> Result<String, String> {
+    let id = format!("{}:{}", name.marketplace, name.plugin);
+    let (plugin, styles) = find(&name.marketplace, &name.plugin).ok_or_else(|| format!("plugin {id} is not delivered"))?;
+    pick(name, &id, &styles).map(|s| client_value(&plugin, &s.name))
 }
 
 /// `choose_by` over the plugins of a snapshot (PS§6.6).
@@ -186,30 +196,41 @@ pub fn opencode_line(request: &StyleRequest) -> Option<String> {
     }
 }
 
-/// PS§6.8 `zygo doctor`: `output style <label>: ok`, or `output style <label>: <reason>` for one style name against
-/// the store. The reasons: the plugin is not selected; not in the store; not delivered (a copy that is not intact, of
-/// another source, or with a reserved name); needs approval; then the reasons of `pick`.
-pub fn doctor_line(label: &str, name: &StyleName, sel: &Selection, paths: &Paths, state: &StoreState) -> String {
+/// PS§6.8 `zygo doctor`: `output style <label>: ok`, or `output style <label>: <reason>` for one style name. The
+/// decision is the launch's: the delivered set of `deliver_set` (the duplicate-name rule, the navigation choice) and
+/// `choose_named`. The reason of a plugin that is not delivered names the cause: the plugin is not selected; not in the
+/// store; not delivered (a copy that is not intact, of another source, or with a reserved name); needs approval. Then
+/// the reasons of `pick`. A failed snapshot write is outside doctor: it writes nothing and does not predict it.
+pub fn doctor_line(label: &str, name: &StyleName, sel: &Selection, paths: &Paths, state: &StoreState, search_path: Option<&OsStr>) -> String {
     let id = PluginId { marketplace: name.marketplace.clone(), plugin: name.plugin.clone() };
-    let reason = (|| {
-        if !sel.selected.contains(&id) {
-            return Err(format!("plugin {id} is not selected"));
+    let d = deliver_set(paths, sel, state, search_path);
+    let find = |m: &str, p: &str| {
+        d.plugins.iter().find(|x| x.id.marketplace == m && x.id.plugin == p).map(|x| (x.id.plugin.clone(), styles(&paths.plugin_store, &x.entry)))
+    };
+    match choose_named(name, &find) {
+        Ok(_) => format!("output style {label}: ok"),
+        Err(r) => {
+            let delivered = find(&id.marketplace, &id.plugin).is_some();
+            format!("output style {label}: {}", if delivered { r } else { not_delivered_reason(&id, sel, paths, state) })
         }
-        let Some(p) = state.plugins.iter().find(|p| p.entry.marketplace == id.marketplace && p.entry.plugin == id.plugin) else {
-            return Err(format!("plugin {id} is not in the store; run zygo plugins sync"));
-        };
-        if !p.intact || sel.sources.get(&id.marketplace) != Some(&p.source) || embedded::is_reserved(&id.marketplace, &id.plugin) {
-            return Err(format!("plugin {id} is not delivered"));
-        }
-        if approval_of(paths, sel, &p.entry) == Approval::Needed {
-            return Err(format!("plugin {id} needs approval; run zygo plugins approve {id}"));
-        }
-        pick(name, &id.to_string(), &styles(&paths.plugin_store, &p.entry)).map(|_| ())
-    })();
-    match reason {
-        Ok(()) => format!("output style {label}: ok"),
-        Err(r) => format!("output style {label}: {r}"),
     }
+}
+
+/// Why `id` is not in the delivered set (PS§6.8).
+fn not_delivered_reason(id: &PluginId, sel: &Selection, paths: &Paths, state: &StoreState) -> String {
+    if !sel.selected.contains(id) {
+        return format!("plugin {id} is not selected");
+    }
+    let Some(p) = state.plugins.iter().find(|p| p.entry.marketplace == id.marketplace && p.entry.plugin == id.plugin) else {
+        return format!("plugin {id} is not in the store; run zygo plugins sync");
+    };
+    if !p.intact || sel.sources.get(&id.marketplace) != Some(&p.source) || embedded::is_reserved(&id.marketplace, &id.plugin) {
+        return format!("plugin {id} is not delivered");
+    }
+    if approval_of(paths, sel, &p.entry) == Approval::Needed {
+        return format!("plugin {id} needs approval; run zygo plugins approve {id}");
+    }
+    format!("plugin {id} is not delivered")
 }
 
 /// PS§6.5: each stored file under `output-styles/` (any suffix) whose frontmatter forces its style; the snapshot

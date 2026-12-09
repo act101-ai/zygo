@@ -68,10 +68,12 @@ impl Layers {
 }
 
 /// The settings in effect and the faults of user config: in a session `overrides.json` over `view.json` (the read of
-/// the hook, no faults); outside the `[statusline]` keys of `m`, with their faults, or the default when `m` is `None`.
+/// the hook); outside the `[statusline]` keys of `m`, or the default when `m` is `None`. The faults are those of the
+/// `[statusline]` keys of `m` in both cases: a bad key of user config is reported whatever the session holds.
 pub fn in_effect(ctx: &VerbCtx, m: Option<&Merged>) -> (Settings, Vec<Fault>) {
     let l = Layers::of(ctx, m);
-    (l.top.over(&l.below), l.faults)
+    let faults = if ctx.session_dir.is_some() { m.map(|m| m.config.statusline.settings().1).unwrap_or_default() } else { l.faults };
+    (l.top.over(&l.below), faults)
 }
 
 /// The `now:` text of `zygo help` (SL§6.2): `changed (<source>)` when a layer sets a key, else `default`; `None`

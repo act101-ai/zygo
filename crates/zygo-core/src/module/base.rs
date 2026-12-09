@@ -68,6 +68,7 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         check("server"),
         check("plugins"),
         check("repo-policy"),
+        check("update"),
     ],
     config_checks: &[
         check("catalog"),

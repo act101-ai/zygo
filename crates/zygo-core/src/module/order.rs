@@ -50,7 +50,7 @@ pub const SENTENCES: &[&str] = &["redact", "attribution", "store", "nav", "trail
 pub const GUARDS: &[&str] = &["redaction", "attribution", "scope", "navigation", "output", "trailers", "claims", "repeat", "dispositions", "lead"];
 
 /// The order of the `zygo doctor` lines (FM§6.9; `report` and `run`, `crates/zygo/src/cmd/doctor.rs`). `preview` (the
-/// status line preview, P5-5) is directly after `icons`.
+/// status line preview, P5-5) is directly after `icons`. `update` (the zygo update line) is the last line.
 pub const DOCTOR: &[&str] = &[
     "agents",
     "act-lite",
@@ -64,6 +64,7 @@ pub const DOCTOR: &[&str] = &[
     "repo-policy",
     "workspace-files",
     "mail-twin",
+    "update",
 ];
 
 /// The order of the rule blocks of the config check (FM§6.9; `check_with`, `crates/zygo-config/src/check.rs`).

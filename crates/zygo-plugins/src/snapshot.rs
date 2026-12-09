@@ -75,6 +75,17 @@ pub struct Delivered {
     pub lock: StoreLock,
 }
 
+/// The plugins that a launch delivers, with their lines, before a store lock is attached: the one decision of D1 and
+/// the navigation choice (NP§6.1). The launch (`deliver_from`) and `zygo doctor` (`deliver_set`) both read it.
+#[derive(Debug)]
+pub struct DeliveredSet {
+    pub plugins: Vec<DeliveredPlugin>,
+    pub lines: Vec<String>,
+    pub details: Vec<String>,
+    /// The choice line of NP§6.2 when the navigation choice left a plugin out; also in `lines`.
+    pub choice: Option<String>,
+}
+
 /// No code, or the digest is in the approvals file or pre-approved with the full `(marketplace, plugin, digest)` triple.
 pub(crate) fn code_approved(paths: &Paths, sel: &Selection, id: &PluginId, digest: Option<&str>) -> bool {
     digest.is_none_or(|digest| {
@@ -209,7 +220,14 @@ fn deliver(paths: &Paths, sel: &Selection, search_path: Option<&OsStr>, deadline
 /// D1 over `state`, read while `lock` (kept in the result) is held. `search_path` is the launch `PATH`, for the
 /// navigation choice (NP§6.1).
 pub(crate) fn deliver_from(paths: &Paths, sel: &Selection, state: &StoreState, lock: StoreLock, search_path: Option<&OsStr>) -> Delivered {
-    let mut d = Delivered { plugins: vec![], lines: vec![], details: vec![], choice: None, lock };
+    let DeliveredSet { plugins, lines, details, choice } = deliver_set(paths, sel, state, search_path);
+    Delivered { plugins, lines, details, choice, lock }
+}
+
+/// D1 over `state` with no lock: what a launch with this store state and selection delivers. `zygo doctor` reads it
+/// and writes nothing.
+pub fn deliver_set(paths: &Paths, sel: &Selection, state: &StoreState, search_path: Option<&OsStr>) -> DeliveredSet {
+    let mut d = DeliveredSet { plugins: vec![], lines: vec![], details: vec![], choice: None };
     if matches!(state.manifest, ManifestState::Invalid(_)) {
         d.details.push(MANIFEST_INVALID.into());
     }
@@ -248,7 +266,7 @@ fn unavailable(paths: &Paths, p: &DeliveredPlugin, search_path: Option<&OsStr>) 
 /// leaves `d.plugins`, and the line goes to `d.lines` (after the approval lines) and `d.choice`. A delivered `act101`
 /// with no usable MCP server and no client-own one is the other way round: it leaves, act-lite stays (choice line B).
 /// With no act-lite delivered, delivery does not change.
-fn choose_navigation(paths: &Paths, d: &mut Delivered, sel: &Selection, search_path: Option<&OsStr>) {
+fn choose_navigation(paths: &Paths, d: &mut DeliveredSet, sel: &Selection, search_path: Option<&OsStr>) {
     let (lite_id, act101) = NAV_PLUGINS;
     let Some(lite) = d.plugins.iter().position(|p| p.id.marketplace == lite_id.0 && p.id.plugin == lite_id.1) else { return };
     let user = d.plugins.iter().position(|p| p.id.plugin == act101 && p.id.marketplace != lite_id.0);

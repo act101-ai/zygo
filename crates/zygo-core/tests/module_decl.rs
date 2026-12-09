@@ -187,6 +187,7 @@ fn decl_order_doctor_holds_each_declared_doctor_check_once() {
             "repo-policy",
             "workspace-files",
             "mail-twin",
+            "update",
         ],
     );
 }

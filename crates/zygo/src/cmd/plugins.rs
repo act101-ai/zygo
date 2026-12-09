@@ -95,6 +95,10 @@ pub fn run_term(
                 Ok(d) => out.extend(d.details.iter().map(|x| format!("  {x}"))),
                 Err(e) => out.push(format!("  {e}")),
             }
+            // PH§3: a changed plugin applies at the next launch; a sync never reloads a running session.
+            if ctx.session_dir.is_some() {
+                out.push("  this session keeps its plugin set; a new launch loads the synced plugins".into());
+            }
             Ok(out.join("\n"))
         }
         [verb @ ("enable" | "disable" | "approve"), spec] => {
