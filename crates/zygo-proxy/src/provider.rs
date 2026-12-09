@@ -137,7 +137,6 @@ impl Stage for ProviderStage {
                     }
                     continue;
                 }
-                Err(Missing::RefreshFailed) => continue,
             }
             kept.push(c);
         }

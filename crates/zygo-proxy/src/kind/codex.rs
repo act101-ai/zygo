@@ -227,7 +227,7 @@ pub(crate) fn dir_of(p: &Provider, dirs: &LoginDirs) -> Option<PathBuf> {
 }
 
 /// A refresh that did not renew the login (A§5.6 item 3): the vendor's error code, or zygo's word for the failure
-/// (`no_login`, `lock_failed`, `no_answer`, `bad_answer`, `unknown`, `endpoint_refused`, `write_failed`), and the
+/// (`no_login`, `in_runtime`, `lock_failed`, `no_answer`, `bad_answer`, `unknown`, `endpoint_refused`, `write_failed`), and the
 /// HTTP status of the token endpoint's answer. It holds no token: a vendor code that holds one becomes `unknown`.
 /// After a renewal whose write of `auth.json` failed, the code is `write_failed_kept_in_<RECOVERY_FILE>` and `renewed`
 /// holds the new login (its `Debug` prints no token).
@@ -273,7 +273,8 @@ pub(crate) type Post<'a> = &'a dyn Fn(&Url, Vec<u8>) -> Result<(u16, Vec<u8>), (
 /// `refresh(account)`): takes `VENDOR_LOCK_FILE` and then `LOCK_FILE` beside `auth.json`, each with a bounded wait,
 /// settles the recovery file (D6), reads the file again, renews only when the token is still inside the margin, and
 /// writes the file back atomically in the vendor's form. Returns the
-/// login the file holds afterward. Blocks; call it from a thread that does not run async tasks. `endpoint` is the
+/// login the file holds afterward. Blocks: called inside a Tokio runtime it returns the code `in_runtime` and does
+/// nothing. `last_refresh` holds the wall-clock time; `now` only decides whether a renewal is due. `endpoint` is the
 /// token endpoint (`REFRESH_URL`): https, or http to a loopback host.
 pub fn refresh(dir: &Path, endpoint: &Url, now: SystemTime) -> Result<Login, RefreshFailed> {
     refresh_at(dir, endpoint, now, false, LOCK_WAIT)
@@ -295,6 +296,9 @@ pub fn refresh_crash_before_rename(dir: &Path, endpoint: &Url, now: SystemTime) 
 fn refresh_at(dir: &Path, endpoint: &Url, now: SystemTime, crash: bool, wait: Duration) -> Result<Login, RefreshFailed> {
     if !crate::provider::upstream_allowed(endpoint.as_str()) {
         return Err(RefreshFailed::new("endpoint_refused", None));
+    }
+    if tokio::runtime::Handle::try_current().is_ok() {
+        return Err(RefreshFailed::new("in_runtime", None));
     }
     let _ = rustls::crypto::ring::default_provider().install_default();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_| RefreshFailed::new("no_answer", None))?;
@@ -393,7 +397,7 @@ fn renew_waiting(dir: &Path, endpoint: Option<&Url>, now: SystemTime, post: Post
             tokens.insert(k.into(), Value::String(t.to_string()));
         }
     }
-    let at = time::OffsetDateTime::from(now).to_offset(time::UtcOffset::UTC);
+    let at = time::OffsetDateTime::from(SystemTime::now()).to_offset(time::UtcOffset::UTC);
     let stamp = at.format(&time::format_description::well_known::Rfc3339).map_err(|_| fail("write_failed", None))?;
     if let Some(o) = v.as_object_mut() {
         o.insert("last_refresh".into(), Value::String(stamp));
