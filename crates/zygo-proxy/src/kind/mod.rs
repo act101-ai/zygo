@@ -102,8 +102,6 @@ pub enum Missing {
     NoKey,
     /// The kind has no login to send.
     NoLogin,
-    /// The kind's token could not be renewed.
-    RefreshFailed,
 }
 
 /// The auth method of a provider (A§6).

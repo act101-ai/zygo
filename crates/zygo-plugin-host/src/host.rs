@@ -23,6 +23,9 @@ pub const MEMORY_LIMIT: usize = 64 << 20;
 /// The time of one epoch tick. A deadline is a number of ticks (PH§6.2).
 pub const TICK: Duration = Duration::from_millis(5);
 
+/// The bound of the creation of an instance, apart from the limit of the call that makes it.
+const INSTANCE_LIMIT: Duration = Duration::from_secs(2);
+
 /// The default set, in the order of the table of PH§6.1. It orders the contributions whose names the order lists of
 /// `zygo_core::module::order` do not hold.
 pub const DEFAULT_SET: &[&str] = &["zygo-shaping", "zygo-hud", "zygo-work", "zygo-compact", "zygo-workspace", "zygo-mail"];
@@ -464,8 +467,6 @@ fn invoke(
     let limit = call_limit(&p.manifest, c, form);
     // No limit: an epoch deadline that the ticker never reaches.
     let deadline = limit.map_or(u64::MAX / 2, ticks);
-    // The call's one end (D43): the host calls that wait or run a program stop at it.
-    let end = limit.and_then(|l| Instant::now().checked_add(l));
     if p.instance.is_none() {
         let grant = env.map(|e| Grant::new(&p.manifest, p.first_party, e.clone()));
         let state = PluginState::new(p.label.clone(), log.clone(), MEMORY_LIMIT, grant, limit).map_err(|e| {
@@ -475,13 +476,15 @@ fn invoke(
         let mut store = Store::new(engine, state);
         store.limiter(|s| &mut s.limits);
         store.epoch_deadline_trap();
-        store.set_epoch_deadline(deadline);
+        // The instance has its own bound: its creation, with the start function, does not use the time of the call.
+        store.set_epoch_deadline(ticks(INSTANCE_LIMIT));
         let instance = p.pre.instantiate(&mut store).map_err(|e| classify(&store, &e))?;
         p.instance = Some((store, instance));
     }
     let Some((store, instance)) = p.instance.as_mut() else { return Err(FaultKind::Trap) };
+    // The call's one end (D43): the host calls that wait or run a program stop at it. The call's time starts here.
     store.set_epoch_deadline(deadline);
-    store.data_mut().end = end;
+    store.data_mut().end = limit.and_then(|l| Instant::now().checked_add(l));
     store.data_mut().cli = form == Form::Cli && c.point == Point::Verb;
     if let Call::Verb { args, .. } = &call {
         store.data_mut().args = args.clone();
