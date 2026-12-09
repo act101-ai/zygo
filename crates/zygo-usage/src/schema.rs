@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS plugin_faults (
     point TEXT NOT NULL,
     kind TEXT NOT NULL,
     count INTEGER NOT NULL,
+    ts INTEGER,                -- Unix seconds of the last fault of the row; null in a row that no full open has dated
     PRIMARY KEY (session, plugin, point, kind)
 );
 ";

@@ -231,7 +231,9 @@ Rules:
 
 - A new table `plugin_sets`: `set_id`, `plugin`, `version`, `digest`, `interface`. `set_id` is a hash of the sorted rows.
 - A new nullable column `plugin_set` on `requests` (`crates/zygo-usage/src/schema.rs:6`) and on the session record. The launcher writes the set at launch; the proxy writes it on each request row.
-- A new table `plugin_faults`: `session`, `plugin`, `point`, `kind`, `count`.
+- A new table `plugin_faults`: `session`, `plugin`, `point`, `kind`, `count`, and the nullable column `ts`: the Unix seconds of the last fault of the row. Each fault write sets it. The full open adds the column to an older table (one time for each path in a process) and gives each row with no `ts` the `ts` of its session's `plugin_sessions` row, else the time of the open. A fault written through a bounded open of a table with no `ts` is kept without it; the next full open dates it. A fault write with no `usage.db` makes the file with the full schema (`Store::open_bounded_create`, under the bound of the write); a read of the count makes nothing.
+- The prune (`retain_days`; 0 keeps all) deletes, in its one transaction, `plugin_faults` and `plugin_sessions` rows with `ts` below the cutoff, then each `plugin_sets` set that no remaining `plugin_sessions` row and no remaining `requests.plugin_set` names. A fault row with no `ts` is kept.
+- A request row written through a full-open store never loses its set id: a `requests` table that lost `plugin_set` gets the column again. A bounded open keeps the row without its set (O§6.5 item 3).
 - No row for each plugin call (HC-D16 holds).
 - `zygo usage --plugins` groups tokens, cost and time by plugin set, and shows each plugin with and without (D20). The harness of D7 reads the same tables.
 - All fields are additive (PH-C4). Old rows have a null set.

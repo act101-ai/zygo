@@ -8,6 +8,7 @@ use zygo_core::module::Module;
 
 use crate::{
     carry::Rates,
+    query::name_at,
     query::{tool_call_stats_in, Filter},
     savings::{has_table, savings_in},
     schema::{ToolCallStats, LATENCY_MS_CAP},
@@ -104,9 +105,9 @@ impl Store {
             let rows = q.query_map(rusqlite::params![f.session, f.since], |r| {
                 Ok(serde_json::json!({
                     "ts": r.get::<_, i64>(0)?,
-                    "session": r.get::<_, String>(1)?,
-                    "module": r.get::<_, String>(2)?,
-                    "tool": r.get::<_, String>(3)?,
+                    "session": name_at(r, 1)?,
+                    "module": name_at(r, 2)?,
+                    "tool": name_at(r, 3)?,
                     "ok": r.get::<_, i64>(4)? != 0,
                     "latency_ms": r.get::<_, i64>(5)?.clamp(0, LATENCY_MS_CAP),
                 }))
@@ -120,10 +121,10 @@ impl Store {
                  FROM work_units WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR began_at >= ?2) ORDER BY began_at, rowid",
             )?;
             let rows = q.query_map(rusqlite::params![f.session, f.since], |r| {
-                let events = serde_json::from_str::<serde_json::Value>(&r.get::<_, String>(9)?).unwrap_or(serde_json::Value::Null);
+                let events = serde_json::from_str::<serde_json::Value>(&name_at(r, 9)?).unwrap_or(serde_json::Value::Null);
                 Ok(serde_json::json!({
-                    "session": r.get::<_, String>(0)?,
-                    "unit": r.get::<_, String>(1)?,
+                    "session": name_at(r, 0)?,
+                    "unit": name_at(r, 1)?,
                     "round": r.get::<_, i64>(2)?,
                     "began_at": r.get::<_, i64>(3)?,
                     "ended_at": r.get::<_, Option<i64>>(4)?,
