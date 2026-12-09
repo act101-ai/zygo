@@ -30,7 +30,7 @@
 | E4 | The OpenCode member of `w18_74` gets the crash note, with the cause fixed where it is · 3 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-4/E4; attempts=0 |
 | E5 | `zygo ws forget` deletes nothing when the state read under `lock` fails · 3 🥟 | — | DONE | judgment | 8f44e434; acceptance pass |
 | E6 | The approval prompt shows `approve::approval_text` · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-4/E6; attempts=0 |
-| E7 | A server refuses a config file that repeats a built-in subscription entry or route · 3 🥟 | — | TODO | judgment | — |
+| E7 | A server refuses a config file that repeats a built-in subscription entry or route · 3 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-4/E7; attempts=0 |
 | E8 | A call of a plugin tool with no registry row writes a `tool_calls` row under the plugin label · 2 🥟 | — | TODO | implementation | — |
 | E9 | `--standalone=<value>` with a value that is not `true` is refused · 1 🥟 | — | TODO | mechanical | — |
 | E10 | The status-line `program` reason names the path form · 1 🥟 | — | TODO | mechanical | — |
