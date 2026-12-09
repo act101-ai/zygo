@@ -44,6 +44,10 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - PH-23 (medium): `crates/zygo-launch/tests/stub_hook/stub.rs:111-121` still runs the core library `zygo_hooks::workspace`, not the plugin; the core `run`, `run_with*` and `TmuxTurnWake` in `crates/zygo-hooks/src/workspace.rs` have no production caller; its header doc (line 1) is stale. [plugin-host:101]
 - fix pass 2 (medium): `crates/zygo/tests/work_hook.rs` `binary_records_begin_call_and_stop`, `binary_unparseable_begin_json_is_one_stderr_line` and `binary_denies_work_verdict_inside_a_subagent` fail on plugin-host: the tests write no `plugins.json`, and `run_in` (`crates/zygo-work/src/hooks.rs:217`) returns early with none, so no plugin runs. [plugin-host:146]
 
+### phase11
+
+- LC_EN/EN1 cannot pass in the live namespace: only the pinned `zygo` marketplace gives first-party rights, and no seam lets a local marketplace stand in [crates/zygo-plugin-host/src/first_party.rs] (found in ML-4; keeps [phase5:21] open) [phase11:28]
+
 ## Low
 
 ### phase5
@@ -139,6 +143,46 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - low: `plugins/target/` is not in `.gitignore`; `cargo test --manifest-path plugins/Cargo.toml` (QH-6 script) creates it. [quota-hud:4]
 - low: the `QIDS` comment in `scripts/check-premises.sh` still names the PQ2 result `facts recorded`; the record is now `pass`, and the PQ2 `facts recorded` allowance is unused. [quota-hud:6]
 - low: SessionStart can wait up to about 6 s on git: `with_live_work_item` and `resolve_unit` each resolve the checkout under their own 2 s bound, besides `lead_edit_at_start`. [quota-hud:8]
+
+### phase11
+
+- The `zygo plugins` verb path that makes the scratch session copy has no test of its own [crates/zygo/src/cmd/plugin_verbs.rs] (found in ST-1) [phase11:3]
+- `plugin_host.rs` rebuilds the manifest `wasm` path because the check crate's `wasm_path` is `pub(crate)`; one shared accessor would remove the copy [crates/zygo-launch/src/plugin_host.rs] (found in ST-1) [phase11:4]
+- A failed team read in `migrate::run` returns `Ok` with no warning line, so a lasting team-server outage hides the skipped migration [crates/zygo-plugins/src/migrate.rs] (found in TR-1) [phase11:5]
+- The CI `check` legs on macOS and Windows have no Rust cache; their time on a PR run is not measured yet [.github/workflows/ci.yml] (found in CI-1) [phase11:6]
+- `plugins/target/` (the build output of the plugin workspace) is not in `.gitignore`, so a node checkout that builds the plugins is dirty at `keep` [.gitignore:1] (found in ML-1) [phase11:7]
+- `admin.rs` builds a forget probe with `Workspace::new`, which now draws a random `created` token that is never written [plugins/zygo-workspace/src/admin.rs:882] (found in ML-1) [phase11:8]
+- The plugin `in_slice` accepts the slice part at any depth; the core accepts it only below a `user@<digits>.service` part (D4 rule, commit 1b6c9be9) [plugins/zygo-workspace/src/up.rs:1400] (found in ML-3) [phase11:9]
+- The host `probe.cgroup` truncates a file over 64 KiB and does not refuse it, unlike the build-machine form [crates/zygo-plugin-host/src/imports/members.rs:243] (found in ML-3) [phase11:10]
+- The host `cgroup` ignores its `proc` argument and reads `/proc`, so `UpOpts.proc_dir` has no effect in the component [crates/zygo-plugin-host/src/imports/members.rs:221] (found in ML-3) [phase11:11]
+- A tmux call cut by the workspace hook budget still prints "tmux timed out after 2 s" [plugins/zygo-workspace/src/mux/mod.rs:512] (found in ML-2) [phase11:12]
+- OC-PARSE stays `fail`: the live check expects `run -mzygo/code` to give a model, and OpenCode 2.4.3 refuses it (P3) [docs/live-checks.md] (found in OP-1) [phase11:13]
+- `EXTERNAL` in the pin parser is a hard-coded list that duplicates the external source of `marketplace.toml` and can drift from it [crates/zygo-config/src/pin_parse.rs] (found in MP-3) [phase11:14]
+- A user `[provider.claude.flags]` table with no `kind` replaces the built-in `claude` kind, so the provider loads as `ApiKey` and its route is dropped [crates/zygo-config] (found in PX-1) [phase11:15]
+- A TUI launch with `--model zygo/lead run hi` removes the pick and walks again, so the rest becomes a `run` launch with the token first (`--session=ses_1 run --standalone hi`); OpenCode 2.4.3 refuses `--model` at the root [crates/zygo-launch] (found in OP-1) [phase11:16]
+- The doc comment of `git-ext.run` still says set-env takes any `GIT_*` key; HH-1 made it an allow-list [crates/zygo-plugin-host/wit/host.wit:371] (found in HH-1) [phase11:17]
+- `CLAUDE.md` (the `marketplace/` line), `docs/specs/2026-11-18-zygo-design.md`, `docs/specs/2026-12-07-zygo-marketplace-design.md` and `marketplace/act-lite.pin` still name the removed `scripts/vendor-act-lite.sh` [CLAUDE.md] (found in MP-4) [phase11:18]
+- `call_bounds.rs` does not exercise `spawn.run-until` and `git-ext.run-until`, which share the bounded helper [crates/zygo-plugin-host/tests/call_bounds.rs] (found in HH-2) [phase11:19]
+- The call end is taken at the start of `invoke`, so instance creation counts against the call limit [crates/zygo-plugin-host/src/host.rs:468] (found in HH-2) [phase11:20]
+- `--standalone=0` and other off values beyond the three measured forms are not refused (OC-PARSE P11 measured three) [crates/zygo-launch/src/client/opencode/mod.rs] (found in OP-2) [phase11:21]
+- The full `all` part of `run-opencode.sh` was not rerun after the new `session.deleted` delete step; `v2_probe.py` lists `session.deleted` as a 1.x name [scripts/premises/opencode/v2_probe.py:515] (found in OP-2) [phase11:22]
+- Overlapping Claude Code sessions on one config folder (a `zygo up` layout) can leave a role name as the default model: B keeps the value that A set; one shared keep record per config folder would close it [crates/zygo-launch/src/client/claude_code/mod.rs] (found in LM-1 design) [phase11:23]
+- `open_bounded_create`: a process that opens the file while another still makes its schema reads `user_version` 0 and errors; the fault counts only locally [crates/zygo-usage/src/store.rs] (found in US-1) [phase11:24]
+- `crates/zygo/tests/bg_hook.rs` fails when `TMPDIR` is `/tmp` on the lead machine (`zygo hook: .zygo.toml not read (git rev-parse: failed)`); it passes with `TMPDIR=/dev/shm` [crates/zygo/tests/bg_hook.rs:35] (found in BG-1) [phase11:25]
+- `zygo plan` in a bare repository has no test: its behaviour depends on `Checkout.main_root` being absent [crates/zygo/src/cmd/plan.rs] (found in SL-1) [phase11:26]
+- `/model lead` in a zygo session writes `lead` as the default model although `lead` is already the main role [fixtures/claude-code/live/pa9/result.json] (found in LM-1) [phase11:27]
+- `docs/live-checks.md` still calls `L.2n` a note and "the work of node EN-7" [docs/live-checks.md:715] (found in ML-4) [phase11:29]
+- `live-mail.sh --en1` accepts a stale `ZYGO_BIN` that loads the wrong plugin set [scripts/premises/live-mail.sh] (found in ML-4) [phase11:30]
+- `zygo marketplace add` takes only one `--enable` [crates/zygo/src/cmd/mod.rs:526] (found in ML-4) [phase11:31]
+- `clone_url` accepts `.` and `..` as an owner or repo name (`github:o/..`) [crates/zygo-plugins/src/sync.rs] (found in MP-1) [phase11:32]
+- The marketplace design, phase 7 decisions and docs/backlog.md still describe the act-lite copy and its pin, removed by MP-5 [docs/specs/2026-12-07-zygo-marketplace-design.md] (found in MP-5) [phase11:33]
+- A default style plugin with 2 or more styles: the launch applies none silently, doctor prints a fault [crates/zygo-plugins/src/style.rs] (found in DR-1) [phase11:34]
+- `docs/install.md` still names the default style plugin `act101:structured-dialog`, not `zygo:structured-dialog` [docs/install.md:53] (found in SP-1) [phase11:35]
+- The session runtime spec still names the verbose row 1 groups, drop order and example bytes that SL§12 removed [docs/specs/2026-11-24-session-runtime-design.md:90] (found in SP-1) [phase11:36]
+- PH§6.1 default-set Rights column is wrong for zygo-work (git, probe, work_units) and zygo-mail (exec, fs, env) [docs/specs/2026-12-03-plugin-host-design.md] (found in SP-1) [phase11:37]
+- Review F5 (low): the hook-call wait end `CALL_END` is never cleared, so a later call in a reused plugin instance gets a zero wait [plugins/zygo-workspace/src/mail/wake.rs:35] (found in the phase 11 completion review) [phase11:38]
+- Review F6 (low): candidates skipped for `require_zdr` or a refused base URL count as enabled but never as missing, so a missing key gives `zygo_provider_unavailable` [crates/zygo-proxy/src/provider.rs:93] (found in the phase 11 completion review) [phase11:39]
+- Review F7 (low): every subagent Bash call now leaves a `.pgid` record, and `target` kills a group whose leader is gone with no start-token check [crates/zygo-hooks/src/bg.rs] (found in the phase 11 completion review) [phase11:40]
 
 ## Live (moved from Unsure on 2026-12-08)
 
