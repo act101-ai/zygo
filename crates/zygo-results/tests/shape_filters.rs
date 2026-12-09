@@ -112,6 +112,18 @@ fn dedup_is_not_called_for_text_the_model_may_reuse() {
 }
 
 #[test]
+fn dedup_reply_equal_to_its_input_records_no_step_2() {
+    let raw = "some long output of a make run\n".repeat(4);
+    let mut same = fixed(SHAPING_PLUGIN, "dedup", Some(&raw));
+    let out = shape::run_with(&raw, &input(Some("make")), "make", &mut [&mut same]).0;
+    assert_eq!(same.calls, 1);
+    assert_eq!(out, Shaped { text: raw.clone(), steps: vec![], shaper: None, size_view: false });
+    let mut diff = fixed(SHAPING_PLUGIN, "dedup", Some("y"));
+    let out = shape::run_with(&raw, &input(Some("make")), "make", &mut [&mut diff]).0;
+    assert_eq!((out.text.as_str(), out.steps, out.shaper), ("y", vec![Step::RepeatedLinesCounted], Some(Shaper::Dedup)));
+}
+
+#[test]
 fn the_first_runner_that_confirms_decides_even_with_no_view() {
     let raw = "some long output of a test run\n".repeat(4);
     // The runners of the command parse, in their order; the order of the filters does not count.
