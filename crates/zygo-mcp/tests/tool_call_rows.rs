@@ -69,6 +69,20 @@ impl Tool for Named {
     }
 }
 
+/// A tool that names its plugin label, as a plugin tool does.
+struct Plugin(&'static str, &'static str);
+impl Tool for Plugin {
+    fn def(&self) -> ToolDef {
+        def(self.0)
+    }
+    fn call(&self, _: Value) -> Result<Value, ToolError> {
+        Ok(json!("ok"))
+    }
+    fn plugin_label(&self) -> Option<String> {
+        Some(self.1.into())
+    }
+}
+
 /// Echoes its arguments into the reply.
 struct Echo(&'static str);
 impl Tool for Echo {
@@ -265,6 +279,36 @@ fn tool_call_rows_listed_tool_that_is_not_declared_writes_no_row() {
     let out = replies(&both(&tools, &req(Some(1), Some("echo"), json!({})), &c));
     assert_eq!(out[0]["result"]["content"][0]["text"], "ok");
     assert_eq!(rows(&db), Vec::<Row>::new());
+}
+
+#[test]
+fn tool_call_rows_plugin_tool_with_no_registry_row_writes_a_row_under_the_plugin_label() {
+    let (_t, db) = db();
+    let tools: Vec<Box<dyn Tool>> =
+        vec![Box::new(Plugin("lint", "acme:lint")), Box::new(Plugin("compact", "zygo:zygo-compact")), Box::new(Named("echo"))];
+    let input = [
+        req(Some(1), Some("lint"), json!({})),
+        req(Some(2), Some("compact"), json!({})), // registry row: the label does not replace it
+        req(Some(3), Some("echo"), json!({})),    // no label, no row
+    ]
+    .concat();
+    let c = calls(&db, Some(SESSION));
+    let out = replies(&both(&tools, &input, &c));
+    assert_eq!(out.len(), 3, "{out:?}");
+    assert_eq!(rows(&db), [row("acme:lint", "lint", 1), row("compact_tool", "compact", 1)]);
+}
+
+#[test]
+fn tool_call_rows_plugin_tool_failure_writes_ok_0_and_no_session_writes_no_row() {
+    let (_t, db) = db();
+    let tools: Vec<Box<dyn Tool>> = vec![Box::new(Plugin("lint", "acme:lint"))];
+    let input = req(Some(1), Some("lint"), json!([]));
+    let out = replies(&both(&tools, &input, &calls(&db, Some(SESSION))));
+    assert_eq!(out.len(), 1);
+    assert_eq!(rows(&db), [row("acme:lint", "lint", 0)]);
+    let (_t2, db2) = self::db();
+    both(&tools, &req(Some(1), Some("lint"), json!({})), &calls(&db2, None));
+    assert_eq!(rows(&db2), Vec::<Row>::new());
 }
 
 #[test]
