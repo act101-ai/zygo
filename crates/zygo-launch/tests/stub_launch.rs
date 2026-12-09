@@ -74,7 +74,7 @@ fn claude_code_child_environment_has_the_spec_rows_and_no_denylisted_name() {
         (
             "ANTHROPIC_CUSTOM_HEADERS",
             format!(
-                "X-Zygo-Session: {}\nX-Zygo-Agent-Version: 2.1.328\nX-Zygo-Repo: example.com/acme/widgets\nX-Zygo-Work: branch:main",
+                "X-Zygo-Session: {}\nX-Zygo-Agent-Version: {CLAUDE_VERSION}\nX-Zygo-Repo: example.com/acme/widgets\nX-Zygo-Work: branch:main",
                 e["ZYGO_SESSION"]
             ),
         ),
