@@ -10,18 +10,19 @@ use semver::Version;
 use zygo_config::keys::{default_store, error_kind, resolve_with, SecretStore};
 use zygo_config::repo_def::{repository_loadout, short, GitRunner, SystemGit, Use, REPOSITORY_LOADOUT};
 use zygo_config::style_name::StyleName;
-use zygo_config::{load, KeyRef, Layer, LoadContext, LoadoutPane, Merged, StatuslineConfig, BUILTIN_LOADOUT};
+use zygo_config::{load, KeyRef, Layer, LoadContext, LoadoutPane, Merged, BUILTIN_LOADOUT};
 use zygo_core::exit::ExitCode;
 use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
+use zygo_core::statusline::{Fault, Settings};
 use zygo_core::Agent;
 use zygo_core::ClientSpec;
 use zygo_hooks::statusline::render::{glyphs, icon_set_with, ColorMode, IconSet, RenderEnv};
 use zygo_hooks::statusline::{plugin_segments, preview, StatusPayload};
 use zygo_plugins::check::esc;
-use zygo_plugins::select::{selection, PluginId, Selection, DEFAULT_STYLE_PLUGIN};
+use zygo_plugins::select::{selection, PluginId, Selection, StyleRequest, DEFAULT_STYLE_PLUGIN};
 use zygo_plugins::snapshot::{approval_of, missing_commands, Approval};
 use zygo_plugins::store::{state, ManifestState, StoreState};
 use zygo_plugins::style;
@@ -255,6 +256,7 @@ pub const DOCTOR_CHECKS: &[DoctorCheck] = &[
     DoctorCheck { name: "repo-policy", lines: repo_policy, in_report: true },
     DoctorCheck { name: "workspace-files", lines: workspace_files, in_report: false },
     DoctorCheck { name: "mail-twin", lines: mail_twin, in_report: false },
+    DoctorCheck { name: "update", lines: update, in_report: false },
 ];
 
 /// The lines of each check of [`DOCTOR_CHECKS`] that `keep` accepts and whose gate is active, in `order::DOCTOR`
@@ -362,29 +364,49 @@ fn plugins(ctx: &DoctorCtx) -> Vec<String> {
     out
 }
 
+/// The icon set of the status line: the one of the preview, from the same settings (`preview_settings`), so the two lines
+/// agree (SL-D7).
 fn icons(ctx: &DoctorCtx) -> Vec<String> {
-    vec![icon_line(icon_set_of(ctx.env.env, &ctx.merged.config.statusline))]
+    let (_, settings, _, source) = preview_settings(ctx);
+    vec![format!("status line settings: {source}"), icon_line(icon_set_with(ctx.env.env, settings.icons))]
+}
+
+/// The settings of the status line in this run, the context of the session folder, their faults and their source. A
+/// session (`ZYGO_SESSION_DIR`) with a readable `view.json` gives `overrides.json` over `view.json`; any other value
+/// of the variable (no `view.json`, so no readable session) gives the `[statusline]` keys of user config. The faults
+/// are those of user config in both cases.
+fn preview_settings(ctx: &DoctorCtx) -> (VerbCtx, Settings, Vec<Fault>, &'static str) {
+    let session_dir = (ctx.env.env)("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()).map(|v| SessionDir::new(PathBuf::from(v)));
+    // The settings read a session only when its `view.json` reads; the plugins keep the folder (`plugins.json`).
+    let readable = session_dir.clone().filter(|d| SessionView::load(d).is_ok());
+    let source = if readable.is_some() { "session" } else { "user config" };
+    let settings_ctx = VerbCtx { slash: false, save: false, session_dir: readable, paths: ctx.env.paths.clone() };
+    let (settings, faults) = super::statusline::in_effect(&settings_ctx, Some(ctx.merged));
+    (VerbCtx { session_dir, ..settings_ctx }, settings, faults, source)
 }
 
 /// The icon set of the status line (SL-D7): `ZYGO_NERD_FONT` first, then the `[statusline] icons` key of the merged
 /// user config, then AU2. A bad `icons` value counts as not set.
-fn icon_set_of(env: &dyn Fn(&str) -> Option<OsString>, cfg: &StatuslineConfig) -> IconSet {
+#[cfg(test)]
+fn icon_set_of(env: &dyn Fn(&str) -> Option<OsString>, cfg: &zygo_config::StatuslineConfig) -> IconSet {
     icon_set_with(env, cfg.settings().0.icons)
 }
 
 /// The status line preview (SL§6.5): the sample data of `preview::sample` rendered with the settings in effect. In a
-/// session (`ZYGO_SESSION_DIR`) the settings are `overrides.json` over `view.json`; outside, the `[statusline]` keys of
-/// the merged config, and first one line for each fault. Width and icon set follow the rules of the hook; the color is
+/// session (`ZYGO_SESSION_DIR` with a readable `view.json`) the settings are `overrides.json` over `view.json`; else the
+/// `[statusline]` keys of the merged config. The `icons` line names the source. One line for each fault of user config comes first. Width and icon set follow the rules of the hook; the color is
 /// off when the output is not a terminal. One `preview: ` line for each line that is not empty.
 fn preview(ctx: &DoctorCtx) -> Vec<String> {
-    let session_dir = (ctx.env.env)("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()).map(|v| SessionDir::new(PathBuf::from(v)));
-    let verb = VerbCtx { slash: false, save: false, session_dir, paths: ctx.env.paths.clone() };
-    let (settings, faults) = super::statusline::in_effect(&verb, Some(ctx.merged));
+    let (verb, settings, faults, _) = preview_settings(ctx);
     let mut r = RenderEnv::from_env(ctx.env.env, &settings);
     if !ctx.env.tty {
         r.color = ColorMode::Off;
     }
     let mut out: Vec<String> = faults.iter().map(|f| format!("statusline: {} ignored: {}", f.key, f.reason)).collect();
+    // A test-hooks build renders the default set from `target/plugins`: a set that is not built is one fault line, and
+    // the other checks go on.
+    #[cfg(feature = "test-hooks")]
+    out.extend(zygo_hooks::statusline::plugins::test_default_set::fault());
     // PH-18, PH§6.3 row "HUD segment": the segments of the plugins (the session's active set; outside a session, the
     // selection of the merged config), called with the sample data at the width and icon set of the preview.
     let mut d = preview::sample();
@@ -432,16 +454,17 @@ fn workspace_files(ctx: &DoctorCtx) -> Vec<String> {
 }
 
 /// The core lines of the place `mail-twin`, after the twin line of the plugin `zygo-workspace` (S§7.5; PH-23,
-/// `plugins/zygo-workspace/src/doctor.rs`): the update line (K§6.5.5, phase 5 D52 (a), (b), (g)): it has no declared
-/// check, so it is the last line of the check that prints directly before it (FM-15 D57 (b)); it prints with or without
-/// a current folder. Then the client lines of the session of `ZYGO_SESSION_DIR` (phase 5 D91): those of `zygo status`.
+/// `plugins/zygo-workspace/src/doctor.rs`): the client lines of the session of `ZYGO_SESSION_DIR` (phase 5 D91): those
+/// of `zygo status`.
 fn mail_twin(ctx: &DoctorCtx) -> Vec<String> {
-    let paths = ctx.env.paths;
-    let mut out = Vec::new();
-    // K§6.5.5, phase 5 D52 (a), (b), (g): the binary on disk against the last check; the last line.
-    out.extend(super::status::update_line(&zygo_core::update_state::read_zygo(&paths.cache_dir), env!("CARGO_PKG_VERSION")));
-    out.extend(session_client_lines(ctx.env.env, &paths.cache_dir));
-    out
+    session_client_lines(ctx.env.env, &ctx.env.paths.cache_dir)
+}
+
+/// The check `update` (K§6.5.5, phase 5 D52 (a), (b), (g)): the binary on disk against the last check, the last line.
+/// It is a check of the always-on module `base`, so it prints with or without a current folder and when the check
+/// `mail-twin` does not run.
+fn update(ctx: &DoctorCtx) -> Vec<String> {
+    super::status::update_line(&zygo_core::update_state::read_zygo(&ctx.env.paths.cache_dir), env!("CARGO_PKG_VERSION")).into_iter().collect()
 }
 
 /// The client lines (D91) of the session of `ZYGO_SESSION_DIR` (as the `preview` check reads it): those of `zygo status`.
@@ -626,29 +649,30 @@ fn plugin_lines(env: &Env, merged: &Merged, out: &mut Vec<String>) {
 /// Plugin sources design PS§6.8 (plan R10): the output style lines. `[plugins] output_style` (or, with no key, the
 /// default style plugin when it is selected), then each profile key in name order; `"none"` gives no line.
 fn style_lines(env: &Env, merged: &Merged, sel: &Selection, st: &StoreState, out: &mut Vec<String>) {
-    let explicit = |key: &str, text: &str, sel: &Selection, out: &mut Vec<String>| {
-        if text == "none" {
-            return;
-        }
+    let search = env.search_path.as_deref();
+    // The key path of a request is the one that the launch and `zygo config check` use (`Selection::output_style`).
+    let explicit = |request: &StyleRequest, sel: &Selection, out: &mut Vec<String>| {
+        let StyleRequest::Named { text, key } = request else { return };
         out.push(match StyleName::parse(text) {
-            None => format!("output style: {key} is not a style name"),
-            Some(n) => style::doctor_line(&esc(text), &n, sel, &env.paths, st),
+            None => format!("output style: {} is not a style name", esc(key)),
+            Some(n) => style::doctor_line(&esc(text), &n, sel, env.paths, st, search),
         });
     };
-    match &merged.config.plugins.output_style {
-        Some(t) => explicit("plugins.output_style", t, sel, out),
-        None => {
-            let id = PluginId { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into() };
-            if sel.selected.contains(&id) {
-                let n = StyleName { marketplace: id.marketplace.clone(), plugin: id.plugin.clone(), style: None };
-                out.push(style::doctor_line(&format!("{id} (default)"), &n, sel, &env.paths, st));
-            }
+    if merged.config.plugins.output_style.is_some() {
+        explicit(&sel.output_style, sel, out);
+    } else {
+        let id = PluginId { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into() };
+        if sel.selected.contains(&id) {
+            let n = StyleName { marketplace: id.marketplace.clone(), plugin: id.plugin.clone(), style: None };
+            out.push(style::doctor_line(&format!("{id} (default)"), &n, sel, env.paths, st, search));
         }
     }
     for (name, p) in &merged.config.profile {
-        let Some(t) = &p.output_style else { continue };
+        if p.output_style.is_none() {
+            continue;
+        }
         let psel = selection(merged, zygo_config::profile::select(merged, Some(name)).as_ref());
-        explicit(&format!("profile.{}.output_style", esc(name)), t, &psel, out);
+        explicit(&psel.output_style, &psel, out);
     }
 }
 

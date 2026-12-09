@@ -2,7 +2,15 @@
 # Premise PA5 (auth providers design A§7, A§5.4; node AP-1, D4): Claude Code logged in with its own
 # login and ANTHROPIC_BASE_URL set sends the role names of `--model lead`, `/model lead` and a subagent
 # `model = "code"` unchanged as `model`. Pass: the three `model` values are lead, lead and code.
-# Usage: sh scripts/premises/live-login-roles.sh
+# Usage: sh scripts/premises/live-login-roles.sh        (PA5, the record above)
+#        sh scripts/premises/live-login-roles.sh pa8    (PA8, the record below)
+#
+# Premise PA8 (auth providers design A§7, A§5.4; node LM-1): in login mode a `modelPicker` row with
+# `behavesAs` set to a `claude-` model lets Claude Code take `lead` as that model. The `pa8` run starts
+# two interactive sessions, each with `/model lead` and one turn: `behaves_as` (the row has `behavesAs`)
+# and `control` (the same row without it). Pass: `control` shows Claude Code's unknown-model warning and
+# `behaves_as` shows none. Writes fixtures/claude-code/live/pa8/result.json (premise, claude_code_version,
+# date, the cases with `warning`, `requests`, `login` and `model`, and `result`).
 # Writes fixtures/claude-code/live/pa5/result.json (the record: premise, claude_code_version, date,
 # result and the cases flag_model, slash_model, subagent_model, each with `sent` and `model`) and
 # fixtures/claude-code/live/pa5/requests.json (one line of metadata for each request the recorder saw).
@@ -20,10 +28,13 @@
 #   and call api.anthropic.com at start, as it normally does. The script never runs a login command.
 # - --setting-sources project and --strict-mcp-config: the operator's user settings (hooks, plugins,
 #   apiKeyHelper) and MCP servers are not loaded. DISABLE_AUTOUPDATER=1 is set.
-# - Claude Code writes transcript folders under ~/.claude/projects/ (named after the run's temporary
+# - Claude Code writes a transcript folder under ~/.claude/projects/ (named after the run's temporary
 #   repository path) and a "projects" entry for that path in ~/.claude.json; the interactive case
-#   answers the folder trust question yes for that one temporary path. The script deletes none of
-#   them; the operator may delete the transcript folders.
+#   answers the folder trust question yes for that one temporary path. On every exit after the first
+#   Claude Code start the script deletes the transcript folder whose name is that path's name and the
+#   "projects" entry of exactly that path (the real path and the path as written), and changes no other
+#   folder, key or entry; it writes ~/.claude.json by a rename in the same folder and leaves it as it is
+#   when it does not parse. It leaves nothing of its own behind.
 # - `/model lead` writes "model": "lead" into ~/.claude/settings.json (Claude Code saves it as the default
 #   of new sessions). The script saves the old value first and sets it back at the end and on every
 #   exit; a Claude Code session that starts during the run can still read "lead".
@@ -43,6 +54,9 @@ LIVE_VER=$(agent_ver "$v")
 agent_ok "$LIVE_VER" "$PIN_CC" || {
   echo "live: claude is $(agent_show "$v"); the minimum is $PIN_CC (docs/premises.md); put a version at or above it first on PATH"; exit 1; }
 
+MODE=${1:-pa5}
+case $MODE in pa5 | pa8) ;; *) echo "usage: sh scripts/premises/live-login-roles.sh [pa5|pa8]"; exit 2 ;; esac
+[ "$MODE" = pa5 ] || FX="$REPO_DIR/fixtures/claude-code/live/pa8"
 live_run pa5
 REC="$RUN/rec"
 TM="$RUN/tmux.sock"
@@ -94,9 +108,60 @@ print("live: set back the model of the user settings file")
 PY
   rm -f "$MODEL_SAVED"
 }
-# The tmux server of the slash case is killed on every exit, the saved model is set back, then live_end runs.
+# cc_clean <repository path>...: the end of every run (pa5_end). When Claude Code started (CC_STARTED), removes what
+# it wrote for the run's temporary repositories: the transcript folder of ~/.claude/projects whose name is that path's name
+# (every character that is not a letter or a digit becomes "-"; the real path and the path as written), and the
+# `projects` entries of exactly those paths in ~/.claude.json. No other folder, key or entry changes. The file
+# is written by a rename in the same folder, read again just before the rename, and tried again when it changed
+# in between; a file that does not parse is left as it is.
+CC_STARTED=""
+cc_clean() {
+  [ -n "$CC_STARTED" ] || return 0
+  CC_STARTED=""
+  python3 -I - "$HOME/.claude/projects" "$HOME/.claude.json" "$@" <<'PY' || echo "live: could not clean up the run's Claude Code files (a transcript folder, an entry in ~/.claude.json)" >&2
+import json, os, re, shutil, sys
+projects, cj = sys.argv[1:3]
+paths = {f(r) for r in sys.argv[3:] for f in (os.path.realpath, os.path.abspath)}
+names = {re.sub(r"[^A-Za-z0-9]", "-", p) for p in paths}
+for name in sorted(names):
+    d = os.path.join(projects, name)
+    if os.path.isdir(d) and not os.path.islink(d):
+        shutil.rmtree(d)
+        print("live: removed the transcript folder " + name)
+for attempt in range(5):
+    try:
+        raw = open(cj, "rb").read()
+        data = json.loads(raw)
+    except (OSError, ValueError):
+        break
+    entries = data.get("projects") if isinstance(data, dict) else None
+    hit = [p for p in paths if isinstance(entries, dict) and p in entries]
+    if not hit:
+        break
+    for p in hit:
+        del entries[p]
+    tmp = "%s.live-%d" % (cj, os.getpid())
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    os.chmod(tmp, os.stat(cj).st_mode & 0o7777)
+    try:
+        again = open(cj, "rb").read()
+    except OSError:
+        again = None
+    if again == raw:
+        os.replace(tmp, cj)
+        print("live: removed the projects entry of " + ", ".join(sorted(hit)))
+        break
+    os.unlink(tmp)
+else:
+    sys.exit(1)
+PY
+}
+# The tmux server of the slash case is killed on every exit, the saved model is set back, the run's
+# transcript folder and projects entry are removed, then live_end runs.
 tmx() { tmux -S "$TM" -f /dev/null "$@"; }
-pa5_end() { tmx kill-server 2>/dev/null || true; model_put; live_end "$1"; }
+pa5_end() { tmx kill-server 2>/dev/null || true; model_put; cc_clean "$R"; live_end "$1"; }
 trap 'pa5_end $?' EXIT
 trap 'pa5_end 129' HUP
 trap 'pa5_end 130' INT
@@ -238,6 +303,16 @@ cat >"$RUN/settings.json" <<'J'
   ] }
 }
 J
+# PA8: the same rows with `behavesAs` on `lead` (`claude-opus-5-5`, the account default that PA5 saw).
+cat >"$RUN/settings-behaves.json" <<'J'
+{
+  "availableModels": ["lead", "code"],
+  "modelPicker": { "options": [
+    { "model": "lead", "label": "lead", "description": "PA8 role lead", "behavesAs": "claude-opus-5-5" },
+    { "model": "code", "label": "code", "description": "PA8 role code" }
+  ] }
+}
+J
 AGENTS='{"zygo-code":{"description":"PA5 check agent. Use it when the user asks for the zygo-code agent.","prompt":"PA5-SUBAGENT-PROMPT Reply with the word ready.","model":"code"}}'
 
 # The environment of each case: the caller's CLAUDE* and ANTHROPIC* variables dropped, the recorder as
@@ -247,11 +322,13 @@ AGENTS='{"zygo-code":{"description":"PA5 check agent. Use it when the user asks 
   echo "export ANTHROPIC_BASE_URL='$URL' CLAUDE_CODE_GATEWAY_HINT_HEADERS=1 DISABLE_AUTOUPDATER=1 NO_PROXY='127.0.0.1,localhost' no_proxy='127.0.0.1,localhost'"
   echo "cd '$R'"
 } >"$RUN/env.sh"
-COMMON="--setting-sources project --strict-mcp-config --settings $RUN/settings.json"
+BASE="--setting-sources project --strict-mcp-config"
+COMMON="$BASE --settings $RUN/settings.json"
 
 # print_case <case> <claude args>: one print-mode run, bounded by $TO seconds (SIGALRM).
 print_case() {
   c=$1; shift
+  CC_STARTED=1
   printf '%s\n' "$c" >"$RUN/case"
   rc=0
   (
@@ -261,62 +338,95 @@ print_case() {
   echo "live: $c exit $rc, stdout: $(tr -d '\r\n' <"$RUN/$c.out" | cut -c1-60)"
 }
 
-# shellcheck disable=SC2086
-print_case flag_model -p --model lead $COMMON -- "PA5-MAIN: reply with the single word ready."
-# shellcheck disable=SC2086
-print_case subagent_model -p --model lead $COMMON --agents "$AGENTS" -- \
-  "PA5-MAIN: run the zygo-code agent once, then reply with the single word ready."
+if [ "$MODE" = pa5 ]; then
+  # shellcheck disable=SC2086
+  print_case flag_model -p --model lead $COMMON -- "PA5-MAIN: reply with the single word ready."
+  # shellcheck disable=SC2086
+  print_case subagent_model -p --model lead $COMMON --agents "$AGENTS" -- \
+    "PA5-MAIN: run the zygo-code agent once, then reply with the single word ready."
 
-# The slash case: an interactive session in tmux; /model lead, then one turn.
+fi
+
+# interactive <case> <settings file>: an interactive session in tmux; /model lead, then one turn. The
+# panes go to slash-<case>-{start,model,turn}.txt.
+interactive() {
+  ic=$1; is=$2
+  CC_STARTED=1
+  printf '%s\n' "$ic" >"$RUN/case"
+  pane() { tmx capture-pane -p -t "=pa5:" 2>/dev/null || true; }
+  keys() { tmx send-keys -t "=pa5:" "$@" 2>/dev/null || true; }
+  echo ". '$RUN/env.sh'; exec '$CLAUDE_BIN' $BASE --settings $is" >"$RUN/slash.sh"
+  tmx new-session -d -s pa5 -x 200 -y 50 "/bin/sh $RUN/slash.sh"
+  # wait_pane <seconds> <fixed text>
+  wait_pane() { j=0; until pane | grep -qF -- "$2"; do j=$((j + 1)); [ $j -lt $(($1 * 2)) ] || return 1; sleep 0.5; done; }
+  # main_seen: a main request of this case is recorded.
+  main_seen() { grep -lE "\"case\": \"$ic\"" "$REC"/*.json 2>/dev/null | xargs grep -l '"main": true' 2>/dev/null | grep -q .; }
+  PTR=$(printf '\342\235\257')   # U+276F, the pointer of a Claude Code menu
+  j=0
+  while :; do
+    s=$(pane)
+    case $s in
+      *"Yes, I trust"*)
+        case $(printf '%s\n' "$s" | grep -F "Yes, I trust" | tail -n 1) in
+          *"$PTR"*) keys Enter ;;
+          *) keys Up ;;
+        esac
+        sleep 1 ;;
+      *"for shortcuts"* | *"$PTR "*) break ;;
+    esac
+    j=$((j + 1)); [ $j -lt $((TO * 2)) ] || break
+    sleep 0.5
+  done
+  sleep 2
+  pane >"$RUN/slash-$ic-start.txt"
+  keys -l "/model lead"; sleep 1; keys Enter; sleep 3
+  pane >"$RUN/slash-$ic-model.txt"
+  keys -l "PA5-MAIN: reply with the single word ready."; sleep 1; keys Enter
+  j=0
+  until main_seen; do j=$((j + 1)); [ $j -lt $((TO * 2)) ] || break; sleep 0.5; done
+  wait_pane 30 ready || true
+  pane >"$RUN/slash-$ic-turn.txt"
+  keys -l "/exit"; sleep 1; keys Enter; sleep 3
+  tmx kill-server 2>/dev/null || true
+}
+
 model_keep
-printf '%s\n' slash_model >"$RUN/case"
-pane() { tmx capture-pane -p -t "=pa5:" 2>/dev/null || true; }
-keys() { tmx send-keys -t "=pa5:" "$@" 2>/dev/null || true; }
-echo ". '$RUN/env.sh'; exec '$CLAUDE_BIN' $COMMON" >"$RUN/slash.sh"
-tmx new-session -d -s pa5 -x 200 -y 50 "/bin/sh $RUN/slash.sh"
-# wait_pane <seconds> <fixed text>
-wait_pane() { j=0; until pane | grep -qF -- "$2"; do j=$((j + 1)); [ $j -lt $(($1 * 2)) ] || return 1; sleep 0.5; done; }
-# main_seen: a main request of the slash case is recorded.
-main_seen() { grep -lE '"case": "slash_model"' "$REC"/*.json 2>/dev/null | xargs grep -l '"main": true' 2>/dev/null | grep -q .; }
-PTR=$(printf '\342\235\257')   # U+276F, the pointer of a Claude Code menu
-j=0
-while :; do
-  s=$(pane)
-  case $s in
-    *"Yes, I trust"*)
-      case $(printf '%s\n' "$s" | grep -F "Yes, I trust" | tail -n 1) in
-        *"$PTR"*) keys Enter ;;
-        *) keys Up ;;
-      esac
-      sleep 1 ;;
-    *"for shortcuts"* | *"$PTR "*) break ;;
-  esac
-  j=$((j + 1)); [ $j -lt $((TO * 2)) ] || break
-  sleep 0.5
-done
-sleep 2
-pane >"$RUN/slash-start.txt"
-keys -l "/model lead"; sleep 1; keys Enter; sleep 3
-pane >"$RUN/slash-model.txt"
-keys -l "PA5-MAIN: reply with the single word ready."; sleep 1; keys Enter
-j=0
-until main_seen; do j=$((j + 1)); [ $j -lt $((TO * 2)) ] || break; sleep 0.5; done
-wait_pane 30 ready || true
-pane >"$RUN/slash-turn.txt"
-keys -l "/exit"; sleep 1; keys Enter; sleep 3
-tmx kill-server 2>/dev/null || true
+if [ "$MODE" = pa5 ]; then
+  interactive slash_model "$RUN/settings.json"
+else
+  interactive behaves_as "$RUN/settings-behaves.json"
+  interactive control "$RUN/settings.json"
+fi
 model_put
 printf '%s\n' done >"$RUN/case"
 
 # The record. Exit 2 (no record) when a case has no main request or a request carried no login.
 mkdir -p "$RUN/out"
 st=0
-python3 -I - "$REC" "$RUN/out" "$LIVE_VER" "$(date +%Y-%m-%d)" <<'PY' || st=$?
-import glob, json, os, sys
-rec, out, ver, date = sys.argv[1:5]
+python3 -I - "$REC" "$RUN/out" "$LIVE_VER" "$(date +%Y-%m-%d)" "$MODE" "$RUN" <<'PY' || st=$?
+import glob, json, os, re, sys
+rec, out, ver, date, mode, run = sys.argv[1:7]
 rows = [json.load(open(f)) for f in sorted(glob.glob(os.path.join(rec, "[0-9]*.json")))]
-cases = [("flag_model", "lead", "main"), ("slash_model", "lead", "main"), ("subagent_model", "code", "subagent")]
-record = {"premise": "PA5", "claude_code_version": ver, "date": date}
+if mode == "pa8":
+    cases = [("behaves_as", "lead", "main"), ("control", "lead", "main")]
+    record = {"premise": "PA8", "claude_code_version": ver, "date": date}
+else:
+    cases = [("flag_model", "lead", "main"), ("slash_model", "lead", "main"), ("subagent_model", "code", "subagent")]
+    record = {"premise": "PA5", "claude_code_version": ver, "date": date}
+# The unknown-model warning of Claude Code 2.1.340 (`Claude Code doesn't recognize the model "lead", so it assumes a
+# context window of 1m tokens. ...`), as its pane shows it after `/model lead` or after the turn.
+WARN = re.compile(r"doesn.t recognize the model")
+
+
+def warned(case):
+    text = ""
+    for part in ("model", "turn"):
+        try:
+            text += open(os.path.join(run, "slash-%s-%s.txt" % (case, part))).read()
+        except OSError:
+            pass
+    return bool(WARN.search(text))
+
 problems, ok = [], True
 for case, sent, kind in cases:
     mine = [r for r in rows if r["case"] == case and r["reply"] != "404"]
@@ -330,7 +440,13 @@ for case, sent, kind in cases:
     if hit is not None:
         entry["model"] = hit["model"]
         ok &= hit["model"] == sent
+    if mode == "pa8":
+        entry["warning"] = warned(case)
     record[case] = entry
+if mode == "pa8":
+    ok &= not record["behaves_as"]["warning"] and record["control"]["warning"]
+    if not record["control"]["warning"]:
+        problems.append("control: no unknown-model warning in the pane (the control does not show the effect)")
 record["result"] = "pass" if ok else "fail"
 json.dump(rows, open(os.path.join(out, "requests.json"), "w"), indent=1)
 open(os.path.join(out, "requests.json"), "a").write("\n")
@@ -343,7 +459,7 @@ PY
 leaks=$(grep -ralF -e "$P_LOGIN" "$REC" "$RUN/out" "$RUN"/*.out "$RUN"/*.err "$RUN"/slash-*.txt 2>/dev/null | sed "s#^$RUN/##" | tr '\n' ' ')
 cat "$RUN/out/result.json" 2>/dev/null || true
 if [ -n "$leaks" ]; then
-  result PA5 fail "the login token prefix in: $leaks; no record written"
+  result "$(echo "$MODE" | tr a-z A-Z)" fail "the login token prefix in: $leaks; no record written"
   exit 1
 fi
 if [ "$st" -ne 0 ]; then
@@ -351,7 +467,12 @@ if [ "$st" -ne 0 ]; then
   exit 1
 fi
 mkdir -p "$FX"
-cp "$RUN/out/result.json" "$RUN/out/requests.json" "$FX/"
+cp "$RUN/out/result.json" "$FX/"
+[ "$MODE" = pa5 ] && cp "$RUN/out/requests.json" "$FX/"
 r=$(jq -r '.result' "$FX/result.json")
-result PA5 "$r" "model: flag_model $(jq -r '.flag_model.model' "$FX/result.json"), slash_model $(jq -r '.slash_model.model' "$FX/result.json"), subagent_model $(jq -r '.subagent_model.model' "$FX/result.json")"
+if [ "$MODE" = pa8 ]; then
+  result PA8 "$r" "warning: behaves_as $(jq -r '.behaves_as.warning' "$FX/result.json"), control $(jq -r '.control.warning' "$FX/result.json")"
+else
+  result PA5 "$r" "model: flag_model $(jq -r '.flag_model.model' "$FX/result.json"), slash_model $(jq -r '.slash_model.model' "$FX/result.json"), subagent_model $(jq -r '.subagent_model.model' "$FX/result.json")"
+fi
 live_done "$FX"

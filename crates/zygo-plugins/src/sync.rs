@@ -14,71 +14,17 @@ use zygo_config::{Layer, Marketplace, Merged};
 use zygo_core::file_lock::FileLock;
 use zygo_core::paths::Paths;
 
-use crate::check::{check_dir_git, check_external, git_modes_by, valid_name, ExternalSource, Rule, Violation};
+use crate::check::{check_dir_git, check_external_at, git_modes_by, valid_name, ExternalSource, Rule, Violation};
 use crate::select::{selection, PluginId};
 use crate::store::{self, Manifest, Origin, PinEntry, Staged, StoredEntry, Swapped};
 
-const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
-
-/// D1: the config every sync git call gets on its command line (after the user's global config).
-const OVERRIDES: &[&str] = &[
-    "core.fsmonitor=false",
-    "core.autocrlf=false",
-    "protocol.ext.allow=never",
-    "filter.lfs.process=",
-    "filter.lfs.smudge=",
-    "filter.lfs.clean=",
-    "filter.lfs.required=false",
-    "submodule.recurse=false",
-];
-
-/// D1: `git` in `cwd` with nothing from a repository's own config able to run: no fsmonitor, no hooks, no
-/// LFS filter, no submodules, no `ext::` transport, no inherited repository or config variables. Global and
-/// system config are read (credentials, CA, proxy are the user's).
+/// D1: `git` in `cwd` through the one hardened builder, `zygo_config::repo_file::hardened_git_command`.
 pub fn git_command(cwd: &Path) -> Command {
     git_command_by(OsStr::new("git"), cwd)
 }
 
 pub(crate) fn git_command_by(program: &OsStr, cwd: &Path) -> Command {
-    let mut c = Command::new(program);
-    c.current_dir(cwd).arg("--no-optional-locks");
-    c.args(["-c", OVERRIDES[0], "-c"]).arg(format!("core.hooksPath={NULL}"));
-    for kv in &OVERRIDES[1..] {
-        c.args(["-c", kv]);
-    }
-    for k in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_COMMON_DIR",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_CONFIG",
-        "GIT_CONFIG_GLOBAL",
-        "GIT_CONFIG_SYSTEM",
-        "GIT_CONFIG_NOSYSTEM",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_PARAMETERS",
-    ] {
-        c.env_remove(k);
-    }
-    for (k, _) in std::env::vars_os() {
-        if k.to_str().is_some_and(|k| k.to_ascii_uppercase().starts_with("GIT_CONFIG")) {
-            c.env_remove(k);
-        }
-    }
-    c.env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_LFS_SKIP_SMUDGE", "1")
-        .env("GIT_ALLOW_PROTOCOL", "file:https:ssh")
-        .env("LC_ALL", "C");
-    if let Some(p) = cwd.parent() {
-        c.env("GIT_CEILING_DIRECTORIES", p);
-    }
-    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
-        c.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
-    }
-    c
+    zygo_config::repo_file::hardened_git_command_by(program, cwd)
 }
 
 /// D2: `git <args>` in `cwd` through `git_command`, killed with its process group at `deadline`.
@@ -529,15 +475,15 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
     let old = store::read_manifest(root).ok().flatten().unwrap_or_default();
     let recorded = old.marketplaces.get(&m.name).filter(|r| hex40(&r.commit));
     let cache = mdir.join(&m.name);
-    let mut fresh = ensure_cache(ctx, &cache, &url, recorded.map(|r| r.source.as_str()), &m.source, deadline)?;
-    rewrite_config(&cache, &url).map_err(|e| format!("cache config: {e}"))?;
+    let mut fresh = ensure_cache(ctx, &cache, &url, recorded.map(|r| r.source.as_str()), &m.source, Scope::Whole, deadline)?;
+    rewrite_config(&cache, &url, Scope::Whole).map_err(|e| format!("cache config: {e}"))?;
     // Round 3 item 1: a fetch or checkout that fails (not a timeout) on a reused cache is cloned once more. The old
     // cache is put aside and comes back when the clone fails (an unreachable remote), so it keeps a pin only it holds.
     let reclone = || -> Result<(), String> {
         let aside = mdir.join(format!("{}.old-{}", m.name, zygo_core::ids::ulid()));
         std::fs::rename(&cache, &aside).map_err(|e| format!("cache: {e}"))?;
-        let cloned = ensure_cache(ctx, &cache, &url, None, &m.source, deadline)
-            .and_then(|_| rewrite_config(&cache, &url).map_err(|e| format!("cache config: {e}")));
+        let cloned = ensure_cache(ctx, &cache, &url, None, &m.source, Scope::Whole, deadline)
+            .and_then(|_| rewrite_config(&cache, &url, Scope::Whole).map_err(|e| format!("cache config: {e}")));
         if cloned.is_err() {
             let _ = std::fs::remove_dir_all(&cache);
             std::fs::rename(&aside, &cache).map_err(|e| format!("cache: {e}"))?;
@@ -681,13 +627,7 @@ fn sync_marketplace(ctx: &Ctx, m: &Marketplace, layer: &str, deadline: Instant, 
                 .strip_prefix(&cache)
                 .map(|x| x.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/"))
                 .unwrap_or_default();
-            let pm: HashMap<String, String> = modes
-                .iter()
-                .filter_map(|(k, v)| {
-                    let rel = if prefix.is_empty() { Some(k.as_str()) } else { k.strip_prefix(&prefix).and_then(|x| x.strip_prefix('/')) };
-                    rel.map(|r| (r.to_string(), v.clone()))
-                })
-                .collect();
+            let pm = modes_under(&modes, &prefix);
             match store::stage(root, &m.name, &p.dir, &p.copied, &pm, deadline) {
                 Ok(mut s) => {
                     s.entry.commit = pin.clone();
@@ -844,15 +784,21 @@ fn sync_external(
     let root = &ctx.paths.plugin_store;
     let d = (Instant::now() + ctx.per_marketplace).min(ctx.end);
     let id = PluginId { marketplace: m.to_string(), plugin: x.plugin.clone() };
-    let same = |o: &Origin| o.repo == x.repo && o.git_ref == x.git_ref && o.sha == x.sha;
-    let record = prior.and_then(|e| e.origin.as_ref()).filter(|o| same(o)).map(|o| o.commit.clone());
+    let same = |o: &Origin| o.repo == x.repo && o.path == x.path && o.git_ref == x.git_ref && o.sha == x.sha;
+    // design.md §4.5: a record is good only for the marketplace commit at which it was made.
+    let record = prior.filter(|e| e.commit == mpin).and_then(|e| e.origin.as_ref()).filter(|o| same(o)).map(|o| o.commit.clone());
     let known = x.sha.clone().or_else(|| ctx.pins.get(&id).cloned()).or(record).filter(|c| hex40(c));
-    if let (Some(k), Some(e)) = (&known, prior)
-        && e.origin.as_ref().is_some_and(|o| same(o) && o.commit == *k)
-        && entry_version.is_none_or(|v| v == e.version)
-        && store::verify(root, e)
+    let kept = |k: &str| {
+        prior
+            .filter(|e| {
+                e.origin.as_ref().is_some_and(|o| same(o) && o.commit == k) && entry_version.is_none_or(|v| v == e.version) && store::verify(root, e)
+            })
+            .map(|e| Ext::Kept(StoredEntry { commit: mpin.to_string(), ..e.clone() }))
+    };
+    if let Some(k) = &known
+        && let Some(e) = kept(k)
     {
-        return Ok(Ext::Kept(StoredEntry { commit: mpin.to_string(), ..e.clone() }));
+        return Ok(e);
     }
     if Instant::now() >= d {
         return Err("git timed out".into());
@@ -864,8 +810,9 @@ fn sync_external(
     let sdir = mcache.with_file_name(format!("{m}.src"));
     std::fs::create_dir_all(&sdir).map_err(|e| format!("cache: {e}"))?;
     let cache = sdir.join(&x.plugin);
-    let fresh = ensure_cache(ctx, &cache, &url, None, "", d)?;
-    rewrite_config(&cache, &url).map_err(|e| format!("cache config: {e}"))?;
+    let scope = x.path.as_deref().map_or(Scope::Whole, Scope::Path);
+    let fresh = ensure_cache(ctx, &cache, &url, None, "", scope, d)?;
+    rewrite_config(&cache, &url, scope).map_err(|e| format!("cache config: {e}"))?;
     if !fresh {
         ctx.git.run(&cache, &FETCH_ALL, d)?;
     }
@@ -886,12 +833,25 @@ fn sync_external(
         }
         None => resolve_external(&ctx.git, &cache, x.git_ref.as_deref(), d)?,
     };
-    ctx.git.checkout_detached(&cache, &pin, d)?;
-    ctx.git.run(&cache, &["clean", "-ffdxq"], d)?;
-    let modes = git_modes_by(ctx.git.command(&cache), d);
-    let rep = check_external(&cache, d, modes.clone());
+    // The source did not move: the earlier copy stays, with the marketplace commit of this sync.
+    if let Some(e) = kept(&pin) {
+        return Ok(e);
+    }
+    let modes = match &x.path {
+        Some(path) => Some(checkout_folder(&ctx.git, &cache, &pin, path, d)?),
+        None => {
+            ctx.git.checkout_detached(&cache, &pin, d)?;
+            ctx.git.run(&cache, &["clean", "-ffdxq"], d)?;
+            git_modes_by(ctx.git.command(&cache), d)
+        }
+    };
+    let rep = check_external_at(&cache, x.path.as_deref(), d, modes.clone());
     const MJ: &str = ".claude-plugin/marketplace.json";
     let v = |rule, detail: String| check_failed(&Violation { rule, path: MJ.to_string(), detail });
+    // A `path` that holds no plugin.json (a link, not a folder, no manifest) is that fault, not a wrong name.
+    if let (Some(_), true, Some(first)) = (&x.path, rep.name.is_empty(), rep.violations.first()) {
+        return Err(check_failed(first));
+    }
     if rep.name != x.plugin {
         return Err(v(Rule::BadName, format!("plugin entry name {:?} is not plugin.json name {:?}", x.plugin, rep.name)));
     }
@@ -903,13 +863,80 @@ fn sync_external(
     if let Some(first) = rep.violations.first() {
         return Err(check_failed(first));
     }
-    let mut s = match store::stage_by(root, m, &cache, &rep.copied, &modes.unwrap_or_default(), d, true) {
+    let under = modes_under(&modes.unwrap_or_default(), x.path.as_deref().unwrap_or_default());
+    let mut s = match store::stage_by(root, m, &rep.dir, &rep.copied, &under, d, true) {
         Ok(s) => s,
         Err(v) => return Ok(Ext::StageFailed(check_failed(&v))),
     };
     s.entry.commit = mpin.to_string();
-    s.entry.origin = Some(Origin { repo: x.repo.clone(), git_ref: x.git_ref.clone(), sha: x.sha.clone(), commit: pin });
+    s.entry.origin = Some(Origin { repo: x.repo.clone(), path: x.path.clone(), git_ref: x.git_ref.clone(), sha: x.sha.clone(), commit: pin });
     Ok(Ext::Staged(Box::new(s)))
+}
+
+/// `modes` (paths of a checkout) as the paths under the folder `prefix`, relative to it; all of them for an empty `prefix`.
+fn modes_under(modes: &HashMap<String, String>, prefix: &str) -> HashMap<String, String> {
+    modes
+        .iter()
+        .filter_map(|(k, v)| {
+            let rel = if prefix.is_empty() { Some(k.as_str()) } else { k.strip_prefix(prefix).and_then(|x| x.strip_prefix('/')) };
+            rel.map(|r| (r.to_string(), v.clone()))
+        })
+        .collect()
+}
+
+/// What a source cache holds (design.md §4.4): the whole tree, or the folder `Path` only. The folder form is a clone
+/// with no file content (`--filter=blob:none`) and a checkout limited to that folder (`core.sparseCheckout`).
+#[derive(Clone, Copy)]
+pub(crate) enum Scope<'a> {
+    Whole,
+    Path(&'a str),
+}
+
+/// `git ls-tree -r` of `commit` as path → mode (the paths and modes that `git ls-files -s` shows after a checkout of it).
+fn tree_modes(git: &Git, cache: &Path, commit: &str, d: Instant) -> Result<HashMap<String, String>, String> {
+    let mut c = git.command(cache);
+    c.args(["ls-tree", "-r", "-z", commit]);
+    let out = run_bounded(c, d).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&out)
+        .split('\0')
+        .filter_map(|rec| {
+            let (meta, path) = rec.split_once('\t')?;
+            Some((path.to_string(), meta.split(' ').next()?.to_string()))
+        })
+        .collect())
+}
+
+/// The cache of a `Scope::Path` source at `commit`: the work tree and the index emptied, then the checkout of `path`.
+/// The checkout is made only when the commit holds an entry under `path` (git refuses a sparse checkout that leaves
+/// no entry); the check then reports a `path` that is a link or not a folder. The modes are those of the whole commit.
+pub(crate) fn checkout_folder(git: &Git, cache: &Path, commit: &str, path: &str, d: Instant) -> Result<HashMap<String, String>, String> {
+    let modes = tree_modes(git, cache, commit, d)?;
+    empty_tree(cache).map_err(|e| format!("cache: {e}"))?;
+    if modes.keys().any(|k| k.strip_prefix(path).is_some_and(|r| r.starts_with('/'))) {
+        git.checkout_detached(cache, commit, d)?;
+        git.run(cache, &["clean", "-ffdxq"], d)?;
+    }
+    Ok(modes)
+}
+
+/// Each entry of `cache` but `.git` removed (a link is removed, not followed), and the index: no earlier checkout
+/// leaves a file outside the folder of this one.
+fn empty_tree(cache: &Path) -> std::io::Result<()> {
+    for e in std::fs::read_dir(cache)? {
+        let e = e?;
+        if e.file_name() == ".git" {
+            continue;
+        }
+        if e.file_type()?.is_dir() {
+            std::fs::remove_dir_all(e.path())?;
+        } else {
+            std::fs::remove_file(e.path())?;
+        }
+    }
+    match std::fs::remove_file(cache.join(".git/index")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// The fetch of a reused cache: each branch and each tag.
@@ -989,13 +1016,15 @@ pub(crate) fn resolve(git: &Git, cache: &Path, git_ref: &str, deadline: Instant)
 
 /// D5: `<cache>` is a real directory with a real `.git` directory for `url`, else it is removed and cloned
 /// (`--no-checkout --no-local`). A recorded source other than the configured one also removes it. `true` = cloned now.
-fn ensure_cache(ctx: &Ctx, cache: &Path, url: &str, recorded: Option<&str>, source: &str, deadline: Instant) -> Result<bool, String> {
+/// A cache of another kind (`Scope`: a clone with or without file content) is removed and cloned again.
+fn ensure_cache(ctx: &Ctx, cache: &Path, url: &str, recorded: Option<&str>, source: &str, scope: Scope, deadline: Instant) -> Result<bool, String> {
     let meta = std::fs::symlink_metadata(cache).ok();
     let dotgit = std::fs::symlink_metadata(cache.join(".git")).ok();
-    let usable = meta.as_ref().is_some_and(|m| m.is_dir())
-        && dotgit.as_ref().is_some_and(|m| m.is_dir())
-        && recorded.is_none_or(|r| r == source)
-        && parse_config(cache).get("url").is_none_or(|u| u == url);
+    let usable =
+        meta.as_ref().is_some_and(|m| m.is_dir()) && dotgit.as_ref().is_some_and(|m| m.is_dir()) && recorded.is_none_or(|r| r == source) && {
+            let kept = parse_config(cache);
+            kept.get("url").is_none_or(|u| u == url) && kept.contains_key("filter") == matches!(scope, Scope::Path(_))
+        };
     if usable {
         clear_stale(&cache.join(".git"));
         // Round 2 item 5: an empty or corrupt `.git` (git sees no repository there) is cloned again.
@@ -1017,11 +1046,21 @@ fn ensure_cache(ctx: &Ctx, cache: &Path, url: &str, recorded: Option<&str>, sour
     }
     let name = cache.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mdir = cache.parent().unwrap_or(cache);
-    if let Err(e) = ctx.git.run(mdir, &["clone", "--no-checkout", "--no-local", "--quiet", "--", url, &name], deadline) {
+    if let Err(e) = ctx.git.run(mdir, &clone_args(scope, url, &name), deadline) {
         let _ = std::fs::remove_dir_all(cache);
         return Err(e);
     }
     Ok(true)
+}
+
+/// `git clone` with no checkout and no hard links; for a `Scope::Path` source also with no file content.
+pub(crate) fn clone_args<'a>(scope: Scope, url: &'a str, name: &'a str) -> Vec<&'a str> {
+    let mut a = vec!["clone", "--no-checkout", "--no-local", "--quiet"];
+    if matches!(scope, Scope::Path(_)) {
+        a.push("--filter=blob:none");
+    }
+    a.extend(["--", url, name]);
+    a
 }
 
 /// Round 3 items 1, 6; N46 item 3: `*.lock` and `*.<ulid>.tmp` files under the cache `.git` that a git killed at
@@ -1085,6 +1124,7 @@ fn parse_config(cache: &Path) -> HashMap<&'static str, String> {
             ("core", "precomposeunicode") if matches!(v.as_str(), "true" | "false") => "precomposeunicode",
             ("extensions", "objectformat") if matches!(v.as_str(), "sha1" | "sha256") => "objectformat",
             ("remote \"origin\"", "url") => "url",
+            ("remote \"origin\"", "partialclonefilter") if v == PARTIAL_FILTER => "filter",
             _ => continue,
         };
         out.insert(slot, v);
@@ -1125,25 +1165,43 @@ fn config_value(raw: &str) -> String {
     out
 }
 
-/// D5: `<cache>/.git/config` rewritten to fixed text; nothing an earlier process wrote survives.
-pub(crate) fn rewrite_config(cache: &Path, url: &str) -> anyhow::Result<()> {
+const PARTIAL_FILTER: &str = "blob:none";
+
+/// D5: `<cache>/.git/config` rewritten to fixed text; nothing an earlier process wrote survives. A `Scope::Path` cache
+/// keeps what the clone with no file content needs (`partialClone`, `promisor`, the filter) and gets the checkout limit:
+/// `core.sparseCheckout` and `info/sparse-checkout` with the one pattern `/<path>/` (no cone mode, so no file of
+/// the root and no file of a parent folder is checked out).
+pub(crate) fn rewrite_config(cache: &Path, url: &str, scope: Scope) -> anyhow::Result<()> {
     let kept = parse_config(cache);
+    let path = matches!(scope, Scope::Path(_));
     let mut t = format!(
         "[core]\n\trepositoryformatversion = {}\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = false\n",
-        kept.get("repositoryformatversion").map_or("0", String::as_str)
+        if path { "1" } else { kept.get("repositoryformatversion").map_or("0", String::as_str) }
     );
     for k in ["ignorecase", "precomposeunicode"] {
         if let Some(v) = kept.get(k) {
             t.push_str(&format!("\t{k} = {v}\n"));
         }
     }
-    if let Some(v) = kept.get("objectformat") {
-        t.push_str(&format!("[extensions]\n\tobjectFormat = {v}\n"));
+    if path {
+        t.push_str("\tsparseCheckout = true\n");
+    }
+    if kept.contains_key("objectformat") || path {
+        t.push_str("[extensions]\n");
+        if let Some(v) = kept.get("objectformat") {
+            t.push_str(&format!("\tobjectFormat = {v}\n"));
+        }
+        if path {
+            t.push_str("\tpartialClone = origin\n");
+        }
     }
     t.push_str(&format!(
         "[remote \"origin\"]\n\turl = \"{}\"\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n",
         url.replace('\\', "\\\\").replace('"', "\\\"")
     ));
+    if path {
+        t.push_str(&format!("\tpromisor = true\n\tpartialclonefilter = {PARTIAL_FILTER}\n"));
+    }
     let dir = cache.join(".git");
     replace_file(&dir, "config", &t)?;
     // Round 2 item 6: `info/attributes` outranks every `.gitattributes` and `core.attributesFile`, so no path
@@ -1155,7 +1213,28 @@ pub(crate) fn rewrite_config(cache: &Path, url: &str) -> anyhow::Result<()> {
         std::fs::remove_file(&info)?;
     }
     std::fs::create_dir_all(&info)?;
+    match scope {
+        Scope::Path(p) => replace_file(&info, "sparse-checkout", &sparse_pattern(p))?,
+        Scope::Whole => match std::fs::remove_file(info.join("sparse-checkout")) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        },
+    }
     replace_file(&info, "attributes", "* -filter -diff -merge -text -ident -working-tree-encoding\n")
+}
+
+/// The sparse-checkout line of the folder `path`: `/<path>/`, with each character that a pattern reads as more than
+/// itself (`*`, `?`, `[`, `\`, `!`, `#`, a blank) escaped.
+fn sparse_pattern(path: &str) -> String {
+    let mut s = String::from("/");
+    for c in path.chars() {
+        if matches!(c, '*' | '?' | '[' | '\\' | '!' | '#' | ' ') {
+            s.push('\\');
+        }
+        s.push(c);
+    }
+    s.push_str("/\n");
+    s
 }
 
 /// `dir/name` replaced by `text` (temp file plus rename: a symlink at `name` is replaced, not followed).

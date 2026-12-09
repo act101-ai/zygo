@@ -114,15 +114,9 @@ pub fn plugin_guard_rows(s: &mut Session) -> Vec<PluginGuard> {
     rows
 }
 
-/// The hardened git command of the `git` right (PS-C1): the caller's repository-selecting and config-injecting `GIT_*`
-/// variables removed, no fsmonitor, no hooks.
+/// The hardened git command of the `git` right (PS-C1): `zygo_plugin_host::hardened_git`, the builder of every plugin session.
 pub(crate) fn git_builder() -> GitBuilder {
-    std::sync::Arc::new(|d: &Path| {
-        let mut c = zygo_config::repo_file::git_command_for(std::ffi::OsStr::new("git"));
-        let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-        c.current_dir(d).arg("--no-optional-locks").args(["-c", "core.fsmonitor=false", "-c"]).arg(format!("core.hooksPath={null}"));
-        c
-    })
+    zygo_plugin_host::hardened_git()
 }
 
 /// The plugins of the session and their guards; `None` with no `plugins.json`, an empty set, or no guard: no engine

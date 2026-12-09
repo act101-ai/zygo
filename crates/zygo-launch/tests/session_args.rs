@@ -27,7 +27,10 @@ fn opencode_session_args_go_after_run_else_first() {
         (&["--log-level", "run", "run"], &["--log-level", "run", "run", "--session=ses_1"], 3..4),
         (&["--", "run"], &["--session=ses_1", "--", "run"], 0..1),
         (&["run"], &["run", "--session=ses_1"], 1..2),
-        (&["-m", "x", "run", "hi"], &["-m", "x", "run", "--session=ses_1", "hi"], 3..4),
+        // a root value flag takes its word, so `run` is the subcommand (oc-parse P8)
+        (&["--log-level", "debug", "run", "hi"], &["--log-level", "debug", "run", "--session=ses_1", "hi"], 3..4),
+        // `-m` is no root flag: `x` is the directory of a TUI launch, `run` is no subcommand (oc-parse P8, `--model X pair`)
+        (&["-m", "x", "run", "hi"], &["--session=ses_1", "-m", "x", "run", "hi"], 0..1),
         (&[], &["--session=ses_1"], 0..1),
     ];
     for (a, want, at) in cases {

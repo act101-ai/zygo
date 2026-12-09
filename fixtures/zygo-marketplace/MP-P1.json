@@ -1,0 +1,29 @@
+{
+  "premise": "MP-P1",
+  "claim": "Claude Code accepts a marketplace whose entry has the git-subdir source with the keys url and path",
+  "result": "accepted",
+  "claude_version": "2.1.340 (Claude Code)",
+  "date": "2026-12-08",
+  "isolation": "HOME, CLAUDE_CONFIG_DIR and the XDG folders set to fresh scratch folders; the operator's Claude and zygo config were not read or changed",
+  "tree": "one scratch marketplace folder with .claude-plugin/marketplace.json: name scratch-mp, one entry act-lite with source {\"source\":\"git-subdir\",\"url\":\"https://github.com/act101-ai/act-lite.git\",\"path\":\"plugin\"}",
+  "commands": [
+    "claude plugin validate <tree>",
+    "claude plugin marketplace add <tree>",
+    "claude plugin marketplace list",
+    "claude plugin marketplace remove scratch-mp",
+    "claude plugin validate <tree with the entry source lacking the key path>"
+  ],
+  "output": [
+    "Validation passed with warnings (the one warning: no marketplace description)",
+    "exit 0",
+    "Successfully added marketplace: scratch-mp (declared in user settings)",
+    "exit 0",
+    "Configured marketplaces: anthropic-plugin-directory (Built in), scratch-mp (Folder)",
+    "exit 0",
+    "Successfully removed marketplace: scratch-mp",
+    "exit 0",
+    "plugins.0.source: Invalid input; Validation failed",
+    "exit 1"
+  ],
+  "not_observed": "a marketplace added from a GitHub source; the install of the plugin from the git-subdir entry"
+}

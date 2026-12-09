@@ -9,6 +9,7 @@ use zygo_core::module::tools::SERVER;
 use zygo_core::module::{gate_of, order, tool_decl, Contribution, HostCtx, Module, Toggles, ToolDecl};
 use zygo_core::overrides::Overrides;
 use zygo_core::Agent;
+use zygo_hooks::bg::mark_rule;
 use zygo_hooks::session_text::{mechanics_with, session_plugin_sentences};
 use zygo_plugins::snapshot::Snapshot;
 use zygo_proxy::session::{LaunchMode, SessionConfig};
@@ -330,7 +331,7 @@ fn bad_hooks_line(value: &Value) -> String {
 /// FIX-21 round 2 F1, §8.5 Flags: zygo's settings `zygo` with the user's settings `user` merged in. `attribution`,
 /// `includeCoAuthoredBy` and `autoMemoryEnabled` stay zygo's (a user boolean `disableAllHooks` is an ordinary key and wins; `user_settings` has already removed a non-boolean one). `hooks`: per event, the user's entries, then zygo's; a user `hooks` value or event
 /// that is not an object or a list leaves zygo's in place. `env`: per name, a user name wins; a user `env` that is not an
-/// object leaves zygo's in place. `permissions` in a `yolo` launch (operator, 2026-12-06): `denyInsteadOfPrompting` stays zygo's (true) and the user's other `permissions` keys are kept; a user `permissions` that is not an object leaves zygo's in place. Without `yolo` zygo writes no `permissions`, and a user `permissions` passes as written. Every other user key is kept as the user wrote it and wins over zygo's key of the same name, as a user
+/// object leaves zygo's in place. `permissions` (operator, 2026-12-06, amended by BG-2): zygo's `permissions.allow` holds the mark rule in every launch; the user's `allow` entries come first and the rule is added once; in a `yolo` launch `denyInsteadOfPrompting` stays zygo's (true); each other user `permissions` key is kept as written; a user `permissions` that is not an object, or an `allow` that is not a list, leaves zygo's in place. Every other user key is kept as the user wrote it and wins over zygo's key of the same name, as a user
 /// `--agents` key does (§8.5 Subagents).
 fn merge_settings(mut zygo: Value, user: Map<String, Value>, yolo: bool) -> Value {
     let z = zygo.as_object_mut().expect("zygo's settings are a JSON object");
@@ -354,10 +355,24 @@ fn merge_settings(mut zygo: Value, user: Map<String, Value>, yolo: bool) -> Valu
                     }
                 }
             }
-            "permissions" if yolo => {
+            "permissions" => {
                 if let (Value::Object(keys), Some(Value::Object(zp))) = (v, z.get_mut("permissions")) {
                     for (name, value) in keys {
-                        zp.entry(name).or_insert(value);
+                        match (name.as_str(), value) {
+                            // The user's rules first, then zygo's rule once.
+                            ("allow", Value::Array(mut theirs)) => {
+                                if let Some(Value::Array(mine)) = zp.get_mut("allow") {
+                                    mine.retain(|r| !theirs.contains(r));
+                                    theirs.append(mine);
+                                }
+                                zp.insert("allow".into(), Value::Array(theirs));
+                            }
+                            ("allow", _) => {}
+                            ("denyInsteadOfPrompting", _) if yolo => {}
+                            (_, value) => {
+                                zp.insert(name, value);
+                            }
+                        }
                     }
                 }
             }
@@ -498,6 +513,106 @@ fn refresh_interval(_ctx: &LaunchCtx) -> u64 {
     REFRESH_INTERVAL
 }
 
+/// The roles of a session as `(name, model, description)`: the names that `availableModels` lists and `/model` picks
+/// (A§5.4); the one source of both `settings` and the end-of-session restore of `model` ([`ModelGuard`]).
+fn role_rows(c: &SessionConfig) -> Vec<(&String, &String, &String)> {
+    c.roles.iter().map(|(k, r)| (k, &r.model, &r.description)).chain(c.custom_roles.iter().map(|(k, r)| (k, &r.model, &r.description))).collect()
+}
+
+/// The user settings file of a launch with the child environment `env`: `settings.json` of `CLAUDE_CONFIG_DIR`, else of
+/// `~/.claude` (as [`ClaudeCode::settings_files`] finds it). `None` when neither folder is known.
+fn user_settings_path(env: &Env) -> Option<PathBuf> {
+    let var = |n: &str| env.get(n).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    var("CLAUDE_CONFIG_DIR").or_else(|| var(home).map(|h| h.join(".claude"))).map(|d| d.join("settings.json"))
+}
+
+/// Gives `model` of the user settings file back at the end of the session. Claude Code's `/model <name>` saves the
+/// name as the operator's default in this file, whatever `--settings` says (`scripts/premises/live-login-roles.sh`), and
+/// a role name means nothing outside the session. `kept` is the value at the start (`None`: no key, or no file). The
+/// restore runs when the guard is dropped: at the end of the child on every path, and on a panic.
+struct ModelGuard {
+    file: PathBuf,
+    kept: Option<Value>,
+    names: Vec<String>,
+    /// The line, and whether it goes to stderr too.
+    log: Box<dyn Fn(&str, bool)>,
+}
+
+impl ModelGuard {
+    /// `None` (with a log line) when the file exists and cannot be read as a JSON object: the restore would not write it.
+    fn start(env: &Env, c: &SessionConfig, log: Box<dyn Fn(&str, bool)>) -> Option<ModelGuard> {
+        let file = user_settings_path(env)?;
+        let kept = match std::fs::read(&file) {
+            Ok(b) => match serde_json::from_slice::<Value>(&b) {
+                Ok(Value::Object(m)) => m.get("model").cloned(),
+                _ => {
+                    log("model: the user settings file is not a JSON object; the session end leaves it as it is", false);
+                    return None;
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
+                log(&format!("model: cannot read the user settings file ({}); the session end leaves it as it is", e.kind()), false);
+                return None;
+            }
+        };
+        let names = role_rows(c).into_iter().map(|(k, ..)| k.clone()).collect();
+        Some(ModelGuard { file, kept, names, log })
+    }
+
+    /// The file's new bytes when `model` has to change, else `None`.
+    fn restored(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+        let Ok(Value::Object(mut m)) = serde_json::from_slice::<Value>(bytes) else {
+            (self.log)("model: the user settings file is not a JSON object; left as it is", false);
+            return None;
+        };
+        let now = m.get("model");
+        if now == self.kept.as_ref() || !now.and_then(Value::as_str).is_some_and(|n| self.names.iter().any(|r| r == n)) {
+            return None;
+        }
+        match &self.kept {
+            Some(v) => m.insert("model".into(), v.clone()),
+            None => m.shift_remove("model"),
+        };
+        let mut out = serde_json::to_vec_pretty(&Value::Object(m)).ok()?;
+        out.push(b'\n');
+        Some(out)
+    }
+
+    fn restore(&self) -> std::io::Result<()> {
+        let target = match std::fs::canonicalize(&self.file) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let Some(bytes) = self.restored(&std::fs::read(&target)?) else { return Ok(()) };
+        let dir = target.parent().unwrap_or(Path::new("."));
+        let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let tmp = dir.join(format!(".{name}.zygo-{}", std::process::id()));
+        let written = (|| {
+            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+            f.set_permissions(std::fs::metadata(&target)?.permissions())?;
+            f.write_all(&bytes)?;
+            f.sync_all()?;
+            drop(f);
+            std::fs::rename(&tmp, &target)
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        written
+    }
+}
+
+impl Drop for ModelGuard {
+    fn drop(&mut self) {
+        if let Err(e) = self.restore() {
+            (self.log)(&format!("zygo: cannot restore the model in {}: {}", zygo_core::esc(&self.file.to_string_lossy()), e.kind()), true);
+        }
+    }
+}
+
 impl ClaudeCode {
     /// The user's `--agents` values merged in order; `None` when one is not a JSON object (with `--print`, a value that is not JSON is read as a file that holds one, as a `--settings` file is read, once per launch: FIX-26 D10, D12).
     fn user_agents(&self, ctx: &LaunchCtx) -> Option<Map<String, Value>> {
@@ -537,9 +652,10 @@ impl ClaudeCode {
         h
     }
 
-    /// §8.5; `attribution` and `includeCoAuthoredBy` in every mode (operator, 2026-11-22); `autoMemoryEnabled` false in every mode (operator, 2026-11-30). `permissions`
-    /// = `{ "denyInsteadOfPrompting": true }` in a `--yolo` launch only (operator, 2026-12-06: it keeps the agent from dangerous
-    /// commands by forcing it to break them into comprehensible ones); no `permissions` key otherwise (operator, 2026-12-06, premise PS2).
+    /// §8.5; `attribution` and `includeCoAuthoredBy` in every mode (operator, 2026-11-22); `autoMemoryEnabled` false in every mode (operator, 2026-11-30). `permissions.allow`
+    /// = `[mark_rule]` in every launch (BG-2: a rewritten Bash call keeps the decision of its original); `denyInsteadOfPrompting: true`
+    /// too in a `--yolo` launch (operator, 2026-12-06: it keeps the agent from dangerous commands by forcing it to break them into
+    /// comprehensible ones); no other `permissions` key (operator, 2026-12-06, premise PS2).
     fn settings(&self, ctx: &LaunchCtx, env: &[(String, String)]) -> Value {
         let z = shell_quote(&self.zygo);
         let env: Map<String, Value> = env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
@@ -553,12 +669,7 @@ impl ClaudeCode {
             "env": env,
         });
         let c = &ctx.config;
-        let rows: Vec<(&String, &String, &String)> = c
-            .roles
-            .iter()
-            .map(|(k, r)| (k, &r.model, &r.description))
-            .chain(c.custom_roles.iter().map(|(k, r)| (k, &r.model, &r.description)))
-            .collect();
+        let rows = role_rows(c);
         let options: Vec<Value> = rows
             .iter()
             .map(|(k, model, description)| {
@@ -570,9 +681,11 @@ impl ClaudeCode {
                 o
             })
             .collect();
-        if ctx.yolo {
-            s["permissions"] = json!({ "denyInsteadOfPrompting": true });
-        }
+        s["permissions"] = if ctx.yolo {
+            json!({ "denyInsteadOfPrompting": true, "allow": [mark_rule(&self.zygo)] })
+        } else {
+            json!({ "allow": [mark_rule(&self.zygo)] })
+        };
         if ctx.mode == LaunchMode::Key {
             s["apiKeyHelper"] = json!(format!("{z} hook token"));
         }
@@ -728,6 +841,9 @@ impl AgentAdapter for ClaudeCode {
     /// uses the `=` form for optional values of the same parser (`--debug=hooks,mcp`, `--tmux=classic`).
     fn resume_args(&self, id: &str) -> Vec<String> {
         vec![format!("--resume={id}")]
+    }
+    fn end_guard(&self, cfg: &SessionConfig, env: &Env, log: Box<dyn Fn(&str, bool)>) -> Option<Box<dyn std::any::Any>> {
+        ModelGuard::start(env, cfg, log).map(|g| Box::new(g) as Box<dyn std::any::Any>)
     }
     fn prepare_resume(&self, r: &mut ResumeCtx<'_>) -> Resumed {
         saved_config_dir(r.env, r.config_dir);

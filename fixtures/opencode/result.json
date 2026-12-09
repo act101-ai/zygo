@@ -1479,11 +1479,12 @@
       }
     },
     "PV6": {
-      "result": "not-run",
-      "branch": "fails",
-      "version": "",
-      "evidence": [],
-      "reason": "a listener on port 49374 (the background service of the user) exists; opencode acp has no --standalone flag and could reach it"
+      "result": "holds",
+      "branch": "holds",
+      "version": "2.4.3",
+      "evidence": [
+        "fixtures/opencode/v-premises/pv6-acp.txt"
+      ]
     },
     "PV7": {
       "result": "fails",

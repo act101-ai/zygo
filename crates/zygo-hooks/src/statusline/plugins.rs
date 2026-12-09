@@ -297,7 +297,7 @@ pub mod test_default_set {
         let plugin = segment_plugin(name)?;
         let c = Contribution { plugin: plugin.to_string(), point: Point::Segment, name: name.to_string() };
         let call = Call::Segment { status: payload.text(), width: u32::from(width) };
-        let outcome = loaded().lock().unwrap_or_else(|e| e.into_inner()).call(&c, call);
+        let outcome = loaded().ok()?.lock().unwrap_or_else(|e| e.into_inner()).call(&c, call);
         match outcome {
             Outcome::Contributed(Reply::Segment(Some(seg))) => moved_runs(name, &seg.text),
             _ => None,
@@ -312,7 +312,7 @@ pub mod test_default_set {
             return None;
         }
         let c = Contribution { plugin: WORK.to_string(), point: Point::Sentence, name: name.to_string() };
-        match loaded().lock().unwrap_or_else(|e| e.into_inner()).call(&c, Call::Sentence { facts: "{}".into() }) {
+        match loaded().ok()?.lock().unwrap_or_else(|e| e.into_inner()).call(&c, Call::Sentence { facts: "{}".into() }) {
             Outcome::Contributed(Reply::Sentence(Some(text))) => Some(zygo_core::esc(text.trim())).filter(|t| !t.is_empty()),
             _ => None,
         }
@@ -329,36 +329,47 @@ pub mod test_default_set {
     /// The plugins of `PLUGIN_SEGMENTS`, loaded once in this process, with their segments and, for `zygo-work`, the
     /// moved sentences. A plugin that is not built, or that does not load, stops the test with a line that names the
     /// build command.
-    fn loaded() -> &'static Mutex<LoadedSet> {
-        static SET: OnceLock<Mutex<LoadedSet>> = OnceLock::new();
-        SET.get_or_init(|| {
-            let dir = built_dir();
+    fn loaded() -> Result<&'static Mutex<LoadedSet>, &'static str> {
+        static SET: OnceLock<Result<Mutex<LoadedSet>, String>> = OnceLock::new();
+        SET.get_or_init(load).as_ref().map_err(String::as_str)
+    }
+
+    /// The fault of the default set: `None` when the built set loads, else the line that names the folder and the
+    /// build command. `zygo doctor` prints it, and no seam call panics (a missing set gives no segment).
+    pub fn fault() -> Option<String> {
+        loaded().err().map(str::to_string)
+    }
+
+    /// Loads the set; a file that is missing or bad, or a plugin that does not load, is an `Err` with the line.
+    fn load() -> Result<Mutex<LoadedSet>, String> {
+        let dir = built_dir();
+        let not_built = |what: String| format!("default set: not built in {} ({what}); run `sh scripts/build-plugins.sh`", dir.display());
+        {
             let sources = PLUGIN_SEGMENTS
                 .iter()
                 .map(|(plugin, _, _)| {
                     let folder = dir.join(plugin);
-                    let read = |rel: &str| {
-                        std::fs::read(folder.join(rel)).unwrap_or_else(|e| {
-                            panic!("{}: {e}: the default set is not built; run `sh scripts/build-plugins.sh`", folder.join(rel).display())
-                        })
-                    };
+                    let read = |rel: &str| std::fs::read(folder.join(rel)).map_err(|e| not_built(format!("{}: {e}", folder.join(rel).display())));
                     // The built manifest: the load checks the component against it (PH§6.7).
-                    let manifest: Manifest = toml::from_slice(&read("zygo/plugin.toml")).unwrap_or_else(|e| panic!("{plugin}: plugin.toml: {e}"));
-                    let wasm = read("zygo/plugin.wasm");
+                    let manifest: Manifest =
+                        toml::from_slice(&read("zygo/plugin.toml")?).map_err(|e| not_built(format!("{plugin}: plugin.toml: {e}")))?;
+                    let wasm = read("zygo/plugin.wasm")?;
                     // The precompiled cache names a file by its digest: the plugin and the hash and size of its bytes.
                     let mut h = std::collections::hash_map::DefaultHasher::new();
                     std::hash::Hash::hash(&wasm, &mut h);
                     let digest = format!("{}{:016x}{}", plugin.replace('-', ""), std::hash::Hasher::finish(&h), wasm.len());
-                    PluginSource { marketplace: zygo_plugin_host::first_party::TEST_MARKETPLACE.into(), manifest, wasm, digest }
+                    Ok(PluginSource { marketplace: zygo_plugin_host::first_party::TEST_MARKETPLACE.into(), manifest, wasm, digest })
                 })
-                .collect();
+                .collect::<Result<Vec<_>, String>>()?;
             let host = Host::new(HostOpts { log: Arc::new(MemoryLog::default()), epoch: Epoch::Manual }).expect("the plugin engine");
             // One precompiled file for each built plugin, shared by the test processes (as the `trim` seam does).
             let cache = zygo_plugin_host::cache::Cache::new(&dir.with_file_name("plugins-cwasm"));
             let set = host.load_set_cached(sources, &cache, Box::new(MemoryFaults::default()));
-            assert!(set.lines.is_empty(), "the built default set did not load: {:?}", set.lines);
-            Mutex::new(set)
-        })
+            if !set.lines.is_empty() {
+                return Err(format!("default set: the built set in {} did not load: {:?}", dir.display(), set.lines));
+            }
+            Ok(Mutex::new(set))
+        }
     }
 }
 

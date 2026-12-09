@@ -1,0 +1,22 @@
+{
+  "premise": "PA9",
+  "claude_code_version": "2.1.340",
+  "date": "2026-12-08",
+  "key": {
+    "model_before": "\"fable\"",
+    "model_during_lead": "\"lead\"",
+    "model_during": "\"code\"",
+    "model_after": "\"fable\"",
+    "other_keys_same": true,
+    "restored": true
+  },
+  "login": {
+    "model_before": "\"fable\"",
+    "model_during_lead": "\"lead\"",
+    "model_during": "\"code\"",
+    "model_after": "\"fable\"",
+    "other_keys_same": true,
+    "restored": true
+  },
+  "result": "pass"
+}

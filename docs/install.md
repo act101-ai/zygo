@@ -52,6 +52,7 @@ On Windows, act-lite's installer adds its own directory to the user `PATH`.
 
 The style `structured-dialog` of the plugin `act101:structured-dialog` is the default output style of a Claude Code session. The first launch fetches the plugin. The plugin has code, so it needs one approval: before the approval, a launch with no terminal prints `plugin act101:structured-dialog: code needs approval; run zygo plugins approve act101:structured-dialog`, and the session gets no style. Run `zygo plugins approve act101:structured-dialog` one time, in a shell, to start the delivery. The installers do not approve the plugin.
 
+- The default style needs a plugin with exactly one style that is not forced. When the default style plugin has more than one style, or its one style is forced (`force-for-plugin`), zygo selects no default style and prints no line about it; `zygo doctor` gives the reason. The plugin `structured-dialog` has one style, named `structured-dialog` (read from the file `output-styles/structured-dialog.md` of `act101-ai/structured-dialog` on 2026-12-08), and it is not forced.
 - `output_style = "none"` in `[plugins]` or in a profile selects no style.
 - `zygo plugins disable act101:structured-dialog` removes the plugin and its line.
 - `output_style = "<marketplace>:<plugin>"` (a plugin with one style) or `"<marketplace>:<plugin>:<style>"` in `[plugins]` or in a profile selects another style; the profile value wins.

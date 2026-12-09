@@ -260,7 +260,9 @@ fn doctor_check_lines_appear_at_their_place_in_the_doctor_order() {
     let at = |l: &str| lines.iter().position(|x| *x == l).unwrap_or_else(|| panic!("no line {l:?}:\n{out}"));
     assert_eq!(at("server: fine") + 1, at("server: local mode"), "{out}");
     let icons = at("icons: warn: slow");
-    assert!(lines[icons + 1].starts_with("icons"), "{out}");
+    // The core lines of the place follow: the source of the status line settings, then the icon set line.
+    assert!(lines[icons + 1].starts_with("status line settings"), "{out}");
+    assert!(lines[icons + 2].starts_with("icons"), "{out}");
     assert!(icons > at("server: fine"), "{out}");
     assert_eq!(lines.last(), Some(&"custom: fail: broken"), "{out}");
 }

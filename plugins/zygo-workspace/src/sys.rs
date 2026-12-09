@@ -120,6 +120,24 @@ pub fn is_dir(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_dir())
 }
 
+/// The text of `<proc_dir>/<pid>/cgroup`, at most 64 KiB, UTF-8; `None` when it cannot be read, is longer or is not
+/// UTF-8. In the component: `probe.cgroup` (a WASI guest cannot open `/proc`).
+pub fn cgroup_text(proc_dir: &Path, pid: &str) -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    return crate::bindings::zygo::host1_1_0::probe::cgroup(&proc_dir.to_string_lossy(), pid);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::io::Read;
+        const CGROUP_MAX: u64 = 64 * 1024;
+        let mut bytes = Vec::new();
+        std::fs::File::open(proc_dir.join(pid).join("cgroup")).ok()?.take(CGROUP_MAX + 1).read_to_end(&mut bytes).ok()?;
+        if bytes.len() as u64 > CGROUP_MAX {
+            return None;
+        }
+        String::from_utf8(bytes).ok()
+    }
+}
+
 /// Nothing is at `p`, no link followed (`lstat` gives `NotFound`). In the component: `probe.stat` of `p` gives none.
 pub fn missing(p: &Path) -> bool {
     #[cfg(target_arch = "wasm32")]

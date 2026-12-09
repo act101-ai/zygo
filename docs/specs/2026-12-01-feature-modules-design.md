@@ -129,8 +129,8 @@ What P5-28 does, after the rows of the kinds:
 
    Each change is an own check of a handler that moves to `Toggles` with the same sources in the same order (HC§6.3). The no-change set proves the equal result.
 
-   Two sites do not change: `crates/zygo-hooks/src/workspace.rs:256` and `:1085` read `view.mail` alone. The key `mail` has `ViewUse::Both`, which needs the config value too (HC§6.3), and these hooks load no config. The view value is the config value of the launch (`crates/zygo-launch/src/launcher.rs:740`), so the read is correct as it is. A config read in the hook would let an edit of the config change a session that runs.
-3. The proxy sites (`crates/zygo-proxy/src/session.rs:259-265`, `redact_stage.rs:155`, `:189`, `forward.rs:938`) read `features.redaction.*`, which are not module toggles (HC-D11). They do not change.
+   Two sites do not change: `crates/zygo-hooks/src/workspace.rs:253` and `:1081` read `view.mail` alone. The key `mail` has `ViewUse::Both`, which needs the config value too (HC§6.3), and these hooks load no config. The view value is the config value of the launch (`crates/zygo-launch/src/launcher.rs:938-945`), so the read is correct as it is. A config read in the hook would let an edit of the config change a session that runs.
+3. The proxy sites (`crates/zygo-proxy/src/session.rs:320-327`, `redact_stage.rs:155`, `:189`, `forward.rs:1039`) read `features.redaction.*`, which are not module toggles (HC-D11). They do not change.
 
 ### 6.2 The tool contribution (P5-10) **(author)**
 
@@ -212,9 +212,9 @@ The sites that hold a hand-written list of keys today read the registry in its p
 | `features_ok` (`crates/zygo-config/src/profile.rs:160-192`) | `"results" \| "work_units" \| "compact_tool"` | the keys with `profile: true`; the texts `not a feature key` and `must be true or false` and the `redaction` part do not change |
 | `profile_features` (`crates/zygo-proxy/src/team.rs:234-245`) | the same three keys | the keys with `profile: true` |
 | `profile_features` (`crates/zygo-proxy/src/session.rs:428-445`) | the same three keys | the keys with `profile: true`, through `set_toggle` |
-| the view write of the launcher (`crates/zygo-launch/src/launcher.rs:737-740`) | four fields | the keys whose `view` is not `No`, through `SessionView::set_toggle` |
+| the view write of the launcher (`crates/zygo-launch/src/launcher.rs:938-945`) | four fields | the keys whose `view` is not `No`, through `SessionView::set_toggle` |
 
-`RedactionFeatures` and the `redaction.*` parts of these sites stay by hand (HC-D11). `Merged::with_overrides` (`crates/zygo-config/src/layers.rs:797-830`) does not change: it applies four fields in a fixed order, two of them not toggles, and the order decides which key a team refusal names (`refuse_team`, `:832-838`).
+`RedactionFeatures` and the `redaction.*` parts of these sites stay by hand (HC-D11). `Merged::with_overrides` (`crates/zygo-config/src/layers.rs:894-927`) does not change: it applies four fields in a fixed order, two of them not toggles, and the order decides which key a team refusal names (`refuse_team`, `:929-935`). `with_session` (`crates/zygo/src/cmd/verbs.rs:256-284`), the read forms' config, stays by hand with it: it applies each of the four fields on its own, through `with_overrides`, and skips a refused field.
 
 **The rule for a new key.** A new `ToggleKey` needs: a field of `Features`; a field of `SessionView` when its `view` is not `No`; a field of `Overrides` when its `session` is true; and its arm in each `match` above. The test of HC§11 item 8 is widened: for each key, `Features::default().toggle(key)` is `Some(default)`; `SessionView::default().toggle(key)` is `Some` exactly when `view` is not `No`; `Overrides::default().set_toggle(key, true)` is true exactly when `session` is true.
 
@@ -495,7 +495,7 @@ pub const STAGES: &[StageRow];          // crates/zygo-proxy/src/pipeline.rs
 
 - The rows, in order, with the names of §7.3: `resolution` (`PassthroughStage`), `meter` (`WindowStage`), `cache` (`CacheStage`), `provider` (`ProviderStage`), `redaction` (`RedactStage`).
 - `StageDeps` holds what the three constructors of today pass: the key resolver, the test hosts, the redaction limits.
-- `Pipeline::with` (`pipeline.rs:159-161`) is the one construction site. `Pipeline::new`, `with_test_hosts` and `with_redact_limits` keep their signatures. The field `stages` stays public: a test builds a pipeline from one stage (`crates/zygo-proxy/tests/passthrough.rs:1515`).
+- `Pipeline::with` (`pipeline.rs:159-161`) is the one construction site. `Pipeline::new`, `with_test_hosts` and `with_redact_limits` keep their signatures. The field `stages` stays public: a test builds a pipeline from one stage (`crates/zygo-proxy/tests/claude_kind.rs:1480`).
 - No toggle adds or removes a stage. The `redaction.*` checks stay inside `RedactStage` (FM-C2).
 - No test pins the order today. The row adds one: the names of `STAGES` are the five names above, in that order.
 
@@ -542,7 +542,7 @@ P5-22 no longer waits for P5-6 (FM-D12).
 
 ### 6.13 The no-change set
 
-The set of HC§6.10 applies. Added to it, as tests that exist and compare exact values: `crates/zygo-work/tests/guards.rs` and `policy.rs` (P5-21); `crates/zygo-config/tests/config_layers.rs`, `profile.rs` and `loadout_gate.rs` (P5-19, P5-20); `crates/zygo-hooks/tests/shaping.rs` (P5-23); `crates/zygo-proxy/tests/passthrough.rs` (P5-24).
+The set of HC§6.10 applies. Added to it, as tests that exist and compare exact values: `crates/zygo-work/tests/guards.rs` and `policy.rs` (P5-21); `crates/zygo-config/tests/config_layers.rs`, `profile.rs` and `loadout_gate.rs` (P5-19, P5-20); `crates/zygo-hooks/tests/shaping.rs` (P5-23); `crates/zygo-proxy/tests/claude_kind.rs` (P5-24).
 
 One more edit is permitted in a test file, besides those of HC§6.10: the construction of the multiplexer (`Tmux::new(…)` becomes `mux::open(…)`, and the type name), in the P5-26 row only.
 
@@ -796,3 +796,5 @@ Each item is a test or a command. All items: `cargo fmt --all --check` passes; `
 - 2026-12-01 (lead): FM§6.8 gets the field `text_for` of `Sentence`, because of NP§6.3 (`docs/specs/2026-12-01-navigation-plugin-choice-design.md`): the sentence `nav` names the navigation plugin of the session. `text` stays a constant with the act-lite wording, and the report of HC§6.9 reads `text`. The work graph puts the navigation row (NP-1) before the sentence row (FM-14).
 - 2026-12-02 (FM-32, phase 5 D58 f, D96): FM§6.6 states the OpenCode reason for `prompt` as FM-10 built it (`NOT_CALLED`, `crates/zygo-launch/src/client/opencode/mod.rs:45`), and its line references name the code of the branch. FM§12 does not change.
 - 2026-12-05 (PH-27; plugin host design PH§12 row FM§6.1): the module table of FM§6.1 becomes the plugin table of PH§6.1, as built: the three core modules of `Module::ALL`, the six default-set plugins with their toggles, contributions and rights, and the parts of the moved modules that stay in the core (D37, D51, D55, D57, D58). The table of P5-28 stays as history text.
+- 2026-12-08 (phase 11, node SP-1, `[phase5:146]`): FM§6.1 and FM§6.3 name the present lines (`workspace.rs:253`, `:1081`; `launcher.rs:938-945`; `session.rs:320-327`; `forward.rs:1039`; `layers.rs:894-935`), and FM§6.3 names `with_session` (`crates/zygo/src/cmd/verbs.rs:256`), which stays by hand with `Merged::with_overrides`. No behaviour changes.
+- 2026-12-08 (phase 11, node SP-1, `[plugin-host:61]`): FM§6.11.3 and FM§6.13 name `crates/zygo-proxy/tests/claude_kind.rs`, the target that `passthrough.rs` became.

@@ -840,7 +840,7 @@ impl Session<'_> {
         }
         // PH§6.9, PH§6.2, PH§6.8: the zygo plugins of the session, checked and precompiled; the active set goes to
         // `plugins.json` and to the usage store, whose full open ran at the start of the launch.
-        let (plugin_set, plugin_lines, plugins_missing) = plugin_host::select(paths, &self.cfg, &sel, &synced.failures, Instant::now() + TOTAL);
+        let (plugin_set, plugin_lines, plugins_missing) = plugin_host::select(paths, &self.cfg, &sel, &synced.failures, Instant::now() + TOTAL, sd);
         for l in &plugin_lines {
             out.line(l);
         }
@@ -851,8 +851,7 @@ impl Session<'_> {
             None => {
                 if let Some(a) = &self.plugins {
                     let stages = (!plugin_set.plugins.is_empty()).then(|| {
-                        let git: zygo_plugin_host::GitBuilder = Arc::new(|d: &Path| zygo_plugins::sync::git_command(d));
-                        SessionStages::local(zygo_plugin_host::session::Session::open(sd, paths, git), sd.clone())
+                        SessionStages::local(zygo_plugin_host::session::Session::open(sd, paths, zygo_plugin_host::hardened_git()), sd.clone())
                     });
                     a.attach(&self.grant.session, &plugin_set.set_id, stages);
                 }
@@ -949,6 +948,7 @@ impl Session<'_> {
             return signals::or_stopped(1);
         }
 
+        let session_config = config.clone();
         let ctx = LaunchCtx {
             agent: adapter.agent(),
             program: self.program.clone(),
@@ -1021,6 +1021,19 @@ impl Session<'_> {
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
+        // Held until this function returns: its `Drop` runs after the agent ended on every path, before `finish`.
+        let log_sd = sd.clone();
+        let log_out = out.clone();
+        let _end_guard = adapter.end_guard(
+            &session_config,
+            &env,
+            Box::new(move |line, to_stderr| {
+                log_sd.append_log(line);
+                if to_stderr {
+                    log_out.line(line);
+                }
+            }),
+        );
         let child = Command::new(&self.program).args(&spec.args).env_clear().envs(env.0.iter().map(|(k, v)| (k, v))).current_dir(&opts.cwd).spawn();
         let mut child = match child {
             Ok(c) => c,

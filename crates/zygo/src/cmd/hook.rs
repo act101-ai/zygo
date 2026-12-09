@@ -135,10 +135,16 @@ fn workspace_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
         return Ok(HookOutput::None);
     }
     let Some(sd) = session_dir_from_env() else { return Ok(HookOutput::None) };
+    // The refusals of the old core hook (W§9.1, C6): a folder that is relative, a link or not a folder, and a member
+    // session that has no plugin set to run the member code. Each is the one error line.
+    zygo_hooks::workspace::check_folder(&sd)?;
     let paths = Paths::from_env();
     let ctx = HookCtx { session_dir: &sd, paths: &paths };
     match plugin_texts(WORKSPACE, event, input, &ctx) {
         Some(texts) => workspace_output(event, texts, &ctx),
+        None if ActiveSet::load(&sd).is_none() && zygo_hooks::workspace::read_view(&sd).ok().flatten().is_some_and(|v| v.workspace.is_some()) => {
+            anyhow::bail!("workspace: this member session has no readable plugins.json; the member hook did not run")
+        }
         None => Ok(HookOutput::None),
     }
 }
@@ -215,7 +221,7 @@ fn plugin_replies(name: &str, input: &HookInput, ctx: &HookCtx) -> Option<Vec<se
 /// name.
 fn plugin_texts(name: &str, event: &str, input: &HookInput, ctx: &HookCtx) -> Option<Vec<(String, String)>> {
     let active = ActiveSet::load(ctx.session_dir).filter(|s| !s.plugins.is_empty())?;
-    let git: GitBuilder = std::sync::Arc::new(|d: &std::path::Path| zygo_plugins::sync::git_command(d));
+    let git: GitBuilder = zygo_plugin_host::hardened_git();
     let mut session = Session::open(ctx.session_dir, ctx.paths, git);
     let toggle_on = |key: &str| toggle_on(&active, ctx.session_dir, key);
     let mut hooks: Vec<_> = session.contributions(Point::Hook, &toggle_on).into_iter().filter(|c| c.name == name).collect();

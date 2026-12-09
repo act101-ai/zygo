@@ -132,7 +132,7 @@ fn external_sync_stores_layout_parts_records_origin_and_uses_the_source_cache() 
     assert_eq!(r.synced, [id("team:demo"), id("team:ext")]);
     let p = paths(&fx);
     let e = ext_entry(&p).unwrap();
-    assert_eq!(e.origin, Some(Origin { repo: "o/ext".into(), git_ref: None, sha: None, commit: head }));
+    assert_eq!(e.origin, Some(Origin { repo: "o/ext".into(), path: None, git_ref: None, sha: None, commit: head }));
     assert_eq!(e.commit, git(&m.dir, &["rev-parse", "v1.0.0^{commit}"]));
     let files: Vec<&str> = e.files.keys().map(String::as_str).collect();
     assert_eq!(files, [".claude-plugin/plugin.json", "skills/hello/SKILL.md"]);
@@ -639,7 +639,7 @@ fn external_origin_is_optional_in_the_manifest() {
     assert!(v.get("origin").is_none(), "{v}");
     let back: StoredEntry = serde_json::from_value(v).unwrap();
     assert_eq!(back, plain);
-    let o = Origin { repo: "o/ext".into(), git_ref: None, sha: None, commit: "c".repeat(40) };
+    let o = Origin { repo: "o/ext".into(), path: None, git_ref: None, sha: None, commit: "c".repeat(40) };
     let ext = StoredEntry { origin: Some(o), ..plain.clone() };
     let text = serde_json::to_string(&ext).unwrap();
     let v: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -649,7 +649,7 @@ fn external_origin_is_optional_in_the_manifest() {
     let today: Today = serde_json::from_str(&text).unwrap();
     assert_eq!((today.plugin.as_str(), today.version.as_str()), ("demo", "1.0.0"));
     assert_eq!(serde_json::from_str::<StoredEntry>(&text).unwrap(), ext);
-    let full = Origin { repo: "o/ext".into(), git_ref: Some("main".into()), sha: Some("a".repeat(40)), commit: "a".repeat(40) };
+    let full = Origin { repo: "o/ext".into(), path: None, git_ref: Some("main".into()), sha: Some("a".repeat(40)), commit: "a".repeat(40) };
     let v = serde_json::to_value(&full).unwrap();
     assert_eq!(v["ref"], "main");
     assert_eq!(serde_json::from_value::<Origin>(v).unwrap(), full);

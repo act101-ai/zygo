@@ -62,7 +62,7 @@ fn mk_upgrade_1_the_user_config_holds_the_zygo_ids_with_its_comments_and_the_sam
     let fx = Fx::new();
     let p = install(&fx, "config.toml", None);
     let before = selection(&load(&p, None, ""), None);
-    let r = migrate::run(&p).unwrap();
+    let r = migrate::run(&p, &|| Ok(None)).unwrap();
     assert!(r.config, "{r:?}");
     let t = text(&p.config_file);
     assert!(!t.contains("act101:"), "{t}");
@@ -86,7 +86,7 @@ fn mk_upgrade_2_a_profile_map_and_an_output_style_with_legacy_ids_are_rewritten(
     let cfg = load(&p, None, "");
     let profile = zygo_config::profile::select(&cfg, Some("bench")).unwrap();
     let before = selection(&cfg, Some(&profile));
-    migrate::run(&p).unwrap();
+    migrate::run(&p, &|| Ok(None)).unwrap();
     let t = text(&p.config_file);
     assert!(t.contains("output_style = \"zygo:structured-dialog\" # my style"), "{t}");
     assert!(t.contains("output_style = \"zygo:structured-dialog:plain\""), "{t}");
@@ -111,7 +111,7 @@ fn mk_upgrade_2_a_profile_key_that_the_map_has_twice_keeps_one_value() {
         "[plugins]\nenable = [\"act101:zygo-hud\", \"zygo:zygo-hud\"]\n[profile.x.plugins]\n\"act101:zygo-hud\" = false\n\"zygo:zygo-hud\" = true\n",
     )
     .unwrap();
-    migrate::run(&p).unwrap();
+    migrate::run(&p, &|| Ok(None)).unwrap();
     let t = text(&p.config_file);
     assert_eq!(t, "[plugins]\nenable = [\"zygo:zygo-hud\"]\n[profile.x.plugins]\n\"zygo:zygo-hud\" = true\n");
 }
@@ -130,7 +130,7 @@ fn mk_upgrade_3_team_config_is_not_written_and_the_selection_reads_it_through_th
     let repo_file = repo.join(".zygo.toml");
     std::fs::write(&repo_file, "[plugins]\nenable = [\"act101:zygo-shaping\"]\n").unwrap();
     let repo_before = text(&repo_file);
-    migrate::run(&p).unwrap();
+    migrate::run(&p, &|| Ok(None)).unwrap();
     assert_eq!(text(&repo_file), repo_before);
     let cfg = load(&p, Some(team), "");
     assert_eq!(cfg.config.plugins.enable, ["act101:zygo-hud"]);
@@ -161,7 +161,7 @@ fn far_stage_from(p: &Paths, mk: &str, source: &str, name: &str, style: &str, re
     let staged = store::stage(&p.plugin_store, mk, t.path(), &copied, &Default::default(), far()).unwrap();
     store::swap_in(&p.plugin_store, &staged).unwrap();
     let mut e: StoredEntry = staged.entry;
-    e.origin = repo.map(|r| Origin { repo: r.into(), git_ref: None, sha: None, commit: "a".repeat(40) });
+    e.origin = repo.map(|r| Origin { repo: r.into(), path: None, git_ref: None, sha: None, commit: "a".repeat(40) });
     let mut m = store::read_manifest(&p.plugin_store).unwrap().unwrap_or_default();
     m.marketplaces.insert(mk.into(), PinEntry { source: source.into(), ..Default::default() });
     m.plugins.retain(|x| !(x.marketplace == e.marketplace && x.plugin == e.plugin));
@@ -182,7 +182,7 @@ fn mk_upgrade_4_the_twin_rows_exist_and_the_default_style_is_delivered_with_no_q
     let cfg = load(&p, None, ZYGO_MK);
     let sel = selection(&cfg, None);
     assert_eq!(approval_of(&p, &sel, &store::read_manifest(&p.plugin_store).unwrap().unwrap().plugins[0]), Approval::Needed);
-    let r = migrate::run(&p).unwrap();
+    let r = migrate::run(&p, &|| Ok(None)).unwrap();
     assert_eq!(r.approvals, 2, "{r:?}");
     let t = text(&p.approvals_file);
     assert!(t.starts_with(&old), "the old rows and their bytes stay:\n{t}");
@@ -212,7 +212,7 @@ fn act101_fixture(name: &str) -> (Fx, Paths, String) {
 fn mk_upgrade_5_a_user_entry_with_a_source_is_not_changed_and_act101_needs_its_own_approval_row() {
     let (_fx, p, digest) = act101_fixture("entry-with-source.toml");
     let before = text(&p.config_file);
-    let r = migrate::run(&p).unwrap();
+    let r = migrate::run(&p, &|| Ok(None)).unwrap();
     assert_eq!(r, Migrated::default());
     assert_eq!(text(&p.config_file), before);
     let sel: Selection = selection(&load(&p, None, ZYGO_MK), None);
@@ -231,7 +231,7 @@ fn mk_upgrade_5_a_user_entry_with_a_source_is_not_changed_and_act101_needs_its_o
 fn mk_upgrade_6_a_selected_act101_with_no_entry_gets_the_entry_one_time() {
     let fx = Fx::new();
     let p = install(&fx, "selected-act101.toml", None);
-    let r = migrate::run(&p).unwrap();
+    let r = migrate::run(&p, &|| Ok(None)).unwrap();
     assert!(r.entry_added && r.config, "{r:?}");
     let t = text(&p.config_file);
     assert_eq!(
@@ -241,7 +241,7 @@ fn mk_upgrade_6_a_selected_act101_with_no_entry_gets_the_entry_one_time() {
     let cfg = load(&p, None, ZYGO_MK);
     let m = cfg.config.marketplaces.iter().find(|m| m.name == "act101").unwrap();
     assert_eq!((m.source.as_str(), m.git_ref.as_str()), ("github:act101-ai/act101", "v2.9.13"));
-    let again = migrate::run(&p).unwrap();
+    let again = migrate::run(&p, &|| Ok(None)).unwrap();
     assert_eq!(again, Migrated::default());
     assert_eq!(text(&p.config_file), t);
     // A new install (the plugin is not selected) gets no entry.
@@ -249,7 +249,7 @@ fn mk_upgrade_6_a_selected_act101_with_no_entry_gets_the_entry_one_time() {
     let q = paths(&fy);
     std::fs::create_dir_all(q.config_file.parent().unwrap()).unwrap();
     std::fs::write(&q.config_file, "[plugins]\ndisable = [\"act101:act101\"]\n").unwrap();
-    assert_eq!(migrate::run(&q).unwrap(), Migrated::default());
+    assert_eq!(migrate::run(&q, &|| Ok(None)).unwrap(), Migrated::default());
     assert_eq!(text(&q.config_file), "[plugins]\ndisable = [\"act101:act101\"]\n");
 }
 
@@ -257,7 +257,7 @@ fn mk_upgrade_6_a_selected_act101_with_no_entry_gets_the_entry_one_time() {
 fn mk_upgrade_7_a_user_entry_with_a_ref_and_no_source_gets_the_source() {
     let fx = Fx::new();
     let p = install(&fx, "entry-without-source.toml", None);
-    let r = migrate::run(&p).unwrap();
+    let r = migrate::run(&p, &|| Ok(None)).unwrap();
     assert!(r.source_added && !r.entry_added, "{r:?}");
     let t = text(&p.config_file);
     // The old ref v2.9.9 is below the 0.6.6 built-in pin, which applied to this entry: the pin is written, ref and commit.
@@ -281,7 +281,7 @@ fn mk_upgrade_7_a_user_entry_without_source_at_or_above_the_pin_keeps_its_ref() 
         std::fs::create_dir_all(p.config_file.parent().unwrap()).unwrap();
         let cfg = format!("[[marketplace]]\nname = \"act101\"\nref = \"{r}\"\ncommit = \"abc\"\n");
         std::fs::write(&p.config_file, &cfg).unwrap();
-        migrate::run(&p).unwrap();
+        migrate::run(&p, &|| Ok(None)).unwrap();
         let t = text(&p.config_file);
         assert!(t.contains(&format!("ref = \"{r}\"\ncommit = \"abc\"\n")), "{t}");
         assert!(t.contains("source = \"github:act101-ai/act101\""), "{t}");
@@ -294,11 +294,11 @@ fn mk_upgrade_8_a_second_run_changes_no_file() {
     let p = install(&fx, "config.toml", Some("approvals.toml"));
     // Both rewrites in one fixture: a selected act101 with no entry too.
     std::fs::write(&p.config_file, format!("{}\n[plugins.extra]\n", text(&p.config_file)).replace("[plugins.extra]\n", "")).unwrap();
-    let first = migrate::run(&p).unwrap();
+    let first = migrate::run(&p, &|| Ok(None)).unwrap();
     assert!(first.config && first.approvals == 2, "{first:?}");
     let files = [&p.config_file, &p.approvals_file];
     let state: Vec<_> = files.iter().map(|f| (std::fs::read(f).unwrap(), mtime(f))).collect();
-    let second = migrate::run(&p).unwrap();
+    let second = migrate::run(&p, &|| Ok(None)).unwrap();
     assert_eq!(second, Migrated::default());
     let after: Vec<_> = files.iter().map(|f| (std::fs::read(f).unwrap(), mtime(f))).collect();
     assert_eq!(state, after);
@@ -310,14 +310,14 @@ fn mk_upgrade_8_a_failed_step_leaves_the_other_file_and_the_failed_file_as_they_
     let p = install(&fx, "config.toml", None);
     std::fs::create_dir_all(p.approvals_file.parent().unwrap()).unwrap();
     std::fs::write(&p.approvals_file, "[[approval\nsecret-marker").unwrap();
-    let err = migrate::run(&p).unwrap_err();
+    let err = migrate::run(&p, &|| Ok(None)).unwrap_err();
     assert_eq!(err.to_string(), "approvals file: invalid file");
     // The config step still ran, and the invalid file is as it was.
     assert!(!text(&p.config_file).contains("act101:"));
     assert_eq!(text(&p.approvals_file), "[[approval\nsecret-marker");
     // An invalid user config is refused with no text of the file.
     std::fs::write(&p.config_file, "[plugins\nsecret-marker = 1").unwrap();
-    let err = migrate::run(&p).unwrap_err().to_string();
+    let err = migrate::run(&p, &|| Ok(None)).unwrap_err().to_string();
     assert!(err.starts_with("approvals file") || err.starts_with("user config"), "{err}");
     assert!(!err.contains("secret-marker"), "{err}");
     assert_eq!(text(&p.config_file), "[plugins\nsecret-marker = 1");
@@ -330,7 +330,7 @@ fn mk_upgrade_8_a_user_config_that_does_not_parse_is_no_failure_of_the_step_and_
     let p = paths(&fx);
     std::fs::create_dir_all(p.config_file.parent().unwrap()).unwrap();
     std::fs::write(&p.config_file, "[limits\nsecret-marker").unwrap();
-    assert_eq!(migrate::run(&p).unwrap(), Migrated::default());
+    assert_eq!(migrate::run(&p, &|| Ok(None)).unwrap(), Migrated::default());
     assert_eq!(text(&p.config_file), "[limits\nsecret-marker");
 }
 
@@ -338,7 +338,7 @@ fn mk_upgrade_8_a_user_config_that_does_not_parse_is_no_failure_of_the_step_and_
 fn mk_upgrade_8_no_file_is_made_when_nothing_exists() {
     let fx = Fx::new();
     let p = paths(&fx);
-    assert_eq!(migrate::run(&p).unwrap(), Migrated::default());
+    assert_eq!(migrate::run(&p, &|| Ok(None)).unwrap(), Migrated::default());
     assert!(!fx.path("home").exists());
 }
 
@@ -355,7 +355,7 @@ fn mk_upgrade_9_two_commands_at_the_same_moment_make_one_rewrite_and_lose_no_lin
             let (p, b) = (p.clone(), barrier.clone());
             std::thread::spawn(move || {
                 b.wait();
-                migrate::run(&p).unwrap()
+                migrate::run(&p, &|| Ok(None)).unwrap()
             })
         })
         .collect();

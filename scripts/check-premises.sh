@@ -30,7 +30,7 @@ PIDS="PP1"
 QIDS="PQ1 PQ2"
 # Auth providers design A§7 (nodes AP-1, AP-2, D4): PA rows; no spec-note rule. A PA row may also have the
 # result "facts recorded" (node AP-2: PA1 and PA2 record facts; their pass runs in node AP-17).
-AIDS="PA5 PA1 PA2 PA3"
+AIDS="PA5 PA8 PA9 PA1 PA2 PA3"
 # Plugin host design PH§8 (nodes PH-19, PH-25; D26): its premises PP1 to PP5 as the PH rows PH1 to PH5; no spec-note
 # rule. A PH row may also have the result "open" (a platform or a machine of the premise was not run: the operator
 # decides) or "facts recorded" (no pass bound: PH2). Its evidence names fixtures/plugin-host/<id in lower case>/result.json, whose top-level "result"

@@ -345,7 +345,7 @@
             },
             {
               "criterion": "A-1.3",
-              "reason": "Inline policies rules (provider.use: deny *, allow zygo) hide other providers (result.json part B, native V2 shape); model keys are zygo roles. The preflight refuses a lower file that disables zygo (PV2). Later layers (console org, managed dir, MDM, plugin config hook) are admin or plugin policy"
+              "reason": "Inline policies (deny *, allow zygo) hide other providers (result.json B); model keys are zygo roles. The preflight refuses a lower file that disables zygo (PV2); the remote config of a wellknown login (8.7 layer 1) merges first, unread. Later layers (org, managed, MDM, plugin hook) are policy"
             }
           ]
         },

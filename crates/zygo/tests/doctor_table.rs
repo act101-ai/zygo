@@ -230,8 +230,8 @@ fn doctortable_workspace_files_lines_are_definition_lines() {
     assert_eq!((row("workspace-files").lines)(&none), Vec::<String>::new());
 }
 
-#[test] // D57 (b): the update line has no declared check; it is the last line of `mail-twin`, with or without a cwd
-fn doctortable_mail_twin_lines_end_with_the_update_line() {
+#[test] // DR-1 (phase5:84): the update line is the declared check `update`, with or without a cwd; `mail-twin` has none
+fn doctortable_update_check_gives_the_update_line() {
     let d = TempDir::new().unwrap();
     let p = paths(&d.path().join("home"));
     let cwd = d.path().join("here");
@@ -242,15 +242,16 @@ fn doctortable_mail_twin_lines_end_with_the_update_line() {
     let env = stub_env(&p, &secrets, &ws);
     let with = DoctorCtx { env: &env, merged: &m, cwd: Some(cwd.clone()), git: &NoGit };
     let without = DoctorCtx { env: &env, merged: &m, cwd: None, git: &NoGit };
-    assert_eq!((row("mail-twin").lines)(&with), Vec::<String>::new());
-    assert_eq!((row("mail-twin").lines)(&without), Vec::<String>::new());
+    assert_eq!((row("update").lines)(&with), Vec::<String>::new());
+    assert_eq!((row("update").lines)(&without), Vec::<String>::new());
     update_json(&p.cache_dir);
-    assert_eq!((row("mail-twin").lines)(&with), [update_line()]);
-    assert_eq!((row("mail-twin").lines)(&without), [update_line()]);
+    assert_eq!((row("update").lines)(&with), [update_line()]);
+    assert_eq!((row("update").lines)(&without), [update_line()]);
+    assert_eq!((row("mail-twin").lines)(&with), Vec::<String>::new());
 }
 
-#[test] // D57 (b): with a twin state and a pending update, the twin line comes first and the update line is last
-fn doctortable_mail_twin_gives_the_twin_line_then_the_update_line() {
+#[test] // DR-1: with a twin state and a pending update, the twin line comes first and the update line is last
+fn doctortable_update_comes_after_the_twin_line() {
     const ID: &str = "0123456789abcdef";
     let d = TempDir::new().unwrap();
     let p = paths(&d.path().join("home"));
@@ -274,14 +275,15 @@ fn doctortable_mail_twin_gives_the_twin_line_then_the_update_line() {
     let env = stub_env(&p, &secrets, &ws);
     let ctx = DoctorCtx { env: &env, merged: &m, cwd: Some(cwd), git: &NoGit };
     // PH-23: the twin line is the line of the doctor check `mail-twin` of the plugin `zygo-workspace`
-    // (`plugins/zygo-workspace/tests/doctor.rs`); the core row gives the update line, after the plugin's line.
-    assert_eq!((row("mail-twin").lines)(&ctx), [update_line()]);
+    // (`plugins/zygo-workspace/tests/doctor.rs`); the core row `update` gives the update line, after the plugin's line.
+    assert_eq!((row("update").lines)(&ctx), [update_line()]);
+    assert_eq!((row("mail-twin").lines)(&ctx), Vec::<String>::new());
     let plugin = [("mail-twin".to_string(), TWIN_LINE.to_string())];
     let both: Vec<String> = lines_with(&ctx, &plugin).into_iter().filter(|l| l == TWIN_LINE || l.starts_with("update:")).collect();
     assert_eq!(both, [TWIN_LINE.to_string(), update_line()]);
 }
 
-#[test] // FM§6.9: `report` gives the rows with `in_report` only; the update line of `mail-twin` is not in it
+#[test] // FM§6.9: `report` gives the rows with `in_report` only; the update line is not in it
 fn doctortable_report_gives_no_line_of_a_row_out_of_the_report() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());

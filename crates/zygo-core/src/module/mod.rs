@@ -793,7 +793,8 @@ fn repeats<'a>(items: impl IntoIterator<Item = &'a str>) -> Vec<(&'a str, usize)
 /// in one kind; a module id or a toggle key of more than one module; an `also` entry that is not an id of `specs` nor
 /// a key of [`PLUGIN_TOGGLES`], or is the module itself. One name in two kinds is not a fault. Also: a tool `before` whose hook is not a hook of
 /// `specs` (FM§6.2, acceptance item 3), and a doctor check or a config check with `clients` that is not `All` or with a
-/// need (FM§6.9, acceptance item 23).
+/// need (FM§6.9, acceptance item 23), and a check of a module whose toggle is not `Always` or whose gate is not open
+/// (HC-C1: the check stops with the module).
 pub fn spec_faults(specs: &[&ModuleSpec]) -> Vec<String> {
     let mut faults = Vec::new();
     for kind in KINDS {
@@ -845,9 +846,15 @@ pub fn spec_faults(specs: &[&ModuleSpec]) -> Vec<String> {
         }
     }
     for s in specs {
+        // HC-C1: a check of a module stops when the module's toggle is off or its gate is closed, and no fault says so.
+        let always_on =
+            matches!(s.toggle, Toggle::Always) && matches!(s.gate.clients, Clients::All) && s.gate.needs.is_empty() && s.gate.also.is_empty();
         for kind in [Contribution::DoctorCheck, Contribution::ConfigCheck] {
             for (name, gate) in gates(s, kind) {
                 let what = format!("{} {name} of module {}", kind.word(), s.id);
+                if !always_on {
+                    faults.push(format!("{what}: the module has a toggle or a gate, so the check stops with it"));
+                }
                 if !matches!(gate.clients, Clients::All) {
                     faults.push(format!("{what}: clients is not All"));
                 }

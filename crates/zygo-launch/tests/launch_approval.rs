@@ -50,7 +50,7 @@ fn stage_as(p: &Paths, mk: &str, name: &str, files: &[(&str, &str)], repo: Optio
     let staged = store::stage(&p.plugin_store, mk, t.path(), &copied, &Default::default(), far()).unwrap();
     store::swap_in(&p.plugin_store, &staged).unwrap();
     let mut e = staged.entry;
-    e.origin = repo.map(|r| Origin { repo: r.into(), git_ref: None, sha: None, commit: "a".repeat(40) });
+    e.origin = repo.map(|r| Origin { repo: r.into(), path: None, git_ref: None, sha: None, commit: "a".repeat(40) });
     let mut m = store::read_manifest(&p.plugin_store).unwrap().unwrap_or_default();
     m.marketplaces.insert(mk.into(), PinEntry { source: format!("/x/{source_mk}"), ..Default::default() });
     m.plugins.retain(|x| !(x.marketplace == e.marketplace && x.plugin == e.plugin));
@@ -218,7 +218,8 @@ fn launch_approval_asks_only_for_a_plugin_that_needs_approval() {
     let cfg = load_with_builtin(&LoadContext { paths: p.clone(), repo: None, team: Some(team.parse().unwrap()) }, builtin()).unwrap();
     let sel = selection(&cfg, None);
     assert!(sel.selected.contains(&id("mk:absent")) && sel.selected.contains(&id("team:pre")), "{:?}", sel.selected);
-    assert_eq!(needs_approval(p, &sel, far()), [id("mk:a"), id("mk:b")]);
+    // A team `approvals` row pre-approves nothing (PH§6.11): `team:pre` needs approval too.
+    assert_eq!(needs_approval(p, &sel, far()), [id("mk:a"), id("mk:b"), id("team:pre")]);
     // One launch: one call with both ids; "yes" for the first.
     let (cb, calls) = recording(p, 1, vec![]);
     let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.approve = Some(cb));

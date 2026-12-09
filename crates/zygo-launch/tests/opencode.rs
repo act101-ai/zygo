@@ -677,7 +677,7 @@ fn yolo_tui_no_args() {
 #[test]
 fn yolo_user_flags_before_run() {
     // Position only: OpenCode 1.18.16 rejects any flag before a subcommand, so this layout does not run there.
-    assert_eq!(yolo_args(&["-m", "zygo/lead", "run", "hi"]).args, ["-m", "zygo/lead", "run", "--standalone", "--auto", "hi"]);
+    assert_eq!(yolo_args(&["--log-level", "debug", "run", "hi"]).args, ["--log-level", "debug", "run", "--standalone", "--auto", "hi"]);
 }
 
 #[test]
@@ -781,8 +781,8 @@ fn oc2_path_refusal_lines() {
     assert_eq!(oc2_refused(&["serve", "--service"]), service("serve"));
     assert_eq!(oc2_refused(&["service", "status"]), service("service"));
     assert_eq!(oc2_refused(&["pair"]), service("pair"));
-    // PV6 did not run; its default branch `fails` refuses `acp`
-    assert_eq!(oc2_refused(&["acp"]), service("acp"));
+    // PV6 holds (2026-12-08): `acp` passes
+    assert_eq!(oc2_refused(&["acp"]), None);
     assert_eq!(oc2_refused(&["--service"]), service("--service"), "no subcommand: the flag names the line");
     for args in [&["serve"][..], &["run", "--", "--server"], &["--", "--service"], &["./service"], &[]] {
         assert_eq!(oc2_refused(args), None, "{args:?}");
@@ -883,7 +883,7 @@ fn oc2_cli_a_root_boolean_does_not_bypass_the_refusal() {
         (&["--standalone", "service", "start"][..], "service"),
         (&["--auto", "pair"], "pair"),
         (&["-c", "service"], "service"),
-        (&["--continue", "acp"], "acp"),
+        (&["--continue", "machine"], "machine"),
         (&["--fork", "service"], "service"),
         (&["--thinking", "pair"], "pair"),
     ] {
@@ -899,16 +899,24 @@ fn oc12_a_flag_without_a_root_value_does_not_bypass_the_refusal() {
         (&["-x", "pair"], "pair"),
         (&["--format", "service", "start"], "service"),
         (&["-m", "service", "--help"], "service"),
-        // PV6 did not run; its default branch `fails` refuses `acp`
-        (&["--agent", "acp"], "acp"),
-        (&["--pure", "true", "pair"], "pair"),
-        // D61 (k): `zygo/lead` stays the value of `--model`
-        (&["--model", "zygo/lead", "service"], "service"),
+        // a boolean takes `true` (oc-parse P8, `--print-logs true pair`)
+        (&["--print-logs", "true", "pair"], "pair"),
     ] {
         assert_eq!(oc2_refused(args), service(sub), "{args:?}");
     }
     // a root value flag takes the word (D99 R2); a model id is not a subcommand name
-    for args in [&["--session", "service"][..], &["--prompt", "pair"], &["-m", "zygo/code"], &["--pure"]] {
+    // an unknown flag and `-m`/`--model` take no word: the word is the directory of a TUI launch (oc-parse P8)
+    for args in [
+        &["--session", "service"][..],
+        &["--prompt", "pair"],
+        &["-m", "zygo/code"],
+        &["--pure"],
+        &["--pure", "X", "service"],
+        &["--model", "zygo/lead", "service"],
+        &["--pure", "true", "pair"],
+        // PV6 holds (2026-12-08): `acp` passes
+        &["--agent", "acp"],
+    ] {
         assert_eq!(oc2_refused(args), None, "{args:?}");
     }
 }

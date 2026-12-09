@@ -124,8 +124,11 @@ pub fn of(k: Kind) -> &'static dyn ProviderKind {
 }
 
 /// The stage 5 check without a request: `p` is enabled, its base URL is https or loopback http, and its kind gives a
-/// credential. `require_zdr` is a config value and is not part of it.
-pub fn usable(p: &Provider, keys: &dyn KeyResolver, agent: Agent) -> bool {
+/// credential. With `require_zdr` (the config value of the caller), a provider without the `zdr` flag is not usable.
+pub fn usable(p: &Provider, keys: &dyn KeyResolver, agent: Agent, require_zdr: bool) -> bool {
     let headers = HeaderMap::new();
-    p.enabled && allowed(&p.base_url, &[]) && of(p.kind).credential(p, &RequestCtx { keys, agent, headers: &headers }).is_ok()
+    p.enabled
+        && !(require_zdr && !p.flags.zdr)
+        && allowed(&p.base_url, &[])
+        && of(p.kind).credential(p, &RequestCtx { keys, agent, headers: &headers }).is_ok()
 }

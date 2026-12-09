@@ -70,6 +70,10 @@ enum Exit {
 /// child that may be reaped. The output is what was read, made into text with `from_utf8_lossy`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn run_bounded(mut cmd: Command, limit: Duration) -> Result<Ran, MuxError> {
+    let limit = crate::mail::wake::bound(limit);
+    if limit.is_zero() {
+        return Err(MuxError::TimedOut);
+    }
     let deadline = Instant::now() + limit;
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
@@ -111,6 +115,10 @@ pub(crate) fn run_bounded(mut cmd: Command, limit: Duration) -> Result<Ran, MuxE
 /// to the stop, as the native runner gives them after its kill of the group; a status the host cannot know is `None`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn run_bounded(cmd: Command, limit: Duration) -> Result<Ran, MuxError> {
+    let limit = crate::mail::wake::bound(limit);
+    if limit.is_zero() {
+        return Err(MuxError::TimedOut);
+    }
     use crate::bindings::zygo::host1_1_0::spawn;
     let ms = limit.as_millis().min(u128::from(u64::MAX)) as u64;
     match spawn::run_until(&cmd.prog.program, &cmd.prog.args, &[], &cmd.options(false), ms) {

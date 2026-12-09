@@ -423,7 +423,7 @@ fn state_word(s: MemberState) -> &'static str {
 }
 
 /// `zygo workspace` (W§12, D12, D13): the workspace of `ZYGO_WORKSPACE`, else of the checkout of `cwd`. Each member
-/// line ends with its unread count when it is not zero (M§9). The text has no trailing new line; an `Err` text has no
+/// line ends with its unread count when it is not zero (M§9), then ` name <n>` when the member has a valid name (M§6). The text has no trailing new line; an `Err` text has no
 /// `zygo: ` prefix.
 pub fn status(paths: &Paths, cwd: &Path, zygo_workspace: Option<&OsStr>) -> anyhow::Result<String> {
     let (id, by_env) = match zygo_workspace {
@@ -463,7 +463,9 @@ pub fn status(paths: &Paths, cwd: &Path, zygo_workspace: Option<&OsStr>) -> anyh
             Ok(n) => format!(" unread {n}"),
             Err(_) => " unread -".to_string(),
         };
-        lines.push(format!("{key} {} {state} {session}{mark}{unread}", m.launch.kind.as_str()));
+        // M§6: the name of a member that has a valid one, last; a missing or invalid name adds nothing.
+        let name = m.valid_name().map_or_else(String::new, |n| format!(" name {n}"));
+        lines.push(format!("{key} {} {state} {session}{mark}{unread}{name}", m.launch.kind.as_str()));
     }
     if ws.members.is_empty() {
         lines.push("no members".to_string());

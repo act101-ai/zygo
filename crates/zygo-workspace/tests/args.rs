@@ -898,12 +898,12 @@ fn oc2_cli_subcommand_follows_the_root_booleans_of_2_4_3() {
             assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", sub])), None, "{f} X {sub}");
         }
     }
-    // Rows "F X S": F takes X, so S is the subcommand. Rows "F S": S is a name of SUBCOMMANDS, so it is the
-    // subcommand, not the value (OpenCode 2.4.3, oc-parse P7; OC-12). The 1.x flags `--mini`, `--mdns` and `--pure`
-    // are unknown flags of 2.4.3 (D61 k: the 1.19.6 value rule).
+    // Rows "F X S": F takes no word, so X is the first positional (a directory) and there is no subcommand (OpenCode
+    // 2.4.3, oc-parse P8). Rows "F S": S is a name of SUBCOMMANDS, so it is the subcommand (oc-parse P7; OC-12). The
+    // 1.x flags `--mini`, `--mdns` and `--pure` are unknown flags of 2.4.3.
     for f in ["--mini", "--mdns", "--pure", "--zzunknown", "-x", "-xz"] {
         for sub in ["serve", "run"] {
-            assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", sub])), Some((2, sub)), "{f} X {sub}");
+            assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, "X", sub])), None, "{f} X {sub}");
             assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, sub])), Some((1, sub)), "{f} {sub}");
         }
     }
@@ -916,15 +916,15 @@ fn oc2_cli_subcommand_follows_the_root_booleans_of_2_4_3() {
         (&["-h", "serve"], Some((1, "serve"))),
         (&["-h", "X", "serve"], None),
         (&["--help", "X", "serve"], None),
-        // a table flag with a value
-        (&["--model", "X", "serve"], Some((2, "serve"))),
-        // a flag takes `true` or `false`: an unknown flag and a default-command flag as a value, a global boolean too
-        (&["--zzunknown", "true", "serve"], Some((2, "serve"))),
-        (&["--zzunknown", "false", "serve"], Some((2, "serve"))),
-        (&["--mini", "true", "serve"], Some((2, "serve"))),
-        (&["--mini", "false", "serve"], Some((2, "serve"))),
-        (&["--pure", "true", "serve"], Some((2, "serve"))),
-        (&["--pure", "false", "serve"], Some((2, "serve"))),
+        // `--model` is no root flag: `X` is the directory (oc-parse P8, `--model X pair`)
+        (&["--model", "X", "serve"], None),
+        // a boolean of the root help takes `true` or `false`; an unknown flag takes no word, so `true` is the directory
+        (&["--zzunknown", "true", "serve"], None),
+        (&["--zzunknown", "false", "serve"], None),
+        (&["--mini", "true", "serve"], None),
+        (&["--mini", "false", "serve"], None),
+        (&["--pure", "true", "serve"], None),
+        (&["--pure", "false", "serve"], None),
         (&["--print-logs", "true", "serve"], Some((2, "serve"))),
         (&["--print-logs", "false", "serve"], Some((2, "serve"))),
         (&["--fork", "true", "serve"], Some((2, "serve"))),
@@ -1068,13 +1068,21 @@ fn opencode_secret_options_are_removed_with_their_value() {
 #[test] // FIX-31 D1: one value function; OC-8 (D61 t, z): a 2.x Keep boolean is a table row in the filter and a boolean in
         // the walk, and both give it `true` or `false` as its value and no other word
 fn filter_and_opencode_subcommand_share_one_value_rule() {
-    for f in ["--zzunknown", "-x", "-xz", "--zzunknown=V", "-x=V", "--no-zz", "--no-replay", "--pure"] {
+    for f in ["--zzunknown=V", "-x=V", "--no-zz", "--no-replay"] {
         for x in ["X", "true", "false"] {
             assert_eq!(
                 removable("opencode".parse::<Agent>().unwrap(), &s(&[f, x])).is_empty(),
                 subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, x, "serve"])) == Some((2, "serve")),
                 "{f} {x}"
             );
+        }
+    }
+    // OP-1 (oc-parse P8): the filter keeps the 1.19.6 rule, an unknown flag takes the next word, so no word that may be
+    // a secret stays; the walk reads that word as the directory and gives no subcommand
+    for f in ["--zzunknown", "-x", "-xz", "--pure"] {
+        for x in ["X", "true", "false"] {
+            assert!(removable("opencode".parse::<Agent>().unwrap(), &s(&[f, x])).is_empty(), "{f} {x}");
+            assert_eq!(subcommand("opencode".parse::<Agent>().unwrap(), &s(&[f, x, "serve"])), None, "{f} {x}");
         }
     }
     for f in ["--auto", "--thinking", "--replay", "--print-logs"] {

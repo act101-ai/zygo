@@ -453,6 +453,28 @@ pub fn select(root: &Path, picks: &Picks, until: Instant) -> Outcome {
     select_with(root, picks, until, &Instant::now)
 }
 
+/// [`select`] on each of `roots` in turn, with the one `until` for all of them: the first root whose outcome is a
+/// `Plan` or `Ambiguous` wins; `None` when no root gives either (SL§6.6 "Where").
+pub fn select_in(roots: &[&Path], picks: &Picks, until: Instant) -> Outcome {
+    for root in roots {
+        match select(root, picks, until) {
+            Outcome::None => {}
+            found => return found,
+        }
+    }
+    Outcome::None
+}
+
+/// The plan roots of a checkout (SL§6.6 "Where"): its own top folder first, then the main worktree when that is
+/// another folder. `top` None (a cached git part of an older zygo) gives the main root only. With no main root (a
+/// bare repository) there is no root, whatever `top` is.
+pub fn roots_of(top: Option<&Path>, main_root: Option<&Path>) -> Vec<PathBuf> {
+    let Some(main) = main_root else { return Vec::new() };
+    let mut roots: Vec<PathBuf> = top.filter(|t| *t != main).map(Path::to_path_buf).into_iter().collect();
+    roots.push(main.to_path_buf());
+    roots
+}
+
 /// `select` with the clock `now` (the test seam of the `until` checks).
 fn select_with(root: &Path, picks: &Picks, until: Instant, now: Clock) -> Outcome {
     let named = [picks.reported, picks.picked];

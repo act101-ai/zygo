@@ -95,6 +95,10 @@ pub fn run_term(
                 Ok(d) => out.extend(d.details.iter().map(|x| format!("  {x}"))),
                 Err(e) => out.push(format!("  {e}")),
             }
+            // PH§3: a changed plugin applies at the next launch; a sync never reloads a running session.
+            if ctx.session_dir.is_some() {
+                out.push("  this session keeps its plugin set; a new launch loads the synced plugins".into());
+            }
             Ok(out.join("\n"))
         }
         [verb @ ("enable" | "disable" | "approve"), spec] => {
@@ -987,7 +991,7 @@ mod tests {
         let staged = store::stage(&paths.plugin_store, mk, t.path(), &copied, &Default::default(), deadline).unwrap();
         store::swap_in(&paths.plugin_store, &staged).unwrap();
         let mut e = staged.entry;
-        e.origin = repo.map(|r| store::Origin { repo: r.into(), git_ref: None, sha: None, commit: "a".repeat(40) });
+        e.origin = repo.map(|r| store::Origin { repo: r.into(), path: None, git_ref: None, sha: None, commit: "a".repeat(40) });
         if e.origin.is_some() {
             // An external copy: its digest is the one of the external check, as `store::inspect` checks it.
             let modes = e.files.keys().map(|k| (k.clone(), "100644".to_string())).collect();

@@ -28,10 +28,11 @@ is a failed read), GITHUB_SERVER_URL (default https://github.com), CI_DEFAULT_BR
 GITHUB_STEP_SUMMARY (files to append to, when set).
 Output: a table on stdout and in GITHUB_STEP_SUMMARY (unit, system, hash, `recorded at <commit>`, `recorded at
 <commit> (legacy hash)` for a record of the old input set (LEGACY_COMMIT), or `run`); one line
-`record read request: git fetch, <n> refspecs` on stdout for each fetch; five lines in GITHUB_OUTPUT:
+`record read request: git fetch, <n> refspecs` on stdout for each fetch; seven lines in GITHUB_OUTPUT:
   plan=<JSON>          {"ubuntu-latest": {"system": "ubuntu", "crates": [{"name": ..., "hash": ...}], "install": <hash
                        or null>, "premises": <hash or null>}, "macos-latest": {...}, "windows-latest": {...}}
   test_os=<JSON>       the matrix values with a crate in the plan: ["ubuntu-latest"] or []
+  check_os=<JSON>      the matrix values of the `check` job: all three systems when the crate zygo is in the plan, else []
   install_os=<JSON>    the matrix values with install in the plan
   premises_os=<JSON>   the matrix values with premises in the plan
   default_set=<JSON>   DEFAULT_SET_CRATES: the crates whose tests need the plugins that scripts/build-plugins.sh builds
@@ -163,9 +164,15 @@ ALONE_READS = (
     ("fixtures/zygo-marketplace", ("zygo-config",)),
     # crates/zygo-core/tests/client_boundary.rs reads each crates/*/src/**/*.rs file, so the whole of crates/ is an
     # input of zygo-core: a change in each crate runs the tests of zygo-core, and not the tests of its dependents.
-    # crates/zygo-workspace/tests/mux.rs (`mux_one_construction_site`, FM§13 item 29) reads each file under crates/
-    # for the construction text of the tmux type, so the whole of crates/ is an input of zygo-workspace too.
-    ("crates", ("zygo-core", "zygo-workspace")),
+    # crates/zygo-workspace/tests/mux.rs (`mux_one_construction_site`, FM§13 item 29) reads each file under the
+    # folders of zygo-workspace and of the crates that depend on it (zygo-mcp, zygo-hooks, zygo-launch, zygo) for the
+    # construction text of the tmux type: a crate that does not depend on it cannot name the type. These four folders
+    # are inputs of zygo-workspace; scope_test.py checks that the list of mux.rs and this list agree.
+    ("crates", ("zygo-core",)),
+    ("crates/zygo-mcp", ("zygo-workspace",)),
+    ("crates/zygo-hooks", ("zygo-workspace",)),
+    ("crates/zygo-launch", ("zygo-workspace",)),
+    ("crates/zygo", ("zygo-workspace",)),
     # crates/zygo/tests/definition_hooks.rs joins `crates` to the repository root and reads `Cargo.toml` and `src/`
     # of the crates that it names (scope_test.py checks these lines). zygo depends on each other member but
     # zygo-scan, so these are propagating inputs of zygo already; this line covers the folder of zygo-scan.
@@ -184,7 +191,6 @@ ALONE_READS = (
     ("docs/premises.md", ("zygo-config", "zygo-core", "zygo-hooks", "zygo-proxy", "zygo-workspace")),
     ("docs/specs/2026-11-18-zygo-design.md", ("zygo-config",)),
     ("README.md", ("zygo-proxy",)),
-    ("fixtures/act-lite", ("zygo-plugins",)),
     ("fixtures/claude-code", ("zygo-launch", "zygo-redact", "zygo-workspace")),
     ("fixtures/claude-code/hooks", ("zygo-work",)),
     ("fixtures/claude-code/q7", ("zygo-proxy",)),
@@ -204,13 +210,12 @@ ALONE_READS = (
     ("fixtures/tmux", ("zygo-launch",)),
     ("fixtures/tmux/pw18.txt", ("zygo-workspace",)),
     ("scripts/fixtures/capture-shaping.sh", ("zygo-hooks",)),
-    # MK-1 (D15, D16): the marketplace source (the act-lite copy, its pin, the README and the head of the manifest)
+    # MK-1 (D15, D16): the marketplace source (the README and the head of the manifest)
     # and the two scripts that write the tree and the copy; the tests of zygo-plugins read them. MK-5: the publish script
     # calls the pin tool example of zygo-plugins.
     ("marketplace", ("zygo-plugins",)),
     ("scripts/build-marketplace.sh", ("zygo-plugins",)),
     ("scripts/publish-marketplace.sh", ("zygo-plugins",)),
-    ("scripts/vendor-act-lite.sh", ("zygo-plugins",)),
     # The default set of first-party plugins (PH-16): the tests of DEFAULT_SET_CRATES install the plugins that
     # scripts/build-plugins.sh builds from plugins/ into target/plugins (zygo_plugins::testing, feature
     # test-support), so the source and the build script are inputs of these crates. zygo gets plugins/ through its
@@ -780,6 +785,13 @@ def plan_lists(plan):
             [v for v, leg in plan.items() if leg["premises"]])
 
 
+def check_os(plan):
+    """The matrix values of the `check` job: each system when the crate zygo is in the plan, else none."""
+    if any(c["name"] == "zygo" for leg in plan.values() for c in leg["crates"]):
+        return [s + "-latest" for s in SYSTEMS]
+    return []
+
+
 def table(names, records, via=()):
     """The plan table. A name in `via` has a record of its legacy hash only."""
     rows = ["| unit | system | hash | state |", "|---|---|---|---|"]
@@ -817,7 +829,7 @@ def plan_main():
     print(text, end="", flush=True)
     append(os.environ.get("GITHUB_STEP_SUMMARY"), text)
     append(os.environ.get("GITHUB_OUTPUT"), "".join("%s=%s\n" % (key, json.dumps(value, separators=(",", ":"))) for key, value in (
-        ("plan", plan), ("test_os", test_os), ("install_os", install_os), ("premises_os", premises_os),
+        ("plan", plan), ("test_os", test_os), ("check_os", check_os(plan)), ("install_os", install_os), ("premises_os", premises_os),
         ("default_set", list(DEFAULT_SET_CRATES)), ("test_shards", shards))))
 
 

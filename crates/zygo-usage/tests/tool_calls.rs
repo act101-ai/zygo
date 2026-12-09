@@ -427,7 +427,8 @@ fn tool_calls_a_non_utf8_name_does_not_fail_the_read() {
             "INSERT INTO tool_calls (ts, session, module, tool, ok, latency_ms) VALUES (100, 'S1', CAST(x'ff' AS TEXT), CAST(x'c328' AS TEXT), 1, 9)",
         )
         .unwrap();
-    assert_eq!(s.tool_call_stats(&Filter::default()).unwrap(), [stats("a", "ok", 1, 0, 5, 5), stats("", "", 1, 0, 9, 9)]);
+    // The rows sort by the mapped names: the empty name first.
+    assert_eq!(s.tool_call_stats(&Filter::default()).unwrap(), [stats("", "", 1, 0, 9, 9), stats("a", "ok", 1, 0, 5, 5)]);
 }
 
 #[test] // a NULL `latency_ms` (only in a foreign table shape with no NOT NULL) reads as 0

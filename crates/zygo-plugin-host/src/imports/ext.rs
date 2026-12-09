@@ -102,16 +102,16 @@ pub struct Held(#[allow(dead_code)] FileLock);
 const LOCK_POLL: Duration = Duration::from_millis(5);
 
 /// `lock.acquire`: open or create the root file `path` (no link followed, not blocking on a FIFO), mode 0600, and take
-/// its lock within `wait_ms`; then the locked file must still be the file at `path` (same device and inode). `None`:
+/// its lock within `wait` (the plugin's `wait_ms`, at most the time left of the call); then the locked file must still be the file at `path` (same device and inode). `None`:
 /// another holder kept the lock for the whole wait. The error text starts with `not found:` when a folder of the path
 /// does not exist, and with `moved:` when the locked file is no longer at the path.
-pub(crate) fn acquire(g: &Grant, path: &str, mode: LockMode, wait_ms: u32) -> Result<Option<Held>, String> {
+pub(crate) fn acquire(g: &Grant, path: &str, mode: LockMode, wait: Duration) -> Result<Option<Held>, String> {
     let (file, _) = roots::resolve(g, path, Access::Write)?;
-    acquire_at(&file, path, mode, wait_ms)
+    acquire_at(&file, path, mode, wait)
 }
 
 /// [`acquire`] of the host file `file`, named `path` in the error texts (`session-files.lock`, D64).
-pub(crate) fn acquire_at(file: &Path, path: &str, mode: LockMode, wait_ms: u32) -> Result<Option<Held>, String> {
+pub(crate) fn acquire_at(file: &Path, path: &str, mode: LockMode, wait: Duration) -> Result<Option<Held>, String> {
     let file = file.to_path_buf();
     let mut o = fs::OpenOptions::new();
     o.read(true).write(true).create(true).truncate(false);
@@ -128,7 +128,7 @@ pub(crate) fn acquire_at(file: &Path, path: &str, mode: LockMode, wait_ms: u32) 
     if !f.metadata().is_ok_and(|m| m.is_file()) {
         return Err(format!("{path}: not a regular file"));
     }
-    let deadline = Instant::now().checked_add(Duration::from_millis(u64::from(wait_ms)));
+    let deadline = Instant::now().checked_add(wait);
     let want = match mode {
         LockMode::Shared => Mode::Shared,
         LockMode::Exclusive => Mode::Exclusive,
@@ -142,7 +142,7 @@ pub(crate) fn acquire_at(file: &Path, path: &str, mode: LockMode, wait_ms: u32) 
                 if deadline.is_some_and(|d| Instant::now() >= d) {
                     return Ok(None);
                 }
-                std::thread::sleep(LOCK_POLL);
+                std::thread::sleep(deadline.map_or(LOCK_POLL, |d| LOCK_POLL.min(d.saturating_duration_since(Instant::now()))));
                 f = file;
             }
         }
@@ -324,11 +324,15 @@ pub(crate) fn uid() -> u32 {
 }
 
 /// `probe.private-socket`: the socket and its folder are the user's and the folder has mode 0700; with
-/// `create_parent`, a missing folder is made with mode 0700 (the check of the core's tmux socket, AU62).
+/// `create_parent`, a missing folder is made with mode 0700 (the check of the core's tmux socket, AU62). The path is
+/// absolute, else the call fails. Only the socket's own folder is made, and only when its parent exists.
 #[cfg(unix)]
 pub(crate) fn private_socket(path: &str, create_parent: bool) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     let path = Path::new(path);
+    if !path.is_absolute() {
+        return Err(format!("tmux socket {}: the path is not absolute", path.display()));
+    }
     let refused =
         || format!("tmux socket {} is not private: the socket and its folder must be yours and the folder must have mode 0700", path.display());
     let uid = uid();
@@ -338,11 +342,7 @@ pub(crate) fn private_socket(path: &str, create_parent: bool) -> Result<(), Stri
     let meta = match fs::symlink_metadata(parent) {
         Ok(m) => m,
         Err(e) if e.kind() == ErrorKind::NotFound && create_parent => {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(parent)
-                .map_err(|e| format!("tmux socket {}: cannot create its folder: {e}", path.display()))?;
+            fs::DirBuilder::new().mode(0o700).create(parent).map_err(|e| format!("tmux socket {}: cannot create its folder: {e}", path.display()))?;
             fs::symlink_metadata(parent).map_err(|_| refused())?
         }
         Err(_) => return Err(refused()),
@@ -523,20 +523,20 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let g = grant(d.path(), "fs = [\"workspace\"]");
         std::fs::create_dir_all(d.path().join("ws/x")).unwrap();
-        let held = acquire(&g, "workspace/x/lock", LockMode::Exclusive, 0).unwrap().expect("free");
-        assert!(acquire(&g, "workspace/x/lock", LockMode::Shared, 20).unwrap().is_none(), "held exclusive");
+        let held = acquire(&g, "workspace/x/lock", LockMode::Exclusive, Duration::ZERO).unwrap().expect("free");
+        assert!(acquire(&g, "workspace/x/lock", LockMode::Shared, Duration::from_millis(20)).unwrap().is_none(), "held exclusive");
         drop(held);
-        let a = acquire(&g, "workspace/x/lock", LockMode::Shared, 0).unwrap().expect("free");
-        let b = acquire(&g, "workspace/x/lock", LockMode::Shared, 0).unwrap().expect("shared with shared");
-        assert!(acquire(&g, "workspace/x/lock", LockMode::Exclusive, 0).unwrap().is_none());
+        let a = acquire(&g, "workspace/x/lock", LockMode::Shared, Duration::ZERO).unwrap().expect("free");
+        let b = acquire(&g, "workspace/x/lock", LockMode::Shared, Duration::ZERO).unwrap().expect("shared with shared");
+        assert!(acquire(&g, "workspace/x/lock", LockMode::Exclusive, Duration::ZERO).unwrap().is_none());
         drop((a, b));
-        let e = acquire(&g, "workspace/missing/lock", LockMode::Shared, 0).map(|_| ()).unwrap_err();
+        let e = acquire(&g, "workspace/missing/lock", LockMode::Shared, Duration::ZERO).map(|_| ()).unwrap_err();
         assert!(e.starts_with("not found: "), "{e}");
-        assert!(acquire(&g, "workspace/../lock", LockMode::Shared, 0).is_err());
+        assert!(acquire(&g, "workspace/../lock", LockMode::Shared, Duration::ZERO).is_err());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(d.path().join("elsewhere"), d.path().join("ws/x/link")).unwrap();
-            assert!(acquire(&g, "workspace/x/link", LockMode::Shared, 0).is_err(), "no link followed");
+            assert!(acquire(&g, "workspace/x/link", LockMode::Shared, Duration::ZERO).is_err(), "no link followed");
         }
     }
 
@@ -1000,8 +1000,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let g = grant(d.path(), "fs = [\"workspace\"]");
         let want = format!("{{\"dir\":{:?},\"ms\":1500}}", d.path().join("sessions/S1").display().to_string());
-        assert_eq!(members::proxy_status(&g, "S1", 1500).unwrap(), want);
-        assert!(members::proxy_status(&grant(d.path(), ""), "S1", 1500).is_err());
+        assert_eq!(members::proxy_status(&g, "S1", Duration::from_millis(1500)).unwrap(), want);
+        assert!(members::proxy_status(&grant(d.path(), ""), "S1", Duration::from_millis(1500)).is_err());
     }
 
     /// PH-23: `sessions.terminate` sends SIGTERM to the process of the session's `pid`; a value that is not a process
@@ -1104,10 +1104,10 @@ mod tests {
         let g = grant(d.path(), "fs = [\"workspace\"]");
         std::fs::create_dir_all(d.path().join("ws/x")).unwrap();
         let abs = d.path().join("ws/x/lock").display().to_string();
-        let held = acquire(&g, &abs, LockMode::Exclusive, 0).unwrap().expect("free");
-        assert!(acquire(&g, "workspace/x/lock", LockMode::Shared, 0).unwrap().is_none(), "the same file");
+        let held = acquire(&g, &abs, LockMode::Exclusive, Duration::ZERO).unwrap().expect("free");
+        assert!(acquire(&g, "workspace/x/lock", LockMode::Shared, Duration::ZERO).unwrap().is_none(), "the same file");
         drop(held);
-        assert!(acquire(&g, &d.path().join("elsewhere/lock").display().to_string(), LockMode::Shared, 0).is_err());
-        assert!(acquire(&g, &d.path().join("ws/../lock").display().to_string(), LockMode::Shared, 0).is_err());
+        assert!(acquire(&g, &d.path().join("elsewhere/lock").display().to_string(), LockMode::Shared, Duration::ZERO).is_err());
+        assert!(acquire(&g, &d.path().join("ws/../lock").display().to_string(), LockMode::Shared, Duration::ZERO).is_err());
     }
 }

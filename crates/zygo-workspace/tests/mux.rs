@@ -47,7 +47,18 @@ fn mux_one_construction_site() {
     let root = ws_root();
     let needle = ["Tmux", "::new"].concat();
     let mut files = Vec::new();
-    tree_files(&root.join("crates"), &mut files);
+    // Only zygo-workspace and the crates that depend on it can name the tmux type, so only these folders are read. The
+    // folders are literals: they are the `crates/<name>` entries for zygo-workspace in ALONE_READS of
+    // scripts/ci/scope.py, and scope_test.py fails when a dependent crate is missing here.
+    for dir in [
+        root.join("crates/zygo-workspace"),
+        root.join("crates/zygo-mcp"),
+        root.join("crates/zygo-hooks"),
+        root.join("crates/zygo-launch"),
+        root.join("crates/zygo"),
+    ] {
+        tree_files(&dir, &mut files);
+    }
     let (mut inside, mut outside) = (0, Vec::new());
     for f in &files {
         let rel = f.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
@@ -62,7 +73,7 @@ fn mux_one_construction_site() {
             }
         }
     }
-    assert!(files.len() > 100, "{} files under crates/", files.len());
+    assert!(files.len() > 100, "{} files under the folders of zygo-workspace and its dependents", files.len());
     assert!(inside > 0, "no {needle} under crates/zygo-workspace/src/mux/");
     assert!(outside.is_empty(), "{needle} outside crates/zygo-workspace/src/mux/: {outside:?}");
 }

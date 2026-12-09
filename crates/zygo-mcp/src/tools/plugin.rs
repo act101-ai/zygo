@@ -27,13 +27,9 @@ fn note(msg: &str) {
     let _ = writeln!(io::stderr().lock(), "zygo mcp: {msg}");
 }
 
-/// The hardened git builder of the `git` right (PH§6.4, PS-C1): `git_command` with the maintenance overrides (S-C4).
+/// The hardened git builder of the `git` right (PH§6.4, PS-C1): `zygo_plugin_host::hardened_git`.
 pub fn git_builder() -> GitBuilder {
-    Arc::new(|d: &std::path::Path| {
-        let mut c = zygo_plugins::sync::git_command(d);
-        c.args(["-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "fetch.writeCommitGraph=false"]);
-        c
-    })
+    zygo_plugin_host::hardened_git()
 }
 
 /// The plugins of the session of `ctx`: `None` with no session folder, no `plugins.json` or an empty set. Then the

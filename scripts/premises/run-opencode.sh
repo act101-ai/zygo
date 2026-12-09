@@ -342,6 +342,9 @@ api api-session.json GET /api/session
 python3 -I "$PROBE" child-session "$PLOG/calls.jsonl" >"$RUN/cap/child-id.txt" || true
 CHILD=$(cat "$RUN/cap/child-id.txt")
 [ -z "$CHILD" ] || api api-session-child.json GET "/api/session/$CHILD"
+# V§6.4.4: a deleted session gives the plugin session.deleted (data.sessionID); the event goes to events.json.
+api api-session-delete.json DELETE "/api/session/$SID"
+sleep 2
 # Stop the private server with SIGTERM; it must end and leave no process.
 T0=$(now)
 kill "$SERVE_PID"
@@ -694,7 +697,10 @@ v_pv6() {
   if ss -ltnH 2>/dev/null | grep -q ':49374 '; then
     echo "a listener on port 49374 (the background service of the user) exists; opencode acp has no --standalone flag and could reach it" >"$RUN/v/PV6.skip"; return 0
   fi
-  if ps -eo pid=,args= | grep -F opencode | grep -q -e '--service'; then
+  # In a private network namespace (`unshare -rn`, loopback up) a process of the host cannot be reached: the process
+  # check applies only when the run shares its network (an interface other than lo in /proc/net/dev).
+  if awk -F: 'NR > 2 { gsub(/ /, "", $1); if ($1 != "lo") f = 1 } END { exit !f }' /proc/net/dev 2>/dev/null &&
+    ps -eo pid=,args= | grep -F opencode | grep -q -e '--service'; then
     echo "a process outside the run has opencode and --service in its command line; opencode acp has no --standalone flag" >"$RUN/v/PV6.skip"; return 0
   fi
   INLINE=$(cat "$RUN/inline-native.json") OCDIR="" PLOG="$RUN/plog-PV6" MARK=pv6-acp-env

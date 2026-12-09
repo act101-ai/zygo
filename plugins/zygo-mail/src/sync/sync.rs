@@ -282,8 +282,9 @@ impl Ctx<'_> {
     /// S§8.3 step 3 (MS-21 review F1, R2-2, R2-3): under the lock `lock`, before any write. `Forgotten`: `zygo ws
     /// forget` ran while this sync waited: (unix) `lock` is no longer the file at `mail/sync/lock` (the forget
     /// unlinked the file this sync waited on), or the workspace record (read as the gate reads it) is gone or is not
-    /// the gate's workspace (its id, name, common folder or main worktree differ, or, on unix, its state folder is a
-    /// new one). `Unreadable`: the record cannot be read, as at the gate. A record change that keeps the workspace
+    /// the gate's workspace (its id, name, common folder, main worktree or creation token differ, or, on unix, its
+    /// state folder is a new one). The token tells a new workspace of the same repository from the forgotten one, also
+    /// when the system gives the new state folder the same device and inode (ML-1). `Unreadable`: the record cannot be read, as at the gate. A record change that keeps the workspace
     /// (its phase, its snapshot count, its members) is `Same`.
     fn recheck(&self) -> Recheck {
         let same_dir = match &self.state_dir {
@@ -294,7 +295,8 @@ impl Ctx<'_> {
             Err(_) => Recheck::Unreadable,
             Ok(Some(ws))
                 if same_dir
-                    && (&ws.id, &ws.name, &ws.common_dir, &ws.main_root) == (&self.ws.id, &self.ws.name, &self.ws.common_dir, &self.ws.main_root) =>
+                    && (&ws.id, &ws.name, &ws.common_dir, &ws.main_root, &ws.created)
+                        == (&self.ws.id, &self.ws.name, &self.ws.common_dir, &self.ws.main_root, &self.ws.created) =>
             {
                 Recheck::Same
             }

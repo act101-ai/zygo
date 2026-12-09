@@ -192,7 +192,8 @@ fn assert_only_zygos_settings(r: &Run, rig: &Rig) {
     assert_eq!(r.cap.settings["attribution"], json!({"commit": "", "pr": "", "sessionUrl": false}), "{}", r.stderr);
     assert_eq!(r.cap.settings["includeCoAuthoredBy"], false);
     assert_eq!(r.cap.settings["autoMemoryEnabled"], json!(false));
-    assert!(r.cap.settings.get("permissions").is_none());
+    // BG-2: the only permission zygo writes is the allow rule of the bg-mark line.
+    assert_eq!(r.cap.settings["permissions"], json!({"allow": [zygo_hooks::bg::mark_rule(&rig.zygo)]}));
     let guard = format!("{} hook guard", spec_quote(&rig.zygo));
     assert!(hook_commands(&r.cap.settings, "PreToolUse").contains(&guard), "{}", r.cap.settings);
 }
@@ -329,13 +330,15 @@ fn agent_session_args_go_before_the_users_args_and_after_opencode_run() {
     for (args, want) in [
         // OC-7 (V§6.1.2, D55 (e)): `--standalone` right after `run`, and first for a TUI launch
         (s(&["run", "hello"]), s(&["run", "--standalone", "--session=ses_1", "hello"])),
-        (s(&["--model", "zygo/lead", "run", "hi"]), s(&["--model", "zygo/lead", "run", "--standalone", "--session=ses_1", "hi"])),
+        // a root value flag takes its word, so `run` is the subcommand (oc-parse P8)
+        (s(&["--log-level", "debug", "run", "hi"]), s(&["--log-level", "debug", "run", "--standalone", "--session=ses_1", "hi"])),
         // OC-8 (V§6.3.2): the TUI pick goes into the inline config, not the arguments
         (s(&["--model", "zygo/lead"]), s(&["--standalone", "--session=ses_1"])),
         (s(&["--", "run"]), s(&["--standalone", "--session=ses_1", "--", "run"])),
         // FIX-24 diff review round 3, finding 5: the walk of `subcommand` (the 1.19.6 rule gives an unlisted flag the
         // next token). OC-12: `run` after an unknown flag is the subcommand (oc-parse P7)
-        (s(&["--zzunknown", "X", "run", "msg"]), s(&["--zzunknown", "X", "run", "--standalone", "--session=ses_1", "msg"])),
+        // OP-1 (oc-parse P8): an unknown flag takes no word, so `X` is the directory of a TUI launch and `run` is not the subcommand
+        (s(&["--zzunknown", "X", "run", "msg"]), s(&["--standalone", "--session=ses_1", "--zzunknown", "X", "run", "msg"])),
         (s(&["--zzunknown", "run", "msg"]), s(&["--zzunknown", "run", "--standalone", "--session=ses_1", "msg"])),
         (s(&[]), s(&["--standalone", "--session=ses_1"])),
     ] {
@@ -493,7 +496,8 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
     assert_eq!(s["attribution"], json!({"commit": "", "pr": "", "sessionUrl": false}));
     assert_eq!(s["includeCoAuthoredBy"], false);
     assert_eq!(s["autoMemoryEnabled"], json!(false));
-    assert_eq!(s["permissions"], json!({"denyInsteadOfPrompting": true})); // --yolo (operator, 2026-12-06)
+    // --yolo (operator, 2026-12-06) and the allow rule of the bg-mark line (BG-2)
+    assert_eq!(s["permissions"], json!({"denyInsteadOfPrompting": true, "allow": [zygo_hooks::bg::mark_rule(&rig.zygo)]}));
     assert_eq!(s["apiKeyHelper"], format!("{q} hook token"));
     assert_eq!(s["model"], "lead");
     assert_eq!(s["availableModels"], json!(roles.keys().collect::<Vec<_>>()));

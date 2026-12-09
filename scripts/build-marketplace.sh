@@ -1,7 +1,6 @@
 #!/bin/sh
 # Writes the zygo marketplace tree (MK§6.3, D15) to target/marketplace/:
 #   README.md, LICENSE                 from marketplace/
-#   plugins/act-lite/                  from marketplace/plugins/act-lite/ (the copy of scripts/vendor-act-lite.sh)
 #   plugins/zygo/                      the client plugin zygo (MK§6.7): the commands and the skill of the binary, written by
 #                                      `cargo run -p zygo-plugins --example client_plugin`
 #   plugins/<name>/                    one for each folder of target/plugins/ (scripts/build-plugins.sh)
@@ -39,18 +38,15 @@ else
     PLUGINS=$ROOT/target/plugins
 fi
 [ -d "$PLUGINS" ] || fail "no folder $PLUGINS"
-for f in README.md LICENSE marketplace.head.json act-lite.pin; do
+for f in README.md LICENSE marketplace.head.json; do
     [ -f "$SRC/$f" ] || fail "no $SRC/$f"
 done
-[ -f "$SRC/plugins/act-lite/.claude-plugin/plugin.json" ] || fail "no act-lite copy in $SRC/plugins/act-lite"
 
 mkdir -p "$TMP/.claude-plugin" "$TMP/plugins"
 cp "$SRC/README.md" "$SRC/LICENSE" "$TMP/"
-cp -R "$SRC/plugins/act-lite" "$TMP/plugins/act-lite"
 for d in "$PLUGINS"/*/; do
     [ -d "$d" ] || fail "no plugin folder in $PLUGINS"
     name=$(basename "$d")
-    [ "$name" != act-lite ] || fail "$PLUGINS/act-lite: the name is taken by the vendored copy"
     [ "$name" != zygo ] || fail "$PLUGINS/zygo: the name is taken by the client plugin"
     [ -f "$d.claude-plugin/plugin.json" ] || fail "$name: no .claude-plugin/plugin.json"
     cp -R "$d" "$TMP/plugins/$name"

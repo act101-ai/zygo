@@ -10,6 +10,7 @@
  "includeCoAuthoredBy":false,
  "autoMemoryEnabled":false,
  "statusLine":{"type":"command","command":"<ZYGO> hook statusline","refreshInterval":30},
+ "permissions":{"allow":["Bash(<ZYGO> bg-mark:*)"]},
  "hooks":{
   "PreToolUse":[
    {"matcher":"Edit|Write|NotebookEdit|Skill","hooks":[{"type":"command","command":"<ZYGO> hook role-guard"}]},

@@ -62,7 +62,7 @@ fn stage(p: &Paths, mk: &str, name: &str, files: &[(&str, &str)], repo: Option<&
     let staged = store::stage(&p.plugin_store, mk, t.path(), &copied, &Default::default(), far()).unwrap();
     store::swap_in(&p.plugin_store, &staged).unwrap();
     let mut e = staged.entry;
-    e.origin = repo.map(|r| Origin { repo: r.into(), git_ref: None, sha: None, commit: "a".repeat(40) });
+    e.origin = repo.map(|r| Origin { repo: r.into(), path: None, git_ref: None, sha: None, commit: "a".repeat(40) });
     if e.origin.is_some() {
         let modes: HashMap<String, String> = e.files.keys().map(|k| (k.clone(), "100644".to_string())).collect();
         e.digest = zygo_plugins::check::check_external(&store::entry_dir(&p.plugin_store, &e), far(), Some(modes)).digest;
@@ -220,7 +220,7 @@ fn launch_approval_not_interactive_never_reads() {
         ("Claude Code --print", cc, s(&["--print"]), &none, true),
         // Review finding F2: OpenCode's print mode is the subcommand `run`.
         ("OpenCode run", oc, s(&["run", "task"]), &none, true),
-        ("OpenCode --model m run", oc, s(&["--model", "m", "run", "task"]), &none, true),
+        ("OpenCode --log-level debug run", oc, s(&["--log-level", "debug", "run", "task"]), &none, true),
         ("ZYGO_SESSION empty", cc, s(&[]), &session, true),
         ("ZYGO_WORKSPACE", oc, s(&[]), &pane, true),
     ];

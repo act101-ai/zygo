@@ -1045,24 +1045,33 @@ fn approval_lines_list_each_ungated_contribution() {
     );
 }
 
-/// PH-22: WASI cannot set a file mode, so a file that a plugin makes is private: `0600` (the mail store and mail sync
-/// modes of before the move). A program that the plugin starts keeps zygo's umask, so its own files keep their modes.
+/// PH-22: WASI cannot set a file mode, so a file that a plugin makes stays private by its folder: the `data` root has
+/// mode 0700 whatever its mode was. A plugin call does not change the process umask, so a program that the plugin
+/// starts has the umask that zygo has.
 #[cfg(unix)]
 #[test]
-fn a_file_that_a_plugin_makes_is_private_and_its_programs_keep_zygo_s_umask() {
+fn a_file_that_a_plugin_makes_is_private_by_its_folder_and_its_programs_keep_zygo_s_umask() {
     use std::os::unix::fs::PermissionsExt;
     let fx = Fixture::new();
     fx.script("show-umask", "umask");
+    let root = fx.data().join("plugin-data/alpha");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut set = load(fx.env(), vec![plugin("alpha", "exec = [\"show-umask\"]", &["s", "w-alpha", "x-umask"])]);
     assert_eq!(tool(&mut set, "alpha", "s", "key"), Ok("key".to_string()));
     assert_eq!(tool(&mut set, "alpha", "w-alpha", "data/new.txt"), Ok(String::new()));
     let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(&fx.data().join("plugin-data/alpha/new.txt")), 0o600, "a file made through WASI");
-    // The umask of zygo outside the plugin calls, read under the host's lock: the tests of this file run plugin calls
-    // in parallel threads, and each call sets the process umask to 077 while it runs.
-    let own = zygo_plugin_host::testing::outer_umask();
+    assert_eq!(mode(&root), 0o700, "the root of the plugin's files");
+    assert!(root.join("new.txt").is_file(), "a file made through WASI");
+    // SAFETY: `umask` sets the mask and gives the old one; the second call puts the old one back. No plugin call of
+    // this file changes the umask, so no other thread sees a value but its own.
+    let own = unsafe {
+        let m = libc::umask(0o022);
+        libc::umask(m);
+        m
+    };
     let shown = tool(&mut set, "alpha", "x-umask", "show-umask").expect("umask");
-    assert_eq!(u32::from_str_radix(shown.trim(), 8).unwrap(), own, "the program's umask");
+    assert_eq!(u32::from_str_radix(shown.trim(), 8).unwrap(), own as u32, "the program's umask");
 }
 
 /// MK§6.8: a legacy `act101:<moved plugin>` whose digest is in the table of the last built-in act101 pin (v2.9.13) is

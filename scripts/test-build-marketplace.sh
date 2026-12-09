@@ -1,12 +1,13 @@
 #!/bin/sh
-# Tests of scripts/build-marketplace.sh and scripts/vendor-act-lite.sh (MK§9 slice MK-1).
-#   1. The real build writes a tree that `zygo plugin check` accepts, with the manifest name `zygo`.
-#   2. The manifest lists each plugin folder of the tree and no other; the entries are in name order;
-#      structured-dialog is the external entry.
-#   3. The tag of marketplace/act-lite.pin equals act_lite of fixtures/act-lite/languages.json.
+# Tests of scripts/build-marketplace.sh (MK§9 slice MK-1).
+#   1. The real build writes a tree that `zygo plugin check` accepts, with the manifest name `zygo`; the tree has no
+#      folder plugins/act-lite.
+#   2. The plugin folders of the tree are the manifest entries with a relative source and no other; the entries are in
+#      name order; act-lite (git-subdir) and structured-dialog (github) are external entries.
+#   3. Each external entry has a description and no version, ref or sha; the pin file text has one block for each
+#      built plugin with code and none for act-lite.
 #   4. A tree with one broken manifest entry makes the build script fail and leaves no tree.
-#   5. A missing plugin folder and a bad pin make the build script fail and leave no tree.
-#   6. The vendor script refuses a bad tag and writes nothing.
+#   5. A missing plugin folder and a folder act-lite among the built plugins make the build script fail and leave no tree.
 set -eu
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -32,6 +33,7 @@ else
 fi
 TREE=target/marketplace
 M=$TREE/.claude-plugin/marketplace.json
+[ ! -e "$TREE/plugins/act-lite" ] && ok "the tree has no folder plugins/act-lite" || bad "the tree has no folder plugins/act-lite"
 [ -f "$M" ] && ok "manifest exists" || bad "manifest exists"
 [ -f "$TREE/README.md" ] && [ -f "$TREE/LICENSE" ] && ok "README.md and LICENSE in the tree" || bad "README.md and LICENSE in the tree"
 [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$M")" = zygo ] && ok "manifest name is zygo" || bad "manifest name is zygo"
@@ -49,41 +51,51 @@ fi
 
 # 2. the manifest and the folders agree
 ls "$TREE/plugins" | LC_ALL=C sort >"$T/folders"
-names "$M" | grep -vx structured-dialog | LC_ALL=C sort >"$T/listed"
-cmp -s "$T/folders" "$T/listed" && ok "manifest lists each plugin folder and no other" || {
+python3 -I - "$M" <<'PY' | LC_ALL=C sort >"$T/listed"
+import json, sys
+for e in json.load(open(sys.argv[1]))["plugins"]:
+    if isinstance(e["source"], str):
+        print(e["name"])
+PY
+cmp -s "$T/folders" "$T/listed" && ok "plugin folders are the manifest entries with a relative source and no other" || {
 	diff "$T/folders" "$T/listed" || true
-	bad "manifest lists each plugin folder and no other"
+	bad "plugin folders are the manifest entries with a relative source and no other"
 }
 names "$M" >"$T/order"
 LC_ALL=C sort "$T/order" | cmp -s - "$T/order" && ok "entries are in name order" || bad "entries are in name order"
-python3 -I - "$M" <<'PY' && ok "structured-dialog is the external entry" || bad "structured-dialog is the external entry"
+python3 -I - "$M" <<'PY' && ok "act-lite and structured-dialog are external entries" || bad "act-lite and structured-dialog are external entries"
 import json, sys
-e = [e for e in json.load(open(sys.argv[1]))["plugins"] if e["name"] == "structured-dialog"]
-assert len(e) == 1 and e[0]["source"] == {"source": "github", "repo": "act101-ai/structured-dialog"}, e
+es = {e["name"]: e for e in json.load(open(sys.argv[1]))["plugins"]}
+assert es["act-lite"]["source"] == {"source": "git-subdir", "url": "https://github.com/act101-ai/act-lite.git", "path": "plugin"}, es["act-lite"]
+assert es["structured-dialog"]["source"] == {"source": "github", "repo": "act101-ai/structured-dialog"}, es["structured-dialog"]
 PY
-for p in act-lite zygo-compact zygo-hud zygo-mail zygo-shaping zygo-work zygo-workspace; do
+python3 -I - "$M" <<'PY' && ok "each external entry has a description and no version, ref or sha" || bad "each external entry has a description and no version, ref or sha"
+import json, sys
+ext = [e for e in json.load(open(sys.argv[1]))["plugins"] if isinstance(e["source"], dict)]
+assert {e["name"] for e in ext} == {"act-lite", "structured-dialog"}, ext
+for e in ext:
+    assert isinstance(e.get("description"), str) and e["description"].strip(), e
+    for k in ("version", "ref", "sha"):
+        assert k not in e and k not in e["source"], (e["name"], k)
+PY
+for p in zygo-compact zygo-hud zygo-mail zygo-shaping zygo-work zygo-workspace zygo; do
 	[ -d "$TREE/plugins/$p" ] || bad "plugin folder $p"
 done
 [ -z "$(find "$TREE" -name '*.tmp' -o -name '.git' | head -n 1)" ] && ok "no temporary file in the tree" || bad "no temporary file in the tree"
 
-# 3. the act-lite tag
-pin_tag=$(sed -n 's/^tag = "\(.*\)"$/\1/p' marketplace/act-lite.pin)
-lang_tag=$(sed -n 's/^ *"act_lite": *"\(.*\)",\{0,1\}$/\1/p' fixtures/act-lite/languages.json)
-if [ -n "$pin_tag" ] && [ "$pin_tag" = "$lang_tag" ]; then ok "act-lite.pin tag $pin_tag equals act_lite"; else
-	echo "act-lite.pin tag '$pin_tag', fixtures/act-lite/languages.json act_lite '$lang_tag'"
-	bad "act-lite.pin tag equals act_lite"
-fi
-grep -Eq '^commit = "[0-9a-f]{40}"$' marketplace/act-lite.pin && ok "act-lite.pin has a 40-hex commit" || bad "act-lite.pin has a 40-hex commit"
+# The built plugins have code; the client plugin zygo has none, and act-lite is not in the tree.
+ls target/plugins | LC_ALL=C sort >"$T/built"
 
-# 3b. the pin file text of the tree: ref, commit, one zygo approval for each default_on plugin with code.
+# 3b. the pin file text of the tree: ref, commit, one zygo approval for each built plugin with code, none for act-lite.
 C40=0123456789abcdef0123456789abcdef01234567
 cargo run -q --locked --offline -p zygo-plugins --example pin_digests -- render "$TREE" v0.0.0-test "$C40" >"$T/pin.txt" 2>"$T/pin.err" || {
 	cat "$T/pin.err"
 	bad "pin_digests render writes the pin file text"
 }
 if grep -qx 'ref = "v0.0.0-test"' "$T/pin.txt" && grep -qx "commit = \"$C40\"" "$T/pin.txt" &&
-	[ "$(grep -c '^\[\[approval\]\]$' "$T/pin.txt")" = 7 ] &&
-	[ "$(grep -c '^marketplace = "zygo"$' "$T/pin.txt")" = 7 ] && ! grep -q act101 "$T/pin.txt"; then
+	[ "$(grep -c '^\[\[approval\]\]$' "$T/pin.txt")" = "$(wc -l <"$T/built")" ] &&
+	[ "$(grep -c '^marketplace = "zygo"$' "$T/pin.txt")" = "$(wc -l <"$T/built")" ] && ! grep -q act101 "$T/pin.txt" &&
+	sed -n 's/^plugin = "\(.*\)"$/\1/p' "$T/pin.txt" | LC_ALL=C sort | cmp -s - "$T/built"; then
 	ok "pin_digests render writes the pin file text"
 else
 	cat "$T/pin.txt"
@@ -114,25 +126,20 @@ echo old >"$T/out-stale/stale"
 MARKETPLACE_PLUGINS=$T/plugins-broken MARKETPLACE_OUT=$T/out-stale ZYGO_BIN=$ZYGO sh scripts/build-marketplace.sh >/dev/null 2>&1 && bad "stale tree build fails" || ok "stale tree build fails"
 [ ! -e "$T/out-stale" ] && ok "a failed build removes the stale tree" || bad "a failed build removes the stale tree"
 
-# 5. a plugin folder with no plugin.json, and a missing plugin directory.
+# 5. a folder act-lite among the built plugins: the head lists the name.
+cp -R target/plugins "$T/plugins-actlite"
+mkdir -p "$T/plugins-actlite/act-lite/.claude-plugin"
+echo '{"name":"act-lite","version":"1.0.0","description":"x"}' >"$T/plugins-actlite/act-lite/.claude-plugin/plugin.json"
+MARKETPLACE_PLUGINS=$T/plugins-actlite MARKETPLACE_OUT=$T/out-actlite ZYGO_BIN=$ZYGO sh scripts/build-marketplace.sh >/dev/null 2>&1 && bad "a folder act-lite among the built plugins fails" || ok "a folder act-lite among the built plugins fails"
+[ ! -e "$T/out-actlite" ] && ok "no tree after a folder act-lite" || bad "no tree after a folder act-lite"
+
+# 5b. a plugin folder with no plugin.json, and a missing plugin directory.
 cp -R target/plugins "$T/plugins-nojson"
 rm "$T/plugins-nojson/zygo-mail/.claude-plugin/plugin.json"
 MARKETPLACE_PLUGINS=$T/plugins-nojson MARKETPLACE_OUT=$T/out-nojson ZYGO_BIN=$ZYGO sh scripts/build-marketplace.sh >/dev/null 2>&1 && bad "a folder with no plugin.json fails" || ok "a folder with no plugin.json fails"
 [ ! -e "$T/out-nojson" ] && ok "no tree after a folder with no plugin.json" || bad "no tree after a folder with no plugin.json"
 MARKETPLACE_PLUGINS=$T/none MARKETPLACE_OUT=$T/out-none ZYGO_BIN=$ZYGO sh scripts/build-marketplace.sh >/dev/null 2>&1 && bad "a missing plugin directory fails" || ok "a missing plugin directory fails"
 [ ! -e "$T/out-none" ] && ok "no tree after a missing plugin directory" || bad "no tree after a missing plugin directory"
-
-# 6. the vendor script refuses a bad tag before it touches anything.
-before=$(cksum marketplace/act-lite.pin)
-for t in '' '-x' 'a b' '../x' 'v1;rm'; do
-	sh scripts/vendor-act-lite.sh "$t" >/dev/null 2>&1 && bad "vendor refuses tag '$t'" || ok "vendor refuses tag '$t'"
-done
-sh scripts/vendor-act-lite.sh >/dev/null 2>&1 && bad "vendor refuses no tag" || ok "vendor refuses no tag"
-[ "$before" = "$(cksum marketplace/act-lite.pin)" ] && ok "a refused vendor run changes nothing" || bad "a refused vendor run changes nothing"
-# An act-lite source with no plugin/ folder is refused and writes nothing.
-mkdir "$T/src" && git -C "$T/src" init -q && git -C "$T/src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x && git -C "$T/src" tag v0.0.1
-MARKETPLACE_ACT_LITE_SOURCE=$T/src sh scripts/vendor-act-lite.sh v0.0.1 >/dev/null 2>&1 && bad "vendor refuses a tag with no plugin/" || ok "vendor refuses a tag with no plugin/"
-[ "$before" = "$(cksum marketplace/act-lite.pin)" ] && ok "no write after a refused source" || bad "no write after a refused source"
 
 if [ "$fails" -ne 0 ]; then
 	echo "test-build-marketplace: $fails failed"

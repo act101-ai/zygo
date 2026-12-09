@@ -70,6 +70,10 @@ pub struct Workspace {
     /// (E AU13, `crate::mail::sync_for_workspace`). Absent means `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_enlisted: bool,
+    /// A token that `Workspace::new` writes once and no update changes (ML-1): a `ws forget` and a new workspace of the
+    /// same repository give the same id and name, and this token tells them apart. Absent in a file of an older zygo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -408,6 +412,7 @@ impl Workspace {
             panes: Vec::new(),
             members: BTreeMap::new(),
             auto_enlisted: false,
+            created: Some(format!("{:016x}", rand::random::<u64>())),
             extra: Extra::new(),
         }
     }
@@ -698,7 +703,9 @@ impl Store {
     /// The common end of `update` and `update_existing`, under `lock`: applies `f`, checks the result (AU84), refuses
     /// a result larger than `STATE_FILE_MAX` and replaces the file in one rename (W-C4).
     fn apply_and_write(&self, mut ws: Workspace, f: &mut dyn FnMut(&mut Workspace) -> anyhow::Result<()>) -> Result<Workspace, StateError> {
+        let created = ws.created.clone();
         f(&mut ws).map_err(StateError::Refused)?;
+        ws.created = created;
         let path = self.state_file();
         if let Err(reason) = validate(&ws, &self.id) {
             return Err(StateError::Invalid { path, reason });

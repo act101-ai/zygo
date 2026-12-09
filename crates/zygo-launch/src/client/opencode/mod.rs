@@ -217,13 +217,22 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(O
     if let Some(w) = &ctx.work {
         headers.insert("X-Zygo-Work".into(), json!(format!("{}:{}", w.source, w.id)));
     }
-    let models: Map<String, Value> = c
+    let mut models: Map<String, Value> = c
         .roles
         .iter()
         .map(|(k, r)| (k, &r.model))
         .chain(c.custom_roles.iter().map(|(k, r)| (k, &r.model)))
         .map(|(k, m)| (k.clone(), json!({ "name": k, "limit": limit(ctx, m) })))
         .collect();
+    // V§6.3.2 (premise (c), OpenCode 2.4.3): a pick `zygo/<role>@<provider>` is a model key of its own; OpenCode sends the
+    // key as the request model, where the proxy reads the pin.
+    let typed = pick.0.as_deref().or_else(|| model_flags(&ctx.args).0);
+    if let Some(key) = typed.and_then(|m| m.strip_prefix("zygo/")).filter(|k| zygo_config::pin::parse(k).provider.is_some_and(|p| !p.is_empty())) {
+        if let Some(mut entry) = models.get(&zygo_config::pin::parse(key).model).cloned() {
+            entry["name"] = json!(key);
+            models.insert(key.to_string(), entry);
+        }
+    }
     let names = agent_names(ctx);
     let mut agent = Map::new();
     for (name, role, _) in BUILTIN {
@@ -545,6 +554,28 @@ fn role_of_agent(name: &str) -> &str {
     BUILTIN.iter().find(|(n, _, _)| *n == name).map_or_else(|| name.strip_prefix("zygo-").unwrap_or(name), |(_, role, _)| role)
 }
 
+/// The first model and the first agent that the tokens before `--` name: `-m <v>`, `--model <v>`, `--model=<v>`, `-m=<v>`
+/// (OC-PARSE P9: `run -m=<v>` takes the model), `--agent <v>` and `--agent=<v>`, as typed.
+fn model_flags(args: &[String]) -> (Option<&str>, Option<&str>) {
+    let (mut model, mut agent): (Option<&str>, Option<&str>) = (None, None);
+    let mut it = args.iter().map(String::as_str);
+    while let Some(a) = it.next() {
+        match a {
+            "--" => break,
+            "-m" | "--model" => model = model.or(it.next()),
+            "--agent" => agent = agent.or(it.next()),
+            _ => {
+                if let Some(v) = a.strip_prefix("--model=").or_else(|| a.strip_prefix("-m=")) {
+                    model = model.or(Some(v));
+                } else if let Some(v) = a.strip_prefix("--agent=") {
+                    agent = agent.or(Some(v));
+                }
+            }
+        }
+    }
+    (model, agent)
+}
+
 impl AgentAdapter for OpenCode {
     fn agent(&self) -> Agent {
         this_client()
@@ -560,23 +591,7 @@ impl AgentAdapter for OpenCode {
     }
     /// The model flag without its `zygo/` provider prefix and with its pin (A§5.3), else the role of the agent flag.
     fn picked_pin(&self, args: &[String]) -> Option<String> {
-        let (mut model, mut agent): (Option<&str>, Option<&str>) = (None, None);
-        let mut it = args.iter().map(String::as_str);
-        while let Some(a) = it.next() {
-            match a {
-                "--" => break,
-                "-m" | "--model" => model = model.or(it.next()),
-                "--agent" => agent = agent.or(it.next()),
-                _ => {
-                    if let Some(v) = a.strip_prefix("--model=") {
-                        model = model.or(Some(v));
-                    } else if let Some(v) = a.strip_prefix("--agent=") {
-                        agent = agent.or(Some(v));
-                    }
-                }
-            }
-        }
-        match (model, agent) {
+        match model_flags(args) {
             // The value itself goes on as typed (A§5.3).
             (Some(m), _) => Some(m.strip_prefix("zygo/").unwrap_or(m).to_string()),
             (None, Some(a)) => Some(role_of_agent(a).to_string()),
@@ -652,8 +667,18 @@ impl AgentAdapter for OpenCode {
         if has("--service") {
             return Some(service(sub.unwrap_or("--service")));
         }
+        // OC-PARSE P11: OpenCode 2.4.3 accepts each of these three and then uses the shared service.
+        let off = args[..end].iter().enumerate().any(|(i, t)| match t.as_str() {
+            "--no-standalone" | "--standalone=false" => true,
+            "--standalone" => i + 1 < end && args[i + 1] == "false",
+            _ => false,
+        });
+        if off {
+            return Some("--standalone off is not supported; zygo starts OpenCode with its own private server".into());
+        }
         match sub {
-            Some(s @ ("service" | "pair")) => Some(service(s)),
+            // `machine`: OC-PARSE P12, OpenCode 2.4.3 refuses `--standalone` for it, so it has no private server.
+            Some(s @ ("service" | "pair" | "machine")) => Some(service(s)),
             Some("acp") if !PV6_HOLDS => Some(service("acp")),
             _ => None,
         }
@@ -694,12 +719,16 @@ pub const NO_AUTO: [&str; 18] = [
     "serve",
 ];
 
-/// Puts `--auto` where V§6.3.3 says, by the one rule of the command path (`opencode::subcommand`, V§6.1.2): directly
+/// Puts `--auto` where V§6.3.3 says (none when a token before `--` is named `--auto`), by the one rule of the command path (`opencode::subcommand`, V§6.1.2): directly
 /// after `run`; first for a TUI launch (no subcommand, also when the arguments hold `--`; D61 v); nowhere for a name of
 /// [`NO_AUTO`]. Returns `Some(Some(subcommand))` when it is left out; the inner `None` is no longer given (the 1.x
 /// "after --" case ended, D61 v).
 pub fn place_auto(args: &mut Vec<String>) -> Option<Option<String>> {
+    // OC-PARSE P10: a second `--auto` is refused by OpenCode 2.4.3 (exit 1), so a typed one is the only one.
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let typed = args[..end].iter().any(|t| t.starts_with('-') && t.split('=').next() == Some("--auto"));
     match opencode::subcommand(args) {
+        Some((_, "run")) | None if typed => {}
         Some((at, "run")) => args.insert(at + 1, "--auto".into()),
         Some((_, name)) => {
             debug_assert!(NO_AUTO.contains(&name), "subcommand gives only names of SUBCOMMANDS: {name}");
@@ -711,7 +740,7 @@ pub fn place_auto(args: &mut Vec<String>) -> Option<Option<String>> {
 }
 
 /// The model and the agent that a TUI launch picks (V§6.3.2): only when `args` have no subcommand, it removes `-m <v>`,
-/// `--model <v>`, `--model=<v>`, `--agent <v>` and `--agent=<v>` from the tokens before `--`, and gives the first
+/// `--model <v>`, `--model=<v>`, `-m=<v>`, `--agent <v>` and `--agent=<v>` from the tokens before `--`, and gives the first
 /// value of each as typed (the rule of `picked_model`). A flag with no value is removed and gives no pick. `run` and
 /// `mini` take the tokens, so a launch with a subcommand keeps them.
 fn tui_pick(args: &mut Vec<String>) -> (Option<String>, Option<String>) {
@@ -736,7 +765,7 @@ fn tui_pick(args: &mut Vec<String>) -> (Option<String>, Option<String>) {
                 agent = agent.or(v);
             }
             _ => {
-                if let Some(v) = a.strip_prefix("--model=") {
+                if let Some(v) = a.strip_prefix("--model=").or_else(|| a.strip_prefix("-m=")) {
                     model = model.or(Some(v.to_string()));
                 } else if let Some(v) = a.strip_prefix("--agent=") {
                     agent = agent.or(Some(v.to_string()));
@@ -751,9 +780,9 @@ fn tui_pick(args: &mut Vec<String>) -> (Option<String>, Option<String>) {
 }
 
 /// Premise PV6 (`fixtures/opencode/result.json`, `v_premises.PV6`): `acp` reaches only a private server. The entry
-/// is `not-run` with the default branch `fails`, so `refusal` refuses `acp`; the value and the stub launch test that
-/// reads the entry change together.
-const PV6_HOLDS: bool = false;
+/// is `holds` (run on OpenCode 2.4.3 in a private network namespace, `pv6-acp.txt`), so `refusal` passes `acp`; the value
+/// and the stub launch test that reads the entry change together.
+const PV6_HOLDS: bool = true;
 
 /// Puts `--standalone` where V§6.1.2 says: first for a TUI launch (no subcommand, also when the first token is `--`);
 /// directly after the last word of a command path of `STANDALONE`; nowhere for any other subcommand, or when a token

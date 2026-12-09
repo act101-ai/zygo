@@ -254,6 +254,59 @@ fn planhud_linked_worktree_reads_the_main_worktree_graph() {
     assert_eq!(child(t.path(), &s, &wt, T, &[], None).plan, "None");
 }
 
+/// SL-1: a linked worktree whose own `docs/work` holds an open program, and a main worktree with no `docs/work`,
+/// gives the counts of the worktree's program.
+#[test]
+fn planhud_linked_worktree_reads_its_own_graph() {
+    let t = tmp();
+    let m = repo_at(t.path(), "m");
+    git(&m, &["worktree", "add", "-q", "-b", "wt", "../wt"]);
+    let wt = t.path().join("wt");
+    graph(&wt, "own", "O-1");
+    let wt_root = repo::checkout(&wt, far()).expect("a checkout").top;
+    let s = session(t.path(), "a");
+    let run = child(t.path(), &s, &wt, T, &[], None);
+    assert_eq!(run.plan, some(expect(&wt_root, "own")));
+}
+
+/// SL-1: a linked worktree with no `docs/work` shows the plan of the main worktree.
+#[test]
+fn planhud_linked_worktree_without_a_graph_reads_the_main_worktree() {
+    let t = tmp();
+    let m = repo_at(t.path(), "m");
+    git(&m, &["worktree", "add", "-q", "-b", "wt", "../wt"]);
+    let wt = t.path().join("wt");
+    graph(&m, "fx", "F-1");
+    let main_root = m.canonicalize().unwrap();
+    let s = session(t.path(), "a");
+    assert_eq!(child(t.path(), &s, &wt, T, &[], None).plan, some(expect(&main_root, "fx")));
+}
+
+/// SL-1: with an open program in both the worktree and the main worktree, the worktree's program wins.
+#[test]
+fn planhud_linked_worktree_program_wins_over_the_main_worktree() {
+    let t = tmp();
+    let m = repo_at(t.path(), "m");
+    git(&m, &["worktree", "add", "-q", "-b", "wt", "../wt"]);
+    let wt = t.path().join("wt");
+    graph(&m, "fx", "F-1");
+    graph(&wt, "own", "O-1");
+    let wt_root = repo::checkout(&wt, far()).expect("a checkout").top;
+    let s = session(t.path(), "a");
+    assert_eq!(child(t.path(), &s, &wt, T, &[], None).plan, some(expect(&wt_root, "own")));
+}
+
+/// SL-1: a main checkout (not linked) reads its own graph, as before; the cache keeps its top folder.
+#[test]
+fn planhud_main_checkout_reads_its_own_graph() {
+    let t = tmp();
+    let m = repo_at(t.path(), "m");
+    graph(&m, "fx", "F-1");
+    let s = session(t.path(), "a");
+    assert_eq!(child(t.path(), &s, &m, T, &[], None).plan, some(expect(&m, "fx")));
+    assert_eq!(cached_git(&s)["top"].as_str().map(PathBuf::from), Some(m.canonicalize().unwrap()));
+}
+
 // ---- item 23 ----
 
 /// Item 23: the run that makes the git part has only the two starts of the git worker; a run that takes the git part

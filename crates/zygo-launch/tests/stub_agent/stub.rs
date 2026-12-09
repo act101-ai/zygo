@@ -15,6 +15,8 @@
 //! - `request <ms>`: one model request to the proxy at `ZYGO_URL`, open until the server ends the reply; its status is
 //!   one line of `requests.jsonl`.
 //! - `exit <code>`: ends the stub with that code.
+//!
+//! `ZYGO_STUB_SET_MODEL=<value>` writes `"model": "<value>"` into the user settings file (`set_model`), as `/model` does.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -270,6 +272,20 @@ fn sigdump() {
     }
 }
 
+/// `ZYGO_STUB_SET_MODEL=<value>`: writes `"model": "<value>"` into the user settings file, as Claude Code's `/model` does:
+/// `$CLAUDE_CONFIG_DIR/settings.json`, else `$HOME/.claude/settings.json`. The other keys stay; an absent file is made.
+fn set_model(value: &str) {
+    let dir = var("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from).or_else(|| var("HOME").map(|h| Path::new(&h).join(".claude")));
+    let file = dir.expect("CLAUDE_CONFIG_DIR or HOME").join("settings.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let mut m = match text(&file).map(|t| serde_json::from_str::<Value>(&t)) {
+        Some(Ok(Value::Object(m))) => m,
+        _ => Map::new(),
+    };
+    m.insert("model".into(), json!(value));
+    std::fs::write(&file, serde_json::to_string_pretty(&Value::Object(m)).unwrap()).unwrap();
+}
+
 fn main() {
     sigdump();
     let argv: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
@@ -329,6 +345,9 @@ fn main() {
     // OpenCode's session folder (V§6.1.4): `<ZYGO_SESSION_DIR>/opencode`, named by path in the inline config.
     if let (Some(_), Some(d)) = (var("OPENCODE_CONFIG_CONTENT"), var("ZYGO_SESSION_DIR")) {
         put("ocdir.json", &tree(&Path::new(&d).join("opencode")));
+    }
+    if let Some(v) = var("ZYGO_STUB_SET_MODEL") {
+        set_model(&v);
     }
     let ctl = var("ZYGO_STUB_CONTROL").map(PathBuf::from);
     if let Some(sh) = var("ZYGO_STUB_SHELL").filter(|_| ctl.is_none()) {

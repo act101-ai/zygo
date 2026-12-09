@@ -330,12 +330,13 @@ fn merge_elem(dst: &mut Vec<Value>, mut e: Table, i: usize, layer: Layer, path: 
     };
     let old = dst[at].as_table().cloned().unwrap_or_default();
     let mut kept_team = Vec::new();
-    if path == ["marketplace"] && layer == Layer::User {
+    if path == ["marketplace"] && matches!(layer, Layer::User | Layer::Team) {
+        let who = if layer == Layer::User { "user" } else { "team" };
         match rec.source(&join(&ep)) {
             Some(Layer::Builtin) => {
-                // A user entry may move the built-in marketplace to another ref, not another source (§15.1).
+                // A user or team entry may move the built-in marketplace to another ref, not another source (§15.1).
                 if e.get("source").is_some_and(|s| s.as_str() != Some(text(&old, "source"))) {
-                    rec.warnings.push(format!("config: user marketplace[{i}]: a user entry cannot change the built-in source; ignored"));
+                    rec.warnings.push(format!("config: {who} marketplace[{i}]: a {who} entry cannot change the built-in source; ignored"));
                     return;
                 }
                 // D67 (PH-C1): a semver ref below the built-in pin is an old pin; the built-in ref and commit stay.
@@ -345,7 +346,7 @@ fn merge_elem(dst: &mut Vec<Value>, mut e: Table, i: usize, layer: Layer, path: 
                 {
                     let name = text(&old, "name");
                     rec.warnings.push(format!(
-                        "config: user marketplace[{i}]: {name} ref {r} is below the built-in pin {pin}; the built-in pin applies; delete this entry"
+                        "config: {who} marketplace[{i}]: {name} ref {r} is below the built-in pin {pin}; the built-in pin applies; delete this entry"
                     ));
                     return;
                 }
@@ -365,7 +366,7 @@ fn merge_elem(dst: &mut Vec<Value>, mut e: Table, i: usize, layer: Layer, path: 
                 }
                 return;
             }
-            Some(Layer::Team) => {
+            Some(Layer::Team) if layer == Layer::User => {
                 for f in ["required", "approvals"] {
                     match old.get(f) {
                         Some(v) => {

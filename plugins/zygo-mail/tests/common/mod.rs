@@ -107,6 +107,8 @@ pub struct Host {
     pub woke: RefCell<Vec<(String, Vec<String>)>>,
     /// An error that `lock.acquire` gives in place of a lock (the host's `moved:` check, for example).
     pub lock_error: RefCell<Option<String>>,
+    /// The answer of `probe.stat` for a path, in place of the real device and inode ([`pin_file_id`]).
+    pub file_ids: RefCell<Vec<(PathBuf, (u64, u64))>>,
     /// The test point hooks: `(state folder, point, hook)`; `Err` stops the step ([`hook`]).
     pub points: RefCell<Vec<(PathBuf, &'static str, PointFn)>>,
 }
@@ -123,6 +125,12 @@ pub fn hook(dir: &Path, point: &'static str, f: Option<Box<dyn FnMut() -> Result
     if let Some(f) = f {
         points.push((dir.to_path_buf(), point, f));
     }
+}
+
+/// Makes `probe.stat` of `path` give `id` on the host of this thread: a file system that gives a folder the same
+/// device and inode again after a delete.
+pub fn pin_file_id(path: &Path, id: (u64, u64)) {
+    host().file_ids.borrow_mut().push((path.to_path_buf(), id));
 }
 
 // The host of this thread, installed by [`install`].
@@ -282,6 +290,9 @@ impl Sys for Host {
 
     fn file_id(&self, path: &Path) -> Option<(u64, u64)> {
         use std::os::unix::fs::MetadataExt;
+        if let Some((_, id)) = self.file_ids.borrow().iter().find(|(p, _)| p == path) {
+            return Some(*id);
+        }
         fs::symlink_metadata(path).ok().map(|m| (m.dev(), m.ino()))
     }
 
@@ -618,6 +629,12 @@ impl Machine {
     /// the zygo session `s<name>` (the fields of `workspace.json` that the core writes and mail reads).
     pub fn workspace(&self, members: &[(&str, &str)]) {
         write_workspace(&self.paths, &self.root, members, true);
+    }
+
+    /// [`Machine::workspace`] with the creation token `created` (`Workspace::created` of the core).
+    pub fn workspace_created(&self, members: &[(&str, &str)], created: &str) {
+        self.workspace(members);
+        self.edit_workspace(|v| v["created"] = serde_json::json!(created));
     }
 
     /// Changes `workspace.json` of [`WS_ID`] with `f` (the core's `Store::update` in the crate tests).

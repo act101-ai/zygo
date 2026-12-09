@@ -78,21 +78,62 @@ fn out_event(out: &HookOutput) -> String {
     }
 }
 
-#[test] // D70 item 1: the lead's calls and foreground calls are not touched, and nothing is recorded
-fn bg_lead_and_foreground_calls_are_unchanged() {
+#[test] // D70 item 1: the lead's calls are not touched, and nothing is recorded
+fn bg_lead_calls_are_unchanged() {
     let (_d, sd) = session();
-    let mut lead = bash_sub("sleep 9", Some(true));
-    lead.as_object_mut().unwrap().remove("agent_id");
-    lead.as_object_mut().unwrap().remove("agent_type");
-    for v in [lead, bash_sub("sleep 9", Some(false)), bash_sub("sleep 9", None)] {
-        let out = bg::pre_tool(HookOutput::None, &input(&v), &sd, Path::new(ZYGO));
-        assert!(matches!(out, HookOutput::None), "{v}");
+    for run_in_background in [Some(true), Some(false), None] {
+        let mut lead = bash_sub("sleep 9", run_in_background);
+        lead.as_object_mut().unwrap().remove("agent_id");
+        lead.as_object_mut().unwrap().remove("agent_type");
+        let out = bg::pre_tool(HookOutput::None, &input(&lead), &sd, Path::new(ZYGO));
+        assert!(matches!(out, HookOutput::None), "{lead}");
     }
     assert!(!sd.root.join("bg").exists());
     // Another tool with the field is not touched either.
     let mut read = bash_sub("x", Some(true));
     read["tool_name"] = json!("Read");
     assert!(matches!(bg::pre_tool(HookOutput::None, &input(&read), &sd, Path::new(ZYGO)), HookOutput::None));
+}
+
+#[cfg(unix)]
+#[test] // [plugin-host:163]: a subagent's foreground call gets the record and the rewrite too, byte for byte
+fn bg_subagent_foreground_bash_is_recorded_and_rewritten() {
+    for run_in_background in [Some(false), None] {
+        let (_d, sd) = session();
+        let out = bg::pre_tool(HookOutput::None, &input(&bash_sub(TRICKY, run_in_background)), &sd, Path::new(ZYGO));
+        let u = updated(&out).expect("updatedInput");
+        let mark = sd.root.join("bg/a590dc80aeb0c1e6b/toolu_p3_sub_00_bash.pgid");
+        let want = format!("'/opt/zygo bin/zygo' bg-mark '{}'\n{TRICKY}", mark.display());
+        assert_eq!(u["command"], json!(want));
+        assert!(sd.root.join("bg/a590dc80aeb0c1e6b/toolu_p3_sub_00_bash.json").is_file());
+    }
+}
+
+/// `SubagentStop-sub-shell.json` (the BG-PERM record of a call that Claude Code moved to the background by itself)
+/// with the command of its one `shell` entry set to `command`.
+fn stop_with_shell(command: &str) -> Value {
+    let mut v = fixture("SubagentStop-sub-shell");
+    let list = v["background_tasks"].as_array_mut().unwrap();
+    let shell = list.iter_mut().find(|t| t["type"] == "shell").expect("a shell entry");
+    shell["command"] = json!(command);
+    // The id of the agent of `PreToolUse-Bash-sub.json`, whose records the test made.
+    v["agent_id"] = json!("a590dc80aeb0c1e6b");
+    v
+}
+
+#[test] // [plugin-host:163]: a foreground call that Claude Code moved to the background blocks the first stop
+fn bg_moved_foreground_call_blocks_the_first_stop() {
+    let (_d, sd) = session();
+    let original = "perl -e \"sleep 40\"";
+    let mut v = bash_sub(original, Some(false));
+    v["tool_use_id"] = json!("toolu_fg1");
+    let out = bg::pre_tool(HookOutput::None, &input(&v), &sd, Path::new(ZYGO));
+    // Windows gives no rewrite: the record holds the original.
+    let listed = updated(&out).map_or_else(|| original.to_string(), |u| u["command"].as_str().unwrap().to_string());
+    let stop = stop_with_shell(&listed);
+    let reason = block_reason(&bg::subagent_stop(&input(&stop), &sd, Duration::from_millis(100))).expect("block");
+    assert!(reason.contains(&format!("({original})")), "{reason}");
+    assert!(sd.root.join("bg/a590dc80aeb0c1e6b").exists());
 }
 
 #[test] // D70 item 1: a call that a guard denies is not rewritten and not recorded
@@ -122,6 +163,51 @@ fn bg_bad_agent_id_is_ignored() {
     v["agent_id"] = json!("../x");
     assert!(matches!(bg::pre_tool(HookOutput::None, &input(&v), &sd, Path::new(ZYGO)), HookOutput::None));
     assert!(!sd.root.join("bg").exists());
+}
+
+/// Claude Code's prefix rule `Bash(<prefix>:*)` as BG-PERM records it (`fixtures/claude-code/bg/perm.json`): in the rule,
+/// `\`, `(` and `)` of the prefix carry a backslash; a part of a command matches when it equals the prefix or starts
+/// with the prefix and a space.
+fn rule_matches(rule: &str, part: &str) -> bool {
+    let inner = rule.strip_prefix("Bash(").and_then(|r| r.strip_suffix(":*)")).expect("a Bash prefix rule");
+    let mut prefix = String::new();
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        prefix.push(if c == '\\' { chars.next().expect("an escaped character") } else { c });
+    }
+    part == prefix || part.starts_with(&format!("{prefix} "))
+}
+
+#[test] // [plugin-host:165]: the session rule matches the mark line of each rewritten call, and no other command
+fn bg_mark_rule_matches_the_mark_line() {
+    for zygo in ["/opt/zygo bin/zygo", "/usr/local/bin/zygo", "/o'p/zy(g)o\\x", "C:/Program Files/zygo.exe"] {
+        let rule = bg::mark_rule(Path::new(zygo));
+        let mark = Path::new("/s/bg/a590dc80aeb0c1e6b/toolu_1.pgid");
+        let cmd = bg::rewritten_command(Path::new(zygo), mark, "echo hi\nls");
+        let first = cmd.lines().next().unwrap();
+        assert!(rule_matches(&rule, first), "{rule} does not match {first}");
+        // The part that follows the mark line is not matched by it.
+        assert!(!rule_matches(&rule, "echo hi"), "{rule}");
+        assert!(!rule_matches(&rule, &format!("{} bg-markx", bg::sh_quote(zygo))), "{rule}");
+        assert!(!rule_matches(&rule, &format!("{zygo} bg-mark x")), "{rule}");
+    }
+    assert_eq!(bg::mark_rule(Path::new("/o/zygo")), "Bash('/o/zygo' bg-mark:*)");
+}
+
+#[test] // [plugin-host:165]: BG-PERM, the live record: with the session rule, a rewritten call has the decision of its original
+fn bg_perm_record_shows_the_rule_restores_the_decision() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude-code/bg/perm.json");
+    let rows: Vec<Value> = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+    let decision = |case: &str| rows.iter().find(|r| r["case"] == case).unwrap_or_else(|| panic!("{case}"))["decision"].as_str().unwrap().to_string();
+    for set in ["allow", "none", "deny"] {
+        // The quoted forms of `mark_rule` (a path with a space too): the decision of the original.
+        for form in ["qs", "q"] {
+            assert_eq!(decision(&format!("{set}-rw-{form}")), decision(&format!("{set}-orig")), "{set} {form}");
+        }
+    }
+    assert_eq!(decision("allow-rw-qp"), decision("allow-orig"));
+    // Without the rule the mark part is asked for (the defect of [plugin-host:165]).
+    assert_eq!(decision("allow-rw-norule"), "asked");
 }
 
 /// A `SubagentStop` payload of the agent of `PreToolUse-Bash-sub.json` with `tasks` and `active`.
@@ -309,6 +395,126 @@ mod unix {
         // SAFETY: plain integers; the test's own group.
         unsafe { libc::kill(-pg, libc::SIGKILL) };
         reap_in_background(c);
+    }
+
+    /// A new session whose leader starts a `sleep 30` and ends after 0.3 s.
+    fn leaving_group() -> Child {
+        let mut c = Command::new("sh");
+        c.args(["-c", "sleep 30 & sleep 0.3"]);
+        // SAFETY: as in `group`.
+        unsafe {
+            c.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+        }
+        c.spawn().unwrap()
+    }
+
+    fn wait_dead(pg: i32) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while group_alive(pg) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test] // [plugin-host:164]: a first stop with no running task kills a recorded group that a finished command left
+    fn bg_first_stop_without_tasks_kills_a_left_child() {
+        let (_d, sd) = session();
+        recorded(&sd, "sleep 30 & exit");
+        let mut c = leaving_group();
+        let pg = c.id() as i32;
+        // The leader lives when the record is written, and is gone when the stop comes.
+        bg::write_mark(&mark_path(&sd, "toolu_15"), pg).unwrap();
+        c.wait().unwrap();
+        assert!(group_alive(pg), "the child must outlive its leader");
+        let out = bg::subagent_stop(&input(&stop(json!([]), false)), &sd, Duration::from_secs(2));
+        assert!(matches!(out, HookOutput::None), "{out:?}");
+        wait_dead(pg);
+        assert!(!group_alive(pg), "a first stop with no task left the child alive");
+        assert!(!sd.root.join("bg/a590dc80aeb0c1e6b").exists());
+    }
+
+    /// `ps -o lstart= -p <pid>` as the mark shell and the hook read it (C locale, UTC).
+    fn lstart(pid: i32) -> String {
+        let o = Command::new("ps").env("LC_ALL", "C").env("TZ", "UTC").args(["-o", "lstart=", "-p", &pid.to_string()]).output().unwrap();
+        String::from_utf8(o.stdout).unwrap().trim().to_string()
+    }
+
+    #[test] // [plugin-host:166]: a start token with spaces (the `ps -o lstart=` form) names its live leader; a wrong date does not
+    fn bg_lstart_token_round_trips() {
+        let (_d, sd) = session();
+        let c = group();
+        let pg = c.id() as i32;
+        reap_in_background(c);
+        let token = lstart(pg);
+        assert!(token.contains(' '), "{token}");
+        let p = mark_path(&sd, "t4");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, format!("{pg} Mon Jan  1 00:00:00 2001\n")).unwrap();
+        bg::subagent_stop(&input(&stop(json!([]), true)), &sd, Duration::from_millis(100));
+        assert!(group_alive(pg), "a wrong start date killed the group");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, format!("{pg} {token}\n")).unwrap();
+        bg::subagent_stop(&input(&stop(json!([]), true)), &sd, Duration::from_millis(500));
+        wait_dead(pg);
+        assert!(!group_alive(pg), "the live leader of the record was not found");
+    }
+
+    /// The record `<name>.json` of a call, in the folder of `mark_path`; the mark file is `<name>.pgid`.
+    fn call_record(sd: &SessionDir, name: &str) -> PathBuf {
+        let p = mark_path(sd, name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p.with_extension("json"), "{}").unwrap();
+        p
+    }
+
+    #[test] // [plugin-host:165]: `mark` writes only `<session>/bg/<agent>/<u>.pgid` for a call that has a record
+    fn bg_mark_writes_only_below_the_agent_folder() {
+        let (d, sd) = session();
+        let c = group();
+        let pg = c.id() as i32;
+        reap_in_background(c);
+        // Outside the folder of a record, or with a part that is not a name, or with `..`: nothing.
+        let elsewhere = d.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("x.json"), "{}").unwrap();
+        let bad_agent = sd.root.join("bg").join("a b");
+        std::fs::create_dir_all(&bad_agent).unwrap();
+        std::fs::write(bad_agent.join("x.json"), "{}").unwrap();
+        let dotdot = sd.root.join("bg/a590dc80aeb0c1e6b/../a590dc80aeb0c1e6b");
+        std::fs::create_dir_all(dotdot.clone()).unwrap();
+        std::fs::write(dotdot.join("x.json"), "{}").unwrap();
+        let no_record = mark_path(&sd, "norecord");
+        for f in [
+            elsewhere.join("x.pgid"),
+            bad_agent.join("x.pgid"),
+            dotdot.join("x.pgid"),
+            no_record.clone(),
+            d.path().join("x.pgid"),
+            elsewhere.join("x.txt"),
+        ] {
+            bg::mark_group(&f, pg);
+            assert!(!f.exists(), "{} was written", f.display());
+        }
+        // No folder is made.
+        let missing = sd.root.join("bg/zzz/y.pgid");
+        bg::mark_group(&missing, pg);
+        assert!(!missing.parent().unwrap().exists());
+        // The folder of a record: written once, never over a file that exists.
+        let ok = call_record(&sd, "u1");
+        bg::mark_group(&ok, pg);
+        let text = std::fs::read_to_string(&ok).unwrap();
+        assert!(text.starts_with(&format!("{pg} ")), "{text}");
+        std::fs::write(&ok, "kept\n").unwrap();
+        bg::mark_group(&ok, pg);
+        assert_eq!(std::fs::read_to_string(&ok).unwrap(), "kept\n");
+        // A link in the place of the file is not followed.
+        let link = mark_path(&sd, "u2");
+        std::fs::write(link.with_extension("json"), "{}").unwrap();
+        let target = d.path().join("target");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        bg::mark_group(&link, pg);
+        assert!(!target.exists());
+        // SAFETY: plain integers; the test's own group.
+        unsafe { libc::kill(-pg, libc::SIGKILL) };
     }
 
     #[test] // D70 item 1: `mark` records nothing in a process group that does not lead its own session

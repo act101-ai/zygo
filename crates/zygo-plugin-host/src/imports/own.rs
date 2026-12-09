@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use wasmtime::component::{ComponentType, Lift, Lower};
 
@@ -206,9 +207,9 @@ pub(crate) fn remove(g: &Grant, file: &str) -> Result<bool, String> {
 }
 
 /// `session-files.lock`: the lock of `lock.acquire` on the file.
-pub(crate) fn lock(g: &Grant, file: &str, mode: LockMode, wait_ms: u32) -> Result<Option<Held>, String> {
+pub(crate) fn lock(g: &Grant, file: &str, mode: LockMode, wait: Duration) -> Result<Option<Held>, String> {
     let p = path(g, file, Op::Lock)?;
-    super::ext::acquire_at(&p, file, mode, wait_ms)
+    super::ext::acquire_at(&p, file, mode, wait)
 }
 
 #[cfg(test)]
@@ -275,7 +276,7 @@ mod tests {
                 assert!(write(&g, f, b"x").is_err(), "{name} write {f}");
                 assert!(append(&g, f, b"x").is_err(), "{name} append {f}");
                 assert!(remove(&g, f).is_err(), "{name} remove {f}");
-                assert!(lock(&g, f, LockMode::Exclusive, 0).is_err(), "{name} lock {f}");
+                assert!(lock(&g, f, LockMode::Exclusive, Duration::ZERO).is_err(), "{name} lock {f}");
             }
             assert_eq!(std::fs::read_to_string(d.path().join("s/token")).unwrap(), "secret");
         }
@@ -307,8 +308,8 @@ mod tests {
         assert_eq!(remove(&g, "plan-status.json"), Ok(true));
         assert_eq!(remove(&g, "plan-status.json"), Ok(false));
 
-        let held = lock(&g, "work/main.lock", LockMode::Exclusive, 0).unwrap().expect("free");
-        assert!(lock(&g, "work/main.lock", LockMode::Exclusive, 10).unwrap().is_none(), "held");
+        let held = lock(&g, "work/main.lock", LockMode::Exclusive, Duration::ZERO).unwrap().expect("free");
+        assert!(lock(&g, "work/main.lock", LockMode::Exclusive, Duration::from_millis(10)).unwrap().is_none(), "held");
         drop(held);
         append(&g, "work/main.jsonl", b"one\n").unwrap();
         append(&g, "work/main.jsonl", b"two\n").unwrap();
@@ -337,7 +338,7 @@ mod tests {
         write(&g, "mail-seen.json", b"[]").unwrap();
         assert_eq!(read_at(&g, "view.json", 0, 100).unwrap().unwrap().bytes, b"{\"v\":2}");
         assert_eq!(remove(&g, "mail-offered.json"), Ok(false));
-        let held = lock(&g, "activity.lock", LockMode::Exclusive, 0).unwrap().expect("free");
+        let held = lock(&g, "activity.lock", LockMode::Exclusive, Duration::ZERO).unwrap().expect("free");
         drop(held);
         append(&g, "session.log", b"line\n").unwrap();
         assert_eq!(std::fs::read(d.path().join("s/session.log")).unwrap(), b"line\n");

@@ -1649,7 +1649,7 @@ fn preview_doctor_in_a_session_follows_the_view_and_the_overrides() {
     for config in ["", "[statusline]\nline1 = [[\"tokens\"]]\nline2 = false\nicons = \"fancy\"\n"] {
         let l = preview_report(&p, config, &vars, true);
         assert_eq!(previews(&l), want, "{config}: {l:?}");
-        assert!(!l.iter().any(|x| x.starts_with("statusline: ")), "{l:?}");
+        assert_eq!(l.iter().any(|x| x.starts_with("statusline: icons ignored")), !config.is_empty(), "{l:?}");
     }
 }
 

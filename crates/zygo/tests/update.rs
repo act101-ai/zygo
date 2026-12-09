@@ -685,7 +685,7 @@ mod start {
             ("claude-code --print", true, &on, &["--model", "x", "--print"], &[]),
             // Review finding F2: OpenCode's print mode is the subcommand `run`.
             ("opencode run", true, &on, &["run", "task"], &[]),
-            ("opencode --model m run", true, &on, &["--model", "m", "run", "task"], &[]),
+            ("opencode --log-level debug run", true, &on, &["--log-level", "debug", "run", "task"], &[]),
             ("ZYGO_SESSION", true, &on, &[], &[("ZYGO_SESSION", "01ABC")]),
             // M5 round 2 finding 6: an empty marker counts as set, as AU64 and AU95 count it (`cmd/mod.rs:112-116`).
             ("empty ZYGO_SESSION", true, &on, &[], &[("ZYGO_SESSION", "")]),

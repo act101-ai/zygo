@@ -67,7 +67,7 @@ fn stage(p: &Paths, mk: &str, name: &str, style: &str, repo: Option<&str>) -> St
     let staged = store::stage(&p.plugin_store, mk, t.path(), &copied, &Default::default(), far()).unwrap();
     store::swap_in(&p.plugin_store, &staged).unwrap();
     let mut e = staged.entry;
-    e.origin = repo.map(|r| Origin { repo: r.into(), git_ref: None, sha: None, commit: "a".repeat(40) });
+    e.origin = repo.map(|r| Origin { repo: r.into(), path: None, git_ref: None, sha: None, commit: "a".repeat(40) });
     let mut m = store::read_manifest(&p.plugin_store).unwrap().unwrap_or_default();
     m.marketplaces.insert(mk.into(), PinEntry { source: format!("/x/{mk}"), ..Default::default() });
     m.plugins.retain(|x| !(x.marketplace == e.marketplace && x.plugin == e.plugin));
@@ -243,7 +243,7 @@ fn source_approval_other_plugins_get_a_version_approval_only() {
 
 #[test]
 fn source_approval_team_and_release_pre_approvals_approve_one_digest() {
-    // A team approval for D1.
+    // A team approval row for D1 pre-approves nothing (PH§6.11).
     let fx = Fx::new();
     let p = paths(&fx);
     let d1 = stage(&p, "zygo", "structured-dialog", "A.\n", Some(SD_REPO));
@@ -252,7 +252,7 @@ fn source_approval_team_and_release_pre_approvals_approve_one_digest() {
     );
     let c = cfg(&fx, "", Some(&team), "");
     let sel = selection(&c, None);
-    assert_eq!(approval_of(&p, &sel, &entry(&p, "zygo", "structured-dialog")), Approval::Version);
+    assert_eq!(approval_of(&p, &sel, &entry(&p, "zygo", "structured-dialog")), Approval::Needed);
     stage(&p, "zygo", "structured-dialog", "B.\n", Some(SD_REPO));
     assert_eq!(approval_of(&p, &sel, &entry(&p, "zygo", "structured-dialog")), Approval::Needed);
     assert!(!p.approvals_file.exists());
