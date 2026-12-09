@@ -89,7 +89,8 @@ impl Clock {
 }
 
 /// The `tool_calls` writer of one MCP process (HC§6.9, HC§6.12): one row for each `tools/call` of a listed tool that
-/// the module registry declares, or of a plugin tool that moved out of a module (`PLUGIN_TOOLS`). The row is written after the reply is written and flushed. It holds no argument and
+/// the module registry declares, of a plugin tool that moved out of a module (`PLUGIN_TOOLS`), or of any other plugin
+/// tool (its `module` is the plugin label `<marketplace>:<name>`, D10). The row is written after the reply is written and flushed. It holds no argument and
 /// no reply (HC-C3). The store opens at the first row and is kept; a failed open or insert drops it with no message
 /// (HC§6.9), and the next row opens it again. Each statement waits at most `bound` for a busy database (HC-C6). In
 /// serve mode the process writes its local database (HC-C7). No session id writes no row.
@@ -108,12 +109,13 @@ impl ToolCalls {
         ToolCalls { db, session, bound, clock, store: Mutex::new(None) }
     }
 
-    /// Writes the row of one call of the listed tool `tool`; nothing when there is no session id or the registry does
-    /// not declare `tool` and it is not a plugin tool of `PLUGIN_TOOLS`. A failed open or insert drops the store with no message.
-    fn record(&self, tool: &str, ok: bool, latency_ms: i64) {
+    /// Writes the row of one call of the listed tool `tool`; nothing when there is no session id, or when the registry
+    /// does not declare `tool`, it is not a plugin tool of `PLUGIN_TOOLS` and it has no plugin label `label`. The
+    /// registry row wins over the label. A failed open or insert drops the store with no message.
+    fn record(&self, tool: &str, label: Option<String>, ok: bool, latency_ms: i64) {
         let Some(session) = self.session.as_ref() else { return };
-        let Some(module) = tool_row_module(tool) else { return };
-        let row = ToolCallRow { ts: (self.clock.wall_s)(), session: session.clone(), module: module.into(), tool: tool.into(), ok, latency_ms };
+        let Some(module) = tool_row_module(tool).map(String::from).or(label) else { return };
+        let row = ToolCallRow { ts: (self.clock.wall_s)(), session: session.clone(), module, tool: tool.into(), ok, latency_ms };
         let mut kept = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let done = match kept.take() {
             Some(s) => Ok(s),
@@ -172,7 +174,7 @@ fn serve_with<R: BufRead, W: Write>(agent: Agent, tools: &[Box<dyn Tool>], mut i
             out.flush()?;
         }
         if let (Some(c), Some(called)) = (calls, called) {
-            c.record(&defs[called.tool].name, called.ok, latency_ms);
+            c.record(&defs[called.tool].name, tools[called.tool].plugin_label(), called.ok, latency_ms);
         }
     }
 }

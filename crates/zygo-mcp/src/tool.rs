@@ -43,6 +43,11 @@ impl From<anyhow::Error> for ToolError {
 pub trait Tool: Send + Sync {
     fn def(&self) -> ToolDef;
     fn call(&self, args: serde_json::Value) -> Result<serde_json::Value, ToolError>;
+    /// `<marketplace>:<name>` of the plugin that makes this tool; `None` for a tool of zygo. A call of a tool with a
+    /// label and no registry row writes its `tool_calls` row under the label (design §3.8, D10).
+    fn plugin_label(&self) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
