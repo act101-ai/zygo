@@ -218,36 +218,42 @@ fn table_exists(tx: &rusqlite::Transaction<'_>, name: &str) -> Result<bool> {
 }
 
 /// The text at column `i`, or the empty name (a foreign name, HC§6.13 (1)) when the value is not valid UTF-8.
-fn name_at(r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<String> {
+pub(crate) fn name_at(r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<String> {
     match r.get_ref(i)? {
         rusqlite::types::ValueRef::Text(b) => Ok(std::str::from_utf8(b).map(str::to_owned).unwrap_or_default()),
         _ => Ok(String::new()),
     }
 }
 
-/// The figures of each `(module, tool)` of `tool_calls`, sorted by `module`, then `tool`.
-const TOOL_CALL_STATS_SQL: &str = "WITH c AS (SELECT CASE WHEN typeof(module) = 'text' THEN module ELSE '' END AS module, CASE WHEN typeof(tool) = 'text' THEN tool ELSE '' END AS tool, ok, MIN(MAX(COALESCE(CAST(latency_ms AS INTEGER), 0), 0), ?3) AS ms FROM tool_calls WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)), r AS (SELECT module, tool, ms, ROW_NUMBER() OVER (PARTITION BY module, tool ORDER BY ms) AS rn, COUNT(*) OVER (PARTITION BY module, tool) AS n FROM c), g AS (SELECT module, tool, count(*) AS calls, COALESCE(SUM(ok = 0), 0) AS failed, MAX(ms) AS max_ms FROM c GROUP BY module, tool) SELECT g.module, g.tool, g.calls, g.failed, r.ms, g.max_ms FROM g JOIN r ON r.module = g.module AND r.tool = g.tool AND r.rn = (r.n + 1) / 2 ORDER BY g.module, g.tool";
+/// The calls of `tool_calls`, one row each: the stored `module` and `tool` (a value that is not text is the empty
+/// name), whether it failed and its clamped `latency_ms`.
+const TOOL_CALLS_SQL: &str = "SELECT CASE WHEN typeof(module) = 'text' THEN module ELSE '' END, CASE WHEN typeof(tool) = 'text' THEN tool ELSE '' END, CASE WHEN ok = 0 THEN 1 ELSE 0 END, MIN(MAX(COALESCE(CAST(latency_ms AS INTEGER), 0), 0), ?3) FROM tool_calls WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)";
 
 /// The call figures of `tool_calls` for `f` (`session`, and `ts >= since`), read through `tx`: one value for each
-/// stored `(module, tool)`. Each `latency_ms` is cast to an integer (NULL, in a foreign table shape, is 0) and clamped
-/// to 0 to [`LATENCY_MS_CAP`] (HC§6.13 (1)); the median of an
-/// even count is the lower middle value. A missing table gives no value (HC§6.9).
+/// `(module, tool)` after the name mapping (a name that is not valid UTF-8 is the empty name, so two such names are
+/// one key and their calls count together). Each `latency_ms` is cast to an integer (NULL, in a foreign table shape,
+/// is 0) and clamped to 0 to [`LATENCY_MS_CAP`] (HC§6.13 (1)); the median of an even count is the lower middle value.
+/// A missing table gives no value (HC§6.9).
 pub fn tool_call_stats_in(tx: &rusqlite::Transaction<'_>, f: &Filter) -> Result<Vec<ToolCallStats>> {
     if !table_exists(tx, "tool_calls")? {
         return Ok(vec![]);
     }
-    let mut q = tx.prepare(TOOL_CALL_STATS_SQL)?;
-    let rows = q.query_map(rusqlite::params![f.session, f.since, LATENCY_MS_CAP], |r| {
-        Ok(ToolCallStats {
-            module: name_at(r, 0)?,
-            tool: name_at(r, 1)?,
-            calls: u64_at(r, 2)?,
-            failed: u64_at(r, 3)?,
-            median_ms: u64_at(r, 4)?,
-            max_ms: u64_at(r, 5)?,
+    let mut q = tx.prepare(TOOL_CALLS_SQL)?;
+    let mut keys: BTreeMap<(String, String), (u64, Vec<u64>)> = BTreeMap::new();
+    let mut rows = q.query(rusqlite::params![f.session, f.since, LATENCY_MS_CAP])?;
+    while let Some(r) = rows.next()? {
+        let (failed, ms) = (u64_at(r, 2)?, u64_at(r, 3)?);
+        let key = keys.entry((name_at(r, 0)?, name_at(r, 1)?)).or_default();
+        key.0 += failed;
+        key.1.push(ms);
+    }
+    Ok(keys
+        .into_iter()
+        .map(|((module, tool), (failed, mut ms))| {
+            ms.sort_unstable();
+            ToolCallStats { module, tool, calls: ms.len() as u64, failed, median_ms: ms[(ms.len() + 1) / 2 - 1], max_ms: ms[ms.len() - 1] }
         })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+        .collect())
 }
 
 /// The `Summary` of `f`, read through `tx` (one snapshot).
@@ -295,13 +301,16 @@ pub(crate) fn summary_in(tx: &rusqlite::Transaction<'_>, f: &Filter) -> Result<S
         p,
         |r| u64_at(r, 0),
     )?;
-    let mut q = tx.prepare("SELECT guard_events FROM work_units WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR began_at >= ?2)")?;
-    let blobs = q.query_map(p, |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    for b in blobs {
-        let m: BTreeMap<String, BTreeMap<String, u64>> = serde_json::from_str(&b)?;
-        for (guard, levels) in m {
-            for (level, n) in levels {
-                *sum.guard_events.entry(guard.clone()).or_default().entry(level).or_default() += n;
+    if table_exists(tx, "work_units")? {
+        let mut q = tx.prepare("SELECT guard_events FROM work_units WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR began_at >= ?2)")?;
+        let blobs = q.query_map(p, |r| name_at(r, 0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        for b in blobs {
+            // A value that is not a JSON object of counts adds no events (it is `null` in `metric_rows`).
+            let m: BTreeMap<String, BTreeMap<String, u64>> = serde_json::from_str(&b).unwrap_or_default();
+            for (guard, levels) in m {
+                for (level, n) in levels {
+                    *sum.guard_events.entry(guard.clone()).or_default().entry(level).or_default() += n;
+                }
             }
         }
     }
@@ -318,7 +327,7 @@ mod tests {
         // H§7.4: one indexed SUM per call
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
-        let s = Store { conn, busy_restart: true };
+        let s = Store { conn, busy_restart: true, full: false };
         for (session, stored, view) in [("A", 1000, 100), ("B", 300, 0), ("C", 50, 0)] {
             s.insert_trim(&TrimRow {
                 ts: 1,

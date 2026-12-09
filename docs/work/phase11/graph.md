@@ -38,7 +38,7 @@
 | PX-1 | The launch mode and the status line choose the route that stage 5 serves under `require_zdr`, and a missing key gives `zygo_provider_key_missing` · 3 🥟 | — | DONE | implementation | 57eb9c71; acceptance pass |
 | HH-1 | Every plugin session runs git through the one hardened builder, and `git-ext` set-env passes no variable that makes git run or load other code · 3 🥟 | ST-1 | DONE | implementation | 9e9bfaca; acceptance pass |
 | HH-2 | A plugin call waits no longer than its time left, makes the tmux socket folder only at an absolute path, and never changes zygo's process umask · 3 🥟 | HH-1 | DONE | implementation | 3aece7fa; acceptance pass |
-| US-1 | The usage store reports with bad or missing rows, prunes the plugin tables and counts plugin faults with no usage.db · 5 🥟 | HH-2 | IN-PROGRESS | implementation | wt .worktrees/phase11/US-1; attempts=0 |
+| US-1 | The usage store reports with bad or missing rows, prunes the plugin tables and counts plugin faults with no usage.db · 5 🥟 | HH-2 | DONE | implementation | 2c4ff88b; acceptance pass |
 | LM-1 | A zygo session's `/model` leaves the operator's default model as it was, the PA5 run cleans up, and the `behavesAs` result is a premise record · 5 🥟 | HH-1 | IN-PROGRESS | judgment | wt .worktrees/phase11/LM-1; attempts=0 |
 | OP-2 | An OpenCode launch never reaches the shared service, never doubles `--auto`, sends a pinned pick to the proxy, and runs `acp` · 5 🥟 | OP-1 | DONE | implementation | 6b5049d5; acceptance pass |
 | BG-1 | Every shell group that a subagent's Bash call leaves running blocks the first stop and dies at the stop that passes, on Linux and macOS · 5 🥟 | OP-2 | IN-PROGRESS | judgment | wt .worktrees/phase11/BG-1; attempts=0 |
@@ -52,9 +52,10 @@
 | MP-4 | The vendoring tool of act-lite is gone, and no test of `zygo-plugins` reads the vendored copy · 1 🥟 | MP-3, TR-1, CI-1 | DONE | mechanical | 7531b0d5; acceptance pass |
 | MP-5 | The zygo marketplace tree lists act-lite as an external entry of `act101-ai/act-lite`, and the zygo repository holds no act-lite copy · 2 🥟 | MP-1, MP-2, MP-4, ST-1 | TODO | implementation | — |
 | DR-1 | Each `zygo doctor` line and each launch notice tells the truth about the session · 8 🥟 | ST-1, MP-2 | TODO | judgment | — |
-| SP-1 | Each spec, user doc and module comment named by the phase 11 spec-gap lines states the code as built · 3 🥟 | CI-1, MP-5, DR-1, BG-2, US-1 | TODO | mechanical | — |
-| AL-1 | A `main` of act-lite that zygo's plugin check refuses cannot merge · 1 🥟 | — | TODO | implementation | — |
-| RL-1 | The workspace builds as version 0.9.1, and the global backlog holds no line that phase 11 closed · 1 🥟 | SP-1, ML-1, ML-2, ML-3, PX-1, AL-1 | TODO | mechanical | — |
+| SP-1 | Each spec, user doc and module comment named by the phase 11 spec-gap lines states the code as built · 3 🥟 | CI-1, MP-5, DR-1, BG-2, US-1, SL-1 | TODO | mechanical | — |
+| AL-1 | A `main` of act-lite that zygo's plugin check refuses cannot merge · 1 🥟 | — | DONE | implementation | 8c6fbd77; acceptance pass |
+| SL-1 | The status line and `zygo plan` find the plan of a git worktree · 2 🥟 | — | TODO | implementation | — |
+| RL-1 | The workspace builds as version 0.9.1, and the global backlog holds no line that phase 11 closed · 1 🥟 | SP-1, ML-1, ML-2, ML-3, PX-1, AL-1, SL-1 | TODO | mechanical | — |
 
 ## Log
 

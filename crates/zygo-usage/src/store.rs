@@ -12,6 +12,8 @@ pub struct Store {
     pub(crate) conn: Connection,
     /// False only for [`Store::open_bounded_total`]: its busy wait has one bound for the connection ([`BusyWait::total`]).
     pub(crate) busy_restart: bool,
+    /// True only for the full open ([`Store::open`]): it may add a column that a table lost (PH§6.8).
+    pub(crate) full: bool,
 }
 
 const INSERT_REQUEST: &str = "INSERT INTO requests (ts, session, token_label, agent, agent_version, agent_id, agent_type, request_class, compaction, route, role_requested, role_served, model, provider, profile, passthrough, status, latency_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_usd, adjustments, redactions, repo, work_item, plugin_set) VALUES (:ts, :session, :token_label, :agent, :agent_version, :agent_id, :agent_type, :request_class, :compaction, :route, :role_requested, :role_served, :model, :provider, :profile, :passthrough, :status, :latency_ms, :input_tokens, :output_tokens, :cache_read_tokens, :cache_write_tokens, :estimated_usd, :adjustments, :redactions, :repo, :work_item, :plugin_set)";
@@ -21,15 +23,37 @@ const INSERT_REQUEST_OLD: &str = "INSERT INTO requests (ts, session, token_label
 const INSERT_TRIM: &str = "INSERT INTO trims (ts, session, agent_id, tool, kind, stored_bytes, view_bytes, result_id, command, shaper) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
 const INSERT_TRIM_SEVEN: &str = "INSERT INTO trims (ts, session, agent_id, tool, kind, stored_bytes, view_bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
 
-/// The request insert on `conn`: [`INSERT_REQUEST`], or [`INSERT_REQUEST_OLD`] when `requests` has no `plugin_set`
-/// column (a store opened without the column check; the row is kept without its set).
-fn prepare_insert_request(conn: &Connection) -> Result<rusqlite::CachedStatement<'_>> {
+/// The request insert on `conn`: [`INSERT_REQUEST`]. When `requests` has no `plugin_set` column, a `full` store (the
+/// full open) adds the column and keeps the set id; any other store uses [`INSERT_REQUEST_OLD`] and the row is kept
+/// without its set (O§6.5 item 3).
+fn prepare_insert_request(conn: &Connection, full: bool) -> Result<rusqlite::CachedStatement<'_>> {
     match conn.prepare_cached(INSERT_REQUEST) {
         Ok(st) => Ok(st),
         Err(e) if sqlite_message(&e).is_some_and(|m| m == "table requests has no column named plugin_set") => {
-            Ok(conn.prepare_cached(INSERT_REQUEST_OLD)?)
+            if full {
+                add_column(conn, "requests", "plugin_set", "TEXT")?;
+                Ok(conn.prepare_cached(INSERT_REQUEST)?)
+            } else {
+                Ok(conn.prepare_cached(INSERT_REQUEST_OLD)?)
+            }
         }
         Err(e) => Err(e.into()),
+    }
+}
+
+/// One `requests` row on `conn` (a connection or an open transaction). A `full` store that finds `plugin_set` missing,
+/// at the prepare or at the run (a statement that was prepared before another process dropped the column), adds it
+/// once and writes the row again with its set.
+fn insert_row(conn: &Connection, full: bool, r: &RequestRow) -> Result<()> {
+    let missing = |e: &anyhow::Error| {
+        e.downcast_ref::<rusqlite::Error>().and_then(sqlite_message).is_some_and(|m| m == "table requests has no column named plugin_set")
+    };
+    match bind_request(&mut *prepare_insert_request(conn, full)?, r) {
+        Err(e) if full && missing(&e) => {
+            add_column(conn, "requests", "plugin_set", "TEXT")?;
+            bind_request(&mut *prepare_insert_request(conn, full)?, r)
+        }
+        done => done,
     }
 }
 
@@ -134,11 +158,18 @@ impl BusyWait {
     }
 }
 
-/// The columns the full open adds to an older table, by table, in order: `trims` (O§6.5 item 3), `requests` (PH§6.8).
-const ADDED_COLUMNS: [(&str, &str, &str); 4] =
-    [("trims", "result_id", "TEXT"), ("trims", "command", "TEXT"), ("trims", "shaper", "TEXT"), ("requests", "plugin_set", "TEXT")];
+/// The columns the full open adds to an older table, by table, in order: `trims` (O§6.5 item 3), `requests` and
+/// `plugin_faults` (PH§6.8).
+const ADDED_COLUMNS: [(&str, &str, &str); 6] = [
+    ("trims", "result_id", "TEXT"),
+    ("trims", "command", "TEXT"),
+    ("trims", "shaper", "TEXT"),
+    ("requests", "plugin_set", "TEXT"),
+    ("plugin_faults", "ts", "INTEGER"),
+    ("plugin_sets", "ts", "INTEGER"),
+];
 /// The tables of [`ADDED_COLUMNS`], in order.
-const ADDED_COLUMN_TABLES: [&str; 2] = ["trims", "requests"];
+const ADDED_COLUMN_TABLES: [&str; 4] = ["trims", "requests", "plugin_faults", "plugin_sets"];
 /// The database paths whose added columns this process has checked (O§6.5 item 3: one time per process).
 static TRIM_COLUMNS_CHECKED: std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
@@ -173,17 +204,31 @@ fn missing_trim_columns(conn: &Connection, report_missing: &[&str]) -> rusqlite:
     missing_columns(conn, "trims", report_missing)
 }
 
-/// Adds each column of `missing_columns`, table by table. "duplicate column name" means another process added it
-/// first: success.
-fn add_columns(conn: &Connection, report_missing: &[&str]) -> rusqlite::Result<()> {
+/// Adds one column. "duplicate column name" means another process added it first: success.
+fn add_column(conn: &Connection, table: &str, name: &str, ty: &str) -> rusqlite::Result<()> {
+    match conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {ty}")) {
+        Err(e) if !sqlite_message(&e).is_some_and(|m| m.starts_with("duplicate column name")) => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Adds each column of `missing_columns`, table by table, then dates each `plugin_faults` row that has no `ts`: with
+/// the `ts` of its session's `plugin_sessions` row, else with `now`; and each `plugin_sets` row that has no `ts`: with
+/// the earliest `ts` of a `plugin_sessions` row that names the set, else with `now`. A second call changes nothing.
+fn add_columns(conn: &Connection, report_missing: &[&str], now: i64) -> rusqlite::Result<()> {
     for table in ADDED_COLUMN_TABLES {
         for (name, ty) in missing_columns(conn, table, report_missing)? {
-            match conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {ty}")) {
-                Err(e) if !sqlite_message(&e).is_some_and(|m| m.starts_with("duplicate column name")) => return Err(e),
-                _ => {}
-            }
+            add_column(conn, table, name, ty)?;
         }
     }
+    conn.execute(
+        "UPDATE plugin_faults SET ts = COALESCE((SELECT s.ts FROM plugin_sessions s WHERE s.session = plugin_faults.session), ?1) WHERE ts IS NULL",
+        [now],
+    )?;
+    conn.execute(
+        "UPDATE plugin_sets SET ts = COALESCE((SELECT MIN(s.ts) FROM plugin_sessions s WHERE s.plugin_set = plugin_sets.set_id), ?1) WHERE ts IS NULL",
+        [now],
+    )?;
     Ok(())
 }
 
@@ -227,7 +272,7 @@ impl Store {
                 }
                 conn.execute_batch(SCHEMA)?;
                 if let Some(report_missing) = column_check {
-                    add_columns(&conn, report_missing)?;
+                    add_columns(&conn, report_missing, time::OffsetDateTime::now_utc().unix_timestamp())?;
                 }
                 if version < SCHEMA_VERSION {
                     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -249,7 +294,7 @@ impl Store {
             TRIM_COLUMNS_CHECKED.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf());
         }
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        Ok(Store { conn, busy_restart: true })
+        Ok(Store { conn, busy_restart: true, full: true })
     }
 
     /// For readers on a short deadline (the status line): no directory or file is created, no migration, no busy
@@ -261,7 +306,7 @@ impl Store {
         if version != SCHEMA_VERSION {
             return Err(anyhow!("usage database schema version {version} is not {SCHEMA_VERSION}"));
         }
-        Ok(Store { conn, busy_restart: true })
+        Ok(Store { conn, busy_restart: true, full: false })
     }
 
     /// The bounded open of the MCP server's read-back write (O§7.11): each statement waits at most
@@ -280,6 +325,36 @@ impl Store {
         Store::open_with_wait(path, BusyWait::total(bound))
     }
 
+    /// As [`Store::open_bounded`], but a missing file is created with the full schema, under the same bound (no retry
+    /// loop): the open of a fault write, which must reach the count of the next process (PH§6.5). An existing file is
+    /// opened as `open_bounded` opens it: nothing is created in it. A read of the count uses `open_bounded`.
+    pub fn open_bounded_create(path: &Path, bound: Duration) -> Result<Store> {
+        if !path.exists() {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut conn = Connection::open(path)?;
+            let mut wait = BusyWait::new(bound);
+            conn.busy_handler(Some(move |count: i32| match wait.next(count, Instant::now()) {
+                Some(sleep) => {
+                    std::thread::sleep(sleep);
+                    true
+                }
+                None => false,
+            }))?;
+            let mode: String = conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
+            if mode != "wal" {
+                return Err(anyhow!("journal_mode is {mode}"));
+            }
+            let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            if version == 0 {
+                conn.execute_batch(SCHEMA)?;
+                conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+        }
+        Store::open_bounded(path, bound)
+    }
+
     fn open_with_wait(path: &Path, mut wait: BusyWait) -> Result<Store> {
         let busy_restart = wait.restart;
         let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
@@ -295,7 +370,7 @@ impl Store {
             return Err(anyhow!("usage database schema version {version} is not {SCHEMA_VERSION}"));
         }
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        Ok(Store { conn, busy_restart })
+        Ok(Store { conn, busy_restart, full: false })
     }
 
     /// True when the busy wait's clock restarts at each step ([`BusyWait::new`]); false for one bound on the connection.
@@ -310,7 +385,7 @@ impl Store {
     }
 
     pub fn insert_request(&self, r: &RequestRow) -> Result<()> {
-        bind_request(&mut *prepare_insert_request(&self.conn)?, r)
+        insert_row(&self.conn, self.full, r)
     }
 
     /// One `upstream_errors` row (§14, FIX-10).
@@ -321,7 +396,7 @@ impl Store {
     /// The request row and its `upstream_errors` row in one `BEGIN IMMEDIATE` transaction: both or neither (FIX-10 M3).
     pub fn insert_request_and_error(&self, r: &RequestRow, e: &UpstreamErrorRow) -> Result<()> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        bind_request(&mut *prepare_insert_request(&tx)?, r)?;
+        insert_row(&tx, self.full, r)?;
         insert_error(&tx, e)?;
         tx.commit()?;
         Ok(())
@@ -359,11 +434,8 @@ impl Store {
         if stored {
             return Ok(0);
         }
-        {
-            let mut stmt = prepare_insert_request(&tx)?;
-            for r in rows {
-                bind_request(&mut stmt, r)?;
-            }
+        for r in rows {
+            insert_row(&tx, self.full, r)?;
         }
         tx.commit()?;
         Ok(rows.len())
@@ -389,11 +461,8 @@ impl Store {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM requests WHERE session = ?1", [session])?;
         tx.execute("DELETE FROM upstream_errors WHERE session = ?1", [session])?;
-        {
-            let mut stmt = prepare_insert_request(&tx)?;
-            for r in rows {
-                bind_request(&mut stmt, r)?;
-            }
+        for r in rows {
+            insert_row(&tx, self.full, r)?;
         }
         tx.commit()?;
         Ok(rows.len())
@@ -475,6 +544,23 @@ impl Store {
         tx.execute("DELETE FROM readbacks WHERE ts < ?1", [cutoff])?;
         tx.execute("DELETE FROM tool_calls WHERE ts < ?1", [cutoff])?;
         tx.execute("DELETE FROM work_units WHERE began_at < ?1", [cutoff])?;
+        // The plugin tables (PH§6.8). A fault row with no `ts` (a table that no full open has dated) is kept.
+        if has_column(&tx, "plugin_faults", "ts")? {
+            tx.execute("DELETE FROM plugin_faults WHERE ts < ?1", [cutoff])?;
+        }
+        tx.execute("DELETE FROM plugin_sessions WHERE ts < ?1", [cutoff])?;
+        let named_by_requests = if has_column(&tx, "requests", "plugin_set")? {
+            " AND set_id NOT IN (SELECT plugin_set FROM requests WHERE plugin_set IS NOT NULL)"
+        } else {
+            ""
+        };
+        // A set younger than the cutoff stays: its `plugin_sessions` row may not be written yet. A set with no `ts` stays.
+        if has_column(&tx, "plugin_sets", "ts")? {
+            tx.execute(
+                &format!("DELETE FROM plugin_sets WHERE ts < ?1 AND set_id NOT IN (SELECT plugin_set FROM plugin_sessions){named_by_requests}"),
+                [cutoff],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -488,13 +574,27 @@ impl Store {
             return Err(anyhow!("plugin set names plugin {:?} twice", w[0]));
         }
         let id = plugin_set_id(rows);
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        // The write dates the set, also a set that is stored already: the prune keeps a set younger than its cutoff, so
+        // a set that waits for its `plugin_sessions` row is never deleted (a table with no `ts` is written without it).
+        match tx.prepare_cached("INSERT OR IGNORE INTO plugin_sets (set_id, plugin, version, digest, interface, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
         {
-            let mut st =
-                tx.prepare_cached("INSERT OR IGNORE INTO plugin_sets (set_id, plugin, version, digest, interface) VALUES (?1, ?2, ?3, ?4, ?5)")?;
-            for r in rows {
-                st.execute(rusqlite::params![id, r.plugin, r.version, r.digest, r.interface])?;
+            Ok(mut st) => {
+                for r in rows {
+                    st.execute(rusqlite::params![id, r.plugin, r.version, r.digest, r.interface, now])?;
+                }
+                drop(st);
+                tx.execute("UPDATE plugin_sets SET ts = ?2 WHERE set_id = ?1", rusqlite::params![id, now])?;
             }
+            Err(e) if sqlite_message(&e).is_some_and(|m| m == "table plugin_sets has no column named ts") => {
+                let mut st =
+                    tx.prepare_cached("INSERT OR IGNORE INTO plugin_sets (set_id, plugin, version, digest, interface) VALUES (?1, ?2, ?3, ?4, ?5)")?;
+                for r in rows {
+                    st.execute(rusqlite::params![id, r.plugin, r.version, r.digest, r.interface])?;
+                }
+            }
+            Err(e) => return Err(e.into()),
         }
         tx.commit()?;
         Ok(id)
@@ -526,12 +626,23 @@ impl Store {
     /// Adds one fault of `plugin` at extension point `point` with `kind` (trap, deadline, memory) in `session` (PH§6.5,
     /// PH§6.8) and returns the count after the add.
     pub fn add_plugin_fault(&self, session: &str, plugin: &str, point: &str, kind: &str) -> Result<u32> {
-        Ok(self
-            .conn
-            .prepare_cached(
-                "INSERT INTO plugin_faults (session, plugin, point, kind, count) VALUES (?1, ?2, ?3, ?4, 1) ON CONFLICT(session, plugin, point, kind) DO UPDATE SET count = count + 1 RETURNING count",
-            )?
-            .query_row(rusqlite::params![session, plugin, point, kind], |r| r.get(0))?)
+        self.add_plugin_fault_at(session, plugin, point, kind, time::OffsetDateTime::now_utc().unix_timestamp())
+    }
+
+    /// [`Store::add_plugin_fault`] with `now` (Unix seconds) in place of the clock read: the `ts` of the row. On a
+    /// table that has no `ts` yet (no full open has upgraded it), the fault is kept without `ts`; the next full open
+    /// dates the row.
+    #[doc(hidden)]
+    pub fn add_plugin_fault_at(&self, session: &str, plugin: &str, point: &str, kind: &str, now: i64) -> Result<u32> {
+        const WITH_TS: &str = "INSERT INTO plugin_faults (session, plugin, point, kind, count, ts) VALUES (?1, ?2, ?3, ?4, 1, ?5) ON CONFLICT(session, plugin, point, kind) DO UPDATE SET count = count + 1, ts = excluded.ts RETURNING count";
+        const NO_TS: &str = "INSERT INTO plugin_faults (session, plugin, point, kind, count) VALUES (?1, ?2, ?3, ?4, 1) ON CONFLICT(session, plugin, point, kind) DO UPDATE SET count = count + 1 RETURNING count";
+        match self.conn.prepare_cached(WITH_TS) {
+            Ok(mut st) => Ok(st.query_row(rusqlite::params![session, plugin, point, kind, now], |r| r.get(0))?),
+            Err(e) if sqlite_message(&e).is_some_and(|m| m == "table plugin_faults has no column named ts") => {
+                Ok(self.conn.prepare_cached(NO_TS)?.query_row(rusqlite::params![session, plugin, point, kind], |r| r.get(0))?)
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// The faults of `plugin` in `session`, over every point and kind (PH§6.5): the count that turns it off.

@@ -320,9 +320,9 @@ fn metrics_module_report_writes_nothing() {
     assert!(!t.0.join("usage.db-wal").exists(), "a -wal file is left");
 }
 
-#[test] // P2: one bad `guard_events` row fails the usage report; the module report reads no `guard_events` since PH-24
+#[test] // P2: one bad `guard_events` row adds no events to the usage report (US-1); the module report reads no `guard_events` since PH-24
         // (the plugin `zygo-work` gets the row with `null`, `Store::metric_rows`)
-fn metrics_invalid_guard_events_json_fails_as_the_usage_report() {
+fn metrics_invalid_guard_events_json_adds_no_events_to_the_usage_report() {
     let (t, st) = filled();
     Connection::open(t.db())
         .unwrap()
@@ -332,7 +332,7 @@ fn metrics_invalid_guard_events_json_fails_as_the_usage_report() {
             [],
         )
         .unwrap();
-    assert!(st.report(&f0(), &all).is_err());
+    assert!(st.report(&f0(), &all).is_ok());
     assert!(st.module_report(&f0(), &all).is_ok());
     assert!(st.report(&fs(), &all).is_ok());
     assert!(st.module_report(&fs(), &all).is_ok());

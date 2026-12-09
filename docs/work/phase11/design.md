@@ -262,3 +262,5 @@ Base spec `docs/specs/2026-11-18-zygo-design.md`: §15.1 "Layout" (the source fo
 ## Changes
 
 - D102 (replaces D94): §4.10 items 1 and 2 are lead work, node AL-1, not operator actions. Item 1 was already in place on 2026-12-08 (ruleset `default` of `act101-ai/act-lite`). The text of §4.10 stays.
+
+- D105: node SL-1 (2 🥟) fixes the plan root of a git worktree for the status line and `zygo plan`; RL-1 depends on it. Phase 11 is 83 🥟.
