@@ -132,11 +132,6 @@ pub fn serve_recorded<R: BufRead, W: Write>(agent: Agent, tools: &[Box<dyn Tool>
     serve_with(agent, tools, input, out, Some(calls))
 }
 
-/// Serves stdio and records nothing; `zygo mcp` uses [`serve_recorded`].
-pub fn serve_stdio(agent: Agent, tools: Vec<Box<dyn Tool>>) -> Result<()> {
-    serve(agent, &tools, io::stdin().lock(), io::stdout().lock())
-}
-
 pub fn serve<R: BufRead, W: Write>(agent: Agent, tools: &[Box<dyn Tool>], input: R, out: W) -> Result<()> {
     serve_with(agent, tools, input, out, None)
 }
