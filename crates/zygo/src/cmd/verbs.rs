@@ -380,8 +380,8 @@ pub(crate) fn mirror(ctx: &VerbCtx, dir: &SessionDir, value: Mirror) -> anyhow::
 }
 
 /// D1: the one change path of the session setting verbs; `m` is the config without session overrides.
-/// Order: O2, the limits of the new setting, `overrides.json` (and the PATCH for `redaction content`), the mirror of
-/// `overrides.json` into the member record once the outcome is final (AU105), user config.
+/// Order: O2, the limits of the new setting, user config (`--save`), `overrides.json` (and the PATCH for `redaction content`), the mirror of
+/// `overrides.json` into the member record once the outcome is final (AU105).
 pub fn set_session(ctx: &VerbCtx, m: &Merged, c: SessionChange) -> anyhow::Result<String> {
     let SessionChange { verb, words, setting } = c;
     if ctx.session_dir.is_none() && !ctx.save {
@@ -412,6 +412,10 @@ pub fn set_session(ctx: &VerbCtx, m: &Merged, c: SessionChange) -> anyhow::Resul
     // From the bytes read above, by the parse rule of `Overrides::load`: the file is opened once (M4 review round 3).
     let mut next = Overrides::parse(old.as_deref());
     setting.apply(&mut next);
+    // With `--save`, user config is written first: a save that fails changes nothing else.
+    if ctx.save {
+        setting.save(&ctx.paths.config_file).map_err(|e| anyhow!("zygo {verb}: saving to user config failed: {e}"))?;
+    }
     next.save(dir)?;
     let mut lost: Option<ClientError> = None;
     if let (Some(client), Setting::RedactionContent(b)) = (client, &setting) {
@@ -436,7 +440,6 @@ pub fn set_session(ctx: &VerbCtx, m: &Merged, c: SessionChange) -> anyhow::Resul
     if !ctx.save {
         return Ok(format!("{done}{note}"));
     }
-    setting.save(&ctx.paths.config_file).map_err(|e| anyhow!("{done}; saving to user config failed: {e}{note}"))?;
     Ok(format!("{done}; saved to user config{note}"))
 }
 
@@ -739,7 +742,8 @@ pub(crate) mod tests {
             assert!(e.starts_with("redaction failed: zygo proxy unreachable: "), "{what}: {e}");
             assert!(e.ends_with("; the session may already use the new setting"), "{what}: {e}");
             assert_eq!(ov(&s), Overrides { work_units: Some(false), redaction_content: Some(false), ..Default::default() });
-            assert!(!d.path().join("config.toml").exists(), "{what}");
+            // `--save` writes user config before the session change, so it is written when the PATCH is lost.
+            assert!(d.path().join("config.toml").exists(), "{what}");
             no_tmp_files(&s);
         }
     }
@@ -773,18 +777,51 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn user_config_failure_after_the_session_change() {
+    fn user_config_failure_changes_nothing() {
+        use std::time::Duration;
+        use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
+        use zygo_workspace::state::{MemberRecord, MemberState, Phase};
+        const WS: &str = "0123456789abcdef";
+        const PANE: &str = "kaaaaaaaa";
         let d = TempDir::new().unwrap();
-        let dir = sd(d.path());
-        let m = m0(&ctx(d.path(), Some(&dir)));
+        let (h, id, dir) = proxy(d.path());
+        let member = Member { ws_id: WS.into(), pane: PANE.into(), ..Default::default() };
+        SessionView { session: id.clone(), workspace: Some(ViewWorkspace { member, ..Default::default() }), ..Default::default() }
+            .save(&SessionDir::new(dir.clone()))
+            .unwrap();
+        let c0 = ctx(d.path(), Some(&dir));
+        let store = Store::open(&c0.paths, WS);
+        let rec = MemberRecord {
+            zygo_session: Some(id.clone()),
+            state: MemberState::Running,
+            ..MemberRecord::new("claude-code".parse::<zygo_core::Agent>().unwrap())
+        };
+        store
+            .update(Duration::from_secs(5), &mut |w| {
+                w.name = "app".into();
+                w.tmux_session = "zygo-app".into();
+                w.common_dir = "/srv/app/.git".into();
+                w.main_root = "/srv/app".into();
+                w.loadout = "solo".into();
+                w.phase = Phase::Up;
+                w.members = BTreeMap::from([(PANE.to_string(), rec.clone())]);
+                Ok(())
+            })
+            .unwrap();
+        let m = m0(&c0);
+        let before = h.session(&id).unwrap().settings().redaction_content;
         let bad = d.path().join("bad.toml");
         std::fs::write(&bad, "features = 3\n").unwrap();
         let c = VerbCtx { save: true, paths: Paths { config_file: bad.clone(), ..paths(d.path()) }, ..ctx(d.path(), Some(&dir)) };
-        let e = set_session(&c, &m, units_off()).unwrap_err();
-        assert_eq!(e.to_string(), "units off for this session; saving to user config failed: user config: features is not a table");
-        assert!(e.downcast_ref::<UsageError>().is_none());
-        assert_eq!(ov(&dir).work_units, Some(false));
-        assert_eq!(std::fs::read_to_string(&bad).unwrap(), "features = 3\n");
+        for change in [units_off(), redaction_off()] {
+            let e = set_session(&c, &m, change).unwrap_err();
+            assert!(e.to_string().ends_with("saving to user config failed: user config: features is not a table"), "{e}");
+            assert!(e.downcast_ref::<UsageError>().is_none());
+            assert!(!dir.join("overrides.json").exists());
+            assert_eq!(h.session(&id).unwrap().settings().redaction_content, before);
+            assert_eq!(store.read().unwrap().unwrap().members[PANE], rec);
+            assert_eq!(std::fs::read_to_string(&bad).unwrap(), "features = 3\n");
+        }
     }
 
     #[test]
