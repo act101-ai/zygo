@@ -160,15 +160,16 @@ impl BusyWait {
 
 /// The columns the full open adds to an older table, by table, in order: `trims` (O§6.5 item 3), `requests` and
 /// `plugin_faults` (PH§6.8).
-const ADDED_COLUMNS: [(&str, &str, &str); 5] = [
+const ADDED_COLUMNS: [(&str, &str, &str); 6] = [
     ("trims", "result_id", "TEXT"),
     ("trims", "command", "TEXT"),
     ("trims", "shaper", "TEXT"),
     ("requests", "plugin_set", "TEXT"),
     ("plugin_faults", "ts", "INTEGER"),
+    ("plugin_sets", "ts", "INTEGER"),
 ];
 /// The tables of [`ADDED_COLUMNS`], in order.
-const ADDED_COLUMN_TABLES: [&str; 3] = ["trims", "requests", "plugin_faults"];
+const ADDED_COLUMN_TABLES: [&str; 4] = ["trims", "requests", "plugin_faults", "plugin_sets"];
 /// The database paths whose added columns this process has checked (O§6.5 item 3: one time per process).
 static TRIM_COLUMNS_CHECKED: std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
@@ -212,7 +213,8 @@ fn add_column(conn: &Connection, table: &str, name: &str, ty: &str) -> rusqlite:
 }
 
 /// Adds each column of `missing_columns`, table by table, then dates each `plugin_faults` row that has no `ts`: with
-/// the `ts` of its session's `plugin_sessions` row, else with `now`. A second call changes nothing.
+/// the `ts` of its session's `plugin_sessions` row, else with `now`; and each `plugin_sets` row that has no `ts`: with
+/// the earliest `ts` of a `plugin_sessions` row that names the set, else with `now`. A second call changes nothing.
 fn add_columns(conn: &Connection, report_missing: &[&str], now: i64) -> rusqlite::Result<()> {
     for table in ADDED_COLUMN_TABLES {
         for (name, ty) in missing_columns(conn, table, report_missing)? {
@@ -221,6 +223,10 @@ fn add_columns(conn: &Connection, report_missing: &[&str], now: i64) -> rusqlite
     }
     conn.execute(
         "UPDATE plugin_faults SET ts = COALESCE((SELECT s.ts FROM plugin_sessions s WHERE s.session = plugin_faults.session), ?1) WHERE ts IS NULL",
+        [now],
+    )?;
+    conn.execute(
+        "UPDATE plugin_sets SET ts = COALESCE((SELECT MIN(s.ts) FROM plugin_sessions s WHERE s.plugin_set = plugin_sets.set_id), ?1) WHERE ts IS NULL",
         [now],
     )?;
     Ok(())
@@ -548,7 +554,13 @@ impl Store {
         } else {
             ""
         };
-        tx.execute(&format!("DELETE FROM plugin_sets WHERE set_id NOT IN (SELECT plugin_set FROM plugin_sessions){named_by_requests}"), [])?;
+        // A set younger than the cutoff stays: its `plugin_sessions` row may not be written yet. A set with no `ts` stays.
+        if has_column(&tx, "plugin_sets", "ts")? {
+            tx.execute(
+                &format!("DELETE FROM plugin_sets WHERE ts < ?1 AND set_id NOT IN (SELECT plugin_set FROM plugin_sessions){named_by_requests}"),
+                [cutoff],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -562,13 +574,27 @@ impl Store {
             return Err(anyhow!("plugin set names plugin {:?} twice", w[0]));
         }
         let id = plugin_set_id(rows);
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        // The write dates the set, also a set that is stored already: the prune keeps a set younger than its cutoff, so
+        // a set that waits for its `plugin_sessions` row is never deleted (a table with no `ts` is written without it).
+        match tx.prepare_cached("INSERT OR IGNORE INTO plugin_sets (set_id, plugin, version, digest, interface, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
         {
-            let mut st =
-                tx.prepare_cached("INSERT OR IGNORE INTO plugin_sets (set_id, plugin, version, digest, interface) VALUES (?1, ?2, ?3, ?4, ?5)")?;
-            for r in rows {
-                st.execute(rusqlite::params![id, r.plugin, r.version, r.digest, r.interface])?;
+            Ok(mut st) => {
+                for r in rows {
+                    st.execute(rusqlite::params![id, r.plugin, r.version, r.digest, r.interface, now])?;
+                }
+                drop(st);
+                tx.execute("UPDATE plugin_sets SET ts = ?2 WHERE set_id = ?1", rusqlite::params![id, now])?;
             }
+            Err(e) if sqlite_message(&e).is_some_and(|m| m == "table plugin_sets has no column named ts") => {
+                let mut st =
+                    tx.prepare_cached("INSERT OR IGNORE INTO plugin_sets (set_id, plugin, version, digest, interface) VALUES (?1, ?2, ?3, ?4, ?5)")?;
+                for r in rows {
+                    st.execute(rusqlite::params![id, r.plugin, r.version, r.digest, r.interface])?;
+                }
+            }
+            Err(e) => return Err(e.into()),
         }
         tx.commit()?;
         Ok(id)

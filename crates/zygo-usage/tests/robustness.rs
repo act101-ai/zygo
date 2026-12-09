@@ -164,6 +164,7 @@ fn prune_at_deletes_old_plugin_rows_and_the_sets_that_nothing_names() {
     let (old, new) = (now - 3 * 86_400, now - 3600);
     let set = |n: &str| s.insert_plugin_set(&[PluginSetRow { plugin: n.into(), version: "1".into(), digest: "d".into(), interface: 1 }]).unwrap();
     let (kept_by_session, kept_by_request, orphan, old_session_only) = (set("a"), set("b"), set("c"), set("d"));
+    raw(&t.db()).execute("UPDATE plugin_sets SET ts = ?1", [old]).unwrap();
     s.insert_plugin_session("new", &kept_by_session, new).unwrap();
     s.insert_plugin_session("old", &old_session_only, old).unwrap();
     s.insert_request(&RequestRow { ts: new, session: "r".into(), plugin_set: Some(kept_by_request.clone()), ..Default::default() }).unwrap();
@@ -232,4 +233,51 @@ fn a_full_open_store_keeps_the_set_id_when_requests_lost_its_column() {
     let row = RequestRow { session: "C".into(), ..row };
     s.insert_requests(&[row]).unwrap();
     assert_eq!(s.requests_for_session("C").unwrap()[0].plugin_set.as_deref(), Some("setx"));
+}
+
+fn one_set(s: &Store, name: &str) -> String {
+    s.insert_plugin_set(&[PluginSetRow { plugin: name.into(), version: "1".into(), digest: "d".into(), interface: 1 }]).unwrap()
+}
+
+#[test]
+fn prune_at_keeps_a_new_set_that_has_no_session_row_yet() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let id = one_set(&s, "young");
+    s.prune_at(1, now).unwrap();
+    assert_eq!(s.plugin_set(&id).unwrap().len(), 1);
+    // A set that an old row held and a new launch writes again is young again.
+    raw(&t.db()).execute("UPDATE plugin_sets SET ts = 1", []).unwrap();
+    assert_eq!(one_set(&s, "young"), id);
+    s.prune_at(1, now).unwrap();
+    assert_eq!(s.plugin_set(&id).unwrap().len(), 1);
+}
+
+#[test]
+fn prune_at_deletes_an_old_set_that_nothing_names() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let (old, young) = (one_set(&s, "old"), one_set(&s, "young"));
+    raw(&t.db()).execute("UPDATE plugin_sets SET ts = ?1 WHERE set_id = ?2", rusqlite::params![now - 3 * 86_400, old]).unwrap();
+    s.prune_at(1, now).unwrap();
+    assert!(s.plugin_set(&old).unwrap().is_empty());
+    assert_eq!(s.plugin_set(&young).unwrap().len(), 1);
+}
+
+#[test]
+fn a_full_open_dates_the_sets_of_an_older_table_from_their_sessions() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    let (named, loose) = (one_set(&s, "named"), one_set(&s, "loose"));
+    s.insert_plugin_session("a", &named, 9000).unwrap();
+    s.insert_plugin_session("b", &named, 7000).unwrap();
+    drop(s);
+    raw(&t.db()).execute_batch("ALTER TABLE plugin_sets DROP COLUMN ts").unwrap();
+    let before = time::OffsetDateTime::now_utc().unix_timestamp();
+    drop(Store::open_with_column_check(&t.db(), &[]).unwrap());
+    let ts = |id: &str| raw(&t.db()).query_row("SELECT ts FROM plugin_sets WHERE set_id = ?1", [id], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(ts(&named), 7000);
+    assert!(ts(&loose) >= before);
 }

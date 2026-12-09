@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS plugin_sets (
     version TEXT NOT NULL,
     digest TEXT NOT NULL,
     interface INTEGER NOT NULL, -- the zygo:host major the plugin is bound to
+    ts INTEGER,                -- Unix seconds of the last write of the set; the prune keeps a set younger than its cutoff
     PRIMARY KEY (set_id, plugin)
 );
 CREATE TABLE IF NOT EXISTS plugin_sessions (
