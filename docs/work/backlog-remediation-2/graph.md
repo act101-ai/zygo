@@ -28,11 +28,11 @@
 | A1 | A provider account name that is a path, a device name or ends in `.` is refused by `config check`, and `zygo auth add` refuses a case-only twin · 2 🥟 | — | DONE | implementation | 14d5a81f; acceptance pass |
 | A2 | A `github:` marketplace source with `.` or `..` as the owner or the repo is refused · 1 🥟 | — | DONE | implementation | ff403ee4; acceptance pass |
 | A6 | A Codex token refresh through a symbolic link at `auth.json` writes the link target and keeps the link · 1 🥟 | — | DONE | judgment | 4efefea8; acceptance pass |
-| A7 | A process group whose leader is gone is killed only when a live member proves it is the group the Bash call left · 2 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-2/A7; attempts=0 |
-| B1 | A user `[provider.claude.flags]` table with no `kind` keeps the built-in `claude` kind and its route · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/B1; attempts=0 |
+| A7 | A process group whose leader is gone is killed only when a live member proves it is the group the Bash call left · 2 🥟 | — | DONE | judgment | 70ef9f05; acceptance pass |
+| B1 | A user `[provider.claude.flags]` table with no `kind` keeps the built-in `claude` kind and its route · 2 🥟 | — | DONE | implementation | 7d406963; acceptance pass |
 | B2 | A request whose served candidates lack their key gets `zygo_provider_key_missing`, also when another candidate is skipped by `require_zdr` or a refused URL · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/B2; attempts=0 |
-| B3 | A non-streaming Codex client gets the collected answer of a stream larger than `COPY_MAX` · 2 🥟 | A6 | TODO | judgment | — |
-| B4 | A status-line poll reads a `keychain:` key from the OS key store at most once in 60 seconds · 2 🥟 | — | TODO | implementation | — |
+| B3 | A non-streaming Codex client gets the collected answer of a stream larger than `COPY_MAX` · 2 🥟 | A6 | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-2/B3; attempts=0 |
+| B4 | A status-line poll reads a `keychain:` key from the OS key store at most once in 60 seconds · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/B4; attempts=0 |
 | B5 | A launch whose default style plugin has two or more styles prints one warning line with the doctor's reason · 1 🥟 | — | TODO | implementation | — |
 | B6 | A failed team read in the plugin migration prints one warning line · 1 🥟 | — | TODO | implementation | — |
 | B7 | Each hook call of the workspace plugin gets its own wait, also in a reused plugin instance · 1 🥟 | — | TODO | implementation | — |
