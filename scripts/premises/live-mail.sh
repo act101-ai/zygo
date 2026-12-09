@@ -547,8 +547,39 @@ en_ws() { _f=$(ls "$H"/.local/state/zygo/workspaces/*/workspace.json 2>/dev/null
 en_member() {
   jq -r '[.members | to_entries[] | select(.value.direct == true)] | if length == 1 and .[0].value.state == "running" and ((.[0].value.name // "") != "") then "\(.[0].key) \(.[0].value.name)" else empty end' "$1" 2>/dev/null
 }
+# en_plugins: the default plugin set (the plugins of plugins/, built by build-plugins.sh) in a local git marketplace
+# `en-set` (tag v1.0.0, no network), selected by `default_on` in the run's config, then synced and approved in the
+# run's home, before the first zygo launch of the run. `zygo workspace` is a verb of the plugin zygo-workspace.
+en_plugins() {
+  CARGO_NET_OFFLINE=true sh "$REPO_DIR/scripts/build-plugins.sh" >"$RUN/plugins-build.txt" 2>&1 || return 1
+  _pd="$REPO_DIR/target/plugins"; _mk="$RUN/en-set"; _on=""; _ents=""
+  for _d in "$_pd"/*/; do
+    [ -f "$_d/zygo/plugin.wasm" ] || continue
+    _n=$(basename "$_d"); _on="$_on --enable $_n"
+    mkdir -p "$_mk/plugins/$_n" && cp -R "$_d/.claude-plugin" "$_d/zygo" "$_mk/plugins/$_n/" || return 1
+    _v=$(jq -r .version "$_d/.claude-plugin/plugin.json") || return 1
+    _ents="$_ents$(jq -nc --arg n "$_n" --arg v "$_v" '{name: $n, source: "./plugins/\($n)", description: "The zygo plugin \($n).", version: $v}')
+"
+  done
+  [ -n "$_on" ] || return 1
+  mkdir -p "$_mk/.claude-plugin"
+  printf '%s' "$_ents" | jq -sc '{name: "en-set", owner: {name: "en-set"}, plugins: .}' >"$_mk/.claude-plugin/marketplace.json" || return 1
+  _eg() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$_mk" -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
+  { _eg init -q -b main && _eg add -A && _eg commit -q -m en-set && _eg tag v1.0.0; } >/dev/null 2>&1 || return 1
+  # the config entry of the marketplace selects the set (`default_on`)
+  _names=$(printf '%s\n' $_on | grep -v -- '^--enable$' | sed 's/.*/"&"/' | paste -sd, -)
+  printf '\n[[marketplace]]\nname = "en-set"\nsource = "%s"\nref = "v1.0.0"\ndefault_on = [%s]\n' "$_mk" "$_names" >>"$RUN/zygo.toml"
+  # sync and approve, as the user does (`zygo plugins sync`, `zygo plugins approve`). The sync exits 1 (partial) because
+  # any other marketplace has no network; the approval of each plugin shows that the set is in.
+  {
+    (cd "$R" && en_env zygo plugins sync) || true
+    for _d in "$_pd"/*/; do
+      [ -f "$_d/zygo/plugin.wasm" ] && { (cd "$R" && en_env zygo plugins approve "en-set:$(basename "$_d")" --yes) || return 1; }
+    done
+  } >"$RUN/plugins-add.txt" 2>&1
+}
 part_en() {
-  ALL_L="LC_EN:L.1 LC_EN:L.2 LC_EN:L.3 LC_EN:L.4 LC_EN:L.5"
+  ALL_L="LC_EN:L.1 LC_EN:L.2 LC_EN:L.2n LC_EN:L.3 LC_EN:L.4 LC_EN:L.5"
   ALL_1="EN1:1.1 EN1:1.2 EN1:1.3"
   U=$(id -un)
   live_run en1
@@ -567,6 +598,9 @@ part_en() {
   start_mock "$RUN/rules.json"
   mock_config "$RUN/zygo.toml"
   mkdir -p "$RUN/zbin" && ln -s "$ZYGO_BIN" "$RUN/zbin/zygo"
+  if ! en_plugins; then
+    rest "the default plugin set was not built, added or approved (plugins-build.txt, plugins-add.txt in the run folder)" $ALL_L $ALL_1; return
+  fi
   # officialMarketplaceAutoInstall*: the state Claude Code itself writes when the auto-install is blocked by policy
   python3 -I - "$H/.claude/.claude.json" "$DUMMY_KEY" "$W" "$WR" <<'PY'
 import json, sys
@@ -598,7 +632,7 @@ PY
   t=1; [ -n "$KM" ] && [ -n "$NM" ] && t=0
   sub LC_EN L.1 $t "one workspace under the state folder: $(yn "$([ -n "$WJ" ]; echo $?)"); exactly one member with direct true, state running and a name: $(yn $t) (members: $( [ -z "$WJ" ] || jq -c '[.members | to_entries[] | {direct: (.value.direct // false), state: .value.state, name: (.value.name // null)}]' "$WJ" 2>/dev/null))"
   if [ "$t" -ne 0 ]; then
-    rest "L.1 failed: the session is not a direct member" LC_EN:L.2 LC_EN:L.3 LC_EN:L.4 LC_EN:L.5
+    rest "L.1 failed: the session is not a direct member" LC_EN:L.2 LC_EN:L.2n LC_EN:L.3 LC_EN:L.4 LC_EN:L.5
     sub EN1 1.1 1 "the session is not a direct member (L.1 failed)"
     rest "1.1 failed" EN1:1.2 EN1:1.3
     pane_end zen "$CCPID"; return
@@ -608,8 +642,9 @@ PY
   o=$(en_main workspace 2>&1); rc=$?
   t=1; [ "$rc" -eq 0 ] && printf '%s\n' "$o" | grep -q "^$KM " && t=0
   sub LC_EN L.2 $t "zygo workspace in the main checkout: exit $rc; a line starts with the member key: $(yn $t)"
-  n=1; printf '%s\n' "$o" | grep -qF -- "$NM" && n=0
-  note LC_EN L.2n "the output of zygo workspace holds the member name: $(yn $n) (the name in that output is the work of node EN-7)"
+  # the name is a field of its own (` name <n>`): a name inside the session id does not count
+  n=1; printf '%s\n' "$o" | grep -q "^$KM .* name $NM\( \|\$\)" && n=0
+  sub LC_EN L.2n $n "the line of the member key in the output of zygo workspace holds its name: $(yn $n)"
   # L.3: zygo mail ls in the main checkout
   o=$(en_main mail ls 2>&1); rc=$?
   t=1; [ "$rc" -eq 0 ] && printf '%s\n' "$o" | grep -q "^$KM $NM " && t=0
@@ -685,7 +720,7 @@ elif [ "$MODE" = en1 ]; then
   tm kill-server 2>/dev/null
   en_sweep
   ZV=$("$ZYGO_BIN" --version 2>/dev/null | sed -n 1p)
-  finish LC_EN "$LIVE_CC_VER" "$BASE/lc_en.txt" "$CC, ${ZV:-zygo ?}, $TVL" "L.1 L.2 L.3 L.4 L.5"
+  finish LC_EN "$LIVE_CC_VER" "$BASE/lc_en.txt" "$CC, ${ZV:-zygo ?}, $TVL" "L.1 L.2 L.2n L.3 L.4 L.5"
   if grep -Eq '^1[.][12] FAIL ' "$REC/EN1.txt" 2>/dev/null || ! grep -Eq '^1[.]2 ok ' "$REC/EN1.txt" 2>/dev/null; then
     echo "live: EN1 not run: $(sed -n 's/^1[.][12] FAIL //p' "$REC/EN1.txt" 2>/dev/null | sed -n 1p)"
   else
