@@ -396,6 +396,47 @@ fn a_failed_write_after_a_refresh_keeps_the_new_login_in_the_recovery_file() {
     }
 }
 
+#[cfg(unix)]
+#[test] // design §3.3: a refresh through a symbolic link at `auth.json` writes the link target and keeps the link
+fn symlink_auth_json_is_written_through_and_stays_a_link() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _old) = account(d.path(), "acct", 100, &tok);
+    let store = d.path().join("store");
+    std::fs::create_dir(&store).unwrap();
+    let target = store.join("real-auth.json");
+    std::fs::rename(dir.join("auth.json"), &target).unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::os::unix::fs::symlink(&target, dir.join("auth.json")).unwrap();
+    let l = codex::refresh(&dir, &Url::parse(&tok.url()).unwrap(), now()).unwrap();
+    assert_eq!(l.access_token().expose(), issued_token(&tok, 0));
+    assert!(std::fs::symlink_metadata(dir.join("auth.json")).unwrap().file_type().is_symlink(), "still a link");
+    assert_eq!(std::fs::read_link(dir.join("auth.json")).unwrap(), target);
+    let v: Value = serde_json::from_slice(&std::fs::read(&target).unwrap()).unwrap();
+    assert_eq!(v["tokens"]["access_token"].as_str(), Some(issued_token(&tok, 0).as_str()), "the target holds the new token");
+    assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o640, "the target keeps its mode");
+    assert_eq!(read_login(&dir).unwrap().access_token().expose(), issued_token(&tok, 0));
+    let names = |p: &Path| std::fs::read_dir(p).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>();
+    assert_eq!(names(&store), ["real-auth.json"], "no temporary file is left beside the target");
+}
+
+#[cfg(unix)]
+#[test] // design §3.3: a crash before the rename of a linked `auth.json` leaves the link and the target whole
+fn symlink_auth_json_crash_before_the_rename_leaves_link_and_target_whole() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _old) = account(d.path(), "acct", 100, &tok);
+    let target = d.path().join("real-auth.json");
+    std::fs::rename(dir.join("auth.json"), &target).unwrap();
+    std::os::unix::fs::symlink(&target, dir.join("auth.json")).unwrap();
+    let before = std::fs::read(&target).unwrap();
+    let e = codex::refresh_crash_before_rename(&dir, &Url::parse(&tok.url()).unwrap(), now()).unwrap_err();
+    assert!(e.code().starts_with("write_failed"), "{}", e.code());
+    assert!(std::fs::symlink_metadata(dir.join("auth.json")).unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read(&target).unwrap(), before);
+}
+
 #[test] // A§5.6 item 3: a failed refresh gives 503 zygo_auth_refresh_failed with the vendor's error code, no token, and an unchanged file
 fn a_failed_refresh_is_503_auth_refresh_failed_with_the_vendor_code_no_token_and_an_unchanged_file() {
     let old = Login::expiring_in(100);

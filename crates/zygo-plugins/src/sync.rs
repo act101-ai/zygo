@@ -101,7 +101,9 @@ pub(crate) fn run_bounded(mut c: Command, deadline: Instant) -> anyhow::Result<V
 
 /// D3: the git URL of a §15.1 source form; anything else is refused.
 pub fn clone_url(source: &str) -> anyhow::Result<String> {
-    let part = |p: &str| !p.is_empty() && !p.starts_with('-') && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    let part = |p: &str| {
+        !matches!(p, "" | "." | "..") && !p.starts_with('-') && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
     let url = if source.chars().any(char::is_control) {
         None
     } else if let Some(rest) = source.strip_prefix("github:") {
