@@ -315,8 +315,9 @@ fn market(root: &Path) -> PathBuf {
     m
 }
 
-#[test] // PH§6.9: outside a session a verb reads the plugins of the selection (`default_on`, synced, approved)
-fn a_verb_outside_a_session_reads_the_plugins_of_the_selection() {
+/// A scratch home whose config selects the marketplace `mk` (`default_on = ["p"]`), synced and approved; the marketplace
+/// folder lives as long as the first value.
+fn selected_home() -> (TempDir, TempDir, Paths) {
     let t = TempDir::new().unwrap();
     let m = market(t.path());
     let src = toml::Value::String(m.display().to_string());
@@ -330,6 +331,12 @@ fn a_verb_outside_a_session_reads_the_plugins_of_the_selection() {
     for p in &zygo_plugins::store::state(&paths.plugin_store).plugins {
         zygo_plugins::approve::approve_in(&paths.approvals_file, "mk", &p.entry.plugin, p.entry.digest.as_deref().unwrap()).unwrap();
     }
+    (t, h, paths)
+}
+
+#[test] // PH§6.9: outside a session a verb reads the plugins of the selection (`default_on`, synced, approved)
+fn a_verb_outside_a_session_reads_the_plugins_of_the_selection() {
+    let (_t, h, paths) = selected_home();
 
     let o = zygo(h.path(), None, &["hello"]);
     assert_eq!((text(&o.stdout), text(&o.stderr), o.status.code()), ("out\n".into(), "err\n".into(), Some(3)));
@@ -340,4 +347,28 @@ fn a_verb_outside_a_session_reads_the_plugins_of_the_selection() {
     let o = zygo(h.path(), None, &["other"]);
     assert_eq!(o.status.code(), Some(2), "{}", text(&o.stderr));
     assert!(o.stdout.is_empty(), "{}", text(&o.stdout));
+}
+
+#[test] // PH-10, D5: outside a session the host log lines go to `plugin-calls/verbs.log`, which stays; the scratch folder goes
+fn verbs_log_keeps_the_host_lines_of_a_verb_outside_a_session() {
+    let (_t, h, paths) = selected_home();
+    let calls = paths.cache_dir.join("plugin-calls");
+    let log = calls.join("verbs.log");
+
+    let o = zygo(h.path(), None, &["boom"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    let kept = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(kept.contains("plugin mk:p: verb boom:"), "{}: {kept:?}", log.display());
+    let names: Vec<String> = std::fs::read_dir(&calls).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, ["verbs.log"], "the scratch folder must be gone");
+
+    // A second run appends.
+    zygo(h.path(), None, &["boom"]);
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2 * kept.lines().count());
+
+    // A file over 1 MiB becomes `verbs.log.1` at the start of a run.
+    std::fs::write(&log, vec![b'x'; (1 << 20) + 1]).unwrap();
+    zygo(h.path(), None, &["boom"]);
+    assert_eq!(std::fs::metadata(calls.join("verbs.log.1")).unwrap().len(), (1 << 20) + 1);
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), kept.lines().count());
 }
