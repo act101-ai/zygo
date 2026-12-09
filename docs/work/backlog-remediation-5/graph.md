@@ -27,9 +27,9 @@
 |----|------|---------|-------|------------|------|
 | F1 | `verbs.log` rolls on write under a lock, through one shared append helper · 5 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F1; attempts=0 |
 | F2 | The scratch-session failure paths of a plugin verb are tested · 1 🥟 | F1 | TODO | implementation | |
-| F3 | `zygo config check` refuses a repeated built-in subscription entry under `[serve]` · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F3; attempts=0 |
+| F3 | `zygo config check` refuses a repeated built-in subscription entry under `[serve]` · 2 🥟 | — | DONE | implementation | 1b0cc1b3; acceptance pass |
 | F4 | A third-party plugin tool is counted under its own label · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F4; attempts=0 |
-| F5 | The repository-file warning lists `[plugin]` · 1 🥟 | — | TODO | mechanical | |
+| F5 | The repository-file warning lists `[plugin]` · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-5/F5; attempts=0 |
 | F6 | A tmux call cut by the hook budget names the limit it used · 2 🥟 | — | TODO | implementation | |
 | F7 | The forget probe draws no `created` token · 1 🥟 | F6 | TODO | mechanical | |
 | F8 | A test keeps `EXTERNAL` equal to the marketplace head · 1 🥟 | — | TODO | mechanical | |

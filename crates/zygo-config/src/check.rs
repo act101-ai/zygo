@@ -374,6 +374,19 @@ pub fn serve_faults_in(m: &Merged) -> Vec<Violation> {
     faults(&m.config, &|key| m.source_of(key) != Layer::Builtin)
 }
 
+/// `zygo config check` on a loaded config (D6): with a `[serve]` token, `v` gains the [`serve_faults_in`] faults that it
+/// does not hold yet, so a file entry or route equal to the built-in one is refused as the server refuses it.
+pub fn with_serve_origin_faults(m: &Merged, mut v: Vec<Violation>) -> Vec<Violation> {
+    if !m.config.serve.tokens.is_empty() {
+        for f in serve_faults_in(m) {
+            if !v.contains(&f) {
+                v.push(f);
+            }
+        }
+    }
+    v
+}
+
 /// The faults of `cfg`; `from_file(key)` is true when a config file set the provider or route at `key`.
 fn faults(cfg: &Config, from_file: &dyn Fn(&str) -> bool) -> Vec<Violation> {
     let builtin = crate::builtin::defaults();
