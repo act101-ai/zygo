@@ -186,3 +186,18 @@ fn checktable_server_token_check_gives_the_serve_faults_with_a_serve_token() {
     let served = format!("[serve]\ntokens = [{{ label = \"alice\", sha256 = \"00\" }}]\n{file}");
     assert_eq!(run(&served), [(Severity::Error, "provider.mine".to_string(), "subscription providers are local only".to_string())]);
 }
+
+#[test] // design.md §3.1: a profile `claude_account` that is a path, a device name or ends in `.` is an error; `work` is not
+fn account_name_check_refuses_paths_device_names_and_a_trailing_dot() {
+    let run = |name: &str| -> Vec<String> {
+        let row = CONFIG_CHECKS.iter().find(|c| c.name == "roles").unwrap();
+        let c = cfg(&format!("[profile.p]\nclaude_account = {name:?}\n"));
+        (row.run)(&c, RepositoryLoadout::NotAdded).into_iter().map(|v| v.path).collect()
+    };
+    for bad in ["../x", "CON", "nul", "a.", "Com1", "lpt9.txt", "aux"] {
+        assert_eq!(run(bad), ["profile.p.claude_account"], "{bad:?}");
+    }
+    for ok in ["work", "console", "com10", "a.b", "nul_x"] {
+        assert_eq!(run(ok), Vec::<String>::new(), "{ok:?}");
+    }
+}
