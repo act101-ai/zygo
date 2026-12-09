@@ -27,7 +27,7 @@
 | A1 | A session verb with `--save` whose user-config save fails exits 1 and leaves the session unchanged · 1 🥟 | — | DONE | implementation | 874a18f8; acceptance pass |
 | A2 | One status-line run reads `view.json` one time, and the settings use that view · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-3/A2; attempts=0 |
 | A3 | A quoted frontmatter key is found, and a style name that can fake a row field is refused · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-3/A3; attempts=0 |
-| A4 | A stop after the approval answer and before the write writes no approval row · 1 🥟 | — | TODO | judgment | — |
+| A4 | A stop after the approval answer and before the write writes no approval row · 1 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-3/A4; attempts=0 |
 | A5 | A non-streaming Codex client gets 502 `zygo_upstream_failed` with the upstream message on `response.failed` · 2 🥟 | — | TODO | implementation | — |
 | A6 | Codex refresh stamps the wall clock, does not panic inside a runtime, and has no dead `RefreshFailed` path · 2 🥟 | A5 | TODO | implementation | — |
 | A7 | `config show` labels an inherited provider `kind` with the layer that set it · 1 🥟 | — | TODO | implementation | — |
