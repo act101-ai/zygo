@@ -417,7 +417,7 @@ fn slprogram_verb_sets_and_resets_the_session_pick() {
 #[test]
 fn slprogram_verb_refuses_a_bad_name() {
     let f = fx("", true);
-    let bad = "zygo statusline: expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .\n";
+    let bad = format!("zygo statusline: {}\n", zygo_core::statusline::BAD_PROGRAM);
     for line in [
         "statusline program a/b",
         "statusline program ..",

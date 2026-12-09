@@ -1638,7 +1638,7 @@ mod tests {
     #[test] // a bad layer is skipped for the next lower layer, with one line each
     fn statusline_program_skips_a_bad_layer_with_a_warning() {
         use super::resolve_statusline_program as r;
-        let bad = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+        let bad = zygo_core::statusline::BAD_PROGRAM;
         let (p, lines) = r(Some("a/b"), None, pv("repo"), None);
         assert_eq!((p.as_deref(), lines), (Some("repo"), vec![format!("zygo: --statusline-program ignored: {bad}")]));
         let (p, lines) = r(None, Some(&pprof("")), pv("repo"), pv("user"));
