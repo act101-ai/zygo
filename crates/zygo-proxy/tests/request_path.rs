@@ -1286,7 +1286,36 @@ fn provider_require_zdr() {
     assert_eq!(post(&t.h, &g, M, msg("test-rz"), &[]).0, 200);
     assert_eq!((t.up.count("/plain"), t.up.count("/rz")), (0, 1));
     assert_eq!(st(post(&t.h, &g, M, msg("test-code"), &[])), (503, "zygo_provider_unavailable".into()));
-    assert_eq!(st(post(&t.h, &g, M, msg("test-mix"), &[])), (503, "zygo_provider_unavailable".into()));
+    // The `require_zdr` skip counts toward neither number: the one served candidate lacks its key (design §3.6).
+    assert_eq!(st(post(&t.h, &g, M, msg("test-mix"), &[])), (503, "zygo_provider_key_missing".into()));
+}
+
+#[test]
+fn provider_key_missing_with_zdr_skip() {
+    let t = setup(|u, port| {
+        let zdr = "flags = { zdr = true }\n";
+        String::from("[proxy]\nrequire_zdr = true\n\n")
+            + &model(
+                "test-kz",
+                &[
+                    prov("nz", &format!("{u}/nz"), "x", Some("k-code"), ""),
+                    prov("mz", &format!("http://openrouter.ai:{port}/mz"), "x", Some("k-missing"), zdr),
+                ],
+            )
+    });
+    let g = session(&t.h, "claude-code".parse::<Agent>().unwrap(), None);
+    assert_eq!(st(post(&t.h, &g, M, msg("test-kz"), &[])), (503, "zygo_provider_key_missing".into()));
+    assert_eq!((t.up.count("/nz"), t.up.count("/mz")), (0, 0));
+}
+
+#[test]
+fn provider_key_missing_with_refused_url() {
+    let t = setup(|u, _| {
+        model("test-kr", &[prov("rem", "http://10.0.0.5:9", "x", Some("k-code"), ""), prov("mk", &format!("{u}/mk"), "x", Some("k-missing"), "")])
+    });
+    let g = session(&t.h, "claude-code".parse::<Agent>().unwrap(), None);
+    assert_eq!(st(post(&t.h, &g, M, msg("test-kr"), &[])), (503, "zygo_provider_key_missing".into()));
+    assert_eq!(t.up.count("/mk"), 0);
 }
 
 #[test]
