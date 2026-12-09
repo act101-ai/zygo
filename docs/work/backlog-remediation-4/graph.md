@@ -26,7 +26,7 @@
 |----|------|---------|-------|------------|------|
 | E1 | A plugin verb outside a session writes its log lines to `verbs.log`, which stays after the run · 3 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-4/E1; attempts=0 |
 | E2 | A multi-line plugin hook text keeps its lines, and other control characters stay escaped · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-4/E2; attempts=0 |
-| E3 | A `dedup` reply equal to its input records no step 2 · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-4/E3; attempts=0 |
+| E3 | A `dedup` reply equal to its input records no step 2 · 1 🥟 | — | DONE | mechanical | c5c12ee8; acceptance pass |
 | E4 | The OpenCode member of `w18_74` gets the crash note, with the cause fixed where it is · 3 🥟 | — | TODO | judgment | — |
 | E5 | `zygo ws forget` deletes nothing when the state read under `lock` fails · 3 🥟 | — | TODO | judgment | — |
 | E6 | The approval prompt shows `approve::approval_text` · 1 🥟 | — | TODO | mechanical | — |
