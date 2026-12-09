@@ -491,7 +491,7 @@ fn binary_guard_invalid_repo_file_says_so_once() {
 fn binary_guard_warning_with_newline_is_one_line() {
     assert_lines_once(
         Probe { policy: Some("version = 1\n[\"a\\nb\"]\nx = 1\n"), ..P },
-        "zygo hook: .zygo.toml: [a\\nb] ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program\n",
+        "zygo hook: .zygo.toml: [a\\nb] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program\n",
     );
 }
 

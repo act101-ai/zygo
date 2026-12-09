@@ -611,7 +611,7 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
                 if !ignored.is_empty() {
                     let names: Vec<String> = ignored.iter().map(|n| format!("[{}]", zygo_core::esc(n))).collect();
                     m.warnings.push(format!(
-                        ".zygo.toml: {} ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program",
+                        ".zygo.toml: {} ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program",
                         names.join(", ")
                     ));
                 }
