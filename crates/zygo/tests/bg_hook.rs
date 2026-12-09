@@ -27,6 +27,8 @@ fn guard(home: &Path, payload: &Value) -> String {
         .env("ZYGO_CONFIG", home.join("config.toml"))
         .env("ZYGO_SESSION_DIR", home.join("s"))
         .env("ZYGO_AGENT", "claude-code")
+        // The home is a temp folder: no `.git` entry above it (for example `/tmp/.git`) may count as a checkout.
+        .env("GIT_CEILING_DIRECTORIES", home.parent().unwrap())
         .current_dir(home);
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     common::write_stdin(child.stdin.take().unwrap(), payload.to_string().as_bytes());
