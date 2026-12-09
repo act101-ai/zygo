@@ -9,12 +9,14 @@ use zygo_core::paths::Paths;
 
 use std::collections::BTreeMap;
 
-use crate::check::{check_dir_modes, check_external, esc, git_modes_by, valid_name, CheckReport, ExternalSource, PluginReport, Skipped};
+use crate::check::{
+    check_dir_modes, check_external_at, esc, git_modes_by, repo_path, valid_name, CheckReport, ExternalSource, PluginReport, Skipped,
+};
 use crate::select::{edit_user_config, selection, set_enabled, PluginId};
 use crate::store;
 use crate::sync::{
-    check_failed, clone_url, hex40, key_seg, lock_marketplace, remove_old_caches, resolve, resolve_external, rewrite_config, sync_with, Git,
-    SyncOpts, SyncReport, TOTAL,
+    check_failed, checkout_folder, clone_args, clone_url, hex40, key_seg, lock_marketplace, remove_old_caches, resolve, resolve_external,
+    rewrite_config, sync_with, Git, Scope, SyncOpts, SyncReport, TOTAL,
 };
 
 /// The roots one command works in: paths, the config loader and the git seam.
@@ -86,11 +88,11 @@ impl Drop for Probe<'_> {
 }
 
 impl<'a> Probe<'a> {
-    fn clone(git: &'a Git, mdir: &Path, url: &str, deadline: Instant) -> anyhow::Result<Probe<'a>> {
+    fn clone(git: &'a Git, mdir: &Path, url: &str, scope: Scope, deadline: Instant) -> anyhow::Result<Probe<'a>> {
         let name = format!(".probe-{}", zygo_core::ids::ulid());
         let probe = Probe { git, dir: mdir.join(&name) };
-        g(git.run(mdir, &["clone", "--no-checkout", "--no-local", "--quiet", "--", url, &name], deadline))?;
-        rewrite_config(&probe.dir, url)?;
+        g(git.run(mdir, &clone_args(scope, url, &name), deadline))?;
+        rewrite_config(&probe.dir, url, scope)?;
         Ok(probe)
     }
 
@@ -164,7 +166,7 @@ pub fn add_in(env: &Env, src: &str, opts: &AddOpts) -> anyhow::Result<AddReport>
     std::fs::create_dir_all(mdir)?;
     let git = Git::new(env.git);
     g(git.check_version(mdir, step()))?;
-    let probe = Probe::clone(&git, mdir, &url, step())?;
+    let probe = Probe::clone(&git, mdir, &url, Scope::Whole, step())?;
     let (git_ref, commit) = match &opts.git_ref {
         Some(r) => (r.clone(), probe.resolve(r, step())?.0),
         None => {
@@ -275,15 +277,20 @@ pub struct Change {
     pub old_digest: Option<String>,
     pub new_digest: Option<String>,
     pub block: String,
-    /// D9: the source of an external entry before and after a move, `github:<owner>/<repo>[@<ref>][#<sha>]`;
+    /// D9: the source of an external entry before and after a move, `github:<owner>/<repo>[:<path>][@<ref>][#<sha>]`;
     /// `None` when the source did not move.
     pub old_source: Option<String>,
     pub new_source: Option<String>,
 }
 
-/// `github:<owner>/<repo>[@<ref>][#<sha>]`.
-fn source_text(repo: &str, git_ref: Option<&str>, sha: Option<&str>) -> String {
-    format!("github:{repo}{}{}", git_ref.map(|r| format!("@{r}")).unwrap_or_default(), sha.map(|s| format!("#{s}")).unwrap_or_default())
+/// `github:<owner>/<repo>[:<path>][@<ref>][#<sha>]`.
+fn source_text(repo: &str, path: Option<&str>, git_ref: Option<&str>, sha: Option<&str>) -> String {
+    format!(
+        "github:{}{}{}",
+        repo_path(repo, path),
+        git_ref.map(|r| format!("@{r}")).unwrap_or_default(),
+        sha.map(|s| format!("#{s}")).unwrap_or_default()
+    )
 }
 
 #[derive(Debug, Default)]
@@ -366,7 +373,7 @@ impl Update<'_> {
         std::fs::create_dir_all(mdir)?;
         let git = Git::new(env.git);
         g(git.check_version(mdir, self.step()))?;
-        let probe = Probe::clone(&git, mdir, &url, self.step())?;
+        let probe = Probe::clone(&git, mdir, &url, Scope::Whole, self.step())?;
         if let Some(at) = self.marketplace(&probe, report)? {
             self.external(&git, &probe, &at, report, pins)?;
         }
@@ -375,7 +382,7 @@ impl Update<'_> {
 
     /// PS§6.8 update (b), D9: each selected external plugin with a store record is read again in a probe of its
     /// source: a `sha` is the commit, else PS§6.2 items 3 and 4 resolve it. A commit other than the record, or a moved
-    /// source (`repo`, `ref` or `sha` differs from the record), is a change; an entry without `sha` also gets an update pin.
+    /// source (`repo`, `path`, `ref` or `sha` differs from the record), is a change; an entry without `sha` also gets an update pin.
     fn external(&self, git: &Git, probe: &Probe, at: &str, report: &mut UpdateReport, pins: &mut BTreeMap<PluginId, String>) -> anyhow::Result<()> {
         let m = self.m;
         let id = |p: &str| PluginId { marketplace: m.name.clone(), plugin: p.to_string() };
@@ -393,18 +400,19 @@ impl Update<'_> {
         for x in &check.external {
             let Some(old) = recorded(&x.plugin) else { continue };
             let o = old.origin.as_ref().expect("recorded has an origin");
-            let moved = o.repo != x.repo || o.git_ref != x.git_ref || o.sha != x.sha;
+            let moved = o.repo != x.repo || o.path != x.path || o.git_ref != x.git_ref || o.sha != x.sha;
             let (old_source, new_source) = if moved {
                 (
-                    Some(source_text(&o.repo, o.git_ref.as_deref(), o.sha.as_deref())),
-                    Some(source_text(&x.repo, x.git_ref.as_deref(), x.sha.as_deref())),
+                    Some(source_text(&o.repo, o.path.as_deref(), o.git_ref.as_deref(), o.sha.as_deref())),
+                    Some(source_text(&x.repo, x.path.as_deref(), x.git_ref.as_deref(), x.sha.as_deref())),
                 )
             } else {
                 (None, None)
             };
             let one = || -> anyhow::Result<Option<(String, PluginReport)>> {
                 let url = clone_url(&format!("github:{}", x.repo))?;
-                let src = Probe::clone(git, &self.env.paths.marketplaces_dir, &url, self.step())?;
+                let scope = x.path.as_deref().map_or(Scope::Whole, Scope::Path);
+                let src = Probe::clone(git, &self.env.paths.marketplaces_dir, &url, scope, self.step())?;
                 let commit = match &x.sha {
                     Some(sha) => sha.clone(),
                     None => g(resolve_external(git, &src.dir, x.git_ref.as_deref(), self.step()))?,
@@ -413,9 +421,14 @@ impl Update<'_> {
                     return Ok(None);
                 }
                 let d = self.step();
-                g(git.checkout_detached(&src.dir, &commit, d))?;
-                let modes = git_modes_by(git.command(&src.dir), d);
-                Ok(Some((commit, check_external(&src.dir, d, modes))))
+                let modes = match &x.path {
+                    Some(path) => Some(g(checkout_folder(git, &src.dir, &commit, path, d))?),
+                    None => {
+                        g(git.checkout_detached(&src.dir, &commit, d))?;
+                        git_modes_by(git.command(&src.dir), d)
+                    }
+                };
+                Ok(Some((commit, check_external_at(&src.dir, x.path.as_deref(), d, modes))))
             };
             let scope = format!("{}:{}", m.name, x.plugin);
             match one() {

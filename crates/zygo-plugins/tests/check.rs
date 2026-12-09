@@ -119,7 +119,7 @@ fn marketplace_checks_relative_plugins_and_skips_others() {
     assert_eq!(r.plugins.len(), 1);
     assert_eq!(r.plugins[0].dir, fx.path("plugins/demo"));
     assert!(r.skipped.is_empty(), "{:?}", r.skipped);
-    assert_eq!(r.external, vec![ExternalSource { plugin: "remote".into(), repo: "o/r".into(), git_ref: None, sha: None }]);
+    assert_eq!(r.external, vec![ExternalSource { plugin: "remote".into(), repo: "o/r".into(), path: None, git_ref: None, sha: None }]);
 }
 
 // PS§6.1, PS§13 item 1: one entry for each row of the source-form table
@@ -131,6 +131,7 @@ fn source_forms_give_their_external_and_skipped_lines() {
         r#"{"name":"e-ref","source":{"source":"github","repo":"o/r","ref":"v1.0.0"}}"#,
         r#"{"name":"e-sha","source":{"source":"github","repo":"o/r","sha":"0123456789abcdef0123456789abcdef01234567"}}"#,
         r#"{"name":"e-both","source":{"source":"github","repo":"o/r","ref":"main","sha":"0123456789abcdef0123456789abcdef01234567"}}"#,
+        r#"{"name":"e-subdir","source":{"source":"git-subdir","url":"o/r","path":"plugin"}}"#,
         r#"{"name":"b-one","source":{"source":"github","repo":"a"}}"#,
         r#"{"name":"b-three","source":{"source":"github","repo":"a/b/c"}}"#,
         r#"{"name":"b-dash","source":{"source":"github","repo":"-a/b"}}"#,
@@ -157,6 +158,7 @@ fn source_forms_give_their_external_and_skipped_lines() {
         "external e-repo: github:o/r",
         "external e-ref: github:o/r ref v1.0.0",
         "external e-sha: github:o/r sha 0123456789abcdef0123456789abcdef01234567",
+        "external e-subdir: github:o/r:plugin",
         "external e-both: github:o/r ref main sha 0123456789abcdef0123456789abcdef01234567",
         "skipped b-one: source is not a valid GitHub source (repo)",
         "skipped b-three: source is not a valid GitHub source (repo)",
@@ -167,7 +169,7 @@ fn source_forms_give_their_external_and_skipped_lines() {
         "skipped b-sha-39: source is not a valid GitHub source (sha)",
         "skipped b-sha-cap: source is not a valid GitHub source (sha)",
         "skipped t-url: source type url is not supported",
-        "skipped t-subdir: source type git-subdir is not supported",
+        "skipped t-subdir: source is not a valid git-subdir source (url)",
         "skipped t-npm: source type npm is not supported",
         "skipped t-archive: source type archive is not supported",
         "skipped t-command: source type command is not supported",
@@ -178,13 +180,14 @@ fn source_forms_give_their_external_and_skipped_lines() {
     ] {
         assert!(out.lines().any(|l| l == want), "{want:?} not in\n{out}");
     }
-    assert_eq!((r.external.len(), r.skipped.len()), (4, 17));
+    assert_eq!((r.external.len(), r.skipped.len()), (5, 17));
     assert_eq!(r.skipped[0], Skipped { plugin: "b-one".into(), reason: "source is not a valid GitHub source (repo)".into() });
     assert_eq!(
         r.external[3],
         ExternalSource {
             plugin: "e-both".into(),
             repo: "o/r".into(),
+            path: None,
             git_ref: Some("main".into()),
             sha: Some("0123456789abcdef0123456789abcdef01234567".into())
         }

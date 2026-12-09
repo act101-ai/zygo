@@ -50,7 +50,7 @@ fn stage_as(p: &Paths, mk: &str, name: &str, files: &[(&str, &str)], repo: Optio
     let staged = store::stage(&p.plugin_store, mk, t.path(), &copied, &Default::default(), far()).unwrap();
     store::swap_in(&p.plugin_store, &staged).unwrap();
     let mut e = staged.entry;
-    e.origin = repo.map(|r| Origin { repo: r.into(), git_ref: None, sha: None, commit: "a".repeat(40) });
+    e.origin = repo.map(|r| Origin { repo: r.into(), path: None, git_ref: None, sha: None, commit: "a".repeat(40) });
     let mut m = store::read_manifest(&p.plugin_store).unwrap().unwrap_or_default();
     m.marketplaces.insert(mk.into(), PinEntry { source: format!("/x/{source_mk}"), ..Default::default() });
     m.plugins.retain(|x| !(x.marketplace == e.marketplace && x.plugin == e.plugin));

@@ -987,7 +987,7 @@ mod tests {
         let staged = store::stage(&paths.plugin_store, mk, t.path(), &copied, &Default::default(), deadline).unwrap();
         store::swap_in(&paths.plugin_store, &staged).unwrap();
         let mut e = staged.entry;
-        e.origin = repo.map(|r| store::Origin { repo: r.into(), git_ref: None, sha: None, commit: "a".repeat(40) });
+        e.origin = repo.map(|r| store::Origin { repo: r.into(), path: None, git_ref: None, sha: None, commit: "a".repeat(40) });
         if e.origin.is_some() {
             // An external copy: its digest is the one of the external check, as `store::inspect` checks it.
             let modes = e.files.keys().map(|k| (k.clone(), "100644".to_string())).collect();

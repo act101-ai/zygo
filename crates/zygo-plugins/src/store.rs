@@ -64,6 +64,10 @@ pub struct StoredEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Origin {
     pub repo: String,
+    /// design.md §4.4: the folder of the plugin in the repository; absent for a plugin at the root, and in a manifest
+    /// that an older zygo wrote (PS-C5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub git_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

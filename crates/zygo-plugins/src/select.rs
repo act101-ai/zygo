@@ -472,7 +472,11 @@ pub fn list(cfg: &Merged, p: Option<&Profile>, paths: &Paths, search_path: Optio
         // PS§6.8, PS§13 item 2: an external plugin ends with its source and the first 7 characters of its pin.
         if let Some(o) = &e.origin {
             let pin: String = o.commit.chars().take(7).collect();
-            row.push_str(&format!(" · source: github:{}@{}", zygo_core::esc(&o.repo), zygo_core::esc(&pin)));
+            row.push_str(&format!(
+                " · source: github:{}@{}",
+                zygo_core::esc(&crate::check::repo_path(&o.repo, o.path.as_deref())),
+                zygo_core::esc(&pin)
+            ));
         }
         rows.insert(id.clone(), row);
     }

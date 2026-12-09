@@ -118,12 +118,14 @@ impl PluginReport {
     }
 }
 
-/// PS§6.1: an entry whose `source` is an accepted GitHub repository object.
+/// PS§6.1: an entry whose `source` is an accepted GitHub repository object (`github`, or `git-subdir` with `path`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExternalSource {
     pub plugin: String,
     /// `<owner>/<repo>`.
     pub repo: String,
+    /// design.md §4.3: the folder of the plugin in the repository; `None` for a plugin at the root.
+    pub path: Option<String>,
     pub git_ref: Option<String>,
     pub sha: Option<String>,
 }
@@ -211,9 +213,18 @@ impl CheckReport {
     }
 }
 
-/// `github:<repo>[ ref <ref>][ sha <sha>]`, each value escaped.
+/// `<owner>/<repo>`, or `<owner>/<repo>:<path>` for a plugin in a subfolder (design.md §4.4). `:` is in no name and no
+/// path segment (`windows_unsafe`), so the text is unambiguous. Not escaped.
+pub fn repo_path(repo: &str, path: Option<&str>) -> String {
+    match path {
+        Some(p) => format!("{repo}:{p}"),
+        None => repo.to_string(),
+    }
+}
+
+/// `github:<repo>[:<path>][ ref <ref>][ sha <sha>]`, each value escaped.
 fn external_text(x: &ExternalSource) -> String {
-    let mut s = format!("github:{}", esc(&x.repo));
+    let mut s = format!("github:{}", esc(&repo_path(&x.repo, x.path.as_deref())));
     if let Some(r) = &x.git_ref {
         s.push_str(&format!(" ref {}", esc(r)));
     }
@@ -307,9 +318,16 @@ pub(crate) fn check_dir_git(dir: &Path, deadline: Instant, modes: Option<HashMap
 /// PS§6.3 item 4, PS§6.4: the root of `dir` (a source checkout) checked as one plugin; each copied file is a code
 /// item (`external-file` when it is not a `file` item). `marketplace.json` is never read. `modes` replaces the git call.
 pub fn check_external(dir: &Path, deadline: Instant, modes: Option<HashMap<String, String>>) -> PluginReport {
+    check_external_at(dir, None, deadline, modes)
+}
+
+/// `check_external` for the folder `path` of the checkout `dir` (design.md §4.4); the paths of the report are relative
+/// to that folder. No segment of `path` is a symbolic link, on disk or in the index, and `path` is a folder of the
+/// commit: each other case is one violation and nothing is read. `modes` are the paths of the whole checkout.
+pub fn check_external_at(dir: &Path, path: Option<&str>, deadline: Instant, modes: Option<HashMap<String, String>>) -> PluginReport {
     let index = modes.or_else(|| git_modes(dir, deadline)).unwrap_or_default();
     let ctx = Ctx { root: dir.to_path_buf(), index, deadline, git: &crate::sync::git_command };
-    check_plugin(&ctx, String::new(), true)
+    check_plugin(&ctx, path.unwrap_or_default().to_string(), true)
 }
 
 /// A git command builder for a working directory.
@@ -432,10 +450,20 @@ fn check_marketplace(ctx: &Ctx, r: &mut CheckReport) {
                 match o.get("source").and_then(Value::as_str) {
                     Some("github") => match github_source(ctx, o) {
                         Ok((repo, git_ref, sha)) => match external_entry_fault(r, e, &name, seen[&name]) {
-                            None => r.external.push(ExternalSource { plugin: name.clone(), repo, git_ref, sha }),
+                            None => r.external.push(ExternalSource { plugin: name.clone(), repo, path: None, git_ref, sha }),
                             Some(v) => r.unchecked.push(Skipped { plugin: name.clone(), reason: crate::sync::check_failed(&v) }),
                         },
                         Err(Refused::Field(field)) => skip(r, format!("source is not a valid GitHub source ({field})")),
+                        Err(Refused::Unchecked(why)) => {
+                            r.unchecked.push(Skipped { plugin: name.clone(), reason: format!("the ref could not be checked ({why})") })
+                        }
+                    },
+                    Some("git-subdir") => match git_subdir_source(ctx, o) {
+                        Ok((repo, path, git_ref, sha)) => match external_entry_fault(r, e, &name, seen[&name]) {
+                            None => r.external.push(ExternalSource { plugin: name.clone(), repo, path: Some(path), git_ref, sha }),
+                            Some(v) => r.unchecked.push(Skipped { plugin: name.clone(), reason: crate::sync::check_failed(&v) }),
+                        },
+                        Err(Refused::Field(field)) => skip(r, format!("source is not a valid git-subdir source ({field})")),
                         Err(Refused::Unchecked(why)) => {
                             r.unchecked.push(Skipped { plugin: name.clone(), reason: format!("the ref could not be checked ({why})") })
                         }
@@ -494,11 +522,53 @@ enum Refused {
 }
 
 /// PS§6.1: `(repo, ref, sha)` of a `"source": "github"` object, read in that order; `Field` names the first bad
-/// field. `ref` is checked by `git check-ref-format refs/tags/<ref>`, bounded by `min(2 s, deadline)`: exit 0
-/// accepts, exit 1 refuses, and each other outcome (no start, a timeout, another exit) is `Unchecked`.
+/// field (see `ref_and_sha`).
 fn github_source(ctx: &Ctx, o: &serde_json::Map<String, Value>) -> Result<(String, Option<String>, Option<String>), Refused> {
+    let repo =
+        o.get("repo").and_then(Value::as_str).filter(|r| crate::sync::clone_url(&format!("github:{r}")).is_ok()).ok_or(Refused::Field("repo"))?;
+    let (git_ref, sha) = ref_and_sha(ctx, o)?;
+    Ok((repo.to_string(), git_ref, sha))
+}
+
+/// design.md §4.3: `(repo, path, ref, sha)` of a `"source": "git-subdir"` object, read in that order. `url` is
+/// `https://github.com/<owner>/<repo>[.git]` or `<owner>/<repo>`, the owner and the repository passing `clone_url`;
+/// `repo` is `<owner>/<repo>` in each form.
+fn git_subdir_source(ctx: &Ctx, o: &serde_json::Map<String, Value>) -> Result<(String, String, Option<String>, Option<String>), Refused> {
+    let repo = o.get("url").and_then(Value::as_str).and_then(subdir_repo).ok_or(Refused::Field("url"))?;
+    let path = o.get("path").and_then(Value::as_str).filter(|p| subdir_path_ok(p)).ok_or(Refused::Field("path"))?;
+    let (git_ref, sha) = ref_and_sha(ctx, o)?;
+    Ok((repo, path.to_string(), git_ref, sha))
+}
+
+/// `<owner>/<repo>` of a `git-subdir` `url`, or `None` for a value that is not an accepted form.
+fn subdir_repo(url: &str) -> Option<String> {
+    let repo = match url.strip_prefix("https://github.com/") {
+        Some(rest) => rest.strip_suffix(".git").unwrap_or(rest),
+        None => url,
+    };
+    crate::sync::clone_url(&format!("github:{repo}")).ok().map(|_| repo.to_string())
+}
+
+/// design.md §4.3: at most 255 characters; each segment is non-empty, is not `.`, `..` or `.git`, has no `\` and no
+/// control character, and is usable on Windows (`windows_unsafe`). A leading or trailing `/` makes an empty segment.
+fn subdir_path_ok(p: &str) -> bool {
+    p.chars().count() <= 255
+        && p.split('/').all(|seg| {
+            !seg.is_empty()
+                && seg != "."
+                && seg != ".."
+                && !is_dot_git(seg)
+                && !seg.contains('\\')
+                && !seg.chars().any(char::is_control)
+                && !windows_unsafe(seg)
+        })
+}
+
+/// The optional `ref` then `sha` of a GitHub object; `Field` names the first bad one. `ref` is checked by
+/// `git check-ref-format refs/tags/<ref>`, bounded by `min(2 s, deadline)`: exit 0 accepts, exit 1 refuses, and each
+/// other outcome (no start, a timeout, another exit) is `Unchecked`.
+fn ref_and_sha(ctx: &Ctx, o: &serde_json::Map<String, Value>) -> Result<(Option<String>, Option<String>), Refused> {
     let field = Refused::Field;
-    let repo = o.get("repo").and_then(Value::as_str).filter(|r| crate::sync::clone_url(&format!("github:{r}")).is_ok()).ok_or(field("repo"))?;
     let git_ref = match o.get("ref") {
         None => None,
         Some(Value::String(s)) if !s.is_empty() && !s.starts_with('-') && !s.chars().any(char::is_control) => {
@@ -518,7 +588,7 @@ fn github_source(ctx: &Ctx, o: &serde_json::Map<String, Value>) -> Result<(Strin
         Some(Value::String(s)) if crate::sync::hex40(s) => Some(s.clone()),
         Some(_) => return Err(field("sha")),
     };
-    Ok((repo.to_string(), git_ref, sha))
+    Ok((git_ref, sha))
 }
 
 /// R1: the entry rules of an external entry that need no `plugin.json` (name, one entry, description, semver
@@ -662,6 +732,17 @@ fn check_plugin(ctx: &Ctx, prefix: String, external: bool) -> PluginReport {
         total_bytes: 0,
         rights: vec![],
     };
+    if external && !prefix.is_empty() {
+        // design.md §4.4: the folder of a subfolder plugin is read only when no segment of its path is a link.
+        if let Some(l) = first_link(ctx, "", &prefix) {
+            p.violations.push(viol(Rule::Symlink, &l, "symlinks are refused"));
+            return p;
+        }
+        if !p.dir.is_dir() {
+            p.violations.push(viol(Rule::Malformed, &prefix, "path is not a folder of the commit"));
+            return p;
+        }
+    }
     if let Some(l) = first_link(ctx, &prefix, PLUGIN_JSON) {
         p.violations.push(viol(Rule::Symlink, &l, "symlinks are refused"));
         return p;

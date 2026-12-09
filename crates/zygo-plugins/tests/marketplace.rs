@@ -566,7 +566,10 @@ mod adding {
         let r = with_external(&t);
         let opts = AddOpts { enable: Enable::All, ..A() };
         let rep = with_env(&t, |env| add_in(env, &r.src(), &opts)).unwrap();
-        assert_eq!(rep.external, [zygo_plugins::check::ExternalSource { plugin: "ext".into(), repo: "o/ext".into(), git_ref: None, sha: None }]);
+        assert_eq!(
+            rep.external,
+            [zygo_plugins::check::ExternalSource { plugin: "ext".into(), repo: "o/ext".into(), path: None, git_ref: None, sha: None }]
+        );
         assert!(rep.skipped.is_empty());
         assert_eq!(cfg(&t, toml::Table::new(), None).unwrap().config.plugins.enable, ["team:demo"]);
         assert!(!t.paths.marketplaces_dir.join("team.src").exists());

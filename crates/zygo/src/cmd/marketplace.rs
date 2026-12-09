@@ -5,7 +5,7 @@ use std::io::{BufRead, Write};
 use anyhow::anyhow;
 use zygo_config::display::display_source;
 use zygo_config::{load, load_with_builtin, LoadContext, Merged};
-use zygo_plugins::check::esc;
+use zygo_plugins::check::{esc, repo_path};
 use zygo_plugins::marketplace::{add_in, list_in, remove_in, render_plugin, update_in, AddOpts, Change, Enable, Env};
 use zygo_plugins::select::PluginId;
 use zygo_plugins::sync::SyncOpts;
@@ -164,7 +164,11 @@ pub fn run_io(
             // PS§6.8 add: an external plugin is listed with its source; `zygo plugins enable` fetches it.
             out.extend(r.external.iter().map(|x| {
                 let p = esc(&x.plugin);
-                format!("plugin {0}:{p}: source github:{1}; enable it with zygo plugins enable {0}:{p}", r.name, esc(&x.repo))
+                format!(
+                    "plugin {0}:{p}: source github:{1}; enable it with zygo plugins enable {0}:{p}",
+                    r.name,
+                    esc(&repo_path(&x.repo, x.path.as_deref()))
+                )
             }));
             out.extend(r.skipped.iter().map(|s| format!("plugin {}:{}: skipped, {}", r.name, esc(&s.plugin), esc(&s.reason))));
             // A GitHub object entry with a fault, or a ref git could not check: not listed, not enabled.

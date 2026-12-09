@@ -161,7 +161,7 @@ fn far_stage_from(p: &Paths, mk: &str, source: &str, name: &str, style: &str, re
     let staged = store::stage(&p.plugin_store, mk, t.path(), &copied, &Default::default(), far()).unwrap();
     store::swap_in(&p.plugin_store, &staged).unwrap();
     let mut e: StoredEntry = staged.entry;
-    e.origin = repo.map(|r| Origin { repo: r.into(), git_ref: None, sha: None, commit: "a".repeat(40) });
+    e.origin = repo.map(|r| Origin { repo: r.into(), path: None, git_ref: None, sha: None, commit: "a".repeat(40) });
     let mut m = store::read_manifest(&p.plugin_store).unwrap().unwrap_or_default();
     m.marketplaces.insert(mk.into(), PinEntry { source: source.into(), ..Default::default() });
     m.plugins.retain(|x| !(x.marketplace == e.marketplace && x.plugin == e.plugin));
