@@ -43,8 +43,10 @@ pub const EXPECTED_COLOR: &str = "expected a color value";
 pub const UNKNOWN_SLOT: &str = "unknown slot";
 /// The reason of a `program` value that is not a string.
 pub const EXPECTED_PROGRAM: &str = "expected a program name";
-/// The reason of a `program` value that is not a program name (see [`program_name`]).
-pub const BAD_PROGRAM: &str = "expected a program name: 1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .";
+/// The reason of a `program` value that is neither a program name (see [`program_name`]) nor the path form (see
+/// [`graph_text`]).
+pub const BAD_PROGRAM: &str =
+    "expected a program name (1 to 48 of A-Z, a-z, 0-9, ., _ and -, the first not .) or a path docs/<dir>/<program>[/graph.md]";
 /// The reason of a color value with a control character.
 pub const CONTROL: &str = "a control character";
 /// The reason of a color value with three words or more.
