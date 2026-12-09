@@ -1,0 +1,16 @@
+# Decisions
+
+The decisions of the backlog-remediation-5 program: a third batch from `docs/backlog.md`, the first pass on the branch `backlog-remediation-5`.
+
+| ID | Date | Decision | By | Reason | State |
+|----|------|----------|----|--------|-------|
+| D1 | 2026-12-09 | The design and the graph as pushed: `design.md`, `graph.md` and `nodes/`. | author | The operator approves the graph at Gate 1. | proposed |
+| D2 | 2026-12-09 | Scope: the 16 items of design.md §3 (F1-F16), 25 🥟. | author | The operator said on 2026-12-09: "yes, plan the first remediation pass", to a pass of about 25 🥟. The lead checked 39 backlog lines at `3aa4e5f7` and picked the 16 items. | proposed |
+| D3 | 2026-12-09 | Close L108 `[plugin-host:122]` (`TMPDIR` default of `run-PH2.sh` to `run-PH4.sh`) as not a defect. The delivery removes the line. | author | The scripts start no agent, so the PS-3 rule (an agent reads each parent `CLAUDE.md` under HOME) does not apply. | proposed |
+| D4 | 2026-12-09 | Close L110 `[plugin-host:154]` (the `rights` test fails with no plugin build) as by design. The delivery removes the line. | author | The loud failure names the build command, as `default_set_home` does; CI builds the plugins first (`scripts/ci/scope.py:239`). A skip hides the coverage. | proposed |
+| D5 | 2026-12-09 | F1: `FileLog` rolls `<file>` to `<file>.1` before a write when the file is over 1 MiB, under an exclusive `FileLock` on `<file>.lock`; a writer that cannot take the lock at once writes without the roll. One `zygo-core` helper holds the append rules for `SessionDir::append_log` and `FileLog`. | author | The roll on write bounds a long `zygo mcp` run; the lock stops a double roll; the non-blocking take keeps a log write from waiting. A new lock file appears in `<cache_dir>/plugin-calls/`. | proposed |
+| D6 | 2026-12-09 | F3: with a `[serve]` token, `zygo config check` refuses a config file that sets a subscription entry or route, also when it equals the built-in one, as the server does (backlog-remediation-4 D9). | author | `serve.rs:107-113` says the check and the server must agree. A config that `config check` passes today can be refused after this change. | proposed |
+| D7 | 2026-12-09 | F4: the `PLUGIN_TOOLS` row sets the `tool_calls` module only for the first-party plugin that owns the tool; any other plugin's tool is counted under its plugin label. Stored rows are not changed. | author | A third-party tool named `compact` is not zygo's compaction. Old rows keep the first-party module. | proposed |
+| D8 | 2026-12-09 | F9: a second `--enable` of `zygo marketplace add` is a usage error that names the comma form; it does not merge the lists. | author | A refusal is explicit, and the comma form already gives more than one name. | proposed |
+| D9 | 2026-12-09 | F15: zygo keeps one accepted form, `<model>@<provider>[1m]`; the error for `<model>[1m]@<provider>` names that form. | author | A second accepted form adds a parse rule for no new capability. | proposed |
+| D10 | 2026-12-09 | F16 (L142): the doc of `reap` states the `ps` runs in its bound; the code keeps one `ps` run per leaderless record. | author | One `ps` snapshot per reap needs a new seam and a PATH shim test for a small gain. | proposed |

@@ -1,0 +1,48 @@
+# Backlog Remediation 5 Work Graph
+
+<!-- work-graph -->
+
+**Goal:** Fix a third batch of log, config, plugin, test and doc defects from `docs/backlog.md` (25 🥟).
+**Authority:** design.md; decisions.md
+**Run:** parallel=3 · worktrees=.worktrees/backlog-remediation-5/ · disk-per-node=—
+
+## Global constraints
+
+- Each Acceptance command runs one crate and one test target — "Scope tests and CI to the blast radius of the change." (2026-12-09)
+- No full-suite, package-wide, repeated or exploratory test run — "No full-suite, package-wide, repeated or exploratory test runs." (2026-12-09)
+- Each test finishes in 10 s or less; testing takes at most 5 minutes per node; `scripts/test-check-premises.sh` is exempt — "At most 5 minutes of testing per work item, 10 seconds per test, and 25 minutes per PR CI run." (2026-12-09); `CLAUDE.md`
+- In CI, no test runs twice — `CLAUDE.md`
+- Format: `cargo fmt --all --check` and `cargo fmt --manifest-path plugins/Cargo.toml --all --check` pass — `CLAUDE.md`
+- The delivery removes the backlog lines that the program closed — `CLAUDE.md`
+
+## Verification floor
+
+- Rust: `cargo fmt --all --check`; `cargo fmt --manifest-path plugins/Cargo.toml --all --check`; then the Acceptance command of each node, one crate and one target each
+- Docs: `sh scripts/check-premises.sh`
+
+## Nodes
+
+| ID | Node | Depends | State | Capability | Refs |
+|----|------|---------|-------|------------|------|
+| F1 | `verbs.log` rolls on write under a lock, through one shared append helper · 5 🥟 | — | TODO | implementation | |
+| F2 | The scratch-session failure paths of a plugin verb are tested · 1 🥟 | F1 | TODO | implementation | |
+| F3 | `zygo config check` refuses a repeated built-in subscription entry under `[serve]` · 2 🥟 | — | TODO | implementation | |
+| F4 | A third-party plugin tool is counted under its own label · 2 🥟 | — | TODO | implementation | |
+| F5 | The repository-file warning lists `[plugin]` · 1 🥟 | — | TODO | mechanical | |
+| F6 | A tmux call cut by the hook budget names the limit it used · 2 🥟 | — | TODO | implementation | |
+| F7 | The forget probe draws no `created` token · 1 🥟 | F6 | TODO | mechanical | |
+| F8 | A test keeps `EXTERNAL` equal to the marketplace head · 1 🥟 | — | TODO | mechanical | |
+| F9 | A repeated `--enable` of `zygo marketplace add` is refused · 1 🥟 | — | TODO | mechanical | |
+| F10 | The launcher uses the checked `wasm_path` · 1 🥟 | — | TODO | implementation | |
+| F11 | The hook tests of `cli_surface` and `slash_parity` prove the git ceiling · 2 🥟 | — | TODO | implementation | |
+| F12 | The `leaderless` tests assert that the agent's `bg` folder is gone · 1 🥟 | — | TODO | mechanical | |
+| F13 | The team status-line test sends a valid session request · 1 🥟 | — | TODO | implementation | |
+| F14 | The resume test gives the driver its session id without an event · 1 🥟 | — | TODO | implementation | |
+| F15 | The unknown-model error names the `[1m]` order · 1 🥟 | — | TODO | mechanical | |
+| F16 | Doc and comment defects of design.md §3.16 · 2 🥟 | — | TODO | mechanical | |
+
+## Log
+
+| Date | Event |
+|------|-------|
+| 2026-12-09 | Graph created from design.md. |
