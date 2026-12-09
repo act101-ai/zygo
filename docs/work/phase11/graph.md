@@ -27,7 +27,6 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| OP-1 | The OpenCode command-path parser agrees with the recorded OpenCode 2.4.3 readings, and the readings are recorded · 3 🥟 | — | DONE | implementation | 3006e98c; acceptance pass |
 | ML-1 | The mail plugin refuses a bad workspace record and tells a new workspace from a forgotten one · 5 🥟 | — | DONE | implementation | 36cbe697; acceptance pass |
 | ML-2 | The workspace hook gives its reply within its limit and reports each refused input · 3 🥟 | — | DONE | implementation | fd766337; acceptance pass |
 | ML-3 | `zygo up` reads cgroups through the host and tells a tmux error from a server outside its slice · 2 🥟 | — | DONE | implementation | 724b74cc; acceptance pass |
@@ -52,7 +51,7 @@
 | SP-1 | Each spec, user doc and module comment named by the phase 11 spec-gap lines states the code as built · 3 🥟 | CI-1, MP-5, DR-1, BG-2, US-1, SL-1 | DONE | mechanical | 336230ce; acceptance pass |
 | AL-1 | A `main` of act-lite that zygo's plugin check refuses cannot merge · 1 🥟 | — | DONE | implementation | 8c6fbd77; acceptance pass |
 | SL-1 | The status line and `zygo plan` find the plan of a git worktree · 2 🥟 | — | DONE | implementation | bb9400bd; acceptance pass |
-| RL-1 | The workspace builds as version 0.9.1, and the global backlog holds no line that phase 11 closed · 1 🥟 | SP-1, ML-1, ML-2, ML-3, PX-1, AL-1, SL-1 | IN-PROGRESS | mechanical | wt .worktrees/phase11/RL-1; attempts=0 |
+| RL-1 | The workspace builds as version 0.9.1, and the global backlog holds no line that phase 11 closed · 1 🥟 | SP-1, ML-1, ML-2, ML-3, PX-1, AL-1, SL-1 | DONE | mechanical | dfd4d667; acceptance pass |
 
 ## Log
 
