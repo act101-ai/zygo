@@ -24,7 +24,7 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| A1 | A session verb with `--save` whose user-config save fails exits 1 and leaves the session unchanged · 1 🥟 | — | TODO | implementation | — |
+| A1 | A session verb with `--save` whose user-config save fails exits 1 and leaves the session unchanged · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-3/A1; attempts=0 |
 | A2 | One status-line run reads `view.json` one time, and the settings use that view · 2 🥟 | — | TODO | implementation | — |
 | A3 | A quoted frontmatter key is found, and a style name that can fake a row field is refused · 2 🥟 | — | TODO | implementation | — |
 | A4 | A stop after the approval answer and before the write writes no approval row · 1 🥟 | — | TODO | judgment | — |
