@@ -298,7 +298,8 @@ fn the_written_auth_json_keeps_unknown_keys_has_the_pa2_form_and_holds_the_rotat
         std::fs::set_permissions(dir.join("auth.json"), std::fs::Permissions::from_mode(0o640)).unwrap();
     }
     let old_rt = support::refresh_token_of(&dir);
-    let at = now();
+    // The injected time is a day ahead, so the token is due; `last_refresh` still holds the wall clock.
+    let at = now() + Duration::from_secs(86_400);
     let l = codex::refresh(&dir, &Url::parse(&tok.url()).unwrap(), at).unwrap();
     assert_eq!(tok.got().len(), 1);
     assert_pa2_request(&tok.got()[0], &old_rt);
@@ -324,10 +325,12 @@ fn the_written_auth_json_keeps_unknown_keys_has_the_pa2_form_and_holds_the_rotat
     // The rotated refresh token is in the file; the old one is spent.
     assert_eq!(w["tokens"]["refresh_token"], issued["refresh_token"]);
     assert_ne!(w["tokens"]["refresh_token"], old_rt.as_str());
-    // `last_refresh`: RFC 3339 UTC, the injected time.
+    // `last_refresh`: RFC 3339 UTC, the wall clock (not the injected time).
     let lr = w["last_refresh"].as_str().unwrap();
     assert!(lr.ends_with('Z'), "{lr}");
-    assert_eq!(SystemTime::from(OffsetDateTime::parse(lr, &Rfc3339).unwrap()), at);
+    let stamped = SystemTime::from(OffsetDateTime::parse(lr, &Rfc3339).unwrap());
+    let off = SystemTime::now().duration_since(stamped).unwrap_or_else(|e| e.duration());
+    assert!(off < Duration::from_secs(60), "{lr}: {off:?} from the wall clock");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -338,6 +341,18 @@ fn the_written_auth_json_keeps_unknown_keys_has_the_pa2_form_and_holds_the_rotat
     let mut names = names;
     names.sort();
     assert_eq!(names, ["auth.json", codex::LOCK_FILE, codex::VENDOR_LOCK_FILE]);
+}
+
+#[test] // A6: a blocking refresh inside a runtime is an error, not a panic
+fn refresh_inside_a_tokio_runtime_returns_an_error() {
+    let d = TempDir::new().unwrap();
+    let tok = TokenEndpoint::start();
+    let (dir, _) = account(d.path(), "acct", 100, &tok);
+    let url = Url::parse(&tok.url()).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let e = rt.block_on(async { codex::refresh(&dir, &url, now()) }).unwrap_err();
+    assert_eq!(e.code(), "in_runtime");
+    assert!(tok.got().is_empty());
 }
 
 #[test] // A§5.6 item 3 "atomically": a crash point between the temporary file and the rename leaves the old file whole
