@@ -204,6 +204,7 @@ fn restore(_: &mut State) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::install;
+    use std::sync::Mutex;
 
     const SIGS: [libc::c_int; 4] = [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGHUP];
 
@@ -213,10 +214,41 @@ mod tests {
         a.sa_sigaction
     }
 
-    /// One test, so no other test in this binary changes the handling meanwhile; it sends no signal and restores
-    /// this process's handling before it returns.
+    /// Held by each test that changes the process signal state, so two such tests never overlap.
+    static SIGNAL_STATE: Mutex<()> = Mutex::new(());
+
+    /// Sets the four signals to the default action and puts back the earlier actions on drop, so the test does not
+    /// depend on what the parent process left (`nohup` and a background job ignore some signals).
+    struct Defaults(Vec<(libc::c_int, libc::sigaction)>);
+
+    impl Defaults {
+        fn set() -> Self {
+            let mut old = Vec::new();
+            for sig in SIGS {
+                let mut dfl: libc::sigaction = unsafe { std::mem::zeroed() };
+                dfl.sa_sigaction = libc::SIG_DFL;
+                let mut prev: libc::sigaction = unsafe { std::mem::zeroed() };
+                assert_eq!(unsafe { libc::sigaction(sig, &dfl, &mut prev) }, 0);
+                old.push((sig, prev));
+            }
+            Defaults(old)
+        }
+    }
+
+    impl Drop for Defaults {
+        fn drop(&mut self) {
+            for (sig, old) in &self.0 {
+                unsafe { libc::sigaction(*sig, old, std::ptr::null_mut()) };
+            }
+        }
+    }
+
+    /// Holds `SIGNAL_STATE` and starts from the default actions. It sends no signal and restores this process's
+    /// handling before it returns.
     #[test]
     fn nested_installs_restore_and_ignored_stays_ignored() {
+        let _lock = SIGNAL_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let _defaults = Defaults::set();
         let before = SIGS.map(handler);
         let a = install();
         let during = SIGS.map(handler);
