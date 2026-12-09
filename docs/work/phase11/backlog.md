@@ -25,3 +25,7 @@
 - `crates/zygo/tests/bg_hook.rs` fails when `TMPDIR` is `/tmp` on the lead machine (`zygo hook: .zygo.toml not read (git rev-parse: failed)`); it passes with `TMPDIR=/dev/shm` [crates/zygo/tests/bg_hook.rs:35] (found in BG-1)
 - `zygo plan` in a bare repository has no test: its behaviour depends on `Checkout.main_root` being absent [crates/zygo/src/cmd/plan.rs] (found in SL-1)
 - `/model lead` in a zygo session writes `lead` as the default model although `lead` is already the main role [fixtures/claude-code/live/pa9/result.json] (found in LM-1)
+- LC_EN/EN1 cannot pass in the live namespace: only the pinned `zygo` marketplace gives first-party rights, and no seam lets a local marketplace stand in [crates/zygo-plugin-host/src/first_party.rs] (found in ML-4; keeps [phase5:21] open)
+- `docs/live-checks.md` still calls `L.2n` a note and "the work of node EN-7" [docs/live-checks.md:715] (found in ML-4)
+- `live-mail.sh --en1` accepts a stale `ZYGO_BIN` that loads the wrong plugin set [scripts/premises/live-mail.sh] (found in ML-4)
+- `zygo marketplace add` takes only one `--enable` [crates/zygo/src/cmd/mod.rs:526] (found in ML-4)
