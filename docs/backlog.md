@@ -201,7 +201,6 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - PH-23 (low): `workspace_approve.rs` test children inherit the real session's `ZYGO_PANE`, `ZYGO_URL` and others; only some are cleared. [plugin-host:106]
 - PH-24 (medium): flaky under parallel load after a plugin rebuild: `crates/zygo-hooks/tests/hook_render_sites.rs` `work::claims_*` and `crates/zygo-work/tests/collection.rs:1495` gave no hook output; pass on rerun. [plugin-host:114] (2026-12-08: the 50 ms limit of a hot point is wall-clock time (`Epoch::Ticker`) and includes the instance creation.)
 - PH-24 (low): in a session without zygo-work in `plugins.json`, `zygo plan` and `zygo lead-edit` say "the plugin zygo-work is not loaded"; there is no user-config fallback for these verbs. [plugin-host:116]
-- PH-25 (low): `scripts/test-check-premises.sh` takes about 3 min per run and has no option to run one case; above the 10 s per-test limit. [plugin-host:120]
 - PH-26 (low): the pin's name scan skips a person name equal to a part of a kept plugin name (`crates/zygo-plugins/src/builtin.rs` `name_hit`, `RELEASE_ACCOUNT` line 55); tests added outside Files in `crates/zygo-plugins/tests/builtin.rs` from line 393. [plugin-host:127]
 - fix3 (low): `codex_list` (`crates/zygo/src/cmd/auth.rs:823`) does not resolve linked account folders as Claude `list` now does. [plugin-host:160]
 
