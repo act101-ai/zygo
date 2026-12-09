@@ -28,7 +28,7 @@
 | A2 | One status-line run reads `view.json` one time, and the settings use that view · 2 🥟 | — | DONE | implementation | 11ee62df; acceptance pass |
 | A3 | A quoted frontmatter key is found, and a style name that can fake a row field is refused · 2 🥟 | — | DONE | implementation | 2d25e60e; acceptance pass |
 | A4 | A stop after the approval answer and before the write writes no approval row · 1 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-3/A4; attempts=0 |
-| A5 | A non-streaming Codex client gets 502 `zygo_upstream_failed` with the upstream message on `response.failed` · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-3/A5; attempts=0 |
+| A5 | A non-streaming Codex client gets 502 `zygo_upstream_failed` with the upstream message on `response.failed` · 2 🥟 | — | DONE | implementation | 9aa85acc; acceptance pass |
 | A6 | Codex refresh stamps the wall clock, does not panic inside a runtime, and has no dead `RefreshFailed` path · 2 🥟 | A5 | TODO | implementation | — |
 | A7 | `config show` labels an inherited provider `kind` with the layer that set it · 1 🥟 | — | DONE | implementation | b23fa11a; acceptance pass |
 | A8 | `zygo auth`: one line for a provider named `server`, arguments parsed before a key-store probe, linked Codex folders listed by target · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-3/A8; attempts=0 |
