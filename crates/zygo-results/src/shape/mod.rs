@@ -72,6 +72,7 @@ pub fn run_with(raw: &str, input: &ShapeInput, command: &str, filters: &mut [&mu
     if !reuse
         && let Some(i) = at(Place::Dedup)
         && let Some(t) = filter::placed_view(&mut *filters[i], command, &text)
+        && t != text
     {
         text = t;
         steps.push(Step::RepeatedLinesCounted);
