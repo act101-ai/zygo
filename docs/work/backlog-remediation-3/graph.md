@@ -32,7 +32,7 @@
 | A6 | Codex refresh stamps the wall clock, does not panic inside a runtime, and has no dead `RefreshFailed` path · 2 🥟 | A5 | DONE | implementation | 80c68663; acceptance pass |
 | A7 | `config show` labels an inherited provider `kind` with the layer that set it · 1 🥟 | — | DONE | implementation | b23fa11a; acceptance pass |
 | A8 | `zygo auth`: one line for a provider named `server`, arguments parsed before a key-store probe, linked Codex folders listed by target · 2 🥟 | — | DONE | implementation | d46b56f3; acceptance pass |
-| A9 | A SessionStart resolves the git checkout one time and gives the same output · 2 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-3/A9; attempts=0 |
+| A9 | A SessionStart resolves the git checkout one time and gives the same output · 2 🥟 | — | DONE | judgment | 87183647; acceptance pass |
 | A10 | The workspace plugin accepts a tmux server only in a slice below `user@<digits>.service` · 1 🥟 | — | DONE | implementation | e30bdf07; acceptance pass |
 | B1 | A hot plugin call gets its full 50 ms after the instance exists · 1 🥟 | — | DONE | judgment | 1c9344a9; acceptance pass |
 | B2 | `probe.cgroup` gives `none` for a cgroup file over 64 KiB · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-3/B2; attempts=0 |
