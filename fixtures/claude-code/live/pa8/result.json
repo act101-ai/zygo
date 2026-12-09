@@ -1,0 +1,20 @@
+{
+  "premise": "PA8",
+  "claude_code_version": "2.1.340",
+  "date": "2026-12-08",
+  "behaves_as": {
+    "sent": "lead",
+    "requests": 3,
+    "login": true,
+    "model": "lead",
+    "warning": false
+  },
+  "control": {
+    "sent": "lead",
+    "requests": 3,
+    "login": true,
+    "model": "lead",
+    "warning": true
+  },
+  "result": "pass"
+}
