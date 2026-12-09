@@ -368,7 +368,7 @@ pub fn window_target(session: &str, window: u32) -> String {
 ///   target names the session (`=<s>:<w>`) checks `has-session` after a `NoTarget` and gives `Gone` when the session
 ///   is gone. A pane id `%N` names no session, so a pane operation keeps `NoTarget`; the caller checks
 ///   [`Multiplexer::session_exists`].
-/// - `Failed` with tmux's stderr for any other tmux error; `TimedOut` after [`BOUND`]; `Spawn` when tmux cannot run;
+/// - `Failed` with tmux's stderr for any other tmux error; `TimedOut` after [`BOUND`] or the shorter time left of a hook call; `Spawn` when tmux cannot run;
 ///   `Failed` when tmux exits but a process outside its group still holds its output at the bound.
 pub trait Multiplexer {
     /// The socket that every call is bound to (`-S`, AU62), as `workspace.json` holds it in `tmux_socket`; `None`
@@ -486,13 +486,21 @@ pub enum MuxError {
     NoTarget { message: String },
     /// Any other failure, with tmux's stderr (trimmed) or the refusal text.
     Failed { message: String },
-    /// The call did not end within [`BOUND`].
-    TimedOut,
+    /// The call did not end within its limit: [`BOUND`], or less when the time left of a hook call cut it.
+    TimedOut(Duration),
     /// tmux could not be started.
     Spawn { message: String },
 }
 
+/// The start of the text of [`MuxError::TimedOut`], for every limit.
+const TIMED_OUT_PREFIX: &str = "tmux timed out after ";
+
 impl MuxError {
+    /// Whether `message` is the text of a [`MuxError::TimedOut`] of any limit.
+    pub fn is_timed_out_message(message: &str) -> bool {
+        message.starts_with(TIMED_OUT_PREFIX)
+    }
+
     pub fn is_gone(&self) -> bool {
         matches!(self, MuxError::Gone { .. })
     }
@@ -509,7 +517,8 @@ impl std::fmt::Display for MuxError {
             MuxError::Gone { message } | MuxError::NoTarget { message } | MuxError::Failed { message } | MuxError::Spawn { message } => {
                 f.write_str(message)
             }
-            MuxError::TimedOut => write!(f, "tmux timed out after {} s", BOUND.as_secs()),
+            MuxError::TimedOut(limit) if limit.subsec_millis() == 0 => write!(f, "{TIMED_OUT_PREFIX}{} s", limit.as_secs()),
+            MuxError::TimedOut(limit) => write!(f, "{TIMED_OUT_PREFIX}{} ms", limit.as_millis()),
         }
     }
 }
@@ -813,4 +822,30 @@ pub fn hook_command(zygo: &Path, ws_id: &str, event: &str) -> Result<String, Uns
     }
     let path = check_path(zygo)?;
     Ok(format!("run-shell -b \"'{}' ws snapshot --ws-id {ws_id} --event {event}\"", format_escape(path)))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_cut_at_400_ms_names_400_ms() {
+        let mut c = std::process::Command::new("sleep");
+        c.arg("5");
+        let e = tmux::run_bounded(c, Duration::from_millis(400)).unwrap_err();
+        let text = e.to_string();
+        assert!(text.contains("400 ms"), "{text}");
+        assert!(!text.contains("2 s"), "{text}");
+    }
+
+    #[test]
+    fn the_time_out_text_matches_for_any_limit() {
+        for ms in [0, 400, 1500, 2000, 3500] {
+            let text = MuxError::TimedOut(Duration::from_millis(ms)).to_string();
+            assert!(MuxError::is_timed_out_message(&text), "{text}");
+        }
+        assert_eq!(MuxError::TimedOut(BOUND).to_string(), "tmux timed out after 2 s");
+        assert!(!MuxError::is_timed_out_message("no server running"));
+        assert!(!MuxError::is_timed_out_message(""));
+    }
 }
