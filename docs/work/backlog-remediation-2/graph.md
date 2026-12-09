@@ -36,10 +36,10 @@
 | B5 | A launch whose default style plugin has two or more styles prints one warning line with the doctor's reason · 1 🥟 | — | DONE | implementation | 2fc101b3; acceptance pass |
 | B6 | A failed team read in the plugin migration prints one warning line · 1 🥟 | — | DONE | implementation | 4fd2dfa8; acceptance pass |
 | B7 | Each hook call of the workspace plugin gets its own wait, also in a reused plugin instance · 1 🥟 | — | DONE | implementation | a41d0f34; acceptance pass |
-| C1 | The three binary tests of `work_hook` pass · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/C1; attempts=0 |
+| C1 | The three binary tests of `work_hook` pass · 1 🥟 | — | DONE | implementation | c3255ade; acceptance pass |
 | C2 | `bg_hook` passes with `TMPDIR=/tmp` on the operator's machine · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/C2; attempts=0 |
-| C3 | The signal tests of `zygo-launch` pass in a parallel run · 1 🥟 | — | TODO | mechanical | — |
-| C4 | No test copies a test binary into the temp folder · 2 🥟 | — | TODO | implementation | — |
+| C3 | The signal tests of `zygo-launch` pass in a parallel run · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-2/C3; attempts=0 |
+| C4 | No test copies a test binary into the temp folder · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-2/C4; attempts=0 |
 | C5 | The ignore file, the install guide, the WIT comment and the marketplace spec match the code · 1 🥟 | — | TODO | mechanical | — |
 | S1 | `zygo statusline program docs/sdlc/foo` shows the `docs/sdlc/foo` graph when `docs/work/foo` also exists, at each config layer · 3 🥟 | — | TODO | implementation | — |
 | S2 | A `plan_status` report with `program: docs/sdlc/foo` shows that graph, and the tool description names the path form · 2 🥟 | S1 | TODO | implementation | — |
