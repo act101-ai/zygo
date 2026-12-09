@@ -4,7 +4,7 @@ The decisions of the backlog-remediation-3 program: a batch from `docs/backlog.m
 
 | ID | Date | Decision | By | Reason | State |
 |----|------|----------|----|--------|-------|
-| D1 | 2026-12-09 | The design and the graph as pushed: `design.md`, `graph.md` and `nodes/`. | author | The operator approves the graph at Gate 1. | proposed |
+| D1 | 2026-12-09 | The design and the graph as pushed: `design.md`, `graph.md` and `nodes/`. | author | The operator approves the graph at Gate 1. | approved 2026-12-09 ""yes" (to "Do you approve D4, D5, D6, D7 and D8, and then D1?")" |
 | D2 | 2026-12-09 | Scope: the 16 items of design.md §3 (A1-A10, B1-B3, C1-C3). | operator | The operator chose the set from the proposal of 2026-12-09. | approved 2026-12-09 "set approved." |
 | D3 | 2026-12-09 | `scripts/test-check-premises.sh` is exempt from the 10 s per-test limit. `CLAUDE.md` records it, and the backlog line `[plugin-host:120]` is closed. | operator | It is the one test of the premise scripts as a whole; it runs in CI only when the inputs of the `premises` unit change. | approved 2026-12-09 "let's discuss check premises - that's a unique test that we can have an exception for." and "yes. also record the decision in the ledger and close the row." |
 | D4 | 2026-12-09 | Close with no code change the lines UP-8 review L3 `[phase5:174]`, review fix `module_metrics.rs` (`metric_rows`) and review fix `query.rs` (`tool_call_stats_in`): the code fixes them (design.md §2). The delivery removes them. | author | The code check of 2026-12-09 at `aec19413`: `update_state.rs:93-101`, `module_metrics.rs:108-127`, `query.rs:221-230`. | approved 2026-12-09 ""yes" (to "Do you approve D4, D5, D6, D7 and D8, and then D1?")" |
