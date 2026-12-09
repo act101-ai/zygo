@@ -544,7 +544,7 @@ pub fn run(event: &str, stdin: &[u8], i: &Inputs) -> anyhow::Result<Option<Strin
         bail!("hook input is not a JSON object");
     }
     let dir = SessionDir::new(PathBuf::from(sd));
-    mail_wake::start_call();
+    let _budget = mail_wake::start_call();
     let Some(c) = member(event, &dir, i.paths, i.config)? else { return Ok(None) };
     let out = dispatch(&c, &payload, i)?;
     match c.mail_error.take() {

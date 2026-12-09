@@ -143,14 +143,15 @@ fn rewrite_config(paths: &Paths, team: &Team, out: &mut Migrated) -> anyhow::Res
     // parse is not this step's failure: it stays as it is, and the config load of the command reports it once (a
     // second line here would break the one-line form of `zygo up` and of the closed-stderr exit 11).
     match text.parse::<DocumentMut>() {
-        Ok(mut doc) => match rewrite(&mut doc, team)? {
-            Some(c) if c.any() => {}
-            _ => return Ok(()),
-        },
+        Ok(mut doc) => {
+            if !rewrite(&mut doc, team)?.any() {
+                return Ok(());
+            }
+        }
         Err(_) => return Ok(()),
     }
     let changes = edit_user_config_if(&paths.config_file, |doc| {
-        let c = rewrite(doc, team)?.unwrap_or_default();
+        let c = rewrite(doc, team)?;
         let any = c.any();
         Ok((c, any))
     })?;
@@ -175,8 +176,8 @@ impl Changes {
 }
 
 /// The legacy ids of the document as ids of the marketplace `zygo` and the entry rules of MK§6.8. `None` when the
-/// team read failed where the entry would be added: the document is then not to be written (a partial rewrite).
-fn rewrite(doc: &mut DocumentMut, team: &Team) -> anyhow::Result<Option<Changes>> {
+/// team read failed where the entry would be added: that is an error, and the document is not written.
+fn rewrite(doc: &mut DocumentMut, team: &Team) -> anyhow::Result<Changes> {
     let mut c = Changes::default();
     let mut act101_selected = false;
     if let Some(plugins) = doc.get_mut("plugins").and_then(Item::as_table_like_mut) {
@@ -204,7 +205,8 @@ fn rewrite(doc: &mut DocumentMut, team: &Team) -> anyhow::Result<Option<Changes>
             }
         }
     }
-    Ok(marketplace_entry(doc, act101_selected, team, &mut c)?.then_some(c))
+    marketplace_entry(doc, act101_selected, team, &mut c)?;
+    Ok(c)
 }
 
 const ACT101: &str = "act101:act101";
@@ -294,8 +296,8 @@ fn below_floor(r: &str) -> bool {
 
 /// MK§6.8, the user's marketplace `act101`: an entry with no `source` gets the legacy source; a selected
 /// `act101:act101` with no entry gets the legacy entry with the last built-in pin, unless the team layer defines a
-/// marketplace `act101`. False when the team read failed and the entry was due: nothing is to be written.
-fn marketplace_entry(doc: &mut DocumentMut, selected: bool, team: &Team, c: &mut Changes) -> anyhow::Result<bool> {
+/// marketplace `act101`. An error when the team read failed and the entry was due: nothing is to be written.
+fn marketplace_entry(doc: &mut DocumentMut, selected: bool, team: &Team, c: &mut Changes) -> anyhow::Result<()> {
     let is_act101 = |name: Option<&str>| name == Some(LEGACY_MARKETPLACE);
     let mut found = false;
     match doc.get_mut("marketplace") {
@@ -332,12 +334,10 @@ fn marketplace_entry(doc: &mut DocumentMut, selected: bool, team: &Team, c: &mut
         Some(_) => anyhow::bail!("marketplace is not an array of tables"),
     }
     if found || !selected {
-        return Ok(true);
+        return Ok(());
     }
-    match team.defines_act101() {
-        Ok(false) => {}
-        Ok(true) => return Ok(true),
-        Err(_) => return Ok(false),
+    if team.defines_act101().map_err(|e| anyhow::anyhow!("team read: {e}"))? {
+        return Ok(());
     }
     let mut t = Table::new();
     t.insert("name", value(LEGACY_MARKETPLACE));
@@ -357,5 +357,5 @@ fn marketplace_entry(doc: &mut DocumentMut, selected: bool, team: &Team, c: &mut
         }
     }
     c.entry_added = true;
-    Ok(true)
+    Ok(())
 }
