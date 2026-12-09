@@ -31,3 +31,4 @@
 - `zygo marketplace add` takes only one `--enable` [crates/zygo/src/cmd/mod.rs:526] (found in ML-4)
 - `clone_url` accepts `.` and `..` as an owner or repo name (`github:o/..`) [crates/zygo-plugins/src/sync.rs] (found in MP-1)
 - The marketplace design, phase 7 decisions and docs/backlog.md still describe the act-lite copy and its pin, removed by MP-5 [docs/specs/2026-12-07-zygo-marketplace-design.md] (found in MP-5)
+- A default style plugin with 2 or more styles: the launch applies none silently, doctor prints a fault [crates/zygo-plugins/src/style.rs] (found in DR-1)
