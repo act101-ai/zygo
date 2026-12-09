@@ -214,3 +214,21 @@ fn a_mail_wake_try_out_of_range_writes_one_line() {
     let log = std::fs::read_to_string(f.dir.join("session.log")).unwrap_or_default();
     assert!(log.contains("workspace hook mail-wake: try 9 is not 1 to 4; no wake"), "{log}");
 }
+
+#[test] // B7: the budget of a hook call ends with the call, so a later wait in the same instance has no stale end
+fn call_end_is_cleared_when_a_call_ends() {
+    let f = fx("opencode", true);
+    assert_eq!(run(&f, "mail-wake", json!({"try": 9}), false).unwrap(), None);
+    let wait = std::time::Duration::from_secs(60);
+    assert_eq!(zygo_workspace::mail::wake::bound(wait), wait);
+}
+
+#[test] // B7: a failed call clears its budget too, and the next call gets a full one
+fn call_end_is_cleared_when_a_call_fails() {
+    let f = fx("opencode", true);
+    assert!(run(&f, "mail-wake", json!([1]), false).is_err());
+    let wait = std::time::Duration::from_secs(60);
+    assert_eq!(zygo_workspace::mail::wake::bound(wait), wait);
+    assert_eq!(run(&f, "mail-wake", json!({"try": 9}), false).unwrap(), None);
+    assert_eq!(zygo_workspace::mail::wake::bound(wait), wait);
+}

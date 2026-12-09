@@ -11,8 +11,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
+use zygo_config::keys::Secret;
 use zygo_config::profile::{validate, Profile};
-use zygo_config::{CustomRole, Features, GuardsConfig, Merged, Provider, ProviderKind, Role, TokenUsage};
+use zygo_config::{CustomRole, Features, GuardsConfig, KeyRef, Merged, Provider, ProviderKind, Role, TokenUsage};
 use zygo_core::ids::ulid;
 use zygo_core::Agent;
 use zygo_redact::act_lite_store::{StoredValue, MIN_VALUE_BYTES};
@@ -23,6 +24,7 @@ use crate::client::SessionStatus;
 use crate::errors::ZygoError;
 use crate::kind;
 use crate::kind::codex::CodexQuota;
+use crate::kind::LoginDirs;
 use crate::plugin_stage::SessionStages;
 use crate::provider::{allowed, KeyResolver};
 use crate::resolve;
@@ -288,6 +290,41 @@ pub struct SessionState {
     usage_note: Option<String>,
     live: Mutex<Live>,
     plugins: Mutex<Plugins>,
+    clock: Arc<dyn Clock>,
+    /// The last key store read of each `keychain:` reference, as text, for the status path.
+    key_cache: Mutex<HashMap<String, (Instant, Option<Secret>)>>,
+}
+
+/// The shortest time between two key store reads of one key reference on the status path (D10).
+pub const KEY_READ_EVERY: Duration = Duration::from_secs(60);
+
+/// The status path's view of the provider keys: a `keychain:` reference reads `inner` at most once in
+/// `KEY_READ_EVERY`; an `env:` reference reads `inner` each time.
+struct CachedKeys<'a> {
+    inner: &'a dyn KeyResolver,
+    cache: &'a Mutex<HashMap<String, (Instant, Option<Secret>)>>,
+    now: Instant,
+}
+
+impl KeyResolver for CachedKeys<'_> {
+    fn resolve(&self, r: &KeyRef) -> Option<Secret> {
+        if !matches!(r, KeyRef::Keychain(_)) {
+            return self.inner.resolve(r);
+        }
+        let mut c = lock(self.cache);
+        let id = r.to_string();
+        if let Some((at, v)) = c.get(&id) {
+            if self.now.saturating_duration_since(*at) < KEY_READ_EVERY {
+                return v.clone();
+            }
+        }
+        let v = self.inner.resolve(r);
+        c.insert(id, (self.now, v.clone()));
+        v
+    }
+    fn logins(&self) -> LoginDirs {
+        self.inner.logins()
+    }
 }
 
 /// The session's plugin set id and the instances of its proxy stages (PH§6.2, PH§6.8).
@@ -386,9 +423,11 @@ impl SessionState {
     }
 
     /// The status reply (§17.1, H§7.2): `status` with `main_provider` and `main_provider_kind` (A§5.8); `cfg` is the
-    /// serving config and `keys` the provider keys of stage 5.
+    /// serving config and `keys` the provider keys of stage 5. A `keychain:` key is read from `keys` at most once in
+    /// `KEY_READ_EVERY` per key reference; between reads the last result stands (D10).
     pub fn reply(&self, cfg: &Merged, keys: &dyn KeyResolver) -> SessionStatus {
-        let main = self.main_provider(cfg, keys);
+        let cached = CachedKeys { inner: keys, cache: &self.key_cache, now: self.clock.now() };
+        let main = self.main_provider(cfg, &cached);
         SessionStatus { main_provider_kind: main.as_ref().map(|p| p.kind), main_provider: main.map(|p| p.name), ..self.status() }
     }
 
@@ -645,6 +684,8 @@ impl Sessions {
                 codex_quota: None,
             }),
             plugins: Mutex::new(Plugins { set_id: req.plugin_set, stages: None }),
+            clock: self.clock.clone(),
+            key_cache: Mutex::new(HashMap::new()),
         });
         {
             let mut map = lock(&self.map);
