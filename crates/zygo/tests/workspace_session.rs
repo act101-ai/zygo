@@ -357,7 +357,8 @@ fn w18_74_an_opencode_member_commits_at_load_and_gets_the_note() {
     up_ok(&h, &name);
     assert!(wait_starts(&h, &k, 2));
     assert_eq!(session_arg(&h, &k), ("--session".to_string(), "ses_e2a".to_string()));
-    let r = node_plugin(&h, &k, "[]", true);
+    // The resumed session shows itself on the bus, and the real context event carries its `sessionID`.
+    let r = node_plugin(&h, &k, r#"[["session.created",{"sessionID":"ses_e2a"}]]"#, true);
     let system: Vec<&str> = r["system"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     assert!(system.join("\n").contains(CRASH), "{r}");
     end(&h, &k, &name);
