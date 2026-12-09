@@ -27,10 +27,19 @@ struct Fx {
     /// A folder with an `act-lite` program.
     bin: PathBuf,
     /// A folder with an `act` program (the command of the `act101` plugin's MCP server; NP-1) when the marketplace
-    /// holds `act101`; else an empty folder (each copy of the test binary is large).
+    /// holds `act101`; else an empty folder.
     act_bin: PathBuf,
     /// A folder with no program.
     empty: PathBuf,
+}
+
+/// A stub program: a symbolic link to the test binary (a copy only where the platform has no link).
+fn stub_program(to: &std::path::Path) {
+    let me = std::env::current_exe().unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&me, to).unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(&me, to).unwrap();
 }
 
 fn git(dir: &Path, args: &[&str]) {
@@ -139,11 +148,11 @@ fn fixture_with(act101: bool, default_on: &str) -> Fx {
     }
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::copy(std::env::current_exe().unwrap(), bin.join(format!("act-lite{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    stub_program(&bin.join(format!("act-lite{}", std::env::consts::EXE_SUFFIX)));
     let act_bin = root.join("act-bin");
     std::fs::create_dir_all(&act_bin).unwrap();
     if act101 {
-        std::fs::copy(std::env::current_exe().unwrap(), act_bin.join(format!("act{}", std::env::consts::EXE_SUFFIX))).unwrap();
+        stub_program(&act_bin.join(format!("act{}", std::env::consts::EXE_SUFFIX)));
     }
     let empty = root.join("empty");
     std::fs::create_dir_all(&empty).unwrap();

@@ -811,19 +811,36 @@ fn nav_cfg(fx: &Fx, extra: &str) -> zygo_config::Merged {
     merged(fx, &(mp("act101", &a, "v1.0.0", None, &["act101"]) + &mp("zygo", &z, "v1.0.0", None, &["act-lite"]) + extra), None)
 }
 
-/// A new `PATH` folder with one stub program for each name of `progs`: a hard link to the test binary (a copy when the
-/// link fails). Only `which` reads it.
+/// A new `PATH` folder with one stub program for each name of `progs`: a symbolic link to the test binary (a copy only
+/// where the platform has no link). Only `which` reads it.
 fn nav_bin(fx: &Fx, progs: &[&str]) -> PathBuf {
     let dir = fx.path(&format!("bin-{}", progs.join("-")));
     std::fs::create_dir_all(&dir).unwrap();
     let me = std::env::current_exe().unwrap();
     for p in progs {
         let to = dir.join(format!("{p}{}", std::env::consts::EXE_SUFFIX));
-        if std::fs::hard_link(&me, &to).is_err() {
-            std::fs::copy(&me, &to).unwrap();
-        }
+        link_or_copy(&me, &to);
     }
     dir
+}
+
+#[cfg(unix)]
+fn link_or_copy(from: &std::path::Path, to: &std::path::Path) {
+    std::os::unix::fs::symlink(from, to).unwrap();
+}
+
+#[cfg(not(unix))]
+fn link_or_copy(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::copy(from, to).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn nav_bin_makes_symbolic_links_not_copies() {
+    let fx = Fx::new();
+    let dir = nav_bin(&fx, &["act-lite"]);
+    let meta = std::fs::symlink_metadata(dir.join("act-lite")).unwrap();
+    assert!(meta.file_type().is_symlink());
 }
 
 fn ids(d: &Delivered) -> Vec<String> {
