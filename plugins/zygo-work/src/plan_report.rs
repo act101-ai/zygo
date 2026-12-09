@@ -61,7 +61,11 @@ pub fn program_value(s: &str) -> bool {
             _ => return false,
         }
     }
-    matches!(parts[..], ["docs", _, _] | ["docs", _, _, "graph.md"])
+    match parts[..] {
+        [name] => name != "graph.md",
+        ["docs", _, _] | ["docs", _, _, "graph.md"] => true,
+        _ => false,
+    }
 }
 
 /// The rules of SL§6.7 on a trimmed text: 1 to `TEXT_MAX` bytes and one line with no control character
