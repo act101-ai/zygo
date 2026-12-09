@@ -2218,6 +2218,28 @@ fn forget_newer_state_under_lock_deletes_nothing() {
     assert_eq!(fs::read(&mail).unwrap(), b"mail");
 }
 
+#[test] // D8 (E5): a state that turns unreadable after the checks, before the read under `lock`, is refused; the folder and its mail stay
+fn forget_unreadable_state_under_lock_deletes_nothing() {
+    let _s = serial();
+    let td = TempDir::new().unwrap();
+    let t = td.path();
+    let p = paths(t);
+    ws_state(&p, ID, "app", &t.join("r/app"), |_| {});
+    fs::create_dir_all(mail_dir(&p, ID)).unwrap();
+    let mail = mail_dir(&p, ID).join("keep.txt");
+    fs::write(&mail, b"mail").unwrap();
+    let file = p.workspaces_dir().join(ID).join("workspace.json");
+    let mut rename = |_: &Workspace| {
+        fs::write(&file, b"{ not json").unwrap();
+        Ok(())
+    };
+    let (code, out, err) = forget_renaming(&p, &t.join("none"), "app", &mut |_: &Workspace| Ok(true), &mut rename);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert!(err.starts_with("zygo: cannot forget app: "), "{err:?}");
+    assert!(file.exists());
+    assert_eq!(fs::read(&mail).unwrap(), b"mail");
+}
+
 #[test] // S§7.6 step 1 (MS-21 review F3): a mail/ that is a link or not a folder is not followed: no mail, no lock
 fn forget_does_not_follow_a_mail_link() {
     let _s = serial();
