@@ -401,8 +401,17 @@ fn with_act_lite(fx: &Fx, extra_config: &str) {
     zygo_plugins::approve::approve_in(&fx.paths.approvals_file, "act101", "act-lite", &digest).unwrap();
 }
 
+/// A stub program: a symbolic link to the test binary (a copy only where the platform has no link).
+fn stub_program(to: &std::path::Path) {
+    let me = std::env::current_exe().unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&me, to).unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(&me, to).unwrap();
+}
+
 fn stub_act_lite(fx: &Fx) {
-    std::fs::copy(std::env::current_exe().unwrap(), fx.bin.join(format!("act-lite{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    stub_program(&fx.bin.join(format!("act-lite{}", std::env::consts::EXE_SUFFIX)));
 }
 
 fn act_lite_lookup(fx: &Fx) -> Lookup {

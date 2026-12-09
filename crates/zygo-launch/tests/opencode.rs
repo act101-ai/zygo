@@ -3933,13 +3933,22 @@ struct Launch {
     bin: PathBuf,
 }
 
+/// A stub program: a symbolic link to the test binary (a copy only where the platform has no link).
+fn stub_program(to: &std::path::Path) {
+    let me = std::env::current_exe().unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&me, to).unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(&me, to).unwrap();
+}
+
 fn launch_fx() -> Launch {
     let fx = fx();
     let (out, bin) = (fx.root.join("out"), fx.root.join("bin"));
     for d in [&out, &bin, &fx.root.join("work")] {
         std::fs::create_dir_all(d).unwrap();
     }
-    std::fs::copy(std::env::current_exe().unwrap(), bin.join(format!("opencode{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    stub_program(&bin.join(format!("opencode{}", std::env::consts::EXE_SUFFIX)));
     Launch { fx, out, bin }
 }
 
