@@ -618,13 +618,15 @@ const ctx = {
 };
 await plugin.setup(ctx);
 let n = 0;
+let sid;
 for (const [type, data] of JSON.parse(process.env.EVENTS)) {
+  if (data && data.sessionID) sid = data.sessionID;
   queue.push({ id: "evt-" + ++n, created: 0, type, location: { directory: @@REPO@@ }, data });
   wake();
   await new Promise((r) => setImmediate(r));
 }
 if (process.env.TRANSFORM === "1") {
-  const e = { agent: "build", model: { id: process.env.ZYGO_MAIN_ROLE, providerID: "zygo" }, system: [] };
+  const e = { sessionID: sid, agent: "build", model: { id: process.env.ZYGO_MAIN_ROLE, providerID: "zygo" }, system: [] };
   for (const fn of hooks["session.context"] ?? []) await fn(e);
   console.log(JSON.stringify({ system: e.system.map((p) => (typeof p === "string" ? p : p.text)) }));
 } else console.log("{}");

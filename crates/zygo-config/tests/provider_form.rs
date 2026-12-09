@@ -355,3 +355,30 @@ fn inherited_kind_keeps_the_origin_of_the_layer_that_set_it() {
     let m = load_team("", "", "[provider.z]\nkind = \"codex\"\n");
     assert_eq!(m.source_of("provider.z.kind"), Layer::User);
 }
+
+/// The `serve_faults_in` lines on `user` over the real built-in layer.
+fn file_faults(user: &str) -> Vec<String> {
+    check::serve_faults_in(&load(&ctx(user).c).unwrap()).into_iter().map(|v| v.to_string()).collect()
+}
+
+#[test] // D9: a config file that repeats a built-in subscription entry or route is a serve fault
+fn repeated_builtin_subscription_entry_or_route_is_a_serve_fault() {
+    let m = |s: &str| format!("{s}: {}", check::SUBSCRIPTION_LOCAL_ONLY);
+    // The built-in config alone gives none.
+    assert_eq!(file_faults(""), Vec::<String>::new());
+    // An entry equal to the built-in one is a fault when a file sets it; `serve_faults` on the merged config is not.
+    assert_eq!(file_faults("[provider.claude]\nkind = \"claude\"\n"), [m("provider.claude")]);
+    assert_eq!(file_faults("[provider.codex]\nkind = \"codex\"\n"), [m("provider.codex")]);
+    let c = load(&ctx("[provider.claude]\nkind = \"claude\"\n").c).unwrap().config;
+    assert!(check::serve_faults(&c).is_empty());
+    // A route equal to the built-in one is a fault when a file sets it, and only that route.
+    let b = builtin::defaults();
+    let row = b.catalog.0.iter().find(|r| r.route.iter().any(|r| r.provider == "claude")).unwrap();
+    let text = format!("[[model]]\nid = \"{}\"\n[[model.route]]\nprovider = \"claude\"\n", row.id);
+    let m0 = load(&ctx(&text).c).unwrap();
+    let mi = m0.config.catalog.0.iter().position(|r| r.id == row.id).unwrap();
+    let ri = m0.config.catalog.0[mi].route.iter().position(|r| r.provider == "claude").unwrap();
+    assert_eq!(file_faults(&text), [m(&format!("model[{mi}].route[{ri}].provider"))]);
+    // A file that sets an api-key entry only gives none.
+    assert_eq!(file_faults(&api("a", "anthropic")), Vec::<String>::new());
+}
