@@ -1407,7 +1407,19 @@ fn in_slice(proc_dir: &Path, pid: &str, slice: &str) -> bool {
     let Some(text) = crate::sys::cgroup_text(proc_dir, pid) else {
         return false;
     };
-    text.lines().any(|l| l.splitn(3, ':').nth(2).is_some_and(|path| path.split('/').any(|part| part == slice)))
+    text.lines().any(|l| l.splitn(3, ':').nth(2).is_some_and(|path| slice_below_user_manager(path, slice)))
+}
+
+/// D4: `path` has a part `user@<digits>.service` and, after it, a part equal to `slice`. The core crate holds the same
+/// rule; the plugin cannot depend on it (wasm32-wasip2).
+fn slice_below_user_manager(path: &str, slice: &str) -> bool {
+    let is_manager = |part: &str| {
+        part.strip_prefix("user@")
+            .and_then(|r| r.strip_suffix(".service"))
+            .is_some_and(|uid| !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let mut parts = path.split('/');
+    parts.any(is_manager) && parts.any(|part| part == slice)
 }
 
 /// The answer of the cgroup check of WS§6.3 items 7 and 8: a fault of tmux or of the stored pane is not "outside".

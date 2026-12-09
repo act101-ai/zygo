@@ -487,6 +487,23 @@ exit 0"##;
         refused(&f, &not_in_slice);
     }
 
+    /// D4: a slice part at any depth is not enough; it must follow a `user@<digits>.service` part.
+    #[test]
+    fn a_slice_not_below_the_user_manager_is_the_not_in_slice_refusal() {
+        for path in [
+            "0::/system.slice/capped.slice/run.scope\n",
+            "0::/capped.slice/user@1000.service/run.scope\n",
+            "0::/user@x.service/capped.slice/run.scope\n",
+            "0::/user@.service/capped.slice/run.scope\n",
+        ] {
+            for pid in [SERVER_PID, PANE_PID] {
+                let f = started();
+                f.cgroup(pid, path);
+                refused(&f, &not_in_slice);
+            }
+        }
+    }
+
     #[test]
     fn a_pane_outside_the_slice_is_the_not_in_slice_refusal() {
         let f = started();
