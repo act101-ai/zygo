@@ -641,6 +641,16 @@ pub(crate) fn frontmatter_lines(text: &str) -> Option<Vec<&str>> {
     Some(body[..end].to_vec())
 }
 
+/// `s` without one pair of matching quotes around it.
+fn unquote(s: &str) -> &str {
+    let b = s.as_bytes();
+    if b.len() >= 2 && (b[0] == b'"' || b[0] == b'\'') && b[b.len() - 1] == b[0] {
+        &s[1..s.len() - 1]
+    } else {
+        s
+    }
+}
+
 /// The top-level `key: value` entries of the frontmatter block.
 pub(crate) fn frontmatter(text: &str) -> Option<Vec<FmEntry>> {
     let mut lines = frontmatter_lines(text)?;
@@ -672,7 +682,7 @@ pub(crate) fn frontmatter(text: &str) -> Option<Vec<FmEntry>> {
                 rest.to_string()
             }
         };
-        out.push(FmEntry { key: k.trim().to_string(), value });
+        out.push(FmEntry { key: unquote(k.trim()).to_string(), value });
         i = j;
     }
     Some(out)
@@ -883,6 +893,7 @@ fn check_plugin(ctx: &Ctx, prefix: String, external: bool) -> PluginReport {
         // PS§6.4: each file under `output-styles/`, at any depth and with any suffix, is one item.
         if under(&style_roots, rel) {
             p.code.push(CodeItem { path: rel.to_string(), kind: CodeKind::OutputStyle, name: String::new(), data: bytes.clone(), line: None });
+            check_style(&mut p.violations, rel, &text);
         }
     }
     for (key, kind) in [("hooks", CodeKind::HookCommand), ("mcpServers", CodeKind::McpServer), ("lspServers", CodeKind::LspServer)] {
@@ -1165,6 +1176,18 @@ fn check_skill(out: &mut Vec<Violation>, rel: &str, skill: &str, text: &str) {
     }
 }
 
+/// D5: the name of a style file (`.md` under `output-styles/`) holds no `·`, `(`, `)` or control character, so it
+/// cannot fake a field or a mark in a `plugins list` row.
+fn check_style(out: &mut Vec<Violation>, rel: &str, text: &str) {
+    if !rel.ends_with(".md") {
+        return;
+    }
+    let name = crate::style::style_name(rel, text);
+    if name.chars().any(|c| matches!(c, '·' | '(' | ')') || c.is_control()) {
+        out.push(viol(Rule::BadName, rel, format!("style name {name:?} holds `·`, `(`, `)` or a control character")));
+    }
+}
+
 const FILE_LIMIT: u64 = 1_048_576;
 const PLUGIN_LIMIT: u64 = 4_194_304;
 /// PH§6.7 (D19): the limit of `zygo/plugin.wasm` and of the total of a plugin with a zygo part.
@@ -1264,4 +1287,42 @@ fn normalize(b: Vec<u8>) -> Vec<u8> {
 fn rel_of(base: &Path, abs: &Path) -> String {
     let rel = abs.strip_prefix(base).unwrap_or(abs);
     rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bad(rel: &str, text: &str) -> Vec<Violation> {
+        let mut v = vec![];
+        check_style(&mut v, rel, text);
+        v
+    }
+
+    #[test]
+    fn style_name_quoted_key_is_found() {
+        let fm = frontmatter("---\n\"name\": Fancy\n'description': x\n---\n").unwrap();
+        assert_eq!(fm[0].key, "name");
+        assert_eq!(fm[0].value, "Fancy");
+        assert_eq!(fm[1].key, "description");
+        let odd = frontmatter("---\n\"name': Fancy\n---\n").unwrap();
+        assert_eq!(odd[0].key, "\"name'");
+    }
+
+    #[test]
+    fn style_name_with_row_separators_is_refused() {
+        for name in ["a · source: x", "a (forced", "a)", "a\tb", "a\u{7}b"] {
+            let v = bad("output-styles/s.md", &format!("---\nname: \"{name}\"\n---\n"));
+            assert_eq!(v.len(), 1, "{name:?}");
+            assert_eq!(v[0].rule, Rule::BadName);
+            assert_eq!(v[0].path, "output-styles/s.md");
+        }
+        assert!(bad("output-styles/a (x).md", "Be plain.\n").len() == 1);
+    }
+
+    #[test]
+    fn style_name_plain_is_accepted() {
+        assert!(bad("output-styles/s.md", "---\n\"name\": Fancy\n---\n").is_empty());
+        assert!(bad("output-styles/notes.txt", "(x) · y").is_empty());
+    }
 }

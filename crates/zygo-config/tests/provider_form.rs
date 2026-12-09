@@ -328,3 +328,30 @@ fn serve_faults_ignores_the_serve_token() {
     assert_eq!(f, [format!("provider.mine: {}", check::SUBSCRIPTION_LOCAL_ONLY)]);
     assert!(check::serve_faults(&builtin::defaults()).is_empty());
 }
+
+/// `user` over `builtin`, with `team` as the team layer.
+fn load_team(builtin: &str, team: &str, user: &str) -> Merged {
+    let mut cx = ctx(user);
+    cx.c.team = Some(team.parse().unwrap());
+    load_with_builtin(&cx.c, builtin.parse().unwrap()).unwrap()
+}
+
+#[test]
+fn inherited_kind_keeps_the_origin_of_the_layer_that_set_it() {
+    // A team `kind` under a kind-less user table: the kind stays a team key with the team origin.
+    let m = load_team("", "[provider.x]\nkind = \"codex\"\n", "[provider.x]\naccount = \"me\"\n");
+    assert_eq!(m.config.provider["x"].kind, ProviderKind::Codex);
+    assert_eq!((m.source_of("provider.x.kind"), m.source_of("provider.x.account")), (Layer::Team, Layer::User));
+    assert!(m.team_keys.contains("provider.x.kind") && !m.team_keys.contains("provider.x.account"));
+    let out = m.show(None, &|_| false);
+    assert!(out.contains("provider.x.kind = \"codex\"  # team\n"), "{out}");
+    assert!(out.contains("provider.x.account = \"me\"  # user\n"), "{out}");
+    // A built-in `kind` under a kind-less team table does not become a team key.
+    let b = "[provider.y]\nkind = \"codex\"\n";
+    let m = load_team(b, "[provider.y]\naccount = \"t\"\n", "");
+    assert_eq!(m.source_of("provider.y.kind"), Layer::Builtin);
+    assert!(!m.team_keys.contains("provider.y.kind") && m.team_keys.contains("provider.y.account"));
+    // A user `kind` stays a user key.
+    let m = load_team("", "", "[provider.z]\nkind = \"codex\"\n");
+    assert_eq!(m.source_of("provider.z.kind"), Layer::User);
+}
