@@ -1,10 +1,10 @@
 //! D70 (session text design T§19): a Claude Code subagent cannot finish with background tasks still running.
 //!
-//! - `PreToolUse` of a subagent's background `Bash` call ([`pre_tool`]): the record `<session>/bg/<agent_id>/<u>.json`
+//! - `PreToolUse` of each `Bash` call of a subagent, foreground or background ([`pre_tool`]): the record `<session>/bg/<agent_id>/<u>.json`
 //!   and, on unix, a tool input whose command is one mark line, then the original command byte for byte. The mark line
 //!   runs `zygo bg-mark <u>.pgid` ([`mark`]), which writes the process group of the shell that runs the command.
-//! - `SubagentStop` ([`subagent_stop`]): a running shell task of this subagent blocks the first stop; the second stop
-//!   (`stop_hook_active`) kills the recorded process groups. Each stop that passes removes the records.
+//! - `SubagentStop` ([`subagent_stop`]): a running shell task of this subagent blocks the first stop. Each stop that
+//!   passes (the second, or a first with no task) kills the recorded process groups, then removes the records.
 //!
 //! Windows has no process groups: there is no rewrite and no kill, only the record and the block at the first stop.
 
@@ -46,19 +46,36 @@ pub fn sh_quote(s: &str) -> String {
 /// The command that runs in place of `original`: the mark line, a line feed, then `original` unchanged. The original
 /// runs in the same shell as before, so its shell, its functions and its quoting do not change.
 pub fn rewritten_command(zygo: &Path, mark: &Path, original: &str) -> String {
-    format!("{} {MARK_VERB} {}\n{original}", sh_quote(&zygo.to_string_lossy()), sh_quote(&mark.to_string_lossy()))
+    format!("{} {}\n{original}", mark_prefix(zygo), sh_quote(&mark.to_string_lossy()))
 }
 
-/// The call of `input` when it is a subagent's background `Bash` call: its record folder, a record name and the
-/// command.
+/// The start of every mark line: the quoted `zygo` path and the verb.
+fn mark_prefix(zygo: &Path) -> String {
+    format!("{} {MARK_VERB}", sh_quote(&zygo.to_string_lossy()))
+}
+
+/// The Claude Code `Bash(...)` allow rule that matches the mark line of each [`rewritten_command`] and nothing that
+/// does not start with the same words (BG-PERM, `fixtures/claude-code/bg/`: with this rule a rewritten call gets the
+/// permission decision of its original; Claude Code 2.1.340 still asks for a redirect, `$(...)`, a backquote form,
+/// `;`, `&&` or a pipe after the prefix). `\`, `(` and `)` of the prefix are escaped.
+pub fn mark_rule(zygo: &Path) -> String {
+    let mut inner = String::new();
+    for c in mark_prefix(zygo).chars() {
+        if matches!(c, '\\' | '(' | ')') {
+            inner.push('\\');
+        }
+        inner.push(c);
+    }
+    format!("Bash({inner}:*)")
+}
+
+/// The call of `input` when it is a subagent's `Bash` call, foreground or background: its record folder, a record name
+/// and the command. A foreground call that Claude Code moves to the background by itself needs the record too.
 fn background_call<'a>(input: &'a HookInput, sd: &SessionDir) -> Option<(PathBuf, String, &'a str)> {
     if input.event.as_deref() != Some("PreToolUse") || input.tool_name.as_deref() != Some("Bash") {
         return None;
     }
     let tin = input.tool_input.as_ref()?;
-    if tin.get("run_in_background").and_then(Value::as_bool) != Some(true) {
-        return None;
-    }
     let command = tin.get("command").and_then(Value::as_str)?;
     let dir = agent_dir(sd, input.agent_id.as_deref()?)?;
     let name = match input.raw.get("tool_use_id").and_then(Value::as_str) {
@@ -71,7 +88,7 @@ fn background_call<'a>(input: &'a HookInput, sd: &SessionDir) -> Option<(PathBuf
     Some((dir, name, command))
 }
 
-/// D70 item 1: the `PreToolUse` output `out` of the guards with the rewrite of a subagent's background `Bash` call
+/// D70 item 1: the `PreToolUse` output `out` of the guards with the rewrite of a subagent's `Bash` call
 /// added. A call that a guard denies keeps `out`, with no record. On Windows the call is recorded and not rewritten.
 /// A record that cannot be written gives `out` (the call runs as it is).
 pub fn pre_tool(out: HookOutput, input: &HookInput, sd: &SessionDir, zygo: &Path) -> HookOutput {
@@ -205,7 +222,8 @@ pub fn block_reason(tasks: &[Task]) -> String {
 
 /// D70 items 2 and 3: `SubagentStop`. A first stop (`stop_hook_active` false) with a running shell task of this
 /// subagent is blocked, and the records stay. Any other stop passes: on unix the recorded process groups that are still
-/// alive and still this user's get SIGTERM, then SIGKILL after `grace`; the records are removed.
+/// alive and still this user's get SIGTERM, then SIGKILL after `grace` (also at a first stop with no task: a child that
+/// a finished command left behind dies); the records are removed.
 pub fn subagent_stop(input: &HookInput, sd: &SessionDir, grace: Duration) -> HookOutput {
     if input.event.as_deref() != Some("SubagentStop") {
         return HookOutput::None;
@@ -219,10 +237,8 @@ pub fn subagent_stop(input: &HookInput, sd: &SessionDir, grace: Duration) -> Hoo
             return HookOutput::Json((input.agent.spec().hook_output)(&HookReply::Block { reason: &reason, suppress_prompt: false }));
         }
     }
-    if active {
-        #[cfg(unix)]
-        reap(&dir, grace);
-    }
+    #[cfg(unix)]
+    reap(&dir, grace);
     #[cfg(not(unix))]
     let _ = grace;
     let _ = std::fs::remove_dir_all(&dir);
@@ -230,7 +246,7 @@ pub fn subagent_stop(input: &HookInput, sd: &SessionDir, grace: Duration) -> Hoo
 }
 
 #[cfg(unix)]
-pub use self::unix::{mark, reap, write_mark};
+pub use self::unix::{mark, mark_group, reap, write_mark};
 
 #[cfg(unix)]
 mod unix {
@@ -247,11 +263,23 @@ mod unix {
     /// The start of the process `pid`, as a token that two processes with the same id do not share: the start time
     /// in clock ticks since boot from `/proc/<pid>/stat` (field 22), or else `ps -o lstart=`.
     fn start_token(pid: i32) -> Option<String> {
-        if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-            let rest = &stat[stat.rfind(')')? + 1..];
-            return rest.split_whitespace().nth(19).map(str::to_string);
+        proc_start(pid).or_else(|| ps(pid, "lstart="))
+    }
+
+    /// The start ticks of `pid` from `/proc/<pid>/stat`, when that file exists.
+    fn proc_start(pid: i32) -> Option<String> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let rest = &stat[stat.rfind(')')? + 1..];
+        rest.split_whitespace().nth(19).map(str::to_string)
+    }
+
+    /// Whether the live process `pid` has the start that the record token `token` names: an all-digit token is the
+    /// `/proc` form, any other token is the `ps -o lstart=` form (words with any run of spaces between them).
+    fn start_matches(pid: i32, token: &str) -> bool {
+        if token.bytes().all(|b| b.is_ascii_digit()) {
+            return proc_start(pid).as_deref() == Some(token);
         }
-        ps(pid, "lstart=")
+        ps(pid, "lstart=").is_some_and(|now| now.split_whitespace().eq(token.split_whitespace()))
     }
 
     /// The real user of the process `pid`: the owner of `/proc/<pid>`, or else `ps -o uid=`.
@@ -273,7 +301,8 @@ mod unix {
     }
 
     fn ps(pid: i32, field: &str) -> Option<String> {
-        let o = std::process::Command::new("ps").args(["-o", field, "-p", &pid.to_string()]).output().ok()?;
+        // The mark shell and the hook must read the same text: the C locale and UTC.
+        let o = std::process::Command::new("ps").env("LC_ALL", "C").env("TZ", "UTC").args(["-o", field, "-p", &pid.to_string()]).output().ok()?;
         let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
         (o.status.success() && !s.is_empty()).then_some(s)
     }
@@ -293,6 +322,31 @@ mod unix {
         // SAFETY: plain calls with no pointers.
         let (pg, sid) = unsafe { (libc::getpgid(0), libc::getsid(0)) };
         if pg <= 1 || pg != sid {
+            return;
+        }
+        mark_group(file, pg);
+    }
+
+    /// Whether `file` is `<x>/bg/<agent>/<u>.pgid` that [`mark_group`] may write: `<agent>` and `<u>` pass the name
+    /// rule, no part is `..`, `<u>.json` exists in the folder (the record of the call), and `<u>.pgid` does not exist
+    /// yet (not even as a link). The folder is never made. The session rule that lets the model run `zygo bg-mark`
+    /// with no prompt (`mark_rule`) makes this the only guard on the path.
+    fn mark_path_ok(file: &Path) -> bool {
+        use std::path::Component;
+        let (Some(dir), Some(name)) = (file.parent(), file.file_name().and_then(|n| n.to_str())) else { return false };
+        let Some(u) = name.strip_suffix(".pgid") else { return false };
+        let named = |p: Option<&Path>| p.and_then(Path::file_name).and_then(|n| n.to_str()).map(str::to_string);
+        let ok = super::name_ok(u)
+            && named(Some(dir)).is_some_and(|a| super::name_ok(&a))
+            && named(dir.parent()).is_some_and(|b| b == super::DIR)
+            && file.components().all(|c| c != Component::ParentDir);
+        ok && dir.join(format!("{u}.json")).is_file() && std::fs::symlink_metadata(file).is_err()
+    }
+
+    /// The record of the group `pg` at `file`, when `file` passes [`mark_path_ok`] and `pg` is not the launcher's group
+    /// or an ancestor's. Nothing is written otherwise.
+    pub fn mark_group(file: &Path, pg: i32) {
+        if !mark_path_ok(file) {
             return;
         }
         // `<session>/bg/<agent>/<u>.pgid`: the `pid` file of the session names the launcher.
@@ -326,16 +380,16 @@ mod unix {
     /// user's id, or its leader is gone and the group can still be signalled by a user other than root (a group id
     /// is not given to a new process while its group exists, so the group is the recorded one).
     fn target(text: &str) -> Option<i32> {
-        let mut w = text.split_whitespace();
-        let pg: i32 = w.next()?.parse().ok()?;
-        let token = w.next()?;
-        if pg <= 1 {
+        let (pg, token) = text.trim().split_once(char::is_whitespace)?;
+        let pg: i32 = pg.parse().ok()?;
+        let token = token.trim();
+        if pg <= 1 || token.is_empty() {
             return None;
         }
         // SAFETY: plain calls.
         let (uid, euid) = unsafe { (libc::getuid(), libc::geteuid()) };
         if alive(pg) {
-            (start_token(pg).as_deref() == Some(token) && uid_of(pg) == Some(uid)).then_some(pg)
+            (start_matches(pg, token) && uid_of(pg) == Some(uid)).then_some(pg)
         } else {
             (euid != 0 && group_alive(pg)).then_some(pg)
         }

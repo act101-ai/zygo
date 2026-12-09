@@ -92,15 +92,19 @@ fn bg_rewritten_command_runs_the_original_byte_identical() {
     }
 }
 
-#[test] // D70 item 1: the lead's call and a foreground call are not rewritten
-fn bg_lead_and_foreground_calls_pass_unchanged() {
+#[test] // D70 item 1: the lead's calls are not rewritten; a subagent's foreground call is ([plugin-host:163])
+fn bg_lead_calls_pass_unchanged_and_foreground_calls_are_rewritten() {
     let h = home();
-    assert_eq!(updated_command(&guard(h.path(), &pre_tool(h.path(), "sleep 1", false))), None);
-    let mut lead = pre_tool(h.path(), "sleep 1", true);
-    lead.as_object_mut().unwrap().remove("agent_id");
-    lead.as_object_mut().unwrap().remove("agent_type");
-    assert_eq!(updated_command(&guard(h.path(), &lead)), None);
+    for bg in [true, false] {
+        let mut lead = pre_tool(h.path(), "sleep 1", bg);
+        lead.as_object_mut().unwrap().remove("agent_id");
+        lead.as_object_mut().unwrap().remove("agent_type");
+        assert_eq!(updated_command(&guard(h.path(), &lead)), None);
+    }
     assert!(!h.path().join("s/bg").exists());
+    let cmd = updated_command(&guard(h.path(), &pre_tool(h.path(), "sleep 1", false))).expect("a foreground call is rewritten");
+    assert!(cmd.ends_with("\nsleep 1"), "{cmd}");
+    assert!(h.path().join("s/bg").join(AGENT).join("toolu_p3_sub_00_bash.json").is_file());
 }
 
 fn group_alive(pg: i32) -> bool {

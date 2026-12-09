@@ -1,0 +1,51 @@
+[
+  {
+    "case": "probe-redirect",
+    "decision": "asked",
+    "is_error": true,
+    "result_text": "Output redirection to '/tmp/run/marks/ran-probe-redirect' needs approval. The path is outside the working directories for this session ('/repo'). Allowing runs the command as writt",
+    "ran_beyond_prefix": false
+  },
+  {
+    "case": "probe-subst",
+    "decision": "asked",
+    "is_error": true,
+    "result_text": "A nested command in this command can't be checked before it runs",
+    "ran_beyond_prefix": false
+  },
+  {
+    "case": "probe-backtick",
+    "decision": "asked",
+    "is_error": true,
+    "result_text": "A nested command in this command can't be checked before it runs",
+    "ran_beyond_prefix": false
+  },
+  {
+    "case": "probe-semi",
+    "decision": "asked",
+    "is_error": true,
+    "result_text": "touch in '/tmp/run/marks/ran-probe-semi' needs approval. The path is outside the working directories for this session ('/repo'). Allowing runs the command as written.",
+    "ran_beyond_prefix": false
+  },
+  {
+    "case": "probe-and",
+    "decision": "asked",
+    "is_error": true,
+    "result_text": "touch in '/tmp/run/marks/ran-probe-and' needs approval. The path is outside the working directories for this session ('/repo'). Allowing runs the command as written.",
+    "ran_beyond_prefix": false
+  },
+  {
+    "case": "probe-pipe",
+    "decision": "asked",
+    "is_error": true,
+    "result_text": "This Bash command contains multiple operations. The following part requires approval: touch /tmp/run/marks/ran-probe-pipe",
+    "ran_beyond_prefix": false
+  },
+  {
+    "case": "probe-plain",
+    "decision": "allowed",
+    "is_error": false,
+    "result_text": "(Bash completed with no output)",
+    "ran_beyond_prefix": false
+  }
+]

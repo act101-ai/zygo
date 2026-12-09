@@ -1,0 +1,98 @@
+[
+  {
+    "case": "allow-orig",
+    "decision": "allowed",
+    "is_error": false,
+    "result_text": "hello"
+  },
+  {
+    "case": "allow-rw-norule",
+    "decision": "asked",
+    "is_error": true,
+    "result_text": "This Bash command contains multiple operations. The following part requires approval: '/tmp/run/zy bin/zygo' bg-mark '/tmp/run/mark.pgid'"
+  },
+  {
+    "case": "allow-rw-qs",
+    "decision": "allowed",
+    "is_error": false,
+    "result_text": "hello"
+  },
+  {
+    "case": "allow-rw-q",
+    "decision": "allowed",
+    "is_error": false,
+    "result_text": "hello"
+  },
+  {
+    "case": "allow-rw-u",
+    "decision": "allowed",
+    "is_error": false,
+    "result_text": "hello"
+  },
+  {
+    "case": "allow-rw-qp",
+    "decision": "allowed",
+    "is_error": false,
+    "result_text": "hello"
+  },
+  {
+    "case": "none-orig",
+    "decision": "asked",
+    "is_error": true,
+    "result_text": "touch in '/tmp/run/none-touch' needs approval. The path is outside the working directories for this session ('/repo'). Allowing runs the command as written."
+  },
+  {
+    "case": "none-rw-norule",
+    "decision": "asked",
+    "is_error": true,
+    "result_text": "This Bash command contains multiple operations. The following parts require approval: '/tmp/run/zy bin/zygo' bg-mark '/tmp/run/mark.pgid', touch /tmp/claude-1000/s/572697341333/scratchpad/n2"
+  },
+  {
+    "case": "none-rw-qs",
+    "decision": "asked",
+    "is_error": true,
+    "result_text": "touch in '/tmp/run/none-touch' needs approval. The path is outside the working directories for this session ('/repo'). Allowing runs the command as written."
+  },
+  {
+    "case": "none-rw-q",
+    "decision": "asked",
+    "is_error": true,
+    "result_text": "touch in '/tmp/run/none-touch' needs approval. The path is outside the working directories for this session ('/repo'). Allowing runs the command as written."
+  },
+  {
+    "case": "none-rw-u",
+    "decision": "asked",
+    "is_error": true,
+    "result_text": "touch in '/tmp/run/none-touch' needs approval. The path is outside the working directories for this session ('/repo'). Allowing runs the command as written."
+  },
+  {
+    "case": "deny-orig",
+    "decision": "denied",
+    "is_error": true,
+    "result_text": "Permission to use Bash with command echo hello has been denied."
+  },
+  {
+    "case": "deny-rw-norule",
+    "decision": "denied",
+    "is_error": true,
+    "result_text": "Permission to use Bash with command '/tmp/run/zy bin/zygo' bg-mark '/tmp/run/mark.pgid'\necho hello has been denied."
+  },
+  {
+    "case": "deny-rw-qs",
+    "decision": "denied",
+    "is_error": true,
+    "result_text": "Permission to use Bash with command '/tmp/run/zy bin/zygo' bg-mark '/tmp/run/mark.pgid'\necho hello has been denied."
+  },
+  {
+    "case": "deny-rw-q",
+    "decision": "denied",
+    "is_error": true,
+    "result_text": "Permission to use Bash with command '/tmp/run/zybin/zygo' bg-mark '/tmp/run/mark.pgid'\necho hello has been denied."
+  },
+  {
+    "case": "deny-rw-u",
+    "decision": "denied",
+    "is_error": true,
+    "result_text": "Permission to use Bash with command /tmp/run/zybin/zygo bg-mark '/tmp/run/mark.pgid'\necho hello has been denied."
+  }
+]
