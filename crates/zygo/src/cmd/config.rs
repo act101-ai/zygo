@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use zygo_config::check::{check_contributed, release_violations, RepositoryLoadout, PREVIEW_CLIENT};
+use zygo_config::check::{check_contributed, release_violations, with_serve_origin_faults, RepositoryLoadout, PREVIEW_CLIENT};
 use zygo_config::keys::{self, resolve_with, SecretStore};
 use zygo_config::layers::seg;
 use zygo_config::repo_def::SystemGit;
@@ -331,7 +331,7 @@ fn run_in(
             let mut plugin =
                 super::plugin_verbs::config_violations(&ctx.paths, SessionDir::from_env().as_ref(), &merged, Some(host_loadout(repository)));
             let at = |name: &str| plugin.iter().filter(|(n, _)| n == name).map(|(_, v)| v.clone()).collect();
-            let mut violations = check_contributed(&merged.config, repository, &at);
+            let mut violations = with_serve_origin_faults(&merged, check_contributed(&merged.config, repository, &at));
             plugin.retain(|(n, _)| !zygo_core::module::order::CONFIG.contains(&n.as_str()));
             violations.extend(loadout_checks(&merged.config, &base));
             violations.extend(scoped_compact_checks(&merged.config));
