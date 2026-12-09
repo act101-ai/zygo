@@ -39,7 +39,7 @@
 | HH-1 | Every plugin session runs git through the one hardened builder, and `git-ext` set-env passes no variable that makes git run or load other code · 3 🥟 | ST-1 | DONE | implementation | 9e9bfaca; acceptance pass |
 | HH-2 | A plugin call waits no longer than its time left, makes the tmux socket folder only at an absolute path, and never changes zygo's process umask · 3 🥟 | HH-1 | DONE | implementation | 3aece7fa; acceptance pass |
 | US-1 | The usage store reports with bad or missing rows, prunes the plugin tables and counts plugin faults with no usage.db · 5 🥟 | HH-2 | DONE | implementation | 2c4ff88b; acceptance pass |
-| LM-1 | A zygo session's `/model` leaves the operator's default model as it was, the PA5 run cleans up, and the `behavesAs` result is a premise record · 5 🥟 | HH-1 | IN-PROGRESS | judgment | wt .worktrees/phase11/LM-1; attempts=0 |
+| LM-1 | A zygo session's `/model` leaves the operator's default model as it was, the PA5 run cleans up, and the `behavesAs` result is a premise record · 5 🥟 | HH-1 | DONE | judgment | 2604e12e; acceptance pass |
 | OP-2 | An OpenCode launch never reaches the shared service, never doubles `--auto`, sends a pinned pick to the proxy, and runs `acp` · 5 🥟 | OP-1 | DONE | implementation | 6b5049d5; acceptance pass |
 | BG-1 | Every shell group that a subagent's Bash call leaves running blocks the first stop and dies at the stop that passes, on Linux and macOS · 5 🥟 | OP-2 | DONE | judgment | fc4a8cc3; acceptance pass |
 | BG-2 | A Claude Code session allows the bg-mark line, so a rewritten Bash call keeps the permission decision of its original · 2 🥟 | BG-1, LM-1, TR-1 | TODO | implementation | — |
