@@ -32,3 +32,6 @@
 - `clone_url` accepts `.` and `..` as an owner or repo name (`github:o/..`) [crates/zygo-plugins/src/sync.rs] (found in MP-1)
 - The marketplace design, phase 7 decisions and docs/backlog.md still describe the act-lite copy and its pin, removed by MP-5 [docs/specs/2026-12-07-zygo-marketplace-design.md] (found in MP-5)
 - A default style plugin with 2 or more styles: the launch applies none silently, doctor prints a fault [crates/zygo-plugins/src/style.rs] (found in DR-1)
+- `docs/install.md` still names the default style plugin `act101:structured-dialog`, not `zygo:structured-dialog` [docs/install.md:53] (found in SP-1)
+- The session runtime spec still names the verbose row 1 groups, drop order and example bytes that SL§12 removed [docs/specs/2026-11-24-session-runtime-design.md:90] (found in SP-1)
+- PH§6.1 default-set Rights column is wrong for zygo-work (git, probe, work_units) and zygo-mail (exec, fs, env) [docs/specs/2026-12-03-plugin-host-design.md] (found in SP-1)
