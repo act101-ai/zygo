@@ -5,7 +5,7 @@ use zygo_core::ids::{reserved_member_name, valid_member_name};
 use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
 use zygo_core::{Agent, ClientSpec};
 
-use crate::layers::{join, seg};
+use crate::layers::{join, seg, Layer, Merged};
 use crate::pin;
 use crate::profile::valid_name;
 use crate::schema::{
@@ -365,19 +365,31 @@ pub const SUBSCRIPTION_LOCAL_ONLY: &str = "subscription providers are local only
 /// built-in layer is compared: an entry or a route equal to the built-in one is the built-in one, and a server does not
 /// load it. The built-in roles hold no pin (A-D21), so each pin is a file's.
 pub fn serve_faults(cfg: &Config) -> Vec<Violation> {
+    faults(cfg, &|_| false)
+}
+
+/// [`serve_faults`] on a loaded config, with the layer origins (A§5.9, D9): an entry or a route that a config file sets
+/// is a fault also when it equals the built-in one.
+pub fn serve_faults_in(m: &Merged) -> Vec<Violation> {
+    faults(&m.config, &|key| m.source_of(key) != Layer::Builtin)
+}
+
+/// The faults of `cfg`; `from_file(key)` is true when a config file set the provider or route at `key`.
+fn faults(cfg: &Config, from_file: &dyn Fn(&str) -> bool) -> Vec<Violation> {
     let builtin = crate::builtin::defaults();
     let subscription = |name: &str| cfg.provider.get(name).is_some_and(|d| d.kind.is_subscription());
     let mut v = Vec::new();
     let mut e = |path: String| v.push(error(path, SUBSCRIPTION_LOCAL_ONLY.into()));
     for (name, d) in &cfg.provider {
-        if d.kind.is_subscription() && builtin.provider.get(name) != Some(d) {
+        if d.kind.is_subscription() && (builtin.provider.get(name) != Some(d) || from_file(&join(&["provider", name.as_str()]))) {
             e(join(&["provider", name.as_str()]));
         }
     }
     for (mi, m) in cfg.catalog.0.iter().enumerate() {
         let built = builtin.catalog.get(&m.id);
         for (ri, r) in m.route.iter().enumerate() {
-            if subscription(&r.provider) && !built.is_some_and(|b| b.route.contains(r)) {
+            let key = join(&["model", m.id.as_str(), "route", r.provider.as_str()]);
+            if subscription(&r.provider) && (!built.is_some_and(|b| b.route.contains(r)) || from_file(&key)) {
                 e(format!("model[{mi}].route[{ri}].provider"));
             }
         }

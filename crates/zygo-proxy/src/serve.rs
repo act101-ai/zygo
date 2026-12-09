@@ -16,7 +16,7 @@ use axum_server::tls_rustls::RustlsAcceptor;
 use axum_server::AddrListener;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use zygo_config::check::{check_with, serve_faults, RepositoryLoadout};
+use zygo_config::check::{check_with, serve_faults_in, RepositoryLoadout};
 use zygo_config::{Merged, Severity};
 use zygo_core::file_lock::{FileLock, Mode, NotLocked, TryLockError};
 use zygo_usage::Store;
@@ -113,7 +113,7 @@ pub struct ServeHandle {
 fn checked(load: &(dyn Fn() -> anyhow::Result<Merged> + Send + Sync), file: &Path) -> Result<Merged, ConfigInvalid> {
     let invalid = || ConfigInvalid { file: file.to_path_buf() };
     let m = load().map_err(|_| invalid())?;
-    if check_with(&m.config, RepositoryLoadout::NotRead).iter().any(|v| v.severity == Severity::Error) || !serve_faults(&m.config).is_empty() {
+    if check_with(&m.config, RepositoryLoadout::NotRead).iter().any(|v| v.severity == Severity::Error) || !serve_faults_in(&m).is_empty() {
         return Err(invalid());
     }
     Ok(without_subscriptions(m))
