@@ -494,9 +494,13 @@ fn vendor_code(answer: &[u8]) -> Option<String> {
 }
 
 /// Writes `v` to `<dir>/auth.json` atomically: a temporary file beside it with the mode of the old file, synced, then
-/// renamed over it. `crash`: stop after the temporary file, before the rename.
+/// renamed over it. When `auth.json` is a symbolic link, the write goes to the file that the link names (the temporary
+/// file beside that file) and the link stays. `crash`: stop after the temporary file, before the rename.
 fn write_back(dir: &Path, v: &Value, crash: bool) -> std::io::Result<()> {
-    let path = dir.join("auth.json");
+    let link = dir.join("auth.json");
+    // A dangling link fails here, before any write: nothing is changed.
+    let path = if std::fs::symlink_metadata(&link)?.file_type().is_symlink() { std::fs::canonicalize(&link)? } else { link };
+    let dir = path.parent().unwrap_or(dir);
     let tmp = dir.join(TEMP_FILE);
     let perms = std::fs::metadata(&path)?.permissions();
     let bytes = serde_json::to_vec_pretty(v).map_err(std::io::Error::other)?;
