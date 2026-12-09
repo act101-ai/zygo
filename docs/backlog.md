@@ -20,9 +20,6 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - WS-4 plan D-b (2026-12-01, rejected for WS-4): `hide_secrets` does not clean `loadout.<name>.slice`; a bad value can hold user text that `loadout show` and `config show` print. No spec asks for it; decide with WS-5. [phase5:40]
 - OC-3 review L3 (2026-12-01): the preflight does not check `experimental.policies` (pinned schema `properties.experimental.properties.policies`). Measure it in premise PV2 and refuse it in the two rules when it disables `zygo`. [phase5:59]
 - OC-3 review L4 (2026-12-01): edit rules that are not exact `edit` keys pass the preflight: a native `{"action":"*","effect":"allow"}` and a V1 `agent.<n>.permission: "allow"`. Measure how OpenCode merges the rule arrays, then refuse them or note the limit in V§6.2.3. [phase5:60]
-- SL-3 review L5 (D63 k): `view.json` is read twice in each statusline hook run (`data.rs:718` in `collect`, then `hook.rs:58`); the second read uses `WRITE_RESERVE` time, and a view change between the reads mixes two versions. Option: return the view that `collect` loaded. [phase5:108]
-- SL-7 review L4: `set_session` writes `overrides.json` before the user config (`crates/zygo/src/cmd/verbs.rs:407`, `:431`); a user config that loads but cannot take the key (for example `[statusline] colors = "red"`, then `color ctx red --save`) gives exit 1 with the session changed. Same order as the other verbs; no data is lost. Option: check the user config write first. [phase5:135]
-- PS-4 review L1: `crates/zygo/src/cmd/plugins.rs` `approve_one`: a stop signal after the answer `y` and before the row write still gives a row, then exit 130. Check `stop()` again just before the write, or record the window in the PS§14 risk 15 note. [phase5:204]
 
 ### phase6
 
@@ -31,13 +28,9 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 
 ### plugin-host
 
-- PH-10 (medium): a plugin verb outside a session runs in a scratch session folder removed at the end (`crates/zygo/src/cmd/plugin_verbs.rs:114`); faults are not kept across runs and the log lines are lost. [plugin-host:36]
-- PH-10 (medium): outside a session the verb path loads no team layer (`crates/zygo/src/cmd/plugin_verbs.rs:137`); team marketplaces are not selected for `zygo <verb>` and `zygo help`. [plugin-host:38]
-- PH-11 (medium): plugin hook text passes `zygo_core::esc` (`crates/zygo/src/cmd/hook.rs:95`), which escapes newlines; a multi-line `additionalContext` from a moved module (PH-20 to PH-24) becomes one line and may break the no-change set. [plugin-host:40]
 - PH-14 (medium): plugin metrics print under `<marketplace>:<name>:` (`crates/zygo/src/cmd/usage.rs:353`); when PH-24 moves `units` and `guard_events`, the `work_units:` block of `--modules` changes unless PH-24 maps a plugin metric to its module block. [plugin-host:50]
 - PH-15 (medium): one plugin instance per plugin and session (`crates/zygo-proxy/src/plugin_stage.rs:171`, `:205`): concurrent requests of one session wait for each other; serve compiles team components again for each new session with no precompiled cache (`:131`). [plugin-host:57]
 - PH-18 (medium): in `test-hooks` builds the status line frame loads `zygo-hud` from `target/plugins` when no plugin gives the segments; the no-change set passes through this fallback. Review whether the set still proves the release path. [plugin-host:67]
-- PH-20 (medium): the core shaping step 2 records "repeated lines counted" even when a plugin `dedup` reply equals its input; another marketplace's `zygo-shaping` could give such a reply (`crates/zygo-results/src/shape/mod.rs`, step-2 block near line 75). [plugin-host:73]
 - PH-20 (medium): the core names the libtest steps by counting the plugin's `[zygo: … hidden]` note lines (`crates/zygo-results/src/shape/filter.rs`, `runner_step`), so the core depends on the plugin's note text. [plugin-host:74]
 - PH-21 (medium): parts of mail stay in the core for PH-22 or PH-23 to move: sends to `<name>@<host>`, the `remote` field of `mail_list`, the sync line of `ls`, `watch`, `sync`, the workspace lookup and CLI parsing, and the tool texts with no plugin session; the mail row stays in `TOOLS` as a shim (`crates/zygo-mcp/src/tools/mod.rs`, `shimmed()`). [plugin-host:81]
 - PH-21 (medium): the wake after a send runs the hidden verb `zygo mail wake` by exec, because no host import gives the idle probe (`plugins/zygo-mail/`). [plugin-host:82]
@@ -66,7 +59,6 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - (low, fix PR #352 triage) Tests that hold a lock through a plain `File` with `fs4` `try_lock` and then `drop` it (`crates/zygo-workspace/tests/`: `enlist.rs:558-575`, `activity.rs`, `mail_lifecycle.rs`, `admin.rs`, `up.rs`, `state.rs`, `snapshot.rs`) can leave the `flock` held while a parallel test child holds a copy of the descriptor; safe today only because the next lock attempt has a bound that is not zero. Use `zygo_core::file_lock::FileLock`. [phase5:20]
 - (low, EN-7 review L2) `up`: a join between `direct_name_clash` (state read without `lock`, `up.rs:1522-1531`) and the step 8 write (`:1563`) can take a name that a fresh loadout pane also gets; the race was in `main` before EN-7. [phase5:26]
 - (low, EN-7 review L3) A failed `up` clears `auto_enlisted` (`up.rs:1573`; the undo does not restore it), and an `up` run by an agent (`opts.zygo_session` set) also clears it; E AU13 says only "a person ran `zygo up`", so an agent of a direct member can confirm the mail sync. Spec gap. [phase5:27]
-- (low, EN-7 review 2 L2) `ws forget` continues when the second state read under `lock` fails (`admin.rs:924`); a newer zygo that joins between the two reads and writes a `Newer` state can lose its state and mail. Needs two zygo versions on one host. [phase5:29]
 - (low, UP-1 plan D-a) The start check does not prompt at or below `skip` (K§12 "U"), but `update_state` `pending` hides only the version equal to `skip`; when the release source goes back below the skipped version but stays above the running one, the HUD shows an update and the start check does not prompt. Spec gap. [phase5:33]
 - UP-2 review L1 (2026-12-01, for UP-7): panes that `zygo up` starts in the same second tick at the same offset; when the throttle expires each makes a GET. Add jitter to the first tick, or read `checked_at` again under the lock before the GET. [phase5:47]
 - OC-3 plan D-f (2026-12-01): the older OpenCode preflight tests and the end-to-end launches read the host's real `/etc/opencode` (and the macOS system path); a developer machine with that file can fail them. Route every test through `preflight_in` with a temp root, or give the launcher a test-hooks root. [phase5:55]
@@ -76,37 +68,22 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - SL-16 review L1: `crates/zygo/tests/plan_cmd.rs` `Place::status`/`Place::ctx` call `status::run` in the test process: git runs without the hygiene of `Place::child` (no `GIT_CEILING_DIRECTORIES`; inherited `GIT_*` and `ZYGO_WORK` kept). With `GIT_DIR` set, or a `TMPDIR` inside a work tree with exactly one open program, the tests fail. Option: run `run` in a child process. [phase5:119]
 - OC-11 review L4: the OpenCode TUI footer shortens paths with `…`, so `scrub.py` leaves pieces of the scratch path (`/…/oc11-l…/live-<pid>/oc21/repo`) in the pane fixtures; no personal data, but the scrub does not cover the form. Same for UP-6 (`/…/zygo-te…/pu2/…`). [phase5:134]
 - SL-15 review L3: in `scripts/premises/live-hud-probe.sh --only SL-PS1`, an early exit of Claude Code is reported as a 60 s timeout (`not-run`), not the real reason: the `tmux_claude` script (`lib.sh:847`) writes no `prb-exit:` text for `prb_wait`. [phase5:139]
-- HC-11 (D87 x, R13): `zygo_mcp::serve_stdio` has no caller after HC-11 (`zygo mcp` uses `serve_recorded`); remove it when no plan names it. [phase5:153]
-- HC-12 (R4): `kept_out` and `spend_avoided` each run `savings_in`, so the rates function runs two times for each carrying request in one report. [phase5:158]
 - HC-12 review L2-L4: `module_report` does not set `PRAGMA query_only` (a future writing `MetricFn` would hold the write lock and be rolled back silently); RP3 failed on a UNIQUE constraint, not on the byte compare; the item 23 test takes its expected values from `Store::report` (same `savings_in`), with no hand-computed value. [phase5:160]
-- PS-2 review L4: the `plugins list` row (`crates/zygo-plugins/src/select.rs:357-360`) escapes the style name with `esc` only; a `name` that holds ` · source: ...` or ` (forced, not delivered)` puts a false field or mark into the row. [phase5:166]
-- PS-2 review L5: `style::frontmatter` (`crates/zygo-plugins/src/style.rs:48`) does not remove quotes around a key; `"name": Fancy` gives zygo the file-name style name, not `Fancy`; PS-3 selection by name then does not match. [phase5:167]
-- UP-8 review L3: `zygo status` (`client_lines`) and the exit line (`exit_client_notice`) read `update-clients.json` before they check `spec.release_source`; OpenCode with `announce = true` opens the file and prints nothing; a FIFO at that path blocks both (the HUD checks first, `data.rs`). [phase5:174]
 - SL-19 (D100 j): HUD OP15 (3) on the SL texts `update <new>` (segment 16, K§6.5.5) and `r<n>` (plan.round, SL§6.8): no approved glyph; the operator names one glyph for each (Nerd and plain), or keeps the text. [phase5:214]
 - SL-19 review L3: no live premise checks that the plain glyphs `▣ ◔ ↺ ◷` show as 1 cell in Claude Code; `▣` U+25A3 is East Asian Width Ambiguous. Add them to the PH6 / SL-PS1 probe rows. [phase5:216]
 - SL-19 round 1: the new `has_data` pattern of `scripts/premises/live-hud.sh` has no offline test and has not run on a real pane. [phase5:217]
-- Floor (ignored tests, fails on origin/main too): (1) `serve_cli` `server_error_text_prints_as_one_line` and `config_reads_the_team_layer` expect one stderr line; `zygo config show` also prints `zygo: workspace files were not read (git not found); not shown`, because the helper starts the binary with no git on PATH. Allow that line or put git on the helper PATH. [phase5:218] (2) `stub_launch` `claude_code_child_environment_has_the_spec_rows_and_no_denylisted_name` hard-codes `X-Zygo-Agent-Version: 2.1.328`; the pinned minimum is 2.1.332. Use `CLAUDE_VERSION`. [phase5:219] (3) `up_all` `up_all_two_states_one_name`, `up_all_skip_lines`, `up_all_selects_and_skips`: the fixture makes plain folders, so `preflight` (`git worktree list` on `common_dir`) adds `: not a git repository` to each skip. Make `common_dir` a real repository or a missing one. [phase5:220] (4) `shaping_latency` p95 limits (5 ms on 64 KiB, 100 ms on 4 MiB) fail in the debug build on this host; the values are equal on main. Run them in release or set debug limits. `shaping_steps_on_4_mib_p95_within_100_ms` took 892 s in the floor run. [phase5:221] (5) `workspace_session` `w18_74_an_opencode_member_commits_at_load_and_gets_the_note` fails at `:362` (no `CRASH` note in `system`). [phase5:222]
-- Floor (ignored, host load): `update` `ws_run_with_a_stalled_server_starts_the_member_at_the_bound` took 5.30 s in the full floor run and passed alone on phase-5 and main. In the floor rerun at 31ce9e02 (5 targets in one run) it took 12.73 s (`:1396`), and `start::an_unreachable_server_is_silent_and_bounded` took 3.26 s (`:744`, limit 2.5 s); both passed alone, serially, in 4.47 s. Option: give the 2 s bound tests their own serial target. [phase5:224] (2026-12-08: `ws_run_with_a_stalled_server_starts_the_member_at_the_bound` failed 1 of 4 runs alone (bound at `crates/zygo/tests/update.rs:1396`).)
+- Floor (ignored tests, fails on origin/main too): (1) `serve_cli` `server_error_text_prints_as_one_line` and `config_reads_the_team_layer` expect one stderr line; `zygo config show` also prints `zygo: workspace files were not read (git not found); not shown`, because the helper starts the binary with no git on PATH. Allow that line or put git on the helper PATH. [phase5:218]
 - 41b: the `slice` key of a loadout is not documented (from line 41; README no longer lists the keys) [phase5:41b]
 
 ### phase6
 
 - AP-1: PA5 is not tested on macOS (Keychain login) or with the model-row variables (`ANTHROPIC_DEFAULT_*_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`). [phase6:9] (2026-12-08: no CI job or record covers macOS.)
 - AP-2: `docs/premises.md:7` Codex minimum is `0.172.0`; PA1 to PA3 ran on 0.173.0. [phase6:16] (2026-12-08: the login rows PA1-PA3 and PQ2 ran on 0.173.0 only; raise the minimum or record a 0.172.0 run.)
-- AP-5: `zygo auth` `run()` probes the OS key store before it parses arguments. [phase6:20]
 - AP-4 (low), Review (low): only `<model>@<provider>[1m]` is accepted; `<model>[1m]@<provider>` gives `zygo_unknown_model`, and no error message names the accepted order `<model>@<provider>[1m]`. [phase6:23]
 - AP-11: the ignored test `crates/zygo-hooks/tests/statusline_team.rs:301` sends `"passthrough": false` in its session request; since AP-7 the proxy answers `400 unknown field 'passthrough'`. [phase6:46]
-- AP-14: `Missing::RefreshFailed` is never returned; its handling in `crates/zygo-proxy/src/provider.rs:132` is dead code (`crates/zygo-proxy/src/kind/mod.rs:106`). The refresh runs in the attempt loop (`crates/zygo-proxy/src/forward.rs:354`), not at stage 5. [phase6:49]
-- AP-14: the public `codex::refresh` builds its own runtime and panics when called from async code (`crates/zygo-proxy/src/kind/codex.rs:217`); the proxy uses `renew`. [phase6:51]
 - AP-10: a shell `CLAUDE_CONFIG_DIR` also wins over the profile field `claude_account`, with no line that says so (`crates/zygo-launch/src/launcher.rs`, `fn claude_account`); the launcher cannot tell it from `--config-dir` (`crates/zygo/src/cmd/client/claude_code.rs`, `set_config_dir`). [phase6:57]
 - AP-15: no fixture pins the Claude Code login file name; `zygo auth claude list` uses `.credentials.json` from `docs/live-checks.md` (PR1) and `crates/zygo-workspace/tests/pool.rs:93`. [phase6:60]
-- AP-12 (D2): a config file that repeats a built-in subscription entry unchanged (`[provider.claude] kind = "claude"`) is not refused by `serve_faults`: the merged `Config` holds no layer origin for `ProviderDef` and `Route` (`crates/zygo-config/src/check.rs`, `serve_faults`). The server still removes the entry. [phase6:63]
-- AP-17: `codex::refresh` writes `last_refresh` from its `now` argument; with an injected clock the written time is later than the real time (`crates/zygo-proxy/src/kind/codex.rs`, `renew`). [phase6:67]
-- Review (low): the codex `collect` keeps only `response` of `response.completed`; an empty `output` there, or a `response.failed` end, gives an empty answer or a plain 502; no live collected request is recorded (`crates/zygo-proxy/src/kind/codex.rs:463-471`). [phase6:72]
 - phase7 review (2026-12-07): `scripts/check-premises.sh:33` `AIDS` does not include PA7, and the script accepts no `open` result for PA rows; the PA7 row in `docs/premises.md` is not checked against `fixtures/codex-login/lock/result.json`. [phase7 review 5]
-- review (2026-12-07): `crates/zygo/src/cmd/auth.rs:162-165`: with a provider named `server`, `zygo auth list` prints two lines that start with `server` (the provider and the `[server] token`).
-- review fix (2026-12-07): `crates/zygo-usage/src/module_metrics.rs` (`metric_rows`) reads `session`, `module` and `tool` as `String`; a non-UTF-8 value fails the read, as `tool_call_stats_in` did before the fix pass.
-- review fix (2026-12-07): `crates/zygo-usage/src/query.rs` `tool_call_stats_in`: several different non-UTF-8 names give several `("","")` rows, not one merged `other` row.
 
 ### plugin-host
 
@@ -115,11 +92,9 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - PH-1 (low): an off plugin returns `Absent` with the kind of the fault that turned it off; `FaultKind` has no `Off` kind (`crates/zygo-plugin-host/src/host.rs:292`). [plugin-host:21]
 - PH-2 (low): old `.cwasm` files are never deleted after an engine or digest change (`crates/zygo-plugin-host/src/cache.rs:146`). [plugin-host:23]
 - PH-3 (low): no test loads a plugin built against an earlier WASI `0.2.x` than wasmtime 51's `0.2.12`. [plugin-host:28]
-- PH-5 (low): `crates/zygo/src/cmd/plugins.rs:203` builds approval text from `report.render()`, not `approve::approval_text`. [plugin-host:30]
 - PH-7 (low): an existing precompiled file is not rebuilt at launch (`crates/zygo-launch/src/plugin_host.rs:102`); a bad file is compiled again by the process that loads it. [plugin-host:33]
 - PH-7 (low): `guard_level` in the session facts is empty (`crates/zygo-plugin-host/src/session.rs:96`); the guard call passes the level. [plugin-host:34]
 - PH-10 (low): no slash form for plugin verbs (`crates/zygo/src/cmd/plugin_verbs.rs:196`); plugin verbs skip the start sweeps (`crates/zygo/src/cmd/mod.rs:609`); `zygo help` prints load lines on each call. [plugin-host:39]
-- PH-9 (low): calls of a new plugin tool name get no `tool_calls` row (`crates/zygo-mcp/src/server.rs:115`); only registry-declared names are recorded. [plugin-host:44]
 - PH-12 (low): no total time limit for all plugin segments of one HUD render; `Session::open` compiles again if the precompiled file is missing. [plugin-host:49]
 - PH-14 (low): the engine starts on each `PreToolUse` in any session with plugins, even with no plugin guard (`crates/zygo-work/src/guards.rs:126`); empty notify/deny text records an event and an empty line (`:164`); the plugin toggle rule repeats `toggle_on` of `crates/zygo/src/cmd/hook.rs:154` and reads live config where PH-11 reads launch values (`:135`). [plugin-host:53]
 - PH-13 (low): `trims.shaper` records a plugin filter's name, not a `Shaper` value (`crates/zygo-hooks/src/trim.rs:284`); PH-20 may need to map it. A long filter name in the marker can leave no room for the kind view (`crates/zygo-results/src/shape/mod.rs:87`). [plugin-host:54]
@@ -137,7 +112,6 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 ### quota-hud
 
 - low: the `QIDS` comment in `scripts/check-premises.sh` still names the PQ2 result `facts recorded`; the record is now `pass`, and the PQ2 `facts recorded` allowance is unused. [quota-hud:6]
-- low: SessionStart can wait up to about 6 s on git: `with_live_work_item` and `resolve_unit` each resolve the checkout under their own 2 s bound, besides `lead_edit_at_start`. [quota-hud:8]
 
 ### phase11
 
@@ -145,16 +119,11 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - `plugin_host.rs` rebuilds the manifest `wasm` path because the check crate's `wasm_path` is `pub(crate)`; one shared accessor would remove the copy [crates/zygo-launch/src/plugin_host.rs] (found in ST-1) [phase11:4]
 - The CI `check` legs on macOS and Windows have no Rust cache; their time on a PR run is not measured yet [.github/workflows/ci.yml] (found in CI-1) [phase11:6]
 - `admin.rs` builds a forget probe with `Workspace::new`, which now draws a random `created` token that is never written [plugins/zygo-workspace/src/admin.rs:882] (found in ML-1) [phase11:8]
-- The plugin `in_slice` accepts the slice part at any depth; the core accepts it only below a `user@<digits>.service` part (D4 rule, commit 1b6c9be9) [plugins/zygo-workspace/src/up.rs:1400] (found in ML-3) [phase11:9]
-- The host `probe.cgroup` truncates a file over 64 KiB and does not refuse it, unlike the build-machine form [crates/zygo-plugin-host/src/imports/members.rs:243] (found in ML-3) [phase11:10]
-- The host `cgroup` ignores its `proc` argument and reads `/proc`, so `UpOpts.proc_dir` has no effect in the component [crates/zygo-plugin-host/src/imports/members.rs:221] (found in ML-3) [phase11:11]
 - A tmux call cut by the workspace hook budget still prints "tmux timed out after 2 s" [plugins/zygo-workspace/src/mux/mod.rs:512] (found in ML-2) [phase11:12]
 - OC-PARSE stays `fail`: the live check expects `run -mzygo/code` to give a model, and OpenCode 2.4.3 refuses it (P3) [docs/live-checks.md] (found in OP-1) [phase11:13]
 - `EXTERNAL` in the pin parser is a hard-coded list that duplicates the external source of `marketplace.toml` and can drift from it [crates/zygo-config/src/pin_parse.rs] (found in MP-3) [phase11:14]
 - A TUI launch with `--model zygo/lead run hi` removes the pick and walks again, so the rest becomes a `run` launch with the token first (`--session=ses_1 run --standalone hi`); OpenCode 2.4.3 refuses `--model` at the root [crates/zygo-launch] (found in OP-1) [phase11:16]
 - `call_bounds.rs` does not exercise `spawn.run-until` and `git-ext.run-until`, which share the bounded helper [crates/zygo-plugin-host/tests/call_bounds.rs] (found in HH-2) [phase11:19]
-- The call end is taken at the start of `invoke`, so instance creation counts against the call limit [crates/zygo-plugin-host/src/host.rs:468] (found in HH-2) [phase11:20]
-- `--standalone=0` and other off values beyond the three measured forms are not refused (OC-PARSE P11 measured three) [crates/zygo-launch/src/client/opencode/mod.rs] (found in OP-2) [phase11:21]
 - The full `all` part of `run-opencode.sh` was not rerun after the new `session.deleted` delete step; `v2_probe.py` lists `session.deleted` as a 1.x name [scripts/premises/opencode/v2_probe.py:515] (found in OP-2) [phase11:22]
 - Overlapping Claude Code sessions on one config folder (a `zygo up` layout) can leave a role name as the default model: B keeps the value that A set; one shared keep record per config folder would close it [crates/zygo-launch/src/client/claude_code/mod.rs] (found in LM-1 design) [phase11:23]
 - `open_bounded_create`: a process that opens the file while another still makes its schema reads `user_version` 0 and errors; the fault counts only locally [crates/zygo-usage/src/store.rs] (found in US-1) [phase11:24]
@@ -169,19 +138,31 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 ### backlog-remediation-2
 
 - The two `leaderless` tests assert `!p.exists()` on the `.pgid` record, but `subagent_stop` deletes the whole `bg/<agent>` folder, so that assertion proves nothing. [crates/zygo-hooks/tests/bg_tasks.rs:461]
-- Other `zygo hook` binary tests in `crates/zygo/tests/` that use a bare temp folder as `$HOME` may read a stray `/tmp/.git` as a broken repository; C1 fixed only `work_hook.rs` with `GIT_CEILING_DIRECTORIES`. [crates/zygo/tests/work_hook.rs:90]
 - The 2026-12-08 row of the Changes table has 5 cells in a 3-column table. [docs/specs/2026-12-07-zygo-marketplace-design.md:397]
-- The `BAD_PROGRAM` reason text still says "expected a program name" and does not name the path form `docs/<dir>/<program>`. [crates/zygo-core/src/statusline.rs:47]
-- The `BAD_PROGRAM` refusal of `plan_status` lists only the bare-name rule. [plugins/zygo-work/src/plan_report.rs:36]
-- The `collect` tests drive `Collector` directly; no test sends a non-streaming request to a `codex` provider through the proxy, so the 502 mapping and the rewritten headers are not tested. [crates/zygo-proxy/tests/responses_forward.rs:943]
-- A `kind` that a kind-less upper `[provider.<name>]` table inherits is recorded as set by the upper layer, and a team layer adds it to `team_keys`. [crates/zygo-config/src/layers.rs:267]
 - `reap` runs `ps -A` once per leaderless record, so the "bounded by `grace` plus `AFTER_KILL`" doc line no longer holds. [crates/zygo-hooks/src/bg.rs:455]
+
+### backlog-remediation-3
+
+- C2 (`crates/zygo/tests/cli_surface.rs:345`, `:581`): `zygo hook workspace` and `hook session-start` run with a temp `HOME` and no `GIT_CEILING_DIRECTORIES`; the contract named only `:775`. [backlog-remediation-3:C2]
+- C2 (`crates/zygo/tests/slash_parity.rs`): no test fails without the `GIT_CEILING_DIRECTORIES` fix, so the fix has no proof. [backlog-remediation-3:C2]
+- Review L (`crates/zygo-usage/src/module_metrics.rs:6`): unused import `rusqlite::Transaction`; the module doc at `:2` still says a metric runs in the read transaction of the report. [backlog-remediation-3:review]
+- Review L (`crates/zygo/tests/update_bounds.rs:2`): the doc says the tests run with `--test-threads=1`; the `SERIAL` lock keeps them serial, and CI passes no flag. [backlog-remediation-3:review]
+- Review L (`crates/zygo/src/cmd/verbs.rs:383`): a doc comment line is longer than the lines around it. [backlog-remediation-3:review]
+
+### backlog-remediation-4
+
+- E1 (`crates/zygo/src/cmd/plugin_verbs.rs`, the `verbs.log` roll): no lock; two verbs started at the same time can both roll, and lose `verbs.log.1` or put lines in the wrong file. [backlog-remediation-4:E1]
+- E1 (`crates/zygo-plugin-host/src/session.rs` `FileLog`): it copies the rules of `SessionDir::append_log` (`crates/zygo-core/src/session_dir.rs:120-135`); one shared helper would keep them in step. [backlog-remediation-4:E1]
+- Plan (`crates/zygo-work/src/plan_report.rs:64`): the core copy of the `plan_status` program reason states only the bare-name rule, as the plugin copy did before E11. [backlog-remediation-4:plan]
+- E7 (`crates/zygo-config/src/check.rs:349`, `server_token` row): `zygo config check` does not refuse a repeated built-in subscription entry or route with a `[serve]` token; only the server start and reload refuse it. [backlog-remediation-4:E7]
+- Review M2 (`crates/zygo-mcp/src/server.rs:116`, `ToolCalls::record`): the `PLUGIN_TOOLS` row wins over the plugin label, so a third-party plugin tool named `compact` or `mail_send` is counted under the first-party module; use the row only when the label is the owning first-party plugin. [backlog-remediation-4:review]
+- Review L4 (`crates/zygo/tests/workspace_session.rs:361`): the resume test sends `session.created` only to give the driver its `sessionID`; that event also activates the member and sends a prompt. Give the driver the context session id another way and keep the event list empty. [backlog-remediation-4:review]
+- Review L6 (`crates/zygo/src/cmd/plugin_verbs.rs:121`): `verbs.log` rolls only when the plugins open; a long `zygo mcp` run outside a session can grow it far past 1 MiB. [backlog-remediation-4:review]
 
 ## Live (moved from Unsure on 2026-12-08)
 
 - (low, EN-2 plan) Run the live check LC_EN again after EN-7, so that the member name in `zygo workspace` is measured and not only a note. [phase5:21] (2026-12-08: run failed 1 of 5: `live-mail.sh --en1` does not install the default plugin set, and the line has no member name (`plugins/zygo-workspace/src/admin.rs:466`).)
 - Flaky test (2026-12-01, seen in the FM-29 lead acceptance run, load average about 50): `crates/zygo/tests/definition_hooks.rs` `unix::h0_the_log_predicate_and_the_tripwire_see_a_definition_read` failed at `:1222` (no `OUTPUT` line in `o.git` of the `zygo doctor` run); it passed when run alone at the same commit. FM-29 does not touch that path. Find why the output capture of the `bin/git` wrapper can miss a line under load. [phase5:61] (2026-12-08: passes alone; the cause is not found.)
-- Ignored tmux e2e test (2026-12-01, seen by the OC-4 implementer): `crates/zygo/tests/workspace_session.rs:362` `w18_74_an_opencode_member_commits_at_load_and_gets_the_note` fails: the crash note is not in the system text. It fails the same way at `f3edec44` (before OC-4). Find the cause. [phase5:62] (2026-12-08: fails alone at `crates/zygo/tests/workspace_session.rs:362`: a real defect, not load.)
 - OC-5 (D49 e, 2026-12-01): `normalize` keeps the 1.x alias `bash` → `Bash` (with `tool_response`) because `crates/zygo-hooks/tests/shaping_off.rs` (and its golden) and `crates/zygo/tests/definition_hooks.rs` read the 1.x fixtures through it. Remove the alias when OC-9 or OC-10 removes the 1.x fixtures. Also `crates/zygo/tests/workspace_session.rs:343-360` (ignored) uses the 1.x plugin; OC-6 moves it with `w18_74`. [phase5:68]
 - FM-5 (2026-12-01): `scripts/check-test-edits.sh` has no entry type for a test edit that changes logic but not literals (FM-5 `crates/zygo-mcp/tests/module_tools.rs`, written as prose under `## Plan`); decide whether such an edit needs a recorded entry. [phase5:69]
 - OC-5 (2026-12-01): OC-5 changed spec text that `scripts/check-premises.sh` and `crates/zygo-config/tests/builtin.rs` read, but no test reads the new spec notes, so a later change to those notes has no guard. [phase5:70]
@@ -195,14 +176,11 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - AP-9: the resume command printed for a pool member (`crates/zygo/src/cmd/client/claude_code.rs:150`) runs on the config's roles; no flag expresses the pins. `ws run` applies them. [phase6:54]
 - AP-15: `zygo auth <claude provider> rm` refuses the directory that `CLAUDE_CONFIG_DIR` names, so in a session started with `claude_account = "work"`, `rm work` is refused (`crates/zygo/src/cmd/auth.rs:405`). [phase6:62]
 - PH-4 (low): the serve sync route (`crates/zygo-proxy/src/routes.rs:191`) copies the server's `plugin_set` id to the client, whose `plugin_sets` has no rows for it; `query::plugin_sets` shows the id with no plugin list. [plugin-host:15]
-- PH-19 (low): the PH5 mock adds about 40 ms per request after the first on a connection; both arms have it, so the absolute PH5 times are not real-world latency. [plugin-host:71] (2026-12-08: `scripts/premises/mock_upstream.py` never sets `TCP_NODELAY` on the accepted sockets.)
 - PH-22 (low): conformance row WA-3.4 lost its import-wake evidence, because evidence must be under `crates/` (`crates/zygo-core/tests/conformance/model.rs:643`). [plugin-host:93]
 - PH-22 (low): mail test targets are slow under load: `mail_remote_cli` 240 s, `mail_sync_cli` 120 s; plugin `shared_world` builds a fresh setup on each call. [plugin-host:98]
 - PH-23 (low): `workspace_approve.rs` test children inherit the real session's `ZYGO_PANE`, `ZYGO_URL` and others; only some are cleared. [plugin-host:106]
-- PH-24 (medium): flaky under parallel load after a plugin rebuild: `crates/zygo-hooks/tests/hook_render_sites.rs` `work::claims_*` and `crates/zygo-work/tests/collection.rs:1495` gave no hook output; pass on rerun. [plugin-host:114] (2026-12-08: the 50 ms limit of a hot point is wall-clock time (`Epoch::Ticker`) and includes the instance creation.)
 - PH-24 (low): in a session without zygo-work in `plugins.json`, `zygo plan` and `zygo lead-edit` say "the plugin zygo-work is not loaded"; there is no user-config fallback for these verbs. [plugin-host:116]
 - PH-26 (low): the pin's name scan skips a person name equal to a part of a kept plugin name (`crates/zygo-plugins/src/builtin.rs` `name_hit`, `RELEASE_ACCOUNT` line 55); tests added outside Files in `crates/zygo-plugins/tests/builtin.rs` from line 393. [plugin-host:127]
-- fix3 (low): `codex_list` (`crates/zygo/src/cmd/auth.rs:823`) does not resolve linked account folders as Claude `list` now does. [plugin-host:160]
 
 ## Closed in the consolidation
 
