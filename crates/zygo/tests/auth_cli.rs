@@ -1122,20 +1122,20 @@ fn auth_server_status_and_a_name_exit_2() {
     assert!(s.get("team-token").unwrap().is_none());
 }
 
-#[test] // A§5.7: `zygo auth list` prints the `server` line after the provider lines
+#[test] // A§5.7: `zygo auth list` prints the `server token` line after the provider lines (D7)
 fn auth_list_holds_a_server_line() {
     let (_d, ctx) = fixture_with(SERVER_CFG);
     let s = MemStore::new();
     s.set("team-token", &Secret::new(value("lst"))).unwrap();
-    // `go` has no HOME, so the subscription providers print their own stderr lines and the exit is 1; the `server` line
+    // `go` has no HOME, so the subscription providers print their own stderr lines and the exit is 1; the `server token` line
     // is not among them.
     let (_, out, err) = go(&["list"], &s, None, "", &ctx);
     assert!(!err.contains("server"), "{err}");
-    assert_eq!(out.lines().last(), Some("server keychain:team-token set"), "{out}");
-    assert_eq!(out.lines().filter(|l| l.starts_with("server ")).count(), 1, "{out}");
+    assert_eq!(out.lines().last(), Some("server token keychain:team-token set"), "{out}");
+    assert_eq!(out.lines().filter(|l| l.starts_with("server token ")).count(), 1, "{out}");
     let (_d, ctx) = fixture_with("");
     let (_, out, _) = go(&["list"], &s, None, "", &ctx);
-    assert_eq!(out.lines().last(), Some("server no key"), "{out}");
+    assert_eq!(out.lines().last(), Some("server token no key"), "{out}");
 }
 
 #[test] // A§5.7: a provider named `server` keeps the provider verbs, as a provider named `list` does
@@ -1152,8 +1152,8 @@ fn auth_a_provider_named_server_keeps_the_provider_verbs() {
     // `zygo auth list` still ends with the token line, after the provider's own line.
     let (_, out, _) = go(&["list"], &s, None, "", &ctx);
     let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("server ")).collect();
-    assert_eq!(lines, ["server keychain:prov-key set", "server keychain:team-token missing"], "{out}");
-    assert_eq!(out.lines().last(), Some("server keychain:team-token missing"), "{out}");
+    assert_eq!(lines, ["server keychain:prov-key set", "server token keychain:team-token missing"], "{out}");
+    assert_eq!(out.lines().last(), Some("server token keychain:team-token missing"), "{out}");
 }
 
 /// A store whose read fails.

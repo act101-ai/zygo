@@ -164,7 +164,7 @@ id = "claude-opus-5-5"
 | `rm` | removes the token |
 | `status` | exit 2 (usage): the token has no live request in v0.6.7 |
 
-`zygo auth list` (no provider) prints the `server` line after the provider lines; a failed read of the token is marked `error` on the line and gives the exit 0, as for a provider's `list`. A provider named `server` keeps `zygo auth server <verb>`, as a provider named `list` keeps `zygo auth list <verb>`; the `server` line of `zygo auth list` stays. A name after the verb → exit 2.
+`zygo auth list` (no provider) prints the team-token line after the provider lines; a failed read of the token is marked `error` on the line and gives the exit 0, as for a provider's `list`. A provider named `server` keeps `zygo auth server <verb>`, as a provider named `list` keeps `zygo auth list <verb>`; the team-token line of `zygo auth list` is `server token …` (D7 of `docs/work/backlog-remediation-3/decisions.md`), so it never reads as a provider line named `server`. A name after the verb → exit 2.
 
 A missing vendor CLI on `add` → exit 2 with the CLI name. No output holds a secret. `zygo keys` is removed; `zygo doctor` reports the key store backend as today.
 
