@@ -36,7 +36,7 @@
 | E10 | The status-line `program` reason names the path form · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-4/E10; attempts=0 |
 | E11 | The `plan_status` program refusal names the path form · 1 🥟 | — | DONE | mechanical | 1ed61ef1; acceptance pass |
 | E12 | `shaping_latency` measures nothing in a debug build and keeps the O§8.5 budget in release · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-4/E12; attempts=0 |
-| E13 | The premise mock upstream sets `TCP_NODELAY` on each connection · 1 🥟 | — | TODO | mechanical | — |
+| E13 | The premise mock upstream sets `TCP_NODELAY` on each connection · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-4/E13; attempts=0 |
 
 ## Log
 
