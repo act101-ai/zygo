@@ -390,7 +390,7 @@ fn a_faulting_plugin_hook_keeps_the_core_output() {
     assert_eq!(fault_count(&rig, "f"), 1);
 }
 
-#[test] // PH§6.16: plugin hook text passes the scrub of module text (`zygo_core::esc`)
+#[test] // PH§6.16, D6: plugin hook text passes the scrub of module text with lines (`zygo_core::esc_lines`)
 fn the_hook_text_passes_the_same_scrub_as_module_text() {
     let rig = rig();
     save_set(&rig, vec![plugin(&rig, "echo", &["stop-rule"], None, ECHO)], &[]);
@@ -403,10 +403,25 @@ fn the_hook_text_passes_the_same_scrub_as_module_text() {
     let (code, out, _) = hook(&rig, &["stop-rule"], input.to_string().as_bytes());
     assert_eq!(code, Some(0));
     let out = json_of(&out);
-    let want = zygo_core::esc(forged);
-    assert_eq!(want, "ok\\u{1b}[2K\\nzygo: forged\\u{202e}");
+    let want = zygo_core::esc_lines(forged);
+    assert_eq!(want, "ok\\u{1b}[2K\nzygo: forged\\u{202e}");
     assert_eq!(out["reason"], json!(want));
     assert_eq!(out["hookSpecificOutput"]["additionalContext"], json!(want));
+}
+
+#[test] // D6: a two-line text keeps its two lines and an ESC in it stays escaped
+fn multi_line_hook_text_keeps_its_lines_and_escapes_other_controls() {
+    let rig = rig();
+    save_set(&rig, vec![plugin(&rig, "echo", &["stop-rule"], None, ECHO)], &[]);
+    let input = json!({
+        "hook_event_name": "Stop",
+        "hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": "one\u{1b}[2K\ntwo\tx\r"},
+    });
+    let (code, out, _) = hook(&rig, &["stop-rule"], input.to_string().as_bytes());
+    assert_eq!(code, Some(0));
+    let text = json_of(&out)["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string();
+    assert_eq!(text, "one\\u{1b}[2K\ntwo\tx\\r");
+    assert_eq!(text.lines().count(), 2);
 }
 
 #[test] // D21: a plugin whose toggle is off gives no contribution; with the toggle on it runs

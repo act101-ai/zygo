@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
 use zygo_config::{load, load_with_builtin, LoadContext, Merged};
-use zygo_plugins::approve::{approve_in, approve_source_in};
+use zygo_plugins::approve::{approval_text, approve_in, approve_source_in};
 use zygo_plugins::select::{list, selection, set_enabled, PluginId, Selection};
 use zygo_plugins::snapshot::{approval_of, delivered_in, source_approvable, Approval};
 use zygo_plugins::store::{self, StoredEntry};
@@ -204,7 +204,7 @@ pub(crate) fn approve_one(
     if matches!(approval_of(&ctx.paths, sel, &entry), Approval::Version | Approval::Source(_)) {
         return Ok(Asked::Already);
     }
-    let shown = report.render().trim_end().to_string();
+    let shown = approval_text(&report);
     if ctx.slash {
         return Ok(Asked::Shown(shown));
     }
@@ -1048,6 +1048,23 @@ mod tests {
     fn rows(c: &VerbCtx) -> Vec<toml::Table> {
         let t: toml::Table = std::fs::read_to_string(&c.paths.approvals_file).unwrap().parse().unwrap();
         t["approval"].as_array().unwrap().iter().map(|r| r.as_table().unwrap().clone()).collect()
+    }
+
+    /// E6: the prompt holds each line of `approval_text` of the stored copy, then the question.
+    #[test]
+    fn approval_prompt_holds_each_line_of_approval_text() {
+        let (c, _t) = ctx(false, false);
+        default_stored(&c, "A.\n");
+        let id = PluginId { marketplace: "zygo".into(), plugin: "structured-dialog".into() };
+        let entry = stored_entry(&c.paths, "structured-dialog");
+        let expected = approval_text(&store::inspect(&c.paths.plugin_store, &entry).unwrap());
+        assert!(expected.lines().count() > 1, "{expected}");
+        let (out, shown) = term(&c, &["approve", SD], "n\n", false);
+        assert_eq!(out.unwrap(), "not approved; run zygo plugins approve zygo:structured-dialog");
+        assert_eq!(shown, format!("{expected}\napprove {id}? [y/N] "));
+        for line in expected.lines() {
+            assert!(shown.lines().any(|l| l == line), "{line}\n{shown}");
+        }
     }
 
     /// A4: a stop recorded after the answer `y` and before the write gives `Declined` and writes no row; a stop that
