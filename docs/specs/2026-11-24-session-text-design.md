@@ -474,6 +474,7 @@ Each check is decided by a test with the stub agents and recorded fixtures, or b
 
 - The common hook reply gets `HookReply::Rewrite { input }`. Claude Code renders it as `{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":<input>}}`. Claude Code applies `updatedInput` with or without a `permissionDecision`; a deny of any hook wins over it.
 - The Claude Code wiring adds `zygo hook guard` on `SubagentStop`, before `zygo hook work`. The `guard` gate is open, so the entry is in every launch.
+- The per-session settings file of Claude Code holds `permissions.allow = [mark_rule]` in every launch (base spec §8.5), so a rewritten call keeps the permission decision of its original (BG-PERM). The rule names the same zygo path as the `zygo hook guard` command of the file.
 
 ### 19.4 Limits
 
@@ -490,3 +491,4 @@ Each check is decided by a test with the stub agents and recorded fixtures, or b
 - 2026-11-27 · T§1, T§12.1, T§12.2 · operator · the operator never made the "never by an agent" rule; the executor runs and records live checks, the operator approves the result.
 - 2026-12-05 · T§19 (new) · operator (D70) · a subagent cannot finish with background tasks running: `zygo hook guard` records and rewrites each subagent background `Bash` call, blocks the first `SubagentStop` with running tasks of the subagent, and kills the recorded process groups at the second.
 - 2026-12-08 · T§19.1, T§19.2 items 1, 2, 4, 5, 6, T§19.4 · operator (node BG-1) · each subagent `Bash` call, foreground or background, gets the record and the rewrite, and each stop that passes kills the recorded groups; the mark line has one form with the session allow rule `mark_rule` (BG-PERM, Claude Code 2.1.340); the start token round-trips on each unix system; `mark` writes only below the call's own `bg/<agent_id>/` folder; the limit about calls moved to the background is removed.
+- 2026-12-08 · T§19.3 · operator (node BG-2) · the per-session settings file holds the allow rule `mark_rule` in every launch (base spec §8.5 note and change log).

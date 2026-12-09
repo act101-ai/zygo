@@ -9,6 +9,7 @@ use zygo_core::module::tools::SERVER;
 use zygo_core::module::{gate_of, order, tool_decl, Contribution, HostCtx, Module, Toggles, ToolDecl};
 use zygo_core::overrides::Overrides;
 use zygo_core::Agent;
+use zygo_hooks::bg::mark_rule;
 use zygo_hooks::session_text::{mechanics_with, session_plugin_sentences};
 use zygo_plugins::snapshot::Snapshot;
 use zygo_proxy::session::{LaunchMode, SessionConfig};
@@ -330,7 +331,7 @@ fn bad_hooks_line(value: &Value) -> String {
 /// FIX-21 round 2 F1, §8.5 Flags: zygo's settings `zygo` with the user's settings `user` merged in. `attribution`,
 /// `includeCoAuthoredBy` and `autoMemoryEnabled` stay zygo's (a user boolean `disableAllHooks` is an ordinary key and wins; `user_settings` has already removed a non-boolean one). `hooks`: per event, the user's entries, then zygo's; a user `hooks` value or event
 /// that is not an object or a list leaves zygo's in place. `env`: per name, a user name wins; a user `env` that is not an
-/// object leaves zygo's in place. `permissions` in a `yolo` launch (operator, 2026-12-06): `denyInsteadOfPrompting` stays zygo's (true) and the user's other `permissions` keys are kept; a user `permissions` that is not an object leaves zygo's in place. Without `yolo` zygo writes no `permissions`, and a user `permissions` passes as written. Every other user key is kept as the user wrote it and wins over zygo's key of the same name, as a user
+/// object leaves zygo's in place. `permissions` (operator, 2026-12-06, amended by BG-2): zygo's `permissions.allow` holds the mark rule in every launch; the user's `allow` entries come first and the rule is added once; in a `yolo` launch `denyInsteadOfPrompting` stays zygo's (true); each other user `permissions` key is kept as written; a user `permissions` that is not an object, or an `allow` that is not a list, leaves zygo's in place. Every other user key is kept as the user wrote it and wins over zygo's key of the same name, as a user
 /// `--agents` key does (§8.5 Subagents).
 fn merge_settings(mut zygo: Value, user: Map<String, Value>, yolo: bool) -> Value {
     let z = zygo.as_object_mut().expect("zygo's settings are a JSON object");
@@ -354,10 +355,24 @@ fn merge_settings(mut zygo: Value, user: Map<String, Value>, yolo: bool) -> Valu
                     }
                 }
             }
-            "permissions" if yolo => {
+            "permissions" => {
                 if let (Value::Object(keys), Some(Value::Object(zp))) = (v, z.get_mut("permissions")) {
                     for (name, value) in keys {
-                        zp.entry(name).or_insert(value);
+                        match (name.as_str(), value) {
+                            // The user's rules first, then zygo's rule once.
+                            ("allow", Value::Array(mut theirs)) => {
+                                if let Some(Value::Array(mine)) = zp.get_mut("allow") {
+                                    mine.retain(|r| !theirs.contains(r));
+                                    theirs.append(mine);
+                                }
+                                zp.insert("allow".into(), Value::Array(theirs));
+                            }
+                            ("allow", _) => {}
+                            ("denyInsteadOfPrompting", _) if yolo => {}
+                            (_, value) => {
+                                zp.insert(name, value);
+                            }
+                        }
                     }
                 }
             }
@@ -637,9 +652,10 @@ impl ClaudeCode {
         h
     }
 
-    /// §8.5; `attribution` and `includeCoAuthoredBy` in every mode (operator, 2026-11-22); `autoMemoryEnabled` false in every mode (operator, 2026-11-30). `permissions`
-    /// = `{ "denyInsteadOfPrompting": true }` in a `--yolo` launch only (operator, 2026-12-06: it keeps the agent from dangerous
-    /// commands by forcing it to break them into comprehensible ones); no `permissions` key otherwise (operator, 2026-12-06, premise PS2).
+    /// §8.5; `attribution` and `includeCoAuthoredBy` in every mode (operator, 2026-11-22); `autoMemoryEnabled` false in every mode (operator, 2026-11-30). `permissions.allow`
+    /// = `[mark_rule]` in every launch (BG-2: a rewritten Bash call keeps the decision of its original); `denyInsteadOfPrompting: true`
+    /// too in a `--yolo` launch (operator, 2026-12-06: it keeps the agent from dangerous commands by forcing it to break them into
+    /// comprehensible ones); no other `permissions` key (operator, 2026-12-06, premise PS2).
     fn settings(&self, ctx: &LaunchCtx, env: &[(String, String)]) -> Value {
         let z = shell_quote(&self.zygo);
         let env: Map<String, Value> = env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
@@ -665,9 +681,11 @@ impl ClaudeCode {
                 o
             })
             .collect();
-        if ctx.yolo {
-            s["permissions"] = json!({ "denyInsteadOfPrompting": true });
-        }
+        s["permissions"] = if ctx.yolo {
+            json!({ "denyInsteadOfPrompting": true, "allow": [mark_rule(&self.zygo)] })
+        } else {
+            json!({ "allow": [mark_rule(&self.zygo)] })
+        };
         if ctx.mode == LaunchMode::Key {
             s["apiKeyHelper"] = json!(format!("{z} hook token"));
         }
