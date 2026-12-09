@@ -215,8 +215,8 @@ pub(crate) fn process(pid: &str) -> Option<ProcFacts> {
 /// The most bytes of a `cgroup` file that `probe.cgroup` gives.
 const CGROUP_MAX: u64 = 64 * 1024;
 
-/// `probe.cgroup`: the text of `/proc/<pid>/cgroup`, at most 64 KiB; none when `pid` is not 1 to 10 digits or the
-/// file cannot be read. The `proc_dir` of the call is not used (review R5): a plugin folder could hold a
+/// `probe.cgroup`: the text of `/proc/<pid>/cgroup`, at most 64 KiB; none when `pid` is not 1 to 10 digits, the
+/// file is longer than 64 KiB or the file cannot be read. The `proc_dir` of the call is not used (review R5): a plugin folder could hold a
 /// `<pid>/cgroup` link to any file of the user. The WIT signature keeps the argument (1.1.0 does not change).
 pub(crate) fn cgroup(_proc_dir: &str, pid: &str) -> Option<String> {
     cgroup_in(Path::new("/proc"), pid)
@@ -240,8 +240,8 @@ pub(crate) fn cgroup_in(proc: &Path, pid: &str) -> Option<String> {
         return None;
     }
     let mut text = String::new();
-    f.take(CGROUP_MAX).read_to_string(&mut text).ok()?;
-    Some(text)
+    f.take(CGROUP_MAX + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= CGROUP_MAX).then_some(text)
 }
 
 /// `probe.list-dir`: the names and kinds of the entries of an absolute folder, sorted by name; links are not followed
@@ -301,4 +301,25 @@ pub(crate) fn home_with(var: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Opt
         .into_os_string()
         .into_string()
         .ok()
+}
+
+#[cfg(all(test, unix))]
+mod cgroup_tests {
+    use super::*;
+
+    fn text_of(len: usize) -> Option<String> {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("7")).unwrap();
+        std::fs::write(d.path().join("7/cgroup"), "a".repeat(len)).unwrap();
+        cgroup_in(d.path(), "7")
+    }
+
+    /// A file of `CGROUP_MAX` bytes gives its text; one byte more gives none, as the core refuses it.
+    #[test]
+    fn probe_cgroup_over_64_kib_is_none() {
+        let max = CGROUP_MAX as usize;
+        assert_eq!(text_of(max).map(|t| t.len()), Some(max));
+        assert_eq!(text_of(max + 1), None);
+        assert_eq!(text_of(0).as_deref(), Some(""));
+    }
 }
