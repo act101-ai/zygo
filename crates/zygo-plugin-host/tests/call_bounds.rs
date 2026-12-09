@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -405,4 +406,71 @@ fn the_data_root_is_private_by_its_mode() {
         assert_eq!(mode(&at) & 0o077, 0, "{} is open to the group or others", at.display());
         at.pop();
     }
+}
+
+/// The fault fixture with a start function that `body` gives. The segment `quiet` of the fixture gives no output.
+/// The start function calls no import: the imports of a component are not linked yet when it runs.
+fn with_start(body: &str) -> String {
+    let faults = include_str!("fixtures/faults.wat");
+    let module = faults.trim_end().strip_suffix(')').expect("end of module");
+    format!("{module}\n  (func $boot (local $i i64) {body})\n  (start $boot)\n)\n")
+}
+
+/// A start function that runs for a few hundred ms and then ends.
+const SLOW_START: &str = "(local.set $i (i64.const 600000000)) (loop $l (local.set $i (i64.sub (local.get $i) (i64.const 1))) (br_if $l (i64.ne (local.get $i) (i64.const 0))))";
+const LOOP_START: &str = "(loop $spin (br $spin))";
+
+/// How a ticker advances the epoch of a host.
+#[derive(Clone, Copy)]
+enum Ticks {
+    /// `n` ticks, 1 ms apart, 20 ms after the call starts.
+    Few(u32),
+    /// As fast as it can, until the call ends.
+    Flood,
+}
+
+/// One call of the hot segment `quiet` (50 ms) of a plugin with the given start function.
+fn hot_call(start: &str, ticks: Ticks) -> Outcome {
+    let text = "name = \"alpha\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\n\n[contributes]\nsegments = [\"quiet\"]\n";
+    let manifest: Manifest = toml::from_str(text).expect("manifest");
+    let src = PluginSource { marketplace: "zygo".to_string(), manifest, wasm: component(&with_start(start)), digest: "digest-alpha".to_string() };
+    let host = Host::new(HostOpts { log: Arc::new(MemoryLog::default()), epoch: Epoch::Manual }).expect("host").without_rights_check();
+    let epoch = host.epoch();
+    let mut set = host.load_set(vec![src], Box::new(Arc::new(MemoryFaults::default())));
+    assert_eq!(set.lines, Vec::<String>::new());
+    let c = Contribution { plugin: "alpha".to_string(), point: Point::Segment, name: "quiet".to_string() };
+    let done = Arc::new(AtomicBool::new(false));
+    let flag = done.clone();
+    let ticker = std::thread::spawn(move || match ticks {
+        Ticks::Few(n) => {
+            std::thread::sleep(Duration::from_millis(20));
+            for _ in 0..n {
+                epoch.tick();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        Ticks::Flood => {
+            while !flag.load(Ordering::SeqCst) {
+                epoch.tick();
+                std::thread::yield_now();
+            }
+        }
+    });
+    let got = set.call(&c, Call::Segment { status: "{}".into(), width: 80 });
+    done.store(true, Ordering::SeqCst);
+    ticker.join().expect("ticker");
+    got
+}
+
+/// (6) Creating the instance of a hot plugin lasts more than 50 ms (30 ticks of the epoch pass; a hot call has 10), and
+/// the call still runs: the instance has its own bound of 2 s (400 ticks).
+#[test]
+fn instance_creation_does_not_use_the_budget_of_a_hot_call() {
+    assert_eq!(hot_call(SLOW_START, Ticks::Few(30)), Outcome::Contributed(Reply::Segment(None)));
+}
+
+/// (7) A start function that loops is still stopped, by the bound of the instance.
+#[test]
+fn instance_creation_that_loops_still_traps() {
+    assert_eq!(hot_call(LOOP_START, Ticks::Flood), Outcome::Absent(FaultKind::Deadline));
 }
