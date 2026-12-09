@@ -130,6 +130,9 @@ fn standalone_turned_off_is_refused() {
         &["--no-standalone"],
         &["run", "--no-standalone", "hi"],
         &["session", "list", "--standalone=false"],
+        &["--standalone=0"],
+        &["--standalone=no"],
+        &["run", "--standalone=", "hi"],
     ] {
         let line = refusal(args).unwrap_or_else(|| panic!("{args:?} is not refused"));
         assert!(line.contains("--standalone") && line.contains("private"), "{args:?}: {line}");

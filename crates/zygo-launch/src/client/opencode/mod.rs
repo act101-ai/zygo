@@ -669,9 +669,10 @@ impl AgentAdapter for OpenCode {
         }
         // OC-PARSE P11: OpenCode 2.4.3 accepts each of these three and then uses the shared service.
         let off = args[..end].iter().enumerate().any(|(i, t)| match t.as_str() {
-            "--no-standalone" | "--standalone=false" => true,
+            "--no-standalone" => true,
             "--standalone" => i + 1 < end && args[i + 1] == "false",
-            _ => false,
+            // D11: the joined form is off for each value that is not `true`.
+            _ => t.strip_prefix("--standalone=").is_some_and(|v| v != "true"),
         });
         if off {
             return Some("--standalone off is not supported; zygo starts OpenCode with its own private server".into());
