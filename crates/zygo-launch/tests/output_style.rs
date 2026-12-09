@@ -488,11 +488,23 @@ fn default_style_failures_keep_the_launch() {
     let o = launch(&fx1, dflt(""));
     assert_eq!(o.style(), None);
     assert!(o.style_lines().is_empty(), "{:?}", o.lines);
-    // Two style files; one forced style file.
-    for styles in [
-        vec![SD_STYLE, ("output-styles/other.md", "Other.\n")],
-        vec![("output-styles/structured-dialog.md", "---\nforce-for-plugin: true\n---\nForced.\n")],
-    ] {
+    // Two style files: one launch warning (B5).
+    {
+        let fx = fx();
+        let e = sd_plugin(&fx, &[SD_STYLE, ("output-styles/other.md", "Other.\n")]);
+        approve(&fx, &e);
+        let o = launch(&fx, dflt(""));
+        assert_eq!(o.style(), None, "{:?}", o.lines);
+        assert_eq!(
+            o.style_lines(),
+            ["output style zygo:structured-dialog (default): not applied, plugin zygo:structured-dialog has 2 styles (other, structured-dialog); write zygo:structured-dialog:<style>"],
+            "{:?}",
+            o.lines
+        );
+    }
+    // One forced style file.
+    {
+        let styles = vec![("output-styles/structured-dialog.md", "---\nforce-for-plugin: true\n---\nForced.\n")];
         let fx = fx();
         let e = sd_plugin(&fx, &styles);
         approve(&fx, &e);

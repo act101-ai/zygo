@@ -219,7 +219,7 @@ fn planstatus_schema_and_description_follow_sl_6_7() {
     );
     assert_eq!(
         d[0].description,
-        "Lead only. When you run a work graph, report one short sentence for the user's status line after each change of state: what is in work and what you wait for. zygo reads the row counts from the graph itself."
+        "Lead only. When you run a work graph, report one short sentence for the user's status line after each change of state: what is in work and what you wait for. zygo reads the row counts from the graph itself. Give `program` as the program name, or as the path `docs/<dir>/<program>` (or its `graph.md`) when the graph is not in `docs/work`."
     );
     let tmp = tempfile::tempdir().unwrap();
     assert_eq!(tool(&session(tmp.path()), Secret::Clear, 1).def(), d[0]);
