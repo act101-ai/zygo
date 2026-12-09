@@ -778,3 +778,11 @@ fn live_structured_dialog_is_stored() {
     assert!(e.files.contains_key("output-styles/structured-dialog.md"), "{:?}", e.files.keys());
     assert_eq!(e.origin.map(|o| o.repo).as_deref(), Some("act101-ai/structured-dialog"));
 }
+
+#[test]
+fn clone_url_refuses_dot_segments_in_a_github_source() {
+    for s in ["github:o/..", "github:../r", "github:./r", "github:o/.", "github:./.", "github:../.."] {
+        assert!(zygo_plugins::sync::clone_url(s).is_err(), "{s:?}");
+    }
+    assert_eq!(zygo_plugins::sync::clone_url("github:o/r.x").unwrap(), "https://github.com/o/r.x.git");
+}
