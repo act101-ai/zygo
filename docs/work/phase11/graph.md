@@ -39,9 +39,9 @@
 | HH-1 | Every plugin session runs git through the one hardened builder, and `git-ext` set-env passes no variable that makes git run or load other code · 3 🥟 | ST-1 | DONE | implementation | 9e9bfaca; acceptance pass |
 | HH-2 | A plugin call waits no longer than its time left, makes the tmux socket folder only at an absolute path, and never changes zygo's process umask · 3 🥟 | HH-1 | DONE | implementation | 3aece7fa; acceptance pass |
 | US-1 | The usage store reports with bad or missing rows, prunes the plugin tables and counts plugin faults with no usage.db · 5 🥟 | HH-2 | IN-PROGRESS | implementation | wt .worktrees/phase11/US-1; attempts=0 |
-| LM-1 | A zygo session's `/model` leaves the operator's default model as it was, the PA5 run cleans up, and the `behavesAs` result is a premise record · 5 🥟 | HH-1 | TODO | judgment | — |
+| LM-1 | A zygo session's `/model` leaves the operator's default model as it was, the PA5 run cleans up, and the `behavesAs` result is a premise record · 5 🥟 | HH-1 | IN-PROGRESS | judgment | wt .worktrees/phase11/LM-1; attempts=0 |
 | OP-2 | An OpenCode launch never reaches the shared service, never doubles `--auto`, sends a pinned pick to the proxy, and runs `acp` · 5 🥟 | OP-1 | DONE | implementation | 6b5049d5; acceptance pass |
-| BG-1 | Every shell group that a subagent's Bash call leaves running blocks the first stop and dies at the stop that passes, on Linux and macOS · 5 🥟 | OP-2 | TODO | judgment | — |
+| BG-1 | Every shell group that a subagent's Bash call leaves running blocks the first stop and dies at the stop that passes, on Linux and macOS · 5 🥟 | OP-2 | IN-PROGRESS | judgment | wt .worktrees/phase11/BG-1; attempts=0 |
 | BG-2 | A Claude Code session allows the bg-mark line, so a rewritten Bash call keeps the permission decision of its original · 2 🥟 | BG-1, LM-1, TR-1 | TODO | implementation | — |
 | ML-4 | `zygo workspace` shows each member's name, and the live check LC_EN measures it · 2 🥟 | LM-1 | TODO | implementation | — |
 | ML-5 | The OpenCode member test runs the plugin workspace hook, and the dead core hook is gone · 5 🥟 | ML-2 | DROPPED(deferred to docs/backlog.md: D101) | judgment | — |
