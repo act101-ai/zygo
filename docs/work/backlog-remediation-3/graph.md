@@ -36,7 +36,7 @@
 | A10 | The workspace plugin accepts a tmux server only in a slice below `user@<digits>.service` · 1 🥟 | — | DONE | implementation | e30bdf07; acceptance pass |
 | B1 | A hot plugin call gets its full 50 ms after the instance exists · 1 🥟 | — | DONE | judgment | 1c9344a9; acceptance pass |
 | B2 | `probe.cgroup` gives `none` for a cgroup file over 64 KiB · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-3/B2; attempts=0 |
-| B3 | `serve_stdio` is gone, and a module report runs the savings query one time · 2 🥟 | — | TODO | implementation | — |
+| B3 | `serve_stdio` is gone, and a module report runs the savings query one time · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-3/B3; attempts=0 |
 | C1 | The three update bound tests run in their own target and are not ignored · 1 🥟 | — | TODO | implementation | — |
 | C2 | The hook binary tests pass with `TMPDIR` inside a git checkout · 1 🥟 | — | TODO | mechanical | — |
 | C3 | The ignored `up_all` and stub-launch tests match the code · 1 🥟 | — | TODO | mechanical | — |
