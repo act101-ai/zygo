@@ -99,13 +99,25 @@ impl Paths {
 /// and its folder under `<data_dir>/auth/`. It is a provider kind, not a client name.
 pub const CLAUDE_KIND: &str = "claude";
 
-/// An account name (auth providers design A§5.5): 1 to 48 of `[A-Za-z0-9._-]`, the first not `.`, and not `default`
-/// (reserved). So a name is one path component: never `.`, `..`, a separator or an empty name.
+/// An account name (auth providers design A§5.5): 1 to 48 of `[A-Za-z0-9._-]`, the first and the last not `.`, not
+/// `default` (reserved) and not a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, in any
+/// case, also with an extension). So a name is one path component on each system: never `.`, `..`, a separator or an
+/// empty name.
 pub fn valid_account_name(s: &str) -> bool {
     (1..=48).contains(&s.len())
         && !s.starts_with('.')
+        && !s.ends_with('.')
         && s != "default"
+        && !is_device_name(s)
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// A Windows device name: the part before the first `.` is `CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9` or `LPT1`-`LPT9`
+/// under ASCII case folding.
+fn is_device_name(s: &str) -> bool {
+    let stem = s.split('.').next().unwrap_or(s).to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && matches!(stem.as_bytes()[3], b'1'..=b'9'))
 }
 
 /// `p` without the Windows verbatim prefix when the plain form names the same file: `\\?\C:\x` → `C:\x`,
@@ -141,11 +153,29 @@ mod tests {
 
     #[test]
     fn valid_account_name_takes_one_plain_component() {
-        for ok in ["work", "a", "Work.2_x-y", "a..b", &"x".repeat(48)] {
+        for ok in ["work", "a", "Work.2_x-y", "a..b", "console", "com10", "nul_x", &"x".repeat(48)] {
             assert!(valid_account_name(ok), "{ok:?}");
         }
         let long = "x".repeat(49);
-        for bad in ["", ".", "..", ".hidden", "../x", "a/b", "a\\b", "default", "a b", "caf\u{e9}", "a:b", long.as_str()] {
+        for bad in [
+            "",
+            ".",
+            "..",
+            ".hidden",
+            "../x",
+            "a/b",
+            "a\\b",
+            "default",
+            "a b",
+            "caf\u{e9}",
+            "a:b",
+            "a.",
+            "CON",
+            "nul",
+            "Com1",
+            "lpt9.txt",
+            long.as_str(),
+        ] {
             assert!(!valid_account_name(bad), "{bad:?}");
         }
     }

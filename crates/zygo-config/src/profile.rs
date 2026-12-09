@@ -67,7 +67,8 @@ pub fn select(cfg: &Merged, flag: Option<&str>) -> Option<Profile> {
 }
 
 /// The message of a `claude_account` that `zygo_core::paths::valid_account_name` refuses; it holds no user text.
-pub const ACCOUNT_NAME: &str = "must be 1-48 characters of A-Z, a-z, 0-9, ., _ and -, the first not ., and not default";
+pub const ACCOUNT_NAME: &str =
+    "must be 1-48 characters of A-Z, a-z, 0-9, ., _ and -, the first and the last not ., and not default or a device name such as CON or NUL";
 
 /// 1-32 characters of `[a-z0-9-]`.
 pub fn valid_name(s: &str) -> bool {
