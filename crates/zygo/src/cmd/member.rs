@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use zygo_config::repo_def::Pin;
+use zygo_config::Merged;
 use zygo_core::client::ResumeKind;
 use zygo_core::ids::valid_member_name;
 use zygo_core::paths::Paths;
@@ -17,8 +18,9 @@ use zygo_core::Agent;
 use zygo_launch::client::adapter_for;
 use zygo_launch::env::Env;
 use zygo_launch::launcher::{resume_argv, AgentSession, LaunchOutcome, NotMember, StopLaunch};
-use zygo_launch::{AgentAdapter, LaunchOpts, Launcher};
+use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, LaunchOpts, Launcher, PluginDelivery, PluginRequest, Preflight, ResumeCtx, Resumed};
 use zygo_proxy::client::{SessionClient, SessionSettings};
+use zygo_proxy::session::SessionConfig;
 use zygo_workspace::identity::{valid_name, valid_ws_id};
 use zygo_workspace::mux::{self, check_path, Multiplexer, Mux, UNSAFE_PATH_MESSAGE};
 use zygo_workspace::state::{valid_session_id, MemberRecord, MemberState, Pending, Phase, StateError, Store, Workspace};
@@ -1164,6 +1166,89 @@ pub(crate) fn direct_start(cwd: &Path, git: &OsStr, paths: &Paths, named: bool) 
     }
 }
 
+/// The restore record of a direct launch (restore design §4.1, D5, D10): every direct launch writes one, and a Claude
+/// Code launch with no session argument pre-assigns its id, as [`run_classified`] does for a pane. A user session
+/// argument stays as typed: its id is the one the record holds, as `Resume`, which [`launch_direct`] runs without the
+/// resume arguments. A client with no pre-assign, or an argument with no id (the picker), gives a record with no id.
+fn direct_session(adapter: &dyn AgentAdapter, opts: &mut LaunchOpts) {
+    opts.restore = true;
+    if opts.agent_session.is_some() || adapter.agent().spec().resume != ResumeKind::Preassign {
+        return;
+    }
+    opts.agent_session = if adapter.has_session_arg(&opts.args) {
+        own_session(adapter.agent(), &opts.args).map(AgentSession::Resume)
+    } else {
+        Some(AgentSession::Preassign(new_session_uuid()))
+    };
+}
+
+/// The direct v1 launch ([`direct_session`]).
+fn launch_direct(adapter: &dyn AgentAdapter, mut opts: LaunchOpts) -> LaunchOutcome {
+    direct_session(adapter, &mut opts);
+    match opts.agent_session {
+        Some(AgentSession::Resume(_)) => launch(&KeepArgs(adapter), opts),
+        _ => launch(adapter, opts),
+    }
+}
+
+/// An adapter that adds no resume argument: the user's own session argument is already in the arguments, and the
+/// `Resume` session of [`direct_session`] only gives the id to the restore record.
+struct KeepArgs<'a>(&'a dyn AgentAdapter);
+
+impl AgentAdapter for KeepArgs<'_> {
+    fn agent(&self) -> Agent {
+        self.0.agent()
+    }
+    fn program(&self) -> &str {
+        self.0.program()
+    }
+    fn install_hint(&self) -> &str {
+        self.0.install_hint()
+    }
+    fn picked_model(&self, args: &[String]) -> Option<String> {
+        self.0.picked_model(args)
+    }
+    fn picked_role(&self, args: &[String], cfg: &SessionConfig) -> Option<String> {
+        self.0.picked_role(args, cfg)
+    }
+    fn picked_pin(&self, args: &[String]) -> Option<String> {
+        self.0.picked_pin(args)
+    }
+    fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec> {
+        self.0.build(ctx)
+    }
+    fn preflight(&self, ctx: &LaunchCtx) -> Result<(), Preflight> {
+        self.0.preflight(ctx)
+    }
+    fn after_preflight(&self, ctx: &LaunchCtx) -> Vec<String> {
+        self.0.after_preflight(ctx)
+    }
+    fn refusal(&self, ctx: &LaunchCtx) -> Option<String> {
+        self.0.refusal(ctx)
+    }
+    fn has_session_arg(&self, args: &[String]) -> bool {
+        self.0.has_session_arg(args)
+    }
+    fn preassign_args(&self, id: &str) -> Vec<String> {
+        self.0.preassign_args(id)
+    }
+    fn resume_args(&self, _id: &str) -> Vec<String> {
+        vec![]
+    }
+    fn deliver_plugins(&self, req: &PluginRequest<'_>) -> PluginDelivery {
+        self.0.deliver_plugins(req)
+    }
+    fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)]) -> (Env, Vec<String>) {
+        self.0.env_rows(parent, cfg, set)
+    }
+    fn end_guard(&self, cfg: &SessionConfig, env: &Env, cache: &Path, log: Box<dyn Fn(&str, bool)>) -> Option<Box<dyn std::any::Any>> {
+        self.0.end_guard(cfg, env, cache, log)
+    }
+    fn prepare_resume(&self, r: &mut ResumeCtx<'_>) -> Resumed {
+        self.0.prepare_resume(r)
+    }
+}
+
 /// `zygo claude` and `zygo opencode` (W§8.4): the hand-start checks, then a v1 launch, the member wrapper, or the
 /// refusal (exit 1). `adapter` makes the adapter for a zygo binary path: a member gets the path by the rule of `ws run`
 /// ([`zygo_binary`], M3 A1); a v1 launch gets `current_exe()` as before. The update check of these verbs runs before
@@ -1209,7 +1294,7 @@ pub(crate) fn launch_hand(
                     }
                 }
             }
-            self::launch(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts).code
+            launch_direct(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts).code
         }
         HandStart::Member(m) => {
             opts.definition = m.launch.definition.clone();
@@ -1239,6 +1324,57 @@ mod tests {
     }
     fn not_spawned(code: i32) -> LaunchOutcome {
         LaunchOutcome { code, signal: None, spawned: false, received: false, ran: None }
+    }
+
+    fn direct(agent: Agent, args: &[&str]) -> (LaunchOpts, Box<dyn AgentAdapter>) {
+        let a = adapter_for(agent, PathBuf::new());
+        let p = |s: &str| PathBuf::from(s);
+        let paths = Paths {
+            config_file: p("c"),
+            cache_dir: p("k"),
+            data_dir: p("d"),
+            sessions_dir: p("s"),
+            marketplaces_dir: p("m"),
+            plugin_store: p("ps"),
+            approvals_file: p("a"),
+            usage_db: p("u"),
+        };
+        let mut o = LaunchOpts::new(Env::default(), p("w"), paths);
+        o.args = args.iter().map(|s| s.to_string()).collect();
+        direct_session(a.as_ref(), &mut o);
+        (o, a)
+    }
+
+    #[test]
+    fn restore_preassign_claude_code_gets_a_session_id_that_the_record_holds() {
+        let (o, a) = direct("claude-code".parse::<Agent>().unwrap(), &["-p", "hi"]);
+        assert!(o.restore);
+        let Some(AgentSession::Preassign(id)) = &o.agent_session else { panic!("{:?}", o.agent_session) };
+        assert_eq!(a.preassign_args(id), [format!("--session-id={id}")]);
+        assert!(!a.has_session_arg(&o.args), "the user arguments hold none");
+    }
+
+    #[test]
+    fn restore_preassign_a_user_resume_keeps_the_arguments_and_the_record_holds_its_id() {
+        let (o, a) = direct("claude-code".parse::<Agent>().unwrap(), &["--resume", "abc", "-p", "hi"]);
+        assert!(o.restore);
+        assert_eq!(o.agent_session, Some(AgentSession::Resume("abc".into())));
+        assert!(KeepArgs(a.as_ref()).resume_args("abc").is_empty(), "the launcher adds no argument");
+        assert_eq!(o.args, ["--resume", "abc", "-p", "hi"]);
+    }
+
+    #[test]
+    fn restore_preassign_a_resume_with_no_id_gives_a_record_with_no_id() {
+        let (o, _) = direct("claude-code".parse::<Agent>().unwrap(), &["--resume"]);
+        assert!(o.restore);
+        assert_eq!(o.agent_session, None);
+    }
+
+    #[test]
+    fn restore_preassign_opencode_gets_a_record_and_no_session_id() {
+        let (o, _) = direct("opencode".parse::<Agent>().unwrap(), &["run", "hi"]);
+        assert!(o.restore);
+        assert_eq!(o.agent_session, None);
     }
 
     #[test]
