@@ -8,6 +8,7 @@
 mod common;
 
 use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use common::*;
@@ -991,4 +992,182 @@ fn an_unwritable_last_start_gives_one_line_and_no_child_and_no_output_change() {
         assert_eq!(e.len(), 1, "{event}: {e:?}");
         assert!(e[0].starts_with(&format!("workspace hook {event}: cannot write mail/sync/last_start: ")), "{e:?}");
     }
+}
+
+// ---- the OpenCode commit and `first_started_at`, mail without opening a file, the activity line rule ----
+
+fn pending_at(started_at: u64) -> MemberRecord {
+    let mut m = pending(OC);
+    m.pending.as_mut().unwrap().started_at = started_at;
+    m
+}
+
+fn first_started(f: &Fx) -> Option<u64> {
+    let raw: Value =
+        serde_json::from_slice(&std::fs::read(zygo_workspace::state::Store::open(&f.paths, ID).dir().join("workspace.json")).unwrap()).unwrap();
+    raw["members"][KEY].get("first_started_at").and_then(Value::as_u64)
+}
+
+#[test] // T§3.2, T§5, T§7 item 4: the OpenCode commit sets `first_started_at`, never changes it and takes 0 as absent
+fn the_opencode_commit_sets_keeps_and_zero_checks_first_started_at() {
+    // Kept: a later commit does not change a stored value.
+    let f = fx(OC, false);
+    let store = state(&f, Phase::Up, MemberRecord { first_started_at: Some(3), ..pending(OC) }); // pending started_at 7
+    assert_eq!(run_ok(&f, "session", oc()), None);
+    let m = store.read().unwrap().unwrap().members[KEY].clone();
+    assert_eq!((m.pending.clone(), m.zygo_session.as_deref(), m.first_started_at), (None, Some(SID), Some(3)));
+    assert_eq!(first_started(&f), Some(3));
+    // A zero start stays absent, and its field is not written; a later non-zero commit sets it.
+    let g = fx(OC, false);
+    let store = state(&g, Phase::Up, pending_at(0));
+    assert_eq!(run_ok(&g, "session", oc()), None);
+    let m = store.read().unwrap().unwrap().members[KEY].clone();
+    assert_eq!((m.pending.clone(), m.zygo_session.as_deref(), m.first_started_at), (None, Some(SID), None));
+    assert_eq!(first_started(&g), None);
+    store
+        .update(S5, &mut |w| {
+            w.members.get_mut(KEY).unwrap().pending = pending_at(9).pending;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(run_ok(&g, "session", oc()), None);
+    assert_eq!(store.read().unwrap().unwrap().members[KEY].first_started_at, Some(9));
+    assert_eq!(first_started(&g), Some(9));
+    // A stored 0 counts as absent: the commit sets the non-zero start.
+    let h = fx(OC, false);
+    let store = state(&h, Phase::Up, MemberRecord { first_started_at: Some(0), ..pending(OC) });
+    assert_eq!(run_ok(&h, "session", oc()), None);
+    assert_eq!(store.read().unwrap().unwrap().members[KEY].first_started_at, Some(7));
+    assert_eq!(first_started(&h), Some(7));
+    assert!(errors(&f).is_empty() && errors(&g).is_empty() && errors(&h).is_empty());
+}
+
+#[test] // M§7.2 last sentence, M-C2: no hook opens a message file; `stop` and `prompt` count the names only
+fn stop_and_prompt_open_no_message_file() {
+    let f = fx(CC, true);
+    let new = put_new(&f, 2);
+    for e in std::fs::read_dir(&new).unwrap() {
+        std::fs::set_permissions(e.unwrap().path(), std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    assert_eq!(json_of(run_ok(&f, "stop", stop_payload())), block(L2));
+    assert_eq!(json_of(run_ok(&f, "prompt", ups())), context(L2));
+    assert!(errors(&f).is_empty() && slog(&f).is_empty(), "{:?} {:?}", errors(&f), slog(&f));
+}
+
+/// Gives the folder its mode back when it drops, so that the temporary folder can be removed.
+struct Restore(std::path::PathBuf, u32);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(self.1));
+    }
+}
+
+#[test] // AU56, W§7.3, D7: a missed state lock of `session` writes one `errors.log` line and changes nothing
+#[ignore = "timing: waits at most 5 s for a helper thread to take the contended lock"]
+fn a_missed_state_lock_of_the_session_call_writes_one_line_and_changes_nothing() {
+    let f = fx(OC, false);
+    let store = state(&f, Phase::Up, pending(OC));
+    set_act(&f, true, 0);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let held = store.clone();
+    let holder = std::thread::spawn(move || {
+        held.update(S5, &mut |_| {
+            let _ = ready_tx.send(());
+            let _ = wait.recv();
+            Ok(())
+        })
+        .unwrap();
+    });
+    ready_rx.recv_timeout(S5).expect("workspace state lock not taken");
+    assert_eq!(run_ok(&f, "session", oc()), None);
+    drop(release);
+    holder.join().unwrap();
+    assert_eq!(bt(&f), (true, 0)); // `session` changes no activity
+    let m = store.read().unwrap().unwrap().members[KEY].clone();
+    assert!(m.pending.is_some() && m.agent_session.is_none(), "{m:?}");
+    assert_eq!(error_lines(&f), ["workspace hook session: workspace state is locked"]);
+    assert!(f.calls.borrow().is_empty() && !store.dir().join("snapshot.pending").exists());
+}
+
+/// Runs `pre-tool`, `tool-end` and `stop`, which write no line for a persistent condition of `activity.json`, then
+/// `prompt` and `session-end`, which write one line each. `session` changes no activity, so it writes none.
+fn persistent_condition_lines(f: &Fx, what: impl Fn(&str) -> bool) {
+    let act = f.sd().activity_json().display().to_string();
+    for (ev, v) in [("pre-tool", json!({"tool_name": "Bash"})), ("tool-end", json!({})), ("stop", stop_payload())] {
+        assert_eq!(run_ok(f, ev, v), None, "{ev}");
+    }
+    assert!(slog(f).is_empty(), "{:?}", slog(f));
+    for (n, (ev, v)) in [("prompt", ups()), ("session-end", json!({"hook_event_name": "SessionEnd"}))].into_iter().enumerate() {
+        assert_eq!(run_ok(f, ev, v), None, "{ev}");
+        let got = slog(f);
+        assert_eq!(got.len(), n + 1, "{ev}: {got:?}");
+        let head = format!("workspace hook {ev}: {act}: ");
+        assert!(got[n].starts_with(&head) && what(&got[n][head.len()..]), "{ev}: {}", got[n]);
+    }
+    assert_eq!(run_ok(f, "session", oc()), None);
+    assert_eq!(slog(f).len(), 2, "{:?}", slog(f));
+}
+
+#[test] // AU56, round 3 S2, S4, round 4 T3: a persistent `activity.json` condition writes a line for `prompt` and `session-end` only
+#[ignore = "timing: reads files of 2 MiB and runs about 40 hook calls"]
+fn a_persistent_activity_condition_writes_a_line_for_the_loud_events_only() {
+    // A link: the target is not changed.
+    let f = fx(CC, false);
+    std::fs::write(f.t.path().join("outside.json"), "{}").unwrap();
+    std::os::unix::fs::symlink(f.t.path().join("outside.json"), f.sd().activity_json()).unwrap();
+    persistent_condition_lines(&f, |w| w == "is a link");
+    assert_eq!(std::fs::read_to_string(f.t.path().join("outside.json")).unwrap(), "{}");
+    // A file of a newer zygo is kept.
+    let f = fx(CC, false);
+    std::fs::write(f.sd().activity_json(), r#"{"version": 2, "busy": true}"#).unwrap();
+    persistent_condition_lines(&f, |w| w == "written by a newer zygo (version 2)");
+    assert_eq!(std::fs::read_to_string(f.sd().activity_json()).unwrap(), r#"{"version": 2, "busy": true}"#);
+    // A file over the read limit is kept.
+    let f = fx(CC, false);
+    let mut big = br#"{"version":1,"busy":true,"running":{},"updated_at":1}"#.to_vec();
+    big.resize(2 << 20, b' ');
+    std::fs::write(f.sd().activity_json(), &big).unwrap();
+    persistent_condition_lines(&f, |_| true);
+    assert!(std::fs::read(f.sd().activity_json()).unwrap() == big, "activity.json changed");
+    // A session folder that is read-only: the write fails. Root writes there, so the case is skipped for root.
+    // SAFETY: `geteuid` takes no argument and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped the read-only session folder case: the test runs as root");
+        return;
+    }
+    let f = fx(CC, false);
+    set_act(&f, true, 1);
+    let before = std::fs::read(f.sd().activity_json()).unwrap();
+    std::fs::write(f.sd().log(), "").unwrap();
+    let _restore = Restore(f.dir.clone(), 0o700);
+    std::fs::set_permissions(&f.dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    persistent_condition_lines(&f, |_| true);
+    assert!(std::fs::read(f.sd().activity_json()).unwrap() == before, "activity.json changed");
+}
+
+#[test] // round 3 S2, S4, round 4 T3: a refused result over 1 MiB is a one-off failure; every call writes its line
+#[ignore = "timing: builds results of 2 MiB"]
+fn a_refused_activity_result_writes_a_line_on_every_call() {
+    let f = fx(CC, false);
+    set_act(&f, true, 0);
+    let before = std::fs::read(f.sd().activity_json()).unwrap();
+    let big = json!({"hook_event_name": "SubagentStart", "agent_id": "x".repeat(2 << 20), "agent_type": "x"});
+    let head = format!("workspace hook subagent-start: {}: the new activity is ", f.sd().activity_json().display());
+    for n in 1..=2 {
+        assert_eq!(run_ok(&f, "subagent-start", big.clone()), None);
+        assert!(std::fs::read(f.sd().activity_json()).unwrap() == before, "activity.json changed");
+        let got = slog(&f);
+        assert_eq!(got.len(), n, "{:?}", got.iter().map(|l| l.chars().take(200).collect::<String>()).collect::<Vec<_>>());
+        assert!(got[n - 1].starts_with(&head), "{}", got[n - 1].chars().take(300).collect::<String>());
+        assert!(got[n - 1].ends_with(" bytes, more than the 1048576 bytes that every reader accepts; not written"));
+    }
+    // The turn stays busy through the next tool events, which write no line.
+    assert_eq!(bt(&f), (true, 0));
+    run_ok(&f, "pre-tool", json!({"tool_name": "Bash"}));
+    assert_eq!(bt(&f), (true, 1));
+    run_ok(&f, "tool-end", json!({}));
+    assert_eq!(bt(&f), (true, 0));
+    assert_eq!(slog(&f).len(), 2);
 }

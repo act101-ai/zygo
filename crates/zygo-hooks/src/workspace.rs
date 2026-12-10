@@ -130,10 +130,10 @@ fn elog(c: &Ctx, text: &str) {
     c.store.log_error(&format!("workspace hook {}: {text}", c.event));
 }
 
-/// The events of `zygo hook workspace` that write the line of a view that cannot be read, of a marker value that
-/// fails its check (AU84, D6) or of a persistent `activity.json` condition (AU56; round 3, S2 and S4; see `change`):
-/// a few calls per turn, so the `*` tool matchers do not write a line per tool call.
-const MARKER_LOG_EVENTS: [&str; 3] = ["prompt", "session", "session-end"];
+/// The events of the core that write the line of a view that cannot be read, of a marker value that fails its check
+/// (AU84, D6) or of a persistent `activity.json` condition (AU56; round 3, S2 and S4; see `change_within`). Only
+/// `prompt` reaches them through `member` (`mark_busy`): one call per turn. The plugin keeps its own list of events.
+const MARKER_LOG_EVENTS: [&str; 1] = ["prompt"];
 
 /// The member context of `view` (D2, D6): `None` for a view with no marker. With `log`, a workspace id that fails its
 /// check writes one session-log line, since it names no state folder (AU84), and a pane key that fails its check
@@ -157,9 +157,9 @@ fn ctx_of<'a>(event: &'a str, dir: &'a SessionDir, view: SessionView, paths: &'a
     Some(Ctx { event, dir, view, ws_id: m.ws_id, pane: m.pane, store, paths })
 }
 
-/// The member context of the session folder `dir` (D2, D6): a refused folder is an error (one stderr line through
-/// `guarded`); a `view.json` that cannot be read gives `None` and, for the events of `MARKER_LOG_EVENTS` only, writes
-/// one session-log line (the same flag as the marker checks of `ctx_of`).
+/// The member context of the session folder `dir` for `mark_busy` (D2, D6): a refused folder is an error, which the
+/// caller writes as one stderr line; a `view.json` that cannot be read gives `None` and, for the events of
+/// `MARKER_LOG_EVENTS` only, writes one session-log line (the same flag as the marker checks of `ctx_of`).
 fn member<'a>(event: &'a str, dir: &'a SessionDir, paths: &'a Paths) -> anyhow::Result<Option<Ctx<'a>>> {
     check_folder(dir)?;
     let log = MARKER_LOG_EVENTS.contains(&event);
@@ -180,8 +180,8 @@ fn member<'a>(event: &'a str, dir: &'a SessionDir, paths: &'a Paths) -> anyhow::
 /// link or not a regular file is not changed: `activity::update` refuses it with a `FileCondition` before it takes or
 /// waits for the lock (FIX-22). A persistent condition of the files (the file is a link or is not a regular file, cannot
 /// be read, is over the read limit, does not parse or is of a newer version; the lock file cannot be opened; the write
-/// failed) writes one session-log line, only for the events of `MARKER_LOG_EVENTS`, a line per turn and not per tool
-/// call. It returns the one-off failure (the lock not taken within `bound`, a refused over-limit result) to the caller.
+/// failed) writes one session-log line, only for the events of `MARKER_LOG_EVENTS` (the core calls it for `prompt`
+/// only, through `mark_busy`). It returns the one-off failure (the lock not taken within `bound`, a refused over-limit result) to the caller.
 fn change_within(c: &Ctx, bound: Duration, f: &mut dyn FnMut(&mut Activity)) -> anyhow::Result<()> {
     let persistent = |text: String| {
         if MARKER_LOG_EVENTS.contains(&c.event) {
