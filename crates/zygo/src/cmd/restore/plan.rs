@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn a_socket_goes_into_the_attach_command() {
-        let t = Target { socket: Some("/run/u/zygo/tmux-1.sock".into()), session: "zygo-a".into() };
+        let t = Target { socket: Some("/run/u/zygo/tmux-1.sock".into()), session: "zygo-a".into(), owner: None };
         assert_eq!(attach_command(Path::new("tmux"), &t), ["tmux", "-S", "/run/u/zygo/tmux-1.sock", "attach", "-t", "=zygo-a"]);
     }
 
