@@ -916,3 +916,123 @@ fn oc2_path_acp_follows_the_pv6_entry() {
         b => panic!("PV6 branch {b:?}"),
     }
 }
+
+/// The restore records of `rig` (restore design §4.2, D4).
+fn restore_records(rig: &Rig) -> Vec<zygo_core::restore_record::RestoreRecord> {
+    zygo_core::restore_record::RestoreStore::at(&rig.paths).list()
+}
+
+/// A direct launch of the stub with `ZYGO_STUB_CONTROL` set to `ctl`.
+fn restore_launch(rig: &Rig, ctl: &std::path::Path) -> Run {
+    launch(rig, &claude(rig), CLAUDE_VERSION, |o| {
+        o.restore = true;
+        o.env.0.push(("ZYGO_STUB_CONTROL".into(), ctl.to_path_buf().into_os_string()));
+    })
+}
+
+#[test]
+fn restore_is_clean_only_for_code_zero_with_no_signal_and_no_received_stop() {
+    use zygo_launch::restore::is_clean;
+    assert!(is_clean(Some(0), None, false));
+    assert!(!is_clean(Some(3), None, false), "a non-zero code");
+    assert!(!is_clean(Some(137), Some(9), false), "a signal that ended the agent");
+    assert!(!is_clean(Some(0), None, true), "a received hangup or kill");
+    assert!(!is_clean(Some(0), Some(1), false), "a signal with code 0");
+    assert!(!is_clean(None, None, false), "no code");
+}
+
+#[test]
+fn restore_exit_zero_leaves_no_record() {
+    let rig = rig();
+    let ctl = rig.root.join("ctl");
+    stub_control(&ctl, "exit 0").unwrap();
+    let r = restore_launch(&rig, &ctl);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(restore_records(&rig), vec![]);
+}
+
+#[test]
+fn restore_exit_three_leaves_a_record_with_the_code() {
+    let rig = rig();
+    let ctl = rig.root.join("ctl");
+    stub_control(&ctl, "exit 3").unwrap();
+    let r = restore_launch(&rig, &ctl);
+    assert_eq!(r.code, 3, "{}", r.stderr);
+    let recs = restore_records(&rig);
+    assert_eq!(recs.len(), 1, "{recs:?} {}", r.stderr);
+    let rec = &recs[0];
+    assert_eq!(rec.ending, Some(zygo_core::restore_record::Ending::Code(3)));
+    assert_eq!(rec.agent, "claude-code");
+    assert_eq!(rec.folder, rig.cwd);
+    assert_eq!(rec.launcher_pid, std::process::id() as i32);
+    assert!(rec.launcher_token.is_some() || !cfg!(unix), "{rec:?}");
+    assert!(!rec.zygo_session.is_empty());
+}
+
+#[test]
+fn restore_without_the_flag_writes_no_record() {
+    let rig = rig();
+    let ctl = rig.root.join("ctl");
+    stub_control(&ctl, "exit 3").unwrap();
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.env.0.push(("ZYGO_STUB_CONTROL".into(), ctl.clone().into_os_string())));
+    assert_eq!(r.code, 3, "{}", r.stderr);
+    assert_eq!(restore_records(&rig), vec![]);
+}
+
+#[test]
+fn restore_a_preassigned_session_id_is_in_the_record() {
+    use zygo_launch::launcher::AgentSession;
+    let rig = rig();
+    let ctl = rig.root.join("ctl");
+    stub_control(&ctl, "exit 3").unwrap();
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
+        o.restore = true;
+        o.agent_session = Some(AgentSession::Preassign("U1".into()));
+        o.env.0.push(("ZYGO_STUB_CONTROL".into(), ctl.clone().into_os_string()));
+    });
+    assert_eq!(r.code, 3, "{}", r.stderr);
+    let recs = restore_records(&rig);
+    assert_eq!(recs.len(), 1, "{recs:?}");
+    assert_eq!(recs[0].agent_session.as_deref(), Some("U1"));
+}
+
+/// The launcher half of the SIGHUP test. The parent test runs it in a process of its own: a signal goes to a whole
+/// process, and the other tests of this binary start launches (premise of R2: a SIGHUP reaches the process-wide handler,
+/// but not safely in a binary with concurrent launches). With no `ZYGO_RESTORE_CHILD` it does nothing.
+#[cfg(unix)]
+#[test]
+fn restore_sighup_child() {
+    let Some(dir) = std::env::var_os("ZYGO_RESTORE_CHILD").map(PathBuf::from) else { return };
+    let rig = rig();
+    let r = restore_launch(&rig, &dir.join("ctl"));
+    let out = json!({"code": r.code, "received": r.outcome.received, "signal": r.outcome.signal, "records": restore_records(&rig)});
+    std::fs::write(dir.join("result.json"), out.to_string()).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn restore_a_launcher_that_gets_a_sighup_leaves_an_open_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctl = dir.path().join("ctl");
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "restore_sighup_child", "--test-threads=1"])
+        .env("ZYGO_RESTORE_CHILD", dir.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = stub_started(&ctl, std::time::Duration::from_secs(8));
+    if started.is_some() {
+        assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGHUP) }, 0);
+    } else {
+        let _ = child.kill();
+    }
+    let status = child.wait().unwrap();
+    assert!(started.is_some(), "the stub did not start");
+    assert!(status.success(), "{status:?}");
+    let res: Value = serde_json::from_slice(&std::fs::read(dir.path().join("result.json")).unwrap()).unwrap();
+    assert_eq!(res["received"], json!(true), "{res}");
+    let recs = res["records"].as_array().unwrap();
+    assert_eq!(recs.len(), 1, "{res}");
+    assert_eq!(recs[0]["ending"], json!({"Signal": libc::SIGHUP}), "{res}");
+}
