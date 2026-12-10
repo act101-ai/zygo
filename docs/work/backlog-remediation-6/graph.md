@@ -36,7 +36,7 @@
 | G8 | The status-line tests that assert no plugin segment run without the seam · 2 🥟 | — | DROPPED(premise: audit found no absence test outside `without`; sites already under it: plugins.rs:510, :520, render.rs:1189, statusline_data.rs:1589-1600, statusline_render.rs:2536, :2569; L33 closes) | judgment | attempts=1 |
 | G9 | One definition of the libtest note text · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-6/G9; attempts=0 |
 | G10 | The mail plugin move keeps its assertions · 5 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-6/G10; attempts=0 |
-| G11 | The real-hook stub no longer calls the core workspace hook · 3 🥟 | G4 | TODO | judgment | — |
+| G11 | The real-hook stub no longer calls the core workspace hook · 3 🥟 | G4 | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-6/G11; attempts=0 |
 | G12 | A Claude Code launch never stops at the folder trust dialog · 3 🥟 | — | TODO | judgment | — |
 
 ## Log
