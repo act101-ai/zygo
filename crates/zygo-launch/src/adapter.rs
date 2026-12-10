@@ -251,6 +251,7 @@ pub struct LaunchCtx {
     pub view: SessionView,
     pub effective_role: Option<String>,
     pub repo: Option<String>,
+    /// The work item at launch. It is fixed: a later change of branch or setting does not change it (D6).
     pub work: Option<WorkItem>,
     /// The delivered plugins (`AgentAdapter::deliver_plugins`); the OpenCode value holds the shared store lock until the
     /// context is dropped.

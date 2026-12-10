@@ -277,6 +277,8 @@ pub struct SessionState {
     pub profile: Option<Profile>,
     pub mode: LaunchMode,
     pub repo: Option<String>,
+    /// The work item at launch. It is fixed: the usage rows and the `X-Zygo-Work` header keep it, and `zygo status`
+    /// prints the item of the checkout now when one resolves (D6).
     pub work: Option<String>,
     pub team_label: Option<String>,
     /// The serving config snapshot at creation.
