@@ -3650,6 +3650,35 @@ fn oc2_preflight_agent_edit_rule_native() {
     passes_with("repo/opencode.jsonc", r#"{"agents":{"zygo-code":{"permissions":[{"action":"edit","resource":"*","effect":"allow"}]}}}"#, |_| {});
 }
 
+/// D5: for an agent with zygo's edit deny rule, a native `*` rule whose effect is not deny and a V1 `permission` string
+/// other than `deny` can lift the deny of `edit`, so they are refused; a `*` deny rule and the `deny` string pass.
+#[test]
+fn oc2_preflight_agent_edit_wildcard() {
+    let f = "repo/opencode.jsonc";
+    for effect in ["allow", "ask"] {
+        let t = format!(r#"{{"agents":{{"zygo-review":{{"permissions":[{{"action":"*","effect":"{effect}"}}]}}}}}}"#);
+        refused_with(f, &t, "agents.zygo-review.permissions", |_| {});
+    }
+    // an effect that is absent or not a string is not deny
+    refused_with(f, r#"{"agents":{"zygo-review":{"permissions":[{"action":"*"}]}}}"#, "agents.zygo-review.permissions", |_| {});
+    refused_with(f, r#"{"agents":{"zygo-review":{"permissions":[{"action":"*","effect":null}]}}}"#, "agents.zygo-review.permissions", |_| {});
+    for p in ["allow", "ask", "bogus"] {
+        let t = format!(r#"{{"agent":{{"zygo-review":{{"permission":"{p}"}}}}}}"#);
+        refused_with(f, &t, "agent.zygo-review.permission", |_| {});
+    }
+    passes_with(f, r#"{"agents":{"zygo-review":{"permissions":[{"action":"*","effect":"deny"}]}}}"#, |_| {});
+    passes_with(f, r#"{"agent":{"zygo-review":{"permission":"deny"}}}"#, |_| {});
+    // malformed shapes are not a rule for `*`
+    passes_with(f, r#"{"agent":{"zygo-review":{"permission":null}}}"#, |_| {});
+    passes_with(f, r#"{"agent":{"zygo-review":{"permission":7}}}"#, |_| {});
+    passes_with(f, r#"{"agents":{"zygo-review":{"permissions":"allow"}}}"#, |_| {});
+    passes_with(f, r#"{"agents":{"zygo-review":{"permissions":["*", 3, {"action":"bash","effect":"allow"}]}}}"#, |_| {});
+    // an agent outside `edit_deny` (a role that writes) passes with each form
+    passes_with(f, r#"{"agents":{"zygo-code":{"permissions":[{"action":"*","effect":"allow"}]}}}"#, |_| {});
+    passes_with(f, r#"{"agent":{"zygo-code":{"permission":"allow"}}}"#, |_| {});
+    passes_with(f, r#"{"agent":{"zygo-code":{"permission":"ask"}}}"#, |_| {});
+}
+
 #[test]
 fn oc2_preflight_provider_disable_v1() {
     refused_rule("provider_disable_v1");
