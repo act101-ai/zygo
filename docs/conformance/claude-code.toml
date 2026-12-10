@@ -485,7 +485,7 @@ evidence = ["premise:docs/premises.md#PW1", "premise:docs/premises.md#PW3", "pre
 [[grade]]
 criterion = "WA-2.1"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/workspace.rs::claude_code_prompt_entry_sets_busy_and_blocks_while_stopping", "premise:docs/premises.md#PW5", "fixture:fixtures/claude-code/workspace/UserPromptSubmit-blocked.json"]
+evidence = ["test:crates/zygo/tests/workspace_hook_plugin.rs::a_prompt_starts_a_turn_and_a_consumed_line_does_not", "premise:docs/premises.md#PW5", "fixture:fixtures/claude-code/workspace/UserPromptSubmit-blocked.json"]
 
 [[grade]]
 criterion = "WA-2.2"
@@ -500,7 +500,7 @@ reason = "Internal subagents send SubagentStop with no SubagentStart (PW7 sub-ch
 [[grade]]
 criterion = "WA-2.4"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/workspace.rs::claude_code_events_change_busy_and_the_tool_count", "premise:docs/premises.md#Q1", "fixture:fixtures/claude-code/workspace/SubagentStop-last-dispatched.json"]
+evidence = ["premise:docs/premises.md#Q1", "fixture:fixtures/claude-code/workspace/SubagentStop-last-dispatched.json"]
 
 [[grade]]
 criterion = "WA-2.5"
@@ -510,12 +510,12 @@ evidence = ["premise:docs/premises.md#PW5", "fixture:fixtures/claude-code/worksp
 [[grade]]
 criterion = "WA-3.1"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/workspace.rs::mail_stop_blocks_once_and_keeps_busy", "test:crates/zygo-hooks/tests/workspace.rs::mail_stop_does_not_block_while_draining", "test:crates/zygo-hooks/tests/workspace.rs::mail_stop_without_the_active_key_does_not_block", "test:crates/zygo-hooks/tests/workspace.rs::mail_stop_does_not_block_while_stopping", "premise:docs/premises.md#PM1"]
+evidence = ["premise:docs/premises.md#PM1"]
 
 [[grade]]
 criterion = "WA-3.2"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/workspace.rs::mail_prompt_adds_the_line_and_the_stopping_block_wins", "test:crates/zygo-hooks/tests/workspace.rs::mail_session_start_line_follows_the_resume_note", "premise:docs/premises.md#PM3"]
+evidence = ["test:crates/zygo-hooks/tests/workspace.rs::mail_session_start_line_follows_the_resume_note", "premise:docs/premises.md#PM3"]
 
 [[grade]]
 criterion = "WA-3.3"
@@ -525,7 +525,7 @@ evidence = ["test:crates/zygo-workspace/tests/mail_wake.rs::after_send_with_wake
 [[grade]]
 criterion = "WA-3.4"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/mail_sync_trigger.rs::claude_code_session_start_starts_a_child_by_the_gap", "test:crates/zygo-hooks/tests/mail_sync_trigger.rs::session_prompt_and_stop_start_a_child_by_the_same_gap", "test:crates/zygo-hooks/tests/mail_sync_trigger.rs::ten_tool_end_events_start_one_child"]
+evidence = ["test:crates/zygo-hooks/tests/mail_sync_trigger.rs::claude_code_session_start_starts_a_child_by_the_gap"]
 
 [[grade]]
 criterion = "WA-3.5"
