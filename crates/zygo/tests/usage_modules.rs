@@ -547,3 +547,13 @@ fn usage_modules_work_counts_follow_the_work_units_tool_lines_and_others_keep_th
     let other = PluginMetrics { label: "m:other".into(), first_party: None, counts: counts(&[("guard events", 1)]) };
     assert!(render(&[other]).ends_with("\nm:other:\n  guard events: 1"));
 }
+
+#[test]
+fn usage_modules_a_plugin_with_no_counts_keeps_its_block_line() {
+    let render = |p: &[PluginMetrics]| modules_text_with("all sessions", &ModuleReport::default(), &|_| 0, true, p);
+    let third = PluginMetrics { label: "m:third".into(), first_party: None, counts: vec![] };
+    assert!(render(&[third]).ends_with("\nm:third:"));
+    // D7: only a block whose counts all moved into `work_units` is dropped.
+    let work = PluginMetrics { label: "m:zygo-work".into(), first_party: Some("zygo-work".into()), counts: counts(&[("work units", 2)]) };
+    assert!(!render(&[work]).contains("m:zygo-work:"));
+}

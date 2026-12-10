@@ -346,7 +346,8 @@ pub fn modules_text_with(scope: &str, report: &ModuleReport, context: &dyn Fn(Mo
     }
     for p in plugins {
         let rest: Vec<&Count> = p.counts.iter().filter(|c| !moved(p, c)).collect();
-        if rest.is_empty() {
+        // D7: a block is dropped only when some counts moved into `work_units` and none remain.
+        if rest.is_empty() && !p.counts.is_empty() {
             continue;
         }
         let _ = write!(o, "\n{}:", esc(&p.label));
