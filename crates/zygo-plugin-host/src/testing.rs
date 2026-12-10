@@ -1,6 +1,6 @@
 //! Test components from WAT text (feature `test-support`). No network, no file write.
 
-use crate::{WIT, WIT_1_0, WIT_1_1};
+use crate::{WIT, WIT_1_0, WIT_1_1, WIT_1_2};
 
 /// The WASI preview 2 packages that a test component may import, in dependency order: the WIT of the
 /// `wasmtime-wasi` version that the host links.
@@ -60,6 +60,7 @@ pub fn component(wat: &str) -> Vec<u8> {
     let mut resolve = wit_parser::Resolve::default();
     resolve.push_str("host-1.0.0.wit", WIT_1_0).expect("zygo:host@1.0.0 WIT");
     resolve.push_str("host-1.1.0.wit", WIT_1_1).expect("zygo:host@1.1.0 WIT");
+    resolve.push_str("host-1.2.0.wit", WIT_1_2).expect("zygo:host@1.2.0 WIT");
     resolve.push_str("host.wit", WIT).expect("zygo:host WIT");
     for (file, text) in WASI_WIT {
         resolve.push_str(file, text).expect("WASI WIT");

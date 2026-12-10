@@ -13,8 +13,8 @@ use zygo_core::session_dir::SessionDir;
 use zygo_plugin_host::session::Session as PluginSession;
 use zygo_plugin_host::usage_faults::UsageFaults;
 use zygo_plugin_host::{
-    Call, Compiled, Contribution, Epoch, FaultSink, Host, HostOpts, LoadedSet, LogSink, MemoryFaults, Outcome, PluginSource, Point, Reply,
-    RequestMeta, ResponseMeta, StageResult, HOST_INTERFACE,
+    Call, Compiled, Contribution, Epoch, FaultKind, FaultSink, Form, Host, HostOpts, LoadedSet, LogSink, MemoryFaults, Outcome, PluginSource, Point,
+    Reply, RequestMeta, ResponseMeta, StageResult, Ticket, HOST_INTERFACE,
 };
 use zygo_usage::{plugin_set_id, PluginSetRow, Store};
 
@@ -53,16 +53,25 @@ impl Set {
         }
     }
 
-    fn call(&mut self, c: &Contribution, call: Call) -> Outcome {
+    fn begin(&mut self, c: &Contribution, call: &Call) -> Result<Ticket, Outcome> {
         match self {
-            Set::Local(s) => s.call(c, call),
-            Set::Team { set, .. } => set.call(c, call),
+            Set::Local(s) => s.begin(c, call, Form::Normal),
+            Set::Team { set, .. } => set.begin(c, call, Form::Normal),
+        }
+    }
+
+    fn finish(&mut self, c: &Contribution, result: Result<Reply, FaultKind>) -> Outcome {
+        match self {
+            Set::Local(s) => s.finish(c, result),
+            Set::Team { set, .. } => set.finish(c, result),
         }
     }
 }
 
-/// The instances of a session's plugins (PH§6.2: the proxy keeps a pool for each plugin and session). The pool holds
-/// one instance for each plugin; the requests of one session take it in turn.
+/// The instances of a session's plugins (PH§6.2: the proxy keeps a pool for each plugin and session). The set lock
+/// holds for the contribution list, the start and the end of a call, not for the call (D4). A plugin that declares
+/// `concurrent` has at most [`zygo_plugin_host::POOL_MAX`] instances; any other has one, and the requests take it in
+/// turn.
 pub struct SessionStages {
     set: Mutex<Set>,
     /// The session log of a local session, for a changed body that the stage refuses.
@@ -81,6 +90,28 @@ impl SessionStages {
         match &*lock(&self.set) {
             Set::Local(s) => s.lines().to_vec(),
             Set::Team { set, .. } => set.lines.clone(),
+        }
+    }
+
+    /// The most instances of `plugin` in use at one time in this session.
+    #[cfg(feature = "test-hooks")]
+    pub fn pool_high_water(&self, plugin: &str) -> usize {
+        match &*lock(&self.set) {
+            Set::Local(s) => s.pool_high_water(plugin),
+            Set::Team { set, .. } => set.pool_high_water(plugin),
+        }
+    }
+
+    /// One call of `c`: the set lock holds for the start and the end, and the call runs with no lock, so two requests
+    /// of the session can run a `concurrent` plugin at the same time.
+    fn call(&self, c: &Contribution, call: Call) -> Outcome {
+        let ticket = lock(&self.set).begin(c, &call);
+        match ticket {
+            Ok(ticket) => {
+                let result = ticket.run(call);
+                lock(&self.set).finish(c, result)
+            }
+            Err(outcome) => outcome,
         }
     }
 
@@ -187,9 +218,19 @@ impl PluginAttach {
     /// Session `session` writes `set_id` on each request row from now on and runs the stages of `stages`. False when
     /// the proxy or the session is gone.
     pub fn attach(&self, session: &str, set_id: &str, stages: Option<SessionStages>) -> bool {
+        self.attach_shared(session, set_id, stages.map(Arc::new))
+    }
+
+    /// [`PluginAttach::attach`] for stages that the caller keeps a handle on, for the tests to read the pool.
+    #[cfg(feature = "test-hooks")]
+    pub fn attach_for_test(&self, session: &str, set_id: &str, stages: Arc<SessionStages>) -> bool {
+        self.attach_shared(session, set_id, Some(stages))
+    }
+
+    fn attach_shared(&self, session: &str, set_id: &str, stages: Option<Arc<SessionStages>>) -> bool {
         let Some(app) = self.0.upgrade() else { return false };
         let Some(s) = app.sessions.get(session) else { return false };
-        s.set_plugins(Some(set_id.to_string()), stages.map(Arc::new));
+        s.set_plugins(Some(set_id.to_string()), stages);
         true
     }
 }
@@ -214,8 +255,7 @@ impl Stage for PluginStage {
         let Some(stages) = ctx.session.stages() else { return Ok(()) };
         let features = ctx.session.features();
         let on = |k: &str| features.toggle(k) == Some(true);
-        let mut set = lock(&stages.set);
-        let list = set.contributions(&on);
+        let list = lock(&stages.set).contributions(&on);
         if list.is_empty() {
             return Ok(());
         }
@@ -226,7 +266,7 @@ impl Stage for PluginStage {
         };
         for c in &list {
             let call = Call::StageRequest { meta: meta.clone(), body: body_bytes(ctx) };
-            if let Outcome::Contributed(Reply::Stage(StageResult::Changed(b))) = set.call(c, call) {
+            if let Outcome::Contributed(Reply::Stage(StageResult::Changed(b))) = stages.call(c, call) {
                 match serde_json::from_slice::<Value>(&b) {
                     Ok(v) if v.is_object() => {
                         ctx.body = v;
@@ -248,8 +288,7 @@ impl Stage for PluginStage {
         let Some(stages) = ctx.session.stages() else { return };
         let features = ctx.session.features();
         let on = |k: &str| features.toggle(k) == Some(true);
-        let mut set = lock(&stages.set);
-        let list = set.contributions(&on);
+        let list = lock(&stages.set).contributions(&on);
         if list.is_empty() {
             return;
         }
@@ -257,7 +296,7 @@ impl Stage for PluginStage {
         for c in &list {
             let Ok(event) = std::str::from_utf8(&line.0) else { return };
             let call = Call::StageResponse { meta: meta.clone(), events: vec![event.to_string()] };
-            if let Outcome::Contributed(Reply::Stage(StageResult::Changed(b))) = set.call(c, call) {
+            if let Outcome::Contributed(Reply::Stage(StageResult::Changed(b))) = stages.call(c, call) {
                 if b.contains(&b'\n') {
                     stages.line(&format!("plugin {}: stage {}: the changed event holds a line break; event kept", c.plugin, c.name));
                     continue;

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use wasmtime::component::{Component, ComponentExportIndex, Instance, InstancePre, Linker};
@@ -22,6 +22,10 @@ pub const MEMORY_LIMIT: usize = 64 << 20;
 
 /// The time of one epoch tick. A deadline is a number of ticks (PH§6.2).
 pub const TICK: Duration = Duration::from_millis(5);
+
+/// The most instances of one stage plugin in one session, for a plugin that declares `concurrent` with a stage
+/// contribution (D4, D18). Any other plugin has one. A `concurrent` plugin runs its calls at other points one at a time.
+pub const POOL_MAX: usize = 4;
 
 /// The bound of the creation of an instance, apart from the limit of the call that makes it.
 const INSTANCE_LIMIT: Duration = Duration::from_secs(2);
@@ -265,7 +269,17 @@ impl Host {
             return Err(format!("plugin {}: {}; plugin off", zygo_core::esc(&label), zygo_core::esc(error)));
         }
         let pre = self.linker.instantiate_pre(&component).map_err(|e| format!("plugin {label}: does not link: {e}; plugin off"))?;
-        Ok(Loaded { label, manifest: m.clone(), first_party, pre, exports, instance: None, off: None })
+        let cap = if m.concurrent && !m.contributes.names(Point::ProxyStage).is_empty() { POOL_MAX } else { 1 };
+        Ok(Loaded {
+            label,
+            manifest: Arc::new(m.clone()),
+            first_party,
+            pre,
+            exports,
+            pool: Arc::new(Pool::new(cap)),
+            gate: Arc::new(Mutex::new(())),
+            off: None,
+        })
     }
 }
 
@@ -309,14 +323,16 @@ fn ticks(deadline: Duration) -> u64 {
 /// One loaded plugin.
 struct Loaded {
     label: String,
-    manifest: Manifest,
+    manifest: Arc<Manifest>,
     /// True for the first-party identity of the plugin (review R3, R4).
     first_party: bool,
     pre: InstancePre<PluginState>,
     /// The export name of each declared point's interface, for example `zygo:host/hook@1.0.0`.
     exports: HashMap<Point, String>,
-    /// The instance; made at the first call, dropped after a fault.
-    instance: Option<(Store<PluginState>, Instance)>,
+    /// The instances; made at a call that finds none free, below the cap, and dropped after a fault.
+    pool: Arc<Pool>,
+    /// The one-slot gate of the calls of a `concurrent` plugin at the points other than the proxy stage.
+    gate: Arc<Mutex<()>>,
     /// The kind of the fault that turned the plugin off.
     off: Option<FaultKind>,
 }
@@ -416,35 +432,220 @@ impl LoadedSet {
     /// [`LoadedSet::call`] in the form `form` (D42, D43): a verb call in CLI mode has no time limit and zygo's stdio;
     /// a slash verb call has the time `left` of the hook bound.
     pub fn call_as(&mut self, c: &Contribution, call: Call, form: Form) -> Outcome {
+        match self.begin(c, &call, form) {
+            Ok(ticket) => {
+                let result = ticket.run(call);
+                self.finish(c, result)
+            }
+            Err(outcome) => outcome,
+        }
+    }
+
+    /// The first step of a call: the checks of [`LoadedSet::call_as`] (the plugin is loaded, the call is of the point,
+    /// the plugin is not off). It never waits. `Err` is the outcome of a call that does not run. The caller runs the
+    /// ticket with [`Ticket::run`], which needs no lock on the set, then gives the result to [`LoadedSet::finish`].
+    pub fn begin(&mut self, c: &Contribution, call: &Call, form: Form) -> Result<Ticket, Outcome> {
         let Some(idx) = self.plugins.iter().position(|p| p.manifest.name == c.plugin) else {
             self.log.line(&format!("plugin {}: not loaded; {} {} absent", c.plugin, c.point.as_str(), c.name));
-            return Outcome::Absent(FaultKind::Trap);
+            return Err(Outcome::Absent(FaultKind::Trap));
         };
-        let label = self.plugins[idx].label.clone();
+        let p = &self.plugins[idx];
         if call.point() != c.point {
-            self.log.line(&format!("plugin {label}: {} {}: a {} call; contribution absent", c.point.as_str(), c.name, call.point().as_str()));
-            return Outcome::Absent(FaultKind::Trap);
+            self.log.line(&format!("plugin {}: {} {}: a {} call; contribution absent", p.label, c.point.as_str(), c.name, call.point().as_str()));
+            return Err(Outcome::Absent(FaultKind::Trap));
         }
-        if let Some(kind) = self.plugins[idx].off {
+        if let Some(kind) = p.off {
+            return Err(Outcome::Absent(kind));
+        }
+        let gated = p.manifest.concurrent && c.point != Point::ProxyStage;
+        Ok(Ticket {
+            pool: p.pool.clone(),
+            gate: gated.then(|| p.gate.clone()),
+            pre: p.pre.clone(),
+            engine: self.engine.clone(),
+            log: self.log.clone(),
+            env: self.env.clone(),
+            manifest: p.manifest.clone(),
+            first_party: p.first_party,
+            label: p.label.clone(),
+            export: p.exports[&c.point].clone(),
+            name: c.name.clone(),
+            point: c.point,
+            form,
+            limit: call_limit(&p.manifest, c, form),
+        })
+    }
+
+    /// The last step of a call: the log line, the D13 rule, the fault record and the off state, for the result of
+    /// [`Ticket::run`]. The instance of a fault is already dropped by the ticket.
+    pub fn finish(&mut self, c: &Contribution, result: Result<Reply, FaultKind>) -> Outcome {
+        let kind = match result {
+            Ok(reply) => return Outcome::Contributed(reply),
+            Err(kind) => kind,
+        };
+        let Some(p) = self.plugins.iter_mut().find(|p| p.manifest.name == c.plugin) else { return Outcome::Absent(kind) };
+        self.log.line(&format!("plugin {}: {} {}: {}; contribution absent", p.label, c.point.as_str(), c.name, kind.as_str()));
+        // D13: a deadline miss at a 50 ms point is load, not a defect of the plugin: it is not counted.
+        if kind == FaultKind::Deadline && c.point.is_hot() {
             return Outcome::Absent(kind);
         }
-        match invoke(&self.engine, &self.log, self.env.as_ref(), &mut self.plugins[idx], c, call, form) {
-            Ok(reply) => Outcome::Contributed(reply),
-            Err(kind) => {
-                let p = &mut self.plugins[idx];
-                p.instance = None;
-                self.log.line(&format!("plugin {label}: {} {}: {}; contribution absent", c.point.as_str(), c.name, kind.as_str()));
-                // D13: a deadline miss at a 50 ms point is load, not a defect of the plugin: it is not counted.
-                if kind == FaultKind::Deadline && c.point.is_hot() {
-                    return Outcome::Absent(kind);
-                }
-                if self.faults.record(&p.manifest.name, c.point, kind) >= OFF_AFTER {
-                    p.off = Some(kind);
-                    self.log.line(&format!("plugin {label} off: faults"));
-                }
-                Outcome::Absent(kind)
-            }
+        if self.faults.record(&p.manifest.name, c.point, kind) >= OFF_AFTER {
+            p.off = Some(kind);
+            self.log.line(&format!("plugin {} off: faults", p.label));
         }
+        Outcome::Absent(kind)
+    }
+
+    /// The most instances of `plugin` in use at one time in this set.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pool_high_water(&self, plugin: &str) -> usize {
+        self.plugins.iter().find(|p| p.manifest.name == plugin).map_or(0, |p| p.pool.lock().high)
+    }
+}
+
+/// The instances of one plugin (PH§6.2). `cap` is [`POOL_MAX`] for a `concurrent` plugin, else 1.
+struct Pool {
+    cap: usize,
+    state: Mutex<PoolState>,
+    freed: Condvar,
+}
+
+struct PoolState {
+    free: Vec<(Store<PluginState>, Instance)>,
+    /// The instances that exist or are being made: free, in use, or on their way.
+    live: usize,
+    used: usize,
+    high: usize,
+}
+
+/// What a call got from the pool.
+enum Slot {
+    Free(Store<PluginState>, Instance),
+    /// A slot below the cap: the caller makes the instance.
+    New,
+}
+
+impl Pool {
+    fn new(cap: usize) -> Pool {
+        Pool { cap, state: Mutex::new(PoolState { free: Vec::new(), live: 0, used: 0, high: 0 }), freed: Condvar::new() }
+    }
+
+    /// A poisoned lock still holds a usable count: the lease that panicked frees its slot in its `Drop`.
+    fn lock(&self) -> MutexGuard<'_, PoolState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A free instance, else a slot to make one below the cap, else wait for a lease to end.
+    fn take(self: &Arc<Self>) -> (Lease, Slot) {
+        let mut st = self.lock();
+        loop {
+            let slot = if let Some((store, instance)) = st.free.pop() {
+                Slot::Free(store, instance)
+            } else if st.live < self.cap {
+                st.live += 1;
+                Slot::New
+            } else {
+                st = self.freed.wait(st).unwrap_or_else(|e| e.into_inner());
+                continue;
+            };
+            st.used += 1;
+            st.high = st.high.max(st.used);
+            return (Lease { pool: self.clone(), instance: None, keep: false }, slot);
+        }
+    }
+}
+
+/// The slot of one call. On a call that succeeded (`keep`) the instance goes back to the pool; on a fault or a panic
+/// it is dropped and its slot frees.
+struct Lease {
+    pool: Arc<Pool>,
+    instance: Option<(Store<PluginState>, Instance)>,
+    keep: bool,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let instance = self.instance.take();
+        let mut st = self.pool.lock();
+        st.used -= 1;
+        match instance {
+            Some(i) if self.keep => st.free.push(i),
+            _ => st.live -= 1,
+        }
+        drop(st);
+        self.pool.freed.notify_one();
+    }
+}
+
+/// One call that [`LoadedSet::begin`] cleared: it holds all that [`Ticket::run`] needs, so it runs with no lock on the
+/// set.
+pub struct Ticket {
+    pool: Arc<Pool>,
+    /// The gate of a call of a `concurrent` plugin at a point other than the proxy stage: one such call at a time.
+    gate: Option<Arc<Mutex<()>>>,
+    pre: InstancePre<PluginState>,
+    engine: Engine,
+    log: Arc<dyn LogSink>,
+    env: Option<Arc<HostEnv>>,
+    manifest: Arc<Manifest>,
+    first_party: bool,
+    label: String,
+    export: String,
+    name: String,
+    point: Point,
+    form: Form,
+    limit: Option<Duration>,
+}
+
+impl Ticket {
+    /// Take an instance (a free one, a new one below the cap, or wait for one), then call the function of `call` under
+    /// the call's time limit. The wait and the making of an instance do not use the time of the call.
+    pub fn run(self, call: Call) -> Result<Reply, FaultKind> {
+        // A poisoned gate still gates: the guard holds no data.
+        let _gate = self.gate.as_ref().map(|g| g.lock().unwrap_or_else(|e| e.into_inner()));
+        let (mut lease, slot) = self.pool.take();
+        let (mut store, instance) = match slot {
+            Slot::Free(store, instance) => (store, instance),
+            Slot::New => self.make()?,
+        };
+        // The call's one end (D43): the host calls that wait or run a program stop at it. The call's time starts here.
+        let deadline = self.limit.map_or(u64::MAX / 2, ticks);
+        store.set_epoch_deadline(deadline);
+        store.data_mut().end = self.limit.and_then(|l| Instant::now().checked_add(l));
+        store.data_mut().cli = self.form == Form::Cli && self.point == Point::Verb;
+        if let Call::Verb { args, .. } = &call {
+            store.data_mut().args = args.clone();
+        }
+        let func = instance
+            .get_export_index(&mut store, None, &self.export)
+            .and_then(|i| instance.get_export_index(&mut store, Some(&i), call.function()))
+            .ok_or(FaultKind::Trap);
+        let r = match func {
+            Ok(func) => run(&mut store, &instance, &func, self.name, call).map_err(|e| classify(&store, &e)),
+            Err(kind) => Err(kind),
+        };
+        store.data_mut().end_call();
+        if r.is_ok() {
+            lease.keep = true;
+        }
+        // On a fault the pair is dropped with the lease, and the slot frees.
+        lease.instance = Some((store, instance));
+        r
+    }
+
+    /// Make an instance. It has its own bound: its creation, with the start function, does not use the time of the call.
+    fn make(&self) -> Result<(Store<PluginState>, Instance), FaultKind> {
+        let grant = self.env.as_ref().map(|e| Grant::new(&self.manifest, self.first_party, e.clone()));
+        let state = PluginState::new(self.label.clone(), self.log.clone(), MEMORY_LIMIT, grant, self.limit).map_err(|e| {
+            self.log.line(&format!("plugin {}: {e}", self.label));
+            FaultKind::Trap
+        })?;
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|s| &mut s.limits);
+        store.epoch_deadline_trap();
+        store.set_epoch_deadline(ticks(INSTANCE_LIMIT));
+        let instance = self.pre.instantiate(&mut store).map_err(|e| classify(&store, &e))?;
+        Ok((store, instance))
     }
 }
 
@@ -473,52 +674,6 @@ pub fn call_limit(m: &Manifest, c: &Contribution, form: Form) -> Option<Duration
         (Some(d), Some(cap)) => Some(d.min(cap)),
         _ => Some(c.point.deadline()),
     }
-}
-
-/// Make the instance if there is none, then call the function of `call` under the call's time limit ([`call_limit`]).
-fn invoke(
-    engine: &Engine,
-    log: &Arc<dyn LogSink>,
-    env: Option<&Arc<HostEnv>>,
-    p: &mut Loaded,
-    c: &Contribution,
-    call: Call,
-    form: Form,
-) -> Result<Reply, FaultKind> {
-    let limit = call_limit(&p.manifest, c, form);
-    // No limit: an epoch deadline that the ticker never reaches.
-    let deadline = limit.map_or(u64::MAX / 2, ticks);
-    if p.instance.is_none() {
-        let grant = env.map(|e| Grant::new(&p.manifest, p.first_party, e.clone()));
-        let state = PluginState::new(p.label.clone(), log.clone(), MEMORY_LIMIT, grant, limit).map_err(|e| {
-            log.line(&format!("plugin {}: {e}", p.label));
-            FaultKind::Trap
-        })?;
-        let mut store = Store::new(engine, state);
-        store.limiter(|s| &mut s.limits);
-        store.epoch_deadline_trap();
-        // The instance has its own bound: its creation, with the start function, does not use the time of the call.
-        store.set_epoch_deadline(ticks(INSTANCE_LIMIT));
-        let instance = p.pre.instantiate(&mut store).map_err(|e| classify(&store, &e))?;
-        p.instance = Some((store, instance));
-    }
-    let Some((store, instance)) = p.instance.as_mut() else { return Err(FaultKind::Trap) };
-    // The call's one end (D43): the host calls that wait or run a program stop at it. The call's time starts here.
-    store.set_epoch_deadline(deadline);
-    store.data_mut().end = limit.and_then(|l| Instant::now().checked_add(l));
-    store.data_mut().cli = form == Form::Cli && c.point == Point::Verb;
-    if let Call::Verb { args, .. } = &call {
-        store.data_mut().args = args.clone();
-    }
-    let export = &p.exports[&c.point];
-    let func = instance
-        .get_export_index(&mut *store, None, export)
-        .and_then(|i| instance.get_export_index(&mut *store, Some(&i), call.function()))
-        .ok_or(FaultKind::Trap)?;
-    let name = c.name.clone();
-    let r = run(store, instance, &func, name, call).map_err(|e| classify(store, &e));
-    store.data_mut().end_call();
-    r
 }
 
 /// Call one typed function and lift its reply.
@@ -597,5 +752,64 @@ fn classify(store: &Store<PluginState>, e: &wasmtime::Error) -> FaultKind {
         FaultKind::Deadline
     } else {
         FaultKind::Trap
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn pool_fifth_take_waits_until_a_lease_drops() {
+        let pool = Arc::new(Pool::new(POOL_MAX));
+        let mut leases: Vec<Lease> = (0..POOL_MAX).map(|_| pool.take().0).collect();
+        assert_eq!(pool.lock().high, POOL_MAX);
+
+        let (tx, rx) = mpsc::channel();
+        let waiter = {
+            let pool = pool.clone();
+            std::thread::spawn(move || {
+                let (lease, slot) = pool.take();
+                tx.send(matches!(slot, Slot::New)).unwrap();
+                drop(lease);
+            })
+        };
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "the fifth take returned with four leases held");
+
+        leases.pop();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(true), "the fifth take did not return after a lease dropped");
+        waiter.join().unwrap();
+        assert_eq!(pool.lock().high, POOL_MAX);
+    }
+
+    /// A `concurrent` plugin as the load makes it, with the rights check off (as `Host::without_rights_check`), with
+    /// a proxy stage or with a tool only: the pool size of its `Loaded`.
+    fn pool_cap_of_concurrent(with_stage: bool) -> usize {
+        let stages = if with_stage { "stages = [\"s\"]\n" } else { "" };
+        let text = format!(
+            "name = \"alpha\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\nconcurrent = true\n\n[contributes]\n{stages}tools = [\"t\"]\n"
+        );
+        let tool_only =
+            "(module (memory (export \"memory\") 1) (func (export \"cabi_realloc\") (param i32 i32 i32 i32) (result i32) i32.const 4096) \
+             (func (export \"zygo:host/tool@1.0.0#list\") (result i32) i32.const 1024) \
+             (func (export \"zygo:host/tool@1.0.0#call\") (param i32 i32 i32 i32) (result i32) i32.const 1024))";
+        let wat = if with_stage { include_str!("../tests/fixtures/spin_tool.wat") } else { tool_only };
+        let src = PluginSource {
+            marketplace: "zygo".to_string(),
+            manifest: toml::from_str(&text).expect("manifest"),
+            wasm: crate::testing::component(wat),
+            digest: "digest-alpha".to_string(),
+        };
+        let host = Host::new(HostOpts { log: Arc::new(crate::MemoryLog::default()), epoch: Epoch::Manual }).expect("host").without_rights_check();
+        let set = host.load_set(vec![src], Box::new(Arc::new(crate::MemoryFaults::default())));
+        assert_eq!(set.lines, Vec::<String>::new());
+        set.plugins[0].pool.cap
+    }
+
+    #[test] // D4, D18: with no rights check, a `concurrent` plugin with no stage still has one instance
+    fn a_concurrent_plugin_without_a_stage_loads_with_a_pool_of_one_when_the_rights_check_is_off() {
+        assert_eq!(pool_cap_of_concurrent(false), 1);
+        assert_eq!(pool_cap_of_concurrent(true), POOL_MAX);
     }
 }

@@ -196,6 +196,7 @@ impl Fixture {
             usage_db: None,
             work_facts: None,
             text_secret: None,
+            idle: None,
         }
     }
 

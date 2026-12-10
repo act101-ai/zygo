@@ -9,7 +9,6 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use tempfile::TempDir;
-use zygo_config::SyncOff;
 use zygo_core::ids::valid_member_name;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
@@ -17,8 +16,8 @@ use zygo_work::repo::checkout;
 use zygo_workspace::admin;
 use zygo_workspace::enlist::{self, member_slug, name_candidates, Enlisted, JoinError};
 use zygo_workspace::identity::{valid_pane_key, workspace_id};
-use zygo_workspace::mail::wake::{self, Outcome, RealProbe};
-use zygo_workspace::mail::{self, mail_dir, store as mail_store, sync_for_workspace};
+mod mail_send;
+use zygo_workspace::mail::{mail_dir, store as mail_store};
 use zygo_workspace::mux;
 use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind, Phase, Store};
 
@@ -94,7 +93,7 @@ fn no_tmux(t: &Path) -> PathBuf {
 
 fn send(p: &Paths, store: &Store, from: Option<&str>, to: &str, subject: &str) {
     let ws = store.read().unwrap().unwrap();
-    let r = mail::send(p, &ws, from, to, subject, "the body", &zygo_config::MailConfig::default(), SystemTime::now()).unwrap();
+    let r = mail_send::send(p, &ws, from, to, subject, "the body", &zygo_config::MailConfig::default(), SystemTime::now()).unwrap();
     assert_eq!((r.sent.len(), r.refused.len()), (1, 0));
 }
 
@@ -160,10 +159,6 @@ fn enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout() {
     assert_eq!(got.iter().map(|s| (s.from.as_str(), s.subject.as_str())).collect::<Vec<_>>(), [("app", "hello")]);
     assert!(mail_store::list(&md, &b.key).unwrap().is_empty());
     assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (1, 0));
-    // E§5.7: the wake of a direct member is `NoPane` before any tmux call (the program does not exist) and any log line.
-    let mux = mux::open(no_tmux(t.path()), None);
-    assert_eq!(wake::wake(&store, &ws, &mux, &a.key, Duration::ZERO, &RealProbe, S5), Outcome::NoPane);
-    assert!(!store.dir().join("errors.log").exists());
     // E§5.5: the end of `b`, which has no unread mail: its record and its maildir go.
     enlist::leave(&p, &b, SID2).unwrap();
     assert_eq!(store.read().unwrap().unwrap().members.keys().collect::<Vec<_>>(), [&a.key]);
@@ -463,28 +458,6 @@ fn enlist_join_refuses_a_state_that_cannot_be_read() {
     assert_eq!(fs::read(dir.join("workspace.json")).unwrap(), b"{");
 }
 
-#[test] // E AU13, S-G6: a state that a launch made does not sync until `zygo up` or `zygo mail sync` confirms it
-fn enlist_sync_for_workspace_is_unconfirmed_for_an_enlisted_state() {
-    let t = TempDir::new().unwrap();
-    let p = paths(t.path());
-    let root = repo(&t.path().join("src"), "app");
-    let _live = live_session(&p, SID);
-    let e = join(&p, &root, SID);
-    let store = Store::open(&p, &e.ws_id);
-    let mut ws = store.read().unwrap().unwrap();
-    assert!(ws.auto_enlisted);
-    // No sync key: not on, as for every workspace.
-    let off = zygo_config::Config::default();
-    assert_eq!(sync_for_workspace(&off, &ws).err(), Some(SyncOff::NotOn));
-    // The sync key of a workspace with this name: off until a person confirms the state.
-    let mut on = zygo_config::Config::default();
-    on.mail.host = Some("box".into());
-    on.mail.workspace.entry("app".into()).or_default().sync = Some("zygo/mail".into());
-    assert_eq!(sync_for_workspace(&on, &ws).err(), Some(SyncOff::Unconfirmed));
-    ws.auto_enlisted = false;
-    assert!(sync_for_workspace(&on, &ws).is_ok());
-}
-
 #[test] // `[mail] keep`: mail older than the keep age does not pass to the session that takes a stale record's mailbox
 fn enlist_old_mail_of_a_stale_record_is_not_handed_over() {
     let t = TempDir::new().unwrap();
@@ -499,7 +472,7 @@ fn enlist_old_mail_of_a_stale_record_is_not_handed_over() {
     let store = Store::open(&p, &a.ws_id);
     let post = |to: &str, subject: &str, at: SystemTime| {
         let ws = store.read().unwrap().unwrap();
-        let r = mail::send(&p, &ws, None, to, subject, "the body", &cfg, at).unwrap();
+        let r = mail_send::send(&p, &ws, None, to, subject, "the body", &cfg, at).unwrap();
         assert_eq!((r.sent.len(), r.refused.len()), (1, 0));
     };
     post("app", "old", old);
@@ -612,7 +585,7 @@ fn direct(session: &str, name: &str) -> MemberRecord {
 fn post(p: &Paths, store: &Store, to: &str, at: u64) {
     let ws = store.read().unwrap().unwrap();
     let at = SystemTime::UNIX_EPOCH + Duration::from_secs(at);
-    let r = mail::send(p, &ws, None, to, "s", "the body", &zygo_config::MailConfig::default(), at).unwrap();
+    let r = mail_send::send(p, &ws, None, to, "s", "the body", &zygo_config::MailConfig::default(), at).unwrap();
     assert_eq!((r.sent.len(), r.refused.len()), (1, 0));
 }
 

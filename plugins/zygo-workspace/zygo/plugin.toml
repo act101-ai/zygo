@@ -10,7 +10,7 @@
 #
 # The rights are the rights of D45 for `zygo-workspace` (host-extension.md §3): the root `workspace` (the state and
 # cache folders of every workspace), `tmux` and `zygo down` for the down, git and `probe` for the checkout lookup and
-# the pool, the detached children `zygo ws snapshot` and `zygo mail sync` of the hook, and the environment names and
+# the pool, the detached child `zygo ws snapshot` and the wake child `zygo mail wake-own` of the hook, and the environment names and
 # config sections that the moved code reads.
 name = "zygo-workspace"
 version = "1.0.0"
@@ -35,8 +35,9 @@ config = ["profile", "server", "limits", "mail", "workspace", "loadout"]
 # before PH-23), + 500 ms for the state reads.
 "doctor.mail-twin" = 5500
 # LIMIT the 4.5 s hook bound of today (D43, the cap of a hook). The waits of one call (the lock waits of 1 s each, AU56,
-# the proxy status read of 1 s, M§7.3, and the tmux calls of 2 s each, `mux::BOUND`) add up to more, so they share one
-# budget of 3.5 s (`mail::wake::CALL_BUDGET`): each wait is cut to the time left, and the call replies inside this limit.
+# the proxy status read of 1 s, M§7.3, the tmux calls of 2 s each, `mux::BOUND`, and the child `zygo mail wake-own` of the
+# own-pane wake) add up to more, so they share one budget of 3.5 s (`budget::CALL_BUDGET`): each wait is cut to the time
+# left, and the call replies inside this limit.
 "hook.workspace" = 4500
 
 [contributes]

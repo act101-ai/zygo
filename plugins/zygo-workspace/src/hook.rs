@@ -8,27 +8,23 @@
 //! of [`Reply`]. Membership comes only from the session view marker in `ZYGO_SESSION_DIR` (AU58, D2). A hook never
 //! breaks the agent (C6): a failure writes one line, to the session log for the session folder's files and to
 //! `errors.log` for the state folder's (AU56, D14). Each lock wait is at most 1 s, and so is the proxy status read of
-//! the mail wake (AU56, W§7.3, M§7.3 "Waits"). The children `zygo ws snapshot` and `zygo mail sync` start detached
-//! (`spawn.start` in the component). Nothing here ends or removes a session, pane, member, turn or file (D19).
+//! the mail wake (AU56, W§7.3, M§7.3 "Waits"). The child `zygo ws snapshot` starts detached
+//! (`spawn.start` in the component); the mail sync child is the core's. Nothing here ends or removes a session, pane, member, turn or file (D19).
 
 use std::ffi::OsString;
-use std::fs;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
 
 use anyhow::{anyhow, bail};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::activity::{self, Activity};
+use crate::budget;
 use crate::identity::{valid_pane_key, valid_ws_id};
-use crate::mail::wake::{self as mail_wake, Defer, Outcome, Probe, Ready, TmuxDefer};
 use crate::mail::{mail_dir, store};
-use crate::mux::{self, Multiplexer};
 use crate::snapshot;
 use crate::state::{MemberRecord, MemberState, Phase, StateError, Store, Workspace};
-use crate::zc::{Config, MailConfig};
+use crate::zc::Config;
 use crate::zcore::client::{SessionText, TurnEnd};
 use crate::zcore::esc;
 use crate::zcore::hook::HookReply;
@@ -125,7 +121,7 @@ fn check_folder(dir: &SessionDir) -> anyhow::Result<()> {
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
-    match fs::symlink_metadata(p) {
+    match std::fs::symlink_metadata(p) {
         Ok(m) if m.file_type().is_symlink() => bail!("{}: session folder is a link", p.display()),
         Ok(m) if !m.is_dir() => bail!("{}: session folder is not a folder", p.display()),
         Ok(_) => Ok(()),
@@ -138,38 +134,6 @@ fn read_view(dir: &SessionDir) -> anyhow::Result<Option<View>> {
     let path = dir.view_json();
     let Some(bytes) = crate::own::read(dir, "view.json")? else { return Ok(None) };
     serde_json::from_slice(&bytes).map(Some).map_err(|e| anyhow!("{}: {e}", path.display()))
-}
-
-/// The bytes of a file of the session folder (D2; FIX-22): a missing file gives `None`; a link or a file that is not
-/// a regular file is refused. On unix the open is `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`; WASI has neither flag, so in
-/// the component the metadata is checked before the open (the race that remains is inside the session folder).
-pub(crate) fn read_session_file(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
-    match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Ok(m) if m.file_type().is_symlink() => bail!("{}: is a link; not read", path.display()),
-        Ok(m) if !m.is_file() => bail!("{}: is not a regular file; not read", path.display()),
-        _ => {}
-    }
-    let mut o = fs::OpenOptions::new();
-    o.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-    }
-    let mut f = match o.open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => bail!("{}: {e}", path.display()),
-    };
-    match f.metadata() {
-        Ok(m) if m.is_file() => {}
-        Ok(_) => bail!("{}: is not a regular file; not read", path.display()),
-        Err(e) => bail!("{}: {e}", path.display()),
-    }
-    let mut bytes = Vec::new();
-    f.read_to_end(&mut bytes).map_err(|e| anyhow!("{}: {e}", path.display()))?;
-    Ok(Some(bytes))
 }
 
 /// One session-log line `workspace hook <event>: <text>` (D14).
@@ -243,7 +207,7 @@ fn change(c: &Ctx, f: &mut dyn FnMut(&mut Activity)) {
             slog(c.dir, c.event, &text);
         }
     };
-    match activity::update(c.dir, mail_wake::bound(activity::LOCK_BOUND), f) {
+    match activity::update(c.dir, budget::bound(activity::LOCK_BOUND), f) {
         Err(e) if e.is::<activity::FileCondition>() => persistent(format!("{e:#}")),
         Err(e) => slog(c.dir, c.event, &format!("{e:#}")),
         Ok(()) => {}
@@ -337,12 +301,11 @@ fn wake_stopped(c: &Ctx) -> bool {
     matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping | Phase::Down))
 }
 
-/// Try `try_no` of the wake of the member's own pane (M§7.3), with the `[mail]` config of the user config (the
-/// default when it does not load).
-fn own_wake(c: &Ctx, sync: &Env, turn_wake: &dyn TurnWake, try_no: u8) -> Option<Outcome> {
+/// Try `try_no` of the wake of the member's own pane (M§7.3). The wake itself, with its idle rules, `wake_gap` and
+/// the retry, is the plugin `zygo-mail` (`zygo mail wake-own`); the gates of the hook stay here.
+fn own_wake(c: &Ctx, turn_wake: &dyn TurnWake, try_no: u8) -> Option<Outcome> {
     let Ok(Some(ws)) = c.store.read() else { return None };
-    let cfg = (c.config)().map(|m| m.mail).unwrap_or_default();
-    Some(turn_wake.wake(c.paths, &ws, &c.pane, &cfg, sync.clock.now(), try_no))
+    Some(turn_wake.wake(c.paths, &ws, &c.pane, try_no))
 }
 
 fn unannounced(c: &Ctx) -> Option<Vec<String>> {
@@ -360,26 +323,26 @@ fn schedule_after_turn(c: &Ctx, turn_wake: &dyn TurnWake) {
     if ws.members.get(&c.pane).is_some_and(|m| m.direct) {
         return;
     }
-    if let Err(e) = turn_wake.schedule(&ws, &c.dir.root) {
+    if let Err(e) = turn_wake.schedule(&ws, &c.pane) {
         elog(c, &format!("mail wake not scheduled: {e:#}"));
     }
 }
 
 /// M§7.3 for an OpenCode member, try `try_no` of a `mail-wake` job; a sent wake records the ids as announced.
-fn wake_after_turn(c: &Ctx, sync: &Env, turn_wake: &dyn TurnWake, try_no: u8) {
+fn wake_after_turn(c: &Ctx, turn_wake: &dyn TurnWake, try_no: u8) {
     let Some(ids) = unannounced(c) else { return };
-    if own_wake(c, sync, turn_wake, try_no) == Some(Outcome::Woken) {
+    if own_wake(c, turn_wake, try_no) == Some(Outcome::Woken) {
         set_mail_seen(c, &ids);
     }
 }
 
 /// The `mail-wake` event (M§7.3; FX-35), by the rules of the core.
-fn mail_wake_event(c: &Ctx, payload: &Value, sync: &Env, turn_wake: &dyn TurnWake) {
+fn mail_wake_event(c: &Ctx, payload: &Value, turn_wake: &dyn TurnWake) {
     let try_no = match payload.get("try").and_then(Value::as_u64) {
-        Some(n) if (1..=u64::from(mail_wake::MAX_TRIES)).contains(&n) => n as u8,
+        Some(n) if (1..=u64::from(MAX_TRIES)).contains(&n) => n as u8,
         _ => {
             let shown = payload.get("try").map_or_else(|| "none".to_string(), |v| esc(&v.to_string()));
-            slog(c.dir, c.event, &format!("try {shown} is not 1 to {}; no wake", mail_wake::MAX_TRIES));
+            slog(c.dir, c.event, &format!("try {shown} is not 1 to {}; no wake", MAX_TRIES));
             return;
         }
     };
@@ -396,99 +359,108 @@ fn mail_wake_event(c: &Ctx, payload: &Value, sync: &Env, turn_wake: &dyn TurnWak
         return;
     }
     match c.view.agent.spec().turn_end {
-        TurnEnd::Wake => wake_after_turn(c, sync, turn_wake, try_no),
+        TurnEnd::Wake => wake_after_turn(c, turn_wake, try_no),
         TurnEnd::StopBlock => {
             if unread_mail(c) > 0 {
-                own_wake(c, sync, turn_wake, try_no);
+                own_wake(c, turn_wake, try_no);
             }
         }
     }
 }
 
-/// The wake of one member's own pane from a hook (M§7.3; FX-33, FX-35). Tests replace it.
-pub trait TurnWake {
-    fn wake(&self, paths: &Paths, ws: &Workspace, key: &str, cfg: &MailConfig, now: SystemTime, try_no: u8) -> Outcome;
-    /// Queues try 1 of the wake of the member of the live session folder `session_dir` with no delay (FX-35 F4).
-    fn schedule(&self, ws: &Workspace, session_dir: &Path) -> anyhow::Result<()>;
+/// The last try of a wake that meets the quiet window or `wake_gap` (M§7.3; FX-35 F1). The source is `MAX_TRIES` of
+/// `zygo-mail` (`plugins/zygo-mail/src/wake.rs`); the entry `wake-own` refuses a try out of range too, so a drift
+/// wakes nothing.
+const MAX_TRIES: u8 = 4;
+
+/// The outcome of one own-pane wake: the word that `zygo mail wake-own` prints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// The text and the Enter were sent.
+    Woken,
+    Busy,
+    Gap,
+    Quiet,
+    NoPane,
+    NotLive,
+    Deferred,
+    /// The child did not run, did not end in time, exited non-zero or printed no known word.
+    Failed(String),
 }
 
-/// The production hook wake: [`turn_wake_with`] through the tmux program `tmux`, with [`TmuxDefer`] for the zygo
-/// program `zygo`.
-pub struct TmuxTurnWake {
-    pub tmux: PathBuf,
+impl Outcome {
+    fn from_word(word: &str) -> Option<Outcome> {
+        Some(match word {
+            "woken" => Outcome::Woken,
+            "busy" => Outcome::Busy,
+            "gap" => Outcome::Gap,
+            "quiet" => Outcome::Quiet,
+            "no-pane" => Outcome::NoPane,
+            "not-live" => Outcome::NotLive,
+            "deferred" => Outcome::Deferred,
+            "failed" => Outcome::Failed("zygo mail wake-own: the wake failed".into()),
+            _ => return None,
+        })
+    }
+}
+
+/// The wake of one member's own pane from a hook (M§7.3; FX-33, FX-35). Tests replace it.
+pub trait TurnWake {
+    /// Try `try_no` of the wake of the member `key` now (1 to [`MAX_TRIES`]).
+    fn wake(&self, paths: &Paths, ws: &Workspace, key: &str, try_no: u8) -> Outcome;
+    /// Queues try 1 of the wake of the member `key` with no delay (FX-35 F4).
+    fn schedule(&self, ws: &Workspace, key: &str) -> anyhow::Result<()>;
+}
+
+/// The production hook wake: the child `zygo mail wake-own <ws-id> <key> (<try>|queue)` of the plugin `zygo-mail`
+/// (`spawn.run-until` in the component), which owns the idle rules, `wake_gap`, the tmux calls and the retry. The child
+/// prints one outcome word. The plugin `zygo-workspace` keeps the gates and `mail-seen.json`: they are state of the
+/// session folder, which `zygo-mail` has no right to read.
+pub struct ExecTurnWake {
     pub zygo: PathBuf,
 }
 
-impl TmuxTurnWake {
-    fn defer(&self) -> TmuxDefer {
-        TmuxDefer { tmux: self.tmux.clone(), zygo: self.zygo.clone() }
+impl ExecTurnWake {
+    /// Runs the entry with `own` (`<try>` or `queue`) inside the time that is left of the call budget. A start that
+    /// fails, a stop at the limit, a non-zero exit and an unknown word are `Failed`.
+    fn run(&self, ws: &Workspace, key: &str, own: &str) -> Result<Outcome, String> {
+        #[cfg(target_arch = "wasm32")]
+        let p = crate::sys::Prog::new("zygo");
+        #[cfg(not(target_arch = "wasm32"))]
+        let p = crate::sys::Prog::new(&self.zygo.to_string_lossy());
+        // The child gets the time that is left of this call (`--budget-ms`), so its own budget ends before this stop.
+        let left = budget::bound(budget::CALL_BUDGET);
+        let p = p.args(["mail", "wake-own", ws.id.as_str(), key, own, "--budget-ms", &left.as_millis().to_string()]);
+        let deadline = std::time::Instant::now() + left;
+        let ran = crate::sys::run(&p, deadline).map_err(|e| format!("mail wake child: {e}"))?;
+        if !ran.success() {
+            return Err(format!("mail wake child: exit {}", ran.code.map_or_else(|| "unknown".to_string(), |c| c.to_string())));
+        }
+        let out = String::from_utf8_lossy(&ran.out);
+        Outcome::from_word(out.trim()).ok_or_else(|| "mail wake child: no known outcome word".to_string())
     }
 }
 
-impl TurnWake for TmuxTurnWake {
-    fn wake(&self, paths: &Paths, ws: &Workspace, key: &str, cfg: &MailConfig, now: SystemTime, try_no: u8) -> Outcome {
-        let mux = mux::open(self.tmux.clone(), ws.tmux_socket.clone());
-        turn_wake_with(paths, ws, key, cfg, now, &mux, &self.defer(), try_no)
+impl TurnWake for ExecTurnWake {
+    fn wake(&self, paths: &Paths, ws: &Workspace, key: &str, try_no: u8) -> Outcome {
+        self.run(ws, key, &try_no.to_string()).unwrap_or_else(|e| {
+            Store::open(paths, &ws.id).log_error(&format!("workspace hook mail-wake: {e}"));
+            Outcome::Failed(e)
+        })
     }
 
-    fn schedule(&self, ws: &Workspace, session_dir: &Path) -> anyhow::Result<()> {
-        self.defer().defer(ws, session_dir, Duration::ZERO, 1)
+    fn schedule(&self, ws: &Workspace, key: &str) -> anyhow::Result<()> {
+        match self.run(ws, key, "queue").map_err(|e| anyhow!("{e}"))? {
+            // A launcher that is not live has no wake to queue.
+            Outcome::Deferred | Outcome::NotLive => Ok(()),
+            o => bail!("mail wake child: {o:?}"),
+        }
     }
-}
-
-/// The AU26 rule of a hook wake at the fixed clock `.0`.
-struct HookProbe(SystemTime);
-
-impl Probe for HookProbe {
-    fn idle(&self, session_dir: &Path) -> bool {
-        self.ready(session_dir, self.0) == Ready::Idle
-    }
-    fn now(&self) -> SystemTime {
-        self.0
-    }
-    fn ready(&self, session_dir: &Path, now: SystemTime) -> Ready {
-        mail_wake::ready_at(session_dir, now, mail_wake::HOOK_BOUND)
-    }
-}
-
-/// Try `try_no` of the wake of the member `key` from a hook at `now` (M§7.3; FX-35).
-#[allow(clippy::too_many_arguments)]
-pub fn turn_wake_with(
-    paths: &Paths,
-    ws: &Workspace,
-    key: &str,
-    cfg: &MailConfig,
-    now: SystemTime,
-    mux: &dyn Multiplexer,
-    defer: &dyn Defer,
-    try_no: u8,
-) -> Outcome {
-    let store = Store::open(paths, &ws.id);
-    let gap = crate::zc::parse_duration(&cfg.wake_gap).unwrap_or_else(|| {
-        store.log_error(&format!("mail wake: [mail] wake_gap \"{}\" is not <n>s, <n>m, <n>h or <n>d; using 30s", esc(&cfg.wake_gap)));
-        Duration::from_secs(30)
-    });
-    let out = mail_wake::wake(&store, ws, mux, key, gap, &HookProbe(now), mail_wake::HOOK_BOUND);
-    mail_wake::settle(&store, ws, key, out, defer, try_no, gap, now)
 }
 
 /// The main loop: the input object has no `agent_id` key (W§9.1; D5).
 fn main_loop(p: &Value) -> bool {
     !p.as_object().is_some_and(|o| o.contains_key("agent_id"))
-}
-
-/// The clock of the mail sync gap (S-C9).
-pub trait Clock {
-    fn now(&self) -> SystemTime;
-}
-
-/// The production clock.
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now(&self) -> SystemTime {
-        SystemTime::now()
-    }
 }
 
 /// The start of a detached zygo child: `zygo <args>`, stdin, stdout and stderr null, cwd `/`, a new session.
@@ -512,10 +484,8 @@ impl Spawner for ZygoSpawner {
     }
 }
 
-/// The seams of the children of the hook: the clock of the mail sync gap and the spawner of `zygo ws snapshot` and
-/// `zygo mail sync` (S§18, W§7.3).
+/// The seam of the children of the hook: the spawner of `zygo ws snapshot` (W§7.3). The mail sync child is the core's.
 pub struct Env {
-    pub clock: Box<dyn Clock>,
     pub spawner: Box<dyn Spawner>,
 }
 
@@ -533,8 +503,7 @@ pub struct Inputs<'a> {
 /// reads `ZYGO_SESSION_DIR` (none or empty: nothing), then parses the input, then the session folder, the view and
 /// the marker. `pre-tool` can give the deny JSON of W§9.2, a Claude Code `prompt` the block JSON of AU86 or the mail
 /// delivery line (M§7.2), a Claude Code `stop` the mail block JSON of M§7.1, and a main-loop `message` (FX-33) the
-/// delivery line as plain text while `new/` holds mail; every other call gives `None`. `session` (main loop),
-/// `prompt`, `stop` and `tool-end` start the mail sync child when sync is on and the gap has passed (S§8.1, S§8.4).
+/// delivery line as plain text while `new/` holds mail; every other call gives `None`. The core starts the mail sync child (`zygo_hooks::mail::start_for_event`).
 pub fn run(event: &str, stdin: &[u8], i: &Inputs) -> anyhow::Result<Option<String>> {
     if !EVENTS.contains(&event) {
         bail!("workspace: unknown event \"{}\"", esc(event));
@@ -545,7 +514,7 @@ pub fn run(event: &str, stdin: &[u8], i: &Inputs) -> anyhow::Result<Option<Strin
         bail!("hook input is not a JSON object");
     }
     let dir = SessionDir::new(PathBuf::from(sd));
-    let _budget = mail_wake::start_call();
+    let _budget = budget::start_call();
     let Some(c) = member(event, &dir, i.paths, i.config)? else { return Ok(None) };
     let out = dispatch(&c, &payload, i)?;
     match c.mail_error.take() {
@@ -559,9 +528,6 @@ fn dispatch(c: &Ctx, payload: &Value, i: &Inputs) -> anyhow::Result<Option<Strin
     let event = c.event;
     let (sync, turn_wake) = (i.sync, i.turn_wake);
     let main = main_loop(payload);
-    if matches!(event, "prompt" | "stop" | "tool-end") || (event == "session" && main) {
-        start_sync(c, sync);
-    }
     match event {
         "pre-tool" => {
             if payload.get("tool_name").and_then(Value::as_str) == Some("Agent")
@@ -630,7 +596,7 @@ fn dispatch(c: &Ctx, payload: &Value, i: &Inputs) -> anyhow::Result<Option<Strin
                 ack_offered(c);
             }
         }
-        "mail-wake" if main => mail_wake_event(c, payload, sync, turn_wake),
+        "mail-wake" if main => mail_wake_event(c, payload, turn_wake),
         "session-end" if main => change(c, &mut |a| a.tools_running = 0),
         "session" if main => {
             let id = payload_id(payload, "sessionID");
@@ -660,58 +626,6 @@ fn dispatch(c: &Ctx, payload: &Value, i: &Inputs) -> anyhow::Result<Option<Strin
 /// The delivery line of `n` unread messages (M§7.2): the prompt line, the `message` line and the Stop reason.
 pub fn delivery_line(n: usize) -> String {
     format!("zygo: {n} new messages; read them with mail_read")
-}
-
-/// `mail/sync/last_start` of the workspace `ws_id` (S§8.4).
-fn last_start_path(paths: &Paths, ws_id: &str) -> PathBuf {
-    paths.workspaces_dir().join(ws_id).join("mail").join("sync").join("last_start")
-}
-
-/// The whole seconds of `now` since the Unix epoch; `0` before it.
-fn unix_secs(now: SystemTime) -> u64 {
-    now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// S§8.4: no `last_start` read, `now - last_start >= gap`, or `last_start` later than `now`.
-fn due(path: &Path, now: SystemTime, gap: Duration) -> bool {
-    let last = read_session_file(path).ok().flatten().and_then(|b| std::str::from_utf8(&b).ok()?.trim().parse::<u64>().ok());
-    let Some(last) = last else { return true };
-    unix_secs(now).checked_sub(last).is_none_or(|d| d >= gap.as_secs())
-}
-
-/// Writes the start time (W-C4, M-C4: `mail/` and `mail/sync/` checked, `0700`, no link; then an atomic write).
-fn write_last_start(paths: &Paths, ws_id: &str, unix: u64) -> anyhow::Result<()> {
-    let path = last_start_path(paths, ws_id);
-    let mail = paths.workspaces_dir().join(ws_id).join("mail");
-    crate::mail::ensure_mail_dir(&mail)?;
-    let dir = path.parent().ok_or_else(|| anyhow!("write_atomic: the path has no folder"))?;
-    crate::mail::ensure_mail_dir(dir)?;
-    crate::zcore::session_dir::write_atomic(&path, unix.to_string().as_bytes())?;
-    #[cfg(unix)]
-    fs::File::open(dir)?.sync_all()?;
-    Ok(())
-}
-
-/// Starts the mail sync child of the member's workspace by the gap of S§8.4 (S§8.1): `zygo mail sync --ws-id <id>
-/// --background`. A config that does not load, no `[mail.workspace.*]` table, no `workspace.json` or sync off:
-/// nothing. A failure gives one `errors.log` line (S-C1).
-fn start_sync(c: &Ctx, sync: &Env) {
-    let Ok(m) = (c.config)() else { return };
-    if m.mail.workspace.is_empty() {
-        return;
-    }
-    let Ok(Some(ws)) = c.store.read() else { return };
-    let Ok(s) = crate::mail::sync_for_workspace(&m, &ws) else { return };
-    let now = sync.clock.now();
-    if !due(&last_start_path(c.paths, &c.ws_id), now, s.sync_gap) {
-        return;
-    }
-    if let Err(e) = write_last_start(c.paths, &c.ws_id, unix_secs(now)) {
-        return elog(c, &format!("cannot write mail/sync/last_start: {e:#}"));
-    }
-    if let Err(e) = sync.spawner.start(&["mail", "sync", "--ws-id", &c.ws_id, "--background"]) {
-        elog(c, &format!("cannot start the mail sync child: {e}"));
-    }
 }
 
 /// `drain_block_dispatch` of the user config (W§9.2, W-C5); a config that does not load counts as `true` (D16).
@@ -773,7 +687,7 @@ fn record_session(c: &Ctx, id: Option<&str>, sync: &Env) {
     let session = c.view.session.clone();
     let mut id_changed = false;
     let mut is_direct = false;
-    let result = c.store.update(mail_wake::bound(snapshot::HOOK_WAIT), &mut |w| {
+    let result = c.store.update(budget::bound(snapshot::HOOK_WAIT), &mut |w| {
         let Some(m) = w.members.get_mut(&c.pane) else {
             bail!("no member record for pane {}; not changed", c.pane);
         };

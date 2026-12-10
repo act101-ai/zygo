@@ -1,12 +1,17 @@
 //! Workspace mail in the session text (M§8a; owner: node ML-9) and the hook delivery texts (M§7.1, M§7.2; owner:
 //! node ML-10).
-use crate::mail_sync::{read_cache, SyncPaths};
+use std::path::Path;
+
 use zygo_config::JOBS;
 use zygo_core::client::TurnEnd;
 use zygo_core::esc;
 use zygo_core::hook::HookReply;
 use zygo_core::paths::Paths;
+use zygo_core::plugin_set::ActiveSet;
+use zygo_core::session_dir::SessionDir;
 use zygo_core::{Agent, ClientSpec};
+use zygo_plugin_host::session::{Session, SessionOpts};
+use zygo_plugin_host::{Call, Clock, Contribution, ExecFn, Form, Outcome, Point, Reply};
 use zygo_workspace::mail::names;
 use zygo_workspace::state::{MemberRecord, Workspace};
 
@@ -29,6 +34,9 @@ const ORCHESTRATOR_JOB: &str =
 
 /// The `<orchestrator>` of the worker sentence when no member has the job `orchestrator` (R§9.3).
 const NO_ORCHESTRATOR: &str = "the member that gave you the work";
+
+/// The first-party plugin of the mail verb.
+const MAIL_PLUGIN: &str = "zygo-mail";
 
 /// The most addresses the "Other machines" clause of item 8 names (mail sync design S§10.4).
 const OTHER_MACHINES_MAX: usize = 64;
@@ -127,16 +135,104 @@ fn job_sentence(ws: &Workspace, own: &MemberRecord) -> Option<String> {
     }
 }
 
-/// The remote addresses of item 8 (S§10.4, S§7.3): from `mail/sync/members.json` when sync is on for `ws_name`; reads
-/// config and the cache only, runs no git. A config that does not load, sync off or a bad id: none, and no line (S-C1).
-pub(crate) fn remote_addresses(paths: &Paths, ws_id: &str, ws: &Workspace) -> Vec<String> {
-    let Ok(m) = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }) else {
-        return Vec::new();
-    };
-    if zygo_workspace::mail::sync_for_workspace(&m.config, ws).is_err() {
-        return Vec::new();
+/// The plugin `zygo-mail` of a session, for the two entries of its verb `mail` that the hooks use (mail sync design
+/// S§10.4, S§8.1 row 2): `remote <id>`, the remote addresses of item 8, and `start <id> hook`, the start of the sync
+/// child by the gap. The sync gate, the gap and the address list are the plugin's; the core holds none of them.
+pub(crate) struct MailPlugin {
+    session: Session,
+    verb: Contribution,
+}
+
+impl MailPlugin {
+    /// The first-party `zygo-mail` of the session `dir`: `None` with no `plugins.json`, an empty set, or no first-party
+    /// plugin of that name with the verb (D64). `exec` and `clock` are the seams of the plugin's program starts and
+    /// its clock (D49); production passes `None`, and the child is `<zygo> mail sync --ws-id <id> --background`.
+    fn open(dir: &SessionDir, paths: &Paths, zygo: &Path, exec: Option<ExecFn>, clock: Option<Clock>) -> Option<MailPlugin> {
+        if ActiveSet::load(dir).is_none_or(|s| s.plugins.is_empty()) {
+            return None;
+        }
+        let opts = SessionOpts { exec_seam: exec, clock, zygo_program: Some(zygo.to_path_buf()), ..Default::default() };
+        let session = Session::open_with(dir, paths, zygo_plugin_host::hardened_git(), opts);
+        let verb = session.first_party_contribution(Point::Verb, MAIL_PLUGIN, "mail")?;
+        Some(MailPlugin { session, verb })
     }
-    SyncPaths::new(paths, ws_id).map_or_else(|_| Vec::new(), |sp| read_cache(&sp).addresses())
+
+    /// The stdout of the verb call with `args`; `None` for a fault or a non-zero exit.
+    fn call(&mut self, args: &[&str]) -> Option<String> {
+        let args = args.iter().map(|a| a.to_string()).collect();
+        match self.session.call_as(&self.verb, Call::Verb { args, tty: false }, Form::Normal) {
+            Outcome::Contributed(Reply::Verb(o)) if o.code == 0 => Some(o.stdout),
+            _ => None,
+        }
+    }
+
+    /// The remote addresses of the workspace `ws_id` (S§10.4): none when sync is off or the call fails.
+    pub(crate) fn remote(&mut self, ws_id: &str) -> Vec<String> {
+        self.call(&["remote", ws_id]).map(|t| t.lines().map(String::from).collect()).unwrap_or_default()
+    }
+
+    /// Starts the sync child of `ws_id` by the gap when sync is on; the failure of a start is a line of the plugin in
+    /// `errors.log`. It runs after the hook output is written (S-C1).
+    pub(crate) fn start(&mut self, ws_id: &str) {
+        let _ = self.call(&["start", ws_id, "hook"]);
+    }
+}
+
+/// The plugin of one hook call, opened at its first use: a call that needs no plugin starts no engine.
+pub(crate) struct LazyMailPlugin<'a> {
+    dir: &'a SessionDir,
+    paths: &'a Paths,
+    zygo: &'a Path,
+    exec: Option<ExecFn>,
+    clock: Option<Clock>,
+    plugin: Option<Option<MailPlugin>>,
+}
+
+impl<'a> LazyMailPlugin<'a> {
+    pub(crate) fn new(dir: &'a SessionDir, paths: &'a Paths, zygo: &'a Path, exec: Option<ExecFn>, clock: Option<Clock>) -> Self {
+        LazyMailPlugin { dir, paths, zygo, exec, clock, plugin: None }
+    }
+
+    pub(crate) fn get(&mut self) -> Option<&mut MailPlugin> {
+        let (dir, paths, zygo, exec, clock) = (self.dir, self.paths, self.zygo, self.exec.clone(), self.clock.clone());
+        self.plugin.get_or_insert_with(|| if mail_sync_configured(paths) { MailPlugin::open(dir, paths, zygo, exec, clock) } else { None }).as_mut()
+    }
+}
+
+/// Starts the sync child for the member hook event `event` (S§8.1 rows 1 and 2): `prompt`, `stop` and `tool-end`, and
+/// `session` of the main loop (no `agent_id` key in `payload`). The plugin `zygo-mail` holds the gate and the gap
+/// (`start <id> hook`); the core only picks the events and the workspace id of the session view. It prints nothing; a
+/// failed start is a line of the plugin in `errors.log` and changes no hook output (S-C1). `exec` and `clock` are the
+/// test seams of [`MailPlugin::open`]; production passes `None`.
+pub fn start_for_event(
+    dir: &SessionDir,
+    paths: &Paths,
+    zygo: &Path,
+    event: &str,
+    payload: &serde_json::Value,
+    exec: Option<ExecFn>,
+    clock: Option<Clock>,
+) {
+    let main = !payload.as_object().is_some_and(|o| o.contains_key("agent_id"));
+    if !(matches!(event, "prompt" | "stop" | "tool-end") || (event == "session" && main)) {
+        return;
+    }
+    let Ok(Some(view)) = crate::workspace::read_view(dir) else { return };
+    let Some(ws) = view.workspace else { return };
+    if !zygo_workspace::identity::valid_ws_id(&ws.member.ws_id) {
+        return;
+    }
+    if let Some(p) = LazyMailPlugin::new(dir, paths, zygo, exec, clock).get() {
+        p.start(&ws.member.ws_id);
+    }
+}
+
+/// Whether the config holds a `[mail.workspace.<name>]` table. Both entries of the verb that the hooks use (`remote`,
+/// `start`) give nothing without one, so a hook run with none opens no plugin session. This is a cheap presence test,
+/// not the gate: the sync gate stays in the plugin. A config that does not load holds none (the plugin's load fails
+/// too).
+fn mail_sync_configured(paths: &Paths) -> bool {
+    zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }).is_ok_and(|m| !m.config.mail.workspace.is_empty())
 }
 
 /// The delivery line of `n` unread messages (M§7.2): the prompt line, the SessionStart line and the Stop reason.
@@ -154,4 +250,56 @@ pub fn stop_block_for(spec: &ClientSpec, n: usize) -> String {
 /// `stop_block_for` of the client that a value with no client names (`Agent::DEFAULT`).
 pub fn stop_block(n: usize) -> String {
     stop_block_for(Agent::DEFAULT.spec(), n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zygo_core::plugin_set::ActivePlugin;
+
+    /// A session whose set holds a `zygo-mail` with no store copy: opening it makes the host write a line to
+    /// `session.log`, which shows that a plugin session was opened.
+    fn opened(config: &str) -> bool {
+        let t = tempfile::tempdir().unwrap();
+        let dir = SessionDir::new(t.path().join("session"));
+        dir.create().unwrap();
+        let set = ActiveSet {
+            set_id: "s".into(),
+            plugins: vec![ActivePlugin {
+                name: MAIL_PLUGIN.into(),
+                marketplace: "zygo-default-set".into(),
+                store_dir: t.path().join("gone"),
+                ..Default::default()
+            }],
+            toggles: Vec::new(),
+        };
+        set.save(&dir).unwrap();
+        let cache = t.path().join("cache");
+        let paths = Paths {
+            config_file: t.path().join("config.toml"),
+            sessions_dir: cache.join("sessions"),
+            marketplaces_dir: cache.join("marketplaces"),
+            plugin_store: t.path().join("plugins"),
+            approvals_file: t.path().join("approvals.toml"),
+            usage_db: t.path().join("usage.db"),
+            cache_dir: cache,
+            data_dir: t.path().to_path_buf(),
+        };
+        std::fs::write(&paths.config_file, config).unwrap();
+        let zygo = t.path().join("zygo");
+        let mut lazy = LazyMailPlugin::new(&dir, &paths, &zygo, None, None);
+        let _ = lazy.get();
+        dir.log().exists()
+    }
+
+    #[test] // M4: no mail workspace table, no plugin session
+    fn a_config_with_no_mail_workspace_table_opens_no_plugin_session() {
+        assert!(!opened(""));
+        assert!(!opened("[mail]\nhost = \"studio\"\n"));
+    }
+
+    #[test]
+    fn a_config_with_a_mail_workspace_table_opens_the_plugin_session() {
+        assert!(opened("[mail]\nhost = \"studio\"\n\n[mail.workspace.app]\nsync = \"zygo/mail\"\n"));
+    }
 }

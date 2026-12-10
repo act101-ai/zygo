@@ -238,7 +238,7 @@ fn tools_list_matches_the_goldens() {
         // no machine value (HC§10): the root of this run and the version
         assert!(!text.contains(&*d.path().to_string_lossy()), "{agent}/{kind} holds the temp path");
         assert!(!text.contains(env!("CARGO_PKG_VERSION")), "{agent}/{kind} holds the version");
-        let wake = if *kind == "direct" { zygo_mcp::tools::mail::NO_WAKE } else { zygo_mcp::tools::mail::NO_POLL };
+        let wake = if *kind == "direct" { "Do not poll in a loop." } else { "Do not poll; zygo wakes you when mail arrives." };
         assert_eq!(text.matches(wake).count(), text.matches("\"name\": \"mail_").count(), "{agent}/{kind}");
     }
 }

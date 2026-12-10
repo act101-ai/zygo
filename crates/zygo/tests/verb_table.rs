@@ -9,7 +9,7 @@ use zygo_core::verbs::VERB_SPECS;
 const WORDS: Words = Words { entry: "verb", table: "VERB_SPECS", set: "the module registry" };
 
 /// The verbs that keep an arm of their own in the dispatch: each has a shell path of its own (FM§6.7).
-const OWN_SHELL_PATH: [&str; 4] = ["down", "ls", "decision", "mail"];
+const OWN_SHELL_PATH: [&str; 3] = ["down", "ls", "decision"];
 
 /// The names of `VERB_SPECS`, in table order.
 fn rows() -> Vec<&'static str> {
@@ -72,8 +72,8 @@ fn dispatch_commands() -> Vec<String> {
     names
 }
 
-#[test] // FM§6.7 "The command line": an arm only for a command that is not a verb and for the four own shell paths
-fn verbtable_dispatch_has_an_arm_only_for_a_non_verb_and_the_four_own_shell_paths() {
+#[test] // FM§6.7 "The command line": an arm only for a command that is not a verb and for the three own shell paths
+fn verbtable_dispatch_has_an_arm_only_for_a_non_verb_and_the_three_own_shell_paths() {
     let commands = dispatch_commands();
     assert!(commands.contains(&"claude".to_string()), "the dispatch was not found: {commands:?}");
     let verbs = rows();
@@ -85,7 +85,7 @@ fn verbtable_dispatch_has_an_arm_only_for_a_non_verb_and_the_four_own_shell_path
 }
 
 #[test] // FM§6.7: no other path to a verb in the dispatch (a name compare, a glob of `Cmd`)
-fn verbtable_dispatch_names_no_verb_other_than_the_four_own_shell_paths() {
+fn verbtable_dispatch_names_no_verb_other_than_the_three_own_shell_paths() {
     let body = dispatch_source();
     let named: Vec<&str> = rows().into_iter().filter(|v| !OWN_SHELL_PATH.contains(v) && body.contains(&format!("\"{v}\""))).collect();
     assert_eq!(named, Vec::<&str>::new(), "verb names as string literals in the dispatch of src/cmd/mod.rs");

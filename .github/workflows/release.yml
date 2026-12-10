@@ -139,6 +139,13 @@ jobs:
             echo "test seam in release binary"
             exit 1
           fi
+      - name: Default-set seam check
+        shell: bash
+        run: |
+          if LC_ALL=C grep -aq zygo-default-set "target/${{ matrix.target }}/release/zygo${{ matrix.ext }}"; then
+            echo "default-set test seam in release binary"
+            exit 1
+          fi
       - name: Stage asset
         shell: bash
         run: cp "target/${{ matrix.target }}/release/zygo${{ matrix.ext }}" "zygo-${{ matrix.target }}${{ matrix.ext }}"

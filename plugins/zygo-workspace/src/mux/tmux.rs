@@ -70,7 +70,7 @@ enum Exit {
 /// child that may be reaped. The output is what was read, made into text with `from_utf8_lossy`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn run_bounded(mut cmd: Command, limit: Duration) -> Result<Ran, MuxError> {
-    let limit = crate::mail::wake::bound(limit);
+    let limit = crate::budget::bound(limit);
     if limit.is_zero() {
         return Err(MuxError::TimedOut(limit));
     }
@@ -115,7 +115,7 @@ pub(crate) fn run_bounded(mut cmd: Command, limit: Duration) -> Result<Ran, MuxE
 /// to the stop, as the native runner gives them after its kill of the group; a status the host cannot know is `None`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn run_bounded(cmd: Command, limit: Duration) -> Result<Ran, MuxError> {
-    let limit = crate::mail::wake::bound(limit);
+    let limit = crate::budget::bound(limit);
     if limit.is_zero() {
         return Err(MuxError::TimedOut(limit));
     }
@@ -273,13 +273,6 @@ impl Tmux {
     pub fn server_pid(&self) -> Result<String, MuxError> {
         let out = self.call(&["list-sessions", "-F", "#{pid}"])?;
         Ok(out.lines().next().unwrap_or_default().to_string())
-    }
-
-    /// `run-shell -b <command>` with the call bound (M§7.3 deferred wake, FX-35): the server runs `command` through
-    /// its shell as its own child and the call returns at once. tmux expands formats in `command`, so the caller
-    /// passes it with each `#` doubled (AU55).
-    pub fn run_shell_background(&self, command: &str) -> Result<(), MuxError> {
-        self.run(&["run-shell", "-b", command])
     }
 
     /// The program, then `-S <socket>` when set, then `-u` when `utf8`, with `LC_ALL=C` when `c_locale`.

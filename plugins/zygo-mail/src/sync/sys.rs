@@ -1,6 +1,6 @@
 //! The host calls of mail sync (PH-22): git through `git-ext` (D46, the hardened builder), the OS lock (`lock`, D47),
 //! the secret pass (`secrets`, D48), the detached sync child (`spawn.start`, D44), the wake after an import (M§7.3,
-//! `zygo mail wake`), the `[mail]` section (`core-config`, D47) and the host folder of a root
+//! in the plugin, `crate::wake`), the `[mail]` section (`core-config`, D47) and the host folder of a root
 //! (`invocation.root-path`). The component installs its host at each export call ([`install`]); a test installs its
 //! own. The runner gives the results of `zygo_work::repo::run_whole` and `run_stream`.
 
@@ -65,6 +65,10 @@ pub trait Sys {
     /// The host path of a path in a root (`workspace/...`, `workspace-cache/...`), for git and its arguments; a path
     /// that is already absolute is given as it is.
     fn host_path(&self, p: &Path) -> PathBuf;
+    /// The canonical form of an absolute host path (`probe.realpath`); `None` when it cannot be resolved.
+    fn realpath(&self, p: &Path) -> Option<PathBuf> {
+        std::fs::canonicalize(p).ok()
+    }
     /// A test point between named steps (`zygo_workspace::mail::fire_point`): `Err` stops the step. Production: `Ok`.
     fn point(&self, dir: &Path, name: &'static str) -> Result<(), String> {
         let _ = (dir, name);

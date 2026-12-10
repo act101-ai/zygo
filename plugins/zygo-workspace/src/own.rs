@@ -7,6 +7,10 @@
 use std::path::Path;
 
 use crate::zcore::session_dir::SessionDir;
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::{anyhow, bail};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs, io::Read};
 
 /// The bytes of the file `name` of the session folder `dir`; `None` when it does not exist. A link or a file that is not
 /// a regular file is refused (D2; FIX-22).
@@ -19,8 +23,41 @@ pub fn read(dir: &SessionDir, name: &str) -> anyhow::Result<Option<Vec<u8>>> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        crate::hook::read_session_file(&dir.root.join(name))
+        read_session_file(&dir.root.join(name))
     }
+}
+
+/// The bytes of a file of the session folder (D2; FIX-22): a missing file gives `None`; a link or a file that is not
+/// a regular file is refused. On unix the open is `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`; WASI has neither flag, so in
+/// the component the metadata is checked before the open (the race that remains is inside the session folder).
+#[cfg(not(target_arch = "wasm32"))]
+fn read_session_file(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(m) if m.file_type().is_symlink() => bail!("{}: is a link; not read", path.display()),
+        Ok(m) if !m.is_file() => bail!("{}: is not a regular file; not read", path.display()),
+        _ => {}
+    }
+    let mut o = fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let mut f = match o.open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => bail!("{}: {e}", path.display()),
+    };
+    match f.metadata() {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => bail!("{}: is not a regular file; not read", path.display()),
+        Err(e) => bail!("{}: {e}", path.display()),
+    }
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).map_err(|e| anyhow!("{}: {e}", path.display()))?;
+    Ok(Some(bytes))
 }
 
 /// Replace the file `name` of the session folder `dir` in one rename.

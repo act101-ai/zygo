@@ -395,10 +395,12 @@ fn every_verb_has_a_row_and_a_cli_command() {
     let verbs: BTreeSet<&str> = VERBS.iter().map(|v| v.spec.name).collect();
     assert_eq!(rows, verbs, "SAME and VERBS name different verbs");
     assert!(SAME.iter().all(|r| !NOT_IN_SAME.contains(&r.0)), "a verb of NOT_IN_SAME has a SAME row");
+    // The verb `mail` is the plugin `zygo-mail`'s (PH-21; with no such plugin in the store it exits 1, D16): one home
+    // holds the default set for every verb.
+    let h = tempfile::tempdir().unwrap();
     for name in &verbs {
-        let h = tempfile::tempdir().unwrap();
         let mut c = child(env!("CARGO_BIN_EXE_zygo"));
-        common::scratch_home(&mut c, h.path());
+        common::default_set_home(&mut c, h.path());
         let o = c.args([*name, "--help"]).stdin(Stdio::null()).output().unwrap();
         assert!(o.status.success(), "zygo {name} --help exited {:?}", o.status.code());
     }

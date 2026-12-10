@@ -28,8 +28,8 @@ pub struct Session {
 }
 
 /// Sets the process environment that the tools of a session of [`make`] read: `HOME` is `root` and `ZYGO_CONFIG` is
-/// `root/config.toml`, the config file that `make` writes for the same `root`. `mail::tools` loads the config of
-/// `Paths::from_env()` and not that of the `McpCtx` (crates/zygo-mcp/src/tools/mail.rs:51-54).
+/// `root/config.toml`, the config file that `make` writes for the same `root`. `zygo_mcp::tools::build` opens the plugins with
+/// `Paths::from_env()` and not with the paths of the `McpCtx`.
 ///
 /// A test target calls this one time, from one test, before that test builds a kind. The variables are not restored.
 /// Thus `root` must be a directory that lives until the process ends (for example a leaked `TempDir`), so that no

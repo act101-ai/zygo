@@ -14,7 +14,7 @@ use serde_json::Value;
 use zygo_core::module::HostCtx;
 use zygo_core::paths::Paths;
 use zygo_core::plugin_set::ActiveSet;
-use zygo_plugin_host::session::Session;
+use zygo_plugin_host::session::{Session, SessionOpts};
 use zygo_plugin_host::{Call, Contribution, GitBuilder, Outcome, Point, Reply};
 
 use crate::tool::{McpCtx, Tool, ToolDef, ToolError};
@@ -40,7 +40,9 @@ pub fn open(ctx: &McpCtx, paths: &Paths, git: GitBuilder) -> Option<Session> {
     if set.plugins.is_empty() {
         return None;
     }
-    Some(Session::open(dir, paths, git))
+    // `probe.idle` (host 1.3.0): the core idle rules over the session folders; the plugin `zygo-mail` wakes with it.
+    let opts = SessionOpts { idle: Some(crate::idle::core_idle(paths.sessions_dir.clone())), ..Default::default() };
+    Some(Session::open_with(dir, paths, git, opts))
 }
 
 /// The effective value of the `[features]` key `key` (D21) through the toggles of the process (HC§6.3). A key that is
@@ -55,13 +57,25 @@ fn client_lists(ctx: &McpCtx, name: &str) -> bool {
     name != zygo_core::module::tools::COMPACT || ctx.agent.spec().lists_compact_tool
 }
 
+/// D64: a tool that a first-party plugin owns (`first_party_owner`: `compact`, the work tools, the mail tools,
+/// `workspace_down`) is listed only from that plugin as its first-party identity, never from a plugin of that name
+/// from another source. A tool that no first-party plugin owns is listed from any plugin.
+fn first_party_owns(session: &Session, c: &Contribution) -> bool {
+    match zygo_core::module::first_party_owner(&c.name) {
+        None => true,
+        Some(owner) => c.plugin == owner && session.is_first_party(owner),
+    }
+}
+
 /// The plugin tools of `session`, in the order of PH§6.3, without those of a plugin whose toggle is off (D21) and
-/// without a tool that the client does not list ([`client_lists`]) or that has a core shim ([`crate::tools::shimmed`]). The
-/// definition of each tool is the entry of its name in the plugin's `list()`. A tool with no entry, or whose schema is
-/// not a JSON object, is not listed, with one stderr line; so are the tools of a plugin whose `list()` faults.
+/// without a tool that the client does not list ([`client_lists`]), that has a core shim ([`crate::tools::shimmed`]) or
+/// that a first-party plugin owns and another plugin gives ([`first_party_owns`]). The
+/// definition of each tool is the entry of its name in the plugin's `list()`. A plugin whose `list()` is empty lists no
+/// tool, with no line (its tools depend on the session: `zygo-mail` lists none outside a workspace member, AU58). Else
+/// a tool with no entry, or whose schema is not a JSON object, is not listed, with one stderr line; so are the tools of a plugin whose `list()` faults.
 pub fn tools(ctx: &McpCtx, mut session: Session) -> Vec<PluginTool> {
     let mut contributions = crate::tools::with_host(ctx, |h| session.contributions(Point::Tool, &|k| toggle_on(h, k)));
-    contributions.retain(|c| client_lists(ctx, &c.name) && !crate::tools::shimmed(&c.name));
+    contributions.retain(|c| client_lists(ctx, &c.name) && !crate::tools::shimmed(&c.name) && first_party_owns(&session, c));
     let mut listed: Vec<(String, Option<Vec<zygo_plugin_host::ToolDef>>)> = Vec::new();
     for c in &contributions {
         if listed.iter().any(|(p, _)| *p == c.plugin) {
@@ -81,6 +95,9 @@ pub fn tools(ctx: &McpCtx, mut session: Session) -> Vec<PluginTool> {
     let mut parts = Vec::new();
     for c in contributions {
         let Some((_, Some(defs))) = listed.iter().find(|(p, _)| *p == c.plugin) else { continue };
+        if defs.is_empty() {
+            continue; // the plugin lists no tool in this session (`zygo-mail` outside a workspace member): not a defect
+        }
         let plugin = label(&session, &c.plugin);
         let Some(d) = defs.iter().find(|d| d.name == c.name) else {
             note(&format!("plugin {plugin}: tool {} is not in its tool list; not listed", c.name));
@@ -166,13 +183,19 @@ impl Tool for PluginTool {
             return Err(ToolError::Failed(format!("plugin {} off: faults; tool {name} has no result", self.plugin)));
         }
         match session.call(&self.contribution, Call::ToolCall { args: args.to_string() }) {
-            Outcome::Contributed(Reply::ToolResult(r)) if r.is_error => Err(ToolError::Failed(r.text)),
+            Outcome::Contributed(Reply::ToolResult(r)) if r.is_error => match r.text.strip_prefix(INVALID) {
+                Some(rest) => Err(ToolError::InvalidParams(rest.to_string())),
+                None => Err(ToolError::Failed(r.text)),
+            },
             Outcome::Contributed(Reply::ToolResult(r)) => Ok(Value::String(r.text)),
             Outcome::Contributed(_) => Err(ToolError::Failed(format!("plugin {}: tool {name}: not a tool result", self.plugin))),
             Outcome::Absent(kind) => Err(ToolError::Failed(format!("plugin {}: tool {name}: {}; no result", self.plugin, kind.as_str()))),
         }
     }
 }
+
+/// The marker of an argument error in an error result of a plugin: the rest of the text is invalid params.
+const INVALID: &str = "Invalid params: ";
 
 /// The invalid-params text of `args` for the tool `name` with the input schema `schema`, or `None` when the schema
 /// takes them. The host checks the two rules of a tool schema that it can check without a schema engine: the

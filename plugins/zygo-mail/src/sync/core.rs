@@ -120,7 +120,7 @@ pub fn load_config() -> Result<Config, String> {
     Ok(Config { mail })
 }
 
-/// The mail sync settings of one workspace (S§11, S§7.1; `zygo_config::SyncSettings`).
+/// The mail sync settings of one workspace (S§11, S§7.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncSettings {
     pub branch: String,
@@ -129,7 +129,7 @@ pub struct SyncSettings {
     pub sync_gap: Duration,
 }
 
-/// Why there is no mail sync for a workspace (`zygo_config::SyncOff`).
+/// Why there is no mail sync for a workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncOff {
     NotOn,
@@ -140,7 +140,7 @@ pub enum SyncOff {
     Unconfirmed,
 }
 
-/// `zygo_config::sync_for`: checks in order not on, branch form, host present, host form, `sync_gap` form.
+/// The sync gate of one workspace: checks in order not on, branch form, host present, host form, `sync_gap` form.
 pub fn sync_for(cfg: &Config, ws_name: &str) -> Result<SyncSettings, SyncOff> {
     let ws = cfg.mail.workspace.get(ws_name).ok_or(SyncOff::NotOn)?;
     let branch = ws.sync.as_ref().ok_or(SyncOff::NotOn)?;
@@ -155,7 +155,7 @@ pub fn sync_for(cfg: &Config, ws_name: &str) -> Result<SyncSettings, SyncOff> {
     Ok(SyncSettings { branch: branch.clone(), remote: ws.remote.clone().unwrap_or_else(|| "origin".into()), host: host.clone(), sync_gap })
 }
 
-/// `zygo_workspace::mail::sync_for_workspace` (E AU13, S-G6): `Unconfirmed` when a launch made the state.
+/// [`sync_for`] of the workspace's name (E AU13, S-G6): `Unconfirmed` when a launch made the state.
 pub fn sync_for_workspace(cfg: &Config, ws: &Workspace) -> Result<SyncSettings, SyncOff> {
     match sync_for(cfg, &ws.name) {
         Err(SyncOff::NotOn) => Err(SyncOff::NotOn),

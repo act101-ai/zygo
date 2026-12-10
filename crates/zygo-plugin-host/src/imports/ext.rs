@@ -12,7 +12,7 @@ use zygo_core::file_lock::{FileLock, Mode, NotLocked, TryLockError};
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 
-use super::env::{ConfigScope, Grant};
+use super::env::{ConfigScope, Grant, IdleAnswer};
 use super::roots::{self, Access};
 use crate::manifest::CREDENTIAL_SECTIONS;
 
@@ -251,6 +251,15 @@ pub(crate) fn probe_right(g: &Grant) -> Result<(), String> {
     }
 }
 
+/// `probe.idle`: the idle rules of the caller's prober for the session `session`, the proxy status read bounded by
+/// `timeout`; an error text when the caller is not the first-party `zygo-mail` or the host has no prober.
+pub(crate) fn idle(g: &Grant, session: &str, timeout: Duration) -> Result<IdleAnswer, String> {
+    if !g.idle {
+        return Err(format!("probe.idle is for the first-party plugin {} only", crate::first_party::IDLE));
+    }
+    g.env.idle.as_ref().ok_or_else(|| "no idle probe: this host has no idle rules".to_string())?.idle(session, timeout)
+}
+
 /// `probe.link-count`: the number of hard links of an absolute path, the link itself when `follow` is false; none for
 /// a path that is not there, not absolute, or on a system with no link count.
 pub(crate) fn link_count(path: &str, follow: bool) -> Option<u32> {
@@ -476,6 +485,7 @@ mod tests {
             usage_db: None,
             work_facts: None,
             text_secret: None,
+            idle: None,
         };
         Grant::new(&m, false, Arc::new(env))
     }

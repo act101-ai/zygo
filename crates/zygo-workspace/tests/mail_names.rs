@@ -10,7 +10,9 @@ use zygo_config::MailConfig;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_workspace::mail::names::{members, resolve, sender, Target};
-use zygo_workspace::mail::{mail_dir, send, MailError, Message, Refused, SendReport, Sent, BODY_MAX, SUBJECT_MAX};
+mod mail_send;
+use mail_send::{send, Refused, SendReport, Sent};
+use zygo_workspace::mail::{mail_dir, MailError, Message, BODY_MAX, SUBJECT_MAX};
 use zygo_workspace::state::{MemberRecord, Phase, Store, Workspace};
 
 const ID: &str = "0123456789abcdef";

@@ -171,6 +171,7 @@ mod tests {
             usage_db: Some(dir.join("usage.db")),
             work_facts: facts.map(str::to_string),
             text_secret: None,
+            idle: None,
         };
         Grant::new(&m, first_party, Arc::new(env))
     }

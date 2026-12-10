@@ -1,7 +1,6 @@
 //! Workspace mail: the message file and the maildir store (M§5). Owner: nodes ML-2, ML-4, ML-6.
 pub mod names;
 pub mod store;
-pub mod wake;
 
 use std::fmt;
 use std::fs;
@@ -315,18 +314,6 @@ fn remove_entry(path: &Path) -> std::io::Result<bool> {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         Err(e) => Err(named(e)),
-    }
-}
-
-/// The mail sync settings of the workspace `ws` (E AU13, S-G6): [`crate::zc::sync_for`] of its name, but
-/// `SyncOff::Unconfirmed` when user config turns sync on and a launch made the state (`auto_enlisted`). A clone whose
-/// folder has the name of a configured workspace thus starts no sync until a person runs `zygo up` or `zygo mail
-/// sync` there. With no sync key the answer is `NotOn`, as before.
-pub fn sync_for_workspace(cfg: &crate::zc::Config, ws: &Workspace) -> Result<crate::zc::SyncSettings, crate::zc::SyncOff> {
-    match crate::zc::sync_for(cfg, &ws.name) {
-        Err(crate::zc::SyncOff::NotOn) => Err(crate::zc::SyncOff::NotOn),
-        _ if ws.auto_enlisted => Err(crate::zc::SyncOff::Unconfirmed),
-        r => r,
     }
 }
 

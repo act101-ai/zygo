@@ -10,8 +10,9 @@ interface = [1]
 wasm = "plugin.wasm"
 toggle = "mail"
 fs = ["workspace"]
-# The wake after a send or an import runs `zygo mail wake` (M§7.3); the sync child is `zygo mail sync --ws-id <id>
-# --background`, started detached (`spawn.start`, D44). git (`git-ext`, D46) runs the side branch and the anonymous
+# The wake after a send or an import (M§7.3) is in the plugin: `tmux` finds the pane and types the keys (`exec`),
+# `sessions` says which launcher is live, and `probe.idle` (`zygo:host@1.3.0`) gives the idle rules of the core. The
+# sync child is `zygo mail sync --ws-id <id> --background`, started detached (`spawn.start`, D44). git (`git-ext`, D46) runs the side branch and the anonymous
 # `ls-remote` of the public check; `probe` reads the identity of the sync state folder; `secrets` is the secret pass.
 exec = ["zygo", "tmux"]
 inherit_env = ["zygo", "tmux"]

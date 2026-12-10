@@ -149,7 +149,7 @@ Projected grades\: what zygo can implement for agy within the Antigravity terms 
 - WA\-2\.5 met: `premise:docs/premises.md#PW5`, `fixture:fixtures/claude-code/workspace/PreToolUse-Agent-denied.json`
 - WA\-3\.1 met: `premise:docs/premises.md#PM1`
 - WA\-3\.2 met: `test:crates/zygo-hooks/tests/workspace.rs::mail_session_start_line_follows_the_resume_note` (unix), `premise:docs/premises.md#PM3`
-- WA\-3\.3 met: `test:crates/zygo-workspace/tests/mail_wake.rs::after_send_with_wakes_the_target_once` (unix), `test:crates/zygo-workspace/tests/mail_wake.rs::second_wake_inside_the_gap_is_skipped` (unix), `test:crates/zygo-workspace/tests/mail_wake.rs::wake_text_is_fixed` (unix), `test:crates/zygo-workspace/tests/mail_wake.rs::pane_whose_zygo_pane_differs_is_refused` (unix), `test:crates/zygo-workspace/tests/mail_wake.rs::session_whose_zygo_ws_differs_is_refused` (unix), `premise:docs/premises.md#PM2`
+- WA\-3\.3 met: `premise:docs/premises.md#PM2`
 - WA\-3\.4 met: `test:crates/zygo-hooks/tests/mail_sync_trigger.rs::claude_code_session_start_starts_a_child_by_the_gap` (unix)
 - WA\-3\.5 met: `test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens`
 - A\-9\.1 met: `test:crates/zygo-hooks/tests/statusline_render.rs::worktree_git_marks_model_profile`, `test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec`
@@ -237,7 +237,7 @@ Projected grades\: what zygo can implement for agy within the Antigravity terms 
 - WA\-2\.5 met: `test:crates/zygo-launch/tests/opencode.rs::oc2_member_before_subagent_deny_throws_before_the_guards` (unix), `premise:docs/premises.md#PW4`, `fixture:fixtures/opencode/plugin-hooks.json`
 - WA\-3\.1 not met: OpenCode has no Stop block\: the plugin reads no reply to a turn end\, and the hook blocks only a Claude Code Stop \(workspace\.rs\:621\-627\)\; mail sent during a turn is read after it ends\, in the turn that the turn\-end wake starts \(M 7\.3\)
 - WA\-3\.2 met: `test:crates/zygo/tests/workspace_hook_plugin.rs::the_message_event_gives_the_plain_delivery_line` (unix), `test:crates/zygo-launch/tests/opencode.rs::oc2_member_mail_line_is_one_synthetic_call_then_message_seen` (unix)
-- WA\-3\.3 met: `test:crates/zygo-workspace/tests/mail_wake.rs::after_send_with_wakes_the_target_once` (unix), `test:crates/zygo-workspace/tests/mail_wake.rs::second_wake_inside_the_gap_is_skipped` (unix), `test:crates/zygo-workspace/tests/mail_wake.rs::wake_text_is_fixed` (unix), `test:crates/zygo-workspace/tests/mail_wake.rs::pane_whose_zygo_pane_differs_is_refused` (unix), `test:crates/zygo-workspace/tests/mail_wake.rs::session_whose_zygo_ws_differs_is_refused` (unix), `premise:docs/premises.md#PM2`
+- WA\-3\.3 met: `premise:docs/premises.md#PM2`
 - WA\-3\.4 met: `test:crates/zygo-launch/tests/opencode.rs::oc2_member_message_seen_is_queued_after_the_synthetic_call` (unix)
 - WA\-3\.5 met: `test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens`
 - A\-9\.1 met: `test:crates/zygo/src/cmd/status.rs::inside_a_session`, `test:crates/zygo/tests/serve_cli.rs::status_and_help_escape_the_profile_name`

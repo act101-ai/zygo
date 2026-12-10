@@ -1,9 +1,8 @@
 //! MS-3: mail sync config keys, forms and per-workspace resolution (mail sync design S§11, S§7.1, S-C6, S-G6;
-//! S§19 #7 config parts, #25).
+//! S§19 #7 config parts, #25). The resolution per workspace (`sync_for`) is the plugin's: `plugins/zygo-mail/tests/sync_for.rs`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use zygo_config::layers::load_with_repo_reader;
 use zygo_config::*;
@@ -52,10 +51,6 @@ fn violations(user: &str) -> Vec<String> {
     check(&loaded(user).config).iter().map(|v| format!("{:?} {v}", v.severity)).collect()
 }
 
-fn sync(user: &str, ws: &str) -> Result<SyncSettings, SyncOff> {
-    sync_for(&loaded(user).config, ws)
-}
-
 /// The merged config when the `.zygo.toml` read returns `repo` through the real filter (no git call, no time bound).
 fn with_repo_file(user: &str, repo: &str) -> Merged {
     let cx = ctx(user, None, Some(PathBuf::from("repo")));
@@ -87,10 +82,6 @@ fn defaults_and_the_s11_example() {
         assert_eq!(m.source_of(k), Layer::User, "{k}");
     }
     assert_eq!(violations(S11), Vec::<String>::new());
-    assert_eq!(
-        sync_for(&m.config, "zygo"),
-        Ok(SyncSettings { branch: "zygo/mail".into(), remote: "origin".into(), host: "studio-2".into(), sync_gap: Duration::from_secs(60) })
-    );
 }
 
 #[test]
@@ -134,25 +125,21 @@ fn valid_sync_branch_edges() {
 fn check_refuses_forms_at_the_edges() {
     let user = "[mail]\nhost = \"a\"\n[mail.workspace.zygo]\nsync = \"main\"\n";
     assert_eq!(violations(user), [format!("Error mail.workspace.zygo.sync: {SYNC_FORM}")]);
-    assert_eq!(sync(user, "zygo"), Err(SyncOff::BadBranch));
     let (max, over) = ("a".repeat(32), "a".repeat(33));
     for (v, ok) in [("a", true), (max.as_str(), true), ("-a", false), (over.as_str(), false), ("A", false)] {
         let want = |path: &str| if ok { Vec::<String>::new() } else { vec![format!("Error {path}: {HOST_FORM}")] };
         assert_eq!(violations(&format!("[mail]\nhost = \"{v}\"\n")), want("mail.host"), "{v:?}");
         let ws = format!("[mail]\nhost = \"a\"\n[mail.workspace.zygo]\nsync = \"zygo/mail\"\nhost = \"{v}\"\n");
         assert_eq!(violations(&ws), want("mail.workspace.zygo.host"), "{v:?}");
-        assert_eq!(sync(&ws, "zygo").map(|s| s.host), if ok { Ok(v.to_string()) } else { Err(SyncOff::BadHost) }, "{v:?}");
         let br = format!("[mail]\nhost = \"a\"\n[mail.workspace.zygo]\nsync = \"zygo/{v}\"\n");
         let want_br: Vec<String> = if ok { vec![] } else { vec![format!("Error mail.workspace.zygo.sync: {SYNC_FORM}")] };
         assert_eq!(violations(&br), want_br, "{v:?}");
-        assert_eq!(sync(&br, "zygo").map(|s| s.branch), if ok { Ok(format!("zygo/{v}")) } else { Err(SyncOff::BadBranch) }, "{v:?}");
     }
     // no message echoes a value
     let odd = "[mail]\nhost = \"a\"\n[mail.workspace.my-ws]\nsync = \"zygo/Bad-Branch\"\nhost = \"Bad-Host\"\n";
     let v = violations(odd);
     assert_eq!(v, [format!("Error mail.workspace.my-ws.sync: {SYNC_FORM}"), format!("Error mail.workspace.my-ws.host: {HOST_FORM}")]);
     assert!(v.iter().all(|l| !l.contains("Bad-")), "{v:?}");
-    assert_eq!(sync(odd, "my-ws"), Err(SyncOff::BadBranch));
     // the table key is a W§5 workspace name; the path quotes a key that is not bare
     let max = "a".repeat(32);
     for ok in ["a", "0", "-", "my-ws", max.as_str()] {
@@ -171,7 +158,6 @@ fn check_refuses_forms_at_the_edges() {
 fn check_names_mail_host_when_sync_has_no_host() {
     let user = "[mail.workspace.zygo]\nsync = \"zygo/mail\"\n";
     assert_eq!(violations(user), [format!("Error mail.host: {NO_HOST}")]);
-    assert_eq!(sync(user, "zygo"), Err(SyncOff::NoHost));
     // one line for any number of workspaces with no host
     let two =
         "[mail.workspace.a]\nsync = \"zygo/mail\"\n[mail.workspace.b]\nsync = \"zygo/mail\"\nhost = \"b\"\n[mail.workspace.c]\nsync = \"zygo/x\"\n";
@@ -188,55 +174,21 @@ fn check_names_mail_host_when_sync_has_no_host() {
 }
 
 #[test]
-fn workspace_host_overrides_mail_host() {
-    let user = "[mail]\nhost = \"a\"\n[mail.workspace.zygo]\nsync = \"zygo/mail\"\nhost = \"b\"\n[mail.workspace.other]\nsync = \"zygo/x\"\n";
-    let c = loaded(user).config;
-    assert_eq!(sync_for(&c, "zygo").map(|s| s.host), Ok("b".into()));
-    assert_eq!(sync_for(&c, "other").map(|s| s.host), Ok("a".into()));
-    // a bad workspace host is not replaced by a good [mail] host
-    assert_eq!(sync("[mail]\nhost = \"a\"\n[mail.workspace.zygo]\nsync = \"zygo/mail\"\nhost = \"B\"\n", "zygo"), Err(SyncOff::BadHost));
+fn a_bad_mail_host_is_one_violation_whatever_the_workspace_host() {
     // a bad [mail] host with no workspace host
     let bad = "[mail]\nhost = \"-a\"\n[mail.workspace.zygo]\nsync = \"zygo/mail\"\n";
-    assert_eq!(sync(bad, "zygo"), Err(SyncOff::BadHost));
     assert_eq!(violations(bad), [format!("Error mail.host: {HOST_FORM}")]);
     // a good workspace host wins over a bad [mail] host (the check still reports mail.host)
     let ok = "[mail]\nhost = \"-a\"\n[mail.workspace.zygo]\nsync = \"zygo/mail\"\nhost = \"b\"\n";
-    assert_eq!(sync(ok, "zygo").map(|s| s.host), Ok("b".into()));
     assert_eq!(violations(ok), [format!("Error mail.host: {HOST_FORM}")]);
 }
 
 #[test]
-fn remote_defaults_to_origin() {
-    assert_eq!(
-        sync(&on("60s"), "zygo"),
-        Ok(SyncSettings { branch: "zygo/mail".into(), remote: "origin".into(), host: "a".into(), sync_gap: Duration::from_secs(60) })
-    );
-    let up = "[mail]\nhost = \"a\"\n[mail.workspace.zygo]\nsync = \"zygo/mail\"\nremote = \"upstream\"\n";
-    assert_eq!(sync(up, "zygo").map(|s| s.remote), Ok("upstream".into()));
-}
-
-#[test]
-fn no_sync_key_is_not_on() {
-    assert_eq!(sync("", "zygo"), Err(SyncOff::NotOn));
-    assert_eq!(sync("[mail]\nhost = \"a\"\n", "zygo"), Err(SyncOff::NotOn));
-    assert_eq!(sync("[mail]\nhost = \"a\"\n[mail.workspace.zygo]\nremote = \"origin\"\nhost = \"b\"\n", "zygo"), Err(SyncOff::NotOn));
-    // another workspace's opt-in does not turn this one on (S-G6)
-    assert_eq!(sync("[mail]\nhost = \"a\"\n[mail.workspace.other]\nsync = \"zygo/mail\"\n", "zygo"), Err(SyncOff::NotOn));
-    // order: NotOn, BadBranch, NoHost/BadHost, BadGap
-    assert_eq!(sync("[mail]\nhost = \"-a\"\nsync_gap = \"x\"\n", "zygo"), Err(SyncOff::NotOn));
-    assert_eq!(sync("[mail]\nsync_gap = \"x\"\n[mail.workspace.zygo]\nsync = \"main\"\n", "zygo"), Err(SyncOff::BadBranch));
-    assert_eq!(sync("[mail]\nsync_gap = \"x\"\n[mail.workspace.zygo]\nsync = \"zygo/mail\"\n", "zygo"), Err(SyncOff::NoHost));
-    assert_eq!(sync("[mail]\nhost = \"-a\"\nsync_gap = \"x\"\n[mail.workspace.zygo]\nsync = \"zygo/mail\"\n", "zygo"), Err(SyncOff::BadHost));
-}
-
-#[test]
 fn sync_gap_forms() {
-    for (gap, secs) in [("0s", 0), ("60s", 60), ("5m", 300), ("2h", 7200)] {
-        assert_eq!(sync(&on(gap), "zygo").map(|s| s.sync_gap), Ok(Duration::from_secs(secs)), "{gap}");
+    for gap in ["0s", "60s", "5m", "2h"] {
         assert_eq!(violations(&on(gap)), Vec::<String>::new(), "{gap}");
     }
     for gap in ["1d", "60", "", "1w", "-1s", "1.5m", "60S", "s"] {
-        assert_eq!(sync(&on(gap), "zygo"), Err(SyncOff::BadGap), "{gap}");
         assert_eq!(violations(&on(gap)), [format!("Error mail.sync_gap: {GAP_FORM}")], "{gap}");
     }
 }
@@ -248,12 +200,12 @@ fn team_layer_drops_mail_sync_keys() {
     let m = load(&ctx("", Some(team), None).c).unwrap();
     assert_eq!(m.warnings, [MAIL_TEAM]);
     assert_eq!(m.config.mail, MailConfig::default());
-    assert_eq!(sync_for(&m.config, "zygo"), Err(SyncOff::NotOn));
     // the user's opt-in holds in a team session
     let user = "[mail]\nhost = \"a\"\n[mail.workspace.zygo]\nsync = \"zygo/mail\"\n";
     let m = load(&ctx(user, Some(team), None).c).unwrap();
     assert_eq!(m.warnings, [MAIL_TEAM]);
-    assert_eq!(sync_for(&m.config, "zygo").map(|s| (s.host, s.sync_gap)), Ok(("a".into(), Duration::from_secs(60))));
+    assert_eq!((m.config.mail.host.as_deref(), m.config.mail.sync_gap.as_str()), (Some("a"), "60s"));
+    assert_eq!(m.config.mail.workspace["zygo"].sync.as_deref(), Some("zygo/mail"));
 }
 
 #[test]
@@ -262,7 +214,6 @@ fn repo_file_drops_mail_sync_keys() {
     let m = with_repo_file("", repo);
     assert_eq!(m.warnings, [MAIL_REPO]);
     assert_eq!(m.config.mail, MailConfig::default());
-    assert_eq!(sync_for(&m.config, "zygo"), Err(SyncOff::NotOn));
 }
 
 #[test]
@@ -286,8 +237,6 @@ fn repo_file_cannot_change_the_user_opt_in() {
     assert_eq!(m.warnings, [MAIL_REPO]);
     assert_eq!((m.config.mail.host.as_deref(), m.config.mail.sync_gap.as_str()), (Some("a"), "5m"));
     assert_eq!((m.source_of("mail.host"), m.source_of("mail.sync_gap")), (Layer::User, Layer::User));
-    assert_eq!(
-        sync_for(&m.config, "zygo"),
-        Ok(SyncSettings { branch: "zygo/mail".into(), remote: "origin".into(), host: "a".into(), sync_gap: Duration::from_secs(300) })
-    );
+    let w = &m.config.mail.workspace["zygo"];
+    assert_eq!((w.sync.as_deref(), w.remote.as_deref(), w.host.as_deref()), (Some("zygo/mail"), None, None));
 }

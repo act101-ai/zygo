@@ -57,12 +57,18 @@ use client::opencode::LaunchOpenCode;
 use verbs::{VerbCtx, VERBS};
 pub use zygo_config::display::EscapedLines;
 
+/// Writes `text` to stdout and flushes; the error of a failed write is the result.
+pub fn write_out(text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    out.write_all(text.as_bytes()).and_then(|()| out.flush())
+}
+
 /// Writes `text` to stdout and flushes. A closed reader (`BrokenPipe`) ends the write silently; any other error is one
 /// stderr line. Never panics and never changes the exit status (`print!` panics on any write error).
 pub fn print_out(text: &str) {
     use std::io::Write;
-    let mut out = std::io::stdout().lock();
-    if let Err(e) = out.write_all(text.as_bytes()).and_then(|()| out.flush())
+    if let Err(e) = write_out(text)
         && e.kind() != std::io::ErrorKind::BrokenPipe
     {
         let _ = writeln!(std::io::stderr(), "zygo: cannot write to stdout: {e}");
@@ -142,11 +148,6 @@ pub(crate) fn user_merged_or_exit(paths: &Paths, verb: &str) -> Result<zygo_conf
 /// The user config only (D3, AU10, AU22): no repository and no team layer.
 pub(crate) fn user_config(paths: &Paths) -> Result<zygo_config::Config, zygo_config::ConfigError> {
     user_merged(paths).map(|m| m.config)
-}
-
-/// `user_config` for a CLI arm (D3): a load error prints `zygo <verb>: <error escaped>` and gives exit 11.
-pub(crate) fn user_config_or_exit(paths: &Paths, verb: &str) -> Result<zygo_config::Config, i32> {
-    user_merged_or_exit(paths, verb).map(|m| m.config)
 }
 
 /// The D10 text of a failed `std::env::current_dir()`, without the `zygo: ` prefix.
@@ -462,8 +463,6 @@ enum Cmd {
     Workspace(VerbArgs),
     /// Workspace tools: forget, forget-pane
     Ws(ws::WsArgs),
-    /// Workspace mail: send, read, ls, watch, sync
-    Mail(mail::MailArgs),
     /// The lead edit count: type /zygo:lead-edit reset in the session
     LeadEdit {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -674,13 +673,49 @@ fn verb_gate(c: &Cmd) -> Option<i32> {
 }
 
 /// The commands that run no results sweep and no mail sweep at their start: hooks and `zygo mcp` (time-bounded; C6),
-/// `zygo ws` (AU71), the sync child `zygo mail sync --background` (AU71; mail sync design S§17 row `cmd/mod.rs`) and
-/// the refused shell form `zygo lead-edit` (L§6.11: its handler refuses it, and it changes no file).
+/// `zygo ws` (AU71) and the refused shell form `zygo lead-edit` (L§6.11: its handler refuses it, and it changes no file).
 fn skips_sweep(c: &Cmd) -> bool {
     match c {
         Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) | Cmd::LeadEdit { .. } | Cmd::BgMark { .. } => true,
-        Cmd::Mail(mail::MailArgs { sub: Some(mail::MailCmd::Sync(s)) }) => s.background,
         _ => false,
+    }
+}
+
+/// Whether a plugin verb runs the sweeps at its start: only `mail` (as before its move to the plugin, M§5, AU71), and not
+/// its sync child `zygo mail sync --ws-id <id> --background` (mail sync design S§17 row `cmd/mod.rs`) and not the hook's
+/// own-pane wake `zygo mail wake-own ...`, which runs inside the time limit of a hook (as hooks, [`skips_sweep`]). The
+/// verb `mail` has no core command, so the tokens after it name these forms.
+fn fallback_sweeps(name: &str, args: &[String]) -> bool {
+    name == "mail" && !is_sync_child(name, args) && args.first().map(String::as_str) != Some("wake-own")
+}
+
+/// Whether the call is the hidden sync child `zygo mail sync --ws-id <id> --background`: the verb `mail` with
+/// `--background` among its arguments (mail sync design S§8.1). The child prints nothing and exits 101 on a fault.
+pub(crate) fn is_sync_child(name: &str, args: &[String]) -> bool {
+    name == "mail" && args.iter().any(|a| a == "--background")
+}
+
+/// The steps before a plugin verb runs: the sweeps of a command start for `mail` ([`fallback_sweeps`]), and the OP5 check
+/// of `mail` (native Windows has no workspace features). `Some`: the exit code that ends the command.
+fn before_plugin_verb(name: &str, args: &[String]) -> Option<i32> {
+    if fallback_sweeps(name, args) {
+        command_sweeps();
+    }
+    if name == "mail" {
+        op5_exit()
+    } else {
+        None
+    }
+}
+
+/// The sweeps at the start of a command (§10.1, N71, M§5): results of ended sessions, then the mail sweep. I/O errors
+/// are ignored.
+fn command_sweeps() {
+    let p = Paths::from_env();
+    zygo_results::sweep(&p.cache_dir, &p.workspace_cache_dir(), SystemTime::now());
+    // OP5: native Windows has no workspace features, so it has no mail sweep (the cfg of `op5`).
+    if !cfg!(windows) {
+        mail::sweep(&p, SystemTime::now());
     }
 }
 
@@ -740,6 +775,9 @@ pub fn run() -> i32 {
                 && let Some(name) = std::env::args().nth(1)
             {
                 let args: Vec<String> = std::env::args().skip(2).collect();
+                if let Some(code) = before_plugin_verb(&name, &args) {
+                    return code;
+                }
                 if let Some(code) = plugin_verbs::run_code(&name, &args, std::io::IsTerminal::is_terminal(&std::io::stdout())) {
                     return code;
                 }
@@ -755,19 +793,13 @@ pub fn run() -> i32 {
     // `zygo mcp` (time-bounded; C6), `zygo ws`, `zygo mail sync --background` (AU71; mail sync design S§17) and the
     // refused `zygo lead-edit` (L§6.11). I/O errors are ignored; the mail sweep (M§5) runs under the same rule.
     if !skips_sweep(&cli.command) {
-        let p = Paths::from_env();
-        zygo_results::sweep(&p.cache_dir, &p.workspace_cache_dir(), SystemTime::now());
-        // OP5: native Windows has no workspace features, so it has no mail sweep (the cfg of `op5`).
-        if !cfg!(windows) {
-            mail::sweep(&p, SystemTime::now());
-        }
+        command_sweeps();
     }
     if migrates(&cli.command) {
         migrate_state();
     }
     let command = match cli.command {
         Cmd::Ws(a) => return ws::dispatch(a),
-        Cmd::Mail(a) => return mail::run(a),
         c => c,
     };
     // FM§6.7: an arm only for a command that is not a verb and for the verbs with a shell path of their own (`down`,
@@ -868,79 +900,18 @@ mod tests {
         assert!(Cli::command().render_help().to_string().contains("Decision records: new, ls, show, deps, check"));
     }
 
-    #[test] // M§8 CLI rows send, read, ls
-    fn mail_args_parse() {
-        use super::mail::{MailArgs, MailCmd};
-        use std::path::PathBuf;
-        let mail = |a: &[&str]| -> Result<MailArgs, clap::Error> {
-            let argv: Vec<&str> = ["zygo", "mail"].iter().chain(a).copied().collect();
-            Cli::try_parse_from(argv).map(|c| match c.command {
-                Cmd::Mail(m) => m,
-                _ => panic!("not mail"),
-            })
-        };
-        let Some(MailCmd::Send { to, subject, file, stdin }) = mail(&["send", "bob", "--subject", "s", "--file", "f"]).unwrap().sub else { panic!() };
-        assert_eq!((to.as_str(), subject.as_deref(), file, stdin), ("bob", Some("s"), Some(PathBuf::from("f")), None));
-        let Some(MailCmd::Send { stdin, .. }) = mail(&["send", "bob", "-"]).unwrap().sub else { panic!() };
-        assert_eq!(stdin.as_deref(), Some("-"));
-        assert!(mail(&["send", "bob", "--file", "f", "-"]).is_err());
-        assert!(mail(&["send", "bob", "x"]).is_err());
-        let Some(MailCmd::Read { name, max }) = mail(&["read", "--name", "n", "--max", "3"]).unwrap().sub else { panic!() };
-        assert_eq!((name.as_deref(), max), (Some("n"), 3));
-        let Some(MailCmd::Read { max, .. }) = mail(&["read"]).unwrap().sub else { panic!() };
-        assert_eq!(max, 10);
-        let Some(MailCmd::Ls { name }) = mail(&["ls", "bob"]).unwrap().sub else { panic!() };
-        assert_eq!(name.as_deref(), Some("bob"));
-        assert!(mail(&[]).unwrap().sub.is_none());
-    }
-
     #[test] // AU71, S§17 row cmd/mod.rs: the sweep rule
     fn sweep_skips_hooks_mcp_ws_and_mail_sync_background() {
         // U2
         let cmd = |a: &[&str]| Cli::try_parse_from(a).unwrap().command;
-        assert!(super::skips_sweep(&cmd(&["zygo", "mail", "sync", "--ws-id", "0123456789abcdef", "--background"])));
         assert!(super::skips_sweep(&cmd(&["zygo", "ws", "forget", "app"])));
         assert!(super::skips_sweep(&cmd(&["zygo", "mcp"])));
-        assert!(!super::skips_sweep(&cmd(&["zygo", "mail", "sync"])));
-        assert!(!super::skips_sweep(&cmd(&["zygo", "mail", "ls"])));
         assert!(!super::skips_sweep(&cmd(&["zygo", "status"])));
-    }
-
-    #[test] // S§8.1 row 4, AU44: the options of zygo mail sync and the hidden child form
-    fn mail_sync_args_parse() {
-        // U1
-        use super::mail::{MailArgs, MailCmd, SyncArgs};
-        let sync = |a: &[&str]| -> Result<SyncArgs, clap::Error> {
-            let argv: Vec<&str> = ["zygo", "mail", "sync"].iter().chain(a).copied().collect();
-            match Cli::try_parse_from(argv)?.command {
-                Cmd::Mail(MailArgs { sub: Some(MailCmd::Sync(s)) }) => Ok(s),
-                _ => panic!("not mail sync"),
-            }
-        };
-        let s = sync(&[]).unwrap();
-        assert!(s.name.is_none() && !s.prune && !s.take_host && !s.new_identity && s.drop_host.is_none() && !s.yes);
-        assert!(s.ws_id.is_none() && !s.background);
-        let s = sync(&["--name", "app", "--prune"]).unwrap();
-        assert_eq!((s.name.as_deref(), s.prune), (Some("app"), true));
-        let s = sync(&["--drop-host", "b", "--yes"]).unwrap();
-        assert_eq!((s.drop_host.as_deref(), s.yes), (Some("b"), true));
-        assert!(sync(&["--take-host"]).unwrap().take_host);
-        assert!(sync(&["--new-identity"]).unwrap().new_identity);
-        let s = sync(&["--ws-id", "0123456789abcdef", "--background"]).unwrap();
-        assert_eq!((s.ws_id.as_deref(), s.background), (Some("0123456789abcdef"), true));
-        for bad in [
-            &["--yes"][..],
-            &["--prune", "--take-host"],
-            &["--take-host", "--new-identity"],
-            &["--new-identity", "--drop-host", "b"],
-            &["--prune", "--drop-host", "b"],
-            &["--ws-id", "0123456789abcdef"],
-            &["--background"],
-            &["--ws-id", "0123456789abcdef", "--background", "--name", "app"],
-            &["--ws-id", "0123456789abcdef", "--background", "--take-host"],
-            &["--ws-id", "0123456789abcdef", "--background", "--drop-host", "b"],
-        ] {
-            assert!(sync(bad).is_err(), "{bad:?}");
-        }
+        // The verb `mail` is the plugin's: its sync child is named by the fallback's tokens.
+        let t = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(!super::fallback_sweeps("mail", &t(&["sync", "--ws-id", "0123456789abcdef", "--background"])));
+        assert!(super::fallback_sweeps("mail", &t(&["sync"])));
+        assert!(super::fallback_sweeps("mail", &t(&["ls"])));
+        assert!(!super::fallback_sweeps("other", &t(&["ls"])));
     }
 }

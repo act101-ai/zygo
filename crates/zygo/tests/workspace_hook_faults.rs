@@ -248,7 +248,8 @@ fn a_wake_with_slow_waits_replies_inside_the_host_limit_and_counts_no_fault() {
     state(&r, running("opencode"));
     put_new(&r, 1);
     // A live, idle session: `token`, a held `pid` lock, `activity.json` not busy, and a proxy that answers after 0.8 s
-    // (the status read of 1 s), then a tmux whose five calls (checks and keys) take 1.2 s each (bound 2 s).
+    // (the status read of 1 s), then a tmux whose calls (checks and keys) take 1.2 s each. The wake is the child `zygo
+    // mail wake-own` of the plugin `zygo-mail`: it cuts each wait to its own budget, so the later tmux calls stop early.
     let d = &r.dir.root;
     std::fs::write(d.join("token"), "t").unwrap();
     std::fs::write(d.join("activity.json"), r#"{"version":1,"busy":false}"#).unwrap();

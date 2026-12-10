@@ -21,7 +21,7 @@ use zygo_mail::sync::env::{self, Crash, Env, Seam, Spawner, Verdict, Wake};
 use zygo_mail::sync::state::load;
 use zygo_mail::sync::sync::{run_with_deadline, Mode, Opts, Report, SyncError};
 use zygo_mail::sync::ulid::Ulid;
-/// The wake text of the core (`zygo_workspace::mail::wake::WAKE_TEXT`), which [`StubWake`] records.
+/// The wake text of the plugin (`zygo_mail::wake::WAKE_TEXT`), which [`StubWake`] records.
 const WAKE_TEXT: &str = "zygo: you have mail; read it with mail_read";
 use zygo_mail::store::Workspace;
 

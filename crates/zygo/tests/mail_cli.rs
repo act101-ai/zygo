@@ -7,13 +7,11 @@ mod e2e;
 
 #[cfg(unix)]
 mod unix {
-    use std::cell::{Cell, RefCell};
     use std::ffi::OsStr;
     use std::path::{Path, PathBuf};
     use std::process::{Output, Stdio};
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    use zygo_config::MailConfig;
     use zygo_core::Agent;
     use zygo_workspace::mail::{mail_dir, store, BODY_MAX};
     use zygo_workspace::state::{MemberRecord, Workspace};
@@ -46,9 +44,20 @@ mod unix {
 
     /// Fixture mail from `cli` at `T0 + n s`; returns the id.
     fn put(h: &Harness, w: &Workspace, to: &str, subject: &str, body: &str, n: u64) -> String {
-        let r = zygo_workspace::mail::send(&h.paths, w, None, to, subject, body, &MailConfig::default(), t0() + Duration::from_secs(n)).unwrap();
-        assert!(r.refused.is_empty());
-        r.sent[0].id.clone()
+        let d = zygo_workspace::mail::Delivery::begin(&zygo_workspace::state::Store::open(&h.paths, &w.id), zygo_workspace::mail::MAIL_LOCK_WAIT)
+            .unwrap();
+        let sender = zygo_workspace::mail::names::sender(d.workspace(), None);
+        let targets = zygo_workspace::mail::names::resolve(d.workspace(), to, None).unwrap();
+        let ids: Vec<String> = targets
+            .into_iter()
+            .map(|t| {
+                let label = t.name.unwrap_or_else(|| t.key.clone());
+                let m = zygo_workspace::mail::Message::new(&sender, &label, subject, body, t0() + Duration::from_secs(n)).unwrap();
+                d.deliver(&t.key, &label, &m, zygo_config::MailConfig::default().max_unread).unwrap();
+                m.id
+            })
+            .collect();
+        ids[0].clone()
     }
 
     /// `zygo <args>` in the workspace `WS_ID`, with `extra` set.
@@ -148,6 +157,165 @@ mod unix {
         assert_eq!(out(&o), format!("sent {} to elena (no pane: zygo cannot wake it; it reads at its turn end or its next prompt)\n", m[0].id));
         // E§13 item 5: no tmux call.
         assert!(!calls.exists(), "{:?}", std::fs::read_to_string(&calls));
+    }
+
+    /// D6: the wake is the plugin's own (`probe.idle`); the hidden verb `zygo mail wake` is gone, so `wake` is an
+    /// unknown subcommand of the plugin's verb: a non-zero exit with its usage line, no wake and no tmux call.
+    #[test]
+    fn mail_wake_is_an_unknown_subcommand() {
+        let h = Harness::no_tmux();
+        ws(&h);
+        let calls = rec_tmux(&h);
+        let o = run(&h, &["mail", "wake"], &[]);
+        assert_eq!(o.status.code(), Some(2), "{}", out(&o));
+        assert!(err(&o).starts_with("zygo mail: unrecognized command wake"), "{}", err(&o));
+        // The form that the plugin used to run: it is refused too and types nothing.
+        let o = run(&h, &["mail", "wake", "--ws-id", WS_ID, KEY], &[]);
+        assert_ne!(o.status.code(), Some(0), "{}", out(&o));
+        assert!(!calls.exists(), "{:?}", std::fs::read_to_string(&calls));
+        assert!(!dir(&h).join(KEY).join("wake.json").exists());
+    }
+
+    /// The folder of the store copy of the plugin `zygo-mail`.
+    fn mail_plugin_dir(h: &Harness) -> PathBuf {
+        let state = zygo_plugins::store::state(&h.paths.plugin_store);
+        state.plugins.into_iter().find(|p| p.entry.plugin == "zygo-mail").expect("zygo-mail is in the store").dir
+    }
+
+    /// PH-21, D5: with the plugin `zygo-mail` of the default set in the store but not loaded (its program is gone), `zygo
+    /// mail` is one line that names the plugin and a non-zero exit; it neither sends nor reads.
+    #[test]
+    fn mail_with_the_plugin_not_loaded_names_the_plugin() {
+        let h = Harness::no_tmux();
+        ws(&h);
+        std::fs::remove_file(mail_plugin_dir(&h).join("zygo").join("plugin.wasm")).unwrap();
+        for args in [&["mail", "ls"][..], &["mail", "send", "elena", "--subject", "s"][..], &["mail", "watch", "elena", "--timeout", "0s"][..]] {
+            let o = run(&h, args, &[]);
+            assert_eq!((o.status.code(), out(&o)), (Some(1), String::new()), "{args:?}: {}", err(&o));
+            let last = err(&o).lines().last().unwrap().to_string();
+            assert_eq!(last, "zygo mail: the plugin zygo-mail is not loaded; zygo plugins shows the plugins of the default set", "{args:?}");
+        }
+        assert!(!dir(&h).join(KEY).join("new").exists() || store::unread(&dir(&h), KEY).unwrap() == 0);
+    }
+
+    /// A session folder in the harness whose set is the default set with `edit` applied, and the env that names it.
+    fn session_env(h: &Harness, edit: &dyn Fn(&mut zygo_core::plugin_set::ActiveSet)) -> Vec<(&'static str, std::ffi::OsString)> {
+        let sd = zygo_core::session_dir::SessionDir::new(h.root.join("session"));
+        sd.create().unwrap();
+        let mut set = zygo_plugins::testing::default_set_active(&h.paths, &["mail"]).unwrap();
+        edit(&mut set);
+        set.save(&sd).unwrap();
+        vec![("ZYGO_SESSION_DIR", sd.root.clone().into_os_string()), ("ZYGO_SESSION", "01TESTSESSION".into())]
+    }
+
+    fn run_env(h: &Harness, args: &[&str], env: &[(&'static str, std::ffi::OsString)]) -> Output {
+        let extra: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+        run(h, args, &extra)
+    }
+
+    /// D64, H1: a plugin named `zygo-mail` of another marketplace does not serve `zygo mail`.
+    #[test]
+    fn a_same_named_plugin_of_another_marketplace_does_not_serve_mail() {
+        let h = Harness::no_tmux();
+        ws(&h);
+        // No user-config selection, so the fallback to it finds nothing either.
+        std::fs::write(&h.paths.config_file, crate::common::workspace::NO_MARKETPLACE).unwrap();
+        let env = session_env(&h, &|set| set.plugins.iter_mut().filter(|p| p.name == "zygo-mail").for_each(|p| p.marketplace = "aaa".into()));
+        let o = run_env(&h, &["mail", "ls"], &env);
+        assert_eq!((o.status.code(), out(&o)), (Some(1), String::new()), "{}", err(&o));
+        assert_eq!(
+            err(&o).lines().last().unwrap(),
+            "zygo mail: the plugin zygo-mail is not loaded; zygo plugins shows the plugins of the default set"
+        );
+    }
+
+    /// D64, H1: with no first-party `zygo-mail` in the plugin store, a plugin of another name that declares the verb
+    /// `mail` does not serve `zygo mail`.
+    #[test]
+    fn a_plugin_of_another_name_does_not_serve_mail_without_the_first_party_one() {
+        let h = Harness::no_tmux();
+        ws(&h);
+        std::fs::write(&h.paths.config_file, crate::common::workspace::NO_MARKETPLACE).unwrap();
+        let other = h.root.join("other-plugin");
+        let env = session_env(&h, &|set| {
+            for p in set.plugins.iter_mut().filter(|p| p.name == "zygo-mail") {
+                copy_dir(&p.store_dir, &other);
+                let m = other.join("zygo/plugin.toml");
+                std::fs::write(&m, std::fs::read_to_string(&m).unwrap().replacen("name = \"zygo-mail\"", "name = \"other\"", 1)).unwrap();
+                p.name = "other".into();
+                p.marketplace = "aaa".into();
+                p.store_dir = other.clone();
+            }
+        });
+        std::fs::remove_dir_all(&h.paths.plugin_store).unwrap();
+        let o = run_env(&h, &["mail", "ls"], &env);
+        assert_eq!((o.status.code(), out(&o)), (Some(1), String::new()), "{}", err(&o));
+        assert_eq!(
+            err(&o).lines().last().unwrap(),
+            "zygo mail: the plugin zygo-mail is not loaded; zygo plugins shows the plugins of the default set"
+        );
+    }
+
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let t = to.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {
+                copy_dir(&e.path(), &t);
+            } else {
+                std::fs::copy(e.path(), t).unwrap();
+            }
+        }
+    }
+
+    /// HC§6.3, M1: the verb `mail` runs with the toggle `mail` off.
+    #[test]
+    fn mail_runs_with_the_mail_toggle_off() {
+        let h = Harness::no_tmux();
+        ws(&h);
+        h.config("[features]\nmail = false");
+        let env = session_env(&h, &|set| set.toggles.clear());
+        let o = run_env(&h, &["mail", "ls"], &env);
+        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    }
+
+    /// M2: a session set with no `zygo-mail` falls back to the selection of the user config.
+    #[test]
+    fn a_session_set_without_zygo_mail_falls_back_to_the_user_config() {
+        let h = Harness::no_tmux();
+        ws(&h);
+        let env = session_env(&h, &|set| set.plugins.retain(|p| p.name != "zygo-mail"));
+        let o = run_env(&h, &["mail", "ls"], &env);
+        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    }
+
+    /// M3, R2: a failed write of the verb's stdout is not a success.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn watch_exits_1_when_the_write_fails() {
+        let h = Harness::no_tmux();
+        let w = ws(&h);
+        put(&h, &w, "elena", "s1", "b1", 1);
+        let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let mut c = h.zygo(&["mail", "watch", "elena", "--timeout", "1500s"], &[("ZYGO_WORKSPACE", OsStr::new(WS_ID))]);
+        let o = c.stdout(Stdio::from(full)).output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+        assert!(err(&o).contains("cannot write"), "{}", err(&o));
+        assert_eq!(store::unread(&dir(&h), KEY).unwrap(), 1);
+    }
+
+    /// H1: with an empty plugin store, `zygo mail` still names `zygo-mail` as the plugin that is not loaded (exit 1).
+    #[test]
+    fn mail_with_an_empty_store_names_the_plugin_that_is_not_loaded() {
+        let h = Harness::no_tmux();
+        std::fs::remove_dir_all(&h.paths.plugin_store).unwrap();
+        let o = run(&h, &["mail", "ls"], &[]);
+        assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+        assert_eq!(
+            err(&o).lines().last().unwrap(),
+            "zygo mail: the plugin zygo-mail is not loaded; zygo plugins shows the plugins of the default set"
+        );
     }
 
     #[test] // E§5.7, E§11 step 7
@@ -535,89 +703,24 @@ mod unix {
         assert_eq!(o.status.code(), Some(0), "{}", err(&o));
         assert!(exists(&old));
     }
-    /// A clock that returns `times[i]` at its i-th call (the last value after the end) and counts its calls.
-    struct Clock {
-        times: Vec<Instant>,
-        calls: Cell<usize>,
-    }
-
-    impl Clock {
-        fn now(&self) -> Instant {
-            let i = self.calls.get().min(self.times.len() - 1);
-            self.calls.set(self.calls.get() + 1);
-            self.times[i]
-        }
-    }
-
     #[test] // M§8; esc
     fn watch_prints_one_line_per_new_message_and_keeps_them_in_new() {
         let h = Harness::no_tmux();
         let w = ws(&h);
         let id1 = put(&h, &w, "elena", "s1", "b1", 1);
         let id2 = put(&h, &w, "elena", "a\u{1b}b", "b2", 2);
-        let t = Instant::now();
-        let c = Clock { times: vec![t], calls: Cell::new(0) };
-        let mut o = Vec::new();
-        let code = zygo::cmd::mail::watch(&dir(&h), KEY, Duration::from_secs(1500), Duration::ZERO, &|| c.now(), &mut o);
-        assert_eq!(code, 0);
-        assert_eq!(String::from_utf8(o).unwrap(), format!("{id1} cli s1\n{id2} cli a\\u{{1b}}b\n"));
+        let o = run(&h, &["mail", "watch", "elena", "--timeout", "1500s"], &[]);
+        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+        assert_eq!(out(&o), format!("{id1} cli s1\n{id2} cli a\\u{{1b}}b\n"));
         assert_eq!(store::unread(&dir(&h), KEY).unwrap(), 2);
     }
 
-    #[test] // M-G5, M§13 #7 send part: the clock sends on its 2nd call
-    fn watch_returns_when_mail_lands_during_the_watch() {
-        let h = Harness::no_tmux();
-        let w = ws(&h);
-        let sent = RefCell::new(None);
-        let calls = Cell::new(0);
-        let t = Instant::now();
-        let now = || {
-            calls.set(calls.get() + 1);
-            if calls.get() == 2 {
-                *sent.borrow_mut() = Some(put(&h, &w, "elena", "late", "b", 1));
-            }
-            t
-        };
-        let mut o = Vec::new();
-        assert_eq!(zygo::cmd::mail::watch(&dir(&h), KEY, Duration::from_secs(1500), Duration::ZERO, &now, &mut o), 0);
-        assert_eq!(String::from_utf8(o).unwrap(), format!("{} cli late\n", sent.borrow().as_ref().unwrap()));
-        assert_eq!(calls.get(), 2);
-        assert_eq!(store::unread(&dir(&h), KEY).unwrap(), 1);
-    }
-
-    #[test] // M§8 exit 1; M§13 #7 timeout part
+    #[test] // M§8 exit 1; M§13 #7 timeout part (the send part is `m13_7` of workspace_mail)
     fn watch_exits_1_at_the_timeout_with_no_line() {
         let h = Harness::no_tmux();
         let _w = ws(&h);
-        let t = Instant::now();
-        let to = Duration::from_secs(1500);
-        let c = Clock { times: vec![t, t + to - Duration::from_secs(1), t + to], calls: Cell::new(0) };
-        let mut o = Vec::new();
-        assert_eq!(zygo::cmd::mail::watch(&dir(&h), KEY, to, Duration::ZERO, &|| c.now(), &mut o), 1);
-        assert!(o.is_empty());
-        assert_eq!(c.calls.get(), 3); // start, 24m59s (goes on), 25m (exits)
-    }
-
-    #[test] // M§8 default 25m
-    fn watch_default_timeout_is_25m() {
-        use clap::{Args, FromArgMatches};
-        use zygo::cmd::mail::{MailArgs, MailCmd};
-        let h = Harness::no_tmux();
-        let _w = ws(&h);
-        let parse = |argv: &[&str]| {
-            MailArgs::from_arg_matches(&MailArgs::augment_args(clap::Command::new("mail")).try_get_matches_from(argv).unwrap()).unwrap()
-        };
-        match parse(&["mail", "watch"]).sub {
-            Some(MailCmd::Watch { name: None, timeout }) => {
-                assert_eq!(timeout, "25m");
-                assert_eq!(zygo_config::parse_duration(&timeout), Some(Duration::from_secs(1500)));
-            }
-            _ => panic!("not watch"),
-        }
-        match parse(&["mail", "watch", "bob", "--timeout", "90s"]).sub {
-            Some(MailCmd::Watch { name: Some(n), timeout }) => assert_eq!((n.as_str(), timeout.as_str()), ("bob", "90s")),
-            _ => panic!("not watch"),
-        }
+        let o = run(&h, &["mail", "watch", "elena", "--timeout", "1s"], &[]);
+        assert_eq!((o.status.code(), out(&o), err(&o)), (Some(1), String::new(), String::new()));
     }
 
     #[test] // `--timeout` takes the `parse_duration` forms; no wait (A4)
@@ -678,13 +781,9 @@ mod unix {
         let _w = ws(&h);
         let bad = file_at(&h, "new", "01J0000000000000000000000A.json");
         std::fs::write(&bad, "not json").unwrap();
-        let t = Instant::now();
-        let to = Duration::from_secs(1500);
-        // The second call is at the timeout, so a watch that skips the file ends with 1 and never loops on.
-        let c = Clock { times: vec![t, t + to], calls: Cell::new(0) };
-        let mut o = Vec::new();
-        assert_eq!(zygo::cmd::mail::watch(&dir(&h), KEY, to, Duration::ZERO, &|| c.now(), &mut o), 0);
-        assert!(o.is_empty(), "{}", String::from_utf8_lossy(&o));
+        // A watch that skipped the file would wait out its timeout and exit 1.
+        let o = run(&h, &["mail", "watch", "elena", "--timeout", "1500s"], &[]);
+        assert_eq!((o.status.code(), out(&o)), (Some(0), String::new()), "{}", err(&o));
         assert!(exists(&bad));
     }
 
@@ -694,33 +793,9 @@ mod unix {
         let w = ws(&h);
         let id = put(&h, &w, "elena", "s1", "b1", 1);
         std::fs::write(file_at(&h, "new", "01J0000000000000000000000A.json"), "not json").unwrap();
-        let c = Clock { times: vec![Instant::now()], calls: Cell::new(0) };
-        let mut o = Vec::new();
-        assert_eq!(zygo::cmd::mail::watch(&dir(&h), KEY, Duration::from_secs(1500), Duration::ZERO, &|| c.now(), &mut o), 0);
-        assert_eq!(String::from_utf8(o).unwrap(), format!("{id} cli s1\n"));
+        let o = run(&h, &["mail", "watch", "elena", "--timeout", "1500s"], &[]);
+        assert_eq!((o.status.code(), out(&o)), (Some(0), format!("{id} cli s1\n")), "{}", err(&o));
         assert_eq!(store::unread(&dir(&h), KEY).unwrap(), 2);
-    }
-
-    /// A writer whose every write fails with `BrokenPipe`.
-    struct Broken;
-
-    impl std::io::Write for Broken {
-        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::ErrorKind::BrokenPipe.into())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Err(std::io::ErrorKind::BrokenPipe.into())
-        }
-    }
-
-    #[test] // R2: a failed write is not a success
-    fn watch_exits_1_when_the_write_fails() {
-        let h = Harness::no_tmux();
-        let w = ws(&h);
-        put(&h, &w, "elena", "s1", "b1", 1);
-        let c = Clock { times: vec![Instant::now()], calls: Cell::new(0) };
-        assert_eq!(zygo::cmd::mail::watch(&dir(&h), KEY, Duration::from_secs(1500), Duration::ZERO, &|| c.now(), &mut Broken), 1);
-        assert_eq!(store::unread(&dir(&h), KEY).unwrap(), 1);
     }
 
     #[test] // R6 (A2): two hand-started members share one name

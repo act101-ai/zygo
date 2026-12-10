@@ -38,7 +38,7 @@ libc.workspace = true
 
 [features]
 # Test hooks (upstream name overrides, in-flight hold, usage wait); only the self dev-dependency enables it.
-test-hooks = []
+test-hooks = ["zygo-plugin-host/test-support"]
 
 [dev-dependencies]
 zygo-proxy = { path = ".", features = ["test-hooks"] }

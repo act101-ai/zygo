@@ -335,18 +335,48 @@ fn results_sweep_skips_the_background_form_only() {
     assert!(!old.exists());
 }
 
-#[test] // review focus 53, AU71, AU44, C6: a panic in the child prints nothing, skips the sweep, logs one check name
-fn background_panic_prints_nothing_and_skips_the_results_sweep() {
-    // T12
+#[test] // the hook's child `mail wake-own` runs no sweep: a hook has a time limit (as the sync child; AU71)
+fn wake_own_skips_the_results_sweep_and_ordinary_mail_commands_run_it() {
+    let r = remote();
+    let a = machine(&r, "a", &[(ALICE, "alice")]);
+    a.config("");
+    let old = stale(&a, "old-s");
+    let o = zygo(&a, &["mail", "wake-own", WS_ID, ALICE, "1", "--budget-ms", "3500"], &[], None);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(old.join("results/f0").exists(), "wake-own swept the results");
+    let o = zygo(&a, &["mail", "wake-own", WS_ID, ALICE, "queue"], &[], None);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(old.join("results/f0").exists(), "wake-own swept the results");
+    let o = zygo(&a, &["mail", "sync"], &[], None);
+    assert_eq!(o.status.code(), Some(1)); // sync off, after the sweep
+    assert!(!old.exists());
+}
+
+#[test] // S§8.1 child row: a plugin set that does not open (the store lock stays held) gives the child no host line
+fn background_child_prints_no_host_line_when_the_plugin_set_does_not_open() {
+    let r = remote();
+    let a = machine(&r, "a", &[(ALICE, "alice")]);
+    // The host line of this case is "plugins: store lock busy; zygo plugins off", after the 5 s bound of the selection.
+    let held = zygo_plugins::store::lock_until(&a.paths.plugin_store, true, std::time::Instant::now() + Duration::from_secs(5))
+        .unwrap()
+        .expect("the store lock");
+    let o = zygo(&a, &["mail", "sync", "--ws-id", WS_ID, "--background"], &[], None);
+    drop(held);
+    assert_eq!((out(&o), err(&o)), (String::new(), String::new()));
+    assert_ne!(o.status.code(), Some(0));
+}
+
+#[test] // S§8.1 child row, S§8.3, D18: a fault in the child prints nothing, exits 101 and skips the results sweep
+fn background_fault_prints_nothing_exits_101_and_skips_the_results_sweep() {
     let r = remote();
     let a = machine(&r, "a", &[(ALICE, "alice")]);
     let old = stale(&a, "old-s");
-    let o = zygo(&a, &["mail", "sync", "--ws-id", WS_ID, "--background"], &[("ZYGO_TEST_PANIC_SYNC", OsStr::new("1"))], None);
+    let o = zygo(&a, &["mail", "sync", "--ws-id", WS_ID, "--background"], &[("ZYGO_TEST_FAULT_VERB", OsStr::new("mail"))], None);
     assert_eq!((o.status.code(), out(&o), err(&o)), (Some(101), String::new(), String::new()));
     assert!(old.join("results/f0").exists());
-    let log = errors(&a);
-    assert_eq!(log.lines().count(), 1, "{log}");
-    assert!(log.ends_with(" mail sync: stopped: panic\n"), "{log}");
+    let o = zygo(&a, &["mail", "sync"], &[("ZYGO_TEST_FAULT_VERB", OsStr::new("mail"))], None);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(err(&o).contains("verb fault"), "{}", err(&o));
 }
 
 #[test] // S§7.6, S§19 #20 (drop part), D5: the count and the question; n deletes nothing; --yes deletes

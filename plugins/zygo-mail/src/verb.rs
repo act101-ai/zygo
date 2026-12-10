@@ -1,7 +1,7 @@
 //! The verb `mail`: `zygo mail ls|read|send|sync` and `/zygo:mail` (M§8; D1 to D5 of ML-12; mail sync design S§8.1).
-//! The core keeps the parse of the command line, the workspace lookup, `--file` and `--stdin`, the poll of `zygo mail
-//! watch` (its sync step is the start of the hooks, `zygo_hooks::mail_sync`), the confirmation of a launch-made state by `zygo mail sync` (E AU13) and the hidden `zygo mail wake`; it calls this
-//! verb with the workspace id and the parsed values:
+//! The command line of a shell (`zygo mail ...`: the parse, the workspace lookup, `--file` and `-`, the poll of `watch`,
+//! the confirmation of a launch-made state by `sync`, E AU13) is [`crate::command`]; it calls this verb with the
+//! workspace id and the parsed values. The core calls it for `/zygo:mail` and the hooks call `remote` and `start`:
 //!
 //! - `ls <id>`: the member lines (`<key> <name or -> <unread>`), or `no members`, then the sync line (S§10.3) when
 //!   there is one; no trailing newline.
@@ -14,7 +14,16 @@
 //!   with `@` is the S§7.2 send.
 //! - `sync <id> [--prune | --take-host | --new-identity | --drop-host <host> [--yes]]`: `zygo mail sync`: its lines
 //!   on stdout and stderr; the question of `--drop-host` goes to the terminal (CLI mode) and reads its answer there.
-//! - `sync-child <id>`: the hidden `zygo mail sync --ws-id <id> --background`; it prints nothing.
+//! - `sync-child <id>`: the hidden `zygo mail sync --ws-id <id> --background` ([`crate::command`]); it prints nothing.
+//! - `remote <id>`: the remote addresses of the member cache when sync is on for the workspace, each once, one on each
+//!   line (S§10.4); the session-start hook calls it.
+//! - `start <id> <origin>`: the start of the sync child by the gap of S§8.4 when sync is on for the workspace; it prints
+//!   nothing, and a failure is one `errors.log` line that starts with `<origin>` (the hooks call it; `zygo mail watch` calls the same start in the plugin).
+//! - `wake-own <id> <key> <try> [--budget-ms <n>]` or `wake-own <id> <key> queue [--budget-ms <n>]`: the own-pane wake of a member hook (M§7.3; the plugin
+//!   `zygo-workspace` execs it): try 1 to `MAX_TRIES` wakes now and settles, `queue` queues try 1 with no delay. It
+//!   gives one outcome word (`woken`, `busy`, `gap`, `quiet`, `no-pane`, `not-live`, `deferred`, `failed`; no trailing
+//!   newline) and exits 0; a bad key or try exits 2 and wakes nothing. `zygo mail wake-own` ([`crate::command`]) is the
+//!   same entry on the command line, with the word on one stdout line.
 //!
 //! An error is its line on stderr with exit 1; a usage error has exit 2.
 
@@ -26,6 +35,7 @@ use crate::store::{self, Paths, Workspace};
 use crate::sync::cli::{self, Route, SyncArgs};
 use crate::sync::env::Env;
 use crate::text::esc;
+use crate::wake::{Own, MAX_TRIES};
 use crate::{mail, Host};
 
 /// The terminal of a CLI verb call (CLI mode, D42): the question of `zygo mail sync --drop-host` goes to `ask` (the
@@ -47,11 +57,11 @@ pub struct Output {
 }
 
 impl Output {
-    fn out(text: String) -> Output {
+    pub(crate) fn out(text: String) -> Output {
         Output { stdout: text, ..Default::default() }
     }
 
-    fn err(text: String, code: i32) -> Output {
+    pub(crate) fn err(text: String, code: i32) -> Output {
         Output { stderr: text, code, ..Default::default() }
     }
 }
@@ -119,6 +129,21 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
             }
             send(host, &p, pane, &to, subject, body)
         }
+        ["remote", _] => {
+            // The remote addresses of the session text (S§10.4): the plugin's gate and list, one address on each line.
+            let list = cli::remote_addresses(&sync_paths, &ws);
+            Output::out(list.iter().map(|a| format!("{a}\n")).collect())
+        }
+        ["start", _, origin] if valid_origin(origin) => {
+            // The start of the sync child by the gap (S§8.1 rows 2 and 3, S§8.4): it prints nothing.
+            cli::sync_start(&Env::production(sync_paths), &ws, origin);
+            Output::default()
+        }
+        ["wake-own", _, key, own, rest @ ..] => match (store::valid_pane_key(key), Own::parse(own), budget_of(rest)) {
+            // The own-pane wake of a member hook (M§7.3): one outcome word; a bad key, try or budget wakes nothing.
+            (true, Some(own), Some(budget)) => Output::out(host.wake_own(&p, &ws, key, own, budget).word().to_string()),
+            _ => Output::err(format!("zygo-mail: wake-own takes a pane key and a try 1 to {} or queue\n", MAX_TRIES), 2),
+        },
         ["sync", _, flags @ ..] => {
             let Some(sa) = SyncArgs::parse(flags) else { return usage() };
             let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -129,8 +154,22 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
     }
 }
 
+/// The tail of `wake-own`: none, or `--budget-ms <n>` (the time that the hook has left). `None`: not that form.
+fn budget_of(rest: &[&str]) -> Option<Option<u32>> {
+    match rest {
+        [] => Some(None),
+        [flag, n] if *flag == "--budget-ms" && n.bytes().all(|b| b.is_ascii_digit()) => n.parse().ok().map(Some),
+        _ => None,
+    }
+}
+
+/// The origin of a `start` call: the prefix of its `errors.log` line, 1 to 16 of a-z and `-`.
+fn valid_origin(o: &str) -> bool {
+    (1..=16).contains(&o.len()) && o.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+}
+
 fn usage() -> Output {
-    Output::err("zygo-mail: the verb mail takes ls, key, read, send, sync or sync-child with the workspace id".into(), 2)
+    Output::err("zygo-mail: the verb mail takes ls, key, read, send, sync, remote, start, wake-own or sync-child with the workspace id".into(), 2)
 }
 
 /// `ls` (D3, D4; M§8): per member in key order `<key> <name or -> <unread>`; `no members` when there is none.

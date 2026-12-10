@@ -566,6 +566,15 @@ pub fn first_party_owner(name: &str) -> Option<&'static str> {
     }
 }
 
+/// The name of the first-party plugin that owns the CLI verb `name`, whichever plugins are installed: `mail` belongs to
+/// `zygo-mail` (D64). `None` for any other verb.
+pub fn first_party_verb_owner(name: &str) -> Option<&'static str> {
+    match name {
+        "mail" => Some(mail::PLUGIN),
+        _ => None,
+    }
+}
+
 /// The module of a `tool_calls` row of the call of tool `name` by the plugin labelled `label` (`None`: no plugin).
 /// `first_party` is the name of that plugin when the host verified its first-party identity (a pinned or legacy
 /// digest, not the label text), else `None`. A tool that a module declares keeps that module. A [`PLUGIN_TOOLS`] tool

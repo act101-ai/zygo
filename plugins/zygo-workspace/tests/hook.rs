@@ -1,8 +1,8 @@
 //! The hook `workspace` of the plugin (PH-23) on the build machine, with the seams of the plugin (the spawner of the
 //! `zygo` children, the turn-end wake, the user config). Each test proves one dispatch rule. The core tests that
-//! proved these rules through the core dispatch (`crates/zygo-hooks/tests/workspace.rs`, `mail_sync_trigger.rs`,
-//! `hook_render_sites.rs` and `turn_end.rs`) are deleted (node H7); the end-to-end tests through the binary are in
-//! `crates/zygo/tests/workspace_hook_plugin.rs`.
+//! proved these rules through the core dispatch moved here or were deleted (node H7). The core still keeps its start
+//! of the mail sync child, and the tests of its gate are in `crates/zygo-hooks/tests/mail_sync_trigger.rs`; the
+//! end-to-end tests through the binary are in `crates/zygo/tests/workspace_hook_plugin.rs`.
 #![cfg(unix)]
 
 mod common;
@@ -13,15 +13,13 @@ use std::path::Path;
 
 use common::*;
 use serde_json::{json, Value};
-use zygo_workspace::hook::{self, DRAINING, STOPPING};
-use zygo_workspace::mail::wake::Outcome;
+use zygo_workspace::hook::{self, Outcome, DRAINING, STOPPING};
+
 use zygo_workspace::state::{MemberRecord, MemberState, Phase};
 use zygo_workspace::zcore::Agent;
 
 const CC: &str = "claude-code";
 const OC: &str = "opencode";
-const ON: &str = "[mail]\nhost = \"studio\"\n\n[mail.workspace.app]\nsync = \"zygo/mail\"\n";
-const OFF: &str = "[mail]\nhost = \"studio\"\n";
 
 fn stop_payload() -> Value {
     json!({"hook_event_name": "Stop", "stop_hook_active": false})
@@ -572,7 +570,7 @@ fn turn_end(f: &Fx) {
     let s = f.wakes.scheduled();
     assert!(s.len() <= 1, "{s:?}");
     if !s.is_empty() {
-        assert_eq!(s[0], f.dir);
+        assert_eq!(s[0], KEY);
         assert_eq!(run_ok(f, "mail-wake", json!({"try": 1})), None);
     }
 }
@@ -592,7 +590,7 @@ fn a_turn_end_schedules_one_wake_for_mail_that_came_during_the_turn() {
     put_new(&o, 2); // mail comes while the member is busy
     assert_eq!(run_ok(&o, "stop", oc()), None);
     assert_eq!(bt(&o), (false, 0)); // the stop clears first, so the wake sees an idle member
-    assert_eq!(o.wakes.scheduled(), vec![o.dir.clone()]); // scheduled once, of the live session
+    assert_eq!(o.wakes.scheduled(), vec![KEY.to_string()]); // scheduled once, for the member
     assert!(o.wakes.taken().is_empty()); // the stop itself wakes nobody
     assert_eq!(run_ok(&o, "mail-wake", json!({"try": 1})), None);
     assert_eq!(o.wakes.taken(), vec![(KEY.to_string(), 1)]);
@@ -824,176 +822,6 @@ fn the_note_rule_binds_the_inputs_and_keeps_the_other_fields() {
     assert_eq!(v["workspace"]["resume_note"], Value::Null);
 }
 
-// ---- the mail sync child ----
-
-const SYNC: [&str; 5] = ["mail", "sync", "--ws-id", ID, "--background"];
-
-fn synced(agent: &str, config: &str) -> Fx {
-    let f = fx(agent, false);
-    state(&f, Phase::Up, rec_live(agent));
-    *f.config.borrow_mut() = config_of(config);
-    f
-}
-
-fn at(f: &Fx, secs: u64, event: &str, payload: Value) -> Option<String> {
-    f.now.set(NOW + secs);
-    run_ok(f, event, payload)
-}
-
-fn children(f: &Fx) -> usize {
-    f.calls.borrow().len()
-}
-
-#[test] // S§19 #22, S§8.1: ten `tool-end` events start one child; the gap is 60 s
-fn ten_tool_end_events_start_one_child() {
-    let f = synced(CC, ON);
-    for _ in 0..10 {
-        assert_eq!(at(&f, 0, "tool-end", json!({})), None);
-    }
-    assert_eq!(children(&f), 1);
-    assert_eq!(*f.calls.borrow(), vec![SYNC.iter().map(|s| s.to_string()).collect::<Vec<_>>()]);
-    assert_eq!(std::fs::read_to_string(f.last_start()).unwrap(), NOW.to_string());
-    at(&f, 59, "tool-end", json!({}));
-    assert_eq!(children(&f), 1);
-    at(&f, 60, "tool-end", json!({}));
-    assert_eq!(children(&f), 2);
-    assert_eq!(std::fs::read_to_string(f.last_start()).unwrap(), (NOW + 60).to_string());
-    assert!(errors(&f).is_empty());
-}
-
-#[test] // S§8.1 rows 1 and 2, S§8.4: `session`, `prompt` and `stop` start a child by the same gap
-fn session_prompt_and_stop_start_a_child_by_the_same_gap() {
-    for (event, payload, agent) in [("session", json!({}), OC), ("prompt", json!({"prompt": "hi"}), CC), ("stop", stop_payload(), CC)] {
-        let f = synced(agent, ON);
-        at(&f, 0, event, payload.clone());
-        assert_eq!(children(&f), 1, "{event}");
-        at(&f, 59, event, payload.clone());
-        assert_eq!(children(&f), 1, "{event}");
-        at(&f, 60, event, payload);
-        assert_eq!(children(&f), 2, "{event}");
-        assert!(errors(&f).is_empty(), "{event}");
-    }
-}
-
-#[test] // S§8.1 row 1: `session` (main loop) only; S§8.1 lead decision 5: a subagent `tool-end` starts a child by the gap
-fn a_subagent_session_starts_no_child_and_a_subagent_tool_end_does() {
-    let f = synced(OC, ON);
-    at(&f, 0, "session", json!({"agent_id": "a1"}));
-    assert_eq!(children(&f), 0);
-    assert!(!f.last_start().exists());
-    let g = synced(CC, ON);
-    for (secs, n) in [(0, 1), (59, 1), (60, 2)] {
-        assert_eq!(at(&g, secs, "tool-end", json!({"agent_id": "a1"})), None);
-        assert_eq!(children(&g), n, "at {secs}");
-    }
-}
-
-#[test] // S§8.4: a `last_start` later than now does not stop the start; the gap comes from `sync_gap`; the file is written first
-fn the_gap_rule_of_the_sync_child() {
-    let f = synced(CC, ON);
-    std::fs::create_dir_all(f.last_start().parent().unwrap()).unwrap();
-    std::fs::write(f.last_start(), "99999999999").unwrap();
-    at(&f, 0, "tool-end", json!({}));
-    assert_eq!(children(&f), 1);
-    assert_eq!(*f.seen.borrow(), vec![Some(NOW)]); // `last_start` is written before the spawn
-    assert_eq!(std::fs::read_to_string(f.last_start()).unwrap(), NOW.to_string());
-    let g = synced(CC, &ON.replacen("[mail]\n", "[mail]\nsync_gap = \"5m\"\n", 1));
-    for (secs, n) in [(0, 1), (60, 1), (299, 1), (300, 2)] {
-        at(&g, secs, "tool-end", json!({}));
-        assert_eq!(children(&g), n, "at {secs}");
-    }
-}
-
-#[test] // S-G6, S§11: no sync key, another workspace's key, a bad branch or an unloadable config: no child
-fn sync_off_starts_no_child() {
-    let other = ON.replace("[mail.workspace.app]", "[mail.workspace.other]");
-    let bad = ON.replace("zygo/mail", "main");
-    for config in [OFF, "", other.as_str(), bad.as_str()] {
-        for (event, payload, agent) in
-            [("tool-end", json!({}), CC), ("prompt", json!({"prompt": "hi"}), CC), ("stop", stop_payload(), CC), ("session", json!({}), OC)]
-        {
-            let f = synced(agent, config);
-            at(&f, 0, event, payload);
-            assert_eq!(children(&f), 0, "{event} {config:?}");
-            assert!(!f.last_start().exists(), "{event} {config:?}");
-            assert!(errors(&f).is_empty(), "{event} {config:?}");
-        }
-    }
-}
-
-#[test] // E AU13, E§7.2, E§13 item 10: a state that a launch made starts no child until it is confirmed; then a direct member does
-fn an_enlisted_state_starts_a_child_only_when_confirmed() {
-    for (event, payload, agent) in
-        [("tool-end", json!({}), CC), ("prompt", json!({"prompt": "hi"}), CC), ("stop", stop_payload(), CC), ("session", json!({}), OC)]
-    {
-        let f = fx(agent, false);
-        let store = state_with(&f, Phase::Down, direct_rec(agent), |w| w.auto_enlisted = true);
-        *f.config.borrow_mut() = config_of(ON);
-        at(&f, 0, event, payload.clone());
-        assert_eq!(children(&f), 0, "{event}");
-        assert!(!f.last_start().exists(), "{event}");
-        assert!(errors(&f).is_empty(), "{event}");
-        store
-            .update(S5, &mut |w| {
-                w.auto_enlisted = false;
-                Ok(())
-            })
-            .unwrap();
-        at(&f, 0, event, payload);
-        assert_eq!(children(&f), 1, "{event}");
-        assert_eq!(*f.seen.borrow(), vec![Some(NOW)], "{event}"); // the hook path writes `last_start` before the spawn
-    }
-}
-
-#[test] // S-C1, S§14: a spawn that fails changes no output and no result; it adds one `errors.log` line
-fn a_failed_spawn_changes_nothing_but_one_error_line() {
-    for (event, payload, agent, mail) in
-        [("tool-end", json!({}), CC, 0), ("prompt", json!({"prompt": "hi"}), CC, 2), ("stop", stop_payload(), CC, 2), ("session", json!({}), OC, 0)]
-    {
-        let a = synced(agent, OFF);
-        let b = synced(agent, ON);
-        for f in [&a, &b] {
-            if mail > 0 {
-                edit_view(f, |v| v["mail"] = json!(true));
-                put_new(f, mail);
-            }
-        }
-        let off = format!("{:?}", run(&a, event, payload.clone(), false).map_err(|e| format!("{e:#}")));
-        let on = format!("{:?}", run(&b, event, payload, true).map_err(|e| format!("{e:#}")));
-        assert_eq!(off, on, "{event}");
-        match event {
-            "prompt" => assert!(on.contains(L2), "{on}"),
-            "stop" => assert!(on.contains("block") && on.contains(L2), "{on}"),
-            _ => assert_eq!(on, "Ok(None)", "{event}"),
-        }
-        assert_eq!(children(&a), 0, "{event}");
-        assert_eq!(children(&b), 1, "{event}");
-        assert!(errors(&a).is_empty(), "{event}");
-        assert_eq!(error_lines(&b), vec![format!("workspace hook {event}: cannot start the mail sync child: refused")]);
-    }
-}
-
-#[test] // S-C1, S§8.4: a failed `last_start` write starts no child, gives one line and changes no mail output
-fn an_unwritable_last_start_gives_one_line_and_no_child_and_no_output_change() {
-    for (event, payload) in [("tool-end", json!({})), ("prompt", json!({"prompt": "hi"})), ("stop", stop_payload())] {
-        let f = synced(CC, ON);
-        edit_view(&f, |v| v["mail"] = json!(true));
-        put_new(&f, 2);
-        let mail = zygo_workspace::mail::mail_dir(&f.paths, ID);
-        std::fs::write(mail.join("sync"), "").unwrap(); // `mail/sync` is a file
-        let out = run_ok(&f, event, payload);
-        match event {
-            "prompt" => assert_eq!(json_of(out), context(L2)),
-            "stop" => assert_eq!(json_of(out), block(L2)),
-            _ => assert_eq!(out, None),
-        }
-        assert_eq!(children(&f), 0, "{event}");
-        let e = error_lines(&f);
-        assert_eq!(e.len(), 1, "{event}: {e:?}");
-        assert!(e[0].starts_with(&format!("workspace hook {event}: cannot write mail/sync/last_start: ")), "{e:?}");
-    }
-}
-
 // ---- the OpenCode commit and `first_started_at`, mail without opening a file, the activity line rule ----
 
 fn pending_at(started_at: u64) -> MemberRecord {
@@ -1170,4 +998,93 @@ fn a_refused_activity_result_writes_a_line_on_every_call() {
     run_ok(&f, "tool-end", json!({}));
     assert_eq!(bt(&f), (true, 0));
     assert_eq!(slog(&f).len(), 2);
+}
+
+// ---- the production wake: the child `zygo mail wake-own` ----
+
+/// A program for `ExecTurnWake` that records its arguments in `args.txt` and then runs `body` (a shell fragment).
+fn fake_zygo(f: &Fx, body: &str) -> (zygo_workspace::hook::ExecTurnWake, std::path::PathBuf) {
+    let args = f.t.path().join("args.txt");
+    let script = f.t.path().join("zygo");
+    std::fs::write(&script, format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", args.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (zygo_workspace::hook::ExecTurnWake { zygo: script }, args)
+}
+
+fn wake_ws(f: &Fx) -> zygo_workspace::state::Workspace {
+    state(f, Phase::Up, rec_live(OC)).read().unwrap().unwrap()
+}
+
+/// The `--budget-ms` value of the one line of `args` that is `<prefix> --budget-ms <n>`.
+fn budget_arg(args: &std::path::Path, prefix: &str) -> u64 {
+    let text = std::fs::read_to_string(args).unwrap();
+    let n = text.trim_end().strip_prefix(&format!("{prefix} --budget-ms ")).unwrap_or_else(|| panic!("{text:?}"));
+    n.parse().unwrap()
+}
+
+#[test] // D20: the hook execs `zygo mail wake-own <ws-id> <key> <try> --budget-ms <n>` and maps the word of its stdout
+fn the_exec_wake_runs_the_entry_and_maps_each_outcome_word() {
+    use zygo_workspace::hook::TurnWake;
+    let f = fx(OC, true);
+    let ws = wake_ws(&f);
+    for (word, want) in [
+        ("woken", Outcome::Woken),
+        ("busy", Outcome::Busy),
+        ("gap", Outcome::Gap),
+        ("quiet", Outcome::Quiet),
+        ("no-pane", Outcome::NoPane),
+        ("not-live", Outcome::NotLive),
+        ("deferred", Outcome::Deferred),
+    ] {
+        let (w, args) = fake_zygo(&f, &format!("echo {word}"));
+        let _ = std::fs::remove_file(&args);
+        assert_eq!(w.wake(&f.paths, &ws, KEY, 3), want, "{word}");
+        assert_eq!(budget_arg(&args, &format!("mail wake-own {ID} {KEY} 3")), 3500, "no call budget runs: the whole budget");
+    }
+    assert!(errors(&f).is_empty(), "{}", errors(&f));
+}
+
+#[test] // D20: a child that fails, exits non-zero or prints no known word is `Failed` with one `errors.log` line
+fn the_exec_wake_fails_with_one_line_when_the_child_fails() {
+    use zygo_workspace::hook::TurnWake;
+    let f = fx(OC, true);
+    let ws = wake_ws(&f);
+    let (w, _) = fake_zygo(&f, "echo woken; exit 3");
+    assert!(matches!(w.wake(&f.paths, &ws, KEY, 1), Outcome::Failed(_)));
+    let (w, _) = fake_zygo(&f, "echo something else");
+    assert!(matches!(w.wake(&f.paths, &ws, KEY, 1), Outcome::Failed(_)));
+    let w = zygo_workspace::hook::ExecTurnWake { zygo: f.t.path().join("missing") };
+    assert!(matches!(w.wake(&f.paths, &ws, KEY, 1), Outcome::Failed(_)));
+    let lines = error_lines(&f);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines.iter().all(|l| l.starts_with("workspace hook mail-wake: mail wake child: ")), "{lines:?}");
+}
+
+#[test] // D20: `schedule` runs the `queue` form; a child that fails is an error, a launcher that is not live is not
+fn the_exec_wake_schedules_with_queue() {
+    use zygo_workspace::hook::TurnWake;
+    let f = fx(OC, true);
+    let ws = wake_ws(&f);
+    let (w, args) = fake_zygo(&f, "echo deferred");
+    w.schedule(&ws, KEY).unwrap();
+    assert!(budget_arg(&args, &format!("mail wake-own {ID} {KEY} queue")) <= 3500);
+    let (w, _) = fake_zygo(&f, "echo not-live");
+    w.schedule(&ws, KEY).unwrap();
+    let (w, _) = fake_zygo(&f, "echo failed");
+    assert!(w.schedule(&ws, KEY).is_err());
+    let (w, _) = fake_zygo(&f, "exit 1");
+    assert!(w.schedule(&ws, KEY).is_err());
+}
+
+#[test] // D20, AU56: the child gets the time that is left of the call budget; a slow child is `Failed` at the limit
+fn the_exec_wake_stops_a_slow_child_inside_the_call_budget() {
+    use zygo_workspace::hook::TurnWake;
+    let f = fx(OC, true);
+    let ws = wake_ws(&f);
+    let (w, _) = fake_zygo(&f, "sleep 30; echo woken");
+    let _budget = zygo_workspace::budget::start_call();
+    let t = std::time::Instant::now();
+    assert!(matches!(w.wake(&f.paths, &ws, KEY, 1), Outcome::Failed(_)));
+    assert!(t.elapsed() < std::time::Duration::from_millis(4500), "{:?}", t.elapsed());
+    assert_eq!(error_lines(&f).len(), 1);
 }

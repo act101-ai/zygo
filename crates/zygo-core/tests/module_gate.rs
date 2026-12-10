@@ -372,7 +372,7 @@ fn hostgate_pane_member_against_member() {
     direct.ctx(cc, true, |c| {
         assert!(c.supported(m("base"), &member), "a direct member is a member");
         assert!(!c.supported(m("base"), &pane), "a direct member is not a pane member");
-        // PH-21: the mail tools of a direct member are of the plugin `zygo-mail` (`zygo_mcp::tools::mail`).
+        // PH-21: the mail tools of a direct member are of the plugin `zygo-mail`.
         let names = c.listed_names(Contribution::Tool);
         assert!(!names.contains(&"workspace_down"), "{names:?}");
     });

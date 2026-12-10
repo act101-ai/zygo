@@ -1,7 +1,7 @@
 //! The shared fixture of the plugin hook tests (PH-23): the member session, the state, the clock, the spawner of the
 //! `zygo` children and the recording turn-end wake. The hook is `zygo_workspace::hook::run` with its `Inputs`.
 //!
-//! The wake of a real `TmuxTurnWake` (`turn_wake_with`, the AU26 idle rule through the proxy status, the tmux sends)
+//! The wake of a real `ExecTurnWake` (the child `zygo mail wake-own`: the idle rules and the tmux sends)
 //! is not modelled here: no rule of the hook dispatch needs it, and the recording wake sees each call that the hook
 //! makes (the `Fake` of `tool.rs` is a `Host` of the tool, not a `Multiplexer`).
 #![allow(dead_code)]
@@ -11,15 +11,15 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use zygo_workspace::activity::{self, Activity};
-use zygo_workspace::hook::{self, Clock, Env, Inputs, Spawner, TurnWake};
-use zygo_workspace::mail::wake::Outcome;
+use zygo_workspace::hook::{self, Env, Inputs, Outcome, Spawner, TurnWake};
+
 use zygo_workspace::state::{MemberRecord, MemberState, Pending, Phase, Store, Workspace};
-use zygo_workspace::zc::{Config, MailConfig};
+use zygo_workspace::zc::Config;
 use zygo_workspace::zcore::paths::Paths;
 use zygo_workspace::zcore::session_dir::SessionDir;
 use zygo_workspace::zcore::Agent;
@@ -46,31 +46,17 @@ pub fn paths(t: &Path) -> Paths {
     }
 }
 
-/// The clock at `.0` Unix seconds.
-pub struct Fixed(pub u64);
-
-impl Clock for Fixed {
-    fn now(&self) -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(self.0)
-    }
-}
-
 pub type Calls = Rc<RefCell<Vec<Vec<String>>>>;
 
-/// A spawner that records each argument list and, for each start, the content of the file `last_start` at that time;
-/// `fail` gives an error for each start.
+/// A spawner that records each argument list; `fail` gives an error for each start.
 pub struct Rec {
     pub calls: Calls,
-    pub seen: Rc<RefCell<Vec<Option<u64>>>>,
-    pub last_start: PathBuf,
     pub fail: bool,
 }
 
 impl Spawner for Rec {
     fn start(&self, args: &[&str]) -> Result<(), String> {
         self.calls.borrow_mut().push(args.iter().map(|a| a.to_string()).collect());
-        let at = std::fs::read_to_string(&self.last_start).ok().and_then(|t| t.trim().parse().ok());
-        self.seen.borrow_mut().push(at);
         if self.fail {
             Err("refused".into())
         } else {
@@ -83,23 +69,23 @@ impl Spawner for Rec {
 struct Book {
     woken: Vec<(String, u8)>,
     answer: Option<Outcome>,
-    scheduled: Vec<PathBuf>,
+    scheduled: Vec<String>,
 }
 
 /// The recording turn-end wake: it records each `wake` (the member key and the try) and each `schedule` (the session
-/// folder), and answers each `wake` with `Woken` unless a test sets another outcome.
+/// key), and answers each `wake` with `Woken` unless a test sets another outcome.
 #[derive(Clone, Default)]
 pub struct Wakes(Rc<RefCell<Book>>);
 
 impl TurnWake for Wakes {
-    fn wake(&self, _: &Paths, _: &Workspace, key: &str, _: &MailConfig, _: SystemTime, try_no: u8) -> Outcome {
+    fn wake(&self, _: &Paths, _: &Workspace, key: &str, try_no: u8) -> Outcome {
         let mut b = self.0.borrow_mut();
         b.woken.push((key.to_string(), try_no));
         b.answer.clone().unwrap_or(Outcome::Woken)
     }
 
-    fn schedule(&self, _: &Workspace, session_dir: &Path) -> anyhow::Result<()> {
-        self.0.borrow_mut().scheduled.push(session_dir.to_path_buf());
+    fn schedule(&self, _: &Workspace, key: &str) -> anyhow::Result<()> {
+        self.0.borrow_mut().scheduled.push(key.to_string());
         Ok(())
     }
 }
@@ -109,8 +95,8 @@ impl Wakes {
     pub fn taken(&self) -> Vec<(String, u8)> {
         std::mem::take(&mut self.0.borrow_mut().woken)
     }
-    /// The session folders of the scheduled wakes since the last call.
-    pub fn scheduled(&self) -> Vec<PathBuf> {
+    /// The member keys of the scheduled wakes since the last call.
+    pub fn scheduled(&self) -> Vec<String> {
         std::mem::take(&mut self.0.borrow_mut().scheduled)
     }
     pub fn answer(&self, o: Outcome) {
@@ -132,7 +118,6 @@ pub struct Fx {
     pub paths: Paths,
     pub dir: PathBuf,
     pub calls: Calls,
-    pub seen: Rc<RefCell<Vec<Option<u64>>>>,
     pub wakes: Wakes,
     /// The time of the next hook call, in Unix seconds.
     pub now: Cell<u64>,
@@ -151,24 +136,12 @@ pub fn fx(agent: &str, mail: bool) -> Fx {
         "workspace": {"member": {"ws_id": ID, "pane": KEY}, "resume_note": null}
     });
     std::fs::write(dir.join("view.json"), view.to_string()).unwrap();
-    Fx {
-        t,
-        paths,
-        dir,
-        calls: Default::default(),
-        seen: Default::default(),
-        wakes: Wakes::default(),
-        now: Cell::new(NOW),
-        config: Default::default(),
-    }
+    Fx { t, paths, dir, calls: Default::default(), wakes: Wakes::default(), now: Cell::new(NOW), config: Default::default() }
 }
 
 impl Fx {
     pub fn sd(&self) -> SessionDir {
         SessionDir::new(self.dir.clone())
-    }
-    pub fn last_start(&self) -> PathBuf {
-        self.paths.workspaces_dir().join(ID).join("mail/sync/last_start")
     }
 }
 
@@ -180,8 +153,8 @@ pub fn run(f: &Fx, event: &str, payload: Value, fail: bool) -> anyhow::Result<Op
 /// `hook::run` with raw input bytes and the value of `ZYGO_SESSION_DIR`.
 pub fn run_bytes(f: &Fx, event: &str, stdin: &[u8], sd: Option<OsString>, fail: bool) -> anyhow::Result<Option<String>> {
     let env = move |k: &str| if k == "ZYGO_SESSION_DIR" { sd.clone() } else { None };
-    let spawner = Rec { calls: f.calls.clone(), seen: f.seen.clone(), last_start: f.last_start(), fail };
-    let sync = Env { clock: Box::new(Fixed(f.now.get())), spawner: Box::new(spawner) };
+    let spawner = Rec { calls: f.calls.clone(), fail };
+    let sync = Env { spawner: Box::new(spawner) };
     let cfg = || Ok(f.config.borrow().clone());
     let i = Inputs { paths: &f.paths, env: &env, config: &cfg, sync: &sync, turn_wake: &f.wakes };
     hook::run(event, stdin, &i)

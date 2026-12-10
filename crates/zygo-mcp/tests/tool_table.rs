@@ -8,7 +8,6 @@ use zygo_core::module::{declared, gate_of, order, Contribution, PLUGIN_TOOLS};
 use zygo_core::registry::{table_faults, Words};
 use zygo_core::Agent;
 use zygo_mcp::tool::ToolDef;
-use zygo_mcp::tools::mail::{NO_POLL, NO_WAKE};
 use zygo_mcp::tools::TOOLS;
 use zygo_mcp::McpCtx;
 
@@ -20,7 +19,7 @@ fn rows() -> Vec<&'static str> {
 }
 
 /// The names of the rows of `TOOLS` that are declared tools: not the core shims of the plugin tools of
-/// `PLUGIN_TOOLS` that no module declares (PH-21: the mail tools; PH-23: `workspace_down`). The tools of `zygo-work`
+/// `PLUGIN_TOOLS` that no module declares (PH-23: `workspace_down`). The tools of `zygo-work`
 /// keep their declarations in `PLUGIN_DECLS` (PH-24).
 fn module_rows() -> Vec<&'static str> {
     rows().into_iter().filter(|n| gate_of(Contribution::Tool, n).is_some() || !PLUGIN_TOOLS.iter().any(|(t, _)| t == n)).collect()
@@ -47,26 +46,21 @@ fn tooltable_declared_tool_with_no_row_is_a_fault() {
     let mut decl = declared(Contribution::Tool);
     decl.push("planted");
     assert_eq!(table_faults(&WORDS, &decl, &module_rows()), ["tool planted: no row in the TOOLS table"]);
-    // PH-21, PH-23: `mail_list` is a plugin tool that no module declares; `plan_status` is a module tool.
+    // `plan_status` is a module tool.
     let less: Vec<&str> = module_rows().into_iter().filter(|n| *n != "plan_status").collect();
     assert_eq!(table_faults(&WORDS, &declared(Contribution::Tool), &less), ["tool plan_status: no row in the TOOLS table"]);
 }
 
 #[test]
 fn tooltable_rows_are_in_the_contract_order() {
-    // PH-16: `compact`, first in `order::TOOLS`, is the tool of the plugin `zygo-compact`; it has no row.
-    let ordered: Vec<&str> = order::TOOLS.iter().copied().filter(|n| *n != "compact").collect();
+    // PH-16: `compact`, first in `order::TOOLS`, is the tool of the plugin `zygo-compact`; it has no row. The mail
+    // tools are the plugin `zygo-mail`'s only (PH-21); they have no row either.
+    let ordered: Vec<&str> = order::TOOLS.iter().copied().filter(|n| *n != "compact" && !n.starts_with("mail_")).collect();
     assert_eq!(rows(), ordered);
     let groups: Vec<&[&str]> = TOOLS.iter().map(|g| g.names).collect();
     assert_eq!(
         groups,
-        [
-            &["result_view", "result_search", "result_tree"][..],
-            &["work_begin", "work_verdict"][..],
-            &["plan_status"][..],
-            &["workspace_down"][..],
-            &["mail_send", "mail_read", "mail_list"][..],
-        ]
+        [&["result_view", "result_search", "result_tree"][..], &["work_begin", "work_verdict"][..], &["plan_status"][..], &["workspace_down"][..],]
     );
 }
 
@@ -80,19 +74,10 @@ fn tooltable_defs_need_no_session() {
 }
 
 #[test]
-fn tooltable_defs_differ_only_in_the_mail_end() {
+fn tooltable_defs_do_not_depend_on_the_member_kind() {
     for g in TOOLS {
         let (pane, direct) = ((g.defs)(false), (g.defs)(true));
-        if g.names[0] != "mail_send" {
-            assert_eq!(serde_json::to_string(&pane).unwrap(), serde_json::to_string(&direct).unwrap(), "row {:?}", g.names);
-            continue;
-        }
-        for (p, d) in pane.iter().zip(&direct) {
-            let p_head = p.description.strip_suffix(NO_POLL).unwrap_or_else(|| panic!("{}: no NO_POLL end", p.name));
-            let d_head = d.description.strip_suffix(NO_WAKE).unwrap_or_else(|| panic!("{}: no NO_WAKE end", d.name));
-            assert_eq!(p_head, d_head, "{}", p.name);
-            assert_eq!(serde_json::to_string(&p.input_schema).unwrap(), serde_json::to_string(&d.input_schema).unwrap(), "{}", p.name);
-        }
+        assert_eq!(serde_json::to_string(&pane).unwrap(), serde_json::to_string(&direct).unwrap(), "row {:?}", g.names);
     }
 }
 
