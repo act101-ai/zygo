@@ -18,7 +18,7 @@ use zygo_mail::sync::env::{self, Crash, Env, Seam, Spawner, Verdict, Wake};
 use zygo_mail::sync::sync::{run, run_with, Mode, Opts};
 use zygo_mail::sync::ulid::Ulid;
 
-/// The wake text of the core (`zygo_workspace::mail::wake::WAKE_TEXT`), which [`StubWake`] records.
+/// The wake text of the core (`zygo_mail::wake::WAKE_TEXT`), which [`StubWake`] records.
 pub const WAKE_TEXT: &str = "zygo: you have mail; read it with mail_read";
 
 /// Every test holds this lock: a lock-sensitive test for writing, every other test for reading. A child that another

@@ -1,8 +1,8 @@
 //! The hook `workspace` of the plugin (PH-23) on the build machine, with the seams of the plugin (the spawner of the
 //! `zygo` children, the turn-end wake, the user config). Each test proves one dispatch rule. The core tests that
-//! proved these rules through the core dispatch (`crates/zygo-hooks/tests/workspace.rs`, `mail_sync_trigger.rs`,
-//! `hook_render_sites.rs` and `turn_end.rs`) are deleted (node H7); the end-to-end tests through the binary are in
-//! `crates/zygo/tests/workspace_hook_plugin.rs`.
+//! proved these rules through the core dispatch moved here or were deleted (node H7). The core still keeps its start
+//! of the mail sync child, and the tests of its gate are in `crates/zygo-hooks/tests/mail_sync_trigger.rs`; the
+//! end-to-end tests through the binary are in `crates/zygo/tests/workspace_hook_plugin.rs`.
 #![cfg(unix)]
 
 mod common;
@@ -20,8 +20,6 @@ use zygo_workspace::zcore::Agent;
 
 const CC: &str = "claude-code";
 const OC: &str = "opencode";
-const ON: &str = "[mail]\nhost = \"studio\"\n\n[mail.workspace.app]\nsync = \"zygo/mail\"\n";
-const OFF: &str = "[mail]\nhost = \"studio\"\n";
 
 fn stop_payload() -> Value {
     json!({"hook_event_name": "Stop", "stop_hook_active": false})
