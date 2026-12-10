@@ -132,6 +132,7 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - For a run_in_background Bash call, PostToolUse likely fires at launch, so the call-end member record adds nothing over the 2 s rule; no fixture shows a background PostToolUse. [crates/zygo-hooks/src/bg.rs:post_tool]
 - On a host with no /proc (macOS), `reap` runs `ps` once or twice for each line of a members file; a build that leaves many dead ids makes the SubagentStop hook slow. One `ps -A` snapshot per record would bound it. [crates/zygo-hooks/src/bg.rs:510]
 - The trust lock file `<target>.zygo-lock` stays in Claude Code's folder (next to `.claude.json`), while the model-default record keeps zygo state in zygo's cache folder; a lock under `<cache>/trust/` would match that rule. [crates/zygo-launch/src/client/claude_code/trust.rs:124]
+- Conformance evidence for the workspace hook rules moved to `plugins/zygo-workspace/tests/hook.rs`, which the evidence rule (under `crates/`) cannot name; Claude Code WA-3.1 now rests on premise PM1 alone, and WA-2.4, WA-3.2, WA-3.4 (both agents) and OpenCode WA-2.1, WA-3.3 lost test rows. Allow plugin test evidence or add `crates/` tests. [docs/conformance/claude-code.toml]
 
 ## Live (moved from Unsure on 2026-12-08)
 
