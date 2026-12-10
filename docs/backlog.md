@@ -79,15 +79,12 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 
 - AP-1: PA5 is not tested on macOS (Keychain login) or with the model-row variables (`ANTHROPIC_DEFAULT_*_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`). [phase6:9] (2026-12-08: no CI job or record covers macOS.)
 - AP-2: `docs/premises.md:7` Codex minimum is `0.172.0`; PA1 to PA3 ran on 0.173.0. [phase6:16] (2026-12-08: the login rows PA1-PA3 and PQ2 ran on 0.173.0 only; raise the minimum or record a 0.172.0 run.)
-- AP-4 (low), Review (low): only `<model>@<provider>[1m]` is accepted; `<model>[1m]@<provider>` gives `zygo_unknown_model`, and no error message names the accepted order `<model>@<provider>[1m]`. [phase6:23]
-- AP-11: the ignored test `crates/zygo-hooks/tests/statusline_team.rs:301` sends `"passthrough": false` in its session request; since AP-7 the proxy answers `400 unknown field 'passthrough'`. [phase6:46]
 - AP-10: a shell `CLAUDE_CONFIG_DIR` also wins over the profile field `claude_account`, with no line that says so (`crates/zygo-launch/src/launcher.rs`, `fn claude_account`); the launcher cannot tell it from `--config-dir` (`crates/zygo/src/cmd/client/claude_code.rs`, `set_config_dir`). [phase6:57]
 - AP-15: no fixture pins the Claude Code login file name; `zygo auth claude list` uses `.credentials.json` from `docs/live-checks.md` (PR1) and `crates/zygo-workspace/tests/pool.rs:93`. [phase6:60]
 - phase7 review (2026-12-07): `scripts/check-premises.sh:33` `AIDS` does not include PA7, and the script accepts no `open` result for PA rows; the PA7 row in `docs/premises.md` is not checked against `fixtures/codex-login/lock/result.json`. [phase7 review 5]
 
 ### plugin-host
 
-- PH-6 (low): `crates/zygo-config/src/layers.rs:566` repository-file warning lists `[guards], [navigation], [limits], [work]` without `[plugin]`; four tests pin the text (`crates/zygo/tests/guard_hook.rs`, `crates/zygo/tests/mail_sync_no_content.rs`). [plugin-host:12]
 - PH-8 (low): `query::plugin_sets` (`crates/zygo-usage/src/query.rs:179`) takes no session filter; `zygo usage --plugins --session` regroups the session's rows in `crates/zygo/src/cmd/usage.rs:303`. [plugin-host:18]
 - PH-1 (low): an off plugin returns `Absent` with the kind of the fault that turned it off; `FaultKind` has no `Off` kind (`crates/zygo-plugin-host/src/host.rs:292`). [plugin-host:21]
 - PH-2 (low): old `.cwasm` files are never deleted after an engine or digest change (`crates/zygo-plugin-host/src/cache.rs:146`). [plugin-host:23]
@@ -105,23 +102,12 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - PH-22 (low): mail sync git output is read whole with an 8 MiB cap (`git-ext.run-until`), not streamed. [plugin-host:96]
 - PH-23 (low): a plugin verb must not run while the caller holds `stdin().lock()`; the hang was fixed by keeping `approve` in the core, with no general guard. [plugin-host:107]
 - PH-24 (low): `zygo usage` reports `units` and `guard_events` as a zygo-work plugin block, not a `work_units` module block; `module_report` counts a bad `guard_events` blob as 0, where it failed before. [plugin-host:117]
-- PH-25 (low): `run-PH3.sh` and `run-PH4.sh` use `${TMPDIR:-/tmp}` for scratch builds, as `run-PH2.sh` does. [plugin-host:122]
 - fix pass (low): `first_party_fallback` (`crates/zygo/src/cmd/plugin_verbs.rs`) loads the built-in config by pointing the config path at a missing file; the `work_units` refusal text does not name the first-party rule (`crates/zygo-plugin-host/src/imports/work.rs`); `zygo doctor` outside a session now compiles the selected plugins for the preview (`crates/zygo/src/cmd/doctor.rs` `preview()`). [plugin-host:144]
-- floor (low): `rights` `the_plugins_built_on_1_0_0_load_unchanged` needs `sh scripts/build-plugins.sh` first; with no build it fails with no skip. [plugin-host:154]
-
-### quota-hud
-
-- low: the `QIDS` comment in `scripts/check-premises.sh` still names the PQ2 result `facts recorded`; the record is now `pass`, and the PQ2 `facts recorded` allowance is unused. [quota-hud:6]
 
 ### phase11
 
-- The `zygo plugins` verb path that makes the scratch session copy has no test of its own [crates/zygo/src/cmd/plugin_verbs.rs] (found in ST-1) [phase11:3]
-- `plugin_host.rs` rebuilds the manifest `wasm` path because the check crate's `wasm_path` is `pub(crate)`; one shared accessor would remove the copy [crates/zygo-launch/src/plugin_host.rs] (found in ST-1) [phase11:4]
 - The CI `check` legs on macOS and Windows have no Rust cache; their time on a PR run is not measured yet [.github/workflows/ci.yml] (found in CI-1) [phase11:6]
-- `admin.rs` builds a forget probe with `Workspace::new`, which now draws a random `created` token that is never written [plugins/zygo-workspace/src/admin.rs:882] (found in ML-1) [phase11:8]
-- A tmux call cut by the workspace hook budget still prints "tmux timed out after 2 s" [plugins/zygo-workspace/src/mux/mod.rs:512] (found in ML-2) [phase11:12]
 - OC-PARSE stays `fail`: the live check expects `run -mzygo/code` to give a model, and OpenCode 2.4.3 refuses it (P3) [docs/live-checks.md] (found in OP-1) [phase11:13]
-- `EXTERNAL` in the pin parser is a hard-coded list that duplicates the external source of `marketplace.toml` and can drift from it [crates/zygo-config/src/pin_parse.rs] (found in MP-3) [phase11:14]
 - A TUI launch with `--model zygo/lead run hi` removes the pick and walks again, so the rest becomes a `run` launch with the token first (`--session=ses_1 run --standalone hi`); OpenCode 2.4.3 refuses `--model` at the root [crates/zygo-launch] (found in OP-1) [phase11:16]
 - `call_bounds.rs` does not exercise `spawn.run-until` and `git-ext.run-until`, which share the bounded helper [crates/zygo-plugin-host/tests/call_bounds.rs] (found in HH-2) [phase11:19]
 - The full `all` part of `run-opencode.sh` was not rerun after the new `session.deleted` delete step; `v2_probe.py` lists `session.deleted` as a 1.x name [scripts/premises/opencode/v2_probe.py:515] (found in OP-2) [phase11:22]
@@ -129,34 +115,23 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - `open_bounded_create`: a process that opens the file while another still makes its schema reads `user_version` 0 and errors; the fault counts only locally [crates/zygo-usage/src/store.rs] (found in US-1) [phase11:24]
 - `zygo plan` in a bare repository has no test: its behaviour depends on `Checkout.main_root` being absent [crates/zygo/src/cmd/plan.rs] (found in SL-1) [phase11:26]
 - `/model lead` in a zygo session writes `lead` as the default model although `lead` is already the main role [fixtures/claude-code/live/pa9/result.json] (found in LM-1) [phase11:27]
-- `docs/live-checks.md` still calls `L.2n` a note and "the work of node EN-7" [docs/live-checks.md:715] (found in ML-4) [phase11:29]
 - `live-mail.sh --en1` accepts a stale `ZYGO_BIN` that loads the wrong plugin set [scripts/premises/live-mail.sh] (found in ML-4) [phase11:30]
-- `zygo marketplace add` takes only one `--enable` [crates/zygo/src/cmd/mod.rs:526] (found in ML-4) [phase11:31]
 - The session runtime spec still names the verbose row 1 groups, drop order and example bytes that SL§12 removed [docs/specs/2026-11-24-session-runtime-design.md:90] (found in SP-1) [phase11:36]
-- PH§6.1 default-set Rights column is wrong for zygo-work (git, probe, work_units) and zygo-mail (exec, fs, env) [docs/specs/2026-12-03-plugin-host-design.md] (found in SP-1) [phase11:37]
 
-### backlog-remediation-2
+### backlog-remediation-5
 
-- The two `leaderless` tests assert `!p.exists()` on the `.pgid` record, but `subagent_stop` deletes the whole `bg/<agent>` folder, so that assertion proves nothing. [crates/zygo-hooks/tests/bg_tasks.rs:461]
-- The 2026-12-08 row of the Changes table has 5 cells in a 3-column table. [docs/specs/2026-12-07-zygo-marketplace-design.md:397]
-- `reap` runs `ps -A` once per leaderless record, so the "bounded by `grace` plus `AFTER_KILL`" doc line no longer holds. [crates/zygo-hooks/src/bg.rs:455]
-
-### backlog-remediation-3
-
-- C2 (`crates/zygo/tests/cli_surface.rs:345`, `:581`): `zygo hook workspace` and `hook session-start` run with a temp `HOME` and no `GIT_CEILING_DIRECTORIES`; the contract named only `:775`. [backlog-remediation-3:C2]
-- C2 (`crates/zygo/tests/slash_parity.rs`): no test fails without the `GIT_CEILING_DIRECTORIES` fix, so the fix has no proof. [backlog-remediation-3:C2]
-- Review L (`crates/zygo-usage/src/module_metrics.rs:6`): unused import `rusqlite::Transaction`; the module doc at `:2` still says a metric runs in the read transaction of the report. [backlog-remediation-3:review]
-- Review L (`crates/zygo/tests/update_bounds.rs:2`): the doc says the tests run with `--test-threads=1`; the `SERIAL` lock keeps them serial, and CI passes no flag. [backlog-remediation-3:review]
-- Review L (`crates/zygo/src/cmd/verbs.rs:383`): a doc comment line is longer than the lines around it. [backlog-remediation-3:review]
-
-### backlog-remediation-4
-
-- E1 (`crates/zygo/src/cmd/plugin_verbs.rs`, the `verbs.log` roll): no lock; two verbs started at the same time can both roll, and lose `verbs.log.1` or put lines in the wrong file. [backlog-remediation-4:E1]
-- E1 (`crates/zygo-plugin-host/src/session.rs` `FileLog`): it copies the rules of `SessionDir::append_log` (`crates/zygo-core/src/session_dir.rs:120-135`); one shared helper would keep them in step. [backlog-remediation-4:E1]
-- E7 (`crates/zygo-config/src/check.rs:349`, `server_token` row): `zygo config check` does not refuse a repeated built-in subscription entry or route with a `[serve]` token; only the server start and reload refuse it. [backlog-remediation-4:E7]
-- Review M2 (`crates/zygo-mcp/src/server.rs:116`, `ToolCalls::record`): the `PLUGIN_TOOLS` row wins over the plugin label, so a third-party plugin tool named `compact` or `mail_send` is counted under the first-party module; use the row only when the label is the owning first-party plugin. [backlog-remediation-4:review]
-- Review L4 (`crates/zygo/tests/workspace_session.rs:361`): the resume test sends `session.created` only to give the driver its `sessionID`; that event also activates the member and sends a prompt. Give the driver the context session id another way and keep the event list empty. [backlog-remediation-4:review]
-- Review L6 (`crates/zygo/src/cmd/plugin_verbs.rs:121`): `verbs.log` rolls only when the plugins open; a long `zygo mcp` run outside a session can grow it far past 1 MiB. [backlog-remediation-4:review]
+- With no `[serve]` token, `zygo config check` passes a config file that repeats a built-in subscription entry or route; the server refuses it (`serve_faults_in` with or without a token) [crates/zygo-proxy/src/serve.rs:116]
+- Unused import `esc_lines` gives a compiler warning [crates/zygo/src/cmd/hook.rs:14]
+- F1: no test covers a link or FIFO at `verbs.log.lock` or `verbs.log.1`; a link at the lock path stops the roll for good with no message [crates/zygo-plugin-host/src/session.rs:65]
+- F16: the zygo-mail Rights cell of PH§6.1 lacks `right config mail`, and `right inherit_env zygo tmux` and `right zygo_verbs mail` are not the approval words (`right exec <p> (full environment)`, `right exec zygo <verb>`); the zygo-workspace cell (`:106`) is not checked against its manifest [docs/specs/2026-12-03-plugin-host-design.md:108]
+- F11: the new test sits between the `/// W§9.3 step 1, OP11` doc line and `NOT_IN_SAME`, so the line documents the test [crates/zygo/tests/slash_parity.rs:25]
+- F7: the forget probe still draws the random `created` token in `Workspace::new` and then clears it; no reader is affected [crates/zygo-workspace/src/admin.rs:885]
+- F10: `copy_part` is public only for a test; its "caller holds the store lock" rule is not enforced [crates/zygo-launch/src/plugin_host.rs:153]
+- F3: the test does not run the `zygo config check` call site and has no case for a route equal to the built-in one [crates/zygo-config/tests/check_table.rs:220]
+- F16: no case of `scripts/test-check-premises.sh` shows that a PQ2 row with result `facts recorded` now fails [scripts/check-premises.sh:383]
+- F15: `nope[1m]@anthropic` (unknown base model) and `lead[1m][1m]` (no provider) still get the reorder hint [crates/zygo-proxy/src/resolve.rs:63]
+- F6: the time-out compare in `admin.rs` is a prefix match on message text, because `SessionAnswer::Error` holds only a string [plugins/zygo-workspace/src/admin.rs:347]
+- F8: the test treats a head entry as external when its `source` is a JSON object; no file states that rule [crates/zygo-config/tests/pin.rs:123]
 
 ## Live (moved from Unsure on 2026-12-08)
 
