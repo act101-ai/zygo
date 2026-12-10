@@ -20,6 +20,8 @@ use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight, ResumeCtx, R
 use crate::client::{plugin_hooks, saved_program};
 use crate::env::Env;
 
+mod trust;
+
 const LOGIN_BARE: &str = "login mode does not work with --bare: bare mode reads only API keys";
 const LOGIN_MANAGED: &str = "login mode needs your claude.ai login; a managed setting replaces it";
 const BAD_AGENTS: &str = "--agents: not a JSON object (or, with --print, a file that holds one)";
@@ -778,6 +780,8 @@ impl AgentAdapter for ClaudeCode {
         }
         args.extend(without_flag(&without_flag(&ctx.args, "--agents"), "--settings"));
         let (mut lines, mut log) = (vec![], vec![]);
+        // G12 (D13): the folder trust dialog never stops the launch; a failure is one warning line (D16).
+        lines.extend(trust::trust(ctx));
         if let Some(u) = &user {
             if u.read > 0 {
                 lines.push(if hooks_off { MERGE_HOOKS_OFF } else { MERGE_WARN }.to_string());
