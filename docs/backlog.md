@@ -15,6 +15,7 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 
 - MCP server (medium): one plugin instance per plugin and session for `zygo mcp`; the proxy stage has an instance pool (PH-15), the MCP server has none (backlog-remediation-8 D7). [docs/work/backlog-remediation-8/decisions.md:13]
 - §19 scenario #13 at full size has no walk: a native walk of 1200 messages (four sync passes) took 36–47 s, over the 10 s test limit; the scaled binary walk `no_mail_content_after_import_and_prune_cap` (520 messages) checks it. [plugins/zygo-mail/tests/no_content.rs:1]
+- Conformance WA-3.3 (claude-code, opencode) names five wake tests that moved into the plugin zygo-mail; the generator drops them silently, and the evidence rule accepts only paths under `crates/`, so the plugin wake tests cannot be cited. [docs/conformance/claude-code.toml:523]
 
 ## Low
 
