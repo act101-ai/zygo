@@ -252,8 +252,11 @@ pub(crate) fn probe_right(g: &Grant) -> Result<(), String> {
 }
 
 /// `probe.idle`: the idle rules of the caller's prober for the session `session`, the proxy status read bounded by
-/// `timeout`; an error text when the host has no prober.
+/// `timeout`; an error text when the caller is not the first-party `zygo-mail` or the host has no prober.
 pub(crate) fn idle(g: &Grant, session: &str, timeout: Duration) -> Result<IdleAnswer, String> {
+    if !g.idle {
+        return Err(format!("probe.idle is for the first-party plugin {} only", crate::first_party::IDLE));
+    }
     g.env.idle.as_ref().ok_or_else(|| "no idle probe: this host has no idle rules".to_string())?.idle(session, timeout)
 }
 
