@@ -204,7 +204,7 @@ pub(crate) fn local_merged(paths: &Paths) -> Option<Merged> {
 pub fn run_code(name: &str, args: &[String], tty: bool) -> Option<i32> {
     let paths = Paths::from_env();
     let opts = SessionOpts { cli: true, ..Default::default() };
-    let owner = default_set_owner(&paths, name);
+    let owner = zygo_core::module::first_party_verb_owner(name).map(str::to_string).or_else(|| default_set_owner(&paths, name));
     let found = verb_of(&paths, name, owner.as_deref(), &opts);
     let Some((mut plugins, c)) = found else {
         let owner = owner?;

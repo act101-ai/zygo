@@ -229,6 +229,46 @@ mod unix {
         );
     }
 
+    /// D64, H1: with no first-party `zygo-mail` in the plugin store, a plugin of another name that declares the verb
+    /// `mail` does not serve `zygo mail`.
+    #[test]
+    fn a_plugin_of_another_name_does_not_serve_mail_without_the_first_party_one() {
+        let h = Harness::no_tmux();
+        ws(&h);
+        std::fs::write(&h.paths.config_file, crate::common::workspace::NO_MARKETPLACE).unwrap();
+        let other = h.root.join("other-plugin");
+        let env = session_env(&h, &|set| {
+            for p in set.plugins.iter_mut().filter(|p| p.name == "zygo-mail") {
+                copy_dir(&p.store_dir, &other);
+                let m = other.join("zygo/plugin.toml");
+                std::fs::write(&m, std::fs::read_to_string(&m).unwrap().replacen("name = \"zygo-mail\"", "name = \"other\"", 1)).unwrap();
+                p.name = "other".into();
+                p.marketplace = "aaa".into();
+                p.store_dir = other.clone();
+            }
+        });
+        std::fs::remove_dir_all(&h.paths.plugin_store).unwrap();
+        let o = run_env(&h, &["mail", "ls"], &env);
+        assert_eq!((o.status.code(), out(&o)), (Some(1), String::new()), "{}", err(&o));
+        assert_eq!(
+            err(&o).lines().last().unwrap(),
+            "zygo mail: the plugin zygo-mail is not loaded; zygo plugins shows the plugins of the default set"
+        );
+    }
+
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let t = to.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {
+                copy_dir(&e.path(), &t);
+            } else {
+                std::fs::copy(e.path(), t).unwrap();
+            }
+        }
+    }
+
     /// HC§6.3, M1: the verb `mail` runs with the toggle `mail` off.
     #[test]
     fn mail_runs_with_the_mail_toggle_off() {
@@ -265,15 +305,17 @@ mod unix {
         assert_eq!(store::unread(&dir(&h), KEY).unwrap(), 1);
     }
 
-    /// PH-21: with no plugin of the default set that declares the verb (an empty store), `zygo mail` keeps the CLI's own
-    /// error for an unknown subcommand.
+    /// H1: with an empty plugin store, `zygo mail` still names `zygo-mail` as the plugin that is not loaded (exit 1).
     #[test]
-    fn mail_with_no_plugin_declaring_it_keeps_the_cli_error() {
+    fn mail_with_an_empty_store_names_the_plugin_that_is_not_loaded() {
         let h = Harness::no_tmux();
         std::fs::remove_dir_all(&h.paths.plugin_store).unwrap();
         let o = run(&h, &["mail", "ls"], &[]);
-        assert_eq!(o.status.code(), Some(2), "{}", err(&o));
-        assert!(err(&o).contains("unrecognized subcommand 'mail'"), "{}", err(&o));
+        assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+        assert_eq!(
+            err(&o).lines().last().unwrap(),
+            "zygo mail: the plugin zygo-mail is not loaded; zygo plugins shows the plugins of the default set"
+        );
     }
 
     #[test] // E§5.7, E§11 step 7
