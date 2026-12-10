@@ -1,6 +1,7 @@
 //! The hook `workspace` (`zygo hook workspace --event <event>`; workspaces design W§9.1, W§9.2, W§9.4, W-C1 (C6);
-//! AU56, AU58, AU60, AU83, AU84, AU86, AU92, AU104; PH-23): the code of `crates/zygo-hooks/src/workspace.rs`
-//! (`run_with_wake` and what it calls) on the moved workspace code of this plugin.
+//! AU56, AU58, AU60, AU83, AU84, AU86, AU92, AU104; PH-23): the workspace hook that production runs. The core has no
+//! copy of it: `crates/zygo-hooks/src/workspace.rs` keeps only the helpers of the core verbs and the member part of
+//! `session-start`.
 //!
 //! The core keeps three parts of the call (`crates/zygo/src/cmd/hook.rs` `workspace_hook`): the required `--event`,
 //! the `/zygo:` consume rule of a `prompt` line (`prompt::consumes`: the dispatcher is the core's), and the reply form

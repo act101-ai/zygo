@@ -7,7 +7,6 @@
 use std::cell::Cell;
 use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,7 +14,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use tempfile::TempDir;
-use zygo_core::hook::{guarded, HookOutput};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, ResumeNote, SessionView, ViewWorkspace};
@@ -143,33 +141,6 @@ fn env_at(f: &Fx, secs: u64, s: &Spawns) -> Env {
     Env { paths: f.paths.clone(), clock: Box::new(At(at(secs))), spawner: Box::new(s.clone()) }
 }
 
-fn hook(f: &Fx, event: &str, payload: &Value, sync: &Env) -> anyhow::Result<Option<String>> {
-    let sd = f.dir.root.clone().into_os_string();
-    workspace::run_with_sync(
-        event,
-        &serde_json::to_vec(payload).unwrap(),
-        &f.paths,
-        &|k| (k == "ZYGO_SESSION_DIR").then(|| sd.clone()),
-        &f.zygo,
-        None,
-        sync,
-    )
-}
-
-/// `hook` under the C6 wrapper, as `zygo hook workspace` runs it (`crates/zygo/src/cmd/hook.rs`).
-fn guarded_hook(f: &Fx, event: &str, payload: &Value, sync: &Env) -> (String, i32) {
-    let bytes = serde_json::to_vec(payload).unwrap();
-    guarded(
-        &|_| {
-            Ok(match hook(f, event, payload, sync)? {
-                Some(t) => HookOutput::Text(t),
-                None => HookOutput::None,
-            })
-        },
-        &bytes,
-    )
-}
-
 /// The lines of `errors.log` of the workspace, each without its `<secs> ` head.
 fn errors(f: &Fx) -> Vec<String> {
     let Ok(text) = fs::read_to_string(f.paths.workspaces_dir().join(ID).join("errors.log")) else { return Vec::new() };
@@ -192,16 +163,6 @@ fn mail_on(f: &Fx) {
     v.mail = true;
     v.save(&f.dir).unwrap();
 }
-
-fn tool_end() -> Value {
-    json!({})
-}
-fn prompt() -> Value {
-    json!({"prompt": "hi"})
-}
-fn stop() -> Value {
-    json!({"hook_event_name": "Stop", "stop_hook_active": false})
-}
 fn session() -> Value {
     json!({})
 }
@@ -223,60 +184,6 @@ fn note_on(f: &Fx) {
     let mut v = SessionView::load(&f.dir).unwrap();
     v.workspace.as_mut().unwrap().resume_note = Some(ResumeNote { clean_stop: true, closed_units: vec!["u1".into()], ..Default::default() });
     v.save(&f.dir).unwrap();
-}
-
-/// Makes `mail/sync` a regular file, so the write of `mail/sync/last_start` fails.
-fn block_last_start(f: &Fx) {
-    let mail = mail_dir(&f.paths, ID);
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&mail).unwrap();
-    fs::write(mail.join("sync"), "").unwrap();
-}
-
-// ---- Rate limit (S§19 #22, S§8.4) ----
-
-#[test] // S§19 #22, S§8.1 the `tool-end` reason
-fn ten_tool_end_events_start_one_child() {
-    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
-    let s = spawns(&f, false);
-    for _ in 0..10 {
-        assert!(hook(&f, "tool-end", &tool_end(), &env_at(&f, T, &s)).unwrap().is_none());
-    }
-    assert_eq!(s.count(), 1);
-    assert_eq!(read_last_start(&sp(&f)), Some(T));
-    assert!(hook(&f, "tool-end", &tool_end(), &env_at(&f, T + 59, &s)).unwrap().is_none());
-    assert_eq!(s.count(), 1);
-    assert!(hook(&f, "tool-end", &tool_end(), &env_at(&f, T + 60, &s)).unwrap().is_none());
-    assert_eq!(s.count(), 2);
-    assert_eq!(read_last_start(&sp(&f)), Some(T + 60));
-    assert!(errors(&f).is_empty());
-}
-
-#[test] // S§8.1 rows 1 and 2, S§8.4
-fn session_prompt_and_stop_start_a_child_by_the_same_gap() {
-    for (event, payload, agent) in [
-        ("session", session(), "opencode".parse::<Agent>().unwrap()),
-        ("prompt", prompt(), "claude-code".parse::<Agent>().unwrap()),
-        ("stop", stop(), "claude-code".parse::<Agent>().unwrap()),
-    ] {
-        let f = fx(agent, ON);
-        let s = spawns(&f, false);
-        hook(&f, event, &payload, &env_at(&f, T, &s)).unwrap();
-        assert_eq!(s.count(), 1, "{event}");
-        hook(&f, event, &payload, &env_at(&f, T + 59, &s)).unwrap();
-        assert_eq!(s.count(), 1, "{event}");
-        hook(&f, event, &payload, &env_at(&f, T + 60, &s)).unwrap();
-        assert_eq!(s.count(), 2, "{event}");
-        assert!(errors(&f).is_empty(), "{event}");
-    }
-}
-
-#[test] // S§8.1 row 1: `session` (main loop)
-fn session_outside_the_main_loop_starts_no_child() {
-    let f = fx("opencode".parse::<Agent>().unwrap(), ON);
-    let s = spawns(&f, false);
-    hook(&f, "session", &sub_session(), &env_at(&f, T, &s)).unwrap();
-    assert_eq!(s.count(), 0);
-    assert!(!sp(&f).last_start.exists());
 }
 
 #[test] // S§8.1 row 2, S§10.2 item 2, W§9.1: Claude Code `SessionStart` is the member `session` event (review F1)
@@ -304,45 +211,6 @@ fn a_subagent_session_start_starts_no_child() {
     assert!(!sp(&f).last_start.exists());
 }
 
-#[test] // S§8.1, lead decision 5: only `session` is limited to the main loop (review F8)
-fn a_subagent_tool_end_starts_a_child_by_the_gap() {
-    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
-    let s = spawns(&f, false);
-    let sub = json!({"agent_id": "a1"});
-    for (secs, n) in [(T, 1), (T + 59, 1), (T + 60, 2)] {
-        assert!(hook(&f, "tool-end", &sub, &env_at(&f, secs, &s)).unwrap().is_none());
-        assert_eq!(s.count(), n, "at T + {}", secs - T);
-    }
-}
-
-#[test] // S§8.4: a `last_start` later than now (a clock set back, or a corrupt file) does not stop hook starts (review F2)
-fn a_last_start_later_than_now_does_not_stop_the_start() {
-    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
-    write_last_start(&sp(&f), 99_999_999_999).unwrap();
-    let s = spawns(&f, false);
-    hook(&f, "tool-end", &tool_end(), &env_at(&f, T, &s)).unwrap();
-    assert_eq!(s.count(), 1);
-    assert_eq!(read_last_start(&sp(&f)), Some(T));
-}
-
-#[test] // S§8.4, S§11 `sync_gap`
-fn the_gap_comes_from_mail_sync_gap() {
-    let f = fx("claude-code".parse::<Agent>().unwrap(), &ON.replacen("[mail]\n", "[mail]\nsync_gap = \"5m\"\n", 1));
-    let s = spawns(&f, false);
-    for (secs, n) in [(T, 1), (T + 60, 1), (T + 299, 1), (T + 300, 2)] {
-        hook(&f, "tool-end", &tool_end(), &env_at(&f, secs, &s)).unwrap();
-        assert_eq!(s.count(), n, "at T + {}", secs - T);
-    }
-}
-
-#[test] // S§8.4: `last_start` is written before the spawn
-fn last_start_is_written_before_the_spawn() {
-    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
-    let s = spawns(&f, false);
-    hook(&f, "tool-end", &tool_end(), &env_at(&f, T, &s)).unwrap();
-    assert_eq!(s.seen(), vec![Some(T)]);
-}
-
 // ---- A send, and sync off ----
 
 #[test] // S§8.1 row 3, S§15: the hook path is the only writer of `last_start`
@@ -357,30 +225,6 @@ fn a_send_starts_a_child_with_no_gap() {
     assert_eq!(s.seen(), vec![None, None, None]);
     assert_eq!(read_last_start(&sp(&f)), None);
     assert_eq!(logged.get(), 0);
-}
-
-#[test] // S-G6, S§11: no sync key, another workspace's key or a bad branch: no child
-fn sync_off_starts_no_child() {
-    let other = ON.replace("[mail.workspace.app]", "[mail.workspace.other]");
-    let bad = ON.replace("zygo/mail", "main");
-    for config in [OFF, "", other.as_str(), bad.as_str()] {
-        for (event, payload, agent) in [
-            ("tool-end", tool_end(), "claude-code".parse::<Agent>().unwrap()),
-            ("prompt", prompt(), "claude-code".parse::<Agent>().unwrap()),
-            ("stop", stop(), "claude-code".parse::<Agent>().unwrap()),
-            ("session", session(), "opencode".parse::<Agent>().unwrap()),
-        ] {
-            let f = fx(agent, config);
-            if config.is_empty() {
-                fs::remove_file(&f.paths.config_file).unwrap();
-            }
-            let s = spawns(&f, false);
-            hook(&f, event, &payload, &env_at(&f, T, &s)).unwrap();
-            assert_eq!(s.count(), 0, "{event} {config:?}");
-            assert!(!sp(&f).last_start.exists(), "{event} {config:?}");
-            assert!(errors(&f).is_empty(), "{event} {config:?}");
-        }
-    }
 }
 
 /// Makes the member `KEY` of `f` a direct member (E AU1) of a state in phase `down`, in the record and in the view;
@@ -400,129 +244,13 @@ fn enlist(f: &Fx, confirmed: bool) {
 }
 
 #[test] // E AU13, E§7.2, E§11 step 9
-fn enlist_hook_starts_no_sync_child_for_an_enlisted_state() {
-    for (event, payload, agent) in [
-        ("tool-end", tool_end(), "claude-code".parse::<Agent>().unwrap()),
-        ("prompt", prompt(), "claude-code".parse::<Agent>().unwrap()),
-        ("stop", stop(), "claude-code".parse::<Agent>().unwrap()),
-        ("session", session(), "opencode".parse::<Agent>().unwrap()),
-    ] {
-        let f = fx(agent, ON);
-        enlist(&f, false);
-        let s = spawns(&f, false);
-        hook(&f, event, &payload, &env_at(&f, T, &s)).unwrap();
-        assert_eq!(s.count(), 0, "{event}");
-        assert!(!sp(&f).last_start.exists(), "{event}");
-        assert!(errors(&f).is_empty(), "{event}");
-    }
+fn enlist_session_start_starts_no_sync_child_for_an_enlisted_state() {
     let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
     enlist(&f, false);
     let s = spawns(&f, false);
     session_start(&f, &session(), &env_at(&f, T, &s));
     assert_eq!(s.count(), 0);
     assert!(!sp(&f).last_start.exists());
-}
-
-#[test] // E§13 item 10, E§11 step 9
-fn enlist_hook_starts_the_sync_child_for_a_direct_member_of_a_confirmed_state() {
-    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
-    enlist(&f, false);
-    let s = spawns(&f, false);
-    hook(&f, "tool-end", &tool_end(), &env_at(&f, T, &s)).unwrap();
-    assert_eq!(s.count(), 0);
-    // The confirmation, as `zygo mail sync` in a terminal makes it.
-    Store::open(&f.paths, ID)
-        .update(S5, &mut |w| {
-            w.auto_enlisted = false;
-            Ok(())
-        })
-        .unwrap();
-    hook(&f, "tool-end", &tool_end(), &env_at(&f, T, &s)).unwrap();
-    assert_eq!(s.count(), 1);
-    // The hook path writes `last_start` before the spawn (S§8.4).
-    assert_eq!(s.seen(), vec![Some(T)]);
-    assert_eq!(read_last_start(&sp(&f)), Some(T));
-    hook(&f, "prompt", &prompt(), &env_at(&f, T + 60, &s)).unwrap();
-    assert_eq!(s.count(), 2);
-    assert!(errors(&f).is_empty());
-}
-
-// ---- S-C1 (review focus #49) ----
-
-#[test] // S-C1, S§14 "Sync child does not start"
-fn a_failed_spawn_changes_nothing_but_one_error_line() {
-    for (event, payload, agent, mail) in [
-        ("tool-end", tool_end(), "claude-code".parse::<Agent>().unwrap(), 0),
-        ("prompt", prompt(), "claude-code".parse::<Agent>().unwrap(), 2),
-        ("stop", stop(), "claude-code".parse::<Agent>().unwrap(), 2),
-        ("session", session(), "opencode".parse::<Agent>().unwrap(), 0),
-    ] {
-        let a = fx(agent, OFF);
-        let b = fx(agent, ON);
-        if mail > 0 {
-            for f in [&a, &b] {
-                mail_on(f);
-                put_new(f, mail);
-            }
-        }
-        let sa = spawns(&a, false);
-        let sb = spawns(&b, true);
-        let off = guarded_hook(&a, event, &payload, &env_at(&a, T, &sa));
-        let on = guarded_hook(&b, event, &payload, &env_at(&b, T, &sb));
-        assert_eq!(off, on, "{event}");
-        assert_eq!(on.1, 0, "{event}");
-        match event {
-            "prompt" => assert!(on.0.contains(L2), "{event}: {}", on.0),
-            "stop" => assert_eq!(serde_json::from_str::<Value>(&on.0).unwrap(), json!({"decision": "block", "reason": L2})),
-            _ => assert_eq!(on.0, "", "{event}"),
-        }
-        assert_eq!(sa.count(), 0, "{event}");
-        assert_eq!(sb.count(), 1, "{event}");
-        assert!(errors(&a).is_empty(), "{event}");
-        assert_eq!(errors(&b), vec![format!("workspace hook {event}: cannot start the mail sync child: refused")]);
-    }
-}
-
-#[test] // S-C1, S§8.4: the write comes before the spawn, so a failed write starts no child
-fn an_unwritable_last_start_gives_one_line_and_no_child() {
-    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
-    let mail = mail_dir(&f.paths, ID);
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&mail).unwrap();
-    fs::write(mail.join("sync"), "").unwrap();
-    let s = spawns(&f, false);
-    assert!(hook(&f, "tool-end", &tool_end(), &env_at(&f, T, &s)).unwrap().is_none());
-    assert_eq!(s.count(), 0);
-    let e = errors(&f);
-    assert_eq!(e.len(), 1, "{e:?}");
-    assert!(e[0].starts_with("workspace hook tool-end: cannot write mail/sync/last_start: "), "{e:?}");
-}
-
-#[test] // S-C1: a failed `last_start` write under the ML-10 `stop_block` and the prompt delivery line (review F8)
-fn a_failed_last_start_write_changes_no_mail_output() {
-    for (event, payload) in [("prompt", prompt()), ("stop", stop())] {
-        let a = fx("claude-code".parse::<Agent>().unwrap(), OFF);
-        let b = fx("claude-code".parse::<Agent>().unwrap(), ON);
-        block_last_start(&b);
-        for f in [&a, &b] {
-            mail_on(f);
-            put_new(f, 2);
-        }
-        let sa = spawns(&a, false);
-        let sb = spawns(&b, false);
-        let off = guarded_hook(&a, event, &payload, &env_at(&a, T, &sa));
-        let on = guarded_hook(&b, event, &payload, &env_at(&b, T, &sb));
-        assert_eq!(off, on, "{event}");
-        assert_eq!(on.1, 0, "{event}");
-        match event {
-            "prompt" => assert!(on.0.contains(L2), "{event}: {}", on.0),
-            _ => assert_eq!(serde_json::from_str::<Value>(&on.0).unwrap(), json!({"decision": "block", "reason": L2})),
-        }
-        assert_eq!(sb.count(), 0, "{event}");
-        assert!(errors(&a).is_empty(), "{event}");
-        let e = errors(&b);
-        assert_eq!(e.len(), 1, "{event}: {e:?}");
-        assert!(e[0].starts_with(&format!("workspace hook {event}: cannot write mail/sync/last_start: ")), "{e:?}");
-    }
 }
 
 #[test] // S-C1 for the Claude Code session start: stdout, result and the resume note do not change (review F1)

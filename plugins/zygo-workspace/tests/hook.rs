@@ -1,8 +1,8 @@
-//! The hook `workspace` of the plugin (PH-23) on the build machine: the moved code of `crates/zygo-hooks/src/workspace.rs`
-//! with the seams of the plugin (the spawner of the `zygo` children, the turn-end wake, the user config). Each test
-//! proves one dispatch rule that the core tests of `crates/zygo-hooks/tests/workspace.rs`, `mail_sync_trigger.rs`,
-//! `hook_render_sites.rs` and `turn_end.rs` proved through the core dispatch; the end-to-end tests through the binary
-//! are in `crates/zygo/tests/workspace_hook_plugin.rs`.
+//! The hook `workspace` of the plugin (PH-23) on the build machine, with the seams of the plugin (the spawner of the
+//! `zygo` children, the turn-end wake, the user config). Each test proves one dispatch rule. The core tests that
+//! proved these rules through the core dispatch (`crates/zygo-hooks/tests/workspace.rs`, `mail_sync_trigger.rs`,
+//! `hook_render_sites.rs` and `turn_end.rs`) are deleted (node H7); the end-to-end tests through the binary are in
+//! `crates/zygo/tests/workspace_hook_plugin.rs`.
 #![cfg(unix)]
 
 mod common;

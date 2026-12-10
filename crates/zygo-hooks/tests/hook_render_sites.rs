@@ -16,15 +16,13 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_core::Agent;
 use zygo_hooks::trim::{self, TrimOpts};
-use zygo_hooks::{pre_compact, prompt, role_guard, session_start, session_text, workspace};
+use zygo_hooks::{pre_compact, prompt, role_guard, session_start, session_text};
 use zygo_workspace::mail::mail_dir;
-use zygo_workspace::state::{MemberRecord, Phase, Store};
 
 const CLIENTS: [&str; 2] = ["claude-code", "opencode"];
 const ID: &str = "0123456789abcdef";
 const KEY: &str = "kaaaaaaaa";
 const SID: &str = "01JTESTSESSIONAAAAAAAAAAAA";
-const S5: Duration = Duration::from_secs(5);
 /// The re-inject flag id of the `*-sub.json` fixtures.
 const SUB: &str = "a590dc80aeb0c1e6b";
 
@@ -304,96 +302,12 @@ fn member(id: &str) -> Ws {
     Ws { t, paths, dir }
 }
 
-fn ws(w: &Ws, event: &str, payload: &Value) -> Option<String> {
-    let sd = Some(w.dir.root.clone().into_os_string());
-    let zygo = w.t.path().join("no-zygo");
-    workspace::run(event, &serde_json::to_vec(payload).unwrap(), &w.paths, &|k| if k == "ZYGO_SESSION_DIR" { sd.clone() } else { None }, &zygo)
-        .unwrap()
-}
-
-fn state(w: &Ws, id: &str, phase: Phase) -> Store {
-    let store = Store::open(&w.paths, ID);
-    let root = w.t.path().to_path_buf();
-    let rec = MemberRecord::new(agent(id));
-    store
-        .update(S5, &mut |s| {
-            s.name = "app".into();
-            s.tmux_session = "zygo-app".into();
-            s.common_dir = root.join("app/.git");
-            s.main_root = root.join("app");
-            s.loadout = "solo".into();
-            s.phase = phase;
-            s.members = [(KEY.to_string(), rec.clone())].into();
-            Ok(())
-        })
-        .unwrap();
-    store
-}
-
 fn put_new(w: &Ws, n: usize) {
     let new = mail_dir(&w.paths, ID).join(KEY).join("new");
     fs::create_dir_all(&new).unwrap();
     for i in 0..n {
         fs::write(new.join(format!("01J{i:023}.json")), "{}").unwrap();
     }
-}
-
-#[test]
-fn workspace_deny_bytes() {
-    // 523402a0 `workspace.rs:459-462` `deny_json`: json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-    // "permissionDecision": "deny", "permissionDecisionReason": reason}}); DRAINING at `workspace.rs:45`.
-    let want = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: workspace is draining for down; finish your turn"}}"#;
-    for id in CLIENTS {
-        let w = member(id);
-        let store = state(&w, id, Phase::Draining);
-        let _op = store.op_lock().unwrap();
-        assert_eq!(ws(&w, "pre-tool", &fixture("PreToolUse-Agent-main")).as_deref(), Some(want), "{id}");
-    }
-}
-
-#[test]
-fn workspace_stopping_block_bytes() {
-    // 523402a0 `workspace.rs:329`: json!({"decision": "block", "reason": STOPPING}); STOPPING at `workspace.rs:47`.
-    // OpenCode: no block (AU86), as at `workspace.rs:325`.
-    let w = member("claude-code");
-    let store = state(&w, "claude-code", Phase::Stopping);
-    let _op = store.op_lock().unwrap();
-    let mut p = fixture("UserPromptSubmit-main");
-    p["prompt"] = json!("hello");
-    assert_eq!(ws(&w, "prompt", &p).as_deref(), Some(r#"{"decision":"block","reason":"zygo: workspace is stopping"}"#));
-    let o = member("opencode");
-    let st = state(&o, "opencode", Phase::Stopping);
-    let _op2 = st.op_lock().unwrap();
-    assert_eq!(ws(&o, "prompt", &json!({"sessionID": "ses_A", "cwd": "/repo"})), None);
-}
-
-#[test]
-fn workspace_prompt_delivery_line_bytes() {
-    // 523402a0 `workspace.rs:337-342`: json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-    // "additionalContext": line}}) with line = `mail::delivery_line(2)`. OpenCode: no output (ML-10 D3).
-    let w = member("claude-code");
-    put_new(&w, 2);
-    let mut p = fixture("UserPromptSubmit-main");
-    p["prompt"] = json!("hello");
-    assert_eq!(
-        ws(&w, "prompt", &p).as_deref(),
-        Some(r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"zygo: 2 new messages; read them with mail_read"}}"#)
-    );
-    let o = member("opencode");
-    put_new(&o, 2);
-    assert_eq!(ws(&o, "prompt", &json!({"sessionID": "ses_A", "cwd": "/repo"})), None);
-}
-
-#[test]
-fn workspace_mail_stop_block_bytes() {
-    // 523402a0 `workspace.rs:356` calls `mail::stop_block(n)` = `mail.rs:120`: json!({"decision": "block",
-    // "reason": delivery_line(n)}).
-    let w = member("claude-code");
-    put_new(&w, 2);
-    assert_eq!(
-        ws(&w, "stop", &fixture("Stop-main")).as_deref(),
-        Some(r#"{"decision":"block","reason":"zygo: 2 new messages; read them with mail_read"}"#)
-    );
 }
 
 #[test]
