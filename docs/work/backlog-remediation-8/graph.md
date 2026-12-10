@@ -46,7 +46,7 @@
 | F9 | Plugin-side walk: #5 secret stop, #14 crash seams, #17 push between push and prune, #18 clock (D18) · 5 🥟 | F8 | DONE | implementation | 29a8ef0c; acceptance pass |
 | F10 | Plugin-side walk: #22 gap and failed start, #13 at full size or recorded not feasible (D18) · 3 🥟 (risk: #13 can exceed 10 s) | F9 | DONE | implementation | ff47a230; acceptance pass |
 | F12 | The own-pane wake runs in `zygo-mail` through the hidden entry `wake-own`; `zygo-workspace` holds no wake copy; three stale comments fixed (D6, D18) · 5 🥟 (risk: the child process start can exceed the hook budget) | F1, F2, F8 | DONE | judgment | 83c7ef70; acceptance pass |
-| F11 | The program backlog keeps only its header (D18) · 1 🥟 | F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F12 | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-8/F11; attempts=0 |
+| F11 | The program backlog keeps only its header (D18) · 1 🥟 | F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F12 | DONE | mechanical | 47f10629; acceptance pass |
 
 ## Log
 
