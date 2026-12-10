@@ -439,6 +439,7 @@ impl Session {
     }
 
     /// The most instances of `plugin` in use at one time (`LoadedSet::pool_high_water`).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn pool_high_water(&self, plugin: &str) -> usize {
         self.set.as_ref().map_or(0, |s| s.pool_high_water(plugin))
     }

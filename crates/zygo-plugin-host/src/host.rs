@@ -484,6 +484,7 @@ impl LoadedSet {
     }
 
     /// The most instances of `plugin` in use at one time in this set.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn pool_high_water(&self, plugin: &str) -> usize {
         self.plugins.iter().find(|p| p.manifest.name == plugin).map_or(0, |p| p.pool.lock().high)
     }
@@ -734,5 +735,34 @@ fn classify(store: &Store<PluginState>, e: &wasmtime::Error) -> FaultKind {
         FaultKind::Deadline
     } else {
         FaultKind::Trap
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn pool_fifth_take_waits_until_a_lease_drops() {
+        let pool = Arc::new(Pool::new(POOL_MAX));
+        let mut leases: Vec<Lease> = (0..POOL_MAX).map(|_| pool.take().0).collect();
+        assert_eq!(pool.lock().high, POOL_MAX);
+
+        let (tx, rx) = mpsc::channel();
+        let waiter = {
+            let pool = pool.clone();
+            std::thread::spawn(move || {
+                let (lease, slot) = pool.take();
+                tx.send(matches!(slot, Slot::New)).unwrap();
+                drop(lease);
+            })
+        };
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "the fifth take returned with four leases held");
+
+        leases.pop();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(true), "the fifth take did not return after a lease dropped");
+        waiter.join().unwrap();
+        assert_eq!(pool.lock().high, POOL_MAX);
     }
 }
