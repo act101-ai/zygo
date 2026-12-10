@@ -59,3 +59,4 @@
 | 2026-12-10 | M2 attempt 1: MCP tools from plugin, core send removed (b4a56594); remote list and sync gate not moved; sent to triage |
 | 2026-12-10 | M2 attempt 1 triage: finish in M2 via plugin verb entries remote and start; hooks and watch call the plugin; restore first-party check (D13) |
 | 2026-12-10 | completion review: f3dae8c0 (fix pass 755f6881, 975e2c5b, e63abacb; local floor fmt, build-plugins, check-premises pass; crate tests in CI per D17) |
+| 2026-12-10 | completion review: 2ac0df7e (D18 nodes; fix pass 6d11d416, 50681938, 4200a52a, dbdb253d, bf3d55e4, 34181d03, 74dc20d8, 355a62c9; local floor fmt, build-plugins, check-premises pass; crate tests in CI per D17) |
