@@ -42,3 +42,4 @@
 | 2026-12-10 | Graph created from design.md. |
 | 2026-12-10 | R2 attempt 1: SIGHUP test re-runs the test binary as a child (restore_sighup_child), because the signal handler is process-wide; restore=true set by R3 in member.rs |
 | 2026-12-10 | R4 attempt 1: record_agent_session in workspace::session_start; dead for direct sessions (run_member returns at session_start.rs:578 when workspace is None) and OpenCode id is input.sessionID |
+| 2026-12-10 | R8 attempt 1 (482f3121): restore closes the old record at tmux window creation, not when the resumed launch writes its own; team layer of restore.terminal not read (D11) |
