@@ -26,7 +26,7 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| P1 | Opt-in instance pool for stage plugins: manifest key `concurrent`, at most 4 instances per plugin and session, a lock per call instead of per chain (D4) · 5 🥟 | — | TODO | judgment | — |
+| P1 | Opt-in instance pool for stage plugins: manifest key `concurrent`, at most 4 instances per plugin and session, a lock per call instead of per chain (D4) · 5 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-8/P1; attempts=0 |
 | M1 | Host call `probe.idle` (`zygo:host@1.3.0`) on the core idle rules; the plugin wake uses it; the hidden verb `zygo mail wake` is removed (D6, D8) · 5 🥟 | P1 | TODO | judgment | — |
 | M2 | One source for the mail texts and rules: the MCP mail tools come from the plugin only; one remote-address list and one sync gate; the unused core send is removed · 5 🥟 | — | TODO | implementation | — |
 | M3 | The plugin `zygo-mail` owns the verb `zygo mail`, `watch` and the sync child; the core parser has no `mail` verb; output and exit codes unchanged (D5) · 5 🥟 | M1, M2 | TODO | judgment | — |
