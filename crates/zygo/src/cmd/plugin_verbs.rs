@@ -123,7 +123,12 @@ pub fn open_with(paths: &Paths, session_dir: Option<&SessionDir>, merged: &dyn F
     }
     // D5: the scratch folder goes at the end, so the host lines go to a file that stays.
     let log_file = scratch.parent().map(|p| p.join(VERBS_LOG))?;
-    let session = Session::open_with(&sd, paths, git_builder(), SessionOpts { log_file: Some(log_file), ..opts });
+    let session = Session::open_with(
+        &sd,
+        paths,
+        git_builder(),
+        SessionOpts { log_file: Some(log_file), idle: opts.idle.or_else(|| Some(zygo_mcp::idle::core_idle(paths.sessions_dir.clone()))), ..opts },
+    );
     print_lines(session.lines());
     Some(Plugins { session, scratch: Some(Scratch(scratch)) })
 }

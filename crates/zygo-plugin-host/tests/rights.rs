@@ -280,6 +280,51 @@ const LINK_COUNT: &str = r#"
 )
 "#;
 
+/// A plugin whose tool `t` calls `probe.idle(<input>, 100)` and answers `idle`, `busy`, `q1500` (`quiet` with 1500 ms
+/// left), `qX` (`quiet` with another value) or the error text. `@V@` is the version.
+const IDLE: &str = r#"
+(module
+  (import "zygo:host/probe@@V@" "idle" (func $idle (param i32 i32 i32 i32)))
+  (memory (export "memory") 1)
+  (global $heap (mut i32) (i32.const 16384))
+  (data (i32.const 2048) "idle")
+  (data (i32.const 2056) "busy")
+  (data (i32.const 2064) "q1500")
+  (data (i32.const 2072) "qX")
+
+  (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+    (local $p i32)
+    (local.set $p
+      (i32.and
+        (i32.sub (i32.add (global.get $heap) (local.get 2)) (i32.const 1))
+        (i32.sub (i32.const 0) (local.get 2))))
+    (global.set $heap (i32.add (local.get $p) (local.get 3)))
+    (local.get $p))
+
+  (func $reply (param $ptr i32) (param $len i32) (param $error i32) (result i32)
+    (i32.store (i32.const 1100) (local.get $ptr))
+    (i32.store (i32.const 1104) (local.get $len))
+    (i32.store8 (i32.const 1108) (local.get $error))
+    (i32.const 1100))
+
+  (func (export "zygo:host/tool@1.0.0#list") (result i32)
+    (i32.const 1300))
+
+  (func (export "zygo:host/tool@1.0.0#call") (param $np i32) (param $nl i32) (param $ap i32) (param $al i32) (result i32)
+    ;; result<idle-answer, string> at 1024: tag byte, then the variant tag at 1028 (value at 1032) or the string
+    (call $idle (local.get $ap) (local.get $al) (i32.const 100) (i32.const 1024))
+    (if (i32.load8_u (i32.const 1024))
+      (then (return (call $reply (i32.load (i32.const 1028)) (i32.load (i32.const 1032)) (i32.const 0)))))
+    (if (i32.eqz (i32.load8_u (i32.const 1028)))
+      (then (return (call $reply (i32.const 2048) (i32.const 4) (i32.const 0)))))
+    (if (i32.eq (i32.load8_u (i32.const 1028)) (i32.const 2))
+      (then (return (call $reply (i32.const 2056) (i32.const 4) (i32.const 0)))))
+    (if (i32.eq (i32.load (i32.const 1032)) (i32.const 1500))
+      (then (return (call $reply (i32.const 2064) (i32.const 5) (i32.const 0)))))
+    (call $reply (i32.const 2072) (i32.const 2) (i32.const 0)))
+)
+"#;
+
 /// A plugin that exports the hook point and imports nothing.
 const HOOK_ONLY: &str = r#"
 (module
@@ -352,6 +397,7 @@ impl Fixture {
             usage_db: None,
             work_facts: None,
             text_secret: None,
+            idle: None,
         }
     }
 
@@ -1291,4 +1337,84 @@ fn load_refuses_an_import_that_the_manifest_does_not_grant() {
     let set = strict_host(fx.env()).load_set(vec![link_count_plugin("probe = true", "1.2.0")], Box::new(Arc::new(MemoryFaults::default())));
     assert_eq!(set.lines, Vec::<String>::new());
     assert_eq!(set.contributions(Point::Tool).len(), 1);
+}
+
+fn idle_plugin(rights: &str, version: &str) -> PluginSource {
+    let mut src = plugin("alpha", rights, &["t"]);
+    src.wasm = component(&IDLE.replace("@V@", version));
+    src
+}
+
+/// The test prober: `s-idle` is idle, `s-quiet` has 1500 ms of the quiet window left, `s-busy` has an open turn; any
+/// other id is an error. It records the timeouts it got.
+#[derive(Default)]
+struct TestIdle {
+    timeouts: std::sync::Mutex<Vec<std::time::Duration>>,
+}
+
+impl IdleProbe for TestIdle {
+    fn idle(&self, session: &str, timeout: std::time::Duration) -> Result<IdleAnswer, String> {
+        self.timeouts.lock().unwrap().push(timeout);
+        match session {
+            "s-idle" => Ok(IdleAnswer::Idle),
+            "s-quiet" => Ok(IdleAnswer::Quiet(1500)),
+            "s-busy" => Ok(IdleAnswer::Busy),
+            _ => Err("no such session".to_string()),
+        }
+    }
+}
+
+/// PH 1.3.0: `probe.idle` gives the three answers of the core idle rules, passes the timeout, and an error of the prober
+/// is the error text.
+#[test]
+fn idle_answers_idle_quiet_and_busy() {
+    let fx = Fixture::new();
+    let prober = Arc::new(TestIdle::default());
+    let mut env = fx.env();
+    env.idle = Some(prober.clone());
+    let mut set = load(env, vec![idle_plugin("probe = true", "1.3.0")]);
+    assert_eq!(tool(&mut set, "alpha", "t", "s-idle"), Ok("idle".to_string()));
+    assert_eq!(tool(&mut set, "alpha", "t", "s-quiet"), Ok("q1500".to_string()));
+    assert_eq!(tool(&mut set, "alpha", "t", "s-busy"), Ok("busy".to_string()));
+    assert_eq!(tool(&mut set, "alpha", "t", "s-none"), Ok("no such session".to_string()));
+    assert_eq!(*prober.timeouts.lock().unwrap(), vec![std::time::Duration::from_millis(100); 4]);
+}
+
+/// PH 1.3.0: `probe.idle` needs the right `probe`, and a host with no prober gives an error.
+#[test]
+fn idle_needs_the_probe_right_and_a_prober() {
+    let fx = Fixture::new();
+    let mut env = fx.env();
+    env.idle = Some(Arc::new(TestIdle::default()));
+    let mut set = load(env, vec![idle_plugin("", "1.3.0")]);
+    let got = tool(&mut set, "alpha", "t", "s-idle").expect("the error text is the reply");
+    assert!(got.contains("right probe is not granted"), "{got}");
+    let mut set = load(fx.env(), vec![idle_plugin("probe = true", "1.3.0")]);
+    let got = tool(&mut set, "alpha", "t", "s-idle").expect("the error text is the reply");
+    assert!(got.contains("no idle probe"), "{got}");
+}
+
+/// PH 1.3.0: `idle` is defined under `probe@1.3.0` only. Under 1.2.0 the component does not link and the plugin is off
+/// with one line.
+#[test]
+fn idle_is_not_in_probe_1_2_0() {
+    let fx = Fixture::new();
+    let hand = |version: &str| {
+        let text = format!(
+            "(component (import \"zygo:host/probe@{version}\" (instance \
+             (type $a (variant (case \"idle\") (case \"quiet\" u32) (case \"busy\"))) \
+             (export \"idle-answer\" (type $a2 (eq $a))) \
+             (type $r (result $a2 (error string))) \
+             (export \"idle\" (func (param \"session\" string) (param \"timeout-ms\" u32) (result $r))))))"
+        );
+        let mut src = plugin("alpha", "probe = true", &[]);
+        src.manifest =
+            toml::from_str("name = \"alpha\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\nprobe = true\n").expect("manifest");
+        src.wasm = wat::parse_str(text).expect("component");
+        host(fx.env()).load_set(vec![src], Box::new(Arc::new(MemoryFaults::default())))
+    };
+    assert_eq!(hand("1.3.0").lines, Vec::<String>::new());
+    let set = hand("1.2.0");
+    assert_eq!(set.lines.len(), 1, "{:?}", set.lines);
+    assert!(set.lines[0].contains("does not link") && set.lines[0].ends_with("; plugin off"), "{:?}", set.lines);
 }

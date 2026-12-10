@@ -22,8 +22,8 @@ pub use host::{
     call_limit, Compiled, Epoch, EpochHandle, Form, Host, HostOpts, LoadedSet, Ticket, DEFAULT_SET, HOST_INTERFACE, MEMORY_LIMIT, POOL_MAX, TICK,
 };
 pub use imports::{
-    Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, MemberFacts, ProcFacts, ProcessOutput, ProxyStatus, RepositoryLoadout,
-    SecretOutcome, SessionFacts, TeamLimit, TeamRead, TextSecret, UserSets,
+    Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, IdleAnswer, IdleProbe, MemberFacts, ProcFacts, ProcessOutput, ProxyStatus,
+    RepositoryLoadout, SecretOutcome, SessionFacts, TeamLimit, TeamRead, TextSecret, UserSets,
 };
 /// The one git builder of every plugin session (PH§6.4, PS-C1): `zygo_config::repo_file::hardened_git_command` with the
 /// maintenance overrides (mail sync S-C4).
@@ -42,7 +42,7 @@ pub use point::{
     ToolDef, ToolResult, VerbOutput, Verdict,
 };
 
-/// The WIT text of the package `zygo:host@1.2.0` (PH§6.4, D41, D5 of phase 10).
+/// The WIT text of the package `zygo:host@1.3.0` (PH§6.4, D41, D5 of phase 10, D6 of backlog-remediation-8).
 pub const WIT: &str = include_str!("../wit/host.wit");
 
 /// The WIT text of the package `zygo:host@1.0.0`: the version that the plugins built before 1.1.0 import. The host
@@ -52,3 +52,7 @@ pub const WIT_1_0: &str = include_str!("../wit/deps/zygo-host-1.0.0/host.wit");
 /// The WIT text of the package `zygo:host@1.1.0`: the version that the plugins built before 1.2.0 import. The host
 /// serves its interfaces under both names (D5 of phase 10).
 pub const WIT_1_1: &str = include_str!("../wit/deps/zygo-host-1.1.0/host.wit");
+
+/// The WIT text of the package `zygo:host@1.2.0`: the version that the plugins built before 1.3.0 import. The host
+/// serves its interfaces under both names.
+pub const WIT_1_2: &str = include_str!("../wit/deps/zygo-host-1.2.0/host.wit");

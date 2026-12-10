@@ -259,6 +259,7 @@ mod tests {
             usage_db: None,
             work_facts: None,
             text_secret: None,
+            idle: None,
         };
         Grant::new(&m, first_party, Arc::new(env))
     }

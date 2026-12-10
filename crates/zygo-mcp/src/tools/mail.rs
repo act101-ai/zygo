@@ -162,7 +162,8 @@ fn open(
         ("mail", ConfigScope::Session) => zygo_plugin_host::session::section_text(&mail_cfg).map(Some),
         _ => loader(name, ConfigScope::User),
     });
-    let opts = SessionOpts { clock, core_config: Some(core_config), exec_seam, secret_policy, ..Default::default() };
+    let idle = Some(crate::idle::core_idle(paths.sessions_dir.clone()));
+    let opts = SessionOpts { clock, core_config: Some(core_config), exec_seam, secret_policy, idle, ..Default::default() };
     let mut session = Session::open_with(dir, &paths, super::plugin::git_builder(), opts);
     // D64: the first-party plugin only, never a plugin of that name from another source.
     if !session.is_first_party(PLUGIN) {

@@ -76,6 +76,28 @@ pub type ProxyStatus = Arc<dyn Fn(&Path, std::time::Duration) -> Result<String, 
 /// config of the session ([`crate::session::text_secret_loader`] in production).
 pub type TextSecret = Arc<dyn Fn(&str) -> super::ext::SecretOutcome + Send + Sync>;
 
+/// The answer of `probe.idle` (host 1.3.0): the three answers of the core idle rules that `zygo down` and the mail wake use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ComponentType, Lift, Lower)]
+#[component(variant)]
+pub enum IdleAnswer {
+    /// The member is idle.
+    #[component(name = "idle")]
+    Idle,
+    /// Only the quiet window is open: the value is the milliseconds left in it.
+    #[component(name = "quiet")]
+    Quiet(u32),
+    /// The member is not idle.
+    #[component(name = "busy")]
+    Busy,
+}
+
+/// The idle rules of a session (`probe.idle`): the core implements them over `activity.json` and the proxy status
+/// (`zygo_workspace::mail::wake::ready_at`); this crate cannot depend on `zygo-workspace`, so the caller of the host
+/// supplies the implementation. `session` is a session id; `timeout` bounds the proxy status call.
+pub trait IdleProbe: Send + Sync {
+    fn idle(&self, session: &str, timeout: std::time::Duration) -> Result<IdleAnswer, String>;
+}
+
 /// One program start of `exec.run`, `spawn.run` or `spawn.start` as the test seam of [`HostEnv::exec_seam`] sees it.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,6 +199,8 @@ pub struct HostEnv {
     pub work_facts: Option<String>,
     /// The secret pass of `secrets.text-check` (PH-24); `None` gives `could-not-run`.
     pub text_secret: Option<TextSecret>,
+    /// The idle rules of `probe.idle` (host 1.3.0); `None` gives an error.
+    pub idle: Option<Arc<dyn IdleProbe>>,
 }
 
 impl HostEnv {

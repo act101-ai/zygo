@@ -119,6 +119,8 @@ pub struct SessionOpts {
     pub work_facts: Option<String>,
     /// The secret pass of `secrets.text-check` (PH-24); `None` is [`text_secret_loader`] of the session.
     pub text_secret: Option<crate::TextSecret>,
+    /// The idle rules of `probe.idle` (host 1.3.0); `None` gives an error.
+    pub idle: Option<Arc<dyn crate::IdleProbe>>,
 }
 
 pub use crate::first_party::SESSION_FILES;
@@ -328,6 +330,7 @@ impl Session {
             usage_db: Some(paths.usage_db.clone()),
             work_facts: opts.work_facts.clone(),
             text_secret: Some(opts.text_secret.clone().unwrap_or_else(|| text_secret_loader(paths, dir, repo.clone()))),
+            idle: opts.idle.clone(),
         };
         let set = match Host::new(HostOpts { log: log.clone(), epoch: Epoch::Ticker }) {
             Ok(host) => {

@@ -1,3 +1,4 @@
+pub mod idle;
 pub mod server;
 pub mod tool;
 pub mod tools;
