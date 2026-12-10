@@ -34,7 +34,7 @@
 | G6 | `zygo usage --modules` prints the work metrics under `work_units:` · 2 🥟 | — | DONE | implementation | ac90339d; acceptance pass |
 | G7 | `zygo serve` compiles each team plugin component once · 3 🥟 | — | DONE | judgment | 6229de00; acceptance pass |
 | G8 | The status-line tests that assert no plugin segment run without the seam · 2 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-6/G8; attempts=0 |
-| G9 | One definition of the libtest note text · 2 🥟 | — | TODO | implementation | — |
+| G9 | One definition of the libtest note text · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-6/G9; attempts=0 |
 | G10 | The mail plugin move keeps its assertions · 5 🥟 | — | TODO | judgment | — |
 | G11 | The real-hook stub no longer calls the core workspace hook · 3 🥟 | G4 | TODO | judgment | — |
 | G12 | A Claude Code launch never stops at the folder trust dialog · 3 🥟 | — | TODO | judgment | — |
