@@ -5,7 +5,14 @@
 //! look). F9 adds the walks of #5 (the secret check that cannot run), #14 (the crash seams of the push, the prune and
 //! the delivery), #17 (a push between the push and the prune) and #18 (a prune a year later). Each walk sends messages with a marker subject and body between members and hosts that have marker names,
 //! then scans every output of the plugin pass (`common::scan`). `planted_values_are_found_in_each_output` plants one
-//! value in each output and expects a finding, so a scanner that finds nothing fails.
+//! value in each output and expects a finding, so a scanner that finds nothing fails. F10 adds the walk of #22 (the
+//! start gap: ten starts give one child, a start 60 s later a second, a failed spawn one `errors.log` line).
+//!
+//! S§19 #13 at full size (1200 messages for one member, passes of 500, 500 and 200) is not walked here: it is not
+//! feasible within the 10 s limit of a test. Measured in a debug build with a bulk tip of 1200 messages (one commit,
+//! made with one `git hash-object` and one `git update-index`), the four native `sync` passes alone took 46.7 s and 35.9 s
+//! in two runs (the scan not counted). The scaled binary walk `no_mail_content_after_import_and_prune_cap` in
+//! `crates/zygo/tests/mail_sync_no_content.rs` (520 messages at the real cap of 500 candidates) stays the check of #13.
 mod common;
 
 use std::collections::BTreeMap;
@@ -14,7 +21,9 @@ use std::sync::{Arc, Mutex};
 use common::scan::{self, Markers, Walk, PLANTS};
 use common::seams::{config, count, counting, env, exclusive, hook_env, plain_env, prune_now, send_subject, sync, Clock, Hook, StubWake, T0, YEAR};
 use common::{advance, tip_file, Machine, Remote, ALICE, BOB, WS_ID};
-use zygo_mail::sync::env::Verdict;
+use zygo_mail::store::Paths as StorePaths;
+use zygo_mail::sync::cli::sync_start;
+use zygo_mail::sync::env::{Spawner, Verdict};
 use zygo_mail::sync::state::mark_again;
 use zygo_mail::sync::sync::{run, run_with, Mode, Opts, SyncError};
 use zygo_mail::sync::sys::Secret;
@@ -302,4 +311,65 @@ fn no_content_after_the_prune_a_year_later() {
 #[test] // S§19 #24: a planted value in each output of the walk of #18 is found
 fn planted_values_are_found_after_the_prune_a_year_later() {
     year_later(true);
+}
+
+/// The spawn seam of #22: records each child that a start asks for; fails with `fails` when set.
+#[derive(Clone, Default)]
+struct Children {
+    started: Arc<Mutex<Vec<String>>>,
+    fails: Arc<Mutex<bool>>,
+}
+impl Spawner for Children {
+    fn spawn_sync(&self, ws_id: &str) -> std::io::Result<()> {
+        self.started.lock().unwrap().push(ws_id.to_string());
+        if *self.fails.lock().unwrap() {
+            return Err(std::io::Error::other("no program"));
+        }
+        Ok(())
+    }
+}
+
+/// One start of the sync child by the gap (the entry `start` of the verb `mail`), the clock fixed at `secs`.
+fn start_at(m: &Machine, kids: &Children, secs: u64, origin: &str) {
+    let mut e = env(m, Hook::none(), Clock::at(secs), Verdict::Local, StubWake::busy());
+    e.spawner = Box::new(kids.clone());
+    let ws = StorePaths { root: &m.paths.workspaces, id: WS_ID }.read_workspace().unwrap().unwrap();
+    sync_start(&e, &ws, origin);
+}
+
+/// S§19 #22: the start gap and the failed start. Ten starts give one child; a start 60 s later gives a second; a failed
+/// spawn gives one `errors.log` line.
+fn start_gap(planted: bool) {
+    let _g = exclusive();
+    let (r, seed, a, b) = world();
+    let kids = Children::default();
+    for _ in 0..10 {
+        start_at(&a, &kids, T0, "hook");
+    }
+    assert_eq!(kids.started.lock().unwrap().len(), 1);
+    start_at(&a, &kids, T0 + 59, "hook");
+    assert_eq!(kids.started.lock().unwrap().len(), 1, "inside the gap");
+    start_at(&a, &kids, T0 + 60, "watch");
+    assert_eq!(*kids.started.lock().unwrap(), [WS_ID, WS_ID]);
+    *kids.fails.lock().unwrap() = true;
+    start_at(&a, &kids, T0 + 120, "watch");
+    assert_eq!(kids.started.lock().unwrap().len(), 3);
+    let log = a.errors();
+    let lines: Vec<&str> = log.lines().filter(|l| l.contains("cannot start the mail sync child")).collect();
+    assert_eq!(lines.len(), 1, "{log}");
+    assert!(lines[0].contains("watch: cannot start the mail sync child: no program"), "{log}");
+    a_to_b(&a, 1);
+    sync(&a);
+    sync(&b);
+    done(walk(&r, &seed, &a, &b), planted);
+}
+
+#[test] // S§19 #22 and #24
+fn no_content_after_the_start_gap_and_the_failed_start() {
+    start_gap(false);
+}
+
+#[test] // S§19 #24: a planted value in each output of the walk of #22 is found
+fn planted_values_are_found_after_the_start_gap_and_the_failed_start() {
+    start_gap(true);
 }

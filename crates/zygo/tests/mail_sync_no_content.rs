@@ -7,7 +7,8 @@
 //! (#23, #27, #28; node W2), each scanned by `Walk`, and
 //! `planted_values_fail_*`, which plant one forbidden value in each output and expect a finding. A scenario part that
 //! needs an in-process seam of the removed crate (a forced push rejection, a crash point, an injected clock, probe
-//! verdict or spawner, `expire_after_scans`) is not in a walk; the tests of `plugins/zygo-mail/` hold it.
+//! verdict or spawner, `expire_after_scans`) is not in a walk; `plugins/zygo-mail/tests/no_content.rs` holds those
+//! seam scenarios (#3, #5, #14, #16, #17, #18 and #22), and records why #13 at full size (1200 messages) is not walked.
 #![cfg(unix)]
 mod common;
 
