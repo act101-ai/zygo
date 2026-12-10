@@ -312,6 +312,8 @@ struct Session<'a> {
     /// none: a user's own plugins add no stage to a shared server (PH§6.12).
     plugins: Option<PluginAttach>,
     top: Option<PathBuf>,
+    /// The tokens of a member pre-assign that this launch added to `opts.args`; the restore record leaves them out.
+    preassigned: Option<std::ops::Range<usize>>,
 }
 
 impl Launcher {
@@ -754,6 +756,7 @@ impl Launcher {
             grant,
             sd,
             top,
+            preassigned,
         };
         let code = s.run(adapter, marks);
         // Restore design §4.2, D4: before the enlistment end and `finish`; a clean ending deletes the record, any other
@@ -812,7 +815,7 @@ impl Session<'_> {
             profile: self.applied_profile().map(|p| p.name.clone()),
             folder: opts.cwd.clone(),
             branch: zygo_work::repo::branch(&opts.cwd, Instant::now() + BOUND),
-            args: opts.args.clone(),
+            args: args_without(&opts.args, self.preassigned.as_ref()),
         };
         match crate::restore::Open::write(zygo_core::restore_record::RestoreStore::at(&opts.paths), start) {
             Ok(open) => {
@@ -1111,6 +1114,12 @@ impl Session<'_> {
             }
         }
     }
+}
+
+/// `args` without the range `skip`: the pre-assign tokens of this launch, which a record must not hold (a restore adds the
+/// resume argument itself).
+fn args_without(args: &[String], skip: Option<&std::ops::Range<usize>>) -> Vec<String> {
+    args.iter().enumerate().filter(|(i, _)| skip.is_none_or(|r| !r.contains(i))).map(|(_, a)| a.clone()).collect()
 }
 
 /// The agent arguments of a resume of `id`, as [`Launcher::run`] builds them from `args` and

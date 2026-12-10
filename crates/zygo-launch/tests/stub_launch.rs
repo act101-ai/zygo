@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use harness::*;
 use serde_json::{json, Value};
 use zygo_launch::launcher::LaunchOutcome;
+use zygo_launch::AgentAdapter as _;
 
 const SET: [&str; 12] = [
     "ANTHROPIC_BASE_URL",
@@ -994,6 +995,11 @@ fn restore_a_preassigned_session_id_is_in_the_record() {
     let recs = restore_records(&rig);
     assert_eq!(recs.len(), 1, "{recs:?}");
     assert_eq!(recs[0].agent_session.as_deref(), Some("U1"));
+    assert!(!recs[0].args.iter().any(|a| a.contains("U1") || a.contains("session-id")), "{:?}", recs[0].args);
+    let adapter = claude(&rig);
+    assert!(!adapter.has_session_arg(&recs[0].args));
+    let (resume, _) = zygo_launch::launcher::resume_argv(&adapter, &recs[0].args, "U1");
+    assert!(resume.iter().any(|a| a.contains("--resume")), "{resume:?}");
 }
 
 /// The launcher half of the SIGHUP test. The parent test runs it in a process of its own: a signal goes to a whole
