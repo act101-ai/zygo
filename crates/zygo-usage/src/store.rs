@@ -357,9 +357,14 @@ impl Store {
             }
             None => false,
         }))?;
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        // The version and the table count in one statement, so one read snapshot: two reads could see version 0, then the
+        // tables of a full open that committed between them.
+        let (version, tables): (i64, i64) =
+            conn.query_row("SELECT (SELECT user_version FROM pragma_user_version), (SELECT count(*) FROM sqlite_master)", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
         if version == 0 {
-            if table_count(&conn)? > 0 {
+            if tables > 0 {
                 return Err(anyhow!("usage database schema version 0 is not {SCHEMA_VERSION}"));
             }
             // SQLite does not call the busy handler for the lock of a switch to WAL: a writer that holds the file makes the
