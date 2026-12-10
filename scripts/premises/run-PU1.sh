@@ -183,7 +183,15 @@ pu1_record() {
     for k in connect dns; do scrub "$1/$a-$k.txt" >"$_new/$a-$k.txt" || { rm -rf "$_new"; echo "PU1: scrub failed"; exit 1; }; done
     case "$a" in zygo-1 | control-1) scrub "$1/$a-screen.txt" >"$_new/$a-screen.txt" || { rm -rf "$_new"; echo "PU1: scrub failed"; exit 1; } ;; esac
   done
-  rm -rf "$6" && mv "$_new" "$6" || { echo "PU1: cannot replace $6"; exit 1; }
+  # Move the old folder aside, move the new one in, restore the old one if that fails; delete the old one last.
+  _old="$6.old"
+  rm -rf "$_old"
+  if [ -e "$6" ]; then mv "$6" "$_old" || { rm -rf "$_new"; echo "PU1: cannot move $6 aside"; exit 1; }; fi
+  if ! mv "$_new" "$6"; then
+    if [ -e "$_old" ]; then mv "$_old" "$6" || echo "PU1: cannot restore $6 from $_old"; fi
+    rm -rf "$_new"; echo "PU1: cannot replace $6"; exit 1
+  fi
+  rm -rf "$_old"
   cat "$6/summary.txt"
   echo "PU1 $_v (Claude Code $3): announces_own_updates $(sed -n 's/^announces_own_updates: //p' "$6/summary.txt"); release_source $(sed -n 's/^release_source: //p' "$6/summary.txt")"
   exit 0
@@ -202,6 +210,9 @@ fi
 if [ "${1:-}" = --record ]; then
   [ "$#" -eq 5 ] && [ -d "$2" ] || { echo "usage: run-PU1.sh --record <folder> <client version> <zygo version line> <fixture folder>"; exit 2; }
   _pin=$(sed -n 's/^Claude Code: *//p' "$REPO_DIR/docs/premises.md" | head -n 1)
+  # Not lib.sh's scrub: sourcing lib.sh is not offline and has side effects (it needs claude on PATH, makes a
+  # scratch folder and sets traps). So this scrub differs from the live one: it sets no SCRUB_IDMAP, the id map that
+  # lib.sh's scrub shares across the files of a run (Codex item ids and ULIDs).
   scrub() { python3 -I "$REPO_DIR/scripts/premises/scrub.py" "$RUN" "$1"; }
   pu1_record "$2" "$2" "$3" "$4" "$_pin" "$5"
 fi
