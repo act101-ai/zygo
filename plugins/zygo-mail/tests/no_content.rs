@@ -2,7 +2,8 @@
 //! F8 (mail sync design S-C2, S§19 #24): the plugin-side walks of the seam scenarios that the binary walks of
 //! `crates/zygo/tests/mail_sync_no_content.rs` cannot run (they need an in-process seam): #3 (the push race: a moved
 //! branch, then 5 rejections) and #16 (the lost wakeup: a mark during the pass, a starter between the release and the
-//! look). Each walk sends messages with a marker subject and body between members and hosts that have marker names,
+//! look). F9 adds the walks of #5 (the secret check that cannot run), #14 (the crash seams of the push, the prune and
+//! the delivery), #17 (a push between the push and the prune) and #18 (a prune a year later). Each walk sends messages with a marker subject and body between members and hosts that have marker names,
 //! then scans every output of the plugin pass (`common::scan`). `planted_values_are_found_in_each_output` plants one
 //! value in each output and expects a finding, so a scanner that finds nothing fails.
 mod common;
@@ -11,10 +12,12 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use common::scan::{self, Markers, Walk, PLANTS};
-use common::seams::{config, counting, exclusive, hook_env, plain_env, send_subject, sync, T0};
+use common::seams::{config, count, counting, env, exclusive, hook_env, plain_env, prune_now, send_subject, sync, Clock, Hook, StubWake, T0, YEAR};
 use common::{advance, tip_file, Machine, Remote, ALICE, BOB, WS_ID};
+use zygo_mail::sync::env::Verdict;
 use zygo_mail::sync::state::mark_again;
-use zygo_mail::sync::sync::{run, Mode, SyncError};
+use zygo_mail::sync::sync::{run, run_with, Mode, Opts, SyncError};
+use zygo_mail::sync::sys::Secret;
 use zygo_mail::sync::ulid::Ulid;
 
 const BRANCH: &str = "zygo/mail";
@@ -29,10 +32,15 @@ const MARKERS: Markers = Markers { all: &[SUBJ, BODY, A_NAME, B_NAME, HOST_A, HO
 /// A remote and machines A (host `apple`, member `alice`) and B (host `birch`, member `bob`), synced B, A, B so that
 /// each member cache knows the other host.
 fn world() -> (Remote, Vec<String>, Machine, Machine) {
+    world_with("")
+}
+
+/// [`world`] with the `[mail]` lines `a_extra` on machine A.
+fn world_with(a_extra: &str) -> (Remote, Vec<String>, Machine, Machine) {
     let r = Remote::new();
     let seed = scan::seed(&r);
     let a = Machine::new(&r);
-    a.config(Some(HOST_A), "");
+    a.config(Some(HOST_A), a_extra);
     a.workspace(&[(ALICE, A_NAME)]);
     let b = Machine::new(&r);
     b.config(Some(HOST_B), "");
@@ -156,4 +164,142 @@ fn content_in_the_allowed_places_is_not_a_finding() {
     let text = std::fs::read_dir(dir).unwrap().map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap()).collect::<String>();
     assert!(text.contains(BODY) && text.contains(SUBJ), "{text}");
     walk(&r, &seed, &a, &b).finish();
+}
+
+/// The end of a walk: the scan finds nothing, or (`planted`) it finds the value planted in each of its outputs.
+fn done(w: Walk, planted: bool) {
+    if planted {
+        assert_eq!(w.planted().len(), PLANTS);
+    } else {
+        w.finish();
+    }
+}
+
+/// S§19 #5: a secret check that cannot run (two causes) keeps the message; the next pass sends it.
+fn secret_stop(planted: bool) {
+    let _g = exclusive();
+    let (r, seed, a, b) = world();
+    let id = a_to_b(&a, 1);
+    for cause in ["secret_timeout", "act_lite_store"] {
+        *common::host().secret.borrow_mut() = Some(Secret::CouldNotRun(cause.into()));
+        run(&plain_env(&a), WS_ID, Mode::Cli).unwrap();
+        assert!(a.errors().contains(&format!("secret check could not run: {cause}")), "{}", a.errors());
+        assert!(tip_file(&r, BRANCH, &format!("{B_NAME}@{HOST_B}/{id}.json")).is_none());
+    }
+    *common::host().secret.borrow_mut() = None;
+    assert_eq!(sync(&a).pushed, 1);
+    sync(&b);
+    done(walk(&r, &seed, &a, &b), planted);
+}
+
+#[test] // S§19 #5 and #24
+fn no_content_after_the_secret_stop() {
+    secret_stop(false);
+}
+
+#[test] // S§19 #24: a planted value in each output of the walk of #5 is found
+fn planted_values_are_found_after_the_secret_stop() {
+    secret_stop(true);
+}
+
+/// S§19 #14: a crash after the push and before the outbox delete, then a prune, then the delivery crash at each step.
+fn crash_seams(planted: bool) {
+    let _g = exclusive();
+    let (r, seed, a, b) = world();
+    a_to_b(&a, 1);
+    let h = Hook::crash_at("before_outbox_delete");
+    run(&env(&a, h, Clock::at(T0), Verdict::Local, StubWake::busy()), WS_ID, Mode::Cli).unwrap_err();
+    sync(&b);
+    prune_now(&b, T0);
+    sync(&b);
+    assert_eq!(sync(&a).pushed, 1);
+    sync(&b);
+    for (i, point) in ["after_incoming", "after_log", "after_new", "after_ack"].into_iter().enumerate() {
+        a_to_b(&a, 10 + i as u64);
+        sync(&a);
+        let h = Hook::crash_at(point);
+        run(&env(&b, h, Clock::at(T0), Verdict::Local, StubWake::busy()), WS_ID, Mode::Cli).unwrap_err();
+        sync(&b);
+    }
+    done(walk(&r, &seed, &a, &b), planted);
+}
+
+#[test] // S§19 #14 and #24
+fn no_content_after_the_crash_seams() {
+    crash_seams(false);
+}
+
+#[test] // S§19 #24: a planted value in each output of the walk of #14 is found
+fn planted_values_are_found_after_the_crash_seams() {
+    crash_seams(true);
+}
+
+/// S§19 #17: a pass that pushes and then prunes (forced: the 1000-commit due point would add 1000 commits to scan)
+/// keeps the pushed message; then a push between the push and the prune push loses the lease, and the next pass prunes.
+fn push_then_prune(planted: bool) {
+    let _g = exclusive();
+    let (r, seed, a, b) = world();
+    a_to_b(&a, 1);
+    sync(&a);
+    sync(&b);
+    a_to_b(&a, 2);
+    let forced = Opts { prune: true };
+    assert_eq!(run_with(&plain_env(&a), WS_ID, Mode::Cli, &forced).unwrap().pushed, 1);
+    assert_eq!(count(&r), 1);
+    sync(&b);
+    a_to_b(&a, 3);
+    let (r, moved) = (Arc::new(r), Arc::new(Mutex::new(Vec::new())));
+    let (r2, m2) = (r.clone(), moved.clone());
+    let h = Hook::new(move |p| {
+        if p == "before_prune_push" {
+            m2.lock().unwrap().push(advance(&r2, BRANCH));
+        }
+        Ok(())
+    });
+    assert_eq!(run_with(&hook_env(&a, h), WS_ID, Mode::Cli, &forced).unwrap().pushed, 1);
+    assert_eq!(moved.lock().unwrap().len(), 1);
+    assert!(count(&r) > 1); // the prune lost the lease
+    prune_now(&a, T0); // the next pass prunes again
+    assert_eq!(count(&r), 1);
+    sync(&b);
+    let mut w = walk(&r, &seed, &a, &b);
+    w.made(moved.lock().unwrap().clone());
+    done(w, planted);
+}
+
+#[test] // S§19 #17 and #24
+fn no_content_after_a_push_between_the_push_and_the_prune() {
+    push_then_prune(false);
+}
+
+#[test] // S§19 #24: a planted value in each output of the walk of #17 is found
+fn planted_values_are_found_after_a_push_between_the_push_and_the_prune() {
+    push_then_prune(true);
+}
+
+/// S§19 #18: a machine A with a `keep` of one day prunes a year later; a message that no ack lists survives.
+fn year_later(planted: bool) {
+    let _g = exclusive();
+    let (r, seed, a, b) = world_with("keep = \"1d\"\n");
+    send_subject(&b, &config(&b), B_NAME, (A_NAME, HOST_A), SUBJ, BODY, T0 + 1);
+    sync(&b); // B is idle from here
+    a_to_b(&a, 2);
+    a_to_b(&a, 3);
+    sync(&a);
+    prune_now(&a, T0 + YEAR);
+    assert_eq!(count(&r), 1);
+    for m in [&b, &b, &a] {
+        run(&env(m, Hook::none(), Clock::at(T0 + YEAR), Verdict::Local, StubWake::busy()), WS_ID, Mode::Cli).unwrap();
+    }
+    done(walk(&r, &seed, &a, &b), planted);
+}
+
+#[test] // S§19 #18 and #24
+fn no_content_after_the_prune_a_year_later() {
+    year_later(false);
+}
+
+#[test] // S§19 #24: a planted value in each output of the walk of #18 is found
+fn planted_values_are_found_after_the_prune_a_year_later() {
+    year_later(true);
 }

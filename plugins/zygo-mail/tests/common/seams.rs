@@ -8,12 +8,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::{Machine, WS_ID};
+use std::path::Path;
+
+use super::{git, git_in, plain, Machine, Remote, WS_ID};
 use zygo_mail::store::Workspace;
 use zygo_mail::sync::address::Address;
 use zygo_mail::sync::core::{Config, MailConfig, Paths};
 use zygo_mail::sync::env::{self, Crash, Env, Seam, Spawner, Verdict, Wake};
-use zygo_mail::sync::sync::{run, Mode};
+use zygo_mail::sync::sync::{run, run_with, Mode, Opts};
 use zygo_mail::sync::ulid::Ulid;
 
 /// The wake text of the core (`zygo_workspace::mail::wake::WAKE_TEXT`), which [`StubWake`] records.
@@ -188,4 +190,35 @@ pub fn counting(counts: Arc<Mutex<BTreeMap<&'static str, usize>>>, mut f: impl F
         f(p, n);
         Ok(())
     })
+}
+
+/// One year, in seconds (S§19 #18).
+pub const YEAR: u64 = 365 * 86_400;
+
+/// One CLI sync of `m` with `zygo mail sync --prune`, the clock fixed at `secs`.
+pub fn prune_now(m: &Machine, secs: u64) -> zygo_mail::sync::sync::Report {
+    run_with(&env(m, Hook::none(), Clock::at(secs), Verdict::Local, StubWake::busy()), WS_ID, Mode::Cli, &Opts { prune: true }).unwrap()
+}
+
+/// The commit count of `refs/heads/zygo/mail` in the bare repository.
+pub fn count(r: &Remote) -> u64 {
+    git(&r.bare, &["rev-list", "--count", "refs/heads/zygo/mail"]).parse().unwrap()
+}
+
+/// `n` new commits on `refname` in `repo` with one `git fast-import` (one process): each has the tree of the one
+/// before and that one as parent; the first starts at the current `refname`, or is a root when it does not exist.
+/// Returns the new tip.
+pub fn grow(repo: &Path, refname: &str, n: u64) -> String {
+    let o = plain(repo).args(["rev-parse", "--verify", "-q", refname]).output().unwrap();
+    let from = String::from_utf8(o.stdout).unwrap().trim_end().to_string();
+    let mut s = String::new();
+    for i in 0..n {
+        s.push_str(&format!("commit {refname}\ncommitter t <t@t.invalid> {T0} +0000\ndata 0\n"));
+        if i == 0 && !from.is_empty() {
+            s.push_str(&format!("from {from}\n"));
+        }
+        s.push('\n');
+    }
+    git_in(repo, &["fast-import", "--quiet"], s.as_bytes());
+    git(repo, &["rev-parse", refname])
 }
