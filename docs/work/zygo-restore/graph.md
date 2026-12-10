@@ -1,0 +1,42 @@
+# zygo-restore Work Graph
+
+<!-- work-graph -->
+
+**Goal:** After a crash, `zygo restore` brings back each interrupted direct session in its agent session, account and folder, in tmux; `zygo session find` names the session behind a process or a folder.
+**Authority:** design.md; decisions.md; `docs/specs/2026-12-01-workspace-slice-design.md`
+**Run:** parallel=3 · worktrees=.worktrees/zygo-restore/ · disk-per-node=—
+
+## Global constraints
+
+- Each Acceptance command runs one crate and one test target, with a name filter; no full-suite or package-wide run — `CLAUDE.md` (user, Testing)
+- Each test finishes in 10 s or less — `CLAUDE.md` (user, Testing)
+- Format: `cargo fmt --all --check` passes — `CLAUDE.md`
+- `restore.terminal` follows the configuration scope rule at the team, user and repository layers and the `--terminal` flag only — `CLAUDE.md` (configuration scope rule); D11
+- The restore record covers direct sessions only; a workspace pane writes none — D10
+- Restore never checks out a branch — D12
+- A record expires 30 days after its last write — D6
+
+## Verification floor
+
+- Rust: `cargo fmt --all --check`, then `cargo test --locked --no-fail-fast -p <crate>` for each changed crate: `zygo-core`, `zygo-launch`, `zygo-hooks`, `zygo-workspace`, `zygo-config`, `zygo`
+- Docs: `sh scripts/check-premises.sh`
+
+## Nodes
+
+| ID | Node | Depends | State | Capability | Refs |
+|----|------|---------|-------|------------|------|
+| R1 | Restore record store in `zygo-core`: write, set agent id, close, list, expire, discard, under `Paths::state_dir()` · 3 🥟 | — | TODO | implementation | — |
+| R2 | The launcher writes a record at a direct launch, stores the ending, and deletes the record only at a clean ending (D4) · 5 🥟 | R1 | TODO | judgment | — |
+| R3 | A direct Claude Code launch pre-assigns `--session-id`; the record holds the id; a user session argument is kept (D5) · 2 🥟 | R2 | TODO | implementation | — |
+| R4 | OpenCode `session.created` writes the agent session id into the restore record of a direct session · 2 🥟 | R1 | TODO | implementation | — |
+| R5 | `zygo down` closes the restore record of each session it stops · 1 🥟 | R1 | TODO | mechanical | — |
+| R6 | Setting `[restore] terminal` at team, user and repository layers, with `zygo config check` refusals (D11) · 2 🥟 | — | TODO | implementation | — |
+| R7 | Terminal command builders for each `restore.terminal` value and the resolver with the `--terminal` flag · 2 🥟 | R6 | TODO | implementation | — |
+| R8 | `zygo restore`: list, `--discard`, `--all`, `<session>...`; liveness, expiry, resume in tmux `zygo-<name>`, terminal open or attach lines, Windows print · 8 🥟 | R1, R3, R4, R7 | TODO | judgment | — |
+| R9 | `zygo session find <pid \| folder>`: folder lookup everywhere, pid lookup on Linux (D8) · 3 🥟 | R1, R8 | TODO | implementation | — |
+
+## Log
+
+| Date | Event |
+|------|-------|
+| 2026-12-10 | Graph created from design.md. |
