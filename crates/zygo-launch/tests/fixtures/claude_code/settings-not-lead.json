@@ -91,6 +91,15 @@
         ]
       },
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook guard"
+          }
+        ]
+      },
+      {
         "matcher": "*",
         "hooks": [
           {

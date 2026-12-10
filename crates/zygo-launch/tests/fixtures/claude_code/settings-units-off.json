@@ -52,6 +52,15 @@
             "command": "<ZYGO> hook trim"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<ZYGO> hook guard"
+          }
+        ]
       }
     ],
     "SessionStart": [

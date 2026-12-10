@@ -903,6 +903,8 @@ const WIRING: &[Wire] = &[
     row("PreToolUse", Some("Edit|Write|NotebookEdit|Read|Bash"), "guard", ""),
     row("PreToolUse", Some("*"), "workspace", "--event pre-tool"),
     row("PostToolUse", Some("Bash|Read|Grep|Glob|WebFetch"), "trim", ""),
+    // D6 of backlog remediation 7: a subagent's `Bash` call end records the live members of its group.
+    row("PostToolUse", Some("Bash"), "guard", ""),
     row("PostToolUse", Some("*"), "work", ""),
     row("PostToolUse", Some("*"), "workspace", "--event tool-end"),
     // W§9.1, H1 D3: a member's `SessionStart` names its membership, so the hook knows it before it reads the view.

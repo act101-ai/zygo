@@ -281,6 +281,50 @@ expect_fail_alone() {
     expect_fail "$1"
 }
 
+# H6 (backlog-remediation-7, D9, D17): the PU1 record step and the UP-5 check of the summary versions.
+# up5 <dir>: runs scripts/accept/UP-5.sh of the copy; it needs scripts/accept and crates/zygo-launch/src in the copy.
+up5() {
+    d=$1
+    mkdir -p "$d/scripts/accept" "$d/crates/zygo-launch/src"
+    cp "$ROOT/scripts/accept/UP-5.sh" "$d/scripts/accept/"
+    echo '// no update option' > "$d/crates/zygo-launch/src/lib.rs"
+    pristine_guard
+    OUT=$(unset N2_FORBIDDEN_NAMES; sh "$d/scripts/accept/UP-5.sh" 2>&1)
+    RC=$?
+    N=$((N + 1))
+}
+
+# expect_up5_fail <text>: exit 1 and the last line starts "UP-5: <text>".
+expect_up5_fail() {
+    [ "$RC" -eq 1 ] || fail "exit $RC, expected 1"
+    case "$(printf '%s\n' "$OUT" | tail -n 1)" in "UP-5: $1"*) ;; *) fail "last line does not start with 'UP-5: $1'" ;; esac
+}
+
+# pu1_cap <dir> <name>: a folder of captures from the committed update fixtures (the host lists, a screen and the run
+# folder of each arm, the GET result), for run-PU1.sh --record. Prints its path.
+pu1_cap() {
+    c="$1/$2"
+    mkdir -p "$c"
+    for a in zygo-1 zygo-2 control-1 control-2 alone-1; do
+        cp "$1/fixtures/claude-code/update/$a-connect.txt" "$1/fixtures/claude-code/update/$a-dns.txt" "$c/"
+        echo "$c/run-$a" > "$c/$a-run"
+        : > "$c/$a-screen.txt"
+    done
+    echo 0 > "$c/npm.rc"
+    printf '{"name": "@anthropic-ai/claude-code", "version": "%s"}\n' "$(sed -n 's/^npm_version: //p' "$1/fixtures/claude-code/update/summary.txt")" > "$c/npm.json"
+    echo "$c"
+}
+
+# pu1_rec <dir> <captures> <fixture folder>: run-PU1.sh --record of the copy with the client and zygo lines of the record.
+pu1_rec() {
+    pristine_guard
+    S="$1/fixtures/claude-code/update/summary.txt"
+    OUT=$(unset N2_FORBIDDEN_NAMES; sh "$1/scripts/premises/run-PU1.sh" --record "$2" "$(sed -n 's/^client: Claude Code //p' "$S")" \
+        "$(sed -n 's/^zygo: //p' "$S")" "$3" 2>&1)
+    RC=$?
+    N=$((N + 1))
+}
+
 # TCP_SERIAL=1 runs the cases one after the other in this process. By default the cases are split at the
 # lines that start with CASE= into blocks, and a bounded number of jobs (TCP_JOBS; default the number of
 # processors, at most 16) runs the blocks at the same time, each in its own process. A block makes its own
@@ -1938,6 +1982,63 @@ for c in \
     esac
     rm -f "$D/fixtures/$f"
 done
+
+CASE="H6: UP-5 passes on the tree as committed"
+D=$(mk h6-up5-ok)
+up5 "$D"
+[ "$RC" -eq 0 ] && [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "UP-5: ok" ] || fail "exit $RC, expected 0 and the line 'UP-5: ok'"
+
+CASE="H6: UP-5 fails when the client version of the summary differs from the PU1 row"
+D=$(mk h6-up5-client)
+edit "$D/fixtures/claude-code/update/summary.txt" 's/^client: Claude Code 2\.1\.332$/client: Claude Code 2.1.399/'
+grep -qx 'client: Claude Code 2.1.399' "$D/fixtures/claude-code/update/summary.txt" || fail "planted change did not apply"
+up5 "$D"
+expect_up5_fail "the client version of fixtures/claude-code/update/summary.txt (2.1.399) differs from the Version cell of the PU1 row"
+
+CASE="H6: UP-5 fails when the npm version of the summary differs from the PU1 row"
+D=$(mk h6-up5-npm)
+edit "$D/fixtures/claude-code/update/summary.txt" 's/^npm_version: 2\.1\.334$/npm_version: 2.1.399/'
+grep -qx 'npm_version: 2.1.399' "$D/fixtures/claude-code/update/summary.txt" || fail "planted change did not apply"
+up5 "$D"
+expect_up5_fail "the npm version of fixtures/claude-code/update/summary.txt (2.1.399) is not named in the Evidence cell of the PU1 row"
+
+CASE="H6: UP-5 fails when the evidence text of the PU1 row names another npm version"
+D=$(mk h6-up5-evidence)
+edit "$D/docs/premises.md" '/^| PU1 |/s/`version` 2\.1\.334 of/`version` 2.1.399 of/'
+grep '^| PU1 |' "$D/docs/premises.md" | grep -q '`version` 2.1.399 of' || fail "planted change did not apply"
+up5 "$D"
+expect_up5_fail "the npm version of fixtures/claude-code/update/summary.txt (2.1.334) is not named in the Evidence cell of the PU1 row"
+
+CASE="H6: a not-run verdict keeps the earlier update fixtures and exits 4"
+D=$(mk h6-rec-notrun)
+C=$(pu1_cap "$D" cap)
+for a in zygo-1 zygo-2 control-1 control-2 alone-1; do : > "$C/$a-connect.txt"; : > "$C/$a-dns.txt"; done
+F="$D/fixtures/claude-code/update"
+before=$(cd "$F" && find . -type f -exec cksum {} + | LC_ALL=C sort)
+pu1_rec "$D" "$C" "$F"
+[ "$RC" -eq 4 ] || fail "exit $RC, expected 4"
+case "$OUT" in *"PU1 not run: no release request in any arm, also with no zygo") ;; *) fail "no not-run line" ;; esac
+after=$(cd "$F" && find . -type f -exec cksum {} + | LC_ALL=C sort)
+[ "$before" = "$after" ] || fail "the update fixtures changed"
+[ ! -e "$F.new" ] || fail "a new fixture folder was left"
+grep -qx 'pu1: verified' "$F/summary.txt" || fail "the earlier summary is gone"
+
+CASE="H6: a verified verdict rewrites the update fixtures"
+D=$(mk h6-rec-verified)
+C=$(pu1_cap "$D" cap)
+F="$D/fixtures/claude-code/update"
+cp "$F/summary.txt" "$D/summary.sav"
+cp "$F/zygo-1-connect.txt" "$D/connect.sav"
+# An earlier file that a new record does not write is gone; a stale summary line is replaced.
+echo old > "$F/old-only.txt"
+edit "$F/summary.txt" 's/^release_source: .*/release_source: stale/'
+pu1_rec "$D" "$C" "$F"
+[ "$RC" -eq 0 ] || fail "exit $RC, expected 0"
+[ ! -e "$F/old-only.txt" ] || fail "an earlier file stayed"
+[ ! -e "$F.new" ] || fail "a new fixture folder was left"
+cmp -s "$F/summary.txt" "$D/summary.sav" || fail "the summary is not the one of the host lists"
+cmp -s "$F/zygo-1-connect.txt" "$D/connect.sav" || fail "a capture differs"
+[ -f "$F/zygo-1-screen.txt" ] && [ -f "$F/control-1-screen.txt" ] && [ ! -e "$F/zygo-2-screen.txt" ] || fail "the screens are not the two of the record"
 
 # PC-13 review round 1 F4: the rescrub_codex.py tests (same(), the folders and verbatim lists, ENV_LEAKS).
 CASE="PC-13 R1: rescrub_test.py"
