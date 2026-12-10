@@ -203,3 +203,45 @@ fn an_error_of_the_plugin_hook_is_one_error_line() {
     assert_eq!(text(&o.stdout), "");
     assert_eq!(text(&o.stderr), format!("zygo hook: {}: session folder is a link\n", link.display()));
 }
+
+/// `zygo hook workspace` with the arguments `args` and the session folder variable `sd` (none: not set).
+fn raw_hook(r: &Rig, args: &[&str], sd: Option<&std::ffi::OsStr>) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
+    common::scratch_home(&mut cmd, r.home.path());
+    cmd.args(["hook", "workspace"]).args(args).env_remove("ZYGO_SESSION_DIR").env_remove("ZYGO_AGENT").env_remove("TMUX");
+    if let Some(sd) = sd {
+        cmd.env("ZYGO_SESSION_DIR", sd);
+    }
+    cmd.env("PATH", r.home.path().join("bin")).current_dir(r.home.path()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    common::write_stdin(child.stdin.take().unwrap(), b"{}");
+    child.wait_with_output().unwrap()
+}
+
+#[test] // the core keeps `--event`: a call with no event is the one stderr line of C6, exit 0
+fn a_call_with_no_event_is_one_error_line() {
+    let r = rig("claude-code", false);
+    let o = raw_hook(&r, &["--agent", "claude-code"], Some(r.dir.root.as_os_str()));
+    assert_eq!((o.status.code(), text(&o.stdout)), (Some(0), String::new()));
+    assert_eq!(text(&o.stderr), "zygo hook: workspace: --event is required\n");
+}
+
+#[test] // the core keeps the folder variable: none or an empty one gives no output, no log and no write
+fn no_or_empty_session_folder_variable_gives_nothing() {
+    let r = rig("claude-code", false);
+    for sd in [None, Some(std::ffi::OsStr::new(""))] {
+        let o = raw_hook(&r, &["--agent", "claude-code", "--event", "prompt"], sd);
+        assert_eq!((o.status.code(), text(&o.stdout), text(&o.stderr)), (Some(0), String::new(), String::new()), "{sd:?}");
+    }
+    assert!(!r.dir.activity_json().exists() && !r.dir.log().exists());
+}
+
+#[test] // the core refuses a member session that has no readable `plugins.json`: the member hook did not run
+fn a_member_session_with_no_plugin_set_is_one_error_line() {
+    let r = rig("claude-code", false);
+    std::fs::remove_file(r.dir.plugins_json()).unwrap();
+    let o = hook(&r, "claude-code", "prompt", &json!({"hook_event_name": "UserPromptSubmit", "prompt": "hello"}));
+    assert_eq!((o.status.code(), text(&o.stdout)), (Some(0), String::new()));
+    assert_eq!(text(&o.stderr), "zygo hook: workspace: this member session has no readable plugins.json; the member hook did not run\n");
+    assert!(!r.dir.activity_json().exists(), "the member hook ran");
+}
