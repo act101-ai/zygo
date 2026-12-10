@@ -329,7 +329,9 @@ impl Spawner for Children {
     }
 }
 
-/// One start of the sync child by the gap (the entry `start` of the verb `mail`), the clock fixed at `secs`.
+/// One start of the sync child by the gap, the clock fixed at `secs`. It calls `sync_start`, which the entry `start` of
+/// the verb `mail` calls with `Env::production`; the verb cannot take the spawn seam of [`Children`], so the walk
+/// does not go through it.
 fn start_at(m: &Machine, kids: &Children, secs: u64, origin: &str) {
     let mut e = env(m, Hook::none(), Clock::at(secs), Verdict::Local, StubWake::busy());
     e.spawner = Box::new(kids.clone());
@@ -342,6 +344,8 @@ fn start_at(m: &Machine, kids: &Children, secs: u64, origin: &str) {
 fn start_gap(planted: bool) {
     let _g = exclusive();
     let (r, seed, a, b) = world();
+    // The message exists before the starts, so a start that leaked it would show in the walk.
+    a_to_b(&a, 1);
     let kids = Children::default();
     for _ in 0..10 {
         start_at(&a, &kids, T0, "hook");
@@ -358,7 +362,6 @@ fn start_gap(planted: bool) {
     let lines: Vec<&str> = log.lines().filter(|l| l.contains("cannot start the mail sync child")).collect();
     assert_eq!(lines.len(), 1, "{log}");
     assert!(lines[0].contains("watch: cannot start the mail sync child: no program"), "{log}");
-    a_to_b(&a, 1);
     sync(&a);
     sync(&b);
     done(walk(&r, &seed, &a, &b), planted);
