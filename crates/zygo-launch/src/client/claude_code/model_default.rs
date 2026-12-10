@@ -37,7 +37,8 @@ impl Entry {
 
     #[cfg(unix)]
     fn alive(&self) -> bool {
-        zygo_hooks::bg::start_matches(self.pid, &self.token)
+        // A liveness that cannot be told counts as alive: only a gone process or another start drops the entry.
+        zygo_hooks::bg::start_matches_or_unknown(self.pid, &self.token).unwrap_or(true)
     }
 
     #[cfg(not(unix))]
@@ -80,9 +81,17 @@ fn digest(s: &str) -> String {
     format!("{h:016x}")
 }
 
-/// The key of a settings file: its canonical path when it exists, else its absolute path.
+/// The key of a settings file: its canonical parent folder joined with its file name (the same key with or without the
+/// file, and through a symlinked folder); the absolute path where the folder cannot be resolved.
 fn key_of(file: &Path) -> String {
-    let p = std::fs::canonicalize(file).or_else(|_| std::path::absolute(file)).unwrap_or_else(|_| file.to_path_buf());
+    let resolved = match (file.parent(), file.file_name()) {
+        (Some(dir), Some(name)) => {
+            let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+            std::fs::canonicalize(dir).ok().map(|d| d.join(name))
+        }
+        _ => None,
+    };
+    let p = resolved.or_else(|| std::path::absolute(file).ok()).unwrap_or_else(|| file.to_path_buf());
     p.to_string_lossy().into_owned()
 }
 
@@ -185,6 +194,10 @@ impl ModelDefault {
             None => Record { file: key, original: current.iter().cloned().collect(), launchers: vec![] },
         };
         r.launchers.retain(|e| *e != me && e.alive());
+        // No live launcher left: the stored original is stale when the current value is a plain choice of the user.
+        if r.launchers.is_empty() && !is_role(current, names) {
+            r.original = current.iter().cloned().collect();
+        }
         r.launchers.push(me.clone());
         write_record(&record, &r).map_err(|e| format!("cannot write the record ({})", e.kind()))?;
         Ok(How::Shared { record, lock, me })

@@ -266,7 +266,7 @@ pub fn subagent_stop(input: &HookInput, sd: &SessionDir, grace: Duration) -> Hoo
 }
 
 #[cfg(unix)]
-pub use self::unix::{mark, mark_group, reap, start_matches, start_token, write_mark};
+pub use self::unix::{mark, mark_group, reap, start_matches, start_matches_or_unknown, start_token, write_mark};
 
 #[cfg(unix)]
 mod unix {
@@ -300,6 +300,27 @@ mod unix {
             return proc_start(pid).as_deref() == Some(token);
         }
         ps(pid, "lstart=").is_some_and(|now| now.split_whitespace().eq(token.split_whitespace()))
+    }
+
+    /// Like `start_matches`, but `None` when it cannot be told: `/proc` unreadable for a reason other than a missing
+    /// process, or `ps` that cannot run or that fails with no "no such process" status. `Some(false)` is a process that
+    /// is gone or has another start.
+    pub fn start_matches_or_unknown(pid: i32, token: &str) -> Option<bool> {
+        if token.bytes().all(|b| b.is_ascii_digit()) {
+            return match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                Ok(_) => Some(proc_start(pid).as_deref() == Some(token)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
+                Err(_) => None,
+            };
+        }
+        let o = std::process::Command::new("ps").env("LC_ALL", "C").env("TZ", "UTC").args(["-o", "lstart=", "-p", &pid.to_string()]).output().ok()?;
+        let now = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        match (o.status.success(), now.is_empty()) {
+            (true, false) => Some(now.split_whitespace().eq(token.split_whitespace())),
+            // `ps -p` exits 1 with no output for a process that does not exist.
+            (false, true) if o.status.code() == Some(1) => Some(false),
+            _ => None,
+        }
     }
 
     /// The process group of `pid`: field 5 of `/proc/<pid>/stat`, or else `ps -o pgid=`.
