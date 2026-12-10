@@ -36,7 +36,6 @@ Commands:
   decision      Decision records: new, ls, show, deps, check
   workspace     Status of this session's or this folder's workspace; approve: approve this repository's workspace files
   ws            Workspace tools: forget, forget-pane
-  mail          Workspace mail: send, read, ls, watch, sync
   lead-edit     The lead edit count: type /zygo:lead-edit reset in the session
   mcp           Internal: MCP server started by the agents
   hook          Internal: hook entry started by the agents

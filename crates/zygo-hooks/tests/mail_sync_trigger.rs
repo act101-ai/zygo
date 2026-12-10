@@ -20,7 +20,7 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, ResumeNote, SessionView, ViewWorkspace};
 use zygo_core::Agent;
-use zygo_hooks::mail_sync::{read_last_start, ChildSpawner, Spawner, SyncPaths};
+use zygo_hooks::mail_sync::{read_last_start, SyncPaths};
 use zygo_hooks::workspace;
 use zygo_workspace::mail::mail_dir;
 use zygo_workspace::state::{MemberRecord, Phase, Store};
@@ -223,18 +223,4 @@ fn a_failed_spawn_at_session_start_changes_nothing_but_one_error_line() {
     let lines = errors(&b);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].starts_with("hook: cannot start the mail sync child: "), "{lines:?}");
-}
-
-#[test] // S§8.1 the child start
-fn child_spawner_command_is_mail_sync_background() {
-    let cmd = ChildSpawner { zygo: "/opt/z/zygo".into() }.command(ID);
-    assert_eq!(cmd.get_program(), "/opt/z/zygo");
-    assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["mail", "sync", "--ws-id", ID, "--background"]);
-    assert_eq!(cmd.get_current_dir(), Some(Path::new("/")));
-}
-
-#[test] // S§14 "Sync child does not start"
-fn child_spawner_reports_a_program_that_cannot_start() {
-    let t = TempDir::new().unwrap();
-    assert!(ChildSpawner { zygo: t.path().join("missing") }.spawn_sync(ID).is_err());
 }

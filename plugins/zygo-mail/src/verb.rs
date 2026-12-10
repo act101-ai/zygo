@@ -1,7 +1,7 @@
 //! The verb `mail`: `zygo mail ls|read|send|sync` and `/zygo:mail` (M§8; D1 to D5 of ML-12; mail sync design S§8.1).
-//! The core keeps the parse of the command line, the workspace lookup, `--file` and `--stdin`, the poll of `zygo mail
-//! watch` (its sync step is the entry `start <id> watch` below), the confirmation of a launch-made state by `zygo mail sync` (E AU13); it calls this
-//! verb with the workspace id and the parsed values:
+//! The command line of a shell (`zygo mail ...`: the parse, the workspace lookup, `--file` and `-`, the poll of `watch`,
+//! the confirmation of a launch-made state by `sync`, E AU13) is [`crate::command`]; it calls this verb with the
+//! workspace id and the parsed values. The core calls it for `/zygo:mail` and the hooks call `remote` and `start`:
 //!
 //! - `ls <id>`: the member lines (`<key> <name or -> <unread>`), or `no members`, then the sync line (S§10.3) when
 //!   there is one; no trailing newline.
@@ -14,11 +14,11 @@
 //!   with `@` is the S§7.2 send.
 //! - `sync <id> [--prune | --take-host | --new-identity | --drop-host <host> [--yes]]`: `zygo mail sync`: its lines
 //!   on stdout and stderr; the question of `--drop-host` goes to the terminal (CLI mode) and reads its answer there.
-//! - `sync-child <id>`: the hidden `zygo mail sync --ws-id <id> --background`; it prints nothing.
+//! - `sync-child <id>`: the hidden `zygo mail sync --ws-id <id> --background` ([`crate::command`]); it prints nothing.
 //! - `remote <id>`: the remote addresses of the member cache when sync is on for the workspace, each once, one on each
 //!   line (S§10.4); the session-start hook calls it.
 //! - `start <id> <origin>`: the start of the sync child by the gap of S§8.4 when sync is on for the workspace; it prints
-//!   nothing, and a failure is one `errors.log` line that starts with `<origin>` (the hooks and `zygo mail watch` call it).
+//!   nothing, and a failure is one `errors.log` line that starts with `<origin>` (the hooks call it; `zygo mail watch` calls the same start in the plugin).
 //!
 //! An error is its line on stderr with exit 1; a usage error has exit 2.
 
@@ -51,11 +51,11 @@ pub struct Output {
 }
 
 impl Output {
-    fn out(text: String) -> Output {
+    pub(crate) fn out(text: String) -> Output {
         Output { stdout: text, ..Default::default() }
     }
 
-    fn err(text: String, code: i32) -> Output {
+    pub(crate) fn err(text: String, code: i32) -> Output {
         Output { stderr: text, code, ..Default::default() }
     }
 }

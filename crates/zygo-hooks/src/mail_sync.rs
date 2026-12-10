@@ -1,7 +1,6 @@
 //! The parts of mail sync that stay in the core after the crate `zygo-mail-sync` moved into the plugin `zygo-mail`
 //! (plugin host design PH§6.1, PH-22). They run where no plugin call fits:
 //!
-//! - the detached `<zygo> mail sync --ws-id <id> --background` of `zygo mail send` ([`ChildSpawner`]);
 //! - the fixture writers of the tests for the member cache `mail/sync/members.json` and `mail/sync/last_start`: the
 //!   plugin owns the sync gate, the gap and the address list (S§8.4, S§10.4), so no core code decides them;
 //! - the reads of `zygo doctor` (the twin line, S§7.5) and of `zygo ws forget` (the outbox counts, S§9) and the
@@ -12,8 +11,6 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -150,57 +147,6 @@ pub fn write_last_start(sp: &SyncPaths, unix: u64) -> io::Result<()> {
     write_file(sp, &sp.last_start, unix.to_string().as_bytes())
 }
 
-/// S§8.1, S-C9: the spawn of the sync child for a workspace.
-pub trait Spawner: Send + Sync {
-    fn spawn_sync(&self, ws_id: &str) -> io::Result<()>;
-}
-
-/// S§8.1: the production [`Spawner`]: `<zygo> mail sync --ws-id <id> --background` as a detached child.
-#[derive(Debug, Clone)]
-pub struct ChildSpawner {
-    pub zygo: PathBuf,
-}
-
-impl ChildSpawner {
-    /// The command of the child: stdin, stdout and stderr to `/dev/null`, on unix in `/` and in a new session
-    /// (`setsid`).
-    pub fn command(&self, ws_id: &str) -> Command {
-        let mut cmd = Command::new(&self.zygo);
-        cmd.args(["mail", "sync", "--ws-id", ws_id, "--background"]);
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            cmd.current_dir("/");
-            // SAFETY: the closure runs in the child between fork and exec and calls only `setsid`, which is
-            // async-signal-safe; it allocates nothing.
-            unsafe {
-                cmd.pre_exec(|| if libc::setsid() == -1 { Err(io::Error::last_os_error()) } else { Ok(()) });
-            }
-        }
-        cmd
-    }
-}
-
-impl Spawner for ChildSpawner {
-    // The caller does not wait for the child; a detached thread reaps it (`spawn_reaped`, S§8.1).
-    fn spawn_sync(&self, ws_id: &str) -> io::Result<()> {
-        spawn_reaped(self.command(ws_id)).map(|_| ())
-    }
-}
-
-/// Starts `cmd` and moves the child into a detached thread that waits for it, so that no zombie stays in a
-/// long-lived caller (MS-19 F1). In a short-lived caller (the hook) the thread ends with the process and `init` reaps
-/// the child. Returns the pid of the child and the handle of the thread; the result of the wait is ignored.
-pub fn spawn_reaped(mut cmd: Command) -> io::Result<(u32, JoinHandle<()>)> {
-    let mut child = cmd.spawn()?;
-    let pid = child.id();
-    let handle = std::thread::Builder::new().name("zygo-sync-reap".into()).spawn(move || {
-        let _ = child.wait();
-    })?;
-    Ok((pid, handle))
-}
-
 /// `mail/sync/members.json` (S§7.3 Member cache, S-C8): the member names of each host, from the valid
 /// registries. It holds names only.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -313,18 +259,6 @@ pub fn sweep_outbox(sp: &SyncPaths, keep: Duration, now: SystemTime) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// MS-19 F1: the child of `spawn_reaped` is reaped once its thread ends: no `/proc/<pid>` stays (a zombie keeps
-    /// one until a `wait`).
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn spawn_reaped_leaves_no_zombie() {
-        let (pid, handle) = spawn_reaped(Command::new("true")).expect("spawn true");
-        handle.join().expect("join the reap thread");
-        let proc = PathBuf::from(format!("/proc/{pid}"));
-        let state = fs::read_to_string(proc.join("stat")).ok();
-        assert!(!proc.exists(), "child {pid} not reaped; /proc/{pid}/stat: {state:?}");
-    }
 
     #[test]
     fn ulid_file_takes_only_the_canonical_form() {

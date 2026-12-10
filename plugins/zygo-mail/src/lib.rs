@@ -11,6 +11,7 @@
 //! The logic is plain Rust over [`Host`], [`sync::sys::Sys`] and root folders, so its tests run on the build machine;
 //! only a `wasm32` build has the component (`component`).
 
+pub mod command;
 pub mod mail;
 pub mod segments;
 pub mod store;
@@ -246,6 +247,10 @@ mod component {
             core_config::section("mail", core_config::Scope::User)
         }
 
+        fn realpath(&self, p: &Path) -> Option<PathBuf> {
+            probe::realpath(&p.to_string_lossy()).map(PathBuf::from)
+        }
+
         fn host_path(&self, p: &Path) -> PathBuf {
             if p.is_absolute() {
                 return p.to_path_buf();
@@ -294,6 +299,31 @@ mod component {
         }
     }
 
+    /// The facts of the shell that `zygo mail ...` needs (`crate::command::Cli`).
+    struct WasmCli;
+
+    impl crate::command::Cli for WasmCli {
+        fn env(&self, name: &str) -> Option<String> {
+            std::env::var(name).ok()
+        }
+
+        fn cwd(&self) -> String {
+            invocation::cwd()
+        }
+
+        fn read_arg_file(&self, path: &str, max: u64) -> Result<Vec<u8>, String> {
+            invocation::read_arg_file(path, max)
+        }
+
+        fn now(&self) -> Duration {
+            Duration::from_nanos(clock::monotonic_ns())
+        }
+
+        fn sleep(&self, d: Duration) {
+            std::thread::sleep(d);
+        }
+    }
+
     impl VerbGuest for Mail {
         fn run(name: String, args: Vec<String>, _tty: bool) -> VerbOutput {
             enter();
@@ -302,7 +332,13 @@ mod component {
             let (stdin, stderr) = (std::io::stdin(), std::io::stderr());
             let (mut input, mut ask) = (stdin.lock(), stderr.lock());
             let mut term = crate::verb::Term { input: &mut input, ask: &mut ask };
-            let o = crate::verb::run(&Wasm, root(), cache(), &name, &args, &mut term);
+            // A call from a shell (`zygo mail ...`, CLI mode) is the command line; any other call is the protocol of
+            // `crate::verb` (the hooks, `/zygo:mail`).
+            let o = if invocation::cli() && name == "mail" {
+                crate::command::run(&Wasm, &WasmCli, root(), cache(), &args, &mut term)
+            } else {
+                crate::verb::run(&Wasm, root(), cache(), &name, &args, &mut term)
+            };
             VerbOutput { stdout: o.stdout, stderr: o.stderr, code: o.code }
         }
     }

@@ -397,7 +397,7 @@ fn sync_dir(dir: &Path) {
 }
 
 /// The M§5 file write: create-new, the bytes unchanged, `fsync` of the file and its folder.
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut o = OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]

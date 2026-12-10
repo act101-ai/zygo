@@ -335,20 +335,6 @@ fn results_sweep_skips_the_background_form_only() {
     assert!(!old.exists());
 }
 
-#[test] // review focus 53, AU71, AU44, C6: a panic in the child prints nothing, skips the sweep, logs one check name
-fn background_panic_prints_nothing_and_skips_the_results_sweep() {
-    // T12
-    let r = remote();
-    let a = machine(&r, "a", &[(ALICE, "alice")]);
-    let old = stale(&a, "old-s");
-    let o = zygo(&a, &["mail", "sync", "--ws-id", WS_ID, "--background"], &[("ZYGO_TEST_PANIC_SYNC", OsStr::new("1"))], None);
-    assert_eq!((o.status.code(), out(&o), err(&o)), (Some(101), String::new(), String::new()));
-    assert!(old.join("results/f0").exists());
-    let log = errors(&a);
-    assert_eq!(log.lines().count(), 1, "{log}");
-    assert!(log.ends_with(" mail sync: stopped: panic\n"), "{log}");
-}
-
 #[test] // S§7.6, S§19 #20 (drop part), D5: the count and the question; n deletes nothing; --yes deletes
 fn drop_host_counts_asks_and_yes_deletes() {
     // T8

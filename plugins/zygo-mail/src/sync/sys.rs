@@ -65,6 +65,10 @@ pub trait Sys {
     /// The host path of a path in a root (`workspace/...`, `workspace-cache/...`), for git and its arguments; a path
     /// that is already absolute is given as it is.
     fn host_path(&self, p: &Path) -> PathBuf;
+    /// The canonical form of an absolute host path (`probe.realpath`); `None` when it cannot be resolved.
+    fn realpath(&self, p: &Path) -> Option<PathBuf> {
+        std::fs::canonicalize(p).ok()
+    }
     /// A test point between named steps (`zygo_workspace::mail::fire_point`): `Err` stops the step. Production: `Ok`.
     fn point(&self, dir: &Path, name: &'static str) -> Result<(), String> {
         let _ = (dir, name);

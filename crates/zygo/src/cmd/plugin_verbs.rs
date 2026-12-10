@@ -18,7 +18,7 @@ use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::{esc, esc_lines};
 use zygo_plugin_host::session::{Session, SessionOpts};
-use zygo_plugin_host::{Call, CheckResult, Contribution, GitBuilder, Outcome, Point, Reply};
+use zygo_plugin_host::{Call, CheckResult, Contribution, Form, GitBuilder, Outcome, Point, Reply};
 
 use super::verbs::{VerbCtx, VERBS};
 use super::{print_err, print_out};
@@ -66,6 +66,11 @@ impl Plugins {
 
     pub fn call(&mut self, c: &Contribution, call: Call) -> Outcome {
         self.session.call(c, call)
+    }
+
+    /// [`Plugins::call`] in the form `form` (a verb in CLI mode has no time limit, D43).
+    pub fn call_as(&mut self, c: &Contribution, call: Call, form: Form) -> Outcome {
+        self.session.call_as(c, call, form)
     }
 }
 
@@ -192,13 +197,21 @@ pub(crate) fn local_merged(paths: &Paths) -> Option<Merged> {
 }
 
 /// `zygo <name> <args>` for a verb that no core verb has (PH§6.3 "CLI verb"): the plugin's stdout and stderr and its
-/// exit code; a fault is one stderr line that names the plugin and exit code 1 (PH§6.5). `None` when no plugin of
-/// this process contributes the verb.
+/// exit code; a fault is one stderr line that names the plugin and exit code 1 (PH§6.5). The plugin runs in CLI mode
+/// with zygo's stdin, stdout and stderr and no call deadline (D42, D43). `None` when no plugin of this process
+/// contributes the verb and no plugin of the default set declares it; with the plugin of the default set that declares
+/// it not loaded, the line that names it and exit code 1 (PH-21).
 pub fn run_code(name: &str, args: &[String], tty: bool) -> Option<i32> {
     let paths = Paths::from_env();
-    let mut plugins = open(&paths, SessionDir::from_env().as_ref(), &|| local_merged(&paths))?;
-    let c = plugins.contributions(Point::Verb).into_iter().find(|c| c.name == name)?;
-    match plugins.call(&c, Call::Verb { args: args.to_vec(), tty }) {
+    let opts = SessionOpts { cli: true, ..Default::default() };
+    let found = open_with(&paths, SessionDir::from_env().as_ref(), &|| local_merged(&paths), opts)
+        .and_then(|plugins| plugins.contributions(Point::Verb).into_iter().find(|c| c.name == name).map(|c| (plugins, c)));
+    let Some((mut plugins, c)) = found else {
+        let owner = default_set_owner(&paths, name)?;
+        print_err(&format!("zygo {}: the plugin {} is not loaded; zygo plugins shows the plugins of the default set\n", esc(name), esc(&owner)));
+        return Some(1);
+    };
+    match plugins.call_as(&c, Call::Verb { args: args.to_vec(), tty }, Form::Cli) {
         Outcome::Contributed(Reply::Verb(o)) => {
             print_out(&esc_lines(&o.stdout));
             print_err(&esc_lines(&o.stderr));
@@ -213,6 +226,19 @@ pub fn run_code(name: &str, args: &[String], tty: bool) -> Option<i32> {
             Some(1)
         }
     }
+}
+
+/// The plugin of the default set whose manifest in the plugin store declares the verb `name` (`zygo_verbs`), if any:
+/// the plugin that gives the verb when it is loaded. A copy in the store whose identity is not first-party does not
+/// count (D64).
+fn default_set_owner(paths: &Paths, name: &str) -> Option<String> {
+    zygo_plugins::store::state(&paths.plugin_store).plugins.into_iter().find_map(|p| {
+        let e = &p.entry;
+        let first = e.digest.as_deref().is_some_and(|d| zygo_plugin_host::first_party::is_first_party(&e.marketplace, &e.plugin, d));
+        let manifest = std::fs::read_to_string(p.dir.join("zygo").join("plugin.toml")).ok()?;
+        let verbs = manifest.parse::<toml::Table>().ok()?.get("contributes")?.get("verbs")?.as_array()?.iter().any(|v| v.as_str() == Some(name));
+        (first && verbs && zygo_plugin_host::DEFAULT_SET.contains(&e.plugin.as_str())).then(|| e.plugin.clone())
+    })
 }
 
 /// [`run_code`] as a process exit code (the code's low byte).
