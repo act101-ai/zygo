@@ -48,6 +48,10 @@ pub struct Manifest {
     /// work seam and the tail of a message file that a guarded command names (PH-24).
     #[serde(default)]
     pub work_units: bool,
+    /// A stage plugin that two requests of one session may run at the same time, on at most [`crate::host::POOL_MAX`]
+    /// instances (D4). Without it the session has one instance and the calls take it in turn.
+    #[serde(default)]
+    pub concurrent: bool,
     /// The raised time limits of named contributions (D43): `"<point>.<name>" = <ms>`.
     #[serde(default)]
     pub limits: BTreeMap<String, u64>,

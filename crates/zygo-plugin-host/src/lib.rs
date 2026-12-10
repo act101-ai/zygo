@@ -18,7 +18,9 @@ pub mod usage_faults;
 pub mod testing;
 
 pub use faults::{FaultSink, LogSink, MemoryFaults, MemoryLog, OFF_AFTER};
-pub use host::{call_limit, Compiled, Epoch, EpochHandle, Form, Host, HostOpts, LoadedSet, DEFAULT_SET, HOST_INTERFACE, MEMORY_LIMIT, TICK};
+pub use host::{
+    call_limit, Compiled, Epoch, EpochHandle, Form, Host, HostOpts, LoadedSet, Ticket, DEFAULT_SET, HOST_INTERFACE, MEMORY_LIMIT, POOL_MAX, TICK,
+};
 pub use imports::{
     Clock, ConfigScope, CoreConfig, ExecCall, ExecFn, GitBuilder, HostEnv, MemberFacts, ProcFacts, ProcessOutput, ProxyStatus, RepositoryLoadout,
     SecretOutcome, SessionFacts, TeamLimit, TeamRead, TextSecret, UserSets,
