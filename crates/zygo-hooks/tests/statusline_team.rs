@@ -298,7 +298,7 @@ fn h14_15_team_session_hud_shows_notional_spend_at_list_prices() {
     let addr = addr_of(&server.url());
 
     // A team session, made as the launcher makes it: `POST /v1/zygo/sessions` with the team token.
-    let create = json!({"agent": "claude-code", "agent_version": "2.1.328", "profile": null, "passthrough": false, "repo": null, "work": null});
+    let create = json!({"agent": "claude-code", "agent_version": "2.1.328", "profile": null, "mode": "key", "repo": null, "work": null});
     let (status, body) = http(addr, "POST", "v1/zygo/sessions", &[("authorization", &format!("Bearer {team_token}"))], Some(&create));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let grant: Value = serde_json::from_slice(&body).unwrap();

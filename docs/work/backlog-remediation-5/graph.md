@@ -37,10 +37,10 @@
 | F10 | The launcher uses the checked `wasm_path` · 1 🥟 | — | DONE | implementation | 58997396; acceptance pass |
 | F11 | The hook tests of `cli_surface` and `slash_parity` prove the git ceiling · 2 🥟 | — | DONE | implementation | f58193cb; acceptance pass |
 | F12 | The `leaderless` tests assert that the agent's `bg` folder is gone · 1 🥟 | — | DONE | mechanical | a73c4d4a; acceptance pass |
-| F13 | The team status-line test sends a valid session request · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F13; attempts=0 |
+| F13 | The team status-line test sends a valid session request · 1 🥟 | — | DONE | implementation | d208baf6; acceptance pass |
 | F14 | The resume test gives the driver its session id without an event · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F14; attempts=0 |
-| F15 | The unknown-model error names the `[1m]` order · 1 🥟 | — | TODO | mechanical | |
-| F16 | Doc and comment defects of design.md §3.16 · 2 🥟 | — | TODO | mechanical | |
+| F15 | The unknown-model error names the `[1m]` order · 1 🥟 | — | DONE | mechanical | 31922d12; acceptance pass |
+| F16 | Doc and comment defects of design.md §3.16 · 2 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-5/F16; attempts=0 |
 
 ## Log
 
