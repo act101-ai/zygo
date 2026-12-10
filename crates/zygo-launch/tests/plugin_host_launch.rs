@@ -658,3 +658,39 @@ fn a_session_folder_with_no_plugin_set_loads_its_plugin_from_the_store() {
     let s = Session::open(&old, &rig.paths, git_builder());
     assert_eq!((s.lines(), hooks_of(&s)), (&[] as &[String], vec!["quiet".to_string()]));
 }
+
+/// A store entry that holds `files` (`zygo/plugin.toml` and the component) of the folder `from`.
+fn entry_of(from: &Path, files: &[&str]) -> zygo_plugins::store::StoredEntry {
+    let mut e = zygo_plugins::store::StoredEntry { marketplace: "mk".into(), plugin: "p".into(), version: "1.0.0".into(), ..Default::default() };
+    for f in files {
+        let sha256 = zygo_usage::sha256_hex(&std::fs::read(from.join(f)).unwrap());
+        e.files.insert((*f).to_string(), zygo_plugins::store::FileEntry { sha256, exec: false });
+    }
+    e
+}
+
+#[test] // F10: a manifest wasm that is not a plain relative path is refused at copy time with the text of wasm_path
+fn wasm_of_a_manifest_outside_the_zygo_folder_is_refused_at_copy_time() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("from");
+    write(&from.join("zygo/plugin.toml"), "x");
+    write(&tmp.path().join("from/x"), "outside");
+    let entry = entry_of(&from, &["zygo/plugin.toml", "x"]);
+    for bad in ["../x", "", "a/../x", "a\\b", "./x"] {
+        let e = zygo_launch::plugin_host::copy_part(&from, &tmp.path().join("root"), &entry, bad).unwrap_err();
+        assert_eq!(format!("{e:#}"), format!("wasm {bad:?} is not a file of the zygo folder"));
+    }
+    assert!(!tmp.path().join("root").exists());
+}
+
+#[test] // F10: a valid manifest wasm is copied as before
+fn wasm_of_a_valid_manifest_is_copied() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = tmp.path().join("from");
+    write(&from.join("zygo/plugin.toml"), "x");
+    write(&from.join("zygo/sub/plugin.wasm"), "code");
+    let entry = entry_of(&from, &["zygo/plugin.toml", "zygo/sub/plugin.wasm"]);
+    let (dir, files) = zygo_launch::plugin_host::copy_part(&from, &tmp.path().join("root"), &entry, "sub/plugin.wasm").unwrap();
+    assert_eq!(std::fs::read(dir.join("zygo/sub/plugin.wasm")).unwrap(), b"code");
+    assert_eq!(files.keys().map(String::as_str).collect::<Vec<_>>(), ["zygo/plugin.toml", "zygo/sub/plugin.wasm"]);
+}
