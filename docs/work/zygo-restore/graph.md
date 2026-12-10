@@ -40,3 +40,4 @@
 | Date | Event |
 |------|-------|
 | 2026-12-10 | Graph created from design.md. |
+| 2026-12-10 | R2 attempt 1: SIGHUP test re-runs the test binary as a child (restore_sighup_child), because the signal handler is process-wide; restore=true set by R3 in member.rs |
