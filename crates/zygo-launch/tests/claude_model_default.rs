@@ -247,13 +247,17 @@ mod overlap {
     type Lines = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
 
     fn start(e: &Folders, who: &Entry) -> (ModelDefault, Lines) {
+        start_with(e, who, &["lead"])
+    }
+
+    fn start_with(e: &Folders, who: &Entry, names: &[&str]) -> (ModelDefault, Lines) {
         let lines: Lines = Default::default();
         let l = lines.clone();
         let g = ModelDefault::start(
             e.file.clone(),
             &e.cache,
             Some(who.clone()),
-            vec!["lead".into()],
+            names.iter().map(|n| n.to_string()).collect(),
             Box::new(move |s, _| l.borrow_mut().push(s.into())),
         )
         .unwrap();
@@ -289,6 +293,33 @@ mod overlap {
         drop(ga);
         assert_eq!(model(&e), json!("lead"), "another live launcher remains: nothing is written");
         drop(gb);
+        assert_eq!(model(&e), json!("opus"));
+    }
+
+    #[test]
+    fn the_last_launcher_restores_a_role_name_of_another_session() {
+        let e = folders(Some(OTHERS));
+        let ((_sa, a), (_sb, b)) = (launcher(), launcher());
+        let (ga, _) = start_with(&e, &a, &["lead", "fast"]);
+        let (gb, _) = start_with(&e, &b, &["lead", "fast", "reviewer"]);
+        set(&e, "reviewer");
+        drop(gb);
+        assert_eq!(model(&e), json!("reviewer"), "another live launcher remains: nothing is written");
+        drop(ga);
+        assert_eq!(model(&e), json!("opus"), "the record holds the names of B");
+    }
+
+    #[test]
+    fn a_record_with_no_names_is_still_read() {
+        let e = folders(Some(OTHERS));
+        let (_sa, a) = launcher();
+        let ga = start(&e, &a).0;
+        set(&e, "lead");
+        let rec = record_of(&e);
+        let mut r = parsed(&rec);
+        r.as_object_mut().unwrap().remove("names");
+        std::fs::write(&rec, serde_json::to_vec(&r).unwrap()).unwrap();
+        drop(ga);
         assert_eq!(model(&e), json!("opus"));
     }
 
