@@ -52,6 +52,15 @@ impl Host for Calls {
         500
     }
     fn wake(&self, _: &str, _: &[String]) {}
+    fn wake_own(
+        &self,
+        _: &zygo_mail::store::Paths<'_>,
+        _: &zygo_mail::store::Workspace,
+        _: &str,
+        _: zygo_mail::wake::Own,
+    ) -> zygo_mail::wake::Outcome {
+        zygo_mail::wake::Outcome::NotLive
+    }
     fn member(&self) -> Option<Member> {
         None
     }
@@ -315,5 +324,25 @@ fn the_background_child_is_silent_for_a_bad_id() {
     for id in ["../x", "fedcba9876543210"] {
         let o = cmd(&m, &Shell::new(&[]), &["sync", "--ws-id", id, "--background"]);
         assert_eq!(o, Output::default(), "{id}");
+    }
+}
+
+#[test] // D20: the hidden `wake-own` gives one outcome word on one line; a bad id, key or try is a usage error
+fn wake_own_gives_one_word_and_refuses_a_bad_argument() {
+    let _g = one_at_a_time();
+    let (_r, m) = machine();
+    for own in ["1", "4", "queue"] {
+        let o = cmd(&m, &Shell::new(&[]), &["wake-own", WS_ID, ALICE, own]);
+        assert_eq!(o, Output { stdout: "not-live\n".into(), ..Default::default() }, "{own}");
+    }
+    for args in [
+        &["wake-own", WS_ID, ALICE, "0"][..],
+        &["wake-own", WS_ID, ALICE, "5"],
+        &["wake-own", WS_ID, ALICE],
+        &["wake-own", WS_ID, "../x", "1"],
+        &["wake-own", "../x", ALICE, "1"],
+        &["wake-own", WS_ID, ALICE, "1", "extra"],
+    ] {
+        assert_eq!(cmd(&m, &Shell::new(&[]), args).code, 2, "{args:?}");
     }
 }

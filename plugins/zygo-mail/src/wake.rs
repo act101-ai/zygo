@@ -26,10 +26,34 @@ const LOCK: &str = "wake.lock";
 pub const STATUS_BOUND_MS: u32 = 2000;
 /// The wait for the wake lock of a maildir; the host also stops it at the end of the call.
 const LOCK_WAIT_MS: u32 = 10_000;
+/// The bound of the wake lock and of `probe.idle` on a hook path (M§7.3 "Waits"; AU56).
+const HOOK_BOUND_MS: u32 = 1000;
+/// The last try of a wake that meets the quiet window or `wake_gap`: the first wake is try 1, its retries 2 to 4
+/// (M§7.3; FX-35 F1). The plugin `zygo-workspace` (`hook.rs`) keeps the same number for its range check.
+pub const MAX_TRIES: u8 = 4;
+/// The time that the entry [`wake_own`] may use for its waits, from its start. The hook that execs it has 3.5 s of its
+/// 4.5 s limit for the child and its start; the rest is for the reply.
+pub const OWN_BUDGET_MS: u32 = 2500;
+/// A tmux call may always run this long, also when the budget is spent, so the Enter of a wake is never cut off.
+pub const TMUX_FLOOR_MS: u32 = 500;
+/// The time that a wake needs left before it types: the text and the Enter, each at most [`TMUX_FLOOR_MS`].
+const SEND_MIN_MS: u32 = 2 * TMUX_FLOOR_MS;
 /// The `wake_gap` used when the configured one does not parse (M§11 default).
 const DEFAULT_GAP_MS: u64 = 30_000;
 /// The longest line of `errors.log`.
 const ERROR_LINE_MAX: usize = 500;
+
+/// The bounds of the two waits of a wake that are not tmux calls: the wake lock and `probe.idle`.
+#[derive(Debug, Clone, Copy)]
+pub struct Bounds {
+    pub lock_ms: u32,
+    pub idle_ms: u32,
+}
+
+/// The sender's bounds (M§7.3 "Waits"): the host also stops the call at its limit.
+pub const SENDER: Bounds = Bounds { lock_ms: LOCK_WAIT_MS, idle_ms: STATUS_BOUND_MS };
+/// The bounds of the own-pane wake of a hook.
+pub const HOOK: Bounds = Bounds { lock_ms: HOOK_BOUND_MS, idle_ms: HOOK_BOUND_MS };
 
 /// The answer of `probe.idle`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,8 +94,10 @@ pub trait WakeSys {
     fn now_ms(&self) -> u64;
     /// An exclusive lock of the root path `path`, waiting at most `wait_ms`: `Ok(None)` when it stayed held.
     fn lock(&self, path: &str, wait_ms: u32) -> Result<Option<Held>, String>;
-    /// `probe.idle`: the idle rules of the session `session`.
-    fn idle(&self, session: &str) -> Result<Idle, String>;
+    /// `probe.idle`: the idle rules of the session `session`, with its status call stopped after `bound_ms`.
+    fn idle(&self, session: &str, bound_ms: u32) -> Result<Idle, String>;
+    /// The milliseconds left of the call budget; `u32::MAX` when no budget runs. Each wait is cut to it.
+    fn left_ms(&self) -> u32;
     /// `sessions.live`: the session folder holds a token and a live launcher.
     fn live(&self, session: &str) -> bool;
     /// `tmux <args>`: its output when it exits 0, else its error text.
@@ -102,16 +128,79 @@ pub fn after_send<S: WakeSys>(sys: &S, p: &Paths<'_>, keys: &[String]) -> Vec<(S
     wake_all(sys, p, &ws, keys)
 }
 
-/// Wakes each of `keys` of the workspace record `ws` and settles each outcome as try 1.
+/// Wakes each of `keys` of the workspace record `ws` with the sender's bounds and settles each outcome as try 1.
 pub fn wake_all<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, keys: &[String]) -> Vec<(String, Outcome)> {
     let gap = gap_of(sys, p);
     keys.iter()
         .map(|key| {
-            let out = wake(sys, p, ws, key, gap);
-            let out = settle(sys, p, ws, key, out, gap);
+            let out = wake(sys, p, ws, key, gap, SENDER);
+            let out = settle(sys, p, ws, key, out, gap, 1);
             (key.clone(), out)
         })
         .collect()
+}
+
+/// What the entry `wake-own` does (M§7.3): try `n` of the wake now, or the queue of try 1 with no delay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Own {
+    /// Try 1 to [`MAX_TRIES`]: wake now with the hook bounds, then settle.
+    Try(u8),
+    /// Queue try 1 with no delay (the end of an OpenCode turn); nothing is checked or typed now.
+    Queue,
+}
+
+impl Own {
+    /// `1` to [`MAX_TRIES`] or `queue`; any other text is `None`.
+    pub fn parse(text: &str) -> Option<Own> {
+        if text == "queue" {
+            return Some(Own::Queue);
+        }
+        let n: u8 = text.parse().ok().filter(|_| text.bytes().all(|b| b.is_ascii_digit()))?;
+        (1..=MAX_TRIES).contains(&n).then_some(Own::Try(n))
+    }
+}
+
+/// The wake of the own pane of a member from its hook (the entry `wake-own`): the hook gates (phase, live session,
+/// turn end, unread mail) are the caller's. `Own::Try` wakes the member `key` with the hook bounds and the call budget
+/// of `sys` and settles try `n`; `Own::Queue` queues try 1 with no delay. A key that is not a pane key wakes nothing.
+pub fn wake_own<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, own: Own) -> Outcome {
+    if !valid_pane_key(key) {
+        return Outcome::NotLive;
+    }
+    match own {
+        Own::Try(n) => {
+            let gap = gap_of(sys, p);
+            let out = wake(sys, p, ws, key, gap, HOOK);
+            settle(sys, p, ws, key, out, gap, n)
+        }
+        Own::Queue => {
+            let Some(session) = ws.members.get(key).and_then(|m| live_session(sys, m)) else { return Outcome::NotLive };
+            match defer(sys, ws, &session, Duration::ZERO, 1) {
+                Ok(()) => Outcome::Deferred(Duration::ZERO),
+                Err(e) => {
+                    log_error(p, sys.now_ms(), &format!("mail wake {key}: deferral not queued: {e}"));
+                    Outcome::Failed(e)
+                }
+            }
+        }
+    }
+}
+
+impl Outcome {
+    /// The word of the entry `wake-own` for this outcome. A pane that is not this workspace's or this key's is
+    /// `no-pane`: nothing was typed.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Outcome::Woken => "woken",
+            Outcome::Busy => "busy",
+            Outcome::Gap => "gap",
+            Outcome::Quiet(_) => "quiet",
+            Outcome::NoPane | Outcome::Mismatch => "no-pane",
+            Outcome::NotLive => "not-live",
+            Outcome::Deferred(_) => "deferred",
+            Outcome::Failed(_) => "failed",
+        }
+    }
 }
 
 /// `[mail] wake_gap` in ms; one that does not parse is 30 s with one `errors.log` line (A7).
@@ -132,7 +221,7 @@ fn gap_of<S: WakeSys>(sys: &S, p: &Paths<'_>) -> u64 {
 /// for the wake lock of the maildir, checks `wake_gap`, `@zygo-ws` and `@zygo-pane`, types [`WAKE_TEXT`] and Enter, then
 /// writes `wake.json`. It returns at the first check that fails; a member in the quiet window gives `Quiet` before the
 /// lock. Only `Failed` writes an `errors.log` line.
-pub fn wake<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, gap_ms: u64) -> Outcome {
+pub fn wake<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, gap_ms: u64, bounds: Bounds) -> Outcome {
     let now = sys.now_ms();
     let fail = |e: &dyn std::fmt::Display| {
         log_error(p, now, &format!("mail wake {key}: {e}"));
@@ -155,7 +244,7 @@ pub fn wake<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, gap_m
     if m.launch.as_ref().is_some_and(|l| l.events_off) {
         return Outcome::Busy;
     }
-    match sys.idle(&session) {
+    match sys.idle(&session, bounds.idle_ms.min(sys.left_ms())) {
         Ok(Idle::Idle) => {}
         Ok(Idle::Busy) => return Outcome::Busy,
         Ok(Idle::Quiet(left)) => return Outcome::Quiet(Duration::from_millis(left.into())),
@@ -163,7 +252,7 @@ pub fn wake<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, gap_m
         Err(e) => return fail(&format!("idle: {e}")),
     }
     // The sender waits for the lock (A1): a holder that woke the pane wrote `woken_at`, so the gap rule below skips.
-    let _lock = match sys.lock(&p.lock_path(&format!("mail/{key}/{LOCK}")), LOCK_WAIT_MS) {
+    let _lock = match sys.lock(&p.lock_path(&format!("mail/{key}/{LOCK}")), bounds.lock_ms.min(sys.left_ms())) {
         Ok(Some(h)) => h,
         Ok(None) => return fail(&"wake.lock not taken"),
         Err(e) => return fail(&e),
@@ -177,6 +266,10 @@ pub fn wake<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, gap_m
         Err(Check::Mismatch) => return Outcome::Mismatch,
         Err(Check::Tmux(e)) => return fail(&e),
     };
+    // No text is typed unless the text and its Enter both fit: a wake is never cut between them.
+    if sys.left_ms() < SEND_MIN_MS {
+        return fail(&"call budget spent");
+    }
     let sent = sys
         .tmux(&targs(ws, &["send-keys", "-t", &pane, "-l", "--", WAKE_TEXT]))
         .and_then(|_| sys.tmux(&targs(ws, &["send-keys", "-t", &pane, "Enter"])));
@@ -203,12 +296,13 @@ fn live_session<S: WakeSys>(sys: &S, m: &crate::store::Record) -> Option<String>
         .map(str::to_string)
 }
 
-/// The end of try 1 of a wake of `key` (M§7.3): a wake of an idle member that met the quiet window (`Quiet(left)`) or
-/// `wake_gap` (`Gap`) queues try 2 and gives `Deferred` with its delay: the rest of the window, or of the gap
-/// (`woken_at + gap - now` from `wake.json`; none readable: 0), rounded up to whole seconds, plus 1 s. Before the gap's
-/// end the retry's own checks (unread mail, idle, lock, gap) skip a real duplicate. A deferral that fails gives
-/// `Failed` with one `errors.log` line; every other outcome is returned as it is.
-fn settle<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, out: Outcome, gap_ms: u64) -> Outcome {
+/// The end of try `try_no` of a wake of `key` (M§7.3): a wake of an idle member that met the quiet window
+/// (`Quiet(left)`) or `wake_gap` (`Gap`) queues try `try_no + 1` and gives `Deferred` with its delay: the rest of the
+/// window, or of the gap (`woken_at + gap - now` from `wake.json`; none readable: 0), rounded up to whole seconds,
+/// plus 1 s. Before the gap's end the retry's own checks (unread mail, idle, lock, gap) skip a real duplicate. At try
+/// [`MAX_TRIES`] the outcome is returned as it is with one `errors.log` line and no deferral. A deferral that fails
+/// gives `Failed` with one `errors.log` line; every other outcome is returned as it is.
+fn settle<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, out: Outcome, gap_ms: u64, try_no: u8) -> Outcome {
     let now = sys.now_ms();
     let left = match out {
         Outcome::Quiet(left) => left,
@@ -218,9 +312,13 @@ fn settle<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, out: Ou
         }
         _ => return out,
     };
+    if try_no >= MAX_TRIES {
+        log_error(p, now, &format!("mail wake {key}: try {try_no} of {MAX_TRIES} met the quiet window or wake_gap; no retry left"));
+        return out;
+    }
     let Some(session) = ws.members.get(key).and_then(|m| live_session(sys, m)) else { return Outcome::NotLive };
     let after = Duration::from_secs(whole_secs(left) + 1);
-    match defer(sys, ws, &session, after) {
+    match defer(sys, ws, &session, after, try_no + 1) {
         Ok(()) => Outcome::Deferred(after),
         Err(e) => {
             log_error(p, now, &format!("mail wake {key}: deferral not queued: {e}"));
@@ -229,10 +327,10 @@ fn settle<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, out: Ou
     }
 }
 
-/// Queues try 2 with one `run-shell -b` on the workspace's own tmux server.
-fn defer<S: WakeSys>(sys: &S, ws: &Workspace, session: &str, after: Duration) -> Result<(), String> {
+/// Queues try `try_no` with one `run-shell -b` on the workspace's own tmux server.
+fn defer<S: WakeSys>(sys: &S, ws: &Workspace, session: &str, after: Duration, try_no: u8) -> Result<(), String> {
     let dir = sys.sessions_dir().ok_or_else(|| "the host gives no sessions folder".to_string())?.join(session);
-    let command = deferred_command(&sys.zygo(), &dir.to_string_lossy(), after, 2)
+    let command = deferred_command(&sys.zygo(), &dir.to_string_lossy(), after, try_no)
         .ok_or_else(|| "the zygo path or the session path is not safe to quote".to_string())?;
     sys.tmux(&targs(ws, &["run-shell", "-b", &command])).map(|_| ())
 }
@@ -385,7 +483,7 @@ fn log_error(p: &Paths<'_>, now_ms: u64, line: &str) {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use super::*;
     use crate::store::Record;
@@ -407,6 +505,9 @@ mod tests {
         fail_send: bool,
         lock_held: bool,
         sessions_dir: Option<PathBuf>,
+        left: Cell<u32>,
+        idle_bounds: RefCell<Vec<u32>>,
+        lock_waits: RefCell<Vec<u32>>,
     }
 
     impl Fake {
@@ -422,6 +523,9 @@ mod tests {
                 fail_send: false,
                 lock_held: false,
                 sessions_dir: Some(PathBuf::from("/c/sessions")),
+                left: Cell::new(u32::MAX),
+                idle_bounds: RefCell::default(),
+                lock_waits: RefCell::default(),
             }
         }
 
@@ -439,11 +543,16 @@ mod tests {
         fn now_ms(&self) -> u64 {
             self.now
         }
-        fn lock(&self, _: &str, _: u32) -> Result<Option<Held>, String> {
+        fn lock(&self, _: &str, wait_ms: u32) -> Result<Option<Held>, String> {
+            self.lock_waits.borrow_mut().push(wait_ms);
             Ok((!self.lock_held).then(|| Box::new(()) as Held))
         }
-        fn idle(&self, _: &str) -> Result<Idle, String> {
+        fn idle(&self, _: &str, bound_ms: u32) -> Result<Idle, String> {
+            self.idle_bounds.borrow_mut().push(bound_ms);
             self.idle.clone()
+        }
+        fn left_ms(&self) -> u32 {
+            self.left.get()
         }
         fn live(&self, _: &str) -> bool {
             self.live
@@ -522,7 +631,7 @@ mod tests {
     fn an_idle_member_is_woken_and_wake_json_is_written() {
         let (d, ws) = setup();
         let f = Fake::good();
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Woken);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Woken);
         assert_eq!(f.sent(), [format!("send-keys -t %3 -l -- {WAKE_TEXT}"), "send-keys -t %3 Enter".to_string()]);
         let text = fs::read_to_string(d.root.join(ID).join("mail").join(KEY).join(WAKE_FILE)).unwrap();
         assert_eq!(text, r#"{"woken_at":"2023-11-14T22:13:20.000Z"}"#);
@@ -534,9 +643,9 @@ mod tests {
         let (d, ws) = setup();
         let mut f = Fake::good();
         f.idle = Ok(Idle::Busy);
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Busy);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Busy);
         f.idle = Ok(Idle::Quiet(7000));
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Quiet(Duration::from_secs(7)));
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Quiet(Duration::from_secs(7)));
         assert!(f.tmux.borrow().is_empty());
     }
 
@@ -546,7 +655,7 @@ mod tests {
         let (d, ws) = setup();
         let mut f = Fake::good();
         f.idle = Err("no idle probe".into());
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Failed("idle: no idle probe".into()));
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Failed("idle: no idle probe".into()));
         assert!(f.tmux.borrow().is_empty());
         assert!(errors(&d).contains("mail wake kelena222: idle: no idle probe"), "{}", errors(&d));
     }
@@ -572,7 +681,7 @@ mod tests {
     fn the_gap_skips_a_second_wake_and_defers_to_its_end() {
         let (d, ws) = setup();
         let mut f = Fake::good();
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Woken);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Woken);
         f.now = T0 + 12_000;
         f.tmux.borrow_mut().clear();
         let out = wake_all(&f, &paths(&d), &ws, &[KEY.to_string()]);
@@ -580,7 +689,7 @@ mod tests {
         assert_eq!(out, vec![(KEY.to_string(), Outcome::Deferred(Duration::from_secs(19)))]);
         assert!(f.sent().is_empty());
         f.now = T0 + 31_000;
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Woken);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Woken);
     }
 
     #[test]
@@ -588,13 +697,13 @@ mod tests {
         let (d, mut ws) = setup();
         let mut f = Fake::good();
         f.live = false;
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::NotLive);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::NotLive);
         f.live = true;
         ws.members.get_mut(KEY).unwrap().direct = true;
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::NoPane);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::NoPane);
         ws.members.get_mut(KEY).unwrap().direct = false;
         fs::remove_dir_all(d.root.join(ID).join("mail").join(KEY)).unwrap();
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::NotLive);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::NotLive);
         assert!(!d.root.join(ID).join("mail").join(KEY).exists());
         assert!(f.tmux.borrow().is_empty());
         assert!(errors(&d).is_empty());
@@ -604,7 +713,7 @@ mod tests {
     fn a_member_with_events_off_is_busy() {
         let (d, mut ws) = setup();
         ws.members.get_mut(KEY).unwrap().launch = Some(crate::store::Launch { events_off: true });
-        assert_eq!(wake(&Fake::good(), &paths(&d), &ws, KEY, GAP), Outcome::Busy);
+        assert_eq!(wake(&Fake::good(), &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Busy);
     }
 
     #[test]
@@ -612,16 +721,16 @@ mod tests {
         let (d, ws) = setup();
         let mut f = Fake::good();
         f.ws_option = "ffffffffffffffff\n".into();
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Mismatch);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Mismatch);
         let mut f = Fake::good();
         f.panes = format!("%3|{KEY}\n%4|{KEY}\n");
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Mismatch);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Mismatch);
         let mut f = Fake::good();
         f.pane_option = "kother222\n".into();
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Mismatch);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Mismatch);
         let mut f = Fake::good();
         f.panes = "%1|kother222\n".into();
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::NoPane);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::NoPane);
         assert!(f.sent().is_empty());
     }
 
@@ -630,7 +739,7 @@ mod tests {
         let (d, ws) = setup();
         let mut f = Fake::good();
         f.fail_send = true;
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Failed("no space for the text".into()));
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Failed("no space for the text".into()));
         assert!(!d.root.join(ID).join("mail").join(KEY).join(WAKE_FILE).exists());
         assert_eq!(errors(&d), "1700000000 mail wake kelena222: no space for the text\n");
     }
@@ -640,7 +749,7 @@ mod tests {
         let (d, mut ws) = setup();
         ws.tmux_socket = Some(PathBuf::from("/run/ws.sock"));
         let f = Fake::good();
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Woken);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Woken);
         assert!(f.tmux.borrow().iter().all(|a| a[..3] == ["-S", "/run/ws.sock", "-u"]), "{:?}", f.tmux.borrow());
     }
 
@@ -658,7 +767,7 @@ mod tests {
         let (d, ws) = setup();
         let f = Fake::good();
         for bad in ["", "../x", "kelena222/..", "k\u{0}x", "kelena 222"] {
-            assert_eq!(wake(&f, &paths(&d), &ws, bad, GAP), Outcome::NotLive, "{bad:?}");
+            assert_eq!(wake(&f, &paths(&d), &ws, bad, GAP, SENDER), Outcome::NotLive, "{bad:?}");
         }
         assert!(f.tmux.borrow().is_empty());
         assert!(errors(&d).is_empty());
@@ -669,7 +778,7 @@ mod tests {
         let (d, ws) = setup();
         let mut f = Fake::good();
         f.lock_held = true;
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Failed("wake.lock not taken".into()));
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Failed("wake.lock not taken".into()));
         assert!(f.tmux.borrow().is_empty());
         assert_eq!(errors(&d), "1700000000 mail wake kelena222: wake.lock not taken\n");
         assert!(!d.root.join(ID).join("mail").join(KEY).join(WAKE_FILE).exists());
@@ -715,14 +824,14 @@ mod tests {
         let (d, ws) = setup();
         let mut f = Fake::good();
         f.now = T0 + 500;
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Woken);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Woken);
         let text = fs::read_to_string(d.root.join(ID).join("mail").join(KEY).join(WAKE_FILE)).unwrap();
         assert_eq!(text, r#"{"woken_at":"2023-11-14T22:13:20.500Z"}"#);
         // 29.999 s after the wake: inside the gap; 30 s after: outside. Whole seconds would give 20.000 and a wake.
         f.now = T0 + 500 + 29_999;
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Gap);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Gap);
         f.now = T0 + 500 + 30_000;
-        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Woken);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Woken);
     }
 
     #[test]
@@ -736,7 +845,111 @@ mod tests {
         assert_eq!(errors(&d), "1700000000 mail wake kelena222: deferral not queued: the host gives no sessions folder\n");
         // A gap with no readable `wake.json` gives the shortest retry, 1 s.
         let f = Fake::good();
-        assert_eq!(settle(&f, &paths(&d), &ws, KEY, Outcome::Gap, GAP), Outcome::Deferred(Duration::from_secs(1)));
+        assert_eq!(settle(&f, &paths(&d), &ws, KEY, Outcome::Gap, GAP, 1), Outcome::Deferred(Duration::from_secs(1)));
+    }
+
+    fn run_shell(f: &Fake) -> Vec<String> {
+        f.tmux.borrow().iter().filter(|a| a.contains(&"run-shell".to_string())).map(|a| a.last().unwrap().clone()).collect()
+    }
+
+    /// A quiet or gap outcome below `MAX_TRIES` queues the next try; at `MAX_TRIES` it queues none and writes one line.
+    #[test]
+    fn a_try_below_the_last_queues_the_next_and_the_last_queues_none() {
+        for n in 1..MAX_TRIES {
+            let (d, ws) = setup();
+            let mut f = Fake::good();
+            f.idle = Ok(Idle::Quiet(2000));
+            assert_eq!(wake_own(&f, &paths(&d), &ws, KEY, Own::Try(n)), Outcome::Deferred(Duration::from_secs(3)), "try {n}");
+            let queued = run_shell(&f);
+            assert_eq!(queued.len(), 1);
+            assert!(queued[0].starts_with(&format!("sleep 3; printf '%s' '{{\"try\":{}}}'", n + 1)), "{queued:?}");
+            assert!(errors(&d).is_empty());
+        }
+        for idle_gap in [false, true] {
+            let (d, ws) = setup();
+            let mut f = Fake::good();
+            if idle_gap {
+                assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, SENDER), Outcome::Woken);
+                f.now = T0 + 5_000;
+            } else {
+                f.idle = Ok(Idle::Quiet(2000));
+            }
+            f.tmux.borrow_mut().clear();
+            let out = wake_own(&f, &paths(&d), &ws, KEY, Own::Try(MAX_TRIES));
+            assert_eq!(out.word(), if idle_gap { "gap" } else { "quiet" });
+            assert!(run_shell(&f).is_empty());
+            let log = errors(&d);
+            assert_eq!(log.lines().count(), 1, "{log}");
+            assert!(log.contains("try 4 of 4 met the quiet window or wake_gap; no retry left"), "{log}");
+        }
+    }
+
+    #[test]
+    fn queue_queues_try_one_with_no_delay_and_checks_nothing_else() {
+        let (d, ws) = setup();
+        let mut f = Fake::good();
+        f.idle = Ok(Idle::Busy);
+        assert_eq!(wake_own(&f, &paths(&d), &ws, KEY, Own::Queue), Outcome::Deferred(Duration::ZERO));
+        let queued = run_shell(&f);
+        assert_eq!(queued.len(), 1);
+        assert!(queued[0].starts_with("sleep 0; printf '%s' '{\"try\":1}'"), "{queued:?}");
+        assert!(f.idle_bounds.borrow().is_empty() && f.sent().is_empty());
+        f.live = false;
+        assert_eq!(wake_own(&f, &paths(&d), &ws, KEY, Own::Queue).word(), "not-live");
+        f.live = true;
+        f.sessions_dir = None;
+        assert_eq!(wake_own(&f, &paths(&d), &ws, KEY, Own::Queue).word(), "failed");
+        assert_eq!(wake_own(&f, &paths(&d), &ws, "../x", Own::Queue).word(), "not-live");
+    }
+
+    #[test]
+    fn the_own_wake_uses_the_hook_bounds_cut_to_the_budget() {
+        let (d, ws) = setup();
+        let f = Fake::good();
+        assert_eq!(wake_own(&f, &paths(&d), &ws, KEY, Own::Try(1)), Outcome::Woken);
+        assert_eq!((f.idle_bounds.borrow().clone(), f.lock_waits.borrow().clone()), (vec![1000], vec![1000]));
+        let (d, ws) = setup();
+        let f = Fake::good();
+        f.left.set(700);
+        assert_eq!(wake_own(&f, &paths(&d), &ws, KEY, Own::Try(1)).word(), "failed");
+        // Both waits were cut to the time left; the budget left no room for the text and the Enter: nothing typed.
+        assert_eq!((f.idle_bounds.borrow().clone(), f.lock_waits.borrow().clone()), (vec![700], vec![700]));
+        assert!(f.sent().is_empty());
+        assert!(errors(&d).contains("call budget spent"), "{}", errors(&d));
+        // The sender keeps its own, longer bounds.
+        let (d, ws) = setup();
+        let f = Fake::good();
+        wake_all(&f, &paths(&d), &ws, &[KEY.to_string()]);
+        assert_eq!((f.idle_bounds.borrow().clone(), f.lock_waits.borrow().clone()), (vec![2000], vec![10_000]));
+    }
+
+    #[test]
+    fn the_try_text_is_one_to_the_last_or_queue() {
+        assert_eq!(Own::parse("queue"), Some(Own::Queue));
+        assert_eq!(Own::parse("1"), Some(Own::Try(1)));
+        assert_eq!(Own::parse("4"), Some(Own::Try(MAX_TRIES)));
+        for bad in ["0", "5", "", "-1", "+1", "01x", "Queue", "256", "1 "] {
+            assert_eq!(Own::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn every_outcome_has_its_word() {
+        let d = Duration::ZERO;
+        let words = [
+            (Outcome::Woken, "woken"),
+            (Outcome::Busy, "busy"),
+            (Outcome::Gap, "gap"),
+            (Outcome::Quiet(d), "quiet"),
+            (Outcome::NoPane, "no-pane"),
+            (Outcome::Mismatch, "no-pane"),
+            (Outcome::NotLive, "not-live"),
+            (Outcome::Deferred(d), "deferred"),
+            (Outcome::Failed("x".into()), "failed"),
+        ];
+        for (o, w) in words {
+            assert_eq!(o.word(), w);
+        }
     }
 
     #[test]

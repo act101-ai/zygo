@@ -19,6 +19,11 @@
 //!   line (S§10.4); the session-start hook calls it.
 //! - `start <id> <origin>`: the start of the sync child by the gap of S§8.4 when sync is on for the workspace; it prints
 //!   nothing, and a failure is one `errors.log` line that starts with `<origin>` (the hooks call it; `zygo mail watch` calls the same start in the plugin).
+//! - `wake-own <id> <key> <try>` or `wake-own <id> <key> queue`: the own-pane wake of a member hook (M§7.3; the plugin
+//!   `zygo-workspace` execs it): try 1 to `MAX_TRIES` wakes now and settles, `queue` queues try 1 with no delay. It
+//!   gives one outcome word (`woken`, `busy`, `gap`, `quiet`, `no-pane`, `not-live`, `deferred`, `failed`; no trailing
+//!   newline) and exits 0; a bad key or try exits 2 and wakes nothing. `zygo mail wake-own` ([`crate::command`]) is the
+//!   same entry on the command line, with the word on one stdout line.
 //!
 //! An error is its line on stderr with exit 1; a usage error has exit 2.
 
@@ -30,6 +35,7 @@ use crate::store::{self, Paths, Workspace};
 use crate::sync::cli::{self, Route, SyncArgs};
 use crate::sync::env::Env;
 use crate::text::esc;
+use crate::wake::{Own, MAX_TRIES};
 use crate::{mail, Host};
 
 /// The terminal of a CLI verb call (CLI mode, D42): the question of `zygo mail sync --drop-host` goes to `ask` (the
@@ -133,6 +139,11 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
             cli::sync_start(&Env::production(sync_paths), &ws, origin);
             Output::default()
         }
+        ["wake-own", _, key, own] => match (store::valid_pane_key(key), Own::parse(own)) {
+            // The own-pane wake of a member hook (M§7.3): one outcome word; a bad key or try wakes nothing.
+            (true, Some(own)) => Output::out(host.wake_own(&p, &ws, key, own).word().to_string()),
+            _ => Output::err(format!("zygo-mail: wake-own takes a pane key and a try 1 to {} or queue\n", MAX_TRIES), 2),
+        },
         ["sync", _, flags @ ..] => {
             let Some(sa) = SyncArgs::parse(flags) else { return usage() };
             let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -149,7 +160,7 @@ fn valid_origin(o: &str) -> bool {
 }
 
 fn usage() -> Output {
-    Output::err("zygo-mail: the verb mail takes ls, key, read, send, sync, remote, start or sync-child with the workspace id".into(), 2)
+    Output::err("zygo-mail: the verb mail takes ls, key, read, send, sync, remote, start, wake-own or sync-child with the workspace id".into(), 2)
 }
 
 /// `ls` (D3, D4; M§8): per member in key order `<key> <name or -> <unread>`; `no members` when there is none.

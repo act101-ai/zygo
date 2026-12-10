@@ -4,6 +4,7 @@
 //! <origin>`, the start of the sync child by the gap. The sync gate and the gap are decided here and nowhere else.
 mod common;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{empty, sink};
@@ -11,9 +12,11 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use common::{host, Machine, Remote, WS_ID};
+use zygo_mail::store::{Paths, Workspace};
 use zygo_mail::sync::registry::{write_cache, MemberCache};
 use zygo_mail::sync::state::{read_last_start, write_last_start};
 use zygo_mail::verb::{run, Output, Term};
+use zygo_mail::wake::{Outcome, Own};
 use zygo_mail::{Held, Host, Member};
 
 /// Every test takes this lock: the sync host of a thread is shared with the other tests of the target.
@@ -40,16 +43,52 @@ impl Host for NoCalls {
         500
     }
     fn wake(&self, _: &str, _: &[String]) {}
+    fn wake_own(&self, _: &Paths<'_>, _: &Workspace, _: &str, _: Own) -> Outcome {
+        panic!("the entry under test must not wake")
+    }
+    fn member(&self) -> Option<Member> {
+        None
+    }
+}
+
+/// The host of the entry `wake-own`: it records each call and answers with `answer`.
+struct Own1 {
+    answer: Outcome,
+    calls: RefCell<Vec<(String, Own)>>,
+}
+
+impl Host for Own1 {
+    fn now_ms(&self) -> u64 {
+        0
+    }
+    fn random80(&self) -> u128 {
+        0
+    }
+    fn lock(&self, _: &str, _: bool, _: u32) -> Result<Option<Held>, String> {
+        Err("no lock in these tests".into())
+    }
+    fn max_unread(&self) -> u32 {
+        500
+    }
+    fn wake(&self, _: &str, _: &[String]) {}
+    fn wake_own(&self, _: &Paths<'_>, _: &Workspace, key: &str, own: Own) -> Outcome {
+        self.calls.borrow_mut().push((key.to_string(), own));
+        self.answer.clone()
+    }
     fn member(&self) -> Option<Member> {
         None
     }
 }
 
 fn call(m: &Machine, args: &[&str]) -> Output {
+    call_with(&NoCalls, m, args)
+}
+
+fn call_with(host: &dyn Host, m: &Machine, args: &[&str]) -> Output {
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     let (mut input, mut ask) = (empty(), sink());
     let mut term = Term { input: &mut input, ask: &mut ask };
-    run(&NoCalls, &m.paths.workspaces, &m.paths.cache, "mail", &args, &mut term)
+    run(host, &m.paths.workspaces, &m.paths.cache, "mail", &args, &mut term)
 }
 
 fn remote(m: &Machine) -> Output {
@@ -186,4 +225,49 @@ fn start_refuses_a_bad_origin() {
     }
     assert_eq!(call(&m, &["start", WS_ID]).code, 2);
     assert_eq!(spawned(), 0);
+}
+
+fn own_host(answer: Outcome) -> Own1 {
+    Own1 { answer, calls: RefCell::default() }
+}
+
+#[test]
+fn wake_own_prints_one_outcome_word_and_exits_0() {
+    let _g = one_at_a_time();
+    let (_r, m) = machine();
+    let words = [
+        (Outcome::Woken, "woken"),
+        (Outcome::Busy, "busy"),
+        (Outcome::Gap, "gap"),
+        (Outcome::Quiet(std::time::Duration::ZERO), "quiet"),
+        (Outcome::NoPane, "no-pane"),
+        (Outcome::NotLive, "not-live"),
+        (Outcome::Deferred(std::time::Duration::ZERO), "deferred"),
+        (Outcome::Failed("x".into()), "failed"),
+    ];
+    for (o, word) in words {
+        let h = own_host(o);
+        let r = call_with(&h, &m, &["wake-own", WS_ID, common::ALICE, "2"]);
+        assert_eq!(r, Output { stdout: word.to_string(), ..Default::default() });
+        assert_eq!(*h.calls.borrow(), [(common::ALICE.to_string(), Own::Try(2))]);
+    }
+    let h = own_host(Outcome::Deferred(std::time::Duration::ZERO));
+    let r = call_with(&h, &m, &["wake-own", WS_ID, common::ALICE, "queue"]);
+    assert_eq!(r.stdout, "deferred");
+    assert_eq!(*h.calls.borrow(), [(common::ALICE.to_string(), Own::Queue)]);
+}
+
+#[test]
+fn wake_own_with_a_bad_try_or_key_exits_non_zero_and_wakes_nothing() {
+    let _g = one_at_a_time();
+    let (_r, m) = machine();
+    let h = own_host(Outcome::Woken);
+    for (key, own) in
+        [(common::ALICE, "0"), (common::ALICE, "5"), (common::ALICE, ""), (common::ALICE, "x"), ("../x", "1"), ("", "1"), ("K!", "queue")]
+    {
+        let r = call_with(&h, &m, &["wake-own", WS_ID, key, own]);
+        assert_eq!((r.code, r.stdout.as_str()), (2, ""), "{key:?} {own:?}");
+    }
+    assert_eq!(call_with(&h, &m, &["wake-own", WS_ID, common::ALICE]).code, 2);
+    assert!(h.calls.borrow().is_empty());
 }

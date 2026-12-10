@@ -45,6 +45,9 @@ pub trait Host {
     fn max_unread(&self) -> u32;
     /// The wake of `keys` after a send (M§7.3).
     fn wake(&self, ws_id: &str, keys: &[String]);
+    /// The own-pane wake of a hook (the entry `wake-own`): [`wake::wake_own`] with the host calls of the plugin and the
+    /// call budget [`wake::OWN_BUDGET_MS`].
+    fn wake_own(&self, p: &store::Paths<'_>, ws: &store::Workspace, key: &str, own: wake::Own) -> wake::Outcome;
     /// `member.get`.
     fn member(&self) -> Option<Member>;
 }
@@ -139,6 +142,16 @@ mod component {
             wake(ws_id, keys);
         }
 
+        fn wake_own(&self, p: &crate::store::Paths<'_>, ws: &crate::store::Workspace, key: &str, own: crate::wake::Own) -> crate::wake::Outcome {
+            crate::wake::wake_own(
+                &WasmWake { end_ns: Some(clock::monotonic_ns() + u64::from(crate::wake::OWN_BUDGET_MS) * 1_000_000) },
+                p,
+                ws,
+                key,
+                own,
+            )
+        }
+
         fn member(&self) -> Option<Member> {
             member::get().map(|f| Member { workspace: f.workspace, pane: f.pane, direct: f.direct, mail: f.mail })
         }
@@ -146,11 +159,14 @@ mod component {
 
     /// The wake of `keys` (M§7.3), in this plugin: [`crate::wake::after_send`] on the workspace `ws_id`.
     fn wake(ws_id: &str, keys: &[String]) {
-        crate::wake::after_send(&WasmWake, &crate::store::Paths { root: root(), id: ws_id }, keys);
+        crate::wake::after_send(&WasmWake { end_ns: None }, &crate::store::Paths { root: root(), id: ws_id }, keys);
     }
 
-    /// The host calls of the wake in a component call.
-    struct WasmWake;
+    /// The host calls of the wake in a component call. `end_ns` is the end of the call budget on the monotonic clock;
+    /// none: the sender, which the host limit of the call bounds.
+    struct WasmWake {
+        end_ns: Option<u64>,
+    }
 
     impl WakeSys for WasmWake {
         fn now_ms(&self) -> u64 {
@@ -161,8 +177,12 @@ mod component {
             lock::acquire(path, lock::Mode::Exclusive, wait_ms).map(|h| h.map(|h| Box::new(h) as Held))
         }
 
-        fn idle(&self, session: &str) -> Result<Idle, String> {
-            probe_idle::idle(session, crate::wake::STATUS_BOUND_MS).map(|a| match a {
+        fn left_ms(&self) -> u32 {
+            self.end_ns.map_or(u32::MAX, |end| u32::try_from(end.saturating_sub(clock::monotonic_ns()) / 1_000_000).unwrap_or(u32::MAX))
+        }
+
+        fn idle(&self, session: &str, bound_ms: u32) -> Result<Idle, String> {
+            probe_idle::idle(session, bound_ms).map(|a| match a {
                 probe_idle::IdleAnswer::Idle => Idle::Idle,
                 probe_idle::IdleAnswer::Quiet(ms) => Idle::Quiet(ms),
                 probe_idle::IdleAnswer::Busy => Idle::Busy,
@@ -174,7 +194,15 @@ mod component {
         }
 
         fn tmux(&self, args: &[String]) -> Result<String, String> {
-            let o = exec::run("tmux", args, &[])?;
+            // With a budget the call stops at the time left, at least `TMUX_FLOOR_MS`, so no wait runs past the budget
+            // and an Enter is never cut off; the host kills the process group at the stop.
+            let o = match self.end_ns {
+                None => exec::run("tmux", args, &[])?,
+                Some(_) => {
+                    let opts = spawn::Options { cwd: None, set_env: Vec::new(), unset_env: Vec::new(), terminal: false };
+                    spawn::run_until("tmux", args, &[], &opts, u64::from(self.left_ms().max(crate::wake::TMUX_FLOOR_MS)))?
+                }
+            };
             if o.status == 0 {
                 return Ok(String::from_utf8_lossy(&o.stdout).into_owned());
             }
