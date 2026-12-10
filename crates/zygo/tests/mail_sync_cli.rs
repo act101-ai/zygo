@@ -352,6 +352,20 @@ fn wake_own_skips_the_results_sweep_and_ordinary_mail_commands_run_it() {
     assert!(!old.exists());
 }
 
+#[test] // S§8.1 child row: a plugin set that does not open (the store lock stays held) gives the child no host line
+fn background_child_prints_no_host_line_when_the_plugin_set_does_not_open() {
+    let r = remote();
+    let a = machine(&r, "a", &[(ALICE, "alice")]);
+    // The host line of this case is "plugins: store lock busy; zygo plugins off", after the 5 s bound of the selection.
+    let held = zygo_plugins::store::lock_until(&a.paths.plugin_store, true, std::time::Instant::now() + Duration::from_secs(5))
+        .unwrap()
+        .expect("the store lock");
+    let o = zygo(&a, &["mail", "sync", "--ws-id", WS_ID, "--background"], &[], None);
+    drop(held);
+    assert_eq!((out(&o), err(&o)), (String::new(), String::new()));
+    assert_ne!(o.status.code(), Some(0));
+}
+
 #[test] // S§8.1 child row, S§8.3, D18: a fault in the child prints nothing, exits 101 and skips the results sweep
 fn background_fault_prints_nothing_exits_101_and_skips_the_results_sweep() {
     let r = remote();

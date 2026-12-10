@@ -26,6 +26,17 @@ use super::{print_err, write_out};
 /// The bound of the store lock and the precompile of the selection outside a session.
 const SELECT_BOUND: Duration = Duration::from_secs(5);
 
+/// True in the hidden sync child (`zygo mail sync --ws-id <id> --background`), which prints nothing on any path (mail
+/// sync design S§8.1): the host lines of the plugin set and its setup errors are not printed.
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// One stderr line about the plugin set (a host line or a setup error); none in the sync child.
+fn host_err(line: &str) {
+    if !QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+        print_err(line);
+    }
+}
+
 /// The loaded plugins of this process.
 pub struct Plugins {
     session: Session,
@@ -123,7 +134,7 @@ pub fn open_with(paths: &Paths, session_dir: Option<&SessionDir>, merged: &dyn F
         return None;
     }
     if let Err(e) = set.save(&sd) {
-        print_err(&format!("zygo: cannot write the plugin set: {}; zygo plugins off\n", esc(&format!("{e:#}"))));
+        host_err(&format!("zygo: cannot write the plugin set: {}; zygo plugins off\n", esc(&format!("{e:#}"))));
         let _ = std::fs::remove_dir_all(&scratch);
         return None;
     }
@@ -161,7 +172,7 @@ fn first_party_fallback(paths: &Paths) -> Option<(Merged, zygo_plugins::select::
 
 fn print_lines(lines: &[String]) {
     for l in lines {
-        print_err(&format!("{l}\n"));
+        host_err(&format!("{l}\n"));
     }
 }
 
@@ -186,7 +197,7 @@ fn scratch_dir(paths: &Paths) -> Option<PathBuf> {
     match made {
         Ok(()) => Some(dir),
         Err(e) => {
-            print_err(&format!("zygo: cannot make the plugin folder: {}; zygo plugins off\n", esc(&e.to_string())));
+            host_err(&format!("zygo: cannot make the plugin folder: {}; zygo plugins off\n", esc(&e.to_string())));
             None
         }
     }
@@ -204,6 +215,7 @@ pub(crate) fn local_merged(paths: &Paths) -> Option<Merged> {
 /// it not loaded, the line that names it and exit code 1 (PH-21).
 pub fn run_code(name: &str, args: &[String], tty: bool) -> Option<i32> {
     let child = super::is_sync_child(name, args);
+    QUIET.store(child, std::sync::atomic::Ordering::Relaxed);
     let paths = Paths::from_env();
     let opts = SessionOpts { cli: true, ..Default::default() };
     let owner = zygo_core::module::first_party_verb_owner(name).map(str::to_string).or_else(|| default_set_owner(&paths, name));
