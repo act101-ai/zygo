@@ -3677,6 +3677,34 @@ fn oc2_preflight_allow_list_without_zygo_native() {
     );
 }
 
+/// D10: `experimental.policies` has the shape of `policies`; a deny rule for `zygo` or `*` is refused with its own key.
+#[test]
+fn oc2_preflight_experimental_policies_deny_rule() {
+    for resource in ["zygo", "*"] {
+        refused_with(
+            "repo/.opencode/opencode.json",
+            &format!(r#"{{"experimental":{{"policies":[{{"action":"provider.use","resource":"{resource}","effect":"deny"}}]}}}}"#),
+            "experimental.policies",
+            |_| {},
+        );
+    }
+}
+
+/// D10: an allow rule, a rule for another action and a malformed `experimental` pass.
+#[test]
+fn oc2_preflight_experimental_policies_other_shapes_pass() {
+    for text in [
+        r#"{"experimental":{"policies":[{"action":"provider.use","resource":"zygo","effect":"allow"}]}}"#,
+        r#"{"experimental":{"policies":[{"action":"provider.use","resource":"openai","effect":"deny"}]}}"#,
+        r#"{"experimental":{"policies":{"action":"provider.use","resource":"zygo","effect":"deny"}}}"#,
+        r#"{"experimental":{"policies":"deny"}}"#,
+        r#"{"experimental":["policies"]}"#,
+        r#"{"experimental":null}"#,
+    ] {
+        passes_with("repo/.opencode/opencode.json", text, |_| {});
+    }
+}
+
 /// V§13 item 3: a file with none of the keys passes; so do no file and a file that cannot be parsed.
 #[test]
 fn oc2_preflight_a_file_with_none_of_the_keys_passes() {
