@@ -722,3 +722,5 @@ pub fn tip_file(remote: &Remote, branch: &str, path: &str) -> Option<Vec<u8>> {
     let o = plain(&remote.bare).args(["cat-file", "blob", &format!("{tip}:{path}")]).output().unwrap();
     o.status.success().then_some(o.stdout)
 }
+pub mod scan;
+pub mod seams;
