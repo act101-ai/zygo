@@ -2,7 +2,7 @@
 
 <!-- work-graph -->
 
-**Goal:** Fix a fourth batch of script, loadout, preflight, status, usage, plugin-host, status-line, shaping and mail test defects from `docs/backlog.md`, as wave 2 on `backlog-remediation-5` (26 🥟).
+**Goal:** Fix a fourth batch of script, loadout, preflight, status, usage, plugin-host, status-line, shaping and mail test defects from `docs/backlog.md`, and set Claude Code's folder trust before each launch, as wave 2 on `backlog-remediation-5` (29 🥟).
 **Authority:** design.md; decisions.md
 **Run:** parallel=3 · worktrees=.worktrees/backlog-remediation-6/ · disk-per-node=—
 
@@ -37,9 +37,11 @@
 | G9 | One definition of the libtest note text · 2 🥟 | — | TODO | implementation | — |
 | G10 | The mail plugin move keeps its assertions · 5 🥟 | — | TODO | judgment | — |
 | G11 | The real-hook stub no longer calls the core workspace hook · 3 🥟 | G4 | TODO | judgment | — |
+| G12 | A Claude Code launch never stops at the folder trust dialog · 3 🥟 | — | TODO | judgment | — |
 
 ## Log
 
 | Date | Event |
 |------|-------|
 | 2026-12-09 | Graph created from design.md. |
+| 2026-12-09 | G12 added: Claude Code trust dialog (D13-D18). |

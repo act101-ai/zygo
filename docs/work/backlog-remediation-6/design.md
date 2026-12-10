@@ -112,3 +112,17 @@ Source: L38 `[plugin-host:101]`, without the deletion (§2, D12). `real_workspac
 ## 4. The backlog at delivery
 
 The delivery removes L18, L20, L21, L22, L27, L31, L32 (its second part; the instance pool part stays as a new line), L33 and L34. It rewrites L37 to name the four walks of §2, and L38 to name the deletion and the test port of §2 at 13 🥟.
+
+## Changes
+
+- 2026-12-09 (D13; D14-D18): adds §3.12.
+
+### 3.12 G12 A Claude Code launch never stops at the folder trust dialog
+
+Source: the operator, 2026-12-09 (D13). Claude Code shows a blocking trust dialog at the first start in a folder unless its state file has `projects[<folder>].hasTrustDialogAccepted = true`. zygo's production code never sets it; only the premise harness does (`scripts/premises/lib.sh:100-109`).
+
+- Seam: every launch passes `Launcher::run` (`crates/zygo/src/cmd/member.rs:202-215`), which calls `ClaudeCode::build` (`crates/zygo-launch/src/client/claude_code/mod.rs:744`) before the spawn (`crates/zygo-launch/src/launcher.rs:981`, `:1037`). `build` has the launch folder and the launch environment.
+- File (D14) and keys (D15). Both keys are true; every other key of the file and of the entry is kept.
+- Write: read, change, write a temp file in the same folder, rename over the target (a symlinked target is resolved first, and its permissions are kept); read again just before the rename and try again, a bounded number of times, when the file changed. Failure (D16). No undo (D17). Scope (D18).
+
+**Outcome.** A launch with a temp home folder, or a temp `CLAUDE_CONFIG_DIR`, gives a `.claude.json` with both keys true for each key form of the launch folder, and keeps every key that was there before. A file that is not an object stays byte for byte as it was, and the launch continues.
