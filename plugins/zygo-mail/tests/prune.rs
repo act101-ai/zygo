@@ -8,53 +8,22 @@ use common::TempDir;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
-use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
-use common::{advance, blob, commit_tree, far, git, git_in, plain, tip_file, tree_literally, Machine, Remote, ALICE, BOB, WS_ID};
+use common::{advance, blob, commit_tree, far, git, plain, tip_file, tree_literally, Machine, Remote, ALICE, BOB, WS_ID};
 use serde_json::Value;
-use zygo_mail::store::Workspace;
 use zygo_mail::sync::address::Address;
 use zygo_mail::sync::branch::{self, BranchError, Fetched};
-use zygo_mail::sync::core::MailConfig;
-use zygo_mail::sync::core::Paths;
-use zygo_mail::sync::env::{self, Crash, Env, Seam, Spawner, Verdict, Wake};
+use zygo_mail::sync::env::{Env, Verdict};
 use zygo_mail::sync::identity::{read_meta, TipMeta};
 use zygo_mail::sync::prune::{self, Pruned, COMMITS_DUE, OWN_ACK_DUE};
 use zygo_mail::sync::state;
 use zygo_mail::sync::sync::{run, run_with, Mode, Opts, Report, SyncError};
 use zygo_mail::sync::ulid::Ulid;
 
-/// 2023-11-14T22:13:20Z.
-const T0: u64 = 1_700_000_000;
-/// One year, in seconds (S§19 #18).
-const YEAR: u64 = 365 * 86_400;
-const BRANCH: &str = "zygo/mail";
-
-/// The commit count of `refs/heads/zygo/mail` in the bare repository.
-fn count(r: &Remote) -> u64 {
-    git(&r.bare, &["rev-list", "--count", "refs/heads/zygo/mail"]).parse().unwrap()
-}
-
-/// `n` new commits on `refname` in `repo` with one `git fast-import` (one process): each has the tree of the one
-/// before and that one as parent; the first starts at the current `refname`, or is a root when it does not exist.
-/// Returns the new tip.
-fn grow(repo: &Path, refname: &str, n: u64) -> String {
-    let o = plain(repo).args(["rev-parse", "--verify", "-q", refname]).output().unwrap();
-    let from = String::from_utf8(o.stdout).unwrap().trim_end().to_string();
-    let mut s = String::new();
-    for i in 0..n {
-        s.push_str(&format!("commit {refname}\ncommitter t <t@t.invalid> {T0} +0000\ndata 0\n"));
-        if i == 0 && !from.is_empty() {
-            s.push_str(&format!("from {from}\n"));
-        }
-        s.push('\n');
-    }
-    git_in(repo, &["fast-import", "--quiet"], s.as_bytes());
-    git(repo, &["rev-parse", refname])
-}
+use common::seams::{count, env, grow, prune_now, Clock, Hook, StubWake, BRANCH, T0, YEAR};
 
 #[test] // S§9 When, S§7.4 Size
 fn t1_spec_values() {
@@ -76,84 +45,14 @@ fn t2_due_at_1000_commits_over_100000_entries_or_forced() {
     assert_eq!(prune::due(&m.root, &c1500, 0, false, far()), Ok(true));
 }
 
-/// The injected fixed clock (S-C9).
-struct Clock(u64);
-impl env::Clock for Clock {
-    fn now(&self) -> SystemTime {
-        UNIX_EPOCH + Duration::from_secs(self.0)
-    }
-}
-
-struct Says(Verdict);
-impl env::Probe for Says {
-    fn probe(&self, _: &str) -> Verdict {
-        self.0.clone()
-    }
-}
-
-type HookFn = Box<dyn FnMut(&'static str) -> Result<(), Crash> + Send>;
-/// The test seam: a closure called at each named point.
-struct Hook(Mutex<HookFn>);
-impl Hook {
-    fn none() -> Hook {
-        Hook::new(|_| Ok(()))
-    }
-    fn new(f: impl FnMut(&'static str) -> Result<(), Crash> + Send + 'static) -> Hook {
-        Hook(Mutex::new(Box::new(f)))
-    }
-    /// `Err(Crash(point))` at the first call at `point`.
-    fn crash_at(point: &'static str) -> Hook {
-        let mut done = false;
-        Hook::new(move |p| {
-            if p == point && !done {
-                done = true;
-                Err(Crash(p))
-            } else {
-                Ok(())
-            }
-        })
-    }
-}
-impl Seam for Hook {
-    fn at(&self, p: &'static str) -> Result<(), Crash> {
-        (self.0.lock().unwrap())(p)
-    }
-}
-
-struct NoSpawn;
-impl Spawner for NoSpawn {
-    fn spawn_sync(&self, _: &str) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// No wake: MS-13 tests the wake.
-struct NoWake;
-impl Wake for NoWake {
-    fn wake(&self, _: &Paths, _: &Workspace, _: &[String], _: &MailConfig, _: SystemTime) {}
-}
-
 /// The seams of machine `m`: `seam`, the clock fixed at `secs`, a private remote.
 fn env_at(m: &Machine, seam: Hook, secs: u64) -> Env {
-    m.use_config(); // the `[mail]` section of `m` (PH-22: the host of this thread reads one config)
-    Env {
-        paths: m.paths.clone(),
-        clock: Box::new(Clock(secs)),
-        probe: Box::new(Says(Verdict::Local)),
-        seam: Box::new(seam),
-        spawner: Box::new(NoSpawn),
-        wake: Box::new(NoWake),
-    }
+    env(m, seam, Clock::at(secs), Verdict::Local, StubWake::busy())
 }
 
 /// One CLI sync of `m` at `T0`.
 fn sync(m: &Machine) -> Report {
     run(&env_at(m, Hook::none(), T0), WS_ID, Mode::Cli).unwrap()
-}
-
-/// One CLI sync of `m` with `zygo mail sync --prune`, the clock at `secs`.
-fn prune_now(m: &Machine, secs: u64) -> Report {
-    run_with(&env_at(m, Hook::none(), secs), WS_ID, Mode::Cli, &Opts { prune: true }).unwrap()
 }
 
 /// One message from member `from` to `to.0@to.1` through the send path (MS-9), at `T0` plus a counter.
