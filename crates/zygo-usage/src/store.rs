@@ -325,33 +325,50 @@ impl Store {
         Store::open_with_wait(path, BusyWait::total(bound))
     }
 
-    /// As [`Store::open_bounded`], but a missing file is created with the full schema, under the same bound (no retry
-    /// loop): the open of a fault write, which must reach the count of the next process (PH§6.5). An existing file is
-    /// opened as `open_bounded` opens it: nothing is created in it. A read of the count uses `open_bounded`.
+    /// As [`Store::open_bounded`], but a missing file, and an existing file with `user_version` 0 that holds no tables
+    /// (as a create leaves it), get the full schema, under the same bound (no retry loop): the open of a fault write,
+    /// which must reach the count of the next process (PH§6.5). The schema and the version are written in one
+    /// `BEGIN IMMEDIATE` transaction that reads the version again in the lock, so a second opener waits, then reads
+    /// version 1. A version-0 file with tables is an error and nothing is written to it. A file of another version is
+    /// opened as `open_bounded` opens it. A read of the count uses `open_bounded`.
     pub fn open_bounded_create(path: &Path, bound: Duration) -> Result<Store> {
-        if !path.exists() {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let mut conn = Connection::open(path)?;
-            let mut wait = BusyWait::new(bound);
-            conn.busy_handler(Some(move |count: i32| match wait.next(count, Instant::now()) {
-                Some(sleep) => {
-                    std::thread::sleep(sleep);
-                    true
-                }
-                None => false,
-            }))?;
-            let mode: String = conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
-            if mode != "wal" {
-                return Err(anyhow!("journal_mode is {mode}"));
-            }
-            let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-            if version == 0 {
-                conn.execute_batch(SCHEMA)?;
-                conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
         }
+        let mut conn = Connection::open(path)?;
+        let mut wait = BusyWait::new(bound);
+        conn.busy_handler(Some(move |count: i32| match wait.next(count, Instant::now()) {
+            Some(sleep) => {
+                std::thread::sleep(sleep);
+                true
+            }
+            None => false,
+        }))?;
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version == 0 {
+            if table_count(&conn)? > 0 {
+                return Err(anyhow!("usage database schema version 0 is not {SCHEMA_VERSION}"));
+            }
+            // SQLite does not call the busy handler for the lock of a switch to WAL: a writer that holds the file makes the
+            // switch fail at once. The lock below waits under the handler; a file whose switch was busy stays in its journal mode until a full open sets WAL.
+            match conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0)) {
+                Ok(mode) if mode != "wal" => return Err(anyhow!("journal_mode is {mode}")),
+                Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == rusqlite::ErrorCode::DatabaseBusy => {}
+                Err(e) => return Err(e.into()),
+                Ok(_) => {}
+            }
+            let tx = Transaction::new(&mut conn, TransactionBehavior::Immediate)?;
+            let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            if version == 0 {
+                if table_count(&tx)? > 0 {
+                    return Err(anyhow!("usage database schema version 0 is not {SCHEMA_VERSION}"));
+                }
+                tx.execute_batch(SCHEMA)?;
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+            tx.commit()?;
+        }
+        drop(conn);
         Store::open_bounded(path, bound)
     }
 
@@ -679,4 +696,8 @@ mod tests {
         assert_eq!(missing_trim_columns(&conn, &[]).unwrap(), []);
         assert_eq!(missing_trim_columns(&conn, &["shaper"]).unwrap(), [("shaper", "TEXT")]);
     }
+}
+
+fn table_count(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?)
 }
