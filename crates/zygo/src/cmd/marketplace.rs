@@ -63,6 +63,9 @@ fn parse_add(words: &[&str]) -> anyhow::Result<(String, AddOpts, usize)> {
         } else if let Some(v) = flag_value(words, &mut i, "--ref")? {
             opts.git_ref = Some(v.to_string());
         } else if let Some(v) = flag_value(words, &mut i, "--enable")? {
+            if opts.enable != Enable::None {
+                return Err(UsageError(format!("{USAGE}\n--enable is given once; list several plugins as --enable a,b")).into());
+            }
             let list: Vec<&str> = v.split(',').collect();
             if list.iter().any(|p| p.is_empty()) || (list.contains(&"all") && list.len() > 1) {
                 return Err(usage());
@@ -585,6 +588,21 @@ mod tests {
             let e = parse_add(bad).unwrap_err();
             assert!(e.downcast_ref::<UsageError>().is_some(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_repeated_enable_is_a_usage_error_that_names_the_comma_form() {
+        for bad in [
+            &["add", "/s", "--enable", "a", "--enable", "b"][..],
+            &["add", "/s", "--enable=a", "--enable", "b"],
+            &["add", "/s", "--enable", "all", "--enable", "all"],
+        ] {
+            let e = parse_add(bad).unwrap_err();
+            let u = e.downcast_ref::<UsageError>().unwrap_or_else(|| panic!("{bad:?}: {e}"));
+            assert!(u.0.contains("--enable a,b"), "{bad:?}: {u}");
+        }
+        let o = parse_add(&["add", "/s", "--enable", "a,b"]).unwrap().1;
+        assert_eq!(o.enable, Enable::Plugins(vec!["a".into(), "b".into()]));
     }
 
     #[test]
