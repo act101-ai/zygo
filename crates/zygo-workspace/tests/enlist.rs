@@ -16,7 +16,6 @@ use zygo_work::repo::checkout;
 use zygo_workspace::admin;
 use zygo_workspace::enlist::{self, member_slug, name_candidates, Enlisted, JoinError};
 use zygo_workspace::identity::{valid_pane_key, workspace_id};
-use zygo_workspace::mail::wake::{self, Outcome, RealProbe};
 mod mail_send;
 use zygo_workspace::mail::{mail_dir, store as mail_store};
 use zygo_workspace::mux;
@@ -160,10 +159,6 @@ fn enlist_a_linked_worktree_joins_the_workspace_of_the_main_checkout() {
     assert_eq!(got.iter().map(|s| (s.from.as_str(), s.subject.as_str())).collect::<Vec<_>>(), [("app", "hello")]);
     assert!(mail_store::list(&md, &b.key).unwrap().is_empty());
     assert_eq!((mail_store::unread(&md, &a.key).unwrap(), mail_store::unread(&md, &b.key).unwrap()), (1, 0));
-    // E§5.7: the wake of a direct member is `NoPane` before any tmux call (the program does not exist) and any log line.
-    let mux = mux::open(no_tmux(t.path()), None);
-    assert_eq!(wake::wake(&store, &ws, &mux, &a.key, Duration::ZERO, &RealProbe, S5), Outcome::NoPane);
-    assert!(!store.dir().join("errors.log").exists());
     // E§5.5: the end of `b`, which has no unread mail: its record and its maildir go.
     enlist::leave(&p, &b, SID2).unwrap();
     assert_eq!(store.read().unwrap().unwrap().members.keys().collect::<Vec<_>>(), [&a.key]);

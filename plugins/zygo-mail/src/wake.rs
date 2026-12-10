@@ -405,6 +405,8 @@ mod tests {
         panes: String,
         pane_option: String,
         fail_send: bool,
+        lock_held: bool,
+        sessions_dir: Option<PathBuf>,
     }
 
     impl Fake {
@@ -416,8 +418,10 @@ mod tests {
                 tmux: RefCell::default(),
                 ws_option: format!("{ID}\n"),
                 panes: format!("%1|kother222\n%3|{KEY}\n"),
-                pane_option: format!("{KEY}\n"),
+                pane_option: String::new(),
                 fail_send: false,
+                lock_held: false,
+                sessions_dir: Some(PathBuf::from("/c/sessions")),
             }
         }
 
@@ -436,7 +440,7 @@ mod tests {
             self.now
         }
         fn lock(&self, _: &str, _: u32) -> Result<Option<Held>, String> {
-            Ok(Some(Box::new(())))
+            Ok((!self.lock_held).then(|| Box::new(()) as Held))
         }
         fn idle(&self, _: &str) -> Result<Idle, String> {
             self.idle.clone()
@@ -453,7 +457,15 @@ mod tests {
             Ok(if has("list-panes") {
                 self.panes.clone()
             } else if has("-p") && has("show-options") {
-                self.pane_option.clone()
+                // An empty `pane_option` answers with the key of the pane that `-t` names.
+                let id = &args[args.iter().position(|a| a == "-t").unwrap() + 1];
+                let own =
+                    self.panes.lines().find_map(|l| l.split_once('|').filter(|(p, _)| p == id)).map_or(String::new(), |(_, k)| format!("{k}\n"));
+                if self.pane_option.is_empty() {
+                    own
+                } else {
+                    self.pane_option.clone()
+                }
             } else if has("show-options") {
                 self.ws_option.clone()
             } else {
@@ -464,7 +476,7 @@ mod tests {
             "/bin/zygo".into()
         }
         fn sessions_dir(&self) -> Option<PathBuf> {
-            Some(PathBuf::from("/c/sessions"))
+            self.sessions_dir.clone()
         }
         fn mail_section(&self) -> Result<Option<String>, String> {
             Ok(None)
@@ -639,6 +651,92 @@ mod tests {
         assert_eq!(deferred_command("/bin/zygo", "/s/$d", two, 2), None);
         let c = deferred_command("/bin/zy#go", "/s/d", two, 3).unwrap();
         assert!(c.starts_with("sleep 2; ") && c.contains("'{\"try\":3}'") && c.contains("'/bin/zy##go'"), "{c}");
+    }
+
+    #[test]
+    fn an_invalid_key_builds_no_path_and_calls_nothing() {
+        let (d, ws) = setup();
+        let f = Fake::good();
+        for bad in ["", "../x", "kelena222/..", "k\u{0}x", "kelena 222"] {
+            assert_eq!(wake(&f, &paths(&d), &ws, bad, GAP), Outcome::NotLive, "{bad:?}");
+        }
+        assert!(f.tmux.borrow().is_empty());
+        assert!(errors(&d).is_empty());
+    }
+
+    #[test]
+    fn a_held_wake_lock_fails_with_one_line_and_types_nothing() {
+        let (d, ws) = setup();
+        let mut f = Fake::good();
+        f.lock_held = true;
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Failed("wake.lock not taken".into()));
+        assert!(f.tmux.borrow().is_empty());
+        assert_eq!(errors(&d), "1700000000 mail wake kelena222: wake.lock not taken\n");
+        assert!(!d.root.join(ID).join("mail").join(KEY).join(WAKE_FILE).exists());
+    }
+
+    #[test]
+    fn each_target_of_wake_all_is_woken_once() {
+        const BOB: &str = "kbob22222";
+        let (d, mut ws) = setup();
+        fs::create_dir_all(d.root.join(ID).join("mail").join(BOB)).unwrap();
+        ws.members.insert(BOB.into(), Record { zygo_session: Some("s2".into()), ..Record::default() });
+        let mut f = Fake::good();
+        f.panes = format!("%3|{KEY}\n%4|{BOB}\n");
+        let out = wake_all(&f, &paths(&d), &ws, &[KEY.to_string(), BOB.to_string()]);
+        assert_eq!(out, vec![(KEY.to_string(), Outcome::Woken), (BOB.to_string(), Outcome::Woken)]);
+        // One text and one Enter for each target, in the order of the keys.
+        assert_eq!(
+            f.sent(),
+            [
+                format!("send-keys -t %3 -l -- {WAKE_TEXT}"),
+                "send-keys -t %3 Enter".to_string(),
+                format!("send-keys -t %4 -l -- {WAKE_TEXT}"),
+                "send-keys -t %4 Enter".to_string()
+            ]
+        );
+        // No keys: no wake and no call.
+        let f = Fake::good();
+        assert!(wake_all(&f, &paths(&d), &ws, &[]).is_empty());
+        assert!(after_send(&f, &paths(&d), &[]).is_empty());
+        assert!(f.tmux.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_workspace_that_is_missing_gives_no_wake_after_a_send() {
+        let (d, _) = setup();
+        let f = Fake::good();
+        assert!(after_send(&f, &paths(&d), &[KEY.to_string()]).is_empty());
+        assert!(f.tmux.borrow().is_empty());
+    }
+
+    #[test]
+    fn the_gap_keeps_the_fraction_of_a_second() {
+        let (d, ws) = setup();
+        let mut f = Fake::good();
+        f.now = T0 + 500;
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Woken);
+        let text = fs::read_to_string(d.root.join(ID).join("mail").join(KEY).join(WAKE_FILE)).unwrap();
+        assert_eq!(text, r#"{"woken_at":"2023-11-14T22:13:20.500Z"}"#);
+        // 29.999 s after the wake: inside the gap; 30 s after: outside. Whole seconds would give 20.000 and a wake.
+        f.now = T0 + 500 + 29_999;
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Gap);
+        f.now = T0 + 500 + 30_000;
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP), Outcome::Woken);
+    }
+
+    #[test]
+    fn a_deferral_that_cannot_be_queued_fails_with_one_line() {
+        let (d, ws) = setup();
+        let mut f = Fake::good();
+        f.idle = Ok(Idle::Quiet(5000));
+        f.sessions_dir = None;
+        let out = wake_all(&f, &paths(&d), &ws, &[KEY.to_string()]);
+        assert_eq!(out, vec![(KEY.to_string(), Outcome::Failed("the host gives no sessions folder".into()))]);
+        assert_eq!(errors(&d), "1700000000 mail wake kelena222: deferral not queued: the host gives no sessions folder\n");
+        // A gap with no readable `wake.json` gives the shortest retry, 1 s.
+        let f = Fake::good();
+        assert_eq!(settle(&f, &paths(&d), &ws, KEY, Outcome::Gap, GAP), Outcome::Deferred(Duration::from_secs(1)));
     }
 
     #[test]

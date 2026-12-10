@@ -15,7 +15,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, bail};
 use serde::Deserialize;
@@ -533,8 +533,7 @@ pub struct Inputs<'a> {
 /// reads `ZYGO_SESSION_DIR` (none or empty: nothing), then parses the input, then the session folder, the view and
 /// the marker. `pre-tool` can give the deny JSON of W§9.2, a Claude Code `prompt` the block JSON of AU86 or the mail
 /// delivery line (M§7.2), a Claude Code `stop` the mail block JSON of M§7.1, and a main-loop `message` (FX-33) the
-/// delivery line as plain text while `new/` holds mail; every other call gives `None`. `session` (main loop),
-/// `prompt`, `stop` and `tool-end` start the mail sync child when sync is on and the gap has passed (S§8.1, S§8.4).
+/// delivery line as plain text while `new/` holds mail; every other call gives `None`. The core starts the mail sync child (`zygo_hooks::mail::start_for_event`).
 pub fn run(event: &str, stdin: &[u8], i: &Inputs) -> anyhow::Result<Option<String>> {
     if !EVENTS.contains(&event) {
         bail!("workspace: unknown event \"{}\"", esc(event));
@@ -559,9 +558,6 @@ fn dispatch(c: &Ctx, payload: &Value, i: &Inputs) -> anyhow::Result<Option<Strin
     let event = c.event;
     let (sync, turn_wake) = (i.sync, i.turn_wake);
     let main = main_loop(payload);
-    if matches!(event, "prompt" | "stop" | "tool-end") || (event == "session" && main) {
-        start_sync(c, sync);
-    }
     match event {
         "pre-tool" => {
             if payload.get("tool_name").and_then(Value::as_str) == Some("Agent")
@@ -660,58 +656,6 @@ fn dispatch(c: &Ctx, payload: &Value, i: &Inputs) -> anyhow::Result<Option<Strin
 /// The delivery line of `n` unread messages (M§7.2): the prompt line, the `message` line and the Stop reason.
 pub fn delivery_line(n: usize) -> String {
     format!("zygo: {n} new messages; read them with mail_read")
-}
-
-/// `mail/sync/last_start` of the workspace `ws_id` (S§8.4).
-fn last_start_path(paths: &Paths, ws_id: &str) -> PathBuf {
-    paths.workspaces_dir().join(ws_id).join("mail").join("sync").join("last_start")
-}
-
-/// The whole seconds of `now` since the Unix epoch; `0` before it.
-fn unix_secs(now: SystemTime) -> u64 {
-    now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// S§8.4: no `last_start` read, `now - last_start >= gap`, or `last_start` later than `now`.
-fn due(path: &Path, now: SystemTime, gap: Duration) -> bool {
-    let last = read_session_file(path).ok().flatten().and_then(|b| std::str::from_utf8(&b).ok()?.trim().parse::<u64>().ok());
-    let Some(last) = last else { return true };
-    unix_secs(now).checked_sub(last).is_none_or(|d| d >= gap.as_secs())
-}
-
-/// Writes the start time (W-C4, M-C4: `mail/` and `mail/sync/` checked, `0700`, no link; then an atomic write).
-fn write_last_start(paths: &Paths, ws_id: &str, unix: u64) -> anyhow::Result<()> {
-    let path = last_start_path(paths, ws_id);
-    let mail = paths.workspaces_dir().join(ws_id).join("mail");
-    crate::mail::ensure_mail_dir(&mail)?;
-    let dir = path.parent().ok_or_else(|| anyhow!("write_atomic: the path has no folder"))?;
-    crate::mail::ensure_mail_dir(dir)?;
-    crate::zcore::session_dir::write_atomic(&path, unix.to_string().as_bytes())?;
-    #[cfg(unix)]
-    fs::File::open(dir)?.sync_all()?;
-    Ok(())
-}
-
-/// Starts the mail sync child of the member's workspace by the gap of S§8.4 (S§8.1): `zygo mail sync --ws-id <id>
-/// --background`. A config that does not load, no `[mail.workspace.*]` table, no `workspace.json` or sync off:
-/// nothing. A failure gives one `errors.log` line (S-C1).
-fn start_sync(c: &Ctx, sync: &Env) {
-    let Ok(m) = (c.config)() else { return };
-    if m.mail.workspace.is_empty() {
-        return;
-    }
-    let Ok(Some(ws)) = c.store.read() else { return };
-    let Ok(s) = crate::mail::sync_for_workspace(&m, &ws) else { return };
-    let now = sync.clock.now();
-    if !due(&last_start_path(c.paths, &c.ws_id), now, s.sync_gap) {
-        return;
-    }
-    if let Err(e) = write_last_start(c.paths, &c.ws_id, unix_secs(now)) {
-        return elog(c, &format!("cannot write mail/sync/last_start: {e:#}"));
-    }
-    if let Err(e) = sync.spawner.start(&["mail", "sync", "--ws-id", &c.ws_id, "--background"]) {
-        elog(c, &format!("cannot start the mail sync child: {e}"));
-    }
 }
 
 /// `drain_block_dispatch` of the user config (W§9.2, W-C5); a config that does not load counts as `true` (D16).

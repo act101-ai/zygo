@@ -21,7 +21,7 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, ResumeNote, SessionView, ViewWorkspace};
 use zygo_core::Agent;
 use zygo_hooks::mail_sync::{read_last_start, SyncPaths};
-use zygo_hooks::workspace;
+use zygo_hooks::{mail, workspace};
 use zygo_workspace::mail::mail_dir;
 use zygo_workspace::state::{MemberRecord, Phase, Store};
 
@@ -223,4 +223,80 @@ fn a_failed_spawn_at_session_start_changes_nothing_but_one_error_line() {
     let lines = errors(&b);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].starts_with("hook: cannot start the mail sync child: "), "{lines:?}");
+}
+
+/// The member hook event `event` of the core (`zygo hook workspace --event <event>`) at `secs`: the start of the
+/// child by `start_for_event`.
+fn event_at(f: &Fx, event: &str, payload: &Value, secs: u64, fail: bool) -> Starts {
+    let starts = Starts::new(&Out::default(), fail);
+    mail::start_for_event(&f.dir, &f.paths, &f.zygo, event, payload, Some(starts.seam()), Some(mp::clock_at(secs)));
+    starts
+}
+
+#[test] // S§19 #22, S§8.1: ten `tool-end` events start one child; the gap is 60 s
+fn ten_tool_end_events_start_one_child() {
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
+    let total: usize = (0..10).map(|_| event_at(&f, "tool-end", &json!({}), T, false).count()).sum();
+    assert_eq!(total, 1);
+    assert_eq!(read_last_start(&sp(&f)), Some(T));
+    assert_eq!(event_at(&f, "tool-end", &json!({}), T + 59, false).count(), 0);
+    assert_eq!(event_at(&f, "tool-end", &json!({}), T + 60, false).count(), 1);
+    assert_eq!(read_last_start(&sp(&f)), Some(T + 60));
+    assert!(errors(&f).is_empty());
+}
+
+#[test] // S§8.1 rows 1 and 2, S§8.4: `session`, `prompt` and `stop` start a child by the same gap
+fn session_prompt_and_stop_start_a_child_by_the_same_gap() {
+    for event in ["session", "prompt", "stop"] {
+        let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
+        assert_eq!(event_at(&f, event, &session(), T, false).count(), 1, "{event}");
+        assert_eq!(event_at(&f, event, &session(), T + 59, false).count(), 0, "{event}");
+        assert_eq!(event_at(&f, event, &session(), T + 60, false).count(), 1, "{event}");
+        assert!(errors(&f).is_empty(), "{event}");
+    }
+}
+
+#[test] // S§8.1 row 1: `session` (main loop) only; a subagent `tool-end` starts a child by the gap; other events none
+fn a_subagent_session_starts_no_child_and_other_events_start_none() {
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
+    assert_eq!(event_at(&f, "session", &sub_session(), T, false).count(), 0);
+    assert!(!sp(&f).last_start.exists());
+    for event in ["pre-tool", "message", "mail-wake", "session-end"] {
+        assert_eq!(event_at(&f, event, &session(), T, false).count(), 0, "{event}");
+    }
+    assert!(!sp(&f).last_start.exists());
+    assert_eq!(event_at(&f, "tool-end", &sub_session(), T, false).count(), 1);
+}
+
+#[test] // S§8.1: sync off or an unconfirmed state starts no child
+fn sync_off_or_an_unconfirmed_state_starts_no_child() {
+    let off = fx("claude-code".parse::<Agent>().unwrap(), OFF);
+    assert_eq!(event_at(&off, "tool-end", &json!({}), T, false).count(), 0);
+    assert!(!sp(&off).last_start.exists());
+    let un = fx("claude-code".parse::<Agent>().unwrap(), ON);
+    enlist(&un, false);
+    assert_eq!(event_at(&un, "prompt", &json!({}), T, false).count(), 0);
+    assert!(!sp(&un).last_start.exists());
+}
+
+#[test] // S-C1: a failed spawn gives one `errors.log` line and no other change
+fn a_failed_spawn_gives_one_error_line() {
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
+    assert_eq!(event_at(&f, "stop", &json!({}), T, true).count(), 1);
+    let lines = errors(&f);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("hook: cannot start the mail sync child: "), "{lines:?}");
+}
+
+#[test] // S-C1, S§8.4: an unwritable `last_start` starts no child and gives one line
+fn an_unwritable_last_start_gives_one_line_and_no_child() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
+    let sync = sp(&f).last_start.parent().unwrap().to_path_buf();
+    fs::create_dir_all(&sync).unwrap();
+    fs::set_permissions(&sync, fs::Permissions::from_mode(0o500)).unwrap();
+    let count = event_at(&f, "tool-end", &json!({}), T, false).count();
+    fs::set_permissions(&sync, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(errors(&f).len(), 1, "{:?}", errors(&f));
 }
