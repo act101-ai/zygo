@@ -340,7 +340,7 @@ fn w18_74_an_opencode_member_commits_at_load_and_gets_the_note() {
     assert!(wait_starts(&h, &k, 1));
     let m = member(&h, &id, &k);
     assert!(m.pending.is_some() && m.agent_session.is_none(), "{m:?}");
-    node_plugin(&h, &k, "[]", false);
+    node_plugin(&h, &k, "[]", "", false);
     assert!(until(BOUND, || member(&h, &id, &k).pending.is_none()), "{:?}", member(&h, &id, &k));
     let m = member(&h, &id, &k);
     assert_eq!(m.agent_session, None);
@@ -349,6 +349,7 @@ fn w18_74_an_opencode_member_commits_at_load_and_gets_the_note() {
         &h,
         &k,
         r#"[["session.created",{"sessionID":"ses_e2a"}],["session.execution.started",{"sessionID":"ses_e2a"}],["session.execution.succeeded",{"sessionID":"ses_e2a"}]]"#,
+        "",
         false,
     );
     assert!(until(BOUND, || member(&h, &id, &k).agent_session.as_deref() == Some("ses_e2a")), "{:?}", member(&h, &id, &k));
@@ -357,8 +358,8 @@ fn w18_74_an_opencode_member_commits_at_load_and_gets_the_note() {
     up_ok(&h, &name);
     assert!(wait_starts(&h, &k, 2));
     assert_eq!(session_arg(&h, &k), ("--session".to_string(), "ses_e2a".to_string()));
-    // The resumed session shows itself on the bus, and the real context event carries its `sessionID`.
-    let r = node_plugin(&h, &k, r#"[["session.created",{"sessionID":"ses_e2a"}]]"#, true);
+    // The real context event carries the resumed session's `sessionID`; the driver takes it from its environment, with no bus event.
+    let r = node_plugin(&h, &k, "[]", "ses_e2a", true);
     let system: Vec<&str> = r["system"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     assert!(system.join("\n").contains(CRASH), "{r}");
     end(&h, &k, &name);
