@@ -815,7 +815,15 @@ impl Session<'_> {
             args: opts.args.clone(),
         };
         match crate::restore::Open::write(zygo_core::restore_record::RestoreStore::at(&opts.paths), start) {
-            Ok(open) => *marks.restore.borrow_mut() = Some(open),
+            Ok(open) => {
+                // D19: this launch resumes a record that `zygo restore` named; it closes that record now that its own exists.
+                if let Some(old) = opts.env.get(crate::restore::RESTORE_OF_ENV).and_then(|v| v.to_str())
+                    && let Err(why) = open.close_restored(old)
+                {
+                    self.out.line(&format!("zygo: could not close the restored record: {}", zygo_plugins::check::esc(&why.to_string())));
+                }
+                *marks.restore.borrow_mut() = Some(open);
+            }
             Err(why) => self.out.line(&format!("zygo: could not write the restore record: {}", zygo_plugins::check::esc(&why.to_string()))),
         }
     }

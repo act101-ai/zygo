@@ -90,6 +90,10 @@ impl Fx {
     }
 
     fn run(&self, tmux: Option<&Path>, socket: Option<&Path>, args: RestoreArgs) -> (i32, String, String) {
+        self.run_team(tmux, socket, None, args)
+    }
+
+    fn run_team(&self, tmux: Option<&Path>, socket: Option<&Path>, team: Option<&str>, args: RestoreArgs) -> (i32, String, String) {
         let spawn = |argv: &[String]| -> std::io::Result<()> {
             self.spawned.borrow_mut().push(argv.to_vec());
             Ok(())
@@ -102,6 +106,7 @@ impl Fx {
             runtime_dir: None,
             home: self.dir.path().join("home"),
             socket: socket.map(Path::to_path_buf),
+            team: team.map(|t| t.parse().unwrap()),
             now: NOW,
             spawn: &spawn,
         };
@@ -192,10 +197,11 @@ fn all_makes_one_window_for_each_record_and_prints_one_attach_line_for_each_tmux
     assert_eq!(attach.len(), 2, "{out}");
     assert!(attach.iter().any(|l| l.contains("=zygo-proj-a")) && attach.iter().any(|l| l.contains("=zygo-proj-b")), "{out}");
     assert!(fx.spawned.borrow().is_empty(), "terminal = none opens nothing");
-    assert!(fx.ids().is_empty(), "a resumed record is closed");
+    assert_eq!(fx.ids(), ["S1", "S2", "S3"], "restore closes no record: the resumed launch does (D19)");
     // The window runs the recorded launch again, with the agent's resume argument.
     let cmd = ps.run(&["list-panes", "-s", "-t", "=zygo-proj-b", "-F", "#{pane_start_command}"]).unwrap();
     assert!(cmd.contains("opencode") && cmd.contains("--session=ses_S3"), "{cmd}");
+    assert!(cmd.contains("ZYGO_RESTORE_OF=S3"), "the window names the record it resumes: {cmd}");
 }
 
 #[test]
@@ -208,7 +214,9 @@ fn a_named_session_resumes_only_that_one_and_a_second_run_adds_to_the_same_tmux_
     fx.put(&fx.rec("S2", &a));
     let (code, _, err) = fx.run(Some(ps.wrapper()), Some(ps.socket()), args(false, false, &["S1"]));
     assert_eq!(code, 0, "{err}");
-    assert_eq!(fx.ids(), ["S2"]);
+    assert_eq!(fx.ids(), ["S1", "S2"]);
+    let w = ps.run(&["list-windows", "-t", "=zygo-proj-a", "-F", "#{window_name}"]).unwrap();
+    assert_eq!(w.lines().count(), 1, "{w}");
     let (code, _, err) = fx.run(Some(ps.wrapper()), Some(ps.socket()), args(false, false, &["S2"]));
     assert_eq!(code, 0, "{err}");
     let w = ps.run(&["list-windows", "-t", "=zygo-proj-a", "-F", "#{window_name}"]).unwrap();
@@ -279,6 +287,53 @@ fn a_folder_that_is_gone_keeps_its_record() {
     fx.put(&fx.rec("S2", &fx.dir.path().join("missing")));
     let (code, out, err) = fx.run(Some(ps.wrapper()), Some(ps.socket()), args(true, false, &[]));
     assert_eq!(code, 0, "{out}\n{err}");
-    assert_eq!(fx.ids(), ["S2"]);
+    assert_eq!(fx.ids(), ["S1", "S2"]);
     assert!(out.contains("S2") && out.contains("is gone"), "{out}");
+    let w = ps.run(&["list-windows", "-t", "=zygo-proj-a", "-F", "#{window_name}"]).unwrap();
+    assert_eq!(w.lines().count(), 1, "{w}");
+}
+
+/// One `--all` run on the private server; the terminal start that the run made, and its stderr.
+fn terminal_run(fx: &Fx, ps: &PrivateServer, team: Option<&str>, flag: Option<&str>) -> (Vec<Vec<String>>, String) {
+    let mut a = args(true, false, &[]);
+    a.terminal = flag.map(String::from);
+    let (code, out, err) = fx.run_team(Some(ps.wrapper()), Some(ps.socket()), team, a);
+    assert_eq!(code, 0, "{out}\n{err}");
+    (fx.spawned.borrow().clone(), err)
+}
+
+#[test]
+fn restore_terminal_resolves_flag_then_user_then_team() {
+    let Some(_) = require_tmux() else { return };
+    let ps = PrivateServer::start();
+    let fx = Fx::new();
+    fx.put(&fx.rec("S1", &fx.folder("proj-a")));
+    let team = "[restore]\nterminal = \"konsole\"\n";
+    // Team only.
+    let (spawned, _) = terminal_run(&fx, &ps, Some(team), None);
+    assert_eq!(spawned.len(), 1);
+    assert_eq!(spawned[0][0], "konsole");
+    // The user layer is over the team layer.
+    fx.put(&fx.rec("S2", &fx.folder("proj-a")));
+    std::fs::write(&fx.paths.config_file, "[restore]\nterminal = \"wezterm\"\n").unwrap();
+    fx.spawned.borrow_mut().clear();
+    let (spawned, _) = terminal_run(&fx, &ps, Some(team), None);
+    assert_eq!(spawned[0][0], "wezterm");
+    // The flag is over both.
+    fx.put(&fx.rec("S3", &fx.folder("proj-a")));
+    fx.spawned.borrow_mut().clear();
+    let (spawned, _) = terminal_run(&fx, &ps, Some(team), Some("kitty"));
+    assert_eq!(spawned[0][0], "kitty");
+}
+
+#[test]
+fn a_bad_user_value_falls_to_the_team_value_with_one_warning() {
+    let Some(_) = require_tmux() else { return };
+    let ps = PrivateServer::start();
+    let fx = Fx::new();
+    fx.put(&fx.rec("S1", &fx.folder("proj-a")));
+    std::fs::write(&fx.paths.config_file, "[restore]\nterminal = \"xterm\"\n").unwrap();
+    let (spawned, err) = terminal_run(&fx, &ps, Some("[restore]\nterminal = \"konsole\"\n"), None);
+    assert_eq!(spawned[0][0], "konsole");
+    assert_eq!(err.lines().filter(|l| l.contains("ignored") && l.contains("xterm")).count(), 1, "{err}");
 }

@@ -3,8 +3,9 @@
 //! `zygo-<name>` (D3, D9, D15).
 //!
 //! The state is owned as follows: the record store (`zygo_core::restore_record`) holds the records; the tmux server
-//! holds the windows; the resumed launch writes its own record (R2, R3). This verb closes the old record when its
-//! window exists (D6), so a record that tmux refused stays.
+//! holds the windows; the resumed launch writes its own record (R2, R3) and then closes the old one, which the window
+//! command names in `ZYGO_RESTORE_OF` (D19). This verb closes no record of a resume, so a window whose launch fails
+//! before its own write leaves the old record. It deletes only a record whose agent session is gone (D6).
 
 pub mod plan;
 pub mod terminal;
@@ -56,6 +57,8 @@ pub struct Ctx<'a> {
     pub home: PathBuf,
     /// One tmux socket for every session, in place of the sockets of D15 (a test seam).
     pub socket: Option<PathBuf>,
+    /// The team layer (§6.1 layer 2) as served; `None` without a team server.
+    pub team: Option<toml::Table>,
     /// Seconds since the Unix epoch.
     pub now: u64,
     /// Starts one process of a terminal open command.
@@ -70,6 +73,15 @@ pub fn run(a: &RestoreArgs) -> i32 {
         return 1;
     };
     let zygo = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("zygo"));
+    // A team layer that cannot be read is one line; the run goes on with the layers it has.
+    let mut err = String::new();
+    let team = match super::verbs::team(&super::cli_ctx(), "restore") {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = writeln!(err, "{}", esc(&e.to_string()));
+            None
+        }
+    };
     let spawn = |argv: &[String]| -> std::io::Result<()> { spawn_detached(argv) };
     let ctx = Ctx {
         paths,
@@ -79,10 +91,11 @@ pub fn run(a: &RestoreArgs) -> i32 {
         runtime_dir: std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()),
         home: std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default(),
         socket: None,
+        team,
         now: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         spawn: &spawn,
     };
-    let (mut out, mut err) = (String::new(), String::new());
+    let mut out = String::new();
     let code = run_with(&ctx, a, &mut out, &mut err);
     super::print_out(&out);
     super::print_err(&err);
@@ -199,8 +212,9 @@ fn age(secs: u64) -> String {
 }
 
 /// The terminal of this run (D11): `--terminal`, then the repository layer, the user layer and the team layer. A value
-/// that is not a terminal gives one line on `err` and the next lower layer applies. The team layer is read only on a
-/// team server, so a local run has none.
+/// that is not a terminal gives one line on `err` and the next lower layer applies. The repository and user values come
+/// from a load with no team layer, so a team server does not change how those two read; the team value is read from
+/// the served table.
 fn terminal_of(ctx: &Ctx<'_>, flag: Option<&str>, err: &mut String) -> Option<terminal::Terminal> {
     let ldc = zygo_config::LoadContext { paths: ctx.paths.clone(), repo: Some(ctx.cwd.clone()), team: None };
     let (repo, user) = match zygo_config::load(&ldc) {
@@ -214,9 +228,10 @@ fn terminal_of(ctx: &Ctx<'_>, flag: Option<&str>, err: &mut String) -> Option<te
             (None, None)
         }
     };
+    let team = ctx.team.as_ref().and_then(|t| t.get("restore")).and_then(|t| t.get("terminal")).and_then(|v| v.as_str());
     let (t, dropped) = resolve_terminal(
         flag,
-        &[("repository restore.terminal", repo.as_deref()), ("user restore.terminal", user.as_deref()), ("team restore.terminal", None)],
+        &[("repository restore.terminal", repo.as_deref()), ("user restore.terminal", user.as_deref()), ("team restore.terminal", team)],
     );
     for d in dropped {
         let _ = writeln!(err, "{d}");
@@ -250,7 +265,7 @@ fn resume(ctx: &Ctx<'_>, a: &RestoreArgs, store: &RestoreStore, selected: &[Rest
     let Some(tmux) = ctx.tmux.as_deref() else { return };
     let mut attach: Vec<Vec<String>> = Vec::new();
     for (g, cmd) in p.groups.iter().zip(&p.attach) {
-        if apply(ctx, tmux, g, store, out, err, code) > 0 {
+        if apply(ctx, tmux, g, out, err, code) > 0 {
             attach.push(cmd.clone());
         }
     }
@@ -258,7 +273,7 @@ fn resume(ctx: &Ctx<'_>, a: &RestoreArgs, store: &RestoreStore, selected: &[Rest
 }
 
 /// Makes the windows of one tmux session; gives how many it made. A window that tmux refuses keeps its record.
-fn apply(ctx: &Ctx<'_>, tmux: &Path, g: &Group, store: &RestoreStore, out: &mut String, err: &mut String, code: &mut i32) -> usize {
+fn apply(ctx: &Ctx<'_>, tmux: &Path, g: &Group, out: &mut String, err: &mut String, code: &mut i32) -> usize {
     let session = &g.target.session;
     if ctx.socket.is_none()
         && let Some(s) = &g.target.socket
@@ -290,10 +305,6 @@ fn apply(ctx: &Ctx<'_>, tmux: &Path, g: &Group, store: &RestoreStore, out: &mut 
             Ok(i) => {
                 made += 1;
                 let _ = writeln!(out, "zygo restore: {} resumed in {session}, window {i}", esc(&w.record));
-                if let Err(e) = store.close(&w.record) {
-                    let _ = writeln!(err, "zygo restore: cannot delete {}: {}", esc(&w.record), esc(&e.to_string()));
-                    *code = 1;
-                }
             }
             Err(e) => {
                 let _ = writeln!(err, "zygo restore: {}: tmux: {}; the record stays", esc(&w.record), esc(&e.to_string()));

@@ -144,7 +144,7 @@ pub fn attach_command(tmux: &Path, t: &Target) -> Vec<String> {
     v
 }
 
-/// The command that runs the recorded launch again (D12): `[env <VAR>=<account>] <zygo> <verb> [--profile <p>] [--
+/// The command that runs the recorded launch again (D12): `env ZYGO_RESTORE_OF=<id> [<VAR>=<account>] <zygo> <verb> [--profile <p>] [--
 /// <args>]`, where the arguments hold the agent's resume argument for the recorded agent session id. The user's own
 /// session argument, when the arguments carry one, already names that session, so it stays as it is. No id: the
 /// arguments as recorded, which start a new session.
@@ -155,9 +155,10 @@ pub fn resume_command(rec: &RestoreRecord, agent: Agent, zygo: &Path) -> Vec<Str
         _ => rec.args.clone(),
     };
     let spec = agent.spec();
-    let mut v: Vec<String> = Vec::new();
+    // D19: the window tells the launch which record it resumes, so the launch closes it after it writes its own.
+    let mut v: Vec<String> = vec!["env".to_string(), format!("{}={}", zygo_launch::restore::RESTORE_OF_ENV, rec.zygo_session)];
     if let (Some(var), Some(account)) = (spec.config_dir_env, &rec.account) {
-        v.extend(["env".to_string(), format!("{var}={}", account.display())]);
+        v.push(format!("{var}={}", account.display()));
     }
     v.extend([zygo.display().to_string(), spec.verb.to_string()]);
     if let Some(p) = &rec.profile {
@@ -176,13 +177,16 @@ pub fn command_line(folder: &Path, argv: &[String], q: Quote) -> String {
     match q {
         Quote::Posix => format!("cd {} && {}", word(&folder.display().to_string(), q), words.join(" ")),
         Quote::Cmd => {
-            // `cmd.exe` has no `env` program: a leading `env VAR=value` becomes `set "VAR=value"`.
+            // `cmd.exe` has no `env` program: the leading `env VAR=value ...` becomes one `set "VAR=value" && ` each.
             let (set, rest) = match argv {
-                [e, kv, rest @ ..] if e == "env" => (Some(format!("set \"{kv}\" && ")), rest),
-                _ => (None, argv),
+                [e, rest @ ..] if e == "env" => {
+                    let n = rest.iter().take_while(|w| w.contains('=')).count();
+                    (rest[..n].iter().map(|kv| format!("set \"{kv}\" && ")).collect::<String>(), &rest[n..])
+                }
+                _ => (String::new(), argv),
             };
             let rest: Vec<String> = rest.iter().map(|w| word(w, q)).collect();
-            format!("cd /d {} && {}{}", word(&folder.display().to_string(), q), set.unwrap_or_default(), rest.join(" "))
+            format!("cd /d {} && {}{}", word(&folder.display().to_string(), q), set, rest.join(" "))
         }
     }
 }
@@ -264,7 +268,22 @@ mod tests {
         r.account = Some("/acct".into());
         r.args = vec!["--model".into(), "x".into()];
         let a = resume_command(&r, "claude-code".parse::<Agent>().unwrap(), Path::new("/bin/zygo"));
-        assert_eq!(a, ["env", "CLAUDE_CONFIG_DIR=/acct", "/bin/zygo", "claude", "--profile", "fast", "--", "--resume=abc", "--model", "x"]);
+        assert_eq!(
+            a,
+            [
+                "env",
+                "ZYGO_RESTORE_OF=S1",
+                "CLAUDE_CONFIG_DIR=/acct",
+                "/bin/zygo",
+                "claude",
+                "--profile",
+                "fast",
+                "--",
+                "--resume=abc",
+                "--model",
+                "x"
+            ]
+        );
     }
 
     #[test]
@@ -272,14 +291,14 @@ mod tests {
         let mut r = rec("S1", "claude-code", "/w/a");
         r.args = vec!["--resume=abc".into()];
         let a = resume_command(&r, "claude-code".parse::<Agent>().unwrap(), Path::new("/bin/zygo"));
-        assert_eq!(a, ["/bin/zygo", "claude", "--", "--resume=abc"]);
+        assert_eq!(a, ["env", "ZYGO_RESTORE_OF=S1", "/bin/zygo", "claude", "--", "--resume=abc"]);
     }
 
     #[test]
     fn opencode_resume_uses_the_session_argument() {
         let r = rec("S1", "opencode", "/w/a");
         let a = resume_command(&r, "opencode".parse::<Agent>().unwrap(), Path::new("/bin/zygo"));
-        assert_eq!(a, ["/bin/zygo", "opencode", "--", "--session=abc"]);
+        assert_eq!(a, ["env", "ZYGO_RESTORE_OF=S1", "/bin/zygo", "opencode", "--", "--session=abc"]);
     }
 
     #[test]
@@ -287,7 +306,7 @@ mod tests {
         let mut r = rec("S1", "opencode", "/w/a");
         r.agent_session = None;
         let p = plan(&[r], &never, true, &ok());
-        assert_eq!(p.groups[0].windows[0].argv, ["/bin/zygo", "opencode"]);
+        assert_eq!(p.groups[0].windows[0].argv, ["env", "ZYGO_RESTORE_OF=S1", "/bin/zygo", "opencode"]);
         assert!(p.notes.iter().any(|n| n.contains("starts a new session")), "{:?}", p.notes);
     }
 
@@ -353,16 +372,17 @@ mod tests {
         assert!(p.groups.is_empty() && p.attach.is_empty());
         assert_eq!(p.commands.len(), 2);
         if cfg!(unix) {
-            assert_eq!(p.commands[0].1, "cd '/w/a b' && /bin/zygo claude -- --resume=abc");
+            assert_eq!(p.commands[0].1, "cd '/w/a b' && env ZYGO_RESTORE_OF=S1 /bin/zygo claude -- --resume=abc");
         }
     }
 
     #[test]
     fn the_windows_line_uses_cmd_quoting_and_set() {
-        let argv: Vec<String> = ["env", "CLAUDE_CONFIG_DIR=C:\\a b", "C:\\z\\zygo.exe", "claude", "--", "--resume=abc"].map(String::from).to_vec();
+        let argv: Vec<String> =
+            ["env", "ZYGO_RESTORE_OF=S1", "CLAUDE_CONFIG_DIR=C:\\a b", "C:\\z\\zygo.exe", "claude", "--", "--resume=abc"].map(String::from).to_vec();
         assert_eq!(
             command_line(Path::new("C:\\w x"), &argv, Quote::Cmd),
-            "cd /d \"C:\\w x\" && set \"CLAUDE_CONFIG_DIR=C:\\a b\" && C:\\z\\zygo.exe claude -- --resume=abc"
+            "cd /d \"C:\\w x\" && set \"ZYGO_RESTORE_OF=S1\" && set \"CLAUDE_CONFIG_DIR=C:\\a b\" && C:\\z\\zygo.exe claude -- --resume=abc"
         );
     }
 

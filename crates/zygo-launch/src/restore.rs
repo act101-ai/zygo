@@ -6,6 +6,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use zygo_core::restore_record::{Ending, RestoreRecord, RestoreStore};
 
+/// The variable that `zygo restore` sets in the window of a resumed launch: the zygo session id of the record that
+/// this launch resumes (restore D19). The launcher closes that record after it writes its own.
+pub const RESTORE_OF_ENV: &str = "ZYGO_RESTORE_OF";
+
 /// Whether an ending is clean (D4): the agent exited on its own with code 0, ended by no signal, and the launcher
 /// received no hangup and no kill signal. Every other ending leaves the record restorable.
 pub fn is_clean(code: Option<i32>, signal: Option<i32>, received: bool) -> bool {
@@ -74,6 +78,15 @@ impl Open {
         Ok(Open { store, session: s.session })
     }
 
+    /// D19: deletes the record `old` of the session that this launch resumes, after this launch wrote its own. The id
+    /// of this launch itself is never deleted. An id that is not a session id, or a record that is absent, is Ok.
+    pub(crate) fn close_restored(&self, old: &str) -> std::io::Result<()> {
+        if old == self.session {
+            return Ok(());
+        }
+        self.store.close(old)
+    }
+
     /// The end of the launch (D4): a clean ending deletes the record; any other stores the ending.
     pub(crate) fn end(self, code: i32, signal: Option<i32>, received: Option<i32>) -> std::io::Result<()> {
         if is_clean(Some(code), signal, received.is_some()) {
@@ -81,5 +94,47 @@ impl Open {
         } else {
             self.store.set_ending(&self.session, ending(code, signal, received))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn start(session: &str) -> Start {
+        Start {
+            session: session.into(),
+            agent: "opencode".into(),
+            agent_session: Some("ses_1".into()),
+            account: None,
+            profile: None,
+            folder: "/w".into(),
+            branch: None,
+            args: vec![],
+        }
+    }
+
+    #[test]
+    fn the_new_record_is_written_before_the_old_one_is_closed() {
+        let d = tempfile::tempdir().unwrap();
+        let store = RestoreStore::new(d.path().to_path_buf());
+        Open::write(store.clone(), start("OLD1")).unwrap();
+        let open = Open::write(store.clone(), start("NEW1")).unwrap();
+        // Until the launch calls `close_restored`, a launch that failed before its write would have left OLD1.
+        assert_eq!(store.list().len(), 2);
+        open.close_restored("OLD1").unwrap();
+        let ids: Vec<String> = store.list().into_iter().map(|r| r.zygo_session).collect();
+        assert_eq!(ids, ["NEW1"]);
+    }
+
+    #[test]
+    fn closing_the_own_record_or_a_bad_id_leaves_the_records() {
+        let d = tempfile::tempdir().unwrap();
+        let store = RestoreStore::new(d.path().to_path_buf());
+        let open = Open::write(store.clone(), start("NEW1")).unwrap();
+        open.close_restored("NEW1").unwrap();
+        assert!(open.close_restored("../x").is_err());
+        assert!(open.close_restored("ABSENT").is_ok());
+        assert_eq!(store.list().len(), 1);
     }
 }
