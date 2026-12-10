@@ -46,3 +46,4 @@
 | 2026-12-09 | Graph created from design.md. |
 | 2026-12-09 | G12 added: Claude Code trust dialog (D13-D18). |
 | 2026-12-09 | G8 DROPPED by its contract premise: audit of 7 targets and 2 unit-test modules found no absence test outside test_default_set::without; L33 closes as done. |
+| 2026-12-09 | completion review: be4ee983; 3 medium + finding 7 fixed (f755fa73, 5a1ba655, 74d40b5f, fix(G6)); 5 low to backlog.md; floor passed on be4ee983. |
