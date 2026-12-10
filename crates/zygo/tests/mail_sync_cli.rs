@@ -335,6 +335,23 @@ fn results_sweep_skips_the_background_form_only() {
     assert!(!old.exists());
 }
 
+#[test] // the hook's child `mail wake-own` runs no sweep: a hook has a time limit (as the sync child; AU71)
+fn wake_own_skips_the_results_sweep_and_ordinary_mail_commands_run_it() {
+    let r = remote();
+    let a = machine(&r, "a", &[(ALICE, "alice")]);
+    a.config("");
+    let old = stale(&a, "old-s");
+    let o = zygo(&a, &["mail", "wake-own", WS_ID, ALICE, "1", "--budget-ms", "3500"], &[], None);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(old.join("results/f0").exists(), "wake-own swept the results");
+    let o = zygo(&a, &["mail", "wake-own", WS_ID, ALICE, "queue"], &[], None);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(old.join("results/f0").exists(), "wake-own swept the results");
+    let o = zygo(&a, &["mail", "sync"], &[], None);
+    assert_eq!(o.status.code(), Some(1)); // sync off, after the sweep
+    assert!(!old.exists());
+}
+
 #[test] // S§8.1 child row, S§8.3, D18: a fault in the child prints nothing, exits 101 and skips the results sweep
 fn background_fault_prints_nothing_exits_101_and_skips_the_results_sweep() {
     let r = remote();

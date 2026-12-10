@@ -682,10 +682,11 @@ fn skips_sweep(c: &Cmd) -> bool {
 }
 
 /// Whether a plugin verb runs the sweeps at its start: only `mail` (as before its move to the plugin, M§5, AU71), and not
-/// its sync child `zygo mail sync --ws-id <id> --background` (mail sync design S§17 row `cmd/mod.rs`). The verb `mail`
-/// has no core command, so the tokens after it name the child form.
+/// its sync child `zygo mail sync --ws-id <id> --background` (mail sync design S§17 row `cmd/mod.rs`) and not the hook's
+/// own-pane wake `zygo mail wake-own ...`, which runs inside the time limit of a hook (as hooks, [`skips_sweep`]). The
+/// verb `mail` has no core command, so the tokens after it name these forms.
 fn fallback_sweeps(name: &str, args: &[String]) -> bool {
-    name == "mail" && !is_sync_child(name, args)
+    name == "mail" && !is_sync_child(name, args) && args.first().map(String::as_str) != Some("wake-own")
 }
 
 /// Whether the call is the hidden sync child `zygo mail sync --ws-id <id> --background`: the verb `mail` with
