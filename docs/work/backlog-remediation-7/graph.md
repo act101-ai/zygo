@@ -36,7 +36,7 @@
 | H3 | A leaderless background group with a member recorded at Bash call end is killed at stop · 5 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-7/H3; attempts=0 |
 | H4 | The gpt-5.6 openai routes price prompts above 272,000 input tokens with the long-context tier · 2 🥟 | — | DONE | mechanical | 1c7b7d51; acceptance pass |
 | H5 | Two processes that open a new usage store at once both get a usable store · 3 🥟 | — | DONE | implementation | 4ea40bf0; acceptance pass |
-| H6 | A not-run PU1 rerun keeps its fixtures, and the UP-5 check compares the summary versions with the PU1 row · 3 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-7/H6; attempts=0 |
+| H6 | A not-run PU1 rerun keeps its fixtures, and the UP-5 check compares the summary versions with the PU1 row · 3 🥟 | — | DONE | implementation | c6e62531; acceptance pass |
 
 ## Log
 
