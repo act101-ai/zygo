@@ -1,5 +1,9 @@
 //! The "Other machines" clause of session text item 8 (mail sync design S§10.4, S§19 #27 session text part;
 //! M§8a item 1). The cache is written with `write_cache`; no test runs git or the sync child.
+mod common {
+    pub mod mail_plugin;
+}
+
 use zygo_core::Agent;
 use zygo_hooks::mail;
 use zygo_workspace::state::{MemberRecord, Workspace};
@@ -79,16 +83,16 @@ fn session_item_with_puts_the_clause_after_the_member_list() {
 mod at_session_start {
     use super::*;
     use std::fs;
-    use std::io;
     use std::path::{Path, PathBuf};
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::Duration;
 
+    use crate::common::mail_plugin::{self as mp, Out, Starts};
     use serde_json::{json, Value};
     use tempfile::TempDir;
     use zygo_core::paths::Paths;
     use zygo_core::session_dir::SessionDir;
     use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
-    use zygo_hooks::mail_sync::{write_cache, Clock, Env, MemberCache, Spawner, SyncPaths};
+    use zygo_hooks::mail_sync::{write_cache, write_last_start, MemberCache, SyncPaths};
     use zygo_hooks::workspace;
     use zygo_workspace::mail::mail_dir;
     use zygo_workspace::state::{Phase, Store};
@@ -123,8 +127,13 @@ mod at_session_start {
     }
 
     /// The member `KEY` named `elena`, alone in the workspace `app` (`ID`), phase `up`, whose record belongs to the
-    /// session `SID`; the view has mail on; `config` is the user config.
+    /// session `SID`; the view has mail on; `config` is the user config; the session has the plugin `zygo-mail`.
     fn fx(agent: Agent, config: &str) -> Fx {
+        fx_with(agent, config, true)
+    }
+
+    /// [`fx`] with `plugin` false: the session has no plugin.
+    fn fx_with(agent: Agent, config: &str, plugin: bool) -> Fx {
         let t = TempDir::new().unwrap();
         let paths = paths(t.path());
         let dir = SessionDir::new(paths.sessions_dir.join(SID));
@@ -151,29 +160,10 @@ mod at_session_start {
             .unwrap();
         fs::write(&paths.config_file, config).unwrap();
         let zygo = t.path().join("missing");
+        if plugin {
+            mp::save(&dir);
+        }
         Fx { _t: t, agent, paths, dir, zygo }
-    }
-
-    /// The fixed clock.
-    struct At(SystemTime);
-
-    impl Clock for At {
-        fn now(&self) -> SystemTime {
-            self.0
-        }
-    }
-
-    /// A sync child that starts and does nothing.
-    struct NoChild;
-
-    impl Spawner for NoChild {
-        fn spawn_sync(&self, _ws_id: &str) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    fn env(f: &Fx) -> Env {
-        Env { paths: f.paths.clone(), clock: Box::new(At(UNIX_EPOCH + Duration::from_secs(1_800_000_000))), spawner: Box::new(NoChild) }
     }
 
     /// Writes the member cache of `f` with `hosts`.
@@ -182,19 +172,38 @@ mod at_session_start {
         write_cache(&SyncPaths::new(&f.paths, ID).unwrap(), &c).unwrap();
     }
 
+    /// The clock of the plugin in these tests.
+    const NOW: u64 = 1_800_000_000;
+
     /// The member part of `SessionStart` with the session text `TEXT`: `additionalContext` of the stdout JSON for
-    /// Claude Code, the result for OpenCode.
-    fn text(f: &Fx) -> String {
+    /// Claude Code, the result for OpenCode. `starts` sees each sync child that the plugin starts, and how much
+    /// output was written at that moment.
+    fn text_with(f: &Fx, starts: &Starts, out: &mut Out) -> String {
         let view = SessionView::load(&f.dir).unwrap();
-        let mut out = Vec::new();
-        let r = workspace::session_start_with_sync(&json!({}), &f.dir, &view, &f.paths, &f.zygo, &mut out, "TEXT", &env(f)).unwrap();
+        let r = workspace::session_start_with_sync(
+            &json!({}),
+            &f.dir,
+            &view,
+            &f.paths,
+            &f.zygo,
+            out,
+            "TEXT",
+            Some(starts.seam()),
+            Some(mp::clock_at(NOW)),
+        )
+        .unwrap();
         match f.agent {
             k if k == "claude-code".parse::<Agent>().unwrap() => {
-                let v: Value = serde_json::from_slice(&out).unwrap();
+                let v: Value = serde_json::from_slice(&out.bytes()).unwrap();
                 v["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string()
             }
             _ => r.unwrap(),
         }
+    }
+
+    fn text(f: &Fx) -> String {
+        let mut out = Out::default();
+        text_with(f, &Starts::new(&out, false), &mut out)
     }
 
     #[test] // S§19 #27, S§10.4: sync on and `b`'s registry with `bob` in the cache
@@ -259,5 +268,61 @@ mod at_session_start {
         let got = text(&f);
         assert_eq!(got, format!("TEXT\n\n{}\n\nzygo: 1 new messages; read them with mail_read", item(Some(ONE))));
         assert!(!got.contains("private"), "{got}");
+    }
+    #[test] // S§10.4, D64: a session with no plugin names no address
+    fn no_clause_without_the_plugin() {
+        let f = fx_with("claude-code".parse::<Agent>().unwrap(), ON, false);
+        cache(&f, &[("b", &["bob"])]);
+        assert_eq!(text(&f), format!("TEXT\n\n{}", item(None)));
+    }
+
+    #[test] // D64: the plugin of that name from another marketplace is not the plugin
+    fn no_clause_with_a_same_named_plugin_of_another_marketplace() {
+        let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
+        cache(&f, &[("b", &["bob"])]);
+        let mut set = zygo_core::plugin_set::ActiveSet::load(&f.dir).unwrap();
+        set.plugins.iter_mut().for_each(|p| p.marketplace = "aaa".into());
+        set.save(&f.dir).unwrap();
+        let mut out = Out::default();
+        let starts = Starts::new(&out, false);
+        assert_eq!(text_with(&f, &starts, &mut out), format!("TEXT\n\n{}", item(None)));
+        assert_eq!(starts.count(), 0);
+    }
+
+    #[test] // S§8.1 row 2, S-C1: the sync child starts after the output is written, by the gap
+    fn the_sync_child_starts_after_the_output_and_holds_the_gap() {
+        let f = fx("claude-code".parse::<Agent>().unwrap(), ON);
+        let mut out = Out::default();
+        let starts = Starts::new(&out, false);
+        let first = text_with(&f, &starts, &mut out);
+        assert_eq!(first, format!("TEXT\n\n{}", item(None)));
+        let started = starts.started.lock().unwrap().clone();
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0].0, ID);
+        assert!(started[0].1 > 0 && started[0].1 == out.bytes().len(), "the child starts after the whole output: {started:?}");
+        // Inside the gap (60 s) of the start that the plugin wrote: no second child.
+        let sp = SyncPaths::new(&f.paths, ID).unwrap();
+        assert_eq!(zygo_hooks::mail_sync::read_last_start(&sp), Some(NOW));
+        let mut out2 = Out::default();
+        let again = Starts::new(&out2, false);
+        text_with(&f, &again, &mut out2);
+        assert_eq!(again.count(), 0);
+        // After the gap.
+        write_last_start(&sp, NOW - 61).unwrap();
+        let mut out3 = Out::default();
+        let later = Starts::new(&out3, false);
+        text_with(&f, &later, &mut out3);
+        assert_eq!(later.count(), 1);
+    }
+
+    #[test] // S§8.1 row 2: no child with sync off, with no plugin, for a subagent or for OpenCode (per request)
+    fn no_sync_child_with_sync_off_no_plugin_or_opencode() {
+        for (agent, config, plugin) in [("claude-code", OFF, true), ("claude-code", ON, false), ("opencode", ON, true)] {
+            let f = fx_with(agent.parse::<Agent>().unwrap(), config, plugin);
+            let mut out = Out::default();
+            let starts = Starts::new(&out, false);
+            text_with(&f, &starts, &mut out);
+            assert_eq!(starts.count(), 0, "{agent} {config:?} {plugin}");
+        }
     }
 }

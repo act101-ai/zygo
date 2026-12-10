@@ -9,7 +9,6 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use tempfile::TempDir;
-use zygo_config::SyncOff;
 use zygo_core::ids::valid_member_name;
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
@@ -19,7 +18,7 @@ use zygo_workspace::enlist::{self, member_slug, name_candidates, Enlisted, JoinE
 use zygo_workspace::identity::{valid_pane_key, workspace_id};
 use zygo_workspace::mail::wake::{self, Outcome, RealProbe};
 mod mail_send;
-use zygo_workspace::mail::{mail_dir, store as mail_store, sync_for_workspace};
+use zygo_workspace::mail::{mail_dir, store as mail_store};
 use zygo_workspace::mux;
 use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind, Phase, Store};
 
@@ -462,28 +461,6 @@ fn enlist_join_refuses_a_state_that_cannot_be_read() {
     assert!(matches!(try_join(&p, &root, SID, None), Err(JoinError::Failed(_))));
     assert!(matches!(try_join(&p, &root, SID, Some("elena")), Err(JoinError::Failed(_))));
     assert_eq!(fs::read(dir.join("workspace.json")).unwrap(), b"{");
-}
-
-#[test] // E AU13, S-G6: a state that a launch made does not sync until `zygo up` or `zygo mail sync` confirms it
-fn enlist_sync_for_workspace_is_unconfirmed_for_an_enlisted_state() {
-    let t = TempDir::new().unwrap();
-    let p = paths(t.path());
-    let root = repo(&t.path().join("src"), "app");
-    let _live = live_session(&p, SID);
-    let e = join(&p, &root, SID);
-    let store = Store::open(&p, &e.ws_id);
-    let mut ws = store.read().unwrap().unwrap();
-    assert!(ws.auto_enlisted);
-    // No sync key: not on, as for every workspace.
-    let off = zygo_config::Config::default();
-    assert_eq!(sync_for_workspace(&off, &ws).err(), Some(SyncOff::NotOn));
-    // The sync key of a workspace with this name: off until a person confirms the state.
-    let mut on = zygo_config::Config::default();
-    on.mail.host = Some("box".into());
-    on.mail.workspace.entry("app".into()).or_default().sync = Some("zygo/mail".into());
-    assert_eq!(sync_for_workspace(&on, &ws).err(), Some(SyncOff::Unconfirmed));
-    ws.auto_enlisted = false;
-    assert!(sync_for_workspace(&on, &ws).is_ok());
 }
 
 #[test] // `[mail] keep`: mail older than the keep age does not pass to the session that takes a stale record's mailbox

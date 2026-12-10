@@ -318,18 +318,6 @@ fn remove_entry(path: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// The mail sync settings of the workspace `ws` (E AU13, S-G6): [`zygo_config::sync_for`] of its name, but
-/// `SyncOff::Unconfirmed` when user config turns sync on and a launch made the state (`auto_enlisted`). A clone whose
-/// folder has the name of a configured workspace thus starts no sync until a person runs `zygo up` or `zygo mail
-/// sync` there. With no sync key the answer is `NotOn`, as before.
-pub fn sync_for_workspace(cfg: &zygo_config::Config, ws: &Workspace) -> Result<zygo_config::SyncSettings, zygo_config::SyncOff> {
-    match zygo_config::sync_for(cfg, &ws.name) {
-        Err(zygo_config::SyncOff::NotOn) => Err(zygo_config::SyncOff::NotOn),
-        _ if ws.auto_enlisted => Err(zygo_config::SyncOff::Unconfirmed),
-        r => r,
-    }
-}
-
 /// Runs `f` with `mail/lock` held exclusive (at most `bound`), for the removal of a direct member's record with its
 /// maildir (E§5.5, E§5.6: `mail/lock` first, then `lock`). A delivery holds `mail/lock` shared from its record read to
 /// its last link, so no message lands between the unread check and the removal of `f`. `f` gets `true` when the lock

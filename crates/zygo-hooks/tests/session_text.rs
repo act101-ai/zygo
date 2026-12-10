@@ -1,3 +1,8 @@
+#[cfg(unix)]
+mod common {
+    pub mod mail_plugin;
+}
+
 use serde_json::Value;
 
 /// Delivers one message to each target of `to` as the plugin `zygo-mail` does (the core has no send): the ids, in target
@@ -880,6 +885,7 @@ fn opencode_fixed_item_8_holds_the_other_machines_clause() {
     use zygo_hooks::mail_sync::{write_cache, MemberCache, SyncPaths};
     let x = mx("opencode".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
     std::fs::write(&x.paths.config_file, "[mail]\nhost = \"studio\"\n\n[mail.workspace.app]\nsync = \"zygo/mail\"\n").unwrap();
+    common::mail_plugin::save(&x.dir); // the remote addresses are the plugin's (S§10.4)
     let cache = |names: &[&str]| {
         let c = MemberCache { hosts: [("b".to_string(), names.iter().map(|n| n.to_string()).collect())].into_iter().collect() };
         write_cache(&SyncPaths::new(&x.paths, WS_ID).unwrap(), &c).unwrap();

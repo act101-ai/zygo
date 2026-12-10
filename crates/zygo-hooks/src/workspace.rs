@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use crate::mail_sync::{ChildSpawner, Env, SystemClock};
+use crate::mail::LazyMailPlugin;
 use anyhow::{anyhow, bail};
 use serde_json::Value;
 use zygo_core::client::SessionText;
@@ -249,27 +249,6 @@ fn unread_ids(c: &Ctx) -> Vec<String> {
 /// The main loop: the input object has no `agent_id` key (W§9.1, the test of W§8.3; D5).
 fn main_loop(p: &Value) -> bool {
     !p.as_object().is_some_and(|o| o.contains_key("agent_id"))
-}
-
-/// The production mail sync seams of the hook (mail sync design S§18): the system clock and the `<zygo> mail sync`
-/// child.
-fn sync_env(paths: &Paths, zygo: &Path) -> Env {
-    Env { paths: paths.clone(), clock: Box::new(SystemClock), spawner: Box::new(ChildSpawner { zygo: zygo.to_path_buf() }) }
-}
-
-/// Starts the mail sync child of the member's workspace by the gap of S§8.4 (S§8.1). A config that does not load,
-/// no `[mail.workspace.*]` table, no `workspace.json` or sync off: nothing, and no line. `workspace.json` is read
-/// only when some `[mail.workspace.*]` table exists. A failure of the start gives one `errors.log` line (S-C1).
-fn start_sync(c: &Ctx, sync: &Env) {
-    let Ok(m) = zygo_config::load(&zygo_config::LoadContext { paths: c.paths.clone(), repo: None, team: None }) else {
-        return;
-    };
-    if m.config.mail.workspace.is_empty() {
-        return;
-    }
-    let Ok(Some(ws)) = c.store.read() else { return };
-    let Ok(s) = zygo_workspace::mail::sync_for_workspace(&m.config, &ws) else { return };
-    crate::mail_sync::trigger(sync, &c.ws_id, Some(s.sync_gap), &|t| elog(c, t));
 }
 
 /// The id at `key` of a payload (an agent session id, C8, D9, or a subagent id, D7): a non-empty string; a missing
@@ -551,10 +530,11 @@ pub fn session_start(
     out: &mut dyn Write,
     text: &str,
 ) -> anyhow::Result<Option<String>> {
-    session_start_with_sync(payload, dir, view, paths, zygo, out, text, &sync_env(paths, zygo))
+    session_start_with_sync(payload, dir, view, paths, zygo, out, text, None, None)
 }
 
-/// `session_start` with the mail sync seams `sync` (S-C9): the clock and the spawn of the sync child.
+/// `session_start` with the seams of the plugin `zygo-mail` (S-C9, D49): `exec` takes its program starts (the sync
+/// child) and `clock` its clock; `None` is production.
 #[allow(clippy::too_many_arguments)]
 pub fn session_start_with_sync(
     payload: &Value,
@@ -564,7 +544,8 @@ pub fn session_start_with_sync(
     zygo: &Path,
     out: &mut dyn Write,
     text: &str,
-    sync: &Env,
+    exec: Option<zygo_plugin_host::ExecFn>,
+    clock: Option<zygo_plugin_host::Clock>,
 ) -> anyhow::Result<Option<String>> {
     // The OpenCode call runs per model request: a marker that fails its check writes no line there (D6).
     let log = match view.agent.spec().session_text {
@@ -576,12 +557,12 @@ pub fn session_start_with_sync(
     // M§8a item 1: item 8 after the mechanics text, before the resume note, from `workspace.json` read at this start,
     // with the S§10.4 clause when sync is on and the member cache is not empty.
     // A read error or no state gives no item and no line of its own (record_session's read writes the one line, C6).
+    let mut mail = LazyMailPlugin::new(dir, paths, zygo, exec, clock);
     let mut built = || {
-        c.store
-            .read()
-            .ok()
-            .flatten()
-            .and_then(|ws| crate::mail::session_item_for(&ws, &c.pane, view.agent, &crate::mail::remote_addresses(c.paths, &c.ws_id, &ws)))
+        c.store.read().ok().flatten().and_then(|ws| {
+            let remote = mail.get().map(|p| p.remote(&c.ws_id)).unwrap_or_default();
+            crate::mail::session_item_for(&ws, &c.pane, view.agent, &remote)
+        })
     };
     // FX-9: OpenCode calls this per model request; the main-loop SessionStart of M§8a item 1 is the first request of
     // an OpenCode session id, and later requests of that id reuse its stored item 8.
@@ -623,8 +604,10 @@ pub fn session_start_with_sync(
             }
             // S§8.1 row 2, S§10.2 item 2: this is the member `session` event of Claude Code (W§9.1); the main loop
             // starts the sync child by the gap, after the output is written (S-C1).
-            if main_loop(payload) {
-                start_sync(&c, sync);
+            if main_loop(payload)
+                && let Some(p) = mail.get()
+            {
+                p.start(&c.ws_id);
             }
             Ok(None)
         }

@@ -55,13 +55,24 @@ fn client_lists(ctx: &McpCtx, name: &str) -> bool {
     name != zygo_core::module::tools::COMPACT || ctx.agent.spec().lists_compact_tool
 }
 
+/// D64: a tool that a first-party plugin owns (`first_party_owner`: `compact`, the work tools, the mail tools,
+/// `workspace_down`) is listed only from that plugin as its first-party identity, never from a plugin of that name
+/// from another source. A tool that no first-party plugin owns is listed from any plugin.
+fn first_party_owns(session: &Session, c: &Contribution) -> bool {
+    match zygo_core::module::first_party_owner(&c.name) {
+        None => true,
+        Some(owner) => c.plugin == owner && session.is_first_party(owner),
+    }
+}
+
 /// The plugin tools of `session`, in the order of PH§6.3, without those of a plugin whose toggle is off (D21) and
-/// without a tool that the client does not list ([`client_lists`]) or that has a core shim ([`crate::tools::shimmed`]). The
+/// without a tool that the client does not list ([`client_lists`]), that has a core shim ([`crate::tools::shimmed`]) or
+/// that a first-party plugin owns and another plugin gives ([`first_party_owns`]). The
 /// definition of each tool is the entry of its name in the plugin's `list()`. A tool with no entry, or whose schema is
 /// not a JSON object, is not listed, with one stderr line; so are the tools of a plugin whose `list()` faults.
 pub fn tools(ctx: &McpCtx, mut session: Session) -> Vec<PluginTool> {
     let mut contributions = crate::tools::with_host(ctx, |h| session.contributions(Point::Tool, &|k| toggle_on(h, k)));
-    contributions.retain(|c| client_lists(ctx, &c.name) && !crate::tools::shimmed(&c.name));
+    contributions.retain(|c| client_lists(ctx, &c.name) && !crate::tools::shimmed(&c.name) && first_party_owns(&session, c));
     let mut listed: Vec<(String, Option<Vec<zygo_plugin_host::ToolDef>>)> = Vec::new();
     for c in &contributions {
         if listed.iter().any(|(p, _)| *p == c.plugin) {

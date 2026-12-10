@@ -505,3 +505,15 @@ fn enlist_mail_tools_are_listed_for_a_direct_member() {
         assert_eq!(d.input_schema, tool(&pane, &d.name).def().input_schema, "{}", d.name);
     }
 }
+
+/// D64: the mail tools come from the first-party `zygo-mail` only: the same plugin as `aaa:zygo-mail` in the session's
+/// set gives no `mail_*` tool.
+#[test]
+fn a_same_named_plugin_of_another_marketplace_gives_no_mail_tool() {
+    let x = setup();
+    assert_eq!(names(&tools(&x, MailConfig::default())), ["mail_send", "mail_read", "mail_list"], "the first-party plugin gives the tools");
+    let mut set = zygo_core::plugin_set::ActiveSet::load(&x.sd).unwrap();
+    set.plugins.iter_mut().filter(|p| p.name == "zygo-mail").for_each(|p| p.marketplace = "aaa".to_string());
+    set.save(&x.sd).unwrap();
+    assert!(names(&tools(&x, MailConfig::default())).is_empty(), "aaa:zygo-mail listed a mail tool");
+}

@@ -1,6 +1,6 @@
 //! The verb `mail`: `zygo mail ls|read|send|sync` and `/zygo:mail` (M§8; D1 to D5 of ML-12; mail sync design S§8.1).
 //! The core keeps the parse of the command line, the workspace lookup, `--file` and `--stdin`, the poll of `zygo mail
-//! watch` (its sync step is the start of the hooks, `zygo_hooks::mail_sync`), the confirmation of a launch-made state by `zygo mail sync` (E AU13) and the hidden `zygo mail wake`; it calls this
+//! watch` (its sync step is the entry `start <id> watch` below), the confirmation of a launch-made state by `zygo mail sync` (E AU13) and the hidden `zygo mail wake`; it calls this
 //! verb with the workspace id and the parsed values:
 //!
 //! - `ls <id>`: the member lines (`<key> <name or -> <unread>`), or `no members`, then the sync line (S§10.3) when
@@ -15,6 +15,10 @@
 //! - `sync <id> [--prune | --take-host | --new-identity | --drop-host <host> [--yes]]`: `zygo mail sync`: its lines
 //!   on stdout and stderr; the question of `--drop-host` goes to the terminal (CLI mode) and reads its answer there.
 //! - `sync-child <id>`: the hidden `zygo mail sync --ws-id <id> --background`; it prints nothing.
+//! - `remote <id>`: the remote addresses of the member cache when sync is on for the workspace, each once, one on each
+//!   line (S§10.4); the session-start hook calls it.
+//! - `start <id> <origin>`: the start of the sync child by the gap of S§8.4 when sync is on for the workspace; it prints
+//!   nothing, and a failure is one `errors.log` line that starts with `<origin>` (the hooks and `zygo mail watch` call it).
 //!
 //! An error is its line on stderr with exit 1; a usage error has exit 2.
 
@@ -119,6 +123,16 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
             }
             send(host, &p, pane, &to, subject, body)
         }
+        ["remote", _] => {
+            // The remote addresses of the session text (S§10.4): the plugin's gate and list, one address on each line.
+            let list = cli::remote_addresses(&sync_paths, &ws);
+            Output::out(list.iter().map(|a| format!("{a}\n")).collect())
+        }
+        ["start", _, origin] if valid_origin(origin) => {
+            // The start of the sync child by the gap (S§8.1 rows 2 and 3, S§8.4): it prints nothing.
+            cli::sync_start(&Env::production(sync_paths), &ws, origin);
+            Output::default()
+        }
         ["sync", _, flags @ ..] => {
             let Some(sa) = SyncArgs::parse(flags) else { return usage() };
             let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -129,8 +143,13 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
     }
 }
 
+/// The origin of a `start` call: the prefix of its `errors.log` line, 1 to 16 of a-z and `-`.
+fn valid_origin(o: &str) -> bool {
+    (1..=16).contains(&o.len()) && o.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+}
+
 fn usage() -> Output {
-    Output::err("zygo-mail: the verb mail takes ls, key, read, send, sync or sync-child with the workspace id".into(), 2)
+    Output::err("zygo-mail: the verb mail takes ls, key, read, send, sync, remote, start or sync-child with the workspace id".into(), 2)
 }
 
 /// `ls` (D3, D4; M§8): per member in key order `<key> <name or -> <unread>`; `no members` when there is none.

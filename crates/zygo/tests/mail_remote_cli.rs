@@ -19,9 +19,9 @@ use zygo::cmd::mail::{plugin_verb, send_cli, watch_sync_step, watch_with, SendEn
 use zygo_config::{Config, LoadContext, MailConfig};
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
-use zygo_hooks::mail_sync::{pending, read_last_start, write_cache, write_last_start, Clock, Env, MemberCache, Spawner, SyncPaths};
+use zygo_hooks::mail_sync::{pending, read_last_start, write_cache, write_last_start, MemberCache, Spawner, SyncPaths};
 use zygo_plugin_host::session::SessionOpts;
-use zygo_plugin_host::{ExecCall, Form, ProcessOutput};
+use zygo_plugin_host::{ExecCall, ExecFn, Form, ProcessOutput};
 use zygo_redact::secret::DeadlinePolicy;
 use zygo_workspace::mail::{mail_dir, Message};
 use zygo_workspace::state::{MemberRecord, Workspace};
@@ -622,96 +622,117 @@ fn watch_with_runs_the_sync_step_before_each_look() {
     assert_eq!(steps, 1);
 }
 
-/// A clock that moves 10 s at each read: read `n` (from 0) is `T0 + 10 n`; `reads` counts the reads.
-struct Steps(Arc<AtomicU64>);
-impl Clock for Steps {
-    fn now(&self) -> SystemTime {
-        at(T0 + 10 * self.0.fetch_add(1, Ordering::SeqCst))
-    }
-}
-/// The spawn seam of the watch: each start records the clock reads so far and returns at once; `fail` makes the start
-/// an error.
-struct Starts {
-    reads: Arc<AtomicU64>,
-    seen: Arc<Mutex<Vec<u64>>>,
-    fail: bool,
-}
-impl Spawner for Starts {
-    fn spawn_sync(&self, ws_id: &str) -> std::io::Result<()> {
-        assert_eq!(ws_id, WS_ID);
-        self.seen.lock().unwrap().push(self.reads.load(Ordering::SeqCst));
-        if self.fail {
-            Err(std::io::Error::other("seam: no child"))
-        } else {
-            Ok(())
+/// The exec seam of the plugin in a watch (D49): each detached `zygo mail sync --ws-id <id> --background` records the
+/// clock reads so far and returns at once; `fail` makes the start an error. Any other program is refused.
+fn start_seam(reads: Arc<AtomicU64>, seen: Arc<Mutex<Vec<u64>>>, fail: bool) -> ExecFn {
+    Arc::new(move |c: &ExecCall| match c.args.as_slice() {
+        [m, s, flag, id, bg] if c.detached && c.program == "zygo" && m == "mail" && s == "sync" && flag == "--ws-id" && bg == "--background" => {
+            assert_eq!(id, WS_ID);
+            seen.lock().unwrap().push(reads.load(Ordering::SeqCst));
+            if fail {
+                Err("seam: no child".into())
+            } else {
+                Ok(ProcessOutput { status: 0, stdout: Vec::new(), stderr: Vec::new() })
+            }
         }
-    }
+        _ => Err(format!("{} {:?}: not a program of the test seam", c.program, c.args)),
+    })
 }
 /// The clock reads and the starts of one watch of `x`.
 struct Watched {
-    reads: Arc<AtomicU64>,
-    seen: Arc<Mutex<Vec<u64>>>,
+    reads: u64,
+    seen: Vec<u64>,
     code: i32,
     out: String,
 }
-/// `watch_with` of ELENA with `watch_sync_step` over the `Steps` clock and the `Starts` seam, a timeout of `looks` s
-/// and an `Instant` clock that moves 1 s at each call (no test time is read): `looks` looks when no mail lands.
-fn watch_steps(x: &X, looks: u64, fail: bool) -> Watched {
+/// One plugin session for the watches of one test (opening the plugin costs most of a test's time): the step of
+/// `watch_sync_step` over a plugin clock that moves 10 s at each read (read `n`, from 0, is `T0 + 10 n`) and the start
+/// seam. Each [`Watcher::watch`] starts the count of the reads and of the starts again; the config and the state files
+/// are read at each call of the step, so a test changes them between two watches.
+struct Watcher {
+    step: Box<dyn FnMut()>,
+    reads: Arc<AtomicU64>,
+    seen: Arc<Mutex<Vec<u64>>>,
+}
+fn watcher(x: &X, fail: bool) -> Watcher {
     let (reads, seen) = (Arc::new(AtomicU64::new(0)), Arc::new(Mutex::new(Vec::new())));
-    let env = Env {
-        paths: x.h.paths.clone(),
-        clock: Box::new(Steps(Arc::clone(&reads))),
-        spawner: Box::new(Starts { reads: Arc::clone(&reads), seen: Arc::clone(&seen), fail }),
+    let clock_reads = Arc::clone(&reads);
+    let opts = SessionOpts {
+        exec_seam: Some(start_seam(Arc::clone(&reads), Arc::clone(&seen), fail)),
+        clock: Some(Arc::new(move || at(T0 + 10 * clock_reads.fetch_add(1, Ordering::SeqCst)))),
+        ..Default::default()
     };
-    let base = Instant::now();
-    let calls = Cell::new(0u64);
-    let now = || {
-        let n = calls.get();
-        calls.set(n + 1);
-        base + Duration::from_secs(n)
-    };
-    let mut o = Vec::new();
-    let mut step = watch_sync_step(&env, &x.w);
-    let code = watch_with(&mail_dir(&x.h.paths, WS_ID), ELENA, Duration::from_secs(looks), Duration::ZERO, &now, &mut o, &mut step);
-    Watched { reads, seen, code, out: String::from_utf8(o).unwrap() }
+    Watcher { step: Box::new(watch_sync_step(&x.h.paths, &x.w, opts)), reads, seen }
+}
+impl Watcher {
+    /// `watch_with` of ELENA with the step, a timeout of `looks` s and an `Instant` clock that moves 1 s at each call
+    /// (no test time is read): `looks` looks when no mail lands.
+    fn watch(&mut self, x: &X, looks: u64) -> Watched {
+        self.reads.store(0, Ordering::SeqCst);
+        self.seen.lock().unwrap().clear();
+        let base = Instant::now();
+        let calls = Cell::new(0u64);
+        let now = || {
+            let n = calls.get();
+            calls.set(n + 1);
+            base + Duration::from_secs(n)
+        };
+        let mut o = Vec::new();
+        let code = watch_with(&mail_dir(&x.h.paths, WS_ID), ELENA, Duration::from_secs(looks), Duration::ZERO, &now, &mut o, &mut self.step);
+        Watched { reads: self.reads.load(Ordering::SeqCst), seen: self.seen.lock().unwrap().clone(), code, out: String::from_utf8(o).unwrap() }
+    }
 }
 fn starts(w: &Watched) -> Vec<u64> {
-    w.seen.lock().unwrap().clone()
+    w.seen.clone()
+}
+/// A new state of the rate limit: no `last_start`.
+fn forget_last_start(x: &X) {
+    std::fs::remove_file(&x.sp.last_start).unwrap();
 }
 
 #[test] // W5: S§8.1 row 3, S§8.4 (review round 2 F1): the per-workspace rate limit of `mail/sync/last_start`
 fn watch_starts_the_sync_child_under_the_workspace_rate_limit() {
     let x = setup();
+    let mut wr = watcher(&x, false);
     assert_eq!(read_last_start(&x.sp), None);
-    let w = watch_steps(&x, 6, false); // looks at T0, T0 + 10 s, .., T0 + 50 s
+    let w = wr.watch(&x, 6); // looks at T0, T0 + 10 s, .., T0 + 50 s
     assert_eq!((w.code, starts(&w)), (1, vec![1])); // one start at T0, none until T0 + sync_gap (60 s)
     assert_eq!(read_last_start(&x.sp), Some(T0)); // written for the hooks and the other watches
-    let w = watch_steps(&x, 6, false); // a watch started again at T0: the start of T0 is recent
+    let w = wr.watch(&x, 6); // a watch started again at T0: the start of T0 is recent
     assert_eq!(starts(&w), Vec::<u64>::new());
     assert_eq!(read_last_start(&x.sp), Some(T0));
+}
+
+#[test] // W5: the next start is at T0 + sync_gap
+fn watch_starts_a_second_child_after_the_gap() {
     let x = setup();
-    let w = watch_steps(&x, 7, false); // looks at T0, .., T0 + 60 s
+    let w = watcher(&x, false).watch(&x, 7); // looks at T0, .., T0 + 60 s
     assert_eq!(starts(&w), vec![1, 7]); // after the reads of T0 and T0 + 60 s
     assert_eq!(read_last_start(&x.sp), Some(T0 + 60));
     assert!(errors(&x).is_empty());
+}
+
+#[test] // W5: a start that a hook made is the start of the watch
+fn watch_holds_a_start_that_a_hook_made() {
     let x = setup();
     write_last_start(&x.sp, T0).unwrap(); // a hook started a child at T0: it syncs already
-    let w = watch_steps(&x, 7, false);
+    let w = watcher(&x, false).watch(&x, 7);
     assert_eq!(starts(&w), vec![7]); // no start at T0; the next at T0 + sync_gap
     assert_eq!(read_last_start(&x.sp), Some(T0 + 60));
     assert!(errors(&x).is_empty());
 }
 
 #[test] // W6: S§8.1 row 3 (review F1/F3): the looks go on after each start; the step does not wait for the child
-        // (the production `ChildSpawner` does not wait: `spawn_reaped`, tested in `zygo_hooks::mail_sync`)
+        // (the host starts the child detached and reaps it on a thread, so a start returns at once)
 fn watch_looks_go_on_after_each_start() {
     let x = setup();
-    let w = watch_steps(&x, 13, false); // the counting seam returns at once
-    assert_eq!((w.code, w.reads.load(Ordering::SeqCst)), (1, 13)); // one clock read per look: all 13 looks ran
+    let mut wr = watcher(&x, false);
+    let w = wr.watch(&x, 13); // the recording seam returns at once
+    assert_eq!((w.code, w.reads), (1, 13)); // one clock read per look: all 13 looks ran
     assert_eq!(starts(&w), vec![1, 7, 13]);
-    let x = setup();
+    forget_last_start(&x);
     deliver(&x.h.paths, &x.w, None, "elena", SUBJECT, BODY, at(T0));
-    let w = watch_steps(&x, 7, false);
+    let w = wr.watch(&x, 7);
     assert_eq!((w.code, starts(&w)), (0, vec![1])); // the first look after the start shows the mail
     assert!(w.out.ends_with(&format!(" cli {SUBJECT}\n")), "{}", w.out);
 }
@@ -719,10 +740,11 @@ fn watch_looks_go_on_after_each_start() {
 #[test] // W7: S§8.1 row 3 (review F1/F3): sync off, or a config that does not load, starts no child
 fn watch_with_sync_off_or_a_bad_config_starts_no_child() {
     let x = setup();
+    let mut wr = watcher(&x, false);
     for text in ["", "[mail]\nhost = \"a\"\n", "[mail.workspace.app]\nsync = \"zygo/mail\"\n", "[mail\n"] {
         config(&x, text);
-        let w = watch_steps(&x, 3, false);
-        assert_eq!((w.code, starts(&w), w.reads.load(Ordering::SeqCst)), (1, vec![], 0), "{text:?}");
+        let w = wr.watch(&x, 3);
+        assert_eq!((w.code, starts(&w), w.reads), (1, vec![], 0), "{text:?}");
     }
     assert_eq!(read_last_start(&x.sp), None);
     assert!(errors(&x).is_empty());
@@ -732,9 +754,9 @@ fn watch_with_sync_off_or_a_bad_config_starts_no_child() {
         // `last_start` is written before the start, as for a hook; the looks go on
 fn watch_child_that_does_not_start_writes_one_errors_log_line_per_start() {
     let x = setup();
-    let w = watch_steps(&x, 7, true);
-    assert_eq!((w.code, w.reads.load(Ordering::SeqCst), starts(&w)), (1, 7, vec![1, 7]));
+    let w = watcher(&x, true).watch(&x, 7);
+    assert_eq!((w.code, w.reads, starts(&w)), (1, 7, vec![1, 7]));
     assert_eq!(read_last_start(&x.sp), Some(T0 + 60));
     let log = errors(&x);
-    assert_eq!(log.matches("mail watch: cannot start the mail sync child: seam: no child").count(), 2, "{log}");
+    assert_eq!(log.matches("watch: cannot start the mail sync child: seam: no child").count(), 2, "{log}");
 }
