@@ -581,8 +581,8 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         Err(e) => return Err(e),
     };
     lead_edit_at_start(input, dir, &v);
-    if v.workspace.is_none() {
-        // Restore design D5, D10: a direct session keeps the agent session id in its restore record. OpenCode calls
+    if v.workspace.as_ref().is_none_or(|w| w.member.direct) {
+        // Restore design D5, D10: a direct session (no workspace, or an enlisted direct member) keeps the agent session id in its restore record. OpenCode calls
         // this on every request, so a store error is logged for Claude Code only.
         let log = matches!(v.agent.spec().session_text, SessionText::StartHook);
         workspace::record_agent_session(paths, &v.session, agent_session_id(&input.raw), log.then_some(dir));

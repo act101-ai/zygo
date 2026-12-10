@@ -673,11 +673,21 @@ mod tests {
     /// Runs `session_start::run_member` for a direct session (a view with no workspace): `agent` gets `bytes` as its
     /// hook payload, with `event` as the `--event` flag.
     fn start(t: &tempfile::TempDir, agent: &str, event: Option<&str>, bytes: &str) {
+        start_in(t, agent, event, bytes, None);
+    }
+
+    /// `start` with the workspace part of the view: `Some(direct)` is a member, direct or on a pane.
+    fn start_in(t: &tempfile::TempDir, agent: &str, event: Option<&str>, bytes: &str, member: Option<bool>) {
         let paths = paths(t.path());
         let dir = SessionDir::new(paths.sessions_dir.join(SID));
         dir.create().unwrap();
         let agent = agent.parse::<Agent>().unwrap();
-        let view = SessionView { session: SID.into(), agent, main_role: "lead".into(), ..Default::default() };
+        let workspace = member.map(|direct| zygo_core::session_view::ViewWorkspace {
+            member: zygo_core::session_view::Member { ws_id: "0123456789abcdef".into(), pane: "kaaaaaaaa".into(), direct, ..Default::default() },
+            resume_note: None,
+            extra: Default::default(),
+        });
+        let view = SessionView { session: SID.into(), agent, main_role: "lead".into(), workspace, ..Default::default() };
         view.save(&dir).unwrap();
         let mut input = zygo_core::hook::HookInput::parse(agent, bytes.as_bytes()).unwrap();
         input.cli_event = event.map(Into::into);
@@ -712,6 +722,16 @@ mod tests {
         RestoreStore::at(&paths(t.path())).write(&rec(None)).unwrap();
         start(&t, "opencode", None, OC);
         start(&t, "opencode", None, &OC.replace("ses_1", "ses_2"));
+        assert_eq!(stored(&t), vec![Some("ses_1".to_string())]);
+    }
+
+    #[test]
+    fn restore_record_a_direct_member_records_the_id_and_a_pane_member_does_not() {
+        let t = tempfile::tempdir().unwrap();
+        RestoreStore::at(&paths(t.path())).write(&rec(None)).unwrap();
+        start_in(&t, "opencode", None, OC, Some(false));
+        assert_eq!(stored(&t), vec![None], "a pane member records nothing (D10)");
+        start_in(&t, "opencode", None, OC, Some(true));
         assert_eq!(stored(&t), vec![Some("ses_1".to_string())]);
     }
 
