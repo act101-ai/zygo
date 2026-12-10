@@ -444,6 +444,8 @@ enum Cmd {
     Ls,
     /// Attach to a running workspace
     Attach(attach::AttachArgs),
+    /// List the sessions that a crash or a closed terminal left, delete their records, or resume them as windows of a tmux session
+    Restore(restore::RestoreArgs),
     /// Loadouts and their source
     Loadout(loadout::LoadoutArgs),
     /// Decision records: new, ls, show, deps, check
@@ -785,6 +787,7 @@ pub fn run() -> i32 {
         Cmd::Down(a) => return down::run(a),
         Cmd::Ls => return finish(ls::verb(&cli_ctx(), &[])),
         Cmd::Attach(a) => return attach::run(a),
+        Cmd::Restore(a) => return restore::run(a),
         Cmd::Loadout(a) => return loadout::run(a),
         Cmd::Decision { args } => return decision::run(args),
         _ => {}

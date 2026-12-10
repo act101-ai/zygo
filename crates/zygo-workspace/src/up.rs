@@ -1367,7 +1367,7 @@ struct Slice {
 }
 
 /// WS§6.3 item 4: the own socket of workspace `id` in runtime folder `runtime_dir`.
-fn own_socket(runtime_dir: &Path, id: &str) -> PathBuf {
+pub fn own_socket(runtime_dir: &Path, id: &str) -> PathBuf {
     runtime_dir.join("zygo").join(format!("tmux-{id}.sock"))
 }
 
