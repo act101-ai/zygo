@@ -243,7 +243,7 @@ enum Seen {
 
 /// The reason of a failed call (D11).
 fn reason_of(e: &MuxError) -> &'static str {
-    if matches!(e, MuxError::TimedOut) {
+    if matches!(e, MuxError::TimedOut(_)) {
         "tmux timed out"
     } else {
         "tmux error"
@@ -344,7 +344,7 @@ fn ask(
     match mux.session_exists(&ws.tmux_session) {
         SessionAnswer::Gone => return Seen::Gone,
         SessionAnswer::Error { message } => {
-            let reason = if message == MuxError::TimedOut.to_string() { "tmux timed out" } else { "tmux error" };
+            let reason = if MuxError::is_timed_out_message(&message) { "tmux timed out" } else { "tmux error" };
             failed.insert(sock.to_path_buf(), reason);
             return Seen::Unknown(reason);
         }

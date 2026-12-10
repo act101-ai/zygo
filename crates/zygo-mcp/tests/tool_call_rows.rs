@@ -288,7 +288,7 @@ fn tool_call_rows_plugin_tool_with_no_registry_row_writes_a_row_under_the_plugin
         vec![Box::new(Plugin("lint", "acme:lint")), Box::new(Plugin("compact", "zygo:zygo-compact")), Box::new(Named("echo"))];
     let input = [
         req(Some(1), Some("lint"), json!({})),
-        req(Some(2), Some("compact"), json!({})), // registry row: the label does not replace it
+        req(Some(2), Some("compact"), json!({})), // first-party plugin: the row keeps its module
         req(Some(3), Some("echo"), json!({})),    // no label, no row
     ]
     .concat();
@@ -296,6 +296,40 @@ fn tool_call_rows_plugin_tool_with_no_registry_row_writes_a_row_under_the_plugin
     let out = replies(&both(&tools, &input, &c));
     assert_eq!(out.len(), 3, "{out:?}");
     assert_eq!(rows(&db), [row("acme:lint", "lint", 1), row("compact_tool", "compact", 1)]);
+}
+
+#[test]
+fn tool_call_rows_plugin_tool_of_another_plugin_is_counted_under_its_own_label() {
+    let (_t, db) = db();
+    let tools: Vec<Box<dyn Tool>> = vec![
+        Box::new(Plugin("compact", "other:thing")),
+        Box::new(Plugin("work_begin", "zygo:zygo-compact")), // first-party label of another tool
+    ];
+    let input = [req(Some(1), Some("compact"), json!({})), req(Some(2), Some("work_begin"), json!({}))].concat();
+    let c = calls(&db, Some(SESSION));
+    replies(&both(&tools, &input, &c));
+    assert_eq!(rows(&db), [row("other:thing", "compact", 1), row("zygo:zygo-compact", "work_begin", 1)]);
+}
+
+#[test]
+fn tool_call_rows_each_plugin_tool_of_its_first_party_plugin_keeps_its_module() {
+    let (_t, db) = db();
+    let plugin_of = |t: &str| match t {
+        "compact" => "zygo:zygo-compact",
+        "work_begin" | "work_verdict" | "plan_status" => "zygo:zygo-work",
+        "workspace_down" => "zygo:zygo-workspace",
+        _ => "zygo:zygo-mail",
+    };
+    let names: Vec<(&str, &str)> = zygo_core::module::PLUGIN_TOOLS.to_vec();
+    let tools: Vec<Box<dyn Tool>> = names.iter().map(|(t, _)| Box::new(Plugin(t, plugin_of(t))) as Box<dyn Tool>).collect();
+    let mut input = init();
+    for (i, (t, _)) in names.iter().enumerate() {
+        input.push_str(&req(Some(i as i64 + 1), Some(t), json!({})));
+    }
+    let c = calls(&db, Some(SESSION));
+    replies(&both(&tools, &input, &c));
+    let want: Vec<Row> = names.iter().map(|(t, m)| row(m, t, 1)).collect();
+    assert_eq!(rows(&db), want);
 }
 
 #[test]

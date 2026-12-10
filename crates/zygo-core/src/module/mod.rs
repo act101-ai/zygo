@@ -555,6 +555,32 @@ pub fn tool_row_module(name: &str) -> Option<&'static str> {
     owner(Contribution::Tool, name).map(|m| m.as_str()).or_else(|| PLUGIN_TOOLS.iter().find(|(t, _)| *t == name).map(|(_, m)| *m))
 }
 
+/// The label `<marketplace>:<name>` of the first-party plugin that owns the [`PLUGIN_TOOLS`] tool `name`.
+fn first_party_label(name: &str) -> Option<&'static str> {
+    match name {
+        tools::COMPACT => Some("zygo:zygo-compact"),
+        tools::WORK_BEGIN | tools::WORK_VERDICT | tools::PLAN_STATUS => Some("zygo:zygo-work"),
+        mail::SEND | mail::READ | mail::LIST => Some("zygo:zygo-mail"),
+        workspace_tool::DOWN => Some("zygo:zygo-workspace"),
+        _ => None,
+    }
+}
+
+/// The module of a `tool_calls` row of the call of tool `name` by the plugin labelled `label` (`None`: no plugin).
+/// A tool that a module declares keeps that module. A [`PLUGIN_TOOLS`] tool keeps its module only for the first-party
+/// plugin that owns it; the tool of any other plugin is counted under that plugin's label (D7). `None` when there is
+/// no module and no label.
+pub fn tool_call_module(name: &str, label: Option<&str>) -> Option<String> {
+    if owner(Contribution::Tool, name).is_some() {
+        return tool_row_module(name).map(String::from);
+    }
+    match label {
+        None => tool_row_module(name).map(String::from),
+        Some(l) if first_party_label(name) == Some(l) => tool_row_module(name).map(String::from),
+        Some(l) => Some(l.to_string()),
+    }
+}
+
 /// The open gate: each client, no need, no other module, listed when active.
 pub const OPEN: Gate = Gate { clients: Clients::All, needs: &[], also: &[], listed: Listed::WhenActive };
 

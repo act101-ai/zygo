@@ -7,7 +7,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use zygo_core::module::tool_row_module;
+use zygo_core::module::tool_call_module;
 use zygo_core::Agent;
 use zygo_usage::ToolCallRow;
 
@@ -114,7 +114,7 @@ impl ToolCalls {
     /// registry row wins over the label. A failed open or insert drops the store with no message.
     fn record(&self, tool: &str, label: Option<String>, ok: bool, latency_ms: i64) {
         let Some(session) = self.session.as_ref() else { return };
-        let Some(module) = tool_row_module(tool).map(String::from).or(label) else { return };
+        let Some(module) = tool_call_module(tool, label.as_deref()) else { return };
         let row = ToolCallRow { ts: (self.clock.wall_s)(), session: session.clone(), module, tool: tool.into(), ok, latency_ms };
         let mut kept = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let done = match kept.take() {

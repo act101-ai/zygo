@@ -72,7 +72,7 @@ enum Exit {
 pub(crate) fn run_bounded(mut cmd: Command, limit: Duration) -> Result<Ran, MuxError> {
     let limit = crate::mail::wake::bound(limit);
     if limit.is_zero() {
-        return Err(MuxError::TimedOut);
+        return Err(MuxError::TimedOut(limit));
     }
     let deadline = Instant::now() + limit;
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -86,7 +86,7 @@ pub(crate) fn run_bounded(mut cmd: Command, limit: Duration) -> Result<Ran, MuxE
     let (tx, rx) = mpsc::channel::<()>();
     let out_buf = read_all(out, tx.clone());
     let err_buf = read_all(err, tx);
-    let exit = wait_exit(&mut child, deadline)?;
+    let exit = wait_exit(&mut child, deadline, limit)?;
     let mut eof = 0;
     while eof < 2 && rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_ok() {
         eof += 1;
@@ -117,7 +117,7 @@ pub(crate) fn run_bounded(mut cmd: Command, limit: Duration) -> Result<Ran, MuxE
 pub(crate) fn run_bounded(cmd: Command, limit: Duration) -> Result<Ran, MuxError> {
     let limit = crate::mail::wake::bound(limit);
     if limit.is_zero() {
-        return Err(MuxError::TimedOut);
+        return Err(MuxError::TimedOut(limit));
     }
     use crate::bindings::zygo::host1_1_0::spawn;
     let ms = limit.as_millis().min(u128::from(u64::MAX)) as u64;
@@ -127,7 +127,7 @@ pub(crate) fn run_bounded(cmd: Command, limit: Duration) -> Result<Ran, MuxError
             stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
         }),
-        Err(e) if e.contains(crate::sys::PAST_LIMIT) => Err(MuxError::TimedOut),
+        Err(e) if e.contains(crate::sys::PAST_LIMIT) => Err(MuxError::TimedOut(limit)),
         Err(message) => Err(MuxError::Spawn { message }),
     }
 }
@@ -144,7 +144,7 @@ fn stop(child: &mut Child) {
 /// stays unreaped. The first `waitid` error (ECHILD when the kernel reaps by itself) falls through to the `try_wait`
 /// loop. At the deadline the group of the running child is killed and the call gives [`MuxError::TimedOut`].
 #[cfg(not(target_arch = "wasm32"))]
-fn wait_exit(child: &mut Child, deadline: Instant) -> Result<Exit, MuxError> {
+fn wait_exit(child: &mut Child, deadline: Instant, limit: Duration) -> Result<Exit, MuxError> {
     #[cfg(unix)]
     loop {
         match exited_unreaped(child) {
@@ -152,7 +152,7 @@ fn wait_exit(child: &mut Child, deadline: Instant) -> Result<Exit, MuxError> {
             Ok(false) if Instant::now() < deadline => std::thread::sleep(POLL),
             Ok(false) => {
                 stop(child);
-                return Err(MuxError::TimedOut);
+                return Err(MuxError::TimedOut(limit));
             }
             Err(_) => break,
         }
@@ -163,7 +163,7 @@ fn wait_exit(child: &mut Child, deadline: Instant) -> Result<Exit, MuxError> {
             Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
             Ok(None) => {
                 stop(child);
-                return Err(MuxError::TimedOut);
+                return Err(MuxError::TimedOut(limit));
             }
             // The kernel reaped the child: it has exited with an unknown status.
             #[cfg(unix)]

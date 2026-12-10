@@ -118,7 +118,6 @@ pub fn open_with(paths: &Paths, session_dir: Option<&SessionDir>, merged: &dyn F
     }
     // D5: the scratch folder goes at the end, so the host lines go to a file that stays.
     let log_file = scratch.parent().map(|p| p.join(VERBS_LOG))?;
-    rotate_log(&log_file);
     let session = Session::open_with(&sd, paths, git_builder(), SessionOpts { log_file: Some(log_file), ..opts });
     print_lines(session.lines());
     Some(Plugins { session, scratch: Some(Scratch(scratch)) })
@@ -152,17 +151,6 @@ fn print_lines(lines: &[String]) {
 
 /// The log of the host lines of the plugins outside a session, in `<cache_dir>/plugin-calls/`.
 const VERBS_LOG: &str = "verbs.log";
-/// The size at which a run renames the log to `verbs.log.1` before it writes (D5).
-const VERBS_LOG_LIMIT: u64 = 1 << 20;
-
-/// Renames `log` to `<log>.1` when it is over [`VERBS_LOG_LIMIT`]; an older `.1` is replaced. A failure leaves the file.
-fn rotate_log(log: &std::path::Path) {
-    if std::fs::symlink_metadata(log).is_ok_and(|m| m.is_file() && m.len() > VERBS_LOG_LIMIT) {
-        let mut old = log.as_os_str().to_owned();
-        old.push(".1");
-        let _ = std::fs::rename(log, old);
-    }
-}
 
 /// A new folder `<cache_dir>/plugin-calls/<pid>-<nanos>`, mode 0700; `None` with one stderr line when it cannot be
 /// made. The folder must not exist before.
