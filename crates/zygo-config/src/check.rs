@@ -10,7 +10,7 @@ use crate::pin;
 use crate::profile::valid_name;
 use crate::schema::{
     kinds_where, or_list, parse_duration, parse_sync_gap, takes_config_dir, takes_pool, valid_mail_host, valid_sync_branch, Config, Dialect, KeyRef,
-    Reasoning, BUILTIN_LOADOUT, JOBS, LOADOUT_KINDS, REPOSITORY_LOADOUT,
+    Reasoning, BUILTIN_LOADOUT, JOBS, LOADOUT_KINDS, REPOSITORY_LOADOUT, TERMINALS,
 };
 use crate::style_name::{StyleName, FORM};
 
@@ -458,7 +458,14 @@ fn roles(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
             v.push(error(format!("{}.program", join(&["profile", pname.as_str()])), reason.into()));
         }
     }
+    v.extend(restore_terminal(cfg));
     v
+}
+
+/// zygo-restore D11: `[restore] terminal` is one of [`TERMINALS`]. The message does not hold the value: it is user text.
+fn restore_terminal(cfg: &Config) -> Option<Violation> {
+    let t = cfg.restore.terminal.as_deref()?;
+    (!TERMINALS.contains(&t)).then(|| error("restore.terminal".into(), format!("must be {}", or_list(TERMINALS))))
 }
 
 /// The fault of one model value `<model>` or `<model>@<provider>`: an empty part, an unknown model (only when
