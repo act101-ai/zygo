@@ -33,7 +33,7 @@
 | W1 | Mail walks back, part 1: the 28 scenarios of mail sync design §19 and the branch scenarios, each with a planted-value failure · 5 🥟 | M3 | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-8/W1; attempts=0 |
 | W2 | Mail walks back, part 2: the import and prune scenarios and the hook, wake and text scenarios, each with a planted-value failure · 5 🥟 | W1 | TODO | implementation | — |
 | L1 | Live check seam: `live-mail.sh --en1` installs from the marketplace `zygo-default-set` and refuses a binary without the seam; the release workflow refuses a binary with it (D3) · 2 🥟 | — | DONE | implementation | 5bec3475; acceptance pass |
-| L2 | Live check LC_EN/EN1 runs 5 of 5 on a `test-hooks` build; fixture, premise record EN1 and its note rewritten from the run (D9) · 3 🥟 (risk: a live sub-check can fail for a new cause) | L1, M3 | TODO | judgment | — |
+| L2 | Live check LC_EN/EN1 runs 5 of 5 on a `test-hooks` build; fixture, premise record EN1 and its note rewritten from the run (D9) · 3 🥟 (risk: a live sub-check can fail for a new cause) | L1, M3 | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-8/L2; attempts=0 |
 | V1 | Workspace version 0.9.7 and the lock file · 1 🥟 | W2, L2 | TODO | mechanical | — |
 
 ## Log
