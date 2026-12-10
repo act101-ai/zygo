@@ -861,9 +861,20 @@ fn lifecycle_hand_start_undo_removes_the_maildir() {
     let key = pane_key(&h, &pane);
     let ws = h.store(WS_ID).read().unwrap().unwrap();
     assert!(ws.members.contains_key(&key), "the callback wrote the record of {key}");
-    let r =
-        zygo_workspace::mail::send(&h.paths, &ws, None, &key, "s", "b", &zygo_config::MailConfig::default(), std::time::SystemTime::now()).unwrap();
-    assert_eq!(r.sent.len(), 1, "{r:?}");
+    let d =
+        zygo_workspace::mail::Delivery::begin(&zygo_workspace::state::Store::open(&h.paths, &ws.id), zygo_workspace::mail::MAIL_LOCK_WAIT).unwrap();
+    let sender = zygo_workspace::mail::names::sender(d.workspace(), None);
+    let targets = zygo_workspace::mail::names::resolve(d.workspace(), &key, None).unwrap();
+    let ids: Vec<String> = targets
+        .into_iter()
+        .map(|t| {
+            let label = t.name.unwrap_or_else(|| t.key.clone());
+            let m = zygo_workspace::mail::Message::new(&sender, &label, "s", "b", std::time::SystemTime::now()).unwrap();
+            d.deliver(&t.key, &label, &m, zygo_config::MailConfig::default().max_unread).unwrap();
+            m.id
+        })
+        .collect();
+    assert_eq!(ids.len(), 1, "{ids:?}");
     let maildir = zygo_workspace::mail::mail_dir(&h.paths, WS_ID).join(&key);
     assert!(maildir.is_dir());
     drop(returned);

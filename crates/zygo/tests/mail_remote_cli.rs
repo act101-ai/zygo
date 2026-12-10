@@ -183,6 +183,32 @@ fn err(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
+/// Delivers one message to each target of `to` as the plugin `zygo-mail` does (the core has no send): the ids, in target
+/// order. Every target must take it.
+fn deliver(
+    paths: &zygo_core::paths::Paths,
+    ws: &zygo_workspace::state::Workspace,
+    from: Option<&str>,
+    to: &str,
+    subject: &str,
+    body: &str,
+    now: std::time::SystemTime,
+) -> Vec<String> {
+    use zygo_workspace::mail::{names, Delivery, Message, MAIL_LOCK_WAIT};
+    let d = Delivery::begin(&zygo_workspace::state::Store::open(paths, &ws.id), MAIL_LOCK_WAIT).unwrap();
+    let sender = names::sender(d.workspace(), from);
+    names::resolve(d.workspace(), to, from)
+        .unwrap()
+        .into_iter()
+        .map(|t| {
+            let label = t.name.unwrap_or_else(|| t.key.clone());
+            let m = Message::new(&sender, &label, subject, body, now).unwrap();
+            d.deliver(&t.key, &label, &m, zygo_config::MailConfig::default().max_unread).unwrap();
+            m.id
+        })
+        .collect()
+}
+
 #[test] // C1: S§8.6 "At send", S§19 #4 CLI send part
 fn remote_send_with_an_aws_key_exits_1_with_the_pattern_id_and_writes_nothing() {
     let x = setup();
@@ -354,8 +380,7 @@ fn read_ls_and_watch_refuse_a_value_with_at_that_is_not_local() {
 #[test] // R2: S§7.2: `<name>@<own host>` works as `<name>`
 fn own_host_address_works_as_the_bare_name_in_ls_read_and_watch() {
     let x = setup();
-    let r = zygo_workspace::mail::send(&x.h.paths, &x.w, None, "elena", SUBJECT, BODY, &MailConfig::default(), at(T0)).unwrap();
-    let id = r.sent[0].id.clone();
+    let id = deliver(&x.h.paths, &x.w, None, "elena", SUBJECT, BODY, at(T0))[0].clone();
     let line = format!("{id} cli {SUBJECT}\n");
     // Review round 2 F3: the own host needs sync on (S§7.2), so the binary watch is held by the rate limit (S§8.4)
     // and starts no background child.
@@ -591,7 +616,7 @@ fn watch_with_runs_the_sync_step_before_each_look() {
     let (mut steps, mut o) = (0, Vec::new());
     assert_eq!(watch_with(&dir, ELENA, Duration::from_secs(3), Duration::ZERO, &now, &mut o, &mut || steps += 1), 1);
     assert_eq!((steps, o.len()), (3, 0)); // looks at +1 s, +2 s, +3 s (the timeout)
-    zygo_workspace::mail::send(&x.h.paths, &x.w, None, "elena", SUBJECT, BODY, &MailConfig::default(), at(T0)).unwrap();
+    deliver(&x.h.paths, &x.w, None, "elena", SUBJECT, BODY, at(T0));
     let mut steps = 0;
     assert_eq!(watch_with(&dir, ELENA, Duration::from_secs(3), Duration::ZERO, &now, &mut o, &mut || steps += 1), 0);
     assert_eq!(steps, 1);
@@ -685,7 +710,7 @@ fn watch_looks_go_on_after_each_start() {
     assert_eq!((w.code, w.reads.load(Ordering::SeqCst)), (1, 13)); // one clock read per look: all 13 looks ran
     assert_eq!(starts(&w), vec![1, 7, 13]);
     let x = setup();
-    zygo_workspace::mail::send(&x.h.paths, &x.w, None, "elena", SUBJECT, BODY, &MailConfig::default(), at(T0)).unwrap();
+    deliver(&x.h.paths, &x.w, None, "elena", SUBJECT, BODY, at(T0));
     let w = watch_steps(&x, 7, false);
     assert_eq!((w.code, starts(&w)), (0, vec![1])); // the first look after the start shows the mail
     assert!(w.out.ends_with(&format!(" cli {SUBJECT}\n")), "{}", w.out);

@@ -166,13 +166,19 @@ impl Tool for PluginTool {
             return Err(ToolError::Failed(format!("plugin {} off: faults; tool {name} has no result", self.plugin)));
         }
         match session.call(&self.contribution, Call::ToolCall { args: args.to_string() }) {
-            Outcome::Contributed(Reply::ToolResult(r)) if r.is_error => Err(ToolError::Failed(r.text)),
+            Outcome::Contributed(Reply::ToolResult(r)) if r.is_error => match r.text.strip_prefix(INVALID) {
+                Some(rest) => Err(ToolError::InvalidParams(rest.to_string())),
+                None => Err(ToolError::Failed(r.text)),
+            },
             Outcome::Contributed(Reply::ToolResult(r)) => Ok(Value::String(r.text)),
             Outcome::Contributed(_) => Err(ToolError::Failed(format!("plugin {}: tool {name}: not a tool result", self.plugin))),
             Outcome::Absent(kind) => Err(ToolError::Failed(format!("plugin {}: tool {name}: {}; no result", self.plugin, kind.as_str()))),
         }
     }
 }
+
+/// The marker of an argument error in an error result of a plugin: the rest of the text is invalid params.
+const INVALID: &str = "Invalid params: ";
 
 /// The invalid-params text of `args` for the tool `name` with the input schema `schema`, or `None` when the schema
 /// takes them. The host checks the two rules of a tool schema that it can check without a schema engine: the

@@ -1,4 +1,3 @@
-pub mod mail;
 pub mod plan;
 pub mod plugin;
 pub mod results;
@@ -31,8 +30,7 @@ pub fn build_with(
     build_from(ctx, TOOLS, results, work)
 }
 
-/// The tool `name` of a plugin has a core shim (a row of `TOOLS` that no module owns; the mail tools, PH-21, and the
-/// tools of `zygo-work`, PH-24): it comes from that row only, and the generic plugin path does not list it.
+/// The tool `name` of a plugin has a core shim (a row of `TOOLS` that no module owns: `workspace_down`, PH-23, and the tools of `zygo-work`, PH-24): it comes from that row only, and the generic plugin path does not list it.
 pub(crate) fn shimmed(name: &str) -> bool {
     owner(Contribution::Tool, name).is_none() && TOOLS.iter().any(|row| row.names.contains(&name))
 }
@@ -111,10 +109,10 @@ pub fn build_from(
                         }
                     }
                 }
-                // A row of the tools of a plugin of the default set with a core shim (`PLUGIN_TOOLS`; the mail tools,
-                // PH-21): no module declares them, so the registry gate does not apply; `make` checks the gate of the
-                // moved module (the toggle, the session view and the member marker) and gives the plugin's tools. A row
-                // whose names keep a declaration (`plan_status`, PH-24, of `PLUGIN_DECLS`) takes the gated arm below.
+                // A row of the tools of a plugin of the default set with a core shim (`PLUGIN_TOOLS`; `workspace_down`,
+                // PH-23): no module declares them, so the registry gate does not apply; `make` checks the gate of the
+                // moved module and gives the plugin's tools. A row whose names keep a declaration (`plan_status`,
+                // PH-24, of `PLUGIN_DECLS`) takes the gated arm below.
                 None if row.names.iter().all(|n| zygo_core::module::tool_row_module(n).is_some() && gate_of(Contribution::Tool, n).is_none()) => {
                     for t in (row.make)(ctx) {
                         let name = t.def().name;
@@ -181,5 +179,4 @@ pub const TOOLS: &[ToolGroup] = &[
     ToolGroup { names: &["work_begin", "work_verdict"], make: work::tools, defs: work::defs },
     ToolGroup { names: &["plan_status"], make: plan::tools, defs: plan::defs },
     ToolGroup { names: &["workspace_down"], make: workspace_down::tools, defs: workspace_down::defs },
-    ToolGroup { names: &["mail_send", "mail_read", "mail_list"], make: mail::tools, defs: mail::defs },
 ];

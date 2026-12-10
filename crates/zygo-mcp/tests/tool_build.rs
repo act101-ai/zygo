@@ -109,7 +109,7 @@ fn fns(src: &str) -> Vec<&str> {
 
 /// The tool modules of `crates/zygo-mcp/src/tools/`.
 /// The tool `compact` is a tool of the plugin `zygo-compact` (plugin host design PH§6.1), not of this crate.
-const TOOL_MODULES: &[&str] = &["results", "work", "workspace_down", "mail"];
+const TOOL_MODULES: &[&str] = &["results", "work", "workspace_down"];
 
 /// `needle` occurs in `text` with no identifier character before it.
 fn has_word(text: &str, needle: &str) -> bool {
