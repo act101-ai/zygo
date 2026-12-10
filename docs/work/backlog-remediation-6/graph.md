@@ -27,7 +27,7 @@
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | G1 | The `--en1` safety and verdict functions of `live-mail.sh` have an offline test · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-6/G1; attempts=0 |
-| G2 | `hide_secrets` scrubs the loadout `slice` · 1 🥟 | — | TODO | mechanical | — |
+| G2 | `hide_secrets` scrubs the loadout `slice` · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-6/G2; attempts=0 |
 | G3 | The OpenCode preflight checks `experimental.policies` · 2 🥟 | — | TODO | implementation | — |
 | G4 | The preflight refuses edit rules that are not exact `edit` keys · 2 🥟 | G3 | TODO | implementation | — |
 | G5 | `zygo status` in a session shows the live work item · 2 🥟 | — | TODO | implementation | — |
