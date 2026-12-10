@@ -782,4 +782,34 @@ mod tests {
         waiter.join().unwrap();
         assert_eq!(pool.lock().high, POOL_MAX);
     }
+
+    /// A `concurrent` plugin as the load makes it, with the rights check off (as `Host::without_rights_check`), with
+    /// a proxy stage or with a tool only: the pool size of its `Loaded`.
+    fn pool_cap_of_concurrent(with_stage: bool) -> usize {
+        let stages = if with_stage { "stages = [\"s\"]\n" } else { "" };
+        let text = format!(
+            "name = \"alpha\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\nconcurrent = true\n\n[contributes]\n{stages}tools = [\"t\"]\n"
+        );
+        let tool_only =
+            "(module (memory (export \"memory\") 1) (func (export \"cabi_realloc\") (param i32 i32 i32 i32) (result i32) i32.const 4096) \
+             (func (export \"zygo:host/tool@1.0.0#list\") (result i32) i32.const 1024) \
+             (func (export \"zygo:host/tool@1.0.0#call\") (param i32 i32 i32 i32) (result i32) i32.const 1024))";
+        let wat = if with_stage { include_str!("../tests/fixtures/spin_tool.wat") } else { tool_only };
+        let src = PluginSource {
+            marketplace: "zygo".to_string(),
+            manifest: toml::from_str(&text).expect("manifest"),
+            wasm: crate::testing::component(wat),
+            digest: "digest-alpha".to_string(),
+        };
+        let host = Host::new(HostOpts { log: Arc::new(crate::MemoryLog::default()), epoch: Epoch::Manual }).expect("host").without_rights_check();
+        let set = host.load_set(vec![src], Box::new(Arc::new(crate::MemoryFaults::default())));
+        assert_eq!(set.lines, Vec::<String>::new());
+        set.plugins[0].pool.cap
+    }
+
+    #[test] // D4, D18: with no rights check, a `concurrent` plugin with no stage still has one instance
+    fn a_concurrent_plugin_without_a_stage_loads_with_a_pool_of_one_when_the_rights_check_is_off() {
+        assert_eq!(pool_cap_of_concurrent(false), 1);
+        assert_eq!(pool_cap_of_concurrent(true), POOL_MAX);
+    }
 }
