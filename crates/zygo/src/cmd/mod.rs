@@ -524,8 +524,9 @@ enum MarketplaceCmd {
         name: Option<String>,
         #[arg(long = "ref")]
         git_ref: Option<String>,
+        // Repeats parse here and reach `parse_add`, which gives the usage error that names the comma form.
         #[arg(long)]
-        enable: Option<String>,
+        enable: Vec<String>,
     },
     List,
     Update {
