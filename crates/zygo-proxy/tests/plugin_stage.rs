@@ -611,7 +611,7 @@ fn a_team_component_that_does_not_compile_gives_its_refusal_in_each_session() {
     let loader: TeamPlugins =
         Arc::new(|cfg: &Merged| cfg.config.plugins.enable.iter().filter_map(|id| team_plugin(id)).map(|p| team_source(&p)).collect());
     let t = TeamStages::load(&loader, &m, None);
-    let lines: Vec<Vec<String>> = ["s1", "s2"].iter().map(|id| t.session(id, None).unwrap().refusals()).collect();
+    let lines: Vec<Vec<String>> = ["s1", "s2"].iter().map(|id| t.session_for_test(id, None).unwrap().refusals()).collect();
     assert_eq!(lines[0].len(), 1, "{lines:?}");
     assert!(lines[0][0].contains("not a valid component"), "{lines:?}");
     assert_eq!(lines[0], lines[1]);
