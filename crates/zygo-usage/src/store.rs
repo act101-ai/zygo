@@ -257,7 +257,7 @@ impl Store {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(path)?;
+        let mut conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         let start = Instant::now();
         loop {
@@ -270,13 +270,24 @@ impl Store {
                 if version > SCHEMA_VERSION {
                     return Ok(version);
                 }
-                conn.execute_batch(SCHEMA)?;
+                if version == SCHEMA_VERSION && column_check.is_none() {
+                    return Ok(version);
+                }
+                // The schema and the version are one transaction, and the version is read again in the lock: a bounded create
+                // never sees the tables with version 0.
+                let tx = Transaction::new(&mut conn, TransactionBehavior::Immediate)?;
+                let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+                if version > SCHEMA_VERSION {
+                    return Ok(version);
+                }
+                tx.execute_batch(SCHEMA)?;
                 if let Some(report_missing) = column_check {
-                    add_columns(&conn, report_missing, time::OffsetDateTime::now_utc().unix_timestamp())?;
+                    add_columns(&tx, report_missing, time::OffsetDateTime::now_utc().unix_timestamp())?;
                 }
                 if version < SCHEMA_VERSION {
-                    conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+                    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 }
+                tx.commit()?;
                 Ok(SCHEMA_VERSION)
             })();
             match attempt {
@@ -330,7 +341,9 @@ impl Store {
     /// which must reach the count of the next process (PH§6.5). The schema and the version are written in one
     /// `BEGIN IMMEDIATE` transaction that reads the version again in the lock, so a second opener waits, then reads
     /// version 1. A version-0 file with tables is an error and nothing is written to it. A file of another version is
-    /// opened as `open_bounded` opens it. A read of the count uses `open_bounded`.
+    /// opened as `open_bounded` opens it. A read of the count uses `open_bounded`. The switch to WAL gets no busy wait: when a
+    /// writer holds the file, the bounded create skips the busy failure of the switch, and the file stays in rollback-journal mode
+    /// until a full open sets WAL.
     pub fn open_bounded_create(path: &Path, bound: Duration) -> Result<Store> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
