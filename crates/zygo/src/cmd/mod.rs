@@ -35,6 +35,7 @@ pub mod plugin_verbs;
 pub mod plugins;
 pub mod profile;
 pub mod redaction;
+pub mod restore;
 pub mod results;
 pub mod serve;
 pub mod status;
