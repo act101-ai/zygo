@@ -24,6 +24,24 @@ const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const SECRET: &str = "refused: secret redaction cannot be turned off in a session";
 const OP5: &str = "workspaces need tmux; run zygo in WSL";
 /// W§9.3 step 1, OP11: /zygo:down names the marker's workspace and zygo down the cwd's; down has no SAME row.
+/// The git ceiling of `zygo()` holds: a home that is not a repository, inside an outer repository that has a current work item,
+/// gives the `NO_WORK` text in both forms and never the outer item.
+#[test]
+fn a_home_inside_an_outer_repository_finds_no_work_item() {
+    let outer = Arm::new(false, "", None);
+    assert_eq!(outer.cli("work 42-fix").0, 0);
+    let home = outer.home.path().join("inner");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(home.join("config.toml"), "").unwrap();
+    assert!(!home.join(".git").exists());
+    let (code, out, err) = zygo(&home, &["work"], &Env::default(), b"");
+    let cli = if code == 0 { out } else { err };
+    let cli = cli.strip_suffix('\n').unwrap_or(&cli);
+    assert!(NO_WORK.contains(&cli), "zygo work: {cli:?}");
+    let slash = slash_reply(&home, &Env::default(), "/zygo:work");
+    assert!(NO_WORK.contains(&slash.as_str()), "/zygo:work: {slash:?}");
+}
+
 /// Lead quick-edit design L§6.11 "Who can reset": only /zygo:lead-edit resets; zygo lead-edit is refused (the one more
 /// exception to §17.1; `lead_edit_slash_form_only`).
 const NOT_IN_SAME: &[&str] = &["down", "decision", "lead-edit"];
