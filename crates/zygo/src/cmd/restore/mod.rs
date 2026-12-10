@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zygo_config::layers::Layer;
 use zygo_core::esc;
 use zygo_core::paths::Paths;
-use zygo_core::restore_record::{Ending, RestoreRecord, RestoreStore};
+use zygo_core::restore_record::{Ending, RestoreRecord, RestoreStore, RESUMING_SECS};
 use zygo_workspace::identity::{slug, unique_name, workspace_id};
 use zygo_workspace::mux::{self, Multiplexer, NewSession, NewWindow, SessionAnswer};
 use zygo_workspace::state::{list_all, Phase, Store};
@@ -116,21 +116,24 @@ pub fn run_with(ctx: &Ctx<'_>, a: &RestoreArgs, out: &mut String, err: &mut Stri
     }
     let records = store.list();
     if a.discard {
-        return discard(&store, &records, &a.sessions, out, err);
+        return discard(&store, &records, &a.sessions, ctx.now, out, err);
     }
     if !a.all && a.sessions.is_empty() {
         list(&records, ctx.now, out);
         return 0;
     }
     let mut code = 0;
-    let selected =
-        if a.all { records.iter().filter(|r| !launcher_alive(r)).cloned().collect() } else { select(&records, &a.sessions, err, &mut code) };
+    let selected = if a.all {
+        records.iter().filter(|r| busy(r, ctx.now).is_none()).cloned().collect()
+    } else {
+        select(&records, &a.sessions, ctx.now, err, &mut code)
+    };
     resume(ctx, a, &store, &selected, out, err, &mut code);
     code
 }
 
 /// The records named by `names`: a name with no record, or whose launcher is alive (D13), is refused by name.
-fn select(records: &[RestoreRecord], names: &[String], err: &mut String, code: &mut i32) -> Vec<RestoreRecord> {
+fn select(records: &[RestoreRecord], names: &[String], now: u64, err: &mut String, code: &mut i32) -> Vec<RestoreRecord> {
     let mut v: Vec<RestoreRecord> = Vec::new();
     for n in names {
         match records.iter().find(|r| &r.zygo_session == n) {
@@ -138,8 +141,8 @@ fn select(records: &[RestoreRecord], names: &[String], err: &mut String, code: &
                 let _ = writeln!(err, "zygo restore: no restorable session `{}`", esc(n));
                 *code = 1;
             }
-            Some(r) if launcher_alive(r) => {
-                let _ = writeln!(err, "zygo restore: {} is running; not resumed", esc(n));
+            Some(r) if busy(r, now).is_some() => {
+                let _ = writeln!(err, "zygo restore: {} is {}; not resumed", esc(n), busy(r, now).unwrap_or("running"));
                 *code = 1;
             }
             Some(r) if v.iter().all(|x| x.zygo_session != r.zygo_session) => v.push(r.clone()),
@@ -149,9 +152,9 @@ fn select(records: &[RestoreRecord], names: &[String], err: &mut String, code: &
     v
 }
 
-fn discard(store: &RestoreStore, records: &[RestoreRecord], names: &[String], out: &mut String, err: &mut String) -> i32 {
+fn discard(store: &RestoreStore, records: &[RestoreRecord], names: &[String], now: u64, out: &mut String, err: &mut String) -> i32 {
     let mut code = 0;
-    for r in select(records, names, err, &mut code) {
+    for r in select(records, names, now, err, &mut code) {
         match store.close(&r.zygo_session) {
             Ok(()) => {
                 let _ = writeln!(out, "zygo restore: deleted {}", esc(&r.zygo_session));
@@ -169,7 +172,7 @@ fn discard(store: &RestoreStore, records: &[RestoreRecord], names: &[String], ou
 fn list(records: &[RestoreRecord], now: u64, out: &mut String) {
     let rows: Vec<[String; 7]> = records
         .iter()
-        .filter(|r| !launcher_alive(r))
+        .filter(|r| busy(r, now).is_none())
         .map(|r| {
             [
                 esc(&r.zygo_session),
@@ -242,7 +245,7 @@ fn terminal_of(ctx: &Ctx<'_>, flag: Option<&str>, err: &mut String) -> Option<te
 fn resume(ctx: &Ctx<'_>, a: &RestoreArgs, store: &RestoreStore, selected: &[RestoreRecord], out: &mut String, err: &mut String, code: &mut i32) {
     let terminal = terminal_of(ctx, a.terminal.as_deref(), err);
     let world = Real { ctx };
-    let alive = |r: &RestoreRecord| launcher_alive(r);
+    let alive = |r: &RestoreRecord| busy(r, ctx.now).is_some();
     let p = plan(selected, &alive, ctx.tmux.is_some(), &world);
     for n in &p.notes {
         let _ = writeln!(out, "{n}");
@@ -265,7 +268,7 @@ fn resume(ctx: &Ctx<'_>, a: &RestoreArgs, store: &RestoreStore, selected: &[Rest
     let Some(tmux) = ctx.tmux.as_deref() else { return };
     let mut attach: Vec<Vec<String>> = Vec::new();
     for (g, cmd) in p.groups.iter().zip(&p.attach) {
-        if apply(ctx, tmux, g, out, err, code) > 0 {
+        if apply(ctx, store, tmux, g, out, err, code) > 0 {
             attach.push(cmd.clone());
         }
     }
@@ -273,7 +276,7 @@ fn resume(ctx: &Ctx<'_>, a: &RestoreArgs, store: &RestoreStore, selected: &[Rest
 }
 
 /// Makes the windows of one tmux session; gives how many it made. A window that tmux refuses keeps its record.
-fn apply(ctx: &Ctx<'_>, tmux: &Path, g: &Group, out: &mut String, err: &mut String, code: &mut i32) -> usize {
+fn apply(ctx: &Ctx<'_>, store: &RestoreStore, tmux: &Path, g: &Group, out: &mut String, err: &mut String, code: &mut i32) -> usize {
     let session = &g.target.session;
     if ctx.socket.is_none()
         && let Some(s) = &g.target.socket
@@ -307,6 +310,8 @@ fn apply(ctx: &Ctx<'_>, tmux: &Path, g: &Group, out: &mut String, err: &mut Stri
         match made_one {
             Ok(i) => {
                 made += 1;
+                // The resumed launch closes this record after it writes its own; until then no second restore resumes it.
+                let _ = store.set_resuming(&w.record, ctx.now);
                 let _ = writeln!(out, "zygo restore: {} resumed in {session}, window {i}", esc(&w.record));
             }
             Err(e) => {
@@ -361,6 +366,18 @@ fn spawn_detached(argv: &[String]) -> std::io::Result<()> {
         c.process_group(0);
     }
     c.spawn().map(|_| ())
+}
+
+/// Why `rec` is not restorable now: its session runs (D13), or a restore started a resume of it less than
+/// `RESUMING_SECS` ago and the resumed launch has not closed it yet.
+fn busy(rec: &RestoreRecord, now: u64) -> Option<&'static str> {
+    if launcher_alive(rec) {
+        Some("running")
+    } else if rec.resuming.is_some_and(|t| now.saturating_sub(t) < RESUMING_SECS) {
+        Some("being resumed")
+    } else {
+        None
+    }
 }
 
 /// D13: the launcher of `rec` is alive when its pid and start token match. A pid whose start cannot be told counts as

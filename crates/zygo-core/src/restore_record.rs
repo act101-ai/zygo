@@ -120,8 +120,14 @@ impl RestoreStore {
     }
 
     /// Marks the record as resuming since `now`. False when the session has no record.
+    /// `written` stays as it was: a mark is no activity of the session, so its age and its expiry do not move.
     pub fn set_resuming(&self, zygo_session: &str, now: u64) -> io::Result<bool> {
-        self.update(zygo_session, |r| r.resuming = Some(now))
+        let Some(mut rec) = Self::read(&self.file(zygo_session)?) else {
+            return Ok(false);
+        };
+        rec.resuming = Some(now);
+        self.write_at(&rec, rec.written)?;
+        Ok(true)
     }
 
     /// Stores the pid and start token of the agent child. False when the session has no record.
@@ -215,6 +221,16 @@ mod tests {
         }
         let r: RestoreRecord = serde_json::from_value(v).unwrap();
         assert_eq!((r.flags, r.resuming, r.agent_pid, r.agent_token), (vec![], None, None, None));
+    }
+
+    #[test]
+    fn set_resuming_marks_and_keeps_written() {
+        let (_d, s) = store();
+        s.write_at(&rec("a"), 7).unwrap();
+        assert!(s.set_resuming("a", 99).unwrap());
+        assert!(!s.set_resuming("b", 99).unwrap());
+        let r = &s.list()[0];
+        assert_eq!((r.resuming, r.written), (Some(99), 7));
     }
 
     #[test]

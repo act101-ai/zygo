@@ -363,3 +363,21 @@ fn a_session_made_on_a_workspace_socket_is_owned_by_that_workspace() {
     let owner = ps.run(&["show-options", "-v", "-t", "zygo-proj-g", "@zygo-ws"]).unwrap_or_default();
     assert_eq!(owner.trim(), id);
 }
+
+#[test]
+fn a_record_that_a_restore_just_started_is_not_resumed_again_until_the_mark_is_old() {
+    let Some(_) = require_tmux() else { return };
+    let ps = PrivateServer::start();
+    let fx = Fx::new();
+    let a = fx.folder("proj-r");
+    fx.put(&RestoreRecord { resuming: Some(NOW - 10), ..fx.rec("S1", &a) });
+    fx.put(&RestoreRecord { resuming: Some(NOW - zygo_core::restore_record::RESUMING_SECS - 1), ..fx.rec("S2", &a) });
+    let (_, out, _) = fx.run(Some(ps.wrapper()), Some(ps.socket()), args(false, false, &[]));
+    assert!(!out.contains("S1") && out.contains("S2"), "{out}");
+    let (code, out, err) = fx.run(Some(ps.wrapper()), Some(ps.socket()), args(true, false, &[]));
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert_eq!(ps.run(&["list-windows", "-t", "=zygo-proj-r", "-F", "#{window_name}"]).unwrap().lines().count(), 1);
+    let (code, _, err) = fx.run(Some(ps.wrapper()), Some(ps.socket()), args(false, false, &["S2"]));
+    assert_eq!(code, 1, "S2 was just marked: {err}");
+    assert!(err.contains("being resumed"), "{err}");
+}
