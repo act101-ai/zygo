@@ -70,8 +70,9 @@ fn first_party_owns(session: &Session, c: &Contribution) -> bool {
 /// The plugin tools of `session`, in the order of PH§6.3, without those of a plugin whose toggle is off (D21) and
 /// without a tool that the client does not list ([`client_lists`]), that has a core shim ([`crate::tools::shimmed`]) or
 /// that a first-party plugin owns and another plugin gives ([`first_party_owns`]). The
-/// definition of each tool is the entry of its name in the plugin's `list()`. A tool with no entry, or whose schema is
-/// not a JSON object, is not listed, with one stderr line; so are the tools of a plugin whose `list()` faults.
+/// definition of each tool is the entry of its name in the plugin's `list()`. A plugin whose `list()` is empty lists no
+/// tool, with no line (its tools depend on the session: `zygo-mail` lists none outside a workspace member, AU58). Else
+/// a tool with no entry, or whose schema is not a JSON object, is not listed, with one stderr line; so are the tools of a plugin whose `list()` faults.
 pub fn tools(ctx: &McpCtx, mut session: Session) -> Vec<PluginTool> {
     let mut contributions = crate::tools::with_host(ctx, |h| session.contributions(Point::Tool, &|k| toggle_on(h, k)));
     contributions.retain(|c| client_lists(ctx, &c.name) && !crate::tools::shimmed(&c.name) && first_party_owns(&session, c));
@@ -94,6 +95,9 @@ pub fn tools(ctx: &McpCtx, mut session: Session) -> Vec<PluginTool> {
     let mut parts = Vec::new();
     for c in contributions {
         let Some((_, Some(defs))) = listed.iter().find(|(p, _)| *p == c.plugin) else { continue };
+        if defs.is_empty() {
+            continue; // the plugin lists no tool in this session (`zygo-mail` outside a workspace member): not a defect
+        }
         let plugin = label(&session, &c.plugin);
         let Some(d) = defs.iter().find(|d| d.name == c.name) else {
             note(&format!("plugin {plugin}: tool {} is not in its tool list; not listed", c.name));

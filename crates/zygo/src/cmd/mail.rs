@@ -17,7 +17,7 @@ use zygo_plugin_host::{Call, Form, Outcome, Point, Reply};
 use zygo_workspace::identity::{valid_ws_id, workspace_id};
 use zygo_workspace::mail::{mail_dir, store};
 use zygo_workspace::state::{Store, Workspace};
-use zygo_workspace::up::find_checkout;
+use zygo_workspace::up::{find_checkout, GIT_BOUND};
 
 use super::verbs::VerbCtx;
 use super::{cwd_error, op5, user_config, UsageError};
@@ -30,6 +30,7 @@ const NO_WORKSPACE: &str = "zygo: no workspace for this session or folder";
 /// The git bound of the `/zygo:mail` checkout lookup: the bound of `admin::status`, so `/zygo:mail` fits the 4.5 s
 /// hook bound as `/zygo:workspace` does (`crates/zygo-workspace/src/admin.rs:29-30`, W§12).
 const SLASH_GIT_BOUND: Duration = Duration::from_secs(2);
+const _: () = assert!(SLASH_GIT_BOUND.as_millis() < GIT_BOUND.as_millis());
 
 /// The time of a slash call of the plugin's verb outside the prompt hook (its 4.5 s bound, `HOOK_DEADLINE`).
 const SLASH_BOUND: Duration = Duration::from_millis(4500);
@@ -220,7 +221,6 @@ mod tests {
     #[test]
     fn slash_git_bound_is_that_of_workspace_status() {
         assert_eq!(super::SLASH_GIT_BOUND, std::time::Duration::from_secs(2));
-        assert!(super::SLASH_GIT_BOUND < zygo_workspace::up::GIT_BOUND);
     }
 }
 
