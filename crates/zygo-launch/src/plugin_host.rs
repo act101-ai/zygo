@@ -150,13 +150,14 @@ struct Checked {
 /// The zygo part of the store copy `from`: `zygo/plugin.toml` and the component `zygo/<wasm>`, each a hard link in the
 /// copy folder of `entry` under `root` (a plain copy when the link fails), then read back and checked against the
 /// store entry's hash. Gives the copy folder and the hash of each copied file (the caller holds the store lock).
-fn copy_part(from: &Path, root: &Path, entry: &StoredEntry, wasm: &str) -> anyhow::Result<(PathBuf, BTreeMap<String, CopyFile>)> {
+pub fn copy_part(from: &Path, root: &Path, entry: &StoredEntry, wasm: &str) -> anyhow::Result<(PathBuf, BTreeMap<String, CopyFile>)> {
+    let wasm_rel = zygo_plugins::check::wasm_path(wasm).ok_or_else(|| anyhow::anyhow!("wasm {wasm:?} is not a file of the zygo folder"))?;
     let dir = root.join(&entry.marketplace).join(&entry.plugin).join(&entry.version);
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
     }
     let mut files = BTreeMap::new();
-    for rel in ["zygo/plugin.toml".to_string(), format!("zygo/{wasm}")] {
+    for rel in ["zygo/plugin.toml".to_string(), wasm_rel] {
         let want = entry.files.get(&rel).ok_or_else(|| anyhow::anyhow!("{rel}: not a file of the store entry"))?;
         let (src, dst) = (from.join(&rel), dir.join(&rel));
         if let Some(parent) = dst.parent() {
