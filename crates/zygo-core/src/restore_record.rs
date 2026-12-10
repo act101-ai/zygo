@@ -1,0 +1,256 @@
+//! The restore record store (restore design §4.1 to §4.3): one JSON file for each direct session, in
+//! `Paths::state_dir()/restore`, outside the session folder.
+
+use crate::paths::Paths;
+use crate::session_dir::write_atomic;
+use serde::{Deserialize, Serialize};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// A record older than this many seconds is deleted by [`RestoreStore::expire`] (design §4.3, D6): 30 days.
+pub const EXPIRY_SECS: u64 = 30 * 24 * 60 * 60;
+
+/// How a session ended when the launcher could still write (design §4.2). No stored value means "unknown".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ending {
+    Signal(i32),
+    Code(i32),
+}
+
+/// The record of one direct session (design §4.1). Times are seconds since the Unix epoch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreRecord {
+    pub zygo_session: String,
+    pub agent: String,
+    pub agent_session: Option<String>,
+    pub account: Option<PathBuf>,
+    pub profile: Option<String>,
+    pub folder: PathBuf,
+    pub branch: Option<String>,
+    pub args: Vec<String>,
+    pub launcher_pid: i32,
+    pub launcher_token: Option<String>,
+    pub started: u64,
+    pub ending: Option<Ending>,
+    pub written: u64,
+}
+
+/// The folder of the records.
+#[derive(Debug, Clone)]
+pub struct RestoreStore {
+    dir: PathBuf,
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+impl RestoreStore {
+    pub fn new(dir: PathBuf) -> RestoreStore {
+        RestoreStore { dir }
+    }
+
+    pub fn at(paths: &Paths) -> RestoreStore {
+        RestoreStore::new(paths.state_dir().join("restore"))
+    }
+
+    /// The file of a session. An id that is not one plain name is refused, so no id leaves the folder.
+    fn file(&self, zygo_session: &str) -> io::Result<PathBuf> {
+        let ok = !zygo_session.is_empty()
+            && !zygo_session.starts_with('.')
+            && zygo_session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !ok {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("not a session id: {zygo_session:?}")));
+        }
+        Ok(self.dir.join(format!("{zygo_session}.json")))
+    }
+
+    /// Writes the record atomically, with `written` set to now.
+    pub fn write(&self, rec: &RestoreRecord) -> io::Result<()> {
+        self.write_at(rec, now_secs())
+    }
+
+    /// [`write`](Self::write) with the time given.
+    pub fn write_at(&self, rec: &RestoreRecord, now: u64) -> io::Result<()> {
+        let path = self.file(&rec.zygo_session)?;
+        std::fs::create_dir_all(&self.dir)?;
+        let rec = RestoreRecord { written: now, ..rec.clone() };
+        let bytes = serde_json::to_vec_pretty(&rec).map_err(io::Error::other)?;
+        write_atomic(&path, &bytes).map_err(|e| match e.downcast::<io::Error>() {
+            Ok(e) => e,
+            Err(e) => io::Error::other(e),
+        })
+    }
+
+    /// The record in `path`: `None` when absent or malformed.
+    fn read(path: &Path) -> Option<RestoreRecord> {
+        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    }
+
+    /// Rewrites the record of `zygo_session` with `f` applied. False when there is no readable record.
+    fn update(&self, zygo_session: &str, f: impl FnOnce(&mut RestoreRecord)) -> io::Result<bool> {
+        let Some(mut rec) = Self::read(&self.file(zygo_session)?) else {
+            return Ok(false);
+        };
+        f(&mut rec);
+        self.write(&rec)?;
+        Ok(true)
+    }
+
+    /// Stores the agent session id. False when the session has no record.
+    pub fn set_agent_session(&self, zygo_session: &str, id: &str) -> io::Result<bool> {
+        self.update(zygo_session, |r| r.agent_session = Some(id.to_string()))
+    }
+
+    /// Stores the ending. A session with no record is left as it is.
+    pub fn set_ending(&self, zygo_session: &str, ending: Ending) -> io::Result<()> {
+        self.update(zygo_session, |r| r.ending = Some(ending)).map(|_| ())
+    }
+
+    /// Deletes the record. An absent record is Ok.
+    pub fn close(&self, zygo_session: &str) -> io::Result<()> {
+        match std::fs::remove_file(self.file(zygo_session)?) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// Each readable record, oldest start first. A file that is not a record is skipped.
+    pub fn list(&self) -> Vec<RestoreRecord> {
+        let Ok(rd) = std::fs::read_dir(&self.dir) else {
+            return Vec::new();
+        };
+        let mut v: Vec<RestoreRecord> =
+            rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).filter_map(|p| Self::read(&p)).collect();
+        v.sort_by(|a, b| (a.started, &a.zygo_session).cmp(&(b.started, &b.zygo_session)));
+        v
+    }
+
+    /// Deletes each record written more than 30 days before `now`; returns their session ids.
+    pub fn expire(&self, now: u64) -> Vec<String> {
+        let mut gone = Vec::new();
+        for r in self.list() {
+            if now.saturating_sub(r.written) > EXPIRY_SECS && self.close(&r.zygo_session).is_ok() {
+                gone.push(r.zygo_session);
+            }
+        }
+        gone
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: u64 = 86_400;
+    const NOW: u64 = 100 * DAY;
+
+    fn rec(id: &str) -> RestoreRecord {
+        RestoreRecord {
+            zygo_session: id.into(),
+            agent: "claude".into(),
+            agent_session: None,
+            account: Some("/acct".into()),
+            profile: Some("p".into()),
+            folder: "/work/x".into(),
+            branch: Some("main".into()),
+            args: vec!["--model".into(), "m".into()],
+            launcher_pid: 42,
+            launcher_token: Some("tok".into()),
+            started: 5,
+            ending: None,
+            written: 0,
+        }
+    }
+
+    fn store() -> (tempfile::TempDir, RestoreStore) {
+        let d = tempfile::tempdir().unwrap();
+        let s = RestoreStore::new(d.path().join("restore"));
+        (d, s)
+    }
+
+    fn ids(s: &RestoreStore) -> Vec<String> {
+        s.list().into_iter().map(|r| r.zygo_session).collect()
+    }
+
+    #[test]
+    fn write_and_list_round_trip() {
+        let (_d, s) = store();
+        assert!(s.list().is_empty());
+        s.write_at(&rec("a"), NOW).unwrap();
+        assert_eq!(s.list(), vec![RestoreRecord { written: NOW, ..rec("a") }]);
+    }
+
+    #[test]
+    fn write_sets_written_to_now() {
+        let (_d, s) = store();
+        s.write(&rec("a")).unwrap();
+        assert!(s.list()[0].written > 1_700_000_000);
+    }
+
+    #[test]
+    fn set_agent_session_updates_and_reports_absent() {
+        let (_d, s) = store();
+        assert!(!s.set_agent_session("a", "x").unwrap());
+        s.write(&rec("a")).unwrap();
+        assert!(s.set_agent_session("a", "ag-1").unwrap());
+        assert_eq!(s.list()[0].agent_session.as_deref(), Some("ag-1"));
+    }
+
+    #[test]
+    fn set_ending_stores_the_ending() {
+        let (_d, s) = store();
+        s.set_ending("a", Ending::Code(1)).unwrap();
+        assert!(s.list().is_empty());
+        s.write(&rec("a")).unwrap();
+        s.set_ending("a", Ending::Signal(1)).unwrap();
+        assert_eq!(s.list()[0].ending, Some(Ending::Signal(1)));
+        s.set_ending("a", Ending::Code(2)).unwrap();
+        assert_eq!(s.list()[0].ending, Some(Ending::Code(2)));
+    }
+
+    #[test]
+    fn close_deletes_and_absent_is_ok() {
+        let (_d, s) = store();
+        s.write(&rec("a")).unwrap();
+        s.write(&rec("b")).unwrap();
+        s.close("a").unwrap();
+        s.close("a").unwrap();
+        assert_eq!(ids(&s), vec!["b"]);
+    }
+
+    #[test]
+    fn expire_deletes_30_day_old_and_keeps_29_day_old() {
+        let (_d, s) = store();
+        s.write_at(&rec("old"), NOW - 30 * DAY - 1).unwrap();
+        s.write_at(&rec("new"), NOW - 29 * DAY).unwrap();
+        assert_eq!(s.expire(NOW), vec!["old"]);
+        assert_eq!(ids(&s), vec!["new"]);
+    }
+
+    #[test]
+    fn malformed_file_is_skipped() {
+        let (_d, s) = store();
+        s.write_at(&rec("a"), NOW).unwrap();
+        std::fs::write(s.dir.join("bad.json"), b"{not json").unwrap();
+        std::fs::write(s.dir.join("note.txt"), b"x").unwrap();
+        assert_eq!(ids(&s), vec!["a"]);
+        assert_eq!(s.expire(NOW + 365 * DAY), vec!["a"]);
+    }
+
+    #[test]
+    fn session_id_cannot_leave_the_folder() {
+        let (_d, s) = store();
+        for bad in ["", "../x", "a/b", ".hidden"] {
+            assert!(s.close(bad).is_err(), "{bad}");
+            assert!(s.write(&rec(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn at_uses_the_state_dir() {
+        let p = Paths::from_env();
+        assert_eq!(RestoreStore::at(&p).dir, p.state_dir().join("restore"));
+    }
+}
