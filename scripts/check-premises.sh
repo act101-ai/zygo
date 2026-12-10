@@ -25,8 +25,8 @@ SIDS="ST1 ST2 ST3 ST4"
 PIDS="PP1"
 # Quota HUD design Q§7 (node QH-1): PQ rows; no spec-note rule. The evidence names fixtures/claude-code/hud/pq1-rate-limits.json
 # (for PQ1), whose top-level "result" agrees with the row: verified gives pass, failed gives fail. Node QH-2: PQ2 names
-# fixtures/codex-login/pq2-rate-limits.json, whose "result" is `facts recorded` (row result `facts recorded`) or `fail`
-# (row result failed); only a PQ row may have the result `facts recorded`, besides PA and PH rows.
+# fixtures/codex-login/pq2-rate-limits.json, whose "result" is `pass` (row result verified) or `fail`
+# (row result failed). Only a PA or PH row may have the result `facts recorded`.
 QIDS="PQ1 PQ2"
 # Auth providers design A§7 (nodes AP-1, AP-2, D4): PA rows; no spec-note rule. A PA row may also have the
 # result "facts recorded" (node AP-2: PA1 and PA2 record facts; their pass runs in node AP-17).
@@ -380,7 +380,7 @@ while IFS= read -r ln <&3; do
 
   case "$result" in
     verified|failed) ;;
-    'facts recorded') case " $AIDS $HIDS PQ2 " in *" $id "*) ;; *) fail "$id: result '$result' is only for a PA, PH or PQ2 row" ;; esac ;;
+    'facts recorded') case " $AIDS $HIDS " in *" $id "*) ;; *) fail "$id: result '$result' is only for a PA or PH row" ;; esac ;;
     open) case " $HIDS " in *" $id "*) ;; *) fail "$id: result '$result' is only for a PH row" ;; esac ;;
     *) fail "$id: result '$result' is not verified or failed" ;;
   esac
@@ -409,7 +409,7 @@ while IFS= read -r ln <&3; do
   case " $QIDS " in *" $id "*)
     case "$id" in PQ2) rec=fixtures/codex-login/pq2-rate-limits.json ;; *) rec=fixtures/claude-code/hud/pq1-rate-limits.json ;; esac
     case " $allpaths " in *" $rec "*) ;; *) fail "$id: the evidence does not name $rec" ;; esac
-    case $result in verified) want=pass ;; 'facts recorded') want='facts recorded' ;; *) want=fail ;; esac
+    case $result in verified) want=pass ;; *) want=fail ;; esac
     got=$(sed -n 's/^  "result": *"\([^"]*\)".*$/\1/p' "$rec" | sed -n 1p)
     [ "$got" = "$want" ] || fail "$id: $rec gives result '$got', not '$want' (the row says $result)" ;;
   esac

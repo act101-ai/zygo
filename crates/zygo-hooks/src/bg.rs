@@ -451,7 +451,8 @@ mod unix {
     }
 
     /// D70 item 3: SIGTERM to each recorded group of `dir` that [`target`] allows, then SIGKILL to each one still
-    /// alive after `grace`. Bounded by `grace` plus [`AFTER_KILL`].
+    /// alive after `grace`. Bounded by `grace` plus [`AFTER_KILL`], plus one `ps -A` run for each record whose leader is gone
+    /// ([`member_older_than`]; D10 of backlog remediation 5).
     pub fn reap(dir: &Path, grace: Duration) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         let mut groups: Vec<i32> = rd

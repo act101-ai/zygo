@@ -1,5 +1,5 @@
 //! The update bound tests: each asserts a time bound of the update check (2 s) against a host that other tests must not
-//! load, so they have their own target and run serially (`--test-threads=1`).
+//! load, so they have their own target and run serially under the `SERIAL` lock.
 
 use std::net::TcpListener;
 use std::time::{Duration, Instant};

@@ -402,8 +402,8 @@ pub(crate) fn mirror(ctx: &VerbCtx, dir: &SessionDir, value: Mirror) -> anyhow::
 }
 
 /// D1: the one change path of the session setting verbs; `m` is the config without session overrides.
-/// Order: O2, the limits of the new setting, user config (`--save`), `overrides.json` (and the PATCH for `redaction content`), the mirror of
-/// `overrides.json` into the member record once the outcome is final (AU105).
+/// Order: O2, the limits of the new setting, user config (`--save`), `overrides.json` (and the PATCH for `redaction content`), the
+/// mirror of `overrides.json` into the member record once the outcome is final (AU105).
 pub fn set_session(ctx: &VerbCtx, m: &Merged, c: SessionChange) -> anyhow::Result<String> {
     let SessionChange { verb, words, setting } = c;
     if ctx.session_dir.is_none() && !ctx.save {
