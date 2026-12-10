@@ -4,7 +4,7 @@
 //!
 //! The mail is today's maildir store (M§5): `<workspace root>/<id>/mail/<pane key>/{tmp,new,cur}/<ULID>.json`, with
 //! `mail/lock` taken shared by a delivery and a read (M§5 P1) through `lock.acquire`, the lock of the core. The
-//! wake after a send (M§7.3) is `zygo mail wake`. Mail sync (PH-22, [`sync`]) is here too: the send to
+//! wake after a send or an import (M§7.3) is [`wake`]: the idle check is the host call `probe.idle`. Mail sync (PH-22, [`sync`]) is here too: the send to
 //! `<name>@<host>`, the `remote` field of `mail_list`, the sync line of `ls`, `zygo mail watch` and `zygo mail sync`.
 //! Its side-branch worktree is in the root `workspace-cache`, the workspace cache folder.
 //!
@@ -18,6 +18,7 @@ pub mod sync;
 pub mod text;
 pub mod tools;
 pub mod verb;
+pub mod wake;
 
 /// The facts of the member of the session (`member.get`, D47).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +76,8 @@ mod component {
                 import zygo:host/invocation@1.1.0;
                 import zygo:host/git-ext@1.1.0;
                 import zygo:host/probe@1.1.0;
+                import zygo:host/probe@1.3.0;
+                import zygo:host/sessions@1.1.0;
                 import zygo:host/secrets@1.1.0;
                 import zygo:host/spawn@1.1.0;
                 export zygo:host/tool@1.1.0;
@@ -94,9 +97,11 @@ mod component {
     use exports::zygo::host1_1_0::segment::{Guest as SegmentGuest, SegmentText};
     use exports::zygo::host1_1_0::tool::{Guest as ToolGuest, ToolDef, ToolResult};
     use exports::zygo::host1_1_0::verb::{Guest as VerbGuest, VerbOutput};
-    use zygo::host1_1_0::{clock, core_config, exec, git_ext, invocation, lock, log, member, probe, secrets, spawn};
+    use zygo::host1_1_0::{clock, core_config, exec, git_ext, invocation, lock, member, probe, secrets, sessions, spawn};
+    use zygo::host1_3_0::probe as probe_idle;
 
     use crate::sync::sys::{self, Builder, Output, Secret, Sys};
+    use crate::wake::{Idle, WakeSys};
     use crate::{Held, Host, Member};
 
     /// The host of a component call.
@@ -138,14 +143,56 @@ mod component {
         }
     }
 
-    /// The wake of `keys` (M§7.3): `zygo mail wake --ws-id <id> <keys>`, which reads the state and the time itself.
+    /// The wake of `keys` (M§7.3), in this plugin: [`crate::wake::after_send`] on the workspace `ws_id`.
     fn wake(ws_id: &str, keys: &[String]) {
-        let mut args = vec!["mail".to_string(), "wake".to_string(), "--ws-id".to_string(), ws_id.to_string()];
-        args.extend(keys.iter().cloned());
-        match exec::run("zygo", &args, &[]) {
-            Ok(o) if o.status == 0 => {}
-            Ok(o) => log::write(&format!("mail wake: exit {}: {}", o.status, String::from_utf8_lossy(&o.stderr).trim_end())),
-            Err(e) => log::write(&format!("mail wake: {e}")),
+        crate::wake::after_send(&WasmWake, &crate::store::Paths { root: root(), id: ws_id }, keys);
+    }
+
+    /// The host calls of the wake in a component call.
+    struct WasmWake;
+
+    impl WakeSys for WasmWake {
+        fn now_ms(&self) -> u64 {
+            clock::wall_ms()
+        }
+
+        fn lock(&self, path: &str, wait_ms: u32) -> Result<Option<Held>, String> {
+            lock::acquire(path, lock::Mode::Exclusive, wait_ms).map(|h| h.map(|h| Box::new(h) as Held))
+        }
+
+        fn idle(&self, session: &str) -> Result<Idle, String> {
+            probe_idle::idle(session, crate::wake::STATUS_BOUND_MS).map(|a| match a {
+                probe_idle::IdleAnswer::Idle => Idle::Idle,
+                probe_idle::IdleAnswer::Quiet(ms) => Idle::Quiet(ms),
+                probe_idle::IdleAnswer::Busy => Idle::Busy,
+            })
+        }
+
+        fn live(&self, session: &str) -> bool {
+            sessions::live(session)
+        }
+
+        fn tmux(&self, args: &[String]) -> Result<String, String> {
+            let o = exec::run("tmux", args, &[])?;
+            if o.status == 0 {
+                return Ok(String::from_utf8_lossy(&o.stdout).into_owned());
+            }
+            let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+            Err(if err.is_empty() { format!("tmux failed with status {} and printed no error", o.status) } else { err })
+        }
+
+        fn zygo(&self) -> String {
+            spawn::zygo_path()
+        }
+
+        fn sessions_dir(&self) -> Option<PathBuf> {
+            // The workspace cache folder and the session folders are siblings under the zygo cache folder.
+            let cache = invocation::root_path("workspace-cache")?;
+            Path::new(&cache).parent().map(|p| p.join("sessions"))
+        }
+
+        fn mail_section(&self) -> Result<Option<String>, String> {
+            core_config::section("mail", core_config::Scope::User)
         }
     }
 

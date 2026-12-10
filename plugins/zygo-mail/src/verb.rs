@@ -1,6 +1,6 @@
 //! The verb `mail`: `zygo mail ls|read|send|sync` and `/zygo:mail` (M§8; D1 to D5 of ML-12; mail sync design S§8.1).
 //! The core keeps the parse of the command line, the workspace lookup, `--file` and `--stdin`, the poll of `zygo mail
-//! watch` (its sync step is the start of the hooks, `zygo_hooks::mail_sync`), the confirmation of a launch-made state by `zygo mail sync` (E AU13) and the hidden `zygo mail wake`; it calls this
+//! watch` (its sync step is the start of the hooks, `zygo_hooks::mail_sync`), the confirmation of a launch-made state by `zygo mail sync` (E AU13); it calls this
 //! verb with the workspace id and the parsed values:
 //!
 //! - `ls <id>`: the member lines (`<key> <name or -> <unread>`), or `no members`, then the sync line (S§10.3) when

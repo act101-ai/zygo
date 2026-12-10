@@ -150,6 +150,23 @@ mod unix {
         assert!(!calls.exists(), "{:?}", std::fs::read_to_string(&calls));
     }
 
+    /// D6: the wake is the plugin's own (`probe.idle`); the hidden verb `zygo mail wake` is gone, so `wake` is an
+    /// unknown subcommand of the plugin's verb: a non-zero exit with its usage line, no wake and no tmux call.
+    #[test]
+    fn mail_wake_is_an_unknown_subcommand() {
+        let h = Harness::no_tmux();
+        ws(&h);
+        let calls = rec_tmux(&h);
+        let o = run(&h, &["mail", "wake"], &[]);
+        assert_eq!(o.status.code(), Some(2), "{}", out(&o));
+        assert!(err(&o).contains("the verb mail takes ls, key, read, send, sync or sync-child"), "{}", err(&o));
+        // The form that the plugin used to run: it is refused too and types nothing.
+        let o = run(&h, &["mail", "wake", "--ws-id", WS_ID, KEY], &[]);
+        assert_ne!(o.status.code(), Some(0), "{}", out(&o));
+        assert!(!calls.exists(), "{:?}", std::fs::read_to_string(&calls));
+        assert!(!dir(&h).join(KEY).join("wake.json").exists());
+    }
+
     #[test] // E§5.7, E§11 step 7
     fn enlist_cli_send_line_for_a_pane_member_is_as_before() {
         let h = Harness::no_tmux();

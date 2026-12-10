@@ -96,6 +96,28 @@ pub struct Record {
     /// The name zygo derived for a direct member (E AU14): mail sync publishes no such name.
     #[serde(default)]
     pub name_derived: bool,
+    /// The zygo session of the member's launcher (the wake looks for a live one).
+    #[serde(default)]
+    pub zygo_session: Option<String>,
+    /// The start that is not committed yet: its session is tried first by the wake.
+    #[serde(default)]
+    pub pending: Option<Pending>,
+    #[serde(default)]
+    pub launch: Option<Launch>,
+}
+
+/// `member.pending`: the session of a start that is not committed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Pending {
+    pub zygo_session: String,
+}
+
+/// `member.launch`: the fact the wake reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Launch {
+    /// The agent of this start sends no member events (FIX-24): it counts as busy.
+    #[serde(default)]
+    pub events_off: bool,
 }
 
 impl Record {
@@ -117,6 +139,12 @@ pub struct Workspace {
     pub common_dir: PathBuf,
     #[serde(default)]
     pub main_root: PathBuf,
+    /// The `-S` socket of the workspace's own tmux server; none: the default server.
+    #[serde(default)]
+    pub tmux_socket: Option<PathBuf>,
+    /// `zygo-<name>`, the tmux session of the workspace.
+    #[serde(default)]
+    pub tmux_session: String,
     /// A launch made the state and no person confirmed it (E AU13).
     #[serde(default)]
     pub auto_enlisted: bool,

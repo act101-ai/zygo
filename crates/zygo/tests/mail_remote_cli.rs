@@ -16,8 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use zygo::cmd::mail::{plugin_verb, send_cli, watch_sync_step, watch_with, SendEnv};
-use zygo_config::{Config, LoadContext, MailConfig};
-use zygo_core::paths::Paths;
+use zygo_config::MailConfig;
 use zygo_core::Agent;
 use zygo_hooks::mail_sync::{pending, read_last_start, write_cache, write_last_start, Clock, Env, MemberCache, Spawner, SyncPaths};
 use zygo_plugin_host::session::SessionOpts;
@@ -84,14 +83,6 @@ impl Spawner for Spawns {
         }
     }
 }
-/// The wake seam: records the keys of each wake; the time is the fixed clock.
-fn woke_seam(woke: Arc<Mutex<Vec<Vec<String>>>>) -> Box<dyn Fn(&Paths, &Workspace, &[String], &MailConfig, SystemTime)> {
-    Box::new(move |_: &Paths, _: &Workspace, keys: &[String], _: &MailConfig, now: SystemTime| {
-        assert_eq!(now, at(T0));
-        woke.lock().unwrap().push(keys.to_vec());
-    })
-}
-
 /// One machine with no remote: `Harness::no_tmux`, config `SYNC_ON` (host `a`), workspace `app` with ALICE `alice`,
 /// ELENA `elena`, ANON (no name), and a member cache that holds `bob@b`.
 struct X {
@@ -99,7 +90,6 @@ struct X {
     w: Workspace,
     sp: SyncPaths,
     seen: Arc<Mutex<Vec<usize>>>,
-    woke: Arc<Mutex<Vec<Vec<String>>>>,
 }
 fn setup() -> X {
     let h = Harness::no_tmux();
@@ -111,7 +101,7 @@ fn setup() -> X {
     });
     let sp = SyncPaths::new(&h.paths, WS_ID).unwrap();
     cache(&sp, &[("b", &["bob"])]);
-    X { h, w, sp, seen: Arc::default(), woke: Arc::default() }
+    X { h, w, sp, seen: Arc::default() }
 }
 fn config(x: &X, text: &str) {
     x.h.config(text);
@@ -123,23 +113,18 @@ fn cache(sp: &SyncPaths, hosts: &[(&str, &[&str])]) {
     }
     write_cache(sp, &c).unwrap();
 }
-/// The user config of `p`, as the binary loads it (`repo: None`).
-fn cfg(p: &Paths) -> Config {
-    zygo_config::load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap().config
-}
 fn env_of(x: &X, fail: bool, policy: DeadlinePolicy) -> SendEnv {
     SendEnv {
         paths: x.h.paths.clone(),
         clock: Some(Arc::new(|| at(T0))),
         spawner: Box::new(Spawns { sp: x.sp.clone(), seen: Arc::clone(&x.seen), fail }),
-        wake: woke_seam(Arc::clone(&x.woke)),
         secret_policy: Some(policy),
     }
 }
 /// `send_cli` from `pane` with SUBJECT and `body`: (exit code, stdout, stderr).
 fn send_p(x: &X, pane: Option<&str>, to: &str, body: &str, fail: bool, policy: DeadlinePolicy) -> (i32, String, String) {
     let (mut o, mut e) = (Vec::new(), Vec::new());
-    let code = send_cli(&env_of(x, fail, policy), &x.w, pane, to, SUBJECT, body, &cfg(&x.h.paths), &mut o, &mut e);
+    let code = send_cli(&env_of(x, fail, policy), &x.w, pane, to, SUBJECT, body, &mut o, &mut e);
     (code, String::from_utf8(o).unwrap(), String::from_utf8(e).unwrap())
 }
 fn send(x: &X, pane: Option<&str>, to: &str, body: &str) -> (i32, String, String) {
@@ -151,9 +136,6 @@ fn refused(r: (i32, String, String), line: &str) {
 }
 fn spawns(x: &X) -> Vec<usize> {
     x.seen.lock().unwrap().clone()
-}
-fn woke(x: &X) -> Vec<Vec<String>> {
-    x.woke.lock().unwrap().clone()
 }
 fn new_ids(x: &X, key: &str) -> Vec<String> {
     let Ok(rd) = std::fs::read_dir(mail_dir(&x.h.paths, WS_ID).join(key).join("new")) else { return Vec::new() };
@@ -216,7 +198,6 @@ fn clear_remote_send_writes_one_outbox_file_then_starts_one_child_with_no_gap() 
     );
     assert_eq!(spawns(&x), vec![1]); // one child, after the outbox link
     assert_eq!(read_last_start(&x.sp), Some(T0)); // a send writes no last_start
-    assert!(woke(&x).is_empty());
 }
 
 #[test] // C4: S§8.1 (a child that does not start), S-C1, S-C2
@@ -272,7 +253,6 @@ fn own_host_address_is_a_local_send() {
     let f = mail_dir(&x.h.paths, WS_ID).join(ELENA).join("new").join(format!("{}.json", ids[0]));
     let m: Message = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap();
     assert_eq!((m.from.as_str(), m.to.as_str()), ("alice", "elena"));
-    assert_eq!(woke(&x), vec![vec![ELENA.to_string()]]);
     nothing_sent(&x);
 }
 
@@ -527,11 +507,10 @@ fn sent_to_bob() -> (Remote, Harness, Harness, String) {
         paths: a.paths.clone(),
         clock: Some(Arc::new(|| at(T0))),
         spawner: Box::new(Spawns { sp: spa.clone(), seen: Arc::clone(&seen), fail: false }),
-        wake: woke_seam(Arc::default()),
         secret_policy: Some(far()),
     };
     let (mut o, mut e) = (Vec::new(), Vec::new());
-    let code = send_cli(&env, &wa, Some(ALICE), "bob@b", "\u{1b}[2Jhi", BODY, &cfg(&a.paths), &mut o, &mut e);
+    let code = send_cli(&env, &wa, Some(ALICE), "bob@b", "\u{1b}[2Jhi", BODY, &mut o, &mut e);
     assert_eq!(code, 0, "{}", String::from_utf8_lossy(&e));
     let id = pending(&spa).unwrap()[0].0.to_string();
     assert_eq!(*seen.lock().unwrap(), vec![1]);

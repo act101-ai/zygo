@@ -1,6 +1,6 @@
 //! The host calls of mail sync (PH-22): git through `git-ext` (D46, the hardened builder), the OS lock (`lock`, D47),
 //! the secret pass (`secrets`, D48), the detached sync child (`spawn.start`, D44), the wake after an import (M§7.3,
-//! `zygo mail wake`), the `[mail]` section (`core-config`, D47) and the host folder of a root
+//! in the plugin, `crate::wake`), the `[mail]` section (`core-config`, D47) and the host folder of a root
 //! (`invocation.root-path`). The component installs its host at each export call ([`install`]); a test installs its
 //! own. The runner gives the results of `zygo_work::repo::run_whole` and `run_stream`.
 

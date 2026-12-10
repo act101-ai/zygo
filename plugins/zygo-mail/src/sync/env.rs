@@ -69,8 +69,8 @@ pub trait Wake: Send + Sync {
     fn wake(&self, paths: &Paths, ws: &Workspace, keys: &[String], cfg: &MailConfig, now: SystemTime);
 }
 
-/// The production wake: the M§7.3 wake of the core through `zygo mail wake` (the AU26 idle rule and the deferred
-/// retry of a member in the quiet window, FX-35); the core reads the state and the time at its start.
+/// The production wake: the M§7.3 wake of the plugin (`crate::wake`: `probe.idle` and the deferred
+/// retry of a member in the quiet window, FX-35); it reads the state and the time at its start.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TmuxWake;
 
