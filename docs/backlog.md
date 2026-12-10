@@ -130,6 +130,8 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - Background timing of the call-end member record (a late-started group killed at stop) is unproven in a real Claude Code run. [crates/zygo-hooks/src/bg.rs:post_tool]
 - The overlap guard for the default model (D5) is proved only with a stub agent; two real Claude Code sessions on one config folder were not run (H2 premise P4). Windows keeps the per-session restore (D11), so the overlap defect stays open there. [crates/zygo-launch/src/client/claude_code/model_default.rs]
 - For a run_in_background Bash call, PostToolUse likely fires at launch, so the call-end member record adds nothing over the 2 s rule; no fixture shows a background PostToolUse. [crates/zygo-hooks/src/bg.rs:post_tool]
+- On a host with no /proc (macOS), `reap` runs `ps` once or twice for each line of a members file; a build that leaves many dead ids makes the SubagentStop hook slow. One `ps -A` snapshot per record would bound it. [crates/zygo-hooks/src/bg.rs:510]
+- The trust lock file `<target>.zygo-lock` stays in Claude Code's folder (next to `.claude.json`), while the model-default record keeps zygo state in zygo's cache folder; a lock under `<cache>/trust/` would match that rule. [crates/zygo-launch/src/client/claude_code/trust.rs:124]
 
 ## Live (moved from Unsure on 2026-12-08)
 
