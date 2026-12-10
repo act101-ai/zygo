@@ -29,6 +29,7 @@ Non-goals:
 - **An instance pool for the MCP server.** The plugin host design §6.2 names one; the backlog item PH-15 covers the proxy stage only. It gets a backlog line.
 - **A runtime seam for first-party rights** (an environment variable or a config key). It would give first-party rights to any plugin from any source (D3).
 - **Release notes in the repository.** The release uses the notes that GitHub generates, as v0.9.5 did.
+- Backlog edits inside a node. The delivery removes the closed lines from `docs/backlog.md` and adds the line of D7 (CLAUDE.md, Work graphs).
 - Other backlog lines, Low or Live, except the ones that §3 closes as a side effect.
 
 ## 3. Items
@@ -64,7 +65,7 @@ Behaviour (D5, D6):
 - The plugin owns the verb `zygo mail` through the plugin verb fallback. The core command-line parser defines no `mail` verb. `zygo mail <sub>` keeps each subcommand, flag, output line and exit code that it has today.
 - With the plugin off or absent, `zygo mail` exits non-zero with the plugin verb fallback's line that names the plugin.
 - `zygo mail watch` runs in the plugin, in command-line mode with no call deadline (plugin host design, Changes, 2026-12-04: "a CLI mode for `zygo <verb>` with zygo's stdio and no time limit").
-- The wake runs in the plugin. The idle check is one host call, `probe.idle(session, timeout)`, which returns ready, busy or an error. The host implements it with the core idle rules that `zygo down` uses, so one copy of the rules exists. The hidden verb `zygo mail wake` is removed. The host interface version gets a minor step.
+- The wake runs in the plugin. The idle check is one host call, `probe.idle(session, timeout)`, which returns idle, quiet (with the time left in the quiet window), busy or an error, the three answers of today's wake check (`crates/zygo-workspace/src/mail/wake.rs:40-44`) (D8). The host implements it with the core idle rules that `zygo down` uses, so one copy of the rules exists. The hidden verb `zygo mail wake` is removed. The host interface version gets a minor step, `zygo:host@1.2.0` to `1.3.0`.
 - The MCP mail tools are the plugin's tools only. The core shim row and the core copy of the tool texts are removed. With no plugin session, the server lists no mail tool, as today.
 - The session-start text and the status line take the remote addresses and the sync gate from one source. The core copy of each is removed.
 - The unused core send function is removed.
@@ -95,7 +96,7 @@ Today `scripts/premises/live-mail.sh --en1` installs the default plugin set from
 
 Behaviour (D3):
 
-- The live check runs a binary built with the test-only marketplace seam (`zygo-default-set`, compiled only with the `test-support` features) and installs the default set from that marketplace. All five sub-checks pass in the namespace.
+- The live check runs a binary built with the test-only marketplace seam (`zygo-default-set`, compiled only with the `test-hooks` feature of the crate `zygo`, which enables `test-support` of `zygo-plugin-host`) and installs the default set from that marketplace. All five sub-checks pass in the namespace.
 - The script refuses to start when the binary it runs has no test seam, with one line that names the build command.
 - The release workflow refuses a release binary that contains the seam name `zygo-default-set`, next to the existing test-seam check.
 - The run rewrites its fixture. The premise record of EN1 and the two backlog lines are updated by the result.
@@ -124,9 +125,9 @@ Each check is decided by one command. The node contracts give the exact test nam
 
 - P1: a proxy stage test with a blocking test plugin: two requests of one session with `concurrent = true` overlap; without it they run one at a time; a fifth concurrent request waits until one of four instances is free.
 - P1: the manifest check refuses `concurrent = "yes"`.
-- M1: `zygo mail send`, `read`, `ls`, `sync` and `watch` keep their output and exit codes (the existing mail command tests pass unchanged); the core parser has no `mail` verb; `zygo mail wake` is gone; `probe.idle` returns ready for an idle test session and busy for one with an open turn.
+- M1: `zygo mail send`, `read`, `ls`, `sync` and `watch` keep their output and exit codes (the existing mail command tests pass unchanged); the core parser has no `mail` verb; `zygo mail wake` is gone; `probe.idle` returns idle for an idle test session and busy for one with an open turn.
 - M1: the MCP tool list with the plugin on holds the mail tools once; with it off it holds none.
 - M2: the four walks pass; a planted forbidden value fails each one.
-- L1: `scripts/premises/live-mail.sh --en1` with a test-support build: 5 of 5 pass, recorded in its fixture.
+- L1: `scripts/premises/live-mail.sh --en1` with a `test-hooks` build: 5 of 5 pass, recorded in its fixture.
 - L1: the release seam check fails on a binary that holds `zygo-default-set` and passes on one that does not.
 - Release: `gh release view v0.9.7` shows the release with its assets; the marketplace repository has the matching tag.
