@@ -34,7 +34,7 @@
 | F7 | The forget probe draws no `created` token · 1 🥟 | F6 | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-5/F7; attempts=0 |
 | F8 | A test keeps `EXTERNAL` equal to the marketplace head · 1 🥟 | — | DONE | mechanical | da6798e2; acceptance pass |
 | F9 | A repeated `--enable` of `zygo marketplace add` is refused · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-5/F9; attempts=0 |
-| F10 | The launcher uses the checked `wasm_path` · 1 🥟 | — | TODO | implementation | |
+| F10 | The launcher uses the checked `wasm_path` · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F10; attempts=0 |
 | F11 | The hook tests of `cli_surface` and `slash_parity` prove the git ceiling · 2 🥟 | — | TODO | implementation | |
 | F12 | The `leaderless` tests assert that the agent's `bg` folder is gone · 1 🥟 | — | TODO | mechanical | |
 | F13 | The team status-line test sends a valid session request · 1 🥟 | — | TODO | implementation | |
