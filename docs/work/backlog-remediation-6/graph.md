@@ -37,7 +37,7 @@
 | G9 | One definition of the libtest note text · 2 🥟 | — | DONE | implementation | 4fc20af3; acceptance pass |
 | G10 | The mail plugin move keeps its assertions · 5 🥟 | — | DONE | judgment | c9165506; acceptance pass |
 | G11 | The real-hook stub no longer calls the core workspace hook · 3 🥟 | G4 | DONE | judgment | fa0f649e; acceptance pass |
-| G12 | A Claude Code launch never stops at the folder trust dialog · 3 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-6/G12; attempts=0 |
+| G12 | A Claude Code launch never stops at the folder trust dialog · 3 🥟 | — | DONE | judgment | 43abdcb0; acceptance pass |
 
 ## Log
 
