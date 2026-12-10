@@ -294,6 +294,9 @@ fn apply(ctx: &Ctx<'_>, tmux: &Path, g: &Group, out: &mut String, err: &mut Stri
                 .new_session(&NewSession { name: session, start_dir: &w.folder, width: 200, height: 50, env: &env, argv: &argv, owner: None })
                 .inspect(|&i| {
                     let _ = mux.rename_window(session, i, &w.name);
+                    if let Some(id) = &g.target.owner {
+                        let _ = mux.set_session_option(session, "@zygo-ws", id);
+                    }
                 }),
             SessionAnswer::Error { message } => {
                 let _ = writeln!(err, "zygo restore: {}: tmux: {}", esc(&w.record), esc(&message));
@@ -434,22 +437,22 @@ impl World for Real<'_, '_> {
         let shared = || ctx.runtime_dir.as_ref().map(|rt| rt.join("zygo").join("tmux-restore.sock"));
         let folder_name = |p: &Path| slug(&p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default());
         let cache = ctx.paths.workspace_cache_dir();
-        let (name, socket) = match up::find_checkout_with(&rec.folder, Duration::from_secs(5), std::ffi::OsStr::new("git"), &cache) {
+        let (name, socket, owner) = match up::find_checkout_with(&rec.folder, Duration::from_secs(5), std::ffi::OsStr::new("git"), &cache) {
             Ok((co, _, first)) => {
                 let id = workspace_id(&co.common_dir);
                 let own = || ctx.runtime_dir.as_ref().map(|rt| up::own_socket(rt, &id));
                 match Store::open(&ctx.paths, &id).read() {
-                    Ok(Some(ws)) if ws.phase == Phase::Up => (ws.name, ws.tmux_socket),
-                    Ok(Some(ws)) => (ws.name, own()),
+                    Ok(Some(ws)) if ws.phase == Phase::Up => (ws.name, ws.tmux_socket, None),
+                    Ok(Some(ws)) => (ws.name, own(), Some(id)),
                     _ => {
                         let taken: Vec<String> =
                             list_all(&ctx.paths).into_iter().filter(|(i, _)| *i != id).filter_map(|(_, r)| r.ok().map(|w| w.name)).collect();
-                        (unique_name(&folder_name(&first), &|n| taken.iter().any(|t| t == n)), own())
+                        (unique_name(&folder_name(&first), &|n| taken.iter().any(|t| t == n)), own(), Some(id))
                     }
                 }
             }
-            Err(_) => (folder_name(&rec.folder), shared()),
+            Err(_) => (folder_name(&rec.folder), shared(), None),
         };
-        Target { socket: ctx.socket.clone().or(socket), session: format!("zygo-{name}") }
+        Target { socket: ctx.socket.clone().or(socket), session: format!("zygo-{name}"), owner }
     }
 }

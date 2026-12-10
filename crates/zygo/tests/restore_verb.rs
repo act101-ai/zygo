@@ -338,3 +338,24 @@ fn a_bad_user_value_falls_to_the_team_value_with_one_warning() {
     assert_eq!(spawned[0][0], "konsole");
     assert_eq!(err.lines().filter(|l| l.contains("ignored") && l.contains("xterm")).count(), 1, "{err}");
 }
+
+#[test]
+fn a_session_made_on_a_workspace_socket_is_owned_by_that_workspace() {
+    let Some(_) = require_tmux() else { return };
+    let ps = PrivateServer::start();
+    let fx = Fx::new();
+    let repo = fx.folder("proj-g");
+    let run_git = |args: &[&str]| {
+        let st = std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap();
+        assert!(st.success(), "git {args:?}");
+    };
+    run_git(&["init", "-q"]);
+    let (co, _, _) =
+        zygo_workspace::up::find_checkout_with(&repo, std::time::Duration::from_secs(5), "git".as_ref(), &fx.paths.workspace_cache_dir()).unwrap();
+    let id = zygo_workspace::identity::workspace_id(&co.common_dir);
+    fx.put(&fx.rec("S1", &repo));
+    let (code, out, err) = fx.run(Some(ps.wrapper()), Some(ps.socket()), args(false, false, &["S1"]));
+    assert_eq!(code, 0, "{out}\n{err}");
+    let owner = ps.run(&["show-options", "-v", "-t", "zygo-proj-g", "@zygo-ws"]).unwrap_or_default();
+    assert_eq!(owner.trim(), id);
+}

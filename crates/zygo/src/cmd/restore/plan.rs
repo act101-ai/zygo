@@ -15,6 +15,9 @@ pub struct Target {
     pub socket: Option<PathBuf>,
     /// The tmux session name, `zygo-<name>`.
     pub session: String,
+    /// The workspace id that owns a session that restore makes on the workspace's own socket (`@zygo-ws`, as `zygo up`
+    /// sets it), so a later `zygo up` does not refuse the session as not owned.
+    pub owner: Option<String>,
 }
 
 /// What the plan reads from outside.
@@ -253,7 +256,7 @@ mod tests {
         }
         fn target(&self, rec: &RestoreRecord) -> Target {
             let name = rec.folder.file_name().unwrap().to_string_lossy().into_owned();
-            Target { socket: None, session: format!("zygo-{name}") }
+            Target { socket: None, session: format!("zygo-{name}"), owner: None }
         }
     }
 
