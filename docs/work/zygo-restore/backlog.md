@@ -10,3 +10,6 @@
 - On macOS (no `XDG_RUNTIME_DIR`), restore uses tmux's default server; a later `zygo up` for a repository with no saved workspace can then hit `not_owned`. [crates/zygo-workspace/src/up.rs:1516]
 - A user `--session-id X` in the recorded arguments is kept at resume, and Claude Code may refuse an id that already exists. [crates/zygo/src/cmd/restore/plan.rs]
 - `zygo session find <folder>` finds a live session only through its restore record; a live session folder holds no working folder, so a live workspace pane does not match. [crates/zygo/src/cmd/session.rs]
+- `zygo down` closes the restore record before it sends the signal; if `sigterm` fails, the session keeps running with no record. [crates/zygo-workspace/src/down.rs:896]
+- `--name` is not kept in the record's launch flags, because a resume would hit `NameHeld` while the old direct member holds the name. [crates/zygo-launch/src/launcher.rs]
+- `--discard` of a record that is being resumed (marked within `RESUMING_SECS`) is refused; it may be too strict for a discard. [crates/zygo/src/cmd/restore/mod.rs]
