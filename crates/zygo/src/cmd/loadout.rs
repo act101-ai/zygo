@@ -323,7 +323,7 @@ pub(crate) fn print_folder_warning(reason: &str) {
     print_err(&format!("zygo: the pane folder could not be found ({}); paths are checked against the current folder\n", esc(reason)));
 }
 
-/// D7: each pane's `args` through [`shown_args`] (with the pane's own folder, found before any change), a `server` with
+/// D7: the loadout `slice` through [`shown_field`] (G2, D4); each pane's `args` through [`shown_args`] (with the pane's own folder, found before any change), a `server` with
 /// user info (AU98) replaced, and every other text field through [`shown_field`] (review round 2, 5(f); round 3,
 /// finding 5). A `cwd` of the form `branch:<name>` is `branch:` and `<name>` through [`shown_field`], so the `branch:`
 /// prefix is never read as user info (round 3, finding 7).
@@ -333,6 +333,7 @@ pub(crate) fn hide_secrets(l: &mut Loadout, base: &PaneBase) {
             *t = shown_field(t);
         }
     };
+    scrub(&mut l.slice);
     for w in &mut l.window {
         for p in &mut w.pane {
             let dir = base.of(p);
@@ -789,6 +790,23 @@ mod tests {
         let w = &l.window[0];
         let p = &w.pane[0];
         assert_eq!([&w.name, &w.layout, &p.profile, &p.compact, &p.config_dir, &p.cwd, &p.name, &p.job], [&clean; 8]);
+    }
+
+    #[test] // G2, D4; kills: the loadout `slice` left out of the scrub
+    fn hide_secrets_scrubs_the_slice() {
+        let t = tempfile::tempdir().unwrap();
+        let run = |slice: &str| {
+            let mut l = Loadout { slice: Some(slice.to_string()), window: vec![] };
+            hide_secrets(&mut l, &base(t.path()));
+            l.slice
+        };
+        assert_eq!(run("API_KEY=SECRET1"), Some("API_KEY=<value not shown>".to_string()));
+        assert_eq!(run("GITHUB_TOKEN SECRET2"), Some("GITHUB_TOKEN <value not shown>".to_string()));
+        assert_eq!(run("https://u:SECRET3@h.example.invalid/x"), Some(G.to_string()));
+        assert_eq!(run("capped.slice"), Some("capped.slice".to_string()));
+        let mut none = Loadout { slice: None, window: vec![] };
+        hide_secrets(&mut none, &base(t.path()));
+        assert_eq!(none.slice, None);
     }
 
     // ---- diff review round 2 ----

@@ -27,9 +27,9 @@
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | G1 | The `--en1` safety and verdict functions of `live-mail.sh` have an offline test · 2 🥟 | — | DONE | implementation | 86a48e49; acceptance pass |
-| G2 | `hide_secrets` scrubs the loadout `slice` · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-6/G2; attempts=0 |
-| G3 | The OpenCode preflight checks `experimental.policies` · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-6/G3; attempts=0 |
-| G4 | The preflight refuses edit rules that are not exact `edit` keys · 2 🥟 | G3 | TODO | implementation | — |
+| G2 | `hide_secrets` scrubs the loadout `slice` · 1 🥟 | — | DONE | mechanical | dae8edb0; acceptance pass |
+| G3 | The OpenCode preflight checks `experimental.policies` · 2 🥟 | — | DONE | implementation | 63ada956; acceptance pass |
+| G4 | The preflight refuses edit rules that are not exact `edit` keys · 2 🥟 | G3 | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-6/G4; attempts=0 |
 | G5 | `zygo status` in a session shows the live work item · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-6/G5; attempts=0 |
 | G6 | `zygo usage --modules` prints the work metrics under `work_units:` · 2 🥟 | — | TODO | implementation | — |
 | G7 | `zygo serve` compiles each team plugin component once · 3 🥟 | — | TODO | judgment | — |

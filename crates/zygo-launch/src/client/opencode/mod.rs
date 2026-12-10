@@ -918,7 +918,7 @@ fn rule_is(r: &Value, action: &str, effect: &str, resource: &str) -> bool {
 
 /// The first key of `v` that zygo sets or that disables `zygo` (§8.7 preflight; V§6.2.3, V-D7, PV2), each rule in the
 /// V1 shape and then in the native shape; the result is the key as the file has it. A `policies` deny rule for `*` or
-/// `zygo` is refused whatever other rules the file has; a glob resource is not refused (D43, D-c).
+/// `zygo` is refused whatever other rules the file has, in `policies` and in `experimental.policies`; a glob resource is not refused (D43, D-c).
 fn conflict(v: &Value, names: &AgentNames) -> Option<String> {
     // 1 to 3: the provider `zygo`, the main model, the small model (V1 `agent.title.model` too: D43, D-b)
     let fixed: [(&[&str], &str); 6] = [
@@ -954,17 +954,26 @@ fn conflict(v: &Value, names: &AgentNames) -> Option<String> {
     if rules(v, "disabled_providers").any(|p| p == "zygo") {
         return Some("disabled_providers".into());
     }
-    if rules(v, "policies").any(|r| rule_is(r, "provider.use", "deny", "zygo")) {
-        return Some("policies".into());
+    if let Some(key) = POLICY_KEYS.into_iter().find(|k| policy_denies(v, k, "zygo")) {
+        return Some(key.into());
     }
     // 7: an allow list without `zygo` (PV2 `fails`)
     if v.get("enabled_providers").and_then(Value::as_array).is_some_and(|l| !l.iter().any(|p| p == "zygo")) {
         return Some("enabled_providers".into());
     }
-    if rules(v, "policies").any(|r| rule_is(r, "provider.use", "deny", "*")) {
-        return Some("policies".into());
+    if let Some(key) = POLICY_KEYS.into_iter().find(|k| policy_denies(v, k, "*")) {
+        return Some(key.into());
     }
     None
+}
+
+/// The keys of the native policy list, as a file has them (D10: `experimental.policies` has the shape of `policies`).
+const POLICY_KEYS: [&str; 2] = ["policies", "experimental.policies"];
+
+/// `true` when the policy list at the dotted `key` has a `provider.use` deny rule for `resource`.
+fn policy_denies(v: &Value, key: &str, resource: &str) -> bool {
+    let path: Vec<&str> = key.split('.').collect();
+    at(v, &path).is_some_and(|l| l.as_array().is_some_and(|l| l.iter().any(|r| rule_is(r, "provider.use", "deny", resource))))
 }
 
 /// `text` without `//` and `/* */` comments and trailing commas, both outside strings.
