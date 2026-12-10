@@ -32,7 +32,7 @@
 | R5 | `zygo down` closes the restore record of each session it stops · 1 🥟 | R1 | DONE | mechanical | 0e8898b2; acceptance pass |
 | R6 | Setting `[restore] terminal` at team, user and repository layers, with `zygo config check` refusals (D11) · 2 🥟 | — | DONE | implementation | a84e58bc; acceptance pass |
 | R7 | Terminal command builders for each `restore.terminal` value and the resolver with the `--terminal` flag · 2 🥟 | R6 | DONE | implementation | 7c6a846e; acceptance pass |
-| R8 | `zygo restore`: list, `--discard`, `--all`, `<session>...`; liveness, expiry, resume in tmux `zygo-<name>`, terminal open or attach lines, Windows print · 8 🥟 | R1, R3, R4, R7 | TODO | judgment | — |
+| R8 | `zygo restore`: list, `--discard`, `--all`, `<session>...`; liveness, expiry, resume in tmux `zygo-<name>`, terminal open or attach lines, Windows print · 8 🥟 | R1, R3, R4, R7 | IN-PROGRESS | judgment | wt .worktrees/zygo-restore/R8; attempts=0 |
 | R9 | `zygo session find <pid \| folder>`: folder lookup everywhere, pid lookup on Linux (D8) · 3 🥟 | R1, R8 | TODO | implementation | — |
 
 ## Log
