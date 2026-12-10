@@ -4,7 +4,8 @@
 //!
 //! One record for each settings file, in zygo's cache folder (never in Claude Code's folder), under a file lock. It
 //! holds the original `model` and the live launchers, each by process id and start token. The last live launcher
-//! restores the original, and only when the current value is a role name. A record whose launchers are all dead stays
+//! restores the original, and only when the current value is a role name of any launcher that joined (the record
+//! holds the names). A record whose launchers are all dead stays
 //! the record of the next start. Where no start token exists (Windows, D11), a launcher keeps its own start value and
 //! writes no record.
 
@@ -54,6 +55,22 @@ struct Record {
     file: String,
     original: Vec<Value>,
     launchers: Vec<Entry>,
+    /// The role names of every launcher that joined; a record written without names reads as empty.
+    #[serde(default)]
+    names: Vec<String>,
+}
+
+impl Record {
+    /// The names of the record plus `own`, each once.
+    fn union(&self, own: &[String]) -> Vec<String> {
+        let mut all = self.names.clone();
+        for n in own {
+            if !all.contains(n) {
+                all.push(n.clone());
+            }
+        }
+        all
+    }
 }
 
 /// What a launcher does at its end.
@@ -191,11 +208,12 @@ impl ModelDefault {
         let mut r = match read_record(&record)? {
             Some(r) => r,
             None if is_role(current, names) => return Ok(How::Nothing),
-            None => Record { file: key, original: current.iter().cloned().collect(), launchers: vec![] },
+            None => Record { file: key, original: current.iter().cloned().collect(), launchers: vec![], names: vec![] },
         };
+        r.names = r.union(names);
         r.launchers.retain(|e| *e != me && e.alive());
         // No live launcher left: the stored original is stale when the current value is a plain choice of the user.
-        if r.launchers.is_empty() && !is_role(current, names) {
+        if r.launchers.is_empty() && !is_role(current, &r.names) {
             r.original = current.iter().cloned().collect();
         }
         r.launchers.push(me.clone());
@@ -218,7 +236,7 @@ impl ModelDefault {
         if !r.launchers.is_empty() {
             return write_record(record, &r);
         }
-        match self.restore(r.original.first()) {
+        match self.restore(r.original.first(), &r.union(&self.names)) {
             Ok(()) => match std::fs::remove_file(record) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
                 _ => Ok(()),
@@ -232,13 +250,13 @@ impl ModelDefault {
     }
 
     /// The file's new bytes when `model` has to change to `kept`, else `None`.
-    fn restored(&self, bytes: &[u8], kept: Option<&Value>) -> Option<Vec<u8>> {
+    fn restored(&self, bytes: &[u8], kept: Option<&Value>, names: &[String]) -> Option<Vec<u8>> {
         let Ok(Value::Object(mut m)) = serde_json::from_slice::<Value>(bytes) else {
             (self.log)("model: the user settings file is not a JSON object; left as it is", false);
             return None;
         };
         let now = m.get("model");
-        if now == kept || !now.and_then(Value::as_str).is_some_and(|n| self.names.iter().any(|r| r == n)) {
+        if now == kept || !now.and_then(Value::as_str).is_some_and(|n| names.iter().any(|r| r == n)) {
             return None;
         }
         match kept {
@@ -250,13 +268,13 @@ impl ModelDefault {
         Some(out)
     }
 
-    fn restore(&self, kept: Option<&Value>) -> std::io::Result<()> {
+    fn restore(&self, kept: Option<&Value>, names: &[String]) -> std::io::Result<()> {
         let target = match std::fs::canonicalize(&self.file) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
         };
-        let Some(bytes) = self.restored(&std::fs::read(&target)?, kept) else { return Ok(()) };
+        let Some(bytes) = self.restored(&std::fs::read(&target)?, kept, names) else { return Ok(()) };
         replace_file(&target, &bytes, true)
     }
 }
@@ -265,7 +283,7 @@ impl Drop for ModelDefault {
     fn drop(&mut self) {
         let done = match &self.how {
             How::Nothing => Ok(()),
-            How::Alone(kept) => self.restore(kept.as_ref()),
+            How::Alone(kept) => self.restore(kept.as_ref(), &self.names),
             How::Shared { record, lock, me } => self.leave(record, lock, me),
         };
         if let Err(e) = done {
