@@ -945,7 +945,14 @@ fn conflict(v: &Value, names: &AgentNames) -> Option<String> {
         if at(v, &["agent", n, "permission", "edit"]).is_some() {
             return Some(format!("agent.{n}.permission.edit"));
         }
-        let native = at(v, &["agents", n]).map(|a| rules(a, "permissions").any(|r| r.get("action") == Some(&json!("edit"))));
+        // D5: a V1 `permission` string other than `deny` sets every action, `edit` too
+        if at(v, &["agent", n, "permission"]).and_then(Value::as_str).is_some_and(|s| s != "deny") {
+            return Some(format!("agent.{n}.permission"));
+        }
+        // a native rule for `edit`, or for `*` with an effect other than `deny` (D5)
+        let lifts =
+            |r: &Value| r.get("action") == Some(&json!("edit")) || (r.get("action") == Some(&json!("*")) && r.get("effect") != Some(&json!("deny")));
+        let native = at(v, &["agents", n]).map(|a| rules(a, "permissions").any(lifts));
         if native == Some(true) {
             return Some(format!("agents.{n}.permissions"));
         }
