@@ -438,7 +438,8 @@ impl World for Real<'_, '_> {
         {
             return false;
         }
-        let account = rec.account.clone().unwrap_or_else(|| self.ctx.home.join(".claude"));
+        let Some(client) = zygo_core::client::Agent::ALL.into_iter().find(|a| a.spec().id == rec.agent) else { return false };
+        let account = rec.account.clone().unwrap_or_else(|| self.ctx.home.join(client.spec().config_dir));
         let Ok(projects) = std::fs::read_dir(account.join("projects")) else { return false };
         let file = format!("{id}.jsonl");
         !projects.flatten().any(|p| p.path().join(&file).is_file())
