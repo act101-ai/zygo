@@ -201,8 +201,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The multiplexer of a workspace (OP5: tmux is the only backend). An alias, not a boxed trait value (FM§6.11.5): one
-/// caller needs `run_shell_background` (`mail::wake`), and `after_send_with` needs a `Sync` type. A second backend
-/// makes `Mux` an enum; the callers do not change then.
+/// caller needs `run_shell_background` (`mail::wake`). A second backend makes `Mux` an enum; the callers do not change
+/// then.
 pub type Mux = tmux::Tmux;
 
 /// The one construction site of the multiplexer (FM§6.11.5, FM-D14): `program` is the tmux program; `socket` is passed

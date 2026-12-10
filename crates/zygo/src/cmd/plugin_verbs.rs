@@ -91,6 +91,7 @@ pub fn open_with(paths: &Paths, session_dir: Option<&SessionDir>, merged: &dyn F
         if ActiveSet::load(sd).is_none_or(|s| s.plugins.is_empty()) {
             return None;
         }
+        let opts = SessionOpts { idle: opts.idle.or_else(|| Some(zygo_mcp::idle::core_idle(paths.sessions_dir.clone()))), ..opts };
         let session = Session::open_with(sd, paths, git_builder(), opts);
         print_lines(session.lines());
         return Some(Plugins { session, scratch: None });

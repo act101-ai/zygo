@@ -19,6 +19,7 @@ use crate::sync::core::{Paths as SyncPaths, Store};
 use crate::sync::sys::{self, Builder};
 use crate::text::esc;
 use crate::verb::{self, Output, Term};
+use crate::wake::{Own, MAX_TRIES};
 use crate::Host;
 
 /// The line when neither `ZYGO_WORKSPACE` nor the repository of the working folder names a workspace (the text of
@@ -135,6 +136,12 @@ pub enum Cmd {
         timeout: String,
     },
     Sync(SyncCmd),
+    /// The hidden `wake-own <ws-id> <key> (<try>|queue)`: the own-pane wake that the hook of `zygo-workspace` execs.
+    WakeOwn {
+        ws_id: String,
+        key: String,
+        own: String,
+    },
 }
 
 /// The options of `zygo mail sync` (S§8.1 row 4) and its hidden child form.
@@ -272,6 +279,12 @@ pub fn parse(args: &[String]) -> Result<Cmd, Usage> {
             Ok(Cmd::Watch { name, timeout })
         }
         "sync" => parse_sync(rest).map(Cmd::Sync),
+        "wake-own" => match rest {
+            [ws_id, key, own] if valid_ws_id(ws_id) && store::valid_pane_key(key) && Own::parse(own).is_some() => {
+                Ok(Cmd::WakeOwn { ws_id: (*ws_id).to_string(), key: (*key).to_string(), own: (*own).to_string() })
+            }
+            _ => bad(format!("wake-own takes a workspace id, a pane key and a try 1 to {MAX_TRIES} or queue")),
+        },
         other => bad(format!("unrecognized command {other}")),
     }
 }
@@ -358,6 +371,8 @@ pub fn run(host: &dyn Host, cli: &dyn Cli, root: &Path, cache: &Path, args: &[St
     match cmd {
         Cmd::Help(text) => Output::out(text.to_string()),
         Cmd::Sync(s) => sync_run(host, cli, root, cache, &s, term),
+        // No call goes to `workspace_of`: the hook names the workspace by its id.
+        Cmd::WakeOwn { ws_id, key, own } => text_of(call(host, root, cache, term, &["wake-own", &ws_id, &key, &own])),
         Cmd::Ls { name } => {
             let ws = match workspace_of(cli, root) {
                 Ok(w) => w,

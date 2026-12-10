@@ -13,8 +13,8 @@ use std::path::Path;
 
 use common::*;
 use serde_json::{json, Value};
-use zygo_workspace::hook::{self, DRAINING, STOPPING};
-use zygo_workspace::mail::wake::Outcome;
+use zygo_workspace::hook::{self, Outcome, DRAINING, STOPPING};
+
 use zygo_workspace::state::{MemberRecord, MemberState, Phase};
 use zygo_workspace::zcore::Agent;
 
@@ -572,7 +572,7 @@ fn turn_end(f: &Fx) {
     let s = f.wakes.scheduled();
     assert!(s.len() <= 1, "{s:?}");
     if !s.is_empty() {
-        assert_eq!(s[0], f.dir);
+        assert_eq!(s[0], KEY);
         assert_eq!(run_ok(f, "mail-wake", json!({"try": 1})), None);
     }
 }
@@ -592,7 +592,7 @@ fn a_turn_end_schedules_one_wake_for_mail_that_came_during_the_turn() {
     put_new(&o, 2); // mail comes while the member is busy
     assert_eq!(run_ok(&o, "stop", oc()), None);
     assert_eq!(bt(&o), (false, 0)); // the stop clears first, so the wake sees an idle member
-    assert_eq!(o.wakes.scheduled(), vec![o.dir.clone()]); // scheduled once, of the live session
+    assert_eq!(o.wakes.scheduled(), vec![KEY.to_string()]); // scheduled once, for the member
     assert!(o.wakes.taken().is_empty()); // the stop itself wakes nobody
     assert_eq!(run_ok(&o, "mail-wake", json!({"try": 1})), None);
     assert_eq!(o.wakes.taken(), vec![(KEY.to_string(), 1)]);
@@ -1000,4 +1000,86 @@ fn a_refused_activity_result_writes_a_line_on_every_call() {
     run_ok(&f, "tool-end", json!({}));
     assert_eq!(bt(&f), (true, 0));
     assert_eq!(slog(&f).len(), 2);
+}
+
+// ---- the production wake: the child `zygo mail wake-own` ----
+
+/// A program for `ExecTurnWake` that records its arguments in `args.txt` and then runs `body` (a shell fragment).
+fn fake_zygo(f: &Fx, body: &str) -> (zygo_workspace::hook::ExecTurnWake, std::path::PathBuf) {
+    let args = f.t.path().join("args.txt");
+    let script = f.t.path().join("zygo");
+    std::fs::write(&script, format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", args.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (zygo_workspace::hook::ExecTurnWake { zygo: script }, args)
+}
+
+fn wake_ws(f: &Fx) -> zygo_workspace::state::Workspace {
+    state(f, Phase::Up, rec_live(OC)).read().unwrap().unwrap()
+}
+
+#[test] // D20: the hook execs `zygo mail wake-own <ws-id> <key> <try>` and maps the word of its stdout
+fn the_exec_wake_runs_the_entry_and_maps_each_outcome_word() {
+    use zygo_workspace::hook::TurnWake;
+    let f = fx(OC, true);
+    let ws = wake_ws(&f);
+    for (word, want) in [
+        ("woken", Outcome::Woken),
+        ("busy", Outcome::Busy),
+        ("gap", Outcome::Gap),
+        ("quiet", Outcome::Quiet),
+        ("no-pane", Outcome::NoPane),
+        ("not-live", Outcome::NotLive),
+        ("deferred", Outcome::Deferred),
+    ] {
+        let (w, args) = fake_zygo(&f, &format!("echo {word}"));
+        let _ = std::fs::remove_file(&args);
+        assert_eq!(w.wake(&f.paths, &ws, KEY, 3), want, "{word}");
+        assert_eq!(std::fs::read_to_string(&args).unwrap(), format!("mail wake-own {ID} {KEY} 3\n"));
+    }
+    assert!(errors(&f).is_empty(), "{}", errors(&f));
+}
+
+#[test] // D20: a child that fails, exits non-zero or prints no known word is `Failed` with one `errors.log` line
+fn the_exec_wake_fails_with_one_line_when_the_child_fails() {
+    use zygo_workspace::hook::TurnWake;
+    let f = fx(OC, true);
+    let ws = wake_ws(&f);
+    let (w, _) = fake_zygo(&f, "echo woken; exit 3");
+    assert!(matches!(w.wake(&f.paths, &ws, KEY, 1), Outcome::Failed(_)));
+    let (w, _) = fake_zygo(&f, "echo something else");
+    assert!(matches!(w.wake(&f.paths, &ws, KEY, 1), Outcome::Failed(_)));
+    let w = zygo_workspace::hook::ExecTurnWake { zygo: f.t.path().join("missing") };
+    assert!(matches!(w.wake(&f.paths, &ws, KEY, 1), Outcome::Failed(_)));
+    let lines = error_lines(&f);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines.iter().all(|l| l.starts_with("workspace hook mail-wake: mail wake child: ")), "{lines:?}");
+}
+
+#[test] // D20: `schedule` runs the `queue` form; a child that fails is an error, a launcher that is not live is not
+fn the_exec_wake_schedules_with_queue() {
+    use zygo_workspace::hook::TurnWake;
+    let f = fx(OC, true);
+    let ws = wake_ws(&f);
+    let (w, args) = fake_zygo(&f, "echo deferred");
+    w.schedule(&ws, KEY).unwrap();
+    assert_eq!(std::fs::read_to_string(&args).unwrap(), format!("mail wake-own {ID} {KEY} queue\n"));
+    let (w, _) = fake_zygo(&f, "echo not-live");
+    w.schedule(&ws, KEY).unwrap();
+    let (w, _) = fake_zygo(&f, "echo failed");
+    assert!(w.schedule(&ws, KEY).is_err());
+    let (w, _) = fake_zygo(&f, "exit 1");
+    assert!(w.schedule(&ws, KEY).is_err());
+}
+
+#[test] // D20, AU56: the child gets the time that is left of the call budget; a slow child is `Failed` at the limit
+fn the_exec_wake_stops_a_slow_child_inside_the_call_budget() {
+    use zygo_workspace::hook::TurnWake;
+    let f = fx(OC, true);
+    let ws = wake_ws(&f);
+    let (w, _) = fake_zygo(&f, "sleep 30; echo woken");
+    let _budget = zygo_workspace::budget::start_call();
+    let t = std::time::Instant::now();
+    assert!(matches!(w.wake(&f.paths, &ws, KEY, 1), Outcome::Failed(_)));
+    assert!(t.elapsed() < std::time::Duration::from_millis(4500), "{:?}", t.elapsed());
+    assert_eq!(error_lines(&f).len(), 1);
 }
