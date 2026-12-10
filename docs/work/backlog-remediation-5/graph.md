@@ -26,16 +26,16 @@
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | F1 | `verbs.log` rolls on write under a lock, through one shared append helper · 5 🥟 | — | DONE | implementation | 61a0dc7d; acceptance pass |
-| F2 | The scratch-session failure paths of a plugin verb are tested · 1 🥟 | F1 | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F2; attempts=0 |
+| F2 | The scratch-session failure paths of a plugin verb are tested · 1 🥟 | F1 | DONE | implementation | 653cb136; acceptance pass |
 | F3 | `zygo config check` refuses a repeated built-in subscription entry under `[serve]` · 2 🥟 | — | DONE | implementation | 1b0cc1b3; acceptance pass |
 | F4 | A third-party plugin tool is counted under its own label · 2 🥟 | — | DONE | implementation | a3fb00cf; acceptance pass |
 | F5 | The repository-file warning lists `[plugin]` · 1 🥟 | — | DONE | mechanical | 16653bca; acceptance pass |
 | F6 | A tmux call cut by the hook budget names the limit it used · 2 🥟 | — | DONE | implementation | 6215e31b; acceptance pass |
-| F7 | The forget probe draws no `created` token · 1 🥟 | F6 | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-5/F7; attempts=0 |
+| F7 | The forget probe draws no `created` token · 1 🥟 | F6 | DONE | mechanical | f0cbfecb; acceptance pass |
 | F8 | A test keeps `EXTERNAL` equal to the marketplace head · 1 🥟 | — | DONE | mechanical | da6798e2; acceptance pass |
 | F9 | A repeated `--enable` of `zygo marketplace add` is refused · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-5/F9; attempts=0 |
-| F10 | The launcher uses the checked `wasm_path` · 1 🥟 | — | TODO | implementation | |
-| F11 | The hook tests of `cli_surface` and `slash_parity` prove the git ceiling · 2 🥟 | — | TODO | implementation | |
+| F10 | The launcher uses the checked `wasm_path` · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F10; attempts=0 |
+| F11 | The hook tests of `cli_surface` and `slash_parity` prove the git ceiling · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F11; attempts=0 |
 | F12 | The `leaderless` tests assert that the agent's `bg` folder is gone · 1 🥟 | — | TODO | mechanical | |
 | F13 | The team status-line test sends a valid session request · 1 🥟 | — | TODO | implementation | |
 | F14 | The resume test gives the driver its session id without an event · 1 🥟 | — | TODO | implementation | |
