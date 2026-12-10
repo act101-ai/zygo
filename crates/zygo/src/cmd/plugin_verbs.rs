@@ -202,17 +202,27 @@ pub(crate) fn local_merged(paths: &Paths) -> Option<Merged> {
 /// contributes the verb and no plugin of the default set declares it; with the plugin of the default set that declares
 /// it not loaded, the line that names it and exit code 1 (PH-21).
 pub fn run_code(name: &str, args: &[String], tty: bool) -> Option<i32> {
+    let child = super::is_sync_child(name, args);
     let paths = Paths::from_env();
     let opts = SessionOpts { cli: true, ..Default::default() };
     let owner = zygo_core::module::first_party_verb_owner(name).map(str::to_string).or_else(|| default_set_owner(&paths, name));
     let found = verb_of(&paths, name, owner.as_deref(), &opts);
     let Some((mut plugins, c)) = found else {
         let owner = owner?;
-        print_err(&format!("zygo {}: the plugin {} is not loaded; zygo plugins shows the plugins of the default set\n", esc(name), esc(&owner)));
+        if !child {
+            print_err(&format!("zygo {}: the plugin {} is not loaded; zygo plugins shows the plugins of the default set\n", esc(name), esc(&owner)));
+        }
         return Some(1);
     };
-    match plugins.call_as(&c, Call::Verb { args: args.to_vec(), tty }, Form::Cli) {
+    let outcome = match test_fault(name) {
+        Some(o) => o,
+        None => plugins.call_as(&c, Call::Verb { args: args.to_vec(), tty }, Form::Cli),
+    };
+    match outcome {
         Outcome::Contributed(Reply::Verb(o)) => {
+            if child {
+                return Some(o.code);
+            }
             let wrote = write_out(&esc_lines(&o.stdout));
             print_err(&esc_lines(&o.stderr));
             if let Err(e) = wrote {
@@ -221,15 +231,29 @@ pub fn run_code(name: &str, args: &[String], tty: bool) -> Option<i32> {
             }
             Some(o.code)
         }
+        Outcome::Contributed(_) if child => Some(101),
         Outcome::Contributed(_) => {
             print_err(&format!("zygo {}: plugin {}: not a verb reply\n", esc(name), esc(&plugins.label(&c))));
             Some(1)
         }
+        Outcome::Absent(_) if child => Some(101),
         Outcome::Absent(kind) => {
             print_err(&format!("zygo {}: plugin {}: verb fault ({}); no result\n", esc(name), esc(&plugins.label(&c)), kind.as_str()));
             Some(1)
         }
     }
+}
+
+/// The test seam (feature `test-hooks` only): with `ZYGO_TEST_FAULT_VERB` set to the verb `name`, the call is not made
+/// and its outcome is a trap fault.
+#[cfg(feature = "test-hooks")]
+fn test_fault(name: &str) -> Option<Outcome> {
+    (std::env::var("ZYGO_TEST_FAULT_VERB").as_deref() == Ok(name)).then_some(Outcome::Absent(zygo_plugin_host::FaultKind::Trap))
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn test_fault(_name: &str) -> Option<Outcome> {
+    None
 }
 
 /// The plugins that give the verb `name` and its contribution. With `owner` (the default-set plugin that declares the
