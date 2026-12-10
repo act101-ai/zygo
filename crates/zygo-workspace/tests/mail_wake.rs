@@ -18,8 +18,7 @@ use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_proxy::client::SessionStatus;
 use zygo_workspace::mail::wake::{
-    after_send, after_send_at, after_send_with, deferred_command, ready_at, resolve_program, settle, wake, Defer, Outcome, Probe, Ready, RealProbe,
-    TmuxDefer, MAX_TRIES, WAKE_TEXT,
+    after_send_with, deferred_command, ready_at, settle, wake, Defer, Outcome, Probe, Ready, RealProbe, MAX_TRIES, WAKE_TEXT,
 };
 use zygo_workspace::mail::{mail_dir, store as mail_store, Message};
 use zygo_workspace::mux::testing::{require_tmux, PrivateServer};
@@ -455,27 +454,6 @@ fn wake_writes_no_activity_json() {
 }
 
 #[test]
-fn after_send_skips_busy_and_not_live_members() {
-    let x = setup();
-    let mut w = x.w.clone();
-    let mut anon = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
-    anon.zygo_session = Some("s2".into());
-    w.members.insert("kanon2222".into(), anon);
-    let tmux = Path::new("/nonexistent/tmux");
-    let keys = [ELENA.to_string(), "kanon2222".to_string()];
-    after_send(&x.p, &w, tmux, &keys, &MailConfig::default());
-    assert!(errors(&x.s).is_empty());
-    assert_eq!(wake_json(&x.s), None);
-    let cfg = MailConfig { wake_gap: "soon".into(), ..MailConfig::default() };
-    after_send(&x.p, &w, tmux, &keys, &cfg);
-    let e = errors(&x.s);
-    assert_eq!(e.len(), 1, "{e:?}");
-    assert!(e[0].ends_with(r#"mail wake: [mail] wake_gap "soon" is not <n>s, <n>m, <n>h or <n>d; using 30s"#), "{e:?}");
-    after_send(&x.p, &w, tmux, &[], &cfg);
-    assert_eq!(errors(&x.s).len(), 1);
-}
-
-#[test]
 #[ignore = "timing: real tmux under the fixed 2 s tmux bound"]
 fn wake_text_reaches_a_stub_program_on_a_private_server() {
     let Some(_) = require_tmux() else { return };
@@ -868,11 +846,6 @@ fn quiet_retry_stops_after_the_last_try() {
     let e = errors(&x.s);
     assert_eq!(e.len(), 2, "{e:?}");
     assert!(e[1].contains(" mail wake kelena222: ") && e[1].contains("tmux refused the run-shell"), "{e:?}");
-    // The production deferral with a tmux program that does not run: the same.
-    let exe = std::env::current_exe().unwrap();
-    let tmux = TmuxDefer { tmux: "/nonexistent/tmux".into(), zygo: exe };
-    assert!(matches!(settle_at(Outcome::Quiet(secs(5)), &tmux, 1), Outcome::Failed(_)));
-    assert_eq!(errors(&x.s).len(), 3);
 }
 
 #[test] // FX-35 F1: a wake's turn ends inside `wake_gap`, mail comes after it: one wake, at the retry
@@ -924,33 +897,6 @@ fn send_inside_the_gap_to_an_idle_member_defers_and_wakes_once() {
     assert!(errors(&x.s).is_empty(), "{:?}", errors(&x.s));
 }
 
-#[test] // FX-35 F2: the program of a deferred wake exists, or no retry is queued and one line is written
-fn deferred_program_must_exist() {
-    let t = TempDir::new().unwrap();
-    let real = t.path().join("zygo");
-    fs::write(&real, "#!/bin/sh\n").unwrap();
-    fs::set_permissions(&real, fs::Permissions::from_mode(0o755)).unwrap();
-    // A long-lived sender whose binary was replaced by a rename: `/proc/self/exe` names `<path> (deleted)`.
-    let deleted = t.path().join("zygo (deleted)");
-    assert_eq!(resolve_program(&deleted), Some(real.clone()));
-    assert_eq!(resolve_program(&real), Some(real.clone()));
-    assert_eq!(resolve_program(&t.path().join("gone")), None);
-    assert_eq!(resolve_program(&t.path().join("gone (deleted)")), None);
-    let x = setup();
-    let missing = t.path().join("missing").join("zygo");
-    let tmux = TmuxDefer { tmux: "/nonexistent/tmux".into(), zygo: missing };
-    let out = settle(&x.s, &x.w, ELENA, Outcome::Quiet(secs(5)), &tmux, 1, GAP, at(T0));
-    assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
-    let e = errors(&x.s);
-    assert_eq!(e.len(), 1, "{e:?}");
-    assert!(e[0].contains("deferral not queued: the zygo program") && e[0].contains("is not an executable file"), "{e:?}");
-    // A file that is not executable is refused the same way.
-    fs::set_permissions(&real, fs::Permissions::from_mode(0o644)).unwrap();
-    let tmux = TmuxDefer { tmux: "/nonexistent/tmux".into(), zygo: real };
-    assert!(matches!(settle(&x.s, &x.w, ELENA, Outcome::Quiet(secs(5)), &tmux, 1, GAP, at(T0)), Outcome::Failed(_)));
-    assert!(errors(&x.s)[1].contains("is not an executable file"), "{:?}", errors(&x.s));
-}
-
 #[test] // FX-35: M§7.3 deferred command, AU54 path check, AU55 `#`
 fn deferred_command_text() {
     let zygo = Path::new("/usr/bin/zygo");
@@ -995,25 +941,4 @@ fn enlist_wake_of_a_direct_member_is_no_pane_with_no_tmux_call_and_no_log_line()
     x.w.members.get_mut(ELENA).unwrap().launch.events_off = true;
     assert_eq!(wake(&x.s, &x.w, &f, ELENA, GAP, &At { idle: false, now: at(T0) }, Duration::MAX), Outcome::NoPane);
     assert!(f.calls().is_empty(), "{:?}", f.calls());
-}
-
-#[test] // E§5.7, E§11 step 7
-fn enlist_after_send_queues_no_retry_for_a_direct_member() {
-    let mut x = setup();
-    x.w.members.get_mut(ELENA).unwrap().direct = true;
-    // Part A: a stub tmux that records each call; a deferral would be a `run-shell` call.
-    let dir = TempDir::new().unwrap();
-    let calls = dir.path().join("calls");
-    let stub = dir.path().join("tmux");
-    fs::write(&stub, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\nexit 1\n", calls.display())).unwrap();
-    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
-    let out = after_send_at(&x.p, &x.w, &stub, &[ELENA.to_string()], &MailConfig::default(), at(T0));
-    assert_eq!(out, vec![(ELENA.to_string(), Outcome::NoPane)]);
-    assert!(!calls.exists(), "{:?}", fs::read_to_string(&calls));
-    assert!(errors(&x.s).is_empty(), "{:?}", errors(&x.s));
-    assert_eq!(wake_json(&x.s), None);
-    // Part B: `settle` keeps `NoPane` and defers nothing.
-    let d = Defers::default();
-    assert_eq!(settle(&x.s, &x.w, ELENA, Outcome::NoPane, &d, 1, GAP, at(T0)), Outcome::NoPane);
-    assert!(d.taken().is_empty());
 }

@@ -13,7 +13,6 @@ mod unix {
     use std::process::{Output, Stdio};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-    use zygo_config::MailConfig;
     use zygo_core::Agent;
     use zygo_workspace::mail::{mail_dir, store, BODY_MAX};
     use zygo_workspace::state::{MemberRecord, Workspace};
@@ -46,9 +45,20 @@ mod unix {
 
     /// Fixture mail from `cli` at `T0 + n s`; returns the id.
     fn put(h: &Harness, w: &Workspace, to: &str, subject: &str, body: &str, n: u64) -> String {
-        let r = zygo_workspace::mail::send(&h.paths, w, None, to, subject, body, &MailConfig::default(), t0() + Duration::from_secs(n)).unwrap();
-        assert!(r.refused.is_empty());
-        r.sent[0].id.clone()
+        let d = zygo_workspace::mail::Delivery::begin(&zygo_workspace::state::Store::open(&h.paths, &w.id), zygo_workspace::mail::MAIL_LOCK_WAIT)
+            .unwrap();
+        let sender = zygo_workspace::mail::names::sender(d.workspace(), None);
+        let targets = zygo_workspace::mail::names::resolve(d.workspace(), to, None).unwrap();
+        let ids: Vec<String> = targets
+            .into_iter()
+            .map(|t| {
+                let label = t.name.unwrap_or_else(|| t.key.clone());
+                let m = zygo_workspace::mail::Message::new(&sender, &label, subject, body, t0() + Duration::from_secs(n)).unwrap();
+                d.deliver(&t.key, &label, &m, zygo_config::MailConfig::default().max_unread).unwrap();
+                m.id
+            })
+            .collect();
+        ids[0].clone()
     }
 
     /// `zygo <args>` in the workspace `WS_ID`, with `extra` set.
@@ -159,7 +169,7 @@ mod unix {
         let calls = rec_tmux(&h);
         let o = run(&h, &["mail", "wake"], &[]);
         assert_eq!(o.status.code(), Some(2), "{}", out(&o));
-        assert!(err(&o).contains("the verb mail takes ls, key, read, send, sync or sync-child"), "{}", err(&o));
+        assert!(err(&o).contains("the verb mail takes ls, key, read, send, sync"), "{}", err(&o));
         // The form that the plugin used to run: it is refused too and types nothing.
         let o = run(&h, &["mail", "wake", "--ws-id", WS_ID, KEY], &[]);
         assert_ne!(o.status.code(), Some(0), "{}", out(&o));

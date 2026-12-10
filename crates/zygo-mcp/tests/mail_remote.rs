@@ -14,11 +14,14 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_core::Agent;
-use zygo_mcp::tools::mail;
-use zygo_mcp::tools::mail::Spawner;
 use zygo_mcp::{McpCtx, Tool, ToolError};
 use zygo_redact::DeadlinePolicy;
 use zygo_workspace::mail::{mail_dir, Message};
+
+mod mail_seam;
+use mail_seam::{call, live_sessions, Clock, Spawner, Waker};
+
+const NO_POLL: &str = "Do not poll; zygo wakes you when mail arrives.";
 use zygo_workspace::state::{MemberRecord, Phase, Store, Workspace};
 
 const ID: &str = "0123456789abcdef";
@@ -127,6 +130,10 @@ fn paths(p: &Path) -> Paths {
         usage_db: p.join("data/usage.db"),
     }
 }
+/// The zygo session of the member `key`: a live session folder in `setup`, so the plugin's wake finds it.
+fn session_of(key: &str) -> String {
+    format!("s{key}")
+}
 /// Workspace `app`, phase Up, main worktree `root`; members LEAD "lead", ELENA "elena", ANON no name.
 fn ws(root: &Path) -> Workspace {
     let mut ws = Workspace::new(ID);
@@ -139,6 +146,7 @@ fn ws(root: &Path) -> Workspace {
     for (k, n) in [(LEAD, Some("lead")), (ELENA, Some("elena")), (ANON, None)] {
         let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         m.name = n.map(String::from);
+        m.zygo_session = Some(session_of(k));
         ws.members.insert(k.into(), m);
     }
     ws
@@ -168,7 +176,8 @@ struct X {
     sd: SessionDir,
     sp: SyncPaths,
     seen: Arc<Mutex<Vec<usize>>>,
-    woke: Arc<Mutex<Vec<Vec<String>>>>,
+    woke: Waker,
+    _live: Vec<zygo_core::file_lock::FileLock>,
 }
 
 /// Sync on with host `a`, a member cache that holds `bob@b`, and the session view of `pane`.
@@ -198,7 +207,8 @@ fn setup(pane: &str) -> X {
     .unwrap();
     let sp = SyncPaths::new(&p, ID).unwrap();
     cache(&sp, &[("b", &["bob"])]);
-    X { _d: d, p, sd, sp, seen: Arc::new(Mutex::new(Vec::new())), woke: Arc::new(Mutex::new(Vec::new())) }
+    let live = live_sessions(&p, &[LEAD, ELENA, ANON].map(session_of));
+    X { _d: d, p, sd, sp, seen: Arc::new(Mutex::new(Vec::new())), woke: Waker::new(ID), _live: live }
 }
 fn cache(sp: &SyncPaths, hosts: &[(&str, &[&str])]) {
     let mut c = std::collections::BTreeMap::new();
@@ -215,19 +225,18 @@ fn tools_p(x: &X, fail: bool, policy: DeadlinePolicy) -> Vec<Box<dyn Tool>> {
 }
 /// `tools_p` with the clock of the send given: `mail_send` reads it after its state read and right before the outbox
 /// send, so a test clock can change the state between the two.
-fn tools_c(x: &X, fail: bool, policy: DeadlinePolicy, clock: mail::Clock) -> Vec<Box<dyn Tool>> {
+fn tools_c(x: &X, fail: bool, policy: DeadlinePolicy, clock: Clock) -> Vec<Box<dyn Tool>> {
     let ctx = McpCtx {
         agent: "claude-code".parse::<Agent>().unwrap(),
         features: Features { mail: true, ..Default::default() },
         session_dir: Some(x.sd.clone()),
     };
-    let woke = Arc::clone(&x.woke);
-    mail::tools_with_sync(
+    mail_seam::tools_with_sync(
         &ctx,
         x.p.clone(),
         MailConfig::default(),
         clock,
-        Arc::new(move |_: &Paths, _: &Workspace, k: &[String], _: &MailConfig| woke.lock().unwrap().push(k.to_vec())),
+        x.woke.clone(),
         Box::new(Spawns { sp: x.sp.clone(), seen: Arc::clone(&x.seen), fail }),
         policy,
     )
@@ -239,13 +248,14 @@ fn tool<'a>(t: &'a [Box<dyn Tool>], name: &str) -> &'a dyn Tool {
     t.iter().find(|t| t.def().name == name).map(|b| b.as_ref()).unwrap_or_else(|| panic!("no tool {name}"))
 }
 fn send(t: &[Box<dyn Tool>], to: &str, body: &str) -> Result<Value, ToolError> {
-    tool(t, "mail_send").call(json!({"to": to, "subject": SUBJECT, "body": body}))
+    call(t, "mail_send", json!({"to": to, "subject": SUBJECT, "body": body}))
 }
 fn spawns(x: &X) -> Vec<usize> {
     x.seen.lock().unwrap().clone()
 }
-fn woke(x: &X) -> Vec<Vec<String>> {
-    x.woke.lock().unwrap().clone()
+/// The keys that got the wake text of the plugin (tmux `send-keys`), in order.
+fn woke(x: &X) -> Vec<String> {
+    x.woke.keys()
 }
 fn new_ids(p: &Paths, key: &str) -> Vec<String> {
     let Ok(rd) = fs::read_dir(mail_dir(p, ID).join(key).join("new")) else { return Vec::new() };
@@ -348,7 +358,7 @@ fn own_host_address_is_a_local_send() {
     let f = mail_dir(&x.p, ID).join(ELENA).join("new").join(format!("{}.json", ids[0]));
     let m: Message = serde_json::from_slice(&fs::read(f).unwrap()).unwrap();
     assert_eq!((m.from.as_str(), m.to.as_str()), ("lead", "elena"));
-    assert_eq!(woke(&x), vec![vec![ELENA.to_string()]]);
+    assert_eq!(woke(&x), vec![ELENA.to_string()]);
     nothing_sent(&x);
 }
 
@@ -489,7 +499,7 @@ fn no_message_text_in_any_tool_error() {
 #[test] // R13: S§10.4 (rewritten), S§19 #27 mail_list part
 fn mail_list_returns_the_remote_addresses_of_the_member_cache() {
     let x = setup(LEAD);
-    let l = |x: &X| tool(&tools(x), "mail_list").call(json!({})).unwrap();
+    let l = |x: &X| call(&tools(x), "mail_list", json!({})).unwrap();
     assert_eq!(l(&x)["remote"], json!(["bob@b"]));
     cache(&x.sp, &[("c", &["carol"]), ("b", &["bob", "bob", "dan"])]);
     let v = l(&x);
@@ -505,9 +515,9 @@ fn mail_list_returns_the_remote_addresses_of_the_member_cache() {
 fn mail_list_remote_is_empty_with_sync_off() {
     let x = setup(LEAD);
     fs::write(&x.p.config_file, "").unwrap();
-    assert_eq!(tool(&tools(&x), "mail_list").call(json!({})).unwrap()["remote"], json!([]));
+    assert_eq!(call(&tools(&x), "mail_list", json!({})).unwrap()["remote"], json!([]));
     fs::write(&x.p.config_file, "[mail\n").unwrap(); // R12 list part: a config that does not load
-    assert_eq!(tool(&tools(&x), "mail_list").call(json!({})).unwrap()["remote"], json!([]));
+    assert_eq!(call(&tools(&x), "mail_list", json!({})).unwrap()["remote"], json!([]));
 }
 
 #[test] // R15: S§10.4: the mail_send description sentence
@@ -516,5 +526,5 @@ fn mail_send_description_holds_the_remote_sentence() {
     let d = tool(&tools(&x), "mail_send").def().description;
     assert_eq!(d, SEND_TEXT);
     assert!(d.contains("To a member on another machine, use `<name>@<host>`."));
-    assert!(d.ends_with(mail::NO_POLL));
+    assert!(d.ends_with(NO_POLL));
 }

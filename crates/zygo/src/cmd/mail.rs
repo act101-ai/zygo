@@ -1,7 +1,7 @@
 //! zygo mail send|read|ls|watch and /zygo:mail (M§8; owner: nodes ML-12, ML-13); the command-start mail sweep (M§5, AU71);
 //! zygo mail sync (mail sync design S§8.1-S§8.3; owner: node MS-17). The mail and mail sync are the plugin `zygo-mail`'s
 //! (PH-21, PH-22); the core keeps the command line, the workspace lookup, the poll of `watch`, the confirmation of a
-//! launch-made state (E AU13), the panic line of the hidden child form and the hidden wake.
+//! launch-made state (E AU13), the panic line of the hidden child form.
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
@@ -15,11 +15,10 @@ use clap::{Args, Subcommand};
 use zygo_core::esc;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
-use zygo_hooks::mail_sync::{trigger, ChildSpawner, Env, Spawner, SyncPaths, SystemClock};
+use zygo_hooks::mail_sync::{ChildSpawner, Spawner, SyncPaths};
 use zygo_plugin_host::session::SessionOpts;
 use zygo_plugin_host::{Call, ExecCall, ExecFn, Form, Outcome, Point, ProcessOutput, Reply};
 use zygo_workspace::identity::{valid_ws_id, workspace_id};
-use zygo_workspace::mail::sync_for_workspace;
 use zygo_workspace::mail::{mail_dir, store, MailError, BODY_MAX};
 use zygo_workspace::state::{list_all, Store, Workspace};
 use zygo_workspace::up::{find_checkout, GIT_BOUND};
@@ -170,8 +169,7 @@ pub fn run(a: MailArgs) -> i32 {
             };
             // S§8.1 row 3, S§8.4 (review F1/F3, round 2 F1): the sync child of this binary under the `last_start` rate
             // limit, before each look; no wait.
-            let env = sync_env(paths.clone());
-            let mut step = watch_sync_step(&env, &ws);
+            let mut step = watch_sync_step(&paths, &ws, SessionOpts::default());
             watch_with(&mail_dir(&paths, &ws.id), &key, d, WATCH_POLL, &Instant::now, &mut std::io::stdout().lock(), &mut step)
         }
         Some(MailCmd::Sync(_)) => unreachable!("taken above"),
@@ -297,29 +295,50 @@ fn mail_verb(
 /// S-C9).
 #[doc(hidden)]
 pub fn plugin_verb(paths: &Paths, session_dir: Option<&SessionDir>, args: Vec<String>, form: Form, opts: SessionOpts) -> Result<VerbOut, String> {
-    let from_env = SessionDir::from_env();
-    let sd = session_dir.or(from_env.as_ref());
-    // The session's set first; a session whose set has no `zygo-mail` (a launch before PH-21) falls back to the
-    // selection of the user config, as outside a session.
-    let mut tries = vec![sd];
-    if sd.is_some() {
-        tries.push(None);
+    match MailPlugin::open(paths, session_dir, opts) {
+        Some(mut plugin) => plugin.call(args, form),
+        None => Err(NO_PLUGIN.into()),
     }
-    for sd in tries {
-        let opts = opts.clone();
-        let Some(plugins) = super::plugin_verbs::open_with(paths, sd, &|| super::plugin_verbs::local_merged(paths), opts) else { continue };
-        let (mut session, _scratch) = plugins.into_parts();
-        // D64: the first-party `zygo-mail` only, never a plugin of that name from another source.
-        let Some(c) = session.first_party_contribution(Point::Verb, "zygo-mail", "mail") else {
-            continue;
-        };
-        return match session.call_as(&c, Call::Verb { args, tty: false }, form) {
+}
+
+/// The first-party plugin `zygo-mail` with its verb `mail`, opened once for one or more calls.
+struct MailPlugin {
+    session: zygo_plugin_host::session::Session,
+    verb: zygo_plugin_host::Contribution,
+    /// The scratch session folder outside a session, which must live as long as the session.
+    _scratch: Option<super::plugin_verbs::Scratch>,
+}
+
+impl MailPlugin {
+    /// The plugins of the session `session_dir` (else of `ZYGO_SESSION`, else of the user config) with the options
+    /// `opts`. The session's set first; a session whose set has no `zygo-mail` (a launch before PH-21) falls back to
+    /// the selection of the user config, as outside a session. `None` when no set holds the first-party plugin (D64:
+    /// never a plugin of that name from another source).
+    fn open(paths: &Paths, session_dir: Option<&SessionDir>, opts: SessionOpts) -> Option<MailPlugin> {
+        let from_env = SessionDir::from_env();
+        let sd = session_dir.or(from_env.as_ref());
+        let mut tries = vec![sd];
+        if sd.is_some() {
+            tries.push(None);
+        }
+        for sd in tries {
+            let opts = opts.clone();
+            let Some(plugins) = super::plugin_verbs::open_with(paths, sd, &|| super::plugin_verbs::local_merged(paths), opts) else { continue };
+            let (session, _scratch) = plugins.into_parts();
+            let Some(verb) = session.first_party_contribution(Point::Verb, "zygo-mail", "mail") else { continue };
+            return Some(MailPlugin { session, verb, _scratch });
+        }
+        None
+    }
+
+    /// One call of the verb with `args` in the form `form`. `Err`: the line when the plugin faults.
+    fn call(&mut self, args: Vec<String>, form: Form) -> Result<VerbOut, String> {
+        match self.session.call_as(&self.verb, Call::Verb { args, tty: false }, form) {
             Outcome::Contributed(Reply::Verb(o)) => Ok(VerbOut { stdout: o.stdout, stderr: o.stderr, code: o.code }),
             Outcome::Contributed(_) => Err("zygo mail: plugin zygo-mail: not a verb reply".into()),
             Outcome::Absent(kind) => Err(format!("zygo mail: plugin zygo-mail: verb fault ({}); no result", kind.as_str())),
-        };
+        }
     }
-    Err(NO_PLUGIN.into())
 }
 
 /// The seam of the plugin's program starts in a `zygo mail send` call: the detached `zygo mail sync --ws-id <id>
@@ -404,21 +423,18 @@ pub fn watch_with(
     }
 }
 
-/// S§8.1 row 3, S§8.4 (MS-18 review F1/F3, round 2 F1): the step of `zygo mail watch` for [`watch_with`]. With sync
-/// on for `ws` in the user config of `env.paths`, it asks for the sync child before each look through
-/// `spawn::trigger` with `sync_gap`: the per-workspace rate limit of `mail/sync/last_start`, shared with the hooks and
-/// with every other watch, so a watch started within `sync_gap` of another start (a hook, another pane, a watch
-/// started again) starts no child. It does not wait for the child (`env.spawner`; in production `ChildSpawner`,
-/// whose `spawn_reaped` returns at once), so a slow or hanging sync never holds a look, and the child's import shows
-/// at a later look. A child that does not start, or a `last_start` that cannot be written, gives one `errors.log`
-/// line, as `trigger` does. A config that does not load, or sync off, makes the step do nothing; the config is read
-/// once, when the step is made.
-pub fn watch_sync_step<'a>(env: &'a Env, ws: &'a Workspace) -> impl FnMut() + 'a {
-    let gap = user_config(&env.paths).ok().and_then(|c| sync_for_workspace(&c, ws).ok()).map(|s| s.sync_gap);
-    let store = Store::open(&env.paths, &ws.id);
+/// S§8.1 row 3, S§8.4 (MS-18 review F1/F3, round 2 F1): the step of `zygo mail watch` for [`watch_with`]. Before each
+/// look it calls the plugin's entry `start <id> watch`, which decides the sync gate and the gap (the per-workspace rate
+/// limit of `mail/sync/last_start`, shared with the hooks and with every other watch) and starts the sync child
+/// without waiting for it, so a slow or hanging sync never holds a look. The plugin is opened once, when the step is
+/// made, and reused for each look. With no plugin the step does nothing. `opts` are the plugin's seams (D49): the
+/// program starts and the clock; `Default` is production.
+pub fn watch_sync_step(paths: &Paths, ws: &Workspace, opts: SessionOpts) -> impl FnMut() + use<> {
+    let mut plugin = MailPlugin::open(paths, None, opts);
+    let id = ws.id.clone();
     move || {
-        if let Some(gap) = gap {
-            trigger(env, &ws.id, Some(gap), &|t| store.log_error(&format!("mail watch: {t}")));
+        if let Some(p) = plugin.as_mut() {
+            let _ = p.call(vec!["start".into(), id.clone(), "watch".into()], Form::Normal);
         }
     }
 }
@@ -467,13 +483,7 @@ pub(crate) fn sweep(paths: &Paths, now: SystemTime) {
     }
 }
 
-/// The production seams of the sync step of `zygo mail watch` (S§18; MS-18, MS-23): the system clock and the
-/// `<zygo> mail sync --ws-id <id> --background` child of this binary (the binary rule of `ws run`).
-pub fn sync_env(paths: Paths) -> Env {
-    Env { paths, clock: Box::new(SystemClock), spawner: Box::new(production_spawner()) }
-}
-
-/// The spawner of [`sync_env`] and of `zygo mail send` (S§8.1; MS-18 review round 2 F2): `<zygo> mail sync --ws-id
+/// The spawner of `zygo mail send` (S§8.1; MS-18 review round 2 F2): `<zygo> mail sync --ws-id
 /// <id> --background`, where `<zygo>` is this binary by the binary rule of `ws run`.
 fn production_spawner() -> ChildSpawner {
     ChildSpawner { zygo: super::member::zygo_binary(&std::env::current_exe().and_then(std::fs::canonicalize)) }
@@ -680,15 +690,6 @@ mod tests {
         assert!(super::WATCH_POLL <= std::time::Duration::from_secs(1));
     }
 
-    /// MS-18: `sync_env` keeps the paths. (The secret-pass policy is the host's `secrets.check` now, PH-22.)
-    #[test]
-    fn sync_env_keeps_paths() {
-        // U3
-        let p = zygo_core::paths::Paths::from_env();
-        let e = super::sync_env(p.clone());
-        assert_eq!(e.paths, p);
-    }
-
     /// MS-18, MS-23: the production seams of `zygo mail send` leave the secret-pass policy and the clock to the plugin
     /// host (PH-22): `None` is the default policy (`DeadlinePolicy::default()`, 200 ms and 50 ms per MiB) and the
     /// system clock, where `SessionOpts` turns `None` into the default (`zygo-plugin-host` `session.rs`).
@@ -701,7 +702,7 @@ mod tests {
         assert_eq!((d.base, d.per_mib, d.expire_after_scans), (std::time::Duration::from_millis(200), std::time::Duration::from_millis(50), None));
     }
 
-    /// MS-18 review round 2 F2: the spawner of `sync_env`, which `zygo mail watch` (and send and sync) use, is the
+    /// MS-18 review round 2 F2: the spawner of `zygo mail send` is the
     /// child `<zygo> mail sync --ws-id <id> --background` of this binary, by the binary rule of `ws run`.
     #[test]
     fn production_spawner_starts_mail_sync_of_the_workspace() {

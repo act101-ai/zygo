@@ -1,4 +1,36 @@
+#[cfg(unix)]
+mod common {
+    pub mod mail_plugin;
+}
+
 use serde_json::Value;
+
+/// Delivers one message to each target of `to` as the plugin `zygo-mail` does (the core has no send): the ids, in target
+/// order. Every target must take it.
+fn deliver(
+    paths: &zygo_core::paths::Paths,
+    ws: &zygo_workspace::state::Workspace,
+    from: Option<&str>,
+    to: &str,
+    subject: &str,
+    body: &str,
+    now: std::time::SystemTime,
+) -> Vec<String> {
+    use zygo_workspace::mail::{names, Delivery, Message, MAIL_LOCK_WAIT};
+    let d = Delivery::begin(&zygo_workspace::state::Store::open(paths, &ws.id), MAIL_LOCK_WAIT).unwrap();
+    let sender = names::sender(d.workspace(), from);
+    names::resolve(d.workspace(), to, from)
+        .unwrap()
+        .into_iter()
+        .map(|t| {
+            let label = t.name.unwrap_or_else(|| t.key.clone());
+            let m = Message::new(&sender, &label, subject, body, now).unwrap();
+            d.deliver(&t.key, &label, &m, zygo_config::MailConfig::default().max_unread).unwrap();
+            m.id
+        })
+        .collect()
+}
+
 #[cfg(unix)]
 use std::time::{Duration, SystemTime};
 #[cfg(unix)]
@@ -789,18 +821,8 @@ fn mail_item_absent_when_workspace_state_is_unreadable() {
 fn mail_item_holds_no_subject_or_body_text() {
     let x = mx("claude-code".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
     let ws = Store::open(&x.paths, WS_ID).read().unwrap().unwrap();
-    let r = zygo_workspace::mail::send(
-        &x.paths,
-        &ws,
-        Some(PEER),
-        "elena",
-        "subj-7f3a",
-        "body-9c1d",
-        &zygo_config::MailConfig::default(),
-        SystemTime::now(),
-    )
-    .unwrap();
-    assert_eq!(r.sent.len(), 1);
+    let ids = deliver(&x.paths, &ws, Some(PEER), "elena", "subj-7f3a", "body-9c1d", SystemTime::now());
+    assert_eq!(ids.len(), 1);
     let got = member_text(&x, &start("claude-code".parse::<Agent>().unwrap()));
     assert!(got.contains(&item8("you are `elena` in workspace `app`", "elena, kai")), "{got}");
     assert!(!got.contains("subj-7f3a") && !got.contains("body-9c1d"), "{got}");
@@ -863,6 +885,7 @@ fn opencode_fixed_item_8_holds_the_other_machines_clause() {
     use zygo_hooks::mail_sync::{write_cache, MemberCache, SyncPaths};
     let x = mx("opencode".parse::<Agent>().unwrap(), true, true, None, &[(OWN, Some("elena")), (PEER, Some("kai"))]);
     std::fs::write(&x.paths.config_file, "[mail]\nhost = \"studio\"\n\n[mail.workspace.app]\nsync = \"zygo/mail\"\n").unwrap();
+    common::mail_plugin::save(&x.dir); // the remote addresses are the plugin's (S§10.4)
     let cache = |names: &[&str]| {
         let c = MemberCache { hosts: [("b".to_string(), names.iter().map(|n| n.to_string()).collect())].into_iter().collect() };
         write_cache(&SyncPaths::new(&x.paths, WS_ID).unwrap(), &c).unwrap();

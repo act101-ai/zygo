@@ -1,7 +1,7 @@
 //! The mail sync parts of the verb `mail` and of the tools (PH-22): the sync line of `ls` (S§10.3, S§7.1), the member
 //! value with `@` (S§7.2), the send to `<name>@<host>` (S§7.2, S§8.1 row 1, S§8.6 "At send"), `zygo mail sync`
 //! (S§8.1 row 4, S§8.2, S§8.3) and its hidden child form. The texts are
-//! those the core gave before the move (`crates/zygo/src/cmd/mail.rs`, `crates/zygo-mcp/src/tools/mail.rs`).
+//! those the core gave before the move.
 
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
@@ -139,6 +139,16 @@ pub fn remote_addresses(paths: &Paths, ws: &Workspace) -> Vec<String> {
     let Ok(sp) = SyncPaths::new(paths, &ws.id) else { return Vec::new() };
     let mut seen: HashSet<String> = HashSet::new();
     read_cache(&sp).addresses().into_iter().filter(|a| seen.insert(a.clone())).collect()
+}
+
+/// S§8.1 rows 2 and 3, S§8.4: starts the sync child by the gap, for a hook or `zygo mail watch`: one [`trigger`] with
+/// the `sync_gap` of the workspace, when mail sync is on for it. A config that does not load, no `[mail.workspace.*]`
+/// table or sync off: nothing. A failure of the start is one `errors.log` line with the prefix `origin` (S-C1).
+pub fn sync_start(env: &Env, ws: &Workspace, origin: &str) {
+    let Ok(cfg) = load_config() else { return };
+    let Ok(s) = sync_for_workspace(&cfg, ws) else { return };
+    let store = Store::open(&env.paths, &ws.id);
+    trigger(env, &ws.id, Some(s.sync_gap), &|t| store.log_error(&format!("{origin}: {t}")));
 }
 
 /// The options of `zygo mail sync` that the core parsed (S§8.1 row 4): the verb arguments after the workspace id.

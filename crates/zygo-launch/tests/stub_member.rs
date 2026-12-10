@@ -570,9 +570,20 @@ mod enlisted {
     /// One unread message to the member name `to`, from the operator.
     fn mail_to(rig: &Rig, to: &str) {
         let ws = store(rig).read().unwrap().unwrap();
-        let r = zygo_workspace::mail::send(&rig.paths, &ws, None, to, "hello", "the body", &zygo_config::MailConfig::default(), SystemTime::now())
+        let d = zygo_workspace::mail::Delivery::begin(&zygo_workspace::state::Store::open(&rig.paths, &ws.id), zygo_workspace::mail::MAIL_LOCK_WAIT)
             .unwrap();
-        assert_eq!((r.sent.len(), r.refused.len()), (1, 0));
+        let sender = zygo_workspace::mail::names::sender(d.workspace(), None);
+        let targets = zygo_workspace::mail::names::resolve(d.workspace(), to, None).unwrap();
+        let ids: Vec<String> = targets
+            .into_iter()
+            .map(|t| {
+                let label = t.name.unwrap_or_else(|| t.key.clone());
+                let m = zygo_workspace::mail::Message::new(&sender, &label, "hello", "the body", SystemTime::now()).unwrap();
+                d.deliver(&t.key, &label, &m, zygo_config::MailConfig::default().max_unread).unwrap();
+                m.id
+            })
+            .collect();
+        assert_eq!(ids.len(), 1);
     }
 
     fn unread(rig: &Rig, key: &str) -> usize {

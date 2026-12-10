@@ -1020,50 +1020,6 @@ pub(crate) fn parse_sync_gap(s: &str) -> Option<Duration> {
     parse_duration(s)
 }
 
-/// The mail sync settings of one workspace, resolved by [`sync_for`] (mail sync design S§11, S§7.1).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SyncSettings {
-    pub branch: String,
-    pub remote: String,
-    pub host: String,
-    pub sync_gap: Duration,
-}
-
-/// Why [`sync_for`] gives no mail sync for a workspace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SyncOff {
-    /// No `[mail.workspace.<name>] sync` key (S-G6).
-    NotOn,
-    /// Neither the workspace `host` nor `[mail] host` is set (S§7.1).
-    NoHost,
-    /// The host in force fails [`valid_mail_host`].
-    BadHost,
-    /// `sync` fails [`valid_sync_branch`].
-    BadBranch,
-    /// `[mail] sync_gap` is not `<n>s`, `<n>m` or `<n>h`.
-    BadGap,
-    /// The sync key is set, and a launch made the state of the workspace (`auto_enlisted`); no person confirmed it
-    /// with `zygo up` or `zygo mail sync` (automatic enlistment E AU13). [`sync_for`] never gives it;
-    /// `zygo_workspace::mail::sync_for_workspace` does.
-    Unconfirmed,
-}
-
-/// The mail sync settings of workspace `ws_name` (mail sync design S§11, S§7.1). Checks in order: not on, branch form,
-/// host present (workspace `host`, else `[mail] host`), host form, `sync_gap` form. `remote` defaults to `origin`.
-pub fn sync_for(cfg: &Config, ws_name: &str) -> Result<SyncSettings, SyncOff> {
-    let ws = cfg.mail.workspace.get(ws_name).ok_or(SyncOff::NotOn)?;
-    let branch = ws.sync.as_ref().ok_or(SyncOff::NotOn)?;
-    if !valid_sync_branch(branch) {
-        return Err(SyncOff::BadBranch);
-    }
-    let host = ws.host.as_ref().or(cfg.mail.host.as_ref()).ok_or(SyncOff::NoHost)?;
-    if !valid_mail_host(host) {
-        return Err(SyncOff::BadHost);
-    }
-    let sync_gap = parse_sync_gap(&cfg.mail.sync_gap).ok_or(SyncOff::BadGap)?;
-    Ok(SyncSettings { branch: branch.clone(), remote: ws.remote.clone().unwrap_or_else(|| "origin".into()), host: host.clone(), sync_gap })
-}
-
 /// The loadout that needs no config (workspaces design W§11, AU45): one pane of the default client (`Agent::DEFAULT`)
 /// in the main worktree.
 pub const BUILTIN_LOADOUT: &str = "solo";

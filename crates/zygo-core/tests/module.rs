@@ -208,8 +208,7 @@ fn module_gates_match_rule_4() {
     }
     // PH-23: `workspace_down` is of the plugin `zygo-workspace`; the session view and pane member checks are the core
     // shim's (`zygo_mcp::tools::workspace_down`).
-    // PH-21: the mail tools are of the plugin `zygo-mail`; the session view and member checks are the core shim's
-    // (`zygo_mcp::tools::mail`).
+    // PH-21: the mail tools are of the plugin `zygo-mail`; the session view and member checks are the plugin's.
     for s in specs() {
         for h in s.hooks {
             let (needs, also, listed): (&[Need], &[&str], Listed) = match h.name {

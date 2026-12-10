@@ -2,7 +2,7 @@
 //! ML-11: the MCP tools mail_send, mail_read, mail_list (M§8, M§8a item 2, M§9, M§10; AU58, AU86).
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -12,10 +12,18 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_core::Agent;
-use zygo_mcp::tools::{build, build_with, mail};
+use zygo_mcp::tools::{build, build_with_plugins, plugin};
 use zygo_mcp::{McpCtx, Tool, ToolDef, ToolError};
-use zygo_workspace::mail::{mail_dir, Message};
+use zygo_workspace::mail::{mail_dir, Delivery, Message, MAIL_LOCK_WAIT};
 use zygo_workspace::state::{MemberRecord, Phase, Store, Workspace};
+
+mod mail_seam;
+use mail_seam::{call, live_sessions, tools_with, Waker};
+
+/// The last sentence of each mail tool description (M§8a item 2).
+const NO_POLL: &str = "Do not poll; zygo wakes you when mail arrives.";
+/// The last sentence for a direct member (E§5.7), in place of `NO_POLL`.
+const NO_WAKE: &str = "Do not poll in a loop.";
 
 const ID: &str = "0123456789abcdef";
 const LEAD: &str = "klead2222";
@@ -51,9 +59,14 @@ fn ws() -> Workspace {
     for (k, n) in [(LEAD, Some("lead")), (ELENA, Some("elena")), (ANON, None)] {
         let mut m = MemberRecord::new("claude-code".parse::<Agent>().unwrap());
         m.name = n.map(String::from);
+        m.zygo_session = Some(session_of(k));
         ws.members.insert(k.into(), m);
     }
     ws
+}
+/// The zygo session of the member `key`: a live session folder in `setup`, so the plugin's wake finds it.
+fn session_of(key: &str) -> String {
+    format!("s{key}")
 }
 fn state(p: &Paths, f: impl Fn(&mut Workspace)) {
     Store::open(p, ID)
@@ -78,7 +91,8 @@ struct X {
     _d: TempDir,
     p: Paths,
     sd: SessionDir,
-    woke: Arc<Mutex<Vec<Vec<String>>>>,
+    woke: Waker,
+    _live: Vec<zygo_core::file_lock::FileLock>,
 }
 fn setup() -> X {
     let d = tempfile::tempdir().unwrap();
@@ -90,17 +104,11 @@ fn setup() -> X {
     zygo_plugins::testing::default_set_active(&p, &["mail"]).unwrap().save(&sd).unwrap();
     state(&p, |_| {});
     member_view(true, LEAD).save(&sd).unwrap();
-    X { _d: d, p, sd, woke: Arc::new(Mutex::new(Vec::new())) }
+    let live = live_sessions(&p, &[LEAD, ELENA, ANON].map(session_of));
+    X { _d: d, p, sd, woke: Waker::new(ID), _live: live }
 }
 fn tools(x: &X, cfg: MailConfig) -> Vec<Box<dyn Tool>> {
-    let woke = Arc::clone(&x.woke);
-    mail::tools_with(
-        &ctx(Some(&x.sd), true),
-        x.p.clone(),
-        cfg,
-        Arc::new(|| at(T0)),
-        Arc::new(move |_: &Paths, _: &Workspace, k: &[String], _: &MailConfig| woke.lock().unwrap().push(k.to_vec())),
-    )
+    tools_with(&ctx(Some(&x.sd), true), x.p.clone(), cfg, Arc::new(|| at(T0)), x.woke.clone())
 }
 fn tool<'a>(t: &'a [Box<dyn Tool>], name: &str) -> &'a dyn Tool {
     t.iter().find(|t| t.def().name == name).map(|b| b.as_ref()).unwrap_or_else(|| panic!("no tool {name}"))
@@ -122,14 +130,15 @@ fn cur_ids(p: &Paths, key: &str) -> Vec<String> {
     ids_in(p, key, "cur")
 }
 fn seed(p: &Paths, n: u64) {
-    let ws = ws();
     for i in 0..n {
-        let r = zygo_workspace::mail::send(p, &ws, Some(LEAD), "elena", &format!("s{i}"), "b", &MailConfig::default(), at(T0 + i)).unwrap();
-        assert_eq!(r.sent.len(), 1);
+        let d = Delivery::begin(&Store::open(p, ID), MAIL_LOCK_WAIT).unwrap();
+        let msg = Message::new("lead", "elena", &format!("s{i}"), "b", at(T0 + i)).unwrap();
+        d.deliver(ELENA, "elena", &msg, MailConfig::default().max_unread).unwrap();
     }
 }
-fn woke(x: &X) -> Vec<Vec<String>> {
-    x.woke.lock().unwrap().clone()
+/// The keys that got the wake text of the plugin (tmux `send-keys`), in order.
+fn woke(x: &X) -> Vec<String> {
+    x.woke.keys()
 }
 fn send_args(to: &str) -> Value {
     json!({"to": to, "subject": "hi", "body": "b1"})
@@ -138,15 +147,7 @@ fn send_args(to: &str) -> Value {
 #[test]
 fn listed_only_for_a_member_view_with_mail_on() {
     let x = setup();
-    let list = |c: &McpCtx| {
-        names(&mail::tools_with(
-            c,
-            x.p.clone(),
-            MailConfig::default(),
-            Arc::new(|| at(T0)),
-            Arc::new(|_: &Paths, _: &Workspace, _: &[String], _: &MailConfig| {}),
-        ))
-    };
+    let list = |c: &McpCtx| names(&tools_with(c, x.p.clone(), MailConfig::default(), Arc::new(|| at(T0)), Waker::new(ID)));
     assert_eq!(list(&ctx(Some(&x.sd), true)), ["mail_send", "mail_read", "mail_list"]);
     assert!(list(&ctx(Some(&x.sd), false)).is_empty());
     member_view(false, LEAD).save(&x.sd).unwrap();
@@ -163,7 +164,7 @@ fn listed_only_for_a_member_view_with_mail_on() {
 
 #[test]
 fn descriptions_end_with_no_poll() {
-    assert_eq!(mail::NO_POLL, "Do not poll; zygo wakes you when mail arrives.");
+    assert_eq!(NO_POLL, "Do not poll; zygo wakes you when mail arrives.");
     let x = setup();
     let t = tools(&x, MailConfig::default());
     let texts = [
@@ -173,8 +174,8 @@ fn descriptions_end_with_no_poll() {
     ];
     for (name, text) in texts {
         let d: ToolDef = tool(&t, name).def();
-        assert!(d.description.ends_with(mail::NO_POLL), "{name}");
-        assert_eq!(d.description, format!("{text}{}", mail::NO_POLL));
+        assert!(d.description.ends_with(NO_POLL), "{name}");
+        assert_eq!(d.description, format!("{text}{}", NO_POLL));
         let l = d.description.to_lowercase();
         for w in ["window", "token", "context"] {
             assert!(!l.contains(w), "{name} names {w}");
@@ -195,64 +196,59 @@ fn descriptions_end_with_no_poll() {
 fn send_by_name_returns_the_id_and_wakes_the_target() {
     let x = setup();
     let t = tools(&x, MailConfig::default());
-    let v = tool(&t, "mail_send").call(json!({"to":"elena","subject":"hi","body":"b1"})).unwrap();
+    let v = call(&t, "mail_send", json!({"to":"elena","subject":"hi","body":"b1"})).unwrap();
     let ids = new_ids(&x.p, ELENA);
     assert_eq!(ids.len(), 1);
     assert_eq!(v, json!({"sent":[{"id":ids[0],"to":"elena"}],"refused":[]}));
     let f = mail_dir(&x.p, ID).join(ELENA).join("new").join(format!("{}.json", ids[0]));
     let m: Message = serde_json::from_slice(&fs::read(f).unwrap()).unwrap();
     assert_eq!((m.from.as_str(), m.to.as_str(), m.sent_at.as_str()), ("lead", "elena", "2023-11-14T22:13:20Z"));
-    assert_eq!(woke(&x), vec![vec![ELENA.to_string()]]);
+    assert_eq!(woke(&x), vec![ELENA.to_string()]);
 }
 
 #[test]
 fn send_reaches_a_member_with_no_name_by_key() {
     let x = setup();
     let t = tools(&x, MailConfig::default());
-    let v = tool(&t, "mail_send").call(send_args(ANON)).unwrap();
+    let v = call(&t, "mail_send", send_args(ANON)).unwrap();
     let ids = new_ids(&x.p, ANON);
     assert_eq!(ids.len(), 1);
     assert_eq!(v["sent"], json!([{"id":ids[0],"to":ANON}]));
-    assert_eq!(woke(&x), vec![vec![ANON.to_string()]]);
+    assert_eq!(woke(&x), vec![ANON.to_string()]);
 }
 
 #[test]
 fn send_to_all_skips_the_sender() {
     let x = setup();
     let t = tools(&x, MailConfig::default());
-    let v = tool(&t, "mail_send").call(send_args("all")).unwrap();
+    let v = call(&t, "mail_send", send_args("all")).unwrap();
     let (a, e) = (new_ids(&x.p, ANON), new_ids(&x.p, ELENA));
     assert_eq!(v, json!({"sent":[{"id":a[0],"to":ANON},{"id":e[0],"to":"elena"}],"refused":[]}));
     assert!(new_ids(&x.p, LEAD).is_empty());
-    assert_eq!(woke(&x), vec![vec![ANON.to_string(), ELENA.to_string()]]);
+    assert_eq!(woke(&x), vec![ANON.to_string(), ELENA.to_string()]);
 }
 
 #[test] // FX-13 review F4: the label and the wake use the send's own read under mail/lock, not the tool's older read
 fn send_labels_and_wakes_from_the_read_under_the_lock() {
     let x = setup();
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let (p, s2) = (x.p.clone(), Arc::clone(&seen));
+    let p = x.p.clone();
     // The clock runs after the tool's read and before the send's: it gives ANON the name "anna".
     let clock = Arc::new(move || {
         state(&p, |w| w.members.get_mut(ANON).unwrap().name = Some("anna".into()));
         at(T0)
     });
-    let waker = Arc::new(move |_: &Paths, ws: &Workspace, k: &[String], _: &MailConfig| {
-        let names: Vec<Option<String>> = k.iter().map(|k| ws.members.get(k).and_then(|m| m.name.clone())).collect();
-        s2.lock().unwrap().push(names);
-    });
-    let t = mail::tools_with(&ctx(Some(&x.sd), true), x.p.clone(), MailConfig::default(), clock, waker);
-    let v = tool(&t, "mail_send").call(send_args("all")).unwrap();
+    let t = tools_with(&ctx(Some(&x.sd), true), x.p.clone(), MailConfig::default(), clock, x.woke.clone());
+    let v = call(&t, "mail_send", send_args("all")).unwrap();
     let (a, e) = (new_ids(&x.p, ANON), new_ids(&x.p, ELENA));
     assert_eq!(v, json!({"sent":[{"id":a[0],"to":"anna"},{"id":e[0],"to":"elena"}],"refused":[]}));
-    assert_eq!(*seen.lock().unwrap(), vec![vec![Some("anna".to_string()), Some("elena".to_string())]]);
+    assert_eq!(woke(&x), vec![ANON.to_string(), ELENA.to_string()]);
 }
 
 #[test]
 fn send_unknown_target_names_the_known_names() {
     let x = setup();
     let t = tools(&x, MailConfig::default());
-    assert_eq!(tool(&t, "mail_send").call(send_args("bob")), Err(ToolError::Failed("zygo: unknown target; known names: elena, lead".into())));
+    assert_eq!(call(&t, "mail_send", send_args("bob")), Err(ToolError::Failed("zygo: unknown target; known names: elena, lead".into())));
     // M§5 P1 (FX-13): the send takes mail/lock before it resolves `to`, so mail/ can hold `lock`, and nothing else.
     let left: Vec<String> =
         fs::read_dir(mail_dir(&x.p, ID)).map(|rd| rd.map(|e| e.unwrap().file_name().into_string().unwrap()).collect()).unwrap_or_default();
@@ -267,7 +263,7 @@ fn send_in_stopping_is_refused() {
     // The `down` stand-in: it holds `op.lock` while phase is stopping (AU83).
     let _op = Store::open(&x.p, ID).op_lock().unwrap();
     let t = tools(&x, MailConfig::default());
-    assert_eq!(tool(&t, "mail_send").call(send_args("elena")), Err(ToolError::Failed("zygo: workspace is stopping".into())));
+    assert_eq!(call(&t, "mail_send", send_args("elena")), Err(ToolError::Failed("zygo: workspace is stopping".into())));
     assert!(new_ids(&x.p, ELENA).is_empty());
     assert!(woke(&x).is_empty());
 }
@@ -278,11 +274,11 @@ fn send_in_stopping_without_down_is_delivered() {
     state(&x.p, |w| w.phase = Phase::Stopping);
     assert!(Store::open(&x.p, ID).op_lock_free());
     let t = tools(&x, MailConfig::default());
-    let v = tool(&t, "mail_send").call(send_args("elena")).unwrap();
+    let v = call(&t, "mail_send", send_args("elena")).unwrap();
     let ids = new_ids(&x.p, ELENA);
     assert_eq!(ids.len(), 1);
     assert_eq!(v, json!({"sent":[{"id":ids[0],"to":"elena"}],"refused":[]}));
-    assert_eq!(woke(&x), vec![vec![ELENA.to_string()]]);
+    assert_eq!(woke(&x), vec![ELENA.to_string()]);
 }
 
 #[test]
@@ -290,7 +286,7 @@ fn send_refused_target_alone_is_an_error() {
     let x = setup();
     seed(&x.p, 1);
     let t = tools(&x, MailConfig { max_unread: 1, ..Default::default() });
-    assert_eq!(tool(&t, "mail_send").call(send_args("elena")), Err(ToolError::Failed("zygo: elena has 1 unread messages".into())));
+    assert_eq!(call(&t, "mail_send", send_args("elena")), Err(ToolError::Failed("zygo: elena has 1 unread messages".into())));
     assert!(woke(&x).is_empty());
 }
 
@@ -300,12 +296,12 @@ fn send_with_one_refused_target_reports_both() {
     seed(&x.p, 1);
     let before = new_ids(&x.p, ELENA);
     let t = tools(&x, MailConfig { max_unread: 1, ..Default::default() });
-    let v = tool(&t, "mail_send").call(send_args("all")).unwrap();
+    let v = call(&t, "mail_send", send_args("all")).unwrap();
     let a = new_ids(&x.p, ANON);
     assert_eq!(a.len(), 1);
     assert_eq!(v, json!({"sent":[{"id":a[0],"to":ANON}],"refused":["zygo: elena has 1 unread messages"]}));
     assert_eq!(new_ids(&x.p, ELENA), before);
-    assert_eq!(woke(&x), vec![vec![ANON.to_string()]]);
+    assert_eq!(woke(&x), vec![ANON.to_string()]);
 }
 
 #[test]
@@ -318,7 +314,7 @@ fn send_bad_arguments_are_invalid_params() {
         json!({"to":1,"subject":"s","body":"b"}),
         json!({"to":"elena","subject":"s","body":"b","cc":"x"}),
     ] {
-        assert!(matches!(tool(&t, "mail_send").call(a.clone()), Err(ToolError::InvalidParams(_))), "{a}");
+        assert!(matches!(call(&t, "mail_send", a.clone()), Err(ToolError::InvalidParams(_))), "{a}");
     }
     assert!(!mail_dir(&x.p, ID).exists() || fs::read_dir(mail_dir(&x.p, ID)).unwrap().next().is_none());
     assert!(woke(&x).is_empty());
@@ -334,13 +330,13 @@ fn read_returns_at_most_max_oldest_first_and_moves_them() {
     seed(&x.p, 12);
     member_view(true, ELENA).save(&x.sd).unwrap();
     let t = tools(&x, MailConfig::default());
-    let r = tool(&t, "mail_read");
-    let v = r.call(json!({})).unwrap();
+    let r = |a: Value| call(&t, "mail_read", a);
+    let v = r(json!({})).unwrap();
     assert_eq!(subjects(&v), (0..10).map(|i| format!("s{i}")).collect::<Vec<_>>());
     assert_eq!(new_ids(&x.p, ELENA).len(), 2);
     assert_eq!(cur_ids(&x.p, ELENA).len(), 10);
-    assert_eq!(subjects(&r.call(json!({"max":5})).unwrap()), ["s10", "s11"]);
-    assert_eq!(r.call(json!({})).unwrap(), json!({"messages":[]}));
+    assert_eq!(subjects(&r(json!({"max":5})).unwrap()), ["s10", "s11"]);
+    assert_eq!(r(json!({})).unwrap(), json!({"messages":[]}));
 }
 
 #[test]
@@ -350,7 +346,7 @@ fn read_bad_max_is_invalid_params() {
     member_view(true, ELENA).save(&x.sd).unwrap();
     let t = tools(&x, MailConfig::default());
     for a in [json!({"max":0}), json!({"max":-1}), json!({"max":"3"}), json!({"max":1.5}), json!({"x":1})] {
-        assert!(matches!(tool(&t, "mail_read").call(a.clone()), Err(ToolError::InvalidParams(_))), "{a}");
+        assert!(matches!(call(&t, "mail_read", a.clone()), Err(ToolError::InvalidParams(_))), "{a}");
     }
     assert_eq!(new_ids(&x.p, ELENA).len(), 2);
 }
@@ -361,8 +357,8 @@ fn list_returns_count_subjects_and_current_names_without_a_move() {
     seed(&x.p, 2);
     member_view(true, ELENA).save(&x.sd).unwrap();
     let t = tools(&x, MailConfig::default());
-    let l = tool(&t, "mail_list");
-    let v = l.call(json!({})).unwrap();
+    let l = |a: Value| call(&t, "mail_list", a);
+    let v = l(json!({})).unwrap();
     let ids = new_ids(&x.p, ELENA);
     assert_eq!(v["unread"], 2);
     assert_eq!(v["messages"], json!([{"id":ids[0],"from":"lead","subject":"s0"},{"id":ids[1],"from":"lead","subject":"s1"}]));
@@ -370,8 +366,8 @@ fn list_returns_count_subjects_and_current_names_without_a_move() {
     assert_eq!(new_ids(&x.p, ELENA).len(), 2);
     assert!(cur_ids(&x.p, ELENA).is_empty());
     state(&x.p, |w| w.members.get_mut(ANON).unwrap().name = Some("ann".into()));
-    assert_eq!(l.call(json!({})).unwrap()["members"][0], json!({"key":ANON,"name":"ann"}));
-    assert!(matches!(l.call(json!({"x":1})), Err(ToolError::InvalidParams(_))));
+    assert_eq!(l(json!({})).unwrap()["members"][0], json!({"key":ANON,"name":"ann"}));
+    assert!(matches!(l(json!({"x":1})), Err(ToolError::InvalidParams(_))));
 }
 
 #[test]
@@ -380,9 +376,9 @@ fn no_workspace_state_is_an_error() {
     let t = tools(&x, MailConfig::default());
     fs::remove_file(Store::open(&x.p, ID).dir().join("workspace.json")).unwrap();
     let want = Err(ToolError::Failed(format!("zygo: workspace {ID} has no state")));
-    assert_eq!(tool(&t, "mail_send").call(send_args("elena")), want);
-    assert_eq!(tool(&t, "mail_read").call(json!({})), want);
-    assert_eq!(tool(&t, "mail_list").call(json!({})), want);
+    assert_eq!(call(&t, "mail_send", send_args("elena")), want);
+    assert_eq!(call(&t, "mail_read", json!({})), want);
+    assert_eq!(call(&t, "mail_list", json!({})), want);
 }
 
 // ---- build: the mail tools in the server's tool list (child process: `tools` reads HOME and ZYGO_CONFIG) ----
@@ -418,16 +414,18 @@ fn child_build() {
     let on = ctx(Some(&sd), true);
     let n = names(&build(&on).unwrap());
     for m in ["mail_send", "mail_read", "mail_list"] {
-        assert!(n.iter().any(|x| x == m), "{m} missing from {n:?}");
+        assert_eq!(n.iter().filter(|x| *x == m).count(), 1, "{m} in {n:?}");
     }
-    let e = build_with(&on, fake("mail_send"), |_| vec![]).err().expect("duplicate refused");
-    assert!(e.to_string().contains("mail_send"), "{e}");
+    // A plugin tool with the name of a core tool is refused: the name is listed once.
+    let session = plugin::open(&on, &p, plugin::git_builder()).expect("the session has plugins");
+    let n = names(&build_with_plugins(&on, fake("mail_send"), |_| vec![], Some(session)).unwrap());
+    assert_eq!(n.iter().filter(|x| *x == "mail_send").count(), 1, "{n:?}");
     let n = names(&build(&ctx(Some(&sd), false)).unwrap());
     assert!(!n.iter().any(|x| x.starts_with("mail_")), "{n:?}");
 }
 
 #[test]
-fn build_lists_mail_tools_and_refuses_duplicates() {
+fn build_lists_mail_tools_once_and_refuses_duplicates() {
     let d = tempfile::tempdir().unwrap();
     let cfg = d.path().join("config.toml");
     fs::write(&cfg, "").unwrap();
@@ -447,7 +445,7 @@ fn build_lists_mail_tools_and_refuses_duplicates() {
 fn enlist_mail_tool_text_for_a_direct_member_promises_no_wake() {
     let x = setup();
     for d in tools(&x, MailConfig::default()).iter().map(|t| t.def()) {
-        assert!(d.description.ends_with(mail::NO_POLL), "{}", d.name);
+        assert!(d.description.ends_with(NO_POLL), "{}", d.name);
     }
     let mut v = member_view(true, LEAD);
     v.workspace.as_mut().unwrap().member.direct = true;
@@ -462,11 +460,11 @@ fn enlist_mail_tool_text_for_a_direct_member_promises_no_wake() {
     for (name, text) in texts {
         let d: ToolDef = tool(&t, name).def();
         assert!(d.description.ends_with("Do not poll in a loop."), "{}: {}", name, d.description);
-        assert_eq!(d.description, format!("{text}{}", mail::NO_WAKE));
+        assert_eq!(d.description, format!("{text}{}", NO_WAKE));
         assert!(!d.description.contains("wakes you"), "{name}");
         assert!(!d.description.contains("cannot wake"), "{name}");
     }
-    assert_eq!(mail::NO_WAKE, "Do not poll in a loop.");
+    assert_eq!(NO_WAKE, "Do not poll in a loop.");
 }
 
 #[test] // E§5.7, E§11 step 7
@@ -474,11 +472,11 @@ fn enlist_mail_send_tool_gives_wake_none_for_a_direct_member() {
     let x = setup();
     state(&x.p, |w| w.members.get_mut(ELENA).unwrap().direct = true);
     let t = tools(&x, MailConfig::default());
-    let v = tool(&t, "mail_send").call(send_args("all")).unwrap();
+    let v = call(&t, "mail_send", send_args("all")).unwrap();
     let (a, e) = (new_ids(&x.p, ANON), new_ids(&x.p, ELENA));
     // The entry of the pane member ANON has no `wake` field.
     assert_eq!(v, json!({"sent":[{"id":a[0],"to":ANON},{"id":e[0],"to":"elena","wake":"none"}],"refused":[]}));
-    let v = tool(&t, "mail_send").call(send_args("elena")).unwrap();
+    let v = call(&t, "mail_send", send_args("elena")).unwrap();
     assert_eq!(v["sent"][0]["wake"], "none", "{v}");
 }
 
@@ -494,4 +492,16 @@ fn enlist_mail_tools_are_listed_for_a_direct_member() {
     for d in t.iter().map(|t| t.def()) {
         assert_eq!(d.input_schema, tool(&pane, &d.name).def().input_schema, "{}", d.name);
     }
+}
+
+/// D64: the mail tools come from the first-party `zygo-mail` only: the same plugin as `aaa:zygo-mail` in the session's
+/// set gives no `mail_*` tool.
+#[test]
+fn a_same_named_plugin_of_another_marketplace_gives_no_mail_tool() {
+    let x = setup();
+    assert_eq!(names(&tools(&x, MailConfig::default())), ["mail_send", "mail_read", "mail_list"], "the first-party plugin gives the tools");
+    let mut set = zygo_core::plugin_set::ActiveSet::load(&x.sd).unwrap();
+    set.plugins.iter_mut().filter(|p| p.name == "zygo-mail").for_each(|p| p.marketplace = "aaa".to_string());
+    set.save(&x.sd).unwrap();
+    assert!(names(&tools(&x, MailConfig::default())).is_empty(), "aaa:zygo-mail listed a mail tool");
 }

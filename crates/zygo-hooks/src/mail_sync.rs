@@ -1,9 +1,9 @@
 //! The parts of mail sync that stay in the core after the crate `zygo-mail-sync` moved into the plugin `zygo-mail`
 //! (plugin host design PH§6.1, PH-22). They run where no plugin call fits:
 //!
-//! - the start of the sync child by the hooks (S§8.1, S§8.4): the `last_start` rate limit and the detached
-//!   `<zygo> mail sync --ws-id <id> --background`, in each hook process, with no plugin engine;
-//! - the reads of the session text (item 8, S§10.4): the member cache `mail/sync/members.json`;
+//! - the detached `<zygo> mail sync --ws-id <id> --background` of `zygo mail send` ([`ChildSpawner`]);
+//! - the fixture writers of the tests for the member cache `mail/sync/members.json` and `mail/sync/last_start`: the
+//!   plugin owns the sync gate, the gap and the address list (S§8.4, S§10.4), so no core code decides them;
 //! - the reads of `zygo doctor` (the twin line, S§7.5) and of `zygo ws forget` (the outbox counts, S§9) and the
 //!   command-start sweep of `outbox/refused/` and `outbox/tmp/` (S§9 last paragraph).
 //!
@@ -14,11 +14,9 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use zygo_config::valid_mail_host;
-use zygo_core::ids::valid_member_name;
 use zygo_core::paths::Paths;
 
 /// S§7.5 Twin: the check name that a stopped pass writes as `last_error`.
@@ -152,26 +150,6 @@ pub fn write_last_start(sp: &SyncPaths, unix: u64) -> io::Result<()> {
     write_file(sp, &sp.last_start, unix.to_string().as_bytes())
 }
 
-/// The whole seconds of `now` since the Unix epoch; `0` before it.
-fn unix_secs(now: SystemTime) -> u64 {
-    now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// S-C9: the clock, injected so no test depends on wall-clock time.
-pub trait Clock: Send + Sync {
-    fn now(&self) -> SystemTime;
-}
-
-/// The production clock.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now(&self) -> SystemTime {
-        SystemTime::now()
-    }
-}
-
 /// S§8.1, S-C9: the spawn of the sync child for a workspace.
 pub trait Spawner: Send + Sync {
     fn spawn_sync(&self, ws_id: &str) -> io::Result<()>;
@@ -223,42 +201,6 @@ pub fn spawn_reaped(mut cmd: Command) -> io::Result<(u32, JoinHandle<()>)> {
     Ok((pid, handle))
 }
 
-/// The seams of a start of the sync child by a hook (S§18): the paths, the clock and the spawner.
-pub struct Env {
-    pub paths: Paths,
-    pub clock: Box<dyn Clock>,
-    pub spawner: Box<dyn Spawner>,
-}
-
-/// S§8.4: `true` when no `last_start` is read, when `now - last_start >= gap`, or when `last_start` is later than
-/// `now` (a clock set back, or a corrupt file).
-pub fn due(sp: &SyncPaths, now: SystemTime, gap: Duration) -> bool {
-    let Some(last) = read_last_start(sp) else { return true };
-    unix_secs(now).checked_sub(last).is_none_or(|d| d >= gap.as_secs())
-}
-
-/// S§8.1, S§8.4: starts the sync child of `ws_id`. With `Some(gap)` it starts one only when [`due`], and writes
-/// `last_start` first; a failed write gives one `log` line and no child. With `None` it starts one with no gap and
-/// reads and writes no `last_start` (S§15). A child that cannot start gives one `log` line.
-pub fn trigger(env: &Env, ws_id: &str, gap: Option<Duration>, log: &dyn Fn(&str)) {
-    let sp = match SyncPaths::new(&env.paths, ws_id) {
-        Ok(sp) => sp,
-        Err(e) => return log(&format!("cannot start the mail sync child: {e}")),
-    };
-    if let Some(gap) = gap {
-        let now = env.clock.now();
-        if !due(&sp, now, gap) {
-            return;
-        }
-        if let Err(e) = write_last_start(&sp, unix_secs(now)) {
-            return log(&format!("cannot write mail/sync/last_start: {e}"));
-        }
-    }
-    if let Err(e) = env.spawner.spawn_sync(ws_id) {
-        log(&format!("cannot start the mail sync child: {e}"));
-    }
-}
-
 /// `mail/sync/members.json` (S§7.3 Member cache, S-C8): the member names of each host, from the valid
 /// registries. It holds names only.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,30 +208,9 @@ pub struct MemberCache {
     pub hosts: BTreeMap<String, Vec<String>>,
 }
 
-impl MemberCache {
-    /// Each `<name>@<host>`, in host order, then names as stored.
-    pub fn addresses(&self) -> Vec<String> {
-        self.hosts.iter().flat_map(|(h, ns)| ns.iter().map(move |n| format!("{n}@{h}"))).collect()
-    }
-}
-
 /// Writes the member cache, atomically; `mail/` is checked first (`0700`, no link, M-C4).
 pub fn write_cache(sp: &SyncPaths, c: &MemberCache) -> io::Result<()> {
     write_file(sp, &sp.members, &serde_json::to_vec(c).map_err(io::Error::other)?)
-}
-
-/// The member cache. A missing, linked, unreadable or unparsable file is the empty cache. Only hosts in the host
-/// form and names in the M§6 form are kept, checked at each read (AU84); a host left with no names is dropped.
-pub fn read_cache(sp: &SyncPaths) -> MemberCache {
-    let mut c = match read_regular(&sp.members) {
-        Ok(Some(b)) => serde_json::from_slice::<MemberCache>(&b).unwrap_or_default(),
-        _ => return MemberCache::default(),
-    };
-    c.hosts.retain(|h, ns| {
-        ns.retain(|n| valid_member_name(n));
-        valid_mail_host(h) && !ns.is_empty()
-    });
-    c
 }
 
 /// The `last_error` of `mail/sync/state.json`: the name of the check that failed last (S§8.3, S-C2). `None` with no

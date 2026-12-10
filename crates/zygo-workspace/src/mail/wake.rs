@@ -1,6 +1,6 @@
 //! The wake of an idle member after a send (M§7.3). Owner: node ML-6; the quiet-window deferral: node FX-35.
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use time::format_description::well_known::Rfc3339;
@@ -14,7 +14,7 @@ use zygo_proxy::client::SessionClient;
 use crate::activity;
 use crate::drain::{self, Idle};
 use crate::identity::valid_pane_key;
-use crate::mux::{self, check_path, format_escape, parse_pane_line, Multiplexer, MuxError, UnsafePath};
+use crate::mux::{check_path, format_escape, parse_pane_line, Multiplexer, MuxError, UnsafePath};
 use crate::state::{lock_file, open_nofollow, Opened, Store, Workspace};
 
 /// The text typed into the pane of an idle member (M§7.3 step 2). It holds no mail text (M-C5).
@@ -194,28 +194,6 @@ pub trait Defer {
     fn defer(&self, ws: &Workspace, session_dir: &Path, after: Duration, try_no: u8) -> anyhow::Result<()>;
 }
 
-/// The production deferral: one `run-shell -b` [`deferred_command`] on the workspace's own tmux server (its `-S`
-/// socket, W-C3), through the tmux program `tmux`, for the zygo program `zygo`.
-#[derive(Debug, Clone)]
-pub struct TmuxDefer {
-    pub tmux: PathBuf,
-    pub zygo: PathBuf,
-}
-
-impl Defer for TmuxDefer {
-    /// The zygo program is checked first (FX-35 F2): an absolute path that [`resolve_program`] finds as an
-    /// executable regular file, else no job is queued and the error names the path. The job's own output goes to
-    /// `/dev/null`, so this check is what makes a program that cannot start visible.
-    fn defer(&self, ws: &Workspace, session_dir: &Path, after: Duration, try_no: u8) -> anyhow::Result<()> {
-        let zygo = resolve_program(&self.zygo)
-            .filter(|p| p.is_absolute() && executable(p))
-            .ok_or_else(|| anyhow::anyhow!("the zygo program {} is not an executable file", esc(&self.zygo.to_string_lossy())))?;
-        let command = deferred_command(&zygo, session_dir, after, try_no)?;
-        mux::open(self.tmux.clone(), ws.tmux_socket.clone()).run_shell_background(&command)?;
-        Ok(())
-    }
-}
-
 /// The shell command of a deferred wake (M§7.3): `sleep <s>; printf '%s' '{"try":<n>}' | ZYGO_SESSION_DIR='<dir>'
 /// '<zygo>' hook workspace --agent claude-code --event mail-wake >/dev/null 2>&1`, `<s>` = `after` rounded up to whole
 /// seconds. Both paths pass the AU54 check ([`check_path`]), and each `#` of the text is doubled (AU55).
@@ -231,18 +209,6 @@ pub fn deferred_command(zygo: &Path, session_dir: &Path, after: Duration, try_no
 /// `d` rounded up to whole seconds.
 fn whole_secs(d: Duration) -> u64 {
     d.as_secs() + u64::from(d.subsec_nanos() > 0)
-}
-
-/// True for an executable file (unix: an execute bit; other systems: any file).
-fn executable(p: &Path) -> bool {
-    let Ok(m) = std::fs::metadata(p) else { return false };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        m.is_file() && m.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    m.is_file()
 }
 
 /// The end of try `try_no` of a wake of `key` at `now` (M§7.3): a wake of an idle member that met the quiet window
@@ -343,57 +309,6 @@ fn write_woken(path: &Path, now: SystemTime) -> anyhow::Result<()> {
     write_atomic(path, &serde_json::to_vec(&serde_json::json!({ "woken_at": at }))?)
 }
 
-/// The program at `path` as a regular file (links followed). A long-lived process whose binary was replaced by a
-/// rename sees `<path> (deleted)` as its `current_exe` (Linux `/proc/<pid>/exe`): then `<path>` when it is a regular
-/// file. Else `None`.
-pub fn resolve_program(path: &Path) -> Option<PathBuf> {
-    let regular = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.is_file());
-    if regular(path) {
-        return Some(path.to_path_buf());
-    }
-    let stripped = PathBuf::from(path.to_str()?.strip_suffix(" (deleted)")?);
-    regular(&stripped).then_some(stripped)
-}
-
-/// The zygo program of a sender, for its deferred wakes: every sender is the zygo binary (`zygo mail send`,
-/// `zygo mcp`, the sync child). `current_exe` through [`resolve_program`] (a binary replaced while the sender runs),
-/// canonicalized; a path that does not resolve is kept as it is, and [`TmuxDefer`] refuses it with one `errors.log`
-/// line, so no retry is queued in silence (FX-35 F2).
-fn sender_zygo() -> PathBuf {
-    let exe = std::env::current_exe().unwrap_or_default();
-    match resolve_program(&exe) {
-        Some(p) => p.canonicalize().unwrap_or(p),
-        None => exe,
-    }
-}
-
-/// Wakes each of `keys` after a send (M§7.3), with the tmux program `tmux`, [`RealProbe`] and the system time. See
-/// [`after_send_at`].
-pub fn after_send(paths: &Paths, ws: &Workspace, tmux: &Path, keys: &[String], cfg: &MailConfig) {
-    after_send_at(paths, ws, tmux, keys, cfg, SystemTime::now());
-}
-
-/// Wakes each of `keys` after a send at `now` (M§7.3): [`after_send_with`] through the tmux program `tmux` with
-/// [`RealProbe`], then [`settle`] as try 1 with [`TmuxDefer`] for the sender's own zygo program, so a member in the
-/// quiet window or inside `wake_gap` gets a retry. Returns each key with its settled outcome.
-pub fn after_send_at(paths: &Paths, ws: &Workspace, tmux: &Path, keys: &[String], cfg: &MailConfig, now: SystemTime) -> Vec<(String, Outcome)> {
-    if keys.is_empty() {
-        return Vec::new();
-    }
-    let mux = mux::open(tmux.to_path_buf(), ws.tmux_socket.clone());
-    let outs = after_send_with(paths, ws, keys, cfg, &mux, &RealProbe, now);
-    let store = Store::open(paths, &ws.id);
-    // `after_send_with` wrote the line of a `wake_gap` that does not parse.
-    let gap = parse_duration(&cfg.wake_gap).unwrap_or(DEFAULT_GAP);
-    let defer = TmuxDefer { tmux: tmux.to_path_buf(), zygo: sender_zygo() };
-    outs.into_iter()
-        .map(|(k, o)| {
-            let o = settle(&store, ws, &k, o, &defer, 1, gap, now);
-            (k, o)
-        })
-        .collect()
-}
-
 /// [`Probe`] with a fixed clock.
 struct Clocked<'a, P> {
     probe: &'a P,
@@ -416,7 +331,7 @@ impl<P: Probe> Probe for Clocked<'_, P> {
 /// member does not delay the others (M§13 #5). `probe` gives the idle rule and `now` the clock of the idle rule and
 /// the gap; the clock of `probe` is not used. The sender waits for the wake lock (A1). A `wake_gap` that does not
 /// parse is 30 s, with one `errors.log` line (A7). Returns each key with its outcome, in the order of `keys`; it
-/// queues no retry ([`after_send_at`] does). [`wake`] logs each failure.
+/// queues no retry. [`wake`] logs each failure.
 pub fn after_send_with<P: Probe + Sync, M: Multiplexer + Sync>(
     paths: &Paths,
     ws: &Workspace,
