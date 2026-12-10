@@ -451,6 +451,7 @@ mod unix {
         wait_dead(pg);
         assert!(!group_alive(pg), "a group with a member older than its record stayed alive");
         assert!(!p.exists());
+        assert!(!sd.root.join("bg/a590dc80aeb0c1e6b").exists());
     }
 
     #[test] // [phase11:40]: a leaderless group whose members all started after its record may be another program's: kept, record removed
@@ -460,6 +461,7 @@ mod unix {
         bg::subagent_stop(&input(&stop(json!([]), true)), &sd, Duration::from_millis(300));
         assert!(group_alive(pg), "a group with no member older than its record was killed");
         assert!(!p.exists());
+        assert!(!sd.root.join("bg/a590dc80aeb0c1e6b").exists());
         // SAFETY: plain integers; the test's own group.
         unsafe { libc::kill(-pg, libc::SIGKILL) };
     }
