@@ -374,12 +374,13 @@ fn record_session(c: &Ctx, id: Option<&str>, zygo: &Path) {
 }
 
 /// The agent session id of a direct session, from a `SessionStart` payload (restore design §4.1, D5): stored in the
-/// restore record of `session` when that record has no id. A record with an id keeps it, no record or no payload id
-/// changes nothing, and a store error writes one session-log line to `log_to` (C6: a hook never breaks the agent).
-pub(crate) fn record_agent_session(paths: &Paths, session: &str, id: Option<&str>, log_to: Option<&SessionDir>) {
+/// restore record of `session` when that record has no id. A record with an id keeps it (OpenCode child sessions send
+/// their own ids), except with `replace`: a Claude Code `SessionStart` with source `clear` starts a new conversation
+/// under a new id, which replaces it. No record or no payload id changes nothing, and a store error writes one session-log line to `log_to` (C6: a hook never breaks the agent).
+pub(crate) fn record_agent_session(paths: &Paths, session: &str, id: Option<&str>, replace: bool, log_to: Option<&SessionDir>) {
     let Some(id) = id else { return };
     let store = RestoreStore::at(paths);
-    if store.list().iter().any(|r| r.zygo_session == session && r.agent_session.is_some()) {
+    if !replace && store.list().iter().any(|r| r.zygo_session == session && r.agent_session.is_some()) {
         return;
     }
     if let (Err(e), Some(dir)) = (store.set_agent_session(session, id), log_to) {
@@ -733,6 +734,21 @@ mod tests {
         assert_eq!(stored(&t), vec![None], "a pane member records nothing (D10)");
         start_in(&t, "opencode", None, OC, Some(true));
         assert_eq!(stored(&t), vec![Some("ses_1".to_string())]);
+    }
+
+    #[test]
+    fn restore_record_a_claude_clear_replaces_the_id_and_other_sources_keep_it() {
+        let t = tempfile::tempdir().unwrap();
+        RestoreStore::at(&paths(t.path())).write(&rec(None)).unwrap();
+        start(&t, "claude-code", None, r#"{"session_id":"a","source":"startup"}"#);
+        for source in ["resume", "startup", "compact"] {
+            start(&t, "claude-code", None, &format!(r#"{{"session_id":"b","source":"{source}"}}"#));
+            assert_eq!(stored(&t), vec![Some("a".to_string())], "{source}");
+        }
+        start(&t, "claude-code", None, r#"{"session_id":"b","source":"clear"}"#);
+        assert_eq!(stored(&t), vec![Some("b".to_string())]);
+        start(&t, "opencode", None, &OC.replace("ses_1", "ses_9").replace(r#""output""#, r#""source":"clear","output""#));
+        assert_eq!(stored(&t), vec![Some("b".to_string())], "OpenCode never replaces");
     }
 
     #[test]

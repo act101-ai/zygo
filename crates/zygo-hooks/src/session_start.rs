@@ -585,7 +585,9 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         // Restore design D5, D10: a direct session (no workspace, or an enlisted direct member) keeps the agent session id in its restore record. OpenCode calls
         // this on every request, so a store error is logged for Claude Code only.
         let log = matches!(v.agent.spec().session_text, SessionText::StartHook);
-        workspace::record_agent_session(paths, &v.session, agent_session_id(&input.raw), log.then_some(dir));
+        // A Claude Code `/clear` gives the session a new id (`source` is `clear`); it replaces the recorded one.
+        let cleared = log && input.raw.pointer("/source").and_then(Value::as_str) == Some("clear");
+        workspace::record_agent_session(paths, &v.session, agent_session_id(&input.raw), cleared, log.then_some(dir));
     }
     let text = text_of(dir, &v, checkout_of(input).as_ref());
     if v.workspace.is_none() || workspace::check_folder(dir).is_err() {
