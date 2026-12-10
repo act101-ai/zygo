@@ -3173,6 +3173,24 @@ fn stub_hook_helper_accepts_a_child_that_exits_before_it_reads_stdin() {
     assert_eq!(refused, (String::new(), "zygo hook: unknown agent `bogus` (claude-code or opencode)\n".to_string(), Some(0)));
 }
 
+// G11, D12: `stub-hook` serves `hook session-start` only. A `hook workspace` argv, `--event message` included, is an
+// unknown argv: one `stub-hook:` line on stderr, nothing on stdout and exit code 2.
+#[cfg(unix)]
+#[test]
+fn stub_hook_refuses_hook_workspace() {
+    let fx = fx();
+    let home = fx.root.join("home");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stub-hook"))
+        .args(["hook", "workspace", "--agent", "opencode", "--event", "message"])
+        .env("ZYGO_STUB_HOOK_PATHS", &home)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!((out.status.code(), out.stdout.len()), (Some(2), 0), "{stderr}");
+    assert!(stderr.starts_with("stub-hook:") && stderr.lines().count() == 1, "{stderr}");
+}
+
 // ---- Task 4: delivery ----
 
 use std::time::{Duration, Instant};
