@@ -1028,6 +1028,7 @@ impl Session<'_> {
         let _end_guard = adapter.end_guard(
             &session_config,
             &env,
+            &opts.paths.cache_dir,
             Box::new(move |line, to_stderr| {
                 log_sd.append_log(line);
                 if to_stderr {

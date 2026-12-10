@@ -84,8 +84,8 @@ pub trait AgentAdapter {
     }
     /// What the launcher holds from just before the agent starts to just after it ends, and drops then: its `Drop`
     /// runs on every end path, so the agent's end-of-session cleanup of the user's files goes there. `env` is the
-    /// child environment; `log` gets a line and whether it also goes to stderr. By default none.
-    fn end_guard(&self, _cfg: &SessionConfig, _env: &Env, _log: Box<dyn Fn(&str, bool)>) -> Option<Box<dyn Any>> {
+    /// child environment; `cache` is zygo's cache folder; `log` gets a line and whether it also goes to stderr. By default none.
+    fn end_guard(&self, _cfg: &SessionConfig, _env: &Env, _cache: &Path, _log: Box<dyn Fn(&str, bool)>) -> Option<Box<dyn Any>> {
         None
     }
     /// The client's resume preparation (W§8.3, AU61, D8); by default none.
