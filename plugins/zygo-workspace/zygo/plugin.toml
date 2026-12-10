@@ -10,7 +10,7 @@
 #
 # The rights are the rights of D45 for `zygo-workspace` (host-extension.md §3): the root `workspace` (the state and
 # cache folders of every workspace), `tmux` and `zygo down` for the down, git and `probe` for the checkout lookup and
-# the pool, the detached children `zygo ws snapshot` and `zygo mail sync` of the hook, and the environment names and
+# the pool, the detached child `zygo ws snapshot` and the wake child `zygo mail wake-own` of the hook, and the environment names and
 # config sections that the moved code reads.
 name = "zygo-workspace"
 version = "1.0.0"

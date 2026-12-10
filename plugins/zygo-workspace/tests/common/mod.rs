@@ -11,12 +11,12 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use zygo_workspace::activity::{self, Activity};
-use zygo_workspace::hook::{self, Clock, Env, Inputs, Outcome, Spawner, TurnWake};
+use zygo_workspace::hook::{self, Env, Inputs, Outcome, Spawner, TurnWake};
 
 use zygo_workspace::state::{MemberRecord, MemberState, Pending, Phase, Store, Workspace};
 use zygo_workspace::zc::Config;
@@ -43,15 +43,6 @@ pub fn paths(t: &Path) -> Paths {
         plugin_store: t.join("data/plugins"),
         approvals_file: t.join("data/approvals.toml"),
         usage_db: t.join("data/usage.db"),
-    }
-}
-
-/// The clock at `.0` Unix seconds.
-pub struct Fixed(pub u64);
-
-impl Clock for Fixed {
-    fn now(&self) -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(self.0)
     }
 }
 
@@ -163,7 +154,7 @@ pub fn run(f: &Fx, event: &str, payload: Value, fail: bool) -> anyhow::Result<Op
 pub fn run_bytes(f: &Fx, event: &str, stdin: &[u8], sd: Option<OsString>, fail: bool) -> anyhow::Result<Option<String>> {
     let env = move |k: &str| if k == "ZYGO_SESSION_DIR" { sd.clone() } else { None };
     let spawner = Rec { calls: f.calls.clone(), fail };
-    let sync = Env { clock: Box::new(Fixed(f.now.get())), spawner: Box::new(spawner) };
+    let sync = Env { spawner: Box::new(spawner) };
     let cfg = || Ok(f.config.borrow().clone());
     let i = Inputs { paths: &f.paths, env: &env, config: &cfg, sync: &sync, turn_wake: &f.wakes };
     hook::run(event, stdin, &i)

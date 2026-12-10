@@ -8,14 +8,11 @@
 //! of [`Reply`]. Membership comes only from the session view marker in `ZYGO_SESSION_DIR` (AU58, D2). A hook never
 //! breaks the agent (C6): a failure writes one line, to the session log for the session folder's files and to
 //! `errors.log` for the state folder's (AU56, D14). Each lock wait is at most 1 s, and so is the proxy status read of
-//! the mail wake (AU56, W§7.3, M§7.3 "Waits"). The children `zygo ws snapshot` and `zygo mail sync` start detached
-//! (`spawn.start` in the component). Nothing here ends or removes a session, pane, member, turn or file (D19).
+//! the mail wake (AU56, W§7.3, M§7.3 "Waits"). The child `zygo ws snapshot` starts detached
+//! (`spawn.start` in the component); the mail sync child is the core's. Nothing here ends or removes a session, pane, member, turn or file (D19).
 
 use std::ffi::OsString;
-use std::fs;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::path::PathBuf;
 
 use anyhow::{anyhow, bail};
 use serde::Deserialize;
@@ -124,7 +121,7 @@ fn check_folder(dir: &SessionDir) -> anyhow::Result<()> {
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
-    match fs::symlink_metadata(p) {
+    match std::fs::symlink_metadata(p) {
         Ok(m) if m.file_type().is_symlink() => bail!("{}: session folder is a link", p.display()),
         Ok(m) if !m.is_dir() => bail!("{}: session folder is not a folder", p.display()),
         Ok(_) => Ok(()),
@@ -137,38 +134,6 @@ fn read_view(dir: &SessionDir) -> anyhow::Result<Option<View>> {
     let path = dir.view_json();
     let Some(bytes) = crate::own::read(dir, "view.json")? else { return Ok(None) };
     serde_json::from_slice(&bytes).map(Some).map_err(|e| anyhow!("{}: {e}", path.display()))
-}
-
-/// The bytes of a file of the session folder (D2; FIX-22): a missing file gives `None`; a link or a file that is not
-/// a regular file is refused. On unix the open is `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`; WASI has neither flag, so in
-/// the component the metadata is checked before the open (the race that remains is inside the session folder).
-pub(crate) fn read_session_file(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
-    match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Ok(m) if m.file_type().is_symlink() => bail!("{}: is a link; not read", path.display()),
-        Ok(m) if !m.is_file() => bail!("{}: is not a regular file; not read", path.display()),
-        _ => {}
-    }
-    let mut o = fs::OpenOptions::new();
-    o.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-    }
-    let mut f = match o.open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => bail!("{}: {e}", path.display()),
-    };
-    match f.metadata() {
-        Ok(m) if m.is_file() => {}
-        Ok(_) => bail!("{}: is not a regular file; not read", path.display()),
-        Err(e) => bail!("{}: {e}", path.display()),
-    }
-    let mut bytes = Vec::new();
-    f.read_to_end(&mut bytes).map_err(|e| anyhow!("{}: {e}", path.display()))?;
-    Ok(Some(bytes))
 }
 
 /// One session-log line `workspace hook <event>: <text>` (D14).
@@ -498,20 +463,6 @@ fn main_loop(p: &Value) -> bool {
     !p.as_object().is_some_and(|o| o.contains_key("agent_id"))
 }
 
-/// The clock of the mail sync gap (S-C9).
-pub trait Clock {
-    fn now(&self) -> SystemTime;
-}
-
-/// The production clock.
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now(&self) -> SystemTime {
-        SystemTime::now()
-    }
-}
-
 /// The start of a detached zygo child: `zygo <args>`, stdin, stdout and stderr null, cwd `/`, a new session.
 pub trait Spawner {
     fn start(&self, args: &[&str]) -> Result<(), String>;
@@ -533,10 +484,8 @@ impl Spawner for ZygoSpawner {
     }
 }
 
-/// The seams of the children of the hook: the clock of the mail sync gap and the spawner of `zygo ws snapshot` and
-/// `zygo mail sync` (S§18, W§7.3).
+/// The seam of the children of the hook: the spawner of `zygo ws snapshot` (W§7.3). The mail sync child is the core's.
 pub struct Env {
-    pub clock: Box<dyn Clock>,
     pub spawner: Box<dyn Spawner>,
 }
 

@@ -227,8 +227,7 @@ mod component {
             let paths = crate::zcore::paths::Paths::from_env();
             let zygo = crate::sys::current_exe().unwrap_or_default();
             let env = |k: &str| std::env::var_os(k);
-            let sync =
-                crate::hook::Env { clock: Box::new(crate::hook::SystemClock), spawner: Box::new(crate::hook::ZygoSpawner { zygo: zygo.clone() }) };
+            let sync = crate::hook::Env { spawner: Box::new(crate::hook::ZygoSpawner { zygo: zygo.clone() }) };
             let wake = crate::hook::ExecTurnWake { zygo };
             let inputs = crate::hook::Inputs { paths: &paths, env: &env, config: &user_config, sync: &sync, turn_wake: &wake };
             crate::hook::reply(crate::hook::run(&event, payload.as_bytes(), &inputs))
