@@ -10,12 +10,16 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
+use zygo_core::file_lock::{FileLock, Mode};
+
 use crate::adapter::LaunchCtx;
 use crate::env::Env;
 
 /// The bound of the git call that finds the main worktree root.
 const BOUND: Duration = Duration::from_secs(2);
 /// The number of times a write starts again when the file changed under it.
+/// The longest wait for the lock of the state file.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
 const ATTEMPTS: usize = 5;
 const KEYS: [&str; 2] = ["hasTrustDialogAccepted", "hasCompletedProjectOnboarding"];
 
@@ -94,10 +98,18 @@ fn native(p: &Path) -> Option<String> {
     Some(s.to_string())
 }
 
-/// Sets both keys for each folder key in `file`. P2: the file is read again just before the rename; when it changed, the
+/// Sets both keys for each folder key in `file`. A file that needs no write, or cannot be used, is left with no lock. A
+/// write holds the zygo lock of the file from the read to the rename, so zygo writers do not drop each other's
+/// entries. P2: the file is read again just before the rename, for a writer that is not zygo; when it changed, the
 /// work starts again from the new content.
 fn apply(file: &Path, keys: &[String]) -> Result<(), String> {
     let target = resolve(file)?;
+    if changed(read(&target)?.as_deref(), keys)?.is_none() {
+        return Ok(());
+    }
+    let dir = target.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create its folder ({})", e.kind()))?;
+    let _lock = lock(&target)?;
     for _ in 0..ATTEMPTS {
         let before = read(&target)?;
         let Some(bytes) = changed(before.as_deref(), keys)? else { return Ok(()) };
@@ -106,6 +118,25 @@ fn apply(file: &Path, keys: &[String]) -> Result<(), String> {
         }
     }
     Err("the file kept changing".into())
+}
+
+/// The zygo lock on `<target>.zygo-lock`, with a bounded wait.
+fn lock(target: &Path) -> Result<FileLock, String> {
+    let mut name = target.as_os_str().to_owned();
+    name.push(".zygo-lock");
+    let io = |e: std::io::Error| format!("cannot open its lock file ({})", e.kind());
+    let mut file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&name).map_err(io)?;
+    let end = Instant::now() + LOCK_WAIT;
+    loop {
+        match FileLock::try_lock(file, Mode::Exclusive) {
+            Ok(l) => return Ok(l),
+            Err(_) if Instant::now() >= end => return Err("another zygo launch holds its lock".into()),
+            Err(n) => {
+                file = n.file;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
 }
 
 /// The file to write: a symlink is followed, so the link stays a link.
@@ -166,9 +197,6 @@ fn object<'a>(v: &'a mut Value, what: &str) -> Result<&'a mut Map<String, Value>
 /// `before` was read, and nothing was renamed.
 fn write(target: &Path, bytes: &[u8], before: Option<&[u8]>) -> Result<bool, String> {
     let dir = target.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    if before.is_none() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create its folder ({})", e.kind()))?;
-    }
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = dir.join(format!(".{name}.zygo-trust-{}", std::process::id()));
     let _ = std::fs::remove_file(&tmp);

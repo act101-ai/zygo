@@ -2702,6 +2702,27 @@ fn trust_repo_at_the_home_root_gives_no_home_key() {
 }
 
 #[test]
+fn trust_writers_at_once_keep_every_entry() {
+    let fx = fx();
+    let dirs: Vec<PathBuf> = (0..8).map(|i| fx.root.join(format!("proj{i}"))).collect();
+    std::thread::scope(|s| {
+        for d in &dirs {
+            let fx = &fx;
+            s.spawn(move || {
+                std::fs::create_dir_all(d).unwrap();
+                let mut c = ctx(fx, "");
+                c.cwd = d.clone();
+                assert!(cc(fx).after_preflight(&c).is_empty());
+            });
+        }
+    });
+    let file = fx.home.join(".claude.json");
+    for d in &dirs {
+        assert!(trust_set(&trust_entry(&file, d)), "{}", d.display());
+    }
+}
+
+#[test]
 fn trust_file_that_cannot_be_used_keeps_its_bytes() {
     for (name, bytes) in [("array", "[1, 2]\n"), ("garbage", "{not json"), ("projects", "{\"projects\": 3}"), ("entry", "{\"projects\": {\"X\": 1}}")]
     {
