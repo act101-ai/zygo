@@ -56,7 +56,8 @@ impl FileLog {
         let mut lock_path = self.0.as_os_str().to_owned();
         lock_path.push(".lock");
         let mut o = std::fs::OpenOptions::new();
-        o.append(true).create(true);
+        // Read and write, as every other lock site: `LockFileEx` needs a handle with GENERIC_READ or GENERIC_WRITE.
+        o.read(true).write(true).create(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
