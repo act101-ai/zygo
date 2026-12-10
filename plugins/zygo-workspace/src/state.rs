@@ -67,7 +67,7 @@ pub struct Workspace {
     pub members: BTreeMap<String, MemberRecord>,
     /// `true` in a state that a launch made (`crate::enlist`, E AU3) and that no person confirmed: `zygo up` (step 8)
     /// and `zygo mail sync` from a terminal clear it. While it is `true` the mail sync of the workspace is off
-    /// (E AU13, `crate::mail::sync_for_workspace`). Absent means `false`.
+    /// (E AU13, `sync_for_workspace` of the plugin `zygo-mail`). Absent means `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_enlisted: bool,
     /// A token that `Workspace::new` writes once and no update changes (ML-1): a `ws forget` and a new workspace of the

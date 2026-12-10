@@ -57,20 +57,15 @@ impl Clock for Fixed {
 
 pub type Calls = Rc<RefCell<Vec<Vec<String>>>>;
 
-/// A spawner that records each argument list and, for each start, the content of the file `last_start` at that time;
-/// `fail` gives an error for each start.
+/// A spawner that records each argument list; `fail` gives an error for each start.
 pub struct Rec {
     pub calls: Calls,
-    pub seen: Rc<RefCell<Vec<Option<u64>>>>,
-    pub last_start: PathBuf,
     pub fail: bool,
 }
 
 impl Spawner for Rec {
     fn start(&self, args: &[&str]) -> Result<(), String> {
         self.calls.borrow_mut().push(args.iter().map(|a| a.to_string()).collect());
-        let at = std::fs::read_to_string(&self.last_start).ok().and_then(|t| t.trim().parse().ok());
-        self.seen.borrow_mut().push(at);
         if self.fail {
             Err("refused".into())
         } else {
@@ -132,7 +127,6 @@ pub struct Fx {
     pub paths: Paths,
     pub dir: PathBuf,
     pub calls: Calls,
-    pub seen: Rc<RefCell<Vec<Option<u64>>>>,
     pub wakes: Wakes,
     /// The time of the next hook call, in Unix seconds.
     pub now: Cell<u64>,
@@ -151,24 +145,12 @@ pub fn fx(agent: &str, mail: bool) -> Fx {
         "workspace": {"member": {"ws_id": ID, "pane": KEY}, "resume_note": null}
     });
     std::fs::write(dir.join("view.json"), view.to_string()).unwrap();
-    Fx {
-        t,
-        paths,
-        dir,
-        calls: Default::default(),
-        seen: Default::default(),
-        wakes: Wakes::default(),
-        now: Cell::new(NOW),
-        config: Default::default(),
-    }
+    Fx { t, paths, dir, calls: Default::default(), wakes: Wakes::default(), now: Cell::new(NOW), config: Default::default() }
 }
 
 impl Fx {
     pub fn sd(&self) -> SessionDir {
         SessionDir::new(self.dir.clone())
-    }
-    pub fn last_start(&self) -> PathBuf {
-        self.paths.workspaces_dir().join(ID).join("mail/sync/last_start")
     }
 }
 
@@ -180,7 +162,7 @@ pub fn run(f: &Fx, event: &str, payload: Value, fail: bool) -> anyhow::Result<Op
 /// `hook::run` with raw input bytes and the value of `ZYGO_SESSION_DIR`.
 pub fn run_bytes(f: &Fx, event: &str, stdin: &[u8], sd: Option<OsString>, fail: bool) -> anyhow::Result<Option<String>> {
     let env = move |k: &str| if k == "ZYGO_SESSION_DIR" { sd.clone() } else { None };
-    let spawner = Rec { calls: f.calls.clone(), seen: f.seen.clone(), last_start: f.last_start(), fail };
+    let spawner = Rec { calls: f.calls.clone(), fail };
     let sync = Env { clock: Box::new(Fixed(f.now.get())), spawner: Box::new(spawner) };
     let cfg = || Ok(f.config.borrow().clone());
     let i = Inputs { paths: &f.paths, env: &env, config: &cfg, sync: &sync, turn_wake: &f.wakes };

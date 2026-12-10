@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Instant;
 
+use zygo_core::esc;
 use zygo_core::hook::{guarded, HookFn, HookInput, HookOutput};
 use zygo_core::module::Toggles;
 use zygo_core::overrides::Overrides;
@@ -11,7 +12,6 @@ use zygo_core::plugin_set::ActiveSet;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
-use zygo_core::{esc, esc_lines};
 use zygo_hooks::statusline;
 use zygo_plugin_host::hook_reply::contract_keys;
 use zygo_plugin_host::session::Session;
@@ -145,13 +145,19 @@ fn workspace_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
     zygo_hooks::workspace::check_folder(&sd)?;
     let paths = Paths::from_env();
     let ctx = HookCtx { session_dir: &sd, paths: &paths };
-    match plugin_texts(WORKSPACE, event, input, &ctx) {
+    let output = match plugin_texts(WORKSPACE, event, input, &ctx) {
         Some(texts) => workspace_output(event, texts, &ctx),
         None if ActiveSet::load(&sd).is_none() && zygo_hooks::workspace::read_view(&sd).ok().flatten().is_some_and(|v| v.workspace.is_some()) => {
             anyhow::bail!("workspace: this member session has no readable plugins.json; the member hook did not run")
         }
         None => Ok(HookOutput::None),
+    };
+    // S§8.1 rows 1 and 2, S-C1: the sync child starts after the replies are merged and prints nothing. The plugin
+    // `zygo-mail` holds the gate (the host has no plugin-to-plugin call, so the core makes the call).
+    if let Ok(zygo) = std::env::current_exe() {
+        zygo_hooks::mail::start_for_event(&sd, &paths, &zygo, event, &input.raw, None, None);
     }
+    output
 }
 
 /// The event whose member hook reply is plain text (FX-33): the OpenCode plugin's `chat.message` call takes the
