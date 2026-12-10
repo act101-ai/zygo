@@ -37,7 +37,7 @@
 | V1 | Workspace version 0.9.7 and the lock file · 1 🥟 | W2, L2 | DONE | mechanical | dbbaec8a; acceptance pass |
 | F1 | The member hooks start the sync child only through `zygo-mail`; `zygo-workspace` holds no sync gate; the unused import `esc_lines` goes (D18) · 5 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-8/F1; attempts=0 |
 | F2 | The core wake copy goes; only `ready_at` stays; wake tests with no plugin twin move to `zygo-mail` (D18) · 3 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-8/F2; attempts=0 |
-| F3 | A fault in the background sync child prints nothing and exits 101 (S§8.3, D18) · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-8/F3; attempts=0 |
+| F3 | A fault in the background sync child prints nothing and exits 101 (S§8.3, D18) · 2 🥟 | — | DONE | implementation | 5610ae53; acceptance pass |
 | F4 | `probe.idle` serves the first-party `zygo-mail` only (D18) · 2 🥟 | — | TODO | implementation | — |
 | F5 | `pool_high_water` in test builds only; a fifth call waits for a free instance (D18) · 2 🥟 | — | TODO | implementation | — |
 | F6 | `concurrent = true` refused without a proxy stage; non-stage calls run one at a time (D18) · 3 🥟 | F4, F5 | TODO | judgment | — |
