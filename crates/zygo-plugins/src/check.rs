@@ -1264,7 +1264,7 @@ fn check_zygo(p: &mut PluginReport, files: &[(&str, Vec<u8>)]) {
 }
 
 /// `zygo/<wasm>` for a manifest `wasm` that is a plain relative path, else `None`.
-pub(crate) fn wasm_path(wasm: &str) -> Option<String> {
+pub fn wasm_path(wasm: &str) -> Option<String> {
     let ok = !wasm.is_empty() && !wasm.contains('\\') && wasm.split('/').all(|s| !s.is_empty() && s != "." && s != "..");
     ok.then(|| format!("{ZYGO_DIR}/{wasm}"))
 }
