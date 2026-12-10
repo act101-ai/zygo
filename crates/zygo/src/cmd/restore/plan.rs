@@ -163,8 +163,12 @@ pub fn resume_command(rec: &RestoreRecord, agent: Agent, zygo: &Path) -> Vec<Str
         .into_iter()
         .chain([format!("{}={}", zygo_launch::restore::RESTORE_OF_ENV, rec.zygo_session)])
         .collect();
-    if let (Some(var), Some(account)) = (spec.config_dir_env, &rec.account) {
-        v.push(format!("{var}={}", account.display()));
+    // A record with no account ran under the agent's default folder: the unset keeps the restoring shell's own variable
+    // out, so the launch and `transcript_gone` (which reads `<home>/.claude`) use the same folder.
+    match (spec.config_dir_env, &rec.account) {
+        (Some(var), Some(account)) => v.push(format!("{var}={}", account.display())),
+        (Some(var), None) => v.extend(["-u".to_string(), var.to_string()]),
+        _ => {}
     }
     v.extend([zygo.display().to_string(), spec.verb.to_string()]);
     if let Some(p) = &rec.profile {
@@ -307,11 +311,17 @@ mod tests {
     }
 
     #[test]
+    fn a_record_with_no_account_unsets_the_config_dir_variable() {
+        let a = resume_command(&rec("S1", "claude-code", "/w/a"), "claude-code".parse::<Agent>().unwrap(), Path::new("/bin/zygo"));
+        assert_eq!(a[..6], ["env", "-u", "ZYGO_WORKSPACE", "ZYGO_RESTORE_OF=S1", "-u", "CLAUDE_CONFIG_DIR"], "{a:?}");
+    }
+
+    #[test]
     fn a_user_session_argument_is_kept_and_not_doubled() {
         let mut r = rec("S1", "claude-code", "/w/a");
         r.args = vec!["--resume=abc".into()];
         let a = resume_command(&r, "claude-code".parse::<Agent>().unwrap(), Path::new("/bin/zygo"));
-        assert_eq!(a, ["env", "-u", "ZYGO_WORKSPACE", "ZYGO_RESTORE_OF=S1", "/bin/zygo", "claude", "--", "--resume=abc"]);
+        assert_eq!(a, ["env", "-u", "ZYGO_WORKSPACE", "ZYGO_RESTORE_OF=S1", "-u", "CLAUDE_CONFIG_DIR", "/bin/zygo", "claude", "--", "--resume=abc"]);
     }
 
     #[test]
@@ -392,7 +402,10 @@ mod tests {
         assert!(p.groups.is_empty() && p.attach.is_empty());
         assert_eq!(p.commands.len(), 2);
         if cfg!(unix) {
-            assert_eq!(p.commands[0].1, "cd '/w/a b' && env -u ZYGO_WORKSPACE ZYGO_RESTORE_OF=S1 /bin/zygo claude -- --resume=abc");
+            assert_eq!(
+                p.commands[0].1,
+                "cd '/w/a b' && env -u ZYGO_WORKSPACE ZYGO_RESTORE_OF=S1 -u CLAUDE_CONFIG_DIR /bin/zygo claude -- --resume=abc"
+            );
         }
     }
 
