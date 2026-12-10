@@ -45,7 +45,7 @@
 | F8 | Plugin-side walk with scanner and planted values: #3 push race, #16 lost wakeup (D18) · 5 🥟 | — | DONE | implementation | 27644727; acceptance pass |
 | F9 | Plugin-side walk: #5 secret stop, #14 crash seams, #17 push between push and prune, #18 clock (D18) · 5 🥟 | F8 | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-8/F9; attempts=0 |
 | F10 | Plugin-side walk: #22 gap and failed start, #13 at full size or recorded not feasible (D18) · 3 🥟 (risk: #13 can exceed 10 s) | F9 | TODO | implementation | — |
-| F12 | The own-pane wake runs in `zygo-mail` through the hidden entry `wake-own`; `zygo-workspace` holds no wake copy; three stale comments fixed (D6, D18) · 5 🥟 (risk: the child process start can exceed the hook budget) | F1, F2, F8 | TODO | judgment | — |
+| F12 | The own-pane wake runs in `zygo-mail` through the hidden entry `wake-own`; `zygo-workspace` holds no wake copy; three stale comments fixed (D6, D18) · 5 🥟 (risk: the child process start can exceed the hook budget) | F1, F2, F8 | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-8/F12; attempts=0 |
 | F11 | The program backlog keeps only its header (D18) · 1 🥟 | F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F12 | TODO | mechanical | — |
 
 ## Log
