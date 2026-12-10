@@ -26,7 +26,7 @@
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | R1 | Restore record store in `zygo-core`: write, set agent id, close, list, expire, discard, under `Paths::state_dir()` · 3 🥟 | — | DONE | implementation | dc3e6bcd; acceptance pass |
-| R2 | The launcher writes a record at a direct launch, stores the ending, and deletes the record only at a clean ending (D4) · 5 🥟 | R1 | TODO | judgment | — |
+| R2 | The launcher writes a record at a direct launch, stores the ending, and deletes the record only at a clean ending (D4) · 5 🥟 | R1 | IN-PROGRESS | judgment | wt .worktrees/zygo-restore/R2; attempts=0 |
 | R3 | A direct Claude Code launch pre-assigns `--session-id`; the record holds the id; a user session argument is kept (D5) · 2 🥟 | R2 | TODO | implementation | — |
 | R4 | OpenCode `session.created` writes the agent session id into the restore record of a direct session · 2 🥟 | R1 | TODO | implementation | — |
 | R5 | `zygo down` closes the restore record of each session it stops · 1 🥟 | R1 | TODO | mechanical | — |
