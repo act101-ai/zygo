@@ -112,9 +112,9 @@ impl ToolCalls {
     /// Writes the row of one call of the listed tool `tool`; nothing when there is no session id, or when the registry
     /// does not declare `tool`, it is not a plugin tool of `PLUGIN_TOOLS` and it has no plugin label `label`. The
     /// registry row wins over the label. A failed open or insert drops the store with no message.
-    fn record(&self, tool: &str, label: Option<String>, ok: bool, latency_ms: i64) {
+    fn record(&self, tool: &str, label: Option<String>, first_party: Option<String>, ok: bool, latency_ms: i64) {
         let Some(session) = self.session.as_ref() else { return };
-        let Some(module) = tool_call_module(tool, label.as_deref()) else { return };
+        let Some(module) = tool_call_module(tool, label.as_deref(), first_party.as_deref()) else { return };
         let row = ToolCallRow { ts: (self.clock.wall_s)(), session: session.clone(), module, tool: tool.into(), ok, latency_ms };
         let mut kept = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let done = match kept.take() {
@@ -174,7 +174,7 @@ fn serve_with<R: BufRead, W: Write>(agent: Agent, tools: &[Box<dyn Tool>], mut i
             out.flush()?;
         }
         if let (Some(c), Some(called)) = (calls, called) {
-            c.record(&defs[called.tool].name, tools[called.tool].plugin_label(), called.ok, latency_ms);
+            c.record(&defs[called.tool].name, tools[called.tool].plugin_label(), tools[called.tool].first_party_plugin(), called.ok, latency_ms);
         }
     }
 }
