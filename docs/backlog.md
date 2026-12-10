@@ -15,27 +15,19 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 
 ### phase5
 
-- (medium, EN-2 plan and review round 2) `live-mail.sh --en1` has no offline self-test: `scripts/live-selftest.sh` is outside the Files line of EN-2. The safety and verdict functions `en1_open` (namespace gate), `run_procs` (path boundary of the sweep) and `en1_cause` (the cause of 1.3) read only `/proc` and files, so stub-based tests can cover them. [phase5:22]
 - UP-5 review L5 (2026-12-01): a rerun of `scripts/premises/run-all.sh` rewrites `fixtures/claude-code/update/` (new npm version) but not the PU1 row in `docs/premises.md`; a `none` rerun deletes the evidence the row names. `UP-5.sh` does not compare the row with `summary.txt`. [phase5:38]
-- WS-4 plan D-b (2026-12-01, rejected for WS-4): `hide_secrets` does not clean `loadout.<name>.slice`; a bad value can hold user text that `loadout show` and `config show` print. No spec asks for it; decide with WS-5. [phase5:40]
-- OC-3 review L3 (2026-12-01): the preflight does not check `experimental.policies` (pinned schema `properties.experimental.properties.policies`). Measure it in premise PV2 and refuse it in the two rules when it disables `zygo`. [phase5:59]
-- OC-3 review L4 (2026-12-01): edit rules that are not exact `edit` keys pass the preflight: a native `{"action":"*","effect":"allow"}` and a V1 `agent.<n>.permission: "allow"`. Measure how OpenCode merges the rule arrays, then refuse them or note the limit in V§6.2.3. [phase5:60]
 
 ### phase6
 
 - HB-8 (2026-12-06): the gpt-5.6 Sol, Terra and Luna pages state 2x input and 1.5x output above 272K input tokens but no cache rate; `LongContextPrices` needs `cache_read` and `cache_write`, so these rows have no `long_context` tier and long prompts are under-reported. Decide the cache rule (or an optional cache field) with the vendor text. [phase7:HB-8]
-- HB-13 investigation (2026-12-06): `zygo status` and the `X-Zygo-Work` header show `branch:main` while the repository is on `phase-7`; the header value is fixed at launch and is not the live work item. [phase7]
 
 ### plugin-host
 
-- PH-14 (medium): plugin metrics print under `<marketplace>:<name>:` (`crates/zygo/src/cmd/usage.rs:353`); when PH-24 moves `units` and `guard_events`, the `work_units:` block of `--modules` changes unless PH-24 maps a plugin metric to its module block. [plugin-host:50]
-- PH-15 (medium): one plugin instance per plugin and session (`crates/zygo-proxy/src/plugin_stage.rs:171`, `:205`): concurrent requests of one session wait for each other; serve compiles team components again for each new session with no precompiled cache (`:131`). [plugin-host:57]
-- PH-18 (medium): in `test-hooks` builds the status line frame loads `zygo-hud` from `target/plugins` when no plugin gives the segments; the no-change set passes through this fallback. Review whether the set still proves the release path. [plugin-host:67]
-- PH-20 (medium): the core names the libtest steps by counting the plugin's `[zygo: … hidden]` note lines (`crates/zygo-results/src/shape/filter.rs`, `runner_step`), so the core depends on the plugin's note text. [plugin-host:74]
+- PH-15 (medium): one plugin instance per plugin and session (`crates/zygo-proxy/src/plugin_stage.rs:171`, `:205`): concurrent requests of one session wait for each other; an instance pool for team plugin sessions is not built, and the requests of one session run one at a time (backlog-remediation-6 D8). [plugin-host:57]
 - PH-21 (medium): parts of mail stay in the core for PH-22 or PH-23 to move: sends to `<name>@<host>`, the `remote` field of `mail_list`, the sync line of `ls`, `watch`, `sync`, the workspace lookup and CLI parsing, and the tool texts with no plugin session; the mail row stays in `TOOLS` as a shim (`crates/zygo-mcp/src/tools/mod.rs`, `shimmed()`). [plugin-host:81]
 - PH-21 (medium): the wake after a send runs the hidden verb `zygo mail wake` by exec, because no host import gives the idle probe (`plugins/zygo-mail/`). [plugin-host:82]
-- PH-22 (medium): moved tests changed assertions: public `probe_command_is_anonymous` (current_dir assert removed), `sync_env_keeps_paths_and_default_policy` (policy assert removed), `incoming_is_never_swept`, `idle_member_is_woken_once_busy_member_is_not` (two wakes), the `live(...)` lines; four `mail_sync_no_content` tests and `a_released_sync_lock_is_free_while_a_spawning_child_holds_a_copy_of_its_descriptor` were removed. [plugin-host:92]
-- PH-23 (medium): `crates/zygo-launch/tests/stub_hook/stub.rs:111-121` still runs the core library `zygo_hooks::workspace`, not the plugin; the core `run`, `run_with*` and `TmuxTurnWake` in `crates/zygo-hooks/src/workspace.rs` have no production caller; its header doc (line 1) is stale. [plugin-host:101]
+- PH-22 (medium): the four scenario walks `no_mail_content_after_*` of `crates/zygo/tests/mail_sync_no_content.rs` (about 1500 lines) were removed with the crate `zygo-mail-sync` and are not ported; a port is 5 to 8 🥟 (backlog-remediation-6 D11). [plugin-host:92]
+- PH-23 (medium): the core workspace hook (`run`, `run_with*` and `TmuxTurnWake` in `crates/zygo-hooks/src/workspace.rs`) has no production caller; deleting it needs a port of its 102 tests (4785 lines in `crates/zygo-hooks/tests/workspace.rs`, `mail_sync_trigger.rs`, `hook_render_sites.rs`, `turn_end.rs`) to `plugins/zygo-workspace`, about 13 🥟 (backlog-remediation-6 D12). [plugin-host:101]
 
 ### phase11
 
@@ -132,6 +124,21 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - F15: `nope[1m]@anthropic` (unknown base model) and `lead[1m][1m]` (no provider) still get the reorder hint [crates/zygo-proxy/src/resolve.rs:63]
 - F6: the time-out compare in `admin.rs` is a prefix match on message text, because `SessionAnswer::Error` holds only a string [plugins/zygo-workspace/src/admin.rs:347]
 - F8: the test treats a head entry as external when its `source` is a JSON object; no file states that rule [crates/zygo-config/tests/pin.rs:123]
+
+### backlog-remediation-6
+
+- G12 P1: no live premise proves the `.claude.json` key form that Claude Code reads for the trust answer; zygo writes every form (D15). Needs a live premise run in `scripts/premises/`. [backlog-remediation-6:G12]
+- G12 P2: a running Claude Code that rewrites `.claude.json` from an old copy after zygo's rename drops zygo's trust entries; the re-read before the rename covers only writes during zygo's write (`crates/zygo-launch/src/client/claude_code/trust.rs`). [backlog-remediation-6:G12]
+- G12 P3: the Windows key form of the trust entry (native path, `\\?\` prefix stripped) is not recorded and not tested on Windows. [backlog-remediation-6:G12]
+- G12: the atomic rename of `.claude.json` gives the file the owner of the zygo process; a file owned by another user loses its owner (`trust.rs`). [backlog-remediation-6:G12]
+- G7: team plugin sessions run with `NoLog`, so a team plugin that does not compile gives no server log line; the refusal is visible only through `SessionStages::refusals()` (`crates/zygo-proxy/src/plugin_stage.rs`). [backlog-remediation-6:G7]
+- G10: the step where `SessionOpts` turns a `None` secret policy into the default has no test (`crates/zygo-plugin-host/src/session.rs:317`). [backlog-remediation-6:G10]
+- `crates/zygo/src/cmd/hook.rs:14`: unused import `esc_lines` gives a build warning. [backlog-remediation-6:G2]
+- Review 4 (low): in a session, `zygo status` calls `current::resolve`, which runs the source lookups (up to 2 s) for a value it only needs `.unit()` of; `resolve_unit` (`crates/zygo-work/src/current.rs:99`) fits. The live value prints the unit form (`branch:feat-x`), the fallback the raw form (`branch:feat/x`) (`crates/zygo/src/cmd/status.rs:86-87`). [backlog-remediation-6:review]
+- Review 5 (low): the OpenCode preflight does not refuse a V1 permission object with a `*` key (`{"*": "allow"}`) or a native rule with a glob action other than `*` (`ed*`); both can lift zygo's edit deny (`crates/zygo-launch/src/client/opencode/mod.rs:948-955`). [backlog-remediation-6:review]
+- Review 6 (low): `TeamStages` holds one mutex across each compile, so a session with cached components waits on another plugin's compile; a compile `Err` (also one not caused by the bytes) is cached until the next reload (`crates/zygo-proxy/src/plugin_stage.rs:160-170`). [backlog-remediation-6:review]
+- Review 8 (low): `EN1_PROC` comes from the caller's environment, so a leftover value points the `--en1` isolation check at a made-up tree (`scripts/premises/live-mail_lib.sh:4`); `live-mail_test.sh` is not run by CI (`.github/workflows/ci.yml:243`). [backlog-remediation-6:review]
+- Review 9 (low): the `trust_*` tests do not cover a rename or temp-file failure, the `PWD` key, a missing file in a folder that does not exist yet, or a `zygo up` pane path (`crates/zygo-launch/tests/claude_code.rs`). [backlog-remediation-6:review]
 
 ## Live (moved from Unsure on 2026-12-08)
 
