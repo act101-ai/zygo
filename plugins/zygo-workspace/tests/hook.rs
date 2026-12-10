@@ -1017,7 +1017,14 @@ fn wake_ws(f: &Fx) -> zygo_workspace::state::Workspace {
     state(f, Phase::Up, rec_live(OC)).read().unwrap().unwrap()
 }
 
-#[test] // D20: the hook execs `zygo mail wake-own <ws-id> <key> <try>` and maps the word of its stdout
+/// The `--budget-ms` value of the one line of `args` that is `<prefix> --budget-ms <n>`.
+fn budget_arg(args: &std::path::Path, prefix: &str) -> u64 {
+    let text = std::fs::read_to_string(args).unwrap();
+    let n = text.trim_end().strip_prefix(&format!("{prefix} --budget-ms ")).unwrap_or_else(|| panic!("{text:?}"));
+    n.parse().unwrap()
+}
+
+#[test] // D20: the hook execs `zygo mail wake-own <ws-id> <key> <try> --budget-ms <n>` and maps the word of its stdout
 fn the_exec_wake_runs_the_entry_and_maps_each_outcome_word() {
     use zygo_workspace::hook::TurnWake;
     let f = fx(OC, true);
@@ -1034,7 +1041,7 @@ fn the_exec_wake_runs_the_entry_and_maps_each_outcome_word() {
         let (w, args) = fake_zygo(&f, &format!("echo {word}"));
         let _ = std::fs::remove_file(&args);
         assert_eq!(w.wake(&f.paths, &ws, KEY, 3), want, "{word}");
-        assert_eq!(std::fs::read_to_string(&args).unwrap(), format!("mail wake-own {ID} {KEY} 3\n"));
+        assert_eq!(budget_arg(&args, &format!("mail wake-own {ID} {KEY} 3")), 3500, "no call budget runs: the whole budget");
     }
     assert!(errors(&f).is_empty(), "{}", errors(&f));
 }
@@ -1062,7 +1069,7 @@ fn the_exec_wake_schedules_with_queue() {
     let ws = wake_ws(&f);
     let (w, args) = fake_zygo(&f, "echo deferred");
     w.schedule(&ws, KEY).unwrap();
-    assert_eq!(std::fs::read_to_string(&args).unwrap(), format!("mail wake-own {ID} {KEY} queue\n"));
+    assert!(budget_arg(&args, &format!("mail wake-own {ID} {KEY} queue")) <= 3500);
     let (w, _) = fake_zygo(&f, "echo not-live");
     w.schedule(&ws, KEY).unwrap();
     let (w, _) = fake_zygo(&f, "echo failed");

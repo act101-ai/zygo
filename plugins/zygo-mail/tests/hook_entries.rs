@@ -43,7 +43,7 @@ impl Host for NoCalls {
         500
     }
     fn wake(&self, _: &str, _: &[String]) {}
-    fn wake_own(&self, _: &Paths<'_>, _: &Workspace, _: &str, _: Own) -> Outcome {
+    fn wake_own(&self, _: &Paths<'_>, _: &Workspace, _: &str, _: Own, _: Option<u32>) -> Outcome {
         panic!("the entry under test must not wake")
     }
     fn member(&self) -> Option<Member> {
@@ -55,6 +55,7 @@ impl Host for NoCalls {
 struct Own1 {
     answer: Outcome,
     calls: RefCell<Vec<(String, Own)>>,
+    budgets: RefCell<Vec<Option<u32>>>,
 }
 
 impl Host for Own1 {
@@ -71,8 +72,9 @@ impl Host for Own1 {
         500
     }
     fn wake(&self, _: &str, _: &[String]) {}
-    fn wake_own(&self, _: &Paths<'_>, _: &Workspace, key: &str, own: Own) -> Outcome {
+    fn wake_own(&self, _: &Paths<'_>, _: &Workspace, key: &str, own: Own, budget_ms: Option<u32>) -> Outcome {
         self.calls.borrow_mut().push((key.to_string(), own));
+        self.budgets.borrow_mut().push(budget_ms);
         self.answer.clone()
     }
     fn member(&self) -> Option<Member> {
@@ -228,7 +230,7 @@ fn start_refuses_a_bad_origin() {
 }
 
 fn own_host(answer: Outcome) -> Own1 {
-    Own1 { answer, calls: RefCell::default() }
+    Own1 { answer, calls: RefCell::default(), budgets: RefCell::default() }
 }
 
 #[test]
@@ -255,6 +257,23 @@ fn wake_own_prints_one_outcome_word_and_exits_0() {
     let r = call_with(&h, &m, &["wake-own", WS_ID, common::ALICE, "queue"]);
     assert_eq!(r.stdout, "deferred");
     assert_eq!(*h.calls.borrow(), [(common::ALICE.to_string(), Own::Queue)]);
+    assert_eq!(*h.budgets.borrow(), [None]);
+}
+
+#[test]
+fn wake_own_passes_the_budget_of_the_hook_to_the_host() {
+    let _g = one_at_a_time();
+    let (_r, m) = machine();
+    let h = own_host(Outcome::Woken);
+    let r = call_with(&h, &m, &["wake-own", WS_ID, common::ALICE, "1", "--budget-ms", "2100"]);
+    assert_eq!(r.stdout, "woken");
+    assert_eq!(*h.budgets.borrow(), [Some(2100)]);
+    for tail in [&["--budget-ms"][..], &["--budget-ms", "x"], &["--budget-ms", "1", "2"], &["--budget", "1"]] {
+        let mut args = vec!["wake-own", WS_ID, common::ALICE, "1"];
+        args.extend(tail);
+        assert_eq!(call_with(&h, &m, &args).code, 2, "{tail:?}");
+    }
+    assert_eq!(h.calls.borrow().len(), 1);
 }
 
 #[test]

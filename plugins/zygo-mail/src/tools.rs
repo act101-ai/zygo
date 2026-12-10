@@ -201,7 +201,7 @@ mod tests {
         fn wake(&self, _: &str, keys: &[String]) {
             self.woke.borrow_mut().push(keys.to_vec());
         }
-        fn wake_own(&self, _: &Paths<'_>, _: &store::Workspace, _: &str, _: crate::wake::Own) -> crate::wake::Outcome {
+        fn wake_own(&self, _: &Paths<'_>, _: &store::Workspace, _: &str, _: crate::wake::Own, _: Option<u32>) -> crate::wake::Outcome {
             crate::wake::Outcome::NotLive
         }
         fn member(&self) -> Option<Member> {

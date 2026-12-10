@@ -141,6 +141,8 @@ pub enum Cmd {
         ws_id: String,
         key: String,
         own: String,
+        /// `--budget-ms <n>`: the time that the hook has left for the child.
+        budget_ms: Option<String>,
     },
 }
 
@@ -280,8 +282,19 @@ pub fn parse(args: &[String]) -> Result<Cmd, Usage> {
         }
         "sync" => parse_sync(rest).map(Cmd::Sync),
         "wake-own" => match rest {
-            [ws_id, key, own] if valid_ws_id(ws_id) && store::valid_pane_key(key) && Own::parse(own).is_some() => {
-                Ok(Cmd::WakeOwn { ws_id: (*ws_id).to_string(), key: (*key).to_string(), own: (*own).to_string() })
+            [ws_id, key, own, tail @ ..]
+                if valid_ws_id(ws_id)
+                    && store::valid_pane_key(key)
+                    && Own::parse(own).is_some()
+                    && matches!(tail, [] | ["--budget-ms", _])
+                    && tail.get(1).is_none_or(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
+            {
+                Ok(Cmd::WakeOwn {
+                    ws_id: (*ws_id).to_string(),
+                    key: (*key).to_string(),
+                    own: (*own).to_string(),
+                    budget_ms: tail.get(1).map(|n| (*n).to_string()),
+                })
             }
             _ => bad(format!("wake-own takes a workspace id, a pane key and a try 1 to {MAX_TRIES} or queue")),
         },
@@ -372,7 +385,13 @@ pub fn run(host: &dyn Host, cli: &dyn Cli, root: &Path, cache: &Path, args: &[St
         Cmd::Help(text) => Output::out(text.to_string()),
         Cmd::Sync(s) => sync_run(host, cli, root, cache, &s, term),
         // No call goes to `workspace_of`: the hook names the workspace by its id.
-        Cmd::WakeOwn { ws_id, key, own } => text_of(call(host, root, cache, term, &["wake-own", &ws_id, &key, &own])),
+        Cmd::WakeOwn { ws_id, key, own, budget_ms } => {
+            let mut args = vec!["wake-own", &ws_id, &key, &own];
+            if let Some(b) = &budget_ms {
+                args.extend(["--budget-ms", b]);
+            }
+            text_of(call(host, root, cache, term, &args))
+        }
         Cmd::Ls { name } => {
             let ws = match workspace_of(cli, root) {
                 Ok(w) => w,

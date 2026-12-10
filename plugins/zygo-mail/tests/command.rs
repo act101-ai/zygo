@@ -58,6 +58,7 @@ impl Host for Calls {
         _: &zygo_mail::store::Workspace,
         _: &str,
         _: zygo_mail::wake::Own,
+        _: Option<u32>,
     ) -> zygo_mail::wake::Outcome {
         zygo_mail::wake::Outcome::NotLive
     }
@@ -334,6 +335,8 @@ fn wake_own_gives_one_word_and_refuses_a_bad_argument() {
     for own in ["1", "4", "queue"] {
         let o = cmd(&m, &Shell::new(&[]), &["wake-own", WS_ID, ALICE, own]);
         assert_eq!(o, Output { stdout: "not-live\n".into(), ..Default::default() }, "{own}");
+        let o = cmd(&m, &Shell::new(&[]), &["wake-own", WS_ID, ALICE, own, "--budget-ms", "3500"]);
+        assert_eq!(o, Output { stdout: "not-live\n".into(), ..Default::default() }, "{own} with a budget");
     }
     for args in [
         &["wake-own", WS_ID, ALICE, "0"][..],
@@ -342,6 +345,10 @@ fn wake_own_gives_one_word_and_refuses_a_bad_argument() {
         &["wake-own", WS_ID, "../x", "1"],
         &["wake-own", "../x", ALICE, "1"],
         &["wake-own", WS_ID, ALICE, "1", "extra"],
+        &["wake-own", WS_ID, ALICE, "1", "--budget-ms"],
+        &["wake-own", WS_ID, ALICE, "1", "--budget-ms", "x"],
+        &["wake-own", WS_ID, ALICE, "1", "--budget-ms", "-5"],
+        &["wake-own", WS_ID, ALICE, "1", "--budget-ms", "9", "extra"],
     ] {
         assert_eq!(cmd(&m, &Shell::new(&[]), args).code, 2, "{args:?}");
     }

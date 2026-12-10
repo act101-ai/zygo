@@ -19,7 +19,7 @@
 //!   line (S§10.4); the session-start hook calls it.
 //! - `start <id> <origin>`: the start of the sync child by the gap of S§8.4 when sync is on for the workspace; it prints
 //!   nothing, and a failure is one `errors.log` line that starts with `<origin>` (the hooks call it; `zygo mail watch` calls the same start in the plugin).
-//! - `wake-own <id> <key> <try>` or `wake-own <id> <key> queue`: the own-pane wake of a member hook (M§7.3; the plugin
+//! - `wake-own <id> <key> <try> [--budget-ms <n>]` or `wake-own <id> <key> queue [--budget-ms <n>]`: the own-pane wake of a member hook (M§7.3; the plugin
 //!   `zygo-workspace` execs it): try 1 to `MAX_TRIES` wakes now and settles, `queue` queues try 1 with no delay. It
 //!   gives one outcome word (`woken`, `busy`, `gap`, `quiet`, `no-pane`, `not-live`, `deferred`, `failed`; no trailing
 //!   newline) and exits 0; a bad key or try exits 2 and wakes nothing. `zygo mail wake-own` ([`crate::command`]) is the
@@ -139,9 +139,9 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
             cli::sync_start(&Env::production(sync_paths), &ws, origin);
             Output::default()
         }
-        ["wake-own", _, key, own] => match (store::valid_pane_key(key), Own::parse(own)) {
-            // The own-pane wake of a member hook (M§7.3): one outcome word; a bad key or try wakes nothing.
-            (true, Some(own)) => Output::out(host.wake_own(&p, &ws, key, own).word().to_string()),
+        ["wake-own", _, key, own, rest @ ..] => match (store::valid_pane_key(key), Own::parse(own), budget_of(rest)) {
+            // The own-pane wake of a member hook (M§7.3): one outcome word; a bad key, try or budget wakes nothing.
+            (true, Some(own), Some(budget)) => Output::out(host.wake_own(&p, &ws, key, own, budget).word().to_string()),
             _ => Output::err(format!("zygo-mail: wake-own takes a pane key and a try 1 to {} or queue\n", MAX_TRIES), 2),
         },
         ["sync", _, flags @ ..] => {
@@ -151,6 +151,15 @@ pub fn run(host: &dyn Host, root: &Path, cache: &Path, name: &str, args: &[Strin
             Output { stdout: String::from_utf8_lossy(&out).into_owned(), stderr: String::from_utf8_lossy(&err).into_owned(), code }
         }
         _ => usage(),
+    }
+}
+
+/// The tail of `wake-own`: none, or `--budget-ms <n>` (the time that the hook has left). `None`: not that form.
+fn budget_of(rest: &[&str]) -> Option<Option<u32>> {
+    match rest {
+        [] => Some(None),
+        [flag, n] if *flag == "--budget-ms" && n.bytes().all(|b| b.is_ascii_digit()) => n.parse().ok().map(Some),
+        _ => None,
     }
 }
 

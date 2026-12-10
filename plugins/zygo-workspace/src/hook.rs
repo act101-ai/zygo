@@ -463,8 +463,10 @@ impl ExecTurnWake {
         let p = crate::sys::Prog::new("zygo");
         #[cfg(not(target_arch = "wasm32"))]
         let p = crate::sys::Prog::new(&self.zygo.to_string_lossy());
-        let p = p.args(["mail", "wake-own", ws.id.as_str(), key, own]);
-        let deadline = std::time::Instant::now() + budget::bound(budget::CALL_BUDGET);
+        // The child gets the time that is left of this call (`--budget-ms`), so its own budget ends before this stop.
+        let left = budget::bound(budget::CALL_BUDGET);
+        let p = p.args(["mail", "wake-own", ws.id.as_str(), key, own, "--budget-ms", &left.as_millis().to_string()]);
+        let deadline = std::time::Instant::now() + left;
         let ran = crate::sys::run(&p, deadline).map_err(|e| format!("mail wake child: {e}"))?;
         if !ran.success() {
             return Err(format!("mail wake child: exit {}", ran.code.map_or_else(|| "unknown".to_string(), |c| c.to_string())));

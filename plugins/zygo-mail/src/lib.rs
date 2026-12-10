@@ -46,8 +46,8 @@ pub trait Host {
     /// The wake of `keys` after a send (M§7.3).
     fn wake(&self, ws_id: &str, keys: &[String]);
     /// The own-pane wake of a hook (the entry `wake-own`): [`wake::wake_own`] with the host calls of the plugin and the
-    /// call budget [`wake::OWN_BUDGET_MS`].
-    fn wake_own(&self, p: &store::Paths<'_>, ws: &store::Workspace, key: &str, own: wake::Own) -> wake::Outcome;
+    /// call budget [`wake::own_budget_ms`] of `budget_ms`, the time that the hook has left (`--budget-ms`).
+    fn wake_own(&self, p: &store::Paths<'_>, ws: &store::Workspace, key: &str, own: wake::Own, budget_ms: Option<u32>) -> wake::Outcome;
     /// `member.get`.
     fn member(&self) -> Option<Member>;
 }
@@ -142,9 +142,16 @@ mod component {
             wake(ws_id, keys);
         }
 
-        fn wake_own(&self, p: &crate::store::Paths<'_>, ws: &crate::store::Workspace, key: &str, own: crate::wake::Own) -> crate::wake::Outcome {
+        fn wake_own(
+            &self,
+            p: &crate::store::Paths<'_>,
+            ws: &crate::store::Workspace,
+            key: &str,
+            own: crate::wake::Own,
+            budget_ms: Option<u32>,
+        ) -> crate::wake::Outcome {
             crate::wake::wake_own(
-                &WasmWake { end_ns: Some(clock::monotonic_ns() + u64::from(crate::wake::OWN_BUDGET_MS) * 1_000_000) },
+                &WasmWake { end_ns: Some(clock::monotonic_ns() + u64::from(crate::wake::own_budget_ms(budget_ms)) * 1_000_000) },
                 p,
                 ws,
                 key,
@@ -194,13 +201,17 @@ mod component {
         }
 
         fn tmux(&self, args: &[String]) -> Result<String, String> {
-            // With a budget the call stops at the time left, at least `TMUX_FLOOR_MS`, so no wait runs past the budget
-            // and an Enter is never cut off; the host kills the process group at the stop.
+            self.tmux_reserving(args, 0)
+        }
+
+        fn tmux_reserving(&self, args: &[String], reserve_ms: u32) -> Result<String, String> {
+            // With a budget the call stops at the time left less `reserve_ms`, at least `TMUX_FLOOR_MS`, so no wait runs
+            // past the budget and an Enter is never cut off; the host kills the process group at the stop.
             let o = match self.end_ns {
                 None => exec::run("tmux", args, &[])?,
                 Some(_) => {
                     let opts = spawn::Options { cwd: None, set_env: Vec::new(), unset_env: Vec::new(), terminal: false };
-                    spawn::run_until("tmux", args, &[], &opts, u64::from(self.left_ms().max(crate::wake::TMUX_FLOOR_MS)))?
+                    spawn::run_until("tmux", args, &[], &opts, u64::from(crate::wake::tmux_bound_ms(self.left_ms(), reserve_ms)))?
                 }
             };
             if o.status == 0 {

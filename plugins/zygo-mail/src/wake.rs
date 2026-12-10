@@ -34,10 +34,24 @@ pub const MAX_TRIES: u8 = 4;
 /// The time that the entry [`wake_own`] may use for its waits, from its start. The hook that execs it has 3.5 s of its
 /// 4.5 s limit for the child and its start; the rest is for the reply.
 pub const OWN_BUDGET_MS: u32 = 2500;
+/// The time of the budget that the hook gave the child that the child uses before its plugin call starts: the start of
+/// the process and the load of the plugin. The own budget is the budget given less this, at most [`OWN_BUDGET_MS`].
+pub const START_MARGIN_MS: u32 = 600;
+
+/// The own budget of the entry [`wake_own`]: [`OWN_BUDGET_MS`], or less when the hook passed the time that it has left
+/// (`--budget-ms`), less [`START_MARGIN_MS`].
+pub fn own_budget_ms(given_ms: Option<u32>) -> u32 {
+    given_ms.map_or(OWN_BUDGET_MS, |g| g.saturating_sub(START_MARGIN_MS).min(OWN_BUDGET_MS))
+}
 /// A tmux call may always run this long, also when the budget is spent, so the Enter of a wake is never cut off.
 pub const TMUX_FLOOR_MS: u32 = 500;
 /// The time that a wake needs left before it types: the text and the Enter, each at most [`TMUX_FLOOR_MS`].
 const SEND_MIN_MS: u32 = 2 * TMUX_FLOOR_MS;
+/// The bound of one tmux call on a call budget: the time `left_ms`, less `reserve_ms` for the calls after it, and
+/// at least [`TMUX_FLOOR_MS`], so a call that follows a reserved one always has its floor.
+pub fn tmux_bound_ms(left_ms: u32, reserve_ms: u32) -> u32 {
+    left_ms.saturating_sub(reserve_ms).max(TMUX_FLOOR_MS)
+}
 /// The `wake_gap` used when the configured one does not parse (M§11 default).
 const DEFAULT_GAP_MS: u64 = 30_000;
 /// The longest line of `errors.log`.
@@ -102,6 +116,11 @@ pub trait WakeSys {
     fn live(&self, session: &str) -> bool;
     /// `tmux <args>`: its output when it exits 0, else its error text.
     fn tmux(&self, args: &[String]) -> Result<String, String>;
+    /// `tmux <args>` with the call stopped at [`tmux_bound_ms`] of the time left and `reserve_ms`: a call that must
+    /// leave time for the next one (the text before its Enter). A host with no budget ignores `reserve_ms`.
+    fn tmux_reserving(&self, args: &[String], _reserve_ms: u32) -> Result<String, String> {
+        self.tmux(args)
+    }
     /// The absolute path of the running zygo binary.
     fn zygo(&self) -> String;
     /// The folder of the session folders, when the host gives it.
@@ -270,8 +289,9 @@ pub fn wake<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, key: &str, gap_m
     if sys.left_ms() < SEND_MIN_MS {
         return fail(&"call budget spent");
     }
+    // The text call is cut so that the Enter keeps its floor inside the budget.
     let sent = sys
-        .tmux(&targs(ws, &["send-keys", "-t", &pane, "-l", "--", WAKE_TEXT]))
+        .tmux_reserving(&targs(ws, &["send-keys", "-t", &pane, "-l", "--", WAKE_TEXT]), TMUX_FLOOR_MS)
         .and_then(|_| sys.tmux(&targs(ws, &["send-keys", "-t", &pane, "Enter"])));
     if let Err(e) = sent {
         return fail(&e);
@@ -508,6 +528,11 @@ mod tests {
         left: Cell<u32>,
         idle_bounds: RefCell<Vec<u32>>,
         lock_waits: RefCell<Vec<u32>>,
+        /// The time that the text call takes; one past its bound is stopped at the bound and fails.
+        text_cost_ms: u32,
+        /// The bound of each text call, and the time left when the Enter call starts.
+        text_bounds: RefCell<Vec<u32>>,
+        left_at_enter: Cell<Option<u32>>,
     }
 
     impl Fake {
@@ -526,6 +551,9 @@ mod tests {
                 left: Cell::new(u32::MAX),
                 idle_bounds: RefCell::default(),
                 lock_waits: RefCell::default(),
+                text_cost_ms: 0,
+                text_bounds: RefCell::default(),
+                left_at_enter: Cell::new(None),
             }
         }
 
@@ -557,9 +585,24 @@ mod tests {
         fn live(&self, _: &str) -> bool {
             self.live
         }
+        fn tmux_reserving(&self, args: &[String], reserve_ms: u32) -> Result<String, String> {
+            if args.iter().any(|a| a == "-l") {
+                let bound = tmux_bound_ms(self.left.get(), reserve_ms);
+                self.text_bounds.borrow_mut().push(bound);
+                let spent = self.text_cost_ms.min(bound);
+                self.left.set(self.left.get().saturating_sub(spent));
+                if self.text_cost_ms > bound {
+                    return Err("tmux stopped at its bound".into());
+                }
+            }
+            self.tmux(args)
+        }
         fn tmux(&self, args: &[String]) -> Result<String, String> {
             self.tmux.borrow_mut().push(args.to_vec());
             let has = |w: &str| args.iter().any(|a| a == w);
+            if has("Enter") {
+                self.left_at_enter.set(Some(self.left.get()));
+            }
             if self.fail_send && has("send-keys") {
                 return Err("no space for the text".into());
             }
@@ -921,6 +964,40 @@ mod tests {
         let f = Fake::good();
         wake_all(&f, &paths(&d), &ws, &[KEY.to_string()]);
         assert_eq!((f.idle_bounds.borrow().clone(), f.lock_waits.borrow().clone()), (vec![2000], vec![10_000]));
+    }
+
+    #[test]
+    fn a_slow_text_call_never_leaves_the_enter_without_its_floor() {
+        // A text call that fits its bound: the Enter follows with at least its floor left.
+        let (d, ws) = setup();
+        let mut f = Fake::good();
+        f.left.set(1500);
+        f.text_cost_ms = 900;
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, HOOK), Outcome::Woken);
+        assert_eq!(f.text_bounds.borrow().clone(), vec![1500 - TMUX_FLOOR_MS]);
+        assert!(f.left_at_enter.get().unwrap() >= TMUX_FLOOR_MS, "{:?}", f.left_at_enter.get());
+        assert_eq!(f.sent().len(), 2);
+        // A text call that would take all the budget is stopped with the Enter's floor kept; the floor holds.
+        let (d, ws) = setup();
+        let mut f = Fake::good();
+        f.left.set(1500);
+        f.text_cost_ms = 60_000;
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, HOOK).word(), "failed");
+        assert_eq!(f.left.get(), TMUX_FLOOR_MS);
+        // Not enough time for both: nothing is typed.
+        let (d, ws) = setup();
+        let f = Fake::good();
+        f.left.set(SEND_MIN_MS - 1);
+        assert_eq!(wake(&f, &paths(&d), &ws, KEY, GAP, HOOK).word(), "failed");
+        assert!(f.sent().is_empty());
+    }
+
+    #[test]
+    fn the_own_budget_is_the_smaller_of_the_given_time_less_the_start_and_the_own_budget() {
+        assert_eq!(own_budget_ms(None), OWN_BUDGET_MS);
+        assert_eq!(own_budget_ms(Some(3500)), OWN_BUDGET_MS);
+        assert_eq!(own_budget_ms(Some(2000)), 2000 - START_MARGIN_MS);
+        assert_eq!(own_budget_ms(Some(100)), 0);
     }
 
     #[test]
