@@ -43,7 +43,7 @@ fn state_file(env: &Env, cwd: &Path) -> Option<PathBuf> {
 }
 
 /// D15: the distinct forms of the launch folder: as given, canonical, `PWD` when it names the same folder, and the main
-/// worktree root of its git checkout. P3: native path forms (no `\\?\` prefix on Windows).
+/// worktree root of its linked git checkout (D19). P3: native path forms (no `\\?\` prefix on Windows).
 fn folder_keys(ctx: &LaunchCtx) -> Vec<String> {
     let canon = ctx.cwd.canonicalize().ok();
     let mut paths = vec![ctx.cwd.clone()];
@@ -53,7 +53,7 @@ fn folder_keys(ctx: &LaunchCtx) -> Vec<String> {
     {
         paths.push(PathBuf::from(pwd));
     }
-    paths.extend(zygo_work::repo::checkout(&ctx.cwd, Instant::now() + BOUND).map(|c| c.main_root));
+    paths.extend(linked_main_root(ctx));
     let mut keys: Vec<String> = vec![];
     for p in paths {
         if let Some(k) = native(&p)
@@ -63,6 +63,21 @@ fn folder_keys(ctx: &LaunchCtx) -> Vec<String> {
         }
     }
     keys
+}
+
+/// D19: the main worktree root, only for a launch folder in a linked worktree, and never the home folder or a folder
+/// above it (a trust entry there would cover every folder below).
+fn linked_main_root(ctx: &LaunchCtx) -> Option<PathBuf> {
+    let c = zygo_work::repo::checkout(&ctx.cwd, Instant::now() + BOUND)?;
+    if c.top == c.main_root {
+        return None;
+    }
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = ctx.env.get(home).filter(|v| !v.is_empty()).and_then(|h| Path::new(h).canonicalize().ok());
+    if home.is_some_and(|h| h.starts_with(&c.main_root)) {
+        return None;
+    }
+    Some(c.main_root)
 }
 
 /// The path as text; on Windows without the verbatim prefix that `canonicalize` adds.

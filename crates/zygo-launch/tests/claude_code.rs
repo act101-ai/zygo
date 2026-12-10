@@ -2685,6 +2685,22 @@ fn trust_linked_worktree_also_gets_the_main_root() {
     assert!(trust_set(&trust_entry(&file, &main)));
 }
 
+#[cfg(unix)]
+#[test]
+fn trust_repo_at_the_home_root_gives_no_home_key() {
+    let fx = fx();
+    git(&fx.home, &["init", "-q"]);
+    let proj = fx.home.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let mut c = ctx(&fx, "");
+    c.cwd = proj.clone();
+    trust_build(&fx, &c);
+    let file = fx.home.join(".claude.json");
+    assert!(trust_set(&trust_entry(&file, &proj)));
+    let v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert!(v["projects"].get(fx.home.to_str().unwrap()).is_none(), "{v}");
+}
+
 #[test]
 fn trust_file_that_cannot_be_used_keeps_its_bytes() {
     for (name, bytes) in [("array", "[1, 2]\n"), ("garbage", "{not json"), ("projects", "{\"projects\": 3}"), ("entry", "{\"projects\": {\"X\": 1}}")]
