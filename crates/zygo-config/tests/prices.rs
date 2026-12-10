@@ -395,10 +395,21 @@ fn builtin_pa3_rows_have_their_page_prices() {
     }
 }
 
-/// The GPT rows whose own vendor page states a long-prompt tier with a rate for input, output and cache
-/// (checked 2026-12-06): above 272,000 input tokens, input and cache rates x2 and output x1.5. The
-/// gpt-5.6 pages state x2 input and x1.5 output only, with no cache rate, so those rows have no tier.
-const GPT_WITH_TIER: [&str; 7] = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"];
+/// The GPT rows with a long-prompt tier: above 272,000 input tokens, input and cache rates x2 and output
+/// x1.5. The gpt-6 rows follow their model pages (checked 2026-12-06); the gpt-5.6 rows follow the
+/// Standard table of https://developers.openai.com/api/docs/pricing (read 2026-12-09).
+const GPT_WITH_TIER: [&str; 10] = [
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
+    "gpt-6.1-sol",
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+];
 
 #[test]
 fn builtin_long_context_tier_is_the_checked_set() {
@@ -411,7 +422,7 @@ fn builtin_long_context_tier_is_the_checked_set() {
             Some(LongContextPrices {
                 above: 272_000,
                 input: p.input * 2.0,
-                output: p.output * 1.5,
+                output: (p.output * 1.5 * 1e6).round() / 1e6,
                 cache_read: p.cache_read * 2.0,
                 cache_write: p.cache_write * 2.0,
                 cache_write_5m: None,
@@ -430,6 +441,19 @@ fn gpt_long_prompt_takes_the_tier_above_272000_input_tokens() {
     let over = TokenUsage { input: 272_001, output: 1_000, ..Default::default() };
     close(p.cost(&at), (272_000.0 * 2.0 + 1_000.0 * 10.0) / 1e6);
     close(p.cost(&over), (272_001.0 * 4.0 + 1_000.0 * 15.0) / 1e6);
+}
+
+#[test]
+fn gpt_5_6_long_prompt_takes_the_tier_above_272000_input_tokens() {
+    // (id, base input, base output, tier input, tier output); no cache tokens, so only input and output count.
+    let rows = [("gpt-5.6-sol", 5.0, 30.0, 10.0, 45.0), ("gpt-5.6-terra", 2.0, 12.0, 4.0, 18.0), ("gpt-5.6-luna", 0.20, 1.20, 0.40, 1.80)];
+    for (id, input, output, tier_input, tier_output) in rows {
+        let p = builtin_prices(id);
+        let at = TokenUsage { input: 272_000, output: 1_000, ..Default::default() };
+        let over = TokenUsage { input: 272_001, output: 1_000, ..Default::default() };
+        close(p.cost(&at), (272_000.0 * input + 1_000.0 * output) / 1e6);
+        close(p.cost(&over), (272_001.0 * tier_input + 1_000.0 * tier_output) / 1e6);
+    }
 }
 
 // ---- HUD-8: H§14 #12, price part ----

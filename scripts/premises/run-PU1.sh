@@ -23,10 +23,13 @@
 #     every start -> `PU1 not run: mixed result: <host> is also in control-1 control-2 (the control did not suppress
 #     it)` for each host in every run;
 #   - no host in any run -> `PU1 not run: no release request in any arm, also with no zygo` (D32).
-#   Writes fixtures/claude-code/update/ (summary.txt and the capture files) only for verified or failed.
+#   Writes fixtures/claude-code/update/ (summary.txt and the capture files) only for verified or failed; a not-run
+#   verdict keeps the fixtures of an earlier run (D9).
 #   --verdict (no agent, no network; lib_test.sh): the summary and the verdict of <folder> on stdout; <folder> holds
 #   <arm>-connect.txt and <arm>-dns.txt of each arm, and npm.rc (and npm.json) of the GET.
-#   Exit status: 0, verified or failed; 4, not run (one `PU1 not run: <reason>` line, no fixture); 1, a harness error;
+#   --record <folder> <client version> <zygo version line> <fixture folder> (no agent, no network;
+#   test-check-premises.sh): the record step of a run on the captures of <folder> (also <arm>-run and <arm>-screen.txt).
+#   Exit status: 0, verified or failed; 4, not run (one `PU1 not run: <reason>` line; an earlier fixture stays); 1, a harness error;
 #   2, a usage error.
 # Linux only (unprivileged user namespaces, unshare with --map-user). Needs claude (at or above the pin; a folder with
 # one link named claude first on PATH), tmux, python3, curl, ip, and ZYGO_BIN (default target/release/zygo;
@@ -156,6 +159,36 @@ print("release_source: %s" % source)
 PY
 }
 
+# pu1_record <folder> <private folder> <client version> <zygo version line> <pin> <fixture folder>: the verdict and the
+# summary (pu1_verdict), then the fixtures. A not-run verdict keeps the fixture folder as it is (D9: a run that could
+# not observe does not invalidate the record of an earlier run for its own version) and exits 4. A verified or failed
+# verdict writes a new folder next to the fixture folder and replaces the fixture folder with it only when every
+# file is written, so a failed step leaves the earlier fixtures. <folder> holds <arm>-run (the run folder of an arm),
+# <arm>-connect.txt, <arm>-dns.txt and <arm>-screen.txt of each arm.
+pu1_record() {
+  pu1_verdict "$1" "$2" "$3" "$4" "$5" >"$1/summary.txt" || { echo "PU1: the verdict script failed"; exit 1; }
+  _v=$(sed -n 's/^pu1: //p' "$1/summary.txt")
+  case "$_v" in
+    verified | failed) ;;
+    "not run: "*) cat "$1/summary.txt"; not_run "${_v#not run: }" ;;
+    *) echo "PU1: no verdict line in the summary"; exit 1 ;;
+  esac
+  _new="$6.new"
+  rm -rf "$_new"
+  mkdir -p "$_new" || { echo "PU1: cannot make $_new"; exit 1; }
+  # Each capture scrubbed with the run folder of its arm (scrub.py maps <run>/home and <run>/repo).
+  RUN="$1"; scrub "$1/summary.txt" >"$_new/summary.txt" || { rm -rf "$_new"; echo "PU1: scrub failed"; exit 1; }
+  for a in $ARMS; do
+    RUN=$(cat "$1/$a-run")
+    for k in connect dns; do scrub "$1/$a-$k.txt" >"$_new/$a-$k.txt" || { rm -rf "$_new"; echo "PU1: scrub failed"; exit 1; }; done
+    case "$a" in zygo-1 | control-1) scrub "$1/$a-screen.txt" >"$_new/$a-screen.txt" || { rm -rf "$_new"; echo "PU1: scrub failed"; exit 1; } ;; esac
+  done
+  rm -rf "$6" && mv "$_new" "$6" || { echo "PU1: cannot replace $6"; exit 1; }
+  cat "$6/summary.txt"
+  echo "PU1 $_v (Claude Code $3): announces_own_updates $(sed -n 's/^announces_own_updates: //p' "$6/summary.txt"); release_source $(sed -n 's/^release_source: //p' "$6/summary.txt")"
+  exit 0
+}
+
 # --- --verdict: the verdict of a folder of host lists (no agent, no network) -----------------------------------
 if [ "${1:-}" = --verdict ]; then
   [ "$#" -eq 4 ] && [ -d "$2" ] || { echo "usage: run-PU1.sh --verdict <folder> <client version> <zygo version line>"; exit 2; }
@@ -165,7 +198,14 @@ if [ "${1:-}" = --verdict ]; then
   case "$_out" in "pu1: not run: "*) not_run "$(printf '%s\n' "$_out" | sed -n 's/^pu1: not run: //p')" ;; esac
   exit 0
 fi
-[ "$#" -eq 0 ] || { echo "usage: run-PU1.sh | run-PU1.sh --verdict <folder> <client version> <zygo version line>"; exit 2; }
+# --- --record: the record step of a folder of captures (no agent, no network; test-check-premises.sh) ------------
+if [ "${1:-}" = --record ]; then
+  [ "$#" -eq 5 ] && [ -d "$2" ] || { echo "usage: run-PU1.sh --record <folder> <client version> <zygo version line> <fixture folder>"; exit 2; }
+  _pin=$(sed -n 's/^Claude Code: *//p' "$REPO_DIR/docs/premises.md" | head -n 1)
+  scrub() { python3 -I "$REPO_DIR/scripts/premises/scrub.py" "$RUN" "$1"; }
+  pu1_record "$2" "$2" "$3" "$4" "$_pin" "$5"
+fi
+[ "$#" -eq 0 ] || { echo "usage: run-PU1.sh | run-PU1.sh --verdict <folder> <client version> <zygo version line> | run-PU1.sh --record <folder> <client version> <zygo version line> <fixture folder>"; exit 2; }
 
 # PU1_SETUP: the namespace of the run, made by the root of a new user namespace (unshare -rnm); $1 is the private
 # folder. A step that fails names itself on stderr and exits 1.
@@ -438,24 +478,4 @@ PY
   fi
 done
 
-# The verdict and the summary (pu1_verdict). A not-run verdict removes an earlier fixture: the record is then D11's.
-pu1_verdict "$BASE" "$PRIV" "$VER" "${ZV:-zygo ?}" "$PIN_CC" >"$BASE/summary.txt" || { echo "PU1: the verdict script failed"; exit 1; }
-V=$(sed -n 's/^pu1: //p' "$BASE/summary.txt")
-OUT="$REPO_DIR/fixtures/claude-code/update"
-rm -rf "$OUT"
-case "$V" in
-  verified | failed) ;;
-  "not run: "*) cat "$BASE/summary.txt"; not_run "${V#not run: }" ;;
-  *) echo "PU1: no verdict line in the summary"; exit 1 ;;
-esac
-mkdir -p "$OUT"
-# Each capture scrubbed with the run folder of its arm (scrub.py maps <run>/home and <run>/repo).
-RUN="$BASE"; scrub "$BASE/summary.txt" >"$OUT/summary.txt"
-for a in $ARMS; do
-  RUN=$(cat "$BASE/$a-run")
-  for k in connect dns; do scrub "$BASE/$a-$k.txt" >"$OUT/$a-$k.txt"; done
-  case "$a" in zygo-1 | control-1) scrub "$BASE/$a-screen.txt" >"$OUT/$a-screen.txt" ;; esac
-done
-cat "$OUT/summary.txt"
-echo "PU1 $V (Claude Code $VER): announces_own_updates $(sed -n 's/^announces_own_updates: //p' "$OUT/summary.txt"); release_source $(sed -n 's/^release_source: //p' "$OUT/summary.txt")"
-exit 0
+pu1_record "$BASE" "$PRIV" "$VER" "${ZV:-zygo ?}" "$PIN_CC" "$REPO_DIR/fixtures/claude-code/update"
