@@ -270,10 +270,7 @@ impl Store {
                 if version > SCHEMA_VERSION {
                     return Ok(version);
                 }
-                if version == SCHEMA_VERSION && column_check.is_none() {
-                    return Ok(version);
-                }
-                // The schema and the version are one transaction, and the version is read again in the lock: a bounded create
+                // Every full open runs the idempotent schema, so a table added after version 1 is created. The schema and the version are one transaction, and the version is read again in the lock: a bounded create
                 // never sees the tables with version 0.
                 let tx = Transaction::new(&mut conn, TransactionBehavior::Immediate)?;
                 let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
