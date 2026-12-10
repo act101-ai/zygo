@@ -76,6 +76,7 @@ impl SessionStages {
     }
 
     /// The plugins and contributions that the load refused, one line each.
+    #[cfg(feature = "test-hooks")]
     pub fn refusals(&self) -> Vec<String> {
         match &*lock(&self.set) {
             Set::Local(s) => s.lines().to_vec(),
@@ -143,7 +144,7 @@ impl TeamStages {
     /// The stages of a new session `session`: its own instances, its faults in the usage store at `usage_db` (in
     /// memory without one). The first session compiles the team's components and keeps them; the caller runs it on a
     /// blocking thread.
-    pub fn session(&self, session: &str, usage_db: Option<&std::path::Path>) -> Option<SessionStages> {
+    pub(crate) fn session(&self, session: &str, usage_db: Option<&std::path::Path>) -> Option<SessionStages> {
         let host = self.host.as_ref()?;
         let faults: Box<dyn FaultSink> = match usage_db {
             Some(db) => Box::new(UsageFaults::new(db, session)),
@@ -152,6 +153,14 @@ impl TeamStages {
         let toggles = self.sources.iter().filter_map(|s| s.manifest.toggle.clone().map(|t| (s.manifest.name.clone(), t))).collect();
         let set = host.load_set_compiled(self.sources.clone(), faults, &|src| self.component(host, src));
         Some(SessionStages { set: Mutex::new(Set::Team { set, toggles }), log: None })
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+impl TeamStages {
+    /// [`TeamStages::session`] for the tests.
+    pub fn session_for_test(&self, session: &str, usage_db: Option<&std::path::Path>) -> Option<SessionStages> {
+        self.session(session, usage_db)
     }
 }
 

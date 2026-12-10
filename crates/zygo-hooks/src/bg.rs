@@ -266,7 +266,7 @@ pub fn subagent_stop(input: &HookInput, sd: &SessionDir, grace: Duration) -> Hoo
 }
 
 #[cfg(unix)]
-pub use self::unix::{mark, mark_group, reap, start_matches, start_matches_or_unknown, start_token, write_mark};
+pub use self::unix::{mark, mark_group, reap, start_matches_or_unknown, start_token, write_mark};
 
 #[cfg(unix)]
 mod unix {
@@ -551,7 +551,8 @@ mod unix {
 
     /// D70 item 3: SIGTERM to each recorded group of `dir` that [`target`] allows, then SIGKILL to each one still
     /// alive after `grace`. Bounded by `grace` plus [`AFTER_KILL`], plus one `ps -A` run for each record whose leader is gone
-    /// ([`member_older_than`]; D10 of backlog remediation 5).
+    /// ([`member_older_than`]; D10 of backlog remediation 5), plus, for each such record with a members file, one or
+    /// two `ps` runs for each line of that file when `/proc` is missing ([`recorded_member_lives`]).
     pub fn reap(dir: &Path, grace: Duration) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         let mut groups: Vec<i32> = rd

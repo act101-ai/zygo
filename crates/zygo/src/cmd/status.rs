@@ -83,7 +83,7 @@ pub fn run(ctx: &VerbCtx, repo: Option<&Path>, hide: bool, now: u64) -> anyhow::
                 session.push(format!("spend: {spend}"));
             }
             // D6: the item of the checkout now; the session's value (fixed at launch) when none resolves.
-            let live = repo.and_then(|r| current::resolve(r, &m.config.work)).map(|w| w.unit());
+            let live = repo.and_then(|r| current::resolve_unit(r, &m.config.work)).map(|w| w.unit());
             (s.profile, live.or(s.work))
         }
         outside => {
