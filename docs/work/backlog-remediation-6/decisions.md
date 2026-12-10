@@ -5,3 +5,4 @@ The decisions of the backlog-remediation-6 program: a fourth batch from `docs/ba
 | ID | Date | Decision | By | Reason | State |
 |----|------|----------|----|--------|-------|
 | D1 | 2026-12-09 | The design and the graph as pushed: `design.md`, `graph.md` and `nodes/`. | author | The operator approves the graph at Gate 1. The plan is committed on `backlog-remediation-5` and not pushed (D3; backlog-remediation-5 D11). | proposed |
+| D2 | 2026-12-09 | Scope: the 11 items of design.md §3 (G1-G11), 26 🥟, from docs/backlog.md L18, L20, L21, L22, L27, L31, L32, L33, L34, L37 and L38. | operator | The operator said "YES" on 2026-12-09 to the 11-item wave-2 pick of 26 🥟. | approved 2026-12-09 "YES (2026-12-09, to the 11-item wave-2 pick)" |
