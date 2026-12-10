@@ -372,4 +372,64 @@ mod overlap {
         assert_eq!(model(&e), json!("opus"), "the session restores the value it found");
         drop(ga);
     }
+
+    // D19: a dead launcher's stale original does not overwrite a later user choice.
+    #[test]
+    fn a_takeover_with_no_live_launcher_and_a_plain_value_takes_that_value_as_the_original() {
+        let e = folders(Some(OTHERS));
+        let (sa, a) = launcher();
+        let ga = start(&e, &a).0;
+        set(&e, "lead");
+        std::mem::forget(ga);
+        drop(sa);
+        // A plain `claude` run: the user picks a model that is not a role name.
+        set(&e, "sonnet");
+        let (_sb, b) = launcher();
+        let (gb, _) = start(&e, &b);
+        set(&e, "lead");
+        drop(gb);
+        assert_eq!(model(&e), json!("sonnet"));
+    }
+
+    // D19: one settings file has one record, whatever path form names its folder.
+    #[test]
+    fn a_symlinked_config_folder_with_no_file_has_one_record() {
+        let e = folders(None);
+        let link = e.file.parent().unwrap().parent().unwrap().join("link");
+        std::os::unix::fs::symlink(e.file.parent().unwrap(), &link).unwrap();
+        let (_sa, a) = launcher();
+        let (_sb, b) = launcher();
+        let via_link = Folders { _t: tempfile::tempdir().unwrap(), file: link.join("settings.json"), cache: e.cache.clone() };
+        let (_ga, _) = start(&e, &a);
+        let (_gb, _) = start(&via_link, &b);
+        let records =
+            std::fs::read_dir(e.cache.join("model-default")).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|x| x == "json")).count();
+        assert_eq!(records, 1);
+    }
+
+    // D19: a launcher whose liveness cannot be told (no `ps`) counts as alive. The scenario runs in a child process
+    // with an empty PATH; the launcher entry holds this process id and a `ps` form token.
+    #[test]
+    fn a_launcher_whose_liveness_cannot_be_told_stays_in_the_record() {
+        if std::env::var_os("ZYGO_TEST_NO_PS").is_none() {
+            let empty = tempfile::tempdir().unwrap();
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "overlap::a_launcher_whose_liveness_cannot_be_told_stays_in_the_record", "--nocapture"])
+                .env("ZYGO_TEST_NO_PS", "1")
+                .env("PATH", empty.path())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        let e = folders(Some(OTHERS));
+        let a = Entry { pid: std::process::id() as i32, token: "Mon Jan  1 00:00:00 2000".into() };
+        let b = Entry::current().unwrap();
+        let ga = start(&e, &a).0;
+        set(&e, "lead");
+        std::mem::forget(ga);
+        let (gb, _) = start(&e, &b);
+        drop(gb);
+        assert_eq!(model(&e), json!("lead"), "launcher A may be alive: nothing is restored");
+    }
 }
