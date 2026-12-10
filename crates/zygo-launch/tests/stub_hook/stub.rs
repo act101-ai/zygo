@@ -4,10 +4,8 @@
 //! `cache`, `data`, as `fx` in `tests/opencode.rs`), with the parse and the output of `zygo hook`
 //! (`crates/zygo/src/cmd/hook.rs`): the output on stdout and exit 0. A bad or missing `--agent` or `--event` value is
 //! one `zygo hook:` line on stderr, no hook run and exit 0, as `zygo hook` writes it; no `--agent` reads `ZYGO_AGENT`.
-//! `hook workspace --agent <a> --event message` (FX-33) runs the real `zygo_hooks::workspace::run` for the `message`
-//! event on stdin with the process environment and the same paths, with the output of `zygo hook` (`workspace_hook`):
-//! the line on stdout, or nothing, and exit 0. Any other argv (another `workspace` event included), or no
-//! `ZYGO_STUB_HOOK_PATHS`, ends it with code 2 and one `stub-hook:` stderr line.
+//! Any other argv (`hook workspace` included), or no `ZYGO_STUB_HOOK_PATHS`, ends it with code 2 and one `stub-hook:`
+//! stderr line.
 //!
 //! It is its own binary so that `stub-agent`, which the `zygo` tests copy into each harness home and scan byte by
 //! byte, does not link `zygo_hooks` (FX-34).
@@ -108,38 +106,12 @@ fn real_session_start(agent: Option<&str>, event: Option<String>, root: &Path) {
     let _ = so.flush();
 }
 
-/// `zygo hook workspace --event message` (`crates/zygo/src/cmd/hook.rs` `workspace_hook`; FX-33): the real
-/// `zygo_hooks::workspace::run` with the process environment and the zygo path `/nonexistent/zygo`.
-fn real_workspace_message(agent: Option<&str>, root: &Path) {
-    let Some(agent) = agent_of(agent) else { return };
-    let paths = paths_of(root);
-    let mut stdin = Vec::new();
-    let _ = std::io::stdin().read_to_end(&mut stdin);
-    let (out, _) = zygo_core::hook::guarded(
-        &|b| {
-            let i = zygo_core::hook::HookInput::parse(agent, b)?;
-            let out = zygo_hooks::workspace::run(
-                "message",
-                &serde_json::to_vec(&i.raw)?,
-                &paths,
-                &|k| std::env::var_os(k),
-                Path::new("/nonexistent/zygo"),
-            )?;
-            Ok(out.map_or(zygo_core::hook::HookOutput::None, zygo_core::hook::HookOutput::Text))
-        },
-        &stdin,
-    );
-    let mut so = std::io::stdout();
-    let _ = so.write_all(out.as_bytes());
-    let _ = so.flush();
-}
-
 fn main() {
     let argv: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
-    let hook = match (argv.first().map(String::as_str), argv.get(1).map(String::as_str)) {
-        (Some("hook"), Some(h @ ("session-start" | "workspace"))) => h.to_string(),
+    match (argv.first().map(String::as_str), argv.get(1).map(String::as_str)) {
+        (Some("hook"), Some("session-start")) => {}
         _ => {
-            eprintln!("stub-hook: only `hook session-start` and `hook workspace --event message` are served, not `{}`", argv.join(" "));
+            eprintln!("stub-hook: only `hook session-start` is served, not `{}`", argv.join(" "));
             std::process::exit(2);
         }
     };
@@ -148,12 +120,7 @@ fn main() {
         std::process::exit(2);
     };
     match parse(&argv[2..]) {
-        Some(Ok((agent, event))) if hook == "session-start" => real_session_start(agent.as_deref(), event, Path::new(&root)),
-        Some(Ok((agent, Some(event)))) if event == "message" => real_workspace_message(agent.as_deref(), Path::new(&root)),
-        Some(Ok(_)) => {
-            eprintln!("stub-hook: only `hook workspace --event message` is served, not `{}`", argv.join(" "));
-            std::process::exit(2);
-        }
+        Some(Ok((agent, event))) => real_session_start(agent.as_deref(), event, Path::new(&root)),
         Some(Err(line)) => zygo_core::hook::error_line(&line),
         None => {
             eprintln!("stub-hook: only `--agent` and `--event` are served, not `{}`", argv[2..].join(" "));

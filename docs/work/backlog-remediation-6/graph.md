@@ -33,11 +33,11 @@
 | G5 | `zygo status` in a session shows the live work item · 2 🥟 | — | DONE | implementation | 1ae398c7; acceptance pass |
 | G6 | `zygo usage --modules` prints the work metrics under `work_units:` · 2 🥟 | — | DONE | implementation | ac90339d; acceptance pass |
 | G7 | `zygo serve` compiles each team plugin component once · 3 🥟 | — | DONE | judgment | 6229de00; acceptance pass |
-| G8 | The status-line tests that assert no plugin segment run without the seam · 2 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-6/G8; attempts=0 |
+| G8 | The status-line tests that assert no plugin segment run without the seam · 2 🥟 | — | DROPPED(premise: audit found no absence test outside `without`; sites already under it: plugins.rs:510, :520, render.rs:1189, statusline_data.rs:1589-1600, statusline_render.rs:2536, :2569; L33 closes) | judgment | attempts=1 |
 | G9 | One definition of the libtest note text · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-6/G9; attempts=0 |
-| G10 | The mail plugin move keeps its assertions · 5 🥟 | — | TODO | judgment | — |
-| G11 | The real-hook stub no longer calls the core workspace hook · 3 🥟 | G4 | TODO | judgment | — |
-| G12 | A Claude Code launch never stops at the folder trust dialog · 3 🥟 | — | TODO | judgment | — |
+| G10 | The mail plugin move keeps its assertions · 5 🥟 | — | DONE | judgment | c9165506; acceptance pass |
+| G11 | The real-hook stub no longer calls the core workspace hook · 3 🥟 | G4 | DONE | judgment | fa0f649e; acceptance pass |
+| G12 | A Claude Code launch never stops at the folder trust dialog · 3 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-6/G12; attempts=0 |
 
 ## Log
 
@@ -45,3 +45,4 @@
 |------|-------|
 | 2026-12-09 | Graph created from design.md. |
 | 2026-12-09 | G12 added: Claude Code trust dialog (D13-D18). |
+| 2026-12-09 | G8 DROPPED by its contract premise: audit of 7 targets and 2 unit-test modules found no absence test outside test_default_set::without; L33 closes as done. |

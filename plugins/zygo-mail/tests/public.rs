@@ -220,6 +220,23 @@ mod unix {
         );
     }
 
+    /// PH-22: the probe runs in the empty home that `probe_command` gives to git as `HOME` (the removed
+    /// `probe_command_is_anonymous` asserted the run folder; `probe_command` does not make it, `LsRemote::probe_until`
+    /// does): a new folder under `home_root`, empty at the run, gone after it.
+    #[test]
+    fn probe_runs_in_the_empty_home() {
+        let (h, t) = (common::install(), TempDir::new());
+        let v = LsRemote { home_root: t.path().to_path_buf() }.probe_until("http://127.0.0.1:1/r", far());
+        assert!(matches!(v, Verdict::Unknown(_)), "{v:?}");
+        let runs = h.git_runs.borrow();
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        let dir = runs[0].dir.clone().expect("the probe has a run folder");
+        assert_eq!(dir.parent(), Some(t.path()), "the empty home is a new folder of the home root");
+        assert_eq!(runs[0].home.as_deref(), dir.to_str(), "HOME is the run folder");
+        assert_eq!(runs[0].entries, Some(0), "the run folder is empty when git starts");
+        assert!(!dir.exists(), "the empty home is removed after the probe");
+    }
+
     /// Review round 1, F9: a remote name that starts with `-` is a name, never an option.
     #[test]
     fn remote_urls_reads_no_option_from_the_name() {
