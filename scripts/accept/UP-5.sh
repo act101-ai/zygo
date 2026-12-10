@@ -52,6 +52,27 @@ if [ "$np" -eq 1 ]; then
 		echo "UP-5: $FX has no single line 'release_source: <url> <field>' or 'release_source: none'"
 		exit 1
 	fi
+	# D9: the versions of the summary are the versions of the row: the client version is the Version cell, and the npm
+	# version (when the GET gave one) is named in the Evidence cell as "`version` <npm version> of".
+	cv=$(sed -n 's/^client: Claude Code //p' "$FX")
+	if [ "$(grep -c '^client:' "$FX" || true)" -ne 1 ] || [ "$cv" != "$(cell "$row" 4)" ]; then
+		echo "UP-5: the client version of $FX ($cv) differs from the Version cell of the PU1 row of docs/premises.md ($(cell "$row" 4))"
+		exit 1
+	fi
+	nv=$(sed -n 's/^npm_version: //p' "$FX")
+	if [ "$(grep -c '^npm_version:' "$FX" || true)" -ne 1 ]; then
+		echo "UP-5: $FX has no single line 'npm_version: <version>'"
+		exit 1
+	fi
+	if [ "$nv" != - ]; then
+		case "$(cell "$row" 7)" in
+		*"\`version\` $nv of"*) ;;
+		*)
+			echo "UP-5: the npm version of $FX ($nv) is not named in the Evidence cell of the PU1 row of docs/premises.md (\`version\` $nv of)"
+			exit 1
+			;;
+		esac
+	fi
 else
 	row=$(grep '^| PU1 |' docs/live-checks.md)
 	case "$(cell "$row" 6)" in
