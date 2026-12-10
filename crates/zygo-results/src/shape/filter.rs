@@ -65,6 +65,7 @@ pub fn placed_view(f: &mut dyn Filter, command: &str, text: &str) -> Option<Stri
 
 /// The libtest note texts and patterns: the file of the plugin `zygo-shaping` that writes the notes.
 #[path = "../../../../plugins/zygo-shaping/src/note.rs"]
+#[allow(dead_code)] // the core counts the notes; only the plugin and the tests write them
 mod note;
 
 /// The libtest note of hidden test lines (O§7.6), one line of a libtest view.
@@ -168,11 +169,11 @@ mod tests {
 
     #[test]
     fn runner_step_counts_the_notes_that_the_shared_module_writes() {
-        let text = "running 2 tests\ntest a_long_name_one ... ok\ntest a_long_name_two ... ok\n\ntest result: ok. 2 passed.\n";
-        let tests = format!("running 2 tests\n{}\n\ntest result: ok. 2 passed.\n", note::tests_note(2, 0));
+        let text = "running 2 cases\ntest a_long_name_one ... ok\ntest a_long_name_two ... ok\n\ntest result: ok. 2 passed.\n";
+        let tests = format!("running 2 cases\n{}\n\ntest result: ok. 2 passed.\n", note::tests_note(2, 0));
         assert_eq!(runner_step(Runner::Libtest, text, &tests), Some(vec![Step::PassedTestsHidden]));
-        let build = format!("{}\nrunning 0 tests\n", note::build_note(3));
-        let text = "   Compiling a\n   Compiling b\n   Compiling c\nrunning 0 tests\n";
+        let build = format!("{}\nrunning 0 cases\n", note::build_note(3));
+        let text = "   Compiling a\n   Compiling b\n   Compiling c\nrunning 0 cases\n";
         assert_eq!(runner_step(Runner::Libtest, text, &build), Some(vec![Step::BuildProgressHidden]));
         let both = format!("{}\n{}\n", note::tests_note(1, 1), note::build_note(1));
         let text = "test a ... ok\ntest b ... ignored\n   Compiling a\ntest a_long_name_three ... ok\ntest a_long_name_four ... ok\n";
