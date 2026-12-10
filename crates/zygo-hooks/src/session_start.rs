@@ -525,6 +525,13 @@ pub mod testing {
     }
 }
 
+/// The agent session id of a `SessionStart` payload: `session_id` (Claude Code), else `/input/sessionID` (OpenCode).
+/// An empty or non-string value counts as absent.
+fn agent_session_id(raw: &Value) -> Option<&str> {
+    let id = |p: &str| raw.pointer(p).and_then(Value::as_str).filter(|s| !s.is_empty());
+    id("/session_id").or_else(|| id("/input/sessionID"))
+}
+
 /// `run_in` with the member part (H1 D3, D11). The view is loaded as `run_in` loads it. A launch that is not a member
 /// gets the output or the error of `run_in` and no other effect. The Claude Code `SessionStart` entry of a member is
 /// `session-start --event member` (`input.cli_event == Some("member")`): the session folder is checked first, and a
@@ -574,6 +581,12 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         Err(e) => return Err(e),
     };
     lead_edit_at_start(input, dir, &v);
+    if v.workspace.is_none() {
+        // Restore design D5, D10: a direct session keeps the agent session id in its restore record. OpenCode calls
+        // this on every request, so a store error is logged for Claude Code only.
+        let log = matches!(v.agent.spec().session_text, SessionText::StartHook);
+        workspace::record_agent_session(paths, &v.session, agent_session_id(&input.raw), log.then_some(dir));
+    }
     let text = text_of(dir, &v, checkout_of(input).as_ref());
     if v.workspace.is_none() || workspace::check_folder(dir).is_err() {
         return Ok(output(v.agent, text));

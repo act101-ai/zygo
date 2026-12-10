@@ -34,6 +34,7 @@ use zygo_core::client::SessionText;
 use zygo_core::esc;
 use zygo_core::hook::{error_line, HookOutput, HookReply};
 use zygo_core::paths::Paths;
+use zygo_core::restore_record::RestoreStore;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{ResumeNote, SessionView};
 use zygo_workspace::activity::{self, Activity};
@@ -372,6 +373,20 @@ fn record_session(c: &Ctx, id: Option<&str>, zygo: &Path) {
     }
 }
 
+/// The agent session id of a direct session, from a `SessionStart` payload (restore design §4.1, D5): stored in the
+/// restore record of `session` when that record has no id. A record with an id keeps it, no record or no payload id
+/// changes nothing, and a store error writes one session-log line to `log_to` (C6: a hook never breaks the agent).
+pub(crate) fn record_agent_session(paths: &Paths, session: &str, id: Option<&str>, log_to: Option<&SessionDir>) {
+    let Some(id) = id else { return };
+    let store = RestoreStore::at(paths);
+    if store.list().iter().any(|r| r.zygo_session == session && r.agent_session.is_some()) {
+        return;
+    }
+    if let (Err(e), Some(dir)) = (store.set_agent_session(session, id), log_to) {
+        slog(dir, "session-start", &format!("restore record: {e}"));
+    }
+}
+
 /// Starts the snapshot child of the member `c` (W§7.3, D15); a failure writes one `errors.log` line.
 fn start_snapshot(c: &Ctx, zygo: &Path, force: bool) {
     start_snapshot_child(c.paths, &c.ws_id, zygo, force, &|t| elog(c, t));
@@ -613,5 +628,122 @@ pub fn session_start_with_sync(
             Ok(None)
         }
         SessionText::PerRequest => Ok(Some(output)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zygo_core::restore_record::RestoreRecord;
+    use zygo_core::Agent;
+
+    const SID: &str = "01SESSION";
+
+    fn paths(p: &Path) -> Paths {
+        Paths {
+            config_file: p.join("config.toml"),
+            cache_dir: p.join("cache"),
+            data_dir: p.join("data"),
+            sessions_dir: p.join("cache/sessions"),
+            marketplaces_dir: p.join("cache/marketplaces"),
+            plugin_store: p.join("data/plugins"),
+            approvals_file: p.join("data/approvals.toml"),
+            usage_db: p.join("data/usage.db"),
+        }
+    }
+
+    fn rec(agent_session: Option<&str>) -> RestoreRecord {
+        RestoreRecord {
+            zygo_session: SID.into(),
+            agent: "claude".into(),
+            agent_session: agent_session.map(Into::into),
+            account: None,
+            profile: None,
+            folder: "/work/x".into(),
+            branch: None,
+            args: vec![],
+            launcher_pid: 1,
+            launcher_token: None,
+            started: 1,
+            ending: None,
+            written: 0,
+        }
+    }
+
+    /// Runs `session_start::run_member` for a direct session (a view with no workspace): `agent` gets `bytes` as its
+    /// hook payload, with `event` as the `--event` flag.
+    fn start(t: &tempfile::TempDir, agent: &str, event: Option<&str>, bytes: &str) {
+        let paths = paths(t.path());
+        let dir = SessionDir::new(paths.sessions_dir.join(SID));
+        dir.create().unwrap();
+        let agent = agent.parse::<Agent>().unwrap();
+        let view = SessionView { session: SID.into(), agent, main_role: "lead".into(), ..Default::default() };
+        view.save(&dir).unwrap();
+        let mut input = zygo_core::hook::HookInput::parse(agent, bytes.as_bytes()).unwrap();
+        input.cli_event = event.map(Into::into);
+        crate::session_start::run_member(&input, &dir, &paths, Path::new("/missing"), &mut Vec::new()).unwrap();
+    }
+
+    const OC: &str = r#"{"input":{"sessionID":"ses_1","agent":"build","model":{"providerID":"zygo","id":"lead"}},"output":{}}"#;
+
+    fn stored(t: &tempfile::TempDir) -> Vec<Option<String>> {
+        RestoreStore::at(&paths(t.path())).list().into_iter().map(|r| r.agent_session).collect()
+    }
+
+    #[test]
+    fn restore_record_claude_session_start_sets_the_id_of_an_open_record() {
+        let t = tempfile::tempdir().unwrap();
+        RestoreStore::at(&paths(t.path())).write(&rec(None)).unwrap();
+        start(&t, "claude-code", None, r#"{"session_id":"abc"}"#);
+        assert_eq!(stored(&t), vec![Some("abc".to_string())]);
+    }
+
+    #[test]
+    fn restore_record_opencode_session_start_sets_the_id_from_input_session_id() {
+        let t = tempfile::tempdir().unwrap();
+        RestoreStore::at(&paths(t.path())).write(&rec(None)).unwrap();
+        start(&t, "opencode", None, OC);
+        assert_eq!(stored(&t), vec![Some("ses_1".to_string())]);
+    }
+
+    #[test]
+    fn restore_record_session_start_keeps_an_existing_id() {
+        let t = tempfile::tempdir().unwrap();
+        RestoreStore::at(&paths(t.path())).write(&rec(None)).unwrap();
+        start(&t, "opencode", None, OC);
+        start(&t, "opencode", None, &OC.replace("ses_1", "ses_2"));
+        assert_eq!(stored(&t), vec![Some("ses_1".to_string())]);
+    }
+
+    #[test]
+    fn restore_record_subagent_event_writes_no_id() {
+        let t = tempfile::tempdir().unwrap();
+        RestoreStore::at(&paths(t.path())).write(&rec(None)).unwrap();
+        start(&t, "opencode", Some("subagent"), OC);
+        assert_eq!(stored(&t), vec![None]);
+    }
+
+    #[test]
+    fn restore_record_session_start_with_no_record_writes_none() {
+        let t = tempfile::tempdir().unwrap();
+        start(&t, "claude-code", None, r#"{"session_id":"abc"}"#);
+        assert!(stored(&t).is_empty());
+        assert!(!t.path().join("data/state/restore").exists());
+    }
+
+    #[test]
+    fn restore_record_session_start_without_a_payload_id_changes_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        RestoreStore::at(&paths(t.path())).write(&rec(None)).unwrap();
+        for (agent, bytes) in [
+            ("claude-code", r#"{"session_id":""}"#),
+            ("claude-code", r#"{"session_id":7}"#),
+            ("claude-code", "{}"),
+            ("opencode", r#"{"input":{"sessionID":""},"output":{}}"#),
+            ("opencode", r#"{"input":{"sessionID":5},"output":{}}"#),
+        ] {
+            start(&t, agent, None, bytes);
+        }
+        assert_eq!(stored(&t), vec![None]);
     }
 }
