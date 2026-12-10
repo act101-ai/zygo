@@ -371,7 +371,7 @@ fn spawn_detached(argv: &[String]) -> std::io::Result<()> {
 /// Why `rec` is not restorable now: its session runs (D13), or a restore started a resume of it less than
 /// `RESUMING_SECS` ago and the resumed launch has not closed it yet.
 fn busy(rec: &RestoreRecord, now: u64) -> Option<&'static str> {
-    if launcher_alive(rec) {
+    if launcher_alive(rec) || agent_alive(rec) {
         Some("running")
     } else if rec.resuming.is_some_and(|t| now.saturating_sub(t) < RESUMING_SECS) {
         Some("being resumed")
@@ -388,6 +388,12 @@ fn launcher_alive(rec: &RestoreRecord) -> bool {
         return false;
     }
     pid_alive(rec.launcher_pid, rec.launcher_token.as_deref())
+}
+
+/// D13: the agent child of `rec` is alive, by the same pid and start token rule as the launcher. A launcher that was
+/// killed can leave its agent running; a second agent on one transcript is worse than a record that waits.
+fn agent_alive(rec: &RestoreRecord) -> bool {
+    rec.agent_pid.is_some_and(|p| p > 0 && pid_alive(p, rec.agent_token.as_deref()))
 }
 
 #[cfg(unix)]

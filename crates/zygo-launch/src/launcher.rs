@@ -801,7 +801,7 @@ impl Launcher {
 impl Session<'_> {
     /// Restore design §4.1: the record of this direct session, after the spawn. An error is a launch line; the launch
     /// goes on with no record.
-    fn write_restore(&self, adapter: &dyn AgentAdapter, marks: &Marks) {
+    fn write_restore(&self, adapter: &dyn AgentAdapter, marks: &Marks, agent_pid: i32) {
         let (opts, spec) = (self.opts, adapter.agent().spec());
         let account = spec.config_dir_env.and_then(|n| opts.env.get(n)).filter(|v| !v.is_empty()).map(|v| opts.cwd.join(v));
         let start = crate::restore::Start {
@@ -817,6 +817,7 @@ impl Session<'_> {
             branch: zygo_work::repo::branch(&opts.cwd, Instant::now() + BOUND),
             args: args_without(&opts.args, self.preassigned.as_ref()),
             flags: launch_flags(opts),
+            agent_pid: Some(agent_pid),
         };
         match crate::restore::Open::write(zygo_core::restore_record::RestoreStore::at(&opts.paths), start) {
             Ok(open) => {
@@ -1099,7 +1100,7 @@ impl Session<'_> {
         };
         marks.spawned.set(true);
         if opts.restore {
-            self.write_restore(adapter, marks);
+            self.write_restore(adapter, marks, child.id() as i32);
         }
         let t = Instant::now();
         let waited = signals::wait(&mut child);

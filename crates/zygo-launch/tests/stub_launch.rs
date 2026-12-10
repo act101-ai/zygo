@@ -968,6 +968,8 @@ fn restore_exit_three_leaves_a_record_with_the_code() {
     assert_eq!(rec.launcher_pid, std::process::id() as i32);
     assert!(rec.launcher_token.is_some() || !cfg!(unix), "{rec:?}");
     assert!(!rec.zygo_session.is_empty());
+    assert!(rec.agent_pid.is_some_and(|p| p > 0 && p != std::process::id() as i32), "{rec:?}");
+    assert!(rec.agent_token.is_some() || !cfg!(unix), "{rec:?}");
 }
 
 #[test]

@@ -381,3 +381,17 @@ fn a_record_that_a_restore_just_started_is_not_resumed_again_until_the_mark_is_o
     assert_eq!(code, 1, "S2 was just marked: {err}");
     assert!(err.contains("being resumed"), "{err}");
 }
+
+#[test]
+fn a_record_whose_launcher_is_dead_but_whose_agent_lives_is_not_listed_or_resumed() {
+    let fx = Fx::new();
+    let a = fx.folder("proj-p");
+    let pid = std::process::id() as i32;
+    fx.put(&RestoreRecord { agent_pid: Some(pid), agent_token: zygo_hooks::bg::start_token(pid), ..fx.rec("S1", &a) });
+    fx.put(&RestoreRecord { agent_pid: Some(pid), agent_token: Some("not-its-start".into()), ..fx.rec("S2", &a) });
+    let (_, out, _) = fx.run(None, None, args(false, false, &[]));
+    assert!(!out.contains("S1") && out.contains("S2"), "{out}");
+    let (code, _, err) = fx.run(None, None, args(false, false, &["S1"]));
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("S1") && err.contains("running"), "{err}");
+}
