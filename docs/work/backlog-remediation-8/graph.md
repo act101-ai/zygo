@@ -45,3 +45,4 @@
 | 2026-12-10 | L1 attempt 1: Acceptance changed to exit 0 on refusal (D12); cause: keep passes only exit 0, the contract expected non-zero |
 | 2026-12-10 | M1 attempt 1: probe.idle host call done (88af4bf9); plugin wake port and verb removal not done; continues in M1 (no split) |
 | 2026-12-10 | M2 attempt 1: MCP tools from plugin, core send removed (b4a56594); remote list and sync gate not moved; sent to triage |
+| 2026-12-10 | M2 attempt 1 triage: finish in M2 via plugin verb entries remote and start; hooks and watch call the plugin; restore first-party check (D13) |
