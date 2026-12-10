@@ -40,7 +40,7 @@
 | F13 | The team status-line test sends a valid session request · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F13; attempts=0 |
 | F14 | The resume test gives the driver its session id without an event · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F14; attempts=0 |
 | F15 | The unknown-model error names the `[1m]` order · 1 🥟 | — | DONE | mechanical | 31922d12; acceptance pass |
-| F16 | Doc and comment defects of design.md §3.16 · 2 🥟 | — | TODO | mechanical | |
+| F16 | Doc and comment defects of design.md §3.16 · 2 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-5/F16; attempts=0 |
 
 ## Log
 
