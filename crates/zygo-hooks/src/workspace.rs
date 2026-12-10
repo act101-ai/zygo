@@ -1,6 +1,15 @@
-//! `zygo hook workspace --event <event>` and the member part of `session-start` (workspaces design W§9.1, W§9.2,
-//! W§9.4, W-C1 (C6); AU56, AU58, AU60, AU83, AU84, AU86, AU92, AU104). Owner: node H1 (decisions D1-D20 of
+//! The helpers of the core verbs and the core hook `zygo hook workspace --event <event>` (workspaces design W§9.1,
+//! W§9.2, W§9.4, W-C1 (C6); AU56, AU58, AU60, AU83, AU84, AU86, AU92, AU104). Owner: node H1 (decisions D1-D20 of
 //! `docs/work/phase2/nodes/H1.md`).
+//!
+//! The helpers that the core verbs call are `check_folder`, `read_view`, `read_session_file`, `mark_busy`,
+//! `verb_member`, `record_of`, `start_snapshot_child`, `snapshot_child`, `note`, `session_start` and
+//! `session_start_with_sync` (the member part of `session-start`). The `zygo` binary does not run the core hook
+//! `run` (with `run_with*`, `turn_wake_with` and `TmuxTurnWake`): `zygo hook workspace` runs the plugin hook path
+//! (`crates/zygo/src/cmd/hook.rs` `workspace_hook`). The core hook stays for the tests of this crate and for the
+//! tests that call it (`tests/workspace.rs`, `tests/turn_end.rs`, `tests/mail_sync_trigger.rs`,
+//! `tests/hook_render_sites.rs`); no launch test and no binary calls it (G11, D12 of
+//! `docs/work/backlog-remediation-6/decisions.md`).
 //!
 //! Membership comes only from the session view marker in `ZYGO_SESSION_DIR`, never from `ZYGO_WORKSPACE` or
 //! `ZYGO_PANE` (AU58, D2); `zygo hook prompt` reads `ZYGO_WORKSPACE` only as a gate before `mark_busy` looks for the
