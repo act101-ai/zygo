@@ -131,3 +131,7 @@ Each check is decided by one command. The node contracts give the exact test nam
 - L1: `scripts/premises/live-mail.sh --en1` with a `test-hooks` build: 5 of 5 pass, recorded in its fixture.
 - L1: the release seam check fails on a binary that holds `zygo-default-set` and passes on one that does not.
 - Release: `gh release view v0.9.7` shows the release with its assets; the marketplace repository has the matching tag.
+
+## Changes
+
+- 2026-12-10 (F7, D18): `live-mail.sh --en1` records 1.4 and 1.5 as notes by design, as facts of the run and not as sub-checks. EN1 passes with 1.1 to 1.3 `ok` and the two notes.
