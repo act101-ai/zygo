@@ -335,6 +335,19 @@ fn results_sweep_skips_the_background_form_only() {
     assert!(!old.exists());
 }
 
+#[test] // S§8.1 child row, S§8.3, D18: a fault in the child prints nothing, exits 101 and skips the results sweep
+fn background_fault_prints_nothing_exits_101_and_skips_the_results_sweep() {
+    let r = remote();
+    let a = machine(&r, "a", &[(ALICE, "alice")]);
+    let old = stale(&a, "old-s");
+    let o = zygo(&a, &["mail", "sync", "--ws-id", WS_ID, "--background"], &[("ZYGO_TEST_FAULT_VERB", OsStr::new("mail"))], None);
+    assert_eq!((o.status.code(), out(&o), err(&o)), (Some(101), String::new(), String::new()));
+    assert!(old.join("results/f0").exists());
+    let o = zygo(&a, &["mail", "sync"], &[("ZYGO_TEST_FAULT_VERB", OsStr::new("mail"))], None);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(err(&o).contains("verb fault"), "{}", err(&o));
+}
+
 #[test] // S§7.6, S§19 #20 (drop part), D5: the count and the question; n deletes nothing; --yes deletes
 fn drop_host_counts_asks_and_yes_deletes() {
     // T8

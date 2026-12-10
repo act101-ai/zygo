@@ -685,7 +685,13 @@ fn skips_sweep(c: &Cmd) -> bool {
 /// its sync child `zygo mail sync --ws-id <id> --background` (mail sync design S§17 row `cmd/mod.rs`). The verb `mail`
 /// has no core command, so the tokens after it name the child form.
 fn fallback_sweeps(name: &str, args: &[String]) -> bool {
-    name == "mail" && !args.iter().any(|a| a == "--background")
+    name == "mail" && !is_sync_child(name, args)
+}
+
+/// Whether the call is the hidden sync child `zygo mail sync --ws-id <id> --background`: the verb `mail` with
+/// `--background` among its arguments (mail sync design S§8.1). The child prints nothing and exits 101 on a fault.
+pub(crate) fn is_sync_child(name: &str, args: &[String]) -> bool {
+    name == "mail" && args.iter().any(|a| a == "--background")
 }
 
 /// The steps before a plugin verb runs: the sweeps of a command start for `mail` ([`fallback_sweeps`]), and the OP5 check
