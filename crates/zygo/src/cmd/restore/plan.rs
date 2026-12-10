@@ -177,6 +177,7 @@ pub fn resume_command(rec: &RestoreRecord, agent: Agent, zygo: &Path) -> Vec<Str
     if let Some(p) = &rec.profile {
         v.extend(["--profile".to_string(), p.clone()]);
     }
+    v.extend(rec.flags.iter().cloned());
     if !args.is_empty() {
         v.push("--".to_string());
         v.extend(args);
@@ -321,6 +322,14 @@ mod tests {
     fn a_record_with_no_account_unsets_the_config_dir_variable() {
         let a = resume_command(&rec("S1", "claude-code", "/w/a"), "claude-code".parse::<Agent>().unwrap(), Path::new("/bin/zygo"));
         assert_eq!(a[..6], ["env", "-u", "ZYGO_WORKSPACE", "ZYGO_RESTORE_OF=S1", "-u", "CLAUDE_CONFIG_DIR"], "{a:?}");
+    }
+
+    #[test]
+    fn the_recorded_launch_flags_come_back_before_the_agent_arguments() {
+        let mut r = rec("S1", "opencode", "/w/a");
+        r.flags = vec!["--yolo".into(), "--compact".into(), "off".into()];
+        let a = resume_command(&r, "opencode".parse::<Agent>().unwrap(), Path::new("/bin/zygo"));
+        assert_eq!(a[a.len() - 5..], ["--yolo", "--compact", "off", "--", "--session=abc"], "{a:?}");
     }
 
     #[test]

@@ -1002,6 +1002,23 @@ fn restore_a_preassigned_session_id_is_in_the_record() {
     assert!(resume.iter().any(|a| a.contains("--resume")), "{resume:?}");
 }
 
+#[test]
+fn restore_the_launch_flags_are_in_the_record() {
+    let rig = rig();
+    let ctl = rig.root.join("ctl");
+    stub_control(&ctl, "exit 3").unwrap();
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
+        o.restore = true;
+        o.yolo = true;
+        o.compact = Some(zygo_proxy::session::WindowArg::Tokens(200_000));
+        o.statusline_program = Some("ranch-hub".into());
+        o.env.0.push(("ZYGO_STUB_CONTROL".into(), ctl.clone().into_os_string()));
+    });
+    assert_eq!(r.code, 3, "{}", r.stderr);
+    let recs = restore_records(&rig);
+    assert_eq!(recs[0].flags, ["--compact", "200000", "--statusline-program", "ranch-hub", "--yolo"], "{recs:?}");
+}
+
 /// The launcher half of the SIGHUP test. The parent test runs it in a process of its own: a signal goes to a whole
 /// process, and the other tests of this binary start launches (premise of R2: a SIGHUP reaches the process-wide handler,
 /// but not safely in a binary with concurrent launches). With no `ZYGO_RESTORE_CHILD` it does nothing.

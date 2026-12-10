@@ -816,7 +816,7 @@ impl Session<'_> {
             folder: opts.cwd.clone(),
             branch: zygo_work::repo::branch(&opts.cwd, Instant::now() + BOUND),
             args: args_without(&opts.args, self.preassigned.as_ref()),
-            flags: Vec::new(),
+            flags: launch_flags(opts),
         };
         match crate::restore::Open::write(zygo_core::restore_record::RestoreStore::at(&opts.paths), start) {
             Ok(open) => {
@@ -1115,6 +1115,27 @@ impl Session<'_> {
             }
         }
     }
+}
+
+/// The launch flags of `opts` that a restore must run again (restore D12), as the arguments of the verb: `--server`,
+/// `--compact`, `--statusline-program`, `--yolo`. `--profile` and `--config-dir` have their own record fields.
+fn launch_flags(opts: &LaunchOpts) -> Vec<String> {
+    let mut v = Vec::new();
+    if let Some(s) = &opts.server {
+        v.extend(["--server".to_string(), s.clone()]);
+    }
+    match opts.compact {
+        Some(WindowArg::Tokens(n)) => v.extend(["--compact".to_string(), n.to_string()]),
+        Some(WindowArg::Off) => v.extend(["--compact".to_string(), "off".to_string()]),
+        None => {}
+    }
+    if let Some(p) = &opts.statusline_program {
+        v.extend(["--statusline-program".to_string(), p.clone()]);
+    }
+    if opts.yolo {
+        v.push("--yolo".to_string());
+    }
+    v
 }
 
 /// `args` without the range `skip`: the pre-assign tokens of this launch, which a record must not hold (a restore adds the
