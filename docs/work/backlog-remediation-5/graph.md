@@ -31,7 +31,7 @@
 | F4 | A third-party plugin tool is counted under its own label · 2 🥟 | — | DONE | implementation | a3fb00cf; acceptance pass |
 | F5 | The repository-file warning lists `[plugin]` · 1 🥟 | — | DONE | mechanical | 16653bca; acceptance pass |
 | F6 | A tmux call cut by the hook budget names the limit it used · 2 🥟 | — | DONE | implementation | 6215e31b; acceptance pass |
-| F7 | The forget probe draws no `created` token · 1 🥟 | F6 | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-5/F7; attempts=0 |
+| F7 | The forget probe draws no `created` token · 1 🥟 | F6 | DONE | mechanical | f0cbfecb; acceptance pass |
 | F8 | A test keeps `EXTERNAL` equal to the marketplace head · 1 🥟 | — | DONE | mechanical | da6798e2; acceptance pass |
 | F9 | A repeated `--enable` of `zygo marketplace add` is refused · 1 🥟 | — | IN-PROGRESS | mechanical | wt .worktrees/backlog-remediation-5/F9; attempts=0 |
 | F10 | The launcher uses the checked `wasm_path` · 1 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-5/F10; attempts=0 |
