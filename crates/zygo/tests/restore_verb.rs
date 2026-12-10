@@ -75,6 +75,10 @@ impl Fx {
             started: NOW - 100,
             ending: None,
             written: NOW - 100,
+            flags: vec![],
+            resuming: None,
+            agent_pid: None,
+            agent_token: None,
         }
     }
 

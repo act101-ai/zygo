@@ -11,6 +11,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// A record older than this many seconds is deleted by [`RestoreStore::expire`] (design §4.3, D6): 30 days.
 pub const EXPIRY_SECS: u64 = 30 * 24 * 60 * 60;
 
+/// A record that `zygo restore` marked as resuming less than this many seconds ago is not restorable again (the resumed
+/// launch has not yet written its own record and closed this one). A longer-ago mark means the launch failed.
+pub const RESUMING_SECS: u64 = 120;
+
 /// How a session ended when the launcher could still write (design §4.2). No stored value means "unknown".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Ending {
@@ -29,11 +33,23 @@ pub struct RestoreRecord {
     pub folder: PathBuf,
     pub branch: Option<String>,
     pub args: Vec<String>,
+    /// The launch flags outside `--` (`--server`, `--yolo`, ...), as arguments, so a restore runs the same launch (D12).
+    #[serde(default)]
+    pub flags: Vec<String>,
     pub launcher_pid: i32,
     pub launcher_token: Option<String>,
     pub started: u64,
     pub ending: Option<Ending>,
     pub written: u64,
+    /// When `zygo restore` started a resume of this record (seconds since the Unix epoch). Until the resumed launch
+    /// closes the record, another restore skips it for [`RESUMING_SECS`].
+    #[serde(default)]
+    pub resuming: Option<u64>,
+    /// The pid of the agent child and its start token: the agent can outlive a launcher that was killed.
+    #[serde(default)]
+    pub agent_pid: Option<i32>,
+    #[serde(default)]
+    pub agent_token: Option<String>,
 }
 
 /// The folder of the records.
@@ -103,6 +119,19 @@ impl RestoreStore {
         self.update(zygo_session, |r| r.agent_session = Some(id.to_string()))
     }
 
+    /// Marks the record as resuming since `now`. False when the session has no record.
+    pub fn set_resuming(&self, zygo_session: &str, now: u64) -> io::Result<bool> {
+        self.update(zygo_session, |r| r.resuming = Some(now))
+    }
+
+    /// Stores the pid and start token of the agent child. False when the session has no record.
+    pub fn set_agent(&self, zygo_session: &str, pid: i32, token: Option<String>) -> io::Result<bool> {
+        self.update(zygo_session, |r| {
+            r.agent_pid = Some(pid);
+            r.agent_token = token;
+        })
+    }
+
     /// Stores the ending. A session with no record is left as it is.
     pub fn set_ending(&self, zygo_session: &str, ending: Ending) -> io::Result<()> {
         self.update(zygo_session, |r| r.ending = Some(ending)).map(|_| ())
@@ -161,6 +190,10 @@ mod tests {
             started: 5,
             ending: None,
             written: 0,
+            flags: vec![],
+            resuming: None,
+            agent_pid: None,
+            agent_token: None,
         }
     }
 
@@ -172,6 +205,16 @@ mod tests {
 
     fn ids(s: &RestoreStore) -> Vec<String> {
         s.list().into_iter().map(|r| r.zygo_session).collect()
+    }
+
+    #[test]
+    fn a_record_without_the_newer_fields_parses() {
+        let mut v = serde_json::to_value(rec("a")).unwrap();
+        for k in ["flags", "resuming", "agent_pid", "agent_token"] {
+            v.as_object_mut().unwrap().remove(k);
+        }
+        let r: RestoreRecord = serde_json::from_value(v).unwrap();
+        assert_eq!((r.flags, r.resuming, r.agent_pid, r.agent_token), (vec![], None, None, None));
     }
 
     #[test]

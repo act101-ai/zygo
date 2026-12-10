@@ -38,6 +38,7 @@ pub(crate) struct Start {
     pub folder: PathBuf,
     pub branch: Option<String>,
     pub args: Vec<String>,
+    pub flags: Vec<String>,
 }
 
 #[cfg(unix)]
@@ -73,6 +74,10 @@ impl Open {
             started: now,
             ending: None,
             written: now,
+            flags: s.flags,
+            resuming: None,
+            agent_pid: None,
+            agent_token: None,
         };
         store.write(&rec)?;
         Ok(Open { store, session: s.session })
@@ -111,6 +116,7 @@ mod tests {
             folder: "/w".into(),
             branch: None,
             args: vec![],
+            flags: vec![],
         }
     }
 
