@@ -31,7 +31,7 @@
 | G3 | The OpenCode preflight checks `experimental.policies` · 2 🥟 | — | DONE | implementation | 63ada956; acceptance pass |
 | G4 | The preflight refuses edit rules that are not exact `edit` keys · 2 🥟 | G3 | DONE | implementation | de23370d; acceptance pass |
 | G5 | `zygo status` in a session shows the live work item · 2 🥟 | — | DONE | implementation | 1ae398c7; acceptance pass |
-| G6 | `zygo usage --modules` prints the work metrics under `work_units:` · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-6/G6; attempts=0 |
+| G6 | `zygo usage --modules` prints the work metrics under `work_units:` · 2 🥟 | — | DONE | implementation | ac90339d; acceptance pass |
 | G7 | `zygo serve` compiles each team plugin component once · 3 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-6/G7; attempts=0 |
 | G8 | The status-line tests that assert no plugin segment run without the seam · 2 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-6/G8; attempts=0 |
 | G9 | One definition of the libtest note text · 2 🥟 | — | TODO | implementation | — |
