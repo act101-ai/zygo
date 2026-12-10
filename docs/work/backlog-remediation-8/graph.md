@@ -40,7 +40,7 @@
 | F3 | A fault in the background sync child prints nothing and exits 101 (S§8.3, D18) · 2 🥟 | — | DONE | implementation | 5610ae53; acceptance pass |
 | F4 | `probe.idle` serves the first-party `zygo-mail` only (D18) · 2 🥟 | — | DONE | implementation | cf1b3213; acceptance pass |
 | F5 | `pool_high_water` in test builds only; a fifth call waits for a free instance (D18) · 2 🥟 | — | DONE | implementation | dc480bf1; acceptance pass |
-| F6 | `concurrent = true` refused without a proxy stage; non-stage calls run one at a time (D18) · 3 🥟 | F4, F5 | TODO | judgment | — |
+| F6 | `concurrent = true` refused without a proxy stage; non-stage calls run one at a time (D18) · 3 🥟 | F4, F5 | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-8/F6; attempts=0 |
 | F7 | EN1 run again on the final 0.9.7 code; design.md Changes entry: 1.4 and 1.5 are notes (D18) · 2 🥟 (risk: a live sub-check can fail for a new cause) | F1, F2, F3, F4, F5, F6, F12 | TODO | judgment | — |
 | F8 | Plugin-side walk with scanner and planted values: #3 push race, #16 lost wakeup (D18) · 5 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-8/F8; attempts=0 |
 | F9 | Plugin-side walk: #5 secret stop, #14 crash seams, #17 push between push and prune, #18 clock (D18) · 5 🥟 | F8 | TODO | implementation | — |
