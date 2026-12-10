@@ -266,6 +266,8 @@ pub fn modules_text(scope: &str, report: &ModuleReport, context: &dyn Fn(Module)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginMetrics {
     pub label: String,
+    /// The plugin name when the host verified its first-party identity, else `None` (`Session::is_first_party`).
+    pub first_party: Option<String>,
     pub counts: Vec<Count>,
 }
 
@@ -284,7 +286,10 @@ pub fn plugin_metrics(ctx: &VerbCtx, rows: &str, merged: &dyn Fn() -> Option<Mer
         let label = plugins.label(&c);
         match out.iter_mut().find(|p| p.label == label) {
             Some(p) => p.counts.extend(counts),
-            None => out.push(PluginMetrics { label, counts }),
+            None => {
+                let first_party = plugins.is_first_party(&c.plugin).then(|| c.plugin.clone());
+                out.push(PluginMetrics { label, first_party, counts });
+            }
         }
     }
     out
@@ -323,15 +328,29 @@ pub fn modules_text_with(scope: &str, report: &ModuleReport, context: &dyn Fn(Mo
     }
     // PH-16: each tool that moved out of a module into a plugin of the default set keeps a block with the id of that
     // module and its call line (`PLUGIN_TOOLS`); the plugin tool has no context line.
+    // D7: the counts `work units` and `guard events` of the verified first-party `zygo-work` print in the block
+    // `work_units`, after its tool lines. The other counts of that plugin keep its own block.
+    let moved = |p: &PluginMetrics, c: &Count| p.first_party.as_deref() == Some(WORK_PLUGIN) && WORK_COUNTS.contains(&c.name.as_str());
     for (id, tools) in plugin_tool_blocks() {
         let _ = write!(o, "\n{id}:");
         for name in tools {
             tool_line(&mut o, report, id, name);
         }
+        if id == WORK_BLOCK {
+            for p in plugins {
+                for c in p.counts.iter().filter(|c| moved(p, c)) {
+                    let _ = write!(o, "\n  {}: {}", esc(&c.name), c.value);
+                }
+            }
+        }
     }
     for p in plugins {
+        let rest: Vec<&Count> = p.counts.iter().filter(|c| !moved(p, c)).collect();
+        if rest.is_empty() {
+            continue;
+        }
         let _ = write!(o, "\n{}:", esc(&p.label));
-        for c in &p.counts {
+        for c in rest {
             let _ = write!(o, "\n  {}: {}", esc(&c.name), c.value);
         }
     }
@@ -353,6 +372,15 @@ fn tool_line(o: &mut String, report: &ModuleReport, module: &str, name: &str) {
         }
     }
 }
+
+/// The first-party plugin whose counts `WORK_COUNTS` print in the block `work_units` (D7).
+const WORK_PLUGIN: &str = "zygo-work";
+
+/// The id of the block that holds them.
+const WORK_BLOCK: &str = "work_units";
+
+/// The counts of [`WORK_PLUGIN`] that the block `work_units` holds (the labels of its metrics `units` and `guard_events`).
+const WORK_COUNTS: [&str; 2] = ["work units", "guard events"];
 
 /// The order of the blocks of the modules that moved into plugins: their former order in `Module::ALL`, with
 /// `compact_tool` after `plan` (D38). A module id of `PLUGIN_TOOLS` that is not here follows them.
