@@ -21,7 +21,7 @@ use zygo_plugin_host::session::{Session, SessionOpts};
 use zygo_plugin_host::{Call, CheckResult, Contribution, Form, GitBuilder, Outcome, Point, Reply};
 
 use super::verbs::{VerbCtx, VERBS};
-use super::{print_err, print_out};
+use super::{print_err, write_out};
 
 /// The bound of the store lock and the precompile of the selection outside a session.
 const SELECT_BOUND: Duration = Duration::from_secs(5);
@@ -204,17 +204,21 @@ pub(crate) fn local_merged(paths: &Paths) -> Option<Merged> {
 pub fn run_code(name: &str, args: &[String], tty: bool) -> Option<i32> {
     let paths = Paths::from_env();
     let opts = SessionOpts { cli: true, ..Default::default() };
-    let found = open_with(&paths, SessionDir::from_env().as_ref(), &|| local_merged(&paths), opts)
-        .and_then(|plugins| plugins.contributions(Point::Verb).into_iter().find(|c| c.name == name).map(|c| (plugins, c)));
+    let owner = default_set_owner(&paths, name);
+    let found = verb_of(&paths, name, owner.as_deref(), &opts);
     let Some((mut plugins, c)) = found else {
-        let owner = default_set_owner(&paths, name)?;
+        let owner = owner?;
         print_err(&format!("zygo {}: the plugin {} is not loaded; zygo plugins shows the plugins of the default set\n", esc(name), esc(&owner)));
         return Some(1);
     };
     match plugins.call_as(&c, Call::Verb { args: args.to_vec(), tty }, Form::Cli) {
         Outcome::Contributed(Reply::Verb(o)) => {
-            print_out(&esc_lines(&o.stdout));
+            let wrote = write_out(&esc_lines(&o.stdout));
             print_err(&esc_lines(&o.stderr));
+            if let Err(e) = wrote {
+                print_err(&format!("zygo {}: cannot write: {}\n", esc(name), esc(&e.to_string())));
+                return Some(1);
+            }
             Some(o.code)
         }
         Outcome::Contributed(_) => {
@@ -226,6 +230,26 @@ pub fn run_code(name: &str, args: &[String], tty: bool) -> Option<i32> {
             Some(1)
         }
     }
+}
+
+/// The plugins that give the verb `name` and its contribution. With `owner` (the default-set plugin that declares the
+/// verb), only that plugin as its first-party identity gives it, whatever its toggle (HC§6.3; D64), never a plugin of
+/// that name from another source; the plugins of the session's set come first, then those of the user config (a
+/// launch before PH-21 has no such plugin in its set). With no owner, the first plugin that contributes the verb.
+fn verb_of(paths: &Paths, name: &str, owner: Option<&str>, opts: &SessionOpts) -> Option<(Plugins, Contribution)> {
+    let from_env = SessionDir::from_env();
+    let mut tries = vec![from_env.as_ref()];
+    if owner.is_some() && from_env.is_some() {
+        tries.push(None);
+    }
+    tries.into_iter().find_map(|sd| {
+        let plugins = open_with(paths, sd, &|| local_merged(paths), opts.clone())?;
+        let c = match owner {
+            Some(o) => plugins.session.first_party_contribution(Point::Verb, o, name),
+            None => plugins.contributions(Point::Verb).into_iter().find(|c| c.name == name),
+        }?;
+        Some((plugins, c))
+    })
 }
 
 /// The plugin of the default set whose manifest in the plugin store declares the verb `name` (`zygo_verbs`), if any:

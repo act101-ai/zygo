@@ -57,12 +57,18 @@ use client::opencode::LaunchOpenCode;
 use verbs::{VerbCtx, VERBS};
 pub use zygo_config::display::EscapedLines;
 
+/// Writes `text` to stdout and flushes; the error of a failed write is the result.
+pub fn write_out(text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    out.write_all(text.as_bytes()).and_then(|()| out.flush())
+}
+
 /// Writes `text` to stdout and flushes. A closed reader (`BrokenPipe`) ends the write silently; any other error is one
 /// stderr line. Never panics and never changes the exit status (`print!` panics on any write error).
 pub fn print_out(text: &str) {
     use std::io::Write;
-    let mut out = std::io::stdout().lock();
-    if let Err(e) = out.write_all(text.as_bytes()).and_then(|()| out.flush())
+    if let Err(e) = write_out(text)
         && e.kind() != std::io::ErrorKind::BrokenPipe
     {
         let _ = writeln!(std::io::stderr(), "zygo: cannot write to stdout: {e}");

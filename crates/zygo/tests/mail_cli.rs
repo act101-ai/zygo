@@ -198,6 +198,73 @@ mod unix {
         assert!(!dir(&h).join(KEY).join("new").exists() || store::unread(&dir(&h), KEY).unwrap() == 0);
     }
 
+    /// A session folder in the harness whose set is the default set with `edit` applied, and the env that names it.
+    fn session_env(h: &Harness, edit: &dyn Fn(&mut zygo_core::plugin_set::ActiveSet)) -> Vec<(&'static str, std::ffi::OsString)> {
+        let sd = zygo_core::session_dir::SessionDir::new(h.root.join("session"));
+        sd.create().unwrap();
+        let mut set = zygo_plugins::testing::default_set_active(&h.paths, &["mail"]).unwrap();
+        edit(&mut set);
+        set.save(&sd).unwrap();
+        vec![("ZYGO_SESSION_DIR", sd.root.clone().into_os_string()), ("ZYGO_SESSION", "01TESTSESSION".into())]
+    }
+
+    fn run_env(h: &Harness, args: &[&str], env: &[(&'static str, std::ffi::OsString)]) -> Output {
+        let extra: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+        run(h, args, &extra)
+    }
+
+    /// D64, H1: a plugin named `zygo-mail` of another marketplace does not serve `zygo mail`.
+    #[test]
+    fn a_same_named_plugin_of_another_marketplace_does_not_serve_mail() {
+        let h = Harness::no_tmux();
+        ws(&h);
+        // No user-config selection, so the fallback to it finds nothing either.
+        std::fs::write(&h.paths.config_file, crate::common::workspace::NO_MARKETPLACE).unwrap();
+        let env = session_env(&h, &|set| set.plugins.iter_mut().filter(|p| p.name == "zygo-mail").for_each(|p| p.marketplace = "aaa".into()));
+        let o = run_env(&h, &["mail", "ls"], &env);
+        assert_eq!((o.status.code(), out(&o)), (Some(1), String::new()), "{}", err(&o));
+        assert_eq!(
+            err(&o).lines().last().unwrap(),
+            "zygo mail: the plugin zygo-mail is not loaded; zygo plugins shows the plugins of the default set"
+        );
+    }
+
+    /// HC§6.3, M1: the verb `mail` runs with the toggle `mail` off.
+    #[test]
+    fn mail_runs_with_the_mail_toggle_off() {
+        let h = Harness::no_tmux();
+        ws(&h);
+        h.config("[features]\nmail = false");
+        let env = session_env(&h, &|set| set.toggles.clear());
+        let o = run_env(&h, &["mail", "ls"], &env);
+        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    }
+
+    /// M2: a session set with no `zygo-mail` falls back to the selection of the user config.
+    #[test]
+    fn a_session_set_without_zygo_mail_falls_back_to_the_user_config() {
+        let h = Harness::no_tmux();
+        ws(&h);
+        let env = session_env(&h, &|set| set.plugins.retain(|p| p.name != "zygo-mail"));
+        let o = run_env(&h, &["mail", "ls"], &env);
+        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    }
+
+    /// M3, R2: a failed write of the verb's stdout is not a success.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn watch_exits_1_when_the_write_fails() {
+        let h = Harness::no_tmux();
+        let w = ws(&h);
+        put(&h, &w, "elena", "s1", "b1", 1);
+        let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let mut c = h.zygo(&["mail", "watch", "elena", "--timeout", "1500s"], &[("ZYGO_WORKSPACE", OsStr::new(WS_ID))]);
+        let o = c.stdout(Stdio::from(full)).output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+        assert!(err(&o).contains("cannot write"), "{}", err(&o));
+        assert_eq!(store::unread(&dir(&h), KEY).unwrap(), 1);
+    }
+
     /// PH-21: with no plugin of the default set that declares the verb (an empty store), `zygo mail` keeps the CLI's own
     /// error for an unknown subcommand.
     #[test]
