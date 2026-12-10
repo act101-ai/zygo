@@ -43,3 +43,4 @@
 | Date | Event |
 |------|-------|
 | 2026-12-09 | Graph created from design.md. |
+| 2026-12-09 | Review: 3 important, 5 nits; fix pass merged (659d0346, 978f0e65, 65d371d6, c679a3e8, 5dfbf424, 0e87b876); floor passes on 7ed02f9a. |
