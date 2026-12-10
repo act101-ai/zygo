@@ -32,7 +32,7 @@
 |----|------|---------|-------|------------|------|
 | H1 | The plugin workspace hook proves each dispatch rule of the core hook, and the binary proves the dispatcher rules (PH-23, part 1) · 5 🥟 | — | DONE | judgment | f9bf9931; acceptance pass |
 | H7 | The dead core workspace dispatch and the core tests that drove only it are deleted (PH-23, part 2) · 3 🥟 | H1 | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-7/H7; attempts=0 |
-| H2 | Overlapping Claude Code sessions on one config folder keep the user's default model · 8 🥟 | H3 | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-7/H2; attempts=0 |
+| H2 | Overlapping Claude Code sessions on one config folder keep the user's default model · 8 🥟 | H3 | DONE | judgment | 492beded; acceptance pass |
 | H3 | A leaderless background group with a member recorded at Bash call end is killed at stop · 5 🥟 | — | DONE | judgment | 29a6e85b; acceptance pass |
 | H4 | The gpt-5.6 openai routes price prompts above 272,000 input tokens with the long-context tier · 2 🥟 | — | DONE | mechanical | 1c7b7d51; acceptance pass |
 | H5 | Two processes that open a new usage store at once both get a usable store · 3 🥟 | — | DONE | implementation | 4ea40bf0; acceptance pass |
