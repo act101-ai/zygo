@@ -128,20 +128,7 @@ fi
 # --en1 isolation gate (before lib.sh and before any program): the run needs a namespace with the loopback
 # device only. EN1_NS=1 marks the second start, inside it; the check below runs then, and also when a caller
 # sets EN1_NS=1 by hand. It reads files only and makes no lookup.
-# EN1_SOCKS: the local sockets that can make a name lookup or reach a service outside the namespace: the
-# systemd-resolved socket, the nscd socket, the avahi socket, the D-Bus system bus. The second start hides each
-# (a tmpfs over the folders of the first two, /dev/null bound over the other two, when present).
-EN1_SOCKS="/run/systemd/resolve/io.systemd.Resolve /run/nscd/socket /run/avahi-daemon/socket /run/dbus/system_bus_socket"
-# en1_open: 0 when a route, a network device other than lo or a socket of EN1_SOCKS is seen (or a table of the
-# network is unreadable)
-en1_open() {
-  [ -r /proc/net/route ] && [ -r /proc/net/dev ] || return 0
-  [ "$(sed 1d /proc/net/route | grep -c .)" -eq 0 ] || return 0
-  [ ! -r /proc/net/ipv6_route ] || ! awk '$10 != "lo"' /proc/net/ipv6_route | grep -q . || return 0
-  [ "$(sed 1,2d /proc/net/dev | sed 's/:.*//; s/^ *//' | grep -vxc lo)" -eq 0 ] || return 0
-  for _s in $EN1_SOCKS; do [ ! -S "$_s" ] || return 0; done
-  return 1
-}
+. "$(dirname "$0")/live-mail_lib.sh"   # EN1_SOCKS, en1_open, run_procs, EN1_TOOL, en1_cause
 if [ "$MODE" = en1 ]; then
   if [ "${EN1_NS:-}" != 1 ]; then
     { [ "$(uname -s)" = Linux ] && command -v unshare >/dev/null; } || { echo "live: --en1 needs Linux and unshare (a loopback-only network)"; exit 1; }
@@ -158,29 +145,6 @@ live_traps
 set +e   # a failed command is a result here; every wait and every test handles its own status
 ZP_PRIV="" SOCK="" TMUX_BIN="" BASE="" STARTED=0 C="" SP="" name="" CCD="" U=""
 tm() { LC_ALL=C "$TMUX_BIN" -S "$SOCK" -f /dev/null "$@"; }
-# run_procs <folder> [<argv words>]: the ids of the processes (not this shell) whose working folder is <folder> or
-# a folder under it (a path boundary: <folder>-x is not under <folder>); the arguments of a process alone never
-# select it. With <argv words>, only those whose program is named zygo and whose arguments after the program are
-# these words (Linux /proc; read only).
-run_procs() {
-  python3 -I - "$$" "$@" <<'PY'
-import os, sys
-me, top, want = sys.argv[1], os.path.realpath(sys.argv[2]), sys.argv[3:]
-for p in os.listdir("/proc"):
-    if not p.isdigit() or p == me or p == str(os.getpid()):
-        continue
-    try:
-        argv = open("/proc/%s/cmdline" % p, "rb").read().split(b"\0")[:-1]
-        argv = [a.decode("utf-8", "replace") for a in argv]
-        cwd = os.path.realpath(os.readlink("/proc/%s/cwd" % p))
-    except OSError:
-        continue
-    if not (cwd == top or cwd.startswith(top + "/")):
-        continue
-    if not want or (argv and os.path.basename(argv[0]) == "zygo" and argv[1:] == want):
-        print(p)
-PY
-}
 # en_sweep (--en1): end every process of the run folder (TERM, then KILL after 2 s)
 en_sweep() {
   [ -n "$BASE" ] && [ -d "$BASE" ] || return 0
@@ -493,50 +457,7 @@ for f in glob.glob(os.path.join(sys.argv[1], "[0-9]*.json")):
 print(n)
 PY
 }
-EN1_TOOL=toolu_en1_00_bash   # the tool-use id of the watch call (steps.py: toolu_<prefix>_<step>_<tool>)
 hooks_n() { ls "$HK" 2>/dev/null | grep -Ec '^[0-9]+-.*\.json$'; }   # the count of saved hook inputs
-# en1_cause <hook inputs at the mark> <main-loop requests at the mark>: JSON {hook, req, last}, each yes or no: a
-# UserPromptSubmit input of the main loop saved after the mark, the first main-loop request after the mark (any
-# message), and that request's last message hold Claude Code's task notification of the watch call: the words
-# <task-notification>, <tool-use-id>EN1_TOOL</tool-use-id> and <status>completed</status>.
-en1_cause() {
-  python3 -I - "$HK" "$RUN/rec" "$1" "$2" "$EN1_TOOL" <<'PY'
-import glob, json, os, re, sys
-hk, rec, hmark, mmark, tool = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]
-words = ["<task-notification>", "<tool-use-id>%s</tool-use-id>" % tool, "<status>completed</status>"]
-holds = lambda s: all(w in s for w in words)
-out = {"hook": "no", "req": "no", "last": "no"}
-for f in sorted(os.listdir(hk)):
-    m = re.match(r"^([0-9]+)-UserPromptSubmit-main\.json$", f)
-    if not m or int(m.group(1)) <= hmark:
-        continue
-    try:
-        p = json.load(open(os.path.join(hk, f))).get("prompt")
-    except (OSError, ValueError, AttributeError):
-        continue
-    if isinstance(p, str) and holds(p):
-        out["hook"] = "yes"
-k = 0
-for f in sorted(glob.glob(os.path.join(rec, "[0-9]*.json"))):
-    try:
-        r = json.load(open(f))
-    except (OSError, ValueError):
-        continue
-    b, h = r.get("body"), r.get("headers") or {}
-    if not (isinstance(b, dict) and b.get("tools") and "x-claude-code-agent-id" not in h and "x-claude-code-compaction" not in h):
-        continue
-    k += 1
-    if k > mmark:
-        msgs = b.get("messages") or [None]
-        # the JSON escapes of quotes and new lines undone, so the words match the text of a message
-        texts = json.dumps(msgs, ensure_ascii=False).replace("\\\"", "\"").replace("\\n", "\n")
-        out["req"] = "yes" if holds(texts) else "no"
-        last = json.dumps(msgs[-1], ensure_ascii=False).replace("\\\"", "\"").replace("\\n", "\n")
-        out["last"] = "yes" if holds(last) else "no"
-        break
-print(json.dumps(out))
-PY
-}
 mains_gt() { [ "$(main_reqs)" -gt "$1" ]; }
 stops_gt() { [ "$(nhook "$HK" Stop-main)" -gt "$1" ]; }
 watch_runs() { [ -n "$(run_procs "$RUN" mail watch --timeout 12h)" ]; }

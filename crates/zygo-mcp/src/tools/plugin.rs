@@ -148,6 +148,11 @@ impl Tool for PluginTool {
         Some(self.plugin.clone())
     }
 
+    fn first_party_plugin(&self) -> Option<String> {
+        let session = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+        session.is_first_party(&self.contribution.plugin).then(|| self.contribution.plugin.clone())
+    }
+
     /// The plugin's `call(name, args)`. Arguments that the input schema refuses ([`invalid_params`]) are invalid
     /// params, with no call. A result with `is-error` is an error result with the plugin's text; a fault is an error
     /// result that names the plugin (PH§6.5).

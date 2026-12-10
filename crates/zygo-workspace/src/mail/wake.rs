@@ -24,9 +24,6 @@ const PANE_OPTION: &str = "@zygo-pane";
 const WS_OPTION: &str = "@zygo-ws";
 /// The bound of one proxy status call of the sender, the drain's bound for the same AU26 read (M§7.3 "Waits").
 const STATUS_BOUND: Duration = Duration::from_secs(2);
-/// The bound of the proxy status read and of the wake lock on a hook path: the OpenCode `stop` call and the
-/// `mail-wake` event (M§7.3 "Waits"; AU56 `activity::LOCK_BOUND`).
-pub const HOOK_BOUND: Duration = Duration::from_secs(1);
 /// The last try of a wake that meets the quiet window or `wake_gap`: the first wake is try 1, its retries 2 to 4
 /// (M§7.3). Four tries let a chain of quiet window, gap and quiet window again still end in a wake (FX-35 F1).
 pub const MAX_TRIES: u8 = 4;
@@ -164,7 +161,7 @@ pub fn wake(store: &Store, ws: &Workspace, mux: &dyn Multiplexer, key: &str, gap
         Ready::Quiet(left) => return Outcome::Quiet(left),
     }
     // The sender waits for the lock (A1): a holder that woke the pane wrote `woken_at`, so the gap rule below skips.
-    // The hold is bounded by the tmux call bounds. A hook waits at most `HOOK_BOUND` (M§7.3 "Waits").
+    // The hold is bounded by the tmux call bounds. A hook path passes its own, shorter bound (M§7.3 "Waits").
     let _lock = match lock_file(&md.join(LOCK), lock_bound) {
         Ok(Some(f)) => f,
         Ok(None) => return fail(&"wake.lock not taken"),

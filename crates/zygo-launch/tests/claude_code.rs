@@ -2560,3 +2560,207 @@ fn yolo_keeps_user_permissions_keys_but_not_deny_instead_of_prompting() {
         assert_eq!(settings(&fx)["permissions"], want, "{yolo}");
     }
 }
+
+// G12 (D13-D18): `build` marks the launch folder as trusted in Claude Code's state file.
+
+fn trust_entry(file: &Path, key: &Path) -> Value {
+    let v: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    v["projects"][key.to_str().unwrap()].clone()
+}
+
+fn trust_set(e: &Value) -> bool {
+    e["hasTrustDialogAccepted"] == json!(true) && e["hasCompletedProjectOnboarding"] == json!(true)
+}
+
+/// `build`, then the step that the launcher runs after the preflight; its lines join the spec lines.
+fn trust_build(fx: &Fx, c: &LaunchCtx) -> zygo_launch::ChildSpec {
+    let cc = cc(fx);
+    let mut spec = cc.build(c).expect("build returns Ok");
+    spec.lines.extend(cc.after_preflight(c));
+    spec
+}
+
+#[cfg(unix)]
+#[test]
+fn trust_is_not_written_when_the_preflight_refuses() {
+    let fx = fx();
+    put(&fx.cwd.join(".claude/settings.json"), r#"{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}"#);
+    script(&fx, "claude", "exit 0");
+    let o = launch_opts(&fx, &[]);
+    let err = stderr_of(&o);
+    assert_eq!(Launcher::run(&cc(&fx), o).code, 2, "{}", text_of(&err));
+    assert!(!fx.home.join(".claude.json").exists(), "a refused launch leaves the state file alone");
+}
+
+#[cfg(unix)]
+#[test]
+fn trust_warning_line_is_printed_by_a_launch() {
+    let fx = fx();
+    std::fs::write(fx.home.join(".claude.json"), "{not json").unwrap();
+    script(&fx, "claude", "exit 0");
+    let o = launch_opts(&fx, &[]);
+    let err = stderr_of(&o);
+    assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
+    assert!(text_of(&err).contains("cannot set the folder trust"), "{}", text_of(&err));
+}
+
+#[test]
+fn trust_home_file_gets_the_folder_as_given_and_canonical() {
+    let fx = fx();
+    let link = fx.root.join("link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&fx.cwd, &link).unwrap();
+    #[cfg(not(unix))]
+    let link = fx.cwd.clone();
+    let mut c = ctx(&fx, "");
+    c.cwd = link.clone();
+    trust_build(&fx, &c);
+    let file = fx.home.join(".claude.json");
+    assert!(trust_set(&trust_entry(&file, &link)));
+    assert!(trust_set(&trust_entry(&file, &fx.cwd)));
+    let v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(v.as_object().unwrap().keys().collect::<Vec<_>>(), ["projects"], "a new file holds only projects");
+}
+
+#[test]
+fn trust_config_dir_holds_the_file_and_home_gets_none() {
+    let fx = fx();
+    let ccd = fx.root.join("ccd");
+    let mut c = ctx(&fx, "");
+    c.env.0.push(("CLAUDE_CONFIG_DIR".into(), ccd.clone().into_os_string()));
+    trust_build(&fx, &c);
+    assert!(trust_set(&trust_entry(&ccd.join(".claude.json"), &fx.cwd)));
+    assert!(!fx.home.join(".claude.json").exists());
+}
+
+#[test]
+fn trust_relative_config_dir_is_joined_to_the_launch_folder() {
+    let fx = fx();
+    let mut c = ctx(&fx, "");
+    c.env.0.push(("CLAUDE_CONFIG_DIR".into(), "rel".into()));
+    trust_build(&fx, &c);
+    assert!(trust_set(&trust_entry(&fx.cwd.join("rel/.claude.json"), &fx.cwd)));
+    assert!(!fx.home.join(".claude.json").exists());
+}
+
+#[test]
+fn trust_keeps_every_other_key() {
+    let fx = fx();
+    let file = fx.home.join(".claude.json");
+    let other = fx.root.join("other");
+    let before = json!({
+        "numStartups": 7,
+        "oauthAccount": {"x": 1},
+        "projects": {
+            other.to_str().unwrap(): {"allowedTools": ["a"], "hasTrustDialogAccepted": false},
+            fx.cwd.to_str().unwrap(): {"allowedTools": ["b"], "hasTrustDialogAccepted": false, "lastCost": 1.5}
+        }
+    });
+    std::fs::write(&file, before.to_string()).unwrap();
+    trust_build(&fx, &ctx(&fx, ""));
+    let after: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(after["numStartups"], 7);
+    assert_eq!(after["oauthAccount"], json!({"x": 1}));
+    assert_eq!(after["projects"][other.to_str().unwrap()], before["projects"][other.to_str().unwrap()]);
+    let e = &after["projects"][fx.cwd.to_str().unwrap()];
+    assert!(trust_set(e));
+    assert_eq!((&e["allowedTools"], &e["lastCost"]), (&json!(["b"]), &json!(1.5)));
+}
+
+#[cfg(unix)]
+#[test]
+fn trust_linked_worktree_also_gets_the_main_root() {
+    let fx = fx();
+    let main = fx.root.join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    git(&main, &["init", "-q"]);
+    git(&main, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "i"]);
+    let linked = fx.root.join("linked");
+    git(&main, &["worktree", "add", "-q", linked.to_str().unwrap()]);
+    let mut c = ctx(&fx, "");
+    c.cwd = linked.clone();
+    trust_build(&fx, &c);
+    let file = fx.home.join(".claude.json");
+    assert!(trust_set(&trust_entry(&file, &linked)));
+    assert!(trust_set(&trust_entry(&file, &main)));
+}
+
+#[cfg(unix)]
+#[test]
+fn trust_repo_at_the_home_root_gives_no_home_key() {
+    let fx = fx();
+    git(&fx.home, &["init", "-q"]);
+    let proj = fx.home.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let mut c = ctx(&fx, "");
+    c.cwd = proj.clone();
+    trust_build(&fx, &c);
+    let file = fx.home.join(".claude.json");
+    assert!(trust_set(&trust_entry(&file, &proj)));
+    let v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert!(v["projects"].get(fx.home.to_str().unwrap()).is_none(), "{v}");
+}
+
+#[test]
+fn trust_writers_at_once_keep_every_entry() {
+    let fx = fx();
+    let dirs: Vec<PathBuf> = (0..8).map(|i| fx.root.join(format!("proj{i}"))).collect();
+    std::thread::scope(|s| {
+        for d in &dirs {
+            let fx = &fx;
+            s.spawn(move || {
+                std::fs::create_dir_all(d).unwrap();
+                let mut c = ctx(fx, "");
+                c.cwd = d.clone();
+                assert!(cc(fx).after_preflight(&c).is_empty());
+            });
+        }
+    });
+    let file = fx.home.join(".claude.json");
+    for d in &dirs {
+        assert!(trust_set(&trust_entry(&file, d)), "{}", d.display());
+    }
+}
+
+#[test]
+fn trust_file_that_cannot_be_used_keeps_its_bytes() {
+    for (name, bytes) in [("array", "[1, 2]\n"), ("garbage", "{not json"), ("projects", "{\"projects\": 3}"), ("entry", "{\"projects\": {\"X\": 1}}")]
+    {
+        let fx = fx();
+        let file = fx.home.join(".claude.json");
+        let bytes = bytes.replace('X', fx.cwd.to_str().unwrap());
+        std::fs::write(&file, &bytes).unwrap();
+        let spec = trust_build(&fx, &ctx(&fx, ""));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), bytes, "{name}");
+        assert!(spec.lines.iter().any(|l| l.contains("trust")), "{name}: one warning line");
+        assert!(!std::fs::read_dir(&fx.home).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("zygo")), "{name}: no temp file");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn trust_symlinked_file_stays_a_link_and_the_target_is_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fx();
+    let target = fx.root.join("dotfiles/claude.json");
+    put(&target, r#"{"keep":true}"#);
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let file = fx.home.join(".claude.json");
+    std::os::unix::fs::symlink(&target, &file).unwrap();
+    trust_build(&fx, &ctx(&fx, ""));
+    assert!(std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink());
+    assert!(trust_set(&trust_entry(&target, &fx.cwd)));
+    let v: Value = serde_json::from_slice(&std::fs::read(&target).unwrap()).unwrap();
+    assert_eq!(v["keep"], true);
+    assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o640);
+}
+
+#[test]
+fn trust_second_build_leaves_a_trusted_file_unchanged() {
+    let fx = fx();
+    trust_build(&fx, &ctx(&fx, ""));
+    let file = fx.home.join(".claude.json");
+    let first = std::fs::read(&file).unwrap();
+    trust_build(&fx, &ctx(&fx, ""));
+    assert_eq!(std::fs::read(&file).unwrap(), first);
+}

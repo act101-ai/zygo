@@ -19,7 +19,7 @@ use zygo_core::Agent;
 use zygo_plugin_host::session::Session as PluginSession;
 use zygo_plugin_host::testing::component;
 use zygo_plugin_host::{GitBuilder, Manifest, PluginSource};
-use zygo_proxy::plugin_stage::{SessionStages, TeamPlugins};
+use zygo_proxy::plugin_stage::{team_compiles, SessionStages, TeamPlugins, TeamStages};
 use zygo_proxy::redact_stage::RedactLimits;
 use zygo_proxy::serve::{self, ServeHandle, ServeOpts};
 use zygo_proxy::server::StartOpts;
@@ -454,8 +454,19 @@ fn team_plugin(name: &str) -> Option<Plugin> {
     match name {
         "team:team-a" => Some(plugin("team-a", Req::Tag("team_a"))),
         "team:team-b" => Some(plugin("team-b", Req::Tag("team_b"))),
+        "team:team-count" => Some(plugin("team-count", Req::Tag("team_count"))),
+        "team:team-bad" => Some(plugin("team-bad", Req::Pass)),
         _ => None,
     }
+}
+
+/// The source of a team plugin; `team-bad` holds bytes that are no component.
+fn team_source(p: &Plugin) -> PluginSource {
+    let mut s = source("team", p);
+    if p.name == "team-bad" {
+        s.wasm = b"not a component".to_vec();
+    }
+    s
 }
 
 fn serve_config(d: &Path, up: &Upstream, hash: &str, enable: &[&str]) {
@@ -471,7 +482,7 @@ fn serve_with(enable: &[&str]) -> Srv {
     serve_config(d.path(), &up, &hash, enable);
     let ctx = LoadContext { paths: paths(d.path()), repo: None, team: None };
     let loader: TeamPlugins =
-        Arc::new(|cfg: &Merged| cfg.config.plugins.enable.iter().filter_map(|id| team_plugin(id)).map(|p| source("team", &p)).collect());
+        Arc::new(|cfg: &Merged| cfg.config.plugins.enable.iter().filter_map(|id| team_plugin(id)).map(|p| team_source(&p)).collect());
     let h = serve::start(ServeOpts {
         listen: "127.0.0.1:0".into(),
         tls: None,
@@ -574,4 +585,35 @@ fn a_server_reload_with_a_changed_team_plugin_list_applies_at_the_next_session()
     assert_eq!(seen(&bodies[1]), ["seen_team_b"], "the next session gets the new list");
     assert_eq!(team_rows(&s, &before)[0]["plugin_set"], set_id_of(&["team-a"]).as_str());
     assert_eq!(team_rows(&s, &after)[0]["plugin_set"], set_id_of(&["team-b"]).as_str());
+}
+
+#[test] // D8: one compile of a team component for all the sessions of a served config
+fn two_team_sessions_compile_each_team_component_once() {
+    let s = serve_with(&["team:team-count"]);
+    let (a, b) = (team_grant(&s), team_grant(&s));
+    for g in [&a, &b] {
+        assert_eq!(post(s.h.url(), g, &[], &body(json!("hi"))).0, 200);
+    }
+    for got in s.up.bodies() {
+        let v: Value = serde_json::from_slice(&got).unwrap();
+        assert!(v.get("seen_team_count").is_some(), "the team stage ran in each session");
+    }
+    assert_eq!(team_compiles("digest-team-count"), 1);
+}
+
+#[test] // D8: a team component that does not compile is refused, with its line, in each session
+fn a_team_component_that_does_not_compile_gives_its_refusal_in_each_session() {
+    let d = TempDir::new().unwrap();
+    let up = Upstream::start();
+    let (_, hash) = new_token();
+    serve_config(d.path(), &up, &hash, &["team:team-bad"]);
+    let m = load(&LoadContext { paths: paths(d.path()), repo: None, team: None }).unwrap();
+    let loader: TeamPlugins =
+        Arc::new(|cfg: &Merged| cfg.config.plugins.enable.iter().filter_map(|id| team_plugin(id)).map(|p| team_source(&p)).collect());
+    let t = TeamStages::load(&loader, &m, None);
+    let lines: Vec<Vec<String>> = ["s1", "s2"].iter().map(|id| t.session_for_test(id, None).unwrap().refusals()).collect();
+    assert_eq!(lines[0].len(), 1, "{lines:?}");
+    assert!(lines[0][0].contains("not a valid component"), "{lines:?}");
+    assert_eq!(lines[0], lines[1]);
+    assert_eq!(team_compiles("digest-team-bad"), 1);
 }

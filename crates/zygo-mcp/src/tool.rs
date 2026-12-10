@@ -48,6 +48,10 @@ pub trait Tool: Send + Sync {
     fn plugin_label(&self) -> Option<String> {
         None
     }
+    /// The name of the plugin that makes this tool when the host verified its first-party identity; else `None`.
+    fn first_party_plugin(&self) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]

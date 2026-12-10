@@ -15,6 +15,8 @@ pub use zygo_results::shape::{Shaper, Step};
 pub mod dedup;
 #[path = "../../../../plugins/zygo-shaping/src/filters.rs"]
 pub mod filters;
+#[path = "../../../../plugins/zygo-shaping/src/note.rs"]
+pub mod note;
 #[path = "../../../../plugins/zygo-shaping/src/runner.rs"]
 pub mod runner;
 

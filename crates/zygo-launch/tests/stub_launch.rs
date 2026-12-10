@@ -9,7 +9,6 @@ use std::path::PathBuf;
 use harness::*;
 use serde_json::{json, Value};
 use zygo_launch::launcher::LaunchOutcome;
-use zygo_launch::AgentAdapter;
 
 const SET: [&str; 12] = [
     "ANTHROPIC_BASE_URL",
@@ -517,7 +516,8 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
             "PreToolUse": [h(Some("Edit|Write|NotebookEdit|Skill"), "role-guard"), h(Some("Edit|Write|NotebookEdit|Read|Bash"), "guard"),
                            h(Some("mcp__zygo__work_begin"), "work --event begin"), h(Some("mcp__zygo__work_verdict"), "work --event verdict"),
                            h(Some("mcp__zygo__plan_status"), "work --event status")],
-            "PostToolUse": [h(Some("Bash|Read|Grep|Glob|WebFetch"), "trim"), h(Some("*"), "work")],
+            // D13 of backlog remediation 7: the Bash row of `guard` comes after `trim`.
+            "PostToolUse": [h(Some("Bash|Read|Grep|Glob|WebFetch"), "trim"), h(Some("Bash"), "guard"), h(Some("*"), "work")],
             "PostToolUseFailure": [h(Some("*"), "work")],
             "SubagentStop": [h(None, "guard"), h(None, "work")],
             "SubagentStart": [h(None, "session-start")],
@@ -598,12 +598,27 @@ fn launch_leaves_the_users_own_files_untouched() {
     put(rig.cwd.join(".claude/settings.local.json"), r#"{"theme":"dark"}"#);
     put(rig.user.join(".config/opencode/opencode.json"), r#"{"theme":"tokyonight"}"#);
     put(rig.cwd.join(".opencode/opencode.json"), r#"{"theme":"tokyonight"}"#);
-    let before = (tree(&rig.user), tree(&rig.cwd));
-    for (adapter, v) in [(&claude(&rig) as &dyn AgentAdapter, CLAUDE_VERSION), (&opencode(&rig), OPENCODE_VERSION)] {
-        let r = launch(&rig, adapter, v, |_| {});
-        assert_eq!(r.code, 0, "{}", r.stderr);
-        assert_eq!((tree(&rig.user), tree(&rig.cwd)), before);
+    let (user, cwd) = (tree(&rig.user), tree(&rig.cwd));
+    // G12 (D13, D16, D17 of backlog remediation 6): the Claude Code launch adds only the state file `.claude.json`, with
+    // only the folder trust entries, and the empty zygo lock file of the state file. The user's own files keep their bytes.
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |_| {});
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let mut after = tree(&rig.user);
+    let state: Value = serde_json::from_slice(&after.remove(".claude.json").expect("the trust state file")).unwrap();
+    assert_eq!(after.remove(".claude.json.zygo-lock"), Some(vec![]));
+    assert_eq!((after, tree(&rig.cwd)), (user, cwd));
+    let projects = state.as_object().filter(|m| m.len() == 1).and_then(|m| m["projects"].as_object()).expect("only `projects`");
+    let folder = rig.cwd.canonicalize().unwrap();
+    assert!(projects.contains_key(rig.cwd.to_str().unwrap()), "{state}");
+    for (k, v) in projects {
+        assert_eq!(PathBuf::from(k).canonicalize().unwrap(), folder, "{k}");
+        assert_eq!(v, &json!({"hasTrustDialogAccepted": true, "hasCompletedProjectOnboarding": true}), "{k}");
     }
+    // The OpenCode launch changes no file (D18 of backlog remediation 6: trust is Claude Code only).
+    let (user, cwd) = (tree(&rig.user), tree(&rig.cwd));
+    let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |_| {});
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!((tree(&rig.user), tree(&rig.cwd)), (user, cwd));
 }
 
 #[test]

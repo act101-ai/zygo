@@ -3173,6 +3173,24 @@ fn stub_hook_helper_accepts_a_child_that_exits_before_it_reads_stdin() {
     assert_eq!(refused, (String::new(), "zygo hook: unknown agent `bogus` (claude-code or opencode)\n".to_string(), Some(0)));
 }
 
+// G11, D12: `stub-hook` serves `hook session-start` only. A `hook workspace` argv, `--event message` included, is an
+// unknown argv: one `stub-hook:` line on stderr, nothing on stdout and exit code 2.
+#[cfg(unix)]
+#[test]
+fn stub_hook_refuses_hook_workspace() {
+    let fx = fx();
+    let home = fx.root.join("home");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_stub-hook"))
+        .args(["hook", "workspace", "--agent", "opencode", "--event", "message"])
+        .env("ZYGO_STUB_HOOK_PATHS", &home)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!((out.status.code(), out.stdout.len()), (Some(2), 0), "{stderr}");
+    assert!(stderr.starts_with("stub-hook:") && stderr.lines().count() == 1, "{stderr}");
+}
+
 // ---- Task 4: delivery ----
 
 use std::time::{Duration, Instant};
@@ -3650,6 +3668,35 @@ fn oc2_preflight_agent_edit_rule_native() {
     passes_with("repo/opencode.jsonc", r#"{"agents":{"zygo-code":{"permissions":[{"action":"edit","resource":"*","effect":"allow"}]}}}"#, |_| {});
 }
 
+/// D5: for an agent with zygo's edit deny rule, a native `*` rule whose effect is not deny and a V1 `permission` string
+/// other than `deny` can lift the deny of `edit`, so they are refused; a `*` deny rule and the `deny` string pass.
+#[test]
+fn oc2_preflight_agent_edit_wildcard() {
+    let f = "repo/opencode.jsonc";
+    for effect in ["allow", "ask"] {
+        let t = format!(r#"{{"agents":{{"zygo-review":{{"permissions":[{{"action":"*","effect":"{effect}"}}]}}}}}}"#);
+        refused_with(f, &t, "agents.zygo-review.permissions", |_| {});
+    }
+    // an effect that is absent or not a string is not deny
+    refused_with(f, r#"{"agents":{"zygo-review":{"permissions":[{"action":"*"}]}}}"#, "agents.zygo-review.permissions", |_| {});
+    refused_with(f, r#"{"agents":{"zygo-review":{"permissions":[{"action":"*","effect":null}]}}}"#, "agents.zygo-review.permissions", |_| {});
+    for p in ["allow", "ask", "bogus"] {
+        let t = format!(r#"{{"agent":{{"zygo-review":{{"permission":"{p}"}}}}}}"#);
+        refused_with(f, &t, "agent.zygo-review.permission", |_| {});
+    }
+    passes_with(f, r#"{"agents":{"zygo-review":{"permissions":[{"action":"*","effect":"deny"}]}}}"#, |_| {});
+    passes_with(f, r#"{"agent":{"zygo-review":{"permission":"deny"}}}"#, |_| {});
+    // malformed shapes are not a rule for `*`
+    passes_with(f, r#"{"agent":{"zygo-review":{"permission":null}}}"#, |_| {});
+    passes_with(f, r#"{"agent":{"zygo-review":{"permission":7}}}"#, |_| {});
+    passes_with(f, r#"{"agents":{"zygo-review":{"permissions":"allow"}}}"#, |_| {});
+    passes_with(f, r#"{"agents":{"zygo-review":{"permissions":["*", 3, {"action":"bash","effect":"allow"}]}}}"#, |_| {});
+    // an agent outside `edit_deny` (a role that writes) passes with each form
+    passes_with(f, r#"{"agents":{"zygo-code":{"permissions":[{"action":"*","effect":"allow"}]}}}"#, |_| {});
+    passes_with(f, r#"{"agent":{"zygo-code":{"permission":"allow"}}}"#, |_| {});
+    passes_with(f, r#"{"agent":{"zygo-code":{"permission":"ask"}}}"#, |_| {});
+}
+
 #[test]
 fn oc2_preflight_provider_disable_v1() {
     refused_rule("provider_disable_v1");
@@ -3675,6 +3722,34 @@ fn oc2_preflight_allow_list_without_zygo_native() {
         "policies",
         |_| {},
     );
+}
+
+/// D10: `experimental.policies` has the shape of `policies`; a deny rule for `zygo` or `*` is refused with its own key.
+#[test]
+fn oc2_preflight_experimental_policies_deny_rule() {
+    for resource in ["zygo", "*"] {
+        refused_with(
+            "repo/.opencode/opencode.json",
+            &format!(r#"{{"experimental":{{"policies":[{{"action":"provider.use","resource":"{resource}","effect":"deny"}}]}}}}"#),
+            "experimental.policies",
+            |_| {},
+        );
+    }
+}
+
+/// D10: an allow rule, a rule for another action and a malformed `experimental` pass.
+#[test]
+fn oc2_preflight_experimental_policies_other_shapes_pass() {
+    for text in [
+        r#"{"experimental":{"policies":[{"action":"provider.use","resource":"zygo","effect":"allow"}]}}"#,
+        r#"{"experimental":{"policies":[{"action":"provider.use","resource":"openai","effect":"deny"}]}}"#,
+        r#"{"experimental":{"policies":{"action":"provider.use","resource":"zygo","effect":"deny"}}}"#,
+        r#"{"experimental":{"policies":"deny"}}"#,
+        r#"{"experimental":["policies"]}"#,
+        r#"{"experimental":null}"#,
+    ] {
+        passes_with("repo/.opencode/opencode.json", text, |_| {});
+    }
 }
 
 /// V§13 item 3: a file with none of the keys passes; so do no file and a file that cannot be parsed.

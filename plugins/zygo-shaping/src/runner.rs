@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::note;
 use super::{Runner, Shaper, Step};
 
 /// The libtest "Summary that confirms": a line `^test result: (ok|FAILED)\. \d+ passed; \d+ failed;` (O§7.6).
@@ -373,9 +374,13 @@ fn libtest_kept(text: &str, keep: &[bool]) -> Option<(String, Vec<Step>)> {
             Piece::Line(l) => out.push_str(l),
             Piece::Tests(i) => {
                 let (p, ig) = groups[i];
-                out.push_str(&format!("[zygo: {p} passed and {ig} ignored test lines hidden]\n"));
+                out.push_str(&note::tests_note(p, ig));
+                out.push('\n');
             }
-            Piece::Build => out.push_str(&format!("[zygo: {build} build progress lines hidden]\n")),
+            Piece::Build => {
+                out.push_str(&note::build_note(build));
+                out.push('\n');
+            }
         }
     }
     if out.len() >= text.len() {

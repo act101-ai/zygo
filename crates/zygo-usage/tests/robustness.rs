@@ -214,11 +214,79 @@ fn open_bounded_create_makes_a_missing_store_and_only_that() {
     assert_eq!(count(&db, "PRAGMA user_version"), 1);
     assert_eq!(count(&db, "SELECT ts FROM plugin_faults"), 5);
     drop(s);
-    // An existing file: nothing is created. A file with no schema stays without one.
+}
+
+#[test]
+fn open_bounded_create_gives_an_empty_file_its_schema() {
+    let t = Tmp::new();
     let bare = t.0.join("bare.db");
     drop(Connection::open(&bare).unwrap());
-    assert!(Store::open_bounded_create(&bare, BOUND).is_err());
-    assert_eq!(count(&bare, "SELECT count(*) FROM sqlite_master"), 0);
+    let s = Store::open_bounded_create(&bare, BOUND).unwrap();
+    assert_eq!(s.add_plugin_fault_at("S", "p", "x", "trap", 5).unwrap(), 1);
+    drop(s);
+    assert_eq!(count(&bare, "PRAGMA user_version"), 1);
+    assert_eq!(count(&bare, "SELECT count(*) FROM plugin_faults"), 1);
+}
+
+#[test]
+fn open_bounded_create_waits_for_a_short_write_lock_and_reads_version_1() {
+    let t = Tmp::new();
+    let db = t.db();
+    drop(Connection::open(&db).unwrap());
+    let holder = raw(&db);
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // The holder writes the schema and version 1 in its lock, and drops one table: a second schema write would bring it back.
+    holder.execute_batch(zygo_usage::SCHEMA).unwrap();
+    holder.execute_batch("DROP TABLE plugin_sets; PRAGMA user_version = 1").unwrap();
+    let h = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        holder.execute_batch("COMMIT").unwrap();
+    });
+    let s = Store::open_bounded_create(&db, Duration::from_secs(5)).unwrap();
+    h.join().unwrap();
+    assert_eq!(s.add_plugin_fault_at("S", "p", "x", "trap", 5).unwrap(), 1);
+    drop(s);
+    assert_eq!(count(&db, "PRAGMA user_version"), 1);
+    assert_eq!(count(&db, "SELECT count(*) FROM sqlite_master WHERE name = 'plugin_sets'"), 0);
+    // The switch to WAL was busy and is skipped: the file stays in its rollback journal mode until a full open.
+    let mode: String = raw(&db).query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+    assert_eq!(mode, "delete");
+}
+
+#[test]
+fn a_bounded_create_never_sees_the_schema_of_a_first_full_open_without_its_version() {
+    for _ in 0..8 {
+        let t = Tmp::new();
+        let db = t.db();
+        let go = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = {
+            let (db, go) = (db.clone(), go.clone());
+            std::thread::spawn(move || {
+                let mut errors = Vec::new();
+                while !go.load(std::sync::atomic::Ordering::SeqCst) {
+                    if let Err(e) = Store::open_bounded_create(&db, Duration::from_secs(5)) {
+                        errors.push(e.to_string());
+                    }
+                }
+                errors
+            })
+        };
+        Store::open(&db).unwrap();
+        go.store(true, std::sync::atomic::Ordering::SeqCst);
+        let errors = reader.join().unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(count(&db, "PRAGMA user_version"), 1);
+    }
+}
+
+#[test]
+fn open_bounded_create_leaves_a_version_0_file_with_tables_alone() {
+    let t = Tmp::new();
+    let foreign = t.0.join("foreign.db");
+    raw(&foreign).execute_batch("CREATE TABLE other (a)").unwrap();
+    assert!(Store::open_bounded_create(&foreign, BOUND).is_err());
+    assert_eq!(count(&foreign, "SELECT count(*) FROM sqlite_master"), 1);
+    assert_eq!(count(&foreign, "PRAGMA user_version"), 0);
 }
 
 #[test]

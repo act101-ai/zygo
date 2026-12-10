@@ -618,9 +618,8 @@ const ctx = {
 };
 await plugin.setup(ctx);
 let n = 0;
-let sid;
+const sid = process.env.SESSION_ID || undefined;
 for (const [type, data] of JSON.parse(process.env.EVENTS)) {
-  if (data && data.sessionID) sid = data.sessionID;
   queue.push({ id: "evt-" + ++n, created: 0, type, location: { directory: @@REPO@@ }, data });
   wake();
   await new Promise((r) => setImmediate(r));
@@ -639,11 +638,11 @@ static NODE_RUNS: AtomicUsize = AtomicUsize::new(0);
 /// `Plugin.define({ id, setup })`, one `setup(ctx)` call with a stub `ctx` (the shape of `zygo-launch`'s
 /// `tests/opencode.rs`, `V2_DRIVER`), then one bus event `{ id, type, data }` per `[type, data]` item of the JSON list
 /// `events` through `ctx.event.subscribe()`, then, when `transform`, one `session.context` hook call for the main
-/// role. Returns the printed JSON (`{"system": [...]}` with the text of each pushed part, or `{}`); exit 0 is
+/// role for the session id `session` (the driver's `SESSION_ID` environment value; empty for none). Returns the printed JSON (`{"system": [...]}` with the text of each pushed part, or `{}`); exit 0 is
 /// asserted. The driver does not call the plugin's stop function (a stop ends the queued member calls, V-C5); node
 /// exits when the last `zygo` call ended. OpenCode runs plugins in Bun; `node` runs the same file as a proxy for the
 /// plugin logic, and the live W§17 PW4 check covers the real runtime.
-pub fn node_plugin(h: &Harness, key: &str, events: &str, transform: bool) -> Value {
+pub fn node_plugin(h: &Harness, key: &str, events: &str, session: &str, transform: bool) -> Value {
     let env = stub_env(h, key);
     let dir = env["ZYGO_SESSION_DIR"].as_str().unwrap_or_else(|| panic!("no ZYGO_SESSION_DIR in {env}"));
     let plugin = format!("file://{}", Path::new(dir).join("opencode/plugins/zygo/index.js").display());
@@ -663,7 +662,7 @@ pub fn node_plugin(h: &Harness, key: &str, events: &str, transform: bool) -> Val
     for (k, v) in env.as_object().unwrap() {
         c.env(k, v.as_str().unwrap_or_default());
     }
-    c.env("EVENTS", events).env("TRANSFORM", if transform { "1" } else { "0" });
+    c.env("EVENTS", events).env("SESSION_ID", session).env("TRANSFORM", if transform { "1" } else { "0" });
     c.current_dir(h.repo()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let o = Guarded::spawn(c).output("node plugin");
     assert_eq!(o.status.code(), Some(0), "node plugin: {}{}", text(&o.stdout), text(&o.stderr));

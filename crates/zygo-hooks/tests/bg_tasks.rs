@@ -295,6 +295,7 @@ fn bg_second_stop_passes_and_cleans() {
 #[cfg(unix)]
 mod unix {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Command};
     use std::time::Instant;
@@ -451,6 +452,7 @@ mod unix {
         wait_dead(pg);
         assert!(!group_alive(pg), "a group with a member older than its record stayed alive");
         assert!(!p.exists());
+        assert!(!sd.root.join("bg/a590dc80aeb0c1e6b").exists());
     }
 
     #[test] // [phase11:40]: a leaderless group whose members all started after its record may be another program's: kept, record removed
@@ -460,8 +462,106 @@ mod unix {
         bg::subagent_stop(&input(&stop(json!([]), true)), &sd, Duration::from_millis(300));
         assert!(group_alive(pg), "a group with no member older than its record was killed");
         assert!(!p.exists());
+        assert!(!sd.root.join("bg/a590dc80aeb0c1e6b").exists());
         // SAFETY: plain integers; the test's own group.
         unsafe { libc::kill(-pg, libc::SIGKILL) };
+    }
+
+    /// The `PostToolUse` input of the `Bash` call `id`: the subagent's (`sub`) or the lead's.
+    fn post_bash(id: &str, sub: bool) -> HookInput {
+        let mut v = fixture(if sub { "PostToolUse-Bash-sub" } else { "PostToolUse-Bash-main" });
+        v["tool_use_id"] = json!(id);
+        input(&v)
+    }
+
+    fn members_file(p: &Path) -> PathBuf {
+        p.with_extension("members")
+    }
+
+    /// A leaderless group of a call that ended: the record is old, the call-end function ran.
+    fn ended_call(sd: &SessionDir, name: &str) -> (i32, PathBuf) {
+        let (pg, p) = leaderless_record(sd, name, leaving_group(), std::time::SystemTime::now() - Duration::from_secs(3600));
+        bg::post_tool(&post_bash(name, true), sd);
+        (pg, p)
+    }
+
+    fn stop_and_check(sd: &SessionDir, pg: i32, killed: bool, why: &str) {
+        bg::subagent_stop(&input(&stop(json!([]), true)), sd, Duration::from_millis(300));
+        if killed {
+            wait_dead(pg);
+        }
+        assert_eq!(!group_alive(pg), killed, "{why}");
+        if !killed {
+            // SAFETY: plain integers; the test's own group.
+            unsafe { libc::kill(-pg, libc::SIGKILL) };
+        }
+    }
+
+    #[test] // D6: a leaderless group whose members all started after the record is killed when call end recorded a live member
+    fn leaderless_group_with_a_recorded_member_is_killed() {
+        let (_d, sd) = session();
+        let (pg, p) = ended_call(&sd, "m1");
+        let text = std::fs::read_to_string(members_file(&p)).expect("the members file");
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert_eq!(std::fs::metadata(members_file(&p)).unwrap().permissions().mode() & 0o777, 0o600);
+        stop_and_check(&sd, pg, true, "a group with a recorded live member stayed alive");
+        assert!(!sd.root.join("bg/a590dc80aeb0c1e6b").exists());
+    }
+
+    #[test] // D6: a recorded member that died proves nothing
+    fn leaderless_group_with_a_dead_recorded_member_is_not_killed() {
+        let (_d, sd) = session();
+        let (pg, p) = leaderless_record(&sd, "m2", leaving_group(), std::time::SystemTime::now() - Duration::from_secs(3600));
+        let mut dead = Command::new("true").spawn().unwrap();
+        let dpid = dead.id() as i32;
+        let token = bg::start_token(dpid).unwrap();
+        dead.wait().unwrap();
+        std::fs::write(members_file(&p), format!("{dpid} {token}\n")).unwrap();
+        stop_and_check(&sd, pg, false, "a dead recorded member killed the group");
+    }
+
+    #[test] // D6: a member with another start token is a reused id
+    fn leaderless_group_with_a_member_of_another_start_is_not_killed() {
+        let (_d, sd) = session();
+        let (pg, p) = ended_call(&sd, "m3");
+        let text = std::fs::read_to_string(members_file(&p)).unwrap();
+        let pid = text.split_whitespace().next().unwrap();
+        std::fs::write(members_file(&p), format!("{pid} 1\n")).unwrap();
+        stop_and_check(&sd, pg, false, "a member with another start token killed the group");
+    }
+
+    #[test] // D6: a recorded member that left the group (live, same token, other group) proves nothing
+    fn leaderless_group_with_a_member_that_left_is_not_killed() {
+        let (_d, sd) = session();
+        let (pg, p) = leaderless_record(&sd, "m4", leaving_group(), std::time::SystemTime::now() - Duration::from_secs(3600));
+        let me = std::process::id() as i32;
+        std::fs::write(members_file(&p), format!("{me} {}\n", bg::start_token(me).unwrap())).unwrap();
+        stop_and_check(&sd, pg, false, "a member of another group killed the group");
+    }
+
+    #[test] // D6: a malformed members file proves nothing
+    fn leaderless_group_with_a_bad_members_file_is_not_killed() {
+        let (_d, sd) = session();
+        let (pg, p) = leaderless_record(&sd, "m5", leaving_group(), std::time::SystemTime::now() - Duration::from_secs(3600));
+        std::fs::write(members_file(&p), "junk\nx y\n\n0 1\n").unwrap();
+        stop_and_check(&sd, pg, false, "a malformed members file killed the group");
+    }
+
+    #[test] // D6: call end records nothing for a lead call, a call with no record, a bad call id, or a group with no live member
+    fn call_end_records_nothing_without_a_live_member_of_a_subagent_call() {
+        let (_d, sd) = session();
+        let (pg, p) = leaderless_record(&sd, "m6", leaving_group(), std::time::SystemTime::now() - Duration::from_secs(3600));
+        bg::post_tool(&post_bash("m6", false), &sd);
+        assert!(!members_file(&p).exists(), "a lead call recorded members");
+        bg::post_tool(&post_bash("other", true), &sd);
+        bg::post_tool(&post_bash("../m6", true), &sd);
+        let dir = p.parent().unwrap();
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1, "a call with no record or a bad id wrote a file");
+        // SAFETY: plain integers; the test's own group.
+        unsafe { libc::kill(-pg, libc::SIGKILL) };
+        wait_dead(pg);
+        bg::post_tool(&post_bash("m6", true), &sd);
+        assert!(!members_file(&p).exists(), "a group with no live member recorded members");
     }
 
     /// `ps -o lstart= -p <pid>` as the mark shell and the hook read it (C locale, UTC).

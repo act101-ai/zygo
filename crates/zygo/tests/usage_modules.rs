@@ -10,13 +10,14 @@ use std::process::Command;
 
 use serde_json::{json, Value};
 use tempfile::TempDir;
-use zygo::cmd::usage::{self, context_tokens, modules_text, Args};
+use zygo::cmd::usage::{self, context_tokens, modules_text, modules_text_with, Args, PluginMetrics};
 use zygo::cmd::verbs::VerbCtx;
 use zygo::cmd::UsageError;
 use zygo_core::module::{order, owner, Contribution, Module};
 use zygo_core::paths::Paths;
 use zygo_core::Agent;
 use zygo_mcp::{serve_recorded, Clock, Tool, ToolCalls, ToolDef, ToolError};
+use zygo_plugin_host::Count;
 use zygo_usage::module_metrics::ModuleReport;
 use zygo_usage::store::HOOK_DB_BOUND;
 use zygo_usage::{ReadbackRow, RequestRow, Store, ToolCallRow, TrimRow, WorkUnitRow};
@@ -198,21 +199,21 @@ struct Want<'a> {
 /// `plan` and `compact_tool` moved into plugins of the default set (PH-16, PH-21, PH-23, PH-24): each keeps a block
 /// with its call lines in the former module order and no context line, as a plugin tool has no context estimate
 /// (D38). The metrics `units` and `guard_events` are metrics of the plugin `zygo-work` (PH-24, PH§6.3 row "Metric"):
-/// they print in its plugin block, after the module blocks (PH-14).
+/// they print in the block `work_units`, after its tool lines (D7); the plugin block of the first-party `zygo-work` is
+/// not printed.
 fn expected(w: &Want) -> String {
+    let work = if w.plugin { format!("\n  work units: {}\n  guard events: {}", w.units, w.guards) } else { String::new() };
     let mut t = format!(
-        "scope: {}\nbase:\n  context in each request (estimate): {} tokens\nresults:\n  result_view: {}\n  result_search: 0 calls\n  result_tree: 0 calls\n  context in each request (estimate): {} tokens\n  tokens kept out of context (estimate): {}\n  estimated spend avoided: {}\nwork_units:\n  work_begin: 0 calls\n  work_verdict: 0 calls\nworkspace_tool:\n  workspace_down: 0 calls\nmail:\n  mail_send: 0 calls\n  mail_read: 0 calls\n  mail_list: 0 calls\nplan:\n  plan_status: 0 calls\ncompact_tool:\n  compact: {}",
+        "scope: {}\nbase:\n  context in each request (estimate): {} tokens\nresults:\n  result_view: {}\n  result_search: 0 calls\n  result_tree: 0 calls\n  context in each request (estimate): {} tokens\n  tokens kept out of context (estimate): {}\n  estimated spend avoided: {}\nwork_units:\n  work_begin: 0 calls\n  work_verdict: 0 calls{}\nworkspace_tool:\n  workspace_down: 0 calls\nmail:\n  mail_send: 0 calls\n  mail_read: 0 calls\n  mail_list: 0 calls\nplan:\n  plan_status: 0 calls\ncompact_tool:\n  compact: {}",
         w.scope,
         k("base"),
         w.rv,
         k("results"),
         w.kept,
         w.spend,
+        work,
         w.cp,
     );
-    if w.plugin {
-        t += &format!("\n{}:zygo-work:\n  work units: {}\n  guard events: {}", zygo_plugins::testing::MARKETPLACE, w.units, w.guards);
-    }
     if w.other > 0 {
         t += &format!("\nother:\n  {} calls of names that this zygo does not know", w.other);
     }
@@ -513,4 +514,46 @@ fn usage_modules_binary_accepts_the_flag() {
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(String::from_utf8_lossy(&o.stderr), format!("{USAGE_TEXT}\n"));
     assert!(usage_dbs(home).is_empty(), "{:?}", usage_dbs(home));
+}
+
+fn counts(c: &[(&str, u64)]) -> Vec<Count> {
+    c.iter().map(|(n, v)| Count { name: n.to_string(), value: *v }).collect()
+}
+
+#[test]
+fn usage_modules_work_counts_follow_the_work_units_tool_lines_and_others_keep_their_block() {
+    let render = |p: &[PluginMetrics]| modules_text_with("all sessions", &ModuleReport::default(), &|_| 0, true, p);
+    let work = |first_party: Option<&str>, c: &[(&str, u64)]| PluginMetrics {
+        label: "m:zygo-work".into(),
+        first_party: first_party.map(Into::into),
+        counts: counts(c),
+    };
+    // First-party: both counts move into `work_units`; no `m:zygo-work:` block.
+    let out = render(&[work(Some("zygo-work"), &[("work units", 2), ("guard events", 3)])]);
+    assert!(
+        out.contains("work_units:\n  work_begin: 0 calls\n  work_verdict: 0 calls\n  work units: 2\n  guard events: 3\nworkspace_tool:"),
+        "{out}"
+    );
+    assert!(!out.contains("m:zygo-work:"), "{out}");
+    // First-party with another count: that count keeps the plugin block.
+    let out = render(&[work(Some("zygo-work"), &[("work units", 2), ("extra", 9), ("guard events", 3)])]);
+    assert!(out.contains("work_verdict: 0 calls\n  work units: 2\n  guard events: 3\nworkspace_tool:"), "{out}");
+    assert!(out.ends_with("\nm:zygo-work:\n  extra: 9"), "{out}");
+    // A plugin of that name that is not verified first-party keeps its own block and adds nothing to `work_units`.
+    let out = render(&[work(None, &[("work units", 5)])]);
+    assert!(out.contains("work_verdict: 0 calls\nworkspace_tool:"), "{out}");
+    assert!(out.ends_with("\nm:zygo-work:\n  work units: 5"), "{out}");
+    // Another plugin keeps its block.
+    let other = PluginMetrics { label: "m:other".into(), first_party: None, counts: counts(&[("guard events", 1)]) };
+    assert!(render(&[other]).ends_with("\nm:other:\n  guard events: 1"));
+}
+
+#[test]
+fn usage_modules_a_plugin_with_no_counts_keeps_its_block_line() {
+    let render = |p: &[PluginMetrics]| modules_text_with("all sessions", &ModuleReport::default(), &|_| 0, true, p);
+    let third = PluginMetrics { label: "m:third".into(), first_party: None, counts: vec![] };
+    assert!(render(&[third]).ends_with("\nm:third:"));
+    // D7: only a block whose counts all moved into `work_units` is dropped.
+    let work = PluginMetrics { label: "m:zygo-work".into(), first_party: Some("zygo-work".into()), counts: counts(&[("work units", 2)]) };
+    assert!(!render(&[work]).contains("m:zygo-work:"));
 }

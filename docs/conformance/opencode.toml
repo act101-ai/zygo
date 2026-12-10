@@ -490,7 +490,7 @@ evidence = ["test:crates/zygo-launch/tests/opencode.rs::oc2_cli_flag_tables_foll
 [[grade]]
 criterion = "WA-2.1"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/workspace.rs::opencode_turn_signals", "test:crates/zygo-launch/tests/opencode.rs::oc2_member_signals_carry_the_main_session_id", "premise:docs/premises.md#PW4"]
+evidence = ["test:crates/zygo-launch/tests/opencode.rs::oc2_member_signals_carry_the_main_session_id", "premise:docs/premises.md#PW4"]
 
 [[grade]]
 criterion = "WA-2.2"
@@ -520,17 +520,17 @@ reason = "OpenCode has no Stop block: the plugin reads no reply to a turn end, a
 [[grade]]
 criterion = "WA-3.2"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/workspace.rs::mail_opencode_message_event_gives_the_line", "test:crates/zygo-launch/tests/opencode.rs::oc2_member_mail_line_is_one_synthetic_call_then_message_seen"]
+evidence = ["test:crates/zygo/tests/workspace_hook_plugin.rs::the_message_event_gives_the_plain_delivery_line", "test:crates/zygo-launch/tests/opencode.rs::oc2_member_mail_line_is_one_synthetic_call_then_message_seen"]
 
 [[grade]]
 criterion = "WA-3.3"
 status = "met"
-evidence = ["test:crates/zygo-workspace/tests/mail_wake.rs::after_send_with_wakes_the_target_once", "test:crates/zygo-workspace/tests/mail_wake.rs::second_wake_inside_the_gap_is_skipped", "test:crates/zygo-workspace/tests/mail_wake.rs::wake_text_is_fixed", "test:crates/zygo-hooks/tests/workspace.rs::opencode_turn_end_wake_with_the_real_idle_rule_reaches_the_member_once", "test:crates/zygo-hooks/tests/workspace.rs::opencode_turn_signals", "test:crates/zygo-workspace/tests/mail_wake.rs::pane_whose_zygo_pane_differs_is_refused", "test:crates/zygo-workspace/tests/mail_wake.rs::session_whose_zygo_ws_differs_is_refused", "premise:docs/premises.md#PM2"]
+evidence = ["test:crates/zygo-workspace/tests/mail_wake.rs::after_send_with_wakes_the_target_once", "test:crates/zygo-workspace/tests/mail_wake.rs::second_wake_inside_the_gap_is_skipped", "test:crates/zygo-workspace/tests/mail_wake.rs::wake_text_is_fixed", "test:crates/zygo-workspace/tests/mail_wake.rs::pane_whose_zygo_pane_differs_is_refused", "test:crates/zygo-workspace/tests/mail_wake.rs::session_whose_zygo_ws_differs_is_refused", "premise:docs/premises.md#PM2"]
 
 [[grade]]
 criterion = "WA-3.4"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/mail_sync_trigger.rs::session_prompt_and_stop_start_a_child_by_the_same_gap", "test:crates/zygo-launch/tests/opencode.rs::oc2_member_message_seen_is_queued_after_the_synthetic_call"]
+evidence = ["test:crates/zygo-launch/tests/opencode.rs::oc2_member_message_seen_is_queued_after_the_synthetic_call"]
 
 [[grade]]
 criterion = "WA-3.5"

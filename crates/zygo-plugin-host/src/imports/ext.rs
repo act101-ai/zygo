@@ -540,6 +540,57 @@ mod tests {
         }
     }
 
+    /// PH-22 (the removed `a_released_sync_lock_is_free_while_a_spawning_child_holds_a_copy_of_its_descriptor` of
+    /// `zygo-mail-sync`; `crates/zygo-core/tests/file_lock.rs` tests `FileLock` alone): a `lock.acquire` lock that is
+    /// released is free for the next taker while a spawning child holds a copy of its descriptor. A `flock` lock
+    /// belongs to the open file description, so a close frees it only with the last copy; the release must unlock.
+    /// The child waits between its fork and its `exec` on a pipe, so the test reads no clock.
+    #[cfg(unix)]
+    #[test]
+    fn a_released_lock_is_free_while_a_spawning_child_holds_a_copy_of_its_descriptor() {
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+        for mode in [LockMode::Exclusive, LockMode::Shared] {
+            let d = tempfile::tempdir().unwrap();
+            let g = grant(d.path(), "fs = [\"workspace\"]");
+            std::fs::create_dir_all(d.path().join("ws/x")).unwrap();
+            let held = acquire(&g, "workspace/x/lock", mode, Duration::ZERO).unwrap().expect("free");
+            let taker = if mode == LockMode::Exclusive { LockMode::Shared } else { LockMode::Exclusive };
+            assert!(acquire(&g, "workspace/x/lock", taker, Duration::ZERO).unwrap().is_none(), "held before the fork");
+            let (mut ready_r, ready_w) = std::io::pipe().unwrap();
+            let (go_r, go_w) = std::io::pipe().unwrap();
+            let (ready_fd, go_fd, go_w_fd) = (ready_w.as_raw_fd(), go_r.as_raw_fd(), go_w.as_raw_fd());
+            let mut c = std::process::Command::new("/bin/sh");
+            c.args(["-c", "exit 0"]);
+            // SAFETY: the closure calls only `close`, `write` and `read`, which are async-signal-safe, on descriptors
+            // that stay open in the child until its `exec`; it allocates nothing.
+            unsafe {
+                c.pre_exec(move || {
+                    libc::close(go_w_fd);
+                    let b = [1u8];
+                    libc::write(ready_fd, b.as_ptr().cast(), 1);
+                    let mut x = [0u8];
+                    libc::read(go_fd, x.as_mut_ptr().cast(), 1);
+                    Ok(())
+                });
+            }
+            let spawner = std::thread::spawn(move || {
+                let child = c.spawn();
+                drop((ready_w, go_r));
+                child.expect("spawn /bin/sh").wait().expect("wait for the child")
+            });
+            let mut b = [0u8];
+            ready_r.read_exact(&mut b).expect("the child waits before its exec");
+            drop(held);
+            let free = acquire(&g, "workspace/x/lock", taker, Duration::ZERO);
+            drop(go_w);
+            let status = spawner.join().expect("the spawner thread");
+            assert!(status.success(), "{status:?}");
+            assert!(free.unwrap().is_some(), "the released {mode:?} lock must be free although a child holds a copy of its descriptor");
+        }
+    }
+
     /// D47: `member.get` reads the marker of the session view; none with no view.
     #[test]
     fn member_reads_the_view_marker() {

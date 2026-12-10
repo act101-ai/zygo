@@ -153,6 +153,11 @@ fn session(home: &Path, config: &str) -> SessionDir {
 /// `zygo <args>` in the scratch home `home`, in the folder `home` (no checkout), with an empty `PATH` folder; inside
 /// the session `sd` when one is given.
 fn zygo(home: &Path, sd: Option<&SessionDir>, args: &[&str]) -> Output {
+    zygo_cmd(home, sd, args).output().unwrap()
+}
+
+/// The command of [`zygo`], not yet run.
+fn zygo_cmd(home: &Path, sd: Option<&SessionDir>, args: &[&str]) -> Command {
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
@@ -171,7 +176,7 @@ fn zygo(home: &Path, sd: Option<&SessionDir>, args: &[&str]) -> Output {
     if let Some(sd) = sd {
         cmd.env("ZYGO_SESSION_DIR", &sd.root).env("ZYGO_SESSION", "01TESTSESSION");
     }
-    cmd.output().unwrap()
+    cmd
 }
 
 fn text(b: &[u8]) -> String {
@@ -318,17 +323,22 @@ fn market(root: &Path) -> PathBuf {
 /// A scratch home whose config selects the marketplace `mk` (`default_on = ["p"]`), synced and approved; the marketplace
 /// folder lives as long as the first value.
 fn selected_home() -> (TempDir, TempDir, Paths) {
+    selected_home_with(true, "")
+}
+
+/// [`selected_home`]; the plugin is approved only when `approve`; `extra` is more user config.
+fn selected_home_with(approve: bool, extra: &str) -> (TempDir, TempDir, Paths) {
     let t = TempDir::new().unwrap();
     let m = market(t.path());
     let src = toml::Value::String(m.display().to_string());
-    let h = home(&format!("[[marketplace]]\nname = \"mk\"\nsource = {src}\nref = \"v1.0.0\"\ndefault_on = [\"p\"]\n"));
+    let h = home(&format!("[[marketplace]]\nname = \"mk\"\nsource = {src}\nref = \"v1.0.0\"\ndefault_on = [\"p\"]\n{extra}"));
     let paths = paths_of(h.path());
     let merged = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }).unwrap();
     let wide = std::time::Duration::from_secs(3600);
     let opts = zygo_plugins::sync::SyncOpts { per_marketplace: wide, ..Default::default() };
     let rep = zygo_plugins::sync::sync_with(&merged, &paths, wide, &opts);
     assert!(rep.failures.is_empty(), "{:?}", rep.failures);
-    for p in &zygo_plugins::store::state(&paths.plugin_store).plugins {
+    for p in zygo_plugins::store::state(&paths.plugin_store).plugins.iter().filter(|_| approve) {
         zygo_plugins::approve::approve_in(&paths.approvals_file, "mk", &p.entry.plugin, p.entry.digest.as_deref().unwrap()).unwrap();
     }
     (t, h, paths)
@@ -360,15 +370,64 @@ fn verbs_log_keeps_the_host_lines_of_a_verb_outside_a_session() {
     let kept = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(kept.contains("plugin mk:p: verb boom:"), "{}: {kept:?}", log.display());
     let names: Vec<String> = std::fs::read_dir(&calls).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-    assert_eq!(names, ["verbs.log"], "the scratch folder must be gone");
+    assert_eq!(names.iter().filter(|n| *n != "verbs.log" && *n != "verbs.log.lock").count(), 0, "the scratch folder must be gone: {names:?}");
 
     // A second run appends.
     zygo(h.path(), None, &["boom"]);
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2 * kept.lines().count());
 
-    // A file over 1 MiB becomes `verbs.log.1` at the start of a run.
+    // A file over 1 MiB becomes `verbs.log.1` before the first line of a run.
     std::fs::write(&log, vec![b'x'; (1 << 20) + 1]).unwrap();
     zygo(h.path(), None, &["boom"]);
     assert_eq!(std::fs::metadata(calls.join("verbs.log.1")).unwrap().len(), (1 << 20) + 1);
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), kept.lines().count());
+}
+
+/// The names under `<cache_dir>/plugin-calls/` that are not `verbs.log` or its lock.
+fn leftovers(paths: &Paths) -> Vec<String> {
+    let calls = paths.cache_dir.join("plugin-calls");
+    let Ok(dir) = std::fs::read_dir(&calls) else { return Vec::new() };
+    dir.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n != "verbs.log" && n != "verbs.log.lock").collect()
+}
+
+#[test] // `open_with`: a selected plugin that gives an empty set (not approved) leaves no scratch folder and no verb
+fn scratch_session_with_an_empty_set_is_removed_and_the_verb_is_unknown() {
+    let (_t, h, paths) = selected_home_with(false, "");
+
+    let o = zygo(h.path(), None, &["hello"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o.stderr));
+    assert!(o.stdout.is_empty(), "{}", text(&o.stdout));
+    assert_eq!(leftovers(&paths), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test] // `open_with`: `set.save` fails (file size limit) -> "zygo plugins off", no scratch folder, no verb run
+fn scratch_session_with_a_failed_set_save_prints_plugins_off_and_leaves_no_folder() {
+    use std::os::unix::process::CommandExt;
+    // The plugin's config makes `plugins.json` larger than the limit; the copy record (`manifest.json`) is smaller.
+    const LIMIT: u64 = 2048;
+    let (_t, h, paths) = selected_home_with(true, &format!("[plugin.p]\nnote = \"{}\"\n", "x".repeat(4096)));
+
+    // The first run compiles the component into the cache, so that the limited run writes no compiled file.
+    let o = zygo(h.path(), None, &["hello"]);
+    assert_eq!(o.status.code(), Some(3), "{}", text(&o.stderr));
+
+    let mut cmd = zygo_cmd(h.path(), None, &["hello"]);
+    // SAFETY: `pre_exec` runs between fork and exec; `setrlimit` and `signal` are async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            let lim = libc::rlimit { rlim_cur: LIMIT, rlim_max: LIMIT };
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &lim) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let o = cmd.output().unwrap();
+    let err = text(&o.stderr);
+    assert!(err.contains("zygo: cannot write the plugin set:") && err.contains("zygo plugins off"), "{err}");
+    assert!(o.stdout.is_empty(), "{}", text(&o.stdout));
+    assert_eq!(o.status.code(), Some(2), "{err}");
+    assert_eq!(leftovers(&paths), Vec::<String>::new());
 }

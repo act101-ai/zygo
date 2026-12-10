@@ -10,6 +10,27 @@ use crate::file_lock::{FileLock, Mode, NotLocked, TryLockError};
 /// before `token` is written until its exit ends (N37 U3, §14 note).
 pub const PID_FILE: &str = "pid";
 
+/// Appends one line to the log file `path`: the one writer of the rules of a log (H1 D21). Each `\n` and `\r` in
+/// `line` becomes a space, then one `\n` ends the line. Created with mode 0600 on unix and opened with
+/// `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`, so a link is not followed and a FIFO does not make the writer wait;
+/// only a regular file is written. Every error is ignored.
+pub fn append_line(path: &Path, line: &str) {
+    let mut o = fs::OpenOptions::new();
+    o.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let Ok(mut f) = o.open(path) else { return };
+    if !f.metadata().is_ok_and(|m| m.file_type().is_file()) {
+        return;
+    }
+    let mut text = line.replace(['\n', '\r'], " ");
+    text.push('\n');
+    let _ = f.write_all(text.as_bytes());
+}
+
 /// A session is live while its directory holds `token` and another holder has the lock on `pid` (N37 R1, U3); a
 /// missing `pid` counts as dead. A lock ends with its holder, so a reused process id does not matter. The check of a
 /// dead session takes its lock and releases it as §4 C11 requires.
@@ -118,20 +139,7 @@ impl SessionDir {
     /// `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`, so a link is not followed and a FIFO does not make the writer wait;
     /// only a regular file is written. Every error is ignored.
     pub fn append_log(&self, line: &str) {
-        let mut o = fs::OpenOptions::new();
-        o.append(true).create(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            o.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-        }
-        let Ok(mut f) = o.open(self.log()) else { return };
-        if !f.metadata().is_ok_and(|m| m.file_type().is_file()) {
-            return;
-        }
-        let mut text = line.replace(['\n', '\r'], " ");
-        text.push('\n');
-        let _ = f.write_all(text.as_bytes());
+        append_line(&self.log(), line);
     }
 
     pub fn read_token(&self) -> anyhow::Result<String> {

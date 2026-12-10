@@ -70,8 +70,11 @@ impl Tool for Named {
 }
 
 /// A tool that names its plugin label, as a plugin tool does.
-struct Plugin(&'static str, &'static str);
+struct Plugin(&'static str, &'static str, Option<&'static str>);
 impl Tool for Plugin {
+    fn first_party_plugin(&self) -> Option<String> {
+        self.2.map(String::from)
+    }
     fn def(&self) -> ToolDef {
         def(self.0)
     }
@@ -284,11 +287,14 @@ fn tool_call_rows_listed_tool_that_is_not_declared_writes_no_row() {
 #[test]
 fn tool_call_rows_plugin_tool_with_no_registry_row_writes_a_row_under_the_plugin_label() {
     let (_t, db) = db();
-    let tools: Vec<Box<dyn Tool>> =
-        vec![Box::new(Plugin("lint", "acme:lint")), Box::new(Plugin("compact", "zygo:zygo-compact")), Box::new(Named("echo"))];
+    let tools: Vec<Box<dyn Tool>> = vec![
+        Box::new(Plugin("lint", "acme:lint", None)),
+        Box::new(Plugin("compact", "zygo:zygo-compact", Some("zygo-compact"))),
+        Box::new(Named("echo")),
+    ];
     let input = [
         req(Some(1), Some("lint"), json!({})),
-        req(Some(2), Some("compact"), json!({})), // registry row: the label does not replace it
+        req(Some(2), Some("compact"), json!({})), // first-party plugin: the row keeps its module
         req(Some(3), Some("echo"), json!({})),    // no label, no row
     ]
     .concat();
@@ -299,9 +305,56 @@ fn tool_call_rows_plugin_tool_with_no_registry_row_writes_a_row_under_the_plugin
 }
 
 #[test]
+fn tool_call_rows_plugin_tool_of_another_plugin_is_counted_under_its_own_label() {
+    let (_t, db) = db();
+    let tools: Vec<Box<dyn Tool>> = vec![
+        Box::new(Plugin("compact", "other:thing", None)),
+        Box::new(Plugin("work_begin", "zygo:zygo-compact", Some("zygo-compact"))), // first-party, but not the owner
+        Box::new(Plugin("plan_status", "zygo:zygo-work", None)),                   // label text alone is not identity
+    ];
+    let input = [req(Some(1), Some("compact"), json!({})), req(Some(2), Some("work_begin"), json!({})), req(Some(3), Some("plan_status"), json!({}))]
+        .concat();
+    let c = calls(&db, Some(SESSION));
+    replies(&both(&tools, &input, &c));
+    assert_eq!(rows(&db), [row("other:thing", "compact", 1), row("zygo:zygo-compact", "work_begin", 1), row("zygo:zygo-work", "plan_status", 1)]);
+}
+
+#[test]
+fn tool_call_rows_legacy_first_party_plugin_keeps_the_module() {
+    let (_t, db) = db();
+    // The host verified `act101:zygo-compact` by digest (MK§6.8): its label is not `zygo:...`, its identity is first-party.
+    let tools: Vec<Box<dyn Tool>> = vec![Box::new(Plugin("compact", "act101:zygo-compact", Some("zygo-compact")))];
+    let c = calls(&db, Some(SESSION));
+    replies(&both(&tools, &req(Some(1), Some("compact"), json!({})), &c));
+    assert_eq!(rows(&db), [row("compact_tool", "compact", 1)]);
+}
+
+#[test]
+fn tool_call_rows_each_plugin_tool_of_its_first_party_plugin_keeps_its_module() {
+    let (_t, db) = db();
+    let names: Vec<(&str, &str)> = zygo_core::module::PLUGIN_TOOLS.to_vec();
+    let tools: Vec<Box<dyn Tool>> = names
+        .iter()
+        .map(|(t, _)| {
+            let owner = zygo_core::module::first_party_owner(t).expect("each plugin tool has an owning plugin");
+            let label: &'static str = Box::leak(format!("zygo:{owner}").into_boxed_str());
+            Box::new(Plugin(t, label, Some(owner))) as Box<dyn Tool>
+        })
+        .collect();
+    let mut input = init();
+    for (i, (t, _)) in names.iter().enumerate() {
+        input.push_str(&req(Some(i as i64 + 1), Some(t), json!({})));
+    }
+    let c = calls(&db, Some(SESSION));
+    replies(&both(&tools, &input, &c));
+    let want: Vec<Row> = names.iter().map(|(t, m)| row(m, t, 1)).collect();
+    assert_eq!(rows(&db), want);
+}
+
+#[test]
 fn tool_call_rows_plugin_tool_failure_writes_ok_0_and_no_session_writes_no_row() {
     let (_t, db) = db();
-    let tools: Vec<Box<dyn Tool>> = vec![Box::new(Plugin("lint", "acme:lint"))];
+    let tools: Vec<Box<dyn Tool>> = vec![Box::new(Plugin("lint", "acme:lint", None))];
     let input = req(Some(1), Some("lint"), json!([]));
     let out = replies(&both(&tools, &input, &calls(&db, Some(SESSION))));
     assert_eq!(out.len(), 1);

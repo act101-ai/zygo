@@ -20,6 +20,7 @@
    {"matcher":"mcp__zygo__plan_status","hooks":[{"type":"command","command":"<ZYGO> hook work --event status"}]}],
   "PostToolUse":[
    {"matcher":"Bash|Read|Grep|Glob|WebFetch","hooks":[{"type":"command","command":"<ZYGO> hook trim"}]},
+   {"matcher":"Bash","hooks":[{"type":"command","command":"<ZYGO> hook guard"}]},
    {"matcher":"*","hooks":[{"type":"command","command":"<ZYGO> hook work"}]}],
   "PostToolUseFailure":[{"matcher":"*","hooks":[{"type":"command","command":"<ZYGO> hook work"}]}],
   "SubagentStop":[{"hooks":[{"type":"command","command":"<ZYGO> hook guard"}]},{"hooks":[{"type":"command","command":"<ZYGO> hook work"}]}],

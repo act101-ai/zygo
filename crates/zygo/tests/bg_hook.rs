@@ -154,3 +154,23 @@ fn bg_first_stop_blocks_second_stop_kills() {
     assert!(t.elapsed() < Duration::from_secs(5));
     assert!(!h.path().join("s/bg").join(AGENT).exists());
 }
+
+#[test] // D6 of backlog remediation 7: `zygo hook guard` routes `PostToolUse` to the call-end record of the members
+fn bg_post_tool_use_records_the_members_and_prints_nothing() {
+    let h = home();
+    let mut leader = detached("sleep 30").stdout(Stdio::null()).spawn().unwrap();
+    let pg = leader.id() as i32;
+    let dir = h.path().join("s/bg").join(AGENT);
+    std::fs::create_dir_all(&dir).unwrap();
+    // Only the group id of the record counts for the call-end record; the start token is read when the group is reaped.
+    std::fs::write(dir.join("toolu_p3_sub_00_bash.pgid"), format!("{pg} x\n")).unwrap();
+    let mut post = fixture("PostToolUse-Bash-sub.json");
+    post["cwd"] = json!(h.path());
+    let out = guard(h.path(), &post);
+    let members = std::fs::read_to_string(dir.join("toolu_p3_sub_00_bash.members"));
+    let _ = leader.kill();
+    let _ = leader.wait();
+    assert_eq!(out, "");
+    let text = members.expect("the members file");
+    assert!(text.lines().any(|l| l.split_whitespace().next() == Some(&pg.to_string())), "{text}");
+}

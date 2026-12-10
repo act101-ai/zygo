@@ -47,11 +47,16 @@ const BG_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 /// `zygo hook guard` (§13.4, D70): `PreToolUse` runs the guards of `zygo_work::guards`, then the rewrite of a
 /// subagent's background `Bash` call (`zygo_hooks::bg::pre_tool`), which keeps a refusal as it is; `SubagentStop`
 /// blocks a first stop with running background tasks of the subagent and kills their process groups at the second
-/// (`zygo_hooks::bg::subagent_stop`). Outside a session it does nothing.
+/// (`zygo_hooks::bg::subagent_stop`); `PostToolUse` of a subagent's `Bash` call records the live members of its group
+/// (`zygo_hooks::bg::post_tool`). Outside a session it does nothing.
 fn guard_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
     let Some(sd) = session_dir_from_env() else { return Ok(HookOutput::None) };
     match input.event.as_deref() {
         Some("SubagentStop") => Ok(zygo_hooks::bg::subagent_stop(input, &sd, BG_GRACE)),
+        Some("PostToolUse") => {
+            zygo_hooks::bg::post_tool(input, &sd);
+            Ok(HookOutput::None)
+        }
         _ => {
             let out = zygo_work::guards::run(input)?;
             match std::env::current_exe() {

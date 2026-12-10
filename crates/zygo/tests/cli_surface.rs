@@ -144,6 +144,15 @@ fn flags() {
 }
 
 #[test]
+fn marketplace_add_with_a_repeated_enable_prints_the_usage_error_that_names_the_comma_form() {
+    let out = zygo(&["marketplace", "add", "/x", "--enable", "a", "--enable", "b"]);
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(!out.status.success(), "{err}");
+    assert!(err.contains("--enable a,b"), "{err}");
+    assert!(!err.contains("cannot be used multiple times"), "{err}");
+}
+
+#[test]
 fn verbs_match_spec() {
     let want: [(&str, &str); 21] = [
         ("help", "[<verb>]"),
@@ -344,6 +353,7 @@ fn member_home(h: &std::path::Path, agent: zygo_core::Agent) -> (zygo_core::sess
 fn run_ws(h: &std::path::Path, sd: &zygo_core::session_dir::SessionDir, args: &[&str], stdin: &[u8]) -> std::process::Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
     common::scratch_home(&mut cmd, h);
+    cmd.env("GIT_CEILING_DIRECTORIES", h.parent().unwrap());
     let mut child = cmd
         .args(["hook", "workspace"])
         .args(args)
@@ -580,6 +590,7 @@ fn session_start_opencode_event_subagent_prints_mechanics_only() {
     let view_before = std::fs::read(sd.view_json()).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
     common::scratch_home(&mut cmd, h.path());
+    cmd.env("GIT_CEILING_DIRECTORIES", h.path().parent().unwrap());
     let mut child = cmd
         .args(["hook", "session-start", "--agent", "opencode", "--event", "subagent"])
         .env("ZYGO_SESSION_DIR", &sd.root)

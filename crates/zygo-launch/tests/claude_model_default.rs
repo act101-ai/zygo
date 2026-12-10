@@ -203,3 +203,264 @@ fn a_file_that_is_not_a_json_object_is_left_alone() {
         assert_eq!(std::fs::read_to_string(&d.file).unwrap(), bad, "{mode:?}");
     }
 }
+
+// D5: overlapping launchers on one config folder. One test process acts as two launchers through `Entry`.
+#[cfg(unix)]
+mod overlap {
+    use super::*;
+    use zygo_launch::client::claude_code::model_default::{Entry, ModelDefault};
+
+    struct Sleeper(std::process::Child);
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// A live process as a launcher.
+    fn launcher() -> (Sleeper, Entry) {
+        let c = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = c.id() as i32;
+        let token = zygo_hooks::bg::start_token(pid).unwrap();
+        (Sleeper(c), Entry { pid, token })
+    }
+
+    struct Folders {
+        _t: tempfile::TempDir,
+        file: PathBuf,
+        cache: PathBuf,
+    }
+
+    fn folders(initial: Option<&str>) -> Folders {
+        let t = tempfile::tempdir().unwrap();
+        let conf = t.path().join("conf");
+        std::fs::create_dir_all(&conf).unwrap();
+        let file = conf.join("settings.json");
+        if let Some(s) = initial {
+            std::fs::write(&file, s).unwrap();
+        }
+        let cache = t.path().join("cache");
+        Folders { _t: t, file, cache }
+    }
+
+    type Lines = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
+    fn start(e: &Folders, who: &Entry) -> (ModelDefault, Lines) {
+        start_with(e, who, &["lead"])
+    }
+
+    fn start_with(e: &Folders, who: &Entry, names: &[&str]) -> (ModelDefault, Lines) {
+        let lines: Lines = Default::default();
+        let l = lines.clone();
+        let g = ModelDefault::start(
+            e.file.clone(),
+            &e.cache,
+            Some(who.clone()),
+            names.iter().map(|n| n.to_string()).collect(),
+            Box::new(move |s, _| l.borrow_mut().push(s.into())),
+        )
+        .unwrap();
+        (g, lines)
+    }
+
+    fn set(e: &Folders, m: &str) {
+        let mut v = parsed(&e.file);
+        v["model"] = json!(m);
+        std::fs::write(&e.file, serde_json::to_vec(&v).unwrap()).unwrap();
+    }
+
+    fn model(e: &Folders) -> Value {
+        parsed(&e.file)["model"].clone()
+    }
+
+    fn record_of(e: &Folders) -> PathBuf {
+        std::fs::read_dir(e.cache.join("model-default"))
+            .unwrap()
+            .flatten()
+            .map(|f| f.path())
+            .find(|p| p.extension().is_some_and(|x| x == "json"))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_then_b_exit_in_start_order() {
+        let e = folders(Some(OTHERS));
+        let ((_sa, a), (_sb, b)) = (launcher(), launcher());
+        let (ga, _) = start(&e, &a);
+        set(&e, "lead");
+        let (gb, _) = start(&e, &b);
+        drop(ga);
+        assert_eq!(model(&e), json!("lead"), "another live launcher remains: nothing is written");
+        drop(gb);
+        assert_eq!(model(&e), json!("opus"));
+    }
+
+    #[test]
+    fn the_last_launcher_restores_a_role_name_of_another_session() {
+        let e = folders(Some(OTHERS));
+        let ((_sa, a), (_sb, b)) = (launcher(), launcher());
+        let (ga, _) = start_with(&e, &a, &["lead", "fast"]);
+        let (gb, _) = start_with(&e, &b, &["lead", "fast", "reviewer"]);
+        set(&e, "reviewer");
+        drop(gb);
+        assert_eq!(model(&e), json!("reviewer"), "another live launcher remains: nothing is written");
+        drop(ga);
+        assert_eq!(model(&e), json!("opus"), "the record holds the names of B");
+    }
+
+    #[test]
+    fn a_record_with_no_names_is_still_read() {
+        let e = folders(Some(OTHERS));
+        let (_sa, a) = launcher();
+        let ga = start(&e, &a).0;
+        set(&e, "lead");
+        let rec = record_of(&e);
+        let mut r = parsed(&rec);
+        r.as_object_mut().unwrap().remove("names");
+        std::fs::write(&rec, serde_json::to_vec(&r).unwrap()).unwrap();
+        drop(ga);
+        assert_eq!(model(&e), json!("opus"));
+    }
+
+    #[test]
+    fn b_exits_first() {
+        let e = folders(Some(OTHERS));
+        let ((_sa, a), (_sb, b)) = (launcher(), launcher());
+        let (ga, _) = start(&e, &a);
+        set(&e, "lead");
+        let (gb, _) = start(&e, &b);
+        drop(gb);
+        assert_eq!(model(&e), json!("lead"));
+        drop(ga);
+        assert_eq!(model(&e), json!("opus"));
+    }
+
+    #[test]
+    fn a_dead_launcher_record_is_taken_over_with_its_original() {
+        let e = folders(Some(OTHERS));
+        let (sa, a) = launcher();
+        let ga = start(&e, &a).0;
+        set(&e, "lead");
+        // The launcher is killed: no restore. `forget` keeps its Drop from running.
+        std::mem::forget(ga);
+        drop(sa);
+        let (_sb, b) = launcher();
+        drop(start(&e, &b).0);
+        assert_eq!(model(&e), json!("opus"));
+    }
+
+    #[test]
+    fn a_live_process_id_with_another_start_token_is_dead() {
+        let e = folders(Some(OTHERS));
+        let (_sa, a) = launcher();
+        let ga = start(&e, &a).0;
+        set(&e, "lead");
+        std::mem::forget(ga);
+        let rec = record_of(&e);
+        let mut r = parsed(&rec);
+        r["launchers"][0]["token"] = json!("1");
+        std::fs::write(&rec, serde_json::to_vec(&r).unwrap()).unwrap();
+        let (_sb, b) = launcher();
+        drop(start(&e, &b).0);
+        assert_eq!(model(&e), json!("opus"));
+    }
+
+    #[test]
+    fn a_start_on_a_role_name_with_no_record_keeps_no_original() {
+        let e = folders(Some(OTHERS));
+        set(&e, "lead");
+        let (_sa, a) = launcher();
+        let (g, lines) = start(&e, &a);
+        assert_eq!(lines.borrow().len(), 1, "one warning line");
+        drop(g);
+        assert_eq!(model(&e), json!("lead"));
+    }
+
+    #[test]
+    fn only_settings_json_is_written_in_the_config_folder() {
+        let e = folders(Some(OTHERS));
+        let (_sa, a) = launcher();
+        let (g, _) = start(&e, &a);
+        set(&e, "lead");
+        drop(g);
+        let left: Vec<String> =
+            std::fs::read_dir(e.file.parent().unwrap()).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(left, ["settings.json"]);
+    }
+
+    #[test]
+    fn a_bad_record_falls_back_to_the_session_start_value() {
+        let e = folders(Some(OTHERS));
+        let (_sa, a) = launcher();
+        let (_sb, b) = launcher();
+        let (ga, _) = start(&e, &a);
+        std::fs::write(record_of(&e), "{bad").unwrap();
+        let (gb, lines) = start(&e, &b);
+        assert_eq!(lines.borrow().len(), 1, "one log line");
+        set(&e, "lead");
+        drop(gb);
+        assert_eq!(model(&e), json!("opus"), "the session restores the value it found");
+        drop(ga);
+    }
+
+    // D19: a dead launcher's stale original does not overwrite a later user choice.
+    #[test]
+    fn a_takeover_with_no_live_launcher_and_a_plain_value_takes_that_value_as_the_original() {
+        let e = folders(Some(OTHERS));
+        let (sa, a) = launcher();
+        let ga = start(&e, &a).0;
+        set(&e, "lead");
+        std::mem::forget(ga);
+        drop(sa);
+        // A plain `claude` run: the user picks a model that is not a role name.
+        set(&e, "sonnet");
+        let (_sb, b) = launcher();
+        let (gb, _) = start(&e, &b);
+        set(&e, "lead");
+        drop(gb);
+        assert_eq!(model(&e), json!("sonnet"));
+    }
+
+    // D19: one settings file has one record, whatever path form names its folder.
+    #[test]
+    fn a_symlinked_config_folder_with_no_file_has_one_record() {
+        let e = folders(None);
+        let link = e.file.parent().unwrap().parent().unwrap().join("link");
+        std::os::unix::fs::symlink(e.file.parent().unwrap(), &link).unwrap();
+        let (_sa, a) = launcher();
+        let (_sb, b) = launcher();
+        let via_link = Folders { _t: tempfile::tempdir().unwrap(), file: link.join("settings.json"), cache: e.cache.clone() };
+        let (_ga, _) = start(&e, &a);
+        let (_gb, _) = start(&via_link, &b);
+        let records =
+            std::fs::read_dir(e.cache.join("model-default")).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|x| x == "json")).count();
+        assert_eq!(records, 1);
+    }
+
+    // D19: a launcher whose liveness cannot be told (no `ps`) counts as alive. The scenario runs in a child process
+    // with an empty PATH; the launcher entry holds this process id and a `ps` form token.
+    #[test]
+    fn a_launcher_whose_liveness_cannot_be_told_stays_in_the_record() {
+        if std::env::var_os("ZYGO_TEST_NO_PS").is_none() {
+            let empty = tempfile::tempdir().unwrap();
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "overlap::a_launcher_whose_liveness_cannot_be_told_stays_in_the_record", "--nocapture"])
+                .env("ZYGO_TEST_NO_PS", "1")
+                .env("PATH", empty.path())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        let e = folders(Some(OTHERS));
+        let a = Entry { pid: std::process::id() as i32, token: "Mon Jan  1 00:00:00 2000".into() };
+        let b = Entry::current().unwrap();
+        let ga = start(&e, &a).0;
+        set(&e, "lead");
+        std::mem::forget(ga);
+        let (gb, _) = start(&e, &b);
+        drop(gb);
+        assert_eq!(model(&e), json!("lead"), "launcher A may be alive: nothing is restored");
+    }
+}

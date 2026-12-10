@@ -6,6 +6,10 @@
 //! - `SubagentStop` ([`subagent_stop`]): a running shell task of this subagent blocks the first stop. Each stop that
 //!   passes (the second, or a first with no task) kills the recorded process groups, then removes the records.
 //!
+//! - `PostToolUse` of each `Bash` call of a subagent ([`post_tool`]): the live members of the call's recorded group go
+//!   to `<u>.members` with their start tokens. At stop, a leaderless group with such a member that still lives is killed
+//!   (D6 of backlog remediation 7).
+//!
 //! Windows has no process groups: there is no rewrite and no kill, only the record and the block at the first stop.
 
 use std::path::{Path, PathBuf};
@@ -86,6 +90,22 @@ fn background_call<'a>(input: &'a HookInput, sd: &SessionDir) -> Option<(PathBuf
         }
     };
     Some((dir, name, command))
+}
+
+/// D6 of backlog remediation 7: the `PostToolUse` of a subagent's `Bash` call. When the call has a mark file
+/// (`<u>.pgid`), each live member of its group is recorded in `<u>.members` with its process id and start token. The
+/// call is named by `tool_use_id`, so a call whose id fails the name rule (recorded under a time name) records nothing.
+/// Nothing is written for a lead call, a call with no mark file, or a group with no live member; on Windows never.
+pub fn post_tool(input: &HookInput, sd: &SessionDir) {
+    if input.event.as_deref() != Some("PostToolUse") || input.tool_name.as_deref() != Some("Bash") {
+        return;
+    }
+    let Some(dir) = input.agent_id.as_deref().and_then(|a| agent_dir(sd, a)) else { return };
+    let Some(id) = input.raw.get("tool_use_id").and_then(Value::as_str).filter(|id| name_ok(id)) else { return };
+    #[cfg(unix)]
+    unix::record_members(&dir.join(format!("{id}.pgid")));
+    #[cfg(not(unix))]
+    let _ = (dir, id);
 }
 
 /// D70 item 1: the `PreToolUse` output `out` of the guards with the rewrite of a subagent's `Bash` call
@@ -246,7 +266,7 @@ pub fn subagent_stop(input: &HookInput, sd: &SessionDir, grace: Duration) -> Hoo
 }
 
 #[cfg(unix)]
-pub use self::unix::{mark, mark_group, reap, write_mark};
+pub use self::unix::{mark, mark_group, reap, start_matches_or_unknown, start_token, write_mark};
 
 #[cfg(unix)]
 mod unix {
@@ -262,7 +282,7 @@ mod unix {
 
     /// The start of the process `pid`, as a token that two processes with the same id do not share: the start time
     /// in clock ticks since boot from `/proc/<pid>/stat` (field 22), or else `ps -o lstart=`.
-    fn start_token(pid: i32) -> Option<String> {
+    pub fn start_token(pid: i32) -> Option<String> {
         proc_start(pid).or_else(|| ps(pid, "lstart="))
     }
 
@@ -275,11 +295,41 @@ mod unix {
 
     /// Whether the live process `pid` has the start that the record token `token` names: an all-digit token is the
     /// `/proc` form, any other token is the `ps -o lstart=` form (words with any run of spaces between them).
-    fn start_matches(pid: i32, token: &str) -> bool {
+    pub fn start_matches(pid: i32, token: &str) -> bool {
         if token.bytes().all(|b| b.is_ascii_digit()) {
             return proc_start(pid).as_deref() == Some(token);
         }
         ps(pid, "lstart=").is_some_and(|now| now.split_whitespace().eq(token.split_whitespace()))
+    }
+
+    /// Like `start_matches`, but `None` when it cannot be told: `/proc` unreadable for a reason other than a missing
+    /// process, or `ps` that cannot run or that fails with no "no such process" status. `Some(false)` is a process that
+    /// is gone or has another start.
+    pub fn start_matches_or_unknown(pid: i32, token: &str) -> Option<bool> {
+        if token.bytes().all(|b| b.is_ascii_digit()) {
+            return match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                Ok(_) => Some(proc_start(pid).as_deref() == Some(token)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
+                Err(_) => None,
+            };
+        }
+        let o = std::process::Command::new("ps").env("LC_ALL", "C").env("TZ", "UTC").args(["-o", "lstart=", "-p", &pid.to_string()]).output().ok()?;
+        let now = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        match (o.status.success(), now.is_empty()) {
+            (true, false) => Some(now.split_whitespace().eq(token.split_whitespace())),
+            // `ps -p` exits 1 with no output for a process that does not exist.
+            (false, true) if o.status.code() == Some(1) => Some(false),
+            _ => None,
+        }
+    }
+
+    /// The process group of `pid`: field 5 of `/proc/<pid>/stat`, or else `ps -o pgid=`.
+    fn group_of(pid: i32) -> Option<i32> {
+        if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            let rest = &stat[stat.rfind(')')? + 1..];
+            return rest.split_whitespace().nth(2)?.parse().ok();
+        }
+        ps(pid, "pgid=")?.parse().ok()
     }
 
     /// The real user of the process `pid`: the owner of `/proc/<pid>`, or else `ps -o uid=`.
@@ -420,10 +470,57 @@ mod unix {
         seen.then_some(older)
     }
 
+    /// The file of the members that [`record_members`] writes, beside the mark file `pgid_file`.
+    fn members_path(pgid_file: &Path) -> std::path::PathBuf {
+        pgid_file.with_extension("members")
+    }
+
+    /// The live processes of the group `pg`, from `ps -A -o pid=,pgid=`; empty when `ps` fails.
+    fn live_members(pg: i32) -> Vec<i32> {
+        let Ok(o) = std::process::Command::new("ps").env("LC_ALL", "C").args(["-A", "-o", "pid=,pgid="]).output() else { return Vec::new() };
+        if !o.status.success() {
+            return Vec::new();
+        }
+        let text = String::from_utf8_lossy(&o.stdout);
+        let pairs = text.lines().filter_map(|l| {
+            let mut f = l.split_whitespace();
+            Some((f.next()?.parse::<i32>().ok()?, f.next()?.parse::<i32>().ok()?))
+        });
+        pairs.filter(|&(_, g)| g == pg).map(|(p, _)| p).collect()
+    }
+
+    /// The call end of the mark file `pgid_file`: `<pid> <start token>` for each live member of its group, in the file
+    /// beside it, written whole or not at all. Nothing is written when the mark file is unreadable, or no member lives.
+    pub fn record_members(pgid_file: &Path) {
+        let Some(pg) = std::fs::read_to_string(pgid_file).ok().and_then(|t| t.split_whitespace().next()?.parse::<i32>().ok()) else { return };
+        if pg <= 1 {
+            return;
+        }
+        let lines: String = live_members(pg).into_iter().filter_map(|p| Some(format!("{p} {}\n", start_token(p)?))).collect();
+        let (Some(dir), Some(name)) = (pgid_file.parent(), members_path(pgid_file).file_name().map(|n| n.to_string_lossy().into_owned())) else {
+            return;
+        };
+        if !lines.is_empty() {
+            let _ = super::write_private(dir, &name, lines.as_bytes());
+        }
+    }
+
+    /// Whether a member recorded in `file` still lives with its recorded start token, in the group `pg`. A line that
+    /// does not read is skipped.
+    fn recorded_member_lives(file: &Path, pg: i32) -> bool {
+        let Ok(text) = std::fs::read_to_string(file) else { return false };
+        text.lines().any(|l| {
+            let Some((pid, token)) = l.trim().split_once(char::is_whitespace) else { return false };
+            let (Ok(pid), token) = (pid.parse::<i32>(), token.trim()) else { return false };
+            pid > 1 && !token.is_empty() && start_matches(pid, token) && group_of(pid) == Some(pg)
+        })
+    }
+
     /// Whether the group of the record `text` (the file `path`) may be killed: its leader is alive with the recorded
     /// start and this user's id; or its leader is gone, the user is not root, and a live member of the group started
     /// no later than the record (D9: the group id stays in use while any member lives, so such a member proves the
-    /// group is the recorded one). With no such member the record file is removed and nothing is killed.
+    /// group is the recorded one), or a member recorded at call end ([`record_members`]) lives with its start token in
+    /// the group (D6 of backlog remediation 7). With no such member the record file is removed and nothing is killed.
     fn target(text: &str, path: &Path) -> Option<i32> {
         let (pg, token) = text.trim().split_once(char::is_whitespace)?;
         let pg: i32 = pg.parse().ok()?;
@@ -442,6 +539,8 @@ mod unix {
         let record = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
         match member_older_than(pg, record) {
             Some(true) => Some(pg),
+            // D6 of backlog remediation 7: a member recorded at call end that lives with its start, in the group.
+            Some(false) if recorded_member_lives(&members_path(path), pg) => Some(pg),
             Some(false) => {
                 let _ = std::fs::remove_file(path);
                 None
@@ -451,7 +550,9 @@ mod unix {
     }
 
     /// D70 item 3: SIGTERM to each recorded group of `dir` that [`target`] allows, then SIGKILL to each one still
-    /// alive after `grace`. Bounded by `grace` plus [`AFTER_KILL`].
+    /// alive after `grace`. Bounded by `grace` plus [`AFTER_KILL`], plus one `ps -A` run for each record whose leader is gone
+    /// ([`member_older_than`]; D10 of backlog remediation 5), plus, for each such record with a members file, one or
+    /// two `ps` runs for each line of that file when `/proc` is missing ([`recorded_member_lives`]).
     pub fn reap(dir: &Path, grace: Duration) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         let mut groups: Vec<i32> = rd

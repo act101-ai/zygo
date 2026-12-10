@@ -20,6 +20,9 @@ use crate::adapter::{AgentAdapter, ChildSpec, LaunchCtx, Preflight, ResumeCtx, R
 use crate::client::{plugin_hooks, saved_program};
 use crate::env::Env;
 
+pub mod model_default;
+mod trust;
+
 const LOGIN_BARE: &str = "login mode does not work with --bare: bare mode reads only API keys";
 const LOGIN_MANAGED: &str = "login mode needs your claude.ai login; a managed setting replaces it";
 const BAD_AGENTS: &str = "--agents: not a JSON object (or, with --print, a file that holds one)";
@@ -514,7 +517,7 @@ fn refresh_interval(_ctx: &LaunchCtx) -> u64 {
 }
 
 /// The roles of a session as `(name, model, description)`: the names that `availableModels` lists and `/model` picks
-/// (A§5.4); the one source of both `settings` and the end-of-session restore of `model` ([`ModelGuard`]).
+/// (A§5.4); the one source of both `settings` and the end-of-session restore of `model` ([`model_default::ModelDefault`]).
 fn role_rows(c: &SessionConfig) -> Vec<(&String, &String, &String)> {
     c.roles.iter().map(|(k, r)| (k, &r.model, &r.description)).chain(c.custom_roles.iter().map(|(k, r)| (k, &r.model, &r.description))).collect()
 }
@@ -525,92 +528,6 @@ fn user_settings_path(env: &Env) -> Option<PathBuf> {
     let var = |n: &str| env.get(n).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     var("CLAUDE_CONFIG_DIR").or_else(|| var(home).map(|h| h.join(".claude"))).map(|d| d.join("settings.json"))
-}
-
-/// Gives `model` of the user settings file back at the end of the session. Claude Code's `/model <name>` saves the
-/// name as the operator's default in this file, whatever `--settings` says (`scripts/premises/live-login-roles.sh`), and
-/// a role name means nothing outside the session. `kept` is the value at the start (`None`: no key, or no file). The
-/// restore runs when the guard is dropped: at the end of the child on every path, and on a panic.
-struct ModelGuard {
-    file: PathBuf,
-    kept: Option<Value>,
-    names: Vec<String>,
-    /// The line, and whether it goes to stderr too.
-    log: Box<dyn Fn(&str, bool)>,
-}
-
-impl ModelGuard {
-    /// `None` (with a log line) when the file exists and cannot be read as a JSON object: the restore would not write it.
-    fn start(env: &Env, c: &SessionConfig, log: Box<dyn Fn(&str, bool)>) -> Option<ModelGuard> {
-        let file = user_settings_path(env)?;
-        let kept = match std::fs::read(&file) {
-            Ok(b) => match serde_json::from_slice::<Value>(&b) {
-                Ok(Value::Object(m)) => m.get("model").cloned(),
-                _ => {
-                    log("model: the user settings file is not a JSON object; the session end leaves it as it is", false);
-                    return None;
-                }
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => {
-                log(&format!("model: cannot read the user settings file ({}); the session end leaves it as it is", e.kind()), false);
-                return None;
-            }
-        };
-        let names = role_rows(c).into_iter().map(|(k, ..)| k.clone()).collect();
-        Some(ModelGuard { file, kept, names, log })
-    }
-
-    /// The file's new bytes when `model` has to change, else `None`.
-    fn restored(&self, bytes: &[u8]) -> Option<Vec<u8>> {
-        let Ok(Value::Object(mut m)) = serde_json::from_slice::<Value>(bytes) else {
-            (self.log)("model: the user settings file is not a JSON object; left as it is", false);
-            return None;
-        };
-        let now = m.get("model");
-        if now == self.kept.as_ref() || !now.and_then(Value::as_str).is_some_and(|n| self.names.iter().any(|r| r == n)) {
-            return None;
-        }
-        match &self.kept {
-            Some(v) => m.insert("model".into(), v.clone()),
-            None => m.shift_remove("model"),
-        };
-        let mut out = serde_json::to_vec_pretty(&Value::Object(m)).ok()?;
-        out.push(b'\n');
-        Some(out)
-    }
-
-    fn restore(&self) -> std::io::Result<()> {
-        let target = match std::fs::canonicalize(&self.file) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e),
-        };
-        let Some(bytes) = self.restored(&std::fs::read(&target)?) else { return Ok(()) };
-        let dir = target.parent().unwrap_or(Path::new("."));
-        let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let tmp = dir.join(format!(".{name}.zygo-{}", std::process::id()));
-        let written = (|| {
-            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-            f.set_permissions(std::fs::metadata(&target)?.permissions())?;
-            f.write_all(&bytes)?;
-            f.sync_all()?;
-            drop(f);
-            std::fs::rename(&tmp, &target)
-        })();
-        if written.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        written
-    }
-}
-
-impl Drop for ModelGuard {
-    fn drop(&mut self) {
-        if let Err(e) = self.restore() {
-            (self.log)(&format!("zygo: cannot restore the model in {}: {}", zygo_core::esc(&self.file.to_string_lossy()), e.kind()), true);
-        }
-    }
 }
 
 impl ClaudeCode {
@@ -800,6 +717,11 @@ impl AgentAdapter for ClaudeCode {
         }
         Ok(ChildSpec { args, env, lines, log })
     }
+    /// G12 (D13): the folder trust dialog never stops the launch; a failure is one warning line (D16). It runs after the
+    /// preflight, so a refused launch leaves the state file as it was.
+    fn after_preflight(&self, ctx: &LaunchCtx) -> Vec<String> {
+        trust::trust(ctx).into_iter().collect()
+    }
     fn preflight(&self, ctx: &LaunchCtx) -> Result<(), Preflight> {
         for (file, managed) in self.settings_files(ctx) {
             let Some(s) = read_object(&file) else { continue };
@@ -842,8 +764,10 @@ impl AgentAdapter for ClaudeCode {
     fn resume_args(&self, id: &str) -> Vec<String> {
         vec![format!("--resume={id}")]
     }
-    fn end_guard(&self, cfg: &SessionConfig, env: &Env, log: Box<dyn Fn(&str, bool)>) -> Option<Box<dyn std::any::Any>> {
-        ModelGuard::start(env, cfg, log).map(|g| Box::new(g) as Box<dyn std::any::Any>)
+    fn end_guard(&self, cfg: &SessionConfig, env: &Env, cache: &Path, log: Box<dyn Fn(&str, bool)>) -> Option<Box<dyn std::any::Any>> {
+        let file = user_settings_path(env)?;
+        let names = role_rows(cfg).into_iter().map(|(k, ..)| k.clone()).collect();
+        model_default::ModelDefault::start(file, cache, model_default::Entry::current(), names, log).map(|g| Box::new(g) as Box<dyn std::any::Any>)
     }
     fn prepare_resume(&self, r: &mut ResumeCtx<'_>) -> Resumed {
         saved_config_dir(r.env, r.config_dir);
@@ -896,6 +820,8 @@ const WIRING: &[Wire] = &[
     row("PreToolUse", Some("Edit|Write|NotebookEdit|Read|Bash"), "guard", ""),
     row("PreToolUse", Some("*"), "workspace", "--event pre-tool"),
     row("PostToolUse", Some("Bash|Read|Grep|Glob|WebFetch"), "trim", ""),
+    // D6 of backlog remediation 7: a subagent's `Bash` call end records the live members of its group.
+    row("PostToolUse", Some("Bash"), "guard", ""),
     row("PostToolUse", Some("*"), "work", ""),
     row("PostToolUse", Some("*"), "workspace", "--event tool-end"),
     // W§9.1, H1 D3: a member's `SessionStart` names its membership, so the hook knows it before it reads the view.

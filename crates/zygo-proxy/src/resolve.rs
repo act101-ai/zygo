@@ -60,7 +60,12 @@ pub fn resolve_with(
     let p = profile;
     // Disabled providers count (§7.3 note: `zygo_no_provider` = no provider for the dialect).
     let serves = |row: &ModelRow| row.provider.iter().any(|pr| upstream_dialect(pr, dialect).is_some());
-    let unknown = || ZygoError::new(StatusCode::BAD_REQUEST, "zygo_unknown_model", "unknown model name");
+    // `<model>[1m]@<provider>` is not a form: the `[1m]` goes after the provider (design D9).
+    let wrong_order = asked.model.ends_with("[1m]");
+    let unknown = || {
+        let text = if wrong_order { "unknown model name: write the 1m order as <model>@<provider>[1m]" } else { "unknown model name" };
+        ZygoError::new(StatusCode::BAD_REQUEST, "zygo_unknown_model", text)
+    };
     let mut adjustments = Vec::new();
     let (role, target) = if let Some(r) = c.role.get(base) {
         if p.is_some_and(|p| p.disabled.iter().any(|d| d == base)) {
@@ -187,6 +192,18 @@ mod tests {
 
     fn names(r: &super::Resolved) -> Vec<&str> {
         r.candidates.iter().map(|p| p.name.as_str()).collect()
+    }
+
+    #[test]
+    fn unknown_model_error_names_the_one_m_order() {
+        let d = TempDir::new().unwrap();
+        let cfg = cfg(&d);
+        let none = |_: &str| None;
+        let e = resolve_with("lead[1m]@anthropic", Dialect::Anthropic, None, &none, &cfg).unwrap_err();
+        assert_eq!(e.code, "zygo_unknown_model");
+        assert!(e.message.contains("<model>@<provider>[1m]"), "{}", e.message);
+        let e = resolve_with("nope@anthropic", Dialect::Anthropic, None, &none, &cfg).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), ("zygo_unknown_model", "unknown model name"));
     }
 
     #[test]

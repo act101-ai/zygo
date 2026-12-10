@@ -82,7 +82,9 @@ pub fn run(ctx: &VerbCtx, repo: Option<&Path>, hide: bool, now: u64) -> anyhow::
             if let Some(spend) = spend_text(s.spend_usd, s.spend_notional, s.requests_total, s.requests_priced) {
                 session.push(format!("spend: {spend}"));
             }
-            (s.profile, s.work)
+            // D6: the item of the checkout now; the session's value (fixed at launch) when none resolves.
+            let live = repo.and_then(|r| current::resolve_unit(r, &m.config.work)).map(|w| w.unit());
+            (s.profile, live.or(s.work))
         }
         outside => {
             if let Some(Err(e)) = outside {
@@ -192,6 +194,33 @@ mod tests {
         for l in ["savings: cache -, trimmed - tok", "spend: $0.00"] {
             assert!(out.lines().any(|x| x == l), "{l}: {out}");
         }
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git").args(args).current_dir(dir).env("GIT_CONFIG_GLOBAL", "/dev/null").status().unwrap().success();
+        assert!(ok, "git {args:?}");
+    }
+
+    /// D6: inside a session, `work:` is the item of the checkout now, else the session's value from launch.
+    #[test]
+    fn inside_a_session_the_work_line_is_the_live_item() {
+        let d = TempDir::new().unwrap();
+        let (_h, _id, dir) = proxy(d.path());
+        let c = ctx(d.path(), Some(&dir));
+        let repo = d.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "feature-x"]);
+        let work = |repo: Option<&Path>| run(&c, repo, false, 0).unwrap().lines().find(|l| l.starts_with("work:")).unwrap().to_string();
+        assert_eq!(work(Some(&repo)), "work: branch:feature-x");
+        assert_eq!(work(None), "work: ENG-42");
+        // Detached HEAD: no source gives an id, so the session's value stays.
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]);
+        git(&repo, &["checkout", "-q", "--detach"]);
+        assert_eq!(work(Some(&repo)), "work: ENG-42");
+        // Not a checkout: the session's value stays.
+        let plain = d.path().join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert_eq!(work(Some(&plain)), "work: ENG-42");
     }
 
     /// A status reply with the OP13 numbers (H§14 #3) and `extra` merged over them.

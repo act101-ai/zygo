@@ -18,7 +18,7 @@ const NAME_FORM: &str = "must match ^[a-z0-9-]{1,32}$";
 const NO_HOST: &str = "set [mail] host to turn on mail sync; zygo does not publish the system host name";
 const MAIL_TEAM: &str = "config: [mail] in team config ignored; only user config may set them";
 const MAIL_REPO: &str =
-    ".zygo.toml: [mail] ignored; the repository file may set only [guards], [navigation], [limits], [work] and [statusline] program";
+    ".zygo.toml: [mail] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program";
 
 #[must_use = "the directory is removed when this value drops; bind it"]
 struct Cx {

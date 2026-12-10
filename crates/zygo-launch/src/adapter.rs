@@ -43,6 +43,11 @@ pub trait AgentAdapter {
     }
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec>;
     fn preflight(&self, ctx: &LaunchCtx) -> Result<(), Preflight>;
+    /// Work that changes files outside the session directory, run once the preflight passed and before the child starts
+    /// (so a refused launch changes nothing). Returns warning lines to print; none by default.
+    fn after_preflight(&self, _ctx: &LaunchCtx) -> Vec<String> {
+        vec![]
+    }
     /// A launch the agent's arguments or settings refuse with exit 2 and this text (§12.3); checked before build.
     fn refusal(&self, _ctx: &LaunchCtx) -> Option<String> {
         None
@@ -79,8 +84,8 @@ pub trait AgentAdapter {
     }
     /// What the launcher holds from just before the agent starts to just after it ends, and drops then: its `Drop`
     /// runs on every end path, so the agent's end-of-session cleanup of the user's files goes there. `env` is the
-    /// child environment; `log` gets a line and whether it also goes to stderr. By default none.
-    fn end_guard(&self, _cfg: &SessionConfig, _env: &Env, _log: Box<dyn Fn(&str, bool)>) -> Option<Box<dyn Any>> {
+    /// child environment; `cache` is zygo's cache folder; `log` gets a line and whether it also goes to stderr. By default none.
+    fn end_guard(&self, _cfg: &SessionConfig, _env: &Env, _cache: &Path, _log: Box<dyn Fn(&str, bool)>) -> Option<Box<dyn Any>> {
         None
     }
     /// The client's resume preparation (W§8.3, AU61, D8); by default none.
@@ -251,6 +256,7 @@ pub struct LaunchCtx {
     pub view: SessionView,
     pub effective_role: Option<String>,
     pub repo: Option<String>,
+    /// The work item at launch. It is fixed: a later change of branch or setting does not change it (D6).
     pub work: Option<WorkItem>,
     /// The delivered plugins (`AgentAdapter::deliver_plugins`); the OpenCode value holds the shared store lock until the
     /// context is dropped.

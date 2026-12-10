@@ -1,19 +1,23 @@
-//! `zygo hook workspace --event <event>` and the member part of `session-start` (workspaces design W§9.1, W§9.2,
-//! W§9.4, W-C1 (C6); AU56, AU58, AU60, AU83, AU84, AU86, AU92, AU104). Owner: node H1 (decisions D1-D20 of
+//! The helpers of the core verbs and the member part of `session-start` (workspaces design W§9.1, W§9.2, W§9.4, W-C1
+//! (C6); AU56, AU58, AU60, AU83, AU84, AU86, AU92, AU104). Owner: node H1 (decisions D1-D20 of
 //! `docs/work/phase2/nodes/H1.md`).
+//!
+//! The helpers that the core verbs call are `check_folder`, `read_view`, `read_session_file`, `mark_busy`,
+//! `verb_member`, `record_of`, `start_snapshot_child`, `snapshot_child`, `note`, `session_start` and
+//! `session_start_with_sync` (the member part of `session-start`). The core has no dispatch of `zygo hook workspace`:
+//! the `zygo` binary runs the plugin hook of `plugins/zygo-workspace` (`crates/zygo/src/cmd/hook.rs` `workspace_hook`),
+//! and `plugins/zygo-workspace/tests/hook.rs` and `crates/zygo/tests/workspace_hook_plugin.rs` prove its rules. The
+//! core dispatch (`run`, `run_with*`, the turn-wake trait and its tmux type, and the deny and block texts) was deleted
+//! with the tests that drove only it (PH-23, node H7 of `docs/work/backlog-remediation-7`).
 //!
 //! Membership comes only from the session view marker in `ZYGO_SESSION_DIR`, never from `ZYGO_WORKSPACE` or
 //! `ZYGO_PANE` (AU58, D2); `zygo hook prompt` reads `ZYGO_WORKSPACE` only as a gate before `mark_busy` looks for the
 //! marker, as the OpenCode plugin does. The library reads no process environment: the session folder variable comes through `env`,
 //! the state folder through `paths` and the zygo program through `zygo`. A hook never breaks the agent (C6): a failure
 //! writes one line, to the session log for the session folder's files and to `errors.log` for the state folder's,
-//! and the hook exits 0 (AU56, D14). The `session` event never changes `activity.json`: an open turn stays busy until
-//! its stop, the agent exit, the drain timeout or `down --now` (D5). `session` (main loop), `prompt`, `stop` and
-//! `tool-end` start the rate-limited mail sync child (mail sync design S§8.1, S§8.4, S-C1). Each lock wait here, and
-//! the proxy status read of the mail wake, is at most 1 s (AU56, W§7.3, M§7.3 "Waits"; the wake's
-//! `mail_wake::HOOK_BOUND`), and each tmux call of the mail wake is at most `mux::BOUND` (2 s). The OpenCode `stop`
-//! only schedules its mail wake with one tmux call, so the wake's waits run in the `mail-wake` job that tmux starts
-//! (FX-35 F4). Nothing here ends or removes a session, pane, member, turn or file (D19).
+//! and the hook exits 0 (AU56, D14). The Claude Code `session-start` of a main loop member starts the rate-limited mail
+//! sync child (mail sync design S§8.1, S§8.4, S-C1). Each lock wait here is at most 1 s (AU56, W§7.3). Nothing here ends
+//! or removes a session, pane, member, turn or file (D19).
 
 use std::ffi::OsString;
 use std::fs;
@@ -26,32 +30,21 @@ use std::time::Duration;
 use crate::mail_sync::{ChildSpawner, Env, SystemClock};
 use anyhow::{anyhow, bail};
 use serde_json::Value;
-use std::time::SystemTime;
-use zygo_config::MailConfig;
-use zygo_core::client::{SessionText, TurnEnd};
+use zygo_core::client::SessionText;
 use zygo_core::esc;
-use zygo_core::hook::{error_line, slash_dispatch, HookOutput, HookReply, SlashDispatch};
+use zygo_core::hook::{error_line, HookOutput, HookReply};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{ResumeNote, SessionView};
-use zygo_core::Agent;
 use zygo_workspace::activity::{self, Activity};
 use zygo_workspace::identity::{valid_pane_key, valid_ws_id};
-use zygo_workspace::mail::wake::{self as mail_wake, Defer, Outcome, Probe, Ready, TmuxDefer};
 use zygo_workspace::mail::{mail_dir, store};
-use zygo_workspace::mux::{self, Multiplexer};
 use zygo_workspace::snapshot;
-use zygo_workspace::state::Workspace;
-use zygo_workspace::state::{MemberRecord, MemberState, Phase, StateError, Store};
+use zygo_workspace::state::{MemberRecord, MemberState, StateError, Store};
 
 /// The `--event` values of `zygo hook workspace`.
 pub const EVENTS: [&str; 11] =
     ["session", "prompt", "stop", "pre-tool", "tool-end", "session-end", "subagent-start", "subagent-stop", "message", "message-seen", "mail-wake"];
-
-/// The deny reason of an `Agent` call while `down` drains (W§9.2).
-pub const DRAINING: &str = "zygo: workspace is draining for down; finish your turn";
-/// The deny reason of an `Agent` call and the block reason of a prompt while `down` stops the workspace (W§9.2).
-pub const STOPPING: &str = "zygo: workspace is stopping";
 
 /// One hook call of a member: the CLI event name, the session folder, its view and the marker values that passed
 /// their checks (AU84).
@@ -137,10 +130,10 @@ fn elog(c: &Ctx, text: &str) {
     c.store.log_error(&format!("workspace hook {}: {text}", c.event));
 }
 
-/// The events of `zygo hook workspace` that write the line of a view that cannot be read, of a marker value that
-/// fails its check (AU84, D6) or of a persistent `activity.json` condition (AU56; round 3, S2 and S4; see `change`):
-/// a few calls per turn, so the `*` tool matchers do not write a line per tool call.
-const MARKER_LOG_EVENTS: [&str; 3] = ["prompt", "session", "session-end"];
+/// The events of the core that write the line of a view that cannot be read, of a marker value that fails its check
+/// (AU84, D6) or of a persistent `activity.json` condition (AU56; round 3, S2 and S4; see `change_within`). Only
+/// `prompt` reaches them through `member` (`mark_busy`): one call per turn. The plugin keeps its own list of events.
+const MARKER_LOG_EVENTS: [&str; 1] = ["prompt"];
 
 /// The member context of `view` (D2, D6): `None` for a view with no marker. With `log`, a workspace id that fails its
 /// check writes one session-log line, since it names no state folder (AU84), and a pane key that fails its check
@@ -164,9 +157,9 @@ fn ctx_of<'a>(event: &'a str, dir: &'a SessionDir, view: SessionView, paths: &'a
     Some(Ctx { event, dir, view, ws_id: m.ws_id, pane: m.pane, store, paths })
 }
 
-/// The member context of the session folder `dir` (D2, D6): a refused folder is an error (one stderr line through
-/// `guarded`); a `view.json` that cannot be read gives `None` and, for the events of `MARKER_LOG_EVENTS` only, writes
-/// one session-log line (the same flag as the marker checks of `ctx_of`).
+/// The member context of the session folder `dir` for `mark_busy` (D2, D6): a refused folder is an error, which the
+/// caller writes as one stderr line; a `view.json` that cannot be read gives `None` and, for the events of
+/// `MARKER_LOG_EVENTS` only, writes one session-log line (the same flag as the marker checks of `ctx_of`).
 fn member<'a>(event: &'a str, dir: &'a SessionDir, paths: &'a Paths) -> anyhow::Result<Option<Ctx<'a>>> {
     check_folder(dir)?;
     let log = MARKER_LOG_EVENTS.contains(&event);
@@ -183,22 +176,12 @@ fn member<'a>(event: &'a str, dir: &'a SessionDir, paths: &'a Paths) -> anyhow::
     Ok(ctx_of(event, dir, view, paths, log))
 }
 
-/// One change of `activity.json` under `activity.lock` with the hook bound (AU56, D14). An `activity.json` that is a
-/// link or not a regular file is not changed: `activity::update` refuses it with a `FileCondition` before it takes
-/// or waits for the lock (FIX-22). Each failure writes one session-log line by its class (round 3, S2 and S4; round
-/// 4, T3). A persistent condition repeats on every event, so its line is written only for the events of
-/// `MARKER_LOG_EVENTS`, a line per turn and not per tool call: the update gives `activity::FileCondition` (the file
-/// is a link or is not a regular file, cannot be read, is over the read limit, does not parse or is of a newer
-/// version; the lock file cannot be opened; the write failed). A one-off failure writes its line on every event where
-/// it happens: the lock not taken within the AU56 bound, and a refused over-limit result.
-fn change(c: &Ctx, f: &mut dyn FnMut(&mut Activity)) {
-    if let Err(e) = change_within(c, activity::LOCK_BOUND, f) {
-        slog(c.dir, c.event, &format!("{e:#}"));
-    }
-}
-
-/// `change` with the lock wait `bound`: it writes the line of a persistent condition by the rule of `change` and
-/// returns the one-off failure (the lock not taken within `bound`, a refused over-limit result) to the caller.
+/// One change of `activity.json` under `activity.lock` with the wait `bound` (AU56, D14). An `activity.json` that is a
+/// link or not a regular file is not changed: `activity::update` refuses it with a `FileCondition` before it takes or
+/// waits for the lock (FIX-22). A persistent condition of the files (the file is a link or is not a regular file, cannot
+/// be read, is over the read limit, does not parse or is of a newer version; the lock file cannot be opened; the write
+/// failed) writes one session-log line, only for the events of `MARKER_LOG_EVENTS` (the core calls it for `prompt`
+/// only, through `mark_busy`). It returns the one-off failure (the lock not taken within `bound`, a refused over-limit result) to the caller.
 fn change_within(c: &Ctx, bound: Duration, f: &mut dyn FnMut(&mut Activity)) -> anyhow::Result<()> {
     let persistent = |text: String| {
         if MARKER_LOG_EVENTS.contains(&c.event) {
@@ -223,7 +206,7 @@ fn start_turn(a: &mut Activity) {
 /// The busy mark of a member whose `/zygo:` verb panicked (W§9.1 `UserPromptSubmit` row; H1 attempt-2 review
 /// round 4, T2). `zygo hook prompt` then lets the line reach the model (C6), while `workspace --event prompt` skipped
 /// that line as consumed (`prompt::consumes`), so the prompt hook calls this when `ZYGO_WORKSPACE` is set. It is the
-/// `prompt` change of `run_with` (`start_turn`) through `member` and `change_within`; membership still comes only from
+/// `prompt` change of the workspace hook (`start_turn`) through `member` and `change_within`; membership still comes only from
 /// the view marker (AU58), and the AU86 block does not apply, since the line has already passed. It waits for
 /// `activity.lock` at most `bound`, which the prompt hook gives as the smaller of `activity::LOCK_BOUND` and the time
 /// left of its verb wait, so the hook keeps its 5 s bound (§17.1; round 4 follow-up F1); a zero `bound` tries the lock
@@ -262,455 +245,15 @@ fn unread_ids(c: &Ctx) -> Vec<String> {
     }
 }
 
-/// The file of the session folder that holds the ids of the unread messages that this launch announced to the
-/// OpenCode member: by the `message` line or by a turn-end wake (M§7.2, M§7.3; FX-33 review F1). A JSON array of ids.
-const MAIL_SEEN: &str = "mail-seen.json";
-
-/// The file of the session folder that holds the ids that the last `message` line named, until the plugin's
-/// `message-seen` call says that the line reached it (M§7.2; FX-35). A JSON array of ids.
-const MAIL_OFFERED: &str = "mail-offered.json";
-
-/// The ids of the id file `name` of the session folder; a missing file, or one that cannot be read or parsed, holds
-/// none (the next turn end then wakes at most once more, C6). A read error writes one session-log line.
-fn id_file(c: &Ctx, name: &str) -> Vec<String> {
-    match read_session_file(&c.dir.root.join(name)) {
-        Ok(Some(b)) => serde_json::from_slice(&b).unwrap_or_default(),
-        Ok(None) => Vec::new(),
-        Err(e) => {
-            slog(c.dir, c.event, &format!("{e:#}"));
-            Vec::new()
-        }
-    }
-}
-
-/// Writes `ids` to the id file `name` of the session folder (temporary file, then rename; `0600`); a failure writes
-/// one session-log line.
-fn set_id_file(c: &Ctx, name: &str, ids: &[String]) {
-    let written = serde_json::to_vec(ids).map_err(anyhow::Error::from).and_then(|b| zygo_core::session_dir::write_atomic(&c.dir.root.join(name), &b));
-    if let Err(e) = written {
-        slog(c.dir, c.event, &format!("{name} not written: {e:#}"));
-    }
-}
-
-/// The announced ids of `MAIL_SEEN`.
-fn mail_seen(c: &Ctx) -> Vec<String> {
-    id_file(c, MAIL_SEEN)
-}
-
-/// Writes `ids` as the announced ids.
-fn set_mail_seen(c: &Ctx, ids: &[String]) {
-    set_id_file(c, MAIL_SEEN, ids);
-}
-
-/// The plugin's `message-seen` call (M§7.2; FX-35): the line of the last `message` call reached the plugin, so the
-/// offered ids that are still in `new/` join the announced ones (`MAIL_SEEN` := (announced ∪ offered) ∩ `new/`), and
-/// `MAIL_OFFERED` is removed. No offered file: nothing changes.
-fn ack_offered(c: &Ctx) {
-    let path = c.dir.root.join(MAIL_OFFERED);
-    if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
-        return;
-    }
-    let offered = id_file(c, MAIL_OFFERED);
-    let mut seen = mail_seen(c);
-    seen.extend(offered);
-    let ids: Vec<String> = unread_ids(c).into_iter().filter(|i| seen.contains(i)).collect();
-    set_mail_seen(c, &ids);
-    if let Err(e) = fs::remove_file(&path) {
-        slog(c.dir, c.event, &format!("{MAIL_OFFERED} not removed: {e}"));
-    }
-}
-
-/// True when `id` is the OpenCode main session that the plugin's `session` call recorded for the member
-/// (`member.agent_session`, AU104). A child session is never recorded (AU27), so a child's user message gets no line
-/// whatever the order in which the plugin saw its events (FX-33 review). No `workspace.json` or no record: false.
-fn main_session(c: &Ctx, id: Option<&str>) -> bool {
-    let Some(id) = id else { return false };
-    matches!(c.store.read(), Ok(Some(ws)) if ws.members.get(&c.pane).and_then(|m| m.agent_session.as_deref()) == Some(id))
-}
-
-/// True in phase `draining`, `stopping` or `down`, when no wake is sent (M§9; FX-35 F3: a queued job can run after
-/// `zygo down`).
-fn wake_stopped(c: &Ctx) -> bool {
-    matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping | Phase::Down))
-}
-
-/// Try `try_no` of the wake of the member's own pane (M§7.3) through `turn_wake`, with the `[mail]` config of the user
-/// config (the default when it does not load) and the clock of `sync`. No `workspace.json`: `None`.
-fn own_wake(c: &Ctx, sync: &Env, turn_wake: &dyn TurnWake, try_no: u8) -> Option<Outcome> {
-    let Ok(Some(ws)) = c.store.read() else { return None };
-    let cfg =
-        zygo_config::load(&zygo_config::LoadContext { paths: c.paths.clone(), repo: None, team: None }).map(|m| m.config.mail).unwrap_or_default();
-    Some(turn_wake.wake(c.paths, &ws, &c.pane, &cfg, sync.clock.now(), try_no))
-}
-
-/// True when `new/` holds an id that this launch has not announced (`MAIL_SEEN`); also the unread ids.
-fn unannounced(c: &Ctx) -> Option<Vec<String>> {
-    let ids = unread_ids(c);
-    let seen = mail_seen(c);
-    ids.iter().any(|i| !seen.contains(i)).then_some(ids)
-}
-
-/// The end of an OpenCode turn (the plugin's `stop` call, AU27; FX-33 review F1, FX-35 F4): when the phase allows a
-/// wake and `new/` holds an id that this launch has not announced, the hook only schedules try 1 of the wake with
-/// tmux (one `run-shell -b`, no delay), so the wake's status read, lock wait and tmux calls run in the tmux job and
-/// not under the plugin's 10 s timer. A schedule that fails writes one `errors.log` line.
-fn schedule_after_turn(c: &Ctx, turn_wake: &dyn TurnWake) {
-    if wake_stopped(c) || unannounced(c).is_none() {
-        return;
-    }
-    let Ok(Some(ws)) = c.store.read() else { return };
-    // A member with no pane has no tmux server to run the job and no pane to wake; its next message gets the line.
-    if ws.members.get(&c.pane).is_some_and(|m| m.direct) {
-        return;
-    }
-    if let Err(e) = turn_wake.schedule(&ws, &c.dir.root) {
-        elog(c, &format!("mail wake not scheduled: {e:#}"));
-    }
-}
-
-/// M§7.3 for an OpenCode member, try `try_no` of a `mail-wake` job (try 1 from the turn end, 2 to 4 from a retry;
-/// FX-35). A member that was busy when mail came was not woken (M§7.3) and OpenCode has no Stop block (ML-10 D1), so
-/// when `new/` holds an id that this launch has not announced, the hook wakes the member's own pane by the M§7.3
-/// steps (idle rule with the quiet-window and gap deferral, `wake_gap`, pane checks) and, when the wake typed its
-/// text, records the ids as announced, so one arrival gives at most one wake. The wake text is fixed (M-C5); its
-/// prompt then gets the `message` line.
-fn wake_after_turn(c: &Ctx, sync: &Env, turn_wake: &dyn TurnWake, try_no: u8) {
-    let Some(ids) = unannounced(c) else { return };
-    // Only a sent wake announces: after `Deferred`, `Quiet`, `Gap`, `Busy`, `NoPane`, `Mismatch`, `NotLive` or `Failed`
-    // no prompt was typed, so the ids stay unannounced and a retry or a later turn end tries again (FX-33 review).
-    if own_wake(c, sync, turn_wake, try_no) == Some(Outcome::Woken) {
-        set_mail_seen(c, &ids);
-    }
-}
-
-/// The `mail-wake` event (M§7.3; FX-35): the job that a turn end scheduled (try 1) or a deferred wake queued (tries 2
-/// to `MAX_TRIES`) with tmux. The payload's `try` must be 1 to `MAX_TRIES`, else one session-log line and nothing.
-/// Nothing in phase `draining`, `stopping` or `down`, with no `workspace.json` (`zygo down` cannot cancel a queued job,
-/// and `zygo ws forget` removes the state), or when the session folder of the job is not the member's live one: the
-/// member started again, and that start's M§7.2 line delivers the mail (FX-35 F3). Nothing for a direct member: it has
-/// no pane (automatic enlistment E§5.7). A member whose client has no Stop
-/// block (`TurnEnd::Wake`): the wake of `wake_after_turn` with that try; one with a Stop block: a wake of that try only
-/// when `new/` is not empty.
-fn mail_wake_event(c: &Ctx, payload: &Value, sync: &Env, turn_wake: &dyn TurnWake) {
-    let try_no = match payload.get("try").and_then(Value::as_u64) {
-        Some(n) if (1..=u64::from(mail_wake::MAX_TRIES)).contains(&n) => n as u8,
-        _ => {
-            let shown = payload.get("try").map_or_else(|| "none".to_string(), |v| esc(&v.to_string()));
-            slog(c.dir, c.event, &format!("try {shown} is not 1 to {}; no wake", mail_wake::MAX_TRIES));
-            return;
-        }
-    };
-    if wake_stopped(c) {
-        return;
-    }
-    let Ok(Some(ws)) = c.store.read() else { return };
-    let live = ws.members.get(&c.pane).and_then(|m| c.store.live_session(m));
-    if live.as_deref() != Some(c.dir.root.as_path()) {
-        return;
-    }
-    // Automatic enlistment E§5.7, E§9: a direct member has no pane, so there is no wake for it.
-    if ws.members.get(&c.pane).is_some_and(|m| m.direct) {
-        return;
-    }
-    // K§6.1.2 concern 8: the client's turn end decides the wake. A client with no Stop block gets the turn-end wake; a
-    // client with a Stop block is woken only while `new/` holds mail.
-    match c.view.agent.spec().turn_end {
-        TurnEnd::Wake => wake_after_turn(c, sync, turn_wake, try_no),
-        TurnEnd::StopBlock => {
-            if unread_mail(c) > 0 {
-                own_wake(c, sync, turn_wake, try_no);
-            }
-        }
-    }
-}
-
-/// The wake of one member's own pane from a hook (M§7.3; FX-33 review, FX-35): try `try_no` at the time `now`; its
-/// [`Outcome`] says whether the text was typed. Tests replace it.
-pub trait TurnWake {
-    fn wake(&self, paths: &Paths, ws: &Workspace, key: &str, cfg: &MailConfig, now: SystemTime, try_no: u8) -> Outcome;
-    /// Queues try 1 of the wake of the member of the live session folder `session_dir` with no delay, so the wake's
-    /// waits and tmux calls run outside the calling hook (FX-35 F4).
-    fn schedule(&self, ws: &Workspace, session_dir: &Path) -> anyhow::Result<()>;
-}
-
-/// The production hook wake: [`turn_wake_with`] through the tmux program `tmux`, with [`TmuxDefer`] for the zygo
-/// program `zygo`.
-pub struct TmuxTurnWake {
-    pub tmux: PathBuf,
-    pub zygo: PathBuf,
-}
-
-impl TmuxTurnWake {
-    fn defer(&self) -> TmuxDefer {
-        TmuxDefer { tmux: self.tmux.clone(), zygo: self.zygo.clone() }
-    }
-}
-
-impl TurnWake for TmuxTurnWake {
-    fn wake(&self, paths: &Paths, ws: &Workspace, key: &str, cfg: &MailConfig, now: SystemTime, try_no: u8) -> Outcome {
-        let mux = mux::open(self.tmux.clone(), ws.tmux_socket.clone());
-        turn_wake_with(paths, ws, key, cfg, now, &mux, &self.defer(), try_no)
-    }
-
-    /// One `run-shell -b` of try 1 with `sleep 0` on the workspace's tmux server: one tmux call, at most `mux::BOUND`.
-    fn schedule(&self, ws: &Workspace, session_dir: &Path) -> anyhow::Result<()> {
-        self.defer().defer(ws, session_dir, Duration::ZERO, 1)
-    }
-}
-
-/// The AU26 rule of a hook wake ([`mail_wake::ready_at`] with the status bound [`mail_wake::HOOK_BOUND`]) at the
-/// fixed clock `.0`.
-struct HookProbe(SystemTime);
-
-impl Probe for HookProbe {
-    fn idle(&self, session_dir: &Path) -> bool {
-        self.ready(session_dir, self.0) == Ready::Idle
-    }
-    fn now(&self) -> SystemTime {
-        self.0
-    }
-    fn ready(&self, session_dir: &Path, now: SystemTime) -> Ready {
-        mail_wake::ready_at(session_dir, now, mail_wake::HOOK_BOUND)
-    }
-}
-
-/// Try `try_no` of the wake of the member `key` from a hook at `now` (M§7.3; FX-35): [`mail_wake::wake`] through
-/// `mux` with the AU26 rule at `now`, the status read and the wake lock each bounded by [`mail_wake::HOOK_BOUND`]
-/// (M§7.3 "Waits"), then [`mail_wake::settle`] with `defer`, so a wake in the quiet window queues the next try. A
-/// `wake_gap` that does not parse is 30 s, with one `errors.log` line, as the wake after a send (A7).
-#[allow(clippy::too_many_arguments)]
-pub fn turn_wake_with(
-    paths: &Paths,
-    ws: &Workspace,
-    key: &str,
-    cfg: &MailConfig,
-    now: SystemTime,
-    mux: &dyn Multiplexer,
-    defer: &dyn Defer,
-    try_no: u8,
-) -> Outcome {
-    let store = Store::open(paths, &ws.id);
-    let gap = zygo_config::parse_duration(&cfg.wake_gap).unwrap_or_else(|| {
-        store.log_error(&format!("mail wake: [mail] wake_gap \"{}\" is not <n>s, <n>m, <n>h or <n>d; using 30s", esc(&cfg.wake_gap)));
-        Duration::from_secs(30)
-    });
-    let out = mail_wake::wake(&store, ws, mux, key, gap, &HookProbe(now), mail_wake::HOOK_BOUND);
-    mail_wake::settle(&store, ws, key, out, defer, try_no, gap, now)
-}
-
 /// The main loop: the input object has no `agent_id` key (W§9.1, the test of W§8.3; D5).
 fn main_loop(p: &Value) -> bool {
     !p.as_object().is_some_and(|o| o.contains_key("agent_id"))
-}
-
-/// `zygo hook workspace --event <event>` (W§9.1, D4, D5). It checks the event, then reads `ZYGO_SESSION_DIR`
-/// through `env` (none or empty: nothing), then parses the input; a prompt line that `zygo hook prompt` consumes ends
-/// here (D4, R1); then the session folder, the view and the marker. `pre-tool` can give the deny JSON of W§9.2, a
-/// Claude Code `prompt` the block JSON of AU86 or the mail delivery line (M§7.2), a Claude Code `stop` the mail
-/// block JSON of M§7.1, and a main-loop `message` (the V2 OpenCode plugin's `message` from its prompt hook (`ctx.session.hook("prompt")`, V§6.4.8), M§7.2; FX-33) the
-/// delivery line as plain text while `new/` holds mail; every other call gives `None`. `session` (main loop), `prompt`, `stop` and `tool-end` start the
-/// mail sync child when sync is on and the gap has passed; a child that does not start changes no output (S§8.1,
-/// S§8.4, S-C1). The dispatcher is the one that the `zygo` binary registers (`slash_dispatch`).
-pub fn run(event: &str, stdin: &[u8], paths: &Paths, env: &dyn Fn(&str) -> Option<OsString>, zygo: &Path) -> anyhow::Result<Option<String>> {
-    run_with(event, stdin, paths, env, zygo, slash_dispatch())
-}
-
-/// `run` with the `/zygo:` dispatcher `dispatch`.
-pub fn run_with(
-    event: &str,
-    stdin: &[u8],
-    paths: &Paths,
-    env: &dyn Fn(&str) -> Option<OsString>,
-    zygo: &Path,
-    dispatch: Option<SlashDispatch>,
-) -> anyhow::Result<Option<String>> {
-    run_with_sync(event, stdin, paths, env, zygo, dispatch, &sync_env(paths, zygo))
-}
-
-/// `run_with` with the mail sync seams `sync` (S-C9): the clock and the spawn of the sync child.
-pub fn run_with_sync(
-    event: &str,
-    stdin: &[u8],
-    paths: &Paths,
-    env: &dyn Fn(&str) -> Option<OsString>,
-    zygo: &Path,
-    dispatch: Option<SlashDispatch>,
-    sync: &Env,
-) -> anyhow::Result<Option<String>> {
-    run_with_wake(event, stdin, paths, env, zygo, dispatch, sync, &TmuxTurnWake { tmux: tmux_program(), zygo: zygo.to_path_buf() })
-}
-
-/// `run_with_sync` with the OpenCode turn-end wake `turn_wake` (M§7.3; FX-33 review).
-#[allow(clippy::too_many_arguments)]
-pub fn run_with_wake(
-    event: &str,
-    stdin: &[u8],
-    paths: &Paths,
-    env: &dyn Fn(&str) -> Option<OsString>,
-    zygo: &Path,
-    dispatch: Option<SlashDispatch>,
-    sync: &Env,
-    turn_wake: &dyn TurnWake,
-) -> anyhow::Result<Option<String>> {
-    if !EVENTS.contains(&event) {
-        bail!("workspace: unknown event \"{}\"", esc(event));
-    }
-    let Some(sd) = env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()) else { return Ok(None) };
-    let payload: Value = serde_json::from_slice(stdin)?;
-    if !payload.is_object() {
-        bail!("hook input is not a JSON object");
-    }
-    // D4, R1: a line that `zygo hook prompt` consumes runs there as a verb and never reaches the model, so it sets
-    // no `busy` and reads no view. The rule is the dispatcher's own (`prompt::consumes`): a `/zygo:` line that the
-    // dispatcher passes through starts a turn like any other line.
-    if event == "prompt" && payload.get("prompt").and_then(Value::as_str).is_some_and(|p| crate::prompt::consumes(p, dispatch)) {
-        return Ok(None);
-    }
-    let dir = SessionDir::new(PathBuf::from(sd));
-    let Some(c) = member(event, &dir, paths)? else { return Ok(None) };
-    let main = main_loop(&payload);
-    if matches!(event, "prompt" | "stop" | "tool-end") || (event == "session" && main) {
-        start_sync(&c, sync);
-    }
-    match event {
-        "pre-tool" => {
-            if payload.get("tool_name").and_then(Value::as_str) == Some("Agent")
-                && let Some(reason) = deny_reason(&c)
-            {
-                return Ok(Some(deny_json(c.view.agent, reason)));
-            }
-            if main {
-                change(&c, &mut |a| a.tools_running = a.tools_running.saturating_add(1));
-            }
-        }
-        "tool-end" if main => change(&c, &mut |a| a.tools_running = a.tools_running.saturating_sub(1)),
-        "prompt" => {
-            // AU86, D4: a Claude Code prompt while `down` holds `op.lock` in `stopping` is blocked and changes
-            // nothing; an OpenCode prompt is never blocked, and `draining` blocks no prompt.
-            if c.view.agent.spec().blocks_prompt_while_stopping
-                && c.store.phase_unlocked() == Some(Phase::Stopping)
-                && !c.store.op_lock_free()
-                && !direct(&c)
-            {
-                let block = HookReply::Block { reason: STOPPING, suppress_prompt: false };
-                return Ok(Some((c.view.agent.spec().hook_output)(&block).to_string()));
-            }
-            if main {
-                change(&c, &mut start_turn);
-                // M§7.2, ML-10 D3: a Claude Code prompt adds the delivery line; the OpenCode plugin drops this output
-                // and gets the line from its `message` (V2 prompt hook, `ctx.session.hook("prompt")`, V§6.4.8; FX-33).
-                match c.view.agent.spec().session_text {
-                    SessionText::StartHook => {
-                        let n = unread_mail(&c);
-                        if n > 0 {
-                            let line = crate::mail::delivery_line(n);
-                            let reply = HookReply::Context { event: "UserPromptSubmit", text: &line };
-                            return Ok(Some((c.view.agent.spec().hook_output)(&reply).to_string()));
-                        }
-                    }
-                    SessionText::PerRequest => {}
-                }
-            }
-        }
-        "stop" if main => {
-            // M§7.1, ML-10 D1, D2: a Claude Code `Stop` that is not already a forced continuation blocks once while
-            // `new/` holds mail, and changes nothing in `activity.json`; every other main-loop stop clears. M§9, ML-10
-            // review R3: no block while the phase is `draining` or `stopping`, so `down` does not wait for the mail.
-            // Automatic enlistment E§5.7: `down` does not wait for a direct member (E AU7), so it gets the block in
-            // each phase.
-            if payload.get("hook_event_name").and_then(Value::as_str) == Some("Stop") && payload.get("stop_hook_active") == Some(&Value::Bool(false))
-            {
-                let n = unread_mail(&c);
-                if n > 0 && (!matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping)) || direct(&c)) {
-                    return Ok(Some(crate::mail::stop_block_for(c.view.agent.spec(), n)));
-                }
-            }
-            change(&c, &mut |a| {
-                a.busy = false;
-                a.tools_running = 0;
-            });
-            // M§7.3 (FX-33 review F1, FX-35 F4): after the clear, so the wake sees an idle member; the turn end
-            // schedules try 1 with tmux and does not wake here.
-            match c.view.agent.spec().turn_end {
-                TurnEnd::Wake => schedule_after_turn(&c, turn_wake),
-                TurnEnd::StopBlock => {}
-            }
-        }
-        // M§7.2 (FX-33, FX-35): the V2 OpenCode plugin's `message` from its prompt hook (`ctx.session.hook("prompt")`, V§6.4.8) for a user message. Only for the recorded
-        // main session (`main_session`), it gives the delivery line, which the plugin adds to that message, so the
-        // per-request session text holds no mail line, and records the ids as offered (`MAIL_OFFERED`); they count as
-        // announced only at the plugin's `message-seen` call. It changes nothing in `activity.json` and starts no
-        // sync child (the turn's `prompt` does). A mail read error is ML-10 D4.
-        "message" if main => {
-            if main_session(&c, payload_id(&payload, "sessionID")) {
-                let ids = unread_ids(&c);
-                if !ids.is_empty() {
-                    set_id_file(&c, MAIL_OFFERED, &ids);
-                    return Ok(Some(crate::mail::delivery_line(ids.len())));
-                }
-            }
-        }
-        // M§7.2 (FX-35): the plugin added the `message` line to the user message; only for the recorded main session.
-        "message-seen" if main => {
-            if main_session(&c, payload_id(&payload, "sessionID")) {
-                ack_offered(&c);
-            }
-        }
-        // M§7.3 (FX-35): the retry of a deferred wake, run by tmux. It changes nothing in `activity.json` and starts
-        // no sync child.
-        "mail-wake" if main => mail_wake_event(&c, &payload, sync, turn_wake),
-        // W§9.1 names no `busy` change for `SessionEnd`.
-        "session-end" if main => change(&c, &mut |a| a.tools_running = 0),
-        // D5, D8-D10: `session` changes nothing in `activity.json`; it commits and records (one write), then applies
-        // the note rule whatever the record part gave (D17).
-        "session" if main => {
-            let id = payload_id(&payload, "sessionID");
-            record_session(&c, id, zygo);
-            if let Some(id) = id {
-                bind_note(&c, id);
-            }
-        }
-        "subagent-start" => {
-            if let Some(id) = payload_id(&payload, "agent_id") {
-                let ty = payload.get("agent_type").and_then(Value::as_str).unwrap_or("");
-                change(&c, &mut |a| a.subagent_start(id, ty));
-            }
-        }
-        "subagent-stop" => {
-            if let Some(id) = payload_id(&payload, "agent_id") {
-                change(&c, &mut |a| {
-                    a.subagent_stop(id);
-                });
-            }
-        }
-        _ => {}
-    }
-    Ok(None)
 }
 
 /// The production mail sync seams of the hook (mail sync design S§18): the system clock and the `<zygo> mail sync`
 /// child.
 fn sync_env(paths: &Paths, zygo: &Path) -> Env {
     Env { paths: paths.clone(), clock: Box::new(SystemClock), spawner: Box::new(ChildSpawner { zygo: zygo.to_path_buf() }) }
-}
-
-/// The first `<entry>/tmux` over the absolute entries of `PATH` that is an executable file, else `/dev/null/tmux`:
-/// rule D2 (`docs/work/phase2/nodes/M1.md:39`) of `crates/zygo/src/cmd/mod.rs:109`, which is `pub(crate)` there.
-fn tmux_program() -> PathBuf {
-    let found =
-        std::env::var_os("PATH").and_then(|v| std::env::split_paths(&v).filter(|p| p.is_absolute()).map(|p| p.join("tmux")).find(|p| executable(p)));
-    found.unwrap_or_else(|| PathBuf::from("/dev/null/tmux"))
-}
-
-fn executable(p: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(p) else { return false };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.is_file() && meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    meta.is_file()
 }
 
 /// Starts the mail sync child of the member's workspace by the gap of S§8.4 (S§8.1). A config that does not load,
@@ -726,35 +269,6 @@ fn start_sync(c: &Ctx, sync: &Env) {
     let Ok(Some(ws)) = c.store.read() else { return };
     let Ok(s) = zygo_workspace::mail::sync_for_workspace(&m.config, &ws) else { return };
     crate::mail_sync::trigger(sync, &c.ws_id, Some(s.sync_gap), &|t| elog(c, t));
-}
-
-/// `drain_block_dispatch` of the user config (W§9.2, W-C5); a config that does not load counts as `true` (D16).
-fn block_dispatch(paths: &Paths) -> bool {
-    zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None })
-        .map_or(true, |m| m.config.workspace.drain_block_dispatch)
-}
-
-/// The deny reason of an `Agent` call (W§9.2, AU83, D16): the phase is read first, with no lock; `op.lock` is
-/// opened only in phase `draining` with blocking on and in phase `stopping`, and a free lock gives no deny.
-fn deny_reason(c: &Ctx) -> Option<&'static str> {
-    match c.store.phase_unlocked() {
-        Some(Phase::Draining) if block_dispatch(c.paths) && !c.store.op_lock_free() && !direct(c) => Some(DRAINING),
-        Some(Phase::Stopping) if !c.store.op_lock_free() && !direct(c) => Some(STOPPING),
-        _ => None,
-    }
-}
-
-/// True for a member with no pane (automatic enlistment): `down` does not stop it, so the drain and the stop of the
-/// workspace's tmux session block none of its prompts and none of its `Agent` calls, and it gets the Stop block in
-/// each phase (E§5.7). Read only in phase `draining` or `stopping`: by the dispatch and prompt blocks after the
-/// `op.lock` check, and by the Stop block after the phase check with no lock check, only while `new/` holds mail.
-fn direct(c: &Ctx) -> bool {
-    matches!(c.store.read(), Ok(Some(ws)) if ws.members.get(&c.pane).is_some_and(|m| m.direct))
-}
-
-/// The `PreToolUse` refusal with `reason`, rendered for `agent`.
-fn deny_json(agent: Agent, reason: &str) -> String {
-    (agent.spec().hook_output)(&HookReply::Deny { reason }).to_string()
 }
 
 /// The id at `key` of a payload (an agent session id, C8, D9, or a subagent id, D7): a non-empty string; a missing
@@ -990,28 +504,6 @@ fn clear_note(c: &Ctx) {
         v.save(c.dir)
     };
     if let Err(e) = cleared() {
-        slog(c.dir, c.event, &format!("{e:#}"));
-    }
-}
-
-/// The note rule of the OpenCode `session` call with agent session `id` (W§9.4, AU104; D10): the resume note inputs
-/// belong to one agent session. Inputs with no `agent_session` get `id` and stay; inputs bound to `id` stay; inputs
-/// bound to another id are removed from the session view. No marker or no inputs: nothing. A read or save error
-/// writes one session-log line. It runs whatever the record part gave (D17).
-fn bind_note(c: &Ctx, id: &str) {
-    let applied = || -> anyhow::Result<()> {
-        let Some(mut v) = read_view(c.dir)? else { return Ok(()) };
-        let Some(w) = v.workspace.as_mut() else { return Ok(()) };
-        let Some(n) = w.resume_note.as_mut() else { return Ok(()) };
-        let owner = n.agent_session.clone();
-        match owner.as_deref() {
-            None => n.agent_session = Some(id.to_string()),
-            Some(o) if o == id => return Ok(()),
-            Some(_) => w.resume_note = None,
-        }
-        v.save(c.dir)
-    };
-    if let Err(e) = applied() {
         slog(c.dir, c.event, &format!("{e:#}"));
     }
 }

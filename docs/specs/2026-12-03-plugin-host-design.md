@@ -102,10 +102,10 @@ After this design:
 |---|---|---|---|
 | `zygo-shaping` | shaping filters `cargo-test`, `pytest`, `go-test`, `dedup` | none | the filters of `results` |
 | `zygo-hud` | 21 HUD segments of line 1: `phase`, `work`, `worktree`, `model`, `profile`, `ctx`, `bar`, `threshold`, `tokens`, `spend`, `quota`, `quota.reset`, `cache`, `runtime`, `stale`, `marker`, `update`, `git`, `effort`, `mode`, `percent` | none | the line 1 segments of `statusline` |
-| `zygo-work` | tools `work_begin`, `plan_status`; hooks `work`, `role-guard`; guards `scope`, `trailers`, `claims`, `repeat`, `dispositions`, `lead`; verbs `plan`, `lead-edit`; sentence `trailer`; nine line 2 segments `plan.program`, `plan.bar`, `plan.count`, `plan.running`, `plan.blocked`, `plan.round`, `plan.ready`, `plan.report`, `plan.age` | none | `work_units`, `plan`, `lead_edit` |
+| `zygo-work` | tools `work_begin`, `plan_status`; hooks `work`, `role-guard`; guards `scope`, `trailers`, `claims`, `repeat`, `dispositions`, `lead`; verbs `plan`, `lead-edit`; sentence `trailer`; nine line 2 segments `plan.program`, `plan.bar`, `plan.count`, `plan.running`, `plan.blocked`, `plan.round`, `plan.ready`, `plan.report`, `plan.age` | right git, right probe, right work_units | `work_units`, `plan`, `lead_edit` |
 | `zygo-compact` | tool `compact` | none | `compact_tool` |
 | `zygo-workspace` | tool `workspace_down`; hook `workspace`; verbs `up`, `down`, `ls`, `workspace`; the doctor check `mail-twin`; the config checks `limits-members`, `mail`, `loadouts` | run `tmux` | `workspace`, `workspace_tool` |
-| `zygo-mail` | tools `mail_send`, `mail_read`, `mail_list`; verb `mail`; segments `name`, `mail`; mail sync | use git | `mail`, crate `zygo-mail-sync` |
+| `zygo-mail` | tools `mail_send`, `mail_read`, `mail_list`; verb `mail`; segments `name`, `mail`; mail sync | right exec zygo tmux, right git, right fs workspace, right inherit_env zygo tmux, right zygo_verbs mail, right probe, right env ZYGO_WORKSPACE ZYGO_PANE ZYGO_SESSION TMUX | `mail`, crate `zygo-mail-sync` |
 
 **On-request plugins** (D5)
 

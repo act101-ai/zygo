@@ -243,7 +243,7 @@ enum Seen {
 
 /// The reason of a failed call (D11).
 fn reason_of(e: &MuxError) -> &'static str {
-    if matches!(e, MuxError::TimedOut) {
+    if matches!(e, MuxError::TimedOut(_)) {
         "tmux timed out"
     } else {
         "tmux error"
@@ -344,7 +344,7 @@ fn ask(
     match mux.session_exists(&ws.tmux_session) {
         SessionAnswer::Gone => return Seen::Gone,
         SessionAnswer::Error { message } => {
-            let reason = if message == MuxError::TimedOut.to_string() { "tmux timed out" } else { "tmux error" };
+            let reason = if MuxError::is_timed_out_message(&message) { "tmux timed out" } else { "tmux error" };
             failed.insert(sock.to_path_buf(), reason);
             return Seen::Unknown(reason);
         }
@@ -882,6 +882,7 @@ fn check_invalid(store: &Store, id: &str, tmux: &Path, tmux_env: Option<&OsStr>)
         Some(m) => serde_json::from_value(m.clone()).map_err(|_| refuse("its members cannot be read"))?,
     };
     let mut probe = Workspace::new(id);
+    probe.created = None;
     probe.name = name.to_string();
     probe.main_root = v.get("main_root").and_then(|m| m.as_str()).map(PathBuf::from).filter(|m| m.is_absolute()).unwrap_or_default();
     probe.members = members;
@@ -1270,4 +1271,36 @@ pub fn pane_cache_create(paths: &Paths, id: &str, sub: &str, key: &str) -> Resul
         dir = next;
     }
     Ok(at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    /// F7: the probe of a state that cannot be read is never written, so it draws no `created` token.
+    #[test]
+    fn forget_probe_has_no_created_token() {
+        let t = TempDir::new().unwrap();
+        let paths = Paths {
+            config_file: t.path().join("config.toml"),
+            cache_dir: t.path().join("cache"),
+            data_dir: t.path().join("data"),
+            sessions_dir: t.path().join("cache/sessions"),
+            marketplaces_dir: t.path().join("cache/marketplaces"),
+            plugin_store: t.path().join("data/plugins"),
+            approvals_file: t.path().join("data/approvals.toml"),
+            usage_db: t.path().join("data/usage.db"),
+        };
+        let id = "0123456789abcdef";
+        let store = Store::open(&paths, id);
+        fs::create_dir_all(store.dir()).unwrap();
+        // The socket folder does not exist, so the probe returns before any tmux call.
+        let sock = t.path().join("no-such-dir/sock");
+        let state = serde_json::json!({ "name": "demo", "tmux_socket": sock });
+        fs::write(store.dir().join("workspace.json"), state.to_string()).unwrap();
+        let probe = check_invalid(&store, id, Path::new("tmux"), None).ok().unwrap();
+        assert_eq!(probe.name, "demo");
+        assert_eq!(probe.created, None);
+    }
 }

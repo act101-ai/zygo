@@ -8,6 +8,7 @@
 
 pub mod dedup;
 pub mod filters;
+pub mod note;
 pub mod runner;
 
 /// A test runner whose view may apply (O§7.6); the runners of the core command parse.
@@ -70,7 +71,9 @@ mod component {
 #[cfg(test)]
 mod filter_tests {
     use super::filters::{matches, shape, FILTERS};
-    use super::Runner;
+    use regex::Regex;
+
+    use super::{note, Runner};
 
     const LIBTEST: &str = "running 2 tests\ntest shape::tests::the_first_case_holds ... ok\ntest shape::tests::the_second_case_holds ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
 
@@ -94,7 +97,11 @@ mod filter_tests {
     #[test]
     fn a_runner_filter_confirms_with_a_view_or_the_text_unchanged() {
         let v = shape("cargo-test", LIBTEST).expect("the libtest summary confirms");
-        assert_eq!(v, "running 2 tests\n[zygo: 2 passed and 0 ignored test lines hidden]\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n");
+        let want = format!(
+            "running 2 tests\n{}\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
+            note::tests_note(2, 0)
+        );
+        assert_eq!(v, want);
         // A summary with nothing to hide: the runner confirms with no view.
         let bare = "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
         assert_eq!(shape("cargo-test", bare).as_deref(), Some(bare));
@@ -103,6 +110,20 @@ mod filter_tests {
         assert_eq!(shape("pytest", LIBTEST), None);
         assert_eq!(shape("go-test", LIBTEST), None);
         assert_eq!(shape("nope", LIBTEST), None);
+    }
+
+    #[test]
+    fn each_note_matches_its_own_pattern_and_not_the_other() {
+        let tests = Regex::new(note::TESTS_PATTERN).unwrap();
+        let build = Regex::new(note::BUILD_PATTERN).unwrap();
+        for (p, i) in [(0, 0), (2, 1), (1234, 5678)] {
+            let n = note::tests_note(p, i);
+            assert!(tests.is_match(&n) && !build.is_match(&n), "{n}");
+        }
+        for l in [0, 1, 99] {
+            let n = note::build_note(l);
+            assert!(build.is_match(&n) && !tests.is_match(&n), "{n}");
+        }
     }
 
     #[test]

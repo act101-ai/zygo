@@ -3,7 +3,6 @@
 //! no deadline (HC§6.5).
 
 use anyhow::{anyhow, Result};
-use rusqlite::Transaction;
 use zygo_core::module::Module;
 
 use crate::{

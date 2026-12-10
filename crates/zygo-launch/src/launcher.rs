@@ -989,9 +989,10 @@ impl Session<'_> {
             out.line(&format!("zygo: {}: sets {}; zygo cannot launch with it", p.file.display(), p.key));
             return signals::or_stopped(2);
         }
+        let after = adapter.after_preflight(&ctx);
         // The OpenCode store lock (`Delivered.lock`) is not held for the session.
         drop(ctx);
-        for l in &spec.lines {
+        for l in after.iter().chain(&spec.lines) {
             out.line(l);
         }
         for l in &spec.log {
@@ -1027,6 +1028,7 @@ impl Session<'_> {
         let _end_guard = adapter.end_guard(
             &session_config,
             &env,
+            &opts.paths.cache_dir,
             Box::new(move |line, to_stderr| {
                 log_sd.append_log(line);
                 if to_stderr {

@@ -751,6 +751,18 @@ mod tests {
         assert_eq!(e.paths, p);
     }
 
+    /// MS-18, MS-23: the production seams of `zygo mail send` leave the secret-pass policy and the clock to the plugin
+    /// host (PH-22): `None` is the default policy (`DeadlinePolicy::default()`, 200 ms and 50 ms per MiB) and the
+    /// system clock, where `SessionOpts` turns `None` into the default (`zygo-plugin-host` `session.rs`).
+    #[test]
+    fn production_send_env_uses_the_default_secret_policy() {
+        let e = super::SendEnv::production(zygo_core::paths::Paths::from_env());
+        assert_eq!(e.secret_policy, None);
+        assert!(e.clock.is_none());
+        let d = zygo_redact::secret::DeadlinePolicy::default();
+        assert_eq!((d.base, d.per_mib, d.expire_after_scans), (std::time::Duration::from_millis(200), std::time::Duration::from_millis(50), None));
+    }
+
     /// MS-18 review round 2 F2: the spawner of `sync_env`, which `zygo mail watch` (and send and sync) use, is the
     /// child `<zygo> mail sync --ws-id <id> --background` of this binary, by the binary rule of `ws run`.
     #[test]

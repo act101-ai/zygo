@@ -13,8 +13,8 @@ use zygo_core::session_dir::SessionDir;
 use zygo_plugin_host::session::Session as PluginSession;
 use zygo_plugin_host::usage_faults::UsageFaults;
 use zygo_plugin_host::{
-    Call, Contribution, Epoch, FaultSink, Host, HostOpts, LoadedSet, LogSink, MemoryFaults, Outcome, PluginSource, Point, Reply, RequestMeta,
-    ResponseMeta, StageResult, HOST_INTERFACE,
+    Call, Compiled, Contribution, Epoch, FaultSink, Host, HostOpts, LoadedSet, LogSink, MemoryFaults, Outcome, PluginSource, Point, Reply,
+    RequestMeta, ResponseMeta, StageResult, HOST_INTERFACE,
 };
 use zygo_usage::{plugin_set_id, PluginSetRow, Store};
 
@@ -75,6 +75,15 @@ impl SessionStages {
         SessionStages { set: Mutex::new(Set::Local(plugins)), log: Some(dir) }
     }
 
+    /// The plugins and contributions that the load refused, one line each.
+    #[cfg(feature = "test-hooks")]
+    pub fn refusals(&self) -> Vec<String> {
+        match &*lock(&self.set) {
+            Set::Local(s) => s.lines().to_vec(),
+            Set::Team { set, .. } => set.lines.clone(),
+        }
+    }
+
     fn line(&self, line: &str) {
         if let Some(d) = &self.log {
             d.append_log(line);
@@ -88,6 +97,19 @@ pub struct TeamStages {
     sources: Vec<PluginSource>,
     /// One engine for the sessions of this config; `None` when it did not start (no stage runs).
     host: Option<Host>,
+    /// The compiled component of each team plugin, by name and digest: the first session that loads it compiles it,
+    /// and each later session gets a clone (D8). A refusal is kept as its text, so each session gets the same line.
+    compiled: Mutex<HashMap<(String, String), Result<Compiled, String>>>,
+}
+
+/// The digest of each compile, for the count seam of the tests.
+#[cfg(feature = "test-hooks")]
+static COMPILES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// How many times a team component with `digest` was compiled in this process.
+#[cfg(feature = "test-hooks")]
+pub fn team_compiles(digest: &str) -> usize {
+    lock(&COMPILES).iter().filter(|d| *d == digest).count()
 }
 
 /// The log of a team server's plugins. A plugin's own lines can quote the request, and a server log line carries no
@@ -116,11 +138,12 @@ impl TeamStages {
             let _ = s.insert_plugin_set(&rows);
         }
         let host = Host::new(HostOpts { log: Arc::new(NoLog), epoch: Epoch::Ticker }).ok();
-        TeamStages { set_id, sources, host }
+        TeamStages { set_id, sources, host, compiled: Mutex::default() }
     }
 
     /// The stages of a new session `session`: its own instances, its faults in the usage store at `usage_db` (in
-    /// memory without one). It compiles the team's components: the caller runs it on a blocking thread.
+    /// memory without one). The first session compiles the team's components and keeps them; the caller runs it on a
+    /// blocking thread.
     pub(crate) fn session(&self, session: &str, usage_db: Option<&std::path::Path>) -> Option<SessionStages> {
         let host = self.host.as_ref()?;
         let faults: Box<dyn FaultSink> = match usage_db {
@@ -128,8 +151,31 @@ impl TeamStages {
             None => Box::new(MemoryFaults::default()),
         };
         let toggles = self.sources.iter().filter_map(|s| s.manifest.toggle.clone().map(|t| (s.manifest.name.clone(), t))).collect();
-        let set = host.load_set(self.sources.clone(), faults);
+        let set = host.load_set_compiled(self.sources.clone(), faults, &|src| self.component(host, src));
         Some(SessionStages { set: Mutex::new(Set::Team { set, toggles }), log: None })
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+impl TeamStages {
+    /// [`TeamStages::session`] for the tests.
+    pub fn session_for_test(&self, session: &str, usage_db: Option<&std::path::Path>) -> Option<SessionStages> {
+        self.session(session, usage_db)
+    }
+}
+
+impl TeamStages {
+    /// The compiled component of `src`: the kept one, else compiled now. The lock holds through the compile, so two
+    /// sessions at once compile it once.
+    fn component(&self, host: &Host, src: &PluginSource) -> anyhow::Result<Compiled> {
+        let key = (src.manifest.name.clone(), src.digest.clone());
+        let mut map = lock(&self.compiled);
+        let kept = map.entry(key).or_insert_with(|| {
+            #[cfg(feature = "test-hooks")]
+            lock(&COMPILES).push(src.digest.clone());
+            host.compile(src).map_err(|e| e.to_string())
+        });
+        kept.clone().map_err(|e| anyhow::anyhow!(e))
     }
 }
 

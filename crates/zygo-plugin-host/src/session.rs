@@ -40,27 +40,43 @@ impl LogSink for SessionLog {
     }
 }
 
+/// The size at which a [`FileLog`] renames its file to `<file>.1` before it writes (D5).
+const FILE_LOG_LIMIT: u64 = 1 << 20;
+
 /// The log of the plugins of a verb outside a session: a file that stays after the run. The rules of
-/// `SessionDir::append_log`: no symlink, a regular file, mode 0600, one line per entry.
+/// `SessionDir::append_log` (`zygo_core::session_dir::append_line`). Before a line, a file over [`FILE_LOG_LIMIT`]
+/// is renamed to `<file>.1`, under an exclusive lock on `<file>.lock`; a writer that cannot take the lock at once
+/// writes without the roll.
 struct FileLog(PathBuf);
 
-impl LogSink for FileLog {
-    fn line(&self, line: &str) {
-        use std::io::Write;
+impl FileLog {
+    /// Rolls the file when it is over the limit. A failure leaves the file.
+    fn roll(&self) {
+        use zygo_core::file_lock::{FileLock, Mode};
+        let mut lock_path = self.0.as_os_str().to_owned();
+        lock_path.push(".lock");
         let mut o = std::fs::OpenOptions::new();
-        o.append(true).create(true);
+        // Read and write, as every other lock site: `LockFileEx` needs a handle with GENERIC_READ or GENERIC_WRITE.
+        o.read(true).write(true).create(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             o.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
         }
-        let Ok(mut f) = o.open(&self.0) else { return };
-        if !f.metadata().is_ok_and(|m| m.file_type().is_file()) {
-            return;
+        let Ok(lock_file) = o.open(&lock_path) else { return };
+        let Ok(_lock) = FileLock::try_lock(lock_file, Mode::Exclusive) else { return };
+        if std::fs::symlink_metadata(&self.0).is_ok_and(|m| m.is_file() && m.len() > FILE_LOG_LIMIT) {
+            let mut old = self.0.as_os_str().to_owned();
+            old.push(".1");
+            let _ = std::fs::rename(&self.0, old);
         }
-        let mut text = line.replace(['\n', '\r'], " ");
-        text.push('\n');
-        let _ = f.write_all(text.as_bytes());
+    }
+}
+
+impl LogSink for FileLog {
+    fn line(&self, line: &str) {
+        self.roll();
+        zygo_core::session_dir::append_line(&self.0, line);
     }
 }
 
@@ -523,6 +539,50 @@ fn read_plain(path: &Path, limit: u64) -> anyhow::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    /// D5: a `FileLog` over 1 MiB rolls to `<file>.1` before the next line; a lock held by another `FileLock` stops
+    /// the roll, not the line; a link at the path is refused.
+    #[test]
+    fn file_log_rolls_over_the_limit_under_the_lock() {
+        use crate::session::{FileLog, LogSink};
+        let t = tempfile::tempdir().unwrap();
+        let log = t.path().join("verbs.log");
+        std::fs::write(&log, vec![b'x'; (1 << 20) + 1]).unwrap();
+        FileLog(log.clone()).line("one\ntwo");
+        assert_eq!(std::fs::metadata(t.path().join("verbs.log.1")).unwrap().len(), (1 << 20) + 1);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "one two\n");
+        // at the limit: no roll
+        std::fs::write(&log, vec![b'y'; 1 << 20]).unwrap();
+        FileLog(log.clone()).line("z");
+        assert_eq!(std::fs::metadata(&log).unwrap().len(), (1 << 20) + 2);
+    }
+
+    #[test]
+    fn file_log_writes_without_the_roll_when_the_lock_is_held() {
+        use crate::session::{FileLog, LogSink};
+        use zygo_core::file_lock::{FileLock, Mode};
+        let t = tempfile::tempdir().unwrap();
+        let log = t.path().join("verbs.log");
+        std::fs::write(&log, vec![b'x'; (1 << 20) + 1]).unwrap();
+        let held = FileLock::lock(std::fs::File::create(t.path().join("verbs.log.lock")).unwrap(), Mode::Exclusive).unwrap();
+        FileLog(log.clone()).line("kept");
+        assert!(!t.path().join("verbs.log.1").exists());
+        assert_eq!(std::fs::metadata(&log).unwrap().len(), (1 << 20) + 1 + 5);
+        drop(held);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_log_refuses_a_link_at_the_log_path() {
+        use crate::session::{FileLog, LogSink};
+        let t = tempfile::tempdir().unwrap();
+        let target = t.path().join("target");
+        std::fs::write(&target, "").unwrap();
+        let log = t.path().join("verbs.log");
+        std::os::unix::fs::symlink(&target, &log).unwrap();
+        FileLog(log).line("x");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "");
+    }
+
     use zygo_core::paths::Paths;
 
     fn paths(t: &std::path::Path) -> Paths {
