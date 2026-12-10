@@ -118,14 +118,38 @@ fn the_check_fails_for_a_manifest_that_does_not_parse() {
     refused(PluginSpec::new("zp").file("zygo/plugin.wasm", hook_component(0)), Rule::Malformed, "zygo/plugin.toml");
 }
 
-#[test] // D4: `concurrent` is a bool
+/// A component that exports the proxy-stage point and imports nothing.
+fn stage_component() -> Vec<u8> {
+    component(
+        r#"(module
+  (memory (export "memory") 1)
+  (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32) i32.const 4096)
+  (func (export "zygo:host/proxy-stage@1.0.0#on-request") (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32) i32.const 1024)
+  (func (export "zygo:host/proxy-stage@1.0.0#on-response") (param i32 i32 i32 i32 i32 i32 i32) (result i32) i32.const 1024)
+)"#,
+    )
+}
+
+#[test] // D4, D18: `concurrent` is a bool and needs a proxy-stage contribution
 fn concurrent_takes_a_bool_and_the_check_refuses_a_text() {
-    let with = |v: &str| zp_with("zygo/plugin.toml", MANIFEST.replace("git = true\n", &format!("git = true\nconcurrent = {v}\n")));
+    let with = |v: &str| {
+        let manifest = MANIFEST.replace("git = true\n", &format!("git = true\nconcurrent = {v}\n")).replace("hooks = [\"h\"]", "stages = [\"s\"]");
+        let mut spec = zp_with("zygo/plugin.wasm", stage_component());
+        spec.files.retain(|(r, _)| *r != "zygo/plugin.toml");
+        spec.file("zygo/plugin.toml", manifest)
+    };
     let fx = Fx::new();
     let (_, failures) = sync_market(&fx, with("true"));
     assert!(failures.is_empty(), "{failures:?}");
     assert!(check_market(&fx).ok());
     refused(with("\"yes\""), Rule::Malformed, "zygo/plugin.toml");
+}
+
+#[test] // D18: the check refuses `concurrent` on a plugin with no proxy-stage contribution
+fn concurrent_without_a_stage_is_refused_by_the_check() {
+    let r =
+        refused(zp_with("zygo/plugin.toml", MANIFEST.replace("git = true\n", "git = true\nconcurrent = true\n")), Rule::Rights, "zygo/plugin.wasm");
+    assert!(r.render().contains("concurrent = true and no proxy-stage contribution"), "{}", r.render());
 }
 
 #[test]
