@@ -29,7 +29,7 @@
 | R2 | The launcher writes a record at a direct launch, stores the ending, and deletes the record only at a clean ending (D4) · 5 🥟 | R1 | DONE | judgment | 9e43ea11; acceptance pass |
 | R3 | A direct Claude Code launch pre-assigns `--session-id`; the record holds the id; a user session argument is kept (D5) · 2 🥟 | R2 | IN-PROGRESS | implementation | wt .worktrees/zygo-restore/R3; attempts=0 |
 | R4 | OpenCode `session.created` writes the agent session id into the restore record of a direct session · 2 🥟 | R1 | IN-PROGRESS | implementation | wt .worktrees/zygo-restore/R4; attempts=0 |
-| R5 | `zygo down` closes the restore record of each session it stops · 1 🥟 | R1 | IN-PROGRESS | mechanical | wt .worktrees/zygo-restore/R5; attempts=0 |
+| R5 | `zygo down` closes the restore record of each session it stops · 1 🥟 | R1 | DONE | mechanical | 0e8898b2; acceptance pass |
 | R6 | Setting `[restore] terminal` at team, user and repository layers, with `zygo config check` refusals (D11) · 2 🥟 | — | DONE | implementation | a84e58bc; acceptance pass |
 | R7 | Terminal command builders for each `restore.terminal` value and the resolver with the `--terminal` flag · 2 🥟 | R6 | TODO | implementation | — |
 | R8 | `zygo restore`: list, `--discard`, `--all`, `<session>...`; liveness, expiry, resume in tmux `zygo-<name>`, terminal open or attach lines, Windows print · 8 🥟 | R1, R3, R4, R7 | TODO | judgment | — |
