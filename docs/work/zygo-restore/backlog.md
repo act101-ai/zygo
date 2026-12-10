@@ -9,3 +9,4 @@
 - No stub-launch test drives the launcher from `ZYGO_RESTORE_OF` to the close of the old record; unit tests cover `close_restored` only. [crates/zygo-launch/tests/stub_launch.rs]
 - On macOS (no `XDG_RUNTIME_DIR`), restore uses tmux's default server; a later `zygo up` for a repository with no saved workspace can then hit `not_owned`. [crates/zygo-workspace/src/up.rs:1516]
 - A user `--session-id X` in the recorded arguments is kept at resume, and Claude Code may refuse an id that already exists. [crates/zygo/src/cmd/restore/plan.rs]
+- `zygo session find <folder>` finds a live session only through its restore record; a live session folder holds no working folder, so a live workspace pane does not match. [crates/zygo/src/cmd/session.rs]
