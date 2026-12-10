@@ -45,7 +45,7 @@ pub fn syntax_error(text: &str, message: &str, span: Option<std::ops::Range<usiz
     format!("TOML parse error at line {line}, column {column}: {msg}")
 }
 
-const KEPT: [&str; 5] = ["guards", "navigation", "limits", "work", "plugin"];
+const KEPT: [&str; 6] = ["guards", "navigation", "limits", "work", "plugin", "restore"];
 const GIT_BOUND: Duration = Duration::from_secs(2);
 
 /// The environment variable that sets the git budget in milliseconds (`ZYGO_GIT_BOUND_MS`): a test of a git call

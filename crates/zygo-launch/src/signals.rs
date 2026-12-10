@@ -41,6 +41,7 @@ pub(crate) fn install() -> Installed {
     if s.count == 0 {
         PENDING.store(0, Ordering::SeqCst);
         RECEIVED.store(false, Ordering::SeqCst);
+        RECEIVED_SIG.store(0, Ordering::SeqCst);
         set(&mut s);
     }
     s.count += 1;
@@ -63,6 +64,17 @@ static PENDING: AtomicI32 = AtomicI32::new(0);
 
 /// SIGTERM or SIGHUP arrived since the first `install`.
 static RECEIVED: AtomicBool = AtomicBool::new(false);
+
+/// The first SIGTERM or SIGHUP that arrived since the first `install`; 0 = none.
+static RECEIVED_SIG: AtomicI32 = AtomicI32::new(0);
+
+/// The first SIGTERM or SIGHUP that arrived since the first `install` (restore design §4.2). Windows: always `None`.
+pub(crate) fn received_signal() -> Option<i32> {
+    match RECEIVED_SIG.load(Ordering::SeqCst) {
+        0 => None,
+        s => Some(s),
+    }
+}
 
 /// SIGTERM or SIGHUP arrived since the first `install` (workspaces design AU34, AU17). Only `install` clears it.
 /// Windows: always `false`.
@@ -108,6 +120,7 @@ extern "C" fn handle(sig: libc::c_int) {
         let e = *errno();
         if sig == libc::SIGTERM || sig == libc::SIGHUP {
             RECEIVED.store(true, Ordering::SeqCst);
+            let _ = RECEIVED_SIG.compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst);
         }
         let first = PENDING.compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst).is_ok();
         let p = CHILD.load(Ordering::SeqCst);

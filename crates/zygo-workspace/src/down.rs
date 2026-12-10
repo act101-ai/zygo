@@ -19,6 +19,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zygo_config::{parse_duration, Config};
 use zygo_core::esc;
 use zygo_core::paths::Paths;
+use zygo_core::restore_record::RestoreStore;
 use zygo_core::session_dir::{self, SessionDir};
 use zygo_proxy::client::{SessionClient, SessionStatus};
 
@@ -892,6 +893,20 @@ fn is_shell(command: &str) -> bool {
     SHELLS.contains(&base.strip_prefix('-').unwrap_or(base))
 }
 
+/// Restore design §4.2, D4: the session that `zygo down` stops ended clean, so its restore record is closed before the
+/// signal. A failed close does not stop the signal. Returns one line for each failure.
+fn signal_launcher(paths: &Paths, dir: &Path) -> Vec<String> {
+    let mut lines = Vec::new();
+    let id = dir.file_name().and_then(OsStr::to_str).unwrap_or_default();
+    if let Err(e) = RestoreStore::at(paths).close(id) {
+        lines.push(format!("restore record not closed: {e}"));
+    }
+    if let Err(e) = sigterm(dir) {
+        lines.push(format!("launcher not signalled: {e}"));
+    }
+    lines
+}
+
 /// D21: SIGTERM to the launcher whose pid is in `<dir>/pid`; a value that is not a number or is 1 or less is refused.
 fn sigterm(dir: &Path) -> Result<(), String> {
     let mut text = String::new();
@@ -1350,8 +1365,8 @@ impl Run<'_> {
             if !session_dir::live(dir) {
                 continue;
             }
-            if let Err(e) = sigterm(dir) {
-                self.e(&format!("zygo: {}: launcher not signalled: {e}", label(&name, key)));
+            for line in signal_launcher(&self.opts.paths, dir) {
+                self.e(&format!("zygo: {}: {line}", label(&name, key)));
             }
         }
         self.probe.fire("after_sigterm");
@@ -1631,4 +1646,81 @@ pub fn run(opts: &DownOpts, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
 pub fn down(opts: &DownOpts) -> i32 {
     let (stdout, stderr) = (std::io::stdout(), std::io::stderr());
     run(opts, &mut stdout.lock(), &mut stderr.lock())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zygo_core::restore_record::RestoreRecord;
+
+    fn paths(p: &Path) -> Paths {
+        Paths {
+            config_file: p.join("config.toml"),
+            cache_dir: p.join("cache"),
+            data_dir: p.join("data"),
+            sessions_dir: p.join("cache/sessions"),
+            marketplaces_dir: p.join("cache/marketplaces"),
+            plugin_store: p.join("data/plugins"),
+            approvals_file: p.join("data/approvals.toml"),
+            usage_db: p.join("data/usage.db"),
+        }
+    }
+
+    fn record(id: &str, pid: i32) -> RestoreRecord {
+        RestoreRecord {
+            zygo_session: id.into(),
+            agent: "claude".into(),
+            agent_session: None,
+            account: None,
+            profile: None,
+            folder: PathBuf::from("/work"),
+            branch: None,
+            args: Vec::new(),
+            launcher_pid: pid,
+            launcher_token: None,
+            started: 1,
+            ending: None,
+            written: 1,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn down_closes_restore_record() {
+        let t = tempfile::tempdir().unwrap();
+        let paths = paths(t.path());
+        let dir = paths.sessions_dir.join("S1");
+        fs::create_dir_all(&dir).unwrap();
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id() as i32;
+        fs::write(dir.join(session_dir::PID_FILE), format!("{pid}\n")).unwrap();
+        let store = RestoreStore::at(&paths);
+        store.write(&record("S1", pid)).unwrap();
+        store.write(&record("S2", pid)).unwrap();
+
+        let lines = signal_launcher(&paths, &dir);
+
+        let status = child.wait().unwrap();
+        assert!(lines.is_empty(), "{lines:?}");
+        assert!(!status.success(), "the launcher got the signal");
+        let ids: Vec<String> = store.list().into_iter().map(|r| r.zygo_session).collect();
+        assert_eq!(ids, ["S2"], "only the record of the stopped session is closed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_close_does_not_stop_the_signal() {
+        let t = tempfile::tempdir().unwrap();
+        let paths = paths(t.path());
+        let dir = paths.sessions_dir.join("bad.id");
+        fs::create_dir_all(&dir).unwrap();
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        fs::write(dir.join(session_dir::PID_FILE), child.id().to_string()).unwrap();
+
+        let lines = signal_launcher(&paths, &dir);
+
+        assert!(!child.wait().unwrap().success());
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].starts_with("restore record not closed"), "{lines:?}");
+    }
 }

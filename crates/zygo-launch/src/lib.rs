@@ -5,6 +5,7 @@ pub mod gate;
 pub mod launch_mode;
 pub mod launcher;
 pub mod plugin_host;
+pub mod restore;
 pub mod serve_client;
 pub mod session_dir;
 pub mod signals;
