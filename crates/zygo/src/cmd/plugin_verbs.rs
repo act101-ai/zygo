@@ -54,6 +54,11 @@ impl Plugins {
         self.session.contributions(point, &|k| toggles.iter().any(|t| t == k))
     }
 
+    /// Whether the plugin `name` is loaded as its first-party identity (`Session::is_first_party`).
+    pub fn is_first_party(&self, name: &str) -> bool {
+        self.session.is_first_party(name)
+    }
+
     /// `<marketplace>:<name>` of the plugin of `c`.
     pub fn label(&self, c: &Contribution) -> String {
         self.session.active().plugins.iter().find(|p| p.name == c.plugin).map(|p| p.label()).unwrap_or_else(|| c.plugin.clone())
