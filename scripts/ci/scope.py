@@ -149,6 +149,8 @@ OUTSIDE_READS = (
     ("crates/zygo-launch/tests/stub_hook", ("zygo-launch",)),
     # `#[path = "../../tests/dead_port/mod.rs"]` in crates/zygo/src/cmd/compact.rs and up.rs (unit tests in `src/`).
     ("crates/zygo/tests/dead_port", ("zygo",)),
+    # src/host.rs (zygo-plugin-host, a `#[cfg(test)]` unit test of the pool size): include_str! of spin_tool.wat.
+    ("crates/zygo-plugin-host/tests/fixtures/spin_tool.wat", ("zygo-plugin-host",)),
     # src/testing.rs (zygo-plugins, feature test-support): the default set of first-party plugins, built from plugins/
     # into target/plugins (PH-16). The crates that depend on zygo-plugins get it too.
     ("plugins", ("zygo-plugins",)),
