@@ -13,29 +13,16 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 
 ## Medium
 
-### phase5
-
-- UP-5 review L5 (2026-12-01): a rerun of `scripts/premises/run-all.sh` rewrites `fixtures/claude-code/update/` (new npm version) but not the PU1 row in `docs/premises.md`; a `none` rerun deletes the evidence the row names. `UP-5.sh` does not compare the row with `summary.txt`. [phase5:38]
-
-### phase6
-
-- HB-8 (2026-12-06): the gpt-5.6 Sol, Terra and Luna pages state 2x input and 1.5x output above 272K input tokens but no cache rate; `LongContextPrices` needs `cache_read` and `cache_write`, so these rows have no `long_context` tier and long prompts are under-reported. Decide the cache rule (or an optional cache field) with the vendor text. [phase7:HB-8]
-
 ### plugin-host
 
 - PH-15 (medium): one plugin instance per plugin and session (`crates/zygo-proxy/src/plugin_stage.rs:171`, `:205`): concurrent requests of one session wait for each other; an instance pool for team plugin sessions is not built, and the requests of one session run one at a time (backlog-remediation-6 D8). [plugin-host:57]
 - PH-21 (medium): parts of mail stay in the core for PH-22 or PH-23 to move: sends to `<name>@<host>`, the `remote` field of `mail_list`, the sync line of `ls`, `watch`, `sync`, the workspace lookup and CLI parsing, and the tool texts with no plugin session; the mail row stays in `TOOLS` as a shim (`crates/zygo-mcp/src/tools/mod.rs`, `shimmed()`). [plugin-host:81]
 - PH-21 (medium): the wake after a send runs the hidden verb `zygo mail wake` by exec, because no host import gives the idle probe (`plugins/zygo-mail/`). [plugin-host:82]
-- PH-22 (medium): the four scenario walks `no_mail_content_after_*` of `crates/zygo/tests/mail_sync_no_content.rs` (about 1500 lines) were removed with the crate `zygo-mail-sync` and are not ported; a port is 5 to 8 🥟 (backlog-remediation-6 D11). [plugin-host:92]
-- PH-23 (medium): the core workspace hook (`run`, `run_with*` and `TmuxTurnWake` in `crates/zygo-hooks/src/workspace.rs`) has no production caller; deleting it needs a port of its 102 tests (4785 lines in `crates/zygo-hooks/tests/workspace.rs`, `mail_sync_trigger.rs`, `hook_render_sites.rs`, `turn_end.rs`) to `plugins/zygo-workspace`, about 13 🥟 (backlog-remediation-6 D12). [plugin-host:101]
+- PH-22 (medium): the four scenario walks `no_mail_content_after_*` of `crates/zygo/tests/mail_sync_no_content.rs` (about 1500 lines) were removed with the crate `zygo-mail-sync` and are not ported; a port is about 13 🥟 (backlog-remediation-6 D11; re-sized in backlog-remediation-7). [plugin-host:92]
 
 ### phase11
 
 - LC_EN/EN1 cannot pass in the live namespace: only the pinned `zygo` marketplace gives first-party rights, and no seam lets a local marketplace stand in [crates/zygo-plugin-host/src/first_party.rs] (found in ML-4; keeps [phase5:21] open) [phase11:28]
-
-### backlog-remediation-2
-
-- A leaderless process group whose members all started more than 2 s after the mark line is not killed (D9, review finding 3); a stronger proof, such as a record written again when the Bash call ends, would kill it safely. [crates/zygo-hooks/src/bg.rs:419]
 
 ## Low
 
@@ -103,10 +90,8 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - A TUI launch with `--model zygo/lead run hi` removes the pick and walks again, so the rest becomes a `run` launch with the token first (`--session=ses_1 run --standalone hi`); OpenCode 2.4.3 refuses `--model` at the root [crates/zygo-launch] (found in OP-1) [phase11:16]
 - `call_bounds.rs` does not exercise `spawn.run-until` and `git-ext.run-until`, which share the bounded helper [crates/zygo-plugin-host/tests/call_bounds.rs] (found in HH-2) [phase11:19]
 - The full `all` part of `run-opencode.sh` was not rerun after the new `session.deleted` delete step; `v2_probe.py` lists `session.deleted` as a 1.x name [scripts/premises/opencode/v2_probe.py:515] (found in OP-2) [phase11:22]
-- Overlapping Claude Code sessions on one config folder (a `zygo up` layout) can leave a role name as the default model: B keeps the value that A set; one shared keep record per config folder would close it [crates/zygo-launch/src/client/claude_code/mod.rs] (found in LM-1 design) [phase11:23]
-- `open_bounded_create`: a process that opens the file while another still makes its schema reads `user_version` 0 and errors; the fault counts only locally [crates/zygo-usage/src/store.rs] (found in US-1) [phase11:24]
 - `zygo plan` in a bare repository has no test: its behaviour depends on `Checkout.main_root` being absent [crates/zygo/src/cmd/plan.rs] (found in SL-1) [phase11:26]
-- `/model lead` in a zygo session writes `lead` as the default model although `lead` is already the main role [fixtures/claude-code/live/pa9/result.json] (found in LM-1) [phase11:27]
+- `/model lead` in a zygo session writes `lead` as the default model; while the session runs, a plain `claude` in the same config folder sees the role name (backlog-remediation-7 H2 closed the killed-launcher part) [fixtures/claude-code/live/pa9/result.json] (found in LM-1) [phase11:27]
 - `live-mail.sh --en1` accepts a stale `ZYGO_BIN` that loads the wrong plugin set [scripts/premises/live-mail.sh] (found in ML-4) [phase11:30]
 - The session runtime spec still names the verbose row 1 groups, drop order and example bytes that SL§12 removed [docs/specs/2026-11-24-session-runtime-design.md:90] (found in SP-1) [phase11:36]
 
@@ -139,6 +124,12 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - Review 6 (low): `TeamStages` holds one mutex across each compile, so a session with cached components waits on another plugin's compile; a compile `Err` (also one not caused by the bytes) is cached until the next reload (`crates/zygo-proxy/src/plugin_stage.rs:160-170`). [backlog-remediation-6:review]
 - Review 8 (low): `EN1_PROC` comes from the caller's environment, so a leftover value points the `--en1` isolation check at a made-up tree (`scripts/premises/live-mail_lib.sh:4`); `live-mail_test.sh` is not run by CI (`.github/workflows/ci.yml:243`). [backlog-remediation-6:review]
 - Review 9 (low): the `trust_*` tests do not cover a rename or temp-file failure, the `PWD` key, a missing file in a folder that does not exist yet, or a `zygo up` pane path (`crates/zygo-launch/tests/claude_code.rs`). [backlog-remediation-6:review]
+
+### backlog-remediation-7
+
+- Background timing of the call-end member record (a late-started group killed at stop) is unproven in a real Claude Code run. [crates/zygo-hooks/src/bg.rs:post_tool]
+- The overlap guard for the default model (D5) is proved only with a stub agent; two real Claude Code sessions on one config folder were not run (H2 premise P4). Windows keeps the per-session restore (D11), so the overlap defect stays open there. [crates/zygo-launch/src/client/claude_code/model_default.rs]
+- For a run_in_background Bash call, PostToolUse likely fires at launch, so the call-end member record adds nothing over the 2 s rule; no fixture shows a background PostToolUse. [crates/zygo-hooks/src/bg.rs:post_tool]
 
 ## Live (moved from Unsure on 2026-12-08)
 
