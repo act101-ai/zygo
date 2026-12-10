@@ -2572,8 +2572,36 @@ fn trust_set(e: &Value) -> bool {
     e["hasTrustDialogAccepted"] == json!(true) && e["hasCompletedProjectOnboarding"] == json!(true)
 }
 
+/// `build`, then the step that the launcher runs after the preflight; its lines join the spec lines.
 fn trust_build(fx: &Fx, c: &LaunchCtx) -> zygo_launch::ChildSpec {
-    cc(fx).build(c).expect("build returns Ok")
+    let cc = cc(fx);
+    let mut spec = cc.build(c).expect("build returns Ok");
+    spec.lines.extend(cc.after_preflight(c));
+    spec
+}
+
+#[cfg(unix)]
+#[test]
+fn trust_is_not_written_when_the_preflight_refuses() {
+    let fx = fx();
+    put(&fx.cwd.join(".claude/settings.json"), r#"{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}"#);
+    script(&fx, "claude", "exit 0");
+    let o = launch_opts(&fx, &[]);
+    let err = stderr_of(&o);
+    assert_eq!(Launcher::run(&cc(&fx), o).code, 2, "{}", text_of(&err));
+    assert!(!fx.home.join(".claude.json").exists(), "a refused launch leaves the state file alone");
+}
+
+#[cfg(unix)]
+#[test]
+fn trust_warning_line_is_printed_by_a_launch() {
+    let fx = fx();
+    std::fs::write(fx.home.join(".claude.json"), "{not json").unwrap();
+    script(&fx, "claude", "exit 0");
+    let o = launch_opts(&fx, &[]);
+    let err = stderr_of(&o);
+    assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
+    assert!(text_of(&err).contains("cannot set the folder trust"), "{}", text_of(&err));
 }
 
 #[test]

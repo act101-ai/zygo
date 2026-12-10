@@ -43,6 +43,11 @@ pub trait AgentAdapter {
     }
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec>;
     fn preflight(&self, ctx: &LaunchCtx) -> Result<(), Preflight>;
+    /// Work that changes files outside the session directory, run once the preflight passed and before the child starts
+    /// (so a refused launch changes nothing). Returns warning lines to print; none by default.
+    fn after_preflight(&self, _ctx: &LaunchCtx) -> Vec<String> {
+        vec![]
+    }
     /// A launch the agent's arguments or settings refuse with exit 2 and this text (§12.3); checked before build.
     fn refusal(&self, _ctx: &LaunchCtx) -> Option<String> {
         None

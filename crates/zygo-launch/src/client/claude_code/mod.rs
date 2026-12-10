@@ -780,8 +780,6 @@ impl AgentAdapter for ClaudeCode {
         }
         args.extend(without_flag(&without_flag(&ctx.args, "--agents"), "--settings"));
         let (mut lines, mut log) = (vec![], vec![]);
-        // G12 (D13): the folder trust dialog never stops the launch; a failure is one warning line (D16).
-        lines.extend(trust::trust(ctx));
         if let Some(u) = &user {
             if u.read > 0 {
                 lines.push(if hooks_off { MERGE_HOOKS_OFF } else { MERGE_WARN }.to_string());
@@ -803,6 +801,11 @@ impl AgentAdapter for ClaudeCode {
             log.push(format!("degraded: --model {v}"));
         }
         Ok(ChildSpec { args, env, lines, log })
+    }
+    /// G12 (D13): the folder trust dialog never stops the launch; a failure is one warning line (D16). It runs after the
+    /// preflight, so a refused launch leaves the state file as it was.
+    fn after_preflight(&self, ctx: &LaunchCtx) -> Vec<String> {
+        trust::trust(ctx).into_iter().collect()
     }
     fn preflight(&self, ctx: &LaunchCtx) -> Result<(), Preflight> {
         for (file, managed) in self.settings_files(ctx) {
