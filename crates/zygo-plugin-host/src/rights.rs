@@ -53,6 +53,9 @@ pub fn check(m: &Manifest, i: &Inspected) -> Vec<String> {
             _ => {}
         }
     }
+    if m.concurrent && m.contributes.names(Point::ProxyStage).is_empty() {
+        errors.push("declares concurrent = true and no proxy-stage contribution".to_string());
+    }
     errors.extend(m.refusals());
     errors
 }

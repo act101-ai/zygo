@@ -23,8 +23,8 @@ pub const MEMORY_LIMIT: usize = 64 << 20;
 /// The time of one epoch tick. A deadline is a number of ticks (PH§6.2).
 pub const TICK: Duration = Duration::from_millis(5);
 
-/// The most instances of one stage plugin in one session, for a plugin that declares `concurrent` (D4). Any other
-/// plugin has one.
+/// The most instances of one stage plugin in one session, for a plugin that declares `concurrent` with a stage
+/// contribution (D4, D18). Any other plugin has one. A `concurrent` plugin runs its calls at other points one at a time.
 pub const POOL_MAX: usize = 4;
 
 /// The bound of the creation of an instance, apart from the limit of the call that makes it.
@@ -269,8 +269,17 @@ impl Host {
             return Err(format!("plugin {}: {}; plugin off", zygo_core::esc(&label), zygo_core::esc(error)));
         }
         let pre = self.linker.instantiate_pre(&component).map_err(|e| format!("plugin {label}: does not link: {e}; plugin off"))?;
-        let cap = if m.concurrent { POOL_MAX } else { 1 };
-        Ok(Loaded { label, manifest: Arc::new(m.clone()), first_party, pre, exports, pool: Arc::new(Pool::new(cap)), off: None })
+        let cap = if m.concurrent && !m.contributes.names(Point::ProxyStage).is_empty() { POOL_MAX } else { 1 };
+        Ok(Loaded {
+            label,
+            manifest: Arc::new(m.clone()),
+            first_party,
+            pre,
+            exports,
+            pool: Arc::new(Pool::new(cap)),
+            gate: Arc::new(Mutex::new(())),
+            off: None,
+        })
     }
 }
 
@@ -322,6 +331,8 @@ struct Loaded {
     exports: HashMap<Point, String>,
     /// The instances; made at a call that finds none free, below the cap, and dropped after a fault.
     pool: Arc<Pool>,
+    /// The one-slot gate of the calls of a `concurrent` plugin at the points other than the proxy stage.
+    gate: Arc<Mutex<()>>,
     /// The kind of the fault that turned the plugin off.
     off: Option<FaultKind>,
 }
@@ -446,8 +457,10 @@ impl LoadedSet {
         if let Some(kind) = p.off {
             return Err(Outcome::Absent(kind));
         }
+        let gated = p.manifest.concurrent && c.point != Point::ProxyStage;
         Ok(Ticket {
             pool: p.pool.clone(),
+            gate: gated.then(|| p.gate.clone()),
             pre: p.pre.clone(),
             engine: self.engine.clone(),
             log: self.log.clone(),
@@ -568,6 +581,8 @@ impl Drop for Lease {
 /// set.
 pub struct Ticket {
     pool: Arc<Pool>,
+    /// The gate of a call of a `concurrent` plugin at a point other than the proxy stage: one such call at a time.
+    gate: Option<Arc<Mutex<()>>>,
     pre: InstancePre<PluginState>,
     engine: Engine,
     log: Arc<dyn LogSink>,
@@ -586,6 +601,8 @@ impl Ticket {
     /// Take an instance (a free one, a new one below the cap, or wait for one), then call the function of `call` under
     /// the call's time limit. The wait and the making of an instance do not use the time of the call.
     pub fn run(self, call: Call) -> Result<Reply, FaultKind> {
+        // A poisoned gate still gates: the guard holds no data.
+        let _gate = self.gate.as_ref().map(|g| g.lock().unwrap_or_else(|e| e.into_inner()));
         let (mut lease, slot) = self.pool.take();
         let (mut store, instance) = match slot {
             Slot::Free(store, instance) => (store, instance),
