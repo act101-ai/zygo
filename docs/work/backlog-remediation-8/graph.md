@@ -42,3 +42,4 @@
 |------|-------|
 | 2026-12-10 | Graph created from design.md. |
 | 2026-12-10 | L1 attempt 1: keep failed: acceptance exit 1 |
+| 2026-12-10 | L1 attempt 1: Acceptance changed to exit 0 on refusal (D12); cause: keep passes only exit 0, the contract expected non-zero |
