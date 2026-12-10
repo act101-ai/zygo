@@ -105,6 +105,24 @@ fn pinned_names_are_the_default_on_names_that_the_pin_holds() {
     assert!(!pinned.is_empty());
 }
 
+/// An entry of the marketplace head is external when its `source` is an object (a git or github source), not a path
+/// into the marketplace tree.
+#[test]
+fn external_is_the_default_on_names_whose_head_entry_is_external() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let head: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("marketplace/marketplace.head.json")).unwrap()).unwrap();
+    let on = default_on();
+    let want: Vec<&str> = head["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["source"].is_object())
+        .map(|e| e["name"].as_str().unwrap())
+        .filter(|n| on.iter().any(|o| o == n))
+        .collect();
+    assert_eq!(EXTERNAL, want.as_slice());
+}
+
 #[test]
 fn pin_parse_refuses_a_bad_approval_block() {
     let other = good().replacen("marketplace = \"zygo\"", "marketplace = \"act101\"", 1);
