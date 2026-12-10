@@ -136,6 +136,23 @@ impl Host {
         self.load_set_with(plugins, faults, &|src| Component::new(&self.engine, &src.wasm).map_err(|e| anyhow::anyhow!("{e}")))
     }
 
+    /// The component of `src`, compiled with this host's engine. A caller that loads one set many times compiles
+    /// once and keeps the result (a [`Compiled`] clone is one reference count): see [`Host::load_set_compiled`].
+    pub fn compile(&self, src: &PluginSource) -> anyhow::Result<Compiled> {
+        Component::new(&self.engine, &src.wasm).map(Compiled).map_err(|e| anyhow::anyhow!("{e}"))
+    }
+
+    /// [`Host::load_set`] with the component of each plugin from `compiled`, which the caller got from
+    /// [`Host::compile`] of this host (a component of another engine does not instantiate).
+    pub fn load_set_compiled(
+        &self,
+        plugins: Vec<PluginSource>,
+        faults: Box<dyn FaultSink>,
+        compiled: &dyn Fn(&PluginSource) -> anyhow::Result<Compiled>,
+    ) -> LoadedSet {
+        self.load_set_with(plugins, faults, &|src| compiled(src).map(|c| c.0))
+    }
+
     /// [`Host::load_set`] with the component of each plugin from `compile`: the precompiled cache gives a component
     /// from its file (PH-2).
     pub(crate) fn load_set_with(
@@ -315,6 +332,10 @@ struct Entry {
     index: usize,
     name: String,
 }
+
+/// A compiled plugin component. A clone shares the compiled code.
+#[derive(Clone)]
+pub struct Compiled(Component);
 
 /// A loaded plugin set: its contributions and their calls.
 pub struct LoadedSet {
