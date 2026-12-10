@@ -28,6 +28,7 @@ pub struct Config {
     pub proxy: ProxyConfig,
     pub cache: CacheConfig,
     pub results: ResultsConfig,
+    pub restore: RestoreConfig,
     pub features: Features,
     pub guards: GuardsConfig,
     pub navigation: NavigationConfig,
@@ -68,6 +69,7 @@ impl Default for Config {
             proxy: ProxyConfig::default(),
             cache: CacheConfig::default(),
             results: ResultsConfig::default(),
+            restore: RestoreConfig::default(),
             features: Features::default(),
             guards: GuardsConfig::default(),
             navigation: NavigationConfig::default(),
@@ -624,6 +626,18 @@ impl Default for ResultsConfig {
     fn default() -> Self {
         ResultsConfig { trim_threshold_bytes: 16384, head_lines: 60, tail_lines: 20, shape: true }
     }
+}
+
+/// The terminals `[restore] terminal` and `zygo restore --terminal` name (zygo-restore D11); `none` opens no terminal.
+pub const TERMINALS: &[&str] = &["konsole", "gnome-terminal", "kitty", "wezterm", "iterm2", "none"];
+
+/// The `[restore]` table (zygo-restore D11): set at the team, user and repository layers. No profile, loadout pane or
+/// session key: restore runs outside any profile, pane or session.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RestoreConfig {
+    /// One of [`TERMINALS`]; `None` when no layer sets it.
+    pub terminal: Option<String>,
 }
 
 // ---- guards and the repository file tables (§13.4, §13.5) ----

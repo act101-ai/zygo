@@ -8,6 +8,7 @@ pub mod overrides;
 pub mod paths;
 pub mod plugin_set;
 pub mod registry;
+pub mod restore_record;
 pub mod session_dir;
 pub mod session_view;
 pub mod statusline;

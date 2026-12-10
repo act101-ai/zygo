@@ -9,8 +9,6 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 
 ## High
 
-- `zygo restore` (operator, 2026-12-09, after the host OOM of 2026-12-08 23:46): after a crash, zygo keeps no record of the direct sessions that ran (`zygo claude` in a plain terminal): the folders of the sessions from before the crash hold only `results/` (`~/.cache/zygo/sessions/01M9CQDF6FS7N7H1JJ0AA4A0JW`), so the folder, account, agent session id and branch of each session are lost; only `zygo up` workspaces restore (`docs/specs/2026-12-01-workspace-slice-design.md:144`). No verb maps a process or a scratchpad to its session either; finding the session that ran the OOM process took a search of three accounts' transcripts. Needs: a durable session record written at launch and closed at a clean exit, `zygo restore` (list the sessions that did not exit cleanly and resume them), and a process or folder to session lookup. A program of its own, with `define-work`. [operator:2026-12-09]
-
 ## Medium
 
 ### plugin-host
@@ -133,6 +131,22 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - On a host with no /proc (macOS), `reap` runs `ps` once or twice for each line of a members file; a build that leaves many dead ids makes the SubagentStop hook slow. One `ps -A` snapshot per record would bound it. [crates/zygo-hooks/src/bg.rs:510]
 - The trust lock file `<target>.zygo-lock` stays in Claude Code's folder (next to `.claude.json`), while the model-default record keeps zygo state in zygo's cache folder; a lock under `<cache>/trust/` would match that rule. [crates/zygo-launch/src/client/claude_code/trust.rs:124]
 - Conformance evidence for the workspace hook rules moved to `plugins/zygo-workspace/tests/hook.rs`, which the evidence rule (under `crates/`) cannot name; Claude Code WA-3.1 now rests on premise PM1 alone, and WA-2.4, WA-3.2, WA-3.4 (both agents) and OpenCode WA-2.1, WA-3.3 lost test rows. Allow plugin test evidence or add `crates/` tests. [docs/conformance/claude-code.toml]
+
+### zygo-restore
+
+- The `.zygo.toml` ignored-section warning does not list `[restore]` among the sections the repository file may set; eight test files pin the text. [crates/zygo-config/src/layers.rs:614]
+- `record_agent_session` reads every restore record (`RestoreStore::list`) on each OpenCode request; a `set_agent_session_if_none` that reads one file would cut that. [crates/zygo-core/src/restore_record.rs]
+- An OpenCode session whose model is outside `zygo/` calls no `session-start` hook, so its record gets no agent id and restores as a new session (D5). [crates/zygo-launch/src/client/opencode/opencode-plugin.js:295]
+- `esc_lines` is an unused import (compiler warning); it predates this program (commit 19768f4a). [crates/zygo/src/cmd/hook.rs:14]
+- Konsole `--new-tab` and gnome-terminal `--tab` calls made in fast order can open a window, not a tab, when the first instance is not up yet. [crates/zygo/src/cmd/restore/terminal.rs]
+- `ZYGO_RESTORE_OF` is not on the child-environment denylist, so the resumed agent inherits it; a nested launch would try to close an already closed record. [crates/zygo-launch/src/env.rs]
+- No stub-launch test drives the launcher from `ZYGO_RESTORE_OF` to the close of the old record; unit tests cover `close_restored` only. [crates/zygo-launch/tests/stub_launch.rs]
+- On macOS (no `XDG_RUNTIME_DIR`), restore uses tmux's default server; a later `zygo up` for a repository with no saved workspace can then hit `not_owned`. [crates/zygo-workspace/src/up.rs:1516]
+- A user `--session-id X` in the recorded arguments is kept at resume, and Claude Code may refuse an id that already exists. [crates/zygo/src/cmd/restore/plan.rs]
+- `zygo session find <folder>` finds a live session only through its restore record; a live session folder holds no working folder, so a live workspace pane does not match. [crates/zygo/src/cmd/session.rs]
+- `zygo down` closes the restore record before it sends the signal; if `sigterm` fails, the session keeps running with no record. [crates/zygo-workspace/src/down.rs:896]
+- `--name` is not kept in the record's launch flags, because a resume would hit `NameHeld` while the old direct member holds the name. [crates/zygo-launch/src/launcher.rs]
+- `--discard` of a record that is being resumed (marked within `RESUMING_SECS`) is refused; it may be too strict for a discard. [crates/zygo/src/cmd/restore/mod.rs]
 
 ## Live (moved from Unsure on 2026-12-08)
 

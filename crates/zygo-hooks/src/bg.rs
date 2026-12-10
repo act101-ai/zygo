@@ -266,7 +266,7 @@ pub fn subagent_stop(input: &HookInput, sd: &SessionDir, grace: Duration) -> Hoo
 }
 
 #[cfg(unix)]
-pub use self::unix::{mark, mark_group, reap, start_matches_or_unknown, start_token, write_mark};
+pub use self::unix::{mark, mark_group, parent_of, reap, start_matches_or_unknown, start_token, write_mark};
 
 #[cfg(unix)]
 mod unix {
@@ -342,7 +342,7 @@ mod unix {
     }
 
     /// The parent of the process `pid`: field 4 of `/proc/<pid>/stat`, or else `ps -o ppid=`.
-    fn parent_of(pid: i32) -> Option<i32> {
+    pub fn parent_of(pid: i32) -> Option<i32> {
         if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
             let rest = &stat[stat.rfind(')')? + 1..];
             return rest.split_whitespace().nth(1)?.parse().ok();

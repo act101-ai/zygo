@@ -2,7 +2,7 @@
 //! repository and work item, proxy or team server and session, plugins, the agent's config, the child, and the cleanup
 //! at exit.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -70,6 +70,8 @@ struct Marks {
     spawned: Cell<bool>,
     received: Cell<bool>,
     ran: Cell<Option<Duration>>,
+    /// The open restore record of this launch (restore design §4.2), written after the spawn.
+    restore: RefCell<Option<crate::restore::Open>>,
 }
 
 /// The signal handling of one launch. Its drop copies `signals::received()` into the marks; the handling ends after that.
@@ -190,6 +192,9 @@ pub struct LaunchOpts {
     /// the profile (`profile_warning`, serve mode); never set by a pinned launch. The member callback reads it before
     /// its start write.
     pub definition_out: Option<Arc<Mutex<Option<Pin>>>>,
+    /// `true`: a direct launch writes a restore record after the spawn and keeps it unless the ending is clean (restore
+    /// design §4.1, §4.2, D4). `false` for a workspace pane (D10) and by default.
+    pub restore: bool,
     /// PS§6.11: `Some` for an interactive launch: the launcher calls it when a selected plugin needs approval. `None`:
     /// the launcher makes no call.
     pub approve: Option<ApprovalCallback>,
@@ -246,6 +251,7 @@ impl LaunchOpts {
             definition: None,
             definition_root: None,
             definition_out: None,
+            restore: false,
             approve: None,
             #[cfg(feature = "test-hooks")]
             builtin: None,
@@ -306,6 +312,8 @@ struct Session<'a> {
     /// none: a user's own plugins add no stage to a shared server (PH§6.12).
     plugins: Option<PluginAttach>,
     top: Option<PathBuf>,
+    /// The tokens of a member pre-assign that this launch added to `opts.args`; the restore record leaves them out.
+    preassigned: Option<std::ops::Range<usize>>,
 }
 
 impl Launcher {
@@ -748,8 +756,16 @@ impl Launcher {
             grant,
             sd,
             top,
+            preassigned,
         };
         let code = s.run(adapter, marks);
+        // Restore design §4.2, D4: before the enlistment end and `finish`; a clean ending deletes the record, any other
+        // stores the ending. A launcher that is killed here leaves the record with no ending.
+        if let Some(open) = marks.restore.take() {
+            if let Err(why) = open.end(code, marks.signal.get(), signals::received_signal()) {
+                out.line(&format!("zygo: could not save the restore record: {}", zygo_plugins::check::esc(&why.to_string())));
+            }
+        }
         // The end of a direct member (E§5.5): after a spawn, its record and its maildir go when it has no unread mail,
         // else the record stays `ended`; with no spawn, the record that the start took over comes back. A launcher that
         // is killed leaves the record; the next enlistment sweeps it (E§5.6).
@@ -783,6 +799,40 @@ impl Launcher {
 }
 
 impl Session<'_> {
+    /// Restore design §4.1: the record of this direct session, after the spawn. An error is a launch line; the launch
+    /// goes on with no record.
+    fn write_restore(&self, adapter: &dyn AgentAdapter, marks: &Marks, agent_pid: i32) {
+        let (opts, spec) = (self.opts, adapter.agent().spec());
+        let account = spec.config_dir_env.and_then(|n| opts.env.get(n)).filter(|v| !v.is_empty()).map(|v| opts.cwd.join(v));
+        let start = crate::restore::Start {
+            session: self.grant.session.clone(),
+            agent: spec.id.to_string(),
+            agent_session: match &opts.agent_session {
+                Some(AgentSession::Preassign(id) | AgentSession::Resume(id)) => Some(id.clone()),
+                None => None,
+            },
+            account,
+            profile: self.applied_profile().map(|p| p.name.clone()),
+            folder: opts.cwd.clone(),
+            branch: zygo_work::repo::branch(&opts.cwd, Instant::now() + BOUND),
+            args: args_without(&opts.args, self.preassigned.as_ref()),
+            flags: launch_flags(opts),
+            agent_pid: Some(agent_pid),
+        };
+        match crate::restore::Open::write(zygo_core::restore_record::RestoreStore::at(&opts.paths), start) {
+            Ok(open) => {
+                // D19: this launch resumes a record that `zygo restore` named; it closes that record now that its own exists.
+                if let Some(old) = opts.env.get(crate::restore::RESTORE_OF_ENV).and_then(|v| v.to_str())
+                    && let Err(why) = open.close_restored(old)
+                {
+                    self.out.line(&format!("zygo: could not close the restored record: {}", zygo_plugins::check::esc(&why.to_string())));
+                }
+                *marks.restore.borrow_mut() = Some(open);
+            }
+            Err(why) => self.out.line(&format!("zygo: could not write the restore record: {}", zygo_plugins::check::esc(&why.to_string()))),
+        }
+    }
+
     /// The profile of this launch when the session applies it: a profile that the session refused (serve mode) is not.
     fn applied_profile(&self) -> Option<&Profile> {
         self.profile.as_ref().filter(|_| self.grant.profile_warning.is_none())
@@ -1049,6 +1099,9 @@ impl Session<'_> {
             }
         };
         marks.spawned.set(true);
+        if opts.restore {
+            self.write_restore(adapter, marks, child.id() as i32);
+        }
         let t = Instant::now();
         let waited = signals::wait(&mut child);
         marks.ran.set(Some(t.elapsed()));
@@ -1063,6 +1116,33 @@ impl Session<'_> {
             }
         }
     }
+}
+
+/// The launch flags of `opts` that a restore must run again (restore D12), as the arguments of the verb: `--server`,
+/// `--compact`, `--statusline-program`, `--yolo`. `--profile` and `--config-dir` have their own record fields.
+fn launch_flags(opts: &LaunchOpts) -> Vec<String> {
+    let mut v = Vec::new();
+    if let Some(s) = &opts.server {
+        v.extend(["--server".to_string(), s.clone()]);
+    }
+    match opts.compact {
+        Some(WindowArg::Tokens(n)) => v.extend(["--compact".to_string(), n.to_string()]),
+        Some(WindowArg::Off) => v.extend(["--compact".to_string(), "off".to_string()]),
+        None => {}
+    }
+    if let Some(p) = &opts.statusline_program {
+        v.extend(["--statusline-program".to_string(), p.clone()]);
+    }
+    if opts.yolo {
+        v.push("--yolo".to_string());
+    }
+    v
+}
+
+/// `args` without the range `skip`: the pre-assign tokens of this launch, which a record must not hold (a restore adds the
+/// resume argument itself).
+fn args_without(args: &[String], skip: Option<&std::ops::Range<usize>>) -> Vec<String> {
+    args.iter().enumerate().filter(|(i, _)| skip.is_none_or(|r| !r.contains(i))).map(|(_, a)| a.clone()).collect()
 }
 
 /// The agent arguments of a resume of `id`, as [`Launcher::run`] builds them from `args` and

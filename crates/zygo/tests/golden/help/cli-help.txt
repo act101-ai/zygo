@@ -30,6 +30,8 @@ Commands:
   down          Stop the workspace of this folder or of <name>: drain, snapshot, stop; in the foreground, detached when run from an agent or from a pane of that workspace
   ls            List workspaces
   attach        Attach to a running workspace
+  restore       List the sessions that a crash or a closed terminal left, delete their records, or resume them as windows of a tmux session
+  session       Find a session by process id or folder
   loadout       Loadouts and their source
   decision      Decision records: new, ls, show, deps, check
   workspace     Status of this session's or this folder's workspace; approve: approve this repository's workspace files

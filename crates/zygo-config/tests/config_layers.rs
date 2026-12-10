@@ -619,6 +619,54 @@ fn repo_turn_cap() {
     assert_eq!(m.source_of("limits.subagent_max_turns"), Layer::Repository);
 }
 
+// ---- restore terminal (zygo-restore R6, D11) ----
+
+/// The merged config with a repository file `repo` (the text of `.zygo.toml`), read through the real file filter.
+fn restore_load(user: Option<&str>, team: Option<&str>, repo: Option<&str>) -> Merged {
+    let c = ctx(user, Some(PathBuf::from("/nonexistent-repo")), team);
+    let text = repo.map(str::to_string);
+    zygo_config::layers::load_with_repo_reader(&c, toml::Table::new(), |_| match &text {
+        Some(t) => zygo_config::repo_file::from_text("main".into(), t),
+        None => RepoFile::Absent,
+    })
+    .unwrap()
+}
+
+#[test]
+fn restore_terminal_none_when_no_layer_sets_it() {
+    let m = restore_load(None, None, None);
+    assert_eq!(m.config.restore.terminal, None);
+    assert_eq!(Config::default().restore.terminal, None);
+}
+
+#[test]
+fn restore_terminal_repository_over_user_over_team() {
+    let team = "[restore]\nterminal = \"konsole\"";
+    let user = "[restore]\nterminal = \"kitty\"";
+    let repo = "[restore]\nterminal = \"wezterm\"";
+    let m = restore_load(None, Some(team), None);
+    assert_eq!((m.config.restore.terminal.as_deref(), m.source_of("restore.terminal")), (Some("konsole"), Layer::Team));
+    let m = restore_load(Some(user), Some(team), None);
+    assert_eq!((m.config.restore.terminal.as_deref(), m.source_of("restore.terminal")), (Some("kitty"), Layer::User));
+    let m = restore_load(Some(user), Some(team), Some(repo));
+    assert_eq!((m.config.restore.terminal.as_deref(), m.source_of("restore.terminal")), (Some("wezterm"), Layer::Repository));
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+}
+
+#[test]
+fn restore_terminal_check_accepts_each_value() {
+    for t in ["konsole", "gnome-terminal", "kitty", "wezterm", "iterm2", "none"] {
+        none(&format!("{}[restore]\nterminal = \"{t}\"\n", base()));
+    }
+}
+
+#[test]
+fn restore_terminal_check_refuses_a_bad_value() {
+    let v = one(&format!("{}[restore]\nterminal = \"xterm\"\n", base()));
+    assert_eq!((v.severity, v.path.as_str()), (Severity::Error, "restore.terminal"));
+    assert!(!v.message.contains("xterm") && v.message.contains("konsole") && v.message.contains("none"), "{}", v.message);
+}
+
 // ---- step 13: config check ----
 
 fn one(text: &str) -> Violation {
