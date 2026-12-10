@@ -156,7 +156,13 @@ pub fn resume_command(rec: &RestoreRecord, agent: Agent, zygo: &Path) -> Vec<Str
     };
     let spec = agent.spec();
     // D19: the window tells the launch which record it resumes, so the launch closes it after it writes its own.
-    let mut v: Vec<String> = vec!["env".to_string(), format!("{}={}", zygo_launch::restore::RESTORE_OF_ENV, rec.zygo_session)];
+    // A window in the tmux session of a running workspace inherits `ZYGO_WORKSPACE`, which would make the launch a pane
+    // member with no record; the unset keeps the launch direct.
+    let mut v: Vec<String> = ["env", "-u", "ZYGO_WORKSPACE"]
+        .map(String::from)
+        .into_iter()
+        .chain([format!("{}={}", zygo_launch::restore::RESTORE_OF_ENV, rec.zygo_session)])
+        .collect();
     if let (Some(var), Some(account)) = (spec.config_dir_env, &rec.account) {
         v.push(format!("{var}={}", account.display()));
     }
@@ -180,8 +186,20 @@ pub fn command_line(folder: &Path, argv: &[String], q: Quote) -> String {
             // `cmd.exe` has no `env` program: the leading `env VAR=value ...` becomes one `set "VAR=value" && ` each.
             let (set, rest) = match argv {
                 [e, rest @ ..] if e == "env" => {
-                    let n = rest.iter().take_while(|w| w.contains('=')).count();
-                    (rest[..n].iter().map(|kv| format!("set \"{kv}\" && ")).collect::<String>(), &rest[n..])
+                    let (mut set, mut i) = (String::new(), 0);
+                    // `-u VAR` becomes `set "VAR=" && ` (an empty value removes the variable in `cmd.exe`).
+                    while i < rest.len() {
+                        if rest[i] == "-u" && i + 1 < rest.len() {
+                            set.push_str(&format!("set \"{}=\" && ", rest[i + 1]));
+                            i += 2;
+                        } else if rest[i].contains('=') {
+                            set.push_str(&format!("set \"{}\" && ", rest[i]));
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    (set, &rest[i..])
                 }
                 _ => (String::new(), argv),
             };
@@ -272,6 +290,8 @@ mod tests {
             a,
             [
                 "env",
+                "-u",
+                "ZYGO_WORKSPACE",
                 "ZYGO_RESTORE_OF=S1",
                 "CLAUDE_CONFIG_DIR=/acct",
                 "/bin/zygo",
@@ -291,14 +311,14 @@ mod tests {
         let mut r = rec("S1", "claude-code", "/w/a");
         r.args = vec!["--resume=abc".into()];
         let a = resume_command(&r, "claude-code".parse::<Agent>().unwrap(), Path::new("/bin/zygo"));
-        assert_eq!(a, ["env", "ZYGO_RESTORE_OF=S1", "/bin/zygo", "claude", "--", "--resume=abc"]);
+        assert_eq!(a, ["env", "-u", "ZYGO_WORKSPACE", "ZYGO_RESTORE_OF=S1", "/bin/zygo", "claude", "--", "--resume=abc"]);
     }
 
     #[test]
     fn opencode_resume_uses_the_session_argument() {
         let r = rec("S1", "opencode", "/w/a");
         let a = resume_command(&r, "opencode".parse::<Agent>().unwrap(), Path::new("/bin/zygo"));
-        assert_eq!(a, ["env", "ZYGO_RESTORE_OF=S1", "/bin/zygo", "opencode", "--", "--session=abc"]);
+        assert_eq!(a, ["env", "-u", "ZYGO_WORKSPACE", "ZYGO_RESTORE_OF=S1", "/bin/zygo", "opencode", "--", "--session=abc"]);
     }
 
     #[test]
@@ -306,7 +326,7 @@ mod tests {
         let mut r = rec("S1", "opencode", "/w/a");
         r.agent_session = None;
         let p = plan(&[r], &never, true, &ok());
-        assert_eq!(p.groups[0].windows[0].argv, ["env", "ZYGO_RESTORE_OF=S1", "/bin/zygo", "opencode"]);
+        assert_eq!(p.groups[0].windows[0].argv, ["env", "-u", "ZYGO_WORKSPACE", "ZYGO_RESTORE_OF=S1", "/bin/zygo", "opencode"]);
         assert!(p.notes.iter().any(|n| n.contains("starts a new session")), "{:?}", p.notes);
     }
 
@@ -372,17 +392,19 @@ mod tests {
         assert!(p.groups.is_empty() && p.attach.is_empty());
         assert_eq!(p.commands.len(), 2);
         if cfg!(unix) {
-            assert_eq!(p.commands[0].1, "cd '/w/a b' && env ZYGO_RESTORE_OF=S1 /bin/zygo claude -- --resume=abc");
+            assert_eq!(p.commands[0].1, "cd '/w/a b' && env -u ZYGO_WORKSPACE ZYGO_RESTORE_OF=S1 /bin/zygo claude -- --resume=abc");
         }
     }
 
     #[test]
     fn the_windows_line_uses_cmd_quoting_and_set() {
         let argv: Vec<String> =
-            ["env", "ZYGO_RESTORE_OF=S1", "CLAUDE_CONFIG_DIR=C:\\a b", "C:\\z\\zygo.exe", "claude", "--", "--resume=abc"].map(String::from).to_vec();
+            ["env", "-u", "ZYGO_WORKSPACE", "ZYGO_RESTORE_OF=S1", "CLAUDE_CONFIG_DIR=C:\\a b", "C:\\z\\zygo.exe", "claude", "--", "--resume=abc"]
+                .map(String::from)
+                .to_vec();
         assert_eq!(
             command_line(Path::new("C:\\w x"), &argv, Quote::Cmd),
-            "cd /d \"C:\\w x\" && set \"ZYGO_RESTORE_OF=S1\" && set \"CLAUDE_CONFIG_DIR=C:\\a b\" && C:\\z\\zygo.exe claude -- --resume=abc"
+            "cd /d \"C:\\w x\" && set \"ZYGO_WORKSPACE=\" && set \"ZYGO_RESTORE_OF=S1\" && set \"CLAUDE_CONFIG_DIR=C:\\a b\" && C:\\z\\zygo.exe claude -- --resume=abc"
         );
     }
 

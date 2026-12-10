@@ -202,6 +202,7 @@ fn all_makes_one_window_for_each_record_and_prints_one_attach_line_for_each_tmux
     let cmd = ps.run(&["list-panes", "-s", "-t", "=zygo-proj-b", "-F", "#{pane_start_command}"]).unwrap();
     assert!(cmd.contains("opencode") && cmd.contains("--session=ses_S3"), "{cmd}");
     assert!(cmd.contains("ZYGO_RESTORE_OF=S3"), "the window names the record it resumes: {cmd}");
+    assert!(cmd.contains("-u ZYGO_WORKSPACE"), "the window clears the workspace of a running workspace's tmux session: {cmd}");
 }
 
 #[test]
