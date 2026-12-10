@@ -11,16 +11,10 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 
 ## Medium
 
-### plugin-host
+### backlog-remediation-8
 
-- PH-15 (medium): one plugin instance per plugin and session (`crates/zygo-proxy/src/plugin_stage.rs:171`, `:205`): concurrent requests of one session wait for each other; an instance pool for team plugin sessions is not built, and the requests of one session run one at a time (backlog-remediation-6 D8). [plugin-host:57]
-- PH-21 (medium): parts of mail stay in the core for PH-22 or PH-23 to move: sends to `<name>@<host>`, the `remote` field of `mail_list`, the sync line of `ls`, `watch`, `sync`, the workspace lookup and CLI parsing, and the tool texts with no plugin session; the mail row stays in `TOOLS` as a shim (`crates/zygo-mcp/src/tools/mod.rs`, `shimmed()`). [plugin-host:81]
-- PH-21 (medium): the wake after a send runs the hidden verb `zygo mail wake` by exec, because no host import gives the idle probe (`plugins/zygo-mail/`). [plugin-host:82]
-- PH-22 (medium): the four scenario walks `no_mail_content_after_*` of `crates/zygo/tests/mail_sync_no_content.rs` (about 1500 lines) were removed with the crate `zygo-mail-sync` and are not ported; a port is about 13 🥟 (backlog-remediation-6 D11; re-sized in backlog-remediation-7). [plugin-host:92]
-
-### phase11
-
-- LC_EN/EN1 cannot pass in the live namespace: only the pinned `zygo` marketplace gives first-party rights, and no seam lets a local marketplace stand in [crates/zygo-plugin-host/src/first_party.rs] (found in ML-4; keeps [phase5:21] open) [phase11:28]
+- MCP server (medium): one plugin instance per plugin and session for `zygo mcp`; the proxy stage has an instance pool (PH-15), the MCP server has none (backlog-remediation-8 D7). [docs/work/backlog-remediation-8/decisions.md:13]
+- §19 scenario #13 at full size has no walk: a native walk of 1200 messages (four sync passes) took 36–47 s, over the 10 s test limit; the scaled binary walk `no_mail_content_after_import_and_prune_cap` (520 messages) checks it. [plugins/zygo-mail/tests/no_content.rs:1]
 
 ## Low
 
