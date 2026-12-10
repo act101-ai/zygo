@@ -43,7 +43,14 @@ enum Req {
     Pass,
     /// A trap: a fault.
     Trap,
+    /// A spin of `SPIN` loop turns (about 10 ms), then as `Tag`.
+    Spin(&'static str),
+    /// A trap when the body is longer than 400 bytes, else as `Tag`.
+    TagTrapBig(&'static str),
 }
+
+/// The loop turns of `Req::Spin`: about 10 ms, well under the 50 ms deadline of the stage point.
+const SPIN: u32 = 8_000_000;
 
 /// What `on-response` gives.
 #[derive(Clone, Copy)]
@@ -62,13 +69,22 @@ fn wat_text(s: &str) -> String {
 /// heap of `cabi_realloc` from 16384, the output of `on-request` at 524288 and of `on-response` at 786432.
 fn wat(req: Req, resp: Resp) -> String {
     let (data, on_request) = match req {
-        Req::Tag(tag) => {
+        Req::Tag(tag) | Req::Spin(tag) | Req::TagTrapBig(tag) => {
+            let pre = match req {
+                Req::Spin(_) => format!(
+                    "(local.set $i (i32.const {SPIN}))
+                     (loop $l (local.set $i (i32.sub (local.get $i) (i32.const 1))) (br_if $l (local.get $i)))"
+                ),
+                Req::TagTrapBig(_) => "(if (i32.gt_u (local.get 9) (i32.const 400)) (then unreachable))".to_string(),
+                _ => String::new(),
+            };
             let prefix = format!("{{\"seen_{tag}\":1,");
             let n = prefix.len();
             (
                 format!("(data (i32.const 2048) \"{}\")", wat_text(&prefix)),
                 format!(
-                    "(memory.copy (i32.const 524288) (i32.const 2048) (i32.const {n}))
+                    "{pre}
+                     (memory.copy (i32.const 524288) (i32.const 2048) (i32.const {n}))
                      (memory.copy (i32.const {}) (i32.add (local.get 8) (i32.const 1)) (i32.sub (local.get 9) (i32.const 1)))
                      (i32.store8 (i32.const 1024) (i32.const 1))
                      (i32.store (i32.const 1028) (i32.const 524288))
@@ -116,6 +132,7 @@ fn wat(req: Req, resp: Resp) -> String {
   (data (i32.const 2560) "seen:")
   (func (export "zygo:host/proxy-stage@1.0.0#on-request")
     (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
+    (local $i i32)
     {on_request})
   (func (export "zygo:host/proxy-stage@1.0.0#on-response")
     (param i32 i32 i32 i32 i32 i32 i32) (result i32)
@@ -131,16 +148,19 @@ struct Plugin {
     req: Req,
     resp: Resp,
     toggle: Option<&'static str>,
+    /// The manifest key `concurrent`.
+    concurrent: bool,
 }
 
 fn plugin(name: &'static str, req: Req) -> Plugin {
-    Plugin { name, req, resp: Resp::Pass, toggle: None }
+    Plugin { name, req, resp: Resp::Pass, toggle: None, concurrent: false }
 }
 
 fn manifest_text(p: &Plugin) -> String {
     let toggle = p.toggle.map(|t| format!("toggle = \"{t}\"\n")).unwrap_or_default();
+    let concurrent = if p.concurrent { "concurrent = true\n" } else { "" };
     format!(
-        "name = \"{}\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\n{toggle}\n[contributes]\nstages = [\"{}-stage\"]\n",
+        "name = \"{}\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\n{toggle}{concurrent}\n[contributes]\nstages = [\"{}-stage\"]\n",
         p.name, p.name
     )
 }
@@ -275,6 +295,11 @@ fn request(plugin_set: Option<String>) -> SessionRequest {
 
 /// A local session whose launcher wrote `plugins` to `plugins.json` (each a store copy) and gave the set to the proxy.
 fn session_with(l: &Local, plugins: &[Plugin]) -> SessionGrant {
+    session_with_stages(l, plugins).0
+}
+
+/// [`session_with`], and the stages of the session for the pool counts.
+fn session_with_stages(l: &Local, plugins: &[Plugin]) -> (SessionGrant, Arc<SessionStages>) {
     let g = l.h.create_session(request(None)).unwrap();
     let paths = paths(l.d.path());
     let sd = SessionDir::new(paths.sessions_dir.join(&g.session));
@@ -301,9 +326,9 @@ fn session_with(l: &Local, plugins: &[Plugin]) -> SessionGrant {
     set.set_id = "local-set".into();
     set.save(&sd).unwrap();
     let git: GitBuilder = Arc::new(|d: &Path| std::process::Command::new(d.join("no-git")));
-    let stages = SessionStages::local(PluginSession::open(&sd, &paths, git), sd.clone());
-    assert!(l.h.plugin_attach().attach(&g.session, &set.set_id, Some(stages)));
-    g
+    let stages = Arc::new(SessionStages::local(PluginSession::open(&sd, &paths, git), sd.clone()));
+    assert!(l.h.plugin_attach().attach_for_test(&g.session, &set.set_id, stages.clone()));
+    (g, stages)
 }
 
 fn post(url: reqwest::Url, g: &SessionGrant, extra: &[(&str, &str)], body: &[u8]) -> (u16, Vec<u8>) {
@@ -338,6 +363,68 @@ fn rows(l: &Local, g: &SessionGrant, n: u64) -> Vec<RequestRow> {
 }
 
 // ---- local sessions ----
+
+/// `n` requests of `g` at once, each with the body `bodies[i]`, started together: the status of each.
+fn post_together(l: &Local, g: &SessionGrant, bodies: &[Vec<u8>]) -> Vec<u16> {
+    let start = std::sync::Barrier::new(bodies.len());
+    std::thread::scope(|s| {
+        let handles: Vec<_> = bodies
+            .iter()
+            .map(|b| {
+                let (start, url) = (&start, l.h.url());
+                s.spawn(move || {
+                    start.wait();
+                    post(url, g, &[], b).0
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    })
+}
+
+/// How many bodies at the upstream carry `seen_<tag>`.
+fn changed_by(l: &Local, tag: &str) -> usize {
+    let key = format!("\"seen_{tag}\":1");
+    l.up.bodies().iter().filter(|b| has(b, key.as_bytes())).count()
+}
+
+#[test] // D4: a `concurrent` plugin runs on up to 4 instances
+fn pool_concurrent_plugin_runs_five_parallel_requests_on_2_to_4_instances() {
+    let l = local();
+    let (g, stages) = session_with_stages(&l, &[Plugin { concurrent: true, ..plugin("spinner", Req::Spin("s")) }]);
+    let bodies: Vec<Vec<u8>> = (0..5).map(|i| body(json!(format!("hi {i}")))).collect();
+    assert_eq!(post_together(&l, &g, &bodies), vec![200; 5]);
+    let high = stages.pool_high_water("spinner");
+    assert!((2..=4).contains(&high), "high water {high}");
+    assert_eq!(changed_by(&l, "s"), 5, "each body arrives changed");
+}
+
+#[test] // D4: without the key the session has one instance
+fn pool_plugin_without_concurrent_runs_on_one_instance() {
+    let l = local();
+    let (g, stages) = session_with_stages(&l, &[plugin("spinner", Req::Spin("s"))]);
+    let bodies: Vec<Vec<u8>> = (0..5).map(|i| body(json!(format!("hi {i}")))).collect();
+    assert_eq!(post_together(&l, &g, &bodies), vec![200; 5]);
+    assert_eq!(stages.pool_high_water("spinner"), 1);
+    assert_eq!(changed_by(&l, "s"), 5, "each body arrives changed");
+}
+
+#[test] // D4, PH§6.5: a fault drops its instance, and the pool makes another
+fn pool_fault_drops_one_instance_and_the_next_request_runs() {
+    let l = local();
+    let (g, stages) = session_with_stages(&l, &[Plugin { concurrent: true, ..plugin("fragile", Req::TagTrapBig("f")) }]);
+    let big = body(json!("x".repeat(600)));
+    let (status, _) = post(l.h.url(), &g, &[], &big);
+    assert_eq!(status, 200);
+    assert_eq!(l.up.bodies()[0], big, "a fault keeps the body");
+    let small = body(json!("hi"));
+    let (status, _) = post(l.h.url(), &g, &[], &small);
+    assert_eq!(status, 200);
+    assert!(has(&l.up.bodies()[1], b"\"seen_f\":1"), "the next request ran");
+    assert_eq!(stages.pool_high_water("fragile"), 1);
+    let faults = Store::open(&l.d.path().join("data/usage.db")).unwrap().plugin_fault_count(&g.session, "fragile").unwrap();
+    assert_eq!(faults, 1);
+}
 
 #[test] // PH-C7, PH§6.3
 fn a_stage_runs_after_redaction_and_gets_the_redacted_body_never_the_secret() {
@@ -392,7 +479,7 @@ fn a_stage_fault_passes_the_body_unchanged_and_counts_one_fault() {
 #[test] // PH§6.3: `on-response(resp-meta, events)`
 fn on_response_sees_the_response_events() {
     let l = local();
-    let g = session_with(&l, &[Plugin { name: "watcher", req: Req::Pass, resp: Resp::Tag, toggle: None }]);
+    let g = session_with(&l, &[Plugin { name: "watcher", req: Req::Pass, resp: Resp::Tag, toggle: None, concurrent: false }]);
     let events = [
         json!({"type": "message_start", "message": {"id": "m", "type": "message", "role": "assistant", "content": [], "model": "test-same", "usage": {"input_tokens": 1, "output_tokens": 0}}}),
         json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}}),

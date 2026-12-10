@@ -26,13 +26,13 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| P1 | Opt-in instance pool for stage plugins: manifest key `concurrent`, at most 4 instances per plugin and session, a lock per call instead of per chain (D4) · 5 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-8/P1; attempts=0 |
-| M1 | Host call `probe.idle` (`zygo:host@1.3.0`) on the core idle rules; the plugin wake uses it; the hidden verb `zygo mail wake` is removed (D6, D8) · 5 🥟 | P1 | TODO | judgment | — |
+| P1 | Opt-in instance pool for stage plugins: manifest key `concurrent`, at most 4 instances per plugin and session, a lock per call instead of per chain (D4) · 5 🥟 | — | DONE | judgment | d6c36614; acceptance pass |
+| M1 | Host call `probe.idle` (`zygo:host@1.3.0`) on the core idle rules; the plugin wake uses it; the hidden verb `zygo mail wake` is removed (D6, D8) · 5 🥟 | P1 | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-8/M1; attempts=0 |
 | M2 | One source for the mail texts and rules: the MCP mail tools come from the plugin only; one remote-address list and one sync gate; the unused core send is removed · 5 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-8/M2; attempts=0 |
 | M3 | The plugin `zygo-mail` owns the verb `zygo mail`, `watch` and the sync child; the core parser has no `mail` verb; output and exit codes unchanged (D5) · 5 🥟 | M1, M2 | TODO | judgment | — |
 | W1 | Mail walks back, part 1: the 28 scenarios of mail sync design §19 and the branch scenarios, each with a planted-value failure · 5 🥟 | M3 | TODO | implementation | — |
 | W2 | Mail walks back, part 2: the import and prune scenarios and the hook, wake and text scenarios, each with a planted-value failure · 5 🥟 | W1 | TODO | implementation | — |
-| L1 | Live check seam: `live-mail.sh --en1` installs from the marketplace `zygo-default-set` and refuses a binary without the seam; the release workflow refuses a binary with it (D3) · 2 🥟 | — | TODO | implementation | — |
+| L1 | Live check seam: `live-mail.sh --en1` installs from the marketplace `zygo-default-set` and refuses a binary without the seam; the release workflow refuses a binary with it (D3) · 2 🥟 | — | DONE | implementation | 5bec3475; acceptance pass |
 | L2 | Live check LC_EN/EN1 runs 5 of 5 on a `test-hooks` build; fixture, premise record EN1 and its note rewritten from the run (D9) · 3 🥟 (risk: a live sub-check can fail for a new cause) | L1, M3 | TODO | judgment | — |
 | V1 | Workspace version 0.9.7 and the lock file · 1 🥟 | W2, L2 | TODO | mechanical | — |
 
@@ -41,3 +41,8 @@
 | Date | Event |
 |------|-------|
 | 2026-12-10 | Graph created from design.md. |
+| 2026-12-10 | L1 attempt 1: keep failed: acceptance exit 1 |
+| 2026-12-10 | L1 attempt 1: Acceptance changed to exit 0 on refusal (D12); cause: keep passes only exit 0, the contract expected non-zero |
+| 2026-12-10 | M1 attempt 1: probe.idle host call done (88af4bf9); plugin wake port and verb removal not done; continues in M1 (no split) |
+| 2026-12-10 | M2 attempt 1: MCP tools from plugin, core send removed (b4a56594); remote list and sync gate not moved; sent to triage |
+| 2026-12-10 | M2 attempt 1 triage: finish in M2 via plugin verb entries remote and start; hooks and watch call the plugin; restore first-party check (D13) |

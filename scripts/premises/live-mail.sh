@@ -132,6 +132,10 @@ fi
 if [ "$MODE" = en1 ]; then
   if [ "${EN1_NS:-}" != 1 ]; then
     { [ "$(uname -s)" = Linux ] && command -v unshare >/dev/null; } || { echo "live: --en1 needs Linux and unshare (a loopback-only network)"; exit 1; }
+    # the plugins come from the test marketplace `zygo-default-set` (first-party in a test-hooks build only, D3): a binary
+    # without that name is refused here, before any namespace, agent or tmux start
+    _zb="${ZYGO_BIN:-$(cd "$(dirname "$0")/../.." && pwd)/target/release/zygo}"
+    { [ -f "$_zb" ] && LC_ALL=C grep -aq zygo-default-set "$_zb"; } || { echo "live: $_zb holds no test seam zygo-default-set; build it with: cargo build --locked -p zygo --features test-hooks (not --release; D3)"; exit 1; }
     _self="$(cd "$(dirname "$0")" && pwd)/live-mail.sh"
     exec unshare -rnm sh -c 'ip link set lo up && mount -t tmpfs none /run/systemd/resolve; [ ! -d /run/nscd ] || mount -t tmpfs none /run/nscd; for _s in /run/avahi-daemon/socket /run/dbus/system_bus_socket; do [ ! -e "$_s" ] || mount --bind /dev/null "$_s"; done; exec unshare -U --map-user="$1" --map-group="$2" env EN1_NS=1 sh "$3" --en1' en1 "$(id -u)" "$(id -g)" "$_self"
   fi
@@ -469,11 +473,11 @@ en_member() {
   jq -r '[.members | to_entries[] | select(.value.direct == true)] | if length == 1 and .[0].value.state == "running" and ((.[0].value.name // "") != "") then "\(.[0].key) \(.[0].value.name)" else empty end' "$1" 2>/dev/null
 }
 # en_plugins: the default plugin set (the plugins of plugins/, built by build-plugins.sh) in a local git marketplace
-# `en-set` (tag v1.0.0, no network), selected by `default_on` in the run's config, then synced and approved in the
+# `zygo-default-set` (tag v1.0.0, no network), selected by `default_on` in the run's config, then synced and approved in the
 # run's home, before the first zygo launch of the run. `zygo workspace` is a verb of the plugin zygo-workspace.
 en_plugins() {
   CARGO_NET_OFFLINE=true sh "$REPO_DIR/scripts/build-plugins.sh" >"$RUN/plugins-build.txt" 2>&1 || return 1
-  _pd="$REPO_DIR/target/plugins"; _mk="$RUN/en-set"; _on=""; _ents=""
+  _pd="$REPO_DIR/target/plugins"; _mk="$RUN/zygo-default-set"; _on=""; _ents=""
   for _d in "$_pd"/*/; do
     [ -f "$_d/zygo/plugin.wasm" ] || continue
     _n=$(basename "$_d"); _on="$_on --enable $_n"
@@ -484,18 +488,18 @@ en_plugins() {
   done
   [ -n "$_on" ] || return 1
   mkdir -p "$_mk/.claude-plugin"
-  printf '%s' "$_ents" | jq -sc '{name: "en-set", owner: {name: "en-set"}, plugins: .}' >"$_mk/.claude-plugin/marketplace.json" || return 1
+  printf '%s' "$_ents" | jq -sc '{name: "zygo-default-set", owner: {name: "zygo-default-set"}, plugins: .}' >"$_mk/.claude-plugin/marketplace.json" || return 1
   _eg() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$_mk" -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
-  { _eg init -q -b main && _eg add -A && _eg commit -q -m en-set && _eg tag v1.0.0; } >/dev/null 2>&1 || return 1
+  { _eg init -q -b main && _eg add -A && _eg commit -q -m zygo-default-set && _eg tag v1.0.0; } >/dev/null 2>&1 || return 1
   # the config entry of the marketplace selects the set (`default_on`)
   _names=$(printf '%s\n' $_on | grep -v -- '^--enable$' | sed 's/.*/"&"/' | paste -sd, -)
-  printf '\n[[marketplace]]\nname = "en-set"\nsource = "%s"\nref = "v1.0.0"\ndefault_on = [%s]\n' "$_mk" "$_names" >>"$RUN/zygo.toml"
+  printf '\n[[marketplace]]\nname = "zygo-default-set"\nsource = "%s"\nref = "v1.0.0"\ndefault_on = [%s]\n' "$_mk" "$_names" >>"$RUN/zygo.toml"
   # sync and approve, as the user does (`zygo plugins sync`, `zygo plugins approve`). The sync exits 1 (partial) because
   # any other marketplace has no network; the approval of each plugin shows that the set is in.
   {
     (cd "$R" && en_env zygo plugins sync) || true
     for _d in "$_pd"/*/; do
-      [ -f "$_d/zygo/plugin.wasm" ] && { (cd "$R" && en_env zygo plugins approve "en-set:$(basename "$_d")" --yes) || return 1; }
+      [ -f "$_d/zygo/plugin.wasm" ] && { (cd "$R" && en_env zygo plugins approve "zygo-default-set:$(basename "$_d")" --yes) || return 1; }
     done
   } >"$RUN/plugins-add.txt" 2>&1
 }

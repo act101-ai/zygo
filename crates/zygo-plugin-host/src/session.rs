@@ -15,10 +15,10 @@ use zygo_core::session_view::SessionView;
 use crate::cache::Cache;
 use crate::faults::{LogSink, OFF_AFTER};
 use crate::host::Form;
-use crate::host::{Epoch, Host, HostOpts, LoadedSet};
+use crate::host::{Epoch, Host, HostOpts, LoadedSet, Ticket};
 use crate::imports::{Clock, ConfigScope, CoreConfig, ExecFn, GitBuilder, HostEnv, ProxyStatus, SecretOutcome, SessionFacts, TeamRead, UserSets};
 use crate::manifest::{Manifest, PluginSource};
-use crate::point::{Call, Contribution, FaultKind, Outcome, Point};
+use crate::point::{Call, Contribution, FaultKind, Outcome, Point, Reply};
 use crate::usage_faults::UsageFaults;
 
 /// The size limit of `zygo/plugin.toml` (§15.6: every file other than the component).
@@ -407,13 +407,37 @@ impl Session {
 
     /// [`Session::call`] in the form `form` (`LoadedSet::call_as`).
     pub fn call_as(&mut self, c: &Contribution, call: Call, form: Form) -> Outcome {
+        match self.begin(c, &call, form) {
+            Ok(ticket) => {
+                let result = ticket.run(call);
+                self.finish(c, result)
+            }
+            Err(outcome) => outcome,
+        }
+    }
+
+    /// The first step of a call (`LoadedSet::begin`). A plugin that is off gives `Err(Absent)` with no call.
+    pub fn begin(&mut self, c: &Contribution, call: &Call, form: Form) -> Result<Ticket, Outcome> {
         if self.off.iter().any(|p| *p == c.plugin) {
-            return Outcome::Absent(FaultKind::Trap);
+            return Err(Outcome::Absent(FaultKind::Trap));
         }
         match &mut self.set {
-            Some(set) => set.call_as(c, call, form),
+            Some(set) => set.begin(c, call, form),
+            None => Err(Outcome::Absent(FaultKind::Trap)),
+        }
+    }
+
+    /// The last step of a call (`LoadedSet::finish`).
+    pub fn finish(&mut self, c: &Contribution, result: Result<Reply, FaultKind>) -> Outcome {
+        match &mut self.set {
+            Some(set) => set.finish(c, result),
             None => Outcome::Absent(FaultKind::Trap),
         }
+    }
+
+    /// The most instances of `plugin` in use at one time (`LoadedSet::pool_high_water`).
+    pub fn pool_high_water(&self, plugin: &str) -> usize {
+        self.set.as_ref().map_or(0, |s| s.pool_high_water(plugin))
     }
 }
 

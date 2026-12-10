@@ -118,6 +118,16 @@ fn the_check_fails_for_a_manifest_that_does_not_parse() {
     refused(PluginSpec::new("zp").file("zygo/plugin.wasm", hook_component(0)), Rule::Malformed, "zygo/plugin.toml");
 }
 
+#[test] // D4: `concurrent` is a bool
+fn concurrent_takes_a_bool_and_the_check_refuses_a_text() {
+    let with = |v: &str| zp_with("zygo/plugin.toml", MANIFEST.replace("git = true\n", &format!("git = true\nconcurrent = {v}\n")));
+    let fx = Fx::new();
+    let (_, failures) = sync_market(&fx, with("true"));
+    assert!(failures.is_empty(), "{failures:?}");
+    assert!(check_market(&fx).ok());
+    refused(with("\"yes\""), Rule::Malformed, "zygo/plugin.toml");
+}
+
 #[test]
 fn the_check_fails_for_a_name_that_differs_from_the_entry() {
     let r = refused(zp_with("zygo/plugin.toml", MANIFEST.replace("name = \"zp\"", "name = \"other\"")), Rule::BadName, "zygo/plugin.toml");
