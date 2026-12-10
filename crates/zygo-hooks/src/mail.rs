@@ -199,6 +199,34 @@ impl<'a> LazyMailPlugin<'a> {
     }
 }
 
+/// Starts the sync child for the member hook event `event` (S§8.1 rows 1 and 2): `prompt`, `stop` and `tool-end`, and
+/// `session` of the main loop (no `agent_id` key in `payload`). The plugin `zygo-mail` holds the gate and the gap
+/// (`start <id> hook`); the core only picks the events and the workspace id of the session view. It prints nothing; a
+/// failed start is a line of the plugin in `errors.log` and changes no hook output (S-C1). `exec` and `clock` are the
+/// test seams of [`MailPlugin::open`]; production passes `None`.
+pub fn start_for_event(
+    dir: &SessionDir,
+    paths: &Paths,
+    zygo: &Path,
+    event: &str,
+    payload: &serde_json::Value,
+    exec: Option<ExecFn>,
+    clock: Option<Clock>,
+) {
+    let main = !payload.as_object().is_some_and(|o| o.contains_key("agent_id"));
+    if !(matches!(event, "prompt" | "stop" | "tool-end") || (event == "session" && main)) {
+        return;
+    }
+    let Ok(Some(view)) = crate::workspace::read_view(dir) else { return };
+    let Some(ws) = view.workspace else { return };
+    if !zygo_workspace::identity::valid_ws_id(&ws.member.ws_id) {
+        return;
+    }
+    if let Some(p) = LazyMailPlugin::new(dir, paths, zygo, exec, clock).get() {
+        p.start(&ws.member.ws_id);
+    }
+}
+
 /// Whether the config holds a `[mail.workspace.<name>]` table. Both entries of the verb that the hooks use (`remote`,
 /// `start`) give nothing without one, so a hook run with none opens no plugin session. This is a cheap presence test,
 /// not the gate: the sync gate stays in the plugin. A config that does not load holds none (the plugin's load fails

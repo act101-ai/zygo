@@ -263,6 +263,8 @@ pub(crate) struct Grant {
     pub config: Vec<String>,
     pub probe: bool,
     pub work_units: bool,
+    /// True only for the first-party `zygo-mail`: the one caller of `probe.idle`.
+    pub idle: bool,
     /// True for the first-party identity of the plugin ([`crate::first_party::is_first_party`]): only it gets the
     /// files of `session-files` (D64) and the right `work_units` (review R4).
     pub first_party: bool,
@@ -284,6 +286,7 @@ impl Grant {
             config: m.config.clone(),
             probe: m.probe,
             work_units: m.work_units && first_party && m.name == crate::first_party::WORK_UNITS,
+            idle: first_party && m.name == crate::first_party::IDLE,
             first_party,
             env,
         }

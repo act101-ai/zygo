@@ -35,17 +35,18 @@
 | L1 | Live check seam: `live-mail.sh --en1` installs from the marketplace `zygo-default-set` and refuses a binary without the seam; the release workflow refuses a binary with it (D3) · 2 🥟 | — | DONE | implementation | 5bec3475; acceptance pass |
 | L2 | Live check LC_EN/EN1 runs 5 of 5 on a `test-hooks` build; fixture, premise record EN1 and its note rewritten from the run (D9) · 3 🥟 (risk: a live sub-check can fail for a new cause) | L1, M3 | DONE | judgment | 308066b3; acceptance pass |
 | V1 | Workspace version 0.9.7 and the lock file · 1 🥟 | W2, L2 | DONE | mechanical | dbbaec8a; acceptance pass |
-| F1 | The member hooks start the sync child only through `zygo-mail`; `zygo-workspace` holds no sync gate; the unused import `esc_lines` goes (D18) · 5 🥟 | — | IN-PROGRESS | judgment | wt .worktrees/backlog-remediation-8/F1; attempts=0 |
+| F1 | The member hooks start the sync child only through `zygo-mail`; `zygo-workspace` holds no sync gate; the unused import `esc_lines` goes (D18) · 5 🥟 | — | DONE | judgment | 389ea9a2; acceptance pass |
 | F2 | The core wake copy goes; only `ready_at` stays; wake tests with no plugin twin move to `zygo-mail` (D18) · 3 🥟 | — | DONE | implementation | b74defe1; acceptance pass |
 | F3 | A fault in the background sync child prints nothing and exits 101 (S§8.3, D18) · 2 🥟 | — | DONE | implementation | 5610ae53; acceptance pass |
-| F4 | `probe.idle` serves the first-party `zygo-mail` only (D18) · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-8/F4; attempts=0 |
+| F4 | `probe.idle` serves the first-party `zygo-mail` only (D18) · 2 🥟 | — | DONE | implementation | cf1b3213; acceptance pass |
 | F5 | `pool_high_water` in test builds only; a fifth call waits for a free instance (D18) · 2 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-8/F5; attempts=0 |
 | F6 | `concurrent = true` refused without a proxy stage; non-stage calls run one at a time (D18) · 3 🥟 | F4, F5 | TODO | judgment | — |
-| F7 | EN1 run again on the final 0.9.7 code; design.md Changes entry: 1.4 and 1.5 are notes (D18) · 2 🥟 (risk: a live sub-check can fail for a new cause) | F1, F2, F3, F4, F5, F6 | TODO | judgment | — |
-| F8 | Plugin-side walk with scanner and planted values: #3 push race, #16 lost wakeup (D18) · 5 🥟 | — | TODO | implementation | — |
+| F7 | EN1 run again on the final 0.9.7 code; design.md Changes entry: 1.4 and 1.5 are notes (D18) · 2 🥟 (risk: a live sub-check can fail for a new cause) | F1, F2, F3, F4, F5, F6, F12 | TODO | judgment | — |
+| F8 | Plugin-side walk with scanner and planted values: #3 push race, #16 lost wakeup (D18) · 5 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/backlog-remediation-8/F8; attempts=0 |
 | F9 | Plugin-side walk: #5 secret stop, #14 crash seams, #17 push between push and prune, #18 clock (D18) · 5 🥟 | F8 | TODO | implementation | — |
 | F10 | Plugin-side walk: #22 gap and failed start, #13 at full size or recorded not feasible (D18) · 3 🥟 (risk: #13 can exceed 10 s) | F9 | TODO | implementation | — |
-| F11 | The program backlog keeps only its header (D18) · 1 🥟 | F1, F2, F3, F4, F5, F6, F7, F8, F9, F10 | TODO | mechanical | — |
+| F12 | The own-pane wake runs in `zygo-mail` through the hidden entry `wake-own`; `zygo-workspace` holds no wake copy; three stale comments fixed (D6, D18) · 5 🥟 (risk: the child process start can exceed the hook budget) | F1, F2, F8 | TODO | judgment | — |
+| F11 | The program backlog keeps only its header (D18) · 1 🥟 | F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F12 | TODO | mechanical | — |
 
 ## Log
 

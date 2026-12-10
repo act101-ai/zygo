@@ -1339,8 +1339,10 @@ fn load_refuses_an_import_that_the_manifest_does_not_grant() {
     assert_eq!(set.contributions(Point::Tool).len(), 1);
 }
 
+/// The first-party `zygo-mail` (the test marketplace is first-party in a test build) that calls `probe.idle`.
 fn idle_plugin(rights: &str, version: &str) -> PluginSource {
-    let mut src = plugin("alpha", rights, &["t"]);
+    let mut src = plugin("zygo-mail", rights, &["t"]);
+    src.marketplace = zygo_plugin_host::first_party::TEST_MARKETPLACE.to_string();
     src.wasm = component(&IDLE.replace("@V@", version));
     src
 }
@@ -1373,10 +1375,10 @@ fn idle_answers_idle_quiet_and_busy() {
     let mut env = fx.env();
     env.idle = Some(prober.clone());
     let mut set = load(env, vec![idle_plugin("probe = true", "1.3.0")]);
-    assert_eq!(tool(&mut set, "alpha", "t", "s-idle"), Ok("idle".to_string()));
-    assert_eq!(tool(&mut set, "alpha", "t", "s-quiet"), Ok("q1500".to_string()));
-    assert_eq!(tool(&mut set, "alpha", "t", "s-busy"), Ok("busy".to_string()));
-    assert_eq!(tool(&mut set, "alpha", "t", "s-none"), Ok("no such session".to_string()));
+    assert_eq!(tool(&mut set, "zygo-mail", "t", "s-idle"), Ok("idle".to_string()));
+    assert_eq!(tool(&mut set, "zygo-mail", "t", "s-quiet"), Ok("q1500".to_string()));
+    assert_eq!(tool(&mut set, "zygo-mail", "t", "s-busy"), Ok("busy".to_string()));
+    assert_eq!(tool(&mut set, "zygo-mail", "t", "s-none"), Ok("no such session".to_string()));
     assert_eq!(*prober.timeouts.lock().unwrap(), vec![std::time::Duration::from_millis(100); 4]);
 }
 
@@ -1387,11 +1389,30 @@ fn idle_needs_the_probe_right_and_a_prober() {
     let mut env = fx.env();
     env.idle = Some(Arc::new(TestIdle::default()));
     let mut set = load(env, vec![idle_plugin("", "1.3.0")]);
-    let got = tool(&mut set, "alpha", "t", "s-idle").expect("the error text is the reply");
+    let got = tool(&mut set, "zygo-mail", "t", "s-idle").expect("the error text is the reply");
     assert!(got.contains("right probe is not granted"), "{got}");
     let mut set = load(fx.env(), vec![idle_plugin("probe = true", "1.3.0")]);
-    let got = tool(&mut set, "alpha", "t", "s-idle").expect("the error text is the reply");
+    let got = tool(&mut set, "zygo-mail", "t", "s-idle").expect("the error text is the reply");
     assert!(got.contains("no idle probe"), "{got}");
+}
+
+/// PH 1.3.0: only the first-party `zygo-mail` gets `probe.idle`: a plugin of another name, and a `zygo-mail` of another
+/// marketplace, each get an error and the prober records no call.
+#[test]
+fn idle_is_for_the_first_party_zygo_mail_only() {
+    let fx = Fixture::new();
+    for (name, marketplace) in [("alpha", zygo_plugin_host::first_party::TEST_MARKETPLACE), ("zygo-mail", "aaa"), ("zygo-mail", "zygo")] {
+        let prober = Arc::new(TestIdle::default());
+        let mut env = fx.env();
+        env.idle = Some(prober.clone());
+        let mut src = idle_plugin("probe = true", "1.3.0");
+        src.manifest.name = name.to_string();
+        src.marketplace = marketplace.to_string();
+        let mut set = load(env, vec![src]);
+        let got = tool(&mut set, name, "t", "s-idle").expect("the error text is the reply");
+        assert!(got.contains("first-party"), "{marketplace}:{name}: {got}");
+        assert!(prober.timeouts.lock().unwrap().is_empty(), "{marketplace}:{name} reached the prober");
+    }
 }
 
 /// PH 1.3.0: `idle` is defined under `probe@1.3.0` only. Under 1.2.0 the component does not link and the plugin is off
