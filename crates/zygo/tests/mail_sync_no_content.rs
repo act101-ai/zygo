@@ -3,6 +3,8 @@
 //! W1): the scenario walks run the real `zygo` binary with the plugin `zygo-mail` (the in-process walks went with the
 //! crate `zygo-mail-sync`): `no_mail_content_after_the_sync_scenarios_*` (S§19 #1, #2, #4, #6, #9, #11, #12, #15,
 //! #19, #20, #22 and #26) and `no_mail_content_after_the_branch_scenarios` (#7, #8, #10), each scanned by `Walk`, and
+//! `no_mail_content_after_import_and_prune*` (#13, #14, #17, #18) and `no_mail_content_after_hooks_wake_and_text_*`
+//! (#23, #27, #28; node W2), each scanned by `Walk`, and
 //! `planted_values_fail_*`, which plant one forbidden value in each output and expect a finding. A scenario part that
 //! needs an in-process seam of the removed crate (a forced push rejection, a crash point, an injected clock, probe
 //! verdict or spawner, `expire_after_scans`) is not in a walk; the tests of `plugins/zygo-mail/` hold it.
@@ -11,6 +13,7 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1102,11 +1105,15 @@ fn sync_bin(h: &Harness, args: &[&str]) -> Output {
 /// One message from `from` (name, host) to `to` (name, host) with the subject `{SUBJ}-<n>` and `body`, written to the
 /// outbox of `h` as a remote send writes it (`<ULID>.json` in `mail/outbox/`). Returns the ULID.
 fn put_body(h: &Harness, from: (&str, &str), to: (&str, &str), n: u32, body: &str) -> String {
+    put_msg(h, from, to, &format!("{SUBJ}-{n}"), body)
+}
+/// [`put_body`] with the subject `subject` as it is.
+fn put_msg(h: &Harness, from: (&str, &str), to: (&str, &str), subject: &str, body: &str) -> String {
     let s = sp(h);
     let m = zygo_workspace::mail::Message::new(
         &format!("{}@{}", from.0, from.1),
         &format!("{}@{}", to.0, to.1),
-        &format!("{SUBJ}-{n}"),
+        subject,
         body,
         std::time::SystemTime::now(),
     )
@@ -2013,4 +2020,369 @@ fn no_mail_content_after_the_sync_scenarios_child() {
     let o = zygo_in(w.h(B), w.h(B).root(), &["mail", "read", "--name", B_NAME], &[], None);
     assert!(out_of(&o).starts_with(&format!("{id} {A_NAME}@{HOST_A} ")), "{} {}", out_of(&o), err_of(&o));
     w.finish();
+}
+
+/// The `(sent, delivered)` counts of a sync summary line (`zygo: mail sync: <n> sent, <m> delivered`).
+fn counts(summary: &str) -> (usize, usize) {
+    let last = summary.lines().last().unwrap_or_default();
+    let (sent, delivered) = last
+        .strip_prefix("zygo: mail sync: ")
+        .and_then(|r| r.strip_suffix(" delivered"))
+        .and_then(|r| r.split_once(" sent, "))
+        .unwrap_or_else(|| panic!("no summary line: {summary:?}"));
+    (sent.parse().unwrap(), delivered.parse().unwrap())
+}
+
+/// S§19 #13: `n` messages for `bob@<host>` (ULIDs `01KQ7X<20 digits>`) added on top of the tip in one test commit, the
+/// way another machine's pushes would. The folder `bob@<host>/` must be at the tip. Returns the ids and the commit.
+fn bulk_for_bob(bare: &Path, host: &str, n: usize) -> (Vec<String>, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let ids: Vec<String> = (0..n).map(|i| format!("01KQ7X{i:020}")).collect();
+    let mut paths = String::new();
+    for id in &ids {
+        let m = json!({"version": 1, "id": id, "from": format!("{A_NAME}@{HOST_A}"), "to": format!("{B_NAME}@{host}"),
+            "sent_at": "2026-11-25T10:00:00Z", "subject": format!("{SUBJ}-bulk"), "body": format!("{BODY}-bulk")});
+        let p = dir.path().join(format!("{id}.json"));
+        std::fs::write(&p, serde_json::to_vec(&m).unwrap()).unwrap();
+        paths.push_str(&format!("{}\n", p.display()));
+    }
+    let blobs = git_in(bare, &["hash-object", "-w", "--stdin-paths"], paths.as_bytes());
+    let lines: Vec<String> = blobs.lines().zip(&ids).map(|(b, id)| format!("100644 blob {b}\t{id}.json")).collect();
+    (ids.clone(), add_entries(bare, &format!("{B_NAME}@{host}"), &lines))
+}
+
+/// The walk of S§19 #13: the import cap through the binary. 520 messages wait for `bob@b`, and 490 of them are in B's
+/// imported log already (delivered before, their files gone from `new/`), as in `sync_pass.rs`
+/// `one_pass_reads_at_most_500_candidates_across_moved_attempts`; the real cap is 500 candidates for each pass, so the
+/// first sync delivers 10 and acknowledges 500, and the second delivers the other 20. (1200 deliveries at 500 for each
+/// pass take about 80 s with the debug binary, over the 10 s of a test.) The caller scans.
+fn import_cap_walk() -> Walk {
+    let mut w = walk_helper(&[("A", HOST_A, ALICE, A_NAME), ("B", HOST_B, BOB, B_NAME)]);
+    config(w.h(B), HOST_B, "max_unread = 5000\n", ""); // the default 500 would stop the import at 500 unread
+    for i in [B, A, B] {
+        w.sync(i);
+    }
+    let first = w.put(A, B_NAME, HOST_B, 1);
+    assert_eq!(counts(&w.sync(A)), (1, 0));
+    assert_eq!(counts(&w.sync(B)), (0, 1));
+    let (ids, commit) = bulk_for_bob(&w.r.bare, HOST_B, 520);
+    w.made.insert(commit);
+    let log: String = ids[..490].iter().map(|id| format!("{id}\n")).collect();
+    std::fs::OpenOptions::new().append(true).open(sp(w.h(B)).imported).unwrap().write_all(log.as_bytes()).unwrap();
+    assert_eq!(counts(&w.sync(B)), (0, 10), "S§19 #13: one pass reads 500 candidates");
+    assert_eq!(acked(&w.r, HOST_B).len(), 501, "the first message and 500 candidates");
+    assert_eq!(new_ids(w.h(B), BOB).len(), 11);
+    assert_eq!(counts(&w.sync(B)), (0, 20), "S§19 #13: the next pass takes the rest");
+    assert_eq!(counts(&w.sync(B)), (0, 0));
+    let mut have = new_ids(w.h(B), BOB);
+    have.retain(|id| *id != first);
+    let mut want = ids[490..].to_vec();
+    want.sort();
+    assert_eq!(have, want, "each message once");
+    assert_eq!(acked(&w.r, HOST_B).len(), 521);
+    w
+}
+
+#[test] // S§19 #24 (walk 3, part 1): after #13 (the import cap)
+fn no_mail_content_after_import_and_prune_cap() {
+    import_cap_walk().finish();
+}
+
+/// The walk of S§19 #14, #17 and #18: a prune drops what the acks list and keeps what they do not, in the pass that
+/// pushes; a message that comes back after a prune is not delivered a second time. The caller scans.
+fn prune_walk() -> Walk {
+    let mut w = walk_helper(&[("A", HOST_A, ALICE, A_NAME), ("B", HOST_B, BOB, B_NAME)]);
+    for i in [B, A, B] {
+        w.sync(i);
+    }
+    let m1 = w.put(A, B_NAME, HOST_B, 1);
+    let m1_file = sp(w.h(A)).outbox.join(format!("{m1}.json"));
+    let m1_bytes = std::fs::read(&m1_file).unwrap();
+    assert_eq!(counts(&w.sync(A)), (1, 0));
+    assert_eq!(counts(&w.sync(B)), (0, 1), "B delivers m1 and acknowledges it");
+    // #17 and #18: A writes m2, and its pass pushes m2 and prunes in the same pass (`--prune` makes it due). The new
+    // root holds m2, which no ack lists, and not m1, which the ack of b lists.
+    let m2 = w.put(A, B_NAME, HOST_B, 2);
+    let o = sync_bin(w.h(A), &["--prune"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err_of(&o));
+    w.ms[A].synced = true;
+    let t = tip(&w.r);
+    assert_eq!(git(&w.r.bare, &["rev-list", "--count", &t]), "1", "the prune made one root");
+    let paths = tip_paths(&w.r);
+    let (p1, p2) = (format!("{B_NAME}@{HOST_B}/{m1}.json"), format!("{B_NAME}@{HOST_B}/{m2}.json"));
+    assert!(!paths.contains(&p1) && paths.contains(&p2), "{paths:?}");
+    // B, idle the whole time, delivers m2 once and m1 not again.
+    assert_eq!(counts(&w.sync(B)), (0, 1));
+    assert_eq!(new_ids(w.h(B), BOB), vec![m1.clone(), m2.clone()]);
+    // #14: the push of m1 happens again after the prune (the crash between the push and the outbox delete): the file is
+    // on the tip again and B delivers it zero more times.
+    std::fs::write(&m1_file, m1_bytes).unwrap();
+    assert_eq!(counts(&w.sync(A)), (1, 0));
+    assert!(tip_paths(&w.r).contains(&p1), "m1 is on the tip again");
+    assert_eq!(counts(&w.sync(B)), (0, 0), "no second delivery");
+    assert_eq!(new_ids(w.h(B), BOB), vec![m1, m2]);
+    w
+}
+
+#[test] // S§19 #24 (walk 3, part 2): after #14 (no second delivery), #17 (a prune in the pass that pushes) and #18 (a prune keeps the unacknowledged)
+fn no_mail_content_after_import_and_prune() {
+    prune_walk().finish();
+}
+
+/// The text that the wake types into an idle pane (M§7.3 step 2; `plugins/zygo-mail/src/wake.rs` `WAKE_TEXT`).
+const WAKE_TEXT: &str = "zygo: you have mail; read it with mail_read";
+/// The launcher session of bob on machine B in the wake walk: ASCII letters and digits only.
+const LAUNCHER: &str = "01JWAKEWALK00000000000AAAA";
+/// The link to the session folder of bob's launcher under the home, where `session_logs` reads `sess-*`.
+const HOOK_DIR: &str = "sess-w";
+
+/// A loopback server that answers every request with `200` and the status of `session` with no request state (AU26
+/// rule 3 is skipped); the port.
+fn status_server(session: &str) -> u16 {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = l.local_addr().unwrap().port();
+    let body = json!({"session": session, "profile": null, "work": null, "used_context": null, "effective_window": null,
+        "compact": null, "cache_read_share": null, "expires_at": ""})
+    .to_string();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                match s.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+            }
+            let _ =
+                write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    port
+}
+
+/// Bob of machine `h` as a pane member of a live launcher session `LAUNCHER`, as the wake of M§7.3 finds it: the
+/// session folder (`token`, a lock held on `pid` while the returned file lives, an idle `activity.json`, a proxy status
+/// with no request state) and a `tmux` stub that records each call in the returned path and answers the pane checks.
+fn live_bob(h: &Harness) -> (std::fs::File, PathBuf) {
+    h.seed(WS_ID, &mut |w| {
+        let m = w.members.get_mut(BOB).unwrap();
+        m.zygo_session = Some(LAUNCHER.into());
+        m.state = zygo_workspace::state::MemberState::Running;
+    });
+    let d = hook_session(h);
+    std::fs::write(d.join("token"), "t").unwrap();
+    std::fs::write(d.join("activity.json"), r#"{"version":1,"busy":false}"#).unwrap();
+    std::fs::write(d.join("url"), format!("http://127.0.0.1:{}/", status_server(LAUNCHER))).unwrap();
+    let pid = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(d.join("pid")).unwrap();
+    fs4::FileExt::try_lock(&pid).unwrap();
+    let calls = h.root().join("tmux-calls");
+    let t = h.bin.join("tmux");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\ncase \"$*\" in\n*@zygo-ws*) echo {WS_ID};;\n*list-panes*) echo '%1|{BOB}';;\n*@zygo-pane*) echo {BOB};;\nesac\nexit 0\n",
+        log = calls.display()
+    );
+    std::fs::write(&t, script).unwrap();
+    std::fs::set_permissions(&t, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    common::workspace::ready_exe(&t);
+    let _ = std::fs::remove_file(&calls); // the `--version` call of `ready_exe`
+    (pid, calls)
+}
+
+/// The tmux calls of `calls` that type: the `send-keys` lines, each without its `-S <socket> -u` head.
+fn typed(calls: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(calls).unwrap_or_default();
+    text.lines().filter_map(|l| l.split_once(" send-keys ").map(|(_, r)| r.to_string())).collect()
+}
+
+/// The session folder of bob's launcher on `h`, as a launch writes it: the view with the workspace member and mail on,
+/// and the default set. `<root>/HOOK_DIR` links to it.
+fn hook_session(h: &Harness) -> PathBuf {
+    let sd = SessionDir::new(h.paths.sessions_dir.join(LAUNCHER));
+    sd.create().unwrap();
+    let ws = zygo_core::session_view::ViewWorkspace {
+        member: zygo_core::session_view::Member { ws_id: WS_ID.into(), pane: BOB.into(), ..Default::default() },
+        ..Default::default()
+    };
+    SessionView {
+        session: "w".into(),
+        agent: "claude-code".parse::<Agent>().unwrap(),
+        main_role: "lead".into(),
+        workspace: Some(ws),
+        mail: true,
+        ..Default::default()
+    }
+    .save(&sd)
+    .unwrap();
+    zygo_plugins::testing::default_set_active(&h.paths, &[]).unwrap().save(&sd).unwrap();
+    std::os::unix::fs::symlink(&sd.root, h.root().join(HOOK_DIR)).unwrap();
+    sd.root
+}
+
+/// `zygo hook workspace --agent claude-code --event <event>` in the hook session `dir` of `h`, with `input` on stdin.
+fn hook_event(h: &Harness, dir: &Path, event: &str, input: &Value) -> Output {
+    let a = ["hook", "workspace", "--agent", "claude-code", "--event", event];
+    zygo_in(h, h.root(), &a, &[("ZYGO_SESSION_DIR", dir.as_os_str())], Some(input.to_string().as_bytes()))
+}
+
+/// The start time of the last sync child of `h` (`mail/sync/last_start`); `None` when it was never written.
+fn last_start(h: &Harness) -> Option<Vec<u8>> {
+    std::fs::read(sp(h).last_start).ok()
+}
+
+/// The walk of S§19 #23: after B's import an idle bob gets the wake text through tmux, once within `wake_gap`, and
+/// no mail text; a busy bob gets none and its `Stop` hook blocks with the M§7.1 line. Returns the walk and the two
+/// handles that keep bob's launcher live. The caller scans.
+fn wake_walk() -> (Walk, std::fs::File) {
+    let mut w = walk_helper(&[("A", HOST_A, ALICE, A_NAME), ("B", HOST_B, BOB, B_NAME)]);
+    for i in [B, A, B] {
+        w.sync(i);
+    }
+    let (pid, calls) = live_bob(w.h(B));
+    // An idle bob: the import of the first message types the wake text and the Enter, once.
+    w.put(A, B_NAME, HOST_B, 1);
+    w.sync(A);
+    assert_eq!(counts(&w.sync(B)), (0, 1));
+    assert_eq!(typed(&calls), vec![format!("-t %1 -l -- {WAKE_TEXT}"), "-t %1 Enter".to_string()], "{:?}", std::fs::read_to_string(&calls));
+    // A busy bob: the second import types nothing, even with the gap file gone.
+    std::fs::write(h_activity(w.h(B)), r#"{"version":1,"busy":true}"#).unwrap();
+    std::fs::remove_file(maildir(w.h(B), BOB, "new").parent().unwrap().join("wake.json")).unwrap();
+    w.put(A, B_NAME, HOST_B, 2);
+    w.sync(A);
+    assert_eq!(counts(&w.sync(B)), (0, 1));
+    assert_eq!(typed(&calls).len(), 2, "a busy member is not woken: {:?}", std::fs::read_to_string(&calls));
+    // Its `Stop` hook blocks with the delivery line.
+    let dir = w.h(B).paths.sessions_dir.join(LAUNCHER);
+    // The start gap of S§8.4 is open now, so the hook starts no child that could run while the scan reads.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    std::fs::write(sp(w.h(B)).last_start, now.to_string()).unwrap();
+    let before = last_start(w.h(B));
+    let o = hook_event(w.h(B), &dir, "stop", &json!({"hook_event_name": "Stop", "stop_hook_active": false}));
+    assert_eq!(o.status.code(), Some(0), "{}", err_of(&o));
+    let block: Value = serde_json::from_str(&out_of(&o)).unwrap_or_else(|e| panic!("{e}: {:?} {}", out_of(&o), err_of(&o)));
+    assert_eq!(block, json!({"decision": "block", "reason": "zygo: 2 new messages; read them with mail_read"}));
+    assert_eq!(last_start(w.h(B)), before, "the hook started a sync child");
+    (w, pid)
+}
+
+/// `activity.json` of the launcher session of bob on `h`.
+fn h_activity(h: &Harness) -> PathBuf {
+    h.paths.sessions_dir.join(LAUNCHER).join("activity.json")
+}
+
+#[test] // S§19 #24 (walk 3, part 3): after #23 (the wake of an idle bob, none for a busy one, the Stop hook)
+fn no_mail_content_after_hooks_wake_and_text_wake() {
+    let (w, _live) = wake_walk();
+    w.finish();
+}
+
+/// `zygo mcp --agent claude-code` in the session `dir` of `h`, one `tools/call` of `tool` with `{}`: the JSON text of
+/// the tool's reply.
+fn mcp_call(h: &Harness, dir: &Path, tool: &str) -> Value {
+    let input = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": {}}}),
+    ]
+    .map(|v| format!("{v}\n"))
+    .concat();
+    let o = zygo_in(h, h.root(), &["mcp", "--agent", "claude-code"], &[("ZYGO_SESSION_DIR", dir.as_os_str())], Some(input.as_bytes()));
+    assert_eq!(o.status.code(), Some(0), "{}", err_of(&o));
+    let reply = out_of(&o)
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|v| v["id"] == 2)
+        .unwrap_or_else(|| panic!("no reply to {tool}: {} {}", out_of(&o), err_of(&o)));
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap_or_else(|| panic!("{reply}"));
+    serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
+}
+
+/// Opens the start gap of S§8.4 on `h` (`mail/sync/last_start` is now), so that a hook or a watch starts no sync child
+/// that could run while the scan reads.
+fn open_gap(h: &Harness) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    std::fs::write(sp(h).last_start, now.to_string()).unwrap();
+}
+
+/// The walk of S§19 #27 and #28: after a sync on B that sees a's registry, the session text of bob lists the address
+/// of alice, and `mail_list` returns it; a subject with the escape sequence `\x1b[2J` is printed as text by `zygo mail
+/// watch` and `zygo mail read`. The caller scans.
+fn text_walk() -> Walk {
+    let mut w = walk_helper(&[("A", HOST_A, ALICE, A_NAME), ("B", HOST_B, BOB, B_NAME)]);
+    for i in [B, A, B] {
+        w.sync(i);
+    }
+    let dir = hook_session(w.h(B));
+    let subject = format!("\u{1b}[2J{SUBJ}-esc");
+    let id = put_msg(w.h(A), (A_NAME, HOST_A), (B_NAME, HOST_B), &subject, &format!("{BODY}-esc"));
+    w.sync(A);
+    assert_eq!(counts(&w.sync(B)), (0, 1));
+    open_gap(w.h(B));
+    let alice = format!("{A_NAME}@{HOST_A}");
+    // #27: the session text.
+    let start = json!({"hook_event_name": "SessionStart", "source": "startup"}).to_string();
+    let o = zygo_in(w.h(B), w.h(B).root(), &["hook", "session-start"], &[("ZYGO_SESSION_DIR", dir.as_os_str())], Some(start.as_bytes()));
+    assert_eq!(o.status.code(), Some(0), "{}", err_of(&o));
+    let v: Value = serde_json::from_str(&out_of(&o)).unwrap_or_else(|e| panic!("{e}: {:?} {}", out_of(&o), err_of(&o)));
+    let text = v["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+    assert!(text.contains(&format!("Other machines: {alice};")), "{text}");
+    // #27: `mail_list` returns it.
+    let list = mcp_call(w.h(B), &dir, "mail_list");
+    assert_eq!(list["remote"], json!([alice]), "{list}");
+    assert_eq!(list["unread"], 1);
+    // #28: the escape sequence is text in `watch` and in `read`.
+    let shown = format!("{id} {alice} \\u{{1b}}[2J{SUBJ}-esc");
+    let o = zygo_in(w.h(B), w.h(B).root(), &["mail", "watch", B_NAME, "--timeout", "0s"], &[], None);
+    assert_eq!((o.status.code(), out_of(&o)), (Some(0), format!("{shown}\n")), "{}", err_of(&o));
+    assert!(!o.stdout.contains(&0x1b));
+    let o = zygo_in(w.h(B), w.h(B).root(), &["mail", "read", "--name", B_NAME], &[], None);
+    assert!(
+        out_of(&o).contains(&format!("{id} {alice} ")) && out_of(&o).contains(&format!("\\u{{1b}}[2J{SUBJ}-esc")),
+        "{} {}",
+        out_of(&o),
+        err_of(&o)
+    );
+    assert!(!o.stdout.contains(&0x1b));
+    w
+}
+
+#[test] // S§19 #24 (walk 3, part 4): after #27 (the session text and `mail_list`) and #28 (a terminal escape in a subject)
+fn no_mail_content_after_hooks_wake_and_text_text() {
+    text_walk().finish();
+}
+
+#[test] // S§19 #24 (walk 3): a value planted in each output of the import walks is found by their scan
+fn planted_values_fail_the_import_cap_walk() {
+    planted_values_are_found(&import_cap_walk(), B);
+}
+
+#[test] // S§19 #24 (walk 3): a value planted in each output of the prune walk is found by its scan
+fn planted_values_fail_the_import_and_prune_walk() {
+    planted_values_are_found(&prune_walk(), A);
+}
+
+/// A value planted in the session log of the hook session of bob (`HOOK_DIR`) is found by the scan of `w`.
+fn planted_in_hook_session_log(w: &Walk) {
+    let clean = w.findings().len();
+    let log = w.h(B).root().join(HOOK_DIR).join("session.log");
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&log).unwrap();
+    std::io::Write::write_all(&mut f, format!("2026-12-10T00:00:00Z stop: {HOST_A}\n").as_bytes()).unwrap();
+    drop(f);
+    let found = w.findings();
+    assert!(found.len() > clean, "the plant added no finding: {found:?}");
+    assert!(found.iter().any(|l| l.contains(HOOK_DIR) && l.ends_with(&format!("holds {HOST_A}"))), "{found:?}");
+}
+
+#[test] // S§19 #24 (walk 4): a value planted in each output of the wake walk, and in the hook session log, is found by its scan
+fn planted_values_fail_the_wake_walk() {
+    let (w, _live) = wake_walk();
+    planted_in_hook_session_log(&w);
+}
+
+#[test] // S§19 #24 (walk 4): a value planted in each output of the text walk is found by its scan
+fn planted_values_fail_the_text_walk() {
+    let w = text_walk();
+    planted_values_are_found(&w, B);
 }
