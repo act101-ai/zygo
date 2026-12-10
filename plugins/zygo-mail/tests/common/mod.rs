@@ -111,6 +111,16 @@ pub struct Host {
     pub file_ids: RefCell<Vec<(PathBuf, (u64, u64))>>,
     /// The test point hooks: `(state folder, point, hook)`; `Err` stops the step ([`hook`]).
     pub points: RefCell<Vec<(PathBuf, &'static str, PointFn)>>,
+    /// Each `git` call: the folder it runs in, the `HOME` it sets, and the entries of that folder at the call.
+    pub git_runs: RefCell<Vec<GitRun>>,
+}
+
+/// One recorded `git` host call ([`Host::git_runs`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitRun {
+    pub dir: Option<PathBuf>,
+    pub home: Option<String>,
+    pub entries: Option<usize>,
 }
 
 /// A test point hook.
@@ -240,6 +250,11 @@ impl Sys for Host {
             Builder::Repo => repo_builder(dir),
         };
         c.args(args);
+        self.git_runs.borrow_mut().push(GitRun {
+            dir: dir.map(Path::to_path_buf),
+            home: set_env.iter().find(|(k, _)| *k == "HOME").map(|(_, v)| (*v).to_string()),
+            entries: dir.and_then(|d| fs::read_dir(d).ok()).map(Iterator::count),
+        });
         for (k, v) in set_env {
             assert!(k.starts_with("GIT_") || *k == "HOME", "git-ext takes only GIT_* and HOME: {k}");
             c.env(k, v);

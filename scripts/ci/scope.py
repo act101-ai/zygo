@@ -152,6 +152,9 @@ OUTSIDE_READS = (
     # src/testing.rs (zygo-plugins, feature test-support): the default set of first-party plugins, built from plugins/
     # into target/plugins (PH-16). The crates that depend on zygo-plugins get it too.
     ("plugins", ("zygo-plugins",)),
+    # src/shape/filter.rs (zygo-results): `#[path]` of the note text and patterns that the plugin zygo-shaping writes
+    # (G9, D9). The dependents of zygo-results get the file too.
+    ("plugins/zygo-shaping/src/note.rs", ("zygo-results",)),
 )
 
 # The alone inputs that are fixed: a path that only files in the `tests/`, `benches/` or `examples/` folder of a crate

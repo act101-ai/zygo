@@ -63,11 +63,16 @@ pub fn placed_view(f: &mut dyn Filter, command: &str, text: &str) -> Option<Stri
     Some(clean::clean(&view, true).map_or(view, |(t, _)| t))
 }
 
+/// The libtest note texts and patterns: the file of the plugin `zygo-shaping` that writes the notes.
+#[path = "../../../../plugins/zygo-shaping/src/note.rs"]
+#[allow(dead_code)] // the core counts the notes; only the plugin and the tests write them
+mod note;
+
 /// The libtest note of hidden test lines (O§7.6), one line of a libtest view.
-static TESTS_NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\[zygo: [0-9]+ passed and [0-9]+ ignored test lines hidden\]$").unwrap());
+static TESTS_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(note::TESTS_PATTERN).unwrap());
 
 /// The libtest note of hidden build progress lines (O§7.6), one line of a libtest view.
-static BUILD_NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\[zygo: [0-9]+ build progress lines hidden\]$").unwrap());
+static BUILD_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(note::BUILD_PATTERN).unwrap());
 
 /// Step 3 with the reply `view` of the runner filter of `r` on `text`, where the runner confirmed (O§7.6): the steps
 /// of the marker (O§7.8) when the view is used, or `None` (no change) when it is not shorter than `text`. A runner
@@ -81,12 +86,12 @@ pub fn runner_step(r: Runner, text: &str, view: &str) -> Option<Vec<Step>> {
     if r != Runner::Libtest {
         return Some(vec![Step::PassedTestsHidden]);
     }
-    let wrote = |note: &Regex| note.find_iter(view).count() > note.find_iter(text).count();
+    let wrote = |line: &Regex| line.find_iter(view).count() > line.find_iter(text).count();
     let mut steps = Vec::new();
-    if wrote(&TESTS_NOTE) {
+    if wrote(&TESTS_LINE) {
         steps.push(Step::PassedTestsHidden);
     }
-    if wrote(&BUILD_NOTE) {
+    if wrote(&BUILD_LINE) {
         steps.push(Step::BuildProgressHidden);
     }
     Some(steps)
@@ -160,6 +165,19 @@ mod tests {
 
     fn fixed(name: &'static str, prefix: &'static str, view: Option<&'static str>) -> Fixed {
         Fixed { name, prefix, view, calls: 0 }
+    }
+
+    #[test]
+    fn runner_step_counts_the_notes_that_the_shared_module_writes() {
+        let text = "running 2 cases\ntest a_long_name_one ... ok\ntest a_long_name_two ... ok\n\ntest result: ok. 2 passed.\n";
+        let tests = format!("running 2 cases\n{}\n\ntest result: ok. 2 passed.\n", note::tests_note(2, 0));
+        assert_eq!(runner_step(Runner::Libtest, text, &tests), Some(vec![Step::PassedTestsHidden]));
+        let build = format!("{}\nrunning 0 cases\n", note::build_note(3));
+        let text = "   Compiling a\n   Compiling b\n   Compiling c\nrunning 0 cases\n";
+        assert_eq!(runner_step(Runner::Libtest, text, &build), Some(vec![Step::BuildProgressHidden]));
+        let both = format!("{}\n{}\n", note::tests_note(1, 1), note::build_note(1));
+        let text = "test a ... ok\ntest b ... ignored\n   Compiling a\ntest a_long_name_three ... ok\ntest a_long_name_four ... ok\n";
+        assert_eq!(runner_step(Runner::Libtest, text, &both), Some(vec![Step::PassedTestsHidden, Step::BuildProgressHidden]));
     }
 
     #[test]
