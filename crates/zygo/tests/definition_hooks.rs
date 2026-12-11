@@ -81,7 +81,7 @@ fn verb_files() -> Vec<PathBuf> {
     let text = read(&cmd.join("verbs.rs"));
     let mods: Vec<String> = handler.captures_iter(&text).map(|c| c[1].to_string()).collect();
     assert_eq!(mods.len(), zygo_core::verbs::VERB_SPECS.len(), "{mods:?}");
-    assert_eq!(mods.len(), 21, "{mods:?}");
+    assert_eq!(mods.len(), 20, "{mods:?}");
     let mut v = vec![cmd.join("verbs.rs")];
     v.extend(mods.iter().map(|m| cmd.join(format!("{m}.rs"))));
     v.push(ws_root().join("crates/zygo-launch/src/serve_client.rs"));
@@ -1356,7 +1356,7 @@ mod unix {
             rows.extend(profile_rows(fx));
             run_rows(fx, &sd, rows)
         });
-        assert_eq!(ran.len(), 19 + 21 + 2 + PROFILE_FORMS.len());
+        assert_eq!(ran.len(), 19 + 20 + 2 + PROFILE_FORMS.len());
         // WD-15 review F4: `/zygo:workspace approve` ran no definition read (`run_as`: no tripwire line) and replied
         // with the shell command.
         for p in ["/zygo:workspace approve", "/zygo:workspace approve --yes"] {
