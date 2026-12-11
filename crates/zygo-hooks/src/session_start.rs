@@ -50,7 +50,7 @@ fn lead_edit_at_start(input: &HookInput, dir: &SessionDir, v: &SessionView) {
     }
     let source = input.raw.get("source").and_then(Value::as_str);
     if source == Some("clear") {
-        let _ = zygo_work::lead_edit::end_run(&dir.root);
+        let _ = zygo_work::run::end_run(&dir.root);
     }
     if !matches!(source, Some("compact" | "clear")) || !v.lead_quick_edit() {
         return;

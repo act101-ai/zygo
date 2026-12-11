@@ -1,6 +1,6 @@
 //! The execute run record (lead quick-edit design L§6.12) and its graph (status line design SL-D10 rule 3).
 
-use zygo_work::lead_edit::{in_run, run_graph, start_run, RUN_FILE};
+use zygo_work::run::{in_run, run_graph, start_run, RUN_FILE};
 
 #[test]
 fn run_record_keeps_the_graph() {

@@ -103,7 +103,7 @@ pub struct HudData {
     /// Unix seconds of the run, from the clock of `collect`; the age of the report is `now − at`.
     pub now: u64,
     /// The session directory holds a readable execute run record (lead quick-edit design L§6.12,
-    /// `zygo_work::lead_edit::in_run`). Line 2 shows only when it is true (SL§6.2, SL§6.8). `false` with no session
+    /// `zygo_work::run::in_run`). Line 2 shows only when it is true (SL§6.2, SL§6.8). `false` with no session
     /// directory.
     pub in_run: bool,
     /// Test seam: the content of line 2 after its head (SL§6.2), from `ZYGO_TEST_LINE2`; escaped at the render. `None`

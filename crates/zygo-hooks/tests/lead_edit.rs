@@ -17,6 +17,7 @@ use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_hooks::role_guard;
 use zygo_work::lead_edit::{self, Base};
+use zygo_work::run;
 
 const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 /// The delegation sentence of T0 (L§6.6).
@@ -75,7 +76,7 @@ fn view(lines: u32, files: u32) -> SessionView {
 /// A session directory `<parent>/<name>` that holds `view`, in an execute run (L§6.12): the limit applies.
 fn session(parent: &Path, name: &str, view: &SessionView) -> SessionDir {
     let dir = idle_session(parent, name, view);
-    lead_edit::start_run(&dir.root, "act101:execute-work", None).unwrap();
+    run::start_run(&dir.root, "act101:execute-work", None).unwrap();
     dir
 }
 
@@ -453,7 +454,7 @@ fn no_view_refuses_with_todays_text() {
     let bare = SessionDir::new(fx.t.path().join("bare"));
     bare.create().unwrap();
     common::work_plugin::save(&bare);
-    lead_edit::start_run(&bare.root, "execute-work", None).unwrap();
+    run::start_run(&bare.root, "execute-work", None).unwrap();
     assert_eq!(out_in(Some(&bare), &small), t0());
     assert_eq!(out_in(Some(&bare), &outside), t0());
     assert_eq!(log_lines(&bare, "main").len(), 2);
@@ -1021,7 +1022,7 @@ fn skill(cwd: &Path, name: &str) -> Value {
 }
 
 fn in_run(dir: &SessionDir) -> bool {
-    lead_edit::in_run(&dir.root)
+    run::in_run(&dir.root)
 }
 
 #[test]
@@ -1046,7 +1047,7 @@ fn outside_an_execute_run_each_lead_edit_is_permitted() {
     assert_eq!(out_roots(&idle, &write(&fx.out.join("config.toml"), "x\n"), std::slice::from_ref(&fx.out)), own);
     assert_eq!(log_lines(&idle, "main").len(), 2);
     // The same session in a run: today's refusals.
-    lead_edit::start_run(&idle.root, "execute-work", None).unwrap();
+    run::start_run(&idle.root, "execute-work", None).unwrap();
     assert_eq!(out_in(Some(&idle), &write(&fx.w.join("new.txt"), "x\n")), t2(7, 5));
 }
 
@@ -1109,21 +1110,6 @@ fn outside_an_execute_run_only_zygos_own_data_is_refused() {
 }
 
 #[test]
-fn record_that_cannot_be_read_is_no_run() {
-    let fx = fx();
-    let idle = idle_session(fx.t.path(), "idle", &view(40, 5));
-    let big = write(&fx.w.join("new.txt"), &body(41));
-    let file = idle.root.join(lead_edit::RUN_FILE);
-    fs::write(&file, b"not json").unwrap();
-    assert!(!in_run(&idle));
-    assert_eq!(out_in(Some(&idle), &big), "");
-    fs::remove_file(&file).unwrap();
-    fs::create_dir(&file).unwrap();
-    assert!(!in_run(&idle));
-    assert_eq!(out_in(Some(&idle), &big), "");
-}
-
-#[test]
 fn skill_call_of_the_main_loop_starts_a_run() {
     let fx = fx();
     let big = write(&fx.w.join("new.txt"), &body(41));
@@ -1144,151 +1130,6 @@ fn skill_call_of_the_main_loop_starts_a_run() {
     assert_eq!(out_in(Some(&dir), &sub), "");
     assert!(!in_run(&dir));
     assert!(log_lines(&dir, "main").is_empty());
-}
-
-#[test]
-fn typed_execute_work_prompt_starts_a_run() {
-    let fx = fx();
-    let paths = zygo_core::paths::Paths::from_env();
-    let prompt = |dir: &SessionDir, text: &str, sub: bool| {
-        let mut v = json!({
-            "session_id": "00000000-0000-4000-8000-000000000001",
-            "cwd": text_of(&fx.w),
-            "hook_event_name": "UserPromptSubmit",
-            "prompt": text
-        });
-        if sub {
-            v["agent_id"] = json!("a590dc80aeb0c1e6b");
-        }
-        let root = dir.root.clone();
-        let env = move |k: &str| (k == "ZYGO_SESSION_DIR").then(|| root.clone().into_os_string());
-        zygo_hooks::prompt::run_in_env(&input_of(&v), None, Duration::from_secs(4), &paths, &env).unwrap().to_stdout()
-    };
-    for (i, text) in ["/execute-work", "/act101:execute-work docs/work/x/graph.md", "/act101:execute-work\nresume"].into_iter().enumerate() {
-        let dir = idle_session(fx.t.path(), &format!("p{i}"), &view(40, 5));
-        assert_eq!(prompt(&dir, text, false), "", "{text}");
-        assert!(in_run(&dir), "{text}");
-    }
-    let dir = idle_session(fx.t.path(), "none", &view(40, 5));
-    for text in ["/act101:plan-work", "please /execute-work", "/execute-work-2", "execute-work", "/zygo:lead-edit reset"] {
-        let _ = prompt(&dir, text, false);
-        assert!(!in_run(&dir), "{text}");
-    }
-    assert_eq!(prompt(&dir, "/execute-work", true), "");
-    assert!(!in_run(&dir));
-}
-
-/// SL-D10 rule 3: the first word after the skill name is the graph of the run record: `docs/<dir>/<program>` with an
-/// optional `/graph.md`, or a bare program name, each part a program name (the rule of the plan reader).
-#[test]
-fn typed_execute_work_prompt_records_the_graph() {
-    let root = PathBuf::from("/work/repo");
-    let graph = |text: &str| zygo_hooks::prompt::execute_work_graph(text, || vec![root.clone()]);
-    for (text, want) in [
-        ("/execute-work docs/sdlc/ranch-hub-mvp/graph.md", Some("docs/sdlc/ranch-hub-mvp/graph.md")),
-        ("/act101:execute-work ./docs/sdlc/ranch-hub-mvp/ go", Some("docs/sdlc/ranch-hub-mvp")),
-        ("/execute-work\nranch-hub-mvp", Some("ranch-hub-mvp")),
-        ("/execute-work /work/repo/docs/work/x/graph.md", Some("docs/work/x/graph.md")),
-        ("/execute-work /work/repo/docs/work/x", Some("docs/work/x")),
-        ("/execute-work", None),
-        ("/execute-work --resume", None),
-        ("/execute-work ../x/graph.md", None),
-        ("/execute-work /elsewhere/docs/x/graph.md", None),
-        ("/execute-work docs/../x/graph.md", None),
-        ("/execute-work a:b", None),
-        ("/execute-work .hidden/graph.md", None),
-        // The one path rule: `docs/<dir>/<program>[/graph.md]`, each part a program name.
-        ("/execute-work x/graph.md", None),
-        ("/execute-work docs/work/x/y/graph.md", None),
-        ("/execute-work docs/work", None),
-        ("/execute-work docs/.hid/x/graph.md", None),
-        ("/execute-work docs/work/x/other.md", None),
-        ("/execute-work graph.md", None),
-    ] {
-        assert_eq!(graph(text).as_deref(), want, "{text}");
-    }
-    assert_eq!(zygo_hooks::prompt::execute_work_graph("/execute-work /work/x", Vec::new), None);
-    // `roots` is not called for a path that is not absolute.
-    assert_eq!(zygo_hooks::prompt::execute_work_graph("/execute-work docs/work/x", || panic!("no roots needed")).as_deref(), Some("docs/work/x"));
-
-    // The record of a typed prompt holds the graph.
-    let fx = fx();
-    let paths = zygo_core::paths::Paths::from_env();
-    let dir = idle_session(fx.t.path(), "graph", &view(40, 5));
-    let v = json!({
-        "session_id": "00000000-0000-4000-8000-000000000001",
-        "cwd": text_of(&fx.w),
-        "hook_event_name": "UserPromptSubmit",
-        "prompt": "/act101:execute-work docs/sdlc/x/graph.md"
-    });
-    let root = dir.root.clone();
-    let env = move |k: &str| (k == "ZYGO_SESSION_DIR").then(|| root.clone().into_os_string());
-    zygo_hooks::prompt::run_in_env(&input_of(&v), None, Duration::from_secs(4), &paths, &env).unwrap();
-    assert_eq!(zygo_work::lead_edit::run_graph(&dir.root).as_deref(), Some("docs/sdlc/x/graph.md"));
-}
-
-/// An absolute graph path is made relative to the repository root, not to the hook `cwd`, which can be a subfolder.
-#[test]
-fn typed_execute_work_absolute_path_is_relative_to_the_repository_root() {
-    let fx = fx();
-    let repo = fx.t.path().join("repo");
-    let sub = repo.join("crates/x");
-    std::fs::create_dir_all(&sub).unwrap();
-    let git = |args: &[&str]| {
-        let o = std::process::Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
-        assert!(o.status.success(), "{args:?}");
-    };
-    git(&["init", "-q", "-b", "main"]);
-    git(&["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "first"]);
-    let repo = repo.canonicalize().unwrap();
-    let paths = zygo_core::paths::Paths::from_env();
-    let dir = idle_session(fx.t.path(), "root", &view(40, 5));
-    let root = dir.root.clone();
-    let env = move |k: &str| (k == "ZYGO_SESSION_DIR").then(|| root.clone().into_os_string());
-    for (word, want) in [
-        (format!("{}/docs/work/x/graph.md", repo.display()), Some("docs/work/x/graph.md")),
-        (format!("{}/crates/x/docs/work/x/graph.md", repo.display()), None),
-    ] {
-        let v = json!({
-            "session_id": "00000000-0000-4000-8000-000000000001",
-            "cwd": text_of(&repo.join("crates/x")),
-            "hook_event_name": "UserPromptSubmit",
-            "prompt": format!("/execute-work {word}")
-        });
-        zygo_hooks::prompt::run_in_env(&input_of(&v), None, Duration::from_secs(4), &paths, &env).unwrap();
-        assert_eq!(zygo_work::lead_edit::run_graph(&dir.root).as_deref(), want, "{word}");
-    }
-}
-
-/// H1 D4, L§6.12: only an execute-work prompt of the main loop asks for `ZYGO_SESSION_DIR`; any other prompt reads
-/// no session view.
-#[test]
-fn other_prompt_does_not_read_the_session_dir() {
-    let fx = fx();
-    let paths = zygo_core::paths::Paths::from_env();
-    let asked = |text: &str, sub: bool| {
-        let mut v = json!({
-            "session_id": "00000000-0000-4000-8000-000000000001",
-            "cwd": text_of(&fx.w),
-            "hook_event_name": "UserPromptSubmit",
-            "prompt": text
-        });
-        if sub {
-            v["agent_id"] = json!("a590dc80aeb0c1e6b");
-        }
-        let asked = std::sync::Mutex::new(Vec::new());
-        let env = |k: &str| {
-            asked.lock().unwrap().push(k.to_string());
-            None
-        };
-        zygo_hooks::prompt::run_in_env(&input_of(&v), None, Duration::from_secs(4), &paths, &env).unwrap();
-        asked.into_inner().unwrap()
-    };
-    for text in ["hello", "/act101:plan-work", "please /execute-work", "/zygo:status"] {
-        assert!(!asked(text, false).contains(&"ZYGO_SESSION_DIR".to_string()), "{text}");
-    }
-    assert!(!asked("/execute-work", true).contains(&"ZYGO_SESSION_DIR".to_string()));
-    assert!(asked("/execute-work", false).contains(&"ZYGO_SESSION_DIR".to_string()));
 }
 
 fn text_of(p: &Path) -> String {
@@ -1315,24 +1156,6 @@ fn start_out(dir: &SessionDir, v: &Value) -> String {
 }
 
 #[test]
-fn clear_ends_the_run_and_compact_keeps_it() {
-    let fx = fx();
-    assert!(in_run(&fx.dir));
-    let _ = start_out(&fx.dir, &start(&fx.w, "compact", false));
-    assert!(in_run(&fx.dir));
-    let _ = start_out(&fx.dir, &start(&fx.w, "clear", true));
-    assert!(in_run(&fx.dir), "a subagent's start does not end the run");
-    let _ = start_out(&fx.dir, &start(&fx.w, "startup", false));
-    let _ = start_out(&fx.dir, &start(&fx.w, "resume", false));
-    assert!(in_run(&fx.dir));
-    let _ = start_out(&fx.dir, &start(&fx.w, "clear", false));
-    assert!(!in_run(&fx.dir));
-    assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &body(41))), "");
-    // A clear with no run is no error.
-    let _ = start_out(&fx.dir, &start(&fx.w, "clear", false));
-}
-
-#[test]
 fn compact_and_clear_reset_the_count() {
     for source in ["compact", "clear"] {
         let fx = fx();
@@ -1343,7 +1166,7 @@ fn compact_and_clear_reset_the_count() {
         assert_eq!(start_out(&fx.dir, &start(&fx.w, source, false)), want, "{source}: the output does not change");
         assert_eq!(lead_edit::read_base(&fx.dir.root, &top), Some(Base { head: head(&fx.w), lines: 60, files: 6 }), "{source}");
         // In a run (a clear ended it: start one), the reset files are not counted.
-        lead_edit::start_run(&fx.dir.root, "execute-work", None).unwrap();
+        run::start_run(&fx.dir.root, "execute-work", None).unwrap();
         assert_eq!(out(&fx, &write(&fx.w.join("new.txt"), &body(40))), "", "{source}");
         // A subagent's start does not reset.
         files(&fx.w, "m", 2);

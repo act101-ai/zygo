@@ -892,7 +892,7 @@ pub fn collect(
     // The program pick (SL-D10 rule 2): the session verb over the launch pick of `view.json`; the graph of the run record
     // (rule 3). Both are read on this thread, with no wait.
     let picked = super::settings(&Overrides::load(&SessionDir::new(session_dir.to_path_buf())), view.as_ref()).program;
-    let run_graph = zygo_work::lead_edit::run_graph(session_dir);
+    let run_graph = zygo_work::run::run_graph(session_dir);
     // One `workspace.json` read gives the phase and the run-time start (T§2.6, H§7.6).
     let member = view.as_ref().map(|v| super::phase::member_read(paths, v)).unwrap_or_default();
     let cwd: PathBuf = input.cwd.map(PathBuf::from).or_else(|| std::env::current_dir().ok()).unwrap_or_default();
@@ -1071,7 +1071,7 @@ pub fn collect(
         ambiguous,
         report,
         now,
-        in_run: zygo_work::lead_edit::in_run(session_dir) || seams.in_run(),
+        in_run: zygo_work::run::in_run(session_dir) || seams.in_run(),
         #[cfg(feature = "test-hooks")]
         test_line2: nth_run(seams.test_line2, seams.line2_every, session_dir),
         plugins: Vec::new(),

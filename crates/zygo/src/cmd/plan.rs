@@ -69,7 +69,7 @@ fn outcome_with(ctx: &VerbCtx, repo: Option<&Path>, now: u64, work: Option<&str>
                 &zygo_core::overrides::Overrides::load(d),
                 zygo_core::session_view::SessionView::load(d).ok().as_ref(),
             );
-            (settings.program, zygo_work::lead_edit::run_graph(&d.root))
+            (settings.program, zygo_work::run::run_graph(&d.root))
         }
         None => (None, None),
     };

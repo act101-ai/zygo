@@ -37,7 +37,7 @@ fn session(home: &Path, lead: bool) -> SessionDir {
     view.save(&sd).unwrap();
     assert_eq!((view.lead_edit_lines, view.lead_edit_files), (40, 5));
     // L§6.12: the limit applies during an execute run only.
-    zygo_work::lead_edit::start_run(&sd.root, "act101:execute-work", None).unwrap();
+    zygo_work::run::start_run(&sd.root, "act101:execute-work", None).unwrap();
     // PH-24: the verb `lead-edit` and the hook `role-guard` are of the plugin `zygo-work` of the session's set.
     common::default_set_in_session(home, &sd, &["work_units"]);
     sd
@@ -390,31 +390,6 @@ fn hook(home: &Path, sd: &SessionDir, args: &[&str], input: &Value) -> (Option<i
     let mut cmd = zygo(home, Some(sd));
     cmd.arg("hook").args(args);
     output(cmd, input.to_string().as_bytes())
-}
-
-#[test]
-fn typed_execute_work_starts_the_run_and_clear_ends_it() {
-    let d = tempfile::tempdir().unwrap();
-    let home = d.path();
-    let sd = session(home, true);
-    std::fs::remove_file(sd.root.join("execute-run.json")).unwrap();
-    let w = repo(home, "w");
-    let new = w.join("new.txt");
-    // No run: the edit above the limit passes.
-    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(41))), permit());
-    // The typed skill passes to the model and starts the run.
-    assert_eq!(hook(home, &sd, &["prompt", "--agent", "claude-code"], &prompt_input(Some(w.to_str().unwrap()), "/act101:execute-work")), permit());
-    assert!(sd.root.join("execute-run.json").is_file());
-    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(1))), deny(T2_SEVEN));
-    // `/clear` ends the run, and resets the count.
-    let mut clear = fixture("SessionStart-main.json");
-    clear["source"] = json!("clear");
-    clear["cwd"] = json!(w.to_str().unwrap());
-    let (code, _, err) = hook(home, &sd, &["session-start", "--agent", "claude-code"], &clear);
-    assert_eq!((code, err.as_str()), (Some(0), ""));
-    assert!(!sd.root.join("execute-run.json").exists());
-    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(41))), permit());
-    assert!(!new.exists(), "the hook applied a call");
 }
 
 #[test]

@@ -1262,13 +1262,13 @@ fn twoline_view_json_with_statusline_style_renders_one_line() {
 #[test]
 fn twoline_line_2_only_with_a_readable_run_record() {
     let line2 = [("ZYGO_TEST_LINE2", "plan x")];
-    let record = |fx: &Fx| fx.dir.join(zygo_work::lead_edit::RUN_FILE);
+    let record = |fx: &Fx| fx.dir.join(zygo_work::run::RUN_FILE);
     let fx = Fx::new();
     let d = fx.run(&line2, T);
     assert!(!d.in_run);
     assert_eq!(text(&d).lines().count(), 1, "no record: {}", text(&d));
 
-    zygo_work::lead_edit::start_run(&fx.dir, "act101:execute-work", None).unwrap();
+    zygo_work::run::start_run(&fx.dir, "act101:execute-work", None).unwrap();
     let d = fx.run(&line2, T);
     assert!(d.in_run);
     assert_eq!(text(&d).lines().count(), 2, "record: {}", text(&d));

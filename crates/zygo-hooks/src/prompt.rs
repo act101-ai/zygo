@@ -46,7 +46,7 @@ pub fn run_in_env(
         if let Some(dir) = env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()) {
             let cwd = input.raw.get("cwd").and_then(Value::as_str);
             let graph = prompt.and_then(|p| execute_work_graph(p, || repository_roots(cwd)));
-            zygo_work::lead_edit::start_run(&PathBuf::from(dir), skill, graph.as_deref())?;
+            zygo_work::run::start_run(&PathBuf::from(dir), skill, graph.as_deref())?;
         }
     }
     match run_with(input, dispatch, deadline) {
@@ -113,7 +113,7 @@ pub fn with_verb_deadline<R>(deadline: Instant, f: impl FnOnce() -> R) -> R {
 pub fn execute_work_skill(prompt: &str) -> Option<&str> {
     let word = prompt.split_whitespace().next().filter(|_| prompt.starts_with('/'))?;
     let name = word.strip_prefix('/')?;
-    zygo_work::lead_edit::is_execute_work(name).then_some(name)
+    zygo_work::run::is_execute_work(name).then_some(name)
 }
 
 /// SL-D10 rule 3: the graph that a typed `execute-work` prompt names, from the first word after the skill name: a
