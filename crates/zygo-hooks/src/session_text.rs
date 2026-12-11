@@ -161,31 +161,14 @@ fn nav_text(v: &SessionView) -> Option<String> {
     Some(NAV.replace("act-lite", name))
 }
 
-/// L§6.8, L§6.12: the sentence that sends a refused repository file to `zygo-code`, in both lead edit sentences.
-const REFUSED_FILE: &str =
-    "A file that belongs in the repository and that zygo refuses goes to the zygo-code subagent; never put it in a file outside the repository in its place.";
-
 /// SL-D10 rule 1: the sentence that has the lead report its program at the start of an execute run, so that line 2 of the
-/// status line shows the right plan; in both lead edit sentences.
+/// status line shows the right plan.
 const RUN_PLAN: &str = "At the start of an execute run, call the MCP tool `plan_status` with the program.";
 
-/// §8.6 item 6a (lead quick-edit design L§6.8, L§6.12): the lead edit sentence, in the text when the effective role is
-/// the main role, whatever roles are enabled. zygo limits lead edits only during an execute run.
-fn lead_edit(v: &SessionView) -> Option<String> {
-    if v.effective_role.as_deref() != Some(v.main_role.as_str()) {
-        return None;
-    }
-    Some(if v.lead_quick_edit() {
-        format!(
-            "Your file edits: zygo limits them only during an execute run, from the start of the execute-work skill until /clear. During an execute run, in a git repository, zygo permits an edit while the change that is not committed there stays inside the lead edit limit (changed lines {}, files {}) and refuses it above the limit; outside a git repository, zygo permits each edit, so write your own notes, plans and scratch files there. Outside an execute run, zygo permits each edit. During an execute run, zygo permits an edit of a file under `docs/work/` or `docs/specs/` and does not count it. {REFUSED_FILE} {RUN_PLAN}",
-            v.lead_edit_limit()[0],
-            v.lead_edit_limit()[1]
-        )
-    } else {
-        format!(
-            "Your file edits: during an execute run, from the start of the execute-work skill until /clear, zygo refuses each one; outside an execute run, zygo permits each one. {REFUSED_FILE} {RUN_PLAN}"
-        )
-    })
+/// §8.6 item 6a (SL-D10 rule 1): the execute run sentence, in the text when the effective role is the main role,
+/// whatever roles are enabled.
+fn run_plan(v: &SessionView) -> Option<String> {
+    (v.effective_role.as_deref() == Some(v.main_role.as_str())).then(|| RUN_PLAN.to_string())
 }
 
 /// §8.6 items 1 to 7, joined by a blank line.
@@ -221,7 +204,7 @@ pub fn build_with(v: &SessionView, plugins: &[PluginSentence]) -> String {
     put(Some(legend.join("\n")));
     put(alias(v));
     put(capabilities(v));
-    put(lead_edit(v));
+    put(run_plan(v));
     put(Some(mechanics_with(v, plugins)));
     parts.join("\n\n")
 }
@@ -280,11 +263,7 @@ fn capabilities(v: &SessionView) -> Option<String> {
         clauses.push("`lookup` is `zygo-read`".into());
     }
     if enabled(v, "code") {
-        clauses.push(if v.lead_quick_edit() {
-            "`mechanical` inside the lead edit limit is yours and above it is `zygo-code`; `implementation` is `zygo-code`".into()
-        } else {
-            "`mechanical` and `implementation` are `zygo-code`".into()
-        });
+        clauses.push("`mechanical` is yours; `implementation` is `zygo-code`".into());
     }
     let mut judgment: Vec<String> = Vec::new();
     if enabled(v, "design") {

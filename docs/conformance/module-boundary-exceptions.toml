@@ -9,7 +9,7 @@
 # finds a verb by the name of the parsed subcommand), and the four status line style entries on 2026-12-02 (SL-2: the
 # styles are removed); the statusline.rs entry was added on 2026-12-02 (SL-7: the first word of a removed style gives
 # the line of SL§6.2); the session_start.rs entry was added on 2026-12-03 (L§6.12: the Claude Code `SessionStart`
-# source `compact` resets the lead edit count), so seven entries remain.
+# source `compact` resets the lead edit count) and removed on 2026-12-10 (the lead edit count is gone), so six entries remain.
 # A change to this list is edited by hand in a pull request (HC§6.12).
 
 [[exception]]
@@ -35,12 +35,6 @@ file = "crates/zygo/src/cmd/statusline.rs"
 item = "STYLES"
 reason = "the removed status line style name"
 approved = "HC§6.11, D78 (b), 2026-12-02"
-
-[[exception]]
-file = "crates/zygo-hooks/src/session_start.rs"
-item = "lead_edit_at_start"
-reason = "the Claude Code SessionStart source"
-approved = "HC§6.11, L§6.12, 2026-12-03"
 
 [[exception]]
 file = "crates/zygo-proxy/src/client.rs"

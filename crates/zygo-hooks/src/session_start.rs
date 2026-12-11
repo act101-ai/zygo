@@ -32,35 +32,18 @@ pub fn run_in(input: &HookInput, dir: &SessionDir) -> anyhow::Result<HookOutput>
         return subagent_text(dir);
     }
     let v = SessionView::load(dir)?;
-    lead_edit_at_start(input, dir, &v);
+    end_run_at_clear(input, dir);
     Ok(output(v.agent, text_of(dir, &v, checkout_of(input).as_ref())))
 }
 
 /// Lead quick-edit design L§6.12, for a `SessionStart` of the main loop: `source` `clear` ends the execute run (the
-/// record is deleted); `source` `compact` or `clear` resets the lead edit count of the checkout of the input `cwd`, as
-/// `/zygo:lead-edit reset` does, when lead quick edit is on. Each failure (no absolute `cwd`, no repository, a git
-/// error or the bound, a write error) is silent: it changes no output of the hook (C6).
-///
-/// The reset finds its checkout by the rules of the guard (`checkout_count`: the canonical top key, a mount point in
-/// the work tree, no `GIT_CEILING_DIRECTORIES`, no `GIT_TRACE*`) and under its own bound. The live work item finds
-/// its checkout by the rules of `zygo work`, under its own bound, so a slow count never starves it.
-fn lead_edit_at_start(input: &HookInput, dir: &SessionDir, v: &SessionView) {
+/// record is deleted). A failure is silent: it changes no output of the hook (C6).
+fn end_run_at_clear(input: &HookInput, dir: &SessionDir) {
     if input.has_agent_id || input.event.as_deref() != Some("SessionStart") {
         return;
     }
-    let source = input.raw.get("source").and_then(Value::as_str);
-    if source == Some("clear") {
+    if input.raw.get("source").and_then(Value::as_str) == Some("clear") {
         let _ = zygo_work::run::end_run(&dir.root);
-    }
-    if !matches!(source, Some("compact" | "clear")) || !v.lead_quick_edit() {
-        return;
-    }
-    let Some(cwd) = cwd_of(input) else { return };
-    let deadline = std::time::Instant::now() + zygo_work::repo::bound();
-    if let Ok(Some((top, base))) = zygo_work::lead_edit::checkout_count(cwd, deadline)
-        && std::time::Instant::now() < deadline
-    {
-        let _ = zygo_work::lead_edit::write_base(&dir.root, &top, &base);
     }
 }
 
@@ -580,7 +563,7 @@ pub fn run_member(input: &HookInput, dir: &SessionDir, paths: &Paths, zygo: &Pat
         }
         Err(e) => return Err(e),
     };
-    lead_edit_at_start(input, dir, &v);
+    end_run_at_clear(input, dir);
     if v.workspace.as_ref().is_none_or(|w| w.member.direct) {
         // Restore design D5, D10: a direct session (no workspace, or an enlisted direct member) keeps the agent session id in its restore record. OpenCode calls
         // this on every request, so a store error is logged for Claude Code only.
