@@ -17,6 +17,7 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - §19 scenario #13 at full size has no walk: a native walk of 1200 messages (four sync passes) took 36–47 s, over the 10 s test limit; the scaled binary walk `no_mail_content_after_import_and_prune_cap` (520 messages) checks it. [plugins/zygo-mail/tests/no_content.rs:1]
 - Conformance WA-3.3 (claude-code, opencode) names five wake tests that moved into the plugin zygo-mail; the generator drops them silently, and the evidence rule accepts only paths under `crates/`, so the plugin wake tests cannot be cited. [docs/conformance/claude-code.toml:523]
 - Conformance assessments (low): the percentages and scores in `docs/conformance/assessments/pi.md` and `codex-passthrough.md` still include the three standard criteria of A-15 (removed 2026-12-10 with the lead edit limit); the per-criterion credits are not derivable from `docs/conformance/assessment/*.toml`, so recompute them by hand. [docs/conformance/assessments/pi.md:7]
+- Host import `work-units.read-file` has no caller since the lead guard removal (2026-12-10); remove it at the next host interface version (the WIT interface is versioned), and then fix the `work_units` right text in `crates/zygo-plugin-host/src/rights.rs:104` (it names `read-file`). [crates/zygo-plugin-host/src/imports/work.rs:92]
 
 ## Low
 

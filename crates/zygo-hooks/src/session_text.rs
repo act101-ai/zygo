@@ -258,12 +258,17 @@ fn alias(v: &SessionView) -> Option<String> {
 }
 
 fn capabilities(v: &SessionView) -> Option<String> {
+    let main = v.effective_role.as_deref() == Some(v.main_role.as_str());
     let mut clauses: Vec<String> = Vec::new();
     if enabled(v, "read") {
         clauses.push("`lookup` is `zygo-read`".into());
     }
     if enabled(v, "code") {
-        clauses.push("`mechanical` is yours; `implementation` is `zygo-code`".into());
+        clauses.push(if main {
+            "`mechanical` is yours; `implementation` is `zygo-code`".into()
+        } else {
+            "`mechanical` and `implementation` are `zygo-code`".into()
+        });
     }
     let mut judgment: Vec<String> = Vec::new();
     if enabled(v, "design") {

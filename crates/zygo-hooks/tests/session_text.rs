@@ -67,6 +67,8 @@ const CODE: &str = "`sonnet` is `zygo-code`";
 const DESIGN: &str = "`fable` is `zygo-design`";
 const PTR: &str = "(`zygo-plan`, `zygo-triage` or `zygo-review`)";
 const CAPS: &str = "`lookup` is `zygo-read`; `mechanical` is yours; `implementation` is `zygo-code`; `judgment` is `zygo-design` for a design question and `zygo-plan`, `zygo-triage` or `zygo-review` for text.";
+/// The capabilities text of a session whose effective role is not the main role.
+const CAPS_OTHER: &str = "`lookup` is `zygo-read`; `mechanical` and `implementation` are `zygo-code`; `judgment` is `zygo-design` for a design question and `zygo-plan`, `zygo-triage` or `zygo-review` for text.";
 const KEEP_NO_UNIT: &str = "Keep in the summary: the plan or tracker path and the current step; the pending briefs and what each subagent reported; the result ids zygo stored (result_view reads them again). Drop: tool output that is in the result store; file contents already edited and committed.";
 fn keep_units(u: &str) -> String {
     format!("Keep in the summary: the plan or tracker path and the current step; every open unit of work with its id, round, check and files: {u}; the pending briefs and what each subagent reported; the result ids zygo stored (result_view reads them again). Drop: tool output that is in the result store; file contents already edited and committed.")
@@ -231,7 +233,7 @@ fn session_text_default_roles() {
         assert!(t.contains(&format!("zygo-{r}: {}", d.role[r].description)), "{r}");
     }
     assert!(t.contains(&full_alias()));
-    assert!(t.contains(CAPS));
+    assert!(t.contains(CAPS_OTHER));
     assert!(!t.contains("zygo-lead"));
 }
 
@@ -243,7 +245,7 @@ fn session_text_disabled_design() {
         "ROLE",
         "zygo-read: R.\nzygo-code: C.",
         &alias(&format!("{READ}, {CODE}, {OPUS} {PTR}")),
-        "`lookup` is `zygo-read`; `mechanical` is yours; `implementation` is `zygo-code`; `judgment` is `zygo-plan`, `zygo-triage` or `zygo-review` for text.",
+        "`lookup` is `zygo-read`; `mechanical` and `implementation` are `zygo-code`; `judgment` is `zygo-plan`, `zygo-triage` or `zygo-review` for text.",
         &m(),
     ]
     .join("\n\n");
@@ -258,7 +260,7 @@ fn session_text_disabled_read() {
         "ROLE",
         "zygo-design: D.\nzygo-code: C.",
         &alias(&format!("{CODE}, {OPUS} {PTR}, {DESIGN}")),
-        "`mechanical` is yours; `implementation` is `zygo-code`; `judgment` is `zygo-design` for a design question and `zygo-plan`, `zygo-triage` or `zygo-review` for text.",
+        "`mechanical` and `implementation` are `zygo-code`; `judgment` is `zygo-design` for a design question and `zygo-plan`, `zygo-triage` or `zygo-review` for text.",
         &m(),
     ]
     .join("\n\n");
@@ -271,7 +273,7 @@ fn session_text_disabled_triage_review() {
         "ROLE",
         "zygo-design: D.\nzygo-read: R.\nzygo-code: C.",
         &alias(&format!("{READ}, {CODE}, {OPUS} (`zygo-plan`), {DESIGN}")),
-        "`lookup` is `zygo-read`; `mechanical` is yours; `implementation` is `zygo-code`; `judgment` is `zygo-design` for a design question and `zygo-plan` for text.",
+        "`lookup` is `zygo-read`; `mechanical` and `implementation` are `zygo-code`; `judgment` is `zygo-design` for a design question and `zygo-plan` for text.",
         &m(),
     ]
     .join("\n\n");
@@ -314,7 +316,7 @@ fn session_text_section_order() {
         "Work item: gh:42 — Fix it",
         "zygo-read: Reads.\nzygo-code: Codes.\nzygo-bench: Runs benchmarks.",
         &full_alias(),
-        CAPS,
+        CAPS_OTHER,
         &mechanics(&v),
     ]
     .join("\n\n");
@@ -342,7 +344,7 @@ fn session_text_empty_items_leave_no_blank_sections() {
         ..view()
     };
     let t = build(&v);
-    assert_eq!(t, [&full_alias(), CAPS, &m()].join("\n\n"));
+    assert_eq!(t, [&full_alias(), CAPS_OTHER, &m()].join("\n\n"));
     assert!(!t.contains("\n\n\n"));
     assert!(!t.starts_with('\n'));
     v.role_prompt = None;
@@ -362,7 +364,7 @@ fn session_text_opencode_no_alias() {
     let t = build(&v);
     assert!(!t.contains("A skill names a role"));
     assert!(!t.contains("fable"));
-    assert!(t.contains(CAPS));
+    assert!(t.contains(CAPS_OTHER));
 }
 
 #[test]
@@ -1343,6 +1345,10 @@ fn capabilities_clause_gives_mechanical_to_the_lead() {
     for agent in ["claude-code", "opencode"] {
         assert!(build(&lead_view(agent)).contains(CAPS), "{agent}");
     }
+    // Another effective role: `zygo-code` does both.
+    let t = build(&SessionView { effective_role: Some("code".into()), ..lead_view("claude-code") });
+    assert!(t.contains("`lookup` is `zygo-read`; `mechanical` and `implementation` are `zygo-code`; `judgment`"), "{t}");
+    assert!(!t.contains("is yours"), "{t}");
     // `code` disabled: no `mechanical` or `implementation` clause; the `lookup` clause does not change.
     let t = build(&SessionView { disabled_roles: vec!["code".into()], ..lead_view("claude-code") });
     assert!(!t.contains("mechanical") && !t.contains("implementation"), "{t}");
