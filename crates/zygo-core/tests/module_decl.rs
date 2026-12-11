@@ -27,7 +27,7 @@ fn spec(id: &str) -> &'static ModuleSpec {
 /// A former module of `PLUGIN_DECLS` (PH-24): its declarations have no owner in `Module::ALL`, and `gate_of` gives
 /// `base`.
 fn moved(id: &str) -> bool {
-    matches!(id, "work_units" | "plan" | "lead_edit")
+    matches!(id, "work_units" | "plan")
 }
 
 /// Asserts the owner of `name` of `kind`: the module `id`, or for a former module ([`moved`]) no module, the
@@ -205,7 +205,6 @@ fn decl_order_config_holds_each_declared_config_check_once() {
             "roles",
             "statusline",
             "limits-members",
-            "limits-lead-edit",
             "mail",
             "schema-rules",
             "loadouts",
@@ -272,14 +271,12 @@ fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
         for name in list {
             // FM§6.1: the doctor checks `icons`, `preview` and the config check `statusline` are of the module `statusline`;
             // the doctor checks `tmux`, `workspace-files`, `mail-twin` and the config checks `limits-members`, `mail`,
-            // `loadouts` are of the module `workspace` (FM-D16 for `mail` and `mail-twin`); the config check
-            // `limits-lead-edit` is of the module `lead_edit`. PH-23: the module `workspace` moved into the plugin
+            // `loadouts` are of the module `workspace` (FM-D16 for `mail` and `mail-twin`); PH-23: the module `workspace` moved into the plugin
             // `zygo-workspace` (`PLUGIN_DECLS`): no module owns its checks, and `gate_of` gives `base`.
             let id = match (kind, *name) {
                 (Contribution::DoctorCheck, "icons" | "preview") | (Contribution::ConfigCheck, "statusline") => "statusline",
                 (Contribution::DoctorCheck, "tmux" | "workspace-files" | "mail-twin")
                 | (Contribution::ConfigCheck, "limits-members" | "mail" | "loadouts") => "workspace",
-                (Contribution::ConfigCheck, "limits-lead-edit") => "lead_edit",
                 _ => "base",
             };
             let (o, g) = gate_of(kind, name).unwrap();
@@ -288,7 +285,6 @@ fn decl_doctor_and_config_checks_are_of_base_with_the_open_gate() {
                 assert_eq!(plugin_owner(kind, name), Some("zygo-workspace"), "plugin owner of {kind:?} {name}");
                 assert!(o == m("base"), "gate_of owner of {kind:?} {name}");
             } else {
-                // PH-24: `limits-lead-edit` is of the former module `lead_edit` (`PLUGIN_DECLS`).
                 assert_owner(kind, name, id);
             }
             assert_gate(&format!("{kind:?} {name}"), g, &[], &[]);

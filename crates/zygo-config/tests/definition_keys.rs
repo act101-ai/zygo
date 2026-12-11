@@ -62,7 +62,7 @@ fn constants_and_defaults() {
     // R§9.3, R§9.4
     assert_eq!(JOBS, ["orchestrator", "worker"]);
     assert_eq!(MAX_MEMBERS_DEFAULT, 8);
-    assert_eq!(LimitsConfig::default(), LimitsConfig { subagent_max_turns: 0, max_members: 8, lead_edit_lines: 40, lead_edit_files: 5 });
+    assert_eq!(LimitsConfig::default(), LimitsConfig { subagent_max_turns: 0, max_members: 8 });
     assert_eq!(WorkspaceConfig::default().pool, None);
     let p = LoadoutPane::default();
     assert_eq!((p.job, p.pool), (None, false));

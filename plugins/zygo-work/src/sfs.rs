@@ -1,5 +1,5 @@
 //! The files of the session folder that `zygo-work` shares with the core at the core's paths (D64): the work log
-//! `work/`, the plan report and the lead edit files. In the component the code names them `session/<file>`, and each
+//! `work/`, and the plan report. In the component the code names them `session/<file>`, and each
 //! one reaches the plugin through the host import `session-files`: the `session` root of the plugin is its own folder
 //! `plugins-state/zygo-work` (PH§6.6), which holds none of them. On the build machine the code opens the files itself.
 

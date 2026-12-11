@@ -974,8 +974,6 @@ impl Session<'_> {
             head_lines: c.results.head_lines,
             tail_lines: c.results.tail_lines,
             shape: c.results.shape,
-            lead_edit_lines: c.limits.lead_edit_lines,
-            lead_edit_files: c.limits.lead_edit_files,
             workspace: member.clone().map(|member| ViewWorkspace { member, resume_note: opts.resume_note.clone(), ..Default::default() }),
             repo_root: self.top.as_deref().and_then(Path::to_str).map(String::from),
             zygo_version: Some(env!("CARGO_PKG_VERSION").to_string()),

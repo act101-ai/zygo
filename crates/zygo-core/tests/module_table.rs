@@ -55,7 +55,7 @@ const KINDS: [Contribution; 8] = [
 /// The table of FM§6.1: each module id with its eight cells in the order of `KINDS`.
 /// PH-16: the row `compact_tool` moved into the plugin `zygo-compact`; its verb `compact-tool` is a verb of `base`.
 /// PH-23: the row `workspace_tool` moved into the plugin `zygo-workspace`; the cells of the row `workspace` are cells of
-/// `base`. PH-22, PH-24: the rows `mail`, `work_units`, `plan` and `lead_edit` moved into plugins; the segments of
+/// `base`. PH-22, PH-24: the rows `mail`, `work_units` and `plan` moved into plugins; the segments of
 /// `statusline` moved into the plugins of their segments.
 const TABLE: [(&str, [&[&str]; 8]); 3] = [
     (
@@ -87,10 +87,10 @@ const TABLE: [(&str, [&[&str]; 8]); 3] = [
         ],
     ),
     ("results", [&["result_view", "result_search", "result_tree"], &["trim"], &["results"], &["store"], &["output"], &[], &[], &["trimmed"]]),
-    ("statusline", [&[], &["statusline"], &["statusline"], &[], &[], &["icons", "preview"], &["statusline"], &[]]),
+    ("statusline", [&[], &["statusline", "execute-run"], &["statusline"], &[], &[], &["icons", "preview"], &["statusline"], &[]]),
 ];
 
-/// The modules with `Toggle::Always` (FM§6.1: `base` and `statusline`; `plan` and `lead_edit` moved into plugins).
+/// The modules with `Toggle::Always` (FM§6.1: `base` and `statusline`; `plan` moved into plugins).
 const ALWAYS: [&str; 2] = ["base", "statusline"];
 
 /// The five sites of FM§6.1 item 2: (file, function or the whole file outside `#[cfg(test)]`).

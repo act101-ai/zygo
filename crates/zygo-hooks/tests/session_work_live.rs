@@ -117,8 +117,6 @@ fn compact_start_gives_the_same_work_item() {
         agent: "claude-code".parse::<Agent>().unwrap(),
         main_role: "lead".into(),
         effective_role: Some("lead".into()),
-        lead_edit_lines: 40,
-        lead_edit_files: 5,
         work_item: stored("branch:main", Some("old")),
         work_units: true,
         ..Default::default()

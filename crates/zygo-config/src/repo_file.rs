@@ -430,13 +430,6 @@ pub fn from_text(branch: String, text: &str) -> RepoFile {
     }
     if let Some(l) = kept.get_mut("limits").and_then(Value::as_table_mut) {
         l.remove("max_members");
-        // A lead edit value above its range is higher than each value of the layers below: `load` drops it with a
-        // warning (lead quick-edit design L§6.7), so it must not invalidate the file.
-        for (key, max, _) in crate::schema::LEAD_EDIT_KEYS {
-            if l.get(key).and_then(Value::as_integer).is_some_and(|n| n > i64::from(max)) {
-                l.remove(key);
-            }
-        }
     }
     if let Err(e) = crate::typed::from_value::<Config>(Value::Table(kept)) {
         return invalid(e.describe(Some(text)));

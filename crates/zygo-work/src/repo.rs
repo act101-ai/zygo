@@ -66,13 +66,12 @@ pub(crate) fn run_bounded_err(cmd: Command, deadline: Instant) -> Result<Vec<u8>
 
 /// The end of a bounded run that exited: exit success, stdout (at most the cut), whether stdout passed the cut,
 /// and up to 64 KiB of stderr (read only on a non-zero exit, else empty). In the unix cut mode, a child that the kernel
-/// reaped (SIGCHLD ignored) has an unknown status, and `ok` is true. `code` is the exit code when the status has one.
+/// reaped (SIGCHLD ignored) has an unknown status, and `ok` is true.
 pub(crate) struct Ran {
     pub(crate) ok: bool,
     pub(crate) out: Vec<u8>,
     pub(crate) cut: bool,
     pub(crate) err: Vec<u8>,
-    pub(crate) code: Option<i32>,
 }
 
 /// The end of a [`run_whole`] that exited: exit success, the whole stdout, and up to 64 KiB of stderr on a
@@ -269,7 +268,7 @@ pub(crate) fn run_bounded_out(cmd: Command, deadline: Instant, cut: Option<u64>)
     // An unknown status counts as success: the caller's checks of the output decide.
     let ok = status.is_none_or(|s| s.success());
     let err = if ok { Vec::new() } else { erx.recv_timeout(left()).unwrap_or_default() };
-    Ok(Ran { ok, out, cut: over, err, code: status.and_then(|s| s.code()) })
+    Ok(Ran { ok, out, cut: over, err })
 }
 
 /// Spawns `cmd` with the given stdin and stdout and stderr piped, in its own process group on unix when `group`.

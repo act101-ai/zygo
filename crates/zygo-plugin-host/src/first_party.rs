@@ -19,7 +19,7 @@ pub const TEST_MARKETPLACE: &str = "zygo-default-set";
 
 /// The plugins that share files of their session folder with the core at the core's paths (D64): the workspace hook
 /// of `zygo-workspace` (`activity.json`, `view.json`, the mail id files, `session.log`; PH-23) and the hooks, guards,
-/// tools and verbs of `zygo-work` (the work log `work/`, the plan report, the lead edit files; PH-24). Their `session`
+/// tools and verbs of `zygo-work` (the work log `work/`, the plan report; PH-24). Their `session`
 /// root is `plugins-state/<name>` as for every plugin (PH§6.6); only their first-party identity reaches those files,
 /// through the host import `session-files`, and never `token`, `url`, `pid` or `settings.json`.
 pub const SESSION_FILES: &[&str] = &["zygo-workspace", "zygo-work"];

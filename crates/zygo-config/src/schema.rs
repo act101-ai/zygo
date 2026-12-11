@@ -761,22 +761,11 @@ pub struct LimitsConfig {
     pub subagent_max_turns: u32,
     /// The most agent panes a repository loadout may start, 1-32 (R§9.4); built-in, team and user layers only.
     pub max_members: u32,
-    /// The most changed lines of the lead's change that is not committed, 0-1000; 0 refuses each lead edit (lead
-    /// quick-edit design L§6.7). The repository file can only lower it.
-    pub lead_edit_lines: u32,
-    /// The most changed files of the lead's change that is not committed, 0-50; 0 refuses each lead edit (L§6.7). The
-    /// repository file can only lower it.
-    pub lead_edit_files: u32,
 }
 
 impl Default for LimitsConfig {
     fn default() -> Self {
-        LimitsConfig {
-            subagent_max_turns: 0,
-            max_members: MAX_MEMBERS_DEFAULT,
-            lead_edit_lines: LEAD_EDIT_LINES_DEFAULT,
-            lead_edit_files: LEAD_EDIT_FILES_DEFAULT,
-        }
+        LimitsConfig { subagent_max_turns: 0, max_members: MAX_MEMBERS_DEFAULT }
     }
 }
 
@@ -1074,16 +1063,6 @@ pub const JOBS: [&str; 2] = ["orchestrator", "worker"];
 
 /// `[limits] max_members` when no layer sets it (R§9.4).
 pub const MAX_MEMBERS_DEFAULT: u32 = 8;
-
-/// `[limits] lead_edit_lines` when no layer sets it (lead quick-edit design L§6.7).
-pub const LEAD_EDIT_LINES_DEFAULT: u32 = 40;
-/// `[limits] lead_edit_files` when no layer sets it (L§6.7).
-pub const LEAD_EDIT_FILES_DEFAULT: u32 = 5;
-/// L§6.7: the two lead edit keys of `[limits]`, each with its highest value and its default. The repository file can
-/// only lower them.
-pub const LEAD_EDIT_KEYS: [(&str, u32, u32); 2] =
-    [("lead_edit_lines", LEAD_EDIT_LINES_MAX, LEAD_EDIT_LINES_DEFAULT), ("lead_edit_files", LEAD_EDIT_FILES_MAX, LEAD_EDIT_FILES_DEFAULT)];
-use zygo_core::session_view::{LEAD_EDIT_FILES_MAX, LEAD_EDIT_LINES_MAX};
 
 /// `[workspace]` (workspaces design W§11, AU10). User config only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

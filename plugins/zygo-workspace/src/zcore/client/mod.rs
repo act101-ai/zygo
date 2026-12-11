@@ -254,9 +254,6 @@ pub struct ClientSpec {
     pub release_source: Option<ReleaseSource>,
     /// The status surface: the client runs a `statusLine` command.
     pub status_line: bool,
-    /// The lead guard measures a file edit of the lead against the lead edit limit (lead quick-edit design L§6.8).
-    /// `false`: the client refuses each file edit of the lead.
-    pub lead_quick_edit: bool,
     /// Turns the client's hook JSON into the common (Claude Code) form.
     pub hook_input: fn(Value) -> Value,
     /// The client's model API dialect.

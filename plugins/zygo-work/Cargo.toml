@@ -12,8 +12,6 @@ crate-type = ["cdylib", "rlib"]
 zygo-plugin-api.workspace = true
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
-# The `[limits]` section of the config check `limits-lead-edit`.
-toml = "1.2.1"
 # The moved work code of `crates/zygo-work` (the hook `work`, the verb `plan`).
 anyhow = "1.0.104"
 sha2 = "0.11.1"

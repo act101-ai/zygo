@@ -1,16 +1,15 @@
-//! The plugin `zygo-work` (plugin host design PH§6.1 row `zygo-work`, PH-24): the modules `work_units`, `plan` and
-//! `lead_edit` out of the binary. It gives the guards `scope`, `trailers`, `claims`, `repeat` and
+//! The plugin `zygo-work` (plugin host design PH§6.1 row `zygo-work`, PH-24): the modules `work_units` and `plan` out
+//! of the binary. It gives the guards `scope`, `trailers`, `claims`, `repeat` and
 //! `dispositions` ([`guard`]), the MCP tools `work_begin` and `plan_status` ([`tool`]), the hook `work` ([`hook`]),
 //! the verb `plan` ([`verb`]), the nine line 2 segments of the status
 //! line ([`segment`]), the session-text sentence `trailer` ([`sentence`]), the metrics `units` and `guard_events`
-//! ([`metric`]) and the config check `limits-lead-edit` ([`check`]).
+//! ([`metric`]).
 //!
 //! The code is the code of the crate `zygo-work` that the core does not call in process. On the build machine each
 //! host call is the core's own system call ([`StdHost`]), so the tests of the moved code run there; in the component
 //! each one is the host import that gives the same fact.
 
 pub mod begin;
-pub mod check;
 pub mod file_lock;
 pub mod fold;
 pub mod guard;
@@ -144,7 +143,6 @@ pub(crate) mod bindings {
 
             world work {
                 import zygo:host/clock@1.1.0;
-                import zygo:host/core-config@1.1.0;
                 import zygo:host/probe@1.1.0;
                 import zygo:host/probe@1.2.0;
                 import zygo:host/secrets@1.1.0;
@@ -156,7 +154,6 @@ pub(crate) mod bindings {
                 export zygo:host/guard@1.1.0;
                 export zygo:host/hook@1.1.0;
                 export zygo:host/tool@1.1.0;
-                export zygo:host/config-check@1.1.0;
                 export zygo:host/verb@1.1.0;
                 export zygo:host/segment@1.1.0;
                 export zygo:host/sentence@1.1.0;
@@ -255,18 +252,6 @@ mod component {
             match crate::tool::call(&Wasm, &name, &args) {
                 Ok(text) => tool::ToolResult { text, is_error: false },
                 Err(text) => tool::ToolResult { text, is_error: true },
-            }
-        }
-    }
-
-    impl crate::bindings::exports::zygo::host1_1_0::config_check::Guest for Work {
-        /// The check `name` on the `[limits]` section of the session scope of the config; each violation in the host
-        /// frame. A config that does not load gives no violation (the core reports it).
-        fn check(name: String, _plugin_config: String) -> Vec<String> {
-            use crate::bindings::zygo::host1_1_0::core_config;
-            match core_config::section("limits", core_config::Scope::Session) {
-                Ok(limits) => crate::check::check(&name, limits.as_deref()),
-                Err(_) => Vec::new(),
             }
         }
     }

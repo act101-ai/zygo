@@ -718,11 +718,8 @@ fn opencode_child_environment_flags_and_inline_config_match_the_spec() {
     assert!(cfg.get("enabled_providers").is_none() && cfg.get("disabled_providers").is_none());
     let roles = zygo_config::builtin::defaults().role;
     assert_eq!(cfg["providers"]["zygo"]["models"].as_object().unwrap().keys().collect::<Vec<_>>(), roles.keys().collect::<Vec<_>>());
-    // Lead guard, §8.3, V§6.2.2: build maps to main_role lead and gets the edit deny rule when the session's lead quick
-    // edit is off (D39: the assertion follows the session's `view.json`, not a fixed value).
-    let view: zygo_core::session_view::SessionView = serde_json::from_str(&r.cap.session["view.json"]).unwrap();
-    let deny = json!([{"action": "edit", "resource": "*", "effect": "deny"}]);
-    assert_eq!(cfg["agents"]["build"].get("permissions"), (!view.lead_quick_edit()).then_some(&deny));
+    // The lead edits freely: build maps to main_role lead and gets no edit deny rule.
+    assert!(cfg["agents"]["build"].get("permissions").is_none());
     assert_eq!(
         cfg["mcp"]["servers"]["zygo"],
         json!({"type": "local", "command": [rig.zygo.to_string_lossy(), "mcp", "--agent", "opencode"], "codemode": false, "protocol": "legacy"})

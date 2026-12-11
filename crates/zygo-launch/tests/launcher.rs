@@ -1808,10 +1808,10 @@ fn slcolor_view_holds_icons_and_the_valid_slots_and_each_bad_slot_prints_one_lin
     assert!(!err.contains('\u{1b}'), "{err:?}");
 }
 
-// ---- P5-39: the launcher writes the lead edit limit into view.json (lead quick-edit design L§6.7) ----
+// ---- 2026-12-10: the lead edit limit is removed ----
 
 #[test]
-fn view_carries_lead_edit_limits() {
+fn view_json_of_an_older_launcher_with_the_lead_edit_limit_still_loads() {
     let fx = fx();
     let st = refused(&fx);
     let mut o = opts(&fx, "dump", &[]);
@@ -1819,23 +1819,13 @@ fn view_carries_lead_edit_limits() {
     let (code, err) = run(&st, o);
     assert_eq!(code, 2, "{err}");
     let v = st.last().view.expect("view.json was written");
-    assert_eq!((v.lead_edit_lines, v.lead_edit_files), (40, 5), "the defaults");
-    fx.config("[limits]\nlead_edit_lines = 12\nlead_edit_files = 0\n");
-    let st = refused(&fx);
-    let mut o = opts(&fx, "dump", &[]);
-    o.top = Some(None);
-    let (code, err) = run(&st, o);
-    assert_eq!(code, 2, "{err}");
-    // The serde defaults are 40 and 5: a read of 12 and 0 means the file holds the merged values.
-    let v = st.last().view.expect("view.json was written");
-    assert_eq!((v.lead_edit_lines, v.lead_edit_files), (12, 0));
-    // A `view.json` without the fields (an older launcher) reads the built-in defaults.
     let mut raw = serde_json::to_value(&v).unwrap();
+    assert!(raw.get("lead_edit_lines").is_none() && raw.get("lead_edit_files").is_none(), "the launcher writes no limit");
     let fields = raw.as_object_mut().unwrap();
-    assert_eq!(fields.remove("lead_edit_lines"), Some(serde_json::json!(12)));
-    assert_eq!(fields.remove("lead_edit_files"), Some(serde_json::json!(0)));
+    fields.insert("lead_edit_lines".into(), serde_json::json!(12));
+    fields.insert("lead_edit_files".into(), serde_json::json!(0));
     let old: SessionView = serde_json::from_value(raw).unwrap();
-    assert_eq!((old.lead_edit_lines, old.lead_edit_files), (40, 5));
+    assert_eq!(old.session, v.session);
 }
 
 // ---- UP-3: the launcher writes the running versions into view.json (K§6.5.5, K§6.6) ----

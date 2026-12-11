@@ -42,7 +42,7 @@ fn agent_name(n: &str) -> bool {
 fn listed(plugin: &str, file: &str, op: Op) -> bool {
     match plugin {
         "zygo-work" => {
-            if matches!(file, "plan-status.json" | "lead-edit-base.json" | "execute-run.json") {
+            if matches!(file, "plan-status.json") {
                 return op != Op::Append && op != Op::Lock;
             }
             let Some(name) = file.strip_prefix("work/") else { return false };
@@ -296,7 +296,7 @@ mod tests {
         assert!(!d.path().join("s/plan-status.json").exists());
     }
 
-    /// D64: the files of `zygo-work`: the plan report, the lead edit files and the work log of an agent; the folder
+    /// D64: the files of `zygo-work`: the plan report and the work log of an agent; the folder
     /// `work` is made by a write, an append or a lock.
     #[test]
     fn zygo_work_reads_and_writes_its_files() {

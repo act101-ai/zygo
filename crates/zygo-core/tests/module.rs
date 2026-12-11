@@ -16,8 +16,8 @@ fn m(id: &str) -> Module {
     id.parse().unwrap()
 }
 
-/// The descriptors of `Module::ALL`, then those of `PLUGIN_DECLS` (the former modules `work_units`, `plan` and
-/// `lead_edit` of PH-24 and the former module `workspace` of PH-23).
+/// The descriptors of `Module::ALL`, then those of `PLUGIN_DECLS` (the former modules `work_units` and
+/// `plan` of PH-24 and the former module `workspace` of PH-23).
 fn specs() -> Vec<&'static ModuleSpec> {
     Module::ALL.iter().map(|m| m.spec()).chain(PLUGIN_DECLS.iter().map(|(_, s)| *s)).collect()
 }
@@ -75,7 +75,7 @@ fn hook(name: &str) -> HookDecl {
 fn module_ids_toggles_and_flags_match_rule_2() {
     // HC§6.2 rule 2: (id, (key, default, profile, view, session)).
     // PH-23: `workspace_tool` (its key is of the plugin `zygo-workspace`, `PLUGIN_TOGGLES`) and `workspace` moved out.
-    // PH-24: `work_units` (its key is of the plugin `zygo-work`, `PLUGIN_TOGGLES`), `plan` and `lead_edit` moved out.
+    // PH-24: `work_units` (its key is of the plugin `zygo-work`, `PLUGIN_TOGGLES`), and `plan` moved out.
     let table: [(&str, Option<(&str, bool, bool, ViewUse, bool)>); 3] =
         [("base", None), ("results", Some(("results", true, true, ViewUse::Replaces, true))), ("statusline", None)];
     assert_eq!(Module::COUNT, 3);
@@ -137,7 +137,7 @@ fn module_id_text_debug_and_parse() {
 #[test]
 fn module_declarations_match_rule_4() {
     // HC§6.2 rule 4: (id, tools, hooks, verbs); the metrics of HC§6.9 (HC-12).
-    let table: [(&str, &[&str], &[&str], &[&str]); 6] = [
+    let table: [(&str, &[&str], &[&str], &[&str]); 5] = [
         (
             "base",
             &[],
@@ -163,9 +163,8 @@ fn module_declarations_match_rule_4() {
         ("work_units", &["work_begin", "work_verdict"], &["work"], &[]),
         ("statusline", &[], &["statusline", "execute-run"], &["statusline"]),
         ("plan", &["plan_status"], &[], &["plan"]),
-        ("lead_edit", &[], &[], &[]),
     ];
-    // PH-24: `work_units`, `plan` and `lead_edit` are descriptors of `PLUGIN_DECLS`; the verb `units` is of `base`.
+    // PH-24: `work_units` and `plan` are descriptors of `PLUGIN_DECLS`; the verb `units` is of `base`.
     for (id, tools, hooks, verbs) in table {
         let s = spec(id);
         assert_eq!(names(s.tools), tools, "tools of {id}");
@@ -336,10 +335,7 @@ fn module_workspace_owns_its_row() {
     assert!("workspace".parse::<Module>().is_err(), "workspace is not a module");
     let (after, s) = PLUGIN_DECLS.iter().find(|(_, s)| s.id == "zygo-workspace").copied().expect("zygo-workspace in PLUGIN_DECLS");
     assert_eq!(after, "statusline");
-    assert_eq!(
-        PLUGIN_DECLS.map(|(after, s)| (after, s.id)),
-        [("results", "work_units"), ("statusline", "plan"), ("statusline", "zygo-workspace"), ("statusline", "lead_edit")]
-    );
+    assert_eq!(PLUGIN_DECLS.map(|(after, s)| (after, s.id)), [("results", "work_units"), ("statusline", "plan"), ("statusline", "zygo-workspace")]);
     assert_eq!(s.toggle, Toggle::Always, "workspace cannot be turned off (FM§6.3)");
     let row: [(Contribution, &[&str]); 9] = [
         (Contribution::Tool, &[]),
@@ -375,34 +371,7 @@ fn module_workspace_owns_its_row() {
     }
 }
 
-#[test] // FM§6.1 the row `lead_edit`, FM§6.10 the row `lead`, FM§13 item 32: the plugin `zygo-work` holds the row of the former module `lead_edit` (PH-24), and `base` holds none of it
-fn module_lead_edit_owns_its_row() {
-    assert!("lead_edit".parse::<Module>().is_err(), "lead_edit is not a module");
-    let (s, base) = (spec("lead_edit"), m("base").spec());
-    assert_eq!(s.toggle, Toggle::Always, "lead_edit cannot be turned off (FM§6.3)");
-    // The verb `lead-edit` is removed (2026-12-10): the row holds the config check only.
-    let row: [(Contribution, &[&str]); 9] = [
-        (Contribution::Tool, &[]),
-        (Contribution::Hook, &[]),
-        (Contribution::Verb, &[]),
-        (Contribution::Segment, &[]),
-        (Contribution::Sentence, &[]),
-        (Contribution::DoctorCheck, &[]),
-        (Contribution::ConfigCheck, &["limits-lead-edit"]),
-        (Contribution::Guard, &[]),
-        (Contribution::Metric, &[]),
-    ];
-    for (kind, want) in row {
-        assert_eq!(kind_names(s, kind), want, "{kind:?} of lead_edit");
-        for name in want {
-            assert!(owner(kind, name).is_none(), "owner of {kind:?} {name}");
-            assert_eq!(plugin_owner(kind, *name), Some("lead_edit"), "plugin owner of {kind:?} {name}");
-            assert!(!kind_names(base, kind).contains(name), "base holds {kind:?} {name}");
-        }
-    }
-}
-
-#[test] // FM§6.1 the order of `Module::ALL`, FM§13 item 32: the ten modules, less `compact_tool` (PH-16), `mail` (PH-21), `workspace_tool` and `workspace` (PH-23), `work_units`, `plan` and `lead_edit` (PH-24, PH§6.13)
+#[test] // FM§6.1 the order of `Module::ALL`, FM§13 item 32: the ten modules, less `compact_tool` (PH-16), `mail` (PH-21), `workspace_tool` and `workspace` (PH-23), `work_units` and `plan` (PH-24, PH§6.13)
 fn module_all_is_the_ten_modules() {
     assert_eq!(Module::COUNT, 3);
     assert_eq!(Module::ALL.map(|m| m.as_str()), ["base", "results", "statusline"]);

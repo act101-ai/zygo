@@ -21,8 +21,6 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     announces_own_updates: true,
     release_source: None,
     status_line: false,
-    // The V2 plugin runs `role-guard` for the lead's file edits (OpenCode 2 design V§6.4.5 step 3, L§6.9; P5-35).
-    lead_quick_edit: true,
     hook_input: normalize,
     dialect: Dialect::Anthropic,
     request_class_header: None,

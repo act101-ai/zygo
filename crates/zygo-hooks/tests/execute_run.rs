@@ -116,7 +116,7 @@ fn typed_execute_work_prompt_starts_a_run() {
         assert!(in_run(&dir), "{text}");
     }
     let dir = idle_session(fx.t.path(), "none", &view());
-    for text in ["/act101:plan-work", "please /execute-work", "/execute-work-2", "execute-work", "/zygo:lead-edit reset"] {
+    for text in ["/act101:plan-work", "please /execute-work", "/execute-work-2", "execute-work", "/zygo:plan"] {
         let _ = prompt(&dir, text, false);
         assert!(!in_run(&dir), "{text}");
     }

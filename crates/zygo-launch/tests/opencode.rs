@@ -942,7 +942,6 @@ fn inline_config_validates_against_the_pinned_schema() {
     assert_valid(&built(&c).1);
     let c = ctx(&fx, |c| lead_model(c).facts.as_mut().unwrap().max_output_tokens = 0);
     assert_valid(&built(&c).1);
-    assert_valid(&built(&ctx(&fx, quick_on)).1);
     assert_valid(&built(&with_plugins(&fx, vec![acme(&fx)], &[], &[])).1);
 }
 
@@ -951,16 +950,6 @@ fn inline_config_validates_against_the_pinned_schema() {
 /// The edit deny rule of V§6.2.2: one `permissions` rule set.
 fn deny() -> Value {
     json!([{"action": "edit", "resource": "*", "effect": "deny"}])
-}
-
-/// D39 (D-a): lead quick edit on for the session. The view's client becomes the first client of `Agent::ALL` whose
-/// descriptor has `lead_quick_edit`, with the two limits at their defaults.
-fn quick_on(c: &mut LaunchCtx) {
-    c.view.agent = Agent::ALL.into_iter().find(|a| a.spec().lead_quick_edit).expect("a client with lead quick edit");
-    let d = SessionView::default();
-    c.view.lead_edit_lines = d.lead_edit_lines;
-    c.view.lead_edit_files = d.lead_edit_files;
-    assert!(c.view.lead_quick_edit());
 }
 
 fn ro_role() -> CustomRole {
@@ -1016,7 +1005,7 @@ fn oc2_config_each_native_key_has_its_value() {
         json!([{"action": "provider.use", "resource": "*", "effect": "deny"}, {"action": "provider.use", "resource": "zygo", "effect": "allow"}])
     );
     let a = &cfg["agents"];
-    // OC-5: OpenCode has lead quick edit, so the main agent has no edit deny rule by default.
+    // The lead edits freely: the main agent has no edit deny rule.
     assert_eq!(a["build"], json!({"model": "zygo/lead"}));
     for (name, role) in [("plan", "plan"), ("general", "code"), ("explore", "read")] {
         assert_eq!(a[name], json!({"model": format!("zygo/{role}")}), "{name}");
@@ -1093,7 +1082,6 @@ fn oc2_config_has_none_of_the_eight_v1_keys() {
         ("default", ctx(&fx, |_| {})),
         ("acme", with_plugins(&fx, vec![acme(&fx)], &[], &[])),
         ("ro", ctx(&fx, |c| drop(c.config.custom_roles.insert("ro".into(), ro_role())))),
-        ("quick edit", ctx(&fx, quick_on)),
         ("no read", ctx(&fx, |c| drop(c.config.roles.remove("read")))),
     ];
     for (what, c) in cases {
@@ -1154,16 +1142,15 @@ fn oc2_config_mcp_entries_have_codemode_off() {
 }
 
 #[test]
-fn oc2_config_quick_edit_on_main_agent_has_no_permissions() {
+fn oc2_config_main_agent_has_no_permissions() {
     let fx = fx();
-    let (_, cfg) = built(&ctx(&fx, quick_on));
+    let (_, cfg) = built(&ctx(&fx, |_| {}));
     assert_eq!(cfg["agents"]["build"], json!({"model": "zygo/lead"}));
     let c = ctx(&fx, |c| {
         c.config.main_role = "plan".into();
         c.view.main_role = "plan".into();
         c.view.effective_role = Some("plan".into());
         c.effective_role = Some("plan".into());
-        quick_on(c);
     });
     let (_, cfg) = built(&c);
     assert_eq!(cfg["agents"]["plan"], json!({"model": "zygo/plan"}));
@@ -1171,33 +1158,22 @@ fn oc2_config_quick_edit_on_main_agent_has_no_permissions() {
 }
 
 #[test]
-fn oc2_config_a_role_without_writes_has_the_deny_rule_in_both_cases() {
+fn oc2_config_a_role_without_writes_has_the_deny_rule() {
     let fx = fx();
-    let roles = |c: &mut LaunchCtx| {
+    let c = ctx(&fx, |c| {
         c.config.custom_roles.insert("ro".into(), ro_role());
         c.config.custom_roles.insert("rw".into(), rw_role());
-    };
-    let on = ctx(&fx, |c| {
-        roles(c);
-        quick_on(c);
     });
-    let zero = ctx(&fx, |c| {
-        roles(c);
-        quick_on(c);
-        c.view.lead_edit_lines = 0;
-    });
-    for (what, c) in [("quick edit on", on), ("limit 0", zero)] {
-        let (_, cfg) = built(&c);
-        let a = &cfg["agents"];
-        assert_eq!(a["zygo-ro"]["permissions"], deny(), "{what}");
-        assert!(a["zygo-rw"].get("permissions").is_none(), "{what}");
-        let mut n = 0;
-        for (r, _, _, writes) in all_roles(&c).into_iter().filter(|r| r.0 != c.config.main_role) {
-            assert_eq!(a[format!("zygo-{r}")].get("permissions"), (!writes).then(deny).as_ref(), "{what}: zygo-{r}");
-            n += usize::from(!writes);
-        }
-        assert!(n >= 2, "{what}: {n}");
+    let (_, cfg) = built(&c);
+    let a = &cfg["agents"];
+    assert_eq!(a["zygo-ro"]["permissions"], deny());
+    assert!(a["zygo-rw"].get("permissions").is_none());
+    let mut n = 0;
+    for (r, _, _, writes) in all_roles(&c).into_iter().filter(|r| r.0 != c.config.main_role) {
+        assert_eq!(a[format!("zygo-{r}")].get("permissions"), (!writes).then(deny).as_ref(), "zygo-{r}");
+        n += usize::from(!writes);
     }
+    assert!(n >= 2, "{n}");
 }
 
 #[test]
@@ -1206,17 +1182,14 @@ fn oc2_config_main_agent_has_no_deny_rule_whatever_the_session() {
     let c = ctx(&fx, |_| {});
     let (_, cfg) = built(&c);
     assert!(cfg["agents"]["build"].get("permissions").is_none());
-    for (eff, quick) in [Some("code"), None].into_iter().flat_map(|e| [(e, false), (e, true)]) {
+    for eff in [Some("code"), None] {
         let c = ctx(&fx, |c| {
             c.effective_role = eff.map(String::from);
             c.view.effective_role = eff.map(String::from);
-            if quick {
-                c.view.agent = Agent::ALL.into_iter().find(|a| a.spec().lead_quick_edit).expect("a client with lead quick edit");
-            }
         });
         let (_, cfg) = built(&c);
         for n in ["build", "plan", "general", "explore"] {
-            assert!(cfg["agents"][n].get("permissions").is_none(), "{eff:?} {quick}: {n}");
+            assert!(cfg["agents"][n].get("permissions").is_none(), "{eff:?}: {n}");
         }
     }
 }
@@ -1225,9 +1198,7 @@ fn oc2_config_main_agent_has_no_deny_rule_whatever_the_session() {
 fn oc2_preflight_does_not_read_the_main_agent_edit_permission() {
     let fx = fx();
     put(&fx, "repo/opencode.json", r#"{"agent":{"build":{"permission":{"edit":"allow"}}}}"#);
-    let c = pf_ctx(&fx, &[], quick_on);
-    assert_eq!(oc().preflight(&c), Ok(()));
-    let c = pf_ctx(&fx, &[], |c| c.view.lead_edit_lines = 0);
+    let c = pf_ctx(&fx, &[], |_| {});
     assert_eq!(oc().preflight(&c), Ok(()));
 }
 
@@ -3460,7 +3431,6 @@ fn oc2_preflight_small_model_native() {
     refused_rule("small_model_native");
     let (rel, text, key) = rule("small_model_native");
     let rel = format!("repo/{rel}");
-    refused_with(&rel, text, key, quick_on);
     refused_with(&rel, text, key, |c| drop(c.config.roles.remove("read")));
 }
 

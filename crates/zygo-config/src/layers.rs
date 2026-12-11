@@ -627,15 +627,6 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
                 {
                     m.warnings.push(".zygo.toml: limits.max_members ignored; only user or team config may set it".into());
                 }
-                // Lead quick-edit design L§6.7: the repository file can lower a lead edit key and cannot raise it.
-                for (key, _, default) in crate::schema::LEAD_EDIT_KEYS {
-                    let below = value_at(&m.table, &["limits", key]).and_then(Value::as_integer).unwrap_or(i64::from(default));
-                    let higher = value_at(&t, &["limits", key]).and_then(Value::as_integer).is_some_and(|n| n > below);
-                    if higher && let Some(l) = t.get_mut("limits").and_then(Value::as_table_mut) {
-                        l.remove(key);
-                        m.warnings.push(format!(".zygo.toml: limits.{key} ignored; the repository file can only lower it"));
-                    }
-                }
                 m.merge(t, Layer::Repository);
             }
         }

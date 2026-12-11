@@ -73,7 +73,6 @@ pub const CONFIG: &[&str] = &[
     "roles",
     "statusline",
     "limits-members",
-    "limits-lead-edit",
     "mail",
     "schema-rules",
     "loadouts",

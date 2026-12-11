@@ -2372,65 +2372,19 @@ fn slprogram_config_check_refuses_a_bad_user_and_profile_value() {
     assert_eq!(validate(""), Ok(()));
 }
 
+/// Removed 2026-12-10: the old `[limits] lead_edit_*` keys are ignored with no warning and no violation, in the user,
+/// the team and the repository layer.
 #[test]
-fn lead_edit_defaults_and_range() {
-    let c = Config::default();
-    assert_eq!((c.limits.lead_edit_lines, c.limits.lead_edit_files), (40, 5));
-    let m = load(&ctx(Some(""), None, None)).unwrap();
-    assert_eq!((m.config.limits.lead_edit_lines, m.source_of("limits.lead_edit_lines")), (40, Layer::Builtin));
-    assert_eq!((m.config.limits.lead_edit_files, m.source_of("limits.lead_edit_files")), (5, Layer::Builtin));
-    let errors = |user: &str| -> Vec<String> { check(&loaded(user).config).iter().map(|v| format!("{:?} {v}", v.severity)).collect() };
-    for ok in ["lead_edit_lines = 0", "lead_edit_lines = 1000", "lead_edit_files = 0", "lead_edit_files = 50"] {
-        assert_eq!(errors(&format!("[limits]\n{ok}\n")), Vec::<String>::new(), "{ok}");
-    }
-    assert_eq!(errors("[limits]\nlead_edit_lines = 1001\n"), ["Error limits.lead_edit_lines: must be 0-1000"]);
-    assert_eq!(errors("[limits]\nlead_edit_files = 51\n"), ["Error limits.lead_edit_files: must be 0-50"]);
-    // The user config replaces the default up and down; the team layer sets the keys as any other key.
-    let up = load(&ctx(Some("[limits]\nlead_edit_lines = 400\nlead_edit_files = 20\n"), None, None)).unwrap();
-    assert_eq!((up.config.limits.lead_edit_lines, up.config.limits.lead_edit_files), (400, 20));
-    assert_eq!(up.source_of("limits.lead_edit_lines"), Layer::User);
-    let down = load(&ctx(Some("[limits]\nlead_edit_lines = 10\nlead_edit_files = 1\n"), None, None)).unwrap();
-    assert_eq!((down.config.limits.lead_edit_lines, down.config.limits.lead_edit_files), (10, 1));
+fn old_lead_edit_keys_are_ignored_silently() {
+    let old = "[limits]\nlead_edit_lines = 4000000000\nlead_edit_files = 51\nmax_members = 9\n";
+    let user = load(&ctx(Some(old), None, None)).unwrap();
+    assert_eq!((user.warnings, user.config.limits.max_members), (Vec::<String>::new(), 9));
+    assert_eq!(check(&user.config), vec![]);
     let team = load(&ctx(Some(""), None, Some("[limits]\nlead_edit_lines = 100\n"))).unwrap();
-    assert_eq!((team.config.limits.lead_edit_lines, team.source_of("limits.lead_edit_lines")), (100, Layer::Team));
-}
-
-#[test]
-fn repo_file_lowers_but_does_not_raise_lead_edit() {
-    const LINES: &str = ".zygo.toml: limits.lead_edit_lines ignored; the repository file can only lower it";
-    const FILES: &str = ".zygo.toml: limits.lead_edit_files ignored; the repository file can only lower it";
-    // A lower value is kept, and 0 turns the feature off for the repository.
-    let m = with_lead_repo_file("", None, "[limits]\nlead_edit_lines = 10\nlead_edit_files = 0\n");
+    assert_eq!(team.warnings, Vec::<String>::new());
+    let m = with_lead_repo_file("", None, "[limits]\nlead_edit_lines = 400\nlead_edit_files = 3\n");
     assert_eq!(m.warnings, Vec::<String>::new());
-    assert_eq!((m.config.limits.lead_edit_lines, m.source_of("limits.lead_edit_lines")), (10, Layer::Repository));
-    assert_eq!((m.config.limits.lead_edit_files, m.source_of("limits.lead_edit_files")), (0, Layer::Repository));
-    // A value equal to the layers below is not a raise.
-    assert_eq!(with_lead_repo_file("", None, "[limits]\nlead_edit_lines = 40\n").warnings, Vec::<String>::new());
-    // A higher value is removed with one line; the value of the layers below stays.
-    let m = with_lead_repo_file("", None, "[limits]\nlead_edit_lines = 400\n");
-    assert_eq!(m.warnings, [LINES]);
-    assert_eq!((m.config.limits.lead_edit_lines, m.source_of("limits.lead_edit_lines")), (40, Layer::Builtin));
-    let user = "[limits]\nlead_edit_lines = 100\nlead_edit_files = 2\n";
-    let m = with_lead_repo_file(user, None, "[limits]\nlead_edit_lines = 400\nlead_edit_files = 3\n");
-    assert_eq!(m.warnings, [LINES, FILES]);
-    assert_eq!((m.config.limits.lead_edit_lines, m.source_of("limits.lead_edit_lines")), (100, Layer::User));
-    assert_eq!((m.config.limits.lead_edit_files, m.source_of("limits.lead_edit_files")), (2, Layer::User));
-    // The repository file can lower a raised user value.
-    let m = with_lead_repo_file("[limits]\nlead_edit_lines = 100\n", None, "[limits]\nlead_edit_lines = 60\n");
-    assert_eq!((m.warnings.len(), m.config.limits.lead_edit_lines), (0, 60));
-    // A bad higher value does not make the file invalid: the other keys of the file apply.
-    for bad in ["1001", "5000", "99999999999"] {
-        let text = format!("[guards]\nclaims = \"enforce\"\n[limits]\nlead_edit_lines = {bad}\nlead_edit_files = {bad}\n");
-        match repo_file::from_text("main".into(), &text) {
-            RepoFile::Found { table, .. } => assert_eq!(table["guards"]["claims"].as_str(), Some("enforce"), "{bad}"),
-            other => panic!("{bad}: {other:?}"),
-        }
-        let m = with_lead_repo_file("", None, &text);
-        assert_eq!(m.warnings, [LINES, FILES], "{bad}");
-        assert_eq!(m.config.guards.claims, Level::Enforce, "{bad}");
-        assert_eq!((m.config.limits.lead_edit_lines, m.config.limits.lead_edit_files), (40, 5), "{bad}");
-        assert_eq!(check(&m.config), vec![], "{bad}");
-    }
+    assert_eq!(check(&m.config), vec![]);
 }
 
 // ---- SL-7: the layers that can set the status line (status line design SL§6.5 "Layers", SL-D9; SL§13 item 17) ----

@@ -156,17 +156,13 @@ pub const WORKSPACE_RULES: &[ConfigCheck] = &[
     ConfigCheck { name: "loadouts", run: loadouts },
 ];
 
-/// The rule of the config check `limits-lead-edit`, whose `zygo config check` contribution is of the plugin
-/// `zygo-work` (PH-24): the core still calls it for a caller that loads no plugin, as [`WORKSPACE_RULES`].
-pub const WORK_RULES: &[ConfigCheck] = &[ConfigCheck { name: "limits-lead-edit", run: limits_lead_edit }];
-
 /// The config check of a caller that loads no plugin, with what the read of the workspace files gave for their
 /// `repository` loadout (R§10): the violations of each check of [`CONFIG_CHECKS`] whose gate is active and of each
-/// rule of [`WORKSPACE_RULES`] and [`WORK_RULES`] (open, as the modules `workspace` and `lead_edit` declared them), in `order::CONFIG` order (FM§6.9
+/// rule of [`WORKSPACE_RULES`] (open, as the module `workspace` declared them), in `order::CONFIG` order (FM§6.9
 /// "The gate"). A check has `clients: All` and no need, so the client and the session folder do not change the result;
 /// the toggles come from the merged config only.
 pub fn check_with(cfg: &Config, repository: RepositoryLoadout) -> Vec<Violation> {
-    let rules = |name: &str| WORKSPACE_RULES.iter().chain(WORK_RULES).filter(|c| c.name == name).flat_map(|c| (c.run)(cfg, repository)).collect();
+    let rules = |name: &str| WORKSPACE_RULES.iter().filter(|c| c.name == name).flat_map(|c| (c.run)(cfg, repository)).collect();
     // `check_contributed` runs the rows of CONFIG_CHECKS; `rules` gives the rows of WORKSPACE_RULES at their places.
     check_contributed(cfg, repository, &rules)
 }
@@ -518,17 +514,6 @@ fn limits_members(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let mut v = Vec::new();
     if !(1..=32).contains(&cfg.limits.max_members) {
         v.push(error("limits.max_members".into(), "must be 1-32".into()));
-    }
-    v
-}
-
-/// `[limits] lead_edit_lines` and `lead_edit_files`.
-fn limits_lead_edit(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
-    let mut v = Vec::new();
-    for ((key, max, _), value) in crate::schema::LEAD_EDIT_KEYS.into_iter().zip([cfg.limits.lead_edit_lines, cfg.limits.lead_edit_files]) {
-        if value > max {
-            v.push(error(format!("limits.{key}"), format!("must be 0-{max}")));
-        }
     }
     v
 }
