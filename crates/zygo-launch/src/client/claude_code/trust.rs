@@ -110,6 +110,8 @@ fn apply(file: &Path, keys: &[String]) -> Result<(), String> {
     let dir = target.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create its folder ({})", e.kind()))?;
     let _lock = lock(&target)?;
+    // Re-resolve symlinks under the lock to close TOCTOU window if `file` became a symlink after initial resolve.
+    let target = resolve(file)?;
     for _ in 0..ATTEMPTS {
         let before = read(&target)?;
         let Some(bytes) = changed(before.as_deref(), keys)? else { return Ok(()) };
@@ -122,6 +124,7 @@ fn apply(file: &Path, keys: &[String]) -> Result<(), String> {
 
 /// The zygo lock on `<target>.zygo-lock`, with a bounded wait.
 fn lock(target: &Path) -> Result<FileLock, String> {
+    use zygo_core::file_lock::TryLockError;
     let mut name = target.as_os_str().to_owned();
     name.push(".zygo-lock");
     let io = |e: std::io::Error| format!("cannot open its lock file ({})", e.kind());
@@ -130,11 +133,14 @@ fn lock(target: &Path) -> Result<FileLock, String> {
     loop {
         match FileLock::try_lock(file, Mode::Exclusive) {
             Ok(l) => return Ok(l),
-            Err(_) if Instant::now() >= end => return Err("another zygo launch holds its lock".into()),
-            Err(n) => {
+            Err(n) if matches!(n.error, TryLockError::WouldBlock) => {
+                if Instant::now() >= end {
+                    return Err("another zygo launch holds its lock".into());
+                }
                 file = n.file;
                 std::thread::sleep(Duration::from_millis(20));
             }
+            Err(n) => return Err(format!("cannot lock {} ({})", name.to_string_lossy(), n.error)),
         }
     }
 }

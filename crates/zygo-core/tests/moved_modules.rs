@@ -310,7 +310,7 @@ fn the_work_manifest_declares_its_contributions_and_the_d45_rights() {
     let strings = |v: &toml::Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect() };
     assert_eq!(m["name"].as_str(), Some("zygo-work"));
     assert_eq!(m["toggle"].as_str(), Some("work_units"));
-    assert_eq!((m["git"].as_bool(), m["probe"].as_bool(), m["work_units"].as_bool()), (Some(true), Some(true), Some(true)));
+    assert_eq!((m.get("git").and_then(toml::Value::as_bool), m["probe"].as_bool(), m["work_units"].as_bool()), (None, Some(true), Some(true)));
     assert!(m.get("exec").is_none() && m.get("fs").is_none(), "no exec and no fs root of its own");
     let c = m["contributes"].as_table().unwrap();
     assert_eq!(strings(&c["tools"]), ["work_begin", "plan_status"]);

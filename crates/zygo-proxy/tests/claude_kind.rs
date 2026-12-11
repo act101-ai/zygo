@@ -325,6 +325,7 @@ fn ctx(g: &SessionGrant, t: &T, b: Value) -> RequestCtx {
         redactions: BTreeMap::new(),
         redacted: false,
         line_mode: false,
+        plugin_line_mode: false,
     }
 }
 fn hm(pairs: &[(&str, &str)]) -> HeaderMap {

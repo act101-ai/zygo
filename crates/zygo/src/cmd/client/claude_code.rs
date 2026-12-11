@@ -161,7 +161,9 @@ fn member_launch_opts(rec: &MemberRecord, resumed: bool, env: Env, cwd: PathBuf,
 fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
     let l = launch_of(rec, true);
     let mut named = Vec::new();
-    if let Some(p) = l.profile {
+    if !l.pool_member
+        && let Some(p) = l.profile
+    {
         named.push(("profile", Some(p)));
     }
     if let Some(s) = l.server {

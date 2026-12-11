@@ -893,16 +893,17 @@ fn is_shell(command: &str) -> bool {
     SHELLS.contains(&base.strip_prefix('-').unwrap_or(base))
 }
 
-/// Restore design §4.2, D4: the session that `zygo down` stops ended clean, so its restore record is closed before the
-/// signal. A failed close does not stop the signal. Returns one line for each failure.
+/// Restore design §4.2, D4: the session that `zygo down` stops ended clean, so its restore record is closed once
+/// SIGTERM succeeds. If signalling fails, the record stays open so `zygo restore` can recover it.
 fn signal_launcher(paths: &Paths, dir: &Path) -> Vec<String> {
     let mut lines = Vec::new();
+    if let Err(e) = sigterm(dir) {
+        lines.push(format!("launcher not signalled: {e}"));
+        return lines;
+    }
     let id = dir.file_name().and_then(OsStr::to_str).unwrap_or_default();
     if let Err(e) = RestoreStore::at(paths).close(id) {
         lines.push(format!("restore record not closed: {e}"));
-    }
-    if let Err(e) = sigterm(dir) {
-        lines.push(format!("launcher not signalled: {e}"));
     }
     lines
 }
@@ -1685,6 +1686,7 @@ mod tests {
             resuming: None,
             agent_pid: None,
             agent_token: None,
+            name: None,
         }
     }
 

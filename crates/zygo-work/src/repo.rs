@@ -463,7 +463,14 @@ pub(crate) fn git_run(cwd: &Path, args: &[&str], deadline: Instant) -> Result<St
     let c = git_cmd(OsStr::new("git"), cwd, args);
     match run_bounded_err(c, deadline) {
         Ok(out) => String::from_utf8(out).map_err(|_| RunError::Failed),
-        Err((RunError::Failed, err)) if zygo_config::repo_file::git_absent(&String::from_utf8_lossy(&err)) => Err(RunError::Absent),
+        Err((RunError::Failed, err))
+            if {
+                let s = String::from_utf8_lossy(&err);
+                zygo_config::repo_file::git_absent(&s) || s.contains("must be run in a work tree")
+            } =>
+        {
+            Err(RunError::Absent)
+        }
         Err((e, _)) => Err(e),
     }
 }

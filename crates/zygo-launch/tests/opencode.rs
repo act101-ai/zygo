@@ -104,13 +104,45 @@ fn normalize_maps_tool_and_argument_names() {
 }
 
 #[test]
-fn normalize_after_other_tool_has_no_response() {
+fn normalize_after_trims_supported_tools_and_skips_others() {
     let v = json!({"input": {"tool": "read", "args": {"filePath": "/r/a.rs"}}, "output": {"title": "t", "output": "text"}});
     let n = normalize(v);
     assert_eq!(n["tool_name"], "Read");
     assert_eq!(n["hook_event_name"], "PostToolUse");
     assert_eq!(n["tool_input"], json!({"file_path": "/r/a.rs"}));
-    assert!(n.get("tool_response").is_none());
+    assert_eq!(n["tool_response"], json!({"type": "text", "file": {"content": "text"}}));
+
+    let grep = normalize(json!({"input": {"tool": "grep", "args": {}}, "output": {"output": "hit"}}));
+    assert_eq!(grep["tool_response"], json!({"mode": "content", "content": "hit"}));
+
+    let glob = normalize(json!({"input": {"tool": "glob", "args": {}}, "output": {"output": "a.rs\nb.rs"}}));
+    assert_eq!(glob["tool_response"], json!({"filenames": ["a.rs", "b.rs"], "numFiles": 2}));
+
+    let list = normalize(json!({"input": {"tool": "list", "args": {}}, "output": {"output": "src/\ncrates/"}}));
+    assert_eq!(list["tool_name"], "Glob");
+    assert_eq!(list["tool_response"], json!({"filenames": ["src/", "crates/"], "numFiles": 2}));
+
+    let fetch = normalize(json!({"input": {"tool": "webfetch", "args": {}}, "output": {"output": "<html>"}}));
+    assert_eq!(fetch["tool_response"], json!({"result": "<html>"}));
+
+    let edit = normalize(json!({"input": {"tool": "edit", "args": {"filePath": "/r/a.rs"}}, "output": {"output": "ok"}}));
+    assert!(edit.get("tool_response").is_none());
+}
+
+#[test]
+fn subagent_max_turns_writes_steps_on_opencode_subagents() {
+    let fx = fx();
+    let mut c = ctx(&fx, |_| {});
+    let mut cfg = (*c.cfg).clone();
+    cfg.config.limits.subagent_max_turns = 12;
+    c.cfg = Arc::new(cfg);
+    let (_, out) = built(&c);
+    assert!(out["agents"]["build"].get("steps").is_none(), "primary agent build must not get steps");
+    assert!(out["agents"]["plan"].get("steps").is_none(), "primary agent plan must not get steps");
+    assert_eq!(out["agents"]["general"]["steps"], 12);
+    assert_eq!(out["agents"]["explore"]["steps"], 12);
+    assert_eq!(out["agents"]["zygo-code"]["steps"], 12);
+    assert_eq!(out["agents"]["zygo-read"]["steps"], 12);
 }
 
 /// The `after` bash fixture whose output is large: distinct plain lines, so no O§7.3 step 1-4 changes it and the

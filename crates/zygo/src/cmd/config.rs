@@ -36,6 +36,9 @@ enum Sub {
     Show {
         #[arg(long)]
         layer: Option<String>,
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Validate the config
     Check,
@@ -252,7 +255,7 @@ fn run_in(
     };
     // `--layer` is checked before loading: a bad layer is a usage error even with a broken config.
     let shown = match &args.sub {
-        Sub::Show { layer } => match which(layer.as_deref()) {
+        Sub::Show { layer, .. } => match which(layer.as_deref()) {
             Some(w) => w,
             None => {
                 super::print_err(&format!(
@@ -316,11 +319,24 @@ fn run_in(
         base
     };
     match args.sub {
-        Sub::Show { .. } => {
+        Sub::Show { json, .. } => {
             if let Some(line) = &v.line {
                 super::print_err(&format!("{line}\n"));
             }
-            super::print_out(&render_show(&v.merged, shown, s, env, &mut std::io::stderr(), &base));
+            let rendered = render_show(&v.merged, shown, s, env, &mut std::io::stderr(), &base);
+            if json {
+                let entries: Vec<serde_json::Value> = rendered
+                    .lines()
+                    .filter_map(|line| {
+                        let (kv, source) = line.rsplit_once("  # ")?;
+                        let (key, value) = kv.split_once(" = ")?;
+                        Some(serde_json::json!({ "key": key, "value": value, "source": source }))
+                    })
+                    .collect();
+                super::print_out(&(serde_json::to_string_pretty(&serde_json::json!({ "entries": entries })).unwrap_or_else(|_| "{}".into()) + "\n"));
+            } else {
+                super::print_out(&rendered);
+            }
             0
         }
         Sub::Check => {
@@ -392,7 +408,7 @@ mod tests {
     #[test]
     fn parses_config_args() {
         for args in [&["show", "--layer=user"][..], &["show", "--layer", "user"]] {
-            assert!(matches!(p(args).unwrap().sub, Sub::Show { layer: Some(ref l) } if l == "user"));
+            assert!(matches!(p(args).unwrap().sub, Sub::Show { layer: Some(ref l), .. } if l == "user"));
         }
         assert!(matches!(p(&["check"]).unwrap().sub, Sub::Check));
         assert!(p(&["bogus"]).is_err());

@@ -64,8 +64,10 @@ pub struct RequestCtx {
     /// Pattern id → count (N12); also set on a refusal, for the usage row.
     pub redactions: BTreeMap<String, u32>,
     pub redacted: bool,
-    /// Arms the tee's line mode on a 2xx SSE response (N15).
+    /// Arms the tee's line mode on a 2xx SSE response for WindowStage (N15).
     pub line_mode: bool,
+    /// Arms the tee's line mode on a 2xx SSE response for PluginStage even when WindowStage is inactive.
+    pub plugin_line_mode: bool,
 }
 
 /// C3: no header, body or key.
@@ -104,6 +106,8 @@ pub struct ResponseCtx {
     pub compact_call: bool,
     /// A Responses call item was seen in a streamed `response.output_item.added` or `.done` (K§6.4.5 end of turn).
     pub call_item: bool,
+    /// Whether WindowStage armed line rewriting on this response.
+    pub window_armed: bool,
 }
 
 /// C3: no header.

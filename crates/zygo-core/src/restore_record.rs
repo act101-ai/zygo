@@ -50,6 +50,9 @@ pub struct RestoreRecord {
     pub agent_pid: Option<i32>,
     #[serde(default)]
     pub agent_token: Option<String>,
+    /// Optional workspace member name passed via `--name` at launch.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// The folder of the records.
@@ -90,7 +93,19 @@ impl RestoreStore {
     /// [`write`](Self::write) with the time given.
     pub fn write_at(&self, rec: &RestoreRecord, now: u64) -> io::Result<()> {
         let path = self.file(&rec.zygo_session)?;
-        std::fs::create_dir_all(&self.dir)?;
+        let mut b = std::fs::DirBuilder::new();
+        b.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            b.mode(0o700);
+        }
+        b.create(&self.dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700));
+        }
         let rec = RestoreRecord { written: now, ..rec.clone() };
         let bytes = serde_json::to_vec_pretty(&rec).map_err(io::Error::other)?;
         write_atomic(&path, &bytes).map_err(|e| match e.downcast::<io::Error>() {
@@ -117,6 +132,20 @@ impl RestoreStore {
     /// Stores the agent session id. False when the session has no record.
     pub fn set_agent_session(&self, zygo_session: &str, id: &str) -> io::Result<bool> {
         self.update(zygo_session, |r| r.agent_session = Some(id.to_string()))
+    }
+
+    /// Stores the agent session id only when the record exists and currently has no agent session id.
+    pub fn set_agent_session_if_none(&self, zygo_session: &str, id: &str) -> io::Result<bool> {
+        let path = self.file(zygo_session)?;
+        let Some(mut rec) = Self::read(&path) else {
+            return Ok(false);
+        };
+        if rec.agent_session.is_some() {
+            return Ok(false);
+        }
+        rec.agent_session = Some(id.to_string());
+        self.write(&rec)?;
+        Ok(true)
     }
 
     /// Marks the record as resuming since `now`. False when the session has no record.
@@ -200,6 +229,7 @@ mod tests {
             resuming: None,
             agent_pid: None,
             agent_token: None,
+            name: None,
         }
     }
 

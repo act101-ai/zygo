@@ -18,7 +18,6 @@ use zygo_workspace::enlist::{self, member_slug, name_candidates, Enlisted, JoinE
 use zygo_workspace::identity::{valid_pane_key, workspace_id};
 mod mail_send;
 use zygo_workspace::mail::{mail_dir, store as mail_store};
-use zygo_workspace::mux;
 use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind, Phase, Store};
 
 const S5: Duration = Duration::from_secs(5);

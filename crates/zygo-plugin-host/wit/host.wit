@@ -239,9 +239,8 @@ interface probe {
     /// The facts of the process `pid` (`self` or 1 to 10 digits); none when `pid` is not valid or a fact cannot be
     /// read.
     process: func(pid: string) -> option<proc-facts>;
-    /// The text of `<proc>/<pid>/cgroup` (`proc` an absolute folder, `/proc` outside tests; `pid` 1 to 10 digits), at
-    /// most 64 KiB; none when it cannot be read.
-    cgroup: func(proc: string, pid: string) -> option<string>;
+    /// The text of `/proc/<pid>/cgroup` (`pid` 1 to 10 digits), at most 64 KiB; none when it cannot be read.
+    cgroup: func(pid: string) -> option<string>;
     /// The names and kinds of the entries of an absolute folder, sorted by name; no link is followed and no entry is
     /// opened. A name that is not UTF-8 is left out.
     list-dir: func(path: string) -> result<list<tuple<string, kind>>, string>;
@@ -297,18 +296,6 @@ interface work-units {
     /// The last `max` bytes (at most 256 KiB) of the regular file at the absolute `path`: the message file that a
     /// guarded commit command names (the guard `trailers`); none for anything else.
     read-tail: func(path: string, max: u64) -> option<string>;
-    /// Why `read-file` gave no bytes.
-    enum read-error {
-        /// Nothing is at the path.
-        not-found,
-        /// The thing at the path is not a regular file (a link is not followed).
-        not-a-file,
-        /// The path is relative, or the file cannot be read.
-        unreadable,
-    }
-    /// At most `max` + 1 first bytes (`max` at most 8 MiB) of the regular file at the absolute `path`, with no link
-    /// followed at `path` (PH-24).
-    read-file: func(path: string, max: u64) -> result<list<u8>, read-error>;
 }
 
 /// The files of the calling session's own folder that a first-party plugin shares with the core at the core's paths
@@ -530,10 +517,6 @@ world plugin {
     import probe;
     import spawn;
     import git-ext;
-    import sessions;
-    import approvals;
-    import work-units;
-    import session-files;
 
     export proxy-stage;
     export hook;
@@ -546,4 +529,13 @@ world plugin {
     export doctor;
     export config-check;
     export metric;
+}
+
+/// First-party plugin world: extends `plugin` with privileged first-party-only host interfaces.
+world first-party-plugin {
+    include plugin;
+    import sessions;
+    import approvals;
+    import work-units;
+    import session-files;
 }

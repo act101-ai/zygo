@@ -97,9 +97,12 @@ impl PluginState {
         }
     }
 
-    /// The end of a call: every lock handle is dropped (D47) and CLI mode ends.
+    /// The end of a call: every lock handle is dropped (D47), trapped signals are released, and CLI mode ends.
     pub fn end_call(&mut self) {
         self.locks.clear();
+        if self.cli {
+            ext::trap_signals(false);
+        }
         self.cli = false;
         self.args.clear();
     }
@@ -312,8 +315,8 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
         Ok((granted(&cx).and_then(ext::probe_right).ok().and_then(|()| members::read_link(&path)),))
     })?;
     probe.func_wrap("home", |cx: Cx<'_>, (): ()| Ok((granted(&cx).and_then(ext::probe_right).ok().and_then(|()| members::home()),)))?;
-    probe.func_wrap("cgroup", |cx: Cx<'_>, (proc_dir, pid): (String, String)| {
-        Ok((granted(&cx).and_then(ext::probe_right).ok().and_then(|()| members::cgroup(&proc_dir, &pid)),))
+    probe.func_wrap("cgroup", |cx: Cx<'_>, (pid,): (String,)| {
+        Ok((granted(&cx).and_then(ext::probe_right).ok().and_then(|()| members::cgroup(&pid)),))
     })?;
     probe.func_wrap("list-dir", |cx: Cx<'_>, (path,): (String,)| {
         Ok((granted(&cx).and_then(ext::probe_right).and_then(|()| members::list_dir(&path)),))
@@ -345,9 +348,6 @@ fn define_1_1(linker: &mut Linker<PluginState>, v: &str) -> wasmtime::Result<()>
     })?;
     work.func_wrap("facts", |cx: Cx<'_>, (): ()| Ok((granted(&cx).ok().and_then(work::facts),)))?;
     work.func_wrap("read-tail", |cx: Cx<'_>, (path, max): (String, u64)| Ok((granted(&cx).ok().and_then(|g| work::read_tail(g, &path, max)),)))?;
-    work.func_wrap("read-file", |cx: Cx<'_>, (path, max): (String, u64)| {
-        Ok((granted(&cx).map_err(|_| work::ReadError::Unreadable).and_then(|g| work::read_file(g, &path, max)),))
-    })?;
 
     let mut files = linker.instance(&name("session-files", v))?;
     files.func_wrap("read-at", |cx: Cx<'_>, (file, offset, max): (String, u64, u64)| {
@@ -425,13 +425,15 @@ fn granted<'a>(cx: &'a Cx<'_>) -> Result<&'a Grant, String> {
     cx.data().grant.as_ref().ok_or_else(|| "the plugin environment is not set".to_string())
 }
 
-/// Whether an import name is an interface of `zygo:host` at a supported major:
+/// Whether an import name is an interface of `zygo:host` at a registered version:
 /// `zygo:host/<interface>@<major>.<minor>.<patch>`.
 pub(crate) fn is_host_import(import: &str) -> bool {
     let Some(rest) = import.strip_prefix("zygo:host/") else { return false };
     let Some((interface, version)) = rest.split_once('@') else { return false };
-    let known = IMPORTS_1_0.contains(&interface) || (IMPORTS_1_1.contains(&interface) && version != "1.0.0");
-    known && crate::host::supported_major(version)
+    if !VERSIONS.contains(&version) {
+        return false;
+    }
+    IMPORTS_1_0.contains(&interface) || (IMPORTS_1_1.contains(&interface) && version != "1.0.0")
 }
 
 /// The WASI packages that give a network: a component that imports them is refused (PH§6.2).

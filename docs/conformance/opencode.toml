@@ -202,18 +202,18 @@ reason = "The OpenCode docs do not name the execute.after result assignment of t
 
 [[grade]]
 criterion = "A-7.2"
-status = "not-met"
-reason = "The plugin trims shell output only: client::opencode::normalize (reached through Agent::spec().hook_input) gives a tool_response only for shell, so read output reaches the model whole"
+status = "met"
+evidence = ["test:crates/zygo-launch/tests/opencode.rs::normalize_after_trims_supported_tools_and_skips_others", "premise:docs/premises.md#Q2"]
 
 [[grade]]
 criterion = "A-7.3"
-status = "not-met"
-reason = "The plugin trims shell output only: client::opencode::normalize (reached through Agent::spec().hook_input) gives a tool_response only for shell, so grep, glob and list output reaches the model whole"
+status = "met"
+evidence = ["test:crates/zygo-launch/tests/opencode.rs::normalize_after_trims_supported_tools_and_skips_others", "premise:docs/premises.md#Q2"]
 
 [[grade]]
 criterion = "A-7.4"
-status = "not-met"
-reason = "OpenCode 2.4.3 has a webfetch tool (the tools of session.context in fixtures/opencode/plugin-hooks.json), but client::opencode::normalize (reached through Agent::spec().hook_input) gives a tool_response only for shell, so webfetch output is never trimmed"
+status = "met"
+evidence = ["test:crates/zygo-launch/tests/opencode.rs::normalize_after_trims_supported_tools_and_skips_others", "premise:docs/premises.md#Q2"]
 
 [[grade]]
 criterion = "A-7.5"
@@ -425,8 +425,8 @@ evidence = ["test:crates/zygo-launch/tests/opencode.rs::agents_map_to_roles", "p
 
 [[grade]]
 criterion = "A-20.2"
-status = "not-met"
-reason = "limits.subagent_max_turns reaches only Claude Code (maxTurns in claude_code.rs); zygo writes no OpenCode agent steps key, though OpenCode has one (Q2)"
+status = "met"
+evidence = ["test:crates/zygo-launch/tests/opencode.rs::subagent_max_turns_writes_steps_on_opencode_subagents", "premise:docs/premises.md#Q2"]
 
 [[grade]]
 criterion = "A-21.1"

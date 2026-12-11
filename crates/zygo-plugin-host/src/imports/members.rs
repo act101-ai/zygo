@@ -18,9 +18,12 @@ use crate::manifest::FsRoot;
 /// The most bytes read from a launcher's `pid` file (D21 of the workspaces design).
 const PID_MAX_BYTES: u64 = 32;
 
-/// The refusal of a `sessions` or `approvals` call when the manifest does not declare `fs = ["workspace"]`: the
-/// member sessions and the workspace approvals are part of the workspace right (PH-23).
+/// The refusal of a `sessions` or `approvals` call when the plugin is not first-party or its manifest does not
+/// declare `fs = ["workspace"]`: member sessions and workspace approvals are first-party workspace primitives (PH-23).
 pub(crate) fn workspace_right(g: &Grant) -> Result<(), String> {
+    if !g.first_party {
+        return Err("right fs workspace for sessions/approvals is restricted to first-party plugins".to_string());
+    }
     if g.fs.contains(&FsRoot::Workspace) {
         Ok(())
     } else {
@@ -131,23 +134,42 @@ pub(crate) fn proxy_status(g: &Grant, id: &str, timeout: Duration) -> Result<Str
 }
 
 /// `sessions.terminate`: SIGTERM to the launcher whose process id is in `<session>/pid` (D21 of the workspaces
-/// design): a value that is not a number, or is 1 or less, is refused, so no process group and no broadcast is named.
+/// design): verifies that another process still holds the exclusive lock on `pid` (preventing recycled-PID kills),
+/// refuses values <= 1, sends SIGTERM, and only after SIGTERM succeeds closes any matching restore record.
 pub(crate) fn terminate(g: &Grant, id: &str) -> Result<(), String> {
+    use zygo_core::file_lock::{FileLock, Mode, NotLocked, TryLockError};
     let dir = session_folder(g, id)?;
+    let pid_path = SessionDir::new(dir).root.join(session_dir::PID_FILE);
+    let mut o = fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let file = o.open(&pid_path).map_err(|e| e.to_string())?;
     let mut text = String::new();
-    fs::File::open(SessionDir::new(dir).root.join(session_dir::PID_FILE))
-        .and_then(|f| f.take(PID_MAX_BYTES).read_to_string(&mut text))
-        .map_err(|e| e.to_string())?;
+    (&file).take(PID_MAX_BYTES).read_to_string(&mut text).map_err(|e| e.to_string())?;
     let pid: i32 = text.trim().parse().map_err(|_| format!("pid file holds no process id: {}", zygo_core::esc(text.trim())))?;
     if pid <= 1 {
         return Err(format!("pid file holds {pid}, which no launcher has"));
     }
+    match FileLock::try_lock(file, Mode::Exclusive) {
+        Ok(held) => {
+            drop(held);
+            return Err("launcher pid file is not locked; session already exited".into());
+        }
+        Err(NotLocked { error: TryLockError::WouldBlock, .. }) => {}
+        Err(NotLocked { error, .. }) => return Err(error.to_string()),
+    }
     #[cfg(unix)]
     {
-        // SAFETY: a plain `kill`; `pid` is above 1, so no process group and no broadcast is named.
+        // SAFETY: a plain `kill`; `pid` is above 1 and its `pid` file lock is actively held by the launcher.
         if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
+        // Close the restore record only after SIGTERM succeeded.
+        let _ = zygo_core::restore_record::RestoreStore::at(&zygo_core::paths::Paths::from_env()).close(id);
         Ok(())
     }
     #[cfg(not(unix))]
@@ -216,9 +238,8 @@ pub(crate) fn process(pid: &str) -> Option<ProcFacts> {
 const CGROUP_MAX: u64 = 64 * 1024;
 
 /// `probe.cgroup`: the text of `/proc/<pid>/cgroup`, at most 64 KiB; none when `pid` is not 1 to 10 digits, the
-/// file is longer than 64 KiB or the file cannot be read. The `proc_dir` of the call is not used (review R5): a plugin folder could hold a
-/// `<pid>/cgroup` link to any file of the user. The WIT signature keeps the argument (1.1.0 does not change).
-pub(crate) fn cgroup(_proc_dir: &str, pid: &str) -> Option<String> {
+/// file is longer than 64 KiB or the file cannot be read.
+pub(crate) fn cgroup(pid: &str) -> Option<String> {
     cgroup_in(Path::new("/proc"), pid)
 }
 

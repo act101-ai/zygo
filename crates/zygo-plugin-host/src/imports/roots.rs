@@ -193,15 +193,29 @@ fn absolute_in_root(g: &Grant, path: &str) -> Option<String> {
 }
 
 pub(crate) fn read(g: &Grant, path: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
     let (file, _) = resolve(g, path, Access::Read)?;
-    let meta = fs::metadata(&file).map_err(|e| format!("{path}: {e}"))?;
+    let mut o = fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let f = o.open(&file).map_err(|e| format!("{path}: {e}"))?;
+    let meta = f.metadata().map_err(|e| format!("{path}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("{path}: not a file"));
     }
     if meta.len() > MAX_READ {
         return Err(format!("{path}: larger than {MAX_READ} bytes"));
     }
-    fs::read(&file).map_err(|e| format!("{path}: {e}"))
+    let mut bytes = Vec::new();
+    f.take(MAX_READ.saturating_add(1)).read_to_end(&mut bytes).map_err(|e| format!("{path}: {e}"))?;
+    if bytes.len() as u64 > MAX_READ {
+        return Err(format!("{path}: larger than {MAX_READ} bytes"));
+    }
+    Ok(bytes)
 }
 
 /// Write a whole file: the data goes to a temporary file in the same folder first, then takes the file's name in one

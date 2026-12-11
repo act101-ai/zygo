@@ -676,8 +676,8 @@ fn style_lines(env: &Env, merged: &Merged, sel: &Selection, st: &StoreState, out
     }
 }
 
-/// Reports and never refuses: exit 0, except an invalid config (§8.2).
-pub fn run() -> i32 {
+/// Reports and never refuses: exit 0, except an invalid config (§8.2) or `--strict` with any `fail:` check.
+pub fn run(json: bool, strict: bool) -> i32 {
     let paths = Paths::from_env();
     let repo = repo_top();
     let local = LoadContext { paths: paths.clone(), repo: repo.clone(), team: None };
@@ -725,14 +725,37 @@ pub fn run() -> i32 {
             Some(p) => mux::open(p, None).version(),
             None => Err(MuxError::Spawn { message: std::io::Error::from(std::io::ErrorKind::NotFound).to_string() }),
         },
-        tty: std::io::IsTerminal::is_terminal(&std::io::stdout()),
+        tty: !json && std::io::IsTerminal::is_terminal(&std::io::stdout()),
     };
     let ctx = DoctorCtx { env: &env, merged: &merged, cwd: std::env::current_dir().ok(), git: &SystemGit };
     // PH§6.3 "Doctor check": the checks of the session's plugins, or of the selection outside a session.
     let plugin = super::plugin_verbs::doctor_lines(&paths, verb.session_dir.as_ref(), &merged);
     let lines = check_lines(&ctx, |_| true, &plugin);
-    print_out(&(lines.join("\n") + "\n"));
-    0
+    let has_fail = lines.iter().any(|l| l.contains(": fail:"));
+    if json {
+        let checks: Vec<serde_json::Value> = lines
+            .iter()
+            .map(|l| {
+                let status = if l.contains(": fail:") {
+                    "fail"
+                } else if l.contains(": warn:") {
+                    "warn"
+                } else {
+                    "ok"
+                };
+                serde_json::json!({ "status": status, "line": l })
+            })
+            .collect();
+        let body = serde_json::json!({ "ok": !has_fail, "checks": checks });
+        print_out(&(serde_json::to_string_pretty(&body).unwrap_or_else(|_| "{}".into()) + "\n"));
+    } else {
+        print_out(&(lines.join("\n") + "\n"));
+    }
+    if strict && has_fail {
+        1
+    } else {
+        0
+    }
 }
 
 #[cfg(test)]

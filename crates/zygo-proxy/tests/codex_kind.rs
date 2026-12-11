@@ -603,6 +603,7 @@ fn no_token_in_a_log_line_a_usage_row_or_an_error_body() {
         redactions: BTreeMap::new(),
         redacted: false,
         line_mode: false,
+        plugin_line_mode: false,
     };
     Pipeline::new(t.keys.clone()).on_request(&mut c).unwrap();
     assert_eq!(c.candidates.len(), 1);

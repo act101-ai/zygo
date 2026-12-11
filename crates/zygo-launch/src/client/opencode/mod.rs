@@ -224,10 +224,14 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(O
         }
     }
     let names = agent_names(ctx);
+    let cap = zygo_work::policy::Policy::resolve(&ctx.cfg, ctx.repo_root.as_deref().unwrap_or(&ctx.cwd)).turn_cap();
     let mut agent = Map::new();
-    for (name, role, _) in BUILTIN {
+    for (name, role, primary) in BUILTIN {
         if c.roles.contains_key(role) {
             let mut a = json!({ "model": format!("zygo/{role}") });
+            if !primary && let Some(n) = cap {
+                a["steps"] = json!(n);
+            }
             if names.edit_deny.contains(name) {
                 a["permissions"] = edit_deny();
             }
@@ -242,6 +246,9 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(O
     for (role, description, prompt) in roles.filter(|(k, _, _)| **k != c.main_role) {
         let key = format!("zygo-{role}");
         let mut a = json!({ "mode": "subagent", "description": description, "system": prompt, "model": format!("zygo/{role}") });
+        if let Some(n) = cap {
+            a["steps"] = json!(n);
+        }
         if names.edit_deny.contains(&key) {
             a["permissions"] = edit_deny();
         }
@@ -280,6 +287,10 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(O
     });
     if let Some((name, true)) = main_agent(ctx) {
         cfg["default_agent"] = json!(name);
+    } else if let Some(build) = cfg["agents"].as_object_mut().and_then(|a| a.get_mut("build")) {
+        // When main_role is neither lead nor plan, OpenCode defaults to `build`; prevent `agents.build.model`
+        // from silently overriding `cfg["model"]` with `zygo/lead`.
+        build["model"] = json!(format!("zygo/{}", c.main_role));
     }
     // V§6.3.2 (D61 g): the TUI pick, as typed; with no agent pick and no inline `default_agent`, only `model`.
     let (model, agent) = pick;
@@ -544,21 +555,29 @@ fn role_of_agent(name: &str) -> &str {
     BUILTIN.iter().find(|(n, _, _)| *n == name).map_or_else(|| name.strip_prefix("zygo-").unwrap_or(name), |(_, role, _)| role)
 }
 
-/// The first model and the first agent that the tokens before `--` name: `-m <v>`, `--model <v>`, `--model=<v>`, `-m=<v>`
-/// (OC-PARSE P9: `run -m=<v>` takes the model), `--agent <v>` and `--agent=<v>`, as typed.
+/// The last model and the last agent that the tokens before `--` name: `-m <v>`, `--model <v>`, `--model=<v>`, `-m=<v>`
+/// (OC-PARSE P9: `run -m=<v>` takes the model), `--agent <v>` and `--agent=<v>`, as typed (last-wins).
 fn model_flags(args: &[String]) -> (Option<&str>, Option<&str>) {
     let (mut model, mut agent): (Option<&str>, Option<&str>) = (None, None);
     let mut it = args.iter().map(String::as_str);
     while let Some(a) = it.next() {
         match a {
             "--" => break,
-            "-m" | "--model" => model = model.or(it.next()),
-            "--agent" => agent = agent.or(it.next()),
+            "-m" | "--model" => {
+                if let Some(v) = it.next() {
+                    model = Some(v);
+                }
+            }
+            "--agent" => {
+                if let Some(v) = it.next() {
+                    agent = Some(v);
+                }
+            }
             _ => {
                 if let Some(v) = a.strip_prefix("--model=").or_else(|| a.strip_prefix("-m=")) {
-                    model = model.or(Some(v));
+                    model = Some(v);
                 } else if let Some(v) = a.strip_prefix("--agent=") {
-                    agent = agent.or(Some(v));
+                    agent = Some(v);
                 }
             }
         }
@@ -743,18 +762,20 @@ fn tui_pick(args: &mut Vec<String>) -> (Option<String>, Option<String>) {
                 out.extend(it.by_ref());
             }
             "-m" | "--model" => {
-                let v = it.next();
-                model = model.or(v);
+                if let Some(v) = it.next() {
+                    model = Some(v);
+                }
             }
             "--agent" => {
-                let v = it.next();
-                agent = agent.or(v);
+                if let Some(v) = it.next() {
+                    agent = Some(v);
+                }
             }
             _ => {
                 if let Some(v) = a.strip_prefix("--model=").or_else(|| a.strip_prefix("-m=")) {
-                    model = model.or(Some(v.to_string()));
+                    model = Some(v.to_string());
                 } else if let Some(v) = a.strip_prefix("--agent=") {
-                    agent = agent.or(Some(v.to_string()));
+                    agent = Some(v.to_string());
                 } else {
                     out.push(a);
                 }
@@ -926,18 +947,65 @@ fn conflict(v: &Value, names: &AgentNames) -> Option<String> {
         }
     }
     // 5: the edit rule of an agent with zygo's deny rule
+    let glob_matches_edit = |pat: &str| -> bool {
+        if pat == "edit" || pat == "*" {
+            return true;
+        }
+        if !pat.contains(['*', '?']) {
+            return false;
+        }
+        // Simple glob match against "edit" (`*` matches 0+, `?` matches 1).
+        let (p, t) = (pat.as_bytes(), b"edit");
+        let (mut dp, mut next) = (vec![false; t.len() + 1], vec![false; t.len() + 1]);
+        dp[0] = true;
+        for &pc in p {
+            next.fill(false);
+            if pc == b'*' {
+                let mut any = false;
+                for j in 0..=t.len() {
+                    any |= dp[j];
+                    next[j] = any;
+                }
+            } else {
+                for j in 0..t.len() {
+                    if dp[j] && (pc == b'?' || pc == t[j]) {
+                        next[j + 1] = true;
+                    }
+                }
+            }
+            std::mem::swap(&mut dp, &mut next);
+        }
+        dp[t.len()]
+    };
+    let perm_obj_lifts_edit = |obj: &serde_json::Map<String, Value>| -> Option<String> {
+        for (k, val) in obj {
+            if k == "edit" {
+                return Some(k.clone());
+            }
+            if glob_matches_edit(k) && val.as_str() != Some("deny") {
+                return Some(k.clone());
+            }
+        }
+        None
+    };
+    let rule_lifts_edit = |r: &Value| {
+        let Some(action) = r.get("action").and_then(Value::as_str) else { return false };
+        action == "edit" || (glob_matches_edit(action) && r.get("effect") != Some(&json!("deny")))
+    };
     for n in &names.edit_deny {
-        if at(v, &["agent", n, "permission", "edit"]).is_some() {
-            return Some(format!("agent.{n}.permission.edit"));
+        if let Some(perm) = at(v, &["agent", n, "permission"]) {
+            if let Some(obj) = perm.as_object()
+                && let Some(k) = perm_obj_lifts_edit(obj)
+            {
+                return Some(format!("agent.{n}.permission.{k}"));
+            }
+            // D5: a V1 `permission` string other than `deny` sets every action, `edit` too
+            if perm.as_str().is_some_and(|s| s != "deny") {
+                return Some(format!("agent.{n}.permission"));
+            }
         }
-        // D5: a V1 `permission` string other than `deny` sets every action, `edit` too
-        if at(v, &["agent", n, "permission"]).and_then(Value::as_str).is_some_and(|s| s != "deny") {
-            return Some(format!("agent.{n}.permission"));
-        }
-        // a native rule for `edit`, or for `*` with an effect other than `deny` (D5)
-        let lifts =
-            |r: &Value| r.get("action") == Some(&json!("edit")) || (r.get("action") == Some(&json!("*")) && r.get("effect") != Some(&json!("deny")));
-        let native = at(v, &["agents", n]).map(|a| rules(a, "permissions").any(lifts));
+        // a native rule for `edit`, or any glob matching `edit` with an effect other than `deny` (D5)
+        let native = at(v, &["agents", n]).map(|a| rules(a, "permissions").any(rule_lifts_edit));
         if native == Some(true) {
             return Some(format!("agents.{n}.permissions"));
         }

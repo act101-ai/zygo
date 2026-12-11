@@ -210,6 +210,8 @@ pub struct Launch {
     pub server: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statusline_program: Option<String>,
     #[serde(default)]
     pub yolo: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -426,6 +428,7 @@ impl Launch {
             pool: false,
             server: None,
             compact: None,
+            statusline_program: None,
             yolo: false,
             config_dir: None,
             args: Vec::new(),

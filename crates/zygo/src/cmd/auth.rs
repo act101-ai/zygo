@@ -292,7 +292,10 @@ fn keychain_name<'a>(label: &str, key: Option<&'a KeyRef>, err: &mut dyn Write) 
             Err(ExitCode::Usage as i32)
         }
         Some(KeyRef::Env(v)) => {
-            let _ = writeln!(err, "zygo auth: provider {label} reads its key from the variable {v}; set or unset {v} in your shell");
+            let _ = writeln!(
+                err,
+                "zygo auth: provider {label} reads its key from the variable {v}; set or unset {v} in your shell, or set `key = \"keychain:{label}\"` under `[provider.{label}]` in config.toml"
+            );
             Err(ExitCode::Usage as i32)
         }
         None if label == SERVER => {

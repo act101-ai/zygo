@@ -79,6 +79,7 @@ impl Fx {
             resuming: None,
             agent_pid: None,
             agent_token: None,
+            name: None,
         }
     }
 
@@ -121,7 +122,7 @@ impl Fx {
 }
 
 fn args(all: bool, discard: bool, sessions: &[&str]) -> RestoreArgs {
-    RestoreArgs { all, discard, terminal: Some("none".into()), sessions: sessions.iter().map(|s| s.to_string()).collect() }
+    RestoreArgs { all, discard, terminal: Some("none".into()), json: false, sessions: sessions.iter().map(|s| s.to_string()).collect() }
 }
 
 #[test]

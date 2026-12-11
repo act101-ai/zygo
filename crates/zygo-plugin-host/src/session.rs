@@ -244,6 +244,43 @@ pub struct Session {
     lines: Vec<String>,
 }
 
+/// Fast manifest-only pre-check before starting Wasmtime: returns `true` if any active plugin's manifest declares
+/// `point` (matching `name` when `Some`), or if any manifest cannot be read/parsed (so `Session::open` still runs and
+/// records the load fault as usual). Returns `false` only when all manifests read cleanly and none declare `point`.
+pub fn active_declares_point(sd: &SessionDir, active: &ActiveSet, point: Point, name: Option<&str>) -> bool {
+    if active.plugins.is_empty() {
+        return false;
+    }
+    let copied = sd.plugin_set();
+    for p in &active.plugins {
+        let manifest_path = {
+            let from_copy = copied.join(&p.marketplace).join(&p.name).join(&p.version).join("zygo/plugin.toml");
+            if from_copy.is_file() {
+                from_copy
+            } else {
+                p.store_dir.join("zygo/plugin.toml")
+            }
+        };
+        let Ok(bytes) = fs::read(&manifest_path) else {
+            return true;
+        };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            return true;
+        };
+        let Ok(m) = toml::from_str::<crate::manifest::Manifest>(text) else {
+            return true;
+        };
+        let names = m.contributes.names(point);
+        if match name {
+            Some(want) => names.iter().any(|n| n == want),
+            None => !names.is_empty(),
+        } {
+            return true;
+        }
+    }
+    false
+}
+
 impl Session {
     /// The active set of `dir`, each plugin read from its store copy and loaded through the precompiled cache of
     /// `paths`. A plugin with [`OFF_AFTER`] faults in the usage store is not loaded. Each plugin that does not load

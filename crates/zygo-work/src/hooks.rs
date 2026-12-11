@@ -317,6 +317,16 @@ pub(crate) fn normalize(p: &Path) -> PathBuf {
 /// `Toggles` (FM§6.1, HC§6.3): `overrides.json`, else the session view, else the config for `cwd`, else on (§17.1).
 /// The override is read from `overrides.json` directly, as before (D45); the view is read only when no override gives
 /// the value, and the config only when neither gives it.
+/// Fast check of the `work_units` toggle from session overrides and `view.json` alone; returns `None` only when
+/// neither sets the value and the caller must consult config.
+pub fn units_flag(ctx: &HookCtx) -> Option<bool> {
+    let ov = Overrides::load(ctx.session_dir);
+    if let Some(v) = ov.work_units {
+        return Some(v);
+    }
+    SessionView::load(ctx.session_dir).ok().and_then(|v| v.toggle("work_units"))
+}
+
 pub fn units_on(ctx: &HookCtx, cwd: &Path) -> bool {
     let ov = Overrides::load(ctx.session_dir);
     let view_cell = OnceCell::new();

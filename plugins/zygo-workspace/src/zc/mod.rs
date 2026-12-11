@@ -256,6 +256,8 @@ pub struct LoadoutPane {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compact: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub statusline_program: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<String>,
     pub pool: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

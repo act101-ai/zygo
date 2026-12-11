@@ -180,6 +180,19 @@ jobs:
             echo "expected 7 assets (six binaries and marketplace-pin.toml), found $count"
             exit 1
           fi
+          for asset in \
+            zygo-aarch64-apple-darwin \
+            zygo-x86_64-apple-darwin \
+            zygo-x86_64-unknown-linux-musl \
+            zygo-aarch64-unknown-linux-musl \
+            zygo-x86_64-pc-windows-msvc.exe \
+            zygo-aarch64-pc-windows-msvc.exe \
+            marketplace-pin.toml; do
+            if [ ! -f "$asset" ]; then
+              echo "missing release asset: $asset"
+              exit 1
+            fi
+          done
           sha256sum zygo-* > SHA256SUMS
           sha256sum -c SHA256SUMS
           printf '%s\n' "${GITHUB_REF_NAME#v}" > VERSION

@@ -641,6 +641,7 @@ impl Sessions {
         let compiled = match compile_with_store(&c.redaction, &kept) {
             Ok(x) => Ok(x),
             Err(_) if !kept.is_empty() => {
+                eprintln!("zygo: warning: act-lite secret store exceeded regex size limit; falling back to built-in redaction patterns");
                 redaction_note = Some(REDACTION_NOTE.to_string());
                 compile(&c.redaction)
             }

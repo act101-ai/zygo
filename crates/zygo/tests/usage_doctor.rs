@@ -506,7 +506,7 @@ fn usage_args_parse_table() {
     assert_eq!(s(&["--sync"]), Args { sync: true, ..Default::default() });
     assert_eq!(
         s(&["--session", "S1", "--since", "2026-11-18"]),
-        Args { session: Some("S1".into()), since: Some("2026-11-18".into()), sync: false, modules: false, plugins: false }
+        Args { session: Some("S1".into()), since: Some("2026-11-18".into()), sync: false, modules: false, plugins: false, json: false }
     );
 }
 
@@ -514,7 +514,7 @@ fn usage_args_parse_table() {
 fn usage_args_errors_are_usage_errors() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    let usage_text = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins]";
+    let usage_text = "zygo usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins] [--json]";
     for a in [&["--session"][..], &["--since"], &["--bogus"], &["S1"], &["--session", "a", "--session", "b"], &["--since", "a", "--since", "b"]] {
         let e = run(&p, a, None).unwrap_err();
         assert_eq!(e.downcast_ref::<UsageError>().unwrap_or_else(|| panic!("{a:?}: {e}")).0, usage_text, "{a:?}");

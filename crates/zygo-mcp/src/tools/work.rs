@@ -20,7 +20,10 @@ use crate::tool::{McpCtx, Tool, ToolDef, ToolError};
 /// in the core (D55).
 pub fn tools(ctx: &McpCtx) -> Vec<Box<dyn Tool>> {
     let Some(sd) = ctx.session_dir.as_ref() else { return Vec::new() };
-    let begin = super::plan::PluginTool::open(sd, &Paths::from_env(), "work_begin", Default::default());
+    let begin = match super::plugin::shared_pool() {
+        Some(pool) => super::plan::PluginTool::open_in_pool(pool, "work_begin"),
+        None => super::plan::PluginTool::open(sd, &Paths::from_env(), "work_begin", Default::default()),
+    };
     let sd2 = sd.clone();
     let verdict = WorkVerdict::new(
         Paths::from_env().usage_db,

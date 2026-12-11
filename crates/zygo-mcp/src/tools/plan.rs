@@ -36,6 +36,9 @@ const INVALID: &str = "Invalid params: ";
 /// no tool (D64 g: a precondition of the constructor, not a gate), and neither does a session without the plugin.
 pub fn tools(ctx: &McpCtx) -> Vec<Box<dyn Tool>> {
     let Some(sd) = ctx.session_dir.as_ref() else { return Vec::new() };
+    if let Some(pool) = super::plugin::shared_pool() {
+        return PluginTool::open_in_pool(pool, NAME).map(|t| Box::new(t) as Box<dyn Tool>).into_iter().collect();
+    }
     let paths = Paths::from_env();
     let secret = session_secret(&paths, sd);
     PlanStatus::open(sd, &paths, secret, Box::new(unix_now)).map(|t| Box::new(t) as Box<dyn Tool>).into_iter().collect()
@@ -88,14 +91,8 @@ pub struct PluginTool {
 }
 
 impl PluginTool {
-    /// The tool `name` of the plugin `zygo-work` of the session `sd` with the options `opts`; `None` when the session
-    /// has no such plugin tool or its tool list fails.
-    pub(crate) fn open(sd: &SessionDir, paths: &Paths, name: &str, opts: SessionOpts) -> Option<PluginTool> {
-        if !ActiveSet::load(sd).is_some_and(|s| s.plugins.iter().any(|p| p.name == PLUGIN)) {
-            return None;
-        }
-        let mut session = Session::open_with(sd, paths, super::plugin::git_builder(), opts);
-        // D64: the first-party plugin only, never a plugin of that name from another source.
+    pub(crate) fn open_in_pool(pool: Arc<Mutex<Session>>, name: &str) -> Option<PluginTool> {
+        let mut session = pool.lock().unwrap_or_else(|e| e.into_inner());
         let c = session.first_party_contribution(Point::Tool, PLUGIN, name)?;
         let defs = match session.call(&c, Call::ToolList) {
             Outcome::Contributed(Reply::Tools(defs)) => defs,
@@ -107,7 +104,18 @@ impl PluginTool {
         let d = defs.into_iter().find(|d| d.name == name)?;
         let input_schema = serde_json::from_str::<Value>(&d.input_schema).ok().filter(Value::is_object)?;
         let def = ToolDef { name: name.into(), description: d.description, input_schema };
-        Some(PluginTool { pool: Arc::new(Mutex::new(session)), contribution: c, def })
+        drop(session);
+        Some(PluginTool { pool, contribution: c, def })
+    }
+
+    /// The tool `name` of the plugin `zygo-work` of the session `sd` with the options `opts`; `None` when the session
+    /// has no such plugin tool or its tool list fails.
+    pub(crate) fn open(sd: &SessionDir, paths: &Paths, name: &str, opts: SessionOpts) -> Option<PluginTool> {
+        if !ActiveSet::load(sd).is_some_and(|s| s.plugins.iter().any(|p| p.name == PLUGIN)) {
+            return None;
+        }
+        let session = Session::open_with(sd, paths, super::plugin::git_builder(), opts);
+        Self::open_in_pool(Arc::new(Mutex::new(session)), name)
     }
 }
 

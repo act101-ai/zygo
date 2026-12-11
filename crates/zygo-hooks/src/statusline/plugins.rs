@@ -159,10 +159,22 @@ pub fn moved_runs(name: &str, text: &str) -> Option<Vec<(String, String)>> {
 /// or that misses 50 ms is absent (PH§6.5). The text passes the scrub of the HUD (`esc`, H-C6). A name of the fixed
 /// layout of line 2 (`order::LINE_2`) is on line 2; any other name is on line 1.
 pub fn plugin_segments(s: &mut Session, payload: &StatusPayload, width: u16) -> Vec<PluginSegment> {
+    plugin_segments_until(s, payload, width, None)
+}
+
+pub(crate) fn plugin_segments_until(
+    s: &mut Session,
+    payload: &StatusPayload,
+    width: u16,
+    deadline: Option<std::time::Instant>,
+) -> Vec<PluginSegment> {
     let status = payload.text();
     let contributions = s.contributions(Point::Segment, &|t| crate::toggle_on(s, t));
     let mut out = Vec::new();
     for c in contributions {
+        if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            break;
+        }
         let call = Call::Segment { status: status.clone(), width: u32::from(width) };
         let Outcome::Contributed(Reply::Segment(Some(seg))) = s.call(&c, call) else { continue };
         if segment_plugin(&c.name).is_some() {
@@ -229,11 +241,30 @@ pub fn apply(d: &mut HudData, session_dir: &Path, paths: &Paths, width: u16) {
 
 /// [`apply`] with the width and the icon set of the render from `render`, called only when the session has plugins.
 pub fn apply_with(d: &mut HudData, session_dir: &Path, paths: &Paths, render: impl FnOnce() -> (u16, IconSet)) {
-    let Some(mut s) = crate::plugin_session(&SessionDir::new(session_dir.to_path_buf()), paths) else { return };
+    apply_with_deadline(d, session_dir, paths, None, render);
+}
+
+/// [`apply_with`] bounded by `deadline`: returns immediately if the deadline has passed, and checks remaining budget
+/// before each segment call.
+pub(crate) fn apply_with_deadline(
+    d: &mut HudData,
+    session_dir: &Path,
+    paths: &Paths,
+    deadline: Option<std::time::Instant>,
+    render: impl FnOnce() -> (u16, IconSet),
+) {
+    if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+        return;
+    }
+    let sd = SessionDir::new(session_dir.to_path_buf());
+    let Some(mut s) = crate::plugin_session(&sd, paths) else { return };
     d.plugins_missing |= default_not_loaded(&s);
     d.plugin_lines = off_lines(&s, session_dir);
+    if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+        return;
+    }
     let (width, icons) = render();
-    d.plugins = plugin_segments(&mut s, &StatusPayload::with_icons(d, icons), width);
+    d.plugins = plugin_segments_until(&mut s, &StatusPayload::with_icons(d, icons), width, deadline);
 }
 
 /// D68: a plugin of the default set (`DEFAULT_SET`) in the session's set did not load at this open (its line ends

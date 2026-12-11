@@ -209,7 +209,7 @@ fn opencode_session_behaves_as_a_claude_code_session() {
 fn broken_user_config_stops_a_change_before_any_write() {
     let f = fx("[statusline\n", true);
     let (code, out, err) = f.cli("statusline line2 off", IN);
-    assert_eq!((code, out.as_str()), (1, ""));
+    assert_eq!((code, out.as_str()), (11, ""));
     assert!(err.starts_with("zygo statusline: "), "{err}");
     assert_eq!(f.overrides(), None);
     assert_eq!(f.config(), "[statusline\n");

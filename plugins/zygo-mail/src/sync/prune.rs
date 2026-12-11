@@ -101,6 +101,9 @@ pub fn run(wt: &Path, remote: &str, branch: &str, base: &str, meta: &TipMeta, de
         Pushed::Accepted => Ok(Pruned::Done { removed }),
         Pushed::Moved => Ok(Pruned::LeaseLost),
         Pushed::Split => Ok(Pruned::Split),
-        Pushed::Other(_) => Err(BranchError::Git(RunError::Failed, "push")),
+        Pushed::Other(_) => match branch::fetch(wt, remote, branch, deadline)? {
+            branch::Fetched::Tip(new_tip) if new_tip != base => Ok(Pruned::LeaseLost),
+            _ => Err(BranchError::Git(RunError::Failed, "push")),
+        },
     }
 }

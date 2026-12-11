@@ -8,21 +8,25 @@ fn is_base64_media(v: &Value) -> bool {
 }
 
 fn is_data_url(v: &Value) -> bool {
-    v.as_str().is_some_and(|s| s.starts_with("data:"))
+    let Some(s) = v.as_str() else { return false };
+    let Some(rest) = s.strip_prefix("data:image/") else { return false };
+    let Some((meta, _)) = rest.split_once(',') else { return false };
+    meta.ends_with(";base64")
 }
 
 /// RFC 6901 pointers of the subtrees the secret pass skips.
 pub fn excluded(body: &Value) -> HashSet<String> {
     let mut ex = HashSet::new();
     for (i, m) in body["messages"].as_array().into_iter().flatten().enumerate() {
+        let is_assistant = m["role"].as_str() == Some("assistant");
         for (j, b) in m["content"].as_array().into_iter().flatten().enumerate() {
             let p = format!("/messages/{i}/content/{j}");
             match b["type"].as_str() {
-                Some("thinking") => {
+                Some("thinking") if is_assistant => {
                     ex.insert(format!("{p}/thinking"));
                     ex.insert(format!("{p}/signature"));
                 }
-                Some("redacted_thinking") => {
+                Some("redacted_thinking") if is_assistant => {
                     ex.insert(format!("{p}/data"));
                 }
                 Some("image" | "document") if is_base64_media(b) => {

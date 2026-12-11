@@ -413,6 +413,17 @@ fn scope_is_by_json_path() {
     let r = format!("https://example.test/?k={R}");
     assert_eq!(b["messages"][0]["content"][0]["image_url"]["url"], json!(r));
     assert_eq!(b["messages"][0]["content"][1]["source"]["url"], json!(r));
+    // Non-image data: URLs and user-role thinking blocks are not excluded.
+    let mut b = json!({"messages": [{"role": "user", "content": [
+        {"type": "thinking", "thinking": k, "signature": k},
+        {"type": "redacted_thinking", "data": k},
+        {"type": "image_url", "image_url": {"url": format!("data:text/plain,{k}")}}
+    ]}]});
+    run(&mut b, &c).unwrap();
+    assert_eq!(b["messages"][0]["content"][0]["thinking"], json!(R));
+    assert_eq!(b["messages"][0]["content"][0]["signature"], json!(R));
+    assert_eq!(b["messages"][0]["content"][1]["data"], json!(R));
+    assert_eq!(b["messages"][0]["content"][2]["image_url"]["url"], json!(format!("data:text/plain,{R}")));
 }
 
 #[test]

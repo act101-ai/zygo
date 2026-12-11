@@ -2282,10 +2282,12 @@ mod tests {
     fn the_resume_command_reproduces_the_ws_run_launch() {
         // diff review round 3, findings 1-4; AU61
         let mut r = saved("claude-code".parse::<Agent>().unwrap());
-        // A pool member's pins have no flag (A§5.8): the command holds no `--passthrough`.
-        r.launch.pool = true;
-        let flags = "--profile 'p 1' --server 'http://127.0.0.1:8080/x'";
+        let flags_with_profile = "--profile 'p 1' --server 'http://127.0.0.1:8080/x'";
         let tail = "--yolo -- --resume='abc' '--model' 'm'";
+        assert_eq!(resume_command(&r, "abc", None), format!("env -u CLAUDE_CONFIG_DIR zygo claude {flags_with_profile} --compact '600k' {tail}"));
+        // A pool member's pins have no flag (A§5.8) and pool launches never apply a profile, so `--profile` is omitted.
+        r.launch.pool = true;
+        let flags = "--server 'http://127.0.0.1:8080/x'";
         assert_eq!(resume_command(&r, "abc", None), format!("env -u CLAUDE_CONFIG_DIR zygo claude {flags} --compact '600k' {tail}"));
         // The effective compaction (AU32, `ws::effective_compact`): `cleared` gives no flag, as `ws run` gives none.
         r.compact = Some(CompactOverride::Cleared);

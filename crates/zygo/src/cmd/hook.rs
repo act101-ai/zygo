@@ -229,6 +229,9 @@ fn plugin_replies(name: &str, input: &HookInput, ctx: &HookCtx) -> Option<Vec<se
 /// name.
 fn plugin_texts(name: &str, event: &str, input: &HookInput, ctx: &HookCtx) -> Option<Vec<(String, String)>> {
     let active = ActiveSet::load(ctx.session_dir).filter(|s| !s.plugins.is_empty())?;
+    if !zygo_plugin_host::session::active_declares_point(ctx.session_dir, &active, Point::Hook, Some(name)) {
+        return None;
+    }
     let git: GitBuilder = zygo_plugin_host::hardened_git();
     let mut session = Session::open(ctx.session_dir, ctx.paths, git);
     let toggle_on = |key: &str| toggle_on(&active, ctx.session_dir, key);

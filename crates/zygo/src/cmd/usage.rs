@@ -20,7 +20,7 @@ use zygo_launch::serve_client::{from_config, sync_pending, Unreachable};
 use super::verbs::{base, VerbCtx};
 use super::UsageError;
 
-const USAGE: &str = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins]";
+const USAGE: &str = "zygo usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins] [--json]";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
@@ -29,6 +29,7 @@ pub struct Args {
     pub sync: bool,
     pub modules: bool,
     pub plugins: bool,
+    pub json: bool,
 }
 
 pub fn parse(args: &[String]) -> Result<Args, UsageError> {
@@ -44,6 +45,7 @@ pub fn parse(args: &[String]) -> Result<Args, UsageError> {
             "--sync" if inline.is_none() => out.sync = true,
             "--modules" if inline.is_none() => out.modules = true,
             "--plugins" if inline.is_none() => out.plugins = true,
+            "--json" if inline.is_none() => out.json = true,
             "--session" | "--since" => {
                 let value = inline.or_else(|| it.next().cloned()).ok_or_else(bad)?;
                 let slot = if flag == "--session" { &mut out.session } else { &mut out.since };
@@ -181,6 +183,25 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
         } else {
             vec![]
         };
+        if a.json {
+            let items: Vec<serde_json::Value> = groups
+                .iter()
+                .map(|g| {
+                    serde_json::json!({
+                        "plugin_set": g.plugin_set,
+                        "plugins": g.plugins.iter().map(|p| serde_json::json!({"plugin": p.plugin, "version": p.version})).collect::<Vec<_>>(),
+                        "requests": g.requests,
+                        "input_tokens": g.input_tokens,
+                        "output_tokens": g.output_tokens,
+                        "cache_read_tokens": g.cache_read_tokens,
+                        "cache_write_tokens": g.cache_write_tokens,
+                        "estimated_usd": g.estimated_usd,
+                        "latency_ms": g.latency_ms,
+                    })
+                })
+                .collect();
+            return Ok(serde_json::to_string_pretty(&serde_json::json!({ "scope": scope, "plugin_sets": items }))?);
+        }
         return Ok(plugins_text(&scope, &groups));
     }
     if a.modules {
@@ -191,13 +212,51 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
             (ModuleReport::default(), NO_METRIC_ROWS.to_string())
         };
         let plugins = plugin_metrics(ctx, &rows, &|| merged.clone());
-        return Ok(modules_text_with(&scope, &r, &context_tokens, catalog.is_some(), &plugins));
+        let text = modules_text_with(&scope, &r, &context_tokens, catalog.is_some(), &plugins);
+        if a.json {
+            return Ok(serde_json::to_string_pretty(&serde_json::json!({ "scope": scope, "report": text }))?);
+        }
+        return Ok(text);
     }
     let (s, v) = if ctx.paths.usage_db.exists() {
         Store::open_read_only(&ctx.paths.usage_db).and_then(|st| st.report(&f, &price)).map_err(fail)?
     } else {
         (Summary::default(), Savings::default())
     };
+    if a.json {
+        let by_role_model: Vec<serde_json::Value> = s
+            .by_role_model
+            .iter()
+            .map(|r| {
+                serde_json::json!({
+                    "role": r.role,
+                    "model": r.model,
+                    "requests": r.requests,
+                    "input_tokens": r.input_tokens,
+                    "output_tokens": r.output_tokens,
+                    "cache_read_tokens": r.cache_read_tokens,
+                    "cache_write_tokens": r.cache_write_tokens,
+                    "estimated_usd": r.estimated_usd,
+                })
+            })
+            .collect();
+        return Ok(serde_json::to_string_pretty(&serde_json::json!({
+            "scope": scope,
+            "requests": s.requests,
+            "input_tokens": s.input_tokens,
+            "output_tokens": s.output_tokens,
+            "cache_read_tokens": s.cache_read_tokens,
+            "cache_write_tokens": s.cache_write_tokens,
+            "cache_read_share": s.cache_read_share,
+            "estimated_usd": s.estimated_usd,
+            "bytes_trimmed": s.bytes_trimmed,
+            "tokens_trimmed_estimate": s.bytes_trimmed.div_ceil(BYTES_PER_TOKEN),
+            "compaction_signals": s.compaction_signals,
+            "compactions_observed": s.compactions_observed,
+            "guard_events": s.guard_events,
+            "by_role_model": by_role_model,
+        }))?);
+    }
     let mut o = String::new();
     let share = if s.input_tokens + s.cache_read_tokens + s.cache_write_tokens > 0 { Some(s.cache_read_share) } else { None };
     let events: Vec<String> = s.guard_events.iter().flat_map(|(g, ls)| ls.iter().map(move |(l, n)| format!("{} {} {n}", esc(g), esc(l)))).collect();

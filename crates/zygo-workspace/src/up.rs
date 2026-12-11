@@ -1219,6 +1219,28 @@ pub fn taken_keys(ws: Option<&Workspace>, reset: bool) -> BTreeSet<String> {
     }
 }
 
+/// Whether a repository-defined pane `cwd` resolves via symlink outside `main_root` and all `worktrees`.
+fn repo_cwd_escaped(cwd: &Path, main_root: &Path, worktrees: &[Worktree]) -> bool {
+    let mut roots: Vec<PathBuf> = Vec::with_capacity(1 + worktrees.len());
+    if let Ok(c) = fs::canonicalize(main_root) {
+        roots.push(c);
+    }
+    for wt in worktrees {
+        if let Ok(c) = fs::canonicalize(&wt.path) {
+            roots.push(c);
+        }
+    }
+    if roots.is_empty() {
+        return false;
+    }
+    for anc in cwd.ancestors() {
+        if let Ok(resolved) = fs::canonicalize(anc) {
+            return !roots.iter().any(|r| resolved.starts_with(r));
+        }
+    }
+    false
+}
+
 /// The loadout plan (W§8.1 step 7, first case).
 fn loadout_plan(opts: &UpOpts, t: &Target, ws: Option<&Workspace>, repo_read: bool, report: &mut Report, err: &mut dyn Write) -> Result<Plan, Exit> {
     let mut plan = choose(opts, t, repo_read, err)?;
@@ -1243,6 +1265,13 @@ fn loadout_plan(opts: &UpOpts, t: &Target, ws: Option<&Workspace>, repo_read: bo
     for (wi, pw) in plan.windows.iter().enumerate() {
         let mut panes = Vec::with_capacity(pw.panes.len());
         for (pi, pp) in pw.panes.iter().enumerate() {
+            if pp.definition.is_some() && repo_cwd_escaped(&pp.cwd, &t.main_root, &t.worktrees) {
+                return Err(fail(format!(
+                    "zygo: loadout {}: pane cwd {} escapes the repository via a symlink; nothing started",
+                    esc(&plan.loadout),
+                    esc(&pp.cwd.display().to_string())
+                )));
+            }
             let mut key = new_pane_key();
             while taken.contains(&key) {
                 key = new_pane_key();
@@ -1746,14 +1775,23 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     }
     let chosen = server(&opts.tmux, saved_before.as_deref(), opts.tmux_env.as_deref()).socket().map(Path::to_path_buf);
     let planned_keys: BTreeSet<String> = plan.windows.iter().flat_map(|w| w.panes.iter().map(|p| p.key.clone())).collect();
-    // Round 3 R3-8, WS§6.3 item 5: `tmux_socket` and `slice` as they were under `lock` before this write, for the undo.
-    let mut before: (Option<PathBuf>, Option<String>) = (None, None);
+    // Round 3 R3-8, WS§6.3 item 5: `tmux_socket`, `slice`, and `auto_enlisted` as they were under `lock` before this write, for the undo.
+    let mut before: (Option<PathBuf>, Option<String>, bool) = (None, None, false);
+    let mut clash_line: Option<String> = None;
     // Round 3 R3-4: each record that this write deleted, whole, so the undo can put it back.
     let mut forgotten: BTreeMap<String, MemberRecord> = BTreeMap::new();
+    let planned_names: Vec<String> =
+        if plan.from_loadout { plan.fresh.values().filter_map(|m| m.valid_name().map(String::from)).collect() } else { Vec::new() };
     fire(store.dir(), "before_plan_write").map_err(tmux_err)?;
     let written = store
         .update(LOCK_WAIT, &mut |cur| {
-            before = (cur.tmux_socket.clone(), cur.slice.clone());
+            let names: Vec<String> =
+                if plan.from_loadout { planned_names.clone() } else { cur.panes.iter().filter_map(|p| p.valid_name().map(String::from)).collect() };
+            if let Some(line) = direct_name_clash(&store, cur, &names) {
+                clash_line = Some(line);
+                return Ok(());
+            }
+            before = (cur.tmux_socket.clone(), cur.slice.clone(), cur.auto_enlisted);
             forgotten.clear();
             cur.name = name.clone();
             cur.tmux_session = session.clone();
@@ -1837,6 +1875,9 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
             Ok(())
         })
         .map_err(write_err)?;
+    if let Some(line) = clash_line {
+        return Err(fail(line));
+    }
     if let Some(l) = &plan.pool_line {
         say(err, l);
     }
@@ -1849,7 +1890,7 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
     // that step 8 stored (R3-8): `tmux_socket` and `slice` go back to their values before the write when it changed them
     // (WS§6.3 item 5). Then the `snapshot.pending` check on the state it wrote (R3-7).
     let forgotten = &forgotten;
-    let (socket_before, slice_before) = &before;
+    let (socket_before, slice_before, auto_enlisted_before) = &before;
     let (socket_written, slice_written) = (written.tmux_socket.clone(), written.slice.clone());
     let undo = |err: &mut dyn Write, code: i32, message: String| {
         let mut older = false;
@@ -1867,6 +1908,9 @@ fn build(opts: &UpOpts, target: Target, out: &mut dyn Write, err: &mut dyn Write
                     }
                     if *slice_before != slice_written {
                         c.slice = slice_before.clone();
+                    }
+                    if *auto_enlisted_before {
+                        c.auto_enlisted = true;
                     }
                     Ok(())
                 })

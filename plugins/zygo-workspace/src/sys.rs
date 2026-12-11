@@ -124,7 +124,10 @@ pub fn is_dir(p: &Path) -> bool {
 /// UTF-8. In the component: `probe.cgroup` (a WASI guest cannot open `/proc`).
 pub fn cgroup_text(proc_dir: &Path, pid: &str) -> Option<String> {
     #[cfg(target_arch = "wasm32")]
-    return crate::bindings::zygo::host1_1_0::probe::cgroup(&proc_dir.to_string_lossy(), pid);
+    {
+        let _ = proc_dir;
+        return crate::bindings::zygo::host1_1_0::probe::cgroup(pid);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
         use std::io::Read;

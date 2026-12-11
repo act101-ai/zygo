@@ -507,9 +507,9 @@ fn end_rows_replaces_and_keeps_or_clears_the_mark() {
     let d = tempfile::tempdir().unwrap();
     let local = local_store(&d);
     local.insert_requests(&[row("A1", "alice")]).unwrap(); // a partial earlier sync; nothing marked yet
-    assert_eq!(end_rows(&local, "A1", Ok(Rows { rows: vec![row("A1", "alice"), row("A1", "alice")], complete: true })), Ok(()));
+    assert_eq!(end_rows(&local, "A1", Ok(Rows { rows: vec![row("A1", "alice"), row("A1", "alice")], plugin_sets: vec![], complete: true })), Ok(()));
     assert_eq!(local.requests_for_session("A1").unwrap().len(), 2); // replaced, not skipped
-    assert_eq!(end_rows(&local, "B1", Ok(Rows { rows: vec![row("B1", "alice")], complete: false })), Err(RowsEnd::Incomplete));
+    assert_eq!(end_rows(&local, "B1", Ok(Rows { rows: vec![row("B1", "alice")], plugin_sets: vec![], complete: false })), Err(RowsEnd::Incomplete));
     assert_eq!(local.requests_for_session("B1").unwrap().len(), 1);
     let gone = ClientError::Reply { status: 401, code: "zygo_session_unknown".into(), message: String::new() };
     assert_eq!(end_rows(&local, "C1", Err(gone)), Ok(()));

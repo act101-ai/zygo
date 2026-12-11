@@ -359,10 +359,8 @@ fn record_session(c: &Ctx, id: Option<&str>, zygo: &Path) {
 pub(crate) fn record_agent_session(paths: &Paths, session: &str, id: Option<&str>, replace: bool, log_to: Option<&SessionDir>) {
     let Some(id) = id else { return };
     let store = RestoreStore::at(paths);
-    if !replace && store.list().iter().any(|r| r.zygo_session == session && r.agent_session.is_some()) {
-        return;
-    }
-    if let (Err(e), Some(dir)) = (store.set_agent_session(session, id), log_to) {
+    let res = if replace { store.set_agent_session(session, id) } else { store.set_agent_session_if_none(session, id) };
+    if let (Err(e), Some(dir)) = (res, log_to) {
         slog(dir, "session-start", &format!("restore record: {e}"));
     }
 }
@@ -655,6 +653,7 @@ mod tests {
             resuming: None,
             agent_pid: None,
             agent_token: None,
+            name: None,
         }
     }
 

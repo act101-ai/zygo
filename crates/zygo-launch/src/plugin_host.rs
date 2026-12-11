@@ -11,7 +11,7 @@ use zygo_core::esc;
 use zygo_core::paths::Paths;
 use zygo_core::plugin_set::{ActivePlugin, ActiveSet, CopyEntry, CopyFile, CopyRecord};
 use zygo_core::session_dir::SessionDir;
-use zygo_plugin_host::cache::{self, Cache};
+use zygo_plugin_host::cache::Cache;
 use zygo_plugin_host::session::cache_dir;
 use zygo_plugin_host::{Epoch, Host, HostOpts, MemoryLog, PluginSource, HOST_INTERFACE};
 use zygo_plugins::select::{PluginId, Selection};
@@ -82,9 +82,9 @@ pub fn select(
                 continue;
             }
         };
-        // PH§6.2: the first launch after a sync compiles; a later launch finds the file. A bad file is compiled again
-        // by the process that loads it.
-        if !cache_dir(paths).join(cache::file_name(&src.digest)).is_file()
+        // PH§6.2: the first launch after a sync compiles; a later launch finds a trusted file. An untrusted or
+        // missing file is compiled again.
+        if !cache.is_trusted(&src)
             && let Err(e) = cache.precompile(host, &src)
         {
             lines.push(format!("plugin {id}: not compiled: {}; plugin off", esc(&format!("{e:#}"))));
@@ -117,6 +117,10 @@ pub fn select(
         });
     }
     drop(lock);
+    // Prune stale `.cwasm` files (old engine builds or digests no longer in the plugin store).
+    let mut keep: std::collections::HashSet<String> = store::state(&paths.plugin_store).plugins.into_iter().filter_map(|p| p.entry.digest).collect();
+    keep.extend(set.plugins.iter().map(|p| p.digest.clone()));
+    let _ = cache.prune(&keep);
     if !record.plugins.is_empty()
         && let Err(e) = record.save(sd)
     {

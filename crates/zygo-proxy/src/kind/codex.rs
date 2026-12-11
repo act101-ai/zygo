@@ -335,18 +335,22 @@ pub fn current_without_endpoint(dir: &Path, now: SystemTime) -> Result<Option<Lo
     current(dir, None, now, &|_, _| panic!("a POST without an endpoint"))
 }
 
-/// The POST of a refresh body with `http`: JSON, the answer read up to `ANSWER_MAX` bytes.
+/// The POST of a refresh body with `http`: JSON, bounded by `POST_READ_TIMEOUT`, answer read up to `ANSWER_MAX` bytes.
 pub(crate) async fn post(http: &reqwest::Client, url: &Url, body: Vec<u8>) -> Result<(u16, Vec<u8>), ()> {
-    let mut r = http.post(url.clone()).header("content-type", "application/json").body(body).send().await.map_err(|_| ())?;
-    let status = r.status().as_u16();
-    let mut out = Vec::new();
-    while let Some(chunk) = r.chunk().await.map_err(|_| ())? {
-        if out.len() + chunk.len() > ANSWER_MAX {
-            return Ok((status, Vec::new()));
+    tokio::time::timeout(POST_CONNECT_TIMEOUT + POST_READ_TIMEOUT, async {
+        let mut r = http.post(url.clone()).header("content-type", "application/json").body(body).send().await.map_err(|_| ())?;
+        let status = r.status().as_u16();
+        let mut out = Vec::new();
+        while let Some(chunk) = r.chunk().await.map_err(|_| ())? {
+            if out.len() + chunk.len() > ANSWER_MAX {
+                return Ok((status, Vec::new()));
+            }
+            out.extend_from_slice(&chunk);
         }
-        out.extend_from_slice(&chunk);
-    }
-    Ok((status, out))
+        Ok((status, out))
+    })
+    .await
+    .map_err(|_| ())?
 }
 
 /// The steps of `refresh` after its endpoint check, with the wait for each lock set to `wait`; the token endpoint is

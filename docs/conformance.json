@@ -440,24 +440,9 @@
         "A-7": {
           "tier": "standard",
           "grade": "partial",
-          "value": 0.5,
+          "value": 0.875,
           "url": "https://opencode.ai/docs/plugins/",
           "missing": [
-            {
-              "criterion": "A-7.2",
-              "text": "File-read text output over the threshold, the same.",
-              "reason": "The plugin trims shell output only: client::opencode::normalize (reached through Agent::spec().hook_input) gives a tool_response only for shell, so read output reaches the model whole"
-            },
-            {
-              "criterion": "A-7.3",
-              "text": "Search and listing tool output, the same.",
-              "reason": "The plugin trims shell output only: client::opencode::normalize (reached through Agent::spec().hook_input) gives a tool_response only for shell, so grep, glob and list output reaches the model whole"
-            },
-            {
-              "criterion": "A-7.4",
-              "text": "Web-fetch output, the same (`n/a` for a client with no such tool).",
-              "reason": "OpenCode 2.4.3 has a webfetch tool (the tools of session.context in fixtures/opencode/plugin-hooks.json), but client::opencode::normalize (reached through Agent::spec().hook_input) gives a tool_response only for shell, so webfetch output is never trimmed"
-            },
             {
               "criterion": "A-7.7",
               "text": "A Bash call that exits with a code that is not 0 reaches the model through output shaping too, with the client's exit-code line, when it sends one, kept first and not counted (output shaping design O§7.12, O§7.13 If PO1 holds).",
@@ -542,16 +527,10 @@
         },
         "A-20": {
           "tier": "standard",
-          "grade": "partial",
-          "value": 0.5,
+          "grade": "full",
+          "value": 1.0,
           "url": "https://opencode.ai/docs/permissions/",
-          "missing": [
-            {
-              "criterion": "A-20.2",
-              "text": "A role can have a turn cap.",
-              "reason": "limits.subagent_max_turns reaches only Claude Code (maxTurns in claude_code.rs); zygo writes no OpenCode agent steps key, though OpenCode has one (Q2)"
-            }
-          ],
+          "missing": [],
           "na": []
         },
         "WA-1": {
@@ -694,11 +673,11 @@
           "applicable": 20
         },
         "standard": {
-          "full": 5,
-          "partial": 7,
+          "full": 6,
+          "partial": 6,
           "none": 0,
           "na": 0,
-          "met": 27,
+          "met": 31,
           "applicable": 40
         },
         "extra": {
@@ -710,11 +689,11 @@
           "applicable": 20
         },
         "total": {
-          "full": 15,
-          "partial": 9,
+          "full": 16,
+          "partial": 8,
           "none": 2,
           "na": 0,
-          "met": 61,
+          "met": 65,
           "applicable": 80
         },
         "bar": {
@@ -727,9 +706,9 @@
         "release": "supported"
       },
       "score": {
-        "total": 84,
+        "total": 86,
         "core": 96,
-        "standard": 75,
+        "standard": 82,
         "extra": 63
       }
     }

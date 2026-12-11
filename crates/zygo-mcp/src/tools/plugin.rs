@@ -20,7 +20,28 @@ use zygo_plugin_host::{Call, Contribution, GitBuilder, Outcome, Point, Reply};
 use crate::tool::{McpCtx, Tool, ToolDef, ToolError};
 
 /// The plugins of a session, shared by its plugin tools.
-type Pool = Arc<Mutex<Session>>;
+pub(crate) type Pool = Arc<Mutex<Session>>;
+
+thread_local! {
+    static SHARED_POOL: std::cell::RefCell<Option<Pool>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) struct PoolGuard;
+
+impl Drop for PoolGuard {
+    fn drop(&mut self) {
+        SHARED_POOL.with(|c| *c.borrow_mut() = None);
+    }
+}
+
+pub(crate) fn with_shared_pool(pool: Pool) -> PoolGuard {
+    SHARED_POOL.with(|c| *c.borrow_mut() = Some(pool));
+    PoolGuard
+}
+
+pub(crate) fn shared_pool() -> Option<Pool> {
+    SHARED_POOL.with(|c| c.borrow().clone())
+}
 
 /// One stderr line of the MCP server. A closed or full stderr is ignored.
 fn note(msg: &str) {
@@ -40,8 +61,14 @@ pub fn open(ctx: &McpCtx, paths: &Paths, git: GitBuilder) -> Option<Session> {
     if set.plugins.is_empty() {
         return None;
     }
-    // `probe.idle` (host 1.3.0): the core idle rules over the session folders; the plugin `zygo-mail` wakes with it.
-    let opts = SessionOpts { idle: Some(crate::idle::core_idle(paths.sessions_dir.clone())), ..Default::default() };
+    // `probe.idle` (host 1.3.0): the core idle rules over the session folders; `zygo-mail` wakes with it.
+    // `secrets.text-check`: shared with `plan_status` so all MCP plugin tools reuse one Wasmtime session pool.
+    let repo = zygo_core::session_view::SessionView::load(dir).ok().and_then(|v| v.repo_root).map(std::path::PathBuf::from);
+    let opts = SessionOpts {
+        idle: Some(crate::idle::core_idle(paths.sessions_dir.clone())),
+        text_secret: Some(zygo_plugin_host::session::text_secret_loader(paths, dir, repo)),
+        ..Default::default()
+    };
     Some(Session::open_with(dir, paths, git, opts))
 }
 
@@ -73,7 +100,12 @@ fn first_party_owns(session: &Session, c: &Contribution) -> bool {
 /// definition of each tool is the entry of its name in the plugin's `list()`. A plugin whose `list()` is empty lists no
 /// tool, with no line (its tools depend on the session: `zygo-mail` lists none outside a workspace member, AU58). Else
 /// a tool with no entry, or whose schema is not a JSON object, is not listed, with one stderr line; so are the tools of a plugin whose `list()` faults.
-pub fn tools(ctx: &McpCtx, mut session: Session) -> Vec<PluginTool> {
+pub fn tools(ctx: &McpCtx, session: Session) -> Vec<PluginTool> {
+    tools_in_pool(ctx, Arc::new(Mutex::new(session)))
+}
+
+pub(crate) fn tools_in_pool(ctx: &McpCtx, pool: Pool) -> Vec<PluginTool> {
+    let mut session = pool.lock().unwrap_or_else(|e| e.into_inner());
     let mut contributions = crate::tools::with_host(ctx, |h| session.contributions(Point::Tool, &|k| toggle_on(h, k)));
     contributions.retain(|c| client_lists(ctx, &c.name) && !crate::tools::shimmed(&c.name) && first_party_owns(&session, c));
     let mut listed: Vec<(String, Option<Vec<zygo_plugin_host::ToolDef>>)> = Vec::new();
@@ -113,7 +145,7 @@ pub fn tools(ctx: &McpCtx, mut session: Session) -> Vec<PluginTool> {
         let def = ToolDef { name: c.name.clone(), description: d.description.clone(), input_schema: schema };
         parts.push((c, plugin, def));
     }
-    let pool: Pool = Arc::new(Mutex::new(session));
+    drop(session);
     for (contribution, plugin, def) in parts {
         made.push(PluginTool { pool: pool.clone(), contribution, plugin, def });
     }

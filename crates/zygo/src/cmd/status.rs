@@ -143,8 +143,38 @@ pub fn client_lines(view: &SessionView, cache_dir: &Path) -> Vec<String> {
     out
 }
 
-pub fn verb(ctx: &VerbCtx, _args: &[String]) -> anyhow::Result<String> {
-    run(ctx, repo_top().as_deref(), hide_window(ctx), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
+    let json = match args {
+        [] => false,
+        [a] if a == "--json" => true,
+        _ => return Err(super::UsageError("usage: zygo status [--json]".into()).into()),
+    };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let text = run(ctx, repo_top().as_deref(), hide_window(ctx), now)?;
+    if !json {
+        return Ok(text);
+    }
+    let mut fields = serde_json::Map::new();
+    let mut updates = Vec::new();
+    let mut plan_lines = Vec::new();
+    for line in text.lines() {
+        if let Some((k, v)) = line.split_once(": ") {
+            match k {
+                "update" => updates.push(serde_json::Value::String(v.to_string())),
+                "plan" => plan_lines.push(serde_json::Value::String(v.to_string())),
+                _ => {
+                    fields.insert(k.to_string(), serde_json::Value::String(v.to_string()));
+                }
+            }
+        }
+    }
+    if !updates.is_empty() {
+        fields.insert("updates".into(), serde_json::Value::Array(updates));
+    }
+    if !plan_lines.is_empty() {
+        fields.insert("plan".into(), serde_json::Value::Array(plan_lines));
+    }
+    Ok(serde_json::to_string_pretty(&serde_json::Value::Object(fields))?)
 }
 
 #[cfg(test)]

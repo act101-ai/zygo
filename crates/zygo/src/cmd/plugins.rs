@@ -15,7 +15,7 @@ use zygo_plugins::sync::{sync_one_with, sync_with, SyncOpts, TOTAL};
 use super::verbs::VerbCtx;
 use super::UsageError;
 
-const USAGE: &str = "zygo plugins: usage: plugins [list|enable|disable|approve <m>:<p>] | sync";
+const USAGE: &str = "zygo plugins: usage: plugins [list|ls [--json]|enable|disable|approve <m>:<p>|check <dir>] | sync";
 
 pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     use super::update::PromptIo;
@@ -68,19 +68,35 @@ pub fn run_term(
     tty: bool,
 ) -> anyhow::Result<String> {
     let yes = args.iter().any(|a| a == "--yes");
-    let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--yes").collect();
+    let json = args.iter().any(|a| a == "--json");
+    let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--yes" && *a != "--json").collect();
+    if let ["check", dir] = words.as_slice() {
+        if ctx.slash {
+            return Ok(format!("run in your shell: zygo plugins check {dir}"));
+        }
+        let r = zygo_plugins::check::check_dir(std::path::Path::new(dir));
+        let rendered = r.render();
+        if r.ok() {
+            return Ok(rendered.trim_end_matches('\n').to_string());
+        }
+        super::print_out(&rendered);
+        bail!("zygo plugins check: check failed for {}", zygo_core::esc(dir));
+    }
     let load_cfg = || -> anyhow::Result<Merged> {
         let lc = LoadContext { paths: ctx.paths.clone(), repo: None, team: team.clone() };
         match &builtin {
             None => load(&lc),
             Some(b) => load_with_builtin(&lc, b.clone()),
         }
-        .map_err(|e| anyhow!("zygo plugins: {e}"))
+        .map_err(|e| super::verbs::ConfigInvalidError(format!("zygo plugins: {e}")).into())
     };
     let id = |s: &str| s.parse::<PluginId>().map_err(|_| anyhow::Error::new(UsageError(USAGE.into())));
     match words.as_slice() {
-        [] | ["list"] => {
+        [] | ["list"] | ["ls"] => {
             let lines = list(&load_cfg()?, None, &ctx.paths, std::env::var_os("PATH").as_deref());
+            if json {
+                return Ok(serde_json::to_string_pretty(&serde_json::json!({ "plugins": lines }))?);
+            }
             Ok(if lines.is_empty() { "no plugins".to_string() } else { lines.join("\n") })
         }
         ["sync"] => {
@@ -396,7 +412,7 @@ mod tests {
 
     const WIDE: Duration = Duration::from_secs(120);
     const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    const USAGE: &str = "zygo plugins: usage: plugins [list|enable|disable|approve <m>:<p>] | sync";
+    const USAGE: &str = "zygo plugins: usage: plugins [list|ls [--json]|enable|disable|approve <m>:<p>|check <dir>] | sync";
     const REFUSED: &str = "approval is not available inside an agent session; run it in your own shell: zygo plugins approve team:demo";
 
     fn ctx(slash: bool, session: bool) -> (VerbCtx, TempDir) {

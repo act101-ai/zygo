@@ -818,6 +818,7 @@ impl Session<'_> {
             args: args_without(&opts.args, self.preassigned.as_ref()),
             flags: launch_flags(opts),
             agent_pid: Some(agent_pid),
+            name: opts.enlist_name.clone(),
         };
         match crate::restore::Open::write(zygo_core::restore_record::RestoreStore::at(&opts.paths), start) {
             Ok(open) => {
@@ -1097,6 +1098,7 @@ impl Session<'_> {
             }
         };
         marks.spawned.set(true);
+        signals::set_child(&child);
         if opts.restore {
             self.write_restore(adapter, marks, child.id() as i32);
         }

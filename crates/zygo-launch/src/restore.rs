@@ -41,6 +41,7 @@ pub(crate) struct Start {
     pub flags: Vec<String>,
     /// The pid of the agent child: the agent can outlive a launcher that is killed, and a restore must not start a second one.
     pub agent_pid: Option<i32>,
+    pub name: Option<String>,
 }
 
 #[cfg(unix)]
@@ -80,6 +81,7 @@ impl Open {
             resuming: None,
             agent_pid: s.agent_pid,
             agent_token: s.agent_pid.and_then(start_token),
+            name: s.name,
         };
         store.write(&rec)?;
         Ok(Open { store, session: s.session })
@@ -119,6 +121,7 @@ mod tests {
             branch: None,
             args: vec![],
             flags: vec![],
+            name: None,
             agent_pid: None,
         }
     }

@@ -11,8 +11,8 @@
 # stays a core verb of `base` (it writes a toggle).
 #
 # The rights are the rights of D45 for `zygo-work` (host-extension.md §3), with `work_units` of D32: the probe of the
-# paths the scope guard resolves outside the roots, the message file a guarded commit names
-# (`work-units.read-tail`), and git (`git-ext`). The hooks and the verbs write their files in the session
+# paths the scope guard resolves outside the roots, and the message file a guarded commit names
+# (`work-units.read-tail`). The hooks and the verbs write their files in the session
 # folder. Every plugin gets `clock` and `secrets` (the secret pass of `plan_status` and `plan report`,
 # `secrets.text-check`).
 name = "zygo-work"
@@ -22,7 +22,6 @@ wasm = "plugin.wasm"
 toggle = "work_units"
 probe = true
 work_units = true
-git = true
 # D56: the contributions of the always-on module `plan` that the toggle `work_units` does not gate
 # (the tool `plan_status` keeps its gate `also: ["work_units"]`).
 ungated = [

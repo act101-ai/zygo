@@ -52,8 +52,17 @@ pub fn open(ctx: &McpCtx, paths: &Paths, zygo: Option<PathBuf>) -> Option<Worksp
     if !ActiveSet::load(dir).is_some_and(|s| s.plugins.iter().any(|p| p.name == PLUGIN)) {
         return None;
     }
-    let opts = SessionOpts { zygo_program: zygo, ..Default::default() };
-    let mut session = Session::open_with(dir, paths, super::plugin::git_builder(), opts);
+    let pool = match zygo {
+        None => super::plugin::shared_pool().unwrap_or_else(|| {
+            let opts = SessionOpts::default();
+            Arc::new(Mutex::new(Session::open_with(dir, paths, super::plugin::git_builder(), opts)))
+        }),
+        Some(zygo) => {
+            let opts = SessionOpts { zygo_program: Some(zygo), ..Default::default() };
+            Arc::new(Mutex::new(Session::open_with(dir, paths, super::plugin::git_builder(), opts)))
+        }
+    };
+    let mut session = pool.lock().unwrap_or_else(|e| e.into_inner());
     // D64: the first-party plugin only, never a plugin of that name from another source.
     let c = session.first_party_contribution(Point::Tool, PLUGIN, NAME)?;
     let defs = match session.call(&c, Call::ToolList) {
@@ -66,7 +75,8 @@ pub fn open(ctx: &McpCtx, paths: &Paths, zygo: Option<PathBuf>) -> Option<Worksp
     let d = defs.into_iter().find(|d| d.name == NAME)?;
     let input_schema = serde_json::from_str::<Value>(&d.input_schema).ok().filter(Value::is_object)?;
     let def = ToolDef { name: NAME.into(), description: d.description, input_schema };
-    Some(WorkspaceDown { pool: Arc::new(Mutex::new(session)), contribution: c, def })
+    drop(session);
+    Some(WorkspaceDown { pool, contribution: c, def })
 }
 
 /// The definitions of the row, with no session (FM§6.15). The same definition for each member kind: `tools` gates a
