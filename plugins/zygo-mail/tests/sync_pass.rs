@@ -395,6 +395,42 @@ fn two_bootstraps_give_one_root() {
     assert_eq!(git(&r.bare, &["for-each-ref", "--format=%(refname)", "refs/heads/zygo/"]), "refs/heads/zygo/mail");
 }
 
+#[test] // S§19 #8c, S§6.4: the two first pushes overlap on the remote
+fn two_bootstraps_whose_pushes_overlap_give_one_root() {
+    let _g = exclusive();
+    let (r, a, b) = machines();
+    knows(&a, "b", "bob");
+    knows(&b, "a", "alice");
+    let ida = send(&a, "alice", ("bob", "b"), "from a");
+    let idb = send(&b, "bob", ("alice", "a"), "from b");
+    let (b, bare) = (Arc::new(b), r.bare.clone());
+    let b2 = b.clone();
+    let mut done = false;
+    // B makes the branch; the remote hides it until A's push has read the refs: a pre-receive hook puts it back,
+    // so A's create meets a branch that exists, as when two pushes run at once ("[remote rejected] (reference
+    // already exists)").
+    let h = Hook::new(move |p| {
+        if p == "before_push" && !done {
+            done = true;
+            run(&plain_env(&b2), WS_ID, Mode::Child).unwrap();
+            let ref_name = format!("refs/heads/{BRANCH}");
+            let tip = git(&bare, &["rev-parse", &ref_name]);
+            git(&bare, &["update-ref", "-d", &ref_name]);
+            let hook = bare.join("hooks").join("pre-receive");
+            let env_off = "env -u GIT_QUARANTINE_PATH -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES";
+            fs::create_dir_all(hook.parent().unwrap()).unwrap();
+            fs::write(&hook, format!("#!/bin/sh\nrm -f \"$0\"\n{env_off} git update-ref {ref_name} {tip}\n")).unwrap();
+            fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        Ok(())
+    });
+    run(&hook_env(&a, h), WS_ID, Mode::Cli).unwrap();
+    let tip = r.tip(BRANCH).unwrap();
+    assert_eq!(git(&r.bare, &["rev-list", "--max-parents=0", &tip]).lines().count(), 1);
+    assert!(tip_file(&r, BRANCH, &format!("bob@b/{ida}.json")).is_some());
+    assert!(tip_file(&r, BRANCH, &format!("alice@a/{idb}.json")).is_some());
+}
+
 #[test] // S§19 #7a, S§8.3 step 7, S§14 Hostile branch
 fn branch_without_marker_stops() {
     let _g = shared();
