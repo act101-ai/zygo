@@ -65,7 +65,11 @@ pub fn run_in(input: &HookInput, ctx: &HookCtx, paths: &Paths) -> anyhow::Result
         return Ok(HookOutput::None);
     }
     let cwd = hooks::cwd_of(input)?;
-    let merged = if hooks::units_on(ctx, &cwd) { (ctx.config)(&cwd) } else { None };
+    let merged = match hooks::units_flag(ctx) {
+        Some(true) => (ctx.config)(&cwd),
+        Some(false) => None,
+        None => (ctx.config)(&cwd).filter(|m| m.config.features.toggle("work_units") == Some(true)),
+    };
     match merged {
         Some(m) => guard_tool(input, Some((&policy(&m, ctx.session_dir, &top(&cwd)), m.config.navigation.lines)), ctx, paths),
         None => guard_tool(input, None, ctx, paths),
@@ -124,6 +128,9 @@ pub(crate) fn git_builder() -> GitBuilder {
 /// `zygo-work` read (`work-units.facts`, PH-24).
 fn plugin_guards(sd: &SessionDir, paths: &Paths, facts: String) -> Option<(Session, ActiveSet, Vec<PluginGuard>)> {
     let active = ActiveSet::load(sd).filter(|s| !s.plugins.is_empty())?;
+    if !zygo_plugin_host::session::active_declares_point(sd, &active, Point::Guard, None) {
+        return None;
+    }
     let opts = SessionOpts { work_facts: Some(facts), ..Default::default() };
     let mut session = Session::open_with(sd, paths, git_builder(), opts);
     let rows = plugin_guard_rows(&mut session);

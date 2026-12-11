@@ -114,8 +114,11 @@ fn split_cells(line: &str) -> Vec<String> {
     if let Some(rest) = body.strip_prefix('|') {
         body = rest;
     }
-    if body.ends_with('|') && !body.ends_with("\\|") {
-        body = &body[..body.len() - 1];
+    if body.ends_with('|') {
+        let backslashes = body[..body.len() - 1].chars().rev().take_while(|&c| c == '\\').count();
+        if backslashes % 2 == 0 {
+            body = &body[..body.len() - 1];
+        }
     }
     let chars: Vec<char> = body.chars().collect();
     let mut cells = Vec::new();
@@ -197,7 +200,17 @@ struct Row {
 /// The node rows of one file (`parse_rows`, `WG:220-229`, and the state rule of `WG:447`);
 /// `None` for a row that does not have six cells, an id that does not match `ID_RE`, or a
 /// state that does not match `STATE_RE` (SL§6.6 "A malformed graph shows nothing").
+fn has_conflict_markers(text: &str) -> bool {
+    text.lines().any(|raw| {
+        let line = raw.trim_end();
+        line.starts_with("<<<<<<<") || line == "=======" || line.starts_with(">>>>>>>") || line.starts_with("|||||||")
+    })
+}
+
 fn parse_rows(text: &str) -> Option<Vec<Row>> {
+    if has_conflict_markers(text) {
+        return None;
+    }
     table_rows(text)
         .into_iter()
         .map(|cells| {

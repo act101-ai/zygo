@@ -7,6 +7,16 @@ use super::{op5, workspace_text};
 /// The OP5 check, then the verb `ls` of the plugin (`plugins/zygo-workspace/src/verb.rs` `ls`).
 pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     op5()?;
+    if args.iter().any(|a| a == "--json") {
+        let rest: Vec<String> = args.iter().filter(|a| a.as_str() != "--json").cloned().collect();
+        let text = workspace_text(ctx, "ls", &rest)?;
+        let workspaces: Vec<serde_json::Value> = if text.trim() == "no workspaces" || text.trim().is_empty() {
+            Vec::new()
+        } else {
+            text.lines().map(|l| serde_json::Value::String(l.to_string())).collect()
+        };
+        return Ok(serde_json::to_string_pretty(&serde_json::json!({ "workspaces": workspaces }))?);
+    }
     workspace_text(ctx, "ls", args)
 }
 

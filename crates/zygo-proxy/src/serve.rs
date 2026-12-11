@@ -112,11 +112,27 @@ pub struct ServeHandle {
 /// ([`without_subscriptions`]).
 fn checked(load: &(dyn Fn() -> anyhow::Result<Merged> + Send + Sync), file: &Path) -> Result<Merged, ConfigInvalid> {
     let invalid = || ConfigInvalid { file: file.to_path_buf() };
-    let m = load().map_err(|_| invalid())?;
-    if check_with(&m.config, RepositoryLoadout::NotRead).iter().any(|v| v.severity == Severity::Error) || !serve_faults_in(&m).is_empty() {
+    let mut m = load().map_err(|_| invalid())?;
+    if check_with(&m.config, RepositoryLoadout::NotRead).iter().any(|v| v.severity == Severity::Error)
+        || !serve_faults_in(&m).is_empty()
+        || !serve_tokens_valid(&m.config.serve.tokens)
+    {
         return Err(invalid());
     }
+    m.lock_served_policy();
     Ok(without_subscriptions(m))
+}
+
+fn serve_tokens_valid(tokens: &[zygo_config::ServeToken]) -> bool {
+    let mut seen = BTreeSet::new();
+    for t in tokens {
+        let label_ok = !t.label.trim().is_empty() && !t.label.chars().any(|c| c.is_control());
+        let hash_ok = t.sha256.len() == 64 && t.sha256.bytes().all(|b| b.is_ascii_hexdigit());
+        if !label_ok || !hash_ok || !seen.insert(t.sha256.to_ascii_lowercase()) {
+            return false;
+        }
+    }
+    true
 }
 
 /// The config without its subscription provider entries and the routes to them (A§5.9, D2): a subscription

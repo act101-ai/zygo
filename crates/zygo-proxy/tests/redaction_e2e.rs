@@ -268,6 +268,7 @@ fn ctx(t: &T, g: &SessionGrant, b: Value, d: Dialect) -> RequestCtx {
         redactions: BTreeMap::new(),
         redacted: false,
         line_mode: false,
+        plugin_line_mode: false,
     }
 }
 

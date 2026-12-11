@@ -307,17 +307,58 @@ pub fn run(name: &str, args: &[String], tty: bool) -> Option<std::process::ExitC
     run_code(name, args, tty).map(|c| std::process::ExitCode::from(c as u8))
 }
 
-/// The verbs of `plugins` that no core verb has, each `(verb, plugin label)`, in contribution order.
-fn plugin_verbs(plugins: &Plugins) -> Vec<(String, String)> {
-    plugins
-        .contributions(Point::Verb)
-        .into_iter()
-        .filter(|c| !VERBS.iter().any(|v| v.spec.name == c.name))
-        .map(|c| {
-            let label = plugins.label(&c);
-            (c.name, label)
+/// Manifest-only lookup of plugin verbs (`(verb, plugin label)`), avoiding Wasmtime instantiation and Cranelift
+/// compilation during `zygo help`.
+fn manifest_verbs(ctx: &VerbCtx) -> Vec<(String, String)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    let mut collect_from = |dir: &std::path::Path, label: &str, toggle_on: &dyn Fn(&str) -> bool| {
+        let Ok(text) = std::fs::read_to_string(dir.join("zygo").join("plugin.toml")) else { return };
+        let Ok(tbl) = text.parse::<toml::Table>() else { return };
+        if let Some(t) = tbl.get("toggle").and_then(toml::Value::as_str)
+            && !toggle_on(t)
+        {
+            return;
+        }
+        let Some(verbs) = tbl.get("contributes").and_then(|c| c.get("verbs")).and_then(toml::Value::as_array) else { return };
+        for v in verbs {
+            let Some(name) = v.as_str() else { continue };
+            if !VERBS.iter().any(|v| v.spec.name == name) && seen.insert(name.to_string()) {
+                out.push((name.to_string(), label.to_string()));
+            }
+        }
+    };
+    if let Some(sd) = ctx.session_dir.as_ref() {
+        let Some(active) = ActiveSet::load(sd) else { return out };
+        for p in &active.plugins {
+            let label = p.label();
+            collect_from(&p.store_dir, &label, &|t| active.toggles.iter().any(|x| x == t));
+        }
+        return out;
+    }
+    let Some((m, sel)) = local_merged(&ctx.paths)
+        .map(|m| {
+            let profile = zygo_config::profile::select(&m, None);
+            let sel = zygo_plugins::select::selection(&m, profile.as_ref());
+            (m, sel)
         })
-        .collect()
+        .or_else(|| first_party_fallback(&ctx.paths))
+    else {
+        return out;
+    };
+    for p in zygo_plugins::store::state(&ctx.paths.plugin_store).plugins {
+        let selected = sel.selected.iter().any(|id| id.marketplace == p.entry.marketplace && id.plugin == p.entry.plugin);
+        if !selected {
+            continue;
+        }
+        let approved = !matches!(zygo_plugins::snapshot::approval_of(&ctx.paths, &sel, &p.entry), zygo_plugins::snapshot::Approval::None);
+        if !approved {
+            continue;
+        }
+        let label = format!("{}:{}", p.entry.marketplace, p.entry.plugin);
+        collect_from(&p.dir, &label, &|t| m.config.features.toggle(t) == Some(true));
+    }
+    out
 }
 
 /// The verb lines of `zygo help` (PH§6.3 order rule): `core` and `plugin` as `(verb, line)`, each verb at its place in
@@ -336,7 +377,7 @@ pub fn help(ctx: &VerbCtx, args: &[String], core: &dyn Fn() -> anyhow::Result<St
     if ctx.slash {
         return core();
     }
-    let verbs = open(&ctx.paths, ctx.session_dir.as_ref(), &|| local_merged(&ctx.paths)).map(|p| plugin_verbs(&p)).unwrap_or_default();
+    let verbs = manifest_verbs(ctx);
     if let Some(name) = args.first()
         && let Some((_, label)) = verbs.iter().find(|(n, _)| n == name)
     {

@@ -80,6 +80,47 @@ impl Cache {
         f(&mut self.counts.lock().unwrap_or_else(|e| e.into_inner()));
     }
 
+    /// True when a precompiled file for `src` exists and passes trust checks (owned by user, not group/world writable).
+    pub fn is_trusted(&self, src: &PluginSource) -> bool {
+        self.path(src).is_ok_and(|p| matches!(self.trust(&p), Trust::Trusted))
+    }
+
+    /// Remove stale `.cwasm` files (not matching `keep_digests` for the current engine) and leftover `.tmp` files.
+    /// Returns `(removed_files, reclaimed_bytes)`. Untrusted cache directories are left untouched.
+    pub fn prune(&self, keep_digests: &std::collections::HashSet<String>) -> (usize, u64) {
+        if !self.dir.exists() || dir_untrusted(&self.dir).is_some() {
+            return (0, 0);
+        }
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return (0, 0);
+        };
+        let suffix = format!("-{}.cwasm", engine_name());
+        let mut removed = 0usize;
+        let mut bytes = 0u64;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = entry.file_name().into_string().ok() else { continue };
+            let stale_tmp = name.starts_with('.') && name.ends_with(".tmp");
+            let stale_cwasm = if name.ends_with(".cwasm") {
+                match name.strip_suffix(&suffix) {
+                    Some(digest) => !keep_digests.contains(digest),
+                    None => true, // old engine version or arch/os
+                }
+            } else {
+                false
+            };
+            if !stale_tmp && !stale_cwasm {
+                continue;
+            }
+            let size = fs::symlink_metadata(&path).map(|m| m.len()).unwrap_or(0);
+            if fs::remove_file(&path).is_ok() {
+                removed += 1;
+                bytes = bytes.saturating_add(size);
+            }
+        }
+        (removed, bytes)
+    }
+
     /// Compile a plugin and write its precompiled file (the first launch after a sync). The folder is made with
     /// mode 0700 when it is missing. Refused: a digest that names no file, a folder that another user can write.
     pub fn precompile(&self, host: &Host, src: &PluginSource) -> anyhow::Result<PathBuf> {

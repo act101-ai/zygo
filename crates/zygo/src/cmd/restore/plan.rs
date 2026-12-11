@@ -147,15 +147,37 @@ pub fn attach_command(tmux: &Path, t: &Target) -> Vec<String> {
     v
 }
 
+/// Strips `--session-id <val>` / `--session-id=<val>` from `args` so a restore can pass `--resume=<id>` instead of
+/// replaying an initial-creation `--session-id` flag.
+fn strip_session_id_flag(args: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "--session-id" {
+            i += 2;
+            continue;
+        }
+        if a.starts_with("--session-id=") {
+            i += 1;
+            continue;
+        }
+        out.push(a.clone());
+        i += 1;
+    }
+    out
+}
+
 /// The command that runs the recorded launch again (D12): `env ZYGO_RESTORE_OF=<id> [<VAR>=<account>] <zygo> <verb> [--profile <p>] [--
-/// <args>]`, where the arguments hold the agent's resume argument for the recorded agent session id. The user's own
-/// session argument, when the arguments carry one, already names that session, so it stays as it is. No id: the
-/// arguments as recorded, which start a new session.
+/// <args>]`, where the arguments hold the agent's resume argument for the recorded agent session id. Any recorded
+/// `--session-id` creation flag is rewritten to the agent's resume argument. No id: the arguments as recorded, which
+/// start a new session.
 pub fn resume_command(rec: &RestoreRecord, agent: Agent, zygo: &Path) -> Vec<String> {
     let adapter = adapter_for(agent, zygo.to_path_buf());
+    let cleaned = strip_session_id_flag(&rec.args);
     let args = match &rec.agent_session {
-        Some(id) if !adapter.has_session_arg(&rec.args) => resume_argv(adapter.as_ref(), &rec.args, id).0,
-        _ => rec.args.clone(),
+        Some(id) if !adapter.has_session_arg(&cleaned) => resume_argv(adapter.as_ref(), &cleaned, id).0,
+        _ => cleaned,
     };
     let spec = agent.spec();
     // D19: the window tells the launch which record it resumes, so the launch closes it after it writes its own.
@@ -176,6 +198,9 @@ pub fn resume_command(rec: &RestoreRecord, agent: Agent, zygo: &Path) -> Vec<Str
     v.extend([zygo.display().to_string(), spec.verb.to_string()]);
     if let Some(p) = &rec.profile {
         v.extend(["--profile".to_string(), p.clone()]);
+    }
+    if let Some(name) = &rec.name {
+        v.extend(["--name".to_string(), name.clone()]);
     }
     v.extend(rec.flags.iter().cloned());
     if !args.is_empty() {
@@ -280,6 +305,7 @@ mod tests {
             resuming: None,
             agent_pid: None,
             agent_token: None,
+            name: None,
         }
     }
 

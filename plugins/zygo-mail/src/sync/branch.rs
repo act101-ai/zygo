@@ -293,22 +293,48 @@ pub fn bootstrap(main_root: &Path, wt: &Path, deadline: Instant) -> Result<Strin
     Ok(root)
 }
 
+/// Crockford Base32 first characters of ULID filenames for sharding large recipient folders past the 8 MiB `ls-tree` cap.
+const ULID_SHARDS: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
 /// The entries of `tip` (at the top, or under `prefix`, a literal path) to `each`, through `git --literal-pathspecs
-/// ls-tree -z --long --full-tree`. An entry that does not parse, or whose path is not UTF-8, is not passed (S-C5).
+/// ls-tree -z --long --full-tree`. If a single recipient folder (`prefix` ending with `/`) overflows the host's 8 MiB
+/// process output cap, falls back to sharding by ULID prefix character. An entry that does not parse, or whose path is
+/// not UTF-8, is not passed (S-C5).
 pub fn ls(wt: &Path, tip: &str, prefix: Option<&str>, deadline: Instant, each: &mut dyn FnMut(Entry) -> Flow) -> Result<Streamed, BranchError> {
     oid(tip)?;
     let mut args = vec!["--literal-pathspecs", "ls-tree", "-z", "--long", "--full-tree", tip];
     if let Some(p) = prefix {
         args.extend(["--", p]);
     }
-    let end = git::stream(wt, &args, deadline, &mut |e| match entry(e) {
+    match git::stream(wt, &args, deadline, &mut |e| match entry(e) {
         Some(e) => each(e),
         None => Flow::Go,
-    })
-    .map_err(|e| BranchError::Git(e, "ls-tree"))?;
-    match end {
-        Streamed::Done { ok: false, .. } => Err(BranchError::Git(RunError::Failed, "ls-tree")),
-        end => Ok(end),
+    }) {
+        Ok(Streamed::Done { ok: false, .. }) => Err(BranchError::Git(RunError::Failed, "ls-tree")),
+        Ok(end) => Ok(end),
+        Err(RunError::Failed) if prefix.is_some_and(|p| p.ends_with('/')) => {
+            let p = prefix.unwrap();
+            let mut stopped = false;
+            for &ch in ULID_SHARDS {
+                let pattern = format!("{p}{}*", ch as char);
+                let shard_args = ["ls-tree", "-z", "--long", "--full-tree", tip, "--", &pattern];
+                match git::stream(wt, &shard_args, deadline, &mut |e| match entry(e) {
+                    Some(e) => each(e),
+                    None => Flow::Go,
+                })
+                .map_err(|e| BranchError::Git(e, "ls-tree"))?
+                {
+                    Streamed::Done { ok: false, .. } => return Err(BranchError::Git(RunError::Failed, "ls-tree")),
+                    Streamed::Stopped => {
+                        stopped = true;
+                        break;
+                    }
+                    Streamed::Done { ok: true, .. } => {}
+                }
+            }
+            Ok(if stopped { Streamed::Stopped } else { Streamed::Done { ok: true, err: Vec::new() } })
+        }
+        Err(e) => Err(BranchError::Git(e, "ls-tree")),
     }
 }
 

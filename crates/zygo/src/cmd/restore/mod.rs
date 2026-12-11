@@ -38,6 +38,9 @@ pub struct RestoreArgs {
     /// The terminal that opens one window or tab for each tmux session: konsole, gnome-terminal, kitty, wezterm, iterm2 or none
     #[arg(long, value_name = "PROGRAM")]
     pub terminal: Option<String>,
+    /// Output restorable session list as JSON
+    #[arg(long)]
+    pub json: bool,
     /// Sessions to resume, or with --discard to delete; none: list the restorable sessions
     pub sessions: Vec<String>,
 }
@@ -119,21 +122,52 @@ pub fn run_with(ctx: &Ctx<'_>, a: &RestoreArgs, out: &mut String, err: &mut Stri
         return discard(&store, &records, &a.sessions, ctx.now, out, err);
     }
     if !a.all && a.sessions.is_empty() {
-        list(&records, ctx.now, out);
+        if a.json {
+            let items: Vec<serde_json::Value> = records
+                .iter()
+                .filter(|r| busy(r, ctx.now).is_none())
+                .map(|r| {
+                    serde_json::json!({
+                        "session": r.zygo_session,
+                        "agent": r.agent,
+                        "account": r.account.as_ref().map(|a| a.display().to_string()),
+                        "folder": r.folder.display().to_string(),
+                        "branch": r.branch,
+                        "age_secs": ctx.now.saturating_sub(r.written),
+                        "ending": match r.ending {
+                            Some(Ending::Signal(s)) => format!("signal {s}"),
+                            Some(Ending::Code(c)) => format!("exit {c}"),
+                            None => "unknown".into(),
+                        },
+                    })
+                })
+                .collect();
+            let _ = writeln!(out, "{}", serde_json::to_string_pretty(&serde_json::json!({ "sessions": items })).unwrap_or_else(|_| "{}".into()));
+        } else {
+            list(&records, ctx.now, out);
+        }
         return 0;
     }
     let mut code = 0;
     let selected = if a.all {
         records.iter().filter(|r| busy(r, ctx.now).is_none()).cloned().collect()
     } else {
-        select(&records, &a.sessions, ctx.now, err, &mut code)
+        select(&records, &a.sessions, ctx.now, false, "resumed", err, &mut code)
     };
     resume(ctx, a, &store, &selected, out, err, &mut code);
     code
 }
 
 /// The records named by `names`: a name with no record, or whose launcher is alive (D13), is refused by name.
-fn select(records: &[RestoreRecord], names: &[String], now: u64, err: &mut String, code: &mut i32) -> Vec<RestoreRecord> {
+fn select(
+    records: &[RestoreRecord],
+    names: &[String],
+    now: u64,
+    allow_resuming: bool,
+    verb: &str,
+    err: &mut String,
+    code: &mut i32,
+) -> Vec<RestoreRecord> {
     let mut v: Vec<RestoreRecord> = Vec::new();
     for n in names {
         match records.iter().find(|r| &r.zygo_session == n) {
@@ -141,8 +175,8 @@ fn select(records: &[RestoreRecord], names: &[String], now: u64, err: &mut Strin
                 let _ = writeln!(err, "zygo restore: no restorable session `{}`", esc(n));
                 *code = 1;
             }
-            Some(r) if busy(r, now).is_some() => {
-                let _ = writeln!(err, "zygo restore: {} is {}; not resumed", esc(n), busy(r, now).unwrap_or("running"));
+            Some(r) if matches!(busy(r, now), Some(why) if !(allow_resuming && why == "being resumed")) => {
+                let _ = writeln!(err, "zygo restore: {} is {}; not {verb}", esc(n), busy(r, now).unwrap_or("running"));
                 *code = 1;
             }
             Some(r) if v.iter().all(|x| x.zygo_session != r.zygo_session) => v.push(r.clone()),
@@ -154,7 +188,7 @@ fn select(records: &[RestoreRecord], names: &[String], now: u64, err: &mut Strin
 
 fn discard(store: &RestoreStore, records: &[RestoreRecord], names: &[String], now: u64, out: &mut String, err: &mut String) -> i32 {
     let mut code = 0;
-    for r in select(records, names, now, err, &mut code) {
+    for r in select(records, names, now, true, "deleted", err, &mut code) {
         match store.close(&r.zygo_session) {
             Ok(()) => {
                 let _ = writeln!(out, "zygo restore: deleted {}", esc(&r.zygo_session));
@@ -292,7 +326,18 @@ fn apply(ctx: &Ctx<'_>, store: &RestoreStore, tmux: &Path, g: &Group, out: &mut 
     for w in &g.windows {
         let argv: Vec<OsString> = w.argv.iter().map(OsString::from).collect();
         let made_one = match mux.session_exists(session) {
-            SessionAnswer::Exists => mux.new_window(&NewWindow { session, name: Some(&w.name), start_dir: &w.folder, argv: &argv, hold: false }),
+            SessionAnswer::Exists => {
+                if let Some(id) = &g.target.owner
+                    && let Ok(Some(existing)) = mux.show_session_option(session, "@zygo-ws")
+                    && !existing.is_empty()
+                    && existing != *id
+                {
+                    let _ = writeln!(err, "zygo restore: {}: tmux session {session} belongs to another workspace; the record stays", esc(&w.record));
+                    *code = 1;
+                    continue;
+                }
+                mux.new_window(&NewWindow { session, name: Some(&w.name), start_dir: &w.folder, argv: &argv, hold: false })
+            }
             SessionAnswer::Gone => mux
                 .new_session(&NewSession { name: session, start_dir: &w.folder, width: 200, height: 50, env: &env, argv: &argv, owner: None })
                 .inspect(|&i| {

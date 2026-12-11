@@ -147,12 +147,24 @@ pub fn after_send<S: WakeSys>(sys: &S, p: &Paths<'_>, keys: &[String]) -> Vec<(S
     wake_all(sys, p, &ws, keys)
 }
 
+/// Total budget for multi-member `wake_all` inside `tool.mail_send` (30 s plugin limit; reserve 5 s margin).
+const WAKE_ALL_BUDGET_MS: u64 = 25_000;
+
 /// Wakes each of `keys` of the workspace record `ws` with the sender's bounds and settles each outcome as try 1.
+/// Bounds total elapsed time across all recipients so a multi-member `mail_send` never faults on the tool deadline.
 pub fn wake_all<S: WakeSys>(sys: &S, p: &Paths<'_>, ws: &Workspace, keys: &[String]) -> Vec<(String, Outcome)> {
     let gap = gap_of(sys, p);
+    let start = sys.now_ms();
     keys.iter()
         .map(|key| {
-            let out = wake(sys, p, ws, key, gap, SENDER);
+            let elapsed = sys.now_ms().saturating_sub(start);
+            let left = WAKE_ALL_BUDGET_MS.saturating_sub(elapsed).min(u64::from(u32::MAX)) as u32;
+            if left == 0 {
+                let out = settle(sys, p, ws, key, Outcome::Gap, gap, 1);
+                return (key.clone(), out);
+            }
+            let bounds = Bounds { idle_ms: SENDER.idle_ms.min(left), lock_ms: SENDER.lock_ms.min(left) };
+            let out = wake(sys, p, ws, key, gap, bounds);
             let out = settle(sys, p, ws, key, out, gap, 1);
             (key.clone(), out)
         })

@@ -180,7 +180,7 @@ impl Stage for WindowStage {
     /// any trigger fires, and each fired trigger's code is recorded once (§10.2.3). The lines are Responses lines
     /// when `ctx.lines` is `Openai` (K§6.4.5), else Messages lines.
     fn on_response_line(&self, ctx: &mut ResponseCtx, line: &mut SseLine) {
-        if !ctx.status.is_success() {
+        if !ctx.window_armed || !ctx.status.is_success() {
             return;
         }
         match ctx.lines {

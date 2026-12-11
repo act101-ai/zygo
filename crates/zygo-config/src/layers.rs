@@ -902,6 +902,14 @@ impl Merged {
         }
     }
 
+    /// Marks keys explicitly configured in the server's loaded config (`Layer::User` / `Layer::Team`) as team-locked
+    /// so authenticated `zygo serve` clients cannot override server-enforced policy (such as `features.redaction.content`
+    /// or `guards.*`) via session settings overrides.
+    pub fn lock_served_policy(&mut self) {
+        let keys: Vec<String> = self.sources.iter().filter(|(_, l)| matches!(l, Layer::User | Layer::Team)).map(|(k, _)| k.clone()).collect();
+        self.team_keys.extend(keys);
+    }
+
     /// Layer 7 (§6.1 A2): session overrides within their limits.
     pub fn with_overrides(&self, o: &Overrides) -> Result<Merged, Refusal> {
         let mut sets: Vec<(String, Value)> = Vec::new();

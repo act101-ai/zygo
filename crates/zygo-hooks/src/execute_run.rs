@@ -16,7 +16,14 @@ pub fn run_in(input: &HookInput, dir: Option<&SessionDir>) -> anyhow::Result<Hoo
     }
     let skill = input.tool_input.as_ref().and_then(|i| i.get("skill")).and_then(|s| s.as_str());
     if let Some(skill) = skill.filter(|s| zygo_work::run::is_execute_work(s)) {
-        zygo_work::run::start_run(&dir.root, skill, None)?;
+        let cwd = input.raw.get("cwd").and_then(serde_json::Value::as_str);
+        let args = input.tool_input.as_ref().and_then(|i| i.get("args")).and_then(|s| s.as_str());
+        let from_args = args.and_then(|a| {
+            let synthetic = format!("/{skill} {a}");
+            crate::prompt::execute_work_graph_in(&synthetic, cwd)
+        });
+        let graph = from_args.or_else(|| zygo_work::run::run_graph(&dir.root));
+        zygo_work::run::start_run(&dir.root, skill, graph.as_deref())?;
     }
     Ok(HookOutput::None)
 }

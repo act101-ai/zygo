@@ -196,16 +196,18 @@ impl TeamStages {
 }
 
 impl TeamStages {
-    /// The compiled component of `src`: the kept one, else compiled now. The lock holds through the compile, so two
-    /// sessions at once compile it once.
+    /// The compiled component of `src`: the kept one, else compiled outside the global map lock so sessions with
+    /// already-cached components are not blocked behind another plugin's Cranelift compile.
     fn component(&self, host: &Host, src: &PluginSource) -> anyhow::Result<Compiled> {
         let key = (src.manifest.name.clone(), src.digest.clone());
+        if let Some(kept) = lock(&self.compiled).get(&key) {
+            return kept.clone().map_err(|e| anyhow::anyhow!(e));
+        }
+        #[cfg(feature = "test-hooks")]
+        lock(&COMPILES).push(src.digest.clone());
+        let built = host.compile(src).map_err(|e| e.to_string());
         let mut map = lock(&self.compiled);
-        let kept = map.entry(key).or_insert_with(|| {
-            #[cfg(feature = "test-hooks")]
-            lock(&COMPILES).push(src.digest.clone());
-            host.compile(src).map_err(|e| e.to_string())
-        });
+        let kept = map.entry(key).or_insert(built);
         kept.clone().map_err(|e| anyhow::anyhow!(e))
     }
 }
@@ -259,6 +261,7 @@ impl Stage for PluginStage {
         if list.is_empty() {
             return Ok(());
         }
+        ctx.plugin_line_mode = true;
         let meta = RequestMeta {
             provider: ctx.candidates.first().map(|c| c.provider.name.clone()).unwrap_or_default(),
             model: ctx.resolved.as_ref().map(|r| r.model.clone()).unwrap_or_default(),

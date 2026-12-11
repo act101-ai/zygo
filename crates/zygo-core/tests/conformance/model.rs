@@ -640,8 +640,8 @@ fn parse_evidence(e: &str) -> Result<Ev<'_>, String> {
     if let Some(rest) = e.strip_prefix("test:") {
         let Some((path, func)) = rest.rsplit_once("::") else { return bad("no `::<fn>`") };
         need_rel(e, path)?;
-        if !path.starts_with("crates/") || !path.ends_with(".rs") {
-            return bad("a test path starts with `crates/` and ends with `.rs`");
+        if !(path.starts_with("crates/") || path.starts_with("plugins/")) || !path.ends_with(".rs") {
+            return bad("a test path starts with `crates/` or `plugins/` and ends with `.rs`");
         }
         let mut cs = func.chars();
         let ok = cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || c == '_');

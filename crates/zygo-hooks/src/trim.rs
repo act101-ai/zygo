@@ -220,7 +220,18 @@ fn shape_guarded(src: &str, si: &ShapeInput, cmd: Option<&str>, plugins: Option<
         if opts.shape_panic {
             panic!("forced by ZYGO_TEST_SHAPE_PANIC");
         }
-        let session = plugins.zip(cmd).and_then(|((dir, paths), _)| crate::plugin_session(dir, paths)).map(RefCell::new);
+        let session = if src.len() >= zygo_results::shape::MIN_SAVING_BYTES {
+            plugins
+                .zip(cmd)
+                .filter(|((dir, _), _)| {
+                    zygo_core::plugin_set::ActiveSet::load(dir)
+                        .is_some_and(|a| zygo_plugin_host::session::active_declares_point(dir, &a, Point::Filter, None))
+                })
+                .and_then(|((dir, paths), _)| crate::plugin_session(dir, paths))
+                .map(RefCell::new)
+        } else {
+            None
+        };
         let mut filters: Vec<Box<dyn Filter + '_>> = plugin_filters(session.as_ref()).into_iter().map(|f| Box::new(f) as Box<dyn Filter>).collect();
         #[cfg(feature = "test-hooks")]
         if cmd.is_some() && !filters.iter().any(|f| shape::filter::place(&**f).is_some()) {

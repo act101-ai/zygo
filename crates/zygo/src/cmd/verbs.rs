@@ -245,8 +245,21 @@ pub(crate) fn team_with(ctx: &VerbCtx, verb: &str, store: &dyn Fn() -> Box<dyn S
 }
 
 /// The config without session overrides; `team` from [`team`].
+/// A config-load error that preserves `ExitCode::ConfigInvalid` (11) through `cmd::finish`.
+#[derive(Debug)]
+pub(crate) struct ConfigInvalidError(pub String);
+
+impl std::fmt::Display for ConfigInvalidError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ConfigInvalidError {}
+
 pub(crate) fn base(ctx: &VerbCtx, verb: &str, team: Option<toml::Table>, repo: Option<&Path>) -> anyhow::Result<Merged> {
-    load(&LoadContext { paths: ctx.paths.clone(), repo: repo.map(Path::to_path_buf), team }).map_err(|e| anyhow!("zygo {verb}: {e}"))
+    load(&LoadContext { paths: ctx.paths.clone(), repo: repo.map(Path::to_path_buf), team })
+        .map_err(|e| ConfigInvalidError(format!("zygo {verb}: {e}")).into())
 }
 
 /// The read forms' config (F1): each stored session setting applied on its own, as the hook policy does

@@ -8,6 +8,10 @@ Commands:
   serve         Serve mode
   status        Mode, server, profile, work item, repo policy, session status
   doctor        Check agents, keys, server and plugins
+  init          First-run setup wizard and environment check
+  completions   Generate shell completions (bash, zsh, fish, powershell)
+  models        List catalog models, providers, context windows, and role mappings
+  gc            Reclaim stale plugin caches, orphaned temp dirs, and compact usage.db
   compact       Set the compaction window: <tokens|on|off>
   profile       Model profiles: [<name>|none], list, show <name>, use <name>
   work          Current work item and report
@@ -15,7 +19,6 @@ Commands:
   usage         Usage and savings
   marketplace   Plugin marketplaces
   plugins       Plugins
-  plugin        Plugin tools
   auth          Provider credentials: <provider> add|list|status|rm; list (every provider)
   config        Configuration
   update        Replace the binary from the latest release

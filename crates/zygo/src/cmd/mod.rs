@@ -15,19 +15,23 @@ pub mod auth;
 pub mod client;
 pub mod compact;
 pub mod compact_tool;
+pub mod completions;
 pub mod config;
 pub mod decision;
 pub mod doctor;
 pub mod down;
+pub mod gc;
 pub mod guards;
 pub mod help;
 pub mod hook;
+pub mod init;
 pub mod loadout;
 pub mod ls;
 pub mod mail;
 pub mod marketplace;
 pub mod mcp;
 pub mod member;
+pub mod models;
 pub mod plan;
 pub mod plugin;
 pub mod plugin_verbs;
@@ -290,6 +294,8 @@ pub(crate) fn finish(r: anyhow::Result<String>) -> i32 {
                 || e.downcast_ref::<zygo_launch::serve_client::Unreachable>().is_some()
             {
                 ExitCode::ServerUnreachable as i32
+            } else if e.downcast_ref::<verbs::ConfigInvalidError>().is_some() {
+                ExitCode::ConfigInvalid as i32
             } else if e.downcast_ref::<UsageError>().is_some() {
                 2
             } else {
@@ -350,9 +356,28 @@ enum Cmd {
         sub: Option<ServeCmd>,
     },
     /// Mode, server, profile, work item, repo policy, session status
-    Status,
+    Status {
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Check agents, keys, server and plugins
-    Doctor,
+    Doctor {
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+        /// Exit 1 when any check reports a failure
+        #[arg(long)]
+        strict: bool,
+    },
+    /// First-run setup wizard and environment check
+    Init(init::InitArgs),
+    /// Generate shell completions (bash, zsh, fish, powershell)
+    Completions(completions::CompletionsArgs),
+    /// List catalog models, providers, context windows, and role mappings
+    Models(models::ModelsArgs),
+    /// Reclaim stale plugin caches, orphaned temp dirs, and compact usage.db
+    Gc(gc::GcArgs),
     /// Set the compaction window: <tokens|on|off>
     Compact {
         arg: String,
@@ -388,6 +413,11 @@ enum Cmd {
         sync: bool,
         #[arg(long)]
         modules: bool,
+        #[arg(long)]
+        plugins: bool,
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Plugin marketplaces
     Marketplace {
@@ -399,7 +429,8 @@ enum Cmd {
         #[command(subcommand)]
         sub: Option<PluginsCmd>,
     },
-    /// Plugin tools
+    /// Plugin tools (hidden alias; prefer `zygo plugins check`)
+    #[command(hide = true)]
     Plugin {
         #[command(subcommand)]
         sub: PluginCmd,
@@ -442,7 +473,12 @@ enum Cmd {
     /// Stop the workspace of this folder or of <name>: drain, snapshot, stop; in the foreground, detached when run from an agent or from a pane of that workspace
     Down(down::DownArgs),
     /// List workspaces
-    Ls,
+    #[command(alias = "list")]
+    Ls {
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Attach to a running workspace
     Attach(attach::AttachArgs),
     /// List the sessions that a crash or a closed terminal left, delete their records, or resume them as windows of a tmux session
@@ -500,9 +536,14 @@ enum TokenCmd {
 
 #[derive(Subcommand)]
 enum ProfileCmd {
+    #[command(alias = "ls")]
     List,
-    Show { name: String },
-    Use { name: String },
+    Show {
+        name: String,
+    },
+    Use {
+        name: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -527,6 +568,7 @@ enum MarketplaceCmd {
         #[arg(long)]
         enable: Vec<String>,
     },
+    #[command(alias = "ls")]
     List,
     Update {
         name: Option<String>,
@@ -542,7 +584,12 @@ enum MarketplaceCmd {
 
 #[derive(Subcommand)]
 enum PluginsCmd {
-    List,
+    #[command(alias = "ls")]
+    List {
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
     Sync,
     Enable {
         spec: Option<String>,
@@ -557,6 +604,10 @@ enum PluginsCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Check a plugin directory
+    Check {
+        dir: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -570,6 +621,9 @@ enum ConfigCmd {
     Show {
         #[arg(long)]
         layer: Option<String>,
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
     },
     Check,
 }
@@ -670,7 +724,7 @@ fn verb_gate(c: &Cmd) -> Option<i32> {
 /// and `zygo ws` (AU71).
 fn skips_sweep(c: &Cmd) -> bool {
     match c {
-        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) | Cmd::BgMark { .. } => true,
+        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) | Cmd::BgMark { .. } | Cmd::Completions(_) | Cmd::Gc(_) | Cmd::Init(_) => true,
         _ => false,
     }
 }
@@ -802,7 +856,11 @@ pub fn run() -> i32 {
         Cmd::Claude(l) => return start_check(client::claude_code::this_client().spec(), &l.rest).unwrap_or_else(|| client::claude_code::run(l)),
         Cmd::Opencode(a) => return start_check(client::opencode::this_client().spec(), &a.rest).unwrap_or_else(|| client::opencode::run(a)),
         Cmd::Serve { .. } => return serve::run(),
-        Cmd::Doctor => return doctor::run(),
+        Cmd::Doctor { json, strict } => return doctor::run(*json, *strict),
+        Cmd::Init(a) => return init::run(a),
+        Cmd::Completions(a) => return completions::run(a),
+        Cmd::Models(a) => return models::run(a),
+        Cmd::Gc(a) => return gc::run(a),
         Cmd::Plugin { sub: PluginCmd::Check { dir } } => return plugin::run(dir),
         Cmd::Auth { .. } => return auth::run(),
         Cmd::Config { .. } => return config::run(),
@@ -812,7 +870,10 @@ pub fn run() -> i32 {
         Cmd::BgMark { file } => return hook::bg_mark(file),
         Cmd::Up(a) => return up::run(a),
         Cmd::Down(a) => return down::run(a),
-        Cmd::Ls => return finish(ls::verb(&cli_ctx(), &[])),
+        Cmd::Ls { json } => {
+            let ls_args = if *json { vec!["--json".to_string()] } else { vec![] };
+            return finish(ls::verb(&cli_ctx(), &ls_args));
+        }
         Cmd::Attach(a) => return attach::run(a),
         Cmd::Restore(a) => return restore::run(a),
         Cmd::Session(a) => return session::run(a),

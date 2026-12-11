@@ -39,6 +39,7 @@ fn rec(id: &str, folder: &Path) -> RestoreRecord {
         resuming: None,
         agent_pid: None,
         agent_token: None,
+        name: None,
     }
 }
 

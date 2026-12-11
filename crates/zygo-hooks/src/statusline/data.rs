@@ -1083,7 +1083,7 @@ pub fn collect(
     // The plugin seam (plugin host design PH§6.3 row "HUD segment"), last: each segment gets the data above. The
     // width W and the icon set of the segment call are those of the render (`RenderEnv::from_env`, with the settings
     // of the hook). No plugin: nothing is read.
-    super::plugins::apply_with(&mut data, session_dir, paths, || {
+    super::plugins::apply_with_deadline(&mut data, session_dir, paths, Some(deadline), || {
         let overrides = zygo_core::overrides::Overrides::load(&SessionDir::new(session_dir.to_path_buf()));
         let icons = super::render::icon_set_with(env, super::settings(&overrides, view.as_ref()).icons);
         (status_width(env, &tty_columns), icons)

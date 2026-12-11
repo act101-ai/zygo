@@ -95,19 +95,25 @@ pub(crate) fn or_stopped(code: i32) -> i32 {
     stopped().map_or(code, |s| 128 + s)
 }
 
-/// `child.wait()`; the child's pid is the forwarding target for the duration. A SIGTERM or SIGHUP recorded before the
-/// pid was stored is sent to the child.
-pub(crate) fn wait(child: &mut Child) -> std::io::Result<ExitStatus> {
+/// Registers the spawned child PID as the signal forwarding target immediately after spawn, before post-spawn work
+/// (such as writing the restore record), forwarding any SIGTERM/SIGHUP/SIGINT/SIGQUIT that arrived earlier.
+pub(crate) fn set_child(child: &Child) {
     let pid = i32::try_from(child.id()).unwrap_or(0);
     CHILD.store(pid, Ordering::SeqCst);
     let p = PENDING.swap(0, Ordering::SeqCst);
     #[cfg(unix)]
-    if pid > 0 && (p == libc::SIGTERM || p == libc::SIGHUP) {
+    if pid > 0 && (p == libc::SIGTERM || p == libc::SIGHUP || p == libc::SIGINT || p == libc::SIGQUIT) {
         // SAFETY: `kill` takes plain integers; the child is not reaped yet.
         unsafe { libc::kill(pid, p) };
     }
     #[cfg(not(unix))]
     let _ = p;
+}
+
+/// `child.wait()`; the child's pid is the forwarding target for the duration. A SIGTERM or SIGHUP recorded before the
+/// pid was stored is sent to the child.
+pub(crate) fn wait(child: &mut Child) -> std::io::Result<ExitStatus> {
+    set_child(child);
     let r = child.wait();
     CHILD.store(0, Ordering::SeqCst);
     r

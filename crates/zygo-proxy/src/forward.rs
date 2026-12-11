@@ -427,6 +427,7 @@ async fn run(
         redactions: BTreeMap::new(),
         redacted: false,
         line_mode: false,
+        plugin_line_mode: false,
     };
     // The stages are CPU-bound (N12's scans): a blocking thread. The in-flight charge lives through them.
     let pipeline = app.pipeline.clone();
@@ -572,10 +573,9 @@ async fn run(
                 served = Some((r, i, extra, nulls));
                 break;
             }
-            Err(e) if e.is_connect() => last = None,
-            // Request bytes went out: no retry (§7.3 note).
+            Err(e) if e.is_connect() => {}
+            // Request bytes went out: no retry (§7.3 note). Keep any earlier 429/5xx response if present.
             Err(_) => {
-                last = None;
                 break;
             }
         }
@@ -790,7 +790,8 @@ async fn run(
     }
     // Only an SSE upstream body is rewritten (§10.2.6): not a whole body sent to the client as SSE.
     // A Responses stream is read in lines too: its upstream `error` lines are rewritten before the encoder (K§6.4.4).
-    let lines = ctx.line_mode || matches!(encode, Some(Encode::Stream(_)));
+    let line_stages = ctx.line_mode || ctx.plugin_line_mode;
+    let lines = line_stages || matches!(encode, Some(Encode::Stream(_)));
     if lines && status.is_success() && sse_upstream {
         tee.arm_line_mode();
     }
@@ -823,6 +824,7 @@ async fn run(
         usage: Usage::default(),
         compact_call: false,
         call_item: false,
+        window_armed: ctx.line_mode,
     };
     let flow = Flow {
         upstream,
@@ -830,7 +832,7 @@ async fn run(
         restore,
         tee,
         encode,
-        window: ctx.line_mode,
+        window: line_stages,
         rctx,
         pipeline: app.pipeline.clone(),
         pending: p,

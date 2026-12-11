@@ -75,7 +75,13 @@ fn outcome_with(ctx: &VerbCtx, repo: Option<&Path>, now: u64, work: Option<&str>
     };
     let picks =
         Picks { reported: report.as_ref().and_then(|r| r.program.as_deref()), picked: picked.as_deref(), run_graph: run_graph.as_deref(), work };
-    let roots = repo.and_then(|r| repo::checkout(r, git_until)).map(|c| plan::roots_of(Some(&c.top), Some(&c.main_root))).unwrap_or_default();
+    let roots = repo
+        .and_then(|r| repo::checkout(r, git_until))
+        .map(|c| {
+            let main = plan::root_of(&c.common_dir);
+            plan::roots_of(Some(&c.top), main.as_deref())
+        })
+        .unwrap_or_default();
     let refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
     let outcome = plan::select_in(&refs, &picks, (Instant::now() + plan::BUDGET).min(git_until));
     (outcome, report)

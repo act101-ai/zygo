@@ -418,7 +418,7 @@ fn tool_name(t: &str) -> &str {
         "edit" => "Edit",
         "write" => "Write",
         "grep" => "Grep",
-        "glob" => "Glob",
+        "glob" | "list" => "Glob",
         other => other,
     }
 }
@@ -459,8 +459,24 @@ pub(super) fn normalize(v: Value) -> Value {
             if let Some(a) = v.pointer("/input/args").and_then(Value::as_object) {
                 o.insert("tool_input".into(), map_args(tool, a));
             }
-            if matches!(tool, "shell" | "bash") {
-                o.insert("tool_response".into(), json!({ "stdout": text }));
+            match tool {
+                "shell" | "bash" => {
+                    o.insert("tool_response".into(), json!({ "stdout": text }));
+                }
+                "read" => {
+                    o.insert("tool_response".into(), json!({ "type": "text", "file": { "content": text } }));
+                }
+                "grep" => {
+                    o.insert("tool_response".into(), json!({ "mode": "content", "content": text }));
+                }
+                "glob" | "list" => {
+                    let filenames: Vec<&str> = text.lines().collect();
+                    o.insert("tool_response".into(), json!({ "filenames": filenames, "numFiles": filenames.len() }));
+                }
+                "webfetch" => {
+                    o.insert("tool_response".into(), json!({ "result": text }));
+                }
+                _ => {}
             }
         }
         (None, None) => return v,

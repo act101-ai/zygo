@@ -31,6 +31,11 @@ static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/zygo:([a-z][a-z0-9-
 /// Before the dispatch, a typed `execute-work` skill of the main loop (`execute_work_skill`) writes the execute run
 /// record in the session directory of `ZYGO_SESSION_DIR` (lead quick-edit design L§6.12); the line passes to the
 /// model. A write error is a C6 error. Any other prompt does not read `ZYGO_SESSION_DIR` (H1 D4).
+/// Resolves any graph argument named in an `execute-work` prompt/skill invocation relative to `cwd`.
+pub(crate) fn execute_work_graph_in(prompt: &str, cwd: Option<&str>) -> Option<String> {
+    execute_work_graph(prompt, || repository_roots(cwd))
+}
+
 pub fn run_in_env(
     input: &HookInput,
     dispatch: Option<SlashDispatch>,

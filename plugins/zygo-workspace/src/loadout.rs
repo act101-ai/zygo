@@ -78,6 +78,8 @@ pub struct PlanPane {
     pub yolo: bool,
     pub server: Option<String>,
     pub compact: Option<String>,
+    /// The pane's `statusline_program` (status line design SL§6.6), copied.
+    pub statusline_program: Option<String>,
     pub config_dir: Option<String>,
     /// R§9.5: take the config directory from `[workspace] pool`.
     pub pool: bool,
@@ -250,6 +252,7 @@ fn plan_of(
                 yolo: p.yolo,
                 server: p.server.clone(),
                 compact: p.compact.clone(),
+                statusline_program: p.statusline_program.clone(),
                 config_dir: p.config_dir.clone(),
                 pool: p.pool,
                 pool_member: false,

@@ -87,11 +87,21 @@ async fn method_not_allowed(uri: Uri) -> Response {
 /// for a chunk (§7 note 2026-11-19, N60 review); a stall is an unreadable body.
 async fn read_body(app: &App, req: Request) -> Result<Bytes, ZygoError> {
     let mut buf = BytesMut::new();
+    let mut permits: Vec<tokio::sync::OwnedSemaphorePermit> = Vec::new();
     let mut s = req.into_body().into_data_stream();
     while let Some(c) = forward::next_within(&mut s, app.body_idle).await {
         let c = c.map_err(|_| ZygoError::bad_request("unreadable body"))?;
         if buf.len() + c.len() > BODY_LIMIT {
             return Err(ZygoError::new(StatusCode::PAYLOAD_TOO_LARGE, "zygo_body_too_large", "request body over 32 MiB"));
+        }
+        if let Ok(n) = u32::try_from(c.len())
+            && n > 0
+        {
+            let wait = app.body_idle.unwrap_or(std::time::Duration::from_secs(30));
+            match tokio::time::timeout(wait, app.inflight.clone().acquire_many_owned(n)).await {
+                Ok(Ok(p)) => permits.push(p),
+                _ => return Err(ZygoError::new(StatusCode::SERVICE_UNAVAILABLE, "zygo_overloaded", "proxy in-flight limit reached")),
+            }
         }
         buf.extend_from_slice(&c);
     }
@@ -193,14 +203,27 @@ async fn requests(State(app): State<Arc<App>>, id: Result<Path<String>, PathReje
     }
     let unavailable = || ZygoError::new(StatusCode::SERVICE_UNAVAILABLE, "zygo_usage_unavailable", "usage database unavailable");
     let (db, usage, rows_wait) = (app.usage_db.clone(), app.usage.clone(), app.rows_wait);
-    let (rows, complete) = tokio::task::spawn_blocking(move || {
+    let (rows, plugin_sets, complete) = tokio::task::spawn_blocking(move || {
         // Q2: the rows still queued for the writer, at most `rows_wait`; `complete` says whether none is left.
         let complete = usage.flush(&id, rows_wait);
-        let rows = match db {
-            None => Ok(Vec::new()),
-            Some(p) => Store::open(&p).and_then(|s| s.requests_for_session(&id)),
-        };
-        rows.map(|r| (r, complete))
+        match db {
+            None => Ok((Vec::new(), Vec::new(), complete)),
+            Some(p) => Store::open(&p).and_then(|s| {
+                let rows = s.requests_for_session(&id)?;
+                let mut seen = std::collections::BTreeSet::new();
+                let mut sets = Vec::new();
+                for r in &rows {
+                    if let Some(ps) = &r.plugin_set
+                        && seen.insert(ps.clone())
+                        && let Ok(items) = s.plugin_set(ps)
+                        && !items.is_empty()
+                    {
+                        sets.push(items);
+                    }
+                }
+                Ok((rows, sets, complete))
+            }),
+        }
     })
     .await
     .map_err(|_| unavailable())?
@@ -209,7 +232,12 @@ async fn requests(State(app): State<Arc<App>>, id: Result<Path<String>, PathReje
         return Err(ZygoError::session_unknown());
     }
     let rows: Vec<RequestRow> = rows.into_iter().map(|r| RequestRow { provider: String::new(), estimated_usd: 0.0, ..r }).collect();
-    Ok(Json(json!({ "requests": rows, "complete": complete })).into_response())
+    let body = if plugin_sets.is_empty() {
+        json!({ "requests": rows, "complete": complete })
+    } else {
+        json!({ "requests": rows, "plugin_sets": plugin_sets, "complete": complete })
+    };
+    Ok(Json(body).into_response())
 }
 
 async fn heartbeat(State(app): State<Arc<App>>, id: Result<Path<String>, PathRejection>, h: HeaderMap) -> Reply {

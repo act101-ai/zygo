@@ -528,7 +528,7 @@ fn pass(c: &Ctx, report: &mut Report, first: bool, forced: bool, pass_deadline: 
         }
         // FX-40 review, S§8.3 step 15: with the split flag set and no change, the tip itself goes to every push URL.
         let (commit, commit_meta) = if changes.is_empty() {
-            (tip, meta)
+            (tip.clone(), meta)
         } else {
             let commit = branch::commit(wt, &tip, Some(&tip), &changes, deadline)?;
             let commit_meta = read_meta(wt, &commit, deadline, &mut |_| {})?;
@@ -557,11 +557,12 @@ fn pass(c: &Ctx, report: &mut Report, first: bool, forced: bool, pass_deadline: 
             // FX-40 review F1: a push that some push URL took and another did not stops the pass as any other error,
             // and sets the split flag.
             Pushed::Split => return Err(split_stop(sp)),
-            // S§6.4: two first pushes at the same time. The remote refuses the later create ("[remote rejected]
-            // (reference already exists)"), server text that is never "moved" (S§18); a fetch that now finds the
-            // branch shows that it moved.
-            Pushed::Other(_) if !fetched && matches!(branch::fetch(root, remote, branch_name, deadline)?, Fetched::Tip(_)) => {}
-            Pushed::Other(_) => return Err(stop("push")),
+            // Server-side overlap rejection ("[remote rejected] ..."): re-fetch within deadline; if the remote branch
+            // now exists (bootstrap race) or its tip moved past our local base, treat it as Moved and retry.
+            Pushed::Other(_) => match branch::fetch(root, remote, branch_name, deadline)? {
+                Fetched::Tip(new_tip) if !fetched || new_tip != tip => {}
+                _ => return Err(stop("push")),
+            },
         }
         attempts += 1;
         if attempts == MAX_ATTEMPTS {

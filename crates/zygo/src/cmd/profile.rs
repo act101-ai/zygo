@@ -44,7 +44,7 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
             let m = loaded(ctx)?;
             Ok(format!("default profile: {}", zygo_core::esc(m.config.user.default_profile.as_deref().unwrap_or("none"))))
         }
-        ["list"] => {
+        ["list"] | ["ls"] => {
             let m = listed(ctx)?;
             let cur = m.config.user.default_profile.as_deref();
             let shadowed = m.shadowed_profiles();

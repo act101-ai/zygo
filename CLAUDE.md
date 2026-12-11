@@ -53,7 +53,7 @@ Configuration scope rule (operator, 2026-12-06): each setting that a user can ch
 
 ## Releases
 
-- Patch number: an odd number (for example 0.4.1, 0.4.3) is a release of the project's own changes. An even number (for example 0.4.2) is only for a release that corrects a defect that a person outside the project reported.
+- Version numbering: `*.0` releases (for example `1.0.0`, `1.1.0`) are minor/major releases of the project's own changes. For patch releases (`x.y.z` with `z > 0`), an odd patch number (for example `1.0.1`, `1.0.3`) is a release of the project's own changes, and an even patch number (for example `1.0.2`) is only for a release that corrects a defect that a person outside the project reported.
 
 ## Work graphs
 

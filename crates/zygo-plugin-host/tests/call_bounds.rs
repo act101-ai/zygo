@@ -215,7 +215,12 @@ impl Fixture {
              \"tool.x-twice\" = {LIMIT_MS}\n"
         );
         let manifest: Manifest = toml::from_str(&text).expect("manifest");
-        let src = PluginSource { marketplace: "zygo".to_string(), manifest, wasm: component(DRIVER), digest: "digest-alpha".to_string() };
+        let src = PluginSource {
+            marketplace: zygo_plugin_host::first_party::TEST_MARKETPLACE.to_string(),
+            manifest,
+            wasm: component(DRIVER),
+            digest: "digest-alpha".to_string(),
+        };
         let host = Host::new(HostOpts { log: Arc::new(MemoryLog::default()), epoch: Epoch::Manual }).expect("host").with_env(self.env());
         let set = host.without_rights_check().load_set(vec![src], Box::new(Arc::new(MemoryFaults::default())));
         assert_eq!(set.lines, Vec::<String>::new());

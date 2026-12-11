@@ -444,30 +444,43 @@ mod unix {
     /// The tolerance of the start times: `etime` counts whole seconds, so a start time is up to one second late.
     const START_SLACK: Duration = Duration::from_secs(2);
 
-    /// Whether a live member of the group `pg` started no later than `record` (the time of the `.pgid` file), read
-    /// from the elapsed time that `ps -A -o pgid=,etime=` gives (Linux and macOS alike). `None` when `ps` fails or its
-    /// output is unreadable: the group is then not killed and its record stays.
-    fn member_older_than(pg: i32, record: std::time::SystemTime) -> Option<bool> {
-        let o = std::process::Command::new("ps").env("LC_ALL", "C").args(["-A", "-o", "pgid=,etime="]).output().ok()?;
-        let now = std::time::SystemTime::now();
-        if !o.status.success() {
-            return None;
-        }
-        let text = String::from_utf8_lossy(&o.stdout);
-        let mut seen = false;
-        let mut older = false;
-        for line in text.lines() {
-            let mut f = line.split_whitespace();
-            let (Some(g), Some(e)) = (f.next(), f.next()) else { continue };
-            seen = true;
-            if g.parse::<i32>().ok() != Some(pg) {
-                continue;
+    /// One `ps -A -o pgid=,etime=` snapshot for a `reap` pass, avoiding one `ps -A` spawn per dead-leader record.
+    struct PsEtimeSnapshot {
+        now: std::time::SystemTime,
+        rows: Vec<(i32, Option<u64>)>,
+    }
+
+    impl PsEtimeSnapshot {
+        fn capture() -> Option<Self> {
+            let o = std::process::Command::new("ps").env("LC_ALL", "C").args(["-A", "-o", "pgid=,etime="]).output().ok()?;
+            let now = std::time::SystemTime::now();
+            if !o.status.success() {
+                return None;
             }
-            let Some(age) = etime_secs(e) else { return None };
-            let started = now.checked_sub(Duration::from_secs(age)).unwrap_or(std::time::UNIX_EPOCH);
-            older |= started <= record + START_SLACK;
+            let text = String::from_utf8_lossy(&o.stdout);
+            let mut rows = Vec::new();
+            for line in text.lines() {
+                let mut f = line.split_whitespace();
+                let (Some(g), Some(e)) = (f.next(), f.next()) else { continue };
+                if let Ok(pg) = g.parse::<i32>() {
+                    rows.push((pg, etime_secs(e)));
+                }
+            }
+            (!rows.is_empty()).then_some(Self { now, rows })
         }
-        seen.then_some(older)
+
+        fn member_older_than(&self, pg: i32, record: std::time::SystemTime) -> Option<bool> {
+            let mut older = false;
+            for &(g, age) in &self.rows {
+                if g != pg {
+                    continue;
+                }
+                let age = age?;
+                let started = self.now.checked_sub(Duration::from_secs(age)).unwrap_or(std::time::UNIX_EPOCH);
+                older |= started <= record + START_SLACK;
+            }
+            Some(older)
+        }
     }
 
     /// The file of the members that [`record_members`] writes, beside the mark file `pgid_file`.
@@ -490,10 +503,16 @@ mod unix {
     }
 
     /// The call end of the mark file `pgid_file`: `<pid> <start token>` for each live member of its group, in the file
-    /// beside it, written whole or not at all. Nothing is written when the mark file is unreadable, or no member lives.
+    /// beside it, written whole or not at all. When the group is already gone, its finished foreground record
+    /// (`<u>.pgid` and `<u>.json`) is pruned so exited calls do not accumulate.
     pub fn record_members(pgid_file: &Path) {
         let Some(pg) = std::fs::read_to_string(pgid_file).ok().and_then(|t| t.split_whitespace().next()?.parse::<i32>().ok()) else { return };
         if pg <= 1 {
+            return;
+        }
+        if !group_alive(pg) {
+            let _ = std::fs::remove_file(pgid_file);
+            let _ = std::fs::remove_file(pgid_file.with_extension("json"));
             return;
         }
         let lines: String = live_members(pg).into_iter().filter_map(|p| Some(format!("{p} {}\n", start_token(p)?))).collect();
@@ -521,7 +540,7 @@ mod unix {
     /// no later than the record (D9: the group id stays in use while any member lives, so such a member proves the
     /// group is the recorded one), or a member recorded at call end ([`record_members`]) lives with its start token in
     /// the group (D6 of backlog remediation 7). With no such member the record file is removed and nothing is killed.
-    fn target(text: &str, path: &Path) -> Option<i32> {
+    fn target(text: &str, path: &Path, snap: &mut Option<Option<PsEtimeSnapshot>>) -> Option<i32> {
         let (pg, token) = text.trim().split_once(char::is_whitespace)?;
         let pg: i32 = pg.parse().ok()?;
         let token = token.trim();
@@ -537,7 +556,8 @@ mod unix {
             return None;
         }
         let record = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
-        match member_older_than(pg, record) {
+        let older = snap.get_or_insert_with(PsEtimeSnapshot::capture).as_ref().and_then(|s| s.member_older_than(pg, record));
+        match older {
             Some(true) => Some(pg),
             // D6 of backlog remediation 7: a member recorded at call end that lives with its start, in the group.
             Some(false) if recorded_member_lives(&members_path(path), pg) => Some(pg),
@@ -550,15 +570,16 @@ mod unix {
     }
 
     /// D70 item 3: SIGTERM to each recorded group of `dir` that [`target`] allows, then SIGKILL to each one still
-    /// alive after `grace`. Bounded by `grace` plus [`AFTER_KILL`], plus one `ps -A` run for each record whose leader is gone
-    /// ([`member_older_than`]; D10 of backlog remediation 5), plus, for each such record with a members file, one or
+    /// alive after `grace`. Bounded by `grace` plus [`AFTER_KILL`], plus at most one `ps -A` snapshot across all
+    /// dead-leader records, plus, for each such record with a members file, one or
     /// two `ps` runs for each line of that file when `/proc` is missing ([`recorded_member_lives`]).
     pub fn reap(dir: &Path, grace: Duration) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut snap: Option<Option<PsEtimeSnapshot>> = None;
         let mut groups: Vec<i32> = rd
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|x| x == "pgid"))
-            .filter_map(|e| std::fs::read_to_string(e.path()).ok().and_then(|t| target(&t, &e.path())))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok().and_then(|t| target(&t, &e.path(), &mut snap)))
             .collect();
         groups.sort_unstable();
         groups.dedup();

@@ -269,11 +269,21 @@ export default Plugin.define({
       const call = key(event);
       if (MEMBER && call && counted.delete(call)) ws("tool-end", { sessionID: event.sessionID });
       const payload = { input: { ...toolInput(event), args: event.input, status: event.status }, output: { output: textOf(event) } };
+      const trimmedText = (u) => {
+        if (!u || typeof u !== "object") return null;
+        if (typeof u.stdout === "string") return u.stdout;
+        if (u.file && typeof u.file.content === "string") return u.file.content;
+        if (typeof u.content === "string") return u.content;
+        if (typeof u.result === "string") return u.result;
+        if (Array.isArray(u.filenames) && u.filenames.every((x) => typeof x === "string")) return u.filenames.join("\n");
+        return null;
+      };
       // Step 2.
       const h = hookOutput(await run("trim", payload));
-      if (h && h.updatedToolOutput && typeof h.updatedToolOutput.stdout === "string") {
-        event.result = { ...event.result, content: h.updatedToolOutput.stdout };
-        payload.output.output = h.updatedToolOutput.stdout;
+      const trimmed = h ? trimmedText(h.updatedToolOutput) : null;
+      if (typeof trimmed === "string") {
+        event.result = { ...event.result, content: trimmed };
+        payload.output.output = trimmed;
       }
       // Step 3: the reply is not read.
       await run("work", payload);
@@ -285,7 +295,8 @@ export default Plugin.define({
       const model = event.model;
       if (!model || model.providerID !== "zygo" || !Array.isArray(event.system)) return;
       const role = process.env.ZYGO_MAIN_ROLE;
-      const extra = role && model.id === role ? [] : ["--event", "subagent"];
+      const baseModel = typeof model.id === "string" ? model.id.split("@")[0] : "";
+      const extra = role && (model.id === role || baseModel === role) ? [] : ["--event", "subagent"];
       const input = { sessionID: event.sessionID, agent: event.agent, model: { providerID: model.providerID, id: model.id } };
       const text = await run("session-start", { input, output: {} }, extra);
       if (text) event.system.push({ type: "text", text });

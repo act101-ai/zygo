@@ -22,7 +22,7 @@ pub use zygo_proxy::client::ClientError;
 use zygo_proxy::session::{SessionGrant, SessionRequest};
 use zygo_proxy::team::{PluginsReply, TeamConfigReply, TEAM_SECTIONS};
 use zygo_proxy::Url;
-use zygo_usage::{RequestRow, Store};
+use zygo_usage::{PluginSetRow, RequestRow, Store};
 
 pub use zygo_core::session_dir::PID_FILE;
 
@@ -172,6 +172,8 @@ fn sid(id: &str, leaf: &str) -> Result<String, ClientError> {
 pub struct Rows {
     #[serde(rename = "requests")]
     pub rows: Vec<RequestRow>,
+    #[serde(default)]
+    pub plugin_sets: Vec<Vec<PluginSetRow>>,
     pub complete: bool,
 }
 
@@ -373,11 +375,16 @@ pub fn end_rows(store: &Store, session: &str, fetched: Result<Rows, ClientError>
     let end = match fetched {
         Ok(r) => match store.replace_requests(session, &r.rows) {
             Err(e) => RowsEnd::NotFetched(e.to_string()),
-            Ok(_) if r.complete => {
-                let _ = store.clear_sync_pending(session);
-                return Ok(());
+            Ok(_) => {
+                for set in &r.plugin_sets {
+                    let _ = store.insert_plugin_set(set);
+                }
+                if r.complete {
+                    let _ = store.clear_sync_pending(session);
+                    return Ok(());
+                }
+                RowsEnd::Incomplete
             }
-            Ok(_) => RowsEnd::Incomplete,
         },
         Err(e) if is_session_unknown(&e) => {
             let _ = store.clear_sync_pending(session);
@@ -413,6 +420,9 @@ pub fn sync_pending(client: &ServeClient, store: &Store, sessions_dir: &Path) ->
         match client.requests(&id) {
             Ok(rows) => {
                 store.replace_requests(&id, &rows.rows)?;
+                for set in &rows.plugin_sets {
+                    let _ = store.insert_plugin_set(set);
+                }
                 if rows.complete {
                     store.clear_sync_pending(&id)?;
                     r.synced += 1;

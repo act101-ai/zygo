@@ -21,8 +21,8 @@ impl Env {
 }
 
 const PREFIXES: [&str; 3] = ["ANTHROPIC_", "OPENAI_", "OPENROUTER_"];
-/// The team token's variable; the client rows are in the descriptors (K§6.1.2 concern 11).
-const EXACT: [&str; 1] = ["ZYGO_TEAM_TOKEN"];
+/// The team token's variable and one-shot launcher control vars; the client rows are in the descriptors (K§6.1.2 concern 11).
+const EXACT: [&str; 2] = ["ZYGO_TEAM_TOKEN", crate::restore::RESTORE_OF_ENV];
 /// Set by a member launch (§8.4 "Set"); removed from every other child (workspaces design AU58).
 const MEMBER: [&str; 2] = ["ZYGO_WORKSPACE", "ZYGO_PANE"];
 
@@ -57,6 +57,7 @@ fn filter(parent: &Env, cfg: &Merged, spec: &ClientSpec, set: &[(String, String)
         .iter()
         .flat_map(|m| &m.provider)
         .filter_map(|p| p.key.as_ref())
+        .chain(cfg.config.provider.values().filter_map(|d| d.key.as_ref()))
         .chain(&cfg.config.server.token)
         .filter_map(|k| match k {
             KeyRef::Env(n) => Some(n.as_str()),

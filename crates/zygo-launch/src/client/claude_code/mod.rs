@@ -438,7 +438,8 @@ fn read_object(p: &Path) -> Option<Map<String, Value>> {
 /// A name that outranks or bypasses the session's key helper (§8.4).
 fn credential(name: &str, fold: bool) -> bool {
     let n = if fold { name.to_ascii_uppercase() } else { name.to_string() };
-    matches!(n.as_str(), "ANTHROPIC_API_KEY" | "ANTHROPIC_AUTH_TOKEN" | "ANTHROPIC_BASE_URL") || n.starts_with("CLAUDE_CODE_USE_")
+    matches!(n.as_str(), "ANTHROPIC_API_KEY" | "ANTHROPIC_AUTH_TOKEN" | "ANTHROPIC_BASE_URL" | "CLAUDE_CODE_OAUTH_TOKEN")
+        || n.starts_with("CLAUDE_CODE_USE_")
 }
 
 fn sorted(m: &Map<String, Value>) -> Vec<&String> {

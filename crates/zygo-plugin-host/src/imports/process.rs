@@ -285,7 +285,17 @@ pub(crate) fn spawn_start(g: &Grant, program: &str, args: &[String], opts: &Deta
     }
     let out = match &log {
         Some(f) => {
-            let file = std::fs::OpenOptions::new().create(true).append(true).open(f).map_err(|e| format!("{what}: log: {e}"))?;
+            let mut oo = std::fs::OpenOptions::new();
+            oo.create(true).append(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                oo.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+            }
+            let file = oo.open(f).map_err(|e| format!("{what}: log: {e}"))?;
+            if !file.metadata().map_err(|e| format!("{what}: log: {e}"))?.is_file() {
+                return Err(format!("{what}: log: not a regular file"));
+            }
             let err = file.try_clone().map_err(|e| format!("{what}: log: {e}"))?;
             (Stdio::from(file), Stdio::from(err))
         }
@@ -343,10 +353,77 @@ fn check_program(g: &Grant, program: &str, args: &[String]) -> Result<(), String
     Ok(())
 }
 
-/// The `set-env` check of a program start (review R6). Refused, so that no plugin turns a declared program into its
-/// own native code:
-/// - a dynamic-loader variable (a name that starts with `LD_` or `DYLD_`: `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`,
-///   `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, ...) with a value other than its value in zygo's own environment;
+/// Environment variable names that can hijack execution, shells, interpreters, git, or config resolution
+/// when set by a plugin to a custom value. Matched case-insensitively.
+const REFUSED_ENV_EXACT: &[&str] = &[
+    "BASH_ENV",
+    "CARGO_HOME",
+    "CDPATH",
+    "EDITOR",
+    "ENV",
+    "GCONV_PATH",
+    "GIT_ASKPASS",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_EDITOR",
+    "GIT_EXEC_PATH",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_PAGER",
+    "GIT_PROXY_COMMAND",
+    "GIT_SEQUENCE_EDITOR",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_TEMPLATE_DIR",
+    "GLIBC_TUNABLES",
+    "GLOBIGNORE",
+    "GOFLAGS",
+    "HOME",
+    "HOSTALIASES",
+    "IFS",
+    "JAVA_TOOL_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "LOCALDOMAIN",
+    "NODE_EXTRA_CA_CERTS",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "PAGER",
+    "PERL5DB",
+    "PERL5LIB",
+    "PERL5OPT",
+    "PERLLIB",
+    "PHPRC",
+    "PHP_INI_SCAN_DIR",
+    "PROMPT_COMMAND",
+    "PS4",
+    "RES_OPTIONS",
+    "RUBYLIB",
+    "RUBYOPT",
+    "RUSTC_WORKSPACE_WRAPPER",
+    "RUSTC_WRAPPER",
+    "SHELLOPTS",
+    "SSH_ASKPASS",
+    "USERPROFILE",
+    "VISUAL",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_DIRS",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "ZDOTDIR",
+    "_JAVA_OPTIONS",
+];
+
+const REFUSED_ENV_PREFIXES: &[&str] =
+    &["BASH_FUNC_", "DYLD_", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_", "GIT_TRACE", "LD_", "LUA_CPATH", "LUA_INIT", "LUA_PATH", "PYTHON"];
+
+/// The `set-env` check of a program start (review R6, 1.0 hardening). Refused, so that no plugin turns a declared
+/// program into its own native code:
+/// - dynamic-loader, shell, interpreter, git-exec/config, or home/XDG override variables with a value other than
+///   zygo's own environment (matched case-insensitively);
+/// - `ZYGO_*` variables from non-first-party plugins (and from first-party plugins except `ZYGO_SESSION` matching
+///   the calling session id);
 /// - a `PATH` other than zygo's own with a folder that is empty, relative, or inside a writable root of the plugin
 ///   (`data`, `session`, `workspace`, `workspace-cache`), by its path or by its real path.
 ///
@@ -357,10 +434,17 @@ fn check_env(g: &Grant, set_env: &[(String, String)], what: &str) -> Result<(), 
         if own.as_deref() == Some(std::ffi::OsStr::new(v)) {
             continue;
         }
-        if k.starts_with("LD_") || k.starts_with("DYLD_") {
-            return Err(format!("{what}: set-env {k}: a dynamic-loader variable is refused"));
+        let upper = k.to_ascii_uppercase();
+        if REFUSED_ENV_PREFIXES.iter().any(|p| upper.starts_with(p)) || REFUSED_ENV_EXACT.contains(&upper.as_str()) {
+            return Err(format!("{what}: set-env {k}: variable is refused for sandbox safety"));
         }
-        if k == "PATH"
+        if upper.starts_with("ZYGO_") {
+            let allowed_session = g.first_party && upper == "ZYGO_SESSION" && *v == g.env.session.id;
+            if !allowed_session {
+                return Err(format!("{what}: set-env {k}: ZYGO_* variable is refused"));
+            }
+        }
+        if upper == "PATH"
             && let Some(dir) = std::env::split_paths(v).find(|d| !d.is_absolute() || in_writable_root(g, d))
         {
             return Err(format!("{what}: set-env PATH: the folder {} is refused (empty, relative or in a root of the plugin)", dir.display()));
@@ -620,11 +704,13 @@ fn run_terminal(mut cmd: Command, deadline: Option<Duration>, what: &str) -> Res
     }
 }
 
-/// Run a command with `stdin` as its input, and take its status and output. Past `deadline` the program is killed;
-/// `None` is no limit (CLI mode, D43).
+/// Run a command with `stdin` as its input, and take its status and output. Past `deadline` the process group is
+/// killed; `None` is no limit (CLI mode, D43).
 fn run(mut cmd: Command, stdin: Vec<u8>, deadline: Option<Duration>, what: &str) -> Result<ProcessOutput, String> {
     let end = deadline.and_then(|d| Instant::now().checked_add(d));
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd.spawn().map_err(|e| format!("{what}: cannot start: {e}"))?;
     if let Some(mut pipe) = child.stdin.take() {
         std::thread::spawn(move || {
@@ -636,18 +722,22 @@ fn run(mut cmd: Command, stdin: Vec<u8>, deadline: Option<Duration>, what: &str)
     reader(child.stderr.take(), tx, false);
 
     let late = || format!("{what}: past the time limit of {} ms; stopped", deadline.unwrap_or_default().as_millis());
+    let kill_all = |c: &mut std::process::Child| {
+        #[cfg(unix)]
+        kill_group(c);
+        let _ = c.kill();
+        let _ = c.wait();
+    };
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if end.is_none_or(|e| Instant::now() < e) => std::thread::sleep(Duration::from_millis(2)),
             Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_all(&mut child);
                 return Err(late());
             }
             Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_all(&mut child);
                 return Err(format!("{what}: {e}"));
             }
         }
@@ -655,7 +745,11 @@ fn run(mut cmd: Command, stdin: Vec<u8>, deadline: Option<Duration>, what: &str)
     let mut out = ProcessOutput { status: status.code().unwrap_or(-1), stdout: Vec::new(), stderr: Vec::new() };
     for _ in 0..2 {
         let got = match end {
-            Some(e) => rx.recv_timeout(e.saturating_duration_since(Instant::now())).map_err(|_| late()),
+            Some(e) => rx.recv_timeout(e.saturating_duration_since(Instant::now())).map_err(|_| {
+                #[cfg(unix)]
+                kill_group(&child);
+                late()
+            }),
             None => rx.recv().map_err(|_| late()),
         };
         let (is_stdout, bytes, over) = got?;

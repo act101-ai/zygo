@@ -1,0 +1,35 @@
+//! Parity guard between `crates/zygo-workspace` and `plugins/zygo-workspace` (1.0 Option A).
+//!
+//! Ensures critical bug fixes and schema fields stay aligned between the core crate and the WASM plugin copy
+//! until single-crate consolidation in 1.1.
+
+use std::path::Path;
+
+fn read_repo_file(rel: &str) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("failed to read {rel}: {e}"))
+}
+
+#[test]
+fn statusline_program_field_is_present_in_both_workspace_crates() {
+    for rel in [
+        "crates/zygo-workspace/src/loadout.rs",
+        "plugins/zygo-workspace/src/loadout.rs",
+        "crates/zygo-workspace/src/state.rs",
+        "plugins/zygo-workspace/src/state.rs",
+        "crates/zygo-workspace/src/up.rs",
+        "plugins/zygo-workspace/src/up.rs",
+    ] {
+        let text = read_repo_file(rel);
+        assert!(text.contains("statusline_program"), "{rel} is missing `statusline_program` parity");
+    }
+}
+
+#[test]
+fn repo_cwd_symlink_confinement_and_direct_name_clash_are_in_both_up_files() {
+    for rel in ["crates/zygo-workspace/src/up.rs", "plugins/zygo-workspace/src/up.rs"] {
+        let text = read_repo_file(rel);
+        assert!(text.contains("fn repo_cwd_escaped"), "{rel} is missing `repo_cwd_escaped`");
+        assert!(text.contains("direct_name_clash"), "{rel} is missing `direct_name_clash`");
+    }
+}

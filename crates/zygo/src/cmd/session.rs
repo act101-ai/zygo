@@ -96,7 +96,31 @@ fn find_folder(paths: &Paths, cwd: &Path, target: &str, out: &mut String, err: &
     let folder = absolute(target, cwd);
     let records = RestoreStore::at(paths).list();
     let live = |id: &str| session_dir::live(&paths.sessions_dir.join(id));
-    let found = find_in(&records, &live, &folder);
+    let mut found = find_in(&records, &live, &folder);
+    // Also include live workspace pane members whose pane cwd or workspace main_root matches `folder`.
+    let mut seen: std::collections::HashSet<String> = found.iter().map(|f| f.zygo_session.clone()).collect();
+    let target_canon = std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
+    for (_, res) in zygo_workspace::state::list_all(paths) {
+        let Ok(ws) = res else { continue };
+        for (pane_key, m) in &ws.members {
+            let Some(sid) = m.zygo_session.as_deref() else { continue };
+            if seen.contains(sid) || !live(sid) {
+                continue;
+            }
+            let pane_folder = ws.panes.iter().find(|p| p.key == *pane_key).map(|p| p.cwd.clone()).unwrap_or_else(|| ws.main_root.clone());
+            let pf_canon = std::fs::canonicalize(&pane_folder).unwrap_or_else(|_| pane_folder.clone());
+            if pf_canon.starts_with(&target_canon) {
+                seen.insert(sid.to_string());
+                found.push(Found {
+                    zygo_session: sid.to_string(),
+                    agent_session: m.agent_session.clone(),
+                    account: m.config_dir.clone(),
+                    folder: pane_folder,
+                    live: true,
+                });
+            }
+        }
+    }
     if found.is_empty() {
         let _ = writeln!(err, "zygo session find: no session in {}", esc(&folder.display().to_string()));
         return 1;
@@ -155,9 +179,9 @@ fn find_pid(pid: i32, out: &mut String, err: &mut String) -> i32 {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn find_pid(_pid: i32, out: &mut String, _err: &mut String) -> i32 {
-    let _ = writeln!(out, "zygo session find: a lookup by process id is not supported on this platform; give a folder");
-    0
+fn find_pid(_pid: i32, _out: &mut String, err: &mut String) -> i32 {
+    let _ = writeln!(err, "zygo session find: a lookup by process id is not supported on this platform; give a folder");
+    zygo_core::exit::ExitCode::Usage as i32
 }
 
 #[cfg(test)]

@@ -445,6 +445,14 @@ mod tests {
     use crate::manifest::Manifest;
 
     fn grant(dir: &Path, rights: &str) -> Grant {
+        grant_as(dir, rights, false)
+    }
+
+    fn grant_first_party(dir: &Path, rights: &str) -> Grant {
+        grant_as(dir, rights, true)
+    }
+
+    fn grant_as(dir: &Path, rights: &str, first_party: bool) -> Grant {
         let text = format!("name = \"alpha\"\nversion = \"0.1.0\"\ninterface = [1]\nwasm = \"p.wasm\"\n{rights}\n");
         let m: Manifest = toml::from_str(&text).expect("manifest");
         let env = HostEnv {
@@ -487,7 +495,7 @@ mod tests {
             text_secret: None,
             idle: None,
         };
-        Grant::new(&m, false, Arc::new(env))
+        Grant::new(&m, first_party, Arc::new(env))
     }
 
     /// PH-23, R§10: `core-config.user-sets` gives the caller's fact "the user config file sets this key", for a key whose
@@ -911,6 +919,12 @@ mod tests {
             ("LD_ZYGO_TEST_UNSET", "x".to_string()),
             ("DYLD_INSERT_LIBRARIES", "/tmp/a.dylib".to_string()),
             ("DYLD_LIBRARY_PATH", "/tmp".to_string()),
+            ("BASH_ENV", format!("{}/evil.sh", data.display())),
+            ("PYTHONPATH", data.display().to_string()),
+            ("NODE_OPTIONS", "--require=/tmp/x.js".to_string()),
+            ("GIT_SSH_COMMAND", "/tmp/evil".to_string()),
+            ("HOME", data.display().to_string()),
+            ("ZYGO_SESSION", "forged".to_string()),
             ("PATH", format!("{}:/usr/bin:/bin", data.display())),
             ("PATH", format!("/usr/bin:{}/bin", data.display())),
         ];
@@ -983,7 +997,7 @@ mod tests {
     fn sessions_live_is_the_core_rule_behind_the_workspace_right() {
         use crate::imports::members;
         let d = tempfile::tempdir().unwrap();
-        let g = grant(d.path(), "fs = [\"workspace\"]");
+        let g = grant_first_party(d.path(), "fs = [\"workspace\"]");
         let sd = d.path().join("sessions/S1");
         std::fs::create_dir_all(&sd).unwrap();
         assert!(!members::live(&g, "S1"), "no token");
@@ -992,7 +1006,8 @@ mod tests {
         assert!(!members::live(&g, "S1"), "no holder");
         let held = FileLock::try_lock(std::fs::File::open(sd.join("pid")).unwrap(), Mode::Exclusive).unwrap();
         assert!(members::live(&g, "S1"));
-        assert!(!members::live(&grant(d.path(), ""), "S1"), "no workspace right");
+        assert!(!members::live(&grant(d.path(), "fs = [\"workspace\"]"), "S1"), "third-party refused");
+        assert!(!members::live(&grant_first_party(d.path(), ""), "S1"), "no workspace right");
         for bad in ["", "../S1", "S1/..", "S-1", "S1\0"] {
             assert!(!members::live(&g, bad), "{bad:?}");
             assert!(members::read(&g, bad, "activity.json", 10).is_err(), "{bad:?}");
@@ -1006,7 +1021,7 @@ mod tests {
     fn sessions_read_gives_the_listed_files_only() {
         use crate::imports::members;
         let d = tempfile::tempdir().unwrap();
-        let g = grant(d.path(), "fs = [\"workspace\"]");
+        let g = grant_first_party(d.path(), "fs = [\"workspace\"]");
         let sd = d.path().join("sessions/S1");
         std::fs::create_dir_all(sd.join("work")).unwrap();
         std::fs::write(sd.join("activity.json"), "0123456789").unwrap();
@@ -1036,7 +1051,7 @@ mod tests {
     fn sessions_read_of_settings_json_gives_no_token() {
         use crate::imports::members;
         let d = tempfile::tempdir().unwrap();
-        let g = grant(d.path(), "fs = [\"workspace\"]");
+        let g = grant_first_party(d.path(), "fs = [\"workspace\"]");
         let sd = d.path().join("sessions/S1");
         std::fs::create_dir_all(&sd).unwrap();
         let settings = r#"{"env":{"ANTHROPIC_CUSTOM_HEADERS":"X-Zygo-Session: S1\nX-Zygo-Token: tok-secret"},"disableAllHooks":true,"statusLine":{"command":"zygo hook statusline"}}"#;
@@ -1059,14 +1074,15 @@ mod tests {
     fn sessions_proxy_status_calls_the_core_client() {
         use crate::imports::members;
         let d = tempfile::tempdir().unwrap();
-        let g = grant(d.path(), "fs = [\"workspace\"]");
+        let g = grant_first_party(d.path(), "fs = [\"workspace\"]");
         let want = format!("{{\"dir\":{:?},\"ms\":1500}}", d.path().join("sessions/S1").display().to_string());
         assert_eq!(members::proxy_status(&g, "S1", Duration::from_millis(1500)).unwrap(), want);
-        assert!(members::proxy_status(&grant(d.path(), ""), "S1", Duration::from_millis(1500)).is_err());
+        assert!(members::proxy_status(&grant(d.path(), "fs = [\"workspace\"]"), "S1", Duration::from_millis(1500)).is_err(), "third-party refused");
+        assert!(members::proxy_status(&grant_first_party(d.path(), ""), "S1", Duration::from_millis(1500)).is_err());
     }
 
-    /// PH-23: `sessions.terminate` sends SIGTERM to the process of the session's `pid`; a value that is not a process
-    /// id above 1 is refused.
+    /// PH-23: `sessions.terminate` sends SIGTERM to the process of the session's `pid` only when first-party and the
+    /// `pid` file lock is actively held; a value that is not a process id above 1 is refused.
     #[cfg(unix)]
     #[test]
     fn sessions_terminate_sends_sigterm_to_the_pid_of_the_session() {
@@ -1074,35 +1090,53 @@ mod tests {
 
         use crate::imports::members;
         let d = tempfile::tempdir().unwrap();
-        let g = grant(d.path(), "fs = [\"workspace\"]");
+        let g = grant_first_party(d.path(), "fs = [\"workspace\"]");
         let sd = d.path().join("sessions/S1");
         std::fs::create_dir_all(&sd).unwrap();
-        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-        std::fs::write(sd.join("pid"), format!("{}\n", child.id())).unwrap();
+        // Start a child that locks `pid`, writes its own PID, and sleeps.
+        let pid_file = sd.join("pid");
+        let mut child = std::process::Command::new("python3")
+            .args([
+                "-c",
+                "import fcntl, os, sys, time; f=open(sys.argv[1],'w'); fcntl.flock(f, fcntl.LOCK_EX); f.write(f'{os.getpid()}\\n'); f.flush(); print('ready', flush=True); time.sleep(30)",
+                pid_file.to_str().unwrap(),
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.take().unwrap()), &mut line).unwrap();
+        assert_eq!(line.trim(), "ready");
+        // Third-party plugin with fs = ["workspace"] is refused.
+        assert!(members::terminate(&grant(d.path(), "fs = [\"workspace\"]"), "S1").is_err(), "third-party refused");
         members::terminate(&g, "S1").unwrap();
         assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGTERM));
+        // After exit, the unlocked pid file is refused.
+        assert!(members::terminate(&g, "S1").is_err(), "unlocked pid refused");
         for (text, want) in [("1", "pid file holds 1, which no launcher has"), ("-5", "pid file holds -5"), ("x", "pid file holds no process id: x")]
         {
             std::fs::write(sd.join("pid"), text).unwrap();
             assert!(members::terminate(&g, "S1").unwrap_err().starts_with(want), "{text}");
         }
         assert!(members::terminate(&g, "S2").is_err(), "no pid file");
-        assert!(members::terminate(&grant(d.path(), ""), "S1").is_err(), "no workspace right");
+        assert!(members::terminate(&grant_first_party(d.path(), ""), "S1").is_err(), "no workspace right");
     }
 
-    /// PH-23: `approvals` reads and writes the workspace entries of the approvals file only, behind the workspace right.
+    /// PH-23: `approvals` reads and writes the workspace entries of the approvals file only, behind first-party + workspace right.
     #[test]
     fn approvals_store_a_workspace_entry_once() {
         use crate::imports::members;
         let d = tempfile::tempdir().unwrap();
-        let g = grant(d.path(), "fs = [\"workspace\"]");
+        let g = grant_first_party(d.path(), "fs = [\"workspace\"]");
         let (id, digest) = ("0123456789abcdef", "a".repeat(64));
         assert!(!members::approved(&g, id, &digest));
         assert_eq!(members::approve(&g, id, &digest), Ok(true));
         assert_eq!(members::approve(&g, id, &digest), Ok(false));
         assert!(members::approved(&g, id, &digest));
-        assert!(!members::approved(&grant(d.path(), ""), id, &digest), "no workspace right");
-        assert!(members::approve(&grant(d.path(), ""), id, &digest).is_err());
+        assert!(!members::approved(&grant(d.path(), "fs = [\"workspace\"]"), id, &digest), "third-party refused");
+        assert!(members::approve(&grant(d.path(), "fs = [\"workspace\"]"), id, &digest).is_err(), "third-party refused");
+        assert!(!members::approved(&grant_first_party(d.path(), ""), id, &digest), "no workspace right");
+        assert!(members::approve(&grant_first_party(d.path(), ""), id, &digest).is_err());
         assert!(members::approve(&g, "short", &digest).is_err());
         let text = std::fs::read_to_string(d.path().join("approvals.toml")).unwrap();
         assert!(text.contains("[[workspace]]") && !text.contains("[[plugin"), "{text}");
@@ -1116,7 +1150,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         for bad in ["", "0x1", "../1", "12345678901", "self/../1"] {
             assert_eq!(members::process(bad), None, "{bad}");
-            assert_eq!(members::cgroup("/proc", bad), None, "{bad}");
+            assert_eq!(members::cgroup(bad), None, "{bad}");
         }
         #[cfg(target_os = "linux")]
         {
@@ -1140,21 +1174,14 @@ mod tests {
         assert!(members::list_dir("pool").is_err());
     }
 
-    /// Review R5: `probe.cgroup` reads `/proc` only: a plugin's `proc_dir` with `<pid>/cgroup` as a link to another
-    /// file (for example one it planted in its data root) does not give that file.
+    /// Review R5: `probe.cgroup` reads `/proc` only and accepts no caller-chosen folder.
     #[cfg(unix)]
     #[test]
     fn probe_cgroup_reads_proc_only() {
         use crate::imports::members;
-        let d = tempfile::tempdir().unwrap();
-        let secret = d.path().join("secret.txt");
-        std::fs::write(&secret, "the secret").unwrap();
-        std::fs::create_dir_all(d.path().join("fake/1")).unwrap();
-        std::os::unix::fs::symlink("../../secret.txt", d.path().join("fake/1/cgroup")).unwrap();
-        let fake = d.path().join("fake").display().to_string();
-        assert_ne!(members::cgroup(&fake, "1").as_deref(), Some("the secret"));
+        assert_eq!(members::cgroup("../1"), None);
         #[cfg(target_os = "linux")]
-        assert_eq!(members::cgroup(&fake, "1"), members::cgroup("/proc", "1"), "the folder of the call is not used");
+        assert!(members::cgroup(&std::process::id().to_string()).is_some());
     }
 
     /// PH-23: a root file named by its absolute host path resolves as its root path (the roots are also preopened under

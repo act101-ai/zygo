@@ -20,9 +20,13 @@ members = [
 ]
 
 [workspace.package]
-version = "0.9.9"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
+description = "Local proxy, guardrails, context trimmer, and workspace orchestrator for Claude Code and OpenCode"
+repository = "https://github.com/act101-ai/zygo"
+homepage = "https://github.com/act101-ai/zygo"
+readme = "README.md"
 
 [workspace.dependencies]
 zygo-core = { path = "crates/zygo-core" }
@@ -44,6 +48,7 @@ axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
 base64 = "0.23.1"
 bytes = "1.12.2"
 clap = { version = "4.6.8", features = ["derive"] }
+clap_complete = "4.6.11"
 fs4 = "1.1.0"
 futures-util = "0.3.34"
 hex = "0.4.3"

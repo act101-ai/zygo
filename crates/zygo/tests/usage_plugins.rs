@@ -11,7 +11,7 @@ use zygo_core::paths::Paths;
 use zygo_usage::{plugin_set_id, PluginSetRow, RequestRow, Store};
 use zygo_work::report::parse_since;
 
-const USAGE_TEXT: &str = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins]";
+const USAGE_TEXT: &str = "zygo usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins] [--json]";
 
 fn paths(root: &Path) -> Paths {
     Paths {

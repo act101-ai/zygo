@@ -34,7 +34,18 @@ Update check: `zygo claude`, `zygo opencode` and `zygo up` check for a new relea
 
 Claude subscription: pin a role to the `claude` provider (`[role.lead] model = "claude-opus-5-5@claude"`), and that role runs on your claude.ai login, in local mode only. Other roles keep their own providers. The vendor's consumer terms restrict routing subscription credentials through third-party software; your own account carries that risk. See [docs/passthrough.md](docs/passthrough.md).
 
-Credentials: `zygo auth <provider> add|list|status|rm` manages the credential of each provider: a stored key, or a vendor login. `zygo auth list` shows the credential state of every provider.
+Credentials: `zygo auth <provider> add|list|status|rm` manages the credential of each provider: a stored key, or a vendor login. `zygo auth list` shows the credential state of every provider. To store an API key in your OS keychain instead of an environment variable, set `key = "keychain:<name>"` under `[provider.<name>]` in `~/.config/zygo/config.toml` and run `zygo auth <name> add`.
+
+Quick start:
+
+```sh
+zygo init                 # check environment and write a starter config.toml
+zygo doctor               # verify agents, credentials, tmux, and plugins
+zygo models               # inspect catalog models, context windows, and role mappings
+zygo completions zsh      # generate shell completions (bash, zsh, fish, powershell)
+```
+
+Full configuration and CLI reference: [docs/configuration.md](docs/configuration.md).
 
 Build: `cargo build --release`
 
@@ -127,14 +138,15 @@ On Windows, including Git Bash, set `ZYGO_NERD_FONT=1` after you install the fon
 
 - All coding agents in a workspace are automatically enlisted in a tmux session.
 - Workspace loadouts set layout and agent configuration.
-- Workspaces have shared mailboxes for inter-agent communication — **COMING SOON**.
-- Gracefully pause and restart your workspaces.
+- Workspaces have shared mailboxes (`zygo mail`) for inter-agent communication and cross-machine git sync (`zygo mail sync`).
+- Gracefully pause, restart, and crash-restore your workspaces (`zygo up`, `zygo down`, `zygo restore`).
 * A workspace is one git repository: the main checkout and all its worktrees. It has one tmux session, `zygo-<name>`.
 * Panes start in folders based on the main worktree: the first worktree in git's list that is not bare, not marked prunable and not inside zygo's workspaces cache folder. A workspace keeps its saved main worktree while it is valid; when it is not, `zygo up` takes the first valid worktree and prints `zygo: the main worktree <old> is gone; panes start in <new>`.
 * `zygo up` starts the workspace of this repository and attaches to it (`--loadout <name>`, `--reset` to start from the loadout and not from the snapshot, `--no-attach`, `--all` to restore every workspace that was up).
 * `zygo down` waits until each agent has ended its turn and its subagents, saves the snapshot, then stops the agents (`--now` to skip the wait, `--timeout <n>s|<n>m|<n>h`, default 10m, `--wait`, `--all`). A drain that times out stops nothing: the workspace is up again, and `zygo down` names each busy pane and exits 1. From inside Claude Code, run `/zygo:down`.
 * After `zygo down`, a reboot or a crash of the tmux server, `zygo up` brings back the layout and resumes each agent in its own conversation, with its launch flags, its session settings and its compaction window. Shell panes come back as a shell in their folder; zygo never runs a saved shell command again. Prompt text and inline flag values (for example inline JSON for `--mcp-config`) are not restored; `zygo up` names each flag that it did not restore.
-* `zygo ls` lists the workspaces, `zygo attach` attaches to a running one, `zygo workspace` shows the members of this one, `zygo ws forget <name>` deletes a workspace that is not up, and `zygo ws forget-pane <key>` deletes one pane's record.
+* `zygo ls` lists the workspaces, `zygo attach` attaches to a running one, `zygo workspace` shows the members of this one, `zygo restore` lists and resumes sessions left by a crash or closed terminal, `zygo mail` sends and reads inter-agent messages, `zygo ws forget <name>` deletes a workspace that is not up, and `zygo ws forget-pane <key>` deletes one pane's record.
+* `zygo gc` reclaims stale compiled plugin caches (`.cwasm`), orphaned scratch directories, expired tool results, and compacts `usage.db` (`--dry-run`, `--json`).
 * Loadouts are `[loadout.<name>]` tables in the user config (`~/.config/zygo/config.toml`), and the `repository` loadout that approved workspace files add (see [Workspace files](#workspace-files-zygo)); a repository's `.zygo.toml` cannot set them. The built-in `solo` loadout is one Claude Code pane. Panes are `claude-code`, `opencode` or `shell`. An agent pane can also set `name`, `job` (`orchestrator` or `worker`) and `pool = true` (`claude-code` only, not with `config_dir`; see [docs/passthrough.md](docs/passthrough.md#a-pool-of-logins-for-workspace-members)). A loadout can also set `slice` (user config only, Linux only): the name of a systemd slice unit, for example `slice = "capped.slice"`, in which `zygo up` starts the tmux server of the workspace. `zygo config check` refuses a value that is not a slice unit name. `zygo loadout list` and `zygo loadout show <name>` show them.
 * Workspaces need tmux 3.2 or newer (`zygo doctor` shows the version). On Windows, run zygo in WSL.
 

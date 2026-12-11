@@ -45,10 +45,13 @@ pub fn build_with_plugins(
     work: impl FnOnce(&McpCtx) -> Vec<Box<dyn Tool>>,
     plugins: Option<zygo_plugin_host::session::Session>,
 ) -> anyhow::Result<Vec<Box<dyn Tool>>> {
+    let pool = plugins.map(|s| std::sync::Arc::new(std::sync::Mutex::new(s)));
+    let _guard = pool.as_ref().map(|p| plugin::with_shared_pool(std::sync::Arc::clone(p)));
     let mut v = build_with(ctx, results, work)?;
-    let Some(session) = plugins else { return Ok(v) };
+    drop(_guard);
+    let Some(pool) = pool else { return Ok(v) };
     let core: std::collections::BTreeSet<String> = v.iter().map(|t| t.def().name).collect();
-    v.extend(plugin::without_core_names(&core, plugin::tools(ctx, session)).into_iter().map(|t| Box::new(t) as Box<dyn Tool>));
+    v.extend(plugin::without_core_names(&core, plugin::tools_in_pool(ctx, pool)).into_iter().map(|t| Box::new(t) as Box<dyn Tool>));
     sort_by_order(&mut v);
     Ok(v)
 }

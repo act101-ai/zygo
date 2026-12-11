@@ -77,7 +77,10 @@ fn write(
             // FX-40 review F1: a push that some push URL took and another did not stops as any other error, and sets
             // the split flag (S§8.3 step 15).
             Pushed::Split => return Err(sync::split_stop(&c.sp)),
-            Pushed::Other(_) => return Err(stop("push")),
+            Pushed::Other(_) => match branch::fetch(&c.ws.main_root, &c.s.remote, &c.s.branch, deadline)? {
+                branch::Fetched::Tip(new_tip) if new_tip != tip => {}
+                _ => return Err(stop("push")),
+            },
         }
     }
     Err(Fail::Stop { line: MOVED_LINE.into(), check: "moved" })

@@ -254,10 +254,9 @@ impl Store {
     }
 
     fn open_full(path: &Path, column_check: Option<&[&str]>) -> Result<Store> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        prepare_private_db(path)?;
         let mut conn = Connection::open(path)?;
+        harden_db_files(path);
         conn.busy_timeout(Duration::from_secs(5))?;
         let start = Instant::now();
         loop {
@@ -302,7 +301,17 @@ impl Store {
             TRIM_COLUMNS_CHECKED.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf());
         }
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        harden_db_files(path);
         Ok(Store { conn, busy_restart: true, full: true })
+    }
+
+    /// Truncates the WAL and compacts the SQLite file in place, preserving private file permissions.
+    pub fn vacuum(path: &Path) -> Result<()> {
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")?;
+        harden_db_files(path);
+        Ok(())
     }
 
     /// For readers on a short deadline (the status line): no directory or file is created, no migration, no busy
@@ -342,10 +351,9 @@ impl Store {
     /// writer holds the file, the bounded create skips the busy failure of the switch, and the file stays in rollback-journal mode
     /// until a full open sets WAL.
     pub fn open_bounded_create(path: &Path, bound: Duration) -> Result<Store> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        prepare_private_db(path)?;
         let mut conn = Connection::open(path)?;
+        harden_db_files(path);
         let mut wait = BusyWait::new(bound);
         conn.busy_handler(Some(move |count: i32| match wait.next(count, Instant::now()) {
             Some(sleep) => {
@@ -711,6 +719,46 @@ mod tests {
         assert_eq!(missing_trim_columns(&conn, &[]).unwrap(), []);
         assert_eq!(missing_trim_columns(&conn, &["shaper"]).unwrap(), [("shaper", "TEXT")]);
     }
+}
+
+fn prepare_private_db(path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let mut b = std::fs::DirBuilder::new();
+        b.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            b.mode(0o700);
+        }
+        b.create(parent)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        if !path.exists() {
+            let _ = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path);
+        }
+    }
+    Ok(())
+}
+
+fn harden_db_files(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::Permissions::from_mode(0o600);
+        let _ = std::fs::set_permissions(path, mode.clone());
+        let mut wal = path.as_os_str().to_os_string();
+        wal.push("-wal");
+        let _ = std::fs::set_permissions(Path::new(&wal), mode.clone());
+        let mut shm = path.as_os_str().to_os_string();
+        shm.push("-shm");
+        let _ = std::fs::set_permissions(Path::new(&shm), mode);
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 fn table_count(conn: &Connection) -> Result<i64> {

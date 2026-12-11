@@ -3,6 +3,10 @@ name = "zygo"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
 
 [features]
 test-hooks = ["zygo-config/test-hooks", "zygo-hooks/test-hooks", "zygo-launch/test-hooks", "zygo-workspace/test-hooks"]
@@ -28,6 +32,7 @@ zygo-launch.workspace = true
 zygo-workspace.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 toml.workspace = true

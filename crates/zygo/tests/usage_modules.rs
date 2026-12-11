@@ -25,7 +25,7 @@ use zygo_work::report::parse_since;
 
 mod common;
 
-const USAGE_TEXT: &str = "zygo usage: usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins]";
+const USAGE_TEXT: &str = "zygo usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins] [--json]";
 
 fn paths(root: &Path) -> Paths {
     Paths {
@@ -371,7 +371,7 @@ fn usage_modules_args_and_sync_is_a_usage_error() {
     assert_eq!(s(&["--modules", "--modules"]), Args { modules: true, ..Default::default() });
     assert_eq!(
         s(&["--modules", "--session", "S1", "--since", "2026-11-18"]),
-        Args { session: Some("S1".into()), since: Some("2026-11-18".into()), sync: false, modules: true, plugins: false }
+        Args { session: Some("S1".into()), since: Some("2026-11-18".into()), sync: false, modules: true, plugins: false, json: false }
     );
     for a in [&["--modules=x"][..], &["--modules", "--sync"], &["--sync", "--modules"]] {
         assert_eq!(usage::parse(&v(a)).unwrap_err().0, USAGE_TEXT, "{a:?}");

@@ -182,12 +182,17 @@ impl ModelDefault {
             }
         };
         let how = match me {
+            None if is_role(&current, &names) => How::Nothing,
             None => How::Alone(current),
             Some(me) => match Self::join(&file, cache, me, &current, &names) {
                 Ok(how) => how,
                 Err(why) => {
                     log(&format!("model: {why}; this session restores the value it found"), false);
-                    How::Alone(current)
+                    if is_role(&current, &names) {
+                        How::Nothing
+                    } else {
+                        How::Alone(current)
+                    }
                 }
             },
         };

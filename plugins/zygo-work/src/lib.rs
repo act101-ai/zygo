@@ -16,7 +16,6 @@ pub mod guard;
 pub mod hook;
 pub mod metric;
 pub mod plan_report;
-pub mod repo;
 pub mod segment;
 pub mod sentence;
 #[cfg(target_arch = "wasm32")]
@@ -144,11 +143,9 @@ pub(crate) mod bindings {
             world work {
                 import zygo:host/clock@1.1.0;
                 import zygo:host/probe@1.1.0;
-                import zygo:host/probe@1.2.0;
                 import zygo:host/secrets@1.1.0;
                 import zygo:host/work-units@1.1.0;
                 import zygo:host/invocation@1.1.0;
-                import zygo:host/git-ext@1.1.0;
                 import zygo:host/lock@1.1.0;
                 import zygo:host/session-files@1.1.0;
                 export zygo:host/guard@1.1.0;

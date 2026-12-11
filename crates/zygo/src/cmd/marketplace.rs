@@ -194,7 +194,7 @@ pub fn run_io(
                 .collect();
             approve(coded, &mut out)?;
         }
-        ["list"] => {
+        ["list"] | ["ls"] => {
             let rows = list_in(&env)?;
             return Ok(if rows.is_empty() { "no marketplaces".to_string() } else { rows.iter().map(|r| r.line()).collect::<Vec<_>>().join("\n") });
         }

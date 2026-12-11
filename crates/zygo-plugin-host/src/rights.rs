@@ -48,6 +48,9 @@ pub fn check(m: &Manifest, i: &Inspected) -> Vec<String> {
             Some("exec" | "spawn") if m.exec.is_empty() => errors.push(format!("imports {import} and declares no programs (exec = [...])")),
             Some("git" | "git-ext") if !m.git => errors.push(format!("imports {import} and does not declare git = true")),
             Some("probe") if !m.probe => errors.push(format!("imports {import} and does not declare probe = true")),
+            Some("sessions" | "approvals") if !m.fs.contains(&FsRoot::Workspace) => {
+                errors.push(format!("imports {import} and does not declare fs = [\"workspace\"]"))
+            }
             Some("work-units") if !m.work_units => errors.push(format!("imports {import} and does not declare work_units = true")),
             Some("core-config") if m.config.is_empty() => errors.push(format!("imports {import} and declares no config sections (config = [...])")),
             _ => {}
@@ -101,8 +104,8 @@ pub fn approval_lines(m: &Manifest) -> Vec<String> {
         push("right probe".to_string());
     }
     if m.work_units {
-        // D32, PH-24: the session's work-unit rows, the work seam facts, and `read-tail` / `read-file` of any absolute
-        // path. The host gives it to the first-party `zygo-work` only (review R4).
+        // D32, PH-24: the session's work-unit rows, the work seam facts, and `read-tail` of any absolute path.
+        // The host gives it to the first-party `zygo-work` only (review R4).
         push("right work_units (work unit rows of the session; reads any file by its absolute path; zygo:zygo-work only)".to_string());
     }
     // Review R7 (PH§6.11, D56): an ungated contribution stays on when the plugin's toggle is off.
