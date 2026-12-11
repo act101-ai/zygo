@@ -24,7 +24,7 @@ fn file(name: &str) -> String {
 
 #[test]
 fn embedded_has_one_command_per_verb() {
-    assert_eq!(VERB_SPECS.len(), 21);
+    assert_eq!(VERB_SPECS.len(), 20);
     for v in VERB_SPECS {
         let t = file(&format!("commands/{}.md", v.name));
         assert!(t.contains("disable-model-invocation: true"), "{}", v.name);
@@ -33,7 +33,7 @@ fn embedded_has_one_command_per_verb() {
             assert!(t.contains(&format!("zygo {} $ARGUMENTS", v.name)), "{}", v.name);
         }
     }
-    assert_eq!(embedded::files().iter().filter(|(n, _)| n.starts_with("commands/")).count(), 21);
+    assert_eq!(embedded::files().iter().filter(|(n, _)| n.starts_with("commands/")).count(), 20);
     assert!(file("commands/compact.md").contains("argument-hint: \"<tokens|on|off>\""));
     assert!(file("commands/plan.md").contains("[report <text>|clear]"));
     assert!(file("commands/statusline.md").contains("argument-hint: \"[line1|drop|icons|line2|color|program …]\""));
@@ -80,10 +80,6 @@ fn embedded_skill_covers_the_cli() {
         assert!(t.contains(c), "{c}");
     }
     assert!(t.contains("name: zygo-cli"));
-    // Lead quick-edit design L§6.11: one line; only the user types the reset, and the model does not run it.
-    let reset: Vec<&str> = t.lines().filter(|l| l.contains("/zygo:lead-edit reset")).collect();
-    assert_eq!(reset.len(), 1, "{reset:?}");
-    assert!(reset[0].contains("only the user types it") && reset[0].contains("do not run `zygo lead-edit`"), "{}", reset[0]);
 }
 
 // ---- Task 2: delivery gate and Claude Code snapshot ----

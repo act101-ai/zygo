@@ -315,7 +315,7 @@ fn the_work_manifest_declares_its_contributions_and_the_d45_rights() {
     let c = m["contributes"].as_table().unwrap();
     assert_eq!(strings(&c["tools"]), ["work_begin", "plan_status"]);
     assert_eq!(strings(&c["hooks"]), ["work"]);
-    assert_eq!(strings(&c["verbs"]), ["plan", "lead-edit"]);
+    assert_eq!(strings(&c["verbs"]), ["plan"]);
     assert_eq!(strings(&c["guards"]), ["scope", "trailers", "claims", "repeat", "dispositions"]);
     assert_eq!(strings(&c["sentences"]), ["trailer"]);
     assert_eq!(strings(&c["metrics"]), ["units", "guard_events"]);
@@ -336,7 +336,7 @@ fn the_work_manifest_declares_its_contributions_and_the_d45_rights() {
         assert_eq!(segment_plugin(d.name), Some("zygo-work"));
         assert!(owner(Contribution::Segment, d.name).is_none(), "{}", d.name);
     }
-    let mut ungated = vec!["verb.plan".to_string(), "verb.lead-edit".into(), "config.limits-lead-edit".into()];
+    let mut ungated = vec!["verb.plan".to_string(), "config.limits-lead-edit".into()];
     ungated.extend(names.iter().map(|n| format!("segment.{n}")));
     ungated.sort();
     let mut got = strings(&m["ungated"]);
@@ -351,7 +351,6 @@ fn the_work_manifest_declares_its_contributions_and_the_d45_rights() {
         (Contribution::Metric, "units", "work_units"),
         (Contribution::Tool, "plan_status", "plan"),
         (Contribution::Verb, "plan", "plan"),
-        (Contribution::Verb, "lead-edit", "lead_edit"),
         (Contribution::ConfigCheck, "limits-lead-edit", "lead_edit"),
     ] {
         assert!(owner(kind, name).is_none(), "{name}: no module declares it");

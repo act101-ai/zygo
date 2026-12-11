@@ -153,7 +153,7 @@ fn marketplace_add_with_a_repeated_enable_prints_the_usage_error_that_names_the_
 
 #[test]
 fn verbs_match_spec() {
-    let want: [(&str, &str); 21] = [
+    let want: [(&str, &str); 20] = [
         ("help", "[<verb>]"),
         ("status", ""),
         ("usage", ""),
@@ -174,7 +174,6 @@ fn verbs_match_spec() {
         ("workspace", "[approve [--yes] [--digest <hex>]]"),
         ("decision", "ls|show|deps|check …"),
         ("mail", "send|read|ls …"),
-        ("lead-edit", "reset"),
     ];
     let specs = zygo_core::verbs::VERB_SPECS;
     assert_eq!(specs.len(), want.len());
@@ -204,8 +203,7 @@ fn verbs_match_spec() {
             "ls",
             "workspace",
             "decision",
-            "mail",
-            "lead-edit"
+            "mail"
         ]
     );
     let verbs = zygo::cmd::verbs::VERBS;

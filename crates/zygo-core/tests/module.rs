@@ -163,7 +163,7 @@ fn module_declarations_match_rule_4() {
         ("work_units", &["work_begin", "work_verdict"], &["work"], &[]),
         ("statusline", &[], &["statusline", "execute-run"], &["statusline"]),
         ("plan", &["plan_status"], &[], &["plan"]),
-        ("lead_edit", &[], &[], &["lead-edit"]),
+        ("lead_edit", &[], &[], &[]),
     ];
     // PH-24: `work_units`, `plan` and `lead_edit` are descriptors of `PLUGIN_DECLS`; the verb `units` is of `base`.
     for (id, tools, hooks, verbs) in table {
@@ -380,11 +380,11 @@ fn module_lead_edit_owns_its_row() {
     assert!("lead_edit".parse::<Module>().is_err(), "lead_edit is not a module");
     let (s, base) = (spec("lead_edit"), m("base").spec());
     assert_eq!(s.toggle, Toggle::Always, "lead_edit cannot be turned off (FM§6.3)");
-    // P5-41 is done: the verb is in the row (FM§6.1 note on a row that is not built).
+    // The verb `lead-edit` is removed (2026-12-10): the row holds the config check only.
     let row: [(Contribution, &[&str]); 9] = [
         (Contribution::Tool, &[]),
         (Contribution::Hook, &[]),
-        (Contribution::Verb, &["lead-edit"]),
+        (Contribution::Verb, &[]),
         (Contribution::Segment, &[]),
         (Contribution::Sentence, &[]),
         (Contribution::DoctorCheck, &[]),
@@ -400,8 +400,6 @@ fn module_lead_edit_owns_its_row() {
             assert!(!kind_names(base, kind).contains(name), "base holds {kind:?} {name}");
         }
     }
-    // FM§6.14: the verb keeps A-23.
-    assert_eq!(s.verbs.iter().map(|v| v.capability).collect::<Vec<_>>(), ["A-23"], "capability of verb lead-edit");
 }
 
 #[test] // FM§6.1 the order of `Module::ALL`, FM§13 item 32: the ten modules, less `compact_tool` (PH-16), `mail` (PH-21), `workspace_tool` and `workspace` (PH-23), `work_units`, `plan` and `lead_edit` (PH-24, PH§6.13)

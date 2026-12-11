@@ -1,7 +1,7 @@
 //! The plugin `zygo-work` (plugin host design PH§6.1 row `zygo-work`, PH-24): the modules `work_units`, `plan` and
 //! `lead_edit` out of the binary. It gives the guards `scope`, `trailers`, `claims`, `repeat` and
 //! `dispositions` ([`guard`]), the MCP tools `work_begin` and `plan_status` ([`tool`]), the hook `work` ([`hook`]),
-//! the verbs `plan` and `lead-edit` ([`verb`]), the nine line 2 segments of the status
+//! the verb `plan` ([`verb`]), the nine line 2 segments of the status
 //! line ([`segment`]), the session-text sentence `trailer` ([`sentence`]), the metrics `units` and `guard_events`
 //! ([`metric`]) and the config check `limits-lead-edit` ([`check`]).
 //!
@@ -15,7 +15,6 @@ pub mod file_lock;
 pub mod fold;
 pub mod guard;
 pub mod hook;
-pub mod lead;
 pub mod metric;
 pub mod plan_report;
 pub mod repo;

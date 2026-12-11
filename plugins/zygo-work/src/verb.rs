@@ -1,19 +1,16 @@
-//! The verbs `plan` (status line design SL§6.7, SL-D12) and `lead-edit` (lead quick-edit design L§6.11): the code of
-//! `crates/zygo/src/cmd/plan.rs` and `crates/zygo/src/cmd/lead_edit.rs`, moved with the modules `plan` and
-//! `lead_edit` (PH-24). The core keeps the command line of each (its help text, its place, its slash command) and
+//! The verb `plan` (status line design SL§6.7, SL-D12): the code of `crates/zygo/src/cmd/plan.rs`, moved with the
+//! module `plan` (PH-24). The core keeps the command line (its help text, its place, its slash command) and
 //! calls the verb with its form first: `cli` or `slash`, then `save` or `-`, then the tokens after the verb (the
 //! protocol of `plugins/zygo-workspace/src/verb.rs`).
 //!
 //! The core's verb seam gives the facts of the call (`work-units.facts`, [`Facts`]): whether the call has a session
-//! folder, the clock, and for `plan` the plan and the report that the core reads (the graph read and the report read
-//! stay library code of the core, which the status line frame calls in process); for `lead-edit` whether quick edit
-//! is on for the session, the `cwd` of the prompt hook input and the time left of the hook bound.
+//! folder, the clock, and the plan and the report that the core reads (the graph read and the report read stay
+//! library code of the core, which the status line frame calls in process).
 //!
 //! A verb ends with code 0 and its text on stdout, or with its error on stderr: code 2 for a usage error, 1 for any
 //! other (the core shows the reply as it shows a core verb's result).
 
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -79,32 +76,20 @@ pub struct Facts {
     /// `plan`, the show form: the report of the session folder.
     #[serde(default)]
     pub report: Option<Report>,
-    /// `lead-edit`: quick edit is on for the session (a readable view with `lead_quick_edit`, L§6.8).
-    #[serde(default)]
-    pub lead_on: bool,
-    /// `lead-edit`: the `cwd` of the prompt hook input.
-    #[serde(default)]
-    pub cwd: Option<String>,
-    /// `lead-edit`: the time left of the hook bound, in ms; none in the CLI form.
-    #[serde(default)]
-    pub left_ms: Option<u64>,
 }
 
 /// The name of the verb `plan`.
 pub const PLAN: &str = "plan";
-/// The name of the verb `lead-edit`.
-pub const LEAD_EDIT: &str = "lead-edit";
 
 /// The verb `name` with the protocol arguments `args` (form, save flag, tokens) and the facts `facts`; `session` is the
 /// session folder as the component opens it.
 pub fn run(host: &dyn Host, session: &Path, name: &str, args: &[String], facts: &Facts) -> VerbOut {
-    let (Some(form), Some(save)) = (args.first(), args.get(1)) else {
+    let (Some(_), Some(save)) = (args.first(), args.get(1)) else {
         return VerbOut::err(1, format!("zygo {name}: the verb call has no form"));
     };
-    let (slash, save, rest) = (form == "slash", save == "save", &args[2..]);
+    let (save, rest) = (save == "save", &args[2..]);
     match name {
         PLAN => plan(host, session, save, rest, facts),
-        LEAD_EDIT => lead_edit(session, slash, save, rest, facts),
         _ => VerbOut::err(1, format!("zygo-work has no verb {name}")),
     }
 }
@@ -255,62 +240,4 @@ fn remove_file(p: &Path) -> std::io::Result<()> {
     return crate::sfs::remove(p);
     #[cfg(not(target_arch = "wasm32"))]
     std::fs::remove_file(p)
-}
-
-// ---- lead-edit ----
-
-/// The line of the refused shell form (L§6.11 "Who can reset").
-pub const SHELL_REFUSED: &str = "zygo lead-edit: type /zygo:lead-edit reset in the session";
-pub const LEAD_USAGE: &str = "usage: /zygo:lead-edit reset";
-pub const LEAD_OFF: &str = "lead edit is off for this session; nothing to reset";
-pub const LEAD_OUTSIDE: &str = "the directory is not in a git repository; nothing to reset";
-const NO_CWD: &str = "the hook input has no cwd";
-/// The time kept free before the end of the prompt hook bound, for the write and the reply.
-pub const MARGIN: Duration = Duration::from_millis(500);
-
-/// The count of one checkout: `lead::checkout_count`, or a fake one in a test.
-pub type CountFn = fn(&Path, Instant) -> Result<Option<(std::path::PathBuf, crate::lead::Base)>, String>;
-
-/// The verb `lead-edit` (L§6.11). The shell form is a usage error with the refusal line. In this order: `--save` or any
-/// argument other than the one word `reset` gives the usage reply; quick edit off for the session gives the off reply;
-/// no absolute `cwd` in the hook input gives the no-cwd reply. Else `reset` runs with a deadline 500 ms before the end
-/// of the hook bound, and at most `lead::BOUND`. None of these replies but the reset writes a file.
-fn lead_edit(session: &Path, slash: bool, save: bool, args: &[String], facts: &Facts) -> VerbOut {
-    if !slash {
-        return VerbOut::err(2, SHELL_REFUSED);
-    }
-    if save || args.len() != 1 || args[0] != "reset" {
-        return VerbOut::ok(LEAD_USAGE);
-    }
-    if !(facts.session && facts.lead_on) {
-        return VerbOut::ok(LEAD_OFF);
-    }
-    let Some(cwd) = facts.cwd.as_deref().map(Path::new).filter(|c| c.is_absolute()) else { return VerbOut::ok(not_reset(NO_CWD)) };
-    VerbOut::ok(reset_at(session, cwd, Instant::now(), facts.left_ms.map(Duration::from_millis), crate::lead::checkout_count))
-}
-
-/// `reset` with the deadline `now` + `left` − `MARGIN`, at most `now` + `lead::BOUND`; `left` None (the CLI form) gives
-/// `now` + `lead::BOUND`.
-pub fn reset_at(session: &Path, cwd: &Path, now: Instant, left: Option<Duration>, count: CountFn) -> String {
-    let left = left.map_or(crate::lead::BOUND, |t| t.saturating_sub(MARGIN).min(crate::lead::BOUND));
-    reset(session, cwd, now + left, count)
-}
-
-fn not_reset(why: &str) -> String {
-    format!("lead edit count not reset: {why}")
-}
-
-/// L§6.11 "What a reset does": counts the checkout of `cwd` with `count`, then writes its base in `session`. No file is
-/// written when `cwd` is in no work tree, when the count fails, or when `deadline` passed after the count, so that a
-/// reply of the hook bound ("did not finish") never comes with a written file.
-pub fn reset(session: &Path, cwd: &Path, deadline: Instant, count: CountFn) -> String {
-    match count(cwd, deadline) {
-        Ok(None) => LEAD_OUTSIDE.to_string(),
-        Err(why) => not_reset(&why),
-        Ok(Some(_)) if Instant::now() >= deadline => not_reset(crate::lead::TIMED_OUT),
-        Ok(Some((top, base))) => match crate::lead::write_base(session, &top, &base) {
-            Ok(()) => format!("lead edit count reset: {} changed lines in {} files are not counted until the next commit", base.lines, base.files),
-            Err(e) => not_reset(&e),
-        },
-    }
 }

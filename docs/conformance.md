@@ -167,7 +167,7 @@ Projected grades\: what zygo can implement for agy within the Antigravity terms 
 - A\-22\.1 met: `test:crates/zygo-hooks/tests/statusline_data.rs::update_segment_data_a_newer_latest_is_pending`, `test:crates/zygo-hooks/tests/statusline_render.rs::update_segment_compact_shows_update_new_last_in_yellow`
 - A\-22\.2 met: `premise:docs/premises.md#PU1`, `test:crates/zygo-core/tests/client.rs::client_update_facts_match_the_pu_records`
 - A\-22\.3 met: `premise:docs/premises.md#PU1`, `test:crates/zygo-config/tests/update_clients.rs::upclients_default_flag_is_not_the_fact_for_each_client`, `test:crates/zygo-hooks/tests/statusline_data.rs::client_update_data_flag_off_gives_nothing`, `test:crates/zygo/src/cmd/status.rs::client_update_zygo_status_prints_the_line_with_the_flag_on_only`
-- A\-23\.1 met: `test:crates/zygo/tests/slash_parity.rs::slverb_slash_and_cli_same_reply_and_files`, `test:crates/zygo/tests/slash_parity.rs::lead_edit_slash_form_only`
+- A\-23\.1 met: `test:crates/zygo/tests/slash_parity.rs::slverb_slash_and_cli_same_reply_and_files`
 - WA\-4\.1 met: `test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens`
 
 ### OpenCode

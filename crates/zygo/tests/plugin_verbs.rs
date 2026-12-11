@@ -245,7 +245,7 @@ fn help_lists_a_plugin_verb_at_its_place_in_the_verb_order() {
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     let out = text(&o.stdout);
     let lines: Vec<&str> = out.lines().collect();
-    let last_core = lines.iter().position(|l| l.starts_with("lead-edit")).unwrap();
+    let last_core = lines.iter().position(|l| l.starts_with("mail")).unwrap();
     // Inside one plugin the manifest order holds (PH§6.3).
     assert_eq!(lines[last_core + 1..], ["hello — plugin verb of mk:p", "echo — plugin verb of mk:p", "boom — plugin verb of mk:p"], "{out}");
     let o = zygo(h.path(), Some(&sd), &["help", "hello"]);

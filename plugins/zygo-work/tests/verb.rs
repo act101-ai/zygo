@@ -1,10 +1,8 @@
-//! The verbs `plan` and `lead-edit` of the plugin (PH-24) on the build machine: the tests of
-//! `crates/zygo/src/cmd/plan.rs` and `crates/zygo/src/cmd/lead_edit.rs` that moved with the code.
+//! The verb `plan` of the plugin (PH-24) on the build machine: the tests of
+//! `crates/zygo/src/cmd/plan.rs` that moved with the code.
 
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::path::Path;
 
-use zygo_work::lead::{self, Base};
 use zygo_work::plan_report::Secret;
 use zygo_work::verb::{self, Action, Facts, Plan, Report, VerbOut};
 use zygo_work::StdHost;
@@ -88,85 +86,4 @@ fn plan_report_and_clear() {
     assert_eq!((found.code, found.stderr.as_str()), (1, "plan_status: the text holds a secret; not stored"));
     let saved = verb::run(&StdHost::new(d.path().to_path_buf()), d.path(), "plan", &v(&["cli", "save"]), &inside);
     assert_eq!((saved.code, saved.stderr.as_str()), (2, verb::PLAN_USAGE));
-}
-
-fn base() -> Base {
-    Base { head: "0123456789abcdef0123456789abcdef01234567".into(), lines: 60, files: 6 }
-}
-
-fn counted(_: &Path, _: Instant) -> Result<Option<(PathBuf, Base)>, String> {
-    Ok(Some((PathBuf::from("/w"), base())))
-}
-
-fn not_counted(_: &Path, _: Instant) -> Result<Option<(PathBuf, Base)>, String> {
-    Err("git diff: failed".into())
-}
-
-fn outside(_: &Path, _: Instant) -> Result<Option<(PathBuf, Base)>, String> {
-    Ok(None)
-}
-
-fn later() -> Instant {
-    Instant::now() + Duration::from_secs(3600)
-}
-
-/// L§6.11 "Who can reset": the shell form is refused before any other check; then the usage reply, the off reply and
-/// the no-cwd reply, in that order. None of them writes a file.
-#[test]
-fn lead_edit_shell_usage_off_then_cwd() {
-    let d = tempfile::tempdir().unwrap();
-    let on = Facts { session: true, lead_on: true, ..Default::default() };
-    let shell = call(d.path(), "lead-edit", "cli", &["reset"], &on);
-    assert_eq!(shell, VerbOut { stdout: String::new(), stderr: verb::SHELL_REFUSED.into(), code: 2 });
-    for tokens in [&[][..], &["frob"], &["reset", "now"]] {
-        assert_eq!(call(d.path(), "lead-edit", "slash", tokens, &on).stdout, verb::LEAD_USAGE, "{tokens:?}");
-    }
-    let saved = verb::run(&StdHost::new(d.path().to_path_buf()), d.path(), "lead-edit", &v(&["slash", "save", "reset"]), &on);
-    assert_eq!(saved.stdout, verb::LEAD_USAGE);
-    assert_eq!(call(d.path(), "lead-edit", "slash", &["reset"], &Facts { session: true, ..Default::default() }).stdout, verb::LEAD_OFF);
-    assert_eq!(call(d.path(), "lead-edit", "slash", &["reset"], &Facts { lead_on: true, ..Default::default() }).stdout, verb::LEAD_OFF);
-    assert_eq!(call(d.path(), "lead-edit", "slash", &["reset"], &on).stdout, "lead edit count not reset: the hook input has no cwd");
-    let relative = Facts { cwd: Some("w".into()), ..on.clone() };
-    assert_eq!(call(d.path(), "lead-edit", "slash", &["reset"], &relative).stdout, "lead edit count not reset: the hook input has no cwd");
-    assert!(!d.path().join(lead::BASE_FILE).exists());
-}
-
-#[test]
-fn lead_edit_reset_writes_the_base_and_replies() {
-    let d = tempfile::tempdir().unwrap();
-    let reply = verb::reset(d.path(), Path::new("/w"), later(), counted);
-    assert_eq!(reply, "lead edit count reset: 60 changed lines in 6 files are not counted until the next commit");
-    assert_eq!(lead::read_base(d.path(), Path::new("/w")), Some(base()));
-}
-
-/// Plan D-c: the count gets the deadline `now` + the time left of the hook minus `MARGIN`, at most `lead::BOUND`; with
-/// no time left (the CLI form), `now` + `lead::BOUND`.
-#[test]
-fn lead_edit_count_gets_the_hook_bound_minus_the_margin() {
-    static GOT: std::sync::Mutex<Vec<Instant>> = std::sync::Mutex::new(Vec::new());
-    fn recorded(_: &Path, deadline: Instant) -> Result<Option<(PathBuf, Base)>, String> {
-        GOT.lock().unwrap().push(deadline);
-        Ok(None)
-    }
-    let d = tempfile::tempdir().unwrap();
-    let now = Instant::now();
-    let left = Duration::from_millis(4500);
-    assert_eq!(verb::reset_at(d.path(), Path::new("/w"), now, Some(left), recorded), verb::LEAD_OUTSIDE);
-    assert_eq!(verb::reset_at(d.path(), Path::new("/w"), now, None, recorded), verb::LEAD_OUTSIDE);
-    assert_eq!(*GOT.lock().unwrap(), [now + left - verb::MARGIN, now + lead::BOUND]);
-}
-
-/// Plan D-c and D-d: a passed deadline, a failed count, a checkout outside git and a failed write write no file.
-#[test]
-fn lead_edit_reset_without_a_good_count_writes_no_file() {
-    let d = tempfile::tempdir().unwrap();
-    assert_eq!(verb::reset(d.path(), Path::new("/w"), Instant::now(), counted), "lead edit count not reset: timed out");
-    assert_eq!(verb::reset(d.path(), Path::new("/w"), later(), not_counted), "lead edit count not reset: git diff: failed");
-    assert_eq!(verb::reset(d.path(), Path::new("/w"), later(), outside), verb::LEAD_OUTSIDE);
-    assert!(!d.path().join(lead::BASE_FILE).exists());
-    std::fs::create_dir(d.path().join(lead::BASE_FILE)).unwrap();
-    std::fs::write(d.path().join(lead::BASE_FILE).join("x"), "x").unwrap();
-    let reply = verb::reset(d.path(), Path::new("/w"), later(), counted);
-    assert!(reply.starts_with("lead edit count not reset: "), "{reply}");
-    assert!(d.path().join(lead::BASE_FILE).is_dir());
 }

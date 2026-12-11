@@ -116,7 +116,6 @@ fn verbspec_rows_keep_the_names_and_the_order_of_today() {
             "workspace",
             "decision",
             "mail",
-            "lead-edit",
         ]
     );
     assert_eq!(row("down").scope, Scope::None);
@@ -142,10 +141,9 @@ fn verbspec_slash_body_is_some_for_down_and_mail_only() {
     );
 }
 
-/// D37: `lead-edit` names no shell command in its timeout reply, so its `shell_fallback` is false too.
 #[test]
-fn verbspec_shell_fallback_is_false_for_down_workspace_and_lead_edit_only() {
-    assert_eq!(names_where(|s| !s.shell_fallback), ["down", "workspace", "lead-edit"]);
+fn verbspec_shell_fallback_is_false_for_down_and_workspace_only() {
+    assert_eq!(names_where(|s| !s.shell_fallback), ["down", "workspace"]);
 }
 
 #[test]

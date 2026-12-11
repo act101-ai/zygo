@@ -1311,7 +1311,7 @@ fn check_capability_a_23_has_the_fm_6_14_text_and_grades() {
     let resolved = resolve(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &sub);
     let r = resolved.get("claude-code", "A-23.1").expect("claude-code: A-23.1");
     assert!(r.evidence.iter().any(|e| e.result.is_ok()), "{:?}", r.evidence);
-    for name in ["slverb_slash_and_cli_same_reply_and_files", "lead_edit_slash_form_only"] {
+    for name in ["slverb_slash_and_cli_same_reply_and_files"] {
         let text = format!("{SLASH}{name}");
         let e = r.evidence.iter().find(|e| e.text == text).unwrap_or_else(|| panic!("no {text}"));
         assert!(e.result.is_ok(), "{text}: {:?}", e.result);

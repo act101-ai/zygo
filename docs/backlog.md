@@ -163,7 +163,7 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - PH-22 (low): conformance row WA-3.4 lost its import-wake evidence, because evidence must be under `crates/` (`crates/zygo-core/tests/conformance/model.rs:643`). [plugin-host:93]
 - PH-22 (low): mail test targets are slow under load: `mail_remote_cli` 240 s, `mail_sync_cli` 120 s; plugin `shared_world` builds a fresh setup on each call. [plugin-host:98]
 - PH-23 (low): `workspace_approve.rs` test children inherit the real session's `ZYGO_PANE`, `ZYGO_URL` and others; only some are cleared. [plugin-host:106]
-- PH-24 (low): in a session without zygo-work in `plugins.json`, `zygo plan` and `zygo lead-edit` say "the plugin zygo-work is not loaded"; there is no user-config fallback for these verbs. [plugin-host:116]
+- PH-24 (low): in a session without zygo-work in `plugins.json`, `zygo plan` says "the plugin zygo-work is not loaded"; there is no user-config fallback for this verb. [plugin-host:116]
 - PH-26 (low): the pin's name scan skips a person name equal to a part of a kept plugin name (`crates/zygo-plugins/src/builtin.rs` `name_hit`, `RELEASE_ACCOUNT` line 55); tests added outside Files in `crates/zygo-plugins/tests/builtin.rs` from line 393. [plugin-host:127]
 
 ## Closed in the consolidation

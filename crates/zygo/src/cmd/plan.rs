@@ -94,7 +94,7 @@ pub fn outcome(ctx: &VerbCtx, repo: Option<&Path>, now: u64) -> Outcome {
 }
 
 /// `current_with` with `ZYGO_WORK` and the git budget: `GIT_BUDGET`, and in a slash verb at most the time left of the
-/// hook bound (`verb_time_left`) less `SLASH_MARGIN`, as `lead_edit::reset_at` and `verbs::lock_bound` (D72 n).
+/// hook bound (`verb_time_left`) less `SLASH_MARGIN`, as `verbs::lock_bound` (D72 n).
 pub fn current(ctx: &VerbCtx, repo: Option<&Path>, now: u64) -> (Option<Plan>, Option<Report>) {
     let budget = git_budget(zygo_hooks::prompt::verb_time_left());
     current_with(ctx, repo, now, std::env::var("ZYGO_WORK").ok().as_deref(), Instant::now() + budget)

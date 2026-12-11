@@ -19,7 +19,7 @@ pub struct VerbSpec {
     /// The body of the command file `commands/<name>.md`, when it differs from the default (`down`, `mail`).
     pub slash_body: Option<&'static str>,
     /// False: the timeout reply of a slow slash form names no shell command (`down` and `workspace`, whose shell form
-    /// can name another workspace, OP11; `lead-edit`, whose shell form is refused, L§6.11, D37).
+    /// can name another workspace, OP11).
     pub shell_fallback: bool,
     /// True: the arguments go to the handler with no `--save` parse (`decision`, D§10.1).
     pub raw_args: bool,
@@ -29,7 +29,7 @@ pub struct VerbSpec {
 const PLAIN: VerbSpec =
     VerbSpec { name: "", args: "", summary: "", scope: Scope::None, slash_args: None, slash_body: None, shell_fallback: true, raw_args: false };
 
-static SPECS: [VerbSpec; 21] = [
+static SPECS: [VerbSpec; 20] = [
     VerbSpec { name: "help", args: "[<verb>]", summary: "Every verb with its arguments and current value; with a verb, its details", scope: Scope::None, ..PLAIN },
     VerbSpec { name: "status", args: "", summary: "As `zygo status`", scope: Scope::None, ..PLAIN },
     VerbSpec { name: "usage", args: "", summary: "The session's savings", scope: Scope::None, ..PLAIN },
@@ -108,16 +108,6 @@ static SPECS: [VerbSpec; 21] = [
         ),
         shell_fallback: true,
         raw_args: false,
-    },
-    // Lead quick-edit design L§6.11: only the slash form resets; `zygo lead-edit` is refused in its handler, so the
-    // timeout reply of a slow slash form names no shell command (D37).
-    VerbSpec {
-        name: "lead-edit",
-        args: "reset",
-        summary: "Start the lead edit count again from the present change",
-        scope: Scope::None,
-        shell_fallback: false,
-        ..PLAIN
     },
 ];
 

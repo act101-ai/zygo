@@ -451,7 +451,7 @@ evidence = ["premise:docs/premises.md#PU1", "test:crates/zygo-config/tests/updat
 [[grade]]
 criterion = "A-23.1"
 status = "met"
-evidence = ["test:crates/zygo/tests/slash_parity.rs::slash_and_cli_same_reply_and_effect_for_every_verb", "test:crates/zygo/tests/slash_parity.rs::slverb_slash_and_cli_same_reply_and_files", "test:crates/zygo/tests/slash_parity.rs::lead_edit_slash_form_only"]
+evidence = ["test:crates/zygo/tests/slash_parity.rs::slash_and_cli_same_reply_and_effect_for_every_verb", "test:crates/zygo/tests/slash_parity.rs::slverb_slash_and_cli_same_reply_and_files"]
 
 [[grade]]
 criterion = "WA-1.1"
