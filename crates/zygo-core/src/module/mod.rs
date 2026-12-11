@@ -250,7 +250,7 @@ const _: () = {
     }
 };
 
-/// The kind's name (`Base`, `Results`, `WorkUnits`, `Statusline`, `Plan`, `LeadEdit`).
+/// The kind's name (`Base`, `Results`, `WorkUnits`, `Statusline`, `Plan`).
 impl fmt::Debug for Module {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&self.0, f)

@@ -263,7 +263,7 @@ pub(crate) fn verb_text(r: Result<PluginVerbOut, String>) -> anyhow::Result<Stri
 
 /// The verb `name` of the plugin `zygo-work` (PH-24) with the facts `facts` of the core's verb seam
 /// (`SessionOpts::work_facts`, read by the plugin through `work-units.facts`), by the codes of [`workspace_text`]. In a
-/// session only the session's plugins run it: its verbs write the session folder (the plan report, the lead edit base).
+/// session only the session's plugins run it: its verbs write the session folder (the plan report).
 pub(crate) fn work_text(ctx: &VerbCtx, name: &str, args: &[String], facts: serde_json::Value) -> anyhow::Result<String> {
     let base = zygo_plugin_host::session::SessionOpts { work_facts: Some(facts.to_string()), ..Default::default() };
     verb_text(plugin_verb_with(ctx, WORK_PLUGIN, NO_WORK_PLUGIN, name, args, base, false))
