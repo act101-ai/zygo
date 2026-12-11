@@ -410,7 +410,7 @@ fn role_guard_follows_the_effective_role() {
         let pre = hook_commands(&settings(&fx), "PreToolUse");
         let rg = pre.iter().filter(|(_, cmd)| cmd.ends_with("hook role-guard")).collect::<Vec<_>>();
         if guarded {
-            assert_eq!(rg, [&(Some("Edit|Write|NotebookEdit|Skill".to_string()), format!("{q} hook role-guard"))]);
+            assert_eq!(rg, [&(Some("Edit|Write|NotebookEdit".to_string()), format!("{q} hook role-guard"))]);
         } else {
             assert!(rg.is_empty(), "{eff:?}");
         }
@@ -2018,9 +2018,9 @@ fn wiring_goldens_match() {
     // each kind, and the handler decides at each call.
     let base = ["token", "statusline", "guard", "trim", "session-start", "prompt", "pre-compact"];
     let gated: [(&str, &[&str]); 4] = [
-        ("lead", &["role-guard", "work"]),
-        ("member", &["role-guard", "work", "workspace"]),
-        ("units-off", &["role-guard"]),
+        ("lead", &["execute-run", "role-guard", "work"]),
+        ("member", &["execute-run", "role-guard", "work", "workspace"]),
+        ("units-off", &["execute-run", "role-guard"]),
         ("not-lead", &["work"]),
     ];
     for (kind, more) in gated {
@@ -2111,7 +2111,7 @@ fn role_guard_is_wired_when_the_effective_role_is_the_main_role_of_the_config() 
         let pre = hook_commands(&settings(&fx), "PreToolUse");
         let found: Vec<_> = pre.iter().filter(|(_, command)| command.ends_with(" hook role-guard")).collect();
         assert!(found.len() <= 1, "{pre:?}");
-        assert!(found.iter().all(|(matcher, _)| matcher.as_deref() == Some("Edit|Write|NotebookEdit|Skill")), "{pre:?}");
+        assert!(found.iter().all(|(matcher, _)| matcher.as_deref() == Some("Edit|Write|NotebookEdit")), "{pre:?}");
         !found.is_empty()
     };
     assert!(role_guard("plan", "plan", Some("plan")));

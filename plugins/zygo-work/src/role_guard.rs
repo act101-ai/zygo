@@ -1,8 +1,8 @@
 //! The hook `role-guard` (§8.3, lead quick-edit design L§6.1, L§6.4, L§6.12; PH-24): the code of
 //! `crates/zygo-hooks/src/role_guard.rs` on [`crate::lead`]. During an execute run a file edit of the lead passes while
 //! the change that is not committed stays inside the lead edit limit, and each edit of a file in no git work tree
-//! passes; outside an execute run each lead edit passes but one of zygo's own data. A `Skill` call of the lead that
-//! starts `execute-work` writes the run record and passes. Each refusal first appends a `guard` line to `main.jsonl`.
+//! passes; outside an execute run each lead edit passes but one of zygo's own data. The core hook `execute-run`
+//! starts the run record. Each refusal first appends a `guard` line to `main.jsonl`.
 //!
 //! The core's seam (`zygo_hooks::role_guard::guard_roots`) reads the session view and gives the facts of the call
 //! (`work-units.facts`): whether the session is in its main role, the lead edit limit, the folders of zygo's own data
@@ -18,9 +18,6 @@ use crate::lead::{self, Decision, Limit};
 use crate::wlog::{self as log, Kind, LogLine};
 
 const EDIT_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
-
-/// The tool whose `execute-work` call by the main loop starts an execute run (L§6.12).
-const SKILL_TOOL: &str = "Skill";
 
 const TAIL: &str = "Delegate this change to the zygo-code subagent with the files, the change and how to check it, or ask the operator to reset the count with /zygo:lead-edit reset.";
 const COUNT: &str = "The count includes the change in the checkout that is not committed yet, so even a small change goes to zygo-code.";
@@ -56,13 +53,6 @@ pub fn run(payload: &str, facts: &Facts, session: &Path, now: i64) -> anyhow::Re
     let tool_name = obj.get("tool_name").and_then(Value::as_str);
     let has_agent_id = obj.contains_key("agent_id");
     let tool_input = obj.get("tool_input");
-    if tool_name == Some(SKILL_TOOL) && !has_agent_id {
-        let skill = tool_input.and_then(|i| i.get("skill")).and_then(Value::as_str);
-        if let Some(skill) = skill.filter(|s| lead::is_execute_work(s)) {
-            lead::start_run(session, skill, now).map_err(|e| anyhow::anyhow!(e))?;
-        }
-        return Ok(None);
-    }
     let tool = tool_name.filter(|t| EDIT_TOOLS.iter().any(|e| e.eq_ignore_ascii_case(t)));
     let Some(tool) = tool.filter(|_| !has_agent_id) else { return Ok(None) };
     if !facts.main_role {

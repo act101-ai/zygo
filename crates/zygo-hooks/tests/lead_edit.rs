@@ -1016,11 +1016,6 @@ fn input_of(v: &Value) -> HookInput {
     HookInput::parse("claude-code".parse::<Agent>().unwrap(), &serde_json::to_vec(v).unwrap()).unwrap()
 }
 
-/// A Claude Code `Skill` call of the main loop.
-fn skill(cwd: &Path, name: &str) -> Value {
-    call("Skill", cwd, json!({"skill": name, "args": "docs/work/x/graph.md"}))
-}
-
 fn in_run(dir: &SessionDir) -> bool {
     run::in_run(&dir.root)
 }
@@ -1107,29 +1102,6 @@ fn outside_an_execute_run_only_zygos_own_data_is_refused() {
     symlink(fx.out.join("loop-b"), fx.out.join("loop-a")).unwrap();
     symlink(fx.out.join("loop-a"), fx.out.join("loop-b")).unwrap();
     pass(&write(&fx.out.join("loop-a"), "x\n"));
-}
-
-#[test]
-fn skill_call_of_the_main_loop_starts_a_run() {
-    let fx = fx();
-    let big = write(&fx.w.join("new.txt"), &body(41));
-    for name in ["execute-work", "act101:execute-work", "my-plugin:execute-work"] {
-        let dir = idle_session(fx.t.path(), &format!("s-{}", name.replace(':', "-")), &view(40, 5));
-        assert_eq!(out_in(Some(&dir), &big), "", "{name}");
-        assert_eq!(out_in(Some(&dir), &skill(&fx.w, name)), "", "{name}");
-        assert!(in_run(&dir), "{name}");
-        assert_eq!(out_in(Some(&dir), &big), t1(41, 40), "{name}");
-    }
-    // Another skill, a name that only contains the word, and a subagent's call start no run.
-    let dir = idle_session(fx.t.path(), "other", &view(40, 5));
-    for name in ["act101:plan-work", "my-execute-work", "execute-work-2", "act101:execute-work:x"] {
-        assert_eq!(out_in(Some(&dir), &skill(&fx.w, name)), "", "{name}");
-    }
-    let mut sub = skill(&fx.w, "act101:execute-work");
-    sub["agent_id"] = json!("a590dc80aeb0c1e6b");
-    assert_eq!(out_in(Some(&dir), &sub), "");
-    assert!(!in_run(&dir));
-    assert!(log_lines(&dir, "main").is_empty());
 }
 
 fn text_of(p: &Path) -> String {

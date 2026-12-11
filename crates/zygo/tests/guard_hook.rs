@@ -614,8 +614,13 @@ fn binary_guard_denies_claude_attribution_in_a_pr_body() {
 
 /// `zygo hook role-guard --agent claude-code` with the real 5 s bound and the environment set on the child only.
 fn role_guard(home: &Path, sd: &SessionDir, input: &Value) -> (Option<i32>, String, String) {
+    hook_named("role-guard", home, sd, input)
+}
+
+/// `zygo hook <name> --agent claude-code` with the environment set on the child only.
+fn hook_named(name: &str, home: &Path, sd: &SessionDir, input: &Value) -> (Option<i32>, String, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
-    cmd.args(["hook", "role-guard", "--agent", "claude-code"]);
+    cmd.args(["hook", name, "--agent", "claude-code"]);
     cmd.env("HOME", home)
         .env("LOCALAPPDATA", home)
         .env("APPDATA", home)
@@ -670,13 +675,13 @@ fn role_guard_permits_a_small_edit_and_refuses_a_large_one() {
         w["tool_input"] = json!({"file_path": target.to_str().unwrap(), "content": content});
         w
     };
-    // L§6.12: outside an execute run, an edit above the limit passes. The `Skill` call of the main loop that starts
-    // `execute-work` passes and starts the run.
+    // L§6.12: outside an execute run, an edit above the limit passes. The hook `execute-run` starts the run on the
+    // `Skill` call of the main loop that starts `execute-work`; it gives no output.
     assert_eq!(role_guard(home, &sd, &write(&repo.join("new.txt"), &lines(41))), permit);
     let mut skill = fixture("PreToolUse-Write-main.json");
     skill["tool_name"] = json!("Skill");
     skill["tool_input"] = json!({"skill": "act101:execute-work", "args": "docs/work/x/graph.md"});
-    assert_eq!(role_guard(home, &sd, &skill), permit);
+    assert_eq!(hook_named("execute-run", home, &sd, &skill), permit);
     assert!(sd.root.join("execute-run.json").is_file());
     // Inside the limit: exit 0 and empty stdout, for a `Write` and for an `Edit`.
     assert_eq!(role_guard(home, &sd, &write(&repo.join("new.txt"), &lines(40))), permit);

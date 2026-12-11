@@ -815,8 +815,9 @@ const WIRING: &[Wire] = &[
     row("SubagentStop", None, "guard", ""),
     row("SubagentStop", None, "work", ""),
     row("SubagentStop", None, "workspace", "--event subagent-stop"),
-    // Lead quick-edit design L§6.12: `Skill` too, so that the main loop's start of `execute-work` starts the execute run.
-    row("PreToolUse", Some("Edit|Write|NotebookEdit|Skill"), "role-guard", ""),
+    // L§6.12, SL§6.8: the main loop's `Skill` call of `execute-work` starts the execute run.
+    row("PreToolUse", Some("Skill"), "execute-run", ""),
+    row("PreToolUse", Some("Edit|Write|NotebookEdit"), "role-guard", ""),
     row("PreToolUse", Some("Edit|Write|NotebookEdit|Read|Bash"), "guard", ""),
     row("PreToolUse", Some("*"), "workspace", "--event pre-tool"),
     row("PostToolUse", Some("Bash|Read|Grep|Glob|WebFetch"), "trim", ""),

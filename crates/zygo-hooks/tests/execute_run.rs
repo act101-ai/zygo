@@ -253,3 +253,49 @@ fn clear_ends_the_run_and_compact_keeps_it() {
     // A clear with no run is no error.
     let _ = start_out(&fx.dir, &start(&fx.w, "clear", false));
 }
+
+/// A Claude Code `PreToolUse` `Skill` call of the main loop (no `agent_id` key).
+fn skill(cwd: &Path, name: &str) -> Value {
+    json!({
+        "session_id": "00000000-0000-4000-8000-000000000001",
+        "cwd": text_of(cwd),
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Skill",
+        "tool_input": {"skill": name, "args": "docs/work/x/graph.md"},
+        "tool_use_id": "toolu_1"
+    })
+}
+
+fn call_hook(dir: &SessionDir, v: &Value) -> String {
+    zygo_hooks::execute_run::run_in(&input_of(v), Some(dir)).unwrap().to_stdout()
+}
+
+#[test]
+fn skill_call_of_the_main_loop_starts_a_run() {
+    let fx = fx();
+    for name in ["execute-work", "act101:execute-work", "my-plugin:execute-work"] {
+        let dir = idle_session(fx.t.path(), &format!("s-{}", name.replace(':', "-")), &view());
+        assert!(!in_run(&dir), "{name}");
+        assert_eq!(call_hook(&dir, &skill(&fx.w, name)), "", "{name}");
+        assert!(in_run(&dir), "{name}");
+    }
+    // Another skill, a name that only contains the word, and a subagent's call start no run.
+    let dir = idle_session(fx.t.path(), "other", &view());
+    for name in ["act101:plan-work", "my-execute-work", "execute-work-2", "act101:execute-work:x"] {
+        assert_eq!(call_hook(&dir, &skill(&fx.w, name)), "", "{name}");
+    }
+    let mut sub = skill(&fx.w, "act101:execute-work");
+    sub["agent_id"] = json!("a590dc80aeb0c1e6b");
+    assert_eq!(call_hook(&dir, &sub), "");
+    let mut other_tool = skill(&fx.w, "act101:execute-work");
+    other_tool["tool_name"] = json!("Write");
+    assert_eq!(call_hook(&dir, &other_tool), "");
+    assert!(!in_run(&dir));
+}
+
+#[test]
+fn skill_call_with_no_session_directory_does_nothing() {
+    let fx = fx();
+    let out = zygo_hooks::execute_run::run_in(&input_of(&skill(&fx.w, "execute-work")), None).unwrap().to_stdout();
+    assert_eq!(out, "");
+}

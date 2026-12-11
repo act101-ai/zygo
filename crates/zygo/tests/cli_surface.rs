@@ -294,7 +294,10 @@ fn hook_c6_exit_paths() {
 #[test]
 fn hook_table_names() {
     let names: Vec<&str> = zygo::cmd::hook::TABLE.iter().map(|h| h.name).collect();
-    assert_eq!(names, ["token", "statusline", "trim", "session-start", "role-guard", "prompt", "pre-compact", "work", "guard", "workspace"]);
+    assert_eq!(
+        names,
+        ["token", "statusline", "trim", "session-start", "execute-run", "role-guard", "prompt", "pre-compact", "work", "guard", "workspace"]
+    );
     for h in zygo::cmd::hook::TABLE {
         // `token` gets no stdin; `statusline` reads its own stdin with a bound (AU24, H§11).
         assert_eq!(h.reads_stdin, !matches!(h.name, "token" | "statusline"), "reads_stdin of {}", h.name);

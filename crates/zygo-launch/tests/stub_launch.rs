@@ -514,7 +514,7 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
     assert_eq!(
         s["hooks"],
         json!({
-            "PreToolUse": [h(Some("Edit|Write|NotebookEdit|Skill"), "role-guard"), h(Some("Edit|Write|NotebookEdit|Read|Bash"), "guard"),
+            "PreToolUse": [h(Some("Skill"), "execute-run"), h(Some("Edit|Write|NotebookEdit"), "role-guard"), h(Some("Edit|Write|NotebookEdit|Read|Bash"), "guard"),
                            h(Some("mcp__zygo__work_begin"), "work --event begin"), h(Some("mcp__zygo__work_verdict"), "work --event verdict"),
                            h(Some("mcp__zygo__plan_status"), "work --event status")],
             // D13 of backlog remediation 7: the Bash row of `guard` comes after `trim`.
@@ -566,6 +566,7 @@ fn every_command_zygo_writes_for_claude_code_runs_in_the_agents_shell() {
     let cmds: BTreeSet<String> = [
         "token",
         "statusline",
+        "execute-run",
         "role-guard",
         "guard",
         "work --event begin",

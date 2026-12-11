@@ -49,6 +49,7 @@ const CALLED: &[&str] = &["workspace", "role-guard", "guard", "trim", "work", "s
 const NOT_CALLED: &[(&str, &str)] = &[
     ("token", "OpenCode has no key helper hook: the provider key is a {file:...} reference to the session token file"),
     ("statusline", "OpenCode has no status surface (the descriptor's status_line is false)"),
+    ("execute-run", "OpenCode has no Skill tool call to start an execute run from: the plugin never calls it"),
     ("prompt", "OpenCode gets no /zygo:<verb> commands, only the zygo-cli skill (base spec §15.5); the plugin's prompt hook point gives the session id only, for the mail line and ws(\"prompt\"), and never sends the prompt text to zygo hook prompt"),
 ];
 

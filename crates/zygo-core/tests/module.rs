@@ -161,7 +161,7 @@ fn module_declarations_match_rule_4() {
         ),
         ("results", &["result_view", "result_search", "result_tree"], &["trim"], &["results"]),
         ("work_units", &["work_begin", "work_verdict"], &["work"], &[]),
-        ("statusline", &[], &["statusline"], &["statusline"]),
+        ("statusline", &[], &["statusline", "execute-run"], &["statusline"]),
         ("plan", &["plan_status"], &[], &["plan"]),
         ("lead_edit", &[], &["role-guard"], &["lead-edit"]),
     ];
@@ -213,7 +213,7 @@ fn module_gates_match_rule_4() {
         for h in s.hooks {
             let (needs, also, listed): (&[Need], &[&str], Listed) = match h.name {
                 "trim" => (&[], &[], Listed::WhenSupported),
-                "role-guard" => (&[Lead], &[], Listed::WhenActive),
+                "role-guard" | "execute-run" => (&[Lead], &[], Listed::WhenActive),
                 "workspace" => (&[Member], &[], Listed::WhenActive),
                 "work" => (&[], &["work_units"], Listed::WhenActive),
                 _ => (&[], &[], Listed::WhenActive),
@@ -229,13 +229,13 @@ fn module_gates_match_rule_4() {
 #[test]
 fn module_hook_stdin_and_deadlines_match_rule_4() {
     let all = declared(Contribution::Hook);
-    assert_eq!(all.len(), 10);
+    assert_eq!(all.len(), 11);
     for name in all {
         let h = hook(name);
         assert_eq!(h.reads_stdin, !matches!(name, "token" | "statusline"), "reads_stdin of {name}");
         let deadline = match name {
             "statusline" => Some(Duration::from_secs(3)),
-            "prompt" | "role-guard" => Some(Duration::from_secs(5)),
+            "prompt" | "role-guard" | "execute-run" => Some(Duration::from_secs(5)),
             _ => None,
         };
         assert_eq!(h.deadline, deadline, "deadline of {name}");
@@ -296,7 +296,7 @@ fn module_declared_and_owner() {
         assert!(owner(Contribution::Tool, t).is_none(), "{t}");
     }
     assert!(owner(Contribution::Tool, "workspace_down").is_none());
-    assert!(declared(Contribution::Hook).ends_with(&["trim", "work", "statusline", "workspace", "role-guard"]));
+    assert!(declared(Contribution::Hook).ends_with(&["trim", "work", "statusline", "execute-run", "workspace", "role-guard"]));
     assert!(owner(Contribution::Verb, "units") == Some(m("base")), "PH-24: the verb units stays a core verb");
     assert!(owner(Contribution::Hook, "units").is_none());
     assert!(owner(Contribution::Tool, "nothing").is_none());
@@ -310,7 +310,7 @@ fn module_statusline_owns_its_row() {
     // the plugin `zygo-hud` (PH-18, D31): the module is the frame and declares none (`moved_modules.rs`).
     let row: [(Contribution, &[&str]); 9] = [
         (Contribution::Tool, &[]),
-        (Contribution::Hook, &["statusline"]),
+        (Contribution::Hook, &["statusline", "execute-run"]),
         (Contribution::Verb, &["statusline"]),
         (Contribution::Segment, &[]),
         (Contribution::Sentence, &[]),

@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use super::{Decl, HookDecl, Line, ModuleSpec, SegDecl, Slot, Toggle, VerbDecl, OPEN};
+use super::{Decl, Gate, HookDecl, Line, ModuleSpec, Need, SegDecl, Slot, Toggle, VerbDecl, OPEN};
 
 /// The plugin of the default set that gives the text of [`HUD_SEGMENTS`].
 pub(super) const HUD_PLUGIN: &str = "zygo-hud";
@@ -23,12 +23,19 @@ const fn slot(name: &'static str, default: &'static str) -> Slot {
     Slot { name, default }
 }
 
+/// The gate of the hook `execute-run`: a lead only.
+const LEAD: Gate = Gate { needs: &[Need::Lead], ..OPEN };
+
 pub(super) static SPEC: ModuleSpec = ModuleSpec {
     id: "statusline",
     toggle: Toggle::Always,
     gate: OPEN,
     tools: &[],
-    hooks: &[HookDecl { name: "statusline", gate: OPEN, reads_stdin: false, deadline: Some(Duration::from_secs(3)), capability: "A-9" }],
+    hooks: &[
+        HookDecl { name: "statusline", gate: OPEN, reads_stdin: false, deadline: Some(Duration::from_secs(3)), capability: "A-9" },
+        // L§6.12, SL§6.8: a `Skill` call of the main loop that starts `execute-work` starts the execute run.
+        HookDecl { name: "execute-run", gate: LEAD, reads_stdin: true, deadline: Some(Duration::from_secs(5)), capability: "A-9" },
+    ],
     verbs: &[VerbDecl { name: "statusline", gate: OPEN, capability: "A-23" }],
     segments: &[],
     sentences: &[],

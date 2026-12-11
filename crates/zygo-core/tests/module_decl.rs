@@ -323,6 +323,7 @@ fn decl_hook_capability_matches_fm_6_14() {
         ("token", "A-1"),
         ("statusline", "A-9"),
         ("session-start", "A-8"),
+        ("execute-run", "A-9"),
         ("role-guard", "A-15"),
         ("prompt", "A-23"),
         ("pre-compact", "A-18"),

@@ -30,6 +30,7 @@ pub static TABLE: &[Hook] = &[
     Hook { name: STATUSLINE, run: statusline_hud, reads_stdin: false },
     Hook { name: "trim", run: zygo_hooks::trim::run, reads_stdin: true },
     Hook { name: "session-start", run: zygo_hooks::session_start::run, reads_stdin: true },
+    Hook { name: "execute-run", run: zygo_hooks::execute_run::run, reads_stdin: true },
     Hook { name: ROLE_GUARD, run: zygo_hooks::role_guard::run, reads_stdin: true },
     Hook { name: "prompt", run: prompt_hook, reads_stdin: true },
     Hook { name: "pre-compact", run: zygo_hooks::pre_compact::run, reads_stdin: true },
