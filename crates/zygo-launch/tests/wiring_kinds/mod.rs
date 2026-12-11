@@ -20,7 +20,7 @@ pub const KINDS: [Launch; 4] = [
 ];
 
 /// The view of the launch of `kind`; `effective_role` is also the `LaunchCtx.effective_role` of that launch.
-/// The caller must use a `SessionConfig` whose `main_role` is `lead`: the `role-guard` gate of the launch compares the
+/// The caller must use a `SessionConfig` whose `main_role` is `lead`: the `execute-run` gate of the launch compares the
 /// effective role with the main role of the config, not with `main_role` of this view.
 pub fn view(kind: &str) -> SessionView {
     let mut v = SessionView {

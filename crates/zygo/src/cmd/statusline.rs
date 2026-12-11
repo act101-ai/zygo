@@ -92,7 +92,7 @@ pub(crate) fn now(ctx: &VerbCtx, m: Option<&Merged>) -> Option<String> {
 /// The plan is read as the status line reads it (`plan::outcome`).
 fn line2_why(ctx: &VerbCtx) -> String {
     let Some(dir) = &ctx.session_dir else { return String::new() };
-    if !zygo_work::lead_edit::in_run(&dir.root) {
+    if !zygo_work::run::in_run(&dir.root) {
         return " · no run open".into();
     }
     let cwd = std::env::current_dir().ok();

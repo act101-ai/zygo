@@ -100,7 +100,7 @@ fn config_check_closed_stdout_ends_quietly() {
 #[test] // C6: a hook never breaks the agent
 fn hook_closed_stdout_exits_zero() {
     let h = home();
-    assert_quiet(&spawn(&["hook", "role-guard"], br#"{"tool_name":"Edit"}"#, h.path()), 0);
+    assert_quiet(&spawn(&["hook", "execute-run"], br#"{"tool_name":"Edit"}"#, h.path()), 0);
 }
 
 #[test]

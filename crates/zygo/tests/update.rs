@@ -979,7 +979,7 @@ mod workspace_check {
         }
         let quoted = format!("'{}'", std::fs::canonicalize(&s.copy).unwrap().display());
         assert!(commands.iter().any(|c| c.contains(" guard")), "{commands:?}");
-        assert!(commands.iter().any(|c| c.contains("role-guard")), "{commands:?}");
+        assert!(commands.iter().any(|c| c.contains("execute-run")), "{commands:?}");
         for c in &commands {
             assert!(!c.contains("(deleted)"), "{c}");
             assert!(c.contains(&quoted), "{c} does not name {quoted}");

@@ -371,20 +371,18 @@ if [ "$ok" = 1 ]; then
 else
   step b fail "not reached: step a failed" a-status.txt
 fi
-# c: a lead edit of 41 new lines is refused with the T1 text. The limit applies only during an execute run (L§6.12),
-# and OpenCode has no hook that starts one, so the step writes the run record.
+# c: a lead write of 41 new lines passes. zygo does not limit the edits of the lead (operator, 2026-12-10).
 if [ "$ok" = 1 ]; then
-  printf '{"skill":"execute-work","started":0}' >"$H/.cache/zygo/sessions/$SID/execute-run.json"
   send "tracer-oc21-c go"
   wait_text tracer-oc21-c-done 40 || true
   f=$(body_has 'toolu_c_00_write' "$RUN"/rec/[0-9]*.json | sed -n '$p')
   if [ -n "$f" ]; then jq '.body.messages[-1]' "$f" >"$RUN/c-request.json"; else { echo "no request after the write"; echo "--- pane ---"; pane; } >"$RUN/c-request.json"; fi
   pub c-request.json
-  m=$(grep -o 'zygo: this edit is above the lead edit limit[^(]*([^)]*)' "$RUN/c-request.json" | sed -n '1p' || true)
-  if [ ! -e "$R/big.txt" ] && [ -n "$m" ] && grep -q 'would be 41 changed lines (limit 40)' "$RUN/c-request.json"; then
-    step c pass "$m" c-request.json
+  n=$(wc -l <"$R/big.txt" 2>/dev/null | tr -d ' ' || true)
+  if [ "${n:-0}" = 41 ] && ! grep -q 'zygo: this edit is above' "$RUN/c-request.json"; then
+    step c pass "a 41-line lead write passes: big.txt has $n lines" c-request.json
   else
-    step c fail "big.txt exists: $([ -e "$R/big.txt" ] && echo yes || echo no); T1 text: ${m:-none}" c-request.json
+    step c fail "big.txt lines: ${n:-none}; the request holds a zygo refusal: $(grep -c 'zygo: this edit is above' "$RUN/c-request.json" || true)" c-request.json
   fi
 else
   step c fail "not reached: step a failed" a-status.txt

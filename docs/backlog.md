@@ -16,6 +16,8 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - MCP server (medium): one plugin instance per plugin and session for `zygo mcp`; the proxy stage has an instance pool (PH-15), the MCP server has none (backlog-remediation-8 D7). [docs/work/backlog-remediation-8/decisions.md:13]
 - §19 scenario #13 at full size has no walk: a native walk of 1200 messages (four sync passes) took 36–47 s, over the 10 s test limit; the scaled binary walk `no_mail_content_after_import_and_prune_cap` (520 messages) checks it. [plugins/zygo-mail/tests/no_content.rs:1]
 - Conformance WA-3.3 (claude-code, opencode) names five wake tests that moved into the plugin zygo-mail; the generator drops them silently, and the evidence rule accepts only paths under `crates/`, so the plugin wake tests cannot be cited. [docs/conformance/claude-code.toml:523]
+- Conformance assessments (low): the percentages and scores in `docs/conformance/assessments/pi.md` and `codex-passthrough.md` still include the three standard criteria of A-15 (removed 2026-12-10 with the lead edit limit); the per-criterion credits are not derivable from `docs/conformance/assessment/*.toml`, so recompute them by hand. [docs/conformance/assessments/pi.md:7]
+- Host import `work-units.read-file` has no caller since the lead guard removal (2026-12-10); remove it at the next host interface version (the WIT interface is versioned), and then fix the `work_units` right text in `crates/zygo-plugin-host/src/rights.rs:104` (it names `read-file`). [crates/zygo-plugin-host/src/imports/work.rs:92]
 
 ## Low
 
@@ -163,7 +165,7 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - PH-22 (low): conformance row WA-3.4 lost its import-wake evidence, because evidence must be under `crates/` (`crates/zygo-core/tests/conformance/model.rs:643`). [plugin-host:93]
 - PH-22 (low): mail test targets are slow under load: `mail_remote_cli` 240 s, `mail_sync_cli` 120 s; plugin `shared_world` builds a fresh setup on each call. [plugin-host:98]
 - PH-23 (low): `workspace_approve.rs` test children inherit the real session's `ZYGO_PANE`, `ZYGO_URL` and others; only some are cleared. [plugin-host:106]
-- PH-24 (low): in a session without zygo-work in `plugins.json`, `zygo plan` and `zygo lead-edit` say "the plugin zygo-work is not loaded"; there is no user-config fallback for these verbs. [plugin-host:116]
+- PH-24 (low): in a session without zygo-work in `plugins.json`, `zygo plan` says "the plugin zygo-work is not loaded"; there is no user-config fallback for this verb. [plugin-host:116]
 - PH-26 (low): the pin's name scan skips a person name equal to a part of a kept plugin name (`crates/zygo-plugins/src/builtin.rs` `name_hit`, `RELEASE_ACCOUNT` line 55); tests added outside Files in `crates/zygo-plugins/tests/builtin.rs` from line 393. [plugin-host:127]
 
 ## Closed in the consolidation

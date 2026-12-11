@@ -553,16 +553,19 @@ fn pass(c: &Ctx, report: &mut Report, first: bool, forced: bool, pass_deadline: 
                 break (commit, commit_meta);
             }
             // S§8.3 step 15: a new fetch, and steps 7-13 again on the new tip; no wait, no merge or rebase.
-            Pushed::Moved => {
-                attempts += 1;
-                if attempts == MAX_ATTEMPTS {
-                    return Err(Fail::Stop { line: MOVED_LINE.into(), check: "moved" });
-                }
-            }
+            Pushed::Moved => {}
             // FX-40 review F1: a push that some push URL took and another did not stops the pass as any other error,
             // and sets the split flag.
             Pushed::Split => return Err(split_stop(sp)),
+            // S§6.4: two first pushes at the same time. The remote refuses the later create ("[remote rejected]
+            // (reference already exists)"), server text that is never "moved" (S§18); a fetch that now finds the
+            // branch shows that it moved.
+            Pushed::Other(_) if !fetched && matches!(branch::fetch(root, remote, branch_name, deadline)?, Fetched::Tip(_)) => {}
             Pushed::Other(_) => return Err(stop("push")),
+        }
+        attempts += 1;
+        if attempts == MAX_ATTEMPTS {
+            return Err(Fail::Stop { line: MOVED_LINE.into(), check: "moved" });
         }
     };
     prune_step(c, report, &base, &base_meta, &identity, forced, deadline)?;

@@ -59,10 +59,6 @@ capability = "A-14"
 url = "https://code.claude.com/docs/en/sub-agents"
 
 [[cell]]
-capability = "A-15"
-url = "https://code.claude.com/docs/en/hooks"
-
-[[cell]]
 capability = "A-16"
 url = "https://code.claude.com/docs/en/context-window"
 
@@ -358,21 +354,6 @@ status = "met"
 evidence = ["test:crates/zygo-launch/tests/claude_code.rs::settings_env_agents_and_mcp_match_fixtures"]
 
 [[grade]]
-criterion = "A-15.1"
-status = "met"
-evidence = ["test:crates/zygo-hooks/tests/lead_edit.rs::write_of_40_lines_is_permitted_41_refused", "test:crates/zygo-hooks/tests/lead_edit.rs::fifth_file_is_permitted_sixth_refused", "test:crates/zygo-hooks/tests/lead_edit.rs::no_count_cases_refuse_with_reason", "test:crates/zygo-hooks/tests/hooks_basic.rs::lead_main_edit_write_notebook_denied", "test:crates/zygo-launch/tests/claude_code.rs::role_guard_follows_the_effective_role", "test:crates/zygo/tests/guard_hook.rs::role_guard_permits_a_small_edit_and_refuses_a_large_one", "fixture:fixtures/claude-code/hooks/PreToolUse-Edit-main.json"]
-
-[[grade]]
-criterion = "A-15.2"
-status = "met"
-evidence = ["test:crates/zygo-hooks/tests/hooks_basic.rs::lead_subagent_gets_no_output", "fixture:fixtures/claude-code/hooks/PreToolUse-Edit-sub.json"]
-
-[[grade]]
-criterion = "A-15.3"
-status = "met"
-evidence = ["test:crates/zygo-hooks/tests/lead_edit.rs::write_of_40_lines_is_permitted_41_refused", "test:crates/zygo-hooks/tests/lead_edit.rs::edit_adds_to_the_present_count", "test:crates/zygo-hooks/tests/lead_edit.rs::outside_a_repository_is_permitted_with_no_limit", "test:crates/zygo-hooks/tests/lead_edit.rs::calls_cannot_be_chained", "test:crates/zygo-work/tests/lead_edit.rs::count_staged_and_unstaged_are_one_count", "test:crates/zygo/tests/guard_hook.rs::role_guard_permits_a_small_edit_and_refuses_a_large_one", "fixture:fixtures/claude-code/hooks/PreToolUse-Write-main.json"]
-
-[[grade]]
 criterion = "A-16.1"
 status = "met"
 evidence = ["test:crates/zygo-proxy/tests/window.rs::soft_end_turn_main_rewritten", "premise:docs/premises.md#P1"]
@@ -470,7 +451,7 @@ evidence = ["premise:docs/premises.md#PU1", "test:crates/zygo-config/tests/updat
 [[grade]]
 criterion = "A-23.1"
 status = "met"
-evidence = ["test:crates/zygo/tests/slash_parity.rs::slash_and_cli_same_reply_and_effect_for_every_verb", "test:crates/zygo/tests/slash_parity.rs::slverb_slash_and_cli_same_reply_and_files", "test:crates/zygo/tests/slash_parity.rs::lead_edit_slash_form_only"]
+evidence = ["test:crates/zygo/tests/slash_parity.rs::slash_and_cli_same_reply_and_effect_for_every_verb", "test:crates/zygo/tests/slash_parity.rs::slverb_slash_and_cli_same_reply_and_files"]
 
 [[grade]]
 criterion = "WA-1.1"

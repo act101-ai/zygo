@@ -21,7 +21,7 @@ pub fn default_set_home<'a>(cmd: &'a mut Command, home: &Path) -> &'a mut Comman
 }
 
 /// The default set installed in `home` ([`default_set_home`]) and the session `sd` with its `plugins.json`, as a launch
-/// writes it, with the `[features]` keys `toggles` on at the launch (PH-24: the verbs `plan` and `lead-edit` and the
+/// writes it, with the `[features]` keys `toggles` on at the launch (PH-24: the verb `plan` and the
 /// hooks of `zygo-work` run from the session's plugins).
 pub fn default_set_in_session(home: &Path, sd: &zygo_core::session_dir::SessionDir, toggles: &[&str]) {
     let paths = home_paths(home);

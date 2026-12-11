@@ -1,9 +1,9 @@
 pub mod bg;
+pub mod execute_run;
 pub mod mail;
 pub mod mail_sync;
 pub mod pre_compact;
 pub mod prompt;
-pub mod role_guard;
 pub mod session_start;
 pub mod session_text;
 pub mod statusline;

@@ -63,7 +63,6 @@ fn guardtable_all_has_every_guard() {
             Guard::Claims => Guard::ALL[6],
             Guard::Repeat => Guard::ALL[7],
             Guard::Dispositions => Guard::ALL[8],
-            Guard::Lead => Guard::ALL[9],
         }
     }
     for g in Guard::ALL {
@@ -87,7 +86,6 @@ fn guardtable_rows_are_in_order_with_the_table() {
         ("claims", LevelRule::Policy, false),
         ("repeat", LevelRule::Fixed(Level::Monitor), false),
         ("dispositions", LevelRule::Policy, false),
-        ("lead", LevelRule::Fixed(Level::Enforce), false),
     ];
     assert_eq!(got, want);
 }
@@ -102,7 +100,6 @@ fn guardtable_name_gives_the_names_of_today() {
         (Guard::Trailers, "trailers"),
         (Guard::Repeat, "repeat"),
         (Guard::Dispositions, "dispositions"),
-        (Guard::Lead, "lead"),
         (Guard::Redaction, "redaction"),
         (Guard::Attribution, "attribution"),
     ];
@@ -140,7 +137,6 @@ fn guardtable_level_gives_the_levels_of_today() {
         (Guard::Trailers, Level::Notify),
         (Guard::Repeat, Level::Monitor),
         (Guard::Dispositions, Level::Enforce),
-        (Guard::Lead, Level::Enforce),
         (Guard::Redaction, Level::Enforce),
         (Guard::Attribution, Level::Enforce),
     ];

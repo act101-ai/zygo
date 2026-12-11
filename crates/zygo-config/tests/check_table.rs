@@ -1,6 +1,6 @@
 //! The config check table `CONFIG_CHECKS` (feature modules design FM§6.9, acceptance item 22; node FM-16).
 
-use zygo_config::check::{check, check_with, ConfigCheck, RepositoryLoadout, Severity, CONFIG_CHECKS, WORKSPACE_RULES, WORK_RULES};
+use zygo_config::check::{check, check_with, ConfigCheck, RepositoryLoadout, Severity, CONFIG_CHECKS, WORKSPACE_RULES};
 use zygo_config::Config;
 use zygo_core::module::{declared, order, Contribution};
 use zygo_core::registry::{table_faults, Words};
@@ -8,16 +8,14 @@ use zygo_core::registry::{table_faults, Words};
 const WORDS: Words = Words { entry: "config check", table: "CONFIG_CHECKS", set: "the module registry" };
 
 fn rows() -> Vec<&'static str> {
-    // PH-23: the rows of the checks of the plugin `zygo-workspace` are of `WORKSPACE_RULES`; PH-24: the row of the
-    // check of the plugin `zygo-work` is of `WORK_RULES`.
-    CONFIG_CHECKS.iter().chain(WORKSPACE_RULES).chain(WORK_RULES).map(|c| c.name).collect()
+    // PH-23: the rows of the checks of the plugin `zygo-workspace` are of `WORKSPACE_RULES`.
+    CONFIG_CHECKS.iter().chain(WORKSPACE_RULES).map(|c| c.name).collect()
 }
 
-/// The rows of `CONFIG_CHECKS`, of `WORKSPACE_RULES` (the rules of the checks of `zygo-workspace`, PH-23) and of
-/// `WORK_RULES` (the rule of the check of `zygo-work`, PH-24), in
+/// The rows of `CONFIG_CHECKS` and of `WORKSPACE_RULES` (the rules of the checks of `zygo-workspace`, PH-23), in
 /// `order::CONFIG` order.
 fn all_rows() -> Vec<&'static ConfigCheck> {
-    order::CONFIG.iter().filter_map(|n| CONFIG_CHECKS.iter().chain(WORKSPACE_RULES).chain(WORK_RULES).find(|c| c.name == *n)).collect()
+    order::CONFIG.iter().filter_map(|n| CONFIG_CHECKS.iter().chain(WORKSPACE_RULES).find(|c| c.name == *n)).collect()
 }
 
 /// A config with one fault in each check; the fault of each check is at the path of its pair.
@@ -53,7 +51,6 @@ style = "plain"
 
 [limits]
 max_members = 0
-lead_edit_lines = 4000000000
 
 [mail]
 host = "BAD HOST"
@@ -77,13 +74,12 @@ output_style = "bad"
 const UPDATE_FAULT: &str = "[update.clients.opencode]\nannounce = true\n";
 
 /// The check of each fault of [`FAULTS`] and [`UPDATE_FAULT`] and the path of its violation, in `order::CONFIG` order.
-const EXPECTED: [(&str, &str); 13] = [
+const EXPECTED: [(&str, &str); 12] = [
     ("catalog", "provider.p.base_url"),
     ("server-token", "server.token"),
     ("roles", "role.lead.model"),
     ("statusline", "statusline.style"),
     ("limits-members", "limits.max_members"),
-    ("limits-lead-edit", "limits.lead_edit_lines"),
     ("mail", "mail.host"),
     ("schema-rules", "schema_rule[0].code"),
     ("loadouts", "workspace.default_loadout"),
@@ -155,7 +151,6 @@ fn checktable_check_with_holds_no_rule_block() {
         ("roles", "cfg.role"),
         ("statusline", "cfg.statusline"),
         ("limits-members", "max_members"),
-        ("limits-lead-edit", "LEAD_EDIT_KEYS"),
         ("mail", "cfg.mail"),
         ("schema-rules", "cfg.schema_rule"),
         ("loadouts", "loadout_violations"),

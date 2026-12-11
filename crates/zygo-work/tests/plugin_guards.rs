@@ -465,8 +465,8 @@ fn plugin_guard_rows_are_in_chain_order() {
         names,
         [
             ("a", "navigation", Some("loop_detection")),
-            ("a", "lead", Some("loop_detection")),
             ("a", "zeta", Some("loop_detection")),
+            ("a", "lead", Some("loop_detection")),
             ("b", "alpha", None)
         ]
     );

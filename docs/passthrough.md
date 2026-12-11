@@ -81,7 +81,6 @@ The proxy reads this row; it holds no other values for the type. zygo never read
 ## Limits
 
 - Claude Code reads the session token (in `ANTHROPIC_CUSTOM_HEADERS`) once at start. The session has no idle expiry: its token stays valid while its launcher runs.
-- A `/model` switch mid-session does not move the lead guard.
 - A login token in the environment (`CLAUDE_CODE_OAUTH_TOKEN`) is removed by the denylist and is not supported. Use `/login`.
 
 ## A pool of logins for workspace members

@@ -153,7 +153,7 @@ fn marketplace_add_with_a_repeated_enable_prints_the_usage_error_that_names_the_
 
 #[test]
 fn verbs_match_spec() {
-    let want: [(&str, &str); 21] = [
+    let want: [(&str, &str); 20] = [
         ("help", "[<verb>]"),
         ("status", ""),
         ("usage", ""),
@@ -174,7 +174,6 @@ fn verbs_match_spec() {
         ("workspace", "[approve [--yes] [--digest <hex>]]"),
         ("decision", "ls|show|deps|check …"),
         ("mail", "send|read|ls …"),
-        ("lead-edit", "reset"),
     ];
     let specs = zygo_core::verbs::VERB_SPECS;
     assert_eq!(specs.len(), want.len());
@@ -204,8 +203,7 @@ fn verbs_match_spec() {
             "ls",
             "workspace",
             "decision",
-            "mail",
-            "lead-edit"
+            "mail"
         ]
     );
     let verbs = zygo::cmd::verbs::VERBS;
@@ -227,11 +225,11 @@ fn binary_exit_zero() {
         common::write_stdin(c.stdin.take().unwrap(), input.as_bytes());
         c.wait_with_output().unwrap()
     };
-    let o = run(&["hook", "role-guard"], "not json");
+    let o = run(&["hook", "execute-run"], "not json");
     assert_eq!(o.status.code(), Some(0));
     assert!(o.stdout.is_empty());
     assert_eq!(String::from_utf8_lossy(&o.stderr).lines().count(), 1);
-    let o = run(&["hook", "role-guard"], "{}");
+    let o = run(&["hook", "execute-run"], "{}");
     assert_eq!(o.status.code(), Some(0));
     assert!(o.stderr.is_empty());
     let o = zygo(&["hook", "token"]);
@@ -268,10 +266,10 @@ fn hook_c6_exit_paths() {
     let cases: &[&[&str]] = &[
         &["hook"],
         &["hook", "nope"],
-        &["hook", "role-guard", "--agent", "bogus"],
-        &["hook", "role-guard", "--bogus-flag"],
-        &["hook", "role-guard", "extra"],
-        &["hook", "role-guard", "--event"],
+        &["hook", "execute-run", "--agent", "bogus"],
+        &["hook", "execute-run", "--bogus-flag"],
+        &["hook", "execute-run", "extra"],
+        &["hook", "execute-run", "--event"],
     ];
     for args in cases {
         let o = zygo(args);
@@ -294,7 +292,7 @@ fn hook_c6_exit_paths() {
 #[test]
 fn hook_table_names() {
     let names: Vec<&str> = zygo::cmd::hook::TABLE.iter().map(|h| h.name).collect();
-    assert_eq!(names, ["token", "statusline", "trim", "session-start", "role-guard", "prompt", "pre-compact", "work", "guard", "workspace"]);
+    assert_eq!(names, ["token", "statusline", "trim", "session-start", "execute-run", "prompt", "pre-compact", "work", "guard", "workspace"]);
     for h in zygo::cmd::hook::TABLE {
         // `token` gets no stdin; `statusline` reads its own stdin with a bound (AU24, H§11).
         assert_eq!(h.reads_stdin, !matches!(h.name, "token" | "statusline"), "reads_stdin of {}", h.name);

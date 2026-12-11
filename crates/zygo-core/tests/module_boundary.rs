@@ -21,17 +21,16 @@ const ALLOWED: [&str; 2] = ["crates/zygo-core/src/module/", "crates/zygo-mcp/src
 /// The exception list, relative to the workspace root.
 const LIST: &str = "docs/conformance/module-boundary-exceptions.toml";
 
-/// The seven sites of HC§6.11 (file, item, reason): each holds the literal `"compact"`, which is not the tool there.
+/// The six sites of HC§6.11 (file, item, reason): each holds the literal `"compact"`, which is not the tool there.
 /// The help.rs site is gone since 2026-12-01 (FM-12, D44); the cmd/mod.rs site too (FM-13: the dispatch finds a verb
 /// by the name of the parsed subcommand); the four status line style sites too (SL-2: the styles are removed). The
 /// statusline.rs site is new since 2026-12-02 (SL-7: the first word of a removed style gives the line of SL§6.2). The
-/// session_start.rs site is new since 2026-12-03 (L§6.12: the `SessionStart` source `compact` resets the lead edit count).
-const SITES: [(&str, &str, &str); 7] = [
+/// session_start.rs site was new on 2026-12-03 (L§6.12) and is gone since 2026-12-10 (the lead edit count is removed).
+const SITES: [(&str, &str, &str); 6] = [
     ("crates/zygo-core/src/verbs.rs", "SPECS", "the verb name"),
     ("crates/zygo/src/cmd/client/claude_code.rs", "resume_flags", "the launch option name"),
     ("crates/zygo/src/cmd/client/opencode.rs", "resume_flags", "the launch option name"),
     ("crates/zygo/src/cmd/statusline.rs", "STYLES", "the removed status line style name"),
-    ("crates/zygo-hooks/src/session_start.rs", "lead_edit_at_start", "the Claude Code SessionStart source"),
     ("crates/zygo-proxy/src/client.rs", "set_compact", "the proxy route segment"),
     ("crates/zygo-proxy/src/client.rs", "clear_compact", "the proxy route segment"),
 ];
@@ -111,17 +110,17 @@ fn tree_without_the_list_fails_on_the_exception_sites_only() {
     let files = tree();
     let list = the_list();
     let got: Vec<(&str, &str, &str)> = list.iter().map(|e| (e.file.as_str(), e.item.as_deref().unwrap_or(""), e.reason.as_str())).collect();
-    assert_eq!(got, SITES, "{LIST} is not the seven entries of HC§6.11");
+    assert_eq!(got, SITES, "{LIST} is not the six entries of HC§6.11");
 
     let v = scan(&files, &[]);
     let mut files_hit: Vec<&str> = v.iter().map(|v| v.file.as_str()).collect();
     let mut sites: Vec<&str> = SITES.iter().map(|s| s.0).collect();
     files_hit.sort();
     sites.sort();
-    assert_eq!(files_hit, sites, "the violations with no list are not the seven sites:\n{}", render(&v));
+    assert_eq!(files_hit, sites, "the violations with no list are not the six sites:\n{}", render(&v));
     assert!(v.iter().all(|v| v.literal == "\"compact\""), "a violation that is not `\"compact\"`:\n{}", render(&v));
 
-    // Each entry allows exactly one of the seven literals: the list less that entry fails on one literal of its file.
+    // Each entry allows exactly one of the six literals: the list less that entry fails on one literal of its file.
     // An entry can allow a literal only in its own file, so only the files that the list names are scanned here.
     let listed: Vec<(String, String)> = files.iter().filter(|(p, _)| list.iter().any(|e| e.file == *p)).cloned().collect();
     for (i, e) in list.iter().enumerate() {

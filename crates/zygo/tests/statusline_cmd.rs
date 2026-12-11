@@ -253,7 +253,7 @@ fn slset_config_check_gives_the_statusline_line2_error() {
 fn hook_statusline_takes_line2_from_the_overrides_then_the_view() {
     let f = fx("", false);
     let sd = SessionDir::new(f.dir.clone());
-    zygo_work::lead_edit::start_run(&f.dir, "execute-work", None).unwrap();
+    zygo_work::run::start_run(&f.dir, "execute-work", None).unwrap();
     SessionView { session: "S1".into(), statusline: Some(json!({ "line2": false })), ..Default::default() }.save(&sd).unwrap();
     for (overrides, lines) in [(None, 1), (Some(json!({ "statusline": { "line2": true } })), 2)] {
         if let Some(o) = overrides {
@@ -384,11 +384,11 @@ fn slprogram_no_argument_tells_why_line_2_shows_or_not() {
     assert_eq!(line2_line(&f), "line2: on (default) · no run open");
     open_program(&f, "gx");
     assert_eq!(line2_line(&f), "line2: on (default) · no run open");
-    zygo_work::lead_edit::start_run(&f.dir, "execute-work", None).unwrap();
+    zygo_work::run::start_run(&f.dir, "execute-work", None).unwrap();
     assert_eq!(line2_line(&f), "line2: on (default) · run open · plan gx");
     open_program(&f, "hx");
     assert_eq!(line2_line(&f), "line2: on (default) · run open · 2 open programs");
-    zygo_work::lead_edit::start_run(&f.dir, "execute-work", Some("docs/work/hx/graph.md")).unwrap();
+    zygo_work::run::start_run(&f.dir, "execute-work", Some("docs/work/hx/graph.md")).unwrap();
     assert_eq!(line2_line(&f), "line2: on (default) · run open · plan hx");
     let outside = ok(f.cli("statusline", OUT));
     assert!(outside.lines().any(|l| l == "line2: on (default)"), "{outside}");
@@ -402,7 +402,7 @@ fn slprogram_verb_sets_and_resets_the_session_pick() {
     let f = fx("", true);
     open_program(&f, "gx");
     open_program(&f, "hx");
-    zygo_work::lead_edit::start_run(&f.dir, "execute-work", None).unwrap();
+    zygo_work::run::start_run(&f.dir, "execute-work", None).unwrap();
     assert_eq!(ok(f.cli("statusline program hx", IN)), "statusline program set for this session\n");
     assert!(f.overrides().is_some_and(|o| o.contains(r#""program":"hx""#)), "{:?}", f.overrides());
     assert_eq!(line2_line(&f), "line2: on (default) · run open · plan hx");

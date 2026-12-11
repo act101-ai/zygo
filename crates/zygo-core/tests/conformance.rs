@@ -913,13 +913,11 @@ fn check_listed_grades_match_the_tools_list_goldens() {
     }
 }
 
-/// OC-10 (D71): on OpenCode 2.4.3 the lead edit limit (A-15.3) and the end of an interrupted turn (WA-2.2) are `met`.
+/// OC-10 (D71): on OpenCode 2.4.3 the end of an interrupted turn (WA-2.2) is `met`.
 #[test]
-fn check_opencode_lead_edit_limit_and_interrupted_turn_are_met() {
+fn check_opencode_interrupted_turn_is_met() {
     let (_, grades) = listed_inputs();
-    for criterion in ["A-15.3", "WA-2.2"] {
-        assert_eq!(grade_of(&grades, "opencode", criterion).status, Status::Met, "{criterion}");
-    }
+    assert_eq!(grade_of(&grades, "opencode", "WA-2.2").status, Status::Met, "WA-2.2");
 }
 
 /// SL§6.9 "Conformance", SL§13 item 38: A-9.8 to A-9.10 follow A-9.7 with the texts of SL§6.9; each client has one
@@ -1313,7 +1311,7 @@ fn check_capability_a_23_has_the_fm_6_14_text_and_grades() {
     let resolved = resolve(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &sub);
     let r = resolved.get("claude-code", "A-23.1").expect("claude-code: A-23.1");
     assert!(r.evidence.iter().any(|e| e.result.is_ok()), "{:?}", r.evidence);
-    for name in ["slverb_slash_and_cli_same_reply_and_files", "lead_edit_slash_form_only"] {
+    for name in ["slverb_slash_and_cli_same_reply_and_files"] {
         let text = format!("{SLASH}{name}");
         let e = r.evidence.iter().find(|e| e.text == text).unwrap_or_else(|| panic!("no {text}"));
         assert!(e.result.is_ok(), "{text}: {:?}", e.result);

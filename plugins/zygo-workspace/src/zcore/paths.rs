@@ -25,26 +25,7 @@ fn os_home() -> PathBuf {
     env::home_dir().filter(|h| h.is_absolute()).unwrap_or_else(env::temp_dir)
 }
 
-/// The user config file when `ZYGO_CONFIG` is not set.
-#[cfg(not(target_arch = "wasm32"))]
-fn default_config_file() -> PathBuf {
-    #[cfg(unix)]
-    return var("HOME").unwrap_or_else(os_home).join(".config/zygo/config.toml");
-    #[cfg(windows)]
-    return var("APPDATA").unwrap_or_else(|| os_home().join("AppData").join("Roaming")).join("zygo").join("config.toml");
-}
-
 impl Paths {
-    /// The folders and the file that hold zygo's own data for the lead guard (lead quick-edit design L§6.4 step 3b):
-    /// the cache root (it holds each session directory), the folder of the default user config file (read from the
-    /// environment, whatever `ZYGO_CONFIG` says), and the config file in use.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn own_data(&self) -> Vec<PathBuf> {
-        let mut roots = vec![self.cache_dir.clone(), self.config_file.clone()];
-        roots.extend(default_config_file().parent().map(Path::to_path_buf));
-        roots
-    }
-
     /// In the component: the folders of the host roots `workspace` (`<state>/workspaces`) and `workspace-cache`
     /// (`<cache>/workspaces`), the only zygo folders the plugin is given (`fs = ["workspace"]`); the data folder is
     /// the parent of the state folder, as for the default `~/.local/share/zygo` and `~/.local/state/zygo` pair. The

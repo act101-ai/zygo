@@ -514,7 +514,7 @@ fn claude_code_flags_settings_agents_and_mcp_match_the_spec() {
     assert_eq!(
         s["hooks"],
         json!({
-            "PreToolUse": [h(Some("Edit|Write|NotebookEdit|Skill"), "role-guard"), h(Some("Edit|Write|NotebookEdit|Read|Bash"), "guard"),
+            "PreToolUse": [h(Some("Skill"), "execute-run"), h(Some("Edit|Write|NotebookEdit|Read|Bash"), "guard"),
                            h(Some("mcp__zygo__work_begin"), "work --event begin"), h(Some("mcp__zygo__work_verdict"), "work --event verdict"),
                            h(Some("mcp__zygo__plan_status"), "work --event status")],
             // D13 of backlog remediation 7: the Bash row of `guard` comes after `trim`.
@@ -566,7 +566,7 @@ fn every_command_zygo_writes_for_claude_code_runs_in_the_agents_shell() {
     let cmds: BTreeSet<String> = [
         "token",
         "statusline",
-        "role-guard",
+        "execute-run",
         "guard",
         "work --event begin",
         "work --event verdict",
@@ -718,11 +718,8 @@ fn opencode_child_environment_flags_and_inline_config_match_the_spec() {
     assert!(cfg.get("enabled_providers").is_none() && cfg.get("disabled_providers").is_none());
     let roles = zygo_config::builtin::defaults().role;
     assert_eq!(cfg["providers"]["zygo"]["models"].as_object().unwrap().keys().collect::<Vec<_>>(), roles.keys().collect::<Vec<_>>());
-    // Lead guard, §8.3, V§6.2.2: build maps to main_role lead and gets the edit deny rule when the session's lead quick
-    // edit is off (D39: the assertion follows the session's `view.json`, not a fixed value).
-    let view: zygo_core::session_view::SessionView = serde_json::from_str(&r.cap.session["view.json"]).unwrap();
-    let deny = json!([{"action": "edit", "resource": "*", "effect": "deny"}]);
-    assert_eq!(cfg["agents"]["build"].get("permissions"), (!view.lead_quick_edit()).then_some(&deny));
+    // The lead edits freely: build maps to main_role lead and gets no edit deny rule.
+    assert!(cfg["agents"]["build"].get("permissions").is_none());
     assert_eq!(
         cfg["mcp"]["servers"]["zygo"],
         json!({"type": "local", "command": [rig.zygo.to_string_lossy(), "mcp", "--agent", "opencode"], "codemode": false, "protocol": "legacy"})

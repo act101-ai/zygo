@@ -19,4 +19,3 @@ ls — One line per workspace with its state
 workspace [approve [--yes] [--digest <hex>]] — Status of this session's or this folder's workspace; approve: approve this repository's workspace files on this machine
 decision ls|show|deps|check … — Decision records; /zygo:decision replies with the shell command
 mail send|read|ls … — Unread mail of this workspace's members; /zygo:mail lists only
-lead-edit reset — Start the lead edit count again from the present change

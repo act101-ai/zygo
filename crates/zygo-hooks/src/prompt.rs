@@ -1,6 +1,6 @@
 //! `zygo hook prompt` (`UserPromptSubmit`): the `/zygo:<verb>` dispatcher (§17.1, §10.2.4).
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -46,7 +46,7 @@ pub fn run_in_env(
         if let Some(dir) = env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()) {
             let cwd = input.raw.get("cwd").and_then(Value::as_str);
             let graph = prompt.and_then(|p| execute_work_graph(p, || repository_roots(cwd)));
-            zygo_work::lead_edit::start_run(&PathBuf::from(dir), skill, graph.as_deref())?;
+            zygo_work::run::start_run(&PathBuf::from(dir), skill, graph.as_deref())?;
         }
     }
     match run_with(input, dispatch, deadline) {
@@ -64,29 +64,6 @@ pub fn run_in_env(
 thread_local! {
     /// The deadline of the `run_with` call whose verb runs on this thread; `None` on every other thread.
     static VERB_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
-    /// The `cwd` of the hook input of the `run_with` call whose verb runs on this thread; `None` on every other thread
-    /// and when the input has no `cwd` text.
-    static VERB_CWD: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-}
-
-/// The `cwd` of the hook input of the `run_with` call that runs the current verb (lead quick-edit design L§6.11 "What
-/// a reset does" item 1). `None` on any thread that is not a verb thread of `run_with` (the CLI form) and when the
-/// input has no `cwd` text. The path is as the input gives it; the caller checks that it is absolute.
-pub fn verb_cwd() -> Option<PathBuf> {
-    VERB_CWD.with(|c| c.borrow().clone())
-}
-
-/// Runs `f` with `cwd` as the verb `cwd` of this thread (`verb_cwd`), then puts back the value that the thread had
-/// before, also when `f` panics.
-fn with_verb_cwd<R>(cwd: Option<PathBuf>, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<PathBuf>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            VERB_CWD.with(|c| *c.borrow_mut() = self.0.take());
-        }
-    }
-    let _restore = Restore(VERB_CWD.with(|c| c.replace(cwd)));
-    f()
 }
 
 /// The time left before the deadline of the `run_with` call that runs the current verb; `None` on any thread that is
@@ -113,7 +90,7 @@ pub fn with_verb_deadline<R>(deadline: Instant, f: impl FnOnce() -> R) -> R {
 pub fn execute_work_skill(prompt: &str) -> Option<&str> {
     let word = prompt.split_whitespace().next().filter(|_| prompt.starts_with('/'))?;
     let name = word.strip_prefix('/')?;
-    zygo_work::lead_edit::is_execute_work(name).then_some(name)
+    zygo_work::run::is_execute_work(name).then_some(name)
 }
 
 /// SL-D10 rule 3: the graph that a typed `execute-work` prompt names, from the first word after the skill name: a
@@ -183,29 +160,26 @@ pub fn run_with(input: &HookInput, dispatch: Option<SlashDispatch>, deadline: Du
         ("help".to_string(), String::new())
     };
     // A verb whose timeout reply names no shell command (FM§6.7 `shell_fallback`): `down` and `workspace`, whose shell
-    // form can name another workspace than the slash form (OP11; decision 2026-11-23), and `lead-edit`, whose shell
-    // form is refused (lead quick-edit design L§6.11).
+    // form can name another workspace than the slash form (OP11; decision 2026-11-23).
     let shell_fallback = VERB_SPECS.iter().find(|s| s.name == verb).is_none_or(|s| s.shell_fallback);
     let (tx, rx) = mpsc::channel();
     let (v, a) = (verb.clone(), args.clone());
     let until = start.checked_add(deadline);
-    let cwd = input.raw.get("cwd").and_then(Value::as_str).map(PathBuf::from);
     // The worker is not joined: on a timeout it ends with the process.
     std::thread::spawn(move || {
         // `silently`: the panic flag is per thread, so the worker sets it; `guarded` writes the one line (C6).
         let reply = zygo_core::hook::silently(|| {
-            with_verb_cwd(cwd, || match until {
+            match until {
                 Some(t) => with_verb_deadline(t, || dispatch(&v, &a)),
                 // `None`: the deadline is past the end of the clock, so the verb has no deadline to keep.
                 None => dispatch(&v, &a),
-            })
+            }
         });
         let _ = tx.send(reply);
     });
     let text = match rx.recv_timeout(deadline.saturating_sub(start.elapsed())) {
         Ok(Ok(reply)) => reply,
         Ok(Err(e)) => zygo_config::display::error_text(&e),
-        Err(RecvTimeoutError::Timeout) if verb == "lead-edit" => format!("{verb} did not finish within the hook bound; type it again"),
         Err(RecvTimeoutError::Timeout) if !shell_fallback => format!(
             "{verb} did not finish within the hook bound and may still complete; do not run zygo {verb} in a shell, where it can name another workspace"
         ),
@@ -496,41 +470,6 @@ mod tests {
         assert_eq!(outs[0], block("down did not finish within the hook bound and may still complete; do not run zygo down in a shell, where it can name another workspace"));
         assert_eq!(outs[1], block("workspace did not finish within the hook bound and may still complete; do not run zygo workspace in a shell, where it can name another workspace"));
         assert_eq!(outs[2], block("run in your shell: zygo ls"));
-    }
-
-    /// Lead quick-edit design L§6.11: a slow `/zygo:lead-edit` asks the user to type it again and names no shell
-    /// command, because the shell form is refused.
-    #[test]
-    fn slow_lead_edit_verb_says_type_it_again() {
-        static GATE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
-        fn d(_: &str, _: &str) -> anyhow::Result<String> {
-            let mut open = GATE.0.lock().unwrap();
-            while !*open {
-                open = GATE.1.wait(open).unwrap();
-            }
-            Ok("late".into())
-        }
-        let out = json_of(run_with(&input(Some("/zygo:lead-edit reset")), Some(d), Duration::from_millis(100)).unwrap());
-        *GATE.0.lock().unwrap() = true;
-        GATE.1.notify_all();
-        assert_eq!(out, block("lead-edit did not finish within the hook bound; type it again"));
-        assert!(!out.to_string().contains("zygo lead-edit"), "{out}");
-    }
-
-    /// L§6.11 "What a reset does" item 1: the verb thread sees the `cwd` of the hook input; with no `cwd` it sees
-    /// none, and the calling thread has none after the call.
-    #[test]
-    fn verb_sees_the_cwd_of_the_hook_input() {
-        fn d(_: &str, _: &str) -> anyhow::Result<String> {
-            Ok(verb_cwd().map_or_else(|| "none".to_string(), |p| p.display().to_string()))
-        }
-        let mut with = input(Some("/zygo:status"));
-        with.raw["cwd"] = json!("/repo");
-        assert_eq!(json_of(run_with(&with, Some(d), NO_DEADLINE).unwrap()), block("/repo"));
-        let mut without = input(Some("/zygo:status"));
-        without.raw.as_object_mut().unwrap().remove("cwd");
-        assert_eq!(json_of(run_with(&without, Some(d), NO_DEADLINE).unwrap()), block("none"));
-        assert_eq!(verb_cwd(), None);
     }
 
     /// Round 2 F4: the typed words in the timeout reply are escaped.

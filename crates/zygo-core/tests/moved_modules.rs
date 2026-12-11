@@ -297,9 +297,9 @@ fn the_workspace_manifest_declares_its_contributions_and_the_d45_rights() {
 }
 
 /// PH-24, PH§6.1 row `zygo-work`, D21, D45, D56: the manifest of `zygo-work` gives the contributions of the former
-/// modules `work_units`, `plan` and `lead_edit` (the tools `work_begin` and `plan_status`; `work_verdict` stays in the
-/// core, D55), is gated by the key `work_units`, holds the rights of D45, and lists the contributions of `plan` and
-/// `lead_edit` (but the tool `plan_status`) as `ungated` (D56). The line 2 segments are the table the frame keeps
+/// modules `work_units` and `plan` (the tools `work_begin` and `plan_status`; `work_verdict` stays in the
+/// core, D55), is gated by the key `work_units`, holds the rights of D45, and lists the contributions of `plan`
+/// (but the tool `plan_status`) as `ungated` (D56). The line 2 segments are the table the frame keeps
 /// (`PLUGIN_SEGMENTS`). No module of `Module::ALL` declares a contribution of the former modules: the declarations are
 /// of `PLUGIN_DECLS`; the verb `units` stays a core verb of `base`.
 #[test]
@@ -314,12 +314,12 @@ fn the_work_manifest_declares_its_contributions_and_the_d45_rights() {
     assert!(m.get("exec").is_none() && m.get("fs").is_none(), "no exec and no fs root of its own");
     let c = m["contributes"].as_table().unwrap();
     assert_eq!(strings(&c["tools"]), ["work_begin", "plan_status"]);
-    assert_eq!(strings(&c["hooks"]), ["work", "role-guard"]);
-    assert_eq!(strings(&c["verbs"]), ["plan", "lead-edit"]);
-    assert_eq!(strings(&c["guards"]), ["scope", "trailers", "claims", "repeat", "dispositions", "lead"]);
+    assert_eq!(strings(&c["hooks"]), ["work"]);
+    assert_eq!(strings(&c["verbs"]), ["plan"]);
+    assert_eq!(strings(&c["guards"]), ["scope", "trailers", "claims", "repeat", "dispositions"]);
     assert_eq!(strings(&c["sentences"]), ["trailer"]);
     assert_eq!(strings(&c["metrics"]), ["units", "guard_events"]);
-    assert_eq!(strings(&c["config"]), ["limits-lead-edit"]);
+    assert!(c.get("config").is_none(), "no config check");
     let (plugin, _, decls) = PLUGIN_SEGMENTS[2];
     assert_eq!(plugin, "zygo-work");
     let names: Vec<&str> = decls.iter().map(|d| d.name).collect();
@@ -336,8 +336,7 @@ fn the_work_manifest_declares_its_contributions_and_the_d45_rights() {
         assert_eq!(segment_plugin(d.name), Some("zygo-work"));
         assert!(owner(Contribution::Segment, d.name).is_none(), "{}", d.name);
     }
-    let mut ungated =
-        vec!["hook.role-guard".to_string(), "verb.plan".into(), "verb.lead-edit".into(), "guard.lead".into(), "config.limits-lead-edit".into()];
+    let mut ungated = vec!["verb.plan".to_string()];
     ungated.extend(names.iter().map(|n| format!("segment.{n}")));
     ungated.sort();
     let mut got = strings(&m["ungated"]);
@@ -352,10 +351,6 @@ fn the_work_manifest_declares_its_contributions_and_the_d45_rights() {
         (Contribution::Metric, "units", "work_units"),
         (Contribution::Tool, "plan_status", "plan"),
         (Contribution::Verb, "plan", "plan"),
-        (Contribution::Hook, "role-guard", "lead_edit"),
-        (Contribution::Verb, "lead-edit", "lead_edit"),
-        (Contribution::Guard, "lead", "lead_edit"),
-        (Contribution::ConfigCheck, "limits-lead-edit", "lead_edit"),
     ] {
         assert!(owner(kind, name).is_none(), "{name}: no module declares it");
         assert_eq!(plugin_owner(kind, name), Some(from), "{name} is of PLUGIN_DECLS");

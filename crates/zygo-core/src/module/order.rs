@@ -40,14 +40,13 @@ pub const VERBS: &[&str] = &[
     "workspace",
     "decision",
     "mail",
-    "lead-edit",
 ];
 
 /// The order of the sentences of the mechanics text (FM§6.8; `mechanics`, `crates/zygo-hooks/src/session_text.rs`).
 pub const SENTENCES: &[&str] = &["redact", "attribution", "store", "nav", "trailer"];
 
 /// The order of the guard chain (FM§6.10; `guard_tool`, `crates/zygo-work/src/guards.rs`).
-pub const GUARDS: &[&str] = &["redaction", "attribution", "scope", "navigation", "output", "trailers", "claims", "repeat", "dispositions", "lead"];
+pub const GUARDS: &[&str] = &["redaction", "attribution", "scope", "navigation", "output", "trailers", "claims", "repeat", "dispositions"];
 
 /// The order of the `zygo doctor` lines (FM§6.9; `report` and `run`, `crates/zygo/src/cmd/doctor.rs`). `preview` (the
 /// status line preview, P5-5) is directly after `icons`. `update` (the zygo update line) is the last line.
@@ -74,7 +73,6 @@ pub const CONFIG: &[&str] = &[
     "roles",
     "statusline",
     "limits-members",
-    "limits-lead-edit",
     "mail",
     "schema-rules",
     "loadouts",

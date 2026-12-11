@@ -891,7 +891,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "toml",
  "unicode-width",
  "zygo-plugin-api",
 ]

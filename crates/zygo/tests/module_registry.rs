@@ -43,12 +43,11 @@ fn module_hooks_a_row_that_names_no_declared_hook_is_a_fault() {
 
 #[test]
 fn module_hook_deadlines_equal_the_code_bounds() {
-    // The hooks of each module and of each descriptor that moved out of a module (`PLUGIN_DECLS`, PH§6.13, PH-24:
-    // `role-guard` is a hook of the former module `lead_edit`).
+    // The hooks of each module and of each descriptor that moved out of a module (`PLUGIN_DECLS`, PH§6.13, PH-24).
     let specs = || Module::ALL.iter().map(|m| m.spec()).chain(PLUGIN_DECLS.iter().map(|(_, s)| *s));
     let deadline = |name: &str| specs().flat_map(|s| s.hooks.iter()).find(|h| h.name == name).unwrap_or_else(|| panic!("hook {name}")).deadline;
     assert_eq!(deadline("statusline"), Some(zygo_hooks::statusline::BOUND));
-    assert_eq!(deadline("role-guard"), Some(zygo_work::lead_edit::BOUND));
+    assert_eq!(deadline("execute-run"), Some(std::time::Duration::from_secs(5)));
 }
 
 #[test]

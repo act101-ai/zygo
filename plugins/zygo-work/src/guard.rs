@@ -1,6 +1,6 @@
 //! The guards of `zygo-work` (§13.4, FM§6.10; PH-24): `scope` and `trailers` judge a `PreToolUse` call; `claims`,
-//! `repeat`, `dispositions` and `lead` have no `PreToolUse` check (they run from the `work` hook, the tool
-//! `work_verdict` and the hook `role-guard`), so their guard call allows. The level is the core's: the core calls a
+//! `repeat` and `dispositions` have no `PreToolUse` check (they run from the `work` hook and the tool
+//! `work_verdict`), so their guard call allows. The level is the core's: the core calls a
 //! guard only when its level is known, and records and prints the verdict at the lower of the verdict's level and the
 //! level in force (`crates/zygo-work/src/guards.rs` `plugin_event`).
 

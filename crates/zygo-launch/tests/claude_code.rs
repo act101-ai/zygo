@@ -399,7 +399,7 @@ fn agent_version_line_is_left_out_when_empty() {
 }
 
 #[test]
-fn role_guard_follows_the_effective_role() {
+fn execute_run_follows_the_effective_role() {
     let fx = fx();
     let cc = cc(&fx);
     let q = shell_quote(&cc.zygo);
@@ -408,9 +408,9 @@ fn role_guard_follows_the_effective_role() {
         c.effective_role = eff.map(str::to_string);
         cc.build(&c).unwrap();
         let pre = hook_commands(&settings(&fx), "PreToolUse");
-        let rg = pre.iter().filter(|(_, cmd)| cmd.ends_with("hook role-guard")).collect::<Vec<_>>();
+        let rg = pre.iter().filter(|(_, cmd)| cmd.ends_with("hook execute-run")).collect::<Vec<_>>();
         if guarded {
-            assert_eq!(rg, [&(Some("Edit|Write|NotebookEdit|Skill".to_string()), format!("{q} hook role-guard"))]);
+            assert_eq!(rg, [&(Some("Skill".to_string()), format!("{q} hook execute-run"))]);
         } else {
             assert!(rg.is_empty(), "{eff:?}");
         }
@@ -1443,7 +1443,7 @@ fn alias_of_a_disabled_role_picks_the_redirect_role() {
         assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{}", text_of(&err));
         assert_eq!(std::fs::read_to_string(fx.root.join("role")).unwrap(), "lead", "{model}");
         let s: Value = serde_json::from_slice(&std::fs::read(fx.root.join("settings.json")).unwrap()).unwrap();
-        assert!(hook_commands(&s, "PreToolUse").iter().any(|(_, c)| c.ends_with("hook role-guard")), "{model}");
+        assert!(hook_commands(&s, "PreToolUse").iter().any(|(_, c)| c.ends_with("hook execute-run")), "{model}");
         let log = std::fs::read_to_string(fx.root.join("log")).unwrap();
         assert!(!log.is_empty(), "{model}: the session log was not read");
         assert!(!log.contains("degraded"), "{model}: {log}");
@@ -2018,9 +2018,9 @@ fn wiring_goldens_match() {
     // each kind, and the handler decides at each call.
     let base = ["token", "statusline", "guard", "trim", "session-start", "prompt", "pre-compact"];
     let gated: [(&str, &[&str]); 4] = [
-        ("lead", &["role-guard", "work"]),
-        ("member", &["role-guard", "work", "workspace"]),
-        ("units-off", &["role-guard"]),
+        ("lead", &["execute-run", "work"]),
+        ("member", &["execute-run", "work", "workspace"]),
+        ("units-off", &["execute-run"]),
         ("not-lead", &["work"]),
     ];
     for (kind, more) in gated {
@@ -2095,13 +2095,13 @@ fn results_off_keeps_trim_and_the_member_wiring_bytes() {
     assert_eq!(settle_wiring(&stored, &wiring_text(&fx, &c, &cc), false), Ok(()));
 }
 
-// The gate of `role-guard` (`ClaudeCode::hooks`): `LaunchCtx.effective_role` equals `SessionConfig.main_role`. The
+// The gate of `execute-run` (`ClaudeCode::hooks`): `LaunchCtx.effective_role` equals `SessionConfig.main_role`. The
 // main role of each launch kind is `lead`; here it is `plan`. The gate does not read `SessionView.main_role`.
 #[test]
-fn role_guard_is_wired_when_the_effective_role_is_the_main_role_of_the_config() {
+fn execute_run_is_wired_when_the_effective_role_is_the_main_role_of_the_config() {
     let fx = fx();
     let cc = cc(&fx);
-    let role_guard = |config_main: &str, view_main: &str, effective: Option<&str>| {
+    let execute_run = |config_main: &str, view_main: &str, effective: Option<&str>| {
         let mut c = ctx(&fx, "");
         c.config.main_role = config_main.into();
         c.view.main_role = view_main.into();
@@ -2109,19 +2109,19 @@ fn role_guard_is_wired_when_the_effective_role_is_the_main_role_of_the_config() 
         c.view.effective_role = c.effective_role.clone();
         cc.build(&c).unwrap();
         let pre = hook_commands(&settings(&fx), "PreToolUse");
-        let found: Vec<_> = pre.iter().filter(|(_, command)| command.ends_with(" hook role-guard")).collect();
+        let found: Vec<_> = pre.iter().filter(|(_, command)| command.ends_with(" hook execute-run")).collect();
         assert!(found.len() <= 1, "{pre:?}");
-        assert!(found.iter().all(|(matcher, _)| matcher.as_deref() == Some("Edit|Write|NotebookEdit|Skill")), "{pre:?}");
+        assert!(found.iter().all(|(matcher, _)| matcher.as_deref() == Some("Skill")), "{pre:?}");
         !found.is_empty()
     };
-    assert!(role_guard("plan", "plan", Some("plan")));
-    assert!(!role_guard("plan", "plan", Some("lead")));
-    // No effective role is not the main role: no `role-guard`.
-    assert!(!role_guard("plan", "plan", None));
+    assert!(execute_run("plan", "plan", Some("plan")));
+    assert!(!execute_run("plan", "plan", Some("lead")));
+    // No effective role is not the main role: no `execute-run`.
+    assert!(!execute_run("plan", "plan", None));
     // The view names another main role than the config: the config value decides.
-    assert!(role_guard("plan", "lead", Some("plan")));
-    assert!(!role_guard("lead", "plan", Some("plan")));
-    assert!(!role_guard("plan", "lead", Some("lead")));
+    assert!(execute_run("plan", "lead", Some("plan")));
+    assert!(!execute_run("lead", "plan", Some("plan")));
+    assert!(!execute_run("plan", "lead", Some("lead")));
 }
 
 // ---- pins `<model>@<provider>` (auth providers design A§5.3, A-D22) ----
@@ -2495,8 +2495,8 @@ fn launch_mode_a_role_name_in_the_model_flag_starts_a_login_mode_launch() {
         assert_eq!(Launcher::run(&cc(&fx), o).code, 0, "{args:?}: {}", text_of(&err));
         let s = copied_settings(&fx);
         assert!(s.get("apiKeyHelper").is_none(), "{args:?}");
-        // The role resolves, so its role guard is on as in key mode.
-        let rg = hook_commands(&s, "PreToolUse").iter().any(|(_, c)| c.ends_with("hook role-guard"));
+        // The role resolves, so its execute-run hook is on as in key mode.
+        let rg = hook_commands(&s, "PreToolUse").iter().any(|(_, c)| c.ends_with("hook execute-run"));
         assert_eq!(rg, role == "lead", "{args:?}");
         assert_eq!(std::fs::read_to_string(fx.root.join("role")).unwrap(), role, "{args:?}");
     }

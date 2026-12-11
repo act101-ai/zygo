@@ -333,29 +333,3 @@ pub fn read_link(p: &Path) -> Option<PathBuf> {
     #[cfg(not(target_arch = "wasm32"))]
     std::fs::read_link(p).ok()
 }
-
-/// At most `max` + 1 first bytes of the regular file at the absolute path `p`, with no link followed at `p`
-/// (`work-units.read-file` in the component). `Err(NotFound)` when nothing is there; `Err(InvalidInput)` for a thing
-/// that is not a regular file; any other error kind for a file that cannot be read.
-pub fn read_file(p: &Path, max: u64) -> Result<Vec<u8>, std::io::ErrorKind> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        use crate::bindings::zygo::host1_1_0::work_units::{self, ReadError};
-        work_units::read_file(&p.to_string_lossy(), max).map_err(|e| match e {
-            ReadError::NotFound => std::io::ErrorKind::NotFound,
-            ReadError::NotAFile => std::io::ErrorKind::InvalidInput,
-            ReadError::Unreadable => std::io::ErrorKind::Other,
-        })
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        use std::io::Read;
-        let m = std::fs::symlink_metadata(p).map_err(|e| e.kind())?;
-        if !m.is_file() {
-            return Err(std::io::ErrorKind::InvalidInput);
-        }
-        let mut bytes = Vec::new();
-        std::fs::File::open(p).map_err(|e| e.kind())?.take(max.saturating_add(1)).read_to_end(&mut bytes).map_err(|e| e.kind())?;
-        Ok(bytes)
-    }
-}

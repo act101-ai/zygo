@@ -25,11 +25,11 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|NotebookEdit|Skill",
+        "matcher": "Skill",
         "hooks": [
           {
             "type": "command",
-            "command": "<ZYGO> hook role-guard"
+            "command": "<ZYGO> hook execute-run"
           }
         ]
       },

@@ -99,7 +99,7 @@ fn oc2_plugin_normalize_maps_shell_to_bash_with_its_response() {
     }
 }
 
-/// OC-5, premise PV3 (`fails`): the keys of the 2.x edit tools map to the keys that `role-guard` reads. `path` is a
+/// OC-5, premise PV3 (`fails`): the keys of the 2.x edit tools map to the keys that the hook `guard` reads. `path` is a
 /// file only for `edit` and `write`; for `grep` and `glob` it is a folder and stays.
 #[test]
 fn oc2_plugin_normalize_maps_the_pv3_keys() {

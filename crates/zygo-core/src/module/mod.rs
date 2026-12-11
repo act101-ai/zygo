@@ -14,7 +14,6 @@ use crate::client::ClientSpec;
 mod base;
 mod compact_tool;
 mod gate;
-mod lead_edit;
 mod mail;
 mod plan;
 mod results;
@@ -251,7 +250,7 @@ const _: () = {
     }
 };
 
-/// The kind's name (`Base`, `Results`, `WorkUnits`, `Statusline`, `Plan`, `LeadEdit`).
+/// The kind's name (`Base`, `Results`, `WorkUnits`, `Statusline`, `Plan`).
 impl fmt::Debug for Module {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&self.0, f)
@@ -729,13 +728,12 @@ pub(crate) fn declared_gates(kind: Contribution) -> Vec<(Module, &'static str, &
 /// host design PH§6.13; PH-23, PH-24), each descriptor with the id of the module of `Module::ALL` it follows in
 /// [`declared`] order: the place of the former module. The module of `Module::ALL` declares none of them ([`owner`]
 /// is `None`); [`plugin_owner`] gives the id of the descriptor, and [`gate_of`] gives the declared gate with `base`, whose
-/// module gate (the open gate) is the former module's. The former modules `plan` and `lead_edit` were always on. The
+/// module gate (the open gate) is the former module's. The former module `plan` was always on. The
 /// former module `work_units` had the toggle `work_units`, which is now a key of [`PLUGIN_TOGGLES`]: each of its
 /// declarations has `also: ["work_units"]` (each metric is not gated). The places keep the order of SL§6.1 and of
-/// each order list: `work_units` after `results`; `plan`, the declarations of `zygo-workspace` and `lead_edit` after
+/// each order list: `work_units` after `results`; `plan` and the declarations of `zygo-workspace` after
 /// `statusline`.
-pub static PLUGIN_DECLS: [(&str, &ModuleSpec); 4] =
-    [("results", &work_units::SPEC), ("statusline", &plan::SPEC), ("statusline", &workspace::SPEC), ("statusline", &lead_edit::SPEC)];
+pub static PLUGIN_DECLS: [(&str, &ModuleSpec); 3] = [("results", &work_units::SPEC), ("statusline", &plan::SPEC), ("statusline", &workspace::SPEC)];
 
 /// The plugin of [`PLUGIN_DECLS`] that declares `name` of `kind`; `None` for any other name.
 pub fn plugin_owner(kind: Contribution, name: &str) -> Option<&'static str> {

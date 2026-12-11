@@ -22,7 +22,6 @@ pub mod down;
 pub mod guards;
 pub mod help;
 pub mod hook;
-pub mod lead_edit;
 pub mod loadout;
 pub mod ls;
 pub mod mail;
@@ -177,7 +176,7 @@ pub(crate) struct PluginVerbOut {
     pub code: i32,
 }
 
-/// The plugin of the default set that gives the verbs `plan` and `lead-edit` (PH-24).
+/// The plugin of the default set that gives the verb `plan` (PH-24).
 pub(crate) const WORK_PLUGIN: &str = "zygo-work";
 
 /// The line when the plugin `zygo-work` of the default set is not loaded (PH-24).
@@ -264,7 +263,7 @@ pub(crate) fn verb_text(r: Result<PluginVerbOut, String>) -> anyhow::Result<Stri
 
 /// The verb `name` of the plugin `zygo-work` (PH-24) with the facts `facts` of the core's verb seam
 /// (`SessionOpts::work_facts`, read by the plugin through `work-units.facts`), by the codes of [`workspace_text`]. In a
-/// session only the session's plugins run it: its verbs write the session folder (the plan report, the lead edit base).
+/// session only the session's plugins run it: its verbs write the session folder (the plan report).
 pub(crate) fn work_text(ctx: &VerbCtx, name: &str, args: &[String], facts: serde_json::Value) -> anyhow::Result<String> {
     let base = zygo_plugin_host::session::SessionOpts { work_facts: Some(facts.to_string()), ..Default::default() };
     verb_text(plugin_verb_with(ctx, WORK_PLUGIN, NO_WORK_PLUGIN, name, args, base, false))
@@ -463,11 +462,6 @@ enum Cmd {
     Workspace(VerbArgs),
     /// Workspace tools: forget, forget-pane
     Ws(ws::WsArgs),
-    /// The lead edit count: type /zygo:lead-edit reset in the session
-    LeadEdit {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
     /// Internal: MCP server started by the agents
     Mcp {
         #[arg(long)]
@@ -673,10 +667,10 @@ fn verb_gate(c: &Cmd) -> Option<i32> {
 }
 
 /// The commands that run no results sweep and no mail sweep at their start: hooks and `zygo mcp` (time-bounded; C6),
-/// `zygo ws` (AU71) and the refused shell form `zygo lead-edit` (L§6.11: its handler refuses it, and it changes no file).
+/// and `zygo ws` (AU71).
 fn skips_sweep(c: &Cmd) -> bool {
     match c {
-        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) | Cmd::LeadEdit { .. } | Cmd::BgMark { .. } => true,
+        Cmd::Hook { .. } | Cmd::Mcp { .. } | Cmd::Ws(_) | Cmd::BgMark { .. } => true,
         _ => false,
     }
 }
@@ -790,8 +784,7 @@ pub fn run() -> i32 {
         return code;
     }
     // §10.1 and its N71 note: results of ended sessions are swept at the next `zygo` command, except hooks,
-    // `zygo mcp` (time-bounded; C6), `zygo ws`, `zygo mail sync --background` (AU71; mail sync design S§17) and the
-    // refused `zygo lead-edit` (L§6.11). I/O errors are ignored; the mail sweep (M§5) runs under the same rule.
+    // `zygo mcp` (time-bounded; C6), `zygo ws`, `zygo mail sync --background` (AU71; mail sync design S§17). I/O errors are ignored; the mail sweep (M§5) runs under the same rule.
     if !skips_sweep(&cli.command) {
         command_sweeps();
     }
@@ -803,8 +796,7 @@ pub fn run() -> i32 {
         c => c,
     };
     // FM§6.7: an arm only for a command that is not a verb and for the verbs with a shell path of their own (`down`,
-    // `ls`, `decision`; `mail` above). Each other verb is found by the name of the parsed subcommand; the shell form
-    // of `lead-edit` is refused in its handler (L§6.11), with no sweep before it (`skips_sweep`). A new command that
+    // `ls`, `decision`; `mail` above). Each other verb is found by the name of the parsed subcommand. A new command that
     // is not a verb needs an arm here: the test `verb_table` names each one that has none.
     match &command {
         Cmd::Claude(l) => return start_check(client::claude_code::this_client().spec(), &l.rest).unwrap_or_else(|| client::claude_code::run(l)),

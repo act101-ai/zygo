@@ -11,9 +11,8 @@ use zygo_core::overrides::Overrides;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
-use zygo_hooks::{role_guard, token, trim};
+use zygo_hooks::{token, trim};
 use zygo_usage::{Filter, Store as Usage};
-use zygo_work::log::{self, Kind, LogLine};
 
 struct Env {
     _t: tempfile::TempDir,
@@ -42,15 +41,11 @@ fn env_with(results: bool, threshold: u64, head: u32, tail: u32) -> Env {
         trim_threshold_bytes: threshold,
         head_lines: head,
         tail_lines: tail,
-        // Lead quick-edit design L§10.2: a limit of 0 keeps today's refusal text for each lead edit.
-        lead_edit_lines: 0,
         ..Default::default()
     }
     .save(&dir)
     .unwrap();
     common::work_plugin::save(&dir);
-    // Lead quick-edit design L§6.12: the session is in an execute run, so the lead edit limit applies.
-    zygo_work::lead_edit::start_run(&dir.root, "execute-work", None).unwrap();
     Env { _t: t, dir }
 }
 fn env(results: bool) -> Env {
@@ -85,71 +80,6 @@ fn bytes(v: &Value) -> Vec<u8> {
 }
 fn parse(b: &[u8]) -> anyhow::Result<HookInput> {
     HookInput::parse("claude-code".parse::<Agent>().unwrap(), b)
-}
-const DENY: &str = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: the lead does not edit files. Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#;
-fn guard(b: &[u8]) -> (String, i32) {
-    let e = env(true);
-    guarded(&|b| role_guard::guard_in(&parse(b)?, Some(&e.dir)), b)
-}
-fn deny_json() -> Value {
-    serde_json::from_str(DENY).unwrap()
-}
-
-#[test]
-fn lead_main_edit_write_notebook_denied() {
-    for n in ["PreToolUse-Edit-main", "PreToolUse-Write-main", "PreToolUse-NotebookEdit-main"] {
-        let (o, c) = guard(&bytes(&fixture(n)));
-        assert_eq!(c, 0, "{n}");
-        assert_eq!(serde_json::from_str::<Value>(&o).unwrap(), deny_json(), "{n}");
-    }
-}
-#[test]
-fn lead_tool_name_match_is_ascii_case_insensitive() {
-    let mut v = fixture("PreToolUse-Edit-main");
-    v["tool_name"] = json!("edit");
-    assert_eq!(serde_json::from_str::<Value>(&guard(&bytes(&v)).0).unwrap(), deny_json());
-}
-#[test]
-fn lead_newer_version_extra_fields_still_denied() {
-    let mut v = fixture("PreToolUse-Edit-main");
-    v["future_field"] = json!({"a": [1, 2]});
-    v["effort"] = json!("max");
-    assert_eq!(serde_json::from_str::<Value>(&guard(&bytes(&v)).0).unwrap(), deny_json());
-}
-#[test]
-fn lead_subagent_gets_no_output() {
-    // (reg)
-    for n in ["PreToolUse-Edit-sub", "PreToolUse-Write-sub", "PreToolUse-NotebookEdit-sub"] {
-        assert_eq!(guard(&bytes(&fixture(n))), (String::new(), 0), "{n}");
-    }
-}
-#[test]
-fn lead_agent_id_null_is_subagent() {
-    // (reg)
-    let mut v = fixture("PreToolUse-Edit-main");
-    v["agent_id"] = Value::Null;
-    assert_eq!(guard(&bytes(&v)), (String::new(), 0));
-}
-#[test]
-fn lead_other_tools_no_output() {
-    // (reg)
-    for n in ["PreToolUse-Bash-main", "PreToolUse-Read-main"] {
-        assert_eq!(guard(&bytes(&fixture(n))), (String::new(), 0), "{n}");
-    }
-}
-#[test]
-fn lead_not_json() {
-    assert_eq!(guard(b"not json"), (String::new(), 0));
-} // (reg)
-#[test]
-fn lead_empty() {
-    assert_eq!(guard(b""), (String::new(), 0));
-} // (reg)
-#[test]
-fn lead_wrong_types_no_decision() {
-    // (reg)
-    assert_eq!(guard(br#"{"hook_event_name":"PreToolUse","tool_name":7}"#), (String::new(), 0));
-    assert_eq!(guard(b"[]"), (String::new(), 0));
 }
 
 #[test]
@@ -326,8 +256,8 @@ fn trim_writes_only_results_dir_when_units_off() {
     // The fixture's `plugins.json` (`env_with`, PH-24) is not a file of this case: trim reads no plugin.
     std::fs::remove_file(e.dir.plugins_json()).unwrap();
     run_trim(&bash(&lines(5000)), &e).unwrap();
-    // `execute-run.json` is the run record of the fixture (`env_with`, L§6.12); trim adds only `results`.
-    assert_eq!(dir_names(&e.dir.root), ["execute-run.json", "overrides.json", "results", "view.json"]);
+    // Trim adds only `results`.
+    assert_eq!(dir_names(&e.dir.root), ["overrides.json", "results", "view.json"]);
     assert_eq!(dir_names(&e.dir.results()).len(), 2); // <id> and <id>.json
 }
 #[test]
@@ -726,85 +656,4 @@ fn trim_newer_version_changed_shape_passes() {
         assert_eq!(trim_guard(&e, &bytes(&v)), (String::new(), 0));
     }
     assert!(result_ids(&e).is_empty());
-}
-
-fn lead_in(e: &Env, v: &Value) -> anyhow::Result<HookOutput> {
-    role_guard::guard_in(&parse(&bytes(v))?, Some(&e.dir))
-}
-fn lead_out(e: &Env, v: &Value) -> (String, i32) {
-    guarded(&|b| role_guard::guard_in(&parse(b)?, Some(&e.dir)), &bytes(v))
-}
-
-#[test]
-fn lead_log_refusal_appends_one_guard_line() {
-    // kills: no line; line only for one tool; wrong guard or level text; line written to another agent's log
-    let e = env(true);
-    for (i, n) in ["PreToolUse-Edit-main", "PreToolUse-Write-main", "PreToolUse-NotebookEdit-main"].iter().enumerate() {
-        let (o, c) = lead_out(&e, &fixture(n));
-        assert_eq!(c, 0, "{n}");
-        assert_eq!(serde_json::from_str::<Value>(&o).unwrap(), deny_json(), "{n}");
-        let l = log_lines(&e, "main");
-        assert_eq!(l.len(), i + 1, "{n}");
-        let x = &l[i];
-        assert_eq!(x["n"], i as u64 + 1);
-        assert_eq!((x["t"].as_str(), x["guard"].as_str(), x["level"].as_str()), (Some("guard"), Some("lead"), Some("enforce")));
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-        assert!((x["ts"].as_i64().unwrap() - now).abs() < 600);
-        assert_eq!(
-            x.as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>(),
-            ["n", "t", "ts", "guard", "level"].iter().map(|s| s.to_string()).collect()
-        );
-    }
-}
-#[test]
-fn lead_log_allowed_actions_append_none() {
-    // (reg) kills: line written before the refusal test; line for a subagent edit
-    let e = env(true);
-    let mut null_id = fixture("PreToolUse-Edit-main");
-    null_id["agent_id"] = Value::Null;
-    for v in [fixture("PreToolUse-Bash-main"), fixture("PreToolUse-Read-main"), fixture("PreToolUse-Edit-sub"), null_id] {
-        assert_eq!(lead_out(&e, &v), (String::new(), 0));
-    }
-    assert!(log_lines(&e, "main").is_empty());
-    assert!(log_lines(&e, "a590dc80aeb0c1e6b").is_empty());
-}
-#[test]
-fn lead_log_full_log_still_denies() {
-    // (reg) kills: Ok(None) treated as an error
-    let e = env(true);
-    for _ in 0..log::MAX_LINES {
-        log::append(&e.dir.work(), "main", &LogLine { n: 0, ts: 1, kind: Kind::Trimmed }).unwrap();
-    }
-    let (o, c) = lead_out(&e, &fixture("PreToolUse-Edit-main"));
-    assert_eq!(c, 0);
-    assert_eq!(serde_json::from_str::<Value>(&o).unwrap(), deny_json());
-    assert_eq!(log_lines(&e, "main").len(), log::MAX_LINES as usize);
-}
-#[test]
-fn lead_log_write_error_prints_no_deny() {
-    // kills: a failed write swallowed and the deny printed
-    let e = env(true);
-    std::fs::write(e.dir.work(), b"in the way").unwrap();
-    assert!(lead_in(&e, &fixture("PreToolUse-Edit-main")).is_err());
-    assert_eq!(lead_out(&e, &fixture("PreToolUse-Edit-main")), (String::new(), 0));
-}
-#[test]
-fn lead_log_written_with_work_units_off() {
-    // kills: the units gate applied to the lead guard
-    let e = env(true);
-    Overrides { work_units: Some(false), ..Default::default() }.save(&e.dir).unwrap();
-    let (o, _) = lead_out(&e, &fixture("PreToolUse-Edit-main"));
-    assert_eq!(serde_json::from_str::<Value>(&o).unwrap(), deny_json());
-    let l = log_lines(&e, "main");
-    assert_eq!(l.len(), 1);
-    assert_eq!((l[0]["t"].as_str(), l[0]["guard"].as_str(), l[0]["level"].as_str()), (Some("guard"), Some("lead"), Some("enforce")));
-}
-#[test]
-fn lead_log_no_session_dir_permits_and_writes_nothing() {
-    // (reg) kills: a missing session dir turned into an error. With no session dir there is no execute run, so the
-    // edit passes (L§6.12).
-    let t = tempfile::tempdir().unwrap();
-    let o = role_guard::guard_in(&parse(&bytes(&fixture("PreToolUse-Edit-main"))).unwrap(), None).unwrap().to_stdout();
-    assert_eq!(o, "");
-    assert_eq!(std::fs::read_dir(t.path()).unwrap().count(), 0);
 }

@@ -71,7 +71,7 @@ pub(crate) fn read_tail(g: &Grant, path: &str, max: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// The most bytes `read-file` gives: one more than the read bound of the lead edit guard (L§6.2, 8 MiB).
+/// The most bytes `read-file` gives: 8 MiB.
 pub(crate) const FILE_MAX: u64 = 8 * 1024 * 1024;
 
 /// Why `read-file` gave no bytes (the WIT enum `read-error`).
@@ -88,8 +88,7 @@ pub(crate) enum ReadError {
 }
 
 /// `work-units.read-file`: at most `max` + 1 (`max` at most [`FILE_MAX`]) first bytes of the regular file at the
-/// absolute `path`, with no link followed at `path` (the lead edit guard reads the target of an edit and the new
-/// files of its checkout, L§6.2, L§6.4 step 8).
+/// absolute `path`, with no link followed at `path`.
 pub(crate) fn read_file(g: &Grant, path: &str, max: u64) -> Result<Vec<u8>, ReadError> {
     work_right(g).map_err(|_| ReadError::Unreadable)?;
     let p = Path::new(path);

@@ -19,7 +19,7 @@ pub const TEST_MARKETPLACE: &str = "zygo-default-set";
 
 /// The plugins that share files of their session folder with the core at the core's paths (D64): the workspace hook
 /// of `zygo-workspace` (`activity.json`, `view.json`, the mail id files, `session.log`; PH-23) and the hooks, guards,
-/// tools and verbs of `zygo-work` (the work log `work/`, the plan report, the lead edit files; PH-24). Their `session`
+/// tools and verbs of `zygo-work` (the work log `work/`, the plan report; PH-24). Their `session`
 /// root is `plugins-state/<name>` as for every plugin (PH§6.6); only their first-party identity reaches those files,
 /// through the host import `session-files`, and never `token`, `url`, `pid` or `settings.json`.
 pub const SESSION_FILES: &[&str] = &["zygo-workspace", "zygo-work"];
@@ -30,11 +30,11 @@ pub const WORK_UNITS: &str = "zygo-work";
 /// The one plugin that gets `probe.idle` (PH 1.3.0), as its first-party identity: the wake of the mail sync.
 pub const IDLE: &str = "zygo-mail";
 
-/// The first-party plugin that owns a hook that the core routes by name (D64): `role-guard` and `work` go to
+/// The first-party plugin that owns a hook that the core routes by name (D64): `work` goes to
 /// `zygo-work`, `workspace` to `zygo-workspace`. `None` for any other hook name.
 pub fn hook_owner(hook: &str) -> Option<&'static str> {
     match hook {
-        "role-guard" | "work" => Some(WORK_UNITS),
+        "work" => Some(WORK_UNITS),
         "workspace" => Some("zygo-workspace"),
         _ => None,
     }

@@ -307,13 +307,12 @@ interface work-units {
         unreadable,
     }
     /// At most `max` + 1 first bytes (`max` at most 8 MiB) of the regular file at the absolute `path`, with no link
-    /// followed at `path`: the file that a lead edit names and the new files of its checkout (the hook `role-guard`,
-    /// L§6.2, L§6.4 step 8; PH-24).
+    /// followed at `path` (PH-24).
     read-file: func(path: string, max: u64) -> result<list<u8>, read-error>;
 }
 
 /// The files of the calling session's own folder that a first-party plugin shares with the core at the core's paths
-/// (D64): `zygo-work` gets `plan-status.json`, `lead-edit-base.json`, `execute-run.json` and `work/<agent>.jsonl`,
+/// (D64): `zygo-work` gets `plan-status.json` and `work/<agent>.jsonl`,
 /// `work/<agent>.begin.json` and `work/<agent>.lock`; `zygo-workspace` gets `activity.json`, `activity.lock`,
 /// `view.json`, `mail-seen.json`, `mail-offered.json` and `session.log` (append only). `<agent>` is 1 to 64 ASCII
 /// letters, digits, `_` and `-`. Only the first-party identity of those plugins gets them; never `token`, `url`, `pid`

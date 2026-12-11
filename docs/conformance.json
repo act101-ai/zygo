@@ -148,14 +148,6 @@
           "missing": [],
           "na": []
         },
-        "A-15": {
-          "tier": "standard",
-          "grade": "full",
-          "value": 1.0,
-          "url": "https://code.claude.com/docs/en/hooks",
-          "missing": [],
-          "na": []
-        },
         "A-16": {
           "tier": "standard",
           "grade": "full",
@@ -280,12 +272,12 @@
           "applicable": 20
         },
         "standard": {
-          "full": 11,
+          "full": 10,
           "partial": 2,
           "none": 0,
           "na": 0,
-          "met": 41,
-          "applicable": 44
+          "met": 38,
+          "applicable": 41
         },
         "extra": {
           "full": 5,
@@ -296,12 +288,12 @@
           "applicable": 21
         },
         "total": {
-          "full": 23,
+          "full": 22,
           "partial": 4,
           "none": 0,
           "na": 0,
-          "met": 80,
-          "applicable": 85
+          "met": 77,
+          "applicable": 82
         },
         "bar": {
           "verdict": "meets bar",
@@ -510,14 +502,6 @@
           "missing": [],
           "na": []
         },
-        "A-15": {
-          "tier": "standard",
-          "grade": "full",
-          "value": 1.0,
-          "url": "https://opencode.ai/docs/permissions/",
-          "missing": [],
-          "na": []
-        },
         "A-16": {
           "tier": "standard",
           "grade": "partial",
@@ -710,12 +694,12 @@
           "applicable": 20
         },
         "standard": {
-          "full": 6,
+          "full": 5,
           "partial": 7,
           "none": 0,
           "na": 0,
-          "met": 30,
-          "applicable": 43
+          "met": 27,
+          "applicable": 40
         },
         "extra": {
           "full": 3,
@@ -726,12 +710,12 @@
           "applicable": 20
         },
         "total": {
-          "full": 16,
+          "full": 15,
           "partial": 9,
           "none": 2,
           "na": 0,
-          "met": 64,
-          "applicable": 83
+          "met": 61,
+          "applicable": 80
         },
         "bar": {
           "verdict": "meets bar",
@@ -745,7 +729,7 @@
       "score": {
         "total": 84,
         "core": 96,
-        "standard": 76,
+        "standard": 75,
         "extra": 63
       }
     }
@@ -1072,31 +1056,6 @@
             }
           ]
         },
-        "A-15": {
-          "tier": "standard",
-          "grade": "partial",
-          "value": 0.3333333333333333,
-          "url": "https://antigravity.google/docs/hooks/",
-          "missing": [
-            {
-              "criterion": "A-15.1",
-              "text": "A file edit of the main loop in a repository, above the lead edit limit, is refused.",
-              "reason": "Mechanism: PreToolUse deny. Hook input has no agent or subagent id and hook firing inside subagents is undocumented; the guard cannot tell the main loop's edits; unverified."
-            },
-            {
-              "criterion": "A-15.3",
-              "text": "A file edit of the main loop inside the limit, or outside a repository, passes, and zygo measures it before the edit.",
-              "reason": "Mechanism: PreToolUse allow. Same gap as A-15.1: hook input cannot identify the main loop, so zygo cannot measure its edits only; unverified."
-            }
-          ],
-          "na": [],
-          "met_reasons": [
-            {
-              "criterion": "A-15.2",
-              "reason": "Mechanism: subagent tools allowlist includes edit tools. Allowlist keeps edit_file/write_file for writing roles."
-            }
-          ]
-        },
         "A-16": {
           "tier": "standard",
           "grade": "none",
@@ -1418,11 +1377,11 @@
         },
         "standard": {
           "full": 3,
-          "partial": 6,
+          "partial": 5,
           "none": 4,
           "na": 0,
-          "met": 21,
-          "applicable": 44
+          "met": 20,
+          "applicable": 41
         },
         "extra": {
           "full": 2,
@@ -1434,11 +1393,11 @@
         },
         "total": {
           "full": 10,
-          "partial": 8,
+          "partial": 7,
           "none": 9,
           "na": 0,
-          "met": 45,
-          "applicable": 85
+          "met": 44,
+          "applicable": 82
         },
         "bar": {
           "verdict": "below bar",
@@ -1454,7 +1413,7 @@
       "score": {
         "total": 55,
         "core": 62,
-        "standard": 43,
+        "standard": 44,
         "extra": 55
       },
       "assessment": true,

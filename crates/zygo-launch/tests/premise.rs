@@ -853,9 +853,8 @@ fn oc2_preflight_keys_are_in_the_pinned_schema() {
     }
 }
 
-/// OC-5, acceptance item 16 (V§11 PV3, PV4): the two entries are present and decide the plugin. PV3 `fails`: the
-/// plugin's file-edit list is the tool names of `PV3.tools`, and `normalize` maps each key of each tool to the Claude
-/// Code key that `role-guard` reads. PV4 `holds`: K1 to K3 as written, with the 10 s window `KIND_MS`.
+/// OC-5, acceptance item 16 (V§11 PV3, PV4): the two entries are present and decide the plugin. PV3 `fails`:
+/// `normalize` maps each key of each tool of `PV3.tools` to the Claude Code key that the hook `guard` reads. PV4 `holds`: K1 to K3 as written, with the 10 s window `KIND_MS`.
 #[test]
 fn oc2_plugin_pv3_and_pv4_entries_decide_the_plugin() {
     let result: Value = serde_json::from_str(&fx("opencode/result.json")).unwrap();
@@ -863,10 +862,8 @@ fn oc2_plugin_pv3_and_pv4_entries_decide_the_plugin() {
     assert!(pv3.is_object() && pv4.is_object(), "the PV3 and PV4 entries (OC-1)");
     let plugin = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/client/opencode/opencode-plugin.js")).unwrap();
     let tools = pv3["tools"].as_array().expect("PV3.tools");
-    let names: Vec<String> = tools.iter().map(|t| format!("\"{}\"", t["name"].as_str().unwrap())).collect();
     match pv3["branch"].as_str() {
         Some("fails") => {
-            assert!(plugin.contains(&format!("const FILE_EDIT = [{}];", names.join(", "))), "{names:?}");
             let oc = "opencode".parse::<zygo_core::Agent>().unwrap();
             let claude = |k: &str| match k {
                 "path" | "filePath" => "file_path",
@@ -874,7 +871,7 @@ fn oc2_plugin_pv3_and_pv4_entries_decide_the_plugin() {
                 "newString" => "new_string",
                 "replaceAll" => "replace_all",
                 "content" => "content",
-                other => panic!("PV3 key {other} has no key that role-guard reads"),
+                other => panic!("PV3 key {other} has no key that the hook guard reads"),
             };
             for t in tools {
                 let name = t["name"].as_str().unwrap();
@@ -886,7 +883,7 @@ fn oc2_plugin_pv3_and_pv4_entries_decide_the_plugin() {
                 assert_eq!(got, keys.iter().map(|k| claude(k)).collect::<BTreeSet<_>>(), "{name}");
             }
         }
-        Some("holds") => assert!(plugin.contains("const FILE_EDIT = [\"edit\", \"write\"];")),
+        Some("holds") => {}
         other => panic!("PV3 branch {other:?}"),
     }
     assert_eq!(pv4["branch"], "holds", "the plugin has no PV4 `fails` branch");

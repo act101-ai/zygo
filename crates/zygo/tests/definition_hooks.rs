@@ -7,8 +7,7 @@
 //! run: the fake `git` log (the output of each call, judged by a canary in each `.zygo/` file, and its arguments),
 //! the `repo_def` tripwire (`ZYGO_TEST_TRAP_REPO_DEF`, feature `test-hooks`) and, on Linux,
 //! an inotify watch of the working-tree `.zygo/`. The first two show a load of the definition. The watch shows each
-//! open of a file; it is asserted for each run but `hook role-guard`, whose lead edit count opens changed files for
-//! their lines and loads no definition (R-C8 as amended 2026-11-30). No agent runs (R-C9), the built-in marketplace is off in the user
+//! open of a file; it is asserted for each run. No agent runs (R-C9), the built-in marketplace is off in the user
 //! config (`Harness::config` adds `NO_MARKETPLACE`), no test asserts a time.
 mod common;
 
@@ -82,7 +81,7 @@ fn verb_files() -> Vec<PathBuf> {
     let text = read(&cmd.join("verbs.rs"));
     let mods: Vec<String> = handler.captures_iter(&text).map(|c| c[1].to_string()).collect();
     assert_eq!(mods.len(), zygo_core::verbs::VERB_SPECS.len(), "{mods:?}");
-    assert_eq!(mods.len(), 21, "{mods:?}");
+    assert_eq!(mods.len(), 20, "{mods:?}");
     let mut v = vec![cmd.join("verbs.rs")];
     v.extend(mods.iter().map(|m| cmd.join(format!("{m}.rs"))));
     v.push(ws_root().join("crates/zygo-launch/src/serve_client.rs"));
@@ -738,28 +737,16 @@ mod unix {
         }
     }
 
-    /// True for the one run that opens working-tree files for a purpose that is not the definition (R-C8 as amended
-    /// 2026-11-30): `zygo hook role-guard` measures the lead edit limit, and its `git diff HEAD` and its line count
-    /// open changed files of the checkout, the files of `.zygo/` included (lead quick-edit design L§6.2).
-    fn counts_lines(args: &[&str]) -> bool {
-        args.starts_with(&["hook", "role-guard"])
-    }
-
     /// [`run_raw`] that asserts exit 0 (C6; `zygo mcp` at the end of its input) and that the workspace definition was
     /// not loaded: no tripwire line (no entry point of the definition read ran; the caller checks the `bin/git`
-    /// lines, which show each read of a definition blob). It also asserts no working-tree event, except for a run
-    /// that [`counts_lines`]: an open of a file under `.zygo/` is not a load of the definition. A message names the
+    /// lines, which show each read of a definition blob). It also asserts no working-tree event. A message names the
     /// run as `label`, else as its arguments. Returns stdout and the run's `bin/git` lines.
     fn run_as(fx: &Fx, sd: &SessionDir, label: Option<&str>, args: &[&str], stdin: &[u8]) -> (String, Vec<String>) {
         let o = run_raw(fx, sd, args, stdin);
         let what = label.map_or_else(|| args.join(" "), str::to_string);
         assert_eq!(o.code, Some(0), "zygo {what}: {}", o.stderr);
         assert!(o.trap.is_empty(), "zygo {what}: the definition read ran: {:?}", o.trap);
-        assert!(
-            counts_lines(args) || o.events.is_empty(),
-            "zygo {what}: the working-tree .zygo/ was opened or read by a run that measures nothing: {:?}",
-            o.events
-        );
+        assert!(o.events.is_empty(), "zygo {what}: the working-tree .zygo/ was opened or read by a run that measures nothing: {:?}", o.events);
         (o.stdout, o.git)
     }
 
@@ -807,8 +794,7 @@ mod unix {
     /// One run: (label, stdout, git lines).
     type Ran = (String, String, Vec<String>);
 
-    /// The Claude Code registrations of every launch (`claude_code.rs:462-541`), with each tool group of `trim` and
-    /// `role-guard` (review F6).
+    /// The Claude Code registrations of every launch (`claude_code.rs:462-541`), with each tool group of `trim` (review F6).
     fn cc_main(fx: &Fx) -> Vec<Row> {
         let app = fx.app.display().to_string();
         let hud = json!({"session_id": "00000000-0000-4000-8000-000000000001", "cwd": app,
@@ -824,9 +810,6 @@ mod unix {
             ("hook work --event verdict".to_string(), work_tool(fx, "mcp__zygo__work_verdict", verdict)),
         ];
         for (args, file) in [
-            ("hook role-guard", "PreToolUse-Edit-main.json"),
-            ("hook role-guard", "PreToolUse-Write-main.json"),
-            ("hook role-guard", "PreToolUse-NotebookEdit-main.json"),
             ("hook guard", "PreToolUse-Edit-main.json"),
             ("hook guard", "PreToolUse-Bash-main.json"),
             ("hook guard", "PreToolUse-Read-main.json"),
@@ -1373,7 +1356,7 @@ mod unix {
             rows.extend(profile_rows(fx));
             run_rows(fx, &sd, rows)
         });
-        assert_eq!(ran.len(), 22 + 21 + 2 + PROFILE_FORMS.len());
+        assert_eq!(ran.len(), 19 + 20 + 2 + PROFILE_FORMS.len());
         // WD-15 review F4: `/zygo:workspace approve` ran no definition read (`run_as`: no tripwire line) and replied
         // with the shell command.
         for p in ["/zygo:workspace approve", "/zygo:workspace approve --yes"] {
@@ -1415,7 +1398,7 @@ mod unix {
             assert!(sd.activity_json().is_file());
             ran
         });
-        assert_eq!(ran.len(), 22 + 9);
+        assert_eq!(ran.len(), 19 + 9);
         assert!(log_of(&ran, "hook guard < PreToolUse-Bash-main.json").iter().any(|l| l.contains(LOAD_READ)));
     }
 

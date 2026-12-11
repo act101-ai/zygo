@@ -613,7 +613,7 @@ fn pick_run_graph_gives_the_plan() {
     graph(&m, "gx", "G-1");
     graph_at(&m, "docs/sdlc/hx", "H-1");
     let s = session(t.path(), "a");
-    zygo_work::lead_edit::start_run(&s, "execute-work", Some("docs/sdlc/hx/graph.md")).unwrap();
+    zygo_work::run::start_run(&s, "execute-work", Some("docs/sdlc/hx/graph.md")).unwrap();
     let run = child(t.path(), &s, &m, T, &[], None);
     assert!(run.plan.contains("program: \"hx\""), "{}", run.plan);
     assert!(run.rest.contains("in_run: true") && run.rest.contains("ambiguous: None"), "{}", run.rest);

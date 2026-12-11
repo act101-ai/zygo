@@ -36,12 +36,11 @@ const PLUGIN_HOOKS: &str = include_str!("plugin-hooks.js");
 const PLUGIN_HOOKS_FILE: &str = "plugins/zygo-hooks/index.js";
 
 /// The declared hooks that the V2 plugin (`PLUGIN`) runs, in the order of its `run` calls (FM§6.6, PF1). The tests
-/// of `tests/opencode.rs` that see each call run: `workspace` `oc2_member_load_sends_session_with_no_id`; `role-guard`,
-/// `guard` `oc2_plugin_before_runs_role_guard_then_guard`; `trim`, `work` `oc2_plugin_after_runs_trim_then_work`;
+/// of `tests/opencode.rs` that see each call run: `workspace` `oc2_member_load_sends_session_with_no_id`; `guard` `oc2_plugin_before_runs_guard`; `trim`, `work` `oc2_plugin_after_runs_trim_then_work`;
 /// `session-start` `oc2_plugin_context_receiver_rule`; `pre-compact` `oc2_plugin_compaction_pushes_the_text`.
 /// Only the hook list tests read it (D58 (a)).
 #[cfg_attr(not(test), allow(dead_code))]
-const CALLED: &[&str] = &["workspace", "role-guard", "guard", "trim", "work", "session-start", "pre-compact"];
+const CALLED: &[&str] = &["workspace", "guard", "trim", "work", "session-start", "pre-compact"];
 
 /// The declared hooks that the V2 plugin does not run, with the reason (FM§6.6 rule 5). Only the hook list tests read
 /// it (D58 (a)).
@@ -49,6 +48,7 @@ const CALLED: &[&str] = &["workspace", "role-guard", "guard", "trim", "work", "s
 const NOT_CALLED: &[(&str, &str)] = &[
     ("token", "OpenCode has no key helper hook: the provider key is a {file:...} reference to the session token file"),
     ("statusline", "OpenCode has no status surface (the descriptor's status_line is false)"),
+    ("execute-run", "the V2 plugin does not run it, and it never sends the prompt text to `zygo hook prompt` (the other start of an execute run), so OpenCode starts no execute run"),
     ("prompt", "OpenCode gets no /zygo:<verb> commands, only the zygo-cli skill (base spec §15.5); the plugin's prompt hook point gives the session id only, for the mail line and ws(\"prompt\"), and never sends the prompt text to zygo hook prompt"),
 ];
 
@@ -124,9 +124,6 @@ fn agent_names(ctx: &LaunchCtx) -> AgentNames {
     for (name, role, _) in BUILTIN {
         if ctx.config.roles.contains_key(role) {
             n.all.insert(name.into());
-            if role == main && main_edit_denied(ctx, ctx.view.lead_quick_edit()) {
-                n.edit_deny.insert(name.into());
-            }
         }
     }
     let writes = ctx.config.roles.iter().map(|(k, r)| (k, r.writes)).chain(ctx.config.custom_roles.iter().map(|(k, r)| (k, r.writes)));
@@ -146,13 +143,6 @@ fn agent_names(ctx: &LaunchCtx) -> AgentNames {
         }
     }
     n
-}
-
-/// V§6.2.2, L§6.9 input 1: `true` when the built-in agent of `main_role` gets the edit deny rule: a built-in agent maps
-/// to `main_role`, the effective role is `main_role`, and lead quick edit is off for the session (`quick_edit`, from
-/// `SessionView::lead_quick_edit`, D39). With quick edit on, zygo writes no `permissions` key for that agent.
-fn main_edit_denied(ctx: &LaunchCtx, quick_edit: bool) -> bool {
-    main_agent(ctx).is_some() && ctx.effective_role.as_deref() == Some(ctx.config.main_role.as_str()) && !quick_edit
 }
 
 /// The edit deny rule of V§6.2.2: one native `permissions` rule set.
@@ -599,8 +589,6 @@ impl AgentAdapter for OpenCode {
         }
     }
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec> {
-        // `main_edit_denied` reads `config.main_role` and the view's quick edit reads `view.main_role`: one value.
-        debug_assert_eq!(ctx.view.main_role, ctx.config.main_role, "the view and the session config name one main_role");
         let zygo = self.zygo.to_str().filter(|z| !z.is_empty()).ok_or_else(|| anyhow!("cannot find the path of the running zygo binary"))?;
         ctx.session_dir.root.to_str().ok_or_else(|| anyhow!("cannot use the session directory path: it is not valid UTF-8"))?;
         let key = token_ref(&ctx.session_dir.token())?;
@@ -622,9 +610,6 @@ impl AgentAdapter for OpenCode {
         deliver(ctx, &dir, &mut d)?;
         let mut log = std::mem::take(&mut d.log);
         log.extend(hooks.log);
-        if main_agent(ctx).is_none_or(|(_, primary)| !primary) {
-            log.push(format!("lead guard: no primary OpenCode agent maps to main_role {}", zygo_plugins::check::esc(&ctx.config.main_role)));
-        }
         let mut lines = std::mem::take(&mut d.lines);
         if d.partial {
             lines.push("plugins: partial".into());

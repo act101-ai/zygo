@@ -6,8 +6,6 @@ const ZYGO = __ZYGO_PATH__;
 const CALL_MS = 10000;
 // The K2 and K3 window of the session kind (V§6.4.3).
 const KIND_MS = 10000;
-// The file-edit tools of the lead rule (V§6.4.5 step 3; premise PV3: the names of `PV3.tools`).
-const FILE_EDIT = ["edit", "write"];
 // The MCP tool `plan_status` in OpenCode's name form `<server>_<tool>` (status line design SL§6.9; the descriptor's
 // `mcp_tool`); its lead check is V§6.4.5 step 4.
 const PLAN_STATUS = "zygo_plan_status";
@@ -246,12 +244,6 @@ export default Plugin.define({
         // Step 2: queued, with the OpenCode tool name.
         ws("pre-tool", { sessionID: event.sessionID, tool_name: event.tool });
         if (call) counted.add(call);
-      }
-      // Step 3: the lead rule.
-      const role = process.env.ZYGO_MAIN_ROLE;
-      if (role && k === "top" && FILE_EDIT.includes(event.tool)) {
-        const r = hookOutput(await run("role-guard", payload));
-        if (denied(r)) throw new Error(r.permissionDecisionReason);
       }
       // Step 4: the lead check of `plan_status` (SL§6.7). OpenCode gives no `agent_id`; the plugin sets it to the
       // child's `sessionID`, so `zygo hook work --event status` refuses the call with the text of SL§6.7.

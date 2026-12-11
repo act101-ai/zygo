@@ -113,7 +113,7 @@ fn a_session_with_a_locked_pid_is_kept() {
 fn hook_command_does_not_sweep_and_exits_zero() {
     let h = tempfile::tempdir().unwrap();
     let old = stale(h.path(), "old-s", 25);
-    let o = zygo(h.path(), &["hook", "role-guard"], br#"{"tool_name":"Edit"}"#);
+    let o = zygo(h.path(), &["hook", "execute-run"], br#"{"tool_name":"Edit"}"#);
     assert_eq!(o.status.code(), Some(0), "{}", stderr_of(&o));
     assert!(old.join("results/f0").exists());
 }

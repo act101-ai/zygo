@@ -66,7 +66,9 @@ const READ: &str = "`haiku` is `zygo-read`";
 const CODE: &str = "`sonnet` is `zygo-code`";
 const DESIGN: &str = "`fable` is `zygo-design`";
 const PTR: &str = "(`zygo-plan`, `zygo-triage` or `zygo-review`)";
-const CAPS: &str = "`lookup` is `zygo-read`; `mechanical` and `implementation` are `zygo-code`; `judgment` is `zygo-design` for a design question and `zygo-plan`, `zygo-triage` or `zygo-review` for text.";
+const CAPS: &str = "`lookup` is `zygo-read`; `mechanical` is yours; `implementation` is `zygo-code`; `judgment` is `zygo-design` for a design question and `zygo-plan`, `zygo-triage` or `zygo-review` for text.";
+/// The capabilities text of a session whose effective role is not the main role.
+const CAPS_OTHER: &str = "`lookup` is `zygo-read`; `mechanical` and `implementation` are `zygo-code`; `judgment` is `zygo-design` for a design question and `zygo-plan`, `zygo-triage` or `zygo-review` for text.";
 const KEEP_NO_UNIT: &str = "Keep in the summary: the plan or tracker path and the current step; the pending briefs and what each subagent reported; the result ids zygo stored (result_view reads them again). Drop: tool output that is in the result store; file contents already edited and committed.";
 fn keep_units(u: &str) -> String {
     format!("Keep in the summary: the plan or tracker path and the current step; every open unit of work with its id, round, check and files: {u}; the pending briefs and what each subagent reported; the result ids zygo stored (result_view reads them again). Drop: tool output that is in the result store; file contents already edited and committed.")
@@ -231,7 +233,7 @@ fn session_text_default_roles() {
         assert!(t.contains(&format!("zygo-{r}: {}", d.role[r].description)), "{r}");
     }
     assert!(t.contains(&full_alias()));
-    assert!(t.contains(CAPS));
+    assert!(t.contains(CAPS_OTHER));
     assert!(!t.contains("zygo-lead"));
 }
 
@@ -314,7 +316,7 @@ fn session_text_section_order() {
         "Work item: gh:42 — Fix it",
         "zygo-read: Reads.\nzygo-code: Codes.\nzygo-bench: Runs benchmarks.",
         &full_alias(),
-        CAPS,
+        CAPS_OTHER,
         &mechanics(&v),
     ]
     .join("\n\n");
@@ -342,7 +344,7 @@ fn session_text_empty_items_leave_no_blank_sections() {
         ..view()
     };
     let t = build(&v);
-    assert_eq!(t, [&full_alias(), CAPS, &m()].join("\n\n"));
+    assert_eq!(t, [&full_alias(), CAPS_OTHER, &m()].join("\n\n"));
     assert!(!t.contains("\n\n\n"));
     assert!(!t.starts_with('\n'));
     v.role_prompt = None;
@@ -362,7 +364,7 @@ fn session_text_opencode_no_alias() {
     let t = build(&v);
     assert!(!t.contains("A skill names a role"));
     assert!(!t.contains("fable"));
-    assert!(t.contains(CAPS));
+    assert!(t.contains(CAPS_OTHER));
 }
 
 #[test]
@@ -1302,11 +1304,9 @@ fn store_item_folder_without_owner_read_is_repaired() {
     assert_eq!(session_start::fixed_item(&d, "ses_A", &mut later).as_deref(), Some("BUILT"));
 }
 
-// ---- P5-39: the lead edit sentence and the capabilities clause (lead quick-edit design L§6.8, L§10.3) ----
+// ---- the execute run sentence and the capabilities clause (SL-D10 rule 1; the lead edit limit is removed) ----
 
-const EDIT_ON: &str = "Your file edits: zygo limits them only during an execute run, from the start of the execute-work skill until /clear. During an execute run, in a git repository, zygo permits an edit while the change that is not committed there stays inside the lead edit limit (changed lines 40, files 5) and refuses it above the limit; outside a git repository, zygo permits each edit, so write your own notes, plans and scratch files there. Outside an execute run, zygo permits each edit. During an execute run, zygo permits an edit of a file under `docs/work/` or `docs/specs/` and does not count it. A file that belongs in the repository and that zygo refuses goes to the zygo-code subagent; never put it in a file outside the repository in its place. At the start of an execute run, call the MCP tool `plan_status` with the program.";
-const EDIT_OFF: &str = "Your file edits: during an execute run, from the start of the execute-work skill until /clear, zygo refuses each one; outside an execute run, zygo permits each one. A file that belongs in the repository and that zygo refuses goes to the zygo-code subagent; never put it in a file outside the repository in its place. At the start of an execute run, call the MCP tool `plan_status` with the program.";
-const CAPS_ON: &str = "`lookup` is `zygo-read`; `mechanical` inside the lead edit limit is yours and above it is `zygo-code`; `implementation` is `zygo-code`; `judgment` is `zygo-design` for a design question and `zygo-plan`, `zygo-triage` or `zygo-review` for text.";
+const RUN: &str = "At the start of an execute run, call the MCP tool `plan_status` with the program.";
 
 /// A view of a lead session (the effective role is the main role) with each bundle role in the legend.
 fn lead_view(agent: &str) -> SessionView {
@@ -1320,89 +1320,35 @@ fn lead_view(agent: &str) -> SessionView {
 }
 
 #[test]
-fn lead_edit_sentence_follows_client_and_limit() {
-    // Claude Code, limits 40 and 5: the "on" sentence, a paragraph of its own after the capabilities.
-    let v = lead_view("claude-code");
-    assert_eq!((v.lead_edit_lines, v.lead_edit_files), (40, 5));
-    let t = build(&v);
-    assert!(t.contains(&format!("{CAPS_ON}\n\n{EDIT_ON}\n\n{}", m())), "{t}");
-    assert!(!t.contains(EDIT_OFF));
-    // The numbers are the view's.
-    let t = build(&SessionView { lead_edit_lines: 12, lead_edit_files: 3, ..lead_view("claude-code") });
-    assert!(t.contains("stays inside the lead edit limit (changed lines 12, files 3) and refuses it above the limit;"), "{t}");
-    // A limit of 0 in one of the keys: each edit is refused.
-    for (lines, files) in [(0, 5), (40, 0)] {
-        let t = build(&SessionView { lead_edit_lines: lines, lead_edit_files: files, ..lead_view("claude-code") });
-        assert!(t.contains(&format!("{CAPS}\n\n{EDIT_OFF}\n\n{}", m())), "{lines} {files}: {t}");
-        assert!(!t.contains("in a git repository"), "{lines} {files}");
+fn run_sentence_is_for_the_main_role_only() {
+    // Both clients: the sentence is a paragraph of its own after the capabilities; no sentence on file edits.
+    for agent in ["claude-code", "opencode"] {
+        let t = build(&lead_view(agent));
+        assert!(t.contains(&format!("{CAPS}\n\n{RUN}\n\n{}", m())), "{agent}: {t}");
+        assert!(!t.contains("Your file edits") && !t.contains("lead edit limit"), "{agent}: {t}");
     }
-    // OpenCode: the V2 plugin runs `role-guard` for the lead (OC-5, L§6.9), so the text is as for Claude Code.
-    let t = build(&lead_view("opencode"));
-    assert!(t.contains(&format!("{CAPS_ON}\n\n{EDIT_ON}\n\n{}", m())), "{t}");
-    assert!(!t.contains(EDIT_OFF));
     // The effective role is not the main role: no sentence.
     for role in [None, Some("code".to_string())] {
         let t = build(&SessionView { effective_role: role.clone(), ..lead_view("claude-code") });
-        assert!(!t.contains("Your file edits"), "{role:?}: {t}");
+        assert!(!t.contains(RUN), "{role:?}: {t}");
     }
-    // `code` disabled: the sentence stays, also with each role disabled.
+    // Roles disabled: the sentence stays.
     let t = build(&SessionView { disabled_roles: vec!["code".into()], ..lead_view("claude-code") });
-    assert!(t.contains(&format!("\n\n{EDIT_ON}\n\n")), "{t}");
+    assert!(t.contains(&format!("\n\n{RUN}\n\n")), "{t}");
     let all = ["design", "plan", "triage", "review", "code", "read"].map(String::from).to_vec();
-    let t = build(&SessionView { disabled_roles: all.clone(), ..lead_view("claude-code") });
-    assert!(t.contains(&format!("\n\n{EDIT_ON}\n\n")), "{t}");
-    let t = build(&SessionView { disabled_roles: all, ..lead_view("opencode") });
-    assert!(t.contains(&format!("\n\n{EDIT_ON}\n\n")), "{t}");
-}
-
-/// OC-5, acceptance item 15 (V§6.2.2, L§6.8): an OpenCode lead session gets the quick-edit sentence; a limit of 0
-/// gives the "each one is refused" sentence.
-#[test]
-fn oc2_plugin_session_text_has_the_quick_edit_sentence() {
-    let v = lead_view("opencode");
-    assert!(v.lead_quick_edit());
-    let t = build(&v);
-    assert!(t.contains(EDIT_ON), "{t}");
-    assert!(!t.contains(EDIT_OFF), "{t}");
-    for (lines, files) in [(0, 5), (40, 0)] {
-        let v = SessionView { lead_edit_lines: lines, lead_edit_files: files, ..lead_view("opencode") };
-        assert!(!v.lead_quick_edit());
-        let t = build(&v);
-        assert!(t.contains(EDIT_OFF), "{lines} {files}: {t}");
-        assert!(!t.contains("in a git repository"), "{lines} {files}");
-    }
+    let t = build(&SessionView { disabled_roles: all, ..lead_view("claude-code") });
+    assert!(t.contains(&format!("\n\n{RUN}\n\n")), "{t}");
 }
 
 #[test]
-fn lead_edit_value_above_the_range_reads_as_refused() {
-    // The hook reads a view value above the range as 0; the text says the same.
-    for (lines, files) in [(1001, 5), (40, 51)] {
-        let t = build(&SessionView { lead_edit_lines: lines, lead_edit_files: files, ..lead_view("claude-code") });
-        assert!(t.contains(&format!("{CAPS}\n\n{EDIT_OFF}\n\n{}", m())), "{lines} {files}: {t}");
-    }
-    let t = build(&SessionView { lead_edit_lines: 1000, lead_edit_files: 50, ..lead_view("claude-code") });
-    assert!(t.contains("(changed lines 1000, files 50)"), "{t}");
-}
-
-#[test]
-fn capabilities_clause_follows_quick_edit() {
-    // OC-5: OpenCode has lead quick edit through its V2 plugin, as Claude Code.
+fn capabilities_clause_gives_mechanical_to_the_lead() {
     for agent in ["claude-code", "opencode"] {
-        assert!(build(&lead_view(agent)).contains(CAPS_ON), "{agent}");
+        assert!(build(&lead_view(agent)).contains(CAPS), "{agent}");
     }
-    // Today's clause: a limit of 0, a different effective role.
-    let today = [
-        SessionView { lead_edit_lines: 0, ..lead_view("opencode") },
-        SessionView { lead_edit_lines: 0, ..lead_view("claude-code") },
-        SessionView { lead_edit_files: 0, ..lead_view("claude-code") },
-        SessionView { effective_role: Some("code".into()), ..lead_view("claude-code") },
-        SessionView { effective_role: None, ..lead_view("claude-code") },
-    ];
-    for v in today {
-        let t = build(&v);
-        assert!(t.contains(CAPS), "{t}");
-        assert!(!t.contains("inside the lead edit limit is yours"), "{t}");
-    }
+    // Another effective role: `zygo-code` does both.
+    let t = build(&SessionView { effective_role: Some("code".into()), ..lead_view("claude-code") });
+    assert!(t.contains("`lookup` is `zygo-read`; `mechanical` and `implementation` are `zygo-code`; `judgment`"), "{t}");
+    assert!(!t.contains("is yours"), "{t}");
     // `code` disabled: no `mechanical` or `implementation` clause; the `lookup` clause does not change.
     let t = build(&SessionView { disabled_roles: vec!["code".into()], ..lead_view("claude-code") });
     assert!(!t.contains("mechanical") && !t.contains("implementation"), "{t}");
@@ -1415,7 +1361,7 @@ fn lead_and_read_texts_are_the_texts_of_the_design() {
     let d = zygo_config::builtin::defaults();
     assert_eq!(
         d.role["lead"].prompt,
-        "You are the lead of this session: the elephant of the elephant-goldfish model. You hold the context and the judgment; every task runs in a goldfish, an `zygo-<role>` subagent with a fresh context, on the cheapest role that does it well. Plan the work, write each subagent's brief (the files, the change, how to check it), dispatch it, and check what it returns against its brief. zygo limits your file edits: the session text states the rule, and `zygo-code` makes each change that zygo refuses. Read directly the lines that you edit, or one file that you must see as it is; use `zygo-read` for a summary, an extraction or a question across files, not to pass a file back. Running a check to confirm a subagent's report is yours."
+        "You are the lead of this session: the elephant of the elephant-goldfish model. You hold the context and the judgment; every task runs in a goldfish, an `zygo-<role>` subagent with a fresh context, on the cheapest role that does it well. Plan the work, write each subagent's brief (the files, the change, how to check it), dispatch it, and check what it returns against its brief. Read directly the lines that you edit, or one file that you must see as it is; use `zygo-read` for a summary, an extraction or a question across files, not to pass a file back. Running a check to confirm a subagent's report is yours."
     );
     assert_eq!(d.role["read"].description, "Does read-only work: a summary, an extraction or a question across files.");
     assert_eq!(
