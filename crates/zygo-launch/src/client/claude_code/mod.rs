@@ -552,7 +552,7 @@ impl ClaudeCode {
 
     /// The hook wiring: a walk over `WIRING` (FM§6.6) with the gate of the host and the tools of the registry.
     fn hooks(&self, ctx: &LaunchCtx) -> Value {
-        // D47 (b): the `role-guard` gate reads the role of the launch context, as before FM-9: the gate view is the
+        // D47 (b): the `execute-run` gate reads the role of the launch context, as before FM-9: the gate view is the
         // session view with the effective role of the launch and the main role of the session config.
         let mut gate_view = ctx.view.clone();
         gate_view.effective_role = ctx.effective_role.clone();
@@ -817,7 +817,6 @@ const WIRING: &[Wire] = &[
     row("SubagentStop", None, "workspace", "--event subagent-stop"),
     // L§6.12, SL§6.8: the main loop's `Skill` call of `execute-work` starts the execute run.
     row("PreToolUse", Some("Skill"), "execute-run", ""),
-    row("PreToolUse", Some("Edit|Write|NotebookEdit"), "role-guard", ""),
     row("PreToolUse", Some("Edit|Write|NotebookEdit|Read|Bash"), "guard", ""),
     row("PreToolUse", Some("*"), "workspace", "--event pre-tool"),
     row("PostToolUse", Some("Bash|Read|Grep|Glob|WebFetch"), "trim", ""),

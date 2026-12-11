@@ -59,10 +59,6 @@ capability = "A-14"
 url = "https://opencode.ai/docs/agents/"
 
 [[cell]]
-capability = "A-15"
-url = "https://opencode.ai/docs/permissions/"
-
-[[cell]]
 capability = "A-16"
 url = "https://opencode.ai/docs/config/"
 
@@ -360,21 +356,6 @@ evidence = ["test:crates/zygo-hooks/tests/session_text.rs::session_start_text_fo
 criterion = "A-14.2"
 status = "met"
 evidence = ["test:crates/zygo-launch/tests/opencode.rs::agents_map_to_roles", "premise:docs/premises.md#P5"]
-
-[[grade]]
-criterion = "A-15.1"
-status = "met"
-evidence = ["test:crates/zygo-launch/tests/opencode.rs::lead_guard_and_default_agent_follow_main_role", "premise:docs/premises.md#Q2"]
-
-[[grade]]
-criterion = "A-15.2"
-status = "met"
-evidence = ["test:crates/zygo-launch/tests/opencode.rs::agents_map_to_roles", "test:crates/zygo-launch/tests/opencode.rs::lead_guard_and_default_agent_follow_main_role"]
-
-[[grade]]
-criterion = "A-15.3"
-status = "met"
-evidence = ["test:crates/zygo-launch/tests/opencode.rs::oc2_plugin_before_runs_role_guard_then_guard", "test:crates/zygo-launch/tests/opencode.rs::oc2_plugin_role_guard_only_for_edit_and_write", "test:crates/zygo-launch/tests/opencode.rs::oc2_plugin_role_guard_measures_the_v2_edit_payload"]
 
 [[grade]]
 criterion = "A-16.1"

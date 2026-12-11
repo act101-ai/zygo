@@ -14,7 +14,6 @@
  "hooks":{
   "PreToolUse":[
    {"matcher":"Skill","hooks":[{"type":"command","command":"<ZYGO> hook execute-run"}]},
-   {"matcher":"Edit|Write|NotebookEdit","hooks":[{"type":"command","command":"<ZYGO> hook role-guard"}]},
    {"matcher":"Edit|Write|NotebookEdit|Read|Bash","hooks":[{"type":"command","command":"<ZYGO> hook guard"}]},
    {"matcher":"mcp__zygo__work_begin","hooks":[{"type":"command","command":"<ZYGO> hook work --event begin"}]},
    {"matcher":"mcp__zygo__work_verdict","hooks":[{"type":"command","command":"<ZYGO> hook work --event verdict"}]},

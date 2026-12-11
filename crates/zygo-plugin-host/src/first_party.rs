@@ -30,11 +30,11 @@ pub const WORK_UNITS: &str = "zygo-work";
 /// The one plugin that gets `probe.idle` (PH 1.3.0), as its first-party identity: the wake of the mail sync.
 pub const IDLE: &str = "zygo-mail";
 
-/// The first-party plugin that owns a hook that the core routes by name (D64): `role-guard` and `work` go to
+/// The first-party plugin that owns a hook that the core routes by name (D64): `work` goes to
 /// `zygo-work`, `workspace` to `zygo-workspace`. `None` for any other hook name.
 pub fn hook_owner(hook: &str) -> Option<&'static str> {
     match hook {
-        "role-guard" | "work" => Some(WORK_UNITS),
+        "work" => Some(WORK_UNITS),
         "workspace" => Some("zygo-workspace"),
         _ => None,
     }

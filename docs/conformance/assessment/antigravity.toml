@@ -61,10 +61,6 @@ capability = "A-14"
 url = "https://antigravity.google/docs/subagents/"
 
 [[cell]]
-capability = "A-15"
-url = "https://antigravity.google/docs/hooks/"
-
-[[cell]]
 capability = "A-16"
 url = "https://antigravity.google/docs/cli/reference/"
 
@@ -398,23 +394,6 @@ criterion = "A-14.2"
 status = "met"
 reason = "Mechanism: subagent file body. Body is the subagent system prompt; zygo writes the role prompt first."
 source = ["https://antigravity.google/docs/subagents/"]
-
-[[grade]]
-criterion = "A-15.1"
-status = "not-met"
-reason = "Mechanism: PreToolUse deny. Hook input has no agent or subagent id and hook firing inside subagents is undocumented; the guard cannot tell the main loop's edits; unverified."
-source = ["https://antigravity.google/docs/hooks/"]
-
-[[grade]]
-criterion = "A-15.2"
-status = "met"
-reason = "Mechanism: subagent tools allowlist includes edit tools. Allowlist keeps edit_file/write_file for writing roles."
-source = ["https://antigravity.google/docs/subagents/"]
-
-[[grade]]
-criterion = "A-15.3"
-status = "not-met"
-reason = "Mechanism: PreToolUse allow. Same gap as A-15.1: hook input cannot identify the main loop, so zygo cannot measure its edits only; unverified."
 
 [[grade]]
 criterion = "A-16.1"

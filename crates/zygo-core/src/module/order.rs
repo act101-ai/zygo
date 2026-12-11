@@ -47,7 +47,7 @@ pub const VERBS: &[&str] = &[
 pub const SENTENCES: &[&str] = &["redact", "attribution", "store", "nav", "trailer"];
 
 /// The order of the guard chain (FM§6.10; `guard_tool`, `crates/zygo-work/src/guards.rs`).
-pub const GUARDS: &[&str] = &["redaction", "attribution", "scope", "navigation", "output", "trailers", "claims", "repeat", "dispositions", "lead"];
+pub const GUARDS: &[&str] = &["redaction", "attribution", "scope", "navigation", "output", "trailers", "claims", "repeat", "dispositions"];
 
 /// The order of the `zygo doctor` lines (FM§6.9; `report` and `run`, `crates/zygo/src/cmd/doctor.rs`). `preview` (the
 /// status line preview, P5-5) is directly after `icons`. `update` (the zygo update line) is the last line.

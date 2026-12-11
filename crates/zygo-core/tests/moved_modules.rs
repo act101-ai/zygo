@@ -314,9 +314,9 @@ fn the_work_manifest_declares_its_contributions_and_the_d45_rights() {
     assert!(m.get("exec").is_none() && m.get("fs").is_none(), "no exec and no fs root of its own");
     let c = m["contributes"].as_table().unwrap();
     assert_eq!(strings(&c["tools"]), ["work_begin", "plan_status"]);
-    assert_eq!(strings(&c["hooks"]), ["work", "role-guard"]);
+    assert_eq!(strings(&c["hooks"]), ["work"]);
     assert_eq!(strings(&c["verbs"]), ["plan", "lead-edit"]);
-    assert_eq!(strings(&c["guards"]), ["scope", "trailers", "claims", "repeat", "dispositions", "lead"]);
+    assert_eq!(strings(&c["guards"]), ["scope", "trailers", "claims", "repeat", "dispositions"]);
     assert_eq!(strings(&c["sentences"]), ["trailer"]);
     assert_eq!(strings(&c["metrics"]), ["units", "guard_events"]);
     assert_eq!(strings(&c["config"]), ["limits-lead-edit"]);
@@ -336,8 +336,7 @@ fn the_work_manifest_declares_its_contributions_and_the_d45_rights() {
         assert_eq!(segment_plugin(d.name), Some("zygo-work"));
         assert!(owner(Contribution::Segment, d.name).is_none(), "{}", d.name);
     }
-    let mut ungated =
-        vec!["hook.role-guard".to_string(), "verb.plan".into(), "verb.lead-edit".into(), "guard.lead".into(), "config.limits-lead-edit".into()];
+    let mut ungated = vec!["verb.plan".to_string(), "verb.lead-edit".into(), "config.limits-lead-edit".into()];
     ungated.extend(names.iter().map(|n| format!("segment.{n}")));
     ungated.sort();
     let mut got = strings(&m["ungated"]);
@@ -352,9 +351,7 @@ fn the_work_manifest_declares_its_contributions_and_the_d45_rights() {
         (Contribution::Metric, "units", "work_units"),
         (Contribution::Tool, "plan_status", "plan"),
         (Contribution::Verb, "plan", "plan"),
-        (Contribution::Hook, "role-guard", "lead_edit"),
         (Contribution::Verb, "lead-edit", "lead_edit"),
-        (Contribution::Guard, "lead", "lead_edit"),
         (Contribution::ConfigCheck, "limits-lead-edit", "lead_edit"),
     ] {
         assert!(owner(kind, name).is_none(), "{name}: no module declares it");

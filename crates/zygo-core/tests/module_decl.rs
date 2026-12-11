@@ -163,7 +163,7 @@ fn decl_order_guards_holds_each_declared_guard_once() {
         "order::GUARDS",
         Contribution::Guard,
         order::GUARDS,
-        &["redaction", "attribution", "scope", "navigation", "output", "trailers", "claims", "repeat", "dispositions", "lead"],
+        &["redaction", "attribution", "scope", "navigation", "output", "trailers", "claims", "repeat", "dispositions"],
     );
 }
 
@@ -246,7 +246,7 @@ fn decl_guards_owner_gate_and_capability_match_the_tables() {
     // FM§6.10, FM§6.14: (name, owner, needs, also, capability). PH-24: the guards of the former module `work_units`
     // have `also: ["work_units"]`, the key of the module's toggle.
     let units: &[&str] = &["work_units"];
-    let table: [(&str, &str, &[Need], &[&str], &str); 10] = [
+    let table: [(&str, &str, &[Need], &[&str], &str); 9] = [
         ("redaction", "base", &[], &[], "A-19"),
         ("attribution", "base", &[], &[], "A-19"),
         ("scope", "work_units", &[], units, "A-19"),
@@ -256,7 +256,6 @@ fn decl_guards_owner_gate_and_capability_match_the_tables() {
         ("claims", "work_units", &[], units, "A-19"),
         ("repeat", "work_units", &[], units, "A-19"),
         ("dispositions", "work_units", &[], units, "A-19"),
-        ("lead", "lead_edit", &[Lead], &[], "A-15"),
     ];
     assert_eq!(declared(Contribution::Guard).len(), table.len());
     for (name, id, needs, also, capability) in table {
@@ -324,7 +323,6 @@ fn decl_hook_capability_matches_fm_6_14() {
         ("statusline", "A-9"),
         ("session-start", "A-8"),
         ("execute-run", "A-9"),
-        ("role-guard", "A-15"),
         ("prompt", "A-23"),
         ("pre-compact", "A-18"),
         ("guard", "A-19"),

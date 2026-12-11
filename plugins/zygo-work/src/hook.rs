@@ -391,14 +391,6 @@ fn post_tool(input: &Input, ctx: &Ctx) -> anyhow::Result<Out> {
     } else {
         None
     };
-    if !failed
-        && !input.has_agent_id
-        && EDIT_TOOLS.contains(&tool.as_str())
-        && let Some(p) = ["file_path", "notebook_path"].iter().find_map(|k| tin.get(k)?.as_str())
-        && let Some(session) = ctx.work_dir.parent()
-    {
-        crate::lead::note_written(session, &cwd.join(p), std::time::Instant::now() + std::time::Duration::from_secs(2));
-    }
     let mut nav = None;
     if !failed && nav_tool(&tool, &ctx.facts.client) {
         let mut paths = nav_paths(&tin, &cwd);

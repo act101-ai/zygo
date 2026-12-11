@@ -1,5 +1,5 @@
 //! The checkout lookup of the moved work code (PH-24): the parts of `crates/zygo-work/src/repo.rs` and of
-//! `zygo_config::repo_file` that the hook `work`, the hook `role-guard` and the verbs use. git runs through
+//! `zygo_config::repo_file` that the hook `work` and the verbs use. git runs through
 //! [`crate::sys::run`] (`git-ext` in the component).
 
 use std::path::{Path, PathBuf};

@@ -279,24 +279,6 @@ id = "A-14.2"
 text = "Each `zygo-<role>` subagent's prompt opens with its role prompt."
 
 [[capability]]
-id = "A-15"
-name = "Lead guard"
-tier = "standard"
-standard = "When the main loop runs on `main_role`, a file edit of the main loop in a repository, above the lead edit limit, is refused (§8.3); subagents keep their file-edit tools."
-
-[[capability.criterion]]
-id = "A-15.1"
-text = "A file edit of the main loop in a repository, above the lead edit limit, is refused."
-
-[[capability.criterion]]
-id = "A-15.2"
-text = "Subagents keep their file-edit tools."
-
-[[capability.criterion]]
-id = "A-15.3"
-text = "A file edit of the main loop inside the limit, or outside a repository, passes, and zygo measures it before the edit."
-
-[[capability]]
 id = "A-16"
 name = "Compaction window"
 tier = "standard"

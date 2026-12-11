@@ -34,15 +34,6 @@
         ]
       },
       {
-        "matcher": "Edit|Write|NotebookEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "<ZYGO> hook role-guard"
-          }
-        ]
-      },
-      {
         "matcher": "Edit|Write|NotebookEdit|Read|Bash",
         "hooks": [
           {

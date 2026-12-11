@@ -1,4 +1,4 @@
-//! PH-24: the hooks `work` and `role-guard` and the guards of `zygo-work` are of the plugin `zygo-work` of the default
+//! PH-24: the hook `work` and the guards of `zygo-work` are of the plugin `zygo-work` of the default
 //! set. [`save`] writes the session's `plugins.json` with its build (`scripts/build-plugins.sh`, in
 //! `$ZYGO_PLUGINS_DIR` or `target/plugins`), as a launch writes it; the digest is a hash of the component bytes. A test
 //! binary uses it with `mod common { pub mod work_plugin; }`. The first call of a process loads the set one time, so

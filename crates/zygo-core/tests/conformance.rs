@@ -913,13 +913,11 @@ fn check_listed_grades_match_the_tools_list_goldens() {
     }
 }
 
-/// OC-10 (D71): on OpenCode 2.4.3 the lead edit limit (A-15.3) and the end of an interrupted turn (WA-2.2) are `met`.
+/// OC-10 (D71): on OpenCode 2.4.3 the end of an interrupted turn (WA-2.2) is `met`.
 #[test]
-fn check_opencode_lead_edit_limit_and_interrupted_turn_are_met() {
+fn check_opencode_interrupted_turn_is_met() {
     let (_, grades) = listed_inputs();
-    for criterion in ["A-15.3", "WA-2.2"] {
-        assert_eq!(grade_of(&grades, "opencode", criterion).status, Status::Met, "{criterion}");
-    }
+    assert_eq!(grade_of(&grades, "opencode", "WA-2.2").status, Status::Met, "WA-2.2");
 }
 
 /// SL§6.9 "Conformance", SL§13 item 38: A-9.8 to A-9.10 follow A-9.7 with the texts of SL§6.9; each client has one

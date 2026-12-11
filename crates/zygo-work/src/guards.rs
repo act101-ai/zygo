@@ -327,7 +327,6 @@ pub const GUARDS: &[GuardRow] = &[
     GuardRow { name: "claims", id: Guard::Claims, level: LevelRule::Policy, pre_tool: None },
     GuardRow { name: "repeat", id: Guard::Repeat, level: LevelRule::Fixed(Level::Monitor), pre_tool: None },
     GuardRow { name: "dispositions", id: Guard::Dispositions, level: LevelRule::Policy, pre_tool: None },
-    GuardRow { name: "lead", id: Guard::Lead, level: LevelRule::Fixed(Level::Enforce), pre_tool: None },
 ];
 
 /// The row of `g` in [`GUARDS`].

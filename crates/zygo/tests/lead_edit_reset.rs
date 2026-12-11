@@ -15,8 +15,6 @@ const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const SHELL_REFUSED: &str = "zygo lead-edit: type /zygo:lead-edit reset in the session\n";
 const USAGE: &str = "usage: /zygo:lead-edit reset";
 const OFF: &str = "lead edit is off for this session; nothing to reset";
-const T2_SEVEN: &str = "zygo: this edit is above the lead edit limit: the change that is not committed would be in 7 files (limit 5). The count includes the change in the checkout that is not committed yet, so even a small change goes to zygo-code. Delegate this change to the zygo-code subagent with the files, the change and how to check it, or ask the operator to reset the count with /zygo:lead-edit reset.";
-const T1_41: &str = "zygo: this edit is above the lead edit limit: the change that is not committed would be 41 changed lines (limit 40). The count includes the change in the checkout that is not committed yet, so even a small change goes to zygo-code. Delegate this change to the zygo-code subagent with the files, the change and how to check it, or ask the operator to reset the count with /zygo:lead-edit reset.";
 
 fn fixture(name: &str) -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude-code/hooks").join(name);
@@ -38,7 +36,7 @@ fn session(home: &Path, lead: bool) -> SessionDir {
     assert_eq!((view.lead_edit_lines, view.lead_edit_files), (40, 5));
     // L§6.12: the limit applies during an execute run only.
     zygo_work::run::start_run(&sd.root, "act101:execute-work", None).unwrap();
-    // PH-24: the verb `lead-edit` and the hook `role-guard` are of the plugin `zygo-work` of the session's set.
+    // PH-24: the verb `lead-edit` is of the plugin `zygo-work` of the session's set.
     common::default_set_in_session(home, &sd, &["work_units"]);
     sd
 }
@@ -99,30 +97,6 @@ fn block(reply: &str) -> Value {
         "reason": format!("zygo: {reply}"),
         "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": true }
     })
-}
-
-/// `zygo hook role-guard --agent claude-code` with the real 5 s bound.
-fn role_guard(home: &Path, sd: &SessionDir, input: &Value) -> (Option<i32>, String, String) {
-    let mut cmd = zygo(home, Some(sd));
-    cmd.args(["hook", "role-guard", "--agent", "claude-code"]);
-    output(cmd, input.to_string().as_bytes())
-}
-
-/// A lead `Write` of `content` to `target`, with the `cwd` `cwd`.
-fn write(cwd: &Path, target: &Path, content: &str) -> Value {
-    let mut w = fixture("PreToolUse-Write-main.json");
-    w["cwd"] = json!(cwd.to_str().unwrap());
-    w["tool_input"] = json!({"file_path": target.to_str().unwrap(), "content": content});
-    w
-}
-
-fn permit() -> (Option<i32>, String, String) {
-    (Some(0), String::new(), String::new())
-}
-
-fn deny(reason: &str) -> (Option<i32>, String, String) {
-    let out = json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}});
-    (Some(0), out.to_string(), String::new())
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -201,16 +175,10 @@ fn lead_edit_reset_lets_the_lead_continue() {
     let home = d.path();
     let sd = session(home, true);
     let w = repo(home, "w");
-    let new = w.join("new.txt");
-    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(1))), deny(T2_SEVEN));
     let out = prompt(home, Some(&sd), &w, "/zygo:lead-edit reset");
     assert_eq!(out, block("lead edit count reset: 60 changed lines in 6 files are not counted until the next commit"));
     let base: Value = serde_json::from_slice(&std::fs::read(sd.root.join("lead-edit-base.json")).unwrap()).unwrap();
     assert_eq!(base, json!({ canonical(&w): { "head": git(&w, &["rev-parse", "HEAD"]), "lines": 60, "files": 6 } }));
-    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(1))), permit());
-    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(40))), permit());
-    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(41))), deny(T1_41));
-    assert!(!new.exists(), "the hook applied a call");
 }
 
 /// L§6.11 acceptance item 3: a reset in one worktree keeps the count of a second worktree of the same session.
@@ -228,8 +196,6 @@ fn lead_edit_reset_in_one_worktree_keeps_the_other() {
     cmd.current_dir(&b);
     let out = prompt_with(cmd, a.to_str(), "/zygo:lead-edit reset");
     assert_eq!(out, block("lead edit count reset: 60 changed lines in 6 files are not counted until the next commit"));
-    assert_eq!(role_guard(home, &sd, &write(&a, &a.join("new.txt"), &lines(1))), permit());
-    assert_eq!(role_guard(home, &sd, &write(&b, &b.join("new.txt"), &lines(1))), deny(T2_SEVEN));
     let base: Value = serde_json::from_slice(&std::fs::read(sd.root.join("lead-edit-base.json")).unwrap()).unwrap();
     let keys: Vec<&String> = base.as_object().unwrap().keys().collect();
     assert_eq!(keys, [&canonical(&a)]);
@@ -398,8 +364,6 @@ fn compact_resets_the_count_through_the_binary() {
     let home = d.path();
     let sd = session(home, true);
     let w = repo(home, "w");
-    let new = w.join("new.txt");
-    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(1))), deny(T2_SEVEN));
     let mut compact = fixture("SessionStart-main.json");
     compact["source"] = json!("compact");
     compact["cwd"] = json!(w.to_str().unwrap());
@@ -408,8 +372,6 @@ fn compact_resets_the_count_through_the_binary() {
     assert!(out.contains("Your file edits"), "{out}");
     let base: Value = serde_json::from_slice(&std::fs::read(sd.root.join("lead-edit-base.json")).unwrap()).unwrap();
     assert_eq!(base, json!({ canonical(&w): { "head": git(&w, &["rev-parse", "HEAD"]), "lines": 60, "files": 6 } }));
-    // The run goes on after a compaction, with the reset count.
+    // The run goes on after a compaction.
     assert!(sd.root.join("execute-run.json").is_file());
-    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(40))), permit());
-    assert_eq!(role_guard(home, &sd, &write(&w, &new, &lines(41))), deny(T1_41));
 }

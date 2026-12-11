@@ -568,68 +568,39 @@ fn st4_verified_zygo_role_prompt_is_the_role_prompt() {
 }
 
 #[test]
-fn lead_guard_and_default_agent_follow_main_role() {
+fn default_agent_follows_main_role() {
     let fx = fx();
-    // The view and the launch share main_role and the effective role. OpenCode has lead quick edit (OC-5); without
-    // `quick` the view's lead edit limit is 0 (D49 i); the third value is the session's quick edit.
-    let with = |main: &str, eff: Option<&str>, quick: bool| {
+    let with = |main: &str, eff: Option<&str>| {
         let c = ctx(&fx, |c| {
             c.config.main_role = main.into();
             c.view.main_role = main.into();
             c.effective_role = eff.map(String::from);
             c.view.effective_role = eff.map(String::from);
-            if !quick {
-                c.view.lead_edit_lines = 0;
-            }
         });
-        let (spec, cfg) = built(&c);
-        (spec, cfg, c.view.lead_quick_edit())
+        built(&c).1
     };
     let denied = |cfg: &Value| -> Vec<String> {
         ["build", "plan", "general", "explore"].into_iter().filter(|n| cfg["agents"][*n].get("permissions").is_some()).map(String::from).collect()
     };
-    // D39 (D-e): the main agent's deny follows the session's lead quick edit (V§6.2.2); each case runs with the
-    // client's quick edit off and on.
-    for quick in [false, true] {
-        let (_, cfg, q) = with("lead", Some("lead"), quick);
-        assert_eq!(q, quick);
-        assert_eq!(cfg["default_agent"], "build");
-        assert_eq!(cfg["agents"]["build"].get("permissions"), (!q).then(deny).as_ref(), "{quick}");
-        assert_eq!(denied(&cfg), if q { vec![] } else { vec!["build".to_string()] }, "{quick}");
-        let (_, cfg, q) = with("plan", Some("plan"), quick);
-        assert_eq!(q, quick);
-        assert_eq!(cfg["default_agent"], "plan");
-        assert_eq!(cfg["agents"]["plan"].get("permissions"), (!q).then(deny).as_ref(), "{quick}");
-        assert!(cfg["agents"]["build"].get("permissions").is_none(), "{quick}");
-        let (spec, cfg, q) = with("code", Some("code"), quick);
-        assert_eq!(q, quick);
-        assert!(cfg.get("default_agent").is_none());
-        assert_eq!(cfg["agents"]["general"].get("permissions"), (!q).then(deny).as_ref(), "{quick}");
-        assert!(spec.log.contains(&"lead guard: no primary OpenCode agent maps to main_role code".to_string()), "{:?}", spec.log);
-        let (spec, cfg, _) = with("design", Some("design"), quick);
-        assert!(cfg.get("default_agent").is_none());
-        assert!(denied(&cfg).is_empty(), "{quick}");
-        assert!(spec.log.contains(&"lead guard: no primary OpenCode agent maps to main_role design".to_string()), "{:?}", spec.log);
-    }
+    // The main agent never gets the edit deny rule: the lead edits freely. A role with `writes = false` keeps it.
+    let cfg = with("lead", Some("lead"));
+    assert_eq!(cfg["default_agent"], "build");
+    assert!(denied(&cfg).is_empty());
+    let cfg = with("plan", Some("plan"));
+    assert_eq!(cfg["default_agent"], "plan");
+    assert!(denied(&cfg).is_empty());
+    let cfg = with("code", Some("code"));
+    assert!(cfg.get("default_agent").is_none());
+    assert!(denied(&cfg).is_empty());
+    let cfg = with("design", Some("design"));
+    assert!(cfg.get("default_agent").is_none());
+    assert!(denied(&cfg).is_empty());
     for eff in [Some("code"), None] {
-        let (_, cfg, _) = with("lead", eff, false);
+        let cfg = with("lead", eff);
         assert_eq!(cfg["default_agent"], "build");
         assert!(denied(&cfg).is_empty(), "{eff:?}");
     }
 }
-
-#[test]
-fn a_server_main_role_cannot_forge_a_session_log_line() {
-    // N70: opencode.rs:443
-    let fx = fx();
-    let c = ctx(&fx, |c| {
-        c.config.main_role = "x\ny\u{1b}[31m".into();
-        c.view.main_role = c.config.main_role.clone();
-        c.effective_role = None;
-    });
-    let (spec, _) = built(&c);
-    assert!(spec.log.contains(&"lead guard: no primary OpenCode agent maps to main_role x\\ny\\u{1b}[31m".to_string()), "{:?}", spec.log);
-} // mutation: `esc` removed at :443
 
 #[test]
 fn env_rows_and_args() {
@@ -1200,28 +1171,6 @@ fn oc2_config_quick_edit_on_main_agent_has_no_permissions() {
 }
 
 #[test]
-fn oc2_config_limit_zero_main_agent_has_the_deny_rule() {
-    let fx = fx();
-    let cases: [(&str, fn(&mut SessionView)); 3] = [
-        ("lines 0", |v| v.lead_edit_lines = 0),
-        ("files 0", |v| v.lead_edit_files = 0),
-        ("lines above the range", |v| v.lead_edit_lines = zygo_core::session_view::LEAD_EDIT_LINES_MAX + 1),
-    ];
-    for (what, set) in cases {
-        let c = ctx(&fx, |c| {
-            quick_on(c);
-            set(&mut c.view);
-        });
-        assert!(!c.view.lead_quick_edit(), "{what}");
-        let (_, cfg) = built(&c);
-        assert_eq!(cfg["agents"]["build"]["permissions"], deny(), "{what}");
-        for n in ["plan", "general", "explore"] {
-            assert!(cfg["agents"][n].get("permissions").is_none(), "{what}: {n}");
-        }
-    }
-}
-
-#[test]
 fn oc2_config_a_role_without_writes_has_the_deny_rule_in_both_cases() {
     let fx = fx();
     let roles = |c: &mut LaunchCtx| {
@@ -1252,11 +1201,11 @@ fn oc2_config_a_role_without_writes_has_the_deny_rule_in_both_cases() {
 }
 
 #[test]
-fn oc2_config_main_deny_follows_the_session_quick_edit() {
+fn oc2_config_main_agent_has_no_deny_rule_whatever_the_session() {
     let fx = fx();
     let c = ctx(&fx, |_| {});
     let (_, cfg) = built(&c);
-    assert_eq!(cfg["agents"]["build"].get("permissions"), (!c.view.lead_quick_edit()).then(deny).as_ref());
+    assert!(cfg["agents"]["build"].get("permissions").is_none());
     for (eff, quick) in [Some("code"), None].into_iter().flat_map(|e| [(e, false), (e, true)]) {
         let c = ctx(&fx, |c| {
             c.effective_role = eff.map(String::from);
@@ -1265,7 +1214,6 @@ fn oc2_config_main_deny_follows_the_session_quick_edit() {
                 c.view.agent = Agent::ALL.into_iter().find(|a| a.spec().lead_quick_edit).expect("a client with lead quick edit");
             }
         });
-        assert!(!c.view.lead_quick_edit(), "{eff:?} {quick}");
         let (_, cfg) = built(&c);
         for n in ["build", "plan", "general", "explore"] {
             assert!(cfg["agents"][n].get("permissions").is_none(), "{eff:?} {quick}: {n}");
@@ -1274,14 +1222,13 @@ fn oc2_config_main_deny_follows_the_session_quick_edit() {
 }
 
 #[test]
-fn oc2_config_main_edit_denied_and_preflight_agree() {
+fn oc2_preflight_does_not_read_the_main_agent_edit_permission() {
     let fx = fx();
     put(&fx, "repo/opencode.json", r#"{"agent":{"build":{"permission":{"edit":"allow"}}}}"#);
     let c = pf_ctx(&fx, &[], quick_on);
     assert_eq!(oc().preflight(&c), Ok(()));
-    assert!(built(&c).1["agents"]["build"].get("permissions").is_none());
     let c = pf_ctx(&fx, &[], |c| c.view.lead_edit_lines = 0);
-    assert_eq!(oc().preflight(&c), Err(Preflight { file: fx.root.join("repo/opencode.json"), key: "agent.build.permission.edit".into() }));
+    assert_eq!(oc().preflight(&c), Ok(()));
 }
 
 // ---- Task 3: the plugin file ----
@@ -1333,7 +1280,6 @@ fn plugin_text_matches_the_fixtures() {
         "ZYGO_MAIN_ROLE",
         "event.model",
         "stdin.on(\"error\"",
-        "\"role-guard\"",
         "\"guard\"",
         "\"trim\"",
         "\"work\"",
@@ -1397,8 +1343,7 @@ impl NodeRun {
 }
 
 /// The recording stub `zygo` of [v2_run]: it appends its stdin to `$V2_OUT/stdin-<hook>.json(l)`, then its arguments
-/// to `$V2_OUT/calls.txt` (so a call that `calls()` shows has its stdin recorded), and answers by `STUB_MODE`: `fail` exits 1; `rgdeny` denies `role-guard` with
-/// `RG`; `gdeny` denies `guard` with `G`; `ok` gives the `trim` view `VIEW`, the `session-start` text `TEXT` plus its
+/// to `$V2_OUT/calls.txt` (so a call that `calls()` shows has its stdin recorded), and answers by `STUB_MODE`: `fail` exits 1; `gdeny` denies `guard` with `G`; `ok` gives the `trim` view `VIEW`, the `session-start` text `TEXT` plus its
 /// `--event` value, and the `pre-compact` text `KEEP`; `hang` does not return (the plugin's call timer ends it); each
 /// other case gives no output. A `workspace` call (`$6` is its `--event` value) answers by its own modes (OC-6):
 /// `wshang` does not return, `wsfail` exits 1, `mail` gives the mail line for `message`, `agentdeny` denies `pre-tool`
@@ -1424,7 +1369,6 @@ if [ "$2" = workspace ]; then
   exit 0
 fi
 case "$2:$STUB_MODE" in
-  role-guard:rgdeny) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"RG"}}' ;;
   guard:gdeny) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"G"}}' ;;
   trim:ok) printf '%s' '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":{"stdout":"VIEW"}}}' ;;
   trim:trimhang) hang ;;
@@ -1438,8 +1382,8 @@ esac
 /// `setup` returned, with these helpers: `before(e)` (the thrown reason or `null`), `after(e)` (the event),
 /// `context(e)` and `compaction(e)` (the pushed `system` list), `prompt(e)` (the event), `emit(type, data)`, `advance(ms)`, `until(f)`, `calls()`,
 /// `fixture(key)` (the `first.event` of `fixtures/opencode/plugin-hooks.json`), `tool(name, sessionID, id, input)`,
-/// `ended(e, status, result)` and `probe(sessionID)` (`"top"` when an `edit` call of the session runs `role-guard`,
-/// else `"child"`; it needs `ZYGO_MAIN_ROLE`). The script writes its findings to `res`. The driver does not call the
+/// `ended(e, status, result)` and `probe(sessionID)` (`"child"` when a `zygo_plan_status` call of the session runs
+/// `work --event status` (step 4), else `"top"`). The script writes its findings to `res`. The driver does not call the
 /// plugin's stop function: a stop ends the member calls that are still queued (V-C5), so only a script that tests the
 /// stop calls `stop()`; node exits when the last stub call ended.
 ///
@@ -1550,9 +1494,9 @@ const tool = (name, sessionID, id, input = {}) => ({ tool: name, sessionID, id, 
 const ended = (e, status = "completed", result = { content: [] }) => ({ ...e, status, result });
 let probes = 0;
 const probe = async (sessionID) => {
-  const n = (calls().match(/^hook role-guard /gm) || []).length;
-  await before(tool("edit", sessionID, "probe-" + ++probes, { path: "p.txt", oldString: "a", newString: "b" }));
-  return (calls().match(/^hook role-guard /gm) || []).length > n ? "top" : "child";
+  const n = (calls().match(/^hook work .*--event status/gm) || []).length;
+  await before(tool("zygo_plan_status", sessionID, "probe-" + ++probes, { text: "x" }));
+  return (calls().match(/^hook work .*--event status/gm) || []).length > n ? "child" : "top";
 };
 let waited = false;
 const stop = await (async () => {
@@ -1630,8 +1574,6 @@ fn v2_run_with(fx: &Fx, zygo: &Path, script: &str, env: &[(&str, &str)]) -> Node
 #[cfg(unix)]
 const GUARD: &str = "hook guard --agent opencode";
 #[cfg(unix)]
-const ROLE_GUARD: &str = "hook role-guard --agent opencode";
-#[cfg(unix)]
 const MAIN_CALL: &str = "hook session-start --agent opencode";
 #[cfg(unix)]
 const SUB_CALL: &str = "hook session-start --agent opencode --event subagent";
@@ -1651,7 +1593,7 @@ fn oc2_plugin_is_one_v2_definition() {
     assert!(!t.contains("ZygoPlugin"));
     // Each hook point once, in this order; each `run` name in the section of its hook point, in this order.
     let points = [
-        ("ctx.tool.hook(\"execute.before\"", &["role-guard", "work", "guard"][..]),
+        ("ctx.tool.hook(\"execute.before\"", &["work", "guard"][..]),
         ("ctx.tool.hook(\"execute.after\"", &["trim", "work"][..]),
         ("ctx.session.hook(\"context\"", &["session-start"][..]),
         ("ctx.session.hook(\"compaction\"", &["pre-compact"][..]),
@@ -1713,7 +1655,7 @@ res.compact = await compaction({ sessionID: "ses-1" });"#,
         assert_eq!(v["after"], fixture("plugin-hooks.json")["tool.execute.after"]["first"]["event"]["result"], "{mode}");
         assert_eq!(v["system"], json!([]), "{mode}");
         assert_eq!(v["compact"], json!([]), "{mode}");
-        assert_eq!(r.calls().len(), if mode == "fail" { 6 } else { 0 }, "{mode}: {:?}", r.calls());
+        assert_eq!(r.calls().len(), if mode == "fail" { 5 } else { 0 }, "{mode}: {:?}", r.calls());
     }
 }
 
@@ -1922,26 +1864,6 @@ res.e1 = await probe("E");"#,
     assert_eq!([&v["c0"], &v["c1"], &v["e0"], &v["e1"]], [&json!("child"), &json!("top"), &json!("top"), &json!("child")]);
 }
 
-/// V§6.4.5 steps 3 and 5: `role-guard`, then `guard`.
-#[cfg(unix)]
-#[test]
-fn oc2_plugin_before_runs_role_guard_then_guard() {
-    let fx = fx();
-    let r = v2_run(&fx, r#"res.threw = await before(tool("edit", "T", "c1", { path: "a", oldString: "x", newString: "y" }));"#, &[LEAD]);
-    assert_eq!(r.result["threw"], Value::Null);
-    assert_eq!(r.calls(), [ROLE_GUARD, GUARD]);
-}
-
-/// V§6.4.5 step 3: a `role-guard` deny throws its reason; `guard` does not run.
-#[cfg(unix)]
-#[test]
-fn oc2_plugin_role_guard_deny_throws_the_reason() {
-    let fx = fx();
-    let r = v2_run(&fx, r#"res.threw = await before(tool("write", "T", "c1", { path: "a", content: "x" }));"#, &[LEAD, ("STUB_MODE", "rgdeny")]);
-    assert_eq!(r.result["threw"], "RG");
-    assert_eq!(r.calls(), [ROLE_GUARD]);
-}
-
 /// V§6.4.5 step 5: a `guard` deny throws its reason.
 #[cfg(unix)]
 #[test]
@@ -1950,104 +1872,6 @@ fn oc2_plugin_guard_deny_throws_the_reason() {
     let r = v2_run(&fx, r#"res.threw = await before(tool("shell", "T", "c1", { command: "ls" }));"#, &[LEAD, ("STUB_MODE", "gdeny")]);
     assert_eq!(r.result["threw"], "G");
     assert_eq!(r.calls(), [GUARD]);
-}
-
-/// V§6.4.5 step 3: no `role-guard` for a child session.
-#[cfg(unix)]
-#[test]
-fn oc2_plugin_role_guard_not_run_for_a_child() {
-    let fx = fx();
-    let r = v2_run(
-        &fx,
-        r#"await emit("session.created", { sessionID: "C", parentID: "T" });
-res.threw = await before(tool("edit", "C", "c1", { path: "a", oldString: "x", newString: "y" }));"#,
-        &[LEAD],
-    );
-    assert_eq!(r.result["threw"], Value::Null);
-    assert_eq!(r.calls(), [GUARD]);
-}
-
-/// V§6.4.5 step 3: no `role-guard` when `ZYGO_MAIN_ROLE` is unset or empty.
-#[cfg(unix)]
-#[test]
-fn oc2_plugin_role_guard_not_run_with_an_empty_main_role() {
-    let fx = fx();
-    let script = r#"res.threw = await before(tool("edit", "T", "c1", { path: "a", oldString: "x", newString: "y" }));"#;
-    for env in [&[][..], &[("ZYGO_MAIN_ROLE", "")][..]] {
-        let r = v2_run(&fx, script, env);
-        assert_eq!(r.calls(), [GUARD], "{env:?}");
-    }
-}
-
-/// V§6.4.5 step 3, PV3: `role-guard` runs for the file-edit tools `edit` and `write` only.
-#[cfg(unix)]
-#[test]
-fn oc2_plugin_role_guard_only_for_edit_and_write() {
-    let fx = fx();
-    let r = v2_run(
-        &fx,
-        r#"for (const [i, t] of ["shell", "read", "grep", "glob", "subagent", "edit", "write"].entries()) {
-  await before(tool(t, "T", "c" + i, {}));
-}"#,
-        &[LEAD],
-    );
-    let mut want = vec![GUARD; 5];
-    want.extend([ROLE_GUARD, GUARD, ROLE_GUARD, GUARD]);
-    assert_eq!(r.calls(), want);
-}
-
-/// A setup git call of `oc2_plugin_role_guard_measures_the_v2_edit_payload`: no global or system config, a pinned
-/// identity.
-#[cfg(unix)]
-fn rg_git(dir: &Path, args: &[&str]) {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-/// A-15.3, L§10.2, V§6.4.5 step 3: `role-guard` reads the plugin's `execute.before` payload of `edit` and `write`
-/// (`path`, `oldString`, `newString`, with the `cwd` that the plugin adds) and measures the change before the edit: a
-/// main-loop edit inside the limit passes, one above the limit is refused, and an edit outside a repository passes.
-#[cfg(unix)]
-#[test]
-fn oc2_plugin_role_guard_measures_the_v2_edit_payload() {
-    let t = tempfile::tempdir().unwrap();
-    rg_git(t.path(), &["init", "-q", "-b", "main", "w"]);
-    let w = t.path().join("w");
-    let body = |n: usize| (0..n).map(|i| format!("line {i}\n")).collect::<String>();
-    std::fs::write(w.join("a"), body(10)).unwrap();
-    rg_git(&w, &["add", "-A"]);
-    rg_git(&w, &["commit", "-q", "-m", "a"]);
-    let out = t.path().join("out");
-    std::fs::create_dir(&out).unwrap();
-    let dir = SessionDir::new(t.path().join("s"));
-    dir.create().unwrap();
-    SessionView { lead_edit_lines: 40, lead_edit_files: 5, ..view() }.save(&dir).unwrap();
-    work_plugin(&dir);
-    // L§6.12: the limit applies only during an execute run.
-    zygo_work::run::start_run(&dir.root, "execute-work", None).unwrap();
-    let call = |tool: &str, cwd: &Path, args: Value| {
-        let v = json!({"input": {"tool": tool, "sessionID": "T", "callID": "c1", "agent": "build"}, "output": {"args": args}, "cwd": cwd.to_str().unwrap()});
-        zygo_hooks::role_guard::guard_at(&hook_input(&v), Some(&dir), deadline()).unwrap().to_stdout()
-    };
-    let path = |p: &Path| p.to_str().unwrap().to_string();
-    // Inside the limit: one changed line of 40.
-    assert_eq!(call("edit", &w, json!({"path": path(&w.join("a")), "oldString": "line 4\n", "newString": "LINE 4\n"})), "");
-    // Measured before the edit: a new file of 41 lines is above the limit.
-    let r = call("write", &w, json!({"path": path(&w.join("new.txt")), "content": body(41)}));
-    assert!(r.contains("would be 41 changed lines (limit 40)"), "{r}");
-    // Outside a repository: no limit.
-    let note = out.join("note.md");
-    assert_eq!(call("write", &out, json!({"path": path(&note), "content": body(500)})), "");
-    std::fs::write(&note, body(500)).unwrap();
-    assert_eq!(call("edit", &out, json!({"path": path(&note), "oldString": "line 4\n", "newString": body(300)})), "");
 }
 
 // ---- SL-17: the lead check of `plan_status` in `execute.before` (SL§6.7, SL§6.9; V§6.4.5 step 4; item 37) ----
@@ -2077,7 +1901,7 @@ fn status_reply(v: &Value) -> String {
     zygo_work::hooks::run_with(&input, &guard_ctx(&sd, t.path().join("usage.db"), &no_config)).unwrap().to_stdout()
 }
 
-/// PH-24: the hooks `work` and `role-guard` are of the plugin `zygo-work` of the default set: the session's `plugins.json` names its build
+/// PH-24: the hook `work` is of the plugin `zygo-work` of the default set: the session's `plugins.json` names its build
 /// (`scripts/build-plugins.sh`, in `$ZYGO_PLUGINS_DIR` or `target/plugins`), as a launch writes it; the digest is a
 /// hash of the component bytes.
 fn work_plugin(sd: &SessionDir) {
@@ -2116,14 +1940,14 @@ fn v2_run_status(fx: &Fx, reply: &str, script: &str, env: &[(&str, &str)]) -> No
 }
 
 /// SL§6.9: the plugin's tool name is the descriptor's name of `plan_status`; the check is in `execute.before`, after
-/// the lead rule and before `guard`.
+/// the `pre-tool` queue and before `guard`.
 #[test]
 fn oc2_planstatus_plugin_names_the_descriptor_tool() {
     let name = ("opencode".parse::<Agent>().unwrap().spec().mcp_tool)(SERVER, PLAN_STATUS);
     assert_eq!(TEMPLATE.matches(&format!("const PLAN_STATUS = \"{name}\";")).count(), 1);
     let at = |p: &str| TEMPLATE.find(p).unwrap_or_else(|| panic!("{p}"));
     let step = at("if (event.tool === PLAN_STATUS && k === \"child\") {");
-    assert!(at("// Step 3: the lead rule.") < step && step < at("// Step 5.") && step < at("ctx.tool.hook(\"execute.after\""));
+    assert!(at("// Step 2: queued") < step && step < at("// Step 5.") && step < at("ctx.tool.hook(\"execute.after\""));
 }
 
 /// SL§6.7: the `agent_id` key that the plugin adds reaches `zygo hook work --event status` through `normalize`, so the
@@ -2182,7 +2006,7 @@ for (const [i, t] of ["shell", "zygo_work_verdict", "plan_status", "mcp__zygo__p
 }
 
 /// Item 13, V§6.4.5: the steps of `execute.before` in order with step 4 in its place. A member's child session sends
-/// no `pre-tool` for `zygo_plan_status` (step 2) and runs no `role-guard` (step 3); it runs `work --event status`
+/// no `pre-tool` for `zygo_plan_status` (step 2) and it runs `work --event status`
 /// (step 4), then `guard` (step 5), because a reply that is not a `deny` does not stop the call.
 #[cfg(unix)]
 #[test]
@@ -2704,7 +2528,7 @@ res.b = await probe("B");"#,
     assert!(pre < guard, "{calls:?}");
 }
 
-/// V§6.4.5 step 1: a `deny` reply throws its reason before `role-guard` and `guard`; the call is not counted (no
+/// V§6.4.5 step 1: a `deny` reply throws its reason before `guard`; the call is not counted (no
 /// `tool-end`) and does not enter `pending`.
 #[cfg(unix)]
 #[test]
@@ -2722,11 +2546,11 @@ res.b = await probe("B");"#,
     );
     assert_eq!(r.result["threw"], "WS");
     let first = r.result["calls"].as_str().unwrap();
-    assert!(!first.contains("hook guard") && !first.contains("hook role-guard"), "{first}");
+    assert!(!first.contains("hook guard"), "{first}");
     assert_eq!(r.result["b"], "top");
     assert_eq!(r.ws_calls(), ["session", "session", "pre-tool", "pre-tool"]);
     let tools: Vec<Value> = r.ws_payloads()[2..].iter().map(|p| p["tool_name"].clone()).collect();
-    assert_eq!(tools, [json!("Agent"), json!("edit")]);
+    assert_eq!(tools, [json!("Agent"), json!("zygo_plan_status")]);
 }
 
 /// V§6.4.5 step 1 is for each session: a child's `subagent` call sends `pre-tool` too.
@@ -2786,7 +2610,7 @@ await after(ended(s));"#,
 }
 
 /// Item 13, V§6.4.5: the steps of `execute.before` in order. An `edit` in a top session queues `pre-tool` and runs
-/// `role-guard`, then `guard`, while the chain hangs; a `subagent` call waits for its `pre-tool` behind the queued
+/// `guard`, while the chain hangs; a `subagent` call waits for its `pre-tool` behind the queued
 /// calls, and only then runs `guard` and enters `pending`. Step 4 runs only for a child session; its place is proven by
 /// `oc2_planstatus_steps_run_in_order` and `oc2_planstatus_plugin_names_the_descriptor_tool`.
 #[cfg(unix)]
@@ -2815,7 +2639,7 @@ res.b = await probe("B");"#,
     let v = &r.result;
     assert_eq!((&v["edit"], &v["sub"]), (&Value::Null, &Value::Null));
     let first: Vec<&str> = v["first"].as_str().unwrap().lines().filter(|l| !l.starts_with("hook workspace")).collect();
-    assert_eq!(first, [ROLE_GUARD, GUARD]);
+    assert_eq!(first, [GUARD]);
     assert!(!v["first"].as_str().unwrap().contains("--event pre-tool"));
     assert_eq!([&v["g1"], &v["g2"], &v["g3"]], [&json!(1), &json!(1), &json!(2)]);
     assert_eq!(v["b"], "child");
@@ -3464,7 +3288,7 @@ fn preflight_names_the_file_and_key() {
         ("repo/sub/opencode.json", r#"{"a":"q\"//x","model":"m"}"#, "model"),
         ("repo/opencode.jsonc", "// c\n{\"agent\":{\"build\":{\"model\":\"a/b\",},},}", "agent.build.model"),
         ("repo/opencode.json", "// c\n{\"agent\":{\"build\":{\"model\":\"a/b\",},},}", "agent.build.model"),
-        ("repo/opencode.json", r#"{"agent":{"build":{"permission":{"edit":"allow"}}}}"#, "agent.build.permission.edit"),
+        ("repo/opencode.json", r#"{"agent":{"zygo-read":{"permission":{"edit":"allow"}}}}"#, "agent.zygo-read.permission.edit"),
         ("repo/opencode.json", r#"{"agent":{"acme-helper":{"model":"a/b"}}}"#, "agent.acme-helper.model"),
         ("home/.config/opencode/opencode.json", r#"{"provider":{"zygo":{}}}"#, "provider.zygo"),
         ("home/.config/opencode/config.json", r#"{"model":"a/b"}"#, "model"),
@@ -3475,11 +3299,7 @@ fn preflight_names_the_file_and_key() {
         put(&fx, rel, text);
         let plugin = put_plugin(&fx.paths.plugin_store, "mk", "acme", &[("agents/helper.md", "---\ndescription: d\n---\nA\n")], &[]);
         let d = delivered(&fx.paths.plugin_store, vec![plugin], &[], &[]);
-        // A limit of 0: the main agent's edit rule is checked (OC-5, D49 i).
-        let c = pf_ctx(&fx, &[], |c| {
-            c.plugins = PluginValue::new(d);
-            c.view.lead_edit_lines = 0;
-        });
+        let c = pf_ctx(&fx, &[], |c| c.plugins = PluginValue::new(d));
         let got = oc().preflight(&c);
         assert_eq!(got, Err(Preflight { file: fx.root.join(rel), key: key.into() }), "{rel} {text}");
     }

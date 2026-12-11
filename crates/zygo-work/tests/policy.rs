@@ -172,7 +172,6 @@ fn guard_names_and_fixed_levels() {
         (Guard::Trailers, "trailers"),
         (Guard::Repeat, "repeat"),
         (Guard::Dispositions, "dispositions"),
-        (Guard::Lead, "lead"),
         (Guard::Redaction, "redaction"),
         (Guard::Attribution, "attribution"),
     ];
@@ -188,7 +187,6 @@ fn guard_names_and_fixed_levels() {
 
     let r = repo(Some("version = 1\n[guards]\nclaims = \"monitor\"\nscope = \"monitor\"\n"), None);
     let p = policy("[guards]\nmin_level = \"monitor\"\n", r.path());
-    assert_eq!(p.level(Guard::Lead), Level::Enforce);
     assert_eq!(p.level(Guard::Redaction), Level::Enforce);
     assert_eq!(p.level(Guard::Attribution), Level::Enforce);
 }

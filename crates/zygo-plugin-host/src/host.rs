@@ -408,7 +408,7 @@ impl LoadedSet {
     }
 
     /// The hook contributions `name` of the first-party plugin `plugin` (D64), and one line for each hook `name` of
-    /// another plugin, which is dropped: the core routes the hooks `role-guard` and `work` to `zygo-work` only.
+    /// another plugin, which is dropped: the core routes the hook `work` to `zygo-work` only.
     pub fn first_party_hooks(&self, plugin: &str, name: &str) -> (Vec<Contribution>, Vec<String>) {
         let (mut kept, mut lines) = (Vec::new(), Vec::new());
         for c in self.contributions(Point::Hook).into_iter().filter(|c| c.name == name) {

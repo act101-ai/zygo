@@ -1,7 +1,7 @@
 //! The plugin `zygo-work` (plugin host design PH§6.1 row `zygo-work`, PH-24): the modules `work_units`, `plan` and
-//! `lead_edit` out of the binary. It gives the guards `scope`, `trailers`, `claims`, `repeat`, `dispositions` and
-//! `lead` ([`guard`]), the MCP tools `work_begin` and `plan_status` ([`tool`]), the hooks `work` ([`hook`]) and
-//! `role-guard` ([`role_guard`]), the verbs `plan` and `lead-edit` ([`verb`]), the nine line 2 segments of the status
+//! `lead_edit` out of the binary. It gives the guards `scope`, `trailers`, `claims`, `repeat` and
+//! `dispositions` ([`guard`]), the MCP tools `work_begin` and `plan_status` ([`tool`]), the hook `work` ([`hook`]),
+//! the verbs `plan` and `lead-edit` ([`verb`]), the nine line 2 segments of the status
 //! line ([`segment`]), the session-text sentence `trailer` ([`sentence`]), the metrics `units` and `guard_events`
 //! ([`metric`]) and the config check `limits-lead-edit` ([`check`]).
 //!
@@ -19,7 +19,6 @@ pub mod lead;
 pub mod metric;
 pub mod plan_report;
 pub mod repo;
-pub mod role_guard;
 pub mod segment;
 pub mod sentence;
 #[cfg(target_arch = "wasm32")]
@@ -294,14 +293,6 @@ mod component {
                         warnings: Default::default(),
                     };
                     Some(crate::hook::run(&payload, &ctx))
-                }
-                "role-guard" => {
-                    let facts = work_units::facts().and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default();
-                    let now = (clock::wall_ms() / 1000) as i64;
-                    Some(match crate::role_guard::run(&payload, &facts, Path::new("session"), now) {
-                        Ok(reply) => serde_json::json!({"reply": reply, "warn": []}).to_string(),
-                        Err(e) => format!("\n{e:#}"),
-                    })
                 }
                 _ => Some(format!("\nzygo-work has no hook {name}")),
             }

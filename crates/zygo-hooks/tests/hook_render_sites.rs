@@ -16,7 +16,7 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
 use zygo_core::Agent;
 use zygo_hooks::trim::{self, TrimOpts};
-use zygo_hooks::{pre_compact, prompt, role_guard, session_start, session_text};
+use zygo_hooks::{pre_compact, prompt, session_start, session_text};
 use zygo_workspace::mail::mail_dir;
 
 const CLIENTS: [&str; 2] = ["claude-code", "opencode"];
@@ -54,9 +54,9 @@ fn q(s: &str) -> String {
     serde_json::to_string(s).unwrap()
 }
 
-// --- role_guard, prompt, session_start: entry points that take the client from `HookInput::agent`. ---
+// --- prompt, session_start: entry points that take the client from `HookInput::agent`. ---
 
-/// PH-24: the guards `scope` and `trailers` and the hooks `work` and `role-guard` are of the plugin `zygo-work` of the default set:
+/// PH-24: the guards `scope` and `trailers` and the hook `work` is of the plugin `zygo-work` of the default set:
 /// the session's `plugins.json` names its build (`scripts/build-plugins.sh`, in `$ZYGO_PLUGINS_DIR` or
 /// `target/plugins`), as a launch writes it; the digest is a hash of the component bytes.
 fn work_plugin(sd: &SessionDir) {
@@ -87,26 +87,6 @@ fn work_plugin(sd: &SessionDir) {
         let git: zygo_plugin_host::GitBuilder = std::sync::Arc::new(|_: &Path| std::process::Command::new(""));
         drop(zygo_plugin_host::session::Session::open(sd, &zygo_core::paths::Paths::from_env(), git));
     });
-}
-
-#[test]
-fn role_guard_deny_bytes() {
-    // 523402a0 `role_guard.rs:28-32`: json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-    // "permissionDecision": "deny", "permissionDecisionReason": DENY_REASON}}); DENY_REASON at `role_guard.rs:10`.
-    let want = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"zygo: the lead does not edit files. Delegate this change to the zygo-code subagent with the files, the change and how to check it."}}"#;
-    // Lead quick-edit design L§6.12: a lead session with a limit of 0, in an execute run (its record file).
-    for id in CLIENTS {
-        let t = TempDir::new().unwrap();
-        let dir = SessionDir::new(t.path().join("s"));
-        dir.create().unwrap();
-        let view =
-            SessionView { agent: agent(id), main_role: "lead".into(), effective_role: Some("lead".into()), lead_edit_lines: 0, ..Default::default() };
-        view.save(&dir).unwrap();
-        work_plugin(&dir);
-        fs::write(dir.root.join("execute-run.json"), r#"{"skill":"execute-work"}"#).unwrap();
-        let i = input(id, &json!({"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {"file_path": "a"}}));
-        assert_eq!(json_bytes(role_guard::guard_in(&i, Some(&dir)).unwrap()), want, "{id}");
-    }
 }
 
 fn reply(_: &str, _: &str) -> anyhow::Result<String> {

@@ -307,8 +307,7 @@ interface work-units {
         unreadable,
     }
     /// At most `max` + 1 first bytes (`max` at most 8 MiB) of the regular file at the absolute `path`, with no link
-    /// followed at `path`: the file that a lead edit names and the new files of its checkout (the hook `role-guard`,
-    /// L§6.2, L§6.4 step 8; PH-24).
+    /// followed at `path`: the file that a lead edit names and the new files of its checkout (L§6.2, L§6.4 step 8; PH-24).
     read-file: func(path: string, max: u64) -> result<list<u8>, read-error>;
 }
 

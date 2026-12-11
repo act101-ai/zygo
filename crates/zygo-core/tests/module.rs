@@ -163,7 +163,7 @@ fn module_declarations_match_rule_4() {
         ("work_units", &["work_begin", "work_verdict"], &["work"], &[]),
         ("statusline", &[], &["statusline", "execute-run"], &["statusline"]),
         ("plan", &["plan_status"], &[], &["plan"]),
-        ("lead_edit", &[], &["role-guard"], &["lead-edit"]),
+        ("lead_edit", &[], &[], &["lead-edit"]),
     ];
     // PH-24: `work_units`, `plan` and `lead_edit` are descriptors of `PLUGIN_DECLS`; the verb `units` is of `base`.
     for (id, tools, hooks, verbs) in table {
@@ -213,7 +213,7 @@ fn module_gates_match_rule_4() {
         for h in s.hooks {
             let (needs, also, listed): (&[Need], &[&str], Listed) = match h.name {
                 "trim" => (&[], &[], Listed::WhenSupported),
-                "role-guard" | "execute-run" => (&[Lead], &[], Listed::WhenActive),
+                "execute-run" => (&[Lead], &[], Listed::WhenActive),
                 "workspace" => (&[Member], &[], Listed::WhenActive),
                 "work" => (&[], &["work_units"], Listed::WhenActive),
                 _ => (&[], &[], Listed::WhenActive),
@@ -229,13 +229,13 @@ fn module_gates_match_rule_4() {
 #[test]
 fn module_hook_stdin_and_deadlines_match_rule_4() {
     let all = declared(Contribution::Hook);
-    assert_eq!(all.len(), 11);
+    assert_eq!(all.len(), 10);
     for name in all {
         let h = hook(name);
         assert_eq!(h.reads_stdin, !matches!(name, "token" | "statusline"), "reads_stdin of {name}");
         let deadline = match name {
             "statusline" => Some(Duration::from_secs(3)),
-            "prompt" | "role-guard" | "execute-run" => Some(Duration::from_secs(5)),
+            "prompt" | "execute-run" => Some(Duration::from_secs(5)),
             _ => None,
         };
         assert_eq!(h.deadline, deadline, "deadline of {name}");
@@ -296,7 +296,7 @@ fn module_declared_and_owner() {
         assert!(owner(Contribution::Tool, t).is_none(), "{t}");
     }
     assert!(owner(Contribution::Tool, "workspace_down").is_none());
-    assert!(declared(Contribution::Hook).ends_with(&["trim", "work", "statusline", "execute-run", "workspace", "role-guard"]));
+    assert!(declared(Contribution::Hook).ends_with(&["trim", "work", "statusline", "execute-run", "workspace"]));
     assert!(owner(Contribution::Verb, "units") == Some(m("base")), "PH-24: the verb units stays a core verb");
     assert!(owner(Contribution::Hook, "units").is_none());
     assert!(owner(Contribution::Tool, "nothing").is_none());
@@ -383,13 +383,13 @@ fn module_lead_edit_owns_its_row() {
     // P5-41 is done: the verb is in the row (FM§6.1 note on a row that is not built).
     let row: [(Contribution, &[&str]); 9] = [
         (Contribution::Tool, &[]),
-        (Contribution::Hook, &["role-guard"]),
+        (Contribution::Hook, &[]),
         (Contribution::Verb, &["lead-edit"]),
         (Contribution::Segment, &[]),
         (Contribution::Sentence, &[]),
         (Contribution::DoctorCheck, &[]),
         (Contribution::ConfigCheck, &["limits-lead-edit"]),
-        (Contribution::Guard, &["lead"]),
+        (Contribution::Guard, &[]),
         (Contribution::Metric, &[]),
     ];
     for (kind, want) in row {
@@ -400,11 +400,7 @@ fn module_lead_edit_owns_its_row() {
             assert!(!kind_names(base, kind).contains(name), "base holds {kind:?} {name}");
         }
     }
-    // HC§6.2 rule 4, FM§6.10: the hook and the guard keep `Need::Lead`; the verb keeps A-23 (FM§6.14).
-    assert_gate("hook role-guard", gate("lead_edit", "hook", "role-guard"), true, &[Need::Lead], Listed::WhenActive);
-    let (o, g) = gate_of(Contribution::Guard, "lead").unwrap();
-    assert!(o == m("base"), "gate_of owner of guard lead: base, always on as the former module");
-    assert_gate("guard lead", *g, true, &[Need::Lead], Listed::WhenActive);
+    // FM§6.14: the verb keeps A-23.
     assert_eq!(s.verbs.iter().map(|v| v.capability).collect::<Vec<_>>(), ["A-23"], "capability of verb lead-edit");
 }
 

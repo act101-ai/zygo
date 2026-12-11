@@ -14,7 +14,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 # The `[limits]` section of the config check `limits-lead-edit`.
 toml = "1.2.1"
-# The moved work code of `crates/zygo-work` (the hooks `work` and `role-guard`, the verbs `plan` and `lead-edit`).
+# The moved work code of `crates/zygo-work` (the hook `work`, the verbs `plan` and `lead-edit`).
 anyhow = "1.0.104"
 sha2 = "0.11.1"
 hex = "0.4.3"
