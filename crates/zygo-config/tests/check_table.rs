@@ -39,7 +39,7 @@ key = "env:ZYGO_N3_TEST_KEY"
 fast = true
 
 [role.lead]
-model = "nope"
+model = "nope@"
 description = "d"
 prompt = "p"
 

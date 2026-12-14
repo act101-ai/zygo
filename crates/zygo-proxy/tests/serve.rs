@@ -490,7 +490,7 @@ fn start_check_error_refused() {
     write_base(d.path(), &up);
     let p = cfg_path(d.path());
     let want = format!("config invalid ({}); run zygo config check", p.display());
-    let text = std::fs::read_to_string(&p).unwrap().replace("model = \"test-code\"", "model = \"no-such-model\"");
+    let text = std::fs::read_to_string(&p).unwrap().replace("model = \"test-code\"", "model = \"test-code@\"");
     std::fs::write(&p, text).unwrap();
     let e = serve::start(opts(d.path(), "127.0.0.1:0", None, &Lines::default(), ManualClock::new(), false, false)).err().unwrap();
     assert!(e.downcast_ref::<ConfigInvalid>().is_some(), "{e}");

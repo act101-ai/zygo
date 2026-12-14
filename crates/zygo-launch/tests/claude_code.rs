@@ -2243,9 +2243,11 @@ fn launch_mode_an_unpinned_claude_role_with_an_anthropic_key_gives_key_mode() {
     assert_eq!(mode_of("", None, "claude-code", ANTHROPIC, None), Ok(LaunchMode::Key));
     assert_eq!(mode_of("", None, "claude-code", ANTHROPIC, Some("lead")), Ok(LaunchMode::Key));
     // Pins to the key provider, and malformed or unknown pins, do not give login mode.
-    for flag in ["lead@anthropic", "lead@", "@claude", "lead@nobody", "nothing@claude", "lead@claude@x"] {
+    for flag in ["lead@anthropic", "lead@", "@claude", "lead@nobody", "lead@claude@x"] {
         assert_eq!(mode_of("", None, "claude-code", ANTHROPIC, Some(flag)), Ok(LaunchMode::Key), "{flag}");
     }
+    // A model id that the catalog does not hold is not refused: its pin to `claude` counts.
+    assert_eq!(mode_of("", None, "claude-code", ANTHROPIC, Some("nothing@claude")), Ok(LaunchMode::Login));
 }
 
 #[test]

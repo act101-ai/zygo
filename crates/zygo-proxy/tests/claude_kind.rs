@@ -1809,7 +1809,7 @@ fn no_login_token_in_a_log_line_usage_row_or_error_body() {
         send(&t, "POST", M, &hd, Some(mb(m)))
     };
     t.anth.answer(401, &[], &json!({"type":"error","error":{"type":"authentication_error","message": format!("bad {login}")}}));
-    let mut out = vec![post("lead", &[]), post("lead", &[("x-api-key", "k")]), post("test-off", &[]), post("nope", &[])];
+    let mut out = vec![post("lead", &[]), post("lead", &[("x-api-key", "k")]), post("test-off", &[]), post("@nope", &[])];
     t.anth.answer(200, &[], &serde_json::from_str::<Value>(REPLY).unwrap());
     out.push(post("lead", &[]));
     out.push(post("code", &[]));
