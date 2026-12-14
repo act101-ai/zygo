@@ -540,8 +540,8 @@ fn role_requested_recorded_redacted() {
     let t = setup("", generous());
     let g = grant(&t, vec![]);
     let pw = ["pass", "word=Abcdefghij", "klmnop1"].concat();
-    let b = json!({"model": pw, "max_tokens": 64, "messages": [{"role":"user","content":"hi"}]});
-    assert_eq!(st(&post(&t, &g, M, &b, &[])), (400, "zygo_unknown_model".to_string()));
+    let b = json!({"model": format!("{pw}@"), "max_tokens": 64, "messages": [{"role":"user","content":"hi"}]});
+    assert_eq!(st(&post(&t, &g, M, &b, &[])), (400, "zygo_no_provider".to_string()));
     let r = row(&t, &g, 1);
     assert_eq!(r.role_requested.as_deref(), Some("password=[REDACTED:generic_secret_assignment]"));
     assert!(r.redactions.is_empty());
@@ -552,7 +552,7 @@ fn role_requested_recorded_redacted() {
 fn role_requested_block_match_not_recorded() {
     let t = setup("", generous());
     let g = grant(&t, vec![]);
-    let b = json!({"model": block_sample(), "max_tokens": 64, "messages": [{"role":"user","content":"hi"}]});
+    let b = json!({"model": format!("@{}", block_sample()), "max_tokens": 64, "messages": [{"role":"user","content":"hi"}]});
     assert_eq!(st(&post(&t, &g, M, &b, &[])), (400, "zygo_unknown_model".to_string()));
     let r = row(&t, &g, 1);
     assert_eq!((r.status, r.role_requested), (400, None));

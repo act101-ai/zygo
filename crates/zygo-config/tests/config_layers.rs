@@ -742,8 +742,8 @@ fn check_reasoning_default_on() {
 }
 
 #[test]
-fn check_role_model_exists() {
-    err(&with("model = \"a\"", "model = \"nope\""), "role.lead.model: unknown model");
+fn check_role_model_not_in_catalog_is_not_refused() {
+    none(&with("model = \"a\"", "model = \"nope\""));
 }
 
 #[test]
@@ -1279,7 +1279,7 @@ fn keyed_ids_are_not_echoed() {
     let text =
         row.replace("upstream_model = \"u\"", "upstream_model = \"\"") + P + "[role.lead]\nmodel = \"x\"\ndescription = \"d\"\nprompt = \"p\"\n";
     let found: Vec<String> = check(&loaded(&text).config).iter().map(ToString::to_string).collect();
-    assert_eq!(found, ["model[0].route[0].upstream_model: must not be empty", "role.lead.model: unknown model"]);
+    assert_eq!(found, ["model[0].route[0].upstream_model: must not be empty"]);
     // a pattern id: load and check name the pattern by index
     let pat = format!("[[redaction.pattern]]\nid = \"{v}\"\npattern = \"(\"\ndescription = \"d\"\n");
     let (e, path) = user_err(&pat, &v);

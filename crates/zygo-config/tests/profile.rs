@@ -253,13 +253,10 @@ fn override_key_must_be_bundle_role() {
     );
 }
 #[test]
-fn override_model_in_catalog() {
-    assert_eq!(
-        bad(|p| {
-            p.overrides.insert("review".into(), "ghost".into());
-        }),
-        "profile.rust.overrides.review: model is not in the catalog"
-    );
+fn override_model_not_in_catalog_is_not_refused() {
+    good(|p| {
+        p.overrides.insert("review".into(), "ghost".into());
+    });
 }
 #[test]
 fn override_model_servable_on_dialect() {
@@ -305,12 +302,9 @@ fn custom_role_name_rules() {
 }
 #[test]
 fn custom_role_model_checked_like_override() {
-    assert_eq!(
-        bad(|p| {
-            p.roles.insert("bench".into(), crole(|r| r.model = "ghost".into()));
-        }),
-        "profile.rust.roles.bench.model: model is not in the catalog"
-    );
+    good(|p| {
+        p.roles.insert("bench".into(), crole(|r| r.model = "ghost".into()));
+    });
     assert_eq!(
         bad(|p| {
             p.roles.insert("bench".into(), crole(|r| r.model = "m2".into()));
@@ -503,12 +497,6 @@ fn untrusted_strings_are_escaped_in_messages() {
                 p.overrides.insert("a\nb".into(), "m1".into());
             }),
             "profile.rust.overrides.a\\nb: not a bundle role",
-        ),
-        (
-            Box::new(|p| {
-                p.overrides.insert("review".into(), "\x1b[2J".into());
-            }),
-            "profile.rust.overrides.review: model is not in the catalog",
         ),
         (
             Box::new(|p| {

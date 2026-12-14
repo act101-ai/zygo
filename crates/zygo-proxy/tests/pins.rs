@@ -205,9 +205,21 @@ fn pin_to_a_provider_with_no_route_is_no_provider() {
     for name in ["solo@b", "m@d", "m@nope", "m@", "solo@b[1m]"] {
         assert_eq!(code(name, &s), "zygo_no_provider", "{name}");
     }
-    for name in ["@b", "@", "m@a@b", "nope@a"] {
+    for name in ["@b", "@"] {
         assert_eq!(code(name, &s), "zygo_unknown_model", "{name}");
     }
+}
+
+#[test]
+fn model_not_in_the_catalog_goes_to_its_provider_as_written() {
+    let t = start(&["a", "b", "c"]);
+    let s = session(&t, None);
+    assert_eq!(shape(&ok("m@a@b", &s)), ("direct", "m@a", Some("b"), vec!["b"], vec!["m@a"]));
+    assert_eq!(shape(&ok("nope@a", &s)), ("direct", "nope", Some("a"), vec!["a"], vec!["nope"]));
+    assert_eq!(shape(&ok("nope", &s)), ("direct", "nope", None, vec!["a", "b", "c", "d"], vec!["nope"; 4]));
+    assert_eq!(code("nope@zz", &s), "zygo_no_provider");
+    let r = ok("nope[1m]", &s);
+    assert_eq!((r.requested.as_str(), r.one_m, r.notional_prices.is_none()), ("nope", true, true));
 }
 
 fn post(h: &ProxyHandle, g: &SessionGrant, model: &str) -> (u16, String) {

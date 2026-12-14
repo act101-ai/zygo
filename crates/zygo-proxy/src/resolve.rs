@@ -3,7 +3,7 @@
 use http::StatusCode;
 use serde_json::Value;
 use zygo_config::profile::Profile;
-use zygo_config::{pin, Dialect, Merged, ModelRow, Prices, Provider};
+use zygo_config::{pin, Config, Dialect, Merged, ModelRow, Prices, Provider, Route};
 
 use crate::errors::ZygoError;
 use crate::kind::Credential;
@@ -74,7 +74,7 @@ pub fn resolve_with(
         let mut target = pin::parse(&r.model);
         if let Some(o) = p.and_then(|p| p.overrides.get(base)) {
             let o = pin::parse(o);
-            if c.catalog.get(&o.model).is_some_and(serves) {
+            if c.catalog.get(&o.model).is_none_or(serves) {
                 target = o;
             } else {
                 adjustments.push(Adjustment("profile_override_stale".into()));
@@ -82,19 +82,23 @@ pub fn resolve_with(
         }
         (base.to_string(), target)
     } else if let Some(cr) = p.and_then(|p| p.roles.get(base)) {
-        let target = pin::parse(&cr.model);
-        if c.catalog.get(&target.model).is_none() {
-            return Err(unknown());
-        }
-        (base.to_string(), target)
-    } else if c.catalog.get(base).is_some() {
-        ("direct".to_string(), pin::ModelRef { model: base.to_string(), provider: None })
-    } else {
+        (base.to_string(), pin::parse(&cr.model))
+    } else if (wrong_order || base.is_empty()) && c.catalog.get(base).is_none() {
+        // Not a model id: an empty name, or the form `<model>[1m]@<provider>`.
         return Err(unknown());
+    } else {
+        ("direct".to_string(), pin::ModelRef { model: base.to_string(), provider: None })
     };
     let model = target.model;
     let pin = asked.provider.or(target.provider);
-    let row = c.catalog.get(&model).ok_or_else(unknown)?;
+    let unlisted;
+    let row = match c.catalog.get(&model) {
+        Some(row) => row,
+        None => {
+            unlisted = unlisted_row(c, &model, pin.as_deref());
+            &unlisted
+        }
+    };
     let no_provider = || ZygoError::new(StatusCode::BAD_REQUEST, "zygo_no_provider", "no provider serves this model");
     if !serves(row) {
         return Err(no_provider());
@@ -120,6 +124,19 @@ pub fn resolve_with(
     }
     let notional_prices = row.provider.iter().find_map(|pr| pr.price_usd_per_mtok.clone());
     Ok(Resolved { requested: base.to_string(), one_m, role, model, pin, candidates, adjustments, notional_prices })
+}
+
+/// The row of a model id that the catalog does not hold. zygo does not refuse the id: the provider answers for it. The
+/// row has no facts and no price. Its routes send the id as written: to the pinned provider entry, or with no pin to
+/// each enabled provider entry, in name order.
+fn unlisted_row(c: &Config, model: &str, pin: Option<&str>) -> ModelRow {
+    let provider = c
+        .provider
+        .iter()
+        .filter(|(name, def)| pin.map_or(def.enabled, |p| p == name.as_str()))
+        .map(|(name, def)| def.join(name, &Route { provider: name.clone(), upstream_model: model.to_string(), price_usd_per_mtok: None }))
+        .collect();
+    ModelRow { id: model.to_string(), provider, ..ModelRow::default() }
 }
 
 /// The dialect sent upstream, the first the provider speaks (§7.6, K§6.4.3): `anthropic` client → `anthropic`, else
@@ -202,7 +219,7 @@ mod tests {
         let e = resolve_with("lead[1m]@anthropic", Dialect::Anthropic, None, &none, &cfg).unwrap_err();
         assert_eq!(e.code, "zygo_unknown_model");
         assert!(e.message.contains("<model>@<provider>[1m]"), "{}", e.message);
-        let e = resolve_with("nope@anthropic", Dialect::Anthropic, None, &none, &cfg).unwrap_err();
+        let e = resolve_with("@a", Dialect::Anthropic, None, &none, &cfg).unwrap_err();
         assert_eq!((e.code, e.message.as_str()), ("zygo_unknown_model", "unknown model name"));
     }
 
@@ -218,14 +235,14 @@ mod tests {
         // A pin wins over the cache pin.
         let r = resolve_with("code", Dialect::Anthropic, None, &to_c, &cfg).unwrap();
         assert_eq!((names(&r), r.pin.as_deref()), (vec!["b"], Some("b")));
-        // The profile: a disabled role, an override with a pin, a stale override.
+        // The profile: a disabled role, an override with a pin, an override on a model that the catalog does not hold.
         let p = Profile { disabled: vec!["lead".into()], overrides: BTreeMap::from([("code".to_string(), "m@a".to_string())]), ..Default::default() };
         let e = resolve_with("lead", Dialect::Anthropic, Some(&p), &none, &cfg).unwrap_err();
         assert_eq!(e.code, "zygo_role_disabled");
         assert_eq!(resolve_with("code", Dialect::Anthropic, Some(&p), &none, &cfg).unwrap().pin.as_deref(), Some("a"));
-        let stale = Profile { overrides: BTreeMap::from([("code".to_string(), "gone".to_string())]), ..Default::default() };
-        let r = resolve_with("code", Dialect::Anthropic, Some(&stale), &none, &cfg).unwrap();
-        assert_eq!((r.pin.as_deref(), r.adjustments.len()), (Some("b"), 1));
+        let unlisted = Profile { overrides: BTreeMap::from([("code".to_string(), "gone".to_string())]), ..Default::default() };
+        let r = resolve_with("code", Dialect::Anthropic, Some(&unlisted), &none, &cfg).unwrap();
+        assert_eq!((r.model.as_str(), r.pin.as_deref(), r.adjustments.len(), names(&r)), ("gone", None, 0, vec!["a", "b", "c"]));
         // No provider of the model speaks `openai-chat`.
         assert_eq!(resolve_with("m", Dialect::OpenaiChat, None, &none, &cfg).unwrap_err().code, "zygo_no_provider");
     }

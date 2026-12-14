@@ -1298,10 +1298,10 @@ fn cover_model_secret_not_in_row() {
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let pw = ["pass", "word=Abcdefghij", "klmnop1"].concat();
-    assert_eq!(st(&post_pt(&t, &g, M, mb(&format!("{pw}[1m]")), &[])), (400, "zygo_unknown_model".to_string()));
+    assert_eq!(st(&post_pt(&t, &g, M, mb(&format!("{pw}@[1m]")), &[])), (400, "zygo_no_provider".to_string()));
     let b = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let blocked = format!("TRACERBLOCK_{}", 123456);
-    assert_eq!(st(&post_pt(&t, &b, M, mb(&blocked), &[])), (400, "zygo_unknown_model".to_string()));
+    assert_eq!(st(&post_pt(&t, &b, M, mb(&format!("@{blocked}")), &[])), (400, "zygo_unknown_model".to_string()));
     assert!(t.h.usage_written(2, Duration::from_secs(10)));
     let w = &rows(&t, &g)[0];
     assert_eq!((w.model.as_str(), w.role_requested.as_deref()), ("", Some("password=[REDACTED:generic_secret_assignment]")));

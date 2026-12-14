@@ -114,11 +114,14 @@ fn role_pin_errors() {
         ("solo@claude", "role.lead.model: provider \"claude\" has no route for model \"solo\""),
         ("@claude", "role.lead.model: the model part of the pin must not be empty"),
         ("m@", "role.lead.model: the provider part of the pin must not be empty"),
-        ("nope@claude", "role.lead.model: unknown model"),
-        ("m@a@claude", "role.lead.model: unknown model"),
+        ("nope@zz", "role.lead.model: unknown provider \"zz\" in the pin; define it as [provider.<name>]"),
     ];
     for (value, want) in cases {
         assert_eq!(errors(&format!("[role.lead]\nmodel = \"{value}\"\n")), [want], "{value}");
+    }
+    // A model id that the catalog does not hold is not refused.
+    for value in ["nope", "nope@claude", "m@a@claude"] {
+        assert_eq!(errors(&format!("[role.lead]\nmodel = \"{value}\"\n")), Vec::<String>::new(), "{value}");
     }
 }
 
@@ -154,7 +157,7 @@ fn profile_validate_compares_the_model_part() {
     let v = |p: &Profile| validate(p, &c.role, "lead", &c.catalog.view(), Dialect::Anthropic, &BTreeSet::new()).map_err(|v| v.to_string());
     assert_eq!(v(&p(&[("code", "m@claude")], None)), Ok(()));
     assert_eq!(v(&p(&[], Some("solo@a"))), Ok(()));
-    assert_eq!(v(&p(&[("code", "nope@claude")], None)), Err("profile.p.overrides.code: model is not in the catalog".into()));
+    assert_eq!(v(&p(&[("code", "nope@claude")], None)), Ok(()));
     assert_eq!(v(&p(&[("code", "m@")], None)), Err("profile.p.overrides.code: the provider part of the pin must not be empty".into()));
-    assert_eq!(v(&p(&[], Some("@a"))), Err("profile.p.roles.bench.model: model is not in the catalog".into()));
+    assert_eq!(v(&p(&[], Some("@a"))), Err("profile.p.roles.bench.model: the model part of the pin must not be empty".into()));
 }

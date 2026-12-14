@@ -247,8 +247,12 @@ fn model_ok(path: String, id: &str, catalog: &CatalogView, dialect: Dialect) -> 
     if r.provider.as_deref() == Some("") {
         return Err(viol(path, crate::pin::EMPTY_PROVIDER));
     }
+    if r.model.is_empty() {
+        return Err(viol(path, crate::pin::EMPTY_MODEL));
+    }
+    // A model id that the catalog does not hold is not refused: the provider answers for it.
     let Some(m) = catalog.models.get(&r.model) else {
-        return Err(viol(path, "model is not in the catalog"));
+        return Ok(());
     };
     if !m.dialects.contains(&dialect) {
         return Err(viol(path, format!("model cannot be served on the {} dialect", dialect_name(dialect))));

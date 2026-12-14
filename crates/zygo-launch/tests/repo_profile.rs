@@ -268,11 +268,11 @@ fn invalid_files_print_the_invalid_line() {
 }
 
 #[test]
-fn model_not_in_the_catalog_prints_the_11_3_line() {
-    let fx = fx(&[("rust", "overrides = { code = \"no-such-model\" }\n")]);
+fn a_profile_that_validate_refuses_prints_the_11_3_line() {
+    let fx = fx(&[("rust", "overrides = { nope = \"m\" }\n")]);
     approve(&fx);
     let s = launch(&fx, Arc::new(Rec::default()), |o| o.profile = Some("rust".into()));
-    let line = "zygo: profile.rust.overrides.code: model is not in the catalog; launching without the profile";
+    let line = "zygo: profile.rust.overrides.nope: not a bundle role; launching without the profile";
     assert_eq!(s.err.lines().filter(|l| *l == line).count(), 1, "{}", s.err);
     assert_eq!(s.profile, None);
 }
