@@ -464,7 +464,7 @@ fn l13_a_huge_non_id_pin_gives_a_short_stop_line() {
 fn l12_a_read_profile_that_validate_refuses_gives_no_pin() {
     // R§7.4 bullet 2 (a first start that applied the profile), R§12 row; review F2
     let fx = fx();
-    commit_default(&fx.app, "overrides = { code = \"no-such-model\" }\n");
+    commit_default(&fx.app, "overrides = { nope = \"m\" }\n");
     approve(&fx.app, &fx.paths.approvals_file);
     let cell: Arc<Mutex<Option<Pin>>> = Arc::default();
     let r = run(&fx, Arc::new(Rec::default()), |o| o.definition_out = Some(cell.clone()));

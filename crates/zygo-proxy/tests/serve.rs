@@ -490,7 +490,7 @@ fn start_check_error_refused() {
     write_base(d.path(), &up);
     let p = cfg_path(d.path());
     let want = format!("config invalid ({}); run zygo config check", p.display());
-    let text = std::fs::read_to_string(&p).unwrap().replace("model = \"test-code\"", "model = \"no-such-model\"");
+    let text = std::fs::read_to_string(&p).unwrap().replace("model = \"test-code\"", "model = \"test-code@\"");
     std::fs::write(&p, text).unwrap();
     let e = serve::start(opts(d.path(), "127.0.0.1:0", None, &Lines::default(), ManualClock::new(), false, false)).err().unwrap();
     assert!(e.downcast_ref::<ConfigInvalid>().is_some(), "{e}");
@@ -1287,7 +1287,7 @@ fn reload_failure_keeps_config() {
 fn reload_check_error_keeps_config() {
     let s = setup(true, false, false);
     let g = grant(&s, &s.alice);
-    rewrite(&s, |t| t.replace("model = \"test-code\"", "model = \"no-such-model\""));
+    rewrite(&s, |t| t.replace("model = \"test-code\"", "model = \"test-code@\""));
     assert!(s.h.reload().is_err());
     assert_eq!(last_line(&s), reload_failed_line(&s));
     assert_eq!(hdr(&msg(&s, &g, "code"), "x-zygo-model"), "test-code");
@@ -1295,7 +1295,7 @@ fn reload_check_error_keeps_config() {
 }
 
 #[test]
-fn reload_override_stale_over_http() {
+fn reload_override_not_in_catalog_stays_over_http() {
     let s = setup(true, false, false);
     let g = grant_with(&s, &s.alice, Some(json!({"name": "p1", "overrides": {"code": "test-alt"}})));
     assert_eq!(g.profile_warning, None);
@@ -1304,8 +1304,8 @@ fn reload_override_stale_over_http() {
     s.h.reload().unwrap();
     let r = msg(&s, &g, "code");
     assert_eq!(r.0, 200, "{}", String::from_utf8_lossy(&r.2));
-    assert_eq!(hdr(&r, "x-zygo-model"), "test-code");
-    assert!(hdr(&r, "x-zygo-adjustments").split(',').any(|a| a == "profile_override_stale"), "{}", hdr(&r, "x-zygo-adjustments"));
+    assert_eq!(hdr(&r, "x-zygo-model"), "test-alt");
+    assert!(!hdr(&r, "x-zygo-adjustments").split(',').any(|a| a == "profile_override_stale"), "{}", hdr(&r, "x-zygo-adjustments"));
     s.h.shutdown();
 }
 

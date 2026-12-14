@@ -98,7 +98,7 @@ fn refused_fields_400_before_upstream() {
 fn proxy_error_after_identity_openai_shape() {
     let h = start(A);
     let mut body = codex_request("first-turn");
-    body["model"] = json!("no-such-model");
+    body["model"] = json!("@no-such-model");
     let (s, _, b) = h.post(R, &body);
     assert_eq!((s.as_u16(), oai_err(&b)["type"].clone()), (400, json!("zygo_unknown_model")));
     assert!(h.upstream_bodies().is_empty());
@@ -323,7 +323,7 @@ fn anthropic_route_errors_keep_anthropic_shape() {
     let (s, _, b) = h.post_as("anthropic/v1/messages", &[], &json!({"model": MODEL, "max_tokens": 8, "messages": []}));
     let v: Value = serde_json::from_slice(&b).unwrap();
     assert_eq!((s.as_u16(), v["type"].clone(), v["error"]["type"].clone()), (401, json!("error"), json!("zygo_token_invalid")));
-    let (s, _, b) = h.post("anthropic/v1/messages", &json!({"model": "no-such-model", "max_tokens": 8, "messages": []}));
+    let (s, _, b) = h.post("anthropic/v1/messages", &json!({"model": "@no-such-model", "max_tokens": 8, "messages": []}));
     let v: Value = serde_json::from_slice(&b).unwrap();
     assert_eq!((s.as_u16(), v["type"].clone(), v["error"]["type"].clone()), (400, json!("error"), json!("zygo_unknown_model")));
 }

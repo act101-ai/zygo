@@ -1298,10 +1298,10 @@ fn cover_model_secret_not_in_row() {
     let t = setup("");
     let g = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let pw = ["pass", "word=Abcdefghij", "klmnop1"].concat();
-    assert_eq!(st(&post_pt(&t, &g, M, mb(&format!("{pw}[1m]")), &[])), (400, "zygo_unknown_model".to_string()));
+    assert_eq!(st(&post_pt(&t, &g, M, mb(&format!("{pw}@[1m]")), &[])), (400, "zygo_no_provider".to_string()));
     let b = grant(&t, "claude-code".parse::<Agent>().unwrap(), true);
     let blocked = format!("TRACERBLOCK_{}", 123456);
-    assert_eq!(st(&post_pt(&t, &b, M, mb(&blocked), &[])), (400, "zygo_unknown_model".to_string()));
+    assert_eq!(st(&post_pt(&t, &b, M, mb(&format!("@{blocked}")), &[])), (400, "zygo_unknown_model".to_string()));
     assert!(t.h.usage_written(2, Duration::from_secs(10)));
     let w = &rows(&t, &g)[0];
     assert_eq!((w.model.as_str(), w.role_requested.as_deref()), ("", Some("password=[REDACTED:generic_secret_assignment]")));
@@ -1809,7 +1809,7 @@ fn no_login_token_in_a_log_line_usage_row_or_error_body() {
         send(&t, "POST", M, &hd, Some(mb(m)))
     };
     t.anth.answer(401, &[], &json!({"type":"error","error":{"type":"authentication_error","message": format!("bad {login}")}}));
-    let mut out = vec![post("lead", &[]), post("lead", &[("x-api-key", "k")]), post("test-off", &[]), post("nope", &[])];
+    let mut out = vec![post("lead", &[]), post("lead", &[("x-api-key", "k")]), post("test-off", &[]), post("@nope", &[])];
     t.anth.answer(200, &[], &serde_json::from_str::<Value>(REPLY).unwrap());
     out.push(post("lead", &[]));
     out.push(post("code", &[]));

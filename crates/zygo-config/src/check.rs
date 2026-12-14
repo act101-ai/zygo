@@ -425,25 +425,25 @@ fn faults(cfg: &Config, from_file: &dyn Fn(&str) -> bool) -> Vec<Violation> {
 }
 
 /// The model of each `[role.<name>]`, and the pins (A§5.3, A-D22) of each `[role.<name>] model`, profile `overrides`
-/// value and profile `roles.<name>.model`. A profile's unknown model is left to the profile check at launch (§11.3).
+/// value and profile `roles.<name>.model`. A model id that the catalog does not hold is not an error.
 /// Each profile's `claude_account` name (auth providers design A§5.5): `zygo_core::paths::valid_account_name`, and each
 /// profile's `program` (SL§6.6): `zygo_core::statusline::check_program`.
 fn roles(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let mut v = Vec::new();
     for (name, r) in &cfg.role {
         let path = format!("{}.model", join(&["role", name.as_str()]));
-        if let Some(m) = pin_fault(cfg, &r.model, true) {
+        if let Some(m) = pin_fault(cfg, &r.model) {
             v.push(error(path, m));
         }
     }
     for (pname, p) in &cfg.profile {
         for (role, value) in &p.overrides {
-            if let Some(m) = pin_fault(cfg, value, false) {
+            if let Some(m) = pin_fault(cfg, value) {
                 v.push(error(join(&["profile", pname.as_str(), "overrides", role.as_str()]), m));
             }
         }
         for (role, r) in &p.roles {
-            if let Some(m) = pin_fault(cfg, &r.model, false) {
+            if let Some(m) = pin_fault(cfg, &r.model) {
                 v.push(error(format!("{}.model", join(&["profile", pname.as_str(), "roles", role.as_str()])), m));
             }
         }
@@ -464,9 +464,9 @@ fn restore_terminal(cfg: &Config) -> Option<Violation> {
     (!TERMINALS.contains(&t)).then(|| error("restore.terminal".into(), format!("must be {}", or_list(TERMINALS))))
 }
 
-/// The fault of one model value `<model>` or `<model>@<provider>`: an empty part, an unknown model (only when
-/// `model_known` is required), an unknown provider, or a provider with no route for the model.
-fn pin_fault(cfg: &Config, value: &str, model_known: bool) -> Option<String> {
+/// The fault of one model value `<model>` or `<model>@<provider>`: an empty part, an unknown provider, or a provider
+/// with no route for a catalog model. A model id that the catalog does not hold goes to the provider as written.
+fn pin_fault(cfg: &Config, value: &str) -> Option<String> {
     let r = pin::parse(value);
     if let Some(p) = &r.provider {
         if r.model.is_empty() {
@@ -476,13 +476,11 @@ fn pin_fault(cfg: &Config, value: &str, model_known: bool) -> Option<String> {
             return Some(pin::EMPTY_PROVIDER.into());
         }
     }
-    let Some(row) = cfg.catalog.get(&r.model) else {
-        return model_known.then(|| "unknown model".into());
-    };
     let p = r.provider?;
     if !cfg.provider.contains_key(&p) {
         return Some(format!("unknown provider {p:?} in the pin; define it as [provider.<name>]"));
     }
+    let row = cfg.catalog.get(&r.model)?;
     if !row.route.iter().any(|x| x.provider == p) {
         return Some(format!("provider {p:?} has no route for model {:?}", r.model));
     }

@@ -807,9 +807,9 @@ fn verb_error_is_escaped_on_stderr() {
 
 #[test]
 fn config_check_violation_is_escaped() {
-    let o = with_config("[role.\"x\\u001b[2K\\nforged\"]\nmodel = \"nope\"\n", &["config", "check"]);
+    let o = with_config("[role.\"x\\u001b[2K\\nforged\"]\nmodel = \"nope@\"\n", &["config", "check"]);
     assert_eq!(o.status.code(), Some(11));
-    assert_eq!(String::from_utf8_lossy(&o.stdout), "error: role.\"x\\u{1b}[2K\\nforged\".model: unknown model\n");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "error: role.\"x\\u{1b}[2K\\nforged\".model: the provider part of the pin must not be empty\n");
 }
 
 #[test] // D67: an old user zygo ref is reported by config check, once

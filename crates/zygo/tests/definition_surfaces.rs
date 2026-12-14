@@ -305,10 +305,10 @@ fn config_check_warns_on_an_invalid_definition_and_keeps_its_exit_status() {
     let warning = format!("warning: workspace files: {WHY}");
     assert_eq!(lines, [warning.as_str()], "{so}");
     assert_eq!(so.lines().last(), Some(warning.as_str()), "{so}");
-    let h = home(&f, "[role.x]\nmodel = \"nope\"\n");
+    let h = home(&f, "[role.x]\nmodel = \"nope@\"\n");
     let o = zygo(&h, &f.c, &["config", "check"]);
     assert_eq!(o.status.code(), Some(11), "{}", err(&o));
-    assert_eq!(out(&o), format!("error: role.x.model: unknown model\n{warning}\n"));
+    assert_eq!(out(&o), format!("error: role.x.model: the provider part of the pin must not be empty\n{warning}\n"));
 }
 
 /// A user config that chooses the repository loadout (R§10 `zygo up` row: an explicit choice).

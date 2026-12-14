@@ -704,7 +704,8 @@ fn stale_override_falls_back_to_role_model() {
     assert_eq!((r.role.as_str(), r.model.as_str(), r.adjustments.len()), ("code", "test-alt", 0));
     let d2 = TempDir::new().unwrap();
     let r = resolve("code", Dialect::Anthropic, &s, &cfg(&d2, &base(&t.up.url(), false))).unwrap();
-    assert_eq!((r.model.as_str(), r.adjustments.clone()), ("test-code", vec![Adjustment("profile_override_stale".into())]));
+    // A model id that the catalog does not hold is not refused: the override stays.
+    assert_eq!((r.model.as_str(), r.adjustments.clone()), ("test-alt", Vec::<Adjustment>::new()));
     let r = resolve("code[1m]", Dialect::Anthropic, &s, &s.cfg).unwrap();
     assert_eq!((r.requested.as_str(), r.one_m), ("code", true));
     s.pins.lock().unwrap().insert("test-fb".into(), "b".into());
@@ -970,11 +971,11 @@ fn route_disabled_role_and_unknown_name() {
     let t = setup(none);
     let g = session(&t.h, "claude-code".parse::<Agent>().unwrap(), Some(p1()));
     assert_eq!(st(post(&t.h, &g, M, msg("design"), &[])), (400, "zygo_role_disabled".into()));
-    assert_eq!(st(post(&t.h, &g, M, msg("nope"), &[])), (400, "zygo_unknown_model".into()));
+    assert_eq!(st(post(&t.h, &g, M, msg("@nope"), &[])), (400, "zygo_unknown_model".into()));
     assert!(t.up.got().is_empty());
     let r = rows(&t, &g, 2);
     assert_eq!(r.iter().map(|r| r.status).collect::<Vec<_>>(), [400, 400]);
-    assert_eq!(r.iter().map(|r| r.role_requested.as_deref()).collect::<Vec<_>>(), [Some("design"), Some("nope")]);
+    assert_eq!(r.iter().map(|r| r.role_requested.as_deref()).collect::<Vec<_>>(), [Some("design"), Some("@nope")]);
     assert!(r.iter().all(|r| r.model.is_empty() && r.provider.is_empty() && r.agent_version.as_deref() == Some("2.1.328")));
 }
 
