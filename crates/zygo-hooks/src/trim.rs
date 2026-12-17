@@ -590,6 +590,9 @@ fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, paths: Option<
         Store::put(&dir.results(), &tool, Some(&sv.session), p.raw.as_bytes()).map_err(|_| anyhow::anyhow!("cannot store the tool result"))?;
     let v = view_for(&p, &stored, &cfg);
     let ts = time::OffsetDateTime::now_utc().unix_timestamp();
+    if tool.eq_ignore_ascii_case("Bash") && p.shaped.as_ref().is_some_and(|sh| !sh.size_view) && zygo_work::hooks::learn_capture_enabled(dir) {
+        record_shaped_meta(dir, &stored.id, &sv.session, p.command.as_deref(), &p.shaper, ts);
+    }
     let row = TrimRow {
         ts,
         session: sv.session,
@@ -647,4 +650,50 @@ fn record_untrimmed(usage_db: &Path, opts: &TrimOpts, session: &str, agent_id: O
 /// One fixed stderr line; never tool output (C3).
 fn note(msg: &str) {
     let _ = writeln!(std::io::stderr(), "zygo hook: {msg}");
+}
+
+/// Records shaped `Bash` result metadata in `learn-state/shaped/<id>.json` (`0600`) when `learn.capture` is active,
+/// allowing `result_view`/`result_search` to identify the shaper and command even if `usage.db` was busy (D5, D12).
+fn record_shaped_meta(dir: &SessionDir, result_id: &str, session: &str, command: Option<&str>, shaper: &str, ts: i64) {
+    if !zygo_results::is_id(result_id) {
+        return;
+    }
+    let shaped_dir = dir.root.join("learn-state").join("shaped");
+    match std::fs::symlink_metadata(&shaped_dir) {
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_dir() => return,
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut b = std::fs::DirBuilder::new();
+            b.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                b.mode(0o700);
+            }
+            if b.create(&shaped_dir).is_err() {
+                return;
+            }
+        }
+        Err(_) => return,
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&shaped_dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let target = shaped_dir.join(format!("{result_id}.json"));
+    if let Ok(m) = std::fs::symlink_metadata(&target)
+        && (m.file_type().is_symlink() || !m.file_type().is_file())
+    {
+        return;
+    }
+    let payload = json!({
+        "session": session,
+        "command": command,
+        "shaper": shaper,
+        "ts": ts,
+    });
+    if let Ok(bytes) = serde_json::to_vec(&payload) {
+        let _ = zygo_core::session_dir::write_atomic(&target, &bytes);
+    }
 }

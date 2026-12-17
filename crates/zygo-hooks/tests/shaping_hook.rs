@@ -891,3 +891,40 @@ fn untrimmed_fails_open_when_db_missing_old_or_locked() {
     lock.execute_batch("ROLLBACK").unwrap();
     assert!(untrimmed_rows(&e_locked).is_empty());
 }
+
+#[test]
+fn shaped_bash_writes_learn_meta_only_when_capture_active() {
+    let claude = "claude-code".parse::<Agent>().unwrap();
+    let noisy: String =
+        (0..40).map(|i| format!("warning: line {i}\n")).collect::<Vec<_>>().join("") + "same repeated diagnostic line\n".repeat(60).as_str();
+    let input = bash(json!("git status"), &format!("\x1b[32m{noisy}\x1b[0m"), "");
+
+    // Capture off (default): no learn-state/shaped written.
+    let e_off = env(true);
+    let out_off = run(&e_off, claude, &input, &TrimOpts::default());
+    assert!(!out_off.is_empty());
+    assert!(!e_off.dir.root.join("learn-state").exists());
+
+    // Capture on via SessionView: learn-state/shaped/<id>.json written with 0600, results/ still has only <id> and <id>.json.
+    let e_on = env(true);
+    SessionView { session: "sess-1".into(), agent: claude, results: true, shape: true, learn_capture: true, ..Default::default() }
+        .save(&e_on.dir)
+        .unwrap();
+    let out_on = run(&e_on, claude, &input, &TrimOpts::default());
+    assert!(!out_on.is_empty());
+    let stored_ids = ids(&e_on);
+    assert_eq!(stored_ids.len(), 1);
+    assert_eq!(std::fs::read_dir(e_on.dir.results()).unwrap().count(), 2);
+    let meta_path = e_on.dir.root.join("learn-state").join("shaped").join(format!("{}.json", stored_ids[0]));
+    assert!(meta_path.is_file(), "expected shaped meta at {}", meta_path.display());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(e_on.dir.root.join("learn-state/shaped")).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(&meta_path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let meta: Value = serde_json::from_slice(&std::fs::read(&meta_path).unwrap()).unwrap();
+    assert_eq!(meta["session"], "sess-1");
+    assert_eq!(meta["command"], "git status");
+    assert_ne!(meta["shaper"], "size");
+}

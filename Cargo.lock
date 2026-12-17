@@ -4687,6 +4687,7 @@ dependencies = [
  "zygo-config",
  "zygo-core",
  "zygo-plugin-host",
+ "zygo-redact",
  "zygo-usage",
 ]
 
