@@ -119,6 +119,11 @@ impl RestoreStore {
         serde_json::from_slice(&std::fs::read(path).ok()?).ok()
     }
 
+    /// Reads one record by session id; `None` when absent, invalid or malformed.
+    pub fn get(&self, zygo_session: &str) -> Option<RestoreRecord> {
+        Self::read(&self.file(zygo_session).ok()?)
+    }
+
     /// Rewrites the record of `zygo_session` with `f` applied. False when there is no readable record.
     fn update(&self, zygo_session: &str, f: impl FnOnce(&mut RestoreRecord)) -> io::Result<bool> {
         let Some(mut rec) = Self::read(&self.file(zygo_session)?) else {
@@ -341,5 +346,16 @@ mod tests {
     fn at_uses_the_state_dir() {
         let p = Paths::from_env();
         assert_eq!(RestoreStore::at(&p).dir, p.state_dir().join("restore"));
+    }
+
+    #[test]
+    fn get_returns_written_record_and_none_for_absent_invalid_or_malformed() {
+        let (_d, s) = store();
+        assert_eq!(s.get("missing"), None);
+        assert_eq!(s.get("../x"), None);
+        s.write_at(&rec("a"), NOW).unwrap();
+        assert_eq!(s.get("a"), Some(RestoreRecord { written: NOW, ..rec("a") }));
+        std::fs::write(s.dir.join("bad.json"), b"{not json").unwrap();
+        assert_eq!(s.get("bad"), None);
     }
 }

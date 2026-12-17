@@ -96,6 +96,11 @@ impl Open {
         self.store.close(old)
     }
 
+    /// Reads the latest `agent_session` stored on disk (hooks may have captured or replaced it on `/clear`).
+    pub(crate) fn agent_session(&self) -> Option<String> {
+        self.store.get(&self.session).and_then(|r| r.agent_session)
+    }
+
     /// The end of the launch (D4): a clean ending deletes the record; any other stores the ending.
     pub(crate) fn end(self, code: i32, signal: Option<i32>, received: Option<i32>) -> std::io::Result<()> {
         if is_clean(Some(code), signal, received.is_some()) {
