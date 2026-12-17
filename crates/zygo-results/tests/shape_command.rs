@@ -1,5 +1,5 @@
 use zygo_results::shape::command::{
-    parse,
+    has_structured_output_flag, parse,
     Runner::{self, *},
 };
 
@@ -494,4 +494,143 @@ fn doas_busybox_setsid_flock_are_skipped_wrappers() {
     // flock runs the word after `-c` with `sh -c`.
     all_fp(&["flock /tmp/l -c 'cat f'", "flock -n /tmp/l --command 'head f'"]);
     assert!(!fp("flock /tmp/l -c 'cargo test'"));
+}
+
+// TH-3: JsTest runner classification and structured machine-output exclusions (D8, D9).
+
+#[test]
+fn vitest_and_jest_stages_classify_as_js_test() {
+    const WRAPPER: &[Runner] = &[Libtest, Gotest];
+    let cases: &[(&str, &str, &[Runner])] = &[
+        ("vitest", "other", &[JsTest]),
+        ("vitest run", "other", &[JsTest]),
+        ("./node_modules/.bin/vitest run --reporter=verbose", "other", &[JsTest]),
+        ("jest", "other", &[JsTest]),
+        ("jest src/calc.test.ts", "other", &[JsTest]),
+        ("./node_modules/.bin/jest --watchAll=false", "other", &[JsTest]),
+        ("npx vitest", "npx", &[JsTest]),
+        ("npx vitest run", "npx", &[JsTest]),
+        ("npx --yes vitest", "npx", &[JsTest]),
+        ("npx -y jest --runInBand", "npx", &[JsTest]),
+        ("npx -p @vitest/ui vitest", "npx", &[JsTest]),
+        ("npx -- vitest", "npx", &[JsTest]),
+        ("pnpm vitest", "pnpm", &[JsTest]),
+        ("pnpm vitest run", "pnpm", &[JsTest]),
+        ("pnpm exec vitest", "pnpm exec", &[JsTest]),
+        ("pnpm dlx vitest", "pnpm dlx", &[JsTest]),
+        ("pnpm run jest", "pnpm run", &[JsTest]),
+        ("pnpm --filter web exec jest", "pnpm exec", &[JsTest]),
+        ("pnpm -C apps/web vitest", "pnpm", &[JsTest]),
+        ("yarn vitest", "yarn", &[JsTest]),
+        ("yarn jest --coverage", "yarn", &[JsTest]),
+        ("yarn exec vitest", "yarn exec", &[JsTest]),
+        ("yarn dlx jest", "yarn dlx", &[JsTest]),
+        ("yarn --cwd apps/web vitest", "yarn", &[JsTest]),
+        ("yarn workspace web vitest", "yarn workspace", &[JsTest]),
+        ("bunx vitest", "other", &[JsTest]),
+        ("bunx --bun vitest run", "other", &[JsTest]),
+        ("bunx jest", "other", &[JsTest]),
+        // Wrapper test scripts without explicit vitest/jest still use WRAPPER; non-test commands get no runner.
+        ("npm test", "npm test", WRAPPER),
+        ("pnpm test", "pnpm test", WRAPPER),
+        ("yarn test", "yarn test", WRAPPER),
+        ("npx eslint src/", "npx", &[]),
+        ("npx -p vitest eslint", "npx", &[]),
+        ("pnpm install", "pnpm install", &[]),
+        ("yarn add vitest", "yarn add", &[]),
+        ("yarn workspace vitest build", "yarn workspace", &[]),
+        ("bunx biome check .", "other", &[]),
+    ];
+    for (c, name, runners) in cases {
+        let p = parse(c);
+        assert_eq!((p.name.as_str(), p.runners.as_slice()), (*name, *runners), "{c:?}");
+        assert!(!p.structured, "{c:?}");
+    }
+}
+
+#[test]
+fn has_structured_output_flag_matches_all_documented_forms() {
+    let words = |items: &[&str]| items.iter().map(|s| (*s).to_string()).collect::<Vec<String>>();
+
+    for matching in [
+        &["vitest", "--json"][..],
+        &["git", "status", "--porcelain"],
+        &["git", "status", "--porcelain=v2"],
+        &["gh", "pr", "list", "--jq", ".[]"],
+        &["gh", "pr", "list", "--jq=.[]"],
+        &["gh", "pr", "list", "--template", "{{.title}}"],
+        &["gh", "pr", "list", "--template={{.title}}"],
+        &["cargo", "test", "--message-format", "json"],
+        &["cargo", "check", "--message-format=json"],
+        &["cargo", "build", "--message-format=short"],
+        &["eslint", "--format=json", "src/"],
+        &["eslint", "--format", "json", "src/"],
+        &["kubectl", "get", "pods", "-o", "json"],
+        &["kubectl", "get", "pods", "-ojson"],
+        &["ruff", "check", "--output=json"],
+        &["ruff", "check", "--output", "json"],
+    ] {
+        assert!(has_structured_output_flag(&words(matching)), "{matching:?}");
+    }
+
+    for non_matching in [
+        &[][..],
+        &["cargo", "test"],
+        &["vitest", "run"],
+        &["eslint", "--format", "stylish"],
+        &["eslint", "--format=compact"],
+        &["cargo", "build", "-o", "out.bin"],
+        &["cargo", "build", "--output", "text"],
+        &["cargo", "build", "--output=text"],
+        &["tool", "-o"],
+        &["tool", "--format"],
+        &["tool", "--output"],
+        &["vitest", "--json=false"],
+    ] {
+        assert!(!has_structured_output_flag(&words(non_matching)), "{non_matching:?}");
+    }
+}
+
+#[test]
+fn structured_flags_set_structured_and_suppress_runner_matching() {
+    for c in [
+        "cargo test --json",
+        "cargo test --message-format=json",
+        "cargo test --message-format json",
+        "cargo test -- --format json",
+        "pytest --json",
+        "go test --json ./...",
+        "vitest --json",
+        "jest --json",
+        "npx vitest --json",
+        "pnpm exec jest --output json",
+        "yarn vitest --output=json",
+        "bunx jest -o json",
+        "make test --porcelain",
+        "gh pr checks --jq .[]",
+        "gh run list --template '{{.name}}'",
+        "cargo check --message-format=\"json\"",
+        "eslint --format \"json\" src/",
+        "sh -c 'vitest --json'",
+    ] {
+        let p = parse(c);
+        assert!(p.structured, "expected structured: {c:?}");
+        assert!(p.runners.is_empty(), "expected no runners for {c:?}, got {:?}", p.runners);
+    }
+
+    // Quoted flags or here-doc bodies do not set structured.
+    for c in [
+        "echo '--json'",
+        "git commit -m \"--json\"",
+        "jest -t '--json'",
+        "vitest -t \"--porcelain\"",
+        "echo 'foo --json bar'",
+        "FOO='--json' vitest run",
+        "git commit -F - <<EOF\n--json\nEOF",
+    ] {
+        let p = parse(c);
+        assert!(!p.structured, "unexpected structured: {c:?}");
+    }
+    assert_eq!(parse("jest -t '--json'").runners, vec![JsTest]);
+    assert_eq!(parse("cargo test --message-format=json").name, "cargo test");
 }
