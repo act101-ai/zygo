@@ -40,10 +40,11 @@ pub enum Place {
 
 /// Each filter of [`SHAPING_PLUGIN`] (`plugins/zygo-shaping/zygo/plugin.toml`, in its order): its name, its place and
 /// the shaper that `trims.shaper` records when it makes the last change (O§7.9).
-pub const PLACED: [(&str, Place, Shaper); 4] = [
+pub const PLACED: [(&str, Place, Shaper); 5] = [
     ("cargo-test", Place::Runner(Runner::Libtest), Shaper::Libtest),
     ("pytest", Place::Runner(Runner::Pytest), Shaper::Pytest),
     ("go-test", Place::Runner(Runner::Gotest), Shaper::Gotest),
+    ("js-test", Place::Runner(Runner::JsTest), Shaper::JsTest),
     ("dedup", Place::Dedup, Shaper::Dedup),
 ];
 

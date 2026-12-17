@@ -401,6 +401,7 @@ pub enum Runner {
     Libtest,
     Pytest,
     Gotest,
+    JsTest,
 }
 
 /// Every runner, in the order in which the runners of a wrapper command are tried (O§7.6): the order of the runner
@@ -418,6 +419,8 @@ pub struct Parsed {
     pub runners: Vec<Runner>,
     /// A segment prints text that the model may reuse (O§7.3).
     pub reuse: bool,
+    /// A stage requests structured machine output via CLI flags (D8).
+    pub structured: bool,
 }
 
 /// Parses a shell command. Never panics.
@@ -434,6 +437,7 @@ pub fn parse(cmd: &str) -> Parsed {
         name: acc.runner_name.or(acc.list_name).unwrap_or_else(|| "other".into()),
         runners: acc.runners.into_iter().filter(|&r| !(acc.live_pytest && r == Runner::Pytest)).collect(),
         reuse: acc.reuse,
+        structured: acc.structured,
     }
 }
 
@@ -443,6 +447,8 @@ struct Word {
     text: String,
     /// The word held `$…`, `${…}`, `$( )` or a backtick; their raw text is kept in `text`.
     dynamic: bool,
+    /// The word had at least one token outside quotes.
+    unquoted: bool,
 }
 
 /// One pipeline stage.
@@ -655,7 +661,9 @@ impl Lexer {
                 if let Some(ch) = self.peek(0) {
                     self.i += 1;
                     if ch != '\n' {
-                        b.word().text.push(ch);
+                        let w = b.word();
+                        w.text.push(ch);
+                        w.unquoted = true;
                     }
                 }
             }
@@ -672,9 +680,11 @@ impl Lexer {
             }
             '"' => self.dquote(b, depth),
             '$' => self.dollar(b, depth, false),
-            '`' => self.backtick(b, depth),
+            '`' => self.backtick(b, depth, false),
             ch => {
-                b.word().text.push(ch);
+                let w = b.word();
+                w.text.push(ch);
+                w.unquoted = true;
                 self.i += 1;
             }
         }
@@ -705,7 +715,7 @@ impl Lexer {
                     }
                 },
                 '$' => self.dollar(b, depth, true),
-                '`' => self.backtick(b, depth),
+                '`' => self.backtick(b, depth, true),
                 _ => {
                     b.word().text.push(c);
                     self.i += 1;
@@ -715,11 +725,12 @@ impl Lexer {
     }
 
     /// Appends the raw text from `start` to the current position to the word, as dynamic.
-    fn raw(&self, b: &mut Builder, start: usize) {
+    fn raw(&self, b: &mut Builder, start: usize, unquoted: bool) {
         let s: String = self.c[start..self.i.min(self.c.len())].iter().collect();
         let w = b.word();
         w.text.push_str(&s);
         w.dynamic = true;
+        w.unquoted |= unquoted;
     }
 
     fn dollar(&mut self, b: &mut Builder, depth: usize, in_dq: bool) {
@@ -731,7 +742,7 @@ impl Lexer {
                 let mut s = self.script(depth + 1, Some(')'));
                 s.reads = reads;
                 b.stage.nested.push(s);
-                self.raw(b, start);
+                self.raw(b, start, !in_dq);
             }
             Some('{') => self.braces(b, depth, in_dq),
             Some('\'') if !in_dq => {
@@ -764,14 +775,16 @@ impl Lexer {
                 while self.peek(0).is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
                     self.i += 1;
                 }
-                self.raw(b, start);
+                self.raw(b, start, !in_dq);
             }
             Some(ch) if ch.is_ascii_digit() || "@*#?$!-".contains(ch) => {
                 self.i += 2;
-                self.raw(b, start);
+                self.raw(b, start, !in_dq);
             }
             _ => {
-                b.word().text.push('$');
+                let w = b.word();
+                w.text.push('$');
+                w.unquoted |= !in_dq;
                 self.i += 1;
             }
         }
@@ -799,7 +812,7 @@ impl Lexer {
                 }
                 Some('\\') => self.i = (self.i + 2).min(self.c.len()),
                 Some('$') => self.dollar(b, depth + 1, in_dq),
-                Some('`') => self.backtick(b, depth + 1),
+                Some('`') => self.backtick(b, depth + 1, in_dq),
                 Some('"') => self.dquote(b, depth + 1),
                 Some('\'') if !in_dq => match self.c[self.i + 1..].iter().position(|&ch| ch == '\'') {
                     Some(n) => self.i += n + 2,
@@ -809,10 +822,10 @@ impl Lexer {
             }
         }
         b.word().text.truncate(keep);
-        self.raw(b, start);
+        self.raw(b, start, !in_dq);
     }
 
-    fn backtick(&mut self, b: &mut Builder, depth: usize) {
+    fn backtick(&mut self, b: &mut Builder, depth: usize, in_dq: bool) {
         let start = self.i;
         self.i += 1;
         let mut inner = String::new();
@@ -839,7 +852,7 @@ impl Lexer {
         let mut s = lex(&inner, depth + 1, &mut self.unsure);
         s.reads = reads(&inner.chars().collect::<Vec<_>>());
         b.stage.nested.push(s);
-        self.raw(b, start);
+        self.raw(b, start, !in_dq);
     }
 
     /// Lexes a redirection operator; its target word is not argv. Digits just before it
@@ -855,7 +868,7 @@ impl Lexer {
             self.i += 2;
             let s = self.script(depth + 1, Some(')'));
             b.stage.nested.push(s);
-            self.raw(b, start);
+            self.raw(b, start, true);
             return;
         }
         self.i += 1;
@@ -1090,6 +1103,95 @@ fn stored(name: &str, rest: &[Word]) -> String {
     }
 }
 
+/// Whether a stage's words include a flag requesting structured machine output (D8).
+pub fn has_structured_output_flag(words: &[String]) -> bool {
+    let mut iter = words.iter().peekable();
+    while let Some(w) = iter.next() {
+        let s = w.as_str();
+        if s == "--json"
+            || (s.starts_with("--json=") && !matches!(s, "--json=false" | "--json=0" | "--json=no"))
+            || s == "--porcelain"
+            || s.starts_with("--porcelain=")
+            || s == "--jq"
+            || s.starts_with("--jq=")
+            || s == "--template"
+            || s.starts_with("--template=")
+            || s == "--message-format"
+            || s.starts_with("--message-format=")
+            || matches!(s, "--format=json" | "--format=jsonl" | "--output=json" | "--output=jsonl" | "-ojson" | "-o=json")
+        {
+            return true;
+        }
+        if matches!(s, "--format" | "-o" | "--output") && iter.peek().is_some_and(|n| matches!(n.as_str(), "json" | "jsonl")) {
+            return true;
+        }
+    }
+    false
+}
+
+/// First non-dynamic positional word in `words` after skipping options (and values of `takes_arg`).
+fn first_positional<'a>(words: &'a [Word], takes_arg: &[&str]) -> Option<(usize, &'a str)> {
+    let mut i = 0;
+    while let Some(w) = words.get(i) {
+        let t = w.text.as_str();
+        if t == "--" {
+            return words.get(i + 1).filter(|n| !n.dynamic).map(|n| (i + 1, n.text.as_str()));
+        }
+        if t.starts_with('-') {
+            i += if takes_arg.contains(&t) { 2 } else { 1 };
+            continue;
+        }
+        return (!w.dynamic).then_some((i, t));
+    }
+    None
+}
+
+fn is_js_runner_word(w: &str) -> bool {
+    matches!(base(w), "vitest" | "jest")
+}
+
+/// Whether `name` + `rest` explicitly invokes `vitest` or `jest` via `npx`, `bunx`, `pnpm`, or `yarn` (D9).
+fn is_js_test_invocation(name: &str, rest: &[Word]) -> bool {
+    const NPX_ARG_OPTS: &[&str] = &["-p", "--package", "-c", "--call", "-n", "--node-options", "--userconfig", "-w", "--workspace"];
+    const BUNX_ARG_OPTS: &[&str] = &["-p", "--package", "--cwd"];
+    const PNPM_ARG_OPTS: &[&str] = &["-C", "--dir", "-F", "--filter", "--filter-prod", "--loglevel", "--reporter", "--config"];
+    const YARN_ARG_OPTS: &[&str] = &["--cwd", "--modules-folder", "--cache-folder", "--preferred-cache-folder", "--registry", "--mutex"];
+
+    let check_sub_or_direct = |slice: &[Word], arg_opts: &[&str]| -> bool {
+        let Some((idx, cmd)) = first_positional(slice, arg_opts) else {
+            return false;
+        };
+        if is_js_runner_word(cmd) {
+            return true;
+        }
+        if matches!(cmd, "exec" | "dlx" | "run") {
+            return first_positional(&slice[idx + 1..], &[]).is_some_and(|(_, t)| is_js_runner_word(t));
+        }
+        false
+    };
+
+    match name {
+        "npx" => first_positional(rest, NPX_ARG_OPTS).is_some_and(|(_, t)| is_js_runner_word(t)),
+        "bunx" => first_positional(rest, BUNX_ARG_OPTS).is_some_and(|(_, t)| is_js_runner_word(t)),
+        "pnpm" => check_sub_or_direct(rest, PNPM_ARG_OPTS),
+        "yarn" => {
+            if check_sub_or_direct(rest, YARN_ARG_OPTS) {
+                return true;
+            }
+            let Some((idx, cmd)) = first_positional(rest, YARN_ARG_OPTS) else {
+                return false;
+            };
+            if cmd == "workspace"
+                && let Some((pkg_idx, _)) = first_positional(&rest[idx + 1..], &[])
+            {
+                return check_sub_or_direct(&rest[idx + 1 + pkg_idx + 1..], &[]);
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
 /// The runners that a stage names (O§7.6).
 fn runners_of(name: &str, rest: &[Word]) -> &'static [Runner] {
     let has = |a: &str, b: &str| {
@@ -1104,6 +1206,8 @@ fn runners_of(name: &str, rest: &[Word]) -> &'static [Runner] {
             &[Runner::Pytest]
         }
         "uv" | "poetry" if has("run", "pytest") => &[Runner::Pytest],
+        "vitest" | "jest" => &[Runner::JsTest],
+        "npx" | "bunx" | "pnpm" | "yarn" if is_js_test_invocation(name, rest) => &[Runner::JsTest],
         "make" | "just" if sub(rest, &["test"]).is_some() => ALL_RUNNERS,
         "npm" | "pnpm" | "yarn" if subs_of(name).and_then(|l| sub(rest, l)) == Some("test") => ALL_RUNNERS,
         _ => &[],
@@ -1155,6 +1259,7 @@ struct Acc {
     unsure: bool,
     file_printer: bool,
     reuse: bool,
+    structured: bool,
     runners: Vec<Runner>,
     runner_name: Option<String>,
     list_name: Option<String>,
@@ -1301,13 +1406,16 @@ fn stage(words: &[Word], here: &[String], depth: usize, mode: Mode, pos: usize, 
         }
         _ => {}
     }
+    let stage_words: Vec<String> = rest.iter().map(|w| if !w.unquoted && w.text.starts_with('-') { String::new() } else { w.text.clone() }).collect();
+    let stage_structured = has_structured_output_flag(&stage_words);
     if mode != Mode::PrinterOnly {
         acc.reuse |= reuse;
+        acc.structured |= stage_structured;
     }
     if mode != Mode::Top || !a.listed {
         return;
     }
-    let runners = runners_of(name, rest);
+    let runners = if stage_structured { &[][..] } else { runners_of(name, rest) };
     if runners == [Runner::Pytest] && pytest_live(rest) {
         acc.live_pytest = true;
     }
