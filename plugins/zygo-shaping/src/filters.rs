@@ -1,14 +1,11 @@
 //! The filters of the plugin `zygo-shaping` (plugin host design PH§6.1 row `zygo-shaping`): `cargo-test`, `pytest`,
-//! `go-test`, `js-test` and `dedup`, plus the built-in declarative TOML filter definitions (`BUILTIN_FILTERS_TOML`).
+//! `go-test`, `js-test` and `dedup`.
 //! The core shaping pipeline (`zygo_results::shape`) keeps the eligibility rules: it places `dedup` at step 2
 //! (O§7.5) when the model may not reuse the text, and each runner filter at step 3 (O§7.6) in the order of the
 //! runners that its command parse names. This file needs only `dedup.rs`, `runner.rs` and the types `Runner`, `Step`
 //! and `Shaper` of its parent module, so a test of the core can include it with them.
 
 use super::{dedup, runner, Runner};
-
-/// Embedded built-in declarative TOML filters assembled by `build.rs`.
-pub const BUILTIN_FILTERS_TOML: &str = include_str!(concat!(env!("OUT_DIR"), "/builtin_filters.toml"));
 
 /// The name of each placed filter, with its runner (`None` for `dedup`), in the order of `zygo/plugin.toml`.
 pub const FILTERS: [(&str, Option<Runner>); 5] = [

@@ -16,6 +16,9 @@ pub mod note;
 pub mod runner;
 pub mod toml_filter;
 
+/// Embedded built-in declarative TOML filters assembled by `build.rs`.
+pub const BUILTIN_FILTERS_TOML: &str = include_str!(concat!(env!("OUT_DIR"), "/builtin_filters.toml"));
+
 static LIBTEST_BUILD_NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(note::BUILD_PATTERN).unwrap());
 static LIBTEST_TESTS_NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(note::TESTS_PATTERN).unwrap());
 
@@ -101,7 +104,7 @@ mod component {
 
     fn filter_set() -> &'static super::toml_filter::FilterSet {
         FILTER_SET.get_or_init(|| {
-            let mut set = match super::toml_filter::FilterSet::parse_toml(super::filters::BUILTIN_FILTERS_TOML) {
+            let mut set = match super::toml_filter::FilterSet::parse_toml(super::BUILTIN_FILTERS_TOML) {
                 Ok(s) => s,
                 Err(e) => {
                     zygo_plugin_api::log::write(&format!("built-in filters failed to parse: {e}"));
@@ -147,7 +150,7 @@ mod filter_tests {
     fn the_filters_are_those_of_the_manifest() {
         let manifest = include_str!("../zygo/plugin.toml");
         let line = manifest.lines().find(|l| l.starts_with("filters = ")).expect("a filters line");
-        let builtin = super::toml_filter::FilterSet::parse_toml(super::filters::BUILTIN_FILTERS_TOML).expect("BUILTIN_FILTERS_TOML");
+        let builtin = super::toml_filter::FilterSet::parse_toml(super::BUILTIN_FILTERS_TOML).expect("BUILTIN_FILTERS_TOML");
         let names: Vec<String> = FILTERS.iter().map(|(n, _)| *n).chain(builtin.names()).map(|n| format!("\"{n}\"")).collect();
         assert_eq!(line, format!("filters = [{}]", names.join(", ")));
         assert_eq!(FILTERS.map(|(_, r)| r), [Some(Runner::Libtest), Some(Runner::Pytest), Some(Runner::Gotest), Some(Runner::JsTest), None]);
@@ -885,8 +888,8 @@ note_label = "noise"
 
 #[cfg(test)]
 mod th5_tests {
-    use super::filters::BUILTIN_FILTERS_TOML;
     use super::toml_filter::FilterSet;
+    use super::BUILTIN_FILTERS_TOML;
     use super::{matches_with, shape_with};
 
     const BUILTIN_NAMES: &[&str] = &[
