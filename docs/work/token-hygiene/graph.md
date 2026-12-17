@@ -31,7 +31,7 @@
 | TH-2 | Linux `musl` global allocator (`mimalloc` with `no_thp`) in `zygo` binary keeping unwind panic recovery intact (D13) · 1 🥟 | TH-1 | DONE | mechanical | 20a9182d; acceptance pass |
 | TH-3 | Core shaping text-reuse guard for non-placed filters, structured machine-output flag exclusions, and `JsTest` runner classification (D8, D9) · 3 🥟 | — | DONE | implementation | 2e349dda; acceptance pass |
 | TH-4 | Declarative O-C9 TOML filter engine and `js-test` (`vitest` and `jest`) runner view in `zygo-shaping` (D3, D7, D9, D10) · 5 🥟 | TH-3 | DONE | implementation | dc2ba3cb; acceptance pass |
-| TH-5 | First-party declarative TOML filter wave in `zygo-shaping` (12 build, install, lint, infra and CI filters) with real fixtures and 20% savings check (D3, D9) · 5 🥟 | TH-4 | IN-PROGRESS | implementation | wt .worktrees/token-hygiene/TH-5; attempts=0 |
+| TH-5 | First-party declarative TOML filter wave in `zygo-shaping` (12 build, install, lint, infra and CI filters) with real fixtures and 20% savings check (D3, D9) · 5 🥟 | TH-4 | DONE | implementation | a786f33f; acceptance pass |
 | TH-6 | User `filters.toml` and `zygo workspace approve`-gated `.zygo/filters.toml`, `zygo config check` validation, and launch snapshot into `[plugin.zygo-shaping]` (D6, D10) · 5 🥟 | TH-2, TH-4 | IN-PROGRESS | judgment | wt .worktrees/token-hygiene/TH-6; attempts=0 |
 | TH-7 | Scoped `learn.capture` setting across all eight configuration layers, `zygo config check` validation, and launch resolution (D5, D12) · 3 🥟 | TH-1, TH-6 | TODO | implementation | — |
 | TH-8 | Additive `untrimmed` usage table, carry-priced missed-savings query, and `--daily` UTC rollup query in `zygo-usage` (D11) · 3 🥟 | TH-3 | DONE | implementation | fe9d4375; acceptance pass |
