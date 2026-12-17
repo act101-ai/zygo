@@ -29,7 +29,7 @@
 |----|------|---------|-------|------------|------|
 | TH-1 | Cross-platform Windows OEM/ANSI console code-page text decoder in `zygo-core`, wired into `Stored::text` and host subprocess readers (D13) · 3 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/token-hygiene/TH-1; attempts=0 |
 | TH-2 | Linux `musl` global allocator (`mimalloc` with `no_thp`) in `zygo` binary keeping unwind panic recovery intact (D13) · 1 🥟 | TH-1 | TODO | mechanical | — |
-| TH-3 | Core shaping text-reuse guard for non-placed filters, structured machine-output flag exclusions, and `JsTest` runner classification (D8, D9) · 3 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/token-hygiene/TH-3; attempts=0 |
+| TH-3 | Core shaping text-reuse guard for non-placed filters, structured machine-output flag exclusions, and `JsTest` runner classification (D8, D9) · 3 🥟 | — | DONE | implementation | 2e349dda; acceptance pass |
 | TH-4 | Declarative O-C9 TOML filter engine and `js-test` (`vitest` and `jest`) runner view in `zygo-shaping` (D3, D7, D9, D10) · 5 🥟 | TH-3 | TODO | implementation | — |
 | TH-5 | First-party declarative TOML filter wave in `zygo-shaping` (12 build, install, lint, infra and CI filters) with real fixtures and 20% savings check (D3, D9) · 5 🥟 | TH-4 | TODO | implementation | — |
 | TH-6 | User `filters.toml` and `zygo workspace approve`-gated `.zygo/filters.toml`, `zygo config check` validation, and launch snapshot into `[plugin.zygo-shaping]` (D6, D10) · 5 🥟 | TH-2, TH-4 | TODO | judgment | — |
