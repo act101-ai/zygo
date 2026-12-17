@@ -39,10 +39,12 @@ struct Pool {
     map: HashMap<(u64, CacheKey), (Entry, u64)>,
     order: BTreeMap<u64, (u64, CacheKey)>,
     sessions: Sessions,
+    tokens: HashMap<(u64, CacheKey), Vec<(u16, String)>>,
 }
 
 impl Pool {
     fn remove(&mut self, id: u64, k: &CacheKey) {
+        self.tokens.remove(&(id, *k));
         if let Some((e, t)) = self.map.remove(&(id, *k)) {
             self.order.remove(&t);
             if let Some((bytes, ticks)) = self.sessions.get_mut(&id) {
@@ -69,6 +71,10 @@ impl Pool {
     }
 
     fn insert(&mut self, id: u64, k: CacheKey, e: Entry) {
+        self.insert_with_tokens(id, k, e, Vec::new());
+    }
+
+    fn insert_with_tokens(&mut self, id: u64, k: CacheKey, e: Entry, tokens: Vec<(u16, String)>) {
         self.remove(id, &k);
         let size = e.size();
         if size > self.session_cap {
@@ -77,6 +83,9 @@ impl Pool {
         self.tick += 1;
         let t = self.tick;
         self.map.insert((id, k), (e, t));
+        if !tokens.is_empty() {
+            self.tokens.insert((id, k), tokens);
+        }
         self.order.insert(t, (id, k));
         let (bytes, ticks) = self.sessions.entry(id).or_default();
         *bytes += size;
@@ -105,6 +114,7 @@ impl CachePool {
                 map: HashMap::new(),
                 order: BTreeMap::new(),
                 sessions: HashMap::new(),
+                tokens: HashMap::new(),
             }),
         })
     }
@@ -148,9 +158,24 @@ impl SessionCache {
         let mut p = self.pool.lock();
         keys.iter().filter_map(|k| p.touch(self.id, k).map(|e| (*k, e))).collect()
     }
+    /// Like `get_many`, also returning cached matched `(category_index, token)` pairs for the content pass.
+    pub(crate) fn get_many_with_tokens(&mut self, keys: &[CacheKey]) -> HashMap<CacheKey, (Entry, Vec<(u16, String)>)> {
+        let mut p = self.pool.lock();
+        keys.iter()
+            .filter_map(|k| {
+                let e = p.touch(self.id, k)?;
+                let toks = p.tokens.get(&(self.id, *k)).cloned().unwrap_or_default();
+                Some((*k, (e, toks)))
+            })
+            .collect()
+    }
     /// Replaces; evicts LRU over the session cap, then over the total cap.
     pub fn insert(&mut self, k: CacheKey, e: Entry) {
         self.pool.lock().insert(self.id, k, e)
+    }
+    /// Like `insert`, also recording matched `(category_index, token)` pairs for the content pass.
+    pub(crate) fn insert_with_tokens(&mut self, k: CacheKey, e: Entry, tokens: Vec<(u16, String)>) {
+        self.pool.lock().insert_with_tokens(self.id, k, e, tokens);
     }
     pub fn record_scan(&mut self) {
         self.scans += 1;
@@ -166,6 +191,7 @@ impl Drop for SessionCache {
         let mut p = self.pool.lock();
         if let Some((_, ticks)) = p.sessions.remove(&self.id) {
             for (t, k) in ticks {
+                p.tokens.remove(&(self.id, k));
                 if let Some((e, _)) = p.map.remove(&(self.id, k)) {
                     p.total -= e.size();
                 }

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -268,6 +269,10 @@ struct Live {
     last_request_end: Option<OffsetDateTime>,
     /// The Codex seven-day window of the last served response that had it (quota HUD design Q§5.3).
     codex_quota: Option<CodexQuota>,
+    /// Per-session `learn.capture` override (`None` falls back to launch/config layers).
+    learn_capture_override: Option<bool>,
+    /// Explicit active loop/guard episode marker for `content_redaction` events.
+    active_episode: bool,
 }
 
 pub struct SessionState {
@@ -290,6 +295,7 @@ pub struct SessionState {
     token_sha256: [u8; 32],
     profile_features: Features,
     usage_note: Option<String>,
+    learn_dir: Option<PathBuf>,
     live: Mutex<Live>,
     plugins: Mutex<Plugins>,
     clock: Arc<dyn Clock>,
@@ -369,6 +375,38 @@ impl SessionState {
     }
     pub fn settings(&self) -> SessionSettings {
         lock(&self.live).settings.clone()
+    }
+
+    /// Effective `[learn] capture` resolved across team, user, repository, profile, and session override layers (D12).
+    pub fn learn_capture(&self) -> bool {
+        let ov = zygo_core::overrides::Overrides { learn_capture: lock(&self.live).learn_capture_override, ..Default::default() };
+        zygo_config::resolve_learn_capture(&self.cfg, self.profile.as_ref().map(|p| p.name.as_str()), None, None, &ov)
+    }
+
+    /// Sets or clears the session-level `learn.capture` override (`None` clears it); team lock still keeps capture off.
+    pub fn set_learn_capture(&self, capture: Option<bool>) {
+        lock(&self.live).learn_capture_override = capture;
+    }
+
+    /// Marks whether an active loop or guard episode exists in this session.
+    pub fn set_active_episode(&self, active: bool) {
+        lock(&self.live).active_episode = active;
+    }
+
+    pub fn active_episode(&self) -> bool {
+        lock(&self.live).active_episode
+    }
+
+    pub fn learn_dir(&self) -> Option<&Path> {
+        self.learn_dir.as_deref()
+    }
+
+    pub(crate) fn learn_store(&self) -> Option<zygo_redact::learn::LearnStore> {
+        self.learn_dir.as_ref().map(zygo_redact::learn::LearnStore::new)
+    }
+
+    pub(crate) fn utc_timestamp(&self) -> i64 {
+        self.clock.utc().unix_timestamp()
     }
     /// Sums for the cache share (§10.7).
     pub fn add_usage(&self, u: PromptUsage) {
@@ -587,13 +625,14 @@ pub(crate) struct Sessions {
     pool: Arc<CachePool>,
     map: Mutex<HashMap<String, Arc<SessionState>>>,
     usage_note: Option<String>,
+    learn_dir: Option<PathBuf>,
 }
 
 impl Sessions {
     /// `redaction_cache_mib`: `[proxy] redaction_cache_mib` of the config at start (a restart changes it).
-    pub(crate) fn new(redaction_cache_mib: u64, clock: Arc<dyn Clock>, usage_note: Option<String>) -> Sessions {
+    pub(crate) fn new(redaction_cache_mib: u64, clock: Arc<dyn Clock>, usage_note: Option<String>, learn_dir: Option<PathBuf>) -> Sessions {
         let pool = CachePool::new(cache_total_bytes(redaction_cache_mib), SESSION_CAP_BYTES);
-        Sessions { clock, pool, map: Mutex::new(HashMap::new()), usage_note }
+        Sessions { clock, pool, map: Mutex::new(HashMap::new()), usage_note, learn_dir }
     }
 
     /// `cfg`: the serving config of this request's snapshot; the session keeps it. `still_valid` runs under the
@@ -674,6 +713,7 @@ impl Sessions {
             pins: Mutex::new(BTreeMap::new()),
             token_sha256: sha256(&token),
             usage_note: self.usage_note.clone(),
+            learn_dir: self.learn_dir.clone(),
             live: Mutex::new(Live {
                 last_heartbeat: now,
                 compact: None,
@@ -685,6 +725,8 @@ impl Sessions {
                 requests_in_flight: 0,
                 last_request_end: None,
                 codex_quota: None,
+                learn_capture_override: None,
+                active_episode: false,
             }),
             plugins: Mutex::new(Plugins { set_id: req.plugin_set, stages: None }),
             clock: self.clock.clone(),

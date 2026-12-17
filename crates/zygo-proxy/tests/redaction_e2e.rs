@@ -811,6 +811,7 @@ fn leak_nothing_written_contains_a_value() {
         content_budget: Duration::ZERO,
         panic_once: Some(RedactPass::Secret),
         extra_wait: Duration::ZERO,
+        ..Default::default()
     };
     let t = setup("", l);
     let (key, blk) = (key_sample(), block_sample());
@@ -985,4 +986,416 @@ fn stage_non_utf8_class_header_per_client() {
         let want = if filtered { "say 🤬".to_string() } else { format!("say {TRACER}") };
         assert_eq!((c.body["messages"][0]["content"].as_str().unwrap(), c.changed), (want.as_str(), filtered), "{agent}");
     }
+}
+
+#[test]
+fn learn_content_capture_off_writes_nothing_and_on_writes_0600_secret_cleared_tokens() {
+    use std::sync::LazyLock;
+    use zygo_config::{Action, RedactionConfig, RedactionPattern};
+    use zygo_redact::content::{Trie, Type};
+    use zygo_redact::learn::{scan_transcripts, CliErrorKind, FrictionEvent, FrictionKind, LearnStore, TranscriptScanOpts};
+    use zygo_redact::{compile, DeadlinePolicy};
+
+    static TEST_TRIE: LazyLock<Trie> = LazyLock::new(|| {
+        Trie::from_iter([
+            ("zorblax", Type::PROFANE & Type::MODERATE),
+            ("drabwick", Type::OFFENSIVE & Type::MODERATE),
+            ("glimfen", Type::SEXUAL & Type::SEVERE),
+        ])
+    });
+
+    // 1. learn.capture = false writes zero files even with content matches.
+    let d_off = TempDir::new().unwrap();
+    let up_off = Upstream::start();
+    let p_off = d_off.path();
+    std::fs::write(p_off.join("config.toml"), BASE.replace("{URL}", &up_off.url())).unwrap();
+    let paths_off = Paths {
+        config_file: p_off.join("config.toml"),
+        cache_dir: p_off.join("cache"),
+        data_dir: p_off.join("data"),
+        sessions_dir: p_off.join("cache/sessions"),
+        marketplaces_dir: p_off.join("cache/marketplaces"),
+        plugin_store: p_off.join("data/plugins"),
+        approvals_file: p_off.join("data/approvals.toml"),
+        usage_db: p_off.join("data/usage.db"),
+    };
+    let cfg_off = load(&LoadContext { paths: paths_off.clone(), repo: None, team: None }).unwrap();
+    let limits = RedactLimits { content_trie: Some(&TEST_TRIE), ..generous() };
+    let h_off = Proxy::start_local_with(
+        Arc::new(cfg_off),
+        StartOpts {
+            usage_db: Some(paths_off.usage_db.clone()),
+            learn_dir: Some(paths_off.learn_dir()),
+            redact_limits: Some(limits.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let g_off = h_off
+        .create_session(SessionRequest {
+            agent: "claude-code".parse::<Agent>().unwrap(),
+            agent_version: "2.1.328".into(),
+            profile: None,
+            mode: LaunchMode::Key,
+            repo: None,
+            work: None,
+            stored_values: Vec::new(),
+            known_plugins: Default::default(),
+            plugin_set: None,
+        })
+        .unwrap();
+    let t_off = T { d: d_off, up: up_off, h: h_off };
+    let key = key_sample();
+    let b_off = body(json!([{"role":"user","content":format!("say zorblax and {key}")}]));
+    assert_eq!(post(&t_off, &g_off, M, &b_off, &[]).0, 200);
+    assert!(!paths_off.learn_dir().exists(), "learn.capture = false must create no learn dir or files");
+
+    // 2. learn.capture = true writes 0600 content_redaction entries containing only secret-cleared matched tokens.
+    let d_on = TempDir::new().unwrap();
+    let up_on = Upstream::start();
+    let p_on = d_on.path();
+    std::fs::write(p_on.join("config.toml"), format!("{}\n[learn]\ncapture = true\n", BASE.replace("{URL}", &up_on.url()))).unwrap();
+    let paths_on = Paths {
+        config_file: p_on.join("config.toml"),
+        cache_dir: p_on.join("cache"),
+        data_dir: p_on.join("data"),
+        sessions_dir: p_on.join("cache/sessions"),
+        marketplaces_dir: p_on.join("cache/marketplaces"),
+        plugin_store: p_on.join("data/plugins"),
+        approvals_file: p_on.join("data/approvals.toml"),
+        usage_db: p_on.join("data/usage.db"),
+    };
+    let cfg_on = load(&LoadContext { paths: paths_on.clone(), repo: None, team: None }).unwrap();
+    let h_on = Proxy::start_local_with(
+        Arc::new(cfg_on),
+        StartOpts {
+            usage_db: Some(paths_on.usage_db.clone()),
+            learn_dir: Some(paths_on.learn_dir()),
+            redact_limits: Some(limits.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let g_on = h_on
+        .create_session(SessionRequest {
+            agent: "claude-code".parse::<Agent>().unwrap(),
+            agent_version: "2.1.328".into(),
+            profile: None,
+            mode: LaunchMode::Key,
+            repo: Some("org/repo".into()),
+            work: None,
+            stored_values: Vec::new(),
+            known_plugins: Default::default(),
+            plugin_set: None,
+        })
+        .unwrap();
+    let t_on = T { d: d_on, up: up_on, h: h_on };
+    let prompt_sentinel = "UNIQUE_PROMPT_BODY_SENTINEL";
+    let b_on = body(json!([{"role":"user","content":format!("{prompt_sentinel} zorblax drabwick glimfen {key}")}]));
+    assert_eq!(post(&t_on, &g_on, M, &b_on, &[]).0, 200);
+
+    let learn_file = paths_on.learn_dir().join(format!("{}.jsonl", g_on.session));
+    assert!(learn_file.is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(paths_on.learn_dir()).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(&learn_file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let raw_learn = std::fs::read_to_string(&learn_file).unwrap();
+    assert!(!raw_learn.contains(prompt_sentinel));
+    assert!(!raw_learn.contains(&key));
+    let events = LearnStore::new(paths_on.learn_dir()).read_all().unwrap();
+    assert_eq!(events.len(), 3);
+    let tokens: Vec<(&str, &str, bool)> = events
+        .iter()
+        .map(|e| match &e.kind {
+            FrictionKind::ContentRedaction { category, token, active_episode } => (category.as_str(), token.as_str(), *active_episode),
+            other => panic!("unexpected event: {other:?}"),
+        })
+        .collect();
+    assert_eq!(tokens, vec![("content_offensive", "drabwick", false), ("content_profane", "zorblax", false), ("content_sexual", "glimfen", false),]);
+
+    // 3. Secret block matches drop the entry (both through proxy 422 and directly via LearnStore::append_redacted).
+    let blk = block_sample();
+    let b_blk = body(json!([{"role":"user","content":format!("zorblax {blk}")}]));
+    assert_eq!(post(&t_on, &g_on, M, &b_blk, &[]).0, 422);
+    assert_eq!(LearnStore::new(paths_on.learn_dir()).read_all().unwrap().len(), 3);
+
+    let block_cfg = RedactionConfig {
+        pattern: vec![RedactionPattern {
+            id: "tracer_block".into(),
+            pattern: "TRACERBLOCK_[0-9]{6}".into(),
+            action: Action::Block,
+            description: String::new(),
+        }],
+        ..Default::default()
+    };
+    let block_compiled = compile(&block_cfg).unwrap();
+    let direct_store = LearnStore::new(t_on.d.path().join("direct_learn"));
+    let blocked_event = FrictionEvent {
+        ts: 1_700_000_000,
+        session: "s-blk".into(),
+        repo: None,
+        kind: FrictionKind::CliCorrection {
+            program: "curl".into(),
+            failed_command: format!("curl {blk}"),
+            succeeded_command: "curl --version".into(),
+            error_kind: CliErrorKind::UnknownFlag,
+        },
+    };
+    assert!(!direct_store.append_redacted(&blocked_event, &block_compiled, &DeadlinePolicy::default()).unwrap());
+    assert!(!t_on.d.path().join("direct_learn/s-blk.jsonl").exists());
+
+    // 4. Direct RedactStage with active guard episode sets active_episode = true.
+    let stage = RedactStage::with_limits(limits);
+    let mut c_ep = ctx(
+        &t_on,
+        &g_on,
+        body(json!([
+            {"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"zygo: blocked by scope guard"}]},
+            {"role":"assistant","content":[{"type":"text","text":"Let me try another way."}]},
+            {"role":"user","content":"zorblax please fix"}
+        ])),
+        Dialect::Anthropic,
+    );
+    stage.on_request(&mut c_ep).unwrap();
+    let events_after = LearnStore::new(paths_on.learn_dir()).read_all().unwrap();
+    assert!(events_after.iter().any(|e| matches!(
+        &e.kind,
+        FrictionKind::ContentRedaction { token, active_episode: true, .. } if token == "zorblax"
+    )));
+
+    // 5. scan_transcripts extracts redacted fail-to-succeed command corrections without intervening edits.
+    let scan_dir = TempDir::new().unwrap();
+    let repo_dir = scan_dir.path().join("myrepo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let cc_proj = scan_dir.path().join("claude/projects/-myrepo");
+    std::fs::create_dir_all(&cc_proj).unwrap();
+    let cc_lines = [
+        json!({"type":"assistant","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:00:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"u1","name":"Bash","input":{"command":format!("curl -H 'Authorization: Bearer {key}' --bad-flag https://example.invalid")}}]}}),
+        json!({"type":"user","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:00:01Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u1","is_error":true,"content":"curl: option --bad-flag: is unknown"}]}}),
+        json!({"type":"assistant","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:00:02Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"u2","name":"Bash","input":{"command":format!("curl -H 'Authorization: Bearer {key}' -s https://example.invalid")}}]}}),
+        json!({"type":"user","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:00:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u2","is_error":false,"content":"ok"}]}}),
+        // Intervening Edit suppresses CLI correction pairing:
+        json!({"type":"assistant","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:01:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"u3","name":"Bash","input":{"command":"cargo test --lib"}}]}}),
+        json!({"type":"user","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:01:01Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u3","is_error":true,"content":"test failed"}]}}),
+        json!({"type":"assistant","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:01:02Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"u4","name":"Edit","input":{"file_path":"src/lib.rs"}}]}}),
+        json!({"type":"user","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:01:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u4","is_error":false,"content":"edited"}]}}),
+        json!({"type":"assistant","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:01:04Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"u5","name":"Bash","input":{"command":"cargo test --lib --nocapture"}}]}}),
+        json!({"type":"user","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:01:05Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u5","is_error":false,"content":"ok"}]}}),
+        // Secret block in failed command drops the pair:
+        json!({"type":"assistant","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:02:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"u6","name":"Bash","input":{"command":format!("gh issue list --bad {blk}")}}]}}),
+        json!({"type":"user","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:02:01Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u6","is_error":true,"content":"unknown flag"}]}}),
+        json!({"type":"assistant","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:02:02Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"u7","name":"Bash","input":{"command":"gh issue list"}}]}}),
+        json!({"type":"user","cwd":repo_dir,"sessionId":"cc-1","timestamp":"2026-12-16T10:02:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u7","is_error":false,"content":"done"}]}}),
+    ];
+    std::fs::write(cc_proj.join("cc-1.jsonl"), cc_lines.iter().map(|v| serde_json::to_string(v).unwrap()).collect::<Vec<_>>().join("\n") + "\n")
+        .unwrap();
+
+    // OpenCode fixture storage:
+    let oc_root = scan_dir.path().join("opencode");
+    let oc_ses = oc_root.join("storage/session/proj1");
+    let oc_msg = oc_root.join("storage/message/oc-1");
+    let oc_p1 = oc_root.join("storage/part/m1");
+    let oc_p2 = oc_root.join("storage/part/m2");
+    for dir in [&oc_ses, &oc_msg, &oc_p1, &oc_p2] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(oc_ses.join("oc-1.json"), json!({"id":"oc-1","directory":repo_dir,"time":{"created":1765879300}}).to_string()).unwrap();
+    std::fs::write(oc_msg.join("m1.json"), json!({"id":"m1","sessionID":"oc-1","role":"assistant","time":{"created":1765879310}}).to_string())
+        .unwrap();
+    std::fs::write(oc_msg.join("m2.json"), json!({"id":"m2","sessionID":"oc-1","role":"assistant","time":{"created":1765879320}}).to_string())
+        .unwrap();
+    std::fs::write(
+        oc_p1.join("p1.json"),
+        json!({"type":"tool","tool":"bash","sessionID":"oc-1","messageID":"m1","state":{"status":"error","input":{"command":"git stauts"},"error":"git: 'stauts' is not a git command."}}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        oc_p2.join("p2.json"),
+        json!({"type":"tool","tool":"bash","sessionID":"oc-1","messageID":"m2","state":{"status":"completed","input":{"command":"git status"},"output":"On branch main"}}).to_string(),
+    )
+    .unwrap();
+
+    let mut scan_cfg = RedactionConfig { pattern: zygo_config::builtin_patterns(), ..Default::default() };
+    scan_cfg.pattern.push(RedactionPattern {
+        id: "tracer_block".into(),
+        pattern: "TRACERBLOCK_[0-9]{6}".into(),
+        action: Action::Block,
+        description: String::new(),
+    });
+    let scan_compiled = compile(&scan_cfg).unwrap();
+    let scanned = scan_transcripts(
+        &TranscriptScanOpts {
+            claude_roots: vec![scan_dir.path().join("claude")],
+            opencode_roots: vec![oc_root],
+            repo_root: Some(repo_dir),
+            since_ts: None,
+        },
+        &scan_compiled,
+        &DeadlinePolicy::default(),
+    )
+    .unwrap();
+    assert_eq!(scanned.len(), 2, "{scanned:?}");
+    let cc_ev = scanned.iter().find(|e| e.session == "cc-1").unwrap();
+    match &cc_ev.kind {
+        FrictionKind::CliCorrection { program, failed_command, succeeded_command, error_kind } => {
+            assert_eq!(program, "curl");
+            assert!(!failed_command.contains(&key));
+            assert!(!succeeded_command.contains(&key));
+            assert!(failed_command.contains("[REDACTED:anthropic_api_key]"));
+            assert_eq!(*error_kind, CliErrorKind::UnknownFlag);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    let oc_ev = scanned.iter().find(|e| e.session == "oc-1").unwrap();
+    match &oc_ev.kind {
+        FrictionKind::CliCorrection { program, failed_command, succeeded_command, error_kind } => {
+            assert_eq!(program, "git");
+            assert_eq!(failed_command, "git stauts");
+            assert_eq!(succeeded_command, "git status");
+            assert_eq!(*error_kind, CliErrorKind::WrongSubcommand);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+}
+
+#[test]
+fn learn_content_capture_team_lock_profile_and_opencode_export() {
+    use std::sync::LazyLock;
+    use zygo_config::profile::Profile;
+    use zygo_config::RedactionConfig;
+    use zygo_redact::content::{Trie, Type};
+    use zygo_redact::learn::{scan_transcripts, CliErrorKind, FrictionKind, LearnStore, TranscriptScanOpts};
+    use zygo_redact::{compile, DeadlinePolicy};
+
+    static TEST_TRIE: LazyLock<Trie> = LazyLock::new(|| Trie::from_iter([("zorblax", Type::PROFANE & Type::MODERATE)]));
+
+    // Team lock ([learn] capture = false) overrides user [learn] capture = true and session override.
+    let d = TempDir::new().unwrap();
+    let up = Upstream::start();
+    let p = d.path();
+    std::fs::write(p.join("config.toml"), format!("{}\n[learn]\ncapture = true\n", BASE.replace("{URL}", &up.url()))).unwrap();
+    let paths = Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    };
+    let team_tbl: toml::Table = format!("{}\n[learn]\ncapture = false\n", BASE.replace("{URL}", &up.url())).parse().unwrap();
+    let cfg = load(&LoadContext { paths: paths.clone(), repo: None, team: Some(team_tbl) }).unwrap();
+    let limits = RedactLimits { content_trie: Some(&TEST_TRIE), ..generous() };
+    let h = Proxy::start_local_with(
+        Arc::new(cfg),
+        StartOpts {
+            usage_db: Some(paths.usage_db.clone()),
+            learn_dir: Some(paths.learn_dir()),
+            redact_limits: Some(limits.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let g = h
+        .create_session(SessionRequest {
+            agent: "claude-code".parse::<Agent>().unwrap(),
+            agent_version: "2.1.328".into(),
+            profile: None,
+            mode: LaunchMode::Key,
+            repo: None,
+            work: None,
+            stored_values: Vec::new(),
+            known_plugins: Default::default(),
+            plugin_set: None,
+        })
+        .unwrap();
+    h.session(&g.session).unwrap().set_learn_capture(Some(true));
+    let t = T { d, up, h };
+    let r = post(&t, &g, M, &body(json!([{"role":"user","content":"zorblax"}])), &[]);
+    assert_eq!(r.0, 200, "unexpected status with body: {}", String::from_utf8_lossy(&r.2));
+    assert!(!paths.learn_dir().exists(), "team lock must keep capture disabled");
+
+    // Profile [profile.p] learn_capture = true enables capture; set_learn_capture(Some(false)) disables it.
+    let d2 = TempDir::new().unwrap();
+    let up2 = Upstream::start();
+    let p2 = d2.path();
+    std::fs::write(p2.join("config.toml"), format!("{}\n[profile.p]\nlearn_capture = true\n", BASE.replace("{URL}", &up2.url()))).unwrap();
+    let paths2 = Paths {
+        config_file: p2.join("config.toml"),
+        cache_dir: p2.join("cache"),
+        data_dir: p2.join("data"),
+        sessions_dir: p2.join("cache/sessions"),
+        marketplaces_dir: p2.join("cache/marketplaces"),
+        plugin_store: p2.join("data/plugins"),
+        approvals_file: p2.join("data/approvals.toml"),
+        usage_db: p2.join("data/usage.db"),
+    };
+    let cfg2 = load(&LoadContext { paths: paths2.clone(), repo: None, team: None }).unwrap();
+    let h2 = Proxy::start_local_with(
+        Arc::new(cfg2),
+        StartOpts { usage_db: Some(paths2.usage_db.clone()), learn_dir: Some(paths2.learn_dir()), redact_limits: Some(limits), ..Default::default() },
+    )
+    .unwrap();
+    let g2 = h2
+        .create_session(SessionRequest {
+            agent: "claude-code".parse::<Agent>().unwrap(),
+            agent_version: "2.1.328".into(),
+            profile: Some(Profile { name: "p".into(), learn_capture: Some(toml::Value::Boolean(true)), ..Default::default() }),
+            mode: LaunchMode::Key,
+            repo: None,
+            work: None,
+            stored_values: Vec::new(),
+            known_plugins: Default::default(),
+            plugin_set: None,
+        })
+        .unwrap();
+    let t2 = T { d: d2, up: up2, h: h2 };
+    assert_eq!(post(&t2, &g2, M, &body(json!([{"role":"user","content":"zorblax"}])), &[]).0, 200);
+    assert_eq!(LearnStore::new(paths2.learn_dir()).read_all().unwrap().len(), 1);
+    t2.h.session(&g2.session).unwrap().set_learn_capture(Some(false));
+    assert_eq!(post(&t2, &g2, M, &body(json!([{"role":"user","content":"again zorblax"}])), &[]).0, 200);
+    assert_eq!(LearnStore::new(paths2.learn_dir()).read_all().unwrap().len(), 1);
+
+    // OpenCode export JSON + checkout tree change (git checkout) suppresses cli_correction.
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("r");
+    std::fs::create_dir_all(&repo).unwrap();
+    let oc_export = tmp.path().join("opencode/export");
+    std::fs::create_dir_all(&oc_export).unwrap();
+    std::fs::write(
+        oc_export.join("session.json"),
+        json!({
+            "info": { "id": "oc-exp", "directory": repo, "time": { "created": 1765880000 } },
+            "messages": [
+                {
+                    "info": { "id": "m1", "time": { "created": 1765880001 } },
+                    "parts": [
+                        { "tool": "shell", "state": { "status": "error", "input": { "command": "cargo clippy --bad" }, "error": "unexpected argument '--bad'" } },
+                        { "tool": "shell", "state": { "status": "completed", "input": { "command": "git checkout -- src/lib.rs" }, "output": "" } },
+                        { "tool": "shell", "state": { "status": "completed", "input": { "command": "cargo clippy --all" }, "output": "ok" } },
+                        { "tool": "shell", "state": { "status": "error", "input": { "command": "pytest --no-such" }, "error": "unrecognized arguments: --no-such" } },
+                        { "tool": "shell", "state": { "status": "completed", "input": { "command": "pytest -q" }, "output": "1 passed" } }
+                    ]
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let compiled = compile(&RedactionConfig { pattern: zygo_config::builtin_patterns(), ..Default::default() }).unwrap();
+    let found = scan_transcripts(
+        &TranscriptScanOpts { claude_roots: vec![], opencode_roots: vec![tmp.path().join("opencode")], repo_root: Some(repo), since_ts: None },
+        &compiled,
+        &DeadlinePolicy::default(),
+    )
+    .unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(matches!(
+        &found[0].kind,
+        FrictionKind::CliCorrection { program, error_kind: CliErrorKind::UnknownFlag, .. } if program == "pytest"
+    ));
 }

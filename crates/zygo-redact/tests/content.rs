@@ -102,7 +102,8 @@ fn messages_shape_filters_user_text_only() {
     want["messages"][0]["content"] = json!("say 🤬");
     want["messages"][2]["content"][0]["text"] = json!("a 🤬 b");
     assert_eq!(b, want);
-    assert_eq!(f, ContentFindings { counts: counts(&[("content_profane", 2)]), changed: true });
+    assert_eq!(f.counts, counts(&[("content_profane", 2)]));
+    assert!(f.changed);
 }
 
 #[test]
@@ -474,7 +475,7 @@ fn timeout_at_64_kib_mid_body_fails_open_and_is_not_cached() {
     let f = filter(&mut b, cc(), &c, &mut k, Duration::ZERO);
     assert_eq!(b["messages"][0]["content"], "first 🤬");
     assert_eq!(b["messages"][1], orig["messages"][1]);
-    assert_eq!(f, ContentFindings { counts: counts(&[("content_profane", 1), ("content_timeout", 1)]), changed: true });
+    assert_eq!((f.counts, f.changed), (counts(&[("content_profane", 1), ("content_timeout", 1)]), true));
     assert_eq!(k.scan_count(), 2);
     let mut b = orig.clone();
     let f = filter(&mut b, cc(), &c, &mut k, LONG);
@@ -510,7 +511,7 @@ fn timeout_after_256_classifications() {
     for n in 1..=2 {
         let mut b = orig.clone();
         let f = filter(&mut b, cc(), &c, &mut k, Duration::ZERO);
-        assert_eq!((b == orig, f), (true, ContentFindings { counts: counts(&[("content_timeout", 1)]), changed: false }));
+        assert_eq!((b == orig, f.counts, f.changed), (true, counts(&[("content_timeout", 1)]), false));
         assert_eq!(k.scan_count(), n);
     }
     let mut b = orig.clone();
@@ -590,4 +591,35 @@ fn lookup_delay_seams_are_test_hooks_only() {
         }
         assert_eq!(seen, 3, "{file}");
     }
+}
+
+#[test]
+fn matched_tokens_record_only_changed_lowercased_tokens_and_preserve_cache() {
+    use std::collections::BTreeSet;
+    let c = compiled(&[], &[], R);
+    let mut k = cache();
+    let orig = user(json!("Zorblax drabwick glimfen zorblax clean"));
+    let mut b1 = orig.clone();
+    let f1 = filter_with_trie(&mut b1, cc(), &c, &mut k, LONG, &TRIE);
+    assert!(f1.changed);
+    assert_eq!(
+        f1.matched_tokens,
+        BTreeMap::from([
+            ("content_offensive".to_string(), BTreeSet::from(["drabwick".to_string()])),
+            ("content_profane".to_string(), BTreeSet::from(["zorblax".to_string()])),
+            ("content_sexual".to_string(), BTreeSet::from(["glimfen".to_string()])),
+        ])
+    );
+
+    // Cache hit returns identical matched_tokens.
+    let mut b2 = orig.clone();
+    let f2 = filter_with_trie(&mut b2, cc(), &c, &mut k, LONG, &TRIE);
+    assert_eq!(f1, f2);
+
+    // No-op replacement does not alter text and leaves matched_tokens empty.
+    let noop = compiled(&["plimsoq"], &[], "plimsoq");
+    let mut b3 = user(json!("plimsoq"));
+    let f3 = filter(&mut b3, cc(), &noop, &mut cache(), LONG);
+    assert!(!f3.changed);
+    assert!(f3.matched_tokens.is_empty());
 }

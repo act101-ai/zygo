@@ -111,7 +111,7 @@ pub(crate) fn app(served: Served, opts: StartOpts, body_idle: Option<Duration>) 
     let pipeline = Pipeline::new(opts.keys.clone());
     let inflight_bytes = usize::try_from(cfg.config.proxy.max_inflight_mib).unwrap_or(usize::MAX).saturating_mul(1 << 20).min(Semaphore::MAX_PERMITS);
     Ok(Arc::new(App {
-        sessions: Sessions::new(cfg.config.proxy.redaction_cache_mib, opts.clock.clone(), usage_note),
+        sessions: Sessions::new(cfg.config.proxy.redaction_cache_mib, opts.clock.clone(), usage_note, opts.learn_dir),
         served: Arc::new(RwLock::new(Arc::new(served))),
         clock: opts.clock,
         pipeline: Arc::new(pipeline),
@@ -168,6 +168,8 @@ pub struct StartOpts {
     pub team_plugins: Option<TeamPlugins>,
     /// The usage database (§14); `None` (default): no usage rows.
     pub usage_db: Option<PathBuf>,
+    /// Friction-learning directory (`Paths::learn_dir`); `None` (default): live friction capture writes nothing.
+    pub learn_dir: Option<PathBuf>,
     /// The in-flight memory wait before `503 zygo_busy` (§7.3); default `BUSY_WAIT`.
     pub busy_wait: Duration,
     /// Upstream host names resolved to these addresses; they count as loopback and the client uses no proxy.
@@ -217,6 +219,7 @@ impl Default for StartOpts {
             keys: Arc::new(SystemKeys),
             team_plugins: None,
             usage_db: None,
+            learn_dir: None,
             busy_wait: BUSY_WAIT,
             #[cfg(feature = "test-hooks")]
             upstream_test: None,

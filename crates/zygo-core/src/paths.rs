@@ -71,6 +71,11 @@ impl Paths {
         self.cache_dir.join("workspaces")
     }
 
+    /// The friction-learning directory (D5, D12): `<cache_dir>/learn`.
+    pub fn learn_dir(&self) -> PathBuf {
+        self.cache_dir.join("learn")
+    }
+
     /// The directory of Claude account `name` (auth providers design A§5.5): `<data_dir>/auth/claude/<name>`, the
     /// `CLAUDE_CONFIG_DIR` that Claude Code launches with. The caller passes a name that [`valid_account_name`] accepts.
     pub fn claude_account_dir(&self, name: &str) -> PathBuf {
@@ -176,5 +181,20 @@ mod tests {
             usage_db: "/d/usage.db".into(),
         };
         assert_eq!(p.claude_account_dir("work"), Path::new("/d").join("auth").join("claude").join("work"));
+    }
+
+    #[test]
+    fn learn_dir_is_under_the_cache_dir() {
+        let p = Paths {
+            config_file: "/c/config.toml".into(),
+            cache_dir: "/c".into(),
+            data_dir: "/d".into(),
+            sessions_dir: "/c/sessions".into(),
+            marketplaces_dir: "/c/m".into(),
+            plugin_store: "/d/plugins".into(),
+            approvals_file: "/d/approvals.toml".into(),
+            usage_db: "/d/usage.db".into(),
+        };
+        assert_eq!(p.learn_dir(), Path::new("/c").join("learn"));
     }
 }
