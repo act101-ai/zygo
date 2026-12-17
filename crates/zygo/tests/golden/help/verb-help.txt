@@ -14,6 +14,7 @@ marketplace [list|add|update|remove …] — Plugin marketplaces
 profile [<name>|none] — Default profile (now: none)
 compact-tool on|off — The `compact` MCP tool (now: on)
 statusline [line1|drop|icons|line2|color|program …] — Status line settings (now: default)
+learn [capture [on|off|reset]|clear] — Scan friction rules and switch live capture (now: capture off)
 down [--now] [--timeout <dur>] [--wait] [--all] [--] [<name>] — zygo down: stop the workspace of this folder or of <name>, in the foreground (detached from an agent or from a pane of that workspace). /zygo:down takes only --now and stops the workspace of this session, detached
 ls — One line per workspace with its state
 workspace [approve [--yes] [--digest <hex>]] — Status of this session's or this folder's workspace; approve: approve this repository's workspace files on this machine

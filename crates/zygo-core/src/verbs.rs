@@ -29,7 +29,7 @@ pub struct VerbSpec {
 const PLAIN: VerbSpec =
     VerbSpec { name: "", args: "", summary: "", scope: Scope::None, slash_args: None, slash_body: None, shell_fallback: true, raw_args: false };
 
-static SPECS: [VerbSpec; 20] = [
+static SPECS: [VerbSpec; 21] = [
     VerbSpec { name: "help", args: "[<verb>]", summary: "Every verb with its arguments and current value; with a verb, its details", scope: Scope::None, ..PLAIN },
     VerbSpec { name: "status", args: "", summary: "As `zygo status`", scope: Scope::None, ..PLAIN },
     VerbSpec { name: "usage", args: "", summary: "The session's savings", scope: Scope::None, ..PLAIN },
@@ -64,6 +64,13 @@ static SPECS: [VerbSpec; 20] = [
     VerbSpec { name: "profile", args: "[<name>|none]", summary: "Default profile", scope: Scope::NextLaunch, ..PLAIN },
     VerbSpec { name: "compact-tool", args: "on|off", summary: "The `compact` MCP tool", scope: Scope::NextLaunch, ..PLAIN },
     VerbSpec { name: "statusline", args: "[line1|drop|icons|line2|color|program …]", summary: "Status line settings", scope: Scope::SessionSave, ..PLAIN },
+    VerbSpec {
+        name: "learn",
+        args: "[capture [on|off|reset]|clear]",
+        summary: "Scan friction rules and switch live capture",
+        scope: Scope::SessionSave,
+        ..PLAIN
+    },
     VerbSpec {
         name: "down",
         args: "[--now] [--timeout <dur>] [--wait] [--all] [--] [<name>]",

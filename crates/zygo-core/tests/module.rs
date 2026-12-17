@@ -155,6 +155,7 @@ fn module_declarations_match_rule_4() {
                 "marketplace",
                 "profile",
                 "compact-tool",
+                "learn",
                 "decision",
                 "mail",
             ],

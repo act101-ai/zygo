@@ -56,6 +56,7 @@ fn help_lists_every_command() {
         "units",
         "compact-tool",
         "statusline",
+        "learn",
         "mcp",
         "hook",
         "up",
@@ -73,7 +74,7 @@ fn help_lists_every_command() {
 
 #[test]
 fn every_command_exists() {
-    let cmds = "claude|opencode|serve|serve token new|serve reload|status|doctor|compact|profile list|profile show|profile use|work|work report|usage|marketplace add|marketplace list|marketplace update|marketplace remove|plugins list|plugins sync|plugins enable|plugins disable|plugins approve|plugin check|auth|config show|config check|update|help|results|redaction|guards|units|compact-tool|statusline|mcp|hook|up|down|ls|attach|loadout list|workspace|ws forget|ws forget-pane|ws snapshot|decision";
+    let cmds = "claude|opencode|serve|serve token new|serve reload|status|doctor|compact|profile list|profile show|profile use|work|work report|usage|marketplace add|marketplace list|marketplace update|marketplace remove|plugins list|plugins sync|plugins enable|plugins disable|plugins approve|plugin check|auth|config show|config check|update|help|results|redaction|guards|units|compact-tool|statusline|learn|learn clear|learn capture|mcp|hook|up|down|ls|attach|loadout list|workspace|ws forget|ws forget-pane|ws snapshot|decision";
     for c in cmds.split('|') {
         let mut argv: Vec<&str> = c.split(' ').collect();
         argv.push("--help");
@@ -122,13 +123,14 @@ fn help_down_describes_both_forms() {
 #[test]
 fn flags() {
     let h = help_of(&["claude"]);
-    for f in ["--profile", "--server", "--compact", "--yolo", "--config-dir"] {
+    for f in ["--profile", "--server", "--compact", "--learn-capture", "--yolo", "--config-dir"] {
         assert!(h.contains(f), "claude lacks {f}");
     }
     // A§5.8: `--passthrough` is removed; the help does not list it.
     assert!(!h.contains("--passthrough"), "{h}");
     assert!(h.contains("Claude Code config directory (sets CLAUDE_CONFIG_DIR)"));
     let o = help_of(&["opencode"]);
+    assert!(o.contains("--learn-capture"), "opencode lacks --learn-capture");
     assert!(!o.contains("--passthrough"));
     assert!(!o.contains("--config-dir"));
     let h = help_of(&["marketplace", "add"]);
@@ -156,7 +158,7 @@ fn marketplace_add_with_a_repeated_enable_prints_the_usage_error_that_names_the_
 
 #[test]
 fn verbs_match_spec() {
-    let want: [(&str, &str); 20] = [
+    let want: [(&str, &str); 21] = [
         ("help", "[<verb>]"),
         ("status", ""),
         ("usage", ""),
@@ -172,6 +174,7 @@ fn verbs_match_spec() {
         ("profile", "[<name>|none]"),
         ("compact-tool", "on|off"),
         ("statusline", "[line1|drop|icons|line2|color|program …]"),
+        ("learn", "[capture [on|off|reset]|clear]"),
         ("down", "[--now] [--timeout <dur>] [--wait] [--all] [--] [<name>]"),
         ("ls", ""),
         ("workspace", "[approve [--yes] [--digest <hex>]]"),
@@ -202,6 +205,7 @@ fn verbs_match_spec() {
             "profile",
             "compact-tool",
             "statusline",
+            "learn",
             "down",
             "ls",
             "workspace",

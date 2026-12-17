@@ -12,7 +12,7 @@ use zygo_workspace::state::MemberRecord;
 
 use super::super::compact::{parse_window, Change};
 use super::super::{bad_compact, member, print_err, terminal};
-use super::{connect_approval, ResumeFlags, Shim};
+use super::{connect_approval, parse_learn_capture_flag, ResumeFlags, Shim};
 
 #[derive(Args)]
 pub(crate) struct Launch {
@@ -31,6 +31,9 @@ pub(crate) struct Launch {
     /// The work graph program that line 2 of the status line shows (SL§6.6)
     #[arg(long)]
     pub(crate) statusline_program: Option<String>,
+    /// Live friction capture: on or off
+    #[arg(long, value_name = "on|off")]
+    pub(crate) learn_capture: Option<String>,
     /// A stored `zygo compact on` of a saved member (`ws::compact_cleared`); never a flag.
     #[arg(skip)]
     pub(crate) compact_cleared: bool,
@@ -100,6 +103,7 @@ pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) 
             _ => return Err(bad_compact(this_client().spec().verb, v)),
         },
     };
+    let learn_capture = parse_learn_capture_flag(this_client().spec().verb, l.learn_capture.as_deref())?;
     if let Some(d) = l.config_dir.as_deref() {
         set_config_dir(&mut env, d, &cwd)?;
     }
@@ -110,6 +114,7 @@ pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) 
     o.server = l.server.clone();
     o.compact = compact;
     o.statusline_program = l.statusline_program.clone();
+    o.learn_capture = learn_capture;
     o.compact_cleared = l.compact_cleared;
     o.yolo = l.yolo;
     o.definition = l.definition.clone();
@@ -140,6 +145,7 @@ pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
         server: l.server.clone(),
         compact: super::super::ws::effective_compact(rec),
         statusline_program: l.statusline_program.clone(),
+        learn_capture: None,
         compact_cleared: super::super::ws::compact_cleared(rec),
         yolo: l.yolo,
         config_dir: if resumed { None } else { l.config_dir.clone() },
@@ -218,6 +224,7 @@ mod tests {
             compact: compact.map(String::from),
             compact_cleared: false,
             statusline_program: None,
+            learn_capture: None,
             yolo: true,
             config_dir: None,
             name: None,
@@ -394,5 +401,14 @@ mod tests {
         assert_eq!((s.profile.as_deref(), s.pool, s.server.as_deref()), (Some("p"), false, Some("https://s.invalid")));
         assert_eq!((s.compact.as_deref(), s.yolo, s.config_dir.as_deref()), (Some("600k"), true, Some("~/cc")));
         assert_eq!(s.args, ["-p", "hi"]);
+    }
+
+    #[test]
+    fn learn_capture_flag_reaches_launch_opts_and_rejects_bad_values() {
+        assert_eq!(opts(&args(None)).unwrap().learn_capture, None);
+        assert_eq!(opts(&Launch { learn_capture: Some("on".into()), ..args(None) }).unwrap().learn_capture, Some(true));
+        assert_eq!(opts(&Launch { learn_capture: Some("off".into()), ..args(None) }).unwrap().learn_capture, Some(false));
+        let e = opts(&Launch { learn_capture: Some("maybe".into()), ..args(None) }).err().unwrap();
+        assert!(e.contains("--learn-capture") && e.contains("on or off"), "{e}");
     }
 }

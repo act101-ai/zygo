@@ -35,6 +35,7 @@ pub const VERBS: &[&str] = &[
     "profile",
     "compact-tool",
     "statusline",
+    "learn",
     "down",
     "ls",
     "workspace",

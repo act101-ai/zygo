@@ -53,6 +53,7 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         // The toggle verb of the plugin `zygo-compact` (PH-16): it writes the `[features]` key `compact_tool` of the
         // user config, which is core state (D21).
         verb("compact-tool"),
+        verb("learn"),
         verb("decision"),
         // The verb of the plugin `zygo-mail` (PH-21): the plugin owns its command line, the workspace lookup, `watch`, the
         // local forms, `sync` and the sends to `<name>@<host>` (PH-22, PH-23; `plugins/zygo-mail/src/`).

@@ -60,11 +60,12 @@ pub static VERBS: &[Verb] = &[
     Verb { spec: &VERB_SPECS[12], handler: super::profile::verb, now: Some(super::help::now_profile) },
     Verb { spec: &VERB_SPECS[13], handler: super::compact_tool::verb, now: Some(super::help::now_compact_tool) },
     Verb { spec: &VERB_SPECS[14], handler: super::statusline::verb, now: Some(super::help::now_statusline) },
-    Verb { spec: &VERB_SPECS[15], handler: super::down::verb, now: None },
-    Verb { spec: &VERB_SPECS[16], handler: super::ls::verb, now: None },
-    Verb { spec: &VERB_SPECS[17], handler: super::workspace::verb, now: None },
-    Verb { spec: &VERB_SPECS[18], handler: super::decision::verb, now: None },
-    Verb { spec: &VERB_SPECS[19], handler: super::mail::verb, now: None },
+    Verb { spec: &VERB_SPECS[15], handler: super::learn::verb, now: Some(super::help::now_learn) },
+    Verb { spec: &VERB_SPECS[16], handler: super::down::verb, now: None },
+    Verb { spec: &VERB_SPECS[17], handler: super::ls::verb, now: None },
+    Verb { spec: &VERB_SPECS[18], handler: super::workspace::verb, now: None },
+    Verb { spec: &VERB_SPECS[19], handler: super::decision::verb, now: None },
+    Verb { spec: &VERB_SPECS[20], handler: super::mail::verb, now: None },
 ];
 
 /// One session setting (§17.1, §6.1 layer 7).
@@ -80,6 +81,8 @@ pub enum Setting {
     },
     /// One key of the session `statusline` value (status line design SL§6.5).
     Statusline(StatuslineChange),
+    /// `[learn] capture` (D12): `Some(true|false)` sets the session override, `None` resets it.
+    LearnCapture(Option<bool>),
 }
 
 /// One change of `zygo statusline` (SL§6.5): the new value of one key, or `None` for `reset`, which removes the
@@ -192,6 +195,7 @@ impl Setting {
                 o.guards.insert(guard.clone(), level.clone());
             }
             Setting::Statusline(c) => o.statusline = c.apply(o.statusline.take()),
+            Setting::LearnCapture(b) => o.learn_capture = *b,
         }
     }
 
@@ -212,6 +216,8 @@ impl Setting {
             Setting::RedactionContent(b) => set_user_key(config_file, &["features", "redaction", "content"], *b),
             Setting::Guard { guard, level } => set_user_key(config_file, &["guards", guard], level.as_str()),
             Setting::Statusline(c) => c.save(config_file),
+            Setting::LearnCapture(Some(b)) => set_user_key(config_file, &["learn", "capture"], *b),
+            Setting::LearnCapture(None) => remove_user_key(config_file, &["learn", "capture"]),
         }
     }
 }
@@ -275,6 +281,7 @@ pub(crate) fn with_session(b: Merged, dir: Option<&SessionDir>) -> (Merged, BTre
         Overrides { results_threshold: o.results_threshold, ..Default::default() },
         Overrides { redaction_content: o.redaction_content, ..Default::default() },
         Overrides { work_units: o.work_units, ..Default::default() },
+        Overrides { learn_capture: o.learn_capture, ..Default::default() },
     ];
     for one in toggles {
         if let Ok(next) = cur.with_overrides(&one) {

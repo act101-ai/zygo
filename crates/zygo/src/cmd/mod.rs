@@ -25,6 +25,7 @@ pub mod guards;
 pub mod help;
 pub mod hook;
 pub mod init;
+pub mod learn;
 pub mod loadout;
 pub mod ls;
 pub mod mail;
@@ -470,6 +471,8 @@ enum Cmd {
     CompactTool(VerbArgs),
     /// Status line settings
     Statusline(VerbArgs),
+    /// Scan friction rules, clear captures, or switch live capture
+    Learn(learn::LearnArgs),
     /// Start or restore the workspace of this repository
     Up(up::UpArgs),
     /// Stop the workspace of this folder or of <name>: drain, snapshot, stop; in the foreground, detached when run from an agent or from a pane of that workspace
