@@ -928,3 +928,101 @@ fn shaped_bash_writes_learn_meta_only_when_capture_active() {
     assert_eq!(meta["command"], "git status");
     assert_ne!(meta["shaper"], "size");
 }
+
+#[test]
+fn custom_declarative_filter_shapes_trim_in_paths_and_skips_reuse_or_structured() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    use zygo_core::paths::Paths;
+    use zygo_core::plugin_set::{ActivePlugin, ActiveSet};
+
+    let claude = "claude-code".parse::<Agent>().unwrap();
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().to_path_buf();
+    let paths = Paths {
+        config_file: home.join("config.toml"),
+        cache_dir: home.join("cache"),
+        data_dir: home.join("data"),
+        sessions_dir: home.join("cache/sessions"),
+        marketplaces_dir: home.join("cache/marketplaces"),
+        plugin_store: home.join("data/plugins"),
+        approvals_file: home.join("data/approvals.toml"),
+        usage_db: home.join("data/usage.db"),
+    };
+    std::fs::create_dir_all(&paths.data_dir).unwrap();
+    zygo_usage::Store::open(&paths.usage_db).unwrap();
+
+    let store_dir = trim::test_default_set::built_dir().join("zygo-shaping");
+    let wasm = std::fs::read(store_dir.join("zygo/plugin.wasm")).expect("zygo-shaping built");
+    let mut h = DefaultHasher::new();
+    wasm.hash(&mut h);
+    let digest = format!("{:016x}", h.finish());
+
+    let custom_cfg = r#"
+schema_version = 1
+
+[filters.widget-cli]
+commands = [{ program = "widget" }, { program = "cat" }]
+confirm_summary = ["^Widget summary: .*$"]
+hide_lines = ["^progress: .*$"]
+note_label = "progress"
+"#;
+
+    let active = ActiveSet {
+        set_id: "default".into(),
+        plugins: vec![ActivePlugin {
+            name: "zygo-shaping".into(),
+            marketplace: "zygo-default-set".into(),
+            version: "1.0.0".into(),
+            digest,
+            interface: 1,
+            toggle: Some("results".into()),
+            store_dir,
+            config: custom_cfg.to_string(),
+        }],
+        toggles: vec!["results".into()],
+    };
+
+    let dir = SessionDir::new(paths.sessions_dir.join("s-custom"));
+    dir.create().unwrap();
+    SessionView { session: "s-custom".into(), agent: claude, results: true, shape: true, ..Default::default() }.save(&dir).unwrap();
+    active.save(&dir).unwrap();
+
+    let raw: String = (0..40).map(|i| format!("progress: processing item {i:03}\n")).collect::<String>() + "Widget summary: ok\n";
+    let opts = TrimOpts::default();
+
+    // Normal command: non-placed custom declarative filter runs after step 3 and shapes output.
+    let input = serde_json::to_vec(&bash(json!("widget run"), &raw, "")).unwrap();
+    let out = trim::trim_in_paths(&HookInput::parse(claude, &input).unwrap(), &dir, &paths, &opts).unwrap().to_stdout();
+    assert!(!out.is_empty(), "expected shaped output for custom declarative filter");
+    let stdout = resp(&out)["stdout"].as_str().unwrap().to_string();
+    assert!(stdout.contains("[zygo shaped this output: widget-cli."), "{stdout}");
+    assert!(stdout.contains("[zygo: 40 progress lines hidden]"), "{stdout}");
+    assert!(stdout.contains("Widget summary: ok"), "{stdout}");
+
+    // Structured output flag (D8): non-placed custom filter is skipped.
+    let dir_s = SessionDir::new(paths.sessions_dir.join("s-custom-structured"));
+    dir_s.create().unwrap();
+    SessionView { session: "s-custom-structured".into(), agent: claude, results: true, shape: true, ..Default::default() }.save(&dir_s).unwrap();
+    active.save(&dir_s).unwrap();
+    let input_s = serde_json::to_vec(&bash(json!("widget --json"), &raw, "")).unwrap();
+    let out_s = trim::trim_in_paths(&HookInput::parse(claude, &input_s).unwrap(), &dir_s, &paths, &opts).unwrap().to_stdout();
+    if !out_s.is_empty() {
+        let stdout_s = resp(&out_s)["stdout"].as_str().unwrap().to_string();
+        assert!(!stdout_s.contains("widget-cli"), "{stdout_s}");
+        assert!(!stdout_s.contains("progress lines hidden"), "{stdout_s}");
+    }
+
+    // Reuse command (`cat`, D8): non-placed custom filter is skipped.
+    let dir_r = SessionDir::new(paths.sessions_dir.join("s-custom-reuse"));
+    dir_r.create().unwrap();
+    SessionView { session: "s-custom-reuse".into(), agent: claude, results: true, shape: true, ..Default::default() }.save(&dir_r).unwrap();
+    active.save(&dir_r).unwrap();
+    let input_r = serde_json::to_vec(&bash(json!("cat out.log"), &raw, "")).unwrap();
+    let out_r = trim::trim_in_paths(&HookInput::parse(claude, &input_r).unwrap(), &dir_r, &paths, &opts).unwrap().to_stdout();
+    if !out_r.is_empty() {
+        let stdout_r = resp(&out_r)["stdout"].as_str().unwrap().to_string();
+        assert!(!stdout_r.contains("widget-cli"), "{stdout_r}");
+        assert!(!stdout_r.contains("progress lines hidden"), "{stdout_r}");
+    }
+}
