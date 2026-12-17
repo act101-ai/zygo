@@ -99,6 +99,8 @@ fn req() -> SessionRequest {
         mode: LaunchMode::Key,
         repo: None,
         work: Some("ENG-42".into()),
+        pane_learn_capture: None,
+        learn_capture: None,
         stored_values: Vec::new(),
         known_plugins: Default::default(),
         plugin_set: None,
@@ -642,7 +644,7 @@ fn settings_patch_merges() {
     let u = h.url();
     let g = h.create_session(req()).unwrap();
     let k = client(&h, &g, &d);
-    let off = SessionSettings { redaction_content: Some(false) };
+    let off = SessionSettings { redaction_content: Some(false), ..Default::default() };
     assert_eq!(k.set_settings(&off).unwrap(), off);
     let s = h.session(&g.session).unwrap();
     assert_eq!(s.settings().redaction_content, Some(false));
@@ -665,6 +667,59 @@ fn settings_patch_refuses_team_set_key() {
     assert!(r.1["error"]["message"].as_str().unwrap().contains("features.redaction.content"), "{}", r.1);
     assert_eq!(st(r), (403, json!("zygo_setting_refused")));
     assert_eq!(h.session(&g.session).unwrap().settings().redaction_content, None);
+}
+
+#[test]
+fn settings_patch_handles_learn_capture_and_team_lock() {
+    let d = TempDir::new().unwrap();
+    let (h, _c, _, _) = start(cfg(&d));
+    let raw = Raw::new();
+    let u = h.url();
+    let g = h.create_session(req()).unwrap();
+    let s = h.session(&g.session).unwrap();
+    assert!(!s.learn_capture());
+
+    let r_on = raw.call(&u, "PATCH", &sp_set(&g), &sess(&g), j(json!({"learn_capture": true})));
+    assert_eq!(r_on.0, 200, "{}", r_on.1);
+    assert_eq!(r_on.1["learn_capture"], json!(true));
+    assert!(s.learn_capture());
+
+    let r_off = raw.call(&u, "PATCH", &sp_set(&g), &sess(&g), j(json!({"learn_capture": false})));
+    assert_eq!(r_off.0, 200, "{}", r_off.1);
+    assert_eq!(r_off.1["learn_capture"], json!(false));
+    assert!(!s.learn_capture());
+
+    let r_reset = raw.call(&u, "PATCH", &sp_set(&g), &sess(&g), j(json!({"learn_capture": null})));
+    assert_eq!(r_reset.0, 200, "{}", r_reset.1);
+    assert!(r_reset.1.get("learn_capture").is_none(), "{}", r_reset.1);
+    assert!(!s.learn_capture());
+
+    assert_eq!(st(raw.call(&u, "PATCH", &sp_set(&g), &sess(&g), j(json!({"learn_capture": "no"})))), (400, json!("zygo_bad_request")));
+
+    // Team lock [learn] capture = false refuses learn_capture = true with 403.
+    let d_team = TempDir::new().unwrap();
+    let m_lock = load(&ctx(&d_team, Some("[learn]\ncapture = false\n"))).unwrap();
+    let (ht, _ct, _, _) = start(m_lock);
+    let gt = ht.create_session(req()).unwrap();
+    let rt = raw.call(&ht.url(), "PATCH", &sp_set(&gt), &sess(&gt), j(json!({"learn_capture": true})));
+    assert_eq!(st(rt), (403, json!("zygo_setting_refused")));
+    assert!(!ht.session(&gt.session).unwrap().learn_capture());
+}
+
+#[test]
+fn session_request_resolves_pane_and_cli_learn_capture() {
+    let d = TempDir::new().unwrap();
+    let (h, _c, _, _) = start(cfg(&d));
+    let gp = h.create_session(SessionRequest { pane_learn_capture: Some(true), ..req() }).unwrap();
+    assert!(h.session(&gp.session).unwrap().learn_capture());
+    let gf = h.create_session(SessionRequest { pane_learn_capture: Some(true), learn_capture: Some(false), ..req() }).unwrap();
+    assert!(!h.session(&gf.session).unwrap().learn_capture());
+
+    let d_team = TempDir::new().unwrap();
+    let m_lock = load(&ctx(&d_team, Some("[learn]\ncapture = false\n"))).unwrap();
+    let (ht, _ct, _, _) = start(m_lock);
+    let gt = ht.create_session(SessionRequest { pane_learn_capture: Some(true), learn_capture: Some(true), ..req() }).unwrap();
+    assert!(!ht.session(&gt.session).unwrap().learn_capture());
 }
 
 #[test]

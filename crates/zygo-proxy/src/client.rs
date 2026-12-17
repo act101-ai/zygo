@@ -227,6 +227,11 @@ impl SessionClient {
         self.call(reqwest::Method::PATCH, "settings", Some(body))
     }
 
+    /// `PATCH …/settings` clearing `learn_capture` (`{"learn_capture": null}`) back to launch/config layers.
+    pub fn reset_learn_capture(&self) -> Result<SessionSettings, ClientError> {
+        self.call(reqwest::Method::PATCH, "settings", Some(json!({ "learn_capture": Value::Null })))
+    }
+
     fn call<T: DeserializeOwned>(&self, m: reqwest::Method, leaf: &str, body: Option<Value>) -> Result<T, ClientError> {
         let url = self.base.join(&format!("v1/zygo/sessions/{}/{leaf}", self.session)).map_err(|_| session_err("invalid session id"))?;
         let mut rb = self.http.request(m, url).header("authorization", format!("Bearer {}", self.token)).header("x-zygo-session", &self.session);

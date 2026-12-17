@@ -444,11 +444,16 @@ pub fn set_session(ctx: &VerbCtx, m: &Merged, c: SessionChange) -> anyhow::Resul
         Err(e) => return Err(anyhow!("zygo {verb}: cannot read {e:#}")),
     };
     // The client is built before any write: a session dir it cannot use changes nothing.
-    let client = match setting {
-        Setting::RedactionContent(_) => {
-            Some(SessionClient::from_session_dir(&dir.root).map_err(|e| anyhow!("redaction failed: {e}"))?.timeout(client_timeout(ctx.slash)))
-        }
+    let client_label = match &setting {
+        Setting::RedactionContent(_) => Some("redaction"),
+        Setting::LearnCapture(_) => Some("learn"),
         _ => None,
+    };
+    let client = match client_label {
+        Some(label) => {
+            Some(SessionClient::from_session_dir(&dir.root).map_err(|e| anyhow!("{label} failed: {e}"))?.timeout(client_timeout(ctx.slash)))
+        }
+        None => None,
     };
     // From the bytes read above, by the parse rule of `Overrides::load`: the file is opened once (M4 review round 3).
     let mut next = Overrides::parse(old.as_deref());
@@ -465,14 +470,20 @@ pub fn set_session(ctx: &VerbCtx, m: &Merged, c: SessionChange) -> anyhow::Resul
     };
     next.save(dir).map_err(&undo_config)?;
     let mut lost: Option<ClientError> = None;
-    if let (Some(client), Setting::RedactionContent(b)) = (client, &setting) {
-        match client.set_settings(&SessionSettings { redaction_content: Some(*b) }) {
+    let patch_res = match (&client, &setting) {
+        (Some(c), Setting::RedactionContent(b)) => Some(c.set_settings(&SessionSettings { redaction_content: Some(*b), ..Default::default() })),
+        (Some(c), Setting::LearnCapture(Some(b))) => Some(c.set_settings(&SessionSettings { learn_capture: Some(*b), ..Default::default() })),
+        (Some(c), Setting::LearnCapture(None)) => Some(c.reset_learn_capture()),
+        _ => None,
+    };
+    if let (Some(label), Some(res)) = (client_label, patch_res) {
+        match res {
             Ok(_) => {}
             // F5: only a clear refusal (an HTTP error status) is rolled back.
             Err(e @ ClientError::Reply { status, .. }) if !(200..300).contains(&status) => {
                 return Err(undo_config(match restore(dir, old) {
-                    Ok(()) => anyhow!("redaction failed: {e}"),
-                    Err(r) => anyhow!("redaction failed: {e}; restoring overrides.json failed: {r}"),
+                    Ok(()) => anyhow!("{label} failed: {e}"),
+                    Err(r) => anyhow!("{label} failed: {e}; restoring overrides.json failed: {r}"),
                 }));
             }
             // A lost PATCH keeps the new `overrides.json`, so it is mirrored (AU105).
@@ -481,7 +492,8 @@ pub fn set_session(ctx: &VerbCtx, m: &Merged, c: SessionChange) -> anyhow::Resul
     }
     let note = if mirror(ctx, dir, Mirror::Overrides).is_err() { NOT_SAVED } else { "" };
     if let Some(e) = lost {
-        return Err(anyhow!("redaction failed: {e}; the session may already use the new setting{note}"));
+        let label = client_label.unwrap_or("session");
+        return Err(anyhow!("{label} failed: {e}; the session may already use the new setting{note}"));
     }
     let done = format!("{verb} {} for this session", setting.session_words(&words));
     if !ctx.save {

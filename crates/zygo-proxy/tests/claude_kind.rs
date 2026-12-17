@@ -298,6 +298,8 @@ fn grant_profile(t: &T, agent: Agent, login: bool, profile: Option<Profile>) -> 
         mode: if login { LaunchMode::Login } else { LaunchMode::Key },
         repo: None,
         work: None,
+        pane_learn_capture: None,
+        learn_capture: None,
         stored_values: vec![],
         known_plugins: Default::default(),
         plugin_set: None,

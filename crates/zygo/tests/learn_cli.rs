@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{json, Value};
 use tempfile::TempDir;
-use zygo::cmd::learn::{self, LearnArgs};
+use zygo::cmd::learn;
 use zygo::cmd::verbs::VerbCtx;
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
@@ -410,14 +410,40 @@ fn learn_writes_atomically_only_with_output() {
 
 #[test]
 fn learn_capture_switches_live_capture_and_slash_parity() {
+    use std::sync::Arc;
+    use zygo_config::{load, LoadContext};
+    use zygo_core::Agent;
+    use zygo_proxy::session::{LaunchMode, SessionRequest};
+    use zygo_proxy::Proxy;
+
     let tmp = TempDir::new().unwrap();
     let home = tmp.path();
     fs::write(home.join("config.toml"), "").unwrap();
     let p = paths(home);
-    let sd_path = p.sessions_dir.join("S1");
+    let m = load(&LoadContext { paths: p.clone(), repo: None, team: None }).unwrap();
+    let h = Proxy::start_local(Arc::new(m)).unwrap();
+    let g = h
+        .create_session(SessionRequest {
+            agent: "claude-code".parse::<Agent>().unwrap(),
+            agent_version: "2.1.328".into(),
+            profile: None,
+            mode: LaunchMode::Key,
+            repo: None,
+            work: None,
+            pane_learn_capture: None,
+            learn_capture: None,
+            stored_values: vec![],
+            known_plugins: Default::default(),
+            plugin_set: None,
+        })
+        .unwrap();
+    let sd_path = p.sessions_dir.join(&g.session);
     let sd = SessionDir::new(sd_path.clone());
     sd.create().unwrap();
-    SessionView { session: "S1".into(), ..Default::default() }.save(&sd).unwrap();
+    sd.write_token(&g.token).unwrap();
+    fs::write(sd.url(), h.url().as_str()).unwrap();
+    SessionView { session: g.session.clone(), ..Default::default() }.save(&sd).unwrap();
+    assert!(!h.session(&g.session).unwrap().learn_capture());
 
     // Outside session: capture shows off; capture on without --save exits 2.
     let st = run_zygo(home, home, &["learn", "capture"], &[]);
@@ -440,28 +466,57 @@ fn learn_capture_switches_live_capture_and_slash_parity() {
     let cfg_after = fs::read_to_string(&p.config_file).unwrap();
     assert!(!cfg_after.contains("capture"), "{cfg_after}");
 
-    // Inside session: CLI and /zygo:learn produce identical replies and update overrides.json.
+    // Inside session: CLI and /zygo:learn produce identical replies, update overrides.json, AND patch the live proxy.
     let ses_on = run_zygo(home, home, &["learn", "capture", "on"], &[("ZYGO_SESSION_DIR", &sd_path)]);
     assert_eq!(ses_on.status.code(), Some(0), "{}", String::from_utf8_lossy(&ses_on.stderr));
     assert_eq!(String::from_utf8_lossy(&ses_on.stdout).trim_end(), "learn capture on for this session");
     assert_eq!(Overrides::load(&sd).learn_capture, Some(true));
+    assert!(h.session(&g.session).unwrap().learn_capture(), "proxy session learn_capture must turn on via PATCH");
 
     let slash_off = slash_learn(home, home, Some(&sd_path), "learn capture off");
     assert_eq!(slash_off, "learn capture off for this session");
     assert_eq!(Overrides::load(&sd).learn_capture, Some(false));
+    assert!(!h.session(&g.session).unwrap().learn_capture(), "proxy session learn_capture must turn off via PATCH");
 
     let slash_reset = slash_learn(home, home, Some(&sd_path), "learn capture reset");
     assert_eq!(slash_reset, "learn capture reset for this session");
     assert_eq!(Overrides::load(&sd).learn_capture, None);
+    assert!(!h.session(&g.session).unwrap().learn_capture());
 
-    // Direct Rust API seam: LearnArgs + learn::run.
-    let args = LearnArgs { all: true, min_occurrences: 2, ..Default::default() };
-    let _ = args;
+    // Direct Rust API seam: team lock (on proxy and config) refuses capture on and rolls back.
     let ctx = VerbCtx { slash: false, save: false, session_dir: Some(sd.clone()), paths: p.clone() };
     let team_lock: toml::Table = "[learn]\ncapture = false\n".parse().unwrap();
     let err = learn::run(&ctx, &["capture".into(), "on".into()], Some(team_lock)).unwrap_err();
     assert!(err.to_string().contains("team config"), "{err}");
     assert_eq!(Overrides::load(&sd).learn_capture, None);
+
+    // Team-locked proxy (403 Refusal) rolls back overrides.json and --save config.toml.
+    let m_lock = load(&LoadContext { paths: p.clone(), repo: None, team: Some("[learn]\ncapture = false\n".parse().unwrap()) }).unwrap();
+    let h_lock = Proxy::start_local(Arc::new(m_lock)).unwrap();
+    let g_lock = h_lock
+        .create_session(SessionRequest {
+            agent: "claude-code".parse::<Agent>().unwrap(),
+            agent_version: "2.1.328".into(),
+            profile: None,
+            mode: LaunchMode::Key,
+            repo: None,
+            work: None,
+            pane_learn_capture: None,
+            learn_capture: None,
+            stored_values: vec![],
+            known_plugins: Default::default(),
+            plugin_set: None,
+        })
+        .unwrap();
+    let sd_lock = SessionDir::new(p.sessions_dir.join(&g_lock.session));
+    sd_lock.create().unwrap();
+    sd_lock.write_token(&g_lock.token).unwrap();
+    fs::write(sd_lock.url(), h_lock.url().as_str()).unwrap();
+    let ctx_lock = VerbCtx { slash: false, save: true, session_dir: Some(sd_lock.clone()), paths: p.clone() };
+    let err_proxy = learn::run(&ctx_lock, &["capture".into(), "on".into()], None).unwrap_err();
+    assert!(err_proxy.to_string().contains("learn failed"), "{err_proxy}");
+    assert_eq!(Overrides::load(&sd_lock).learn_capture, None);
+    assert!(!fs::read_to_string(&p.config_file).unwrap().contains("capture"));
 }
 
 #[test]

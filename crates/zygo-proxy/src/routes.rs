@@ -135,7 +135,7 @@ fn label(app: &App, h: &HeaderMap) -> Result<String, ZygoError> {
 }
 
 /// `SessionRequest` fields over HTTP (§7.2).
-const SESSION_REQUEST_FIELDS: &[&str] = &["agent", "agent_version", "profile", "mode", "repo", "work"];
+const SESSION_REQUEST_FIELDS: &[&str] = &["agent", "agent_version", "profile", "mode", "repo", "work", "pane_learn_capture", "learn_capture"];
 
 async fn create(State(app): State<Arc<App>>, req: Request) -> Reply {
     let snap = app.served();
@@ -292,19 +292,24 @@ async fn settings(State(app): State<Arc<App>>, id: Result<Path<String>, PathReje
     let not_object = || ZygoError::bad_request("settings must be a JSON object");
     let v: Value = serde_json::from_slice(&b).map_err(|_| not_object())?;
     let Some(obj) = v.as_object() else { return Err(not_object()) };
-    known_fields(&v, &["redaction_content"])?;
-    // `null` is refused, not read as "absent".
-    if obj.values().any(|x| !x.is_boolean()) {
+    known_fields(&v, &["redaction_content", "learn_capture"])?;
+    if obj.get("redaction_content").is_some_and(|x| !x.is_boolean()) {
         return Err(ZygoError::bad_request("redaction_content must be true or false"));
     }
-    let new: SessionSettings = serde_json::from_value(v).map_err(|_| ZygoError::bad_request("redaction_content must be true or false"))?;
+    let clear_learn_capture = match obj.get("learn_capture") {
+        None => false,
+        Some(Value::Null) => true,
+        Some(Value::Bool(_)) => false,
+        Some(_) => return Err(ZygoError::bad_request("learn_capture must be true, false, or null")),
+    };
+    let new: SessionSettings = serde_json::from_value(v).map_err(|_| ZygoError::bad_request("invalid settings payload"))?;
     // §6.1 layer 7: the limits of the serving config.
     app.served()
         .cfg
-        .with_overrides(&Overrides { redaction_content: new.redaction_content, ..Default::default() })
+        .with_overrides(&Overrides { redaction_content: new.redaction_content, learn_capture: new.learn_capture, ..Default::default() })
         .map_err(|r| ZygoError::new(StatusCode::FORBIDDEN, "zygo_setting_refused", r.to_string()))?;
     app.sessions.accept(&s)?;
-    Ok(Json(s.update_settings(&new)).into_response())
+    Ok(Json(s.update_settings(&new, clear_learn_capture)).into_response())
 }
 
 // ---- model routes (§7.3, §7.4) ----

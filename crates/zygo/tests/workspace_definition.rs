@@ -543,6 +543,8 @@ fn l14_a_serve_grant_that_refuses_the_profile_gives_no_pin() {
             mode: zygo_proxy::session::LaunchMode::Key,
             repo: None,
             work: None,
+            pane_learn_capture: None,
+            learn_capture: None,
             stored_values: Vec::new(),
             known_plugins: Default::default(),
             plugin_set: None,

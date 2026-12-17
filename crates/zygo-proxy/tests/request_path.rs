@@ -472,6 +472,8 @@ fn session(h: &ProxyHandle, agent: Agent, profile: Option<Profile>) -> SessionGr
         mode: LaunchMode::Key,
         repo: None,
         work: Some("ENG-42".into()),
+        pane_learn_capture: None,
+        learn_capture: None,
         stored_values: Vec::new(),
         known_plugins: Default::default(),
         plugin_set: None,

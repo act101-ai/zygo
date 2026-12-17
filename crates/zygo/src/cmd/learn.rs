@@ -941,7 +941,7 @@ pub(crate) fn prune_learn_and_state(paths: &Paths, now: SystemTime, max_age: Dur
 mod tests {
     use super::*;
     use crate::cmd::compact::tests::ctx;
-    use crate::cmd::verbs::tests::{sd, usage_text, v};
+    use crate::cmd::verbs::tests::{usage_text, v};
 
     #[test]
     fn parse_rejects_bad_flags_and_accepts_valid_forms() {
@@ -971,13 +971,15 @@ mod tests {
     #[test]
     fn capture_round_trip_and_usage_errors() {
         let d = tempfile::tempdir().unwrap();
-        let dir = sd(d.path());
+        let (h, sid, dir) = crate::cmd::compact::tests::proxy(d.path());
         let c = ctx(d.path(), Some(&dir));
         assert_eq!(run(&c, &v(&["capture", "on"]), None).unwrap(), "learn capture on for this session");
         assert_eq!(Overrides::load(&SessionDir::new(dir.clone())).learn_capture, Some(true));
+        assert!(h.session(&sid).unwrap().learn_capture());
         assert_eq!(run(&c, &v(&["capture"]), None).unwrap(), "capture on (session)");
         assert_eq!(run(&c, &v(&["capture", "reset"]), None).unwrap(), "learn capture reset for this session");
         assert_eq!(Overrides::load(&SessionDir::new(dir)).learn_capture, None);
+        assert!(!h.session(&sid).unwrap().learn_capture());
         assert_eq!(
             usage_text(run(&ctx(d.path(), None), &v(&["capture", "on"]), None)),
             "zygo learn: not in a zygo session; add --save to change user config"

@@ -1231,6 +1231,8 @@ fn grant(t: &T, login: bool) -> SessionGrant {
         mode: if login { LaunchMode::Login } else { LaunchMode::Key },
         repo: None,
         work: None,
+        pane_learn_capture: None,
+        learn_capture: None,
         stored_values: Vec::new(),
         known_plugins: Default::default(),
         plugin_set: None,

@@ -162,6 +162,8 @@ fn grant_with(t: &T, agent: Agent, stored: Vec<StoredValue>) -> SessionGrant {
         mode: LaunchMode::Key,
         repo: None,
         work: None,
+        pane_learn_capture: None,
+        learn_capture: None,
         stored_values: stored,
         known_plugins: Default::default(),
         plugin_set: None,
@@ -1039,6 +1041,8 @@ fn learn_content_capture_off_writes_nothing_and_on_writes_0600_secret_cleared_to
             mode: LaunchMode::Key,
             repo: None,
             work: None,
+            pane_learn_capture: None,
+            learn_capture: None,
             stored_values: Vec::new(),
             known_plugins: Default::default(),
             plugin_set: None,
@@ -1084,6 +1088,8 @@ fn learn_content_capture_off_writes_nothing_and_on_writes_0600_secret_cleared_to
             mode: LaunchMode::Key,
             repo: Some("org/repo".into()),
             work: None,
+            pane_learn_capture: None,
+            learn_capture: None,
             stored_values: Vec::new(),
             known_plugins: Default::default(),
             plugin_set: None,
@@ -1308,6 +1314,8 @@ fn learn_content_capture_team_lock_profile_and_opencode_export() {
             mode: LaunchMode::Key,
             repo: None,
             work: None,
+            pane_learn_capture: None,
+            learn_capture: None,
             stored_values: Vec::new(),
             known_plugins: Default::default(),
             plugin_set: None,
@@ -1348,6 +1356,8 @@ fn learn_content_capture_team_lock_profile_and_opencode_export() {
             mode: LaunchMode::Key,
             repo: None,
             work: None,
+            pane_learn_capture: None,
+            learn_capture: None,
             stored_values: Vec::new(),
             known_plugins: Default::default(),
             plugin_set: None,
@@ -1359,6 +1369,19 @@ fn learn_content_capture_team_lock_profile_and_opencode_export() {
     t2.h.session(&g2.session).unwrap().set_learn_capture(Some(false));
     assert_eq!(post(&t2, &g2, M, &body(json!([{"role":"user","content":"again zorblax"}])), &[]).0, 200);
     assert_eq!(LearnStore::new(paths2.learn_dir()).read_all().unwrap().len(), 1);
+
+    // PATCH settings enables/disables live content_redaction capture over HTTP.
+    let patch_path = format!("/v1/zygo/sessions/{}/settings", g2.session);
+    let mut hdrs = auth(&g2);
+    hdrs.push(("content-type", "application/json"));
+    let (ps, _, pb) = send(&t2, "PATCH", &patch_path, &hdrs, Some(br#"{"learn_capture":true}"#.to_vec()));
+    assert_eq!(ps, 200, "{}", String::from_utf8_lossy(&pb));
+    assert!(t2.h.session(&g2.session).unwrap().learn_capture());
+    assert_eq!(post(&t2, &g2, M, &body(json!([{"role":"user","content":"third zorblax"}])), &[]).0, 200);
+    assert_eq!(LearnStore::new(paths2.learn_dir()).read_all().unwrap().len(), 2);
+    let (rs, _, rb) = send(&t2, "PATCH", &patch_path, &hdrs, Some(br#"{"learn_capture":null}"#.to_vec()));
+    assert_eq!(rs, 200, "{}", String::from_utf8_lossy(&rb));
+    assert!(t2.h.session(&g2.session).unwrap().learn_capture());
 
     // OpenCode export JSON + checkout tree change (git checkout) suppresses cli_correction.
     let tmp = TempDir::new().unwrap();

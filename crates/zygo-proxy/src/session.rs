@@ -157,6 +157,8 @@ impl<'de> Deserialize<'de> for WindowArg {
 pub struct SessionSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redaction_content: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub learn_capture: Option<bool>,
 }
 
 /// How the client was launched (auth providers design A§4, A§5.4): `login` keeps the client's own login (a Claude
@@ -179,6 +181,12 @@ pub struct SessionRequest {
     pub mode: LaunchMode,
     pub repo: Option<String>,
     pub work: Option<String>,
+    /// Pane-level `[[loadout.<name>.window.pane]] learn_capture` (local/direct launch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_learn_capture: Option<bool>,
+    /// Launch `--learn-capture <on|off>` CLI flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub learn_capture: Option<bool>,
     /// §16.1 A1: local mode only, in-process, never logged.
     #[serde(skip)]
     pub stored_values: Vec<StoredValue>,
@@ -296,6 +304,8 @@ pub struct SessionState {
     profile_features: Features,
     usage_note: Option<String>,
     learn_dir: Option<PathBuf>,
+    pane_learn_capture: Option<bool>,
+    launch_learn_capture: Option<bool>,
     live: Mutex<Live>,
     plugins: Mutex<Plugins>,
     clock: Arc<dyn Clock>,
@@ -377,15 +387,23 @@ impl SessionState {
         lock(&self.live).settings.clone()
     }
 
-    /// Effective `[learn] capture` resolved across team, user, repository, profile, and session override layers (D12).
+    /// Effective `[learn] capture` resolved across team, user, repository, profile, pane, launch flag, and session override layers (D12).
     pub fn learn_capture(&self) -> bool {
         let ov = zygo_core::overrides::Overrides { learn_capture: lock(&self.live).learn_capture_override, ..Default::default() };
-        zygo_config::resolve_learn_capture(&self.cfg, self.profile.as_ref().map(|p| p.name.as_str()), None, None, &ov)
+        zygo_config::resolve_learn_capture(
+            &self.cfg,
+            self.profile.as_ref().map(|p| p.name.as_str()),
+            self.pane_learn_capture,
+            self.launch_learn_capture,
+            &ov,
+        )
     }
 
     /// Sets or clears the session-level `learn.capture` override (`None` clears it); team lock still keeps capture off.
     pub fn set_learn_capture(&self, capture: Option<bool>) {
-        lock(&self.live).learn_capture_override = capture;
+        let mut l = lock(&self.live);
+        l.learn_capture_override = capture;
+        l.settings.learn_capture = capture;
     }
 
     /// Marks whether an active loop or guard episode exists in this session.
@@ -538,11 +556,18 @@ impl SessionState {
         w
     }
 
-    /// Merges the present fields (§17.1 note) and returns the full settings.
-    pub(crate) fn update_settings(&self, s: &SessionSettings) -> SessionSettings {
+    /// Merges `s` and optionally clears `learn_capture` (`{"learn_capture": null}`), returning the full settings.
+    pub(crate) fn update_settings(&self, s: &SessionSettings, clear_learn_capture: bool) -> SessionSettings {
         let mut l = lock(&self.live);
         if let Some(c) = s.redaction_content {
             l.settings.redaction_content = Some(c);
+        }
+        if clear_learn_capture {
+            l.learn_capture_override = None;
+            l.settings.learn_capture = None;
+        } else if let Some(b) = s.learn_capture {
+            l.learn_capture_override = Some(b);
+            l.settings.learn_capture = Some(b);
         }
         l.settings.clone()
     }
@@ -714,6 +739,8 @@ impl Sessions {
             token_sha256: sha256(&token),
             usage_note: self.usage_note.clone(),
             learn_dir: self.learn_dir.clone(),
+            pane_learn_capture: req.pane_learn_capture,
+            launch_learn_capture: req.learn_capture,
             live: Mutex::new(Live {
                 last_heartbeat: now,
                 compact: None,

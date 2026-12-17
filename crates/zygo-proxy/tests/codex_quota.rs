@@ -159,6 +159,8 @@ fn grant(t: &T) -> SessionGrant {
         mode: LaunchMode::Login,
         repo: None,
         work: None,
+        pane_learn_capture: None,
+        learn_capture: None,
         stored_values: vec![],
         known_plugins: Default::default(),
         plugin_set: None,

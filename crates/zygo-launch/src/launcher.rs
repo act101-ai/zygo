@@ -573,6 +573,8 @@ impl Launcher {
             mode,
             repo: repo.clone(),
             work: work.as_ref().map(|w| format!("{}:{}", w.source, w.id)),
+            pane_learn_capture: opts.pane_learn_capture,
+            learn_capture: opts.learn_capture,
             stored_values,
             known_plugins: known,
             plugin_set: None,
@@ -587,7 +589,7 @@ impl Launcher {
                     Ok(v) => (v, None),
                     Err(e) => (Vec::new(), Some(e.to_string())),
                 };
-                let start = StartOpts { usage_db: Some(opts.paths.usage_db.clone()), ..Default::default() };
+                let start = StartOpts { usage_db: Some(opts.paths.usage_db.clone()), learn_dir: Some(opts.paths.learn_dir()), ..Default::default() };
                 let proxy = match Proxy::start_local_with(cfg.clone(), start) {
                     Ok(p) => p,
                     Err(e) => {

@@ -241,7 +241,10 @@ fn w18_68_a_saved_redaction_setting_reaches_the_resumed_proxy_session() {
     up_ok(&h, &name);
     assert!(wait_starts(&h, &k, 2));
     assert!(!out(&h, &k).join("requests.jsonl").exists(), "a request was made");
-    let got = SessionClient::from_session_dir(&sdir(&h, &k)).unwrap().set_settings(&SessionSettings { redaction_content: None }).unwrap();
+    let got = SessionClient::from_session_dir(&sdir(&h, &k))
+        .unwrap()
+        .set_settings(&SessionSettings { redaction_content: None, ..Default::default() })
+        .unwrap();
     assert_eq!(got.redaction_content, Some(false));
     end(&h, &k, &name);
 }
