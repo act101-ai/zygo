@@ -45,3 +45,4 @@
 | Date | Event |
 |------|-------|
 | 2026-12-16 | Graph created from design.md (12 nodes, 43 🥟). |
+| 2026-12-17 | completion review: 77901c07 |
