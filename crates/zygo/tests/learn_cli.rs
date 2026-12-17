@@ -538,6 +538,50 @@ fn learn_capture_launch_flag_on_claude_and_opencode() {
 }
 
 #[test]
+fn loadout_pane_and_member_learn_capture_wire_through_workspace_and_resume() {
+    use std::collections::BTreeMap;
+    use zygo_config::repo_def::{repository_loadout, Definition, MemberDef, Pin, WorkspaceFile};
+    use zygo_core::Agent;
+    use zygo_workspace::loadout::{resolve, resolve_repository, PaneKind};
+    use zygo_workspace::up::testing::fresh_member;
+
+    let def = Definition {
+        workspace: Some(WorkspaceFile {
+            version: 1,
+            layout: None,
+            members: BTreeMap::from([(
+                "lead".to_string(),
+                MemberDef { kind: Some("claude-code".into()), job: Some("orchestrator".into()), learn_capture: Some(true), ..MemberDef::default() },
+            )]),
+        }),
+        profiles: BTreeMap::new(),
+        filters: None,
+    };
+    let l = repository_loadout(&def).unwrap();
+    let pin = Pin::new("c".repeat(40), "d".repeat(64));
+    let plan = resolve_repository(&l, &pin, Path::new("/srv/app"), &[]).unwrap();
+    assert_eq!(plan.windows[0].panes[0].learn_capture, Some(true));
+
+    let rec = fresh_member("claude-code".parse::<Agent>().unwrap(), &plan.windows[0].panes[0]);
+    assert_eq!(rec.launch.learn_capture, Some(true));
+
+    // User [loadout.<name>.window.pane] learn_capture = false overrides into PlanPane and fresh_member.
+    let mut cfg = zygo_config::Config::default();
+    let mut pane = zygo_config::LoadoutPane { kind: "opencode".into(), learn_capture: Some(toml::Value::Boolean(false)), ..Default::default() };
+    pane.name = Some("dev".into());
+    cfg.loadout.insert(
+        "pair".into(),
+        zygo_config::Loadout { slice: None, window: vec![zygo_config::LoadoutWindow { name: None, layout: None, pane: vec![pane] }] },
+    );
+    let user_plan = resolve(&cfg, Some("pair"), Path::new("/srv/app"), &[]).unwrap();
+    let pp = &user_plan.windows[0].panes[0];
+    assert!(matches!(pp.kind, PaneKind::Agent(_)));
+    assert_eq!(pp.learn_capture, Some(false));
+    let oc_rec = fresh_member("opencode".parse::<Agent>().unwrap(), pp);
+    assert_eq!(oc_rec.launch.learn_capture, Some(false));
+}
+
+#[test]
 fn learn_clear_and_gc_clean_captured_files() {
     let tmp = TempDir::new().unwrap();
     let home = tmp.path();

@@ -492,6 +492,7 @@ fn member_name_fresh_member_takes_the_plan_pane_name() {
         server: None,
         compact: None,
         statusline_program: None,
+        learn_capture: None,
         config_dir: None,
         job: None,
         pool: false,
@@ -623,6 +624,7 @@ fn member_name_loadout_pane_entry_takes_the_name_of_an_agent_pane_only() {
         server: server.map(String::from),
         compact: None,
         statusline_program: None,
+        learn_capture: None,
         config_dir: None,
         job: None,
         pool: false,
@@ -1550,4 +1552,36 @@ fn slice_key_state_with_a_non_string_slice_does_not_parse() {
         let e = store.read().unwrap_err();
         assert!(matches!(&e, StateError::Invalid { path, .. } if path == &store.dir().join("workspace.json")), "{key} = {value}: {e}");
     }
+}
+
+#[test]
+fn fresh_member_and_launch_preserve_learn_capture() {
+    let pp = |lc: Option<bool>| PlanPane {
+        kind: PlanKind::Agent("claude-code".parse::<Agent>().unwrap()),
+        name: Some("lead".into()),
+        cwd: "/srv/app".into(),
+        profile: None,
+        args: vec![],
+        yolo: false,
+        server: None,
+        compact: None,
+        statusline_program: None,
+        learn_capture: lc,
+        config_dir: None,
+        job: None,
+        pool: false,
+        pool_member: false,
+        definition: None,
+    };
+    let rec_on = zygo_workspace::up::testing::fresh_member("claude-code".parse::<Agent>().unwrap(), &pp(Some(true)));
+    assert_eq!(rec_on.launch.learn_capture, Some(true));
+    assert_eq!(serde_json::to_value(&rec_on.launch).unwrap()["learn_capture"], json!(true));
+
+    let rec_off = zygo_workspace::up::testing::fresh_member("opencode".parse::<Agent>().unwrap(), &pp(Some(false)));
+    assert_eq!(rec_off.launch.learn_capture, Some(false));
+    assert_eq!(serde_json::to_value(&rec_off.launch).unwrap()["learn_capture"], json!(false));
+
+    let rec_none = zygo_workspace::up::testing::fresh_member("claude-code".parse::<Agent>().unwrap(), &pp(None));
+    assert_eq!(rec_none.launch.learn_capture, None);
+    assert!(serde_json::to_value(&rec_none.launch).unwrap().get("learn_capture").is_none());
 }

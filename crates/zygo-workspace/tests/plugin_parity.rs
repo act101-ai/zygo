@@ -33,3 +33,22 @@ fn repo_cwd_symlink_confinement_and_direct_name_clash_are_in_both_up_files() {
         assert!(text.contains("direct_name_clash"), "{rel} is missing `direct_name_clash`");
     }
 }
+
+#[test]
+fn learn_capture_field_is_present_in_both_workspace_crates() {
+    for rel in [
+        "crates/zygo-workspace/src/loadout.rs",
+        "plugins/zygo-workspace/src/loadout.rs",
+        "crates/zygo-workspace/src/state.rs",
+        "plugins/zygo-workspace/src/state.rs",
+        "crates/zygo-workspace/src/up.rs",
+        "plugins/zygo-workspace/src/up.rs",
+        "plugins/zygo-workspace/src/zc/mod.rs",
+        "plugins/zygo-workspace/src/zc/repo_def/shape.rs",
+        "plugins/zygo-workspace/src/zc/repo_def/loadout.rs",
+        "plugins/zygo-workspace/src/zc/repo_def/apply.rs",
+    ] {
+        let text = read_repo_file(rel);
+        assert!(text.contains("learn_capture"), "{rel} is missing `learn_capture` parity");
+    }
+}

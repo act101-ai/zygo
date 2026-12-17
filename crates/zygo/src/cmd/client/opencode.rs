@@ -102,6 +102,7 @@ fn saved_launch(a: &LaunchOpenCode) -> zygo_workspace::state::Launch {
         server: a.server.clone(),
         compact: a.compact.clone(),
         statusline_program: a.statusline_program.clone(),
+        learn_capture: parse_learn_capture_flag(this_client().spec().verb, a.learn_capture.as_deref()).ok().flatten(),
         yolo: a.yolo,
         args: a.rest.clone(),
         ..zygo_workspace::state::Launch::new(this_client())
@@ -116,7 +117,7 @@ pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
         server: l.server.clone(),
         compact: super::super::ws::effective_compact(rec),
         statusline_program: l.statusline_program.clone(),
-        learn_capture: None,
+        learn_capture: l.learn_capture.map(|b| if b { "on" } else { "off" }.to_string()),
         compact_cleared: super::super::ws::compact_cleared(rec),
         yolo: l.yolo,
         name: None,
@@ -146,6 +147,9 @@ fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
     }
     if let Some(p) = l.statusline_program {
         named.push(("statusline-program", Some(p)));
+    }
+    if let Some(lc) = l.learn_capture {
+        named.push(("learn-capture", Some(lc)));
     }
     if l.yolo {
         named.push(("yolo", None));
@@ -242,5 +246,39 @@ mod tests {
         assert_eq!(opts(&LaunchOpenCode { learn_capture: Some("off".into()), ..args(None) }).unwrap().learn_capture, Some(false));
         let e = opts(&LaunchOpenCode { learn_capture: Some("maybe".into()), ..args(None) }).err().unwrap();
         assert!(e.contains("--learn-capture") && e.contains("on or off"), "{e}");
+    }
+
+    #[test]
+    fn learn_capture_round_trips_through_saved_launch_launch_of_and_resume_flags() {
+        let on = LaunchOpenCode { learn_capture: Some("on".into()), ..args(None) };
+        let off = LaunchOpenCode { learn_capture: Some("off".into()), ..args(None) };
+        let s_on = saved_launch(&on);
+        let s_off = saved_launch(&off);
+        let mut rec = MemberRecord::new(this_client());
+        assert_eq!(launch_open_code_of(&rec).learn_capture, None);
+        rec.launch = s_on.clone();
+        assert_eq!(launch_open_code_of(&rec).learn_capture.as_deref(), Some("on"));
+        assert_eq!(opts(&launch_open_code_of(&rec)).unwrap().learn_capture, Some(true));
+        assert_eq!(
+            resume_flags(&rec).0,
+            [
+                ("profile", Some("p1".into())),
+                ("server", Some("https://example.invalid".into())),
+                ("learn-capture", Some("on".to_string())),
+                ("yolo", None),
+            ]
+        );
+        rec.launch = s_off;
+        assert_eq!(launch_open_code_of(&rec).learn_capture.as_deref(), Some("off"));
+        assert_eq!(opts(&launch_open_code_of(&rec)).unwrap().learn_capture, Some(false));
+        assert_eq!(
+            resume_flags(&rec).0,
+            [
+                ("profile", Some("p1".into())),
+                ("server", Some("https://example.invalid".into())),
+                ("learn-capture", Some("off".to_string())),
+                ("yolo", None),
+            ]
+        );
     }
 }

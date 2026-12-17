@@ -80,6 +80,8 @@ pub struct PlanPane {
     pub compact: Option<String>,
     /// The pane's `statusline_program` (status line design SL§6.6), copied.
     pub statusline_program: Option<String>,
+    /// `[[loadout.<name>.window.pane]] learn_capture` / `[members.<name>] learn_capture` (D12).
+    pub learn_capture: Option<bool>,
     pub config_dir: Option<String>,
     /// R§9.5: take the config directory from `[workspace] pool`.
     pub pool: bool,
@@ -242,6 +244,19 @@ fn plan_of(
             // M§6, AU53: only an agent pane has a name; a shell pane's name is dropped and takes no name from a later pane.
             let name = p.name.clone().filter(|n| matches!(kind, PaneKind::Agent(_)) && crate::zcore::ids::valid_member_name(n) && !names.contains(n));
             names.extend(name.clone());
+            let learn_capture = match &p.learn_capture {
+                None => None,
+                Some(v) => match v.as_bool() {
+                    Some(b) => Some(b),
+                    None => {
+                        let w = "loadout pane learn_capture ignored: must be true or false".to_string();
+                        if !warnings.contains(&w) {
+                            warnings.push(w);
+                        }
+                        None
+                    }
+                },
+            };
             panes.push(PlanPane {
                 kind,
                 name,
@@ -253,6 +268,7 @@ fn plan_of(
                 server: p.server.clone(),
                 compact: p.compact.clone(),
                 statusline_program: p.statusline_program.clone(),
+                learn_capture,
                 config_dir: p.config_dir.clone(),
                 pool: p.pool,
                 pool_member: false,
