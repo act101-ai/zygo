@@ -63,7 +63,7 @@ impl Store {
         let meta = Meta {
             tool: tool.to_string(),
             bytes: bytes.len() as u64,
-            lines: String::from_utf8_lossy(bytes).lines().count() as u64,
+            lines: zygo_core::console::decode_console_bytes(bytes).lines().count() as u64,
             kind: kind::sniff(bytes),
             created_at: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
             session: session.filter(|s| !s.is_empty()).map(str::to_owned), // O§6.4: an empty id is no session
@@ -123,7 +123,7 @@ pub const MAX_MATCHES: usize = 50;
 
 impl Stored {
     pub fn text(&self) -> String {
-        String::from_utf8_lossy(&self.data).into_owned()
+        zygo_core::console::decode_console_bytes(&self.data).into_owned()
     }
     pub fn range(&self, first: u64, last: u64) -> Result<String, String> {
         if first == 0 || last < first {
@@ -189,4 +189,22 @@ fn window(line: &str, re: &regex::Regex) -> String {
     let start = at.min(len - LINE_CAP_CHARS);
     let body: String = line.chars().skip(start).take(LINE_CAP_CHARS).collect();
     format!("{}{body}{}", if start > 0 { "…" } else { "" }, if start + LINE_CAP_CHARS < len { "…" } else { "" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_text_preserves_raw_data_bytes_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = b"line 1\xff\nline 2\x80\n".to_vec();
+        let put = Store::put(dir.path(), "Bash", Some("sess-1"), &raw).unwrap();
+        assert_eq!(put.data, raw);
+
+        let got = Store::get(dir.path(), &put.id).unwrap();
+        assert_eq!(got.data, raw);
+        assert_eq!(got.text(), zygo_core::console::decode_console_bytes(&raw).as_ref());
+        assert_eq!(got.data, raw);
+    }
 }

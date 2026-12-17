@@ -4399,6 +4399,7 @@ name = "zygo-core"
 version = "1.0.1"
 dependencies = [
  "anyhow",
+ "encoding_rs",
  "fs4",
  "libc",
  "proc-macro2",
