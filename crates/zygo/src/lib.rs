@@ -1,5 +1,10 @@
 pub mod cmd;
 
+/// Returns whether the Linux `musl` `mimalloc` (`no_thp`) global allocator is active for this build (D13).
+pub const fn musl_allocator_active() -> bool {
+    cfg!(all(target_os = "linux", target_env = "musl"))
+}
+
 /// The panic line: a location, never the payload (C3: a payload can hold a secret).
 pub fn panic_line(loc: Option<(&str, u32)>) -> String {
     match loc {
