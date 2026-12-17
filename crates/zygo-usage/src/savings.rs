@@ -4,11 +4,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::Result;
 use rusqlite::Transaction;
+use serde::{Deserialize, Serialize};
 use zygo_core::{tokens::BYTES_PER_TOKEN, Agent};
 
 use crate::{
     carry::{self, CtxRequest, Rates},
-    query::{summary_in, u64_at, Filter, Summary},
+    query::{name_at, summary_in, u64_at, Filter, Summary},
     store::Store,
 };
 
@@ -24,6 +25,18 @@ pub struct Savings {
     pub readbacks: u64,
     /// Largest `kept_out_bytes` first.
     pub by_key: Vec<SavingsKey>,
+    /// Untrimmed observations grouped by `(tool, command)`, highest `spend_usd` then `bytes` first (D11).
+    pub missed_by_key: Vec<MissedKey>,
+}
+
+/// One missed-savings key for untrimmed observations (D11); `command` is `"-"` for null.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MissedKey {
+    pub tool: String,
+    pub command: String,
+    pub calls: u64,
+    pub bytes: u64,
+    pub spend_usd: f64,
 }
 
 /// One O§6.6 key; `command` and `shaper` are `"-"` for null, all three for a read-back with no trim row.
@@ -56,6 +69,14 @@ type Trim = (String, Option<String>, String, Option<String>, Option<String>);
 
 fn dash(v: Option<String>) -> String {
     v.unwrap_or_else(|| "-".into())
+}
+
+fn opt_name_at(r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<Option<String>> {
+    match r.get_ref(i)? {
+        rusqlite::types::ValueRef::Null => Ok(None),
+        rusqlite::types::ValueRef::Text(b) => Ok(Some(std::str::from_utf8(b).map(str::to_owned).unwrap_or_default())),
+        _ => Ok(None),
+    }
 }
 
 pub(crate) fn has_table(tx: &Transaction<'_>, name: &str) -> Result<bool> {
@@ -194,17 +215,51 @@ impl Store {
     }
 }
 
-/// O§6.6: the savings of `f`, read through `tx` (one snapshot); the filter selects events only.
-pub(crate) fn savings_in(tx: &Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<Savings> {
+struct UntrimmedEvent {
+    ts: i64,
+    bytes: u64,
+    ctx: Ctx,
+    key: (String, String),
+}
+
+fn untrimmed_events(tx: &Transaction<'_>, f: &Filter) -> Result<Vec<UntrimmedEvent>> {
+    let mut s = tx.prepare(
+        "SELECT ts, session, agent_id, tool, command, MAX(bytes, 0) FROM untrimmed \
+         WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2) ORDER BY ts, rowid",
+    )?;
+    let rows = s.query_map(rusqlite::params![f.session, f.since], |r| {
+        Ok(UntrimmedEvent {
+            ts: r.get(0)?,
+            bytes: u64_at(r, 5)?,
+            ctx: (name_at(r, 1)?, opt_name_at(r, 2)?),
+            key: (name_at(r, 3)?, dash(opt_name_at(r, 4)?)),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) struct CarriedEvent {
+    pub ts: i64,
+    pub bytes: i64,
+    pub readback: bool,
+    pub key: Key,
+    pub spend_usd: f64,
+}
+
+/// Loads and carry-prices trim and read-back events for `f` inside `tx`, reusing `contexts`.
+pub(crate) fn carried_events(
+    tx: &Transaction<'_>,
+    f: &Filter,
+    rates: &dyn Fn(&str, &str, u64) -> Option<Rates>,
+    contexts: &mut HashMap<Ctx, (Vec<CtxRequest>, bool)>,
+    unpriced: &mut BTreeSet<i64>,
+) -> Result<Vec<CarriedEvent>> {
     let cols = tx.prepare("PRAGMA table_info(trims)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut events = trim_events(tx, f, &cols)?;
     if has_table(tx, "readbacks")? {
         events.extend(readback_events(tx, f, &cols)?);
     }
-    let mut v = Savings::default();
-    let mut contexts: HashMap<Ctx, (Vec<CtxRequest>, bool)> = HashMap::new();
-    let mut unpriced = BTreeSet::new();
-    let mut keys: BTreeMap<Key, SavingsKey> = BTreeMap::new();
+    let mut out = Vec::with_capacity(events.len());
     for e in events {
         if !contexts.contains_key(&e.ctx) {
             let c = context(tx, &e.ctx)?;
@@ -213,7 +268,19 @@ pub(crate) fn savings_in(tx: &Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, 
         let (q, first_only) = &contexts[&e.ctx];
         let c = carry::carry(e.ts, q, *first_only, rates);
         unpriced.extend(c.unpriced);
-        let spend = e.bytes as f64 / BYTES_PER_TOKEN as f64 * c.usd_per_token;
+        let spend_usd = e.bytes as f64 / BYTES_PER_TOKEN as f64 * c.usd_per_token;
+        out.push(CarriedEvent { ts: e.ts, bytes: e.bytes, readback: e.readback, key: e.key, spend_usd });
+    }
+    Ok(out)
+}
+
+/// O§6.6: the savings of `f`, read through `tx` (one snapshot); the filter selects events only.
+pub(crate) fn savings_in(tx: &Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<Savings> {
+    let mut v = Savings::default();
+    let mut contexts: HashMap<Ctx, (Vec<CtxRequest>, bool)> = HashMap::new();
+    let mut unpriced = BTreeSet::new();
+    let mut keys: BTreeMap<Key, SavingsKey> = BTreeMap::new();
+    for e in carried_events(tx, f, rates, &mut contexts, &mut unpriced)? {
         let k = keys.entry(e.key.clone()).or_insert_with(|| SavingsKey { tool: e.key.0, command: e.key.1, shaper: e.key.2, ..Default::default() });
         if e.readback {
             v.readbacks += 1;
@@ -224,9 +291,33 @@ pub(crate) fn savings_in(tx: &Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, 
             k.views += 1;
         }
         k.kept_out_bytes = k.kept_out_bytes.saturating_add(e.bytes);
-        k.spend_usd += spend;
+        k.spend_usd += e.spend_usd;
         v.kept_out_bytes = v.kept_out_bytes.saturating_add(e.bytes);
-        v.spend_usd += spend;
+        v.spend_usd += e.spend_usd;
+    }
+    if has_table(tx, "untrimmed")? {
+        let mut missed: BTreeMap<(String, String), MissedKey> = BTreeMap::new();
+        for e in untrimmed_events(tx, f)? {
+            if !contexts.contains_key(&e.ctx) {
+                let c = context(tx, &e.ctx)?;
+                contexts.insert(e.ctx.clone(), c);
+            }
+            let (q, first_only) = &contexts[&e.ctx];
+            let c = carry::carry(e.ts, q, *first_only, rates);
+            let spend = e.bytes as f64 / BYTES_PER_TOKEN as f64 * c.usd_per_token;
+            let k = missed.entry(e.key.clone()).or_insert_with(|| MissedKey { tool: e.key.0, command: e.key.1, ..Default::default() });
+            k.calls += 1;
+            k.bytes = k.bytes.saturating_add(e.bytes);
+            k.spend_usd += spend;
+        }
+        v.missed_by_key = missed.into_values().collect();
+        v.missed_by_key.sort_by(|a, b| {
+            b.spend_usd
+                .total_cmp(&a.spend_usd)
+                .then_with(|| b.bytes.cmp(&a.bytes))
+                .then_with(|| a.tool.cmp(&b.tool))
+                .then_with(|| a.command.cmp(&b.command))
+        });
     }
     let n = v.kept_out_bytes;
     v.kept_out_tokens = n.signum() * n.unsigned_abs().div_ceil(BYTES_PER_TOKEN) as i64;
