@@ -1,0 +1,5 @@
+[zygo shaped this output: py-install. The full output (14 lines, 862 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+[stderr]
+[zygo: 11 python install progress lines hidden]
+error: No solution found when resolving dependencies
+  cause: Because there is no version of pytest==99.99.99 and you require pytest==99.99.99, we can conclude that your requirements are unsatisfiable.

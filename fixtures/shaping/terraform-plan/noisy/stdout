@@ -1,0 +1,24 @@
+aws_subnet.private[1]: Refreshing state... [id=subnet-0000000000000001]
+aws_subnet.private[2]: Refreshing state... [id=subnet-0000000000000002]
+aws_subnet.private[3]: Refreshing state... [id=subnet-0000000000000003]
+aws_subnet.private[4]: Refreshing state... [id=subnet-0000000000000004]
+aws_subnet.private[5]: Refreshing state... [id=subnet-0000000000000005]
+aws_subnet.private[6]: Refreshing state... [id=subnet-0000000000000006]
+aws_subnet.private[7]: Refreshing state... [id=subnet-0000000000000007]
+aws_subnet.private[8]: Refreshing state... [id=subnet-0000000000000008]
+aws_subnet.private[9]: Refreshing state... [id=subnet-0000000000000009]
+aws_subnet.private[10]: Refreshing state... [id=subnet-0000000000000010]
+aws_subnet.private[11]: Refreshing state... [id=subnet-0000000000000011]
+aws_subnet.private[12]: Refreshing state... [id=subnet-0000000000000012]
+aws_subnet.private[13]: Refreshing state... [id=subnet-0000000000000013]
+aws_subnet.private[14]: Refreshing state... [id=subnet-0000000000000014]
+aws_subnet.private[15]: Refreshing state... [id=subnet-0000000000000015]
+aws_subnet.private[16]: Refreshing state... [id=subnet-0000000000000016]
+aws_subnet.private[17]: Refreshing state... [id=subnet-0000000000000017]
+aws_subnet.private[18]: Refreshing state... [id=subnet-0000000000000018]
+aws_subnet.private[19]: Refreshing state... [id=subnet-0000000000000019]
+aws_subnet.private[20]: Refreshing state... [id=subnet-0000000000000020]
+
+No changes. Your infrastructure matches the configuration.
+
+Your infrastructure has no differences between your configuration and remote state.

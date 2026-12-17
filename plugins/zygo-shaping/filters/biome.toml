@@ -1,0 +1,26 @@
+schema_version = 1
+
+[filters.biome]
+description = "Hide Biome processed-file lists while preserving lint/format diagnostics and summaries"
+commands = [
+  { program = "biome", subcommands = ["check", "lint", "format", "ci"] },
+  { program = "npx", subcommands = ["biome check", "biome lint", "biome format", "biome ci"] },
+  { program = "bunx", subcommands = ["biome check", "biome lint", "biome format", "biome ci"] },
+  { program = "pnpm", subcommands = ["biome check", "biome lint", "biome format", "biome ci", "exec biome"] },
+  { program = "yarn", subcommands = ["biome check", "biome lint", "biome format", "biome ci", "exec biome"] },
+]
+exclude_flags = ["--reporter=json", "--reporter=github", "--reporter=junit", "--reporter=rdjson"]
+confirm_summary = [
+  "^(?:Checked|Formatted) [0-9]+ files? in [0-9.]+(?:µs|us|ms|s)\\.?.*$",
+  "^Found [0-9]+ (?:errors?|warnings?|infos?)\\.$",
+]
+keep_sections = [
+  { start = "^\\S+:[0-9]+:[0-9]+ ", end = { pattern = "^(?:[ \\t]*|\\[stderr\\])$" } },
+  { start = "^[ \\t]*[×✖⚠!] ", end = { pattern = "^(?:[ \\t]*|\\[stderr\\])$" } },
+]
+hide_lines = [
+  "^Processed files:[ \\t]*$",
+  "^[ \\t]*[-✔✓] \\S+\\.(?:[cm]?[jt]sx?|jsonc?|css|scss|graphql|html)$",
+  "^[ \\t]+(?:src|lib|app|apps|packages|test|tests)/\\S+\\.(?:[cm]?[jt]sx?|jsonc?|css|scss)$",
+]
+note_label = "biome progress"

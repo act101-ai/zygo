@@ -1,0 +1,9 @@
+{
+   "agent" : "claude-code",
+   "captured_on" : "2026-12-17",
+   "command" : "ruff check --verbose src",
+   "event" : "PostToolUse",
+   "exit" : 1,
+   "source" : "uvx --offline ruff check --verbose src, run by capture-shaping.sh in /repo",
+   "tool" : "ruff 0.17.6"
+}

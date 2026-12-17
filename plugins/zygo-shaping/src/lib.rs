@@ -6,11 +6,18 @@
 //! `filters.rs`, `dedup.rs` and `runner.rs` use only the types of this file, so a test of the core includes them
 //! with the core types in their place (`crates/zygo-results/tests/common/`, `crates/zygo-hooks/tests/common/`).
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 pub mod dedup;
 pub mod filters;
 pub mod note;
 pub mod runner;
 pub mod toml_filter;
+
+static LIBTEST_BUILD_NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(note::BUILD_PATTERN).unwrap());
+static LIBTEST_TESTS_NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(note::TESTS_PATTERN).unwrap());
 
 /// A test runner whose view may apply (O§7.6); the runners of the core command parse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,9 +64,14 @@ pub fn matches_with(set: &toml_filter::FilterSet, name: &str, command: &str) -> 
 }
 
 /// Shapes using either a placed filter of `filters::FILTERS` (never shadowed) or an active declarative filter in `set`.
+/// When `cargo-test` already shaped the output (leaving a libtest note line), `cargo-build` skips shaping so compound
+/// commands like `cargo build && cargo test` do not double-count build progress.
 pub fn shape_with(set: &toml_filter::FilterSet, name: &str, command: &str, output: &str) -> Option<String> {
     if filters::FILTERS.iter().any(|(n, _)| *n == name) {
         return filters::shape(name, output);
+    }
+    if name == "cargo-build" && (LIBTEST_BUILD_NOTE.is_match(output) || LIBTEST_TESTS_NOTE.is_match(output)) {
+        return None;
     }
     set.shape(name, command, output)
 }
@@ -135,7 +147,8 @@ mod filter_tests {
     fn the_filters_are_those_of_the_manifest() {
         let manifest = include_str!("../zygo/plugin.toml");
         let line = manifest.lines().find(|l| l.starts_with("filters = ")).expect("a filters line");
-        let names: Vec<String> = FILTERS.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+        let builtin = super::toml_filter::FilterSet::parse_toml(super::filters::BUILTIN_FILTERS_TOML).expect("BUILTIN_FILTERS_TOML");
+        let names: Vec<String> = FILTERS.iter().map(|(n, _)| *n).chain(builtin.names()).map(|n| format!("\"{n}\"")).collect();
         assert_eq!(line, format!("filters = [{}]", names.join(", ")));
         assert_eq!(FILTERS.map(|(_, r)| r), [Some(Runner::Libtest), Some(Runner::Pytest), Some(Runner::Gotest), Some(Runner::JsTest), None]);
     }
@@ -867,5 +880,67 @@ note_label = "noise"
         assert_eq!(super::runner::decide(Runner::JsTest, " ✓ a.ts\n"), None);
         let bare = " Test Files  0 passed (0)\n      Tests  0 passed (0)\n";
         assert_eq!(super::runner::decide(Runner::JsTest, bare).as_deref(), Some(bare));
+    }
+}
+
+#[cfg(test)]
+mod th5_tests {
+    use super::filters::BUILTIN_FILTERS_TOML;
+    use super::toml_filter::FilterSet;
+    use super::{matches_with, shape_with};
+
+    const BUILTIN_NAMES: &[&str] = &[
+        "cargo-build",
+        "js-install",
+        "py-install",
+        "tsc",
+        "eslint",
+        "biome",
+        "ruff",
+        "mypy",
+        "golangci-lint",
+        "docker-build",
+        "terraform-plan",
+        "gh-checks",
+    ];
+
+    #[test]
+    fn builtin_filters_toml_parses_all_12_filters_and_matches_manifest() {
+        assert!(!BUILTIN_FILTERS_TOML.trim().is_empty(), "BUILTIN_FILTERS_TOML must not be empty");
+        let set = FilterSet::parse_toml(BUILTIN_FILTERS_TOML).expect("BUILTIN_FILTERS_TOML must parse");
+        let manifest = include_str!("../zygo/plugin.toml");
+        for name in BUILTIN_NAMES {
+            assert!(set.get(name).is_some(), "missing built-in filter {name}");
+            assert!(manifest.contains(&format!("\"{name}\"")), "manifest missing {name}");
+        }
+        assert_eq!(set.len(), BUILTIN_NAMES.len());
+    }
+
+    #[test]
+    fn cargo_build_skips_cargo_run_and_does_not_double_count_after_cargo_test() {
+        let set = FilterSet::parse_toml(BUILTIN_FILTERS_TOML).expect("BUILTIN_FILTERS_TOML must parse");
+        let build_out = concat!(
+            "   Compiling serde v1.0.228\n",
+            "   Compiling toml v1.2.1\n",
+            "   Compiling regex v1.13.2\n",
+            "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.20s\n",
+        );
+        assert!(!matches_with(&set, "cargo-build", "cargo run"));
+        assert!(!matches_with(&set, "cargo-build", "cargo run -- --help"));
+        assert_eq!(shape_with(&set, "cargo-build", "cargo run", build_out), None);
+        assert!(matches_with(&set, "cargo-build", "cargo build"));
+        assert!(matches_with(&set, "cargo-build", "cargo check"));
+        assert!(matches_with(&set, "cargo-build", "cargo clippy"));
+        assert!(shape_with(&set, "cargo-build", "cargo build", build_out).is_some());
+
+        // Compound command: cargo-test runs first and produces build progress + test notes.
+        let compound_after_libtest = concat!(
+            "[zygo: 3 build progress lines hidden]\n",
+            "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.80s\n",
+            "running 2 tests\n",
+            "[zygo: 2 passed and 0 ignored test lines hidden]\n",
+            "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
+        );
+        assert_eq!(shape_with(&set, "cargo-build", "cargo build && cargo test", compound_after_libtest), None);
     }
 }

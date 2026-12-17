@@ -1,0 +1,7 @@
+ ❯ src/auth.test.ts (2 tests | 1 failed) 18ms
+   × rejects expired token 10ms
+ FAIL  src/auth.test.ts > rejects expired token
+AssertionError: expected 200 to be 401
+  ✓ diff line inside failure block
+ ❯ src/auth.test.ts:14:22
+ Test Files  1 failed | 20 passed (21)

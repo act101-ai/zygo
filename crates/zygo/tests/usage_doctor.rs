@@ -503,10 +503,15 @@ fn usage_args_parse_table() {
     for a in [&["--since", "2026-11-18"][..], &["--since=2026-11-18"][..]] {
         assert_eq!(s(a), Args { since: Some("2026-11-18".into()), ..Default::default() });
     }
+    assert_eq!(s(&["--daily"]), Args { daily: true, ..Default::default() });
     assert_eq!(s(&["--sync"]), Args { sync: true, ..Default::default() });
     assert_eq!(
         s(&["--session", "S1", "--since", "2026-11-18"]),
-        Args { session: Some("S1".into()), since: Some("2026-11-18".into()), sync: false, modules: false, plugins: false, json: false }
+        Args { session: Some("S1".into()), since: Some("2026-11-18".into()), daily: false, sync: false, modules: false, plugins: false, json: false }
+    );
+    assert_eq!(
+        s(&["--daily", "--session", "S1", "--since", "2026-11-18", "--json"]),
+        Args { session: Some("S1".into()), since: Some("2026-11-18".into()), daily: true, sync: false, modules: false, plugins: false, json: true }
     );
 }
 
@@ -514,8 +519,19 @@ fn usage_args_parse_table() {
 fn usage_args_errors_are_usage_errors() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());
-    let usage_text = "zygo usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins] [--json]";
-    for a in [&["--session"][..], &["--since"], &["--bogus"], &["S1"], &["--session", "a", "--session", "b"], &["--since", "a", "--since", "b"]] {
+    let usage_text = "zygo usage: usage [--session <id> | --since <date>] [--daily] [--sync] [--modules] [--plugins] [--json]";
+    for a in [
+        &["--session"][..],
+        &["--since"],
+        &["--bogus"],
+        &["S1"],
+        &["--session", "a", "--session", "b"],
+        &["--since", "a", "--since", "b"],
+        &["--daily", "--sync"],
+        &["--daily", "--modules"],
+        &["--daily", "--plugins"],
+        &["--sync", "--daily"],
+    ] {
         let e = run(&p, a, None).unwrap_err();
         assert_eq!(e.downcast_ref::<UsageError>().unwrap_or_else(|| panic!("{a:?}: {e}")).0, usage_text, "{a:?}");
     }
@@ -550,6 +566,278 @@ fn usage_args_binary_takes_session_value() {
     let o = zygo(&["usage", "--since", "nope"]);
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(String::from_utf8_lossy(&o.stderr), "zygo usage: --since takes a date YYYY-MM-DD, not `nope`\n");
+}
+
+#[test]
+fn usage_prints_unshaped_context_volume_ranked_by_carried_usd() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    std::fs::write(&p.config_file, cfg(&[("p1", PRICED)])).unwrap();
+    let s = Store::open(&p.usage_db).unwrap();
+    s.insert_request(&creq("U1", 110, "m1", "p1", 10_000, 1_000, false)).unwrap();
+    s.insert_request(&creq("U1", 120, "m1", "p1", 11_000, 1_000, false)).unwrap();
+    s.insert_request(&creq("U1", 160, "m1", "p1", 0, 20_000, false)).unwrap();
+    s.insert_request(&creq("U1", 170, "m1", "p1", 20_000, 500, true)).unwrap();
+
+    // cargo build: 40_000 bytes (10_000 tok) at ts=100 -> carried by 110 (5.0), 120 (0.4), 160 (5.0), 170 (0.4, compaction stops), total 10.8 -> $0.1080
+    s.insert_untrimmed(&zygo_usage::UntrimmedRow {
+        ts: 100,
+        session: "U1".into(),
+        agent_id: None,
+        tool: "Bash".into(),
+        kind: "text".into(),
+        command: Some("cargo build".into()),
+        bytes: 40_000,
+    })
+    .unwrap();
+    // Read: 8_000 bytes (2_000 tok) at ts=115 -> carried by 120 (start: 5.0), 160 (5.0), 170 (0.4) = 10.4 -> $0.0208
+    s.insert_untrimmed(&zygo_usage::UntrimmedRow {
+        ts: 115,
+        session: "U1".into(),
+        agent_id: None,
+        tool: "Read".into(),
+        kind: "text".into(),
+        command: None,
+        bytes: 8_000,
+    })
+    .unwrap();
+    // other: 2 calls of 2_000 bytes (1_000 tok total) at ts=165 -> carried by 170 (start: 5.0) -> $0.0050
+    for ts in [165, 166] {
+        s.insert_untrimmed(&zygo_usage::UntrimmedRow {
+            ts,
+            session: "U1".into(),
+            agent_id: None,
+            tool: "Bash".into(),
+            kind: "text".into(),
+            command: Some("other".into()),
+            bytes: 2_000,
+        })
+        .unwrap();
+    }
+
+    let out = run(&p, &[], None).unwrap();
+    let lines: Vec<&str> = out.lines().collect();
+    let idx = lines.iter().position(|l| *l == "unshaped context volume:").unwrap_or_else(|| panic!("missing unshaped section:\n{out}"));
+    assert_eq!(
+        &lines[idx..idx + 4],
+        &[
+            "unshaped context volume:",
+            "  Bash cargo build: 1 call, 40000 bytes, ≈$0.1080",
+            "  Read -: 1 call, 8000 bytes, ≈$0.0208",
+            "  Bash other: 2 calls, 4000 bytes, ≈$0.0050",
+        ],
+        "{out}"
+    );
+
+    // JSON includes unshaped_context ranked by carried USD.
+    let j: serde_json::Value = serde_json::from_str(&run(&p, &["--json"], None).unwrap()).unwrap();
+    let unshaped = j["unshaped_context"].as_array().unwrap_or_else(|| panic!("missing unshaped_context in json: {j}"));
+    assert_eq!(unshaped.len(), 3);
+    assert_eq!(unshaped[0]["tool"], "Bash");
+    assert_eq!(unshaped[0]["command"], "cargo build");
+    assert_eq!(unshaped[0]["calls"], 1);
+    assert_eq!(unshaped[0]["bytes"], 40_000);
+    assert!((unshaped[0]["estimated_usd"].as_f64().unwrap() - 0.108).abs() < 1e-9);
+    assert_eq!(unshaped[1]["tool"], "Read");
+    assert_eq!(unshaped[1]["command"], "-");
+    assert_eq!(unshaped[2]["calls"], 2);
+
+    // When config fails to load, amounts print `unknown`.
+    std::fs::write(&p.config_file, "[[model]\n").unwrap();
+    let out_unpriced = run(&p, &[], None).unwrap();
+    assert!(out_unpriced.contains("  Bash cargo build: 1 call, 40000 bytes, unknown\n"), "{out_unpriced}");
+}
+
+#[test]
+fn usage_unshaped_end_to_end_via_trim_hook_records_closed_list_only() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    std::fs::write(&p.config_file, cfg(&[("p1", PRICED)])).unwrap();
+    let sd = SessionDir::new(d.path().join("sess"));
+    sd.create().unwrap();
+    let claude = "claude-code".parse::<Agent>().unwrap();
+    SessionView { session: "S-E2E".into(), agent: claude, results: true, shape: true, ..Default::default() }.save(&sd).unwrap();
+    let st = Store::open(&p.usage_db).unwrap();
+
+    let call = |payload: serde_json::Value| {
+        let bytes = serde_json::to_vec(&payload).unwrap();
+        let input = zygo_core::hook::HookInput::parse(claude, &bytes).unwrap();
+        let out = zygo_hooks::trim::trim_in_paths(&input, &sd, &p, &zygo_hooks::trim::TrimOpts::default()).unwrap();
+        assert!(matches!(out, zygo_core::hook::HookOutput::None));
+    };
+
+    let secret_arg = "/private/secret/repo/file.rs";
+    let secret_out = "SECRET_OUTPUT_CONTENT_XYZ\n";
+    call(json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": format!("git status --short {secret_arg}")},
+        "tool_response": {"stdout": secret_out, "stderr": "", "isImage": false}
+    }));
+    call(json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "secretbin --api-key=secret123"},
+        "tool_response": {"stdout": "ok\n", "stderr": "", "isImage": false}
+    }));
+    call(json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Read",
+        "tool_input": {"file_path": secret_arg},
+        "tool_response": {"type": "text", "file": {"filePath": secret_arg, "content": "hello world\n"}}
+    }));
+
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    st.insert_request(&creq("S-E2E", now + 10, "m1", "p1", 1_000, 1_000, false)).unwrap();
+    drop(st);
+
+    let out = run(&p, &["--session", "S-E2E"], None).unwrap();
+    assert!(out.contains("unshaped context volume:\n"), "{out}");
+    assert!(out.contains("  Bash git status: 1 call, 26 bytes, "), "{out}");
+    assert!(out.contains("  Read -: 1 call, 12 bytes, "), "{out}");
+    assert!(out.contains("  Bash other: 1 call, 3 bytes, "), "{out}");
+    for forbidden in [secret_arg, "SECRET_OUTPUT_CONTENT_XYZ", "secretbin", "secret123", "--short"] {
+        assert!(!out.contains(forbidden), "output leaked {forbidden}: {out}");
+    }
+    let db_bytes = std::fs::read(&p.usage_db).unwrap();
+    let db_lossy = String::from_utf8_lossy(&db_bytes);
+    for forbidden in [secret_arg, "SECRET_OUTPUT_CONTENT_XYZ", "secretbin", "secret123", "--short"] {
+        assert!(!db_lossy.contains(forbidden), "usage.db leaked {forbidden}");
+    }
+}
+
+#[test]
+fn usage_daily_text_and_json_output() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+
+    // Missing usage.db creates no file and returns empty daily report.
+    assert_eq!(run(&p, &["--daily"], None).unwrap(), "scope: all sessions\ndaily (UTC): none");
+    let empty_json: serde_json::Value = serde_json::from_str(&run(&p, &["--daily", "--json"], None).unwrap()).unwrap();
+    assert_eq!(empty_json, json!({"scope": "all sessions", "days": []}));
+    assert!(!p.usage_db.exists() && !p.data_dir.exists());
+
+    std::fs::write(&p.config_file, cfg(&[("p1", PRICED)])).unwrap();
+    let s = Store::open(&p.usage_db).unwrap();
+    let d1_end = 1_797_379_199; // 2026-12-15T23:59:59Z
+    let d2_start = 1_797_379_200; // 2026-12-16T00:00:00Z
+    let d3_noon = 1_797_508_800; // 2026-12-17T12:00:00Z
+
+    s.insert_request(&RequestRow { estimated_usd: 0.25, ..creq("D", d1_end - 10, "m1", "p1", 1_000, 1_000, false) }).unwrap();
+    s.insert_trim(&ktrim("D", d1_end, ("Bash", Some("cargo test"), Some("libtest")), 40_000, "R1")).unwrap();
+    s.insert_untrimmed(&zygo_usage::UntrimmedRow {
+        ts: d1_end,
+        session: "D".into(),
+        agent_id: None,
+        tool: "Bash".into(),
+        kind: "text".into(),
+        command: Some("cargo check".into()),
+        bytes: 300,
+    })
+    .unwrap();
+
+    s.insert_request(&RequestRow { estimated_usd: 1.50, ..creq("D", d2_start, "m1", "p1", 10_000, 1_000, false) }).unwrap();
+    s.insert_readback(&rb("D", d2_start + 5, 50_000, "R1")).unwrap();
+    s.insert_request(&RequestRow { estimated_usd: 0.50, ..creq("D", d2_start + 20, "m1", "p1", 0, 20_000, false) }).unwrap();
+    s.insert_untrimmed(&zygo_usage::UntrimmedRow {
+        ts: d2_start + 30,
+        session: "D".into(),
+        agent_id: None,
+        tool: "Read".into(),
+        kind: "text".into(),
+        command: None,
+        bytes: 1_200,
+    })
+    .unwrap();
+
+    s.insert_untrimmed(&zygo_usage::UntrimmedRow {
+        ts: d3_noon,
+        session: "D".into(),
+        agent_id: None,
+        tool: "Grep".into(),
+        kind: "text".into(),
+        command: None,
+        bytes: 450,
+    })
+    .unwrap();
+
+    // Another session excluded by --session D.
+    s.insert_untrimmed(&zygo_usage::UntrimmedRow {
+        ts: d3_noon,
+        session: "OTHER".into(),
+        agent_id: None,
+        tool: "Bash".into(),
+        kind: "text".into(),
+        command: Some("ls".into()),
+        bytes: 9_999,
+    })
+    .unwrap();
+    drop(s);
+
+    let out = run(&p, &["--daily", "--session", "D"], None).unwrap();
+    assert_eq!(
+        out,
+        concat!(
+            "scope: session D\n",
+            "daily (UTC):\n",
+            "  2026-12-15: 1 requests, $0.2500, 40000 bytes trimmed, 0 bytes read back, 10000 net tokens kept out, ≈$0.1000 avoided, 300 unshaped bytes\n",
+            "  2026-12-16: 2 requests, $2.0000, 0 bytes trimmed, 50000 bytes read back, -12500 net tokens kept out, ≈-$0.0625 avoided, 1200 unshaped bytes\n",
+            "  2026-12-17: 0 requests, $0.0000, 0 bytes trimmed, 0 bytes read back, 0 net tokens kept out, ≈$0.0000 avoided, 450 unshaped bytes"
+        )
+    );
+
+    let j: serde_json::Value =
+        serde_json::from_str(&run(&p, &["--daily", "--session", "D", "--since", "2026-12-16", "--json"], None).unwrap()).unwrap();
+    assert_eq!(j["scope"], "session D since 2026-12-16");
+    let days = j["days"].as_array().unwrap();
+    assert_eq!(days.len(), 2);
+    assert_eq!(days[0]["day"], "2026-12-16");
+    assert_eq!(days[0]["requests"], 2);
+    assert!((days[0]["estimated_usd"].as_f64().unwrap() - 2.0).abs() < 1e-9);
+    assert_eq!(days[0]["bytes_trimmed"], 0);
+    assert_eq!(days[0]["bytes_read_back"], 50_000);
+    assert_eq!(days[0]["kept_out_tokens"], -12_500);
+    assert!((days[0]["spend_avoided_usd"].as_f64().unwrap() - (-0.0625)).abs() < 1e-9);
+    assert_eq!(days[0]["untrimmed_bytes"], 1_200);
+    assert_eq!(days[1]["day"], "2026-12-17");
+    assert_eq!(days[1]["untrimmed_bytes"], 450);
+
+    // Config parse failure prints `unknown` for avoided spend.
+    std::fs::write(&p.config_file, "[[model]\n").unwrap();
+    let unpriced = run(&p, &["--daily", "--session", "D"], None).unwrap();
+    assert!(unpriced.contains("unknown avoided, 300 unshaped bytes"), "{unpriced}");
+}
+
+#[test]
+fn usage_daily_binary_and_mutual_exclusion() {
+    let _g = forks();
+    let d = TempDir::new().unwrap();
+    let zygo = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_zygo"))
+            .args(args)
+            .env("HOME", d.path())
+            .env("LOCALAPPDATA", d.path())
+            .env("APPDATA", d.path())
+            .env("ZYGO_CONFIG", d.path().join("config.toml"))
+            .env_remove("ZYGO_SESSION")
+            .env_remove("ZYGO_SESSION_DIR")
+            .current_dir(d.path())
+            .output()
+            .unwrap()
+    };
+    let o = zygo(&["usage", "--daily"]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "scope: all sessions\ndaily (UTC): none\n");
+
+    let o = zygo(&["usage", "--daily", "--json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let j: serde_json::Value = serde_json::from_str(&String::from_utf8_lossy(&o.stdout)).unwrap();
+    assert_eq!(j, json!({"scope": "all sessions", "days": []}));
+
+    for bad in [&["usage", "--daily", "--sync"][..], &["usage", "--daily", "--modules"], &["usage", "--daily", "--plugins"]] {
+        let o = zygo(bad);
+        assert_eq!(o.status.code(), Some(2), "{bad:?}: {}", String::from_utf8_lossy(&o.stderr));
+    }
 }
 
 fn no_env(_: &str) -> Option<OsString> {

@@ -1,0 +1,9 @@
+{
+   "agent": "claude-code",
+   "captured_on": "2026-12-16",
+   "command": "npx jest",
+   "event": "PostToolUse",
+   "exit": 1,
+   "source": "jest run on 21 test suites with 1 failing test in src/auth.test.ts",
+   "tool": "jest 29.7.0"
+}

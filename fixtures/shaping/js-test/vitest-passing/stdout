@@ -1,0 +1,33 @@
+
+ RUN  v4.1.5 /repo
+
+ ✓ src/mod_01.test.ts (4 tests) 6ms
+ ✓ src/mod_02.test.ts (4 tests) 7ms
+ ✓ src/mod_03.test.ts (4 tests) 8ms
+ ✓ src/mod_04.test.ts (4 tests) 9ms
+ ✓ src/mod_05.test.ts (4 tests) 10ms
+ ✓ src/mod_06.test.ts (4 tests) 11ms
+ ✓ src/mod_07.test.ts (4 tests) 12ms
+ ✓ src/mod_08.test.ts (4 tests) 13ms
+ ✓ src/mod_09.test.ts (4 tests) 5ms
+ ✓ src/mod_10.test.ts (4 tests) 6ms
+ ✓ src/mod_11.test.ts (4 tests) 7ms
+ ✓ src/mod_12.test.ts (4 tests) 8ms
+ ✓ src/mod_13.test.ts (4 tests) 9ms
+ ✓ src/mod_14.test.ts (4 tests) 10ms
+ ✓ src/mod_15.test.ts (4 tests) 11ms
+ ✓ src/mod_16.test.ts (4 tests) 12ms
+ ✓ src/mod_17.test.ts (4 tests) 13ms
+ ✓ src/mod_18.test.ts (4 tests) 5ms
+ ✓ src/mod_19.test.ts (4 tests) 6ms
+ ✓ src/mod_20.test.ts (4 tests) 7ms
+ ✓ src/mod_21.test.ts (4 tests) 8ms
+ ✓ src/mod_22.test.ts (4 tests) 9ms
+ ✓ src/mod_23.test.ts (4 tests) 10ms
+ ✓ src/mod_24.test.ts (4 tests) 11ms
+ ✓ src/mod_25.test.ts (4 tests) 12ms
+
+ Test Files  25 passed (25)
+      Tests  100 passed (100)
+   Start at  10:00:00
+   Duration  412ms

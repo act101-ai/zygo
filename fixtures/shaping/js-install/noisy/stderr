@@ -1,0 +1,29 @@
+npm verbose cli /usr/bin/node /usr/bin/npm
+npm info using npm@12.2.3
+npm info using node@v26.13.1
+npm verbose title npm install
+npm verbose argv "install" "--offline" "--loglevel" "verbose"
+npm verbose logfile logs-max:10 dir:/home/user/.npm/_logs/2026-12-17T07_39_00_538Z-
+npm verbose logfile /home/user/.npm/_logs/2026-12-17T07_39_00_538Z-debug-0.log
+npm http cache @local/p16@file:/repo/pkgs/p16/local-p16-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p15@file:/repo/pkgs/p15/local-p15-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p12@file:/repo/pkgs/p12/local-p12-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p11@file:/repo/pkgs/p11/local-p11-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p13@file:/repo/pkgs/p13/local-p13-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p10@file:/repo/pkgs/p10/local-p10-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p08@file:/repo/pkgs/p08/local-p08-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p07@file:/repo/pkgs/p07/local-p07-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p06@file:/repo/pkgs/p06/local-p06-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p09@file:/repo/pkgs/p09/local-p09-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p14@file:/repo/pkgs/p14/local-p14-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p05@file:/repo/pkgs/p05/local-p05-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p04@file:/repo/pkgs/p04/local-p04-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p03@file:/repo/pkgs/p03/local-p03-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p01@file:/repo/pkgs/p01/local-p01-1.0.0.tgz 0ms (cache hit)
+npm http cache @local/p02@file:/repo/pkgs/p02/local-p02-1.0.0.tgz 0ms (cache hit)
+npm verbose cwd /repo
+npm verbose os Linux 7.3.5-2-cachyos
+npm verbose node v26.13.1
+npm verbose npm  v12.2.3
+npm verbose exit 0
+npm info ok

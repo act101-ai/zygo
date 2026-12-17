@@ -1,0 +1,27 @@
+[2026-12-16][23:37:12][ruff::resolve][DEBUG] Using Ruff default settings
+[2026-12-16][23:37:12][ignore::gitignore][DEBUG] opened gitignore file: /home/user/.config/git/ignore
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_01.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_02.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_03.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_12.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_13.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_14.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_04.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_15.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_16.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_05.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_17.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_18.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_19.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_09.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_20.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_06.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_07.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_08.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_10.py"
+[2026-12-16][23:37:12][ruff_workspace::resolver][DEBUG] Included path via `include`: "/repo/src/mod_11.py"
+[2026-12-16][23:37:12][ruff::commands::check][DEBUG] Identified files to lint in: 4.034561ms
+[2026-12-16][23:37:12][ruff::diagnostics][DEBUG] Checking: /repo/src/mod_20.py
+[2026-12-16][23:37:12][ruff_linter::rules::isort::categorize][DEBUG] Categorized 'sys' as Known(StandardLibrary) (KnownStandardLibrary)
+[2026-12-16][23:37:12][ruff_linter::rules::isort::categorize][DEBUG] Categorized 'os' as Known(StandardLibrary) (KnownStandardLibrary)
+[2026-12-16][23:37:12][ruff::commands::check][DEBUG] Checked 20 files in: 2.465637ms

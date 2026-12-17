@@ -1,0 +1,9 @@
+{
+   "agent" : "claude-code",
+   "captured_on" : "2026-12-17",
+   "command" : "cargo build",
+   "event" : "PostToolUse",
+   "exit" : 0,
+   "source" : "cargo build, run by capture-shaping.sh in /repo",
+   "tool" : "cargo 1.98.1"
+}

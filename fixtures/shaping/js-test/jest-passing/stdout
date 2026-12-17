@@ -1,0 +1,30 @@
+PASS src/mod_01.test.ts (0.401 s)
+PASS src/mod_02.test.ts (0.402 s)
+PASS src/mod_03.test.ts (0.403 s)
+PASS src/mod_04.test.ts (0.404 s)
+PASS src/mod_05.test.ts (0.405 s)
+PASS src/mod_06.test.ts (0.406 s)
+PASS src/mod_07.test.ts (0.407 s)
+PASS src/mod_08.test.ts (0.408 s)
+PASS src/mod_09.test.ts (0.409 s)
+PASS src/mod_10.test.ts (0.410 s)
+PASS src/mod_11.test.ts (0.411 s)
+PASS src/mod_12.test.ts (0.412 s)
+PASS src/mod_13.test.ts (0.413 s)
+PASS src/mod_14.test.ts (0.414 s)
+PASS src/mod_15.test.ts (0.415 s)
+PASS src/mod_16.test.ts (0.416 s)
+PASS src/mod_17.test.ts (0.417 s)
+PASS src/mod_18.test.ts (0.418 s)
+PASS src/mod_19.test.ts (0.419 s)
+PASS src/mod_20.test.ts (0.420 s)
+PASS src/mod_21.test.ts (0.421 s)
+PASS src/mod_22.test.ts (0.422 s)
+PASS src/mod_23.test.ts (0.423 s)
+PASS src/mod_24.test.ts (0.424 s)
+PASS src/mod_25.test.ts (0.425 s)
+Test Suites: 25 passed, 25 total
+Tests:       75 passed, 75 total
+Snapshots:   0 total
+Time:        2.412 s
+Ran all test suites.

@@ -1,0 +1,6 @@
+FAIL src/auth.test.ts
+  ● Auth › rejects expired token
+    Expected: 401
+    Received: 200
+      at Object.<anonymous> (src/auth.test.ts:14:24)
+Test Suites: 1 failed, 20 passed, 21 total

@@ -7,8 +7,8 @@
 
 use super::{dedup, runner, Runner};
 
-/// Embedded built-in declarative TOML filters (populated by TH-5).
-pub const BUILTIN_FILTERS_TOML: &str = "";
+/// Embedded built-in declarative TOML filters assembled by `build.rs`.
+pub const BUILTIN_FILTERS_TOML: &str = include_str!(concat!(env!("OUT_DIR"), "/builtin_filters.toml"));
 
 /// The name of each placed filter, with its runner (`None` for `dedup`), in the order of `zygo/plugin.toml`.
 pub const FILTERS: [(&str, Option<Runner>); 5] = [

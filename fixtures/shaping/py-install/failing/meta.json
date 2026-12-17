@@ -1,0 +1,9 @@
+{
+   "agent" : "claude-code",
+   "captured_on" : "2026-12-17",
+   "command" : "uv pip install --offline --python /repo/.venv/bin/python --verbose pytest==99.99.99",
+   "event" : "PostToolUse",
+   "exit" : 1,
+   "source" : "uv pip install --offline --python /repo/.venv/bin/python --verbose pytest==99.99.99, run by capture-shaping.sh in /repo",
+   "tool" : "uv 0.13.5"
+}

@@ -1,0 +1,13 @@
+[zygo shaped this output: py-install. The full output (58 lines, 6701 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+[stderr]
+[zygo: 47 python install progress lines hidden]
+warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+         If the cache and target directories are on different filesystems, hardlinking may not be supported.
+         If this is intentional, set `export UV_LINK_MODE=copy` or use `--link-mode=copy` to suppress this warning.
+Installed 6 packages in 130ms
+ + iniconfig==2.3.1
+ + packaging==26.4
+ + pluggy==1.7.0
+ + pygments==2.21.0
+ + pytest==9.2.0
+ + ruff==0.17.6

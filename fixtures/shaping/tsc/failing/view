@@ -1,0 +1,22 @@
+[zygo shaped this output: progress lines removed, tsc. The full output (54 lines, 3518 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+[zygo: 34 typescript build progress lines hidden]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+11:37:32 PM - Project 'packages/p16/tsconfig.json' is out of date because output 'packages/p16/tsconfig.tsbuildinfo' is older than input 'packages/p16/src/index.ts'
+
+
+packages/p16/src/index.ts(1,48): error TS2322: Type 'string' is not assignable to type 'number'.

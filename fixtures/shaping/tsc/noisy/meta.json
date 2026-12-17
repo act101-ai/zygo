@@ -1,0 +1,9 @@
+{
+   "agent" : "claude-code",
+   "captured_on" : "2026-12-17",
+   "command" : "/home/user/.npm/_npx/5abcb55351612887/node_modules/.bin/tsc -b --verbose --extendedDiagnostics",
+   "event" : "PostToolUse",
+   "exit" : 0,
+   "source" : "/home/user/.npm/_npx/5abcb55351612887/node_modules/.bin/tsc -b --verbose --extendedDiagnostics, run by capture-shaping.sh in /repo",
+   "tool" : "tsc 5.9.3"
+}

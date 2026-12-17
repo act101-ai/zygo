@@ -29,6 +29,10 @@ enum Floor {
     NoRow,
     /// A Claude Code `PostToolUseFailure` case in `CASES`; checked as `FAILED_CC`.
     FailedCc,
+    /// TH-5 noisy fixture: must save at least 20% against today's view without that filter (marker included).
+    Noisy20,
+    /// TH-5 failing/warning diagnostic fixture: must produce a shaped view retaining every `must_keep` line.
+    Diagnostic,
 }
 
 /// O§7.13 "If PO1 fails", O§8.2: a Claude Code `PostToolUseFailure` case.
@@ -60,6 +64,35 @@ const CASES: &[(&str, &str, Floor)] = &[
     ("pytest", "collection-error", Floor::FailedCc),
     ("pytest", "failing-verbose", Floor::FailedCc),
     ("pytest", "passing", Floor::NoRow),
+    // TH-5: js-test and 12 built-in declarative TOML filters (noisy + failing/diagnostic)
+    ("js-test", "vitest-passing", Floor::Noisy20),
+    ("js-test", "vitest-failing", Floor::Diagnostic),
+    ("js-test", "jest-passing", Floor::Noisy20),
+    ("js-test", "jest-failing", Floor::Diagnostic),
+    ("cargo-build", "noisy", Floor::Noisy20),
+    ("cargo-build", "failing", Floor::Diagnostic),
+    ("js-install", "noisy", Floor::Noisy20),
+    ("js-install", "failing", Floor::Diagnostic),
+    ("py-install", "noisy", Floor::Noisy20),
+    ("py-install", "failing", Floor::Diagnostic),
+    ("tsc", "noisy", Floor::Noisy20),
+    ("tsc", "failing", Floor::Diagnostic),
+    ("eslint", "noisy", Floor::Noisy20),
+    ("eslint", "failing", Floor::Diagnostic),
+    ("biome", "noisy", Floor::Noisy20),
+    ("biome", "failing", Floor::Diagnostic),
+    ("ruff", "noisy", Floor::Noisy20),
+    ("ruff", "failing", Floor::Diagnostic),
+    ("mypy", "noisy", Floor::Noisy20),
+    ("mypy", "failing", Floor::Diagnostic),
+    ("golangci-lint", "noisy", Floor::Noisy20),
+    ("golangci-lint", "failing", Floor::Diagnostic),
+    ("docker-build", "noisy", Floor::Noisy20),
+    ("docker-build", "failing", Floor::Diagnostic),
+    ("terraform-plan", "noisy", Floor::Noisy20),
+    ("terraform-plan", "failing", Floor::Diagnostic),
+    ("gh-checks", "noisy", Floor::Noisy20),
+    ("gh-checks", "failing", Floor::Diagnostic),
 ];
 
 /// The sorted Bash fixtures of `fixtures/claude-code/hooks/`: the O§8.2 `none` row's inputs.
@@ -407,9 +440,55 @@ fn problems(c: &Case, f: Floor, g: &Got) -> Vec<String> {
                 p.push(format!("{at}: view of {v} bytes is over the {} byte cap (O§8.2)", zygo_results::view::VIEW_CAP_BYTES));
             }
         }
-        Floor::NoChange | Floor::NoRow | Floor::FailedCc => {}
+        Floor::NoChange | Floor::NoRow | Floor::FailedCc | Floor::Diagnostic => {}
+        Floor::Noisy20 => {
+            let today_bytes = baseline_view_bytes(c, &c.shaper);
+            if !meets(today_bytes, *v, 20) {
+                p.push(format!("{at}: saving {} of today's {today_bytes} bytes is under the 20% floor (D9)", today_bytes as i64 - *v as i64));
+            }
+        }
     }
     p
+}
+
+/// Today's view byte length for `c` without the filter `exclude_filter` (marker included).
+fn baseline_view_bytes(c: &Case, exclude_filter: &str) -> u64 {
+    use zygo_results::shape::{command, ShapeInput};
+    let raw = shaped_src(c);
+    let cmd = c.meta["command"].as_str().unwrap_or("");
+    let si = ShapeInput {
+        parsed: Some(command::parse(cmd)),
+        kind: zygo_results::kind::sniff(&c.stdout),
+        threshold: SessionView::default().trim_threshold_bytes,
+    };
+    let mut filters = trim::test_default_set::filters();
+    filters.retain(|f| f.name() != exclude_filter);
+    let mut dyns: Vec<&mut dyn zygo_results::shape::Filter> = filters.iter_mut().map(|f| &mut **f as &mut dyn zygo_results::shape::Filter).collect();
+    let (sh, filtered) = zygo_results::shape::run_with(&raw, &si, cmd, &mut dyns);
+    let s = zygo_results::Stored {
+        id: ZERO_ID.into(),
+        tool: "Bash".into(),
+        bytes: raw_text(c).len() as u64,
+        lines: raw_text(c).split(|b| *b == b'\n').count() as u64,
+        kind: si.kind,
+        created_at: 0,
+        session: None,
+        data: vec![],
+    };
+    let cfg = results_cfg();
+    let pv = if sh.size_view {
+        size_view(&sh.text, &s, &cfg)
+    } else if filtered.names.is_empty() {
+        zygo_results::view::shaped_view(&sh.steps, &sh.text, &s)
+    } else {
+        let names: Vec<&str> = sh.steps.iter().map(|st| st.as_str()).chain(filtered.names.iter().map(String::as_str)).collect();
+        zygo_results::view::shaped_view_named(&names, &sh.text, &s)
+    };
+    if raw.len().saturating_sub(pv.len()) >= MIN_SAVING_BYTES {
+        pv.len() as u64
+    } else {
+        raw.len() as u64
+    }
 }
 
 /// The 1-based numbers and texts of the lines of `text` (split at `\n`) that `body` does not keep, in order.
@@ -1028,4 +1107,163 @@ fn never_worse_finds_failure_sections() {
     assert_eq!(failure_section_lines(lt).into_iter().collect::<Vec<_>>(), vec![2, 4, 6, 7, 8, 9, 10]);
     let py = "a.py ..\n==== FAILURES ====\nb.py ..\n== 1 failed in 0.1s ==";
     assert_eq!(failure_section_lines(py).into_iter().collect::<Vec<_>>(), vec![2, 3, 4]);
+}
+
+#[test]
+fn th5_trim_in_paths_saves_20_percent_and_keeps_diagnostics() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    use zygo_core::paths::Paths;
+    use zygo_core::plugin_set::{ActivePlugin, ActiveSet};
+
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().to_path_buf();
+    let paths = Paths {
+        config_file: home.join("config.toml"),
+        cache_dir: home.join("cache"),
+        data_dir: home.join("data"),
+        sessions_dir: home.join("cache/sessions"),
+        marketplaces_dir: home.join("cache/marketplaces"),
+        plugin_store: home.join("data/plugins"),
+        approvals_file: home.join("data/approvals.toml"),
+        usage_db: home.join("data/usage.db"),
+    };
+    std::fs::create_dir_all(&paths.data_dir).unwrap();
+    zygo_usage::Store::open(&paths.usage_db).unwrap();
+
+    let store_dir = trim::test_default_set::built_dir().join("zygo-shaping");
+    let wasm = std::fs::read(store_dir.join("zygo/plugin.wasm")).expect("zygo-shaping must be built with sh scripts/build-plugins.sh zygo-shaping");
+    let mut h = DefaultHasher::new();
+    wasm.hash(&mut h);
+    let digest = format!("{:016x}", h.finish());
+    let active = ActiveSet {
+        set_id: "default".into(),
+        plugins: vec![ActivePlugin {
+            name: "zygo-shaping".into(),
+            marketplace: "zygo".into(),
+            version: "1.0.0".into(),
+            digest,
+            interface: 1,
+            toggle: Some("results".into()),
+            store_dir,
+            config: String::new(),
+        }],
+        toggles: vec!["results".into()],
+    };
+
+    let mut tested_noisy = 0usize;
+    let mut tested_diag = 0usize;
+    for c in shaping::cases(None) {
+        let floor = floor_of(&c);
+        if !matches!(floor, Floor::Noisy20 | Floor::Diagnostic) {
+            continue;
+        }
+        let dir = SessionDir::new(paths.sessions_dir.join(format!("s-{}-{}", c.shaper, c.name)));
+        dir.create().unwrap();
+        let agent = if c.meta["agent"] == "opencode" { "opencode".parse::<Agent>().unwrap() } else { "claude-code".parse::<Agent>().unwrap() };
+        SessionView {
+            session: format!("s-{}-{}", c.shaper, c.name),
+            agent,
+            results: true,
+            shape: true,
+            trim_threshold_bytes: SessionView::default().trim_threshold_bytes,
+            head_lines: results_cfg().head_lines,
+            tail_lines: results_cfg().tail_lines,
+            ..Default::default()
+        }
+        .save(&dir)
+        .unwrap();
+        active.save(&dir).unwrap();
+
+        let opts = TrimOpts { db_bound: zygo_usage::store::HOOK_DB_BOUND, stderr_cleared: trim::PO2_STDERR_CLEARED, shape_panic: false };
+        let input = serde_json::to_vec(&shaping::hook_input(&c)).unwrap();
+        let out = trim::trim_in_paths(&HookInput::parse(agent, &input).unwrap(), &dir, &paths, &opts).unwrap().to_stdout();
+        assert!(!out.is_empty(), "{}/{}: trim_in_paths returned no view", c.shaper, c.name);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let view = v["hookSpecificOutput"]["updatedToolOutput"]["stdout"].as_str().unwrap();
+
+        if floor == Floor::Noisy20 {
+            tested_noisy += 1;
+            let today_bytes = baseline_view_bytes(&c, &c.shaper);
+            assert!(
+                meets(today_bytes, view.len() as u64, 20),
+                "{}/{}: view {} bytes did not save >= 20% against today's {} bytes",
+                c.shaper,
+                c.name,
+                view.len(),
+                today_bytes
+            );
+        } else {
+            tested_diag += 1;
+            assert!(!c.must_keep.is_empty(), "{}/{}: diagnostic case must have must_keep lines", c.shaper, c.name);
+            let lines: Vec<&str> = view.split('\n').collect();
+            for m in &c.must_keep {
+                assert!(holds(&lines, m, false), "{}/{}: must_keep line missing in view: {m:?}", c.shaper, c.name);
+            }
+        }
+    }
+    assert!(tested_noisy >= 14, "expected js-test (2) + 12 declarative noisy cases, got {tested_noisy}");
+    assert!(tested_diag >= 14, "expected js-test (2) + 12 declarative diagnostic cases, got {tested_diag}");
+}
+
+#[test]
+fn th5_cargo_build_skips_cargo_run_and_avoids_double_count_after_cargo_test() {
+    let mut stderr = String::new();
+    for i in 0..30 {
+        stderr.push_str(&format!("   Compiling crate_{i:03} v0.1.0 (/repo/crates/crate_{i:03})\n"));
+    }
+    stderr.push_str("    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.21s\n");
+
+    // Positive control: cargo build alone is shaped by cargo-build.
+    let e_build = env("claude-code".parse::<Agent>().unwrap());
+    let build_input = shaping::hook_input(&Case {
+        dir: PathBuf::new(),
+        shaper: "cargo-build".into(),
+        name: "cargo-build-control".into(),
+        meta: json!({"command": "cargo build", "exit": 0, "event": "PostToolUse", "agent": "claude-code"}),
+        stdout: vec![],
+        stderr: stderr.as_bytes().to_vec(),
+        must_keep: vec![],
+    });
+    let out_build = run(&e_build, &serde_json::to_vec(&build_input).unwrap());
+    assert!(!out_build.is_empty(), "cargo build control must be shaped");
+    assert_eq!(rows(&e_build)[0].2, "cargo-build");
+
+    // cargo run must be skipped by cargo-build even when cargo build noise is present.
+    let e = env("claude-code".parse::<Agent>().unwrap());
+    let run_input = shaping::hook_input(&Case {
+        dir: PathBuf::new(),
+        shaper: "cargo-build".into(),
+        name: "cargo-run".into(),
+        meta: json!({"command": "cargo run --bin app", "exit": 0, "event": "PostToolUse", "agent": "claude-code"}),
+        stdout: b"app output line\n".to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+        must_keep: vec![],
+    });
+    let out = run(&e, &serde_json::to_vec(&run_input).unwrap());
+    assert_eq!(out, "", "cargo run must be skipped by cargo-build");
+    assert!(rows(&e).is_empty(), "cargo run must not record a cargo-build trim");
+
+    // cargo build && cargo test: cargo-test runs first and hides build progress once; cargo-build must not double-count.
+    let mut test_stdout = String::from("running 40 tests\n");
+    for i in 0..40 {
+        test_stdout.push_str(&format!("test suite::case_{i:03} ... ok\n"));
+    }
+    test_stdout.push_str("\ntest result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n");
+
+    let e2 = env("claude-code".parse::<Agent>().unwrap());
+    let compound_input = shaping::hook_input(&Case {
+        dir: PathBuf::new(),
+        shaper: "libtest".into(),
+        name: "compound".into(),
+        meta: json!({"command": "cargo build && cargo test", "exit": 0, "event": "PostToolUse", "agent": "claude-code"}),
+        stdout: test_stdout.into_bytes(),
+        stderr: stderr.into_bytes(),
+        must_keep: vec![],
+    });
+    let out2 = run(&e2, &serde_json::to_vec(&compound_input).unwrap());
+    let v: Value = serde_json::from_str(&out2).unwrap();
+    let view = v["hookSpecificOutput"]["updatedToolOutput"]["stdout"].as_str().unwrap();
+    assert_eq!(view.matches("build progress lines hidden]").count(), 1, "double-counted build progress in:\n{view}");
+    assert_eq!(rows(&e2)[0].2, "libtest", "expected shaper libtest, got {:?}", rows(&e2));
 }

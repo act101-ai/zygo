@@ -1,0 +1,23 @@
+schema_version = 1
+
+[filters.golangci-lint]
+description = "Hide golangci-lint verbose info logs while preserving file diagnostics and issue summaries"
+commands = [
+  { program = "golangci-lint", subcommands = ["run"] },
+]
+exclude_flags = ["--out-format=json", "--out-format=sarif", "--out-format=checkstyle", "--out-format=junit-xml"]
+confirm_summary = [
+  "^[0-9]+ issues?\\.?$",
+  "^level=info msg=\"Execution took .*\"$",
+  "^level=info msg=\"Memory: .*\"$",
+]
+keep_sections = [
+  { start = "^\\S+\\.go:[0-9]+:(?:[0-9]+:)? ", end = { pattern = "^(?:[ \\t]*|\\[stderr\\])$" } },
+  { start = "^level=(?:error|warning|fatal) ", end = { pattern = "^(?:[ \\t]*|\\[stderr\\])$" } },
+]
+hide_lines = [
+  "^level=info msg=\"\\[(?:config_reader|lintersdb|loader|runner|runner/[^\\]]+|goanalysis)\\] .*\"$",
+  "^level=info msg=\"Active (?:linters|presets): .*\"$",
+  "^level=info msg=\"Go version: .*\"$",
+]
+note_label = "golangci-lint progress"
