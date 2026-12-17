@@ -24,7 +24,7 @@ fn file(name: &str) -> String {
 
 #[test]
 fn embedded_has_one_command_per_verb() {
-    assert_eq!(VERB_SPECS.len(), 20);
+    assert_eq!(VERB_SPECS.len(), 21);
     for v in VERB_SPECS {
         let t = file(&format!("commands/{}.md", v.name));
         assert!(t.contains("disable-model-invocation: true"), "{}", v.name);
@@ -33,7 +33,7 @@ fn embedded_has_one_command_per_verb() {
             assert!(t.contains(&format!("zygo {} $ARGUMENTS", v.name)), "{}", v.name);
         }
     }
-    assert_eq!(embedded::files().iter().filter(|(n, _)| n.starts_with("commands/")).count(), 20);
+    assert_eq!(embedded::files().iter().filter(|(n, _)| n.starts_with("commands/")).count(), 21);
     assert!(file("commands/compact.md").contains("argument-hint: \"<tokens|on|off>\""));
     assert!(file("commands/plan.md").contains("[report <text>|clear]"));
     assert!(file("commands/statusline.md").contains("argument-hint: \"[line1|drop|icons|line2|color|program …]\""));

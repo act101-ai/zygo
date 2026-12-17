@@ -35,8 +35,26 @@ fn moved_segments_are_not_in_the_statusline_descriptor() {
 /// The argument of `PH-no-change.sh` that names the move of the shaping filters of `results` (PH-20).
 const RESULTS_FILTERS: &str = "results-filters";
 
-/// The filters of `zygo-shaping` (plugin host design PH§6.1 row `zygo-shaping`), in the order of its manifest.
-const SHAPING_FILTERS: [&str; 4] = ["cargo-test", "pytest", "go-test", "dedup"];
+/// The filters of `zygo-shaping` (plugin host design PH§6.1 row `zygo-shaping`; `token-hygiene` D3, D9), in the order of its manifest.
+const SHAPING_FILTERS: [&str; 17] = [
+    "cargo-test",
+    "pytest",
+    "go-test",
+    "js-test",
+    "dedup",
+    "biome",
+    "cargo-build",
+    "docker-build",
+    "eslint",
+    "gh-checks",
+    "golangci-lint",
+    "js-install",
+    "mypy",
+    "py-install",
+    "ruff",
+    "terraform-plan",
+    "tsc",
+];
 
 /// The folder of the core shaping pipeline.
 const SHAPE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../zygo-results/src/shape");
