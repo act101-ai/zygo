@@ -20,7 +20,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.1"
+version = "1.1.0"
 edition = "2024"
 license = "MIT"
 description = "Local proxy, guardrails, context trimmer, and workspace orchestrator for Claude Code and OpenCode"
