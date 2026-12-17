@@ -27,7 +27,7 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| TH-1 | Cross-platform Windows OEM/ANSI console code-page text decoder in `zygo-core`, wired into `Stored::text` and host subprocess readers (D13) · 3 🥟 | — | IN-PROGRESS | implementation | wt .worktrees/token-hygiene/TH-1; attempts=0 |
+| TH-1 | Cross-platform Windows OEM/ANSI console code-page text decoder in `zygo-core`, wired into `Stored::text` and host subprocess readers (D13) · 3 🥟 | — | DONE | implementation | 7ea72d63; acceptance pass |
 | TH-2 | Linux `musl` global allocator (`mimalloc` with `no_thp`) in `zygo` binary keeping unwind panic recovery intact (D13) · 1 🥟 | TH-1 | TODO | mechanical | — |
 | TH-3 | Core shaping text-reuse guard for non-placed filters, structured machine-output flag exclusions, and `JsTest` runner classification (D8, D9) · 3 🥟 | — | DONE | implementation | 2e349dda; acceptance pass |
 | TH-4 | Declarative O-C9 TOML filter engine and `js-test` (`vitest` and `jest`) runner view in `zygo-shaping` (D3, D7, D9, D10) · 5 🥟 | TH-3 | IN-PROGRESS | implementation | wt .worktrees/token-hygiene/TH-4; attempts=0 |
