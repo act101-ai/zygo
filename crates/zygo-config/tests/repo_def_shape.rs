@@ -183,9 +183,20 @@ fn valid_files_parse_to_the_typed_shape() {
                             profile: Some("rust".into()),
                             pool: true,
                             cwd: Some("branch:feature-x".into()),
+                            learn_capture: None,
                         }
                     ),
-                    ("w".into(), MemberDef { kind: Some("opencode".into()), job: None, profile: None, pool: false, cwd: Some("crates/zygo".into()) }),
+                    (
+                        "w".into(),
+                        MemberDef {
+                            kind: Some("opencode".into()),
+                            job: None,
+                            profile: None,
+                            pool: false,
+                            cwd: Some("crates/zygo".into()),
+                            learn_capture: None
+                        }
+                    ),
                 ]),
             }),
             profiles: BTreeMap::from([(
@@ -193,6 +204,7 @@ fn valid_files_parse_to_the_typed_shape() {
                 RepoProfile {
                     overrides: BTreeMap::from([("code".into(), "claude-sonnet-5-5".into()), ("review".into(), "gpt-6-sol".into()),]),
                     disabled: vec!["design".into()],
+                    learn_capture: None,
                 }
             )]),
             filters: None,

@@ -48,6 +48,7 @@ pub struct Config {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub plugin: BTreeMap<String, toml::Table>,
     pub redaction: RedactionConfig,
+    pub learn: LearnConfig,
     pub schema_rule: Vec<SchemaRule>,
     /// `plugins_exact` at the top level, kept only so that `config check` refuses it: the key is a profile key
     /// (PH§6.9, D22). Never written back.
@@ -85,6 +86,7 @@ impl Default for Config {
             plugins: PluginsConfig::default(),
             plugin: BTreeMap::new(),
             redaction: RedactionConfig::default(),
+            learn: LearnConfig::default(),
             schema_rule: Vec::new(),
             misplaced_plugins_exact: None,
         }
@@ -530,6 +532,10 @@ pub struct ProfileConfig {
     /// The profile's `plugins` map is the whole plugin selection of a launch with this profile (PH§6.9, D22).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub plugins_exact: bool,
+    /// `[profile.<name>] learn_capture` (D12): `true` or `false`. Stored as `Option<toml::Value>` so a non-boolean
+    /// value loads, fails `config check`, and is skipped with a warning at launch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub learn_capture: Option<toml::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1086,7 +1092,7 @@ impl Default for WorkspaceConfig {
 }
 
 /// `[loadout.<name>]` (workspaces design W§11, AU10): the windows that `zygo up` starts. User config only.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Loadout {
     /// Workspace slice design WS§6.3: the systemd slice unit of the tmux server of a workspace of this loadout;
@@ -1097,7 +1103,7 @@ pub struct Loadout {
 }
 
 /// `[[loadout.<name>.window]]` (W§11). User config only.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LoadoutWindow {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1109,7 +1115,7 @@ pub struct LoadoutWindow {
 
 /// `[[loadout.<name>.window.pane]]` (W§11). User config only. An unset field takes the default of `zygo claude` or
 /// `zygo opencode` (AU45).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LoadoutPane {
     /// One of [`LOADOUT_KINDS`]; `config check` refuses any other value.
@@ -1145,6 +1151,10 @@ pub struct LoadoutPane {
     /// Absolute, relative to the main worktree, or `branch:<name>` for the worktree that has that branch checked out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// `[[loadout.<name>.window.pane]] learn_capture` (D12): `true` or `false`. Stored as `Option<toml::Value>` so a
+    /// non-boolean value loads, fails `config check`, and is skipped with a warning at launch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub learn_capture: Option<toml::Value>,
 }
 
 /// A removed or misplaced key that the file holds (any value): read only so that `config check` can refuse it by name.
@@ -1233,6 +1243,19 @@ impl Default for ContentConfig {
     fn default() -> Self {
         ContentConfig { replacement: "🤬".into(), allow: Vec::new(), deny: Vec::new() }
     }
+}
+
+// ---- learn (§4.4, D5, D12) ----
+
+/// `[learn]` (D5, D12): opt-in live session friction capture.
+///
+/// `capture` is stored as `Option<toml::Value>` so non-boolean values load, fail `zygo config check`, and are skipped
+/// with a warning at launch to the next lower layer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LearnConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<toml::Value>,
 }
 
 // ---- strict-schema rules (§7.6) ----

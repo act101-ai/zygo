@@ -158,6 +158,10 @@ pub struct LaunchOpts {
     /// `--statusline-program` (a loadout pane's value arrives as the flag): the program that line 2 of the status line
     /// shows (SL§6.6). Over the profile, repository file and user config `program`; `zygo statusline program` is above it.
     pub statusline_program: Option<String>,
+    /// `--learn-capture <on|off>` (D12): launch flag overriding loadout pane, profile, repository, user, and team.
+    pub learn_capture: Option<bool>,
+    /// `[[loadout.<name>.window.pane]] learn_capture` (or `[members.<name>] learn_capture`).
+    pub pane_learn_capture: Option<bool>,
     pub yolo: bool,
     pub env: Env,
     pub cwd: PathBuf,
@@ -238,6 +242,8 @@ impl LaunchOpts {
             compact: None,
             compact_cleared: false,
             statusline_program: None,
+            learn_capture: None,
+            pane_learn_capture: None,
             yolo: false,
             env,
             cwd,
@@ -997,6 +1003,18 @@ impl Session<'_> {
             out.line(l);
         }
         statusline.program = program;
+        // D5, D12: resolve `learn.capture` across all eight layers and persist in `SessionView`.
+        let overrides = zygo_core::overrides::Overrides::load(sd);
+        let (learn_capture, learn_warnings) = zygo_config::resolve_learn_capture_with_warnings(
+            &self.cfg,
+            applied.map(|p| p.name.as_str()),
+            opts.pane_learn_capture,
+            opts.learn_capture,
+            &overrides,
+        );
+        for w in &learn_warnings {
+            out.line(w);
+        }
         // The base gives the module toggle copies, which the loop below sets from the registry (FM§6.3), and a later
         // field until the launcher sets it (statusline HUD design H§17 note 1).
         let mut view = SessionView {
@@ -1024,6 +1042,7 @@ impl Session<'_> {
             announce_client_updates: zygo_config::announce_client_updates(c, adapter.agent().spec()),
             statusline: (!statusline.is_empty()).then(|| statusline.to_value()),
             plugins_missing,
+            learn_capture,
             ..Default::default()
         };
         // The view holds a copy of each toggle key whose `view` is not `No` (FM§6.3), with the plugin toggles (PH§6.13).
@@ -1174,6 +1193,9 @@ fn launch_flags(opts: &LaunchOpts) -> Vec<String> {
     }
     if let Some(p) = &opts.statusline_program {
         v.extend(["--statusline-program".to_string(), p.clone()]);
+    }
+    if let Some(b) = opts.learn_capture {
+        v.extend(["--learn-capture".to_string(), if b { "on" } else { "off" }.to_string()]);
     }
     if opts.yolo {
         v.push("--yolo".to_string());

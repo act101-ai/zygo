@@ -284,7 +284,7 @@ fn repository_default_set_panes_carry_job_pool_and_the_pin() {
 
 #[test] // R§9.1: `cwd` resolves as W§11; a branch with no worktree gives the main worktree and the existing warning
 fn repository_branch_cwd_without_a_worktree_gives_the_main_worktree_and_the_warning() {
-    let m = MemberDef { kind: None, job: None, profile: None, pool: false, cwd: Some("branch:x".into()) };
+    let m = MemberDef { kind: None, job: None, profile: None, pool: false, cwd: Some("branch:x".into()), learn_capture: None };
     let l = repository_loadout(&def(BTreeMap::from([("a".to_string(), m)]))).unwrap();
     let p = resolve_repository(&l, &pin(), &root(), &trees()).unwrap();
     assert_eq!((&p.windows[0].panes[0].cwd, &p.windows[0].panes[0].definition), (&root(), &Some(pin())));

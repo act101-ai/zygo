@@ -453,8 +453,31 @@ fn roles(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
         if let Some(Err(reason)) = p.program.as_deref().map(zygo_core::statusline::check_program) {
             v.push(error(format!("{}.program", join(&["profile", pname.as_str()])), reason.into()));
         }
+        if p.learn_capture.as_ref().is_some_and(|val| !val.is_bool()) {
+            v.push(error(format!("{}.learn_capture", join(&["profile", pname.as_str()])), "must be true or false".into()));
+        }
     }
     v.extend(restore_terminal(cfg));
+    v.extend(learn_capture_violations(cfg));
+    v
+}
+
+/// D5, D12: `[learn] capture` and `[[loadout.<name>.window.pane]] learn_capture` must be booleans.
+fn learn_capture_violations(cfg: &Config) -> Vec<Violation> {
+    let mut v = Vec::new();
+    if cfg.learn.capture.as_ref().is_some_and(|val| !val.is_bool()) {
+        v.push(error("learn.capture".into(), "must be true or false".into()));
+    }
+    for (name, l) in &cfg.loadout {
+        let lp = join(&["loadout", name.as_str()]);
+        for (wi, w) in l.window.iter().enumerate() {
+            for (pi, p) in w.pane.iter().enumerate() {
+                if p.learn_capture.as_ref().is_some_and(|val| !val.is_bool()) {
+                    v.push(error(format!("{lp}.window[{wi}].pane[{pi}].learn_capture"), "must be true or false".into()));
+                }
+            }
+        }
+    }
     v
 }
 

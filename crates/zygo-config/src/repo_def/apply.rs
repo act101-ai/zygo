@@ -25,7 +25,12 @@ pub fn apply_to_config(cfg: &mut Config, def: &Definition) -> Applied {
         if cfg.profile.contains_key(name) {
             a.shadowed_profiles.push(name.clone());
         } else {
-            let profile = ProfileConfig { overrides: p.overrides.clone(), disabled: p.disabled.clone(), ..ProfileConfig::default() };
+            let profile = ProfileConfig {
+                overrides: p.overrides.clone(),
+                disabled: p.disabled.clone(),
+                learn_capture: p.learn_capture.map(toml::Value::Boolean),
+                ..ProfileConfig::default()
+            };
             cfg.profile.insert(name.clone(), profile);
             a.profiles.push(name.clone());
         }

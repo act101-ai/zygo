@@ -74,6 +74,9 @@ pub struct SessionView {
     /// Empty for a `view.json` without the field; writes no key when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plugins_missing: Vec<String>,
+    /// `[learn] capture` resolved at launch (`false` by default, D12).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub learn_capture: bool,
     /// The top-level fields of `view.json` that this zygo does not know; a save puts them back, so a read, change and
     /// save of the view (the member hooks, H1) keeps the fields of a newer zygo (the AU78 pattern of `workspace.json`).
     /// `workspace`, its `member`, its `resume_note` and each `interrupted` entry keep theirs the same way (R5).
@@ -113,6 +116,7 @@ impl Default for SessionView {
             announce_client_updates: false,
             statusline: None,
             plugins_missing: Vec::new(),
+            learn_capture: false,
             extra: UnknownFields::default(),
         }
     }

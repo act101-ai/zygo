@@ -2176,3 +2176,46 @@ fn invalid_profile_compact_falls_to_the_user_value_with_a_warning() {
     assert_eq!((st.last().compact, st.last().session_compact), (Some(WindowArg::Tokens(1_000_000)), Some(WindowArg::Tokens(1_000_000))));
     assert!(err.contains("zygo: [profile.w] compact ignored: bad value `on`"), "{err}");
 }
+
+// ---- TH-7: scoped `learn.capture` reaches SessionView ----
+
+#[test]
+fn scoped_learn_capture_reaches_session_view_and_skips_invalid_layer_with_one_warning() {
+    let fx = fx();
+    let launch = |profile: Option<&str>, pane: Option<bool>, flag: Option<bool>, ov: Option<bool>| {
+        let st = refused(&fx);
+        let mut o = opts(&fx, "dump", &[]);
+        o.top = Some(None);
+        o.profile = profile.map(String::from);
+        o.pane_learn_capture = pane;
+        o.learn_capture = flag;
+        if let Some(b) = ov {
+            o.on_session =
+                Some(Box::new(move |sd, _, _, _, _| zygo_core::overrides::Overrides { learn_capture: Some(b), ..Default::default() }.save(sd)));
+        }
+        let (code, err) = run(&st, o);
+        assert_eq!(code, 2, "{err}");
+        (st.last().view.expect("view.json was written").learn_capture, err)
+    };
+
+    // Default false.
+    assert!(!launch(None, None, None, None).0);
+
+    // User true < profile false < pane true < flag false < session override true.
+    fx.config("[learn]\ncapture = true\n[profile.w]\nlearn_capture = false\n");
+    assert!(launch(None, None, None, None).0);
+    assert!(!launch(Some("w"), None, None, None).0);
+    assert!(launch(Some("w"), Some(true), None, None).0);
+    assert!(!launch(Some("w"), Some(true), Some(false), None).0);
+    assert!(launch(Some("w"), Some(true), Some(false), Some(true)).0);
+
+    // Invalid profile learn_capture skips to user true with one warning line, without dropping profile.
+    fx.config("[learn]\ncapture = true\n[profile.w]\nlearn_capture = \"yes\"\n");
+    let (capture, err) = launch(Some("w"), None, None, None);
+    assert!(capture);
+    assert_eq!(
+        err.lines().filter(|l| l.contains("learn_capture")).collect::<Vec<_>>(),
+        ["zygo: [profile.w] learn_capture ignored: must be true or false"]
+    );
+    assert!(!err.contains("without the profile"), "{err}");
+}
