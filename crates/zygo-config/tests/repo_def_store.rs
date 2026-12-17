@@ -14,6 +14,7 @@ fn d(text: &str) -> String {
         commit: "a".repeat(40),
         workspace: Some(text.as_bytes().to_vec()),
         profiles: Default::default(),
+        filters: None,
         ignored: vec![],
     })
 }

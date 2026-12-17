@@ -212,6 +212,7 @@ fn found_reads_the_default_branch_files() {
                 commit: head(&f.c),
                 workspace: Some(b"version = 1\n".to_vec()),
                 profiles: BTreeMap::from([("go".into(), b"x".to_vec()), ("rust".into(), b"[overrides]\n".to_vec())]),
+                filters: None,
                 ignored: vec![".zygo/README".into(), ".zygo/profiles/notes.md".into()]
             }
         }

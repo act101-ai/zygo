@@ -352,6 +352,7 @@ fn run_in(
             violations.extend(loadout_checks(&merged.config, &base));
             violations.extend(scoped_compact_checks(&merged.config));
             violations.extend(shadowed_program_check(&merged));
+            violations.extend(zygo_config::check::check_filters_file(&ctx.paths.config_file));
             // K§6.2.7: the loadout check of the release gate reads the config with the repository loadout of approved
             // workspace files (`v.merged`); the other checks read `merged`, as before.
             let gated: Vec<_> = Agent::ALL.iter().map(|a| gated_spec(a.spec(), env)).collect();
@@ -573,6 +574,7 @@ key = "keychain:acme"
             commit: "0".repeat(40),
             workspace: None,
             profiles: BTreeMap::from([("rust".to_string(), profile.as_bytes().to_vec())]),
+            filters: None,
             ignored: vec![],
         };
         let m = m.with_definition(&parse(&files).unwrap());

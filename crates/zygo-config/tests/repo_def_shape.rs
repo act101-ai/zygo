@@ -11,6 +11,7 @@ fn files(ws: Option<&str>, profiles: &[(&str, &str)]) -> Files {
         commit: "a".repeat(40),
         workspace: ws.map(|t| t.as_bytes().to_vec()),
         profiles: profiles.iter().map(|(n, t)| (n.to_string(), t.as_bytes().to_vec())).collect(),
+        filters: None,
         ignored: vec![],
     }
 }
@@ -194,10 +195,11 @@ fn valid_files_parse_to_the_typed_shape() {
                     disabled: vec!["design".into()],
                 }
             )]),
+            filters: None,
         }
     );
     assert_eq!(repo_def::parse(&files(Some("version = 1\n"), &[])).unwrap().workspace.unwrap().members, BTreeMap::new());
-    assert_eq!(repo_def::parse(&files(None, &[])).unwrap(), Definition { workspace: None, profiles: BTreeMap::new() });
+    assert_eq!(repo_def::parse(&files(None, &[])).unwrap(), Definition { workspace: None, profiles: BTreeMap::new(), filters: None });
 }
 
 #[test]
@@ -265,4 +267,27 @@ fn each_r6_2_layout_name_parses() {
         ws_err("version = 1\nlayout = 1\n"),
         format!("{W}: layout: must be one of even-horizontal, even-vertical, main-horizontal, main-vertical, tiled")
     );
+}
+
+#[test]
+fn parses_valid_and_rejects_invalid_repo_filters_toml() {
+    let valid = "schema_version = 1\n[filters.repo-make]\ncommands = [{ program = \"make\" }]\nconfirm_summary = [\"^ok$\"]\nhide_lines = [\"^compiling \"]\nnote_label = \"make build\"\n";
+    let f = Files { filters: Some(valid.as_bytes().to_vec()), ..files(None, &[]) };
+    let def = repo_def::parse(&f).unwrap();
+    let tbl = def.filters.expect("filters parsed");
+    assert!(tbl["filters"].as_table().unwrap().contains_key("repo-make"));
+    assert_ne!(repo_def::digest(&f), repo_def::digest(&files(None, &[])));
+
+    let bad_schema = Files { filters: Some(b"schema_version = 1\nunknown = true\n".to_vec()), ..files(None, &[]) };
+    let err = repo_def::parse(&bad_schema).unwrap_err();
+    assert!(err.starts_with(".zygo/filters.toml:"), "{err}");
+
+    let bad_re = Files {
+        filters: Some(b"schema_version = 1\n[filters.bad]\ncommands = [{ program = \"make\" }]\nconfirm_summary = [\"[\"]\nhide_lines = [\"x\"]\nnote_label = \"ok\"\n".to_vec()),
+        ..files(None, &[])
+    };
+    assert!(repo_def::parse(&bad_re).unwrap_err().starts_with(".zygo/filters.toml:"));
+
+    let bad_utf8 = Files { filters: Some(vec![0xff, 0xfe]), ..files(None, &[]) };
+    assert_eq!(repo_def::parse(&bad_utf8).unwrap_err(), ".zygo/filters.toml: not UTF-8");
 }

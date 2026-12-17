@@ -100,7 +100,14 @@ fn head(c: &Path) -> String {
 }
 
 fn ws(text: &str) -> Files {
-    Files { full_ref: None, commit: "a".repeat(40), workspace: Some(text.as_bytes().to_vec()), profiles: BTreeMap::new(), ignored: Vec::new() }
+    Files {
+        full_ref: None,
+        commit: "a".repeat(40),
+        workspace: Some(text.as_bytes().to_vec()),
+        profiles: BTreeMap::new(),
+        filters: None,
+        ignored: Vec::new(),
+    }
 }
 
 fn d(text: &str) -> String {

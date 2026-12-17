@@ -9,7 +9,8 @@ pub fn digest(files: &Files) -> String {
     let mut h = Sha256::new();
     let ws = files.workspace.iter().map(|b| (".zygo/workspace.toml".to_string(), b));
     let ps = files.profiles.iter().map(|(n, b)| (format!(".zygo/profiles/{n}.toml"), b));
-    for (path, bytes) in ws.chain(ps) {
+    let fs = files.filters.iter().map(|b| (".zygo/filters.toml".to_string(), b));
+    for (path, bytes) in ws.chain(ps).chain(fs) {
         h.update(path.as_bytes());
         h.update([0u8]);
         h.update(bytes.len().to_string().as_bytes());

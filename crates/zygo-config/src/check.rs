@@ -610,6 +610,12 @@ fn output_style(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
             Some(_) => {}
         }
     }
+    if let Some(shaping) = cfg.plugin.get(crate::filters_file::SHAPING_PLUGIN)
+        && let Err(msg) = crate::filters_file::validate_filters_table("plugin.zygo-shaping", shaping)
+    {
+        let clean = msg.strip_prefix("plugin.zygo-shaping: ").unwrap_or(&msg).to_string();
+        v.push(error("plugin.zygo-shaping".into(), clean));
+    }
     v
 }
 
@@ -806,4 +812,20 @@ pub(crate) fn regex_error(pattern: &str, e: &regex::Error) -> String {
         _ => return "syntax error".into(),
     };
     format!("{kind} at pattern line {}, column {}", at.line, at.column)
+}
+
+/// Validates user `filters.toml` (sibling of `config_file`), when present.
+pub fn check_filters_file(config_file: &std::path::Path) -> Vec<Violation> {
+    let path = crate::filters_file::user_filters_path(config_file);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match crate::filters_file::validate_filters_toml(crate::filters_file::FILTERS_FILE, &text) {
+            Ok(_) => Vec::new(),
+            Err(msg) => {
+                let clean = msg.strip_prefix("filters.toml: ").unwrap_or(&msg).to_string();
+                vec![error(crate::filters_file::FILTERS_FILE.into(), clean)]
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => vec![error(crate::filters_file::FILTERS_FILE.into(), format!("could not read: {}", zygo_core::esc(&e.to_string())))],
+    }
 }

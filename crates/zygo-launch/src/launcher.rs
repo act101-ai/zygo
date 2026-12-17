@@ -10,9 +10,10 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use zygo_config::filters_file::{merged_shaping_plugin_table, SHAPING_PLUGIN};
 use zygo_config::keys::default_store;
 use zygo_config::profile::{requested, select, valid_name, validate, Profile};
-use zygo_config::repo_def::{check_default, check_pinned, is_workspace_approved_in, short, GitRunner, Pin, PinnedUse, SystemGit, Use};
+use zygo_config::repo_def::{check_default, check_pinned, is_workspace_approved_in, short, Definition, GitRunner, Pin, PinnedUse, SystemGit, Use};
 use zygo_config::{load, LoadContext, Merged};
 use zygo_core::module::ViewUse;
 use zygo_core::paths::Paths;
@@ -292,6 +293,16 @@ impl Out {
     }
 }
 
+/// Whether the profile step already read approved workspace files, so `Session::run` avoids a second git read for
+/// `.zygo/filters.toml`.
+#[derive(Clone)]
+enum RepoDefState {
+    Unread,
+    CheckedNone,
+    Applied,
+    CheckedApproved(Definition),
+}
+
 /// What the session part of the launch reads; the proxy and the directory are cleaned up by the caller.
 struct Session<'a> {
     opts: &'a LaunchOpts,
@@ -312,6 +323,9 @@ struct Session<'a> {
     /// none: a user's own plugins add no stage to a shared server (PH§6.12).
     plugins: Option<PluginAttach>,
     top: Option<PathBuf>,
+    def_top: Option<PathBuf>,
+    def_cd: Option<PathBuf>,
+    repo_def: RepoDefState,
     /// The tokens of a member pre-assign that this launch added to `opts.args`; the restore record leaves them out.
     preassigned: Option<std::ops::Range<usize>>,
 }
@@ -479,13 +493,16 @@ impl Launcher {
         }
         // R§7.4 bullet 2: the pin of a default-branch read goes to the caller only when its profile is applied.
         let mut read_pin = None;
+        let mut repo_def = RepoDefState::Unread;
         if let Some(n) = name {
             if !cfg.config.profile.contains_key(&n) {
                 // A name that no profile can have reads nothing.
                 let read = if !valid_name(&n) {
                     Err(format!("zygo: profile {} not found; launching without it", zygo_core::esc(&n)))
                 } else if let Some(pin) = &opts.definition {
-                    match pinned_profile(&opts, &cfg, &n, pin, def_top.as_deref(), def_cd.as_deref()) {
+                    let (pinned, state) = pinned_profile(&opts, &cfg, &n, pin, def_top.as_deref(), def_cd.as_deref());
+                    repo_def = state;
+                    match pinned {
                         Pinned::Apply(m) => Ok(m),
                         Pinned::NotFound(line) => Err(line),
                         // R§7.4: before the proxy, the session and the callback, so the record does not change (AU92).
@@ -495,7 +512,9 @@ impl Launcher {
                         }
                     }
                 } else {
-                    repository_profile(&opts, &cfg, &n, def_top.as_deref(), def_cd.as_deref()).map(|(m, pin)| {
+                    let (res, state) = repository_profile(&opts, &cfg, &n, def_top.as_deref(), def_cd.as_deref());
+                    repo_def = state;
+                    res.map(|(m, pin)| {
                         read_pin = Some(pin);
                         m
                     })
@@ -756,6 +775,9 @@ impl Launcher {
             grant,
             sd,
             top,
+            def_top,
+            def_cd,
+            repo_def,
             preassigned,
         };
         let code = s.run(adapter, marks);
@@ -889,9 +911,29 @@ impl Session<'_> {
         for l in &delivery.lines {
             out.line(l);
         }
+        let mut plugin_cfg = self.cfg.as_ref();
+        let with_repo_filters;
+        if sel.selected.iter().any(|id| id.plugin == SHAPING_PLUGIN) {
+            let approved_def = match &self.repo_def {
+                RepoDefState::Applied | RepoDefState::CheckedNone => None,
+                RepoDefState::CheckedApproved(def) => Some(def.clone()),
+                RepoDefState::Unread => read_approved_filters_def(opts, self.def_top.as_deref(), self.def_cd.as_deref()),
+            };
+            if let Some(def) = approved_def
+                && let Some(repo_filters) = &def.filters
+            {
+                let mut next = (*self.cfg).clone();
+                let merged = merged_shaping_plugin_table(None, Some(repo_filters), next.config.plugin.get(SHAPING_PLUGIN));
+                if !merged.is_empty() {
+                    next.config.plugin.insert(SHAPING_PLUGIN.into(), merged);
+                }
+                with_repo_filters = next;
+                plugin_cfg = &with_repo_filters;
+            }
+        }
         // PH§6.9, PH§6.2, PH§6.8: the zygo plugins of the session, checked and precompiled; the active set goes to
         // `plugins.json` and to the usage store, whose full open ran at the start of the launch.
-        let (plugin_set, plugin_lines, plugins_missing) = plugin_host::select(paths, &self.cfg, &sel, &synced.failures, Instant::now() + TOTAL, sd);
+        let (plugin_set, plugin_lines, plugins_missing) = plugin_host::select(paths, plugin_cfg, &sel, &synced.failures, Instant::now() + TOTAL, sd);
         for l in &plugin_lines {
             out.line(l);
         }
@@ -1389,27 +1431,62 @@ fn definition_git(#[allow(unused_variables)] opts: &LaunchOpts) -> Arc<dyn GitRu
 /// R§8 "When the launcher reads": one default-branch read and check (R§7.3) for profile `name`, which neither the user
 /// nor the team config has. `Ok`: `cfg` with the approved definition added (`Merged::with_definition`), and the pin of
 /// that read. `Err`: the one line printed in place of the profile.
-fn repository_profile(opts: &LaunchOpts, cfg: &Merged, name: &str, top: Option<&Path>, common_dir: Option<&Path>) -> Result<(Merged, Pin), String> {
+fn repository_profile(
+    opts: &LaunchOpts,
+    cfg: &Merged,
+    name: &str,
+    top: Option<&Path>,
+    common_dir: Option<&Path>,
+) -> (Result<(Merged, Pin), String>, RepoDefState) {
     let n = zygo_core::esc(name);
     let not_found = format!("zygo: profile {n} not found; launching without it");
     let (Some(top), Some(cd)) = (top, common_dir) else {
-        return Err(not_found);
+        return (Err(not_found), RepoDefState::CheckedNone);
     };
     match check_default(top, &workspace_id(cd), &opts.paths.approvals_file, definition_git(opts).as_ref()) {
-        Use::Approved { def, pin, .. } if def.profiles.contains_key(name) => Ok((cfg.with_definition(&def), pin)),
-        Use::NotApproved { digest, def, .. } if def.profiles.contains_key(name) => Err(format!(
-            "zygo: profile {n} is in this repository's workspace files, which are not approved on this machine (digest {}); launching without it; see zygo workspace approve",
-            short(&digest)
-        )),
-        Use::Invalid { why, .. } => Err(format!(
-            "zygo: profile {n}: this repository's workspace files are invalid ({}); launching without it",
-            zygo_core::esc(&why)
-        )),
-        Use::Unread { why } => Err(format!(
-            "zygo: profile {n}: this repository's workspace files were not read ({}); launching without it",
-            zygo_core::esc(&why)
-        )),
-        _ => Err(not_found),
+        Use::Approved { def, pin, .. } if def.profiles.contains_key(name) => (Ok((cfg.with_definition(&def), pin)), RepoDefState::Applied),
+        Use::Approved { def, .. } => (Err(not_found), RepoDefState::CheckedApproved(def)),
+        Use::NotApproved { digest, def, .. } if def.profiles.contains_key(name) => (
+            Err(format!(
+                "zygo: profile {n} is in this repository's workspace files, which are not approved on this machine (digest {}); launching without it; see zygo workspace approve",
+                short(&digest)
+            )),
+            RepoDefState::CheckedNone,
+        ),
+        Use::Invalid { why, .. } => (
+            Err(format!(
+                "zygo: profile {n}: this repository's workspace files are invalid ({}); launching without it",
+                zygo_core::esc(&why)
+            )),
+            RepoDefState::CheckedNone,
+        ),
+        Use::Unread { why } => (
+            Err(format!(
+                "zygo: profile {n}: this repository's workspace files were not read ({}); launching without it",
+                zygo_core::esc(&why)
+            )),
+            RepoDefState::CheckedNone,
+        ),
+        _ => (Err(not_found), RepoDefState::CheckedNone),
+    }
+}
+
+fn read_approved_filters_def(opts: &LaunchOpts, top: Option<&Path>, common_dir: Option<&Path>) -> Option<Definition> {
+    let (Some(top), Some(cd)) = (top, common_dir) else {
+        return None;
+    };
+    let ws_id = workspace_id(cd);
+    let git = definition_git(opts);
+    if let Some(pin) = &opts.definition {
+        match check_pinned(top, &ws_id, pin, &opts.paths.approvals_file, git.as_ref()) {
+            PinnedUse::Approved { def } => Some(def),
+            _ => None,
+        }
+    } else {
+        match check_default(top, &ws_id, &opts.paths.approvals_file, git.as_ref()) {
+            Use::Approved { def, .. } => Some(def),
+            _ => None,
+        }
     }
 }
 
@@ -1452,16 +1529,20 @@ fn pin_line(n: Option<&str>, pin: &Pin, which: &str) -> String {
 /// R§7.4: one pinned read (`check_pinned`) for profile `name`, which neither the user nor the team config has, at the
 /// checkout of the definition steps (`top`, `common_dir`: the main worktree of a member, R§7.4 "The repository of a
 /// member launch"), with the workspace id that git gives there. No checkout: the `NO_LONGER` stop.
-fn pinned_profile(opts: &LaunchOpts, cfg: &Merged, name: &str, pin: &Pin, top: Option<&Path>, common_dir: Option<&Path>) -> Pinned {
+fn pinned_profile(opts: &LaunchOpts, cfg: &Merged, name: &str, pin: &Pin, top: Option<&Path>, common_dir: Option<&Path>) -> (Pinned, RepoDefState) {
     let n = zygo_core::esc(name);
     let (Some(top), Some(cd)) = (top, common_dir) else {
-        return Pinned::Stop(pin_line(Some(&n), pin, NO_LONGER));
+        return (Pinned::Stop(pin_line(Some(&n), pin, NO_LONGER)), RepoDefState::CheckedNone);
     };
     match check_pinned(top, &workspace_id(cd), pin, &opts.paths.approvals_file, definition_git(opts).as_ref()) {
-        PinnedUse::Approved { def } if def.profiles.contains_key(name) => Pinned::Apply(cfg.with_definition(&def)),
-        PinnedUse::Approved { .. } => Pinned::NotFound(format!("zygo: profile {n} not found; launching without it")),
-        PinnedUse::Gone | PinnedUse::NotApproved => Pinned::Stop(pin_line(Some(&n), pin, NO_LONGER)),
-        PinnedUse::Unread { why } => Pinned::Stop(pin_line(Some(&n), pin, &format!("were not read ({})", zygo_core::esc(&why)))),
+        PinnedUse::Approved { def } if def.profiles.contains_key(name) => (Pinned::Apply(cfg.with_definition(&def)), RepoDefState::Applied),
+        PinnedUse::Approved { def } => {
+            (Pinned::NotFound(format!("zygo: profile {n} not found; launching without it")), RepoDefState::CheckedApproved(def))
+        }
+        PinnedUse::Gone | PinnedUse::NotApproved => (Pinned::Stop(pin_line(Some(&n), pin, NO_LONGER)), RepoDefState::CheckedNone),
+        PinnedUse::Unread { why } => {
+            (Pinned::Stop(pin_line(Some(&n), pin, &format!("were not read ({})", zygo_core::esc(&why)))), RepoDefState::CheckedNone)
+        }
     }
 }
 

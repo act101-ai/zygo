@@ -169,6 +169,14 @@ fn summary(def: &Definition, cfg: &Config, home: Option<&Path>) -> Vec<String> {
         let list = |v: Vec<String>| if v.is_empty() { "-".to_string() } else { v.join(", ") };
         out.push(format!("  profile {}: overrides {}; disabled {}", esc(name), list(overrides), list(disabled)));
     }
+    if let Some(tbl) = &def.filters {
+        let names: Vec<String> = zygo_config::filters_file::filter_names(tbl)
+            .into_iter()
+            .map(|(n, disabled)| if disabled { format!("{} (disabled)", esc(&n)) } else { esc(&n) })
+            .collect();
+        let shown = if names.is_empty() { "-".to_string() } else { names.join(", ") };
+        out.push(format!("  filters: {shown}"));
+    }
     // R§9.5: the pool members by the rule of `zygo up` (`up::pool_member`); named in `pool::order`, the text of `zygo up`.
     let members: Vec<(usize, _)> =
         panes.iter().enumerate().filter(|(_, p)| up::pool_member(p.pool, p.kind.parse::<zygo_core::Agent>().ok(), p.server.as_deref())).collect();
@@ -224,6 +232,9 @@ fn show(folder: &Path, full_ref: &str, files: &Files, digest: &str, def: &Defini
     }
     for (name, bytes) in &files.profiles {
         file(format!(".zygo/profiles/{}.toml", shown(name)), bytes);
+    }
+    if let Some(filters) = &files.filters {
+        file(".zygo/filters.toml".into(), filters);
     }
     out.push(if files.ignored.is_empty() {
         "ignored: none".to_string()

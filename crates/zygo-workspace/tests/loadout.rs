@@ -247,7 +247,7 @@ fn pin() -> Pin {
     Pin::new("c".repeat(40), "d".repeat(64))
 }
 fn def(members: BTreeMap<String, MemberDef>) -> Definition {
-    Definition { workspace: Some(WorkspaceFile { version: 1, layout: None, members }), profiles: BTreeMap::new() }
+    Definition { workspace: Some(WorkspaceFile { version: 1, layout: None, members }), profiles: BTreeMap::new(), filters: None }
 }
 
 #[test] // R§9.2, R§7.4, R§9.3 effect 2: each pane of the default set has its job, pool and the pin, in the main worktree

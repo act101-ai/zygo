@@ -855,6 +855,37 @@ impl Merged {
             t.as_table_mut().expect("a parsed layer's profile and loadout are tables").insert(name.clone(), v);
             out.definition.insert(join(&[parent, name.as_str()]), file);
         }
+        if let Some(repo_filters) = &def.filters
+            && !repo_filters.is_empty()
+        {
+            let plugin_tbl =
+                out.table.entry("plugin").or_insert_with(|| Value::Table(Table::new())).as_table_mut().expect("a parsed layer's plugin is a table");
+            let shaping_tbl = plugin_tbl
+                .entry(crate::filters_file::SHAPING_PLUGIN)
+                .or_insert_with(|| Value::Table(Table::new()))
+                .as_table_mut()
+                .expect("plugin.zygo-shaping is a table");
+            if repo_filters.contains_key("schema_version") {
+                shaping_tbl.insert("schema_version".into(), Value::Integer(1));
+                let k = join(&["plugin", crate::filters_file::SHAPING_PLUGIN, "schema_version"]);
+                out.sources.remove(&k);
+                out.definition.insert(k, ".zygo/filters.toml".into());
+            }
+            if let Some(filters) = repo_filters.get("filters").and_then(Value::as_table) {
+                let dest = shaping_tbl
+                    .entry("filters")
+                    .or_insert_with(|| Value::Table(Table::new()))
+                    .as_table_mut()
+                    .expect("plugin.zygo-shaping.filters is a table");
+                for (name, val) in filters {
+                    dest.insert(name.clone(), val.clone());
+                    let k = join(&["plugin", crate::filters_file::SHAPING_PLUGIN, "filters", name]);
+                    let prefix = format!("{k}.");
+                    out.sources.retain(|sk, _| *sk != k && !sk.starts_with(&prefix));
+                    out.definition.insert(k, ".zygo/filters.toml".into());
+                }
+            }
+        }
         out.shadowed = applied.shadowed_profiles;
         out
     }

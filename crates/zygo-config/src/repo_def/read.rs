@@ -58,6 +58,8 @@ pub struct Files {
     pub workspace: Option<Vec<u8>>,
     /// Key: the stem, `rust` for `.zygo/profiles/rust.toml`.
     pub profiles: BTreeMap<String, Vec<u8>>,
+    /// `.zygo/filters.toml`.
+    pub filters: Option<Vec<u8>>,
     /// Full paths, e.g. `.zygo/README`, `.zygo/profiles/notes.md`.
     pub ignored: Vec<String>,
 }
@@ -90,6 +92,8 @@ pub enum Read {
 pub const WORKSPACE_MAX: u64 = 64 * 1024;
 /// R§6.1 step 4: 16 KiB.
 pub const PROFILE_MAX: u64 = 16 * 1024;
+/// `.zygo/filters.toml` max size: 64 KiB.
+pub const FILTERS_MAX: u64 = 64 * 1024;
 /// R§6.1 step 4.
 pub const PROFILES_MAX: usize = 32;
 /// R§6.1 step 4 "The listings": the entries of one listing.
@@ -208,7 +212,7 @@ struct Fail {
 /// Why steps 3-5 stopped early.
 enum Stop {
     Fail(Fail),
-    Read(Read),
+    Read(Box<Read>),
 }
 
 impl From<Fail> for Stop {
@@ -221,7 +225,7 @@ impl From<Fail> for Stop {
 fn steps(top: &Path, git: &dyn GitRunner, full_ref: Option<String>, commit: String, d: Instant) -> Read {
     match files(top, git, &full_ref, &commit, d) {
         Ok(files) => Read::Found { files },
-        Err(Stop::Read(r)) => r,
+        Err(Stop::Read(r)) => *r,
         Err(Stop::Fail(f)) => {
             let gone = |oid: &str| matches!(git.git(top, &["cat-file", "-e", oid], d), Ok(o) if quiet_exit(&o, 1));
             // The tree id from the commit object itself: `<commit>^{tree}` fails when the tree is missing.
@@ -243,7 +247,8 @@ fn steps(top: &Path, git: &dyn GitRunner, full_ref: Option<String>, commit: Stri
 
 fn files(top: &Path, git: &dyn GitRunner, full_ref: &Option<String>, commit: &str, d: Instant) -> Result<Files, Stop> {
     // `workspace`: the read lists a `.zygo/workspace.toml` entry, whatever its type (WD-16 review F4).
-    let invalid = |why: String, workspace: bool| Stop::Read(Read::Invalid { full_ref: full_ref.clone(), commit: commit.to_string(), why, workspace });
+    let invalid =
+        |why: String, workspace: bool| Stop::Read(Box::new(Read::Invalid { full_ref: full_ref.clone(), commit: commit.to_string(), why, workspace }));
     // `ws`: as `workspace` of `invalid`, for a listing past a limit of R§6.1 step 4.
     let list = |spec: &str, oid: Option<&str>, prefix: &[u8], ws: bool| match list(top, git, commit, spec, oid, prefix, d) {
         Ok(ents) => Ok(ents),
@@ -253,26 +258,30 @@ fn files(top: &Path, git: &dyn GitRunner, full_ref: &Option<String>, commit: &st
 
     // Step 3, then the step 4 checks in order.
     let l1 = list(".zygo", None, b"", false)?;
-    let Some(zygo) = l1.first() else { return Err(Stop::Read(Read::Absent { full_ref: full_ref.clone() })) };
+    let Some(zygo) = l1.first() else { return Err(Stop::Read(Box::new(Read::Absent { full_ref: full_ref.clone() }))) };
     if l1.len() != 1 || zygo.path != b".zygo" {
         return Err(Fail { why: "git ls-tree: failed".into(), oid: None }.into());
     }
     if !zygo.tree() {
         return Err(invalid(".zygo is not a directory".into(), false));
     }
-    let (mut workspace, mut dir, mut ignored) = (None, None, Vec::new());
+    let (mut workspace, mut dir, mut filters, mut ignored) = (None, None, None, Vec::new());
     // R§10 `zygo loadout list` (FX-39 R5): a `.zygo/` listing above a limit counts as a read with
     // `.zygo/workspace.toml`, because it is not known whether it has one; so it gives the `invalid` row.
     for e in list(".zygo/", Some(&zygo.oid), b".zygo/", true)? {
         match &e.path[b".zygo/".len()..] {
             b"workspace.toml" => workspace = Some(e),
             b"profiles" => dir = Some(e),
+            b"filters.toml" => filters = Some(e),
             _ => ignored.push(e.name()),
         }
     }
     let ws = workspace.is_some();
     if workspace.as_ref().is_some_and(|w| !w.regular()) {
         return Err(invalid(".zygo/workspace.toml is not a regular file".into(), ws));
+    }
+    if filters.as_ref().is_some_and(|f| !f.regular()) {
+        return Err(invalid(".zygo/filters.toml is not a regular file".into(), ws));
     }
     let mut profiles = Vec::new();
     if let Some(dir) = &dir {
@@ -300,7 +309,8 @@ fn files(top: &Path, git: &dyn GitRunner, full_ref: &Option<String>, commit: &st
             return Err(invalid(format!("{shown}: the profile name none is reserved"), ws));
         }
     }
-    let sized = workspace.iter().map(|e| (e, WORKSPACE_MAX)).chain(profiles.iter().map(|e| (e, PROFILE_MAX)));
+    let sized =
+        workspace.iter().map(|e| (e, WORKSPACE_MAX)).chain(profiles.iter().map(|e| (e, PROFILE_MAX))).chain(filters.iter().map(|e| (e, FILTERS_MAX)));
     for (e, max) in sized {
         if e.size > max {
             return Err(invalid(format!("{} is larger than {max} bytes", esc(&e.name())), ws));
@@ -309,8 +319,8 @@ fn files(top: &Path, git: &dyn GitRunner, full_ref: &Option<String>, commit: &st
     if profiles.len() > PROFILES_MAX {
         return Err(invalid(format!(".zygo/profiles holds more than {PROFILES_MAX} profile files"), ws));
     }
-    if workspace.is_none() && profiles.is_empty() {
-        return Err(Stop::Read(Read::Absent { full_ref: full_ref.clone() }));
+    if workspace.is_none() && profiles.is_empty() && filters.is_none() {
+        return Err(Stop::Read(Box::new(Read::Absent { full_ref: full_ref.clone() })));
     }
 
     // Step 5: each file by its listed object id.
@@ -335,8 +345,9 @@ fn files(top: &Path, git: &dyn GitRunner, full_ref: &Option<String>, commit: &st
         let stem = String::from_utf8_lossy(&e.path[b".zygo/profiles/".len()..e.path.len() - b".toml".len()]).into_owned();
         read.insert(stem, content(e)?);
     }
+    let filters = filters.as_ref().map(content).transpose()?;
     ignored.sort();
-    Ok(Files { full_ref: full_ref.clone(), commit: commit.to_string(), workspace, profiles: read, ignored })
+    Ok(Files { full_ref: full_ref.clone(), commit: commit.to_string(), workspace, profiles: read, filters, ignored })
 }
 
 /// Why a listing gave no entries: a failed call, or a listing past a limit of R§6.1 step 4 (the invalid reason).

@@ -15,10 +15,11 @@ static MEMBER_KIND: LazyLock<String> = LazyLock::new(|| format!("must be {}", or
 static POOL_KIND: LazyLock<String> = LazyLock::new(|| format!("only a {} member can take a pool directory", or_list(&kinds_where(takes_pool))));
 
 /// The parsed, valid workspace definition.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Definition {
     pub workspace: Option<WorkspaceFile>,
     pub profiles: BTreeMap<String, RepoProfile>,
+    pub filters: Option<Table>,
 }
 
 /// `.zygo/workspace.toml` (R§6.2).
@@ -80,7 +81,15 @@ pub fn parse(files: &Files) -> Result<Definition, String> {
         let t = text_of(&path, bytes)?;
         profiles.insert(name.clone(), profile(&t).map_err(|v| report(&path, v))?);
     }
-    Ok(Definition { workspace, profiles })
+    let filters = match &files.filters {
+        Some(bytes) => {
+            let path = ".zygo/filters.toml";
+            let text = std::str::from_utf8(bytes).map_err(|_| format!("{path}: not UTF-8"))?;
+            Some(crate::filters_file::validate_filters_toml(path, text)?)
+        }
+        None => None,
+    };
+    Ok(Definition { workspace, profiles, filters })
 }
 
 /// The file's bytes as a TOML table; a syntax error keeps only its message and position (R-C7).

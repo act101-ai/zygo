@@ -850,3 +850,377 @@ fn first_checkout_deleted_is_approved_where_the_launcher_reads() {
     std::fs::remove_dir_all(&w1).unwrap();
     approve_where_the_launcher_reads(&f, &w2);
 }
+
+const VALID_REPO_FILTERS: &str = r#"schema_version = 1
+
+[filters.repo-build]
+description = "summarize repo build output"
+commands = [{ program = "make" }]
+confirm_summary = ["^build ok$"]
+hide_lines = ["^compiling "]
+note_label = "from repo"
+"#;
+
+const SHARED_REPO_FILTERS: &str = r#"schema_version = 1
+
+[filters.shared]
+description = "repo shared rule"
+commands = [{ program = "rake" }]
+confirm_summary = ["^rake ok$"]
+hide_lines = ["^trace "]
+note_label = "from repo"
+
+[filters.repo-only]
+description = "repo only rule"
+commands = [{ program = "ant" }]
+confirm_summary = ["^ant ok$"]
+hide_lines = ["^noise "]
+note_label = "repo only"
+"#;
+
+const VALID_USER_FILTERS: &str = r#"schema_version = 1
+
+[filters.shared]
+description = "user shared override"
+commands = [{ program = "rake" }]
+confirm_summary = ["^ok$"]
+hide_lines = ["^debug "]
+note_label = "from user"
+
+[filters.user-only]
+description = "user only rule"
+commands = [{ program = "just" }]
+confirm_summary = ["^just ok$"]
+hide_lines = ["^info "]
+note_label = "user only"
+"#;
+
+fn run_zygo(home: &Path, dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> Output {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_zygo"));
+    c.args(args).current_dir(dir);
+    common::scratch_home(&mut c, home);
+    c.env_remove("ZYGO_SESSION_DIR")
+        .env_remove("ZYGO_SESSION")
+        .env_remove("ZYGO_WORKSPACE")
+        .env_remove("TMUX")
+        .env("GIT_CONFIG_GLOBAL", no_config())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
+    let mut child = c.spawn().expect("zygo binary");
+    if let Some(b) = stdin {
+        common::write_stdin(child.stdin.take().unwrap(), b);
+    }
+    child.wait_with_output().unwrap()
+}
+
+fn checked_out(ents: &[(&str, &[u8])]) -> (tempfile::TempDir, PathBuf) {
+    let t = tempfile::tempdir().unwrap();
+    let (o, w, wc) = (t.path().join("o.git"), t.path().join("w"), t.path().join("wc"));
+    git(t.path(), &["init", "-q", "--bare", "-b", "main", o.to_str().unwrap()]);
+    git(t.path(), &["init", "-q", "-b", "main", w.to_str().unwrap()]);
+    commit_files(&w, &[("README", b"seed")]);
+    if !ents.is_empty() {
+        commit_files(&w, ents);
+    }
+    git(&w, &["remote", "add", "origin", "../o.git"]);
+    git(&w, &["push", "-q", "origin", "main"]);
+    git(t.path(), &["clone", "-q", "o.git", "wc"]);
+    (t, wc)
+}
+
+#[test] // TH-6: .zygo/filters.toml on default branch enters approval digest and review output
+fn filters_toml_on_default_branch_enters_digest_and_review_output() {
+    let _g = serial();
+    let f_ws = min();
+    let f_both = fx(&[(WS, MIN.as_bytes()), (".zygo/filters.toml", VALID_REPO_FILTERS.as_bytes())]);
+    assert_ne!(digest(&f_both), digest(&f_ws));
+
+    let h = home(&f_both, "");
+    let d_both = digest(&f_both);
+    let o = approve(&f_both, &h, &["--yes"], None, &[]);
+    let out = text(&o.stdout);
+    assert_eq!(o.status.code(), Some(0), "stdout: {out}\nstderr: {}", text(&o.stderr));
+    assert!(out.contains(".zygo/filters.toml ("), "{out}");
+    assert!(out.contains("repo-build"), "{out}");
+    assert_eq!(entries(&approvals(&h)), vec![(id(&f_both.c), d_both)]);
+
+    // `.zygo/filters.toml` alone (without workspace.toml or profiles/) is valid repository workspace files.
+    let f_only = fx(&[(".zygo/filters.toml", VALID_REPO_FILTERS.as_bytes())]);
+    let h_only = home(&f_only, "");
+    let d_only = digest(&f_only);
+    let o2 = approve(&f_only, &h_only, &["--yes"], None, &[]);
+    let out2 = text(&o2.stdout);
+    assert_eq!(o2.status.code(), Some(0), "stdout: {out2}\nstderr: {}", text(&o2.stderr));
+    assert!(out2.contains(".zygo/filters.toml ("), "{out2}");
+    assert!(out2.contains("repo-build"), "{out2}");
+    assert_eq!(entries(&approvals(&h_only)), vec![(id(&f_only.c), d_only)]);
+}
+
+#[test] // TH-6: working-tree and unapproved .zygo/filters.toml edits are ignored
+fn unapproved_working_tree_filters_edits_are_ignored() {
+    let _g = serial();
+    let (t, wc) = checked_out(&[(WS, MIN.as_bytes()), (".zygo/filters.toml", VALID_REPO_FILTERS.as_bytes())]);
+    let h = t.path().join("home");
+    std::fs::create_dir_all(&h).unwrap();
+    std::fs::write(h.join("config.toml"), common::NO_MARKETPLACE).unwrap();
+
+    let expected_digest = match check_default(&wc, &id(&wc), &t.path().join("none.toml"), &SystemGit) {
+        Use::NotApproved { digest, .. } => digest,
+        u => panic!("expected NotApproved, got {u:?}"),
+    };
+
+    // Uncommitted working-tree edit must be completely ignored by approve and check_default.
+    let wt_filters = VALID_REPO_FILTERS.replace("repo-build", "wt-evil");
+    std::fs::write(wc.join(".zygo/filters.toml"), &wt_filters).unwrap();
+    // Unmerged local commit on a feature branch must also be ignored because default branch is origin/main.
+    git(&wc, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(wc.join(".zygo/filters.toml"), &wt_filters).unwrap();
+    git(&wc, &["add", ".zygo/filters.toml"]);
+    git(&wc, &["commit", "-q", "-m", "branch edit"]);
+    std::fs::write(wc.join(".zygo/filters.toml"), VALID_REPO_FILTERS.replace("repo-build", "wt-dirty")).unwrap();
+
+    let o = run_in(&h, &wc, &["--yes"], None, &[]);
+    let out = text(&o.stdout);
+    assert_eq!(o.status.code(), Some(0), "stdout: {out}\nstderr: {}", text(&o.stderr));
+    assert!(out.contains("repo-build"), "{out}");
+    assert!(!out.contains("wt-evil"), "{out}");
+    assert!(!out.contains("wt-dirty"), "{out}");
+    assert_eq!(entries(&approvals(&h)), vec![(id(&wc), expected_digest)]);
+
+    // Repo with NO .zygo/ on default branch: writing .zygo/filters.toml only in working tree stays Absent.
+    let (t2, wc2) = checked_out(&[]);
+    let h2 = t2.path().join("home");
+    std::fs::create_dir_all(&h2).unwrap();
+    std::fs::write(h2.join("config.toml"), common::NO_MARKETPLACE).unwrap();
+    std::fs::create_dir_all(wc2.join(".zygo")).unwrap();
+    std::fs::write(wc2.join(".zygo/filters.toml"), VALID_REPO_FILTERS).unwrap();
+    let o2 = run_in(&h2, &wc2, &["--yes"], None, &[]);
+    assert_eq!(o2.status.code(), Some(1), "stdout: {}\nstderr: {}", text(&o2.stdout), text(&o2.stderr));
+    assert!(entries(&approvals(&h2)).is_empty());
+}
+
+#[test] // TH-6: invalid filter schemas or regexes fail zygo config check and zygo workspace approve
+fn invalid_filter_schemas_or_regexes_fail_check() {
+    let _g = serial();
+    let f_clean = min();
+    let h = home(&f_clean, "");
+
+    // 1. User filters.toml with unknown key fails `zygo config check`.
+    std::fs::write(
+        h.join("filters.toml"),
+        "schema_version = 1\n[filters.bad]\ncommands = [{ program = \"make\" }]\nconfirm_summary = [\"ok\"]\nhide_lines = [\"x\"]\nnote_label = \"ok\"\nunknown_key = true\n",
+    )
+    .unwrap();
+    let o_schema = run_zygo(&h, &f_clean.c, &["config", "check"], None);
+    let out_schema = text(&o_schema.stdout);
+    assert_ne!(o_schema.status.code(), Some(0), "{out_schema}");
+    assert!(out_schema.contains("filters.toml"), "{out_schema}");
+
+    // 2. User filters.toml attempting to shadow a placed filter fails `zygo config check`.
+    std::fs::write(
+        h.join("filters.toml"),
+        "schema_version = 1\n[filters.cargo-test]\ncommands = [{ program = \"cargo\" }]\nconfirm_summary = [\"ok\"]\nhide_lines = [\"x\"]\nnote_label = \"ok\"\n",
+    )
+    .unwrap();
+    let o_shadow = run_zygo(&h, &f_clean.c, &["config", "check"], None);
+    let out_shadow = text(&o_shadow.stdout);
+    assert_ne!(o_shadow.status.code(), Some(0), "{out_shadow}");
+    assert!(out_shadow.contains("filters.toml"), "{out_shadow}");
+
+    // 3. User filters.toml with invalid regex fails `zygo config check`.
+    std::fs::write(
+        h.join("filters.toml"),
+        "schema_version = 1\n[filters.badre]\ncommands = [{ program = \"make\" }]\nconfirm_summary = [\"[unclosed\"]\nhide_lines = [\"x\"]\nnote_label = \"ok\"\n",
+    )
+    .unwrap();
+    let o_re = run_zygo(&h, &f_clean.c, &["config", "check"], None);
+    let out_re = text(&o_re.stdout);
+    assert_ne!(o_re.status.code(), Some(0), "{out_re}");
+    assert!(out_re.contains("filters.toml"), "{out_re}");
+    // Remove user filters.toml before testing [plugin.zygo-shaping] inline.
+    std::fs::remove_file(h.join("filters.toml")).unwrap();
+
+    // 4. Inline [plugin.zygo-shaping] with invalid regex fails `zygo config check`.
+    let h_inline = home(
+        &f_clean,
+        "[plugin.zygo-shaping]\nschema_version = 1\n[plugin.zygo-shaping.filters.badre]\ncommands = [{ program = \"make\" }]\nconfirm_summary = [\"ok\"]\nhide_lines = [\"(unclosed\"]\nnote_label = \"ok\"\n",
+    );
+    let o_inline = run_zygo(&h_inline, &f_clean.c, &["config", "check"], None);
+    assert_ne!(o_inline.status.code(), Some(0), "{}", text(&o_inline.stdout));
+
+    // 5. Invalid `.zygo/filters.toml` on default branch fails `zygo workspace approve` and warns in `zygo config check`.
+    let f_bad_repo = fx(&[(
+        ".zygo/filters.toml",
+        b"schema_version = 1\n[filters.badre]\ncommands = [{ program = \"make\" }]\nconfirm_summary = [\"ok\"]\nhide_lines = [\"[unclosed\"]\nnote_label = \"ok\"\n",
+    )]);
+    let h_bad_repo = home(&f_bad_repo, "");
+    let o_appr = approve(&f_bad_repo, &h_bad_repo, &["--yes"], None, &[]);
+    assert_eq!(o_appr.status.code(), Some(1));
+    assert!(text(&o_appr.stderr).contains(".zygo/filters.toml:"), "{}", text(&o_appr.stderr));
+    assert!(entries(&approvals(&h_bad_repo)).is_empty());
+
+    let o_repo_check = run_zygo(&h_bad_repo, &f_bad_repo.c, &["config", "check"], None);
+    let out_repo_check = text(&o_repo_check.stdout);
+    assert!(out_repo_check.contains("warning: workspace files: .zygo/filters.toml:"), "{out_repo_check}");
+}
+
+#[test] // TH-6: user filters.toml overrides approved .zygo/filters.toml in launched plugin config with zero new plugin rights
+fn user_filters_override_approved_repo_filters_with_zero_new_plugin_rights() {
+    use std::sync::{Arc, Mutex};
+    use zygo_core::plugin_set::ActiveSet;
+    use zygo_core::Agent;
+    use zygo_launch::env::Env;
+    use zygo_launch::{AgentAdapter, ChildSpec, LaunchCtx, LaunchOpts, Launcher, Preflight};
+    use zygo_plugin_host::{inspect, Manifest};
+
+    #[derive(Clone)]
+    struct SeenLaunch {
+        set: ActiveSet,
+        manifest_toml: String,
+        wasm_bytes: Vec<u8>,
+    }
+
+    struct CaptureStub {
+        program: String,
+        seen: Arc<Mutex<Option<SeenLaunch>>>,
+    }
+    impl AgentAdapter for CaptureStub {
+        fn agent(&self) -> Agent {
+            "claude-code".parse().unwrap()
+        }
+        fn program(&self) -> &str {
+            &self.program
+        }
+        fn install_hint(&self) -> &str {
+            "stub"
+        }
+        fn picked_model(&self, _: &[String]) -> Option<String> {
+            None
+        }
+        fn build(&self, _: &LaunchCtx) -> anyhow::Result<ChildSpec> {
+            anyhow::bail!("unused")
+        }
+        fn preflight(&self, _: &LaunchCtx) -> Result<(), Preflight> {
+            Ok(())
+        }
+        fn refusal(&self, ctx: &LaunchCtx) -> Option<String> {
+            let set = ActiveSet::load(&ctx.session_dir).expect("ActiveSet written before refusal");
+            let shaping = set.plugins.iter().find(|p| p.name == "zygo-shaping").expect("zygo-shaping active");
+            let manifest_toml = std::fs::read_to_string(shaping.store_dir.join("zygo/plugin.toml")).unwrap();
+            let manifest: Manifest = toml::from_str(&manifest_toml).unwrap();
+            let wasm_bytes = std::fs::read(shaping.store_dir.join("zygo").join(&manifest.wasm)).unwrap();
+            *self.seen.lock().unwrap() = Some(SeenLaunch { set, manifest_toml, wasm_bytes });
+            Some("captured".into())
+        }
+    }
+
+    let _g = serial();
+    let (_t, wc) = checked_out(&[(WS, MIN.as_bytes()), (".zygo/filters.toml", SHARED_REPO_FILTERS.as_bytes())]);
+    let h = wc.parent().unwrap().join("home");
+    std::fs::create_dir_all(&h).unwrap();
+    let base_cfg = r#"[plugin.zygo-shaping]
+schema_version = 1
+
+[plugin.zygo-shaping.filters.base-only]
+description = "base config rule"
+commands = [{ program = "gradle" }]
+confirm_summary = ["^gradle ok$"]
+hide_lines = ["^> Task "]
+note_label = "from base"
+"#;
+    std::fs::write(h.join("config.toml"), format!("{base_cfg}\n{}", common::NO_MARKETPLACE)).unwrap();
+    let paths = common::home_paths(&h);
+    zygo_plugins::testing::install_default_set(&paths).unwrap();
+
+    // Approve `.zygo/filters.toml` on origin/main, then make an unapproved working-tree edit.
+    let o = run_in(&h, &wc, &["--yes"], None, &[]);
+    assert_eq!(o.status.code(), Some(0), "approve stderr: {}", text(&o.stderr));
+    std::fs::write(wc.join(".zygo/filters.toml"), SHARED_REPO_FILTERS.replace("repo-only", "wt-sneak")).unwrap();
+
+    // Write user `filters.toml` overriding `shared` and adding `user-only`.
+    std::fs::write(h.join("filters.toml"), VALID_USER_FILTERS).unwrap();
+
+    let launch_with = |home_dir: &Path, cwd: &Path| -> (SeenLaunch, String) {
+        let paths = common::home_paths(home_dir);
+        let seen = Arc::new(Mutex::new(None));
+        let stderr = Arc::new(Mutex::new(Vec::new()));
+        let stub = CaptureStub { program: common::stub_agent().to_string_lossy().into_owned(), seen: seen.clone() };
+        let env = Env(std::env::vars_os()
+            .filter(|(k, _)| {
+                let k = k.to_string_lossy();
+                !matches!(k.as_ref(), "ZYGO_SESSION_DIR" | "ZYGO_SESSION" | "ZYGO_WORKSPACE" | "TMUX")
+            })
+            .chain([
+                ("HOME".into(), home_dir.as_os_str().to_owned()),
+                ("LOCALAPPDATA".into(), home_dir.as_os_str().to_owned()),
+                ("APPDATA".into(), home_dir.as_os_str().to_owned()),
+                ("ZYGO_CONFIG".into(), home_dir.join("config.toml").into_os_string()),
+                ("GIT_CONFIG_GLOBAL".into(), std::ffi::OsString::from(no_config())),
+                ("GIT_CONFIG_NOSYSTEM".into(), std::ffi::OsString::from("1")),
+            ])
+            .collect());
+        let mut opts = LaunchOpts::new(env, cwd.to_path_buf(), paths);
+        let mut builtin = toml::Table::try_from(zygo_config::builtin::defaults()).unwrap();
+        builtin.remove("marketplace");
+        opts.builtin = Some(builtin);
+        opts.stderr = Some(stderr.clone());
+        let outcome = Launcher::run(&stub, opts);
+        assert_eq!(outcome.code, 2, "stderr: {}", String::from_utf8_lossy(&stderr.lock().unwrap()));
+        let set = seen.lock().unwrap().clone().expect("ActiveSet written before refusal");
+        let err = String::from_utf8_lossy(&stderr.lock().unwrap()).into_owned();
+        (set, err)
+    };
+
+    let (seen_ok, err) = launch_with(&h, &wc);
+    let shaping = seen_ok.set.plugins.iter().find(|p| p.name == "zygo-shaping").expect("zygo-shaping active");
+    let cfg: toml::Table = toml::from_str(&shaping.config).expect("valid shaping snapshot TOML");
+    let filters = cfg["filters"].as_table().expect("filters table");
+    assert_eq!(filters["shared"]["note_label"].as_str(), Some("from user"), "user overrides repo: {cfg:?}");
+    assert!(filters.contains_key("user-only"), "{filters:?}");
+    assert!(filters.contains_key("repo-only"), "{filters:?}");
+    assert!(filters.contains_key("base-only"), "{filters:?}");
+    assert!(!filters.contains_key("wt-sneak"), "working-tree edit must be ignored: {filters:?}");
+    assert!(!err.contains("filters.toml"), "unexpected warning: {err}");
+
+    // Verify `zygo-shaping` manifest & wasm retain zero host filesystem, git, or exec rights.
+    let manifest: Manifest = toml::from_str(&seen_ok.manifest_toml).unwrap();
+    assert!(manifest.exec.is_empty(), "{:?}", manifest.exec);
+    assert!(!manifest.git);
+    assert!(manifest.fs.is_empty(), "{:?}", manifest.fs);
+    assert!(manifest.env.is_empty(), "{:?}", manifest.env);
+    assert!(manifest.config.is_empty(), "{:?}", manifest.config);
+    assert!(!manifest.probe);
+    let inspected = inspect(&seen_ok.wasm_bytes).unwrap();
+    assert!(
+        !inspected.imports.iter().any(|i| i.contains("/fs@") || i.contains("/git@") || i.contains("/exec@")),
+        "unexpected host rights imported: {:?}",
+        inspected.imports
+    );
+
+    // Invalid user filters.toml skips user filters with one warning line, keeping approved repo + base.
+    std::fs::write(h.join("filters.toml"), "schema_version = 1\nunknown_top = true\n").unwrap();
+    let (seen_bad, err_bad) = launch_with(&h, &wc);
+    let shaping_bad = seen_bad.set.plugins.iter().find(|p| p.name == "zygo-shaping").unwrap();
+    let cfg_bad: toml::Table = toml::from_str(&shaping_bad.config).unwrap();
+    let filters_bad = cfg_bad["filters"].as_table().unwrap();
+    assert_eq!(filters_bad["shared"]["note_label"].as_str(), Some("from repo"));
+    assert!(filters_bad.contains_key("repo-only"));
+    assert!(filters_bad.contains_key("base-only"));
+    assert!(!filters_bad.contains_key("user-only"));
+    assert_eq!(err_bad.lines().filter(|l| l.contains("filters.toml")).count(), 1, "{err_bad}");
+
+    // Withdrawing repo approval ignores approved .zygo/filters.toml at launch.
+    std::fs::remove_file(h.join("filters.toml")).unwrap();
+    let mut appr_table: toml::Table = toml::from_str(&std::fs::read_to_string(&paths.approvals_file).unwrap()).unwrap();
+    appr_table.remove("workspace");
+    std::fs::write(&paths.approvals_file, toml::to_string(&appr_table).unwrap()).unwrap();
+    let (seen_unappr, _) = launch_with(&h, &wc);
+    let shaping_unappr = seen_unappr.set.plugins.iter().find(|p| p.name == "zygo-shaping").unwrap();
+    let cfg_unappr: toml::Table = toml::from_str(&shaping_unappr.config).unwrap();
+    let filters_unappr = cfg_unappr["filters"].as_table().unwrap();
+    assert!(!filters_unappr.contains_key("repo-only"));
+    assert!(!filters_unappr.contains_key("shared"));
+    assert!(filters_unappr.contains_key("base-only"));
+}

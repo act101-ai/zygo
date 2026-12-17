@@ -3,6 +3,7 @@ pub mod builtin_patterns;
 pub mod check;
 pub mod display;
 pub mod features;
+pub mod filters_file;
 pub mod keys;
 pub mod layers;
 pub mod legacy;

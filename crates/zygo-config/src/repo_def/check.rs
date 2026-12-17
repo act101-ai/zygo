@@ -24,7 +24,7 @@ impl Pin {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Use {
     Absent {
         full_ref: String,
@@ -81,7 +81,7 @@ pub fn check_default(top: &Path, ws_id: &str, approvals: &Path, git: &dyn GitRun
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PinnedUse {
     Approved { def: Definition },
     Gone,

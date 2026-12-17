@@ -18,6 +18,7 @@ fn def(ws: Option<&str>, profiles: &[(&str, &str)]) -> Definition {
         commit: "a".repeat(40),
         workspace: ws.map(|t| t.as_bytes().to_vec()),
         profiles: profiles.iter().map(|(n, t)| (n.to_string(), t.as_bytes().to_vec())).collect::<BTreeMap<_, _>>(),
+        filters: None,
         ignored: vec![],
     })
     .unwrap()

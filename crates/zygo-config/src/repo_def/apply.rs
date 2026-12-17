@@ -38,5 +38,11 @@ pub fn apply_to_config(cfg: &mut Config, def: &Definition) -> Applied {
             a.loadout = true;
         }
     }
+    if let Some(repo_filters) = &def.filters {
+        let shaping = crate::filters_file::merged_shaping_plugin_table(None, Some(repo_filters), cfg.plugin.get(crate::filters_file::SHAPING_PLUGIN));
+        if !shaping.is_empty() {
+            cfg.plugin.insert(crate::filters_file::SHAPING_PLUGIN.into(), shaping);
+        }
+    }
     a
 }
