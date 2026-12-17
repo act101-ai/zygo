@@ -4,7 +4,7 @@ The decisions of the `token-hygiene` program: output shaping breadth and declara
 
 | ID | Date | Decision | By | Reason | State |
 |----|------|----------|----|--------|-------|
-| D1 | 2026-12-16 | The design and the graph as pushed. | author | The operator approves the design at the gate and the graph at Gate 1. | proposed |
+| D1 | 2026-12-16 | The design and the graph as pushed. | author | The operator approves the design at the gate and the graph at Gate 1. | approved 2026-12-16 "yes" |
 | D2 | 2026-12-16 | Scope covers all five clean-room tracks: output shaping expansion and declarative TOML filters with structured-flag exclusions, missed-savings usage accounting and daily rollups, musl allocator optimization, session friction learning, and Windows console code-page decoding. | operator | Interview Question 1: combine all five tracks in one specification. | approved 2026-12-16 "3" |
 | D3 | 2026-12-16 | First-party build, lint, install and CLI shaping filters ship inside the default-set plugin zygo-shaping, on by default under results.shape = true, superseding a separate zygo-cargo-build plugin. | operator | Interview Question 2: zygo-shaping is already a separate zero-rights WebAssembly plugin, so users get out-of-the-box savings with one component load per Bash call. | approved 2026-12-16 "1" |
 | D4 | 2026-12-16 | zygo learn scans existing local client transcripts on demand by default, runs secret redaction over every candidate before classification or output, and writes files only when explicitly requested. | operator | Interview Question 3: zero hook cost and zero new stored command text by default. | approved 2026-12-16 "1" |
