@@ -19,7 +19,7 @@ use zygo_results::kind::sniff;
 use zygo_results::shape::{self, command, Filter, Filtered, ShapeInput, Shaped, Shaper, MIN_SAVING_BYTES, SHAPE_MAX_BYTES};
 use zygo_results::view::{shaped_view, shaped_view_named, size_view};
 use zygo_results::{view, Kind, Store, Stored};
-use zygo_usage::TrimRow;
+use zygo_usage::{TrimRow, UntrimmedRow};
 use zygo_work::hooks::units_on_session;
 use zygo_work::log::{self, Kind as LogKind, LogLine};
 
@@ -376,27 +376,33 @@ struct Pending {
     kind: Option<Kind>,
 }
 
-/// O§7.1, O§7.2, O§9: routes the call to the shape-on or shape-off path; `None` when the output stays as it is. On the
-/// shape-on path, below `SHAPE_MAX_BYTES`, the session's plugins are opened from `plugins` for their filters (PH§6.3):
-/// the eligibility rules of today come first.
-fn pending(
-    input: &HookInput,
-    text: String,
-    sv: &SessionView,
-    threshold: u64,
-    plugins: Option<(&SessionDir, &Paths)>,
-    opts: &TrimOpts,
-) -> Option<Pending> {
+/// An eligible tool output that passed without producing a replacement view (D11).
+struct Untrimmed {
+    kind: Kind,
+    command: Option<String>,
+    bytes: u64,
+}
+
+enum Plan {
+    Trim(Pending),
+    Untrimmed(Untrimmed),
+}
+
+/// O§7.1, O§7.2, O§9: routes the call to the shape-on or shape-off path, or to an untrimmed observation when no
+/// replacement view applies. On the shape-on path, below `SHAPE_MAX_BYTES`, the session's plugins are opened from
+/// `plugins` for their filters (PH§6.3): the eligibility rules of today come first.
+fn plan(input: &HookInput, text: String, sv: &SessionView, threshold: u64, plugins: Option<(&SessionDir, &Paths)>, opts: &TrimOpts) -> Plan {
     let bash = input.tool_name.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("bash"));
     let cmd = input.tool_input.as_ref().and_then(|t| t.get("command")).and_then(Value::as_str);
     let parsed = cmd.filter(|_| bash).map(command::parse);
     let command = bash.then(|| parsed.as_ref().map_or_else(|| "other".to_string(), |p| p.name.clone()));
     if !bash || !sv.shape || parsed.as_ref().is_some_and(|p| p.file_printer) {
-        if text.len() as u64 <= threshold {
-            return None;
+        let bytes = text.len() as u64;
+        if bytes <= threshold {
+            return Plan::Untrimmed(Untrimmed { kind: sniff(text.as_bytes()), command, bytes });
         }
-        return Some(Pending {
-            counted: text.len() as u64,
+        return Plan::Trim(Pending {
+            counted: bytes,
             raw: text,
             shaped: None,
             command,
@@ -414,13 +420,16 @@ fn pending(
     // O§7.3: the bound is on the raw text in both branches.
     let (shaped, filtered) =
         if raw.len() > SHAPE_MAX_BYTES { (size_only(src, threshold), Filtered::default()) } else { shape_guarded(src, &si, cmd, plugins, opts) };
-    let shaper = match filtered.names.last() {
-        Some(name) if filtered.last => name.clone(),
-        _ => shaped.shaper?.as_str().into(),
-    };
     let counted = src.len() as u64;
+    let shaper = match filtered.names.last() {
+        Some(name) if filtered.last => Some(name.clone()),
+        _ => shaped.shaper.map(|s| s.as_str().into()),
+    };
+    let Some(shaper) = shaper else {
+        return Plan::Untrimmed(Untrimmed { kind: si.kind, command, bytes: counted });
+    };
     let clear_stderr = opts.stderr_cleared && stderr.is_some();
-    Some(Pending { raw, counted, shaped: Some(shaped), command, shaper, filters: filtered.names, clear_stderr, kind: Some(si.kind) })
+    Plan::Trim(Pending { raw, counted, shaped: Some(shaped), command, shaper, filters: filtered.names, clear_stderr, kind: Some(si.kind) })
 }
 
 /// O§7.8: the view of `p` with the marker of `s`, the stored raw text; the marker names the core steps, then the
@@ -563,9 +572,17 @@ fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, paths: Option<
     if !owner(Contribution::Hook, "trim").is_some_and(|m| toggles.on(m)) {
         return Ok(None);
     }
-    let Some(p) = pending(input, text, &sv, threshold, paths.map(|p| (dir, p)), opts) else { return Ok(None) };
+    let p = match plan(input, text, &sv, threshold, paths.map(|p| (dir, p)), opts) {
+        Plan::Trim(p) => p,
+        Plan::Untrimmed(u) => {
+            record_untrimmed(usage_db, opts, &sv.session, input.agent_id.as_deref(), &tool, u);
+            return Ok(None);
+        }
+    };
     let cfg = ResultsConfig { trim_threshold_bytes: threshold, head_lines: sv.head_lines, tail_lines: sv.tail_lines, shape: sv.shape };
     if !used(&p, &tool, &cfg) {
+        let u = Untrimmed { kind: p.kind.unwrap_or_else(|| sniff(p.raw.as_bytes())), command: p.command, bytes: p.counted };
+        record_untrimmed(usage_db, opts, &sv.session, input.agent_id.as_deref(), &tool, u);
         return Ok(None);
     }
     // C3: the store's own error text holds paths, so the error is a fixed text.
@@ -607,6 +624,24 @@ fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, paths: Option<
         updated["stderr"] = json!("");
     }
     Ok(Some(updated))
+}
+
+/// Records one closed-list untrimmed observation under the bounded non-blocking database open (D11).
+/// Fails open when `usage.db` is missing, on an older schema without `untrimmed`, or past `opts.db_bound`.
+fn record_untrimmed(usage_db: &Path, opts: &TrimOpts, session: &str, agent_id: Option<&str>, tool: &str, u: Untrimmed) {
+    if !usage_db.exists() {
+        return;
+    }
+    let row = UntrimmedRow {
+        ts: time::OffsetDateTime::now_utc().unix_timestamp(),
+        session: session.to_string(),
+        agent_id: agent_id.map(str::to_owned),
+        tool: tool.to_string(),
+        kind: u.kind.as_str().into(),
+        command: u.command,
+        bytes: u.bytes,
+    };
+    let _ = zygo_usage::Store::open_bounded_total(usage_db, opts.db_bound).and_then(|s| s.insert_untrimmed(&row));
 }
 
 /// One fixed stderr line; never tool output (C3).

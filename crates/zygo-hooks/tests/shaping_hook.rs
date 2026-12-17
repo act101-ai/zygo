@@ -680,3 +680,214 @@ fn json_view_with_its_marker_fits_8_kib() {
     let id = ids(&e)[0].clone();
     assert_eq!(rows(&e), [(raw.len() as i64, view.len() as i64, Some(id), Some("other".to_string()), Some("json".to_string()))]);
 }
+
+type UntrimmedDbRow = (Option<String>, String, String, Option<String>, i64);
+
+/// `(agent_id, tool, kind, command, bytes)` of each `untrimmed` row, by rowid.
+fn untrimmed_rows(e: &Env) -> Vec<UntrimmedDbRow> {
+    let c = rusqlite::Connection::open(&e.db).unwrap();
+    let mut q = c.prepare("SELECT agent_id, tool, kind, command, bytes FROM untrimmed ORDER BY rowid").unwrap();
+    q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap().map(Result::unwrap).collect()
+}
+
+#[test]
+fn untrimmed_records_closed_list_commands_and_bytes_for_unshaped_calls() {
+    let claude = "claude-code".parse::<Agent>().unwrap();
+
+    // 1. Below threshold with no shaping savings + secret path/flag/output must never appear in usage.db.
+    let e = env(true);
+    let secret_out = "M /secret/path/file.rs\nSECRET_OUTPUT_MARKER\n";
+    let out = run(&e, claude, &bash(json!("git status --short /secret/path/file.rs"), secret_out, ""), &TrimOpts::default());
+    assert_eq!(out, "");
+
+    // 2. Unknown program maps to closed-list "other".
+    let out = run(&e, claude, &bash(json!("mycustombin --token=xyz /tmp/secret"), "ok\n", ""), &TrimOpts::default());
+    assert_eq!(out, "");
+
+    // 3. File printer below threshold maps to closed-list "cat".
+    let out = run(&e, claude, &bash(json!("cat /etc/passwd"), "root:x:0:0\n", ""), &TrimOpts::default());
+    assert_eq!(out, "");
+
+    // 4. Savings below MIN_SAVING_BYTES (255 < 256) with cargo test.
+    let small_saving = saving_input(255);
+    let out = run(&e, claude, &bash(json!("cargo test -- --nocapture"), &small_saving, ""), &TrimOpts::default());
+    assert_eq!(out, "");
+
+    // 5. Bash with stderr on shape = true counts both streams when stderr_cleared is true.
+    let out = run(&e, claude, &bash(json!("cargo check"), "checking\n", "warning: unused\n"), &TrimOpts::default());
+    assert_eq!(out, "");
+
+    // 6. Non-Bash hooked tools: Read, Grep (content + files_with_matches), Glob, WebFetch.
+    let read_in = json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Read",
+        "tool_input": {"file_path": "/repo/secret.rs"},
+        "tool_response": {"type": "text", "file": {"filePath": "/repo/secret.rs", "content": "fn main() {}\n"}}
+    });
+    assert_eq!(run(&e, claude, &read_in, &TrimOpts::default()), "");
+
+    let grep_content = json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Grep",
+        "tool_input": {"pattern": "secret"},
+        "tool_response": {"mode": "content", "content": "a.rs:1:hello\n"}
+    });
+    assert_eq!(run(&e, claude, &grep_content, &TrimOpts::default()), "");
+
+    let grep_files = json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Grep",
+        "tool_input": {"pattern": "secret"},
+        "tool_response": {"mode": "files_with_matches", "filenames": ["src/a.rs", "src/b.rs"]}
+    });
+    assert_eq!(run(&e, claude, &grep_files, &TrimOpts::default()), "");
+
+    let glob_in = json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Glob",
+        "tool_input": {"pattern": "*.rs"},
+        "tool_response": {"filenames": ["src/lib.rs"]}
+    });
+    assert_eq!(run(&e, claude, &glob_in, &TrimOpts::default()), "");
+
+    let webfetch_in = json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "WebFetch",
+        "tool_input": {"url": "https://example.com"},
+        "tool_response": {"result": "page body"}
+    });
+    assert_eq!(run(&e, claude, &webfetch_in, &TrimOpts::default()), "");
+
+    // 7. Subagent PostToolUse records agent_id.
+    let mut sub = fixture("claude-code/hooks/PostToolUse-Bash-sub.json");
+    sub["tool_input"]["command"] = json!("cargo clippy --all-targets");
+    sub["tool_response"]["stdout"] = json!("done\n");
+    sub["tool_response"]["stderr"] = json!("");
+    let sub_agent = sub["agent_id"].as_str().unwrap().to_string();
+    assert_eq!(run(&e, claude, &sub, &TrimOpts::default()), "");
+
+    assert!(rows(&e).is_empty() && ids(&e).is_empty());
+    let composed_len = "checking\n[stderr]\nwarning: unused\n".len() as i64;
+    assert_eq!(
+        untrimmed_rows(&e),
+        vec![
+            (None, "Bash".into(), "text".into(), Some("git status".into()), secret_out.len() as i64),
+            (None, "Bash".into(), "text".into(), Some("other".into()), 3),
+            (None, "Bash".into(), "text".into(), Some("cat".into()), 11),
+            (None, "Bash".into(), "text".into(), Some("cargo test".into()), 2000),
+            (None, "Bash".into(), "text".into(), Some("cargo check".into()), composed_len),
+            (None, "Read".into(), "text".into(), None, 13),
+            (None, "Grep".into(), "text".into(), None, 13),
+            (None, "Grep".into(), "tree".into(), None, "src/a.rs\nsrc/b.rs".len() as i64),
+            (None, "Glob".into(), "tree".into(), None, "src/lib.rs".len() as i64),
+            (None, "WebFetch".into(), "text".into(), None, 9),
+            (Some(sub_agent), "Bash".into(), "text".into(), Some("cargo clippy".into()), 5),
+        ]
+    );
+
+    let db_lossy = String::from_utf8_lossy(&std::fs::read(&e.db).unwrap()).into_owned();
+    for secret in [
+        "/secret/path/file.rs",
+        "SECRET_OUTPUT_MARKER",
+        "mycustombin",
+        "--token=xyz",
+        "/etc/passwd",
+        "--nocapture",
+        "/repo/secret.rs",
+        "fn main()",
+        "--all-targets",
+    ] {
+        assert!(!db_lossy.contains(secret), "usage.db leaked {secret}");
+    }
+
+    // 8. Shaping turned off (shape = false) below threshold also records untrimmed.
+    let e_off = env(false);
+    assert_eq!(run(&e_off, claude, &bash(json!("cargo build --release"), "Finished dev\n", ""), &TrimOpts::default()), "");
+    assert_eq!(untrimmed_rows(&e_off), vec![(None, "Bash".into(), "text".into(), Some("cargo build".into()), 13)]);
+}
+
+#[test]
+fn untrimmed_skips_ineligible_calls_and_trimmed_calls() {
+    let claude = "claude-code".parse::<Agent>().unwrap();
+    let e = env(true);
+
+    // PostToolUseFailure
+    let fail = fixture("claude-code/hooks/PostToolUseFailure-Bash-output-main.json");
+    assert_eq!(run(&e, claude, &fail, &TrimOpts::default()), "");
+
+    // Non-hooked tool
+    let write_tool = json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Write",
+        "tool_input": {"file_path": "/a"},
+        "tool_response": {"stdout": "ok"}
+    });
+    assert_eq!(run(&e, claude, &write_tool, &TrimOpts::default()), "");
+
+    // Bash isImage: true
+    let img = json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "echo x"},
+        "tool_response": {"stdout": "png", "isImage": true}
+    });
+    assert_eq!(run(&e, claude, &img, &TrimOpts::default()), "");
+
+    // Read non-text
+    let read_img = fixture("claude-code/hooks/PostToolUse-Read-image-sub.json");
+    assert_eq!(run(&e, claude, &read_img, &TrimOpts::default()), "");
+
+    // Trimmed call (saving_input(256)) writes trims, not untrimmed.
+    let shaped_out = run(&e, claude, &bash(json!("cargo test"), &saving_input(256), ""), &TrimOpts::default());
+    assert!(!shaped_out.is_empty());
+    assert_eq!(rows(&e).len(), 1);
+    assert!(untrimmed_rows(&e).is_empty());
+
+    // results = false toggle off writes neither trims nor untrimmed.
+    let t = tempfile::tempdir().unwrap();
+    let dir = SessionDir::new(t.path().join("s"));
+    dir.create().unwrap();
+    SessionView { session: "sess-1".into(), agent: claude, results: false, shape: true, ..Default::default() }.save(&dir).unwrap();
+    let db = t.path().join("usage.db");
+    drop(zygo_usage::Store::open(&db).unwrap());
+    let off_env = Env { _t: t, dir, db };
+    assert_eq!(run(&off_env, claude, &bash(json!("git status"), "clean\n", ""), &TrimOpts::default()), "");
+    assert!(rows(&off_env).is_empty() && untrimmed_rows(&off_env).is_empty());
+}
+
+#[test]
+fn untrimmed_fails_open_when_db_missing_old_or_locked() {
+    let claude = "claude-code".parse::<Agent>().unwrap();
+
+    // Missing usage.db: no file created, no panic.
+    let t = tempfile::tempdir().unwrap();
+    let dir = SessionDir::new(t.path().join("s"));
+    dir.create().unwrap();
+    SessionView { session: "sess-1".into(), agent: claude, results: true, shape: true, ..Default::default() }.save(&dir).unwrap();
+    let missing_db = t.path().join("missing.db");
+    let e_missing = Env { _t: t, dir, db: missing_db.clone() };
+    assert_eq!(run(&e_missing, claude, &bash(json!("git status"), "clean\n", ""), &TrimOpts::default()), "");
+    assert!(!missing_db.exists());
+
+    // Old database without untrimmed table: fails open, does not create table.
+    let e_old = env(true);
+    {
+        let c = rusqlite::Connection::open(&e_old.db).unwrap();
+        c.execute_batch("DROP TABLE untrimmed").unwrap();
+    }
+    assert_eq!(run(&e_old, claude, &bash(json!("git status"), "clean\n", ""), &TrimOpts::default()), "");
+    let has_tbl: bool = rusqlite::Connection::open(&e_old.db)
+        .unwrap()
+        .query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'untrimmed')", [], |r| r.get(0))
+        .unwrap();
+    assert!(!has_tbl);
+
+    // Locked database past bound: fails open within bound.
+    let e_locked = env(true);
+    let lock = rusqlite::Connection::open(&e_locked.db).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let opts = TrimOpts { db_bound: std::time::Duration::from_millis(20), ..TrimOpts::default() };
+    assert_eq!(run(&e_locked, claude, &bash(json!("git status"), "clean\n", ""), &opts), "");
+    lock.execute_batch("ROLLBACK").unwrap();
+    assert!(untrimmed_rows(&e_locked).is_empty());
+}

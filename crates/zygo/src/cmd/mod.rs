@@ -410,6 +410,8 @@ enum Cmd {
         #[arg(long)]
         since: Option<String>,
         #[arg(long)]
+        daily: bool,
+        #[arg(long)]
         sync: bool,
         #[arg(long)]
         modules: bool,
