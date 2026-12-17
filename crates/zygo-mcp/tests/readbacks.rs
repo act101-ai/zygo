@@ -688,3 +688,123 @@ fn shaper_readback_capture_seams_and_secret_block() {
 
     assert_eq!(LearnStore::new(paths.learn_dir()).read_all().unwrap().len(), 0);
 }
+
+#[test]
+fn fail_closed_and_custom_redaction_on_learn_capture() {
+    assert_child_passed(&run_child("fail_closed_and_custom_redaction_on_learn_capture_child"));
+}
+
+#[test]
+#[ignore = "run by fail_closed_and_custom_redaction_on_learn_capture in a new process"]
+fn fail_closed_and_custom_redaction_on_learn_capture_child() {
+    if !is_child("fail_closed_and_custom_redaction_on_learn_capture_child") {
+        return;
+    }
+    use zygo_core::hook::HookInput;
+    use zygo_core::paths::Paths;
+    use zygo_core::session_dir::SessionDir;
+    use zygo_core::session_view::SessionView;
+    use zygo_core::Agent;
+    use zygo_mcp::tools::results::{record_shaper_readback, tools as mcp_tools};
+    use zygo_redact::learn::{FrictionKind, LearnStore};
+    use zygo_work::guards::record_guard_friction;
+    use zygo_work::hooks::{self, HookCtx};
+
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let paths = Paths::from_env();
+    assert!(paths.config_file.starts_with(&home));
+    std::fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+    drop(zygo_usage::Store::open(&paths.usage_db).unwrap());
+
+    let sd = SessionDir::new(paths.sessions_dir.join("S-custom-red"));
+    sd.create().unwrap();
+    let agent: Agent = "claude-code".parse().unwrap();
+    SessionView { session: "S-custom-red".into(), agent, results: true, learn_capture: true, ..Default::default() }.save(&sd).unwrap();
+
+    let s = zygo_results::Store::put(&sd.results(), "Bash", Some("S-custom-red"), b"CORPRED_111\nline two\n").unwrap();
+    let shaped_dir = sd.root.join("learn-state").join("shaped");
+    std::fs::create_dir_all(&shaped_dir).unwrap();
+    std::fs::write(
+        shaped_dir.join(format!("{}.json", s.id)),
+        json!({"session": "S-custom-red", "command": "pytest", "shaper": "pytest", "ts": 100}).to_string(),
+    )
+    .unwrap();
+
+    // 1. Custom [[redaction.pattern]] rules (block + redact) apply to direct callers & tools()!
+    std::fs::write(
+        &paths.config_file,
+        r#"
+[[redaction.pattern]]
+id = "corp_blk"
+pattern = "CORPBLK_[0-9]+"
+action = "block"
+
+[[redaction.pattern]]
+id = "corp_red"
+pattern = "CORPRED_[0-9]+"
+action = "redact"
+"#,
+    )
+    .unwrap();
+
+    let blk_tok = format!("CORPBLK_{}", 999);
+    let red_tok = format!("CORPRED_{}", 111);
+    assert!(!record_guard_friction(&sd, &paths.learn_dir(), "S-custom-red", None, 10, "output", "notify", "Bash", &blk_tok, None).unwrap());
+    assert!(record_guard_friction(&sd, &paths.learn_dir(), "S-custom-red", None, 11, "output", "notify", "Bash", &red_tok, None).unwrap());
+
+    assert!(!record_shaper_readback(&sd, &paths.learn_dir(), None, "S-custom-red", &s, "result_search", Some(&blk_tok), None).unwrap());
+    assert!(record_shaper_readback(&sd, &paths.learn_dir(), None, "S-custom-red", &s, "result_search", Some(&red_tok), None).unwrap());
+
+    let ctx_mcp = zygo_mcp::McpCtx { agent, features: zygo_config::Features::default(), session_dir: Some(sd.clone()) };
+    let t = mcp_tools(&ctx_mcp);
+    let _ = call(by_name(&t, "result_search"), json!({"id": s.id, "pattern": blk_tok})).unwrap();
+
+    let store = LearnStore::new(paths.learn_dir());
+    let events = store.read_all().unwrap();
+    assert_eq!(events.len(), 2, "expected only redacted events, not blocked ones: {events:?}");
+    assert!(matches!(&events[0].kind, FrictionKind::GuardFriction { summary, .. } if summary == "[REDACTED:corp_red]"));
+    assert!(matches!(&events[1].kind, FrictionKind::ShaperReadback { pattern: Some(p), .. } if p == "[REDACTED:corp_red]"));
+
+    // 2. Malformed config.toml -> all capture paths fail closed without dropping MCP read result.
+    std::fs::write(&paths.config_file, "[redaction\n").unwrap();
+    assert!(!record_guard_friction(&sd, &paths.learn_dir(), "S-custom-red", None, 12, "output", "notify", "Bash", "clean summary", None).unwrap());
+    assert!(!record_shaper_readback(&sd, &paths.learn_dir(), None, "S-custom-red", &s, "result_view", None, Some("head")).unwrap());
+
+    let t_broken = mcp_tools(&ctx_mcp);
+    assert_eq!(call(by_name(&t_broken, "result_view"), json!({"id": s.id})).unwrap(), "CORPRED_111\nline two");
+
+    let no_cfg = |_: &Path| None;
+    let no_item = |_: &Path, _: &zygo_config::Merged| None;
+    let warn = |_: &str| {};
+    let ctx_hook = HookCtx {
+        session_dir: &sd,
+        session: "S-custom-red".into(),
+        usage_db: paths.usage_db.clone(),
+        now: 13,
+        config: &no_cfg,
+        item: &no_item,
+        warn: &warn,
+        temp_roots: vec![],
+    };
+    let cli_dir = sd.root.join("learn-state/cli");
+    std::fs::create_dir_all(&cli_dir).unwrap();
+    std::fs::write(cli_dir.join("claude-code.json"), r#"{"command":"cargo check --bad","error_text":"unexpected argument"}"#).unwrap();
+    let ok_bash = HookInput::parse(
+        agent,
+        json!({"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "cargo check"}, "tool_response": {"stdout": "ok", "stderr": ""}, "cwd": home})
+            .to_string()
+            .as_bytes(),
+    )
+    .unwrap();
+    assert!(!hooks::record_cli_correction(&ok_bash, &ctx_hook, &paths).unwrap());
+    assert_eq!(store.read_all().unwrap().len(), 2);
+
+    // 3. Valid config.toml + invalid-schema team.toml -> fail closed across MCP & work callers.
+    std::fs::write(&paths.config_file, "[learn]\ncapture = true\n").unwrap();
+    std::fs::write(sd.root.join("team.toml"), "[features.redaction]\nsecrets = \"not-a-bool\"\n").unwrap();
+    assert!(!record_guard_friction(&sd, &paths.learn_dir(), "S-custom-red", None, 14, "output", "notify", "Bash", "clean summary", None).unwrap());
+    assert!(!record_shaper_readback(&sd, &paths.learn_dir(), None, "S-custom-red", &s, "result_view", None, Some("head")).unwrap());
+    let t_team_bad = mcp_tools(&ctx_mcp);
+    assert_eq!(call(by_name(&t_team_bad, "result_view"), json!({"id": s.id})).unwrap(), "CORPRED_111\nline two");
+    assert_eq!(store.read_all().unwrap().len(), 2);
+}

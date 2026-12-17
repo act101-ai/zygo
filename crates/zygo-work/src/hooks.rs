@@ -27,9 +27,7 @@ use zygo_core::session_dir::{write_atomic, SessionDir};
 use zygo_core::session_view::SessionView;
 use zygo_plugin_host::session::{Session, SessionOpts};
 use zygo_plugin_host::{Call, Outcome, Reply};
-use zygo_redact::learn::{
-    base_program, classify_cli_error, compile_for_repo, default_redaction_config, now_unix_secs, FrictionEvent, FrictionKind, LearnStore,
-};
+use zygo_redact::learn::{base_program, classify_cli_error, compile_for_repo, now_unix_secs, FrictionEvent, FrictionKind, LearnStore};
 use zygo_redact::secret::redact;
 use zygo_redact::{CachePool, Compiled, DeadlinePolicy, SessionCache};
 
@@ -289,10 +287,14 @@ struct PendingFailedBash {
 /// Honors team lock (`[learn] capture = false`), then `Overrides::learn_capture`, then `SessionView::learn_capture`
 /// (D5, D12).
 pub fn learn_capture_enabled(sd: &SessionDir) -> bool {
-    if let Ok(Some(team)) = zygo_config::read_team(&sd.root)
-        && team.get("learn").and_then(toml::Value::as_table).and_then(|t| t.get("capture")).and_then(toml::Value::as_bool) == Some(false)
-    {
-        return false;
+    match zygo_config::read_team(&sd.root) {
+        Err(_) => return false,
+        Ok(Some(team))
+            if team.get("learn").and_then(toml::Value::as_table).and_then(|t| t.get("capture")).and_then(toml::Value::as_bool) == Some(false) =>
+        {
+            return false;
+        }
+        Ok(_) => {}
     }
     if let Some(ov) = Overrides::load(sd).learn_capture {
         return ov;
@@ -431,16 +433,35 @@ pub(crate) fn repo_root_for(sd: &SessionDir, cwd: &Path) -> Option<PathBuf> {
     None
 }
 
-pub(crate) fn compile_redaction(redaction: Option<&RedactionConfig>, repo_root: Option<&Path>) -> Option<Compiled> {
-    let owned;
-    let cfg = match redaction {
-        Some(c) => c,
-        None => {
-            owned = default_redaction_config();
-            &owned
-        }
+/// Loads the `RedactionConfig` used for live learning capture, failing closed (`None`) if reading `team.toml`
+/// or loading/merging config fails (never falling back to `default_redaction_config()`).
+pub fn load_learn_redaction(paths: &Paths, sd: Option<&SessionDir>, repo: Option<&Path>) -> Option<RedactionConfig> {
+    let team = match sd {
+        Some(sd) => match zygo_config::read_team(&sd.root) {
+            Ok(t) => t,
+            Err(_) => return None,
+        },
+        None => None,
     };
-    compile_for_repo(cfg, repo_root).ok()
+    zygo_config::load(&LoadContext { paths: paths.clone(), repo: repo.map(Path::to_path_buf), team }).ok().map(|m| m.config.redaction)
+}
+
+/// Resolves the `RedactionConfig` for a hook call: verifies `team.toml` was not dropped from `merged` (`team_loaded`),
+/// and loads from `paths` when `merged` is `None`, failing closed (`None`) on any error.
+pub(crate) fn resolve_learn_redaction(ctx: &HookCtx, paths: &Paths, repo: Option<&Path>, merged: Option<&Merged>) -> Option<RedactionConfig> {
+    if let Some(m) = merged {
+        match zygo_config::read_team(&ctx.session_dir.root) {
+            Err(_) => return None,
+            Ok(Some(_)) if !m.team_loaded => return None,
+            Ok(_) => {}
+        }
+        return Some(m.config.redaction.clone());
+    }
+    load_learn_redaction(paths, Some(ctx.session_dir), repo)
+}
+
+pub(crate) fn compile_redaction(redaction: &RedactionConfig, repo_root: Option<&Path>) -> Option<Compiled> {
+    compile_for_repo(redaction, repo_root).ok()
 }
 
 /// Records a secret-redacted `cli_correction` event when `learn.capture` is active and a `Bash` command
@@ -491,7 +512,10 @@ pub fn record_cli_correction(input: &HookInput, ctx: &HookCtx, paths: &Paths) ->
     let policy = DeadlinePolicy::default();
 
     if failed {
-        let Some(compiled) = compile_redaction(merged.as_ref().map(|m| &m.config.redaction), repo_root.as_deref()) else {
+        let Some(redaction_cfg) = resolve_learn_redaction(ctx, paths, repo_root.as_deref(), merged.as_ref()) else {
+            return Ok(false);
+        };
+        let Some(compiled) = compile_redaction(&redaction_cfg, repo_root.as_deref()) else {
             return Ok(false);
         };
         let mut fields = [program, command.to_string(), hook_error_text(input)];
@@ -527,7 +551,10 @@ pub fn record_cli_correction(input: &HookInput, ctx: &HookCtx, paths: &Paths) ->
     if prev.command.trim() == command.trim() {
         return Ok(false);
     }
-    let Some(compiled) = compile_redaction(merged.as_ref().map(|m| &m.config.redaction), repo_root.as_deref()) else {
+    let Some(redaction_cfg) = resolve_learn_redaction(ctx, paths, repo_root.as_deref(), merged.as_ref()) else {
+        return Ok(false);
+    };
+    let Some(compiled) = compile_redaction(&redaction_cfg, repo_root.as_deref()) else {
         return Ok(false);
     };
     let mut check_succeeded = [command.to_string()];
@@ -1019,5 +1046,87 @@ mod tests {
         assert!(!is_checkout_tree_change("git status"));
         assert!(!is_checkout_tree_change("git stash list"));
         assert!(!is_checkout_tree_change("cargo test > /dev/null"));
+    }
+
+    #[test]
+    fn learn_redaction_fails_closed_on_malformed_config_or_team_toml() {
+        use serde_json::json;
+        use zygo_core::hook::HookInput;
+        use zygo_core::Agent;
+        use zygo_redact::learn::LearnStore;
+
+        let t = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config_file: t.path().join("config.toml"),
+            cache_dir: t.path().join("cache"),
+            data_dir: t.path().join("data"),
+            sessions_dir: t.path().join("cache/sessions"),
+            marketplaces_dir: t.path().join("cache/marketplaces"),
+            plugin_store: t.path().join("data/plugins"),
+            approvals_file: t.path().join("data/approvals.toml"),
+            usage_db: t.path().join("data/usage.db"),
+        };
+        let sd = SessionDir::new(paths.sessions_dir.join("S-fail"));
+        sd.create().unwrap();
+        let agent: Agent = "claude-code".parse().unwrap();
+        SessionView { session: "S-fail".into(), agent, learn_capture: true, ..Default::default() }.save(&sd).unwrap();
+
+        let mk_bash = |ev: &str, cmd: &str, err: Option<&str>| {
+            let mut v = json!({
+                "hook_event_name": ev,
+                "tool_name": "Bash",
+                "tool_input": { "command": cmd },
+                "cwd": t.path(),
+            });
+            if let Some(e) = err {
+                v["error"] = json!(e);
+            } else {
+                v["tool_response"] = json!({"stdout": "ok", "stderr": ""});
+            }
+            HookInput::parse(agent, v.to_string().as_bytes()).unwrap()
+        };
+        let no_cfg = |_: &Path| None;
+        let no_item = |_: &Path, _: &Merged| None;
+        let warn = |_: &str| {};
+        let ctx_none = HookCtx {
+            session_dir: &sd,
+            session: "S-fail".into(),
+            usage_db: paths.usage_db.clone(),
+            now: 100,
+            config: &no_cfg,
+            item: &no_item,
+            warn: &warn,
+            temp_roots: vec![],
+        };
+
+        // 1. Malformed user config.toml -> fail closed (nothing staged, nothing written to learn/).
+        std::fs::write(&paths.config_file, "[redaction\n").unwrap();
+        assert!(!record_cli_correction(&mk_bash("PostToolUseFailure", "cargo check --bad", Some("bad")), &ctx_none, &paths).unwrap());
+        assert!(!sd.root.join("learn-state/cli/claude-code.json").exists(), "malformed config.toml must not stage pending cli state");
+        // Even if pending state existed before config became unreadable, succeeding call must fail closed and write nothing.
+        let cli_dir = sd.root.join("learn-state/cli");
+        std::fs::create_dir_all(&cli_dir).unwrap();
+        std::fs::write(cli_dir.join("claude-code.json"), r#"{"command":"cargo check --bad","error_text":"unexpected argument"}"#).unwrap();
+        assert!(!record_cli_correction(&mk_bash("PostToolUse", "cargo check", None), &ctx_none, &paths).unwrap());
+        assert!(LearnStore::new(paths.learn_dir()).read_all().unwrap().is_empty());
+
+        // Restore valid config.toml.
+        std::fs::write(&paths.config_file, "[learn]\ncapture = true\n").unwrap();
+
+        // 2. Malformed team.toml -> learn_capture_enabled is false, and session_config fallback does not bypass fail-closed.
+        std::fs::write(sd.root.join("team.toml"), "[learn\n").unwrap();
+        assert!(!learn_capture_enabled(&sd), "malformed team.toml must fail closed for learn_capture_enabled");
+        let fallback_cfg = |cwd: &Path| session_config(&paths, Some(&sd), Some(cwd.to_path_buf())).0;
+        let ctx_fallback = HookCtx { config: &fallback_cfg, ..ctx_none };
+        assert!(!record_cli_correction(&mk_bash("PostToolUse", "cargo check --ok", None), &ctx_fallback, &paths).unwrap());
+        assert!(LearnStore::new(paths.learn_dir()).read_all().unwrap().is_empty());
+
+        // 3. Valid-TOML team.toml rejected by schema/load (session_config returns Some(local) with team_loaded == false).
+        std::fs::write(sd.root.join("team.toml"), "[features.redaction]\nsecrets = \"not-a-bool\"\n").unwrap();
+        std::fs::write(cli_dir.join("claude-code.json"), r#"{"command":"cargo check --bad","error_text":"unexpected argument"}"#).unwrap();
+        let (fallback_m, _) = session_config(&paths, Some(&sd), None);
+        assert!(fallback_m.is_some() && !fallback_m.unwrap().team_loaded);
+        assert!(!record_cli_correction(&mk_bash("PostToolUse", "cargo check --ok", None), &ctx_fallback, &paths).unwrap());
+        assert!(LearnStore::new(paths.learn_dir()).read_all().unwrap().is_empty());
     }
 }

@@ -11,7 +11,7 @@ use zygo_config::RedactionConfig;
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
-use zygo_redact::learn::{compile_for_repo, default_redaction_config, now_unix_secs, FrictionEvent, FrictionKind, LearnStore};
+use zygo_redact::learn::{compile_for_repo, now_unix_secs, FrictionEvent, FrictionKind, LearnStore};
 use zygo_redact::DeadlinePolicy;
 use zygo_results::{is_id, Store, Stored};
 use zygo_usage::ReadbackRow;
@@ -97,13 +97,10 @@ pub fn tools(ctx: &McpCtx) -> Vec<Box<dyn Tool>> {
     let Some(sd) = ctx.session_dir.as_ref() else { return Vec::new() };
     let paths = Paths::from_env();
     let repo_root = SessionView::load(sd).ok().and_then(|v| v.repo_root).filter(|s| !s.is_empty()).map(PathBuf::from);
-    let team = zygo_config::read_team(&sd.root).ok().flatten();
-    let redaction = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: repo_root, team })
-        .map(|m| m.config.redaction)
-        .unwrap_or_else(|_| default_redaction_config());
-    let rb = Readbacks::new(paths.usage_db.clone(), zygo_work::hooks::session_id(sd), zygo_usage::store::HOOK_DB_BOUND)
-        .with_learn(sd.clone(), paths.learn_dir())
-        .with_redaction(redaction);
+    let mut rb = Readbacks::new(paths.usage_db.clone(), zygo_work::hooks::session_id(sd), zygo_usage::store::HOOK_DB_BOUND);
+    if let Some(redaction) = zygo_work::hooks::load_learn_redaction(&paths, Some(sd), repo_root.as_deref()) {
+        rb = rb.with_learn(sd.clone(), paths.learn_dir()).with_redaction(redaction);
+    }
     tools_with(sd.results(), Some(rb))
 }
 
@@ -232,12 +229,15 @@ fn record_shaper_readback_with(
         return Ok(false);
     };
     let repo = SessionView::load(sd).ok().and_then(|v| v.repo_root).filter(|s| !s.is_empty());
-    let owned_cfg;
+    let loaded_cfg;
     let cfg = match redaction {
         Some(c) => c,
         None => {
-            owned_cfg = default_redaction_config();
-            &owned_cfg
+            let Some(c) = zygo_work::hooks::load_learn_redaction(&Paths::from_env(), Some(sd), repo.as_deref().map(Path::new)) else {
+                return Ok(false);
+            };
+            loaded_cfg = c;
+            &loaded_cfg
         }
     };
     let compiled = compile_for_repo(cfg, repo.as_deref().map(Path::new))?;
