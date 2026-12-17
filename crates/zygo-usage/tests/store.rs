@@ -202,10 +202,11 @@ fn schema_creates_three_tables_in_wal_mode() {
             "sync_pending",
             "tool_calls",
             "trims",
+            "untrimmed",
             "upstream_errors",
             "work_units"
         ]
-    ); // N37 S4: sync_pending; FIX-10: upstream_errors; O§6.5: readbacks; HC-10: tool_calls; PH§6.8: plugin_*
+    ); // N37 S4: sync_pending; FIX-10: upstream_errors; O§6.5: readbacks; HC-10: tool_calls; PH§6.8: plugin_*; D11: untrimmed
     let mode: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
     assert_eq!(mode, "wal");
 }
@@ -808,7 +809,18 @@ fn upstream_errors_table_is_created_on_an_existing_database() {
     Connection::open(t.db()).unwrap().execute_batch("DROP TABLE upstream_errors").unwrap();
     assert_eq!(
         tables(&t.db()),
-        ["plugin_faults", "plugin_sessions", "plugin_sets", "readbacks", "requests", "sync_pending", "tool_calls", "trims", "work_units"]
+        [
+            "plugin_faults",
+            "plugin_sessions",
+            "plugin_sets",
+            "readbacks",
+            "requests",
+            "sync_pending",
+            "tool_calls",
+            "trims",
+            "untrimmed",
+            "work_units"
+        ]
     );
     let s = Store::open(&t.db()).unwrap();
     s.insert_upstream_error(&uerr("S1", 2)).unwrap();

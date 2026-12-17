@@ -92,7 +92,7 @@ pub(crate) fn run_bounded(mut c: Command, deadline: Instant) -> anyhow::Result<V
     let left = || deadline.saturating_duration_since(Instant::now());
     if !status.success() {
         let stderr = err.recv_timeout(left()).unwrap_or_default();
-        let text = String::from_utf8_lossy(&stderr);
+        let text = zygo_core::console::decode_console_bytes(&stderr);
         let first = text.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string).unwrap_or_else(|| status.to_string());
         bail!("git failed: {}", zygo_config::display::scrub_userinfo(&first));
     }
@@ -231,7 +231,7 @@ impl Git {
     pub(crate) fn run(&self, cwd: &Path, args: &[&str], deadline: Instant) -> Result<String, String> {
         let mut c = self.command(cwd);
         c.args(args);
-        run_bounded(c, deadline).map(|b| String::from_utf8_lossy(&b).trim().to_string()).map_err(|e| e.to_string())
+        run_bounded(c, deadline).map(|b| zygo_core::console::decode_console_bytes(&b).trim().to_string()).map_err(|e| e.to_string())
     }
 
     /// `checkout --detach --force <commit>` in `cwd`. Git 2.30–2.42 refuses `--end-of-options` in `checkout` ("does
@@ -899,7 +899,7 @@ fn tree_modes(git: &Git, cache: &Path, commit: &str, d: Instant) -> Result<HashM
     let mut c = git.command(cache);
     c.args(["ls-tree", "-r", "-z", commit]);
     let out = run_bounded(c, d).map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&out)
+    Ok(zygo_core::console::decode_console_bytes(&out)
         .split('\0')
         .filter_map(|rec| {
             let (meta, path) = rec.split_once('\t')?;

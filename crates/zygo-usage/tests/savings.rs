@@ -343,3 +343,227 @@ fn savings_readbacks_without_result_id_column_are_dash_key_in_main_loop() {
     assert_eq!(v.by_key, vec![key("-", "-", "-", 0, 1, -4_000, v.by_key[0].spend_usd)]);
     assert!(near(v.by_key[0].spend_usd, -0.0054));
 }
+
+fn untrimmed(s: &str, ts: i64, agent_id: Option<&str>, tool: &str, cmd: Option<&str>, bytes: u64) -> UntrimmedRow {
+    UntrimmedRow {
+        ts,
+        session: s.into(),
+        agent_id: agent_id.map(Into::into),
+        tool: tool.into(),
+        kind: "below_threshold".into(),
+        command: cmd.map(Into::into),
+        bytes,
+    }
+}
+
+#[test]
+fn untrimmed_observations_price_under_carry_across_cuts_and_cache_expiries() {
+    let t = Tmp::new();
+    let st = open(&t);
+    // Request sequence matching worked-example carry dynamics:
+    // ts=110: write (5.0), ts=120: read (0.4), ts=130: cache expiry cr=0 -> write (5.0),
+    // ts=140: read (0.4), ts=150: compaction (0.4, then stop), ts=160: half-prompt cut after 150.
+    for (ts, cr, cw, class) in [
+        (90, 10_000, 2_000, None),
+        (110, 10_000, 12_000, None),
+        (120, 22_000, 1_000, None),
+        (130, 0, 23_000, None),
+        (140, 23_000, 1_000, None),
+        (150, 24_000, 1_000, Some("compaction")),
+        (160, 1_000, 100, None),
+        (170, 1_000, 1_000, None),
+    ] {
+        req(&st, "U1", ts, None, class, "m1", cr, cw);
+    }
+    // Separate subagent context with only one write row (5.0 per Mtok).
+    req(&st, "U1", 115, Some("a1"), None, "m1", 1_000, 1_000);
+
+    // Untrimmed observations at ts=100 in main loop: carried over 110 (5.0) + 120 (0.4) + 130 (5.0) + 140 (0.4) + 150 (0.4) = 11.2 / Mtok.
+    // 40_000 bytes = 10_000 tokens -> 0.01 * 11.2 = 0.112 USD.
+    st.insert_untrimmed(&untrimmed("U1", 100, None, "Bash", Some("cargo build"), 40_000)).unwrap();
+    // Non-Bash observation (null command -> "-") at ts=112 in subagent a1: carried over 115 (5.0 / Mtok).
+    // 8_000 bytes = 2_000 tokens -> 0.002 * 5.0 = 0.010 USD.
+    st.insert_untrimmed(&untrimmed("U1", 112, Some("a1"), "Read", None, 8_000)).unwrap();
+    // Observation at ts=155 sits before the half-prompt cut at ts=160 (2*1200 < 25100), so it carries 0.0.
+    st.insert_untrimmed(&untrimmed("U1", 155, None, "Bash", Some("cut"), 4_000)).unwrap();
+    // Observation after ts=160 (ts=165, ts=166) is carried over ts=170 (write=5.0 / Mtok): 4_000 bytes -> 0.005 USD.
+    st.insert_untrimmed(&untrimmed("U1", 165, None, "Bash", Some("other"), 2_000)).unwrap();
+    st.insert_untrimmed(&untrimmed("U1", 166, None, "Bash", Some("other"), 2_000)).unwrap();
+
+    // Unpriced request in another session does not pollute `Savings::unpriced` when only untrimmed exists.
+    req(&st, "U2", 200, None, None, "unknown", 1_000, 1_000);
+    st.insert_untrimmed(&untrimmed("U2", 190, None, "Bash", Some("git status"), 100_000)).unwrap();
+
+    let v = st.savings(&sess("U1"), &rates).unwrap();
+    assert_eq!((v.views, v.readbacks, v.kept_out_bytes, v.kept_out_tokens, v.unpriced), (0, 0, 0, 0, 0));
+    assert_eq!(v.spend_usd, 0.0);
+    assert!(v.by_key.is_empty());
+    assert_eq!(v.missed_by_key.len(), 4);
+    assert_eq!(
+        (&v.missed_by_key[0].tool, &v.missed_by_key[0].command, v.missed_by_key[0].calls, v.missed_by_key[0].bytes),
+        (&"Bash".to_string(), &"cargo build".to_string(), 1, 40_000)
+    );
+    assert!(near(v.missed_by_key[0].spend_usd, 0.112), "{}", v.missed_by_key[0].spend_usd);
+    assert_eq!(
+        (&v.missed_by_key[1].tool, &v.missed_by_key[1].command, v.missed_by_key[1].calls, v.missed_by_key[1].bytes),
+        (&"Read".to_string(), &"-".to_string(), 1, 8_000)
+    );
+    assert!(near(v.missed_by_key[1].spend_usd, 0.010), "{}", v.missed_by_key[1].spend_usd);
+    assert_eq!(
+        (&v.missed_by_key[2].tool, &v.missed_by_key[2].command, v.missed_by_key[2].calls, v.missed_by_key[2].bytes),
+        (&"Bash".to_string(), &"other".to_string(), 2, 4_000)
+    );
+    assert!(near(v.missed_by_key[2].spend_usd, 0.005), "{}", v.missed_by_key[2].spend_usd);
+    assert_eq!(v.missed_by_key[3], MissedKey { tool: "Bash".into(), command: "cut".into(), calls: 1, bytes: 4_000, spend_usd: 0.0 });
+
+    // Filter `since` selects untrimmed events >= since while reading Q_C without since.
+    let v_since = st.savings(&Filter { session: Some("U1".into()), since: Some(165) }, &rates).unwrap();
+    assert_eq!(v_since.missed_by_key.len(), 1);
+    assert_eq!(v_since.missed_by_key[0].command, "other");
+    assert!(near(v_since.missed_by_key[0].spend_usd, 0.005), "{}", v_since.missed_by_key[0].spend_usd);
+
+    // In U2 (0 spend_usd across keys), ranking falls back to bytes desc.
+    let v2 = st.savings(&sess("U2"), &rates).unwrap();
+    assert_eq!(v2.unpriced, 0);
+    assert_eq!(v2.missed_by_key, vec![MissedKey { tool: "Bash".into(), command: "git status".into(), calls: 1, bytes: 100_000, spend_usd: 0.0 }]);
+}
+
+#[test]
+fn older_database_without_untrimmed_reads_as_empty_and_upgrades_without_bump() {
+    let t = Tmp::new();
+    let db = t.db();
+    let c = Connection::open(&db).unwrap();
+    c.execute_batch(SCHEMA).unwrap();
+    c.execute_batch("DROP TABLE untrimmed; PRAGMA user_version = 1").unwrap();
+    drop(c);
+
+    // Read-only open succeeds and reads untrimmed as empty in savings & daily_report.
+    let ro = Store::open_read_only(&db).unwrap();
+    assert!(ro.savings(&Filter::default(), &rates).unwrap().missed_by_key.is_empty());
+    assert!(ro.daily_report(&Filter::default(), &rates).unwrap().is_empty());
+    drop(ro);
+
+    // Bounded open rejects insert_untrimmed without creating the table.
+    let bounded = Store::open_bounded(&db, store::HOOK_DB_BOUND).unwrap();
+    assert!(bounded.insert_untrimmed(&untrimmed("S", 10, None, "Bash", Some("ls"), 100)).is_err());
+    bounded.prune_at(30, 1_000_000).unwrap();
+    drop(bounded);
+    let has_tbl: bool = Connection::open(&db)
+        .unwrap()
+        .query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'untrimmed')", [], |r| r.get(0))
+        .unwrap();
+    assert!(!has_tbl);
+
+    // Full open creates untrimmed and keeps SCHEMA_VERSION == 1.
+    let st = Store::open(&db).unwrap();
+    let ver: i64 = Connection::open(&db).unwrap().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(ver, 1);
+    assert_eq!(store::SCHEMA_VERSION, 1);
+    st.insert_untrimmed(&untrimmed("S", 10, None, "Bash", Some("ls"), 100)).unwrap();
+    assert_eq!(st.savings(&Filter::default(), &rates).unwrap().missed_by_key.len(), 1);
+}
+
+#[test]
+fn prune_removes_aged_untrimmed_rows_and_keeps_recent() {
+    let t = Tmp::new();
+    let st = open(&t);
+    let now = 10_000_000;
+    let cutoff = now - 7 * 86_400;
+    st.insert_untrimmed(&untrimmed("old", cutoff - 1, None, "Bash", Some("ls"), 500)).unwrap();
+    st.insert_untrimmed(&untrimmed("edge", cutoff, None, "Bash", Some("pwd"), 600)).unwrap();
+    st.insert_untrimmed(&untrimmed("new", now - 100, None, "Read", None, 700)).unwrap();
+
+    st.prune_at(0, now).unwrap();
+    assert_eq!(st.savings(&Filter::default(), &rates).unwrap().missed_by_key.len(), 3);
+
+    st.prune_at(7, now).unwrap();
+    let v = st.savings(&Filter::default(), &rates).unwrap();
+    let mut keys: Vec<(String, String, u64)> = v.missed_by_key.iter().map(|k| (k.tool.clone(), k.command.clone(), k.bytes)).collect();
+    keys.sort();
+    assert_eq!(keys, vec![("Bash".into(), "pwd".into(), 600), ("Read".into(), "-".into(), 700)]);
+}
+
+#[test]
+fn untrimmed_rejects_overflow_and_clamps_negative_stored_bytes() {
+    let t = Tmp::new();
+    let st = open(&t);
+    assert!(st.insert_untrimmed(&untrimmed("S", 10, None, "Bash", Some("ls"), u64::MAX)).is_err());
+    Connection::open(t.db())
+        .unwrap()
+        .execute("INSERT INTO untrimmed (ts, session, agent_id, tool, kind, command, bytes) VALUES (10, 'S', NULL, 'Bash', 'k', 'ls', -50)", [])
+        .unwrap();
+    let v = st.savings(&sess("S"), &rates).unwrap();
+    assert_eq!(v.missed_by_key, vec![MissedKey { tool: "Bash".into(), command: "ls".into(), calls: 1, bytes: 0, spend_usd: 0.0 }]);
+    let daily = st.daily_report(&sess("S"), &rates).unwrap();
+    assert_eq!(daily.len(), 1);
+    assert_eq!(daily[0].untrimmed_bytes, 0);
+}
+
+#[test]
+fn daily_report_buckets_utc_calendar_days() {
+    let t = Tmp::new();
+    let st = open(&t);
+    // 2026-12-15T00:00:00Z = 1797292800
+    // 2026-12-15T23:59:59Z = 1797379199
+    // 2026-12-16T00:00:00Z = 1797379200
+    // 2026-12-17T12:00:00Z = 1797508800
+    let d1_end = 1_797_379_199;
+    let d2_start = 1_797_379_200;
+    let d3_noon = 1_797_508_800;
+
+    // Day 1: 1 request ($0.25), 1 trim at d1_end carried by Day 2 request (write=5.0 / Mtok on 40_000 bytes = 0.05), 1 untrimmed (300 bytes)
+    st.insert_request(&RequestRow { estimated_usd: 0.25, ..row("D", d1_end - 10, None, None, "m1", 1_000, 1_000) }).unwrap();
+    st.insert_trim(&trim("D", d1_end, None, 40_000, Some(RID))).unwrap();
+    st.insert_untrimmed(&untrimmed("D", d1_end, None, "Bash", Some("cargo check"), 300)).unwrap();
+
+    // Day 2: 2 requests ($1.50 + $0.50 = $2.00), 1 readback of 50_000 bytes (no trim on day 2 -> negative net tokens!)
+    // Readback at d2_start + 5 is carried by second request on day 2 (d2_start + 20, cr=0 -> write=5.0 / Mtok on -50_000 bytes = -0.0625)
+    st.insert_request(&RequestRow { estimated_usd: 1.50, ..row("D", d2_start, None, None, "m1", 10_000, 1_000) }).unwrap();
+    st.insert_readback(&rb("D", "D", d2_start + 5, 50_000, RID)).unwrap();
+    st.insert_request(&RequestRow { estimated_usd: 0.50, ..row("D", d2_start + 20, None, None, "m1", 0, 20_000) }).unwrap();
+    st.insert_untrimmed(&untrimmed("D", d2_start + 30, None, "Read", None, 1_200)).unwrap();
+
+    // Day 3: untrimmed only (no requests, no trims)
+    st.insert_untrimmed(&untrimmed("D", d3_noon, None, "Grep", None, 450)).unwrap();
+
+    // Other session to test Filter::session
+    st.insert_untrimmed(&untrimmed("OTHER", d3_noon, None, "Bash", Some("ls"), 9_999)).unwrap();
+
+    let rows = st.daily_report(&sess("D"), &rates).unwrap();
+    assert_eq!(rows.len(), 3);
+
+    assert_eq!(rows[0].day, "2026-12-15");
+    assert_eq!(rows[0].requests, 1);
+    assert!(near(rows[0].estimated_usd, 0.25));
+    assert_eq!(rows[0].bytes_trimmed, 40_000);
+    assert_eq!(rows[0].bytes_read_back, 0);
+    assert_eq!(rows[0].kept_out_tokens, 10_000);
+    // Day 1 trim at d1_end is carried by Day 2 req1 (write=5.0) + Day 2 req2 (cr=0 -> write=5.0) = 10.0 / Mtok -> 10_000 tokens * 10e-6 = 0.10
+    assert!(near(rows[0].spend_avoided_usd, 0.10), "{}", rows[0].spend_avoided_usd);
+    assert_eq!(rows[0].untrimmed_bytes, 300);
+
+    assert_eq!(rows[1].day, "2026-12-16");
+    assert_eq!(rows[1].requests, 2);
+    assert!(near(rows[1].estimated_usd, 2.00));
+    assert_eq!(rows[1].bytes_trimmed, 0);
+    assert_eq!(rows[1].bytes_read_back, 50_000);
+    assert_eq!(rows[1].kept_out_tokens, -12_500);
+    assert!(near(rows[1].spend_avoided_usd, -0.0625), "{}", rows[1].spend_avoided_usd);
+    assert_eq!(rows[1].untrimmed_bytes, 1_200);
+
+    assert_eq!(rows[2].day, "2026-12-17");
+    assert_eq!(rows[2].requests, 0);
+    assert_eq!(rows[2].estimated_usd, 0.0);
+    assert_eq!(rows[2].bytes_trimmed, 0);
+    assert_eq!(rows[2].bytes_read_back, 0);
+    assert_eq!(rows[2].kept_out_tokens, 0);
+    assert_eq!(rows[2].spend_avoided_usd, 0.0);
+    assert_eq!(rows[2].untrimmed_bytes, 450);
+
+    // Since filter excludes Day 1
+    let since_d2 =
+        Store::open_read_only(&t.db()).unwrap().daily_report(&Filter { session: Some("D".into()), since: Some(d2_start) }, &rates).unwrap();
+    assert_eq!(since_d2.len(), 2);
+    assert_eq!(since_d2[0].day, "2026-12-16");
+    assert_eq!(since_d2[1].day, "2026-12-17");
+}

@@ -1,9 +1,12 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
+use zygo_core::tokens::BYTES_PER_TOKEN;
 
 use crate::{
+    carry::Rates,
+    savings::{carried_events, has_table},
     schema::*,
     store::{has_column, Store},
 };
@@ -40,6 +43,20 @@ pub struct Summary {
     pub compactions_observed: u64,
     pub by_role_model: Vec<RoleModel>,
     pub guard_events: BTreeMap<String, BTreeMap<String, u64>>,
+}
+
+/// One UTC calendar day rollup of usage, savings, and untrimmed volume (D11).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DailyRow {
+    /// UTC calendar day `YYYY-MM-DD`.
+    pub day: String,
+    pub requests: u64,
+    pub estimated_usd: f64,
+    pub bytes_trimmed: u64,
+    pub bytes_read_back: u64,
+    pub kept_out_tokens: i64,
+    pub spend_avoided_usd: f64,
+    pub untrimmed_bytes: u64,
 }
 
 /// Reads a stored INTEGER as u64; a negative value is a conversion error, not a wrap.
@@ -155,6 +172,86 @@ impl Store {
         let mut q = self.conn.prepare_cached(BYTES_TRIMMED_SQL)?;
         Ok(q.query_row([session], |r| u64_at(r, 0))?)
     }
+
+    /// UTC calendar day `YYYY-MM-DD` rollups for `f`, sorted chronologically (D11).
+    /// Older databases without `readbacks` or `untrimmed` read those columns as zero.
+    pub fn daily_report(&self, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<Vec<DailyRow>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let rows = daily_report_in(&tx, f, rates)?;
+        tx.finish()?;
+        Ok(rows)
+    }
+}
+
+#[derive(Default)]
+struct DailyAcc {
+    requests: u64,
+    estimated_usd: f64,
+    bytes_trimmed: u64,
+    bytes_read_back: u64,
+    kept_out_bytes: i64,
+    spend_avoided_usd: f64,
+    untrimmed_bytes: u64,
+}
+
+fn utc_day(ts: i64) -> Result<String> {
+    let dt = time::OffsetDateTime::from_unix_timestamp(ts).map_err(|e| anyhow!("invalid unix timestamp {ts}: {e}"))?;
+    let d = dt.date();
+    Ok(format!("{:04}-{:02}-{:02}", d.year(), d.month() as u8, d.day()))
+}
+
+fn daily_report_in(tx: &rusqlite::Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<Vec<DailyRow>> {
+    let mut days: BTreeMap<String, DailyAcc> = BTreeMap::new();
+    let p = rusqlite::params![f.session, f.since];
+    {
+        let mut q = tx.prepare("SELECT ts, estimated_usd FROM requests WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)")?;
+        let mut rows = q.query(p)?;
+        while let Some(r) = rows.next()? {
+            let ts: i64 = r.get(0)?;
+            let usd: f64 = r.get(1)?;
+            let entry = days.entry(utc_day(ts)?).or_default();
+            entry.requests += 1;
+            entry.estimated_usd += usd;
+        }
+    }
+    let mut contexts = HashMap::new();
+    let mut unpriced = BTreeSet::new();
+    for e in carried_events(tx, f, rates, &mut contexts, &mut unpriced)? {
+        let entry = days.entry(utc_day(e.ts)?).or_default();
+        if e.readback {
+            entry.bytes_read_back = entry.bytes_read_back.saturating_add(e.bytes.unsigned_abs());
+        } else {
+            entry.bytes_trimmed = entry.bytes_trimmed.saturating_add(e.bytes.max(0) as u64);
+        }
+        entry.kept_out_bytes = entry.kept_out_bytes.saturating_add(e.bytes);
+        entry.spend_avoided_usd += e.spend_usd;
+    }
+    if has_table(tx, "untrimmed")? {
+        let mut q = tx.prepare("SELECT ts, MAX(bytes, 0) FROM untrimmed WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)")?;
+        let mut rows = q.query(p)?;
+        while let Some(r) = rows.next()? {
+            let ts: i64 = r.get(0)?;
+            let bytes = u64_at(r, 1)?;
+            let entry = days.entry(utc_day(ts)?).or_default();
+            entry.untrimmed_bytes = entry.untrimmed_bytes.saturating_add(bytes);
+        }
+    }
+    Ok(days
+        .into_iter()
+        .map(|(day, a)| {
+            let n = a.kept_out_bytes;
+            DailyRow {
+                day,
+                requests: a.requests,
+                estimated_usd: a.estimated_usd,
+                bytes_trimmed: a.bytes_trimmed,
+                bytes_read_back: a.bytes_read_back,
+                kept_out_tokens: n.signum() * n.unsigned_abs().div_ceil(BYTES_PER_TOKEN) as i64,
+                spend_avoided_usd: a.spend_avoided_usd,
+                untrimmed_bytes: a.untrimmed_bytes,
+            }
+        })
+        .collect())
 }
 
 /// The usage of one plugin set (PH§6.8, D20): tokens, cost and time of the requests that carry it.

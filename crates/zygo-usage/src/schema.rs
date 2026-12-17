@@ -122,6 +122,17 @@ CREATE TABLE IF NOT EXISTS plugin_faults (
     ts INTEGER,                -- Unix seconds of the last fault of the row; null in a row that no full open has dated
     PRIMARY KEY (session, plugin, point, kind)
 );
+CREATE TABLE IF NOT EXISTS untrimmed (
+    ts INTEGER NOT NULL,
+    session TEXT NOT NULL,
+    agent_id TEXT,
+    tool TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    command TEXT,
+    bytes INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS untrimmed_session ON untrimmed(session);
+CREATE INDEX IF NOT EXISTS untrimmed_ts ON untrimmed(ts);
 ";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -186,6 +197,21 @@ pub struct TrimRow {
     /// The last step that changed the text (O§7.9).
     #[serde(default)]
     pub shaper: Option<String>,
+}
+
+/// One untrimmed tool-output observation (D11). Every timestamp is Unix seconds.
+/// Privacy (`O-C2`): `command` holds only a closed-list command name (or `"other"`) for `Bash` (`None` for non-`Bash`),
+/// never raw arguments, flags, paths, or output bytes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UntrimmedRow {
+    /// Unix seconds.
+    pub ts: i64,
+    pub session: String,
+    pub agent_id: Option<String>,
+    pub tool: String,
+    pub kind: String,
+    pub command: Option<String>,
+    pub bytes: u64,
 }
 
 /// One successful reply of `result_view`, `result_search` or `result_tree` (O§6.4). Every timestamp is Unix seconds.
