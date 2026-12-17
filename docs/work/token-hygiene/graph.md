@@ -38,7 +38,7 @@
 | TH-9 | Trim-hook `untrimmed` observation writes and `zygo usage` missed-savings breakdown plus `--daily` text and JSON output (D11) · 2 🥟 | TH-5, TH-8 | DONE | implementation | 8d29cc72; acceptance pass |
 | TH-10 | Secret-redacted `0600` `LearnStore`, Claude Code and OpenCode transcript CLI-correction scanner, and proxy `content_redaction` token capture (D4, D5, D12) · 5 🥟 | TH-7 | DONE | judgment | 2aec8ed6; acceptance pass |
 | TH-11 | Live hook and MCP friction capture for `cli_correction`, `guard_friction`, and `shaper_readback` when `learn.capture` is on (D5, D12) · 3 🥟 | TH-9, TH-10 | DONE | implementation | 419486a2; acceptance pass |
-| TH-12 | `zygo learn` CLI (`--all`, `--since`, `--min-occurrences`, `--output`, `--json`, `clear`, `capture`), `--learn-capture` launch flag, `/zygo:learn` slash verb, and `zygo gc` cleanup (D4, D5, D12) · 5 🥟 | TH-2, TH-6, TH-9, TH-11 | IN-PROGRESS | implementation | wt .worktrees/token-hygiene/TH-12; attempts=0 |
+| TH-12 | `zygo learn` CLI (`--all`, `--since`, `--min-occurrences`, `--output`, `--json`, `clear`, `capture`), `--learn-capture` launch flag, `/zygo:learn` slash verb, and `zygo gc` cleanup (D4, D5, D12) · 5 🥟 | TH-2, TH-6, TH-9, TH-11 | DONE | implementation | 598e9afe; acceptance pass |
 
 ## Log
 
