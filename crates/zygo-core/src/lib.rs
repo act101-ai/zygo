@@ -1,4 +1,5 @@
 pub mod client;
+pub mod console;
 pub mod exit;
 pub mod file_lock;
 pub mod hook;
