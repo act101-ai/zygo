@@ -1,0 +1,25 @@
+schema_version = 1
+
+[filters.docker-build]
+description = "Hide Docker BuildKit and legacy build transfer/cache progress lines while preserving error stages and summaries"
+commands = [
+  { program = "docker", subcommands = ["build", "buildx build"] },
+]
+confirm_summary = [
+  "^#[0-9]+ (?:exporting to image|naming to .*|DONE [0-9.]+s)$",
+  "^Successfully (?:built|tagged) .*$",
+  "^ERROR: .*$",
+  "^(?:[A-Z]+ failed|The command '.*' returned a non-zero code): .*$",
+]
+keep_sections = [
+  { start = "^------$", end = { pattern = "^------$" } },
+  { start = "^--------------------$", end = { pattern = "^--------------------$" } },
+  { start = "^(?:ERROR:|[A-Z]+ failed:|The command '.*' returned a non-zero code:)", end = "eof" },
+  { start = "^#[0-9]+ (?:ERROR:|\\[.*\\] RUN )", end = "blank_line" },
+]
+hide_lines = [
+  "^#[0-9]+ \\[(?:internal|auth|stage-[0-9]+|[0-9]+/[0-9]+)\\] (?:load |FROM |resolve |WORKDIR |COPY |ADD |ENV |ARG |EXPOSE |USER |LABEL ).*$",
+  "^#[0-9]+ (?:transferring |resolve |sha256:|extracting |exporting layers|writing image|CACHED|DONE [0-9.]+s).*$",
+  "^ ---> (?:Using cache|[0-9a-f]{12})$",
+]
+note_label = "docker build progress"

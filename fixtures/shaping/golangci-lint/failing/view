@@ -1,0 +1,9 @@
+[zygo shaped this output: golangci-lint. The full output (24 lines, 1489 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+pkg/handler.go:42:9: Error return value of `rows.Close` is not checked (errcheck)
+	defer rows.Close()
+	      ^
+1 issues:
+* errcheck: 1
+[stderr]
+[zygo: 17 golangci-lint progress lines hidden]
+level=info msg="Execution took 1.38s"

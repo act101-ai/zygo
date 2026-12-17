@@ -1,0 +1,35 @@
+schema_version = 1
+
+[filters.tsc]
+description = "Hide TypeScript compiler startup, project-status, and file-trace noise while preserving diagnostics and summaries"
+commands = [
+  { program = "tsc" },
+  { program = "npx", subcommands = ["tsc"] },
+  { program = "bunx", subcommands = ["tsc"] },
+  { program = "pnpm", subcommands = ["tsc", "exec tsc", "dlx tsc"] },
+  { program = "yarn", subcommands = ["tsc", "exec tsc", "dlx tsc"] },
+]
+exclude_flags = ["--watch", "-w", "--version", "-v", "--help", "-h"]
+confirm_summary = [
+  "^Found [0-9]+ errors?(?: in [0-9]+ files?)?\\.?$",
+  "^(?:Total|Build) time:[ \\t]+[0-9.]+s$",
+  "^Files:[ \\t]+[0-9]+$",
+  "^Updating unchanged output timestamps.*$",
+  "^\\S.*(?::[0-9]+:[0-9]+ - |\\([0-9]+,[0-9]+\\): )error TS[0-9]+:.*$",
+]
+keep_sections = [
+  { start = "^\\S.*(?::[0-9]+:[0-9]+ - |\\([0-9]+,[0-9]+\\): )(?:error|warning) TS[0-9]+:", end = "blank_line" },
+  { start = "^error TS[0-9]+:", end = "blank_line" },
+  { start = "^Errors[ \\t]+Files$", end = "eof" },
+]
+hide_lines = [
+  "^Version [0-9]+\\.[0-9]+.*$",
+  "^(?:[0-9]{1,2}:[0-9]{2}:[0-9]{2} (?:AM|PM) - )?Projects in this build:[ \\t]*$",
+  "^[ \\t]+\\* .*tsconfig.*\\.json$",
+  "^(?:[0-9]{1,2}:[0-9]{2}:[0-9]{2} (?:AM|PM) - )?Project '.*' is up to date.*$",
+  "^(?:[0-9]{1,2}:[0-9]{2}:[0-9]{2} (?:AM|PM) - )?Building project '.*'\\.\\.\\.[ \\t]*$",
+  "^(?:[0-9]{1,2}:[0-9]{2}:[0-9]{2} (?:AM|PM) - )?Updating unchanged output timestamps of project '.*'\\.\\.\\.[ \\t]*$",
+  "^.*node_modules/.*\\.(?:d\\.ts|ts|mts|cts)$",
+  "^TSFILE: .*$",
+]
+note_label = "typescript build progress"

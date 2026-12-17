@@ -1,0 +1,26 @@
+[zygo shaped this output: passed tests hidden. The full output (45 lines, 1444 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+
+ RUN  v4.1.5 /repo
+
+[zygo: 21 passing suite or test lines hidden]
+ ❯ src/auth.test.ts (2 tests | 1 failed) 18ms
+   × rejects expired token 10ms
+     → expected 200 to be 401
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/auth.test.ts > rejects expired token
+AssertionError: expected 200 to be 401
+- Expected
++ Received
+  ✓ diff line inside failure block
+ ❯ src/auth.test.ts:14:22
+    14|     expect(res.status).toBe(401);
+      |                        ^
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+ Test Files  1 failed | 20 passed (21)
+      Tests  1 failed | 81 passed (82)
+   Start at  10:00:00
+   Duration  490ms

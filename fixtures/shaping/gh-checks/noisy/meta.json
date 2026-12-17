@@ -1,0 +1,9 @@
+{
+   "agent": "claude-code",
+   "captured_on": "2026-12-16",
+   "command": "gh pr checks 42",
+   "event": "PostToolUse",
+   "exit": 0,
+   "source": "gh pr checks 42 with 25 passing CI check rows",
+   "tool": "gh 2.105.0"
+}

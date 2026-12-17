@@ -1,0 +1,3 @@
+1 failing, 1 pending, 20 passing, 0 skipped checks
+ci / integration-linux	fail	3m12s	https://github.com/org/repo/actions/runs/100002/job/398
+ci / deploy-preview	pending	0m45s	https://github.com/org/repo/actions/runs/100002/job/399

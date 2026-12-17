@@ -1,0 +1,9 @@
+{
+   "agent": "claude-code",
+   "captured_on": "2026-12-16",
+   "command": "npx jest",
+   "event": "PostToolUse",
+   "exit": 0,
+   "source": "jest run on 25 test suites (75 passing tests)",
+   "tool": "jest 29.7.0"
+}

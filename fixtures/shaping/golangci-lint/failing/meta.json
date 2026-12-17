@@ -1,0 +1,9 @@
+{
+   "agent": "claude-code",
+   "captured_on": "2026-12-16",
+   "command": "golangci-lint run -v ./...",
+   "event": "PostToolUse",
+   "exit": 1,
+   "source": "golangci-lint run -v ./... with errcheck finding in pkg/handler.go",
+   "tool": "golangci-lint 1.64.2"
+}

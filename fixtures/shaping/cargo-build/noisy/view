@@ -1,0 +1,4 @@
+[zygo shaped this output: cargo-build. The full output (18 lines, 657 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+[stderr]
+[zygo: 16 cargo build progress lines hidden]
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.74s

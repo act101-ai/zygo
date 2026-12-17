@@ -1,0 +1,9 @@
+{
+   "agent" : "claude-code",
+   "captured_on" : "2026-12-17",
+   "command" : "docker build -t zygo-th5-tmp:latest .",
+   "event" : "PostToolUse",
+   "exit" : 0,
+   "source" : "docker build -t zygo-th5-tmp:latest ., run by capture-shaping.sh in /repo",
+   "tool" : "docker 29.10.0"
+}

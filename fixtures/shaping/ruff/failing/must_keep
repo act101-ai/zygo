@@ -1,0 +1,5 @@
+I001 [*] Import block is un-sorted or un-formatted
+ --> src/mod_20.py:1:1
+F401 [*] `os` imported but unused
+F841 Local variable `unused` is assigned to but never used
+Found 4 errors.

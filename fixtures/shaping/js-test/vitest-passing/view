@@ -1,0 +1,10 @@
+[zygo shaped this output: passed tests hidden. The full output (33 lines, 1082 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+
+ RUN  v4.1.5 /repo
+
+[zygo: 25 passing suite or test lines hidden]
+
+ Test Files  25 passed (25)
+      Tests  100 passed (100)
+   Start at  10:00:00
+   Duration  412ms

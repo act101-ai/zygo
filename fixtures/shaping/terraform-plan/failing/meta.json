@@ -1,0 +1,9 @@
+{
+   "agent": "claude-code",
+   "captured_on": "2026-12-16",
+   "command": "terraform plan",
+   "event": "PostToolUse",
+   "exit": 1,
+   "source": "terraform plan with resource diff and missing required argument error",
+   "tool": "terraform 1.10.5"
+}

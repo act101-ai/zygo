@@ -1,0 +1,57 @@
+DEBUG Searching for user configuration in: /home/user/.config/uv/uv.toml
+DEBUG uv 0.13.5 (x86_64-unknown-linux-gnu)
+DEBUG Checking for Python interpreter at path `.venv/bin/python`
+DEBUG Using Python 3.13.17 environment at: .venv
+DEBUG At least one requirement is not satisfied: ruff
+DEBUG Using request connect timeout of 10s and read timeout of 30s
+DEBUG Solving with installed Python version: 3.13.17
+DEBUG Solving with target Python version: >=3.13.17
+DEBUG Adding direct dependency: pytest*
+DEBUG Adding direct dependency: ruff*
+DEBUG Searching for a compatible version of pytest (*)
+DEBUG Selecting: pytest==9.2.0 [compatible] (pytest-9.2.0-py3-none-any.whl)
+DEBUG Adding transitive dependency for pytest==9.2.0: iniconfig>=2
+DEBUG Adding transitive dependency for pytest==9.2.0: packaging>=24
+DEBUG Adding transitive dependency for pytest==9.2.0: pluggy>=1.6, <2
+DEBUG Adding transitive dependency for pytest==9.2.0: pygments>=2.15
+DEBUG Searching for a compatible version of ruff (*)
+DEBUG Selecting: ruff==0.17.6 [compatible] (ruff-0.17.6-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl)
+DEBUG Searching for a compatible version of iniconfig (>=2)
+DEBUG Selecting: iniconfig==2.3.1 [compatible] (iniconfig-2.3.1-py3-none-any.whl)
+DEBUG Searching for a compatible version of packaging (>=24)
+DEBUG Selecting: packaging==26.4 [compatible] (packaging-26.4-py3-none-any.whl)
+DEBUG Searching for a compatible version of pluggy (>=1.6, <2)
+DEBUG Selecting: pluggy==1.7.0 [compatible] (pluggy-1.7.0-py3-none-any.whl)
+DEBUG Searching for a compatible version of pygments (>=2.15)
+DEBUG Selecting: pygments==2.21.0 [compatible] (pygments-2.21.0-py3-none-any.whl)
+DEBUG Tried 6 versions: iniconfig 1, packaging 1, pluggy 1, pygments 1, pytest 1, ruff 1
+DEBUG marker environment resolution took 0.012s
+Resolved 6 packages in 13ms
+DEBUG Registry requirement already cached: packaging==26.4
+DEBUG Registry requirement already cached: pytest==9.2.0
+DEBUG Registry requirement already cached: iniconfig==2.3.1
+DEBUG Registry requirement already cached: ruff==0.17.6
+DEBUG Registry requirement already cached: pluggy==1.7.0
+DEBUG Registry requirement already cached: pygments==2.21.0
+DEBUG Failed to reflink `/home/user/.cache/uv/archive-v0/0vrBlKF2s1flGX3G/iniconfig-2.3.1.dist-info/RECORD` to `/repo/.venv/lib/python3.13/site-packages/iniconfig-2.3.1.dist-info/RECORD`: Invalid cross-device link (os error 18), falling back
+DEBUG Failed to reflink `/home/user/.cache/uv/archive-v0/rb0E5DID9REItS9_/packaging-26.4.dist-info/RECORD` to `/repo/.venv/lib/python3.13/site-packages/packaging-26.4.dist-info/RECORD`: Invalid cross-device link (os error 18), falling back
+DEBUG Failed to reflink `/home/user/.cache/uv/archive-v0/7PytwL2ZXgPLirJ8/pygments-2.21.0.dist-info/RECORD` to `/repo/.venv/lib/python3.13/site-packages/pygments-2.21.0.dist-info/RECORD`: Invalid cross-device link (os error 18), falling back
+DEBUG Failed to hard link `/home/user/.cache/uv/archive-v0/0vrBlKF2s1flGX3G/iniconfig-2.3.1.dist-info/licenses/LICENSE` to `/repo/.venv/lib/python3.13/site-packages/iniconfig-2.3.1.dist-info/licenses/LICENSE`: failed to hardlink file from /repo/.venv/lib/python3.13/site-packages/iniconfig-2.3.1.dist-info/licenses/LICENSE to /home/user/.cache/uv/archive-v0/0vrBlKF2s1flGX3G/iniconfig-2.3.1.dist-info/licenses/LICENSE: Invalid cross-device link (os error 18); falling back to copy
+DEBUG Failed to reflink `/home/user/.cache/uv/archive-v0/52bcB5JdY6ohDNsB/pytest/__init__.py` to `/repo/.venv/lib/python3.13/site-packages/pytest/__init__.py`: Invalid cross-device link (os error 18), falling back
+DEBUG Failed to hard link `/home/user/.cache/uv/archive-v0/52bcB5JdY6ohDNsB/pytest/__init__.py` to `/repo/.venv/lib/python3.13/site-packages/pytest/__init__.py`: failed to hardlink file from /repo/.venv/lib/python3.13/site-packages/pytest/__init__.py to /home/user/.cache/uv/archive-v0/52bcB5JdY6ohDNsB/pytest/__init__.py: Invalid cross-device link (os error 18); falling back to copy
+warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+         If the cache and target directories are on different filesystems, hardlinking may not be supported.
+         If this is intentional, set `export UV_LINK_MODE=copy` or use `--link-mode=copy` to suppress this warning.
+DEBUG Failed to hard link `/home/user/.cache/uv/archive-v0/rb0E5DID9REItS9_/packaging-26.4.dist-info/licenses/LICENSE.BSD` to `/repo/.venv/lib/python3.13/site-packages/packaging-26.4.dist-info/licenses/LICENSE.BSD`: failed to hardlink file from /repo/.venv/lib/python3.13/site-packages/packaging-26.4.dist-info/licenses/LICENSE.BSD to /home/user/.cache/uv/archive-v0/rb0E5DID9REItS9_/packaging-26.4.dist-info/licenses/LICENSE.BSD: Invalid cross-device link (os error 18); falling back to copy
+DEBUG Failed to reflink `/home/user/.cache/uv/archive-v0/i-EUAMQV_feQdxgz/ruff-0.17.6.data/scripts/ruff` to `/repo/.venv/lib/python3.13/site-packages/ruff-0.17.6.data/scripts/ruff`: Invalid cross-device link (os error 18), falling back
+DEBUG Failed to hard link `/home/user/.cache/uv/archive-v0/i-EUAMQV_feQdxgz/ruff-0.17.6.data/scripts/ruff` to `/repo/.venv/lib/python3.13/site-packages/ruff-0.17.6.data/scripts/ruff`: failed to hardlink file from /repo/.venv/lib/python3.13/site-packages/ruff-0.17.6.data/scripts/ruff to /home/user/.cache/uv/archive-v0/i-EUAMQV_feQdxgz/ruff-0.17.6.data/scripts/ruff: Invalid cross-device link (os error 18); falling back to copy
+DEBUG Failed to reflink `/home/user/.cache/uv/archive-v0/jYbIUgIVR-2pxRI0/pluggy/__init__.py` to `/repo/.venv/lib/python3.13/site-packages/pluggy/__init__.py`: Invalid cross-device link (os error 18), falling back
+DEBUG Failed to hard link `/home/user/.cache/uv/archive-v0/jYbIUgIVR-2pxRI0/pluggy/__init__.py` to `/repo/.venv/lib/python3.13/site-packages/pluggy/__init__.py`: failed to hardlink file from /repo/.venv/lib/python3.13/site-packages/pluggy/__init__.py to /home/user/.cache/uv/archive-v0/jYbIUgIVR-2pxRI0/pluggy/__init__.py: Invalid cross-device link (os error 18); falling back to copy
+DEBUG Failed to hard link `/home/user/.cache/uv/archive-v0/7PytwL2ZXgPLirJ8/pygments-2.21.0.dist-info/licenses/AUTHORS` to `/repo/.venv/lib/python3.13/site-packages/pygments-2.21.0.dist-info/licenses/AUTHORS`: failed to hardlink file from /repo/.venv/lib/python3.13/site-packages/pygments-2.21.0.dist-info/licenses/AUTHORS to /home/user/.cache/uv/archive-v0/7PytwL2ZXgPLirJ8/pygments-2.21.0.dist-info/licenses/AUTHORS: Invalid cross-device link (os error 18); falling back to copy
+Installed 6 packages in 130ms
+ + iniconfig==2.3.1
+ + packaging==26.4
+ + pluggy==1.7.0
+ + pygments==2.21.0
+ + pytest==9.2.0
+ + ruff==0.17.6

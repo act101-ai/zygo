@@ -1,0 +1,4 @@
+  # aws_security_group.web will be created
+Plan: 1 to add, 0 to change, 0 to destroy.
+│ Error: Missing required argument
+│ The argument "ami" is required, but no definition was found.

@@ -1,0 +1,53 @@
+Sending build context to Docker daemon  18.43kB
+Step 1/17 : FROM scratch
+ ---> 
+Step 2/17 : COPY f01.txt /a/f01.txt
+ ---> Using cache
+ ---> b087cd97e626
+Step 3/17 : COPY f02.txt /a/f02.txt
+ ---> Using cache
+ ---> 748349ba5229
+Step 4/17 : COPY f03.txt /a/f03.txt
+ ---> Using cache
+ ---> 61c3827dc1a8
+Step 5/17 : COPY f04.txt /a/f04.txt
+ ---> Using cache
+ ---> ed6f36250f71
+Step 6/17 : COPY f05.txt /a/f05.txt
+ ---> Using cache
+ ---> ca300b92b542
+Step 7/17 : COPY f06.txt /a/f06.txt
+ ---> Using cache
+ ---> 59c379fdbdbc
+Step 8/17 : COPY f07.txt /a/f07.txt
+ ---> Using cache
+ ---> eab67ed15d41
+Step 9/17 : COPY f08.txt /a/f08.txt
+ ---> Using cache
+ ---> 0806ebfa7a90
+Step 10/17 : COPY f09.txt /a/f09.txt
+ ---> Using cache
+ ---> 5c8a52bbc631
+Step 11/17 : COPY f10.txt /a/f10.txt
+ ---> Using cache
+ ---> 697d8343badc
+Step 12/17 : COPY f11.txt /a/f11.txt
+ ---> Using cache
+ ---> 83e056e4049d
+Step 13/17 : COPY f12.txt /a/f12.txt
+ ---> Using cache
+ ---> 611e15139ff7
+Step 14/17 : COPY f13.txt /a/f13.txt
+ ---> Using cache
+ ---> 9ac26b05bb10
+Step 15/17 : COPY f14.txt /a/f14.txt
+ ---> Using cache
+ ---> 0aa6cd6b8ced
+Step 16/17 : COPY f15.txt /a/f15.txt
+ ---> Using cache
+ ---> 722602a02474
+Step 17/17 : COPY f16.txt /a/f16.txt
+ ---> Using cache
+ ---> df0a45fa19e0
+Successfully built df0a45fa19e0
+Successfully tagged zygo-th5-tmp:latest

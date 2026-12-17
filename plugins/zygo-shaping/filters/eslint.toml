@@ -1,0 +1,29 @@
+schema_version = 1
+
+[filters.eslint]
+description = "Hide ESLint debug and timing noise while preserving file diagnostics and problem summaries"
+commands = [
+  { program = "eslint" },
+  { program = "npx", subcommands = ["eslint"] },
+  { program = "bunx", subcommands = ["eslint"] },
+  { program = "pnpm", subcommands = ["eslint", "exec eslint", "dlx eslint"] },
+  { program = "yarn", subcommands = ["eslint", "exec eslint", "dlx eslint"] },
+]
+exclude_flags = ["--format=json", "--format=unix", "--format=checkstyle", "--format=html", "--format=tap"]
+confirm_summary = [
+  "^✖ [0-9]+ problems? \\([0-9]+ errors?, [0-9]+ warnings?\\)$",
+  "^✔ No ESLint warnings or errors$",
+  "^.*eslint:cli-engine Linting complete in: .*$",
+  "^0 problems \\(0 errors, 0 warnings\\)$",
+  "^Rule[ \\t]+\\|[ \\t]+Time \\(ms\\)[ \\t]+\\|[ \\t]+Relative$",
+]
+keep_sections = [
+  { start = "^[ \\t]*[0-9]+:[0-9]+[ \\t]+(?:error|warning)[ \\t]+", end = { pattern = "^(?:[ \\t]*|\\[stderr\\])$" } },
+]
+hide_lines = [
+  "^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z )?eslint:\\S+ .*$",
+  "^Rule[ \\t]+\\|[ \\t]+Time \\(ms\\)[ \\t]+\\|[ \\t]+Relative$",
+  "^[:-]+\\|[:-]+\\|[:-]+$",
+  "^[ \\t]*[a-z0-9@/_-]+(?:/[a-z0-9._-]+)?[ \\t]+\\|[ \\t]+[0-9.]+[ \\t]+\\|[ \\t]+[0-9.]+%$",
+]
+note_label = "eslint progress"

@@ -1,0 +1,22 @@
+schema_version = 1
+
+[filters.gh-checks]
+description = "Hide decorative headers, blanks, and passing gh pr checks / run list rows while keeping failing and pending checks"
+commands = [
+  { program = "gh", subcommands = ["pr checks", "run list"] },
+]
+confirm_summary = [
+  "^(?:All checks were successful|Some checks were not successful|Some checks are still pending)$",
+  "^[0-9]+ failing, [0-9]+ pending, [0-9]+ passing.*$",
+  "^(?:completed|in_progress|queued|waiting|requested|pending)\\t.*$",
+  "^.*\\t(?:pass|fail|pending|skipping|cancel)\\t.*$",
+]
+hide_lines = [
+  "^STATUS[ \\t]+TITLE[ \\t]+WORKFLOW.*$",
+  "^[ \\t]*$",
+  "^[-─═]{3,}$",
+  "^[^\\t]+\\t(?:pass|skipping)\\t.*$",
+  "^✓[ \\t]+.*$",
+  "^completed\\t(?:success|skipped|neutral)\\t.*$",
+]
+note_label = "passing ci check"

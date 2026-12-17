@@ -1,0 +1,6 @@
+[zygo shaped this output: terraform-plan. The full output (24 lines, 1596 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+[zygo: 20 terraform progress lines hidden]
+
+No changes. Your infrastructure matches the configuration.
+
+Your infrastructure has no differences between your configuration and remote state.

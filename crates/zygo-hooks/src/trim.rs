@@ -270,9 +270,9 @@ pub mod test_default_set {
 
     use zygo_plugin_host::cache::Cache;
     use zygo_plugin_host::{
-        Call, Contributes, Contribution, Epoch, Host, HostOpts, LoadedSet, Manifest, MemoryFaults, MemoryLog, Outcome, PluginSource, Point, Reply,
+        Call, Contribution, Epoch, Host, HostOpts, LoadedSet, Manifest, MemoryFaults, MemoryLog, Outcome, PluginSource, Point, Reply,
     };
-    use zygo_results::shape::{Filter, PLACED, SHAPING_PLUGIN};
+    use zygo_results::shape::{Filter, SHAPING_PLUGIN};
 
     /// The folder of the built plugins: `$ZYGO_PLUGINS_DIR`, else `target/plugins` of this repository.
     pub fn built_dir() -> PathBuf {
@@ -298,12 +298,12 @@ pub mod test_default_set {
 
         fn matches(&mut self, command: &str) -> bool {
             let call = Call::FilterMatches { command: command.to_string() };
-            matches!(set().lock().unwrap_or_else(|e| e.into_inner()).call(&self.c, call), Outcome::Contributed(Reply::Matches(true)))
+            matches!(set().0.lock().unwrap_or_else(|e| e.into_inner()).call(&self.c, call), Outcome::Contributed(Reply::Matches(true)))
         }
 
         fn shape(&mut self, command: &str, output: &str) -> Option<String> {
             let call = Call::FilterShape { command: command.to_string(), output: output.to_string() };
-            match set().lock().unwrap_or_else(|e| e.into_inner()).call(&self.c, call) {
+            match set().0.lock().unwrap_or_else(|e| e.into_inner()).call(&self.c, call) {
                 Outcome::Contributed(Reply::Shape(view)) => view,
                 _ => None,
             }
@@ -312,10 +312,11 @@ pub mod test_default_set {
 
     /// The filters of `zygo-shaping`, in the order of its manifest.
     pub fn filters() -> Vec<Box<dyn Filter>> {
-        PLACED
+        set()
+            .1
             .iter()
-            .map(|(name, _, _)| {
-                let c = Contribution { plugin: SHAPING_PLUGIN.to_string(), point: Point::Filter, name: name.to_string() };
+            .map(|name| {
+                let c = Contribution { plugin: SHAPING_PLUGIN.to_string(), point: Point::Filter, name: name.clone() };
                 Box::new(Built { c }) as Box<dyn Filter>
             })
             .collect()
@@ -328,8 +329,8 @@ pub mod test_default_set {
 
     /// The built `zygo-shaping`, loaded once in this process. A plugin that is not built, or that does not load,
     /// stops the test with a line that names the build command.
-    fn set() -> &'static Mutex<LoadedSet> {
-        static SET: OnceLock<Mutex<LoadedSet>> = OnceLock::new();
+    fn set() -> &'static (Mutex<LoadedSet>, Vec<String>) {
+        static SET: OnceLock<(Mutex<LoadedSet>, Vec<String>)> = OnceLock::new();
         SET.get_or_init(|| {
             let folder = built_dir().join(SHAPING_PLUGIN);
             let read = |rel: &str| {
@@ -337,19 +338,9 @@ pub mod test_default_set {
                     panic!("{}: {e}: the default set is not built; run `sh scripts/build-plugins.sh`", folder.join(rel).display())
                 })
             };
-            let json: serde_json::Value = serde_json::from_slice(&read(".claude-plugin/plugin.json")).unwrap_or_default();
-            let manifest = Manifest {
-                name: SHAPING_PLUGIN.to_string(),
-                version: json["version"].as_str().unwrap_or_default().to_string(),
-                interface: vec![1],
-                wasm: "plugin.wasm".into(),
-                toggle: Some("results".into()),
-                exec: Vec::new(),
-                git: false,
-                fs: Vec::new(),
-                contributes: Contributes { filters: PLACED.iter().map(|(n, _, _)| n.to_string()).collect(), ..Default::default() },
-                ..Default::default()
-            };
+            let manifest: Manifest =
+                toml::from_slice(&read("zygo/plugin.toml")).unwrap_or_else(|e| panic!("{}: {e}", folder.join("zygo/plugin.toml").display()));
+            let filter_names = manifest.contributes.filters.clone();
             let wasm = read("zygo/plugin.wasm");
             let mut h = std::collections::hash_map::DefaultHasher::new();
             wasm.hash(&mut h);
@@ -359,7 +350,7 @@ pub mod test_default_set {
             let cache = Cache::new(&built_dir().with_file_name("plugins-cwasm"));
             let set = host.load_set_cached(vec![source], &cache, Box::new(MemoryFaults::default()));
             assert!(set.lines.is_empty(), "the built zygo-shaping did not load: {:?}", set.lines);
-            Mutex::new(set)
+            (Mutex::new(set), filter_names)
         })
     }
 }

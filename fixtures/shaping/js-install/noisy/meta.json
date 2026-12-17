@@ -1,0 +1,9 @@
+{
+   "agent" : "claude-code",
+   "captured_on" : "2026-12-17",
+   "command" : "npm install --offline --loglevel verbose",
+   "event" : "PostToolUse",
+   "exit" : 0,
+   "source" : "npm install --offline --loglevel verbose, run by capture-shaping.sh in /repo",
+   "tool" : "npm 12.2.3"
+}

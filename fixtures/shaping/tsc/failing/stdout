@@ -1,0 +1,54 @@
+11:37:32 PM - Projects in this build: 
+    * packages/p01/tsconfig.json
+    * packages/p02/tsconfig.json
+    * packages/p03/tsconfig.json
+    * packages/p04/tsconfig.json
+    * packages/p05/tsconfig.json
+    * packages/p06/tsconfig.json
+    * packages/p07/tsconfig.json
+    * packages/p08/tsconfig.json
+    * packages/p09/tsconfig.json
+    * packages/p10/tsconfig.json
+    * packages/p11/tsconfig.json
+    * packages/p12/tsconfig.json
+    * packages/p13/tsconfig.json
+    * packages/p14/tsconfig.json
+    * packages/p15/tsconfig.json
+    * packages/p16/tsconfig.json
+    * tsconfig.json
+
+11:37:32 PM - Project 'packages/p01/tsconfig.json' is up to date because newest input 'packages/p01/src/index.ts' is older than output 'packages/p01/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p02/tsconfig.json' is up to date because newest input 'packages/p02/src/index.ts' is older than output 'packages/p02/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p03/tsconfig.json' is up to date because newest input 'packages/p03/src/index.ts' is older than output 'packages/p03/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p04/tsconfig.json' is up to date because newest input 'packages/p04/src/index.ts' is older than output 'packages/p04/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p05/tsconfig.json' is up to date because newest input 'packages/p05/src/index.ts' is older than output 'packages/p05/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p06/tsconfig.json' is up to date because newest input 'packages/p06/src/index.ts' is older than output 'packages/p06/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p07/tsconfig.json' is up to date because newest input 'packages/p07/src/index.ts' is older than output 'packages/p07/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p08/tsconfig.json' is up to date because newest input 'packages/p08/src/index.ts' is older than output 'packages/p08/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p09/tsconfig.json' is up to date because newest input 'packages/p09/src/index.ts' is older than output 'packages/p09/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p10/tsconfig.json' is up to date because newest input 'packages/p10/src/index.ts' is older than output 'packages/p10/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p11/tsconfig.json' is up to date because newest input 'packages/p11/src/index.ts' is older than output 'packages/p11/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p12/tsconfig.json' is up to date because newest input 'packages/p12/src/index.ts' is older than output 'packages/p12/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p13/tsconfig.json' is up to date because newest input 'packages/p13/src/index.ts' is older than output 'packages/p13/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p14/tsconfig.json' is up to date because newest input 'packages/p14/src/index.ts' is older than output 'packages/p14/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p15/tsconfig.json' is up to date because newest input 'packages/p15/src/index.ts' is older than output 'packages/p15/tsconfig.tsbuildinfo'
+
+11:37:32 PM - Project 'packages/p16/tsconfig.json' is out of date because output 'packages/p16/tsconfig.tsbuildinfo' is older than input 'packages/p16/src/index.ts'
+
+11:37:32 PM - Building project '/repo/packages/p16/tsconfig.json'...
+
+packages/p16/src/index.ts(1,48): error TS2322: Type 'string' is not assignable to type 'number'.

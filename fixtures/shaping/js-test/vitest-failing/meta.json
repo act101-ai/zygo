@@ -1,0 +1,9 @@
+{
+   "agent": "claude-code",
+   "captured_on": "2026-12-16",
+   "command": "npx vitest run",
+   "event": "PostToolUse",
+   "exit": 1,
+   "source": "vitest run on 21 test files with 1 failing assertion in src/auth.test.ts",
+   "tool": "vitest 4.1.5"
+}

@@ -1,0 +1,25 @@
+aws_subnet.private[1]: Refreshing state... [id=subnet-0000000000000001]
+aws_subnet.private[2]: Refreshing state... [id=subnet-0000000000000002]
+aws_subnet.private[3]: Refreshing state... [id=subnet-0000000000000003]
+aws_subnet.private[4]: Refreshing state... [id=subnet-0000000000000004]
+aws_subnet.private[5]: Refreshing state... [id=subnet-0000000000000005]
+aws_subnet.private[6]: Refreshing state... [id=subnet-0000000000000006]
+aws_subnet.private[7]: Refreshing state... [id=subnet-0000000000000007]
+aws_subnet.private[8]: Refreshing state... [id=subnet-0000000000000008]
+aws_subnet.private[9]: Refreshing state... [id=subnet-0000000000000009]
+aws_subnet.private[10]: Refreshing state... [id=subnet-0000000000000010]
+aws_subnet.private[11]: Refreshing state... [id=subnet-0000000000000011]
+aws_subnet.private[12]: Refreshing state... [id=subnet-0000000000000012]
+aws_subnet.private[13]: Refreshing state... [id=subnet-0000000000000013]
+aws_subnet.private[14]: Refreshing state... [id=subnet-0000000000000014]
+aws_subnet.private[15]: Refreshing state... [id=subnet-0000000000000015]
+aws_subnet.private[16]: Refreshing state... [id=subnet-0000000000000016]
+
+Terraform will perform the following actions:
+
+  # aws_security_group.web will be created
+  + resource "aws_security_group" "web" {
+      + name = "web-sg"
+    }
+
+Plan: 1 to add, 0 to change, 0 to destroy.
