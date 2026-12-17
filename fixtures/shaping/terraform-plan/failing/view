@@ -1,0 +1,20 @@
+[zygo shaped this output: terraform-plan. The full output (34 lines, 1597 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+[zygo: 16 terraform progress lines hidden]
+
+Terraform will perform the following actions:
+
+  # aws_security_group.web will be created
+  + resource "aws_security_group" "web" {
+      + name = "web-sg"
+    }
+
+Plan: 1 to add, 0 to change, 0 to destroy.
+[stderr]
+╷
+│ Error: Missing required argument
+│ 
+│   on main.tf line 24, in resource "aws_instance" "api":
+│   24: resource "aws_instance" "api" {
+│ 
+│ The argument "ami" is required, but no definition was found.
+╵

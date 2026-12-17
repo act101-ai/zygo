@@ -19,7 +19,7 @@ use zygo_results::kind::sniff;
 use zygo_results::shape::{self, command, Filter, Filtered, ShapeInput, Shaped, Shaper, MIN_SAVING_BYTES, SHAPE_MAX_BYTES};
 use zygo_results::view::{shaped_view, shaped_view_named, size_view};
 use zygo_results::{view, Kind, Store, Stored};
-use zygo_usage::TrimRow;
+use zygo_usage::{TrimRow, UntrimmedRow};
 use zygo_work::hooks::units_on_session;
 use zygo_work::log::{self, Kind as LogKind, LogLine};
 
@@ -270,9 +270,9 @@ pub mod test_default_set {
 
     use zygo_plugin_host::cache::Cache;
     use zygo_plugin_host::{
-        Call, Contributes, Contribution, Epoch, Host, HostOpts, LoadedSet, Manifest, MemoryFaults, MemoryLog, Outcome, PluginSource, Point, Reply,
+        Call, Contribution, Epoch, Host, HostOpts, LoadedSet, Manifest, MemoryFaults, MemoryLog, Outcome, PluginSource, Point, Reply,
     };
-    use zygo_results::shape::{Filter, PLACED, SHAPING_PLUGIN};
+    use zygo_results::shape::{Filter, SHAPING_PLUGIN};
 
     /// The folder of the built plugins: `$ZYGO_PLUGINS_DIR`, else `target/plugins` of this repository.
     pub fn built_dir() -> PathBuf {
@@ -298,12 +298,12 @@ pub mod test_default_set {
 
         fn matches(&mut self, command: &str) -> bool {
             let call = Call::FilterMatches { command: command.to_string() };
-            matches!(set().lock().unwrap_or_else(|e| e.into_inner()).call(&self.c, call), Outcome::Contributed(Reply::Matches(true)))
+            matches!(set().0.lock().unwrap_or_else(|e| e.into_inner()).call(&self.c, call), Outcome::Contributed(Reply::Matches(true)))
         }
 
         fn shape(&mut self, command: &str, output: &str) -> Option<String> {
             let call = Call::FilterShape { command: command.to_string(), output: output.to_string() };
-            match set().lock().unwrap_or_else(|e| e.into_inner()).call(&self.c, call) {
+            match set().0.lock().unwrap_or_else(|e| e.into_inner()).call(&self.c, call) {
                 Outcome::Contributed(Reply::Shape(view)) => view,
                 _ => None,
             }
@@ -312,10 +312,11 @@ pub mod test_default_set {
 
     /// The filters of `zygo-shaping`, in the order of its manifest.
     pub fn filters() -> Vec<Box<dyn Filter>> {
-        PLACED
+        set()
+            .1
             .iter()
-            .map(|(name, _, _)| {
-                let c = Contribution { plugin: SHAPING_PLUGIN.to_string(), point: Point::Filter, name: name.to_string() };
+            .map(|name| {
+                let c = Contribution { plugin: SHAPING_PLUGIN.to_string(), point: Point::Filter, name: name.clone() };
                 Box::new(Built { c }) as Box<dyn Filter>
             })
             .collect()
@@ -328,8 +329,8 @@ pub mod test_default_set {
 
     /// The built `zygo-shaping`, loaded once in this process. A plugin that is not built, or that does not load,
     /// stops the test with a line that names the build command.
-    fn set() -> &'static Mutex<LoadedSet> {
-        static SET: OnceLock<Mutex<LoadedSet>> = OnceLock::new();
+    fn set() -> &'static (Mutex<LoadedSet>, Vec<String>) {
+        static SET: OnceLock<(Mutex<LoadedSet>, Vec<String>)> = OnceLock::new();
         SET.get_or_init(|| {
             let folder = built_dir().join(SHAPING_PLUGIN);
             let read = |rel: &str| {
@@ -337,19 +338,9 @@ pub mod test_default_set {
                     panic!("{}: {e}: the default set is not built; run `sh scripts/build-plugins.sh`", folder.join(rel).display())
                 })
             };
-            let json: serde_json::Value = serde_json::from_slice(&read(".claude-plugin/plugin.json")).unwrap_or_default();
-            let manifest = Manifest {
-                name: SHAPING_PLUGIN.to_string(),
-                version: json["version"].as_str().unwrap_or_default().to_string(),
-                interface: vec![1],
-                wasm: "plugin.wasm".into(),
-                toggle: Some("results".into()),
-                exec: Vec::new(),
-                git: false,
-                fs: Vec::new(),
-                contributes: Contributes { filters: PLACED.iter().map(|(n, _, _)| n.to_string()).collect(), ..Default::default() },
-                ..Default::default()
-            };
+            let manifest: Manifest =
+                toml::from_slice(&read("zygo/plugin.toml")).unwrap_or_else(|e| panic!("{}: {e}", folder.join("zygo/plugin.toml").display()));
+            let filter_names = manifest.contributes.filters.clone();
             let wasm = read("zygo/plugin.wasm");
             let mut h = std::collections::hash_map::DefaultHasher::new();
             wasm.hash(&mut h);
@@ -359,7 +350,7 @@ pub mod test_default_set {
             let cache = Cache::new(&built_dir().with_file_name("plugins-cwasm"));
             let set = host.load_set_cached(vec![source], &cache, Box::new(MemoryFaults::default()));
             assert!(set.lines.is_empty(), "the built zygo-shaping did not load: {:?}", set.lines);
-            Mutex::new(set)
+            (Mutex::new(set), filter_names)
         })
     }
 }
@@ -385,27 +376,33 @@ struct Pending {
     kind: Option<Kind>,
 }
 
-/// O§7.1, O§7.2, O§9: routes the call to the shape-on or shape-off path; `None` when the output stays as it is. On the
-/// shape-on path, below `SHAPE_MAX_BYTES`, the session's plugins are opened from `plugins` for their filters (PH§6.3):
-/// the eligibility rules of today come first.
-fn pending(
-    input: &HookInput,
-    text: String,
-    sv: &SessionView,
-    threshold: u64,
-    plugins: Option<(&SessionDir, &Paths)>,
-    opts: &TrimOpts,
-) -> Option<Pending> {
+/// An eligible tool output that passed without producing a replacement view (D11).
+struct Untrimmed {
+    kind: Kind,
+    command: Option<String>,
+    bytes: u64,
+}
+
+enum Plan {
+    Trim(Pending),
+    Untrimmed(Untrimmed),
+}
+
+/// O§7.1, O§7.2, O§9: routes the call to the shape-on or shape-off path, or to an untrimmed observation when no
+/// replacement view applies. On the shape-on path, below `SHAPE_MAX_BYTES`, the session's plugins are opened from
+/// `plugins` for their filters (PH§6.3): the eligibility rules of today come first.
+fn plan(input: &HookInput, text: String, sv: &SessionView, threshold: u64, plugins: Option<(&SessionDir, &Paths)>, opts: &TrimOpts) -> Plan {
     let bash = input.tool_name.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("bash"));
     let cmd = input.tool_input.as_ref().and_then(|t| t.get("command")).and_then(Value::as_str);
     let parsed = cmd.filter(|_| bash).map(command::parse);
     let command = bash.then(|| parsed.as_ref().map_or_else(|| "other".to_string(), |p| p.name.clone()));
     if !bash || !sv.shape || parsed.as_ref().is_some_and(|p| p.file_printer) {
-        if text.len() as u64 <= threshold {
-            return None;
+        let bytes = text.len() as u64;
+        if bytes <= threshold {
+            return Plan::Untrimmed(Untrimmed { kind: sniff(text.as_bytes()), command, bytes });
         }
-        return Some(Pending {
-            counted: text.len() as u64,
+        return Plan::Trim(Pending {
+            counted: bytes,
             raw: text,
             shaped: None,
             command,
@@ -423,13 +420,16 @@ fn pending(
     // O§7.3: the bound is on the raw text in both branches.
     let (shaped, filtered) =
         if raw.len() > SHAPE_MAX_BYTES { (size_only(src, threshold), Filtered::default()) } else { shape_guarded(src, &si, cmd, plugins, opts) };
-    let shaper = match filtered.names.last() {
-        Some(name) if filtered.last => name.clone(),
-        _ => shaped.shaper?.as_str().into(),
-    };
     let counted = src.len() as u64;
+    let shaper = match filtered.names.last() {
+        Some(name) if filtered.last => Some(name.clone()),
+        _ => shaped.shaper.map(|s| s.as_str().into()),
+    };
+    let Some(shaper) = shaper else {
+        return Plan::Untrimmed(Untrimmed { kind: si.kind, command, bytes: counted });
+    };
     let clear_stderr = opts.stderr_cleared && stderr.is_some();
-    Some(Pending { raw, counted, shaped: Some(shaped), command, shaper, filters: filtered.names, clear_stderr, kind: Some(si.kind) })
+    Plan::Trim(Pending { raw, counted, shaped: Some(shaped), command, shaper, filters: filtered.names, clear_stderr, kind: Some(si.kind) })
 }
 
 /// O§7.8: the view of `p` with the marker of `s`, the stored raw text; the marker names the core steps, then the
@@ -572,9 +572,17 @@ fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, paths: Option<
     if !owner(Contribution::Hook, "trim").is_some_and(|m| toggles.on(m)) {
         return Ok(None);
     }
-    let Some(p) = pending(input, text, &sv, threshold, paths.map(|p| (dir, p)), opts) else { return Ok(None) };
+    let p = match plan(input, text, &sv, threshold, paths.map(|p| (dir, p)), opts) {
+        Plan::Trim(p) => p,
+        Plan::Untrimmed(u) => {
+            record_untrimmed(usage_db, opts, &sv.session, input.agent_id.as_deref(), &tool, u);
+            return Ok(None);
+        }
+    };
     let cfg = ResultsConfig { trim_threshold_bytes: threshold, head_lines: sv.head_lines, tail_lines: sv.tail_lines, shape: sv.shape };
     if !used(&p, &tool, &cfg) {
+        let u = Untrimmed { kind: p.kind.unwrap_or_else(|| sniff(p.raw.as_bytes())), command: p.command, bytes: p.counted };
+        record_untrimmed(usage_db, opts, &sv.session, input.agent_id.as_deref(), &tool, u);
         return Ok(None);
     }
     // C3: the store's own error text holds paths, so the error is a fixed text.
@@ -582,6 +590,9 @@ fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, paths: Option<
         Store::put(&dir.results(), &tool, Some(&sv.session), p.raw.as_bytes()).map_err(|_| anyhow::anyhow!("cannot store the tool result"))?;
     let v = view_for(&p, &stored, &cfg);
     let ts = time::OffsetDateTime::now_utc().unix_timestamp();
+    if tool.eq_ignore_ascii_case("Bash") && p.shaped.as_ref().is_some_and(|sh| !sh.size_view) && zygo_work::hooks::learn_capture_enabled(dir) {
+        record_shaped_meta(dir, &stored.id, &sv.session, p.command.as_deref(), &p.shaper, ts);
+    }
     let row = TrimRow {
         ts,
         session: sv.session,
@@ -618,7 +629,71 @@ fn trim_out(input: &HookInput, dir: &SessionDir, usage_db: &Path, paths: Option<
     Ok(Some(updated))
 }
 
+/// Records one closed-list untrimmed observation under the bounded non-blocking database open (D11).
+/// Fails open when `usage.db` is missing, on an older schema without `untrimmed`, or past `opts.db_bound`.
+fn record_untrimmed(usage_db: &Path, opts: &TrimOpts, session: &str, agent_id: Option<&str>, tool: &str, u: Untrimmed) {
+    if !usage_db.exists() {
+        return;
+    }
+    let row = UntrimmedRow {
+        ts: time::OffsetDateTime::now_utc().unix_timestamp(),
+        session: session.to_string(),
+        agent_id: agent_id.map(str::to_owned),
+        tool: tool.to_string(),
+        kind: u.kind.as_str().into(),
+        command: u.command,
+        bytes: u.bytes,
+    };
+    let _ = zygo_usage::Store::open_bounded_total(usage_db, opts.db_bound).and_then(|s| s.insert_untrimmed(&row));
+}
+
 /// One fixed stderr line; never tool output (C3).
 fn note(msg: &str) {
     let _ = writeln!(std::io::stderr(), "zygo hook: {msg}");
+}
+
+/// Records shaped `Bash` result metadata in `learn-state/shaped/<id>.json` (`0600`) when `learn.capture` is active,
+/// allowing `result_view`/`result_search` to identify the shaper and command even if `usage.db` was busy (D5, D12).
+fn record_shaped_meta(dir: &SessionDir, result_id: &str, session: &str, command: Option<&str>, shaper: &str, ts: i64) {
+    if !zygo_results::is_id(result_id) {
+        return;
+    }
+    let shaped_dir = dir.root.join("learn-state").join("shaped");
+    match std::fs::symlink_metadata(&shaped_dir) {
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_dir() => return,
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut b = std::fs::DirBuilder::new();
+            b.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                b.mode(0o700);
+            }
+            if b.create(&shaped_dir).is_err() {
+                return;
+            }
+        }
+        Err(_) => return,
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&shaped_dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let target = shaped_dir.join(format!("{result_id}.json"));
+    if let Ok(m) = std::fs::symlink_metadata(&target)
+        && (m.file_type().is_symlink() || !m.file_type().is_file())
+    {
+        return;
+    }
+    let payload = json!({
+        "session": session,
+        "command": command,
+        "shaper": shaper,
+        "ts": ts,
+    });
+    if let Ok(bytes) = serde_json::to_vec(&payload) {
+        let _ = zygo_core::session_dir::write_atomic(&target, &bytes);
+    }
 }

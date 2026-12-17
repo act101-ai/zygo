@@ -547,3 +547,49 @@ exit 0"##;
         refused(&f, &|e| e.contains("the state stores no pane") && !e.contains("not in slice"));
     }
 }
+
+#[test]
+fn repository_members_and_profiles_support_learn_capture() {
+    use std::collections::BTreeMap;
+    use zygo_workspace::zc::repo_def::{apply_to_config, parse, Files};
+    use zygo_workspace::zc::{Loadout, LoadoutPane, LoadoutWindow};
+    let files = Files {
+        full_ref: None,
+        commit: "1".repeat(40),
+        workspace: Some(b"version = 1\n[members.lead]\nkind = \"claude-code\"\njob = \"orchestrator\"\nlearn_capture = true\n".to_vec()),
+        profiles: BTreeMap::from([("p".into(), b"learn_capture = false\n[overrides]\n".to_vec())]),
+        ignored: Vec::new(),
+    };
+    let def = parse(&files).expect("workspace.toml and profile with learn_capture should parse");
+    let mut cfg = Config::default();
+    let applied = apply_to_config(&mut cfg, &def);
+    assert!(applied.loadout);
+    assert_eq!(cfg.profile["p"].learn_capture, Some(toml::Value::Boolean(false)));
+    let plan = zygo_workspace::loadout::resolve(&cfg, Some("repository"), Path::new("/repo"), &[]).unwrap();
+    let pane = &plan.windows[0].panes[0];
+    assert_eq!(pane.name.as_deref(), Some("lead"));
+    assert_eq!(pane.learn_capture, Some(true));
+    let m = zygo_workspace::up::testing::fresh_member("claude-code".parse().unwrap(), pane);
+    assert_eq!(m.launch.learn_capture, Some(true));
+
+    // Non-boolean pane learn_capture produces one warning and falls back to None.
+    let mut bad_cfg = Config::default();
+    bad_cfg.loadout.insert(
+        "bad".into(),
+        Loadout {
+            slice: None,
+            window: vec![LoadoutWindow {
+                name: None,
+                layout: None,
+                pane: vec![LoadoutPane {
+                    kind: "claude-code".into(),
+                    learn_capture: Some(toml::Value::String("yes".into())),
+                    ..LoadoutPane::default()
+                }],
+            }],
+        },
+    );
+    let bad_plan = zygo_workspace::loadout::resolve(&bad_cfg, Some("bad"), Path::new("/repo"), &[]).unwrap();
+    assert_eq!(bad_plan.windows[0].panes[0].learn_capture, None);
+    assert_eq!(bad_plan.warnings, ["loadout pane learn_capture ignored: must be true or false"]);
+}

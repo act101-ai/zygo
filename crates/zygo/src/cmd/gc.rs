@@ -117,7 +117,16 @@ pub fn run(args: &GcArgs) -> i32 {
         }
     }
     let db_reclaimed = db_before.saturating_sub(db_after);
-    let total_reclaimed = cwasm_bytes.saturating_add(calls_bytes).saturating_add(results_reclaimed).saturating_add(db_reclaimed);
+
+    // 5. Prune stale learn/*.jsonl and sessions/*/learn-state/ (> 24h old on non-live sessions)
+    let learn_stats = super::learn::prune_learn_and_state(&paths, SystemTime::now(), zygo_results::sweep::KEEP, args.dry_run);
+
+    let total_reclaimed = cwasm_bytes
+        .saturating_add(calls_bytes)
+        .saturating_add(results_reclaimed)
+        .saturating_add(db_reclaimed)
+        .saturating_add(learn_stats.learn_bytes)
+        .saturating_add(learn_stats.state_bytes);
 
     if args.json {
         let body = serde_json::json!({
@@ -125,6 +134,8 @@ pub fn run(args: &GcArgs) -> i32 {
             "cwasm": { "files": cwasm_count, "bytes": cwasm_bytes },
             "plugin_calls": { "dirs": calls_count, "bytes": calls_bytes },
             "results_reclaimed_bytes": results_reclaimed,
+            "learn": { "files": learn_stats.learn_files, "bytes": learn_stats.learn_bytes },
+            "learn_state": { "dirs": learn_stats.state_dirs, "bytes": learn_stats.state_bytes },
             "usage_db": {
                 "before_bytes": db_before,
                 "after_bytes": db_after,
@@ -144,6 +155,8 @@ pub fn run(args: &GcArgs) -> i32 {
     if !args.dry_run {
         let _ = writeln!(out, "results sweep: {} reclaimed", format_bytes(results_reclaimed));
     }
+    let _ = writeln!(out, "learn cache: {} stale file(s), {} {verb}", learn_stats.learn_files, format_bytes(learn_stats.learn_bytes));
+    let _ = writeln!(out, "learn state: {} stale dir(s), {} {verb}", learn_stats.state_dirs, format_bytes(learn_stats.state_bytes));
     let _ = writeln!(
         out,
         "usage.db: {} ({})",

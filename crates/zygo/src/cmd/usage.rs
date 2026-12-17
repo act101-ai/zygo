@@ -10,7 +10,7 @@ use zygo_mcp::tools::TOOLS;
 use zygo_plugin_host::{Call, Count, Outcome, Point, Reply};
 use zygo_plugins::check::esc;
 use zygo_usage::module_metrics::{MetricValue, ModuleReport, NO_METRIC_ROWS};
-use zygo_usage::{plugin_set_id, query, Filter, PluginSetUsage, Rates, Savings, Store, Summary};
+use zygo_usage::{plugin_set_id, query, DailyRow, Filter, PluginSetUsage, Rates, Savings, Store, Summary};
 use zygo_work::report::parse_since;
 
 use zygo_config::keys::default_store;
@@ -20,12 +20,13 @@ use zygo_launch::serve_client::{from_config, sync_pending, Unreachable};
 use super::verbs::{base, VerbCtx};
 use super::UsageError;
 
-const USAGE: &str = "zygo usage: usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins] [--json]";
+const USAGE: &str = "zygo usage: usage [--session <id> | --since <date>] [--daily] [--sync] [--modules] [--plugins] [--json]";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
     pub session: Option<String>,
     pub since: Option<String>,
+    pub daily: bool,
     pub sync: bool,
     pub modules: bool,
     pub plugins: bool,
@@ -42,6 +43,7 @@ pub fn parse(args: &[String]) -> Result<Args, UsageError> {
             None => (a.as_str(), None),
         };
         match flag {
+            "--daily" if inline.is_none() => out.daily = true,
             "--sync" if inline.is_none() => out.sync = true,
             "--modules" if inline.is_none() => out.modules = true,
             "--plugins" if inline.is_none() => out.plugins = true,
@@ -56,9 +58,8 @@ pub fn parse(args: &[String]) -> Result<Args, UsageError> {
             _ => return Err(bad()),
         }
     }
-    // HC§6.9: `--modules` with `--sync` is a usage error; PH-8: so is `--plugins` with `--sync`, and the two reports
-    // `--modules` and `--plugins` are one at a time.
-    if (out.sync && (out.modules || out.plugins)) || (out.modules && out.plugins) {
+    // HC§6.9, PH-8, D11: `--sync`, `--modules`, `--plugins`, and `--daily` are mutually exclusive.
+    if u8::from(out.sync) + u8::from(out.modules) + u8::from(out.plugins) + u8::from(out.daily) > 1 {
         return Err(bad());
     }
     Ok(out)
@@ -136,23 +137,54 @@ fn savings_lines(o: &mut String, v: &Savings, priced: bool) {
     let _ = writeln!(o, "views: {}, read-backs: {}, view to read-back ratio: {ratio}", v.views, v.readbacks);
     if v.by_key.is_empty() {
         o.push_str("by tool and command: none\n");
-        return;
+    } else {
+        o.push_str("by tool and command:\n");
+        for k in &v.by_key {
+            let amount = if priced { usd(k.spend_usd) } else { "unknown".to_string() };
+            let _ = writeln!(
+                o,
+                "  {} {} {}: {}, {}, {} bytes kept out, {}",
+                esc(&k.tool),
+                esc(&k.command),
+                esc(&k.shaper),
+                n(k.views, "view"),
+                n(k.readbacks, "read-back"),
+                k.kept_out_bytes,
+                amount
+            );
+        }
     }
-    o.push_str("by tool and command:\n");
-    for k in &v.by_key {
-        let amount = if priced { usd(k.spend_usd) } else { "unknown".to_string() };
-        let _ = writeln!(
+    if !v.missed_by_key.is_empty() {
+        o.push_str("unshaped context volume:\n");
+        for k in &v.missed_by_key {
+            let amount = if priced { usd(k.spend_usd) } else { "unknown".to_string() };
+            let _ = writeln!(o, "  {} {}: {}, {} bytes, {amount}", esc(&k.tool), esc(&k.command), n(k.calls, "call"), k.bytes);
+        }
+    }
+}
+
+fn daily_text(scope: &str, days: &[DailyRow], priced: bool) -> String {
+    let mut o = format!("scope: {scope}");
+    if days.is_empty() {
+        o.push_str("\ndaily (UTC): none");
+        return o;
+    }
+    o.push_str("\ndaily (UTC):");
+    for d in days {
+        let avoided = if priced { usd(d.spend_avoided_usd) } else { "unknown".to_string() };
+        let _ = write!(
             o,
-            "  {} {} {}: {}, {}, {} bytes kept out, {}",
-            esc(&k.tool),
-            esc(&k.command),
-            esc(&k.shaper),
-            n(k.views, "view"),
-            n(k.readbacks, "read-back"),
-            k.kept_out_bytes,
-            amount
+            "\n  {}: {} requests, ${:.4}, {} bytes trimmed, {} bytes read back, {} net tokens kept out, {avoided} avoided, {} unshaped bytes",
+            esc(&d.day),
+            d.requests,
+            d.estimated_usd,
+            d.bytes_trimmed,
+            d.bytes_read_back,
+            d.kept_out_tokens,
+            d.untrimmed_bytes
         );
     }
+    o
 }
 
 pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow::Result<String> {
@@ -218,6 +250,17 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
         }
         return Ok(text);
     }
+    if a.daily {
+        let days = if ctx.paths.usage_db.exists() {
+            Store::open_read_only(&ctx.paths.usage_db).and_then(|st| st.daily_report(&f, &price)).map_err(fail)?
+        } else {
+            vec![]
+        };
+        if a.json {
+            return Ok(serde_json::to_string_pretty(&serde_json::json!({ "scope": scope, "days": days }))?);
+        }
+        return Ok(daily_text(&scope, &days, catalog.is_some()));
+    }
     let (s, v) = if ctx.paths.usage_db.exists() {
         Store::open_read_only(&ctx.paths.usage_db).and_then(|st| st.report(&f, &price)).map_err(fail)?
     } else {
@@ -240,6 +283,19 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
                 })
             })
             .collect();
+        let unshaped_context: Vec<serde_json::Value> = v
+            .missed_by_key
+            .iter()
+            .map(|k| {
+                serde_json::json!({
+                    "tool": k.tool,
+                    "command": k.command,
+                    "calls": k.calls,
+                    "bytes": k.bytes,
+                    "estimated_usd": k.spend_usd,
+                })
+            })
+            .collect();
         return Ok(serde_json::to_string_pretty(&serde_json::json!({
             "scope": scope,
             "requests": s.requests,
@@ -255,6 +311,7 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
             "compactions_observed": s.compactions_observed,
             "guard_events": s.guard_events,
             "by_role_model": by_role_model,
+            "unshaped_context": unshaped_context,
         }))?);
     }
     let mut o = String::new();

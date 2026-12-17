@@ -38,6 +38,9 @@ pub struct Profile {
     /// The `plugins` map is the whole plugin selection (plugin host design PH§6.9, D22).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub plugins_exact: bool,
+    /// `[profile.<name>] learn_capture` (D12); checked by `config check` and skipped at launch if invalid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub learn_capture: Option<toml::Value>,
 }
 
 /// The profile name asked for: the flag, else `user.default_profile`; `none` means no profile.
@@ -63,6 +66,7 @@ pub fn select(cfg: &Merged, flag: Option<&str>) -> Option<Profile> {
         compact: c.compact.clone(),
         program: c.program.clone(),
         plugins_exact: c.plugins_exact,
+        learn_capture: c.learn_capture.clone(),
     })
 }
 
@@ -110,6 +114,7 @@ pub fn validate(
         || p.claude_account.is_some()
         || p.compact.is_some()
         || p.program.is_some()
+        || p.learn_capture.is_some()
         || p.plugins_exact;
     if !any {
         return Err(viol(base, "sets no part"));

@@ -26,6 +26,7 @@ fn files(ws: Option<&str>) -> Files {
         commit: "a".repeat(40),
         workspace: ws.map(|t| t.as_bytes().to_vec()),
         profiles: Default::default(),
+        filters: None,
         ignored: vec![],
     }
 }

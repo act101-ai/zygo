@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use zygo_config::filters_file::{merged_shaping_plugin_table, user_filters_path, validate_filters_toml, FILTERS_FILE, SHAPING_PLUGIN};
 use zygo_config::Merged;
 use zygo_core::esc;
 use zygo_core::paths::Paths;
@@ -69,6 +70,7 @@ pub fn select(
     let mut missing = Vec::new();
     let mut quiet = Vec::new();
     let mut record = CopyRecord::default();
+    let mut user_filters: Option<Option<toml::Table>> = None;
     for c in checked(paths, cfg, sel, failures, &mut lines, &mut missing, &mut quiet) {
         let Checked { id, src, major, entry, store_dir: from } = c;
         if let Some(first) = set.plugins.iter().find(|a| a.name == src.manifest.name) {
@@ -104,7 +106,18 @@ pub fn select(
             digest: src.digest.clone(),
             files: copied,
         });
-        let config = cfg.config.plugin.get(&src.manifest.name).and_then(|t| toml::to_string(t).ok()).unwrap_or_default();
+        let base = cfg.config.plugin.get(&src.manifest.name);
+        let config = if src.manifest.name == SHAPING_PLUGIN {
+            let user = user_filters.get_or_insert_with(|| load_user_filters(paths, &mut lines));
+            let merged = merged_shaping_plugin_table(user.as_ref(), None, base);
+            if merged.is_empty() {
+                String::new()
+            } else {
+                toml::to_string(&merged).ok().unwrap_or_default()
+            }
+        } else {
+            base.and_then(|t| toml::to_string(t).ok()).unwrap_or_default()
+        };
         set.plugins.push(ActivePlugin {
             name: src.manifest.name,
             marketplace: src.marketplace,
@@ -132,6 +145,25 @@ pub fn select(
     }
     let missing = missing_defaults(cfg, sel, &set, &quiet);
     (finish(set), lines, missing)
+}
+
+fn load_user_filters(paths: &Paths, lines: &mut Vec<String>) -> Option<toml::Table> {
+    let file = user_filters_path(&paths.config_file);
+    match std::fs::read_to_string(&file) {
+        Ok(text) => match validate_filters_toml(FILTERS_FILE, &text) {
+            Ok(t) if t.is_empty() => None,
+            Ok(t) => Some(t),
+            Err(msg) => {
+                lines.push(format!("zygo: {msg}; user filters ignored"));
+                None
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            lines.push(format!("zygo: {FILTERS_FILE}: could not read: {}; user filters ignored", esc(&e.to_string())));
+            None
+        }
+    }
 }
 
 /// D68: each `default_on` plugin of `sel` (`<marketplace>:<plugin>`, in selection order) that is not in `set` and not

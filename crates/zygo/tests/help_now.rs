@@ -10,8 +10,8 @@ use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
 use zygo_core::verbs::VERB_SPECS;
 
-/// The verbs that have a `now:` text before FM-12 (`help.rs` `value`).
-const WITH_NOW: [&str; 8] = ["compact", "results", "redaction", "guards", "units", "profile", "compact-tool", "statusline"];
+/// The verbs that have a `now:` text (`help.rs` `value`).
+const WITH_NOW: [&str; 9] = ["compact", "results", "redaction", "guards", "units", "profile", "compact-tool", "statusline", "learn"];
 
 const HELP_RS: &str = "src/cmd/help.rs";
 

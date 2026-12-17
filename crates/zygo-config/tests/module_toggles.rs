@@ -234,6 +234,7 @@ fn module_toggle_by_key_no_stray_arm_for_a_field() {
         redaction_content: Some(true),
         guards: BTreeMap::from([("claims".to_string(), "enforce".to_string())]),
         work_units: Some(true),
+        learn_capture: Some(true),
         statusline: Some("compact".into()),
     };
     let override_fields = bool_field_names(serde_json::to_value(&overrides).unwrap());

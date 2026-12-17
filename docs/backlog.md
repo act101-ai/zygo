@@ -11,6 +11,13 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 
 ## Medium
 
+### token-hygiene
+
+- medium: zygo config check does not inspect shadowed [learn] capture values across lower-precedence config layers when overridden by a valid higher layer [crates/zygo-config/src/check.rs:466]
+- medium: guard_friction records the triggering tool itself as next_category on Level::Notify guards instead of waiting for the following tool call [crates/zygo-work/src/guards.rs:370]
+- medium: remaining host child-process String::from_utf8_lossy call sites (repo_file.rs:242, check.rs:387, doctor.rs:188, identity.rs:266, repo_def/read.rs:202) are not yet migrated to decode_console_bytes [crates/zygo-config/src/repo_file.rs:242]
+- medium: plugins/zygo-workspace copy of zc::repo_def ignores .zygo/filters.toml in directory scanning and digest hashing (read.rs:288, digest.rs:10) [plugins/zygo-workspace/src/zc/repo_def/read.rs:288]
+
 ### backlog-remediation-8
 
 - MCP server (medium): one plugin instance per plugin and session for `zygo mcp`; the proxy stage has an instance pool (PH-15), the MCP server has none (backlog-remediation-8 D7). [docs/work/backlog-remediation-8/decisions.md:13]
@@ -20,6 +27,11 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - Host import `work-units.read-file` has no caller since the lead guard removal (2026-12-10); remove it at the next host interface version (the WIT interface is versioned), and then fix the `work_units` right text in `crates/zygo-plugin-host/src/rights.rs:104` (it names `read-file`). [crates/zygo-plugin-host/src/imports/work.rs:92]
 
 ## Low
+
+### token-hygiene
+
+- low: append_private_file and read_jsonl_file omit O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC after lstat [crates/zygo-redact/src/learn.rs:330]
+- low: shaper_readback skips learn-state/shaped on size_view in trim.rs while results.rs usage.db fallback only filters shaper == "size" [crates/zygo-hooks/src/trim.rs:195]
 
 ### phase5
 

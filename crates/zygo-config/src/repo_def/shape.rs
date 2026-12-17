@@ -15,10 +15,11 @@ static MEMBER_KIND: LazyLock<String> = LazyLock::new(|| format!("must be {}", or
 static POOL_KIND: LazyLock<String> = LazyLock::new(|| format!("only a {} member can take a pool directory", or_list(&kinds_where(takes_pool))));
 
 /// The parsed, valid workspace definition.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Definition {
     pub workspace: Option<WorkspaceFile>,
     pub profiles: BTreeMap<String, RepoProfile>,
+    pub filters: Option<Table>,
 }
 
 /// `.zygo/workspace.toml` (R§6.2).
@@ -30,20 +31,22 @@ pub struct WorkspaceFile {
 }
 
 /// One `[members.<name>]` table. `kind` and `job` hold the file's value; the defaults belong to the consumers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemberDef {
     pub kind: Option<String>,
     pub job: Option<String>,
     pub profile: Option<String>,
     pub pool: bool,
     pub cwd: Option<String>,
+    pub learn_capture: Option<bool>,
 }
 
 /// `.zygo/profiles/<name>.toml` (R§6.3). `disabled` keeps the order of the file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RepoProfile {
     pub overrides: BTreeMap<String, String>,
     pub disabled: Vec<String>,
+    pub learn_capture: Option<bool>,
 }
 
 const NOT_ALLOWED: &str = "not allowed in a repository file";
@@ -80,7 +83,15 @@ pub fn parse(files: &Files) -> Result<Definition, String> {
         let t = text_of(&path, bytes)?;
         profiles.insert(name.clone(), profile(&t).map_err(|v| report(&path, v))?);
     }
-    Ok(Definition { workspace, profiles })
+    let filters = match &files.filters {
+        Some(bytes) => {
+            let path = ".zygo/filters.toml";
+            let text = std::str::from_utf8(bytes).map_err(|_| format!("{path}: not UTF-8"))?;
+            Some(crate::filters_file::validate_filters_toml(path, text)?)
+        }
+        None => None,
+    };
+    Ok(Definition { workspace, profiles, filters })
 }
 
 /// The file's bytes as a TOML table; a syntax error keeps only its message and position (R-C7).
@@ -122,7 +133,7 @@ fn members_of(v: &Value) -> Result<BTreeMap<String, MemberDef>, Violation> {
             return Err((format!("members.{name}"), "not a valid member name"));
         }
         let Some(m) = v.as_table() else { return Err((format!("members.{name}"), "must be a table")) };
-        let mut def = MemberDef { kind: None, job: None, profile: None, pool: false, cwd: None };
+        let mut def = MemberDef::default();
         for (key, v) in m {
             match key.as_str() {
                 "kind" => {
@@ -139,6 +150,7 @@ fn members_of(v: &Value) -> Result<BTreeMap<String, MemberDef>, Violation> {
                 },
                 "pool" => def.pool = v.as_bool().ok_or_else(|| (at(key), "must be true or false"))?,
                 "cwd" => def.cwd = Some(cwd_rule(v).map_err(|r| (at(key), r))?),
+                "learn_capture" => def.learn_capture = Some(v.as_bool().ok_or_else(|| (at(key), "must be true or false"))?),
                 _ => return Err((at(key), NOT_ALLOWED)),
             }
         }
@@ -204,15 +216,16 @@ fn cwd_rule(v: &Value) -> Result<String, &'static str> {
 }
 
 fn profile(t: &Table) -> Result<RepoProfile, Violation> {
-    let mut p = RepoProfile { overrides: BTreeMap::new(), disabled: Vec::new() };
+    let mut p = RepoProfile::default();
     for (key, v) in t {
         match key.as_str() {
             "disabled" => p.disabled = disabled_of(v)?,
             "overrides" => p.overrides = overrides_of(v)?,
+            "learn_capture" => p.learn_capture = Some(v.as_bool().ok_or_else(|| ("learn_capture".into(), "must be true or false"))?),
             _ => return Err((key.clone(), NOT_ALLOWED)),
         }
     }
-    if p.overrides.is_empty() && p.disabled.is_empty() {
+    if p.overrides.is_empty() && p.disabled.is_empty() && p.learn_capture.is_none() {
         return Err((String::new(), "a profile must set overrides or disabled"));
     }
     Ok(p)

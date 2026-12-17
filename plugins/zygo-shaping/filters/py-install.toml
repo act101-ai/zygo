@@ -1,0 +1,27 @@
+schema_version = 1
+
+[filters.py-install]
+description = "Hide pip and uv install/sync download and cache progress lines while keeping conflicts, warnings, and summaries"
+commands = [
+  { program = "pip", subcommands = ["install"] },
+  { program = "pip3", subcommands = ["install"] },
+  { program = "python", subcommands = ["pip install"] },
+  { program = "python3", subcommands = ["pip install"] },
+  { program = "uv", subcommands = ["sync", "pip install", "pip sync"] },
+]
+confirm_summary = [
+  "^Successfully installed .*$",
+  "^(?:Installed|Uninstalled|Prepared|Resolved|Audited) [0-9]+ packages? in .*$",
+  "^(?:ERROR|error): .*$",
+  "^  × .*$",
+]
+keep_sections = [
+  { start = "^(?:ERROR|error):", end = "eof" },
+]
+hide_lines = [
+  "^DEBUG .*$",
+  "^(?:Collecting|Downloading|Using cached|Requirement already satisfied:|Preparing metadata|Building wheel|Created wheel|Stored in directory:) .*$",
+  "^[ \\t]*(?:Downloading|Using cached|Building|Resolved|Prepared) .*$",
+  "^[ \\t]*[━─]+ [0-9.]+/[0-9.]+ .*$",
+]
+note_label = "python install progress"

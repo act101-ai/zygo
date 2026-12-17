@@ -876,6 +876,8 @@ name = "zygo-shaping"
 version = "1.0.0"
 dependencies = [
  "regex",
+ "serde",
+ "toml",
  "zygo-plugin-api",
 ]
 

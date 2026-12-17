@@ -162,6 +162,8 @@ pub(crate) mod tests {
                 mode: LaunchMode::Key,
                 repo: None,
                 work: Some("ENG-42".into()),
+                pane_learn_capture: None,
+                learn_capture: None,
                 stored_values: vec![],
                 known_plugins: Default::default(),
                 plugin_set: None,

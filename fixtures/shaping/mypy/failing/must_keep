@@ -1,0 +1,2 @@
+src/auth.py:14: error: Incompatible return value type (got "str", expected "int")  [return-value]
+Found 1 error in 1 file (checked 20 source files)

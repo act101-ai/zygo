@@ -1,6 +1,6 @@
 //! Stage 6 (§7.3): the redaction passes (§16). Secret pass, then content pass; the last stage before the body leaves.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 use http::StatusCode;
 use serde_json::Value;
 use zygo_config::Dialect;
+#[cfg(feature = "test-hooks")]
+use zygo_redact::content::filter_with_trie;
 use zygo_redact::content::{admits, filter, Layout, Shape};
+use zygo_redact::learn::{FrictionEvent, FrictionKind, EPISODE_WINDOW_SECS};
 use zygo_redact::secret::{redact, redact_after_wait, RedactError};
 use zygo_redact::DeadlinePolicy;
 
@@ -17,7 +20,7 @@ use crate::pipeline::{RequestCtx, Stage};
 use crate::session::SessionState;
 
 /// Deadlines of the two passes (§16.1: 200 ms + 50 ms/MiB; §16.2: 200 ms).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RedactLimits {
     pub secret: DeadlinePolicy,
     pub content_budget: Duration,
@@ -27,6 +30,21 @@ pub struct RedactLimits {
     /// Added to the measured lock wait of both passes (default zero): a deterministic over-long wait.
     #[cfg(feature = "test-hooks")]
     pub extra_wait: Duration,
+    /// Test hook: custom classifier trie for the content pass (stand-in for built-in word list).
+    #[cfg(feature = "test-hooks")]
+    pub content_trie: Option<&'static zygo_redact::content::Trie>,
+}
+
+impl std::fmt::Debug for RedactLimits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut d = f.debug_struct("RedactLimits");
+        d.field("secret", &self.secret).field("content_budget", &self.content_budget);
+        #[cfg(feature = "test-hooks")]
+        {
+            d.field("panic_once", &self.panic_once).field("extra_wait", &self.extra_wait).field("content_trie", &self.content_trie.map(|_| "<Trie>"));
+        }
+        d.finish()
+    }
 }
 
 impl Default for RedactLimits {
@@ -38,6 +56,8 @@ impl Default for RedactLimits {
             panic_once: None,
             #[cfg(feature = "test-hooks")]
             extra_wait: Duration::ZERO,
+            #[cfg(feature = "test-hooks")]
+            content_trie: None,
         }
     }
 }
@@ -196,7 +216,12 @@ impl Stage for RedactStage {
                 #[cfg(feature = "test-hooks")]
                 self.hook(RedactPass::Content);
                 let shape = Shape { layout, agent: ctx.session.agent };
-                filter(&mut ctx.body, shape, &red.compiled, &mut cache, self.limits.content_budget.saturating_sub(waited))
+                let budget = self.limits.content_budget.saturating_sub(waited);
+                #[cfg(feature = "test-hooks")]
+                if let Some(trie) = self.limits.content_trie {
+                    return filter_with_trie(&mut ctx.body, shape, &red.compiled, &mut cache, budget, trie);
+                }
+                filter(&mut ctx.body, shape, &red.compiled, &mut cache, budget)
             }));
             match r {
                 Ok(f) => {
@@ -204,11 +229,124 @@ impl Stage for RedactStage {
                     ctx.changed |= f.changed;
                     // A timeout redacts nothing.
                     ctx.redacted |= f.counts.keys().any(|id| id != "content_timeout");
+                    if f.changed && !f.matched_tokens.is_empty() && ctx.session.learn_capture() {
+                        record_content_redactions(ctx, &f.matched_tokens, &self.limits.secret);
+                    }
                 }
                 Err(_) => return Err(unavailable("redaction failed")),
             }
         }
         Ok(())
+    }
+}
+
+/// Records secret-cleared `content_redaction` friction events when `learn.capture` is on.
+///
+/// Fails closed on secret persistence (via `LearnStore::append_redacted`) and fail-open on proxy request handling.
+fn record_content_redactions(ctx: &RequestCtx, matched: &BTreeMap<String, BTreeSet<String>>, secret_policy: &DeadlinePolicy) {
+    let Some(store) = ctx.session.learn_store() else {
+        return;
+    };
+    let now = ctx.session.utc_timestamp();
+    let active_episode =
+        ctx.session.active_episode() || body_has_active_episode(&ctx.body) || store.has_recent_episode(&ctx.session.id, now, EPISODE_WINDOW_SECS);
+    for (category, tokens) in matched {
+        for token in tokens {
+            let ev = FrictionEvent {
+                ts: now,
+                session: ctx.session.id.clone(),
+                repo: ctx.session.repo.clone(),
+                kind: FrictionKind::ContentRedaction { category: category.clone(), token: token.clone(), active_episode },
+            };
+            let _ = store.append_redacted(&ev, &ctx.session.redaction.compiled, secret_policy);
+        }
+    }
+}
+
+/// Checks trailing request messages/items for an active guard refusal, hook feedback, error streak, or repeated tool call.
+fn body_has_active_episode(body: &Value) -> bool {
+    const TAIL_ITEMS: usize = 8;
+    let mut error_results = 0usize;
+    let mut last_call: Option<(String, String)> = None;
+
+    if let Some(messages) = body.get("messages").and_then(Value::as_array) {
+        let start = messages.len().saturating_sub(TAIL_ITEMS);
+        for msg in &messages[start..] {
+            match msg.get("content") {
+                Some(Value::String(t)) => {
+                    if (t.starts_with("Stop hook feedback:") || t.starts_with("SubagentStop hook feedback:")) && t.contains("zygo:") {
+                        return true;
+                    }
+                }
+                Some(Value::Array(blocks)) => {
+                    for b in blocks {
+                        match b.get("type").and_then(Value::as_str) {
+                            Some("tool_result") => {
+                                let is_err = b.get("is_error").and_then(Value::as_bool) == Some(true);
+                                let txt = block_text(b.get("content"));
+                                if is_err && txt.contains("zygo:") {
+                                    return true;
+                                }
+                                if is_err {
+                                    error_results += 1;
+                                }
+                            }
+                            Some("text") => {
+                                if let Some(t) = b.get("text").and_then(Value::as_str)
+                                    && (t.starts_with("Stop hook feedback:") || t.starts_with("SubagentStop hook feedback:"))
+                                    && t.contains("zygo:")
+                                {
+                                    return true;
+                                }
+                            }
+                            Some("tool_use") => {
+                                let name = b.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+                                let input = b.get("input").map(Value::to_string).unwrap_or_default();
+                                if !name.is_empty() && last_call.as_ref() == Some(&(name.clone(), input.clone())) {
+                                    return true;
+                                }
+                                last_call = Some((name, input));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if let Some(items) = body.get("input").and_then(Value::as_array) {
+        let start = items.len().saturating_sub(TAIL_ITEMS);
+        for it in &items[start..] {
+            match it.get("type").and_then(Value::as_str) {
+                Some("function_call_output") => {
+                    let out = it.get("output").and_then(Value::as_str).unwrap_or_default();
+                    if out.contains("zygo:") {
+                        return true;
+                    }
+                }
+                Some("function_call") => {
+                    let name = it.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+                    let args = it.get("arguments").and_then(Value::as_str).unwrap_or_default().to_string();
+                    if !name.is_empty() && last_call.as_ref() == Some(&(name.clone(), args.clone())) {
+                        return true;
+                    }
+                    last_call = Some((name, args));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    error_results >= 2
+}
+
+fn block_text(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(items)) => items.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
     }
 }
 

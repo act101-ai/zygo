@@ -1941,7 +1941,8 @@ fn workspace_and_loadout_defaults() {
             statusline_program: None,
             config_dir: None,
             pool: false,
-            cwd: None
+            cwd: None,
+            learn_capture: None,
         }
     );
     assert_eq!(LoadoutWindow::default(), LoadoutWindow { name: None, layout: None, pane: vec![] });
@@ -1972,6 +1973,7 @@ fn loadout_parses_as_w11_writes_it() {
         config_dir: Some("~/.claude-work".into()),
         pool: false,
         cwd: None,
+        learn_capture: None,
     };
     let shell = LoadoutPane { kind: "shell".into(), cwd: Some("branch:feature-x".into()), ..LoadoutPane::default() };
     let window = LoadoutWindow { name: Some("agents".into()), layout: Some("main-vertical".into()), pane: vec![agent, shell] };
@@ -2475,4 +2477,208 @@ fn provider_kind_in_user_entry_replaces_the_lower_kind() {
 fn provider_kind_less_entry_with_no_lower_entry_stays_api_key() {
     let kind = provider_kind_of("", "[provider.claude]\nbase_url = \"https://p.example.invalid\"\ndialects = [\"anthropic\"]\n");
     assert_eq!(kind, ProviderKind::ApiKey);
+}
+
+// ---- TH-7: scoped `learn.capture` (D5, D12) ----
+
+#[test]
+fn learn_capture_defaults_false() {
+    assert_eq!(Config::default().learn, LearnConfig::default());
+    assert_eq!(Config::default().learn.capture, None);
+    assert_eq!(Overrides::default().learn_capture, None);
+    assert!(!zygo_core::session_view::SessionView::default().learn_capture);
+    let m = loaded("");
+    assert!(!resolve_learn_capture(&m, None, None, None, &Overrides::default()));
+    assert_eq!(resolve_learn_capture_with_warnings(&m, None, None, None, &Overrides::default()), (false, vec![]));
+}
+
+#[test]
+fn learn_capture_precedence_all_eight_layers() {
+    // 1. false default < 2. team
+    let m = with_lead_repo_file("", Some("[learn]\ncapture = true\n"), "");
+    assert!(resolve_learn_capture(&m, None, None, None, &Overrides::default()));
+
+    // 2. team < 3. user (when team is true, user can set false)
+    let m = with_lead_repo_file("[learn]\ncapture = false\n", Some("[learn]\ncapture = true\n"), "");
+    assert!(!resolve_learn_capture(&m, None, None, None, &Overrides::default()));
+    let m = with_lead_repo_file("[learn]\ncapture = true\n", None, "");
+    assert!(resolve_learn_capture(&m, None, None, None, &Overrides::default()));
+
+    // 3. user < 4. repository (.zygo.toml)
+    let m = with_lead_repo_file("[learn]\ncapture = false\n", None, "[learn]\ncapture = true\n");
+    assert!(resolve_learn_capture(&m, None, None, None, &Overrides::default()));
+    let m = with_lead_repo_file("[learn]\ncapture = true\n", None, "[learn]\ncapture = false\n");
+    assert!(!resolve_learn_capture(&m, None, None, None, &Overrides::default()));
+
+    // 4. repository < 5. profile (user profile and .zygo/profiles/<name>.toml)
+    let m = with_lead_repo_file("[profile.p]\nlearn_capture = true\n", None, "[learn]\ncapture = false\n");
+    assert!(resolve_learn_capture(&m, Some("p"), None, None, &Overrides::default()));
+    let m = with_lead_repo_file("[profile.p]\nlearn_capture = false\n", None, "[learn]\ncapture = true\n");
+    assert!(!resolve_learn_capture(&m, Some("p"), None, None, &Overrides::default()));
+
+    let files = repo_def::Files {
+        full_ref: Some("refs/remotes/origin/main".into()),
+        commit: "a".repeat(40),
+        workspace: Some(b"version = 1\n[members.a]\nlearn_capture = true\n".to_vec()),
+        profiles: BTreeMap::from([("rp".to_string(), b"learn_capture = true\n".to_vec())]),
+        filters: None,
+        ignored: vec![],
+    };
+    let def = repo_def::parse(&files).unwrap();
+    let m_def = with_lead_repo_file("", None, "[learn]\ncapture = false\n").with_definition(&def);
+    assert!(resolve_learn_capture(&m_def, Some("rp"), None, None, &Overrides::default()));
+    let pane_from_ws = m_def.config.loadout[repo_def::REPOSITORY_LOADOUT].window[0].pane[0].learn_capture.as_ref().and_then(|v| v.as_bool());
+    assert_eq!(pane_from_ws, Some(true));
+
+    // 5. profile < 6. loadout pane
+    let m = with_lead_repo_file("[profile.p]\nlearn_capture = true\n", None, "");
+    assert!(!resolve_learn_capture(&m, Some("p"), Some(false), None, &Overrides::default()));
+    let m = with_lead_repo_file("[profile.p]\nlearn_capture = false\n", None, "");
+    assert!(resolve_learn_capture(&m, Some("p"), Some(true), None, &Overrides::default()));
+
+    // 6. loadout pane < 7. launch flag
+    assert!(resolve_learn_capture(&m, Some("p"), Some(false), Some(true), &Overrides::default()));
+    assert!(!resolve_learn_capture(&m, Some("p"), Some(true), Some(false), &Overrides::default()));
+
+    // 7. launch flag < 8. session override
+    assert!(!resolve_learn_capture(&m, Some("p"), Some(false), Some(true), &Overrides { learn_capture: Some(false), ..Default::default() }));
+    assert!(resolve_learn_capture(&m, Some("p"), Some(true), Some(false), &Overrides { learn_capture: Some(true), ..Default::default() }));
+}
+
+#[test]
+fn learn_capture_team_lock_keeps_capture_false() {
+    let m = with_lead_repo_file(
+        "[learn]\ncapture = true\n[profile.p]\nlearn_capture = true\n",
+        Some("[learn]\ncapture = false\n"),
+        "[learn]\ncapture = true\n",
+    );
+    assert_eq!(m.config.learn.capture, Some(toml::Value::Boolean(false)));
+    assert_eq!(m.source_of("learn.capture"), Layer::Team);
+    assert!(!resolve_learn_capture(&m, Some("p"), Some(true), Some(true), &Overrides { learn_capture: Some(true), ..Default::default() }));
+    let err = m.with_overrides(&Overrides { learn_capture: Some(true), ..Default::default() }).unwrap_err();
+    assert_eq!(err, Refusal::TeamSet { key: "learn.capture".into() });
+}
+
+#[test]
+fn learn_capture_check_refuses_invalid_values() {
+    // Valid values pass check at every layer.
+    none(&(base() + "[learn]\ncapture = true\n[profile.p]\nlearn_capture = false\n" + LO + "kind = \"claude-code\"\nlearn_capture = true\n"));
+
+    // Invalid values fail check at user, team, repository, profile, and loadout pane.
+    for bad in ["\"yes\"", "1", "[]", "{}"] {
+        err(&(base() + &format!("[learn]\ncapture = {bad}\n")), "learn.capture: must be true or false");
+        err(&(base() + &format!("[profile.p]\nlearn_capture = {bad}\n")), "profile.p.learn_capture: must be true or false");
+        err(
+            &(base() + LO + &format!("kind = \"claude-code\"\nlearn_capture = {bad}\n")),
+            "loadout.pair.window[0].pane[0].learn_capture: must be true or false",
+        );
+    }
+
+    let m_team = load_with_builtin(&team_ctx("[learn]\ncapture = \"yes\"\n", ""), toml::Table::new()).unwrap();
+    let v_team = check(&m_team.config);
+    assert_eq!(
+        v_team.iter().map(|v| (v.severity, v.to_string())).collect::<Vec<_>>(),
+        [(Severity::Error, "learn.capture: must be true or false".into())]
+    );
+
+    let m_repo = with_lead_repo_file("", None, "[learn]\ncapture = 42\n");
+    let v_repo = check(&m_repo.config);
+    assert_eq!(
+        v_repo.iter().map(|v| (v.severity, v.to_string())).collect::<Vec<_>>(),
+        [(Severity::Error, "learn.capture: must be true or false".into())]
+    );
+
+    // Profile with only `learn_capture` is non-empty and passes `profile::validate`; invalid `learn_capture` does not drop the profile at launch.
+    let m_prof = loaded("[profile.p]\nlearn_capture = \"yes\"\n");
+    let p = zygo_config::profile::select(&m_prof, Some("p")).unwrap();
+    let c = &m_prof.config;
+    assert_eq!(zygo_config::profile::validate(&p, &c.role, &c.main_role, &c.catalog.view(), Dialect::Anthropic, &BTreeSet::new()), Ok(()));
+
+    // `.zygo/workspace.toml` and `.zygo/profiles/<name>.toml` reject non-boolean `learn_capture`.
+    let bad_ws = repo_def::Files {
+        full_ref: Some("refs/remotes/origin/main".into()),
+        commit: "a".repeat(40),
+        workspace: Some(b"version = 1\n[members.a]\nlearn_capture = \"yes\"\n".to_vec()),
+        profiles: BTreeMap::new(),
+        filters: None,
+        ignored: vec![],
+    };
+    assert_eq!(repo_def::parse(&bad_ws).unwrap_err(), ".zygo/workspace.toml: members.a.learn_capture: must be true or false");
+    let bad_rp = repo_def::Files {
+        full_ref: Some("refs/remotes/origin/main".into()),
+        commit: "a".repeat(40),
+        workspace: None,
+        profiles: BTreeMap::from([("rust".to_string(), b"learn_capture = 1\n".to_vec())]),
+        filters: None,
+        ignored: vec![],
+    };
+    assert_eq!(repo_def::parse(&bad_rp).unwrap_err(), ".zygo/profiles/rust.toml: learn_capture: must be true or false");
+}
+
+#[test]
+fn learn_capture_invalid_skips_to_next_lower_layer_with_one_warning() {
+    // Bad profile skips to repo true with one warning.
+    let m = with_lead_repo_file("[profile.p]\nlearn_capture = \"yes\"\n", None, "[learn]\ncapture = true\n");
+    let (val, warns) = resolve_learn_capture_with_warnings(&m, Some("p"), None, None, &Overrides::default());
+    assert!(val);
+    assert_eq!(warns.len(), 1, "{warns:?}");
+    assert!(warns[0].contains("[profile.p] learn_capture"), "{warns:?}");
+
+    // Bad repo skips to user true with one warning.
+    let m = with_lead_repo_file("[learn]\ncapture = true\n", None, "[learn]\ncapture = 123\n");
+    let (val, warns) = resolve_learn_capture_with_warnings(&m, None, None, None, &Overrides::default());
+    assert!(val);
+    assert_eq!(warns.len(), 1, "{warns:?}");
+    assert!(warns[0].contains(".zygo.toml"), "{warns:?}");
+
+    // Bad user skips to team true with one warning.
+    let m = with_lead_repo_file("[learn]\ncapture = \"bad\"\n", Some("[learn]\ncapture = true\n"), "");
+    let (val, warns) = resolve_learn_capture_with_warnings(&m, None, None, None, &Overrides::default());
+    assert!(val);
+    assert_eq!(warns.len(), 1, "{warns:?}");
+    assert!(warns[0].contains("[learn] capture"), "{warns:?}");
+
+    // Bad team skips to false default with one warning.
+    let m = with_lead_repo_file("", Some("[learn]\ncapture = \"bad\"\n"), "");
+    let (val, warns) = resolve_learn_capture_with_warnings(&m, None, None, None, &Overrides::default());
+    assert!(!val);
+    assert_eq!(warns.len(), 1, "{warns:?}");
+    assert!(warns[0].contains("team"), "{warns:?}");
+
+    // Bad loadout pane skips to profile true with one warning via `parse_pane_learn_capture`.
+    let m_pane = loaded("[profile.p]\nlearn_capture = true\n[loadout.l]\n[[loadout.l.window]]\n[[loadout.l.window.pane]]\nkind = \"claude-code\"\nlearn_capture = \"yes\"\n");
+    let (pane_val, pane_warn) = parse_pane_learn_capture(&m_pane.config.loadout["l"].window[0].pane[0]);
+    assert_eq!(pane_val, None);
+    assert!(pane_warn.is_some());
+    let (val, warns) = resolve_learn_capture_with_warnings(&m_pane, Some("p"), pane_val, None, &Overrides::default());
+    assert!(val);
+    assert!(warns.is_empty());
+
+    // Higher valid layer does not trigger warnings for lower invalid layers.
+    let m = with_lead_repo_file("[learn]\ncapture = \"bad\"\n", None, "");
+    let (val, warns) = resolve_learn_capture_with_warnings(&m, None, None, Some(true), &Overrides::default());
+    assert!(val);
+    assert!(warns.is_empty(), "{warns:?}");
+}
+
+#[test]
+fn learn_capture_persists_in_session_view_and_overrides() {
+    use zygo_core::session_view::SessionView;
+    let d = tmp("learn-persist");
+    let sd = zygo_core::session_dir::SessionDir::new(d.to_path_buf());
+    sd.create().unwrap();
+
+    let v_false = SessionView { session: "s1".into(), ..Default::default() };
+    v_false.save(&sd).unwrap();
+    let raw_false = std::fs::read_to_string(sd.view_json()).unwrap();
+    assert!(!raw_false.contains("learn_capture"), "{raw_false}");
+    assert!(!SessionView::load(&sd).unwrap().learn_capture);
+
+    let v_true = SessionView { session: "s1".into(), learn_capture: true, ..Default::default() };
+    v_true.save(&sd).unwrap();
+    assert!(SessionView::load(&sd).unwrap().learn_capture);
+
+    let o = Overrides { learn_capture: Some(true), ..Default::default() };
+    o.save(&sd).unwrap();
+    assert_eq!(Overrides::load(&sd).learn_capture, Some(true));
 }

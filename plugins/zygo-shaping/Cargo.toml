@@ -12,3 +12,5 @@ crate-type = ["cdylib", "rlib"]
 zygo-plugin-api.workspace = true
 # The version of the main workspace (Cargo.lock): the hidden forms keep the regex semantics of the core filters.
 regex = "1.13.2"
+serde = { version = "1.0.228", features = ["derive"] }
+toml = "1.2.1"

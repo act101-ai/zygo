@@ -57,6 +57,8 @@ impl Config {
 pub struct ProfileConfig {
     pub overrides: BTreeMap<String, String>,
     pub disabled: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub learn_capture: Option<toml::Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -216,7 +218,7 @@ impl Default for WorkspaceConfig {
 }
 
 /// `[loadout.<name>]` (W§11, AU10).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Loadout {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -225,7 +227,7 @@ pub struct Loadout {
 }
 
 /// `[[loadout.<name>.window]]` (W§11).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LoadoutWindow {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -236,7 +238,7 @@ pub struct LoadoutWindow {
 }
 
 /// `[[loadout.<name>.window.pane]]` (W§11).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LoadoutPane {
     pub kind: String,
@@ -257,6 +259,8 @@ pub struct LoadoutPane {
     pub compact: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub statusline_program: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub learn_capture: Option<toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<String>,
     pub pool: bool,

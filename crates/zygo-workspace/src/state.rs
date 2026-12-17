@@ -209,6 +209,9 @@ pub struct Launch {
     /// The `--statusline-program` of the start (status line design SL§6.6); absent when not set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statusline_program: Option<String>,
+    /// The `--learn-capture` / loadout pane `learn_capture` of the start (D12); absent when not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub learn_capture: Option<bool>,
     #[serde(default)]
     pub yolo: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -426,6 +429,7 @@ impl Launch {
             server: None,
             compact: None,
             statusline_program: None,
+            learn_capture: None,
             yolo: false,
             config_dir: None,
             args: Vec::new(),

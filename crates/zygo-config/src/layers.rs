@@ -696,6 +696,12 @@ impl Merged {
         {
             self.set("features.redaction.secrets", Value::Boolean(true), Layer::Team);
         }
+        let learn_capture = ["learn", "capture"];
+        if value_at(&self.team_table, &learn_capture).and_then(Value::as_bool) == Some(false)
+            && value_at(&self.table, &learn_capture).and_then(Value::as_bool) == Some(true)
+        {
+            self.set("learn.capture", Value::Boolean(false), Layer::Team);
+        }
         // Each team marketplace: every entry of its name keeps the team's `required` and `approvals`, as `merge_elem`
         // does for the user layer; an entry that is gone is added back when the team `required` list is not empty.
         let team: Vec<Table> = value_at(&self.team_table, &["marketplace"])
@@ -855,6 +861,37 @@ impl Merged {
             t.as_table_mut().expect("a parsed layer's profile and loadout are tables").insert(name.clone(), v);
             out.definition.insert(join(&[parent, name.as_str()]), file);
         }
+        if let Some(repo_filters) = &def.filters
+            && !repo_filters.is_empty()
+        {
+            let plugin_tbl =
+                out.table.entry("plugin").or_insert_with(|| Value::Table(Table::new())).as_table_mut().expect("a parsed layer's plugin is a table");
+            let shaping_tbl = plugin_tbl
+                .entry(crate::filters_file::SHAPING_PLUGIN)
+                .or_insert_with(|| Value::Table(Table::new()))
+                .as_table_mut()
+                .expect("plugin.zygo-shaping is a table");
+            if repo_filters.contains_key("schema_version") {
+                shaping_tbl.insert("schema_version".into(), Value::Integer(1));
+                let k = join(&["plugin", crate::filters_file::SHAPING_PLUGIN, "schema_version"]);
+                out.sources.remove(&k);
+                out.definition.insert(k, ".zygo/filters.toml".into());
+            }
+            if let Some(filters) = repo_filters.get("filters").and_then(Value::as_table) {
+                let dest = shaping_tbl
+                    .entry("filters")
+                    .or_insert_with(|| Value::Table(Table::new()))
+                    .as_table_mut()
+                    .expect("plugin.zygo-shaping.filters is a table");
+                for (name, val) in filters {
+                    dest.insert(name.clone(), val.clone());
+                    let k = join(&["plugin", crate::filters_file::SHAPING_PLUGIN, "filters", name]);
+                    let prefix = format!("{k}.");
+                    out.sources.retain(|sk, _| *sk != k && !sk.starts_with(&prefix));
+                    out.definition.insert(k, ".zygo/filters.toml".into());
+                }
+            }
+        }
         out.shadowed = applied.shadowed_profiles;
         out
     }
@@ -924,6 +961,12 @@ impl Merged {
                 self.refuse_team(key)?;
                 sets.push((key.into(), v));
             }
+        }
+        if let Some(capture) = o.learn_capture {
+            if capture && is_learn_capture_team_locked(self) {
+                return Err(Refusal::TeamSet { key: "learn.capture".into() });
+            }
+            sets.push(("learn.capture".into(), Value::Boolean(capture)));
         }
         for (g, l) in &o.guards {
             let key = format!("guards.{g}");
@@ -1019,4 +1062,96 @@ fn show_leaves(path: Vec<String>, v: Value, out: &mut Vec<(Vec<String>, Value)>)
         }
         v => out.push((path, v)),
     }
+}
+
+fn is_learn_capture_team_locked(merged: &Merged) -> bool {
+    value_at(&merged.team_table, &["learn", "capture"]).and_then(Value::as_bool) == Some(false)
+}
+
+/// Extracts `learn_capture` from a loadout pane, returning `(None, Some(warning))` when the value is non-boolean.
+pub fn parse_pane_learn_capture(pane: &crate::schema::LoadoutPane) -> (Option<bool>, Option<String>) {
+    let Some(v) = &pane.learn_capture else {
+        return (None, None);
+    };
+    match v.as_bool() {
+        Some(b) => (Some(b), None),
+        None => (None, Some("zygo: loadout pane learn_capture ignored: must be true or false".into())),
+    }
+}
+
+/// Resolves `learn.capture` across all eight configuration layers, returning `(value, warnings)`:
+/// session override > launch flag > loadout pane > profile > repository > user > team > built-in `false`.
+///
+/// If team config locks `[learn] capture = false`, returns `(false, vec![])` regardless of higher layers.
+/// Any invalid (non-boolean) value at a config layer is skipped with one warning line.
+pub fn resolve_learn_capture_with_warnings(
+    merged: &Merged,
+    profile: Option<&str>,
+    pane_capture: Option<bool>,
+    launch_flag: Option<bool>,
+    overrides: &Overrides,
+) -> (bool, Vec<String>) {
+    if is_learn_capture_team_locked(merged) {
+        return (false, Vec::new());
+    }
+    let mut warnings = Vec::new();
+    if let Some(b) = overrides.learn_capture {
+        return (b, warnings);
+    }
+    if let Some(b) = launch_flag {
+        return (b, warnings);
+    }
+    if let Some(b) = pane_capture {
+        return (b, warnings);
+    }
+    if let Some(name) = profile
+        && let Some(v) = merged.config.profile.get(name).and_then(|p| p.learn_capture.as_ref())
+    {
+        if let Some(b) = v.as_bool() {
+            return (b, warnings);
+        }
+        warnings.push(format!("zygo: [profile.{}] learn_capture ignored: must be true or false", zygo_core::esc(name)));
+    }
+    let repo_val = match &merged.repo_file {
+        RepoFile::Found { table, .. } => value_at(table, &["learn", "capture"]),
+        _ => None,
+    };
+    if let Some(v) = repo_val {
+        if let Some(b) = v.as_bool() {
+            return (b, warnings);
+        }
+        warnings.push("zygo: [learn] capture in .zygo.toml ignored: must be true or false".into());
+    }
+    if let Some(v) = value_at(&merged.user_table, &["learn", "capture"]) {
+        if let Some(b) = v.as_bool() {
+            return (b, warnings);
+        }
+        warnings.push("zygo: [learn] capture ignored: must be true or false".into());
+    }
+    if let Some(v) = value_at(&merged.team_table, &["learn", "capture"]) {
+        if let Some(b) = v.as_bool() {
+            return (b, warnings);
+        }
+        warnings.push("zygo: [learn] capture in team config ignored: must be true or false".into());
+    }
+    if merged.source_of("learn.capture") == Layer::Builtin
+        && let Some(v) = &merged.config.learn.capture
+    {
+        if let Some(b) = v.as_bool() {
+            return (b, warnings);
+        }
+        warnings.push("zygo: [learn] capture in builtin config ignored: must be true or false".into());
+    }
+    (false, warnings)
+}
+
+/// Resolves `learn.capture` across all eight configuration layers (D5, D12).
+pub fn resolve_learn_capture(
+    merged: &Merged,
+    profile: Option<&str>,
+    pane_capture: Option<bool>,
+    launch_flag: Option<bool>,
+    overrides: &Overrides,
+) -> bool {
+    resolve_learn_capture_with_warnings(merged, profile, pane_capture, launch_flag, overrides).0
 }

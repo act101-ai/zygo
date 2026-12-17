@@ -370,8 +370,12 @@ impl Callback {
                 }
                 Err(e) => errors.push(format!("overrides.json: {e}")),
             }
-            if let Some(b) = ov.get("redaction_content").and_then(serde_json::Value::as_bool) {
-                let sent = SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_settings(&SessionSettings { redaction_content: Some(b) }));
+            let patch = SessionSettings {
+                redaction_content: ov.get("redaction_content").and_then(serde_json::Value::as_bool),
+                learn_capture: ov.get("learn_capture").and_then(serde_json::Value::as_bool),
+            };
+            if patch.redaction_content.is_some() || patch.learn_capture.is_some() {
+                let sent = SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_settings(&patch));
                 if let Err(e) = sent {
                     errors.push(format!("session settings: {e}"));
                 }
@@ -2591,5 +2595,63 @@ mod tests {
         let text = std::fs::read_to_string(sd.log()).unwrap();
         assert!(text.contains("update check: failed: during"), "{text}");
         assert!(!text.contains("before"), "{text}");
+    }
+
+    #[test]
+    fn member_callback_replays_learn_capture_override_to_proxy() {
+        let t = tempfile::tempdir().unwrap();
+        let paths = scratch_paths(t.path());
+        std::fs::create_dir_all(paths.workspaces_dir()).unwrap();
+        let m = zygo_config::load(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }).unwrap();
+        let h = zygo_proxy::Proxy::start_local(Arc::new(m)).unwrap();
+        let g = h
+            .create_session(zygo_proxy::session::SessionRequest {
+                agent: "claude-code".parse().unwrap(),
+                agent_version: "2.1.328".into(),
+                profile: None,
+                mode: zygo_proxy::session::LaunchMode::Key,
+                repo: None,
+                work: None,
+                pane_learn_capture: None,
+                learn_capture: None,
+                stored_values: vec![],
+                known_plugins: Default::default(),
+                plugin_set: None,
+            })
+            .unwrap();
+        let sd = SessionDir::new(paths.sessions_dir.join(&g.session));
+        sd.create().unwrap();
+        sd.write_token(&g.token).unwrap();
+        std::fs::write(sd.url(), h.url().as_str()).unwrap();
+
+        let ws_id = "0123456789abcdef".to_string();
+        let store = Store::open(&paths, &ws_id);
+        store
+            .update(Duration::from_secs(1), &mut |ws| {
+                ws.name = "repo".into();
+                ws.tmux_session = "zygo-repo".into();
+                let mut rec = MemberRecord::new("claude-code".parse().unwrap());
+                rec.overrides = Some(serde_json::json!({"learn_capture": true}));
+                ws.members.insert("kaaaaaaaa".into(), rec);
+                Ok(())
+            })
+            .unwrap();
+
+        let cb = Callback {
+            paths: paths.clone(),
+            ws_id,
+            pane: "kaaaaaaaa".into(),
+            store,
+            launch: Launch::new("claude-code".parse().unwrap()),
+            hand: None,
+            pre: None,
+            config_dir: None,
+            seen: Arc::default(),
+            previous: Arc::default(),
+            written: Arc::default(),
+            pin_out: Arc::default(),
+        };
+        cb.run(&sd, &g.session, Path::new("/bin/claude"), &Env::default()).unwrap();
+        assert!(h.session(&g.session).unwrap().learn_capture(), "Callback must replay overrides.learn_capture to proxy");
     }
 }

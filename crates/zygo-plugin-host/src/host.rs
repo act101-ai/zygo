@@ -175,6 +175,7 @@ impl Host {
             }
         }
 
+        let custom_filters = custom_shaping_filters(self.env.as_deref());
         let mut given: HashMap<(Point, &str), &str> = HashMap::new();
         let mut entries = Vec::new();
         for (plugin, l) in loaded.iter().enumerate() {
@@ -200,6 +201,16 @@ impl Host {
                     }
                     given.insert((*point, name.as_str()), l.label.as_str());
                     entries.push(Entry { point: *point, plugin, index, name: name.clone() });
+                }
+                if *point == Point::Filter && l.manifest.name == zygo_config::filters_file::SHAPING_PLUGIN && l.exports.contains_key(&Point::Filter) {
+                    let base = l.manifest.contributes.names(Point::Filter).len();
+                    for (offset, name) in custom_filters.iter().enumerate() {
+                        if given.contains_key(&(Point::Filter, name.as_str())) {
+                            continue;
+                        }
+                        given.insert((Point::Filter, name.as_str()), l.label.as_str());
+                        entries.push(Entry { point: Point::Filter, plugin, index: base + offset, name: name.clone() });
+                    }
                 }
             }
         }
@@ -755,6 +766,18 @@ fn classify(store: &Store<PluginState>, e: &wasmtime::Error) -> FaultKind {
     }
 }
 
+/// Active custom filter names configured for `zygo-shaping` (`HostEnv::config`), validated against the
+/// `filters.toml` schema. Built-in manifest filters stay in manifest order; `disabled = true` filters are skipped.
+fn custom_shaping_filters(env: Option<&HostEnv>) -> Vec<String> {
+    let Some(tbl) = env.and_then(|e| e.config.get(zygo_config::filters_file::SHAPING_PLUGIN)).and_then(toml::Value::as_table) else {
+        return Vec::new();
+    };
+    if zygo_config::filters_file::validate_filters_table(zygo_config::filters_file::SHAPING_PLUGIN, tbl).is_err() {
+        return Vec::new();
+    }
+    zygo_config::filters_file::filter_names(tbl).into_iter().filter_map(|(name, disabled)| (!disabled).then_some(name)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -811,5 +834,94 @@ mod tests {
     fn a_concurrent_plugin_without_a_stage_loads_with_a_pool_of_one_when_the_rights_check_is_off() {
         assert_eq!(pool_cap_of_concurrent(false), 1);
         assert_eq!(pool_cap_of_concurrent(true), POOL_MAX);
+    }
+
+    #[test]
+    fn custom_shaping_filters_in_host_env_are_contributed_and_disabled_ones_skipped() {
+        use crate::SessionFacts;
+        use std::collections::BTreeMap;
+        use std::path::Path;
+
+        let t = tempfile::tempdir().unwrap();
+        let text = "name = \"zygo-shaping\"\nversion = \"1.0.0\"\ninterface = [1]\nwasm = \"plugin.wasm\"\n\n[contributes]\nfilters = [\"cargo-test\", \"cargo-build\"]\n";
+        let wat = r#"(module
+            (memory (export "memory") 1)
+            (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32) i32.const 4096)
+            (func (export "zygo:host/filter@1.0.0#matches") (param i32 i32 i32 i32) (result i32) i32.const 0)
+            (func (export "zygo:host/filter@1.0.0#shape") (param i32 i32 i32 i32 i32 i32) (result i32) i32.const 1024)
+        )"#;
+        let src = PluginSource {
+            marketplace: "zygo-default-set".to_string(),
+            manifest: toml::from_str(text).expect("manifest"),
+            wasm: crate::testing::component(wat),
+            digest: "digest-shaping".to_string(),
+        };
+        let cfg: toml::Table = toml::from_str(
+            r#"
+[zygo-shaping]
+schema_version = 1
+
+[zygo-shaping.filters.cargo-build]
+commands = [{ program = "cargo" }]
+confirm_summary = ["^Finished"]
+hide_lines = ["^Compiling"]
+note_label = "crates"
+
+[zygo-shaping.filters.my-custom]
+commands = [{ program = "mytool" }]
+confirm_summary = ["^Done\\."]
+hide_lines = ["^info: "]
+note_label = "my custom"
+
+[zygo-shaping.filters.my-disabled]
+disabled = true
+"#,
+        )
+        .unwrap();
+        let mut env = HostEnv {
+            data_dir: t.path().join("data"),
+            session_dir: t.path().join("session"),
+            repo: None,
+            workspace: None,
+            workspace_cache: None,
+            config: cfg,
+            session: SessionFacts { id: "S1".into(), ..Default::default() },
+            results_dir: t.path().join("results"),
+            git: Arc::new(|d: &Path| {
+                let mut c = std::process::Command::new("git");
+                c.current_dir(d);
+                c
+            }),
+            exec_path: None,
+            moved: BTreeMap::new(),
+            clock: HostEnv::system_clock(),
+            core_config: None,
+            secret_policy: Default::default(),
+            cli: false,
+            exec_seam: None,
+            zygo_program: None,
+            sessions_dir: None,
+            approvals_file: None,
+            proxy_status: None,
+            session_files: Vec::new(),
+            repository_loadout: None,
+            user_sets: None,
+            team_limit: None,
+            usage_db: None,
+            work_facts: None,
+            text_secret: None,
+            idle: None,
+        };
+        let host = Host::new(HostOpts { log: Arc::new(crate::MemoryLog::default()), epoch: Epoch::Manual }).expect("host").with_env(env.clone());
+        let set = host.load_set(vec![src.clone()], Box::new(Arc::new(crate::MemoryFaults::default())));
+        let names: Vec<String> = set.contributions(Point::Filter).into_iter().map(|c| c.name).collect();
+        assert_eq!(names, vec!["cargo-test", "cargo-build", "my-custom"]);
+
+        // Invalid filter config (e.g. shadowing placed filter) does not panic or drop built-in filters.
+        env.config = toml::from_str("[zygo-shaping]\nschema_version = 1\n[zygo-shaping.filters.cargo-test]\ndisabled = true\n").unwrap();
+        let host_bad = Host::new(HostOpts { log: Arc::new(crate::MemoryLog::default()), epoch: Epoch::Manual }).expect("host").with_env(env);
+        let set_bad = host_bad.load_set(vec![src], Box::new(Arc::new(crate::MemoryFaults::default())));
+        let names_bad: Vec<String> = set_bad.contributions(Point::Filter).into_iter().map(|c| c.name).collect();
+        assert_eq!(names_bad, vec!["cargo-test", "cargo-build"]);
     }
 }

@@ -8,8 +8,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use zygo_config::{Level, Merged};
+use zygo_config::{Level, Merged, RedactionConfig};
 use zygo_core::esc;
 use zygo_core::hook::{HookInput, HookOutput, HookReply};
 use zygo_core::module::{gate_of, order, Contribution, HostCtx, Toggles};
@@ -21,6 +22,8 @@ use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_plugin_host::session::{Session, SessionOpts};
 use zygo_plugin_host::{Call, GitBuilder, Outcome, Point, Reply, ToolCall, Verdict};
+use zygo_redact::learn::{base_program, now_unix_secs, FrictionEvent, FrictionKind, LearnStore};
+use zygo_redact::DeadlinePolicy;
 
 use crate::hooks::{self, HookCtx};
 use crate::log::{self, Begin, Kind, LogLine};
@@ -215,7 +218,248 @@ fn guard_tool(input: &HookInput, p: Option<(&Policy, u32)>, ctx: &HookCtx, paths
     }
     run_plugins(None, &mut events);
     let written = record(ctx, &t.agent, events)?;
+    capture_guard_friction(&t, &written, paths, &config_cell);
     Ok(print(input.agent, &written))
+}
+
+const MAX_PENDING_GUARDS: usize = 16;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PendingGuardFriction {
+    ts: i64,
+    guard: String,
+    level: String,
+    tool: String,
+    summary: String,
+}
+
+fn guard_state_path(sd: &SessionDir, agent: &str) -> Option<(PathBuf, String)> {
+    hooks::valid_state_key(agent).then(|| (sd.root.join("learn-state").join("guard"), format!("{agent}.json")))
+}
+
+fn tool_category(tool: &str, command: Option<&str>) -> String {
+    if tool.eq_ignore_ascii_case("Bash") {
+        return match command.and_then(base_program) {
+            Some(prog) => format!("bash:{prog}"),
+            None => "bash".to_string(),
+        };
+    }
+    let mcp_name = tool.strip_prefix("mcp__").and_then(|s| s.split_once("__").map(|(_, t)| t)).or_else(|| {
+        if let Some(t) = tool.strip_prefix("act101_").or_else(|| tool.strip_prefix("act-lite_")) {
+            Some(t)
+        } else {
+            tool.strip_prefix("zygo_")
+        }
+    });
+    if let Some(name) = mcp_name {
+        if matches!(name, "skeleton" | "symbols" | "symbols_batch" | "repo_outline") {
+            return "navigation".to_string();
+        }
+        return name.to_ascii_lowercase();
+    }
+    let low = tool.to_ascii_lowercase();
+    if matches!(low.as_str(), "agent" | "task") {
+        return "delegate".to_string();
+    }
+    low
+}
+
+/// Records a secret-redacted `guard_friction` event into `learn_dir` when `learn.capture` is active on `sd` (D5, D12).
+///
+/// Fails closed on any secret `block` rule, timeout, or error, and returns `Ok(false)` when `learn.capture` is inactive
+/// or `level` is not `"notify"` or `"enforce"`.
+#[allow(clippy::too_many_arguments)]
+pub fn record_guard_friction(
+    sd: &SessionDir,
+    learn_dir: &Path,
+    session: &str,
+    repo_root: Option<&Path>,
+    ts: i64,
+    guard: &str,
+    level: &str,
+    tool: &str,
+    summary: &str,
+    next_category: Option<&str>,
+) -> anyhow::Result<bool> {
+    record_guard_friction_with(sd, learn_dir, session, repo_root, ts, guard, level, tool, summary, next_category, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_guard_friction_with(
+    sd: &SessionDir,
+    learn_dir: &Path,
+    session: &str,
+    repo_root: Option<&Path>,
+    ts: i64,
+    guard: &str,
+    level: &str,
+    tool: &str,
+    summary: &str,
+    next_category: Option<&str>,
+    redaction: Option<&RedactionConfig>,
+) -> anyhow::Result<bool> {
+    if !hooks::learn_capture_enabled(sd) || !matches!(level, "notify" | "enforce") {
+        return Ok(false);
+    }
+    let loaded;
+    let redaction_cfg = match redaction {
+        Some(c) => c,
+        None => {
+            let Some(c) = hooks::load_learn_redaction(&Paths::from_env(), Some(sd), repo_root) else {
+                return Ok(false);
+            };
+            loaded = c;
+            &loaded
+        }
+    };
+    let Some(compiled) = hooks::compile_redaction(redaction_cfg, repo_root) else {
+        return Ok(false);
+    };
+    let ev = FrictionEvent {
+        ts: if ts > 0 { ts } else { now_unix_secs() },
+        session: session.to_string(),
+        repo: repo_root.map(|p| p.to_string_lossy().into_owned()),
+        kind: FrictionKind::GuardFriction {
+            guard: guard.to_string(),
+            level: level.to_string(),
+            tool: tool.to_string(),
+            summary: summary.to_string(),
+            next_category: next_category.map(str::to_string),
+        },
+    };
+    LearnStore::new(learn_dir).append_redacted(&ev, &compiled, &DeadlinePolicy::default())
+}
+
+fn capture_guard_friction(t: &PreTool, written: &[Event], paths: &Paths, config_cell: &OnceCell<Option<Merged>>) {
+    if !hooks::learn_capture_enabled(t.ctx.session_dir) {
+        return;
+    }
+    let Some((guard_dir, state_file)) = guard_state_path(t.ctx.session_dir, &t.agent) else {
+        return;
+    };
+    let state_path = guard_dir.join(&state_file);
+    let accepted = !written.iter().any(|e| e.level == Level::Enforce);
+    let friction_events: Vec<&Event> = written.iter().filter(|e| matches!(e.level, Level::Notify | Level::Enforce)).collect();
+
+    let mut pending: Vec<PendingGuardFriction> =
+        hooks::read_private_file(&state_path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+
+    if accepted && !pending.is_empty() {
+        let cat = tool_category(t.tool, t.command);
+        let merged = config_cell.get_or_init(|| (t.ctx.config)(&t.cwd)).as_ref();
+        let repo_root = hooks::repo_root_for(t.ctx.session_dir, &t.cwd);
+        if let Some(redaction) = hooks::resolve_learn_redaction(t.ctx, paths, repo_root.as_deref(), merged) {
+            let learn_dir = hooks::learn_dir_for(t.ctx, paths);
+            for p in pending.drain(..) {
+                let _ = record_guard_friction_with(
+                    t.ctx.session_dir,
+                    &learn_dir,
+                    &t.ctx.session,
+                    repo_root.as_deref(),
+                    p.ts,
+                    &p.guard,
+                    &p.level,
+                    &p.tool,
+                    &p.summary,
+                    Some(&cat),
+                    Some(&redaction),
+                );
+            }
+        }
+        hooks::remove_private_file(&state_path);
+    }
+
+    if friction_events.is_empty() {
+        return;
+    }
+    let merged = config_cell.get_or_init(|| (t.ctx.config)(&t.cwd)).as_ref();
+    let repo_root = hooks::repo_root_for(t.ctx.session_dir, &t.cwd);
+    let Some(redaction) = hooks::resolve_learn_redaction(t.ctx, paths, repo_root.as_deref(), merged) else {
+        return;
+    };
+    let Some(compiled) = hooks::compile_redaction(&redaction, repo_root.as_deref()) else {
+        return;
+    };
+    let policy = DeadlinePolicy::default();
+    let ts = if t.ctx.now > 0 { t.ctx.now } else { now_unix_secs() };
+    for e in friction_events {
+        let mut fields = [e.name.clone(), e.level.name().to_string(), t.tool.to_string(), e.text.clone()];
+        if !hooks::redact_strings_vec(&mut fields, &compiled, &policy) {
+            continue;
+        }
+        let [guard, level, tool, summary] = fields;
+        if pending.len() >= MAX_PENDING_GUARDS {
+            pending.remove(0);
+        }
+        pending.push(PendingGuardFriction { ts, guard, level, tool, summary });
+    }
+    if !pending.is_empty() {
+        let _ = hooks::write_private_json(&guard_dir, &state_file, &pending);
+    }
+}
+
+/// Resolves any pending `guard_friction` entries for `input`'s agent with the accepted `PostToolUse` tool category.
+pub(crate) fn resolve_pending_from_hook(input: &HookInput, ctx: &HookCtx, paths: &Paths) {
+    flush_pending_with_category(input, ctx, paths, true);
+}
+
+/// Flushes any remaining pending `guard_friction` entries without a `next_category` when an agent stops cleanly.
+pub(crate) fn flush_pending_from_hook(input: &HookInput, ctx: &HookCtx, paths: &Paths) {
+    flush_pending_with_category(input, ctx, paths, false);
+}
+
+fn flush_pending_with_category(input: &HookInput, ctx: &HookCtx, paths: &Paths, with_category: bool) {
+    if !hooks::learn_capture_enabled(ctx.session_dir) {
+        return;
+    }
+    let Ok((agent, _)) = hooks::agent_of(input) else {
+        return;
+    };
+    let Some((guard_dir, state_file)) = guard_state_path(ctx.session_dir, &agent) else {
+        return;
+    };
+    let state_path = guard_dir.join(&state_file);
+    let Some(bytes) = hooks::read_private_file(&state_path) else {
+        return;
+    };
+    let Ok(pending) = serde_json::from_slice::<Vec<PendingGuardFriction>>(&bytes) else {
+        hooks::remove_private_file(&state_path);
+        return;
+    };
+    hooks::remove_private_file(&state_path);
+    if pending.is_empty() {
+        return;
+    }
+    let cat = if with_category {
+        let tool = input.tool_name.as_deref().unwrap_or_default();
+        let cmd =
+            if tool.eq_ignore_ascii_case("Bash") { input.tool_input.as_ref().and_then(|v| v.get("command")).and_then(Value::as_str) } else { None };
+        Some(tool_category(tool, cmd))
+    } else {
+        None
+    };
+    let cwd = hooks::cwd_of(input).unwrap_or_else(|_| PathBuf::from("."));
+    let merged = (ctx.config)(&cwd);
+    let repo_root = hooks::repo_root_for(ctx.session_dir, &cwd);
+    let Some(redaction) = hooks::resolve_learn_redaction(ctx, paths, repo_root.as_deref(), merged.as_ref()) else {
+        return;
+    };
+    let learn_dir = hooks::learn_dir_for(ctx, paths);
+    for p in pending {
+        let _ = record_guard_friction_with(
+            ctx.session_dir,
+            &learn_dir,
+            &ctx.session,
+            repo_root.as_deref(),
+            p.ts,
+            &p.guard,
+            &p.level,
+            &p.tool,
+            &p.summary,
+            cat.as_deref(),
+            Some(&redaction),
+        );
+    }
 }
 
 /// The facts of the guarded call that the guards of `zygo-work` read (`work-units.facts`, PH-24): the agent of the
@@ -1354,4 +1598,105 @@ pub fn policy(m: &Merged, sd: &SessionDir, top: &Path) -> Policy {
 /// The checkout top for `cwd` (N23 note), else `cwd`.
 pub(crate) fn top(cwd: &Path) -> PathBuf {
     repo::checkout(cwd, Instant::now() + repo::bound()).map(|c| c.top).unwrap_or_else(|| cwd.to_path_buf())
+}
+
+#[cfg(test)]
+mod friction_tests {
+    use super::*;
+
+    #[test]
+    fn tool_category_normalizes_tools_and_commands() {
+        assert_eq!(tool_category("Bash", Some("cargo test --all")), "bash:cargo");
+        assert_eq!(tool_category("Bash", Some("  ")), "bash");
+        assert_eq!(tool_category("mcp__act101__skeleton", None), "navigation");
+        assert_eq!(tool_category("act-lite_symbols", None), "navigation");
+        assert_eq!(tool_category("mcp__zygo__result_search", None), "result_search");
+        assert_eq!(tool_category("Agent", None), "delegate");
+        assert_eq!(tool_category("Edit", None), "edit");
+    }
+
+    #[test]
+    fn guard_friction_fails_closed_when_config_or_team_fails() {
+        use zygo_redact::learn::LearnStore;
+
+        let t = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config_file: t.path().join("config.toml"),
+            cache_dir: t.path().join("cache"),
+            data_dir: t.path().join("data"),
+            sessions_dir: t.path().join("cache/sessions"),
+            marketplaces_dir: t.path().join("cache/marketplaces"),
+            plugin_store: t.path().join("data/plugins"),
+            approvals_file: t.path().join("data/approvals.toml"),
+            usage_db: t.path().join("data/usage.db"),
+        };
+        let sd = SessionDir::new(paths.sessions_dir.join("S-gfail"));
+        sd.create().unwrap();
+        SessionView { session: "S-gfail".into(), agent: "claude-code".parse().unwrap(), learn_capture: true, ..Default::default() }
+            .save(&sd)
+            .unwrap();
+
+        let no_cfg = |_: &Path| None;
+        let no_item = |_: &Path, _: &Merged| None;
+        let warn = |_: &str| {};
+        let ctx = HookCtx {
+            session_dir: &sd,
+            session: "S-gfail".into(),
+            usage_db: paths.usage_db.clone(),
+            now: 100,
+            config: &no_cfg,
+            item: &no_item,
+            warn: &warn,
+            temp_roots: vec![],
+        };
+        let pt = PreTool {
+            tool: "Bash",
+            tin: &Value::Null,
+            agent: "claude-code".into(),
+            has_agent_id: false,
+            cwd: t.path().to_path_buf(),
+            command: Some("cargo check"),
+            segs: Vec::new(),
+            unit: None,
+            nav_lines: 0,
+            ctx: &ctx,
+        };
+        let cell = OnceCell::new();
+        let written = vec![Event { guard: None, name: "output".into(), level: Level::Notify, text: "large output".into() }];
+
+        // Malformed config.toml -> capture_guard_friction must fail closed (no pending state written).
+        std::fs::write(&paths.config_file, "[redaction\n").unwrap();
+        capture_guard_friction(&pt, &written, &paths, &cell);
+        assert!(!sd.root.join("learn-state/guard/claude-code.json").exists(), "malformed config.toml must not stage pending guard friction");
+
+        // Restore valid config.toml, but break team.toml with valid TOML rejected by config loader -> record_guard_friction & flush fail closed.
+        std::fs::write(&paths.config_file, "[learn]\ncapture = true\n").unwrap();
+        std::fs::write(sd.root.join("team.toml"), "[features.redaction]\nsecrets = \"not-a-bool\"\n").unwrap();
+        let gdir = sd.root.join("learn-state/guard");
+        std::fs::create_dir_all(&gdir).unwrap();
+        std::fs::write(gdir.join("claude-code.json"), r#"[{"ts":10,"guard":"output","level":"notify","tool":"Bash","summary":"warn"}]"#).unwrap();
+
+        let fallback_cfg = |cwd: &Path| hooks::session_config(&paths, Some(&sd), Some(cwd.to_path_buf())).0;
+        let ctx_fb = HookCtx { config: &fallback_cfg, ..ctx };
+        let post_ok = zygo_core::hook::HookInput::parse(
+            "claude-code".parse().unwrap(),
+            serde_json::json!({
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Bash",
+                "tool_input": { "command": "cargo check" },
+                "tool_response": { "stdout": "ok", "stderr": "" },
+                "cwd": t.path(),
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        resolve_pending_from_hook(&post_ok, &ctx_fb, &paths);
+        assert!(LearnStore::new(paths.learn_dir()).read_all().unwrap().is_empty());
+
+        // Malformed team.toml -> direct record_guard_friction also fails closed.
+        std::fs::write(sd.root.join("team.toml"), "[learn\n").unwrap();
+        assert!(!record_guard_friction(&sd, &paths.learn_dir(), "S-gfail", None, 10, "output", "notify", "Bash", "warn", None).unwrap());
+        assert!(LearnStore::new(paths.learn_dir()).read_all().unwrap().is_empty());
+    }
 }

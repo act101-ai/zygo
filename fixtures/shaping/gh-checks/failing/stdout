@@ -1,0 +1,25 @@
+Some checks were not successful
+1 failing, 1 pending, 20 passing, 0 skipped checks
+
+ci / test-suite-01	pass	1m11s	https://github.com/org/repo/actions/runs/100002/job/301
+ci / test-suite-02	pass	1m12s	https://github.com/org/repo/actions/runs/100002/job/302
+ci / test-suite-03	pass	1m13s	https://github.com/org/repo/actions/runs/100002/job/303
+ci / test-suite-04	pass	1m14s	https://github.com/org/repo/actions/runs/100002/job/304
+ci / test-suite-05	pass	1m15s	https://github.com/org/repo/actions/runs/100002/job/305
+ci / test-suite-06	pass	1m16s	https://github.com/org/repo/actions/runs/100002/job/306
+ci / test-suite-07	pass	1m17s	https://github.com/org/repo/actions/runs/100002/job/307
+ci / test-suite-08	pass	1m18s	https://github.com/org/repo/actions/runs/100002/job/308
+ci / test-suite-09	pass	1m19s	https://github.com/org/repo/actions/runs/100002/job/309
+ci / test-suite-10	pass	1m20s	https://github.com/org/repo/actions/runs/100002/job/310
+ci / test-suite-11	pass	1m21s	https://github.com/org/repo/actions/runs/100002/job/311
+ci / test-suite-12	pass	1m22s	https://github.com/org/repo/actions/runs/100002/job/312
+ci / test-suite-13	pass	1m23s	https://github.com/org/repo/actions/runs/100002/job/313
+ci / test-suite-14	pass	1m24s	https://github.com/org/repo/actions/runs/100002/job/314
+ci / test-suite-15	pass	1m25s	https://github.com/org/repo/actions/runs/100002/job/315
+ci / test-suite-16	pass	1m26s	https://github.com/org/repo/actions/runs/100002/job/316
+ci / test-suite-17	pass	1m27s	https://github.com/org/repo/actions/runs/100002/job/317
+ci / test-suite-18	pass	1m28s	https://github.com/org/repo/actions/runs/100002/job/318
+ci / test-suite-19	pass	1m29s	https://github.com/org/repo/actions/runs/100002/job/319
+ci / test-suite-20	pass	1m30s	https://github.com/org/repo/actions/runs/100002/job/320
+ci / integration-linux	fail	3m12s	https://github.com/org/repo/actions/runs/100002/job/398
+ci / deploy-preview	pending	0m45s	https://github.com/org/repo/actions/runs/100002/job/399

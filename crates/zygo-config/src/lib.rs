@@ -3,6 +3,7 @@ pub mod builtin_patterns;
 pub mod check;
 pub mod display;
 pub mod features;
+pub mod filters_file;
 pub mod keys;
 pub mod layers;
 pub mod legacy;
@@ -20,6 +21,9 @@ mod typed;
 pub use builtin_patterns::builtin_patterns;
 pub use check::{check, Severity, Violation};
 pub use features::{Features, RedactionFeatures};
-pub use layers::{load, load_with_builtin, read_team, ConfigError, Layer, LoadContext, Merged, Refusal, MODEL_IGNORED, TEAM_FILE};
+pub use layers::{
+    load, load_with_builtin, parse_pane_learn_capture, read_team, resolve_learn_capture, resolve_learn_capture_with_warnings, ConfigError, Layer,
+    LoadContext, Merged, Refusal, MODEL_IGNORED, TEAM_FILE,
+};
 pub use repo_file::RepoFile;
 pub use schema::*;

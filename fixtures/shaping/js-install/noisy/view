@@ -1,0 +1,7 @@
+[zygo shaped this output: js-install. The full output (34 lines, 1893 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+
+added 16 packages, and audited 17 packages in 301ms
+
+found 0 vulnerabilities
+[stderr]
+[zygo: 29 package install progress lines hidden]

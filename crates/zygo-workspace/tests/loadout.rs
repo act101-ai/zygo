@@ -37,6 +37,7 @@ fn plain(kind: PaneKind) -> PlanPane {
         server: None,
         compact: None,
         statusline_program: None,
+        learn_capture: None,
         config_dir: None,
         job: None,
         pool: false,
@@ -90,6 +91,7 @@ fn unset_pane_fields_take_the_launch_defaults_and_set_fields_are_kept() {
         server: Some("https://zygo.example".into()),
         compact: Some("600k".into()),
         statusline_program: Some("ranch-hub".into()),
+        learn_capture: serde_json::from_value(serde_json::json!(true)).unwrap(),
         config_dir: Some("~/.claude-work".into()),
         pool: false,
         cwd: None,
@@ -123,6 +125,7 @@ fn unset_pane_fields_take_the_launch_defaults_and_set_fields_are_kept() {
             server: Some("https://zygo.example".into()),
             compact: Some("600k".into()),
             statusline_program: Some("ranch-hub".into()),
+            learn_capture: Some(true),
             config_dir: Some("~/.claude-work".into()),
             job: None,
             pool: false,
@@ -247,7 +250,7 @@ fn pin() -> Pin {
     Pin::new("c".repeat(40), "d".repeat(64))
 }
 fn def(members: BTreeMap<String, MemberDef>) -> Definition {
-    Definition { workspace: Some(WorkspaceFile { version: 1, layout: None, members }), profiles: BTreeMap::new() }
+    Definition { workspace: Some(WorkspaceFile { version: 1, layout: None, members }), profiles: BTreeMap::new(), filters: None }
 }
 
 #[test] // R§9.2, R§7.4, R§9.3 effect 2: each pane of the default set has its job, pool and the pin, in the main worktree
@@ -284,7 +287,7 @@ fn repository_default_set_panes_carry_job_pool_and_the_pin() {
 
 #[test] // R§9.1: `cwd` resolves as W§11; a branch with no worktree gives the main worktree and the existing warning
 fn repository_branch_cwd_without_a_worktree_gives_the_main_worktree_and_the_warning() {
-    let m = MemberDef { kind: None, job: None, profile: None, pool: false, cwd: Some("branch:x".into()) };
+    let m = MemberDef { kind: None, job: None, profile: None, pool: false, cwd: Some("branch:x".into()), learn_capture: None };
     let l = repository_loadout(&def(BTreeMap::from([("a".to_string(), m)]))).unwrap();
     let p = resolve_repository(&l, &pin(), &root(), &trees()).unwrap();
     assert_eq!((&p.windows[0].panes[0].cwd, &p.windows[0].panes[0].definition), (&root(), &Some(pin())));
@@ -347,4 +350,17 @@ fn slice_key_plan_of_solo_and_of_the_repository_loadout_has_no_slice() {
 fn slice_key_plan_copies_the_value_and_does_not_check_it() {
     let c = with_slice(cfg("team", vec![("team", vec![window(vec![pane("shell")])])]), "team", "a b");
     assert_eq!(resolve(&c, None, &root(), &[]).unwrap().slice.as_deref(), Some("a b"));
+}
+
+#[test]
+fn loadout_pane_and_member_def_preserve_learn_capture_and_warn_on_non_bool() {
+    let m = MemberDef { learn_capture: Some(true), ..MemberDef::default() };
+    let l = repository_loadout(&def(BTreeMap::from([("lead".to_string(), m)]))).unwrap();
+    let p_repo = resolve_repository(&l, &pin(), &root(), &trees()).unwrap();
+    assert_eq!(p_repo.windows[0].panes[0].learn_capture, Some(true));
+
+    let bad: LoadoutPane = serde_json::from_value(serde_json::json!({"kind": "claude-code", "learn_capture": "yes"})).unwrap();
+    let p_bad = resolve(&cfg("team", vec![("team", vec![window(vec![bad])])]), None, &root(), &[]).unwrap();
+    assert_eq!(p_bad.windows[0].panes[0].learn_capture, None);
+    assert_eq!(p_bad.warnings, ["loadout pane learn_capture ignored: must be true or false"]);
 }

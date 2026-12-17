@@ -2176,3 +2176,141 @@ fn invalid_profile_compact_falls_to_the_user_value_with_a_warning() {
     assert_eq!((st.last().compact, st.last().session_compact), (Some(WindowArg::Tokens(1_000_000)), Some(WindowArg::Tokens(1_000_000))));
     assert!(err.contains("zygo: [profile.w] compact ignored: bad value `on`"), "{err}");
 }
+
+// ---- TH-7: scoped `learn.capture` reaches SessionView ----
+
+#[test]
+fn scoped_learn_capture_reaches_session_view_and_skips_invalid_layer_with_one_warning() {
+    let fx = fx();
+    let launch = |profile: Option<&str>, pane: Option<bool>, flag: Option<bool>, ov: Option<bool>| {
+        let st = refused(&fx);
+        let mut o = opts(&fx, "dump", &[]);
+        o.top = Some(None);
+        o.profile = profile.map(String::from);
+        o.pane_learn_capture = pane;
+        o.learn_capture = flag;
+        if let Some(b) = ov {
+            o.on_session =
+                Some(Box::new(move |sd, _, _, _, _| zygo_core::overrides::Overrides { learn_capture: Some(b), ..Default::default() }.save(sd)));
+        }
+        let (code, err) = run(&st, o);
+        assert_eq!(code, 2, "{err}");
+        (st.last().view.expect("view.json was written").learn_capture, err)
+    };
+
+    // Default false.
+    assert!(!launch(None, None, None, None).0);
+
+    // User true < profile false < pane true < flag false < session override true.
+    fx.config("[learn]\ncapture = true\n[profile.w]\nlearn_capture = false\n");
+    assert!(launch(None, None, None, None).0);
+    assert!(!launch(Some("w"), None, None, None).0);
+    assert!(launch(Some("w"), Some(true), None, None).0);
+    assert!(!launch(Some("w"), Some(true), Some(false), None).0);
+    assert!(launch(Some("w"), Some(true), Some(false), Some(true)).0);
+
+    // Invalid profile learn_capture skips to user true with one warning line, without dropping profile.
+    fx.config("[learn]\ncapture = true\n[profile.w]\nlearn_capture = \"yes\"\n");
+    let (capture, err) = launch(Some("w"), None, None, None);
+    assert!(capture);
+    assert_eq!(
+        err.lines().filter(|l| l.contains("learn_capture")).collect::<Vec<_>>(),
+        ["zygo: [profile.w] learn_capture ignored: must be true or false"]
+    );
+    assert!(!err.contains("without the profile"), "{err}");
+}
+
+#[test]
+fn launch_wires_learn_dir_and_capture_flags_to_live_proxy() {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let up_addr = listener.local_addr().unwrap();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop2 = stop.clone();
+    listener.set_nonblocking(true).unwrap();
+    let up_thread = std::thread::spawn(move || {
+        while !stop2.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf);
+                    let resp = r#"{"id":"m","type":"message","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":1}}"#;
+                    let raw = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{resp}",
+                        resp.len()
+                    );
+                    let _ = stream.write_all(raw.as_bytes());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                Err(_) => break,
+            }
+        }
+    });
+
+    let up_url = format!("http://127.0.0.1:{}", up_addr.port());
+    let fx = fx();
+    fx.config(&format!(
+        r#"
+main_role = "m"
+[role.m]
+model = "up-m"
+[[model]]
+id = "up-m"
+[[model.route]]
+provider = "up"
+upstream_model = "up-m"
+[provider.up]
+base_url = "{up_url}"
+dialects = ["anthropic"]
+[features.redaction]
+secrets = false
+content = true
+[redaction.content]
+deny = ["zorblax"]
+[learn]
+capture = false
+"#,
+    ));
+
+    let send_zorblax = |pane: Option<bool>, flag: Option<bool>| {
+        let st = refused(&fx);
+        let mut o = opts(&fx, "dump", &[]);
+        o.top = Some(None);
+        o.pane_learn_capture = pane;
+        o.learn_capture = flag;
+        o.on_session = Some(Box::new(|sd, _, _, _, _| {
+            let url = std::fs::read_to_string(sd.url())?.trim().to_string();
+            let token = sd.read_token()?;
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            let status = rt.block_on(async {
+                let r = reqwest::Client::builder()
+                    .no_proxy()
+                    .build()?
+                    .post(format!("{url}anthropic/v1/messages"))
+                    .header("x-api-key", &token)
+                    .header("x-zygo-session", sd.root.file_name().unwrap().to_str().unwrap())
+                    .json(&serde_json::json!({"model": "up-m", "max_tokens": 16, "messages": [{"role": "user", "content": "zorblax"}]}))
+                    .send()
+                    .await?;
+                Ok::<_, anyhow::Error>(r.status())
+            })?;
+            assert_eq!(status.as_u16(), 200);
+            Ok(())
+        }));
+        let (code, err) = run(&st, o);
+        assert_eq!(code, 2, "{err}");
+    };
+
+    // Flag = true (over user false) enables live proxy content_redaction capture into paths.learn_dir().
+    send_zorblax(None, Some(true));
+    let events = zygo_redact::learn::LearnStore::new(fx.paths.learn_dir()).read_all().unwrap();
+    assert_eq!(events.len(), 1, "expected proxy content_redaction capture when learn_capture = true: {events:?}");
+
+    // Pane = true, no flag also enables capture in live proxy.
+    send_zorblax(Some(true), None);
+    let events2 = zygo_redact::learn::LearnStore::new(fx.paths.learn_dir()).read_all().unwrap();
+    assert_eq!(events2.len(), 2, "expected proxy content_redaction capture when pane_learn_capture = true: {events2:?}");
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = up_thread.join();
+}

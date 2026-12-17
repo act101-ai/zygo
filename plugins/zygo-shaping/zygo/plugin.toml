@@ -10,4 +10,4 @@ wasm = "plugin.wasm"
 toggle = "results"
 
 [contributes]
-filters = ["cargo-test", "pytest", "go-test", "dedup"]
+filters = ["cargo-test", "pytest", "go-test", "js-test", "dedup", "biome", "cargo-build", "docker-build", "eslint", "gh-checks", "golangci-lint", "js-install", "mypy", "py-install", "ruff", "terraform-plan", "tsc"]

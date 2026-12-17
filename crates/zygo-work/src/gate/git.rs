@@ -283,7 +283,7 @@ fn fail(step: &'static str, why: &str) -> GitFail {
 
 /// `failed: <the first stderr line, escaped, at most 200 bytes>`, or `failed` with no stderr.
 fn exit_why(err: &[u8]) -> String {
-    let text = String::from_utf8_lossy(err);
+    let text = zygo_core::console::decode_console_bytes(err);
     let line = esc(text.lines().next().unwrap_or(""));
     if line.is_empty() {
         return "failed".to_string();
@@ -327,11 +327,11 @@ fn parse_log(out: &[u8]) -> Option<Vec<LogCommit>> {
         let id = hex_id(id)?;
         let parents =
             std::str::from_utf8(t.next()?).ok()?.split(' ').filter(|p| !p.is_empty()).map(|p| hex_id(p.as_bytes())).collect::<Option<Vec<_>>>()?;
-        let message = String::from_utf8_lossy(t.next()?).into_owned();
+        let message = zygo_core::console::decode_console_bytes(t.next()?).into_owned();
         let mut paths = Vec::new();
         while let Some(s) = t.peek().and_then(|s| status(s)) {
             t.next();
-            let p = String::from_utf8_lossy(t.next()?).into_owned();
+            let p = zygo_core::console::decode_console_bytes(t.next()?).into_owned();
             if p.starts_with("docs/decisions/") {
                 paths.push((s, p));
             }

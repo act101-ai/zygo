@@ -1,0 +1,18 @@
+schema_version = 1
+
+[filters.cargo-build]
+description = "Hide routine cargo build, check, and clippy progress lines while preserving warnings and compiler errors"
+commands = [{ program = "cargo", subcommands = ["build", "check", "clippy"] }]
+confirm_summary = [
+  "^[ \\t]*Finished .*$",
+  "^error: could not compile .*$",
+  "^error: aborting due to .*$",
+]
+keep_sections = [
+  { start = "^(?:error|warning)(?:\\[[A-Za-z0-9:_]+\\])?:", end = "blank_line" },
+  { start = "^error: could not compile", end = "eof" },
+]
+hide_lines = [
+  "^[ \\t]*(?:Compiling|Checking|Fresh|Downloaded|Downloading|Locking|Updating|Blocking) \\S.*$",
+]
+note_label = "cargo build progress"

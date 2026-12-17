@@ -361,6 +361,8 @@ fn h14_15_team_session_hud_shows_notional_spend_at_list_prices() {
             mode: LaunchMode::Key,
             repo: None,
             work: None,
+            pane_learn_capture: None,
+            learn_capture: None,
             stored_values: Vec::new(),
             known_plugins: Default::default(),
             plugin_set: None,

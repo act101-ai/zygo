@@ -1,0 +1,6 @@
+[zygo shaped this output: gh-checks. The full output (25 lines, 1984 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+Some checks were not successful
+1 failing, 1 pending, 20 passing, 0 skipped checks
+[zygo: 21 passing ci check lines hidden]
+ci / integration-linux	fail	3m12s	https://github.com/org/repo/actions/runs/100002/job/398
+ci / deploy-preview	pending	0m45s	https://github.com/org/repo/actions/runs/100002/job/399

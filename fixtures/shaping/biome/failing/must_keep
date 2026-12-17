@@ -1,0 +1,4 @@
+src/auth.ts:14:9 lint/style/useConst ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  × This let declares a variable that is only assigned once.
+  > 14 │   let status = 401;
+Found 1 error.

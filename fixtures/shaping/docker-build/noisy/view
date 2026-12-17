@@ -1,0 +1,28 @@
+[zygo shaped this output: progress lines removed, docker-build. The full output (58 lines, 1545 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+Sending build context to Docker daemon  18.43kB
+Step 1/17 : FROM scratch
+ ---> 
+Step 2/17 : COPY f01.txt /a/f01.txt
+[zygo: 32 docker build progress lines hidden]
+Step 3/17 : COPY f02.txt /a/f02.txt
+Step 4/17 : COPY f03.txt /a/f03.txt
+Step 5/17 : COPY f04.txt /a/f04.txt
+Step 6/17 : COPY f05.txt /a/f05.txt
+Step 7/17 : COPY f06.txt /a/f06.txt
+Step 8/17 : COPY f07.txt /a/f07.txt
+Step 9/17 : COPY f08.txt /a/f08.txt
+Step 10/17 : COPY f09.txt /a/f09.txt
+Step 11/17 : COPY f10.txt /a/f10.txt
+Step 12/17 : COPY f11.txt /a/f11.txt
+Step 13/17 : COPY f12.txt /a/f12.txt
+Step 14/17 : COPY f13.txt /a/f13.txt
+Step 15/17 : COPY f14.txt /a/f14.txt
+Step 16/17 : COPY f15.txt /a/f15.txt
+Step 17/17 : COPY f16.txt /a/f16.txt
+Successfully built df0a45fa19e0
+Successfully tagged zygo-th5-tmp:latest
+[stderr]
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+

@@ -3,11 +3,13 @@
 use crate::cache::{self, CacheKey, Entry, SessionCache};
 use crate::harness;
 use crate::patterns::Compiled;
-use rustrict::{Censor, Trie, Type};
+use rustrict::Censor;
+#[doc(hidden)]
+pub use rustrict::{Trie, Type};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 use zygo_core::{Agent, ClientSpec};
@@ -39,10 +41,12 @@ pub struct Shape {
     pub agent: Agent,
 }
 
-/// Finding ids and counts; never a word.
+/// Finding ids, counts, and lower-case matched tokens when text changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContentFindings {
     pub counts: BTreeMap<String, u64>,
+    /// Category (`content_profane` | `content_offensive` | `content_sexual`) -> lower-case matched tokens.
+    pub matched_tokens: BTreeMap<String, BTreeSet<String>>,
     /// True only when some string changed; when false, forward the original bytes (N12).
     pub changed: bool,
 }
@@ -108,7 +112,7 @@ fn pass(body: &mut Value, shape: Shape, c: &Compiled, cache: &mut SessionCache, 
     let texts = user_texts(body, shape.layout, shape.agent.spec());
     let keys: Vec<CacheKey> = texts.iter().map(|(s, ctx)| key(&base, ctx, s)).collect();
     // One lock; hits are copies. The budget starts here, so cached strings do not spend it.
-    let found = cache.get_many(&keys);
+    let found = cache.get_many_with_tokens(&keys);
     #[cfg(feature = "test-hooks")]
     {
         let delay = LOOKUP_DELAY.with(Cell::get);
@@ -130,24 +134,30 @@ fn pass(body: &mut Value, shape: Shape, c: &Compiled, cache: &mut SessionCache, 
     };
     let mut f = ContentFindings::default();
     // Entries filtered earlier in this pass, so a string repeated in one body is filtered once.
-    let mut computed: HashMap<CacheKey, Entry> = HashMap::new();
+    let mut computed: HashMap<CacheKey, (Entry, Vec<(u16, String)>)> = HashMap::new();
     for ((s, ctx), k) in texts.into_iter().zip(keys) {
-        let e = match found.get(&k).or_else(|| computed.get(&k)) {
-            Some(e) => e.clone(),
+        let (e, toks) = match found.get(&k).or_else(|| computed.get(&k)) {
+            Some(pair) => pair.clone(),
             None if cx.timed_out => continue,
             None => {
                 cache.record_scan();
-                let Some(e) = cx.string(s, &ctx, shape.agent) else { continue };
-                cache.insert(k, e.clone());
-                computed.insert(k, e.clone());
-                e
+                let Some(pair) = cx.string(s, &ctx, shape.agent) else { continue };
+                cache.insert_with_tokens(k, pair.0.clone(), pair.1.clone());
+                computed.insert(k, pair.clone());
+                pair
             }
         };
         for &(i, n) in &e.findings {
             *f.counts.entry(IDS[usize::from(i)].to_string()).or_default() += u64::from(n);
         }
         if let Some(r) = e.replacement {
-            f.changed |= *s != r;
+            let str_changed = *s != r;
+            f.changed |= str_changed;
+            if str_changed {
+                for (i, tok) in &toks {
+                    f.matched_tokens.entry(IDS[usize::from(*i)].to_string()).or_default().insert(tok.clone());
+                }
+            }
             *s = r;
         }
     }
@@ -260,8 +270,8 @@ struct Cx<'a> {
 }
 
 impl Cx<'_> {
-    /// One string's entry; `None` when the deadline passed while filtering it.
-    fn string(&mut self, s: &str, ctx: &Ctx, agent: Agent) -> Option<Entry> {
+    /// One string's entry and matched tokens; `None` when the deadline passed while filtering it.
+    fn string(&mut self, s: &str, ctx: &Ctx, agent: Agent) -> Option<(Entry, Vec<(u16, String)>)> {
         self.only = match ctx {
             Ctx::Expanded(args) => {
                 self.count(args.len())?;
@@ -271,19 +281,20 @@ impl Cx<'_> {
         };
         let ranges = outside(s.len(), &harness::skipped_spans(s, agent.spec()));
         let (mut out, mut last, mut counts, mut changed) = (String::with_capacity(s.len()), 0, [0u32; 3], false);
+        let mut tokens: BTreeSet<(u16, String)> = BTreeSet::new();
         for r in ranges {
             out.push_str(&s[last..r.start]);
-            changed |= self.text(s, r.clone(), &mut out, &mut counts)?;
+            changed |= self.text(s, r.clone(), &mut out, &mut counts, &mut tokens)?;
             last = r.end;
         }
         out.push_str(&s[last..]);
         let findings = (0..3u16).filter(|&i| counts[usize::from(i)] > 0).map(|i| (i, counts[usize::from(i)])).collect();
-        Some(Entry { replacement: changed.then_some(out), findings })
+        Some((Entry { replacement: changed.then_some(out), findings }, tokens.into_iter().collect()))
     }
 
     /// Appends `s[r]` to `out` with flagged tokens replaced; true when one was. Whitespace-free
     /// runs are measured over the whole of `s`, also across the edges of `r`.
-    fn text(&mut self, s: &str, r: Range<usize>, out: &mut String, counts: &mut [u32; 3]) -> Option<bool> {
+    fn text(&mut self, s: &str, r: Range<usize>, out: &mut String, counts: &mut [u32; 3], tokens: &mut BTreeSet<(u16, String)>) -> Option<bool> {
         let mut changed = false;
         let mut i = r.start;
         while i < r.end {
@@ -297,7 +308,7 @@ impl Cx<'_> {
             if run.len() + left + right > MAX_RUN {
                 out.push_str(run);
             } else {
-                changed |= self.run(run, out, counts)?;
+                changed |= self.run(run, out, counts, tokens)?;
             }
             i = end;
         }
@@ -305,12 +316,13 @@ impl Cx<'_> {
     }
 
     /// Tokens of `[A-Za-z0-9_]` in one whitespace-free run of at most 64 bytes.
-    fn run(&mut self, run: &str, out: &mut String, counts: &mut [u32; 3]) -> Option<bool> {
+    fn run(&mut self, run: &str, out: &mut String, counts: &mut [u32; 3], tokens: &mut BTreeSet<(u16, String)>) -> Option<bool> {
         let mut changed = false;
         for (is_word, tok) in pieces(run) {
             match if is_word { self.verdict(tok)? } else { None } {
                 Some(cat) => {
                     counts[cat] += 1;
+                    tokens.insert((cat as u16, tok.to_ascii_lowercase()));
                     let r = self.repl;
                     out.push_str(r);
                     self.count(r.len())?;

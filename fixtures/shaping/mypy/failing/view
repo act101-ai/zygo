@@ -1,0 +1,4 @@
+[zygo shaped this output: mypy. The full output (21 lines, 1250 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+[zygo: 19 mypy progress lines hidden]
+src/auth.py:14: error: Incompatible return value type (got "str", expected "int")  [return-value]
+Found 1 error in 1 file (checked 20 source files)

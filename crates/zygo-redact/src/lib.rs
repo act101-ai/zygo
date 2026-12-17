@@ -2,6 +2,7 @@ pub mod act_lite_store;
 pub mod cache;
 pub mod content;
 pub mod harness;
+pub mod learn;
 pub mod patterns;
 pub mod scope;
 pub mod secret;

@@ -532,6 +532,16 @@ impl Store {
         Ok(())
     }
 
+    /// One `untrimmed` observation row (D11). The trim hook writes it through the bounded open; on a store without
+    /// the table (before a full open has created it), the write is an error and makes no table.
+    pub fn insert_untrimmed(&self, row: &UntrimmedRow) -> Result<()> {
+        let bytes = i64::try_from(row.bytes)?;
+        self.conn
+            .prepare_cached("INSERT INTO untrimmed (ts, session, agent_id, tool, kind, command, bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?
+            .execute(rusqlite::params![row.ts, row.session, row.agent_id, row.tool, row.kind, row.command, bytes])?;
+        Ok(())
+    }
+
     /// One `tool_calls` row (HC§6.9). The MCP server writes it through the bounded open; on a store without the table
     /// (before the launcher's full open), the write is an error and makes no table.
     pub fn insert_tool_call(&self, r: &ToolCallRow) -> Result<()> {
@@ -582,6 +592,9 @@ impl Store {
         tx.execute("DELETE FROM upstream_errors WHERE ts < ?1", [cutoff])?;
         tx.execute("DELETE FROM trims WHERE ts < ?1", [cutoff])?;
         tx.execute("DELETE FROM readbacks WHERE ts < ?1", [cutoff])?;
+        if crate::savings::has_table(&tx, "untrimmed")? {
+            tx.execute("DELETE FROM untrimmed WHERE ts < ?1", [cutoff])?;
+        }
         tx.execute("DELETE FROM tool_calls WHERE ts < ?1", [cutoff])?;
         tx.execute("DELETE FROM work_units WHERE began_at < ?1", [cutoff])?;
         // The plugin tables (PH§6.8). A fault row with no `ts` (a table that no full open has dated) is kept.

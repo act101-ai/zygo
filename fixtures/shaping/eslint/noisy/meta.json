@@ -1,0 +1,9 @@
+{
+   "agent": "claude-code",
+   "captured_on": "2026-12-16",
+   "command": "npx eslint --debug src",
+   "event": "PostToolUse",
+   "exit": 0,
+   "source": "eslint --debug src across 24 clean TypeScript modules",
+   "tool": "eslint 9.18.0"
+}

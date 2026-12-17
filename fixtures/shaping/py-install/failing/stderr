@@ -1,0 +1,13 @@
+DEBUG Searching for user configuration in: /home/user/.config/uv/uv.toml
+DEBUG uv 0.13.5 (x86_64-unknown-linux-gnu)
+DEBUG Checking for Python interpreter at path `.venv/bin/python`
+DEBUG Using Python 3.13.17 environment at: .venv
+DEBUG At least one requirement is not satisfied: pytest==99.99.99
+DEBUG Using request connect timeout of 10s and read timeout of 30s
+DEBUG Solving with installed Python version: 3.13.17
+DEBUG Solving with target Python version: >=3.13.17
+DEBUG Adding direct dependency: pytest>=99.99.99, <99.99.99+
+DEBUG Searching for a compatible version of pytest (>=99.99.99, <99.99.99+)
+DEBUG No compatible version found for: pytest
+error: No solution found when resolving dependencies
+  cause: Because there is no version of pytest==99.99.99 and you require pytest==99.99.99, we can conclude that your requirements are unsatisfiable.

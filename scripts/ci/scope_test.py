@@ -415,6 +415,8 @@ JUDGED_CARGO_CALLS = {
     "crates/zygo-work/tests/sources.rs": "the acceptance line of a made-up work node, as test data; no call",
     # Line 549: `check_hint: Some("cargo test -p zygo-work --test collection")`, a field value that the test compares.
     "crates/zygo-work/tests/collection.rs": "the check hint of a made-up work unit, as test data; no call",
+    # Line 1155: `NPX_ARG_OPTS` / `BUNX_ARG_OPTS` flag tables (`--package`, `-p`); parses command text and runs no cargo.
+    "crates/zygo-results/src/shape/command.rs": "npx/bunx CLI flag table (--package, -p); parses command text and runs no cargo",
 }
 CARGO_TARGET_ARGS = ("--example", "--bin", "--test", "--bench", "--package", "--manifest-path")
 # A cargo command in one literal, with a target argument, or with a package argument and its value.

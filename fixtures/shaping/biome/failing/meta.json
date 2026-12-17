@@ -1,0 +1,9 @@
+{
+   "agent": "claude-code",
+   "captured_on": "2026-12-16",
+   "command": "npx biome check --verbose src",
+   "event": "PostToolUse",
+   "exit": 1,
+   "source": "biome check --verbose src with lint/style/useConst error in src/auth.ts",
+   "tool": "biome 1.9.4"
+}

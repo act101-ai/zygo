@@ -7,23 +7,29 @@
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{Read, Write};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use anyhow::anyhow;
+use anyhow::{anyhow, bail};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use zygo_config::{LoadContext, Merged, RepoFile};
+use zygo_config::{LoadContext, Merged, RedactionConfig, RepoFile};
 use zygo_core::hook::{HookInput, HookOutput};
 use zygo_core::module::Toggles;
 use zygo_core::overrides::Overrides;
 use zygo_core::paths::Paths;
 use zygo_core::plugin_set::ActiveSet;
-use zygo_core::session_dir::SessionDir;
+use zygo_core::session_dir::{write_atomic, SessionDir};
 use zygo_core::session_view::SessionView;
 use zygo_plugin_host::session::{Session, SessionOpts};
 use zygo_plugin_host::{Call, Outcome, Reply};
+use zygo_redact::learn::{base_program, classify_cli_error, compile_for_repo, now_unix_secs, FrictionEvent, FrictionKind, LearnStore};
+use zygo_redact::secret::redact;
+use zygo_redact::{CachePool, Compiled, DeadlinePolicy, SessionCache};
 
 use crate::current::{self, WorkItem};
 use crate::guards;
@@ -221,8 +227,22 @@ pub fn relay_warns(reply: &Value, warn: &dyn Fn(&str)) {
 /// The plugin's reply is `{"reply": <hook reply or null>, "warn": [<line>, ..]}`; a reply that starts with a line
 /// feed is the error of the call (its one `zygo hook: ` stderr line, C6).
 pub fn run_in(input: &HookInput, ctx: &HookCtx, paths: &Paths) -> anyhow::Result<HookOutput> {
-    let Some(facts) = facts(input, ctx)? else { return Ok(HookOutput::None) };
+    if input.cli_event.is_none() && matches!(input.event.as_deref(), Some("PostToolUse" | "PostToolUseFailure")) {
+        let _ = record_cli_correction(input, ctx, paths);
+        if input.event.as_deref() == Some("PostToolUse") {
+            guards::resolve_pending_from_hook(input, ctx, paths);
+        }
+    }
+    let Some(facts) = facts(input, ctx)? else {
+        if input.cli_event.is_none() && matches!(input.event.as_deref(), Some("SubagentStop" | "Stop" | "SessionEnd")) {
+            guards::flush_pending_from_hook(input, ctx, paths);
+        }
+        return Ok(HookOutput::None);
+    };
     if ActiveSet::load(ctx.session_dir).is_none_or(|s| s.plugins.is_empty()) {
+        if input.cli_event.is_none() && matches!(input.event.as_deref(), Some("SubagentStop" | "Stop" | "SessionEnd")) {
+            guards::flush_pending_from_hook(input, ctx, paths);
+        }
         return Ok(HookOutput::None);
     }
     let opts = SessionOpts { work_facts: Some(facts.to_string()), ..Default::default() };
@@ -248,7 +268,505 @@ pub fn run_in(input: &HookInput, ctx: &HookCtx, paths: &Paths) -> anyhow::Result
             out = HookOutput::Json(Value::Object(m));
         }
     }
+    if input.cli_event.is_none() && matches!(input.event.as_deref(), Some("SubagentStop" | "Stop" | "SessionEnd")) && out == HookOutput::None {
+        guards::flush_pending_from_hook(input, ctx, paths);
+    }
     Ok(out)
+}
+
+const MAX_PENDING_PROGRAMS: usize = 16;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PendingFailedBash {
+    command: String,
+    error_text: String,
+}
+
+/// Checks whether live friction capture (`learn.capture`) is active for `sd`.
+///
+/// Honors team lock (`[learn] capture = false`), then `Overrides::learn_capture`, then `SessionView::learn_capture`
+/// (D5, D12).
+pub fn learn_capture_enabled(sd: &SessionDir) -> bool {
+    match zygo_config::read_team(&sd.root) {
+        Err(_) => return false,
+        Ok(Some(team))
+            if team.get("learn").and_then(toml::Value::as_table).and_then(|t| t.get("capture")).and_then(toml::Value::as_bool) == Some(false) =>
+        {
+            return false;
+        }
+        Ok(_) => {}
+    }
+    if let Some(ov) = Overrides::load(sd).learn_capture {
+        return ov;
+    }
+    SessionView::load(sd).is_ok_and(|v| v.learn_capture)
+}
+
+/// Resolves the `learn/` store directory for `ctx` and `paths`, keeping `HookCtx` test isolates off `$HOME`.
+pub(crate) fn learn_dir_for(ctx: &HookCtx, paths: &Paths) -> PathBuf {
+    let env = Paths::from_env();
+    if paths.cache_dir != env.cache_dir {
+        paths.learn_dir()
+    } else if ctx.usage_db != env.usage_db {
+        ctx.usage_db.parent().map_or_else(|| paths.learn_dir(), |p| p.join("learn"))
+    } else {
+        paths.learn_dir()
+    }
+}
+
+pub(crate) fn valid_state_key(s: &str) -> bool {
+    if !(1..=128).contains(&s.len()) || s.starts_with('.') || s.ends_with('.') {
+        return false;
+    }
+    if !s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) {
+        return false;
+    }
+    let stem = s.split('.').next().unwrap_or(s).to_ascii_uppercase();
+    !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        && !(stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+}
+
+pub(crate) fn ensure_private_dir(dir: &Path) -> anyhow::Result<()> {
+    match fs::symlink_metadata(dir) {
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_dir() => {
+            bail!("{}: state directory is not a regular directory", dir.display());
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut b = DirBuilder::new();
+            b.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                b.mode(0o700);
+            }
+            b.create(dir)?;
+        }
+        Err(e) => return Err(e.into()),
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn read_private_file(path: &Path) -> Option<Vec<u8>> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return None;
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let mut f = opts.open(path).ok()?;
+    if !f.metadata().ok()?.file_type().is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+pub(crate) fn write_private_json(dir: &Path, file_name: &str, value: &impl Serialize) -> anyhow::Result<()> {
+    ensure_private_dir(dir)?;
+    let target = dir.join(file_name);
+    if let Ok(m) = fs::symlink_metadata(&target)
+        && (m.file_type().is_symlink() || !m.file_type().is_file())
+    {
+        bail!("{}: state file is not a regular file", target.display());
+    }
+    write_atomic(&target, &serde_json::to_vec(value)?)
+}
+
+pub(crate) fn remove_private_file(path: &Path) {
+    if let Ok(m) = fs::symlink_metadata(path)
+        && !m.file_type().is_symlink()
+        && m.file_type().is_file()
+    {
+        let _ = fs::remove_file(path);
+    }
+}
+
+pub(crate) fn redact_strings_vec(strings: &mut [String], compiled: &Compiled, policy: &DeadlinePolicy) -> bool {
+    if strings.is_empty() {
+        return true;
+    }
+    let mut val = Value::Array(strings.iter().map(|s| Value::String(s.clone())).collect());
+    const CAP: usize = 64 * 1024;
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let mut cache = SessionCache::new(CachePool::new(CAP, CAP));
+        redact(&mut val, compiled, &mut cache, policy)
+    }));
+    let Ok(Ok(_)) = res else {
+        return false;
+    };
+    let Value::Array(out) = val else {
+        return false;
+    };
+    if out.len() != strings.len() {
+        return false;
+    }
+    for (dst, src) in strings.iter_mut().zip(out) {
+        let Value::String(s) = src else {
+            return false;
+        };
+        *dst = s;
+    }
+    true
+}
+
+pub(crate) fn repo_root_for(sd: &SessionDir, cwd: &Path) -> Option<PathBuf> {
+    if let Ok(sv) = SessionView::load(sd)
+        && let Some(root) = sv.repo_root.filter(|s| !s.is_empty())
+    {
+        return Some(PathBuf::from(root));
+    }
+    if git_marker(cwd) {
+        return repo::find_checkout(cwd, Instant::now() + repo::bound()).ok().flatten().map(|c| c.top);
+    }
+    None
+}
+
+/// Loads the `RedactionConfig` used for live learning capture, failing closed (`None`) if reading `team.toml`
+/// or loading/merging config fails (never falling back to `default_redaction_config()`).
+pub fn load_learn_redaction(paths: &Paths, sd: Option<&SessionDir>, repo: Option<&Path>) -> Option<RedactionConfig> {
+    let team = match sd {
+        Some(sd) => match zygo_config::read_team(&sd.root) {
+            Ok(t) => t,
+            Err(_) => return None,
+        },
+        None => None,
+    };
+    zygo_config::load(&LoadContext { paths: paths.clone(), repo: repo.map(Path::to_path_buf), team }).ok().map(|m| m.config.redaction)
+}
+
+/// Resolves the `RedactionConfig` for a hook call: verifies `team.toml` was not dropped from `merged` (`team_loaded`),
+/// and loads from `paths` when `merged` is `None`, failing closed (`None`) on any error.
+pub(crate) fn resolve_learn_redaction(ctx: &HookCtx, paths: &Paths, repo: Option<&Path>, merged: Option<&Merged>) -> Option<RedactionConfig> {
+    if let Some(m) = merged {
+        match zygo_config::read_team(&ctx.session_dir.root) {
+            Err(_) => return None,
+            Ok(Some(_)) if !m.team_loaded => return None,
+            Ok(_) => {}
+        }
+        return Some(m.config.redaction.clone());
+    }
+    load_learn_redaction(paths, Some(ctx.session_dir), repo)
+}
+
+pub(crate) fn compile_redaction(redaction: &RedactionConfig, repo_root: Option<&Path>) -> Option<Compiled> {
+    compile_for_repo(redaction, repo_root).ok()
+}
+
+/// Records a secret-redacted `cli_correction` event when `learn.capture` is active and a `Bash` command
+/// succeeds after an earlier failed `Bash` command of the same base program with no intervening file edit
+/// or checkout tree change (D5, D12).
+///
+/// Fails closed on any secret `block` rule, timeout, or error, and writes nothing when `learn.capture` is off.
+pub fn record_cli_correction(input: &HookInput, ctx: &HookCtx, paths: &Paths) -> anyhow::Result<bool> {
+    if !learn_capture_enabled(ctx.session_dir) || input.cli_event.is_some() {
+        return Ok(false);
+    }
+    let event = input.event.as_deref();
+    if !matches!(event, Some("PostToolUse" | "PostToolUseFailure")) {
+        return Ok(false);
+    }
+    let (agent, _) = agent_of(input)?;
+    if !valid_state_key(&agent) {
+        return Ok(false);
+    }
+    let tool = input.tool_name.as_deref().unwrap_or_default();
+    let failed = is_hook_failure(input);
+    let cli_dir = ctx.session_dir.root.join("learn-state").join("cli");
+    let state_file = format!("{agent}.json");
+    let state_path = cli_dir.join(&state_file);
+
+    if is_edit_tool(tool) {
+        if !failed {
+            remove_private_file(&state_path);
+        }
+        return Ok(false);
+    }
+    if !tool.eq_ignore_ascii_case("Bash") {
+        return Ok(false);
+    }
+    let Some(command) = input.tool_input.as_ref().and_then(|v| v.get("command")).and_then(Value::as_str) else {
+        return Ok(false);
+    };
+    let Some(program) = base_program(command) else {
+        return Ok(false);
+    };
+
+    let mut pending: BTreeMap<String, PendingFailedBash> =
+        read_private_file(&state_path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+
+    let cwd = cwd_of(input).unwrap_or_else(|_| PathBuf::from("."));
+    let repo_root = repo_root_for(ctx.session_dir, &cwd);
+    let merged = (ctx.config)(&cwd);
+    let policy = DeadlinePolicy::default();
+
+    if failed {
+        let Some(redaction_cfg) = resolve_learn_redaction(ctx, paths, repo_root.as_deref(), merged.as_ref()) else {
+            return Ok(false);
+        };
+        let Some(compiled) = compile_redaction(&redaction_cfg, repo_root.as_deref()) else {
+            return Ok(false);
+        };
+        let mut fields = [program, command.to_string(), hook_error_text(input)];
+        if !redact_strings_vec(&mut fields, &compiled, &policy) {
+            return Ok(false);
+        }
+        let [prog, cmd, err] = fields;
+        if pending.len() >= MAX_PENDING_PROGRAMS
+            && !pending.contains_key(&prog)
+            && let Some(first_key) = pending.keys().next().cloned()
+        {
+            pending.remove(&first_key);
+        }
+        pending.insert(prog, PendingFailedBash { command: cmd, error_text: err });
+        write_private_json(&cli_dir, &state_file, &pending)?;
+        return Ok(false);
+    }
+
+    if is_checkout_tree_change(command) {
+        remove_private_file(&state_path);
+        return Ok(false);
+    }
+
+    let Some(prev) = pending.remove(&program) else {
+        return Ok(false);
+    };
+    if pending.is_empty() {
+        remove_private_file(&state_path);
+    } else {
+        let _ = write_private_json(&cli_dir, &state_file, &pending);
+    }
+
+    if prev.command.trim() == command.trim() {
+        return Ok(false);
+    }
+    let Some(redaction_cfg) = resolve_learn_redaction(ctx, paths, repo_root.as_deref(), merged.as_ref()) else {
+        return Ok(false);
+    };
+    let Some(compiled) = compile_redaction(&redaction_cfg, repo_root.as_deref()) else {
+        return Ok(false);
+    };
+    let mut check_succeeded = [command.to_string()];
+    if !redact_strings_vec(&mut check_succeeded, &compiled, &policy) {
+        return Ok(false);
+    }
+    if prev.command.trim() == check_succeeded[0].trim() {
+        return Ok(false);
+    }
+
+    let ts = if ctx.now > 0 { ctx.now } else { now_unix_secs() };
+    let ev = FrictionEvent {
+        ts,
+        session: ctx.session.clone(),
+        repo: repo_root.map(|p| p.to_string_lossy().into_owned()),
+        kind: FrictionKind::CliCorrection {
+            program,
+            failed_command: prev.command,
+            succeeded_command: check_succeeded.into_iter().next().unwrap_or_default(),
+            error_kind: classify_cli_error(&prev.error_text),
+        },
+    };
+    LearnStore::new(learn_dir_for(ctx, paths)).append_redacted(&ev, &compiled, &policy)
+}
+
+fn is_edit_tool(tool: &str) -> bool {
+    matches!(tool.to_ascii_lowercase().as_str(), "edit" | "write" | "notebookedit" | "multiedit" | "patch")
+}
+
+fn is_hook_failure(input: &HookInput) -> bool {
+    if input.event.as_deref() == Some("PostToolUseFailure") {
+        return true;
+    }
+    if input.raw.pointer("/tool_response/interrupted").and_then(Value::as_bool) == Some(true)
+        || input.raw.get("is_interrupt").and_then(Value::as_bool) == Some(true)
+        || input.raw.pointer("/tool_response/is_error").and_then(Value::as_bool) == Some(true)
+        || input.raw.get("is_error").and_then(Value::as_bool) == Some(true)
+    {
+        return true;
+    }
+    let exit_code = input
+        .raw
+        .pointer("/tool_response/exitCode")
+        .or_else(|| input.raw.pointer("/tool_response/exit_code"))
+        .or_else(|| input.raw.get("exitCode"))
+        .or_else(|| input.raw.get("exit_code"))
+        .and_then(Value::as_i64);
+    if exit_code.is_some_and(|c| c != 0) {
+        return true;
+    }
+    input.raw.get("error").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
+}
+
+fn hook_error_text(input: &HookInput) -> String {
+    let mut parts = Vec::new();
+    if let Some(e) = input.raw.get("error").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        parts.push(e);
+    }
+    if let Some(se) = input.raw.pointer("/tool_response/stderr").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        parts.push(se);
+    }
+    if let Some(so) = input.raw.pointer("/tool_response/stdout").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        parts.push(so);
+    }
+    parts.join("\n")
+}
+
+fn split_shell_segments(cmd: &str) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    let mut seg: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut chars = cmd.chars().peekable();
+    let flush_word = |seg: &mut Vec<String>, word: &mut String, in_word: &mut bool| {
+        if *in_word {
+            seg.push(std::mem::take(word));
+            *in_word = false;
+        }
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                in_word = true;
+                for q in chars.by_ref() {
+                    if q == '\'' {
+                        break;
+                    }
+                    word.push(q);
+                }
+            }
+            '"' => {
+                in_word = true;
+                while let Some(q) = chars.next() {
+                    if q == '"' {
+                        break;
+                    }
+                    if q == '\\'
+                        && let Some(&next) = chars.peek()
+                        && matches!(next, '"' | '\\' | '$' | '`')
+                    {
+                        word.push(next);
+                        chars.next();
+                        continue;
+                    }
+                    word.push(q);
+                }
+            }
+            '\\' => {
+                if let Some(next) = chars.next()
+                    && next != '\n'
+                {
+                    in_word = true;
+                    word.push(next);
+                }
+            }
+            ';' | '\n' => {
+                flush_word(&mut seg, &mut word, &mut in_word);
+                if !seg.is_empty() {
+                    out.push(std::mem::take(&mut seg));
+                }
+            }
+            '&' | '|' => {
+                if matches!(chars.peek(), Some('&' | '|')) {
+                    chars.next();
+                }
+                flush_word(&mut seg, &mut word, &mut in_word);
+                if !seg.is_empty() {
+                    out.push(std::mem::take(&mut seg));
+                }
+            }
+            c if c.is_whitespace() => flush_word(&mut seg, &mut word, &mut in_word),
+            c => {
+                in_word = true;
+                word.push(c);
+            }
+        }
+    }
+    flush_word(&mut seg, &mut word, &mut in_word);
+    if !seg.is_empty() {
+        out.push(seg);
+    }
+    out
+}
+
+fn is_env_assign(token: &str) -> bool {
+    let Some((name, _)) = token.split_once('=') else {
+        return false;
+    };
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn is_file_redirect(word: &str, next: Option<&str>) -> bool {
+    let trimmed = word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
+    let Some(after) = trimmed.strip_prefix('>') else {
+        return false;
+    };
+    let after = after.strip_prefix('>').unwrap_or(after);
+    if after.starts_with('&') || after == "/dev/null" {
+        return false;
+    }
+    if after.is_empty() && next == Some("/dev/null") {
+        return false;
+    }
+    true
+}
+
+fn is_checkout_tree_change(command: &str) -> bool {
+    for seg in split_shell_segments(command) {
+        if seg.iter().enumerate().any(|(i, w)| is_file_redirect(w, seg.get(i + 1).map(String::as_str))) {
+            return true;
+        }
+        let mut idx = 0usize;
+        while seg.get(idx).is_some_and(|w| is_env_assign(w)) {
+            idx += 1;
+        }
+        let Some(prog) = seg.get(idx).map(|w| w.rsplit(['/', '\\']).next().unwrap_or(w).to_ascii_lowercase()) else {
+            continue;
+        };
+        let rest = &seg[idx + 1..];
+        match prog.as_str() {
+            "rm" | "mv" | "cp" | "touch" | "mkdir" | "rmdir" | "truncate" | "tee" | "ln" | "patch" => return true,
+            "sed" if rest.iter().any(|a| a == "-i" || a.starts_with("-i") || a == "--in-place" || a.starts_with("--in-place=")) => return true,
+            "git" => {
+                let sub = rest.iter().find(|a| !a.starts_with('-')).map(|s| s.as_str());
+                if matches!(
+                    sub,
+                    Some(
+                        "checkout"
+                            | "switch"
+                            | "reset"
+                            | "restore"
+                            | "pull"
+                            | "rebase"
+                            | "merge"
+                            | "cherry-pick"
+                            | "revert"
+                            | "am"
+                            | "apply"
+                            | "clean"
+                    )
+                ) {
+                    return true;
+                }
+                if sub == Some("stash") && !rest.iter().any(|a| matches!(a.as_str(), "list" | "show")) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The levels in force for `cwd` (§13.1), session overrides included.
@@ -513,4 +1031,102 @@ mod tests {
         drop_model_warning(&mut w);
         assert_eq!(w, [other]);
     } // mutation: a prefix match (→ the other warning dropped too)
+
+    #[test]
+    fn learn_state_key_and_checkout_change_checks() {
+        assert!(valid_state_key("main"));
+        assert!(valid_state_key("a590dc80aeb0c1e6b"));
+        for bad in ["", ".", "..", ".hidden", "a.", "a/b", "CON", "com1.txt"] {
+            assert!(!valid_state_key(bad), "{bad:?}");
+        }
+        assert!(is_checkout_tree_change("rm -f foo.rs"));
+        assert!(is_checkout_tree_change("git checkout -- ."));
+        assert!(is_checkout_tree_change("sed -i 's/a/b/' x.txt"));
+        assert!(is_checkout_tree_change("echo x > out.txt"));
+        assert!(!is_checkout_tree_change("git status"));
+        assert!(!is_checkout_tree_change("git stash list"));
+        assert!(!is_checkout_tree_change("cargo test > /dev/null"));
+    }
+
+    #[test]
+    fn learn_redaction_fails_closed_on_malformed_config_or_team_toml() {
+        use serde_json::json;
+        use zygo_core::hook::HookInput;
+        use zygo_core::Agent;
+        use zygo_redact::learn::LearnStore;
+
+        let t = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config_file: t.path().join("config.toml"),
+            cache_dir: t.path().join("cache"),
+            data_dir: t.path().join("data"),
+            sessions_dir: t.path().join("cache/sessions"),
+            marketplaces_dir: t.path().join("cache/marketplaces"),
+            plugin_store: t.path().join("data/plugins"),
+            approvals_file: t.path().join("data/approvals.toml"),
+            usage_db: t.path().join("data/usage.db"),
+        };
+        let sd = SessionDir::new(paths.sessions_dir.join("S-fail"));
+        sd.create().unwrap();
+        let agent: Agent = "claude-code".parse().unwrap();
+        SessionView { session: "S-fail".into(), agent, learn_capture: true, ..Default::default() }.save(&sd).unwrap();
+
+        let mk_bash = |ev: &str, cmd: &str, err: Option<&str>| {
+            let mut v = json!({
+                "hook_event_name": ev,
+                "tool_name": "Bash",
+                "tool_input": { "command": cmd },
+                "cwd": t.path(),
+            });
+            if let Some(e) = err {
+                v["error"] = json!(e);
+            } else {
+                v["tool_response"] = json!({"stdout": "ok", "stderr": ""});
+            }
+            HookInput::parse(agent, v.to_string().as_bytes()).unwrap()
+        };
+        let no_cfg = |_: &Path| None;
+        let no_item = |_: &Path, _: &Merged| None;
+        let warn = |_: &str| {};
+        let ctx_none = HookCtx {
+            session_dir: &sd,
+            session: "S-fail".into(),
+            usage_db: paths.usage_db.clone(),
+            now: 100,
+            config: &no_cfg,
+            item: &no_item,
+            warn: &warn,
+            temp_roots: vec![],
+        };
+
+        // 1. Malformed user config.toml -> fail closed (nothing staged, nothing written to learn/).
+        std::fs::write(&paths.config_file, "[redaction\n").unwrap();
+        assert!(!record_cli_correction(&mk_bash("PostToolUseFailure", "cargo check --bad", Some("bad")), &ctx_none, &paths).unwrap());
+        assert!(!sd.root.join("learn-state/cli/claude-code.json").exists(), "malformed config.toml must not stage pending cli state");
+        // Even if pending state existed before config became unreadable, succeeding call must fail closed and write nothing.
+        let cli_dir = sd.root.join("learn-state/cli");
+        std::fs::create_dir_all(&cli_dir).unwrap();
+        std::fs::write(cli_dir.join("claude-code.json"), r#"{"command":"cargo check --bad","error_text":"unexpected argument"}"#).unwrap();
+        assert!(!record_cli_correction(&mk_bash("PostToolUse", "cargo check", None), &ctx_none, &paths).unwrap());
+        assert!(LearnStore::new(paths.learn_dir()).read_all().unwrap().is_empty());
+
+        // Restore valid config.toml.
+        std::fs::write(&paths.config_file, "[learn]\ncapture = true\n").unwrap();
+
+        // 2. Malformed team.toml -> learn_capture_enabled is false, and session_config fallback does not bypass fail-closed.
+        std::fs::write(sd.root.join("team.toml"), "[learn\n").unwrap();
+        assert!(!learn_capture_enabled(&sd), "malformed team.toml must fail closed for learn_capture_enabled");
+        let fallback_cfg = |cwd: &Path| session_config(&paths, Some(&sd), Some(cwd.to_path_buf())).0;
+        let ctx_fallback = HookCtx { config: &fallback_cfg, ..ctx_none };
+        assert!(!record_cli_correction(&mk_bash("PostToolUse", "cargo check --ok", None), &ctx_fallback, &paths).unwrap());
+        assert!(LearnStore::new(paths.learn_dir()).read_all().unwrap().is_empty());
+
+        // 3. Valid-TOML team.toml rejected by schema/load (session_config returns Some(local) with team_loaded == false).
+        std::fs::write(sd.root.join("team.toml"), "[features.redaction]\nsecrets = \"not-a-bool\"\n").unwrap();
+        std::fs::write(cli_dir.join("claude-code.json"), r#"{"command":"cargo check --bad","error_text":"unexpected argument"}"#).unwrap();
+        let (fallback_m, _) = session_config(&paths, Some(&sd), None);
+        assert!(fallback_m.is_some() && !fallback_m.unwrap().team_loaded);
+        assert!(!record_cli_correction(&mk_bash("PostToolUse", "cargo check --ok", None), &ctx_fallback, &paths).unwrap());
+        assert!(LearnStore::new(paths.learn_dir()).read_all().unwrap().is_empty());
+    }
 }

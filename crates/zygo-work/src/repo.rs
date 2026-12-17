@@ -465,7 +465,7 @@ pub(crate) fn git_run(cwd: &Path, args: &[&str], deadline: Instant) -> Result<St
         Ok(out) => String::from_utf8(out).map_err(|_| RunError::Failed),
         Err((RunError::Failed, err))
             if {
-                let s = String::from_utf8_lossy(&err);
+                let s = zygo_core::console::decode_console_bytes(&err);
                 zygo_config::repo_file::git_absent(&s) || s.contains("must be run in a work tree")
             } =>
         {
@@ -564,13 +564,13 @@ pub fn hud_git_with(git: &Path, cwd: &Path, budget: Duration) -> Option<HudGit> 
         #[cfg(unix)]
         let p = PathBuf::from(<OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(l));
         #[cfg(not(unix))]
-        let p = PathBuf::from(String::from_utf8_lossy(l).into_owned());
+        let p = PathBuf::from(zygo_core::console::decode_console_bytes(l).into_owned());
         p.canonicalize().ok()
     };
     let (top, git_dir, common_dir) = (path(top)?, path(git_dir)?, path(common_dir)?);
     // `refs/heads/<name>` on a branch, also when a tag has the same name (`--abbrev-ref` would give `heads/<name>`);
     // `HEAD` when detached.
-    let branch = head.strip_prefix(b"refs/heads/").filter(|b| !b.is_empty()).map(|b| String::from_utf8_lossy(b).into_owned());
+    let branch = head.strip_prefix(b"refs/heads/").filter(|b| !b.is_empty()).map(|b| zygo_core::console::decode_console_bytes(b).into_owned());
 
     // `--` ends the revisions: a file named like the range cannot make the argument ambiguous.
     let marks = match run(&["rev-list", "--left-right", "--count", "HEAD...@{upstream}", "--"], deadline) {

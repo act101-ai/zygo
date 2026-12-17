@@ -57,6 +57,7 @@ pub fn run_with(raw: &str, input: &ShapeInput, command: &str, filters: &mut [&mu
         return (Shaped { text: raw.to_string(), steps: vec![], shaper: size_view.then_some(Shaper::Size), size_view }, Filtered::default());
     }
     let reuse = input.parsed.as_ref().is_some_and(|p| p.reuse) || matches!(input.kind, Kind::Diff | Kind::Json | Kind::Jsonl);
+    let structured = input.parsed.as_ref().is_some_and(|p| p.structured);
     let places: Vec<Option<(Place, Shaper)>> = filters.iter().map(|f| filter::place(&**f)).collect();
     let at = |want: Place| places.iter().position(|p| p.is_some_and(|(p, _)| p == want));
     let mut text = raw.to_string();
@@ -90,9 +91,12 @@ pub fn run_with(raw: &str, input: &ShapeInput, command: &str, filters: &mut [&mu
         }
         break;
     }
-    // The other filters of the pipeline (PH§6.3).
+    // The other filters of the pipeline (PH§6.3): skipped on reusable or structured output (D8).
     let mut filtered = Filtered::default();
-    if let Some((t, names)) = filter::apply_where(command, &text, filters, |i| places[i].is_none()) {
+    if !reuse
+        && !structured
+        && let Some((t, names)) = filter::apply_where(command, &text, filters, |i| places[i].is_none())
+    {
         text = t;
         filtered = Filtered { names, last: true };
     }
@@ -159,6 +163,7 @@ pub enum Shaper {
     Libtest,
     Pytest,
     Gotest,
+    JsTest,
     Diff,
     Json,
     Log,
@@ -169,8 +174,18 @@ pub enum Shaper {
 
 impl Shaper {
     /// Every shaper, in declaration order.
-    pub const ALL: [Shaper; 9] =
-        [Shaper::Libtest, Shaper::Pytest, Shaper::Gotest, Shaper::Diff, Shaper::Json, Shaper::Log, Shaper::Dedup, Shaper::Clean, Shaper::Size];
+    pub const ALL: [Shaper; 10] = [
+        Shaper::Libtest,
+        Shaper::Pytest,
+        Shaper::Gotest,
+        Shaper::JsTest,
+        Shaper::Diff,
+        Shaper::Json,
+        Shaper::Log,
+        Shaper::Dedup,
+        Shaper::Clean,
+        Shaper::Size,
+    ];
 
     /// The name of the shaper in `SHAPERS` (O§7.9).
     pub fn as_str(&self) -> &'static str {
@@ -183,6 +198,7 @@ pub const SHAPERS: &[(Shaper, &str)] = &[
     (Shaper::Libtest, "libtest"),
     (Shaper::Pytest, "pytest"),
     (Shaper::Gotest, "gotest"),
+    (Shaper::JsTest, "js-test"),
     (Shaper::Diff, "diff"),
     (Shaper::Json, "json"),
     (Shaper::Log, "log"),
@@ -240,6 +256,7 @@ mod tests {
             (Shaper::Libtest, "libtest"),
             (Shaper::Pytest, "pytest"),
             (Shaper::Gotest, "gotest"),
+            (Shaper::JsTest, "js-test"),
             (Shaper::Diff, "diff"),
             (Shaper::Json, "json"),
             (Shaper::Log, "log"),
@@ -260,14 +277,15 @@ mod tests {
             Shaper::Libtest => 0,
             Shaper::Pytest => 1,
             Shaper::Gotest => 2,
-            Shaper::Diff => 3,
-            Shaper::Json => 4,
-            Shaper::Log => 5,
-            Shaper::Dedup => 6,
-            Shaper::Clean => 7,
-            Shaper::Size => 8,
+            Shaper::JsTest => 3,
+            Shaper::Diff => 4,
+            Shaper::Json => 5,
+            Shaper::Log => 6,
+            Shaper::Dedup => 7,
+            Shaper::Clean => 8,
+            Shaper::Size => 9,
         };
-        assert_eq!(Shaper::ALL.len(), 9);
+        assert_eq!(Shaper::ALL.len(), 10);
         for (i, s) in Shaper::ALL.into_iter().enumerate() {
             assert_eq!(at(s), i, "{s:?}");
         }
@@ -294,6 +312,7 @@ mod tests {
             (Shaper::Libtest, "libtest"),
             (Shaper::Pytest, "pytest"),
             (Shaper::Gotest, "gotest"),
+            (Shaper::JsTest, "js-test"),
             (Shaper::Diff, "diff"),
             (Shaper::Json, "json"),
             (Shaper::Log, "log"),

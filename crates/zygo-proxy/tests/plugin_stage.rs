@@ -287,6 +287,8 @@ fn request(plugin_set: Option<String>) -> SessionRequest {
         mode: LaunchMode::Key,
         repo: None,
         work: None,
+        pane_learn_capture: None,
+        learn_capture: None,
         stored_values: Vec::new(),
         known_plugins: Default::default(),
         plugin_set,

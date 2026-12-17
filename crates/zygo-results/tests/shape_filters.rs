@@ -62,21 +62,34 @@ fn fixed(plugin: &'static str, name: &'static str, reply: Option<&str>) -> Fixed
 #[test]
 fn the_placed_filters_are_those_of_the_plugin_in_its_order() {
     assert_eq!(SHAPING_PLUGIN, "zygo-shaping");
-    let names: Vec<&str> = PLACED.iter().map(|&(n, _, _)| n).collect();
-    assert_eq!(names, plugin::filters::FILTERS.map(|(n, _)| n));
-    for (&(n, place, shaper), &(_, r)) in PLACED.iter().zip(plugin::filters::FILTERS.iter()) {
+    let mut last_idx: Option<usize> = None;
+    for &(name, r) in plugin::filters::FILTERS.iter() {
+        let Some(idx) = PLACED.iter().position(|&(n, _, _)| n == name) else {
+            continue;
+        };
+        if let Some(prev) = last_idx {
+            assert!(idx > prev, "{name} out of order in PLACED");
+        }
+        last_idx = Some(idx);
+        let (_, place, shaper) = PLACED[idx];
         match (place, r) {
-            (Place::Dedup, None) => assert_eq!(shaper, Shaper::Dedup, "{n}"),
+            (Place::Dedup, None) => assert_eq!(shaper, Shaper::Dedup, "{name}"),
             (Place::Runner(a), Some(b)) => {
-                assert_eq!(a, b, "{n}");
+                assert_eq!(a, b, "{name}");
                 let row = runner::RUNNERS.iter().find(|row| row.id == a).expect("a row of the runner");
-                assert_eq!(row.shaper, shaper, "{n}");
+                assert_eq!(row.shaper, shaper, "{name}");
             }
-            _ => panic!("{n}: the place differs from the plugin's runner"),
+            _ => panic!("{name}: the place differs from the plugin's runner"),
         }
     }
+    for &(name, _, _) in &PLACED {
+        if name != "js-test" {
+            assert!(plugin::filters::FILTERS.iter().any(|&(n, _)| n == name), "missing {name}");
+        }
+    }
+    assert!(PLACED.iter().any(|&(n, p, s)| n == "js-test" && p == Place::Runner(Runner::JsTest) && s == Shaper::JsTest));
     // O§7.6: the runners of a wrapper command are tried in the order of the runner table of the plugin.
-    assert_eq!(ALL_RUNNERS, runner::RUNNERS.iter().map(|row| row.id).collect::<Vec<_>>());
+    assert_eq!(ALL_RUNNERS, runner::RUNNERS.iter().take(ALL_RUNNERS.len()).map(|row| row.id).collect::<Vec<_>>().as_slice());
 }
 
 #[test]
@@ -179,4 +192,32 @@ fn a_runner_view_that_is_not_shorter_is_no_change() {
     let mut f = fixed(SHAPING_PLUGIN, "cargo-test", Some(&longer));
     let out = shape::run_with(&raw, &input(Some("cargo test")), "cargo test", &mut [&mut f]).0;
     assert_eq!(out, Shaped { text: raw.clone(), steps: vec![], shaper: None, size_view: false });
+}
+
+#[test]
+fn js_test_is_a_placed_runner_filter() {
+    assert!(PLACED.contains(&("js-test", Place::Runner(Runner::JsTest), Shaper::JsTest)));
+    let raw = " ✓ a.test.ts (3 tests) 10ms\n".repeat(4);
+    let mut f = fixed(SHAPING_PLUGIN, "js-test", Some("short view"));
+    let (out, filtered) = shape::run_with(&raw, &input(Some("npx vitest run")), "npx vitest run", &mut [&mut f]);
+    assert_eq!(f.calls, 1);
+    assert_eq!(out, Shaped { text: "short view".into(), steps: vec![Step::PassedTestsHidden], shaper: Some(Shaper::JsTest), size_view: false });
+    assert_eq!(filtered, Filtered::default());
+}
+
+#[test]
+fn non_placed_filter_skips_when_reuse_or_structured_and_runs_otherwise() {
+    let raw = "x\nx\nx\nx\n".repeat(3);
+    for cmd in ["git diff", "cargo build --message-format json", "eslint --format=json src/", "gh pr checks --json name"] {
+        let mut f = fixed("other", "custom-toml", Some("y"));
+        let (out, filtered) = shape::run_with(&raw, &input(Some(cmd)), cmd, &mut [&mut f]);
+        assert_eq!(f.calls, 0, "{cmd}");
+        assert_eq!(out.text, raw, "{cmd}");
+        assert_eq!(filtered, Filtered::default(), "{cmd}");
+    }
+    let mut f = fixed("other", "custom-toml", Some("y"));
+    let (out, filtered) = shape::run_with(&raw, &input(Some("cargo build")), "cargo build", &mut [&mut f]);
+    assert_eq!(f.calls, 1);
+    assert_eq!(out.text, "y");
+    assert_eq!(filtered, Filtered { names: vec!["custom-toml".into()], last: true });
 }

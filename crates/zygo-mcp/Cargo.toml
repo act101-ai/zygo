@@ -15,6 +15,7 @@ zygo-workspace.workspace = true
 # The hardened git builder of the `git` right (`git_command`, PH-22: it was reached through `zygo-mail-sync`).
 zygo-plugins.workspace = true
 zygo-redact.workspace = true
+rusqlite.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

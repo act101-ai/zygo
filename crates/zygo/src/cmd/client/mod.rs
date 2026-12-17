@@ -83,6 +83,16 @@ pub fn launch_callback(paths: Paths, io: AnswerIo) -> ApprovalCallback {
     })
 }
 
+/// Parses `--learn-capture <on|off>` for `claude` and `opencode` (D12).
+pub(crate) fn parse_learn_capture_flag(agent: &str, raw: Option<&str>) -> Result<Option<bool>, String> {
+    match raw {
+        None => Ok(None),
+        Some("on") => Ok(Some(true)),
+        Some("off") => Ok(Some(false)),
+        Some(v) => Err(format!("zygo {agent}: bad --learn-capture value `{}`: use on or off", zygo_core::esc(v))),
+    }
+}
+
 /// K§6.2.7: a client is listed by `zygo --help` and `zygo doctor` only when its descriptor is supported.
 pub fn listed(spec: &ClientSpec) -> bool {
     spec.supported

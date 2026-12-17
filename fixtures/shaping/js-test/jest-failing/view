@@ -1,0 +1,23 @@
+[zygo shaped this output: passed tests hidden. The full output (42 lines, 1200 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+[zygo: 21 passing suite or test lines hidden]
+FAIL src/auth.test.ts
+  Auth
+    ✕ rejects expired token (5 ms)
+
+  ● Auth › rejects expired token
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 401
+    Received: 200
+
+      14 |     expect(res.status).toBe(401);
+         |                        ^
+
+      at Object.<anonymous> (src/auth.test.ts:14:24)
+
+Test Suites: 1 failed, 20 passed, 21 total
+Tests:       1 failed, 61 passed, 62 total
+Snapshots:   0 total
+Time:        2.842 s
+Ran all test suites.

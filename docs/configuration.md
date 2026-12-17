@@ -95,6 +95,9 @@ max_members = 8
 [statusline]
 icons = "nerd"      # auto | nerd | plain
 line2 = true
+
+[learn]
+capture = false     # opt-in live 0600 friction capture (also [profile.<name>].learn_capture and pane learn_capture)
 ```
 
 ### Workspaces, Loadouts & Mail (`[workspace]`, `[loadout.<name>]`, `[mail]`, `[restore]`)
@@ -143,12 +146,12 @@ See [docs/workspace-files.md](workspace-files.md) for repository-defined `.zygo/
 - `zygo status [--json]` — show mode, profile, work item, repo policy, and live session stats.
 - `zygo models [--profile <name>] [--json]` — list catalog models, providers, context windows, prices, and role mappings.
 - `zygo completions <bash|zsh|fish|powershell>` — print shell completion script to stdout.
-- `zygo gc [--dry-run] [--json]` — prune stale `.cwasm` plugin caches, orphaned temp dirs, expired tool results, and `VACUUM` `usage.db`.
+- `zygo gc [--dry-run] [--json]` — prune stale `.cwasm` plugin caches, orphaned temp dirs, expired tool results, stale `learn`/`learn-state` captures, and `VACUUM` `usage.db`.
 - `zygo update [--check] [--version <v>]` — check for or install a new zygo release.
 
 ### Launching Agents
-- `zygo claude [flags] [-- <claude-args>...]` — launch Claude Code through zygo.
-- `zygo opencode [flags] [-- <opencode-args>...]` — launch OpenCode through zygo.
+- `zygo claude [flags] [-- <claude-args>...]` — launch Claude Code through zygo (`--learn-capture <on|off>` overrides `learn.capture`).
+- `zygo opencode [flags] [-- <opencode-args>...]` — launch OpenCode through zygo (`--learn-capture <on|off>` overrides `learn.capture`).
 - `zygo serve [--listen <addr>] [--tls-cert <path> --tls-key <path>]` — run zygo proxy in team server mode.
 
 ### Workspaces, Mail & Recovery
@@ -169,7 +172,8 @@ See [docs/workspace-files.md](workspace-files.md) for repository-defined `.zygo/
 - `zygo plugins [list|ls [--json] | sync | enable|disable|approve <m>:<p> | check <dir>]` — manage and validate plugins.
 - `zygo marketplace <add|list|ls|update|remove>` — manage plugin marketplaces.
 - `zygo profile [<name>|none | list|ls | show <name> | use <name>]` — inspect or switch default model profile.
-- `zygo usage [--session <id> | --since <date>] [--sync] [--modules] [--plugins] [--json]` — view token, cost, savings, module, and plugin usage.
+- `zygo usage [--session <id> | --since <date>] [--daily] [--sync] [--modules] [--plugins] [--json]` — view token, cost, savings, daily rollups, module, and plugin usage.
+- `zygo learn [--all] [--since <date>] [--min-occurrences <n>] [--output <path>] [--json]` / `clear` / `capture [on|off|reset] [--save]` — scan local transcripts and `0600` friction captures into secret-redacted rules, clear captures, or switch live capture.
 - `zygo work [<id>|clear | report]` — manage current work item and view work-unit reports.
 - `zygo decision <new|ls|show|deps|check>` — manage architecture/work decision records.
 - `zygo help [<verb>]` — show all verbs with current values and scopes.

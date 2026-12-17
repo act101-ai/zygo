@@ -24,6 +24,7 @@ pub fn repository_loadout(def: &Definition) -> Option<Loadout> {
             profile: m.profile,
             pool: m.pool,
             cwd: m.cwd,
+            learn_capture: m.learn_capture.map(toml::Value::Boolean),
             ..LoadoutPane::default()
         })
         .collect();
@@ -37,7 +38,7 @@ pub fn repository_loadout(def: &Definition) -> Option<Loadout> {
 
 /// R§9.2: `orchestrator` and `worker-1` to `worker-4`, each a member of the default client (`Agent::DEFAULT`) with a pool directory.
 fn default_set() -> BTreeMap<String, MemberDef> {
-    let member = |job: &str| MemberDef { kind: Some(Agent::DEFAULT.spec().id.into()), job: Some(job.into()), profile: None, pool: true, cwd: None };
+    let member = |job: &str| MemberDef { kind: Some(Agent::DEFAULT.spec().id.into()), job: Some(job.into()), pool: true, ..MemberDef::default() };
     let mut set = BTreeMap::from([("orchestrator".to_string(), member("orchestrator"))]);
     for i in 1..=4 {
         set.insert(format!("worker-{i}"), member("worker"));

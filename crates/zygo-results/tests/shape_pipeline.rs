@@ -375,3 +375,46 @@ fn runner_view_keeps_the_dedup_line() {
     assert_eq!(out.steps, vec![Counted, Step::PassedTestsHidden, Step::BuildProgressHidden]);
     assert_eq!(out.shaper, Some(Shaper::Libtest));
 }
+
+#[test]
+fn non_placed_filters_are_skipped_when_reuse_or_structured_is_true() {
+    struct Probe {
+        calls: usize,
+    }
+    impl zygo_results::shape::Filter for Probe {
+        fn name(&self) -> &str {
+            "probe"
+        }
+        fn matches(&mut self, _command: &str) -> bool {
+            self.calls += 1;
+            true
+        }
+        fn shape(&mut self, _command: &str, _output: &str) -> Option<String> {
+            self.calls += 1;
+            Some("short".into())
+        }
+    }
+
+    let raw = "line one\nline two\nline three\nline four\nline five\n";
+    for (cmd, kind) in [
+        ("git diff", Kind::Text),
+        ("make", Kind::Diff),
+        ("make", Kind::Json),
+        ("make", Kind::Jsonl),
+        ("cargo build --message-format=json", Kind::Text),
+        ("vitest --json", Kind::Text),
+        ("eslint --format json src/", Kind::Text),
+    ] {
+        let mut p = Probe { calls: 0 };
+        let (out, filtered) = zygo_results::shape::run_with(raw, &input(Some(cmd), kind, T), cmd, &mut [&mut p]);
+        assert_eq!(p.calls, 0, "{cmd} {kind:?}");
+        assert_eq!(out.text, raw, "{cmd} {kind:?}");
+        assert!(filtered.names.is_empty(), "{cmd} {kind:?}");
+    }
+
+    let mut p = Probe { calls: 0 };
+    let (out, filtered) = zygo_results::shape::run_with(raw, &input(Some("cargo build"), Kind::Text, T), "cargo build", &mut [&mut p]);
+    assert_eq!(p.calls, 2);
+    assert_eq!(out.text, "short");
+    assert_eq!(filtered.names, vec!["probe"]);
+}

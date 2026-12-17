@@ -1,0 +1,63 @@
+I001 [*] Import block is un-sorted or un-formatted
+ --> src/mod_20.py:1:1
+  |
+1 | / import os
+2 | | import sys
+  | |__________^
+3 |
+4 |   def broken(x: int) -> int:
+  |
+help: Organize imports
+  |
+3 |
+4 +
+5 | def broken(x: int) -> int:
+  |
+
+F401 [*] `os` imported but unused
+ --> src/mod_20.py:1:8
+  |
+1 | import os
+  |        ^^
+2 | import sys
+  |
+help: Remove unused import: `os`
+  |
+  - import os
+1 | import sys
+  |
+
+F401 [*] `sys` imported but unused
+ --> src/mod_20.py:2:8
+  |
+1 | import os
+2 | import sys
+  |        ^^^
+3 |
+4 | def broken(x: int) -> int:
+  |
+help: Remove unused import: `sys`
+  |
+1 | import os
+  - import sys
+2 |
+  |
+
+F841 Local variable `unused` is assigned to but never used
+ --> src/mod_20.py:5:5
+  |
+4 | def broken(x: int) -> int:
+5 |     unused = 42
+  |     ^^^^^^
+6 |     return x + 1
+  |
+help: Remove assignment to unused variable `unused`
+  |
+4 | def broken(x: int) -> int:
+  -     unused = 42
+5 |     return x + 1
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+Found 4 errors.
+[*] 3 fixable with `--fix` (1 unsafe fix available with `--fix --unsafe-fixes`).

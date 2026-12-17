@@ -102,6 +102,12 @@ pub fn now_compact_tool(_: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<Stri
     Some(on_off(toggle_on("compact_tool", m?)).to_string())
 }
 
+/// `learn`: effective `learn.capture` toggle.
+pub fn now_learn(ctx: &VerbCtx, m: Option<&Merged>, _: bool) -> Option<String> {
+    let (state, _) = super::learn::capture_status(ctx, m?);
+    Some(format!("capture {state}"))
+}
+
 /// The `now:` text of the verb row `v`; `None` for a row with no `now` function.
 fn value(ctx: &VerbCtx, v: &Verb, m: Option<&Merged>, hide: bool) -> Option<String> {
     v.now.and_then(|now| now(ctx, m, hide))

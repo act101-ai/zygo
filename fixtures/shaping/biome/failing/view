@@ -1,0 +1,14 @@
+[zygo shaped this output: biome. The full output (53 lines, 1928 bytes) is saved as result 00000000000000000000000000; read it with result_view, result_search or result_tree.]
+[zygo: 41 biome progress lines hidden]
+
+src/auth.ts:14:9 lint/style/useConst ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  × This let declares a variable that is only assigned once.
+
+    12 │ export function check(): number {
+  > 14 │   let status = 401;
+       │       ^^^^^^
+    15 │   return status;
+
+Checked 41 files in 24ms. No fixes applied.
+Found 1 error.

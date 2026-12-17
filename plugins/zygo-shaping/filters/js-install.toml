@@ -1,0 +1,29 @@
+schema_version = 1
+
+[filters.js-install]
+description = "Hide npm, pnpm, and yarn install fetch/resolution progress noise while keeping warnings, errors, and summaries"
+commands = [
+  { program = "npm", subcommands = ["install", "ci", "i"] },
+  { program = "pnpm", subcommands = ["install", "i"] },
+  { program = "yarn", subcommands = ["install"] },
+]
+confirm_summary = [
+  "^(?:added|removed|changed|up to date)[ ,].*(?:in \\S+|\\d+ packages?.*)$",
+  "^audited \\d+ packages?.*$",
+  "^Done in [0-9.]+m?s.*$",
+  "^(?:npm (?:ERR!|error)|ERR_PNPM_|error ).*$",
+  "^Already up to date\\.?$",
+]
+keep_sections = [
+  { start = "^(?:npm (?:ERR!|error|WARN|warn)|ERR_PNPM_|(?:error|warning|WARN) )", end = "blank_line" },
+  { start = "^npm (?:ERR!|error) A complete log", end = "eof" },
+]
+hide_lines = [
+  "^npm (?:http (?:fetch|cache)|timing|info|verb|silly) .*$",
+  "^npm verbose (?:cli|title|argv|logfile|cwd|os|node|npm|exit|code) .*$",
+  "^Progress: resolved \\d+.*$",
+  "^\\[[1-4]/[1-4]\\] (?:Resolving|Fetching|Linking|Building|Validating) .*$",
+  "^(?:info|verbose) .*$",
+  "^[+-]{10,}$",
+]
+note_label = "package install progress"

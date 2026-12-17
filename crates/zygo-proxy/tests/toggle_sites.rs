@@ -75,6 +75,8 @@ fn togglekeys_session_takes_a_profile_key_exactly_when_the_flag_is_set() {
             mode: LaunchMode::Key,
             repo: None,
             work: None,
+            pane_learn_capture: None,
+            learn_capture: None,
             stored_values: Vec::new(),
             known_plugins: Default::default(),
             plugin_set: None,

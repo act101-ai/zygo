@@ -6,10 +6,21 @@
 //! `filters.rs`, `dedup.rs` and `runner.rs` use only the types of this file, so a test of the core includes them
 //! with the core types in their place (`crates/zygo-results/tests/common/`, `crates/zygo-hooks/tests/common/`).
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 pub mod dedup;
 pub mod filters;
 pub mod note;
 pub mod runner;
+pub mod toml_filter;
+
+/// Embedded built-in declarative TOML filters assembled by `build.rs`.
+pub const BUILTIN_FILTERS_TOML: &str = include_str!(concat!(env!("OUT_DIR"), "/builtin_filters.toml"));
+
+static LIBTEST_BUILD_NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(note::BUILD_PATTERN).unwrap());
+static LIBTEST_TESTS_NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(note::TESTS_PATTERN).unwrap());
 
 /// A test runner whose view may apply (O§7.6); the runners of the core command parse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +28,7 @@ pub enum Runner {
     Libtest,
     Pytest,
     Gotest,
+    JsTest,
 }
 
 /// A name in the `<steps>` list of the shaped marker that a runner view gives (O§7.8).
@@ -32,12 +44,47 @@ pub enum Shaper {
     Libtest,
     Pytest,
     Gotest,
+    JsTest,
+}
+
+/// Builds the active declarative `FilterSet` by loading `builtin_toml` and merging `override_toml`.
+pub fn load_filter_set(builtin_toml: &str, override_toml: &str) -> Result<toml_filter::FilterSet, String> {
+    let mut set = toml_filter::FilterSet::parse_toml(builtin_toml)?;
+    if !override_toml.trim().is_empty() {
+        let higher = toml_filter::FilterSet::parse_toml(override_toml)?;
+        set.merge(higher);
+    }
+    Ok(set)
+}
+
+/// Matches either a placed filter of `filters::FILTERS` (without allowing declarative shadowing) or an active
+/// declarative filter in `set`.
+pub fn matches_with(set: &toml_filter::FilterSet, name: &str, command: &str) -> bool {
+    if filters::matches(name, command) {
+        return true;
+    }
+    set.matches(name, command)
+}
+
+/// Shapes using either a placed filter of `filters::FILTERS` (never shadowed) or an active declarative filter in `set`.
+/// When `cargo-test` already shaped the output (leaving a libtest note line), `cargo-build` skips shaping so compound
+/// commands like `cargo build && cargo test` do not double-count build progress.
+pub fn shape_with(set: &toml_filter::FilterSet, name: &str, command: &str, output: &str) -> Option<String> {
+    if filters::FILTERS.iter().any(|(n, _)| *n == name) {
+        return filters::shape(name, output);
+    }
+    if name == "cargo-build" && (LIBTEST_BUILD_NOTE.is_match(output) || LIBTEST_TESTS_NOTE.is_match(output)) {
+        return None;
+    }
+    set.shape(name, command, output)
 }
 
 /// The component: the bindings of the export `zygo:host/filter` and their implementation. Only a `wasm32` build has
 /// it; the tests of the logic above run on the build machine.
 #[cfg(target_arch = "wasm32")]
 mod component {
+    use std::sync::OnceLock;
+
     zygo_plugin_api::wit_bindgen::generate!({
         path: "../../crates/zygo-plugin-host/wit/deps/zygo-host-1.0.0",
         inline: "
@@ -53,15 +100,37 @@ mod component {
 
     use exports::zygo::host::filter::Guest;
 
+    static FILTER_SET: OnceLock<super::toml_filter::FilterSet> = OnceLock::new();
+
+    fn filter_set() -> &'static super::toml_filter::FilterSet {
+        FILTER_SET.get_or_init(|| {
+            let mut set = match super::toml_filter::FilterSet::parse_toml(super::BUILTIN_FILTERS_TOML) {
+                Ok(s) => s,
+                Err(e) => {
+                    zygo_plugin_api::log::write(&format!("built-in filters failed to parse: {e}"));
+                    super::toml_filter::FilterSet::default()
+                }
+            };
+            let cfg = zygo_plugin_api::config::table();
+            if !cfg.trim().is_empty() {
+                match super::toml_filter::FilterSet::parse_toml(&cfg) {
+                    Ok(higher) => set.merge(higher),
+                    Err(e) => zygo_plugin_api::log::write(&format!("plugin config filters ignored: {e}")),
+                }
+            }
+            set
+        })
+    }
+
     struct Shaping;
 
     impl Guest for Shaping {
         fn matches(name: String, command: String) -> bool {
-            super::filters::matches(&name, &command)
+            super::matches_with(filter_set(), &name, &command)
         }
 
-        fn shape(name: String, _command: String, output: String) -> Option<String> {
-            super::filters::shape(&name, &output)
+        fn shape(name: String, command: String, output: String) -> Option<String> {
+            super::shape_with(filter_set(), &name, &command, &output)
         }
     }
 
@@ -81,9 +150,10 @@ mod filter_tests {
     fn the_filters_are_those_of_the_manifest() {
         let manifest = include_str!("../zygo/plugin.toml");
         let line = manifest.lines().find(|l| l.starts_with("filters = ")).expect("a filters line");
-        let names: Vec<String> = FILTERS.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+        let builtin = super::toml_filter::FilterSet::parse_toml(super::BUILTIN_FILTERS_TOML).expect("BUILTIN_FILTERS_TOML");
+        let names: Vec<String> = FILTERS.iter().map(|(n, _)| *n).chain(builtin.names()).map(|n| format!("\"{n}\"")).collect();
         assert_eq!(line, format!("filters = [{}]", names.join(", ")));
-        assert_eq!(FILTERS.map(|(_, r)| r), [Some(Runner::Libtest), Some(Runner::Pytest), Some(Runner::Gotest), None]);
+        assert_eq!(FILTERS.map(|(_, r)| r), [Some(Runner::Libtest), Some(Runner::Pytest), Some(Runner::Gotest), Some(Runner::JsTest), None]);
     }
 
     #[test]
@@ -326,7 +396,7 @@ mod runner_tests {
 
     #[test]
     fn runner_fast_path_section_guard_keeps_every_section() {
-        let all = [Runner::Libtest, Runner::Pytest, Runner::Gotest];
+        let all = [Runner::Libtest, Runner::Pytest, Runner::Gotest, Runner::JsTest];
         for t in &edge_texts() {
             for o in all {
                 if section_reference(o, t).contains(&true) {
@@ -358,8 +428,9 @@ mod runner_tests {
             Runner::Libtest => 0,
             Runner::Pytest => 1,
             Runner::Gotest => 2,
+            Runner::JsTest => 3,
         };
-        assert_eq!(RUNNERS.len(), 3);
+        assert_eq!(RUNNERS.len(), 4);
         for (i, row) in RUNNERS.iter().enumerate() {
             assert_eq!(at(row.id), i, "{:?}", row.id);
         }
@@ -371,6 +442,7 @@ mod runner_tests {
             Runner::Libtest => Shaper::Libtest,
             Runner::Pytest => Shaper::Pytest,
             Runner::Gotest => Shaper::Gotest,
+            Runner::JsTest => Shaper::JsTest,
         };
         for row in RUNNERS {
             assert_eq!(row.shaper, want(row.id), "{:?}", row.id);
@@ -405,7 +477,7 @@ mod runner_tests {
     #[test]
     fn registry_all_runners_are_the_ids_of_runners() {
         // The order of the runners of a wrapper command in the core (`zygo_results::shape::command`, O§7.6).
-        assert_eq!(RUNNERS.iter().map(|r| r.id).collect::<Vec<_>>(), [Runner::Libtest, Runner::Pytest, Runner::Gotest]);
+        assert_eq!(RUNNERS.iter().map(|r| r.id).collect::<Vec<_>>(), [Runner::Libtest, Runner::Pytest, Runner::Gotest, Runner::JsTest]);
     }
 
     #[test]
@@ -416,5 +488,462 @@ mod runner_tests {
         for t in &texts {
             assert!(go_lines(t) == go_lines_reference(t), "{t:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod th4_tests {
+    use super::runner::{hidden_by, jstest, may_have_section, section, view};
+    use super::toml_filter::FilterSet;
+    use super::{filters, matches_with, shape_with, Runner, Shaper, Step};
+
+    const VITEST_PASSING: &str = concat!(
+        "\n",
+        " RUN  v2.1.8 /repo\n",
+        "\n",
+        " ✓ src/math.test.ts (3 tests) 12ms\n",
+        " ✓ src/auth.test.ts (5 tests) 8ms\n",
+        " ✓ src/util.test.ts (4 tests) 6ms\n",
+        "\n",
+        " Test Files  3 passed (3)\n",
+        "      Tests  12 passed (12)\n",
+        "   Start at  10:00:00\n",
+        "   Duration  245ms\n",
+    );
+
+    const VITEST_FAILING: &str = concat!(
+        "\n",
+        " RUN  v2.1.8 /repo\n",
+        "\n",
+        " ✓ src/math.test.ts (3 tests) 12ms\n",
+        " ❯ src/auth.test.ts (2 tests | 1 failed) 18ms\n",
+        "   ✓ allows valid token 2ms\n",
+        "   × rejects expired token 10ms\n",
+        "     → expected 200 to be 401\n",
+        " ✓ src/util.test.ts (4 tests) 6ms\n",
+        "\n",
+        "⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n",
+        "\n",
+        " FAIL  src/auth.test.ts > rejects expired token\n",
+        "AssertionError: expected 200 to be 401\n",
+        "- Expected\n",
+        "+ Received\n",
+        "  ✓ diff line inside failure block\n",
+        " ❯ src/auth.test.ts:14:22\n",
+        "    12|   it('rejects expired token', () => {\n",
+        "    13|     const res = check();\n",
+        "    14|     expect(res.status).toBe(401);\n",
+        "      |                        ^\n",
+        "    15|   });\n",
+        "\n",
+        "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯\n",
+        "\n",
+        " Test Files  1 failed | 2 passed (3)\n",
+        "      Tests  1 failed | 8 passed (9)\n",
+        "   Start at  10:00:00\n",
+        "   Duration  312ms\n",
+    );
+
+    const JEST_FAILING: &str = concat!(
+        "PASS src/alpha.test.ts\n",
+        "PASS src/beta.test.ts (1.021 s)\n",
+        "FAIL src/auth.test.ts\n",
+        "  Auth\n",
+        "    ✓ allows valid token (3 ms)\n",
+        "    ✕ rejects expired token (5 ms)\n",
+        "\n",
+        "  ● Auth › rejects expired token\n",
+        "\n",
+        "    expect(received).toBe(expected) // Object.is equality\n",
+        "\n",
+        "    Expected: 401\n",
+        "    Received: 200\n",
+        "    ✓ diff line inside jest failure\n",
+        "\n",
+        "      12 |   it('rejects expired token', () => {\n",
+        "    > 14 |     expect(res.status).toBe(401);\n",
+        "         |                        ^\n",
+        "      15 |   });\n",
+        "\n",
+        "      at Object.<anonymous> (src/auth.test.ts:14:24)\n",
+        "\n",
+        "  console.log\n",
+        "    auth debug status=200\n",
+        "\n",
+        "      at Object.<anonymous> (src/auth.test.ts:11:13)\n",
+        "\n",
+        "PASS src/gamma.test.ts\n",
+        "Test Suites: 1 failed, 3 passed, 4 total\n",
+        "Tests:       1 failed, 14 passed, 15 total\n",
+        "Snapshots:   0 total\n",
+        "Time:        1.842 s\n",
+        "Ran all test suites.\n",
+    );
+
+    #[test]
+    fn jstest_hides_passing_vitest_and_jest_suites_and_retains_failures() {
+        let (v, steps) = jstest(VITEST_PASSING).expect("vitest passing confirms");
+        assert_eq!(steps, vec![Step::PassedTestsHidden]);
+        assert!(!v.contains("src/math.test.ts"));
+        assert!(!v.contains("src/auth.test.ts"));
+        assert!(!v.contains("src/util.test.ts"));
+        assert!(v.contains("Test Files  3 passed (3)"));
+        assert!(v.contains("[zygo: 3 "));
+
+        let (v, _) = jstest(VITEST_FAILING).expect("vitest failing confirms");
+        assert!(!v.contains("src/math.test.ts"));
+        assert!(!v.contains("src/util.test.ts"));
+        assert!(!v.contains("allows valid token"));
+        assert!(v.contains("❯ src/auth.test.ts (2 tests | 1 failed)"));
+        assert!(v.contains("× rejects expired token"));
+        assert!(v.contains("AssertionError: expected 200 to be 401"));
+        assert!(v.contains("  ✓ diff line inside failure block"));
+        assert!(v.contains("❯ src/auth.test.ts:14:22"));
+        assert!(v.contains("Test Files  1 failed | 2 passed (3)"));
+
+        let (j, _) = jstest(JEST_FAILING).expect("jest failing confirms");
+        assert!(!j.contains("PASS src/alpha.test.ts"));
+        assert!(!j.contains("PASS src/beta.test.ts"));
+        assert!(!j.contains("PASS src/gamma.test.ts"));
+        assert!(!j.contains("allows valid token"));
+        assert!(j.contains("FAIL src/auth.test.ts"));
+        assert!(j.contains("● Auth › rejects expired token"));
+        assert!(j.contains("Expected: 401"));
+        assert!(j.contains("    ✓ diff line inside jest failure"));
+        assert!(j.contains("at Object.<anonymous> (src/auth.test.ts:14:24)"));
+        assert!(j.contains("auth debug status=200"));
+        assert!(j.contains("Test Suites: 1 failed, 3 passed, 4 total"));
+    }
+
+    #[test]
+    fn jstest_guards_summary_no_growth_cr_and_repeated_lines() {
+        assert_eq!(jstest(" ✓ src/a.test.ts (3 tests) 10ms\n"), None);
+        assert_eq!(jstest("PASS src/a.test.ts\n"), None);
+        // Summary with nothing hidden -> None from jstest
+        assert_eq!(jstest(" Test Files  0 passed (0)\n      Tests  0 passed (0)\n"), None);
+        // No-growth: one short line is shorter than the note line
+        let short = "PASS a.ts\nTest Suites: 1 passed, 1 total\nTests:       1 passed, 1 total\n";
+        assert_eq!(jstest(short), None);
+        // CR and [repeated N times] guards
+        assert!(!hidden_by(Runner::JsTest, "PASS src/a.test.ts\r"));
+        assert!(!hidden_by(Runner::JsTest, "PASS src/a.test.ts [repeated 3 times]"));
+        assert!(!hidden_by(Runner::JsTest, " ✓ src/a.test.ts (1 test)\r"));
+        assert!(!hidden_by(Runner::JsTest, " ✓ src/a.test.ts (1 test) [repeated 2 times]"));
+        // view() dispatch for Runner::JsTest
+        let (out, _, shaper) = view(VITEST_PASSING, &[Runner::JsTest]).expect("view dispatches JsTest");
+        assert_eq!(shaper, Shaper::JsTest);
+        assert!(out.contains("Test Files  3 passed (3)"));
+        assert_eq!(may_have_section(Runner::JsTest, VITEST_PASSING), section(Runner::JsTest, VITEST_PASSING).contains(&true));
+        assert!(may_have_section(Runner::JsTest, JEST_FAILING));
+        assert!(filters::matches("js-test", "vitest"));
+    }
+
+    const BUILD_TOML: &str = r#"
+schema_version = 1
+
+[filters.my-build]
+description = "Hide routine build lines"
+commands = [{ program = "mytool", subcommands = ["build", "check"] }]
+exclude_flags = ["--watch", "-w"]
+confirm_summary = ["^[ \\t]*Finished .*$"]
+keep_sections = [
+  { start = "^error:", end = "blank_line" },
+  { start = "^fatal:", end = "eof" },
+  { start = "^BEGIN_KEEP$", end = { pattern = "^END_KEEP$" } },
+]
+hide_lines = ["^[ \\t]*Compiling \\S.*$"]
+note_label = "build progress"
+"#;
+
+    #[test]
+    fn filter_set_enforces_confirm_summary_keep_sections_no_growth_and_guards() {
+        let set = FilterSet::parse_toml(BUILD_TOML).expect("valid TOML");
+        // Missing confirm_summary -> None
+        let no_sum = "  Compiling crate_one v0.1.0\n  Compiling crate_two v0.1.0\n";
+        assert_eq!(set.shape("my-build", "mytool build", no_sum), None);
+        // Wrong subcommand or excluded flag or structured flag -> None
+        let ok_out = "  Compiling crate_one_long_name v0.1.0\n  Compiling crate_two_long_name v0.1.0\n  Finished in 1s\n";
+        assert_eq!(set.shape("my-build", "mytool run", ok_out), None);
+        assert_eq!(set.shape("my-build", "mytool build --watch", ok_out), None);
+        assert_eq!(set.shape("my-build", "mytool build --json", ok_out), None);
+        // Wrapper & env stripping matches
+        let shaped = set.shape("my-build", "FOO=1 env time /usr/bin/mytool build --release", ok_out).expect("shaped");
+        assert_eq!(shaped, "[zygo: 2 build progress lines hidden]\n  Finished in 1s\n");
+        // keep_sections precedence over hide_lines (blank_line, eof, pattern)
+        let with_kept = concat!(
+            "  Compiling alpha_unit_01 v0.1.0\n",
+            "  Compiling alpha_unit_02 v0.1.0\n",
+            "error: broken\n",
+            "  Compiling inside_error_must_stay\n",
+            "\n",
+            "  Compiling after_blank_hidden_01\n",
+            "BEGIN_KEEP\n",
+            "  Compiling inside_pattern_must_stay\n",
+            "END_KEEP\n",
+            "  Compiling after_pattern_hidden_02\n",
+            "fatal: aborting\n",
+            "  Compiling inside_eof_must_stay\n",
+            "  Finished with errors\n",
+        );
+        let out = set.shape("my-build", "mytool check", with_kept).expect("shaped with kept sections");
+        assert!(out.contains("[zygo: 4 build progress lines hidden]"));
+        assert!(out.contains("  Compiling inside_error_must_stay"));
+        assert!(out.contains("  Compiling inside_pattern_must_stay"));
+        assert!(out.contains("  Compiling inside_eof_must_stay"));
+        assert!(!out.contains("alpha_unit_01"));
+        assert!(!out.contains("after_blank_hidden_01"));
+        assert!(!out.contains("after_pattern_hidden_02"));
+        // CR and [repeated N times] guards
+        let guarded_lines =
+            concat!("  Compiling cr_line_must_stay\r\n", "  Compiling repeated_must_stay [repeated 3 times]\n", "  Finished in 1s\n",);
+        assert_eq!(set.shape("my-build", "mytool build", guarded_lines), None);
+        // No-growth guard: 1 short line <= note line bytes
+        let tiny = "  Compiling a\n  Finished\n";
+        assert_eq!(set.shape("my-build", "mytool build", tiny), None);
+    }
+
+    #[test]
+    fn filter_set_merges_higher_layers_and_never_shadows_placed_runners() {
+        let mut base = FilterSet::parse_toml(BUILD_TOML).unwrap();
+        let repo = FilterSet::parse_toml(
+            r#"
+schema_version = 1
+[filters.my-build]
+description = "Repo override"
+commands = [{ program = "mytool", subcommands = ["build"] }]
+confirm_summary = ["^Done$"]
+hide_lines = ["^Step .*$"]
+note_label = "repo step"
+"#,
+        )
+        .unwrap();
+        base.merge(repo);
+        let out = "Step one_very_long_progress_line_here\nStep two_very_long_progress_line_here\nDone\n";
+        assert_eq!(base.shape("my-build", "mytool build", out).as_deref(), Some("[zygo: 2 repo step lines hidden]\nDone\n"));
+
+        let user_disable = FilterSet::parse_toml(
+            r#"
+schema_version = 1
+[filters.my-build]
+disabled = true
+"#,
+        )
+        .unwrap();
+        base.merge(user_disable);
+        assert_eq!(base.shape("my-build", "mytool build", out), None);
+
+        // Placed runners cannot be shadowed in TOML or via merge/shape_with
+        for placed in ["cargo-test", "pytest", "go-test", "js-test", "dedup"] {
+            let err = FilterSet::parse_toml(&format!(
+                    "schema_version = 1\n[filters.{placed}]\ncommands = [{{ program = \"echo\" }}]\nconfirm_summary = [\".*\"]\nhide_lines = [\".*\"]\nnote_label = \"bad\"\n"
+                ));
+            assert!(err.is_err(), "{placed} must not be shadowable");
+            assert!(!matches_with(&base, placed, "echo") || filters::matches(placed, "echo"));
+        }
+        assert_eq!(shape_with(&base, "js-test", "vitest", VITEST_PASSING), filters::shape("js-test", VITEST_PASSING));
+    }
+
+    #[test]
+    fn filter_set_rejects_invalid_schemas_and_regexes() {
+        for bad in [
+                "schema_version = 2\n",
+                "unknown_top = true\n",
+                "[filters.BadName]\ncommands = [{ program = \"x\" }]\nconfirm_summary = [\"ok\"]\nhide_lines = [\"n\"]\nnote_label = \"x\"\n",
+                "[filters.ok]\ncommands = []\nconfirm_summary = [\"ok\"]\nhide_lines = [\"n\"]\nnote_label = \"x\"\n",
+                "[filters.ok]\ncommands = [{ program = \"x\" }]\nconfirm_summary = [\"[\"]\nhide_lines = [\"n\"]\nnote_label = \"x\"\n",
+                "[filters.ok]\ncommands = [{ program = \"x\" }]\nconfirm_summary = [\"ok\"]\nhide_lines = [\"n\"]\nnote_label = \"Bad Label!\"\n",
+                "[filters.ok]\ncommands = [{ program = \"x\" }]\nconfirm_summary = [\"ok\"]\nhide_lines = [\"n\"]\nnote_label = \"ok\"\nextra_key = 1\n",
+                "[filters.ok]\ncommands = [{ program = \"x\" }]\nconfirm_summary = [\"ok\"]\nkeep_sections = [{ start = \"a\", end = \"never\" }]\nhide_lines = [\"n\"]\nnote_label = \"ok\"\n",
+            ] {
+                assert!(FilterSet::parse_toml(bad).is_err(), "expected error for:\n{bad}");
+            }
+    }
+
+    #[test]
+    fn filter_set_handles_edge_commands_sections_and_equality_no_growth() {
+        assert!(FilterSet::parse_toml("   \n").unwrap().is_empty());
+        let set = FilterSet::parse_toml(
+            r#"
+schema_version = 1
+
+[filters.multi]
+commands = [
+  { program = "gh", subcommands = ["pr checks", "run list"] },
+  { program = "cargo", subcommands = ["build"] },
+]
+confirm_summary = ["^Done$"]
+keep_sections = [
+  { start = "^---$", end = { pattern = "^---$" } },
+  { start = "^WARN:", end = "blank_line" },
+]
+hide_lines = ["^progress .*$"]
+note_label = "noise"
+"#,
+        )
+        .unwrap();
+        assert_eq!(set.names(), vec!["multi"]);
+        assert_eq!(set.len(), 1);
+        assert_eq!(set.get("multi").unwrap().note_label(), "noise");
+
+        let out = concat!(
+            "progress line_one_that_is_very_long_for_savings\n",
+            "---\n",
+            "progress inside_fenced_keep_block\n",
+            "WARN: overlap starts before fence ends\n",
+            "---\n",
+            "progress still_kept_by_overlapping_warn_block\n",
+            "\n",
+            "progress line_two_that_is_very_long_for_savings\n",
+            "Done\n",
+        );
+
+        // Multi-word subcommand & wrapper & option-before-subcommand matching
+        for cmd in [
+            "gh pr checks",
+            "gh -R org/repo pr checks",
+            "gh run list --limit 5",
+            "cargo --quiet build",
+            "cargo -Z unstable-options build",
+            "env -S 'cargo build'",
+            "sudo -u root timeout 10 cargo build",
+            "cargo build -m '--json'",
+        ] {
+            let got = set.shape("multi", cmd, out).unwrap_or_else(|| panic!("expected match for {cmd}"));
+            assert!(got.contains("[zygo: 2 noise lines hidden]"), "{cmd}");
+            assert!(got.contains("progress inside_fenced_keep_block"), "{cmd}");
+            assert!(got.contains("progress still_kept_by_overlapping_warn_block"), "{cmd}");
+        }
+
+        // Non-matching subcommands, structured flags, dynamic words, unsure parse
+        for cmd in [
+            "gh pr view",
+            "gh run view",
+            "cargo --flag=val run build",
+            "cargo build --message-format json",
+            "cargo build -o json",
+            "cargo build $FLAGS",
+            "cargo build $(echo x)",
+            "cargo build \"unclosed",
+        ] {
+            assert_eq!(set.shape("multi", cmd, out), None, "expected None for {cmd}");
+        }
+
+        // Exact equality no-growth boundary: note `[zygo: 1 noise lines hidden]\n` is 29 bytes
+        let note = "[zygo: 1 noise lines hidden]\n";
+        assert_eq!(note.len(), 29);
+        let eq_line = format!("progress {}\nDone\n", "x".repeat(29 - "progress \n".len()));
+        assert_eq!(set.shape("multi", "cargo build", &eq_line), None);
+        let gt_line = format!("progress {}\nDone\n", "x".repeat(30 - "progress \n".len()));
+        assert_eq!(set.shape("multi", "cargo build", &gt_line).as_deref(), Some("[zygo: 1 noise lines hidden]\nDone\n"));
+
+        // load_filter_set helper
+        assert!(super::load_filter_set(BUILD_TOML, "bad [ toml").is_err());
+        let loaded = super::load_filter_set(BUILD_TOML, "").unwrap();
+        assert_eq!(loaded.names(), vec!["my-build"]);
+    }
+
+    #[test]
+    fn jstest_preserves_mixed_runner_sections_and_jest_summary_fail() {
+        // Jest Summary of all failing tests & Vitest Unhandled Errors
+        let jest_sum_fail = concat!(
+            "PASS src/packages/core/first_passing_suite.test.ts\n",
+            "PASS src/packages/core/second_passing_suite.test.ts\n",
+            "FAIL src/bad.test.ts\n",
+            "Summary of all failing tests\n",
+            "FAIL src/bad.test.ts\n",
+            "  ● bad > fails\n",
+            "    ✓ diff inside summary of failing tests\n",
+            "Test Suites: 1 failed, 2 passed, 3 total\n",
+            "Tests:       1 failed, 2 passed, 3 total\n",
+        );
+        let (out, _) = jstest(jest_sum_fail).unwrap();
+        assert!(!out.contains("first_passing_suite.test.ts"));
+        assert!(!out.contains("second_passing_suite.test.ts"));
+        assert!(out.contains("    ✓ diff inside summary of failing tests"));
+
+        // Cross-runner protection via `other_sections`: libtest failure block containing a passing Vitest line
+        let mixed = concat!(
+            "running 1 test\n",
+            "test boom ... FAILED\n",
+            "---- boom stdout ----\n",
+            " ✓ inner/captured.test.ts (2 tests) 4ms\n",
+            "failures:\n",
+            "    boom\n",
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
+            " ✓ outer/passing_suite_alpha.test.ts (3 tests) 5ms\n",
+            " ✓ outer/passing_suite_beta.test.ts (4 tests) 6ms\n",
+            " Test Files  2 passed (2)\n",
+            "      Tests  7 passed (7)\n",
+        );
+        let (out, _, shaper) = view(mixed, &[Runner::JsTest, Runner::Libtest]).unwrap();
+        assert_eq!(shaper, Shaper::JsTest);
+        assert!(out.contains(" ✓ inner/captured.test.ts (2 tests) 4ms"));
+        assert!(!out.contains("outer/passing_suite_alpha.test.ts"));
+        assert!(!out.contains("outer/passing_suite_beta.test.ts"));
+        assert_eq!(super::runner::decide(Runner::JsTest, " ✓ a.ts\n"), None);
+        let bare = " Test Files  0 passed (0)\n      Tests  0 passed (0)\n";
+        assert_eq!(super::runner::decide(Runner::JsTest, bare).as_deref(), Some(bare));
+    }
+}
+
+#[cfg(test)]
+mod th5_tests {
+    use super::toml_filter::FilterSet;
+    use super::BUILTIN_FILTERS_TOML;
+    use super::{matches_with, shape_with};
+
+    const BUILTIN_NAMES: &[&str] = &[
+        "cargo-build",
+        "js-install",
+        "py-install",
+        "tsc",
+        "eslint",
+        "biome",
+        "ruff",
+        "mypy",
+        "golangci-lint",
+        "docker-build",
+        "terraform-plan",
+        "gh-checks",
+    ];
+
+    #[test]
+    fn builtin_filters_toml_parses_all_12_filters_and_matches_manifest() {
+        assert!(!BUILTIN_FILTERS_TOML.trim().is_empty(), "BUILTIN_FILTERS_TOML must not be empty");
+        let set = FilterSet::parse_toml(BUILTIN_FILTERS_TOML).expect("BUILTIN_FILTERS_TOML must parse");
+        let manifest = include_str!("../zygo/plugin.toml");
+        for name in BUILTIN_NAMES {
+            assert!(set.get(name).is_some(), "missing built-in filter {name}");
+            assert!(manifest.contains(&format!("\"{name}\"")), "manifest missing {name}");
+        }
+        assert_eq!(set.len(), BUILTIN_NAMES.len());
+    }
+
+    #[test]
+    fn cargo_build_skips_cargo_run_and_does_not_double_count_after_cargo_test() {
+        let set = FilterSet::parse_toml(BUILTIN_FILTERS_TOML).expect("BUILTIN_FILTERS_TOML must parse");
+        let build_out = concat!(
+            "   Compiling serde v1.0.228\n",
+            "   Compiling toml v1.2.1\n",
+            "   Compiling regex v1.13.2\n",
+            "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.20s\n",
+        );
+        assert!(!matches_with(&set, "cargo-build", "cargo run"));
+        assert!(!matches_with(&set, "cargo-build", "cargo run -- --help"));
+        assert_eq!(shape_with(&set, "cargo-build", "cargo run", build_out), None);
+        assert!(matches_with(&set, "cargo-build", "cargo build"));
+        assert!(matches_with(&set, "cargo-build", "cargo check"));
+        assert!(matches_with(&set, "cargo-build", "cargo clippy"));
+        assert!(shape_with(&set, "cargo-build", "cargo build", build_out).is_some());
+
+        // Compound command: cargo-test runs first and produces build progress + test notes.
+        let compound_after_libtest = concat!(
+            "[zygo: 3 build progress lines hidden]\n",
+            "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.80s\n",
+            "running 2 tests\n",
+            "[zygo: 2 passed and 0 ignored test lines hidden]\n",
+            "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
+        );
+        assert_eq!(shape_with(&set, "cargo-build", "cargo build && cargo test", compound_after_libtest), None);
     }
 }
