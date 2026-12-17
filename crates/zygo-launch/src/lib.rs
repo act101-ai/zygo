@@ -1,6 +1,7 @@
 pub mod adapter;
 pub mod client;
 pub mod env;
+pub mod exit_summary;
 pub mod gate;
 pub mod launch_mode;
 pub mod launcher;

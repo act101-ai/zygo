@@ -347,6 +347,7 @@ impl Launcher {
     /// The launch; returns the process exit code and records the rest of the outcome in `marks`.
     fn launch(adapter: &dyn AgentAdapter, mut opts: LaunchOpts, marks: &Marks) -> i32 {
         let on_session = opts.on_session.take();
+        let orig_args = opts.args.clone();
         // The tokens of a member pre-assign that this launch added to `opts.args`; a `NotMember` callback removes them
         // (AU34; M3 diff review round 2, finding 3). A user's own session argument is never in this range.
         let mut preassigned: Option<std::ops::Range<usize>> = None;
@@ -560,6 +561,7 @@ impl Launcher {
             }
         };
         // A§5.5 (A-D20, A-D31): the applied profile's Claude account, before the proxy and the session.
+        let initial_config_dir = crate::exit_summary::effective_config_dir(adapter.agent(), &opts.env, &opts.cwd);
         if let Err(line) = claude_account(adapter.agent(), profile.as_ref(), &mut opts) {
             out.line(&line);
             return 2;
@@ -761,6 +763,8 @@ impl Launcher {
             sd.append_log(&zygo_plugins::check::esc(n));
         }
         let session = grant.session.clone();
+        let applied_profile = profile.as_ref().filter(|_| grant.profile_warning.is_none()).map(|p| p.name.clone());
+        let summary_cfg = cfg.clone();
         // D91 (f): what the client exit line needs, taken before `cfg` and `agent_version` move into the session.
         let client = ClientExit {
             spec: adapter.agent().spec(),
@@ -791,7 +795,9 @@ impl Launcher {
         let code = s.run(adapter, marks);
         // Restore design §4.2, D4: before the enlistment end and `finish`; a clean ending deletes the record, any other
         // stores the ending. A launcher that is killed here leaves the record with no ending.
+        let mut restored_agent_session = None;
         if let Some(open) = marks.restore.take() {
+            restored_agent_session = open.agent_session();
             if let Err(why) = open.end(code, marks.signal.get(), signals::received_signal()) {
                 out.line(&format!("zygo: could not save the restore record: {}", zygo_plugins::check::esc(&why.to_string())));
             }
@@ -815,6 +821,46 @@ impl Launcher {
         // drops at the end), so `received` is read from it directly.
         let (spawned, received) = (marks.spawned.get(), signals::received());
         let tty = stderr_is_tty(&opts);
+        if crate::exit_summary::should_print(tty, spawned, received, adapter.agent().spec().is_print(&orig_args)) {
+            let summary_input = crate::exit_summary::SummaryInput {
+                session: &session,
+                agent: adapter.agent(),
+                profile: applied_profile.as_deref(),
+                duration: marks.ran.get(),
+            };
+            let resume_input = crate::exit_summary::ResumeInput {
+                profile: applied_profile.as_deref(),
+                server: opts.server.as_deref(),
+                compact: opts.compact,
+                statusline_program: opts.statusline_program.as_deref(),
+                learn_capture: opts.learn_capture,
+                yolo: opts.yolo,
+                config_dir: initial_config_dir.as_deref(),
+                name: opts.enlist_name.as_deref(),
+                orig_args: &orig_args,
+                cwd: &opts.cwd,
+            };
+            let agent_session = crate::exit_summary::resolve_agent_session(
+                adapter.agent(),
+                &session,
+                restored_agent_session,
+                opts.member.as_ref(),
+                &opts.paths,
+                opts.agent_session.as_ref(),
+                &orig_args,
+            );
+            let style = crate::exit_summary::SummaryStyle::from_env(&opts.env, summary_cfg.config.statusline.settings().0.icons);
+            for l in crate::exit_summary::collect_and_format(
+                &opts.paths,
+                &summary_cfg.config.catalog,
+                &summary_input,
+                &resume_input,
+                agent_session.as_deref(),
+                style,
+            ) {
+                out.line(&l);
+            }
+        }
         let state = || read_zygo(&opts.paths.cache_dir);
         if let Some(l) = exit_notice(tty, spawned, received, state, env!("CARGO_PKG_VERSION"), opts.newer) {
             out.line(&l);
