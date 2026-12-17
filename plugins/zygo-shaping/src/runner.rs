@@ -74,6 +74,45 @@ static PY_FAILURE_ANY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^=+ (
 static GO_OWNER_ANY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^=== (RUN|PAUSE|CONT|NAME)[ \t]+\S+$|^[ \t]*--- (PASS|FAIL|SKIP): \S+ \(.*\)$").unwrap());
 
+/// A Jest passing suite line `^PASS\s+\S` (D9).
+static JEST_PASS_SUITE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^PASS[ \t]+\S").unwrap());
+
+/// A Vitest passing suite or Vitest/Jest verbose passing test line (D9).
+static JS_PASS_TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]*[✓✔√][ \t]+\S").unwrap());
+
+/// A Jest or Vitest test-file / test-count summary line (D9).
+static JS_SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?m)^(?:(?:Test Suites|Tests):[ \t]+.*\b[0-9]+ (?:passed|failed|skipped|todo|total)\b|[ \t]*(?:Test Files|Tests)[ \t]+.*\b[0-9]+ (?:passed|failed|skipped|todo)\b)",
+    )
+    .unwrap()
+});
+
+/// A Vitest failure section header (`⎯⎯⎯ Failed Tests/Suites/Unhandled Errors ...`).
+static VITEST_FAIL_SECTION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[ \t]*⎯+[ \t]*(?:Failed Tests|Failed Suites|Unhandled Errors)\b").unwrap());
+
+/// A Vitest summary line that ends a Vitest failure section.
+static VITEST_SUMMARY_STOP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]*(?:Test Files|Tests)[ \t]+").unwrap());
+
+/// A Jest failure detail header (`  ● ...`).
+static JEST_FAIL_DETAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]*●[ \t]+\S").unwrap());
+
+/// A Jest `Summary of all failing tests` header.
+static JEST_SUMMARY_FAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Summary of all failing tests$").unwrap());
+
+/// A Jest suite boundary (`PASS`/`FAIL`) or summary line that ends a per-suite `●` block.
+static JEST_SUITE_OR_SUMMARY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:(?:PASS|FAIL)[ \t]+\S|(?:Test Suites|Tests):[ \t]+|Ran all test suites\.)").unwrap());
+
+/// A Jest summary line that ends `Summary of all failing tests`.
+static JEST_SUMMARY_STOP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(?:Test Suites|Tests):[ \t]+|Ran all test suites\.)").unwrap());
+
+/// Whether `text` may have any `js-test` failure section line.
+static JS_FAIL_SECTION_ANY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^(?:[ \t]*⎯+[ \t]*(?:Failed Tests|Failed Suites|Unhandled Errors)\b|[ \t]*●[ \t]+\S|Summary of all failing tests$)").unwrap()
+});
+
 /// The last line of `text`, without one final `\n` (O§7.6 "a last line"). A text that ends in a blank line
 /// has an empty last line.
 fn last_line(text: &str) -> &str {
@@ -146,6 +185,15 @@ pub const RUNNERS: &[RunnerRow] = &[
         may_have_section: gotest_may_have_section,
         view: gotest_kept,
     },
+    RunnerRow {
+        id: Runner::JsTest,
+        shaper: Shaper::JsTest,
+        hidden_by: jstest_hidden_by,
+        has_summary: jstest_has_summary,
+        section: jstest_section,
+        may_have_section: jstest_may_have_section,
+        view: jstest_kept,
+    },
 ];
 
 fn libtest_hidden_by(line: &str) -> bool {
@@ -160,6 +208,10 @@ fn gotest_hidden_by(line: &str) -> bool {
     GO_NO_TESTS.is_match(line)
 }
 
+fn jstest_hidden_by(line: &str) -> bool {
+    JEST_PASS_SUITE.is_match(line) || JS_PASS_TEST.is_match(line)
+}
+
 fn libtest_has_summary(text: &str) -> bool {
     SUMMARY.is_match(text)
 }
@@ -170,6 +222,10 @@ fn pytest_has_summary(text: &str) -> bool {
 
 fn gotest_has_summary(text: &str) -> bool {
     GO_SUMMARY.is_match(text)
+}
+
+fn jstest_has_summary(text: &str) -> bool {
+    JS_SUMMARY.is_match(text)
 }
 
 fn libtest_section(text: &str) -> Vec<bool> {
@@ -203,6 +259,34 @@ fn gotest_section(text: &str) -> Vec<bool> {
     go_lines(text).into_iter().map(|g| g == GoLine::Kept).collect()
 }
 
+fn jstest_section(text: &str) -> Vec<bool> {
+    let (mut jest_detail, mut jest_summary_fail, mut vitest_fail) = (false, false, false);
+    text.split_inclusive('\n')
+        .map(|line| {
+            let bare = line.strip_suffix('\n').unwrap_or(line);
+            if JEST_SUITE_OR_SUMMARY.is_match(bare) {
+                jest_detail = false;
+            }
+            if JEST_SUMMARY_STOP.is_match(bare) {
+                jest_summary_fail = false;
+            }
+            if VITEST_SUMMARY_STOP.is_match(bare) {
+                vitest_fail = false;
+            }
+            if JEST_FAIL_DETAIL.is_match(bare) {
+                jest_detail = true;
+            }
+            if JEST_SUMMARY_FAIL.is_match(bare) {
+                jest_summary_fail = true;
+            }
+            if VITEST_FAIL_SECTION.is_match(bare) {
+                vitest_fail = true;
+            }
+            jest_detail || jest_summary_fail || vitest_fail
+        })
+        .collect()
+}
+
 fn libtest_may_have_section(text: &str) -> bool {
     text.contains("failures:") || text.contains("---- ") || TEST_FAILED_ANY.is_match(text)
 }
@@ -213,6 +297,10 @@ fn pytest_may_have_section(text: &str) -> bool {
 
 fn gotest_may_have_section(text: &str) -> bool {
     GO_OWNER_ANY.is_match(text)
+}
+
+fn jstest_may_have_section(text: &str) -> bool {
+    JS_FAIL_SECTION_ANY.is_match(text)
 }
 
 /// Whether `text` has the summary that confirms the runner `r` (O§7.6).
@@ -581,6 +669,51 @@ fn gotest_kept(text: &str, keep: &[bool]) -> Option<(String, Vec<Step>)> {
             P::Line(l) => out.push_str(l),
             P::Passed => out.push_str(&format!("[zygo: {tests} lines of passed tests hidden]\n")),
             P::NoTests => out.push_str(&format!("[zygo: {no_tests} packages with no test files hidden]\n")),
+        }
+    }
+    if out.len() >= text.len() {
+        return None;
+    }
+    Some((out, vec![Step::PassedTestsHidden]))
+}
+
+/// The `js-test` (`vitest` and `jest`) view of `text` (D9): requires the runner's test-file or test-count summary
+/// line, hides passing suite and passing test lines into `[zygo: <n> passing suite or test lines hidden]` at the
+/// position of the first hidden line, and preserves failed suite blocks, assertion diffs, stack traces, attached
+/// console output, and the summary block. `None` when no summary confirms, nothing is hidden, or the view is not
+/// shorter than `text`.
+pub fn jstest(text: &str) -> Option<(String, Vec<Step>)> {
+    jstest_kept(text, &[])
+}
+
+/// `jstest`, where no line with `keep` set is hidden (O§7.6, another runner's failure section).
+fn jstest_kept(text: &str, keep: &[bool]) -> Option<(String, Vec<Step>)> {
+    if !jstest_has_summary(text) {
+        return None;
+    }
+    let own_keep = jstest_section(text);
+    let mut pieces: Vec<Option<&str>> = Vec::new();
+    let mut hidden = 0usize;
+    for (i, line) in text.split_inclusive('\n').enumerate() {
+        let kept = keep.get(i) == Some(&true) || own_keep.get(i) == Some(&true);
+        let bare = line.strip_suffix('\n').unwrap_or(line);
+        if kept || !hidden_by(Runner::JsTest, bare) {
+            pieces.push(Some(line));
+        } else {
+            if hidden == 0 {
+                pieces.push(None);
+            }
+            hidden += 1;
+        }
+    }
+    if hidden == 0 {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    for p in pieces {
+        match p {
+            Some(l) => out.push_str(l),
+            None => out.push_str(&format!("[zygo: {hidden} passing suite or test lines hidden]\n")),
         }
     }
     if out.len() >= text.len() {
