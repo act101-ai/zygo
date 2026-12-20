@@ -23,7 +23,7 @@
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
 | N1 | Shared catalog price lookup with built-in fallback and `Prices::row_cost` in `zygo-config` | — | DONE | implementation | 8921d0fa; acceptance pass |
-| N2 | `ProxyHandle::shutdown_and_status` final spend handoff in `zygo-proxy` | — | IN-PROGRESS | implementation | wt .worktrees/notional-cost/N2; attempts=0 |
+| N2 | `ProxyHandle::shutdown_and_status` final spend handoff in `zygo-proxy` | — | DONE | implementation | 408a1faa; acceptance pass |
 | N3 | Unified notional/billed cost rollup and `format_cost` in `zygo-usage` | — | DONE | judgment | 1e4c1c8d; acceptance pass |
 | N4 | Live proxy handoff and unified cost rendering in `zygo-launch` exit summary | N1, N2, N3 | TODO | judgment | — |
 | N5 | Unified notional cost and JSON fields across `zygo usage` surfaces | N1, N3 | IN-PROGRESS | implementation | wt .worktrees/notional-cost/N5; attempts=0 |
