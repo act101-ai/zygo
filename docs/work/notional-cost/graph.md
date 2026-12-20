@@ -34,3 +34,4 @@
 |------|-------|
 | 2026-12-19 | Graph created from design.md. |
 | 2026-12-19 | completion review: b1d420bb |
+| 2026-12-19 | medium fixes verified: 229b92c4 |
