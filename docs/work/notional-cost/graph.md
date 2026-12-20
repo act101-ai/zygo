@@ -33,3 +33,4 @@
 | Date | Event |
 |------|-------|
 | 2026-12-19 | Graph created from design.md. |
+| 2026-12-19 | completion review: b1d420bb |
