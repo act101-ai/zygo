@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use anyhow::anyhow;
@@ -10,7 +10,7 @@ use zygo_mcp::tools::TOOLS;
 use zygo_plugin_host::{Call, Count, Outcome, Point, Reply};
 use zygo_plugins::check::esc;
 use zygo_usage::module_metrics::{MetricValue, ModuleReport, NO_METRIC_ROWS};
-use zygo_usage::{plugin_set_id, query, DailyRow, Filter, PluginSetUsage, Rates, Savings, Store, Summary};
+use zygo_usage::{format_cost, plugin_set_id, query, DailyRow, Filter, PluginSetUsage, Rates, Savings, Store, Summary};
 use zygo_work::report::parse_since;
 
 use zygo_config::keys::default_store;
@@ -172,12 +172,12 @@ fn daily_text(scope: &str, days: &[DailyRow], priced: bool) -> String {
     o.push_str("\ndaily (UTC):");
     for d in days {
         let avoided = if priced { usd(d.spend_avoided_usd) } else { "unknown".to_string() };
+        let cost = format_cost(d.estimated_usd, d.cost_notional, d.requests_with_tokens, d.cost_unpriced);
         let _ = write!(
             o,
-            "\n  {}: {} requests, ${:.4}, {} bytes trimmed, {} bytes read back, {} net tokens kept out, {avoided} avoided, {} unshaped bytes",
+            "\n  {}: {} requests, {cost}, {} bytes trimmed, {} bytes read back, {} net tokens kept out, {avoided} avoided, {} unshaped bytes",
             esc(&d.day),
             d.requests,
-            d.estimated_usd,
             d.bytes_trimmed,
             d.bytes_read_back,
             d.kept_out_tokens,
@@ -206,12 +206,15 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
     let merged = base(ctx, "usage", None, None).ok();
     let catalog = merged.as_ref().map(|m| &m.config.catalog);
     let price = |m: &str, pv: &str, n: u64| catalog.and_then(|c| rates(c, m, pv, n));
+    let row_cost = |model: &str, provider: &str, input: u64, output: u64, cache_read: u64, cache_write: u64| {
+        catalog.and_then(|c| c.notional_prices(model, provider)).and_then(|p| p.row_cost(input, output, cache_read, cache_write))
+    };
     let fail = |e: anyhow::Error| anyhow!("zygo usage: {}", esc(&e.to_string()));
     let f = Filter { session, since };
     if a.plugins {
         // As `--modules`: no database gives no group and makes no file.
         let groups = if ctx.paths.usage_db.exists() {
-            Store::open_read_only(&ctx.paths.usage_db).and_then(|st| plugin_groups(&st, &f)).map_err(fail)?
+            Store::open_read_only(&ctx.paths.usage_db).and_then(|st| query::plugin_sets_priced(&st, &f, &row_cost)).map_err(fail)?
         } else {
             vec![]
         };
@@ -228,6 +231,8 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
                         "cache_read_tokens": g.cache_read_tokens,
                         "cache_write_tokens": g.cache_write_tokens,
                         "estimated_usd": g.estimated_usd,
+                        "cost_notional": g.cost_notional,
+                        "cost_unpriced": g.cost_unpriced,
                         "latency_ms": g.latency_ms,
                     })
                 })
@@ -252,7 +257,7 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
     }
     if a.daily {
         let days = if ctx.paths.usage_db.exists() {
-            Store::open_read_only(&ctx.paths.usage_db).and_then(|st| st.daily_report(&f, &price)).map_err(fail)?
+            Store::open_read_only(&ctx.paths.usage_db).and_then(|st| st.daily_report_priced(&f, &price, &row_cost)).map_err(fail)?
         } else {
             vec![]
         };
@@ -262,7 +267,7 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
         return Ok(daily_text(&scope, &days, catalog.is_some()));
     }
     let (s, v) = if ctx.paths.usage_db.exists() {
-        Store::open_read_only(&ctx.paths.usage_db).and_then(|st| st.report(&f, &price)).map_err(fail)?
+        Store::open_read_only(&ctx.paths.usage_db).and_then(|st| st.report_priced(&f, &price, &row_cost)).map_err(fail)?
     } else {
         (Summary::default(), Savings::default())
     };
@@ -280,6 +285,8 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
                     "cache_read_tokens": r.cache_read_tokens,
                     "cache_write_tokens": r.cache_write_tokens,
                     "estimated_usd": r.estimated_usd,
+                    "cost_notional": r.cost_notional,
+                    "cost_unpriced": r.cost_unpriced,
                 })
             })
             .collect();
@@ -305,6 +312,8 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
             "cache_write_tokens": s.cache_write_tokens,
             "cache_read_share": s.cache_read_share,
             "estimated_usd": s.estimated_usd,
+            "cost_notional": s.cost_notional,
+            "cost_unpriced": s.cost_unpriced,
             "bytes_trimmed": s.bytes_trimmed,
             "tokens_trimmed_estimate": s.bytes_trimmed.div_ceil(BYTES_PER_TOKEN),
             "compaction_signals": s.compaction_signals,
@@ -323,7 +332,12 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
         "tokens: {} in, {} out, {} cache read, {} cache write",
         s.input_tokens, s.output_tokens, s.cache_read_tokens, s.cache_write_tokens
     );
-    let _ = writeln!(o, "cache read share: {}\nestimated cost: ${:.4}", pct(share), s.estimated_usd);
+    let _ = writeln!(
+        o,
+        "cache read share: {}\nestimated cost: {}",
+        pct(share),
+        format_cost(s.estimated_usd, s.cost_notional, s.requests_with_tokens, s.cost_unpriced)
+    );
     // AU26: the exact byte count stays; the estimate is `ceil(bytes ÷ BYTES_PER_TOKEN)` (H§6.6), as the status line shows it.
     let _ = writeln!(o, "bytes trimmed: {}\ntokens trimmed (estimate): {}", s.bytes_trimmed, s.bytes_trimmed.div_ceil(BYTES_PER_TOKEN));
     savings_lines(&mut o, &v, catalog.is_some());
@@ -337,14 +351,14 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>) -> anyhow:
             let role = if r.role.is_empty() { "-".to_string() } else { esc(&r.role) };
             let _ = write!(
                 o,
-                "\n  {role} {}: {} requests, {} in, {} out, {} cache read, {} cache write, ${:.4}",
+                "\n  {role} {}: {} requests, {} in, {} out, {} cache read, {} cache write, {}",
                 esc(&r.model),
                 r.requests,
                 r.input_tokens,
                 r.output_tokens,
                 r.cache_read_tokens,
                 r.cache_write_tokens,
-                r.estimated_usd
+                format_cost(r.estimated_usd, r.cost_notional, r.requests_with_tokens, r.cost_unpriced)
             );
         }
     }
@@ -516,37 +530,17 @@ fn plugin_tool_blocks() -> Vec<(&'static str, Vec<&'static str>)> {
     blocks
 }
 
-/// The groups of `zygo usage --plugins` for `f` (PH§6.8, D20). With no session this is `query::plugin_sets`; with a
-/// session, the session's request rows with `ts >= since` are grouped here the same way (sorted by set id, `None`
-/// first), and each set's plugins come from `query::plugin_sets`.
-fn plugin_groups(store: &Store, f: &Filter) -> anyhow::Result<Vec<PluginSetUsage>> {
-    let Some(session) = &f.session else { return query::plugin_sets(store, f.since) };
-    let mut by_set: BTreeMap<Option<String>, PluginSetUsage> = BTreeMap::new();
-    for r in store.requests_for_session(session)?.into_iter().filter(|r| f.since.is_none_or(|s| r.ts >= s)) {
-        let g = by_set.entry(r.plugin_set.clone()).or_insert_with(|| PluginSetUsage { plugin_set: r.plugin_set.clone(), ..Default::default() });
-        g.requests += 1;
-        g.input_tokens += r.input_tokens;
-        g.output_tokens += r.output_tokens;
-        g.cache_read_tokens += r.cache_read_tokens;
-        g.cache_write_tokens += r.cache_write_tokens;
-        g.estimated_usd += r.estimated_usd;
-        g.latency_ms += r.latency_ms;
-    }
-    if by_set.keys().any(Option::is_some) {
-        for all in query::plugin_sets(store, None)? {
-            if let Some(g) = by_set.get_mut(&all.plugin_set) {
-                g.plugins = all.plugins;
-            }
-        }
-    }
-    Ok(by_set.into_values().collect())
-}
-
-/// The figures of one group: `requests, in, out, cache read, cache write, $cost, ms`.
+/// The figures of one group: `requests, in, out, cache read, cache write, cost, ms`.
 fn plugin_figures(g: &PluginSetUsage) -> String {
     format!(
-        "{} requests, {} in, {} out, {} cache read, {} cache write, ${:.4}, {} ms",
-        g.requests, g.input_tokens, g.output_tokens, g.cache_read_tokens, g.cache_write_tokens, g.estimated_usd, g.latency_ms
+        "{} requests, {} in, {} out, {} cache read, {} cache write, {}, {} ms",
+        g.requests,
+        g.input_tokens,
+        g.output_tokens,
+        g.cache_read_tokens,
+        g.cache_write_tokens,
+        format_cost(g.estimated_usd, g.cost_notional, g.requests_with_tokens, g.cost_unpriced),
+        g.latency_ms
     )
 }
 
@@ -558,6 +552,9 @@ fn add_figures(sum: &mut PluginSetUsage, g: &PluginSetUsage) {
     sum.cache_read_tokens += g.cache_read_tokens;
     sum.cache_write_tokens += g.cache_write_tokens;
     sum.estimated_usd += g.estimated_usd;
+    sum.cost_notional |= g.cost_notional;
+    sum.requests_with_tokens += g.requests_with_tokens;
+    sum.cost_unpriced += g.cost_unpriced;
     sum.latency_ms += g.latency_ms;
 }
 

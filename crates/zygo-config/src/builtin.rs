@@ -1,5 +1,6 @@
 //! Layer 1 of §6.1: catalog, roles, prompts, redaction patterns, schema rules, agent minimums.
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use semver::Version;
 use serde::Deserialize;
@@ -49,6 +50,12 @@ pub fn defaults() -> Config {
     }
     c.join_routes();
     c
+}
+
+/// The built-in catalog (`defaults().catalog`, routes joined), initialized once on first use.
+pub fn catalog() -> &'static Catalog {
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+    CATALOG.get_or_init(|| defaults().catalog)
 }
 
 /// The built-in `[[schema_rule]]` set in its fixed order, parsed from `data/schema_rules.toml`.

@@ -159,7 +159,7 @@ fn usage_plugins_set_with_no_stored_rows_and_empty_set() {
     assert!(out.contains(&format!("  set {}: no plugins\n    1 requests, 2 in,", short(&empty))), "{out}");
     assert!(out.contains("  set f00dfeedcafe: plugins not stored\n    1 requests, 4 in,"), "{out}");
     // The core-only set counts as without; a set whose plugins are not stored counts in neither figure.
-    assert!(out.ends_with("  alpha:\n    with: 1 requests, 1 in, 0 out, 0 cache read, 0 cache write, $0.0000, 1 ms\n    without: 1 requests, 2 in, 0 out, 0 cache read, 0 cache write, $0.0000, 2 ms"), "{out}");
+    assert!(out.ends_with("  alpha:\n    with: 1 requests, 1 in, 0 out, 0 cache read, 0 cache write, $?, 1 ms\n    without: 1 requests, 2 in, 0 out, 0 cache read, 0 cache write, $?, 2 ms"), "{out}");
 }
 
 #[test]
@@ -217,4 +217,148 @@ fn usage_plugins_session_and_since_filter_the_rows() {
         run(&p, &["--plugins", "--session", "S9"], None).unwrap(),
         "scope: session S9\nby plugin set: none\nby plugin, with and without: none"
     );
+}
+
+#[test]
+fn usage_plugins_notional_unpriced_partial_and_json() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    std::fs::write(
+        &p.config_file,
+        "[[model]]\nid = \"m1\"\n[model.facts]\nreasoning = \"always\"\neffort_levels = [\"low\"]\ncontext_window = 200000\nmax_output_tokens = 64000\n[[model.route]]\nprovider = \"p1\"\nupstream_model = \"u\"\n[model.route.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.4\ncache_write = 8.0\ncache_write_5m = 5.0\n[provider.p1]\nbase_url = \"https://p.example.invalid\"\ndialects = [\"anthropic\"]\n",
+    )
+    .unwrap();
+    let s = Store::open(&p.usage_db).unwrap();
+    let (a, bb) = sets(&s);
+    let empty = s.insert_plugin_set(&[]).unwrap();
+    let b = b();
+    // Set A: passthrough priced row on m1 (1000*4 + 2000*5 = 14000 / 1e6 = 0.0140) -> ≈$0.0140
+    s.insert_request(&RequestRow {
+        ts: b + 10,
+        session: "S1".into(),
+        model: "m1".into(),
+        provider: "p1".into(),
+        passthrough: true,
+        input_tokens: 1_000,
+        cache_write_tokens: 2_000,
+        estimated_usd: 0.0,
+        latency_ms: 100,
+        plugin_set: Some(a.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    // Set B: billed $0.0500 + unpriced passthrough -> ≈$0.0500+
+    s.insert_request(&req("S2", b + 20, Some(&bb), [100, 10, 0, 0], 0.05, 200)).unwrap();
+    s.insert_request(&RequestRow {
+        ts: b + 21,
+        session: "S2".into(),
+        model: "unknown-m".into(),
+        passthrough: true,
+        input_tokens: 50,
+        estimated_usd: 0.0,
+        latency_ms: 50,
+        plugin_set: Some(bb.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    // Empty set: zero-token passthrough -> ≈$0.0000
+    s.insert_request(&RequestRow {
+        ts: b + 30,
+        session: "S3".into(),
+        model: "unknown-z".into(),
+        passthrough: true,
+        latency_ms: 10,
+        plugin_set: Some(empty.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    drop(s);
+
+    let out = run(&p, &["--plugins"], None).unwrap();
+    assert!(
+        out.contains(&format!("  set {}: alpha 1.0\n    1 requests, 1000 in, 0 out, 0 cache read, 2000 cache write, ≈$0.0140, 100 ms", short(&a))),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "  set {}: alpha 1.0, beta 2.0\n    2 requests, 150 in, 10 out, 0 cache read, 0 cache write, ≈$0.0500+, 250 ms",
+            short(&bb)
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  set {}: no plugins\n    1 requests, 0 in, 0 out, 0 cache read, 0 cache write, ≈$0.0000, 10 ms", short(&empty))),
+        "{out}"
+    );
+    // `with` / `without` merges cost_notional, requests_with_tokens, and cost_unpriced across sets.
+    assert!(out.contains("  alpha:\n    with: 3 requests, 1150 in, 10 out, 0 cache read, 2000 cache write, ≈$0.0640+, 350 ms\n    without: 1 requests, 0 in, 0 out, 0 cache read, 0 cache write, ≈$0.0000, 10 ms"), "{out}");
+    assert!(out.contains("  beta:\n    with: 2 requests, 150 in, 10 out, 0 cache read, 0 cache write, ≈$0.0500+, 250 ms\n    without: 2 requests, 1000 in, 0 out, 0 cache read, 2000 cache write, ≈$0.0140, 110 ms"), "{out}");
+
+    // JSON fields on every plugin_sets item.
+    let j: serde_json::Value = serde_json::from_str(&run(&p, &["--plugins", "--json"], None).unwrap()).unwrap();
+    let items = j["plugin_sets"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    let find = |id: &str| items.iter().find(|it| it["plugin_set"] == id).unwrap();
+    let ja = find(&a);
+    assert!((ja["estimated_usd"].as_f64().unwrap() - 0.014).abs() < 1e-9);
+    assert_eq!(ja["cost_notional"], true);
+    assert_eq!(ja["cost_unpriced"], 0);
+    let jb = find(&bb);
+    assert!((jb["estimated_usd"].as_f64().unwrap() - 0.05).abs() < 1e-9);
+    assert_eq!(jb["cost_notional"], true);
+    assert_eq!(jb["cost_unpriced"], 1);
+    let je = find(&empty);
+    assert_eq!(je["estimated_usd"], 0.0);
+    assert_eq!(je["cost_notional"], true);
+    assert_eq!(je["cost_unpriced"], 0);
+
+    // --session filter applies through query::plugin_sets_priced.
+    let js: serde_json::Value = serde_json::from_str(&run(&p, &["--plugins", "--session", "S2", "--json"], None).unwrap()).unwrap();
+    let sitems = js["plugin_sets"].as_array().unwrap();
+    assert_eq!(sitems.len(), 1);
+    assert_eq!(sitems[0]["plugin_set"], bb);
+    assert_eq!(sitems[0]["cost_notional"], true);
+    assert_eq!(sitems[0]["cost_unpriced"], 1);
+    assert!((sitems[0]["estimated_usd"].as_f64().unwrap() - 0.05).abs() < 1e-9);
+}
+
+#[test]
+fn usage_plugins_team_builtin_fallback_and_broken_config() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let s = Store::open(&p.usage_db).unwrap();
+    let (a, _) = sets(&s);
+    // claude-fable-5-2 built-in: input=8.0, output=40.0 -> 1000*8 + 500*40 = 28000 / 1e6 = 0.0280
+    s.insert_request(&RequestRow {
+        ts: b() + 10,
+        session: "T1".into(),
+        model: "claude-fable-5-2".into(),
+        provider: "claude".into(),
+        token_label: Some("team".into()),
+        input_tokens: 1_000,
+        output_tokens: 500,
+        estimated_usd: 0.0,
+        latency_ms: 10,
+        plugin_set: Some(a.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    drop(s);
+
+    // No user config -> built-in fallback prices the team row.
+    let ok = run(&p, &["--plugins"], None).unwrap();
+    assert!(ok.contains("≈$0.0280, 10 ms"), "{ok}");
+    let j: serde_json::Value = serde_json::from_str(&run(&p, &["--plugins", "--json"], None).unwrap()).unwrap();
+    assert!((j["plugin_sets"][0]["estimated_usd"].as_f64().unwrap() - 0.028).abs() < 1e-9);
+    assert_eq!(j["plugin_sets"][0]["cost_notional"], true);
+    assert_eq!(j["plugin_sets"][0]["cost_unpriced"], 0);
+
+    // Broken user config -> pricer returns None, command still succeeds, prints ≈$?.
+    std::fs::write(&p.config_file, "[[model]\n").unwrap();
+    let broken = run(&p, &["--plugins"], None).unwrap();
+    assert!(broken.contains("≈$?, 10 ms"), "{broken}");
+    let jb: serde_json::Value = serde_json::from_str(&run(&p, &["--plugins", "--json"], None).unwrap()).unwrap();
+    assert_eq!(jb["plugin_sets"][0]["estimated_usd"], 0.0);
+    assert_eq!(jb["plugin_sets"][0]["cost_notional"], true);
+    assert_eq!(jb["plugin_sets"][0]["cost_unpriced"], 1);
 }

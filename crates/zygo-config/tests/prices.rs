@@ -476,3 +476,149 @@ fn h14_12_price_sanity_and_the_cache_write_split() {
     // Without the split all 2,000 use `cache_write`.
     close(p.cost(&TokenUsage { cache_write: 2_000, ..Default::default() }), 2_000.0 * 8.0 / 1e6);
 }
+
+// ---- notional-cost N1: shared catalog lookup and `Prices::row_cost` ----
+
+fn test_provider(name: &str, upstream_model: &str, price_usd_per_mtok: Option<Prices>) -> Provider {
+    Provider { name: name.into(), upstream_model: upstream_model.into(), price_usd_per_mtok, ..Default::default() }
+}
+
+fn test_row(id: &str, provider: Vec<Provider>) -> ModelRow {
+    ModelRow { id: id.into(), provider, ..Default::default() }
+}
+
+#[test]
+fn builtin_catalog_is_cached_and_matches_defaults() {
+    let a = zygo_config::builtin::catalog();
+    let b = zygo_config::builtin::catalog();
+    assert!(std::ptr::eq(a, b));
+    assert_eq!(a, &defaults().catalog);
+}
+
+#[test]
+fn find_model_matches_id_then_upstream_model_and_rejects_empty() {
+    let cat = Catalog(vec![
+        test_row("empty-row", vec![test_provider("p", "", Some(flat(1.0, 1.0, 1.0, 1.0)))]),
+        test_row("alias-first", vec![test_provider("p1", "shared-up", Some(flat(1.0, 1.0, 1.0, 1.0)))]),
+        test_row("alias-second", vec![test_provider("p2", "shared-up", Some(flat(2.0, 2.0, 2.0, 2.0)))]),
+        test_row("exact-shadow", vec![test_provider("p3", "vendor-x", Some(flat(3.0, 3.0, 3.0, 3.0)))]),
+        test_row("vendor-x", vec![test_provider("p4", "vendor-y", Some(flat(4.0, 4.0, 4.0, 4.0)))]),
+        test_row("", vec![test_provider("p5", "empty-id-up", Some(flat(5.0, 5.0, 5.0, 5.0)))]),
+    ]);
+
+    assert_eq!(cat.find_model("alias-first").map(|r| r.id.as_str()), Some("alias-first"));
+    // First row with a matching upstream_model wins.
+    assert_eq!(cat.find_model("shared-up").map(|r| r.id.as_str()), Some("alias-first"));
+    // Exact id match wins over an earlier row's upstream_model.
+    assert_eq!(cat.find_model("vendor-x").map(|r| r.id.as_str()), Some("vendor-x"));
+    // Empty query never matches empty id or empty upstream_model.
+    assert_eq!(cat.find_model(""), None);
+    assert_eq!(cat.find_model("no-such-model"), None);
+}
+
+#[test]
+fn route_prices_prefers_named_provider_then_first_priced_route() {
+    let first = flat(1.0, 2.0, 0.1, 0.5);
+    let second = flat(9.0, 18.0, 0.9, 4.5);
+    let empty_name = flat(99.0, 99.0, 99.0, 99.0);
+    let cat = Catalog(vec![
+        test_row(
+            "m",
+            vec![
+                test_provider("", "up-empty", Some(empty_name.clone())),
+                test_provider("sub", "up-m", None),
+                test_provider("p1", "up-m", Some(first.clone())),
+                test_provider("p2", "up-m", Some(second.clone())),
+            ],
+        ),
+        test_row("unpriced", vec![test_provider("sub", "up-unpriced", None)]),
+        test_row("stripped", vec![]),
+    ]);
+
+    // Non-empty priced provider beats earlier priced routes.
+    assert_eq!(cat.route_prices("m", "p2"), Some(&second));
+    assert_eq!(cat.route_prices("up-m", "p2"), Some(&second));
+    // Unpriced named provider falls back to the first priced route.
+    assert_eq!(cat.route_prices("m", "sub"), Some(&empty_name));
+    // Unknown or empty provider falls back to the first priced route (empty does not match `""` provider).
+    let cat_no_empty = Catalog(vec![test_row(
+        "m",
+        vec![test_provider("sub", "up-m", None), test_provider("p1", "up-m", Some(first.clone())), test_provider("p2", "up-m", Some(second.clone()))],
+    )]);
+    assert_eq!(cat_no_empty.route_prices("m", "other"), Some(&first));
+    assert_eq!(cat_no_empty.route_prices("m", ""), Some(&first));
+    assert_eq!(cat.route_prices("m", ""), Some(&empty_name));
+    // Confirm empty provider name does not take precedence over `first` when `""` is not first.
+    let cat_empty_last = Catalog(vec![test_row(
+        "m",
+        vec![test_provider("p1", "up-m", Some(first.clone())), test_provider("", "up-m", Some(flat(99.0, 99.0, 99.0, 99.0)))],
+    )]);
+    assert_eq!(cat_empty_last.route_prices("m", ""), Some(&first));
+    // Unpriced or stripped rows return None.
+    assert_eq!(cat.route_prices("unpriced", "sub"), None);
+    assert_eq!(cat.route_prices("stripped", "anthropic"), None);
+    assert_eq!(cat.route_prices("missing", "anthropic"), None);
+}
+
+#[test]
+fn notional_prices_prefers_merged_catalog_and_falls_back_to_builtin() {
+    let custom = flat(11.0, 22.0, 1.1, 5.5);
+    let merged = Catalog(vec![
+        test_row("claude-opus-5-5", vec![test_provider("custom", "claude-opus-5-5", Some(custom.clone()))]),
+        test_row("claude-sonnet-5-5", vec![test_provider("claude", "claude-sonnet-5-5", None)]),
+    ]);
+
+    // Merged catalog's priced route wins over the built-in price.
+    assert_eq!(merged.notional_prices("claude-opus-5-5", "custom"), Some(&custom));
+    assert_eq!(merged.notional_prices("claude-opus-5-5", "claude"), Some(&custom));
+    // Merged row with only unpriced routes falls back to built-in.
+    assert_eq!(merged.notional_prices("claude-sonnet-5-5", "claude"), Some(&builtin_prices("claude-sonnet-5-5")));
+    // Empty catalog falls back to built-in; unknown model remains None.
+    let empty = Catalog::default();
+    assert_eq!(empty.notional_prices("gpt-6.2-sol", "codex"), Some(&builtin_prices("gpt-6.2-sol")));
+    assert_eq!(empty.notional_prices("not-a-builtin-model", "anthropic"), None);
+
+    // Stripped team-mode catalog loaded through `load_with_builtin`.
+    let d = tempfile::Builder::new().prefix("zygo-n1-team-").tempdir().unwrap();
+    let p = d.path();
+    let team: toml::Table = toml::from_str("[[model]]\nid = \"claude-opus-5-5\"\ndialects = [\"anthropic\"]\n").unwrap();
+    let paths = Paths {
+        config_file: p.join("config.toml"),
+        cache_dir: p.join("cache"),
+        data_dir: p.join("data"),
+        sessions_dir: p.join("cache/sessions"),
+        marketplaces_dir: p.join("cache/marketplaces"),
+        plugin_store: p.join("data/plugins"),
+        approvals_file: p.join("data/approvals.toml"),
+        usage_db: p.join("data/usage.db"),
+    };
+    let m = load_with_builtin(&LoadContext { paths, repo: None, team: Some(team) }, toml::Table::new()).unwrap();
+    assert!(m.config.catalog.get("claude-opus-5-5").unwrap().from_team);
+    assert_eq!(m.config.catalog.route_prices("claude-opus-5-5", "anthropic"), None);
+    assert_eq!(m.config.catalog.notional_prices("claude-opus-5-5", "anthropic"), Some(&builtin_prices("claude-opus-5-5")));
+}
+
+#[test]
+fn row_cost_uses_cache_write_5m_and_long_context_tier() {
+    // claude-opus-5-5: input=4, output=20, cache_read=0.2, cache_write=8, cache_write_5m=5.
+    let opus = builtin_prices("claude-opus-5-5");
+    close(opus.row_cost(1_000, 500, 2_000, 1_000), (1_000.0 * 4.0 + 500.0 * 20.0 + 2_000.0 * 0.2 + 1_000.0 * 5.0) / 1e6);
+
+    // Without cache_write_5m, row_cost falls back to cache_write.
+    let gpt = builtin_prices("gpt-6.2-sol");
+    assert_eq!(gpt.cache_write_5m, None);
+    close(gpt.row_cost(1_000, 500, 2_000, 1_000), (1_000.0 * 2.0 + 500.0 * 10.0 + 2_000.0 * 0.1 + 1_000.0 * 2.5) / 1e6);
+
+    // claude-haiku-5-5: prompt threshold is 100,000; long_context has cache_write_5m=0.625.
+    let haiku = builtin_prices("claude-haiku-5-5");
+    // At threshold (60,000 + 30,000 + 10,000 = 100,000): base rates with base cache_write_5m (0.125).
+    close(haiku.row_cost(60_000, 2_000, 30_000, 10_000), (60_000.0 * 0.10 + 2_000.0 * 0.50 + 30_000.0 * 0.01 + 10_000.0 * 0.125) / 1e6);
+    // One token above (60,001 + 30,000 + 10,000 = 100,001): long_context rates with long cache_write_5m (0.625).
+    close(haiku.row_cost(60_001, 2_000, 30_000, 10_000), (60_001.0 * 0.50 + 2_000.0 * 2.50 + 30_000.0 * 0.05 + 10_000.0 * 0.625) / 1e6);
+
+    // Non-finite cost returns None.
+    assert_eq!(flat(f64::MAX, f64::MAX, 0.0, 0.0).row_cost(10, 10, 0, 0), None);
+    assert_eq!(flat(f64::NAN, 1.0, 1.0, 1.0).row_cost(1, 0, 0, 0), None);
+    // Zero usage costs 0.0.
+    assert_eq!(opus.row_cost(0, 0, 0, 0), Some(0.0));
+}

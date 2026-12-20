@@ -1338,3 +1338,202 @@ fn open_bounded_leaves_the_journal_mode_unchanged() {
     drop(s);
     assert_eq!(mode(&t.db()), before);
 }
+
+// ---- N3: unified notional/billed cost rollup and format_cost ----
+
+#[test]
+fn format_cost_matches_spec_across_all_states() {
+    // zero token-bearing requests
+    assert_eq!(format_cost(0.0, false, 0, 0), "$0.0000");
+    assert_eq!(format_cost(0.0, true, 0, 0), "≈$0.0000");
+    assert_eq!(format_cost(1.23, false, 0, 0), "$0.0000");
+    // all unpriced
+    assert_eq!(format_cost(0.0, false, 2, 2), "$?");
+    assert_eq!(format_cost(0.0, true, 2, 2), "≈$?");
+    // defensive: cost_unpriced > requests_with_tokens
+    assert_eq!(format_cost(0.0, false, 1, 3), "$?");
+    assert_eq!(format_cost(0.0, true, 1, 3), "≈$?");
+    // partially priced
+    assert_eq!(format_cost(0.12345, false, 3, 1), "$0.1235+");
+    assert_eq!(format_cost(0.12345, true, 3, 1), "≈$0.1235+");
+    assert_eq!(format_cost(0.0, true, 2, 1), "≈$0.0000+");
+    // all priced (including zero-rate)
+    assert_eq!(format_cost(0.12345, false, 3, 0), "$0.1235");
+    assert_eq!(format_cost(0.12345, true, 3, 0), "≈$0.1235");
+    assert_eq!(format_cost(0.0, false, 1, 0), "$0.0000");
+    assert_eq!(format_cost(0.0, true, 1, 0), "≈$0.0000");
+    // non-finite or negative guards
+    assert_eq!(format_cost(-0.0, false, 1, 0), "$0.0000");
+    assert_eq!(format_cost(-0.0, true, 2, 1), "≈$0.0000+");
+    assert_eq!(format_cost(-0.5, false, 1, 0), "$?");
+    assert_eq!(format_cost(f64::NAN, true, 1, 0), "≈$?");
+    assert_eq!(format_cost(f64::INFINITY, false, 2, 1), "$?");
+}
+
+#[test]
+fn report_priced_handles_billed_passthrough_mixed_team_zero_rate_unpriced_partial_and_zero_token() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    let calls = std::cell::Cell::new(0u64);
+    let table = std::collections::HashMap::from([
+        (("claude-sonnet", "anthropic"), 0.01_f64),
+        (("zero-model", "local"), 0.0_f64),
+        (("nan-model", "bad"), f64::NAN),
+        (("neg-model", "bad"), -1.0_f64),
+        (("inf-model", "bad"), f64::INFINITY),
+    ]);
+    let no_rates = |_: &str, _: &str, _: u64| None;
+    let pricer = |m: &str, p: &str, i: u64, o: u64, cr: u64, cw: u64| {
+        calls.set(calls.get() + 1);
+        table.get(&(m, p)).map(|&per_1k| {
+            let toks = (i + o + cr + cw) as f64;
+            if per_1k.is_finite() && per_1k >= 0.0 {
+                toks / 1000.0 * per_1k
+            } else {
+                per_1k
+            }
+        })
+    };
+
+    // Session "billed": API-key row with stored_usd > 0
+    s.insert_request(&r("billed", 1, "lead", "claude-sonnet", 100, 50, 0, 0, 0.25)).unwrap();
+    // Session "passthrough": login row with stored_usd == 0.0 -> priced by row_cost
+    let mut pt = r("passthrough", 2, "code", "claude-sonnet", 1000, 0, 0, 0, 0.0);
+    pt.provider = "anthropic".into();
+    pt.passthrough = true;
+    s.insert_request(&pt).unwrap();
+    // Session "passthrough_stored": passthrough row with stored_usd > 0 keeps stored value, still notional
+    let mut pts = r("passthrough_stored", 3, "code", "claude-sonnet", 1000, 0, 0, 0, 0.42);
+    pts.provider = "anthropic".into();
+    pts.passthrough = true;
+    s.insert_request(&pts).unwrap();
+    // Session "team": token_label Some -> notional even when passthrough == false
+    let mut tm = r("team", 4, "code", "claude-sonnet", 500, 500, 0, 0, 0.0);
+    tm.provider = "anthropic".into();
+    tm.token_label = Some("team-a".into());
+    s.insert_request(&tm).unwrap();
+    // Session "mixed": billed + passthrough + unpriced
+    s.insert_request(&r("mixed", 5, "lead", "claude-sonnet", 100, 0, 0, 0, 0.10)).unwrap();
+    let mut m_pt = r("mixed", 6, "code", "claude-sonnet", 2000, 0, 0, 0, 0.0);
+    m_pt.provider = "anthropic".into();
+    m_pt.passthrough = true;
+    s.insert_request(&m_pt).unwrap();
+    s.insert_request(&r("mixed", 7, "code", "unknown", 100, 0, 0, 0, 0.0)).unwrap();
+    // Session "zero_rate": billed and passthrough zero-rate routes are NOT unpriced
+    let mut zr_b = r("zero_rate", 8, "code", "zero-model", 100, 10, 0, 0, 0.0);
+    zr_b.provider = "local".into();
+    s.insert_request(&zr_b).unwrap();
+    let mut zr_p = r("zero_rate", 9, "code", "zero-model", 100, 10, 0, 0, 0.0);
+    zr_p.provider = "local".into();
+    zr_p.passthrough = true;
+    s.insert_request(&zr_p).unwrap();
+    // Session "zero_rate_billed": pure billed zero-rate route is priced at $0.0000
+    let mut zrb = r("zero_rate_billed", 19, "code", "zero-model", 100, 10, 0, 0, 0.0);
+    zrb.provider = "local".into();
+    s.insert_request(&zrb).unwrap();
+    // Session "unpriced": all token-bearing rows unpriced (missing + non-finite + negative)
+    s.insert_request(&r("unpriced", 10, "code", "unknown", 100, 0, 0, 0, 0.0)).unwrap();
+    for (ts, m) in [(11, "nan-model"), (12, "neg-model"), (13, "inf-model")] {
+        let mut bad = r("unpriced", ts, "code", m, 100, 0, 0, 0, 0.0);
+        bad.provider = "bad".into();
+        bad.passthrough = true;
+        s.insert_request(&bad).unwrap();
+    }
+    // Session "billed_zero_with_catalog": billed row with estimated_usd == 0.0 and non-zero catalog price counts as unpriced (D7)
+    let mut bzc = r("billed_zero_with_catalog", 14, "code", "claude-sonnet", 1000, 0, 0, 0, 0.0);
+    bzc.provider = "anthropic".into();
+    s.insert_request(&bzc).unwrap();
+    // Session "zero_token": 0 tokens on both billed and passthrough
+    s.insert_request(&r("zero_token", 15, "code", "unknown", 0, 0, 0, 0, 0.0)).unwrap();
+    let mut zt_p = r("zero_token", 16, "code", "unknown", 0, 0, 0, 0, 0.0);
+    zt_p.passthrough = true;
+    s.insert_request(&zt_p).unwrap();
+    // Session "corrupt_billed": negative/infinite estimated_usd injected directly in SQLite
+    s.insert_request(&r("corrupt_billed", 17, "code", "claude-sonnet", 100, 0, 0, 0, 0.0)).unwrap();
+    s.insert_request(&r("corrupt_billed", 18, "code", "claude-sonnet", 100, 0, 0, 0, 0.0)).unwrap();
+    let c = Connection::open(t.db()).unwrap();
+    c.execute("UPDATE requests SET estimated_usd = -0.5 WHERE session = 'corrupt_billed' AND ts = 17", []).unwrap();
+    c.execute("UPDATE requests SET estimated_usd = 9e999 WHERE session = 'corrupt_billed' AND ts = 18", []).unwrap();
+
+    let by = |sess: &str| s.report_priced(&Filter { session: Some(sess.into()), since: None }, &no_rates, &pricer).unwrap().0;
+
+    let sum_billed = by("billed");
+    assert_eq!((sum_billed.cost_notional, sum_billed.requests_with_tokens, sum_billed.cost_unpriced), (false, 1, 0));
+    assert!((sum_billed.estimated_usd - 0.25).abs() < 1e-9);
+    assert_eq!(format_cost(sum_billed.estimated_usd, sum_billed.cost_notional, sum_billed.requests_with_tokens, sum_billed.cost_unpriced), "$0.2500");
+
+    let sum_pt = by("passthrough");
+    assert_eq!((sum_pt.cost_notional, sum_pt.requests_with_tokens, sum_pt.cost_unpriced), (true, 1, 0));
+    assert!((sum_pt.estimated_usd - 0.01).abs() < 1e-9);
+    assert_eq!(format_cost(sum_pt.estimated_usd, sum_pt.cost_notional, sum_pt.requests_with_tokens, sum_pt.cost_unpriced), "≈$0.0100");
+    assert_eq!(sum_pt.by_role_model[0].cost_notional, true);
+    assert_eq!(sum_pt.by_role_model[0].requests_with_tokens, 1);
+    assert_eq!(sum_pt.by_role_model[0].cost_unpriced, 0);
+
+    let sum_pts = by("passthrough_stored");
+    assert_eq!((sum_pts.cost_notional, sum_pts.requests_with_tokens, sum_pts.cost_unpriced), (true, 1, 0));
+    assert!((sum_pts.estimated_usd - 0.42).abs() < 1e-9);
+
+    let sum_tm = by("team");
+    assert_eq!((sum_tm.cost_notional, sum_tm.requests_with_tokens, sum_tm.cost_unpriced), (true, 1, 0));
+    assert!((sum_tm.estimated_usd - 0.01).abs() < 1e-9);
+
+    calls.set(0);
+    let sum_mix = by("mixed");
+    assert_eq!((sum_mix.cost_notional, sum_mix.requests_with_tokens, sum_mix.cost_unpriced), (true, 3, 1));
+    assert!((sum_mix.estimated_usd - 0.12).abs() < 1e-9);
+    assert_eq!(format_cost(sum_mix.estimated_usd, sum_mix.cost_notional, sum_mix.requests_with_tokens, sum_mix.cost_unpriced), "≈$0.1200+");
+    // pricer called once per row needing lookup (m_pt + unknown), not duplicated for by_role_model
+    assert_eq!(calls.get(), 2);
+    let lead = sum_mix.by_role_model.iter().find(|g| g.role == "lead").unwrap();
+    let code = sum_mix.by_role_model.iter().find(|g| g.role == "code" && g.model == "claude-sonnet").unwrap();
+    let unk = sum_mix.by_role_model.iter().find(|g| g.model == "unknown").unwrap();
+    assert_eq!((lead.cost_notional, lead.requests_with_tokens, lead.cost_unpriced), (false, 1, 0));
+    assert_eq!((code.cost_notional, code.requests_with_tokens, code.cost_unpriced), (true, 1, 0));
+    assert!((code.estimated_usd - 0.02).abs() < 1e-9);
+    assert_eq!((unk.cost_notional, unk.requests_with_tokens, unk.cost_unpriced), (false, 1, 1));
+
+    let sum_zr = by("zero_rate");
+    assert_eq!((sum_zr.cost_notional, sum_zr.requests_with_tokens, sum_zr.cost_unpriced), (true, 2, 0));
+    assert_eq!(sum_zr.estimated_usd, 0.0);
+    assert_eq!(format_cost(sum_zr.estimated_usd, sum_zr.cost_notional, sum_zr.requests_with_tokens, sum_zr.cost_unpriced), "≈$0.0000");
+
+    let sum_zrb = by("zero_rate_billed");
+    assert_eq!((sum_zrb.cost_notional, sum_zrb.requests_with_tokens, sum_zrb.cost_unpriced), (false, 1, 0));
+    assert_eq!(sum_zrb.estimated_usd, 0.0);
+    assert_eq!(format_cost(sum_zrb.estimated_usd, sum_zrb.cost_notional, sum_zrb.requests_with_tokens, sum_zrb.cost_unpriced), "$0.0000");
+
+    let sum_un = by("unpriced");
+    assert_eq!((sum_un.cost_notional, sum_un.requests_with_tokens, sum_un.cost_unpriced), (true, 4, 4));
+    assert_eq!(sum_un.estimated_usd, 0.0);
+    assert_eq!(format_cost(sum_un.estimated_usd, sum_un.cost_notional, sum_un.requests_with_tokens, sum_un.cost_unpriced), "≈$?");
+
+    let sum_bzc = by("billed_zero_with_catalog");
+    assert_eq!((sum_bzc.cost_notional, sum_bzc.requests_with_tokens, sum_bzc.cost_unpriced), (false, 1, 1));
+    assert_eq!(sum_bzc.estimated_usd, 0.0);
+    assert_eq!(format_cost(sum_bzc.estimated_usd, sum_bzc.cost_notional, sum_bzc.requests_with_tokens, sum_bzc.cost_unpriced), "$?");
+
+    let sum_zt = by("zero_token");
+    assert_eq!((sum_zt.cost_notional, sum_zt.requests_with_tokens, sum_zt.cost_unpriced), (true, 0, 0));
+    assert_eq!(sum_zt.estimated_usd, 0.0);
+    assert_eq!(format_cost(sum_zt.estimated_usd, sum_zt.cost_notional, sum_zt.requests_with_tokens, sum_zt.cost_unpriced), "≈$0.0000");
+
+    let sum_cb = by("corrupt_billed");
+    assert_eq!((sum_cb.cost_notional, sum_cb.requests_with_tokens, sum_cb.cost_unpriced), (false, 2, 2));
+    assert_eq!(sum_cb.estimated_usd, 0.0);
+}
+
+#[test]
+fn report_summary_and_role_model_serde_defaults_new_fields() {
+    let rm: RoleModel = serde_json::from_str(
+        r#"{"role":"code","model":"m1","requests":1,"input_tokens":10,"output_tokens":5,"cache_read_tokens":0,"cache_write_tokens":0,"estimated_usd":0.1}"#,
+    )
+    .unwrap();
+    assert_eq!((rm.cost_notional, rm.requests_with_tokens, rm.cost_unpriced), (false, 0, 0));
+
+    let sum: Summary = serde_json::from_str(
+        r#"{"requests":1,"input_tokens":10,"output_tokens":5,"cache_read_tokens":0,"cache_write_tokens":0,"cache_read_share":0.0,"estimated_usd":0.1,"bytes_trimmed":0,"compaction_signals":0,"compactions_observed":0,"by_role_model":[],"guard_events":{}}"#,
+    )
+    .unwrap();
+    assert_eq!((sum.cost_notional, sum.requests_with_tokens, sum.cost_unpriced), (false, 0, 0));
+}

@@ -194,7 +194,7 @@ fn usage_report_since_boundary() {
     let s = Store::open(&p.usage_db).unwrap();
     s.insert_request(&req("S3", b - 1, "code", "m-a", [7, 0, 0, 0], 0.0, &[], false)).unwrap();
     s.insert_request(&req("S3", b, "code", "m-a", [11, 0, 0, 0], 0.0, &[], false)).unwrap();
-    let want = "scope: since 2026-11-18\nrequests: 1\ntokens: 11 in, 0 out, 0 cache read, 0 cache write\ncache read share: 0%\nestimated cost: $0.0000\nbytes trimmed: 0\ntokens trimmed (estimate): 0\nbytes read back: 0\ntokens kept out of context (estimate): 0\nestimated spend avoided: ≈$0.0000\nviews: 0, read-backs: 0, view to read-back ratio: -\nby tool and command: none\ncompaction signals: 0\ncompactions observed: 0\nguard events: none\nby role and model:\n  code m-a: 1 requests, 11 in, 0 out, 0 cache read, 0 cache write, $0.0000";
+    let want = "scope: since 2026-11-18\nrequests: 1\ntokens: 11 in, 0 out, 0 cache read, 0 cache write\ncache read share: 0%\nestimated cost: $?\nbytes trimmed: 0\ntokens trimmed (estimate): 0\nbytes read back: 0\ntokens kept out of context (estimate): 0\nestimated spend avoided: ≈$0.0000\nviews: 0, read-backs: 0, view to read-back ratio: -\nby tool and command: none\ncompaction signals: 0\ncompactions observed: 0\nguard events: none\nby role and model:\n  code m-a: 1 requests, 11 in, 0 out, 0 cache read, 0 cache write, $?";
     assert_eq!(run(&p, &["--since", "2026-11-18"], None).unwrap(), want);
     assert_eq!(run(&p, &["--since=2026-11-18"], None).unwrap(), want);
 }
@@ -806,6 +806,321 @@ fn usage_daily_text_and_json_output() {
     std::fs::write(&p.config_file, "[[model]\n").unwrap();
     let unpriced = run(&p, &["--daily", "--session", "D"], None).unwrap();
     assert!(unpriced.contains("unknown avoided, 300 unshaped bytes"), "{unpriced}");
+}
+
+#[test]
+fn usage_notional_cost_default_and_json() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let priced = "[model.route.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.4\ncache_write = 8.0\ncache_write_5m = 5.0";
+    std::fs::write(&p.config_file, cfg(&[("p1", priced)])).unwrap();
+    let b = parse_since("2026-12-10").unwrap();
+    let s = Store::open(&p.usage_db).unwrap();
+
+    // Pure billed row (role=code, model=m-billed): stored $0.0500.
+    s.insert_request(&RequestRow {
+        ts: b + 10,
+        session: "S1".into(),
+        role_served: Some("code".into()),
+        model: "m-billed".into(),
+        provider: "p1".into(),
+        input_tokens: 1_000,
+        output_tokens: 100,
+        estimated_usd: 0.05,
+        ..Default::default()
+    })
+    .unwrap();
+    // Passthrough row on custom model m1 (uses cache_write_5m = 5.0, not cache_write = 8.0):
+    // 10_000 * 4 + 2_000 * 20 + 5_000 * 0.4 + 4_000 * 5 = 40_000 + 40_000 + 2_000 + 20_000 = 102_000 / 1e6 = 0.1020
+    s.insert_request(&RequestRow {
+        ts: b + 20,
+        session: "S1".into(),
+        role_served: Some("lead".into()),
+        model: "m1".into(),
+        provider: "p1".into(),
+        passthrough: true,
+        input_tokens: 10_000,
+        output_tokens: 2_000,
+        cache_read_tokens: 5_000,
+        cache_write_tokens: 4_000,
+        estimated_usd: 0.0,
+        ..Default::default()
+    })
+    .unwrap();
+    // Team row on built-in model claude-fable-5-2 (not in user config -> built-in fallback):
+    // input=8.0, output=40.0, cache_read=0.20, cache_write_5m=10.0
+    // 1_000 * 8 + 500 * 40 + 10_000 * 0.2 + 2_000 * 10 = 8_000 + 20_000 + 2_000 + 20_000 = 50_000 / 1e6 = 0.0500
+    s.insert_request(&RequestRow {
+        ts: b + 30,
+        session: "S2".into(),
+        role_served: Some("code".into()),
+        model: "claude-fable-5-2".into(),
+        provider: "claude".into(),
+        token_label: Some("team-tok".into()),
+        input_tokens: 1_000,
+        output_tokens: 500,
+        cache_read_tokens: 10_000,
+        cache_write_tokens: 2_000,
+        estimated_usd: 0.0,
+        ..Default::default()
+    })
+    .unwrap();
+    drop(s);
+
+    let out = run(&p, &[], None).unwrap();
+    assert!(out.contains("\nestimated cost: ≈$0.2020\n"), "{out}");
+    assert!(out.contains("\n  code claude-fable-5-2: 1 requests, 1000 in, 500 out, 10000 cache read, 2000 cache write, ≈$0.0500"), "{out}");
+    assert!(out.contains("\n  code m-billed: 1 requests, 1000 in, 100 out, 0 cache read, 0 cache write, $0.0500"), "{out}");
+    assert!(out.contains("\n  lead m1: 1 requests, 10000 in, 2000 out, 5000 cache read, 4000 cache write, ≈$0.1020"), "{out}");
+
+    // --session S1 and --since scope properly.
+    let s1 = run(&p, &["--session", "S1"], None).unwrap();
+    assert!(s1.contains("\nestimated cost: ≈$0.1520\n"), "{s1}");
+    let since = run(&p, &["--since", "2026-12-10"], None).unwrap();
+    assert!(since.contains("\nestimated cost: ≈$0.2020\n"), "{since}");
+
+    // --json fields at top-level and in by_role_model.
+    let j: serde_json::Value = serde_json::from_str(&run(&p, &["--json"], None).unwrap()).unwrap();
+    assert!((j["estimated_usd"].as_f64().unwrap() - 0.202).abs() < 1e-9, "{j}");
+    assert_eq!(j["cost_notional"], true, "{j}");
+    assert_eq!(j["cost_unpriced"], 0, "{j}");
+    let rows = j["by_role_model"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["model"], "claude-fable-5-2");
+    assert!((rows[0]["estimated_usd"].as_f64().unwrap() - 0.05).abs() < 1e-9);
+    assert_eq!(rows[0]["cost_notional"], true);
+    assert_eq!(rows[0]["cost_unpriced"], 0);
+    assert_eq!(rows[1]["model"], "m-billed");
+    assert!((rows[1]["estimated_usd"].as_f64().unwrap() - 0.05).abs() < 1e-9);
+    assert_eq!(rows[1]["cost_notional"], false);
+    assert_eq!(rows[1]["cost_unpriced"], 0);
+    assert_eq!(rows[2]["model"], "m1");
+    assert!((rows[2]["estimated_usd"].as_f64().unwrap() - 0.102).abs() < 1e-9);
+    assert_eq!(rows[2]["cost_notional"], true);
+    assert_eq!(rows[2]["cost_unpriced"], 0);
+}
+
+#[test]
+fn usage_unpriced_partial_and_zero_token_markers() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let s = Store::open(&p.usage_db).unwrap();
+    // S1: unpriced billed row with tokens -> $?
+    s.insert_request(&req("S1", 10, "code", "unknown-b", [100, 10, 0, 0], 0.0, &[], false)).unwrap();
+    // S2: unpriced passthrough row with tokens -> ≈$?
+    s.insert_request(&RequestRow { passthrough: true, ..req("S2", 20, "code", "unknown-p", [100, 10, 0, 0], 0.0, &[], false) }).unwrap();
+    // S3: partially priced mixed (1 priced billed + 1 unpriced passthrough) -> ≈$0.0400+
+    s.insert_request(&req("S3", 30, "code", "billed-ok", [100, 10, 0, 0], 0.04, &[], false)).unwrap();
+    s.insert_request(&RequestRow { passthrough: true, ..req("S3", 31, "code", "unknown-p", [100, 10, 0, 0], 0.0, &[], false) }).unwrap();
+    // S4: partially priced billed (1 priced billed + 1 unpriced billed) -> $0.0300+
+    s.insert_request(&req("S4", 40, "code", "billed-ok", [100, 10, 0, 0], 0.03, &[], false)).unwrap();
+    s.insert_request(&req("S4", 41, "code", "unknown-b", [50, 5, 0, 0], 0.0, &[], false)).unwrap();
+    // S5: zero-token passthrough row -> ≈$0.0000
+    s.insert_request(&RequestRow { passthrough: true, ..req("S5", 50, "code", "unknown-z", [0, 0, 0, 0], 0.0, &[], false) }).unwrap();
+    drop(s);
+
+    for (sess, want_cost, want_usd, want_notional, want_unpriced) in [
+        ("S1", "$?", 0.0, false, 1),
+        ("S2", "≈$?", 0.0, true, 1),
+        ("S3", "≈$0.0400+", 0.04, true, 1),
+        ("S4", "$0.0300+", 0.03, false, 1),
+        ("S5", "≈$0.0000", 0.0, true, 0),
+    ] {
+        let out = run(&p, &["--session", sess], None).unwrap();
+        assert!(out.contains(&format!("\nestimated cost: {want_cost}\n")), "{sess}: {out}");
+        let j: serde_json::Value = serde_json::from_str(&run(&p, &["--session", sess, "--json"], None).unwrap()).unwrap();
+        assert!((j["estimated_usd"].as_f64().unwrap() - want_usd).abs() < 1e-9, "{sess}: {j}");
+        assert_eq!(j["cost_notional"], want_notional, "{sess}: {j}");
+        assert_eq!(j["cost_unpriced"], want_unpriced, "{sess}: {j}");
+    }
+}
+
+#[test]
+fn usage_notional_cost_broken_config_fallback() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    std::fs::write(&p.config_file, "[[model]\n").unwrap();
+    let b = 1_797_379_200; // 2026-12-16T00:00:00Z
+    let s = Store::open(&p.usage_db).unwrap();
+    // Built-in model in passthrough mode: when config fails to load, pricer returns None (no crash, counted as unpriced).
+    s.insert_request(&RequestRow {
+        ts: b,
+        session: "BROKEN".into(),
+        role_served: Some("code".into()),
+        model: "claude-fable-5-2".into(),
+        provider: "claude".into(),
+        passthrough: true,
+        input_tokens: 1_000,
+        output_tokens: 500,
+        estimated_usd: 0.0,
+        ..Default::default()
+    })
+    .unwrap();
+    // Stored billed row remains priced.
+    s.insert_request(&req("MIX", b, "code", "billed-ok", [100, 10, 0, 0], 0.025, &[], false)).unwrap();
+    s.insert_request(&RequestRow {
+        ts: b + 1,
+        session: "MIX".into(),
+        role_served: Some("code".into()),
+        model: "claude-fable-5-2".into(),
+        provider: "claude".into(),
+        token_label: Some("team".into()),
+        input_tokens: 1_000,
+        output_tokens: 100,
+        estimated_usd: 0.0,
+        ..Default::default()
+    })
+    .unwrap();
+    drop(s);
+
+    let out = run(&p, &["--session", "BROKEN"], None).unwrap();
+    assert!(out.contains("\nestimated cost: ≈$?\n"), "{out}");
+    assert!(out.contains("\n  code claude-fable-5-2: 1 requests, 1000 in, 500 out, 0 cache read, 0 cache write, ≈$?"), "{out}");
+    let j: serde_json::Value = serde_json::from_str(&run(&p, &["--session", "BROKEN", "--json"], None).unwrap()).unwrap();
+    assert_eq!(j["estimated_usd"], 0.0);
+    assert_eq!(j["cost_notional"], true);
+    assert_eq!(j["cost_unpriced"], 1);
+
+    let mix = run(&p, &["--session", "MIX"], None).unwrap();
+    assert!(mix.contains("\nestimated cost: ≈$0.0250+\n"), "{mix}");
+    let daily = run(&p, &["--daily", "--session", "MIX"], None).unwrap();
+    assert!(daily.contains("2026-12-16: 2 requests, ≈$0.0250+,"), "{daily}");
+    let daily_j: serde_json::Value = serde_json::from_str(&run(&p, &["--daily", "--session", "MIX", "--json"], None).unwrap()).unwrap();
+    let day = &daily_j["days"][0];
+    assert!((day["estimated_usd"].as_f64().unwrap() - 0.025).abs() < 1e-9, "{day}");
+    assert_eq!(day["cost_notional"], true, "{day}");
+    assert_eq!(day["cost_unpriced"], 1, "{day}");
+}
+
+#[test]
+fn usage_billed_zero_usd_requires_zero_rate_route_not_positive_fallback() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let zero_priced = "[model.route.price_usd_per_mtok]\ninput = 0.0\ncache_read = 0.0\ncache_write = 0.0";
+    std::fs::write(&p.config_file, cfg(&[("local-free", zero_priced)])).unwrap();
+    let ts = 1_797_379_200; // 2026-12-16T00:00:00Z
+    let s = Store::open(&p.usage_db).unwrap();
+
+    // Billed row with estimated_usd == 0.0 on a built-in model ID via unpriced custom provider -> $? (D7).
+    s.insert_request(&RequestRow {
+        ts,
+        session: "BUILTIN_UNPRICED".into(),
+        role_served: Some("code".into()),
+        model: "claude-sonnet-5-5".into(),
+        provider: "custom-unpriced".into(),
+        passthrough: false,
+        input_tokens: 1_000,
+        output_tokens: 500,
+        estimated_usd: 0.0,
+        ..Default::default()
+    })
+    .unwrap();
+
+    // Billed row with estimated_usd == 0.0 on a configured zero-rate route -> $0.0000 (priced).
+    s.insert_request(&RequestRow {
+        ts: ts + 1,
+        session: "ZERO_RATE".into(),
+        role_served: Some("code".into()),
+        model: "m1".into(),
+        provider: "local-free".into(),
+        passthrough: false,
+        input_tokens: 1_000,
+        output_tokens: 500,
+        estimated_usd: 0.0,
+        ..Default::default()
+    })
+    .unwrap();
+    drop(s);
+
+    let unpriced_out = run(&p, &["--session", "BUILTIN_UNPRICED"], None).unwrap();
+    assert!(unpriced_out.contains("\nestimated cost: $?\n"), "{unpriced_out}");
+    let unpriced_j: serde_json::Value = serde_json::from_str(&run(&p, &["--session", "BUILTIN_UNPRICED", "--json"], None).unwrap()).unwrap();
+    assert_eq!(unpriced_j["estimated_usd"], 0.0);
+    assert_eq!(unpriced_j["cost_notional"], false);
+    assert_eq!(unpriced_j["cost_unpriced"], 1);
+
+    let zero_out = run(&p, &["--session", "ZERO_RATE"], None).unwrap();
+    assert!(zero_out.contains("\nestimated cost: $0.0000\n"), "{zero_out}");
+    let zero_j: serde_json::Value = serde_json::from_str(&run(&p, &["--session", "ZERO_RATE", "--json"], None).unwrap()).unwrap();
+    assert_eq!(zero_j["estimated_usd"], 0.0);
+    assert_eq!(zero_j["cost_notional"], false);
+    assert_eq!(zero_j["cost_unpriced"], 0);
+}
+
+#[test]
+fn usage_daily_notional_unpriced_partial_and_json() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    std::fs::write(&p.config_file, cfg(&[("p1", PRICED)])).unwrap();
+    let d1 = 1_797_292_800; // 2026-12-15T00:00:00Z
+    let d2 = 1_797_379_200; // 2026-12-16T00:00:00Z
+    let d3 = 1_797_465_600; // 2026-12-17T00:00:00Z
+    let d4 = 1_797_552_000; // 2026-12-18T00:00:00Z
+    let s = Store::open(&p.usage_db).unwrap();
+
+    // Day 1: billed $0.1000 + passthrough m1 (1000*4 + 2000*5 = 14000 / 1e6 = 0.0140) -> ≈$0.1140
+    s.insert_request(&req("S", d1, "code", "m-b", [100, 10, 0, 0], 0.1, &[], false)).unwrap();
+    s.insert_request(&RequestRow {
+        ts: d1 + 10,
+        session: "S".into(),
+        model: "m1".into(),
+        provider: "p1".into(),
+        passthrough: true,
+        input_tokens: 1_000,
+        cache_write_tokens: 2_000,
+        estimated_usd: 0.0,
+        ..Default::default()
+    })
+    .unwrap();
+    // Day 2: unpriced team row + zero-token passthrough -> ≈$?
+    s.insert_request(&RequestRow {
+        ts: d2,
+        session: "S".into(),
+        model: "unknown-t".into(),
+        token_label: Some("t".into()),
+        input_tokens: 500,
+        estimated_usd: 0.0,
+        ..Default::default()
+    })
+    .unwrap();
+    s.insert_request(&RequestRow { ts: d2 + 1, session: "S".into(), model: "unknown-z".into(), passthrough: true, ..Default::default() }).unwrap();
+    // Day 3: partially priced billed -> $0.2000+
+    s.insert_request(&req("S", d3, "code", "m-b", [100, 10, 0, 0], 0.2, &[], false)).unwrap();
+    s.insert_request(&req("S", d3 + 1, "code", "unknown-b", [100, 10, 0, 0], 0.0, &[], false)).unwrap();
+    // Day 4: zero requests (only untrimmed) -> $0.0000
+    s.insert_untrimmed(&zygo_usage::UntrimmedRow {
+        ts: d4,
+        session: "S".into(),
+        agent_id: None,
+        tool: "Read".into(),
+        kind: "text".into(),
+        command: None,
+        bytes: 100,
+    })
+    .unwrap();
+    drop(s);
+
+    let out = run(&p, &["--daily", "--session", "S"], None).unwrap();
+    assert!(out.contains("2026-12-15: 2 requests, ≈$0.1140,"), "{out}");
+    assert!(out.contains("2026-12-16: 2 requests, ≈$?,"), "{out}");
+    assert!(out.contains("2026-12-17: 2 requests, $0.2000+,"), "{out}");
+    assert!(out.contains("2026-12-18: 0 requests, $0.0000,"), "{out}");
+
+    let j: serde_json::Value = serde_json::from_str(&run(&p, &["--daily", "--session", "S", "--json"], None).unwrap()).unwrap();
+    let days = j["days"].as_array().unwrap();
+    assert_eq!(days.len(), 4);
+    assert!((days[0]["estimated_usd"].as_f64().unwrap() - 0.114).abs() < 1e-9);
+    assert_eq!(days[0]["cost_notional"], true);
+    assert_eq!(days[0]["cost_unpriced"], 0);
+    assert_eq!(days[1]["estimated_usd"], 0.0);
+    assert_eq!(days[1]["cost_notional"], true);
+    assert_eq!(days[1]["cost_unpriced"], 1);
+    assert!((days[2]["estimated_usd"].as_f64().unwrap() - 0.2).abs() < 1e-9);
+    assert_eq!(days[2]["cost_notional"], false);
+    assert_eq!(days[2]["cost_unpriced"], 1);
+    assert_eq!(days[3]["estimated_usd"], 0.0);
+    assert_eq!(days[3]["cost_notional"], false);
+    assert_eq!(days[3]["cost_unpriced"], 0);
 }
 
 #[test]

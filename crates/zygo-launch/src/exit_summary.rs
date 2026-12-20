@@ -13,8 +13,8 @@ use zygo_core::tokens::BYTES_PER_TOKEN;
 use zygo_core::{esc, Agent};
 use zygo_hooks::statusline::render::{color_mode, icon_set_with, ColorMode, IconSet};
 use zygo_hooks::statusline::{pct, short};
-use zygo_proxy::client::WindowArg;
-use zygo_usage::{Filter, Rates, Savings, Store, Summary};
+use zygo_proxy::client::{SessionStatus, WindowArg};
+use zygo_usage::{format_cost, Filter, Rates, Savings, Store, Summary};
 
 use crate::client::adapter_for;
 use crate::env::Env;
@@ -248,6 +248,52 @@ pub struct SummaryInput<'a> {
     pub duration: Option<Duration>,
 }
 
+/// Resolved unified cost display state for a session exit summary (design.md §4.2, §4.3).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SessionCost {
+    pub estimated_usd: f64,
+    pub cost_notional: bool,
+    pub requests_with_tokens: u64,
+    pub cost_unpriced: u64,
+}
+
+/// Resolves unified cost figures for the exit summary (design.md §4.3).
+/// Prefers `live_status` when it reports `requests_total > 0` with a finite non-negative
+/// `spend_usd`, preserving the proxy's exact 5m/1h cache-write split and `long_context` tier.
+/// Derives `cost_notional` from stored `requests` rows when any were read, falling back to
+/// `live_status.spend_notional == Some(true)` only when no rows were read.
+pub fn resolve_session_cost(summary: &Summary, live_status: Option<&SessionStatus>) -> SessionCost {
+    if let Some(st) = live_status
+        && let (Some(total), Some(usd)) = (st.requests_total, st.spend_usd)
+        && total > 0
+        && usd.is_finite()
+        && usd >= 0.0
+    {
+        let priced = st.requests_priced.unwrap_or(0);
+        let cost_notional = if summary.requests > 0 { summary.cost_notional } else { st.spend_notional == Some(true) };
+        return SessionCost { estimated_usd: usd, cost_notional, requests_with_tokens: total, cost_unpriced: total.saturating_sub(priced) };
+    }
+    SessionCost {
+        estimated_usd: summary.estimated_usd,
+        cost_notional: summary.cost_notional,
+        requests_with_tokens: summary.requests_with_tokens,
+        cost_unpriced: summary.cost_unpriced,
+    }
+}
+
+fn format_session_cost(summary: &Summary, colored: bool) -> String {
+    if colored {
+        let amount = format_cost(summary.estimated_usd, false, summary.requests_with_tokens, summary.cost_unpriced);
+        if summary.cost_notional {
+            format!("\x1b[2m≈\x1b[0m\x1b[1m{amount}\x1b[0m")
+        } else {
+            format!("\x1b[1m{amount}\x1b[0m")
+        }
+    } else {
+        format_cost(summary.estimated_usd, summary.cost_notional, summary.requests_with_tokens, summary.cost_unpriced)
+    }
+}
+
 fn usd(v: f64) -> String {
     let a = format!("{:.4}", v.abs());
     if v < 0.0 && a != "0.0000" {
@@ -298,12 +344,16 @@ pub fn format_summary(input: &SummaryInput<'_>, summary: &Summary, savings: &Sav
 
     let mut lines = vec![String::new(), header];
 
-    let usage_val = if summary.requests == 0 {
+    let usage_val = if summary.requests == 0 && summary.requests_with_tokens == 0 {
         if colored {
             "\x1b[2m0 requests\x1b[0m".to_string()
         } else {
             "0 requests".to_string()
         }
+    } else if summary.requests == 0 {
+        let sep = if colored { " \x1b[2m·\x1b[0m " } else { " · " };
+        let reqs = if summary.requests_with_tokens == 1 { "1 request".to_string() } else { format!("{} requests", summary.requests_with_tokens) };
+        format!("{reqs}{sep}{}", format_session_cost(summary, colored))
     } else {
         let sep = if colored { " \x1b[2m·\x1b[0m " } else { " · " };
         let reqs = if summary.requests == 1 { "1 request".to_string() } else { format!("{} requests", summary.requests) };
@@ -320,11 +370,7 @@ pub fn format_summary(input: &SummaryInput<'_>, summary: &Summary, savings: &Sav
         } else if summary.cache_write_tokens > 0 {
             val.push_str(&format!("{sep}{} cache write", short(summary.cache_write_tokens)));
         }
-        if colored {
-            val.push_str(&format!("{sep}\x1b[1m${:.4}\x1b[0m", summary.estimated_usd));
-        } else {
-            val.push_str(&format!("{sep}${:.4}", summary.estimated_usd));
-        }
+        val.push_str(&format!("{sep}{}", format_session_cost(summary, colored)));
         val
     };
     lines.push(row("usage", &usage_val, colored));
@@ -398,22 +444,30 @@ fn catalog_rates(catalog: &Catalog, model: &str, provider: &str, prompt: u64) ->
     })
 }
 
-/// Queries the usage database fail-open for `input.session` and formats the exit summary and resume command.
+/// Queries the usage database fail-open for `input.session`, applies `live_status` when present,
+/// and formats the exit summary and resume command.
 pub fn collect_and_format(
     paths: &Paths,
     catalog: &Catalog,
     input: &SummaryInput<'_>,
     resume_input: &ResumeInput<'_>,
     agent_session: Option<&str>,
+    live_status: Option<&SessionStatus>,
     style: SummaryStyle,
 ) -> Vec<String> {
     let price = |m: &str, pv: &str, n: u64| catalog_rates(catalog, m, pv, n);
+    let row_cost = |m: &str, pv: &str, inp: u64, out: u64, cr: u64, cw: u64| catalog.notional_prices(m, pv)?.row_cost(inp, out, cr, cw);
     let f = Filter { session: Some(input.session.to_string()), since: None };
-    let (summary, savings) = if paths.usage_db.exists() {
-        Store::open_read_only(&paths.usage_db).and_then(|st| st.report(&f, &price)).unwrap_or_default()
+    let (mut summary, savings) = if paths.usage_db.exists() {
+        Store::open_read_only(&paths.usage_db).and_then(|st| st.report_priced(&f, &price, &row_cost)).unwrap_or_default()
     } else {
         (Summary::default(), Savings::default())
     };
+    let cost = resolve_session_cost(&summary, live_status);
+    summary.estimated_usd = cost.estimated_usd;
+    summary.cost_notional = cost.cost_notional;
+    summary.requests_with_tokens = cost.requests_with_tokens;
+    summary.cost_unpriced = cost.cost_unpriced;
     let resume = agent_session.map(|id| build_resume_command(input.agent, id, resume_input));
     format_summary(input, &summary, &savings, resume.as_deref(), style)
 }
@@ -553,6 +607,7 @@ mod tests {
             cache_write_tokens: 1_200,
             cache_read_share: 0.87,
             estimated_usd: 0.4215,
+            requests_with_tokens: 12,
             bytes_trimmed: 16_000,
             compaction_signals: 0,
             compactions_observed: 1,
@@ -561,6 +616,7 @@ mod tests {
                 RoleModel { role: "lead".into(), model: "claude-sonnet".into(), requests: 9, ..Default::default() },
             ],
             guard_events,
+            ..Default::default()
         };
         let savings = Savings { kept_out_tokens: 18_400, spend_usd: 0.1234, ..Default::default() };
         let lines = format_summary(&input, &summary, &savings, Some("zygo claude --profile fast -- --resume=abc"), SummaryStyle::plain());
@@ -593,6 +649,7 @@ mod tests {
             cache_read_tokens: 4_000,
             cache_read_share: 0.67,
             estimated_usd: 0.015,
+            requests_with_tokens: 2,
             compactions_observed: 1,
             by_role_model: vec![RoleModel { role: "lead".into(), model: "claude-sonnet".into(), requests: 2, ..Default::default() }],
             guard_events,
@@ -637,5 +694,246 @@ mod tests {
 
         let s = SummaryStyle::from_env(&env(&[]), Some(Icons::Nerd));
         assert_eq!(s.icons, IconSet::Nerd);
+    }
+
+    fn live_status(usd: Option<f64>, notional: Option<bool>, total: Option<u64>, priced: Option<u64>) -> SessionStatus {
+        SessionStatus {
+            session: "s1".into(),
+            profile: None,
+            work: None,
+            used_context: None,
+            effective_window: None,
+            compact: None,
+            cache_read_share: None,
+            expires_at: String::new(),
+            usage_note: None,
+            model: None,
+            context_window: None,
+            threshold: None,
+            tokens_in: None,
+            tokens_out: None,
+            spend_usd: usd,
+            spend_notional: notional,
+            requests_total: total,
+            requests_priced: priced,
+            mode: None,
+            team_session: None,
+            requests_in_flight: None,
+            last_request_end: None,
+            main_provider: None,
+            main_provider_kind: None,
+            quota_used_percent: None,
+            quota_resets_at: None,
+        }
+    }
+
+    #[test]
+    fn resolve_session_cost_prefers_live_status_and_derives_notional_from_rows() {
+        // live_status = None -> DB summary
+        let db = Summary { requests: 2, estimated_usd: 0.1234, cost_notional: true, requests_with_tokens: 2, cost_unpriced: 1, ..Default::default() };
+        assert_eq!(
+            resolve_session_cost(&db, None),
+            SessionCost { estimated_usd: 0.1234, cost_notional: true, requests_with_tokens: 2, cost_unpriced: 1 }
+        );
+
+        // live_status with requests_total == 0 -> falls back to DB summary
+        let zero = live_status(Some(9.99), Some(false), Some(0), Some(0));
+        assert_eq!(
+            resolve_session_cost(&db, Some(&zero)),
+            SessionCost { estimated_usd: 0.1234, cost_notional: true, requests_with_tokens: 2, cost_unpriced: 1 }
+        );
+
+        // Key-mode session with a passthrough subagent: rows say notional=true, live_status says false -> keeps true
+        let key_mixed = Summary { requests: 2, cost_notional: true, estimated_usd: 0.01, requests_with_tokens: 2, ..Default::default() };
+        let st_false = live_status(Some(0.0151), Some(false), Some(2), Some(1));
+        assert_eq!(
+            resolve_session_cost(&key_mixed, Some(&st_false)),
+            SessionCost { estimated_usd: 0.0151, cost_notional: true, requests_with_tokens: 2, cost_unpriced: 1 }
+        );
+
+        // Login-mode session routed solely to API keys: rows say notional=false, live_status says true -> keeps false
+        let login_api = Summary { requests: 1, cost_notional: false, estimated_usd: 0.05, requests_with_tokens: 1, ..Default::default() };
+        let st_true = live_status(Some(0.055), Some(true), Some(1), Some(1));
+        assert_eq!(
+            resolve_session_cost(&login_api, Some(&st_true)),
+            SessionCost { estimated_usd: 0.055, cost_notional: false, requests_with_tokens: 1, cost_unpriced: 0 }
+        );
+
+        // No DB rows read -> falls back to live_status.spend_notional == Some(true)
+        let empty = Summary::default();
+        assert_eq!(
+            resolve_session_cost(&empty, Some(&st_true)),
+            SessionCost { estimated_usd: 0.055, cost_notional: true, requests_with_tokens: 1, cost_unpriced: 0 }
+        );
+        assert_eq!(
+            resolve_session_cost(&empty, Some(&live_status(Some(0.02), None, Some(2), None))),
+            SessionCost { estimated_usd: 0.02, cost_notional: false, requests_with_tokens: 2, cost_unpriced: 2 }
+        );
+
+        // Malformed live_status: NaN / negative / infinity fall back to DB summary; priced > total saturates to 0
+        for bad in [f64::NAN, -0.01, f64::INFINITY] {
+            let st_bad = live_status(Some(bad), Some(true), Some(2), Some(2));
+            assert_eq!(
+                resolve_session_cost(&db, Some(&st_bad)),
+                SessionCost { estimated_usd: 0.1234, cost_notional: true, requests_with_tokens: 2, cost_unpriced: 1 }
+            );
+        }
+        let st_over = live_status(Some(0.03), Some(false), Some(2), Some(5));
+        assert_eq!(
+            resolve_session_cost(&login_api, Some(&st_over)),
+            SessionCost { estimated_usd: 0.03, cost_notional: false, requests_with_tokens: 2, cost_unpriced: 0 }
+        );
+    }
+
+    #[test]
+    fn format_summary_renders_notional_unpriced_partial_zero_and_ansi_styling() {
+        let input = SummaryInput { session: "s1", agent: claude(), profile: None, duration: None };
+        let colored = SummaryStyle { color: ColorMode::Ansi256, icons: IconSet::Plain };
+
+        let cases = [
+            // (cost_notional, requests_with_tokens, cost_unpriced, usd, plain, ansi)
+            (false, 0, 0, 0.0, "$0.0000", "\x1b[1m$0.0000\x1b[0m"),
+            (true, 0, 0, 0.0, "≈$0.0000", "\x1b[2m≈\x1b[0m\x1b[1m$0.0000\x1b[0m"),
+            (false, 2, 2, 0.0, "$?", "\x1b[1m$?\x1b[0m"),
+            (true, 2, 2, 0.0, "≈$?", "\x1b[2m≈\x1b[0m\x1b[1m$?\x1b[0m"),
+            (false, 2, 1, 0.1234, "$0.1234+", "\x1b[1m$0.1234+\x1b[0m"),
+            (true, 2, 1, 0.1234, "≈$0.1234+", "\x1b[2m≈\x1b[0m\x1b[1m$0.1234+\x1b[0m"),
+            (true, 2, 0, 0.4215, "≈$0.4215", "\x1b[2m≈\x1b[0m\x1b[1m$0.4215\x1b[0m"),
+        ];
+        for (cost_notional, requests_with_tokens, cost_unpriced, estimated_usd, want_plain, want_ansi) in cases {
+            let s = Summary {
+                requests: 2,
+                input_tokens: 100,
+                output_tokens: 50,
+                estimated_usd,
+                cost_notional,
+                requests_with_tokens,
+                cost_unpriced,
+                ..Default::default()
+            };
+            let plain_lines = format_summary(&input, &s, &Savings::default(), None, SummaryStyle::plain());
+            assert!(plain_lines[2].ends_with(&format!(" · {want_plain}")), "got: {}", plain_lines[2]);
+            assert!(!plain_lines.join("\n").contains('\x1b'));
+
+            let ansi_lines = format_summary(&input, &s, &Savings::default(), None, colored);
+            assert!(ansi_lines[2].ends_with(&format!(" \x1b[2m·\x1b[0m {want_ansi}")), "got: {}", ansi_lines[2]);
+        }
+    }
+
+    #[test]
+    fn collect_and_format_uses_live_status_over_db_only_5m_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config_file: dir.path().join("config.toml"),
+            cache_dir: dir.path().join("cache"),
+            data_dir: dir.path().join("data"),
+            sessions_dir: dir.path().join("cache/sessions"),
+            marketplaces_dir: dir.path().join("cache/marketplaces"),
+            plugin_store: dir.path().join("data/plugins"),
+            approvals_file: dir.path().join("data/approvals.toml"),
+            usage_db: dir.path().join("data/usage.db"),
+        };
+        std::fs::create_dir_all(&paths.data_dir).unwrap();
+        let store = Store::open(&paths.usage_db).unwrap();
+        store
+            .insert_request(&zygo_usage::RequestRow {
+                ts: 1_700_000_000,
+                session: "sess-live".into(),
+                agent: "claude-code".into(),
+                route: "direct".into(),
+                model: "claude-sonnet-5-5".into(),
+                provider: "claude".into(),
+                passthrough: true,
+                status: 200,
+                input_tokens: 1_000,
+                output_tokens: 100,
+                cache_read_tokens: 500,
+                cache_write_tokens: 1_500,
+                estimated_usd: 0.0,
+                ..Default::default()
+            })
+            .unwrap();
+        let catalog = Catalog::default();
+        let input = SummaryInput { session: "sess-live", agent: claude(), profile: None, duration: None };
+        let resume = ResumeInput {
+            profile: None,
+            server: None,
+            compact: None,
+            statusline_program: None,
+            learn_capture: None,
+            yolo: false,
+            config_dir: None,
+            name: None,
+            orig_args: &[],
+            cwd: dir.path(),
+        };
+
+        // Without live_status: built-in fallback prices 1500 cache_write at 5m rate (2.5):
+        // (1000*2 + 100*10 + 500*0.1 + 1500*2.5) / 1e6 = 0.0068
+        let db_lines = collect_and_format(&paths, &catalog, &input, &resume, None, None, SummaryStyle::plain());
+        assert!(db_lines[2].ends_with(" · ≈$0.0068"), "{}", db_lines[2]);
+
+        // With live_status (1000 @ 5m + 500 @ 1h):
+        // (1000*2 + 100*10 + 500*0.1 + 1000*2.5 + 500*4.0) / 1e6 = 0.00755 -> 0.0076
+        let st = live_status(Some(0.00755), Some(true), Some(1), Some(1));
+        let live_lines = collect_and_format(&paths, &catalog, &input, &resume, None, Some(&st), SummaryStyle::plain());
+        assert!(live_lines[2].ends_with(" · ≈$0.0076"), "{}", live_lines[2]);
+    }
+
+    #[test]
+    fn format_summary_renders_live_status_cost_when_db_has_zero_rows() {
+        let input = SummaryInput { session: "s-empty-db", agent: claude(), profile: None, duration: None };
+        let colored = SummaryStyle { color: ColorMode::Ansi256, icons: IconSet::Plain };
+
+        // Zero DB rows and zero live requests still renders `0 requests`.
+        let zero = Summary::default();
+        assert_eq!(format_summary(&input, &zero, &Savings::default(), None, SummaryStyle::plain())[2], "  usage    0 requests");
+        assert_eq!(format_summary(&input, &zero, &Savings::default(), None, colored)[2], "  \x1b[2musage  \x1b[0m  \x1b[2m0 requests\x1b[0m");
+
+        let cases = [
+            // (requests_with_tokens, cost_notional, cost_unpriced, usd, plain, ansi)
+            (1, true, 0, 0.0151, "1 request · ≈$0.0151", "1 request \x1b[2m·\x1b[0m \x1b[2m≈\x1b[0m\x1b[1m$0.0151\x1b[0m"),
+            (2, true, 1, 0.03, "2 requests · ≈$0.0300+", "2 requests \x1b[2m·\x1b[0m \x1b[2m≈\x1b[0m\x1b[1m$0.0300+\x1b[0m"),
+            (1, true, 1, 0.0, "1 request · ≈$?", "1 request \x1b[2m·\x1b[0m \x1b[2m≈\x1b[0m\x1b[1m$?\x1b[0m"),
+        ];
+        for (requests_with_tokens, cost_notional, cost_unpriced, estimated_usd, want_plain, want_ansi) in cases {
+            let s = Summary { requests: 0, estimated_usd, cost_notional, requests_with_tokens, cost_unpriced, ..Default::default() };
+            let plain_lines = format_summary(&input, &s, &Savings::default(), None, SummaryStyle::plain());
+            assert_eq!(plain_lines[2], format!("  usage    {want_plain}"));
+            let ansi_lines = format_summary(&input, &s, &Savings::default(), None, colored);
+            assert_eq!(ansi_lines[2], format!("  \x1b[2musage  \x1b[0m  {want_ansi}"));
+        }
+    }
+
+    #[test]
+    fn collect_and_format_renders_live_status_when_usage_db_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config_file: dir.path().join("config.toml"),
+            cache_dir: dir.path().join("cache"),
+            data_dir: dir.path().join("data"),
+            sessions_dir: dir.path().join("cache/sessions"),
+            marketplaces_dir: dir.path().join("cache/marketplaces"),
+            plugin_store: dir.path().join("data/plugins"),
+            approvals_file: dir.path().join("data/approvals.toml"),
+            usage_db: dir.path().join("data/missing-usage.db"),
+        };
+        let catalog = Catalog::default();
+        let input = SummaryInput { session: "sess-missing-db", agent: claude(), profile: None, duration: None };
+        let resume = ResumeInput {
+            profile: None,
+            server: None,
+            compact: None,
+            statusline_program: None,
+            learn_capture: None,
+            yolo: false,
+            config_dir: None,
+            name: None,
+            orig_args: &[],
+            cwd: dir.path(),
+        };
+        let st = live_status(Some(0.0151), Some(true), Some(1), Some(1));
+        let lines = collect_and_format(&paths, &catalog, &input, &resume, None, Some(&st), SummaryStyle::plain());
+        assert_eq!(lines[2], "  usage    1 request · ≈$0.0151");
     }
 }
