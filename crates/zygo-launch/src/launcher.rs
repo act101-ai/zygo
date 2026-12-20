@@ -608,7 +608,8 @@ impl Launcher {
                     }
                 };
                 let url = proxy.url();
-                (grant, End::Local(proxy), url, store_err)
+                let session = grant.session.clone();
+                (grant, End::Local { proxy, session }, url, store_err)
             }
             // §16.1 A1: no act-lite stored value leaves the machine (§20 #29d).
             Some(c) => {
@@ -634,7 +635,7 @@ impl Launcher {
             }
         };
         let plugins = match &end {
-            End::Local(p) => Some(p.plugin_attach()),
+            End::Local { proxy, .. } => Some(proxy.plugin_attach()),
             End::Serve { .. } => None,
         };
         if let Some(w) = &grant.profile_warning {
@@ -652,14 +653,14 @@ impl Launcher {
             Ok(o) => o,
             Err(e) if e.is::<session_dir::Taken>() => {
                 out.line(&format!("zygo: session refused: {e}"));
-                if let End::Local(p) = end {
-                    p.shutdown();
+                if let End::Local { proxy, .. } = end {
+                    proxy.shutdown();
                 }
                 return signals::or_stopped(1);
             }
             Err(e) => {
                 out.line(&format!("zygo: cannot create the session directory: {e}"));
-                finish(&SessionDir::new(opts.paths.sessions_dir.join(&grant.session)), end, &opts.paths);
+                let _ = finish(&SessionDir::new(opts.paths.sessions_dir.join(&grant.session)), end, &opts.paths);
                 return signals::or_stopped(1);
             }
         };
@@ -815,7 +816,7 @@ impl Launcher {
                 out.line(&format!("zygo: could not save the exit record of session {}: {}", e.key, zygo_plugins::check::esc(&format!("{why:#}"))));
             }
         }
-        drop(guard);
+        let live_status = guard.shutdown();
         // K§6.5.5, D52 (d): the exit line comes after `finish` (the caller can print its own lines after it); the state
         // is read at exit, and only when the gate is open. The signal handling is still installed here (`_signals`
         // drops at the end), so `received` is read from it directly.
@@ -856,6 +857,7 @@ impl Launcher {
                 &summary_input,
                 &resume_input,
                 agent_session.as_deref(),
+                live_status.as_ref(),
                 style,
             ) {
                 out.line(&l);
@@ -1303,29 +1305,38 @@ struct Finish<'a> {
     _pid: Option<zygo_core::file_lock::FileLock>,
 }
 
+impl Finish<'_> {
+    /// Runs [`finish`] while `self._pid` is still held (preserving U3 lock ordering), returns the
+    /// final local proxy `SessionStatus` if any, and then drops `self` (releasing `self._pid`).
+    fn shutdown(mut self) -> Option<zygo_proxy::client::SessionStatus> {
+        self.end.take().and_then(|e| finish(&self.sd, e, self.paths))
+    }
+}
+
 impl Drop for Finish<'_> {
     fn drop(&mut self) {
         if let Some(e) = self.end.take() {
-            finish(&self.sd, e, self.paths);
+            let _ = finish(&self.sd, e, self.paths);
         }
     }
 }
 
 /// What ends the session: the local proxy, or the team server's session with its heartbeat.
 enum End {
-    Local(ProxyHandle),
+    Local { proxy: ProxyHandle, session: String },
     Serve { client: ServeClient, session: String, heartbeat: Option<Heartbeat>, out: Out },
 }
 
-/// §8.2 step 6: fold the open units; local mode: stop the proxy; serve mode (§14): stop the heartbeat, fetch the
-/// session's rows into the local store (the pending mark kept unless they are complete), then delete the session
-/// unless the fetch found the server unreachable (S3: against a stalled server the exit costs at most one call bound
+/// §8.2 step 6: fold the open units; local mode: stop the proxy and return its final status;
+/// serve mode (§14): stop the heartbeat, fetch the session's rows into the local store (the
+/// pending mark kept unless they are complete), then delete the session unless the fetch found
+/// the server unreachable (S3: against a stalled server the exit costs at most one call bound
 /// for the rows fetch, plus an in-flight heartbeat); remove the directory except `results/`.
-fn finish(sd: &SessionDir, end: End, paths: &Paths) {
+fn finish(sd: &SessionDir, end: End, paths: &Paths) -> Option<zygo_proxy::client::SessionStatus> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     session_dir::fold_units(sd, &paths.usage_db, now);
-    match end {
-        End::Local(p) => p.shutdown(),
+    let status = match end {
+        End::Local { proxy, session } => proxy.shutdown_and_status(&session),
         End::Serve { client, session, heartbeat, out } => {
             drop(heartbeat);
             let fetched = client.requests(&session);
@@ -1343,9 +1354,11 @@ fn finish(sd: &SessionDir, end: End, paths: &Paths) {
             if !unreachable {
                 let _ = client.delete_session(&session);
             }
+            None
         }
-    }
+    };
     session_dir::remove_except_results(sd);
+    status
 }
 
 /// The compaction window of a launch, highest layer first: `--compact` (a loadout pane's value arrives as the flag),

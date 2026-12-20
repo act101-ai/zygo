@@ -1832,3 +1832,57 @@ fn no_login_token_in_a_log_line_usage_row_or_error_body() {
     assert!(read_all(t.d.path()).iter().all(|f| !has(f, &login.as_bytes()[3..])), "a file holds the login");
     assert!(!oat_seen(&t.up));
 }
+
+#[test] // design.md §4.3, D5: shutdown_and_status flushes usage rows and returns final notional spend with 5m/1h split
+fn shutdown_and_status_returns_final_notional_spend_with_cache_write_split() {
+    let prices = "[model.route.price_usd_per_mtok]\ninput = 4.0\noutput = 20.0\ncache_read = 0.2\ncache_write = 8.0\ncache_write_5m = 5.0\n";
+    let extra = model(
+        "claude-split-1",
+        &[prov("p-split", "{UP}/split", "claude-split-1", &format!("key = \"keychain:k-absent\"\n{prices}")), route("claude", "claude-split-1")],
+    );
+    let t = setup(&extra);
+    let db = t.d.path().join("data/usage.db");
+    let g = grant(&t, cc(), true);
+    t.anth.reply(&json!({
+        "id": "m",
+        "type": "message",
+        "role": "assistant",
+        "content": [],
+        "usage": {
+            "input_tokens": 1000,
+            "output_tokens": 100,
+            "cache_read_input_tokens": 500,
+            "cache_creation_input_tokens": 1500,
+            "cache_creation": {
+                "ephemeral_5m_input_tokens": 1000,
+                "ephemeral_1h_input_tokens": 500
+            }
+        }
+    }));
+    assert_eq!(post_pt(&t, &g, M, mb("claude-split-1"), &[]).0, 200);
+    // Do not wait on usage_written: shutdown_and_status must flush queued rows itself.
+    let s: SessionStatus = t.h.shutdown_and_status(&g.session).expect("final session status");
+    let expected = (1000.0 * 4.0 + 100.0 * 20.0 + 500.0 * 0.2 + 1000.0 * 5.0 + 500.0 * 8.0) / 1e6;
+    assert_eq!((s.spend_usd, s.spend_notional, s.requests_total, s.requests_priced), (Some(expected), Some(true), Some(1), Some(1)));
+    let w = Store::open(&db).unwrap().requests_for_session(&g.session).unwrap();
+    assert_eq!(
+        w.iter()
+            .map(|r| (
+                r.provider.as_str(),
+                r.passthrough,
+                r.estimated_usd,
+                r.input_tokens,
+                r.output_tokens,
+                r.cache_read_tokens,
+                r.cache_write_tokens
+            ))
+            .collect::<Vec<_>>(),
+        [("claude", true, 0.0, 1000, 100, 500, 1500)]
+    );
+}
+
+#[test] // design.md §4.3: unknown or empty session id returns None after shutdown
+fn shutdown_and_status_unknown_session_returns_none() {
+    let t = setup("");
+    assert!(t.h.shutdown_and_status("no-such-session").is_none());
+}
