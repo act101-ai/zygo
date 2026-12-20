@@ -1427,6 +1427,10 @@ fn report_priced_handles_billed_passthrough_mixed_team_zero_rate_unpriced_partia
     zr_p.provider = "local".into();
     zr_p.passthrough = true;
     s.insert_request(&zr_p).unwrap();
+    // Session "zero_rate_billed": pure billed zero-rate route is priced at $0.0000
+    let mut zrb = r("zero_rate_billed", 19, "code", "zero-model", 100, 10, 0, 0, 0.0);
+    zrb.provider = "local".into();
+    s.insert_request(&zrb).unwrap();
     // Session "unpriced": all token-bearing rows unpriced (missing + non-finite + negative)
     s.insert_request(&r("unpriced", 10, "code", "unknown", 100, 0, 0, 0, 0.0)).unwrap();
     for (ts, m) in [(11, "nan-model"), (12, "neg-model"), (13, "inf-model")] {
@@ -1435,7 +1439,7 @@ fn report_priced_handles_billed_passthrough_mixed_team_zero_rate_unpriced_partia
         bad.passthrough = true;
         s.insert_request(&bad).unwrap();
     }
-    // Session "billed_zero_with_catalog": billed row with estimated_usd == 0.0 adds 0.0 but counts as priced
+    // Session "billed_zero_with_catalog": billed row with estimated_usd == 0.0 and non-zero catalog price counts as unpriced (D7)
     let mut bzc = r("billed_zero_with_catalog", 14, "code", "claude-sonnet", 1000, 0, 0, 0, 0.0);
     bzc.provider = "anthropic".into();
     s.insert_request(&bzc).unwrap();
@@ -1494,14 +1498,20 @@ fn report_priced_handles_billed_passthrough_mixed_team_zero_rate_unpriced_partia
     assert_eq!(sum_zr.estimated_usd, 0.0);
     assert_eq!(format_cost(sum_zr.estimated_usd, sum_zr.cost_notional, sum_zr.requests_with_tokens, sum_zr.cost_unpriced), "≈$0.0000");
 
+    let sum_zrb = by("zero_rate_billed");
+    assert_eq!((sum_zrb.cost_notional, sum_zrb.requests_with_tokens, sum_zrb.cost_unpriced), (false, 1, 0));
+    assert_eq!(sum_zrb.estimated_usd, 0.0);
+    assert_eq!(format_cost(sum_zrb.estimated_usd, sum_zrb.cost_notional, sum_zrb.requests_with_tokens, sum_zrb.cost_unpriced), "$0.0000");
+
     let sum_un = by("unpriced");
     assert_eq!((sum_un.cost_notional, sum_un.requests_with_tokens, sum_un.cost_unpriced), (true, 4, 4));
     assert_eq!(sum_un.estimated_usd, 0.0);
     assert_eq!(format_cost(sum_un.estimated_usd, sum_un.cost_notional, sum_un.requests_with_tokens, sum_un.cost_unpriced), "≈$?");
 
     let sum_bzc = by("billed_zero_with_catalog");
-    assert_eq!((sum_bzc.cost_notional, sum_bzc.requests_with_tokens, sum_bzc.cost_unpriced), (false, 1, 0));
+    assert_eq!((sum_bzc.cost_notional, sum_bzc.requests_with_tokens, sum_bzc.cost_unpriced), (false, 1, 1));
     assert_eq!(sum_bzc.estimated_usd, 0.0);
+    assert_eq!(format_cost(sum_bzc.estimated_usd, sum_bzc.cost_notional, sum_bzc.requests_with_tokens, sum_bzc.cost_unpriced), "$?");
 
     let sum_zt = by("zero_token");
     assert_eq!((sum_zt.cost_notional, sum_zt.requests_with_tokens, sum_zt.cost_unpriced), (true, 0, 0));

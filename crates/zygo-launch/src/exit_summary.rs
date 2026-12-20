@@ -344,12 +344,16 @@ pub fn format_summary(input: &SummaryInput<'_>, summary: &Summary, savings: &Sav
 
     let mut lines = vec![String::new(), header];
 
-    let usage_val = if summary.requests == 0 {
+    let usage_val = if summary.requests == 0 && summary.requests_with_tokens == 0 {
         if colored {
             "\x1b[2m0 requests\x1b[0m".to_string()
         } else {
             "0 requests".to_string()
         }
+    } else if summary.requests == 0 {
+        let sep = if colored { " \x1b[2m·\x1b[0m " } else { " · " };
+        let reqs = if summary.requests_with_tokens == 1 { "1 request".to_string() } else { format!("{} requests", summary.requests_with_tokens) };
+        format!("{reqs}{sep}{}", format_session_cost(summary, colored))
     } else {
         let sep = if colored { " \x1b[2m·\x1b[0m " } else { " · " };
         let reqs = if summary.requests == 1 { "1 request".to_string() } else { format!("{} requests", summary.requests) };
@@ -874,5 +878,62 @@ mod tests {
         let st = live_status(Some(0.00755), Some(true), Some(1), Some(1));
         let live_lines = collect_and_format(&paths, &catalog, &input, &resume, None, Some(&st), SummaryStyle::plain());
         assert!(live_lines[2].ends_with(" · ≈$0.0076"), "{}", live_lines[2]);
+    }
+
+    #[test]
+    fn format_summary_renders_live_status_cost_when_db_has_zero_rows() {
+        let input = SummaryInput { session: "s-empty-db", agent: claude(), profile: None, duration: None };
+        let colored = SummaryStyle { color: ColorMode::Ansi256, icons: IconSet::Plain };
+
+        // Zero DB rows and zero live requests still renders `0 requests`.
+        let zero = Summary::default();
+        assert_eq!(format_summary(&input, &zero, &Savings::default(), None, SummaryStyle::plain())[2], "  usage    0 requests");
+        assert_eq!(format_summary(&input, &zero, &Savings::default(), None, colored)[2], "  \x1b[2musage  \x1b[0m  \x1b[2m0 requests\x1b[0m");
+
+        let cases = [
+            // (requests_with_tokens, cost_notional, cost_unpriced, usd, plain, ansi)
+            (1, true, 0, 0.0151, "1 request · ≈$0.0151", "1 request \x1b[2m·\x1b[0m \x1b[2m≈\x1b[0m\x1b[1m$0.0151\x1b[0m"),
+            (2, true, 1, 0.03, "2 requests · ≈$0.0300+", "2 requests \x1b[2m·\x1b[0m \x1b[2m≈\x1b[0m\x1b[1m$0.0300+\x1b[0m"),
+            (1, true, 1, 0.0, "1 request · ≈$?", "1 request \x1b[2m·\x1b[0m \x1b[2m≈\x1b[0m\x1b[1m$?\x1b[0m"),
+        ];
+        for (requests_with_tokens, cost_notional, cost_unpriced, estimated_usd, want_plain, want_ansi) in cases {
+            let s = Summary { requests: 0, estimated_usd, cost_notional, requests_with_tokens, cost_unpriced, ..Default::default() };
+            let plain_lines = format_summary(&input, &s, &Savings::default(), None, SummaryStyle::plain());
+            assert_eq!(plain_lines[2], format!("  usage    {want_plain}"));
+            let ansi_lines = format_summary(&input, &s, &Savings::default(), None, colored);
+            assert_eq!(ansi_lines[2], format!("  \x1b[2musage  \x1b[0m  {want_ansi}"));
+        }
+    }
+
+    #[test]
+    fn collect_and_format_renders_live_status_when_usage_db_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config_file: dir.path().join("config.toml"),
+            cache_dir: dir.path().join("cache"),
+            data_dir: dir.path().join("data"),
+            sessions_dir: dir.path().join("cache/sessions"),
+            marketplaces_dir: dir.path().join("cache/marketplaces"),
+            plugin_store: dir.path().join("data/plugins"),
+            approvals_file: dir.path().join("data/approvals.toml"),
+            usage_db: dir.path().join("data/missing-usage.db"),
+        };
+        let catalog = Catalog::default();
+        let input = SummaryInput { session: "sess-missing-db", agent: claude(), profile: None, duration: None };
+        let resume = ResumeInput {
+            profile: None,
+            server: None,
+            compact: None,
+            statusline_program: None,
+            learn_capture: None,
+            yolo: false,
+            config_dir: None,
+            name: None,
+            orig_args: &[],
+            cwd: dir.path(),
+        };
+        let st = live_status(Some(0.0151), Some(true), Some(1), Some(1));
+        let lines = collect_and_format(&paths, &catalog, &input, &resume, None, Some(&st), SummaryStyle::plain());
+        assert_eq!(lines[2], "  usage    1 request · ≈$0.0151");
     }
 }

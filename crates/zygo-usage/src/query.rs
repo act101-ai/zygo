@@ -89,7 +89,7 @@ impl CostAcc {
                 (0.0, if !stored_ok { u64::from(has_tokens) } else { 0 })
             } else {
                 match row_cost(model, provider, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) {
-                    Some(c) if c.is_finite() && c >= 0.0 => (0.0, 0),
+                    Some(c) if c == 0.0 => (0.0, 0),
                     _ => (0.0, 1),
                 }
             };

@@ -993,6 +993,61 @@ fn usage_notional_cost_broken_config_fallback() {
 }
 
 #[test]
+fn usage_billed_zero_usd_requires_zero_rate_route_not_positive_fallback() {
+    let d = TempDir::new().unwrap();
+    let p = paths(d.path());
+    let zero_priced = "[model.route.price_usd_per_mtok]\ninput = 0.0\ncache_read = 0.0\ncache_write = 0.0";
+    std::fs::write(&p.config_file, cfg(&[("local-free", zero_priced)])).unwrap();
+    let ts = 1_797_379_200; // 2026-12-16T00:00:00Z
+    let s = Store::open(&p.usage_db).unwrap();
+
+    // Billed row with estimated_usd == 0.0 on a built-in model ID via unpriced custom provider -> $? (D7).
+    s.insert_request(&RequestRow {
+        ts,
+        session: "BUILTIN_UNPRICED".into(),
+        role_served: Some("code".into()),
+        model: "claude-sonnet-5-5".into(),
+        provider: "custom-unpriced".into(),
+        passthrough: false,
+        input_tokens: 1_000,
+        output_tokens: 500,
+        estimated_usd: 0.0,
+        ..Default::default()
+    })
+    .unwrap();
+
+    // Billed row with estimated_usd == 0.0 on a configured zero-rate route -> $0.0000 (priced).
+    s.insert_request(&RequestRow {
+        ts: ts + 1,
+        session: "ZERO_RATE".into(),
+        role_served: Some("code".into()),
+        model: "m1".into(),
+        provider: "local-free".into(),
+        passthrough: false,
+        input_tokens: 1_000,
+        output_tokens: 500,
+        estimated_usd: 0.0,
+        ..Default::default()
+    })
+    .unwrap();
+    drop(s);
+
+    let unpriced_out = run(&p, &["--session", "BUILTIN_UNPRICED"], None).unwrap();
+    assert!(unpriced_out.contains("\nestimated cost: $?\n"), "{unpriced_out}");
+    let unpriced_j: serde_json::Value = serde_json::from_str(&run(&p, &["--session", "BUILTIN_UNPRICED", "--json"], None).unwrap()).unwrap();
+    assert_eq!(unpriced_j["estimated_usd"], 0.0);
+    assert_eq!(unpriced_j["cost_notional"], false);
+    assert_eq!(unpriced_j["cost_unpriced"], 1);
+
+    let zero_out = run(&p, &["--session", "ZERO_RATE"], None).unwrap();
+    assert!(zero_out.contains("\nestimated cost: $0.0000\n"), "{zero_out}");
+    let zero_j: serde_json::Value = serde_json::from_str(&run(&p, &["--session", "ZERO_RATE", "--json"], None).unwrap()).unwrap();
+    assert_eq!(zero_j["estimated_usd"], 0.0);
+    assert_eq!(zero_j["cost_notional"], false);
+    assert_eq!(zero_j["cost_unpriced"], 0);
+}
+
+#[test]
 fn usage_daily_notional_unpriced_partial_and_json() {
     let d = TempDir::new().unwrap();
     let p = paths(d.path());

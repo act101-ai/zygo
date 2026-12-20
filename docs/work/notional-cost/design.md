@@ -102,3 +102,8 @@ In colored exit summaries, `≈` is styled dim (`\x1b[2m≈\x1b[0m`) directly be
 - `cargo test -p zygo-launch --lib exit_summary && cargo test -p zygo-launch --test exit_summary` → passes, including passthrough, mixed, unpriced (`$?`/`≈$?`), partial (`+`), team fallback, and a live local-proxy e2e launch test.
 - `cargo test -p zygo --test usage_doctor --test usage_plugins` → passes, covering unified notional cost, `≈`, `$?`/`+`, and `--json` (`estimated_usd`, `cost_notional`, `cost_unpriced`) across default, `--daily`, and `--plugins`.
 - `cargo fmt --all --check && cargo test --workspace --locked --no-fail-fast` → passes with 0 failures.
+
+## Changes
+
+- **D7 (2026-12-19):** In §4.2 item 1, for a billed row (`!passthrough && token_label.is_none()`) with `estimated_usd == 0.0` and tokens, treat the row as priced only when the catalog `row_cost` computes `0.0` (a zero-rate route); non-zero fallback prices count in `cost_unpriced` so unpriced billed rows on built-in or custom routes display `$?` (consistent with D4).
+- **D7 (2026-12-19):** In §4.3, when `usage.db` returned zero rows (`summary.requests == 0`) while `live_status` resolved `requests_with_tokens > 0`, render `<N> request(s) · <cost>` from the resolved `live_status` spend instead of `0 requests`.
