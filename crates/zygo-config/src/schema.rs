@@ -104,6 +104,31 @@ impl Catalog {
         self.0.iter().find(|m| m.id == id)
     }
 
+    /// Matches `model` by catalog row `id`, falling back to the first row with a joined route
+    /// whose `upstream_model` equals `model`. Empty `model` returns `None`.
+    pub fn find_model(&self, model: &str) -> Option<&ModelRow> {
+        if model.is_empty() {
+            return None;
+        }
+        self.get(model).or_else(|| self.0.iter().find(|m| m.provider.iter().any(|p| p.upstream_model == model)))
+    }
+
+    /// Price table for `(model, provider)` on the row matched by [`Self::find_model`]: prefers the
+    /// joined route matching `provider` when `provider` is non-empty and priced, otherwise falls
+    /// back to the row's first joined route with a price.
+    pub fn route_prices(&self, model: &str, provider: &str) -> Option<&Prices> {
+        let row = self.find_model(model)?;
+        let by_provider =
+            if provider.is_empty() { None } else { row.provider.iter().find(|p| p.name == provider).and_then(|p| p.price_usd_per_mtok.as_ref()) };
+        by_provider.or_else(|| row.provider.iter().find_map(|p| p.price_usd_per_mtok.as_ref()))
+    }
+
+    /// Like [`Self::route_prices`], falling back to the built-in catalog when this catalog has no
+    /// priced route for `(model, provider)` (for example a stripped team-mode catalog row).
+    pub fn notional_prices(&self, model: &str, provider: &str) -> Option<&Prices> {
+        self.route_prices(model, provider).or_else(|| crate::builtin::catalog().route_prices(model, provider))
+    }
+
     /// Dialects each model can be served on (§7.6 v1 pairs).
     pub fn view(&self) -> CatalogView {
         let models = self
@@ -416,6 +441,13 @@ impl Prices {
             + (written - split) as f64 * cache_write;
         let usd = per_mtok / 1e6;
         usd.is_finite().then_some(usd)
+    }
+
+    /// List price of a stored `requests` row (no 5m/1h cache-write TTL split): treats all
+    /// `cache_write` tokens as 5-minute writes (`cache_write_5m` when defined, else `cache_write`)
+    /// and applies `long_context` when `input + cache_read + cache_write > above` (D5, O§6.3).
+    pub fn row_cost(&self, input: u64, output: u64, cache_read: u64, cache_write: u64) -> Option<f64> {
+        self.cost(&TokenUsage { input, output, cache_read, cache_write, cache_write_5m: Some(cache_write), cache_write_1h: None })
     }
 }
 

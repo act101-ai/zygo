@@ -567,3 +567,78 @@ fn daily_report_buckets_utc_calendar_days() {
     assert_eq!(since_d2[0].day, "2026-12-16");
     assert_eq!(since_d2[1].day, "2026-12-17");
 }
+
+#[test]
+fn daily_report_priced_covers_all_cost_classifications_and_serde_defaults() {
+    let t = Tmp::new();
+    let st = open(&t);
+    // 2026-12-15 .. 2026-12-20
+    let d1 = 1_797_292_800; // 2026-12-15: billed + passthrough + unpriced (mixed, partially priced)
+    let d2 = d1 + 86_400; // 2026-12-16: team only (notional, priced)
+    let d3 = d2 + 86_400; // 2026-12-17: zero-rate billed only (notional=false, unpriced=0)
+    let d4 = d3 + 86_400; // 2026-12-18: all unpriced passthrough
+    let d5 = d4 + 86_400; // 2026-12-19: zero-token billed only
+    let d6 = d5 + 86_400; // 2026-12-20: billed only (priced)
+
+    // d1
+    st.insert_request(&RequestRow { estimated_usd: 0.25, ..row("S", d1, None, None, "m1", 0, 0) }).unwrap();
+    st.insert_request(&RequestRow { passthrough: true, estimated_usd: 0.0, ..row("S", d1 + 1, None, None, "m1", 1000, 0) }).unwrap();
+    st.insert_request(&RequestRow { estimated_usd: 0.0, ..row("S", d1 + 2, None, None, "unknown", 0, 0) }).unwrap();
+    // d2: team row
+    st.insert_request(&RequestRow { token_label: Some("team".into()), estimated_usd: 0.0, ..row("S", d2, None, None, "m1", 1000, 0) }).unwrap();
+    // d3: zero-rate billed row
+    st.insert_request(&RequestRow { estimated_usd: 0.0, ..row("S", d3, None, None, "zero", 0, 0) }).unwrap();
+    // d4: unpriced passthrough
+    st.insert_request(&RequestRow { passthrough: true, estimated_usd: 0.0, ..row("S", d4, None, None, "unknown", 0, 0) }).unwrap();
+    // d5: zero-token billed
+    st.insert_request(&RequestRow { input_tokens: 0, estimated_usd: 0.0, ..row("S", d5, None, None, "unknown", 0, 0) }).unwrap();
+    // d6: billed
+    st.insert_request(&RequestRow { estimated_usd: 1.50, ..row("S", d6, None, None, "m1", 0, 0) }).unwrap();
+
+    let pricer = |m: &str, _: &str, i: u64, o: u64, cr: u64, cw: u64| match m {
+        "m1" => Some((i + o + cr + cw) as f64 / 1000.0 * 0.05),
+        "zero" => Some(0.0),
+        _ => None,
+    };
+
+    let rows = st.daily_report_priced(&sess("S"), &rates, &pricer).unwrap();
+    assert_eq!(rows.len(), 6);
+
+    // d1: billed 0.25 + passthrough (1100 * 0.05 / 1000 = 0.055) + unpriced 0.0
+    assert_eq!(rows[0].day, "2026-12-15");
+    assert_eq!((rows[0].requests, rows[0].cost_notional, rows[0].requests_with_tokens, rows[0].cost_unpriced), (3, true, 3, 1));
+    assert!(near(rows[0].estimated_usd, 0.305), "{}", rows[0].estimated_usd);
+    assert_eq!(format_cost(rows[0].estimated_usd, rows[0].cost_notional, rows[0].requests_with_tokens, rows[0].cost_unpriced), "≈$0.3050+");
+
+    // d2: team
+    assert_eq!(rows[1].day, "2026-12-16");
+    assert_eq!((rows[1].cost_notional, rows[1].requests_with_tokens, rows[1].cost_unpriced), (true, 1, 0));
+    assert!(near(rows[1].estimated_usd, 0.055), "{}", rows[1].estimated_usd);
+
+    // d3: zero-rate
+    assert_eq!(rows[2].day, "2026-12-17");
+    assert_eq!((rows[2].cost_notional, rows[2].requests_with_tokens, rows[2].cost_unpriced), (false, 1, 0));
+    assert_eq!(rows[2].estimated_usd, 0.0);
+
+    // d4: unpriced passthrough
+    assert_eq!(rows[3].day, "2026-12-18");
+    assert_eq!((rows[3].cost_notional, rows[3].requests_with_tokens, rows[3].cost_unpriced), (true, 1, 1));
+    assert_eq!(format_cost(rows[3].estimated_usd, rows[3].cost_notional, rows[3].requests_with_tokens, rows[3].cost_unpriced), "≈$?");
+
+    // d5: zero-token billed
+    assert_eq!(rows[4].day, "2026-12-19");
+    assert_eq!((rows[4].cost_notional, rows[4].requests_with_tokens, rows[4].cost_unpriced), (false, 0, 0));
+    assert_eq!(format_cost(rows[4].estimated_usd, rows[4].cost_notional, rows[4].requests_with_tokens, rows[4].cost_unpriced), "$0.0000");
+
+    // d6: billed
+    assert_eq!(rows[5].day, "2026-12-20");
+    assert_eq!((rows[5].cost_notional, rows[5].requests_with_tokens, rows[5].cost_unpriced), (false, 1, 0));
+    assert!(near(rows[5].estimated_usd, 1.50));
+
+    // Serde defaults for old JSON without new fields
+    let old: DailyRow = serde_json::from_str(
+        r#"{"day":"2026-12-15","requests":1,"estimated_usd":0.1,"bytes_trimmed":0,"bytes_read_back":0,"kept_out_tokens":0,"spend_avoided_usd":0.0,"untrimmed_bytes":0}"#,
+    )
+    .unwrap();
+    assert_eq!((old.cost_notional, old.requests_with_tokens, old.cost_unpriced), (false, 0, 0));
+}

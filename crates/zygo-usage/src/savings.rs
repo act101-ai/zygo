@@ -9,7 +9,7 @@ use zygo_core::{tokens::BYTES_PER_TOKEN, Agent};
 
 use crate::{
     carry::{self, CtxRequest, Rates},
-    query::{name_at, summary_in, u64_at, Filter, Summary},
+    query::{name_at, no_row_cost, summary_in, u64_at, Filter, RowCost, Summary},
     store::Store,
 };
 
@@ -198,11 +198,17 @@ impl Store {
     /// transaction so the figures describe one row set. Savings is read first so that `tests/report_snapshot.rs`
     /// can see a write made from the rates callback; do not split the transaction or reverse the order.
     pub fn report(&self, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<(Summary, Savings)> {
+        self.report_priced(f, rates, &no_row_cost)
+    }
+
+    /// O§6.6 with read-time notional/billed cost classification. Savings runs first inside the same deferred read
+    /// transaction so `tests/report_snapshot.rs` keeps its snapshot guarantee.
+    pub fn report_priced(&self, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>, row_cost: &RowCost<'_>) -> Result<(Summary, Savings)> {
         // One deferred read transaction. Savings first: `rates` runs inside it, so the summary reads after
         // the callback and only the shared snapshot keeps a concurrent write out of both.
         let tx = self.conn.unchecked_transaction()?;
         let v = savings_in(&tx, f, rates)?;
-        let s = summary_in(&tx, f)?;
+        let s = summary_in(&tx, f, row_cost)?;
         tx.finish()?;
         Ok((s, v))
     }
