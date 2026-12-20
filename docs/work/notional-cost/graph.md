@@ -26,7 +26,7 @@
 | N2 | `ProxyHandle::shutdown_and_status` final spend handoff in `zygo-proxy` | — | DONE | implementation | 408a1faa; acceptance pass |
 | N3 | Unified notional/billed cost rollup and `format_cost` in `zygo-usage` | — | DONE | judgment | 1e4c1c8d; acceptance pass |
 | N4 | Live proxy handoff and unified cost rendering in `zygo-launch` exit summary | N1, N2, N3 | DONE | judgment | a8d5e934; acceptance pass |
-| N5 | Unified notional cost and JSON fields across `zygo usage` surfaces | N1, N3 | IN-PROGRESS | implementation | wt .worktrees/notional-cost/N5; attempts=0 |
+| N5 | Unified notional cost and JSON fields across `zygo usage` surfaces | N1, N3 | DONE | implementation | 39f56176; acceptance pass |
 
 ## Log
 
