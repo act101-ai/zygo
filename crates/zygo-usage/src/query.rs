@@ -17,6 +17,94 @@ pub struct Filter {
     pub since: Option<i64>,
 }
 
+/// Per-row read-time cost lookup:
+/// `(model, provider, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) -> Option<usd>`.
+/// Returns `Some(0.0)` when the catalog has a zero-rate price for `(model, provider)`, and `None` when unpriced.
+pub type RowCost<'a> = dyn Fn(&str, &str, u64, u64, u64, u64) -> Option<f64> + 'a;
+
+pub(crate) fn no_row_cost(_: &str, _: &str, _: u64, _: u64, _: u64, _: u64) -> Option<f64> {
+    None
+}
+
+/// Format a unified cost figure to four decimals with HUD-consistent markers (D2, D4, D6):
+/// - `requests_with_tokens == 0` -> `$0.0000` (or `≈$0.0000` if `notional`)
+/// - `cost_unpriced >= requests_with_tokens` (or non-finite / negative `usd`) -> `$?` (or `≈$?` if `notional`)
+/// - `0 < cost_unpriced < requests_with_tokens` -> `$X.XXXX+` (or `≈$X.XXXX+` if `notional`)
+/// - `cost_unpriced == 0` -> `$X.XXXX` (or `≈$X.XXXX` if `notional`)
+pub fn format_cost(usd: f64, notional: bool, requests_with_tokens: u64, cost_unpriced: u64) -> String {
+    let prefix = if notional { "≈" } else { "" };
+    if requests_with_tokens == 0 {
+        return format!("{prefix}$0.0000");
+    }
+    if cost_unpriced >= requests_with_tokens || !usd.is_finite() || usd < 0.0 {
+        return format!("{prefix}$?");
+    }
+    let usd = if usd == 0.0 { 0.0 } else { usd };
+    let suffix = if cost_unpriced > 0 { "+" } else { "" };
+    format!("{prefix}${usd:.4}{suffix}")
+}
+
+#[derive(Default)]
+struct CostAcc {
+    estimated_usd: f64,
+    cost_notional: bool,
+    requests_with_tokens: u64,
+    cost_unpriced: u64,
+}
+
+impl CostAcc {
+    #[allow(clippy::too_many_arguments)]
+    fn from_row(
+        passthrough: bool,
+        has_token_label: bool,
+        model: &str,
+        provider: &str,
+        input_tokens: u64,
+        output_tokens: u64,
+        cache_read_tokens: u64,
+        cache_write_tokens: u64,
+        stored_usd: f64,
+        row_cost: &RowCost<'_>,
+    ) -> Self {
+        let has_tokens = input_tokens.saturating_add(output_tokens).saturating_add(cache_read_tokens).saturating_add(cache_write_tokens) > 0;
+        let requests_with_tokens = u64::from(has_tokens);
+        let stored_ok = stored_usd.is_finite() && stored_usd >= 0.0;
+        let stored_pos = stored_ok && stored_usd > 0.0;
+        let notional = passthrough || has_token_label;
+
+        if notional {
+            let (estimated_usd, cost_unpriced) = if stored_pos {
+                (stored_usd, 0)
+            } else {
+                match row_cost(model, provider, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) {
+                    Some(c) if c.is_finite() && c >= 0.0 => (c, 0),
+                    _ => (0.0, u64::from(has_tokens)),
+                }
+            };
+            Self { estimated_usd, cost_notional: true, requests_with_tokens, cost_unpriced }
+        } else {
+            let (estimated_usd, cost_unpriced) = if stored_pos {
+                (stored_usd, 0)
+            } else if !stored_ok || !has_tokens {
+                (0.0, if !stored_ok { u64::from(has_tokens) } else { 0 })
+            } else {
+                match row_cost(model, provider, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) {
+                    Some(c) if c.is_finite() && c >= 0.0 => (0.0, 0),
+                    _ => (0.0, 1),
+                }
+            };
+            Self { estimated_usd, cost_notional: false, requests_with_tokens, cost_unpriced }
+        }
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.estimated_usd += other.estimated_usd;
+        self.cost_notional |= other.cost_notional;
+        self.requests_with_tokens += other.requests_with_tokens;
+        self.cost_unpriced += other.cost_unpriced;
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RoleModel {
     pub role: String,
@@ -27,6 +115,12 @@ pub struct RoleModel {
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
     pub estimated_usd: f64,
+    #[serde(default)]
+    pub cost_notional: bool,
+    #[serde(default)]
+    pub requests_with_tokens: u64,
+    #[serde(default)]
+    pub cost_unpriced: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -38,6 +132,12 @@ pub struct Summary {
     pub cache_write_tokens: u64,
     pub cache_read_share: f64,
     pub estimated_usd: f64,
+    #[serde(default)]
+    pub cost_notional: bool,
+    #[serde(default)]
+    pub requests_with_tokens: u64,
+    #[serde(default)]
+    pub cost_unpriced: u64,
     pub bytes_trimmed: u64,
     pub compaction_signals: u64,
     pub compactions_observed: u64,
@@ -52,6 +152,12 @@ pub struct DailyRow {
     pub day: String,
     pub requests: u64,
     pub estimated_usd: f64,
+    #[serde(default)]
+    pub cost_notional: bool,
+    #[serde(default)]
+    pub requests_with_tokens: u64,
+    #[serde(default)]
+    pub cost_unpriced: u64,
     pub bytes_trimmed: u64,
     pub bytes_read_back: u64,
     pub kept_out_tokens: i64,
@@ -152,7 +258,7 @@ impl Store {
     pub fn summary(&self, f: &Filter) -> Result<Summary> {
         // One deferred read transaction: every part reads the same snapshot.
         let tx = self.conn.unchecked_transaction()?;
-        let sum = summary_in(&tx, f)?;
+        let sum = summary_in(&tx, f, &no_row_cost)?;
         tx.finish()?;
         Ok(sum)
     }
@@ -176,8 +282,13 @@ impl Store {
     /// UTC calendar day `YYYY-MM-DD` rollups for `f`, sorted chronologically (D11).
     /// Older databases without `readbacks` or `untrimmed` read those columns as zero.
     pub fn daily_report(&self, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<Vec<DailyRow>> {
+        self.daily_report_priced(f, rates, &no_row_cost)
+    }
+
+    /// UTC calendar day `YYYY-MM-DD` rollups for `f` with read-time notional/billed cost classification.
+    pub fn daily_report_priced(&self, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>, row_cost: &RowCost<'_>) -> Result<Vec<DailyRow>> {
         let tx = self.conn.unchecked_transaction()?;
-        let rows = daily_report_in(&tx, f, rates)?;
+        let rows = daily_report_in(&tx, f, rates, row_cost)?;
         tx.finish()?;
         Ok(rows)
     }
@@ -186,7 +297,7 @@ impl Store {
 #[derive(Default)]
 struct DailyAcc {
     requests: u64,
-    estimated_usd: f64,
+    cost: CostAcc,
     bytes_trimmed: u64,
     bytes_read_back: u64,
     kept_out_bytes: i64,
@@ -200,18 +311,45 @@ fn utc_day(ts: i64) -> Result<String> {
     Ok(format!("{:04}-{:02}-{:02}", d.year(), d.month() as u8, d.day()))
 }
 
-fn daily_report_in(tx: &rusqlite::Transaction<'_>, f: &Filter, rates: &dyn Fn(&str, &str, u64) -> Option<Rates>) -> Result<Vec<DailyRow>> {
+fn daily_report_in(
+    tx: &rusqlite::Transaction<'_>,
+    f: &Filter,
+    rates: &dyn Fn(&str, &str, u64) -> Option<Rates>,
+    row_cost: &RowCost<'_>,
+) -> Result<Vec<DailyRow>> {
     let mut days: BTreeMap<String, DailyAcc> = BTreeMap::new();
     let p = rusqlite::params![f.session, f.since];
     {
-        let mut q = tx.prepare("SELECT ts, estimated_usd FROM requests WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)")?;
+        let mut q = tx.prepare(
+            "SELECT ts, model, provider, passthrough, token_label IS NOT NULL, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_usd FROM requests WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)",
+        )?;
         let mut rows = q.query(p)?;
         while let Some(r) = rows.next()? {
             let ts: i64 = r.get(0)?;
-            let usd: f64 = r.get(1)?;
+            let model: String = r.get(1)?;
+            let provider: String = r.get(2)?;
+            let passthrough: bool = r.get(3)?;
+            let has_token_label: bool = r.get(4)?;
+            let input_tokens = u64_at(r, 5)?;
+            let output_tokens = u64_at(r, 6)?;
+            let cache_read_tokens = u64_at(r, 7)?;
+            let cache_write_tokens = u64_at(r, 8)?;
+            let usd: f64 = r.get(9)?;
             let entry = days.entry(utc_day(ts)?).or_default();
             entry.requests += 1;
-            entry.estimated_usd += usd;
+            let row = CostAcc::from_row(
+                passthrough,
+                has_token_label,
+                &model,
+                &provider,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                usd,
+                row_cost,
+            );
+            entry.cost.merge(&row);
         }
     }
     let mut contexts = HashMap::new();
@@ -243,7 +381,10 @@ fn daily_report_in(tx: &rusqlite::Transaction<'_>, f: &Filter, rates: &dyn Fn(&s
             DailyRow {
                 day,
                 requests: a.requests,
-                estimated_usd: a.estimated_usd,
+                estimated_usd: a.cost.estimated_usd,
+                cost_notional: a.cost.cost_notional,
+                requests_with_tokens: a.cost.requests_with_tokens,
+                cost_unpriced: a.cost.cost_unpriced,
                 bytes_trimmed: a.bytes_trimmed,
                 bytes_read_back: a.bytes_read_back,
                 kept_out_tokens: n.signum() * n.unsigned_abs().div_ceil(BYTES_PER_TOKEN) as i64,
@@ -267,34 +408,95 @@ pub struct PluginSetUsage {
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
     pub estimated_usd: f64,
+    #[serde(default)]
+    pub cost_notional: bool,
+    #[serde(default)]
+    pub requests_with_tokens: u64,
+    #[serde(default)]
+    pub cost_unpriced: u64,
     /// The sum of the requests' `latency_ms`.
     pub latency_ms: u64,
+}
+
+#[derive(Default)]
+struct PluginSetAcc {
+    requests: u64,
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_read_tokens: u64,
+    cache_write_tokens: u64,
+    cost: CostAcc,
+    latency_ms: u64,
 }
 
 /// The usage of each plugin set in `requests` with `ts >= since`, sorted by set id, `None` first. One deferred read
 /// transaction; it works on a read-only store. A store without the column or the table reads every request as `None`.
 pub fn plugin_sets(store: &Store, since: Option<i64>) -> Result<Vec<PluginSetUsage>> {
+    plugin_sets_priced(store, &Filter { session: None, since }, &no_row_cost)
+}
+
+/// The usage of each plugin set in `requests` matching `f`, with read-time notional/billed cost classification.
+/// Sorted by set id, `None` first; works on a read-only store and on stores without `plugin_set` or `plugin_sets`.
+pub fn plugin_sets_priced(store: &Store, f: &Filter, row_cost: &RowCost<'_>) -> Result<Vec<PluginSetUsage>> {
     let tx = store.conn.unchecked_transaction()?;
     let set = if has_column(&tx, "requests", "plugin_set")? { "plugin_set" } else { "NULL" };
-    let mut out = {
+    let mut groups: BTreeMap<Option<String>, PluginSetAcc> = BTreeMap::new();
+    {
         let mut q = tx.prepare(&format!(
-            "SELECT {set} AS s, count(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(cache_read_tokens),0), COALESCE(SUM(cache_write_tokens),0), COALESCE(SUM(estimated_usd),0.0), COALESCE(SUM(latency_ms),0) FROM requests WHERE (?1 IS NULL OR ts >= ?1) GROUP BY s ORDER BY s"
+            "SELECT {set} AS s, model, provider, passthrough, token_label IS NOT NULL, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_usd, latency_ms FROM requests WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)"
         ))?;
-        let rows = q.query_map([since], |r| {
-            Ok(PluginSetUsage {
-                plugin_set: r.get(0)?,
-                plugins: vec![],
-                requests: u64_at(r, 1)?,
-                input_tokens: u64_at(r, 2)?,
-                output_tokens: u64_at(r, 3)?,
-                cache_read_tokens: u64_at(r, 4)?,
-                cache_write_tokens: u64_at(r, 5)?,
-                estimated_usd: r.get(6)?,
-                latency_ms: u64_at(r, 7)?,
-            })
-        })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
+        let mut rows = q.query(rusqlite::params![f.session, f.since])?;
+        while let Some(r) = rows.next()? {
+            let plugin_set: Option<String> = r.get(0)?;
+            let model: String = r.get(1)?;
+            let provider: String = r.get(2)?;
+            let passthrough: bool = r.get(3)?;
+            let has_token_label: bool = r.get(4)?;
+            let input_tokens = u64_at(r, 5)?;
+            let output_tokens = u64_at(r, 6)?;
+            let cache_read_tokens = u64_at(r, 7)?;
+            let cache_write_tokens = u64_at(r, 8)?;
+            let usd: f64 = r.get(9)?;
+            let latency_ms = u64_at(r, 10)?;
+            let acc = groups.entry(plugin_set).or_default();
+            acc.requests += 1;
+            acc.input_tokens += input_tokens;
+            acc.output_tokens += output_tokens;
+            acc.cache_read_tokens += cache_read_tokens;
+            acc.cache_write_tokens += cache_write_tokens;
+            acc.latency_ms += latency_ms;
+            let row = CostAcc::from_row(
+                passthrough,
+                has_token_label,
+                &model,
+                &provider,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                usd,
+                row_cost,
+            );
+            acc.cost.merge(&row);
+        }
+    }
+    let mut out: Vec<PluginSetUsage> = groups
+        .into_iter()
+        .map(|(plugin_set, acc)| PluginSetUsage {
+            plugin_set,
+            plugins: vec![],
+            requests: acc.requests,
+            input_tokens: acc.input_tokens,
+            output_tokens: acc.output_tokens,
+            cache_read_tokens: acc.cache_read_tokens,
+            cache_write_tokens: acc.cache_write_tokens,
+            estimated_usd: acc.cost.estimated_usd,
+            cost_notional: acc.cost.cost_notional,
+            requests_with_tokens: acc.cost.requests_with_tokens,
+            cost_unpriced: acc.cost.cost_unpriced,
+            latency_ms: acc.latency_ms,
+        })
+        .collect();
     if table_exists(&tx, "plugin_sets")? {
         let mut q = tx.prepare("SELECT plugin, version, digest, interface FROM plugin_sets WHERE set_id = ?1 ORDER BY plugin")?;
         for u in out.iter_mut() {
@@ -353,46 +555,95 @@ pub fn tool_call_stats_in(tx: &rusqlite::Transaction<'_>, f: &Filter) -> Result<
         .collect())
 }
 
-/// The `Summary` of `f`, read through `tx` (one snapshot).
-pub(crate) fn summary_in(tx: &rusqlite::Transaction<'_>, f: &Filter) -> Result<Summary> {
+#[derive(Default)]
+struct RoleModelAcc {
+    requests: u64,
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_read_tokens: u64,
+    cache_write_tokens: u64,
+    cost: CostAcc,
+}
+
+/// The `Summary` of `f`, read through `tx` (one snapshot), with read-time notional/billed cost classification.
+pub(crate) fn summary_in(tx: &rusqlite::Transaction<'_>, f: &Filter, row_cost: &RowCost<'_>) -> Result<Summary> {
     let p = rusqlite::params![f.session, f.since];
     let mut sum = Summary::default();
-    tx.query_row(
-        "SELECT count(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(cache_read_tokens),0), COALESCE(SUM(cache_write_tokens),0), COALESCE(SUM(estimated_usd),0.0), COALESCE(SUM(EXISTS (SELECT 1 FROM json_each(adjustments) WHERE value IN ('context_signal','context_safety','context_compact'))),0), COALESCE(SUM(compaction),0) FROM requests WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)",
-        p,
-        |r| {
-            sum.requests = u64_at(r, 0)?;
-            sum.input_tokens = u64_at(r, 1)?;
-            sum.output_tokens = u64_at(r, 2)?;
-            sum.cache_read_tokens = u64_at(r, 3)?;
-            sum.cache_write_tokens = u64_at(r, 4)?;
-            sum.estimated_usd = r.get(5)?;
-            sum.compaction_signals = u64_at(r, 6)?;
-            sum.compactions_observed = u64_at(r, 7)?;
-            Ok(())
-        },
-    )?;
+    let mut total_cost = CostAcc::default();
+    let mut groups: BTreeMap<(String, String), RoleModelAcc> = BTreeMap::new();
+    {
+        let mut q = tx.prepare(
+            "SELECT COALESCE(role_served,''), model, provider, passthrough, token_label IS NOT NULL, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_usd, EXISTS (SELECT 1 FROM json_each(adjustments) WHERE value IN ('context_signal','context_safety','context_compact')), compaction FROM requests WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)",
+        )?;
+        let mut rows = q.query(p)?;
+        while let Some(r) = rows.next()? {
+            let role: String = r.get(0)?;
+            let model: String = r.get(1)?;
+            let provider: String = r.get(2)?;
+            let passthrough: bool = r.get(3)?;
+            let has_token_label: bool = r.get(4)?;
+            let input_tokens = u64_at(r, 5)?;
+            let output_tokens = u64_at(r, 6)?;
+            let cache_read_tokens = u64_at(r, 7)?;
+            let cache_write_tokens = u64_at(r, 8)?;
+            let usd: f64 = r.get(9)?;
+            let signal = u64_at(r, 10)?;
+            let compaction = u64_at(r, 11)?;
+
+            let row = CostAcc::from_row(
+                passthrough,
+                has_token_label,
+                &model,
+                &provider,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                usd,
+                row_cost,
+            );
+            sum.requests += 1;
+            sum.input_tokens += input_tokens;
+            sum.output_tokens += output_tokens;
+            sum.cache_read_tokens += cache_read_tokens;
+            sum.cache_write_tokens += cache_write_tokens;
+            sum.compaction_signals += signal;
+            sum.compactions_observed += compaction;
+            total_cost.merge(&row);
+
+            let g = groups.entry((role, model)).or_default();
+            g.requests += 1;
+            g.input_tokens += input_tokens;
+            g.output_tokens += output_tokens;
+            g.cache_read_tokens += cache_read_tokens;
+            g.cache_write_tokens += cache_write_tokens;
+            g.cost.merge(&row);
+        }
+    }
+    sum.estimated_usd = total_cost.estimated_usd;
+    sum.cost_notional = total_cost.cost_notional;
+    sum.requests_with_tokens = total_cost.requests_with_tokens;
+    sum.cost_unpriced = total_cost.cost_unpriced;
     let denom = sum.input_tokens + sum.cache_read_tokens + sum.cache_write_tokens;
     if denom > 0 {
         sum.cache_read_share = sum.cache_read_tokens as f64 / denom as f64;
     }
-    let mut groups = tx.prepare(
-        "SELECT COALESCE(role_served,''), model, count(*), SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(estimated_usd) FROM requests WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2) GROUP BY COALESCE(role_served,''), model ORDER BY 1, 2",
-    )?;
     sum.by_role_model = groups
-        .query_map(p, |r| {
-            Ok(RoleModel {
-                role: r.get(0)?,
-                model: r.get(1)?,
-                requests: u64_at(r, 2)?,
-                input_tokens: u64_at(r, 3)?,
-                output_tokens: u64_at(r, 4)?,
-                cache_read_tokens: u64_at(r, 5)?,
-                cache_write_tokens: u64_at(r, 6)?,
-                estimated_usd: r.get(7)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
+        .into_iter()
+        .map(|((role, model), g)| RoleModel {
+            role,
+            model,
+            requests: g.requests,
+            input_tokens: g.input_tokens,
+            output_tokens: g.output_tokens,
+            cache_read_tokens: g.cache_read_tokens,
+            cache_write_tokens: g.cache_write_tokens,
+            estimated_usd: g.cost.estimated_usd,
+            cost_notional: g.cost.cost_notional,
+            requests_with_tokens: g.cost.requests_with_tokens,
+            cost_unpriced: g.cost.cost_unpriced,
+        })
+        .collect();
     sum.bytes_trimmed = tx.query_row(
         "SELECT COALESCE(SUM(MAX(stored_bytes - view_bytes, 0)), 0) FROM trims WHERE (?1 IS NULL OR session = ?1) AND (?2 IS NULL OR ts >= ?2)",
         p,

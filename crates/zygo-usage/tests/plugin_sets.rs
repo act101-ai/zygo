@@ -276,3 +276,93 @@ fn a_request_insert_on_a_requests_table_without_the_column_keeps_the_row() {
     let rows = s.requests_for_session("B").unwrap();
     assert_eq!((rows.len(), rows[0].plugin_set.clone()), (1, None));
 }
+
+#[test]
+fn plugin_sets_priced_covers_all_cost_classifications_filters_and_serde_defaults() {
+    let t = Tmp::new();
+    let s = Store::open(&t.db()).unwrap();
+    let set_mix = s.insert_plugin_set(&[p("act-lite", "0.3.0", "sha256:aa")]).unwrap();
+    let set_team = s.insert_plugin_set(&[p("hud", "2.1.0", "sha256:cc")]).unwrap();
+    let set_un = s.insert_plugin_set(&[p("mail", "1.0.0", "sha256:bb")]).unwrap();
+    let set_zero = s.insert_plugin_set(&[p("zr", "1.0.0", "sha256:dd")]).unwrap();
+    let set_zt = s.insert_plugin_set(&[p("zt", "1.0.0", "sha256:ee")]).unwrap();
+
+    // set_mix (session S1): billed + passthrough + unpriced
+    s.insert_request(&req("S1", 100, Some(&set_mix))).unwrap(); // 0.5 billed
+    s.insert_request(&RequestRow { passthrough: true, estimated_usd: 0.0, input_tokens: 100, output_tokens: 0, ..req("S1", 200, Some(&set_mix)) })
+        .unwrap(); // 0.1 notional
+    s.insert_request(&RequestRow { model: "unknown".into(), estimated_usd: 0.0, ..req("S1", 300, Some(&set_mix)) }).unwrap(); // unpriced
+                                                                                                                              // set_team (session S1): team row
+    s.insert_request(&RequestRow {
+        token_label: Some("team".into()),
+        estimated_usd: 0.0,
+        input_tokens: 200,
+        output_tokens: 0,
+        ..req("S1", 150, Some(&set_team))
+    })
+    .unwrap();
+    // set_un (session S1): all unpriced passthrough
+    s.insert_request(&RequestRow { model: "unknown".into(), passthrough: true, estimated_usd: 0.0, ..req("S1", 160, Some(&set_un)) }).unwrap();
+    // set_zero (session S1): zero-rate billed
+    s.insert_request(&RequestRow { model: "zero".into(), estimated_usd: 0.0, ..req("S1", 170, Some(&set_zero)) }).unwrap();
+    // set_zt (session S1): zero-token passthrough
+    s.insert_request(&RequestRow {
+        model: "unknown".into(),
+        passthrough: true,
+        input_tokens: 0,
+        output_tokens: 0,
+        estimated_usd: 0.0,
+        ..req("S1", 180, Some(&set_zt))
+    })
+    .unwrap();
+    // None set (session S2): billed only (tests session filter)
+    s.insert_request(&req("S2", 250, None)).unwrap();
+
+    let pricer = |m: &str, _: &str, i: u64, o: u64, cr: u64, cw: u64| match m {
+        "m1" => Some((i + o + cr + cw) as f64 / 1000.0 * 1.0),
+        "zero" => Some(0.0),
+        _ => None,
+    };
+
+    let all = query::plugin_sets_priced(&s, &Filter::default(), &pricer).unwrap();
+    let find = |id: Option<&str>| all.iter().find(|u| u.plugin_set.as_deref() == id).unwrap();
+
+    let u_mix = find(Some(&set_mix));
+    assert_eq!((u_mix.requests, u_mix.cost_notional, u_mix.requests_with_tokens, u_mix.cost_unpriced), (3, true, 3, 1));
+    assert!((u_mix.estimated_usd - 0.6).abs() < 1e-9, "{}", u_mix.estimated_usd);
+    assert_eq!(format_cost(u_mix.estimated_usd, u_mix.cost_notional, u_mix.requests_with_tokens, u_mix.cost_unpriced), "≈$0.6000+");
+
+    let u_team = find(Some(&set_team));
+    assert_eq!((u_team.cost_notional, u_team.requests_with_tokens, u_team.cost_unpriced), (true, 1, 0));
+    assert!((u_team.estimated_usd - 0.2).abs() < 1e-9);
+
+    let u_un = find(Some(&set_un));
+    assert_eq!((u_un.cost_notional, u_un.requests_with_tokens, u_un.cost_unpriced), (true, 1, 1));
+    assert_eq!(format_cost(u_un.estimated_usd, u_un.cost_notional, u_un.requests_with_tokens, u_un.cost_unpriced), "≈$?");
+
+    let u_zero = find(Some(&set_zero));
+    assert_eq!((u_zero.cost_notional, u_zero.requests_with_tokens, u_zero.cost_unpriced), (false, 1, 0));
+    assert_eq!(u_zero.estimated_usd, 0.0);
+
+    let u_zt = find(Some(&set_zt));
+    assert_eq!((u_zt.cost_notional, u_zt.requests_with_tokens, u_zt.cost_unpriced), (true, 0, 0));
+    assert_eq!(format_cost(u_zt.estimated_usd, u_zt.cost_notional, u_zt.requests_with_tokens, u_zt.cost_unpriced), "≈$0.0000");
+
+    let u_none = find(None);
+    assert_eq!((u_none.cost_notional, u_none.requests_with_tokens, u_none.cost_unpriced), (false, 1, 0));
+    assert!((u_none.estimated_usd - 0.5).abs() < 1e-9);
+
+    // Filter by session + since
+    let s1_late = query::plugin_sets_priced(&s, &Filter { session: Some("S1".into()), since: Some(200) }, &pricer).unwrap();
+    assert_eq!(s1_late.len(), 1);
+    assert_eq!(s1_late[0].plugin_set.as_deref(), Some(set_mix.as_str()));
+    assert_eq!((s1_late[0].requests, s1_late[0].cost_notional, s1_late[0].cost_unpriced), (2, true, 1));
+    assert!((s1_late[0].estimated_usd - 0.1).abs() < 1e-9);
+
+    // Serde defaults for old JSON without new fields
+    let old: PluginSetUsage = serde_json::from_str(
+        r#"{"plugin_set":null,"plugins":[],"requests":1,"input_tokens":1,"output_tokens":1,"cache_read_tokens":0,"cache_write_tokens":0,"estimated_usd":0.1,"latency_ms":10}"#,
+    )
+    .unwrap();
+    assert_eq!((old.cost_notional, old.requests_with_tokens, old.cost_unpriced), (false, 0, 0));
+}
