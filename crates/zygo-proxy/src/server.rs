@@ -11,6 +11,7 @@ use anyhow::Context;
 use tokio::sync::Semaphore;
 use zygo_config::Merged;
 
+use crate::client::SessionStatus;
 use crate::errors::ZygoError;
 use crate::forward::BUSY_WAIT;
 use crate::pipeline::Pipeline;
@@ -327,6 +328,13 @@ impl ProxyHandle {
         let _ = self.stop.send(());
         let _ = self.thread.join();
         self.app.usage.close();
+    }
+
+    /// Stops as [`Self::shutdown`] does, then returns the final status for `session` (design.md §4.3).
+    pub fn shutdown_and_status(self, session: &str) -> Option<SessionStatus> {
+        let app = self.app.clone();
+        self.shutdown();
+        app.sessions.get(session).map(|s| s.status())
     }
 
     /// Takes `bytes` of the in-flight budget until the hold is dropped; panics when they are not free.
