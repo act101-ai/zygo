@@ -1,0 +1,61 @@
+# Portable agent capabilities work graph
+
+<!-- work-graph -->
+
+**Goal:** Deliver local-only client sessions, repository-selected approved content, portable output styles and opt-in work sizes in release 1.3.0.
+**Authority:** design.md
+**Run:** parallel=3 · worktrees=.worktrees/portable-agent-capabilities/ · disk-per-node=—
+**Workflows:** Scoped checks and cascading continuous integration (CI) — CLAUDE.md.
+
+## Global constraints
+
+- Resolve scoped user choices at launch/resume; keep session overrides highest; validate each applicable layer — CLAUDE.md, design.md.
+- Keep proxy as the default for Claude and OpenCode; Antigravity (AGY) is native/local-only. Do not relay AGY model traffic, read login stores, or scrape credentials — design.md, D2.
+- Repository config selects content from configured marketplaces only, not sources, trust, credentials or transport; keep existing approvals and the default-branch read — design.md, D4.
+- Sizing requires explicit repository opt-in, is optional, and preserves old graphs; zygo selects dumplings — design.md, D5, CLAUDE.md.
+- Grade native client behavior from versioned live examples; do not claim a pass for an absent event or a static configuration file — design.md.
+- Scope tests to changed behavior; no full-suite, package-wide, repeated or exploratory tests; at most 5 minutes of testing per node and 10 seconds per test; at most 25 minutes per PR CI run — operator's global CLAUDE.md.
+
+## Verification floor
+
+- Main workspace formatting: `cargo fmt --all --check`
+- Plugin workspace formatting: `cargo fmt --manifest-path plugins/Cargo.toml --all --check`
+- Client executable and its dependencies: `cargo check --locked -p zygo --bin zygo`
+- Premise records: `sh scripts/check-premises.sh`
+
+## Nodes
+
+| ID | Node | Depends | State | Capability | Refs |
+|----|------|---------|-------|------------|------|
+| T1 | Resolve and check transport settings (8 🥟) | — | TODO | implementation | — |
+| T2 | Start Claude and OpenCode on the selected transport (20 🥟) | T1 | TODO | judgment | native config isolation premise |
+| T3 | Save next-start transport and resolve it on resume (20 🥟) | T2 | TODO | judgment | normal resume identity premise |
+| T4 | Report and use local session state without a proxy (13 🥟) | T3 | TODO | judgment | native callback premise |
+| C1 | Repository selection uses the existing approval gate (13 🥟) | T1 | TODO | judgment | — |
+| C2 | Resolve scoped output-style choices (8 🥟) | C1, T3 | TODO | implementation | — |
+| C3 | Carry style selection through launch and resume (13 🥟) | C2, T4 | TODO | judgment | — |
+| C4 | Deliver a single approved style body and name (8 🥟) | C3 | TODO | judgment | — |
+| C5 | Retain style and coding instructions in Claude (8 🥟) | C4 | TODO | judgment | native context premise |
+| C6 | Retain style in OpenCode main context (13 🥟) | C5 | TODO | judgment | native context premise |
+| A1 | Launch and resume isolated Antigravity sessions (20 🥟) | T4, C3 | TODO | judgment | two-session isolation premise |
+| A2 | Invoke AGY local tools and status callbacks (13 🥟) | A1 | TODO | judgment | native event premise |
+| A3 | Deliver AGY mail with proven turn and wake behavior (8 🥟) | A2 | TODO | judgment | turn and wake premises |
+| A4 | Retain selected style in AGY main conversation (8 🥟) | A3, C4 | TODO | judgment | native context premise |
+| A5 | Publish versioned native conformance evidence (5 🥟) | A4, C6 | TODO | judgment | — |
+| S1 | Deliver work-size definitions as plugin data (5 🥟) | — | TODO | implementation | — |
+| S2 | Resolve optional sizing at the config layers (8 🥟) | C2 | TODO | implementation | — |
+| S3 | Make the selected definition available in the session (13 🥟) | S1, S2, C6, A4 | TODO | judgment | — |
+| S4 | Carry work-size choices through launch, session and resume (20 🥟) | S3 | TODO | judgment | — |
+| S5 | Verify compatible act-lite and pin its delivered revision (13 🥟) | S4 | TODO | judgment | companion act-lite compatibility premise |
+
+## Delivery
+
+D3 and design.md §Relative size and delivery apply after execution. The delivery PR includes the workspace version and lockfile at 1.3.0. Obtain the operator's merge approval through the delivery skill; the release authorization is not merge approval. After merge, fetch `main`, identify the merged PR commit, and verify that it is on remote `main` and contains version 1.3.0. Verify that `v1.3.0` is unused locally and remotely. Tag that commit and push only that tag to trigger the release workflow. Never move a tag or tag the work branch.
+
+Verify that the remote tag resolves to the verified commit and that the tag-triggered release workflow succeeds. Run `gh release view v1.3.0` and `gh release download v1.3.0` in an empty directory. Require a published non-prerelease with all six binaries (Intel and Arm for Linux, macOS and Windows), `marketplace-pin.toml`, `SHA256SUMS` and `VERSION`. Check `VERSION` equals `1.3.0`, `sha256sum -c SHA256SUMS` verifies all six binaries, and the pin names the delivered marketplace revision. Verify compatible delivered act-lite and zygo versions together. Do not report a verified release based only on PR CI, a local build or a tag push.
+
+## Log
+
+| Date | Event |
+|------|-------|
+| 2026-12-20 | Graph created from design.md. |
