@@ -159,6 +159,9 @@ pub struct LaunchOpts {
     pub output_style: Option<String>,
     pub pane_output_style: Option<String>,
     pub session_output_style: Option<String>,
+    pub pane_work_size: Option<toml::Value>,
+    pub work_size: Option<String>,
+    pub session_work_size: Option<String>,
     pub role_effort: BTreeMap<String, zygo_core::RoleEffort>,
     pub pane_role_effort: BTreeMap<String, zygo_core::RoleEffort>,
     pub session_role_effort: BTreeMap<String, zygo_core::RoleEffort>,
@@ -256,6 +259,9 @@ impl LaunchOpts {
             output_style: None,
             pane_output_style: None,
             session_output_style: None,
+            pane_work_size: None,
+            work_size: None,
+            session_work_size: None,
             role_effort: BTreeMap::new(),
             pane_role_effort: BTreeMap::new(),
             session_role_effort: BTreeMap::new(),
@@ -1272,7 +1278,18 @@ impl Session<'_> {
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
+        crate::adapter::clear_work_size(sd);
         let mut sel = selection(&self.cfg, self.profile.as_ref());
+        let (work_size, work_size_warnings) = zygo_config::work_size::resolve_work_size(
+            &self.cfg,
+            self.applied_profile(),
+            opts.pane_work_size.as_ref(),
+            opts.work_size.as_deref(),
+            opts.session_work_size.as_deref(),
+        );
+        for warning in work_size_warnings {
+            out.line(&warning);
+        }
         let (style, warnings) = zygo_plugins::select::resolve_output_style(
             &self.cfg,
             self.applied_profile(),
@@ -1317,7 +1334,8 @@ impl Session<'_> {
         }
         let deadline = Instant::now() + TOTAL;
         let search = self.search.as_deref();
-        let delivery = adapter.deliver_plugins(&PluginRequest { paths, session_dir: &sd, selection: &sel, search, deadline });
+        let delivery =
+            adapter.deliver_plugins(&PluginRequest { paths, session_dir: &sd, selection: &sel, search, deadline, work_size: work_size.as_deref() });
         for l in &delivery.lines {
             out.line(l);
         }

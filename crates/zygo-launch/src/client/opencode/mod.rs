@@ -447,11 +447,12 @@ fn abs(dir: &Path, rel: &str) -> String {
 /// The skills, agents, commands, MCP servers and plugin files of the delivered plugins in the OpenCode forms of §15.3,
 /// written under `dir` and added to `d`; the first plugin to hold a key keeps it. The client plugin `zygo:zygo` is a
 /// delivered plugin (MK§6.7); OpenCode takes its skills only, since zygo handles the slash commands itself.
-fn deliver(ctx: &LaunchCtx, dir: &Path, d: &mut Delivery) -> anyhow::Result<()> {
+fn deliver(ctx: &LaunchCtx, dir: &Path, d: &mut Delivery) -> anyhow::Result<BTreeSet<String>> {
+    let mut installed = BTreeSet::new();
     let delivered = ctx.plugins.get::<Delivered>();
     let Some(x) = delivered else {
         d.partial = true;
-        return Ok(());
+        return Ok(installed);
     };
     d.lines.extend(x.lines.iter().cloned());
     d.log.extend(x.details.iter().cloned());
@@ -466,8 +467,9 @@ fn deliver(ctx: &LaunchCtx, dir: &Path, d: &mut Delivery) -> anyhow::Result<()> 
         };
         let files = if is_client_plugin(&p.id) { files.into_iter().filter(|(r, _, _)| r.starts_with("skills/")).collect() } else { files };
         install_plugin(dir, &p.id.to_string(), &p.id.plugin, &files, search, &mut claimed, d)?;
+        installed.insert(p.id.to_string());
     }
-    Ok(())
+    Ok(installed)
 }
 
 /// The client plugin `zygo` of the built-in marketplace.
@@ -677,7 +679,8 @@ impl AgentAdapter for OpenCode {
             write_file(&dir, PLUGIN_HOOKS_FILE, text.as_bytes(), false)?;
             d.plugins.push(abs(&dir, PLUGIN_HOOKS_FILE.trim_end_matches("/index.js")));
         }
-        deliver(ctx, &dir, &mut d)?;
+        let installed = deliver(ctx, &dir, &mut d)?;
+        crate::adapter::retain_work_size_from(&ctx.session_dir, &installed);
         let mut log = std::mem::take(&mut d.log);
         log.extend(hooks.log);
         let mut lines = std::mem::take(&mut d.lines);

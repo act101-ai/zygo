@@ -15,8 +15,9 @@ use zygo_core::session_dir::SessionDir;
 use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_plugins::select::{Selection, NAV_PLUGINS};
-use zygo_plugins::snapshot::{delivered_in, missing_commands, snapshot_in, Snapshot};
+use zygo_plugins::snapshot::{delivered_in, missing_commands, snapshot_in_with_work_size, Snapshot};
 use zygo_plugins::style::{self, ResolvedStyle, ResolvedStyleChoice};
+use zygo_plugins::work_size::{self, WorkSize};
 use zygo_proxy::client::WindowArg;
 use zygo_proxy::session::{LaunchMode, SessionConfig};
 use zygo_proxy::Url;
@@ -83,7 +84,10 @@ pub trait AgentAdapter {
         match self.agent().spec().plugin_form {
             PluginForm::Snapshot => snapshot_delivery(self.agent(), req),
             PluginForm::Converted => converted_delivery(req),
-            PluginForm::Unavailable => PluginDelivery::default(),
+            PluginForm::Unavailable => {
+                clear_work_size(req.session_dir);
+                PluginDelivery::default()
+            }
         }
     }
     /// The client's child environment (§8.4): the parent rows without the common denylist and the descriptor's
@@ -166,6 +170,8 @@ pub struct PluginRequest<'a> {
     /// The launch `PATH`, for the commands that a plugin needs.
     pub search: Option<&'a OsStr>,
     pub deadline: Instant,
+    /// Resolved optional work-size definition ID (`<marketplace>:<plugin>:<name>`).
+    pub work_size: Option<&'a str>,
 }
 
 /// The delivered plugins: the launch lines, the navigation plugin (navigation plugin choice design NP§6.3), and the
@@ -193,35 +199,72 @@ fn navigation_plugin(user_act101: bool, own_act101: bool, lite: bool) -> Option<
     }
 }
 
+pub(crate) fn clear_work_size(session_dir: &SessionDir) {
+    let _ = std::fs::remove_file(session_dir.work_size_json());
+}
+
+fn write_work_size(session_dir: &SessionDir, work_size: Option<&WorkSize>) -> anyhow::Result<()> {
+    match work_size {
+        Some(ws) => {
+            let bytes = serde_json::to_vec(ws)?;
+            zygo_core::session_dir::write_atomic(&session_dir.work_size_json(), &bytes)
+        }
+        None => match std::fs::remove_file(session_dir.work_size_json()) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.kind() == std::io::ErrorKind::NotADirectory => Ok(()),
+            Err(e) => Err(e.into()),
+        },
+    }
+}
+
+/// Retains `<session>/work-size.json` only when its owning plugin ID is in `installed`.
+pub(crate) fn retain_work_size_from(session_dir: &SessionDir, installed: &std::collections::BTreeSet<String>) {
+    let path = session_dir.work_size_json();
+    let Ok(bytes) = std::fs::read(&path) else { return };
+    let keep = serde_json::from_slice::<WorkSize>(&bytes)
+        .ok()
+        .and_then(|ws| ws.id.rsplit_once(':').map(|(plugin, _)| installed.contains(plugin)))
+        .unwrap_or(false);
+    if !keep {
+        clear_work_size(session_dir);
+    }
+}
+
 /// The session snapshot (§15.3, D3) of `agent`: the snapshot's lines, or `plugins: partial` (then the not-applied line of an
 /// explicit style request) and an empty snapshot when it fails.
 pub fn snapshot_delivery(agent: Agent, req: &PluginRequest<'_>) -> PluginDelivery {
-    let (lines, snap, resolved) = match snapshot_in(req.paths, &req.session_dir.root, agent, req.selection, req.search, req.deadline) {
-        Ok(mut s) => {
-            let mut lines = s.lines.clone();
-            // PS§6.6: the output style of the session, or its not-applied line.
-            let resolved = match style::resolve_snapshot(&req.selection.output_style, &s.plugins) {
-                ResolvedStyleChoice::Apply(v) => {
-                    s.output_style = Some(v.native_name.clone());
-                    Some(v)
+    let (lines, snap, resolved) =
+        match snapshot_in_with_work_size(req.paths, &req.session_dir.root, agent, req.selection, req.search, req.deadline, req.work_size) {
+            Ok(mut s) => {
+                let mut lines = s.lines.clone();
+                // PS§6.6: the output style of the session, or its not-applied line.
+                let resolved = match style::resolve_snapshot(&req.selection.output_style, &s.plugins) {
+                    ResolvedStyleChoice::Apply(v) => {
+                        s.output_style = Some(v.native_name.clone());
+                        Some(v)
+                    }
+                    ResolvedStyleChoice::NotApplied(l) => {
+                        lines.push(l);
+                        None
+                    }
+                    ResolvedStyleChoice::None => None,
+                };
+                if let Err(e) = write_work_size(req.session_dir, s.work_size.as_ref()) {
+                    s.work_size = None;
+                    lines.push(format!("work size: cannot write session definition: {e}"));
                 }
-                ResolvedStyleChoice::NotApplied(l) => {
-                    lines.push(l);
-                    None
-                }
-                ResolvedStyleChoice::None => None,
-            };
-            (lines, s, resolved)
-        }
-        Err(_) => {
-            let mut lines = vec!["plugins: partial".to_string()];
-            // PS§6.6: no plugin is delivered, so an explicit request still gets its not-applied line.
-            if let ResolvedStyleChoice::NotApplied(l) = style::resolve_snapshot(&req.selection.output_style, &[]) {
-                lines.push(l);
+                (lines, s, resolved)
             }
-            (lines, Snapshot::default(), None)
-        }
-    };
+            Err(_) => {
+                clear_work_size(req.session_dir);
+                let mut lines = vec!["plugins: partial".to_string()];
+                // PS§6.6: no plugin is delivered, so an explicit request still gets its not-applied line.
+                if let ResolvedStyleChoice::NotApplied(l) = style::resolve_snapshot(&req.selection.output_style, &[]) {
+                    lines.push(l);
+                }
+                (lines, Snapshot::default(), None)
+            }
+        };
     let (lite_id, act101) = NAV_PLUGINS;
     let with_server =
         |m: Option<&str>, n: &str| snap.plugins.iter().any(|p| m.is_none_or(|m| p.marketplace == m) && p.name == n && !p.mcp.is_empty());
@@ -247,11 +290,18 @@ pub fn converted_delivery(req: &PluginRequest<'_>) -> PluginDelivery {
         Some(delivered) => style::resolve_delivered(&req.selection.output_style, req.paths, delivered),
         None => style::resolve_snapshot(&req.selection.output_style, &[]),
     };
-    let (lines, resolved) = match choice {
+    let (mut lines, resolved) = match choice {
         ResolvedStyleChoice::Apply(style) => (vec![], Some(style)),
         ResolvedStyleChoice::NotApplied(line) => (vec![line], None),
         ResolvedStyleChoice::None => (vec![], None),
     };
+    let work_size = match (&d, req.work_size) {
+        (Some(delivered), Some(id)) => work_size::from_delivered(req.paths, &delivered.plugins, id),
+        _ => None,
+    };
+    if let Err(e) = write_work_size(req.session_dir, work_size.as_ref()) {
+        lines.push(format!("work size: cannot write session definition: {e}"));
+    }
     let mut value = d.map_or_else(PluginValue::none, PluginValue::new);
     value.1 = resolved;
     PluginDelivery { lines, navigation: navigation_plugin.is_some(), navigation_plugin, value }

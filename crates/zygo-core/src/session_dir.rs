@@ -150,6 +150,10 @@ impl SessionDir {
     pub fn plugins_json(&self) -> PathBuf {
         self.root.join("plugins.json")
     }
+    /// The active work-size definition of the session (optional work sizing), written by delivery.
+    pub fn work_size_json(&self) -> PathBuf {
+        self.root.join("work-size.json")
+    }
     /// The copy of the zygo part of each plugin of the active set and its record `manifest.json` (PH§6.2), written by
     /// the launcher: `<marketplace>/<name>/<version>/zygo/` under it.
     pub fn plugin_set(&self) -> PathBuf {
