@@ -658,18 +658,22 @@ impl Launcher {
             }
             if let Some(p) = select(&cfg, Some(&n)) {
                 let c = &cfg.config;
-                match validate(&p, &c.role, &c.main_role, &c.catalog.view(), adapter.agent().spec().dialect, &known) {
-                    Err(v) => out.line(&format!("zygo: {v}; launching without the profile")),
-                    Ok(()) => match cfg.apply_profile(&p.name) {
-                        Ok(m) => {
-                            cfg = m;
-                            profile = Some(p);
-                            if let (Some(o), Some(pin)) = (&opts.definition_out, read_pin.take()) {
-                                *o.lock().unwrap_or_else(|e| e.into_inner()) = Some(pin);
+                if let Some(dialect) = adapter.agent().spec().dialect {
+                    match validate(&p, &c.role, &c.main_role, &c.catalog.view(), dialect, &known) {
+                        Err(v) => out.line(&format!("zygo: {v}; launching without the profile")),
+                        Ok(()) => match cfg.apply_profile(&p.name) {
+                            Ok(m) => {
+                                cfg = m;
+                                profile = Some(p);
+                                if let (Some(o), Some(pin)) = (&opts.definition_out, read_pin.take()) {
+                                    *o.lock().unwrap_or_else(|e| e.into_inner()) = Some(pin);
+                                }
                             }
-                        }
-                        Err(e) => out.line(&format!("zygo: {e}; launching without the profile")),
-                    },
+                            Err(e) => out.line(&format!("zygo: {e}; launching without the profile")),
+                        },
+                    }
+                } else {
+                    out.line("zygo: profile validation unavailable for this client; launching without the profile");
                 }
             }
         }
@@ -1287,7 +1291,7 @@ impl Session<'_> {
                     .view()
                     .models
                     .into_iter()
-                    .filter(|(_, v)| v.dialects.contains(&adapter.agent().spec().dialect))
+                    .filter(|(_, v)| adapter.agent().spec().dialect.is_some_and(|d| v.dialects.contains(&d)))
                     .map(|(id, _)| id)
                     .collect(),
                 guards: c.guards.clone(),

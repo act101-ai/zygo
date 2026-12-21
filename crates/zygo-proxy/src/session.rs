@@ -472,7 +472,7 @@ impl SessionState {
     /// where the client sends its Claude login; another kind is usable when `kind::usable` holds. `None` when the
     /// main role does not resolve or no candidate is usable.
     pub fn main_provider(&self, cfg: &Merged, keys: &dyn KeyResolver) -> Option<Provider> {
-        let r = resolve::resolve(&self.config.main_role, self.agent.spec().dialect, self, cfg).ok()?;
+        let r = resolve::resolve(&self.config.main_role, self.agent.spec().dialect?, self, cfg).ok()?;
         let require_zdr = cfg.config.proxy.require_zdr;
         r.candidates.into_iter().find(|p| match p.kind {
             ProviderKind::Claude => p.enabled && !(require_zdr && !p.flags.zdr) && allowed(&p.base_url, &[]) && self.mode == LaunchMode::Login,
@@ -674,7 +674,11 @@ impl Sessions {
         // The client's model API dialect (`ClientSpec::dialect`): the profile check and the session's model list.
         let dialect = req.agent.spec().dialect;
         let profile = match req.profile {
-            Some(p) => match validate(&p, &c.role, &c.main_role, &c.catalog.view(), dialect, &req.known_plugins) {
+            Some(_) if dialect.is_none() => {
+                profile_warning = Some("Profile validation is unavailable for this client".into());
+                None
+            }
+            Some(p) => match validate(&p, &c.role, &c.main_role, &c.catalog.view(), dialect.expect("dialect checked above"), &req.known_plugins) {
                 Ok(()) => Some(p),
                 Err(v) => {
                     profile_warning = Some(v.to_string());
@@ -690,7 +694,8 @@ impl Sessions {
             .filter(|(name, _)| !profile.as_ref().is_some_and(|p| p.disabled.contains(name)))
             .map(|(name, r)| (name.clone(), Role { model: model_of(name, r), ..r.clone() }))
             .collect();
-        let models = c.catalog.view().models.into_iter().filter(|(_, v)| v.dialects.contains(&dialect)).map(|(id, _)| id).collect();
+        let models =
+            c.catalog.view().models.into_iter().filter(|(_, v)| dialect.is_some_and(|d| v.dialects.contains(&d))).map(|(id, _)| id).collect();
         let config = SessionConfig {
             main_role: c.main_role.clone(),
             roles,

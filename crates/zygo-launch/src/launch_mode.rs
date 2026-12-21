@@ -67,7 +67,7 @@ pub enum KeySource<'a> {
 /// `claude` route drops, as a candidate with a missing key does.
 pub fn decide(cfg: &Merged, profile: Option<&Profile>, agent: Agent, keys: KeySource, model_flag: Option<&str>) -> Result<LaunchMode, PinRefused> {
     let c = &cfg.config;
-    let dialect = agent.spec().dialect;
+    let Some(dialect) = agent.spec().dialect else { return Ok(LaunchMode::Key) };
     let require_zdr = c.proxy.require_zdr;
     let login_client = CredentialType::for_agent(agent).is_some();
     let names = std::iter::once(c.main_role.as_str())

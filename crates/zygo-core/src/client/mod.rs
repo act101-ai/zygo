@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::hook::HookReply;
 
+mod antigravity;
 mod claude_code;
 pub mod opencode;
 
@@ -192,6 +193,7 @@ macro_rules! agents {
 }
 
 agents! {
+    Antigravity,
     ClaudeCode,
     OpenCode,
 }
@@ -259,7 +261,7 @@ pub struct ClientSpec {
     /// Turns the client's hook JSON into the common (Claude Code) form.
     pub hook_input: fn(Value) -> Value,
     /// The client's model API dialect.
-    pub dialect: Dialect,
+    pub dialect: Option<Dialect>,
     /// The request-class header (`main` marks a main-loop request).
     pub request_class_header: Option<&'static str>,
     /// The header whose presence marks a compaction request.
@@ -389,6 +391,8 @@ pub enum TurnEnd {
     /// A turn end with no block (ML-10 D1): the turn end schedules try 1 of the mail wake, which wakes the member
     /// while `new/` holds an id that this launch has not announced (M§7.3).
     Wake,
+    /// The client does not provide a turn-end event.
+    Unavailable,
 }
 
 /// How the launcher delivers the session's plugins to a client (K§6.1.2 concern 6).
@@ -475,6 +479,8 @@ pub enum SessionText {
     StartHook,
     /// On every model request, as plain text that the client's plugin adds.
     PerRequest,
+    /// The client has no session-text delivery surface.
+    Unavailable,
 }
 
 /// One row of the alias sentence (§8.6 item 5): a model alias and the subagent it names.
@@ -500,6 +506,7 @@ impl Agent {
     /// This client's descriptor.
     pub const fn spec(self) -> &'static ClientSpec {
         match self.0 {
+            Kind::Antigravity => &antigravity::SPEC,
             Kind::ClaudeCode => &claude_code::SPEC,
             Kind::OpenCode => &opencode::SPEC,
         }
@@ -508,8 +515,9 @@ impl Agent {
     /// The position of this client in `ALL`; the exhaustive match makes a new variant name its place.
     pub(crate) const fn index(self) -> usize {
         match self.0 {
-            Kind::ClaudeCode => 0,
-            Kind::OpenCode => 1,
+            Kind::Antigravity => 0,
+            Kind::ClaudeCode => 1,
+            Kind::OpenCode => 2,
         }
     }
 

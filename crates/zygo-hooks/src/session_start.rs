@@ -143,6 +143,7 @@ fn output(agent: Agent, text: String) -> HookOutput {
     match agent.spec().session_text {
         SessionText::StartHook => HookOutput::Json((agent.spec().hook_output)(&HookReply::Context { event: "SessionStart", text: &text })),
         SessionText::PerRequest => HookOutput::Text(text),
+        SessionText::Unavailable => HookOutput::Text(String::new()),
     }
 }
 

@@ -545,10 +545,13 @@ pub fn session_start_with_sync(
     exec: Option<zygo_plugin_host::ExecFn>,
     clock: Option<zygo_plugin_host::Clock>,
 ) -> anyhow::Result<Option<String>> {
+    if view.agent.spec().session_text == SessionText::Unavailable {
+        return Ok(None);
+    }
     // The OpenCode call runs per model request: a marker that fails its check writes no line there (D6).
     let log = match view.agent.spec().session_text {
         SessionText::StartHook => true,
-        SessionText::PerRequest => false,
+        SessionText::PerRequest | SessionText::Unavailable => false,
     };
     let Some(c) = ctx_of("session-start", dir, view.clone(), paths, log) else { return Ok(Some(text.to_string())) };
     let inputs = view.workspace.as_ref().and_then(|w| w.resume_note.as_ref());
@@ -578,11 +581,12 @@ pub fn session_start_with_sync(
             0 => None,
             n => Some(crate::mail::delivery_line(n)),
         },
-        SessionText::PerRequest => None,
+        SessionText::PerRequest | SessionText::Unavailable => None,
     };
     // W§9.4, AU104 (FX-33): OpenCode shows the note only to the agent session its inputs are bound to.
     let shown = inputs.filter(|n| match mode {
         SessionText::StartHook => true,
+        SessionText::Unavailable => false,
         SessionText::PerRequest => match n.agent_session.as_deref() {
             None => true,
             Some(owner) => payload.pointer("/input/sessionID").and_then(Value::as_str) == Some(owner),
@@ -610,6 +614,7 @@ pub fn session_start_with_sync(
             Ok(None)
         }
         SessionText::PerRequest => Ok(Some(output)),
+        SessionText::Unavailable => Ok(None),
     }
 }
 
