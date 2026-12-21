@@ -655,16 +655,50 @@ fn keep_coding_instructions(ctx: &LaunchCtx) -> anyhow::Result<()> {
     let mut lines = text.split_inclusive('\n');
     let first = lines.next();
     let mut out = String::new();
-    if first.is_some_and(|line| line.trim_start_matches('\u{feff}').trim_end() == "---") && lines.clone().any(|line| line.trim_end() == "---") {
-        out.push_str("---\nkeep-coding-instructions: true\n");
-        let mut in_header = true;
+    if first.is_some_and(|line| line.trim_start_matches('\u{feff}').trim_end() == "---") {
+        out.push_str(first.unwrap());
+        let mut found = false;
+        let mut closed = false;
+        let mut has_key = false;
         for line in lines {
-            if in_header && line.trim_end() == "---" {
-                in_header = false;
-            } else if in_header && line.starts_with("keep-coding-instructions:") {
-                continue;
+            if closed {
+                out.push_str(line);
+            } else if line.trim_end() == "---" {
+                if !found {
+                    out.push_str(if line.ends_with("\r\n") { "keep-coding-instructions: true\r\n" } else { "keep-coding-instructions: true\n" });
+                }
+                out.push_str(line);
+                closed = true;
+            } else if line.trim().is_empty() || line.starts_with('#') || (has_key && line.starts_with(' ')) {
+                out.push_str(line);
+            } else {
+                if line.starts_with(char::is_whitespace) {
+                    return Err(anyhow!("ambiguous style metadata indentation"));
+                }
+                let (key, value) = line.split_once(':').ok_or_else(|| anyhow!("ambiguous style metadata"))?;
+                let key = key.trim();
+                let key = if key.len() >= 2 && ((key.starts_with('\'') && key.ends_with('\'')) || (key.starts_with('"') && key.ends_with('"'))) {
+                    &key[1..key.len() - 1]
+                } else {
+                    key
+                };
+                if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                    return Err(anyhow!("ambiguous style metadata key"));
+                }
+                has_key = true;
+                if key == "keep-coding-instructions" {
+                    if found || !matches!(value.trim(), "true" | "false") {
+                        return Err(anyhow!("ambiguous keep-coding-instructions metadata"));
+                    }
+                    found = true;
+                    out.push_str(if line.ends_with("\r\n") { "keep-coding-instructions: true\r\n" } else { "keep-coding-instructions: true\n" });
+                } else {
+                    out.push_str(line);
+                }
             }
-            out.push_str(line);
+        }
+        if !closed {
+            return Err(anyhow!("unclosed style metadata"));
         }
     } else {
         out.push_str("---\nkeep-coding-instructions: true\n---\n");

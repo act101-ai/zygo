@@ -623,6 +623,36 @@ fn claude_style_session_copy() {
     }
 }
 
+#[test]
+fn claude_style_session_copy_metadata() {
+    for (original, expected) in [
+        (
+            "---\nname: a\n'keep-coding-instructions': false\ndescription: sample\n---\nBody.\n",
+            "---\nname: a\nkeep-coding-instructions: true\ndescription: sample\n---\nBody.\n",
+        ),
+        ("---\nname: a\n\"keep-coding-instructions\": false\n---\nBody.\n", "---\nname: a\nkeep-coding-instructions: true\n---\nBody.\n"),
+        ("---\r\nname: a\r\n---\r\nBody.\r\n", "---\r\nname: a\r\nkeep-coding-instructions: true\r\n---\r\nBody.\r\n"),
+    ] {
+        let fx = fx();
+        acme(&fx, &[("output-styles/a.md", original)]);
+        let out = launch(&fx, cc(&format!("{MK}{ENABLE}output_style = \"mk:acme:a\"\n")));
+        assert_eq!(std::fs::read_to_string(out.session.join("plugins/acme/output-styles/a.md")).unwrap(), expected);
+    }
+    for original in [
+        "---\nname: a\nBody without closing header.\n",
+        "---\n? keep-coding-instructions\n: false\n---\nBody.\n",
+        "---\nkeep-coding-instructions: false\n'keep-coding-instructions': true\n---\nBody.\n",
+        "---\n\"keep-coding-\\u0069nstructions\": false\n---\nBody.\n",
+        "---\n  keep-coding-instructions: false\n---\nBody.\n",
+    ] {
+        let fx = fx();
+        let e = acme(&fx, &[("output-styles/a.md", original)]);
+        let result = std::panic::catch_unwind(|| launch(&fx, cc(&format!("{MK}{ENABLE}output_style = \"mk:acme:a\"\n"))));
+        assert!(result.is_err(), "ambiguous metadata must be rejected");
+        assert_eq!(std::fs::read_to_string(store::entry_dir(&fx.paths.plugin_store, &e).join("output-styles/a.md")).unwrap(), original);
+    }
+}
+
 // ---- HB-11: a failed plugin snapshot still reports a requested output style that is not applied (PS§6.6) ----
 
 /// The delivery lines of Claude Code when the snapshot fails: the session folder is a file, so `plugins/` cannot be made.
