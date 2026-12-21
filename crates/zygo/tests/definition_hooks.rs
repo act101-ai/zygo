@@ -81,7 +81,7 @@ fn verb_files() -> Vec<PathBuf> {
     let text = read(&cmd.join("verbs.rs"));
     let mods: Vec<String> = handler.captures_iter(&text).map(|c| c[1].to_string()).collect();
     assert_eq!(mods.len(), zygo_core::verbs::VERB_SPECS.len(), "{mods:?}");
-    assert_eq!(mods.len(), 21, "{mods:?}");
+    assert_eq!(mods.len(), 22, "{mods:?}");
     let mut v = vec![cmd.join("verbs.rs")];
     v.extend(mods.iter().map(|m| cmd.join(format!("{m}.rs"))));
     v.push(ws_root().join("crates/zygo-launch/src/serve_client.rs"));
