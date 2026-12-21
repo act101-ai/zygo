@@ -2,7 +2,7 @@
 
 <!-- work-graph -->
 
-**Goal:** Deliver local-only client sessions, repository-selected approved content, portable output styles and opt-in work sizes in release 1.3.0.
+**Goal:** Deliver local-only client sessions, repository-selected approved content, portable output styles, opt-in work sizes and compatible plugin updates independent of binary releases in release 1.3.0.
 **Authority:** design.md
 **Run:** parallel=3 · worktrees=.worktrees/portable-agent-capabilities/ · disk-per-node=—
 **Workflows:** Scoped checks and cascading continuous integration (CI) — CLAUDE.md.
@@ -13,6 +13,7 @@
 - Keep proxy as the default for Claude and OpenCode; Antigravity (AGY) is native/local-only. Do not relay AGY model traffic, read login stores, or scrape credentials — design.md, D2.
 - Repository config selects content from configured marketplaces only, not sources, trust, credentials or transport; keep existing approvals and the default-branch read — design.md, D4.
 - Sizing requires explicit repository opt-in, is optional, and preserves old graphs; zygo selects dumplings — design.md, D5, CLAUDE.md.
+- A shipped plugin semantic-version pin is an inclusive minimum within its major release. Resolve the latest compatible version for all content types without a zygo release, preserve revision and approval evidence, and validate major upgrades — design.md, D12.
 - Grade native client behavior from versioned live examples; do not claim a pass for an absent event or a static configuration file — design.md.
 - Scope tests to changed behavior; no full-suite, package-wide, repeated or exploratory tests; at most 5 minutes of testing per node and 10 seconds per test; at most 25 minutes per PR CI run — operator's global CLAUDE.md.
 
@@ -46,13 +47,14 @@
 | S2 | Resolve optional sizing at the config layers (8 🥟) | C2 | TODO | implementation | — |
 | S3 | Make the selected definition available in the session (13 🥟) | S1, S2, C6, A4 | TODO | judgment | — |
 | S4 | Carry work-size choices through launch, session and resume (20 🥟) | S3 | TODO | judgment | — |
-| S5 | Verify compatible act-lite and pin its delivered revision (13 🥟) | S4 | TODO | judgment | companion act-lite compatibility premise |
+| P1 | Synchronize compatible plugin releases independently of zygo (20 🥟) | S4 | TODO | judgment | D12; publication and privileged-plugin trust premises |
+| S5 | Verify compatible act-lite and establish its minimum version (13 🥟) | P1 | TODO | judgment | companion act-lite compatibility premise |
 
 ## Delivery
 
 D3 and design.md §Relative size and delivery apply after execution. The delivery PR includes the workspace version and lockfile at 1.3.0. Obtain the operator's merge approval through the delivery skill; the release authorization is not merge approval. After merge, fetch `main`, identify the merged PR commit, and verify that it is on remote `main` and contains version 1.3.0. Verify that `v1.3.0` is unused locally and remotely. Tag that commit and push only that tag to trigger the release workflow. Never move a tag or tag the work branch.
 
-Verify that the remote tag resolves to the verified commit and that the tag-triggered release workflow succeeds. Run `gh release view v1.3.0` and `gh release download v1.3.0` in an empty directory. Require a published non-prerelease with all six binaries (Intel and Arm for Linux, macOS and Windows), `marketplace-pin.toml`, `SHA256SUMS` and `VERSION`. Check `VERSION` equals `1.3.0`, `sha256sum -c SHA256SUMS` verifies all six binaries, and the pin names the delivered marketplace revision. Verify compatible delivered act-lite and zygo versions together. Do not report a verified release based only on PR CI, a local build or a tag push.
+Verify that the remote tag resolves to the verified commit and that the tag-triggered release workflow succeeds. Run `gh release view v1.3.0` and `gh release download v1.3.0` in an empty directory. Require a published non-prerelease with all six binaries (Intel and Arm for Linux, macOS and Windows), `marketplace-pin.toml`, `SHA256SUMS` and `VERSION`. Check `VERSION` equals `1.3.0`, `sha256sum -c SHA256SUMS` verifies all six binaries, and the pin records the validated minimum marketplace version and its baseline revision evidence. Verify the eligible version and actual resolved commit/digest delivered on sync, including compatible delivered act-lite and zygo versions together. Do not report a verified release based only on PR CI, a local build or a tag push.
 
 ## Log
 
