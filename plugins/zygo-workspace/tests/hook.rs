@@ -344,12 +344,13 @@ fn agy_native_turn_continues_for_unread_mail_once() {
         json!({"conversationId": id, "rootConversationId": id, "fullyIdle": true, "continuationActive": false, "terminationReason": "NO_TOOL_CALL"});
     let stop_continued =
         json!({"conversationId": id, "rootConversationId": id, "fullyIdle": true, "continuationActive": true, "terminationReason": "NO_TOOL_CALL"});
+    let injected = json!({"injectSteps": [{"systemMessage": {"systemMessage": L2}}]});
     put_new(&f, 2);
-    assert_eq!(run_ok(&f, "prompt", prompt.clone()), None);
+    assert_eq!(json_of(run_ok(&f, "prompt", prompt.clone())), injected);
     assert_eq!(bt(&f), (true, 0));
     assert_eq!(json_of(run_ok(&f, "stop", stop.clone())), json!({"decision": "continue", "reason": L2}));
     assert_eq!(bt(&f), (true, 0));
-    assert_eq!(run_ok(&f, "prompt", prompt), None);
+    assert_eq!(json_of(run_ok(&f, "prompt", prompt)), injected);
     assert_eq!(run_ok(&f, "stop", stop_continued), None);
     assert_eq!(bt(&f), (false, 0));
     // Re-arm and confirm repeated stop with continuationActive: false does not re-emit once seen.
@@ -714,7 +715,7 @@ fn agy_without_a_native_stop_does_not_deliver_or_wake_mail() {
     let _pid = live(&f);
     state(&f, Phase::Up, rec_live("agy"));
     put_new(&f, 2);
-    assert_eq!(run_ok(&f, "prompt", json!({})), None);
+    assert_eq!(json_of(run_ok(&f, "prompt", json!({}))), json!({"injectSteps": [{"systemMessage": {"systemMessage": L2}}]}));
     assert_eq!(run_ok(&f, "stop", json!({})), None);
     assert_eq!(run_ok(&f, "mail-wake", json!({"try": 1})), None);
     assert!(f.wakes.scheduled().is_empty());

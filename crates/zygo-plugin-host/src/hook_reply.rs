@@ -4,8 +4,10 @@ use serde_json::{Map, Value};
 use zygo_core::esc_lines;
 
 /// The keys of a hook reply in the client contract (K§6.1.2 concern 3): the top-level keys of the Claude Code hook
-/// output, which the OpenCode plugin reads too. A plugin reply keeps only these keys (PH§6.3 row "Hook").
-pub const OUTPUT_FIELDS: &[&str] = &["continue", "stopReason", "suppressOutput", "systemMessage", "decision", "reason", "hookSpecificOutput"];
+/// output, which the OpenCode plugin reads too, plus Antigravity's `injectSteps`. A plugin reply keeps only these
+/// keys (PH§6.3 row "Hook").
+pub const OUTPUT_FIELDS: &[&str] =
+    &["continue", "stopReason", "suppressOutput", "systemMessage", "decision", "reason", "hookSpecificOutput", "injectSteps"];
 
 /// `m` with only the keys of [`OUTPUT_FIELDS`], each text at any depth through `esc_lines` (PH§6.16, D6).
 pub fn contract_keys(m: Map<String, Value>) -> Map<String, Value> {

@@ -39,11 +39,8 @@ fn agy_launch_callback_guard() {
         for name in ["session", "settings", "stop"] {
             let _ = std::fs::remove_file(root.path().join(name));
         }
-        let mut opts = LaunchOpts::new(
-            Env(vec![("HOME".into(), root.path().into()), ("PATH".into(), root.path().into()), ("ZYGO_PREVIEW_CLIENT".into(), "agy".into())]),
-            root.path().into(),
-            paths.clone(),
-        );
+        let mut opts =
+            LaunchOpts::new(Env(vec![("HOME".into(), root.path().into()), ("PATH".into(), root.path().into())]), root.path().into(), paths.clone());
         let mut builtin = toml::Table::try_from(zygo_config::builtin::defaults()).unwrap();
         builtin.remove("marketplace");
         opts.builtin = Some(builtin);
@@ -203,41 +200,74 @@ fn agy_hook_native_turn_replay_with_unread_mail() {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         out.stdout
     };
-    assert!(run("prompt", &prompt).is_empty());
+    let expected_prompt = serde_json::json!({
+        "injectSteps": [{"systemMessage": {"systemMessage": "zygo: 1 new messages; read them with mail_read"}}]
+    });
+    let prompt_out: serde_json::Value = serde_json::from_slice(&run("prompt", &prompt)).unwrap();
+    assert_eq!(prompt_out, expected_prompt);
     assert!(zygo_workspace::activity::read(&dir).unwrap().busy);
     let output: serde_json::Value = serde_json::from_slice(&run("stop", &stop)).unwrap();
     assert_eq!(output, serde_json::json!({"decision":"continue", "reason":"zygo: 1 new messages; read them with mail_read"}));
     assert!(zygo_workspace::activity::read(&dir).unwrap().busy);
-    assert!(run("prompt", &prompt).is_empty());
+    let prompt_out: serde_json::Value = serde_json::from_slice(&run("prompt", &prompt)).unwrap();
+    assert_eq!(prompt_out, expected_prompt);
     assert!(run("stop", &stop).is_empty());
     assert!(!zygo_workspace::activity::read(&dir).unwrap().busy);
 }
 
 #[test]
 fn agy_hook_registration_and_identity_guard() {
-    let config: serde_json::Value = serde_json::from_str(include_str!("../../../.agents/hooks.json")).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let paths = common::home_paths(root.path());
+    let agent = root.path().join("agy");
+    std::fs::write(
+        &agent,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '1.6.1\\n'; exit 0; fi\nprintf '%s' \"$ZYGO_SESSION_DIR\" > \"$HOME/session\"\n/bin/cp \"$ZYGO_SESSION_DIR/agy/.agents/plugins/zygo/hooks.json\" \"$HOME/hooks.json\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut opts =
+        LaunchOpts::new(Env(vec![("HOME".into(), root.path().into()), ("PATH".into(), root.path().into())]), root.path().into(), paths.clone());
+    let mut builtin = toml::Table::try_from(zygo_config::builtin::defaults()).unwrap();
+    builtin.remove("marketplace");
+    opts.builtin = Some(builtin);
+    let stderr = Arc::new(Mutex::new(Vec::new()));
+    opts.stderr = Some(stderr.clone());
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from(env!("CARGO_BIN_EXE_zygo")));
+    let outcome = Launcher::run(adapter.as_ref(), opts);
+    assert_eq!(outcome.code, 0, "{}", String::from_utf8_lossy(&stderr.lock().unwrap()));
+
+    let session = PathBuf::from(std::fs::read_to_string(root.path().join("session")).unwrap());
+    let hooks_path = root.path().join("hooks.json");
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(&hooks_path).unwrap()).unwrap();
     let group = &config["zygo"];
     assert_eq!(group["enabled"], true);
     assert_eq!(group["PostToolUse"][0]["matcher"], ".*");
-    for (hook, event) in [(&group["PreInvocation"][0], "prompt"), (&group["Stop"][0], "stop"), (&group["PostToolUse"][0]["hooks"][0], "tool-end")] {
+    assert_eq!(group["PreToolUse"][0]["matcher"], ".*");
+    for (hook, tail) in [
+        (&group["SessionStart"][0], "hook session-start --agent agy"),
+        (&group["PreInvocation"][0], "hook workspace --event prompt --agent agy"),
+        (&group["PreToolUse"][0]["hooks"][0], "hook guard --agent agy"),
+        (&group["PostToolUse"][0]["hooks"][0], "hook workspace --event tool-end --agent agy"),
+        (&group["Stop"][0], "hook workspace --event stop --agent agy"),
+    ] {
         assert_eq!(hook["type"], "command");
-        assert_eq!(hook["timeout"], 2);
+        assert_eq!(hook["timeout"], 5);
         let command = hook["command"].as_str().unwrap();
-        assert_eq!(command, format!("zygo hook workspace --event {event} --agent agy"));
-        let root = tempfile::tempdir().unwrap();
-        let bin = root.path().join("bin");
-        let session = root.path().join("session");
-        std::fs::create_dir(&bin).unwrap();
-        std::fs::create_dir(&session).unwrap();
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_zygo"), bin.join("zygo")).unwrap();
-        let sd = SessionDir::new(session.clone());
+        assert!(command.ends_with(tail), "command: {command}; expected suffix: {tail}");
+    }
+
+    for (hook, event) in [(&group["PreInvocation"][0], "prompt"), (&group["Stop"][0], "stop"), (&group["PostToolUse"][0]["hooks"][0], "tool-end")] {
+        let command = hook["command"].as_str().unwrap();
+        let fresh_session = root.path().join(format!("guard-{event}"));
+        std::fs::create_dir(&fresh_session).unwrap();
+        let sd = SessionDir::new(fresh_session.clone());
+        let rewritten = command.replace(&session.to_string_lossy().into_owned(), &fresh_session.to_string_lossy());
         let run = |payload: serde_json::Value| {
             let mut child = Command::new("/bin/sh")
                 .arg("-c")
-                .arg(command)
-                .env("PATH", &bin)
+                .arg(&rewritten)
                 .env("HOME", root.path())
-                .env("ZYGO_SESSION_DIR", &session)
                 .env_remove("ZYGO_WORKSPACE")
                 .current_dir(root.path())
                 .stdin(Stdio::piped())
@@ -247,7 +277,7 @@ fn agy_hook_registration_and_identity_guard() {
                 .unwrap();
             child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
             let out = child.wait_with_output().unwrap();
-            assert!(out.status.success());
+            assert!(out.status.success(), "{event}: {}", String::from_utf8_lossy(&out.stderr));
             out
         };
         let a = "11111111-1111-4111-8111-111111111111";
@@ -259,16 +289,16 @@ fn agy_hook_registration_and_identity_guard() {
         ] {
             let out = run(payload);
             assert!(out.stdout.is_empty() && out.stderr.is_empty());
-            assert_eq!(std::fs::read_dir(&session).unwrap().count(), 0);
+            assert_eq!(std::fs::read_dir(&fresh_session).unwrap().count(), 0);
         }
         let out = run(serde_json::json!({"conversationId": a, "rootConversationId": a}));
         assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(sd.agy_identity().as_deref(), Some(a));
-        let before = std::fs::read_dir(&session).unwrap().count();
+        let before = std::fs::read_dir(&fresh_session).unwrap().count();
         let out = run(serde_json::json!({"conversationId": b, "rootConversationId": b}));
         assert!(out.stdout.is_empty() && out.stderr.is_empty());
         assert_eq!(sd.agy_identity().as_deref(), Some(a));
-        assert_eq!(std::fs::read_dir(&session).unwrap().count(), before);
+        assert_eq!(std::fs::read_dir(&fresh_session).unwrap().count(), before);
     }
 }
 
@@ -385,7 +415,6 @@ fn agy_mail_override_saves_closes_restore_and_reloads_on_resume() {
             .current_dir(root)
             .env("HOME", root)
             .env("ZYGO_CONFIG", &config)
-            .env("ZYGO_PREVIEW_CLIENT", "agy")
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("XDG_CONFIG_HOME", root.join(".config"))
             .env("XDG_DATA_HOME", root.join(".local/share"))

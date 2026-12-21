@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "zygo": {
-      "command": "zygo",
-      "args": ["mcp", "--agent", "agy"]
-    }
-  }
-}

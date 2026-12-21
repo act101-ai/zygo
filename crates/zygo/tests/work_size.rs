@@ -192,9 +192,6 @@ work_size = 42
     write(&p.config_file, "");
     for client in ["claude", "opencode", "agy"] {
         let mut cmd = base_cmd(home.path(), &p.config_file);
-        if client == "agy" {
-            cmd.env("ZYGO_PREVIEW_CLIENT", "agy");
-        }
         let out = cmd.args([client, "--work-size", "bad"]).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{client}: {}", String::from_utf8_lossy(&out.stderr));
         assert!(String::from_utf8_lossy(&out.stderr).contains("--work-size"), "{client}: {}", String::from_utf8_lossy(&out.stderr));

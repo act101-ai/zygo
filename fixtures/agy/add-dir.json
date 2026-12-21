@@ -1,0 +1,37 @@
+{
+  "version": "1.6.1",
+  "date": "2026-12-21",
+  "platform": "linux",
+  "mechanism": "--add-dir <session_dir>/agy containing .agents/plugins/",
+  "preview_env_var_set": false,
+  "repo_agents_dir_present_before": false,
+  "repo_agents_dir_present_after": false,
+  "repo_git_status_clean": true,
+  "user_global_config_modified": false,
+  "mcp_env_forwarding_verified": true,
+  "hook_payloads_observed": {
+    "SessionStart": ["artifactDirectoryPath", "conversationId", "cwd", "hookEventName", "lastUserInput", "modelName", "rootConversationId", "transcriptPath", "workspacePaths"],
+    "PreInvocation": ["artifactDirectoryPath", "conversationId", "cwd", "hookEventName", "initialNumSteps", "invocationNum", "lastUserInput", "modelName", "rootConversationId", "transcriptPath", "workspacePaths"],
+    "PreToolUse": ["artifactDirectoryPath", "conversationId", "cwd", "hookEventName", "lastUserInput", "modelName", "rootConversationId", "stepIdx", "toolCall", "transcriptPath", "workspacePaths"],
+    "PostToolUse": ["artifactDirectoryPath", "conversationId", "cwd", "error", "hookEventName", "lastUserInput", "modelName", "result", "rootConversationId", "stepIdx", "toolCall", "transcriptPath", "workspacePaths"],
+    "Stop": ["artifactDirectoryPath", "continuationActive", "conversationId", "cwd", "error", "executionNum", "fullyIdle", "hookEventName", "lastUserInput", "modelName", "rootConversationId", "terminationReason", "transcriptPath", "workspacePaths"]
+  },
+  "live_empty_repo_e2e": {
+    "exit_code": 0,
+    "yolo_flag_mapped_to_dangerously_skip_permissions": true,
+    "zygo_mcp_result_view_invoked": true,
+    "skills_visible": ["zygo-zygo-cli", "act-lite-map-repo"],
+    "hooks_loaded_log": "loaded 1 named hooks from 1 hooks.json file(s)",
+    "distinct_bound_session_identities": 2
+  },
+  "output_style_e2e": {
+    "style_on_marker_present": true,
+    "style_none_marker_present": false
+  },
+  "two_session_isolation": {
+    "session_a_saw_skill": true,
+    "session_b_saw_session_a_skill": false,
+    "hooks_isolated_per_session": true
+  },
+  "notes": "Verified in disposable empty git repositories with isolated HOME/XDG directories and retained desktop session bus (D26). No proxy, relay, or login-store read was used."
+}

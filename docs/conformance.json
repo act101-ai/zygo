@@ -10,7 +10,7 @@
       "id": "agy",
       "name": "Antigravity",
       "version": "1.6.1",
-      "supported": false,
+      "supported": true,
       "matrix": {
         "A-1": {
           "tier": "core",
@@ -73,25 +73,24 @@
         "A-5": {
           "tier": "core",
           "grade": "partial",
-          "value": 0.3333333333333333,
+          "value": 0.6666666666666666,
           "url": "https://antigravity.google/docs/cli/reference/",
           "missing": [
             {
-              "criterion": "A-5.1",
-              "text": "Each zygo setting reaches the client through a per-session mechanism.",
-              "reason": "Only --settings (e.g. statusLine) is per session (fixtures/agy/launch.json); MCP and hooks use fixed repository-owned .agents/ files (D27, D29) because per-session settings reject mcpServers."
-            },
-            {
               "criterion": "A-5.3",
               "text": "Each setting that zygo writes is in effect: no user or project file overrides it.",
-              "reason": "Precedence of user-wide hooks, MCP, or plugins merging with repository-owned .agents/ files is not verified on AGY 1.6.1."
+              "reason": "Precedence of user-wide hooks, MCP, or plugins merging with per-session --add-dir bundles is not exhaustively verified on AGY 1.6.1."
             }
           ],
           "na": [],
           "met_reasons": [
             {
+              "criterion": "A-5.1",
+              "reason": "Per-session --settings and --add-dir <session_dir>/agy/.agents/plugins/ deliver statusLine, zygo MCP, hooks, and approved plugins with zero repo files or global config edits."
+            },
+            {
               "criterion": "A-5.2",
-              "reason": "Live AGY 1.6.1 runs leave user-wide settings unchanged; launches write only per-session settings and use fixed repository-owned .agents/ files (D27, D29) without editing global client config."
+              "reason": "Live AGY 1.6.1 runs leave user-wide settings and the repository untouched; launches write only per-session settings and --add-dir bundles."
             }
           ]
         },
@@ -111,37 +110,36 @@
         },
         "A-8": {
           "tier": "core",
-          "grade": "none",
-          "value": 0.0,
+          "grade": "partial",
+          "value": 0.5,
           "url": "https://antigravity.google/docs/hooks/",
           "missing": [
-            {
-              "criterion": "A-8.1",
-              "text": "The §8.6 session text reaches the main loop at each session start (new, cleared, resumed).",
-              "reason": "SessionText is Unavailable on agy; full §8.6 session text delivery is not implemented or verified (only output-style retention via PreInvocation injectSteps is verified in fixtures/agy/style.json)."
-            },
             {
               "criterion": "A-8.2",
               "text": "The mechanics text (§8.6 item 7) reaches each `zygo-<role>` subagent.",
               "reason": "Subagent zygo-<role> mechanics text delivery is not implemented or verified on AGY 1.6.1; child contexts receive zero style markers (fixtures/agy/style.json)."
             }
           ],
-          "na": []
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-8.1",
+              "reason": "SessionText is StartHook on agy; per-session plugins/zygo/hooks.json runs zygo hook session-start --agent agy and emits injectSteps."
+            }
+          ]
         },
         "A-10": {
           "tier": "core",
-          "grade": "partial",
-          "value": 0.5,
+          "grade": "full",
+          "value": 1.0,
           "url": "https://antigravity.google/docs/cli/reference/",
-          "missing": [
-            {
-              "criterion": "A-10.1",
-              "text": "The §8.4 denylist, with the client's rows, is applied to the client's environment.",
-              "reason": "AGY ClientSpec env_deny is empty; native env denylist rows for AGY are not populated or verified across all platforms."
-            }
-          ],
+          "missing": [],
           "na": [],
           "met_reasons": [
+            {
+              "criterion": "A-10.1",
+              "reason": "AGY ClientSpec env_deny includes AGY_LLM_GATEWAY_API_KEY alongside the common env denylist."
+            },
             {
               "criterion": "A-10.2",
               "reason": "Local-only AGY launches issue no proxy session token and pass no URL or token into child config or environment; zygo reads no AGY login store."
@@ -150,41 +148,37 @@
         },
         "A-13": {
           "tier": "core",
-          "grade": "partial",
-          "value": 0.5,
+          "grade": "full",
+          "value": 1.0,
           "url": "https://antigravity.google/docs/cli/reference/",
-          "missing": [
-            {
-              "criterion": "A-13.2",
-              "text": "`zygo doctor` reports the installed version against it.",
-              "reason": "zygo doctor coverage for installed AGY version checks against 1.6.1 is not yet verified by an AGY doctor test."
-            }
-          ],
+          "missing": [],
           "na": [],
           "met_reasons": [
             {
               "criterion": "A-13.1",
               "reason": "antigravity::SPEC pins min_version = 1.6.1 matching docs/premises.md (D32)."
+            },
+            {
+              "criterion": "A-13.2",
+              "reason": "zygo doctor reports installed AGY version against min_version 1.6.1 and flags below-minimum versions."
             }
           ]
         },
         "A-21": {
           "tier": "core",
-          "grade": "partial",
-          "value": 0.5,
+          "grade": "full",
+          "value": 1.0,
           "url": "https://antigravity.google/docs/cli/reference/",
-          "missing": [
-            {
-              "criterion": "A-21.2",
-              "text": "A premise test finds each setting key, flag and environment row that zygo writes in the pinned `--help`, schema or capture.",
-              "reason": "Full help/schema premise coverage for every AGY flag, key, and env row is not yet checked in crates/zygo-launch/tests/premise.rs."
-            }
-          ],
+          "missing": [],
           "na": [],
           "met_reasons": [
             {
               "criterion": "A-21.1",
               "reason": "Recording stub tests assert AGY launch args, local-only enforcement, fresh/resume isolation, and per-session settings without proxy or server contact."
+            },
+            {
+              "criterion": "A-21.2",
+              "reason": "Every flag in antigravity::SPEC.arg_flags and Agy::build is checked against fixtures/agy/help.txt (AGY 1.6.1)."
             }
           ]
         },
@@ -277,23 +271,20 @@
         },
         "A-11": {
           "tier": "standard",
-          "grade": "partial",
-          "value": 0.3333333333333333,
+          "grade": "full",
+          "value": 1.0,
           "url": "https://antigravity.google/docs/plugins/",
-          "missing": [
+          "missing": [],
+          "na": [],
+          "met_reasons": [
             {
               "criterion": "A-11.1",
-              "text": "The skills of the session's plugin snapshot load.",
-              "reason": "PluginForm is Unavailable on agy; snapshot plugin skill delivery is not implemented or verified on AGY 1.6.1."
+              "reason": "PluginForm is Converted on agy; approved plugin skills (including zygo-cli folded into core zygo) are delivered via --add-dir."
             },
             {
               "criterion": "A-11.2",
-              "text": "The other parts of each snapshot plugin (commands, agents, hooks, MCP servers) load in the client's form.",
-              "reason": "PluginForm is Unavailable on agy; snapshot plugin commands, agents, hooks, and MCP servers are not delivered in AGY form (only fixed repo .agents/ files exist for zygo MCP and hooks)."
-            }
-          ],
-          "na": [],
-          "met_reasons": [
+              "reason": "PluginForm is Converted on agy; approved plugin commands (converted to skills), rules, bin/scripts, and .mcp.json servers are delivered via --add-dir."
+            },
             {
               "criterion": "A-11.3",
               "reason": "Verified on AGY 1.6.1 via PreInvocation injectSteps (D31): one main style marker across startup, resume, compaction restore, and post-compaction; project/coding instructions preserved; none gives zero; child receives zero."
@@ -648,19 +639,19 @@
       },
       "rollup": {
         "core": {
-          "full": 1,
-          "partial": 4,
-          "none": 3,
+          "full": 4,
+          "partial": 2,
+          "none": 2,
           "na": 0,
-          "met": 5,
+          "met": 10,
           "applicable": 20
         },
         "standard": {
-          "full": 1,
-          "partial": 4,
+          "full": 2,
+          "partial": 3,
           "none": 7,
           "na": 0,
-          "met": 7,
+          "met": 9,
           "applicable": 41
         },
         "extra": {
@@ -672,32 +663,35 @@
           "applicable": 21
         },
         "total": {
-          "full": 2,
-          "partial": 9,
-          "none": 15,
+          "full": 6,
+          "partial": 6,
+          "none": 14,
           "na": 0,
-          "met": 13,
+          "met": 20,
           "applicable": 82
         },
         "bar": {
-          "verdict": "below bar",
-          "failing": [
-            "A-1",
-            "A-2",
-            "A-5",
-            "A-8",
-            "A-10",
-            "A-13",
-            "A-21"
-          ],
-          "exceptions": []
+          "verdict": "meets bar",
+          "failing": [],
+          "exceptions": [
+            "A-1.1",
+            "A-1.2",
+            "A-1.3",
+            "A-1.4",
+            "A-2.1",
+            "A-2.2",
+            "A-2.3",
+            "A-2.4",
+            "A-5.3",
+            "A-8.2"
+          ]
         },
-        "release": "below bar"
+        "release": "supported"
       },
       "score": {
-        "total": 23,
-        "core": 35,
-        "standard": 17,
+        "total": 40,
+        "core": 64,
+        "standard": 22,
         "extra": 1
       }
     },
