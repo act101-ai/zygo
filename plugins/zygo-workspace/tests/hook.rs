@@ -342,12 +342,18 @@ fn agy_native_turn_continues_for_unread_mail_once() {
     let prompt = json!({"conversationId": id, "rootConversationId": id});
     let stop =
         json!({"conversationId": id, "rootConversationId": id, "fullyIdle": true, "continuationActive": false, "terminationReason": "NO_TOOL_CALL"});
+    let stop_continued =
+        json!({"conversationId": id, "rootConversationId": id, "fullyIdle": true, "continuationActive": true, "terminationReason": "NO_TOOL_CALL"});
     put_new(&f, 2);
     assert_eq!(run_ok(&f, "prompt", prompt.clone()), None);
     assert_eq!(bt(&f), (true, 0));
     assert_eq!(json_of(run_ok(&f, "stop", stop.clone())), json!({"decision": "continue", "reason": L2}));
     assert_eq!(bt(&f), (true, 0));
     assert_eq!(run_ok(&f, "prompt", prompt), None);
+    assert_eq!(run_ok(&f, "stop", stop_continued), None);
+    assert_eq!(bt(&f), (false, 0));
+    // Re-arm and confirm repeated stop with continuationActive: false does not re-emit once seen.
+    set_act(&f, true, 1);
     assert_eq!(run_ok(&f, "stop", stop), None);
     assert_eq!(bt(&f), (false, 0));
 }
@@ -358,10 +364,13 @@ fn agy_native_stop_respects_activity_and_mail_gates() {
     let f = fx("agy", true);
     put_new(&f, 2);
     set_act(&f, true, 1);
-    for payload in [json!({"fullyIdle": false, "continuationActive": false}), json!({"fullyIdle": true, "continuationActive": true}), json!({})] {
+    for payload in [json!({"fullyIdle": false, "continuationActive": false}), json!({"fullyIdle": false, "continuationActive": true}), json!({})] {
         assert_eq!(run_ok(&f, "stop", payload), None);
         assert_eq!(bt(&f), (true, 1));
     }
+    // Continuation final stop with fullyIdle: true clears busy and tools_running without emitting a second continuation block.
+    assert_eq!(run_ok(&f, "stop", json!({"fullyIdle": true, "continuationActive": true, "terminationReason": "NO_TOOL_CALL"})), None);
+    assert_eq!(bt(&f), (false, 0));
     let f = fx("agy", false);
     put_new(&f, 2);
     set_act(&f, true, 1);

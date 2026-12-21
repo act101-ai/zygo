@@ -570,10 +570,11 @@ fn dispatch(c: &Ctx, payload: &Value, i: &Inputs) -> anyhow::Result<Option<Strin
         "stop" if main => {
             if c.view.agent.spec().id == "agy" {
                 // The native continuation repeats the prompt with the same ID, so remember offered mail before replying.
-                if payload.get("fullyIdle") != Some(&Value::Bool(true)) || payload.get("continuationActive") != Some(&Value::Bool(false)) {
+                if payload.get("fullyIdle") != Some(&Value::Bool(true)) || !matches!(payload.get("continuationActive"), Some(Value::Bool(_))) {
                     return Ok(None);
                 }
-                if payload.get("terminationReason").and_then(Value::as_str) == Some("NO_TOOL_CALL")
+                if payload.get("continuationActive") == Some(&Value::Bool(false))
+                    && payload.get("terminationReason").and_then(Value::as_str) == Some("NO_TOOL_CALL")
                     && (!matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping)) || direct(c))
                     && let Some(ids) = unannounced(c)
                     && set_mail_seen(c, &ids)
