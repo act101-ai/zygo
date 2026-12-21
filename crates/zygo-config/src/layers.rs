@@ -654,6 +654,15 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
 }
 
 impl Merged {
+    /// Source tables in ascending precedence, before values are merged.
+    pub fn output_style_layers(&self) -> Vec<(Layer, &Table)> {
+        let mut tables = vec![(Layer::Builtin, &self.builtin_table), (Layer::Team, &self.team_table), (Layer::User, &self.user_table)];
+        if let RepoFile::Found { table, .. } = &self.repo_file {
+            tables.push((Layer::Repository, table));
+        }
+        tables
+    }
+
     /// Plugin selections in ascending layer order, before generic merging replaces arrays.
     pub fn plugin_selection_layers(&self) -> Vec<(Layer, PluginsConfig)> {
         let mut tables = vec![(Layer::Builtin, &self.builtin_table), (Layer::Team, &self.team_table), (Layer::User, &self.user_table)];

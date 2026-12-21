@@ -1,0 +1,4 @@
+version = 1
+
+[plugins]
+work_size = "zygo:zygo:dumpling"

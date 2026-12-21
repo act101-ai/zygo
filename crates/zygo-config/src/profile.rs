@@ -25,7 +25,8 @@ pub struct Profile {
     pub roles: BTreeMap<String, CustomRole>,
     /// The output style of the profile (plugin sources design PS§6.6): a style name or `"none"`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub output_style: Option<String>,
+    pub output_style: Option<toml::Value>,
+    pub work_size: Option<toml::Value>,
     /// The Claude account of the profile (auth providers design A§5.5): a name of `zygo_core::paths::valid_account_name`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_account: Option<String>,
@@ -62,6 +63,7 @@ pub fn select(cfg: &Merged, flag: Option<&str>) -> Option<Profile> {
         features: c.features.clone(),
         roles: c.roles.clone(),
         output_style: c.output_style.clone(),
+        work_size: c.work_size.clone(),
         claude_account: c.claude_account.clone(),
         compact: c.compact.clone(),
         program: c.program.clone(),
@@ -111,6 +113,7 @@ pub fn validate(
         || p.prompt.as_deref().is_some_and(|s| !s.trim().is_empty())
         || p.features.as_ref().is_some_and(|f| !f.is_empty())
         || p.output_style.is_some()
+        || p.work_size.is_some()
         || p.claude_account.is_some()
         || p.compact.is_some()
         || p.program.is_some()

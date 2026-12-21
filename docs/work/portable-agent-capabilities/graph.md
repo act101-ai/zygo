@@ -33,7 +33,7 @@
 | T3 | Save next-start transport and resolve it on resume (20 🥟) | T2 | DONE | judgment | dd9bc53c; acceptance pass |
 | T4 | Report and use local session state without a proxy (13 🥟) | T3 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/T4; attempts=0 |
 | C1 | Repository selection uses the existing approval gate (13 🥟) | T1 | DONE | judgment | 6379e1b9; acceptance pass |
-| C2 | Resolve scoped output-style choices (8 🥟) | C1, T3 | IN-PROGRESS | implementation | wt .worktrees/portable-agent-capabilities/C2; attempts=0 |
+| C2 | Resolve scoped output-style choices (8 🥟) | C1, T3 | DONE | implementation | 8ce091ed; acceptance pass |
 | C3 | Carry style selection through launch and resume (13 🥟) | C2, T4 | TODO | judgment | — |
 | C4 | Deliver a single approved style body and name (8 🥟) | C3 | TODO | judgment | — |
 | C5 | Retain style and coding instructions in Claude (8 🥟) | C4 | TODO | judgment | native context premise |
@@ -44,7 +44,7 @@
 | A4 | Retain selected style in AGY main conversation (8 🥟) | A3, C4 | TODO | judgment | native context premise |
 | A5 | Publish versioned native conformance evidence (5 🥟) | A4, C6 | TODO | judgment | — |
 | S1 | Deliver work-size definitions as plugin data (5 🥟) | — | DONE | implementation | c26d59b2; acceptance pass |
-| S2 | Resolve optional sizing at the config layers (8 🥟) | C2 | TODO | implementation | — |
+| S2 | Resolve optional sizing at the config layers (8 🥟) | C2 | DONE | implementation | b4c91c1e; acceptance pass |
 | E2 | Resolve and check scoped role effort (8 🥟) | A5, S2 | TODO | implementation | D15, D17 |
 | E3 | Carry scoped role effort through launch and resume (20 🥟) | E2 | TODO | implementation | D17 |
 | E1 | Apply role-specific default effort (20 🥟) | E3 | TODO | implementation | D15, D17; native effort premise |
