@@ -274,6 +274,7 @@ const PARTS: &[&str] = &[
     "scripts",
     "bin",
     "output-styles",
+    "work-sizes",
     "opencode/plugin.js",
     ZYGO_DIR,
 ];
