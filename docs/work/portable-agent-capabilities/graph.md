@@ -51,7 +51,7 @@
 | S3 | Make the selected definition available in the session (13 🥟) | S1, S2, C6, A4, E1 | DONE | judgment | e2796f59; acceptance pass |
 | S4 | Carry work-size choices through launch, session and resume (20 🥟) | S3 | DONE | judgment | 17889bae; acceptance pass |
 | P1 | Synchronize compatible plugin releases independently of zygo (20 🥟) | S4 | DROPPED(replaced by P2, D40) | judgment | replaced by P2, D40 |
-| P2 | Synchronize compatible plugin releases with compiled-in privileged WASM digests (20 🥟) | S4 | TODO | judgment | D12, D40 |
+| P2 | Synchronize compatible plugin releases with compiled-in privileged WASM digests (20 🥟) | S4 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/P2; attempts=0 |
 | S5 | Verify compatible act-lite and establish its minimum version (13 🥟) | P1 | DROPPED(deferred to companion act-lite program, D41) | judgment | D41 |
 
 ## Delivery
