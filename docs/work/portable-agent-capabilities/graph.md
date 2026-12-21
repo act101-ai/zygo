@@ -42,7 +42,7 @@
 | A3 | Deliver AGY mail with proven turn and wake behavior (8 🥟) | A2 | TODO | judgment | turn and wake premises |
 | A4 | Retain selected style in AGY main conversation (8 🥟) | A3, C4 | TODO | judgment | native context premise |
 | A5 | Publish versioned native conformance evidence (5 🥟) | A4, C6 | TODO | judgment | — |
-| S1 | Deliver work-size definitions as plugin data (5 🥟) | — | TODO | implementation | — |
+| S1 | Deliver work-size definitions as plugin data (5 🥟) | — | IN-PROGRESS | implementation | wt .worktrees/portable-agent-capabilities/S1; attempts=0 |
 | S2 | Resolve optional sizing at the config layers (8 🥟) | C2 | TODO | implementation | — |
 | S3 | Make the selected definition available in the session (13 🥟) | S1, S2, C6, A4 | TODO | judgment | — |
 | S4 | Carry work-size choices through launch, session and resume (20 🥟) | S3 | TODO | judgment | — |
@@ -59,3 +59,6 @@ Verify that the remote tag resolves to the verified commit and that the tag-trig
 | Date | Event |
 |------|-------|
 | 2026-12-20 | Graph created from design.md. |
+| 2026-12-20 | T1 attempt 1: implement resolver against supplied local tables; previous attempt treated future launch routing order as a blocker for configuration-only acceptance; D6 already decides remote routing precedence. |
+| 2026-12-20 | T1 attempt 2: resolver and raw fields partially implemented; implementer stopped before check integration and complete acceptance cases; continue from partial edits. |
+| 2026-12-20 | S1 attempt 1: use typed TOML metadata via existing parser (D9); YAML text extractor accepted malformed values, despite passing fixture acceptance. |
