@@ -37,6 +37,11 @@ fn approved_definition_data() {
         "name = ' '\nsymbol = 'x'\nscale = [1]",
         "name = 'X'\nsymbol = ''\nscale = [1]",
         "name = 'X'\nsymbol = 'x'\nscale = []",
+        "name = 'X'\nsymbol = 'x'\nscale = [0]",
+        "name = 'X'\nsymbol = 'x'\nscale = [0, 1]",
+        "name = 'X'\nsymbol = 'x'\nscale = [1, 2, 2]",
+        "name = 'X'\nsymbol = 'x'\nscale = [2, 1]",
+        "name = 'X'\nsymbol = 'x'\nscale = [1, 3, 2]",
     ] {
         let invalid = format!("+++\n{metadata}\n+++\nBody");
         assert!(work_size::parse("team:demo:x", invalid.as_bytes()).is_none(), "{metadata}");

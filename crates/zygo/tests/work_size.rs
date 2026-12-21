@@ -142,12 +142,21 @@ work_size = 42
     assert_eq!(fresh.launch.work_size, None);
 
     // 3. member_launch_opts feeds pane, flag, and session override separately into LaunchOpts for all 3 clients.
+    //    Session overrides are replayed only when resumed == true.
     for id in ["claude-code", "opencode", "agy"] {
         let mut rec = MemberRecord::new(id.parse().unwrap());
         rec.launch.pane_work_size = Some("mk:sizing:units".into());
+        rec.launch.pane_output_style = Some("mk:plug:pane".into());
+        rec.launch.pane_role_effort = [("code".to_string(), zygo_core::role_effort::RoleEffort::Low)].into_iter().collect();
         rec.launch.work_size = Some("mk:sizing:points".into());
-        rec.overrides = Some(json!({ "work_size": "none", "transport": "local-only", "results": false }));
-        let opts = zygo::cmd::ws::member_launch_opts(
+        rec.overrides = Some(json!({
+            "work_size": "none",
+            "output_style": "mk:plug:session",
+            "role_effort": { "code": "high" },
+            "transport": "local-only",
+            "results": false
+        }));
+        let resumed_opts = zygo::cmd::ws::member_launch_opts(
             &rec,
             true,
             zygo_launch::env::Env::default(),
@@ -155,9 +164,26 @@ work_size = 42
             paths(Path::new("/tmp/ws-test")),
         )
         .unwrap();
-        assert_eq!(opts.pane_work_size, Some(toml::Value::String("mk:sizing:units".into())), "{id}");
-        assert_eq!(opts.work_size.as_deref(), Some("mk:sizing:points"), "{id}");
-        assert_eq!(opts.session_work_size.as_deref(), Some("none"), "{id}");
+        assert_eq!(resumed_opts.pane_work_size, Some(toml::Value::String("mk:sizing:units".into())), "{id}");
+        assert_eq!(resumed_opts.work_size.as_deref(), Some("mk:sizing:points"), "{id}");
+        assert_eq!(resumed_opts.session_work_size.as_deref(), Some("none"), "{id}");
+        assert_eq!(resumed_opts.session_output_style.as_deref(), Some("mk:plug:session"), "{id}");
+        assert_eq!(resumed_opts.session_role_effort.get("code").copied(), Some(zygo_core::role_effort::RoleEffort::High), "{id}");
+
+        let fresh_opts = zygo::cmd::ws::member_launch_opts(
+            &rec,
+            false,
+            zygo_launch::env::Env::default(),
+            PathBuf::from("/srv/app"),
+            paths(Path::new("/tmp/ws-test")),
+        )
+        .unwrap();
+        assert_eq!(fresh_opts.pane_work_size, Some(toml::Value::String("mk:sizing:units".into())), "{id}");
+        assert_eq!(fresh_opts.pane_output_style.as_deref(), Some("mk:plug:pane"), "{id}");
+        assert_eq!(fresh_opts.pane_role_effort.get("code").copied(), Some(zygo_core::role_effort::RoleEffort::Low), "{id}");
+        assert_eq!(fresh_opts.session_work_size, None, "{id}");
+        assert_eq!(fresh_opts.session_output_style, None, "{id}");
+        assert!(fresh_opts.session_role_effort.is_empty(), "{id}");
     }
 
     // 4. Malformed --work-size flag is refused on all three clients with exit 2.

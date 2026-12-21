@@ -351,7 +351,12 @@ fn run_in(
             plugin.retain(|(n, _)| !zygo_core::module::order::CONFIG.contains(&n.as_str()));
             violations.extend(loadout_checks(&merged.config, &base));
             violations.extend(scoped_compact_checks(&merged.config));
-            violations.retain(|v| v.message != "must be proxy or local-only" && !zygo_config::check::is_role_effort_violation(v));
+            violations.retain(|v| {
+                v.message != "must be proxy or local-only"
+                    && !zygo_config::check::is_role_effort_violation(v)
+                    && !zygo_config::check::is_output_style_syntax_violation(v)
+                    && !zygo_config::check::is_work_size_syntax_violation(v)
+            });
             violations.extend(zygo_plugins::select::repository_plugin_violations(&merged, &ctx.paths));
             violations.extend(zygo_config::check::transport_layer_violations(&merged));
             violations.extend(zygo_config::check::output_style_layer_violations(&merged));

@@ -710,14 +710,30 @@ impl Merged {
     }
 
     /// Plugin selections in ascending layer order, before generic merging replaces arrays.
+    /// Each field is read independently so a malformed sibling field cannot drop valid entries in the same table.
     pub fn plugin_selection_layers(&self) -> Vec<(Layer, PluginsConfig)> {
+        let string_list = |v: Option<&Value>| -> Vec<String> {
+            v.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default()
+        };
         let mut tables = vec![(Layer::Builtin, &self.builtin_table), (Layer::Team, &self.team_table), (Layer::User, &self.user_table)];
         if let RepoFile::Found { table, .. } = &self.repo_file {
             tables.push((Layer::Repository, table));
         }
         tables
             .into_iter()
-            .filter_map(|(layer, table)| table.get("plugins").cloned().and_then(|v| v.try_into().ok()).map(|plugins| (layer, plugins)))
+            .filter_map(|(layer, table)| {
+                let t = table.get("plugins").and_then(Value::as_table)?;
+                Some((
+                    layer,
+                    PluginsConfig {
+                        enable: string_list(t.get("enable")),
+                        disable: string_list(t.get("disable")),
+                        output_style: t.get("output_style").cloned(),
+                        work_size: t.get("work_size").cloned(),
+                        misplaced_plugins_exact: t.get("plugins_exact").cloned().and_then(|v| v.try_into().ok()),
+                    },
+                ))
+            })
             .collect()
     }
 

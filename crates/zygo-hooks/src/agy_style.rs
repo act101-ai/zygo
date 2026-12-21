@@ -1,6 +1,6 @@
 //! AGY 1.6.1 `PreInvocation` output-style retention helper (shared by hooks and launcher).
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -96,16 +96,48 @@ fn is_main_conversation(payload: &Value) -> bool {
 }
 
 fn style_active_in_transcript(path: &Path, marker: &str) -> bool {
+    style_active_in_transcript_with_limit(path, marker, TRANSCRIPT_LIMIT)
+}
+
+fn style_active_in_transcript_with_limit(path: &Path, marker: &str, limit: u64) -> bool {
     if !path.is_absolute() {
         return false;
     }
-    let Some(file) = read_regular_limited(path, TRANSCRIPT_LIMIT) else {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
+    if !meta.file_type().is_file() {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let len = meta.len();
+    let mut discard_first_line = false;
+    if len > limit {
+        if file.seek(SeekFrom::Start(len - limit - 1)).is_err() {
+            return false;
+        }
+        let mut prev = [0u8; 1];
+        if file.read_exact(&mut prev).is_err() {
+            return false;
+        }
+        discard_first_line = prev[0] != b'\n';
+    }
+    let mut reader = BufReader::new(file.take(limit));
+    let mut buf = Vec::new();
+    if discard_first_line {
+        let _ = reader.read_until(b'\n', &mut buf);
+    }
     let mut active = false;
-    for line in BufReader::new(file.take(TRANSCRIPT_LIMIT)).lines() {
-        let Ok(line) = line else { break };
-        let Ok(entry) = serde_json::from_str::<Value>(&line) else { continue };
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let Ok(line) = std::str::from_utf8(&buf) else { continue };
+        let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
         if entry.get("type").and_then(Value::as_str) == Some("CHECKPOINT") {
             active = false;
         } else if entry.get("source").and_then(Value::as_str) == Some("SYSTEM_SDK")
@@ -135,5 +167,77 @@ pub fn pre_invocation_style_reply(session_dir: &SessionDir, payload: &Value) -> 
     match (agent.spec().hook_output)(&HookReply::Context { event: "PreInvocation", text: &text }) {
         Value::Null => None,
         value => Some(value),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn marker_line(marker: &str) -> String {
+        format!(r#"{{"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","content":"{marker}\nbody"}}"#) + "\n"
+    }
+
+    fn checkpoint_line() -> &'static str {
+        "{\"type\":\"CHECKPOINT\"}\n"
+    }
+
+    fn filler_line(pad: usize) -> String {
+        format!(r#"{{"type":"USER_INPUT","content":"{}"}}"#, "x".repeat(pad)) + "\n"
+    }
+
+    #[test]
+    fn tail_scan_finds_active_marker_beyond_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let tx = dir.path().join("tx.jsonl");
+        let marker = "[zygo-style:s:0123456789abcdef]";
+        let mut content = filler_line(400);
+        content.push_str(&filler_line(400));
+        content.push_str(&marker_line(marker));
+        content.push_str(&filler_line(40));
+        std::fs::write(&tx, &content).unwrap();
+        assert!(content.len() > 512);
+        assert!(style_active_in_transcript_with_limit(&tx, marker, 512));
+    }
+
+    #[test]
+    fn tail_scan_respects_checkpoint_and_restore_beyond_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let tx = dir.path().join("tx.jsonl");
+        let marker = "[zygo-style:s:0123456789abcdef]";
+        let mut content = filler_line(600);
+        content.push_str(&marker_line(marker));
+        content.push_str(checkpoint_line());
+        content.push_str(&filler_line(20));
+        std::fs::write(&tx, &content).unwrap();
+        assert!(!style_active_in_transcript_with_limit(&tx, marker, 512));
+
+        content.push_str(&marker_line(marker));
+        std::fs::write(&tx, &content).unwrap();
+        assert!(style_active_in_transcript_with_limit(&tx, marker, 512));
+    }
+
+    #[test]
+    fn tail_scan_keeps_line_starting_exactly_at_limit_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let tx = dir.path().join("tx.jsonl");
+        let marker = "[zygo-style:s:0123456789abcdef]";
+        let prefix = filler_line(200);
+        let tail = format!("{}{}", marker_line(marker), filler_line(40));
+        let limit = tail.len() as u64;
+        std::fs::write(&tx, format!("{prefix}{tail}")).unwrap();
+        assert!(style_active_in_transcript_with_limit(&tx, marker, limit));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tail_scan_rejects_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.jsonl");
+        let link = dir.path().join("link.jsonl");
+        let marker = "[zygo-style:s:0123456789abcdef]";
+        std::fs::write(&real, marker_line(marker)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(!style_active_in_transcript_with_limit(&link, marker, 512));
     }
 }

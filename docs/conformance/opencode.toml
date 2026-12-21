@@ -331,7 +331,7 @@ evidence = ["test:crates/zygo-launch/tests/opencode.rs::delivery_writes_the_open
 [[grade]]
 criterion = "A-11.3"
 status = "not-met"
-reason = "OpenCode has no output style; a style that the config names gives one launch line (plugin sources design PS§6.7). C6 verified standalone 2.4.3 hook retention on a loopback mock (fixtures/opencode/style-retention.json), not a full zygo launch."
+reason = "OpenCode delivers output styles through the zygo V2 plugin context and compaction hooks, but C6 verified standalone 2.4.3 hook retention on a loopback mock (fixtures/opencode/style-retention.json), not a full zygo launch."
 
 [[grade]]
 criterion = "A-12.1"

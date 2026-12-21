@@ -636,6 +636,27 @@ fn model_flags(args: &[String]) -> (Option<&str>, Option<&str>) {
     (model, agent)
 }
 
+/// Replace each placeholder once in a single left-to-right pass so inserted values are never re-scanned.
+fn render_template(template: &str, pairs: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    let mut used = vec![false; pairs.len()];
+    while let Some((idx, pos, key, val)) = pairs
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !used[*i])
+        .filter_map(|(i, (k, v))| rest.find(k).map(|p| (i, p, *k, *v)))
+        .min_by_key(|(_, p, _, _)| *p)
+    {
+        out.push_str(&rest[..pos]);
+        out.push_str(val);
+        rest = &rest[pos + key.len()..];
+        used[idx] = true;
+    }
+    out.push_str(rest);
+    out
+}
+
 impl AgentAdapter for OpenCode {
     fn agent(&self) -> Agent {
         this_client()
@@ -669,7 +690,7 @@ impl AgentAdapter for OpenCode {
         std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
         let path = serde_json::to_string(zygo)?;
         let style = serde_json::to_string(&ctx.plugins.resolved_style().map(|s| &s.body))?;
-        let plugin = PLUGIN.replacen("__ZYGO_PATH__", &path, 1).replacen("__ZYGO_STYLE__", &style, 1);
+        let plugin = render_template(PLUGIN, &[("__ZYGO_PATH__", &path), ("__ZYGO_STYLE__", &style)]);
         write_file(&dir, PLUGIN_FILE, plugin.as_bytes(), false)?;
         if !ctx.plugins.is_none() && ctx.plugins.get::<Delivered>().is_none() {
             bail!("OpenCode takes delivered plugins, not a snapshot");
@@ -678,7 +699,8 @@ impl AgentAdapter for OpenCode {
         // PH§6.3 row "Hook": the hooks of the session's zygo plugins, in a plugin of their own after the zygo plugin.
         let hooks = crate::client::plugin_hooks(&ctx.session_dir);
         if !hooks.names.is_empty() {
-            let text = PLUGIN_HOOKS.replacen("__ZYGO_PATH__", &path, 1).replacen("__ZYGO_PLUGIN_HOOKS__", &serde_json::to_string(&hooks.names)?, 1);
+            let hooks_json = serde_json::to_string(&hooks.names)?;
+            let text = render_template(PLUGIN_HOOKS, &[("__ZYGO_PATH__", &path), ("__ZYGO_PLUGIN_HOOKS__", &hooks_json)]);
             write_file(&dir, PLUGIN_HOOKS_FILE, text.as_bytes(), false)?;
             d.plugins.push(abs(&dir, PLUGIN_HOOKS_FILE.trim_end_matches("/index.js")));
         }
@@ -1271,5 +1293,18 @@ mod tests {
         assert_eq!(token_ref(Path::new("/h/a b/S1/token")).unwrap(), "{file:/h/a b/S1/token}");
         let e = token_ref(Path::new(r"/h/a\b/token")).unwrap_err().to_string();
         assert!(e.contains("cannot reference the session token file") && e.contains("its path holds"), "{e}");
+    }
+
+    #[test]
+    fn render_template_does_not_rescan_inserted_values() {
+        let rendered = render_template(
+            "const A = __ZYGO_PATH__; const B = __ZYGO_STYLE__; const C = __ZYGO_PLUGIN_HOOKS__;",
+            &[
+                ("__ZYGO_PATH__", r#""/tmp/__ZYGO_STYLE__/__ZYGO_PLUGIN_HOOKS__/zygo""#),
+                ("__ZYGO_STYLE__", r#""use __ZYGO_PATH__""#),
+                ("__ZYGO_PLUGIN_HOOKS__", r#"["h1"]"#),
+            ],
+        );
+        assert_eq!(rendered, r#"const A = "/tmp/__ZYGO_STYLE__/__ZYGO_PLUGIN_HOOKS__/zygo"; const B = "use __ZYGO_PATH__"; const C = ["h1"];"#);
     }
 }

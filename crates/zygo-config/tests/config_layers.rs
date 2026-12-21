@@ -2694,3 +2694,23 @@ fn learn_capture_persists_in_session_view_and_overrides() {
     o.save(&sd).unwrap();
     assert_eq!(Overrides::load(&sd).learn_capture, Some(true));
 }
+
+#[test]
+fn plugin_selection_layers_keeps_valid_disable_when_sibling_field_is_malformed() {
+    let c = ctx(Some("[plugins]\ndisable = [\"m:off\"]\n"), None, Some("[plugins]\ndisable = [\"m:team-off\"]\n"));
+    let mut m = load_with_builtin(&c, toml::Table::new()).unwrap();
+    // Simulate a layer table whose sibling field fails full PluginsConfig deserialization (e.g. non-string enable or malformed field).
+    let mut user_plugins = m.user_table.get("plugins").and_then(toml::Value::as_table).cloned().unwrap();
+    user_plugins.insert("enable".into(), toml::Value::Integer(42));
+    m.user_table.insert("plugins".into(), toml::Value::Table(user_plugins));
+    let repo_table: toml::Table = toml::from_str("[plugins]\nenable = [\"m:ok\", 99]\ndisable = [\"m:repo-off\"]\n").unwrap();
+    m.repo_file = RepoFile::Found { branch: "main".into(), table: repo_table, ignored: vec![] };
+
+    let layers = m.plugin_selection_layers();
+    let (_, user_p) = layers.iter().find(|(l, _)| *l == Layer::User).expect("user plugins layer");
+    assert!(user_p.enable.is_empty());
+    assert_eq!(user_p.disable, vec!["m:off"]);
+    let (_, repo_p) = layers.iter().find(|(l, _)| *l == Layer::Repository).expect("repo plugins layer");
+    assert_eq!(repo_p.enable, vec!["m:ok"]);
+    assert_eq!(repo_p.disable, vec!["m:repo-off"]);
+}

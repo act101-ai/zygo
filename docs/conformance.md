@@ -306,7 +306,7 @@ Historical projected assessment \(agy 1\.5\.20\)\, superseded by docs\/conforman
 - A\-7\.8 met: `test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens`
 - A\-11\.1 met: `test:crates/zygo-launch/tests/opencode.rs::delivery_writes_the_opencode_forms`, `premise:docs/premises.md#P5`
 - A\-11\.2 met: `test:crates/zygo-launch/tests/opencode.rs::delivery_writes_the_opencode_forms`, `premise:docs/premises.md#P5`
-- A\-11\.3 not met: OpenCode has no output style\; a style that the config names gives one launch line \(plugin sources design PS§6\.7\)\. C6 verified standalone 2\.4\.3 hook retention on a loopback mock \(fixtures\/opencode\/style\-retention\.json\)\, not a full zygo launch\.
+- A\-11\.3 not met: OpenCode delivers output styles through the zygo V2 plugin context and compaction hooks\, but C6 verified standalone 2\.4\.3 hook retention on a loopback mock \(fixtures\/opencode\/style\-retention\.json\)\, not a full zygo launch\.
 - A\-12\.1 met: `test:crates/zygo-proxy/tests/session_api.rs::profile_applied_to_session_config`, `test:crates/zygo-launch/tests/opencode.rs::agents_map_to_roles`, `premise:docs/premises.md#P4`
 - A\-14\.1 met: `test:crates/zygo-hooks/tests/session_text.rs::session_start_text_for_opencode`, `test:crates/zygo-launch/tests/opencode.rs::plugin_text_matches_the_fixtures`, `premise:docs/premises.md#Q2`
 - A\-14\.2 met: `test:crates/zygo-launch/tests/opencode.rs::agents_map_to_roles`, `premise:docs/premises.md#P5`

@@ -679,6 +679,15 @@ impl ClaudeCode {
     }
 }
 
+fn yaml_bool_scalar(value: &str) -> bool {
+    let trimmed = value.trim();
+    let scalar = match trimmed.find('#') {
+        Some(i) if trimmed[..i].ends_with([' ', '\t']) => trimmed[..i].trim_end(),
+        _ => trimmed,
+    };
+    matches!(scalar, "true" | "false")
+}
+
 /// Keep the coding instructions in the selected session copy, never in the store.
 fn keep_coding_instructions(ctx: &LaunchCtx) -> anyhow::Result<()> {
     let Some(style) = ctx.plugins.resolved_style() else { return Ok(()) };
@@ -730,7 +739,7 @@ fn keep_coding_instructions(ctx: &LaunchCtx) -> anyhow::Result<()> {
                 }
                 has_key = true;
                 if key == "keep-coding-instructions" {
-                    if found || !matches!(value.trim(), "true" | "false") {
+                    if found || !yaml_bool_scalar(value) {
                         return Err(anyhow!("ambiguous keep-coding-instructions metadata"));
                     }
                     found = true;

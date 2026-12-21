@@ -694,6 +694,8 @@ fn claude_style_session_copy_metadata() {
             "---\nname: a\nkeep-coding-instructions: true\ndescription: sample\n---\nBody.\n",
         ),
         ("---\nname: a\n\"keep-coding-instructions\": false\n---\nBody.\n", "---\nname: a\nkeep-coding-instructions: true\n---\nBody.\n"),
+        ("---\nname: a\nkeep-coding-instructions: false # comment\n---\nBody.\n", "---\nname: a\nkeep-coding-instructions: true\n---\nBody.\n"),
+        ("---\nname: a\nkeep-coding-instructions: true\t# note\n---\nBody.\n", "---\nname: a\nkeep-coding-instructions: true\n---\nBody.\n"),
         ("---\r\nname: a\r\n---\r\nBody.\r\n", "---\r\nname: a\r\nkeep-coding-instructions: true\r\n---\r\nBody.\r\n"),
     ] {
         let fx = fx();
@@ -707,6 +709,8 @@ fn claude_style_session_copy_metadata() {
         "---\nkeep-coding-instructions: false\n'keep-coding-instructions': true\n---\nBody.\n",
         "---\n\"keep-coding-\\u0069nstructions\": false\n---\nBody.\n",
         "---\n  keep-coding-instructions: false\n---\nBody.\n",
+        "---\nkeep-coding-instructions: false#nospace\n---\nBody.\n",
+        "---\nkeep-coding-instructions: false extra # comment\n---\nBody.\n",
     ] {
         let fx = fx();
         let e = acme(&fx, &[("output-styles/a.md", original)]);

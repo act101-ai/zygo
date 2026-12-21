@@ -189,18 +189,6 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - PH-23 (low): `workspace_approve.rs` test children inherit the real session's `ZYGO_PANE`, `ZYGO_URL` and others; only some are cleared. [plugin-host:106]
 - PH-24 (low): in a session without zygo-work in `plugins.json`, `zygo plan` says "the plugin zygo-work is not loaded"; there is no user-config fallback for this verb. [plugin-host:116]
 - PH-26 (low): the pin's name scan skips a person name equal to a part of a kept plugin name (`crates/zygo-plugins/src/builtin.rs` `name_hit`, `RELEASE_ACCOUNT` line 55); tests added outside Files in `crates/zygo-plugins/tests/builtin.rs` from line 393. [plugin-host:127]
-- `medium`: `plugin_selection_layers` silently drops an entire `[plugins]` table if deserialization fails, losing valid `disable` entries in that layer [crates/zygo-config/src/layers.rs:680] [portable-agent-capabilities]
-- `medium`: `repository_plugin_violations` omits `[user] output_style` and `[plugins] work_size`, and ignores trailing `:<extra>` segments on `output_style` [crates/zygo-plugins/src/select.rs:282-295] [portable-agent-capabilities]
-- `medium`: A profile containing only `transport` fails `profile::validate` with `"sets no part"` [crates/zygo-config/src/profile.rs:117-128] [portable-agent-capabilities]
-- `medium`: OpenCode proxy-mode `session-start` main-vs-subagent check does not strip `#<effort>` from `event.model.id` [crates/zygo-launch/src/client/opencode/opencode-plugin.js:313-315] [portable-agent-capabilities]
-- `medium`: `work_size::resolve_work_size` sets `opted_in = true` for malformed or `"none"` repository `[plugins] work_size`, allowing lower/user overrides [crates/zygo-config/src/work_size.rs:36-39] [portable-agent-capabilities]
-- `medium`: AGY transcripts over `TRANSCRIPT_LIMIT` (32 MB) silently cause per-turn style re-injection [crates/zygo-launch/src/client/agy/mod.rs:101-106] [portable-agent-capabilities]
-- `medium`: `zygo config check` emits duplicate violations for `output_style` and `work_size` (core + layer) [crates/zygo/src/cmd/config.rs:354-359] [portable-agent-capabilities]
-- `medium`: `member_launch_opts` and `launch_hand` replay `session_output_style`, `session_work_size`, and `session_role_effort` even when `resumed == false` [crates/zygo/src/cmd/client/claude_code.rs:196-200] [portable-agent-capabilities]
-- `low`: Sequential `.replacen` on OpenCode plugin JS template could substitute `__ZYGO_STYLE__` inside a binary path [crates/zygo-launch/src/client/opencode/mod.rs:668-669] [portable-agent-capabilities]
-- `low`: `keep_coding_instructions` rejects inline YAML comments on `keep-coding-instructions` [crates/zygo-launch/src/client/claude_code/mod.rs:732-735] [portable-agent-capabilities]
-- `low`: `work_size::parse` does not validate `scale` for zeros, duplicates, or sorting [crates/zygo-plugins/src/work_size.rs:53] [portable-agent-capabilities]
-- `low`: `zygo-core/tests/conformance.rs` still expects OpenCode `A-11.3` `"OpenCode has no output style"` [crates/zygo-core/tests/conformance.rs:1025] [portable-agent-capabilities]
 
 ## Closed in the consolidation
 

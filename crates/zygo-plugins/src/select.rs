@@ -275,27 +275,58 @@ pub fn known_plugins(sel: &Selection, state: &StoreState) -> BTreeSet<String> {
 pub fn repository_plugin_violations(cfg: &Merged, paths: &Paths) -> Vec<zygo_config::check::Violation> {
     use zygo_config::check::{Severity, Violation};
 
-    let Some((_, plugins)) = cfg.plugin_selection_layers().into_iter().find(|(layer, _)| *layer == Layer::Repository) else {
+    enum RepoSelectorKind {
+        Plugin,
+        OutputStyle,
+        WorkSize,
+    }
+
+    let Some((_, table)) = cfg.output_style_layers().into_iter().find(|(layer, _)| *layer == Layer::Repository) else {
         return Vec::new();
     };
     let manifest = store::read_manifest(&paths.plugin_store).ok().flatten();
-    let mut values: Vec<(&str, &str, bool)> =
-        plugins.enable.iter().map(|s| ("enable", s.as_str(), false)).chain(plugins.disable.iter().map(|s| ("disable", s.as_str(), false))).collect();
-    if let Some(style) = plugins.output_style.as_ref().and_then(toml::Value::as_str) {
+    let mut values: Vec<(&str, &str, RepoSelectorKind)> = Vec::new();
+    if let Some(plugins) = table.get("plugins").and_then(toml::Value::as_table) {
+        for key in ["enable", "disable"] {
+            if let Some(arr) = plugins.get(key).and_then(toml::Value::as_array) {
+                let full_key = if key == "enable" { "plugins.enable" } else { "plugins.disable" };
+                for text in arr.iter().filter_map(toml::Value::as_str) {
+                    values.push((full_key, text, RepoSelectorKind::Plugin));
+                }
+            }
+        }
+        if let Some(style) = plugins.get("output_style").and_then(toml::Value::as_str) {
+            if style != "none" {
+                values.push(("plugins.output_style", style, RepoSelectorKind::OutputStyle));
+            }
+        }
+        if let Some(size) = plugins.get("work_size").and_then(toml::Value::as_str) {
+            if size != "none" {
+                values.push(("plugins.work_size", size, RepoSelectorKind::WorkSize));
+            }
+        }
+    }
+    if let Some(style) = table.get("user").and_then(|v| v.get("output_style")).and_then(toml::Value::as_str) {
         if style != "none" {
-            values.push(("output_style", style, true));
+            values.push(("user.output_style", style, RepoSelectorKind::OutputStyle));
         }
     }
     let mut violations = Vec::new();
-    for (key, text, style) in values {
-        let id = if style {
-            let mut parts = text.split(':');
-            match (parts.next(), parts.next()) {
-                (Some(m), Some(p)) => format!("{m}:{p}").parse::<PluginId>().ok(),
-                _ => None,
+    for (key, text, kind) in values {
+        let id = match kind {
+            RepoSelectorKind::Plugin => text.parse::<PluginId>().ok(),
+            RepoSelectorKind::OutputStyle => StyleName::parse(text).map(|n| PluginId { marketplace: n.marketplace, plugin: n.plugin }),
+            RepoSelectorKind::WorkSize => {
+                if zygo_config::work_size::valid_selector(text) {
+                    let mut parts = text.split(':');
+                    match (parts.next(), parts.next(), parts.next()) {
+                        (Some(m), Some(p), Some(_)) => Some(PluginId { marketplace: m.into(), plugin: p.into() }),
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
             }
-        } else {
-            text.parse::<PluginId>().ok()
         };
         let result = match id {
             None => Some((Severity::Error, "malformed plugin id")),
@@ -340,7 +371,7 @@ pub fn repository_plugin_violations(cfg: &Merged, paths: &Paths) -> Vec<zygo_con
             },
         };
         if let Some((severity, reason)) = result {
-            violations.push(Violation { severity, path: format!("repository plugins.{key}"), message: format!("{text}: {reason}") });
+            violations.push(Violation { severity, path: format!("repository {key}"), message: format!("{text}: {reason}") });
         }
     }
     violations

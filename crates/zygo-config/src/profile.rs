@@ -15,6 +15,8 @@ use crate::schema::{CatalogView, CustomRole, Dialect, Role};
 #[serde(default)]
 pub struct Profile {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<toml::Value>,
     pub overrides: BTreeMap<String, String>,
     pub disabled: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -59,6 +61,7 @@ pub fn select(cfg: &Merged, flag: Option<&str>) -> Option<Profile> {
     let c = cfg.config.profile.get(&name)?;
     Some(Profile {
         name,
+        transport: c.transport.clone(),
         overrides: c.overrides.clone(),
         disabled: c.disabled.clone(),
         prompt: c.prompt.clone(),
@@ -116,6 +119,7 @@ pub fn validate(
         || !p.roles.is_empty()
         || p.prompt.as_deref().is_some_and(|s| !s.trim().is_empty())
         || p.features.as_ref().is_some_and(|f| !f.is_empty())
+        || p.transport.is_some()
         || p.output_style.is_some()
         || p.work_size.is_some()
         || p.claude_account.is_some()

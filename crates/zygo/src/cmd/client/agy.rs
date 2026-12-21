@@ -158,15 +158,17 @@ pub(crate) fn launch_agy_of(rec: &MemberRecord) -> LaunchAgy {
 }
 
 /// W§8.2 step 2: the launch options of the saved launch of `rec` ([`launch_agy_of`] mapped by [`launch_opts`]).
-fn member_launch_opts(rec: &MemberRecord, _resumed: bool, env: Env, cwd: PathBuf, paths: Paths) -> Result<LaunchOpts, String> {
+fn member_launch_opts(rec: &MemberRecord, resumed: bool, env: Env, cwd: PathBuf, paths: Paths) -> Result<LaunchOpts, String> {
     let mut opts = launch_opts(&launch_agy_of(rec), env, cwd, paths)?;
     opts.pane_transport = rec.launch.pane_transport;
     opts.pane_output_style = rec.launch.pane_output_style.clone();
-    opts.session_output_style = rec.overrides.as_ref().and_then(|v| v.get("output_style")).and_then(|v| v.as_str()).map(str::to_owned);
     opts.pane_work_size = rec.launch.pane_work_size.clone().map(toml::Value::String);
-    opts.session_work_size = rec.overrides.as_ref().and_then(|v| v.get("work_size")).and_then(|v| v.as_str()).map(str::to_owned);
     opts.pane_role_effort = rec.launch.pane_role_effort.clone();
-    opts.session_role_effort = member_role_effort_override(rec);
+    if resumed {
+        opts.session_output_style = rec.overrides.as_ref().and_then(|v| v.get("output_style")).and_then(|v| v.as_str()).map(str::to_owned);
+        opts.session_work_size = rec.overrides.as_ref().and_then(|v| v.get("work_size")).and_then(|v| v.as_str()).map(str::to_owned);
+        opts.session_role_effort = member_role_effort_override(rec);
+    }
     Ok(opts)
 }
 

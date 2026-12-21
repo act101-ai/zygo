@@ -50,7 +50,13 @@ pub fn parse(id: &str, bytes: &[u8]) -> Option<WorkSize> {
     };
     let Metadata { name, symbol, scale } = toml::from_str(&text[start..end]).ok()?;
     let body = text[offset..].to_string();
-    if name.trim().is_empty() || symbol.trim().is_empty() || scale.is_empty() || body.trim().is_empty() {
+    if name.trim().is_empty()
+        || symbol.trim().is_empty()
+        || scale.is_empty()
+        || scale[0] == 0
+        || !scale.windows(2).all(|w| w[0] < w[1])
+        || body.trim().is_empty()
+    {
         return None;
     }
     Some(WorkSize { id: id.to_string(), name, symbol, scale, body })

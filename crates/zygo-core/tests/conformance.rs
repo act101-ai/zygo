@@ -1034,7 +1034,7 @@ fn check_update_notice_grades_cite_the_pu_row_of_their_client() {
 
 /// PS-3 (plan R9): A-11.3 follows the PP1 record. A `verified` row PP1 in `docs/premises.md` gives Claude Code `met`
 /// with the premise as evidence; no such row gives `not-met` with the not-run or the does-not-load reason and no PP1
-/// evidence. OpenCode is `not-met` with the PS§6.7 reason.
+/// evidence. OpenCode is `not-met` until a full zygo launch proves hook retention.
 #[test]
 fn check_output_style_grade_follows_the_pp1_record() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1056,7 +1056,9 @@ fn check_output_style_grade_follows_the_pp1_record() {
     }
     let oc = grade_of(&grades, "opencode", "A-11.3");
     assert_eq!(oc.status, Status::NotMet);
-    assert!(oc.reason.as_deref().unwrap_or_default().contains("OpenCode has no output style"), "{:?}", oc.reason);
+    let oc_reason = oc.reason.as_deref().unwrap_or_default();
+    assert!(!oc_reason.contains("OpenCode has no output style"), "{oc_reason}");
+    assert!(oc_reason.contains("fixtures/opencode/style-retention.json"), "{oc_reason}");
 }
 
 /// The registry holds the rows of FM§6.14, texts byte for byte, and no capability of the table changes its tier (item 30).

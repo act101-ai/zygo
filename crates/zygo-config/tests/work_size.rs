@@ -37,8 +37,20 @@ fn scoped_work_size() {
     assert_eq!(value.as_deref(), Some("profile:unit:size"));
     assert_eq!(warnings.len(), 2);
     cfg.repo_file = repo_file::from_text("main".into(), "version=1\n[plugins]\nwork_size=42\n");
-    assert_eq!(resolve_work_size(&cfg, None, None, None, None).0.as_deref(), Some("user:unit:size"));
+    let (malformed, warnings) = resolve_work_size(&cfg, Some(&profile), Some(&pane), Some("flag:unit:size"), Some("session:unit:size"));
+    assert_eq!(malformed, None);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("plugins.work_size"), "{warnings:?}");
     assert!(zygo_config::check::work_size_layer_violations(&cfg).iter().any(|v| v.path == "plugins.work_size"));
+    cfg.repo_file = repo_file::from_text("main".into(), "version=1\n[plugins]\nwork_size='bad'\n");
+    let (malformed, warnings) = resolve_work_size(&cfg, Some(&profile), Some(&pane), Some("flag:unit:size"), Some("session:unit:size"));
+    assert_eq!(malformed, None);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("plugins.work_size"), "{warnings:?}");
+    cfg.repo_file = repo_file::from_text("main".into(), "version=1\n[plugins]\nwork_size='none'\n");
+    let (opted_out, warnings) = resolve_work_size(&cfg, Some(&profile), Some(&pane), Some("flag:unit:size"), Some("session:unit:size"));
+    assert_eq!(opted_out, None);
+    assert!(warnings.is_empty(), "{warnings:?}");
     cfg.repo_file = repo_file::RepoFile::Absent;
     assert_eq!(resolve_work_size(&cfg, Some(&profile), Some(&pane), Some("flag:unit:size"), Some("session:unit:size")).0, None);
     assert!(valid_selector("zygo:zygo:dumpling"));
@@ -47,11 +59,11 @@ fn scoped_work_size() {
         assert!(!valid_selector(bad));
     }
 
-    // An invalid repository selector falls through each lower layer in turn.
-    for (user, team, expected) in [
-        ("[user]\nwork_size='u:p:s'\n", "[user]\nwork_size='t:p:s'\n", "u:p:s"),
-        ("[user]\nwork_size=4\n", "[user]\nwork_size='t:p:s'\n", "t:p:s"),
-        ("[user]\nwork_size=4\n", "[user]\nwork_size=5\n", "b:p:s"),
+    // A malformed repository selector never opts the repository in, regardless of lower layers.
+    for (user, team) in [
+        ("[user]\nwork_size='u:p:s'\n", "[user]\nwork_size='t:p:s'\n"),
+        ("[user]\nwork_size=4\n", "[user]\nwork_size='t:p:s'\n"),
+        ("[user]\nwork_size=4\n", "[user]\nwork_size=5\n"),
     ] {
         std::fs::write(&ctx.paths.config_file, user).unwrap();
         let lower = LoadContext { paths: ctx.paths.clone(), repo: ctx.repo.clone(), team: Some(toml::from_str(team).unwrap()) };
@@ -59,7 +71,9 @@ fn scoped_work_size() {
             repo_file::from_text("main".into(), "version=1\n[plugins]\nwork_size=42\n")
         })
         .unwrap();
-        assert_eq!(resolve_work_size(&m, None, None, None, None).0.as_deref(), Some(expected));
+        let (val, warnings) = resolve_work_size(&m, None, None, None, None);
+        assert_eq!(val, None);
+        assert_eq!(warnings.len(), 1);
         assert!(zygo_config::check::work_size_layer_violations(&m).iter().any(|v| v.path == "plugins.work_size"));
     }
     let bad: zygo_config::schema::Config = toml::from_str(

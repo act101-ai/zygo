@@ -31,18 +31,30 @@ pub fn resolve_work_size(
 ) -> (Option<String>, Vec<String>) {
     let mut values = Vec::new();
     let mut opted_in = false;
+    let mut repo_warning = None;
     for (layer, table) in cfg.output_style_layers() {
         if layer == Layer::Repository {
             if let Some(value) = table.get("plugins").and_then(|v| v.get("work_size")) {
-                opted_in = true;
-                values.push(("plugins.work_size".to_string(), value.clone()));
+                match value.as_str() {
+                    Some("none") => {
+                        opted_in = false;
+                    }
+                    Some(text) if valid_selector(text) => {
+                        opted_in = true;
+                        values.push(("plugins.work_size".to_string(), value.clone()));
+                    }
+                    _ => {
+                        opted_in = false;
+                        repo_warning = Some("zygo: plugins.work_size ignored: must be none or a qualified work size id".to_string());
+                    }
+                }
             }
         } else if let Some(value) = table.get("user").and_then(|v| v.get("work_size")) {
             values.push((format!("{}.user.work_size", layer.name()), value.clone()));
         }
     }
     if !opted_in {
-        return (None, Vec::new());
+        return (None, repo_warning.into_iter().collect());
     }
     if let Some(value) = profile.and_then(|p| p.work_size.as_ref()) {
         values.push(("profile.work_size".into(), value.clone()));

@@ -803,6 +803,16 @@ fn valid_output_style(value: &toml::Value) -> bool {
     value.as_str().is_some_and(|text| text == "none" || StyleName::parse(text).is_some())
 }
 
+/// True when `v` is a syntax violation for `output_style` (replaced by `output_style_layer_violations` in `zygo config check`).
+pub fn is_output_style_syntax_violation(v: &Violation) -> bool {
+    v.path.ends_with(".output_style") && v.message == format!("must be a style name: {FORM}")
+}
+
+/// True when `v` is a syntax violation for `work_size` (replaced by `work_size_layer_violations` in `zygo config check`).
+pub fn is_work_size_syntax_violation(v: &Violation) -> bool {
+    v.path.ends_with(".work_size") && v.message == "must be none or a qualified work size id"
+}
+
 fn work_size(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     let mut out = Vec::new();
     let mut record = |path: String, value: Option<&toml::Value>| {

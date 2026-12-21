@@ -2143,20 +2143,28 @@ fn oc2_plugin_context_receiver_rule() {
     let fx = fx();
     let script = r#"const c = (id, providerID) => context({ sessionID: "ses-2", agent: "build", model: { id, providerID } });
 res.lead = await c("lead", "zygo");
+res.lead_effort = await c("lead#medium", "zygo");
+res.lead_pin_effort = await c("lead@anthropic#high", "zygo");
+res.lead_effort_pin = await c("lead#medium@anthropic", "zygo");
 res.code = await c("code", "zygo");
+res.code_effort = await c("code#medium", "zygo");
 res.other = await c("lead", "anthropic");"#;
     let r = v2_run(&fx, script, &[LEAD]);
     assert_eq!(r.result["lead"], json!([{"type": "text", "text": "TEXT"}]));
+    assert_eq!(r.result["lead_effort"], json!([{"type": "text", "text": "TEXT"}]));
+    assert_eq!(r.result["lead_pin_effort"], json!([{"type": "text", "text": "TEXT"}]));
+    assert_eq!(r.result["lead_effort_pin"], json!([{"type": "text", "text": "TEXT"}]));
     assert_eq!(r.result["code"], json!([{"type": "text", "text": "TEXTsubagent"}]));
+    assert_eq!(r.result["code_effort"], json!([{"type": "text", "text": "TEXTsubagent"}]));
     assert_eq!(r.result["other"], json!([]));
-    assert_eq!(r.calls(), [MAIN_CALL, SUB_CALL]);
+    assert_eq!(r.calls(), [MAIN_CALL, MAIN_CALL, MAIN_CALL, MAIN_CALL, SUB_CALL, SUB_CALL]);
     assert_eq!(
         r.stdins("session-start")[0],
         json!({"input": {"sessionID": "ses-2", "agent": "build", "model": {"providerID": "zygo", "id": "lead"}}, "output": {}, "cwd": "/r"})
     );
     for env in [&[][..], &[("ZYGO_MAIN_ROLE", "")][..]] {
         let r = v2_run(&fx, script, env);
-        assert_eq!(r.calls(), [SUB_CALL, SUB_CALL], "{env:?}");
+        assert_eq!(r.calls(), [SUB_CALL, SUB_CALL, SUB_CALL, SUB_CALL, SUB_CALL, SUB_CALL], "{env:?}");
     }
 }
 

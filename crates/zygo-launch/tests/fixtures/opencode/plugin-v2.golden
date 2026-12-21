@@ -311,7 +311,7 @@ export default Plugin.define({
       const model = event.model;
       if (!model || (!local && model.providerID !== "zygo") || !Array.isArray(event.system)) return;
       const role = process.env.ZYGO_MAIN_ROLE;
-      const baseModel = typeof model.id === "string" ? model.id.split("@")[0] : "";
+      const baseModel = typeof model.id === "string" ? model.id.split("#")[0].split("@")[0] : "";
       const extra = (local ? sessionKind === "top" : role && (model.id === role || baseModel === role)) ? [] : ["--event", "subagent"];
       const input = { sessionID: event.sessionID, agent: event.agent, model: { providerID: model.providerID, id: model.id } };
       const text = await run("session-start", { input, output: {} }, extra);
