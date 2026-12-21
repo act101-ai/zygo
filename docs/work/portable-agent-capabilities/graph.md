@@ -38,7 +38,7 @@
 | C4 | Deliver a single approved style body and name (8 🥟) | C3 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/C4; attempts=0 |
 | C5 | Retain style and coding instructions in Claude (8 🥟) | C4 | TODO | judgment | native context premise |
 | C6 | Retain style in OpenCode main context (13 🥟) | C5 | TODO | judgment | native context premise |
-| A1 | Launch and resume isolated Antigravity sessions (20 🥟) | T4, C3 | TODO | judgment | two-session isolation premise |
+| A1 | Launch and resume isolated Antigravity sessions (20 🥟) | T4, C3 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/A1; attempts=0 |
 | A2 | Invoke AGY local tools and status callbacks (13 🥟) | A1 | TODO | judgment | native event premise |
 | A3 | Deliver AGY mail with proven turn and wake behavior (8 🥟) | A2 | TODO | judgment | turn and wake premises |
 | A4 | Retain selected style in AGY main conversation (8 🥟) | A3, C4 | TODO | judgment | native context premise |
