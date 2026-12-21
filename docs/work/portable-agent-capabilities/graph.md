@@ -46,7 +46,7 @@
 | S1 | Deliver work-size definitions as plugin data (5 🥟) | — | DONE | implementation | c26d59b2; acceptance pass |
 | S2 | Resolve optional sizing at the config layers (8 🥟) | C2 | DONE | implementation | b4c91c1e; acceptance pass |
 | E2 | Resolve and check scoped role effort (8 🥟) | A5, S2 | DONE | implementation | 530316ee; acceptance pass |
-| E3 | Carry scoped role effort through launch and resume (20 🥟) | E2 | TODO | implementation | D17 |
+| E3 | Carry scoped role effort through launch and resume (20 🥟) | E2 | IN-PROGRESS | implementation | wt .worktrees/portable-agent-capabilities/E3; attempts=0 |
 | E1 | Apply role-specific default effort (20 🥟) | E3 | TODO | implementation | D15, D17; native effort premise |
 | S3 | Make the selected definition available in the session (13 🥟) | S1, S2, C6, A4, E1 | TODO | judgment | — |
 | S4 | Carry work-size choices through launch, session and resume (20 🥟) | S3 | TODO | judgment | — |
