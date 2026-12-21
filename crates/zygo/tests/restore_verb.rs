@@ -80,6 +80,7 @@ impl Fx {
             agent_pid: None,
             agent_token: None,
             name: None,
+            transport_override: None,
         }
     }
 

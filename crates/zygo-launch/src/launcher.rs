@@ -390,6 +390,59 @@ impl Launcher {
                 return 11;
             }
         };
+        if let Some(old) = opts.env.get(crate::restore::RESTORE_OF_ENV).and_then(|v| v.to_str()) {
+            opts.transport_override =
+                zygo_core::restore_record::RestoreStore::at(&opts.paths).get(old).and_then(|r| r.transport_override).or(opts.transport_override);
+        }
+        let resume_store = zygo_core::resume_transport::ResumeTransportStore::at(&opts.paths);
+        let generation = match resume_store.reserve_generation() {
+            Ok(generation) => generation,
+            Err(e) => {
+                out.line(&format!("zygo: cannot access saved transport overrides: {e}"));
+                return 1;
+            }
+        };
+        if opts.member.is_none() && opts.transport_override.is_none() {
+            let (resuming, id) = native_resume(adapter.agent(), &orig_args, opts.agent_session.as_ref());
+            if resuming {
+                let store = native_store(adapter.agent(), &opts);
+                let result = (|| -> std::io::Result<Option<zygo_core::Transport>> {
+                    let client = adapter.agent().spec().id;
+                    // A profile supplied by a server can select a different Claude account later.
+                    let account_can_change = !opts.pool_member
+                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                    if client == "claude-code"
+                        && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
+                        && account_can_change
+                        && resume_store.has_client_override(client, id.as_deref())?
+                    {
+                        return Err(std::io::Error::other(
+                            "saved transport may belong to another account; use --config-dir and an explicit native session ID",
+                        ));
+                    }
+                    let Some(store) = store.as_deref() else {
+                        if resume_store.has_client_override(client, id.as_deref())? {
+                            return Err(std::io::Error::other("native store is unknown; use --config-dir and an explicit native session ID"));
+                        }
+                        return Ok(None);
+                    };
+                    match id.as_deref() {
+                        Some(id) => resume_store.get(&zygo_core::resume_transport::Key::new(client, store, id)?),
+                        None if resume_store.has_overrides(client, store)? => {
+                            Err(std::io::Error::other("saved transport requires an explicit native session ID"))
+                        }
+                        None => Ok(None),
+                    }
+                })();
+                match result {
+                    Ok(value) => opts.transport_override = value,
+                    Err(e) => {
+                        out.line(&format!("zygo: {e}"));
+                        return 2;
+                    }
+                }
+            }
+        }
         // Select from local layers before a server can supply its team configuration.
         let profile_name = requested(&cfg, opts.profile.as_deref());
         let (transport, warnings) = zygo_config::resolve_transport(
@@ -730,6 +783,13 @@ impl Launcher {
                 opts.agent_session = None;
             }
         }
+        if let Some(transport) = opts.transport_override {
+            let mut overrides = zygo_core::overrides::Overrides::load(&sd);
+            overrides.transport = Some(transport);
+            if let Err(e) = overrides.save(&sd) {
+                out.line(&format!("zygo: cannot save the transport override: {e}"));
+            }
+        }
         // D-h: before the enlistment, so each return after the member write passes its end write.
         if let Some(t) = &team
             && let Err(e) = write_team(&sd.root, t)
@@ -807,6 +867,7 @@ impl Launcher {
             announce: zygo_config::announce_client_updates(&cfg.config, adapter.agent().spec()),
             running: known_version(&agent_version),
         };
+        let override_sd = sd.clone();
         let s = Session {
             opts: &opts,
             out: &out,
@@ -839,6 +900,25 @@ impl Launcher {
                 out.line(&format!("zygo: could not save the restore record: {}", zygo_plugins::check::esc(&why.to_string())));
             }
         }
+        let agent_session = crate::exit_summary::resolve_agent_session(
+            adapter.agent(),
+            &session,
+            restored_agent_session,
+            opts.member.as_ref(),
+            &opts.paths,
+            opts.agent_session.as_ref(),
+            &orig_args,
+        );
+        let saved_override = zygo_core::overrides::Overrides::load(&override_sd).transport;
+        if marks.spawned.get()
+            && let (Some(id), Some(store)) = (agent_session.as_deref(), native_store(adapter.agent(), &opts))
+        {
+            let result = zygo_core::resume_transport::Key::new(adapter.agent().spec().id, &store, id)
+                .and_then(|key| resume_store.save(&key, saved_override, generation));
+            if let Err(e) = result {
+                out.line(&format!("zygo: cannot save the transport override: {e}"));
+            }
+        }
         // The end of a direct member (E§5.5): after a spawn, its record and its maildir go when it has no unread mail,
         // else the record stays `ended`; with no spawn, the record that the start took over comes back. A launcher that
         // is killed leaves the record; the next enlistment sweeps it (E§5.6).
@@ -852,6 +932,11 @@ impl Launcher {
                 out.line(&format!("zygo: could not save the exit record of session {}: {}", e.key, zygo_plugins::check::esc(&format!("{why:#}"))));
             }
         }
+        let resume_config_dir = if saved_override.is_some() && adapter.agent().spec().id == "claude-code" {
+            native_store(adapter.agent(), &opts).map(PathBuf::from).or(initial_config_dir)
+        } else {
+            initial_config_dir
+        };
         let live_status = guard.shutdown();
         // K§6.5.5, D52 (d): the exit line comes after `finish` (the caller can print its own lines after it); the state
         // is read at exit, and only when the gate is open. The signal handling is still installed here (`_signals`
@@ -872,20 +957,11 @@ impl Launcher {
                 statusline_program: opts.statusline_program.as_deref(),
                 learn_capture: opts.learn_capture,
                 yolo: opts.yolo,
-                config_dir: initial_config_dir.as_deref(),
+                config_dir: resume_config_dir.as_deref(),
                 name: opts.enlist_name.as_deref(),
                 orig_args: &orig_args,
                 cwd: &opts.cwd,
             };
-            let agent_session = crate::exit_summary::resolve_agent_session(
-                adapter.agent(),
-                &session,
-                restored_agent_session,
-                opts.member.as_ref(),
-                &opts.paths,
-                opts.agent_session.as_ref(),
-                &orig_args,
-            );
             let style = crate::exit_summary::SummaryStyle::from_env(&opts.env, summary_cfg.config.statusline.settings().0.icons);
             for l in crate::exit_summary::collect_and_format(
                 &opts.paths,
@@ -912,6 +988,52 @@ impl Launcher {
     }
 }
 
+fn native_resume(agent: Agent, args: &[String], session: Option<&AgentSession>) -> (bool, Option<String>) {
+    if let Some(AgentSession::Resume(id)) = session {
+        return (true, Some(id.clone()));
+    }
+    let client = agent.spec().id;
+    for occurrence in zygo_workspace::args::occurrences(agent, args) {
+        if occurrence.name == "--continue" {
+            return (true, None);
+        }
+        if (client == "claude-code" && occurrence.name == "--resume") || (client == "opencode" && occurrence.name == "--session") {
+            let id = occurrence.values.first().filter(|id| native_id(client, id)).cloned();
+            return (true, id);
+        }
+    }
+    (false, None)
+}
+
+fn native_id(client: &str, id: &str) -> bool {
+    if client == "claude-code" {
+        id.len() == 36 && id.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() })
+    } else {
+        id.starts_with("ses_") && id.len() > 4 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    }
+}
+
+fn native_store(agent: Agent, opts: &LaunchOpts) -> Option<String> {
+    let value = |name: &str| opts.env.get(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let path = if agent.spec().id == "claude-code" {
+        value("CLAUDE_CONFIG_DIR").or_else(|| value("HOME").map(|p| p.join(".claude")))?
+    } else {
+        value("XDG_DATA_HOME").or_else(|| value("HOME").map(|p| p.join(".local/share")))?.join("opencode")
+    };
+    let path = if path.is_absolute() { path } else { opts.cwd.join(path) };
+    let mut normalized = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            _ => normalized.push(part.as_os_str()),
+        }
+    }
+    normalized.into_os_string().into_string().ok()
+}
+
 impl Session<'_> {
     /// Restore design §4.1: the record of this direct session, after the spawn. An error is a launch line; the launch
     /// goes on with no record.
@@ -933,6 +1055,7 @@ impl Session<'_> {
             flags: launch_flags(opts),
             agent_pid: Some(agent_pid),
             name: opts.enlist_name.clone(),
+            transport_override: opts.transport_override,
         };
         match crate::restore::Open::write(zygo_core::restore_record::RestoreStore::at(&opts.paths), start) {
             Ok(open) => {
@@ -1262,6 +1385,17 @@ impl Session<'_> {
                 }
             }),
         );
+        let restore_lock = if opts.restore {
+            match zygo_core::restore_record::RestoreStore::at(&opts.paths).lock_session(&self.session) {
+                Ok(lock) => Some(lock),
+                Err(e) => {
+                    out.line(&format!("zygo: cannot lock the restore record: {e}"));
+                    return signals::or_stopped(1);
+                }
+            }
+        } else {
+            None
+        };
         let child = Command::new(&self.program).args(&spec.args).env_clear().envs(env.0.iter().map(|(k, v)| (k, v))).current_dir(&opts.cwd).spawn();
         let mut child = match child {
             Ok(c) => c,
@@ -1279,6 +1413,7 @@ impl Session<'_> {
         if opts.restore {
             self.write_restore(adapter, marks, child.id() as i32);
         }
+        drop(restore_lock);
         let t = Instant::now();
         let waited = signals::wait(&mut child);
         marks.ran.set(Some(t.elapsed()));
@@ -1301,6 +1436,9 @@ fn launch_flags(opts: &LaunchOpts) -> Vec<String> {
     let mut v = Vec::new();
     if let Some(s) = &opts.server {
         v.extend(["--server".to_string(), s.clone()]);
+    }
+    if let Some(t) = opts.transport {
+        v.extend(["--transport".to_string(), t.to_string()]);
     }
     match opts.compact {
         Some(WindowArg::Tokens(n)) => v.extend(["--compact".to_string(), n.to_string()]),
@@ -1893,6 +2031,19 @@ mod tests {
     use zygo_config::profile::Profile;
     use zygo_core::Agent;
     use zygo_proxy::client::WindowArg::{Off, Tokens};
+
+    #[test]
+    fn transport_native_resume_requires_an_identifiable_id() {
+        let claude = Agent::ALL.iter().copied().find(|a| a.spec().id == "claude-code").unwrap();
+        let opencode = Agent::ALL.iter().copied().find(|a| a.spec().id == "opencode").unwrap();
+        let args = |parts: &[&str]| parts.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let id = "12345678-1234-1234-1234-123456789abc";
+        assert_eq!(super::native_resume(claude, &args(&["--resume", id]), None), (true, Some(id.into())));
+        assert_eq!(super::native_resume(claude, &args(&["--resume", "conversation-name"]), None), (true, None));
+        assert_eq!(super::native_resume(claude, &args(&["--continue"]), None), (true, None));
+        assert_eq!(super::native_resume(opencode, &args(&["--session", "ses_123"]), None), (true, Some("ses_123".into())));
+        assert_eq!(super::native_resume(claude, &args(&["--session-id", id]), None), (false, None));
+    }
 
     fn prof(name: &str, compact: &str) -> Profile {
         Profile { name: name.into(), compact: Some(compact.into()), ..Default::default() }

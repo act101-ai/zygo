@@ -42,6 +42,7 @@ pub(crate) struct Start {
     /// The pid of the agent child: the agent can outlive a launcher that is killed, and a restore must not start a second one.
     pub agent_pid: Option<i32>,
     pub name: Option<String>,
+    pub transport_override: Option<zygo_core::Transport>,
 }
 
 #[cfg(unix)]
@@ -82,6 +83,7 @@ impl Open {
             agent_pid: s.agent_pid,
             agent_token: s.agent_pid.and_then(start_token),
             name: s.name,
+            transport_override: s.transport_override,
         };
         store.write(&rec)?;
         Ok(Open { store, session: s.session })
@@ -127,6 +129,7 @@ mod tests {
             args: vec![],
             flags: vec![],
             name: None,
+            transport_override: None,
             agent_pid: None,
         }
     }

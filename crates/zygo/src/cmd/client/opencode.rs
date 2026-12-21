@@ -104,6 +104,7 @@ fn saved_launch(a: &LaunchOpenCode) -> zygo_workspace::state::Launch {
     zygo_workspace::state::Launch {
         profile: a.profile.clone(),
         server: a.server.clone(),
+        transport: a.transport,
         compact: a.compact.clone(),
         statusline_program: a.statusline_program.clone(),
         learn_capture: parse_learn_capture_flag(this_client().spec().verb, a.learn_capture.as_deref()).ok().flatten(),
@@ -119,7 +120,7 @@ pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
     LaunchOpenCode {
         profile: l.profile.clone(),
         server: l.server.clone(),
-        transport: None,
+        transport: l.transport,
         compact: super::super::ws::effective_compact(rec),
         statusline_program: l.statusline_program.clone(),
         learn_capture: l.learn_capture.map(|b| if b { "on" } else { "off" }.to_string()),
@@ -133,7 +134,9 @@ pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
 
 /// W§8.2 step 2: the launch options of the saved launch of `rec` ([`launch_open_code_of`] mapped by [`launch_opts`]).
 fn member_launch_opts(rec: &MemberRecord, _resumed: bool, env: Env, cwd: PathBuf, paths: Paths) -> Result<LaunchOpts, String> {
-    launch_opts(&launch_open_code_of(rec), env, cwd, paths)
+    let mut opts = launch_opts(&launch_open_code_of(rec), env, cwd, paths)?;
+    opts.pane_transport = rec.launch.pane_transport;
+    Ok(opts)
 }
 
 /// D7: the `zygo opencode` flags of the resume command of `rec`, from [`launch_open_code_of`]: `--profile`, `--server`,
@@ -146,6 +149,9 @@ fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
     }
     if let Some(s) = l.server {
         named.push(("server", Some(s)));
+    }
+    if let Some(t) = l.transport {
+        named.push(("transport", Some(t.to_string())));
     }
     if let Some(c) = l.compact {
         named.push(("compact", Some(c)));
@@ -197,6 +203,20 @@ mod tests {
             usage_db: p("u"),
         };
         launch_opts(a, Env::default(), p("w"), paths)
+    }
+
+    #[test]
+    fn transport_saved_launch_round_trip() {
+        let input = LaunchOpenCode { transport: Some(zygo_core::Transport::LocalOnly), ..args(None) };
+        let mut rec = MemberRecord::new(this_client());
+        rec.launch = saved_launch(&input);
+        rec.launch.pane_transport = Some(zygo_core::Transport::Proxy);
+        assert_eq!(launch_open_code_of(&rec).transport, input.transport);
+        assert!(resume_flags(&rec).0.contains(&("transport", Some("local-only".into()))));
+        let base = opts(&input).unwrap();
+        let restored = member_launch_opts(&rec, true, base.env, base.cwd, base.paths).unwrap();
+        assert_eq!(restored.transport, input.transport);
+        assert_eq!(restored.pane_transport, Some(zygo_core::Transport::Proxy));
     }
 
     #[test]

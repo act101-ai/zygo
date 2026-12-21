@@ -1,0 +1,189 @@
+//! Durable explicit transport overrides for native conversations.
+
+use crate::{paths::Paths, Transport};
+use serde::{Deserialize, Serialize};
+use std::{fs, io, path::PathBuf};
+
+/// A client, its effective native store and its main conversation identifier.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Key {
+    client: String,
+    store: String,
+    id: String,
+}
+
+impl Key {
+    pub fn new(client: &str, store: &str, id: &str) -> io::Result<Self> {
+        let plain = |s: &str| !s.is_empty() && s.len() <= 256 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !plain(client) || !plain(id) || store.is_empty() || store.len() > 4096 || store.chars().any(char::is_control) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid native conversation key"));
+        }
+        Ok(Self { client: client.into(), store: store.into(), id: id.into() })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    key: Key,
+    transport: Option<Transport>,
+    generation: u64,
+}
+
+/// A private store separate from crash restore records.
+pub struct ResumeTransportStore {
+    dir: PathBuf,
+}
+
+impl ResumeTransportStore {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    pub fn at(paths: &Paths) -> Self {
+        Self::new(paths.state_dir().join("resume-transport"))
+    }
+
+    fn locked<T>(&self, f: impl FnOnce(&mut Vec<Entry>) -> io::Result<(T, bool)>) -> io::Result<T> {
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&self.dir)?;
+        if !fs::symlink_metadata(&self.dir)?.file_type().is_dir() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "resume transport store is not a directory"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o700))?;
+        }
+        let lock_path = self.dir.join("store.lock");
+        regular_or_missing(&lock_path)?;
+        let lock = fs::OpenOptions::new().create(true).write(true).truncate(false).open(lock_path)?;
+        let _guard = crate::file_lock::FileLock::lock(lock, crate::file_lock::Mode::Exclusive)?;
+        let path = self.dir.join("store.json");
+        let mut entries: Vec<Entry> =
+            if regular_or_missing(&path)? { serde_json::from_slice(&fs::read(&path)?).map_err(io::Error::other)? } else { Vec::new() };
+        let (result, changed) = f(&mut entries)?;
+        if changed {
+            let bytes = serde_json::to_vec(&entries).map_err(io::Error::other)?;
+            crate::session_dir::write_atomic(&path, &bytes).map_err(io::Error::other)?;
+        }
+        Ok(result)
+    }
+
+    /// Reserve an ordering number at launch, before the native conversation is known.
+    pub fn reserve_generation(&self) -> io::Result<u64> {
+        self.locked(|entries| {
+            let path = self.dir.join("generation");
+            let previous = if regular_or_missing(&path)? { fs::read_to_string(&path)?.parse::<u64>().map_err(io::Error::other)? } else { 0 };
+            let previous = entries.iter().map(|entry| entry.generation).max().unwrap_or(0).max(previous);
+            let generation = previous.checked_add(1).ok_or_else(|| io::Error::other("resume transport generation exhausted"))?;
+            crate::session_dir::write_atomic(&path, generation.to_string().as_bytes()).map_err(io::Error::other)?;
+            Ok((generation, false))
+        })
+    }
+
+    pub fn get(&self, key: &Key) -> io::Result<Option<Transport>> {
+        self.locked(|entries| Ok((entries.iter().find(|e| &e.key == key).and_then(|e| e.transport), false)))
+    }
+
+    pub fn has_overrides(&self, client: &str, store: &str) -> io::Result<bool> {
+        self.locked(|entries| Ok((entries.iter().any(|e| e.key.client == client && e.key.store == store && e.transport.is_some()), false)))
+    }
+
+    /// Whether any store for this client has an applicable override.
+    pub fn has_client_override(&self, client: &str, id: Option<&str>) -> io::Result<bool> {
+        self.locked(|entries| {
+            Ok((entries.iter().any(|e| e.key.client == client && id.is_none_or(|id| e.key.id == id) && e.transport.is_some()), false))
+        })
+    }
+
+    /// A reset is retained as a tombstone so an older exit cannot restore its value.
+    pub fn save(&self, key: &Key, transport: Option<Transport>, generation: u64) -> io::Result<()> {
+        self.locked(|entries| {
+            if let Some(entry) = entries.iter_mut().find(|e| &e.key == key) {
+                if entry.generation >= generation {
+                    return Ok(((), false));
+                }
+                entry.transport = transport;
+                entry.generation = generation;
+            } else {
+                entries.push(Entry { key: key.clone(), transport, generation });
+            }
+            Ok(((), true))
+        })
+    }
+}
+
+fn regular_or_missing(path: &std::path::Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_file() => Ok(true),
+        Ok(_) => Err(io::Error::new(io::ErrorKind::InvalidData, "resume transport store is not a regular file")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resume_transport_separates_keys_and_rejects_stale_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ResumeTransportStore::new(dir.path().to_path_buf());
+        let a = Key::new("claude", "/store/a", "id-1").unwrap();
+        let b = Key::new("claude", "/store/b", "id-1").unwrap();
+        let c = Key::new("opencode", "/store/a", "id-1").unwrap();
+        store.save(&a, Some(crate::Transport::LocalOnly), 20).unwrap();
+        store.save(&a, Some(crate::Transport::Proxy), 10).unwrap();
+        assert_eq!(store.get(&a).unwrap(), Some(crate::Transport::LocalOnly));
+        assert_eq!(store.get(&b).unwrap(), None);
+        assert_eq!(store.get(&c).unwrap(), None);
+        assert!(store.has_overrides("claude", "/store/a").unwrap());
+        assert!(!store.has_overrides("claude", "/store/b").unwrap());
+        store.save(&a, None, 30).unwrap();
+        store.save(&a, Some(crate::Transport::Proxy), 20).unwrap();
+        assert_eq!(store.get(&a).unwrap(), None);
+        assert!(!store.has_overrides("claude", "/store/a").unwrap());
+    }
+
+    #[test]
+    fn resume_transport_reserves_generation_before_out_of_order_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ResumeTransportStore::new(dir.path().to_path_buf());
+        let key = Key::new("claude", "/store", "id-1").unwrap();
+        let older = store.reserve_generation().unwrap();
+        let newer = store.reserve_generation().unwrap();
+        assert!(newer > older);
+        store.save(&key, Some(Transport::LocalOnly), newer).unwrap();
+        store.save(&key, Some(Transport::Proxy), older).unwrap();
+        assert_eq!(store.get(&key).unwrap(), Some(Transport::LocalOnly));
+        let reopened = ResumeTransportStore::new(dir.path().to_path_buf());
+        assert!(reopened.reserve_generation().unwrap() > newer);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resume_transport_rejects_a_linked_store_directory() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let link = root.path().join("link");
+        symlink(&target, &link).unwrap();
+        let store = ResumeTransportStore::new(link);
+        assert!(store.has_overrides("claude", "/store").is_err());
+    }
+
+    #[test]
+    fn resume_transport_rejects_invalid_keys() {
+        assert!(Key::new("", "/store", "id").is_err());
+        assert!(Key::new("claude", "", "id").is_err());
+        assert!(Key::new("claude", "/store", "../id").is_err());
+    }
+}

@@ -920,6 +920,7 @@ fn fresh_member(agent: zygo_core::Agent, pp: &PlanPane) -> MemberRecord {
     m.launch.yolo = pp.yolo;
     m.launch.pool = pp.pool_member;
     m.launch.server = pp.server.clone();
+    m.launch.pane_transport = pp.pane_transport;
     m.launch.compact = pp.compact.clone();
     m.launch.statusline_program = pp.statusline_program.clone();
     m.launch.learn_capture = pp.learn_capture;

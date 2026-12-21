@@ -1301,6 +1301,16 @@ pub(crate) fn launch_hand(
             launch_direct(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts).code
         }
         HandStart::Member(m) => {
+            if let Some(hand) = &m.hand
+                && let Ok(Some(ws)) = m.store.read()
+                && let Some(rec) = kept(&ws, &m.pane, m.launch.kind, hand.own_session.as_deref())
+            {
+                opts.transport_override = rec
+                    .overrides
+                    .as_ref()
+                    .and_then(|v| serde_json::from_value::<zygo_core::overrides::Overrides>(v.clone()).ok())
+                    .and_then(|o| o.transport);
+            }
             opts.definition = m.launch.definition.clone();
             let zygo = zygo_binary(&std::env::current_exe().and_then(std::fs::canonicalize));
             run_wrapped(adapter(zygo).as_ref(), opts, &m).code

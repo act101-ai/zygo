@@ -77,6 +77,7 @@ pub struct PlanPane {
     pub args: Vec<String>,
     pub yolo: bool,
     pub server: Option<String>,
+    pub pane_transport: Option<zygo_core::Transport>,
     pub compact: Option<String>,
     /// The pane's `statusline_program` (status line design SL§6.6), copied.
     pub statusline_program: Option<String>,
@@ -244,6 +245,13 @@ fn plan_of(
             // M§6, AU53: only an agent pane has a name; a shell pane's name is dropped and takes no name from a later pane.
             let name = p.name.clone().filter(|n| matches!(kind, PaneKind::Agent(_)) && zygo_core::ids::valid_member_name(n) && !names.contains(n));
             names.extend(name.clone());
+            let (pane_transport, transport_warning) = zygo_config::parse_pane_transport(p);
+            if let Some(w) = transport_warning {
+                let w = w.strip_prefix("zygo: ").unwrap_or(&w).to_string();
+                if !warnings.contains(&w) {
+                    warnings.push(w);
+                }
+            }
             let (learn_capture, lc_warning) = zygo_config::parse_pane_learn_capture(p);
             if let Some(w) = lc_warning {
                 let w = w.strip_prefix("zygo: ").unwrap_or(&w).to_string();
@@ -260,6 +268,7 @@ fn plan_of(
                 args: p.args.clone(),
                 yolo: p.yolo,
                 server: p.server.clone(),
+                pane_transport,
                 compact: p.compact.clone(),
                 statusline_program: p.statusline_program.clone(),
                 learn_capture,

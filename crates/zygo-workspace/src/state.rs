@@ -205,6 +205,10 @@ pub struct Launch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<zygo_core::Transport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_transport: Option<zygo_core::Transport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact: Option<String>,
     /// The `--statusline-program` of the start (status line design SL§6.6); absent when not set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -427,6 +431,8 @@ impl Launch {
             profile: None,
             pool: false,
             server: None,
+            transport: None,
+            pane_transport: None,
             compact: None,
             statusline_program: None,
             learn_capture: None,

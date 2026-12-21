@@ -10,6 +10,8 @@ use crate::session_dir::{write_atomic, SessionDir};
 #[serde(default)]
 pub struct Overrides {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<crate::Transport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub results: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub results_threshold: Option<u64>,

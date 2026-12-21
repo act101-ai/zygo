@@ -481,6 +481,10 @@ fn launch_member(
         }
     }
     opts.agent_session = resumed.clone().map(AgentSession::Resume);
+    if resumed.is_some() {
+        opts.transport_override =
+            rec.overrides.as_ref().and_then(|v| serde_json::from_value::<zygo_core::overrides::Overrides>(v.clone()).ok()).and_then(|o| o.transport);
+    }
     opts.resume_note = resume_note(rec, resumed.as_deref());
     // D1: `ws run` writes only a record that exists (no hand join).
     // M§9a, AU84: the record's member name when it passes the grammar.

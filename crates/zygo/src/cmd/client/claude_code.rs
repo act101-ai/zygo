@@ -130,6 +130,7 @@ fn saved_launch(l: &Launch) -> zygo_workspace::state::Launch {
     zygo_workspace::state::Launch {
         profile: l.profile.clone(),
         server: l.server.clone(),
+        transport: l.transport,
         compact: l.compact.clone(),
         statusline_program: l.statusline_program.clone(),
         learn_capture: parse_learn_capture_flag(this_client().spec().verb, l.learn_capture.as_deref()).ok().flatten(),
@@ -148,7 +149,7 @@ pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
         profile: l.profile.clone(),
         passthrough: false,
         server: l.server.clone(),
-        transport: None,
+        transport: l.transport,
         compact: super::super::ws::effective_compact(rec),
         statusline_program: l.statusline_program.clone(),
         learn_capture: l.learn_capture.map(|b| if b { "on" } else { "off" }.to_string()),
@@ -164,7 +165,9 @@ pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
 
 /// W§8.2 step 2: the launch options of the saved launch of `rec` ([`launch_of`] mapped by [`launch_opts`]).
 fn member_launch_opts(rec: &MemberRecord, resumed: bool, env: Env, cwd: PathBuf, paths: Paths) -> Result<LaunchOpts, String> {
-    launch_opts(&launch_of(rec, resumed), env, cwd, paths)
+    let mut opts = launch_opts(&launch_of(rec, resumed), env, cwd, paths)?;
+    opts.pane_transport = rec.launch.pane_transport;
+    Ok(opts)
 }
 
 /// D7: the `zygo claude` flags of the resume command of `rec`, from [`launch_of`] at a resume: `--profile`,
@@ -180,6 +183,9 @@ fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
     }
     if let Some(s) = l.server {
         named.push(("server", Some(s)));
+    }
+    if let Some(t) = l.transport {
+        named.push(("transport", Some(t.to_string())));
     }
     if let Some(c) = l.compact {
         named.push(("compact", Some(c)));
@@ -224,6 +230,20 @@ mod tests {
     use zygo_proxy::client::WindowArg;
 
     use super::*;
+
+    #[test]
+    fn transport_saved_launch_round_trip() {
+        let input = Launch { transport: Some(zygo_core::Transport::Proxy), ..args(None) };
+        let mut rec = MemberRecord::new(this_client());
+        rec.launch = saved_launch(&input);
+        rec.launch.pane_transport = Some(zygo_core::Transport::LocalOnly);
+        assert_eq!(launch_of(&rec, true).transport, input.transport);
+        assert!(resume_flags(&rec).0.contains(&("transport", Some("proxy".into()))));
+        let base = opts(&input).unwrap();
+        let restored = member_launch_opts(&rec, true, base.env, base.cwd, base.paths).unwrap();
+        assert_eq!(restored.transport, input.transport);
+        assert_eq!(restored.pane_transport, Some(zygo_core::Transport::LocalOnly));
+    }
 
     fn args(compact: Option<&str>) -> Launch {
         Launch {

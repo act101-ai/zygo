@@ -53,6 +53,8 @@ pub struct RestoreRecord {
     /// Optional workspace member name passed via `--name` at launch.
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport_override: Option<crate::Transport>,
 }
 
 /// The folder of the records.
@@ -83,6 +85,21 @@ impl RestoreStore {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("not a session id: {zygo_session:?}")));
         }
         Ok(self.dir.join(format!("{zygo_session}.json")))
+    }
+
+    /// Locks a session while its initial record is created.
+    pub fn lock_session(&self, session: &str) -> io::Result<crate::file_lock::FileLock> {
+        self.file(session)?;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&self.dir)?;
+        let file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(self.dir.join(format!("{session}.lock")))?;
+        crate::file_lock::FileLock::lock(file, crate::file_lock::Mode::Exclusive)
     }
 
     /// Writes the record atomically, with `written` set to now.
@@ -126,12 +143,23 @@ impl RestoreStore {
 
     /// Rewrites the record of `zygo_session` with `f` applied. False when there is no readable record.
     fn update(&self, zygo_session: &str, f: impl FnOnce(&mut RestoreRecord)) -> io::Result<bool> {
-        let Some(mut rec) = Self::read(&self.file(zygo_session)?) else {
+        let path = self.file(zygo_session)?;
+        if !self.dir.exists() {
+            return Ok(false);
+        }
+        let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(self.dir.join(format!("{zygo_session}.lock")))?;
+        let _lock = crate::file_lock::FileLock::lock(lock, crate::file_lock::Mode::Exclusive)?;
+        let Some(mut rec) = Self::read(&path) else {
             return Ok(false);
         };
         f(&mut rec);
         self.write(&rec)?;
         Ok(true)
+    }
+
+    /// Stores the explicit next-start transport.
+    pub fn set_transport_override(&self, session: &str, transport: crate::Transport) -> io::Result<bool> {
+        self.update(session, |r| r.transport_override = Some(transport))
     }
 
     /// Stores the agent session id. False when the session has no record.
@@ -142,6 +170,11 @@ impl RestoreStore {
     /// Stores the agent session id only when the record exists and currently has no agent session id.
     pub fn set_agent_session_if_none(&self, zygo_session: &str, id: &str) -> io::Result<bool> {
         let path = self.file(zygo_session)?;
+        if !self.dir.exists() {
+            return Ok(false);
+        }
+        let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(self.dir.join(format!("{zygo_session}.lock")))?;
+        let _lock = crate::file_lock::FileLock::lock(lock, crate::file_lock::Mode::Exclusive)?;
         let Some(mut rec) = Self::read(&path) else {
             return Ok(false);
         };
@@ -156,7 +189,13 @@ impl RestoreStore {
     /// Marks the record as resuming since `now`. False when the session has no record.
     /// `written` stays as it was: a mark is no activity of the session, so its age and its expiry do not move.
     pub fn set_resuming(&self, zygo_session: &str, now: u64) -> io::Result<bool> {
-        let Some(mut rec) = Self::read(&self.file(zygo_session)?) else {
+        let path = self.file(zygo_session)?;
+        if !self.dir.exists() {
+            return Ok(false);
+        }
+        let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(self.dir.join(format!("{zygo_session}.lock")))?;
+        let _lock = crate::file_lock::FileLock::lock(lock, crate::file_lock::Mode::Exclusive)?;
+        let Some(mut rec) = Self::read(&path) else {
             return Ok(false);
         };
         rec.resuming = Some(now);
@@ -179,7 +218,13 @@ impl RestoreStore {
 
     /// Deletes the record. An absent record is Ok.
     pub fn close(&self, zygo_session: &str) -> io::Result<()> {
-        match std::fs::remove_file(self.file(zygo_session)?) {
+        let path = self.file(zygo_session)?;
+        if !self.dir.exists() {
+            return Ok(());
+        }
+        let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(self.dir.join(format!("{zygo_session}.lock")))?;
+        let _lock = crate::file_lock::FileLock::lock(lock, crate::file_lock::Mode::Exclusive)?;
+        match std::fs::remove_file(path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         }
@@ -235,6 +280,7 @@ mod tests {
             agent_pid: None,
             agent_token: None,
             name: None,
+            transport_override: None,
         }
     }
 

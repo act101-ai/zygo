@@ -45,6 +45,7 @@ pub mod serve;
 pub mod session;
 pub mod status;
 pub mod statusline;
+mod transport;
 pub mod units;
 pub mod up;
 pub mod update;
@@ -461,6 +462,8 @@ enum Cmd {
     Help { verb: Option<String> },
     /// Result trimming: on|off|threshold <bytes>
     Results(VerbArgs),
+    /// Set the transport for the next session start
+    Transport { value: String },
     /// Redaction passes: [content on|off]
     Redaction(VerbArgs),
     /// Guard levels: [<guard> <level>]
@@ -882,6 +885,7 @@ pub fn run() -> i32 {
         Cmd::Attach(a) => return attach::run(a),
         Cmd::Restore(a) => return restore::run(a),
         Cmd::Session(a) => return session::run(a),
+        Cmd::Transport { value } => return finish(transport::run(&cli_ctx(), value)),
         Cmd::Loadout(a) => return loadout::run(a),
         Cmd::Decision { args } => return decision::run(args),
         _ => {}
