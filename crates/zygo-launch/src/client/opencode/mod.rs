@@ -649,11 +649,14 @@ impl AgentAdapter for OpenCode {
     fn picked_model(&self, args: &[String]) -> Option<String> {
         self.picked_pin(args).map(|m| zygo_config::pin::parse(&m).model)
     }
-    /// The model flag without its `zygo/` provider prefix and with its pin (A§5.3), else the role of the agent flag.
+    /// The model flag without its `zygo/` provider prefix or `#<effort>` suffix and with its pin (A§5.3), else the role of the agent flag.
     fn picked_pin(&self, args: &[String]) -> Option<String> {
         match model_flags(args) {
             // The value itself goes on as typed (A§5.3).
-            (Some(m), _) => Some(m.strip_prefix("zygo/").unwrap_or(m).to_string()),
+            (Some(m), _) => {
+                let s = m.strip_prefix("zygo/").unwrap_or(m);
+                Some(s.split('#').next().unwrap_or(s).to_string())
+            }
             (None, Some(a)) => Some(role_of_agent(a).to_string()),
             _ => None,
         }

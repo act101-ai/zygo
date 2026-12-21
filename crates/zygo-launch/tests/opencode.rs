@@ -4388,3 +4388,26 @@ fn role_effort_opencode_explicit_choices_resume_transport_and_fixture_agreement(
     assert_eq!(obs["resume_cli_low"][0]["effort"], "low");
     assert!(obs["external_agent_untouched"].as_array().unwrap().iter().any(|r| r["effort"].is_null() && r["model"] == "lead"));
 }
+
+#[test]
+fn role_effort_opencode_picked_pin_and_model_strip_effort_suffix() {
+    assert_eq!(oc().picked_pin(&["-m".into(), "zygo/lead@prov#high".into()]).as_deref(), Some("lead@prov"));
+    assert_eq!(oc().picked_pin(&["--model=zygo/lead@claude#high".into()]).as_deref(), Some("lead@claude"));
+    assert_eq!(oc().picked_pin(&["-m".into(), "zygo/lead#low".into()]).as_deref(), Some("lead"));
+    assert_eq!(picked(&["-m", "zygo/lead#low"]).as_deref(), Some("lead"));
+    assert_eq!(picked(&["-m", "zygo/lead@prov#high"]).as_deref(), Some("lead"));
+
+    // Provider pin check with `#high` suffix refuses a `claude` pin on OpenCode.
+    let pin = oc().picked_pin(&["-m".into(), "zygo/lead@claude#high".into()]);
+    let err = oc_mode("", true, pin.as_deref()).unwrap_err();
+    assert_eq!(err.role, "lead");
+    assert_eq!(err.provider, "claude");
+
+    // Non-claude pin with `#high` suffix matches the provider pin cleanly.
+    assert!(oc_mode("", true, oc().picked_pin(&["-m".into(), "zygo/lead@anthropic#high".into()]).as_deref()).is_ok());
+
+    // Effective role lookup resolves `lead` from `-m zygo/lead#low`.
+    let fx = fx();
+    let c = ctx(&fx, role_effort_all_roles);
+    assert_eq!(oc().picked_role(&["-m".into(), "zygo/lead#low".into()], &c.config).as_deref(), Some("lead"));
+}
