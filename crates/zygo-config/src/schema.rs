@@ -551,6 +551,8 @@ pub struct ProfileConfig {
     /// The output style of a launch with this profile (PS§6.6): a style name or `"none"`; over `[plugins]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_style: Option<toml::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_size: Option<toml::Value>,
     /// The Claude account of a launch with this profile (auth providers design A§5.5, A-D31): Claude Code starts with
     /// `CLAUDE_CONFIG_DIR` set to `<data_dir>/auth/claude/<name>`. No flag sets it (A-D7).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -592,6 +594,8 @@ impl Default for CustomRole {
 pub struct UserConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_style: Option<toml::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_size: Option<toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transport: Option<toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1159,6 +1163,8 @@ pub struct LoadoutPane {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_style: Option<toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_size: Option<toml::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub transport: Option<toml::Value>,
     /// One of [`LOADOUT_KINDS`]; `config check` refuses any other value.
     pub kind: String,
@@ -1241,6 +1247,8 @@ pub struct PluginsConfig {
     /// (`zygo_config::style_name`) or `"none"`. No key in any layer: the default style.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_style: Option<toml::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_size: Option<toml::Value>,
     /// `[plugins] plugins_exact`, kept only so that `config check` refuses it: the key is a profile key (PH§6.9, D22).
     /// Never written back.
     #[serde(rename = "plugins_exact", skip_serializing)]

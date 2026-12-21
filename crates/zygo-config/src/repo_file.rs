@@ -418,7 +418,7 @@ pub fn from_text(branch: String, text: &str) -> RepoFile {
                 continue;
             };
             let mut selected = Table::new();
-            for key in ["enable", "disable", "output_style"] {
+            for key in ["enable", "disable", "output_style", "work_size"] {
                 if let Some(value) = plugins.remove(key) {
                     selected.insert(key.to_string(), value);
                 }

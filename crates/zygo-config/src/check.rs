@@ -677,6 +677,7 @@ fn output_style(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
             .into_iter()
             .chain(cfg.profile.iter().map(|(name, p)| (format!("profile.{}.output_style", seg(name)), p.output_style.as_ref())));
     let mut v = plugins_exact_outside_profile(cfg);
+    v.extend(work_size(cfg, RepositoryLoadout::NotAdded));
     v.extend(legacy_ids(cfg));
     for (path, value) in keys {
         let Some(value) = value else { continue };
@@ -717,6 +718,28 @@ fn valid_output_style(value: &toml::Value) -> bool {
     value.as_str().is_some_and(|text| text == "none" || StyleName::parse(text).is_some())
 }
 
+fn work_size(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let mut record = |path: String, value: Option<&toml::Value>| {
+        if value.is_some_and(|v| !v.as_str().is_some_and(crate::work_size::valid_selector)) {
+            out.push(error(path, "must be none or a qualified work size id".into()));
+        }
+    };
+    record("user.work_size".into(), cfg.user.work_size.as_ref());
+    record("plugins.work_size".into(), cfg.plugins.work_size.as_ref());
+    for (name, profile) in &cfg.profile {
+        record(format!("profile.{}.work_size", seg(name)), profile.work_size.as_ref());
+    }
+    for (name, loadout) in &cfg.loadout {
+        for (wi, window) in loadout.window.iter().enumerate() {
+            for (pi, pane) in window.pane.iter().enumerate() {
+                record(format!("loadout.{}.window[{wi}].pane[{pi}].work_size", seg(name)), pane.work_size.as_ref());
+            }
+        }
+    }
+    out
+}
+
 /// Check source values that can be hidden by a higher configuration layer.
 pub fn output_style_layer_violations(merged: &crate::layers::Merged) -> Vec<Violation> {
     let mut out = Vec::new();
@@ -741,6 +764,40 @@ pub fn output_style_layer_violations(merged: &crate::layers::Merged) -> Vec<Viol
                         if let Some(panes) = window.get("pane").and_then(toml::Value::as_array) {
                             for (pi, pane) in panes.iter().enumerate() {
                                 record(format!("loadout.{}.window[{wi}].pane[{pi}].output_style", seg(name)), pane.get("output_style"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Check source values that can be hidden by a higher configuration layer.
+pub fn work_size_layer_violations(merged: &crate::layers::Merged) -> Vec<Violation> {
+    let mut out = Vec::new();
+    for (layer, table) in merged.output_style_layers() {
+        let mut record = |path: String, value: Option<&toml::Value>| {
+            if value.is_some_and(|v| !v.as_str().is_some_and(crate::work_size::valid_selector)) {
+                out.push(error(path, format!("must be none or a qualified work size id ({} config)", layer.name())));
+            }
+        };
+        for section in ["plugins", "user"] {
+            record(format!("{section}.work_size"), table.get(section).and_then(|v| v.get("work_size")));
+        }
+        if let Some(profiles) = table.get("profile").and_then(toml::Value::as_table) {
+            for (name, profile) in profiles {
+                record(format!("profile.{}.work_size", seg(name)), profile.get("work_size"));
+            }
+        }
+        if let Some(loadouts) = table.get("loadout").and_then(toml::Value::as_table) {
+            for (name, loadout) in loadouts {
+                if let Some(windows) = loadout.get("window").and_then(toml::Value::as_array) {
+                    for (wi, window) in windows.iter().enumerate() {
+                        if let Some(panes) = window.get("pane").and_then(toml::Value::as_array) {
+                            for (pi, pane) in panes.iter().enumerate() {
+                                record(format!("loadout.{}.window[{wi}].pane[{pi}].work_size", seg(name)), pane.get("work_size"));
                             }
                         }
                     }

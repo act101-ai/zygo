@@ -1930,6 +1930,7 @@ fn workspace_and_loadout_defaults() {
         LoadoutPane::default(),
         LoadoutPane {
             output_style: None,
+            work_size: None,
             transport: None,
             kind: String::new(),
             name: None,
@@ -1963,6 +1964,7 @@ fn loadout_parses_as_w11_writes_it() {
     assert_eq!(m.config.loadout.keys().collect::<Vec<_>>(), ["pair"]);
     let agent = LoadoutPane {
         output_style: None,
+        work_size: None,
         transport: None,
         kind: "claude-code".into(),
         name: None,

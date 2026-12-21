@@ -27,3 +27,5 @@ pub use layers::{
 };
 pub use repo_file::RepoFile;
 pub use schema::*;
+
+pub mod work_size;
