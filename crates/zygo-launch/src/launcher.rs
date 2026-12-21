@@ -492,9 +492,11 @@ impl Launcher {
         }
         // Select from local layers before a server can supply its team configuration.
         let profile_name = requested(&cfg, opts.profile.as_deref());
+        let agy = adapter.agent() == crate::client::agy::ID.parse().expect("valid agy client id");
+        let default_transport = if agy { zygo_core::Transport::LocalOnly } else { zygo_core::Transport::Proxy };
         let (transport, warnings) = zygo_config::resolve_transport(
             &cfg,
-            zygo_core::Transport::Proxy,
+            default_transport,
             if opts.pool_member { None } else { profile_name.as_deref() },
             opts.pane_transport,
             opts.transport,
@@ -502,6 +504,10 @@ impl Launcher {
         );
         for warning in warnings {
             out.line(&warning);
+        }
+        if agy && (transport == zygo_core::Transport::Proxy || opts.server.is_some()) {
+            out.line("zygo: agy requires local-only transport and does not support --server");
+            return 2;
         }
         if transport == zygo_core::Transport::LocalOnly && opts.server.is_some() {
             out.line("zygo: --server conflicts with local-only transport");

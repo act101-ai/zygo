@@ -58,6 +58,7 @@ mod workspace_approve;
 mod workspace_files;
 pub mod ws;
 
+use client::agy::LaunchAgy;
 use client::claude_code::Launch;
 use client::opencode::LaunchOpenCode;
 use verbs::{VerbCtx, VERBS};
@@ -347,6 +348,8 @@ enum Cmd {
     Claude(Launch),
     /// Launch OpenCode
     Opencode(LaunchOpenCode),
+    /// Launch Antigravity
+    Agy(LaunchAgy),
     /// Serve mode
     Serve {
         #[arg(long)]
@@ -724,6 +727,7 @@ fn verb_gate(c: &Cmd) -> Option<i32> {
     let agent = match c {
         Cmd::Claude(_) => client::claude_code::this_client(),
         Cmd::Opencode(_) => client::opencode::this_client(),
+        Cmd::Agy(_) => client::agy::this_client(),
         _ => return None,
     };
     let line = zygo_launch::gate::launch_gate(agent.spec(), &zygo_launch::env::Env::from_process()).err()?;
@@ -785,6 +789,7 @@ fn migrates(c: &Cmd) -> bool {
         c,
         Cmd::Claude(_)
             | Cmd::Opencode(_)
+            | Cmd::Agy(_)
             | Cmd::Up(_)
             | Cmd::Plugins { .. }
             | Cmd::Marketplace { .. }
@@ -866,6 +871,7 @@ pub fn run() -> i32 {
     match &command {
         Cmd::Claude(l) => return start_check(client::claude_code::this_client().spec(), &l.rest).unwrap_or_else(|| client::claude_code::run(l)),
         Cmd::Opencode(a) => return start_check(client::opencode::this_client().spec(), &a.rest).unwrap_or_else(|| client::opencode::run(a)),
+        Cmd::Agy(a) => return start_check(client::agy::this_client().spec(), &a.rest).unwrap_or_else(|| client::agy::run(a)),
         Cmd::Serve { .. } => return serve::run(),
         Cmd::Doctor { json, strict } => return doctor::run(*json, *strict),
         Cmd::Init(a) => return init::run(a),
@@ -964,6 +970,15 @@ mod tests {
         let Cmd::Claude(l) = Cli::try_parse_from(["zygo", "claude"]).unwrap().command else { panic!() };
         assert_eq!(l.name, None);
         assert!(Cli::command().render_help().to_string().contains("Decision records: new, ls, show, deps, check"));
+    }
+
+    #[test]
+    fn agy_command_parses_flags_and_native_arguments() {
+        let Cmd::Agy(a) = Cli::try_parse_from(["zygo", "agy", "--output-style", "brief", "--", "--model", "native"]).unwrap().command else {
+            panic!()
+        };
+        assert_eq!(a.output_style.as_deref(), Some("brief"));
+        assert_eq!(a.rest, ["--model", "native"]);
     }
 
     #[test] // AU71, S§17 row cmd/mod.rs: the sweep rule

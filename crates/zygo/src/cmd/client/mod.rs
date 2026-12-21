@@ -15,6 +15,7 @@ use super::plugins::{approve_one, AnswerIo, Asked};
 use super::update::PromptIo;
 use super::verbs::VerbCtx;
 
+pub mod agy;
 pub mod claude_code;
 pub mod opencode;
 
@@ -34,7 +35,7 @@ pub(crate) struct Shim {
 }
 
 /// The shim table: one row per client of `Agent::ALL`, keyed by client id.
-pub(crate) const SHIMS: &[Shim] = &[claude_code::SHIM, opencode::SHIM];
+pub(crate) const SHIMS: &[Shim] = &[agy::SHIM, claude_code::SHIM, opencode::SHIM];
 
 /// The shim of `agent`, from its row of [`SHIMS`].
 pub(crate) fn shim_for(agent: Agent) -> &'static Shim {

@@ -100,3 +100,41 @@ fn agy_launch_uses_native_resume_without_preassignment() {
     assert_eq!(adapter.resume_args("native-id"), vec!["--conversation", "native-id"]);
     assert!(adapter.has_session_arg(&["--conversation".into(), "native-id".into()]));
 }
+
+#[test]
+fn agy_launch_resolves_transport_before_server_contact() {
+    use std::sync::Mutex;
+    use zygo_launch::{LaunchOpts, Launcher};
+
+    for (config, flag, pane, session, server, expected) in [
+        ("", None, None, None, None, 13),
+        ("[user]\ntransport = 'proxy'\n", None, None, None, None, 2),
+        ("[user]\ntransport = 'proxy'\n", Some(Transport::LocalOnly), None, None, None, 13),
+        ("", None, Some(Transport::Proxy), Some(Transport::LocalOnly), None, 13),
+        ("", Some(Transport::LocalOnly), None, Some(Transport::Proxy), None, 2),
+        ("", None, None, None, Some("http://127.0.0.1:1"), 2),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let ctx = context(root.path(), "setup");
+        std::fs::write(&ctx.paths.config_file, config).unwrap();
+        let mut opts = LaunchOpts::new(
+            Env(vec![("PATH".into(), root.path().as_os_str().into()), ("ZYGO_PREVIEW_CLIENT".into(), "agy".into())]),
+            root.path().into(),
+            ctx.paths.clone(),
+        );
+        let mut builtin = toml::Table::try_from(zygo_config::builtin::defaults()).unwrap();
+        builtin.remove("marketplace");
+        opts.builtin = Some(builtin);
+        opts.transport = flag;
+        opts.pane_transport = pane;
+        opts.transport_override = session;
+        opts.server = server.map(str::to_owned);
+        let stderr = Arc::new(Mutex::new(Vec::new()));
+        opts.stderr = Some(stderr.clone());
+        let agent = "agy".parse().unwrap();
+        let outcome = Launcher::run(zygo_launch::client::adapter_for(agent, PathBuf::from("zygo")).as_ref(), opts);
+        assert_eq!(outcome.code, expected, "{}", String::from_utf8_lossy(&stderr.lock().unwrap()));
+        assert!(!outcome.spawned);
+        assert_eq!(std::fs::read_dir(&ctx.paths.sessions_dir).unwrap().count(), 1);
+    }
+}
