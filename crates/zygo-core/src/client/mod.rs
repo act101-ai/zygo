@@ -399,6 +399,8 @@ pub enum PluginForm {
     /// The approved store plugins, read under the shared store lock and converted by the adapter to the client's
     /// own forms (§15.3).
     Converted,
+    /// No plugin delivery mechanism is available.
+    Unavailable,
 }
 
 /// Whether the compaction window of a live session can change (K§6.1.2 concern 10).

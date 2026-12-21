@@ -112,6 +112,11 @@ fn each_adapter_delivers_as_the_base_launcher_did() {
                 });
                 assert_eq!(navigation, nav, "{a}");
             }
+            PluginForm::Unavailable => {
+                assert!(got.value.is_none(), "{a}");
+                assert!(got.lines.is_empty(), "{a}");
+                assert!(!got.navigation, "{a}");
+            }
         }
     }
 }
@@ -127,6 +132,7 @@ fn the_default_delivery_follows_the_descriptor_form() {
         match a.spec().plugin_form {
             PluginForm::Snapshot => assert!(got.value.get::<Snapshot>().is_some(), "{a}"),
             PluginForm::Converted => assert!(got.value.get::<Snapshot>().is_none() && got.lines.is_empty(), "{a}"),
+            PluginForm::Unavailable => assert!(got.value.is_none() && got.lines.is_empty() && !got.navigation, "{a}"),
         }
     }
 }

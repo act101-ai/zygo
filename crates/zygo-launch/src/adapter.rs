@@ -82,6 +82,7 @@ pub trait AgentAdapter {
         match self.agent().spec().plugin_form {
             PluginForm::Snapshot => snapshot_delivery(self.agent(), req),
             PluginForm::Converted => converted_delivery(req),
+            PluginForm::Unavailable => PluginDelivery::default(),
         }
     }
     /// The client's child environment (§8.4): the parent rows without the common denylist and the descriptor's
