@@ -78,6 +78,7 @@ pub struct PlanPane {
     pub yolo: bool,
     pub server: Option<String>,
     pub pane_transport: Option<zygo_core::Transport>,
+    pub pane_output_style: Option<String>,
     pub compact: Option<String>,
     /// The pane's `statusline_program` (status line design SL§6.6), copied.
     pub statusline_program: Option<String>,
@@ -259,6 +260,9 @@ fn plan_of(
                     warnings.push(w);
                 }
             }
+            if p.output_style.as_ref().is_some_and(|v| !v.is_str()) {
+                warnings.push("pane.output_style: expected a style name; ignoring value".into());
+            }
             panes.push(PlanPane {
                 kind,
                 name,
@@ -269,6 +273,7 @@ fn plan_of(
                 yolo: p.yolo,
                 server: p.server.clone(),
                 pane_transport,
+                pane_output_style: p.output_style.as_ref().and_then(|v| v.as_str()).map(str::to_owned),
                 compact: p.compact.clone(),
                 statusline_program: p.statusline_program.clone(),
                 learn_capture,

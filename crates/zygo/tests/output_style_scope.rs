@@ -1,6 +1,25 @@
 use std::process::Command;
 
 #[test]
+fn output_style_round_trip() {
+    for agent in ["claude-code", "opencode"] {
+        let mut launch = zygo_workspace::state::Launch::new(agent.parse().unwrap());
+        launch.pane_output_style = Some("pane:style".into());
+        launch.output_style = Some("flag:style".into());
+        let saved = serde_json::to_vec(&launch).unwrap();
+        let restored: zygo_workspace::state::Launch = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(restored.pane_output_style.as_deref(), Some("pane:style"));
+        assert_eq!(restored.output_style.as_deref(), Some("flag:style"));
+    }
+    for client in ["claude", "opencode"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_zygo")).args([client, "--output-style", "invalid"]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--output-style"));
+    }
+    output_style_session_verb();
+}
+
+#[test]
 fn output_style_session_verb() {
     let dir = tempfile::tempdir().unwrap();
     let session = dir.path().join("session");

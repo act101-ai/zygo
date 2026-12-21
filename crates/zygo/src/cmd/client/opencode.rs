@@ -23,6 +23,9 @@ pub(crate) struct LaunchOpenCode {
     /// Model transport: proxy or local-only.
     #[arg(long)]
     pub(crate) transport: Option<zygo_core::Transport>,
+    /// Output style selector
+    #[arg(long)]
+    pub(crate) output_style: Option<String>,
     #[arg(long)]
     pub(crate) compact: Option<String>,
     /// The work graph program that line 2 of the status line shows (SL§6.6)
@@ -84,12 +87,16 @@ pub(crate) fn launch_opts(a: &LaunchOpenCode, env: Env, cwd: PathBuf, paths: Pat
             _ => return Err(bad_compact(this_client().spec().verb, v)),
         },
     };
+    if a.output_style.as_deref().is_some_and(|v| v != "none" && zygo_config::style_name::StyleName::parse(v).is_none()) {
+        return Err("zygo opencode: --output-style expects none or a style name".into());
+    }
     let learn_capture = parse_learn_capture_flag(this_client().spec().verb, a.learn_capture.as_deref())?;
     let mut o = LaunchOpts::new(env, cwd, paths);
     o.args = a.rest.clone();
     o.profile = a.profile.clone();
     o.server = a.server.clone();
     o.transport = a.transport;
+    o.output_style = a.output_style.clone();
     o.compact = compact;
     o.statusline_program = a.statusline_program.clone();
     o.learn_capture = learn_capture;
@@ -105,6 +112,7 @@ fn saved_launch(a: &LaunchOpenCode) -> zygo_workspace::state::Launch {
         profile: a.profile.clone(),
         server: a.server.clone(),
         transport: a.transport,
+        output_style: a.output_style.clone(),
         compact: a.compact.clone(),
         statusline_program: a.statusline_program.clone(),
         learn_capture: parse_learn_capture_flag(this_client().spec().verb, a.learn_capture.as_deref()).ok().flatten(),
@@ -121,6 +129,7 @@ pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
         profile: l.profile.clone(),
         server: l.server.clone(),
         transport: l.transport,
+        output_style: l.output_style.clone(),
         compact: super::super::ws::effective_compact(rec),
         statusline_program: l.statusline_program.clone(),
         learn_capture: l.learn_capture.map(|b| if b { "on" } else { "off" }.to_string()),
@@ -136,6 +145,8 @@ pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
 fn member_launch_opts(rec: &MemberRecord, _resumed: bool, env: Env, cwd: PathBuf, paths: Paths) -> Result<LaunchOpts, String> {
     let mut opts = launch_opts(&launch_open_code_of(rec), env, cwd, paths)?;
     opts.pane_transport = rec.launch.pane_transport;
+    opts.pane_output_style = rec.launch.pane_output_style.clone();
+    opts.session_output_style = rec.overrides.as_ref().and_then(|v| v.get("output_style")).and_then(|v| v.as_str()).map(str::to_owned);
     Ok(opts)
 }
 
@@ -152,6 +163,9 @@ fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
     }
     if let Some(t) = l.transport {
         named.push(("transport", Some(t.to_string())));
+    }
+    if let Some(style) = l.output_style {
+        named.push(("output-style", Some(style)));
     }
     if let Some(c) = l.compact {
         named.push(("compact", Some(c)));
@@ -179,6 +193,7 @@ mod tests {
             profile: Some("p1".into()),
             server: Some("https://example.invalid".into()),
             transport: None,
+            output_style: None,
             compact: compact.map(String::from),
             compact_cleared: false,
             statusline_program: None,

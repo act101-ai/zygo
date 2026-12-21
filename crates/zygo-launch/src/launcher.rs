@@ -155,6 +155,9 @@ pub struct LaunchOpts {
     pub transport: Option<zygo_core::Transport>,
     pub pane_transport: Option<zygo_core::Transport>,
     pub transport_override: Option<zygo_core::Transport>,
+    pub output_style: Option<String>,
+    pub pane_output_style: Option<String>,
+    pub session_output_style: Option<String>,
     pub compact: Option<WindowArg>,
     /// A stored `zygo compact on` at a resume: native compaction; no profile or `[user]` `compact` applies. `compact`
     /// (the flag) still wins when both are set.
@@ -246,6 +249,9 @@ impl LaunchOpts {
             transport: None,
             pane_transport: None,
             transport_override: None,
+            output_style: None,
+            pane_output_style: None,
+            session_output_style: None,
             compact: None,
             compact_cleared: false,
             statusline_program: None,
@@ -1121,6 +1127,19 @@ impl Session<'_> {
             return 128 + s;
         }
         let mut sel = selection(&self.cfg, self.profile.as_ref());
+        let (style, warnings) = zygo_plugins::select::resolve_output_style(
+            &self.cfg,
+            self.applied_profile(),
+            zygo_plugins::select::StyleOverrides {
+                pane: opts.pane_output_style.as_deref(),
+                flag: opts.output_style.as_deref(),
+                session: opts.session_output_style.as_deref(),
+            },
+        );
+        sel.output_style = style;
+        for warning in warnings {
+            out.line(&warning);
+        }
         // MK§6.6 case 2: a client-own act101 plugin; the config folder is the one the client gets from `opts.env`.
         sel.client_act101 = own_config_dir(adapter.agent().spec(), &opts.env).and_then(|d| client_own_act101(adapter.agent().spec(), &d));
         // PS§6.11: the question of an interactive launch, with no store lock held; a stop recorded at its return ends
@@ -1455,6 +1474,9 @@ fn launch_flags(opts: &LaunchOpts) -> Vec<String> {
     }
     if let Some(t) = opts.transport {
         v.extend(["--transport".to_string(), t.to_string()]);
+    }
+    if let Some(style) = &opts.output_style {
+        v.extend(["--output-style".to_string(), style.clone()]);
     }
     match opts.compact {
         Some(WindowArg::Tokens(n)) => v.extend(["--compact".to_string(), n.to_string()]),
