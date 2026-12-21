@@ -481,6 +481,9 @@ pub fn snapshot_in(
         bail!("{name} delivery is made by the {name} adapter; use delivered_in");
     }
     let mut snap = Snapshot::default();
+    if matches!(sel.output_style, crate::select::StyleRequest::Off) {
+        snap.output_style = Some("default".into());
+    }
     let root = session_dir.join("plugins");
     fresh_dir(&root)?;
     let delivered = match deliver(paths, sel, search_path, deadline) {

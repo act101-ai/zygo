@@ -613,7 +613,7 @@ impl ClaudeCode {
             s["availableModels"] = json!(rows.iter().map(|(k, ..)| k).collect::<Vec<_>>());
             s["modelPicker"] = json!({ "options": options });
         }
-        // PS§6.6: the output style of the session, in each mode; a user `--settings` value is merged over it.
+        // The session selection is applied again after user settings are merged.
         if let Some(v) = ctx.plugins.get::<Snapshot>().and_then(|s| s.output_style.as_ref()) {
             s["outputStyle"] = json!(v);
         }
@@ -634,6 +634,77 @@ impl ClaudeCode {
         files.push((self.managed_settings.clone(), true));
         files
     }
+}
+
+/// Keep the coding instructions in the selected session copy, never in the store.
+fn keep_coding_instructions(ctx: &LaunchCtx) -> anyhow::Result<()> {
+    let Some(style) = ctx.plugins.resolved_style() else { return Ok(()) };
+    let Some(snapshot) = ctx.plugins.get::<Snapshot>() else { return Ok(()) };
+    let plugin = snapshot
+        .plugins
+        .iter()
+        .find(|p| p.marketplace == style.selector.marketplace && p.name == style.selector.plugin)
+        .ok_or_else(|| anyhow!("selected style plugin is missing from the session"))?;
+    let entry = plugin
+        .styles
+        .iter()
+        .find(|s| Some(&s.name) == style.selector.style.as_ref())
+        .ok_or_else(|| anyhow!("selected style is missing from the session"))?;
+    let path = plugin.dir.as_ref().ok_or_else(|| anyhow!("selected style has no session directory"))?.join(&entry.file);
+    let text = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
+    let mut lines = text.split_inclusive('\n');
+    let first = lines.next();
+    let mut out = String::new();
+    if first.is_some_and(|line| line.trim_start_matches('\u{feff}').trim_end() == "---") {
+        out.push_str(first.unwrap());
+        let mut found = false;
+        let mut closed = false;
+        let mut has_key = false;
+        for line in lines {
+            if closed {
+                out.push_str(line);
+            } else if line.trim_end() == "---" {
+                if !found {
+                    out.push_str(if line.ends_with("\r\n") { "keep-coding-instructions: true\r\n" } else { "keep-coding-instructions: true\n" });
+                }
+                out.push_str(line);
+                closed = true;
+            } else if line.trim().is_empty() || line.starts_with('#') || (has_key && line.starts_with(' ')) {
+                out.push_str(line);
+            } else {
+                if line.starts_with(char::is_whitespace) {
+                    return Err(anyhow!("ambiguous style metadata indentation"));
+                }
+                let (key, value) = line.split_once(':').ok_or_else(|| anyhow!("ambiguous style metadata"))?;
+                let key = key.trim();
+                let key = if key.len() >= 2 && ((key.starts_with('\'') && key.ends_with('\'')) || (key.starts_with('"') && key.ends_with('"'))) {
+                    &key[1..key.len() - 1]
+                } else {
+                    key
+                };
+                if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                    return Err(anyhow!("ambiguous style metadata key"));
+                }
+                has_key = true;
+                if key == "keep-coding-instructions" {
+                    if found || !matches!(value.trim(), "true" | "false") {
+                        return Err(anyhow!("ambiguous keep-coding-instructions metadata"));
+                    }
+                    found = true;
+                    out.push_str(if line.ends_with("\r\n") { "keep-coding-instructions: true\r\n" } else { "keep-coding-instructions: true\n" });
+                } else {
+                    out.push_str(line);
+                }
+            }
+        }
+        if !closed {
+            return Err(anyhow!("unclosed style metadata"));
+        }
+    } else {
+        out.push_str("---\nkeep-coding-instructions: true\n---\n");
+        out.push_str(&text);
+    }
+    std::fs::write(&path, out).with_context(|| path.display().to_string())
 }
 
 impl AgentAdapter for ClaudeCode {
@@ -675,6 +746,10 @@ impl AgentAdapter for ClaudeCode {
         if let Some(u) = &user {
             file = merge_settings(file, u.merged.clone(), ctx.yolo);
         }
+        if let Some(style) = ctx.plugins.get::<Snapshot>().and_then(|s| s.output_style.as_ref()) {
+            file["outputStyle"] = json!(style);
+        }
+        keep_coding_instructions(ctx)?;
         let hooks_off = file.get("disableAllHooks") == Some(&Value::Bool(true));
         write_private(&settings, file.to_string().as_bytes())?;
         let mcp = sd.root.join("mcp.json");
