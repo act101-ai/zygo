@@ -34,7 +34,7 @@
 | T4 | Report and use local session state without a proxy (13 🥟) | T3 | DONE | judgment | 38efbbcc; acceptance pass |
 | C1 | Repository selection uses the existing approval gate (13 🥟) | T1 | DONE | judgment | 6379e1b9; acceptance pass |
 | C2 | Resolve scoped output-style choices (8 🥟) | C1, T3 | DONE | implementation | 8ce091ed; acceptance pass |
-| C3 | Carry style selection through launch and resume (13 🥟) | C2, T4 | TODO | judgment | — |
+| C3 | Carry style selection through launch and resume (13 🥟) | C2, T4 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/C3; attempts=0 |
 | C4 | Deliver a single approved style body and name (8 🥟) | C3 | TODO | judgment | — |
 | C5 | Retain style and coding instructions in Claude (8 🥟) | C4 | TODO | judgment | native context premise |
 | C6 | Retain style in OpenCode main context (13 🥟) | C5 | TODO | judgment | native context premise |
