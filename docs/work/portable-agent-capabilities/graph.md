@@ -40,7 +40,7 @@
 | C6 | Retain style in OpenCode main context (13 🥟) | C5 | DONE | judgment | 1b61446a; acceptance pass |
 | A1 | Launch and resume isolated Antigravity sessions (20 🥟) | T4, C3 | DONE | judgment | 7ea70457; acceptance pass |
 | A2 | Invoke AGY local tools and status callbacks (13 🥟) | A1 | DONE | judgment | 8836703b; acceptance pass |
-| A3 | Deliver AGY mail with proven turn and wake behavior (8 🥟) | A2 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/A3; attempts=0 |
+| A3 | Deliver AGY mail with proven turn and wake behavior (8 🥟) | A2 | DONE | judgment | 56cc0be6; acceptance pass |
 | A4 | Retain selected style in AGY main conversation (8 🥟) | A3, C4 | TODO | judgment | native context premise |
 | A5 | Publish versioned native conformance evidence (5 🥟) | A4, C6 | TODO | judgment | — |
 | S1 | Deliver work-size definitions as plugin data (5 🥟) | — | DONE | implementation | c26d59b2; acceptance pass |
