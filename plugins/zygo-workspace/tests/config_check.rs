@@ -101,16 +101,16 @@ fn a_pane_key_passthrough_is_a_check_error_with_the_pin_form() {
 #[test]
 fn the_pane_rules_keep_the_core_texts() {
     let one = |kind: &str, line: &str| all(&pane(kind, line), RepositoryLoadout::NotAdded).into_iter().map(|v| v.to_string()).collect::<Vec<_>>();
-    assert_eq!(one("emacs", ""), ["loadout.mine.window[0].pane[0].kind: must be \"claude-code\", \"opencode\" or \"shell\""]);
+    assert_eq!(one("emacs", ""), ["loadout.mine.window[0].pane[0].kind: must be \"agy\", \"claude-code\", \"opencode\" or \"shell\""]);
     assert_eq!(one("shell", ""), Vec::<String>::new());
     assert_eq!(one("opencode", "config_dir = \"/x\""), ["loadout.mine.window[0].pane[0].config_dir: only with kind = \"claude-code\""]);
     assert_eq!(one("opencode", "pool = true"), ["loadout.mine.window[0].pane[0].pool: only with kind = \"claude-code\""]);
     assert_eq!(one("claude-code", "pool = true\nconfig_dir = \"/x\""), ["loadout.mine.window[0].pane[0].pool: not with config_dir"]);
-    assert_eq!(one("shell", "job = \"worker\""), ["loadout.mine.window[0].pane[0].job: only with kind = \"claude-code\" or \"opencode\""]);
+    assert_eq!(one("shell", "job = \"worker\""), ["loadout.mine.window[0].pane[0].job: only with kind = \"agy\", \"claude-code\" or \"opencode\""]);
     assert_eq!(one("claude-code", "job = \"boss\""), ["loadout.mine.window[0].pane[0].job: must be \"orchestrator\" or \"worker\""]);
     assert_eq!(one("claude-code", "profile = \"p\""), ["loadout.mine.window[0].pane[0].profile: unknown profile"]);
     assert_eq!(all(&format!("[profile.p]\n{}", pane("claude-code", "profile = \"p\"")), RepositoryLoadout::NotAdded), []);
-    assert_eq!(one("shell", "name = \"a\""), ["loadout.mine.window[0].pane[0].name: only with kind = \"claude-code\" or \"opencode\""]);
+    assert_eq!(one("shell", "name = \"a\""), ["loadout.mine.window[0].pane[0].name: only with kind = \"agy\", \"claude-code\" or \"opencode\""]);
     assert_eq!(one("claude-code", "name = \"zygo\""), ["loadout.mine.window[0].pane[0].name: is reserved"]);
     assert_eq!(one("claude-code", "name = \"kabcdefgh\""), ["loadout.mine.window[0].pane[0].name: is reserved"]);
     assert_eq!(one("claude-code", "name = \"A\""), ["loadout.mine.window[0].pane[0].name: must be 1-32 of [a-z0-9-], starting with a letter"]);

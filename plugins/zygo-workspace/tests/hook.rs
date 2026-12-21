@@ -335,6 +335,48 @@ fn a_direct_member_gets_no_dispatch_or_prompt_block() {
     assert_eq!(bt(&g), (false, 0));
 }
 
+#[test]
+fn agy_native_turn_continues_for_unread_mail_once() {
+    let f = fx("agy", true);
+    let id = "11111111-1111-4111-8111-111111111111";
+    let prompt = json!({"conversationId": id, "rootConversationId": id});
+    let stop =
+        json!({"conversationId": id, "rootConversationId": id, "fullyIdle": true, "continuationActive": false, "terminationReason": "NO_TOOL_CALL"});
+    put_new(&f, 2);
+    assert_eq!(run_ok(&f, "prompt", prompt.clone()), None);
+    assert_eq!(bt(&f), (true, 0));
+    assert_eq!(json_of(run_ok(&f, "stop", stop.clone())), json!({"decision": "continue", "reason": L2}));
+    assert_eq!(bt(&f), (true, 0));
+    assert_eq!(run_ok(&f, "prompt", prompt), None);
+    assert_eq!(run_ok(&f, "stop", stop), None);
+    assert_eq!(bt(&f), (false, 0));
+}
+
+#[test]
+fn agy_native_stop_respects_activity_and_mail_gates() {
+    let stop = json!({"fullyIdle": true, "continuationActive": false, "terminationReason": "NO_TOOL_CALL"});
+    let f = fx("agy", true);
+    put_new(&f, 2);
+    set_act(&f, true, 1);
+    for payload in [json!({"fullyIdle": false, "continuationActive": false}), json!({"fullyIdle": true, "continuationActive": true}), json!({})] {
+        assert_eq!(run_ok(&f, "stop", payload), None);
+        assert_eq!(bt(&f), (true, 1));
+    }
+    let f = fx("agy", false);
+    put_new(&f, 2);
+    set_act(&f, true, 1);
+    assert_eq!(run_ok(&f, "stop", stop.clone()), None);
+    assert_eq!(bt(&f), (false, 0));
+    for phase in [Phase::Draining, Phase::Stopping] {
+        let f = fx("agy", true);
+        state(&f, phase, MemberRecord::new("agy".parse::<Agent>().unwrap()));
+        put_new(&f, 2);
+        set_act(&f, true, 1);
+        assert_eq!(run_ok(&f, "stop", stop.clone()), None);
+        assert_eq!(bt(&f), (false, 0));
+    }
+}
+
 // ---- mail on `stop` and `prompt` ----
 
 #[test] // M§7.1, AU43: a Claude Code `Stop` with mail blocks once and keeps busy; the forced continuation clears it
@@ -658,7 +700,7 @@ fn a_claude_code_stop_schedules_no_wake() {
 }
 
 #[test]
-fn an_unavailable_client_does_not_deliver_or_wake_mail() {
+fn agy_without_a_native_stop_does_not_deliver_or_wake_mail() {
     let f = fx("agy", true);
     let _pid = live(&f);
     state(&f, Phase::Up, rec_live("agy"));

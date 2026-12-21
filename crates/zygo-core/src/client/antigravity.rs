@@ -1,6 +1,6 @@
 //! Antigravity's native client descriptor.
 
-use super::{ClientSpec, LiveWindow, PluginForm, PrintMode, ResumeKind, SessionText, TurnEnd};
+use super::{ClientSpec, HookReply, LiveWindow, PluginForm, PrintMode, ResumeKind, SessionText, TurnEnd};
 
 pub(super) static SPEC: ClientSpec = ClientSpec {
     id: "agy",
@@ -31,7 +31,10 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     mcp_server: |_, _| None,
     mcp_tool: |_, _| String::new(),
     lists_compact_tool: false,
-    hook_output: |_| serde_json::Value::Null,
+    hook_output: |reply| match reply {
+        HookReply::Block { reason, .. } => serde_json::json!({"decision": "continue", "reason": reason}),
+        _ => serde_json::Value::Null,
+    },
     session_text: SessionText::Unavailable,
     model_aliases: &[],
     blocks_prompt_while_stopping: false,

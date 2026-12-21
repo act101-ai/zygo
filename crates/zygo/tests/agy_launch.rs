@@ -143,6 +143,77 @@ fn agy_launch_callback_guard() {
 }
 
 #[test]
+fn agy_hook_native_turn_replay_with_unread_mail() {
+    use std::collections::BTreeMap;
+    use zygo_core::plugin_set::ActiveSet;
+    use zygo_core::session_view::{Member, SessionView, ViewWorkspace};
+    use zygo_workspace::state::{MemberRecord, MemberState, Phase, Store};
+
+    let home = tempfile::tempdir().unwrap();
+    let paths = common::home_paths(home.path());
+    zygo_plugins::testing::install_default_set(&paths).unwrap();
+    let dir = SessionDir::new(paths.sessions_dir.join("01JTESTSESSIONAAAAAAAAAAAA"));
+    dir.create().unwrap();
+    let ws_id = "0123456789abcdef";
+    let pane = "kaaaaaaaa";
+    let agent = "agy".parse().unwrap();
+    let workspace = ViewWorkspace { member: Member { ws_id: ws_id.into(), pane: pane.into(), ..Default::default() }, ..Default::default() };
+    SessionView { session: "01JTESTSESSIONAAAAAAAAAAAA".into(), agent, workspace: Some(workspace), mail: true, ..Default::default() }
+        .save(&dir)
+        .unwrap();
+    ActiveSet::save(&zygo_plugins::testing::default_set_active(&paths, &[]).unwrap(), &dir).unwrap();
+    let mut member = MemberRecord::new(agent);
+    member.state = MemberState::Running;
+    Store::open(&paths, ws_id)
+        .update(Duration::from_secs(5), &mut |w| {
+            w.name = "app".into();
+            w.tmux_session = "zygo-app".into();
+            w.common_dir = home.path().join("app/.git");
+            w.main_root = home.path().join("app");
+            w.loadout = "solo".into();
+            w.phase = Phase::Up;
+            w.members = BTreeMap::from([(pane.into(), member.clone())]);
+            Ok(())
+        })
+        .unwrap();
+    let new = zygo_workspace::mail::mail_dir(&paths, ws_id).join(pane).join("new");
+    std::fs::create_dir_all(&new).unwrap();
+    std::fs::write(new.join("01J00000000000000000000000.json"), "{}").unwrap();
+    let state = home.path().join(".local/state/zygo/workspaces");
+    std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+    std::fs::rename(paths.workspaces_dir(), state).unwrap();
+    let id = "11111111-1111-4111-8111-111111111111";
+    let prompt = serde_json::json!({"conversationId": id, "rootConversationId": id});
+    let stop = serde_json::json!({"conversationId": id, "rootConversationId": id, "fullyIdle": true, "continuationActive": false, "terminationReason": "NO_TOOL_CALL"});
+    let run = |event: &str, payload: &serde_json::Value| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_zygo"));
+        common::scratch_home(&mut cmd, home.path());
+        let mut child = cmd
+            .args(["hook", "workspace", "--event", event, "--agent", "agy"])
+            .env("ZYGO_SESSION_DIR", &dir.root)
+            .env("ZYGO_WORKSPACE", ws_id)
+            .current_dir(home.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    };
+    assert!(run("prompt", &prompt).is_empty());
+    assert!(zygo_workspace::activity::read(&dir).unwrap().busy);
+    let output: serde_json::Value = serde_json::from_slice(&run("stop", &stop)).unwrap();
+    assert_eq!(output, serde_json::json!({"decision":"continue", "reason":"zygo: 1 new messages; read them with mail_read"}));
+    assert!(zygo_workspace::activity::read(&dir).unwrap().busy);
+    assert!(run("prompt", &prompt).is_empty());
+    assert!(run("stop", &stop).is_empty());
+    assert!(!zygo_workspace::activity::read(&dir).unwrap().busy);
+}
+
+#[test]
 fn agy_hook_registration_and_identity_guard() {
     let config: serde_json::Value = serde_json::from_str(include_str!("../../../.agents/hooks.json")).unwrap();
     let group = &config["zygo"];
