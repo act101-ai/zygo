@@ -367,22 +367,24 @@ mod agy_identity_tests {
     fn agy_callback_rejects_null_and_mismatches() {
         let dir = tempfile::tempdir().unwrap();
         let sd = SessionDir::new(dir.path().to_path_buf());
-        assert!(!agy_callback_allowed(&sd, br#"{"session_id":null,"conversation_id":null}"#));
-        assert!(!agy_callback_allowed(&sd, br#"{"session_id":"11111111-1111-4111-8111-111111111111","conversation_id":null}"#));
+        assert!(!agy_callback_allowed(&sd, br#"{"session_id":null,"conversation_id":null}"#, true));
+        assert!(!agy_callback_allowed(&sd, br#"{"session_id":"11111111-1111-4111-8111-111111111111","conversation_id":null}"#, true));
         let a = br#"{"session_id":"11111111-1111-4111-8111-111111111111","conversation_id":"11111111-1111-4111-8111-111111111111"}"#;
         let b = br#"{"session_id":"22222222-2222-4222-8222-222222222222","conversation_id":"22222222-2222-4222-8222-222222222222"}"#;
-        assert!(agy_callback_allowed(&sd, a));
-        assert!(!agy_callback_allowed(&sd, b));
-        assert!(agy_callback_allowed(&sd, a));
+        assert!(agy_callback_allowed(&sd, a, true));
+        assert!(!agy_callback_allowed(&sd, b, true));
+        assert!(agy_callback_allowed(&sd, a, true));
     }
 }
 
-fn agy_callback_allowed(sd: &SessionDir, bytes: &[u8]) -> bool {
+fn agy_callback_allowed(sd: &SessionDir, bytes: &[u8], statusline: bool) -> bool {
     serde_json::from_slice::<serde_json::Value>(bytes)
         .ok()
         .and_then(|v| {
-            let session = v.get("session_id")?.as_str()?;
-            let conversation = v.get("conversation_id")?.as_str()?;
+            let (session_key, conversation_key) =
+                if statusline { ("session_id", "conversation_id") } else { ("rootConversationId", "conversationId") };
+            let session = v.get(session_key)?.as_str()?;
+            let conversation = v.get(conversation_key)?.as_str()?;
             sd.bind_agy_identity(session, conversation).ok()
         })
         .unwrap_or(false)
@@ -425,7 +427,7 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
             }
             bytes
         };
-        if !agy_callback_allowed(&sd, &bytes) {
+        if !agy_callback_allowed(&sd, &bytes, name == STATUSLINE) {
             return 0;
         }
         agy_stdin = Some(bytes);

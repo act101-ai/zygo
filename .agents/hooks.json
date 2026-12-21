@@ -1,0 +1,19 @@
+{
+  "zygo": {
+    "enabled": true,
+    "PreInvocation": [
+      { "type": "command", "command": "zygo hook workspace --event prompt --agent agy", "timeout": 2 }
+    ],
+    "Stop": [
+      { "type": "command", "command": "zygo hook workspace --event stop --agent agy", "timeout": 2 }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          { "type": "command", "command": "zygo hook workspace --event tool-end --agent agy", "timeout": 2 }
+        ]
+      }
+    ]
+  }
+}

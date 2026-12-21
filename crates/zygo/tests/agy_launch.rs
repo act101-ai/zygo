@@ -141,3 +141,62 @@ fn agy_launch_callback_guard() {
         });
     }
 }
+
+#[test]
+fn agy_hook_registration_and_identity_guard() {
+    let config: serde_json::Value = serde_json::from_str(include_str!("../../../.agents/hooks.json")).unwrap();
+    let group = &config["zygo"];
+    assert_eq!(group["enabled"], true);
+    assert_eq!(group["PostToolUse"][0]["matcher"], ".*");
+    for (hook, event) in [(&group["PreInvocation"][0], "prompt"), (&group["Stop"][0], "stop"), (&group["PostToolUse"][0]["hooks"][0], "tool-end")] {
+        assert_eq!(hook["type"], "command");
+        assert_eq!(hook["timeout"], 2);
+        let command = hook["command"].as_str().unwrap();
+        assert_eq!(command, format!("zygo hook workspace --event {event} --agent agy"));
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        let session = root.path().join("session");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::create_dir(&session).unwrap();
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_zygo"), bin.join("zygo")).unwrap();
+        let sd = SessionDir::new(session.clone());
+        let run = |payload: serde_json::Value| {
+            let mut child = Command::new("/bin/sh")
+                .arg("-c")
+                .arg(command)
+                .env("PATH", &bin)
+                .env("HOME", root.path())
+                .env("ZYGO_SESSION_DIR", &session)
+                .env_remove("ZYGO_WORKSPACE")
+                .current_dir(root.path())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            out
+        };
+        let a = "11111111-1111-4111-8111-111111111111";
+        let b = "22222222-2222-4222-8222-222222222222";
+        for payload in [
+            serde_json::json!({"conversationId": null, "rootConversationId": null}),
+            serde_json::json!({"conversationId": a, "rootConversationId": b}),
+            serde_json::json!({"session_id": a, "conversation_id": a}),
+        ] {
+            let out = run(payload);
+            assert!(out.stdout.is_empty() && out.stderr.is_empty());
+            assert_eq!(std::fs::read_dir(&session).unwrap().count(), 0);
+        }
+        let out = run(serde_json::json!({"conversationId": a, "rootConversationId": a}));
+        assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(sd.agy_identity().as_deref(), Some(a));
+        let before = std::fs::read_dir(&session).unwrap().count();
+        let out = run(serde_json::json!({"conversationId": b, "rootConversationId": b}));
+        assert!(out.stdout.is_empty() && out.stderr.is_empty());
+        assert_eq!(sd.agy_identity().as_deref(), Some(a));
+        assert_eq!(std::fs::read_dir(&session).unwrap().count(), before);
+    }
+}
