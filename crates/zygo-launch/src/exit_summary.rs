@@ -313,6 +313,10 @@ fn row(label: &str, value: &str, colored: bool) -> String {
 
 /// Formats the session exit summary lines and optional resume command line.
 pub fn format_summary(input: &SummaryInput<'_>, summary: &Summary, savings: &Savings, resume: Option<&str>, style: SummaryStyle) -> Vec<String> {
+    format_summary_inner(input, Some((summary, savings)), resume, style)
+}
+
+fn format_summary_inner(input: &SummaryInput<'_>, usage: Option<(&Summary, &Savings)>, resume: Option<&str>, style: SummaryStyle) -> Vec<String> {
     let colored = style.color != ColorMode::Off;
     let logo = if style.icons == IconSet::Nerd { "\u{1d607}\u{1d606}\u{1d5f4}\u{1d5fc}" } else { "zygo" };
     let verb = input.agent.spec().verb;
@@ -344,81 +348,85 @@ pub fn format_summary(input: &SummaryInput<'_>, summary: &Summary, savings: &Sav
 
     let mut lines = vec![String::new(), header];
 
-    let usage_val = if summary.requests == 0 && summary.requests_with_tokens == 0 {
-        if colored {
-            "\x1b[2m0 requests\x1b[0m".to_string()
-        } else {
-            "0 requests".to_string()
-        }
-    } else if summary.requests == 0 {
-        let sep = if colored { " \x1b[2m·\x1b[0m " } else { " · " };
-        let reqs = if summary.requests_with_tokens == 1 { "1 request".to_string() } else { format!("{} requests", summary.requests_with_tokens) };
-        format!("{reqs}{sep}{}", format_session_cost(summary, colored))
-    } else {
-        let sep = if colored { " \x1b[2m·\x1b[0m " } else { " · " };
-        let reqs = if summary.requests == 1 { "1 request".to_string() } else { format!("{} requests", summary.requests) };
-        let mut val = format!("{reqs}{sep}{} in, {} out", short(summary.input_tokens), short(summary.output_tokens));
-        if summary.cache_read_tokens > 0 && summary.cache_write_tokens > 0 {
-            val.push_str(&format!(
-                "{sep}{} cache ({}), {} write",
-                short(summary.cache_read_tokens),
-                pct(Some(summary.cache_read_share)),
-                short(summary.cache_write_tokens)
-            ));
-        } else if summary.cache_read_tokens > 0 {
-            val.push_str(&format!("{sep}{} cache ({})", short(summary.cache_read_tokens), pct(Some(summary.cache_read_share))));
-        } else if summary.cache_write_tokens > 0 {
-            val.push_str(&format!("{sep}{} cache write", short(summary.cache_write_tokens)));
-        }
-        val.push_str(&format!("{sep}{}", format_session_cost(summary, colored)));
-        val
-    };
-    lines.push(row("usage", &usage_val, colored));
-
-    if !summary.by_role_model.is_empty() {
-        let mut by_model: BTreeMap<&str, u64> = BTreeMap::new();
-        for r in &summary.by_role_model {
-            *by_model.entry(r.model.as_str()).or_default() += r.requests;
-        }
-        let mut sorted: Vec<(&str, u64)> = by_model.into_iter().collect();
-        sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-        let list: Vec<String> =
-            sorted.into_iter().map(|(m, n)| if colored { format!("{} \x1b[2m({n})\x1b[0m", esc(m)) } else { format!("{} ({n})", esc(m)) }).collect();
-        lines.push(row("models", &list.join(", "), colored));
-    }
-
-    if summary.bytes_trimmed > 0 || savings.kept_out_tokens > 0 || savings.views > 0 {
-        if savings.kept_out_tokens > 0 {
-            let tok = short(savings.kept_out_tokens as u64);
-            let mut val = if colored { format!("\x1b[32m{tok} tokens kept out\x1b[0m") } else { format!("{tok} tokens kept out") };
-            if savings.spend_usd.abs() >= 0.00005 {
-                if colored {
-                    val.push_str(&format!(" \x1b[2m({} avoided)\x1b[0m", usd(savings.spend_usd)));
-                } else {
-                    val.push_str(&format!(" ({} avoided)", usd(savings.spend_usd)));
-                }
+    if let Some((summary, savings)) = usage {
+        let usage_val = if summary.requests == 0 && summary.requests_with_tokens == 0 {
+            if colored {
+                "\x1b[2m0 requests\x1b[0m".to_string()
+            } else {
+                "0 requests".to_string()
             }
-            lines.push(row("savings", &val, colored));
-        } else if summary.bytes_trimmed > 0 {
-            let tok = short(summary.bytes_trimmed.div_ceil(BYTES_PER_TOKEN));
-            let val = if colored { format!("\x1b[32m{tok} tokens trimmed\x1b[0m") } else { format!("{tok} tokens trimmed") };
-            lines.push(row("savings", &val, colored));
-        }
-    }
+        } else if summary.requests == 0 {
+            let sep = if colored { " \x1b[2m·\x1b[0m " } else { " · " };
+            let reqs = if summary.requests_with_tokens == 1 { "1 request".to_string() } else { format!("{} requests", summary.requests_with_tokens) };
+            format!("{reqs}{sep}{}", format_session_cost(summary, colored))
+        } else {
+            let sep = if colored { " \x1b[2m·\x1b[0m " } else { " · " };
+            let reqs = if summary.requests == 1 { "1 request".to_string() } else { format!("{} requests", summary.requests) };
+            let mut val = format!("{reqs}{sep}{} in, {} out", short(summary.input_tokens), short(summary.output_tokens));
+            if summary.cache_read_tokens > 0 && summary.cache_write_tokens > 0 {
+                val.push_str(&format!(
+                    "{sep}{} cache ({}), {} write",
+                    short(summary.cache_read_tokens),
+                    pct(Some(summary.cache_read_share)),
+                    short(summary.cache_write_tokens)
+                ));
+            } else if summary.cache_read_tokens > 0 {
+                val.push_str(&format!("{sep}{} cache ({})", short(summary.cache_read_tokens), pct(Some(summary.cache_read_share))));
+            } else if summary.cache_write_tokens > 0 {
+                val.push_str(&format!("{sep}{} cache write", short(summary.cache_write_tokens)));
+            }
+            val.push_str(&format!("{sep}{}", format_session_cost(summary, colored)));
+            val
+        };
+        lines.push(row("usage", &usage_val, colored));
 
-    let total_guards: u64 = summary.guard_events.values().flat_map(|m| m.values()).copied().sum();
-    if summary.compactions_observed > 0 || total_guards > 0 {
-        let mut parts = Vec::new();
-        if summary.compactions_observed > 0 {
-            let n = summary.compactions_observed;
-            parts.push(if n == 1 { "1 compaction".to_string() } else { format!("{n} compactions") });
+        if !summary.by_role_model.is_empty() {
+            let mut by_model: BTreeMap<&str, u64> = BTreeMap::new();
+            for r in &summary.by_role_model {
+                *by_model.entry(r.model.as_str()).or_default() += r.requests;
+            }
+            let mut sorted: Vec<(&str, u64)> = by_model.into_iter().collect();
+            sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+            let list: Vec<String> = sorted
+                .into_iter()
+                .map(|(m, n)| if colored { format!("{} \x1b[2m({n})\x1b[0m", esc(m)) } else { format!("{} ({n})", esc(m)) })
+                .collect();
+            lines.push(row("models", &list.join(", "), colored));
         }
-        if total_guards > 0 {
-            parts.push(if total_guards == 1 { "1 guard event".to_string() } else { format!("{total_guards} guard events") });
+
+        if summary.bytes_trimmed > 0 || savings.kept_out_tokens > 0 || savings.views > 0 {
+            if savings.kept_out_tokens > 0 {
+                let tok = short(savings.kept_out_tokens as u64);
+                let mut val = if colored { format!("\x1b[32m{tok} tokens kept out\x1b[0m") } else { format!("{tok} tokens kept out") };
+                if savings.spend_usd.abs() >= 0.00005 {
+                    if colored {
+                        val.push_str(&format!(" \x1b[2m({} avoided)\x1b[0m", usd(savings.spend_usd)));
+                    } else {
+                        val.push_str(&format!(" ({} avoided)", usd(savings.spend_usd)));
+                    }
+                }
+                lines.push(row("savings", &val, colored));
+            } else if summary.bytes_trimmed > 0 {
+                let tok = short(summary.bytes_trimmed.div_ceil(BYTES_PER_TOKEN));
+                let val = if colored { format!("\x1b[32m{tok} tokens trimmed\x1b[0m") } else { format!("{tok} tokens trimmed") };
+                lines.push(row("savings", &val, colored));
+            }
         }
-        let joined = parts.join(", ");
-        let val = if colored { format!("\x1b[33m{joined}\x1b[0m") } else { joined };
-        lines.push(row("events", &val, colored));
+
+        let total_guards: u64 = summary.guard_events.values().flat_map(|m| m.values()).copied().sum();
+        if summary.compactions_observed > 0 || total_guards > 0 {
+            let mut parts = Vec::new();
+            if summary.compactions_observed > 0 {
+                let n = summary.compactions_observed;
+                parts.push(if n == 1 { "1 compaction".to_string() } else { format!("{n} compactions") });
+            }
+            if total_guards > 0 {
+                parts.push(if total_guards == 1 { "1 guard event".to_string() } else { format!("{total_guards} guard events") });
+            }
+            let joined = parts.join(", ");
+            let val = if colored { format!("\x1b[33m{joined}\x1b[0m") } else { joined };
+            lines.push(row("events", &val, colored));
+        }
     }
 
     if let Some(cmd) = resume {
@@ -442,6 +450,17 @@ fn catalog_rates(catalog: &Catalog, model: &str, provider: &str, prompt: u64) ->
         Some(l) if prompt > l.above => Rates { input: l.input, cache_read: l.cache_read, write: l.cache_write_5m.unwrap_or(l.cache_write) },
         _ => Rates { input: p.input, cache_read: p.cache_read, write: p.cache_write_5m.unwrap_or(p.cache_write) },
     })
+}
+
+/// Formats a local-only session without reporting unknown usage.
+pub fn format_local_summary(
+    input: &SummaryInput<'_>,
+    resume_input: &ResumeInput<'_>,
+    agent_session: Option<&str>,
+    style: SummaryStyle,
+) -> Vec<String> {
+    let resume = agent_session.map(|id| build_resume_command(input.agent, id, resume_input));
+    format_summary_inner(input, None, resume.as_deref(), style)
 }
 
 /// Queries the usage database fail-open for `input.session`, applies `live_status` when present,

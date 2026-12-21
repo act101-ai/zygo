@@ -957,7 +957,10 @@ fn pool_user_loadout_job_and_pool_errors_refuse() {
         ..LoadoutPane::default()
     };
     let refused = [
-        (vec![pane("shell", Some("worker"), false, None)], "loadout.pair.window[0].pane[0].job: only with kind = \"claude-code\" or \"opencode\""),
+        (
+            vec![pane("shell", Some("worker"), false, None)],
+            "loadout.pair.window[0].pane[0].job: only with kind = \"agy\", \"claude-code\" or \"opencode\"",
+        ),
         (
             vec![pane("claude-code", Some("orchestrator"), false, None), pane("claude-code", Some("orchestrator"), false, None)],
             "loadout.pair.window[0].pane[1].job: only one orchestrator per loadout",

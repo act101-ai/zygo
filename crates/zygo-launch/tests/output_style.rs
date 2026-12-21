@@ -96,17 +96,21 @@ fn ctx(fx: &Fx, f: impl FnOnce(&mut LaunchCtx)) -> LaunchCtx {
         cfg,
         profile: None,
         session: "S1".into(),
-        token: format!("tok-{}", 42),
         session_dir: sd,
-        proxy_url: "http://127.0.0.1:4/".parse().unwrap(),
+        transport: zygo_core::Transport::Proxy,
+        proxy: Some(zygo_launch::adapter::ProxyConnection {
+            url: "http://127.0.0.1:4/".parse().unwrap(),
+            token: format!("tok-{}", 42),
+            mode: zygo_proxy::session::LaunchMode::Key,
+        }),
         config,
+        role_effort: Default::default(),
         view: v,
         effective_role: Some("lead".into()),
         repo: None,
         work: None,
         plugins: PluginValue::none(),
         args: vec![],
-        mode: zygo_proxy::session::LaunchMode::Key,
         yolo: false,
         compact: None,
         cwd: fx.root.join("work"),
@@ -234,6 +238,7 @@ struct Out {
     settings: Option<serde_json::Value>,
     session: PathBuf,
     env: Vec<(String, String)>,
+    resolved: Option<zygo_plugins::style::ResolvedStyle>,
 }
 
 impl Out {
@@ -270,11 +275,12 @@ fn launch(fx: &Fx, l: Launch<'_>) -> Out {
     let mut v = view();
     v.agent = agent;
     v.save(&sd).unwrap();
-    let req = PluginRequest { paths: &fx.paths, session_dir: &sd, selection: &sel, search: None, deadline: deadline() };
+    let req = PluginRequest { paths: &fx.paths, session_dir: &sd, selection: &sel, search: None, deadline: deadline(), work_size: None };
     let claude = ClaudeCode::new("claude", fx.root.join("managed-settings.json"), fx.root.join("bin").join("zygo"));
     let open = OpenCode { zygo: PathBuf::from("/opt/zy go/zygo") };
     let delivery = if l.agent == "claude-code" { claude.deliver_plugins(&req) } else { open.deliver_plugins(&req) };
     let session = sd.root.clone();
+    let resolved = delivery.value.resolved_style().cloned();
     let c = ctx(fx, |c| {
         c.agent = agent;
         c.program = PathBuf::from(if l.agent == "claude-code" { "claude" } else { "opencode" });
@@ -286,12 +292,12 @@ fn launch(fx: &Fx, l: Launch<'_>) -> Out {
         c.plugins = delivery.value;
         c.args = l.args;
         if l.login {
-            c.mode = zygo_proxy::session::LaunchMode::Login;
+            c.proxy.as_mut().unwrap().mode = zygo_proxy::session::LaunchMode::Login;
         }
     });
     let spec = if l.agent == "claude-code" { claude.build(&c).unwrap() } else { open.build(&c).unwrap() };
     let settings = std::fs::read(c.session_dir.settings_json()).ok().map(|b| serde_json::from_slice(&b).unwrap());
-    Out { lines: delivery.lines, settings, session, env: spec.env }
+    Out { lines: delivery.lines, settings, session, env: spec.env, resolved }
 }
 
 /// Each file text under the session folder, as one string.
@@ -308,6 +314,120 @@ fn acme(fx: &Fx, styles: &[(&str, &str)]) -> StoredEntry {
 const ENABLE: &str = "[plugins]\nenable = [\"mk:acme\"]\n";
 
 #[test]
+fn opencode_main_context_style() {
+    let fx = fx();
+    acme(&fx, &[("output-styles/a.md", "Style marker.\n")]);
+    let config = format!("{MK}{ENABLE}output_style = \"mk:acme:a\"\n");
+    let out = launch(&fx, Launch { agent: "opencode", ..cc(&config) });
+    let none = launch(&fx, Launch { agent: "opencode", ..cc(&format!("{MK}{ENABLE}output_style = \"none\"\n")) });
+    let driver = r#"
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+const source = readFileSync(process.argv[1], 'utf8').replace('import { Plugin } from "@opencode/plugin";', 'const Plugin = { define: x => x };');
+const plugin = (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
+const hooks = {};
+const ctx = {
+  location: { directory: process.cwd() },
+  tool: { hook: async () => {} },
+  session: { hook: async (name, fn) => { hooks[name] = fn; } },
+  event: { subscribe: async function* () {
+    yield { type: 'session.created', data: { sessionID: 'main' } };
+    yield { type: 'session.created', data: { sessionID: 'child', parentID: 'main' } };
+  } },
+};
+const dispose = await plugin.setup(ctx);
+await new Promise(resolve => setImmediate(resolve));
+const selected = process.argv[2] === 'yes';
+const base = () => [{ type: 'text', text: 'coding instructions' }, { type: 'text', text: 'project instructions' }];
+for (const providerID of ['zygo', 'native']) {
+  for (const sessionID of ['main', 'child']) {
+    const event = { sessionID, model: { providerID, id: 'lead' }, system: base() };
+    const check = () => {
+      assert.deepEqual(event.system.slice(0, 2), base());
+      assert.equal(event.system.filter(x => x.text?.includes('Style marker.')).length, selected && sessionID === 'main' ? 1 : 0);
+    };
+    await hooks.context(event); check();
+    await hooks.context(event); check();
+    if (selected && sessionID === 'main') {
+      event.system = [...base(), { type: 'text', text: 'retained: Style marker.\n' }];
+      await hooks.context(event); check();
+    }
+    event.system = base(); await hooks.context(event); check();
+    event.system = base(); await hooks.compaction(event); check();
+    await hooks.context(event); check();
+  }
+}
+dispose();
+"#;
+    for (session, selected) in [(&out.session, "yes"), (&none.session, "no")] {
+        let result = std::process::Command::new("node")
+            .args(["--input-type=module", "-e", driver])
+            .arg(session.join("opencode/plugins/zygo/index.js"))
+            .arg(selected)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    }
+}
+
+#[test]
+fn approved_style_resolution() {
+    for case in ["qualified", "default", "none", "ambiguous", "forced", "missing", "approval", "changed"] {
+        let fx = fx();
+        let (mk, name, prefix) = if case == "default" { ("zygo", "structured-dialog", ACT) } else { ("mk", "acme", MK) };
+        let mut styles = vec![("output-styles/a.md", "---\nname: a\n---\nBody.\n")];
+        if case == "ambiguous" {
+            styles.push(("output-styles/b.md", "B\n"));
+        }
+        if case == "forced" {
+            styles[0].1 = "---\nforce-for-plugin: true\n---\nForbidden\n";
+        }
+        let e = add(&fx, mk, name, &styles);
+        if case != "approval" {
+            approve(&fx, &e);
+        }
+        if case == "changed" {
+            std::fs::write(store::entry_dir(&fx.paths.plugin_store, &e).join("output-styles/a.md"), "changed").unwrap();
+        }
+        let selector = match case {
+            "default" => "",
+            "none" => "output_style = \"none\"\n",
+            "missing" => "output_style = \"mk:acme:z\"\n",
+            "qualified" => "output_style = \"mk:acme:a\"\n",
+            _ => "output_style = \"mk:acme\"\n",
+        };
+        let config = format!("{prefix}[plugins]\nenable = [\"{mk}:{name}\"]\n{selector}");
+        let a = launch(&fx, cc(&config));
+        let b = launch(&fx, Launch { agent: "opencode", ..cc(&config) });
+        assert_eq!(a.resolved, b.resolved, "{case}: {:?} {:?}", a.lines, b.lines);
+        assert_eq!(a.style_lines(), b.style_lines(), "{case}");
+        if case == "qualified" || case == "default" {
+            let s = a.resolved.as_ref().expect(case);
+            assert_eq!(s.body, "Body.\n", "{case}");
+            assert_eq!(s.native_name, format!("{name}:a"), "{case}");
+            assert_eq!(s.selector.marketplace, mk);
+            assert_eq!(s.selector.plugin, name);
+            assert_eq!(s.selector.style.as_deref(), Some("a"));
+        } else {
+            assert!(a.resolved.is_none(), "{case}");
+            let reason = match case {
+                "ambiguous" => Some("has 2 styles"),
+                "forced" => Some("sets force-for-plugin"),
+                "missing" => Some("has no such style"),
+                "approval" | "changed" => Some("is not delivered"),
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                assert_eq!(a.style_lines().len(), 1, "{case}");
+                assert!(a.style_lines()[0].contains(reason), "{case}: {:?}", a.lines);
+            } else {
+                assert!(a.style_lines().is_empty(), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
 fn output_style_user_key_writes_the_client_value() {
     let fx = fx();
     acme(&fx, &[("output-styles/a.md", "Be short.\n")]);
@@ -317,14 +437,14 @@ fn output_style_user_key_writes_the_client_value() {
 }
 
 #[test]
-fn output_style_profile_key_wins_and_none_writes_no_key() {
+fn output_style_profile_key_wins_and_none_selects_default() {
     let fx = fx();
     acme(&fx, &[("output-styles/a.md", "A.\n"), ("output-styles/b.md", "B.\n")]);
     let base = format!("{MK}{ENABLE}output_style = \"mk:acme:a\"\n");
     let o = launch(&fx, Launch { profile: Some("r"), ..cc(&format!("{base}[profile.r]\noutput_style = \"mk:acme:b\"\n")) });
     assert_eq!(o.style(), Some("acme:b"), "{:?}", o.lines);
     let o = launch(&fx, Launch { profile: Some("r"), ..cc(&format!("{base}[profile.r]\noutput_style = \"none\"\n")) });
-    assert_eq!(o.style(), None, "{:?}", o.lines);
+    assert_eq!(o.style(), Some("default"), "{:?}", o.lines);
     assert!(o.style_lines().is_empty(), "{:?}", o.lines);
 }
 
@@ -368,30 +488,36 @@ fn output_style_each_not_applied_line_once() {
         &launch(&fx3, cc(&format!("{MK}{ENABLE}output_style = \"mk:acme:f\"\n"))),
         "output style mk:acme:f: not applied, the style sets force-for-plugin",
     );
-    once(&launch(&fx3, cc(&format!("{MK}{ENABLE}output_style = \"bad\"\n"))), "output style: not applied, plugins.output_style is not a style name");
+    let bad_cfg = merged(&fx3, &format!("{MK}{ENABLE}output_style = \"bad\"\n"), "");
+    let (bad_req, bad_warnings) = zygo_plugins::select::resolve_output_style(&bad_cfg, None, Default::default());
+    assert_eq!(bad_req, zygo_plugins::select::StyleRequest::DefaultStyle);
+    assert_eq!(bad_warnings, ["zygo: plugins.output_style ignored: must be a style name"]);
+    assert_eq!(launch(&fx3, cc(&format!("{MK}{ENABLE}output_style = \"bad\"\n"))).style(), None);
 }
 
 #[test]
-fn output_style_user_settings_value_wins() {
+fn output_style_explicit_value_wins_over_user_settings() {
     let fx = fx();
     acme(&fx, &[("output-styles/a.md", "A.\n")]);
     let o = launch(
         &fx,
         Launch { args: vec!["--settings".into(), "{\"outputStyle\":\"x\"}".into()], ..cc(&format!("{MK}{ENABLE}output_style = \"mk:acme\"\n")) },
     );
-    assert_eq!(o.style(), Some("x"));
+    assert_eq!(o.style(), Some("acme:a"));
 }
 
 #[test]
-fn output_style_opencode_prints_one_line_and_no_style_text() {
+fn output_style_opencode_writes_only_the_selected_style_in_the_hook() {
     let fx = fx();
     acme(&fx, &[("output-styles/a.md", "Be short.\n")]);
     let o = launch(&fx, Launch { agent: "opencode", ..cc(&format!("{MK}{ENABLE}output_style = \"mk:acme\"\n")) });
-    assert_eq!(o.lines, vec!["output style mk:acme: not applied, OpenCode has no output styles".to_string()]);
-    assert!(!session_text(&o.session).contains("Be short."));
+    assert!(o.lines.is_empty(), "{:?}", o.lines);
+    assert_eq!(o.resolved.as_ref().map(|s| s.body.as_str()), Some("Be short.\n"));
+    assert!(session_text(&o.session).contains("Be short."));
     assert!(!o.env.iter().any(|(_, v)| v.contains("Be short.")));
     let o = launch(&fx, Launch { agent: "opencode", ..cc(&format!("{MK}{ENABLE}output_style = \"none\"\n")) });
     assert!(o.lines.is_empty(), "{:?}", o.lines);
+    assert!(!session_text(&o.session).contains("Be short."));
 }
 
 #[test]
@@ -443,7 +569,7 @@ fn default_style_none_and_profiles() {
     approve(&fx, &e);
     let o = launch(&fx, dflt("[plugins]\noutput_style = \"none\"\n"));
     assert!(o.session.join("plugins/structured-dialog/output-styles/structured-dialog.md").is_file());
-    assert_eq!(o.style(), None);
+    assert_eq!(o.style(), Some("default"));
     assert!(o.style_lines().is_empty(), "{:?}", o.lines);
     let other = add(&fx, "mk", "other", &[("output-styles/o.md", "O.\n")]);
     approve(&fx, &other);
@@ -452,7 +578,7 @@ fn default_style_none_and_profiles() {
     assert_eq!(o.style(), Some("other:o"), "{:?}", o.lines);
     let user = format!("{MK}[plugins]\nenable = [\"mk:other\"]\noutput_style = \"mk:other\"\n[profile.r]\noutput_style = \"none\"\n");
     let o = launch(&fx, Launch { profile: Some("r"), ..dflt(&user) });
-    assert_eq!(o.style(), None, "{:?}", o.lines);
+    assert_eq!(o.style(), Some("default"), "{:?}", o.lines);
 }
 
 #[test]
@@ -476,7 +602,7 @@ fn default_style_opencode_prints_no_style_line() {
         }
         let o = launch(&fx, Launch { agent: "opencode", ..dflt("") });
         assert!(o.style_lines().is_empty(), "{approved}: {:?}", o.lines);
-        assert!(!session_text(&o.session).contains("Be structured."), "{approved}");
+        assert_eq!(session_text(&o.session).contains("Be structured."), approved, "{approved}");
         assert!(!o.env.iter().any(|(_, v)| v.contains("Be structured.")), "{approved}");
     }
 }
@@ -539,6 +665,61 @@ fn default_style_user_layer_zygo_is_not_on_by_default() {
     assert!(o.style_lines().is_empty(), "{:?}", o.lines);
 }
 
+#[test]
+fn claude_style_session_copy() {
+    for login in [false, true] {
+        let fx = fx();
+        let original = "---\nname: a\ndescription: sample\nkeep-coding-instructions: false\n---\nStyle marker.\n";
+        let e = acme(&fx, &[("output-styles/a.md", original)]);
+        let config = format!("{MK}{ENABLE}output_style = \"mk:acme:a\"\n");
+        let args = vec!["--settings".into(), "{\"outputStyle\":\"stale\"}".into()];
+        let out = launch(&fx, Launch { login, args: args.clone(), ..cc(&config) });
+        assert_eq!(out.style(), Some("acme:a"));
+        let copy = std::fs::read_to_string(out.session.join("plugins/acme/output-styles/a.md")).unwrap();
+        assert!(copy.contains("keep-coding-instructions: true"));
+        assert!(!copy.contains("keep-coding-instructions: false"));
+        assert!(copy.contains("description: sample"));
+        assert!(copy.contains("Style marker."));
+        assert_eq!(std::fs::read_to_string(store::entry_dir(&fx.paths.plugin_store, &e).join("output-styles/a.md")).unwrap(), original);
+        let none = launch(&fx, Launch { login, args, ..cc(&format!("{MK}{ENABLE}output_style = \"none\"\n")) });
+        assert_eq!(none.style(), Some("default"));
+    }
+}
+
+#[test]
+fn claude_style_session_copy_metadata() {
+    for (original, expected) in [
+        (
+            "---\nname: a\n'keep-coding-instructions': false\ndescription: sample\n---\nBody.\n",
+            "---\nname: a\nkeep-coding-instructions: true\ndescription: sample\n---\nBody.\n",
+        ),
+        ("---\nname: a\n\"keep-coding-instructions\": false\n---\nBody.\n", "---\nname: a\nkeep-coding-instructions: true\n---\nBody.\n"),
+        ("---\nname: a\nkeep-coding-instructions: false # comment\n---\nBody.\n", "---\nname: a\nkeep-coding-instructions: true\n---\nBody.\n"),
+        ("---\nname: a\nkeep-coding-instructions: true\t# note\n---\nBody.\n", "---\nname: a\nkeep-coding-instructions: true\n---\nBody.\n"),
+        ("---\r\nname: a\r\n---\r\nBody.\r\n", "---\r\nname: a\r\nkeep-coding-instructions: true\r\n---\r\nBody.\r\n"),
+    ] {
+        let fx = fx();
+        acme(&fx, &[("output-styles/a.md", original)]);
+        let out = launch(&fx, cc(&format!("{MK}{ENABLE}output_style = \"mk:acme:a\"\n")));
+        assert_eq!(std::fs::read_to_string(out.session.join("plugins/acme/output-styles/a.md")).unwrap(), expected);
+    }
+    for original in [
+        "---\nname: a\nBody without closing header.\n",
+        "---\n? keep-coding-instructions\n: false\n---\nBody.\n",
+        "---\nkeep-coding-instructions: false\n'keep-coding-instructions': true\n---\nBody.\n",
+        "---\n\"keep-coding-\\u0069nstructions\": false\n---\nBody.\n",
+        "---\n  keep-coding-instructions: false\n---\nBody.\n",
+        "---\nkeep-coding-instructions: false#nospace\n---\nBody.\n",
+        "---\nkeep-coding-instructions: false extra # comment\n---\nBody.\n",
+    ] {
+        let fx = fx();
+        let e = acme(&fx, &[("output-styles/a.md", original)]);
+        let result = std::panic::catch_unwind(|| launch(&fx, cc(&format!("{MK}{ENABLE}output_style = \"mk:acme:a\"\n"))));
+        assert!(result.is_err(), "ambiguous metadata must be rejected");
+        assert_eq!(std::fs::read_to_string(store::entry_dir(&fx.paths.plugin_store, &e).join("output-styles/a.md")).unwrap(), original);
+    }
+}
+
 // ---- HB-11: a failed plugin snapshot still reports a requested output style that is not applied (PS§6.6) ----
 
 /// The delivery lines of Claude Code when the snapshot fails: the session folder is a file, so `plugins/` cannot be made.
@@ -549,7 +730,7 @@ fn failed_snapshot_lines(user: &str) -> Vec<String> {
     let blocked = fx.root.join("session-is-a-file");
     std::fs::write(&blocked, "x").unwrap();
     let sd = SessionDir::new(blocked);
-    let req = PluginRequest { paths: &fx.paths, session_dir: &sd, selection: &sel, search: None, deadline: deadline() };
+    let req = PluginRequest { paths: &fx.paths, session_dir: &sd, selection: &sel, search: None, deadline: deadline(), work_size: None };
     let claude = ClaudeCode::new("claude", fx.root.join("managed-settings.json"), fx.root.join("bin").join("zygo"));
     claude.deliver_plugins(&req).lines
 }

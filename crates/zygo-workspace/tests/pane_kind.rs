@@ -120,10 +120,10 @@ fn a_shell_pane_reads_into_its_kind_and_writes_back_the_same_bytes() {
 #[test] // review focus 15: refused as at the base, with the base's reason
 fn an_unknown_pane_kind_is_refused_as_at_the_base() {
     let cases = [
-        (r#""codex""#, "unknown variant `codex`, expected one of `claude-code`, `opencode`, `shell`"),
-        (r#""Claude-Code""#, "unknown variant `Claude-Code`, expected one of `claude-code`, `opencode`, `shell`"),
-        (r#""""#, "unknown variant ``, expected one of `claude-code`, `opencode`, `shell`"),
-        (r#"{"codex": null}"#, "unknown variant `codex`, expected one of `claude-code`, `opencode`, `shell`"),
+        (r#""codex""#, "unknown variant `codex`, expected one of `agy`, `claude-code`, `opencode`, `shell`"),
+        (r#""Claude-Code""#, "unknown variant `Claude-Code`, expected one of `agy`, `claude-code`, `opencode`, `shell`"),
+        (r#""""#, "unknown variant ``, expected one of `agy`, `claude-code`, `opencode`, `shell`"),
+        (r#"{"codex": null}"#, "unknown variant `codex`, expected one of `agy`, `claude-code`, `opencode`, `shell`"),
         ("5", "invalid type: number, expected string or map"),
         ("null", "invalid type: null, expected string or map"),
         ("true", "invalid type: boolean `true`, expected string or map"),

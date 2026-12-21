@@ -205,6 +205,22 @@ pub struct Launch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<zygo_core::Transport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_transport: Option<zygo_core::Transport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_output_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_work_size: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_effort: BTreeMap<String, zygo_core::RoleEffort>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pane_role_effort: BTreeMap<String, zygo_core::RoleEffort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact: Option<String>,
     /// The `--statusline-program` of the start (status line design SL§6.6); absent when not set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -427,6 +443,14 @@ impl Launch {
             profile: None,
             pool: false,
             server: None,
+            transport: None,
+            pane_transport: None,
+            output_style: None,
+            pane_output_style: None,
+            work_size: None,
+            pane_work_size: None,
+            role_effort: BTreeMap::new(),
+            pane_role_effort: BTreeMap::new(),
             compact: None,
             statusline_program: None,
             learn_capture: None,

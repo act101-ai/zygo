@@ -190,7 +190,8 @@ fn store_lock_free(fx: &Fx) -> bool {
 /// `PATH`.
 fn deliver(fx: &Fx, id: &str, sd: &SessionDir, search: &Path) -> Out {
     let a = adapter_for(id.parse::<Agent>().unwrap(), fx.root.join("zygo"));
-    let req = PluginRequest { paths: &fx.paths, session_dir: sd, selection: &fx.sel, search: Some(search.as_os_str()), deadline: far() };
+    let req =
+        PluginRequest { paths: &fx.paths, session_dir: sd, selection: &fx.sel, search: Some(search.as_os_str()), deadline: far(), work_size: None };
     let d = a.deliver_plugins(&req);
     let plugins = match (d.value.get::<Snapshot>(), d.value.get::<Delivered>()) {
         (Some(s), _) => snapshot_ids(s),
@@ -463,10 +464,15 @@ fn opencode_build_lines(fx: &Fx, o: Out, search: &Path) -> Vec<String> {
         agent_version: "1.18.16".into(),
         profile: None,
         session: "S1".into(),
-        token: "tok".into(),
         session_dir: sd,
-        proxy_url: "http://127.0.0.1:4/".parse().unwrap(),
+        transport: zygo_core::Transport::Proxy,
+        proxy: Some(zygo_launch::adapter::ProxyConnection {
+            url: "http://127.0.0.1:4/".parse().unwrap(),
+            token: "tok".into(),
+            mode: zygo_proxy::session::LaunchMode::Key,
+        }),
         config,
+        role_effort: Default::default(),
         view,
         effective_role: Some(cfg.config.main_role.clone()),
         cfg,
@@ -474,7 +480,6 @@ fn opencode_build_lines(fx: &Fx, o: Out, search: &Path) -> Vec<String> {
         work: None,
         plugins,
         args: vec![],
-        mode: zygo_proxy::session::LaunchMode::Key,
         yolo: false,
         compact: None,
         cwd: fx.root.join("work"),

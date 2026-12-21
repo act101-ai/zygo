@@ -3,6 +3,7 @@
 //! at exit.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -27,7 +28,7 @@ use zygo_plugins::sync::{sync_all_in, TOTAL};
 use zygo_proxy::client::{ClientError, SessionClient, WindowArg};
 use zygo_proxy::plugin_stage::{PluginAttach, SessionStages};
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{LaunchMode, SessionGrant, SessionRequest};
+use zygo_proxy::session::{SessionGrant, SessionRequest};
 use zygo_proxy::{Proxy, ProxyHandle};
 use zygo_redact::act_lite_store::{read_with, Lookup};
 use zygo_usage::Store;
@@ -36,7 +37,7 @@ use zygo_work::repo::{checkout, repository_id};
 use zygo_work::WorkItem;
 use zygo_workspace::identity::workspace_id;
 
-use crate::adapter::{AgentAdapter, LaunchCtx, PluginRequest};
+use crate::adapter::{AgentAdapter, LaunchCtx, PluginRequest, ProxyConnection};
 use crate::env::Env;
 use crate::launch_mode::{decide, KeySource, LaunchKeys};
 use crate::plugin_host;
@@ -151,6 +152,19 @@ pub struct LaunchOpts {
     /// model has a `claude` route is pinned to `claude` for this launch (`zygo_workspace::up::pool_pins`).
     pub pool_member: bool,
     pub server: Option<String>,
+    /// Transport chosen by the launch flag, pane, or session override.
+    pub transport: Option<zygo_core::Transport>,
+    pub pane_transport: Option<zygo_core::Transport>,
+    pub transport_override: Option<zygo_core::Transport>,
+    pub output_style: Option<String>,
+    pub pane_output_style: Option<String>,
+    pub session_output_style: Option<String>,
+    pub pane_work_size: Option<toml::Value>,
+    pub work_size: Option<String>,
+    pub session_work_size: Option<String>,
+    pub role_effort: BTreeMap<String, zygo_core::RoleEffort>,
+    pub pane_role_effort: BTreeMap<String, zygo_core::RoleEffort>,
+    pub session_role_effort: BTreeMap<String, zygo_core::RoleEffort>,
     pub compact: Option<WindowArg>,
     /// A stored `zygo compact on` at a resume: native compaction; no profile or `[user]` `compact` applies. `compact`
     /// (the flag) still wins when both are set.
@@ -239,6 +253,18 @@ impl LaunchOpts {
             profile: None,
             pool_member: false,
             server: None,
+            transport: None,
+            pane_transport: None,
+            transport_override: None,
+            output_style: None,
+            pane_output_style: None,
+            session_output_style: None,
+            pane_work_size: None,
+            work_size: None,
+            session_work_size: None,
+            role_effort: BTreeMap::new(),
+            pane_role_effort: BTreeMap::new(),
+            session_role_effort: BTreeMap::new(),
             compact: None,
             compact_cleared: false,
             statusline_program: None,
@@ -315,16 +341,17 @@ struct Session<'a> {
     out: &'a Out,
     cfg: Arc<Merged>,
     profile: Option<Profile>,
-    /// The launch mode (A§5.4).
-    mode: LaunchMode,
+    /// The proxy connection for this session, when one is present.
+    connection: Option<ProxyConnection>,
+    session: String,
     program: PathBuf,
     agent_version: String,
     repo: Option<String>,
     work: Option<WorkItem>,
     search: Option<OsString>,
-    grant: SessionGrant,
+    grant: Option<SessionGrant>,
+    transport: zygo_core::Transport,
     sd: SessionDir,
-    proxy_url: zygo_proxy::Url,
     /// Local mode: the handle that gives the session its plugin set (PH§6.8, PH§6.3 row "Proxy stage"). Serve mode has
     /// none: a user's own plugins add no stage to a shared server (PH§6.12).
     plugins: Option<PluginAttach>,
@@ -382,8 +409,207 @@ impl Launcher {
                 return 11;
             }
         };
+        if let Some(old) = opts.env.get(crate::restore::RESTORE_OF_ENV).and_then(|v| v.to_str()) {
+            if let Some(record) = zygo_core::restore_record::RestoreStore::at(&opts.paths).get(old) {
+                opts.transport_override = record.transport_override.or(opts.transport_override);
+                opts.session_output_style = record.style_override.or(opts.session_output_style);
+                opts.session_work_size = record.work_size_override.or(opts.session_work_size);
+                for (role, effort) in record.role_effort_override {
+                    opts.session_role_effort.insert(role, effort);
+                }
+            }
+        }
+        let resume_store = zygo_core::resume_transport::ResumeTransportStore::at(&opts.paths);
+        let generation = match resume_store.reserve_generation() {
+            Ok(generation) => generation,
+            Err(e) => {
+                out.line(&format!("zygo: cannot access saved transport overrides: {e}"));
+                return 1;
+            }
+        };
+        if opts.member.is_none() && opts.transport_override.is_none() {
+            let (resuming, id) = native_resume(adapter.agent(), &orig_args, opts.agent_session.as_ref());
+            if resuming {
+                let store = native_store(adapter.agent(), &opts);
+                let result = (|| -> std::io::Result<Option<zygo_core::Transport>> {
+                    let client = adapter.agent().spec().id;
+                    // A profile supplied by a server can select a different Claude account later.
+                    let account_can_change = !opts.pool_member
+                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                    if client == "claude-code"
+                        && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
+                        && account_can_change
+                        && resume_store.has_client_override(client, id.as_deref())?
+                    {
+                        return Err(std::io::Error::other(
+                            "saved transport may belong to another account; use --config-dir and an explicit native session ID",
+                        ));
+                    }
+                    let Some(store) = store.as_deref() else {
+                        if resume_store.has_client_override(client, id.as_deref())? {
+                            return Err(std::io::Error::other("native store is unknown; use --config-dir and an explicit native session ID"));
+                        }
+                        return Ok(None);
+                    };
+                    match id.as_deref() {
+                        Some(id) => resume_store.get(&zygo_core::resume_transport::Key::new(client, store, id)?),
+                        None if resume_store.has_overrides(client, store)? => {
+                            Err(std::io::Error::other("saved transport requires an explicit native session ID"))
+                        }
+                        None => Ok(None),
+                    }
+                })();
+                match result {
+                    Ok(value) => opts.transport_override = value,
+                    Err(e) => {
+                        out.line(&format!("zygo: {e}"));
+                        return 2;
+                    }
+                }
+            }
+        }
+        if opts.member.is_none() && opts.session_output_style.is_none() {
+            let (resuming, id) = native_resume(adapter.agent(), &orig_args, opts.agent_session.as_ref());
+            if resuming {
+                let result = (|| -> std::io::Result<Option<String>> {
+                    let client = adapter.agent().spec().id;
+                    let account_can_change = !opts.pool_member
+                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                    if client == "claude-code"
+                        && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
+                        && account_can_change
+                        && resume_store.has_client_style_override(client, id.as_deref())?
+                    {
+                        return Err(std::io::Error::other(
+                            "saved output style may belong to another account; use --config-dir and an explicit native session ID",
+                        ));
+                    }
+                    let Some(store) = native_store(adapter.agent(), &opts) else {
+                        if resume_store.has_client_style_override(client, id.as_deref())? {
+                            return Err(std::io::Error::other("native store is unknown; use --config-dir and an explicit native session ID"));
+                        }
+                        return Ok(None);
+                    };
+                    match id.as_deref() {
+                        Some(id) => resume_store.get_style(&zygo_core::resume_transport::Key::new(client, &store, id)?),
+                        None if resume_store.has_style_overrides(client, &store)? => {
+                            Err(std::io::Error::other("saved output style requires an explicit native session ID"))
+                        }
+                        None => Ok(None),
+                    }
+                })();
+                match result {
+                    Ok(value) => opts.session_output_style = value,
+                    Err(e) => {
+                        out.line(&format!("zygo: {e}"));
+                        return 2;
+                    }
+                }
+            }
+        }
+        if opts.member.is_none() && opts.session_work_size.is_none() {
+            let (resuming, id) = native_resume(adapter.agent(), &orig_args, opts.agent_session.as_ref());
+            if resuming {
+                let result = (|| -> std::io::Result<Option<String>> {
+                    let client = adapter.agent().spec().id;
+                    let account_can_change = !opts.pool_member
+                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                    if client == "claude-code"
+                        && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
+                        && account_can_change
+                        && resume_store.has_client_work_size_override(client, id.as_deref())?
+                    {
+                        return Err(std::io::Error::other(
+                            "saved work size may belong to another account; use --config-dir and an explicit native session ID",
+                        ));
+                    }
+                    let Some(store) = native_store(adapter.agent(), &opts) else {
+                        if resume_store.has_client_work_size_override(client, id.as_deref())? {
+                            return Err(std::io::Error::other("native store is unknown; use --config-dir and an explicit native session ID"));
+                        }
+                        return Ok(None);
+                    };
+                    match id.as_deref() {
+                        Some(id) => resume_store.get_work_size(&zygo_core::resume_transport::Key::new(client, &store, id)?),
+                        None if resume_store.has_work_size_overrides(client, &store)? => {
+                            Err(std::io::Error::other("saved work size requires an explicit native session ID"))
+                        }
+                        None => Ok(None),
+                    }
+                })();
+                match result {
+                    Ok(value) => opts.session_work_size = value,
+                    Err(e) => {
+                        out.line(&format!("zygo: {e}"));
+                        return 2;
+                    }
+                }
+            }
+        }
+        if opts.member.is_none() && opts.session_role_effort.is_empty() {
+            let (resuming, id) = native_resume(adapter.agent(), &orig_args, opts.agent_session.as_ref());
+            if resuming {
+                let result = (|| -> std::io::Result<BTreeMap<String, zygo_core::RoleEffort>> {
+                    let client = adapter.agent().spec().id;
+                    let account_can_change = !opts.pool_member
+                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                    if client == "claude-code"
+                        && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
+                        && account_can_change
+                        && resume_store.has_client_role_effort_override(client, id.as_deref())?
+                    {
+                        return Err(std::io::Error::other(
+                            "saved role effort may belong to another account; use --config-dir and an explicit native session ID",
+                        ));
+                    }
+                    let Some(store) = native_store(adapter.agent(), &opts) else {
+                        if resume_store.has_client_role_effort_override(client, id.as_deref())? {
+                            return Err(std::io::Error::other("native store is unknown; use --config-dir and an explicit native session ID"));
+                        }
+                        return Ok(BTreeMap::new());
+                    };
+                    match id.as_deref() {
+                        Some(id) => resume_store.get_role_effort(&zygo_core::resume_transport::Key::new(client, &store, id)?),
+                        None if resume_store.has_role_effort_overrides(client, &store)? => {
+                            Err(std::io::Error::other("saved role effort requires an explicit native session ID"))
+                        }
+                        None => Ok(BTreeMap::new()),
+                    }
+                })();
+                match result {
+                    Ok(value) => opts.session_role_effort = value,
+                    Err(e) => {
+                        out.line(&format!("zygo: {e}"));
+                        return 2;
+                    }
+                }
+            }
+        }
+        // Select from local layers before a server can supply its team configuration.
+        let profile_name = requested(&cfg, opts.profile.as_deref());
+        let agy = adapter.agent() == crate::client::agy::ID.parse().expect("valid agy client id");
+        let default_transport = if agy { zygo_core::Transport::LocalOnly } else { zygo_core::Transport::Proxy };
+        let (transport, warnings) = zygo_config::resolve_transport(
+            &cfg,
+            default_transport,
+            if opts.pool_member { None } else { profile_name.as_deref() },
+            opts.pane_transport,
+            opts.transport,
+            opts.transport_override,
+        );
+        for warning in warnings {
+            out.line(&warning);
+        }
+        if agy && (transport == zygo_core::Transport::Proxy || opts.server.is_some()) {
+            out.line("zygo: agy requires local-only transport and does not support --server");
+            return 2;
+        }
+        if transport == zygo_core::Transport::LocalOnly && opts.server.is_some() {
+            out.line("zygo: --server conflicts with local-only transport");
+            return 2;
+        }
         // Serve mode (§7.1): `--server` over `[server] url`; C8 before the token.
-        let client = if opts.server.is_none() && cfg.config.server.url.is_none() {
+        let client = if transport == zygo_core::Transport::LocalOnly || (opts.server.is_none() && cfg.config.server.url.is_none()) {
             None
         } else {
             let env = |n: &str| opts.env.get(n).map(OsStr::to_os_string);
@@ -430,7 +656,7 @@ impl Launcher {
             out.line(adapter.install_hint());
             return 13;
         };
-        let probe_env = adapter.env_rows(&opts.env, &cfg, &[]).0;
+        let probe_env = adapter.env_rows(&opts.env, &cfg, &[], transport).0;
         let agent_version = agent_version(&program, &probe_env, &opts.cwd);
         // A version below the client's `refuse_below`, or at or past its first unsupported version, stops the launch
         // before any session file is written; an unknown version or one below the minimum starts as before.
@@ -533,46 +759,54 @@ impl Launcher {
             }
             if let Some(p) = select(&cfg, Some(&n)) {
                 let c = &cfg.config;
-                match validate(&p, &c.role, &c.main_role, &c.catalog.view(), adapter.agent().spec().dialect, &known) {
-                    Err(v) => out.line(&format!("zygo: {v}; launching without the profile")),
-                    Ok(()) => match cfg.apply_profile(&p.name) {
-                        Ok(m) => {
-                            cfg = m;
-                            profile = Some(p);
-                            if let (Some(o), Some(pin)) = (&opts.definition_out, read_pin.take()) {
-                                *o.lock().unwrap_or_else(|e| e.into_inner()) = Some(pin);
+                if let Some(dialect) = adapter.agent().spec().dialect {
+                    match validate(&p, &c.role, &c.main_role, &c.catalog.view(), dialect, &known) {
+                        Err(v) => out.line(&format!("zygo: {v}; launching without the profile")),
+                        Ok(()) => match cfg.apply_profile(&p.name) {
+                            Ok(m) => {
+                                cfg = m;
+                                profile = Some(p);
+                                if let (Some(o), Some(pin)) = (&opts.definition_out, read_pin.take()) {
+                                    *o.lock().unwrap_or_else(|e| e.into_inner()) = Some(pin);
+                                }
                             }
-                        }
-                        Err(e) => out.line(&format!("zygo: {e}; launching without the profile")),
-                    },
+                            Err(e) => out.line(&format!("zygo: {e}; launching without the profile")),
+                        },
+                    }
+                } else {
+                    out.line("zygo: profile validation unavailable for this client; launching without the profile");
                 }
             }
         }
         // A§5.4 (A-D23, A-D24): the launch mode from the config with the profile applied (or a pool member's pins) and
         // the model flag. A role pinned to `claude` for a client that sends no Claude login stops the launch before the
         // proxy and the session.
-        let local = LaunchKeys { env: opts.env.clone(), paths: opts.paths.clone() };
-        let keys = if client.is_some() { KeySource::Server } else { KeySource::Local(&local) };
-        let mode = match decide(&cfg, profile.as_ref(), adapter.agent(), keys, adapter.picked_pin(&opts.args).as_deref()) {
-            Ok(m) => m,
-            Err(e) => {
-                out.line(&format!("zygo: {e}"));
+        let initial_config_dir = crate::exit_summary::effective_config_dir(adapter.agent(), &opts.env, &opts.cwd);
+        let mode = if transport == zygo_core::Transport::Proxy {
+            let local = LaunchKeys { env: opts.env.clone(), paths: opts.paths.clone() };
+            let keys = if client.is_some() { KeySource::Server } else { KeySource::Local(&local) };
+            let mode = match decide(&cfg, profile.as_ref(), adapter.agent(), keys, adapter.picked_pin(&opts.args).as_deref()) {
+                Ok(m) => m,
+                Err(e) => {
+                    out.line(&format!("zygo: {e}"));
+                    return 2;
+                }
+            };
+            if let Err(line) = claude_account(adapter.agent(), profile.as_ref(), &mut opts) {
+                out.line(&line);
                 return 2;
             }
+            Some(mode)
+        } else {
+            None
         };
-        // A§5.5 (A-D20, A-D31): the applied profile's Claude account, before the proxy and the session.
-        let initial_config_dir = crate::exit_summary::effective_config_dir(adapter.agent(), &opts.env, &opts.cwd);
-        if let Err(line) = claude_account(adapter.agent(), profile.as_ref(), &mut opts) {
-            out.line(&line);
-            return 2;
-        }
         let cfg = Arc::new(cfg);
 
         let req = |stored_values| SessionRequest {
             agent: adapter.agent(),
             agent_version: agent_version.clone(),
             profile: profile.clone(),
-            mode,
+            mode: mode.expect("proxy request needs a mode"),
             repo: repo.clone(),
             work: work.as_ref().map(|w| format!("{}:{}", w.source, w.id)),
             pane_learn_capture: opts.pane_learn_capture,
@@ -583,8 +817,9 @@ impl Launcher {
         };
         // §8.2 step 2 note 2026-11-19: held until `finish` has run (declared before the `Finish` guard).
         let _signals = Handling { marks, _installed: signals::install() };
-        let (grant, mut end, url, store_err) = match client {
-            None => {
+        let (grant, mut end, url, store_err) = match (transport, client) {
+            (zygo_core::Transport::LocalOnly, _) => (None, End::Native, None, None),
+            (_, None) => {
                 let store_env = opts.env.clone();
                 let lookup = Lookup { env: Box::new(move |k| store_env.get(k).map(OsStr::to_os_string)), ..Lookup::system() };
                 let (stored_values, store_err) = match read_with(top.as_deref().unwrap_or(&opts.cwd), &lookup) {
@@ -609,10 +844,10 @@ impl Launcher {
                 };
                 let url = proxy.url();
                 let session = grant.session.clone();
-                (grant, End::Local { proxy, session }, url, store_err)
+                (Some(grant), End::Local { proxy, session }, Some(url), store_err)
             }
             // §16.1 A1: no act-lite stored value leaves the machine (§20 #29d).
-            Some(c) => {
+            (_, Some(c)) => {
                 let grant = match c.create_session(&req(Vec::new())) {
                     Ok(g) => g,
                     Err(ClientError::Unreachable(d)) => {
@@ -631,14 +866,14 @@ impl Launcher {
                 };
                 let url = c.url();
                 let end = End::Serve { client: c, session: grant.session.clone(), heartbeat: None, out: out.clone() };
-                (grant, end, url, None)
+                (Some(grant), end, Some(url), None)
             }
         };
         let plugins = match &end {
             End::Local { proxy, .. } => Some(proxy.plugin_attach()),
-            End::Serve { .. } => None,
+            End::Serve { .. } | End::Native => None,
         };
-        if let Some(w) = &grant.profile_warning {
+        if let Some(w) = grant.as_ref().and_then(|g| g.profile_warning.as_ref()) {
             out.line(&format!("zygo: {}; launching without the profile", zygo_plugins::check::esc(w)));
             // R§7.4 bullet 2, R§12: the session refused the profile, so this start did not apply it; no pin goes to
             // the callback.
@@ -646,10 +881,16 @@ impl Launcher {
                 *o.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
         }
-        if let Some(n) = &grant.usage_note {
+        if let Some(n) = grant.as_ref().and_then(|g| g.usage_note.as_ref()) {
             out.line(&format!("zygo: {}", zygo_plugins::check::esc(n)));
         }
-        let (sd, pid) = match session_dir::open(&opts.paths, &grant.session, &grant.token, &url) {
+        let session = grant.as_ref().map(|g| g.session.clone()).unwrap_or_else(zygo_core::ids::ulid);
+        let connection = grant.as_ref().map(|g| ProxyConnection {
+            url: url.expect("proxy grant needs a URL"),
+            token: g.token.clone(),
+            mode: mode.expect("proxy grant needs a mode"),
+        });
+        let (sd, pid) = match session_dir::open(&opts.paths, &session, connection.as_ref()) {
             Ok(o) => o,
             Err(e) if e.is::<session_dir::Taken>() => {
                 out.line(&format!("zygo: session refused: {e}"));
@@ -660,7 +901,7 @@ impl Launcher {
             }
             Err(e) => {
                 out.line(&format!("zygo: cannot create the session directory: {e}"));
-                let _ = finish(&SessionDir::new(opts.paths.sessions_dir.join(&grant.session)), end, &opts.paths);
+                let _ = finish(&SessionDir::new(opts.paths.sessions_dir.join(&session)), end, &opts.paths);
                 return signals::or_stopped(1);
             }
         };
@@ -675,10 +916,16 @@ impl Launcher {
                 client.try_clone().ok().map(|hc| Heartbeat::start(hc, session.clone(), heartbeat_every(&opts), Box::new(move |m| beat_out.line(m))));
         }
         let guard = Finish { sd: sd.clone(), end: Some(end), paths: &opts.paths, _pid: pid };
+        if transport == zygo_core::Transport::LocalOnly
+            && let Err(e) = (SessionView { session: session.clone(), transport, ..Default::default() }).save(&sd)
+        {
+            out.line(&format!("zygo: cannot write the session view: {e}"));
+            return signals::or_stopped(1);
+        }
         // AU34: the session directory exists and the agent is not started; an error does not stop the launch (C6),
         // except `StopLaunch` (W-C9, FIX-32 B3).
         if let Some(call) = on_session
-            && let Err(e) = call(&sd, &grant.session, &program, opts.member.as_ref(), &probe_env)
+            && let Err(e) = call(&sd, &session, &program, opts.member.as_ref(), &probe_env)
         {
             sd.append_log(&format!("session callback: {}", zygo_plugins::check::esc(&format!("{e:#}"))));
             if e.downcast_ref::<StopLaunch>().is_some() {
@@ -692,6 +939,51 @@ impl Launcher {
                     opts.args.drain(r);
                 }
                 opts.agent_session = None;
+            }
+        }
+        if agy {
+            let mut args = opts.args.iter();
+            while let Some(arg) = args.next() {
+                let id = if arg == "--conversation" { args.next().map(String::as_str) } else { arg.strip_prefix("--conversation=") };
+                if let Some(id) = id {
+                    if !sd.bind_agy_identity(id, id).unwrap_or(false) {
+                        out.line("zygo: invalid agy conversation identity");
+                        return signals::or_stopped(1);
+                    }
+                } else if arg == "--conversation" {
+                    out.line("zygo: agy conversation identity is missing");
+                    return signals::or_stopped(1);
+                }
+            }
+        }
+        if let Some(transport) = opts.transport_override {
+            let mut overrides = zygo_core::overrides::Overrides::load(&sd);
+            overrides.transport = Some(transport);
+            if let Err(e) = overrides.save(&sd) {
+                out.line(&format!("zygo: cannot save the transport override: {e}"));
+            }
+        }
+        if let Some(style) = &opts.session_output_style {
+            let mut overrides = zygo_core::overrides::Overrides::load(&sd);
+            overrides.output_style = Some(style.clone());
+            if let Err(e) = overrides.save(&sd) {
+                out.line(&format!("zygo: cannot save the output style override: {e}"));
+            }
+        }
+        if let Some(work_size) = &opts.session_work_size {
+            let mut overrides = zygo_core::overrides::Overrides::load(&sd);
+            overrides.work_size = Some(work_size.clone());
+            if let Err(e) = overrides.save(&sd) {
+                out.line(&format!("zygo: cannot save the work size override: {e}"));
+            }
+        }
+        if !opts.session_role_effort.is_empty() {
+            let mut overrides = zygo_core::overrides::Overrides::load(&sd);
+            for (role, effort) in &opts.session_role_effort {
+                overrides.role_effort.insert(role.clone(), effort.as_str().to_string());
+            }
+            if let Err(e) = overrides.save(&sd) {
+                out.line(&format!("zygo: cannot save the role effort override: {e}"));
             }
         }
         // D-h: before the enlistment, so each return after the member write passes its end write.
@@ -718,7 +1010,7 @@ impl Launcher {
                     Some(zygo_workspace::enlist::join_at(
                         &opts.paths,
                         found,
-                        &grant.session,
+                        &session,
                         &start,
                         opts.enlist_name.as_deref(),
                         mail_keep,
@@ -760,11 +1052,10 @@ impl Launcher {
         if let Some(e) = store_err {
             sd.append_log(&format!("act-lite store: {e}"));
         }
-        if let Some(n) = &grant.redaction_note {
+        if let Some(n) = grant.as_ref().and_then(|g| g.redaction_note.as_ref()) {
             sd.append_log(&zygo_plugins::check::esc(n));
         }
-        let session = grant.session.clone();
-        let applied_profile = profile.as_ref().filter(|_| grant.profile_warning.is_none()).map(|p| p.name.clone());
+        let applied_profile = profile.as_ref().filter(|_| grant.as_ref().is_none_or(|g| g.profile_warning.is_none())).map(|p| p.name.clone());
         let summary_cfg = cfg.clone();
         // D91 (f): what the client exit line needs, taken before `cfg` and `agent_version` move into the session.
         let client = ClientExit {
@@ -772,20 +1063,22 @@ impl Launcher {
             announce: zygo_config::announce_client_updates(&cfg.config, adapter.agent().spec()),
             running: known_version(&agent_version),
         };
+        let override_sd = sd.clone();
         let s = Session {
             opts: &opts,
             out: &out,
             cfg,
             profile,
-            mode,
+            connection,
+            session: session.clone(),
             program,
             agent_version,
             repo,
             work,
             search,
-            proxy_url: url,
             plugins,
             grant,
+            transport,
             sd,
             top,
             def_top,
@@ -794,11 +1087,51 @@ impl Launcher {
             preassigned,
         };
         let code = s.run(adapter, marks);
-        // Restore design §4.2, D4: before the enlistment end and `finish`; a clean ending deletes the record, any other
-        // stores the ending. A launcher that is killed here leaves the record with no ending.
-        let mut restored_agent_session = None;
-        if let Some(open) = marks.restore.take() {
-            restored_agent_session = open.agent_session();
+        let open = marks.restore.take();
+        let restored_agent_session = open.as_ref().and_then(|open| open.agent_session());
+        let agent_session = if agy {
+            override_sd.agy_identity()
+        } else {
+            crate::exit_summary::resolve_agent_session(
+                adapter.agent(),
+                &session,
+                restored_agent_session,
+                opts.member.as_ref(),
+                &opts.paths,
+                opts.agent_session.as_ref(),
+                &orig_args,
+            )
+        };
+        let saved = zygo_core::overrides::Overrides::load(&override_sd);
+        let saved_role_effort = saved.parsed_role_effort();
+        let saved_override = saved.transport;
+        let saved_style = saved.output_style;
+        let saved_work_size = saved.work_size;
+        let has_saved_overrides = saved_override.is_some() || saved_style.is_some() || saved_work_size.is_some() || !saved_role_effort.is_empty();
+        let mut retain_restore = false;
+        if marks.spawned.get() {
+            if let (Some(id), Some(store)) = (agent_session.as_deref(), native_store(adapter.agent(), &opts)) {
+                let result = zygo_core::resume_transport::Key::new(adapter.agent().spec().id, &store, id).and_then(|key| {
+                    resume_store.save_session_overrides(
+                        &key,
+                        saved_override,
+                        saved_style.clone(),
+                        saved_role_effort.clone(),
+                        saved_work_size.clone(),
+                        generation,
+                    )
+                });
+                if let Err(e) = result {
+                    out.line(&format!("zygo: cannot save session overrides: {e}"));
+                    retain_restore = has_saved_overrides;
+                }
+            } else if has_saved_overrides {
+                out.line("zygo: cannot save session overrides: missing agent session or native store");
+                retain_restore = true;
+            }
+        }
+        // Save the override before a clean ending deletes its crash restore record.
+        if !retain_restore && let Some(open) = open {
             if let Err(why) = open.end(code, marks.signal.get(), signals::received_signal()) {
                 out.line(&format!("zygo: could not save the restore record: {}", zygo_plugins::check::esc(&why.to_string())));
             }
@@ -816,6 +1149,11 @@ impl Launcher {
                 out.line(&format!("zygo: could not save the exit record of session {}: {}", e.key, zygo_plugins::check::esc(&format!("{why:#}"))));
             }
         }
+        let resume_config_dir = if (saved_override.is_some() || !saved_role_effort.is_empty()) && adapter.agent().spec().id == "claude-code" {
+            native_store(adapter.agent(), &opts).map(PathBuf::from).or(initial_config_dir)
+        } else {
+            initial_config_dir
+        };
         let live_status = guard.shutdown();
         // K§6.5.5, D52 (d): the exit line comes after `finish` (the caller can print its own lines after it); the state
         // is read at exit, and only when the gate is open. The signal handling is still installed here (`_signals`
@@ -836,30 +1174,26 @@ impl Launcher {
                 statusline_program: opts.statusline_program.as_deref(),
                 learn_capture: opts.learn_capture,
                 yolo: opts.yolo,
-                config_dir: initial_config_dir.as_deref(),
+                config_dir: resume_config_dir.as_deref(),
                 name: opts.enlist_name.as_deref(),
                 orig_args: &orig_args,
                 cwd: &opts.cwd,
             };
-            let agent_session = crate::exit_summary::resolve_agent_session(
-                adapter.agent(),
-                &session,
-                restored_agent_session,
-                opts.member.as_ref(),
-                &opts.paths,
-                opts.agent_session.as_ref(),
-                &orig_args,
-            );
             let style = crate::exit_summary::SummaryStyle::from_env(&opts.env, summary_cfg.config.statusline.settings().0.icons);
-            for l in crate::exit_summary::collect_and_format(
-                &opts.paths,
-                &summary_cfg.config.catalog,
-                &summary_input,
-                &resume_input,
-                agent_session.as_deref(),
-                live_status.as_ref(),
-                style,
-            ) {
+            let lines = if transport == zygo_core::Transport::LocalOnly {
+                crate::exit_summary::format_local_summary(&summary_input, &resume_input, agent_session.as_deref(), style)
+            } else {
+                crate::exit_summary::collect_and_format(
+                    &opts.paths,
+                    &summary_cfg.config.catalog,
+                    &summary_input,
+                    &resume_input,
+                    agent_session.as_deref(),
+                    live_status.as_ref(),
+                    style,
+                )
+            };
+            for l in lines {
                 out.line(&l);
             }
         }
@@ -876,6 +1210,79 @@ impl Launcher {
     }
 }
 
+fn native_resume(agent: Agent, args: &[String], session: Option<&AgentSession>) -> (bool, Option<String>) {
+    if let Some(AgentSession::Resume(id)) = session {
+        return (true, Some(id.clone()));
+    }
+    let client = agent.spec().id;
+    if client == "agy" {
+        let mut iter = args.iter();
+        while let Some(arg) = iter.next() {
+            if arg == "--" {
+                break;
+            }
+            if arg == "--continue" || arg == "-c" {
+                return (true, None);
+            }
+            let value = if arg == "--conversation" { iter.next().map(String::as_str) } else { arg.strip_prefix("--conversation=") };
+            if let Some(val) = value {
+                let id = Some(val).filter(|id| native_id(client, id)).map(str::to_owned);
+                return (true, id);
+            }
+            if arg == "--conversation" {
+                return (true, None);
+            }
+        }
+        return (false, None);
+    }
+    for occurrence in zygo_workspace::args::occurrences(agent, args) {
+        if occurrence.name == "--continue" {
+            return (true, None);
+        }
+        if (client == "claude-code" && occurrence.name == "--resume")
+            || (client == "opencode" && occurrence.name == "--session")
+            || (client == "agy" && occurrence.name == "--conversation")
+        {
+            let id = occurrence.values.first().filter(|id| native_id(client, id)).cloned();
+            return (true, id);
+        }
+    }
+    (false, None)
+}
+
+fn native_id(client: &str, id: &str) -> bool {
+    if client == "claude-code" || client == "agy" {
+        id.len() == 36 && id.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() })
+    } else {
+        id.starts_with("ses_") && id.len() > 4 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    }
+}
+
+fn native_store(agent: Agent, opts: &LaunchOpts) -> Option<String> {
+    let value = |name: &str| opts.env.get(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let path = if agent.spec().id == "claude-code" {
+        value("CLAUDE_CONFIG_DIR").or_else(|| value("HOME").map(|p| p.join(".claude")))?
+    } else if agent.spec().id == "opencode" {
+        value("XDG_DATA_HOME").or_else(|| value("HOME").map(|p| p.join(".local/share")))?.join("opencode")
+    } else if agent.spec().id == "agy" {
+        value("HOME").map(|p| p.join(".gemini/antigravity-cli"))?
+    } else {
+        return None;
+    };
+    let path = if path.is_absolute() { path } else { opts.cwd.join(path) };
+    let mut normalized = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            _ => normalized.push(part.as_os_str()),
+        }
+    }
+    normalized.into_os_string().into_string().ok()
+}
+
 impl Session<'_> {
     /// Restore design §4.1: the record of this direct session, after the spawn. An error is a launch line; the launch
     /// goes on with no record.
@@ -883,7 +1290,7 @@ impl Session<'_> {
         let (opts, spec) = (self.opts, adapter.agent().spec());
         let account = spec.config_dir_env.and_then(|n| opts.env.get(n)).filter(|v| !v.is_empty()).map(|v| opts.cwd.join(v));
         let start = crate::restore::Start {
-            session: self.grant.session.clone(),
+            session: self.session.clone(),
             agent: spec.id.to_string(),
             agent_session: match &opts.agent_session {
                 Some(AgentSession::Preassign(id) | AgentSession::Resume(id)) => Some(id.clone()),
@@ -897,6 +1304,10 @@ impl Session<'_> {
             flags: launch_flags(opts),
             agent_pid: Some(agent_pid),
             name: opts.enlist_name.clone(),
+            transport_override: opts.transport_override,
+            style_override: opts.session_output_style.clone(),
+            work_size_override: opts.session_work_size.clone(),
+            role_effort_override: opts.session_role_effort.clone(),
         };
         match crate::restore::Open::write(zygo_core::restore_record::RestoreStore::at(&opts.paths), start) {
             Ok(open) => {
@@ -914,7 +1325,7 @@ impl Session<'_> {
 
     /// The profile of this launch when the session applies it: a profile that the session refused (serve mode) is not.
     fn applied_profile(&self) -> Option<&Profile> {
-        self.profile.as_ref().filter(|_| self.grant.profile_warning.is_none())
+        self.profile.as_ref().filter(|_| self.grant.as_ref().is_none_or(|g| g.profile_warning.is_none()))
     }
 
     /// §8.2 steps 2a-5.
@@ -929,7 +1340,7 @@ impl Session<'_> {
         for l in &dropped {
             out.line(l);
         }
-        let compact = window.map(|w| SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_compact(w)));
+        let compact = window.filter(|_| self.connection.is_some()).map(|w| SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_compact(w)));
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
@@ -945,7 +1356,45 @@ impl Session<'_> {
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
+        crate::adapter::clear_work_size(sd);
         let mut sel = selection(&self.cfg, self.profile.as_ref());
+        let (work_size, work_size_warnings) = zygo_config::work_size::resolve_work_size(
+            &self.cfg,
+            self.applied_profile(),
+            opts.pane_work_size.as_ref(),
+            opts.work_size.as_deref(),
+            opts.session_work_size.as_deref(),
+        );
+        for warning in work_size_warnings {
+            out.line(&warning);
+        }
+        let (style, warnings) = zygo_plugins::select::resolve_output_style(
+            &self.cfg,
+            self.applied_profile(),
+            zygo_plugins::select::StyleOverrides {
+                pane: opts.pane_output_style.as_deref(),
+                flag: opts.output_style.as_deref(),
+                session: opts.session_output_style.as_deref(),
+            },
+        );
+        sel.output_style = style;
+        for warning in warnings {
+            out.line(&warning);
+        }
+        let (role_effort, effort_warnings) = zygo_config::resolve_role_effort(
+            &self.cfg,
+            self.applied_profile(),
+            zygo_config::RoleEffortOverrides {
+                pane: (!opts.pane_role_effort.is_empty()).then(|| {
+                    toml::Value::Table(opts.pane_role_effort.iter().map(|(k, v)| (k.clone(), toml::Value::String(v.as_str().into()))).collect())
+                }),
+                launch: opts.role_effort.iter().map(|(k, v)| (k.clone(), toml::Value::String(v.as_str().into()))).collect(),
+                session: opts.session_role_effort.iter().map(|(k, v)| (k.clone(), toml::Value::String(v.as_str().into()))).collect(),
+            },
+        );
+        for warning in effort_warnings {
+            out.line(&warning);
+        }
         // MK§6.6 case 2: a client-own act101 plugin; the config folder is the one the client gets from `opts.env`.
         sel.client_act101 = own_config_dir(adapter.agent().spec(), &opts.env).and_then(|d| client_own_act101(adapter.agent().spec(), &d));
         // PS§6.11: the question of an interactive launch, with no store lock held; a stop recorded at its return ends
@@ -963,7 +1412,8 @@ impl Session<'_> {
         }
         let deadline = Instant::now() + TOTAL;
         let search = self.search.as_deref();
-        let delivery = adapter.deliver_plugins(&PluginRequest { paths, session_dir: &sd, selection: &sel, search, deadline });
+        let delivery =
+            adapter.deliver_plugins(&PluginRequest { paths, session_dir: &sd, selection: &sel, search, deadline, work_size: work_size.as_deref() });
         for l in &delivery.lines {
             out.line(l);
         }
@@ -993,7 +1443,7 @@ impl Session<'_> {
         for l in &plugin_lines {
             out.line(l);
         }
-        match plugin_host::record(&plugin_set, sd, &self.grant.session, &paths.usage_db) {
+        match plugin_host::record(&plugin_set, sd, &self.session, &paths.usage_db) {
             Some(l) => out.line(&l),
             // The local proxy writes the set id on each request row and runs the set's proxy stages, before the agent
             // starts (PH§6.8, PH§6.2).
@@ -1002,7 +1452,7 @@ impl Session<'_> {
                     let stages = (!plugin_set.plugins.is_empty()).then(|| {
                         SessionStages::local(zygo_plugin_host::session::Session::open(sd, paths, zygo_plugin_host::hardened_git()), sd.clone())
                     });
-                    a.attach(&self.grant.session, &plugin_set.set_id, stages);
+                    a.attach(&self.session, &plugin_set.set_id, stages);
                 }
             }
         }
@@ -1011,7 +1461,7 @@ impl Session<'_> {
         if delivery.navigation_plugin == Some("act-lite")
             && let Ok(p) = which::which_in("act-lite", self.search.as_ref(), &opts.cwd)
         {
-            let env = adapter.env_rows(&opts.env, &self.cfg, &[]).0;
+            let env = adapter.env_rows(&opts.env, &self.cfg, &[], self.transport).0;
             let compiled = compiled_act_lite();
             if let Some(v) = version_within_bound(&p, &env, &opts.cwd)
                 && v != compiled
@@ -1020,7 +1470,35 @@ impl Session<'_> {
             }
         }
 
-        let config = self.grant.config.clone();
+        let config = self.grant.as_ref().map(|g| g.config.clone()).unwrap_or_else(|| {
+            let c = &self.cfg.config;
+            let profile = self.applied_profile();
+            zygo_proxy::session::SessionConfig {
+                main_role: c.main_role.clone(),
+                roles: c
+                    .role
+                    .iter()
+                    .filter(|(name, _)| !profile.is_some_and(|p| p.disabled.contains(name)))
+                    .map(|(name, role)| {
+                        let mut role = role.clone();
+                        if let Some(model) = profile.and_then(|p| p.overrides.get(name)) {
+                            role.model = model.clone();
+                        }
+                        (name.clone(), role)
+                    })
+                    .collect(),
+                custom_roles: profile.map(|p| p.roles.clone()).unwrap_or_default(),
+                models: c
+                    .catalog
+                    .view()
+                    .models
+                    .into_iter()
+                    .filter(|(_, v)| adapter.agent().spec().dialect.is_some_and(|d| v.dialects.contains(&d)))
+                    .map(|(id, _)| id)
+                    .collect(),
+                guards: c.guards.clone(),
+            }
+        });
         let effective_role = match adapter.picked_role(&opts.args, &config) {
             None => Some(config.main_role.clone()),
             Some(m) if config.roles.contains_key(&m) || config.custom_roles.contains_key(&m) => Some(m),
@@ -1068,7 +1546,8 @@ impl Session<'_> {
         // The base gives the module toggle copies, which the loop below sets from the registry (FM§6.3), and a later
         // field until the launcher sets it (statusline HUD design H§17 note 1).
         let mut view = SessionView {
-            session: self.grant.session.clone(),
+            session: self.session.clone(),
+            transport: self.transport,
             agent: adapter.agent(),
             main_role: c.main_role.clone(),
             effective_role: effective_role.clone(),
@@ -1115,10 +1594,11 @@ impl Session<'_> {
             agent_version: self.agent_version.clone(),
             cfg: self.cfg.clone(),
             profile: self.profile.clone(),
-            session: self.grant.session.clone(),
-            token: self.grant.token.clone(),
+            session: self.session.clone(),
             session_dir: sd.clone(),
-            proxy_url: self.proxy_url.clone(),
+            transport: self.transport,
+            proxy: self.connection.clone(),
+            role_effort,
             config,
             view,
             effective_role: effective_role.clone(),
@@ -1126,7 +1606,6 @@ impl Session<'_> {
             work: self.work.clone(),
             plugins: delivery.value,
             args: opts.args.clone(),
-            mode: self.mode,
             yolo: opts.yolo,
             compact: window,
             cwd: opts.cwd.clone(),
@@ -1160,21 +1639,23 @@ impl Session<'_> {
         }
 
         let mut set: Vec<(String, String)> = vec![
-            ("ZYGO_SESSION".into(), self.grant.session.clone()),
+            ("ZYGO_SESSION".into(), self.session.clone()),
             ("ZYGO_SESSION_DIR".into(), sd.root.to_string_lossy().into_owned()),
             ("ZYGO_AGENT".into(), adapter.agent().as_str().into()),
-            ("ZYGO_URL".into(), self.proxy_url.to_string()),
             ("ZYGO_REPO".into(), self.repo.clone().unwrap_or_default()),
             ("ZYGO_WORK".into(), self.work.as_ref().map(|w| format!("{}:{}", w.source, w.id)).unwrap_or_default()),
             ("ZYGO_MAIN_ROLE".into(), effective_role.unwrap_or_default()),
         ];
+        if let Some(connection) = &self.connection {
+            set.push(("ZYGO_URL".into(), connection.url.to_string()));
+        }
         set.extend(spec.env);
         // §8.4 "Set" for a member (AU58); for every other launch the filter removes both names.
         if let Some(m) = &member {
             set.push(("ZYGO_WORKSPACE".into(), m.ws_id.clone()));
             set.push(("ZYGO_PANE".into(), m.pane.clone()));
         }
-        let (env, removed) = adapter.env_rows(&opts.env, &self.cfg, &set);
+        let (env, removed) = adapter.env_rows(&opts.env, &self.cfg, &set, self.transport);
         if !removed.is_empty() {
             sd.append_log(&format!("env: removed {}", removed.join(", ")));
         }
@@ -1196,6 +1677,17 @@ impl Session<'_> {
                 }
             }),
         );
+        let restore_lock = if opts.restore {
+            match zygo_core::restore_record::RestoreStore::at(&opts.paths).lock_session(&self.session) {
+                Ok(lock) => Some(lock),
+                Err(e) => {
+                    out.line(&format!("zygo: cannot lock the restore record: {e}"));
+                    return signals::or_stopped(1);
+                }
+            }
+        } else {
+            None
+        };
         let child = Command::new(&self.program).args(&spec.args).env_clear().envs(env.0.iter().map(|(k, v)| (k, v))).current_dir(&opts.cwd).spawn();
         let mut child = match child {
             Ok(c) => c,
@@ -1213,6 +1705,7 @@ impl Session<'_> {
         if opts.restore {
             self.write_restore(adapter, marks, child.id() as i32);
         }
+        drop(restore_lock);
         let t = Instant::now();
         let waited = signals::wait(&mut child);
         marks.ran.set(Some(t.elapsed()));
@@ -1235,6 +1728,18 @@ fn launch_flags(opts: &LaunchOpts) -> Vec<String> {
     let mut v = Vec::new();
     if let Some(s) = &opts.server {
         v.extend(["--server".to_string(), s.clone()]);
+    }
+    if let Some(t) = opts.transport {
+        v.extend(["--transport".to_string(), t.to_string()]);
+    }
+    if let Some(style) = &opts.output_style {
+        v.extend(["--output-style".to_string(), style.clone()]);
+    }
+    if let Some(ws) = &opts.work_size {
+        v.extend(["--work-size".to_string(), ws.clone()]);
+    }
+    for (role, effort) in &opts.role_effort {
+        v.extend(["--role-effort".to_string(), format!("{role}={effort}")]);
     }
     match opts.compact {
         Some(WindowArg::Tokens(n)) => v.extend(["--compact".to_string(), n.to_string()]),
@@ -1323,6 +1828,7 @@ impl Drop for Finish<'_> {
 
 /// What ends the session: the local proxy, or the team server's session with its heartbeat.
 enum End {
+    Native,
     Local { proxy: ProxyHandle, session: String },
     Serve { client: ServeClient, session: String, heartbeat: Option<Heartbeat>, out: Out },
 }
@@ -1336,6 +1842,7 @@ fn finish(sd: &SessionDir, end: End, paths: &Paths) -> Option<zygo_proxy::client
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     session_dir::fold_units(sd, &paths.usage_db, now);
     let status = match end {
+        End::Native => None,
         End::Local { proxy, session } => proxy.shutdown_and_status(&session),
         End::Serve { client, session, heartbeat, out } => {
             drop(heartbeat);
@@ -1825,6 +2332,19 @@ mod tests {
     use zygo_config::profile::Profile;
     use zygo_core::Agent;
     use zygo_proxy::client::WindowArg::{Off, Tokens};
+
+    #[test]
+    fn transport_native_resume_requires_an_identifiable_id() {
+        let claude = Agent::ALL.iter().copied().find(|a| a.spec().id == "claude-code").unwrap();
+        let opencode = Agent::ALL.iter().copied().find(|a| a.spec().id == "opencode").unwrap();
+        let args = |parts: &[&str]| parts.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let id = "12345678-1234-1234-1234-123456789abc";
+        assert_eq!(super::native_resume(claude, &args(&["--resume", id]), None), (true, Some(id.into())));
+        assert_eq!(super::native_resume(claude, &args(&["--resume", "conversation-name"]), None), (true, None));
+        assert_eq!(super::native_resume(claude, &args(&["--continue"]), None), (true, None));
+        assert_eq!(super::native_resume(opencode, &args(&["--session", "ses_123"]), None), (true, Some("ses_123".into())));
+        assert_eq!(super::native_resume(claude, &args(&["--session-id", id]), None), (false, None));
+    }
 
     fn prof(name: &str, compact: &str) -> Profile {
         Profile { name: name.into(), compact: Some(compact.into()), ..Default::default() }

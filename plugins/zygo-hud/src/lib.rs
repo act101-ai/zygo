@@ -599,6 +599,7 @@ impl<'a> Hud<'a> {
     /// AU20: the marker and whether it is `stale`.
     fn marker(&self) -> Option<(Run, bool)> {
         match self.p.outcome() {
+            "local" => None,
             "ended" => Some((run("marker.ended", "ended"), false)),
             "suspended" => Some((run("marker.suspended", "suspended"), false)),
             _ if self.status.is_none() => Some((run("marker.offline", "offline"), false)),
@@ -703,6 +704,7 @@ mod tests {
     #[test]
     fn the_marker_follows_the_outcome_and_the_status() {
         assert_eq!(runs("marker", "{}"), Some(vec![pair("marker.offline", "offline")]));
+        assert_eq!(runs("marker", r#"{"outcome":"local"}"#), None);
         assert_eq!(runs("marker", r#"{"outcome":"ended","status":{"model":"m"}}"#), Some(vec![pair("marker.ended", "ended")]));
         assert_eq!(runs("marker", r#"{"outcome":"suspended","status":{}}"#), Some(vec![pair("marker.suspended", "suspended")]));
         assert_eq!(runs("stale", r#"{"stale":true,"status":{}}"#), Some(vec![pair("stale", "stale")]));

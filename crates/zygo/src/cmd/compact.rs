@@ -81,6 +81,7 @@ pub fn run(ctx: &VerbCtx, args: &[String], env_session: Option<&str>, agent: Opt
         return Err(UsageError(format!("compact failed: invalid session id {}", esc(id))).into());
     }
     let dir = SessionDir::new(ctx.paths.sessions_dir.join(id));
+    super::verbs::refuse_local_proxy_control(&dir, "compact")?;
     let client = SessionClient::from_session_dir(&dir.root).map_err(CompactFailed)?.timeout(client_timeout(ctx.slash));
     let value = match &change {
         Change::Set(w) => CompactOverride::Set(window_text(*w)),

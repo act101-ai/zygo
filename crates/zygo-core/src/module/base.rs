@@ -58,6 +58,7 @@ pub(super) static SPEC: ModuleSpec = ModuleSpec {
         // The verb of the plugin `zygo-mail` (PH-21): the plugin owns its command line, the workspace lookup, `watch`, the
         // local forms, `sync` and the sends to `<name>@<host>` (PH-22, PH-23; `plugins/zygo-mail/src/`).
         verb("mail"),
+        verb("work-size"),
     ],
     segments: &[],
     sentences: &[sentence("redact"), sentence("attribution"), sentence("nav")],

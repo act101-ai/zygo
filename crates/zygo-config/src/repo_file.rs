@@ -399,6 +399,34 @@ pub fn from_text(branch: String, text: &str) -> RepoFile {
             table.insert(k, v);
         } else if KEPT.contains(&k.as_str()) {
             table.insert(k, v);
+        } else if k == "user" {
+            let Value::Table(mut user) = v else {
+                ignored.push(k);
+                continue;
+            };
+            let mut selected = Table::new();
+            if let Some(value) = user.remove("output_style") {
+                selected.insert("output_style".into(), value);
+            }
+            ignored.extend(user.keys().map(|other| format!("{k}.{other}")));
+            if !selected.is_empty() {
+                table.insert(k, Value::Table(selected));
+            }
+        } else if k == "plugins" {
+            let Value::Table(mut plugins) = v else {
+                ignored.push(k);
+                continue;
+            };
+            let mut selected = Table::new();
+            for key in ["enable", "disable", "output_style", "work_size"] {
+                if let Some(value) = plugins.remove(key) {
+                    selected.insert(key.to_string(), value);
+                }
+            }
+            ignored.extend(plugins.keys().map(|other| format!("{k}.{other}")));
+            if !selected.is_empty() {
+                table.insert(k, Value::Table(selected));
+            }
         } else if k == "statusline" {
             // The one key of `[statusline]` that a repository may set is `program` (status line design SL§6.6). A value
             // that is not a table, or a table with no `program`, makes `statusline` an ignored name; each other key

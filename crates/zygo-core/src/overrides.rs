@@ -10,6 +10,14 @@ use crate::session_dir::{write_atomic, SessionDir};
 #[serde(default)]
 pub struct Overrides {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_size: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<crate::Transport>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_effort: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub results: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub results_threshold: Option<u64>,
@@ -61,6 +69,15 @@ impl Overrides {
         };
         *field = Some(on);
         true
+    }
+
+    /// Parsed valid built-in role effort overrides; invalid entries are ignored without discarding other overrides.
+    pub fn parsed_role_effort(&self) -> BTreeMap<String, crate::RoleEffort> {
+        self.role_effort
+            .iter()
+            .filter(|(role, _)| crate::role_effort::is_builtin_role(role))
+            .filter_map(|(role, level)| level.parse::<crate::RoleEffort>().ok().map(|e| (role.clone(), e)))
+            .collect()
     }
 
     /// Unique temp file, then rename.

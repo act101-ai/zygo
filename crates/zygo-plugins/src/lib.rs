@@ -11,4 +11,5 @@ pub mod style;
 pub mod sync;
 #[cfg(feature = "test-support")]
 pub mod testing;
+pub mod work_size;
 pub mod zygo_part;

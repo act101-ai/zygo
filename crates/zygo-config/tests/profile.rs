@@ -650,7 +650,7 @@ fn style_name_profile_that_sets_only_output_style_is_valid() {
 #[test]
 fn style_name_profile_select_copies_output_style() {
     let cfg = merged("[profile.rust]\noutput_style = \"none\"\n");
-    assert_eq!(select(&cfg, Some("rust")).unwrap().output_style.as_deref(), Some("none"));
+    assert_eq!(select(&cfg, Some("rust")).unwrap().output_style.as_ref().and_then(toml::Value::as_str), Some("none"));
 }
 
 // ---- AP-10: claude_account (auth providers design A§5.5, A-D31) ----
@@ -683,4 +683,14 @@ fn claude_account_invalid_name_is_a_profile_violation_and_a_config_check_error()
     }
     let ok = zygo_config::check::check(&merged("[profile.rust]\nclaude_account = \"work\"\n").config);
     assert!(ok.iter().all(|v| v.path != "profile.rust.claude_account"), "{ok:?}");
+}
+
+#[test]
+fn transport_only_profile_is_valid_and_selected() {
+    let p = Profile { name: "local".into(), transport: Some(toml::Value::String("local-only".into())), ..Default::default() };
+    assert_eq!(run(p), Ok(()));
+    let cfg = merged("[profile.local]\ntransport = \"local-only\"\n");
+    let selected = select(&cfg, Some("local")).unwrap();
+    assert_eq!(selected.transport.as_ref().and_then(toml::Value::as_str), Some("local-only"));
+    assert_eq!(run(selected), Ok(()));
 }

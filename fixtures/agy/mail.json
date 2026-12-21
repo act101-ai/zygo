@@ -1,0 +1,77 @@
+{
+  "agent": "agy",
+  "version": "1.6.1",
+  "environment": "Native --no-server --dangerously-skip-permissions --output-format stream-json with separate disposable HOME, XDG config, data and cache directories per member, existing desktop session bus and runtime directory retained (D26), repository-owned .agents/mcp_config.json (D27) and .agents/hooks.json (D29), shared disposable workspace state directory, precompiled zygo-workspace and zygo-mail plugins (test-support binary), and session PID locks held for each member. No user-wide client config or proxy was used.",
+  "addressed_send_read": "Verified two-way native mail between two isolated AGY 1.6.1 sessions with distinct native conversation IDs (aliased conv-b and conv-a). Member-B called mail_send to member-a (subject ping, body hello-from-member-b) and received sent confirmation with 1 message delivered to member-a mail/new. Member-A called mail_read and received Member-B's message, then called mail_send to member-b (subject pong, body reply-from-member-a) and received sent confirmation with 1 message delivered to member-b mail/new. Member-B read Member-A's reply in the turn-boundary run below, moving it from mail/new to mail/cur. Native wrong-member rejection was verified by running conv-b against Member-A's bound session directory: PreInvocation, PostToolUse and Stop hooks exited 0 silently without side effects, and both mail_read and mail_list returned JSON-RPC error -32602 (Invalid params: AGY identity rejected).",
+  "cli_mcp_test": "The agy_mail_member_identity test used two local-only workspace members and no proxy. An identity mismatch was rejected, a member sent a message to the other member, and that member read the message. The agy_mail_nonmember test confirmed that a session without a workspace member could not send or read. These are CLI tests in addition to the native live evidence above.",
+  "turn_delivery": "Verified uninterrupted native turn-boundary mail delivery. Resuming conv-b with a no-tools prompt while Member-A's reply waited in member-b mail/new fired Stop with fullyIdle true, continuationActive false and terminationReason NO_TOOL_CALL; zygo hook workspace --event stop --agent agy returned {\"decision\":\"continue\",\"reason\":\"zygo: 1 new messages; read them with mail_read\"} in 24 ms. AGY automatically invoked PreInvocation for the same conversation about 56 ms later inside the same process run, Member-B called mail_read via native MCP and received Member-A's reply (moving member-b mail/new to member-b mail/cur), and the subsequent Stop fired with fullyIdle true, continuationActive true and terminationReason NO_TOOL_CALL returning empty output before exit 0.",
+  "idle_wake": "Not verified: AGY 1.6.1 has no proven native idle-wake event or tmux wake for a genuinely idle member. Headless print mode exits after the final Stop callback; --input-format stream-json is stdin-driven print mode rather than an idle-member wake; interactive mode was not run past first-run terms/data-use prompts without operator consent. TurnEnd remains Unavailable with no wake wiring.",
+  "outcome": "Two-way native addressed mail (send, read, reply), native wrong-member rejection, and uninterrupted Stop-to-continue turn-boundary mail consumption are verified on AGY 1.6.1 with no proxy fallback. Idle wake of a genuinely idle native member remains unverified/unavailable, so TurnEnd stays Unavailable with no wake wiring.",
+  "observations": {
+    "b_to_a_send": {
+      "member": "member-b",
+      "conversation": "conv-b",
+      "method": "tools/call",
+      "tool": "mail_send",
+      "to": "member-a",
+      "subject": "ping",
+      "body": "hello-from-member-b",
+      "is_error": false,
+      "delivered_to_new": true
+    },
+    "a_read_and_reply": {
+      "member": "member-a",
+      "conversation": "conv-a",
+      "distinct_conversation": true,
+      "read_tool": "mail_read",
+      "read_from": "member-b",
+      "read_subject": "ping",
+      "read_body": "hello-from-member-b",
+      "reply_tool": "mail_send",
+      "reply_to": "member-b",
+      "reply_subject": "pong",
+      "reply_body": "reply-from-member-a",
+      "is_error": false,
+      "delivered_to_new": true
+    },
+    "turn_boundary_replay": {
+      "member": "member-b",
+      "conversation": "conv-b",
+      "resumed": true,
+      "first_stop": {
+        "fullyIdle": true,
+        "continuationActive": false,
+        "terminationReason": "NO_TOOL_CALL",
+        "hook_ms": 24.0,
+        "decision": "continue",
+        "reason": "zygo: 1 new messages; read them with mail_read"
+      },
+      "next_pre_invocation_ms": 56.3,
+      "same_conversation": true,
+      "same_run": true,
+      "consumed_tool": "mail_read",
+      "consumed_from": "member-a",
+      "consumed_subject": "pong",
+      "consumed_body": "reply-from-member-a",
+      "mail_new_after": 0,
+      "mail_cur_after": 1,
+      "final_stop": {
+        "fullyIdle": true,
+        "continuationActive": true,
+        "terminationReason": "NO_TOOL_CALL",
+        "decision": null
+      }
+    },
+    "wrong_member_rejection": {
+      "presented_conversation": "conv-b",
+      "target_session": "member-a",
+      "hooks_rejected_silently": ["prompt", "tool-end", "stop"],
+      "mcp_rejected": [
+        {"tool": "mail_read", "code": -32602, "message": "Invalid params: AGY identity rejected"},
+        {"tool": "mail_list", "code": -32602, "message": "Invalid params: AGY identity rejected"}
+      ]
+    },
+    "idle_wake_available": false,
+    "turn_end_wiring": "Unavailable"
+  }
+}

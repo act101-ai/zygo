@@ -79,8 +79,8 @@ fn a_changed_byte_fails_the_compare() {
     let d = tempfile::tempdir().unwrap();
     let missing = problems(d.path(), &got, false);
     assert_eq!(missing.len(), got.len());
-    assert_eq!(missing[0], "claude-code/no-session.json: missing");
-    assert!(!d.path().join("claude-code").exists()); // no write without bless
+    assert_eq!(missing[0], "agy/no-session.json: missing");
+    assert!(!d.path().join("agy").exists()); // no write without bless
     assert_eq!(problems(d.path(), &got, true), NONE);
     assert_eq!(problems(d.path(), &got, false), NONE);
     let f = d.path().join("opencode").join("direct.json");

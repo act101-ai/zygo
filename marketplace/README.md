@@ -1,10 +1,13 @@
 # zygo marketplace
 
-This repository is the plugin marketplace of [zygo](https://github.com/act101-ai/zygo). The release of zygo writes
-each commit of it. Do not edit it by hand: a change is a change to the zygo repository.
+This repository is the plugin marketplace of [zygo](https://github.com/act101-ai/zygo). Each zygo binary release
+writes a baseline tag `v<version>` with compiled-in baseline revision evidence (`marketplace-pin.toml`).
+Compatible non-privileged plugin updates can also be published independently under immutable tags (for example
+`marketplace-v<version>` via `scripts/publish-marketplace.sh --marketplace-only`) without a new zygo binary
+release, binary-tag collision, or zygo CI run (D12). Do not edit this repository by hand.
 
-A plugin id is `zygo:<plugin>`, for example `zygo:zygo-hud`. One tag exists for each zygo release, with the same
-name as the zygo tag.
+A plugin id is `zygo:<plugin>`, for example `zygo:zygo-hud`. Binary release tags match zygo tags (`v<version>`);
+independent marketplace-only tags use `marketplace-v<version>` so they never collide with binary release tags.
 
 ## Plugins
 
@@ -23,8 +26,17 @@ Each zygo plugin holds `.claude-plugin/plugin.json`, `zygo/plugin.toml` and `zyg
 
 ## How zygo uses it
 
-zygo reads this marketplace by its tag, checks each plugin against the pin that is compiled into the binary, and
-delivers the plugins to the agent. Claude Code can read it as a marketplace too:
+zygo treats its shipped semantic-version tag (`v<version>`) as an inclusive minimum within the same major version
+(including major zero: `0.x` stays below `1.0.0`) and syncs the highest eligible compatible release for skills,
+commands, output styles, MCP servers, work-size definitions, client packages, external plugins, and ordinary
+WebAssembly plugins (subject to existing code approval and integrity verification).
+
+Privileged first-party host rights (`SESSION_FILES`, `WORK_UNITS`, `IDLE`, `hook_owner`) remain bound to the
+compiled-in digests from the zygo release pin (`marketplace-pin.toml`, D40): a compatible version of
+`zygo-workspace`, `zygo-work`, or `zygo-mail` with a changed digest does not acquire those privileged rights
+without a zygo release.
+
+Claude Code can read this repository as a marketplace too:
 
 ```
 claude plugin marketplace add act101-ai/zygo-marketplace

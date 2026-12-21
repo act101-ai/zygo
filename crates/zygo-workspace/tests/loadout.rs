@@ -35,6 +35,10 @@ fn plain(kind: PaneKind) -> PlanPane {
         args: vec![],
         yolo: false,
         server: None,
+        pane_transport: None,
+        pane_output_style: None,
+        work_size: None,
+        pane_role_effort: Default::default(),
         compact: None,
         statusline_program: None,
         learn_capture: None,
@@ -123,6 +127,10 @@ fn unset_pane_fields_take_the_launch_defaults_and_set_fields_are_kept() {
             args: vec!["--model".into(), "lead".into()],
             yolo: true,
             server: Some("https://zygo.example".into()),
+            pane_transport: None,
+            pane_output_style: None,
+            work_size: None,
+            pane_role_effort: Default::default(),
             compact: Some("600k".into()),
             statusline_program: Some("ranch-hub".into()),
             learn_capture: Some(true),
@@ -217,7 +225,7 @@ fn errors_name_the_loadout_and_the_place() {
     assert_eq!(r(Some("x")).to_string(), "unknown loadout `x`");
     assert_eq!(r(Some("empty")).to_string(), "loadout empty: must have at least one window");
     assert_eq!(r(Some("hole")).to_string(), "loadout hole: window[1] must have at least one pane");
-    assert_eq!(r(Some("vim")).to_string(), "loadout vim: window[0].pane[1].kind must be \"claude-code\", \"opencode\" or \"shell\"");
+    assert_eq!(r(Some("vim")).to_string(), "loadout vim: window[0].pane[1].kind must be \"agy\", \"claude-code\", \"opencode\" or \"shell\"");
     assert_eq!(LoadoutError::Unknown { name: "a\nb".into() }.to_string(), "unknown loadout `a\\nb`");
 }
 

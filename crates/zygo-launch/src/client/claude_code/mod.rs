@@ -181,6 +181,7 @@ fn alias(cfg: &SessionConfig, role: &str) -> String {
 }
 
 fn set_rows(ctx: &LaunchCtx) -> Vec<(String, String)> {
+    let Some(proxy) = &ctx.proxy else { return Vec::new() };
     let c = &ctx.config;
     let mut headers = vec![format!("X-Zygo-Session: {}", ctx.session)];
     if !ctx.agent_version.is_empty() {
@@ -192,11 +193,11 @@ fn set_rows(ctx: &LaunchCtx) -> Vec<(String, String)> {
     if let Some(w) = &ctx.work {
         headers.push(format!("X-Zygo-Work: {}:{}", w.source, w.id));
     }
-    let login = ctx.mode == LaunchMode::Login;
+    let login = ctx.proxy.as_ref().is_some_and(|p| p.mode == LaunchMode::Login);
     if login {
-        headers.push(format!("X-Zygo-Token: {}", ctx.token));
+        headers.push(format!("X-Zygo-Token: {}", proxy.token));
     }
-    let base = ("ANTHROPIC_BASE_URL", format!("{}/anthropic", ctx.proxy_url.as_str().trim_end_matches('/')));
+    let base = ("ANTHROPIC_BASE_URL", format!("{}/anthropic", proxy.url.as_str().trim_end_matches('/')));
     let hint = ("CLAUDE_CODE_GATEWAY_HINT_HEADERS", "1".to_string());
     // Operator report 2026-12-06 (Claude Code 2.1.337, live test): `/background`, `/bg` and the exit dialog's "Move to
     // background and exit" hand the session to a `claude daemon` that outlives this launch. The daemon keeps the env
@@ -489,6 +490,9 @@ fn agents(ctx: &LaunchCtx, user: Map<String, Value>) -> Value {
     let mut out = Map::new();
     for (role, description, prompt, writes) in roles.filter(|(k, ..)| **k != c.main_role) {
         let mut a = json!({ "description": description, "prompt": format!("{prompt} {mech}"), "model": role });
+        if let Some(effort) = crate::client::role_effort_for(ctx, role) {
+            a["effort"] = json!(effort.as_str());
+        }
         if !writes {
             a["disallowedTools"] = json!(NO_EDIT);
         }
@@ -604,17 +608,59 @@ impl ClaudeCode {
         } else {
             json!({ "allow": [mark_rule(&self.zygo)] })
         };
-        if ctx.mode == LaunchMode::Key {
-            s["apiKeyHelper"] = json!(format!("{z} hook token"));
+        if let Some(proxy) = &ctx.proxy {
+            if proxy.mode == LaunchMode::Key {
+                s["apiKeyHelper"] = json!(format!("{z} hook token"));
+            }
+            s["model"] = json!(c.main_role);
+            s["availableModels"] = json!(rows.iter().map(|(k, ..)| k).collect::<Vec<_>>());
+            s["modelPicker"] = json!({ "options": options });
+            if !self.has_native_effort(ctx) {
+                let main_role = self.picked_role(&ctx.args, c).unwrap_or_else(|| c.main_role.clone());
+                if let Some(effort) = crate::client::role_effort_for(ctx, &main_role) {
+                    s["effortLevel"] = json!(effort.as_str());
+                }
+            }
         }
-        s["model"] = json!(c.main_role);
-        s["availableModels"] = json!(rows.iter().map(|(k, ..)| k).collect::<Vec<_>>());
-        s["modelPicker"] = json!({ "options": options });
-        // PS§6.6: the output style of the session, in each mode; a user `--settings` value is merged over it.
+        // The session selection is applied again after user settings are merged.
         if let Some(v) = ctx.plugins.get::<Snapshot>().and_then(|s| s.output_style.as_ref()) {
             s["outputStyle"] = json!(v);
         }
         s
+    }
+
+    /// Whether an explicit native effort choice is already set outside zygo's `--settings` file: `--effort`,
+    /// `CLAUDE_CODE_EFFORT_LEVEL` in the launch environment, or `effortLevel` / `env.CLAUDE_CODE_EFFORT_LEVEL` in any
+    /// user, project, local, or managed settings file. Verified on Claude Code 2.1.353 (`fixtures/claude-code/role-effort.json`):
+    /// writing `effortLevel` into `--settings` overrides user/project/local settings files, so zygo omits it when any
+    /// of these layers already sets effort.
+    fn has_native_effort(&self, ctx: &LaunchCtx) -> bool {
+        if has_flag(&ctx.args, "--effort") {
+            return true;
+        }
+        let is_effort_env = |k: &str| {
+            if cfg!(windows) {
+                k.eq_ignore_ascii_case("CLAUDE_CODE_EFFORT_LEVEL")
+            } else {
+                k == "CLAUDE_CODE_EFFORT_LEVEL"
+            }
+        };
+        if ctx.env.0.iter().any(|(k, v)| k.to_str().is_some_and(is_effort_env) && !v.is_empty()) {
+            return true;
+        }
+        for (file, _) in self.settings_files(ctx) {
+            let Some(s) = read_object(&file) else { continue };
+            if s.get("effortLevel").is_some_and(|v| !v.is_null()) {
+                return true;
+            }
+            if s.get("env")
+                .and_then(Value::as_object)
+                .is_some_and(|e| e.iter().any(|(k, v)| is_effort_env(k) && v.as_str().is_some_and(|v| !v.is_empty())))
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// The settings files of §8.4 in the order read, each with whether it is the managed file.
@@ -631,6 +677,86 @@ impl ClaudeCode {
         files.push((self.managed_settings.clone(), true));
         files
     }
+}
+
+fn yaml_bool_scalar(value: &str) -> bool {
+    let trimmed = value.trim();
+    let scalar = match trimmed.find('#') {
+        Some(i) if trimmed[..i].ends_with([' ', '\t']) => trimmed[..i].trim_end(),
+        _ => trimmed,
+    };
+    matches!(scalar, "true" | "false")
+}
+
+/// Keep the coding instructions in the selected session copy, never in the store.
+fn keep_coding_instructions(ctx: &LaunchCtx) -> anyhow::Result<()> {
+    let Some(style) = ctx.plugins.resolved_style() else { return Ok(()) };
+    let Some(snapshot) = ctx.plugins.get::<Snapshot>() else { return Ok(()) };
+    let plugin = snapshot
+        .plugins
+        .iter()
+        .find(|p| p.marketplace == style.selector.marketplace && p.name == style.selector.plugin)
+        .ok_or_else(|| anyhow!("selected style plugin is missing from the session"))?;
+    let entry = plugin
+        .styles
+        .iter()
+        .find(|s| Some(&s.name) == style.selector.style.as_ref())
+        .ok_or_else(|| anyhow!("selected style is missing from the session"))?;
+    let path = plugin.dir.as_ref().ok_or_else(|| anyhow!("selected style has no session directory"))?.join(&entry.file);
+    let text = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
+    let mut lines = text.split_inclusive('\n');
+    let first = lines.next();
+    let mut out = String::new();
+    if first.is_some_and(|line| line.trim_start_matches('\u{feff}').trim_end() == "---") {
+        out.push_str(first.unwrap());
+        let mut found = false;
+        let mut closed = false;
+        let mut has_key = false;
+        for line in lines {
+            if closed {
+                out.push_str(line);
+            } else if line.trim_end() == "---" {
+                if !found {
+                    out.push_str(if line.ends_with("\r\n") { "keep-coding-instructions: true\r\n" } else { "keep-coding-instructions: true\n" });
+                }
+                out.push_str(line);
+                closed = true;
+            } else if line.trim().is_empty() || line.starts_with('#') || (has_key && line.starts_with(' ')) {
+                out.push_str(line);
+            } else {
+                if line.starts_with(char::is_whitespace) {
+                    return Err(anyhow!("ambiguous style metadata indentation"));
+                }
+                let (key, value) = line.split_once(':').ok_or_else(|| anyhow!("ambiguous style metadata"))?;
+                let key = key.trim();
+                let key = if key.len() >= 2 && ((key.starts_with('\'') && key.ends_with('\'')) || (key.starts_with('"') && key.ends_with('"'))) {
+                    &key[1..key.len() - 1]
+                } else {
+                    key
+                };
+                if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                    return Err(anyhow!("ambiguous style metadata key"));
+                }
+                has_key = true;
+                if key == "keep-coding-instructions" {
+                    if found || !yaml_bool_scalar(value) {
+                        return Err(anyhow!("ambiguous keep-coding-instructions metadata"));
+                    }
+                    found = true;
+                    out.push_str(if line.ends_with("\r\n") { "keep-coding-instructions: true\r\n" } else { "keep-coding-instructions: true\n" });
+                } else {
+                    out.push_str(line);
+                }
+            }
+        }
+        if !closed {
+            return Err(anyhow!("unclosed style metadata"));
+        }
+    } else {
+        out.push_str("---\nkeep-coding-instructions: true\n---\n");
+        out.push_str(&text);
+    }
+    std::fs::write(&path, out).with_context(|| path.display().to_string())
 }
 
 impl AgentAdapter for ClaudeCode {
@@ -672,6 +798,10 @@ impl AgentAdapter for ClaudeCode {
         if let Some(u) = &user {
             file = merge_settings(file, u.merged.clone(), ctx.yolo);
         }
+        if let Some(style) = ctx.plugins.get::<Snapshot>().and_then(|s| s.output_style.as_ref()) {
+            file["outputStyle"] = json!(style);
+        }
+        keep_coding_instructions(ctx)?;
         let hooks_off = file.get("disableAllHooks") == Some(&Value::Bool(true));
         write_private(&settings, file.to_string().as_bytes())?;
         let mcp = sd.root.join("mcp.json");
@@ -724,9 +854,12 @@ impl AgentAdapter for ClaudeCode {
         trust::trust(ctx).into_iter().collect()
     }
     fn preflight(&self, ctx: &LaunchCtx) -> Result<(), Preflight> {
+        if ctx.transport == zygo_core::Transport::LocalOnly {
+            return Ok(());
+        }
         for (file, managed) in self.settings_files(ctx) {
             let Some(s) = read_object(&file) else { continue };
-            if let Some(key) = conflict(&s, managed || ctx.mode == LaunchMode::Login, managed) {
+            if let Some(key) = conflict(&s, managed || ctx.proxy.as_ref().is_some_and(|p| p.mode == LaunchMode::Login), managed) {
                 return Err(Preflight { file, key });
             }
         }
@@ -737,7 +870,7 @@ impl AgentAdapter for ClaudeCode {
             return Some(BAD_AGENTS.into());
         }
         // A§5.4: the refusals of login mode; a role name is no refusal, since every session resolves roles.
-        if ctx.mode != LaunchMode::Login {
+        if !ctx.proxy.as_ref().is_some_and(|p| p.mode == LaunchMode::Login) {
             return None;
         }
         if has_flag(&ctx.args, "--bare") {

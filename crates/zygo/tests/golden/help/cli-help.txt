@@ -24,6 +24,10 @@ Commands:
   update        Replace the binary from the latest release
   help          Every verb, or one verb's details
   results       Result trimming: on|off|threshold <bytes>
+  transport     Set the transport for the next session start
+  output-style  Set the output style for the next session start
+  role-effort   Set a role's reasoning effort for the next session start
+  work-size     Work-size definition for the next session start, or active session JSON
   redaction     Redaction passes: [content on|off]
   guards        Guard levels: [<guard> <level>]
   units         Work units: on|off

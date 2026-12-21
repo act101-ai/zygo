@@ -10,16 +10,21 @@ pub mod paths;
 pub mod plugin_set;
 pub mod registry;
 pub mod restore_record;
+pub mod resume_transport;
+pub mod role_effort;
 pub mod session_dir;
 pub mod session_view;
 pub mod statusline;
 pub mod text;
 pub mod tokens;
+pub mod transport;
 pub mod update_state;
 pub mod verbs;
 
 pub use client::{Agent, ClientSpec, Dialect};
+pub use role_effort::RoleEffort;
 pub use text::{esc, esc_lines};
+pub use transport::Transport;
 
 #[cfg(test)]
 mod tests {

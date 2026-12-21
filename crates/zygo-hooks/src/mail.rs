@@ -106,6 +106,7 @@ pub fn session_item_for(ws: &Workspace, own_key: &str, agent: Agent, remote: &[S
         let direct = match agent.spec().turn_end {
             TurnEnd::StopBlock => DIRECT_TAIL_STOP_BLOCK,
             TurnEnd::Wake => DIRECT_TAIL_NO_STOP_BLOCK,
+            TurnEnd::Unavailable => "",
         };
         format!("{MAIL_TOOLS} {direct}")
     } else {

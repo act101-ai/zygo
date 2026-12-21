@@ -86,6 +86,49 @@ impl SessionDir {
         Ok(())
     }
 
+    /// Bind an agy callback to the first valid native conversation identifier.
+    pub fn bind_agy_identity(&self, session: &str, conversation: &str) -> anyhow::Result<bool> {
+        fn valid(id: &str) -> bool {
+            id.len() == 36 && id.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() })
+        }
+        if !valid(session) || !valid(conversation) || !session.eq_ignore_ascii_case(conversation) {
+            return Ok(false);
+        }
+        let path = self.root.join("agy-identity");
+        let mut options = fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(path)?;
+        let lock = FileLock::lock(file, Mode::Exclusive)?;
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = lock.file();
+        let mut current = String::new();
+        file.read_to_string(&mut current)?;
+        if current.is_empty() {
+            file.seek(SeekFrom::Start(0))?;
+            file.write_all(session.to_ascii_lowercase().as_bytes())?;
+            file.sync_all()?;
+            Ok(true)
+        } else {
+            Ok(current.eq_ignore_ascii_case(session))
+        }
+    }
+
+    /// Read the native identity recorded by an agy callback.
+    pub fn agy_identity(&self) -> Option<String> {
+        use std::io::Read;
+        let file = fs::File::open(self.root.join("agy-identity")).ok()?;
+        let lock = FileLock::lock(file, Mode::Exclusive).ok()?;
+        let mut id = String::new();
+        lock.file().take(37).read_to_string(&mut id).ok()?;
+        (id.len() == 36 && id.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() }))
+            .then_some(id)
+    }
+
     pub fn token(&self) -> PathBuf {
         self.root.join("token")
     }
@@ -106,6 +149,10 @@ impl SessionDir {
     /// The active plugin set of the session (plugin host design PH§6.8), written by the launcher.
     pub fn plugins_json(&self) -> PathBuf {
         self.root.join("plugins.json")
+    }
+    /// The active work-size definition of the session (optional work sizing), written by delivery.
+    pub fn work_size_json(&self) -> PathBuf {
+        self.root.join("work-size.json")
     }
     /// The copy of the zygo part of each plugin of the active set and its record `manifest.json` (PH§6.2), written by
     /// the launcher: `<marketplace>/<name>/<version>/zygo/` under it.

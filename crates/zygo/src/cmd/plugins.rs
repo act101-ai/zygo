@@ -82,8 +82,8 @@ pub fn run_term(
         super::print_out(&rendered);
         bail!("zygo plugins check: check failed for {}", zygo_core::esc(dir));
     }
-    let load_cfg = || -> anyhow::Result<Merged> {
-        let lc = LoadContext { paths: ctx.paths.clone(), repo: None, team: team.clone() };
+    let load_cfg = |repository: bool| -> anyhow::Result<Merged> {
+        let lc = LoadContext { paths: ctx.paths.clone(), repo: repository.then(|| std::env::current_dir().ok()).flatten(), team: team.clone() };
         match &builtin {
             None => load(&lc),
             Some(b) => load_with_builtin(&lc, b.clone()),
@@ -93,7 +93,7 @@ pub fn run_term(
     let id = |s: &str| s.parse::<PluginId>().map_err(|_| anyhow::Error::new(UsageError(USAGE.into())));
     match words.as_slice() {
         [] | ["list"] | ["ls"] => {
-            let lines = list(&load_cfg()?, None, &ctx.paths, std::env::var_os("PATH").as_deref());
+            let lines = list(&load_cfg(true)?, None, &ctx.paths, std::env::var_os("PATH").as_deref());
             if json {
                 return Ok(serde_json::to_string_pretty(&serde_json::json!({ "plugins": lines }))?);
             }
@@ -103,7 +103,7 @@ pub fn run_term(
             if ctx.slash {
                 return Ok("run in your shell: zygo plugins sync".into());
             }
-            let cfg = load_cfg()?;
+            let cfg = load_cfg(false)?;
             let r = sync_with(&cfg, &ctx.paths, TOTAL, opts);
             let mut out = r.lines;
             out.extend(r.failures.iter().map(|(scope, why)| format!("  {}: {}", zygo_core::esc(scope), zygo_core::esc(why))));
@@ -119,7 +119,7 @@ pub fn run_term(
         }
         [verb @ ("enable" | "disable" | "approve"), spec] => {
             let id = id(spec)?;
-            let cfg = load_cfg()?;
+            let cfg = load_cfg(false)?;
             if !cfg.config.marketplaces.iter().any(|m| m.name == id.marketplace) {
                 bail!("marketplace {} is not configured", id.marketplace);
             }
@@ -135,7 +135,7 @@ pub fn run_term(
                     }
                     set_enabled(&ctx.paths.config_file, &cfg, &id, true)?;
                     out.push(format!("enabled {id}"));
-                    let cfg = load_cfg()?;
+                    let cfg = load_cfg(false)?;
                     let mut failures: Vec<String> = vec![];
                     if !ctx.slash {
                         let r = sync_one_with(&cfg, &ctx.paths, TOTAL, opts, &id);

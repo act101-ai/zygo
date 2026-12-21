@@ -10,7 +10,19 @@ use zygo_core::Agent;
 
 #[test]
 fn client_specs_hold_the_concern_1_values() {
-    assert_eq!(Agent::ALL.len(), 2);
+    assert_eq!(Agent::ALL.len(), 3);
+    let a = "agy".parse::<Agent>().unwrap().spec();
+    assert_eq!(a.id, "agy");
+    assert_eq!(a.name, "Antigravity");
+    assert_eq!(a.program, "agy");
+    assert_eq!(a.verb, "agy");
+    assert_eq!(a.config_dir, ".antigravity");
+    assert_eq!(a.install_hint, "zygo: agy was not found on PATH; install Antigravity");
+    assert_eq!(a.min_version, "1.6.1");
+    assert_eq!(a.max_version, None);
+    assert_eq!(a.refuse_below, None);
+    assert!(!a.supported);
+    assert!(!a.status_line);
     let c = "claude-code".parse::<Agent>().unwrap().spec();
     assert_eq!(c.id, "claude-code");
     assert_eq!(c.name, "Claude Code");
@@ -58,7 +70,7 @@ fn client_ids_round_trip_through_from_str_display_and_serde() {
 
 #[test]
 fn unknown_client_id_is_refused_with_the_same_text() {
-    assert_eq!("codex".parse::<Agent>().unwrap_err().to_string(), "unknown agent `codex` (claude-code or opencode)");
+    assert_eq!("codex".parse::<Agent>().unwrap_err().to_string(), "unknown agent `codex` (agy or claude-code or opencode)");
 }
 
 /// The serde form is built from the descriptor ids: an unknown id, or an id in another case, is refused with the
@@ -67,7 +79,7 @@ fn unknown_client_id_is_refused_with_the_same_text() {
 fn unknown_client_id_is_refused_by_serde() {
     for bad in ["codex", "Claude-Code", ""] {
         let e = serde_json::from_value::<Agent>(json!(bad)).unwrap_err().to_string();
-        assert_eq!(e, format!("unknown variant `{bad}`, expected `claude-code` or `opencode`"));
+        assert_eq!(e, format!("unknown variant `{bad}`, expected one of `agy`, `claude-code`, `opencode`"));
     }
     // serde's own value deserializer: its text does not hang on the `serde_json` features of the build (with
     // `arbitrary_precision`, which zygo-proxy and zygo-plugins turn on, a JSON number reads as "number").
@@ -107,7 +119,7 @@ fn client_ids_read_from_json_text_toml_and_flatten() {
     }
     assert!(toml::from_str::<Holder>("[agent.opencode]\n").is_err());
     let e = serde_json::from_value::<Flat>(json!({"agent": "codex", "other": 7})).unwrap_err().to_string();
-    assert_eq!(e, "unknown variant `codex`, expected `claude-code` or `opencode`");
+    assert_eq!(e, "unknown variant `codex`, expected one of `agy`, `claude-code`, `opencode`");
 }
 
 #[test]
@@ -156,7 +168,12 @@ fn client_update_facts_match_the_pu_records() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for a in Agent::ALL {
         let s = a.spec();
-        let text = std::fs::read_to_string(root.join("fixtures").join(s.id).join("update/summary.txt")).unwrap();
+        let path = root.join("fixtures").join(s.id).join("update/summary.txt");
+        if !s.supported && !path.exists() {
+            assert_eq!(s.release_source, None, "{}", s.id);
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
         let value = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).map(str::trim).unwrap_or_else(|| panic!("{}: no {key}", s.id));
         assert_eq!(value("announces_own_updates:"), s.announces_own_updates.to_string(), "{}", s.id);
         let source = s.release_source.map_or("none".to_string(), |r| format!("{} {}", r.url, r.field));

@@ -12,7 +12,7 @@ use zygo_core::paths::Paths;
 use crate::check::{frontmatter, frontmatter_lines};
 use crate::embedded;
 use crate::select::{PluginId, Selection, StyleRequest, DEFAULT_STYLE_PLUGIN};
-use crate::snapshot::{approval_of, deliver_set, Approval, SnapshotPlugin};
+use crate::snapshot::{approval_of, deliver_set, Approval, Delivered, SnapshotPlugin};
 use crate::store::{self, StoreState, StoredEntry};
 
 const DIR: &str = "output-styles/";
@@ -145,29 +145,42 @@ fn bad_form(key: &str) -> String {
 /// PS§6.6 over the delivered plugins, given as `find(marketplace, plugin) -> Some((plugin name, styles))`.
 /// `DefaultStyle` gives `Apply` when the default style plugin has exactly one style and it is not forced, `NotApplied`
 /// with the reason of `zygo doctor` when it has two or more styles, else `None`.
-pub(crate) fn choose_by(request: &StyleRequest, find: &dyn Fn(&str, &str) -> Option<(String, Vec<Style>)>) -> Choice {
-    match request {
-        StyleRequest::Off => Choice::None,
-        StyleRequest::DefaultStyle => match find(DEFAULT_STYLE_PLUGIN.0, DEFAULT_STYLE_PLUGIN.1) {
-            Some((plugin, styles)) => match styles.as_slice() {
-                [s] if !s.forced => Choice::Apply(client_value(&plugin, &s.name)),
-                [_, _, ..] => {
-                    let id = format!("{}:{}", DEFAULT_STYLE_PLUGIN.0, DEFAULT_STYLE_PLUGIN.1);
-                    let name = StyleName { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into(), style: None };
-                    let reason = pick(&name, &id, &styles).err().unwrap_or_default();
-                    Choice::NotApplied(format!("output style {id} (default): not applied, {reason}"))
-                }
-                _ => Choice::None,
-            },
-            None => Choice::None,
-        },
-        StyleRequest::Named { text, key } => {
-            let Some(name) = StyleName::parse(text) else { return Choice::NotApplied(bad_form(key)) };
-            match choose_named(&name, find) {
-                Ok(v) => Choice::Apply(v),
-                Err(r) => Choice::NotApplied(format!("output style {}: not applied, {r}", zygo_core::esc(&resolved(&name)))),
-            }
+fn select_by(request: &StyleRequest, find: &dyn Fn(&str, &str) -> Option<(String, Vec<Style>)>) -> Result<Option<(StyleName, Style)>, String> {
+    let (name, default) = match request {
+        StyleRequest::Off => return Ok(None),
+        StyleRequest::DefaultStyle => {
+            (StyleName { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into(), style: None }, true)
         }
+        StyleRequest::Named { text, key } => (StyleName::parse(text).ok_or_else(|| bad_form(key))?, false),
+    };
+    let id = format!("{}:{}", name.marketplace, name.plugin);
+    let Some((_, styles)) = find(&name.marketplace, &name.plugin) else {
+        return if default {
+            Ok(None)
+        } else {
+            Err(format!("output style {}: not applied, plugin {id} is not delivered", zygo_core::esc(&resolved(&name))))
+        };
+    };
+    if default && (styles.is_empty() || (styles.len() == 1 && styles[0].forced)) {
+        return Ok(None);
+    }
+    let selected = pick(&name, &id, &styles)
+        .map_err(|reason| {
+            if default {
+                format!("output style {id} (default): not applied, {reason}")
+            } else {
+                format!("output style {}: not applied, {reason}", zygo_core::esc(&resolved(&name)))
+            }
+        })?
+        .clone();
+    Ok(Some((name, selected)))
+}
+
+pub(crate) fn choose_by(request: &StyleRequest, find: &dyn Fn(&str, &str) -> Option<(String, Vec<Style>)>) -> Choice {
+    match select_by(request, find) {
+        Ok(Some((name, style))) => Choice::Apply(client_value(&name.plugin, &style.name)),
+        Ok(None) => Choice::None,
+        Err(line) => Choice::NotApplied(line),
     }
 }
 
@@ -188,6 +201,85 @@ fn choose_named(name: &StyleName, find: &dyn Fn(&str, &str) -> Option<(String, V
 /// `choose_by` over the plugins of a snapshot (PS§6.6).
 pub fn choose(request: &StyleRequest, plugins: &[SnapshotPlugin]) -> Choice {
     choose_by(request, &|m: &str, p: &str| plugins.iter().find(|x| x.marketplace == m && x.name == p).map(|x| (x.name.clone(), x.styles.clone())))
+}
+
+/// An eligible style and its delivered Markdown body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedStyle {
+    pub selector: StyleName,
+    pub native_name: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedStyleChoice {
+    None,
+    Apply(ResolvedStyle),
+    NotApplied(String),
+}
+
+fn body(text: &str) -> &str {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = text.split_inclusive('\n');
+    if lines.next().map(str::trim_end) != Some("---") {
+        return text;
+    }
+    let mut offset = text.len() - lines.clone().map(str::len).sum::<usize>();
+    for line in lines {
+        offset += line.len();
+        if line.trim_end() == "---" {
+            return &text[offset..];
+        }
+    }
+    text
+}
+
+fn resolve_by(
+    request: &StyleRequest,
+    find: &dyn Fn(&str, &str) -> Option<(String, Vec<Style>)>,
+    read: &dyn Fn(&StyleName, &Style) -> Option<Vec<u8>>,
+) -> ResolvedStyleChoice {
+    match select_by(request, find) {
+        Ok(None) => ResolvedStyleChoice::None,
+        Err(line) => ResolvedStyleChoice::NotApplied(line),
+        Ok(Some((mut selector, style))) => {
+            let Some(text) = read(&selector, &style).and_then(|bytes| String::from_utf8(bytes).ok()) else {
+                return ResolvedStyleChoice::NotApplied(format!(
+                    "output style {}: not applied, style file is not available",
+                    zygo_core::esc(&resolved(&selector))
+                ));
+            };
+            let native_name = client_value(&selector.plugin, &style.name);
+            selector.style = Some(style.name);
+            ResolvedStyleChoice::Apply(ResolvedStyle { selector, native_name, body: body(&text).to_string() })
+        }
+    }
+}
+
+/// Resolve from files already copied to the session.
+pub fn resolve_snapshot(request: &StyleRequest, plugins: &[SnapshotPlugin]) -> ResolvedStyleChoice {
+    let find = |m: &str, p: &str| plugins.iter().find(|x| x.marketplace == m && x.name == p).map(|x| (x.name.clone(), x.styles.clone()));
+    let read = |name: &StyleName, style: &Style| {
+        let plugin = plugins.iter().find(|p| p.marketplace == name.marketplace && p.name == name.plugin)?;
+        std::fs::read(plugin.dir.as_ref()?.join(&style.file)).ok()
+    };
+    resolve_by(request, &find, &read)
+}
+
+/// Resolve verified store bytes while the delivered set holds its shared lock.
+pub fn resolve_delivered(request: &StyleRequest, paths: &Paths, delivered: &Delivered) -> ResolvedStyleChoice {
+    let find = |m: &str, p: &str| {
+        delivered
+            .plugins
+            .iter()
+            .find(|x| x.id.marketplace == m && x.id.plugin == p)
+            .map(|x| (x.id.plugin.clone(), styles(&paths.plugin_store, &x.entry)))
+    };
+    let read = |name: &StyleName, style: &Style| {
+        let plugin = delivered.plugins.iter().find(|p| p.id.marketplace == name.marketplace && p.id.plugin == name.plugin)?;
+        store::read_verified(&paths.plugin_store, &plugin.entry, &style.file).ok()
+    };
+    resolve_by(request, &find, &read)
 }
 
 /// PS§6.7: the OpenCode line, for an explicit request only (a value that is not a style name gives the line of

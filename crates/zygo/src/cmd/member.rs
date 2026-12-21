@@ -374,7 +374,9 @@ impl Callback {
                 redaction_content: ov.get("redaction_content").and_then(serde_json::Value::as_bool),
                 learn_capture: ov.get("learn_capture").and_then(serde_json::Value::as_bool),
             };
-            if patch.redaction_content.is_some() || patch.learn_capture.is_some() {
+            if (patch.redaction_content.is_some() || patch.learn_capture.is_some())
+                && !zygo_core::session_view::SessionView::load(sd).is_ok_and(|view| view.transport == zygo_core::Transport::LocalOnly)
+            {
                 let sent = SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_settings(&patch));
                 if let Err(e) = sent {
                     errors.push(format!("session settings: {e}"));
@@ -1242,8 +1244,8 @@ impl AgentAdapter for KeepArgs<'_> {
     fn deliver_plugins(&self, req: &PluginRequest<'_>) -> PluginDelivery {
         self.0.deliver_plugins(req)
     }
-    fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)]) -> (Env, Vec<String>) {
-        self.0.env_rows(parent, cfg, set)
+    fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)], transport: zygo_core::Transport) -> (Env, Vec<String>) {
+        self.0.env_rows(parent, cfg, set, transport)
     }
     fn end_guard(&self, cfg: &SessionConfig, env: &Env, cache: &Path, log: Box<dyn Fn(&str, bool)>) -> Option<Box<dyn std::any::Any>> {
         self.0.end_guard(cfg, env, cache, log)
@@ -1251,6 +1253,12 @@ impl AgentAdapter for KeepArgs<'_> {
     fn prepare_resume(&self, r: &mut ResumeCtx<'_>) -> Resumed {
         self.0.prepare_resume(r)
     }
+}
+
+/// True when a hand-started launch carries an explicit native resume flag (not `--session-id` for a fresh session).
+fn is_hand_resume(kind: Agent, args: &[String]) -> bool {
+    let names = kind.spec().session_id_flags;
+    args::occurrences(kind, args).into_iter().any(|o| names.contains(&o.name) && o.name != "--session-id" && o.values.len() == 1)
 }
 
 /// `zygo claude` and `zygo opencode` (W§8.4): the hand-start checks, then a v1 launch, the member wrapper, or the
@@ -1301,6 +1309,30 @@ pub(crate) fn launch_hand(
             launch_direct(adapter(std::env::current_exe().unwrap_or_default()).as_ref(), opts).code
         }
         HandStart::Member(m) => {
+            if let Some(hand) = &m.hand
+                && let Ok(Some(ws)) = m.store.read()
+                && let Some(rec) = kept(&ws, &m.pane, m.launch.kind, hand.own_session.as_deref())
+            {
+                opts.pane_output_style = rec.launch.pane_output_style.clone();
+                opts.pane_work_size = rec.launch.pane_work_size.clone().map(toml::Value::String);
+                opts.pane_role_effort = rec.launch.pane_role_effort.clone();
+                if is_hand_resume(m.launch.kind, &m.launch.args) {
+                    opts.transport_override = rec
+                        .overrides
+                        .as_ref()
+                        .and_then(|v| serde_json::from_value::<zygo_core::overrides::Overrides>(v.clone()).ok())
+                        .and_then(|o| o.transport);
+                    opts.session_output_style =
+                        rec.overrides.as_ref().and_then(|v| v.get("output_style")).and_then(|v| v.as_str()).map(str::to_owned);
+                    opts.session_work_size = rec.overrides.as_ref().and_then(|v| v.get("work_size")).and_then(|v| v.as_str()).map(str::to_owned);
+                    opts.session_role_effort = rec
+                        .overrides
+                        .as_ref()
+                        .and_then(|v| serde_json::from_value::<zygo_core::overrides::Overrides>(v.clone()).ok())
+                        .map(|o| o.parsed_role_effort())
+                        .unwrap_or_default();
+                }
+            }
             opts.definition = m.launch.definition.clone();
             let zygo = zygo_binary(&std::env::current_exe().and_then(std::fs::canonicalize));
             run_wrapped(adapter(zygo).as_ref(), opts, &m).code
@@ -2653,5 +2685,23 @@ mod tests {
         };
         cb.run(&sd, &g.session, Path::new("/bin/claude"), &Env::default()).unwrap();
         assert!(h.session(&g.session).unwrap().learn_capture(), "Callback must replay overrides.learn_capture to proxy");
+    }
+
+    #[test]
+    fn is_hand_resume_excludes_fresh_session_id() {
+        let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let cc: Agent = "claude-code".parse().unwrap();
+        let oc: Agent = "opencode".parse().unwrap();
+        let agy: Agent = "agy".parse().unwrap();
+        assert!(is_hand_resume(cc, &s(&["--resume", "abc"])));
+        assert!(is_hand_resume(cc, &s(&["-r", "abc"])));
+        assert!(!is_hand_resume(cc, &s(&["--session-id", "u-1"])));
+        assert!(!is_hand_resume(cc, &s(&[])));
+        assert!(is_hand_resume(oc, &s(&["--session", "ses_1"])));
+        assert!(is_hand_resume(oc, &s(&["-s", "ses_1"])));
+        assert!(!is_hand_resume(oc, &s(&[])));
+        // AGY currently declares `session_id_flags: &[]`, so `own_session` and `kept` never match it.
+        assert!(!is_hand_resume(agy, &s(&["--conversation", "conv-1"])));
+        assert!(!is_hand_resume(agy, &s(&[])));
     }
 }

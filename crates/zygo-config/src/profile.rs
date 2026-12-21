@@ -15,6 +15,8 @@ use crate::schema::{CatalogView, CustomRole, Dialect, Role};
 #[serde(default)]
 pub struct Profile {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<toml::Value>,
     pub overrides: BTreeMap<String, String>,
     pub disabled: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -25,7 +27,8 @@ pub struct Profile {
     pub roles: BTreeMap<String, CustomRole>,
     /// The output style of the profile (plugin sources design PS§6.6): a style name or `"none"`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub output_style: Option<String>,
+    pub output_style: Option<toml::Value>,
+    pub work_size: Option<toml::Value>,
     /// The Claude account of the profile (auth providers design A§5.5): a name of `zygo_core::paths::valid_account_name`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_account: Option<String>,
@@ -41,6 +44,9 @@ pub struct Profile {
     /// `[profile.<name>] learn_capture` (D12); checked by `config check` and skipped at launch if invalid.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub learn_capture: Option<toml::Value>,
+    /// `[profile.<name>.role_effort]` (D15, D17); checked by `config check` and skipped per role at launch if invalid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_effort: Option<toml::Value>,
 }
 
 /// The profile name asked for: the flag, else `user.default_profile`; `none` means no profile.
@@ -55,6 +61,7 @@ pub fn select(cfg: &Merged, flag: Option<&str>) -> Option<Profile> {
     let c = cfg.config.profile.get(&name)?;
     Some(Profile {
         name,
+        transport: c.transport.clone(),
         overrides: c.overrides.clone(),
         disabled: c.disabled.clone(),
         prompt: c.prompt.clone(),
@@ -62,11 +69,13 @@ pub fn select(cfg: &Merged, flag: Option<&str>) -> Option<Profile> {
         features: c.features.clone(),
         roles: c.roles.clone(),
         output_style: c.output_style.clone(),
+        work_size: c.work_size.clone(),
         claude_account: c.claude_account.clone(),
         compact: c.compact.clone(),
         program: c.program.clone(),
         plugins_exact: c.plugins_exact,
         learn_capture: c.learn_capture.clone(),
+        role_effort: c.role_effort.clone(),
     })
 }
 
@@ -110,11 +119,14 @@ pub fn validate(
         || !p.roles.is_empty()
         || p.prompt.as_deref().is_some_and(|s| !s.trim().is_empty())
         || p.features.as_ref().is_some_and(|f| !f.is_empty())
+        || p.transport.is_some()
         || p.output_style.is_some()
+        || p.work_size.is_some()
         || p.claude_account.is_some()
         || p.compact.is_some()
         || p.program.is_some()
         || p.learn_capture.is_some()
+        || p.role_effort.as_ref().is_some_and(|v| v.as_table().is_none_or(|t| !t.is_empty()))
         || p.plugins_exact;
     if !any {
         return Err(viol(base, "sets no part"));

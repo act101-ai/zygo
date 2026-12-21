@@ -249,7 +249,8 @@ evidence = ["test:crates/zygo-launch/tests/opencode.rs::agents_map_to_roles", "p
 [[grade]]
 criterion = "A-9.1"
 status = "met"
-evidence = ["test:crates/zygo/src/cmd/status.rs::inside_a_session", "test:crates/zygo/tests/serve_cli.rs::status_and_help_escape_the_profile_name"]
+evidence = ["test:crates/zygo/src/cmd/status.rs::inside_a_session", "test:crates/zygo/tests/serve_cli.rs::status_and_help_escape_the_profile_name", "test:crates/zygo/tests/local_callbacks.rs::local_status_reports_known_state"]
+reason = "Proxy is default; in local-only mode zygo status [--json] reports transport: local-only and known local session state with no unavailable usage, cost, token, or quota fields (T4)."
 
 [[grade]]
 criterion = "A-9.2"
@@ -330,7 +331,7 @@ evidence = ["test:crates/zygo-launch/tests/opencode.rs::delivery_writes_the_open
 [[grade]]
 criterion = "A-11.3"
 status = "not-met"
-reason = "OpenCode has no output style; a style that the config names gives one launch line (plugin sources design PS§6.7)"
+reason = "OpenCode delivers output styles through the zygo V2 plugin context and compaction hooks, but C6 verified standalone 2.4.3 hook retention on a loopback mock (fixtures/opencode/style-retention.json), not a full zygo launch."
 
 [[grade]]
 criterion = "A-12.1"

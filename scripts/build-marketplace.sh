@@ -12,6 +12,7 @@
 # Usage: sh scripts/build-marketplace.sh
 # Environment (for tests):
 #   MARKETPLACE_PLUGINS  a folder of built plugins in place of target/plugins; the plugin build is skipped
+#   CLIENT_PLUGIN_DIR    a prepared client plugin zygo folder in place of `cargo run -p zygo-plugins --example client_plugin`
 #   MARKETPLACE_OUT      the tree folder in place of target/marketplace
 #   ZYGO_BIN             a built zygo program in place of `cargo run -p zygo`
 # The tree is written to <out>.tmp and moved to <out> after the check passes. The script removes <out> at the start,
@@ -51,8 +52,14 @@ for d in "$PLUGINS"/*/; do
     [ -f "$d.claude-plugin/plugin.json" ] || fail "$name: no .claude-plugin/plugin.json"
     cp -R "$d" "$TMP/plugins/$name"
 done
-cargo run -q --locked --offline --manifest-path "$ROOT/Cargo.toml" -p zygo-plugins --example client_plugin -- "$TMP/plugins/zygo" ||
-    fail "could not write the client plugin zygo"
+if [ -n "${CLIENT_PLUGIN_DIR:-}" ]; then
+    [ -d "$CLIENT_PLUGIN_DIR" ] || fail "no folder $CLIENT_PLUGIN_DIR"
+    [ -f "$CLIENT_PLUGIN_DIR/.claude-plugin/plugin.json" ] || fail "$CLIENT_PLUGIN_DIR: no .claude-plugin/plugin.json"
+    cp -R "$CLIENT_PLUGIN_DIR" "$TMP/plugins/zygo"
+else
+    cargo run -q --locked --offline --manifest-path "$ROOT/Cargo.toml" -p zygo-plugins --example client_plugin -- "$TMP/plugins/zygo" ||
+        fail "could not write the client plugin zygo"
+fi
 
 # The manifest: the head, then one entry for each plugin folder that the head does not list, in name order.
 python3 -I - "$SRC/marketplace.head.json" "$TMP" <<'PY' || fail "could not write the manifest"

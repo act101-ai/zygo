@@ -1,0 +1,57 @@
+{
+  "agent": "agy",
+  "version": "1.6.1",
+  "environment": "Native --no-server; separate disposable HOME, XDG config, data and cache directories; existing session bus retained; empty working directories. The recorder sessions inherited the launcher environment, so they are not clean-environment evidence.",
+  "clean_environment_control": "A separate native --no-server session used only PATH, disposable HOME and XDG directories, the existing session bus and runtime directory, and LANG. A harmless prompt returned ready with status SUCCESS. No recorder was invoked in this control.",
+  "registration": "Each disposable home registered a local stdio recorder with agy mcp add in ~/.gemini/config/mcp_config.json. Both recorders received initialize and tools/list; this does not prove tool invocation. Resume with the first home retained its conversation ID; cross-home resume and effects on other native settings were not tested.",
+  "sessions": [
+    {
+      "identity": "session-one",
+      "identity_note": "Alias for the first native conversation ID; the same ID appeared on resume.",
+      "initial_run": "The model read the registered tool schema, then the run was interrupted at the time limit.",
+      "resumed_run": "The native call_mcp_tool step requested recorder/record_ping with message hello. The step ended in an error: headless mode could not prompt for MCP permission and auto-denied it. The recorder did not receive tools/call."
+    },
+    {
+      "identity": "session-two",
+      "identity_note": "Alias for a distinct native conversation ID.",
+      "initial_run": "The model read the registered tool schema, then the run was interrupted at the time limit. The recorder did not receive tools/call."
+    }
+  ],
+  "interactive_round_three": {
+    "environment": "Native 1.6.1 --no-server --prompt-interactive, a pseudo-terminal, disposable home and empty working directory, clean environment with the existing desktop session bus and runtime directory retained. A local stdio server exposed two harmless recorder tools.",
+    "attempts": "The first session was stopped after 9.5 seconds at the initial color-scheme screen. A second attempt selected the default color scheme and reached the Terms of Service and Data Use screen. Its interaction-data sharing option was checked by default. The screen was not accepted or changed, and the process was stopped after 9.5 seconds. The second disposable session was not started.",
+    "outcome": "The recorder saw server/discover, initialize, notifications/initialized and tools/list in each attempt, but no tools/call. No interactive tool request, approval, recorder call or reply was observed. Continuing requires the operator to decide whether to accept the native client's terms and data-use choices."
+  },
+  "headless_round_four": {
+    "environment": "Native 1.6.1 --no-server --dangerously-skip-permissions and stream-json output, with two separate disposable homes and empty working directories. The environment contained PATH, HOME, disposable XDG config, data and cache directories, the existing desktop session bus and runtime directory, and LANG. The installed help describes the flag as auto-approving tool permission requests.",
+    "attempts": "Each initial run discovered the recorder and read its tool schema, then reached the nine-second limit. Each resumed conversation called recorder/record_ping with message hello. Both runs reached the nine-second limit before a successful final result.",
+    "observed_calls": [
+      {"conversation": "round-four-one", "request_id": 4, "method": "tools/call", "name": "record_ping", "arguments": {"message": "hello"}, "conversation_metadata": "round-four-one", "root_conversation_metadata": "round-four-one", "reply_text": "RECORDED_OK", "client_tool_output": "RECORDED_OK"},
+      {"conversation": "round-four-two", "request_id": 4, "method": "tools/call", "name": "record_ping", "arguments": {"message": "hello"}, "conversation_metadata": "round-four-two", "root_conversation_metadata": "round-four-two", "reply_text": "RECORDED_OK", "client_tool_output": "RECORDED_OK"}
+    ],
+    "identity_note": "The two aliases stand for distinct native conversation IDs. In each call both conversation metadata fields matched that session's stream-json conversation ID. Request ID 4 is a JSON-RPC request identifier, not a session identifier. The client reported the recorder reply in each completed tool step; the first also began an assistant reply containing it. Both final results were interrupted.",
+    "limits": "This headless observation does not establish a native status-line invocation, a tool-result callback, a lifecycle callback, or enforcement of session identity by zygo. No native terms screen was accepted."
+  },
+  "interactive_round_five": {
+    "environment": "Native 1.6.1 --no-server --dangerously-skip-permissions --prompt-interactive with a pseudo-terminal, a new disposable home and empty working directory for each attempt, and only PATH, LANG, TERM, disposable HOME and XDG config, data and cache directories, plus the existing desktop bus and runtime directory. A per-session --settings file enabled a local status command.",
+    "setup": "The color scheme was selected, optional interaction-data sharing was unchecked, the native terms were accepted, and the disposable folder was trusted. The client displayed its interactive conversation and began generating a reply to a harmless prompt. The run was stopped after nine seconds before the final reply. No separate bypass confirmation was observed.",
+    "status_callback": {
+      "observed": true,
+      "timing": "The command ran during sign-in and setup, and again in the interactive conversation while the prompt was generating. The earlier A1 settings probe also observed native status invocations before sign-in; its separate environment used a disposable runtime and no desktop bus.",
+      "payload": "The recorder retained field names and identity comparisons only; it did not retain personal fields. All invocations included session_id, conversation_id and cwd keys. During setup both identity values were empty; after the prompt began, both were populated and equal.",
+      "preassigned_conversation": "A fresh, random --conversation value did not match the populated callback conversation ID. This run did not establish that the random value referred to an existing conversation or prove resume behavior.",
+      "limits": "The native callback is observed, but this test did not invoke zygo's status handler or establish its identity enforcement. The client also invoked status before it supplied an identity."
+    }
+  },
+  "repository_round_six": {
+    "source": "/tmp/agy-a2-r6-egl6miqo/repo.log (sanitized recorder output)",
+    "observed": "Three server processes started in the working directory. Each inherited ZYGO_SESSION_DIR, ZYGO_AGENT, AGY_PROBE_CANARY, HOME and XDG_CONFIG_HOME, and received server/discover, initialize, notifications/initialized and tools/list. The third received one tools/call.",
+    "tool_call": "The call had params._meta keys antigravity.google/artifacts_dir, antigravity.google/conversation_id, antigravity.google/root_conversation_id and progressToken, plus name and arguments.message. Both identity fields were strings with the same sanitized UUID digest 5e8dcd8bc68d4fe9. Neither matched the probe's conversation comparator, session directory or canary. The message matched the canary.",
+    "limits": "The log records request shapes and comparisons, not a tool reply, native status invocation, result callback, lifecycle callback or proof that a distinct child conversation is authorized."
+  },
+  "status_callback": "Observed in the native interactive client; zygo status handling and identity enforcement remain unverified.",
+  "tool_result_callback": "Not observed; the headless tool step output is not evidence of a separate result callback.",
+  "lifecycle_callback": "Not observed.",
+  "conclusion": "Incomplete: two native tool calls, replies and matching conversation metadata and a native interactive status invocation are observed, but zygo identity enforcement and automatic result and lifecycle callbacks are not verified."
+
+}

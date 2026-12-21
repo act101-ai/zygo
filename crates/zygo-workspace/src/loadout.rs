@@ -77,6 +77,10 @@ pub struct PlanPane {
     pub args: Vec<String>,
     pub yolo: bool,
     pub server: Option<String>,
+    pub pane_transport: Option<zygo_core::Transport>,
+    pub pane_output_style: Option<String>,
+    pub work_size: Option<String>,
+    pub pane_role_effort: std::collections::BTreeMap<String, zygo_core::RoleEffort>,
     pub compact: Option<String>,
     /// The pane's `statusline_program` (status line design SL§6.6), copied.
     pub statusline_program: Option<String>,
@@ -244,11 +248,58 @@ fn plan_of(
             // M§6, AU53: only an agent pane has a name; a shell pane's name is dropped and takes no name from a later pane.
             let name = p.name.clone().filter(|n| matches!(kind, PaneKind::Agent(_)) && zygo_core::ids::valid_member_name(n) && !names.contains(n));
             names.extend(name.clone());
+            let (pane_transport, transport_warning) = zygo_config::parse_pane_transport(p);
+            if let Some(w) = transport_warning {
+                let w = w.strip_prefix("zygo: ").unwrap_or(&w).to_string();
+                if !warnings.contains(&w) {
+                    warnings.push(w);
+                }
+            }
             let (learn_capture, lc_warning) = zygo_config::parse_pane_learn_capture(p);
             if let Some(w) = lc_warning {
                 let w = w.strip_prefix("zygo: ").unwrap_or(&w).to_string();
                 if !warnings.contains(&w) {
                     warnings.push(w);
+                }
+            }
+            if p.output_style.as_ref().is_some_and(|v| !v.is_str()) {
+                warnings.push("pane.output_style: expected a style name; ignoring value".into());
+            }
+            let work_size = match p.work_size.as_ref() {
+                None => None,
+                Some(v) => match v.as_str().filter(|s| zygo_config::work_size::valid_selector(s)) {
+                    Some(s) => Some(s.to_string()),
+                    None => {
+                        warnings.push("pane.work_size ignored: must be none or a qualified work size id".into());
+                        None
+                    }
+                },
+            };
+            let mut pane_role_effort = std::collections::BTreeMap::new();
+            if let Some(val) = &p.role_effort {
+                match val.as_table() {
+                    Some(table) => {
+                        for (role, entry) in table {
+                            if !zygo_core::role_effort::is_builtin_role(role) {
+                                warnings.push(format!(
+                                    "pane.role_effort.{} ignored: {}",
+                                    esc(role),
+                                    zygo_config::role_effort::ROLE_EFFORT_UNKNOWN_ROLE_MESSAGE
+                                ));
+                            } else if let Some(effort) = zygo_config::role_effort::parse_effort(entry) {
+                                pane_role_effort.insert(role.clone(), effort);
+                            } else {
+                                warnings.push(format!(
+                                    "pane.role_effort.{} ignored: {}",
+                                    esc(role),
+                                    zygo_config::role_effort::ROLE_EFFORT_VALUE_MESSAGE
+                                ));
+                            }
+                        }
+                    }
+                    None => {
+                        warnings.push(format!("pane.role_effort ignored: {}", zygo_config::role_effort::ROLE_EFFORT_TABLE_MESSAGE));
+                    }
                 }
             }
             panes.push(PlanPane {
@@ -260,6 +311,10 @@ fn plan_of(
                 args: p.args.clone(),
                 yolo: p.yolo,
                 server: p.server.clone(),
+                pane_transport,
+                pane_output_style: p.output_style.as_ref().and_then(|v| v.as_str()).map(str::to_owned),
+                work_size,
+                pane_role_effort,
                 compact: p.compact.clone(),
                 statusline_program: p.statusline_program.clone(),
                 learn_capture,

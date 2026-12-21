@@ -4,6 +4,7 @@
 use crate::paths::Paths;
 use crate::session_dir::write_atomic;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -53,6 +54,14 @@ pub struct RestoreRecord {
     /// Optional workspace member name passed via `--name` at launch.
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport_override: Option<crate::Transport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_override: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_size_override: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_effort_override: BTreeMap<String, crate::RoleEffort>,
 }
 
 /// The folder of the records.
@@ -83,6 +92,21 @@ impl RestoreStore {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("not a session id: {zygo_session:?}")));
         }
         Ok(self.dir.join(format!("{zygo_session}.json")))
+    }
+
+    /// Locks a session while its initial record is created.
+    pub fn lock_session(&self, session: &str) -> io::Result<crate::file_lock::FileLock> {
+        self.file(session)?;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&self.dir)?;
+        let file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(self.dir.join(format!("{session}.lock")))?;
+        crate::file_lock::FileLock::lock(file, crate::file_lock::Mode::Exclusive)
     }
 
     /// Writes the record atomically, with `written` set to now.
@@ -126,12 +150,40 @@ impl RestoreStore {
 
     /// Rewrites the record of `zygo_session` with `f` applied. False when there is no readable record.
     fn update(&self, zygo_session: &str, f: impl FnOnce(&mut RestoreRecord)) -> io::Result<bool> {
-        let Some(mut rec) = Self::read(&self.file(zygo_session)?) else {
+        let path = self.file(zygo_session)?;
+        if !self.dir.exists() {
+            return Ok(false);
+        }
+        let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(self.dir.join(format!("{zygo_session}.lock")))?;
+        let _lock = crate::file_lock::FileLock::lock(lock, crate::file_lock::Mode::Exclusive)?;
+        let Some(mut rec) = Self::read(&path) else {
             return Ok(false);
         };
         f(&mut rec);
         self.write(&rec)?;
         Ok(true)
+    }
+
+    /// Stores the explicit next-start transport.
+    pub fn set_transport_override(&self, session: &str, transport: crate::Transport) -> io::Result<bool> {
+        self.update(session, |r| r.transport_override = Some(transport))
+    }
+
+    /// Stores the explicit next-start style, or clears it.
+    pub fn set_style_override(&self, session: &str, style: Option<String>) -> io::Result<bool> {
+        self.update(session, |r| r.style_override = style)
+    }
+
+    /// Stores the explicit next-start work size, or clears it.
+    pub fn set_work_size_override(&self, session: &str, work_size: Option<String>) -> io::Result<bool> {
+        self.update(session, |r| r.work_size_override = work_size)
+    }
+
+    /// Stores the explicit next-start effort for one built-in role without disturbing other overrides.
+    pub fn set_role_effort_override(&self, session: &str, role: String, effort: crate::RoleEffort) -> io::Result<bool> {
+        self.update(session, |r| {
+            r.role_effort_override.insert(role, effort);
+        })
     }
 
     /// Stores the agent session id. False when the session has no record.
@@ -142,6 +194,11 @@ impl RestoreStore {
     /// Stores the agent session id only when the record exists and currently has no agent session id.
     pub fn set_agent_session_if_none(&self, zygo_session: &str, id: &str) -> io::Result<bool> {
         let path = self.file(zygo_session)?;
+        if !self.dir.exists() {
+            return Ok(false);
+        }
+        let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(self.dir.join(format!("{zygo_session}.lock")))?;
+        let _lock = crate::file_lock::FileLock::lock(lock, crate::file_lock::Mode::Exclusive)?;
         let Some(mut rec) = Self::read(&path) else {
             return Ok(false);
         };
@@ -156,7 +213,13 @@ impl RestoreStore {
     /// Marks the record as resuming since `now`. False when the session has no record.
     /// `written` stays as it was: a mark is no activity of the session, so its age and its expiry do not move.
     pub fn set_resuming(&self, zygo_session: &str, now: u64) -> io::Result<bool> {
-        let Some(mut rec) = Self::read(&self.file(zygo_session)?) else {
+        let path = self.file(zygo_session)?;
+        if !self.dir.exists() {
+            return Ok(false);
+        }
+        let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(self.dir.join(format!("{zygo_session}.lock")))?;
+        let _lock = crate::file_lock::FileLock::lock(lock, crate::file_lock::Mode::Exclusive)?;
+        let Some(mut rec) = Self::read(&path) else {
             return Ok(false);
         };
         rec.resuming = Some(now);
@@ -179,7 +242,13 @@ impl RestoreStore {
 
     /// Deletes the record. An absent record is Ok.
     pub fn close(&self, zygo_session: &str) -> io::Result<()> {
-        match std::fs::remove_file(self.file(zygo_session)?) {
+        let path = self.file(zygo_session)?;
+        if !self.dir.exists() {
+            return Ok(());
+        }
+        let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(self.dir.join(format!("{zygo_session}.lock")))?;
+        let _lock = crate::file_lock::FileLock::lock(lock, crate::file_lock::Mode::Exclusive)?;
+        match std::fs::remove_file(path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         }
@@ -235,6 +304,10 @@ mod tests {
             agent_pid: None,
             agent_token: None,
             name: None,
+            transport_override: None,
+            style_override: None,
+            work_size_override: None,
+            role_effort_override: BTreeMap::new(),
         }
     }
 
@@ -256,6 +329,53 @@ mod tests {
         }
         let r: RestoreRecord = serde_json::from_value(v).unwrap();
         assert_eq!((r.flags, r.resuming, r.agent_pid, r.agent_token), (vec![], None, None, None));
+    }
+
+    #[test]
+    fn style_override_updates_without_changing_transport() {
+        let (_dir, store) = store();
+        let mut record = rec("style");
+        record.transport_override = Some(crate::Transport::Proxy);
+        store.write(&record).unwrap();
+        assert!(store.set_style_override("style", Some("none".into())).unwrap());
+        let saved = store.get("style").unwrap();
+        assert_eq!(saved.style_override.as_deref(), Some("none"));
+        assert_eq!(saved.transport_override, Some(crate::Transport::Proxy));
+        assert!(store.set_style_override("style", None).unwrap());
+        assert_eq!(store.get("style").unwrap().style_override, None);
+    }
+
+    #[test]
+    fn work_size_override_updates_independently_and_keeps_other_overrides() {
+        let (_dir, store) = store();
+        let mut record = rec("ws");
+        record.transport_override = Some(crate::Transport::LocalOnly);
+        record.style_override = Some("none".into());
+        record.role_effort_override.insert("code".into(), crate::RoleEffort::Low);
+        store.write(&record).unwrap();
+        assert!(store.set_work_size_override("ws", Some("mk:sizing:units".into())).unwrap());
+        let saved = store.get("ws").unwrap();
+        assert_eq!(saved.work_size_override.as_deref(), Some("mk:sizing:units"));
+        assert_eq!(saved.transport_override, Some(crate::Transport::LocalOnly));
+        assert_eq!(saved.style_override.as_deref(), Some("none"));
+        assert_eq!(saved.role_effort_override.get("code"), Some(&crate::RoleEffort::Low));
+        assert!(store.set_work_size_override("ws", None).unwrap());
+        assert_eq!(store.get("ws").unwrap().work_size_override, None);
+    }
+
+    #[test]
+    fn role_effort_override_updates_independently_and_keeps_other_overrides() {
+        let (_dir, store) = store();
+        let mut record = rec("effort");
+        record.transport_override = Some(crate::Transport::LocalOnly);
+        record.style_override = Some("none".into());
+        store.write(&record).unwrap();
+        assert!(store.set_role_effort_override("effort", "code".into(), crate::RoleEffort::Low).unwrap());
+        assert!(store.set_role_effort_override("effort", "design".into(), crate::RoleEffort::High).unwrap());
+        let saved = store.get("effort").unwrap();
+        assert_eq!(saved.transport_override, Some(crate::Transport::LocalOnly));
+        assert_eq!(saved.style_override.as_deref(), Some("none"));
+        assert_eq!(saved.role_effort_override, BTreeMap::from([("code".into(), crate::RoleEffort::Low), ("design".into(), crate::RoleEffort::High)]));
     }
 
     #[test]

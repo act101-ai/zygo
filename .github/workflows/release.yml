@@ -1,4 +1,9 @@
 name: release
+# Binary releases trigger only on `v*` tags and record the baseline `marketplace-pin.toml`
+# (compiled-in digests for privileged first-party WASM host rights, D40).
+# Compatible marketplace-only updates publish independently via
+# `scripts/publish-marketplace.sh --marketplace-only <tag>` (e.g. `marketplace-v*`)
+# without triggering this workflow, binary builds, or zygo CI (D12).
 on:
   push:
     tags: ['v*']

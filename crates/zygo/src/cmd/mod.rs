@@ -33,6 +33,7 @@ pub mod marketplace;
 pub mod mcp;
 pub mod member;
 pub mod models;
+pub mod output_style;
 pub mod plan;
 pub mod plugin;
 pub mod plugin_verbs;
@@ -41,21 +42,25 @@ pub mod profile;
 pub mod redaction;
 pub mod restore;
 pub mod results;
+pub mod role_effort;
 pub mod serve;
 pub mod session;
 pub mod status;
 pub mod statusline;
+mod transport;
 pub mod units;
 pub mod up;
 pub mod update;
 pub mod usage;
 pub mod verbs;
 pub mod work;
+pub mod work_size;
 pub mod workspace;
 mod workspace_approve;
 mod workspace_files;
 pub mod ws;
 
+use client::agy::LaunchAgy;
 use client::claude_code::Launch;
 use client::opencode::LaunchOpenCode;
 use verbs::{VerbCtx, VERBS};
@@ -345,6 +350,8 @@ enum Cmd {
     Claude(Launch),
     /// Launch OpenCode
     Opencode(LaunchOpenCode),
+    /// Launch Antigravity
+    Agy(LaunchAgy),
     /// Serve mode
     Serve {
         #[arg(long)]
@@ -461,6 +468,14 @@ enum Cmd {
     Help { verb: Option<String> },
     /// Result trimming: on|off|threshold <bytes>
     Results(VerbArgs),
+    /// Set the transport for the next session start
+    Transport { value: String },
+    /// Set the output style for the next session start
+    OutputStyle { value: String },
+    /// Set a role's reasoning effort for the next session start
+    RoleEffort { role: String, level: String },
+    /// Work-size definition for the next session start, or active session JSON
+    WorkSize(VerbArgs),
     /// Redaction passes: [content on|off]
     Redaction(VerbArgs),
     /// Guard levels: [<guard> <level>]
@@ -718,6 +733,7 @@ fn verb_gate(c: &Cmd) -> Option<i32> {
     let agent = match c {
         Cmd::Claude(_) => client::claude_code::this_client(),
         Cmd::Opencode(_) => client::opencode::this_client(),
+        Cmd::Agy(_) => client::agy::this_client(),
         _ => return None,
     };
     let line = zygo_launch::gate::launch_gate(agent.spec(), &zygo_launch::env::Env::from_process()).err()?;
@@ -779,6 +795,7 @@ fn migrates(c: &Cmd) -> bool {
         c,
         Cmd::Claude(_)
             | Cmd::Opencode(_)
+            | Cmd::Agy(_)
             | Cmd::Up(_)
             | Cmd::Plugins { .. }
             | Cmd::Marketplace { .. }
@@ -860,6 +877,7 @@ pub fn run() -> i32 {
     match &command {
         Cmd::Claude(l) => return start_check(client::claude_code::this_client().spec(), &l.rest).unwrap_or_else(|| client::claude_code::run(l)),
         Cmd::Opencode(a) => return start_check(client::opencode::this_client().spec(), &a.rest).unwrap_or_else(|| client::opencode::run(a)),
+        Cmd::Agy(a) => return start_check(client::agy::this_client().spec(), &a.rest).unwrap_or_else(|| client::agy::run(a)),
         Cmd::Serve { .. } => return serve::run(),
         Cmd::Doctor { json, strict } => return doctor::run(*json, *strict),
         Cmd::Init(a) => return init::run(a),
@@ -882,6 +900,9 @@ pub fn run() -> i32 {
         Cmd::Attach(a) => return attach::run(a),
         Cmd::Restore(a) => return restore::run(a),
         Cmd::Session(a) => return session::run(a),
+        Cmd::Transport { value } => return finish(transport::run(&cli_ctx(), value)),
+        Cmd::OutputStyle { value } => return finish(output_style::run(&cli_ctx(), value)),
+        Cmd::RoleEffort { role, level } => return finish(role_effort::run(&cli_ctx(), role, level)),
         Cmd::Loadout(a) => return loadout::run(a),
         Cmd::Decision { args } => return decision::run(args),
         _ => {}
@@ -956,6 +977,15 @@ mod tests {
         let Cmd::Claude(l) = Cli::try_parse_from(["zygo", "claude"]).unwrap().command else { panic!() };
         assert_eq!(l.name, None);
         assert!(Cli::command().render_help().to_string().contains("Decision records: new, ls, show, deps, check"));
+    }
+
+    #[test]
+    fn agy_command_parses_flags_and_native_arguments() {
+        let Cmd::Agy(a) = Cli::try_parse_from(["zygo", "agy", "--output-style", "brief", "--", "--model", "native"]).unwrap().command else {
+            panic!()
+        };
+        assert_eq!(a.output_style.as_deref(), Some("brief"));
+        assert_eq!(a.rest, ["--model", "native"]);
     }
 
     #[test] // AU71, S§17 row cmd/mod.rs: the sweep rule

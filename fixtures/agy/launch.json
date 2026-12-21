@@ -1,0 +1,15 @@
+{
+  "client_version": "1.6.1",
+  "platform": "linux",
+  "settings": {
+    "per_session": true,
+    "statusLine": {"type": "command", "enabled": true},
+    "user_settings_unchanged": true
+  },
+  "runs": {
+    "fresh": {"processes": 2, "exit_codes": [0, 0], "distinct_conversation_ids": true, "session_id_matches_conversation_id": true},
+    "resume": {"processes": 2, "exit_codes": [0, 0], "conversation_ids_match_fresh": true},
+    "cross_destination": {"processes": 2, "exit_codes": [0, 0], "mismatched_callbacks_rejected": true}
+  },
+  "notes": "The recorder and native identifiers are omitted. The cross-destination rejection was made by the recorder, not by the native client."
+}

@@ -1464,6 +1464,7 @@ fn turn_end_index(t: zygo_core::client::TurnEnd) -> usize {
     match t {
         zygo_core::client::TurnEnd::StopBlock => 0,
         zygo_core::client::TurnEnd::Wake => 1,
+        zygo_core::client::TurnEnd::Unavailable => 2,
     }
 }
 
@@ -1527,7 +1528,7 @@ fn enlist_session_commit_of_a_direct_member_starts_no_snapshot() {
 #[test] // E§5.7, M§8a item 8: the session start of a direct member gives the item 8 tail of its client
 fn enlist_session_start_item_8_has_the_tail_of_the_client() {
     let _s = serial();
-    let mut seen = [false; 2];
+    let mut seen = [false; 3];
     for agent in Agent::ALL {
         let i = turn_end_index(agent.spec().turn_end);
         seen[i] = true;
@@ -1535,9 +1536,15 @@ fn enlist_session_start_item_8_has_the_tail_of_the_client() {
         ws_state(&f, Phase::Up, direct_rec(agent));
         let missing = f.t.path().join("missing");
         let input = if i == 0 { ss(AS1) } else { oc_start_id("ses_A") };
+        if i == 2 {
+            let mut out = Vec::new();
+            let res = session_start::run_member(&input, &f.dir, &f.paths, &missing, &mut out).unwrap();
+            assert!(matches!(res, HookOutput::None) && out.is_empty(), "{agent:?}: {res:?} {out:?}");
+            continue;
+        }
         let text = ss_text(&f, &input, &missing);
         let (want, other) = if i == 0 { (DIRECT_CC_TAIL, DIRECT_OC_TAIL) } else { (DIRECT_OC_TAIL, DIRECT_CC_TAIL) };
         assert!(text.contains(want) && !text.contains(other), "{agent:?}: {text}");
     }
-    assert_eq!(seen, [true; 2]);
+    assert_eq!(seen, [true; 3]);
 }

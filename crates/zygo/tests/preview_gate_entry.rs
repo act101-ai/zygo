@@ -35,15 +35,16 @@ fn gate_line(a: Agent) -> String {
     format!("zygo: {} is below the conformance bar; see docs/conformance.md\n", a.spec().name)
 }
 
-/// The shipped clients, never an empty set.
-fn clients() -> [Agent; Agent::COUNT] {
-    assert!(Agent::COUNT >= 2, "another client exists");
-    Agent::ALL
+/// The shipped supported clients, never an empty set.
+fn clients() -> Vec<Agent> {
+    let v: Vec<Agent> = Agent::ALL.into_iter().filter(|a| a.spec().supported).collect();
+    assert!(v.len() >= 2, "another supported client exists");
+    v
 }
 
 /// The other client of the shipped set.
 fn other(a: Agent) -> Agent {
-    Agent::ALL.into_iter().find(|b| *b != a).expect("another client exists")
+    clients().into_iter().find(|b| *b != a).expect("another supported client exists")
 }
 
 /// The environment of a run with the update check on: no opt-out value, a terminal assumed, and a release server
@@ -94,7 +95,7 @@ fn the_verb_gate_comes_before_the_name_grammar_and_the_hand_start() {
         assert!(!h.store(WS_ID).dir().exists(), "{a}: no workspace state");
         checked += 1;
     }
-    assert_eq!(checked, Agent::COUNT);
+    assert_eq!(checked, clients().len());
 }
 
 #[test] // F1: the gate refuses before the update check of `zygo <verb>`
@@ -118,7 +119,7 @@ fn the_verb_gate_comes_before_the_update_check() {
         assert!(update_cache(&h).exists(), "{a}: control");
         checked += 1;
     }
-    assert_eq!(checked, Agent::COUNT);
+    assert_eq!(checked, clients().len());
 }
 
 #[test] // F1: in a workspace pane, the gate refuses before the hand-start checks; the state is not written
@@ -140,7 +141,7 @@ fn the_verb_gate_in_a_workspace_pane_prints_one_line_and_writes_nothing() {
         assert!(!out.join("argv.json").exists(), "{a}: no agent started");
         checked += 1;
     }
-    assert_eq!(checked, Agent::COUNT);
+    assert_eq!(checked, clients().len());
 }
 
 // ---- F3, review round 2 items 1-4: `zygo ws run` ----
@@ -243,7 +244,7 @@ fn a_ws_run_pane_below_the_bar_takes_the_failure_path_before_the_update_check() 
         assert!(err.ends_with(&not_started(a, 13)), "{a} preview: {err}");
         assert!(update_cache(&h).exists(), "{a} preview: the update check did not run");
     }
-    assert_eq!(checked, Agent::COUNT * 2);
+    assert_eq!(checked, clients().len() * 2);
 }
 
 /// A hold point of the member gate (D9, `ZYGO_TEST_MEMBER_GATE`): `ws run` stops at `point` while the hold file exists.
@@ -320,7 +321,7 @@ fn a_ws_run_gates_the_record_that_it_launches() {
         assert!(h.root().join("shell/cwd").exists(), "{a} then {b}: the shell of step 8 did not run");
         checked += 1;
     }
-    assert_eq!(checked, Agent::COUNT);
+    assert_eq!(checked, clients().len());
 }
 
 #[test] // round 3 F1, W§8.2 step 1: a supported pane launches the record that step 1 reads after the update check (step
@@ -345,7 +346,7 @@ fn a_ws_run_launches_the_record_read_after_the_update_check() {
         assert_eq!(cwd.trim_end(), h.repo().to_str().unwrap(), "{a}: the shell of step 8");
         checked += 1;
     }
-    assert_eq!(checked, Agent::COUNT);
+    assert_eq!(checked, clients().len());
 }
 
 #[test] // round 3 (b), W§8.2 step 1a, K§6.2.7: a pane whose saved client is below the bar when `ws run` starts runs no
@@ -369,7 +370,7 @@ fn a_pane_below_the_bar_at_the_first_read_runs_no_update_check_and_refuses_nothi
         assert!(!update_cache(&h).exists(), "{a} then {b}: the update check ran for a pane below the bar");
         checked += 1;
     }
-    assert_eq!(checked, Agent::COUNT);
+    assert_eq!(checked, clients().len());
 }
 
 /// The saved launches of `a` that W§8.2 step 2 (`ws::member_launch_opts`) cannot map, each with the line that it prints:
@@ -417,9 +418,9 @@ fn a_ws_run_refusal_comes_before_the_launch_options() {
             cases += 1;
         }
     }
-    let with_dir = Agent::ALL.iter().filter(|a| a.spec().config_dir_env.is_some()).count();
+    let with_dir = clients().iter().filter(|a| a.spec().config_dir_env.is_some()).count();
     assert!(with_dir > 0, "a client with a config dir variable exists");
-    assert_eq!(cases, Agent::COUNT + with_dir);
+    assert_eq!(cases, clients().len() + with_dir);
 }
 
 #[test] // round 3 F3, AU61, D8: an OpenCode resume with a saved program makes the program folder only past the gate.
@@ -464,7 +465,7 @@ fn ws_run_shell_on_a_pane_below_the_bar_runs_the_update_check_and_opens_the_shel
         assert_eq!(cwd.trim_end(), h.repo().to_str().unwrap(), "{a}: the shell of step 8");
         checked += 1;
     }
-    assert_eq!(checked, Agent::COUNT);
+    assert_eq!(checked, clients().len());
 }
 
 /// A dead session folder under the sessions folder of the harness, every entry changed 25 hours ago, no lock on its
@@ -497,7 +498,7 @@ fn a_refused_verb_sweeps_nothing() {
         assert!(!old.exists(), "{a}: control: no sweep");
         checked += 1;
     }
-    assert_eq!(checked, Agent::COUNT);
+    assert_eq!(checked, clients().len());
 }
 
 // ---- F2: `zygo config check` ----

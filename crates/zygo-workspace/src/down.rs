@@ -1687,6 +1687,10 @@ mod tests {
             agent_pid: None,
             agent_token: None,
             name: None,
+            transport_override: None,
+            style_override: None,
+            work_size_override: None,
+            role_effort_override: Default::default(),
         }
     }
 

@@ -903,7 +903,8 @@ pub fn collect(
     let mut cache = load_cache(&cache_path).unwrap_or_default();
     // A `retry_at` further away than the longest backoff is a clock change, not a backoff.
     let backoff = now < cache.retry_at && cache.retry_at <= now.saturating_add(ENDED_RETRY_SECS);
-    let status_due = part_due(cache.status.as_ref().map(|s| s.at), now) && !backoff;
+    let local = view.as_ref().is_some_and(|v| v.transport == zygo_core::Transport::LocalOnly);
+    let status_due = !local && part_due(cache.status.as_ref().map(|s| s.at), now) && !backoff;
     let git_here = cache.git.as_ref().is_some_and(|g| g.cwd == cwd_key);
     let git_due = !git_here || part_due(cache.git.as_ref().map(|g| g.at), now);
     let lease = if status_due || git_due { Lease::take(session_dir, now) } else { None };
@@ -1043,8 +1044,10 @@ pub fn collect(
     drop(lease);
 
     // After the cache write: the stdin never reaches the cache (AU4).
+    // A local session has no proxy status; ignore any proxy data left by an earlier run.
+    let local_cache = local.then(|| Cache { outcome: Outcome::Local, ..Cache::default() });
     let Composed { status, stale, outcome, effort, profile, member_name, quota, quota_five_left } =
-        compose(&cache, &object, view.as_ref(), now, switch_loader(paths, work_end));
+        compose(local_cache.as_ref().unwrap_or(&cache), &object, view.as_ref(), now, switch_loader(paths, work_end));
     let mut data = HudData {
         status,
         stale,

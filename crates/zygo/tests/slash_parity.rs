@@ -373,6 +373,10 @@ const SAME: &[(&str, &str, bool, i32, &str, bool)] = &[
     ("ls", "", false, if cfg!(windows) { 2 } else { 0 }, if cfg!(windows) { OP5 } else { "no workspaces" }, false),
     ("workspace", "", false, if cfg!(windows) { 2 } else { 1 }, if cfg!(windows) { OP5 } else { "no workspace for this session or folder" }, false),
     ("mail", "", false, if cfg!(windows) { 2 } else { 1 }, if cfg!(windows) { OP5 } else { "zygo: no workspace for this session or folder" }, false),
+    ("work-size", "--json", false, 0, "null", false),
+    ("work-size", "none", true, 0, "work size none for the next session start", true),
+    ("work-size", "bad", true, 2, "zygo work-size: expected none or a qualified work size id", false),
+    ("work-size", "none", false, 2, "zygo work-size: not in a zygo session", false),
 ];
 
 /// The work value of a reply: the `work:` line of `status`, else the whole reply (a `work` row).

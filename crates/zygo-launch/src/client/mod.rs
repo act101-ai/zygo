@@ -1,3 +1,4 @@
+pub mod agy;
 pub mod claude_code;
 pub mod opencode;
 
@@ -12,7 +13,7 @@ use crate::env::Env;
 pub type MakeAdapter = fn(PathBuf) -> Box<dyn AgentAdapter>;
 
 /// The behavior registry (K§6.1.1, upper layer): one row per client of `Agent::ALL`, keyed by client id.
-pub const ADAPTERS: &[(&str, MakeAdapter)] = &[(claude_code::ID, claude_code::adapter), (opencode::ID, opencode::adapter)];
+pub const ADAPTERS: &[(&str, MakeAdapter)] = &[(claude_code::ID, claude_code::adapter), (opencode::ID, opencode::adapter), (agy::ID, agy::adapter)];
 
 /// The adapter of `agent` for one launch, from its row of [`ADAPTERS`]; `zygo` is the zygo binary that the hooks and
 /// the plugin run.
@@ -30,6 +31,16 @@ pub fn saved_program(env: &Env, program: &str, saved: Option<&Path>, cwd: &Path)
         return None;
     }
     saved.filter(|p| p.is_file()).map(Path::to_path_buf)
+}
+
+/// The resolved reasoning effort for a built-in role (D15, D17): `ctx.role_effort` when present, else the built-in
+/// default (`high` for `triage`, `medium` for all other built-in roles). Returns `None` for custom or non-built-in
+/// roles so their declarations stay unchanged.
+pub(crate) fn role_effort_for(ctx: &crate::adapter::LaunchCtx, role: &str) -> Option<zygo_core::RoleEffort> {
+    if !zygo_core::role_effort::is_builtin_role(role) {
+        return None;
+    }
+    Some(ctx.role_effort.get(role).copied().unwrap_or_else(|| zygo_core::RoleEffort::default_for(role)))
 }
 
 /// The size limit of `zygo/plugin.toml` (§15.6: every file other than the component).

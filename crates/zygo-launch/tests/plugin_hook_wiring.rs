@@ -80,7 +80,7 @@ fn ctx(fx: &Fx, agent: &str) -> LaunchCtx {
         guards: cfg.config.guards.clone(),
     };
     let plugins = if agent.spec().id == "claude-code" {
-        PluginValue::new(Snapshot { plugins: vec![], lines: vec![], details: vec![], output_style: None })
+        PluginValue::new(Snapshot { plugins: vec![], lines: vec![], details: vec![], output_style: None, work_size: None })
     } else {
         PluginValue::none()
     };
@@ -92,16 +92,20 @@ fn ctx(fx: &Fx, agent: &str) -> LaunchCtx {
         cfg,
         profile: None,
         session: "s1".into(),
-        token: ["session", "token", "w"].join("-"),
         session_dir: fx.sd.clone(),
-        proxy_url: "http://127.0.0.1:4/".parse().unwrap(),
+        transport: zygo_core::Transport::Proxy,
+        proxy: Some(zygo_launch::adapter::ProxyConnection {
+            url: "http://127.0.0.1:4/".parse().unwrap(),
+            token: ["session", "token", "w"].join("-"),
+            mode: LaunchMode::Key,
+        }),
         config,
+        role_effort: Default::default(),
         view,
         repo: None,
         work: None,
         plugins,
         args: vec![],
-        mode: LaunchMode::Key,
         yolo: false,
         compact: None,
         cwd: fx.root.join("work"),

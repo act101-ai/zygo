@@ -15,6 +15,7 @@ use super::plugins::{approve_one, AnswerIo, Asked};
 use super::update::PromptIo;
 use super::verbs::VerbCtx;
 
+pub mod agy;
 pub mod claude_code;
 pub mod opencode;
 
@@ -34,7 +35,7 @@ pub(crate) struct Shim {
 }
 
 /// The shim table: one row per client of `Agent::ALL`, keyed by client id.
-pub(crate) const SHIMS: &[Shim] = &[claude_code::SHIM, opencode::SHIM];
+pub(crate) const SHIMS: &[Shim] = &[agy::SHIM, claude_code::SHIM, opencode::SHIM];
 
 /// The shim of `agent`, from its row of [`SHIMS`].
 pub(crate) fn shim_for(agent: Agent) -> &'static Shim {
@@ -91,6 +92,33 @@ pub(crate) fn parse_learn_capture_flag(agent: &str, raw: Option<&str>) -> Result
         Some("off") => Ok(Some(false)),
         Some(v) => Err(format!("zygo {agent}: bad --learn-capture value `{}`: use on or off", zygo_core::esc(v))),
     }
+}
+
+/// Parses repeatable `--role-effort role=level` flags into a map (D15, D17).
+pub(crate) fn parse_role_effort_flags(agent: &str, raw: &[String]) -> Result<std::collections::BTreeMap<String, zygo_core::RoleEffort>, String> {
+    let mut map = std::collections::BTreeMap::new();
+    for item in raw {
+        let Some((role, level)) = item.split_once('=') else {
+            return Err(format!("zygo {agent}: --role-effort expects role=level, got `{}`", zygo_core::esc(item)));
+        };
+        if !zygo_core::role_effort::is_builtin_role(role) {
+            return Err(format!("zygo {agent}: --role-effort unknown built-in role `{}`", zygo_core::esc(role)));
+        }
+        let effort: zygo_core::RoleEffort = level
+            .parse()
+            .map_err(|_| format!("zygo {agent}: --role-effort expects low, medium or high for `{role}`, got `{}`", zygo_core::esc(level)))?;
+        map.insert(role.to_string(), effort);
+    }
+    Ok(map)
+}
+
+/// Extracts valid session role effort overrides from a saved member record without discarding unrelated overrides.
+pub(crate) fn member_role_effort_override(rec: &MemberRecord) -> std::collections::BTreeMap<String, zygo_core::RoleEffort> {
+    rec.overrides
+        .as_ref()
+        .and_then(|v| serde_json::from_value::<zygo_core::overrides::Overrides>(v.clone()).ok())
+        .map(|o| o.parsed_role_effort())
+        .unwrap_or_default()
 }
 
 /// K§6.2.7: a client is listed by `zygo --help` and `zygo doctor` only when its descriptor is supported.

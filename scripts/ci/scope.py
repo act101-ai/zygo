@@ -157,6 +157,8 @@ OUTSIDE_READS = (
     # src/shape/filter.rs (zygo-results): `#[path]` of the note text and patterns that the plugin zygo-shaping writes
     # (G9, D9). The dependents of zygo-results get the file too.
     ("plugins/zygo-shaping/src/note.rs", ("zygo-results",)),
+    # src/embedded.rs (zygo-plugins): include_str! of docs/sizing.md for the built-in dumpling work-size definition.
+    ("docs/sizing.md", ("zygo-plugins",)),
 )
 
 # The alone inputs that are fixed: a path that only files in the `tests/`, `benches/` or `examples/` folder of a crate
@@ -164,6 +166,8 @@ OUTSIDE_READS = (
 # conformance_reads() gives more alone inputs of zygo-core at run time. The whole manifest directory of each crate
 # is an alone input of that crate too (unit_inputs); it is not listed here.
 ALONE_READS = (
+    (".agents/hooks.json", ("zygo",)),
+    (".agents/mcp_config.json", ("zygo-launch",)),
     (".gitattributes", ("zygo-hooks",)),
     # MK-6: crates/zygo-config/tests/release_pin.rs reads the record MK-P1.json and the asset marketplace-pin.toml.
     ("fixtures/zygo-marketplace", ("zygo-config",)),
@@ -196,6 +200,7 @@ ALONE_READS = (
     ("docs/premises.md", ("zygo-config", "zygo-core", "zygo-hooks", "zygo-proxy", "zygo-workspace")),
     ("docs/specs/2026-11-18-zygo-design.md", ("zygo-config",)),
     ("README.md", ("zygo-proxy",)),
+    ("fixtures/agy", ("zygo-launch",)),
     ("fixtures/claude-code", ("zygo-launch", "zygo-redact", "zygo-workspace")),
     ("fixtures/claude-code/hooks", ("zygo-work",)),
     ("fixtures/claude-code/q7", ("zygo-proxy",)),

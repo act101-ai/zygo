@@ -25,7 +25,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     release_source: Some(ReleaseSource { url: "https://registry.npmjs.org/@anthropic-ai/claude-code/latest", field: "version" }),
     status_line: true,
     hook_input,
-    dialect: Dialect::Anthropic,
+    dialect: Some(Dialect::Anthropic),
     request_class_header: Some("x-claude-code-request-class"),
     compaction_header: Some("x-claude-code-compaction"),
     agent_id_header: Some("x-claude-code-agent-id"),

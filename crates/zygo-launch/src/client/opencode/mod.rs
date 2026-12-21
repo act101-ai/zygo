@@ -190,11 +190,56 @@ fn token_ref(t: &Path) -> anyhow::Result<String> {
     Ok(format!("{{file:{p}}}"))
 }
 
+fn merge_inline(user: &mut Value, zygo: Value) {
+    match (user, zygo) {
+        (Value::Object(user), Value::Object(zygo)) => {
+            for (key, value) in zygo {
+                merge_inline(user.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (Value::Array(user), Value::Array(zygo)) => user.extend(zygo),
+        (user, zygo) => *user = zygo,
+    }
+}
+
+/// OpenCode model string for `role`, appending `#<effort>` for built-in roles (D15, D17; verified on OpenCode v2.4.3,
+/// `fixtures/opencode/role-effort.json`). Custom roles stay plain `zygo/<role>`.
+fn role_model(ctx: &LaunchCtx, role: &str) -> String {
+    match crate::client::role_effort_for(ctx, role) {
+        Some(effort) => format!("zygo/{role}#{}", effort.as_str()),
+        None => format!("zygo/{role}"),
+    }
+}
+
 /// The inline config in OpenCode 2's native keys (V§6.2.1): `providers`, `policies`, `agents`, `mcp.servers`, `commands`,
 /// `plugins`, `skills`.
 /// `pick` is the TUI pick of V§6.3.2 (model, agent), as typed: the model goes into `model` and into the model of the
 /// default agent (the picked agent, else the inline `default_agent`); the agent goes into `default_agent`.
-fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(Option<String>, Option<String>)) -> Value {
+fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: Option<&str>, pick: &(Option<String>, Option<String>)) -> Value {
+    let Some(proxy) = &ctx.proxy else {
+        let mut servers = d.mcp.clone();
+        servers.insert(
+            "zygo".into(),
+            json!({ "type": "local", "command": [zygo, "mcp", "--agent", this_client().spec().id], "codemode": false, "protocol": "legacy" }),
+        );
+        let mut cfg = json!({
+            "$schema": "https://opencode.ai/config.json",
+            "agents": d.agents,
+            "mcp": { "servers": servers },
+            "plugins": d.plugins,
+            "skills": d.skills,
+        });
+        if !d.commands.is_empty() {
+            cfg["commands"] = json!(d.commands);
+        }
+        if let Some(model) = &pick.0 {
+            cfg["model"] = json!(model);
+        }
+        if let Some(agent) = &pick.1 {
+            cfg["default_agent"] = json!(agent);
+        }
+        return cfg;
+    };
     let c = &ctx.config;
     let mut headers = Map::new();
     headers.insert("X-Zygo-Session".into(), json!(ctx.session));
@@ -217,7 +262,11 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(O
     // V§6.3.2 (premise (c), OpenCode 2.4.3): a pick `zygo/<role>@<provider>` is a model key of its own; OpenCode sends the
     // key as the request model, where the proxy reads the pin.
     let typed = pick.0.as_deref().or_else(|| model_flags(&ctx.args).0);
-    if let Some(key) = typed.and_then(|m| m.strip_prefix("zygo/")).filter(|k| zygo_config::pin::parse(k).provider.is_some_and(|p| !p.is_empty())) {
+    if let Some(key) = typed
+        .and_then(|m| m.strip_prefix("zygo/"))
+        .map(|m| m.split('#').next().unwrap_or(m))
+        .filter(|k| zygo_config::pin::parse(k).provider.is_some_and(|p| !p.is_empty()))
+    {
         if let Some(mut entry) = models.get(&zygo_config::pin::parse(key).model).cloned() {
             entry["name"] = json!(key);
             models.insert(key.to_string(), entry);
@@ -228,7 +277,7 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(O
     let mut agent = Map::new();
     for (name, role, primary) in BUILTIN {
         if c.roles.contains_key(role) {
-            let mut a = json!({ "model": format!("zygo/{role}") });
+            let mut a = json!({ "model": role_model(ctx, role) });
             if !primary && let Some(n) = cap {
                 a["steps"] = json!(n);
             }
@@ -239,13 +288,13 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(O
         }
     }
     let title = if c.roles.contains_key("read") { "read" } else { &c.main_role };
-    agent.insert("title".into(), json!({ "model": format!("zygo/{title}") }));
+    agent.insert("title".into(), json!({ "model": role_model(ctx, title) }));
     // ST4 verified (`docs/premises.md`, session text design T§7.2 item 3): `system` is the role prompt only; the
     // plugin's system-prompt transform gives the mechanics text (`--event subagent`).
     let roles = c.roles.iter().map(|(k, r)| (k, &r.description, &r.prompt)).chain(c.custom_roles.iter().map(|(k, r)| (k, &r.description, &r.prompt)));
     for (role, description, prompt) in roles.filter(|(k, _, _)| **k != c.main_role) {
         let key = format!("zygo-{role}");
-        let mut a = json!({ "mode": "subagent", "description": description, "system": prompt, "model": format!("zygo/{role}") });
+        let mut a = json!({ "mode": "subagent", "description": description, "system": prompt, "model": role_model(ctx, role) });
         if let Some(n) = cap {
             a["steps"] = json!(n);
         }
@@ -264,7 +313,7 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(O
     servers.extend(d.mcp.clone());
     let mut cfg = json!({
         "$schema": "https://opencode.ai/config.json",
-        "model": format!("zygo/{}", c.main_role),
+        "model": role_model(ctx, &c.main_role),
         "policies": [
             { "action": "provider.use", "resource": "*", "effect": "deny" },
             { "action": "provider.use", "resource": "zygo", "effect": "allow" },
@@ -273,7 +322,7 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(O
             "package": "aisdk:@ai-sdk/anthropic",
             "name": "zygo",
             "settings": {
-                "baseURL": format!("{}/anthropic/v1", ctx.proxy_url.as_str().trim_end_matches('/')),
+                "baseURL": format!("{}/anthropic/v1", proxy.url.as_str().trim_end_matches('/')),
                 "apiKey": key,
             },
             "headers": headers,
@@ -290,7 +339,7 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(O
     } else if let Some(build) = cfg["agents"].as_object_mut().and_then(|a| a.get_mut("build")) {
         // When main_role is neither lead nor plan, OpenCode defaults to `build`; prevent `agents.build.model`
         // from silently overriding `cfg["model"]` with `zygo/lead`.
-        build["model"] = json!(format!("zygo/{}", c.main_role));
+        build["model"] = json!(role_model(ctx, &c.main_role));
     }
     // V§6.3.2 (D61 g): the TUI pick, as typed; with no agent pick and no inline `default_agent`, only `model`.
     let (model, agent) = pick;
@@ -398,11 +447,12 @@ fn abs(dir: &Path, rel: &str) -> String {
 /// The skills, agents, commands, MCP servers and plugin files of the delivered plugins in the OpenCode forms of §15.3,
 /// written under `dir` and added to `d`; the first plugin to hold a key keeps it. The client plugin `zygo:zygo` is a
 /// delivered plugin (MK§6.7); OpenCode takes its skills only, since zygo handles the slash commands itself.
-fn deliver(ctx: &LaunchCtx, dir: &Path, d: &mut Delivery) -> anyhow::Result<()> {
+fn deliver(ctx: &LaunchCtx, dir: &Path, d: &mut Delivery) -> anyhow::Result<BTreeSet<String>> {
+    let mut installed = BTreeSet::new();
     let delivered = ctx.plugins.get::<Delivered>();
     let Some(x) = delivered else {
         d.partial = true;
-        return Ok(());
+        return Ok(installed);
     };
     d.lines.extend(x.lines.iter().cloned());
     d.log.extend(x.details.iter().cloned());
@@ -417,8 +467,9 @@ fn deliver(ctx: &LaunchCtx, dir: &Path, d: &mut Delivery) -> anyhow::Result<()> 
         };
         let files = if is_client_plugin(&p.id) { files.into_iter().filter(|(r, _, _)| r.starts_with("skills/")).collect() } else { files };
         install_plugin(dir, &p.id.to_string(), &p.id.plugin, &files, search, &mut claimed, d)?;
+        installed.insert(p.id.to_string());
     }
-    Ok(())
+    Ok(installed)
 }
 
 /// The client plugin `zygo` of the built-in marketplace.
@@ -585,6 +636,27 @@ fn model_flags(args: &[String]) -> (Option<&str>, Option<&str>) {
     (model, agent)
 }
 
+/// Replace each placeholder once in a single left-to-right pass so inserted values are never re-scanned.
+fn render_template(template: &str, pairs: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    let mut used = vec![false; pairs.len()];
+    while let Some((idx, pos, key, val)) = pairs
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !used[*i])
+        .filter_map(|(i, (k, v))| rest.find(k).map(|p| (i, p, *k, *v)))
+        .min_by_key(|(_, p, _, _)| *p)
+    {
+        out.push_str(&rest[..pos]);
+        out.push_str(val);
+        rest = &rest[pos + key.len()..];
+        used[idx] = true;
+    }
+    out.push_str(rest);
+    out
+}
+
 impl AgentAdapter for OpenCode {
     fn agent(&self) -> Agent {
         this_client()
@@ -598,11 +670,14 @@ impl AgentAdapter for OpenCode {
     fn picked_model(&self, args: &[String]) -> Option<String> {
         self.picked_pin(args).map(|m| zygo_config::pin::parse(&m).model)
     }
-    /// The model flag without its `zygo/` provider prefix and with its pin (A§5.3), else the role of the agent flag.
+    /// The model flag without its `zygo/` provider prefix or `#<effort>` suffix and with its pin (A§5.3), else the role of the agent flag.
     fn picked_pin(&self, args: &[String]) -> Option<String> {
         match model_flags(args) {
             // The value itself goes on as typed (A§5.3).
-            (Some(m), _) => Some(m.strip_prefix("zygo/").unwrap_or(m).to_string()),
+            (Some(m), _) => {
+                let s = m.strip_prefix("zygo/").unwrap_or(m);
+                Some(s.split('#').next().unwrap_or(s).to_string())
+            }
             (None, Some(a)) => Some(role_of_agent(a).to_string()),
             _ => None,
         }
@@ -610,11 +685,13 @@ impl AgentAdapter for OpenCode {
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec> {
         let zygo = self.zygo.to_str().filter(|z| !z.is_empty()).ok_or_else(|| anyhow!("cannot find the path of the running zygo binary"))?;
         ctx.session_dir.root.to_str().ok_or_else(|| anyhow!("cannot use the session directory path: it is not valid UTF-8"))?;
-        let key = token_ref(&ctx.session_dir.token())?;
+        let key = ctx.proxy.as_ref().map(|_| token_ref(&ctx.session_dir.token())).transpose()?;
         let dir = ctx.session_dir.root.join("opencode");
         std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
         let path = serde_json::to_string(zygo)?;
-        write_file(&dir, PLUGIN_FILE, PLUGIN.replacen("__ZYGO_PATH__", &path, 1).as_bytes(), false)?;
+        let style = serde_json::to_string(&ctx.plugins.resolved_style().map(|s| &s.body))?;
+        let plugin = render_template(PLUGIN, &[("__ZYGO_PATH__", &path), ("__ZYGO_STYLE__", &style)]);
+        write_file(&dir, PLUGIN_FILE, plugin.as_bytes(), false)?;
         if !ctx.plugins.is_none() && ctx.plugins.get::<Delivered>().is_none() {
             bail!("OpenCode takes delivered plugins, not a snapshot");
         }
@@ -622,11 +699,13 @@ impl AgentAdapter for OpenCode {
         // PH§6.3 row "Hook": the hooks of the session's zygo plugins, in a plugin of their own after the zygo plugin.
         let hooks = crate::client::plugin_hooks(&ctx.session_dir);
         if !hooks.names.is_empty() {
-            let text = PLUGIN_HOOKS.replacen("__ZYGO_PATH__", &path, 1).replacen("__ZYGO_PLUGIN_HOOKS__", &serde_json::to_string(&hooks.names)?, 1);
+            let hooks_json = serde_json::to_string(&hooks.names)?;
+            let text = render_template(PLUGIN_HOOKS, &[("__ZYGO_PATH__", &path), ("__ZYGO_PLUGIN_HOOKS__", &hooks_json)]);
             write_file(&dir, PLUGIN_HOOKS_FILE, text.as_bytes(), false)?;
             d.plugins.push(abs(&dir, PLUGIN_HOOKS_FILE.trim_end_matches("/index.js")));
         }
-        deliver(ctx, &dir, &mut d)?;
+        let installed = deliver(ctx, &dir, &mut d)?;
+        crate::adapter::retain_work_size_from(&ctx.session_dir, &installed);
         let mut log = std::mem::take(&mut d.log);
         log.extend(hooks.log);
         let mut lines = std::mem::take(&mut d.lines);
@@ -644,7 +723,18 @@ impl AgentAdapter for OpenCode {
         }
         // After `place_auto`, so zygo writes `--standalone --auto` (V§6.3.3).
         place_standalone(&mut args);
-        let cfg = inline_config(ctx, zygo, &d, &key, &pick);
+        let mut cfg = inline_config(ctx, zygo, &d, key.as_deref(), &pick);
+        if ctx.proxy.is_none()
+            && let Some(raw) = ctx.env.get("OPENCODE_CONFIG_CONTENT")
+        {
+            let mut user: Value = serde_json::from_str(raw.to_str().ok_or_else(|| anyhow!("OpenCode inline config is not UTF-8"))?)
+                .context("invalid OpenCode inline config")?;
+            if !user.is_object() {
+                bail!("OpenCode inline config must be an object");
+            }
+            merge_inline(&mut user, cfg);
+            cfg = user;
+        }
         Ok(ChildSpec {
             args,
             // V§6.1.4, V-D5, V-G4: no `OPENCODE_CONFIG_DIR`, so OpenCode keeps the user's own config folder.
@@ -1203,5 +1293,18 @@ mod tests {
         assert_eq!(token_ref(Path::new("/h/a b/S1/token")).unwrap(), "{file:/h/a b/S1/token}");
         let e = token_ref(Path::new(r"/h/a\b/token")).unwrap_err().to_string();
         assert!(e.contains("cannot reference the session token file") && e.contains("its path holds"), "{e}");
+    }
+
+    #[test]
+    fn render_template_does_not_rescan_inserted_values() {
+        let rendered = render_template(
+            "const A = __ZYGO_PATH__; const B = __ZYGO_STYLE__; const C = __ZYGO_PLUGIN_HOOKS__;",
+            &[
+                ("__ZYGO_PATH__", r#""/tmp/__ZYGO_STYLE__/__ZYGO_PLUGIN_HOOKS__/zygo""#),
+                ("__ZYGO_STYLE__", r#""use __ZYGO_PATH__""#),
+                ("__ZYGO_PLUGIN_HOOKS__", r#"["h1"]"#),
+            ],
+        );
+        assert_eq!(rendered, r#"const A = "/tmp/__ZYGO_STYLE__/__ZYGO_PLUGIN_HOOKS__/zygo"; const B = "use __ZYGO_PATH__"; const C = ["h1"];"#);
     }
 }

@@ -35,7 +35,7 @@ fn an_unlisted_client_is_hidden_from_help() {
         let cmd = hide_unlisted(cli_command(), &[&copy]);
         assert!(cmd.find_subcommand(a.spec().verb).expect("a subcommand per client").is_hide_set(), "{a}");
         assert!(!help_lists(&cmd, a.spec().verb), "{a}");
-        for b in Agent::ALL.into_iter().filter(|b| *b != a) {
+        for b in Agent::ALL.into_iter().filter(|b| *b != a && b.spec().supported) {
             assert!(help_lists(&cmd, b.spec().verb), "{a}: {b} stays");
         }
         checked += 1;
@@ -50,7 +50,8 @@ fn zygo_doctor_omits_an_unlisted_client() {
     for a in Agent::ALL {
         let copy = below_bar(a);
         let specs: Vec<&ClientSpec> = Agent::ALL.iter().map(|b| if *b == a { &copy } else { b.spec() }).collect();
-        let want: Vec<String> = Agent::ALL.into_iter().filter(|b| *b != a).map(|b| format!("agent {}: not found", b.spec().id)).collect();
+        let want: Vec<String> =
+            Agent::ALL.into_iter().filter(|b| *b != a && b.spec().supported).map(|b| format!("agent {}: not found", b.spec().id)).collect();
         assert_eq!(agent_lines(&specs, &|_| Probe::NotFound), want, "{a}");
         checked += 1;
     }
@@ -58,13 +59,17 @@ fn zygo_doctor_omits_an_unlisted_client() {
     assert!(checked > 0);
 }
 
-#[test] // K§6.2.7, K-D3: both shipped clients stay listed: in the help, not hidden, and in the doctor report
+#[test] // K§6.2.7, K-D3: both shipped supported clients stay listed: in the help, not hidden, and in the doctor report
 fn both_shipped_clients_stay_listed() {
     let cmd = cli_command();
     for a in Agent::ALL {
-        assert!(listed(a.spec()), "{a}");
-        assert!(!cmd.find_subcommand(a.spec().verb).expect("a subcommand per client").is_hide_set(), "{a}");
-        assert!(help_lists(&cmd, a.spec().verb), "{a}");
+        if a.spec().supported {
+            assert!(listed(a.spec()), "{a}");
+            assert!(!cmd.find_subcommand(a.spec().verb).expect("a subcommand per client").is_hide_set(), "{a}");
+            assert!(help_lists(&cmd, a.spec().verb), "{a}");
+        } else {
+            assert!(!listed(a.spec()), "{a}");
+        }
     }
     let specs: Vec<&ClientSpec> = Agent::ALL.iter().map(|a| a.spec()).collect();
     assert_eq!(agent_lines(&specs, &|_| Probe::NotFound), ["agent claude-code: not found", "agent opencode: not found"]);

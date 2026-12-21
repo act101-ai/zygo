@@ -1,0 +1,711 @@
+#[path = "stub_agent/harness.rs"]
+mod harness;
+
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use zygo_core::{paths::Paths, session_dir::SessionDir, session_view::SessionView, Agent, Transport};
+use zygo_launch::{env::Env, LaunchCtx, PluginValue};
+
+#[test]
+fn agy_callbacks_native_evidence_keeps_unverified_events_distinct() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/agy/callbacks.json")).unwrap();
+    assert_eq!(fixture["version"], "1.6.1");
+    let calls = fixture["headless_round_four"]["observed_calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 2);
+    for call in calls {
+        assert_eq!(call["method"], "tools/call");
+        assert_eq!(call["conversation"], call["conversation_metadata"]);
+        assert_eq!(call["conversation"], call["root_conversation_metadata"]);
+        assert_eq!(call["reply_text"], call["client_tool_output"]);
+    }
+    assert_ne!(calls[0]["conversation"], calls[1]["conversation"]);
+    assert!(fixture["tool_result_callback"].as_str().unwrap().starts_with("Not observed"));
+    assert!(fixture["lifecycle_callback"].as_str().unwrap().starts_with("Not observed"));
+}
+
+#[test]
+fn agy_mail_unverified_behaviors_are_not_mapped() {
+    use zygo_core::{client::TurnEnd, hook::HookReply};
+
+    let evidence: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/agy/mail.json")).unwrap();
+    assert_eq!(evidence["version"], "1.6.1");
+    assert_eq!(evidence["observations"]["idle_wake_available"], false);
+    assert_eq!(evidence["observations"]["turn_end_wiring"], "Unavailable");
+    assert!(evidence["idle_wake"].as_str().unwrap().starts_with("Not verified"));
+
+    let obs = &evidence["observations"];
+    let send = &obs["b_to_a_send"];
+    assert_eq!(send["tool"], "mail_send");
+    assert_eq!(send["to"], "member-a");
+    assert_eq!(send["is_error"], false);
+    assert_eq!(send["delivered_to_new"], true);
+
+    let reply = &obs["a_read_and_reply"];
+    assert_eq!(reply["distinct_conversation"], true);
+    assert_ne!(send["conversation"], reply["conversation"]);
+    assert_eq!(reply["read_tool"], "mail_read");
+    assert_eq!(reply["read_from"], "member-b");
+    assert_eq!(reply["reply_tool"], "mail_send");
+    assert_eq!(reply["reply_to"], "member-b");
+    assert_eq!(reply["delivered_to_new"], true);
+
+    let turn = &obs["turn_boundary_replay"];
+    assert_eq!(turn["same_conversation"], true);
+    assert_eq!(turn["same_run"], true);
+    assert_eq!(turn["first_stop"]["fullyIdle"], true);
+    assert_eq!(turn["first_stop"]["continuationActive"], false);
+    assert_eq!(turn["first_stop"]["terminationReason"], "NO_TOOL_CALL");
+    assert_eq!(turn["first_stop"]["decision"], "continue");
+    assert_eq!(turn["consumed_tool"], "mail_read");
+    assert_eq!(turn["consumed_from"], "member-a");
+    assert_eq!(turn["mail_new_after"], 0);
+    assert_eq!(turn["mail_cur_after"], 1);
+    assert_eq!(turn["final_stop"]["continuationActive"], true);
+    assert!(turn["final_stop"]["decision"].is_null());
+
+    let rejected = &obs["wrong_member_rejection"];
+    assert_ne!(rejected["presented_conversation"], reply["conversation"]);
+    for entry in rejected["mcp_rejected"].as_array().unwrap() {
+        assert_eq!(entry["code"], -32602);
+        assert!(entry["message"].as_str().unwrap().contains("AGY identity rejected"));
+    }
+
+    let spec = "agy".parse::<Agent>().unwrap().spec();
+    assert_eq!(spec.turn_end, TurnEnd::Unavailable);
+    assert_eq!(
+        (spec.hook_output)(&HookReply::Block { reason: turn["first_stop"]["reason"].as_str().unwrap(), suppress_prompt: false }),
+        serde_json::json!({"decision": "continue", "reason": turn["first_stop"]["reason"]})
+    );
+    assert_eq!((spec.hook_output)(&HookReply::Deny { reason: "x" }), serde_json::Value::Null);
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "mail");
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from("zygo"));
+    let child = adapter.build(&ctx).unwrap();
+    let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&child.args[1]).unwrap()).unwrap();
+    assert_eq!(settings.as_object().unwrap().len(), 1);
+    assert!(settings.get("statusLine").is_some());
+    assert!(!settings.to_string().contains("token"));
+    assert!(!settings.to_string().contains("127.0.0.1"));
+}
+
+#[test]
+fn agy_callbacks_repository_registration_schema() {
+    let registration: serde_json::Value = serde_json::from_str(include_str!("../../../.agents/mcp_config.json")).unwrap();
+    assert_eq!(registration, serde_json::json!({"mcpServers": {"zygo": {"command": "zygo", "args": ["mcp", "--agent", "agy"]}}}));
+}
+
+#[test]
+fn agy_callbacks_status_mapping_uses_observed_native_schema() {
+    let evidence: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/agy/callbacks.json")).unwrap();
+    assert_eq!(evidence["interactive_round_five"]["status_callback"]["observed"], true);
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "status");
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from("zygo"));
+    let child = adapter.build(&ctx).unwrap();
+    let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&child.args[1]).unwrap()).unwrap();
+    let status = &settings["statusLine"];
+    assert_eq!(status["type"], "command");
+    assert_eq!(status["enabled"], true);
+    let command = status["command"].as_str().unwrap();
+    assert!(command.contains(ctx.session_dir.root.to_str().unwrap()));
+    assert!(command.contains("ZYGO_AGENT=agy"));
+    assert!(command.ends_with(" hook statusline"));
+    assert_eq!(settings.as_object().unwrap().len(), 1);
+    assert!(evidence["tool_result_callback"].as_str().unwrap().starts_with("Not observed"));
+    assert!(evidence["lifecycle_callback"].as_str().unwrap().starts_with("Not observed"));
+}
+
+fn context(root: &std::path::Path, name: &str) -> LaunchCtx {
+    let paths = Paths {
+        config_file: root.join("config.toml"),
+        cache_dir: root.join("cache"),
+        data_dir: root.join("data"),
+        sessions_dir: root.join("sessions"),
+        marketplaces_dir: root.join("markets"),
+        plugin_store: root.join("plugins"),
+        approvals_file: root.join("approvals"),
+        usage_db: root.join("usage"),
+    };
+    let mut builtin = toml::Table::try_from(zygo_config::builtin::defaults()).unwrap();
+    builtin.remove("marketplace");
+    let cfg = Arc::new(zygo_config::load_with_builtin(&zygo_config::LoadContext { paths: paths.clone(), repo: None, team: None }, builtin).unwrap());
+    let session_dir = SessionDir::new(paths.sessions_dir.join(name));
+    session_dir.create().unwrap();
+    let config = zygo_proxy::session::SessionConfig {
+        main_role: cfg.config.main_role.clone(),
+        roles: cfg.config.role.clone(),
+        custom_roles: BTreeMap::new(),
+        models: vec![],
+        guards: cfg.config.guards.clone(),
+    };
+    LaunchCtx {
+        agent: "agy".parse::<Agent>().unwrap(),
+        program: PathBuf::from("agy"),
+        agent_version: "1.6.1".into(),
+        cfg,
+        profile: None,
+        session: name.into(),
+        session_dir,
+        transport: Transport::LocalOnly,
+        proxy: None,
+        role_effort: Default::default(),
+        config,
+        view: SessionView::default(),
+        effective_role: None,
+        repo: None,
+        work: None,
+        plugins: PluginValue::none(),
+        args: vec!["--model".into(), "native".into()],
+        yolo: false,
+        compact: None,
+        cwd: root.into(),
+        repo_root: None,
+        env: Env::default(),
+        paths,
+    }
+}
+
+fn recording_launch(rig: &harness::Rig, tweak: impl FnOnce(&mut zygo_launch::LaunchOpts)) -> harness::Run {
+    std::fs::copy(env!("CARGO_BIN_EXE_stub-agent"), rig.bin.join(format!("agy{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), rig.zygo.clone());
+    harness::launch(rig, adapter.as_ref(), "1.6.1", |opts| {
+        opts.env.0.push(("ZYGO_PREVIEW_CLIENT".into(), "agy".into()));
+        tweak(opts);
+    })
+}
+
+#[test]
+fn agy_launch_recording_fresh_and_resume() {
+    use zygo_launch::launcher::AgentSession;
+
+    let rig = harness::rig();
+    let fresh = recording_launch(&rig, |opts| opts.args = vec!["--model".into(), "native".into()]);
+    assert_eq!(fresh.code, 0, "{}", fresh.stderr);
+    assert!(fresh.outcome.spawned);
+    assert_eq!(&fresh.cap.argv[2..], ["--model", "native"]);
+    assert_eq!(fresh.cap.argv[0], "--settings");
+    assert_eq!(fresh.cap.settings["statusLine"]["enabled"], true);
+    assert!(!fresh.cap.settings.to_string().contains("token"));
+    assert!(!fresh.cap.settings.to_string().contains("127.0.0.1"));
+    #[cfg(unix)]
+    assert_eq!(fresh.cap.settings_mode, Some(0o600));
+    assert!(!fresh.cap.env.contains_key("ANTHROPIC_BASE_URL"));
+    assert!(!fresh.cap.env.contains_key("ANTHROPIC_AUTH_TOKEN"));
+    let first_settings = PathBuf::from(&fresh.cap.argv[1]);
+    assert!(!fresh.cap.session.contains_key("agy-identity"));
+    assert!(!fresh.cap.session.contains_key("token"));
+    assert!(!fresh.cap.session.contains_key("url"));
+
+    let id = "11111111-1111-4111-8111-111111111111";
+    let resumed = recording_launch(&rig, |opts| {
+        opts.agent_session = Some(AgentSession::Resume(id.into()));
+        opts.args = vec!["--model".into(), "native".into()];
+    });
+    assert_eq!(resumed.code, 0, "{}", resumed.stderr);
+    assert!(resumed.outcome.spawned);
+    assert_eq!(&resumed.cap.argv[2..], ["--conversation", id, "--model", "native"]);
+    let resumed_settings = PathBuf::from(&resumed.cap.argv[1]);
+    assert_ne!(first_settings, resumed_settings);
+    assert_eq!(resumed.cap.session.get("agy-identity").map(String::as_str), Some(id));
+    assert_ne!(fresh.cap.settings["statusLine"]["command"], resumed.cap.settings["statusLine"]["command"]);
+}
+
+#[test]
+fn agy_launch_recording_refuses_proxy_and_server() {
+    for server in [false, true] {
+        let rig = harness::rig();
+        let run = recording_launch(&rig, |opts| {
+            if server {
+                opts.server = Some("http://127.0.0.1:1".into());
+            } else {
+                opts.transport = Some(Transport::Proxy);
+            }
+        });
+        assert_eq!(run.code, 2, "{}", run.stderr);
+        assert!(!run.outcome.spawned);
+        assert!(run.cap.argv.is_empty());
+    }
+}
+
+#[test]
+fn agy_launch_recording_simultaneous_sessions() {
+    use std::time::Duration;
+
+    let rigs = [harness::rig(), harness::rig()];
+    let controls: Vec<_> = rigs.iter().map(|rig| rig.root.join("control")).collect();
+    let threads: Vec<_> = rigs
+        .into_iter()
+        .zip(controls.iter().cloned())
+        .map(|(rig, control)| {
+            std::thread::spawn(move || {
+                recording_launch(&rig, |opts| {
+                    opts.env.0.push(("ZYGO_STUB_CONTROL".into(), control.into_os_string()));
+                })
+            })
+        })
+        .collect();
+    let started: Vec<_> = controls.iter().map(|c| harness::stub_started(c, Duration::from_secs(3))).collect();
+    for control in &controls {
+        harness::stub_control(control, "exit 0").unwrap();
+    }
+    let runs: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+    assert!(started.iter().all(Option::is_some), "both children must be running at once");
+    for run in &runs {
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert!(run.outcome.spawned);
+    }
+    assert_ne!(runs[0].cap.argv[1], runs[1].cap.argv[1]);
+    assert_ne!(runs[0].cap.env.get("ZYGO_SESSION"), runs[1].cap.env.get("ZYGO_SESSION"));
+    assert_ne!(runs[0].cap.settings["statusLine"]["command"], runs[1].cap.settings["statusLine"]["command"]);
+}
+
+#[test]
+fn agy_launch_builds_private_independent_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from("zygo"));
+    let a = context(root.path(), "a");
+    let b = context(root.path(), "b");
+    let one = adapter.build(&a).unwrap();
+    let two = adapter.build(&b).unwrap();
+    assert_ne!(one.args[1], two.args[1]);
+    assert_eq!(&one.args[2..], ["--model", "native"]);
+    let content = std::fs::read(&one.args[1]).unwrap();
+    let settings: serde_json::Value = serde_json::from_slice(&content).unwrap();
+    assert_eq!(settings["statusLine"]["type"], "command");
+    assert_eq!(settings["statusLine"]["enabled"], true);
+    let command = settings["statusLine"]["command"].as_str().unwrap();
+    assert!(command.contains(a.session_dir.root.to_str().unwrap()));
+    let other: serde_json::Value = serde_json::from_slice(&std::fs::read(&two.args[1]).unwrap()).unwrap();
+    assert_ne!(settings["statusLine"]["command"], other["statusLine"]["command"]);
+    assert!(!String::from_utf8(content).unwrap().contains("token"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&one.args[1]).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn agy_launch_callback_runs_with_its_private_destination() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+
+    let root = tempfile::tempdir().unwrap();
+    let recorder = root.path().join("recorder");
+    std::fs::write(&recorder, "#!/bin/sh\nprintf '%s\\n%s\\n' \"$ZYGO_SESSION_DIR\" \"$ZYGO_AGENT\"\ncat\n").unwrap();
+    std::fs::set_permissions(&recorder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), recorder);
+    for name in ["a", "b"] {
+        let ctx = context(root.path(), name);
+        let child = adapter.build(&ctx).unwrap();
+        let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&child.args[1]).unwrap()).unwrap();
+        let command = settings["statusLine"]["command"].as_str().unwrap();
+        let mut process = Command::new("sh").arg("-c").arg(command).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        process.stdin.take().unwrap().write_all(b"callback payload").unwrap();
+        let output = process.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), format!("{}\nagy\ncallback payload", ctx.session_dir.root.display()));
+    }
+}
+
+#[test]
+fn agy_launch_identity_binds_once() {
+    let root = tempfile::tempdir().unwrap();
+    let sd = context(root.path(), "identity").session_dir;
+    let a = "11111111-1111-4111-8111-111111111111";
+    let b = "22222222-2222-4222-8222-222222222222";
+    assert_eq!(sd.agy_identity(), None);
+    assert!(!sd.bind_agy_identity("", "").unwrap());
+    assert!(!sd.bind_agy_identity(a, b).unwrap());
+    assert!(sd.bind_agy_identity(a, a).unwrap());
+    assert!(sd.bind_agy_identity(a, a).unwrap());
+    assert!(!sd.bind_agy_identity(b, b).unwrap());
+    assert_eq!(sd.agy_identity().as_deref(), Some(a));
+}
+
+#[test]
+fn agy_launch_identity_concurrent_binding() {
+    let root = tempfile::tempdir().unwrap();
+    let sd = context(root.path(), "race").session_dir;
+    let ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let threads: Vec<_> = ids
+        .into_iter()
+        .map(|id| {
+            let sd = sd.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                sd.bind_agy_identity(id, id).unwrap()
+            })
+        })
+        .collect();
+    assert_eq!(threads.into_iter().map(|t| t.join().unwrap()).filter(|won| *won).count(), 1);
+}
+
+#[test]
+fn agy_launch_rejects_proxy() {
+    let root = tempfile::tempdir().unwrap();
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::new());
+    let mut ctx = context(root.path(), "a");
+    ctx.transport = Transport::Proxy;
+    assert!(adapter.refusal(&ctx).is_some());
+    assert!(adapter.build(&ctx).is_err());
+    assert!(!ctx.session_dir.settings_json().exists());
+}
+
+#[test]
+fn agy_launch_merges_explicit_settings_and_replaces_status_line() {
+    let root = tempfile::tempdir().unwrap();
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from("zygo"));
+    let settings = root.path().join("native.json");
+    std::fs::write(&settings, r#"{"notifications":false,"statusLine":{"command":"foreign"}}"#).unwrap();
+    let mut ctx = context(root.path(), "a");
+    ctx.args = vec!["--settings".into(), settings.to_string_lossy().into_owned(), "--model".into(), "native".into()];
+    let child = adapter.build(&ctx).unwrap();
+    assert_eq!(&child.args[2..], ["--model", "native"]);
+    let merged: serde_json::Value = serde_json::from_slice(&std::fs::read(&child.args[1]).unwrap()).unwrap();
+    assert_eq!(merged["notifications"], false);
+    assert_eq!(merged["statusLine"]["enabled"], true);
+    assert!(merged["statusLine"]["command"].as_str().unwrap().contains("hook statusline"));
+    assert_eq!(std::fs::read_to_string(settings).unwrap(), r#"{"notifications":false,"statusLine":{"command":"foreign"}}"#);
+}
+
+#[test]
+fn agy_launch_registers_native_client() {
+    assert!("agy".parse::<zygo_core::client::Agent>().is_ok());
+}
+
+#[test]
+fn agy_launch_uses_native_resume_without_preassignment() {
+    let agent = "agy".parse::<zygo_core::client::Agent>().unwrap();
+    let adapter = zygo_launch::client::adapter_for(agent, std::path::PathBuf::from("zygo"));
+    assert_eq!(adapter.program(), "agy");
+    assert!(adapter.preassign_args("fresh").is_empty());
+    assert_eq!(adapter.resume_args("native-id"), vec!["--conversation", "native-id"]);
+    assert!(adapter.has_session_arg(&["--conversation".into(), "native-id".into()]));
+}
+
+#[test]
+fn agy_launch_resolves_transport_before_server_contact() {
+    use std::sync::Mutex;
+    use zygo_launch::{LaunchOpts, Launcher};
+
+    for (config, flag, pane, session, server, expected) in [
+        ("", None, None, None, None, 13),
+        ("[user]\ntransport = 'proxy'\n", None, None, None, None, 2),
+        ("[user]\ntransport = 'proxy'\n", Some(Transport::LocalOnly), None, None, None, 13),
+        ("", None, Some(Transport::Proxy), Some(Transport::LocalOnly), None, 13),
+        ("", Some(Transport::LocalOnly), None, Some(Transport::Proxy), None, 2),
+        ("", None, None, None, Some("http://127.0.0.1:1"), 2),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let ctx = context(root.path(), "setup");
+        std::fs::write(&ctx.paths.config_file, config).unwrap();
+        let mut opts = LaunchOpts::new(
+            Env(vec![("PATH".into(), root.path().as_os_str().into()), ("ZYGO_PREVIEW_CLIENT".into(), "agy".into())]),
+            root.path().into(),
+            ctx.paths.clone(),
+        );
+        let mut builtin = toml::Table::try_from(zygo_config::builtin::defaults()).unwrap();
+        builtin.remove("marketplace");
+        opts.builtin = Some(builtin);
+        opts.transport = flag;
+        opts.pane_transport = pane;
+        opts.transport_override = session;
+        opts.server = server.map(str::to_owned);
+        let stderr = Arc::new(Mutex::new(Vec::new()));
+        opts.stderr = Some(stderr.clone());
+        let agent = "agy".parse().unwrap();
+        let outcome = Launcher::run(zygo_launch::client::adapter_for(agent, PathBuf::from("zygo")).as_ref(), opts);
+        assert_eq!(outcome.code, expected, "{}", String::from_utf8_lossy(&stderr.lock().unwrap()));
+        assert!(!outcome.spawned);
+        assert_eq!(std::fs::read_dir(&ctx.paths.sessions_dir).unwrap().count(), 1);
+    }
+}
+
+fn agy_style_fixture() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../fixtures/agy/style.json")).unwrap()
+}
+
+fn write_agy_style(dir: &zygo_core::session_dir::SessionDir, native_name: &str, body: &str) {
+    zygo_launch::client::agy::write_session_style(dir, native_name, body).unwrap();
+}
+
+fn transcript_entry(source: &str, kind: &str, content: &str) -> String {
+    serde_json::json!({"source": source, "type": kind, "status": "DONE", "content": content}).to_string()
+}
+
+fn pre_invocation_payload(conv: &str, root: &str, transcript: &std::path::Path) -> serde_json::Value {
+    serde_json::json!({
+        "hookEventName": "PreInvocation",
+        "conversationId": conv,
+        "rootConversationId": root,
+        "transcriptPath": transcript.to_string_lossy(),
+        "initialNumSteps": 1,
+        "invocationNum": 0
+    })
+}
+
+fn count_active_style_steps(transcript: &str, marker: &str) -> usize {
+    let mut count = 0;
+    for line in transcript.lines() {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        if entry["type"] == "CHECKPOINT" {
+            count = 0;
+        } else if entry["source"] == "SYSTEM_SDK"
+            && entry["type"] == "SYSTEM_MESSAGE"
+            && entry["content"].as_str().is_some_and(|c| c.contains(marker))
+        {
+            count += 1;
+        }
+    }
+    count
+}
+
+#[test]
+fn agy_style_hook_output_matches_verified_native_wire_format() {
+    use zygo_core::hook::HookReply;
+
+    let evidence = agy_style_fixture();
+    assert_eq!(evidence["version"], "1.6.1");
+    let expected = &evidence["wire_contract"]["accepted_output_shape"];
+    assert_eq!(expected, &serde_json::json!({"injectSteps": [{"systemMessage": {"systemMessage": "<style-text>"}}]}));
+
+    let spec = "agy".parse::<Agent>().unwrap().spec();
+    let got = (spec.hook_output)(&HookReply::Context { event: "PreInvocation", text: "<style-text>" });
+    assert_eq!(&got, expected);
+}
+
+#[test]
+fn agy_style_startup_injects_once_and_preserves_instructions() {
+    let evidence = agy_style_fixture();
+    let obs = &evidence["observations"]["startup"];
+    assert_eq!(obs["injected"], true);
+    assert_eq!(obs["model_reported_active_markers"], 1);
+    assert_eq!(obs["project_marker_visible"], true);
+    assert_eq!(obs["coding_instructions_active"], true);
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-startup");
+    write_agy_style(&ctx.session_dir, "zygo:concise", "STYLE_MK_A4_R1: concise bullet style");
+    let tx = root.path().join("transcript.jsonl");
+    std::fs::write(&tx, format!("{}\n", transcript_entry("USER_EXPLICIT", "USER_INPUT", "hello"))).unwrap();
+
+    let conv = "11111111-1111-4111-8111-111111111111";
+    let reply = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx))
+        .expect("startup main invocation must inject selected style");
+    let text = reply["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().expect("native injectSteps systemMessage shape");
+    assert!(text.contains("STYLE_MK_A4_R1: concise bullet style"));
+}
+
+#[test]
+fn agy_style_resume_skips_active_copy_without_duplicating() {
+    let evidence = agy_style_fixture();
+    let obs = &evidence["observations"]["resume"];
+    assert_eq!(obs["injected"], false);
+    assert_eq!(obs["model_reported_active_markers"], 1);
+    assert_eq!(obs["transcript_system_sdk_total"], 1);
+    assert_eq!(obs["project_marker_visible"], true);
+    assert_eq!(obs["coding_instructions_active"], true);
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-resume");
+    let body = "STYLE_MK_A4_R1: concise bullet style";
+    write_agy_style(&ctx.session_dir, "zygo:concise", body);
+    let tx = root.path().join("transcript.jsonl");
+    let conv = "11111111-1111-4111-8111-111111111111";
+
+    let first = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx))
+        .expect("first invocation injects");
+    let injected_text = first["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap();
+    let transcript = format!(
+        "{}\n{}\n",
+        transcript_entry("USER_EXPLICIT", "USER_INPUT", "turn 1"),
+        transcript_entry("SYSTEM_SDK", "SYSTEM_MESSAGE", injected_text)
+    );
+    std::fs::write(&tx, &transcript).unwrap();
+
+    let resumed = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx));
+    assert!(resumed.is_none(), "resume with active style must not inject a second copy");
+    let marker = zygo_launch::client::agy::style_marker("zygo:concise", body);
+    assert_eq!(count_active_style_steps(&transcript, &marker), 1);
+}
+
+#[test]
+fn agy_style_compaction_checkpoint_restores_dropped_style() {
+    let evidence = agy_style_fixture();
+    assert_eq!(evidence["observations"]["compaction_without_restore"]["model_reported_active_system_messages"], 0);
+    assert_eq!(evidence["observations"]["compaction_without_restore"]["transcript_system_sdk_after_checkpoint"], 0);
+    assert_eq!(evidence["observations"]["compaction_with_restore"]["injected_after_checkpoint"], true);
+    assert_eq!(evidence["observations"]["compaction_with_restore"]["model_reported_active_markers"], 1);
+    assert_eq!(evidence["observations"]["post_compaction_next_turn"]["injected"], false);
+    assert_eq!(evidence["observations"]["post_compaction_next_turn"]["model_reported_active_markers"], 1);
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-compact");
+    let body = "STYLE_MK_A4_R1: concise bullet style";
+    write_agy_style(&ctx.session_dir, "zygo:concise", body);
+    let tx = root.path().join("transcript.jsonl");
+    let conv = "11111111-1111-4111-8111-111111111111";
+
+    let first = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx)).unwrap();
+    let injected_text = first["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap();
+    let marker = zygo_launch::client::agy::style_marker("zygo:concise", body);
+
+    // Even when the marker appears inside CHECKPOINT historical summary text, it is not an active SYSTEM_SDK step.
+    let after_compact = format!(
+        "{}\n{}\n{}\n",
+        transcript_entry("SYSTEM_SDK", "SYSTEM_MESSAGE", injected_text),
+        transcript_entry("SYSTEM", "CHECKPOINT", &format!("# Resuming from a compaction\n{injected_text}")),
+        transcript_entry("USER_EXPLICIT", "USER_INPUT", "continue after compact")
+    );
+    std::fs::write(&tx, &after_compact).unwrap();
+    assert_eq!(count_active_style_steps(&after_compact, &marker), 0);
+
+    let restored = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx))
+        .expect("compaction checkpoint must restore dropped style");
+    let restored_text = restored["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap();
+    let after_restore = format!("{after_compact}{}\n", transcript_entry("SYSTEM_SDK", "SYSTEM_MESSAGE", restored_text));
+    std::fs::write(&tx, &after_restore).unwrap();
+    assert_eq!(count_active_style_steps(&after_restore, &marker), 1);
+
+    let next_turn = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx));
+    assert!(next_turn.is_none(), "post-compaction turn with restored copy must not duplicate");
+}
+
+#[test]
+fn agy_style_duplicate_control_and_style_switch() {
+    let evidence = agy_style_fixture();
+    let dup = &evidence["observations"]["duplicate_control"];
+    assert_eq!(dup["turn_1"]["model_reported_active_markers"], 1);
+    assert_eq!(dup["turn_2"]["model_reported_active_markers"], 2);
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-switch");
+    let tx = root.path().join("transcript.jsonl");
+    let conv = "11111111-1111-4111-8111-111111111111";
+
+    write_agy_style(&ctx.session_dir, "zygo:one", "style one body");
+    let first = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx)).unwrap();
+    let first_text = first["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap();
+    std::fs::write(&tx, format!("{}\n", transcript_entry("SYSTEM_SDK", "SYSTEM_MESSAGE", first_text))).unwrap();
+
+    // Non-SDK SYSTEM_MESSAGE or USER_INPUT containing the new marker must not suppress injection.
+    write_agy_style(&ctx.session_dir, "zygo:two", "style two body");
+    let second_marker = zygo_launch::client::agy::style_marker("zygo:two", "style two body");
+    std::fs::write(
+        &tx,
+        format!(
+            "{}\n{}\n{}\n",
+            transcript_entry("SYSTEM_SDK", "SYSTEM_MESSAGE", first_text),
+            transcript_entry("USER_EXPLICIT", "USER_INPUT", &second_marker),
+            transcript_entry("SYSTEM", "SYSTEM_MESSAGE", &second_marker),
+        ),
+    )
+    .unwrap();
+
+    let switched = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx))
+        .expect("switching style must inject the new style marker");
+    assert!(switched["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap().contains(&second_marker));
+}
+
+#[test]
+fn agy_style_none_emits_zero_markers_and_clears_stale_file() {
+    let evidence = agy_style_fixture();
+    let obs = &evidence["observations"]["none"];
+    assert_eq!(obs["injected"], false);
+    assert_eq!(obs["model_reported_active_markers"], 0);
+    assert_eq!(obs["transcript_system_sdk_after_checkpoint"], 0);
+    assert_eq!(obs["project_marker_visible"], true);
+    assert_eq!(obs["coding_instructions_active"], true);
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-none");
+    write_agy_style(&ctx.session_dir, "zygo:stale", "stale style");
+    let style_file = ctx.session_dir.root.join("agy-style.json");
+    assert!(style_file.exists());
+
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from("zygo"));
+    let _child = adapter.build(&ctx).unwrap();
+    assert!(!style_file.exists(), "none style build must remove any stale agy-style.json");
+
+    let tx = root.path().join("transcript.jsonl");
+    let conv = "11111111-1111-4111-8111-111111111111";
+    assert!(zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx)).is_none());
+}
+
+#[test]
+fn agy_style_child_subagent_receives_zero_markers() {
+    let evidence = agy_style_fixture();
+    let obs = &evidence["observations"]["child_context"];
+    assert_eq!(obs["child_is_main"], false);
+    assert_eq!(obs["child_injected"], false);
+    assert_eq!(obs["child_reported_markers"], 0);
+    assert_eq!(obs["child_reported_token"], "NONE");
+    assert_eq!(obs["child_project_marker_visible"], true);
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-child");
+    write_agy_style(&ctx.session_dir, "zygo:concise", "STYLE_MK_A4_R1: concise bullet style");
+    let tx = root.path().join("child-transcript.jsonl");
+    let parent = "11111111-1111-4111-8111-111111111111";
+    let child = "22222222-2222-4222-8222-222222222222";
+    assert!(
+        zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(child, parent, &tx)).is_none(),
+        "child subagent must receive zero style markers"
+    );
+    assert!(
+        zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload("", parent, &tx)).is_none(),
+        "empty conversationId must receive zero style markers"
+    );
+    assert!(
+        zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(parent, "", &tx)).is_none(),
+        "empty rootConversationId must receive zero style markers"
+    );
+}
+
+#[test]
+fn agy_style_delivery_resolves_approved_style_and_diagnostics() {
+    use zygo_launch::adapter::PluginRequest;
+    use zygo_plugins::select::{Selection, StyleRequest};
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-deliver");
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from("zygo"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+
+    let off = adapter.deliver_plugins(&PluginRequest {
+        paths: &ctx.paths,
+        session_dir: &ctx.session_dir,
+        selection: &Selection { output_style: StyleRequest::Off, ..Selection::default() },
+        search: None,
+        deadline,
+        work_size: None,
+    });
+    assert!(off.value.is_none());
+    assert!(off.value.resolved_style().is_none());
+    assert!(off.lines.is_empty());
+    assert!(!off.navigation);
+    assert!(off.navigation_plugin.is_none());
+
+    let missing = adapter.deliver_plugins(&PluginRequest {
+        paths: &ctx.paths,
+        session_dir: &ctx.session_dir,
+        selection: &Selection {
+            output_style: StyleRequest::Named { text: "zygo:missing-style".into(), key: "output_style".into() },
+            ..Selection::default()
+        },
+        search: None,
+        deadline,
+        work_size: None,
+    });
+    assert!(missing.value.is_none());
+    assert!(missing.value.resolved_style().is_none());
+    assert!(!missing.navigation);
+    assert!(missing.navigation_plugin.is_none());
+    assert_eq!(missing.lines.len(), 1);
+    assert!(missing.lines[0].contains("not delivered"), "{:?}", missing.lines);
+}

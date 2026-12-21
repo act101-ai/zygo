@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::zcore::hook::HookReply;
 
+mod antigravity;
 mod claude_code;
 pub mod opencode;
 
@@ -44,10 +45,10 @@ pub mod opencode;
 /// ```
 /// use zygo_workspace::zcore::Agent;
 ///
-/// assert_eq!(Agent::ALL.map(|a| a.as_str()), ["claude-code", "opencode"]);
+/// assert_eq!(Agent::ALL.map(|a| a.as_str()), ["agy", "claude-code", "opencode"]);
 /// assert_eq!(Agent::ALL.map(|a| a.as_str().parse::<Agent>().unwrap()), Agent::ALL);
 /// assert_ne!(Agent::ALL[0], Agent::ALL[1]);
-/// assert_eq!(Agent::ALL.map(|a| format!("{a:?}")), ["ClaudeCode", "OpenCode"]);
+/// assert_eq!(Agent::ALL.map(|a| format!("{a:?}")), ["Antigravity", "ClaudeCode", "OpenCode"]);
 /// assert_eq!(format!("{:?}", Some(Agent::DEFAULT)), "Some(ClaudeCode)");
 /// ```
 ///
@@ -190,6 +191,7 @@ macro_rules! agents {
 }
 
 agents! {
+    Antigravity,
     ClaudeCode,
     OpenCode,
 }
@@ -257,7 +259,7 @@ pub struct ClientSpec {
     /// Turns the client's hook JSON into the common (Claude Code) form.
     pub hook_input: fn(Value) -> Value,
     /// The client's model API dialect.
-    pub dialect: Dialect,
+    pub dialect: Option<Dialect>,
     /// The request-class header (`main` marks a main-loop request).
     pub request_class_header: Option<&'static str>,
     /// The header whose presence marks a compaction request.
@@ -387,6 +389,8 @@ pub enum TurnEnd {
     /// A turn end with no block (ML-10 D1): the turn end schedules try 1 of the mail wake, which wakes the member
     /// while `new/` holds an id that this launch has not announced (M§7.3).
     Wake,
+    /// The client does not provide a turn-end event.
+    Unavailable,
 }
 
 /// How the launcher delivers the session's plugins to a client (K§6.1.2 concern 6).
@@ -397,6 +401,8 @@ pub enum PluginForm {
     /// The approved store plugins, read under the shared store lock and converted by the adapter to the client's
     /// own forms (§15.3).
     Converted,
+    /// No plugin delivery mechanism is available.
+    Unavailable,
 }
 
 /// Whether the compaction window of a live session can change (K§6.1.2 concern 10).
@@ -471,6 +477,8 @@ pub enum SessionText {
     StartHook,
     /// On every model request, as plain text that the client's plugin adds.
     PerRequest,
+    /// The client has no session-text delivery surface.
+    Unavailable,
 }
 
 /// One row of the alias sentence (§8.6 item 5): a model alias and the subagent it names.
@@ -496,6 +504,7 @@ impl Agent {
     /// This client's descriptor.
     pub const fn spec(self) -> &'static ClientSpec {
         match self.0 {
+            Kind::Antigravity => &antigravity::SPEC,
             Kind::ClaudeCode => &claude_code::SPEC,
             Kind::OpenCode => &opencode::SPEC,
         }
@@ -504,8 +513,9 @@ impl Agent {
     /// The position of this client in `ALL`; the exhaustive match makes a new variant name its place.
     pub(crate) const fn index(self) -> usize {
         match self.0 {
-            Kind::ClaudeCode => 0,
-            Kind::OpenCode => 1,
+            Kind::Antigravity => 0,
+            Kind::ClaudeCode => 1,
+            Kind::OpenCode => 2,
         }
     }
 

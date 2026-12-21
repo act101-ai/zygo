@@ -123,16 +123,23 @@ fn another_client_id_does_not_let_it_run() {
     assert!(Agent::COUNT >= 2, "another client exists");
 }
 
-#[test] // K§6.2.7, ruling I1: the real descriptors are supported and pass the gate
+#[test] // K§6.2.7, ruling I1: the real supported descriptors run; preview-only descriptors require opt-in
 fn the_real_descriptor_runs() {
     let mut checked = 0;
     for a in Agent::ALL {
-        assert!(a.spec().supported, "{a}");
-        assert_eq!(preview_gate(a.spec(), None), Ok(()), "{a}");
-        let r = launch(a, None, None);
-        assert_eq!((r.outcome.code, r.outcome.spawned), (13, false), "{a}");
-        assert!(!r.err.contains("conformance bar"), "{a}: {}", r.err);
-        assert_eq!(r.err.lines().last(), Some(hint(a).as_str()), "{a}");
+        if a.spec().supported {
+            assert_eq!(preview_gate(a.spec(), None), Ok(()), "{a}");
+            let r = launch(a, None, None);
+            assert_eq!((r.outcome.code, r.outcome.spawned), (13, false), "{a}");
+            assert!(!r.err.contains("conformance bar"), "{a}: {}", r.err);
+            assert_eq!(r.err.lines().last(), Some(hint(a).as_str()), "{a}");
+        } else {
+            assert!(preview_gate(a.spec(), None).is_err(), "{a}");
+            assert_eq!(preview_gate(a.spec(), Some(a.spec().id)), Ok(()), "{a}");
+            let r = launch(a, None, Some(a.spec().id));
+            assert_eq!((r.outcome.code, r.outcome.spawned), (13, false), "{a}");
+            assert!(!r.err.contains("conformance bar"), "{a}: {}", r.err);
+        }
         checked += 1;
     }
     assert_eq!(checked, Agent::COUNT);

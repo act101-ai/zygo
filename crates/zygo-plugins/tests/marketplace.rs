@@ -988,3 +988,50 @@ mod output {
         assert!(t.config().contains(&tk));
     }
 }
+
+#[cfg(test)]
+mod compatible_updating {
+    use super::*;
+
+    fn all() -> AddOpts {
+        AddOpts { enable: Enable::All, sync: false, ..Default::default() }
+    }
+
+    fn added(t: &T, r: &Repo) -> AddReport {
+        with_env(t, |env| add_in(env, &r.src(), &all())).unwrap()
+    }
+
+    fn upd(t: &T, name: Option<&str>, accept: bool) -> UpdateReport {
+        with_env(t, |env| update_in(env, name, accept, true)).unwrap()
+    }
+
+    #[test]
+    fn update_stays_within_compatible_major_and_reports_next_major() {
+        let t = T::new();
+        let r = market(&t);
+        added(&t, &r);
+        release(&r, "1.1.0", "echo two\n");
+        release(&r, "2.0.0", "echo major\n");
+        let rep = upd(&t, Some("team"), false);
+        assert_eq!(rep.moves.len(), 1);
+        assert_eq!(rep.moves[0].to_ref, "v1.1.0");
+        assert!(rep.lines.iter().any(|l| l.contains("v2.0.0") && l.contains("major")), "{:?}", rep.lines);
+        let e = &user_entries(&t)[0];
+        assert_eq!(e.git_ref, "v1.1.0");
+    }
+
+    #[test]
+    fn update_zero_major_stays_below_1_0_0() {
+        let t = T::new();
+        let r = market_repo_at(&t.fx, "origin", &[("demo", "0.3.0")]);
+        r.tag_force("v0.3.0");
+        let opts = AddOpts { git_ref: Some("v0.3.0".into()), ..all() };
+        with_env(&t, |env| add_in(env, &r.src(), &opts)).unwrap();
+        release(&r, "0.4.0", "echo minor\n");
+        release(&r, "1.0.0", "echo major\n");
+        let rep = upd(&t, Some("team"), false);
+        assert_eq!(rep.moves.len(), 1);
+        assert_eq!(rep.moves[0].to_ref, "v0.4.0");
+        assert!(rep.lines.iter().any(|l| l.contains("v1.0.0") && l.contains("major")), "{:?}", rep.lines);
+    }
+}

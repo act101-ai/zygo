@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zygo_core::module::tool_call_module;
-use zygo_core::Agent;
+use zygo_core::{session_dir::SessionDir, Agent};
 use zygo_usage::ToolCallRow;
 
 const MAX_LINE: u64 = 4 * 1024 * 1024;
@@ -131,11 +131,16 @@ impl ToolCalls {
 /// [`serve`], and one `tools/call` row in `calls` for each call of a declared tool (HC§6.9). The reply bytes equal
 /// the reply bytes of [`serve`].
 pub fn serve_recorded<R: BufRead, W: Write>(agent: Agent, tools: &[Box<dyn Tool>], input: R, out: W, calls: &ToolCalls) -> Result<()> {
-    serve_with(agent, tools, input, out, Some(calls))
+    serve_with(agent, tools, input, out, Some(calls), None)
+}
+
+/// Serve a session-bound AGY process with native request identity checks.
+pub fn serve_agy_recorded<R: BufRead, W: Write>(tools: &[Box<dyn Tool>], input: R, out: W, calls: &ToolCalls, session: &SessionDir) -> Result<()> {
+    serve_with("agy".parse()?, tools, input, out, Some(calls), Some(session))
 }
 
 pub fn serve<R: BufRead, W: Write>(agent: Agent, tools: &[Box<dyn Tool>], input: R, out: W) -> Result<()> {
-    serve_with(agent, tools, input, out, None)
+    serve_with(agent, tools, input, out, None, None)
 }
 
 /// One call of the listed tool `defs[tool]`; `ok` is false for `isError` and for an invalid-parameters error.
@@ -146,7 +151,14 @@ struct Called {
 
 /// The server loop. With `calls`, it reads the clock around `handle` and writes the row of a called tool after the
 /// reply is written and flushed, before the next line is read. A failed reply write writes no row.
-fn serve_with<R: BufRead, W: Write>(agent: Agent, tools: &[Box<dyn Tool>], mut input: R, mut out: W, calls: Option<&ToolCalls>) -> Result<()> {
+fn serve_with<R: BufRead, W: Write>(
+    agent: Agent,
+    tools: &[Box<dyn Tool>],
+    mut input: R,
+    mut out: W,
+    calls: Option<&ToolCalls>,
+    session: Option<&SessionDir>,
+) -> Result<()> {
     quiet_tool_panics();
     let defs: Vec<ToolDef> = tools.iter().map(|t| t.def()).collect();
     let mut line = Vec::new();
@@ -160,7 +172,7 @@ fn serve_with<R: BufRead, W: Write>(agent: Agent, tools: &[Box<dyn Tool>], mut i
             Read_::Line if line.iter().all(u8::is_ascii_whitespace) => continue,
             Read_::Line => {
                 let before = calls.map(|c| (c.clock.mono_ms)());
-                let (reply, called) = handle(agent, tools, &defs, &line);
+                let (reply, called) = handle(agent, tools, &defs, &line, session);
                 let latency = match (calls, before) {
                     (Some(c), Some(b)) => i64::try_from((c.clock.mono_ms)().saturating_sub(b)).unwrap_or(i64::MAX),
                     _ => 0,
@@ -179,7 +191,7 @@ fn serve_with<R: BufRead, W: Write>(agent: Agent, tools: &[Box<dyn Tool>], mut i
     }
 }
 
-fn handle(agent: Agent, tools: &[Box<dyn Tool>], defs: &[ToolDef], line: &[u8]) -> (Option<Value>, Option<Called>) {
+fn handle(agent: Agent, tools: &[Box<dyn Tool>], defs: &[ToolDef], line: &[u8], session: Option<&SessionDir>) -> (Option<Value>, Option<Called>) {
     let Ok(msg) = serde_json::from_slice::<Value>(line) else {
         note(agent, "ignored a line that is not JSON");
         return (Some(error(Value::Null, -32700, "Parse error")), None);
@@ -197,6 +209,19 @@ fn handle(agent: Agent, tools: &[Box<dyn Tool>], defs: &[ToolDef], line: &[u8]) 
     };
     let Some(id) = id else { return (None, None) }; // no id key: a notification, no reply
     let params = obj.get("params").cloned().unwrap_or(Value::Null);
+    if agent.spec().id == "agy" && method == "tools/call" {
+        let allowed = session
+            .and_then(|sd| {
+                let meta = params.get("_meta")?;
+                let conversation = meta.get("antigravity.google/conversation_id")?.as_str()?;
+                let root = meta.get("antigravity.google/root_conversation_id")?.as_str()?;
+                sd.bind_agy_identity(conversation, root).ok()
+            })
+            .unwrap_or(false);
+        if !allowed {
+            return (Some(error(id, -32602, "Invalid params: AGY identity rejected")), None);
+        }
+    }
     let (reply, called) = dispatch(agent, tools, defs, id, method, &params);
     (Some(reply), called)
 }

@@ -18,6 +18,7 @@ use crate::embedded;
 use crate::select::{PluginId, Selection, BUILTIN_SOURCE, NAV_PLUGINS};
 use crate::store::{self, ManifestState, StoreLock, StoreState, StoredEntry};
 use crate::style::{self, Style};
+use crate::work_size::{self, WorkSize};
 
 pub(crate) const BUSY: &str = "store lock busy";
 const MANIFEST_INVALID: &str = "store manifest is invalid; run zygo plugins sync";
@@ -48,6 +49,8 @@ pub struct Snapshot {
     pub details: Vec<String>,
     /// The client value of the output style of the session (PS§6.6, PS-D10): `outputStyle` of Claude Code.
     pub output_style: Option<String>,
+    /// The active work-size definition read from a successfully copied plugin under the store lock.
+    pub work_size: Option<WorkSize>,
 }
 
 impl Snapshot {
@@ -476,11 +479,27 @@ pub fn snapshot_in(
     search_path: Option<&OsStr>,
     deadline: Instant,
 ) -> anyhow::Result<Snapshot> {
+    snapshot_in_with_work_size(paths, session_dir, agent, sel, search_path, deadline, None)
+}
+
+/// [`snapshot_in`] with an optional resolved work-size definition ID, qualifying only plugins copied into the session.
+pub fn snapshot_in_with_work_size(
+    paths: &Paths,
+    session_dir: &Path,
+    agent: Agent,
+    sel: &Selection,
+    search_path: Option<&OsStr>,
+    deadline: Instant,
+    work_size: Option<&str>,
+) -> anyhow::Result<Snapshot> {
     if agent.spec().plugin_form != PluginForm::Snapshot {
         let name = agent.spec().name;
         bail!("{name} delivery is made by the {name} adapter; use delivered_in");
     }
     let mut snap = Snapshot::default();
+    if matches!(sel.output_style, crate::select::StyleRequest::Off) {
+        snap.output_style = Some("default".into());
+    }
     let root = session_dir.join("plugins");
     fresh_dir(&root)?;
     let delivered = match deliver(paths, sel, search_path, deadline) {
@@ -500,6 +519,7 @@ pub fn snapshot_in(
     snap.details.extend(delivered.details.iter().cloned());
     snap.lines.extend(delivered.lines.iter().cloned());
     let mut missing_lines = vec![];
+    let mut copied = vec![];
     for p in &delivered.plugins {
         let dest = root.join(&p.id.plugin);
         let skip = style::forced_files(&paths.plugin_store, &p.entry);
@@ -515,6 +535,7 @@ pub fn snapshot_in(
                 continue;
             }
         };
+        copied.push(p.clone());
         let home = homepage(&dest);
         let mut seen: Vec<&str> = vec![];
         for (_, c) in &f.missing {
@@ -538,6 +559,9 @@ pub fn snapshot_in(
             mcp: f.kept,
             styles: style::styles(&paths.plugin_store, &p.entry),
         });
+    }
+    if let Some(id) = work_size {
+        snap.work_size = work_size::from_delivered(paths, &copied, id);
     }
     snap.lines.extend(missing_lines);
     if !snap.details.is_empty() {

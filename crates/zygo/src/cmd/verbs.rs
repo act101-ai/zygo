@@ -66,6 +66,7 @@ pub static VERBS: &[Verb] = &[
     Verb { spec: &VERB_SPECS[18], handler: super::workspace::verb, now: None },
     Verb { spec: &VERB_SPECS[19], handler: super::decision::verb, now: None },
     Verb { spec: &VERB_SPECS[20], handler: super::mail::verb, now: None },
+    Verb { spec: &VERB_SPECS[21], handler: super::work_size::verb, now: None },
 ];
 
 /// One session setting (§17.1, §6.1 layer 7).
@@ -420,6 +421,13 @@ pub(crate) fn mirror(ctx: &VerbCtx, dir: &SessionDir, value: Mirror) -> anyhow::
     Ok(())
 }
 
+pub(crate) fn refuse_local_proxy_control(dir: &SessionDir, label: &str) -> anyhow::Result<()> {
+    if zygo_core::session_view::SessionView::load(dir).is_ok_and(|v| v.transport == zygo_core::Transport::LocalOnly) {
+        return Err(UsageError(format!("{label} failed: unavailable in a local-only session")).into());
+    }
+    Ok(())
+}
+
 /// D1: the one change path of the session setting verbs; `m` is the config without session overrides.
 /// Order: O2, the limits of the new setting, user config (`--save`), `overrides.json` (and the PATCH for `redaction content`), the
 /// mirror of `overrides.json` into the member record once the outcome is final (AU105).
@@ -451,6 +459,7 @@ pub fn set_session(ctx: &VerbCtx, m: &Merged, c: SessionChange) -> anyhow::Resul
     };
     let client = match client_label {
         Some(label) => {
+            refuse_local_proxy_control(dir, label)?;
             Some(SessionClient::from_session_dir(&dir.root).map_err(|e| anyhow!("{label} failed: {e}"))?.timeout(client_timeout(ctx.slash)))
         }
         None => None,

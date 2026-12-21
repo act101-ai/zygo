@@ -538,6 +538,8 @@ pub struct Role {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProfileConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<toml::Value>,
     pub overrides: BTreeMap<String, String>,
     pub disabled: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -548,7 +550,9 @@ pub struct ProfileConfig {
     pub roles: BTreeMap<String, CustomRole>,
     /// The output style of a launch with this profile (PS§6.6): a style name or `"none"`; over `[plugins]`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub output_style: Option<String>,
+    pub output_style: Option<toml::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_size: Option<toml::Value>,
     /// The Claude account of a launch with this profile (auth providers design A§5.5, A-D31): Claude Code starts with
     /// `CLAUDE_CONFIG_DIR` set to `<data_dir>/auth/claude/<name>`. No flag sets it (A-D7).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -568,6 +572,10 @@ pub struct ProfileConfig {
     /// value loads, fails `config check`, and is skipped with a warning at launch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub learn_capture: Option<toml::Value>,
+    /// `[profile.<name>.role_effort]` (D15, D17): a table mapping built-in role names to `low`, `medium`, or `high`.
+    /// Stored as `Option<toml::Value>` so malformed types or values load, fail `config check`, and warn/skip at launch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_effort: Option<toml::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -588,6 +596,16 @@ impl Default for CustomRole {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UserConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_style: Option<toml::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_size: Option<toml::Value>,
+    /// `[user.role_effort]` (D15, D17): a table mapping built-in role names to `low`, `medium`, or `high`.
+    /// Stored as `Option<toml::Value>` so malformed types or values load, fail `config check`, and warn/skip at launch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_effort: Option<toml::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1150,6 +1168,12 @@ pub struct LoadoutWindow {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LoadoutPane {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_style: Option<toml::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_size: Option<toml::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<toml::Value>,
     /// One of [`LOADOUT_KINDS`]; `config check` refuses any other value.
     pub kind: String,
     /// The member name (M§6); config check applies zygo_core::ids::valid_member_name and uniqueness in the loadout.
@@ -1187,6 +1211,11 @@ pub struct LoadoutPane {
     /// non-boolean value loads, fails `config check`, and is skipped with a warning at launch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub learn_capture: Option<toml::Value>,
+    /// `[[loadout.<name>.window.pane]] role_effort` (D15, D17): a table mapping built-in role names to `low`, `medium`,
+    /// or `high`. Stored as `Option<toml::Value>` so malformed types or values load, fail `config check`, and warn/skip
+    /// at launch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_effort: Option<toml::Value>,
 }
 
 /// A removed or misplaced key that the file holds (any value): read only so that `config check` can refuse it by name.
@@ -1230,7 +1259,9 @@ pub struct PluginsConfig {
     /// The output style of each launch with no profile key (plugin sources design PS§6.6): a style name
     /// (`zygo_config::style_name`) or `"none"`. No key in any layer: the default style.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub output_style: Option<String>,
+    pub output_style: Option<toml::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_size: Option<toml::Value>,
     /// `[plugins] plugins_exact`, kept only so that `config check` refuses it: the key is a profile key (PH§6.9, D22).
     /// Never written back.
     #[serde(rename = "plugins_exact", skip_serializing)]

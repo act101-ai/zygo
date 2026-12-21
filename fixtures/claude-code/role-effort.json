@@ -1,0 +1,266 @@
+{
+  "client": "claude-code",
+  "mechanism": {
+    "main": "settings.effortLevel (omitted when a native effort setting is already present via --effort, CLAUDE_CODE_EFFORT_LEVEL, or user/project/local/managed settings.json)",
+    "notes": [
+      "Passing effortLevel in --settings overrides user/project/local settings.json, so zygo omits it whenever an explicit native effort setting exists.",
+      "CLAUDE_CODE_EFFORT_LEVEL overrides both settings.effortLevel and --effort and agent effort.",
+      "Agent effort overrides --effort and settings.effortLevel.",
+      "Haiku capability check is preserved natively (output_config.effort stays null for claude-haiku-4-5).",
+      "Custom roles and external plugin agents are untouched."
+    ],
+    "subagent": "agents.<zygo-role>.effort"
+  },
+  "min_version": "2.1.332",
+  "observations": {
+    "main_default_behaves_as_opus": [
+      {
+        "effort": "medium",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_default_unrecognized_alias": [
+      {
+        "effort": "high",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_env_beats_flag": [
+      {
+        "effort": "high",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_flag_high_wins": [
+      {
+        "effort": "high",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_flag_low_wins": [
+      {
+        "effort": "low",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_haiku_capability_preserved": [
+      {
+        "effort": null,
+        "kind": "main",
+        "model": "read"
+      }
+    ],
+    "main_omit_local_low_nobehave": [
+      {
+        "effort": "low",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_omit_project_high_nobehave": [
+      {
+        "effort": "high",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_omit_user_high": [
+      {
+        "effort": "high",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_omit_user_low": [
+      {
+        "effort": "low",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_proc_env_low_wins": [
+      {
+        "effort": "low",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_settings_clobbers_user_low": [
+      {
+        "effort": "medium",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_user_env_high_wins": [
+      {
+        "effort": "high",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_zygo_high_opus": [
+      {
+        "effort": "high",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_zygo_low_opus": [
+      {
+        "effort": "low",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "main_zygo_medium_unrecognized_alias": [
+      {
+        "effort": "medium",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "resume_defaults": [
+      {
+        "effort": "medium",
+        "kind": "main",
+        "model": "lead"
+      },
+      {
+        "effort": "high",
+        "kind": "subagent",
+        "model": "triage"
+      },
+      {
+        "effort": "medium",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "resume_flag_low": [
+      {
+        "effort": "low",
+        "kind": "main",
+        "model": "lead"
+      },
+      {
+        "effort": "high",
+        "kind": "subagent",
+        "model": "triage"
+      },
+      {
+        "effort": "low",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "resume_omit_user_high": [
+      {
+        "effort": "high",
+        "kind": "main",
+        "model": "lead"
+      },
+      {
+        "effort": "low",
+        "kind": "subagent",
+        "model": "code"
+      },
+      {
+        "effort": "high",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "subagent_agent_beats_flag": [
+      {
+        "effort": "low",
+        "kind": "main",
+        "model": "lead"
+      },
+      {
+        "effort": "high",
+        "kind": "subagent",
+        "model": "triage"
+      },
+      {
+        "effort": "low",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "subagent_code_low": [
+      {
+        "effort": "medium",
+        "kind": "main",
+        "model": "lead"
+      },
+      {
+        "effort": "low",
+        "kind": "subagent",
+        "model": "code"
+      },
+      {
+        "effort": "medium",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "subagent_env_overrides_agent": [
+      {
+        "effort": "high",
+        "kind": "main",
+        "model": "lead"
+      },
+      {
+        "effort": "high",
+        "kind": "subagent",
+        "model": "code"
+      },
+      {
+        "effort": "high",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "subagent_triage_high": [
+      {
+        "effort": "medium",
+        "kind": "main",
+        "model": "lead"
+      },
+      {
+        "effort": "high",
+        "kind": "subagent",
+        "model": "triage"
+      },
+      {
+        "effort": "medium",
+        "kind": "main",
+        "model": "lead"
+      }
+    ],
+    "subagent_triage_high_nobehave": [
+      {
+        "effort": "medium",
+        "kind": "main",
+        "model": "lead"
+      },
+      {
+        "effort": "high",
+        "kind": "subagent",
+        "model": "triage"
+      },
+      {
+        "effort": "medium",
+        "kind": "main",
+        "model": "lead"
+      }
+    ]
+  },
+  "observed_version": "2.1.353 (Claude Code)"
+}

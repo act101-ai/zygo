@@ -129,11 +129,16 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
         cfg,
         profile: None,
         session: "s-n32".into(),
-        token: ["session", "token", "n32"].join("-"),
         session_dir: fx.sd.clone(),
-        proxy_url: Url::parse("http://127.0.0.1:4100/").unwrap(),
+        transport: zygo_core::Transport::Proxy,
+        proxy: Some(zygo_launch::adapter::ProxyConnection {
+            url: Url::parse("http://127.0.0.1:4100/").unwrap(),
+            token: ["session", "token", "n32"].join("-"),
+            mode: LaunchMode::Key,
+        }),
         config,
         view,
+        role_effort: Default::default(),
         effective_role: Some("lead".into()),
         repo: Some("example.com/acme/widgets".into()),
         work: Some(WorkItem {
@@ -146,9 +151,8 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
             files_hint: vec![],
             lookup_failed: None,
         }),
-        plugins: PluginValue::new(Snapshot { plugins: vec![zygo], lines: vec![], details: vec![], output_style: None }),
+        plugins: PluginValue::new(Snapshot { plugins: vec![zygo], lines: vec![], details: vec![], output_style: None, work_size: None }),
         args: vec![],
-        mode: LaunchMode::Key,
         yolo: false,
         compact: None,
         cwd: fx.cwd.clone(),
@@ -212,7 +216,7 @@ fn fixture(name: &str, ctx: &LaunchCtx, cc: &ClaudeCode) -> Value {
     let text = std::fs::read_to_string(p)
         .unwrap()
         .replace("@MECH@", &escaped(&mechanics(&ctx.view)))
-        .replace("@TOKEN@", &escaped(&ctx.token))
+        .replace("@TOKEN@", &escaped(&ctx.proxy.as_ref().unwrap().token))
         .replace("<ZYGO>", &escaped(&shell_quote(&cc.zygo)))
         .replace("<ZYGO_PATH>", &escaped(&cc.zygo.to_string_lossy()));
     serde_json::from_str(&text).unwrap()
@@ -454,7 +458,7 @@ fn settings_force_no_claude_attribution() {
             _ => {
                 let mut c = ctx(&fx, "");
                 if name == "login" {
-                    c.mode = LaunchMode::Login;
+                    c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
                 }
                 c.view.work_units = name != "units off";
                 c
@@ -1297,7 +1301,7 @@ fn preflight_passes_clean_and_unrelated_files() {
     put(&user, r#"{"apiKeyHelper":"x"}"#);
     let mut c = ctx(&fx, "");
     assert_eq!(cc(&fx).preflight(&c), Ok(()));
-    c.mode = LaunchMode::Login;
+    c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
     assert_eq!(cc(&fx).preflight(&c), pf(user.clone(), "apiKeyHelper"));
     for text in [r#"{"disableAllHooks":true}"#, "not json", r#"{"env":{"GH_TOKEN":"x"}}"#] {
         put(&user, text);
@@ -1346,10 +1350,10 @@ fn bare_mode_from_the_environment_is_refused_in_login_mode_and_logged() {
             c.env.0.push(("CLAUDE_CODE_SIMPLE".into(), v.into()));
         }
         if login {
-            c.mode = LaunchMode::Login;
+            c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
         }
         let refused = cc(&fx).refusal(&c);
-        c.mode = LaunchMode::Key;
+        c.proxy.as_mut().unwrap().mode = LaunchMode::Key;
         (refused, cc(&fx).build(&c).unwrap().log)
     };
     for v in ["1", " yes ", "TRUE", "on"] {
@@ -1503,7 +1507,7 @@ fn preflight_skips_a_found_fifo_with_no_hang() {
     let f = Arc::clone(&fx);
     let (preflight, refusal) = no_hang("preflight and login-mode refusal", move || {
         let mut c = ctx(&f, "");
-        c.mode = LaunchMode::Login;
+        c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
         let a = cc(&f);
         (a.preflight(&c), a.refusal(&c))
     });
@@ -1564,7 +1568,7 @@ fn preflight_does_not_open_a_found_fifo_link_or_device() {
         let a = ClaudeCode::new("claude", PathBuf::from(s), f.root.join("bin").join("zygo"));
         let mut c = ctx(&f, "");
         let preflight = a.preflight(&c);
-        c.mode = LaunchMode::Login;
+        c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
         (preflight, a.refusal(&c))
     });
     assert_eq!((preflight, refusal), (Ok(()), None));
@@ -1759,7 +1763,7 @@ fn subagent_start_plain_launch_is_one_session_start_entry() {
         let mut c = ctx(&fx, "");
         c.view.work_units = units;
         if login {
-            c.mode = LaunchMode::Login;
+            c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
         }
         assert!(c.view.workspace.is_none());
         cc.build(&c).unwrap();
@@ -1939,7 +1943,7 @@ fn wiring_text(fx: &Fx, c: &LaunchCtx, cc: &ClaudeCode) -> String {
     let mut text = serde_json::to_string_pretty(&s).unwrap() + "\n";
     for (value, mark) in [
         (mechanics(&c.view), "@MECH@"),
-        (c.token.clone(), "@TOKEN@"),
+        (c.proxy.as_ref().unwrap().token.clone(), "@TOKEN@"),
         (shell_quote(&cc.zygo), "<ZYGO>"),
         (cc.zygo.to_string_lossy().into_owned(), "<ZYGO_PATH>"),
     ] {
@@ -2284,12 +2288,12 @@ fn as_login(mut v: Value) -> Value {
 fn launch_mode_login_writes_the_model_rows_and_the_token_header_and_no_key_helper() {
     let fx = fx();
     let mut c = ctx(&fx, "");
-    c.mode = LaunchMode::Login;
+    c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
     let cc = cc(&fx);
     let spec = cc.build(&c).unwrap();
     let mut s = settings(&fx);
     let env = s.as_object_mut().unwrap().remove("env").unwrap();
-    let token = |v: Value| serde_json::from_str::<Value>(&v.to_string().replace("@TOKEN@", &escaped(&c.token))).unwrap();
+    let token = |v: Value| serde_json::from_str::<Value>(&v.to_string().replace("@TOKEN@", &escaped(&c.proxy.as_ref().unwrap().token))).unwrap();
     assert_eq!(s, as_login(fixture("settings.json", &c, &cc)));
     assert_eq!(env, token(as_login(fixture("env.json", &c, &cc))));
     assert_eq!(env_map(&spec.env), token(as_login(fixture("env.json", &c, &cc))));
@@ -2308,7 +2312,7 @@ fn launch_mode_login_writes_the_model_rows_and_the_token_header_and_no_key_helpe
     assert_eq!(agents, fixture("agents.json", &c, &cc));
     assert_eq!(agents["zygo-code"]["model"], "code");
     for x in spec.lines.iter().chain(&spec.log).chain(&spec.args) {
-        assert!(!x.contains(&c.token), "{x}");
+        assert!(!x.contains(&c.proxy.as_ref().unwrap().token), "{x}");
     }
 }
 
@@ -2316,7 +2320,7 @@ fn launch_mode_login_writes_the_model_rows_and_the_token_header_and_no_key_helpe
 fn launch_mode_key_writes_what_the_normal_launch_writes() {
     let fx = fx();
     let c = ctx(&fx, "");
-    assert_eq!(c.mode, LaunchMode::Key);
+    assert_eq!(c.proxy.as_ref().unwrap().mode, LaunchMode::Key);
     let cc = cc(&fx);
     let spec = cc.build(&c).unwrap();
     let mut s = settings(&fx);
@@ -2436,7 +2440,7 @@ fn launch_mode_login_refuses_bare_simple_and_a_managed_key() {
     let refusal = |args: &[&str], env: Option<&str>, mode: LaunchMode| {
         let mut c = ctx(&fx, "");
         c.args = strings(args);
-        c.mode = mode;
+        c.proxy.as_mut().unwrap().mode = mode;
         if let Some(v) = env {
             c.env.0.push(("CLAUDE_CODE_SIMPLE".into(), v.into()));
         }
@@ -2463,7 +2467,7 @@ fn launch_mode_login_refuses_bare_simple_and_a_managed_key() {
     put(&user, r#"{"apiKeyHelper":"x"}"#);
     let mut c = ctx(&fx, "");
     assert_eq!(cc(&fx).preflight(&c), Ok(()));
-    c.mode = LaunchMode::Login;
+    c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
     assert_eq!(cc(&fx).preflight(&c), pf(user, "apiKeyHelper"));
 }
 
@@ -2482,7 +2486,7 @@ fn launch_mode_a_role_name_in_the_model_flag_is_not_refused_in_login_mode() {
     ] {
         let mut c = ctx(&fx, "");
         c.args = strings(a);
-        c.mode = LaunchMode::Login;
+        c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
         assert_eq!(cc(&fx).refusal(&c), None, "{a:?}");
     }
 }
@@ -2765,4 +2769,213 @@ fn trust_second_build_leaves_a_trusted_file_unchanged() {
     let first = std::fs::read(&file).unwrap();
     trust_build(&fx, &ctx(&fx, ""));
     assert_eq!(std::fs::read(&file).unwrap(), first);
+}
+
+fn all_roles_ctx(fx: &Fx) -> LaunchCtx {
+    let mut c = ctx(fx, "");
+    c.config.roles = BTreeMap::from([
+        ("lead".to_string(), role("claude-opus-5-5", "D-lead", "P-lead", false)),
+        ("design".to_string(), role("claude-fable-5", "D-design", "P-design", true)),
+        ("plan".to_string(), role("claude-opus-5-5", "D-plan", "P-plan", false)),
+        ("triage".to_string(), role("claude-opus-5-5", "D-triage", "P-triage", false)),
+        ("review".to_string(), role("claude-sonnet-5-5", "D-review", "P-review", false)),
+        ("code".to_string(), role("gpt-x-test", "D-code", "P-code", true)),
+        ("read".to_string(), role("claude-haiku-4-5", "D-read", "P-read", false)),
+    ]);
+    c
+}
+
+#[test]
+fn role_effort_claude_defaults_and_scoped_choices_preserve_custom_disabled_and_models() {
+    let fx = fx();
+    let mut c = all_roles_ctx(&fx);
+    let cc = cc(&fx);
+    let spec = cc.build(&c).unwrap();
+    let s = settings(&fx);
+    assert_eq!(s["effortLevel"], "medium");
+    assert_eq!(s["model"], "lead");
+    let agents = agents_of(&spec.args);
+    for r in ["design", "plan", "review", "code", "read"] {
+        assert_eq!(agents[format!("zygo-{r}")]["effort"], "medium", "{r}");
+    }
+    assert_eq!(agents["zygo-triage"]["effort"], "high");
+    assert!(agents["zygo-probe"].get("effort").is_none(), "custom role must keep no effort");
+    assert!(agents.get("zygo-lead").is_none());
+
+    // Main role triage defaults to high and lead subagent defaults to medium.
+    c.config.main_role = "triage".into();
+    let spec = cc.build(&c).unwrap();
+    assert_eq!(settings(&fx)["effortLevel"], "high");
+    assert_eq!(settings(&fx)["model"], "triage");
+    let agents = agents_of(&spec.args);
+    assert_eq!(agents["zygo-lead"]["effort"], "medium");
+    assert!(agents.get("zygo-triage").is_none());
+
+    // Scoped ctx.role_effort overrides apply per role (lower and higher), leaving custom roles untouched.
+    c.config.main_role = "lead".into();
+    c.role_effort = BTreeMap::from([
+        ("lead".into(), zygo_core::RoleEffort::Low),
+        ("triage".into(), zygo_core::RoleEffort::Low),
+        ("code".into(), zygo_core::RoleEffort::High),
+        ("design".into(), zygo_core::RoleEffort::High),
+    ]);
+    let spec = cc.build(&c).unwrap();
+    assert_eq!(settings(&fx)["effortLevel"], "low");
+    let agents = agents_of(&spec.args);
+    assert_eq!(agents["zygo-triage"]["effort"], "low");
+    assert_eq!(agents["zygo-code"]["effort"], "high");
+    assert_eq!(agents["zygo-design"]["effort"], "high");
+    assert_eq!(agents["zygo-plan"]["effort"], "medium");
+    assert_eq!(agents["zygo-review"]["effort"], "medium");
+    assert_eq!(agents["zygo-read"]["effort"], "medium");
+    assert!(agents["zygo-probe"].get("effort").is_none());
+
+    // Disabled role stays absent; remaining profile model choices stay untouched.
+    c.config.roles.remove("review");
+    let expected_options: Vec<Value> =
+        settings(&fx)["modelPicker"]["options"].as_array().unwrap().iter().filter(|o| o["model"] != "review").cloned().collect();
+    let spec = cc.build(&c).unwrap();
+    assert!(agents_of(&spec.args).get("zygo-review").is_none());
+    assert_eq!(settings(&fx)["modelPicker"]["options"], Value::Array(expected_options));
+
+    // Direct model or custom role via --model omits effortLevel; built-in role --model uses that role's effort.
+    c.args = strings(&["--model", "triage"]);
+    cc.build(&c).unwrap();
+    assert_eq!(settings(&fx)["effortLevel"], "low");
+    c.role_effort.remove("triage");
+    cc.build(&c).unwrap();
+    assert_eq!(settings(&fx)["effortLevel"], "high");
+    for m in ["claude-opus-5-5", "probe"] {
+        c.args = strings(&["--model", m]);
+        cc.build(&c).unwrap();
+        assert!(settings(&fx).get("effortLevel").is_none(), "{m}");
+    }
+}
+
+#[test]
+fn role_effort_claude_explicit_native_overrides_win_on_every_layer_and_resume() {
+    for level in ["low", "high"] {
+        // User settings.json effortLevel & env.CLAUDE_CODE_EFFORT_LEVEL (file left unchanged)
+        for body in [format!(r#"{{"effortLevel":"{level}"}}"#), format!(r#"{{"env":{{"CLAUDE_CODE_EFFORT_LEVEL":"{level}"}}}}"#)] {
+            let fx = fx();
+            let user_file = fx.home.join(".claude/settings.json");
+            put(&user_file, &body);
+            let mut c = all_roles_ctx(&fx);
+            c.args = strings(&["--resume=sid-1"]);
+            cc(&fx).build(&c).unwrap();
+            assert!(settings(&fx).get("effortLevel").is_none(), "user {body}");
+            assert_eq!(std::fs::read_to_string(&user_file).unwrap(), body);
+        }
+
+        // Project .claude/settings.json and .claude/settings.local.json
+        for rel in [".claude/settings.json", ".claude/settings.local.json"] {
+            let fx = fx();
+            let proj = fx.cwd.join(rel);
+            let body = format!(r#"{{"effortLevel":"{level}"}}"#);
+            put(&proj, &body);
+            let mut c = all_roles_ctx(&fx);
+            c.args = strings(&["--resume=sid-1"]);
+            cc(&fx).build(&c).unwrap();
+            assert!(settings(&fx).get("effortLevel").is_none(), "{rel} {level}");
+            assert_eq!(std::fs::read_to_string(&proj).unwrap(), body);
+        }
+
+        // Managed settings.json
+        {
+            let fx = fx();
+            let body = format!(r#"{{"effortLevel":"{level}"}}"#);
+            put(&fx.managed, &body);
+            let c = all_roles_ctx(&fx);
+            cc(&fx).build(&c).unwrap();
+            assert!(settings(&fx).get("effortLevel").is_none(), "managed {level}");
+        }
+
+        // Process env CLAUDE_CODE_EFFORT_LEVEL
+        {
+            let fx = fx();
+            let mut c = all_roles_ctx(&fx);
+            c.env.0.push(("CLAUDE_CODE_EFFORT_LEVEL".into(), level.into()));
+            c.args = strings(&["--resume=sid-1"]);
+            cc(&fx).build(&c).unwrap();
+            assert!(settings(&fx).get("effortLevel").is_none(), "env {level}");
+        }
+
+        // CLI --effort flag
+        {
+            let fx = fx();
+            let mut c = all_roles_ctx(&fx);
+            c.args = strings(&["--resume=sid-1", "--effort", level]);
+            cc(&fx).build(&c).unwrap();
+            assert!(settings(&fx).get("effortLevel").is_none(), "flag {level}");
+        }
+
+        // User --settings effortLevel and env.CLAUDE_CODE_EFFORT_LEVEL
+        {
+            let fx = fx();
+            let mut c = all_roles_ctx(&fx);
+            c.args = strings(&["--resume=sid-1", "--settings", &format!(r#"{{"effortLevel":"{level}"}}"#)]);
+            cc(&fx).build(&c).unwrap();
+            assert_eq!(settings(&fx)["effortLevel"], level, "user --settings {level}");
+        }
+        {
+            let fx = fx();
+            let mut c = all_roles_ctx(&fx);
+            c.args = strings(&["--settings", &format!(r#"{{"env":{{"CLAUDE_CODE_EFFORT_LEVEL":"{level}"}}}}"#)]);
+            cc(&fx).build(&c).unwrap();
+            assert_eq!(settings(&fx)["env"]["CLAUDE_CODE_EFFORT_LEVEL"], level, "user --settings env {level}");
+        }
+
+        // User --agents declaration wins verbatim over zygo-triage / zygo-code
+        {
+            let fx = fx();
+            let mut c = all_roles_ctx(&fx);
+            let custom = format!(
+                r#"{{"zygo-triage":{{"description":"u","prompt":"up","model":"triage","effort":"{level}"}},"external-agent":{{"description":"e","prompt":"ep","model":"sonnet"}}}}"#
+            );
+            c.args = strings(&["--resume=sid-1", "--agents", &custom]);
+            let spec = cc(&fx).build(&c).unwrap();
+            let agents = agents_of(&spec.args);
+            assert_eq!(agents["zygo-triage"]["effort"], level, "user --agents {level}");
+            assert_eq!(agents["zygo-triage"]["description"], "u");
+            assert!(agents["external-agent"].get("effort").is_none());
+        }
+    }
+}
+
+#[test]
+fn role_effort_claude_local_only_and_fixture_agreement() {
+    let fx = fx();
+    let mut c = all_roles_ctx(&fx);
+    c.transport = zygo_core::Transport::LocalOnly;
+    c.proxy = None;
+    let spec = cc(&fx).build(&c).unwrap();
+    let s = settings(&fx);
+    assert!(s.get("model").is_none());
+    assert!(s.get("effortLevel").is_none(), "local-only main session retains native default");
+    let agents = agents_of(&spec.args);
+    assert_eq!(agents["zygo-triage"]["effort"], "high");
+    assert_eq!(agents["zygo-code"]["effort"], "medium");
+    assert!(agents["zygo-probe"].get("effort").is_none());
+
+    // Generated settings agree with versioned native evidence.
+    let ev: Value =
+        serde_json::from_slice(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/claude-code/role-effort.json")).unwrap()).unwrap();
+    assert_eq!(ev["client"], "claude-code");
+    let obs = &ev["observations"];
+    assert_eq!(obs["main_default_unrecognized_alias"][0]["effort"], "high");
+    assert_eq!(obs["main_zygo_medium_unrecognized_alias"][0]["effort"], "medium");
+    assert_eq!(obs["main_omit_user_low"][0]["effort"], "low");
+    assert_eq!(obs["main_omit_user_high"][0]["effort"], "high");
+    assert_eq!(obs["main_omit_project_high_nobehave"][0]["effort"], "high");
+    assert_eq!(obs["main_omit_local_low_nobehave"][0]["effort"], "low");
+    assert_eq!(obs["main_flag_low_wins"][0]["effort"], "low");
+    assert_eq!(obs["main_flag_high_wins"][0]["effort"], "high");
+    assert_eq!(obs["main_env_beats_flag"][0]["effort"], "high");
+    assert_eq!(obs["subagent_code_low"][1]["effort"], "low");
+    assert_eq!(obs["subagent_triage_high"][1]["effort"], "high");
+    assert_eq!(obs["subagent_agent_beats_flag"][1]["effort"], "high");
+    assert_eq!(obs["resume_flag_low"][0]["effort"], "low");
+    assert_eq!(obs["resume_omit_user_high"][0]["effort"], "high");
+    assert_eq!(obs["resume_omit_user_high"][1]["effort"], "low");
+    assert!(obs["main_haiku_capability_preserved"][0]["effort"].is_null());
 }

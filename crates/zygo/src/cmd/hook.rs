@@ -88,6 +88,10 @@ const STATUSLINE: &str = "statusline";
 /// `SessionView::load`: a FIFO does not make the read wait) and loads no config (SL-C4); the icon set takes their
 /// `icons` key (SL-D7).
 fn statusline_hud(_input: &HookInput) -> anyhow::Result<HookOutput> {
+    statusline_with_stdin(Box::new(std::io::stdin()))
+}
+
+fn statusline_with_stdin(stdin: Box<dyn Read + Send + 'static>) -> anyhow::Result<HookOutput> {
     let start = Instant::now();
     let env = |key: &str| std::env::var_os(key);
     let Some(root) = env("ZYGO_SESSION_DIR").filter(|v| !v.is_empty()).map(PathBuf::from) else {
@@ -96,8 +100,7 @@ fn statusline_hud(_input: &HookInput) -> anyhow::Result<HookOutput> {
     let dir = SessionDir::new(root);
     let (source, width) = statusline::data::width_source(&env, &statusline::width::tty_columns);
     statusline::data::log_width(&dir, source, width);
-    let data =
-        statusline::data::collect(Box::new(std::io::stdin()), &dir.root, &Paths::from_env(), &env, start + statusline::BOUND, &super::update::newer);
+    let data = statusline::data::collect(stdin, &dir.root, &Paths::from_env(), &env, start + statusline::BOUND, &super::update::newer);
     let settings = statusline::settings(&Overrides::load(&dir), data.view.as_ref());
     let render_env = statusline::render::RenderEnv::from_env(&env, &settings);
     Ok(HookOutput::Text(statusline::render::render(&data, &render_env, &settings)))
@@ -152,6 +155,22 @@ fn workspace_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
     // `zygo-mail` holds the gate (the host has no plugin-to-plugin call, so the core makes the call).
     if let Ok(zygo) = std::env::current_exe() {
         zygo_hooks::mail::start_for_event(&sd, &paths, &zygo, event, &input.raw, None, None);
+    }
+    if input.agent.spec().id == "agy"
+        && event == "prompt"
+        && let Some(style) = zygo_hooks::agy_style::pre_invocation_style_reply(&sd, &input.raw)
+    {
+        return match output {
+            Ok(HookOutput::None) => Ok(HookOutput::Json(style)),
+            Ok(HookOutput::Json(serde_json::Value::Object(mut obj))) => {
+                if let serde_json::Value::Object(s) = style {
+                    merge(&mut obj, s);
+                }
+                Ok(HookOutput::Json(serde_json::Value::Object(obj)))
+            }
+            Ok(other) => Ok(other),
+            Err(e) => Err(e),
+        };
     }
     output
 }
@@ -356,6 +375,37 @@ fn guarded_plugins(name: &str, agent: Agent, event: &Option<String>, sd: &Sessio
     out.into_inner()
 }
 
+#[cfg(test)]
+mod agy_identity_tests {
+    use super::*;
+
+    #[test]
+    fn agy_callback_rejects_null_and_mismatches() {
+        let dir = tempfile::tempdir().unwrap();
+        let sd = SessionDir::new(dir.path().to_path_buf());
+        assert!(!agy_callback_allowed(&sd, br#"{"session_id":null,"conversation_id":null}"#, true));
+        assert!(!agy_callback_allowed(&sd, br#"{"session_id":"11111111-1111-4111-8111-111111111111","conversation_id":null}"#, true));
+        let a = br#"{"session_id":"11111111-1111-4111-8111-111111111111","conversation_id":"11111111-1111-4111-8111-111111111111"}"#;
+        let b = br#"{"session_id":"22222222-2222-4222-8222-222222222222","conversation_id":"22222222-2222-4222-8222-222222222222"}"#;
+        assert!(agy_callback_allowed(&sd, a, true));
+        assert!(!agy_callback_allowed(&sd, b, true));
+        assert!(agy_callback_allowed(&sd, a, true));
+    }
+}
+
+fn agy_callback_allowed(sd: &SessionDir, bytes: &[u8], statusline: bool) -> bool {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .and_then(|v| {
+            let (session_key, conversation_key) =
+                if statusline { ("session_id", "conversation_id") } else { ("rootConversationId", "conversationId") };
+            let session = v.get(session_key)?.as_str()?;
+            let conversation = v.get(conversation_key)?.as_str()?;
+            sd.bind_agy_identity(session, conversation).ok()
+        })
+        .unwrap_or(false)
+}
+
 /// `zygo hook <name>`: always exit 0 (C6).
 pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
     let agent = match agent {
@@ -368,14 +418,46 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
         },
         None => std::env::var("ZYGO_AGENT").ok().and_then(|a| Agent::from_str(&a).ok()).unwrap_or(Agent::DEFAULT),
     };
+    let agy = agent.spec().id == "agy";
+    let mut agy_stdin = None;
+    if agy {
+        let Some(sd) = session_dir_from_env() else { return 0 };
+        if name == "token" {
+            return 0;
+        }
+        let bytes = if name == STATUSLINE {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                let _ = std::io::stdin().take(65537).read_to_end(&mut bytes);
+                let _ = tx.send(bytes);
+            });
+            match rx.recv_timeout(std::time::Duration::from_millis(200)) {
+                Ok(bytes) if bytes.len() <= 65536 => bytes,
+                _ => return 0,
+            }
+        } else {
+            let mut bytes = Vec::new();
+            if std::io::stdin().read_to_end(&mut bytes).is_err() {
+                return 0;
+            }
+            bytes
+        };
+        if !agy_callback_allowed(&sd, &bytes, name == STATUSLINE) {
+            return 0;
+        }
+        agy_stdin = Some(bytes);
+    }
     // The session folder of the plugin hooks, read only for a hook that can have them (not `token`, `statusline`).
     let plugin_sd = || session_dir_from_env().filter(|sd| has_plugins(Some(sd)));
     let Some(hook) = TABLE.iter().find(|h| h.name == name) else {
         // A name that is no core hook runs only the plugin hooks of that name (PH§6.3 row "Hook").
         let out = match &plugin_sd() {
             Some(sd) => {
-                let mut stdin = Vec::new();
-                let _ = std::io::stdin().read_to_end(&mut stdin);
+                let mut stdin = agy_stdin.clone().unwrap_or_default();
+                if !agy {
+                    let _ = std::io::stdin().read_to_end(&mut stdin);
+                }
                 match guarded_plugins(name, agent, &event, sd, &stdin) {
                     Some(out) => out,
                     None => {
@@ -400,8 +482,10 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
         std::panic::set_hook(Box::new(|_| {}));
     }
     let (out, code) = if hook.reads_stdin {
-        let mut stdin = Vec::new();
-        let _ = std::io::stdin().read_to_end(&mut stdin);
+        let mut stdin = agy_stdin.clone().unwrap_or_default();
+        if !agy {
+            let _ = std::io::stdin().read_to_end(&mut stdin);
+        }
         let (core, code) = guarded(
             &|b| {
                 let mut i = HookInput::parse(agent, b)?;
@@ -424,7 +508,11 @@ pub fn run(name: &str, agent: Option<&str>, event: Option<String>) -> i32 {
             &|_| {
                 let mut i = HookInput::empty(agent);
                 i.cli_event = event.clone();
-                (hook.run)(&i)
+                if let Some(bytes) = &agy_stdin {
+                    statusline_with_stdin(Box::new(std::io::Cursor::new(bytes.clone())))
+                } else {
+                    (hook.run)(&i)
+                }
             },
             b"",
         )

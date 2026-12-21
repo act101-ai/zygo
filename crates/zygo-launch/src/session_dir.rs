@@ -4,10 +4,10 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 
+use crate::adapter::ProxyConnection;
 use zygo_core::file_lock::{FileLock, Mode, NotLocked};
 use zygo_core::paths::Paths;
 use zygo_core::session_dir::SessionDir;
-use zygo_proxy::Url;
 use zygo_usage::Store;
 use zygo_work::{fold, log as work_log};
 
@@ -24,9 +24,10 @@ impl std::fmt::Display for Taken {
 impl std::error::Error for Taken {}
 
 /// Creates `<sessions>/<session>` (0700; refused with [`Taken`] when it exists), then `pid` (this process id) with its
-/// lock taken (U3), then `token` (0600) and `url`. The session is live while the returned lock is held; its drop
-/// unlocks before the close (§4 C11). `None` when the lock failed with an error other than held (V3).
-pub(crate) fn open(paths: &Paths, session: &str, token: &str, url: &Url) -> anyhow::Result<(SessionDir, Option<FileLock>)> {
+/// lock taken (U3), then `token` (0600) and `url` only for a proxy connection. The session is live while the
+/// returned lock is held; its drop unlocks before the close (§4 C11). `None` when the lock failed with an error other
+/// than held (V3).
+pub(crate) fn open(paths: &Paths, session: &str, proxy: Option<&ProxyConnection>) -> anyhow::Result<(SessionDir, Option<FileLock>)> {
     SessionDir::new(paths.sessions_dir.clone()).create()?; // the parents, each new one 0700 (N-1)
     let sd = SessionDir::new(paths.sessions_dir.join(session));
     #[cfg(unix)]
@@ -54,8 +55,10 @@ pub(crate) fn open(paths: &Paths, session: &str, token: &str, url: &Url) -> anyh
             None
         }
     };
-    sd.write_token(token)?;
-    std::fs::write(sd.url(), url.as_str())?;
+    if let Some(proxy) = proxy {
+        sd.write_token(&proxy.token)?;
+        std::fs::write(sd.url(), proxy.url.as_str())?;
+    }
     Ok((sd, pid))
 }
 
@@ -114,6 +117,17 @@ pub(crate) fn remove_except_results(sd: &SessionDir) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_session_directory_has_no_proxy_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut paths = Paths::from_env();
+        paths.sessions_dir = tmp.path().join("sessions");
+        let (sd, _lock) = open(&paths, "local-session", None).unwrap();
+        assert!(sd.root.join(crate::serve_client::PID_FILE).exists());
+        assert!(!sd.url().exists());
+        assert!(!sd.root.join("token").exists());
+    }
 
     #[test]
     fn a_lock_error_other_than_held_is_logged_and_the_launch_goes_on() {
@@ -244,7 +258,12 @@ mod tests {
             approvals_file: p.join("data/approvals.toml"),
             usage_db: p.join("data/usage.db"),
         };
-        let (sd, pid) = open(&paths, "S1", "tok", &Url::parse("http://127.0.0.1:1/").unwrap()).unwrap();
+        let proxy = ProxyConnection {
+            url: zygo_proxy::Url::parse("http://127.0.0.1:1/").unwrap(),
+            token: "tok".into(),
+            mode: zygo_proxy::session::LaunchMode::Key,
+        };
+        let (sd, pid) = open(&paths, "S1", Some(&proxy)).unwrap();
         assert!(zygo_core::session_dir::live(&sd.root), "open must hold the pid lock");
         let w = ExecWindow::open(&[]);
         drop(pid);

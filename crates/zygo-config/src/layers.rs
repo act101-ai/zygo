@@ -11,7 +11,7 @@ use zygo_core::paths::Paths;
 
 use crate::repo_def::{self, Definition};
 use crate::repo_file::{read_default_branch, RepoFile};
-use crate::schema::{Approval, Config, GuardsConfig, KeyRef, Level, GUARDS};
+use crate::schema::{Approval, Config, GuardsConfig, KeyRef, Level, PluginsConfig, GUARDS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Layer {
@@ -115,7 +115,8 @@ pub struct Merged {
     /// The user layer as parsed; on the server, its config file.
     pub user_table: Table,
     /// The team layer as served (empty outside serve mode): `build` holds its floors after every merge (§6.1 note 2026-11-20).
-    team_table: Table,
+    pub(crate) team_table: Table,
+    builtin_table: Table,
     table: Table,
     sources: BTreeMap<String, Layer>,
     /// The keys the approved workspace files added (R§8, R§10), source-key form, each with its file. Not a layer.
@@ -330,8 +331,48 @@ fn merge(base: &mut Table, top: Table, layer: Layer, path: &[String], rec: &mut 
 
 /// D67: `r` and `pin` are both semver tags (a leading `v` allowed) and `r` is below `pin`.
 pub fn ref_below(r: &str, pin: &str) -> bool {
-    let v = |s: &str| semver::Version::parse(s.strip_prefix('v').unwrap_or(s)).ok();
-    matches!((v(r), v(pin)), (Some(a), Some(b)) if a < b)
+    matches!((parse_semver_tag(r), parse_semver_tag(pin)), (Some(a), Some(b)) if a < b)
+}
+
+/// D12: parses a tag name (with an optional leading `v`) as a semantic version.
+/// Non-semantic refs (branch names, hex commit ids) return `None`.
+pub fn parse_semver_tag(r: &str) -> Option<semver::Version> {
+    semver::Version::parse(r.strip_prefix('v').unwrap_or(r)).ok()
+}
+
+/// D12: whether `candidate` satisfies the inclusive minimum `min` within the same major version
+/// (including major zero: `0.x` stays strictly below `1.0.0`, preserving prerelease ordering).
+pub fn compatible_version(min: &semver::Version, candidate: &semver::Version) -> bool {
+    candidate.major == min.major && candidate >= min
+}
+
+/// D12: whether `candidate_ref` is a semver tag compatible with the minimum semver tag `min_ref`.
+pub fn compatible_ref(min_ref: &str, candidate_ref: &str) -> bool {
+    matches!((parse_semver_tag(min_ref), parse_semver_tag(candidate_ref)), (Some(m), Some(c)) if compatible_version(&m, &c))
+}
+
+/// D12: the highest semver tag in `tags` compatible with minimum policy `min_ref` (same major,
+/// inclusive minimum, ties broken by tag name). Returns `None` if `min_ref` is not semver or no tag is eligible.
+pub fn highest_compatible_tag(tags: &[String], min_ref: &str) -> Option<String> {
+    let min = parse_semver_tag(min_ref)?;
+    tags.iter().filter_map(|t| Some((parse_semver_tag(t)?, t))).filter(|(v, _)| compatible_version(&min, v)).max().map(|(_, t)| t.clone())
+}
+
+/// D12: the highest semver tag in `tags` compatible with minimum policy `min_ref` and strictly above `above`.
+pub fn highest_compatible_above(tags: &[String], min_ref: &str, above: &semver::Version) -> Option<String> {
+    let min = parse_semver_tag(min_ref)?;
+    tags.iter()
+        .filter_map(|t| Some((parse_semver_tag(t)?, t)))
+        .filter(|(v, _)| compatible_version(&min, v) && v > above)
+        .max()
+        .map(|(_, t)| t.clone())
+}
+
+/// D12: the highest semver tag in `tags` whose major version is strictly above the major of `min_ref`,
+/// for diagnostics when a major upgrade requires an explicit validated policy change.
+pub fn next_major_tag(tags: &[String], min_ref: &str) -> Option<String> {
+    let min = parse_semver_tag(min_ref)?;
+    tags.iter().filter_map(|t| Some((parse_semver_tag(t)?, t))).filter(|(v, _)| v.major > min.major).max().map(|(_, t)| t.clone())
 }
 
 fn keyed(path: &[String]) -> bool {
@@ -577,6 +618,7 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
         team_loaded: serve,
         user_table: user.clone(),
         team_table: team.clone().unwrap_or_default(),
+        builtin_table: builtin.clone(),
         table: Table::new(),
         sources: BTreeMap::new(),
         definition: BTreeMap::new(),
@@ -611,7 +653,7 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
                 if !ignored.is_empty() {
                     let names: Vec<String> = ignored.iter().map(|n| format!("[{}]", zygo_core::esc(n))).collect();
                     m.warnings.push(format!(
-                        ".zygo.toml: {} ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program",
+                        ".zygo.toml: {} ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin], [plugins] selection and [statusline] program",
                         names.join(", ")
                     ));
                 }
@@ -652,6 +694,49 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
 }
 
 impl Merged {
+    /// Original local `(layer, table)` pairs for scoped role effort resolution and checking (team, then user).
+    /// Repository tables are excluded: `.zygo.toml` cannot select role effort (D17).
+    pub fn role_effort_layers(&self) -> [(Layer, &Table); 2] {
+        [(Layer::Team, &self.team_table), (Layer::User, &self.user_table)]
+    }
+
+    /// Source tables in ascending precedence, before values are merged.
+    pub fn output_style_layers(&self) -> Vec<(Layer, &Table)> {
+        let mut tables = vec![(Layer::Builtin, &self.builtin_table), (Layer::Team, &self.team_table), (Layer::User, &self.user_table)];
+        if let RepoFile::Found { table, .. } = &self.repo_file {
+            tables.push((Layer::Repository, table));
+        }
+        tables
+    }
+
+    /// Plugin selections in ascending layer order, before generic merging replaces arrays.
+    /// Each field is read independently so a malformed sibling field cannot drop valid entries in the same table.
+    pub fn plugin_selection_layers(&self) -> Vec<(Layer, PluginsConfig)> {
+        let string_list = |v: Option<&Value>| -> Vec<String> {
+            v.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default()
+        };
+        let mut tables = vec![(Layer::Builtin, &self.builtin_table), (Layer::Team, &self.team_table), (Layer::User, &self.user_table)];
+        if let RepoFile::Found { table, .. } = &self.repo_file {
+            tables.push((Layer::Repository, table));
+        }
+        tables
+            .into_iter()
+            .filter_map(|(layer, table)| {
+                let t = table.get("plugins").and_then(Value::as_table)?;
+                Some((
+                    layer,
+                    PluginsConfig {
+                        enable: string_list(t.get("enable")),
+                        disable: string_list(t.get("disable")),
+                        output_style: t.get("output_style").cloned(),
+                        work_size: t.get("work_size").cloned(),
+                        misplaced_plugins_exact: t.get("plugins_exact").cloned().and_then(|v| v.try_into().ok()),
+                    },
+                ))
+            })
+            .collect()
+    }
+
     /// The `[statusline] program` value of the user layer and of the repository file, each as set (SL§6.6); the merged
     /// config holds the repository value over the user value, so the launcher reads the layers here to skip a bad one.
     /// The team layer has none: `[statusline]` is user-only (`USER_ONLY`), dropped from team config before the merge.
@@ -1062,6 +1147,56 @@ fn show_leaves(path: Vec<String>, v: Value, out: &mut Vec<(Vec<String>, Value)>)
         }
         v => out.push((path, v)),
     }
+}
+
+fn transport_value(value: &Value) -> Option<zygo_core::Transport> {
+    value.as_str()?.parse().ok()
+}
+
+/// Parse a pane's transport without preventing fallback on invalid input.
+pub fn parse_pane_transport(pane: &crate::schema::LoadoutPane) -> (Option<zygo_core::Transport>, Option<String>) {
+    match pane.transport.as_ref() {
+        None => (None, None),
+        Some(v) => match transport_value(v) {
+            Some(t) => (Some(t), None),
+            None => (None, Some("zygo: loadout pane transport ignored: must be proxy or local-only".into())),
+        },
+    }
+}
+
+/// Resolve transport from local team and user tables, never repository data.
+pub fn resolve_transport(
+    merged: &Merged,
+    client_default: zygo_core::Transport,
+    profile: Option<&str>,
+    pane: Option<zygo_core::Transport>,
+    flag: Option<zygo_core::Transport>,
+    session: Option<zygo_core::Transport>,
+) -> (zygo_core::Transport, Vec<String>) {
+    if let Some(t) = session.or(flag).or(pane) {
+        return (t, Vec::new());
+    }
+    let mut warnings = Vec::new();
+    let tables = [(&merged.user_table, "user"), (&merged.team_table, "team")];
+    if let Some(name) = profile {
+        for (table, layer) in tables {
+            if let Some(v) = value_at(table, &["profile", name, "transport"]) {
+                if let Some(t) = transport_value(v) {
+                    return (t, warnings);
+                }
+                warnings.push(format!("zygo: {layer} profile {} transport ignored: must be proxy or local-only", zygo_core::esc(name)));
+            }
+        }
+    }
+    for (table, layer) in tables {
+        if let Some(v) = value_at(table, &["user", "transport"]) {
+            if let Some(t) = transport_value(v) {
+                return (t, warnings);
+            }
+            warnings.push(format!("zygo: {layer} transport ignored: must be proxy or local-only"));
+        }
+    }
+    (client_default, warnings)
 }
 
 fn is_learn_capture_team_locked(merged: &Merged) -> bool {

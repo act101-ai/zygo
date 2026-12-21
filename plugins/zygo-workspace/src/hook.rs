@@ -259,19 +259,21 @@ fn id_file(c: &Ctx, name: &str) -> Vec<String> {
     }
 }
 
-fn set_id_file(c: &Ctx, name: &str, ids: &[String]) {
+fn set_id_file(c: &Ctx, name: &str, ids: &[String]) -> bool {
     let written = serde_json::to_vec(ids).map_err(anyhow::Error::from).and_then(|b| crate::own::write(c.dir, name, &b));
     if let Err(e) = written {
         slog(c.dir, c.event, &format!("{name} not written: {e:#}"));
+        return false;
     }
+    true
 }
 
 fn mail_seen(c: &Ctx) -> Vec<String> {
     id_file(c, MAIL_SEEN)
 }
 
-fn set_mail_seen(c: &Ctx, ids: &[String]) {
-    set_id_file(c, MAIL_SEEN, ids);
+fn set_mail_seen(c: &Ctx, ids: &[String]) -> bool {
+    set_id_file(c, MAIL_SEEN, ids)
 }
 
 /// The plugin's `message-seen` call (M§7.2; FX-35): `MAIL_SEEN` := (announced ∪ offered) ∩ `new/`; `MAIL_OFFERED` is
@@ -360,6 +362,7 @@ fn mail_wake_event(c: &Ctx, payload: &Value, turn_wake: &dyn TurnWake) {
     }
     match c.view.agent.spec().turn_end {
         TurnEnd::Wake => wake_after_turn(c, turn_wake, try_no),
+        TurnEnd::Unavailable => {}
         TurnEnd::StopBlock => {
             if unread_mail(c) > 0 {
                 own_wake(c, turn_wake, try_no);
@@ -560,11 +563,26 @@ fn dispatch(c: &Ctx, payload: &Value, i: &Inputs) -> anyhow::Result<Option<Strin
                             return Ok(Some((c.view.agent.spec().hook_output)(&reply).to_string()));
                         }
                     }
-                    SessionText::PerRequest => {}
+                    SessionText::PerRequest | SessionText::Unavailable => {}
                 }
             }
         }
         "stop" if main => {
+            if c.view.agent.spec().id == "agy" {
+                // The native continuation repeats the prompt with the same ID, so remember offered mail before replying.
+                if payload.get("fullyIdle") != Some(&Value::Bool(true)) || !matches!(payload.get("continuationActive"), Some(Value::Bool(_))) {
+                    return Ok(None);
+                }
+                if payload.get("continuationActive") == Some(&Value::Bool(false))
+                    && payload.get("terminationReason").and_then(Value::as_str) == Some("NO_TOOL_CALL")
+                    && (!matches!(c.store.phase_unlocked(), Some(Phase::Draining | Phase::Stopping)) || direct(c))
+                    && let Some(ids) = unannounced(c)
+                    && set_mail_seen(c, &ids)
+                {
+                    let reason = delivery_line(ids.len());
+                    return Ok(Some((c.view.agent.spec().hook_output)(&HookReply::Block { reason: &reason, suppress_prompt: false }).to_string()));
+                }
+            }
             if payload.get("hook_event_name").and_then(Value::as_str) == Some("Stop") && payload.get("stop_hook_active") == Some(&Value::Bool(false))
             {
                 let n = unread_mail(c);
@@ -579,7 +597,7 @@ fn dispatch(c: &Ctx, payload: &Value, i: &Inputs) -> anyhow::Result<Option<Strin
             });
             match c.view.agent.spec().turn_end {
                 TurnEnd::Wake => schedule_after_turn(c, turn_wake),
-                TurnEnd::StopBlock => {}
+                TurnEnd::StopBlock | TurnEnd::Unavailable => {}
             }
         }
         "message" if main => {

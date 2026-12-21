@@ -5,6 +5,7 @@ Checks on the real pinned agents, one dated result per check. A pinned agent ver
 Claude Code: 2.1.332 or later
 OpenCode: 2.4.3 or later
 Codex: 0.172.0 or later
+Antigravity: 1.6.1 or later
 
 ## Method
 

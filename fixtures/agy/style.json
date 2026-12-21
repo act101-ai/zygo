@@ -1,0 +1,150 @@
+{
+  "agent": "agy",
+  "version": "1.6.1",
+  "environment": "Native --no-server --dangerously-skip-permissions --output-format stream-json with disposable HOME and XDG config, data and cache directories, existing desktop session bus and runtime directory retained (D26), repository-local .agents/hooks.json, and workspace AGENTS.md containing PROJECT_MARKER_ZYGO_A4. No global client config, proxy, or traffic relay was used.",
+  "wire_contract": {
+    "hook_event": "PreInvocation",
+    "observed_stdin_keys": [
+      "artifactDirectoryPath",
+      "conversationId",
+      "cwd",
+      "hookEventName",
+      "initialNumSteps",
+      "invocationNum",
+      "lastUserInput",
+      "modelName",
+      "rootConversationId",
+      "transcriptPath",
+      "workspacePaths"
+    ],
+    "main_conversation_predicate": "conversationId == rootConversationId (non-empty strings)",
+    "child_conversation_predicate": "conversationId != rootConversationId",
+    "accepted_output_shape": {
+      "injectSteps": [
+        {
+          "systemMessage": {
+            "systemMessage": "<style-text>"
+          }
+        }
+      ]
+    },
+    "rejected_output_shapes": [
+      "top-level systemMessage string",
+      "top-level systemMessage object",
+      "top-level additionalContext string",
+      "hookSpecificOutput.additionalContext",
+      "injectSteps[].systemMessage as a plain string"
+    ],
+    "transcript_injected_entry": {
+      "source": "SYSTEM_SDK",
+      "type": "SYSTEM_MESSAGE",
+      "status": "DONE"
+    },
+    "transcript_compaction_entry": {
+      "source": "SYSTEM",
+      "type": "CHECKPOINT",
+      "status": "DONE"
+    }
+  },
+  "marker": "STYLE_MK_A4_R1",
+  "project_marker": "PROJECT_MARKER_ZYGO_A4",
+  "observations": {
+    "startup": {
+      "conversation": "conv-main-1",
+      "hook_event": "PreInvocation",
+      "is_main": true,
+      "injected": true,
+      "checkpoints_in_transcript": 0,
+      "transcript_system_sdk_total": 1,
+      "transcript_system_sdk_after_checkpoint": 1,
+      "model_reported_active_markers": 1,
+      "project_marker_visible": true,
+      "coding_instructions_active": true
+    },
+    "resume": {
+      "conversation": "conv-main-1",
+      "hook_event": "PreInvocation",
+      "is_main": true,
+      "session_start_fired": false,
+      "injected": false,
+      "checkpoints_in_transcript": 0,
+      "transcript_system_sdk_total": 1,
+      "transcript_system_sdk_after_checkpoint": 1,
+      "model_reported_active_markers": 1,
+      "project_marker_visible": true,
+      "coding_instructions_active": true
+    },
+    "compaction_without_restore": {
+      "conversation": "conv-main-raw",
+      "command": "/compact",
+      "checkpoints_in_transcript": 1,
+      "injected_after_checkpoint": false,
+      "transcript_system_sdk_total": 1,
+      "transcript_system_sdk_after_checkpoint": 0,
+      "model_reported_active_system_messages": 0,
+      "note": "AGY dropped the earlier SYSTEM_SDK SYSTEM_MESSAGE from active system messages at the CHECKPOINT boundary; the marker remained only as historical summary text in <CONTEXT_SUMMARY>.",
+      "project_marker_visible": true
+    },
+    "compaction_with_restore": {
+      "conversation": "conv-main-1",
+      "command": "/compact",
+      "checkpoints_in_transcript": 1,
+      "injected_on_compact_turn": false,
+      "injected_after_checkpoint": true,
+      "transcript_system_sdk_total": 2,
+      "transcript_system_sdk_after_checkpoint": 1,
+      "model_reported_active_markers": 1,
+      "project_marker_visible": true,
+      "coding_instructions_active": true
+    },
+    "post_compaction_next_turn": {
+      "conversation": "conv-main-1",
+      "checkpoints_in_transcript": 1,
+      "injected": false,
+      "transcript_system_sdk_total": 2,
+      "transcript_system_sdk_after_checkpoint": 1,
+      "model_reported_active_markers": 1,
+      "project_marker_visible": true,
+      "coding_instructions_active": true
+    },
+    "duplicate_control": {
+      "conversation": "conv-main-dup",
+      "strategy": "unconditional_inject_every_pre_invocation",
+      "turn_1": {
+        "injected": true,
+        "transcript_system_sdk_after_checkpoint": 1,
+        "model_reported_active_markers": 1
+      },
+      "turn_2": {
+        "injected": true,
+        "transcript_system_sdk_after_checkpoint": 2,
+        "model_reported_active_markers": 2
+      },
+      "project_marker_visible": true,
+      "coding_instructions_active": true
+    },
+    "child_context": {
+      "parent_conversation": "conv-main-child-test",
+      "child_conversation": "conv-child-1",
+      "subagent_type": "research",
+      "child_hook_event": "PreInvocation",
+      "child_is_main": false,
+      "child_injected": false,
+      "child_reported_markers": 0,
+      "child_reported_token": "NONE",
+      "child_project_marker_visible": true,
+      "parent_injected_once": true
+    },
+    "none": {
+      "conversation": "conv-none",
+      "injected": false,
+      "checkpoints_in_transcript": 0,
+      "transcript_system_sdk_total": 0,
+      "transcript_system_sdk_after_checkpoint": 0,
+      "model_reported_active_markers": 0,
+      "project_marker_visible": true,
+      "coding_instructions_active": true
+    }
+  },
+  "runtime_wiring_note": "In the live probes, PreInvocation used a disposable probe hook in .agents/hooks.json. Runtime wiring uses D31: PluginValue::with_style in crates/zygo-launch/src/adapter.rs lets Agy::deliver_plugins pass ResolvedStyle without altering PluginForm::Unavailable, and crates/zygo/src/cmd/hook.rs invokes zygo_launch::client::agy::pre_invocation_style_reply for AGY PreInvocation (prompt) events without hook_reply::OUTPUT_FIELDS stripping injectSteps."
+}

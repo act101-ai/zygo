@@ -183,9 +183,17 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
             }
         }
     }
-    let enable = ids(&cfg.config.plugins.enable);
-    s.disabled = ids(&cfg.config.plugins.disable);
-    s.selected = s.default_on.union(&enable).filter(|i| !s.disabled.contains(i)).cloned().collect();
+    s.selected = s.default_on.clone();
+    for (_, plugins) in cfg.plugin_selection_layers() {
+        for id in ids(&plugins.enable) {
+            s.disabled.remove(&id);
+            s.selected.insert(id);
+        }
+        for id in ids(&plugins.disable) {
+            s.selected.remove(&id);
+            s.disabled.insert(id);
+        }
+    }
     if let Some(p) = p {
         // PH§6.9, D22: `plugins_exact` makes the profile's map the whole selection; `required` still joins it below.
         if p.plugins_exact {
@@ -196,6 +204,7 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
         for (k, on) in &p.plugins {
             let Ok(id) = k.parse::<PluginId>() else { continue };
             if *on {
+                s.disabled.remove(&id);
                 s.selected.insert(id);
             } else {
                 s.selected.remove(&id);
@@ -208,19 +217,51 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
     s
 }
 
-/// The style request (PS§6.6 table): the profile value, else `[plugins] output_style`, else `DefaultStyle`; `"none"`
-/// at the first key found is `Off`.
+/// Higher-priority style values supplied by the launcher and the session.
+#[derive(Default)]
+pub struct StyleOverrides<'a> {
+    pub pane: Option<&'a str>,
+    pub flag: Option<&'a str>,
+    pub session: Option<&'a str>,
+}
+
 fn request(cfg: &Merged, p: Option<&Profile>) -> StyleRequest {
-    let named = |text: &String, key: String| if text == "none" { StyleRequest::Off } else { StyleRequest::Named { text: text.clone(), key } };
-    if let Some(p) = p
-        && let Some(t) = &p.output_style
+    resolve_output_style(cfg, p, StyleOverrides::default()).0
+}
+
+/// Resolve valid values in precedence order, skipping invalid values with a warning.
+pub fn resolve_output_style(cfg: &Merged, profile: Option<&Profile>, overrides: StyleOverrides<'_>) -> (StyleRequest, Vec<String>) {
+    let mut values: Vec<(String, toml::Value)> = Vec::new();
+    for (_, table) in cfg.output_style_layers() {
+        let user = table.get("user").and_then(|v| v.get("output_style"));
+        let legacy = table.get("plugins").and_then(|v| v.get("output_style"));
+        if let Some(v) = user.or(legacy) {
+            values.push((if user.is_some() { "user.output_style" } else { "plugins.output_style" }.into(), v.clone()));
+        }
+    }
+    if let Some(p) = profile
+        && let Some(v) = &p.output_style
     {
-        return named(t, format!("profile.{}.output_style", seg(&p.name)));
+        values.push((format!("profile.{}.output_style", seg(&p.name)), v.clone()));
     }
-    match &cfg.config.plugins.output_style {
-        Some(t) => named(t, "plugins.output_style".into()),
-        None => StyleRequest::DefaultStyle,
+    for (key, value) in [("pane.output_style", overrides.pane), ("flag.output_style", overrides.flag), ("session.output_style", overrides.session)] {
+        if let Some(value) = value {
+            values.push((key.into(), toml::Value::String(value.into())));
+        }
     }
+    let mut warnings = Vec::new();
+    for (key, value) in values.into_iter().rev() {
+        if let Some(text) = value.as_str() {
+            if text == "none" {
+                return (StyleRequest::Off, warnings);
+            }
+            if StyleName::parse(text).is_some() {
+                return (StyleRequest::Named { text: text.into(), key }, warnings);
+            }
+        }
+        warnings.push(format!("zygo: {key} ignored: must be a style name"));
+    }
+    (StyleRequest::DefaultStyle, warnings)
 }
 
 /// `<m>:<p>` ids of `default_on ∪ required ∪ selected ∪ disabled` plus the store's entries (profile validation).
@@ -228,6 +269,112 @@ pub fn known_plugins(sel: &Selection, state: &StoreState) -> BTreeSet<String> {
     let config = sel.default_on.iter().chain(&sel.required).chain(&sel.selected).chain(&sel.disabled).map(PluginId::to_string);
     let stored = state.plugins.iter().map(|p| format!("{}:{}", p.entry.marketplace, p.entry.plugin));
     config.chain(stored).collect()
+}
+
+/// Check repository selectors against independent, locally available marketplace evidence.
+pub fn repository_plugin_violations(cfg: &Merged, paths: &Paths) -> Vec<zygo_config::check::Violation> {
+    use zygo_config::check::{Severity, Violation};
+
+    enum RepoSelectorKind {
+        Plugin,
+        OutputStyle,
+        WorkSize,
+    }
+
+    let Some((_, table)) = cfg.output_style_layers().into_iter().find(|(layer, _)| *layer == Layer::Repository) else {
+        return Vec::new();
+    };
+    let manifest = store::read_manifest(&paths.plugin_store).ok().flatten();
+    let mut values: Vec<(&str, &str, RepoSelectorKind)> = Vec::new();
+    if let Some(plugins) = table.get("plugins").and_then(toml::Value::as_table) {
+        for key in ["enable", "disable"] {
+            if let Some(arr) = plugins.get(key).and_then(toml::Value::as_array) {
+                let full_key = if key == "enable" { "plugins.enable" } else { "plugins.disable" };
+                for text in arr.iter().filter_map(toml::Value::as_str) {
+                    values.push((full_key, text, RepoSelectorKind::Plugin));
+                }
+            }
+        }
+        if let Some(style) = plugins.get("output_style").and_then(toml::Value::as_str) {
+            if style != "none" {
+                values.push(("plugins.output_style", style, RepoSelectorKind::OutputStyle));
+            }
+        }
+        if let Some(size) = plugins.get("work_size").and_then(toml::Value::as_str) {
+            if size != "none" {
+                values.push(("plugins.work_size", size, RepoSelectorKind::WorkSize));
+            }
+        }
+    }
+    if let Some(style) = table.get("user").and_then(|v| v.get("output_style")).and_then(toml::Value::as_str) {
+        if style != "none" {
+            values.push(("user.output_style", style, RepoSelectorKind::OutputStyle));
+        }
+    }
+    let mut violations = Vec::new();
+    for (key, text, kind) in values {
+        let id = match kind {
+            RepoSelectorKind::Plugin => text.parse::<PluginId>().ok(),
+            RepoSelectorKind::OutputStyle => StyleName::parse(text).map(|n| PluginId { marketplace: n.marketplace, plugin: n.plugin }),
+            RepoSelectorKind::WorkSize => {
+                if zygo_config::work_size::valid_selector(text) {
+                    let mut parts = text.split(':');
+                    match (parts.next(), parts.next(), parts.next()) {
+                        (Some(m), Some(p), Some(_)) => Some(PluginId { marketplace: m.into(), plugin: p.into() }),
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            }
+        };
+        let result = match id {
+            None => Some((Severity::Error, "malformed plugin id")),
+            Some(id) => match cfg.config.marketplaces.iter().find(|m| m.name == id.marketplace) {
+                None => Some((Severity::Error, "marketplace is not configured")),
+                Some(m) => {
+                    let pin = manifest
+                        .as_ref()
+                        .and_then(|v| v.marketplaces.get(&m.name))
+                        .filter(|p| p.source == m.source && p.git_ref == m.git_ref && m.commit.as_ref().is_none_or(|c| c == &p.commit));
+                    let present = pin.is_some_and(|p| {
+                        manifest.as_ref().is_some_and(|v| {
+                            v.plugins.iter().any(|e| e.marketplace == id.marketplace && e.plugin == id.plugin && e.commit == p.commit)
+                        })
+                    });
+                    if present {
+                        None
+                    } else {
+                        let names = pin.and_then(|p| {
+                            if p.commit.len() != 40 || !p.commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+                                return None;
+                            }
+                            let output = std::process::Command::new("git")
+                                .arg("-C")
+                                .arg(paths.marketplaces_dir.join(&m.name))
+                                .args(["show", &format!("{}:.claude-plugin/marketplace.json", p.commit)])
+                                .output()
+                                .ok()?;
+                            if !output.status.success() {
+                                return None;
+                            }
+                            let json: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+                            json.get("plugins")?.as_array()?.iter().map(|e| e.get("name")?.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>()
+                        });
+                        match names {
+                            Some(names) if names.contains(&id.plugin) => None,
+                            Some(_) => Some((Severity::Error, "plugin is absent from the pinned marketplace")),
+                            None => Some((Severity::Warning, "marketplace evidence is unavailable")),
+                        }
+                    }
+                }
+            },
+        };
+        if let Some((severity, reason)) = result {
+            violations.push(Violation { severity, path: format!("repository {key}"), message: format!("{text}: {reason}") });
+        }
+    }
+    violations
 }
 
 /// Writes `id` into `[plugins] enable` (`on`) or `disable` of the user config at `config_file` and drops it from
@@ -513,6 +660,98 @@ pub fn list(cfg: &Merged, p: Option<&Profile>, paths: &Paths, search_path: Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_output_style_malformed_types_do_not_prevent_loading() {
+        let config: Result<zygo_config::schema::Config, _> = toml::from_str("[plugins]\noutput_style = 42\n");
+        assert!(config.is_ok(), "malformed style must not prevent loading: {config:?}");
+    }
+
+    fn scoped_output_style_config(user: &str, team: &str, builtin: &str) -> (tempfile::TempDir, Merged) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let paths = zygo_core::paths::Paths {
+            config_file: root.join("config.toml"),
+            cache_dir: root.join("cache"),
+            data_dir: root.join("data"),
+            sessions_dir: root.join("sessions"),
+            marketplaces_dir: root.join("marketplaces"),
+            plugin_store: root.join("plugins"),
+            approvals_file: root.join("approvals"),
+            usage_db: root.join("usage"),
+        };
+        std::fs::write(&paths.config_file, user).unwrap();
+        let ctx = zygo_config::LoadContext { paths, repo: None, team: Some(toml::from_str(team).unwrap()) };
+        let merged = zygo_config::load_with_builtin(&ctx, toml::from_str(builtin).unwrap()).unwrap();
+        (dir, merged)
+    }
+
+    fn scoped_output_style_text(request: &StyleRequest) -> &str {
+        match request {
+            StyleRequest::Named { text, .. } => text,
+            StyleRequest::Off => "none",
+            StyleRequest::DefaultStyle => "default",
+        }
+    }
+
+    #[test]
+    fn scoped_output_style_precedence_and_fallback() {
+        let (_dir, mut cfg) = scoped_output_style_config(
+            "[plugins]\noutput_style='user:old'\n[user]\noutput_style='user:new'\n",
+            "[plugins]\noutput_style='team:old'\n[user]\noutput_style='team:new'\n",
+            "[plugins]\noutput_style='builtin:style'\n",
+        );
+        let resolve = resolve_output_style;
+        let empty = || StyleOverrides::default();
+        assert_eq!(scoped_output_style_text(&resolve(&cfg, None, empty()).0), "user:new");
+        cfg.repo_file = zygo_config::repo_file::from_text("main".into(), "version=1\n[user]\noutput_style='repo:style'\n");
+        assert_eq!(scoped_output_style_text(&resolve(&cfg, None, empty()).0), "repo:style");
+        let mut profile = Profile { name: "p".into(), output_style: Some("profile:style".into()), ..Default::default() };
+        assert_eq!(scoped_output_style_text(&resolve(&cfg, Some(&profile), empty()).0), "profile:style");
+        assert_eq!(scoped_output_style_text(&resolve(&cfg, Some(&profile), StyleOverrides { pane: Some("pane:style"), ..empty() }).0), "pane:style");
+        assert_eq!(
+            scoped_output_style_text(
+                &resolve(&cfg, Some(&profile), StyleOverrides { pane: Some("pane:style"), flag: Some("flag:style"), session: None }).0
+            ),
+            "flag:style"
+        );
+        assert_eq!(
+            scoped_output_style_text(
+                &resolve(&cfg, Some(&profile), StyleOverrides { pane: Some("pane:style"), flag: Some("flag:style"), session: Some("none") }).0
+            ),
+            "none"
+        );
+        profile.output_style = Some(toml::Value::Integer(42));
+        let (chosen, warnings) = resolve(&cfg, Some(&profile), StyleOverrides { flag: Some("bad"), ..empty() });
+        assert_eq!(scoped_output_style_text(&chosen), "repo:style");
+        assert_eq!(warnings.len(), 2);
+        let (_d, cfg) = scoped_output_style_config("[user]\noutput_style=42\n", "[plugins]\noutput_style='team:style'\n", "");
+        let (chosen, warnings) = resolve(&cfg, None, empty());
+        assert_eq!(scoped_output_style_text(&chosen), "team:style");
+        assert_eq!(warnings.len(), 1);
+        let (_d, cfg) = scoped_output_style_config("[plugins]\noutput_style='user:legacy'\n", "", "");
+        assert_eq!(scoped_output_style_text(&resolve(&cfg, None, empty()).0), "user:legacy");
+        let (_d, cfg) = scoped_output_style_config("[user]\noutput_style='bad'\n", "[user]\noutput_style='team:style'\n", "");
+        let (chosen, warnings) = resolve(&cfg, None, empty());
+        assert_eq!(scoped_output_style_text(&chosen), "team:style");
+        assert_eq!(warnings.len(), 1);
+        let (_d, cfg) = scoped_output_style_config("", "", "[plugins]\noutput_style='builtin:style'\n");
+        assert_eq!(scoped_output_style_text(&resolve(&cfg, None, empty()).0), "builtin:style");
+        let (_d, cfg) = scoped_output_style_config("", "", "");
+        assert_eq!(scoped_output_style_text(&resolve(&cfg, None, empty()).0), "default");
+    }
+
+    #[test]
+    fn scoped_output_style_checks_shadowed_values() {
+        let (_dir, cfg) = scoped_output_style_config(
+            "[user]\noutput_style='user:style'\n[profile.p]\noutput_style='user:style'\n",
+            "[plugins]\noutput_style=42\n[profile.p]\noutput_style='bad'\n",
+            "",
+        );
+        let errors = zygo_config::check::output_style_layer_violations(&cfg);
+        assert!(errors.iter().any(|e| e.path == "plugins.output_style"));
+        assert!(errors.iter().any(|e| e.path == "profile.p.output_style"));
+    }
 
     #[test]
     fn edit_user_config_syntax_error_does_not_echo_the_source() {

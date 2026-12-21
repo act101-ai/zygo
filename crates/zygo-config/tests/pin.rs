@@ -186,3 +186,52 @@ fn a_user_entry_zygo_cannot_change_the_builtin_source() {
     assert_eq!((&z.git_ref, &z.commit), (&built.git_ref, &built.commit));
     assert_eq!(m.warnings, ["config: user marketplace[0]: a user entry cannot change the built-in source; ignored"]);
 }
+
+#[test]
+fn semver_compatibility_policy_handles_major_zero_major_and_prerelease() {
+    use zygo_config::layers::{compatible_ref, highest_compatible_above, highest_compatible_tag, next_major_tag, parse_semver_tag};
+
+    assert!(parse_semver_tag("v1.3.0").is_some());
+    assert!(parse_semver_tag("0.3.0").is_some());
+    assert!(parse_semver_tag("main").is_none());
+    assert!(parse_semver_tag(&"a".repeat(40)).is_none());
+
+    for ok in ["v1.3.0", "1.3.1", "v1.4.0", "v1.3.1-alpha.1", "v1.99.0"] {
+        assert!(compatible_ref("v1.3.0", ok), "expected {ok} compatible with v1.3.0");
+    }
+    for bad in ["v1.2.9", "v1.3.0-rc.1", "v2.0.0-alpha.1", "v2.0.0", "main"] {
+        assert!(!compatible_ref("v1.3.0", bad), "expected {bad} incompatible with v1.3.0");
+    }
+
+    // Major zero stays strictly below 1.0.0 (including prereleases of 1.0.0).
+    for ok in ["v0.3.0", "v0.3.1", "v0.4.0", "v0.4.0-beta.1"] {
+        assert!(compatible_ref("v0.3.0", ok), "expected {ok} compatible with v0.3.0");
+    }
+    for bad in ["v0.2.9", "v0.3.0-rc.1", "v1.0.0-alpha.1", "v1.0.0"] {
+        assert!(!compatible_ref("v0.3.0", bad), "expected {bad} incompatible with v0.3.0");
+    }
+
+    // Prerelease ordering within the eligible major.
+    assert!(compatible_ref("v1.3.0-rc.1", "v1.3.0-rc.2"));
+    assert!(compatible_ref("v1.3.0-rc.1", "v1.3.0"));
+    assert!(compatible_ref("v1.3.0-rc.1", "v1.4.0"));
+    assert!(!compatible_ref("v1.3.0-rc.1", "v1.3.0-alpha.1"));
+    assert!(!compatible_ref("v1.3.0-rc.1", "v2.0.0-rc.1"));
+
+    let tags: Vec<String> =
+        ["v1.2.0", "v1.3.0", "v1.3.1-alpha.1", "v1.3.1", "v1.4.0", "v2.0.0-alpha.1", "v2.0.0", "main"].into_iter().map(String::from).collect();
+    assert_eq!(highest_compatible_tag(&tags, "v1.3.0").as_deref(), Some("v1.4.0"));
+    assert_eq!(highest_compatible_tag(&tags, "main"), None);
+    let cur = parse_semver_tag("v1.3.1").unwrap();
+    assert_eq!(highest_compatible_above(&tags, "v1.3.0", &cur).as_deref(), Some("v1.4.0"));
+    let max_cur = parse_semver_tag("v1.4.0").unwrap();
+    assert_eq!(highest_compatible_above(&tags, "v1.3.0", &max_cur), None);
+    assert_eq!(next_major_tag(&tags, "v1.3.0").as_deref(), Some("v2.0.0"));
+
+    let zero_tags: Vec<String> = ["v0.2.0", "v0.3.0", "v0.4.0-rc.1", "v0.4.0", "v1.0.0-alpha.1", "v1.0.0"].into_iter().map(String::from).collect();
+    assert_eq!(highest_compatible_tag(&zero_tags, "v0.3.0").as_deref(), Some("v0.4.0"));
+    assert_eq!(next_major_tag(&zero_tags, "v0.3.0").as_deref(), Some("v1.0.0"));
+
+    let pre_tags: Vec<String> = ["v1.3.0", "v1.3.1-alpha.1", "v1.3.1-beta.1"].into_iter().map(String::from).collect();
+    assert_eq!(highest_compatible_tag(&pre_tags, "v1.3.0").as_deref(), Some("v1.3.1-beta.1"));
+}
