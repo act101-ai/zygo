@@ -82,3 +82,4 @@ Verify that the remote tag resolves to the verified commit and that the tag-trig
 | 2026-12-20 | T3 attempt 3: command red then green (1 test), invalid input unchanged; partial member propagation. Finish direct/hand restore, separate flag/pane fields, pre-resolution overrides, then durable native mapping and acceptance. |
 | 2026-12-20 | T3 attempt 4: saved flag and pane round-trip, legacy and client tests pass (3); hand-start member reads override. Finish loadout pane transfer, crash record mirror and pre-resolution restore, then D13 clean resume. |
 | 2026-12-20 | T3 attempt 5: PlanPane field needs constructor migrations in two tests; D14 proposes file extension, no implementation or tests this round. |
+| 2026-12-20 | T3 attempt 6: crash override record, command mirror and pane propagation implemented; 5 transport and 3 focused tests pass. Implement D13 durable native mapping and remaining launch-path acceptance. |
