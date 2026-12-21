@@ -1,3 +1,4 @@
+pub mod agy;
 pub mod claude_code;
 pub mod opencode;
 
@@ -12,7 +13,7 @@ use crate::env::Env;
 pub type MakeAdapter = fn(PathBuf) -> Box<dyn AgentAdapter>;
 
 /// The behavior registry (K§6.1.1, upper layer): one row per client of `Agent::ALL`, keyed by client id.
-pub const ADAPTERS: &[(&str, MakeAdapter)] = &[(claude_code::ID, claude_code::adapter), (opencode::ID, opencode::adapter)];
+pub const ADAPTERS: &[(&str, MakeAdapter)] = &[(claude_code::ID, claude_code::adapter), (opencode::ID, opencode::adapter), (agy::ID, agy::adapter)];
 
 /// The adapter of `agent` for one launch, from its row of [`ADAPTERS`]; `zygo` is the zygo binary that the hooks and
 /// the plugin run.
