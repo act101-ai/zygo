@@ -60,3 +60,4 @@ Verify that the remote tag resolves to the verified commit and that the tag-trig
 |------|-------|
 | 2026-12-20 | Graph created from design.md. |
 | 2026-12-20 | T1 attempt 1: implement resolver against supplied local tables; previous attempt treated future launch routing order as a blocker for configuration-only acceptance; D6 already decides remote routing precedence. |
+| 2026-12-20 | T1 attempt 2: resolver and raw fields partially implemented; implementer stopped before check integration and complete acceptance cases; continue from partial edits. |
