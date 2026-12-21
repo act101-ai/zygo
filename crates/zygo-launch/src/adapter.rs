@@ -15,7 +15,7 @@ use zygo_core::session_view::SessionView;
 use zygo_core::Agent;
 use zygo_plugins::select::{Selection, NAV_PLUGINS};
 use zygo_plugins::snapshot::{delivered_in, missing_commands, snapshot_in, Snapshot};
-use zygo_plugins::style::{self, Choice};
+use zygo_plugins::style::{self, ResolvedStyle, ResolvedStyleChoice};
 use zygo_proxy::client::WindowArg;
 use zygo_proxy::session::{LaunchMode, SessionConfig};
 use zygo_proxy::Url;
@@ -132,14 +132,17 @@ pub enum Resumed {
 /// the launch context; empty when nothing was delivered. The launcher drops the context after preflight, which frees
 /// a store lock that the value holds (K§6.1.3).
 #[derive(Default)]
-pub struct PluginValue(Option<Box<dyn Any + Send>>);
+pub struct PluginValue(Option<Box<dyn Any + Send>>, Option<ResolvedStyle>);
 
 impl PluginValue {
     pub fn none() -> PluginValue {
-        PluginValue(None)
+        PluginValue(None, None)
     }
     pub fn new<T: Any + Send>(value: T) -> PluginValue {
-        PluginValue(Some(Box::new(value)))
+        PluginValue(Some(Box::new(value)), None)
+    }
+    pub fn resolved_style(&self) -> Option<&ResolvedStyle> {
+        self.1.as_ref()
     }
     /// The value when it is a `T`.
     pub fn get<T: Any>(&self) -> Option<&T> {
@@ -188,24 +191,30 @@ fn navigation_plugin(user_act101: bool, own_act101: bool, lite: bool) -> Option<
 /// The session snapshot (§15.3, D3) of `agent`: the snapshot's lines, or `plugins: partial` (then the not-applied line of an
 /// explicit style request) and an empty snapshot when it fails.
 pub fn snapshot_delivery(agent: Agent, req: &PluginRequest<'_>) -> PluginDelivery {
-    let (lines, snap) = match snapshot_in(req.paths, &req.session_dir.root, agent, req.selection, req.search, req.deadline) {
+    let (lines, snap, resolved) = match snapshot_in(req.paths, &req.session_dir.root, agent, req.selection, req.search, req.deadline) {
         Ok(mut s) => {
             let mut lines = s.lines.clone();
             // PS§6.6: the output style of the session, or its not-applied line.
-            match style::choose(&req.selection.output_style, &s.plugins) {
-                Choice::Apply(v) => s.output_style = Some(v),
-                Choice::NotApplied(l) => lines.push(l),
-                Choice::None => {}
-            }
-            (lines, s)
+            let resolved = match style::resolve_snapshot(&req.selection.output_style, &s.plugins) {
+                ResolvedStyleChoice::Apply(v) => {
+                    s.output_style = Some(v.native_name.clone());
+                    Some(v)
+                }
+                ResolvedStyleChoice::NotApplied(l) => {
+                    lines.push(l);
+                    None
+                }
+                ResolvedStyleChoice::None => None,
+            };
+            (lines, s, resolved)
         }
         Err(_) => {
             let mut lines = vec!["plugins: partial".to_string()];
             // PS§6.6: no plugin is delivered, so an explicit request still gets its not-applied line.
-            if let Choice::NotApplied(l) = style::choose(&req.selection.output_style, &[]) {
+            if let ResolvedStyleChoice::NotApplied(l) = style::resolve_snapshot(&req.selection.output_style, &[]) {
                 lines.push(l);
             }
-            (lines, Snapshot::default())
+            (lines, Snapshot::default(), None)
         }
     };
     let (lite_id, act101) = NAV_PLUGINS;
@@ -213,7 +222,7 @@ pub fn snapshot_delivery(agent: Agent, req: &PluginRequest<'_>) -> PluginDeliver
         |m: Option<&str>, n: &str| snap.plugins.iter().any(|p| m.is_none_or(|m| p.marketplace == m) && p.name == n && !p.mcp.is_empty());
     let navigation_plugin =
         navigation_plugin(with_server(None, act101), req.selection.client_act101.is_some(), with_server(Some(lite_id.0), lite_id.1));
-    PluginDelivery { lines, navigation: navigation_plugin.is_some(), navigation_plugin, value: PluginValue::new(snap) }
+    PluginDelivery { lines, navigation: navigation_plugin.is_some(), navigation_plugin, value: PluginValue(Some(Box::new(snap)), resolved) }
 }
 
 /// The approved store plugins under the shared store lock (§15.3); empty when the lock was not obtained.
@@ -229,13 +238,18 @@ pub fn converted_delivery(req: &PluginRequest<'_>) -> PluginDelivery {
         })
     };
     let navigation_plugin = navigation_plugin(with_server(None, act101), false, with_server(Some(lite_id.0), lite_id.1));
-    PluginDelivery {
-        // PS§6.7: OpenCode has no output style; an explicit request gives one line.
-        lines: style::opencode_line(&req.selection.output_style).into_iter().collect(),
-        navigation: navigation_plugin.is_some(),
-        navigation_plugin,
-        value: d.map_or_else(PluginValue::none, PluginValue::new),
-    }
+    let choice = match &d {
+        Some(delivered) => style::resolve_delivered(&req.selection.output_style, req.paths, delivered),
+        None => style::resolve_snapshot(&req.selection.output_style, &[]),
+    };
+    let (lines, resolved) = match choice {
+        ResolvedStyleChoice::Apply(style) => (vec![], Some(style)),
+        ResolvedStyleChoice::NotApplied(line) => (vec![line], None),
+        ResolvedStyleChoice::None => (vec![], None),
+    };
+    let mut value = d.map_or_else(PluginValue::none, PluginValue::new);
+    value.1 = resolved;
+    PluginDelivery { lines, navigation: navigation_plugin.is_some(), navigation_plugin, value }
 }
 
 /// The agent's arguments, its environment rows (added after the denylist), stderr lines and session-log lines.
