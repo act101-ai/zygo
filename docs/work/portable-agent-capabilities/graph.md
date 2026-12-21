@@ -63,3 +63,4 @@ Verify that the remote tag resolves to the verified commit and that the tag-trig
 | 2026-12-20 | T1 attempt 2: resolver and raw fields partially implemented; implementer stopped before check integration and complete acceptance cases; continue from partial edits. |
 | 2026-12-20 | S1 attempt 1: use typed TOML metadata via existing parser (D9); YAML text extractor accepted malformed values, despite passing fixture acceptance. |
 | 2026-12-20 | C1 attempt 1: use a code-writing implementer; design-only role could not write tests or implementation. |
+| 2026-12-20 | T2 attempt 1: use code-writing implementer and migrate existing context constructors and adapter callers (D10); original file list would break existing test compilation and design-only role could not implement. |
