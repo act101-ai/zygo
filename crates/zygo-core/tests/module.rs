@@ -158,6 +158,7 @@ fn module_declarations_match_rule_4() {
                 "learn",
                 "decision",
                 "mail",
+                "work-size",
             ],
         ),
         ("results", &["result_view", "result_search", "result_tree"], &["trim"], &["results"]),
