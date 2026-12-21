@@ -978,15 +978,19 @@ impl Launcher {
         let code = s.run(adapter, marks);
         let open = marks.restore.take();
         let restored_agent_session = open.as_ref().and_then(|open| open.agent_session());
-        let agent_session = crate::exit_summary::resolve_agent_session(
-            adapter.agent(),
-            &session,
-            restored_agent_session,
-            opts.member.as_ref(),
-            &opts.paths,
-            opts.agent_session.as_ref(),
-            &orig_args,
-        );
+        let agent_session = if agy {
+            override_sd.agy_identity()
+        } else {
+            crate::exit_summary::resolve_agent_session(
+                adapter.agent(),
+                &session,
+                restored_agent_session,
+                opts.member.as_ref(),
+                &opts.paths,
+                opts.agent_session.as_ref(),
+                &orig_args,
+            )
+        };
         let saved = zygo_core::overrides::Overrides::load(&override_sd);
         let saved_override = saved.transport;
         let saved_style = saved.output_style;
@@ -1093,7 +1097,10 @@ fn native_resume(agent: Agent, args: &[String], session: Option<&AgentSession>) 
         if occurrence.name == "--continue" {
             return (true, None);
         }
-        if (client == "claude-code" && occurrence.name == "--resume") || (client == "opencode" && occurrence.name == "--session") {
+        if (client == "claude-code" && occurrence.name == "--resume")
+            || (client == "opencode" && occurrence.name == "--session")
+            || (client == "agy" && occurrence.name == "--conversation")
+        {
             let id = occurrence.values.first().filter(|id| native_id(client, id)).cloned();
             return (true, id);
         }
@@ -1102,7 +1109,7 @@ fn native_resume(agent: Agent, args: &[String], session: Option<&AgentSession>) 
 }
 
 fn native_id(client: &str, id: &str) -> bool {
-    if client == "claude-code" {
+    if client == "claude-code" || client == "agy" {
         id.len() == 36 && id.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() })
     } else {
         id.starts_with("ses_") && id.len() > 4 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -1113,8 +1120,10 @@ fn native_store(agent: Agent, opts: &LaunchOpts) -> Option<String> {
     let value = |name: &str| opts.env.get(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let path = if agent.spec().id == "claude-code" {
         value("CLAUDE_CONFIG_DIR").or_else(|| value("HOME").map(|p| p.join(".claude")))?
-    } else {
+    } else if agent.spec().id == "opencode" {
         value("XDG_DATA_HOME").or_else(|| value("HOME").map(|p| p.join(".local/share")))?.join("opencode")
+    } else {
+        return None;
     };
     let path = if path.is_absolute() { path } else { opts.cwd.join(path) };
     let mut normalized = PathBuf::new();

@@ -8,11 +8,13 @@ use zygo_core::{Agent, Transport};
 
 pub const ID: &str = "agy";
 
-pub fn adapter(_zygo: PathBuf) -> Box<dyn AgentAdapter> {
-    Box::new(Agy)
+pub fn adapter(zygo: PathBuf) -> Box<dyn AgentAdapter> {
+    Box::new(Agy { zygo })
 }
 
-struct Agy;
+struct Agy {
+    zygo: PathBuf,
+}
 
 impl AgentAdapter for Agy {
     fn agent(&self) -> Agent {
@@ -57,8 +59,10 @@ impl AgentAdapter for Agy {
             None => serde_json::json!({}),
         };
         let object = merged.as_object_mut().ok_or_else(|| anyhow::anyhow!("agy settings must be a JSON object"))?;
-        // Disable inherited commands until callbacks have session identity binding.
-        object.insert("statusLine".into(), serde_json::json!({"type":"command","command":"true","enabled":false}));
+        let z = crate::client::claude_code::shell_quote(&self.zygo);
+        let session = crate::client::claude_code::shell_quote(&ctx.session_dir.root);
+        let command = format!("env ZYGO_SESSION_DIR={session} ZYGO_AGENT=agy {z} hook statusline");
+        object.insert("statusLine".into(), serde_json::json!({"type":"command","command":command,"enabled":true}));
         let settings = ctx.session_dir.settings_json();
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);

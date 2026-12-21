@@ -118,6 +118,17 @@ impl SessionDir {
         }
     }
 
+    /// Read the native identity recorded by an agy callback.
+    pub fn agy_identity(&self) -> Option<String> {
+        use std::io::Read;
+        let file = fs::File::open(self.root.join("agy-identity")).ok()?;
+        let lock = FileLock::lock(file, Mode::Exclusive).ok()?;
+        let mut id = String::new();
+        lock.file().take(37).read_to_string(&mut id).ok()?;
+        (id.len() == 36 && id.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() }))
+            .then_some(id)
+    }
+
     pub fn token(&self) -> PathBuf {
         self.root.join("token")
     }

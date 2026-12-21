@@ -63,12 +63,42 @@ fn agy_launch_builds_private_independent_settings() {
     assert_eq!(&one.args[2..], ["--model", "native"]);
     let content = std::fs::read(&one.args[1]).unwrap();
     let settings: serde_json::Value = serde_json::from_slice(&content).unwrap();
-    assert_eq!(settings, serde_json::json!({"statusLine":{"type":"command","command":"true","enabled":false}}));
+    assert_eq!(settings["statusLine"]["type"], "command");
+    assert_eq!(settings["statusLine"]["enabled"], true);
+    let command = settings["statusLine"]["command"].as_str().unwrap();
+    assert!(command.contains(a.session_dir.root.to_str().unwrap()));
+    let other: serde_json::Value = serde_json::from_slice(&std::fs::read(&two.args[1]).unwrap()).unwrap();
+    assert_ne!(settings["statusLine"]["command"], other["statusLine"]["command"]);
     assert!(!String::from_utf8(content).unwrap().contains("token"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&one.args[1]).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn agy_launch_callback_runs_with_its_private_destination() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+
+    let root = tempfile::tempdir().unwrap();
+    let recorder = root.path().join("recorder");
+    std::fs::write(&recorder, "#!/bin/sh\nprintf '%s\\n%s\\n' \"$ZYGO_SESSION_DIR\" \"$ZYGO_AGENT\"\ncat\n").unwrap();
+    std::fs::set_permissions(&recorder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), recorder);
+    for name in ["a", "b"] {
+        let ctx = context(root.path(), name);
+        let child = adapter.build(&ctx).unwrap();
+        let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&child.args[1]).unwrap()).unwrap();
+        let command = settings["statusLine"]["command"].as_str().unwrap();
+        let mut process = Command::new("sh").arg("-c").arg(command).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        process.stdin.take().unwrap().write_all(b"callback payload").unwrap();
+        let output = process.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), format!("{}\nagy\ncallback payload", ctx.session_dir.root.display()));
     }
 }
 
@@ -78,11 +108,13 @@ fn agy_launch_identity_binds_once() {
     let sd = context(root.path(), "identity").session_dir;
     let a = "11111111-1111-4111-8111-111111111111";
     let b = "22222222-2222-4222-8222-222222222222";
+    assert_eq!(sd.agy_identity(), None);
     assert!(!sd.bind_agy_identity("", "").unwrap());
     assert!(!sd.bind_agy_identity(a, b).unwrap());
     assert!(sd.bind_agy_identity(a, a).unwrap());
     assert!(sd.bind_agy_identity(a, a).unwrap());
     assert!(!sd.bind_agy_identity(b, b).unwrap());
+    assert_eq!(sd.agy_identity().as_deref(), Some(a));
 }
 
 #[test]
@@ -128,7 +160,8 @@ fn agy_launch_merges_explicit_settings_and_replaces_status_line() {
     assert_eq!(&child.args[2..], ["--model", "native"]);
     let merged: serde_json::Value = serde_json::from_slice(&std::fs::read(&child.args[1]).unwrap()).unwrap();
     assert_eq!(merged["notifications"], false);
-    assert_eq!(merged["statusLine"], serde_json::json!({"type":"command","command":"true","enabled":false}));
+    assert_eq!(merged["statusLine"]["enabled"], true);
+    assert!(merged["statusLine"]["command"].as_str().unwrap().contains("hook statusline"));
     assert_eq!(std::fs::read_to_string(settings).unwrap(), r#"{"notifications":false,"statusLine":{"command":"foreign"}}"#);
 }
 
