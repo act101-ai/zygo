@@ -23,6 +23,14 @@ use zygo_work::WorkItem;
 
 use crate::env::Env;
 
+/// The connection supplied only when the launch uses a proxy.
+#[derive(Clone)]
+pub struct ProxyConnection {
+    pub url: Url,
+    pub token: String,
+    pub mode: LaunchMode,
+}
+
 pub trait AgentAdapter {
     fn agent(&self) -> Agent;
     /// The program name looked up on `PATH` (`claude`, `opencode`).
@@ -79,8 +87,12 @@ pub trait AgentAdapter {
     /// The client's child environment (§8.4): the parent rows without the common denylist and the descriptor's
     /// denylist rows and without the names of `set`, then `set`; the second value is the removed names that are not
     /// in `set`.
-    fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)]) -> (Env, Vec<String>) {
-        crate::env::child_env(parent, cfg, self.agent().spec(), set)
+    fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)], transport: zygo_core::Transport) -> (Env, Vec<String>) {
+        if transport == zygo_core::Transport::LocalOnly {
+            crate::env::local_child_env(parent, set)
+        } else {
+            crate::env::child_env(parent, cfg, self.agent().spec(), set)
+        }
     }
     /// What the launcher holds from just before the agent starts to just after it ends, and drops then: its `Drop`
     /// runs on every end path, so the agent's end-of-session cleanup of the user's files goes there. `env` is the
@@ -249,9 +261,11 @@ pub struct LaunchCtx {
     pub cfg: Arc<Merged>,
     pub profile: Option<Profile>,
     pub session: String,
-    pub token: String,
     pub session_dir: SessionDir,
-    pub proxy_url: Url,
+    /// Resolved transport for this launch.
+    pub transport: zygo_core::Transport,
+    /// Connection to the proxy, absent for a local-only session.
+    pub proxy: Option<ProxyConnection>,
     pub config: SessionConfig,
     pub view: SessionView,
     pub effective_role: Option<String>,
@@ -262,8 +276,6 @@ pub struct LaunchCtx {
     /// context is dropped.
     pub plugins: PluginValue,
     pub args: Vec<String>,
-    /// Login mode keeps the client's own login; key mode uses the session token as the client's key (A§5.4).
-    pub mode: LaunchMode,
     pub yolo: bool,
     pub compact: Option<WindowArg>,
     pub cwd: PathBuf,

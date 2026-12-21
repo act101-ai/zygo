@@ -11,6 +11,183 @@ use serde_json::{json, Value};
 use zygo_launch::launcher::LaunchOutcome;
 use zygo_launch::AgentAdapter as _;
 
+#[test]
+fn transport_launch_local_claude_preserves_native_credentials() {
+    let rig = rig();
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
+        o.transport = Some(zygo_core::Transport::LocalOnly);
+        o.args = vec!["--settings".into(), r#"{"model":"native-model","apiKeyHelper":"native-helper"}"#.into(), "--print".into(), "hello".into()];
+        o.env.0.extend([
+            ("ANTHROPIC_API_KEY".into(), "native-test-key".into()),
+            ("ANTHROPIC_BASE_URL".into(), "https://native.invalid".into()),
+            ("ZYGO_URL".into(), "http://127.0.0.1:1".into()),
+        ]);
+    });
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(r.cap.env.get("ANTHROPIC_API_KEY").map(String::as_str), Some("native-test-key"));
+    assert_eq!(r.cap.env.get("ANTHROPIC_BASE_URL").map(String::as_str), Some("https://native.invalid"));
+    assert!(!r.cap.env.contains_key("ZYGO_URL"));
+    assert!(!r.cap.session.contains_key("url"));
+    assert!(!r.cap.session.contains_key("token"));
+    assert_eq!(r.cap.settings["model"], "native-model");
+    assert_eq!(r.cap.settings["apiKeyHelper"], "native-helper");
+    assert!(r.cap.argv.windows(2).any(|a| a == ["--print", "hello"]));
+    assert!(r.cap.mcp["mcpServers"]["zygo"].is_object());
+    assert!(!PathBuf::from(&r.cap.env["ZYGO_SESSION_DIR"]).exists());
+}
+
+#[test]
+fn transport_launch_local_removes_inherited_proxy_endpoint() {
+    let rig = rig();
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
+        o.transport = Some(zygo_core::Transport::LocalOnly);
+        o.env.0.extend([
+            ("ZYGO_URL".into(), "http://127.0.0.1:4242".into()),
+            ("ANTHROPIC_BASE_URL".into(), "http://127.0.0.1:4242/anthropic".into()),
+            ("ANTHROPIC_API_KEY".into(), "native-test-key".into()),
+        ]);
+    });
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(!r.cap.env.contains_key("ANTHROPIC_BASE_URL"));
+    assert_eq!(r.cap.env.get("ANTHROPIC_API_KEY").map(String::as_str), Some("native-test-key"));
+}
+
+#[test]
+fn transport_launch_local_opencode_has_no_proxy() {
+    let rig = rig();
+    let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| {
+        o.transport = Some(zygo_core::Transport::LocalOnly);
+        o.args = vec!["run".into(), "--model".into(), "native/model".into(), "hello".into()];
+        o.env.0.extend([
+            ("OPENCODE_CONFIG_CONTENT".into(), r#"{"providers":{"native":{"name":"Native"}},"custom":"kept"}"#.into()),
+            ("OPENAI_API_KEY".into(), "native-test-key".into()),
+        ]);
+    });
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(!r.cap.env.contains_key("ZYGO_URL"));
+    assert!(!r.cap.session.contains_key("url"));
+    assert!(!r.cap.session.contains_key("token"));
+    assert_eq!(r.cap.env.get("OPENAI_API_KEY").map(String::as_str), Some("native-test-key"));
+    assert!(r.cap.argv.windows(2).any(|a| a == ["--model", "native/model"]));
+    assert!(r.cap.argv.iter().any(|a| a == "hello"));
+    let cfg: Value = serde_json::from_str(&r.cap.env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+    assert_eq!(cfg["providers"]["native"]["name"], "Native");
+    assert_eq!(cfg["custom"], "kept");
+    assert!(cfg.get("policies").is_none());
+    assert!(cfg.get("model").is_none());
+    assert!(cfg["mcp"]["servers"]["zygo"].is_object());
+    assert!(r.cap.argv.iter().any(|a| a == "--standalone"));
+    assert!(!PathBuf::from(&r.cap.env["ZYGO_SESSION_DIR"]).exists());
+}
+
+#[test]
+fn transport_launch_proxy_grant_refusal_does_not_start_child() {
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+
+    let rig = rig();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let mut end = Instant::now() + Duration::from_secs(3);
+        let mut paths = Vec::new();
+        while Instant::now() < end {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0; 4096];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buf[..n]);
+            }
+            let first = String::from_utf8_lossy(&request).lines().next().unwrap().to_owned();
+            paths.push(first.clone());
+            let (status, body) = if first.contains("/v1/zygo/config") {
+                (200, r#"{"model":[]}"#)
+            } else if first.contains("/v1/zygo/plugins") {
+                (200, r#"{"marketplace":[]}"#)
+            } else {
+                (403, "")
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            if first.starts_with("POST /v1/zygo/sessions ") {
+                end = Instant::now() + Duration::from_millis(150);
+            }
+        }
+        paths
+    });
+    std::fs::write(&rig.paths.config_file, format!("[server]\ntoken = \"{}:{}\"\n", "env", "TEST_TEAM_KEY")).unwrap();
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
+        o.server = Some(url);
+        o.env.0.push(("TEST_TEAM_KEY".into(), "test-team-value".into()));
+    });
+    let paths = server.join().unwrap();
+    assert_eq!(paths.iter().filter(|p| p.starts_with("POST /v1/zygo/sessions ")).count(), 1, "{paths:?}: {}", r.stderr);
+    assert_ne!(r.code, 0);
+    assert!(!r.outcome.spawned);
+    assert!(r.cap.argv.is_empty());
+}
+
+#[test]
+fn transport_launch_local_rejects_explicit_server() {
+    let rig = rig();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| {
+        o.transport = Some(zygo_core::Transport::LocalOnly);
+        o.server = Some(format!("http://{}", listener.local_addr().unwrap()));
+    });
+    assert_ne!(r.code, 0);
+    assert!(!r.outcome.spawned, "the client must not start for conflicting choices");
+    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+}
+
+#[test]
+fn transport_launch_local_ignores_configured_server_and_uses_distinct_sessions() {
+    let rig = rig();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    std::fs::write(&rig.paths.config_file, format!("[server]\nurl = \"http://{}\"\n", listener.local_addr().unwrap())).unwrap();
+    let a = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.transport = Some(zygo_core::Transport::LocalOnly));
+    let b = launch(&rig, &opencode(&rig), OPENCODE_VERSION, |o| o.transport = Some(zygo_core::Transport::LocalOnly));
+    assert_eq!(a.code, 0, "{}", a.stderr);
+    assert_eq!(b.code, 0, "{}", b.stderr);
+    assert_ne!(a.cap.env["ZYGO_SESSION_DIR"], b.cap.env["ZYGO_SESSION_DIR"]);
+    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+}
+
+#[test]
+fn transport_launch_default_proxy_claude_legacy_files() {
+    let rig = rig();
+    let r = launch(&rig, &claude(&rig), CLAUDE_VERSION, key_mode);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(!r.cap.session["url"].trim().is_empty());
+    assert!(!r.cap.session["token"].trim().is_empty());
+    assert!(!PathBuf::from(&r.cap.env["ZYGO_SESSION_DIR"]).exists());
+}
+
+#[test]
+fn transport_launch_default_proxy_opencode_legacy_files() {
+    let rig = rig();
+    let r = launch(&rig, &opencode(&rig), OPENCODE_VERSION, key_mode);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(!r.cap.session["url"].trim().is_empty());
+    assert!(!r.cap.session["token"].trim().is_empty());
+    assert!(!PathBuf::from(&r.cap.env["ZYGO_SESSION_DIR"]).exists());
+}
+
 const SET: [&str; 12] = [
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_MODEL",

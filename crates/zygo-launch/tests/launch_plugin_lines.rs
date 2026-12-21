@@ -62,8 +62,8 @@ impl AgentAdapter for WithLines {
             value: PluginValue::new(Snapshot::default()),
         }
     }
-    fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)]) -> (Env, Vec<String>) {
-        self.0.env_rows(parent, cfg, set)
+    fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)], transport: zygo_core::Transport) -> (Env, Vec<String>) {
+        self.0.env_rows(parent, cfg, set, transport)
     }
     fn prepare_resume(&self, r: &mut ResumeCtx<'_>) -> Resumed {
         self.0.prepare_resume(r)
@@ -130,8 +130,8 @@ impl AgentAdapter for WithNav {
     fn deliver_plugins(&self, _req: &PluginRequest<'_>) -> PluginDelivery {
         PluginDelivery { lines: vec![], navigation: self.1.is_some(), navigation_plugin: self.1, value: PluginValue::new(Snapshot::default()) }
     }
-    fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)]) -> (Env, Vec<String>) {
-        self.0.env_rows(parent, cfg, set)
+    fn env_rows(&self, parent: &Env, cfg: &Merged, set: &[(String, String)], transport: zygo_core::Transport) -> (Env, Vec<String>) {
+        self.0.env_rows(parent, cfg, set, transport)
     }
     fn prepare_resume(&self, r: &mut ResumeCtx<'_>) -> Resumed {
         self.0.prepare_resume(r)

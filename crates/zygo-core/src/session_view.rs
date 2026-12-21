@@ -10,6 +10,9 @@ pub const VIEW_MAX: u64 = 1024 * 1024;
 pub struct SessionView {
     pub session: String,
     pub agent: Agent,
+    /// The active transport; older views used the proxy.
+    #[serde(default)]
+    pub transport: crate::Transport,
     pub main_role: String,
     pub effective_role: Option<String>,
     pub role_prompt: Option<String>,
@@ -90,6 +93,7 @@ impl Default for SessionView {
         SessionView {
             session: String::new(),
             agent: Agent::DEFAULT,
+            transport: crate::Transport::default(),
             main_role: String::new(),
             effective_role: None,
             role_prompt: None,
@@ -336,6 +340,22 @@ fn refuse_link(path: &std::path::Path) -> anyhow::Result<()> {
 mod tests {
     use super::Member;
     use serde_json::json;
+
+    #[test]
+    fn older_view_defaults_to_proxy_transport() {
+        let mut value = serde_json::to_value(super::SessionView::default()).unwrap();
+        value.as_object_mut().unwrap().remove("transport");
+        let view: super::SessionView = serde_json::from_value(value).unwrap();
+        assert_eq!(view.transport, crate::Transport::Proxy);
+    }
+
+    #[test]
+    fn local_transport_round_trips() {
+        let view = super::SessionView { transport: crate::Transport::LocalOnly, ..Default::default() };
+        let value = serde_json::to_value(&view).unwrap();
+        assert_eq!(value["transport"], "local-only");
+        assert_eq!(serde_json::from_value::<super::SessionView>(value).unwrap(), view);
+    }
 
     const WS: &str = "0123456789abcdef";
     const KEY: &str = "kabcdefgh";

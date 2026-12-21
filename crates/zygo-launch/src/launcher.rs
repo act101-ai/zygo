@@ -27,7 +27,7 @@ use zygo_plugins::sync::{sync_all_in, TOTAL};
 use zygo_proxy::client::{ClientError, SessionClient, WindowArg};
 use zygo_proxy::plugin_stage::{PluginAttach, SessionStages};
 use zygo_proxy::server::StartOpts;
-use zygo_proxy::session::{LaunchMode, SessionGrant, SessionRequest};
+use zygo_proxy::session::{SessionGrant, SessionRequest};
 use zygo_proxy::{Proxy, ProxyHandle};
 use zygo_redact::act_lite_store::{read_with, Lookup};
 use zygo_usage::Store;
@@ -36,7 +36,7 @@ use zygo_work::repo::{checkout, repository_id};
 use zygo_work::WorkItem;
 use zygo_workspace::identity::workspace_id;
 
-use crate::adapter::{AgentAdapter, LaunchCtx, PluginRequest};
+use crate::adapter::{AgentAdapter, LaunchCtx, PluginRequest, ProxyConnection};
 use crate::env::Env;
 use crate::launch_mode::{decide, KeySource, LaunchKeys};
 use crate::plugin_host;
@@ -151,6 +151,10 @@ pub struct LaunchOpts {
     /// model has a `claude` route is pinned to `claude` for this launch (`zygo_workspace::up::pool_pins`).
     pub pool_member: bool,
     pub server: Option<String>,
+    /// Transport chosen by the launch flag, pane, or session override.
+    pub transport: Option<zygo_core::Transport>,
+    pub pane_transport: Option<zygo_core::Transport>,
+    pub transport_override: Option<zygo_core::Transport>,
     pub compact: Option<WindowArg>,
     /// A stored `zygo compact on` at a resume: native compaction; no profile or `[user]` `compact` applies. `compact`
     /// (the flag) still wins when both are set.
@@ -239,6 +243,9 @@ impl LaunchOpts {
             profile: None,
             pool_member: false,
             server: None,
+            transport: None,
+            pane_transport: None,
+            transport_override: None,
             compact: None,
             compact_cleared: false,
             statusline_program: None,
@@ -315,16 +322,17 @@ struct Session<'a> {
     out: &'a Out,
     cfg: Arc<Merged>,
     profile: Option<Profile>,
-    /// The launch mode (A§5.4).
-    mode: LaunchMode,
+    /// The proxy connection for this session, when one is present.
+    connection: Option<ProxyConnection>,
+    session: String,
     program: PathBuf,
     agent_version: String,
     repo: Option<String>,
     work: Option<WorkItem>,
     search: Option<OsString>,
-    grant: SessionGrant,
+    grant: Option<SessionGrant>,
+    transport: zygo_core::Transport,
     sd: SessionDir,
-    proxy_url: zygo_proxy::Url,
     /// Local mode: the handle that gives the session its plugin set (PH§6.8, PH§6.3 row "Proxy stage"). Serve mode has
     /// none: a user's own plugins add no stage to a shared server (PH§6.12).
     plugins: Option<PluginAttach>,
@@ -382,8 +390,25 @@ impl Launcher {
                 return 11;
             }
         };
+        // Select from local layers before a server can supply its team configuration.
+        let profile_name = requested(&cfg, opts.profile.as_deref());
+        let (transport, warnings) = zygo_config::resolve_transport(
+            &cfg,
+            zygo_core::Transport::Proxy,
+            if opts.pool_member { None } else { profile_name.as_deref() },
+            opts.pane_transport,
+            opts.transport,
+            opts.transport_override,
+        );
+        for warning in warnings {
+            out.line(&warning);
+        }
+        if transport == zygo_core::Transport::LocalOnly && opts.server.is_some() {
+            out.line("zygo: --server conflicts with local-only transport");
+            return 2;
+        }
         // Serve mode (§7.1): `--server` over `[server] url`; C8 before the token.
-        let client = if opts.server.is_none() && cfg.config.server.url.is_none() {
+        let client = if transport == zygo_core::Transport::LocalOnly || (opts.server.is_none() && cfg.config.server.url.is_none()) {
             None
         } else {
             let env = |n: &str| opts.env.get(n).map(OsStr::to_os_string);
@@ -430,7 +455,7 @@ impl Launcher {
             out.line(adapter.install_hint());
             return 13;
         };
-        let probe_env = adapter.env_rows(&opts.env, &cfg, &[]).0;
+        let probe_env = adapter.env_rows(&opts.env, &cfg, &[], transport).0;
         let agent_version = agent_version(&program, &probe_env, &opts.cwd);
         // A version below the client's `refuse_below`, or at or past its first unsupported version, stops the launch
         // before any session file is written; an unknown version or one below the minimum starts as before.
@@ -551,28 +576,32 @@ impl Launcher {
         // A§5.4 (A-D23, A-D24): the launch mode from the config with the profile applied (or a pool member's pins) and
         // the model flag. A role pinned to `claude` for a client that sends no Claude login stops the launch before the
         // proxy and the session.
-        let local = LaunchKeys { env: opts.env.clone(), paths: opts.paths.clone() };
-        let keys = if client.is_some() { KeySource::Server } else { KeySource::Local(&local) };
-        let mode = match decide(&cfg, profile.as_ref(), adapter.agent(), keys, adapter.picked_pin(&opts.args).as_deref()) {
-            Ok(m) => m,
-            Err(e) => {
-                out.line(&format!("zygo: {e}"));
+        let initial_config_dir = crate::exit_summary::effective_config_dir(adapter.agent(), &opts.env, &opts.cwd);
+        let mode = if transport == zygo_core::Transport::Proxy {
+            let local = LaunchKeys { env: opts.env.clone(), paths: opts.paths.clone() };
+            let keys = if client.is_some() { KeySource::Server } else { KeySource::Local(&local) };
+            let mode = match decide(&cfg, profile.as_ref(), adapter.agent(), keys, adapter.picked_pin(&opts.args).as_deref()) {
+                Ok(m) => m,
+                Err(e) => {
+                    out.line(&format!("zygo: {e}"));
+                    return 2;
+                }
+            };
+            if let Err(line) = claude_account(adapter.agent(), profile.as_ref(), &mut opts) {
+                out.line(&line);
                 return 2;
             }
+            Some(mode)
+        } else {
+            None
         };
-        // A§5.5 (A-D20, A-D31): the applied profile's Claude account, before the proxy and the session.
-        let initial_config_dir = crate::exit_summary::effective_config_dir(adapter.agent(), &opts.env, &opts.cwd);
-        if let Err(line) = claude_account(adapter.agent(), profile.as_ref(), &mut opts) {
-            out.line(&line);
-            return 2;
-        }
         let cfg = Arc::new(cfg);
 
         let req = |stored_values| SessionRequest {
             agent: adapter.agent(),
             agent_version: agent_version.clone(),
             profile: profile.clone(),
-            mode,
+            mode: mode.expect("proxy request needs a mode"),
             repo: repo.clone(),
             work: work.as_ref().map(|w| format!("{}:{}", w.source, w.id)),
             pane_learn_capture: opts.pane_learn_capture,
@@ -583,8 +612,9 @@ impl Launcher {
         };
         // §8.2 step 2 note 2026-11-19: held until `finish` has run (declared before the `Finish` guard).
         let _signals = Handling { marks, _installed: signals::install() };
-        let (grant, mut end, url, store_err) = match client {
-            None => {
+        let (grant, mut end, url, store_err) = match (transport, client) {
+            (zygo_core::Transport::LocalOnly, _) => (None, End::Native, None, None),
+            (_, None) => {
                 let store_env = opts.env.clone();
                 let lookup = Lookup { env: Box::new(move |k| store_env.get(k).map(OsStr::to_os_string)), ..Lookup::system() };
                 let (stored_values, store_err) = match read_with(top.as_deref().unwrap_or(&opts.cwd), &lookup) {
@@ -609,10 +639,10 @@ impl Launcher {
                 };
                 let url = proxy.url();
                 let session = grant.session.clone();
-                (grant, End::Local { proxy, session }, url, store_err)
+                (Some(grant), End::Local { proxy, session }, Some(url), store_err)
             }
             // §16.1 A1: no act-lite stored value leaves the machine (§20 #29d).
-            Some(c) => {
+            (_, Some(c)) => {
                 let grant = match c.create_session(&req(Vec::new())) {
                     Ok(g) => g,
                     Err(ClientError::Unreachable(d)) => {
@@ -631,14 +661,14 @@ impl Launcher {
                 };
                 let url = c.url();
                 let end = End::Serve { client: c, session: grant.session.clone(), heartbeat: None, out: out.clone() };
-                (grant, end, url, None)
+                (Some(grant), end, Some(url), None)
             }
         };
         let plugins = match &end {
             End::Local { proxy, .. } => Some(proxy.plugin_attach()),
-            End::Serve { .. } => None,
+            End::Serve { .. } | End::Native => None,
         };
-        if let Some(w) = &grant.profile_warning {
+        if let Some(w) = grant.as_ref().and_then(|g| g.profile_warning.as_ref()) {
             out.line(&format!("zygo: {}; launching without the profile", zygo_plugins::check::esc(w)));
             // R§7.4 bullet 2, R§12: the session refused the profile, so this start did not apply it; no pin goes to
             // the callback.
@@ -646,10 +676,16 @@ impl Launcher {
                 *o.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
         }
-        if let Some(n) = &grant.usage_note {
+        if let Some(n) = grant.as_ref().and_then(|g| g.usage_note.as_ref()) {
             out.line(&format!("zygo: {}", zygo_plugins::check::esc(n)));
         }
-        let (sd, pid) = match session_dir::open(&opts.paths, &grant.session, &grant.token, &url) {
+        let session = grant.as_ref().map(|g| g.session.clone()).unwrap_or_else(zygo_core::ids::ulid);
+        let connection = grant.as_ref().map(|g| ProxyConnection {
+            url: url.expect("proxy grant needs a URL"),
+            token: g.token.clone(),
+            mode: mode.expect("proxy grant needs a mode"),
+        });
+        let (sd, pid) = match session_dir::open(&opts.paths, &session, connection.as_ref()) {
             Ok(o) => o,
             Err(e) if e.is::<session_dir::Taken>() => {
                 out.line(&format!("zygo: session refused: {e}"));
@@ -660,7 +696,7 @@ impl Launcher {
             }
             Err(e) => {
                 out.line(&format!("zygo: cannot create the session directory: {e}"));
-                let _ = finish(&SessionDir::new(opts.paths.sessions_dir.join(&grant.session)), end, &opts.paths);
+                let _ = finish(&SessionDir::new(opts.paths.sessions_dir.join(&session)), end, &opts.paths);
                 return signals::or_stopped(1);
             }
         };
@@ -678,7 +714,7 @@ impl Launcher {
         // AU34: the session directory exists and the agent is not started; an error does not stop the launch (C6),
         // except `StopLaunch` (W-C9, FIX-32 B3).
         if let Some(call) = on_session
-            && let Err(e) = call(&sd, &grant.session, &program, opts.member.as_ref(), &probe_env)
+            && let Err(e) = call(&sd, &session, &program, opts.member.as_ref(), &probe_env)
         {
             sd.append_log(&format!("session callback: {}", zygo_plugins::check::esc(&format!("{e:#}"))));
             if e.downcast_ref::<StopLaunch>().is_some() {
@@ -718,7 +754,7 @@ impl Launcher {
                     Some(zygo_workspace::enlist::join_at(
                         &opts.paths,
                         found,
-                        &grant.session,
+                        &session,
                         &start,
                         opts.enlist_name.as_deref(),
                         mail_keep,
@@ -760,11 +796,10 @@ impl Launcher {
         if let Some(e) = store_err {
             sd.append_log(&format!("act-lite store: {e}"));
         }
-        if let Some(n) = &grant.redaction_note {
+        if let Some(n) = grant.as_ref().and_then(|g| g.redaction_note.as_ref()) {
             sd.append_log(&zygo_plugins::check::esc(n));
         }
-        let session = grant.session.clone();
-        let applied_profile = profile.as_ref().filter(|_| grant.profile_warning.is_none()).map(|p| p.name.clone());
+        let applied_profile = profile.as_ref().filter(|_| grant.as_ref().is_none_or(|g| g.profile_warning.is_none())).map(|p| p.name.clone());
         let summary_cfg = cfg.clone();
         // D91 (f): what the client exit line needs, taken before `cfg` and `agent_version` move into the session.
         let client = ClientExit {
@@ -777,15 +812,16 @@ impl Launcher {
             out: &out,
             cfg,
             profile,
-            mode,
+            connection,
+            session: session.clone(),
             program,
             agent_version,
             repo,
             work,
             search,
-            proxy_url: url,
             plugins,
             grant,
+            transport,
             sd,
             top,
             def_top,
@@ -883,7 +919,7 @@ impl Session<'_> {
         let (opts, spec) = (self.opts, adapter.agent().spec());
         let account = spec.config_dir_env.and_then(|n| opts.env.get(n)).filter(|v| !v.is_empty()).map(|v| opts.cwd.join(v));
         let start = crate::restore::Start {
-            session: self.grant.session.clone(),
+            session: self.session.clone(),
             agent: spec.id.to_string(),
             agent_session: match &opts.agent_session {
                 Some(AgentSession::Preassign(id) | AgentSession::Resume(id)) => Some(id.clone()),
@@ -914,7 +950,7 @@ impl Session<'_> {
 
     /// The profile of this launch when the session applies it: a profile that the session refused (serve mode) is not.
     fn applied_profile(&self) -> Option<&Profile> {
-        self.profile.as_ref().filter(|_| self.grant.profile_warning.is_none())
+        self.profile.as_ref().filter(|_| self.grant.as_ref().is_none_or(|g| g.profile_warning.is_none()))
     }
 
     /// §8.2 steps 2a-5.
@@ -929,7 +965,7 @@ impl Session<'_> {
         for l in &dropped {
             out.line(l);
         }
-        let compact = window.map(|w| SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_compact(w)));
+        let compact = window.filter(|_| self.connection.is_some()).map(|w| SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_compact(w)));
         if let Some(s) = signals::stopped() {
             return 128 + s;
         }
@@ -993,7 +1029,7 @@ impl Session<'_> {
         for l in &plugin_lines {
             out.line(l);
         }
-        match plugin_host::record(&plugin_set, sd, &self.grant.session, &paths.usage_db) {
+        match plugin_host::record(&plugin_set, sd, &self.session, &paths.usage_db) {
             Some(l) => out.line(&l),
             // The local proxy writes the set id on each request row and runs the set's proxy stages, before the agent
             // starts (PH§6.8, PH§6.2).
@@ -1002,7 +1038,7 @@ impl Session<'_> {
                     let stages = (!plugin_set.plugins.is_empty()).then(|| {
                         SessionStages::local(zygo_plugin_host::session::Session::open(sd, paths, zygo_plugin_host::hardened_git()), sd.clone())
                     });
-                    a.attach(&self.grant.session, &plugin_set.set_id, stages);
+                    a.attach(&self.session, &plugin_set.set_id, stages);
                 }
             }
         }
@@ -1011,7 +1047,7 @@ impl Session<'_> {
         if delivery.navigation_plugin == Some("act-lite")
             && let Ok(p) = which::which_in("act-lite", self.search.as_ref(), &opts.cwd)
         {
-            let env = adapter.env_rows(&opts.env, &self.cfg, &[]).0;
+            let env = adapter.env_rows(&opts.env, &self.cfg, &[], self.transport).0;
             let compiled = compiled_act_lite();
             if let Some(v) = version_within_bound(&p, &env, &opts.cwd)
                 && v != compiled
@@ -1020,7 +1056,35 @@ impl Session<'_> {
             }
         }
 
-        let config = self.grant.config.clone();
+        let config = self.grant.as_ref().map(|g| g.config.clone()).unwrap_or_else(|| {
+            let c = &self.cfg.config;
+            let profile = self.applied_profile();
+            zygo_proxy::session::SessionConfig {
+                main_role: c.main_role.clone(),
+                roles: c
+                    .role
+                    .iter()
+                    .filter(|(name, _)| !profile.is_some_and(|p| p.disabled.contains(name)))
+                    .map(|(name, role)| {
+                        let mut role = role.clone();
+                        if let Some(model) = profile.and_then(|p| p.overrides.get(name)) {
+                            role.model = model.clone();
+                        }
+                        (name.clone(), role)
+                    })
+                    .collect(),
+                custom_roles: profile.map(|p| p.roles.clone()).unwrap_or_default(),
+                models: c
+                    .catalog
+                    .view()
+                    .models
+                    .into_iter()
+                    .filter(|(_, v)| v.dialects.contains(&adapter.agent().spec().dialect))
+                    .map(|(id, _)| id)
+                    .collect(),
+                guards: c.guards.clone(),
+            }
+        });
         let effective_role = match adapter.picked_role(&opts.args, &config) {
             None => Some(config.main_role.clone()),
             Some(m) if config.roles.contains_key(&m) || config.custom_roles.contains_key(&m) => Some(m),
@@ -1068,7 +1132,8 @@ impl Session<'_> {
         // The base gives the module toggle copies, which the loop below sets from the registry (FM§6.3), and a later
         // field until the launcher sets it (statusline HUD design H§17 note 1).
         let mut view = SessionView {
-            session: self.grant.session.clone(),
+            session: self.session.clone(),
+            transport: self.transport,
             agent: adapter.agent(),
             main_role: c.main_role.clone(),
             effective_role: effective_role.clone(),
@@ -1115,10 +1180,10 @@ impl Session<'_> {
             agent_version: self.agent_version.clone(),
             cfg: self.cfg.clone(),
             profile: self.profile.clone(),
-            session: self.grant.session.clone(),
-            token: self.grant.token.clone(),
+            session: self.session.clone(),
             session_dir: sd.clone(),
-            proxy_url: self.proxy_url.clone(),
+            transport: self.transport,
+            proxy: self.connection.clone(),
             config,
             view,
             effective_role: effective_role.clone(),
@@ -1126,7 +1191,6 @@ impl Session<'_> {
             work: self.work.clone(),
             plugins: delivery.value,
             args: opts.args.clone(),
-            mode: self.mode,
             yolo: opts.yolo,
             compact: window,
             cwd: opts.cwd.clone(),
@@ -1160,21 +1224,23 @@ impl Session<'_> {
         }
 
         let mut set: Vec<(String, String)> = vec![
-            ("ZYGO_SESSION".into(), self.grant.session.clone()),
+            ("ZYGO_SESSION".into(), self.session.clone()),
             ("ZYGO_SESSION_DIR".into(), sd.root.to_string_lossy().into_owned()),
             ("ZYGO_AGENT".into(), adapter.agent().as_str().into()),
-            ("ZYGO_URL".into(), self.proxy_url.to_string()),
             ("ZYGO_REPO".into(), self.repo.clone().unwrap_or_default()),
             ("ZYGO_WORK".into(), self.work.as_ref().map(|w| format!("{}:{}", w.source, w.id)).unwrap_or_default()),
             ("ZYGO_MAIN_ROLE".into(), effective_role.unwrap_or_default()),
         ];
+        if let Some(connection) = &self.connection {
+            set.push(("ZYGO_URL".into(), connection.url.to_string()));
+        }
         set.extend(spec.env);
         // §8.4 "Set" for a member (AU58); for every other launch the filter removes both names.
         if let Some(m) = &member {
             set.push(("ZYGO_WORKSPACE".into(), m.ws_id.clone()));
             set.push(("ZYGO_PANE".into(), m.pane.clone()));
         }
-        let (env, removed) = adapter.env_rows(&opts.env, &self.cfg, &set);
+        let (env, removed) = adapter.env_rows(&opts.env, &self.cfg, &set, self.transport);
         if !removed.is_empty() {
             sd.append_log(&format!("env: removed {}", removed.join(", ")));
         }
@@ -1323,6 +1389,7 @@ impl Drop for Finish<'_> {
 
 /// What ends the session: the local proxy, or the team server's session with its heartbeat.
 enum End {
+    Native,
     Local { proxy: ProxyHandle, session: String },
     Serve { client: ServeClient, session: String, heartbeat: Option<Heartbeat>, out: Out },
 }
@@ -1336,6 +1403,7 @@ fn finish(sd: &SessionDir, end: End, paths: &Paths) -> Option<zygo_proxy::client
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     session_dir::fold_units(sd, &paths.usage_db, now);
     let status = match end {
+        End::Native => None,
         End::Local { proxy, session } => proxy.shutdown_and_status(&session),
         End::Serve { client, session, heartbeat, out } => {
             drop(heartbeat);

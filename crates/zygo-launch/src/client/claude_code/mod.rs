@@ -181,6 +181,7 @@ fn alias(cfg: &SessionConfig, role: &str) -> String {
 }
 
 fn set_rows(ctx: &LaunchCtx) -> Vec<(String, String)> {
+    let Some(proxy) = &ctx.proxy else { return Vec::new() };
     let c = &ctx.config;
     let mut headers = vec![format!("X-Zygo-Session: {}", ctx.session)];
     if !ctx.agent_version.is_empty() {
@@ -192,11 +193,11 @@ fn set_rows(ctx: &LaunchCtx) -> Vec<(String, String)> {
     if let Some(w) = &ctx.work {
         headers.push(format!("X-Zygo-Work: {}:{}", w.source, w.id));
     }
-    let login = ctx.mode == LaunchMode::Login;
+    let login = ctx.proxy.as_ref().is_some_and(|p| p.mode == LaunchMode::Login);
     if login {
-        headers.push(format!("X-Zygo-Token: {}", ctx.token));
+        headers.push(format!("X-Zygo-Token: {}", proxy.token));
     }
-    let base = ("ANTHROPIC_BASE_URL", format!("{}/anthropic", ctx.proxy_url.as_str().trim_end_matches('/')));
+    let base = ("ANTHROPIC_BASE_URL", format!("{}/anthropic", proxy.url.as_str().trim_end_matches('/')));
     let hint = ("CLAUDE_CODE_GATEWAY_HINT_HEADERS", "1".to_string());
     // Operator report 2026-12-06 (Claude Code 2.1.337, live test): `/background`, `/bg` and the exit dialog's "Move to
     // background and exit" hand the session to a `claude daemon` that outlives this launch. The daemon keeps the env
@@ -604,12 +605,14 @@ impl ClaudeCode {
         } else {
             json!({ "allow": [mark_rule(&self.zygo)] })
         };
-        if ctx.mode == LaunchMode::Key {
-            s["apiKeyHelper"] = json!(format!("{z} hook token"));
+        if let Some(proxy) = &ctx.proxy {
+            if proxy.mode == LaunchMode::Key {
+                s["apiKeyHelper"] = json!(format!("{z} hook token"));
+            }
+            s["model"] = json!(c.main_role);
+            s["availableModels"] = json!(rows.iter().map(|(k, ..)| k).collect::<Vec<_>>());
+            s["modelPicker"] = json!({ "options": options });
         }
-        s["model"] = json!(c.main_role);
-        s["availableModels"] = json!(rows.iter().map(|(k, ..)| k).collect::<Vec<_>>());
-        s["modelPicker"] = json!({ "options": options });
         // PS§6.6: the output style of the session, in each mode; a user `--settings` value is merged over it.
         if let Some(v) = ctx.plugins.get::<Snapshot>().and_then(|s| s.output_style.as_ref()) {
             s["outputStyle"] = json!(v);
@@ -724,9 +727,12 @@ impl AgentAdapter for ClaudeCode {
         trust::trust(ctx).into_iter().collect()
     }
     fn preflight(&self, ctx: &LaunchCtx) -> Result<(), Preflight> {
+        if ctx.transport == zygo_core::Transport::LocalOnly {
+            return Ok(());
+        }
         for (file, managed) in self.settings_files(ctx) {
             let Some(s) = read_object(&file) else { continue };
-            if let Some(key) = conflict(&s, managed || ctx.mode == LaunchMode::Login, managed) {
+            if let Some(key) = conflict(&s, managed || ctx.proxy.as_ref().is_some_and(|p| p.mode == LaunchMode::Login), managed) {
                 return Err(Preflight { file, key });
             }
         }
@@ -737,7 +743,7 @@ impl AgentAdapter for ClaudeCode {
             return Some(BAD_AGENTS.into());
         }
         // A§5.4: the refusals of login mode; a role name is no refusal, since every session resolves roles.
-        if ctx.mode != LaunchMode::Login {
+        if !ctx.proxy.as_ref().is_some_and(|p| p.mode == LaunchMode::Login) {
             return None;
         }
         if has_flag(&ctx.args, "--bare") {

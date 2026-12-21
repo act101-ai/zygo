@@ -270,9 +270,13 @@ fn ctx(fx: &Fx, f: impl FnOnce(&mut LaunchCtx)) -> LaunchCtx {
         cfg,
         profile: None,
         session: "S1".into(),
-        token: format!("tok-{}", 42),
         session_dir: sd,
-        proxy_url: "http://127.0.0.1:4/".parse().unwrap(),
+        transport: zygo_core::Transport::Proxy,
+        proxy: Some(zygo_launch::adapter::ProxyConnection {
+            url: "http://127.0.0.1:4/".parse().unwrap(),
+            token: format!("tok-{}", 42),
+            mode: zygo_proxy::session::LaunchMode::Key,
+        }),
         config,
         view: v,
         effective_role: Some("lead".into()),
@@ -280,7 +284,6 @@ fn ctx(fx: &Fx, f: impl FnOnce(&mut LaunchCtx)) -> LaunchCtx {
         work: None,
         plugins: PluginValue::none(),
         args: vec![],
-        mode: zygo_proxy::session::LaunchMode::Key,
         yolo: false,
         compact: None,
         cwd: fx.root.join("work"),
@@ -395,13 +398,13 @@ fn inline_config_values() {
 #[test]
 fn opencode_token_is_only_a_file_reference() {
     let fx = fx();
-    let c = ctx(&fx, |c| c.token = format!("oc1-{}-{}", "probe", 7)); // distinct from any path text
+    let c = ctx(&fx, |c| c.proxy.as_mut().unwrap().token = format!("oc1-{}-{}", "probe", 7)); // distinct from any path text
     let (spec, cfg) = built(&c);
     assert_token_key(&cfg["providers"]["zygo"]["settings"]["apiKey"], &fx);
-    assert!(spec.env.iter().all(|(_, v)| !v.contains(&c.token)), "env");
-    assert!(spec.args.iter().all(|a| !a.contains(&c.token)), "args");
+    assert!(spec.env.iter().all(|(_, v)| !v.contains(&c.proxy.as_ref().unwrap().token)), "env");
+    assert!(spec.args.iter().all(|a| !a.contains(&c.proxy.as_ref().unwrap().token)), "args");
     for (rel, text) in files_under(&c.session_dir.root.join("opencode")) {
-        assert!(!text.contains(&c.token), "{rel}");
+        assert!(!text.contains(&c.proxy.as_ref().unwrap().token), "{rel}");
     }
 }
 

@@ -129,9 +129,13 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
         cfg,
         profile: None,
         session: "s-n32".into(),
-        token: ["session", "token", "n32"].join("-"),
         session_dir: fx.sd.clone(),
-        proxy_url: Url::parse("http://127.0.0.1:4100/").unwrap(),
+        transport: zygo_core::Transport::Proxy,
+        proxy: Some(zygo_launch::adapter::ProxyConnection {
+            url: Url::parse("http://127.0.0.1:4100/").unwrap(),
+            token: ["session", "token", "n32"].join("-"),
+            mode: LaunchMode::Key,
+        }),
         config,
         view,
         effective_role: Some("lead".into()),
@@ -148,7 +152,6 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
         }),
         plugins: PluginValue::new(Snapshot { plugins: vec![zygo], lines: vec![], details: vec![], output_style: None }),
         args: vec![],
-        mode: LaunchMode::Key,
         yolo: false,
         compact: None,
         cwd: fx.cwd.clone(),
@@ -212,7 +215,7 @@ fn fixture(name: &str, ctx: &LaunchCtx, cc: &ClaudeCode) -> Value {
     let text = std::fs::read_to_string(p)
         .unwrap()
         .replace("@MECH@", &escaped(&mechanics(&ctx.view)))
-        .replace("@TOKEN@", &escaped(&ctx.token))
+        .replace("@TOKEN@", &escaped(&ctx.proxy.as_ref().unwrap().token))
         .replace("<ZYGO>", &escaped(&shell_quote(&cc.zygo)))
         .replace("<ZYGO_PATH>", &escaped(&cc.zygo.to_string_lossy()));
     serde_json::from_str(&text).unwrap()
@@ -454,7 +457,7 @@ fn settings_force_no_claude_attribution() {
             _ => {
                 let mut c = ctx(&fx, "");
                 if name == "login" {
-                    c.mode = LaunchMode::Login;
+                    c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
                 }
                 c.view.work_units = name != "units off";
                 c
@@ -1297,7 +1300,7 @@ fn preflight_passes_clean_and_unrelated_files() {
     put(&user, r#"{"apiKeyHelper":"x"}"#);
     let mut c = ctx(&fx, "");
     assert_eq!(cc(&fx).preflight(&c), Ok(()));
-    c.mode = LaunchMode::Login;
+    c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
     assert_eq!(cc(&fx).preflight(&c), pf(user.clone(), "apiKeyHelper"));
     for text in [r#"{"disableAllHooks":true}"#, "not json", r#"{"env":{"GH_TOKEN":"x"}}"#] {
         put(&user, text);
@@ -1346,10 +1349,10 @@ fn bare_mode_from_the_environment_is_refused_in_login_mode_and_logged() {
             c.env.0.push(("CLAUDE_CODE_SIMPLE".into(), v.into()));
         }
         if login {
-            c.mode = LaunchMode::Login;
+            c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
         }
         let refused = cc(&fx).refusal(&c);
-        c.mode = LaunchMode::Key;
+        c.proxy.as_mut().unwrap().mode = LaunchMode::Key;
         (refused, cc(&fx).build(&c).unwrap().log)
     };
     for v in ["1", " yes ", "TRUE", "on"] {
@@ -1503,7 +1506,7 @@ fn preflight_skips_a_found_fifo_with_no_hang() {
     let f = Arc::clone(&fx);
     let (preflight, refusal) = no_hang("preflight and login-mode refusal", move || {
         let mut c = ctx(&f, "");
-        c.mode = LaunchMode::Login;
+        c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
         let a = cc(&f);
         (a.preflight(&c), a.refusal(&c))
     });
@@ -1564,7 +1567,7 @@ fn preflight_does_not_open_a_found_fifo_link_or_device() {
         let a = ClaudeCode::new("claude", PathBuf::from(s), f.root.join("bin").join("zygo"));
         let mut c = ctx(&f, "");
         let preflight = a.preflight(&c);
-        c.mode = LaunchMode::Login;
+        c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
         (preflight, a.refusal(&c))
     });
     assert_eq!((preflight, refusal), (Ok(()), None));
@@ -1759,7 +1762,7 @@ fn subagent_start_plain_launch_is_one_session_start_entry() {
         let mut c = ctx(&fx, "");
         c.view.work_units = units;
         if login {
-            c.mode = LaunchMode::Login;
+            c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
         }
         assert!(c.view.workspace.is_none());
         cc.build(&c).unwrap();
@@ -1939,7 +1942,7 @@ fn wiring_text(fx: &Fx, c: &LaunchCtx, cc: &ClaudeCode) -> String {
     let mut text = serde_json::to_string_pretty(&s).unwrap() + "\n";
     for (value, mark) in [
         (mechanics(&c.view), "@MECH@"),
-        (c.token.clone(), "@TOKEN@"),
+        (c.proxy.as_ref().unwrap().token.clone(), "@TOKEN@"),
         (shell_quote(&cc.zygo), "<ZYGO>"),
         (cc.zygo.to_string_lossy().into_owned(), "<ZYGO_PATH>"),
     ] {
@@ -2284,12 +2287,12 @@ fn as_login(mut v: Value) -> Value {
 fn launch_mode_login_writes_the_model_rows_and_the_token_header_and_no_key_helper() {
     let fx = fx();
     let mut c = ctx(&fx, "");
-    c.mode = LaunchMode::Login;
+    c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
     let cc = cc(&fx);
     let spec = cc.build(&c).unwrap();
     let mut s = settings(&fx);
     let env = s.as_object_mut().unwrap().remove("env").unwrap();
-    let token = |v: Value| serde_json::from_str::<Value>(&v.to_string().replace("@TOKEN@", &escaped(&c.token))).unwrap();
+    let token = |v: Value| serde_json::from_str::<Value>(&v.to_string().replace("@TOKEN@", &escaped(&c.proxy.as_ref().unwrap().token))).unwrap();
     assert_eq!(s, as_login(fixture("settings.json", &c, &cc)));
     assert_eq!(env, token(as_login(fixture("env.json", &c, &cc))));
     assert_eq!(env_map(&spec.env), token(as_login(fixture("env.json", &c, &cc))));
@@ -2308,7 +2311,7 @@ fn launch_mode_login_writes_the_model_rows_and_the_token_header_and_no_key_helpe
     assert_eq!(agents, fixture("agents.json", &c, &cc));
     assert_eq!(agents["zygo-code"]["model"], "code");
     for x in spec.lines.iter().chain(&spec.log).chain(&spec.args) {
-        assert!(!x.contains(&c.token), "{x}");
+        assert!(!x.contains(&c.proxy.as_ref().unwrap().token), "{x}");
     }
 }
 
@@ -2316,7 +2319,7 @@ fn launch_mode_login_writes_the_model_rows_and_the_token_header_and_no_key_helpe
 fn launch_mode_key_writes_what_the_normal_launch_writes() {
     let fx = fx();
     let c = ctx(&fx, "");
-    assert_eq!(c.mode, LaunchMode::Key);
+    assert_eq!(c.proxy.as_ref().unwrap().mode, LaunchMode::Key);
     let cc = cc(&fx);
     let spec = cc.build(&c).unwrap();
     let mut s = settings(&fx);
@@ -2436,7 +2439,7 @@ fn launch_mode_login_refuses_bare_simple_and_a_managed_key() {
     let refusal = |args: &[&str], env: Option<&str>, mode: LaunchMode| {
         let mut c = ctx(&fx, "");
         c.args = strings(args);
-        c.mode = mode;
+        c.proxy.as_mut().unwrap().mode = mode;
         if let Some(v) = env {
             c.env.0.push(("CLAUDE_CODE_SIMPLE".into(), v.into()));
         }
@@ -2463,7 +2466,7 @@ fn launch_mode_login_refuses_bare_simple_and_a_managed_key() {
     put(&user, r#"{"apiKeyHelper":"x"}"#);
     let mut c = ctx(&fx, "");
     assert_eq!(cc(&fx).preflight(&c), Ok(()));
-    c.mode = LaunchMode::Login;
+    c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
     assert_eq!(cc(&fx).preflight(&c), pf(user, "apiKeyHelper"));
 }
 
@@ -2482,7 +2485,7 @@ fn launch_mode_a_role_name_in_the_model_flag_is_not_refused_in_login_mode() {
     ] {
         let mut c = ctx(&fx, "");
         c.args = strings(a);
-        c.mode = LaunchMode::Login;
+        c.proxy.as_mut().unwrap().mode = LaunchMode::Login;
         assert_eq!(cc(&fx).refusal(&c), None, "{a:?}");
     }
 }

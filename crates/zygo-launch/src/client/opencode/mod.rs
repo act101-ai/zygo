@@ -190,11 +190,47 @@ fn token_ref(t: &Path) -> anyhow::Result<String> {
     Ok(format!("{{file:{p}}}"))
 }
 
+fn merge_inline(user: &mut Value, zygo: Value) {
+    match (user, zygo) {
+        (Value::Object(user), Value::Object(zygo)) => {
+            for (key, value) in zygo {
+                merge_inline(user.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (Value::Array(user), Value::Array(zygo)) => user.extend(zygo),
+        (user, zygo) => *user = zygo,
+    }
+}
+
 /// The inline config in OpenCode 2's native keys (V§6.2.1): `providers`, `policies`, `agents`, `mcp.servers`, `commands`,
 /// `plugins`, `skills`.
 /// `pick` is the TUI pick of V§6.3.2 (model, agent), as typed: the model goes into `model` and into the model of the
 /// default agent (the picked agent, else the inline `default_agent`); the agent goes into `default_agent`.
-fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(Option<String>, Option<String>)) -> Value {
+fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: Option<&str>, pick: &(Option<String>, Option<String>)) -> Value {
+    let Some(proxy) = &ctx.proxy else {
+        let mut servers = d.mcp.clone();
+        servers.insert(
+            "zygo".into(),
+            json!({ "type": "local", "command": [zygo, "mcp", "--agent", this_client().spec().id], "codemode": false, "protocol": "legacy" }),
+        );
+        let mut cfg = json!({
+            "$schema": "https://opencode.ai/config.json",
+            "agents": d.agents,
+            "mcp": { "servers": servers },
+            "plugins": d.plugins,
+            "skills": d.skills,
+        });
+        if !d.commands.is_empty() {
+            cfg["commands"] = json!(d.commands);
+        }
+        if let Some(model) = &pick.0 {
+            cfg["model"] = json!(model);
+        }
+        if let Some(agent) = &pick.1 {
+            cfg["default_agent"] = json!(agent);
+        }
+        return cfg;
+    };
     let c = &ctx.config;
     let mut headers = Map::new();
     headers.insert("X-Zygo-Session".into(), json!(ctx.session));
@@ -273,7 +309,7 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: &str, pick: &(O
             "package": "aisdk:@ai-sdk/anthropic",
             "name": "zygo",
             "settings": {
-                "baseURL": format!("{}/anthropic/v1", ctx.proxy_url.as_str().trim_end_matches('/')),
+                "baseURL": format!("{}/anthropic/v1", proxy.url.as_str().trim_end_matches('/')),
                 "apiKey": key,
             },
             "headers": headers,
@@ -610,7 +646,7 @@ impl AgentAdapter for OpenCode {
     fn build(&self, ctx: &LaunchCtx) -> anyhow::Result<ChildSpec> {
         let zygo = self.zygo.to_str().filter(|z| !z.is_empty()).ok_or_else(|| anyhow!("cannot find the path of the running zygo binary"))?;
         ctx.session_dir.root.to_str().ok_or_else(|| anyhow!("cannot use the session directory path: it is not valid UTF-8"))?;
-        let key = token_ref(&ctx.session_dir.token())?;
+        let key = ctx.proxy.as_ref().map(|_| token_ref(&ctx.session_dir.token())).transpose()?;
         let dir = ctx.session_dir.root.join("opencode");
         std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
         let path = serde_json::to_string(zygo)?;
@@ -644,7 +680,18 @@ impl AgentAdapter for OpenCode {
         }
         // After `place_auto`, so zygo writes `--standalone --auto` (V§6.3.3).
         place_standalone(&mut args);
-        let cfg = inline_config(ctx, zygo, &d, &key, &pick);
+        let mut cfg = inline_config(ctx, zygo, &d, key.as_deref(), &pick);
+        if ctx.proxy.is_none()
+            && let Some(raw) = ctx.env.get("OPENCODE_CONFIG_CONTENT")
+        {
+            let mut user: Value = serde_json::from_str(raw.to_str().ok_or_else(|| anyhow!("OpenCode inline config is not UTF-8"))?)
+                .context("invalid OpenCode inline config")?;
+            if !user.is_object() {
+                bail!("OpenCode inline config must be an object");
+            }
+            merge_inline(&mut user, cfg);
+            cfg = user;
+        }
         Ok(ChildSpec {
             args,
             // V§6.1.4, V-D5, V-G4: no `OPENCODE_CONFIG_DIR`, so OpenCode keeps the user's own config folder.

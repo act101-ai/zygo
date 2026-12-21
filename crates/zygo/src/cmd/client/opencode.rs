@@ -20,6 +20,9 @@ pub(crate) struct LaunchOpenCode {
     pub(crate) profile: Option<String>,
     #[arg(long)]
     pub(crate) server: Option<String>,
+    /// Model transport: proxy or local-only.
+    #[arg(long)]
+    pub(crate) transport: Option<zygo_core::Transport>,
     #[arg(long)]
     pub(crate) compact: Option<String>,
     /// The work graph program that line 2 of the status line shows (SL§6.6)
@@ -86,6 +89,7 @@ pub(crate) fn launch_opts(a: &LaunchOpenCode, env: Env, cwd: PathBuf, paths: Pat
     o.args = a.rest.clone();
     o.profile = a.profile.clone();
     o.server = a.server.clone();
+    o.transport = a.transport;
     o.compact = compact;
     o.statusline_program = a.statusline_program.clone();
     o.learn_capture = learn_capture;
@@ -115,6 +119,7 @@ pub(crate) fn launch_open_code_of(rec: &MemberRecord) -> LaunchOpenCode {
     LaunchOpenCode {
         profile: l.profile.clone(),
         server: l.server.clone(),
+        transport: None,
         compact: super::super::ws::effective_compact(rec),
         statusline_program: l.statusline_program.clone(),
         learn_capture: l.learn_capture.map(|b| if b { "on" } else { "off" }.to_string()),
@@ -167,6 +172,7 @@ mod tests {
         LaunchOpenCode {
             profile: Some("p1".into()),
             server: Some("https://example.invalid".into()),
+            transport: None,
             compact: compact.map(String::from),
             compact_cleared: false,
             statusline_program: None,

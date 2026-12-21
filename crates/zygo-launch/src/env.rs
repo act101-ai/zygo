@@ -41,6 +41,37 @@ pub fn child_env(parent: &Env, cfg: &Merged, spec: &ClientSpec, set: &[(String, 
     filter(parent, cfg, spec, set, cfg!(windows))
 }
 
+/// Preserve native provider settings while removing inherited zygo and client session state.
+pub fn local_child_env(parent: &Env, set: &[(String, String)]) -> (Env, Vec<String>) {
+    let mut out = Vec::with_capacity(parent.0.len() + set.len());
+    let mut removed = Vec::new();
+    let proxy_url = parent.get("ZYGO_URL").and_then(OsStr::to_str).map(|s| s.trim_end_matches('/')).filter(|s| !s.is_empty());
+    for (k, v) in &parent.0 {
+        let is_set = set.iter().any(|(s, _)| same(k, s, cfg!(windows)));
+        let stale_endpoint = same(k, "ANTHROPIC_BASE_URL", cfg!(windows))
+            && proxy_url
+                .zip(v.to_str())
+                .is_some_and(|(base, value)| value == base || value.strip_prefix(base).is_some_and(|rest| rest.starts_with('/')));
+        let denied = stale_endpoint
+            || ["ZYGO_URL", "ZYGO_SESSION", "ZYGO_SESSION_DIR", "ZYGO_AGENT", "ZYGO_REPO", "ZYGO_WORK", "ZYGO_MAIN_ROLE"]
+                .iter()
+                .chain(&EXACT)
+                .chain(&MEMBER)
+                .chain(Agent::ALL.iter().flat_map(|a| a.spec().env_markers))
+                .any(|n| same(k, n, cfg!(windows)));
+        if denied {
+            if !is_set {
+                removed.push(k.to_string_lossy().into_owned());
+            }
+        } else if !is_set {
+            out.push((k.clone(), v.clone()));
+        }
+    }
+    out.extend(set.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))));
+    removed.sort();
+    (Env(out), removed)
+}
+
 /// [`child_env`] with the case rule given (`true` = Windows), with the default client's rows, which hold every row of
 /// the base list.
 #[cfg(feature = "test-hooks")]

@@ -96,9 +96,13 @@ fn ctx(fx: &Fx, f: impl FnOnce(&mut LaunchCtx)) -> LaunchCtx {
         cfg,
         profile: None,
         session: "S1".into(),
-        token: format!("tok-{}", 42),
         session_dir: sd,
-        proxy_url: "http://127.0.0.1:4/".parse().unwrap(),
+        transport: zygo_core::Transport::Proxy,
+        proxy: Some(zygo_launch::adapter::ProxyConnection {
+            url: "http://127.0.0.1:4/".parse().unwrap(),
+            token: format!("tok-{}", 42),
+            mode: zygo_proxy::session::LaunchMode::Key,
+        }),
         config,
         view: v,
         effective_role: Some("lead".into()),
@@ -106,7 +110,6 @@ fn ctx(fx: &Fx, f: impl FnOnce(&mut LaunchCtx)) -> LaunchCtx {
         work: None,
         plugins: PluginValue::none(),
         args: vec![],
-        mode: zygo_proxy::session::LaunchMode::Key,
         yolo: false,
         compact: None,
         cwd: fx.root.join("work"),
@@ -286,7 +289,7 @@ fn launch(fx: &Fx, l: Launch<'_>) -> Out {
         c.plugins = delivery.value;
         c.args = l.args;
         if l.login {
-            c.mode = zygo_proxy::session::LaunchMode::Login;
+            c.proxy.as_mut().unwrap().mode = zygo_proxy::session::LaunchMode::Login;
         }
     });
     let spec = if l.agent == "claude-code" { claude.build(&c).unwrap() } else { open.build(&c).unwrap() };

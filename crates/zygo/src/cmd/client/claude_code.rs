@@ -25,6 +25,9 @@ pub(crate) struct Launch {
     /// Server URL
     #[arg(long)]
     pub(crate) server: Option<String>,
+    /// Model transport: proxy or local-only.
+    #[arg(long)]
+    pub(crate) transport: Option<zygo_core::Transport>,
     /// Compaction window in tokens, or off
     #[arg(long)]
     pub(crate) compact: Option<String>,
@@ -112,6 +115,7 @@ pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) 
     o.profile = l.profile.clone();
     o.pool_member = l.pool_member;
     o.server = l.server.clone();
+    o.transport = l.transport;
     o.compact = compact;
     o.statusline_program = l.statusline_program.clone();
     o.learn_capture = learn_capture;
@@ -144,6 +148,7 @@ pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
         profile: l.profile.clone(),
         passthrough: false,
         server: l.server.clone(),
+        transport: None,
         compact: super::super::ws::effective_compact(rec),
         statusline_program: l.statusline_program.clone(),
         learn_capture: l.learn_capture.map(|b| if b { "on" } else { "off" }.to_string()),
@@ -225,6 +230,7 @@ mod tests {
             profile: Some("p".into()),
             passthrough: false,
             server: Some("https://s.invalid".into()),
+            transport: None,
             compact: compact.map(String::from),
             compact_cleared: false,
             statusline_program: None,

@@ -228,8 +228,8 @@ impl AgentAdapter for KeepArgsAdapter<'_> {
     fn deliver_plugins(&self, req: &PluginRequest<'_>) -> PluginDelivery {
         self.0.deliver_plugins(req)
     }
-    fn env_rows(&self, parent: &Env, cfg: &zygo_config::Merged, set: &[(String, String)]) -> (Env, Vec<String>) {
-        self.0.env_rows(parent, cfg, set)
+    fn env_rows(&self, parent: &Env, cfg: &zygo_config::Merged, set: &[(String, String)], transport: zygo_core::Transport) -> (Env, Vec<String>) {
+        self.0.env_rows(parent, cfg, set, transport)
     }
     fn end_guard(&self, cfg: &SessionConfig, env: &Env, cache: &Path, log: Box<dyn Fn(&str, bool)>) -> Option<Box<dyn std::any::Any>> {
         self.0.end_guard(cfg, env, cache, log)
