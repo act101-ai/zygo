@@ -488,7 +488,11 @@ fn output_style_each_not_applied_line_once() {
         &launch(&fx3, cc(&format!("{MK}{ENABLE}output_style = \"mk:acme:f\"\n"))),
         "output style mk:acme:f: not applied, the style sets force-for-plugin",
     );
-    once(&launch(&fx3, cc(&format!("{MK}{ENABLE}output_style = \"bad\"\n"))), "output style: not applied, plugins.output_style is not a style name");
+    let bad_cfg = merged(&fx3, &format!("{MK}{ENABLE}output_style = \"bad\"\n"), "");
+    let (bad_req, bad_warnings) = zygo_plugins::select::resolve_output_style(&bad_cfg, None, Default::default());
+    assert_eq!(bad_req, zygo_plugins::select::StyleRequest::DefaultStyle);
+    assert_eq!(bad_warnings, ["zygo: plugins.output_style ignored: must be a style name"]);
+    assert_eq!(launch(&fx3, cc(&format!("{MK}{ENABLE}output_style = \"bad\"\n"))).style(), None);
 }
 
 #[test]

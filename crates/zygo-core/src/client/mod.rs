@@ -47,10 +47,10 @@ pub mod opencode;
 /// ```
 /// use zygo_core::Agent;
 ///
-/// assert_eq!(Agent::ALL.map(|a| a.as_str()), ["claude-code", "opencode"]);
+/// assert_eq!(Agent::ALL.map(|a| a.as_str()), ["agy", "claude-code", "opencode"]);
 /// assert_eq!(Agent::ALL.map(|a| a.as_str().parse::<Agent>().unwrap()), Agent::ALL);
 /// assert_ne!(Agent::ALL[0], Agent::ALL[1]);
-/// assert_eq!(Agent::ALL.map(|a| format!("{a:?}")), ["ClaudeCode", "OpenCode"]);
+/// assert_eq!(Agent::ALL.map(|a| format!("{a:?}")), ["Antigravity", "ClaudeCode", "OpenCode"]);
 /// assert_eq!(format!("{:?}", Some(Agent::DEFAULT)), "Some(ClaudeCode)");
 /// ```
 ///

@@ -35,7 +35,7 @@ fn parse_rules_of_r18_item_4() {
         (member("yolo = true"), "members.a.yolo: not allowed in a repository file"),
         (member("server = \"x\""), "members.a.server: not allowed in a repository file"),
         (member("compact = true"), "members.a.compact: not allowed in a repository file"),
-        (member("kind = \"shell\""), "members.a.kind: must be claude-code or opencode"),
+        (member("kind = \"shell\""), "members.a.kind: must be agy, claude-code or opencode"),
         ("version = 1\n[[model]]\nid = \"x\"\n".into(), "model: not allowed in a repository file"),
         ("version = 1\n[redaction]\ncontent = false\n".into(), "redaction: not allowed in a repository file"),
         ("version = 1\n[update]\nchannel = \"x\"\n".into(), "update: not allowed in a repository file"),

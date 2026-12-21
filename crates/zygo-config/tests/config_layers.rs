@@ -113,7 +113,10 @@ fn defaults_match_spec() {
     assert_eq!(c.usage.retain_days, 90);
     assert!(!c.proxy.require_zdr && !c.proxy.strict_schemas);
     assert_eq!((c.proxy.max_inflight_mib, c.proxy.redaction_cache_mib), (512, 256));
-    assert_eq!(c.cache.insert_markers, BTreeMap::from([("claude-code".to_string(), false), ("opencode".to_string(), true)]));
+    assert_eq!(
+        c.cache.insert_markers,
+        BTreeMap::from([("agy".to_string(), false), ("claude-code".to_string(), false), ("opencode".to_string(), true)])
+    );
     assert_eq!(c.redaction.content.replacement, "🤬");
     assert!(Effort::None < Effort::Minimal);
     assert!(Effort::Minimal < Effort::Low);
@@ -517,7 +520,7 @@ fn repo_file_from_default_branch() {
     assert!(!m.config.proxy.require_zdr);
     assert_eq!(
         m.warnings,
-        [".zygo.toml: [proxy] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program"]
+        [".zygo.toml: [proxy] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin], [plugins] selection and [statusline] program"]
     );
 }
 
@@ -1082,7 +1085,7 @@ fn repo_foreign_tables_one_line() {
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
     assert_eq!(
         m.warnings,
-        [".zygo.toml: [proxy], [server] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program"]
+        [".zygo.toml: [proxy], [server] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin], [plugins] selection and [statusline] program"]
     );
 }
 
@@ -1098,7 +1101,7 @@ fn load_and_profile_errors_escape_names() {
 fn repo_ignored_table_names_are_escaped() {
     let d = repo_with("rf10", "[guards]\nclaims = \"enforce\"\n[\"x\\u001b[2K\\nforged\"]\na = 1\n");
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
-    assert_eq!(m.warnings, [".zygo.toml: [x\\u{1b}[2K\\nforged] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program"]);
+    assert_eq!(m.warnings, [".zygo.toml: [x\\u{1b}[2K\\nforged] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin], [plugins] selection and [statusline] program"]);
 }
 
 #[test]
@@ -1399,7 +1402,7 @@ fn team_floors_hold_over_repository() {
     assert_eq!(
         m.warnings,
         [
-            ".zygo.toml: [features], [marketplace] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program",
+            ".zygo.toml: [features], [marketplace] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin], [plugins] selection and [statusline] program",
             ".zygo.toml: guards.min_level ignored; only user or team config may set it",
         ]
     );
@@ -1646,7 +1649,7 @@ fn repo_file_drops_statusline_and_update() {
     assert_eq!(m.config.statusline.style, None);
     assert!(m.config.update.check);
     assert_eq!(m.source_of("statusline.style"), Layer::Builtin);
-    assert_eq!(m.warnings, [".zygo.toml: [statusline], [update] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program"]);
+    assert_eq!(m.warnings, [".zygo.toml: [statusline], [update] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin], [plugins] selection and [statusline] program"]);
 }
 
 /// SL§6.2, SL§9 row P5-2, SL§13 item 5: the key loads with any string and has no effect; `config check` gives one
@@ -1842,7 +1845,7 @@ fn h14_34_repo_file_statusline_is_ignored_with_one_note() {
         other => panic!("{other:?}"),
     }
     // The one note: the launcher prints each warning as one stderr line.
-    let note = ".zygo.toml: [statusline] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program";
+    let note = ".zygo.toml: [statusline] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin], [plugins] selection and [statusline] program";
     let m = load(&ctx(None, Some(d.to_path_buf()), None)).unwrap();
     assert_eq!(m.warnings, [note]);
     assert!(!note.contains('\n'));
@@ -1922,7 +1925,7 @@ fn workspace_and_loadout_defaults() {
     assert_eq!(c.workspace, WorkspaceConfig { default_loadout: "solo".into(), drain_block_dispatch: true, drain_timeout: "10m".into(), pool: None });
     assert_eq!(parse_duration(&c.workspace.drain_timeout), Some(std::time::Duration::from_secs(600)));
     assert!(c.loadout.is_empty());
-    assert_eq!((BUILTIN_LOADOUT, LOADOUT_KINDS), ("solo", ["claude-code", "opencode", "shell"]));
+    assert_eq!((BUILTIN_LOADOUT, LOADOUT_KINDS), ("solo", ["agy", "claude-code", "opencode", "shell"]));
     assert_eq!(cfg(""), c);
     assert_eq!(cfg("[workspace]\n").workspace, c.workspace);
     assert_eq!(cfg("[workspace]\ndrain_timeout = \"30s\"\n").workspace, WorkspaceConfig { drain_timeout: "30s".into(), ..c.workspace.clone() });
@@ -2012,7 +2015,7 @@ fn w18_62_repo_file_loadout_is_ignored_with_the_existing_warning() {
     assert!(m.config.loadout.is_empty());
     assert_eq!(
         m.warnings,
-        [".zygo.toml: [loadout] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program"]
+        [".zygo.toml: [loadout] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin], [plugins] selection and [statusline] program"]
     );
 }
 
@@ -2046,7 +2049,7 @@ fn w18_62_team_layer_drops_loadout_and_workspace_with_the_au22_warning() {
 }
 
 const LO: &str = "[loadout.pair]\n[[loadout.pair.window]]\n[[loadout.pair.window.pane]]\n";
-const BAD_KIND: &str = "must be \"claude-code\", \"opencode\" or \"shell\"";
+const BAD_KIND: &str = "must be \"agy\", \"claude-code\", \"opencode\" or \"shell\"";
 
 #[test]
 fn check_loadout_structure() {
@@ -2200,7 +2203,7 @@ fn mail_repo_file_table_is_dropped() {
     assert_eq!((m.config.mail.clone(), m.source_of("mail.keep")), (MailConfig::default(), Layer::Builtin));
     assert_eq!(
         m.warnings,
-        [".zygo.toml: [mail] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program"]
+        [".zygo.toml: [mail] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin], [plugins] selection and [statusline] program"]
     );
 }
 
@@ -2248,9 +2251,9 @@ fn mail_check_reserves_the_pane_key_form() {
 #[test] // finding 3; kills: a name on a shell pane, which has no member record (W AU53), accepted
 fn mail_check_refuses_a_name_on_a_shell_pane() {
     let p = "loadout.pair.window[0].pane[0].name";
-    err(&(base() + LO + "kind = \"shell\"\nname = \"elena\"\n"), &format!("{p}: only with kind = \"claude-code\" or \"opencode\""));
+    err(&(base() + LO + "kind = \"shell\"\nname = \"elena\"\n"), &format!("{p}: only with kind = \"agy\", \"claude-code\" or \"opencode\""));
     // one violation only: the kind rule is reported in place of the grammar
-    err(&(base() + LO + "kind = \"shell\"\nname = \"\"\n"), &format!("{p}: only with kind = \"claude-code\" or \"opencode\""));
+    err(&(base() + LO + "kind = \"shell\"\nname = \"\"\n"), &format!("{p}: only with kind = \"agy\", \"claude-code\" or \"opencode\""));
 }
 
 #[test] // finding 4; kills: `mail` added to the profile feature keys (only the user config sets it, M§8)
@@ -2308,7 +2311,7 @@ fn slprogram_repo_file_and_user_config_set_program() {
     let m = with_lead_repo_file("", None, "[statusline]\nprogram = \"ranch\"\nline2 = false\n");
     assert_eq!(m.config.statusline.program_pick(), Ok(Some("ranch".to_string())));
     assert_eq!(m.config.statusline.line2, None);
-    assert_eq!(m.warnings, [".zygo.toml: [statusline.line2] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program"]);
+    assert_eq!(m.warnings, [".zygo.toml: [statusline.line2] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin], [plugins] selection and [statusline] program"]);
     // User config sets it too, under the repository file: `program_layers` gives each layer as set.
     let m = with_lead_repo_file("[statusline]\nprogram = \"mine\"\nline2 = false\n", None, "");
     assert_eq!(m.config.statusline.program_pick(), Ok(Some("mine".to_string())));
@@ -2323,7 +2326,8 @@ fn slprogram_repo_file_and_user_config_set_program() {
 /// A `.zygo.toml` with `program` and other `[statusline]` keys warns about each other key and not about `[statusline]`.
 #[test]
 fn slprogram_repo_file_warns_only_about_the_other_keys() {
-    let tail = "ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program";
+    let tail =
+        "ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin], [plugins] selection and [statusline] program";
     let m = with_lead_repo_file("", None, "[statusline]\nicons = \"plain\"\nprogram = \"ranch\"\nline2 = false\n");
     assert_eq!(m.config.statusline.program_pick(), Ok(Some("ranch".to_string())));
     assert_eq!(m.warnings, [format!(".zygo.toml: [statusline.icons], [statusline.line2] {tail}")]);
@@ -2408,7 +2412,7 @@ fn slverb_team_and_repo_statusline_keys_are_ignored() {
     assert_eq!(m.config.statusline.settings(), (Settings { line2: Some(false), ..Default::default() }, vec![]));
     for w in [
         "config: [statusline] in team config ignored; only user config may set them",
-        ".zygo.toml: [statusline] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program",
+        ".zygo.toml: [statusline] ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin], [plugins] selection and [statusline] program",
     ] {
         assert!(m.warnings.iter().any(|x| x == w), "{:?}", m.warnings);
     }

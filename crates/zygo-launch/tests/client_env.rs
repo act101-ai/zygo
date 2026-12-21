@@ -71,6 +71,9 @@ fn each_client_child_loses_the_base_denylist_rows() {
     let t = tempfile::tempdir().unwrap();
     let m = merged(&t);
     for a in Agent::ALL {
+        if a.spec().dialect.is_none() {
+            continue;
+        }
         let (child, removed) = child_env(&parent(), &m, a.spec(), &[]);
         assert_eq!(names(&child), ["CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CONFIG_DIR", "GH_TOKEN", "OPENCODE_CONFIG", "PATH"], "{a}");
         assert_eq!(

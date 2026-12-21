@@ -2978,7 +2978,7 @@ fn stub_hook_parses_agent_and_event_as_zygo_hook() {
     let ran = stub_hook(&fx, &["--agent", "opencode"], None, &main);
     assert!(!ran.0.is_empty() && ran.1.is_empty() && ran.2 == Some(0), "{ran:?}");
     let refused = [
-        (vec!["--agent", "bogus"], line("unknown agent `bogus` (claude-code or opencode)")),
+        (vec!["--agent", "bogus"], line("unknown agent `bogus` (agy or claude-code or opencode)")),
         (vec!["--agent"], line("error: a value is required for '--agent <AGENT>' but none was supplied")),
         (vec!["--agent", "--event", "x"], line("error: a value is required for '--agent <AGENT>' but none was supplied")),
         (vec!["--agent", "opencode", "--event"], line("error: a value is required for '--event <EVENT>' but none was supplied")),
@@ -3007,7 +3007,7 @@ fn stub_hook_helper_accepts_a_child_that_exits_before_it_reads_stdin() {
     let fx = fx();
     let big = json!({"pad": "x".repeat(1 << 20)});
     let refused = stub_hook(&fx, &["--agent", "bogus"], None, &big);
-    assert_eq!(refused, (String::new(), "zygo hook: unknown agent `bogus` (claude-code or opencode)\n".to_string(), Some(0)));
+    assert_eq!(refused, (String::new(), "zygo hook: unknown agent `bogus` (agy or claude-code or opencode)\n".to_string(), Some(0)));
 }
 
 // G11, D12: `stub-hook` serves `hook session-start` only. A `hook workspace` argv, `--event message` included, is an

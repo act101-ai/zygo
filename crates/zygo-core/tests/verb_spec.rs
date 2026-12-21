@@ -117,6 +117,7 @@ fn verbspec_rows_keep_the_names_and_the_order_of_today() {
             "workspace",
             "decision",
             "mail",
+            "work-size",
         ]
     );
     assert_eq!(row("down").scope, Scope::None);

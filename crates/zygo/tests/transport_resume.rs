@@ -168,7 +168,7 @@ fn transport_failed_save_keeps_restore_record() {
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(output.contains("cannot save the transport override"), "{output}");
+    assert!(output.contains("cannot save session overrides"), "{output}");
     let view: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("view")).unwrap()).unwrap();
     let store = RestoreStore::new(root.join(".local/state/zygo/restore"));
     let record = store.get(view["session"].as_str().unwrap()).expect("restore record remains");

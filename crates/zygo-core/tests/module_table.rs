@@ -79,6 +79,7 @@ const TABLE: [(&str, [&[&str]; 8]); 3] = [
                 "learn",
                 "decision",
                 "mail",
+                "work-size",
             ],
             &["redact", "attribution", "nav"],
             &["redaction", "attribution", "navigation"],

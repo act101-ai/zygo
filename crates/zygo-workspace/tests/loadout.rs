@@ -225,7 +225,7 @@ fn errors_name_the_loadout_and_the_place() {
     assert_eq!(r(Some("x")).to_string(), "unknown loadout `x`");
     assert_eq!(r(Some("empty")).to_string(), "loadout empty: must have at least one window");
     assert_eq!(r(Some("hole")).to_string(), "loadout hole: window[1] must have at least one pane");
-    assert_eq!(r(Some("vim")).to_string(), "loadout vim: window[0].pane[1].kind must be \"claude-code\", \"opencode\" or \"shell\"");
+    assert_eq!(r(Some("vim")).to_string(), "loadout vim: window[0].pane[1].kind must be \"agy\", \"claude-code\", \"opencode\" or \"shell\"");
     assert_eq!(LoadoutError::Unknown { name: "a\nb".into() }.to_string(), "unknown loadout `a\\nb`");
 }
 

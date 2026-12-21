@@ -221,12 +221,13 @@ mod tests {
 
     #[test]
     fn agy_flags_reach_launch_and_saved_member() {
-        let a = Cli::try_parse_from(["zygo", "--transport", "local-only", "--output-style", "brief", "--", "--model", "native"]).unwrap().launch;
+        let a =
+            Cli::try_parse_from(["zygo", "--transport", "local-only", "--output-style", "mk:plug:brief", "--", "--model", "native"]).unwrap().launch;
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::from_env();
         let opts = launch_opts(&a, Env::default(), root.path().into(), paths).unwrap();
         assert_eq!(opts.transport, Some(zygo_core::Transport::LocalOnly));
-        assert_eq!(opts.output_style.as_deref(), Some("brief"));
+        assert_eq!(opts.output_style.as_deref(), Some("mk:plug:brief"));
         assert_eq!(opts.args, ["--model", "native"]);
         let saved = saved_launch(&a);
         assert_eq!(saved.transport, opts.transport);

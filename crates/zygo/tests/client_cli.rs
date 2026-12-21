@@ -59,7 +59,7 @@ fn compact_refuses_by_the_descriptor() {
 
 #[test] // K§6.1.2 concern 1 (CC-1 row mcp.rs:6): `zygo mcp` with no --agent names each client id
 fn mcp_names_each_client_id_when_agent_is_missing() {
-    assert_eq!(agent_required_line(), "zygo mcp: --agent claude-code|opencode is required\n");
+    assert_eq!(agent_required_line(), "zygo mcp: --agent agy|claude-code|opencode is required\n");
 }
 
 #[test] // R§9.5, K§6.1.2 concern 8 (CC-1 row doctor.rs:352 at b324e1dc): doctor's pool members are the panes that

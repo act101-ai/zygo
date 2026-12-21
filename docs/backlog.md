@@ -197,17 +197,10 @@ Consolidated 2026-12-06 from the docs/work/phase5, phase6, plugin-host and quota
 - `medium`: AGY transcripts over `TRANSCRIPT_LIMIT` (32 MB) silently cause per-turn style re-injection [crates/zygo-launch/src/client/agy/mod.rs:101-106] [portable-agent-capabilities]
 - `medium`: `zygo config check` emits duplicate violations for `output_style` and `work_size` (core + layer) [crates/zygo/src/cmd/config.rs:354-359] [portable-agent-capabilities]
 - `medium`: `member_launch_opts` and `launch_hand` replay `session_output_style`, `session_work_size`, and `session_role_effort` even when `resumed == false` [crates/zygo/src/cmd/client/claude_code.rs:196-200] [portable-agent-capabilities]
-- `low`: Workspace plugin AGY descriptor `min_version` remains `"0.0.0"` instead of `"1.6.1"` [plugins/zygo-workspace/src/zcore/client/antigravity.rs:12] [portable-agent-capabilities]
 - `low`: Sequential `.replacen` on OpenCode plugin JS template could substitute `__ZYGO_STYLE__` inside a binary path [crates/zygo-launch/src/client/opencode/mod.rs:668-669] [portable-agent-capabilities]
 - `low`: `keep_coding_instructions` rejects inline YAML comments on `keep-coding-instructions` [crates/zygo-launch/src/client/claude_code/mod.rs:732-735] [portable-agent-capabilities]
 - `low`: `work_size::parse` does not validate `scale` for zeros, duplicates, or sorting [crates/zygo-plugins/src/work_size.rs:53] [portable-agent-capabilities]
-- `low`: `zygo-core/tests/conformance.rs` still expects 2 clients (`claude-code`, `opencode`), OpenCode `A-11.3` `"OpenCode has no output style"`, and has no `crates/zygo-mcp/tests/golden/tools_list/agy/` directory [crates/zygo-core/tests/conformance.rs:823-918] [portable-agent-capabilities]
-- `low`: `zygo-config/tests/config_layers.rs` (`LOADOUT_KINDS` len 4 vs 3) and `check_table.rs` (`update.clients.agy.announce`) need updating for `agy` [crates/zygo-config/tests/config_layers.rs:1925] [portable-agent-capabilities]
-- `low`: `zygo-launch/tests/opencode.rs` `stub_hook_*` tests expect old unknown-agent list without `agy` [crates/zygo-launch/tests/opencode.rs:2982] [portable-agent-capabilities]
-- `low`: `zygo-workspace/tests/loadout.rs` `errors_name_the_loadout_and_the_place` expects old agent list without `agy` [crates/zygo-workspace/tests/loadout.rs:228] [portable-agent-capabilities]
-- `low`: `zygo/tests/golden/help/cli-help.txt` is missing `transport`, `output-style`, and `role-effort` lines from T3/C3/E3 [crates/zygo/tests/golden/help/cli-help.txt:1] [portable-agent-capabilities]
-- `low`: `zygo/tests/definition_hooks.rs` `p2_no_hook_verb_or_mcp_source_names_the_definition_read` flags `cmd/hook.rs` referencing `zygo_launch` (added by A4/D31) [crates/zygo/src/cmd/hook.rs:161] [portable-agent-capabilities]
-- `low`: `zygo-hooks/src/workspace.rs` `#[cfg(test)] fn rec` `RestoreRecord` literal is missing `transport_override`, `style_override`, and `work_size_override` [crates/zygo-hooks/src/workspace.rs:643] [portable-agent-capabilities]
+- `low`: `zygo-core/tests/conformance.rs` still expects OpenCode `A-11.3` `"OpenCode has no output style"` [crates/zygo-core/tests/conformance.rs:1025] [portable-agent-capabilities]
 
 ## Closed in the consolidation
 

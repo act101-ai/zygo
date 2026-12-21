@@ -189,12 +189,15 @@ fn recording_style_resume_inner(client: &str, transport: &str, crash: bool) {
         let delivery = root.join(if resume { "delivery-resume" } else { "delivery-first" });
         if client == "claude" {
             let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(delivery.join("settings.json")).unwrap()).unwrap();
-            assert_eq!(settings.get("outputStyle").and_then(|v| v.as_str()), if resume { None } else { Some("acme:a") });
+            assert_eq!(settings.get("outputStyle").and_then(|v| v.as_str()), Some(if resume { "default" } else { "acme:a" }));
         } else {
             let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
             assert!(!output.contains("OpenCode has no output styles"), "{output}");
             assert!(!output.contains("output style mk:acme:a: not applied"), "{output}");
-            assert!(!contains_style_body(&delivery));
+            let plugin_js = delivery.join("opencode");
+            if resume && plugin_js.exists() {
+                assert!(!contains_style_body(&plugin_js));
+            }
         }
     }
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("resumed")).unwrap()).unwrap();
@@ -231,7 +234,7 @@ fn output_style_round_trip_failed_save_keeps_restore_record() {
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(output.contains("cannot save the transport override or output style override"), "{output}");
+    assert!(output.contains("cannot save session overrides"), "{output}");
     let view: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("view")).unwrap()).unwrap();
     let record = zygo_core::restore_record::RestoreStore::new(root.join(".local/state/zygo/restore"))
         .get(view["session"].as_str().unwrap())

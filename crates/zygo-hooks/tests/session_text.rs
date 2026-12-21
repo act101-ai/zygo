@@ -1379,6 +1379,7 @@ fn turn_end_index(t: zygo_core::client::TurnEnd) -> usize {
     match t {
         zygo_core::client::TurnEnd::StopBlock => 0,
         zygo_core::client::TurnEnd::Wake => 1,
+        zygo_core::client::TurnEnd::Unavailable => 2,
     }
 }
 
@@ -1418,7 +1419,7 @@ fn enlist_item_8_for_a_direct_opencode_member() {
 
 #[test] // E§5.7: the item 8 text of a pane member is the same for each client
 fn enlist_item_8_for_a_pane_member_is_as_before() {
-    let mut seen = [false; 2];
+    let mut seen = [false; 3];
     for agent in Agent::ALL {
         seen[turn_end_index(agent.spec().turn_end)] = true;
         for key in [OWN, PEER, LATE] {
@@ -1429,5 +1430,5 @@ fn enlist_item_8_for_a_pane_member_is_as_before() {
         let remote = ["bob@b".to_string()];
         assert_eq!(mail::session_item_for(&team(), PEER, agent, &remote), mail::session_item_with(&team(), PEER, &remote), "{agent:?}");
     }
-    assert_eq!(seen, [true; 2]);
+    assert_eq!(seen, [true; 3]);
 }

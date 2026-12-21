@@ -304,7 +304,8 @@ await run(false);
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
         Err(e) => panic!("node: {e}"),
     };
-    child.stdin.take().unwrap().write_all(include_bytes!("../../zygo-launch/src/client/opencode/opencode-plugin.js")).unwrap();
+    let plugin = include_str!("../../zygo-launch/src/client/opencode/opencode-plugin.js").replace("__ZYGO_STYLE__", "null");
+    child.stdin.take().unwrap().write_all(plugin.as_bytes()).unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }

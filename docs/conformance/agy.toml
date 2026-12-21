@@ -230,8 +230,8 @@ reason = "Failed shell result shaping is not wired or verified on AGY 1.6.1 (fix
 
 [[grade]]
 criterion = "A-7.8"
-status = "not-met"
-reason = "No tools/list golden or live AGY 1.6.1 observation verifies result_view, result_search, and result_tree listing on AGY."
+status = "met"
+evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]
 
 [[grade]]
 criterion = "A-8.1"
@@ -295,8 +295,8 @@ reason = "Line-1 layout, icon set, and colors are not verified through AGY's nat
 
 [[grade]]
 criterion = "A-9.11"
-status = "not-met"
-reason = "No tools/list golden or live AGY 1.6.1 observation verifies plan_status listing on AGY."
+status = "met"
+evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]
 
 [[grade]]
 criterion = "A-9.12"
@@ -413,8 +413,8 @@ reason = "PreToolUse deny guard behavior is not live-verified on AGY 1.6.1."
 
 [[grade]]
 criterion = "A-19.5"
-status = "not-met"
-reason = "No tools/list golden or live AGY 1.6.1 observation verifies work_begin and work_verdict listing on AGY."
+status = "met"
+evidence = ["test:crates/zygo-mcp/tests/tools_list_golden.rs::tools_list_matches_the_goldens"]
 
 [[grade]]
 criterion = "A-20.1"
@@ -445,7 +445,7 @@ reason = "zygo update notice rendering on AGY's status surface or exit line is n
 [[grade]]
 criterion = "A-22.2"
 status = "not-met"
-reason = "announces_own_updates is false as an unmeasured default; no live update-notice premise has been run on AGY 1.6.1."
+reason = "announces_own_updates is true so zygo does not announce updates without a release source; no live update-notice premise has been run on AGY 1.6.1."
 
 [[grade]]
 criterion = "A-22.3"
@@ -498,7 +498,7 @@ reason = "PreToolUse dispatch block refusing invoke_subagent is not live-verifie
 criterion = "WA-3.1"
 status = "met"
 evidence = ["fixture:fixtures/agy/mail.json", "premise:docs/premises.md#AGY3", "test:crates/zygo/tests/agy_launch.rs::agy_hook_native_turn_replay_with_unread_mail"]
-reason = "Verified on AGY 1.6.1: Stop with continuationActive=false and unread mail returns decision=continue in 24 ms; PreInvocation fires 56.3 ms later in the same run, bob reads reply via mail_read, and final Stop exits 0."
+reason = "Verified on AGY 1.6.1: Stop with continuationActive=false and unread mail returns decision=continue in 24 ms; PreInvocation fires 56.3 ms later in the same run, member-b reads reply via mail_read, and final Stop exits 0."
 
 [[grade]]
 criterion = "WA-3.2"

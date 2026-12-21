@@ -230,7 +230,9 @@ fn module_toggle_by_key_no_stray_arm_for_a_field() {
     // Each field set, so that each `Option<bool>` field is a bool in the JSON form.
     let overrides = Overrides {
         output_style: None,
+        work_size: None,
         transport: None,
+        role_effort: BTreeMap::new(),
         results: Some(true),
         results_threshold: Some(1),
         redaction_content: Some(true),

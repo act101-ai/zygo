@@ -6,6 +6,7 @@ use zygo_mcp::{tools, McpCtx};
 fn compact_listing_reads_the_descriptor() {
     for a in Agent::ALL {
         let listed = match a.as_str() {
+            "agy" => false,
             "claude-code" => true,
             "opencode" => false,
             other => panic!("no expected `compact` listing for the client `{other}`"),

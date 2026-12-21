@@ -40,15 +40,26 @@ fn an_unsupported_pane_is_a_check_error_with_the_gate_text() {
     assert!(checked > 0);
 }
 
-#[test] // K§6.2.7: the shipped (supported) clients and a shell pane are no error
+#[test] // K§6.2.7: the shipped (supported) clients and a shell pane are no error; unsupported clients get the gate error
 fn a_supported_pane_is_not_a_check_error() {
     let specs: Vec<&ClientSpec> = Agent::ALL.iter().map(|a| a.spec()).collect();
-    let kinds: Vec<&str> = Agent::ALL.iter().map(|a| a.spec().id).chain(["shell"]).collect();
-    assert_eq!(kinds.len(), Agent::COUNT + 1);
-    for kind in kinds {
+    let supported: Vec<&str> = Agent::ALL.iter().filter(|a| a.spec().supported).map(|a| a.spec().id).chain(["shell"]).collect();
+    let unsupported: Vec<&ClientSpec> = Agent::ALL.iter().map(|a| a.spec()).filter(|s| !s.supported).collect();
+    assert_eq!(supported.len() + unsupported.len(), Agent::COUNT + 1);
+    for kind in supported {
         let cfg = loadout(kind);
         assert_eq!(release_violations(&cfg, None, &specs), vec![], "{kind}");
         assert!(check(&cfg).iter().all(|v| !v.path.ends_with(".kind")), "{kind}");
+    }
+    for spec in unsupported {
+        let cfg = loadout(spec.id);
+        let want = vec![Violation {
+            severity: Severity::Error,
+            path: "loadout.mine.window[0].pane[0].kind".into(),
+            message: format!("zygo: {} is below the conformance bar; see docs/conformance.md", spec.name),
+        }];
+        assert_eq!(release_violations(&cfg, None, &specs), want, "{}", spec.id);
+        assert!(check(&cfg).iter().all(|v| !v.path.ends_with(".kind")), "{}", spec.id);
     }
 }
 

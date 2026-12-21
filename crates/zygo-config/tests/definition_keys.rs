@@ -8,8 +8,8 @@ const IGNORED: &str = ".zygo.toml: limits.max_members ignored; only user or team
 const LO: &str = "[loadout.pair]\n[[loadout.pair.window]]\n[[loadout.pair.window.pane]]\n";
 const PANE: &str = "[[loadout.pair.window.pane]]\n";
 const BAD_JOB: &str = "must be \"orchestrator\" or \"worker\"";
-const AGENT_ONLY: &str = "only with kind = \"claude-code\" or \"opencode\"";
-const BAD_KIND: &str = "must be \"claude-code\", \"opencode\" or \"shell\"";
+const AGENT_ONLY: &str = "only with kind = \"agy\", \"claude-code\" or \"opencode\"";
+const BAD_KIND: &str = "must be \"agy\", \"claude-code\", \"opencode\" or \"shell\"";
 
 #[must_use = "the directory is removed when this value drops; bind it"]
 struct Cx {

@@ -33,19 +33,19 @@ fn agy_mail_unverified_behaviors_are_not_mapped() {
     assert!(evidence["idle_wake"].as_str().unwrap().starts_with("Not verified"));
 
     let obs = &evidence["observations"];
-    let send = &obs["bob_to_alice_send"];
+    let send = &obs["b_to_a_send"];
     assert_eq!(send["tool"], "mail_send");
-    assert_eq!(send["to"], "alice");
+    assert_eq!(send["to"], "member-a");
     assert_eq!(send["is_error"], false);
     assert_eq!(send["delivered_to_new"], true);
 
-    let reply = &obs["alice_read_and_reply"];
+    let reply = &obs["a_read_and_reply"];
     assert_eq!(reply["distinct_conversation"], true);
     assert_ne!(send["conversation"], reply["conversation"]);
     assert_eq!(reply["read_tool"], "mail_read");
-    assert_eq!(reply["read_from"], "bob");
+    assert_eq!(reply["read_from"], "member-b");
     assert_eq!(reply["reply_tool"], "mail_send");
-    assert_eq!(reply["reply_to"], "bob");
+    assert_eq!(reply["reply_to"], "member-b");
     assert_eq!(reply["delivered_to_new"], true);
 
     let turn = &obs["turn_boundary_replay"];
@@ -56,7 +56,7 @@ fn agy_mail_unverified_behaviors_are_not_mapped() {
     assert_eq!(turn["first_stop"]["terminationReason"], "NO_TOOL_CALL");
     assert_eq!(turn["first_stop"]["decision"], "continue");
     assert_eq!(turn["consumed_tool"], "mail_read");
-    assert_eq!(turn["consumed_from"], "alice");
+    assert_eq!(turn["consumed_from"], "member-a");
     assert_eq!(turn["mail_new_after"], 0);
     assert_eq!(turn["mail_cur_after"], 1);
     assert_eq!(turn["final_stop"]["continuationActive"], true);

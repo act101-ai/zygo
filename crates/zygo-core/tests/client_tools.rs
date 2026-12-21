@@ -36,6 +36,13 @@ fn mcp_tool_round_trips_each_declared_tool() {
     assert_eq!(SERVER, "zygo");
     for a in Agent::ALL {
         let s = a.spec();
+        if s.id == "agy" {
+            for t in &names {
+                assert_eq!((s.mcp_tool)(SERVER, t), "", "{a:?} {t}");
+                assert_eq!((s.mcp_server)(t, t), None, "{a:?} {t}");
+            }
+            continue;
+        }
         for t in &names {
             assert_eq!((s.mcp_server)(&(s.mcp_tool)(SERVER, t), t), Some(SERVER), "{a:?} {t}");
         }

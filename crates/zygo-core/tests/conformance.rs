@@ -824,6 +824,7 @@ fn check_clients_from_agent_all() {
     assert_eq!(
         c,
         vec![
+            Client { id: "agy".into(), name: "Antigravity".into(), version: "1.6.1".into(), supported: false },
             Client { id: "claude-code".into(), name: "Claude Code".into(), version: "2.1.332".into(), supported: true },
             Client { id: "opencode".into(), name: "OpenCode".into(), version: "2.4.3".into(), supported: true },
         ]
@@ -1145,9 +1146,11 @@ fn check_listed_fact_change_without_grade_change_fails() {
     for listings in [on_module, on_tool] {
         assert_eq!(listings.len(), Agent::COUNT);
         let faults = listed_faults(&reg, &grades, &listings);
-        assert_eq!(faults.len(), 1, "{}", shown(&faults));
-        assert_eq!(faults[0].item, 11);
-        assert!(faults[0].text.contains("`planted_tool`") && faults[0].text.contains("`opencode`"), "{}", faults[0].text);
+        assert_eq!(faults.len(), 2, "{}", shown(&faults));
+        assert!(faults.iter().all(|f| f.item == 11), "{}", shown(&faults));
+        for (f, client) in faults.iter().zip(["agy", "opencode"]) {
+            assert!(f.text.contains("`planted_tool`") && f.text.contains(&format!("`{client}`")), "{}", f.text);
+        }
     }
 }
 
@@ -2395,7 +2398,7 @@ fn tree_copy_keeps_a_subfolder() {
     copy_tree(src.path(), d.path());
     assert!(d.path().join("cf4d-sub").is_dir());
     let (_, grades, _, _) = tree_check(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), d.path());
-    assert_eq!(grades.len(), 2);
+    assert_eq!(grades.len(), 3);
 }
 
 /// CC-15's `boundary-exceptions.toml` (keys `file`, `item`, `reason`, `approved`) and the registry are not grade files.
@@ -2411,7 +2414,7 @@ fn tree_reads_only_the_client_grade_files() {
     .unwrap();
     let (_, grades, _, _) = tree_check(&root, d.path());
     let ids: Vec<&str> = grades.iter().map(|g| g.client.as_str()).collect();
-    assert_eq!(ids, ["claude-code", "opencode"]);
+    assert_eq!(ids, ["agy", "claude-code", "opencode"]);
 }
 
 /// The item 1 faults of the grade files in `dir`, evidence resolved against the repository.

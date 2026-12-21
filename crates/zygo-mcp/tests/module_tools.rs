@@ -59,6 +59,6 @@ fn hostgate_tools_equal_the_goldens() {
         }
     }
     assert_eq!(runs, Agent::ALL.len() * KINDS.len());
-    assert_eq!(runs, 18);
+    assert_eq!(runs, 27);
     assert!(diffs.is_empty(), "the gate differs from the goldens:\n{}", diffs.join("\n"));
 }

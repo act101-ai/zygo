@@ -13,7 +13,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     max_version: None,
     refuse_below: None,
     supported: false,
-    announces_own_updates: false,
+    announces_own_updates: true,
     release_source: None,
     status_line: false,
     hook_input: |value| value,

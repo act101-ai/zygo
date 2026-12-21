@@ -658,8 +658,20 @@ fn style_lines(env: &Env, merged: &Merged, sel: &Selection, st: &StoreState, out
             Some(n) => style::doctor_line(&esc(text), &n, sel, env.paths, st, search),
         });
     };
-    if merged.config.plugins.output_style.is_some() {
-        explicit(&sel.output_style, sel, out);
+    let invalid_style = |raw: &toml::Value| raw.as_str().is_none_or(|t| t != "none" && StyleName::parse(t).is_none());
+    let seg = |s: &str| {
+        if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+            s.to_string()
+        } else {
+            format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+        }
+    };
+    if let Some(raw) = &merged.config.plugins.output_style {
+        if invalid_style(raw) {
+            out.push("output style: plugins.output_style is not a style name".into());
+        } else {
+            explicit(&sel.output_style, sel, out);
+        }
     } else {
         let id = PluginId { marketplace: DEFAULT_STYLE_PLUGIN.0.into(), plugin: DEFAULT_STYLE_PLUGIN.1.into() };
         if sel.selected.contains(&id) {
@@ -668,11 +680,15 @@ fn style_lines(env: &Env, merged: &Merged, sel: &Selection, st: &StoreState, out
         }
     }
     for (name, p) in &merged.config.profile {
-        if p.output_style.is_none() {
+        let Some(raw) = &p.output_style else {
             continue;
+        };
+        if invalid_style(raw) {
+            out.push(format!("output style: profile.{}.output_style is not a style name", esc(&seg(name))));
+        } else {
+            let psel = selection(merged, zygo_config::profile::select(merged, Some(name)).as_ref());
+            explicit(&psel.output_style, &psel, out);
         }
-        let psel = selection(merged, zygo_config::profile::select(merged, Some(name)).as_ref());
-        explicit(&psel.output_style, &psel, out);
     }
 }
 

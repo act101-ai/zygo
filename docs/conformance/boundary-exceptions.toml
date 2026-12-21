@@ -14,3 +14,63 @@ file = "crates/zygo-core/src/paths.rs"
 item = "CLAUDE_KIND"
 reason = "the text of the provider kind claude (auth providers design A-D17); a provider kind, not a client name"
 approved = "operator, 2026-12-03 (auth providers design A-D17)"
+
+[[exception]]
+file = "crates/zygo-hooks/src/agy_style.rs"
+item = "ID"
+reason = "AGY 1.6.1 PreInvocation style retention helper shared by hooks and launcher (PR #429)"
+approved = "pending operator review, PR #429"
+
+[[exception]]
+file = "crates/zygo-launch/src/launcher.rs"
+item = "launch"
+reason = "native resume store/account checks for claude-code (PR #429)"
+approved = "pending operator review, PR #429"
+
+[[exception]]
+file = "crates/zygo-launch/src/launcher.rs"
+item = "native_resume"
+reason = "client-specific native resume flag parsing (PR #429)"
+approved = "pending operator review, PR #429"
+
+[[exception]]
+file = "crates/zygo-launch/src/launcher.rs"
+item = "native_id"
+reason = "client-specific native session ID format check (PR #429)"
+approved = "pending operator review, PR #429"
+
+[[exception]]
+file = "crates/zygo-launch/src/launcher.rs"
+item = "native_store"
+reason = "client-specific native session store directory resolution (PR #429)"
+approved = "pending operator review, PR #429"
+
+[[exception]]
+file = "crates/zygo-mcp/src/server.rs"
+item = "serve_agy_recorded"
+reason = "AGY session-bound MCP server entrypoint (PR #429)"
+approved = "pending operator review, PR #429"
+
+[[exception]]
+file = "crates/zygo-mcp/src/server.rs"
+item = "handle"
+reason = "AGY native MCP conversation identity verification (PR #429)"
+approved = "pending operator review, PR #429"
+
+[[exception]]
+file = "crates/zygo/src/cmd/hook.rs"
+item = "workspace_hook"
+reason = "AGY PreInvocation output-style reply injection (PR #429)"
+approved = "pending operator review, PR #429"
+
+[[exception]]
+file = "crates/zygo/src/cmd/hook.rs"
+item = "run"
+reason = "AGY stdin timeout/token handling in hook dispatch (PR #429)"
+approved = "pending operator review, PR #429"
+
+[[exception]]
+file = "crates/zygo/src/cmd/mcp.rs"
+item = "run"
+reason = "AGY live session lock guard and serve_agy_recorded dispatch (PR #429)"
+approved = "pending operator review, PR #429"

@@ -158,7 +158,7 @@ fn workspace_hook(input: &HookInput) -> anyhow::Result<HookOutput> {
     }
     if input.agent.spec().id == "agy"
         && event == "prompt"
-        && let Some(style) = zygo_launch::client::agy::pre_invocation_style_reply(&sd, &input.raw)
+        && let Some(style) = zygo_hooks::agy_style::pre_invocation_style_reply(&sd, &input.raw)
     {
         return match output {
             Ok(HookOutput::None) => Ok(HookOutput::Json(style)),

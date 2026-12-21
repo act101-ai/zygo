@@ -106,9 +106,14 @@ fn style_lines(lines: &[String]) -> Vec<&String> {
     lines.iter().filter(|l| l.starts_with("output style")).collect()
 }
 
-/// Whether the launch refuses the style: `plugins list` ends its output with the not-applied line (PS§6.8).
+/// Whether the launch refuses the style: `plugins list` ends its output with the not-applied line (PS§6.8),
+/// or `resolve_output_style` emits an ignored-value warning (C2/CLAUDE.md scope rule).
 fn launch_refuses(p: &Paths, m: &Merged, profile: Option<&str>, search_path: Option<&std::ffi::OsStr>) -> Option<String> {
     let prof = profile.and_then(|n| zygo_config::profile::select(m, Some(n)));
+    let warnings = zygo_plugins::select::resolve_output_style(m, prof.as_ref(), Default::default()).1;
+    if let Some(w) = warnings.into_iter().next() {
+        return Some(w);
+    }
     zygo_plugins::select::list(m, prof.as_ref(), p, search_path).into_iter().find(|l| l.contains("not applied"))
 }
 
@@ -167,7 +172,7 @@ fn the_profile_key_of_a_style_line_is_the_key_of_the_launch() {
     let user = "[profile.\"a.b\"]\noutput_style = \"nonsense\"\n";
     let m = merged(&p, user, MK);
     let launch = launch_refuses(&p, &m, Some("a.b"), None).expect("the launch refuses the value");
-    let key = launch.trim().strip_prefix("output style: not applied, ").and_then(|r| r.strip_suffix(" is not a style name")).unwrap().to_string();
+    let key = launch.trim().strip_prefix("zygo: ").and_then(|r| r.strip_suffix(" ignored: must be a style name")).unwrap().to_string();
     assert!(key.contains("\"a.b\""), "{key}");
     let lines = doctor(&p, &m, None, &no_env);
     assert!(lines.iter().any(|l| l.contains(&key)), "{key}: {lines:?}");

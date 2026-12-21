@@ -233,8 +233,8 @@
         },
         "A-7": {
           "tier": "standard",
-          "grade": "none",
-          "value": 0.0,
+          "grade": "partial",
+          "value": 0.125,
           "url": "https://antigravity.google/docs/hooks/",
           "missing": [
             {
@@ -271,11 +271,6 @@
               "criterion": "A-7.7",
               "text": "A Bash call that exits with a code that is not 0 reaches the model through output shaping too, with the client's exit-code line, when it sends one, kept first and not counted (output shaping design O§7.12, O§7.13 If PO1 holds).",
               "reason": "Failed shell result shaping is not wired or verified on AGY 1.6.1 (fixtures/agy/callbacks.json)."
-            },
-            {
-              "criterion": "A-7.8",
-              "text": "The tools `result_view`, `result_search` and `result_tree` are listed to the model of a session with `[features] results` on.",
-              "reason": "No tools/list golden or live AGY 1.6.1 observation verifies result_view, result_search, and result_tree listing on AGY."
             }
           ],
           "na": []
@@ -364,8 +359,8 @@
         },
         "A-19": {
           "tier": "standard",
-          "grade": "none",
-          "value": 0.0,
+          "grade": "partial",
+          "value": 0.2,
           "url": "https://antigravity.google/docs/hooks/",
           "missing": [
             {
@@ -387,11 +382,6 @@
               "criterion": "A-19.4",
               "text": "A guard can refuse a tool call.",
               "reason": "PreToolUse deny guard behavior is not live-verified on AGY 1.6.1."
-            },
-            {
-              "criterion": "A-19.5",
-              "text": "The tools `work_begin` and `work_verdict` are listed to the model of a session with `[features] work_units` on.",
-              "reason": "No tools/list golden or live AGY 1.6.1 observation verifies work_begin and work_verdict listing on AGY."
             }
           ],
           "na": []
@@ -493,7 +483,7 @@
           "met_reasons": [
             {
               "criterion": "WA-3.1",
-              "reason": "Verified on AGY 1.6.1: Stop with continuationActive=false and unread mail returns decision=continue in 24 ms; PreInvocation fires 56.3 ms later in the same run, bob reads reply via mail_read, and final Stop exits 0."
+              "reason": "Verified on AGY 1.6.1: Stop with continuationActive=false and unread mail returns decision=continue in 24 ms; PreInvocation fires 56.3 ms later in the same run, member-b reads reply via mail_read, and final Stop exits 0."
             },
             {
               "criterion": "WA-3.5",
@@ -503,8 +493,8 @@
         },
         "A-9": {
           "tier": "extra",
-          "grade": "none",
-          "value": 0.0,
+          "grade": "partial",
+          "value": 0.08333333333333333,
           "url": "https://antigravity.google/docs/cli/statusline/",
           "missing": [
             {
@@ -556,11 +546,6 @@
               "criterion": "A-9.10",
               "text": "The user's line 1 layout, icon set and colors apply to the client's status surface.",
               "reason": "Line-1 layout, icon set, and colors are not verified through AGY's native statusLine handler (fixtures/agy/callbacks.json)."
-            },
-            {
-              "criterion": "A-9.11",
-              "text": "The `plan_status` tool is listed to the model of a session with `[features] work_units` on.",
-              "reason": "No tools/list golden or live AGY 1.6.1 observation verifies plan_status listing on AGY."
             },
             {
               "criterion": "A-9.12",
@@ -622,7 +607,7 @@
             {
               "criterion": "A-22.2",
               "text": "The descriptor's `announces_own_updates` fact is measured by a premise under a zygo launch.",
-              "reason": "announces_own_updates is false as an unmeasured default; no live update-notice premise has been run on AGY 1.6.1."
+              "reason": "announces_own_updates is true so zygo does not announce updates without a release source; no live update-notice premise has been run on AGY 1.6.1."
             },
             {
               "criterion": "A-22.3",
@@ -672,26 +657,26 @@
         },
         "standard": {
           "full": 1,
-          "partial": 2,
-          "none": 9,
+          "partial": 4,
+          "none": 7,
           "na": 0,
-          "met": 5,
+          "met": 7,
           "applicable": 41
         },
         "extra": {
           "full": 0,
-          "partial": 0,
-          "none": 6,
+          "partial": 1,
+          "none": 5,
           "na": 0,
-          "met": 0,
+          "met": 1,
           "applicable": 21
         },
         "total": {
           "full": 2,
-          "partial": 6,
-          "none": 18,
+          "partial": 9,
+          "none": 15,
           "na": 0,
-          "met": 10,
+          "met": 13,
           "applicable": 82
         },
         "bar": {
@@ -710,10 +695,10 @@
         "release": "below bar"
       },
       "score": {
-        "total": 22,
+        "total": 23,
         "core": 35,
-        "standard": 14,
-        "extra": 0
+        "standard": 17,
+        "extra": 1
       }
     },
     {

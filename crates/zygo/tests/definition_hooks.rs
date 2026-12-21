@@ -1356,7 +1356,7 @@ mod unix {
             rows.extend(profile_rows(fx));
             run_rows(fx, &sd, rows)
         });
-        assert_eq!(ran.len(), 19 + 21 + 2 + PROFILE_FORMS.len());
+        assert_eq!(ran.len(), 19 + 22 + 2 + PROFILE_FORMS.len());
         // WD-15 review F4: `/zygo:workspace approve` ran no definition read (`run_as`: no tripwire line) and replied
         // with the shell command.
         for p in ["/zygo:workspace approve", "/zygo:workspace approve --yes"] {

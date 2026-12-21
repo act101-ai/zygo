@@ -578,7 +578,7 @@ fn w18_63_config_check_does_not_report_settings() {
         (o.status.code(), out(&o).as_str()),
         (
             Some(11),
-            "error: loadout.pair.window[0].pane[0].kind: must be \"claude-code\", \"opencode\" or \"shell\"\n\
+            "error: loadout.pair.window[0].pane[0].kind: must be \"agy\", \"claude-code\", \"opencode\" or \"shell\"\n\
              error: loadout.pair.window[0].pane[1].passthrough: passthrough is removed; pin roles to the claude provider: \
              [role.<name>] model = \"<model>@claude\", or a profile's overrides = { <role> = \"<model>@claude\" }\n"
         )
