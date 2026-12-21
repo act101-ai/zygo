@@ -33,7 +33,7 @@
 | T3 | Save next-start transport and resolve it on resume (20 🥟) | T2 | DONE | judgment | dd9bc53c; acceptance pass |
 | T4 | Report and use local session state without a proxy (13 🥟) | T3 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/T4; attempts=0 |
 | C1 | Repository selection uses the existing approval gate (13 🥟) | T1 | DONE | judgment | 6379e1b9; acceptance pass |
-| C2 | Resolve scoped output-style choices (8 🥟) | C1, T3 | TODO | implementation | — |
+| C2 | Resolve scoped output-style choices (8 🥟) | C1, T3 | IN-PROGRESS | implementation | wt .worktrees/portable-agent-capabilities/C2; attempts=0 |
 | C3 | Carry style selection through launch and resume (13 🥟) | C2, T4 | TODO | judgment | — |
 | C4 | Deliver a single approved style body and name (8 🥟) | C3 | TODO | judgment | — |
 | C5 | Retain style and coding instructions in Claude (8 🥟) | C4 | TODO | judgment | native context premise |
