@@ -878,7 +878,7 @@ fn opencode_child_environment_flags_and_inline_config_match_the_spec() {
     assert_eq!(PathBuf::from(cfg["plugins"][0].as_str().unwrap()), sd.join("opencode").join("plugins").join("zygo"));
     let url = e["ZYGO_URL"].trim_end_matches('/');
     let token = r.cap.session["token"].trim();
-    assert_eq!(cfg["model"], "zygo/lead");
+    assert_eq!(cfg["model"], "zygo/lead#medium");
     assert_eq!(cfg["providers"]["zygo"]["package"], "aisdk:@ai-sdk/anthropic");
     assert_eq!(cfg["providers"]["zygo"]["settings"]["baseURL"], format!("{url}/anthropic/v1"));
     let key = cfg["providers"]["zygo"]["settings"]["apiKey"].as_str().unwrap();
