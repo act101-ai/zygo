@@ -50,7 +50,7 @@
 | E1 | Apply role-specific default effort (20 🥟) | E3 | DONE | implementation | 8d0aba96; acceptance pass |
 | S3 | Make the selected definition available in the session (13 🥟) | S1, S2, C6, A4, E1 | DONE | judgment | e2796f59; acceptance pass |
 | S4 | Carry work-size choices through launch, session and resume (20 🥟) | S3 | DONE | judgment | 17889bae; acceptance pass |
-| P1 | Synchronize compatible plugin releases independently of zygo (20 🥟) | S4 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/P1; attempts=0 |
+| P1 | Synchronize compatible plugin releases independently of zygo (20 🥟) | S4 | BLOCKED(Trust conflict: first_party::is_first_party (first_party.rs:84-96) pins SESSION_FILES/WORK_UNITS/IDLE/hook_owner rights to compiled-in digests from marketplace_pin::builtin(); independently updated compatible WASM plugins lose those rights without a zygo release.) | judgment | wt .worktrees/portable-agent-capabilities/P1; attempts=0 |
 | S5 | Verify compatible act-lite and establish its minimum version (13 🥟) | P1 | TODO | judgment | companion act-lite compatibility premise |
 
 ## Delivery
@@ -92,3 +92,4 @@ Verify that the remote tag resolves to the verified commit and that the tag-trig
 | 2026-12-20 | T3 attempt 10: 7 pass/1 fail, OpenCode native ID missing. Triage confirmed spawn precedes restore write, allowing early callback to discard ID; hold existing per-session record lock across spawn and creation, release before waiting for child. |
 | 2026-12-20 | T3 attempt 11: restore lock spans spawn and record creation; OpenCode failing test passes, full existing acceptance 10/10. Reverse and store checks added. Complete changed config/flag, store/ID and direct/member recorder proof. |
 | 2026-12-20 | T3 attempt 12: plan mode prevented edits/checks; operator resumed execution. T3 attempt 13: added config/flag and native store/ID cases, 9 pass/2 fail due fixture config path; path corrected unverified. Complete direct/member recorder cases then verify. |
+| 2026-12-21 | P1: BLOCKED: Trust conflict: first_party::is_first_party (first_party.rs:84-96) pins SESSION_FILES/WORK_UNITS/IDLE/hook_owner rights to compiled-in digests from marketplace_pin::builtin(); independently updated compatible WASM plugins lose those rights without a zygo release. |
