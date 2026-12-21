@@ -397,8 +397,10 @@ impl Launcher {
             }
         };
         if let Some(old) = opts.env.get(crate::restore::RESTORE_OF_ENV).and_then(|v| v.to_str()) {
-            opts.transport_override =
-                zygo_core::restore_record::RestoreStore::at(&opts.paths).get(old).and_then(|r| r.transport_override).or(opts.transport_override);
+            if let Some(record) = zygo_core::restore_record::RestoreStore::at(&opts.paths).get(old) {
+                opts.transport_override = record.transport_override.or(opts.transport_override);
+                opts.session_output_style = record.style_override.or(opts.session_output_style);
+            }
         }
         let resume_store = zygo_core::resume_transport::ResumeTransportStore::at(&opts.paths);
         let generation = match resume_store.reserve_generation() {
@@ -442,6 +444,45 @@ impl Launcher {
                 })();
                 match result {
                     Ok(value) => opts.transport_override = value,
+                    Err(e) => {
+                        out.line(&format!("zygo: {e}"));
+                        return 2;
+                    }
+                }
+            }
+        }
+        if opts.member.is_none() && opts.session_output_style.is_none() {
+            let (resuming, id) = native_resume(adapter.agent(), &orig_args, opts.agent_session.as_ref());
+            if resuming {
+                let result = (|| -> std::io::Result<Option<String>> {
+                    let client = adapter.agent().spec().id;
+                    let account_can_change = !opts.pool_member
+                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                    if client == "claude-code"
+                        && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
+                        && account_can_change
+                        && resume_store.has_client_style_override(client, id.as_deref())?
+                    {
+                        return Err(std::io::Error::other(
+                            "saved output style may belong to another account; use --config-dir and an explicit native session ID",
+                        ));
+                    }
+                    let Some(store) = native_store(adapter.agent(), &opts) else {
+                        if resume_store.has_client_style_override(client, id.as_deref())? {
+                            return Err(std::io::Error::other("native store is unknown; use --config-dir and an explicit native session ID"));
+                        }
+                        return Ok(None);
+                    };
+                    match id.as_deref() {
+                        Some(id) => resume_store.get_style(&zygo_core::resume_transport::Key::new(client, &store, id)?),
+                        None if resume_store.has_style_overrides(client, &store)? => {
+                            Err(std::io::Error::other("saved output style requires an explicit native session ID"))
+                        }
+                        None => Ok(None),
+                    }
+                })();
+                match result {
+                    Ok(value) => opts.session_output_style = value,
                     Err(e) => {
                         out.line(&format!("zygo: {e}"));
                         return 2;
@@ -802,6 +843,13 @@ impl Launcher {
                 out.line(&format!("zygo: cannot save the transport override: {e}"));
             }
         }
+        if let Some(style) = &opts.session_output_style {
+            let mut overrides = zygo_core::overrides::Overrides::load(&sd);
+            overrides.output_style = Some(style.clone());
+            if let Err(e) = overrides.save(&sd) {
+                out.line(&format!("zygo: cannot save the output style override: {e}"));
+            }
+        }
         // D-h: before the enlistment, so each return after the member write passes its end write.
         if let Some(t) = &team
             && let Err(e) = write_team(&sd.root, t)
@@ -914,18 +962,20 @@ impl Launcher {
             opts.agent_session.as_ref(),
             &orig_args,
         );
-        let saved_override = zygo_core::overrides::Overrides::load(&override_sd).transport;
+        let saved = zygo_core::overrides::Overrides::load(&override_sd);
+        let saved_override = saved.transport;
+        let saved_style = saved.output_style;
         let mut retain_restore = false;
         if marks.spawned.get() {
             if let (Some(id), Some(store)) = (agent_session.as_deref(), native_store(adapter.agent(), &opts)) {
                 let result = zygo_core::resume_transport::Key::new(adapter.agent().spec().id, &store, id)
-                    .and_then(|key| resume_store.save(&key, saved_override, generation));
+                    .and_then(|key| resume_store.save_choices(&key, saved_override, saved_style.clone(), generation));
                 if let Err(e) = result {
-                    out.line(&format!("zygo: cannot save the transport override: {e}"));
-                    retain_restore = saved_override.is_some();
+                    out.line(&format!("zygo: cannot save the transport override or output style override: {e}"));
+                    retain_restore = saved_override.is_some() || saved_style.is_some();
                 }
-            } else if saved_override.is_some() {
-                out.line("zygo: cannot save the transport override: missing agent session or native store");
+            } else if saved_override.is_some() || saved_style.is_some() {
+                out.line("zygo: cannot save session overrides: missing agent session or native store");
                 retain_restore = true;
             }
         }
@@ -1077,7 +1127,7 @@ impl Session<'_> {
             agent_pid: Some(agent_pid),
             name: opts.enlist_name.clone(),
             transport_override: opts.transport_override,
-            style_override: None,
+            style_override: opts.session_output_style.clone(),
         };
         match crate::restore::Open::write(zygo_core::restore_record::RestoreStore::at(&opts.paths), start) {
             Ok(open) => {
