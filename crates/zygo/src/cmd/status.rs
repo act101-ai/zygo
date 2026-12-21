@@ -57,42 +57,60 @@ pub fn run(ctx: &VerbCtx, repo: Option<&Path>, hide: bool, now: u64) -> anyhow::
         view.as_ref().and_then(|v| phase::start(&ctx.paths, v)).map(|start| format!("runtime: {}", run_time_text(now.saturating_sub(start))));
     // D52 (b): inside a session, the version that the launcher wrote into the view (the HUD compare).
     let running = view.as_ref().and_then(|v| v.zygo_version.clone()).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
-    let (profile, work) = match session_status(ctx) {
-        Some(Ok(s)) => {
-            session.push(format!("session: {}", esc(&s.session)));
-            session.extend(runtime);
-            if hide {
-                session.push(format!("context: {}", tokens(s.used_context)));
-                session.push(format!("compact: {}", if s.compact.is_some() { "override set" } else { "none" }));
-            } else {
-                session.push(format!("context: {}/{}", tokens(s.used_context), tokens(s.effective_window)));
-                session.push(format!(
-                    "compact: {}",
-                    match s.compact {
-                        Some(WindowArg::Tokens(n)) => short(n),
-                        Some(WindowArg::Off) => "off".to_string(),
-                        None => "none".to_string(),
-                    }
-                ));
+    if let Some(v) = &view {
+        lines.push(format!(
+            "transport: {}",
+            match v.transport {
+                zygo_core::Transport::Proxy => "proxy",
+                zygo_core::Transport::LocalOnly => "local-only",
             }
-            // AU26, OP1: the trimmed bytes as estimated tokens, `ceil(bytes ÷ BYTES_PER_TOKEN)` (H§6.6).
-            let t = tokens(trimmed(&ctx.paths.usage_db, &s.session).map(|bytes| bytes.div_ceil(BYTES_PER_TOKEN)));
-            session.push(format!("savings: cache {}, trimmed {t} tok", pct(s.cache_read_share)));
-            // AU26: the session spend in the AU15 forms; a reply with no `spend_usd` (an old server) gives no line.
-            if let Some(spend) = spend_text(s.spend_usd, s.spend_notional, s.requests_total, s.requests_priced) {
-                session.push(format!("spend: {spend}"));
-            }
-            // D6: the item of the checkout now; the session's value (fixed at launch) when none resolves.
-            let live = repo.and_then(|r| current::resolve_unit(r, &m.config.work)).map(|w| w.unit());
-            (s.profile, live.or(s.work))
-        }
-        outside => {
-            if let Some(Err(e)) = outside {
-                session.push(format!("session: unreachable ({})", esc(&e.to_string())));
+        ));
+    }
+    let local = view.as_ref().filter(|v| v.transport == zygo_core::Transport::LocalOnly);
+    let (profile, work) = if let Some(v) = local {
+        session.push(format!("session: {}", esc(&v.session)));
+        session.push(format!("client: {}", esc(v.agent.spec().id)));
+        session.extend(runtime);
+        let live = repo.and_then(|r| current::resolve_unit(r, &m.config.work)).map(|w| w.unit());
+        (v.profile.clone(), live.or_else(|| v.work_item.as_ref().map(|w| w.unit.clone())))
+    } else {
+        match session_status(ctx) {
+            Some(Ok(s)) => {
+                session.push(format!("session: {}", esc(&s.session)));
                 session.extend(runtime);
+                if hide {
+                    session.push(format!("context: {}", tokens(s.used_context)));
+                    session.push(format!("compact: {}", if s.compact.is_some() { "override set" } else { "none" }));
+                } else {
+                    session.push(format!("context: {}/{}", tokens(s.used_context), tokens(s.effective_window)));
+                    session.push(format!(
+                        "compact: {}",
+                        match s.compact {
+                            Some(WindowArg::Tokens(n)) => short(n),
+                            Some(WindowArg::Off) => "off".to_string(),
+                            None => "none".to_string(),
+                        }
+                    ));
+                }
+                // AU26, OP1: the trimmed bytes as estimated tokens, `ceil(bytes ÷ BYTES_PER_TOKEN)` (H§6.6).
+                let t = tokens(trimmed(&ctx.paths.usage_db, &s.session).map(|bytes| bytes.div_ceil(BYTES_PER_TOKEN)));
+                session.push(format!("savings: cache {}, trimmed {t} tok", pct(s.cache_read_share)));
+                // AU26: the session spend in the AU15 forms; a reply with no `spend_usd` (an old server) gives no line.
+                if let Some(spend) = spend_text(s.spend_usd, s.spend_notional, s.requests_total, s.requests_priced) {
+                    session.push(format!("spend: {spend}"));
+                }
+                // D6: the item of the checkout now; the session's value (fixed at launch) when none resolves.
+                let live = repo.and_then(|r| current::resolve_unit(r, &m.config.work)).map(|w| w.unit());
+                (s.profile, live.or(s.work))
             }
-            let work = repo.and_then(|r| current::resolve(r, &m.config.work)).map(|w| w.unit());
-            (m.config.user.default_profile.clone(), work)
+            outside => {
+                if let Some(Err(e)) = outside {
+                    session.push(format!("session: unreachable ({})", esc(&e.to_string())));
+                    session.extend(runtime);
+                }
+                let work = repo.and_then(|r| current::resolve(r, &m.config.work)).map(|w| w.unit());
+                (m.config.user.default_profile.clone(), work)
+            }
         }
     };
     lines.push(format!("profile: {}", esc(profile.as_deref().unwrap_or("none"))));
