@@ -17,8 +17,23 @@
       "initial_run": "The model read the registered tool schema, then the run was interrupted at the time limit. The recorder did not receive tools/call."
     }
   ],
+  "interactive_round_three": {
+    "environment": "Native 1.6.1 --no-server --prompt-interactive, a pseudo-terminal, disposable home and empty working directory, clean environment with the existing desktop session bus and runtime directory retained. A local stdio server exposed two harmless recorder tools.",
+    "attempts": "The first session was stopped after 9.5 seconds at the initial color-scheme screen. A second attempt selected the default color scheme and reached the Terms of Service and Data Use screen. Its interaction-data sharing option was checked by default. The screen was not accepted or changed, and the process was stopped after 9.5 seconds. The second disposable session was not started.",
+    "outcome": "The recorder saw server/discover, initialize, notifications/initialized and tools/list in each attempt, but no tools/call. No interactive tool request, approval, recorder call or reply was observed. Continuing requires the operator to decide whether to accept the native client's terms and data-use choices."
+  },
+  "headless_round_four": {
+    "environment": "Native 1.6.1 --no-server --dangerously-skip-permissions and stream-json output, with two separate disposable homes and empty working directories. The environment contained PATH, HOME, disposable XDG config, data and cache directories, the existing desktop session bus and runtime directory, and LANG. The installed help describes the flag as auto-approving tool permission requests.",
+    "attempts": "Each initial run discovered the recorder and read its tool schema, then reached the nine-second limit. Each resumed conversation called recorder/record_ping with message hello. Both runs reached the nine-second limit before a successful final result.",
+    "observed_calls": [
+      {"conversation": "round-four-one", "request_id": 4, "method": "tools/call", "name": "record_ping", "arguments": {"message": "hello"}, "conversation_metadata": "round-four-one", "root_conversation_metadata": "round-four-one", "reply_text": "RECORDED_OK", "client_tool_output": "RECORDED_OK"},
+      {"conversation": "round-four-two", "request_id": 4, "method": "tools/call", "name": "record_ping", "arguments": {"message": "hello"}, "conversation_metadata": "round-four-two", "root_conversation_metadata": "round-four-two", "reply_text": "RECORDED_OK", "client_tool_output": "RECORDED_OK"}
+    ],
+    "identity_note": "The two aliases stand for distinct native conversation IDs. In each call both conversation metadata fields matched that session's stream-json conversation ID. Request ID 4 is a JSON-RPC request identifier, not a session identifier. The client reported the recorder reply in each completed tool step; the first also began an assistant reply containing it. Both final results were interrupted.",
+    "limits": "This headless observation does not establish a native status-line invocation, a tool-result callback, a lifecycle callback, or enforcement of session identity by zygo. No native terms screen was accepted."
+  },
   "status_callback": "Not observed.",
-  "tool_result_callback": "Not observed; no recorder tool call was approved.",
+  "tool_result_callback": "Not observed; the headless tool step output is not evidence of a separate result callback.",
   "lifecycle_callback": "Not observed.",
-  "conclusion": "Incomplete: discovery and native conversation IDs are observed, but recorder replies, callback identity binding and automatic status, result and lifecycle callbacks are not verified."
+  "conclusion": "Incomplete: two native tool calls, replies and matching conversation metadata are observed, but zygo identity enforcement and automatic status, result and lifecycle callbacks are not verified."
 }
