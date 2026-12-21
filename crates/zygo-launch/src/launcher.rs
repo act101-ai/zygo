@@ -891,15 +891,8 @@ impl Launcher {
             preassigned,
         };
         let code = s.run(adapter, marks);
-        // Restore design §4.2, D4: before the enlistment end and `finish`; a clean ending deletes the record, any other
-        // stores the ending. A launcher that is killed here leaves the record with no ending.
-        let mut restored_agent_session = None;
-        if let Some(open) = marks.restore.take() {
-            restored_agent_session = open.agent_session();
-            if let Err(why) = open.end(code, marks.signal.get(), signals::received_signal()) {
-                out.line(&format!("zygo: could not save the restore record: {}", zygo_plugins::check::esc(&why.to_string())));
-            }
-        }
+        let open = marks.restore.take();
+        let restored_agent_session = open.as_ref().and_then(|open| open.agent_session());
         let agent_session = crate::exit_summary::resolve_agent_session(
             adapter.agent(),
             &session,
@@ -910,13 +903,24 @@ impl Launcher {
             &orig_args,
         );
         let saved_override = zygo_core::overrides::Overrides::load(&override_sd).transport;
-        if marks.spawned.get()
-            && let (Some(id), Some(store)) = (agent_session.as_deref(), native_store(adapter.agent(), &opts))
-        {
-            let result = zygo_core::resume_transport::Key::new(adapter.agent().spec().id, &store, id)
-                .and_then(|key| resume_store.save(&key, saved_override, generation));
-            if let Err(e) = result {
-                out.line(&format!("zygo: cannot save the transport override: {e}"));
+        let mut retain_restore = false;
+        if marks.spawned.get() {
+            if let (Some(id), Some(store)) = (agent_session.as_deref(), native_store(adapter.agent(), &opts)) {
+                let result = zygo_core::resume_transport::Key::new(adapter.agent().spec().id, &store, id)
+                    .and_then(|key| resume_store.save(&key, saved_override, generation));
+                if let Err(e) = result {
+                    out.line(&format!("zygo: cannot save the transport override: {e}"));
+                    retain_restore = saved_override.is_some();
+                }
+            } else if saved_override.is_some() {
+                out.line("zygo: cannot save the transport override: missing agent session or native store");
+                retain_restore = true;
+            }
+        }
+        // Save the override before a clean ending deletes its crash restore record.
+        if !retain_restore && let Some(open) = open {
+            if let Err(why) = open.end(code, marks.signal.get(), signals::received_signal()) {
+                out.line(&format!("zygo: could not save the restore record: {}", zygo_plugins::check::esc(&why.to_string())));
             }
         }
         // The end of a direct member (E§5.5): after a spawn, its record and its maildir go when it has no unread mail,

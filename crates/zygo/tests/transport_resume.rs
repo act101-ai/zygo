@@ -138,6 +138,45 @@ fn transport_recording_direct_crash_restore() {
 
 #[cfg(unix)]
 #[test]
+fn transport_failed_save_keeps_restore_record() {
+    use std::os::unix::fs::PermissionsExt;
+    use zygo_core::{restore_record::RestoreStore, Transport};
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let bin = root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let agent = bin.join("opencode");
+    let script = format!(
+        "#!/bin/sh\nset -e\nif [ \"$1\" = --version ]; then printf '2.0.0\\n'; exit 0; fi\n\
+         cp \"$ZYGO_SESSION_DIR/view.json\" '{root}/view'\n\
+         printf '%s' '{{\"input\":{{\"sessionID\":\"ses_failure123\"}},\"output\":{{}}}}' | '{zygo}' hook session-start >/dev/null\n\
+         '{zygo}' transport local-only >/dev/null\n\
+         mkdir '{root}/.local/state/zygo/resume-transport/store.json'\n",
+        root = root.display(),
+        zygo = env!("CARGO_BIN_EXE_zygo"),
+    );
+    std::fs::write(&agent, script).unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_zygo"))
+        .arg("opencode")
+        .env_clear()
+        .env("HOME", root)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(output.contains("cannot save the transport override"), "{output}");
+    let view: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("view")).unwrap()).unwrap();
+    let store = RestoreStore::new(root.join(".local/state/zygo/restore"));
+    let record = store.get(view["session"].as_str().unwrap()).expect("restore record remains");
+    assert_eq!(record.transport_override, Some(Transport::LocalOnly));
+}
+
+#[cfg(unix)]
+#[test]
 fn transport_recording_workspace_member_resume() {
     use std::os::unix::fs::{symlink, PermissionsExt};
     use std::time::Duration;
