@@ -71,6 +71,49 @@ fn output_style_session_verb() {
 }
 
 #[cfg(unix)]
+fn style_fixture(store: &std::path::Path, approvals: &std::path::Path) {
+    use std::time::{Duration, Instant};
+    use zygo_plugins::store::{self, PinEntry};
+
+    let source = tempfile::tempdir().unwrap();
+    let files = [
+        (".claude-plugin/plugin.json", r#"{"name":"acme","version":"1.0.0"}"#),
+        ("skills/hello/SKILL.md", "---\nname: hello\ndescription: d\n---\nbody\n"),
+        ("output-styles/a.md", "Be short.\n"),
+    ];
+    for (path, content) in files {
+        let path = source.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    let names: Vec<String> = files.iter().map(|(path, _)| path.to_string()).collect();
+    let staged = store::stage(store, "mk", source.path(), &names, &Default::default(), Instant::now() + Duration::from_secs(60)).unwrap();
+    store::swap_in(store, &staged).unwrap();
+    let mut manifest = store::read_manifest(store).unwrap().unwrap_or_default();
+    manifest.marketplaces.insert("mk".into(), PinEntry { source: "/x/mk".into(), ..Default::default() });
+    manifest.plugins.push(staged.entry.clone());
+    store::write_manifest(store, &manifest).unwrap();
+    zygo_plugins::approve::approve_in(approvals, "mk", "acme", staged.entry.digest.as_deref().unwrap()).unwrap();
+}
+
+#[cfg(unix)]
+fn contains_style_body(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir).unwrap().flatten().any(|entry| {
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            contains_style_body(&entry.path())
+        } else if kind.is_file() {
+            String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap()).contains("Be short.")
+        } else {
+            false
+        }
+    })
+}
+
+#[cfg(unix)]
+const STYLE_CONFIG: &str = "[[marketplace]]\nname = 'zygo'\nref = ''\n[[marketplace]]\nname = 'mk'\nsource = '/x/mk'\nref = 'v1'\n[plugins]\nenable = ['mk:acme']\noutput_style = 'mk:acme:a'\n";
+
+#[cfg(unix)]
 fn recording_style_resume(client: &str, transport: &str) {
     recording_style_resume_inner(client, transport, false);
 }
@@ -88,6 +131,9 @@ fn recording_style_resume_inner(client: &str, transport: &str, crash: bool) {
     let root = home.path();
     let bin = root.join("bin");
     std::fs::create_dir(&bin).unwrap();
+    style_fixture(&root.join(".local/share/zygo/plugins"), &root.join(".local/share/zygo/approvals.toml"));
+    let config = root.join("config.toml");
+    std::fs::write(&config, STYLE_CONFIG).unwrap();
     let id = if client == "claude" { "12345678-1234-1234-1234-123456789abc" } else { "ses_style123" };
     let payload = if client == "claude" {
         format!(r#"{{"session_id":"{id}","source":"startup"}}"#)
@@ -98,6 +144,7 @@ fn recording_style_resume_inner(client: &str, transport: &str, crash: bool) {
         "#!/bin/sh\nset -e\nif [ \"$1\" = --version ]; then printf '2.0.0\\n'; exit 0; fi\n\
          printf '%s' '{payload}' | '{zygo}' hook session-start >/dev/null\n\
          cp \"$ZYGO_SESSION_DIR/view.json\" '{root}/view-'\"$RECORD\"\n\
+         cp -R \"$ZYGO_SESSION_DIR\" '{root}/delivery-'\"$RECORD\"\n\
          if [ \"$RECORD\" = first ]; then '{zygo}' output-style none; else cp \"$ZYGO_SESSION_DIR/overrides.json\" '{root}/resumed'; fi\n\
          if [ \"$CRASH\" = yes ]; then kill -KILL \"$PPID\"; fi\n",
         zygo = env!("CARGO_BIN_EXE_zygo"),
@@ -122,6 +169,7 @@ fn recording_style_resume_inner(client: &str, transport: &str, crash: bool) {
         let out = cmd
             .current_dir(root)
             .env("HOME", root)
+            .env("ZYGO_CONFIG", &config)
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_DATA_HOME", root.join("data"))
@@ -131,7 +179,17 @@ fn recording_style_resume_inner(client: &str, transport: &str, crash: bool) {
             .env("CRASH", if crash && !resume { "yes" } else { "no" })
             .output()
             .unwrap();
-        assert_eq!(out.status.success(), !(crash && !resume), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.success(), !(crash && !resume), "stdout: {}\nstderr: {}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let delivery = root.join(if resume { "delivery-resume" } else { "delivery-first" });
+        if client == "claude" {
+            let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(delivery.join("settings.json")).unwrap()).unwrap();
+            assert_eq!(settings.get("outputStyle").and_then(|v| v.as_str()), if resume { None } else { Some("acme:a") });
+        } else {
+            let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            let notice = "output style mk:acme:a: not applied, OpenCode has no output styles";
+            assert_eq!(output.contains(notice), !resume, "{output}");
+            assert!(!contains_style_body(&delivery));
+        }
     }
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("resumed")).unwrap()).unwrap();
     assert_eq!(saved["output_style"], "none");
@@ -191,7 +249,7 @@ fn output_style_round_trip_workspace_member_resume() {
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&repo).unwrap();
     let config = root.join("config.toml");
-    std::fs::write(&config, "[user]\ntransport = 'proxy'\n[[marketplace]]\nname = 'zygo'\nref = ''\n").unwrap();
+    std::fs::write(&config, format!("[user]\ntransport = 'proxy'\n{STYLE_CONFIG}")).unwrap();
     let cache_dir = root.join(".cache/zygo");
     let data_dir = root.join(".local/share/zygo");
     let paths = Paths {
@@ -204,11 +262,12 @@ fn output_style_round_trip_workspace_member_resume() {
         cache_dir,
         data_dir,
     };
+    style_fixture(&paths.plugin_store, &paths.approvals_file);
     std::fs::create_dir_all(paths.data_dir.join("state")).unwrap();
     std::fs::create_dir_all(root.join(".local/state")).unwrap();
     symlink(paths.data_dir.join("state"), root.join(".local/state/zygo")).unwrap();
     let agent = bin.join("opencode");
-    std::fs::write(&agent, "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '2.0.0\\n'; exit 0; fi\n/bin/cp \"$ZYGO_SESSION_DIR/view.json\" \"$HOME/member-view\"\n/bin/cp \"$ZYGO_SESSION_DIR/overrides.json\" \"$HOME/member-overrides\"\n[ ! -e \"$ZYGO_SESSION_DIR/token\" ] || /usr/bin/touch \"$HOME/member-token\"\n[ -z \"$ZYGO_URL\" ] || /usr/bin/touch \"$HOME/member-url\"\n").unwrap();
+    std::fs::write(&agent, "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '2.0.0\\n'; exit 0; fi\n/bin/cp \"$ZYGO_SESSION_DIR/view.json\" \"$HOME/member-view\"\n/bin/cp \"$ZYGO_SESSION_DIR/overrides.json\" \"$HOME/member-overrides\"\n/bin/cp -R \"$ZYGO_SESSION_DIR\" \"$HOME/member-delivery\"\n[ ! -e \"$ZYGO_SESSION_DIR/token\" ] || /usr/bin/touch \"$HOME/member-token\"\n[ -z \"$ZYGO_URL\" ] || /usr/bin/touch \"$HOME/member-url\"\n").unwrap();
     std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
     let kind: zygo_core::Agent = "opencode".parse().unwrap();
     let mut member = MemberRecord::new(kind);
@@ -242,6 +301,9 @@ fn output_style_round_trip_workspace_member_resume() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let lines = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(!lines.contains("output style mk:acme:a: not applied, OpenCode has no output styles"), "{lines}");
+    assert!(!contains_style_body(&root.join("member-delivery")));
     let view: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("member-view")).unwrap()).unwrap();
     assert_eq!(view["transport"], "local-only");
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("member-overrides")).unwrap()).unwrap();
