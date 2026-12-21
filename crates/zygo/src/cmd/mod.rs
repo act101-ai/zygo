@@ -33,6 +33,7 @@ pub mod marketplace;
 pub mod mcp;
 pub mod member;
 pub mod models;
+pub mod output_style;
 pub mod plan;
 pub mod plugin;
 pub mod plugin_verbs;
@@ -464,6 +465,8 @@ enum Cmd {
     Results(VerbArgs),
     /// Set the transport for the next session start
     Transport { value: String },
+    /// Set the output style for the next session start
+    OutputStyle { value: String },
     /// Redaction passes: [content on|off]
     Redaction(VerbArgs),
     /// Guard levels: [<guard> <level>]
@@ -886,6 +889,7 @@ pub fn run() -> i32 {
         Cmd::Restore(a) => return restore::run(a),
         Cmd::Session(a) => return session::run(a),
         Cmd::Transport { value } => return finish(transport::run(&cli_ctx(), value)),
+        Cmd::OutputStyle { value } => return finish(output_style::run(&cli_ctx(), value)),
         Cmd::Loadout(a) => return loadout::run(a),
         Cmd::Decision { args } => return decision::run(args),
         _ => {}
