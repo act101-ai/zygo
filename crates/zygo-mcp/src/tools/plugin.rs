@@ -107,7 +107,14 @@ pub fn tools(ctx: &McpCtx, session: Session) -> Vec<PluginTool> {
 pub(crate) fn tools_in_pool(ctx: &McpCtx, pool: Pool) -> Vec<PluginTool> {
     let mut session = pool.lock().unwrap_or_else(|e| e.into_inner());
     let mut contributions = crate::tools::with_host(ctx, |h| session.contributions(Point::Tool, &|k| toggle_on(h, k)));
-    contributions.retain(|c| client_lists(ctx, &c.name) && !crate::tools::shimmed(&c.name) && first_party_owns(&session, c));
+    let local = ctx
+        .session_dir
+        .as_ref()
+        .and_then(|d| zygo_core::session_view::SessionView::load(d).ok())
+        .is_some_and(|v| v.transport == zygo_core::Transport::LocalOnly);
+    contributions.retain(|c| {
+        !(local && c.name == "compact") && client_lists(ctx, &c.name) && !crate::tools::shimmed(&c.name) && first_party_owns(&session, c)
+    });
     let mut listed: Vec<(String, Option<Vec<zygo_plugin_host::ToolDef>>)> = Vec::new();
     for c in &contributions {
         if listed.iter().any(|(p, _)| *p == c.plugin) {
