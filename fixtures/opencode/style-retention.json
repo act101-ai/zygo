@@ -1,0 +1,371 @@
+{
+  "implementation": "755979f8",
+  "markers": {
+    "child_instruction": "tracer-v2-native-agent-prompt",
+    "coding": "You are an AI agent running in OpenCode, a coding agent harness.",
+    "project": "C6 project instructions marker.",
+    "style": "Style marker."
+  },
+  "observations": {
+    "native": {
+      "named/after_compaction": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "native",
+        "style_count": 1,
+        "summary_in_history": true
+      },
+      "named/child": {
+        "child_instruction_count": 1,
+        "coding_count": 0,
+        "model": "code",
+        "project_count": 1,
+        "provider_id": "native",
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "named/child_tool": {
+        "child_instruction_count": 1,
+        "coding_count": 0,
+        "model": "code",
+        "project_count": 1,
+        "provider_id": "native",
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "named/compaction": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "native",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/parent_after_child": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "native",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/parent_start": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "native",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/parent_title": {
+        "child_instruction_count": 0,
+        "coding_count": 0,
+        "model": "read",
+        "project_count": 0,
+        "provider_id": null,
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "named/parent_tool": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "native",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/resume": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "native",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/startup": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "native",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/title": {
+        "child_instruction_count": 0,
+        "coding_count": 0,
+        "model": "read",
+        "project_count": 0,
+        "provider_id": null,
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "none/startup": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "native",
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "none/title": {
+        "child_instruction_count": 0,
+        "coding_count": 0,
+        "model": "read",
+        "project_count": 0,
+        "provider_id": null,
+        "style_count": 0,
+        "summary_in_history": false
+      }
+    },
+    "proxy": {
+      "named/after_compaction": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 0,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": true
+      },
+      "named/child": {
+        "child_instruction_count": 1,
+        "coding_count": 0,
+        "model": "code",
+        "project_count": 0,
+        "provider_id": "zygo",
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "named/child_tool": {
+        "child_instruction_count": 1,
+        "coding_count": 0,
+        "model": "code",
+        "project_count": 0,
+        "provider_id": "zygo",
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "named/compaction": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 0,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/parent_after_child": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 0,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/parent_start": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 0,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/parent_title": {
+        "child_instruction_count": 0,
+        "coding_count": 0,
+        "model": "read",
+        "project_count": 0,
+        "provider_id": null,
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "named/parent_tool": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 0,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/resume": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 0,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/startup": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 0,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/title": {
+        "child_instruction_count": 0,
+        "coding_count": 0,
+        "model": "read",
+        "project_count": 0,
+        "provider_id": null,
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "none/startup": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 0,
+        "provider_id": "zygo",
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "none/title": {
+        "child_instruction_count": 0,
+        "coding_count": 0,
+        "model": "read",
+        "project_count": 0,
+        "provider_id": null,
+        "style_count": 0,
+        "summary_in_history": false
+      }
+    },
+    "proxy-project": {
+      "named/after_compaction": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": true
+      },
+      "named/child": {
+        "child_instruction_count": 1,
+        "coding_count": 0,
+        "model": "code",
+        "project_count": 1,
+        "provider_id": "zygo",
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "named/child_tool": {
+        "child_instruction_count": 1,
+        "coding_count": 0,
+        "model": "code",
+        "project_count": 1,
+        "provider_id": "zygo",
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "named/compaction": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/parent_after_child": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/parent_start": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/parent_title": {
+        "child_instruction_count": 0,
+        "coding_count": 0,
+        "model": "read",
+        "project_count": 0,
+        "provider_id": null,
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "named/parent_tool": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/resume": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/startup": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "zygo",
+        "style_count": 1,
+        "summary_in_history": false
+      },
+      "named/title": {
+        "child_instruction_count": 0,
+        "coding_count": 0,
+        "model": "read",
+        "project_count": 0,
+        "provider_id": null,
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "none/startup": {
+        "child_instruction_count": 0,
+        "coding_count": 1,
+        "model": "lead",
+        "project_count": 1,
+        "provider_id": "zygo",
+        "style_count": 0,
+        "summary_in_history": false
+      },
+      "none/title": {
+        "child_instruction_count": 0,
+        "coding_count": 0,
+        "model": "read",
+        "project_count": 0,
+        "provider_id": null,
+        "style_count": 0,
+        "summary_in_history": false
+      }
+    }
+  },
+  "observed_local_date": "2026-12-20",
+  "scope": "Actual standalone client requests to a loopback mock; generated hook with logging callback, not a full zygo launch. Proxy and native provider IDs are observed model instructions. The proxy lifecycle initially had no project marker; proxy-project and native include it throughout their lifecycles.",
+  "version": "2.4.3"
+}
