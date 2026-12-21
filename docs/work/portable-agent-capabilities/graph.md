@@ -73,3 +73,4 @@ Verify that the remote tag resolves to the verified commit and that the tag-trig
 | 2026-12-20 | C1 attempt 5: source-aware local validation implemented and four tests pass; remaining default-branch, profile, list/config commands and approval delivery acceptance cases require proof. |
 | 2026-12-20 | T2 attempt 5: migrate optional LaunchCtx proxy and six fixtures; remaining local-only lifecycle, native environment and flags, full acceptance. Current edits unverified. |
 | 2026-12-20 | T2 attempt 6: local session lifecycle implemented; acceptance 2 passed 1 failed because native API key removed by proxy environment filter. Implement native environment filtering and complete missing transport field and flags. |
+| 2026-12-20 | T2 attempt 7: native environment branch, explicit transport field and client flags added; first filter was too broad for recording child and narrowed after 2 failures. Verify amended filter, complete actual adapter fixture cases. |
