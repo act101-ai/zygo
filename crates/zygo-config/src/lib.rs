@@ -14,6 +14,7 @@ pub mod profile;
 pub mod provider_kind;
 pub mod repo_def;
 pub mod repo_file;
+pub mod role_effort;
 pub mod schema;
 pub mod style_name;
 mod typed;
@@ -26,6 +27,7 @@ pub use layers::{
     resolve_transport, ConfigError, Layer, LoadContext, Merged, Refusal, MODEL_IGNORED, TEAM_FILE,
 };
 pub use repo_file::RepoFile;
+pub use role_effort::{resolve_role_effort, RoleEffortOverrides};
 pub use schema::*;
 
 pub mod work_size;

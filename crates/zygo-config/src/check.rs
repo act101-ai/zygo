@@ -460,7 +460,92 @@ fn roles(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     v.extend(restore_terminal(cfg));
     v.extend(learn_capture_violations(cfg));
     v.extend(transport_violations(cfg));
+    v.extend(role_effort_violations(cfg));
     v
+}
+
+/// True when `v` was emitted by role-effort checking (used by `zygo config check` to avoid duplicating layer checks).
+pub fn is_role_effort_violation(v: &Violation) -> bool {
+    if !v.path.contains(".role_effort") {
+        return false;
+    }
+    let base = v.message.split(" (").next().unwrap_or(&v.message);
+    matches!(
+        base,
+        crate::role_effort::ROLE_EFFORT_TABLE_MESSAGE
+            | crate::role_effort::ROLE_EFFORT_VALUE_MESSAGE
+            | crate::role_effort::ROLE_EFFORT_UNKNOWN_ROLE_MESSAGE
+    )
+}
+
+fn check_role_effort_value(out: &mut Vec<Violation>, base: String, value: Option<&toml::Value>, suffix: &str) {
+    let Some(value) = value else { return };
+    let Some(table) = value.as_table() else {
+        out.push(error(base, format!("{}{suffix}", crate::role_effort::ROLE_EFFORT_TABLE_MESSAGE)));
+        return;
+    };
+    for (role, entry) in table {
+        let path = format!("{base}.{}", seg(role));
+        if !zygo_core::role_effort::is_builtin_role(role) {
+            out.push(error(path, format!("{}{suffix}", crate::role_effort::ROLE_EFFORT_UNKNOWN_ROLE_MESSAGE)));
+        } else if crate::role_effort::parse_effort(entry).is_none() {
+            out.push(error(path, format!("{}{suffix}", crate::role_effort::ROLE_EFFORT_VALUE_MESSAGE)));
+        }
+    }
+}
+
+fn role_effort_violations(cfg: &Config) -> Vec<Violation> {
+    let mut out = Vec::new();
+    check_role_effort_value(&mut out, "user.role_effort".into(), cfg.user.role_effort.as_ref(), "");
+    for (name, profile) in &cfg.profile {
+        check_role_effort_value(&mut out, format!("profile.{}.role_effort", seg(name)), profile.role_effort.as_ref(), "");
+    }
+    for (name, loadout) in &cfg.loadout {
+        for (wi, window) in loadout.window.iter().enumerate() {
+            for (pi, pane) in window.pane.iter().enumerate() {
+                check_role_effort_value(
+                    &mut out,
+                    format!("loadout.{}.window[{wi}].pane[{pi}].role_effort", seg(name)),
+                    pane.role_effort.as_ref(),
+                    "",
+                );
+            }
+        }
+    }
+    out
+}
+
+/// Check `role_effort` in each original local table (team, user), including values shadowed by a higher layer.
+pub fn role_effort_layer_violations(merged: &crate::layers::Merged) -> Vec<Violation> {
+    let mut out = Vec::new();
+    for (layer, table) in merged.role_effort_layers() {
+        let suffix = format!(" ({} config)", layer.name());
+        check_role_effort_value(&mut out, "user.role_effort".into(), table.get("user").and_then(|v| v.get("role_effort")), &suffix);
+        if let Some(profiles) = table.get("profile").and_then(toml::Value::as_table) {
+            for (profile, value) in profiles {
+                check_role_effort_value(&mut out, format!("profile.{}.role_effort", seg(profile)), value.get("role_effort"), &suffix);
+            }
+        }
+        if let Some(loadouts) = table.get("loadout").and_then(toml::Value::as_table) {
+            for (loadout, value) in loadouts {
+                if let Some(windows) = value.get("window").and_then(toml::Value::as_array) {
+                    for (wi, window) in windows.iter().enumerate() {
+                        if let Some(panes) = window.get("pane").and_then(toml::Value::as_array) {
+                            for (pi, pane) in panes.iter().enumerate() {
+                                check_role_effort_value(
+                                    &mut out,
+                                    format!("loadout.{}.window[{wi}].pane[{pi}].role_effort", seg(loadout)),
+                                    pane.get("role_effort"),
+                                    &suffix,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 const TRANSPORT_MESSAGE: &str = "must be proxy or local-only";

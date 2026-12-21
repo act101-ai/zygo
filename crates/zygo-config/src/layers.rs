@@ -654,6 +654,12 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
 }
 
 impl Merged {
+    /// Original local `(layer, table)` pairs for scoped role effort resolution and checking (team, then user).
+    /// Repository tables are excluded: `.zygo.toml` cannot select role effort (D17).
+    pub fn role_effort_layers(&self) -> [(Layer, &Table); 2] {
+        [(Layer::Team, &self.team_table), (Layer::User, &self.user_table)]
+    }
+
     /// Source tables in ascending precedence, before values are merged.
     pub fn output_style_layers(&self) -> Vec<(Layer, &Table)> {
         let mut tables = vec![(Layer::Builtin, &self.builtin_table), (Layer::Team, &self.team_table), (Layer::User, &self.user_table)];

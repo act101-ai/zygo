@@ -572,6 +572,10 @@ pub struct ProfileConfig {
     /// value loads, fails `config check`, and is skipped with a warning at launch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub learn_capture: Option<toml::Value>,
+    /// `[profile.<name>.role_effort]` (D15, D17): a table mapping built-in role names to `low`, `medium`, or `high`.
+    /// Stored as `Option<toml::Value>` so malformed types or values load, fail `config check`, and warn/skip at launch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_effort: Option<toml::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -596,6 +600,10 @@ pub struct UserConfig {
     pub output_style: Option<toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work_size: Option<toml::Value>,
+    /// `[user.role_effort]` (D15, D17): a table mapping built-in role names to `low`, `medium`, or `high`.
+    /// Stored as `Option<toml::Value>` so malformed types or values load, fail `config check`, and warn/skip at launch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_effort: Option<toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transport: Option<toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1203,6 +1211,11 @@ pub struct LoadoutPane {
     /// non-boolean value loads, fails `config check`, and is skipped with a warning at launch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub learn_capture: Option<toml::Value>,
+    /// `[[loadout.<name>.window.pane]] role_effort` (D15, D17): a table mapping built-in role names to `low`, `medium`,
+    /// or `high`. Stored as `Option<toml::Value>` so malformed types or values load, fail `config check`, and warn/skip
+    /// at launch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_effort: Option<toml::Value>,
 }
 
 /// A removed or misplaced key that the file holds (any value): read only so that `config check` can refuse it by name.
