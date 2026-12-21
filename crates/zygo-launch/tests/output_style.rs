@@ -379,14 +379,14 @@ fn output_style_user_key_writes_the_client_value() {
 }
 
 #[test]
-fn output_style_profile_key_wins_and_none_writes_no_key() {
+fn output_style_profile_key_wins_and_none_selects_default() {
     let fx = fx();
     acme(&fx, &[("output-styles/a.md", "A.\n"), ("output-styles/b.md", "B.\n")]);
     let base = format!("{MK}{ENABLE}output_style = \"mk:acme:a\"\n");
     let o = launch(&fx, Launch { profile: Some("r"), ..cc(&format!("{base}[profile.r]\noutput_style = \"mk:acme:b\"\n")) });
     assert_eq!(o.style(), Some("acme:b"), "{:?}", o.lines);
     let o = launch(&fx, Launch { profile: Some("r"), ..cc(&format!("{base}[profile.r]\noutput_style = \"none\"\n")) });
-    assert_eq!(o.style(), None, "{:?}", o.lines);
+    assert_eq!(o.style(), Some("default"), "{:?}", o.lines);
     assert!(o.style_lines().is_empty(), "{:?}", o.lines);
 }
 
@@ -434,14 +434,14 @@ fn output_style_each_not_applied_line_once() {
 }
 
 #[test]
-fn output_style_user_settings_value_wins() {
+fn output_style_explicit_value_wins_over_user_settings() {
     let fx = fx();
     acme(&fx, &[("output-styles/a.md", "A.\n")]);
     let o = launch(
         &fx,
         Launch { args: vec!["--settings".into(), "{\"outputStyle\":\"x\"}".into()], ..cc(&format!("{MK}{ENABLE}output_style = \"mk:acme\"\n")) },
     );
-    assert_eq!(o.style(), Some("x"));
+    assert_eq!(o.style(), Some("acme:a"));
 }
 
 #[test]
@@ -506,7 +506,7 @@ fn default_style_none_and_profiles() {
     approve(&fx, &e);
     let o = launch(&fx, dflt("[plugins]\noutput_style = \"none\"\n"));
     assert!(o.session.join("plugins/structured-dialog/output-styles/structured-dialog.md").is_file());
-    assert_eq!(o.style(), None);
+    assert_eq!(o.style(), Some("default"));
     assert!(o.style_lines().is_empty(), "{:?}", o.lines);
     let other = add(&fx, "mk", "other", &[("output-styles/o.md", "O.\n")]);
     approve(&fx, &other);
@@ -515,7 +515,7 @@ fn default_style_none_and_profiles() {
     assert_eq!(o.style(), Some("other:o"), "{:?}", o.lines);
     let user = format!("{MK}[plugins]\nenable = [\"mk:other\"]\noutput_style = \"mk:other\"\n[profile.r]\noutput_style = \"none\"\n");
     let o = launch(&fx, Launch { profile: Some("r"), ..dflt(&user) });
-    assert_eq!(o.style(), None, "{:?}", o.lines);
+    assert_eq!(o.style(), Some("default"), "{:?}", o.lines);
 }
 
 #[test]
@@ -600,6 +600,27 @@ fn default_style_user_layer_zygo_is_not_on_by_default() {
     assert!(!o.session.join("plugins/structured-dialog").exists());
     assert_eq!(o.style(), None);
     assert!(o.style_lines().is_empty(), "{:?}", o.lines);
+}
+
+#[test]
+fn claude_style_session_copy() {
+    for login in [false, true] {
+        let fx = fx();
+        let original = "---\nname: a\ndescription: sample\nkeep-coding-instructions: false\n---\nStyle marker.\n";
+        let e = acme(&fx, &[("output-styles/a.md", original)]);
+        let config = format!("{MK}{ENABLE}output_style = \"mk:acme:a\"\n");
+        let args = vec!["--settings".into(), "{\"outputStyle\":\"stale\"}".into()];
+        let out = launch(&fx, Launch { login, args: args.clone(), ..cc(&config) });
+        assert_eq!(out.style(), Some("acme:a"));
+        let copy = std::fs::read_to_string(out.session.join("plugins/acme/output-styles/a.md")).unwrap();
+        assert!(copy.contains("keep-coding-instructions: true"));
+        assert!(!copy.contains("keep-coding-instructions: false"));
+        assert!(copy.contains("description: sample"));
+        assert!(copy.contains("Style marker."));
+        assert_eq!(std::fs::read_to_string(store::entry_dir(&fx.paths.plugin_store, &e).join("output-styles/a.md")).unwrap(), original);
+        let none = launch(&fx, Launch { login, args, ..cc(&format!("{MK}{ENABLE}output_style = \"none\"\n")) });
+        assert_eq!(none.style(), Some("default"));
+    }
 }
 
 // ---- HB-11: a failed plugin snapshot still reports a requested output style that is not applied (PS§6.6) ----

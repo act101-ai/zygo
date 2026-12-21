@@ -1,0 +1,21 @@
+{
+  "source": "operator-reported live probe; raw capture and probe script not available in this work item",
+  "client_version": "2.1.353",
+  "minimum_version": "2.1.332",
+  "minimum_version_tested": false,
+  "endpoint": "loopback recorder, not the full proxy pipeline",
+  "credentials": "dummy",
+  "outside_model_requests": false,
+  "native_style": "c5-plugin:c5-style",
+  "session_copy_metadata": {"keep-coding-instructions": true},
+  "none_output_style": "default",
+  "phases": ["startup", "resume", "automatic compaction"],
+  "native_route_configurations": 2,
+  "main_style_marker_count": {"named": 1, "none": 0},
+  "child_style_marker_count": 0,
+  "project_marker_count_per_request": 1,
+  "request_count": 56,
+  "coding_instructions": "retained in sampled requests",
+  "resume": "same session ID",
+  "compaction": "compact_boundary and reduced history observed"
+}

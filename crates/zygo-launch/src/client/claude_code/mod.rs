@@ -613,7 +613,7 @@ impl ClaudeCode {
             s["availableModels"] = json!(rows.iter().map(|(k, ..)| k).collect::<Vec<_>>());
             s["modelPicker"] = json!({ "options": options });
         }
-        // PS§6.6: the output style of the session, in each mode; a user `--settings` value is merged over it.
+        // The session selection is applied again after user settings are merged.
         if let Some(v) = ctx.plugins.get::<Snapshot>().and_then(|s| s.output_style.as_ref()) {
             s["outputStyle"] = json!(v);
         }
@@ -634,6 +634,43 @@ impl ClaudeCode {
         files.push((self.managed_settings.clone(), true));
         files
     }
+}
+
+/// Keep the coding instructions in the selected session copy, never in the store.
+fn keep_coding_instructions(ctx: &LaunchCtx) -> anyhow::Result<()> {
+    let Some(style) = ctx.plugins.resolved_style() else { return Ok(()) };
+    let Some(snapshot) = ctx.plugins.get::<Snapshot>() else { return Ok(()) };
+    let plugin = snapshot
+        .plugins
+        .iter()
+        .find(|p| p.marketplace == style.selector.marketplace && p.name == style.selector.plugin)
+        .ok_or_else(|| anyhow!("selected style plugin is missing from the session"))?;
+    let entry = plugin
+        .styles
+        .iter()
+        .find(|s| Some(&s.name) == style.selector.style.as_ref())
+        .ok_or_else(|| anyhow!("selected style is missing from the session"))?;
+    let path = plugin.dir.as_ref().ok_or_else(|| anyhow!("selected style has no session directory"))?.join(&entry.file);
+    let text = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
+    let mut lines = text.split_inclusive('\n');
+    let first = lines.next();
+    let mut out = String::new();
+    if first.is_some_and(|line| line.trim_start_matches('\u{feff}').trim_end() == "---") && lines.clone().any(|line| line.trim_end() == "---") {
+        out.push_str("---\nkeep-coding-instructions: true\n");
+        let mut in_header = true;
+        for line in lines {
+            if in_header && line.trim_end() == "---" {
+                in_header = false;
+            } else if in_header && line.starts_with("keep-coding-instructions:") {
+                continue;
+            }
+            out.push_str(line);
+        }
+    } else {
+        out.push_str("---\nkeep-coding-instructions: true\n---\n");
+        out.push_str(&text);
+    }
+    std::fs::write(&path, out).with_context(|| path.display().to_string())
 }
 
 impl AgentAdapter for ClaudeCode {
@@ -675,6 +712,10 @@ impl AgentAdapter for ClaudeCode {
         if let Some(u) = &user {
             file = merge_settings(file, u.merged.clone(), ctx.yolo);
         }
+        if let Some(style) = ctx.plugins.get::<Snapshot>().and_then(|s| s.output_style.as_ref()) {
+            file["outputStyle"] = json!(style);
+        }
+        keep_coding_instructions(ctx)?;
         let hooks_off = file.get("disableAllHooks") == Some(&Value::Bool(true));
         write_private(&settings, file.to_string().as_bytes())?;
         let mcp = sd.root.join("mcp.json");
