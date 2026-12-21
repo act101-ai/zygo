@@ -33,6 +33,9 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     lists_compact_tool: false,
     hook_output: |reply| match reply {
         HookReply::Block { reason, .. } => serde_json::json!({"decision": "continue", "reason": reason}),
+        HookReply::Context { text, .. } => serde_json::json!({
+            "injectSteps": [{"systemMessage": {"systemMessage": text}}]
+        }),
         _ => serde_json::Value::Null,
     },
     session_text: SessionText::Unavailable,

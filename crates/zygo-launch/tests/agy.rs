@@ -424,3 +424,257 @@ fn agy_launch_resolves_transport_before_server_contact() {
         assert_eq!(std::fs::read_dir(&ctx.paths.sessions_dir).unwrap().count(), 1);
     }
 }
+
+fn agy_style_fixture() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../fixtures/agy/style.json")).unwrap()
+}
+
+fn write_agy_style(dir: &zygo_core::session_dir::SessionDir, native_name: &str, body: &str) {
+    zygo_launch::client::agy::write_session_style(dir, native_name, body).unwrap();
+}
+
+fn transcript_entry(source: &str, kind: &str, content: &str) -> String {
+    serde_json::json!({"source": source, "type": kind, "status": "DONE", "content": content}).to_string()
+}
+
+fn pre_invocation_payload(conv: &str, root: &str, transcript: &std::path::Path) -> serde_json::Value {
+    serde_json::json!({
+        "hookEventName": "PreInvocation",
+        "conversationId": conv,
+        "rootConversationId": root,
+        "transcriptPath": transcript.to_string_lossy(),
+        "initialNumSteps": 1,
+        "invocationNum": 0
+    })
+}
+
+fn count_active_style_steps(transcript: &str, marker: &str) -> usize {
+    let mut count = 0;
+    for line in transcript.lines() {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        if entry["type"] == "CHECKPOINT" {
+            count = 0;
+        } else if entry["source"] == "SYSTEM_SDK"
+            && entry["type"] == "SYSTEM_MESSAGE"
+            && entry["content"].as_str().is_some_and(|c| c.contains(marker))
+        {
+            count += 1;
+        }
+    }
+    count
+}
+
+#[test]
+fn agy_style_hook_output_matches_verified_native_wire_format() {
+    use zygo_core::hook::HookReply;
+
+    let evidence = agy_style_fixture();
+    assert_eq!(evidence["version"], "1.6.1");
+    let expected = &evidence["wire_contract"]["accepted_output_shape"];
+    assert_eq!(expected, &serde_json::json!({"injectSteps": [{"systemMessage": {"systemMessage": "<style-text>"}}]}));
+
+    let spec = "agy".parse::<Agent>().unwrap().spec();
+    let got = (spec.hook_output)(&HookReply::Context { event: "PreInvocation", text: "<style-text>" });
+    assert_eq!(&got, expected);
+}
+
+#[test]
+fn agy_style_startup_injects_once_and_preserves_instructions() {
+    let evidence = agy_style_fixture();
+    let obs = &evidence["observations"]["startup"];
+    assert_eq!(obs["injected"], true);
+    assert_eq!(obs["model_reported_active_markers"], 1);
+    assert_eq!(obs["project_marker_visible"], true);
+    assert_eq!(obs["coding_instructions_active"], true);
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-startup");
+    write_agy_style(&ctx.session_dir, "zygo:concise", "STYLE_MK_A4_R1: concise bullet style");
+    let tx = root.path().join("transcript.jsonl");
+    std::fs::write(&tx, format!("{}\n", transcript_entry("USER_EXPLICIT", "USER_INPUT", "hello"))).unwrap();
+
+    let conv = "11111111-1111-4111-8111-111111111111";
+    let reply = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx))
+        .expect("startup main invocation must inject selected style");
+    let text = reply["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().expect("native injectSteps systemMessage shape");
+    assert!(text.contains("STYLE_MK_A4_R1: concise bullet style"));
+}
+
+#[test]
+fn agy_style_resume_skips_active_copy_without_duplicating() {
+    let evidence = agy_style_fixture();
+    let obs = &evidence["observations"]["resume"];
+    assert_eq!(obs["injected"], false);
+    assert_eq!(obs["model_reported_active_markers"], 1);
+    assert_eq!(obs["transcript_system_sdk_total"], 1);
+    assert_eq!(obs["project_marker_visible"], true);
+    assert_eq!(obs["coding_instructions_active"], true);
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-resume");
+    let body = "STYLE_MK_A4_R1: concise bullet style";
+    write_agy_style(&ctx.session_dir, "zygo:concise", body);
+    let tx = root.path().join("transcript.jsonl");
+    let conv = "11111111-1111-4111-8111-111111111111";
+
+    let first = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx))
+        .expect("first invocation injects");
+    let injected_text = first["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap();
+    let transcript = format!(
+        "{}\n{}\n",
+        transcript_entry("USER_EXPLICIT", "USER_INPUT", "turn 1"),
+        transcript_entry("SYSTEM_SDK", "SYSTEM_MESSAGE", injected_text)
+    );
+    std::fs::write(&tx, &transcript).unwrap();
+
+    let resumed = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx));
+    assert!(resumed.is_none(), "resume with active style must not inject a second copy");
+    let marker = zygo_launch::client::agy::style_marker("zygo:concise", body);
+    assert_eq!(count_active_style_steps(&transcript, &marker), 1);
+}
+
+#[test]
+fn agy_style_compaction_checkpoint_restores_dropped_style() {
+    let evidence = agy_style_fixture();
+    assert_eq!(evidence["observations"]["compaction_without_restore"]["model_reported_active_system_messages"], 0);
+    assert_eq!(evidence["observations"]["compaction_without_restore"]["transcript_system_sdk_after_checkpoint"], 0);
+    assert_eq!(evidence["observations"]["compaction_with_restore"]["injected_after_checkpoint"], true);
+    assert_eq!(evidence["observations"]["compaction_with_restore"]["model_reported_active_markers"], 1);
+    assert_eq!(evidence["observations"]["post_compaction_next_turn"]["injected"], false);
+    assert_eq!(evidence["observations"]["post_compaction_next_turn"]["model_reported_active_markers"], 1);
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-compact");
+    let body = "STYLE_MK_A4_R1: concise bullet style";
+    write_agy_style(&ctx.session_dir, "zygo:concise", body);
+    let tx = root.path().join("transcript.jsonl");
+    let conv = "11111111-1111-4111-8111-111111111111";
+
+    let first = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx)).unwrap();
+    let injected_text = first["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap();
+    let marker = zygo_launch::client::agy::style_marker("zygo:concise", body);
+
+    // Even when the marker appears inside CHECKPOINT historical summary text, it is not an active SYSTEM_SDK step.
+    let after_compact = format!(
+        "{}\n{}\n{}\n",
+        transcript_entry("SYSTEM_SDK", "SYSTEM_MESSAGE", injected_text),
+        transcript_entry("SYSTEM", "CHECKPOINT", &format!("# Resuming from a compaction\n{injected_text}")),
+        transcript_entry("USER_EXPLICIT", "USER_INPUT", "continue after compact")
+    );
+    std::fs::write(&tx, &after_compact).unwrap();
+    assert_eq!(count_active_style_steps(&after_compact, &marker), 0);
+
+    let restored = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx))
+        .expect("compaction checkpoint must restore dropped style");
+    let restored_text = restored["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap();
+    let after_restore = format!("{after_compact}{}\n", transcript_entry("SYSTEM_SDK", "SYSTEM_MESSAGE", restored_text));
+    std::fs::write(&tx, &after_restore).unwrap();
+    assert_eq!(count_active_style_steps(&after_restore, &marker), 1);
+
+    let next_turn = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx));
+    assert!(next_turn.is_none(), "post-compaction turn with restored copy must not duplicate");
+}
+
+#[test]
+fn agy_style_duplicate_control_and_style_switch() {
+    let evidence = agy_style_fixture();
+    let dup = &evidence["observations"]["duplicate_control"];
+    assert_eq!(dup["turn_1"]["model_reported_active_markers"], 1);
+    assert_eq!(dup["turn_2"]["model_reported_active_markers"], 2);
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-switch");
+    let tx = root.path().join("transcript.jsonl");
+    let conv = "11111111-1111-4111-8111-111111111111";
+
+    write_agy_style(&ctx.session_dir, "zygo:one", "style one body");
+    let first = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx)).unwrap();
+    let first_text = first["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap();
+    std::fs::write(&tx, format!("{}\n", transcript_entry("SYSTEM_SDK", "SYSTEM_MESSAGE", first_text))).unwrap();
+
+    // Non-SDK SYSTEM_MESSAGE or USER_INPUT containing the new marker must not suppress injection.
+    write_agy_style(&ctx.session_dir, "zygo:two", "style two body");
+    let second_marker = zygo_launch::client::agy::style_marker("zygo:two", "style two body");
+    std::fs::write(
+        &tx,
+        format!(
+            "{}\n{}\n{}\n",
+            transcript_entry("SYSTEM_SDK", "SYSTEM_MESSAGE", first_text),
+            transcript_entry("USER_EXPLICIT", "USER_INPUT", &second_marker),
+            transcript_entry("SYSTEM", "SYSTEM_MESSAGE", &second_marker),
+        ),
+    )
+    .unwrap();
+
+    let switched = zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx))
+        .expect("switching style must inject the new style marker");
+    assert!(switched["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap().contains(&second_marker));
+}
+
+#[test]
+fn agy_style_none_emits_zero_markers_and_clears_stale_file() {
+    let evidence = agy_style_fixture();
+    let obs = &evidence["observations"]["none"];
+    assert_eq!(obs["injected"], false);
+    assert_eq!(obs["model_reported_active_markers"], 0);
+    assert_eq!(obs["transcript_system_sdk_after_checkpoint"], 0);
+    assert_eq!(obs["project_marker_visible"], true);
+    assert_eq!(obs["coding_instructions_active"], true);
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-none");
+    write_agy_style(&ctx.session_dir, "zygo:stale", "stale style");
+    let style_file = ctx.session_dir.root.join("agy-style.json");
+    assert!(style_file.exists());
+
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from("zygo"));
+    let _child = adapter.build(&ctx).unwrap();
+    assert!(!style_file.exists(), "none style build must remove any stale agy-style.json");
+
+    let tx = root.path().join("transcript.jsonl");
+    let conv = "11111111-1111-4111-8111-111111111111";
+    assert!(zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(conv, conv, &tx)).is_none());
+}
+
+#[test]
+fn agy_style_child_subagent_receives_zero_markers() {
+    let evidence = agy_style_fixture();
+    let obs = &evidence["observations"]["child_context"];
+    assert_eq!(obs["child_is_main"], false);
+    assert_eq!(obs["child_injected"], false);
+    assert_eq!(obs["child_reported_markers"], 0);
+    assert_eq!(obs["child_reported_token"], "NONE");
+    assert_eq!(obs["child_project_marker_visible"], true);
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "style-child");
+    write_agy_style(&ctx.session_dir, "zygo:concise", "STYLE_MK_A4_R1: concise bullet style");
+    let tx = root.path().join("child-transcript.jsonl");
+    let parent = "11111111-1111-4111-8111-111111111111";
+    let child = "22222222-2222-4222-8222-222222222222";
+    assert!(
+        zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(child, parent, &tx)).is_none(),
+        "child subagent must receive zero style markers"
+    );
+    assert!(
+        zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload("", parent, &tx)).is_none(),
+        "empty conversationId must receive zero style markers"
+    );
+    assert!(
+        zygo_launch::client::agy::pre_invocation_style_reply(&ctx.session_dir, &pre_invocation_payload(parent, "", &tx)).is_none(),
+        "empty rootConversationId must receive zero style markers"
+    );
+}
+
+#[test]
+fn agy_style_delivery_resolves_approved_style_and_diagnostics() {
+    use zygo_plugins::select::StyleRequest;
+    use zygo_plugins::style::{resolve_snapshot, ResolvedStyleChoice};
+
+    assert_eq!(resolve_snapshot(&StyleRequest::Off, &[]), ResolvedStyleChoice::None);
+    let missing = resolve_snapshot(&StyleRequest::Named { text: "zygo:missing-style".into(), key: "output_style".into() }, &[]);
+    match missing {
+        ResolvedStyleChoice::NotApplied(line) => assert!(line.contains("not delivered"), "{line}"),
+        other => panic!("expected NotApplied, got {other:?}"),
+    }
+}
