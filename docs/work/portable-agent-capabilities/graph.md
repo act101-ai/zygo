@@ -71,3 +71,4 @@ Verify that the remote tag resolves to the verified commit and that the tag-trig
 | 2026-12-20 | C1 attempt 4: layer precedence fixed and both tests passed; complete source-aware validation and remaining CLI acceptance cases before keep. |
 | 2026-12-20 | T2 attempt 4: transport fields, early resolution and optional directory connection implemented partially; local-only path still refuses. Finish common lifecycle and optional connection before adapter migration. |
 | 2026-12-20 | C1 attempt 5: source-aware local validation implemented and four tests pass; remaining default-branch, profile, list/config commands and approval delivery acceptance cases require proof. |
+| 2026-12-20 | T2 attempt 5: migrate optional LaunchCtx proxy and six fixtures; remaining local-only lifecycle, native environment and flags, full acceptance. Current edits unverified. |
