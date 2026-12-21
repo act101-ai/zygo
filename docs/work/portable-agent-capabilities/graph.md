@@ -31,7 +31,7 @@
 | T2 | Start Claude and OpenCode on the selected transport (20 🥟) | T1 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/T2; attempts=0 |
 | T3 | Save next-start transport and resolve it on resume (20 🥟) | T2 | TODO | judgment | normal resume identity premise |
 | T4 | Report and use local session state without a proxy (13 🥟) | T3 | TODO | judgment | native callback premise |
-| C1 | Repository selection uses the existing approval gate (13 🥟) | T1 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/C1; attempts=0 |
+| C1 | Repository selection uses the existing approval gate (13 🥟) | T1 | DONE | judgment | 6379e1b9; acceptance pass |
 | C2 | Resolve scoped output-style choices (8 🥟) | C1, T3 | TODO | implementation | — |
 | C3 | Carry style selection through launch and resume (13 🥟) | C2, T4 | TODO | judgment | — |
 | C4 | Deliver a single approved style body and name (8 🥟) | C3 | TODO | judgment | — |
