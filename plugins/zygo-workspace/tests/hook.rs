@@ -657,6 +657,19 @@ fn a_claude_code_stop_schedules_no_wake() {
     assert!(f.wakes.scheduled().is_empty() && f.wakes.taken().is_empty());
 }
 
+#[test]
+fn an_unavailable_client_does_not_deliver_or_wake_mail() {
+    let f = fx("agy", true);
+    let _pid = live(&f);
+    state(&f, Phase::Up, rec_live("agy"));
+    put_new(&f, 2);
+    assert_eq!(run_ok(&f, "prompt", json!({})), None);
+    assert_eq!(run_ok(&f, "stop", json!({})), None);
+    assert_eq!(run_ok(&f, "mail-wake", json!({"try": 1})), None);
+    assert!(f.wakes.scheduled().is_empty());
+    assert!(f.wakes.taken().is_empty());
+}
+
 #[test] // M§7.3, M§7.2, FX-33 review F1: a wake that is not sent keeps the mail unannounced for the next turn end
 fn a_wake_that_is_not_sent_keeps_the_mail_unannounced() {
     for (case, first) in [("gap", Outcome::Gap), ("busy", Outcome::Busy), ("no pane", Outcome::NoPane), ("failed", Outcome::Failed("x".into()))] {
@@ -756,13 +769,17 @@ fn a_mail_wake_does_nothing_for_a_direct_member() {
         assert_eq!(run_ok(&f, "mail-wake", json!({"try": 1})), None, "{name}");
         assert!(f.wakes.taken().is_empty(), "{name}");
         assert_eq!(mail_seen(&f), None, "{name}");
-        // Control: a pane member of the same client is woken.
+        // Control: a pane member is woken when the client has a turn-end event.
         let g = fx(&name, true);
         let _pane_pid = live(&g);
         state(&g, Phase::Up, rec_live(&name));
         put_new(&g, 2);
         assert_eq!(run_ok(&g, "mail-wake", json!({"try": 1})), None, "{name}");
-        assert_eq!(g.wakes.taken(), vec![(KEY.to_string(), 1)], "{name}");
+        if matches!(agent.spec().turn_end, zygo_workspace::zcore::client::TurnEnd::Unavailable) {
+            assert!(g.wakes.taken().is_empty(), "{name}");
+        } else {
+            assert_eq!(g.wakes.taken(), vec![(KEY.to_string(), 1)], "{name}");
+        }
     }
 }
 

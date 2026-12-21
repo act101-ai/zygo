@@ -22,7 +22,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     release_source: None,
     status_line: false,
     hook_input: normalize,
-    dialect: Dialect::Anthropic,
+    dialect: Some(Dialect::Anthropic),
     request_class_header: None,
     compaction_header: None,
     agent_id_header: None,

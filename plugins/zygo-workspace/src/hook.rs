@@ -360,6 +360,7 @@ fn mail_wake_event(c: &Ctx, payload: &Value, turn_wake: &dyn TurnWake) {
     }
     match c.view.agent.spec().turn_end {
         TurnEnd::Wake => wake_after_turn(c, turn_wake, try_no),
+        TurnEnd::Unavailable => {}
         TurnEnd::StopBlock => {
             if unread_mail(c) > 0 {
                 own_wake(c, turn_wake, try_no);
@@ -560,7 +561,7 @@ fn dispatch(c: &Ctx, payload: &Value, i: &Inputs) -> anyhow::Result<Option<Strin
                             return Ok(Some((c.view.agent.spec().hook_output)(&reply).to_string()));
                         }
                     }
-                    SessionText::PerRequest => {}
+                    SessionText::PerRequest | SessionText::Unavailable => {}
                 }
             }
         }
@@ -579,7 +580,7 @@ fn dispatch(c: &Ctx, payload: &Value, i: &Inputs) -> anyhow::Result<Option<Strin
             });
             match c.view.agent.spec().turn_end {
                 TurnEnd::Wake => schedule_after_turn(c, turn_wake),
-                TurnEnd::StopBlock => {}
+                TurnEnd::StopBlock | TurnEnd::Unavailable => {}
             }
         }
         "message" if main => {
