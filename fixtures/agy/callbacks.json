@@ -32,8 +32,20 @@
     "identity_note": "The two aliases stand for distinct native conversation IDs. In each call both conversation metadata fields matched that session's stream-json conversation ID. Request ID 4 is a JSON-RPC request identifier, not a session identifier. The client reported the recorder reply in each completed tool step; the first also began an assistant reply containing it. Both final results were interrupted.",
     "limits": "This headless observation does not establish a native status-line invocation, a tool-result callback, a lifecycle callback, or enforcement of session identity by zygo. No native terms screen was accepted."
   },
-  "status_callback": "Not observed.",
+  "interactive_round_five": {
+    "environment": "Native 1.6.1 --no-server --dangerously-skip-permissions --prompt-interactive with a pseudo-terminal, a new disposable home and empty working directory for each attempt, and only PATH, LANG, TERM, disposable HOME and XDG config, data and cache directories, plus the existing desktop bus and runtime directory. A per-session --settings file enabled a local status command.",
+    "setup": "The color scheme was selected, optional interaction-data sharing was unchecked, the native terms were accepted, and the disposable folder was trusted. The client displayed its interactive conversation and began generating a reply to a harmless prompt. The run was stopped after nine seconds before the final reply. No separate bypass confirmation was observed.",
+    "status_callback": {
+      "observed": true,
+      "timing": "The command ran during sign-in and setup, and again in the interactive conversation while the prompt was generating. The earlier A1 settings probe also observed native status invocations before sign-in; its separate environment used a disposable runtime and no desktop bus.",
+      "payload": "The recorder retained field names and identity comparisons only; it did not retain personal fields. All invocations included session_id, conversation_id and cwd keys. During setup both identity values were empty; after the prompt began, both were populated and equal.",
+      "preassigned_conversation": "A fresh, random --conversation value did not match the populated callback conversation ID. This run did not establish that the random value referred to an existing conversation or prove resume behavior.",
+      "limits": "The native callback is observed, but this test did not invoke zygo's status handler or establish its identity enforcement. The client also invoked status before it supplied an identity."
+    }
+  },
+  "status_callback": "Observed in the native interactive client; zygo status handling and identity enforcement remain unverified.",
   "tool_result_callback": "Not observed; the headless tool step output is not evidence of a separate result callback.",
   "lifecycle_callback": "Not observed.",
-  "conclusion": "Incomplete: two native tool calls, replies and matching conversation metadata are observed, but zygo identity enforcement and automatic status, result and lifecycle callbacks are not verified."
+  "conclusion": "Incomplete: two native tool calls, replies and matching conversation metadata and a native interactive status invocation are observed, but zygo identity enforcement and automatic result and lifecycle callbacks are not verified."
+
 }
