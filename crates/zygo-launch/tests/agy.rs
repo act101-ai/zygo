@@ -26,8 +26,13 @@ fn agy_callbacks_native_evidence_keeps_unverified_events_distinct() {
 fn agy_mail_unverified_behaviors_are_not_mapped() {
     let evidence: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/agy/mail.json")).unwrap();
     assert_eq!(evidence["version"], "1.6.1");
-    assert!(evidence["addressed_send_read"].as_str().unwrap().starts_with("Not run"));
-    assert!(evidence["turn_delivery"].as_str().unwrap().starts_with("Not verified"));
+    let addressed = evidence["addressed_send_read"].as_str().unwrap();
+    assert!(addressed.contains("Bob-to-Alice send"));
+    assert!(addressed.contains("after resume"));
+    assert!(addressed.contains("remain unverified"));
+    let turn = evidence["turn_delivery"].as_str().unwrap();
+    assert!(turn.contains("decision continue"));
+    assert!(turn.contains("uninterrupted native mail consumption at the turn boundary remains unverified"));
     assert!(evidence["idle_wake"].as_str().unwrap().starts_with("Not verified"));
 
     let root = tempfile::tempdir().unwrap();

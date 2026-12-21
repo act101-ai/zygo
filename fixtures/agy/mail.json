@@ -1,9 +1,9 @@
 {
   "agent": "agy",
   "version": "1.6.1",
-  "addressed_send_read": "Not run: native mail calls for two workspace members and wrong-member rejection have not been observed.",
+  "addressed_send_read": "Observed a native Bob-to-Alice send and Alice reading after resume. The reverse direction, a reply and native wrong-member rejection remain unverified.",
   "cli_mcp_test": "The agy_mail_member_identity test used two local-only workspace members and no proxy. An identity mismatch was rejected, a member sent a message to the other member, and that member read the message. The agy_mail_nonmember test confirmed that a session without a workspace member could not send or read. These are CLI tests, not native live evidence.",
-  "turn_delivery": "Observed native Stop with fullyIdle true, continuationActive false and terminationReason NO_TOOL_CALL accepted decision continue with a reason; the next PreInvocation used the same conversation ID. The unread mailbox path is covered by local callback replay, not a native mail run.",
+  "turn_delivery": "Observed native Stop with fullyIdle true, continuationActive false and terminationReason NO_TOOL_CALL accepted decision continue with a reason; the next PreInvocation used the same root conversation about 72 ms later while busy was true. The unread mailbox path is covered by local callback replay; uninterrupted native mail consumption at the turn boundary remains unverified.",
   "idle_wake": "Not verified: no wake of a genuinely idle native member has been observed.",
-  "outcome": "Incomplete: native member-bound mail and idle wake remain unverified; turn delivery is covered by native continuation evidence and local unread-mail replay. No proxy fallback is provided."
+  "outcome": "Incomplete: one native send and read after resume were observed, but two-way native mail, uninterrupted turn-boundary consumption and idle wake remain unverified. Continuation has native evidence; unread-mail handling has local replay evidence. No proxy fallback is provided."
 }
