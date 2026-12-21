@@ -2,7 +2,7 @@
 
 <!-- work-graph -->
 
-**Goal:** Deliver local-only client sessions, repository-selected approved content, portable output styles, opt-in work sizes and compatible plugin updates independent of binary releases in release 1.3.0.
+**Goal:** Deliver local-only client sessions, repository-selected approved content, portable output styles, opt-in work sizes, compatible plugin updates independent of binary releases, and role-specific effort defaults in release 1.3.0.
 **Authority:** design.md
 **Run:** parallel=3 · worktrees=.worktrees/portable-agent-capabilities/ · disk-per-node=—
 **Workflows:** Scoped checks and cascading continuous integration (CI) — CLAUDE.md.
@@ -45,7 +45,8 @@
 | A5 | Publish versioned native conformance evidence (5 🥟) | A4, C6 | TODO | judgment | — |
 | S1 | Deliver work-size definitions as plugin data (5 🥟) | — | DONE | implementation | c26d59b2; acceptance pass |
 | S2 | Resolve optional sizing at the config layers (8 🥟) | C2 | TODO | implementation | — |
-| S3 | Make the selected definition available in the session (13 🥟) | S1, S2, C6, A4 | TODO | judgment | — |
+| E1 | Apply role-specific default effort (20 🥟) | A5 | TODO | implementation | D15; native effort premise |
+| S3 | Make the selected definition available in the session (13 🥟) | S1, S2, C6, A4, E1 | TODO | judgment | — |
 | S4 | Carry work-size choices through launch, session and resume (20 🥟) | S3 | TODO | judgment | — |
 | P1 | Synchronize compatible plugin releases independently of zygo (20 🥟) | S4 | TODO | judgment | D12; publication and privileged-plugin trust premises |
 | S5 | Verify compatible act-lite and establish its minimum version (13 🥟) | P1 | TODO | judgment | companion act-lite compatibility premise |
