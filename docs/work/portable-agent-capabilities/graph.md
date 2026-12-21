@@ -42,7 +42,7 @@
 | A2 | Invoke AGY local tools and status callbacks (13 🥟) | A1 | DONE | judgment | 8836703b; acceptance pass |
 | A3 | Deliver AGY mail with proven turn and wake behavior (8 🥟) | A2 | DONE | judgment | 56cc0be6; acceptance pass |
 | A4 | Retain selected style in AGY main conversation (8 🥟) | A3, C4 | DONE | judgment | d4c101da; acceptance pass |
-| A5 | Publish versioned native conformance evidence (5 🥟) | A4, C6 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/A5; attempts=0 |
+| A5 | Publish versioned native conformance evidence (5 🥟) | A4, C6 | DONE | judgment | 585a5585; acceptance pass |
 | S1 | Deliver work-size definitions as plugin data (5 🥟) | — | DONE | implementation | c26d59b2; acceptance pass |
 | S2 | Resolve optional sizing at the config layers (8 🥟) | C2 | DONE | implementation | b4c91c1e; acceptance pass |
 | E2 | Resolve and check scoped role effort (8 🥟) | A5, S2 | TODO | implementation | D15, D17 |
