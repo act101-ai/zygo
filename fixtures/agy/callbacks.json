@@ -1,0 +1,24 @@
+{
+  "agent": "agy",
+  "version": "1.6.1",
+  "environment": "Native --no-server; separate disposable HOME, XDG config, data and cache directories; existing session bus retained; empty working directories. The recorder sessions inherited the launcher environment, so they are not clean-environment evidence.",
+  "clean_environment_control": "A separate native --no-server session used only PATH, disposable HOME and XDG directories, the existing session bus and runtime directory, and LANG. A harmless prompt returned ready with status SUCCESS. No recorder was invoked in this control.",
+  "registration": "Each disposable home registered a local stdio recorder with agy mcp add in ~/.gemini/config/mcp_config.json. Both recorders received initialize and tools/list; this does not prove tool invocation. Resume with the first home retained its conversation ID; cross-home resume and effects on other native settings were not tested.",
+  "sessions": [
+    {
+      "identity": "session-one",
+      "identity_note": "Alias for the first native conversation ID; the same ID appeared on resume.",
+      "initial_run": "The model read the registered tool schema, then the run was interrupted at the time limit.",
+      "resumed_run": "The native call_mcp_tool step requested recorder/record_ping with message hello. The step ended in an error: headless mode could not prompt for MCP permission and auto-denied it. The recorder did not receive tools/call."
+    },
+    {
+      "identity": "session-two",
+      "identity_note": "Alias for a distinct native conversation ID.",
+      "initial_run": "The model read the registered tool schema, then the run was interrupted at the time limit. The recorder did not receive tools/call."
+    }
+  ],
+  "status_callback": "Not observed.",
+  "tool_result_callback": "Not observed; no recorder tool call was approved.",
+  "lifecycle_callback": "Not observed.",
+  "conclusion": "Incomplete: discovery and native conversation IDs are observed, but recorder replies, callback identity binding and automatic status, result and lifecycle callbacks are not verified."
+}
