@@ -69,3 +69,4 @@ Verify that the remote tag resolves to the verified commit and that the tag-trig
 | 2026-12-20 | C1 attempt 3: retain failed layer test (missing m:builtin); complete the already-triaged list preservation and resolver before running acceptance again. Implementer stopped after red test. |
 | 2026-12-20 | T2 attempt 3: preserve compile-red transport tests (missing LaunchOpts.transport); next implement the launch interfaces and routing, then client builders and acceptance. Agent stopped after red output without code changes. |
 | 2026-12-20 | C1 attempt 4: layer precedence fixed and both tests passed; complete source-aware validation and remaining CLI acceptance cases before keep. |
+| 2026-12-20 | T2 attempt 4: transport fields, early resolution and optional directory connection implemented partially; local-only path still refuses. Finish common lifecycle and optional connection before adapter migration. |
