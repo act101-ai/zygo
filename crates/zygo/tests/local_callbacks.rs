@@ -6,6 +6,50 @@ use zygo_core::{session_dir::SessionDir, session_view::SessionView, Transport};
 
 #[cfg(unix)]
 #[test]
+fn local_exit_preserves_known_details_without_usage() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Arc, Mutex};
+    use zygo_launch::client::claude_code::ClaudeCode;
+    use zygo_launch::env::Env;
+    use zygo_launch::launcher::AgentSession;
+    use zygo_launch::{LaunchOpts, Launcher};
+
+    let root = tempfile::tempdir().unwrap();
+    let paths = common::home_paths(root.path());
+    std::fs::write(&paths.config_file, "[profile.fast]\ncompact = \"200k\"\n").unwrap();
+    let child = root.path().join("child");
+    let record = root.path().join("session");
+    std::fs::write(
+        &child,
+        format!("#!/bin/sh\nif [ \"$1\" = --version ]; then printf '2.1.0\\n'; else printf %s \"$ZYGO_SESSION\" > '{}'; fi\n", record.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let adapter = ClaudeCode::new(child.to_str().unwrap(), root.path().join("settings.json"), root.path().join("zygo"));
+    let mut opts = LaunchOpts::new(Env(vec![("HOME".into(), root.path().into()), ("NO_COLOR".into(), "1".into())]), root.path().into(), paths);
+    let mut builtin = toml::Table::try_from(zygo_config::builtin::defaults()).unwrap();
+    builtin.remove("marketplace");
+    opts.builtin = Some(builtin);
+    opts.top = Some(None);
+    opts.stderr_tty = Some(true);
+    opts.transport = Some(Transport::LocalOnly);
+    opts.profile = Some("fast".into());
+    opts.agent_session = Some(AgentSession::Preassign("12345678-1234-1234-1234-123456789abc".into()));
+    let output = Arc::new(Mutex::new(Vec::new()));
+    opts.stderr = Some(output.clone());
+    let result = Launcher::run(&adapter, opts);
+    let text = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+    assert_eq!(result.code, 0, "{text}");
+    let session = std::fs::read_to_string(record).unwrap();
+    assert!(text.contains(&format!(" · {session}")), "{text}");
+    assert!(text.contains("profile fast · "), "{text}");
+    assert!(text.contains("resume   zygo claude --profile fast -- --resume=12345678-1234-1234-1234-123456789abc"), "{text}");
+    assert!(!text.contains("usage"), "{text}");
+    assert!(!text.contains("0 requests"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
 fn local_member_replay() {
     use common::workspace::{Guarded, Harness, WS_ID};
     use zygo_workspace::state::{MemberRecord, Pane, PaneKind};

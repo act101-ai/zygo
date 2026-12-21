@@ -973,15 +973,20 @@ impl Launcher {
                 cwd: &opts.cwd,
             };
             let style = crate::exit_summary::SummaryStyle::from_env(&opts.env, summary_cfg.config.statusline.settings().0.icons);
-            for l in crate::exit_summary::collect_and_format(
-                &opts.paths,
-                &summary_cfg.config.catalog,
-                &summary_input,
-                &resume_input,
-                agent_session.as_deref(),
-                live_status.as_ref(),
-                style,
-            ) {
+            let lines = if transport == zygo_core::Transport::LocalOnly {
+                crate::exit_summary::format_local_summary(&summary_input, &resume_input, agent_session.as_deref(), style)
+            } else {
+                crate::exit_summary::collect_and_format(
+                    &opts.paths,
+                    &summary_cfg.config.catalog,
+                    &summary_input,
+                    &resume_input,
+                    agent_session.as_deref(),
+                    live_status.as_ref(),
+                    style,
+                )
+            };
+            for l in lines {
                 out.line(&l);
             }
         }
