@@ -3,8 +3,8 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use zygo_core::session_dir::SessionDir;
-use zygo_proxy::client::SessionClient;
+use zygo_core::{session_dir::SessionDir, session_view::SessionView, Transport};
+use zygo_proxy::client::{SessionClient, SessionStatus};
 
 use crate::activity;
 use crate::drain::{self, Idle};
@@ -22,16 +22,20 @@ pub enum Ready {
 /// session's `settings.json` turns hooks off (FIX-24); else `activity.json` (read with no lock; nothing is written,
 /// M§9) and one proxy status call bounded by `status_bound` go through [`drain::idle`] (`Idle` or `IdleRuleSkipped`:
 /// `Idle`), then [`drain::quiet_left`] (`Some`: `Quiet`); every other answer, a status that cannot be read among them,
-/// is `Busy`.
+/// is `Busy`. A local-only session has no proxy requests and uses only the activity checks.
 pub fn ready_at(session_dir: &Path, now: SystemTime, status_bound: Duration) -> Ready {
     let sd = SessionDir::new(session_dir.to_path_buf());
     if drain::hooks_off(&sd) {
         return Ready::Busy;
     }
     let act = activity::read(&sd).map_err(|e| e.to_string());
-    let status = SessionClient::from_session_dir(session_dir)
-        .map_err(|e| e.to_string())
-        .and_then(|c| c.timeout(status_bound).status().map_err(|e| e.to_string()));
+    let status = if SessionView::load(&sd).is_ok_and(|view| view.transport == Transport::LocalOnly) {
+        Ok(SessionStatus { requests_in_flight: Some(0), ..Default::default() })
+    } else {
+        SessionClient::from_session_dir(session_dir)
+            .map_err(|e| e.to_string())
+            .and_then(|c| c.timeout(status_bound).status().map_err(|e| e.to_string()))
+    };
     let (act, status) = (act.as_ref().map_err(String::as_str), status.as_ref().map_err(String::as_str));
     match drain::idle(act, status, now) {
         Idle::Idle | Idle::IdleRuleSkipped => Ready::Idle,

@@ -1254,9 +1254,17 @@ impl Run<'_> {
     fn read_member(&mut self, dir: &Path) -> (Idle, BTreeMap<String, String>) {
         let act: Result<Activity, String> = activity::read(&SessionDir::new(dir.to_path_buf())).map_err(|e| format!("{e:#}"));
         let sid = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let status = match self.probe.status(&sid) {
-            Some(r) => r,
-            None => self.real_status(dir),
+        let local = fs::read(dir.join("view.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .is_some_and(|view| view["transport"] == "local-only");
+        let status = if local {
+            Ok(SessionStatus { requests_in_flight: Some(0), ..Default::default() })
+        } else {
+            match self.probe.status(&sid) {
+                Some(r) => r,
+                None => self.real_status(dir),
+            }
         };
         let idle = drain::idle(act.as_ref().map_err(String::as_str), status.as_ref().map_err(String::as_str), self.probe.now());
         (idle, act.map(|a| a.running).unwrap_or_default())

@@ -308,3 +308,184 @@ await run(false);
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
+
+#[cfg(unix)]
+fn local_mcp_run(h: &common::workspace::Harness, sd: &SessionDir, requests: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut c = h.zygo(&["mcp", "--agent", "claude-code"], &[("ZYGO_SESSION_DIR", sd.root.as_os_str())]);
+    c.current_dir(h.repo()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = c.spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}})).unwrap();
+    writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"})).unwrap();
+    for request in requests {
+        writeln!(input, "{request}").unwrap();
+    }
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn local_mcp_result_work_and_toggles() {
+    use serde_json::json;
+    let h = common::workspace::Harness::no_tmux();
+    let sd = SessionDir::new(h.root().join("local-mcp"));
+    sd.create().unwrap();
+    let mut view = SessionView {
+        session: "local-mcp".into(),
+        transport: Transport::LocalOnly,
+        results: true,
+        work_units: true,
+        compact_tool: true,
+        ..Default::default()
+    };
+    view.save(&sd).unwrap();
+    zygo_plugins::testing::default_set_session(Some(&sd), &["results", "work_units", "compact_tool"]).unwrap();
+    let stored = zygo_results::Store::put(&sd.results(), "Bash", None, b"local result text\n").unwrap();
+    let requests = [
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"result_view","arguments":{"id":stored.id}}}),
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"work_begin","arguments":{"unit":"test:local","round":1,"check":"true","files":[]}}}),
+    ];
+    let replies = local_mcp_run(&h, &sd, &requests);
+    let list = &replies.iter().find(|r| r["id"] == 2).unwrap()["result"]["tools"];
+    let names: Vec<_> = list.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+    assert!(names.contains(&"result_view") && names.contains(&"work_begin"), "{names:?}");
+    assert!(!names.contains(&"mail_send") && !names.contains(&"workspace_down"), "{names:?}");
+    let result = replies.iter().find(|r| r["id"] == 3).unwrap();
+    assert_eq!(result["result"]["content"][0]["text"], "local result text");
+    let work = replies.iter().find(|r| r["id"] == 4).unwrap();
+    assert_ne!(work["result"]["isError"], true, "{work}");
+    view.results = false;
+    view.work_units = false;
+    view.save(&sd).unwrap();
+    let replies = local_mcp_run(&h, &sd, &requests[..1]);
+    let list = &replies.iter().find(|r| r["id"] == 2).unwrap()["result"]["tools"];
+    let names: Vec<_> = list.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+    assert!(!names.contains(&"result_view") && !names.contains(&"work_begin"), "{names:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn local_mail_member_identity() {
+    use common::workspace::{Harness, WS_ID};
+    use serde_json::json;
+    use zygo_core::session_view::{Member, ViewWorkspace};
+    use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind};
+
+    let h = Harness::no_tmux();
+    h.config("[features]\nworkspace_tool = true\n");
+    let agent = "claude-code".parse().unwrap();
+    let members = [("kaaaaaaaa", "alice"), ("kbbbbbbbb", "bob")];
+    h.seed(WS_ID, &mut |w| {
+        w.panes = members
+            .iter()
+            .map(|(key, name)| Pane {
+                key: (*key).into(),
+                name: Some((*name).into()),
+                cwd: h.repo(),
+                kind: PaneKind::Agent(agent),
+                ..Default::default()
+            })
+            .collect();
+        for (key, name) in members {
+            let mut m = MemberRecord::new(agent);
+            m.name = Some(name.into());
+            m.zygo_session = Some(name.into());
+            m.state = MemberState::Running;
+            w.members.insert(key.into(), m);
+        }
+    });
+    let sessions: Vec<_> = members
+        .iter()
+        .map(|(key, name)| {
+            let sd = SessionDir::new(h.root().join(name));
+            sd.create().unwrap();
+            SessionView {
+                session: (*name).into(),
+                transport: Transport::LocalOnly,
+                mail: true,
+                workspace: Some(ViewWorkspace {
+                    member: Member { ws_id: WS_ID.into(), pane: (*key).into(), name: Some((*name).into()), ..Default::default() },
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
+            .save(&sd)
+            .unwrap();
+            zygo_plugins::testing::default_set_session(Some(&sd), &["mail", "workspace_tool"]).unwrap();
+            sd
+        })
+        .collect();
+    let list = local_mcp_run(&h, &sessions[0], &[json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})]);
+    let tools = list.iter().find(|r| r["id"] == 2).unwrap()["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["name"] == "mail_send"));
+    assert!(tools.iter().any(|t| t["name"] == "workspace_down"));
+    let call = |name: &str, args: serde_json::Value| json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":args}});
+    let sent = local_mcp_run(&h, &sessions[0], &[call("mail_send", json!({"to":"bob","subject":"hello","body":"local message"}))]);
+    let text = sent.iter().find(|r| r["id"] == 2).unwrap();
+    assert_ne!(text["result"]["isError"], true, "{text}");
+    let value: serde_json::Value = serde_json::from_str(text["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(value["sent"][0]["to"], "bob", "{value}");
+    let read = local_mcp_run(&h, &sessions[1], &[call("mail_read", json!({}))]);
+    let text = read.iter().find(|r| r["id"] == 2).unwrap();
+    assert_ne!(text["result"]["isError"], true, "{text}");
+    let value: serde_json::Value = serde_json::from_str(text["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(value["messages"][0]["from"], "alice", "{value}");
+    assert_eq!(value["messages"][0]["body"], "local message", "{value}");
+}
+
+#[cfg(unix)]
+#[test]
+fn local_mcp_idle_checks_native_activity_and_proxy_failure() {
+    use std::time::{Duration, SystemTime};
+    use zygo_workspace::{
+        activity::Activity,
+        mail::wake::{ready_at, Ready},
+    };
+    let root = tempfile::tempdir().unwrap();
+    let sd = SessionDir::new(root.path().to_path_buf());
+    let mut view = SessionView { session: "local".into(), transport: Transport::LocalOnly, ..Default::default() };
+    view.save(&sd).unwrap();
+    let mut activity = Activity::default();
+    let save = |activity: &Activity| std::fs::write(sd.activity_json(), serde_json::to_vec(activity).unwrap()).unwrap();
+    save(&activity);
+    assert_eq!(ready_at(root.path(), SystemTime::now(), Duration::from_millis(100)), Ready::Idle);
+    activity.busy = true;
+    save(&activity);
+    assert_eq!(ready_at(root.path(), SystemTime::now(), Duration::from_millis(100)), Ready::Busy);
+    activity.busy = false;
+    activity.tools_running = 1;
+    save(&activity);
+    assert_eq!(ready_at(root.path(), SystemTime::now(), Duration::from_millis(100)), Ready::Busy);
+    activity.tools_running = 0;
+    activity.running.insert("child".into(), "worker".into());
+    save(&activity);
+    assert_eq!(ready_at(root.path(), SystemTime::now(), Duration::from_millis(100)), Ready::Busy);
+    activity.running.clear();
+    save(&activity);
+    view.transport = Transport::Proxy;
+    view.save(&sd).unwrap();
+    assert_eq!(ready_at(root.path(), SystemTime::now(), Duration::from_millis(100)), Ready::Busy);
+}
+
+#[cfg(unix)]
+#[test]
+fn local_mcp_nonmember_excludes_workspace_tools_when_enabled() {
+    use serde_json::json;
+    let h = common::workspace::Harness::no_tmux();
+    h.config("[features]\nworkspace_tool = true\n");
+    let sd = SessionDir::new(h.root().join("nonmember"));
+    sd.create().unwrap();
+    SessionView { session: "nonmember".into(), transport: Transport::LocalOnly, mail: true, ..Default::default() }.save(&sd).unwrap();
+    zygo_plugins::testing::default_set_session(Some(&sd), &["mail", "workspace_tool"]).unwrap();
+    let replies = local_mcp_run(&h, &sd, &[json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})]);
+    let tools = replies.iter().find(|r| r["id"] == 2).unwrap()["result"]["tools"].as_array().unwrap();
+    for name in ["mail_send", "mail_read", "mail_list", "workspace_down"] {
+        assert!(!tools.iter().any(|t| t["name"] == name), "{name}: {tools:?}");
+    }
+}
