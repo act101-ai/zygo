@@ -538,6 +538,8 @@ pub struct Role {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProfileConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<toml::Value>,
     pub overrides: BTreeMap<String, String>,
     pub disabled: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -588,6 +590,8 @@ impl Default for CustomRole {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UserConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1150,6 +1154,8 @@ pub struct LoadoutWindow {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LoadoutPane {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<toml::Value>,
     /// One of [`LOADOUT_KINDS`]; `config check` refuses any other value.
     pub kind: String,
     /// The member name (M§6); config check applies zygo_core::ids::valid_member_name and uniqueness in the loadout.

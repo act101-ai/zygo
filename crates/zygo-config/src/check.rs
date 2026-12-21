@@ -459,7 +459,63 @@ fn roles(cfg: &Config, _: RepositoryLoadout) -> Vec<Violation> {
     }
     v.extend(restore_terminal(cfg));
     v.extend(learn_capture_violations(cfg));
+    v.extend(transport_violations(cfg));
     v
+}
+
+const TRANSPORT_MESSAGE: &str = "must be proxy or local-only";
+
+fn transport_violations(cfg: &Config) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let mut check_value = |path: String, value: &Option<toml::Value>| {
+        if value.as_ref().is_some_and(|v| v.as_str().and_then(|s| s.parse::<zygo_core::Transport>().ok()).is_none()) {
+            out.push(error(path, TRANSPORT_MESSAGE.into()));
+        }
+    };
+    check_value("user.transport".into(), &cfg.user.transport);
+    for (name, profile) in &cfg.profile {
+        check_value(format!("profile.{}.transport", seg(name)), &profile.transport);
+    }
+    for (name, loadout) in &cfg.loadout {
+        for (wi, window) in loadout.window.iter().enumerate() {
+            for (pi, pane) in window.pane.iter().enumerate() {
+                check_value(format!("loadout.{}.window[{wi}].pane[{pi}].transport", seg(name)), &pane.transport);
+            }
+        }
+    }
+    out
+}
+
+/// Check transport in each local table, including values hidden by a higher layer.
+pub fn transport_layer_violations(merged: &crate::layers::Merged) -> Vec<Violation> {
+    let mut out = Vec::new();
+    for (name, table) in [("team", &merged.team_table), ("user", &merged.user_table)] {
+        let mut record = |path: String, value: Option<&toml::Value>| {
+            if value.is_some_and(|v| v.as_str().and_then(|s| s.parse::<zygo_core::Transport>().ok()).is_none()) {
+                out.push(error(path, format!("{TRANSPORT_MESSAGE} ({name} config)")));
+            }
+        };
+        record("user.transport".into(), table.get("user").and_then(|v| v.get("transport")));
+        if let Some(profiles) = table.get("profile").and_then(toml::Value::as_table) {
+            for (profile, value) in profiles {
+                record(format!("profile.{}.transport", seg(profile)), value.get("transport"));
+            }
+        }
+        if let Some(loadouts) = table.get("loadout").and_then(toml::Value::as_table) {
+            for (loadout, value) in loadouts {
+                if let Some(windows) = value.get("window").and_then(toml::Value::as_array) {
+                    for (wi, window) in windows.iter().enumerate() {
+                        if let Some(panes) = window.get("pane").and_then(toml::Value::as_array) {
+                            for (pi, pane) in panes.iter().enumerate() {
+                                record(format!("loadout.{}.window[{wi}].pane[{pi}].transport", seg(loadout)), pane.get("transport"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// D5, D12: `[learn] capture` and `[[loadout.<name>.window.pane]] learn_capture` must be booleans.
