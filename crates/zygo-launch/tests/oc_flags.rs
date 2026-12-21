@@ -92,6 +92,7 @@ fn ctx(fx: &Fx, args: &[&str], yolo: bool) -> LaunchCtx {
             mode: zygo_proxy::session::LaunchMode::Key,
         }),
         config,
+        role_effort: Default::default(),
         view: v,
         effective_role: Some("lead".into()),
         repo: None,

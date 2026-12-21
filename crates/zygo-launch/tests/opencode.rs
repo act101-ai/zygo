@@ -278,6 +278,7 @@ fn ctx(fx: &Fx, f: impl FnOnce(&mut LaunchCtx)) -> LaunchCtx {
             mode: zygo_proxy::session::LaunchMode::Key,
         }),
         config,
+        role_effort: Default::default(),
         view: v,
         effective_role: Some("lead".into()),
         repo: None,

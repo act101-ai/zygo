@@ -100,6 +100,7 @@ fn ctx(fx: &Fx, agent: &str) -> LaunchCtx {
             mode: LaunchMode::Key,
         }),
         config,
+        role_effort: Default::default(),
         view,
         repo: None,
         work: None,

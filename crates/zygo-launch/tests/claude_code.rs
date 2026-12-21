@@ -138,6 +138,7 @@ fn ctx(fx: &Fx, cfg_text: &str) -> LaunchCtx {
         }),
         config,
         view,
+        role_effort: Default::default(),
         effective_role: Some("lead".into()),
         repo: Some("example.com/acme/widgets".into()),
         work: Some(WorkItem {

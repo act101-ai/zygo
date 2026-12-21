@@ -42,6 +42,7 @@ fn rec(id: &str, folder: &Path) -> RestoreRecord {
         name: None,
         transport_override: None,
         style_override: None,
+        role_effort_override: Default::default(),
     }
 }
 

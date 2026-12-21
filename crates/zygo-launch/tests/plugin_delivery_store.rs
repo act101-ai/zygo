@@ -471,6 +471,7 @@ fn opencode_build_lines(fx: &Fx, o: Out, search: &Path) -> Vec<String> {
             mode: zygo_proxy::session::LaunchMode::Key,
         }),
         config,
+        role_effort: Default::default(),
         view,
         effective_role: Some(cfg.config.main_role.clone()),
         cfg,

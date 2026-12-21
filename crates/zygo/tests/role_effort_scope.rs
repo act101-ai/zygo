@@ -338,7 +338,8 @@ fn role_effort_ambiguous_native_resume_refused() {
     std::fs::write(&agent, "#!/bin/sh\nif [ \"$1\" = --version ]; then printf '2.0.0\\n'; exit 0; fi\ntouch \"$HOME/spawned\"\n").unwrap();
     std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
     let store = zygo_core::resume_transport::ResumeTransportStore::new(root.join(".local/state/zygo/resume-transport"));
-    let key = zygo_core::resume_transport::Key::new("opencode", "default", "ses_saved").unwrap();
+    let oc_store = root.join(".local/share/opencode").display().to_string();
+    let key = zygo_core::resume_transport::Key::new("opencode", &oc_store, "ses_saved").unwrap();
     let generation = store.reserve_generation().unwrap();
     store.save_session_overrides(&key, None, None, BTreeMap::from([("code".to_string(), RoleEffort::Low)]), generation).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_zygo"))

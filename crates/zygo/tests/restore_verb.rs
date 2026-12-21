@@ -82,6 +82,7 @@ impl Fx {
             name: None,
             transport_override: None,
             style_override: None,
+            role_effort_override: Default::default(),
         }
     }
 

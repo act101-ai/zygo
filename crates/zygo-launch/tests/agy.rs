@@ -148,6 +148,7 @@ fn context(root: &std::path::Path, name: &str) -> LaunchCtx {
         session_dir,
         transport: Transport::LocalOnly,
         proxy: None,
+        role_effort: Default::default(),
         config,
         view: SessionView::default(),
         effective_role: None,

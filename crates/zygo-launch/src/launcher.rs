@@ -1223,6 +1223,7 @@ impl Session<'_> {
             name: opts.enlist_name.clone(),
             transport_override: opts.transport_override,
             style_override: opts.session_output_style.clone(),
+            role_effort_override: opts.session_role_effort.clone(),
         };
         match crate::restore::Open::write(zygo_core::restore_record::RestoreStore::at(&opts.paths), start) {
             Ok(open) => {
