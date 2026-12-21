@@ -66,3 +66,4 @@ Verify that the remote tag resolves to the verified commit and that the tag-trig
 | 2026-12-20 | T2 attempt 1: use code-writing implementer and migrate existing context constructors and adapter callers (D10); original file list would break existing test compilation and design-only role could not implement. |
 | 2026-12-20 | C1 attempt 2: keep red/green selector allowlist and complete layer selection, validation, list and approval tests; cold compile consumed most command duration, and CLI list lacked repository context (D11). |
 | 2026-12-20 | T2 attempt 2: retain draft recording-child tests; prepare dependencies before scoped test run because cold compilation was stopped before any test executed. |
+| 2026-12-20 | C1 attempt 3: retain failed layer test (missing m:builtin); complete the already-triaged list preservation and resolver before running acceptance again. Implementer stopped after red test. |
