@@ -764,6 +764,12 @@ impl Launcher {
                 client.try_clone().ok().map(|hc| Heartbeat::start(hc, session.clone(), heartbeat_every(&opts), Box::new(move |m| beat_out.line(m))));
         }
         let guard = Finish { sd: sd.clone(), end: Some(end), paths: &opts.paths, _pid: pid };
+        if transport == zygo_core::Transport::LocalOnly
+            && let Err(e) = (SessionView { session: session.clone(), transport, ..Default::default() }).save(&sd)
+        {
+            out.line(&format!("zygo: cannot write the session view: {e}"));
+            return signals::or_stopped(1);
+        }
         // AU34: the session directory exists and the agent is not started; an error does not stop the launch (C6),
         // except `StopLaunch` (W-C9, FIX-32 B3).
         if let Some(call) = on_session

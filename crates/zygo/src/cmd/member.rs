@@ -374,7 +374,9 @@ impl Callback {
                 redaction_content: ov.get("redaction_content").and_then(serde_json::Value::as_bool),
                 learn_capture: ov.get("learn_capture").and_then(serde_json::Value::as_bool),
             };
-            if patch.redaction_content.is_some() || patch.learn_capture.is_some() {
+            if (patch.redaction_content.is_some() || patch.learn_capture.is_some())
+                && !zygo_core::session_view::SessionView::load(sd).is_ok_and(|view| view.transport == zygo_core::Transport::LocalOnly)
+            {
                 let sent = SessionClient::from_session_dir(&sd.root).and_then(|c| c.set_settings(&patch));
                 if let Err(e) = sent {
                     errors.push(format!("session settings: {e}"));
