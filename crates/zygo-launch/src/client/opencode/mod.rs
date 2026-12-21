@@ -650,7 +650,9 @@ impl AgentAdapter for OpenCode {
         let dir = ctx.session_dir.root.join("opencode");
         std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
         let path = serde_json::to_string(zygo)?;
-        write_file(&dir, PLUGIN_FILE, PLUGIN.replacen("__ZYGO_PATH__", &path, 1).as_bytes(), false)?;
+        let style = serde_json::to_string(&ctx.plugins.resolved_style().map(|s| &s.body))?;
+        let plugin = PLUGIN.replacen("__ZYGO_PATH__", &path, 1).replacen("__ZYGO_STYLE__", &style, 1);
+        write_file(&dir, PLUGIN_FILE, plugin.as_bytes(), false)?;
         if !ctx.plugins.is_none() && ctx.plugins.get::<Delivered>().is_none() {
             bail!("OpenCode takes delivered plugins, not a snapshot");
         }

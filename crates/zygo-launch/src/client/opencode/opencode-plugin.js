@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Plugin } from "@opencode/plugin";
 
 const ZYGO = __ZYGO_PATH__;
+const STYLE = __ZYGO_STYLE__;
 // The timer of one `zygo` call (§8.7, C6; OpenCode 2 design V§6.4.2).
 const CALL_MS = 10000;
 // The K2 and K3 window of the session kind (V§6.4.3).
@@ -291,6 +292,14 @@ export default Plugin.define({
       await run("work", payload);
     });
 
+    // Check the active instructions each time: resumed or compacted contexts can be rebuilt.
+    const applyStyle = (event, sessionKind) => {
+      if (!STYLE || !isId(event.sessionID) || sessionKind !== "top" || !Array.isArray(event.system)) return;
+      if (!event.system.some((item) => typeof item?.text === "string" && item.text.includes(STYLE))) {
+        event.system.push({ type: "text", text: STYLE });
+      }
+    };
+
     // Local sessions use session tracking; proxy sessions retain provider and model role selection.
     let local = false;
     try {
@@ -298,6 +307,7 @@ export default Plugin.define({
     } catch {}
     await ctx.session.hook("context", async (event) => {
       const sessionKind = sight(event.sessionID);
+      applyStyle(event, sessionKind);
       const model = event.model;
       if (!model || (!local && model.providerID !== "zygo") || !Array.isArray(event.system)) return;
       const role = process.env.ZYGO_MAIN_ROLE;
@@ -310,7 +320,7 @@ export default Plugin.define({
 
     // V§6.4.7.
     await ctx.session.hook("compaction", async (event) => {
-      sight(event.sessionID);
+      applyStyle(event, sight(event.sessionID));
       const text = await run("pre-compact", { input: { sessionID: event.sessionID }, output: {} });
       if (text && Array.isArray(event.system)) event.system.push({ type: "text", text });
     });

@@ -313,6 +313,63 @@ fn acme(fx: &Fx, styles: &[(&str, &str)]) -> StoredEntry {
 const ENABLE: &str = "[plugins]\nenable = [\"mk:acme\"]\n";
 
 #[test]
+fn opencode_main_context_style() {
+    let fx = fx();
+    acme(&fx, &[("output-styles/a.md", "Style marker.\n")]);
+    let config = format!("{MK}{ENABLE}output_style = \"mk:acme:a\"\n");
+    let out = launch(&fx, Launch { agent: "opencode", ..cc(&config) });
+    let none = launch(&fx, Launch { agent: "opencode", ..cc(&format!("{MK}{ENABLE}output_style = \"none\"\n")) });
+    let driver = r#"
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+const source = readFileSync(process.argv[1], 'utf8').replace('import { Plugin } from "@opencode/plugin";', 'const Plugin = { define: x => x };');
+const plugin = (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
+const hooks = {};
+const ctx = {
+  location: { directory: process.cwd() },
+  tool: { hook: async () => {} },
+  session: { hook: async (name, fn) => { hooks[name] = fn; } },
+  event: { subscribe: async function* () {
+    yield { type: 'session.created', data: { sessionID: 'main' } };
+    yield { type: 'session.created', data: { sessionID: 'child', parentID: 'main' } };
+  } },
+};
+const dispose = await plugin.setup(ctx);
+await new Promise(resolve => setImmediate(resolve));
+const selected = process.argv[2] === 'yes';
+const base = () => [{ type: 'text', text: 'coding instructions' }, { type: 'text', text: 'project instructions' }];
+for (const providerID of ['zygo', 'native']) {
+  for (const sessionID of ['main', 'child']) {
+    const event = { sessionID, model: { providerID, id: 'lead' }, system: base() };
+    const check = () => {
+      assert.deepEqual(event.system.slice(0, 2), base());
+      assert.equal(event.system.filter(x => x.text?.includes('Style marker.')).length, selected && sessionID === 'main' ? 1 : 0);
+    };
+    await hooks.context(event); check();
+    await hooks.context(event); check();
+    if (selected && sessionID === 'main') {
+      event.system = [...base(), { type: 'text', text: 'retained: Style marker.\n' }];
+      await hooks.context(event); check();
+    }
+    event.system = base(); await hooks.context(event); check();
+    event.system = base(); await hooks.compaction(event); check();
+    await hooks.context(event); check();
+  }
+}
+dispose();
+"#;
+    for (session, selected) in [(&out.session, "yes"), (&none.session, "no")] {
+        let result = std::process::Command::new("node")
+            .args(["--input-type=module", "-e", driver])
+            .arg(session.join("opencode/plugins/zygo/index.js"))
+            .arg(selected)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    }
+}
+
+#[test]
 fn approved_style_resolution() {
     for case in ["qualified", "default", "none", "ambiguous", "forced", "missing", "approval", "changed"] {
         let fx = fx();
@@ -445,16 +502,17 @@ fn output_style_explicit_value_wins_over_user_settings() {
 }
 
 #[test]
-fn output_style_opencode_resolves_without_writing_style_text() {
+fn output_style_opencode_writes_only_the_selected_style_in_the_hook() {
     let fx = fx();
     acme(&fx, &[("output-styles/a.md", "Be short.\n")]);
     let o = launch(&fx, Launch { agent: "opencode", ..cc(&format!("{MK}{ENABLE}output_style = \"mk:acme\"\n")) });
     assert!(o.lines.is_empty(), "{:?}", o.lines);
     assert_eq!(o.resolved.as_ref().map(|s| s.body.as_str()), Some("Be short.\n"));
-    assert!(!session_text(&o.session).contains("Be short."));
+    assert!(session_text(&o.session).contains("Be short."));
     assert!(!o.env.iter().any(|(_, v)| v.contains("Be short.")));
     let o = launch(&fx, Launch { agent: "opencode", ..cc(&format!("{MK}{ENABLE}output_style = \"none\"\n")) });
     assert!(o.lines.is_empty(), "{:?}", o.lines);
+    assert!(!session_text(&o.session).contains("Be short."));
 }
 
 #[test]
@@ -539,7 +597,7 @@ fn default_style_opencode_prints_no_style_line() {
         }
         let o = launch(&fx, Launch { agent: "opencode", ..dflt("") });
         assert!(o.style_lines().is_empty(), "{approved}: {:?}", o.lines);
-        assert!(!session_text(&o.session).contains("Be structured."), "{approved}");
+        assert_eq!(session_text(&o.session).contains("Be structured."), approved, "{approved}");
         assert!(!o.env.iter().any(|(_, v)| v.contains("Be structured.")), "{approved}");
     }
 }
