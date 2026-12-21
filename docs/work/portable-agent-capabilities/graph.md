@@ -44,7 +44,7 @@
 | A4 | Retain selected style in AGY main conversation (8 🥟) | A3, C4 | TODO | judgment | native context premise |
 | A5 | Publish versioned native conformance evidence (5 🥟) | A4, C6 | TODO | judgment | — |
 | S1 | Deliver work-size definitions as plugin data (5 🥟) | — | DONE | implementation | c26d59b2; acceptance pass |
-| S2 | Resolve optional sizing at the config layers (8 🥟) | C2 | TODO | implementation | — |
+| S2 | Resolve optional sizing at the config layers (8 🥟) | C2 | IN-PROGRESS | implementation | wt .worktrees/portable-agent-capabilities/S2; attempts=0 |
 | E2 | Resolve and check scoped role effort (8 🥟) | A5, S2 | TODO | implementation | D15, D17 |
 | E3 | Carry scoped role effort through launch and resume (20 🥟) | E2 | TODO | implementation | D17 |
 | E1 | Apply role-specific default effort (20 🥟) | E3 | TODO | implementation | D15, D17; native effort premise |
