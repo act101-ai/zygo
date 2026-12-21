@@ -41,7 +41,7 @@
 | A1 | Launch and resume isolated Antigravity sessions (20 🥟) | T4, C3 | DONE | judgment | 7ea70457; acceptance pass |
 | A2 | Invoke AGY local tools and status callbacks (13 🥟) | A1 | DONE | judgment | 8836703b; acceptance pass |
 | A3 | Deliver AGY mail with proven turn and wake behavior (8 🥟) | A2 | DONE | judgment | 56cc0be6; acceptance pass |
-| A4 | Retain selected style in AGY main conversation (8 🥟) | A3, C4 | IN-PROGRESS | judgment | wt .worktrees/portable-agent-capabilities/A4; attempts=0 |
+| A4 | Retain selected style in AGY main conversation (8 🥟) | A3, C4 | DONE | judgment | d4c101da; acceptance pass |
 | A5 | Publish versioned native conformance evidence (5 🥟) | A4, C6 | TODO | judgment | — |
 | S1 | Deliver work-size definitions as plugin data (5 🥟) | — | DONE | implementation | c26d59b2; acceptance pass |
 | S2 | Resolve optional sizing at the config layers (8 🥟) | C2 | DONE | implementation | b4c91c1e; acceptance pass |
