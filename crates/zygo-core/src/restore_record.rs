@@ -58,6 +58,8 @@ pub struct RestoreRecord {
     pub transport_override: Option<crate::Transport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style_override: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_size_override: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub role_effort_override: BTreeMap<String, crate::RoleEffort>,
 }
@@ -170,6 +172,11 @@ impl RestoreStore {
     /// Stores the explicit next-start style, or clears it.
     pub fn set_style_override(&self, session: &str, style: Option<String>) -> io::Result<bool> {
         self.update(session, |r| r.style_override = style)
+    }
+
+    /// Stores the explicit next-start work size, or clears it.
+    pub fn set_work_size_override(&self, session: &str, work_size: Option<String>) -> io::Result<bool> {
+        self.update(session, |r| r.work_size_override = work_size)
     }
 
     /// Stores the explicit next-start effort for one built-in role without disturbing other overrides.
@@ -299,6 +306,7 @@ mod tests {
             name: None,
             transport_override: None,
             style_override: None,
+            work_size_override: None,
             role_effort_override: BTreeMap::new(),
         }
     }
@@ -335,6 +343,24 @@ mod tests {
         assert_eq!(saved.transport_override, Some(crate::Transport::Proxy));
         assert!(store.set_style_override("style", None).unwrap());
         assert_eq!(store.get("style").unwrap().style_override, None);
+    }
+
+    #[test]
+    fn work_size_override_updates_independently_and_keeps_other_overrides() {
+        let (_dir, store) = store();
+        let mut record = rec("ws");
+        record.transport_override = Some(crate::Transport::LocalOnly);
+        record.style_override = Some("none".into());
+        record.role_effort_override.insert("code".into(), crate::RoleEffort::Low);
+        store.write(&record).unwrap();
+        assert!(store.set_work_size_override("ws", Some("mk:sizing:units".into())).unwrap());
+        let saved = store.get("ws").unwrap();
+        assert_eq!(saved.work_size_override.as_deref(), Some("mk:sizing:units"));
+        assert_eq!(saved.transport_override, Some(crate::Transport::LocalOnly));
+        assert_eq!(saved.style_override.as_deref(), Some("none"));
+        assert_eq!(saved.role_effort_override.get("code"), Some(&crate::RoleEffort::Low));
+        assert!(store.set_work_size_override("ws", None).unwrap());
+        assert_eq!(store.get("ws").unwrap().work_size_override, None);
     }
 
     #[test]

@@ -308,6 +308,7 @@ mod tests {
             name: None,
             transport_override: None,
             style_override: None,
+            work_size_override: None,
             role_effort_override: Default::default(),
         }
     }

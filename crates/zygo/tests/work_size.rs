@@ -393,3 +393,92 @@ fi
     assert!(!out_dir.join("resume-file.json").exists(), "session override none must yield no work-size.json on resume");
     assert_eq!(std::fs::read_to_string(out_dir.join("resume-cli.json")).unwrap(), "null\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn work_size_direct_resume_crash_restore_and_zygo_restore() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = TempDir::new().unwrap();
+    let root = home.path();
+    let p = paths(root);
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    install_sizing_plugin(&p);
+    write(
+        &p.config_file,
+        "[[marketplace]]\nname = 'zygo'\nref = ''\n[[marketplace]]\nname = 'mk'\nsource = '/x/mk'\nref = 'v1'\n[plugins]\nenable = ['mk:sizing']\n",
+    );
+    let zygo = env!("CARGO_BIN_EXE_zygo");
+    let script = format!(
+        "#!/bin/sh\nset -e\nif [ \"$1\" = --version ]; then printf '2.0.0\\n'; exit 0; fi\n\
+         printf '%s' '{{\"input\":{{\"sessionID\":\"ses_ws123\"}},\"output\":{{}}}}' | '{zygo}' hook session-start >/dev/null\n\
+         cp \"$ZYGO_SESSION_DIR/view.json\" '{root}/view-'\"$STEP\"\n\
+         if [ \"$STEP\" = first ]; then\n\
+           '{zygo}' work-size \"$SET_WS\" >/dev/null\n\
+         else\n\
+           cp \"$ZYGO_SESSION_DIR/overrides.json\" '{root}/ov-'\"$STEP\"\n\
+         fi\n\
+         if [ \"$CRASH\" = yes ]; then kill -KILL \"$PPID\"; fi\n",
+        root = root.display(),
+        zygo = zygo,
+    );
+    let agent = bin.join("opencode");
+    std::fs::write(&agent, script).unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // 1. Direct-session resume preserves `zygo work-size none`.
+    for (step, set_ws, args) in [
+        ("first", "none", vec!["opencode", "--transport", "local-only"]),
+        ("resume", "", vec!["opencode", "--transport", "local-only", "--", "--session", "ses_ws123"]),
+    ] {
+        let out = base_cmd(root, &p.config_file)
+            .args(args)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("STEP", step)
+            .env("SET_WS", set_ws)
+            .env("CRASH", "no")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{step}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let resumed_ov: Value = serde_json::from_slice(&std::fs::read(root.join("ov-resume")).unwrap()).unwrap();
+    assert_eq!(resumed_ov["work_size"], "none", "direct resume must preserve session work_size override");
+
+    // 2. Crash restore + `zygo restore` preserves `--work-size` flag and `work_size_override`.
+    let out = base_cmd(root, &p.config_file)
+        .args(["opencode", "--transport", "local-only", "--work-size", "mk:sizing:units"])
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("STEP", "first")
+        .env("SET_WS", "mk:sizing:points")
+        .env("CRASH", "yes")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "crashed launch should not exit 0");
+    let first_view: Value = serde_json::from_slice(&std::fs::read(root.join("view-first")).unwrap()).unwrap();
+    let old_sid = first_view["session"].as_str().unwrap();
+    let rec_path = root.join(".local/state/zygo/restore").join(format!("{old_sid}.json"));
+    let rec_json: Value = serde_json::from_slice(&std::fs::read(&rec_path).unwrap()).unwrap();
+    let flags: Vec<&str> = rec_json["flags"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(flags.windows(2).any(|w| w == ["--work-size", "mk:sizing:units"]), "restore flags missing --work-size: {flags:?}");
+    assert_eq!(rec_json["work_size_override"], "mk:sizing:points", "restore record missing work_size_override: {rec_json}");
+
+    let printed = base_cmd(root, &p.config_file).args(["restore", old_sid]).env("PATH", bin.display().to_string()).output().unwrap();
+    let printed_text = format!("{}{}", String::from_utf8_lossy(&printed.stdout), String::from_utf8_lossy(&printed.stderr));
+    assert!(printed.status.success(), "restore <sid> without tmux failed: {printed_text}");
+    assert!(printed_text.contains("--work-size mk:sizing:units"), "zygo restore must replay --work-size: {printed_text}");
+    assert!(printed_text.contains(&format!("ZYGO_RESTORE_OF={old_sid}")), "zygo restore must set ZYGO_RESTORE_OF: {printed_text}");
+
+    let out = base_cmd(root, &p.config_file)
+        .args(["opencode", "--transport", "local-only", "--work-size", "mk:sizing:units"])
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("STEP", "crashed")
+        .env("SET_WS", "")
+        .env("CRASH", "no")
+        .env("ZYGO_RESTORE_OF", old_sid)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "crash restore launch failed: {}", String::from_utf8_lossy(&out.stderr));
+    let crashed_ov: Value = serde_json::from_slice(&std::fs::read(root.join("ov-crashed")).unwrap()).unwrap();
+    assert_eq!(crashed_ov["work_size"], "mk:sizing:points", "crash restore must preserve work_size_override");
+}

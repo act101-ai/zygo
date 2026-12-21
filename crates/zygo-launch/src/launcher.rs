@@ -413,6 +413,7 @@ impl Launcher {
             if let Some(record) = zygo_core::restore_record::RestoreStore::at(&opts.paths).get(old) {
                 opts.transport_override = record.transport_override.or(opts.transport_override);
                 opts.session_output_style = record.style_override.or(opts.session_output_style);
+                opts.session_work_size = record.work_size_override.or(opts.session_work_size);
                 for (role, effort) in record.role_effort_override {
                     opts.session_role_effort.insert(role, effort);
                 }
@@ -499,6 +500,45 @@ impl Launcher {
                 })();
                 match result {
                     Ok(value) => opts.session_output_style = value,
+                    Err(e) => {
+                        out.line(&format!("zygo: {e}"));
+                        return 2;
+                    }
+                }
+            }
+        }
+        if opts.member.is_none() && opts.session_work_size.is_none() {
+            let (resuming, id) = native_resume(adapter.agent(), &orig_args, opts.agent_session.as_ref());
+            if resuming {
+                let result = (|| -> std::io::Result<Option<String>> {
+                    let client = adapter.agent().spec().id;
+                    let account_can_change = !opts.pool_member
+                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                    if client == "claude-code"
+                        && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
+                        && account_can_change
+                        && resume_store.has_client_work_size_override(client, id.as_deref())?
+                    {
+                        return Err(std::io::Error::other(
+                            "saved work size may belong to another account; use --config-dir and an explicit native session ID",
+                        ));
+                    }
+                    let Some(store) = native_store(adapter.agent(), &opts) else {
+                        if resume_store.has_client_work_size_override(client, id.as_deref())? {
+                            return Err(std::io::Error::other("native store is unknown; use --config-dir and an explicit native session ID"));
+                        }
+                        return Ok(None);
+                    };
+                    match id.as_deref() {
+                        Some(id) => resume_store.get_work_size(&zygo_core::resume_transport::Key::new(client, &store, id)?),
+                        None if resume_store.has_work_size_overrides(client, &store)? => {
+                            Err(std::io::Error::other("saved work size requires an explicit native session ID"))
+                        }
+                        None => Ok(None),
+                    }
+                })();
+                match result {
+                    Ok(value) => opts.session_work_size = value,
                     Err(e) => {
                         out.line(&format!("zygo: {e}"));
                         return 2;
@@ -930,6 +970,13 @@ impl Launcher {
                 out.line(&format!("zygo: cannot save the output style override: {e}"));
             }
         }
+        if let Some(work_size) = &opts.session_work_size {
+            let mut overrides = zygo_core::overrides::Overrides::load(&sd);
+            overrides.work_size = Some(work_size.clone());
+            if let Err(e) = overrides.save(&sd) {
+                out.line(&format!("zygo: cannot save the work size override: {e}"));
+            }
+        }
         if !opts.session_role_effort.is_empty() {
             let mut overrides = zygo_core::overrides::Overrides::load(&sd);
             for (role, effort) in &opts.session_role_effort {
@@ -1059,12 +1106,20 @@ impl Launcher {
         let saved_role_effort = saved.parsed_role_effort();
         let saved_override = saved.transport;
         let saved_style = saved.output_style;
-        let has_saved_overrides = saved_override.is_some() || saved_style.is_some() || !saved_role_effort.is_empty();
+        let saved_work_size = saved.work_size;
+        let has_saved_overrides = saved_override.is_some() || saved_style.is_some() || saved_work_size.is_some() || !saved_role_effort.is_empty();
         let mut retain_restore = false;
         if marks.spawned.get() {
             if let (Some(id), Some(store)) = (agent_session.as_deref(), native_store(adapter.agent(), &opts)) {
                 let result = zygo_core::resume_transport::Key::new(adapter.agent().spec().id, &store, id).and_then(|key| {
-                    resume_store.save_session_overrides(&key, saved_override, saved_style.clone(), saved_role_effort.clone(), generation)
+                    resume_store.save_session_overrides(
+                        &key,
+                        saved_override,
+                        saved_style.clone(),
+                        saved_role_effort.clone(),
+                        saved_work_size.clone(),
+                        generation,
+                    )
                 });
                 if let Err(e) = result {
                     out.line(&format!("zygo: cannot save session overrides: {e}"));
@@ -1160,6 +1215,26 @@ fn native_resume(agent: Agent, args: &[String], session: Option<&AgentSession>) 
         return (true, Some(id.clone()));
     }
     let client = agent.spec().id;
+    if client == "agy" {
+        let mut iter = args.iter();
+        while let Some(arg) = iter.next() {
+            if arg == "--" {
+                break;
+            }
+            if arg == "--continue" || arg == "-c" {
+                return (true, None);
+            }
+            let value = if arg == "--conversation" { iter.next().map(String::as_str) } else { arg.strip_prefix("--conversation=") };
+            if let Some(val) = value {
+                let id = Some(val).filter(|id| native_id(client, id)).map(str::to_owned);
+                return (true, id);
+            }
+            if arg == "--conversation" {
+                return (true, None);
+            }
+        }
+        return (false, None);
+    }
     for occurrence in zygo_workspace::args::occurrences(agent, args) {
         if occurrence.name == "--continue" {
             return (true, None);
@@ -1189,6 +1264,8 @@ fn native_store(agent: Agent, opts: &LaunchOpts) -> Option<String> {
         value("CLAUDE_CONFIG_DIR").or_else(|| value("HOME").map(|p| p.join(".claude")))?
     } else if agent.spec().id == "opencode" {
         value("XDG_DATA_HOME").or_else(|| value("HOME").map(|p| p.join(".local/share")))?.join("opencode")
+    } else if agent.spec().id == "agy" {
+        value("HOME").map(|p| p.join(".gemini/antigravity-cli"))?
     } else {
         return None;
     };
@@ -1229,6 +1306,7 @@ impl Session<'_> {
             name: opts.enlist_name.clone(),
             transport_override: opts.transport_override,
             style_override: opts.session_output_style.clone(),
+            work_size_override: opts.session_work_size.clone(),
             role_effort_override: opts.session_role_effort.clone(),
         };
         match crate::restore::Open::write(zygo_core::restore_record::RestoreStore::at(&opts.paths), start) {
@@ -1656,6 +1734,9 @@ fn launch_flags(opts: &LaunchOpts) -> Vec<String> {
     }
     if let Some(style) = &opts.output_style {
         v.extend(["--output-style".to_string(), style.clone()]);
+    }
+    if let Some(ws) = &opts.work_size {
+        v.extend(["--work-size".to_string(), ws.clone()]);
     }
     for (role, effort) in &opts.role_effort {
         v.extend(["--role-effort".to_string(), format!("{role}={effort}")]);

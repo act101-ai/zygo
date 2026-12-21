@@ -131,6 +131,7 @@ fn role_effort_session_verb_validation_and_retention() {
             name: None,
             transport_override: Some(Transport::LocalOnly),
             style_override: Some("none".into()),
+            work_size_override: None,
             role_effort_override: BTreeMap::new(),
         })
         .unwrap();
@@ -341,7 +342,7 @@ fn role_effort_ambiguous_native_resume_refused() {
     let oc_store = root.join(".local/share/opencode").display().to_string();
     let key = zygo_core::resume_transport::Key::new("opencode", &oc_store, "ses_saved").unwrap();
     let generation = store.reserve_generation().unwrap();
-    store.save_session_overrides(&key, None, None, BTreeMap::from([("code".to_string(), RoleEffort::Low)]), generation).unwrap();
+    store.save_session_overrides(&key, None, None, BTreeMap::from([("code".to_string(), RoleEffort::Low)]), None, generation).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_zygo"))
         .args(["opencode", "--transport", "local-only", "--", "--continue"])
         .env_clear()
@@ -372,7 +373,7 @@ fn role_effort_claude_profile_resume_without_config_dir_refused() {
     let id = "12345678-1234-1234-1234-123456789abc";
     let key = zygo_core::resume_transport::Key::new("claude-code", &root.join(".claude").display().to_string(), id).unwrap();
     let generation = store.reserve_generation().unwrap();
-    store.save_session_overrides(&key, None, None, BTreeMap::from([("code".to_string(), RoleEffort::Low)]), generation).unwrap();
+    store.save_session_overrides(&key, None, None, BTreeMap::from([("code".to_string(), RoleEffort::Low)]), None, generation).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_zygo"))
         .args(["claude", "--transport", "local-only", "--profile", "p2", "--", "--resume", id])
         .env_clear()

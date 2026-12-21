@@ -352,3 +352,58 @@ fn agy_hook_style_pre_invocation_lifecycle() {
     .unwrap();
     assert!(run(main_id, main_id).is_empty());
 }
+
+#[test]
+fn agy_mail_override_saves_closes_restore_and_reloads_on_resume() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let config = root.join("config.toml");
+    std::fs::write(&config, "").unwrap();
+    let id = "11111111-1111-4111-8111-111111111111";
+    let zygo = env!("CARGO_BIN_EXE_zygo");
+    let script = format!(
+        "#!/bin/sh\nset -e\nif [ \"$1\" = --version ]; then printf '1.6.1\\n'; exit 0; fi\n\
+         cp \"$ZYGO_SESSION_DIR/view.json\" '{root}/view-'\"$STEP\"\n\
+         if [ \"$STEP\" = first ]; then\n\
+           '{zygo}' output-style none >/dev/null\n\
+         else\n\
+           cp \"$ZYGO_SESSION_DIR/overrides.json\" '{root}/resumed-overrides.json'\n\
+         fi\n",
+        root = root.display(),
+        zygo = zygo,
+    );
+    let agy_bin = bin.join("agy");
+    std::fs::write(&agy_bin, script).unwrap();
+    std::fs::set_permissions(&agy_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    for step in ["first", "resume"] {
+        let out = Command::new(zygo)
+            .args(["agy", "--", "--conversation", id])
+            .env_clear()
+            .current_dir(root)
+            .env("HOME", root)
+            .env("ZYGO_CONFIG", &config)
+            .env("ZYGO_PREVIEW_CLIENT", "agy")
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("XDG_CONFIG_HOME", root.join(".config"))
+            .env("XDG_DATA_HOME", root.join(".local/share"))
+            .env("XDG_CACHE_HOME", root.join(".cache"))
+            .env("XDG_STATE_HOME", root.join(".local/state"))
+            .env("STEP", step)
+            .output()
+            .unwrap();
+        let combined = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{step}: {combined}");
+        assert!(!combined.contains("missing agent session or native store"), "{step}: {combined}");
+        assert!(!combined.contains("cannot save session overrides"), "{step}: {combined}");
+    }
+
+    let first_view: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("view-first")).unwrap()).unwrap();
+    let restore_store = zygo_core::restore_record::RestoreStore::new(root.join(".local/state/zygo/restore"));
+    assert_eq!(restore_store.get(first_view["session"].as_str().unwrap()), None, "clean exit must close restore record");
+
+    let resumed: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("resumed-overrides.json")).unwrap()).unwrap();
+    assert_eq!(resumed["output_style"], "none", "explicit resume must reload saved AGY override");
+}

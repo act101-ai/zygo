@@ -26,7 +26,10 @@ pub fn verb(ctx: &VerbCtx, args: &[String]) -> anyhow::Result<String> {
     let mut overrides = Overrides::parse(bytes.as_deref());
     overrides.work_size = Some(value.to_string());
     overrides.save(dir)?;
-    let note = if mirror(ctx, dir, Mirror::Overrides).is_err() { NOT_SAVED } else { "" };
+    let restore_error = zygo_core::session_view::SessionView::load(dir).ok().is_some_and(|view| {
+        zygo_core::restore_record::RestoreStore::at(&ctx.paths).set_work_size_override(&view.session, Some(value.to_string())).is_err()
+    });
+    let note = if mirror(ctx, dir, Mirror::Overrides).is_err() || restore_error { NOT_SAVED } else { "" };
     Ok(format!("work size {value} for the next session start{note}"))
 }
 

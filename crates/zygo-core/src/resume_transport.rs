@@ -28,6 +28,8 @@ struct Entry {
     transport: Option<Transport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    work_size: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     role_effort: BTreeMap<String, RoleEffort>,
     generation: u64,
@@ -118,6 +120,20 @@ impl ResumeTransportStore {
         self.locked(|entries| Ok((entries.iter().any(|e| e.key.client == client && id.is_none_or(|id| e.key.id == id) && e.style.is_some()), false)))
     }
 
+    pub fn get_work_size(&self, key: &Key) -> io::Result<Option<String>> {
+        self.locked(|entries| Ok((entries.iter().find(|e| &e.key == key).and_then(|e| e.work_size.clone()), false)))
+    }
+
+    pub fn has_work_size_overrides(&self, client: &str, store: &str) -> io::Result<bool> {
+        self.locked(|entries| Ok((entries.iter().any(|e| e.key.client == client && e.key.store == store && e.work_size.is_some()), false)))
+    }
+
+    pub fn has_client_work_size_override(&self, client: &str, id: Option<&str>) -> io::Result<bool> {
+        self.locked(|entries| {
+            Ok((entries.iter().any(|e| e.key.client == client && id.is_none_or(|id| e.key.id == id) && e.work_size.is_some()), false))
+        })
+    }
+
     pub fn get_role_effort(&self, key: &Key) -> io::Result<BTreeMap<String, RoleEffort>> {
         self.locked(|entries| Ok((entries.iter().find(|e| &e.key == key).map(|e| e.role_effort.clone()).unwrap_or_default(), false)))
     }
@@ -132,26 +148,27 @@ impl ResumeTransportStore {
         })
     }
 
-    /// Save a transport without changing an existing style or role effort choice.
+    /// Save a transport without changing an existing style, work size, or role effort choice.
     pub fn save(&self, key: &Key, transport: Option<Transport>, generation: u64) -> io::Result<()> {
-        self.save_inner(key, transport, None, None, generation)
+        self.save_inner(key, transport, None, None, None, generation)
     }
 
-    /// Save transport and style choices under one lock without changing an existing role effort choice.
+    /// Save transport and style choices under one lock without changing an existing work size or role effort choice.
     pub fn save_choices(&self, key: &Key, transport: Option<Transport>, style: Option<String>, generation: u64) -> io::Result<()> {
-        self.save_inner(key, transport, Some(style), None, generation)
+        self.save_inner(key, transport, Some(style), None, None, generation)
     }
 
-    /// Save transport, style, and role effort choices under one lock. Resets remain as tombstones.
+    /// Save transport, style, role effort, and work size choices under one lock. Resets remain as tombstones.
     pub fn save_session_overrides(
         &self,
         key: &Key,
         transport: Option<Transport>,
         style: Option<String>,
         role_effort: BTreeMap<String, RoleEffort>,
+        work_size: Option<String>,
         generation: u64,
     ) -> io::Result<()> {
-        self.save_inner(key, transport, Some(style), Some(role_effort), generation)
+        self.save_inner(key, transport, Some(style), Some(role_effort), Some(work_size), generation)
     }
 
     fn save_inner(
@@ -160,6 +177,7 @@ impl ResumeTransportStore {
         transport: Option<Transport>,
         style: Option<Option<String>>,
         role_effort: Option<BTreeMap<String, RoleEffort>>,
+        work_size: Option<Option<String>>,
         generation: u64,
     ) -> io::Result<()> {
         self.locked(|entries| {
@@ -174,9 +192,19 @@ impl ResumeTransportStore {
                 if let Some(role_effort) = role_effort {
                     entry.role_effort = role_effort;
                 }
+                if let Some(work_size) = work_size {
+                    entry.work_size = work_size;
+                }
                 entry.generation = generation;
             } else {
-                entries.push(Entry { key: key.clone(), transport, style: style.flatten(), role_effort: role_effort.unwrap_or_default(), generation });
+                entries.push(Entry {
+                    key: key.clone(),
+                    transport,
+                    style: style.flatten(),
+                    work_size: work_size.flatten(),
+                    role_effort: role_effort.unwrap_or_default(),
+                    generation,
+                });
             }
             Ok(((), true))
         })
@@ -197,18 +225,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn resume_work_size_round_trip_and_stale_rejection() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ResumeTransportStore::new(dir.path().to_path_buf());
+        let key = Key::new("claude-code", "/store", "id-1").unwrap();
+        let effort = BTreeMap::from([("code".into(), RoleEffort::Low)]);
+        store
+            .save_session_overrides(&key, Some(Transport::LocalOnly), Some("none".into()), effort.clone(), Some("mk:sizing:units".into()), 2)
+            .unwrap();
+        assert_eq!(store.get_work_size(&key).unwrap().as_deref(), Some("mk:sizing:units"));
+        assert!(store.has_work_size_overrides("claude-code", "/store").unwrap());
+        assert!(store.has_client_work_size_override("claude-code", Some("id-1")).unwrap());
+        assert!(!store.has_work_size_overrides("opencode", "/store").unwrap());
+        // Older generation cannot overwrite.
+        store.save_session_overrides(&key, None, None, BTreeMap::new(), Some("none".into()), 1).unwrap();
+        assert_eq!(store.get_work_size(&key).unwrap().as_deref(), Some("mk:sizing:units"));
+        // save and save_choices preserve work_size.
+        store.save(&key, Some(Transport::Proxy), 3).unwrap();
+        assert_eq!(store.get_work_size(&key).unwrap().as_deref(), Some("mk:sizing:units"));
+        store.save_choices(&key, Some(Transport::Proxy), Some("brief".into()), 4).unwrap();
+        assert_eq!(store.get_work_size(&key).unwrap().as_deref(), Some("mk:sizing:units"));
+        assert_eq!(store.get_role_effort(&key).unwrap(), effort);
+        // Newer reset clears work_size as a tombstone.
+        store.save_session_overrides(&key, None, None, BTreeMap::new(), None, 5).unwrap();
+        assert_eq!(store.get_work_size(&key).unwrap(), None);
+        assert!(!store.has_work_size_overrides("claude-code", "/store").unwrap());
+    }
+
+    #[test]
     fn resume_role_effort_round_trip_and_stale_rejection() {
         let dir = tempfile::tempdir().unwrap();
         let store = ResumeTransportStore::new(dir.path().to_path_buf());
         let key = Key::new("claude", "/store", "id-1").unwrap();
         let effort = BTreeMap::from([("code".into(), RoleEffort::Low)]);
-        store.save_session_overrides(&key, Some(Transport::LocalOnly), Some("none".into()), effort.clone(), 2).unwrap();
+        store.save_session_overrides(&key, Some(Transport::LocalOnly), Some("none".into()), effort.clone(), None, 2).unwrap();
         assert_eq!(store.get_role_effort(&key).unwrap(), effort);
         assert!(store.has_role_effort_overrides("claude", "/store").unwrap());
         assert!(store.has_client_role_effort_override("claude", Some("id-1")).unwrap());
         assert!(!store.has_role_effort_overrides("opencode", "/store").unwrap());
         // Older generation cannot overwrite.
-        store.save_session_overrides(&key, None, None, BTreeMap::from([("code".into(), RoleEffort::High)]), 1).unwrap();
+        store.save_session_overrides(&key, None, None, BTreeMap::from([("code".into(), RoleEffort::High)]), None, 1).unwrap();
         assert_eq!(store.get_role_effort(&key).unwrap(), effort);
         // save_choices preserves role_effort.
         store.save_choices(&key, Some(Transport::Proxy), None, 3).unwrap();

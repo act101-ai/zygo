@@ -44,6 +44,7 @@ pub(crate) struct Start {
     pub name: Option<String>,
     pub transport_override: Option<zygo_core::Transport>,
     pub style_override: Option<String>,
+    pub work_size_override: Option<String>,
     pub role_effort_override: std::collections::BTreeMap<String, zygo_core::RoleEffort>,
 }
 
@@ -87,6 +88,7 @@ impl Open {
             name: s.name,
             transport_override: s.transport_override,
             style_override: s.style_override,
+            work_size_override: s.work_size_override,
             role_effort_override: s.role_effort_override,
         };
         store.write(&rec)?;
@@ -135,6 +137,7 @@ mod tests {
             name: None,
             transport_override: None,
             style_override: None,
+            work_size_override: None,
             role_effort_override: Default::default(),
             agent_pid: None,
         }
