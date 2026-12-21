@@ -42,7 +42,7 @@
 | A3 | Deliver AGY mail with proven turn and wake behavior (8 🥟) | A2 | TODO | judgment | turn and wake premises |
 | A4 | Retain selected style in AGY main conversation (8 🥟) | A3, C4 | TODO | judgment | native context premise |
 | A5 | Publish versioned native conformance evidence (5 🥟) | A4, C6 | TODO | judgment | — |
-| S1 | Deliver work-size definitions as plugin data (5 🥟) | — | IN-PROGRESS | implementation | wt .worktrees/portable-agent-capabilities/S1; attempts=0 |
+| S1 | Deliver work-size definitions as plugin data (5 🥟) | — | DONE | implementation | c26d59b2; acceptance pass |
 | S2 | Resolve optional sizing at the config layers (8 🥟) | C2 | TODO | implementation | — |
 | S3 | Make the selected definition available in the session (13 🥟) | S1, S2, C6, A4 | TODO | judgment | — |
 | S4 | Carry work-size choices through launch, session and resume (20 🥟) | S3 | TODO | judgment | — |
