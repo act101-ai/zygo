@@ -452,22 +452,21 @@ fn mail_member_identity(agent_name: &str) {
     } else {
         Vec::new()
     };
-    let list = local_mcp_run_agent(&h, &sessions[0], agent_name, &[json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})]);
-    let tools = list.iter().find(|r| r["id"] == 2).unwrap()["result"]["tools"].as_array().unwrap();
+    let call = |name: &str, args: serde_json::Value, id: &str| json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":args,"_meta":{"antigravity.google/conversation_id":id,"antigravity.google/root_conversation_id":id}}});
+    let mut requests = vec![json!({"jsonrpc":"2.0","id":3,"method":"tools/list"})];
+    if agent_name == "agy" {
+        let mut wrong = call("mail_send", json!({"to":"bob","subject":"wrong","body":"wrong"}), "22222222-2222-4222-8222-222222222222");
+        wrong["id"] = json!(4);
+        requests.push(wrong);
+    }
+    requests.push(call("mail_send", json!({"to":"bob","subject":"hello","body":"local message"}), identity));
+    let sent = local_mcp_run_agent(&h, &sessions[0], agent_name, &requests);
+    let tools = sent.iter().find(|r| r["id"] == 3).unwrap()["result"]["tools"].as_array().unwrap();
     assert!(tools.iter().any(|t| t["name"] == "mail_send"));
     assert!(tools.iter().any(|t| t["name"] == "workspace_down"));
-    let call = |name: &str, args: serde_json::Value, id: &str| json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":args,"_meta":{"antigravity.google/conversation_id":id,"antigravity.google/root_conversation_id":id}}});
     if agent_name == "agy" {
-        let wrong = call("mail_send", json!({"to":"bob","subject":"wrong","body":"wrong"}), "22222222-2222-4222-8222-222222222222");
-        let reply = local_mcp_run_agent(&h, &sessions[0], agent_name, &[wrong]);
-        assert!(reply.iter().find(|r| r["id"] == 2).unwrap()["error"]["message"].as_str().unwrap().contains("identity rejected"));
+        assert!(sent.iter().find(|r| r["id"] == 4).unwrap()["error"]["message"].as_str().unwrap().contains("identity rejected"));
     }
-    let sent = local_mcp_run_agent(
-        &h,
-        &sessions[0],
-        agent_name,
-        &[call("mail_send", json!({"to":"bob","subject":"hello","body":"local message"}), identity)],
-    );
     let text = sent.iter().find(|r| r["id"] == 2).unwrap();
     assert_ne!(text["result"]["isError"], true, "{text}");
     let value: serde_json::Value = serde_json::from_str(text["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -479,25 +478,47 @@ fn mail_member_identity(agent_name: &str) {
     assert_eq!(value["messages"][0]["from"], "alice", "{value}");
     assert_eq!(value["messages"][0]["body"], "local message", "{value}");
     assert_eq!(value["messages"].as_array().unwrap().len(), 1);
-    if agent_name == "agy" {
-        let sd = SessionDir::new(h.root().join("outsider"));
-        sd.create().unwrap();
-        SessionView { session: "outsider".into(), agent, transport: Transport::LocalOnly, mail: true, ..Default::default() }.save(&sd).unwrap();
-        zygo_plugins::testing::default_set_session(Some(&sd), &["mail", "workspace_tool"]).unwrap();
-        assert!(sd.bind_agy_identity(identity, identity).unwrap());
-        let lock = std::fs::File::create(sd.root.join(zygo_core::session_dir::PID_FILE)).unwrap();
-        lock.lock().unwrap();
-        let replies = local_mcp_run_agent(
-            &h,
-            &sd,
-            agent_name,
-            &[call("mail_send", json!({"to":"bob","subject":"outsider","body":"wrong"}), identity), call("mail_read", json!({}), identity)],
-        );
-        assert!(replies.iter().filter(|r| r["id"] == 2).all(|r| !r["error"].is_null() || r["result"]["isError"] == true), "{replies:?}");
-        assert_eq!(replies.iter().filter(|r| r["id"] == 2).count(), 2);
-        drop(lock);
-    }
     drop(locks);
+}
+
+#[cfg(unix)]
+#[test]
+fn agy_mail_nonmember() {
+    use common::workspace::{Harness, WS_ID};
+    use serde_json::json;
+    use zygo_workspace::state::{MemberRecord, MemberState, Pane, PaneKind};
+
+    let h = Harness::no_tmux();
+    h.config("[features]\nworkspace_tool = true\n");
+    let agent = "agy".parse().unwrap();
+    h.seed(WS_ID, &mut |w| {
+        w.panes = vec![Pane { key: "kbbbbbbbb".into(), name: Some("bob".into()), cwd: h.repo(), kind: PaneKind::Agent(agent), ..Default::default() }];
+        let mut member = MemberRecord::new(agent);
+        member.name = Some("bob".into());
+        member.zygo_session = Some("bob".into());
+        member.state = MemberState::Running;
+        w.members.insert("kbbbbbbbb".into(), member);
+    });
+    let identity = "11111111-1111-4111-8111-111111111111";
+    let sd = SessionDir::new(h.root().join("outsider"));
+    sd.create().unwrap();
+    SessionView { session: "outsider".into(), agent: "agy".parse().unwrap(), transport: Transport::LocalOnly, mail: true, ..Default::default() }
+        .save(&sd)
+        .unwrap();
+    zygo_plugins::testing::default_set_session(Some(&sd), &["mail", "workspace_tool"]).unwrap();
+    assert!(sd.bind_agy_identity(identity, identity).unwrap());
+    let lock = std::fs::File::create(sd.root.join(zygo_core::session_dir::PID_FILE)).unwrap();
+    lock.lock().unwrap();
+    let call = |name: &str, args: serde_json::Value| json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":args,"_meta":{"antigravity.google/conversation_id":identity,"antigravity.google/root_conversation_id":identity}}});
+    let replies = local_mcp_run_agent(
+        &h,
+        &sd,
+        "agy",
+        &[call("mail_send", json!({"to":"bob","subject":"outsider","body":"wrong"})), call("mail_read", json!({}))],
+    );
+    assert!(replies.iter().filter(|r| r["id"] == 2).all(|r| !r["error"].is_null() || r["result"]["isError"] == true), "{replies:?}");
+    assert_eq!(replies.iter().filter(|r| r["id"] == 2).count(), 2);
+    drop(lock);
 }
 
 #[cfg(unix)]
