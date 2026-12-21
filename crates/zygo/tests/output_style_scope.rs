@@ -179,7 +179,13 @@ fn recording_style_resume_inner(client: &str, transport: &str, crash: bool) {
             .env("CRASH", if crash && !resume { "yes" } else { "no" })
             .output()
             .unwrap();
-        assert_eq!(out.status.success(), !(crash && !resume), "stdout: {}\nstderr: {}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(
+            out.status.success(),
+            !(crash && !resume),
+            "stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
         let delivery = root.join(if resume { "delivery-resume" } else { "delivery-first" });
         if client == "claude" {
             let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(delivery.join("settings.json")).unwrap()).unwrap();
