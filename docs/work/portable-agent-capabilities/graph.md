@@ -27,7 +27,7 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| T1 | Resolve and check transport settings (8 🥟) | — | IN-PROGRESS | implementation | wt .worktrees/portable-agent-capabilities/T1; attempts=0 |
+| T1 | Resolve and check transport settings (8 🥟) | — | DONE | implementation | 2c297579; acceptance pass |
 | T2 | Start Claude and OpenCode on the selected transport (20 🥟) | T1 | TODO | judgment | native config isolation premise |
 | T3 | Save next-start transport and resolve it on resume (20 🥟) | T2 | TODO | judgment | normal resume identity premise |
 | T4 | Report and use local session state without a proxy (13 🥟) | T3 | TODO | judgment | native callback premise |
@@ -61,3 +61,4 @@ Verify that the remote tag resolves to the verified commit and that the tag-trig
 | 2026-12-20 | Graph created from design.md. |
 | 2026-12-20 | T1 attempt 1: implement resolver against supplied local tables; previous attempt treated future launch routing order as a blocker for configuration-only acceptance; D6 already decides remote routing precedence. |
 | 2026-12-20 | T1 attempt 2: resolver and raw fields partially implemented; implementer stopped before check integration and complete acceptance cases; continue from partial edits. |
+| 2026-12-20 | S1 attempt 1: use typed TOML metadata via existing parser (D9); YAML text extractor accepted malformed values, despite passing fixture acceptance. |

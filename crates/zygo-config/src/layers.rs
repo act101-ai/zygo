@@ -115,7 +115,7 @@ pub struct Merged {
     /// The user layer as parsed; on the server, its config file.
     pub user_table: Table,
     /// The team layer as served (empty outside serve mode): `build` holds its floors after every merge (§6.1 note 2026-11-20).
-    team_table: Table,
+    pub(crate) team_table: Table,
     table: Table,
     sources: BTreeMap<String, Layer>,
     /// The keys the approved workspace files added (R§8, R§10), source-key form, each with its file. Not a layer.
@@ -1062,6 +1062,56 @@ fn show_leaves(path: Vec<String>, v: Value, out: &mut Vec<(Vec<String>, Value)>)
         }
         v => out.push((path, v)),
     }
+}
+
+fn transport_value(value: &Value) -> Option<zygo_core::Transport> {
+    value.as_str()?.parse().ok()
+}
+
+/// Parse a pane's transport without preventing fallback on invalid input.
+pub fn parse_pane_transport(pane: &crate::schema::LoadoutPane) -> (Option<zygo_core::Transport>, Option<String>) {
+    match pane.transport.as_ref() {
+        None => (None, None),
+        Some(v) => match transport_value(v) {
+            Some(t) => (Some(t), None),
+            None => (None, Some("zygo: loadout pane transport ignored: must be proxy or local-only".into())),
+        },
+    }
+}
+
+/// Resolve transport from local team and user tables, never repository data.
+pub fn resolve_transport(
+    merged: &Merged,
+    client_default: zygo_core::Transport,
+    profile: Option<&str>,
+    pane: Option<zygo_core::Transport>,
+    flag: Option<zygo_core::Transport>,
+    session: Option<zygo_core::Transport>,
+) -> (zygo_core::Transport, Vec<String>) {
+    if let Some(t) = session.or(flag).or(pane) {
+        return (t, Vec::new());
+    }
+    let mut warnings = Vec::new();
+    let tables = [(&merged.user_table, "user"), (&merged.team_table, "team")];
+    if let Some(name) = profile {
+        for (table, layer) in tables {
+            if let Some(v) = value_at(table, &["profile", name, "transport"]) {
+                if let Some(t) = transport_value(v) {
+                    return (t, warnings);
+                }
+                warnings.push(format!("zygo: {layer} profile {} transport ignored: must be proxy or local-only", zygo_core::esc(name)));
+            }
+        }
+    }
+    for (table, layer) in tables {
+        if let Some(v) = value_at(table, &["user", "transport"]) {
+            if let Some(t) = transport_value(v) {
+                return (t, warnings);
+            }
+            warnings.push(format!("zygo: {layer} transport ignored: must be proxy or local-only"));
+        }
+    }
+    (client_default, warnings)
 }
 
 fn is_learn_capture_team_locked(merged: &Merged) -> bool {

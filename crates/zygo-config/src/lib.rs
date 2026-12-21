@@ -22,8 +22,8 @@ pub use builtin_patterns::builtin_patterns;
 pub use check::{check, Severity, Violation};
 pub use features::{Features, RedactionFeatures};
 pub use layers::{
-    load, load_with_builtin, parse_pane_learn_capture, read_team, resolve_learn_capture, resolve_learn_capture_with_warnings, ConfigError, Layer,
-    LoadContext, Merged, Refusal, MODEL_IGNORED, TEAM_FILE,
+    load, load_with_builtin, parse_pane_learn_capture, parse_pane_transport, read_team, resolve_learn_capture, resolve_learn_capture_with_warnings,
+    resolve_transport, ConfigError, Layer, LoadContext, Merged, Refusal, MODEL_IGNORED, TEAM_FILE,
 };
 pub use repo_file::RepoFile;
 pub use schema::*;
