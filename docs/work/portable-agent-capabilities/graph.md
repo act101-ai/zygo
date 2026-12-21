@@ -27,7 +27,7 @@
 
 | ID | Node | Depends | State | Capability | Refs |
 |----|------|---------|-------|------------|------|
-| T1 | Resolve and check transport settings (8 🥟) | — | TODO | implementation | — |
+| T1 | Resolve and check transport settings (8 🥟) | — | IN-PROGRESS | implementation | wt .worktrees/portable-agent-capabilities/T1; attempts=0 |
 | T2 | Start Claude and OpenCode on the selected transport (20 🥟) | T1 | TODO | judgment | native config isolation premise |
 | T3 | Save next-start transport and resolve it on resume (20 🥟) | T2 | TODO | judgment | normal resume identity premise |
 | T4 | Report and use local session state without a proxy (13 🥟) | T3 | TODO | judgment | native callback premise |
