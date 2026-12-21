@@ -186,8 +186,8 @@ fn recording_style_resume_inner(client: &str, transport: &str, crash: bool) {
             assert_eq!(settings.get("outputStyle").and_then(|v| v.as_str()), if resume { None } else { Some("acme:a") });
         } else {
             let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            let notice = "output style mk:acme:a: not applied, OpenCode has no output styles";
-            assert_eq!(output.contains(notice), !resume, "{output}");
+            assert!(!output.contains("OpenCode has no output styles"), "{output}");
+            assert!(!output.contains("output style mk:acme:a: not applied"), "{output}");
             assert!(!contains_style_body(&delivery));
         }
     }
