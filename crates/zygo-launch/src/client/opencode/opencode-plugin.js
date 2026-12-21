@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Plugin } from "@opencode/plugin";
 
 const ZYGO = __ZYGO_PATH__;
@@ -289,14 +291,18 @@ export default Plugin.define({
       await run("work", payload);
     });
 
-    // V§6.4.6, T§7.2: each `zygo/` model; the main role as is, each other case `--event subagent`.
+    // Local sessions use session tracking; proxy sessions retain provider and model role selection.
+    let local = false;
+    try {
+      local = JSON.parse(readFileSync(join(process.env.ZYGO_SESSION_DIR, "view.json"), "utf8")).transport === "local-only";
+    } catch {}
     await ctx.session.hook("context", async (event) => {
-      sight(event.sessionID);
+      const sessionKind = sight(event.sessionID);
       const model = event.model;
-      if (!model || model.providerID !== "zygo" || !Array.isArray(event.system)) return;
+      if (!model || (!local && model.providerID !== "zygo") || !Array.isArray(event.system)) return;
       const role = process.env.ZYGO_MAIN_ROLE;
       const baseModel = typeof model.id === "string" ? model.id.split("@")[0] : "";
-      const extra = role && (model.id === role || baseModel === role) ? [] : ["--event", "subagent"];
+      const extra = (local ? sessionKind === "top" : role && (model.id === role || baseModel === role)) ? [] : ["--event", "subagent"];
       const input = { sessionID: event.sessionID, agent: event.agent, model: { providerID: model.providerID, id: model.id } };
       const text = await run("session-start", { input, output: {} }, extra);
       if (text) event.system.push({ type: "text", text });

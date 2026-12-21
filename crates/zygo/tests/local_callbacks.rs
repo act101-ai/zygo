@@ -210,3 +210,101 @@ fn local_legacy_proxy_without_endpoint_is_not_local() {
     assert_eq!(value["transport"], "proxy");
     assert!(value["session"].as_str().unwrap().contains("unreachable"), "{value}");
 }
+
+#[cfg(unix)]
+#[test]
+fn local_hook_opencode_native_event_replay() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("view.json"), r#"{"transport":"local-only"}"#).unwrap();
+    let script = r#"
+import { EventEmitter } from 'node:events';
+import { readFileSync, writeFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+const calls = [];
+globalThis.fakeSpawn = (_program, args) => {
+  const child = new EventEmitter();
+  child.stdin = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stdout.setEncoding = () => {};
+  child.stdin.end = (text) => {
+    calls.push({args, payload: JSON.parse(text)});
+    queueMicrotask(() => {
+      child.stdout.emit('data', args[1] === 'session-start' ? 'context' : '{}');
+      child.emit('close', 0);
+    });
+  };
+  return child;
+};
+let source = readFileSync(0, 'utf8')
+  .replace('import { spawn } from "node:child_process";', 'const spawn = globalThis.fakeSpawn;')
+  .replace('import { Plugin } from "@opencode/plugin";', 'const Plugin = { define: x => x };')
+  .replace('__ZYGO_PATH__', '"zygo"');
+const plugin = (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
+const flush = async () => { for (let i = 0; i < 12; i++) await new Promise(setImmediate); };
+async function run(local) {
+  writeFileSync(process.env.ZYGO_SESSION_DIR + '/view.json', JSON.stringify({transport: local ? 'local-only' : 'proxy'}));
+  const hooks = {};
+  let deliver;
+  const queue = [];
+  const ctx = {
+    tool: { hook: async (name, fn) => { hooks[name] = fn; } },
+    session: { hook: async (name, fn) => { hooks[name] = fn; }, synthetic: async () => {} },
+    event: { subscribe: () => ({ async *[Symbol.asyncIterator]() {
+      while (true) {
+        if (!queue.length) await new Promise(resolve => { deliver = resolve; });
+        yield queue.shift();
+      }
+    } }) },
+  };
+  const emit = (type, data) => { queue.push({type, data}); if (deliver) { const wake = deliver; deliver = null; wake(); } };
+  const stop = await plugin.setup(ctx);
+  emit('session.created', {sessionID: 'main'});
+  emit('session.created', {sessionID: 'child', parentID: 'main'});
+  await flush();
+  calls.length = 0;
+  for (const [id, provider, model] of [['main', 'native', 'other'], ['child', 'native', 'other'], ['main', 'zygo', 'main'], ['child', 'zygo', 'other']]) {
+    await hooks.context({sessionID: id, model: {providerID: provider, id: model}, system: []});
+  }
+  const contexts = calls.filter(c => c.args[1] === 'session-start');
+  assert.equal(contexts.length, local ? 4 : 2);
+  assert.deepEqual(contexts.map(c => c.args.includes('subagent')), local ? [false, true, false, true] : [false, true]);
+  if (local) {
+    calls.length = 0;
+    emit('session.execution.started', {sessionID: 'main'});
+    await flush();
+    const event = {sessionID: 'main', id: 'call', tool: 'shell', input: {command: 'printf x'}, status: 'success', result: {output: {output: 'native result'}}};
+    await hooks['execute.before'](event);
+    await hooks['execute.after'](event);
+    emit('session.execution.succeeded', {sessionID: 'main'});
+    await flush();
+    const work = calls.find(c => c.args[1] === 'work');
+    assert.equal(work.payload.output.output, 'native result');
+    const events = calls.filter(c => c.args[1] === 'workspace').map(c => c.args[c.args.indexOf('--event') + 1]);
+    assert.deepEqual(events, ['prompt', 'pre-tool', 'tool-end', 'stop']);
+  }
+  stop();
+}
+process.env.ZYGO_WORKSPACE = 'workspace';
+process.env.ZYGO_MAIN_ROLE = 'main';
+await run(true);
+await run(false);
+"#;
+    let mut child = match Command::new("node")
+        .args(["--input-type=module", "-e", script])
+        .env("ZYGO_SESSION_DIR", root.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => panic!("node: {e}"),
+    };
+    child.stdin.take().unwrap().write_all(include_bytes!("../../zygo-launch/src/client/opencode/opencode-plugin.js")).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
