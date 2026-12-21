@@ -1,0 +1,191 @@
+{
+  "client": "opencode",
+  "mechanism": {
+    "main": "model and agents.<primary>.model formatted as zygo/<role>#<effort>",
+    "notes": [
+      "OpenCode v2.4.3 sends output_config.effort natively for #<effort> without requiring providers.zygo.models.<role>.variants.",
+      "Pinned models formatted as zygo/<role>@<provider>#<effort> preserve the provider pin and send output_config.effort.",
+      "agents.<name>.variant and agents.<name>.request.body.output_config.effort have no effect on OpenCode v2.4.3.",
+      "CLI -m zygo/<role>#<effort>, -m zygo/<role>, and user providers.zygo.models.<role>.body.output_config.effort override the inline variant.",
+      "Custom roles, external plugin agents, and local-only sessions without zygo-managed roles are untouched."
+    ],
+    "subagent": "agents.<name>.model formatted as zygo/<role>#<effort>",
+    "title": "agents.title.model formatted as zygo/<role>#<effort> for built-in role"
+  },
+  "min_version": "2.4.3",
+  "observations": {
+    "cli_m_high_overrides_inline_medium": [
+      {
+        "effort": "high",
+        "model": "lead"
+      },
+      {
+        "effort": "medium",
+        "model": "read"
+      }
+    ],
+    "cli_m_low_overrides_inline_medium": [
+      {
+        "effort": "low",
+        "model": "lead"
+      },
+      {
+        "effort": "medium",
+        "model": "read"
+      }
+    ],
+    "cli_m_no_variant_overrides_inline_medium": [
+      {
+        "effort": null,
+        "model": "lead"
+      },
+      {
+        "effort": "medium",
+        "model": "read"
+      }
+    ],
+    "cli_m_pinned_low_overrides_inline_medium": [
+      {
+        "effort": "low",
+        "model": "lead@prov"
+      },
+      {
+        "effort": "medium",
+        "model": "read"
+      }
+    ],
+    "external_agent_untouched": [
+      {
+        "effort": "medium",
+        "model": "lead"
+      },
+      {
+        "effort": "medium",
+        "model": "read"
+      },
+      {
+        "effort": "medium",
+        "model": "lead"
+      },
+      {
+        "effort": null,
+        "model": "lead"
+      },
+      {
+        "effort": "medium",
+        "model": "lead"
+      }
+    ],
+    "main_hash_high": [
+      {
+        "effort": "high",
+        "model": "lead"
+      },
+      {
+        "effort": "medium",
+        "model": "read"
+      }
+    ],
+    "main_hash_low": [
+      {
+        "effort": "low",
+        "model": "lead"
+      },
+      {
+        "effort": "medium",
+        "model": "read"
+      }
+    ],
+    "main_hash_medium": [
+      {
+        "effort": "medium",
+        "model": "lead"
+      },
+      {
+        "effort": "medium",
+        "model": "read"
+      }
+    ],
+    "main_hash_pinned_high": [
+      {
+        "effort": "high",
+        "model": "lead@prov"
+      },
+      {
+        "effort": "medium",
+        "model": "read"
+      }
+    ],
+    "main_no_variant": [
+      {
+        "effort": null,
+        "model": "lead"
+      },
+      {
+        "effort": "medium",
+        "model": "read"
+      }
+    ],
+    "resume_cli_low": [
+      {
+        "effort": "low",
+        "model": "lead"
+      }
+    ],
+    "resume_defaults": [
+      {
+        "effort": "medium",
+        "model": "lead"
+      },
+      {
+        "effort": "medium",
+        "model": "read"
+      },
+      {
+        "effort": "medium",
+        "model": "lead"
+      },
+      {
+        "effort": "high",
+        "model": "triage"
+      },
+      {
+        "effort": "medium",
+        "model": "lead"
+      }
+    ],
+    "subagent_triage_high": [
+      {
+        "effort": "medium",
+        "model": "lead"
+      },
+      {
+        "effort": "medium",
+        "model": "read"
+      },
+      {
+        "effort": "medium",
+        "model": "lead"
+      },
+      {
+        "effort": "high",
+        "model": "triage"
+      },
+      {
+        "effort": "medium",
+        "model": "lead"
+      }
+    ],
+    "user_model_body_high_overrides_inline_medium": [
+      {
+        "effort": "high",
+        "model": "lead"
+      },
+      {
+        "effort": "medium",
+        "model": "read"
+      }
+    ]
+  },
+  "observed_version": "opencode v2.4.3"
+}

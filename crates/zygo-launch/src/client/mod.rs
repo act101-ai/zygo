@@ -33,6 +33,16 @@ pub fn saved_program(env: &Env, program: &str, saved: Option<&Path>, cwd: &Path)
     saved.filter(|p| p.is_file()).map(Path::to_path_buf)
 }
 
+/// The resolved reasoning effort for a built-in role (D15, D17): `ctx.role_effort` when present, else the built-in
+/// default (`high` for `triage`, `medium` for all other built-in roles). Returns `None` for custom or non-built-in
+/// roles so their declarations stay unchanged.
+pub(crate) fn role_effort_for(ctx: &crate::adapter::LaunchCtx, role: &str) -> Option<zygo_core::RoleEffort> {
+    if !zygo_core::role_effort::is_builtin_role(role) {
+        return None;
+    }
+    Some(ctx.role_effort.get(role).copied().unwrap_or_else(|| zygo_core::RoleEffort::default_for(role)))
+}
+
 /// The size limit of `zygo/plugin.toml` (§15.6: every file other than the component).
 const MANIFEST_LIMIT: u64 = 1 << 20;
 

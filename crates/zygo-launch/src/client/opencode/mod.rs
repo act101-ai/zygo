@@ -202,6 +202,15 @@ fn merge_inline(user: &mut Value, zygo: Value) {
     }
 }
 
+/// OpenCode model string for `role`, appending `#<effort>` for built-in roles (D15, D17; verified on OpenCode v2.4.3,
+/// `fixtures/opencode/role-effort.json`). Custom roles stay plain `zygo/<role>`.
+fn role_model(ctx: &LaunchCtx, role: &str) -> String {
+    match crate::client::role_effort_for(ctx, role) {
+        Some(effort) => format!("zygo/{role}#{}", effort.as_str()),
+        None => format!("zygo/{role}"),
+    }
+}
+
 /// The inline config in OpenCode 2's native keys (V§6.2.1): `providers`, `policies`, `agents`, `mcp.servers`, `commands`,
 /// `plugins`, `skills`.
 /// `pick` is the TUI pick of V§6.3.2 (model, agent), as typed: the model goes into `model` and into the model of the
@@ -253,7 +262,11 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: Option<&str>, p
     // V§6.3.2 (premise (c), OpenCode 2.4.3): a pick `zygo/<role>@<provider>` is a model key of its own; OpenCode sends the
     // key as the request model, where the proxy reads the pin.
     let typed = pick.0.as_deref().or_else(|| model_flags(&ctx.args).0);
-    if let Some(key) = typed.and_then(|m| m.strip_prefix("zygo/")).filter(|k| zygo_config::pin::parse(k).provider.is_some_and(|p| !p.is_empty())) {
+    if let Some(key) = typed
+        .and_then(|m| m.strip_prefix("zygo/"))
+        .map(|m| m.split('#').next().unwrap_or(m))
+        .filter(|k| zygo_config::pin::parse(k).provider.is_some_and(|p| !p.is_empty()))
+    {
         if let Some(mut entry) = models.get(&zygo_config::pin::parse(key).model).cloned() {
             entry["name"] = json!(key);
             models.insert(key.to_string(), entry);
@@ -264,7 +277,7 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: Option<&str>, p
     let mut agent = Map::new();
     for (name, role, primary) in BUILTIN {
         if c.roles.contains_key(role) {
-            let mut a = json!({ "model": format!("zygo/{role}") });
+            let mut a = json!({ "model": role_model(ctx, role) });
             if !primary && let Some(n) = cap {
                 a["steps"] = json!(n);
             }
@@ -275,13 +288,13 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: Option<&str>, p
         }
     }
     let title = if c.roles.contains_key("read") { "read" } else { &c.main_role };
-    agent.insert("title".into(), json!({ "model": format!("zygo/{title}") }));
+    agent.insert("title".into(), json!({ "model": role_model(ctx, title) }));
     // ST4 verified (`docs/premises.md`, session text design T§7.2 item 3): `system` is the role prompt only; the
     // plugin's system-prompt transform gives the mechanics text (`--event subagent`).
     let roles = c.roles.iter().map(|(k, r)| (k, &r.description, &r.prompt)).chain(c.custom_roles.iter().map(|(k, r)| (k, &r.description, &r.prompt)));
     for (role, description, prompt) in roles.filter(|(k, _, _)| **k != c.main_role) {
         let key = format!("zygo-{role}");
-        let mut a = json!({ "mode": "subagent", "description": description, "system": prompt, "model": format!("zygo/{role}") });
+        let mut a = json!({ "mode": "subagent", "description": description, "system": prompt, "model": role_model(ctx, role) });
         if let Some(n) = cap {
             a["steps"] = json!(n);
         }
@@ -300,7 +313,7 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: Option<&str>, p
     servers.extend(d.mcp.clone());
     let mut cfg = json!({
         "$schema": "https://opencode.ai/config.json",
-        "model": format!("zygo/{}", c.main_role),
+        "model": role_model(ctx, &c.main_role),
         "policies": [
             { "action": "provider.use", "resource": "*", "effect": "deny" },
             { "action": "provider.use", "resource": "zygo", "effect": "allow" },
@@ -326,7 +339,7 @@ fn inline_config(ctx: &LaunchCtx, zygo: &str, d: &Delivery, key: Option<&str>, p
     } else if let Some(build) = cfg["agents"].as_object_mut().and_then(|a| a.get_mut("build")) {
         // When main_role is neither lead nor plan, OpenCode defaults to `build`; prevent `agents.build.model`
         // from silently overriding `cfg["model"]` with `zygo/lead`.
-        build["model"] = json!(format!("zygo/{}", c.main_role));
+        build["model"] = json!(role_model(ctx, &c.main_role));
     }
     // V§6.3.2 (D61 g): the TUI pick, as typed; with no agent pick and no inline `default_agent`, only `model`.
     let (model, agent) = pick;

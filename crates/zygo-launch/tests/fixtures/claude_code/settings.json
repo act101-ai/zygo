@@ -1,4 +1,4 @@
-{"apiKeyHelper":"<ZYGO> hook token","model":"lead","availableModels":["code","design","lead","read","probe"],
+{"apiKeyHelper":"<ZYGO> hook token","model":"lead","effortLevel":"medium","availableModels":["code","design","lead","read","probe"],
  "modelPicker":{"options":[
   {"model":"code","label":"code","description":"D-code"},
   {"model":"design","label":"design","description":"D-design","behavesAs":"claude-fable-5"},

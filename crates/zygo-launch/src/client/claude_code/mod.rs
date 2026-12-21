@@ -490,6 +490,9 @@ fn agents(ctx: &LaunchCtx, user: Map<String, Value>) -> Value {
     let mut out = Map::new();
     for (role, description, prompt, writes) in roles.filter(|(k, ..)| **k != c.main_role) {
         let mut a = json!({ "description": description, "prompt": format!("{prompt} {mech}"), "model": role });
+        if let Some(effort) = crate::client::role_effort_for(ctx, role) {
+            a["effort"] = json!(effort.as_str());
+        }
         if !writes {
             a["disallowedTools"] = json!(NO_EDIT);
         }
@@ -612,12 +615,52 @@ impl ClaudeCode {
             s["model"] = json!(c.main_role);
             s["availableModels"] = json!(rows.iter().map(|(k, ..)| k).collect::<Vec<_>>());
             s["modelPicker"] = json!({ "options": options });
+            if !self.has_native_effort(ctx) {
+                let main_role = self.picked_role(&ctx.args, c).unwrap_or_else(|| c.main_role.clone());
+                if let Some(effort) = crate::client::role_effort_for(ctx, &main_role) {
+                    s["effortLevel"] = json!(effort.as_str());
+                }
+            }
         }
         // The session selection is applied again after user settings are merged.
         if let Some(v) = ctx.plugins.get::<Snapshot>().and_then(|s| s.output_style.as_ref()) {
             s["outputStyle"] = json!(v);
         }
         s
+    }
+
+    /// Whether an explicit native effort choice is already set outside zygo's `--settings` file: `--effort`,
+    /// `CLAUDE_CODE_EFFORT_LEVEL` in the launch environment, or `effortLevel` / `env.CLAUDE_CODE_EFFORT_LEVEL` in any
+    /// user, project, local, or managed settings file. Verified on Claude Code 2.1.353 (`fixtures/claude-code/role-effort.json`):
+    /// writing `effortLevel` into `--settings` overrides user/project/local settings files, so zygo omits it when any
+    /// of these layers already sets effort.
+    fn has_native_effort(&self, ctx: &LaunchCtx) -> bool {
+        if has_flag(&ctx.args, "--effort") {
+            return true;
+        }
+        let is_effort_env = |k: &str| {
+            if cfg!(windows) {
+                k.eq_ignore_ascii_case("CLAUDE_CODE_EFFORT_LEVEL")
+            } else {
+                k == "CLAUDE_CODE_EFFORT_LEVEL"
+            }
+        };
+        if ctx.env.0.iter().any(|(k, v)| k.to_str().is_some_and(is_effort_env) && !v.is_empty()) {
+            return true;
+        }
+        for (file, _) in self.settings_files(ctx) {
+            let Some(s) = read_object(&file) else { continue };
+            if s.get("effortLevel").is_some_and(|v| !v.is_null()) {
+                return true;
+            }
+            if s.get("env")
+                .and_then(Value::as_object)
+                .is_some_and(|e| e.iter().any(|(k, v)| is_effort_env(k) && v.as_str().is_some_and(|v| !v.is_empty())))
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// The settings files of §8.4 in the order read, each with whether it is the managed file.

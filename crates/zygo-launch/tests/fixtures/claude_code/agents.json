@@ -2,17 +2,20 @@
  "zygo-code": {
   "description": "D-code",
   "prompt": "P-code @MECH@",
-  "model": "code"
+  "model": "code",
+  "effort": "medium"
  },
  "zygo-design": {
   "description": "D-design",
   "prompt": "P-design @MECH@",
-  "model": "design"
+  "model": "design",
+  "effort": "medium"
  },
  "zygo-read": {
   "description": "D-read",
   "prompt": "P-read @MECH@",
   "model": "read",
+  "effort": "medium",
   "disallowedTools": [
    "Edit",
    "Write",
