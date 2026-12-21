@@ -45,6 +45,7 @@ pub enum ColorMode {
 pub enum Outcome {
     #[default]
     Ok,
+    Local,
     Offline,
     Suspended,
     Ended,

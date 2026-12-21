@@ -120,6 +120,33 @@ fn local_controls_refuse_proxy_settings_without_writes() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn local_hud_ignores_proxy_cache_and_keeps_local_fields() {
+    use std::time::{Duration, Instant};
+    use zygo_hooks::statusline::data::collect;
+    use zygo_hooks::statusline::render::Outcome;
+
+    let root = tempfile::tempdir().unwrap();
+    let paths = common::home_paths(root.path());
+    let session = root.path().join("session");
+    std::fs::create_dir(&session).unwrap();
+    SessionView { session: "local-test".into(), transport: Transport::LocalOnly, profile: Some("fast".into()), ..Default::default() }
+        .save(&SessionDir::new(session.clone()))
+        .unwrap();
+    std::fs::write(session.join("statusline.json"), r#"{"v":2,"outcome":"offline","status":{"at":1,"model":"cached-model","spend_usd":42.0,"main_provider_kind":"codex","quota_used_percent":25.0}}"#).unwrap();
+    let env = |key: &str| (key == "ZYGO_WORK").then(|| "local-work".into());
+    let data = collect(Box::new(&b"{}"[..]), &session, &paths, &env, Instant::now() + Duration::from_secs(2), &|_, _| false);
+    assert!(data.status.is_none());
+    assert!(data.quota.is_none());
+    assert!(!data.stale);
+    assert_eq!(data.outcome, Outcome::Local);
+    assert_eq!(data.profile.as_deref(), Some("fast"));
+    assert_eq!(data.work.as_deref(), Some("local-work"));
+    let cache: serde_json::Value = serde_json::from_slice(&std::fs::read(session.join("statusline.json")).unwrap()).unwrap();
+    assert_eq!(cache["retry_at"], 0, "local transport must not fetch status");
+}
+
 #[test]
 fn local_status_reports_known_state() {
     let root = tempfile::tempdir().unwrap();
