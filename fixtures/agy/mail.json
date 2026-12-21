@@ -2,6 +2,7 @@
   "agent": "agy",
   "version": "1.6.1",
   "addressed_send_read": "Not run: native mail calls for two workspace members and wrong-member rejection have not been observed.",
+  "cli_mcp_test": "The agy_mail_member_identity test used two local-only workspace members and no proxy. An identity mismatch was rejected, a member sent a message to the other member, and that member read the message. A session without a workspace member could not send or read. This is a CLI test, not native live evidence.",
   "turn_delivery": "Not verified: A2 did not observe a native lifecycle callback; no mail turn event mapping is established.",
   "idle_wake": "Not verified: no wake of a genuinely idle native member has been observed.",
   "outcome": "Incomplete: explicit member-bound mail, turn delivery and idle wake remain unverified; no proxy fallback or unproven native event mapping is provided."

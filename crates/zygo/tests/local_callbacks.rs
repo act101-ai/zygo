@@ -311,9 +311,14 @@ await run(false);
 
 #[cfg(unix)]
 fn local_mcp_run(h: &common::workspace::Harness, sd: &SessionDir, requests: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    local_mcp_run_agent(h, sd, "claude-code", requests)
+}
+
+#[cfg(unix)]
+fn local_mcp_run_agent(h: &common::workspace::Harness, sd: &SessionDir, agent: &str, requests: &[serde_json::Value]) -> Vec<serde_json::Value> {
     use std::io::Write;
     use std::process::Stdio;
-    let mut c = h.zygo(&["mcp", "--agent", "claude-code"], &[("ZYGO_SESSION_DIR", sd.root.as_os_str())]);
+    let mut c = h.zygo(&["mcp", "--agent", agent], &[("ZYGO_SESSION_DIR", sd.root.as_os_str())]);
     c.current_dir(h.repo()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = c.spawn().unwrap();
     let mut input = child.stdin.take().unwrap();
@@ -372,6 +377,17 @@ fn local_mcp_result_work_and_toggles() {
 #[cfg(unix)]
 #[test]
 fn local_mail_member_identity() {
+    mail_member_identity("claude-code");
+}
+
+#[cfg(unix)]
+#[test]
+fn agy_mail_member_identity() {
+    mail_member_identity("agy");
+}
+
+#[cfg(unix)]
+fn mail_member_identity(agent_name: &str) {
     use common::workspace::{Harness, WS_ID};
     use serde_json::json;
     use zygo_core::session_view::{Member, ViewWorkspace};
@@ -379,7 +395,7 @@ fn local_mail_member_identity() {
 
     let h = Harness::no_tmux();
     h.config("[features]\nworkspace_tool = true\n");
-    let agent = "claude-code".parse().unwrap();
+    let agent = agent_name.parse().unwrap();
     let members = [("kaaaaaaaa", "alice"), ("kbbbbbbbb", "bob")];
     h.seed(WS_ID, &mut |w| {
         w.panes = members
@@ -407,6 +423,7 @@ fn local_mail_member_identity() {
             sd.create().unwrap();
             SessionView {
                 session: (*name).into(),
+                agent,
                 transport: Transport::LocalOnly,
                 mail: true,
                 workspace: Some(ViewWorkspace {
@@ -421,22 +438,66 @@ fn local_mail_member_identity() {
             sd
         })
         .collect();
-    let list = local_mcp_run(&h, &sessions[0], &[json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})]);
+    let identity = "11111111-1111-4111-8111-111111111111";
+    let locks: Vec<_> = if agent_name == "agy" {
+        sessions
+            .iter()
+            .map(|sd| {
+                assert!(sd.bind_agy_identity(identity, identity).unwrap());
+                let file = std::fs::File::create(sd.root.join(zygo_core::session_dir::PID_FILE)).unwrap();
+                file.lock().unwrap();
+                file
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let list = local_mcp_run_agent(&h, &sessions[0], agent_name, &[json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})]);
     let tools = list.iter().find(|r| r["id"] == 2).unwrap()["result"]["tools"].as_array().unwrap();
     assert!(tools.iter().any(|t| t["name"] == "mail_send"));
     assert!(tools.iter().any(|t| t["name"] == "workspace_down"));
-    let call = |name: &str, args: serde_json::Value| json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":args}});
-    let sent = local_mcp_run(&h, &sessions[0], &[call("mail_send", json!({"to":"bob","subject":"hello","body":"local message"}))]);
+    let call = |name: &str, args: serde_json::Value, id: &str| json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":args,"_meta":{"antigravity.google/conversation_id":id,"antigravity.google/root_conversation_id":id}}});
+    if agent_name == "agy" {
+        let wrong = call("mail_send", json!({"to":"bob","subject":"wrong","body":"wrong"}), "22222222-2222-4222-8222-222222222222");
+        let reply = local_mcp_run_agent(&h, &sessions[0], agent_name, &[wrong]);
+        assert!(reply.iter().find(|r| r["id"] == 2).unwrap()["error"]["message"].as_str().unwrap().contains("identity rejected"));
+    }
+    let sent = local_mcp_run_agent(
+        &h,
+        &sessions[0],
+        agent_name,
+        &[call("mail_send", json!({"to":"bob","subject":"hello","body":"local message"}), identity)],
+    );
     let text = sent.iter().find(|r| r["id"] == 2).unwrap();
     assert_ne!(text["result"]["isError"], true, "{text}");
     let value: serde_json::Value = serde_json::from_str(text["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(value["sent"][0]["to"], "bob", "{value}");
-    let read = local_mcp_run(&h, &sessions[1], &[call("mail_read", json!({}))]);
+    let read = local_mcp_run_agent(&h, &sessions[1], agent_name, &[call("mail_read", json!({}), identity)]);
     let text = read.iter().find(|r| r["id"] == 2).unwrap();
     assert_ne!(text["result"]["isError"], true, "{text}");
     let value: serde_json::Value = serde_json::from_str(text["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(value["messages"][0]["from"], "alice", "{value}");
     assert_eq!(value["messages"][0]["body"], "local message", "{value}");
+    assert_eq!(value["messages"].as_array().unwrap().len(), 1);
+    if agent_name == "agy" {
+        let sd = SessionDir::new(h.root().join("outsider"));
+        sd.create().unwrap();
+        SessionView { session: "outsider".into(), agent, transport: Transport::LocalOnly, mail: true, ..Default::default() }.save(&sd).unwrap();
+        zygo_plugins::testing::default_set_session(Some(&sd), &["mail", "workspace_tool"]).unwrap();
+        assert!(sd.bind_agy_identity(identity, identity).unwrap());
+        let lock = std::fs::File::create(sd.root.join(zygo_core::session_dir::PID_FILE)).unwrap();
+        lock.lock().unwrap();
+        let replies = local_mcp_run_agent(
+            &h,
+            &sd,
+            agent_name,
+            &[call("mail_send", json!({"to":"bob","subject":"outsider","body":"wrong"}), identity), call("mail_read", json!({}), identity)],
+        );
+        assert!(replies.iter().filter(|r| r["id"] == 2).all(|r| !r["error"].is_null() || r["result"]["isError"] == true), "{replies:?}");
+        assert_eq!(replies.iter().filter(|r| r["id"] == 2).count(), 2);
+        drop(lock);
+    }
+    drop(locks);
 }
 
 #[cfg(unix)]
