@@ -23,6 +23,23 @@ fn agy_callbacks_native_evidence_keeps_unverified_events_distinct() {
 }
 
 #[test]
+fn agy_mail_unverified_behaviors_are_not_mapped() {
+    let evidence: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/agy/mail.json")).unwrap();
+    assert_eq!(evidence["version"], "1.6.1");
+    assert!(evidence["addressed_send_read"].as_str().unwrap().starts_with("Not run"));
+    assert!(evidence["turn_delivery"].as_str().unwrap().starts_with("Not verified"));
+    assert!(evidence["idle_wake"].as_str().unwrap().starts_with("Not verified"));
+
+    let root = tempfile::tempdir().unwrap();
+    let ctx = context(root.path(), "mail");
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from("zygo"));
+    let child = adapter.build(&ctx).unwrap();
+    let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&child.args[1]).unwrap()).unwrap();
+    assert_eq!(settings.as_object().unwrap().len(), 1);
+    assert!(settings.get("statusLine").is_some());
+}
+
+#[test]
 fn agy_callbacks_repository_registration_schema() {
     let registration: serde_json::Value = serde_json::from_str(include_str!("../../../.agents/mcp_config.json")).unwrap();
     assert_eq!(registration, serde_json::json!({"mcpServers": {"zygo": {"command": "zygo", "args": ["mcp", "--agent", "agy"]}}}));
