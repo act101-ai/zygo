@@ -1,8 +1,8 @@
-# A projected conformance assessment of the Antigravity CLI (K§6.2.1): not a client; `met` has no test evidence.
+# Historical projected assessment of Antigravity CLI 1.5.20 (K§6.2.1), superseded by docs/conformance/agy.toml for live native AGY 1.6.1.
 client = "antigravity"
 name = "Antigravity CLI"
 version = "1.5.20"
-note = "Projected grades: what zygo can implement for agy within the Antigravity terms (clause 6, read 2026-12-03), not what zygo implements. No zygo proxy in agy's model path: 6(a) forbids its OAuth tokens in third-party software and 6(b) a raw model proxy or a changed runtime; no login pool (6(c)). Role routing is by subagent model tier only. Verified locally: agy 1.5.20 --version and --help (--settings is per session). Decision: no-go as a client."
+note = "Historical projected assessment (agy 1.5.20), superseded by docs/conformance/agy.toml for live native AGY 1.6.1. Preserves Antigravity terms rationale (clause 6, read 2026-12-03): no zygo proxy in agy's model path — 6(a) forbids its OAuth tokens in third-party software, 6(b) forbids a raw model proxy or changed runtime, and 6(c) forbids login pools. Role routing is by subagent model tier only. Not a client grade and not backed by live test evidence."
 
 [[cell]]
 capability = "A-1"

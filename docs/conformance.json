@@ -7,6 +7,716 @@
   },
   "clients": [
     {
+      "id": "agy",
+      "name": "Antigravity",
+      "version": "1.6.1",
+      "supported": false,
+      "matrix": {
+        "A-1": {
+          "tier": "core",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/terms/",
+          "missing": [
+            {
+              "criterion": "A-1.1",
+              "text": "Each model request goes to the proxy at the client dialect's prefix.",
+              "reason": "Local-only native client only; Antigravity terms 6(a)/6(b) forbid relaying AGY model traffic through a zygo proxy. Proxy mode is refused before spawn."
+            },
+            {
+              "criterion": "A-1.2",
+              "text": "The credential is the session token, got through the client's key helper; the token is in no argument, no environment row and no file except the session's `token` file (and the `0600` passthrough files of §12.3); passthrough excepted (§12.3).",
+              "reason": "Local-only native client only; Antigravity terms 6(a)/6(b) forbid third-party use of AGY OAuth tokens. No key helper or session token exists for AGY."
+            },
+            {
+              "criterion": "A-1.3",
+              "text": "The client's own login and provider selection are off: no model request goes to a vendor host and no login prompt shows (passthrough excepted).",
+              "reason": "Local-only native client only; AGY keeps its native login and Google model host under terms 6(a)/6(b). zygo does not read login stores or scrape credentials."
+            },
+            {
+              "criterion": "A-1.4",
+              "text": "The key-helper command runs in each shell that the client uses on Linux, macOS and Windows.",
+              "reason": "AGY has no key-helper command; it is local-only and holds its own native authentication under terms 6(a)/6(b)."
+            }
+          ],
+          "na": []
+        },
+        "A-2": {
+          "tier": "core",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/terms/",
+          "missing": [
+            {
+              "criterion": "A-2.1",
+              "text": "`X-Zygo-Session` on each request.",
+              "reason": "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot add X-Zygo-Session."
+            },
+            {
+              "criterion": "A-2.2",
+              "text": "`X-Zygo-Agent-Version` on each request.",
+              "reason": "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot add X-Zygo-Agent-Version."
+            },
+            {
+              "criterion": "A-2.3",
+              "text": "`X-Zygo-Repo` on each request when the session has a repository id.",
+              "reason": "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot add X-Zygo-Repo."
+            },
+            {
+              "criterion": "A-2.4",
+              "text": "`X-Zygo-Work` on each request when a work item is set.",
+              "reason": "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot add X-Zygo-Work."
+            }
+          ],
+          "na": []
+        },
+        "A-5": {
+          "tier": "core",
+          "grade": "partial",
+          "value": 0.3333333333333333,
+          "url": "https://antigravity.google/docs/cli/reference/",
+          "missing": [
+            {
+              "criterion": "A-5.1",
+              "text": "Each zygo setting reaches the client through a per-session mechanism.",
+              "reason": "Only --settings (e.g. statusLine) is per session (fixtures/agy/launch.json); MCP and hooks use fixed repository-owned .agents/ files (D27, D29) because per-session settings reject mcpServers."
+            },
+            {
+              "criterion": "A-5.3",
+              "text": "Each setting that zygo writes is in effect: no user or project file overrides it.",
+              "reason": "Precedence of user-wide hooks, MCP, or plugins merging with repository-owned .agents/ files is not verified on AGY 1.6.1."
+            }
+          ],
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-5.2",
+              "reason": "Live AGY 1.6.1 runs leave user-wide settings unchanged; launches write only per-session settings and use fixed repository-owned .agents/ files (D27, D29) without editing global client config."
+            }
+          ]
+        },
+        "A-6": {
+          "tier": "core",
+          "grade": "full",
+          "value": 1.0,
+          "url": "https://antigravity.google/docs/mcp/",
+          "missing": [],
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-6.1",
+              "reason": "Verified on AGY 1.6.1 via repository-owned .agents/mcp_config.json (D27): live tool calls/replies and mail_send/mail_read run against per-session stdio servers bound to ZYGO_SESSION_DIR; wrong identity is rejected."
+            }
+          ]
+        },
+        "A-8": {
+          "tier": "core",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/hooks/",
+          "missing": [
+            {
+              "criterion": "A-8.1",
+              "text": "The §8.6 session text reaches the main loop at each session start (new, cleared, resumed).",
+              "reason": "SessionText is Unavailable on agy; full §8.6 session text delivery is not implemented or verified (only output-style retention via PreInvocation injectSteps is verified in fixtures/agy/style.json)."
+            },
+            {
+              "criterion": "A-8.2",
+              "text": "The mechanics text (§8.6 item 7) reaches each `zygo-<role>` subagent.",
+              "reason": "Subagent zygo-<role> mechanics text delivery is not implemented or verified on AGY 1.6.1; child contexts receive zero style markers (fixtures/agy/style.json)."
+            }
+          ],
+          "na": []
+        },
+        "A-10": {
+          "tier": "core",
+          "grade": "partial",
+          "value": 0.5,
+          "url": "https://antigravity.google/docs/cli/reference/",
+          "missing": [
+            {
+              "criterion": "A-10.1",
+              "text": "The §8.4 denylist, with the client's rows, is applied to the client's environment.",
+              "reason": "AGY ClientSpec env_deny is empty; native env denylist rows for AGY are not populated or verified across all platforms."
+            }
+          ],
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-10.2",
+              "reason": "Local-only AGY launches issue no proxy session token and pass no URL or token into child config or environment; zygo reads no AGY login store."
+            }
+          ]
+        },
+        "A-13": {
+          "tier": "core",
+          "grade": "partial",
+          "value": 0.5,
+          "url": "https://antigravity.google/docs/cli/reference/",
+          "missing": [
+            {
+              "criterion": "A-13.2",
+              "text": "`zygo doctor` reports the installed version against it.",
+              "reason": "zygo doctor coverage for installed AGY version checks against 1.6.1 is not yet verified by an AGY doctor test."
+            }
+          ],
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-13.1",
+              "reason": "antigravity::SPEC pins min_version = 1.6.1 matching docs/premises.md (D32)."
+            }
+          ]
+        },
+        "A-21": {
+          "tier": "core",
+          "grade": "partial",
+          "value": 0.5,
+          "url": "https://antigravity.google/docs/cli/reference/",
+          "missing": [
+            {
+              "criterion": "A-21.2",
+              "text": "A premise test finds each setting key, flag and environment row that zygo writes in the pinned `--help`, schema or capture.",
+              "reason": "Full help/schema premise coverage for every AGY flag, key, and env row is not yet checked in crates/zygo-launch/tests/premise.rs."
+            }
+          ],
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-21.1",
+              "reason": "Recording stub tests assert AGY launch args, local-only enforcement, fresh/resume isolation, and per-session settings without proxy or server contact."
+            }
+          ]
+        },
+        "A-3": {
+          "tier": "standard",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/cli/reference/",
+          "missing": [
+            {
+              "criterion": "A-3.1",
+              "text": "The picker shows the session's role list.",
+              "reason": "Local-only native client only; terms 6(a)/6(b) forbid proxy routing, so the model picker shows Google models rather than zygo roles."
+            },
+            {
+              "criterion": "A-3.2",
+              "text": "The default model is a role.",
+              "reason": "Local-only native client only; terms 6(a)/6(b) forbid proxy routing, so default models are native Google IDs rather than zygo roles."
+            },
+            {
+              "criterion": "A-3.3",
+              "text": "Each model alias of the client resolves to a role.",
+              "reason": "Local-only native client only; terms 6(a)/6(b) forbid proxy routing; AGY model tiers resolve inside AGY rather than to zygo roles."
+            }
+          ],
+          "na": []
+        },
+        "A-4": {
+          "tier": "standard",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/subagents/",
+          "missing": [
+            {
+              "criterion": "A-4.1",
+              "text": "Each built-in subagent maps to a role.",
+              "reason": "Local-only native client only; no proxy routing under terms 6(a)/6(b) and no verified mapping of built-in AGY subagents to zygo roles."
+            },
+            {
+              "criterion": "A-4.2",
+              "text": "One `zygo-<role>` subagent exists per enabled role, with model `<role>`.",
+              "reason": "Local-only native client only; no proxy routing under terms 6(a)/6(b) and no verified zygo-<role> subagent generation with exact model routing."
+            }
+          ],
+          "na": []
+        },
+        "A-7": {
+          "tier": "standard",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/hooks/",
+          "missing": [
+            {
+              "criterion": "A-7.1",
+              "text": "Shell tool output over the threshold reaches the model as the §10.1 view.",
+              "reason": "Automatic tool-result capture/replacement callback is not verified on AGY 1.6.1 (fixtures/agy/callbacks.json records tool_result_callback not observed)."
+            },
+            {
+              "criterion": "A-7.2",
+              "text": "File-read text output over the threshold, the same.",
+              "reason": "Automatic tool-result capture/replacement callback is not verified on AGY 1.6.1 (fixtures/agy/callbacks.json)."
+            },
+            {
+              "criterion": "A-7.3",
+              "text": "Search and listing tool output, the same.",
+              "reason": "Automatic tool-result capture/replacement callback is not verified on AGY 1.6.1 (fixtures/agy/callbacks.json)."
+            },
+            {
+              "criterion": "A-7.4",
+              "text": "Web-fetch output, the same (`n/a` for a client with no such tool).",
+              "reason": "Automatic tool-result capture/replacement callback is not verified on AGY 1.6.1 (fixtures/agy/callbacks.json)."
+            },
+            {
+              "criterion": "A-7.5",
+              "text": "The view takes the place of the tool's output in the tool's own result, not of an error or a feedback message.",
+              "reason": "Automatic tool-result capture/replacement callback is not verified on AGY 1.6.1 (fixtures/agy/callbacks.json)."
+            },
+            {
+              "criterion": "A-7.6",
+              "text": "Bash tool output reaches the model through output shaping as §10.1 Shaping and O§7.1, O§7.3 and O§7.10 define it, with their exceptions (size view only, view not used, file printer, unsure parse, reuse text, shape = false, isImage, the panic fallback), where §10.1's rules for those cases apply.",
+              "reason": "Output shaping on tool results is not wired or verified on AGY 1.6.1 (fixtures/agy/callbacks.json)."
+            },
+            {
+              "criterion": "A-7.7",
+              "text": "A Bash call that exits with a code that is not 0 reaches the model through output shaping too, with the client's exit-code line, when it sends one, kept first and not counted (output shaping design O§7.12, O§7.13 If PO1 holds).",
+              "reason": "Failed shell result shaping is not wired or verified on AGY 1.6.1 (fixtures/agy/callbacks.json)."
+            },
+            {
+              "criterion": "A-7.8",
+              "text": "The tools `result_view`, `result_search` and `result_tree` are listed to the model of a session with `[features] results` on.",
+              "reason": "No tools/list golden or live AGY 1.6.1 observation verifies result_view, result_search, and result_tree listing on AGY."
+            }
+          ],
+          "na": []
+        },
+        "A-11": {
+          "tier": "standard",
+          "grade": "partial",
+          "value": 0.3333333333333333,
+          "url": "https://antigravity.google/docs/plugins/",
+          "missing": [
+            {
+              "criterion": "A-11.1",
+              "text": "The skills of the session's plugin snapshot load.",
+              "reason": "PluginForm is Unavailable on agy; snapshot plugin skill delivery is not implemented or verified on AGY 1.6.1."
+            },
+            {
+              "criterion": "A-11.2",
+              "text": "The other parts of each snapshot plugin (commands, agents, hooks, MCP servers) load in the client's form.",
+              "reason": "PluginForm is Unavailable on agy; snapshot plugin commands, agents, hooks, and MCP servers are not delivered in AGY form (only fixed repo .agents/ files exist for zygo MCP and hooks)."
+            }
+          ],
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-11.3",
+              "reason": "Verified on AGY 1.6.1 via PreInvocation injectSteps (D31): one main style marker across startup, resume, compaction restore, and post-compaction; project/coding instructions preserved; none gives zero; child receives zero."
+            }
+          ]
+        },
+        "A-12": {
+          "tier": "standard",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/terms/",
+          "missing": [
+            {
+              "criterion": "A-12.1",
+              "text": "`--profile <name>` applies through the session (§11).",
+              "reason": "Local-only native client only; terms 6(a)/6(b) forbid proxy routing, so --profile cannot map roles to models through a proxy for AGY."
+            }
+          ],
+          "na": []
+        },
+        "A-14": {
+          "tier": "standard",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/subagents/",
+          "missing": [
+            {
+              "criterion": "A-14.1",
+              "text": "The main role's prompt opens the session text.",
+              "reason": "SessionText is Unavailable on agy; main role prompt delivery is not implemented or verified on AGY 1.6.1."
+            },
+            {
+              "criterion": "A-14.2",
+              "text": "Each `zygo-<role>` subagent's prompt opens with its role prompt.",
+              "reason": "zygo-<role> subagent prompt delivery is not implemented or verified on AGY 1.6.1."
+            }
+          ],
+          "na": []
+        },
+        "A-16": {
+          "tier": "standard",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/cli/reference/",
+          "missing": [
+            {
+              "criterion": "A-16.1",
+              "text": "The client compacts at the session's soft window (§10.2 signal or a client setting).",
+              "reason": "Local-only native client only; terms 6(a)/6(b) forbid proxy window rewriting and AGY exposes no verified soft compaction window setting."
+            },
+            {
+              "criterion": "A-16.2",
+              "text": "A window change in a live session takes effect with no relaunch.",
+              "reason": "LiveWindow is Refused on agy; no live compaction window change is supported."
+            },
+            {
+              "criterion": "A-16.3",
+              "text": "`zygo compact` works from the client's shell.",
+              "reason": "zygo compact refuses inside an AGY session (LiveWindow::Refused)."
+            }
+          ],
+          "na": []
+        },
+        "A-19": {
+          "tier": "standard",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/hooks/",
+          "missing": [
+            {
+              "criterion": "A-19.1",
+              "text": "`work_begin` is recorded with the calling agent's id (main loop or subagent).",
+              "reason": "Per-subagent work_begin caller attribution is not verified on AGY 1.6.1."
+            },
+            {
+              "criterion": "A-19.2",
+              "text": "Each tool call appends its §13.3 lines.",
+              "reason": "Automatic tool-result capture callback for §13.3 logging is not verified on AGY 1.6.1 (fixtures/agy/callbacks.json records tool_result_callback unverified)."
+            },
+            {
+              "criterion": "A-19.3",
+              "text": "A subagent stop runs the claims guard.",
+              "reason": "No subagent-stop claims guard event is verified on AGY 1.6.1."
+            },
+            {
+              "criterion": "A-19.4",
+              "text": "A guard can refuse a tool call.",
+              "reason": "PreToolUse deny guard behavior is not live-verified on AGY 1.6.1."
+            },
+            {
+              "criterion": "A-19.5",
+              "text": "The tools `work_begin` and `work_verdict` are listed to the model of a session with `[features] work_units` on.",
+              "reason": "No tools/list golden or live AGY 1.6.1 observation verifies work_begin and work_verdict listing on AGY."
+            }
+          ],
+          "na": []
+        },
+        "A-20": {
+          "tier": "standard",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/subagents/",
+          "missing": [
+            {
+              "criterion": "A-20.1",
+              "text": "A `writes = false` role cannot use the edit tools, by definition, not by prompt.",
+              "reason": "writes = false role tool restriction via generated subagent definitions is not implemented or verified on AGY 1.6.1."
+            },
+            {
+              "criterion": "A-20.2",
+              "text": "A role can have a turn cap.",
+              "reason": "No per-role turn cap is implemented or verified on AGY 1.6.1."
+            }
+          ],
+          "na": []
+        },
+        "WA-1": {
+          "tier": "standard",
+          "grade": "full",
+          "value": 1.0,
+          "url": "https://antigravity.google/docs/cli/reference/",
+          "missing": [],
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "WA-1.1",
+              "reason": "Verified on AGY 1.6.1: fresh concurrent launches capture distinct conversation IDs matching session_id (ResumeKind::Capture)."
+            },
+            {
+              "criterion": "WA-1.2",
+              "reason": "Verified on AGY 1.6.1: resumed sessions reopen the same conversation IDs as fresh runs with exit 0."
+            }
+          ]
+        },
+        "WA-2": {
+          "tier": "standard",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/hooks/",
+          "missing": [
+            {
+              "criterion": "WA-2.1",
+              "text": "Turn start.",
+              "reason": "PreInvocation fires before each model invocation including continuations (fixtures/agy/mail.json, fixtures/agy/style.json), not a dedicated turn-start event; TurnEnd stays Unavailable."
+            },
+            {
+              "criterion": "WA-2.2",
+              "text": "Turn end, also for a turn that the user interrupts.",
+              "reason": "Stop fired on normal NO_TOOL_CALL completion (fixtures/agy/mail.json), but user-interrupted turn end was not live-verified on AGY 1.6.1; TurnEnd stays Unavailable."
+            },
+            {
+              "criterion": "WA-2.3",
+              "text": "Subagent start, for each subagent.",
+              "reason": "No dedicated subagent-start event is verified on AGY 1.6.1 (child PreInvocation uses conversationId != rootConversationId in fixtures/agy/style.json)."
+            },
+            {
+              "criterion": "WA-2.4",
+              "text": "Subagent end, for each subagent.",
+              "reason": "No subagent-end event is verified on AGY 1.6.1."
+            },
+            {
+              "criterion": "WA-2.5",
+              "text": "A dispatch block can refuse a subagent call.",
+              "reason": "PreToolUse dispatch block refusing invoke_subagent is not live-verified on AGY 1.6.1."
+            }
+          ],
+          "na": []
+        },
+        "WA-3": {
+          "tier": "standard",
+          "grade": "partial",
+          "value": 0.4,
+          "url": "https://antigravity.google/docs/hooks/",
+          "missing": [
+            {
+              "criterion": "WA-3.2",
+              "text": "While a member with mail on ([features] mail) has unread mail, the main loop gets the line `zygo: <n> new messages; read them with mail_read` at each new turn and at each session start (M§7.2).",
+              "reason": "Unread-mail line delivery at every new turn start and SessionStart is not live-verified separately from the Stop-to-continue replay (fixtures/agy/mail.json)."
+            },
+            {
+              "criterion": "WA-3.3",
+              "text": "After a send, an idle member whose launcher is live and whose pane and workspace match (M§7.3) is woken with the fixed wake text, at most once in the wake gap.",
+              "reason": "Idle wake is unavailable/unverified on AGY 1.6.1 (idle_wake_available: false, turn_end_wiring: Unavailable in fixtures/agy/mail.json). Headless mode exits after Stop; interactive mode was not run past terms prompts."
+            },
+            {
+              "criterion": "WA-3.4",
+              "text": "When mail sync is set up for the workspace, the member's hook events (main-loop start, prompt, turn end, tool end) start the mail sync by the sync gap, and mail that the sync imports from another machine wakes its member as WA-3.3 does (S§8.1, S§10.1, S§11).",
+              "reason": "Mail-sync hook triggering across start/prompt/turn-end/tool-end and cross-machine wake are not live-verified on AGY 1.6.1."
+            }
+          ],
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "WA-3.1",
+              "reason": "Verified on AGY 1.6.1: Stop with continuationActive=false and unread mail returns decision=continue in 24 ms; PreInvocation fires 56.3 ms later in the same run, bob reads reply via mail_read, and final Stop exits 0."
+            },
+            {
+              "criterion": "WA-3.5",
+              "reason": "Verified on AGY 1.6.1: live mail_send and mail_read succeeded and wrong-member mail_list was rejected with -32602; no agy tools/list golden exists yet."
+            }
+          ]
+        },
+        "A-9": {
+          "tier": "extra",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/cli/statusline/",
+          "missing": [
+            {
+              "criterion": "A-9.1",
+              "text": "The profile shows on the client's status surface, or in `zygo status` when the client has no surface.",
+              "reason": "Native AGY statusLine invocation was observed (fixtures/agy/callbacks.json), but zygo status handler integration and identity enforcement are unverified; status_line is false on agy."
+            },
+            {
+              "criterion": "A-9.2",
+              "text": "The work item shows on the client's status surface, or in `zygo status` when the client has no surface.",
+              "reason": "zygo status handler integration and identity enforcement for AGY statusLine are unverified (fixtures/agy/callbacks.json); status_line is false on agy."
+            },
+            {
+              "criterion": "A-9.3",
+              "text": "The context use shows on the client's status surface, or in `zygo status` when the client has no surface.",
+              "reason": "Local-only AGY has no proxy context telemetry and zygo statusLine handler integration is unverified (fixtures/agy/callbacks.json)."
+            },
+            {
+              "criterion": "A-9.4",
+              "text": "The compaction override shows on the client's status surface, or in `zygo status` when the client has no surface.",
+              "reason": "Local-only AGY has no live compaction override and zygo statusLine handler integration is unverified (fixtures/agy/callbacks.json)."
+            },
+            {
+              "criterion": "A-9.5",
+              "text": "The session savings show on the client's status surface, or in `zygo status` when the client has no surface.",
+              "reason": "Local-only AGY has no proxy token/savings telemetry and zygo statusLine handler integration is unverified (fixtures/agy/callbacks.json)."
+            },
+            {
+              "criterion": "A-9.6",
+              "text": "Each status command that zygo writes runs in each shell the client uses.",
+              "reason": "Native statusLine command execution across Linux, macOS, and Windows shells is unverified on AGY 1.6.1; only Linux was probed (fixtures/agy/callbacks.json)."
+            },
+            {
+              "criterion": "A-9.7",
+              "text": "When T§2.2 gives a start (the member's first start, the pending start, or the session's own start), the session run time shows on the client's status surface, or in `zygo status` when the client has no surface; with no start it is not shown (T§2.1, T§2.2, T§2.4, T§2.5; §17 `zygo status`).",
+              "reason": "zygo statusLine handler integration for AGY is unverified (fixtures/agy/callbacks.json); status_line is false on agy."
+            },
+            {
+              "criterion": "A-9.8",
+              "text": "The progress of the active plan (done and total rows, the running and the blocked rows) shows on the client's status surface, or in `zygo status` when the client has no surface.",
+              "reason": "zygo statusLine handler integration for AGY is unverified (fixtures/agy/callbacks.json); status_line is false on agy."
+            },
+            {
+              "criterion": "A-9.9",
+              "text": "The status sentence that the lead reports, and its age, show on the client's status surface, or in `zygo status` when the client has no surface.",
+              "reason": "zygo statusLine handler integration for AGY is unverified (fixtures/agy/callbacks.json); status_line is false on agy."
+            },
+            {
+              "criterion": "A-9.10",
+              "text": "The user's line 1 layout, icon set and colors apply to the client's status surface.",
+              "reason": "Line-1 layout, icon set, and colors are not verified through AGY's native statusLine handler (fixtures/agy/callbacks.json)."
+            },
+            {
+              "criterion": "A-9.11",
+              "text": "The `plan_status` tool is listed to the model of a session with `[features] work_units` on.",
+              "reason": "No tools/list golden or live AGY 1.6.1 observation verifies plan_status listing on AGY."
+            },
+            {
+              "criterion": "A-9.12",
+              "text": "The seven-day subscription quota that is left shows on the client's status surface when the main role's provider is a subscription (`claude` or `codex`).",
+              "reason": "Local-only AGY has no proxy quota telemetry and no verified zygo statusLine handler (fixtures/agy/callbacks.json)."
+            }
+          ],
+          "na": []
+        },
+        "A-17": {
+          "tier": "extra",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/mcp/",
+          "missing": [
+            {
+              "criterion": "A-17.1",
+              "text": "The `compact` tool is listed to the model.",
+              "reason": "lists_compact_tool is false on agy; the compact MCP tool is not listed to AGY."
+            },
+            {
+              "criterion": "A-17.2",
+              "text": "A call of it compacts the calling conversation (§10.2.3 trigger 2).",
+              "reason": "Local-only native client only; terms 6(a)/6(b) forbid proxy SSE rewrite and no native hook or MCP compaction trigger is verified."
+            }
+          ],
+          "na": []
+        },
+        "A-18": {
+          "tier": "extra",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/hooks/",
+          "missing": [
+            {
+              "criterion": "A-18.1",
+              "text": "zygo's keep/drop text (§10.6) reaches the client's compaction.",
+              "reason": "No pre-compaction hook event exists or is verified on AGY 1.6.1; CHECKPOINT appears only in the transcript after compaction (fixtures/agy/style.json)."
+            },
+            {
+              "criterion": "A-18.2",
+              "text": "The text names the session's open units at the time of the compaction.",
+              "reason": "No pre-compaction hook event exists or is verified on AGY 1.6.1 (fixtures/agy/style.json)."
+            }
+          ],
+          "na": []
+        },
+        "A-22": {
+          "tier": "extra",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/cli/reference/",
+          "missing": [
+            {
+              "criterion": "A-22.1",
+              "text": "A newer zygo release that the background check found shows on the client's status surface, or in `zygo status` and the launcher's exit line when the client has no surface.",
+              "reason": "zygo update notice rendering on AGY's status surface or exit line is not verified end-to-end (status_line is false on agy)."
+            },
+            {
+              "criterion": "A-22.2",
+              "text": "The descriptor's `announces_own_updates` fact is measured by a premise under a zygo launch.",
+              "reason": "announces_own_updates is false as an unmeasured default; no live update-notice premise has been run on AGY 1.6.1."
+            },
+            {
+              "criterion": "A-22.3",
+              "text": "A newer client release reaches the user from exactly one party: the client (fact true) or zygo (flag on).",
+              "reason": "release_source is None and no live update-notice premise has been run on AGY 1.6.1."
+            }
+          ],
+          "na": []
+        },
+        "A-23": {
+          "tier": "extra",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/hooks/",
+          "missing": [
+            {
+              "criterion": "A-23.1",
+              "text": "A typed `/zygo:<verb>` line runs the verb, and the line does not reach the model.",
+              "reason": "No /zygo:<verb> prompt-intercept hook is implemented or verified on AGY 1.6.1."
+            }
+          ],
+          "na": []
+        },
+        "WA-4": {
+          "tier": "extra",
+          "grade": "none",
+          "value": 0.0,
+          "url": "https://antigravity.google/docs/mcp/",
+          "missing": [
+            {
+              "criterion": "WA-4.1",
+              "text": "The `workspace_down` tool is listed to the model of a pane member with `[features] workspace_tool` on.",
+              "reason": "No live AGY 1.6.1 workspace_down call or agy tools/list golden exists yet; only CLI test agy_mail_member_identity checks it is listed."
+            }
+          ],
+          "na": []
+        }
+      },
+      "rollup": {
+        "core": {
+          "full": 1,
+          "partial": 4,
+          "none": 3,
+          "na": 0,
+          "met": 5,
+          "applicable": 20
+        },
+        "standard": {
+          "full": 1,
+          "partial": 2,
+          "none": 9,
+          "na": 0,
+          "met": 5,
+          "applicable": 41
+        },
+        "extra": {
+          "full": 0,
+          "partial": 0,
+          "none": 6,
+          "na": 0,
+          "met": 0,
+          "applicable": 21
+        },
+        "total": {
+          "full": 2,
+          "partial": 6,
+          "none": 18,
+          "na": 0,
+          "met": 10,
+          "applicable": 82
+        },
+        "bar": {
+          "verdict": "below bar",
+          "failing": [
+            "A-1",
+            "A-2",
+            "A-5",
+            "A-8",
+            "A-10",
+            "A-13",
+            "A-21"
+          ],
+          "exceptions": []
+        },
+        "release": "below bar"
+      },
+      "score": {
+        "total": 22,
+        "core": 35,
+        "standard": 14,
+        "extra": 0
+      }
+    },
+    {
       "id": "claude-code",
       "name": "Claude Code",
       "version": "2.1.332",
@@ -130,7 +840,13 @@
           "value": 1.0,
           "url": "https://code.claude.com/docs/en/plugins",
           "missing": [],
-          "na": []
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-11.3",
+              "reason": "Named session-copied style with keep-coding-instructions verified across startup, resume, and automatic compaction in both proxy and local-only settings on Claude Code 2.1.332 (C5 loopback recorder, not the full proxy pipeline)."
+            }
+          ]
         },
         "A-12": {
           "tier": "standard",
@@ -219,7 +935,13 @@
               "reason": "Windows without Git Bash runs the statusLine command in PowerShell, which needs & before a quoted path; zygo writes the double-quoted path, and CI runs the command only in Git Bash"
             }
           ],
-          "na": []
+          "na": [],
+          "met_reasons": [
+            {
+              "criterion": "A-9.1",
+              "reason": "Proxy is default; in local-only mode zygo status [--json] reports transport: local-only and known local session state with no unavailable usage, cost, token, or quota fields (T4)."
+            }
+          ]
         },
         "A-17": {
           "tier": "extra",
@@ -466,7 +1188,7 @@
             {
               "criterion": "A-11.3",
               "text": "The output style that the zygo config selects, or with no key the default style, applies to the main conversation (plugin sources design PS§6.6).",
-              "reason": "OpenCode has no output style; a style that the config names gives one launch line (plugin sources design PS§6.7)"
+              "reason": "OpenCode has no output style; a style that the config names gives one launch line (plugin sources design PS§6.7). C6 verified standalone 2.4.3 hook retention on a loopback mock (fixtures/opencode/style-retention.json), not a full zygo launch."
             }
           ],
           "na": []
@@ -596,6 +1318,12 @@
               "criterion": "A-9.6",
               "text": "Each status command that zygo writes runs in each shell the client uses.",
               "reason": "zygo writes no status command for OpenCode: the OpenCode launch has no status-line setting, and the A-9 values show in zygo status"
+            }
+          ],
+          "met_reasons": [
+            {
+              "criterion": "A-9.1",
+              "reason": "Proxy is default; in local-only mode zygo status [--json] reports transport: local-only and known local session state with no unavailable usage, cost, token, or quota fields (T4)."
             }
           ]
         },
@@ -1396,7 +2124,7 @@
         "extra": 55
       },
       "assessment": true,
-      "note": "Projected grades: what zygo can implement for agy within the Antigravity terms (clause 6, read 2026-12-03), not what zygo implements. No zygo proxy in agy's model path: 6(a) forbids its OAuth tokens in third-party software and 6(b) a raw model proxy or a changed runtime; no login pool (6(c)). Role routing is by subagent model tier only. Verified locally: agy 1.5.20 --version and --help (--settings is per session). Decision: no-go as a client."
+      "note": "Historical projected assessment (agy 1.5.20), superseded by docs/conformance/agy.toml for live native AGY 1.6.1. Preserves Antigravity terms rationale (clause 6, read 2026-12-03): no zygo proxy in agy's model path — 6(a) forbids its OAuth tokens in third-party software, 6(b) forbids a raw model proxy or changed runtime, and 6(c) forbids login pools. Role routing is by subagent model tier only. Not a client grade and not backed by live test evidence."
     }
   ]
 }

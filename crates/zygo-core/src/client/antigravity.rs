@@ -9,7 +9,7 @@ pub(super) static SPEC: ClientSpec = ClientSpec {
     verb: "agy",
     config_dir: ".antigravity",
     install_hint: "zygo: agy was not found on PATH; install Antigravity",
-    min_version: "0.0.0",
+    min_version: "1.6.1",
     max_version: None,
     refuse_below: None,
     supported: false,

@@ -245,7 +245,8 @@ evidence = ["test:crates/zygo-launch/tests/claude_code.rs::settings_env_agents_a
 [[grade]]
 criterion = "A-9.1"
 status = "met"
-evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::worktree_git_marks_model_profile", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec"]
+evidence = ["test:crates/zygo-hooks/tests/statusline_render.rs::worktree_git_marks_model_profile", "test:crates/zygo-launch/tests/stub_launch.rs::claude_code_flags_settings_agents_and_mcp_match_the_spec", "test:crates/zygo/tests/local_callbacks.rs::local_status_reports_known_state"]
+reason = "Proxy is default; in local-only mode zygo status [--json] reports transport: local-only and known local session state with no unavailable usage, cost, token, or quota fields (T4)."
 
 [[grade]]
 criterion = "A-9.2"
@@ -326,7 +327,8 @@ evidence = ["test:crates/zygo-launch/tests/claude_code.rs::settings_env_agents_a
 [[grade]]
 criterion = "A-11.3"
 status = "met"
-evidence = ["test:crates/zygo-launch/tests/output_style.rs::output_style_user_key_writes_the_client_value", "test:crates/zygo-launch/tests/output_style.rs::default_style_after_approval_writes_output_style_and_no_line", "test:crates/zygo-plugins/tests/style.rs::style_snapshot_with_no_forced_file_writes_each_style_file", "premise:docs/premises.md#PP1"]
+evidence = ["test:crates/zygo-launch/tests/output_style.rs::output_style_user_key_writes_the_client_value", "test:crates/zygo-launch/tests/output_style.rs::default_style_after_approval_writes_output_style_and_no_line", "test:crates/zygo-plugins/tests/style.rs::style_snapshot_with_no_forced_file_writes_each_style_file", "premise:docs/premises.md#PP1", "fixture:fixtures/claude-code/style-retention.json"]
+reason = "Named session-copied style with keep-coding-instructions verified across startup, resume, and automatic compaction in both proxy and local-only settings on Claude Code 2.1.332 (C5 loopback recorder, not the full proxy pipeline)."
 
 [[grade]]
 criterion = "A-12.1"

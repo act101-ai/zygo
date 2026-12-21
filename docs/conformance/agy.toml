@@ -1,0 +1,527 @@
+client = "agy"
+name = "Antigravity"
+version = "1.6.1"
+
+[[cell]]
+capability = "A-1"
+url = "https://antigravity.google/terms/"
+
+[[cell]]
+capability = "A-2"
+url = "https://antigravity.google/terms/"
+
+[[cell]]
+capability = "A-3"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-4"
+url = "https://antigravity.google/docs/subagents/"
+
+[[cell]]
+capability = "A-5"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-6"
+url = "https://antigravity.google/docs/mcp/"
+
+[[cell]]
+capability = "A-7"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "A-8"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "A-9"
+url = "https://antigravity.google/docs/cli/statusline/"
+
+[[cell]]
+capability = "A-10"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-11"
+url = "https://antigravity.google/docs/plugins/"
+
+[[cell]]
+capability = "A-12"
+url = "https://antigravity.google/terms/"
+
+[[cell]]
+capability = "A-13"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-14"
+url = "https://antigravity.google/docs/subagents/"
+
+[[cell]]
+capability = "A-16"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-17"
+url = "https://antigravity.google/docs/mcp/"
+
+[[cell]]
+capability = "A-18"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "A-19"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "A-20"
+url = "https://antigravity.google/docs/subagents/"
+
+[[cell]]
+capability = "A-21"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-22"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "A-23"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "WA-1"
+url = "https://antigravity.google/docs/cli/reference/"
+
+[[cell]]
+capability = "WA-2"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "WA-3"
+url = "https://antigravity.google/docs/hooks/"
+
+[[cell]]
+capability = "WA-4"
+url = "https://antigravity.google/docs/mcp/"
+
+[[grade]]
+criterion = "A-1.1"
+status = "not-met"
+reason = "Local-only native client only; Antigravity terms 6(a)/6(b) forbid relaying AGY model traffic through a zygo proxy. Proxy mode is refused before spawn."
+
+[[grade]]
+criterion = "A-1.2"
+status = "not-met"
+reason = "Local-only native client only; Antigravity terms 6(a)/6(b) forbid third-party use of AGY OAuth tokens. No key helper or session token exists for AGY."
+
+[[grade]]
+criterion = "A-1.3"
+status = "not-met"
+reason = "Local-only native client only; AGY keeps its native login and Google model host under terms 6(a)/6(b). zygo does not read login stores or scrape credentials."
+
+[[grade]]
+criterion = "A-1.4"
+status = "not-met"
+reason = "AGY has no key-helper command; it is local-only and holds its own native authentication under terms 6(a)/6(b)."
+
+[[grade]]
+criterion = "A-2.1"
+status = "not-met"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot add X-Zygo-Session."
+
+[[grade]]
+criterion = "A-2.2"
+status = "not-met"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot add X-Zygo-Agent-Version."
+
+[[grade]]
+criterion = "A-2.3"
+status = "not-met"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot add X-Zygo-Repo."
+
+[[grade]]
+criterion = "A-2.4"
+status = "not-met"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxying model requests, so zygo cannot add X-Zygo-Work."
+
+[[grade]]
+criterion = "A-3.1"
+status = "not-met"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxy routing, so the model picker shows Google models rather than zygo roles."
+
+[[grade]]
+criterion = "A-3.2"
+status = "not-met"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxy routing, so default models are native Google IDs rather than zygo roles."
+
+[[grade]]
+criterion = "A-3.3"
+status = "not-met"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxy routing; AGY model tiers resolve inside AGY rather than to zygo roles."
+
+[[grade]]
+criterion = "A-4.1"
+status = "not-met"
+reason = "Local-only native client only; no proxy routing under terms 6(a)/6(b) and no verified mapping of built-in AGY subagents to zygo roles."
+
+[[grade]]
+criterion = "A-4.2"
+status = "not-met"
+reason = "Local-only native client only; no proxy routing under terms 6(a)/6(b) and no verified zygo-<role> subagent generation with exact model routing."
+
+[[grade]]
+criterion = "A-5.1"
+status = "not-met"
+reason = "Only --settings (e.g. statusLine) is per session (fixtures/agy/launch.json); MCP and hooks use fixed repository-owned .agents/ files (D27, D29) because per-session settings reject mcpServers."
+
+[[grade]]
+criterion = "A-5.2"
+status = "met"
+evidence = ["fixture:fixtures/agy/launch.json", "premise:docs/premises.md#AGY1", "test:crates/zygo-launch/tests/agy.rs::agy_launch_builds_private_independent_settings"]
+reason = "Live AGY 1.6.1 runs leave user-wide settings unchanged; launches write only per-session settings and use fixed repository-owned .agents/ files (D27, D29) without editing global client config."
+
+[[grade]]
+criterion = "A-5.3"
+status = "not-met"
+reason = "Precedence of user-wide hooks, MCP, or plugins merging with repository-owned .agents/ files is not verified on AGY 1.6.1."
+
+[[grade]]
+criterion = "A-6.1"
+status = "met"
+evidence = ["fixture:fixtures/agy/callbacks.json", "fixture:fixtures/agy/mail.json", "premise:docs/premises.md#AGY2", "test:crates/zygo-launch/tests/agy.rs::agy_callbacks_repository_registration_schema"]
+reason = "Verified on AGY 1.6.1 via repository-owned .agents/mcp_config.json (D27): live tool calls/replies and mail_send/mail_read run against per-session stdio servers bound to ZYGO_SESSION_DIR; wrong identity is rejected."
+
+[[grade]]
+criterion = "A-7.1"
+status = "not-met"
+reason = "Automatic tool-result capture/replacement callback is not verified on AGY 1.6.1 (fixtures/agy/callbacks.json records tool_result_callback not observed)."
+
+[[grade]]
+criterion = "A-7.2"
+status = "not-met"
+reason = "Automatic tool-result capture/replacement callback is not verified on AGY 1.6.1 (fixtures/agy/callbacks.json)."
+
+[[grade]]
+criterion = "A-7.3"
+status = "not-met"
+reason = "Automatic tool-result capture/replacement callback is not verified on AGY 1.6.1 (fixtures/agy/callbacks.json)."
+
+[[grade]]
+criterion = "A-7.4"
+status = "not-met"
+reason = "Automatic tool-result capture/replacement callback is not verified on AGY 1.6.1 (fixtures/agy/callbacks.json)."
+
+[[grade]]
+criterion = "A-7.5"
+status = "not-met"
+reason = "Automatic tool-result capture/replacement callback is not verified on AGY 1.6.1 (fixtures/agy/callbacks.json)."
+
+[[grade]]
+criterion = "A-7.6"
+status = "not-met"
+reason = "Output shaping on tool results is not wired or verified on AGY 1.6.1 (fixtures/agy/callbacks.json)."
+
+[[grade]]
+criterion = "A-7.7"
+status = "not-met"
+reason = "Failed shell result shaping is not wired or verified on AGY 1.6.1 (fixtures/agy/callbacks.json)."
+
+[[grade]]
+criterion = "A-7.8"
+status = "not-met"
+reason = "No tools/list golden or live AGY 1.6.1 observation verifies result_view, result_search, and result_tree listing on AGY."
+
+[[grade]]
+criterion = "A-8.1"
+status = "not-met"
+reason = "SessionText is Unavailable on agy; full §8.6 session text delivery is not implemented or verified (only output-style retention via PreInvocation injectSteps is verified in fixtures/agy/style.json)."
+
+[[grade]]
+criterion = "A-8.2"
+status = "not-met"
+reason = "Subagent zygo-<role> mechanics text delivery is not implemented or verified on AGY 1.6.1; child contexts receive zero style markers (fixtures/agy/style.json)."
+
+[[grade]]
+criterion = "A-9.1"
+status = "not-met"
+reason = "Native AGY statusLine invocation was observed (fixtures/agy/callbacks.json), but zygo status handler integration and identity enforcement are unverified; status_line is false on agy."
+
+[[grade]]
+criterion = "A-9.2"
+status = "not-met"
+reason = "zygo status handler integration and identity enforcement for AGY statusLine are unverified (fixtures/agy/callbacks.json); status_line is false on agy."
+
+[[grade]]
+criterion = "A-9.3"
+status = "not-met"
+reason = "Local-only AGY has no proxy context telemetry and zygo statusLine handler integration is unverified (fixtures/agy/callbacks.json)."
+
+[[grade]]
+criterion = "A-9.4"
+status = "not-met"
+reason = "Local-only AGY has no live compaction override and zygo statusLine handler integration is unverified (fixtures/agy/callbacks.json)."
+
+[[grade]]
+criterion = "A-9.5"
+status = "not-met"
+reason = "Local-only AGY has no proxy token/savings telemetry and zygo statusLine handler integration is unverified (fixtures/agy/callbacks.json)."
+
+[[grade]]
+criterion = "A-9.6"
+status = "not-met"
+reason = "Native statusLine command execution across Linux, macOS, and Windows shells is unverified on AGY 1.6.1; only Linux was probed (fixtures/agy/callbacks.json)."
+
+[[grade]]
+criterion = "A-9.7"
+status = "not-met"
+reason = "zygo statusLine handler integration for AGY is unverified (fixtures/agy/callbacks.json); status_line is false on agy."
+
+[[grade]]
+criterion = "A-9.8"
+status = "not-met"
+reason = "zygo statusLine handler integration for AGY is unverified (fixtures/agy/callbacks.json); status_line is false on agy."
+
+[[grade]]
+criterion = "A-9.9"
+status = "not-met"
+reason = "zygo statusLine handler integration for AGY is unverified (fixtures/agy/callbacks.json); status_line is false on agy."
+
+[[grade]]
+criterion = "A-9.10"
+status = "not-met"
+reason = "Line-1 layout, icon set, and colors are not verified through AGY's native statusLine handler (fixtures/agy/callbacks.json)."
+
+[[grade]]
+criterion = "A-9.11"
+status = "not-met"
+reason = "No tools/list golden or live AGY 1.6.1 observation verifies plan_status listing on AGY."
+
+[[grade]]
+criterion = "A-9.12"
+status = "not-met"
+reason = "Local-only AGY has no proxy quota telemetry and no verified zygo statusLine handler (fixtures/agy/callbacks.json)."
+
+[[grade]]
+criterion = "A-10.1"
+status = "not-met"
+reason = "AGY ClientSpec env_deny is empty; native env denylist rows for AGY are not populated or verified across all platforms."
+
+[[grade]]
+criterion = "A-10.2"
+status = "met"
+evidence = ["fixture:fixtures/agy/launch.json", "test:crates/zygo-launch/tests/agy.rs::agy_launch_builds_private_independent_settings"]
+reason = "Local-only AGY launches issue no proxy session token and pass no URL or token into child config or environment; zygo reads no AGY login store."
+
+[[grade]]
+criterion = "A-11.1"
+status = "not-met"
+reason = "PluginForm is Unavailable on agy; snapshot plugin skill delivery is not implemented or verified on AGY 1.6.1."
+
+[[grade]]
+criterion = "A-11.2"
+status = "not-met"
+reason = "PluginForm is Unavailable on agy; snapshot plugin commands, agents, hooks, and MCP servers are not delivered in AGY form (only fixed repo .agents/ files exist for zygo MCP and hooks)."
+
+[[grade]]
+criterion = "A-11.3"
+status = "met"
+evidence = ["fixture:fixtures/agy/style.json", "premise:docs/premises.md#AGY4", "test:crates/zygo-launch/tests/agy.rs::agy_style_compaction_checkpoint_restores_dropped_style", "test:crates/zygo-launch/tests/agy.rs::agy_style_child_subagent_receives_zero_markers", "test:crates/zygo-launch/tests/agy.rs::agy_style_none_emits_zero_markers_and_clears_stale_file"]
+reason = "Verified on AGY 1.6.1 via PreInvocation injectSteps (D31): one main style marker across startup, resume, compaction restore, and post-compaction; project/coding instructions preserved; none gives zero; child receives zero."
+
+[[grade]]
+criterion = "A-12.1"
+status = "not-met"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxy routing, so --profile cannot map roles to models through a proxy for AGY."
+
+[[grade]]
+criterion = "A-13.1"
+status = "met"
+evidence = ["test:crates/zygo-config/tests/builtin.rs::minimum_agent_versions_match_premises"]
+reason = "antigravity::SPEC pins min_version = 1.6.1 matching docs/premises.md (D32)."
+
+[[grade]]
+criterion = "A-13.2"
+status = "not-met"
+reason = "zygo doctor coverage for installed AGY version checks against 1.6.1 is not yet verified by an AGY doctor test."
+
+[[grade]]
+criterion = "A-14.1"
+status = "not-met"
+reason = "SessionText is Unavailable on agy; main role prompt delivery is not implemented or verified on AGY 1.6.1."
+
+[[grade]]
+criterion = "A-14.2"
+status = "not-met"
+reason = "zygo-<role> subagent prompt delivery is not implemented or verified on AGY 1.6.1."
+
+[[grade]]
+criterion = "A-16.1"
+status = "not-met"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxy window rewriting and AGY exposes no verified soft compaction window setting."
+
+[[grade]]
+criterion = "A-16.2"
+status = "not-met"
+reason = "LiveWindow is Refused on agy; no live compaction window change is supported."
+
+[[grade]]
+criterion = "A-16.3"
+status = "not-met"
+reason = "zygo compact refuses inside an AGY session (LiveWindow::Refused)."
+
+[[grade]]
+criterion = "A-17.1"
+status = "not-met"
+reason = "lists_compact_tool is false on agy; the compact MCP tool is not listed to AGY."
+
+[[grade]]
+criterion = "A-17.2"
+status = "not-met"
+reason = "Local-only native client only; terms 6(a)/6(b) forbid proxy SSE rewrite and no native hook or MCP compaction trigger is verified."
+
+[[grade]]
+criterion = "A-18.1"
+status = "not-met"
+reason = "No pre-compaction hook event exists or is verified on AGY 1.6.1; CHECKPOINT appears only in the transcript after compaction (fixtures/agy/style.json)."
+
+[[grade]]
+criterion = "A-18.2"
+status = "not-met"
+reason = "No pre-compaction hook event exists or is verified on AGY 1.6.1 (fixtures/agy/style.json)."
+
+[[grade]]
+criterion = "A-19.1"
+status = "not-met"
+reason = "Per-subagent work_begin caller attribution is not verified on AGY 1.6.1."
+
+[[grade]]
+criterion = "A-19.2"
+status = "not-met"
+reason = "Automatic tool-result capture callback for §13.3 logging is not verified on AGY 1.6.1 (fixtures/agy/callbacks.json records tool_result_callback unverified)."
+
+[[grade]]
+criterion = "A-19.3"
+status = "not-met"
+reason = "No subagent-stop claims guard event is verified on AGY 1.6.1."
+
+[[grade]]
+criterion = "A-19.4"
+status = "not-met"
+reason = "PreToolUse deny guard behavior is not live-verified on AGY 1.6.1."
+
+[[grade]]
+criterion = "A-19.5"
+status = "not-met"
+reason = "No tools/list golden or live AGY 1.6.1 observation verifies work_begin and work_verdict listing on AGY."
+
+[[grade]]
+criterion = "A-20.1"
+status = "not-met"
+reason = "writes = false role tool restriction via generated subagent definitions is not implemented or verified on AGY 1.6.1."
+
+[[grade]]
+criterion = "A-20.2"
+status = "not-met"
+reason = "No per-role turn cap is implemented or verified on AGY 1.6.1."
+
+[[grade]]
+criterion = "A-21.1"
+status = "met"
+evidence = ["test:crates/zygo-launch/tests/agy.rs::agy_launch_recording_fresh_and_resume", "test:crates/zygo-launch/tests/agy.rs::agy_launch_recording_refuses_proxy_and_server", "test:crates/zygo-launch/tests/agy.rs::agy_launch_recording_simultaneous_sessions"]
+reason = "Recording stub tests assert AGY launch args, local-only enforcement, fresh/resume isolation, and per-session settings without proxy or server contact."
+
+[[grade]]
+criterion = "A-21.2"
+status = "not-met"
+reason = "Full help/schema premise coverage for every AGY flag, key, and env row is not yet checked in crates/zygo-launch/tests/premise.rs."
+
+[[grade]]
+criterion = "A-22.1"
+status = "not-met"
+reason = "zygo update notice rendering on AGY's status surface or exit line is not verified end-to-end (status_line is false on agy)."
+
+[[grade]]
+criterion = "A-22.2"
+status = "not-met"
+reason = "announces_own_updates is false as an unmeasured default; no live update-notice premise has been run on AGY 1.6.1."
+
+[[grade]]
+criterion = "A-22.3"
+status = "not-met"
+reason = "release_source is None and no live update-notice premise has been run on AGY 1.6.1."
+
+[[grade]]
+criterion = "A-23.1"
+status = "not-met"
+reason = "No /zygo:<verb> prompt-intercept hook is implemented or verified on AGY 1.6.1."
+
+[[grade]]
+criterion = "WA-1.1"
+status = "met"
+evidence = ["fixture:fixtures/agy/launch.json", "premise:docs/premises.md#AGY1", "test:crates/zygo-launch/tests/agy.rs::agy_launch_uses_native_resume_without_preassignment"]
+reason = "Verified on AGY 1.6.1: fresh concurrent launches capture distinct conversation IDs matching session_id (ResumeKind::Capture)."
+
+[[grade]]
+criterion = "WA-1.2"
+status = "met"
+evidence = ["fixture:fixtures/agy/launch.json", "premise:docs/premises.md#AGY1", "test:crates/zygo-launch/tests/agy.rs::agy_launch_recording_fresh_and_resume"]
+reason = "Verified on AGY 1.6.1: resumed sessions reopen the same conversation IDs as fresh runs with exit 0."
+
+[[grade]]
+criterion = "WA-2.1"
+status = "not-met"
+reason = "PreInvocation fires before each model invocation including continuations (fixtures/agy/mail.json, fixtures/agy/style.json), not a dedicated turn-start event; TurnEnd stays Unavailable."
+
+[[grade]]
+criterion = "WA-2.2"
+status = "not-met"
+reason = "Stop fired on normal NO_TOOL_CALL completion (fixtures/agy/mail.json), but user-interrupted turn end was not live-verified on AGY 1.6.1; TurnEnd stays Unavailable."
+
+[[grade]]
+criterion = "WA-2.3"
+status = "not-met"
+reason = "No dedicated subagent-start event is verified on AGY 1.6.1 (child PreInvocation uses conversationId != rootConversationId in fixtures/agy/style.json)."
+
+[[grade]]
+criterion = "WA-2.4"
+status = "not-met"
+reason = "No subagent-end event is verified on AGY 1.6.1."
+
+[[grade]]
+criterion = "WA-2.5"
+status = "not-met"
+reason = "PreToolUse dispatch block refusing invoke_subagent is not live-verified on AGY 1.6.1."
+
+[[grade]]
+criterion = "WA-3.1"
+status = "met"
+evidence = ["fixture:fixtures/agy/mail.json", "premise:docs/premises.md#AGY3", "test:crates/zygo/tests/agy_launch.rs::agy_hook_native_turn_replay_with_unread_mail"]
+reason = "Verified on AGY 1.6.1: Stop with continuationActive=false and unread mail returns decision=continue in 24 ms; PreInvocation fires 56.3 ms later in the same run, bob reads reply via mail_read, and final Stop exits 0."
+
+[[grade]]
+criterion = "WA-3.2"
+status = "not-met"
+reason = "Unread-mail line delivery at every new turn start and SessionStart is not live-verified separately from the Stop-to-continue replay (fixtures/agy/mail.json)."
+
+[[grade]]
+criterion = "WA-3.3"
+status = "not-met"
+reason = "Idle wake is unavailable/unverified on AGY 1.6.1 (idle_wake_available: false, turn_end_wiring: Unavailable in fixtures/agy/mail.json). Headless mode exits after Stop; interactive mode was not run past terms prompts."
+
+[[grade]]
+criterion = "WA-3.4"
+status = "not-met"
+reason = "Mail-sync hook triggering across start/prompt/turn-end/tool-end and cross-machine wake are not live-verified on AGY 1.6.1."
+
+[[grade]]
+criterion = "WA-3.5"
+status = "met"
+evidence = ["fixture:fixtures/agy/mail.json", "premise:docs/premises.md#AGY3", "test:crates/zygo/tests/local_callbacks.rs::agy_mail_member_identity"]
+reason = "Verified on AGY 1.6.1: live mail_send and mail_read succeeded and wrong-member mail_list was rejected with -32602; no agy tools/list golden exists yet."
+
+[[grade]]
+criterion = "WA-4.1"
+status = "not-met"
+reason = "No live AGY 1.6.1 workspace_down call or agy tools/list golden exists yet; only CLI test agy_mail_member_identity checks it is listed."
