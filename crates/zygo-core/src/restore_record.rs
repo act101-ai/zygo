@@ -55,6 +55,8 @@ pub struct RestoreRecord {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transport_override: Option<crate::Transport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_override: Option<String>,
 }
 
 /// The folder of the records.
@@ -160,6 +162,11 @@ impl RestoreStore {
     /// Stores the explicit next-start transport.
     pub fn set_transport_override(&self, session: &str, transport: crate::Transport) -> io::Result<bool> {
         self.update(session, |r| r.transport_override = Some(transport))
+    }
+
+    /// Stores the explicit next-start style, or clears it.
+    pub fn set_style_override(&self, session: &str, style: Option<String>) -> io::Result<bool> {
+        self.update(session, |r| r.style_override = style)
     }
 
     /// Stores the agent session id. False when the session has no record.
@@ -281,6 +288,7 @@ mod tests {
             agent_token: None,
             name: None,
             transport_override: None,
+            style_override: None,
         }
     }
 
@@ -302,6 +310,20 @@ mod tests {
         }
         let r: RestoreRecord = serde_json::from_value(v).unwrap();
         assert_eq!((r.flags, r.resuming, r.agent_pid, r.agent_token), (vec![], None, None, None));
+    }
+
+    #[test]
+    fn style_override_updates_without_changing_transport() {
+        let (_dir, store) = store();
+        let mut record = rec("style");
+        record.transport_override = Some(crate::Transport::Proxy);
+        store.write(&record).unwrap();
+        assert!(store.set_style_override("style", Some("none".into())).unwrap());
+        let saved = store.get("style").unwrap();
+        assert_eq!(saved.style_override.as_deref(), Some("none"));
+        assert_eq!(saved.transport_override, Some(crate::Transport::Proxy));
+        assert!(store.set_style_override("style", None).unwrap());
+        assert_eq!(store.get("style").unwrap().style_override, None);
     }
 
     #[test]

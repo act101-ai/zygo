@@ -41,6 +41,7 @@ fn rec(id: &str, folder: &Path) -> RestoreRecord {
         agent_token: None,
         name: None,
         transport_override: None,
+        style_override: None,
     }
 }
 

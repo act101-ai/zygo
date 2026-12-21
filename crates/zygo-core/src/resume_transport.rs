@@ -26,6 +26,8 @@ impl Key {
 struct Entry {
     key: Key,
     transport: Option<Transport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    style: Option<String>,
     generation: u64,
 }
 
@@ -102,17 +104,43 @@ impl ResumeTransportStore {
         })
     }
 
-    /// A reset is retained as a tombstone so an older exit cannot restore its value.
+    pub fn get_style(&self, key: &Key) -> io::Result<Option<String>> {
+        self.locked(|entries| Ok((entries.iter().find(|e| &e.key == key).and_then(|e| e.style.clone()), false)))
+    }
+
+    pub fn has_style_overrides(&self, client: &str, store: &str) -> io::Result<bool> {
+        self.locked(|entries| Ok((entries.iter().any(|e| e.key.client == client && e.key.store == store && e.style.is_some()), false)))
+    }
+
+    pub fn has_client_style_override(&self, client: &str, id: Option<&str>) -> io::Result<bool> {
+        self.locked(|entries| {
+            Ok((entries.iter().any(|e| e.key.client == client && id.is_none_or(|id| e.key.id == id) && e.style.is_some()), false))
+        })
+    }
+
+    /// Save a transport without changing an existing style choice.
     pub fn save(&self, key: &Key, transport: Option<Transport>, generation: u64) -> io::Result<()> {
+        self.save_inner(key, transport, None, generation)
+    }
+
+    /// Save both choices under one lock. Resets remain as tombstones.
+    pub fn save_choices(&self, key: &Key, transport: Option<Transport>, style: Option<String>, generation: u64) -> io::Result<()> {
+        self.save_inner(key, transport, Some(style), generation)
+    }
+
+    fn save_inner(&self, key: &Key, transport: Option<Transport>, style: Option<Option<String>>, generation: u64) -> io::Result<()> {
         self.locked(|entries| {
             if let Some(entry) = entries.iter_mut().find(|e| &e.key == key) {
                 if entry.generation >= generation {
                     return Ok(((), false));
                 }
                 entry.transport = transport;
+                if let Some(style) = style {
+                    entry.style = style;
+                }
                 entry.generation = generation;
             } else {
-                entries.push(Entry { key: key.clone(), transport, generation });
+                entries.push(Entry { key: key.clone(), transport, style: style.flatten(), generation });
             }
             Ok(((), true))
         })
@@ -131,6 +159,26 @@ fn regular_or_missing(path: &std::path::Path) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_style_round_trip_and_transport_compatibility() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ResumeTransportStore::new(dir.path().to_path_buf());
+        let key = Key::new("claude", "/store", "id-1").unwrap();
+        store.save_choices(&key, None, Some("none".into()), 1).unwrap();
+        assert_eq!(store.get_style(&key).unwrap().as_deref(), Some("none"));
+        assert!(store.has_style_overrides("claude", "/store").unwrap());
+        assert!(store.has_client_style_override("claude", Some("id-1")).unwrap());
+        assert!(!store.has_overrides("claude", "/store").unwrap());
+        assert!(!store.has_client_override("claude", None).unwrap());
+        store.save(&key, Some(Transport::Proxy), 2).unwrap();
+        assert_eq!(store.get_style(&key).unwrap().as_deref(), Some("none"));
+        store.save_choices(&key, None, None, 3).unwrap();
+        store.save_choices(&key, Some(Transport::Proxy), Some("old".into()), 2).unwrap();
+        assert_eq!(store.get_style(&key).unwrap(), None);
+        assert_eq!(store.get(&key).unwrap(), None);
+        assert!(!store.has_style_overrides("claude", "/store").unwrap());
+    }
 
     #[test]
     fn resume_transport_separates_keys_and_rejects_stale_writes() {

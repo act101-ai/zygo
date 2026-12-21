@@ -43,6 +43,7 @@ pub(crate) struct Start {
     pub agent_pid: Option<i32>,
     pub name: Option<String>,
     pub transport_override: Option<zygo_core::Transport>,
+    pub style_override: Option<String>,
 }
 
 #[cfg(unix)]
@@ -84,6 +85,7 @@ impl Open {
             agent_token: s.agent_pid.and_then(start_token),
             name: s.name,
             transport_override: s.transport_override,
+            style_override: s.style_override,
         };
         store.write(&rec)?;
         Ok(Open { store, session: s.session })
@@ -130,6 +132,7 @@ mod tests {
             flags: vec![],
             name: None,
             transport_override: None,
+            style_override: None,
             agent_pid: None,
         }
     }
@@ -145,6 +148,16 @@ mod tests {
         open.close_restored("OLD1").unwrap();
         let ids: Vec<String> = store.list().into_iter().map(|r| r.zygo_session).collect();
         assert_eq!(ids, ["NEW1"]);
+    }
+
+    #[test]
+    fn start_preserves_explicit_style() {
+        let d = tempfile::tempdir().unwrap();
+        let store = RestoreStore::new(d.path().to_path_buf());
+        let mut s = start("NEW1");
+        s.style_override = Some("none".into());
+        Open::write(store.clone(), s).unwrap();
+        assert_eq!(store.get("NEW1").unwrap().style_override.as_deref(), Some("none"));
     }
 
     #[test]

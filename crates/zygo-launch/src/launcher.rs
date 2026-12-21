@@ -1071,6 +1071,7 @@ impl Session<'_> {
             agent_pid: Some(agent_pid),
             name: opts.enlist_name.clone(),
             transport_override: opts.transport_override,
+            style_override: None,
         };
         match crate::restore::Open::write(zygo_core::restore_record::RestoreStore::at(&opts.paths), start) {
             Ok(open) => {

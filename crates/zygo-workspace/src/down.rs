@@ -1688,6 +1688,7 @@ mod tests {
             agent_token: None,
             name: None,
             transport_override: None,
+            style_override: None,
         }
     }
 
