@@ -42,6 +42,7 @@ pub mod profile;
 pub mod redaction;
 pub mod restore;
 pub mod results;
+pub mod role_effort;
 pub mod serve;
 pub mod session;
 pub mod status;
@@ -470,6 +471,8 @@ enum Cmd {
     Transport { value: String },
     /// Set the output style for the next session start
     OutputStyle { value: String },
+    /// Set a role's reasoning effort for the next session start
+    RoleEffort { role: String, level: String },
     /// Redaction passes: [content on|off]
     Redaction(VerbArgs),
     /// Guard levels: [<guard> <level>]
@@ -896,6 +899,7 @@ pub fn run() -> i32 {
         Cmd::Session(a) => return session::run(a),
         Cmd::Transport { value } => return finish(transport::run(&cli_ctx(), value)),
         Cmd::OutputStyle { value } => return finish(output_style::run(&cli_ctx(), value)),
+        Cmd::RoleEffort { role, level } => return finish(role_effort::run(&cli_ctx(), role, level)),
         Cmd::Loadout(a) => return loadout::run(a),
         Cmd::Decision { args } => return decision::run(args),
         _ => {}

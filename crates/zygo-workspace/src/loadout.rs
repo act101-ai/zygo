@@ -79,6 +79,7 @@ pub struct PlanPane {
     pub server: Option<String>,
     pub pane_transport: Option<zygo_core::Transport>,
     pub pane_output_style: Option<String>,
+    pub pane_role_effort: std::collections::BTreeMap<String, zygo_core::RoleEffort>,
     pub compact: Option<String>,
     /// The pane's `statusline_program` (status line design SL§6.6), copied.
     pub statusline_program: Option<String>,
@@ -263,6 +264,33 @@ fn plan_of(
             if p.output_style.as_ref().is_some_and(|v| !v.is_str()) {
                 warnings.push("pane.output_style: expected a style name; ignoring value".into());
             }
+            let mut pane_role_effort = std::collections::BTreeMap::new();
+            if let Some(val) = &p.role_effort {
+                match val.as_table() {
+                    Some(table) => {
+                        for (role, entry) in table {
+                            if !zygo_core::role_effort::is_builtin_role(role) {
+                                warnings.push(format!(
+                                    "pane.role_effort.{} ignored: {}",
+                                    esc(role),
+                                    zygo_config::role_effort::ROLE_EFFORT_UNKNOWN_ROLE_MESSAGE
+                                ));
+                            } else if let Some(effort) = zygo_config::role_effort::parse_effort(entry) {
+                                pane_role_effort.insert(role.clone(), effort);
+                            } else {
+                                warnings.push(format!(
+                                    "pane.role_effort.{} ignored: {}",
+                                    esc(role),
+                                    zygo_config::role_effort::ROLE_EFFORT_VALUE_MESSAGE
+                                ));
+                            }
+                        }
+                    }
+                    None => {
+                        warnings.push(format!("pane.role_effort ignored: {}", zygo_config::role_effort::ROLE_EFFORT_TABLE_MESSAGE));
+                    }
+                }
+            }
             panes.push(PlanPane {
                 kind,
                 name,
@@ -274,6 +302,7 @@ fn plan_of(
                 server: p.server.clone(),
                 pane_transport,
                 pane_output_style: p.output_style.as_ref().and_then(|v| v.as_str()).map(str::to_owned),
+                pane_role_effort,
                 compact: p.compact.clone(),
                 statusline_program: p.statusline_program.clone(),
                 learn_capture,

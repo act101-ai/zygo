@@ -3,6 +3,7 @@
 //! at exit.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -158,6 +159,9 @@ pub struct LaunchOpts {
     pub output_style: Option<String>,
     pub pane_output_style: Option<String>,
     pub session_output_style: Option<String>,
+    pub role_effort: BTreeMap<String, zygo_core::RoleEffort>,
+    pub pane_role_effort: BTreeMap<String, zygo_core::RoleEffort>,
+    pub session_role_effort: BTreeMap<String, zygo_core::RoleEffort>,
     pub compact: Option<WindowArg>,
     /// A stored `zygo compact on` at a resume: native compaction; no profile or `[user]` `compact` applies. `compact`
     /// (the flag) still wins when both are set.
@@ -252,6 +256,9 @@ impl LaunchOpts {
             output_style: None,
             pane_output_style: None,
             session_output_style: None,
+            role_effort: BTreeMap::new(),
+            pane_role_effort: BTreeMap::new(),
+            session_role_effort: BTreeMap::new(),
             compact: None,
             compact_cleared: false,
             statusline_program: None,
@@ -400,6 +407,9 @@ impl Launcher {
             if let Some(record) = zygo_core::restore_record::RestoreStore::at(&opts.paths).get(old) {
                 opts.transport_override = record.transport_override.or(opts.transport_override);
                 opts.session_output_style = record.style_override.or(opts.session_output_style);
+                for (role, effort) in record.role_effort_override {
+                    opts.session_role_effort.insert(role, effort);
+                }
             }
         }
         let resume_store = zygo_core::resume_transport::ResumeTransportStore::at(&opts.paths);
@@ -483,6 +493,45 @@ impl Launcher {
                 })();
                 match result {
                     Ok(value) => opts.session_output_style = value,
+                    Err(e) => {
+                        out.line(&format!("zygo: {e}"));
+                        return 2;
+                    }
+                }
+            }
+        }
+        if opts.member.is_none() && opts.session_role_effort.is_empty() {
+            let (resuming, id) = native_resume(adapter.agent(), &orig_args, opts.agent_session.as_ref());
+            if resuming {
+                let result = (|| -> std::io::Result<BTreeMap<String, zygo_core::RoleEffort>> {
+                    let client = adapter.agent().spec().id;
+                    let account_can_change = !opts.pool_member
+                        && (requested(&cfg, opts.profile.as_deref()).is_some() || opts.server.is_some() || cfg.config.server.url.is_some());
+                    if client == "claude-code"
+                        && !opts.env.get("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
+                        && account_can_change
+                        && resume_store.has_client_role_effort_override(client, id.as_deref())?
+                    {
+                        return Err(std::io::Error::other(
+                            "saved role effort may belong to another account; use --config-dir and an explicit native session ID",
+                        ));
+                    }
+                    let Some(store) = native_store(adapter.agent(), &opts) else {
+                        if resume_store.has_client_role_effort_override(client, id.as_deref())? {
+                            return Err(std::io::Error::other("native store is unknown; use --config-dir and an explicit native session ID"));
+                        }
+                        return Ok(BTreeMap::new());
+                    };
+                    match id.as_deref() {
+                        Some(id) => resume_store.get_role_effort(&zygo_core::resume_transport::Key::new(client, &store, id)?),
+                        None if resume_store.has_role_effort_overrides(client, &store)? => {
+                            Err(std::io::Error::other("saved role effort requires an explicit native session ID"))
+                        }
+                        None => Ok(BTreeMap::new()),
+                    }
+                })();
+                match result {
+                    Ok(value) => opts.session_role_effort = value,
                     Err(e) => {
                         out.line(&format!("zygo: {e}"));
                         return 2;
@@ -875,6 +924,15 @@ impl Launcher {
                 out.line(&format!("zygo: cannot save the output style override: {e}"));
             }
         }
+        if !opts.session_role_effort.is_empty() {
+            let mut overrides = zygo_core::overrides::Overrides::load(&sd);
+            for (role, effort) in &opts.session_role_effort {
+                overrides.role_effort.insert(role.clone(), effort.as_str().to_string());
+            }
+            if let Err(e) = overrides.save(&sd) {
+                out.line(&format!("zygo: cannot save the role effort override: {e}"));
+            }
+        }
         // D-h: before the enlistment, so each return after the member write passes its end write.
         if let Some(t) = &team
             && let Err(e) = write_team(&sd.root, t)
@@ -992,18 +1050,21 @@ impl Launcher {
             )
         };
         let saved = zygo_core::overrides::Overrides::load(&override_sd);
+        let saved_role_effort = saved.parsed_role_effort();
         let saved_override = saved.transport;
         let saved_style = saved.output_style;
+        let has_saved_overrides = saved_override.is_some() || saved_style.is_some() || !saved_role_effort.is_empty();
         let mut retain_restore = false;
         if marks.spawned.get() {
             if let (Some(id), Some(store)) = (agent_session.as_deref(), native_store(adapter.agent(), &opts)) {
-                let result = zygo_core::resume_transport::Key::new(adapter.agent().spec().id, &store, id)
-                    .and_then(|key| resume_store.save_choices(&key, saved_override, saved_style.clone(), generation));
+                let result = zygo_core::resume_transport::Key::new(adapter.agent().spec().id, &store, id).and_then(|key| {
+                    resume_store.save_session_overrides(&key, saved_override, saved_style.clone(), saved_role_effort.clone(), generation)
+                });
                 if let Err(e) = result {
-                    out.line(&format!("zygo: cannot save the transport override or output style override: {e}"));
-                    retain_restore = saved_override.is_some() || saved_style.is_some();
+                    out.line(&format!("zygo: cannot save session overrides: {e}"));
+                    retain_restore = has_saved_overrides;
                 }
-            } else if saved_override.is_some() || saved_style.is_some() {
+            } else if has_saved_overrides {
                 out.line("zygo: cannot save session overrides: missing agent session or native store");
                 retain_restore = true;
             }
@@ -1027,7 +1088,7 @@ impl Launcher {
                 out.line(&format!("zygo: could not save the exit record of session {}: {}", e.key, zygo_plugins::check::esc(&format!("{why:#}"))));
             }
         }
-        let resume_config_dir = if saved_override.is_some() && adapter.agent().spec().id == "claude-code" {
+        let resume_config_dir = if (saved_override.is_some() || !saved_role_effort.is_empty()) && adapter.agent().spec().id == "claude-code" {
             native_store(adapter.agent(), &opts).map(PathBuf::from).or(initial_config_dir)
         } else {
             initial_config_dir
@@ -1222,6 +1283,20 @@ impl Session<'_> {
         );
         sel.output_style = style;
         for warning in warnings {
+            out.line(&warning);
+        }
+        let (role_effort, effort_warnings) = zygo_config::resolve_role_effort(
+            &self.cfg,
+            self.applied_profile(),
+            zygo_config::RoleEffortOverrides {
+                pane: (!opts.pane_role_effort.is_empty()).then(|| {
+                    toml::Value::Table(opts.pane_role_effort.iter().map(|(k, v)| (k.clone(), toml::Value::String(v.as_str().into()))).collect())
+                }),
+                launch: opts.role_effort.iter().map(|(k, v)| (k.clone(), toml::Value::String(v.as_str().into()))).collect(),
+                session: opts.session_role_effort.iter().map(|(k, v)| (k.clone(), toml::Value::String(v.as_str().into()))).collect(),
+            },
+        );
+        for warning in effort_warnings {
             out.line(&warning);
         }
         // MK§6.6 case 2: a client-own act101 plugin; the config folder is the one the client gets from `opts.env`.
@@ -1426,6 +1501,7 @@ impl Session<'_> {
             session_dir: sd.clone(),
             transport: self.transport,
             proxy: self.connection.clone(),
+            role_effort,
             config,
             view,
             effective_role: effective_role.clone(),
@@ -1561,6 +1637,9 @@ fn launch_flags(opts: &LaunchOpts) -> Vec<String> {
     }
     if let Some(style) = &opts.output_style {
         v.extend(["--output-style".to_string(), style.clone()]);
+    }
+    for (role, effort) in &opts.role_effort {
+        v.extend(["--role-effort".to_string(), format!("{role}={effort}")]);
     }
     match opts.compact {
         Some(WindowArg::Tokens(n)) => v.extend(["--compact".to_string(), n.to_string()]),

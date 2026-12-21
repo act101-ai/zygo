@@ -1,6 +1,7 @@
 //! What each agent supplies to the launcher (§8.2 step 4): its program, its config builder and its preflight.
 
 use std::any::Any;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -284,6 +285,8 @@ pub struct LaunchCtx {
     pub transport: zygo_core::Transport,
     /// Connection to the proxy, absent for a local-only session.
     pub proxy: Option<ProxyConnection>,
+    /// Resolved per-role reasoning effort for this launch (D15, D17).
+    pub role_effort: BTreeMap<String, zygo_core::RoleEffort>,
     pub config: SessionConfig,
     pub view: SessionView,
     pub effective_role: Option<String>,

@@ -4,6 +4,7 @@
 use crate::paths::Paths;
 use crate::session_dir::write_atomic;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -57,6 +58,8 @@ pub struct RestoreRecord {
     pub transport_override: Option<crate::Transport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style_override: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_effort_override: BTreeMap<String, crate::RoleEffort>,
 }
 
 /// The folder of the records.
@@ -167,6 +170,13 @@ impl RestoreStore {
     /// Stores the explicit next-start style, or clears it.
     pub fn set_style_override(&self, session: &str, style: Option<String>) -> io::Result<bool> {
         self.update(session, |r| r.style_override = style)
+    }
+
+    /// Stores the explicit next-start effort for one built-in role without disturbing other overrides.
+    pub fn set_role_effort_override(&self, session: &str, role: String, effort: crate::RoleEffort) -> io::Result<bool> {
+        self.update(session, |r| {
+            r.role_effort_override.insert(role, effort);
+        })
     }
 
     /// Stores the agent session id. False when the session has no record.
@@ -289,6 +299,7 @@ mod tests {
             name: None,
             transport_override: None,
             style_override: None,
+            role_effort_override: BTreeMap::new(),
         }
     }
 
@@ -324,6 +335,21 @@ mod tests {
         assert_eq!(saved.transport_override, Some(crate::Transport::Proxy));
         assert!(store.set_style_override("style", None).unwrap());
         assert_eq!(store.get("style").unwrap().style_override, None);
+    }
+
+    #[test]
+    fn role_effort_override_updates_independently_and_keeps_other_overrides() {
+        let (_dir, store) = store();
+        let mut record = rec("effort");
+        record.transport_override = Some(crate::Transport::LocalOnly);
+        record.style_override = Some("none".into());
+        store.write(&record).unwrap();
+        assert!(store.set_role_effort_override("effort", "code".into(), crate::RoleEffort::Low).unwrap());
+        assert!(store.set_role_effort_override("effort", "design".into(), crate::RoleEffort::High).unwrap());
+        let saved = store.get("effort").unwrap();
+        assert_eq!(saved.transport_override, Some(crate::Transport::LocalOnly));
+        assert_eq!(saved.style_override.as_deref(), Some("none"));
+        assert_eq!(saved.role_effort_override, BTreeMap::from([("code".into(), crate::RoleEffort::Low), ("design".into(), crate::RoleEffort::High)]));
     }
 
     #[test]

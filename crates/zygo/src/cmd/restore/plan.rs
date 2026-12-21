@@ -308,6 +308,7 @@ mod tests {
             name: None,
             transport_override: None,
             style_override: None,
+            role_effort_override: Default::default(),
         }
     }
 
@@ -355,9 +356,9 @@ mod tests {
     #[test]
     fn the_recorded_launch_flags_come_back_before_the_agent_arguments() {
         let mut r = rec("S1", "opencode", "/w/a");
-        r.flags = vec!["--yolo".into(), "--compact".into(), "off".into()];
+        r.flags = vec!["--role-effort".into(), "code=high".into(), "--yolo".into(), "--compact".into(), "off".into()];
         let a = resume_command(&r, "opencode".parse::<Agent>().unwrap(), Path::new("/bin/zygo"));
-        assert_eq!(a[a.len() - 5..], ["--yolo", "--compact", "off", "--", "--session=abc"], "{a:?}");
+        assert_eq!(a[a.len() - 7..], ["--role-effort", "code=high", "--yolo", "--compact", "off", "--", "--session=abc"], "{a:?}");
     }
 
     #[test]

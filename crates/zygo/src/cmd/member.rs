@@ -1314,6 +1314,13 @@ pub(crate) fn launch_hand(
                     .and_then(|o| o.transport);
                 opts.pane_output_style = rec.launch.pane_output_style.clone();
                 opts.session_output_style = rec.overrides.as_ref().and_then(|v| v.get("output_style")).and_then(|v| v.as_str()).map(str::to_owned);
+                opts.pane_role_effort = rec.launch.pane_role_effort.clone();
+                opts.session_role_effort = rec
+                    .overrides
+                    .as_ref()
+                    .and_then(|v| serde_json::from_value::<zygo_core::overrides::Overrides>(v.clone()).ok())
+                    .map(|o| o.parsed_role_effort())
+                    .unwrap_or_default();
             }
             opts.definition = m.launch.definition.clone();
             let zygo = zygo_binary(&std::env::current_exe().and_then(std::fs::canonicalize));

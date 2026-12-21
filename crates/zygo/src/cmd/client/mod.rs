@@ -94,6 +94,33 @@ pub(crate) fn parse_learn_capture_flag(agent: &str, raw: Option<&str>) -> Result
     }
 }
 
+/// Parses repeatable `--role-effort role=level` flags into a map (D15, D17).
+pub(crate) fn parse_role_effort_flags(agent: &str, raw: &[String]) -> Result<std::collections::BTreeMap<String, zygo_core::RoleEffort>, String> {
+    let mut map = std::collections::BTreeMap::new();
+    for item in raw {
+        let Some((role, level)) = item.split_once('=') else {
+            return Err(format!("zygo {agent}: --role-effort expects role=level, got `{}`", zygo_core::esc(item)));
+        };
+        if !zygo_core::role_effort::is_builtin_role(role) {
+            return Err(format!("zygo {agent}: --role-effort unknown built-in role `{}`", zygo_core::esc(role)));
+        }
+        let effort: zygo_core::RoleEffort = level
+            .parse()
+            .map_err(|_| format!("zygo {agent}: --role-effort expects low, medium or high for `{role}`, got `{}`", zygo_core::esc(level)))?;
+        map.insert(role.to_string(), effort);
+    }
+    Ok(map)
+}
+
+/// Extracts valid session role effort overrides from a saved member record without discarding unrelated overrides.
+pub(crate) fn member_role_effort_override(rec: &MemberRecord) -> std::collections::BTreeMap<String, zygo_core::RoleEffort> {
+    rec.overrides
+        .as_ref()
+        .and_then(|v| serde_json::from_value::<zygo_core::overrides::Overrides>(v.clone()).ok())
+        .map(|o| o.parsed_role_effort())
+        .unwrap_or_default()
+}
+
 /// K§6.2.7: a client is listed by `zygo --help` and `zygo doctor` only when its descriptor is supported.
 pub fn listed(spec: &ClientSpec) -> bool {
     spec.supported

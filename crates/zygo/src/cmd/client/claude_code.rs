@@ -12,7 +12,7 @@ use zygo_workspace::state::MemberRecord;
 
 use super::super::compact::{parse_window, Change};
 use super::super::{bad_compact, member, print_err, terminal};
-use super::{connect_approval, parse_learn_capture_flag, ResumeFlags, Shim};
+use super::{connect_approval, member_role_effort_override, parse_learn_capture_flag, parse_role_effort_flags, ResumeFlags, Shim};
 
 #[derive(Args)]
 pub(crate) struct Launch {
@@ -31,6 +31,9 @@ pub(crate) struct Launch {
     /// Output style selector
     #[arg(long)]
     pub(crate) output_style: Option<String>,
+    /// Per-role reasoning effort override: role=level (repeatable)
+    #[arg(long = "role-effort", value_name = "role=level")]
+    pub(crate) role_effort: Vec<String>,
     /// Compaction window in tokens, or off
     #[arg(long)]
     pub(crate) compact: Option<String>,
@@ -113,6 +116,7 @@ pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) 
         return Err("zygo claude: --output-style expects none or a style name".into());
     }
     let learn_capture = parse_learn_capture_flag(this_client().spec().verb, l.learn_capture.as_deref())?;
+    let role_effort = parse_role_effort_flags(this_client().spec().verb, &l.role_effort)?;
     if let Some(d) = l.config_dir.as_deref() {
         set_config_dir(&mut env, d, &cwd)?;
     }
@@ -123,6 +127,7 @@ pub(crate) fn launch_opts(l: &Launch, mut env: Env, cwd: PathBuf, paths: Paths) 
     o.server = l.server.clone();
     o.transport = l.transport;
     o.output_style = l.output_style.clone();
+    o.role_effort = role_effort;
     o.compact = compact;
     o.statusline_program = l.statusline_program.clone();
     o.learn_capture = learn_capture;
@@ -139,6 +144,7 @@ fn saved_launch(l: &Launch) -> zygo_workspace::state::Launch {
         server: l.server.clone(),
         transport: l.transport,
         output_style: l.output_style.clone(),
+        role_effort: parse_role_effort_flags(this_client().spec().verb, &l.role_effort).unwrap_or_default(),
         compact: l.compact.clone(),
         statusline_program: l.statusline_program.clone(),
         learn_capture: parse_learn_capture_flag(this_client().spec().verb, l.learn_capture.as_deref()).ok().flatten(),
@@ -159,6 +165,7 @@ pub(crate) fn launch_of(rec: &MemberRecord, resumed: bool) -> Launch {
         server: l.server.clone(),
         transport: l.transport,
         output_style: l.output_style.clone(),
+        role_effort: l.role_effort.iter().map(|(r, e)| format!("{r}={e}")).collect(),
         compact: super::super::ws::effective_compact(rec),
         statusline_program: l.statusline_program.clone(),
         learn_capture: l.learn_capture.map(|b| if b { "on" } else { "off" }.to_string()),
@@ -178,6 +185,8 @@ fn member_launch_opts(rec: &MemberRecord, resumed: bool, env: Env, cwd: PathBuf,
     opts.pane_transport = rec.launch.pane_transport;
     opts.pane_output_style = rec.launch.pane_output_style.clone();
     opts.session_output_style = rec.overrides.as_ref().and_then(|v| v.get("output_style")).and_then(|v| v.as_str()).map(str::to_owned);
+    opts.pane_role_effort = rec.launch.pane_role_effort.clone();
+    opts.session_role_effort = member_role_effort_override(rec);
     Ok(opts)
 }
 
@@ -200,6 +209,9 @@ fn resume_flags(rec: &MemberRecord) -> ResumeFlags {
     }
     if let Some(style) = l.output_style {
         named.push(("output-style", Some(style)));
+    }
+    for pair in l.role_effort {
+        named.push(("role-effort", Some(pair)));
     }
     if let Some(c) = l.compact {
         named.push(("compact", Some(c)));
@@ -266,6 +278,7 @@ mod tests {
             server: Some("https://s.invalid".into()),
             transport: None,
             output_style: None,
+            role_effort: vec![],
             compact: compact.map(String::from),
             compact_cleared: false,
             statusline_program: None,
