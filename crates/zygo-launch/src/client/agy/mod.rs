@@ -35,9 +35,30 @@ impl AgentAdapter for Agy {
         if ctx.transport != Transport::LocalOnly || ctx.proxy.is_some() {
             anyhow::bail!("agy supports local-only transport only");
         }
-        if ctx.args.iter().any(|a| a == "--settings" || a.starts_with("--settings=")) {
-            anyhow::bail!("agy cannot use a separate --settings argument");
+        let mut supplied = None;
+        let mut forwarded = Vec::new();
+        let mut args = ctx.args.iter();
+        while let Some(arg) = args.next() {
+            let value = if arg == "--settings" {
+                Some(args.next().ok_or_else(|| anyhow::anyhow!("agy --settings requires a path"))?.as_str())
+            } else {
+                arg.strip_prefix("--settings=")
+            };
+            if let Some(value) = value {
+                if value.is_empty() || supplied.replace(value).is_some() {
+                    anyhow::bail!("agy requires one non-empty --settings path");
+                }
+            } else {
+                forwarded.push(arg.clone());
+            }
         }
+        let mut merged = match supplied {
+            Some(path) => serde_json::from_slice::<serde_json::Value>(&std::fs::read(ctx.cwd.join(path))?)?,
+            None => serde_json::json!({}),
+        };
+        let object = merged.as_object_mut().ok_or_else(|| anyhow::anyhow!("agy settings must be a JSON object"))?;
+        // Disable inherited commands until callbacks have session identity binding.
+        object.insert("statusLine".into(), serde_json::json!({"type":"command","command":"true","enabled":false}));
         let settings = ctx.session_dir.settings_json();
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
@@ -47,10 +68,9 @@ impl AgentAdapter for Agy {
             options.mode(0o600);
         }
         let mut file = options.open(&settings)?;
-        // Disable the inherited command until callbacks have session identity binding.
-        file.write_all(br#"{"statusLine":{"type":"command","command":"true","enabled":false}}"#)?;
+        file.write_all(&serde_json::to_vec(&merged)?)?;
         let mut args = vec!["--settings".into(), settings.to_string_lossy().into_owned()];
-        args.extend(ctx.args.clone());
+        args.extend(forwarded);
         Ok(ChildSpec { args, env: vec![], lines: vec![], log: vec![] })
     }
 

@@ -73,7 +73,7 @@ fn agy_launch_builds_private_independent_settings() {
 }
 
 #[test]
-fn agy_launch_rejects_proxy_and_competing_settings() {
+fn agy_launch_rejects_proxy() {
     let root = tempfile::tempdir().unwrap();
     let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::new());
     let mut ctx = context(root.path(), "a");
@@ -81,9 +81,22 @@ fn agy_launch_rejects_proxy_and_competing_settings() {
     assert!(adapter.refusal(&ctx).is_some());
     assert!(adapter.build(&ctx).is_err());
     assert!(!ctx.session_dir.settings_json().exists());
-    ctx.transport = Transport::LocalOnly;
-    ctx.args = vec!["--settings=other.json".into()];
-    assert!(adapter.build(&ctx).is_err());
+}
+
+#[test]
+fn agy_launch_merges_explicit_settings_and_replaces_status_line() {
+    let root = tempfile::tempdir().unwrap();
+    let adapter = zygo_launch::client::adapter_for("agy".parse().unwrap(), PathBuf::from("zygo"));
+    let settings = root.path().join("native.json");
+    std::fs::write(&settings, r#"{"notifications":false,"statusLine":{"command":"foreign"}}"#).unwrap();
+    let mut ctx = context(root.path(), "a");
+    ctx.args = vec!["--settings".into(), settings.to_string_lossy().into_owned(), "--model".into(), "native".into()];
+    let child = adapter.build(&ctx).unwrap();
+    assert_eq!(&child.args[2..], ["--model", "native"]);
+    let merged: serde_json::Value = serde_json::from_slice(&std::fs::read(&child.args[1]).unwrap()).unwrap();
+    assert_eq!(merged["notifications"], false);
+    assert_eq!(merged["statusLine"], serde_json::json!({"type":"command","command":"true","enabled":false}));
+    assert_eq!(std::fs::read_to_string(settings).unwrap(), r#"{"notifications":false,"statusLine":{"command":"foreign"}}"#);
 }
 
 #[test]
