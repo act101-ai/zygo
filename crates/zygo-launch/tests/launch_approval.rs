@@ -156,6 +156,32 @@ fn launch_approval_yes_delivers_in_this_launch() {
     assert!(t["approval"][0].get("source").is_none(), "{t}");
 }
 
+#[test]
+fn repository_selection_approval_gates_recording_child() {
+    let _g = serial();
+    let rig = harness::rig();
+    code(&rig.paths, "mk", "demo", "echo one\n");
+    user(&rig, &mk_on(&[]));
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").current_dir(&rig.cwd).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(rig.cwd.join(".zygo.toml"), "[plugins]\nenable = ['mk:demo']\n").unwrap();
+    git(&["add", ".zygo.toml"]);
+    git(&["-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture"]);
+    let (no, calls) = recording(&rig.paths, 0, vec![]);
+    let before = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.approve = Some(no));
+    assert_eq!(before.code, 0, "{}", before.stderr);
+    assert!(!delivered(&before, "demo"));
+    assert_eq!(*calls.lock().unwrap(), [vec![id("mk:demo")]]);
+    let (yes, calls) = recording(&rig.paths, 1, vec![]);
+    let after = launch(&rig, &claude(&rig), CLAUDE_VERSION, |o| o.approve = Some(yes));
+    assert_eq!(after.code, 0, "{}", after.stderr);
+    assert_eq!(*calls.lock().unwrap(), [vec![id("mk:demo")]]);
+    assert!(delivered(&after, "demo"));
+}
+
 #[test] // item 42: "no" writes nothing, the line once, and the next launch asks again
 fn launch_approval_no_writes_nothing_and_asks_again() {
     let _g = serial();

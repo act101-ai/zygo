@@ -11,7 +11,7 @@ use zygo_core::paths::Paths;
 
 use crate::repo_def::{self, Definition};
 use crate::repo_file::{read_default_branch, RepoFile};
-use crate::schema::{Approval, Config, GuardsConfig, KeyRef, Level, GUARDS};
+use crate::schema::{Approval, Config, GuardsConfig, KeyRef, Level, PluginsConfig, GUARDS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Layer {
@@ -116,6 +116,7 @@ pub struct Merged {
     pub user_table: Table,
     /// The team layer as served (empty outside serve mode): `build` holds its floors after every merge (§6.1 note 2026-11-20).
     pub(crate) team_table: Table,
+    builtin_table: Table,
     table: Table,
     sources: BTreeMap<String, Layer>,
     /// The keys the approved workspace files added (R§8, R§10), source-key form, each with its file. Not a layer.
@@ -577,6 +578,7 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
         team_loaded: serve,
         user_table: user.clone(),
         team_table: team.clone().unwrap_or_default(),
+        builtin_table: builtin.clone(),
         table: Table::new(),
         sources: BTreeMap::new(),
         definition: BTreeMap::new(),
@@ -611,7 +613,7 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
                 if !ignored.is_empty() {
                     let names: Vec<String> = ignored.iter().map(|n| format!("[{}]", zygo_core::esc(n))).collect();
                     m.warnings.push(format!(
-                        ".zygo.toml: {} ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin] and [statusline] program",
+                        ".zygo.toml: {} ignored; the repository file may set only [guards], [navigation], [limits], [work], [plugin], [plugins] selection and [statusline] program",
                         names.join(", ")
                     ));
                 }
@@ -652,6 +654,18 @@ pub fn load_with_repo_reader(ctx: &LoadContext, mut builtin: Table, read: impl F
 }
 
 impl Merged {
+    /// Plugin selections in ascending layer order, before generic merging replaces arrays.
+    pub fn plugin_selection_layers(&self) -> Vec<(Layer, PluginsConfig)> {
+        let mut tables = vec![(Layer::Builtin, &self.builtin_table), (Layer::Team, &self.team_table), (Layer::User, &self.user_table)];
+        if let RepoFile::Found { table, .. } = &self.repo_file {
+            tables.push((Layer::Repository, table));
+        }
+        tables
+            .into_iter()
+            .filter_map(|(layer, table)| table.get("plugins").cloned().and_then(|v| v.try_into().ok()).map(|plugins| (layer, plugins)))
+            .collect()
+    }
+
     /// The `[statusline] program` value of the user layer and of the repository file, each as set (SL§6.6); the merged
     /// config holds the repository value over the user value, so the launcher reads the layers here to skip a bad one.
     /// The team layer has none: `[statusline]` is user-only (`USER_ONLY`), dropped from team config before the merge.

@@ -183,9 +183,17 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
             }
         }
     }
-    let enable = ids(&cfg.config.plugins.enable);
-    s.disabled = ids(&cfg.config.plugins.disable);
-    s.selected = s.default_on.union(&enable).filter(|i| !s.disabled.contains(i)).cloned().collect();
+    s.selected = s.default_on.clone();
+    for (_, plugins) in cfg.plugin_selection_layers() {
+        for id in ids(&plugins.enable) {
+            s.disabled.remove(&id);
+            s.selected.insert(id);
+        }
+        for id in ids(&plugins.disable) {
+            s.selected.remove(&id);
+            s.disabled.insert(id);
+        }
+    }
     if let Some(p) = p {
         // PH§6.9, D22: `plugins_exact` makes the profile's map the whole selection; `required` still joins it below.
         if p.plugins_exact {
@@ -196,6 +204,7 @@ pub fn selection(cfg: &Merged, p: Option<&Profile>) -> Selection {
         for (k, on) in &p.plugins {
             let Ok(id) = k.parse::<PluginId>() else { continue };
             if *on {
+                s.disabled.remove(&id);
                 s.selected.insert(id);
             } else {
                 s.selected.remove(&id);
@@ -228,6 +237,81 @@ pub fn known_plugins(sel: &Selection, state: &StoreState) -> BTreeSet<String> {
     let config = sel.default_on.iter().chain(&sel.required).chain(&sel.selected).chain(&sel.disabled).map(PluginId::to_string);
     let stored = state.plugins.iter().map(|p| format!("{}:{}", p.entry.marketplace, p.entry.plugin));
     config.chain(stored).collect()
+}
+
+/// Check repository selectors against independent, locally available marketplace evidence.
+pub fn repository_plugin_violations(cfg: &Merged, paths: &Paths) -> Vec<zygo_config::check::Violation> {
+    use zygo_config::check::{Severity, Violation};
+
+    let Some((_, plugins)) = cfg.plugin_selection_layers().into_iter().find(|(layer, _)| *layer == Layer::Repository) else {
+        return Vec::new();
+    };
+    let manifest = store::read_manifest(&paths.plugin_store).ok().flatten();
+    let mut values: Vec<(&str, &str, bool)> =
+        plugins.enable.iter().map(|s| ("enable", s.as_str(), false)).chain(plugins.disable.iter().map(|s| ("disable", s.as_str(), false))).collect();
+    if let Some(style) = &plugins.output_style {
+        if style != "none" {
+            values.push(("output_style", style, true));
+        }
+    }
+    let mut violations = Vec::new();
+    for (key, text, style) in values {
+        let id = if style {
+            let mut parts = text.split(':');
+            match (parts.next(), parts.next()) {
+                (Some(m), Some(p)) => format!("{m}:{p}").parse::<PluginId>().ok(),
+                _ => None,
+            }
+        } else {
+            text.parse::<PluginId>().ok()
+        };
+        let result = match id {
+            None => Some((Severity::Error, "malformed plugin id")),
+            Some(id) => match cfg.config.marketplaces.iter().find(|m| m.name == id.marketplace) {
+                None => Some((Severity::Error, "marketplace is not configured")),
+                Some(m) => {
+                    let pin = manifest
+                        .as_ref()
+                        .and_then(|v| v.marketplaces.get(&m.name))
+                        .filter(|p| p.source == m.source && p.git_ref == m.git_ref && m.commit.as_ref().is_none_or(|c| c == &p.commit));
+                    let present = pin.is_some_and(|p| {
+                        manifest.as_ref().is_some_and(|v| {
+                            v.plugins.iter().any(|e| e.marketplace == id.marketplace && e.plugin == id.plugin && e.commit == p.commit)
+                        })
+                    });
+                    if present {
+                        None
+                    } else {
+                        let names = pin.and_then(|p| {
+                            if p.commit.len() != 40 || !p.commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+                                return None;
+                            }
+                            let output = std::process::Command::new("git")
+                                .arg("-C")
+                                .arg(paths.marketplaces_dir.join(&m.name))
+                                .args(["show", &format!("{}:.claude-plugin/marketplace.json", p.commit)])
+                                .output()
+                                .ok()?;
+                            if !output.status.success() {
+                                return None;
+                            }
+                            let json: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+                            json.get("plugins")?.as_array()?.iter().map(|e| e.get("name")?.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>()
+                        });
+                        match names {
+                            Some(names) if names.contains(&id.plugin) => None,
+                            Some(_) => Some((Severity::Error, "plugin is absent from the pinned marketplace")),
+                            None => Some((Severity::Warning, "marketplace evidence is unavailable")),
+                        }
+                    }
+                }
+            },
+        };
+        if let Some((severity, reason)) = result {
+            violations.push(Violation { severity, path: format!("repository plugins.{key}"), message: format!("{text}: {reason}") });
+        }
+    }
+    violations
 }
 
 /// Writes `id` into `[plugins] enable` (`on`) or `disable` of the user config at `config_file` and drops it from

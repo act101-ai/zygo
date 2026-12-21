@@ -352,6 +352,7 @@ fn run_in(
             violations.extend(loadout_checks(&merged.config, &base));
             violations.extend(scoped_compact_checks(&merged.config));
             violations.retain(|v| v.message != "must be proxy or local-only");
+            violations.extend(zygo_plugins::select::repository_plugin_violations(&merged, &ctx.paths));
             violations.extend(zygo_config::check::transport_layer_violations(&merged));
             violations.extend(shadowed_program_check(&merged));
             violations.extend(zygo_config::check::check_filters_file(&ctx.paths.config_file));
